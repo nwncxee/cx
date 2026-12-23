@@ -393,7 +393,7 @@ pub fn stage_units(
 }
 
 /// The image units a draw's stage may write.
-const DRAW_STORAGE: u32 = 6;
+pub const DRAW_STORAGE: u32 = 6;
 
 /// The resolve's own push members, in the order of the struct that fills them.
 const RESOLVE_TAIL: [(&str, u8); 15] = [

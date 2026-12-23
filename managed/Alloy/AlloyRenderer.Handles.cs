@@ -108,13 +108,4 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>A handle-table entry widened to the <c>uvec2</c> a content stage constructs a sampler from.
     /// The table is one index per slot; the handle shape is the override contract, so it stays.</summary>
     internal const string TexHandleFn = "uvec2 CxTexHandle(uint i) { return uvec2(i, 0u); }\n";
-
-    /// <summary>What a stage that samples by handle opens with.</summary>
-    internal const string BindlessPrologue = "#define CX_BINDLESS 1\n#extension GL_ARB_bindless_texture : require\n";
-
-    /// <summary>Rewrite a fragment stage's bound samplers into per-draw bindless handles. The stage already
-    /// receives <c>vDraw</c> (the record index) for its material colours; the same index now selects its
-    /// textures, which lets one multidraw span every texture in a class. The decision reads the PAIR --
-    /// <paramref name="vs"/> has to write the varying -- and a missing declaration hands back the input.</summary>
-    internal static string BindlessFs(string vs, string fs) => RustHost.ProgEdit(RustHost.ProgEditBindless, vs, fs);
 }

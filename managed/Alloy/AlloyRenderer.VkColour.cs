@@ -831,50 +831,31 @@ public sealed unsafe partial class AlloyRenderer
         // Always compile custom .mtr content shaders asynchronously on cx-shaders (even under the loading hold):
         // synchronous compilation of a single custom shader (4-5 variants) can stall the hold for >2 s and trip
         // the cap while its few parts draw cleanly on the plain lit path until the worker finishes.
-        if (!VkContentCompile.TryGetOrQueue(feat, (int)v, sync: false, out VkContentCompile.CompiledContent? c, _log))
+        ContentPoll at = ContentPrograms.Ask(s.Dev, feat, v, out ulong made, out string why);
+        if (at == ContentPoll.Waiting)
         {
             compiling = true;
-            return null;   // compiling asynchronously on cx-shaders; do NOT cache failure so next frame retries
+            return null;   // on its way; do NOT cache failure so next frame retries
         }
-        if (c == null) p = null;
-        else if (!c.Ok)
+        VkProgFree(s.Dev, p);
+        p = at == ContentPoll.Ready ? VkProgOf(s.Dev, new ProgGot(made, Made: true, Embedded: false, Lost: []), lit: true) : null;
+        (int nativeVs, int nativeFs) = ContentPrograms.NativeStages(feat);
+        if (p != null)
         {
-            if (c.StageUnitFailed)
-            {
-                string why = c.Text?.Error ?? c.Error ?? "stage unit budget exceeded";
-                StageResources.Fail(c.NativeVs, why, _log);
-                StageResources.Fail(c.NativeFs, why, _log);
-            }
-            if (c.Error != null) _log.Always(c.Error);
-            _log.Always($"AlloyRenderer: Vulkan {c.Label} NOT RUN (logged above) -- its parts draw the plain program");
-            p = null;
+            LooseBlock.Resolve(p.Names, () => p.CastDither = LooseBlock.Loc("uCastDither"));
+            if (nativeVs >= 0 || nativeFs >= 0) { VkStageAttach(p, nativeVs, nativeFs); p.Plan = VkBindPlan.Build(p.Opaques); }
         }
-        else
+        else if (at != ContentPoll.Unasked)
         {
-            p = new VkProg
+            string label = $"content {feat} {v}";
+            if (at == ContentPoll.RefusedUnits)
             {
-                Lit = true, Label = c.Label, Opaques = c.Opaques, Refl = c.Refl, React = c.React,
-                ReadsEngine = c.ReadsEngine, ReadsPass = c.ReadsPass, TexBound = c.TexBound,
-                Vs = s.Dev.CreateShader(ShaderStage.Vertex, c.VsSpirv!, $"vk {c.Label} vs"),
-                Fs = s.Dev.CreateShader(ShaderStage.Fragment, c.FsSpirv!, $"vk {c.Label} fs"),
-                Members = c.Members, Block = LooseBlock.Block(c.BlockBytes), Names = c.Names,
-            };
-            if (p.Vs.IsNull || p.Fs.IsNull)
-            {
-                _log.Always($"AlloyRenderer: Vulkan {c.Label} NOT RUN (logged above) -- its parts draw the plain program");
-                p = null;
+                StageResources.Fail(nativeVs, why, _log);
+                StageResources.Fail(nativeFs, why, _log);
+                _log.Always($"AlloyRenderer: the Vulkan {label} program did not translate -- {why}");
             }
-            else
-            {
-                LooseBlock.Resolve(p.Names, () =>
-                {
-                    p.L = Programs.LitLocs();
-                    p.LmMoverOff = LooseBlock.Loc("uLmMoverOff");
-                    p.CastDither = LooseBlock.Loc("uCastDither");
-                });
-                if (c.NativeVs >= 0 || c.NativeFs >= 0) VkStageAttach(p, c.NativeVs, c.NativeFs);
-                p.Plan = VkBindPlan.Build(p.Opaques);
-            }
+            else if (why.Length > 0) _log.Always(why);
+            _log.Always($"AlloyRenderer: Vulkan {label} NOT RUN (logged above) -- its parts draw the plain program");
         }
         if (p != null)
         {

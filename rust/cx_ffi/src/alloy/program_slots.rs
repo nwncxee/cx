@@ -7,7 +7,6 @@
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use cx_alloy::PASS_GUI;
 use cx_alloy::programs::build::{NoticeFn, Shaderc, set_notice};
@@ -17,7 +16,8 @@ use cx_alloy::programs::stage_pass::{self, Pass};
 use cx_core::alloy::shader::authored;
 use cx_core::alloy::shader::dispatch::{At, From};
 use cx_core::alloy::shader::program::DeviceOpts;
-use cx_core::alloy::shader::slots::{self, Hosted, StageImage};
+use cx_core::alloy::shader::pairs::images;
+use cx_core::alloy::shader::slots::{self, Hosted};
 use cx_core::graphics::vk::glsl::{GlslProgramOut, glsl_translate_compute};
 use cx_vk::Device;
 use cx_vk::error::Refusal;
@@ -47,14 +47,6 @@ pub struct HostedIn {
     pub images: Text,
     /// It is built from a native stage at all.
     pub native: u8,
-}
-
-fn images(lines: &str) -> Vec<StageImage<'_>> {
-    let one = |l| {
-        let bits = str::as_bytes(l).first()?.wrapping_sub(b'0');
-        Some(StageImage { name: l.get(1..)?, history: bits & 1 != 0, volume: bits & 2 != 0 })
-    };
-    lines.lines().filter_map(one).collect()
 }
 
 /// Runs `f` over the hosted stage at `p`; `None` for one that cannot be read. A null `p` is no hosted stage.

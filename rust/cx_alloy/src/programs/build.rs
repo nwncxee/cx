@@ -35,6 +35,16 @@ impl Compiler for Shaderc {
     }
 }
 
+/// [`Shaderc`] for a thread that is not the game's: nobody is told of a compile, since none waits for it.
+pub struct Quiet;
+
+impl Compiler for Quiet {
+    fn compile(&self, text: &str, name: &str, kind: ShaderKind) -> Result<Vec<u8>, String> {
+        let r = tc_compile(text, name, kind, false);
+        if r.spirv.is_empty() { Err(r.error) } else { Ok(r.spirv) }
+    }
+}
+
 /// Tells the shim that a compile is about to hold the calling thread up, so it can say so on screen.
 pub type NoticeFn = unsafe extern "C" fn();
 

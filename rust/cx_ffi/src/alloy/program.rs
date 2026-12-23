@@ -1,5 +1,5 @@
 //! The C ABI of the program table (`cx_core::alloy::shader::program`): a program's text by its number, that text as
-//! Vulkan GLSL, and the binding tables and text edits the shim's remaining builders share with it.
+//! Vulkan GLSL, and the binding tables the shim's checks read.
 //!
 //! [`cxrs_prog_get`] builds one on a device (`cx_alloy::programs::graphics`) and answers a handle; [`cxrs_prog_layout`] is what
 //! the shim still needs to fill and bind it.
@@ -13,7 +13,6 @@ use alloc::string::String;
 use cx_alloy::programs::build::Shaderc;
 use cx_alloy::programs::graphics::{self, Ask, Form, Got};
 use cx_alloy::programs::source::{self as chain, HostLog, with_chain, with_chain_if_here};
-use cx_core::alloy::shader::edits;
 use cx_core::alloy::shader::program::{self, DeviceOpts, Id, Key, Opts, ResolvedText, Variant};
 use cx_core::alloy::shader::units::Units;
 use cx_core::graphics::vk::glsl::GlslProgramOut;
@@ -21,7 +20,7 @@ use cx_vk::Device;
 
 use super::pass::{bytes_in, dev_in, out_ok};
 use super::program_slots::layout_buf;
-use super::shader::{Text, give, text_in};
+use super::shader::{Text, text_in};
 use crate::graphics::vk_glsl::{P16GlslBuf, pack_program, pack_units, unpack_units, vec_to_buf};
 
 /// Take the shipped stages, whatever overrides them.
@@ -292,34 +291,6 @@ pub unsafe extern "C" fn cxrs_prog_units(table: u32, out: *mut P16GlslBuf) -> us
     units.len()
 }
 
-/// [`cxrs_prog_edit`]: the samplers read by handle, `vs` the half that writes the record index.
-pub const EDIT_BINDLESS: u32 = 0;
-/// [`cxrs_prog_edit`]: the lit stage as the deferred twin.
-pub const EDIT_DEFERRED: u32 = 1;
-/// [`cxrs_prog_edit`]: the lit stage without its soft sun.
-pub const EDIT_NO_SUN_SOFT: u32 = 2;
-
-/// The second of `texts`, a fragment stage, after edit `edit` (`EDIT_*`; the first, its vertex stage, is read by the
-/// bindless one alone), into `*out`. 1; 0 with
-/// nothing written when it stands as it is, or for a bad argument. **Thread:** any.
-///
-/// # Safety
-/// `texts` readable and each valid for its length; `out` writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_prog_edit(edit: u32, texts: *const [Text; 2], out: *mut P16GlslBuf) -> u8 {
-    if !out_ok(out) || !out_ok(texts.cast_mut()) {
-        return 0;
-    }
-    let [Some(vs), Some(fs)] = unsafe { *texts }.map(|t| unsafe { text_in(t.ptr, t.len) }) else { return 0 };
-    let done = match edit {
-        EDIT_BINDLESS => Some(edits::bindless(vs, fs)),
-        EDIT_DEFERRED => Some(edits::deferred(fs)),
-        EDIT_NO_SUN_SOFT => Some(edits::without_sun_soft(fs)),
-        _ => None,
-    };
-    unsafe { give(done.filter(|t| t != fs), out) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,9 +319,6 @@ mod tests {
         assert!(free(out) > vs.len() + fs.len());
         assert!(unsafe { cxrs_prog_units(0, &mut out) } > 40);
         assert!(free(out) > 400);
-        assert_eq!(unsafe { cxrs_prog_edit(EDIT_DEFERRED, &[NONE, text(fs)], &mut out) }, 1);
-        assert_eq!(free(out), fs.len() + "#define CX_DEFERRED 1\n#define CX_GBUF_OUT 1\n".len());
-        assert_eq!(unsafe { cxrs_prog_edit(EDIT_NO_SUN_SOFT, &[NONE, text(fs)], &mut out) }, 0);
     }
 
     #[test]
@@ -390,12 +358,8 @@ mod tests {
             assert_eq!(cxrs_prog_translate(9999, 0xff, 0, &[NONE, NONE, NONE], &mut out), 0);
             assert_eq!(cxrs_prog_translate(0, 0xff, 0, &[NONE, NONE, NONE], null), 0);
             assert_eq!(cxrs_prog_translate(0, 0xff, 0, core::ptr::null(), &mut out), 0);
-            assert_eq!(cxrs_prog_edit(0, core::ptr::null(), &mut out), 0);
             assert_eq!(cxrs_prog_units(9, &mut out), 0);
             assert_eq!(cxrs_prog_units(0, null), 0);
-            assert_eq!(cxrs_prog_edit(EDIT_BINDLESS, &[NONE, BAD], &mut out), 0);
-            assert_eq!(cxrs_prog_edit(99, &[NONE, NONE], &mut out), 0);
-            assert_eq!(cxrs_prog_edit(0, &[NONE, NONE], null), 0);
         }
         assert!(out.ptr.is_null());
     }

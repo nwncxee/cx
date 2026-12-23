@@ -1,16 +1,20 @@
 //! The text a shader program is built from: the embedded stages and libraries ([`texts`]), the include expansion and
 //! library swap over them ([`source`]), which override wins ([`overrides`]), the engine's and a server's own text spliced
 //! into it ([`splice`]) and the sizes a stage is told ([`tokens`]); and which of them each program is made of
-//! ([`program`], the passes' own [`slots`], the compute [`dispatch`]es, a native stage's own ([`stage_pass`]), [`edits`], [`units`]). Pure text: what the resource chain holds comes in through [`overrides::Source`], and what is worth a log line goes out through [`Log`].
+//! ([`program`], the passes' own [`slots`], the compute [`dispatch`]es, a native stage's own ([`stage_pass`]), a server's
+//! hosted [`pairs`] from its translated stages ([`content`]), [`edits`], [`units`]). Pure text: what the resource chain holds comes in through [`overrides::Source`], and what is worth a log line goes out through [`Log`].
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
 pub mod authored;
+pub mod content;
 pub mod dispatch;
 pub mod edits;
 pub mod overrides;
+pub mod pairs;
 pub mod program;
+mod scan;
 pub mod slots;
 pub mod source;
 pub mod splice;
@@ -44,7 +48,11 @@ mod dispatch_tests;
 #[cfg(test)]
 mod overrides_tests;
 #[cfg(test)]
+mod pairs_tests;
+#[cfg(test)]
 mod program_tests;
+#[cfg(test)]
+mod scan_tests;
 #[cfg(test)]
 mod slots_tests;
 #[cfg(test)]

@@ -10,7 +10,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use cx_alloy::programs::source::{self as chain, HostLog, ReadFn, RegionFn, Reply, with_chain, with_chain_if_here};
+use cx_alloy::programs::worker;
+use cx_alloy::programs::source::{self as chain, HostLog, ReadFn, Reply, with_chain, with_chain_if_here};
 use cx_core::alloy::shader::overrides::{self, Stage};
 use cx_core::alloy::shader::splice::{self, Ask};
 use cx_core::alloy::shader::tokens::{self, Sizes};
@@ -45,11 +46,13 @@ pub unsafe extern "C" fn cxrs_shd_reply(reply: *mut Reply, bytes: *const u8, len
     1
 }
 
-/// Registers the shim's reader of the resource chain and its translator of content regions, once a process. 1; 0 for
-/// either missing or a pair held already. **Thread:** the one the extender starts on, before any other call here.
+/// Registers the shim's reader of the resource chain, once a process. 1; 0 for none or with one held already. The workers
+/// that build shaders take the calling thread's CPUs. **Thread:** the one the extender starts on, before any other call here
+/// and before the frame pins the game's thread.
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_shd_set_source(read: Option<ReadFn>, region: Option<RegionFn>) -> u8 {
-    u8::from(read.zip(region).is_some_and(|(read, region)| chain::set_reader(read, region)))
+pub extern "C" fn cxrs_shd_set_source(read: Option<ReadFn>) -> u8 {
+    worker::attach();
+    u8::from(read.is_some_and(chain::set_reader))
 }
 
 /// The sizes a stage's tokens stand for from here on. 1; 0 for a bad pointer. **Thread:** any.
@@ -537,7 +540,7 @@ mod tests {
         unsafe {
             assert_eq!(cxrs_shd_reply(core::ptr::null_mut(), null, 0), 0);
             assert_eq!(cxrs_shd_reply(&mut Reply::default(), null, 1), 0);
-            assert_eq!(cxrs_shd_set_source(None, None), 0);
+            assert_eq!(cxrs_shd_set_source(None), 0);
             assert_eq!(cxrs_shd_sizes(core::ptr::null()), 0);
             assert_eq!(cxrs_shd_finish(core::ptr::null(), &mut out, &mut 0), 0);
             assert_eq!(cxrs_shd_tokens(null, 1, &mut out), 0);
@@ -564,15 +567,14 @@ mod tests {
     #[test]
     fn a_pair_comes_through_the_reader() {
         const OVER: &str = "#version 460 core\nvoid main() { }\n";
-        unsafe extern "C" fn region(_: *const chain::RegionIn, _: *mut Reply) {}
         unsafe extern "C" fn read(kind: u32, name: *const u8, len: usize, _: u8, reply: *mut Reply, _: *mut i64) -> u32 {
             if kind == chain::KIND_SHD && unsafe { text_in(name, len) } == Some("cx_f") {
                 assert_eq!(unsafe { cxrs_shd_reply(reply, OVER.as_ptr(), OVER.len()) }, 1);
             }
             0
         }
-        assert_eq!(cxrs_shd_set_source(Some(read), Some(region)), 1);
-        assert_eq!(cxrs_shd_set_source(Some(read), Some(region)), 0);
+        assert_eq!(cxrs_shd_set_source(Some(read)), 1);
+        assert_eq!(cxrs_shd_set_source(Some(read)), 0);
         cxrs_shd_edge();
         let t = |s: &'static str| Text { ptr: s.as_ptr(), len: s.len() };
         let args = PairIn {

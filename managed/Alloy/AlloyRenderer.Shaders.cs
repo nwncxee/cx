@@ -80,12 +80,6 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The environment a content vertex half compiles in, inside the lit vertex stage's host region.</summary>
     internal static string ContentEnvVs => ShaderSource.Get("cx_content_v.glsl");
 
-    /// <summary>What a stage Alloy runs WHOLE gets in place of <c>inc_standard</c> (<c>// $VANILLA-MAIN</c>).
-    /// No Alloy shading surrounds it, so both calls carry their stock body: setup takes the display-space
-    /// texel into working space and multiplies it in, apply reverts to display space. Its own <c>inc_noir</c>
-    /// comes with it, because a stock stage calls <c>ApplyNoirDesat</c> directly.</summary>
-    internal static string VanillaWholeFs => ShaderSource.Get("cx_vanwhole_f.glsl");
-
     /// <summary>The declarations half of the environment, after <see cref="VanillaEnvDefs"/>. The macro
     /// half is separate because a hosted stage re-issues it after scoping out its own defines.</summary>
     internal static string VanillaEnvFs => ShaderSource.Get("cx_vanenv_f.glsl");

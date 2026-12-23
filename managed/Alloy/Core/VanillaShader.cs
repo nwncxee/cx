@@ -1,7 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Text;
-using System.Text.RegularExpressions;
 using CX.Engine;
 using CX.Framework;
 
@@ -38,24 +35,6 @@ internal static class VanillaShader
     /// <summary>The output a <see cref="Main"/> region's <c>gl_FragColor</c> and <c>gl_FragData[0]</c> become: a global
     /// only the enclosing stage declares, so a content local or parameter named <c>FragmentColor</c> cannot take the write.</summary>
     internal const string MainOut = "CxVanOut";
-
-    /// <summary>Does stage prefix <paramref name="ahead"/> declare <see cref="MainOut"/>?</summary>
-    internal static bool HasMainOut(string ahead) => RustHost.P17AcHasMainOut(ahead);
-
-    /// <summary>The CONTENT marker. The region names a content pair's fragment half, then its vertex half, which Alloy
-    /// runs through <see cref="ContentStage"/>'s translation in a program of the pair's own (<see cref="ContentPrograms"/>);
-    /// its stub is the dispatcher that hosts nothing. Spliced here, not beside, so the stage's includes share this
-    /// compilation unit's visited list with the hook region.</summary>
-    internal const string ContentMark = "// $VANILLA-CONTENT ";
-
-    /// <summary>...and its VERTEX twin, in the lit vertex stage: the region names the pair's vertex half, then its fragment
-    /// half, and its stub is the vertex host that hosts nothing.</summary>
-    internal const string ContentVsMark = "// $VANILLA-CONTENT-VS ";
-
-    /// <summary>Whole-stage sky regions: fragment inside <c>cx_sky_fs</c>, vertex inside <c>cx_ownlit_vs</c>. Both halves
-    /// name their own stage then their partner.</summary>
-    internal const string SkyMark = "// $VANILLA-SKY ";
-    internal const string SkyVsMark = "// $VANILLA-SKY-VS ";
 
     /// <summary>The OVERRIDE marker: a region the stage's stub owns unless CONTENT replaced the resref (a hak, the
     /// module, NWSync, the override folder). The game's own copy keeps the stub, which is Alloy's better take on it;
@@ -96,15 +75,6 @@ internal static class VanillaShader
     /// fragment's own <c>gl_FragCoord.z</c> becomes <see cref="VkGlsl.GlFragZ"/>, which the program's translation resolves.</summary>
     internal static string GlDepth(string text) => RustHost.P17AcGlDepth(text);
 
-    internal static readonly Regex OwnDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+(\w+)", RegexOptions.Compiled);
-
-    /// <summary>The engine's PLT scheme feed, which it hands a custom shader as <c>uniform float
-    /// PLTscheme[15]</c> -- one normalised master-palette row per layer, set per MATERIAL BIND. Alloy draws a
-    /// multidraw batch, so there is no per-draw uniform to set: the same numbers come out of the per-record
-    /// row block as a function, so the declaration goes and every index becomes that call.</summary>
-    internal static readonly Regex PltSchemeDecl =
-        new(@"(?m)^[ \t]*uniform\b[^;\n]*\bPLTscheme\b[^;\n]*;[^\n]*\n?", RegexOptions.Compiled);
-
     /// <summary>A content fragment stage rewritten to run WHOLE as a function of an Alloy stage -- the
     /// <see cref="Main"/> marker's body: the includes resolved, <c>main</c> renamed, its output redirected to
     /// <see cref="MainOut"/>. <paramref name="env"/> is the enclosing stage's text AHEAD of the region, so the declaration
@@ -130,14 +100,6 @@ internal static class VanillaShader
     /// <c>.shd</c> back as a typed <c>CResSHD</c>, storing a back-pointer 8 bytes before the data -- a bare one kills the
     /// client.</summary>
     internal static byte[]? ReadEngine(string resref) => ResLocate.EngineRead(resref, ".shd");
-
-    /// <summary>A content region's body, translated by <see cref="CX.Alloy.ContentStage"/>; null when the stage is refused.</summary>
-    internal static string? Region(bool sky, bool fragment, string vs, string fs, string what, List<string> seen, string ahead, bool quiet)
-    {
-        ExtenderLog? log = quiet ? null : RustHost.BridgeLog;
-        return sky ? CX.Alloy.ContentStage.SkyRegion(fragment, vs, fs, log, what, seen, ahead)
-                   : CX.Alloy.ContentStage.Region(fragment, vs, fs, log, what, seen, ahead);
-    }
 
     /// <summary>The resource chain's text for <paramref name="resref"/><c>.shd</c>, or null -- also when the bridge is
     /// disarmed, which then asks the engine for nothing. CX's own content stages, the sky engine (<c>cx_skyengine</c>)

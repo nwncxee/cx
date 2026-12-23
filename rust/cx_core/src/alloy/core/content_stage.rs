@@ -1897,7 +1897,7 @@ fn is_glsl_scalar_or_vec_type(s: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn is_glsl_fn_ret_type(s: &str) -> bool {
+pub(in crate::alloy) fn is_glsl_fn_ret_type(s: &str) -> bool {
     matches!(
         s,
         "void"
@@ -2059,7 +2059,7 @@ pub fn ac_strip_line_comments(line: &str, in_block: &mut bool) -> String {
 
 /// Parse a preprocessor conditional directive line `^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)$`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn parse_cond_line(line: &str) -> Option<(&str, &str)> {
+pub(in crate::alloy) fn parse_cond_line(line: &str) -> Option<(&str, &str)> {
     let b = line.as_bytes();
     let n = b.len();
     let mut i = 0usize;
@@ -3970,10 +3970,10 @@ fn is_exact_apply_stmt(stmt: &str) -> bool {
     }
 }
 
-/// Parse a local variable declaration statement anchored at start of `stmt` (`ContentStage.LocalDecl`).
+/// Parse a local variable declaration statement anchored at start of `stmt`.
 /// Returns `(prefix, type_name, declarator_list, decl_end_len)`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn parse_local_decl<'a>(stmt: &'a str) -> Option<(&'a str, &'a str, &'a str, usize)> {
+pub(super) fn parse_local_decl<'a>(stmt: &'a str) -> Option<(&'a str, &'a str, &'a str, usize)> {
     let trimmed = stmt.trim_end();
     if !trimmed.ends_with(';') {
         return None;

@@ -32,7 +32,7 @@ internal static unsafe class ShaderResource
     /// <summary>Hands Rust the resource chain and the sizes a stage is told, before anything asks for an override.</summary>
     internal static void Attach()
     {
-        RustHost.ShdSetSource(Read, VanillaShader.Region);
+        RustHost.ShdSetSource(Read);
         TellSizes();
     }
 
@@ -44,8 +44,8 @@ internal static unsafe class ShaderResource
         Group = AlloyLights.GroupSize, Aa = SmaaStage.Level, PostMask = FbPostStage.BuildMask, PostQuality = FbPostStage.BuildQuality,
     });
 
-    /// <summary>The chain as <c>cx_alloy::programs::source</c> reads it: a <c>.shd</c>'s bytes, the silhouette look worn, or a
-    /// stock file's. An answer may be kept while the engine's chain is up and no self-check stands in for it.</summary>
+    /// <summary>The chain as <c>cx_alloy::programs::source</c> reads it: a <c>.shd</c>'s bytes, the silhouette look worn, a
+    /// stock file's, or the client build's name. An answer may be kept while the engine's chain is up and no self-check stands in for it.</summary>
     private static uint Read(uint kind, string name, bool quiet, out byte[]? bytes, out long edge)
     {
         ExtenderLog? log = quiet ? null : RustHost.BridgeLog;
@@ -59,6 +59,7 @@ internal static unsafe class ShaderResource
             case RustHost.ShdKindFresh: says = VanillaShader.ReadFresh(name, log, out bytes); break;
             case RustHost.ShdKindEngine: bytes = VanillaShader.ReadEngine(name); break;
             case RustHost.ShdKindWinner: says = VanillaShader.FromContent(name) ? RustHost.ShdSaysContent : 0; break;
+            case RustHost.ShdKindBuild: bytes = ClientBuilds.Current is { } build ? Encoding.UTF8.GetBytes(build.Name) : null; break;
         }
         return says | VanillaShader.Says | (ChainUp ? RustHost.ShdSaysUp : 0)
              | (FreshLooseOverride == null && ChainUp ? RustHost.ShdSaysKeep : 0)

@@ -15,7 +15,6 @@ namespace CX.Alloy;
 internal static class ShaderOracleContent
 {
     internal const int BuildVersion = 8193, BuildRevision = 37;
-    private const string End = "// $VANILLA-END";
 
     internal static ContentStage.Result Translate(string stage, bool fragment, string ahead, ContentStage.Result? vertex = null,
                                                   string partner = "", bool sky = false, Func<string, string?>? chain = null)
@@ -24,70 +23,46 @@ internal static class ShaderOracleContent
                                   fragment && !sky ? AlloyRenderer.VanillaEnvDefs : "", ahead, BuildVersion, BuildRevision, vertex, partner, sky);
 
     internal static IEnumerable<Case> Cases(ExtenderLog log)
-        => Lit(log).Concat(Sky(log)).Concat(Gui(log)).Concat(PostChainHost(log)).Concat(StageResources.OracleCases());
+        => Lit().Concat(Sky(log)).Concat(Gui(log)).Concat(PostChainHost(log)).Concat(StageResources.OracleCases());
 
-    /// <summary><paramref name="text"/>'s region under <paramref name="mark"/> filled with <paramref name="body"/>'s answer
-    /// to the text ahead of it.</summary>
-    private static string Fill(string text, string mark, Func<string, string> body)
+    /// <summary>A program told of the client build the table is recorded for.</summary>
+    private static Case Hosted(string name, VkProgramText t)
     {
-        int at = text.IndexOf(mark, StringComparison.Ordinal), start = text.IndexOf('\n', at) + 1,
-            end = text.IndexOf(End, start, StringComparison.Ordinal);
-        return text[..start] + body(text[..start]) + text[end..];
+        (t.Vs, t.Fs) = (Pinned(t.Vs), Pinned(t.Fs));
+        return Case.Pair(name, t);
     }
 
-    private static IEnumerable<Case> Lit(ExtenderLog log)
+    private static IEnumerable<Case> Lit()
     {
         const string V = "cx_fixvs", F = "cx_fixture";
-        (string litVs, string litFs) = VkPrograms.LitPair(log);
-        ContentStage.Result? vr = null;
-        string vs = ShaderStages.AfterVersion(
-            Fill(ContentPrograms.WithRegion(litVs, ContentPrograms.VsLib, VanillaShader.ContentVsMark, V, F, ContentPrograms.VsStub)!,
-                 VanillaShader.ContentVsMark, ahead => (vr = Translate(V, false, ahead, partner: F)).Host), AlloyRenderer.BindlessPrologue);
-        string region = ContentPrograms.WithRegion(litFs, ContentPrograms.FsLib, VanillaShader.ContentMark, F, V, ContentPrograms.RegionStub)!;
-        string fs = Fill(region, VanillaShader.ContentMark, ahead => Translate(F, true, ahead, vr, V).Host);
-        foreach (Case c in Variants("content pair", vs, fs, log)) yield return c;
-        // the pair as it draws when both halves are refused: the stubs
-        string bare = ShaderStages.AfterVersion(
-            ContentPrograms.WithRegion(litVs, ContentPrograms.VsLib, VanillaShader.ContentVsMark, V, F, ContentPrograms.VsStub)!, AlloyRenderer.BindlessPrologue);
-        foreach (Case c in Variants("content stub", bare, region, log)) yield return c;
-        // a server's inc_target is spliced ahead of the pair, which then leaves its own stand-in out
-        const string Target = "void ApplyTargetGroundHighlighting(inout vec4 FragmentColor) { FragmentColor.rgb *= 1.0; }\n";
-        string server = Fill(Fill(region, VanillaShader.Override + TargetOverride.Resref, _ => Target + TargetOverride.Adapter(Target, null)),
-                             VanillaShader.ContentMark, ahead => Translate(F, true, ahead, vr, V).Host);
-        yield return Variant("content pair under a server's inc_target", vs, server, ContentVariant.Forward, log);
-    }
-
-    /// <summary>One variant of a pair by the renderer's own steps: the splice once for the pair, the variant's defines on
-    /// the spliced texts, then the translation its worker runs.</summary>
-    private static Case Variant(string name, string vs, string fs, ContentVariant v, ExtenderLog log)
-    {
-        (string splicedVs, string splicedFs) = VkPrograms.Splice(vs, fs, log, "shader oracle");
-        (string variantVs, string variantFs) = ContentPrograms.VariantText(splicedVs, splicedFs, v);
-        return Case.Pair(name, VkPrograms.ContentTranslateSpliced(variantVs, variantFs, v, -1, -1, out _));
-    }
-
-    private static IEnumerable<Case> Variants(string name, string vs, string fs, ExtenderLog log)
-        => Enum.GetValues<ContentVariant>().Select(v => Variant($"{name} {v}", vs, fs, v, log));
-
-    private static Case SkyCase(string name, string vs, string fs, bool native, Func<string, string?> chain, ExtenderLog log)
-    {
-        var saved = ShaderResource.FreshLooseOverride;
-        try
+        foreach (bool host in (bool[])[true, false])
         {
-            StageResources.Forget();
-            ContentStage.Forget();
-            ShaderResource.FreshLooseOverride = (r, type) => type == ShaderResource.ResTypeShd && chain(r) is { } text
-                ? System.Text.Encoding.UTF8.GetBytes(text) : null;
-            int stage = native ? StageResources.Declare(StageResources.Prefix + fs, log) : -1;
-            VkProgramText t = VkPrograms.SkyText(vs, fs, false, native, -1, stage, log) ?? new VkProgramText { Error = "no sky text" };
-            (t.Vs, t.Fs) = (Pinned(t.Vs), Pinned(t.Fs));
-            return Case.Pair(name, t);
+            VkProgramText[] all = HostedFixture.Pair(V, F, ContentStage.FixtureText, host);
+            // the pair, and as it draws when both halves are refused: the stubs
+            foreach (ContentVariant v in Enum.GetValues<ContentVariant>())
+                yield return Hosted($"content {(host ? "pair" : "stub")} {v}", host ? Unmarked(all[(int)v]) : all[(int)v]);
         }
-        finally
+        // a server's inc_target is spliced ahead of the pair, which then leaves its own stand-in out; the splice ends its last line
+        const string Target = "void ApplyTargetGroundHighlighting(inout vec4 FragmentColor) { FragmentColor.rgb *= 1.0; }";
+        yield return Hosted("content pair under a server's inc_target",
+                            Unmarked(HostedFixture.Pair(V, F, n => n == TargetOverride.Resref ? Target : ContentStage.FixtureText(n), server: true)[(int)ContentVariant.Forward]));
+    }
+
+    /// <summary>A hosted pair without the two marks around each half's environment, which the table was recorded without: the
+    /// renderer writes them for a hak's copy of that library to land between. A half that lacks them is an error.</summary>
+    private static VkProgramText Unmarked(VkProgramText t)
+    {
+        if (t.Error != null) return t;
+        (string? vs, string? fs) = (Without(t.Vs, "cx_content_v"), Without(t.Fs, "cx_content_f"));
+        if (vs == null || fs == null) return new VkProgramText { Error = "a half's environment is not marked once as a library" };
+        (t.Vs, t.Fs) = (vs, fs);
+        return t;
+
+        static string? Without(string text, string lib)
         {
-            ShaderResource.FreshLooseOverride = saved;
-            StageResources.Forget();
-            ContentStage.Forget();
+            string[] open = text.Split("\n" + ShaderSource.LibMark + lib + "\n");
+            string[] close = open.Length == 2 ? open[1].Split("\n" + ShaderSource.EndMark + lib + "\n") : [];
+            return close.Length == 2 ? $"{open[0]}\n{close[0]}\n{close[1]}" : null;
         }
     }
 
@@ -97,9 +72,9 @@ internal static class ShaderOracleContent
         const string V = "cx_fixskyv", F = "cx_fixskyf", Native = "sc_nat_sky";
         const string Text = "#pragma cx_image uSkyLut tex2d 16 16 rgba16f\nlayout(rgba16f) uniform writeonly image2D uSkyLut;\n"
                           + "void main() { gl_FragColor = vec4(1.0, 0.5, 0.25, 1.0) + vec4(lightAreaDiffuse, 0.0); }\n";
-        yield return SkyCase("sky pair", V, F, false, ContentStage.FixtureText, log);
-        yield return SkyCase("sky stock vertex", "", F, false, ContentStage.FixtureText, log);
-        yield return SkyCase("sky native stage", "", Native, true, n => n == StageResources.Prefix + Native ? Text : null, log);
+        yield return Hosted("sky pair", HostedFixture.Sky(V, F, false, ContentStage.FixtureText, log));
+        yield return Hosted("sky stock vertex", HostedFixture.Sky("", F, false, ContentStage.FixtureText, log));
+        yield return Hosted("sky native stage", HostedFixture.Sky("", Native, true, n => n == StageResources.Prefix + Native ? Text : null, log));
     }
 
     private const string TwinNoise = "#define SHADER_TYPE 2\n#define LIGHTING 1\n#include \"inc_standard\"\nuniform sampler2D texUnitNoise;\n"

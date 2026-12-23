@@ -1,56 +1,12 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-use super::content_stage::{ac_find_subslice, ac_stock_shaped, ac_to_ascii_lower};
+use super::content_stage::{ac_find_subslice, ac_stock_shaped};
 use super::types::*;
 
 // ===========================================================================
 // 3. Verus-Verified ContentPrograms Planner & Lookup Bounds
 // ===========================================================================
-
-#[inline]
-#[cfg_attr(verus_keep_ghost, verifier::external_body)]
-const fn wrap_mul_u64(a: u64, b: u64) -> u64 {
-    a.wrapping_mul(b)
-}
-
-/// Case-insensitive ASCII FNV-1a 64-bit pair hash for `(vs + "\n" + fs)` (never returns `0`).
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(h =>
-    ensures h != 0u64,
-))]
-pub fn ac_content_pair_hash(vs: &[u8], fs: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let vn = vs.len();
-    let mut i: usize = 0;
-    while i < vn {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([i <= vn, vn == vs.len()]);
-            verus_builtin::decreases(vn - i);
-        });
-        let b = ac_to_ascii_lower(vs[i]) as u64;
-        h = wrap_mul_u64(h ^ b, 0x0000_0100_0000_01b3);
-        i += 1;
-    }
-    h = wrap_mul_u64(h ^ (b'\n' as u64), 0x0000_0100_0000_01b3);
-    let fn_len = fs.len();
-    let mut j: usize = 0;
-    while j < fn_len {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([j <= fn_len, fn_len == fs.len()]);
-            verus_builtin::decreases(fn_len - j);
-        });
-        let b = ac_to_ascii_lower(fs[j]) as u64;
-        h = wrap_mul_u64(h ^ b, 0x0000_0100_0000_01b3);
-        j += 1;
-    }
-    if h == 0 {
-        1
-    } else {
-        h
-    }
-}
 
 /// Overflow-safe capacity doubling for `ContentPrograms.RegistryState.ById`, capped at `max_content`.
 #[inline]
@@ -253,7 +209,7 @@ pub const fn ac_content_settle_plan(
     }
 }
 
-/// Locate the `[open_mark .. close_mark]` library span in `lit` (`ContentPrograms.WithRegion`).
+/// Locate the `[open_mark .. close_mark]` library span in `lit` (the pair's host regions).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
         lit.len() <= u32::MAX as usize,

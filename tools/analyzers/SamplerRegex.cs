@@ -27,7 +27,6 @@ public sealed class SamplerRegex : DiagnosticAnalyzer
     private static readonly string[] Allowed =
     {
         "/managed/Alloy/AlloyRenderer.Handles.cs",
-        "/managed/Alloy/Core/ContentStage.Text.cs",
     };
 
     private static readonly DiagnosticDescriptor Rule = new(

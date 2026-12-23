@@ -360,7 +360,7 @@ public sealed unsafe partial class CasterPass
             Span<int> done = stackalloc int[Math.Min(s.PendingContent.Count, 32)];
             int nd = 0;
             foreach (int feat in s.PendingContent)
-                if (VkContentCompile.IsSettled(feat, ContentVariant.CasterLayer) && nd < done.Length) done[nd++] = feat;
+                if (ContentPrograms.Compiled(feat, ContentVariant.CasterLayer) && nd < done.Length) done[nd++] = feat;
             for (int i = 0; i < nd; i++) s.PendingContent.Remove(done[i]);
             if (nd > 0) _invalidate = true;
         }

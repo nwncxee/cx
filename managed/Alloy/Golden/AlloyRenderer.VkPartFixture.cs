@@ -80,8 +80,8 @@ public sealed unsafe partial class AlloyRenderer
         try
         {
             if (!VkFixtureEnsure(vk, n, n, log)) { why = "the colour pass refused"; return null; }
-            r.P = VkProgOf(vk, SlotPrograms.Pair(vk, "golden particles", PartFixtureVs, PartFixtureFs, VkPrograms.Units), lit: false);
-            r.M = VkProgOf(vk, SlotPrograms.Pair(vk, "golden particle velocity", PartFixtureVs, PartFixtureMotionFs, VkPrograms.Units), lit: false);
+            r.P = VkProgOf(vk, SlotPrograms.Pair(vk, "golden particles", PartFixtureVs, PartFixtureFs, RustHost.ProgUnits(RustHost.ProgUnitsWorld)), lit: false);
+            r.M = VkProgOf(vk, SlotPrograms.Pair(vk, "golden particle velocity", PartFixtureVs, PartFixtureMotionFs, RustHost.ProgUnits(RustHost.ProgUnitsWorld)), lit: false);
             if (r.P == null || r.M == null) { why = "a fixture program was refused"; return null; }
             r.Recs = WorldFixtureBuffer(vk, MemoryMarshal.AsBytes(PartFixtureRecs.AsSpan()), BufferUse.Storage, "golden particle records");
             r.Idx = WorldFixtureBuffer(vk, MemoryMarshal.AsBytes(PartFixtureOrder.AsSpan()), BufferUse.Storage, "golden particle order");

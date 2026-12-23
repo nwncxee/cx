@@ -1,11 +1,12 @@
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::vec;
 use alloc::vec::Vec;
 
 use super::overrides::{Lookup, Source};
 use super::splice::{
-    Ask, Gates, MAX_STAGE_CHARS, Region, Spliced, chain_text, content_stage, engine_text, main_text, owned, splice,
+    Ask, Gates, MAX_STAGE_CHARS, Spliced, chain_text, content_stage, engine_text, main_text, owned, splice,
     target_adapter,
 };
 use super::tokens::{Sizes, expand};
@@ -65,10 +66,6 @@ impl Source for Fake {
     fn gates(&mut self) -> Gates {
         self.gates
     }
-
-    fn region(&mut self, r: &Region) -> Option<String> {
-        (r.fs != "refused").then(|| format!("[{} {} {} {} {:?}]\n", r.sky, r.fragment, r.vs, r.fs, r.seen))
-    }
 }
 
 const ALL: Ask = Ask { what: "test", quiet: false, from_content: true, host: true };
@@ -98,7 +95,7 @@ fn a_region_takes_the_file_and_keeps_its_marker() {
     let mut c = chain(&[("inc_a", FILE)], &[]);
     let (out, said) = run(PLAIN, ALL, &mut c);
     let want = "head\n// $VANILLA inc_a\nfloat A() { return 1.0; }\n// $VANILLA-END\ntail\n";
-    assert_eq!(out, Some(Spliced { text: want.into(), content: false }));
+    assert_eq!(out, Some(Spliced { text: want.into(), ..Spliced::default() }));
     assert_eq!(said, ["test: inc_a.shd spliced from the resource chain (26 chars)"]);
     c.content.push("inc_a");
     assert!(run(PLAIN, ALL, &mut c).0.unwrap().content);
@@ -106,7 +103,7 @@ fn a_region_takes_the_file_and_keeps_its_marker() {
 
 #[test]
 fn an_absent_or_stale_file_keeps_the_stub_and_says_why() {
-    let stub = Some(Spliced { text: PLAIN.into(), content: false });
+    let stub = Some(Spliced { text: PLAIN.into(), ..Spliced::default() });
     let tail = " -- compiling the fallback stub, so whatever it carried is off";
     for (c, ask, why) in [
         (chain(&[], &[]), ALL, "not in the resource chain"),
@@ -127,7 +124,7 @@ fn an_absent_or_stale_file_keeps_the_stub_and_says_why() {
 }
 
 fn stub_of(s: &Option<Spliced>) -> Option<Spliced> {
-    s.as_ref().map(|s| Spliced { text: s.text.clone(), content: s.content })
+    s.as_ref().map(|s| Spliced { text: s.text.clone(), content: s.content, ..Spliced::default() })
 }
 
 #[test]
@@ -190,15 +187,21 @@ fn an_override_region_is_content_alone() {
     assert_eq!(text(&other, &mut c), other, "no other file has an adapter");
 }
 
+const HALF: &str = "#include \"inc_standard\"\n#include \"s\"\nuniform float fGain;\nvoid main()\n{\n    ApplyStandardShader();\n    vPosView.x += fGain;\n}\n";
+
 #[test]
-fn a_content_region_is_translated_by_the_chain() {
-    let src = "// $VANILLA-SKIP s\n// $VANILLA-CONTENT f v\nstub\n// $VANILLA-END\n// $VANILLA-SKY-VS v2 f2\nstub\n// $VANILLA-END\n";
-    let mut c = chain(&[("f", "x"), ("v2", "x")], &[]);
+fn a_content_region_is_the_stage_translated() {
+    let src = "// $VANILLA-SKIP s\nahead\n// $VANILLA-CONTENT f v\nstub\n// $VANILLA-END\n// $VANILLA-SKY-VS v2 f2\nstub\n// $VANILLA-END\n";
+    let (n, turn) = (HALF.len(), HALF.replace("fGain", "fTurn"));
+    let mut c = chain(&[("f", HALF), ("v", HALF), ("v2", &turn), ("s", "SKIPPED")], &[]);
     let (out, said) = run(src, ALL, &mut c);
-    let out = out.unwrap().text;
-    assert!(out.contains("[false true v f [\"s\"]]\n") && out.contains("[true false v2 f2 [\"s\", \"f\"]]\n"));
-    assert_eq!(said, ["test: f.shd translated as a content stage from the resource chain (1 chars)",
-                      "test: v2.shd translated as a sky stage from the resource chain (1 chars)"]);
+    let out = out.unwrap();
+    assert!(!out.text.contains("stub") && !out.text.contains("SKIPPED"), "a file an earlier region had stands for nothing");
+    assert!(out.text.contains("---- content stage f\n") && out.text.contains("---- content vertex stage v2\n"));
+    let names: Vec<_> = out.halves.iter().map(|h| (h.params.len(), h.params[0].name.as_str(), h.host.len(), &h.refused)).collect();
+    assert_eq!(names, [(1, "fGain", 0, &None), (1, "fTurn", 0, &None)], "what each became, its text gone into the stage");
+    assert_eq!(said, [format!("test: f.shd translated as a content stage from the resource chain ({n} chars)"),
+                      format!("test: v2.shd translated as a sky stage from the resource chain ({n} chars)")]);
     c.gates.host = false;
     let (out, said) = run(src, ALL, &mut c);
     assert!(out.unwrap().text.contains("// $VANILLA-CONTENT f v\nstub\n"));
@@ -208,7 +211,10 @@ fn a_content_region_is_translated_by_the_chain() {
     assert!(said[0].starts_with("test: f.shd not translated on this retry"));
     let mut c = chain(&[("refused", "x")], &[]);
     let src = "// $VANILLA-CONTENT refused v\nstub\n// $VANILLA-END\n";
-    assert_eq!(run(src, ALL, &mut c), (Some(Spliced { text: src.into(), content: false }), Vec::new()));
+    let (out, said) = run(src, ALL, &mut c);
+    let out = out.unwrap();
+    let why = out.halves[0].refused.as_deref().expect("it has no main");
+    assert_eq!((out.text.as_str(), said), (src, vec![format!("test: refused.shd cannot run under Alloy -- {why}")]));
 }
 
 #[test]

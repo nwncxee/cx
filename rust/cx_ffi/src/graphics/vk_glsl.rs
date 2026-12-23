@@ -218,7 +218,7 @@ pub unsafe extern "C" fn cxrs_p16_loose_std140_pack(
 // 3. VkGlsl — wire codecs + exports
 // ===========================================================================
 
-fn read_u32_le(buf: &[u8], pos: &mut usize) -> Option<u32> {
+pub(crate) fn read_u32_le(buf: &[u8], pos: &mut usize) -> Option<u32> {
     if buf.len().saturating_sub(*pos) < 4 {
         return None;
     }
@@ -231,7 +231,7 @@ fn read_i32_le(buf: &[u8], pos: &mut usize) -> Option<i32> {
     read_u32_le(buf, pos).map(|v| v as i32)
 }
 
-fn read_str<'a>(buf: &'a [u8], pos: &mut usize) -> Option<&'a str> {
+pub(crate) fn read_str<'a>(buf: &'a [u8], pos: &mut usize) -> Option<&'a str> {
     let len = read_u32_le(buf, pos)? as usize;
     if buf.len().saturating_sub(*pos) < len {
         return None;
@@ -241,7 +241,7 @@ fn read_str<'a>(buf: &'a [u8], pos: &mut usize) -> Option<&'a str> {
     Some(s)
 }
 
-fn push_str(dst: &mut Vec<u8>, s: &str) {
+pub(crate) fn push_str(dst: &mut Vec<u8>, s: &str) {
     dst.extend_from_slice(&(s.len() as u32).to_le_bytes());
     dst.extend_from_slice(s.as_bytes());
 }

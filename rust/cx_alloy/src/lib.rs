@@ -263,6 +263,13 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
     true
 }
 
+/// The device is about to be destroyed: no thread of ours outlives it. What the workers had yet to do is asked for again.
+/// **Thread:** the device's.
+pub fn leave_device() {
+    programs::worker::stop();
+    programs::content::clear();
+}
+
 /// The device with this key was destroyed: every pass forgets what it held on it.
 pub fn forget_device(key: usize) {
     ssao::SSAO.lock().forget(key);

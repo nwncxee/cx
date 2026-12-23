@@ -1,7 +1,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use super::edits::{SUN_SOFT, after_version, bindless, instanced};
+use super::edits::{SUN_SOFT, after_version, bindless, instanced, without_sun_soft};
 use super::overrides::{Lookup, Source};
 use super::program::{DeviceOpts, IDS, Id, Key, NO_SWAY, Opts, ResolvedText, Variant, resolve, translate};
 use super::source::get;
@@ -221,6 +221,29 @@ fn the_bindless_rewrite_wants_both_halves() {
     for (v, f) in [("", fs), (vs, "#version 460 core\nuniform sampler2D uTex;\n"), (vs, "flat in int vDraw;\nuniform sampler2D uTex;\n"), (vs, "x")] {
         assert_eq!(bindless(v, f), f);
     }
+}
+
+#[test]
+fn the_shipped_stages_take_the_bindless_rewrite_whole() {
+    let text = |name: &str| get(name, &mut Lines::new());
+    let (lit_vs, lit_fs) = (text("cx_ownlit_v.glsl"), text("cx_ownlit_head.glsl") + &text("cx_material.glsl"));
+    let lit = bindless(&lit_vs, &lit_fs);
+    assert!(lit.contains("CxTexH") && lit.contains("GL_ARB_bindless_texture"));
+    assert!(!lit.contains("uniform sampler2D uTex;") && !lit.contains("uniform sampler2D uAoTex;"));
+    // the unlit stage's vertex half forwards the record index for it; without that on either side the bound sampler stays,
+    // which is what tells a pass to keep binding the diffuse
+    let (vs, fs) = (text("cx_owned_v.glsl"), text("cx_owned_f.glsl"));
+    assert_eq!(bindless(&vs, "void main() { }"), "void main() { }");
+    let plain = bindless(&vs, &fs);
+    assert!(plain.contains("CxTexH") && !plain.contains("uniform sampler2D uTex;"));
+    assert!(bindless(&vs, &fs.replace("flat in int vDraw;", "")).contains("uniform sampler2D uTex;"));
+    assert!(bindless(&vs.replace("flat out int vDraw;", ""), &fs).contains("uniform sampler2D uTex;"));
+}
+
+#[test]
+fn the_soft_sun_comes_out_of_the_lit_stage() {
+    let lit = get("cx_ownlit_fs.glsl", &mut Lines::new());
+    assert!(lit.contains(SUN_SOFT) && !without_sun_soft(&lit).contains(SUN_SOFT));
 }
 
 #[test]

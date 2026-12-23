@@ -212,9 +212,6 @@ internal static unsafe partial class GrassField
     /// <summary>Does this frame take the ground copy: the root tint, or any blade?</summary>
     internal static bool VkWantsGround(in VkFrame f) => Grass.GTint.V > 0f || f.BladeNear + f.BladeFar > 0;
 
-    /// <summary>The samplers the grass stages declare without a binding, on the units GL's build gives them.</summary>
-    internal static readonly IReadOnlyDictionary<string, uint> VkUnits = RustHost.ProgUnits(RustHost.ProgUnitsGrass);
-
     /// <summary>Off-device: the Vulkan vertex text keeps no vertex input and reads every attribute GL's VAO feeds.
     /// Oracle: the embedded GLSL text, whose declarations are matched and whose reads are kept.</summary>
     [SelfCheckSuite(SuitePhase.BeforeServices)]

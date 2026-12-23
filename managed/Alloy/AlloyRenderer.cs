@@ -497,7 +497,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         ForgetTarget();
         PresentTarget.ContextLost();   // #456: names only -- the images died with the device
         GuiPass.ContextLost();
-        VkContentCompile.Clear();
+        RustHost.ContentClear();
         EngineBlockContextLost();
     }
 

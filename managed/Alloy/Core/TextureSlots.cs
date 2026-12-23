@@ -236,7 +236,7 @@ internal static class TextureSlots
     internal const uint LightRec = 26;
 
     /// <summary>The map samplers, in unit order from <see cref="MapBase"/>. This array IS the order
-    /// Rust's binding table (<see cref="VkPrograms.Units"/>) has to give them their bindings in.</summary>
+    /// Rust's binding table (<see cref="RustHost.ProgUnits"/>) has to give them their bindings in.</summary>
     internal static readonly string[] MapSamplers =
         { "uNrmTex", "uSpecTex", "uRoughTex", "uHeightTex", "uIllumTex", "uFlowTex", "uAoTex" };
 
@@ -344,9 +344,8 @@ internal static class TextureSlots
         check.Expect((int)topSky + 1 == Programs.SkyViewUnitsNeed && Programs.SunSoftUnitsNeed < Programs.SkyViewUnitsNeed,
           $"the sky view declares unit {topSky}, so its need is {topSky + 1}; Programs says {Programs.SkyViewUnitsNeed}");
         check.Expect(Programs.LitUnitsNeed < Programs.SunSoftUnitsNeed
-          && ShaderSource.Get(AlloyRenderer.ShdLitFs + ".glsl").Contains(Programs.SunSoftDefine)
-          && !Programs.WithoutSunSoft(litDecls).Contains(Programs.SunSoftDefine),
-          "the soft sun filter is removable: the stage carries the define and Programs.WithoutSunSoft takes it out");
+          && ShaderSource.Get(AlloyRenderer.ShdLitFs + ".glsl").Contains(Programs.SunSoftDefine),
+          "the soft sun filter is removable: the stage carries its define");
         check.Expect(Weather.MapLib.Contains($"layout(binding = {WetMap}) uniform sampler2D uWxMap;")
           && ShaderStages.Source(AlloyRenderer.ShdLitFs).Contains($"layout(binding = {WetMap}) uniform sampler2D uWxMap;")
           && GrassField.EmbeddedFs.Contains($"layout(binding = {WetMap}) uniform sampler2D uWxMap;"),
@@ -437,6 +436,8 @@ internal static class TextureSlots
         check.Expect(ShadowKey == GrassGround && ShadowVis > GbufDepth,
           $"{ShadowVis}/{ShadowKey} the record's units leave the map block");
 
+        Dictionary<string, uint> world = RustHost.ProgUnits(RustHost.ProgUnitsWorld), grass = RustHost.ProgUnits(RustHost.ProgUnitsGrass),
+                                 sky = RustHost.ProgUnits(RustHost.ProgUnitsSky);
         // ...and the units themselves: Rust's table names the samplers the world's stages declare without a binding, and
         // the passes here bind by these constants.
         foreach ((string name, uint unit) in (ReadOnlySpan<(string, uint)>)
@@ -449,19 +450,19 @@ internal static class TextureSlots
                   ("uFlEnvMap", FluidEnv), ("uFlObstacle", FluidObstacle), ("uFlHull", FluidHull), ("uFlSolidDep", FluidSolidDep),
                   ("uFlFlowMap", FluidFlowMap), ("uFlFlowField", FluidFlowField), ("uFlVel", FluidVel), ("uFlNsPres", FluidNsPres),
                   ("uFlNsDiv", FluidNsDiv), ("uFlGroundWet", FluidGroundWet), ("uFlWaterDep", FluidWaterDep), ("uFlWallSlice", FluidWallSlice)])
-            check.Expect(VkPrograms.Units.TryGetValue(name, out uint at) && at == unit, $"Rust's binding table puts {name} on unit {unit}, where the pass binds it");
+            check.Expect(world.TryGetValue(name, out uint at) && at == unit, $"Rust's binding table puts {name} on unit {unit}, where the pass binds it");
         for (int i = 0; i < MapSamplers.Length; i++)
-            check.Expect(VkPrograms.Units.TryGetValue(MapSamplers[i], out uint at) && at == MapBase + (uint)i, $"Rust's binding table puts {MapSamplers[i]} on unit {MapBase + i}");
+            check.Expect(world.TryGetValue(MapSamplers[i], out uint at) && at == MapBase + (uint)i, $"Rust's binding table puts {MapSamplers[i]} on unit {MapBase + i}");
         Dictionary<string, uint> post = RustHost.ProgUnits(RustHost.ProgUnitsPost);
         foreach ((string name, uint unit) in (ReadOnlySpan<(string, uint)>)
                  [("uSrc", PostHdr), ("uHdr", PostHdr), ("uCur", PostHdr), ("uMask", PostHdr), ("texFBColor", PostHdr), ("uBloom", PostBloom),
                   ("uReact", PostReact), ("uWx", PostWx), ("uDepth", PostDepth), ("texFBDepth", PostDepth), ("uOverlay", PostOverlay),
                   ("uHist", PostHist), ("uGlow", PostGlow), ("uVel", PostVel), ("uLut", PostLut), ("uLutPrev", PostLutPrev)])
             check.Expect(post.TryGetValue(name, out uint at) && at == unit, $"Rust's post table puts {name} on unit {unit}");
-        check.Expect(GrassField.VkUnits["uPushTex"] == GrassPush && GrassField.VkUnits["uGround"] == GrassGround && GrassField.VkUnits["uSunDynShadow"] == SunShadowDynGrass,
+        check.Expect(grass["uPushTex"] == GrassPush && grass["uGround"] == GrassGround && grass["uSunDynShadow"] == SunShadowDynGrass,
           "the grass stages' own units are the pass's");
-        check.Expect(VkPrograms.SkyUnits["texUnit1"] == MapBase && VkPrograms.SkyUnits["texUnitNoise"] == (uint)FrameSnapshot.NoiseUnit
-          && VkPrograms.SkyUnits.ContainsKey($"texUnit{AlloyRenderer.MaxEngTex - 1}") && !VkPrograms.SkyUnits.ContainsKey($"texUnit{AlloyRenderer.MaxEngTex}"),
+        check.Expect(sky["texUnit1"] == MapBase && sky["texUnitNoise"] == (uint)FrameSnapshot.NoiseUnit
+          && sky.ContainsKey($"texUnit{AlloyRenderer.MaxEngTex - 1}") && !sky.ContainsKey($"texUnit{AlloyRenderer.MaxEngTex}"),
           "a hosted sky's material units start at the map block and end with the engine's");
         check.Expect(RustHost.P19TailsTexSlotsCheckContract(), "TextureSlots disjointness contract (Rust/Verus verified)");
         check.Expect(MapSamplers.Length == MapCount, $"MapSamplers has {MapSamplers.Length} names for {MapCount} units");

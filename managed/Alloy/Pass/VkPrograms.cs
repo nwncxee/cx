@@ -38,14 +38,6 @@ internal static class VkPrograms
     /// display-space layer.</summary>
     internal static Id Glow(Id id) => id == Id.Fullbright ? Id.FullbrightGlow : Id.LitGlow;
 
-    /// <summary>The binding each sampler these stages declare without a <c>layout(binding)</c> takes -- the one
-    /// table for them: a declaration it does not name is a translation error, not a silent unit 0.</summary>
-    internal static readonly IReadOnlyDictionary<string, uint> Units = RustHost.ProgUnits(RustHost.ProgUnitsWorld);
-
-    /// <summary><see cref="Units"/> plus the material units a hosted sky declares as <c>texUnit1</c> and up, on the
-    /// material-map block from unit 1, where a content stage's <c>texUnit1</c> sits too, and the engine noise.</summary>
-    internal static readonly IReadOnlyDictionary<string, uint> SkyUnits = RustHost.ProgUnits(RustHost.ProgUnitsSky);
-
     /// <summary>Program <paramref name="id"/>'s stages as GL would compile them: the overrides, the program's own edits, the
     /// splice and the sizes. <see cref="VkProgramText.Error"/> says why it has none.</summary>
     internal static VkProgramText Gl(Id id, ExtenderLog? log, bool embeddedOnly = false) => Gl((uint)id, log, embeddedOnly);
@@ -79,40 +71,6 @@ internal static class VkPrograms
     /// <summary>The program translated for Vulkan; <see cref="VkProgramText.Error"/> says why not.</summary>
     internal static VkProgramText Text(Id id, ExtenderLog? log, bool embeddedOnly = false) => Vulkan(id, Gl(id, log, embeddedOnly));
 
-    /// <summary>Content pair <paramref name="feat"/>'s <paramref name="v"/> program translated for Vulkan, from the text
-    /// its GL program compiled (library swaps, then the hosted splice); null when that variant is not built on GL.</summary>
-    internal static VkProgramText? ContentText(int feat, ContentVariant v, int nativeVs, int nativeFs, ExtenderLog? log)
-    {
-        if (ContentPrograms.SplicedTexts(feat, v) is { } spliced)
-        {
-            VkProgramText translated = ContentTranslateSpliced(spliced.Vs, spliced.Fs, v, nativeVs, nativeFs, out bool unitFailed);
-            if (unitFailed && translated.Error != null)
-            {
-                StageResources.Fail(nativeVs, translated.Error, log);
-                StageResources.Fail(nativeFs, translated.Error, log);
-            }
-            return translated;
-        }
-        if (ContentPrograms.Texts(feat, v) is not { } t) return null;
-        return ContentTranslate(t.Vs, t.Fs, v, nativeVs, nativeFs, $"VkPrograms content {feat} {v}", log);
-    }
-
-    /// <summary>Translate already-spliced and token-expanded content texts for Vulkan. Thread-safe: performs no
-    /// engine I/O, logging, or <see cref="StageResources.Fail"/> mutation; sets <paramref name="stageUnitFailed"/>
-    /// when a native stage's image/sampler budget failed so the main thread can stand it down.</summary>
-    internal static VkProgramText ContentTranslateSpliced(string vs, string fs, ContentVariant v, int nativeVs, int nativeFs, out bool stageUnitFailed)
-    {
-        stageUnitFailed = false;
-        if (StageResources.VkUnits(Units, vs + "\n" + fs, nativeVs, nativeFs, StageResources.DrawImgUnits, out string why) is not { } units)
-        {
-            stageUnitFailed = true;
-            return new VkProgramText { Error = why };
-        }
-        // a caster twin draws into a shadow map, which keeps GL's window depth
-        return !Pulled(v) ? VkGlsl.Translate(vs, fs, units, exact: true)
-                          : WorldDepth.Translate(vs, fs, units, pull: true, exact: true);
-    }
-
     /// <summary>The line that has a stage compiled with exact float arithmetic: every float operation's result is
     /// decorated <c>NoContraction</c>, so the driver evaluates it as written. <c>cx_core</c>'s <c>EXACT_PRAGMA</c>
     /// marks a fragment stage translated as <c>exact</c> with it; the toolchain reads it out of the source it compiles.
@@ -121,109 +79,6 @@ internal static class VkPrograms
     /// hard edges where the noise was smooth. The vertex stage stays as it was: its position has to match the depth
     /// twin's.</summary>
     internal const string ExactPragma = "#pragma cx_exact_arithmetic";
-
-    /// <summary>A content pair's <paramref name="v"/> texts, as <see cref="ContentPrograms"/> spliced them, through the
-    /// library swaps and the hosted splice and translated for Vulkan: a caster twin keeps GL's depth, the rest are pulled.</summary>
-    internal static VkProgramText ContentTranslate(string rawVs, string rawFs, ContentVariant v, int nativeVs, int nativeFs, string what, ExtenderLog? log)
-    {
-        string vs = VanillaShader.Finish(ShaderSource.Lib(rawVs, log, what), log, what, true), fs = VanillaShader.Finish(ShaderSource.Lib(rawFs, log, what), log, what, true);
-        if (StageResources.VkUnits(Units, vs + "\n" + fs, nativeVs, nativeFs, StageResources.DrawImgUnits, out string why) is not { } units)
-        {
-            StageResources.Fail(nativeVs, why, log);
-            StageResources.Fail(nativeFs, why, log);
-            return new VkProgramText { Error = why };
-        }
-        // a caster twin draws into a shadow map, which keeps GL's window depth
-        return !Pulled(v) ? VkGlsl.Translate(vs, fs, units, exact: true)
-                          : WorldDepth.Translate(vs, fs, units, pull: true, exact: true);
-    }
-
-    /// <summary>Does a content pair's <paramref name="v"/> program draw wash batches? Every variant but the casters, as
-    /// the table in Rust says for Alloy's own: the depth twin draws the highlight mask too.</summary>
-    internal static bool Pulled(ContentVariant v) => v is not (ContentVariant.Caster or ContentVariant.CasterLayer);
-
-    /// <summary>A hosted sky's two stages as GL would compile them, the binding of every sampler they declare without one, the
-    /// <c>.mtr</c> parameters they read, and why there is no program of them.</summary>
-    internal sealed record SkyPairText(string Vs, string Fs, IReadOnlyDictionary<string, uint> Units, ContentStage.Param[] Params, string? Error);
-
-    /// <summary>The hosted sky's program for content pair (<paramref name="vs"/>/<paramref name="fs"/>), made
-    /// for Vulkan from the same text <see cref="SkyStage"/> builds (native stages under <c>CX_NATIVE</c> with their Vulkan
-    /// images assigned non-colliding units). Null when either content stage is missing; says so in
-    /// <see cref="SkyPairText.Error"/> when a stage or the unit budget refused it.</summary>
-    internal static SkyPairText? SkyPair(string vs, string fs, bool nativeVs, bool nativeFs, int stageVs, int stageFs, ExtenderLog? log)
-    {
-        if (!SkyStage.Texts(vs, fs, nativeVs, nativeFs, out var pair, out _)) return null;
-        string hostVs = vs.Length == 0 ? "" : nativeVs ? StageResources.Prefix + vs : vs;
-        string hostFs = fs.Length == 0 ? "" : nativeFs ? StageResources.Prefix + fs : fs;
-        string label = hostVs.Length > 0 ? $"{hostVs}/{(hostFs.Length > 0 ? hostFs : "stock")}" : hostFs;
-        string what = $"VkPrograms sky {label}";
-        string finalVs = VanillaShader.Finish(ShaderSource.Lib(pair.Vs, log, what), log, what, true);
-        string finalFs = VanillaShader.Finish(ShaderSource.Lib(pair.Fs, log, what), log, what, true);
-        ContentStage.Result? vr = hostVs.Length > 0 ? ContentStage.LastSky(false, hostVs, hostFs) : null;
-        ContentStage.Result? fr = hostFs.Length > 0 ? ContentStage.LastSky(true, hostVs, hostFs) : null;
-        if (vr?.Refused != null || fr?.Refused != null)
-            return new SkyPairText(finalVs, finalFs, SkyUnits, [], vr?.Refused ?? fr?.Refused);
-        ContentStage.Param[] skyParams = (fr ?? vr)?.Params ?? [];
-        IReadOnlyDictionary<string, uint> units = SkyUnits;
-        int sa = nativeVs && stageVs >= 0 ? stageVs : (nativeFs ? stageFs : -1);
-        int sb = nativeVs && stageVs >= 0 && nativeFs && stageFs >= 0 ? stageFs : -1;
-        if (sa >= 0)
-        {
-            if (StageResources.VkUnits(units, finalVs + "\n" + finalFs, sa, sb, StageResources.DrawImgUnits, out string why) is not { } u)
-                return new SkyPairText(finalVs, finalFs, units, skyParams, why);
-            units = u;
-        }
-        return new SkyPairText(finalVs, finalFs, units, skyParams, null);
-    }
-
-    /// <summary><see cref="SkyPair"/> translated for Vulkan.</summary>
-    internal static VkProgramText? SkyText(string vs, string fs, bool nativeVs, bool nativeFs, int stageVs, int stageFs, ExtenderLog? log)
-        => SkyPair(vs, fs, nativeVs, nativeFs, stageVs, stageFs, log) is not { } p ? null
-         : p.Error != null ? new VkProgramText { Error = p.Error } : WorldDepth.Translate(p.Vs, p.Fs, p.Units, exact: true);
-
-    /// <summary>The lit pair a content pair is spliced from on Vulkan: the text GL's lit build compiles, ahead of its
-    /// splice.</summary>
-    internal static (string Vs, string Fs) LitPair(ExtenderLog? log)
-    {
-        VkProgramText t = Gl(Effect.ContentLit, log);
-        return (t.Vs, t.Fs);
-    }
-
-    // One entry owned by the content registry. Always resolve overrides first, including absent,
-    // recently edited, and nested libraries. Only identical resolved text may reuse validation and
-    // the bindless rewrite. No per-material facts, parameters or translated variants are shared.
-    internal sealed record CheckedLit(string EmbeddedVs, string EmbeddedFs, string Vs, string Fs, string BoundFs);
-
-    internal static (string Vs, string Fs) ReuseLitPair(ExtenderLog? log, ref CheckedLit? previous)
-    {
-        string embV = ShaderStages.Source(AlloyRenderer.ShdLitVs);
-        string embF = ShaderStages.Source(AlloyRenderer.ShdLitFs);
-        const string What = "VkPrograms content lit pair";
-        (string? ov, string? of, bool staged) = RustHost.ShdPair(AlloyRenderer.ShdLitVs, embV, AlloyRenderer.ShdLitFs, embF,
-                                                                 What, quiet: log == null, check: false);
-        string v = ov ?? embV, f = of ?? embF;
-        bool stock = !staged;
-        if (stock && previous is { } hit && ReferenceEquals(embV, hit.EmbeddedVs) && ReferenceEquals(embF, hit.EmbeddedFs)
-            && v == hit.Vs && f == hit.Fs)
-            return (hit.Vs, hit.BoundFs);
-
-        previous = null;
-        if (!RustHost.ShdBlocksSafe(embV, v) || !RustHost.ShdBlocksSafe(embF, f))
-        {
-            log?.Info($"{What}: an override .shd reads a uniform block's terms outside the block -- building the embedded default");
-            return (embV, AlloyRenderer.BindlessFs(embV, embF));
-        }
-        if (!stock) return (v, f);
-        string bound = AlloyRenderer.BindlessFs(v, f);
-        if (v.Length + f.Length <= 1024 * 1024) previous = new(embV, embF, v, f, bound);
-        return (v, bound);
-    }
-
-    /// <summary>Run the vanilla splice over a content pair's spliced texts and return the expanded halves so
-    /// every variant reuses them without re-running <see cref="ShaderSource.Lib"/> or <see cref="VanillaShader.Splice"/>.</summary>
-    internal static (string Vs, string Fs) Splice(string vs, string fs, ExtenderLog? log, string what)
-        => (VanillaShader.Finish(ShaderSource.Lib(vs, log, what), log, what, true),
-            VanillaShader.Finish(ShaderSource.Lib(fs, log, what), log, what, true));
 
     /// <summary>A sky stage that samples its material's engine textures and the engine noise translates: units 3..9
     /// for <c>texUnit1..7</c>, 20..22 for <c>texUnit8..10</c>, and 15 for noise. Oracle: the hand-written fixture and
@@ -235,7 +90,7 @@ internal static class VkPrograms
                         + "uniform sampler2D texUnit7;\nuniform sampler2D texUnit8;\nuniform sampler2D texUnit10;\nuniform sampler2D texUnitNoise;\n"
                         + "void main() { o = texture(texUnit1, vUV) + texture(texUnit3, vUV) + texture(texUnit7, vUV)"
                         + " + texture(texUnit8, vUV) + texture(texUnit10, vUV) + texture(texUnitNoise, vUV); }\n";
-        VkProgramText t = VkGlsl.Translate(Vs, Fs, SkyUnits);
+        VkProgramText t = VkGlsl.Translate(Vs, Fs, RustHost.ProgUnits(RustHost.ProgUnitsSky));
         check.Expect(t.Error == null, $"a sky stage's texUnit1..10 and texUnitNoise have units ({t.Error})");
         check.Expect(t.Opaques.Exists(o => o.Name == "texUnitNoise" && o.Binding == 15), "texUnitNoise sits on unit 15");
         check.Expect(t.Opaques.Exists(o => o.Name == "texUnit1" && o.Binding == 3) && t.Opaques.Exists(o => o.Name == "texUnit3" && o.Binding == 5)
@@ -413,7 +268,7 @@ internal static class VkPrograms
         byte[]? oitCsSpv = VulkanToolchain.Compile(VkBackend.Translate(oitCsSrc), "vk oit resolve compute check",
                                                    ShaderStage.Compute, out string oitCsErr);
         check.Expect(oitCsSpv != null, $"cx_oitresolve_cs translates and compiles to SPIR-V ({oitCsErr})");
-        ContentVariants(check, log);
+        ContentVariants(check);
         SkyVariants(check, log);
         VkProgramText splashCs = SlotPrograms.Text(RustHost.PassOwned, (uint)ProgOwned.SplashPre, default, live: true);
         check.Expect(splashCs.Error == null && splashCs.Loose.Exists(m => m.Name == "uWxViz"),
@@ -427,29 +282,16 @@ internal static class VkPrograms
         log.Info(check.Ok ? $"VkPrograms.SelfCheck: passed -- loose members {string.Join(", ", counts)}" : "VkPrograms.SelfCheck: FAILED");
     }
 
-    /// <summary>A content pair with both halves its own, spliced from the lit pair as the pair build splices it, compiles
-    /// in all five variants, and every vertex stage but the casters' is pulled. Oracles: shaderc; the table written here.</summary>
-    private static void ContentVariants(Checker check, ExtenderLog log)
+    /// <summary>A content pair with both halves its own compiles in all five variants, and every vertex stage but the casters'
+    /// is pulled. Oracles: shaderc; the table written here.</summary>
+    private static void ContentVariants(Checker check)
     {
-        (string litVs, string litFs) = LitPair(log);
-        string? vs = ContentPrograms.WithRegion(litVs, ContentPrograms.VsLib, VanillaShader.ContentVsMark, "cx_fixvs", "cx_fixture", ContentPrograms.VsStub);
-        string? fs = ContentPrograms.WithRegion(litFs, ContentPrograms.FsLib, VanillaShader.ContentMark, "cx_fixture", "cx_fixvs", ContentPrograms.RegionStub);
-        check.Expect(vs != null && fs != null, "the lit pair carries both content regions");
-        if (vs == null || fs == null) return;
-        vs = ShaderStages.AfterVersion(vs, AlloyRenderer.BindlessPrologue);
-        var variants = new List<(ContentVariant V, bool Pulled, string Vs, string Fs)> { (ContentVariant.Forward, true, vs, fs) };
-        foreach (var (_, tv, tf, slot) in ContentPrograms.Twins(vs, fs, forwardOnly: false, ownDepth: true))
-            variants.Add(slot switch
-            {
-                1 => (ContentVariant.Deferred, true, tv, tf),
-                2 => (ContentVariant.Depth, true, tv, tf),
-                3 => (ContentVariant.Caster, false, tv, tf),
-                _ => (ContentVariant.CasterLayer, false, tv, tf),
-            });
-        check.Expect(variants.Count == 5, $"a pair with its own depth has a forward program and four twins, not {variants.Count}");
-        foreach ((ContentVariant v, bool pulled, string cvs, string cfs) in variants)
+        VkProgramText[] made = HostedFixture.Pair("cx_fixvs", "cx_fixture", ContentStage.FixtureText);
+        check.Expect(made.Length == 5, $"a pair with its own depth has a forward program and four twins, not {made.Length}");
+        foreach ((ContentVariant v, bool pulled) in (ReadOnlySpan<(ContentVariant, bool)>)[(ContentVariant.Forward, true), (ContentVariant.Deferred, true),
+                     (ContentVariant.Depth, true), (ContentVariant.Caster, false), (ContentVariant.CasterLayer, false)])
         {
-            VkProgramText t = ContentTranslate(cvs, cfs, v, -1, -1, $"VkPrograms content fixture {v}", log);
+            VkProgramText t = made[(int)v];
             if (!VkGlsl.Compiles(check, $"VkPrograms content fixture {v}", t)) continue;
             check.Expect(t.Vs.Contains("cxPullMain();", StringComparison.Ordinal) == pulled,
                 $"the content {v} vertex stage {(pulled ? "is" : "is not")} pulled toward the eye");
@@ -459,57 +301,19 @@ internal static class VkPrograms
         // cx_host_f, content programs (Forward, Deferred, Depth, CasterLayer) must still compile cleanly without
         // colliding with cx_content_f's ApplyTargetGroundHighlighting stub.
         const string ServerTarget = "void ApplyTargetGroundHighlighting(inout vec4 FragmentColor) { FragmentColor.rgb *= 1.0; }\n";
-        string? adapter = TargetOverride.Adapter(ServerTarget, null);
-        check.Expect(adapter != null, "TargetOverride adapts a stock-signature inc_target.shd");
-        if (adapter != null)
-        {
-            string splicedFs = fs;
-            int ovAt = splicedFs.IndexOf(VanillaShader.Override + TargetOverride.Resref, StringComparison.Ordinal);
-            int ovEnd = ovAt < 0 ? -1 : splicedFs.IndexOf("// $VANILLA-END", ovAt, StringComparison.Ordinal);
-            check.Expect(ovAt >= 0 && ovEnd > ovAt, "lit fragment stage carries the inc_target override region");
-            if (ovAt >= 0 && ovEnd > ovAt)
-            {
-                int ovEol = splicedFs.IndexOf('\n', ovAt);
-                splicedFs = splicedFs[..(ovEol + 1)] + ServerTarget + adapter + splicedFs[ovEnd..];
-                VkProgramText fwdWithTarget = ContentTranslate(vs, splicedFs, ContentVariant.Forward, -1, -1,
-                                                               "VkPrograms content fixture with inc_target Forward", log);
-                VkGlsl.Compiles(check, "VkPrograms content fixture with server inc_target Forward", fwdWithTarget);
-            }
-        }
+        check.Expect(TargetOverride.Adapter(ServerTarget, null) != null, "TargetOverride adapts a stock-signature inc_target.shd");
+        VkProgramText under = HostedFixture.Pair("cx_fixvs", "cx_fixture", n => n == TargetOverride.Resref ? ServerTarget : ContentStage.FixtureText(n),
+                                                 server: true)[(int)ContentVariant.Forward];
+        check.Expect(under.Fs.Contains("FragmentColor.rgb *= 1.0;", StringComparison.Ordinal), "lit fragment stage carries the inc_target override region");
+        VkGlsl.Compiles(check, "VkPrograms content fixture with server inc_target Forward", under);
     }
 
-    /// <summary>Hosted sky pairs -- custom VS+FS, stock VS + custom FS, and a native HDR sky naming a
-    /// <c>cx_image</c> -- translate through <see cref="ContentStage"/>, compile to valid SPIR-V, match custom
-    /// varyings by location, bind <c>CxPass</c>/<c>CxEngine</c>/<c>CxLoose</c>, and keep all <c>cxSkyP*</c>/<c>cxSkyOn*</c>
-    /// members in the compiled loose layout.</summary>
+    /// <summary>Hosted sky pairs -- custom VS+FS, stock VS + custom FS, and a native HDR sky naming a <c>cx_image</c> --
+    /// compile to valid SPIR-V, match custom varyings by location, bind <c>CxPass</c>/<c>CxEngine</c>/<c>CxLoose</c>, and keep
+    /// all <c>cxSkyP*</c>/<c>cxSkyOn*</c> members in the compiled loose layout.</summary>
     private static void SkyVariants(Checker check, ExtenderLog log)
     {
-        string litVs = ShaderStages.Source(AlloyRenderer.ShdLitVs);
-        string? skyVsHost = ContentPrograms.WithRegion(litVs, ContentPrograms.VsLib, VanillaShader.SkyVsMark,
-                                                       "cx_fixskyv", "cx_fixskyf", ContentPrograms.VsStub);
-        string skyFsBase = ShaderStages.Source(SkyStage.ShdFs);
-        int fsMark = skyFsBase.IndexOf("// $VANILLA-MAIN $SKYFS$", StringComparison.Ordinal);
-        check.Expect(skyVsHost != null && fsMark >= 0, "cx_ownlit_vs and cx_sky_fs carry sky host brackets");
-        if (skyVsHost == null || fsMark < 0) return;
-
-        int vsAt = skyVsHost.IndexOf(VanillaShader.SkyVsMark, StringComparison.Ordinal);
-        int vsEnd = skyVsHost.IndexOf("// $VANILLA-END", vsAt, StringComparison.Ordinal);
-        string skyAhead = skyFsBase[..fsMark];
-        int fsEnd = skyFsBase.IndexOf("// $VANILLA-END", fsMark, StringComparison.Ordinal);
-        ContentStage.Result vr = ContentStage.Translate("cx_fixskyv", false, ContentStage.FixtureText, AlloyRenderer.ContentEnvVs,
-                                                        "", skyVsHost[..vsAt], 8193, 37, partner: "cx_fixskyf", sky: true);
-        ContentStage.Result fr = ContentStage.Translate("cx_fixskyf", true, ContentStage.FixtureText, AlloyRenderer.SkyEnvFs,
-                                                        "", skyAhead, 8193, 37, vr.Refused == null ? vr : null, "cx_fixskyv", sky: true);
-        check.Expect(vr.Refused == null && fr.Refused == null, $"sky fixture translation failed: {vr.Refused ?? fr.Refused}");
-        if (vr.Refused != null || fr.Refused != null) return;
-
-        string fullVs = ShaderStages.AfterVersion(
-            string.Concat(skyVsHost.AsSpan(0, vsAt), VanillaShader.SkyVsMark + "cx_fixskyv cx_fixskyf\n", vr.Host, skyVsHost.AsSpan(vsEnd)),
-            AlloyRenderer.BindlessPrologue);
-        string fullFs = string.Concat(skyAhead, VanillaShader.SkyMark + "cx_fixskyf cx_fixskyv\n", fr.Host, skyFsBase.AsSpan(fsEnd));
-        string pairVs = RustHost.ShdTokens(ShaderSource.Lib(fullVs, log, "VkPrograms sky pair"));
-        string pairFs = RustHost.ShdTokens(ShaderSource.Lib(fullFs, log, "VkPrograms sky pair"));
-        VkProgramText pairT = WorldDepth.Translate(pairVs, pairFs, SkyUnits);
+        VkProgramText pairT = HostedFixture.Sky("cx_fixskyv", "cx_fixskyf", false, ContentStage.FixtureText, log);
         var spirv = new Dictionary<ShaderStage, byte[]>();
         if (VkGlsl.Compiles(check, "VkPrograms sky fixture (custom vs+fs)", pairT, spirv))
         {
@@ -535,45 +339,33 @@ internal static class VkPrograms
                 foreach (uint bound in Bindings(spirv[sk]))
                     check.Expect(pairT.Opaques.Exists(o => o.Set == 0 && Shifted(o) == bound),
                         $"sky fixture {sk} binding {bound} exists in Opaques");
-            // Oracle: the SPIR-V specification's NoContraction (42). The fixture's stage as translated carries none;
-            // marked as a server's stage is, its float arithmetic carries it and the vertex stage is untouched.
-            int plain = Decorated(spirv[ShaderStage.Fragment], DecorationNoContraction);
-            VkProgramText marked = WorldDepth.Translate(pairVs, pairFs, SkyUnits, exact: true);
-            var exactSpv = new Dictionary<ShaderStage, byte[]>();
-            if (VkGlsl.Compiles(check, "VkPrograms sky fixture (exact arithmetic)", marked, exactSpv))
+            // Oracle: the SPIR-V specification's NoContraction (42). A server's stage carries the mark, so its float
+            // arithmetic does; the same stage without its mark carries none, and the vertex stage has no mark.
+            byte[]? unmarked = VulkanToolchain.Compile(VkBackend.Translate(pairT.Fs.Replace(ExactPragma + "\n", "", StringComparison.Ordinal)),
+                                                       "VkPrograms sky fixture (as it regroups)", ShaderStage.Fragment, out string err);
+            check.Expect(unmarked != null, $"the sky fixture compiles without its mark ({err})");
+            if (unmarked != null)
             {
-                int exact = Decorated(exactSpv[ShaderStage.Fragment], DecorationNoContraction);
-                check.Expect(plain == 0 && exact > 0 && marked.Vs == pairT.Vs && marked.Fs.Contains(ExactPragma, StringComparison.Ordinal),
+                int plain = Decorated(unmarked, DecorationNoContraction), exact = Decorated(spirv[ShaderStage.Fragment], DecorationNoContraction);
+                check.Expect(plain == 0 && exact > 0 && !pairT.Vs.Contains(ExactPragma, StringComparison.Ordinal) && pairT.Fs.Contains(ExactPragma, StringComparison.Ordinal),
                     $"a server's sky stage compiles with exact arithmetic: {exact} NoContraction result(s), {plain} unmarked");
-                check.Expect(exactSpv[ShaderStage.Fragment].Length == spirv[ShaderStage.Fragment].Length + exact * 12,
+                check.Expect(spirv[ShaderStage.Fragment].Length == unmarked.Length + exact * 12,
                     "exact arithmetic adds its decorations and nothing else to the module");
             }
         }
 
-        ContentStage.Result stockFr = ContentStage.Translate("cx_fixskyf", true, ContentStage.FixtureText, AlloyRenderer.SkyEnvFs,
-                                                             "", skyAhead, 8193, 37, null, "", sky: true);
-        string stockFs = string.Concat(skyAhead, VanillaShader.SkyMark + "cx_fixskyf\n", stockFr.Host, skyFsBase.AsSpan(fsEnd));
-        VkProgramText stockT = WorldDepth.Translate(RustHost.ShdTokens(ShaderSource.Lib(ShaderStages.Source(AlloyRenderer.ShdFullbrightVs), log, "VkPrograms sky stock")),
-                                                    RustHost.ShdTokens(ShaderSource.Lib(stockFs, log, "VkPrograms sky stock")), SkyUnits);
-        VkGlsl.Compiles(check, "VkPrograms sky fixture (stock vs)", stockT);
+        VkGlsl.Compiles(check, "VkPrograms sky fixture (stock vs)", HostedFixture.Sky("", "cx_fixskyf", false, ContentStage.FixtureText, log));
 
         const string NatShd = "#pragma cx_image uSkyLut tex2d 16 16 rgba16f\n"
                             + "layout(rgba16f) uniform writeonly image2D uSkyLut;\n"
                             + "void main() { gl_FragColor = vec4(1.0, 0.5, 0.25, 1.0) + vec4(lightAreaDiffuse, 0.0); }\n";
-        ContentStage.Result natFr = ContentStage.Translate("cx_sc_nat_sky", true, n => n == "cx_sc_nat_sky" ? NatShd : null,
-                                                           AlloyRenderer.SkyEnvFs, "", skyAhead, 8193, 37, sky: true);
-        string natFs = ShaderStages.WithDefine(
-            string.Concat(skyAhead, VanillaShader.SkyMark + "cx_sc_nat_sky\n", natFr.Host, skyFsBase.AsSpan(fsEnd)),
-            StageResources.NativeDefine);
-        var natUnits = new Dictionary<string, uint>(SkyUnits) { ["uSkyLut"] = TextureSlots.ResourceBase };
-        VkProgramText natT = WorldDepth.Translate(RustHost.ShdTokens(ShaderSource.Lib(ShaderStages.Source(AlloyRenderer.ShdFullbrightVs), log, "VkPrograms sky native")),
-                                                  RustHost.ShdTokens(ShaderSource.Lib(natFs, log, "VkPrograms sky native")), natUnits);
+        VkProgramText natT = HostedFixture.Sky("", "sc_nat_sky", true, n => n == "cx_sc_nat_sky" ? NatShd : null, log);
         var natSpv = new Dictionary<ShaderStage, byte[]>();
         if (VkGlsl.Compiles(check, "VkPrograms sky native fixture", natT, natSpv))
         {
-            check.Expect(natT.Opaques.Exists(o => o.Name == "uSkyLut" && o.Kind == VkBindKind.StorageImage && o.Binding == TextureSlots.ResourceBase)
+            check.Expect(natT.Opaques.Exists(o => o.Name == "uSkyLut" && o.Kind == VkBindKind.StorageImage && o.Binding == 0)
                       && natT.Opaques.Exists(o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Pass),
-                "native sky keeps cx_image binding at ResourceBase and CxPass binding");
+                "native sky keeps its cx_image on the first storage image a draw has free and CxPass binding");
             foreach (ShaderStage sk in (ReadOnlySpan<ShaderStage>)[ShaderStage.Vertex, ShaderStage.Fragment])
                 foreach (uint bound in Bindings(natSpv[sk]))
                     check.Expect(natT.Opaques.Exists(o => o.Set == 0 && Shifted(o) == bound),

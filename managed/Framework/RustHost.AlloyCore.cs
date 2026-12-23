@@ -25,67 +25,6 @@ internal struct RustP17AcBuildVersion
     public int Revision;
 }
 
-/// <summary>Extracted stage facts matching `cx_core::alloy_core_stages::StageFacts`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP17AcStageFacts
-{
-    public byte HasMain;
-    public byte PassBuiltins;
-    public byte ReadsPlt;
-    public byte ReadsLights;
-    public byte Cuts;
-    public byte NoKeyhole;
-    public byte SelfIllum;
-    public byte WritesDepth;
-    public byte EnvStage;
-    private byte _p0, _p1, _p2;
-    public uint MapSlotBits;
-}
-
-/// <summary>Metadata from `cxrs_p17_ac_split_main` matching `P17AcSplitMeta`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP17AcSplitMeta
-{
-    public byte Post;
-    public byte AlphaPost;
-    public byte UnlitPost;
-    public byte SetsAlpha;
-    public byte Cuts;
-    public byte HasRefused;
-    public byte SelfIllum;
-    private byte _p0;
-    public uint NoteCount;
-}
-
-/// <summary>Decoded result of `RustHost.P17AcSplitMain`.</summary>
-internal sealed class RustP17AcSplitResult
-{
-    public string Text = "";
-    public bool Post, AlphaPost, UnlitPost, SetsAlpha, Cuts, SelfIllum;
-    public string? Refused;
-    public readonly List<string> Notes = new();
-}
-
-/// <summary>`#include` span matching `cx_core::alloy_core_stages::IncludeSpan`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP17AcIncludeSpan
-{
-    public byte Found;
-    private byte _p0, _p1, _p2;
-    public uint NameStart;
-    public uint NameLen;
-}
-
-/// <summary>Library region span matching `cx_core::alloy_core_stages::LibRegionSpan`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP17AcLibRegion
-{
-    public byte Found;
-    private byte _p0, _p1, _p2;
-    public uint OpenStart;
-    public uint CloseEnd;
-}
-
 /// <summary>Content pair flags snapshot matching `cx_core::alloy_core_stages::ContentPairFlags`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustP17AcPairFlags
@@ -219,8 +158,6 @@ internal unsafe struct RustP17AcImpCore
 public static unsafe partial class RustHost
 {
     // ---- Shared constants ----
-    internal const uint P17AcCxDefAlloy = 1;
-    internal const uint P17AcCxDefSelfIllum = 2;
 
     internal const byte P17AcTwinDeferred = 1;
     internal const byte P17AcTwinDepth = 2;
@@ -257,91 +194,13 @@ public static unsafe partial class RustHost
         }
     }
 
-    private static byte[] TakeP17AcBytes(RustP17AcBuf buf)
-    {
-        try
-        {
-            if (buf.Ptr == null || buf.Len == 0 || buf.Len > (nuint)int.MaxValue) return [];
-            var dst = new byte[(int)buf.Len];
-            new ReadOnlySpan<byte>(buf.Ptr, (int)buf.Len).CopyTo(dst);
-            return dst;
-        }
-        finally
-        {
-            cxrs_p17_ac_buf_free(buf.Ptr, buf.Len, buf.Cap);
-        }
-    }
-
     // ---- 1. ContentStage / Split / Text ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_ac_parse_build_version(byte* ptr, nuint len, RustP17AcBuildVersion* outVer);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_blank_comments(byte* ptr, nuint len, RustP17AcBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_strip_comments_to_space(byte* ptr, nuint len, RustP17AcBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_strip_directives(byte* ptr, nuint len, RustP17AcBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_strip_line_comments(byte* ptr, nuint len, byte* inBlock, RustP17AcBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_p17_ac_brace_delta(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_p17_ac_keyholing_value(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern uint cxrs_p17_ac_map_slot_bits(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern uint cxrs_p17_ac_defined_cx_mask(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_keeps_alpha(byte* ptr, nuint len, nuint at);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_writes_alpha(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_stage_facts(
-        byte* textPtr, nuint textLen, byte* flatPtr, nuint flatLen, byte fragment, byte sky, RustP17AcStageFacts* outFacts);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_stage_branch(byte* ptr, nuint len, byte fragment, RustP17AcBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_alloy_branch(byte* ptr, nuint len, uint cxMask, RustP17AcBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_ac_stock_shaped(byte* ptr, nuint len, byte fragment);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_unshadow(byte* ptr, nuint len, RustP17AcBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_to_working_colour(
-        byte* ptr, nuint len, byte* targetPtr, nuint targetLen, byte hasTarget, RustP17AcBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_indexed_rewrite(
-        byte* textPtr, nuint textLen, byte* identPtr, nuint identLen, byte* callPtr, nuint callLen, RustP17AcBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_own_copies(
-        byte* textPtr, nuint textLen, byte* aheadPtr, nuint aheadLen, RustP17AcBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_split_main(
-        byte* ptr, nuint len, byte readsLights, byte writesDepth, RustP17AcSplitMeta* outMeta, RustP17AcBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p17_ac_include_allowed(
-        nuint depth, nuint count, byte isCycle, nuint maxDepth, nuint maxIncludes);
 
     internal static (int Version, int Revision) P17AcParseBuildVersion(string name)
     {
@@ -353,128 +212,6 @@ public static unsafe partial class RustHost
         return (bv.Version, bv.Revision);
     }
 
-    internal static string P17AcBlankComments(string text)
-    {
-        if (string.IsNullOrEmpty(text)) return "";
-        byte[] bytes = Encoding.UTF8.GetBytes(text);
-        RustP17AcBuf buf = default;
-        fixed (byte* p = bytes)
-            if (cxrs_p17_ac_blank_comments(p, (nuint)bytes.Length, &buf) == 0) return text;
-        return TakeP17AcString(buf);
-    }
-
-    internal static string P17AcStripCommentsToSpace(string text)
-    {
-        if (string.IsNullOrEmpty(text)) return "";
-        byte[] bytes = Encoding.UTF8.GetBytes(text);
-        RustP17AcBuf buf = default;
-        fixed (byte* p = bytes)
-            if (cxrs_p17_ac_strip_comments_to_space(p, (nuint)bytes.Length, &buf) == 0) return text;
-        return TakeP17AcString(buf);
-    }
-
-    internal static string P17AcStripDirectives(string text)
-    {
-        if (string.IsNullOrEmpty(text)) return "";
-        byte[] bytes = Encoding.UTF8.GetBytes(text);
-        RustP17AcBuf buf = default;
-        fixed (byte* p = bytes)
-            if (cxrs_p17_ac_strip_directives(p, (nuint)bytes.Length, &buf) == 0) return text;
-        return TakeP17AcString(buf);
-    }
-
-    internal static string P17AcStripLineComments(string line, ref bool inBlock)
-    {
-        byte[] bytes = Encoding.UTF8.GetBytes(line);
-        byte blk = inBlock ? (byte)1 : (byte)0;
-        RustP17AcBuf buf = default;
-        fixed (byte* p = bytes)
-            if (cxrs_p17_ac_strip_line_comments(p, (nuint)bytes.Length, &blk, &buf) == 0) return line;
-        inBlock = blk != 0;
-        return TakeP17AcString(buf);
-    }
-
-    internal static int P17AcBraceDelta(string code)
-    {
-        if (string.IsNullOrEmpty(code)) return 0;
-        byte[] bytes = Encoding.UTF8.GetBytes(code);
-        fixed (byte* p = bytes)
-            return cxrs_p17_ac_brace_delta(p, (nuint)bytes.Length);
-    }
-
-    internal static int P17AcKeyholingValue(string flat)
-    {
-        if (string.IsNullOrEmpty(flat)) return -1;
-        byte[] bytes = Encoding.UTF8.GetBytes(flat);
-        fixed (byte* p = bytes)
-            return cxrs_p17_ac_keyholing_value(p, (nuint)bytes.Length);
-    }
-
-    internal static int P17AcMapSlotBits(string flat)
-    {
-        if (string.IsNullOrEmpty(flat)) return 0;
-        byte[] bytes = Encoding.UTF8.GetBytes(flat);
-        fixed (byte* p = bytes)
-            return (int)cxrs_p17_ac_map_slot_bits(p, (nuint)bytes.Length);
-    }
-
-    internal static uint P17AcDefinedCxMask(string defs)
-    {
-        if (string.IsNullOrEmpty(defs)) return 0;
-        byte[] bytes = Encoding.UTF8.GetBytes(defs);
-        fixed (byte* p = bytes)
-            return cxrs_p17_ac_defined_cx_mask(p, (nuint)bytes.Length);
-    }
-
-    internal static bool P17AcKeepsAlpha(string flat, int at)
-    {
-        if (string.IsNullOrEmpty(flat) || at < 0 || at >= flat.Length) return false;
-        byte[] bytes = Encoding.UTF8.GetBytes(flat);
-        int byteAt = Encoding.UTF8.GetByteCount(flat.AsSpan(0, at));
-        fixed (byte* p = bytes)
-            return cxrs_p17_ac_keeps_alpha(p, (nuint)bytes.Length, (nuint)byteAt) != 0;
-    }
-
-    internal static bool P17AcWritesAlpha(string flat)
-    {
-        if (string.IsNullOrEmpty(flat)) return false;
-        byte[] bytes = Encoding.UTF8.GetBytes(flat);
-        fixed (byte* p = bytes)
-            return cxrs_p17_ac_writes_alpha(p, (nuint)bytes.Length) != 0;
-    }
-
-    internal static RustP17AcStageFacts P17AcStageFacts(string text, string flat, bool fragment, bool sky)
-    {
-        byte[] tb = Encoding.UTF8.GetBytes(text);
-        byte[] fb = Encoding.UTF8.GetBytes(flat);
-        RustP17AcStageFacts f = default;
-        fixed (byte* tp = tb)
-        fixed (byte* fp = fb)
-            cxrs_p17_ac_stage_facts(tp, (nuint)tb.Length, fp, (nuint)fb.Length,
-                fragment ? (byte)1 : (byte)0, sky ? (byte)1 : (byte)0, &f);
-        return f;
-    }
-
-    internal static string P17AcStageBranch(string text, bool fragment)
-    {
-        if (string.IsNullOrEmpty(text)) return text;
-        byte[] bytes = Encoding.UTF8.GetBytes(text);
-        RustP17AcBuf buf = default;
-        fixed (byte* p = bytes)
-            if (cxrs_p17_ac_stage_branch(p, (nuint)bytes.Length, fragment ? (byte)1 : (byte)0, &buf) == 0) return text;
-        return TakeP17AcString(buf);
-    }
-
-    internal static string P17AcAlloyBranch(string text, uint cxMask)
-    {
-        if (string.IsNullOrEmpty(text)) return text;
-        byte[] bytes = Encoding.UTF8.GetBytes(text);
-        RustP17AcBuf buf = default;
-        fixed (byte* p = bytes)
-            if (cxrs_p17_ac_alloy_branch(p, (nuint)bytes.Length, cxMask, &buf) == 0) return text;
-        return TakeP17AcString(buf);
-    }
-
     internal static bool P17AcStockShaped(string text, bool fragment)
     {
         if (string.IsNullOrEmpty(text)) return false;
@@ -483,107 +220,10 @@ public static unsafe partial class RustHost
             return cxrs_p17_ac_stock_shaped(p, (nuint)bytes.Length, fragment ? (byte)1 : (byte)0) != 0;
     }
 
-    internal static string P17AcUnshadow(string text)
-    {
-        if (string.IsNullOrEmpty(text)) return text;
-        byte[] bytes = Encoding.UTF8.GetBytes(text);
-        RustP17AcBuf buf = default;
-        fixed (byte* p = bytes)
-            if (cxrs_p17_ac_unshadow(p, (nuint)bytes.Length, &buf) == 0) return text;
-        return TakeP17AcString(buf);
-    }
-
-    internal static string P17AcToWorkingColour(string text, string? target)
-    {
-        if (string.IsNullOrEmpty(text)) return text;
-        byte[] bytes = Encoding.UTF8.GetBytes(text);
-        byte[] tbytes = target != null ? Encoding.UTF8.GetBytes(target) : [];
-        RustP17AcBuf buf = default;
-        fixed (byte* p = bytes)
-        fixed (byte* tp = tbytes)
-            if (cxrs_p17_ac_to_working_colour(
-                    p, (nuint)bytes.Length, tp, (nuint)tbytes.Length, target != null ? (byte)1 : (byte)0, &buf) == 0)
-                return text;
-        return TakeP17AcString(buf);
-    }
-
-    internal static string P17AcIndexedRewrite(string text, string ident, string callPrefix)
-    {
-        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(ident)) return text;
-        byte[] tb = Encoding.UTF8.GetBytes(text);
-        byte[] ib = Encoding.UTF8.GetBytes(ident);
-        byte[] cb = Encoding.UTF8.GetBytes(callPrefix);
-        RustP17AcBuf buf = default;
-        fixed (byte* tp = tb)
-        fixed (byte* ip = ib)
-        fixed (byte* cp = cb)
-            if (cxrs_p17_ac_indexed_rewrite(
-                    tp, (nuint)tb.Length, ip, (nuint)ib.Length, cp, (nuint)cb.Length, &buf) == 0)
-                return text;
-        return TakeP17AcString(buf);
-    }
-
-    internal static string P17AcOwnCopies(string text, string ahead)
-    {
-        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(ahead)) return text;
-        byte[] tb = Encoding.UTF8.GetBytes(text);
-        byte[] ab = Encoding.UTF8.GetBytes(ahead);
-        RustP17AcBuf buf = default;
-        fixed (byte* tp = tb)
-        fixed (byte* ap = ab)
-            if (cxrs_p17_ac_own_copies(tp, (nuint)tb.Length, ap, (nuint)ab.Length, &buf) == 0)
-                return text;
-        return TakeP17AcString(buf);
-    }
-
-    internal static RustP17AcSplitResult P17AcSplitMain(string text, bool readsLights, bool writesDepth)
-    {
-        var r = new RustP17AcSplitResult { Text = text };
-        byte[] tb = Encoding.UTF8.GetBytes(text);
-        RustP17AcSplitMeta meta = default;
-        RustP17AcBuf buf = default;
-        fixed (byte* tp = tb)
-            if (cxrs_p17_ac_split_main(
-                    tp, (nuint)tb.Length, readsLights ? (byte)1 : (byte)0, writesDepth ? (byte)1 : (byte)0, &meta, &buf) == 0)
-                return r;
-        byte[] payload = TakeP17AcBytes(buf);
-        int off = 0;
-        static string ReadStr(byte[] src, ref int pos)
-        {
-            if (pos < 0 || pos > src.Length - 4) return "";
-            int n = (int)BinaryPrimitives.ReadUInt32LittleEndian(src.AsSpan(pos, 4));
-            pos += 4;
-            if (n < 0 || n > src.Length - pos) { pos = src.Length; return ""; }
-            string s = Encoding.UTF8.GetString(src, pos, n);
-            pos += n;
-            return s;
-        }
-        r.Text = ReadStr(payload, ref off);
-        r.Post = meta.Post != 0;
-        r.AlphaPost = meta.AlphaPost != 0;
-        r.UnlitPost = meta.UnlitPost != 0;
-        r.SetsAlpha = meta.SetsAlpha != 0;
-        r.Cuts = meta.Cuts != 0;
-        r.SelfIllum = meta.SelfIllum != 0;
-        if (meta.HasRefused != 0) r.Refused = ReadStr(payload, ref off);
-        for (uint i = 0; i < meta.NoteCount; i++) r.Notes.Add(ReadStr(payload, ref off));
-        return r;
-    }
-
-    internal static bool P17AcIncludeAllowed(int depth, int count, bool isCycle, int maxDepth, int maxIncludes)
-        => depth >= 0 && count >= 0 && maxDepth > 0 && maxIncludes > 0
-        && cxrs_p17_ac_include_allowed((nuint)depth, (nuint)count, isCycle ? (byte)1 : (byte)0, (nuint)maxDepth, (nuint)maxIncludes) != 0;
-
     // ---- 2. VanillaShader ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_ac_has_splice(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_has_main_out(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_parse_include_line(byte* ptr, nuint len, RustP17AcIncludeSpan* outSpan);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_ac_gl_depth(byte* ptr, nuint len, RustP17AcBuf* outBuf);
@@ -594,25 +234,6 @@ public static unsafe partial class RustHost
         byte[] bytes = Encoding.UTF8.GetBytes(src);
         fixed (byte* p = bytes)
             return cxrs_p17_ac_has_splice(p, (nuint)bytes.Length) != 0;
-    }
-
-    internal static bool P17AcHasMainOut(string ahead)
-    {
-        if (string.IsNullOrEmpty(ahead)) return false;
-        byte[] bytes = Encoding.UTF8.GetBytes(ahead);
-        fixed (byte* p = bytes)
-            return cxrs_p17_ac_has_main_out(p, (nuint)bytes.Length) != 0;
-    }
-
-    internal static string? P17AcParseIncludeLine(string line)
-    {
-        if (string.IsNullOrEmpty(line)) return null;
-        byte[] bytes = Encoding.UTF8.GetBytes(line);
-        RustP17AcIncludeSpan sp = default;
-        fixed (byte* p = bytes)
-            if (cxrs_p17_ac_parse_include_line(p, (nuint)bytes.Length, &sp) == 0 || sp.Found == 0)
-                return null;
-        return Encoding.UTF8.GetString(bytes, (int)sp.NameStart, (int)sp.NameLen);
     }
 
     internal static string P17AcGlDepth(string text)
@@ -626,9 +247,6 @@ public static unsafe partial class RustHost
     }
 
     // ---- 3. ContentPrograms ----
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern ulong cxrs_p17_ac_content_pair_hash(byte* vsPtr, nuint vsLen, byte* fsPtr, nuint fsLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern nuint cxrs_p17_ac_content_grow_cap(nuint curCap, nuint maxContent);
@@ -651,21 +269,8 @@ public static unsafe partial class RustHost
         RustP17AcSettlePlan* outPlan);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_find_lib_region(
-        byte* litPtr, nuint litLen, byte* openPtr, nuint openLen, byte* closePtr, nuint closeLen, RustP17AcLibRegion* outSpan);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_ac_is_stock_pair(
         byte hasNatVs, byte hasNatFs, byte hasVs, byte* vsPtr, nuint vsLen, byte hasFs, byte* fsPtr, nuint fsLen);
-
-    internal static ulong P17AcContentPairHash(string vs, string fs)
-    {
-        byte[] vb = Encoding.UTF8.GetBytes(vs);
-        byte[] fb = Encoding.UTF8.GetBytes(fs);
-        fixed (byte* vp = vb)
-        fixed (byte* fp = fb)
-            return cxrs_p17_ac_content_pair_hash(vp, (nuint)vb.Length, fp, (nuint)fb.Length);
-    }
 
     internal static int P17AcContentGrowCap(int curCap, int maxContent)
         => curCap < 0 || maxContent <= 0 ? 0 : (int)cxrs_p17_ac_content_grow_cap((nuint)curCap, (nuint)maxContent);
@@ -702,24 +307,6 @@ public static unsafe partial class RustHost
             plain ? (byte)1 : (byte)0, failed ? (byte)1 : (byte)0, writesDepth ? (byte)1 : (byte)0,
             forwardOnly ? (byte)1 : (byte)0, &p);
         return p;
-    }
-
-    internal static bool P17AcFindLibRegion(string lit, string openMark, string closeMark, out int openCharStart, out int closeCharEnd)
-    {
-        openCharStart = 0;
-        closeCharEnd = 0;
-        byte[] lb = Encoding.UTF8.GetBytes(lit);
-        byte[] ob = Encoding.UTF8.GetBytes(openMark);
-        byte[] cb = Encoding.UTF8.GetBytes(closeMark);
-        RustP17AcLibRegion sp = default;
-        fixed (byte* lp = lb)
-        fixed (byte* op = ob)
-        fixed (byte* cp = cb)
-            if (cxrs_p17_ac_find_lib_region(lp, (nuint)lb.Length, op, (nuint)ob.Length, cp, (nuint)cb.Length, &sp) == 0 || sp.Found == 0)
-                return false;
-        openCharStart = Encoding.UTF8.GetCharCount(lb, 0, (int)sp.OpenStart);
-        closeCharEnd = Encoding.UTF8.GetCharCount(lb, 0, (int)sp.CloseEnd);
-        return true;
     }
 
     internal static bool P17AcIsStockPair(bool hasNatVs, bool hasNatFs, string? vsText, string? fsText)

@@ -9,8 +9,9 @@ use alloc::vec::Vec;
 
 use super::Log;
 use super::source::{content, expand, get};
-use super::splice::{Gates, Region};
+use super::splice::Gates;
 use crate::alloy::core::renderer_contract::{ac_block_safe, ac_pass_safe};
+use crate::alloy::core::types::BuildVersion;
 use crate::alloy::tails::{SHADER_MAX_EXPANDED_CHARS, spirv_is_module};
 
 /// The largest override file read as text, in bytes.
@@ -90,9 +91,9 @@ pub trait Source {
     /// Keeps the lit pair for the module, where an answer may be kept at all.
     fn keep_lit_pair(&mut self, _vs: &str, _fs: &str) {}
 
-    /// The body of a region a content stage is translated into; `None`, logged, when the stage is refused.
-    fn region(&mut self, _region: &Region) -> Option<String> {
-        None
+    /// The client's build, which a hosted stage is told; zeros where nothing knows it.
+    fn build(&mut self) -> BuildVersion {
+        BuildVersion { version: 0, revision: 0 }
     }
 }
 

@@ -1,6 +1,5 @@
 //! The live resource chain: `<resref>.shd` as the engine's resources hold it, read through one callback into the shim,
-//! and the answers kept until a module or content edge. A region a content stage is translated into goes through a second
-//! callback, while that translation is the shim's.
+//! and the answers kept until a module or content edge.
 //!
 //! **Thread:** the game's. The engine's resource manager is main-thread only, so once [`claim_game_thread`] has said which
 //! thread that is, [`Live::open`] refuses every other one, and a [`Live`] cannot be sent. It cannot be the thread that
@@ -14,10 +13,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
+use cx_core::alloy::core::content_stage::ac_parse_build_version;
+use cx_core::alloy::core::types::BuildVersion;
 use cx_core::alloy::core::vanilla_shader::ac_edge_cache_should_clear;
 use cx_core::alloy::shader::Log;
 use cx_core::alloy::shader::overrides::{Cache, Lookup, Source, decode};
-use cx_core::alloy::shader::splice::{Gates, Region};
+use cx_core::alloy::shader::splice::Gates;
 use cx_core::alloy::shader::tokens::Sizes;
 use cx_core::alloy::tails::spirv_is_module;
 use cx_host::platform::image::current_thread_id;
@@ -64,23 +65,6 @@ impl Lent {
     }
 }
 
-/// A [`Region`] for the shim to translate.
-#[repr(C)]
-pub struct RegionIn {
-    pub vs: Lent,
-    pub fs: Lent,
-    pub what: Lent,
-    pub ahead: Lent,
-    /// The files already included, a line feed after each.
-    pub seen: Lent,
-    pub sky: u8,
-    pub fragment: u8,
-    pub quiet: u8,
-}
-
-/// Translates a content region: puts its body in `reply`, or nothing when the stage is refused.
-pub type RegionFn = unsafe extern "C" fn(region: *const RegionIn, reply: *mut Reply);
-
 /// No resource: only the bits.
 pub const KIND_STATE: u32 = 0;
 /// The bytes of `<name>.shd`.
@@ -93,6 +77,8 @@ pub const KIND_FRESH: u32 = 3;
 pub const KIND_ENGINE: u32 = 4;
 /// Whose copy of `<name>.shd` wins: only [`SAYS_CONTENT`].
 pub const KIND_WINNER: u32 = 5;
+/// The name of the client's build, `8193.37-17`, or nothing while it is not known.
+pub const KIND_BUILD: u32 = 6;
 
 /// The engine's chain is up and nothing stands in for it, so an answer may be kept.
 pub const SAYS_KEEP: u32 = 1;
@@ -117,7 +103,7 @@ pub const SAYS_CONTENT: u32 = 0x200;
 const LOOK: &str = "cx_silhouette";
 
 struct ChainState {
-    read: Option<(ReadFn, RegionFn)>,
+    read: Option<ReadFn>,
     /// The game's thread; 0 until claimed.
     thread: u64,
     /// A read off the game's thread has been said.
@@ -147,13 +133,13 @@ static CHAIN: SpinMutex<ChainState> = SpinMutex::new(ChainState {
     stub: false,
 });
 
-/// Registers the shim's reader and translator, for the process. False when they are registered already.
-pub fn set_reader(read: ReadFn, region: RegionFn) -> bool {
+/// Registers the shim's reader, for the process. False when one is registered already.
+pub fn set_reader(read: ReadFn) -> bool {
     let mut s = CHAIN.lock();
     if s.read.is_some() {
         return false;
     }
-    s.read = Some((read, region));
+    s.read = Some(read);
     true
 }
 
@@ -202,7 +188,7 @@ pub fn edge() {
 
 /// The chain, on the game's thread.
 pub struct Live {
-    read: (ReadFn, RegionFn),
+    read: ReadFn,
     quiet: bool,
     _here: PhantomData<*const ()>,
 }
@@ -222,7 +208,7 @@ impl Live {
         let (mut reply, mut edge) = (Reply::default(), 0);
         // SAFETY: the shim registered `read` for the process; `name`, `reply` and `edge` outlive the call, and no lock is held
         let says = unsafe {
-            (self.read.0)(kind, name.as_ptr(), name.len(), u8::from(self.quiet), &raw mut reply, &raw mut edge)
+            (self.read)(kind, name.as_ptr(), name.len(), u8::from(self.quiet), &raw mut reply, &raw mut edge)
         };
         Answer { bytes: reply.0, says, edge }
     }
@@ -341,26 +327,8 @@ impl Source for Live {
         }
     }
 
-    fn region(&mut self, r: &Region) -> Option<String> {
-        let mut seen = String::new();
-        for s in r.seen {
-            seen.push_str(s);
-            seen.push('\n');
-        }
-        let args = RegionIn {
-            vs: Lent::of(r.vs),
-            fs: Lent::of(r.fs),
-            what: Lent::of(r.what),
-            ahead: Lent::of(r.ahead),
-            seen: Lent::of(&seen),
-            sky: u8::from(r.sky),
-            fragment: u8::from(r.fragment),
-            quiet: u8::from(self.quiet),
-        };
-        let mut reply = Reply::default();
-        // SAFETY: as in `ask`; every text `args` lends outlives the call
-        unsafe { (self.read.1)(&raw const args, &raw mut reply) };
-        String::from_utf8(reply.0?).ok()
+    fn build(&mut self) -> BuildVersion {
+        ac_parse_build_version(&self.ask(KIND_BUILD, "").bytes.unwrap_or_default())
     }
 }
 

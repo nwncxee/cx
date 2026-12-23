@@ -1,13 +1,14 @@
 //! The vanilla splice: a stage names a content `.shd` between marker lines and the resource chain's own text goes in its
 //! place, so shading a server has already customised is not written again here. A region nothing answers for keeps the
-//! stub the stage wrote there. Text only: the chain answers through [`Source`], and a region a content stage is
-//! translated into comes back from it whole.
+//! stub the stage wrote there. Text only: the chain answers through [`Source`]. A content or sky region is a stage
+//! translated ([`content::region`]).
 
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use super::Log;
+use super::content::{self, Half};
 use super::overrides::Source;
 use super::source::{get, units};
 use crate::alloy::core::types::{
@@ -84,11 +85,13 @@ pub struct Ask<'a> {
 }
 
 /// What [`splice`] made.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Spliced {
     pub text: String,
     /// Some spliced file is a server's or a player's, not the game's own copy.
     pub content: bool,
+    /// What each content or sky region's stage became, a refused one too, in their order.
+    pub halves: Vec<Half>,
 }
 
 /// Is `resref` one of CX's own content stages?
@@ -326,7 +329,7 @@ pub fn splice(src: &str, ask: Ask, chain: &mut dyn Source, log: &mut dyn Log) ->
     let (what, quiet) = (ask.what, ask.quiet);
     let gates = chain.gates();
     let mut unit = Unit { what, quiet, seen: Vec::new(), content: false };
-    let mut out = String::with_capacity(src.len());
+    let (mut out, mut halves) = (String::with_capacity(src.len()), Vec::new());
     let (mut cursor, mut scan) = (0, 0);
     loop {
         let m = ac_parse_splice_marker(src.as_bytes(), scan.min(src.len()));
@@ -366,7 +369,11 @@ pub fn splice(src: &str, ask: Ask, chain: &mut dyn Source, log: &mut dyn Log) ->
         let body = stock.and_then(|stock| {
             if sky || hosted {
                 let (vs, fs) = if fragment { (partner, resref) } else { (resref, partner) };
-                return chain.region(&Region { sky, fragment, vs, fs, what, seen: &unit.seen, ahead: &out });
+                let region = Region { sky, fragment, vs, fs, what, seen: &unit.seen, ahead: &out };
+                let mut half = content::region(&region, quiet, chain, log);
+                let body = half.refused.is_none().then(|| core::mem::take(&mut half.host));
+                halves.push(half);
+                return body;
             }
             let body = if whole {
                 unit.whole(&stock, resref, &out, chain, log)
@@ -412,5 +419,5 @@ pub fn splice(src: &str, ask: Ask, chain: &mut dyn Source, log: &mut dyn Log) ->
         }
     }
     out.push_str(&src[cursor..]);
-    Some(Spliced { text: out, content: unit.content })
+    Some(Spliced { text: out, content: unit.content, halves })
 }

@@ -86,7 +86,6 @@ internal static class ShaderOracle
             VkGlsl.ScalarBlocks = scalar;
             SmaaStage.Level = aa;
             FbPostStage.DropProgram();
-            ContentStage.Forget();
             StageResources.Forget();
         }
         Compare(check, log, got, texts);

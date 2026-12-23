@@ -42,7 +42,7 @@ internal sealed class ProgView
 }
 
 /// <summary>The program table in Rust (<c>cx_core::alloy::shader::program</c>): what each program is made of, its text as
-/// Vulkan GLSL, the binding tables and the text edits. <see cref="ProgText"/> is the game thread's unless it asks for the
+/// Vulkan GLSL, and the binding tables. <see cref="ProgText"/> is the game thread's unless it asks for the
 /// shipped text; the rest runs on any.</summary>
 public static unsafe partial class RustHost
 {
@@ -53,9 +53,6 @@ public static unsafe partial class RustHost
 
     /// <summary>The tables <see cref="ProgUnits"/> answers for.</summary>
     internal const uint ProgUnitsWorld = 0, ProgUnitsGrass = 1, ProgUnitsSky = 2, ProgUnitsPost = 4;
-
-    /// <summary>What <see cref="ProgEdit"/> does to a fragment stage.</summary>
-    internal const uint ProgEditBindless = 0, ProgEditDeferred = 1, ProgEditNoSunSoft = 2;
 
     /// <summary>How <see cref="ProgGet"/> asks: the shipped stages alone; no going back to them when an override does not
     /// build. How <see cref="ProgBuild"/> translates: GL's window depth kept; the wash's pull; the fragment stage exact.</summary>
@@ -96,9 +93,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_prog_units(uint table, RustP16GlslBuf* outText);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_prog_edit(uint edit, RustShdText* texts, RustP16GlslBuf* outText);
 
     /// <summary>Builds program <paramref name="id"/> on <paramref name="dev"/> as <paramref name="flags"/> ask
     /// (<c>ProgGet*</c>). <paramref name="held"/>, a program this one may stand in for, is answered itself while its text is still
@@ -211,22 +205,6 @@ public static unsafe partial class RustHost
             units[name] = ReadPackU32(packed, ref pos);
         }
         return units;
-    }
-
-    /// <summary><paramref name="fs"/> after edit <paramref name="edit"/> (<c>ProgEdit*</c>); <paramref name="vs"/> is the half
-    /// the bindless one reads.</summary>
-    internal static string ProgEdit(uint edit, string vs, string fs)
-    {
-        byte[] v = Encoding.UTF8.GetBytes(vs), f = Encoding.UTF8.GetBytes(fs);
-        RustP16GlslBuf buf = default;
-        bool edited;
-        fixed (byte* vp = v) fixed (byte* fp = f)
-        {
-            RustShdText* texts = stackalloc RustShdText[2] { Lend(vp, v), Lend(fp, f) };
-            edited = cxrs_prog_edit(edit, texts, &buf) != 0;
-        }
-        string text = TakeP16GlslString(buf);
-        return edited ? text : fs;
     }
 
     private static RustShdText Lend(byte* p, byte[] b) => new() { Ptr = p, Len = (nuint)b.Length };

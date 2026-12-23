@@ -472,24 +472,8 @@ internal static class RendererContract
                   // the embedded text itself trips rebuilds every program from that same text, every
                   // session -- an infinite "your override is stale" that no override caused.
                   && LinearSafe(OwnedFs) && LinearSafe(OwnedLitFsHead + OwnedLitFsMain)
-                  // #153: the bindless rewrite must produce a complete swap on the embedded lit stage --
-                  // extension + handle block in, every bound-sampler declaration out -- and must leave
-                  // foreign text (no known decls) untouched rather than half-rewritten.
-                  && BindlessFs(OwnedLitVs, OwnedLitFsHead + MaterialLib).Contains("CxTexH")
-                  && BindlessFs(OwnedLitVs, OwnedLitFsHead + MaterialLib).Contains("GL_ARB_bindless_texture")
-                  && !BindlessFs(OwnedLitVs, OwnedLitFsHead + MaterialLib).Contains("uniform sampler2D uTex;")
-                  && !BindlessFs(OwnedLitVs, OwnedLitFsHead + MaterialLib).Contains("uniform sampler2D uAoTex;")
-                  && BindlessFs(OwnedVs, "void main() { }") == "void main() { }"
-                  // ...and the same swap on the embedded UNLIT stage, whose vertex half forwards the record
-                  // index for it. Without the varying the rewrite must leave the bound declaration standing:
-                  // that is what tells the issue loop to keep binding the diffuse (VkProg.TexBound).
-                  && BindlessFs(OwnedVs, OwnedFs).Contains("CxTexH")
-                  && !BindlessFs(OwnedVs, OwnedFs).Contains("uniform sampler2D uTex;")
+                  // the bindless rewrite swaps this stage's samplers only where both halves carry the record index
                   && OwnedVs.Contains("flat out int vDraw;") && OwnedFs.Contains("flat in int vDraw;")
-                  && BindlessFs(OwnedVs, OwnedFs.Replace("flat in int vDraw;", "")).Contains("uniform sampler2D uTex;")
-                  // ...and the pair is read on BOTH sides: a hak vertex override that drops the varying
-                  // leaves the embedded fragment on its bound declaration too (CX-530 review)
-                  && BindlessFs(OwnedVs.Replace("flat out int vDraw;", ""), OwnedFs).Contains("uniform sampler2D uTex;")
                   && LinearSafe(FrameSnapshot.Fs) && LinearSafe(GrassField.EmbeddedFs)
                   // #161: the record guard reaches every stage that declares the record, and the embedded
                   // text passes it, for the same reason as above: a guard its own defaults trip rebuilds

@@ -178,7 +178,7 @@ pub enum End {
 }
 
 /// A program that was taken.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made {
     pub label: String,
     prints: Prints,
@@ -222,6 +222,15 @@ impl Made {
     }
 }
 
+/// What the log says of a text that did not build.
+fn refusal(by: &str, label: &str, e: &BuildError) -> String {
+    let (what, why) = match e {
+        BuildError::Text(w) => ("translate", w),
+        BuildError::Compile(w) => ("compile", w),
+    };
+    format!("{by}: the Vulkan {label} program did not {what} -- {why}")
+}
+
 /// Builds `t` and offers it; the program, when `take` took it. A text that does not build is said.
 fn offer(
     s: &Spec,
@@ -235,11 +244,7 @@ fn offer(
         Ok(m) if take(&Offer { label: &s.label, modules: &m, text: &t.vk }) => Ok(Made::of(&s.label, t, &m, embedded)),
         Ok(_) => Err(t),
         Err(e) => {
-            let (what, why) = match &e {
-                BuildError::Text(w) => ("translate", w),
-                BuildError::Compile(w) => ("compile", w),
-            };
-            log.always(&format!("{}: the Vulkan {} program did not {what} -- {why}", s.by, s.label));
+            log.always(&refusal(s.by, &s.label, &e));
             Err(t)
         }
     }
@@ -429,13 +434,13 @@ pub struct Got {
     pub lost: Vec<String>,
 }
 
-/// Every module of `o` on `dev`, or none.
-fn shaders(dev: &impl PassDevice, o: &Offer) -> Option<Shaders> {
+/// Every one of `modules` on `dev`, or none.
+fn shaders(dev: &impl PassDevice, label: &str, modules: &[Module]) -> Option<Shaders> {
     let mut made = Shaders::default();
     for (at, kind) in KINDS.iter().enumerate() {
-        let Some((_, spirv)) = o.modules.iter().find(|m| m.0 == *kind) else { continue };
+        let Some((_, spirv)) = modules.iter().find(|m| m.0 == *kind) else { continue };
         let end = ["vs", "fs", "ts", "ms", "gs"][at];
-        match dev.shader(spirv, *kind, &format!("vk {} {end}", o.label)) {
+        match dev.shader(spirv, *kind, &format!("vk {label} {end}")) {
             Ok(id) => made[at] = id,
             Err(_) => {
                 made.into_iter().for_each(|id| dev.drop_shader(id));
@@ -468,7 +473,7 @@ fn run(
         if let Some(code) = slots::seam(&offered) {
             return code == 0;
         }
-        taken = dev.and_then(|d| shaders(d, o));
+        taken = dev.and_then(|d| shaders(d, o.label, o.modules));
         taken.is_some()
     };
     let (end, lost) = f(&mut take);
@@ -558,19 +563,53 @@ pub fn of_text(
     device: DeviceOpts,
     with: &dyn Compiler,
 ) -> Got {
-    if !chain::on_game_thread() {
-        return Got::default();
-    }
     let mut vk = glsl_translate_graphics(vs, fs, units, form.gl_depth, &[], 0, form.pull, device.scalar_blocks);
     if form.exact {
         spirv_exact::mark(&mut vk);
     }
-    let text = Text { prints: Prints { gl: digest(&[vs, fs]), vk: vk_print(&vk) }, geom: String::new(), vk };
+    of_program(dev, label, vk, with)
+}
+
+/// Prints of a text with nothing to compare it against as GL would compile it.
+fn alone(vk: &GlslProgramOut) -> Prints {
+    let print = vk_print(vk);
+    Prints { gl: print, vk: print }
+}
+
+/// A program of `vk`, already translated.
+pub fn of_program(dev: &impl PassDevice, label: &str, vk: GlslProgramOut, with: &dyn Compiler) -> Got {
+    if !chain::on_game_thread() {
+        return Got::default();
+    }
+    let text = Text { prints: alone(&vk), geom: String::new(), vk };
     let s = Spec { by: "AlloyRenderer", label: label.into(), fall: Fall::Never };
     run(Some(dev), None, |take| {
         (offer(&s, text, false, with, take, &mut HostLog).map_or(End::Nothing, End::Made), Vec::new())
     })
     .0
+}
+
+/// Compiles content program `label`, translated as `t`, `deferred` one that fills the G-buffer and so may write the
+/// reflection record. Any thread; [`adopt`] makes the program of it.
+pub fn compile(
+    label: &str,
+    t: GlslProgramOut,
+    deferred: bool,
+    with: &dyn Compiler,
+) -> Result<(Made, Vec<Module>), String> {
+    let modules = stages(&t, "", label, with).map_err(|e| refusal("AlloyRenderer", label, &e))?;
+    let text = Text { prints: alone(&t), geom: String::new(), vk: t };
+    let mut made = Made::of(label, text, &modules, false);
+    if !deferred {
+        made.writes &= !WRITES_REFLECTION;
+    }
+    Ok((made, modules))
+}
+
+/// The program of what [`compile`] gave, on `dev`; 0 when it refused a module.
+pub fn adopt(dev: &impl PassDevice, made: &Made, modules: &[Module]) -> Handle {
+    let Some(on) = shaders(dev, &made.label, modules) else { return 0 };
+    GRAPHICS.lock().put(dev.key(), None, on, made.clone())
 }
 
 fn release(dev: &impl PassDevice, h: Handle) -> Option<Held> {

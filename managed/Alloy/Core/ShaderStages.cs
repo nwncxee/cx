@@ -180,7 +180,7 @@ internal static class ShaderStages
                 n++;
             }
             File.WriteAllText(Path.Combine(dir, BindlessRef + ".shd"),
-                              BindlessNote + AlloyRenderer.BindlessFs(Source(AlloyRenderer.ShdLitVs), Source(AlloyRenderer.ShdLitFs)));
+                              BindlessNote + VkPrograms.Gl(VkPrograms.Effect.ContentLit, null, embeddedOnly: true).Fs);
             n++;
             log?.Info($"ShaderStages: dumped {n} stages to {dir}");
             return n;

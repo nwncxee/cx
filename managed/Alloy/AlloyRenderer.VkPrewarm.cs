@@ -103,13 +103,7 @@ public sealed unsafe partial class AlloyRenderer
                     if (have != null && formats > 0 && !VkPrewarmProgram(have, live, since)) return;
                     continue;
                 }
-                if (!VkContentCompile.TryGetOrQueue(feat, (int)v, sync: false, out VkContentCompile.CompiledContent? compiled, log))
-                {
-                    if (Stopwatch.GetTimestamp() >= deadline) return;
-                    continue;
-                }
-                if (compiled != null && VkContent(feat, v) is { } built && formats > 0 && !VkPrewarmProgram(built, live, since))
-                    return;
+                if (VkContent(feat, v) is { } built && formats > 0 && !VkPrewarmProgram(built, live, since)) return;
                 if (Stopwatch.GetTimestamp() >= deadline) return;
             }
         }

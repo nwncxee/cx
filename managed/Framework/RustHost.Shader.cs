@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
@@ -29,14 +28,6 @@ internal struct RustShdFinishIn
 {
     public RustShdText Src, What;
     public byte Quiet, FromContent, Host, Tokens;
-}
-
-/// <summary>A content region Rust hands over for translation (<c>RegionIn</c>, <c>cx_alloy/src/programs/source.rs</c>).</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustShdRegionIn
-{
-    public RustShdText Vs, Fs, What, Ahead, Seen;
-    public byte Sky, Fragment, Quiet;
 }
 
 /// <summary>The sizes a stage's tokens stand for (<c>Sizes</c>, <c>cx_core/src/alloy/shader/tokens.rs</c>).</summary>
@@ -144,7 +135,7 @@ public static unsafe partial class RustHost
     // ---- the resource chain ----
 
     /// <summary>What a <see cref="ShdReader"/> is asked for: <c>KIND_*</c>, <c>cx_alloy/src/programs/source.rs</c>.</summary>
-    internal const uint ShdKindState = 0, ShdKindShd = 1, ShdKindLook = 2, ShdKindFresh = 3, ShdKindEngine = 4, ShdKindWinner = 5;
+    internal const uint ShdKindState = 0, ShdKindShd = 1, ShdKindLook = 2, ShdKindFresh = 3, ShdKindEngine = 4, ShdKindWinner = 5, ShdKindBuild = 6;
 
     /// <summary>What a <see cref="ShdReader"/> says beside its bytes: <c>SAYS_*</c>, <c>cx_alloy/src/programs/source.rs</c>.</summary>
     internal const uint ShdSaysKeep = 1, ShdSaysRetry = 2, ShdSaysModules = 4, ShdSaysUp = 8, ShdSaysBridge = 0x10, ShdSaysHost = 0x20,   // not-an-offset: answer bits
@@ -166,22 +157,17 @@ public static unsafe partial class RustHost
     /// now current, and the <c>ShdSays*</c> bits. Runs on the game thread, inside a call that thread made.</summary>
     internal delegate uint ShdReader(uint kind, string name, bool quiet, out byte[]? bytes, out long edge);
 
-    /// <summary>Translates a content region for Rust; null when the stage is refused. Runs as <see cref="ShdReader"/> does.</summary>
-    internal delegate string? ShdTranslator(bool sky, bool fragment, string vs, string fs, string what, List<string> seen, string ahead, bool quiet);
-
     /// <summary>The reader, and what it threw during the call now running: it waits here until that call is back.</summary>
     private sealed class ShdSourceState
     {
         public ShdReader? Read;
-        public ShdTranslator? Translate;
         public ExceptionDispatchInfo? Thrown;
     }
 
     private static readonly ShdSourceState _shdSource = new();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_shd_set_source(delegate* unmanaged[Cdecl]<uint, byte*, nuint, byte, void*, long*, uint> read,
-                                                   delegate* unmanaged[Cdecl]<RustShdRegionIn*, void*, void> region);
+    private static extern byte cxrs_shd_set_source(delegate* unmanaged[Cdecl]<uint, byte*, nuint, byte, void*, long*, uint> read);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_shd_sizes(RustShdSizes* sizes);
@@ -250,23 +236,7 @@ public static unsafe partial class RustHost
         }
     }
 
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void ShdRegionThunk(RustShdRegionIn* r, void* reply)
-    {
-        ShdSourceState s = _shdSource;
-        if (s.Translate == null || s.Thrown != null) return;
-        static string Get(RustShdText t) => Encoding.UTF8.GetString(t.Ptr, (int)t.Len);
-        try
-        {
-            var seen = new List<string>(Get(r->Seen).Split('\n', StringSplitOptions.RemoveEmptyEntries));
-            if (s.Translate(r->Sky != 0, r->Fragment != 0, Get(r->Vs), Get(r->Fs), Get(r->What), seen, Get(r->Ahead), r->Quiet != 0) is not { } body) return;
-            byte[] b = Encoding.UTF8.GetBytes(body);
-            fixed (byte* p = b) cxrs_shd_reply(reply, p, (nuint)b.Length);
-        }
-        catch (Exception e) { s.Thrown = ExceptionDispatchInfo.Capture(e); }
-    }
-
-    /// <summary>Rethrows what the reader or the translator threw during the native call just back.</summary>
+    /// <summary>Rethrows what the reader threw during the native call just back.</summary>
     private static void ShdRethrow()
     {
         ExceptionDispatchInfo? thrown = _shdSource.Thrown;
@@ -275,13 +245,11 @@ public static unsafe partial class RustHost
         thrown.Throw();
     }
 
-    /// <summary>Hands Rust the reader of the resource chain and the translator of content regions, once a process, before
-    /// anything asks for an override.</summary>
-    internal static void ShdSetSource(ShdReader read, ShdTranslator translate)
+    /// <summary>Hands Rust the reader of the resource chain, once a process, before anything asks for an override.</summary>
+    internal static void ShdSetSource(ShdReader read)
     {
         _shdSource.Read = read;
-        _shdSource.Translate = translate;
-        cxrs_shd_set_source(&ShdReadThunk, &ShdRegionThunk);
+        cxrs_shd_set_source(&ShdReadThunk);
     }
 
     /// <summary>The sizes a stage's tokens stand for from here on.</summary>

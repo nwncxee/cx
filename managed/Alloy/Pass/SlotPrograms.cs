@@ -57,6 +57,23 @@ internal static class SlotPrograms
         return Settled(RustHost.ProgBuild(vk.Handle, label, vs, fs, units, flags, VkGlsl.ScalarBlocks));
     }
 
+    /// <summary>How far a content pair's program is (<see cref="RustHost.ContentAsk"/>).</summary>
+    internal static ContentPoll Content(VkBackend? vk, ulong pair, ContentVariant v, string images, bool peek, out ulong handle, out string why)
+    {
+        VulkanToolchain.Prepare();
+        ContentPoll at = RustHost.ContentAsk(vk?.Handle ?? 0, pair, v, images, VkGlsl.ScalarBlocks, peek, out handle, out why);
+        VulkanToolchain.DrainCacheDamage();
+        return at;
+    }
+
+    /// <summary>A server's sky (<see cref="RustHost.SkyBuild"/>).</summary>
+    internal static (ProgGot Got, ContentStage.Param[] Params)? Sky(VkBackend vk, in PairNames names, string images)
+    {
+        VulkanToolchain.Prepare();
+        if (RustHost.SkyBuild(vk.Handle, in names, images, VkGlsl.ScalarBlocks) is not { } sky) return null;
+        return (Settled(sky.Got), sky.Params);
+    }
+
     private static ProgGot Settled(ProgGot got)
     {
         VulkanToolchain.DrainCacheDamage();

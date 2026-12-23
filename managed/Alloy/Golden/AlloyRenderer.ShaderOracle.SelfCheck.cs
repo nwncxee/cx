@@ -249,15 +249,14 @@ public sealed unsafe partial class AlloyRenderer
     private static IEnumerable<Case> OracleSkyEngine(ExtenderLog log)
     {
         StageResources.Forget();
-        ContentStage.Forget();
         int id = StageResources.Declare(SkyStage.ShdEngine, log, embedded: true);
         foreach (string p in StageResources.OraclePasses(id))
             yield return Case.Compute($"sky pass {p}", VkGlsl.ToProgramText(RustHost.ProgStagePassText(p, $"oracle {p}", StageResources.VkImageList(id, -1), VkGlsl.ScalarBlocks)));
         string stage = SkyStage.ShdEngine[StageResources.Prefix.Length..];
-        VkProgramText dome = VkPrograms.SkyText("", stage, false, true, -1, id, log) ?? new VkProgramText { Error = "no sky text" };
+        RustP16GlslProgram? made = RustHost.SkyText(SkyStage.Names("", stage, false, true), StageResources.VkImageList(id, -1), VkGlsl.ScalarBlocks);
+        VkProgramText dome = made == null ? new VkProgramText { Error = "no sky text" } : VkGlsl.ToProgramText(made);
         dome.Fs = ShaderOracleContent.Pinned(dome.Fs);
         yield return Case.Pair("sky engine dome", dome);
         StageResources.Forget();
-        ContentStage.Forget();
     }
 }

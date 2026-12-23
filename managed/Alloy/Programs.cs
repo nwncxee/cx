@@ -67,7 +67,6 @@ internal static unsafe class Programs
         PostStack.DropSpliced();
         SkyStage.DropPrograms();
         ContentPrograms.DropSpliced(keepWanted);
-        VkContentCompile.Clear();
         ShaderResource.ClearCache();
         GuiPassVk.RequestReload();
         if (dropVk) AlloyRenderer.VkDropSpliced();
@@ -82,19 +81,13 @@ internal static unsafe class Programs
     /// fluid ground-wetness clipmap, so the honest need is that plus one.</summary>
     internal static readonly int LitUnitsNeed = (int)TextureSlots.FluidGroundWet + 1;
     /// <summary>...and what the SOFT SUN filter asks on top: two more, for the raw cascade views, the highest
-    /// units Alloy binds. A driver short of these keeps the lit program -- <see cref="WithoutSunSoft"/> takes
-    /// the define out so the two samplers are never declared -- and the sun falls back to its fixed cross.</summary>
+    /// units Alloy binds. A program built without the define
+    /// (<c>cx_core::alloy::shader::edits</c>) never declares the two samplers, and its sun falls back to the fixed cross.</summary>
     internal static readonly int SunSoftUnitsNeed = (int)TextureSlots.SunShadowDynRaw + 1;
 
     /// <summary>The define that compiles the sun's blocker search and disc into a stage. It lives in
     /// <c>cx_ownlit_head.glsl</c>, so a dumped stage and any override built from one carry it.</summary>
     internal const string SunSoftDefine = "#define CX_SUN_SOFT 1";
-
-    /// <summary><paramref name="fs"/> with <see cref="SunSoftDefine"/> commented out: the soft sun path
-    /// compiles to <c>CxSunTaps</c> alone and the two raw cascade samplers are not declared, which is what a
-    /// driver short of <see cref="SunSoftUnitsNeed"/> units needs in order to link the lit program at all.</summary>
-    internal static string WithoutSunSoft(string fs)
-        => RustHost.ProgEdit(RustHost.ProgEditNoSunSoft, "", fs);
 
     /// <summary>...and what the SKY-VISIBILITY term asks: one more, the highest unit Alloy binds. A driver
     /// short of it keeps the lit program -- <see cref="WithoutSkyView"/> takes the define out so the map is
@@ -110,12 +103,6 @@ internal static unsafe class Programs
     /// <see cref="SkyViewUnitsNeed"/> units needs in order to link the lit program at all.</summary>
     internal static string WithoutSkyView(string fs)
         => fs.Replace(SkyViewDefine, "// the sky-visibility term is OFF -- too few fragment texture units for its map");
-
-    /// <summary>The defines that compile a lit fragment stage into the deferred twin, spliced after its
-    /// <c>#version</c> line: the walk's call sites out (<c>CX_DEFERRED</c>), the G-buffer outputs in
-    /// (<c>CX_GBUF_OUT</c>). <c>check-shaders.py</c> splices the identical pair.</summary>
-    internal static string WithDeferred(string fs)
-        => RustHost.ProgEdit(RustHost.ProgEditDeferred, "", fs);
 
     /// <summary>Resolve one lit program's loose-block members. Called once per program at build, once per
     /// program and twin.</summary>

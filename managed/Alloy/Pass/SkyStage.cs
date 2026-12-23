@@ -35,7 +35,7 @@ internal static unsafe class SkyStage
     private const int MaxProgs = 32;
 
     /// <summary>The names a Vulkan session's entries go by, one per slot: no GL program exists behind them, and the
-    /// Vulkan sky builds each from <see cref="Texts"/> through <see cref="Hosted"/>.</summary>
+    /// Vulkan sky builds each through <see cref="Hosted"/>.</summary>
     private const uint VkNameBase = 0xFFFFFF00;   // not-an-offset: a reserved name range
 
     private struct Entry
@@ -258,117 +258,14 @@ internal static unsafe class SkyStage
         return false;
     }
 
-    /// <summary>What a build of sky pair <paramref name="vs"/>/<paramref name="fs"/> is called in the log.</summary>
-    private static string What(string vs, string fs, bool native)
-        => $"AlloyRenderer sky program ({(vs.Length > 0 ? vs + "/" : "")}{(fs.Length > 0 ? fs : "stock")}{(native ? ", native, linear HDR" : "")})";
+    /// <summary>Sky pair (<paramref name="vs"/>, <paramref name="fs"/>) by the names its halves run under, an empty one stock.</summary>
+    internal static PairNames Names(string vs, string fs, bool nativeVs, bool nativeFs)
+        => new(vs.Length > 0 && nativeVs ? StageResources.Prefix + vs : vs, fs.Length > 0 && nativeFs ? StageResources.Prefix + fs : fs, nativeVs, nativeFs);
 
-    /// <summary>The sky pair's text for (<paramref name="vs"/>, <paramref name="fs"/>): custom vertex half hosted inside
-    /// <c>cx_ownlit_vs</c> (or Alloy's fullbright VERTEX stage when <paramref name="vs"/> is empty) and <see cref="ShdFs"/>
-    /// with <paramref name="fs"/> written into its <c>// $VANILLA-SKY</c> region. <paramref name="pair"/> prefers an
-    /// override of either host, <paramref name="embedded"/> is the shipped pair a failed override falls back to. False
-    /// (said once) when either content stage is not in the resource chain, which is no sky for this area.</summary>
-    internal static bool Texts(string vs, string fs, bool nativeVs, bool nativeFs, out (string Vs, string Fs) pair, out (string Vs, string Fs) embedded)
-    {
-        pair = embedded = ("", "");
-        if (vs.Length > ShaderResource.ResRefBytes || fs.Length > ShaderResource.ResRefBytes) return false;
-        string hostVs = vs.Length == 0 ? "" : nativeVs ? StageResources.Prefix + vs : vs;
-        string hostFs = fs.Length == 0 ? "" : nativeFs ? StageResources.Prefix + fs : fs;
-        if (hostVs.Length == 0 && hostFs.Length == 0) return false;
-        foreach (string resref in (ReadOnlySpan<string>)[hostVs, hostFs])
-        {
-            if (resref.Length > 0 && !VanillaShader.InChain(resref))
-            {
-                _log?.Always($"SkyStage: {resref}.shd is not in the resource chain (or alloy.vanillabridge=0) -- the "
-                           + "sky cannot be compiled here and is NOT DRAWN (nothing else draws the sky since CX-87)");
-                return false;
-            }
-        }
-        string what = What(hostVs, hostFs, nativeVs || nativeFs);
-        string evs, pvs;
-        if (hostVs.Length > 0)
-        {
-            string baseEvs = ShaderStages.Source(AlloyRenderer.ShdLitVs);
-            string baseVs = ShaderResource.Override(AlloyRenderer.ShdLitVs, _log) ?? baseEvs;
-            if (!ReferenceEquals(baseVs, baseEvs)
-                && !(RustHost.P17AcRecordSafe(baseVs, "CxDraw", AlloyRenderer.DrawFloats) && ShaderContract.SlotIndexSafe(baseVs) && RustHost.ShdBlocksSafe(baseEvs, baseVs)))
-            {
-                _log?.Info($"{what}: the {AlloyRenderer.ShdLitVs} override breaks vertex host contracts -- the sky takes the embedded vertex stage");
-                baseVs = baseEvs;
-            }
-            string? regEvs = ContentPrograms.WithRegion(baseEvs, ContentPrograms.VsLib, VanillaShader.SkyVsMark, hostVs, hostFs, ContentPrograms.VsStub);
-            string? regVs = ReferenceEquals(baseVs, baseEvs) ? regEvs
-                           : ContentPrograms.WithRegion(baseVs, ContentPrograms.VsLib, VanillaShader.SkyVsMark, hostVs, hostFs, ContentPrograms.VsStub);
-            if (regEvs == null) return false;
-            if (regVs == null)
-            {
-                _log?.Info($"{what}: the {AlloyRenderer.ShdLitVs} override carries no {ContentPrograms.VsLib} region -- the sky takes the embedded vertex stage");
-                regVs = regEvs;
-            }
-            evs = ShaderStages.AfterVersion(regEvs, AlloyRenderer.BindlessPrologue);
-            pvs = ReferenceEquals(regVs, regEvs) ? evs : ShaderStages.AfterVersion(regVs, AlloyRenderer.BindlessPrologue);
-            if (nativeVs)
-            {
-                bool same = ReferenceEquals(pvs, evs);
-                evs = ShaderStages.WithDefine(evs, StageResources.NativeDefine);
-                pvs = same ? evs : ShaderStages.WithDefine(pvs, StageResources.NativeDefine);
-            }
-        }
-        else
-        {
-            evs = ShaderStages.Source(AlloyRenderer.ShdFullbrightVs);
-            pvs = ShaderResource.Override(AlloyRenderer.ShdFullbrightVs, _log) ?? evs;
-            if (!ReferenceEquals(pvs, evs) && !(RustHost.P17AcRecordSafe(pvs, "CxDraw", AlloyRenderer.DrawFloats) && ShaderContract.SlotIndexSafe(pvs)))
-            {
-                _log?.Info($"{what}: the {AlloyRenderer.ShdFullbrightVs} override does not declare the per-draw record -- the sky takes the embedded vertex stage");
-                pvs = evs;
-            }
-        }
-        string baseEfs = ShaderStages.Source(ShdFs);
-        string baseFs = ShaderResource.Override(ShdFs, _log) ?? baseEfs;
-        if (!ReferenceEquals(baseFs, baseEfs) && !RustHost.ShdBlocksSafe(baseEfs, baseFs))
-        {
-            _log?.Info($"{what}: the {ShdFs} override violates uniform block contracts -- the sky takes the embedded fragment stage");
-            baseFs = baseEfs;
-        }
-        string marker = VanillaShader.Main + FsToken;
-        if (hostFs.Length > 0 && !baseFs.Contains(marker, StringComparison.Ordinal))
-        {
-            _log?.Info($"{what}: the {ShdFs} override carries no whole-stage region -- the sky takes the embedded fragment stage");
-            baseFs = baseEfs;
-        }
-        string efs, pfs;
-        if (hostFs.Length > 0)
-        {
-            string skyLine = VanillaShader.SkyMark + hostFs + (hostVs.Length > 0 ? " " + hostVs : "");
-            efs = baseEfs.Replace(marker, skyLine, StringComparison.Ordinal);
-            pfs = ReferenceEquals(baseFs, baseEfs) ? efs : baseFs.Replace(marker, skyLine, StringComparison.Ordinal);
-            if (nativeFs)
-            {
-                bool same = ReferenceEquals(pfs, efs);
-                efs = ShaderStages.WithDefine(efs, StageResources.NativeDefine);
-                pfs = same ? efs : ShaderStages.WithDefine(pfs, StageResources.NativeDefine);
-            }
-        }
-        else
-        {
-            const string stockLine = "void CxVanMain() { CxVanOut = vec4(0.0, 0.0, 0.0, 1.0); }";
-            const string stockSub = "void CxVanMain() { CxVanOut = CxWholeTexel * vec4(uTint, 1.0); }";
-            efs = baseEfs.Replace(marker, "// stock sky fragment", StringComparison.Ordinal)
-                         .Replace(stockLine, stockSub, StringComparison.Ordinal);
-            pfs = ReferenceEquals(baseFs, baseEfs) ? efs
-                : baseFs.Replace(marker, "// stock sky fragment", StringComparison.Ordinal)
-                        .Replace(stockLine, stockSub, StringComparison.Ordinal);
-        }
-        pair = (pvs, pfs);
-        embedded = (evs, efs);
-        return true;
-    }
-
-    /// <summary>Content stage pair's GL program; on Vulkan, <paramref name="vkName"/> once its texts are verified in
-    /// the chain, the Vulkan sky compiling them itself. 0 when it cannot be built (said here).</summary>
+    /// <summary><paramref name="vkName"/> once the pair is known to be in the resource chain, for the Vulkan sky to build
+    /// (<c>cx_alloy::programs::content</c>); 0 when it is not (said there).</summary>
     private static uint Build(string vs, string fs, bool nativeVs, bool nativeFs, uint vkName)
-        => Texts(vs, fs, nativeVs, nativeFs, out _, out _) ? vkName : 0;
-
+        => RustHost.SkyThere(Names(vs, fs, nativeVs, nativeFs)) ? vkName : 0;
 
     /// <summary>Diagnostic: the stages built this session and the ones that refused, by name -- "no stage named",
     /// "a stage that would not build" and "a native stage running" are different facts and read differently; why a
@@ -408,9 +305,7 @@ internal static unsafe class SkyStage
         check.Expect(src.Contains("CxPass"), "...and includes the pass block so sky stages can read area lighting");
         check.Expect(!src.Contains(FsToken + "$"), "the token is not itself a sizing token (the splice runs first)");
         string litVs = ShaderStages.Source(AlloyRenderer.ShdLitVs);
-        check.Expect(litVs.Contains(ShaderSource.LibMark + ContentPrograms.VsLib + "\n"), "cx_ownlit_vs carries the vertex host library");
-        check.Expect(ContentPrograms.WithRegion(litVs, ContentPrograms.VsLib, VanillaShader.SkyVsMark, "v", "f", ContentPrograms.VsStub)?.Contains(VanillaShader.SkyVsMark + "v f\n") == true,
-            "cx_ownlit_vs takes a // $VANILLA-SKY-VS region");
+        check.Expect(litVs.Contains(ShaderSource.LibMark + "cx_host_v\n"), "cx_ownlit_vs carries the vertex host library");
         string skyEnv = AlloyRenderer.SkyEnvFs;
         check.Expect(skyEnv.Contains("texture0Bound") && skyEnv.Contains("lightAreaDiffuseDirection"),
             "cx_skyenv_f defines texture0Bound..10Bound and lightAreaDiffuseDirection");

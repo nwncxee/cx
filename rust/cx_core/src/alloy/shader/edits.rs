@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::String;
 
 /// What a stage that samples by handle opens with.
-const BINDLESS_PROLOGUE: &str = "#define CX_BINDLESS 1\n#extension GL_ARB_bindless_texture : require\n";
+pub const BINDLESS_PROLOGUE: &str = "#define CX_BINDLESS 1\n#extension GL_ARB_bindless_texture : require\n";
 
 /// The handle table's binding, the shim's `SsboSlots.TexH`.
 const TEX_HANDLES: u32 = 3;

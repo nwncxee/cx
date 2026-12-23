@@ -119,7 +119,7 @@ internal static unsafe partial class StageResources
                 {
                     _gl.Stages[0] = s;
                     _gl.Count = 1;
-                    t = VkUnits(VkPrograms.Units, Head + glsl, 0, -1, PassImgUnits, out why) is { } units
+                    t = VkUnits(RustHost.ProgUnits(RustHost.ProgUnitsWorld), Head + glsl, 0, -1, PassImgUnits, out why) is { } units
                         ? VkGlsl.TranslateCompute(Head + glsl, units) : new VkProgramText { Error = why };
                 }
             }

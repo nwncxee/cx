@@ -205,12 +205,6 @@ internal static partial class ContentStage
                           + "    gl_Position.x += Helper(texture2D(texExtra, vTcIn).r + texture2D(texFBColor, vTcIn).r);\n}\n",
     };
 
-    /// <summary>CX_ALLOY conditionals nested in a dead branch, an <c>#else</c>, an <c>#elif</c> that opens a plain
-    /// conditional, and the lines that survive them, hand-written (<c>tools/content_stage.py</c> holds the same).</summary>
-    private const string AlloyNest = "a\n#ifndef CX_ALLOY\n#ifdef CX_ALLOY\nb\n#else\nc\n#endif\n#if X\nd\n#endif\n#else\ne\n"
-                                   + "#ifndef CX_ALLOY\nf\n#elif Y\ng\n#else\nh\n#endif\n#endif\ni";
-    private const string AlloyNestKept = "a\n\n\n\n\n\n\n\n\n\n\ne\n\n\n#if Y\ng\n#else\nh\n#endif\n\ni";
-
     /// <summary>A fixture stage's text by resref, for a golden that runs one on the device; null for any other name.</summary>
     internal static string? FixtureText(string resref) => Fixture.GetValueOrDefault(resref);
 
@@ -220,6 +214,7 @@ internal static partial class ContentStage
     internal static bool SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);
+        string litFs = VkPrograms.Gl(VkPrograms.Effect.ContentLit, log).Fs;
         Result vs = Translate("cx_fixvs", false, FixtureText, AlloyRenderer.ContentEnvVs, "", AlloyRenderer.OwnedLitVs, 8193, 37);
         check.Expect(vs.Refused == null, $"the vertex fixture was refused: {vs.Refused}");
         Result r = Translate("cx_fixture", true, FixtureText, AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37, vs);
@@ -324,7 +319,7 @@ internal static partial class ContentStage
         // When the shader's pair line is written to cx.log
         // Then the line does not say forward only
         Result tint = Translate("cx_fixtint", true, FixtureText, AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
-        check.Expect(tint.Refused == null && ContentPrograms.GetsDeferredTwin(tint, VkPrograms.LitPair(log).Item2)
+        check.Expect(tint.Refused == null && GetsDeferredTwin(tint, litFs)
                      && !tint.RouteNote.Contains("forward only"),
                      $"a stage that rebuilds its shine and sets its alpha after the lighting call routes as '{tint.RouteNote}' ({tint.Refused})");
         Result whole = Translate("cx_fixwhole", true, FixtureText, AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
@@ -334,7 +329,7 @@ internal static partial class ContentStage
                      && whole.Host.Contains("void CxContentMain()\n{\n}") && whole.Notes.Any(n => n.Contains("lights itself")),
                      "CX_CONTENT_OWN_ALPHA or whole-post routing drifted");
         Result inline = Plain("cx_fixinline");
-        check.Expect(inline.Refused == null && ContentPrograms.GetsDeferredTwin(inline, VkPrograms.LitPair(log).Item2) && inline.AlphaPost
+        check.Expect(inline.Refused == null && GetsDeferredTwin(inline, litFs) && inline.AlphaPost
                      && inline.Host.Contains("#define CX_CONTENT_SELFILLUM 1") && inline.Host.Contains("    CxConLitBegin(CX_LIT_ADDS);\n    CxContentRun();"),
                      $"a stage that only adds light after its own ComputeLighting call is not deferred ({inline.Refused ?? inline.RouteNote})");
         Result grade = Plain("cx_fixinlinegrade");
@@ -398,11 +393,6 @@ internal static partial class ContentStage
                      && other.Host.Contains("#if LIGHTING == 1\n    FragmentColor.a = 1.0;")
                      && other.Host.Contains("FragmentColor.a = clamp(FragmentColor.a, 0.0, 1.0);"),
                      $"#else, #elif and nested CX_ALLOY branches: '{other.RouteNote}' ({other.Refused})");
-        check.Expect(AlloyBranch(AlloyNest) == AlloyNestKept,
-                     "CX_ALLOY conditionals nested in a dead branch, with an #else and an #elif, settle to the wrong lines");
-        check.Expect(AlloyBranch("#if defined(CX_ALLOY) && FOO\nx\n#endif\n") == "#if defined(CX_ALLOY) && FOO\nx\n#endif\n"
-                     && AlloyBranch("#ifdef CX_ALLOY\nx\n") == "#ifdef CX_ALLOY\nx\n",
-                     "a conditional not on CX_ALLOY alone, or an unclosed one, is rewritten");
         check.Expect(StockShaped(Stock.Vs, false) && StockShaped(Stock.Fs, true) && !StockShaped(Fixture["cx_fixvs"], false)
                      && !StockShaped(Stock.Fs.Replace("#include \"inc_standard\"", "#include \"my_inc\""), true)
                      && !StockShaped(Stock.Fs.Replace("ApplyStandardShader();", "ApplyStandardShader();\n    FragmentColor.r = 1.0;"), true),
@@ -410,7 +400,7 @@ internal static partial class ContentStage
         string skyHost = ShaderStages.Source(SkyStage.ShdFs);
         string skyAhead = skyHost[..skyHost.IndexOf("// $VANILLA-MAIN", System.StringComparison.Ordinal)];
         string litVs = AlloyRenderer.OwnedLitVs;
-        int hostAt = litVs.IndexOf(ShaderSource.LibMark + ContentPrograms.VsLib + "\n", System.StringComparison.Ordinal);
+        int hostAt = litVs.IndexOf(ShaderSource.LibMark + "cx_host_v\n", System.StringComparison.Ordinal);
         Result skyV = Translate("cx_fixskyv", false, FixtureText, AlloyRenderer.ContentEnvVs, "",
                                 hostAt < 0 ? litVs : litVs[..hostAt], 8193, 37, partner: "cx_fixskyf", sky: true);
         Result skyF = Translate("cx_fixskyf", true, FixtureText, AlloyRenderer.SkyEnvFs, "", skyAhead, 8193, 37,
@@ -476,16 +466,15 @@ internal static partial class ContentStage
                      && synth.Contains("clamp(1.0 - cxContentFragDepth, 0.0, 1.0)")
                      && tail.Contains("clamp(1.0 - cxContentFragDepth, 0.0, 1.0)"),
                      "CX_CONTENT_FRAGDEPTH must initialize gl_FragDepth before early returns and clamp custom depth writes to [0, 1]");
-        (_, string litFs) = VkPrograms.LitPair(log);
         Result unlit = Plain("cx_fixunlit");
         check.Expect(unlit.Refused == null && unlit.Post && unlit.UnlitPost && !unlit.AlphaPost && !unlit.ForwardOnly
-                     && unlit.SetsAlpha && !unlit.Cuts && ContentPrograms.GetsDeferredTwin(unlit, litFs)
+                     && unlit.SetsAlpha && !unlit.Cuts && GetsDeferredTwin(unlit, litFs)
                      && unlit.Host.Contains("#define CX_CONTENT_UNLIT_POST 1")
                      && unlit.Host.Contains("#define CX_CONTENT_OWN_ALPHA 1"),
                      $"an inout helper that overwrites FragmentColor without reading it routes as '{unlit.RouteNote}' ({unlit.Refused})");
         Result unlitDir = Plain("cx_fixunlitdir");
         check.Expect(unlitDir.Refused == null && unlitDir.Post && unlitDir.UnlitPost && !unlitDir.ForwardOnly
-                     && unlitDir.SetsAlpha && !unlitDir.Cuts && ContentPrograms.GetsDeferredTwin(unlitDir, litFs),
+                     && unlitDir.SetsAlpha && !unlitDir.Cuts && GetsDeferredTwin(unlitDir, litFs),
                      $"a direct post overwrite of gl_FragColor without reading FragmentColor routes as '{unlitDir.RouteNote}' ({unlitDir.Refused})");
         Result unlitRead = Plain("cx_fixunlitread");
         check.Expect(unlitRead.Refused == null && unlitRead.Post && !unlitRead.UnlitPost && unlitRead.ForwardOnly
@@ -625,37 +614,20 @@ internal static partial class ContentStage
         return check.Ok;
     }
 
-    /// <summary>Server text the scans must survive: each case threw out of the translation, or crawled through a
-    /// backtracking pattern, before. Oracle: the text read by hand -- what each scan must answer on it.</summary>
+    /// <summary>Does a pair with this fragment half fill the G-buffer on the lit stage of <paramref name="litFs"/>?</summary>
+    internal static bool GetsDeferredTwin(Result r, string litFs) => !r.ForwardOnly && litFs.Contains("CxGbufWrite(g)", StringComparison.Ordinal);
+
+    /// <summary>Server text the translation must survive. Oracle: the text read by hand. What each of its scans answers on text
+    /// a server never ends is <c>cx_core</c>'s own tests'.</summary>
     private static void Hostile(Checker check)
     {
         // a constructor the text ends inside, its last comma the last character: no last argument to read
         const string Open = "gl_FragColor = vec4(0.0, 0.0,";
-        check.Expect(!KeepsAlpha(Open, Open.IndexOf("vec4(", StringComparison.Ordinal) + 5),
-                     "a vec4( the text ends inside does not read as keeping the colour's alpha");
         Result open = Translate("cx_sc_open", true, n => n == "cx_sc_open" ? "#define SHADER_TYPE 2\n#include \"inc_standard\"\n"
                                 + "void main()\n{\n    ApplyStandardShader();\n    " + Open : null,
                                 AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
         check.Expect(open.Refused == null || !open.Refused.Contains("did not translate", StringComparison.Ordinal),
                      $"a stage ending inside a constructor is read, not thrown on ({open.Refused})");
-        check.Expect(Keyholing("#define KEYHOLING 99999999999\n") == int.MaxValue && Keyholing("#define KEYHOLING 0\n") == 0,
-                     "a KEYHOLING past int's range reads as on, not as an overflow");
-        // the patterns that backtracked: each answers on a run of a quarter-million characters, and still on the real thing
-        string run = new(' ', 1 << 18);
-        check.Expect(!WritesAlpha("FragmentColor." + new string('a', 1 << 18)) && WritesAlpha("FragmentColor . ar *= x;")
-                     && !WritesAlpha("FragmentColor.a == 1.0") && !WritesAlpha("gl_FragColor.xyz = v;"),
-                     "the alpha swizzle write reads a long letter run as no write, and the real ones as they are");
-        check.Expect(!GlobalDecl.IsMatch("float a" + run + "x") && GlobalDecl.Match("const vec3 k[2] = vec3[](vec3(1), vec3(2));").Groups[3].Value
-                     == "k[2] = vec3[](vec3(1), vec3(2))", "a file-scope declaration with no ';' is none, and a real one keeps its declarators");
-        string decls = string.Concat(Enumerable.Repeat("a b=", 1 << 16)) + "}";
-        check.Expect(!LocalDecl.Match(decls, 0, decls.Length).Success
-                     && LocalDecl.Match("xx float glow = 0.5, other = 1.0;", 3, 30) is { Success: true, Index: 3, Length: 30 },
-                     "a run of unterminated local declarations is none, and one is read only where the statement starts");
-        check.Expect(Comments.Replace(string.Concat(Enumerable.Repeat("/* ", 1 << 17)), " ") == " "
-                     && Comments.Replace("a /* b */ c // d\ne /* f", " ") == "a   c  \ne  ",
-                     "an unclosed block comment runs to the end of the text, read in one pass");
-        check.Expect(!UniformDecl.IsMatch("uniform float a" + run + "x") && UniformDecl.Match("uniform vec4 vTint ;  ").Groups[2].Value == "vTint",
-                     "a uniform with no ';' is none, and a real one keeps its name");
     }
 
     /// <summary>The shape of the bif's own <c>vslit_nm</c>/<c>fslit_nm</c>, hand-written. The oracle for every
