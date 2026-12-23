@@ -6,7 +6,7 @@
 //! holds what can change from one bind of a pass to the next; [`FeatTerms`] and [`LitTerms`] what a pass shares.
 //!
 //! **Tolerance.** A name the program lacks takes nothing; one an author retyped takes the value converted, said once
-//! ([`crate::reflect::Loose::of_shim`]). A program without `uWeather` takes no weather term at all.
+//! ([`crate::reflect::Loose::of`]). A program without `uWeather` takes no weather term at all.
 //!
 //! **Lifetime.** A block's layout is handed over once per program ([`FillState::add`]) and goes with it
 //! ([`FillState::remove`]) or with its device ([`FillState::forget`]); a handle that outlives either finds nothing.
@@ -327,6 +327,11 @@ impl FillState {
     /// Takes program `loose` of the device `key` (0 for a check's), its names resolved. Cold: once per program.
     pub fn add(&mut self, key: usize, loose: Loose) -> Handle {
         self.fills.add(key, Fill { locs: Box::new(Locs::of(&loose)), loose, effect: None })
+    }
+
+    /// The block of program `h`: its members and its size, for a check or a line of the log.
+    pub fn loose(&mut self, key: usize, h: Handle) -> Option<&Loose> {
+        self.fills.get(key, h).map(|f| &f.loose)
     }
 
     /// The program was freed. False for a handle nothing answers to.

@@ -22,6 +22,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use bytemuck::{Pod, Zeroable};
+use cx_core::graphics::vk::glsl::GlslLooseOut;
 use cx_core::graphics::vk::glsl::loose_block::{loose_array_stride, loose_is_int_kind};
 use cx_core::graphics::vk::glsl::types::{
     BIND_SAMPLED, BIND_STORAGE_BLOCK, BIND_STORAGE_IMAGE, BIND_UNIFORM_BLOCK, GLSL_LOOSE_BINDING, GLSL_PUSH_TAIL_AT,
@@ -114,12 +115,12 @@ pub struct LooseField {
     pub ints: u32,
 }
 
-/// The names whose mismatch the shim's log line was said for, by either side's fills.
+/// The names whose mismatch was said, whichever program's fill made it.
 static MISMATCH_SAID: SpinMutex<Vec<String>> = SpinMutex::new(Vec::new());
 
 /// Is this the first mismatched write into a member called `name` this session? Cold but for an author's override that
 /// retypes a member, which asks at every fill and allocates once.
-pub fn mismatch_first_said(name: &str) -> bool {
+pub(crate) fn mismatch_first_said(name: &str) -> bool {
     let mut said = MISMATCH_SAID.lock();
     let first = !said.iter().any(|s| s == name);
     if first {
@@ -137,7 +138,7 @@ pub struct Loose {
     /// The block a frame fills, 16-byte rounded; empty when no stage kept it.
     block: Vec<u8>,
     stats: Stats,
-    /// Its fill was the shim's, whose log line a mismatched write says once per name and session.
+    /// A program of the table's or the shim's: a mismatched write is said once per name and session, not once per program.
     shim: bool,
 }
 
@@ -159,6 +160,33 @@ impl Loose {
             stats: Stats::default(),
             shim: true,
         })
+    }
+
+    /// The block of a program that declares `loose`, each uniform at its place in `members`, `bytes` in all; one without
+    /// members for a program whose modules keep none.
+    pub fn of(label: &str, loose: &[GlslLooseOut], members: &[MemberLayout], bytes: i32) -> Option<Self> {
+        let (mut names, mut fields) = (String::new(), Vec::with_capacity(members.len()));
+        for (l, m) in loose.iter().zip(members).filter(|_| bytes > 0) {
+            fields.push(LooseField {
+                name: Span { at: names.len() as u32, len: l.name.len() as u32 },
+                offset: m.offset,
+                bytes: m.size,
+                stride: loose_array_stride(m.size, l.count()),
+                ints: u32::from(loose_is_int_kind(l.ty.as_bytes())),
+            });
+            names.push_str(&l.name);
+        }
+        Self::of_shim(label, &names, &fields, bytes.max(0) as usize)
+    }
+
+    /// Its members in the order declared, each by its name. Cold.
+    pub fn members(&self) -> impl Iterator<Item = (&str, LooseMemberDesc)> {
+        self.members.iter().map(|m| (text(&self.names, m.name).unwrap_or(""), m.desc))
+    }
+
+    /// The block's size.
+    pub fn bytes(&self) -> usize {
+        self.block.len()
     }
 
     /// `name`'s place, or [`Loc::NONE`]. Cold: names are resolved once per program.

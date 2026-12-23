@@ -164,7 +164,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 var lists = new RustAlloyLightmapLists
                 {
-                    Draws = pd, Own = po, NDraws = draws.Length, NOwn = no, LooseAt = loose, LooseLen = p.Block.Length,
+                    Draws = pd, Own = po, NDraws = draws.Length, NOwn = no, LooseAt = loose, LooseLen = p.BlockBytes,
                 };
                 rec = RustHost.cxrs_alloy_lightmap_bake(vk.Handle, &f, &lists, &binds, arena0, pv, &o);
             }
@@ -201,7 +201,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             Layer = layer, Bx = bx, By = by, Bw = bw, Bh = bh, BandX = bandX,
             UboMask = s.EncUbo, TexMask = s.EncTex, ImgMask = s.EncImg, LooseSlot = (uint)UboSlots.Loose, ZeroUbo = vc.ZeroUbo,
-            LooseAt = VkEffectBlock(st, in t), LooseLen = st.Block.Length,
+            LooseAt = VkEffectBlock(st, in t), LooseLen = st.BlockBytes,
         };
         RustAlloyLightmapOut o = default;
         byte rec = RustHost.PassFailed;

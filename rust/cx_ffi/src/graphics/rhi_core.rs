@@ -2,7 +2,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use cx_core::graphics::rhi::handles::HandleTable;
 use cx_core::graphics::vk::spirv::{
-    loose_block_align, loose_member_span, reflect_block, BlockReflectResult, LooseMemberDesc,
+    reflect_block, BlockReflectResult,
     MemberLayout,
 };
 
@@ -108,31 +108,6 @@ pub unsafe extern "C" fn cxrs_spirv_reflect_block(
     res.found
 }
 
-// ---- LooseBlock ----
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_loose_block_align(bytes: i32) -> i32 {
-    loose_block_align(bytes)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_loose_member_span(
-    offset: i32,
-    bytes: i32,
-    stride: i32,
-    ints: u8,
-    elem: i32,
-    write_bytes: i32,
-    block_len: i32,
-) -> i32 {
-    loose_member_span(
-        LooseMemberDesc { offset, bytes, stride, ints },
-        elem,
-        write_bytes,
-        block_len,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn miri_spirv_and_loose_block() {
+    fn miri_spirv_block() {
         let mut words = alloc::vec![0x0723_0203u32, 0x0001_0000, 0, 32, 0];
         let push_inst = |w: &mut Vec<u32>, op: u32, args: &[u32]| {
             w.push((((args.len() + 1) as u32) << 16) | op);
@@ -196,8 +171,5 @@ mod tests {
         assert_eq!(ok, 1);
         assert_eq!(res.block_bytes, 16);
         assert_eq!(out[0], MemberLayout { offset: 0, size: 4 });
-        assert_eq!(cxrs_loose_block_align(4), 16);
-        assert_eq!(cxrs_loose_member_span(16, 32, 16, 0, 1, 16, 48), 32);
-        assert_eq!(cxrs_loose_member_span(16, 32, 16, 0, 2, 16, 48), -1);
     }
 }

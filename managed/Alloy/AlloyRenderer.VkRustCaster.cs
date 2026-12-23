@@ -59,7 +59,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!s.Content.TryGetValue(VkContentKey(feat, ContentVariant.CasterLayer), out VkProg? p) || p == null) return false;
         prog = VkRustProg(vk, p);
         if (prog == 0) return false;
-        looseLen = p.Block.Length;
+        looseLen = p.BlockBytes;
         if (p.StageBinds.Length == 0) return true;
         VkRustRoom(ref sampled, ns + p.Plan.Length);
         VkRustRoom(ref images, ni + p.Plan.Length);

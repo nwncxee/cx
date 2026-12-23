@@ -524,16 +524,16 @@ public sealed unsafe partial class CasterPass
     internal static VkCastProg? VkCastOf(VkBackend vk, ProgGot got)
     {
         if (AlloyRenderer.VkProgViewOf(vk, got) is not { } v) return null;
-        int At(string name)
-        {
-            int i = v.Declares.Loose.FindIndex(l => l.Name == name);
-            return i >= 0 && i < v.Fields.Length ? v.Fields[i].Offset : -1;
-        }
+        ulong loose = RustHost.cxrs_alloy_loose_of(vk.Handle, got.Handle);
+        LooseMember[] members = RustHost.LooseMembers(vk.Handle, loose);
+        RustHost.cxrs_alloy_loose_remove(vk.Handle, loose);
         return new VkCastProg
         {
             Handle = got.Handle, Label = v.Label, Vs = new ShaderId(v.Shaders[0]), Fs = new ShaderId(v.Shaders[1]),
             Bytes = v.BlockBytes, AtDither = At("uDither"), AtEnv = At("uEnvAlpha"),
         };
+
+        int At(string name) => Array.FindIndex(members, m => m.Name == name) is >= 0 and int i ? members[i].Offset : -1;
     }
 
     /// <summary>The three cut kinds' loose blocks for this frame -- the dither each kind asks for and the env-alpha

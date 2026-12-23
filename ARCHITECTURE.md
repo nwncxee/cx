@@ -20,8 +20,9 @@ what it declares to fill its blocks and bind its images, by the plan Rust makes 
 (`cx_alloy::colour::declared`); a draw's texture goes to Rust as the engine's name, looked up and marked drawn as its set is made. Resolving a text asks the resource chain and is the game thread's; building
 one takes only text, so a server's content pairs are read on the game's thread and compiled on a thread `cx_alloy::programs::worker`
 owns and joins before the device goes. What a frame's binds read is staged into one uniform arena Rust owns
-(`cx_alloy::frame::arena`): a fill in C# appends to it through the head it is lent, and calls only to rewind it, to stage the
-pass or the engine block anew, or to give back a pass that was not recorded. The `CxEngine` block's layout and its noise index are
+(`cx_alloy::frame::arena`): C# reads its offsets and bytes through the head it is lent, and calls only to rewind it, to stage the
+pass or the engine block anew, or to give back a pass that was not recorded. A program's loose block is laid out from its own modules
+(`cx_alloy::reflect::Loose`) and stays in Rust: no member's offset is known to C# but the caster cuts' two and what a compute stage hands over as it loads. The `CxEngine` block's layout and its noise index are
 Rust's (`cx_alloy::frame::engine`): C# reads the engine's values into `EngineBlockPacked` and hands them over. A world program's loose block (lit,
 unlit, content pair, its caster) is filled there too (`cx_alloy::frame::fill`): C# gathers the values into term structs
 (`AlloyRenderer.VkTerms.cs`), those a pass shares once for the pass and those of a bind at the bind, and one call fills and stages the

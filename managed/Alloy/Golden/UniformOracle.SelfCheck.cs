@@ -79,7 +79,7 @@ internal static class UniformOracle
             var said = new StringBuilder();
             for (int i = 0; i < f.Members.Length && i < p.Members.Length; i++)
             {
-                LooseBlock.Member s = f.Members[i], t = p.Members[i];
+                LooseMember s = f.Members[i], t = p.Members[i];
                 byte[] own = Elements(t, p.Block, t);
                 check.Expect(own.AsSpan().SequenceEqual(Elements(s, f.Block, t)), $"{f.Name}: {s.Name} holds one value in both layouts");
                 digests.Append(i == 0 ? "" : " ").Append(own.AsSpan().ContainsAnyExcept((byte)0) ? ShaderOracle.Short(own)[..4] : "0");
@@ -101,7 +101,7 @@ internal static class UniformOracle
 
     /// <summary>Member <paramref name="at"/>'s bytes in <paramref name="block"/> without the padding its layout puts between
     /// elements, whose own size is <paramref name="tight"/>'s, the scalar layout's.</summary>
-    private static byte[] Elements(LooseBlock.Member at, byte[] block, LooseBlock.Member tight)
+    private static byte[] Elements(LooseMember at, byte[] block, LooseMember tight)
     {
         if (tight.Stride == 0) return block.AsSpan(at.Offset, tight.Bytes).ToArray();
         int n = tight.Bytes / tight.Stride;
@@ -167,8 +167,8 @@ internal static class UniformOracle
 /// <summary>One layout's rows as <see cref="UniformOracle"/> collects them.</summary>
 internal sealed class UniformSink(Checker check)
 {
-    /// <summary>A block a capture filled, copied as it closed.</summary>
-    internal sealed record Filled(string Name, LooseBlock.Member[] Members, byte[] Block);
+    /// <summary>A block a fill staged, copied as it was.</summary>
+    internal sealed record Filled(string Name, LooseMember[] Members, byte[] Block);
 
     internal readonly Checker Check = check;
     internal readonly List<Filled> Fills = [];
@@ -176,18 +176,21 @@ internal sealed class UniformSink(Checker check)
     private readonly HashSet<string> _names = new(StringComparer.Ordinal);
     private readonly HashSet<string> _touched = new(StringComparer.Ordinal), _declared = new(StringComparer.Ordinal);
 
+    /// <summary>The device whose fills <see cref="Taps"/> records.</summary>
+    internal VkBackend.HeadlessIds? Device;
+
     /// <summary>Records every block <paramref name="run"/> fills, the second and later ones numbered.</summary>
     internal void Taps(string name, Action run)
     {
-        LooseBlock.Filled = (m, b) => Fill(name, m, b);
+        Device!.Filled = (m, b) => Fill(name, m, b);
         try { run(); }
-        finally { LooseBlock.Filled = null; }
+        finally { Device.Filled = null; }
     }
 
-    internal void Fill(string name, LooseBlock.Member[] members, byte[] block)
+    internal void Fill(string name, LooseMember[] members, byte[] block)
     {
         Fills.Add(new Filled(Unique("fill", name), members, block.ToArray()));
-        foreach (LooseBlock.Member m in members)
+        foreach (LooseMember m in members)
         {
             _declared.Add(m.Name);
             if (block.AsSpan(m.Offset, m.Bytes).ContainsAnyExcept((byte)0)) _touched.Add(m.Name);

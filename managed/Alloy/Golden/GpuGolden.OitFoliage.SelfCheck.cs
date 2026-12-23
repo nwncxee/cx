@@ -171,20 +171,16 @@ public sealed unsafe partial class AlloyRenderer
             byte[] defBytes = new byte[Std140.BlockBytes<DeferredBlock>()];
             MemoryMarshal.Write(defBytes, in db);
 
-            Array.Clear(st.Block);
-            LooseBlock.Capture(st.Members, st.Block);
-            try
-            {
-                LooseBlock.Set(st.At("uLocalCubes"), 0);
-                LooseBlock.Set(st.At("uMaterial"), 0f, 0f, 0f, 0f);
-                LooseBlock.Set(st.At("uLightOcc"), [0f, GlossyRough]);
-                LooseBlock.Set(st.At("uLightVolMap"), Vector4.Zero);
-                LooseBlock.Set(st.At("uLightVolLive"), 0);
-                LooseBlock.Set(st.At("uSunMedia"), 0f);
-                LooseBlock.Set(st.At("uDisplayBlend"), c.DisplayBlend ? 1 : 0);
-            }
-            finally { LooseBlock.EndCapture(); }
-            BufferId looseBuf = RigBuffer(vk, st.Block, BufferUse.Uniform, "golden fol loose");
+            byte[] loose = new FixtureBlock(st.Members, st.BlockBytes)
+                .Set("uLocalCubes", 0)
+                .Set("uMaterial", 0f, 0f, 0f, 0f)
+                .Set("uLightOcc", [0f, GlossyRough])
+                .Set("uLightVolMap", Vector4.Zero)
+                .Set("uLightVolLive", 0)
+                .Set("uSunMedia", 0f)
+                .Set("uDisplayBlend", c.DisplayBlend ? 1 : 0)
+                .Bytes;
+            BufferId looseBuf = RigBuffer(vk, loose, BufferUse.Uniform, "golden fol loose");
             if (looseBuf.IsNull) return null;
 
             var cl = new CommandList(label, 1 << 16, log);

@@ -23,20 +23,19 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>How its declarations are bound (<see cref="VkProgramText.Plan"/>), and what that reads.</summary>
         public RustAlloyPlanEntry[] Declared = [];
         public RustAlloyReads Reads;
-        public LooseBlock.Member[] Members = [];
-        public Dictionary<string, int> Names = new();
+        /// <summary>Its loose block's members and size, as Rust takes them at its first dispatch.</summary>
+        public LooseMember[] Members = [];
+        public int BlockBytes;
         /// <summary>It declares the scene fog, which is gathered for no stage else.</summary>
         public bool Fogs;
         /// <summary>It can leave the baked lights to their volume (an older override may not).</summary>
         public bool TakesVolume;
-        /// <summary>The block a fill still in this half writes, and where.</summary>
-        public byte[] Block = [];
         /// <summary>The stage as Rust fills and binds it on <see cref="RustDev"/>, 0 before its first dispatch there.</summary>
         public ulong Rust;
         public nint RustDev;
 
-        /// <summary>Loose member <paramref name="name"/>'s location in <see cref="Block"/>, -1 for one it lacks.</summary>
-        public int At(string name) => Names.GetValueOrDefault(name, -1);
+        /// <summary>Does its loose block hold <paramref name="name"/>?</summary>
+        public bool Has(string name) => Array.Exists(Members, m => m.Name == name);
     }
 
     /// <summary>What the dispatches recorded together share: read once for them.</summary>
@@ -146,7 +145,7 @@ public sealed unsafe partial class AlloyRenderer
             *pa = new RustAlloyStaged { Loose = -1, Pass = -1 };
             ok = RustHost.cxrs_alloy_dispatch_stage(s.ArenaKey, VkDispatchOf(st, s), pc, set, pa) != 0;
         }
-        if (ok) LooseBlock.Tap(st.Members, s.ArenaBytes.Slice(at.Loose, st.Block.Length));
+        if (ok) VkTap(s, st, at.Loose);
         return ok;
     }
 
@@ -155,7 +154,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (st.Rust != 0 && st.RustDev == s.ArenaKey) return st.Rust;
         st.RustDev = s.ArenaKey;
-        return st.Rust = RustHost.DispatchAdd(s.ArenaKey, "dispatch", st.Members, st.Block.Length, st.Declared, st.Opaques);
+        return st.Rust = RustHost.DispatchAdd(s.ArenaKey, "dispatch", st.Members, st.BlockBytes, st.Declared, st.Opaques);
     }
 
     /// <summary>Lets go of a stage: its slot is empty, and what Rust holds of it goes. A pipeline stays its owner's.</summary>
@@ -198,12 +197,10 @@ public sealed unsafe partial class AlloyRenderer
         VkProgramText t = p.Declares;
         var st = new VkDefStage
         {
-            Pipe = new PipelineId(p.Pipe), Opaques = t.Opaques.ToArray(), Declared = t.Plan, Reads = t.Reads, External = p.External,
+            Members = p.Loose(t), BlockBytes = p.BlockBytes, Pipe = new PipelineId(p.Pipe), Opaques = t.Opaques.ToArray(), Declared = t.Plan, Reads = t.Reads, External = p.External,
         };
-        (st.Members, st.Block) = p.Loose(t);
-        st.Names = LooseBlock.Index(st.Members);
-        st.Fogs = st.At("uFogParams") >= 0;
-        st.TakesVolume = st.At("uLightVolMap") >= 0;
+        st.Fogs = st.Has("uFogParams");
+        st.TakesVolume = st.Has("uLightVolMap");
         return st;
     }
 

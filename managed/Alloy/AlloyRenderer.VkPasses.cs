@@ -531,13 +531,6 @@ public sealed unsafe partial class AlloyRenderer
         cl.EndLabel();
     }
 
-    /// <summary>Viewport and index buffer for a pass recorded aside.</summary>
-    private static void VkPassStart(CommandList side, int w, int h)
-    {
-        side.SetViewport(0, 0, w, h);
-        if (!MeshArena.VkEbo.IsNull) side.BindIndexBuffer(MeshArena.VkEbo, IndexType.U16, 0);
-    }
-
     /// <summary>Only unfurled ground decals may borrow the deferred pass's surface lighting record when the decal
     /// fold layer is unavailable; independent blended meshes (hair, glass, veils) evaluate their own lighting.</summary>
     private static bool VkNeedsDecalRecord

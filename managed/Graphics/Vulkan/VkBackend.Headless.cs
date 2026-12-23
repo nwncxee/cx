@@ -36,6 +36,12 @@ internal sealed unsafe partial class VkBackend
 
         /// <summary>What a program that was built, and handed to the check instead of a device, declares.</summary>
         public Func<ProgGot, ProgView?>? Program;
+
+        /// <summary>Handed each loose block a fill staged, with its members.</summary>
+        public Action<LooseMember[], byte[]>? Filled;
+
+        /// <summary>The members of a block handed to Rust without some of them, by its handle there.</summary>
+        public readonly Dictionary<ulong, LooseMember[]> Whole = [];
     }
 
     /// <summary>Set on the self-checks' device alone.</summary>

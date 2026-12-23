@@ -165,7 +165,7 @@ public sealed unsafe partial class AlloyRenderer
         ref RustAlloyWorldBind d = ref w.Binds[w.NBinds++];
         d = new RustAlloyWorldBind
         {
-            Prog = prog, LooseAt = loose, LooseLen = p.Block.Length, PassAt = pass,
+            Prog = prog, LooseAt = loose, LooseLen = p.BlockBytes, PassAt = pass,
             EngineAt = p.ReadsEngine ? VkEngine() : -1, OwnAt = w.NSampled, ImagesAt = w.NImages,
             LightRec = s.LightRec ? (byte)1 : (byte)0, Tex = tex,
             Flags = (byte)((p.Deferred ? WorldFlagDeferred : 0) | (p.Refl ? WorldFlagRefl : 0)
@@ -199,7 +199,7 @@ public sealed unsafe partial class AlloyRenderer
         ref RustAlloyWorldBind d = ref w.Binds[w.NBinds++];
         d = new RustAlloyWorldBind
         {
-            Prog = prog, LooseAt = loose, LooseLen = p.Block.Length, PassAt = pass,
+            Prog = prog, LooseAt = loose, LooseLen = p.BlockBytes, PassAt = pass,
             EngineAt = p.ReadsEngine ? VkEngine() : -1, OwnAt = w.NSampled, ImagesAt = w.NImages, StorageAt = w.NStorage,
             StorageN = storage.Length, Tex = tex, Flags = p.React ? WorldFlagReact : (byte)0,
         };

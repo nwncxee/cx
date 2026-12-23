@@ -19,8 +19,8 @@ namespace CX.Alloy;
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>One translated program: its modules, its loose block's layout, the locations GL's setters resolve
-    /// against it, and its pipelines by state key.</summary>
+    /// <summary>One translated program: its modules, what it binds, its loose block in Rust, and its pipelines by state
+    /// key.</summary>
     private sealed class VkProg
     {
         public ProgId Id;
@@ -51,9 +51,8 @@ public sealed unsafe partial class AlloyRenderer
         public ShaderId Ts, Ms;
         /// <summary>The lightmap bake's geometry stage.</summary>
         public ShaderId Gs;
-        public LooseBlock.Member[] Members = [];
-        public Dictionary<string, int> Names = new();
-        public byte[] Block = [];
+        /// <summary>Its loose block's size; 0 for none.</summary>
+        public int BlockBytes;
         public VkOpaque[] Opaques = [];
         /// <summary>Declares the <c>CxEngine</c> block, so a bind needs the frame's copy staged.</summary>
         public bool ReadsEngine;
@@ -62,7 +61,8 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>Still declares <c>uTex</c> as a bound sampler, so its batches take the diffuse the issue loop
         /// binds. False once the bindless rewrite reached it: the diffuse then rides the record, per draw.</summary>
         public bool TexBound;
-        public int Tint = -1, CubeCount = -1;
+        /// <summary>It loops over the local shadow cubes by a count of its own.</summary>
+        public bool CountsCubes;
         /// <summary>The material parameters a content sky declares, each by the lane it reads.</summary>
         public ContentStage.Param[] SkyParams = [];
         public readonly Dictionary<long, PipelineId> Pipes = new();
@@ -620,7 +620,7 @@ public sealed unsafe partial class AlloyRenderer
         return p;
     }
 
-    /// <summary>An effect's program, <paramref name="ready"/> once its locations are read and its pipelines made: one
+    /// <summary>An effect's program, <paramref name="ready"/> once its pipelines are made: one
     /// <paramref name="ready"/> refuses is freed and its shipped stages tried in its place. Null when none was ready.</summary>
     private static VkProg? VkGet(VkBackend vk, ProgEffect id, Func<VkProg, bool>? ready = null, bool embeddedOnly = false)
     {
@@ -643,26 +643,23 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>What <paramref name="got"/> declares, from the device that holds it; null when there is no program.</summary>
     internal static ProgView? VkProgViewOf(VkBackend vk, ProgGot got)
-        => vk.Fake is { } fake ? fake.Program?.Invoke(got) : got.Handle == 0 ? null : RustHost.ProgLayout(vk.Handle, got.Handle);
+        => vk.Fake is { } fake ? fake.Program?.Invoke(got) : got.Handle == 0 ? null : RustHost.ProgDeclares(vk.Handle, got.Handle);
 
-    /// <summary>What <paramref name="got"/> needs here to be filled and bound: its loose block, the locations GL's setters
-    /// resolve against it -- the lit table's when <paramref name="lit"/> -- and its bind plan. Null when there is none.</summary>
+    /// <summary>What <paramref name="got"/> needs here to be filled and bound: what it declares, its bind plan, and whether it reads the
+    /// lit stage's terms (<paramref name="lit"/>). Null when there is none.</summary>
     private static VkProg? VkProgOf(VkBackend vk, ProgGot got, bool lit)
     {
         if (VkProgViewOf(vk, got) is not { } v) return null;
         VkProgramText t = v.Declares;
-        (LooseBlock.Member[] members, byte[] block) = SlotPrograms.Loose(v.BlockBytes, v.Fields, t);
         var p = new VkProg
         {
             Handle = got.Handle, Embedded = got.Embedded, Lit = lit, Label = v.Label, Opaques = t.Opaques.ToArray(), Plan = t.Plan, Reads = t.Reads,
             Vs = new ShaderId(v.Shaders[0]), Fs = new ShaderId(v.Shaders[1]), Ts = new ShaderId(v.Shaders[2]), Ms = new ShaderId(v.Shaders[3]), Gs = new ShaderId(v.Shaders[4]),
             Refl = (v.Writes & RustHost.ProgWritesReflection) != 0, React = (v.Writes & RustHost.ProgWritesReactive) != 0,
             OitFoliage = (v.Writes & RustHost.ProgWritesFoliage) != 0,
-            Members = members, Block = block, Names = LooseBlock.Index(members),
+            BlockBytes = v.BlockBytes, Loose = v.Loose, LooseDev = vk.Handle, CountsCubes = lit && v.BlockBytes > 0 && t.Loose.Exists(l => l.Name == "uLocalCubes"),
             Rust = vk.Fake?.Make(v.Label) ?? 0,
         };
-        if (lit) LooseBlock.Resolve(p.Names, () => p.CubeCount = LooseBlock.Loc("uLocalCubes"));
-        else LooseBlock.Resolve(p.Names, () => p.Tint = LooseBlock.Loc("uTint"));
         if (!p.Ms.IsNull) return p;   // a mesh program is bound by its own pass
         p.ReadsEngine = (p.Reads.Ubo & 1u << (int)VkUboKind.Engine) != 0;
         p.ReadsPass = (p.Reads.Ubo & 1u << (int)VkUboKind.Pass) != 0;
@@ -740,7 +737,7 @@ public sealed unsafe partial class AlloyRenderer
             engAt = VkStageEngine(cl, out _, out _);
             if (engAt < 0) return false;
         }
-        if (p.Block.Length > 0)
+        if (p.BlockBytes > 0)
         {
             looseAt = VkStageCaster(cl, p, dither, mapSize);
             if (looseAt < 0) return false;
@@ -765,11 +762,11 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkLooseChanged(VkProg p, VkColourState s, ReadOnlySpan<byte> now)
     {
         if (s.LooseChanges++ >= VkLooseChangeNames) return;
-        ReadOnlySpan<byte> was = s.ArenaBytes.Slice(p.LooseAt, p.Block.Length);
+        ReadOnlySpan<byte> was = s.ArenaBytes.Slice(p.LooseAt, p.BlockBytes);
         int at = 0;
         while (at < now.Length && now[at] == was[at]) at++;
         string member = "past its members";
-        foreach (LooseBlock.Member m in p.Members)
+        foreach (LooseMember m in VkMembers(p))
             if (at >= m.Offset && at < m.Offset + m.Bytes) { member = m.Name; break; }
         s.LooseChangeNote = $"{p.Label} {member} at byte {at}";
     }
@@ -792,7 +789,7 @@ public sealed unsafe partial class AlloyRenderer
         else
         {
             VkBindTally.CountStaged();
-            if (mine && at >= 0) VkLooseChanged(p, s, s.ArenaBytes.Slice(at, p.Block.Length));
+            if (mine && at >= 0) VkLooseChanged(p, s, s.ArenaBytes.Slice(at, p.BlockBytes));
         }
         (p.LooseAt, p.LooseFrame, p.LooseGen) = (at, _frameSeq, s.ArenaGen);
         return at;
@@ -857,7 +854,7 @@ public sealed unsafe partial class AlloyRenderer
         // not before the bake has made a cube array: the first lit bind of a session runs ahead of it, and the
         // line is about the steady state, not about the frame the world was still loading in
         if (_vkc.ShadowSaid || !p.Lit || _log == null || CasterPass.VkCubeMap.IsNull
-            || p.CubeCount < 0) return;
+            || !p.CountsCubes) return;
         _vkc.ShadowSaid = true;
         _log.Always($"AlloyRenderer: the Vulkan lit stage's shadow terms -- uLocalCubes {t.Lit.Cubes} "
                   + $"(CubesFresh {CasterPass.CubesFresh}, CubeCount {CasterPass.CubeCount}), cube map "
@@ -886,20 +883,12 @@ public sealed unsafe partial class AlloyRenderer
         if (len > 0) cl.UpdateBuffer(a->Buffer, arena0, a->Bytes.Slice(arena0, len));
     }
 
-    /// <summary>Append <paramref name="bytes"/> to the frame's arena at the device's alignment; its offset, or -1 (logged)
-    /// when full. The one append the shim makes itself, so a bind stages its block without a call.</summary>
+    /// <summary>Append <paramref name="bytes"/> to the frame's arena at the device's alignment; its offset, or -1 (said)
+    /// when full. One call: for a block no fill in Rust makes, the lightmap bake's own pass block and the checks'.</summary>
     private static int VkArena(ReadOnlySpan<byte> bytes)
     {
-        RustAlloyArenaHead* a = _vkc.ArenaHead;
-        int at = (a->Used + a->Align - 1) & ~(a->Align - 1);
-        if (at + bytes.Length > a->Cap)
-        {
-            _log?.Always($"AlloyRenderer: the Vulkan uniform arena is full at {a->Cap} bytes -- the frame refuses");
-            return -1;
-        }
-        bytes.CopyTo(a->Bytes[at..]);
-        a->Used = at + bytes.Length;
-        return at;
+        _ = _vkc.ArenaHead;
+        fixed (byte* p = bytes) return RustHost.cxrs_alloy_arena_stage(_vkc.ArenaKey, p, (nuint)bytes.Length);
     }
 
     /// <summary>The pass block <see cref="StagePass"/> staged, in the arena with the probe as Vulkan has it (0 mips for none):
@@ -923,6 +912,8 @@ public sealed unsafe partial class AlloyRenderer
         FrameTap.TakeVk(vk, s.Hdr, s.W, s.H);
     }
 
+    // The kinds a binding plan names a resource by, numbered as cx_alloy::colour::plan has them: the indices of
+    // RustAlloyFrameBinds, which this half fills because the images and buffers are its passes' own.
     private enum VkUboKind : byte { Zero, Loose, Pass, Engine, ProbeSh, Impulses, Fluid, Sky }
     private enum VkSsboKind : byte { Zero, Lights, ClusterCount, ClusterIdx, Movers, Content, Draw, DrawIdx, Bones, TexH, Plt, Chart }
     private enum VkStandInKind : byte { Tex2D, TexU2D, Tex2DArray, Depth2DArrayShadow, TexCube, DepthCubeArray, DepthCubeArrayShadow, Tex3D }

@@ -83,7 +83,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             bool ok = VkStageProgram(p, in vp, r.Viewport, near, far, out int loose, out int pass);
             r.To.Check.Expect(ok, $"{p.Label} is staged");
-            return !ok ? (-1, [], []) : (loose, s.ArenaBytes.Slice(loose, p.Block.Length).ToArray(), pass < 0 ? [] : s.ArenaBytes.Slice(pass, PassBytes).ToArray());
+            return !ok ? (-1, [], []) : (loose, s.ArenaBytes.Slice(loose, p.BlockBytes).ToArray(), pass < 0 ? [] : s.ArenaBytes.Slice(pass, PassBytes).ToArray());
         }
     }
 
@@ -187,7 +187,7 @@ public sealed unsafe partial class AlloyRenderer
         Matrix4x4 vp = r.Vp, prev = r.Proj;
         VkProg mover = e.Mover.Prog!;
         int one = VkMvStageLoose(mover, &vp, in prev, OracleW, OracleH, 640, 32), two = VkMvStageLoose(mover, &vp, in prev, OracleW, OracleH, 704, 16);
-        LooseBlock.Member at = Array.Find(mover.Members, m => m.Name == "uDangly");
+        LooseMember at = Array.Find(VkMembers(mover), m => m.Name == "uDangly");
         r.To.Check.Expect(one >= 0 && two > one, "two swaying parts have a block each");
         if (one < 0 || two < 0) return;
         ReadOnlySpan<int> a = MemoryMarshal.Cast<byte, int>(_vkc.ArenaBytes.Slice(one + at.Offset, 8)), b = MemoryMarshal.Cast<byte, int>(_vkc.ArenaBytes.Slice(two + at.Offset, 8));
@@ -208,7 +208,7 @@ public sealed unsafe partial class AlloyRenderer
         _vkWorld.Collecting = false;
 
         int Of(string name, int bind)
-            => MemoryMarshal.Read<int>(_vkc.ArenaBytes.Slice(_vkWorld.Binds[bind].LooseAt + Array.Find(mesh.Members, m => m.Name == name).Offset, 4));
+            => MemoryMarshal.Read<int>(_vkc.ArenaBytes.Slice(_vkWorld.Binds[bind].LooseAt + Array.Find(VkMembers(mesh), m => m.Name == name).Offset, 4));
 
         Frames(2);
         AllocMark before = AllocMark.Start();

@@ -79,7 +79,7 @@ public sealed unsafe partial class AlloyRenderer
             var d = new VkGrassView(kind, &now, kind == GrassDraw.Motion ? &was : null, r.Viewport, OracleNear, OracleFar, true, true, soft: true);
             RustAlloyGrassTerms t = VkGrassTerms(in d, true, out RustAlloyFeatTerms f);
             int at = VkEffect(p, in t, &f);
-            return at < 0 ? -1 : MemoryMarshal.Read<int>(_vkc.ArenaBytes.Slice(at + Array.Find(p.Members, m => m.Name == "uFrame").Offset, 4));
+            return at < 0 ? -1 : MemoryMarshal.Read<int>(_vkc.ArenaBytes.Slice(at + Array.Find(VkMembers(p), m => m.Name == "uFrame").Offset, 4));
         }
     }
 
@@ -99,8 +99,8 @@ public sealed unsafe partial class AlloyRenderer
         r.To.Check.Expect(ok && w.NBinds == 2 && w.NBatches == 2, "two card slots are two draws of their own binds");
         if (ok && w.NBinds == 2)
         {
-            ReadOnlySpan<byte> a = _vkc.ArenaBytes.Slice(w.Binds[0].LooseAt, p.Block.Length), b = _vkc.ArenaBytes.Slice(w.Binds[1].LooseAt, p.Block.Length);
-            int dif = Array.Find(p.Members, m => m.Name == "uMatDiffuse").Offset, amb = Array.Find(p.Members, m => m.Name == "uMatAmbient").Offset, lod = Array.Find(p.Members, m => m.Name == "uLod").Offset;
+            ReadOnlySpan<byte> a = _vkc.ArenaBytes.Slice(w.Binds[0].LooseAt, p.BlockBytes), b = _vkc.ArenaBytes.Slice(w.Binds[1].LooseAt, p.BlockBytes);
+            int dif = Array.Find(VkMembers(p), m => m.Name == "uMatDiffuse").Offset, amb = Array.Find(VkMembers(p), m => m.Name == "uMatAmbient").Offset, lod = Array.Find(VkMembers(p), m => m.Name == "uLod").Offset;
             r.To.Check.Expect(MemoryMarshal.Read<Vector3>(a[dif..]) == g.Matter[0].Diffuse && MemoryMarshal.Read<Vector3>(a[amb..]) == g.Matter[0].Ambient
                               && MemoryMarshal.Read<Vector3>(b[dif..]) == g.Matter[1].Diffuse && MemoryMarshal.Read<Vector3>(b[amb..]) == g.Matter[1].Ambient,
                               "each card slot is lit by its own material");
@@ -207,7 +207,7 @@ public sealed unsafe partial class AlloyRenderer
             RustAlloyStaged at = default;
             r.To.Taps(name, () => r.To.Check.Expect(VkGrassScatter(g, in frame, ref t, clamp, ps, out at), $"{name} fits the arena"));
             r.Loose = at.Loose;
-            r.LooseLen = g.Scatter.Block.Length;
+            r.LooseLen = g.Scatter.BlockBytes;
             r.To.Say("bind", name, OracleBinds(r, set.UniformsFilled, set.StorageFilled, set.SampledFilled, set.ImagesFilled));
         }
     }

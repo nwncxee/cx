@@ -4,8 +4,8 @@
 //!
 //! # What stays in the shim, and the seam
 //!
-//! - **Programs.** Their texts and modules are Rust's ([`crate::programs::graphics`]); the program's loose block
-//!   (`VkProg.Block`, filled through `LooseBlock`) stays in the shim until what fills it moves. The shim has a
+//! - **Programs.** Their texts and modules are Rust's ([`crate::programs::graphics`]), and their loose blocks are
+//!   filled here ([`crate::frame::fill`], [`crate::frame::effect`]) from terms the shim gathers. The shim has a
 //!   built program registered once ([`program::register`], C# `AlloyRenderer.VkRustProg`) and removes it in `VkProgFree`;
 //!   its pipelines are here from then.
 //! - **Bind plan.** Built from the program's declarations ([`declared`]). The shim is handed the same entries with the
@@ -15,8 +15,8 @@
 //!   with the kinds that call's programs read (`AlloyRenderer.VkRustBinds`), and resolves what only a draw knows
 //!   (its textures by the engine's name, a page by name, a hosted stage's images) into the draw's [`Own`]
 //!   lists. Both cross with the one record call: no crossing per draw.
-//! - **Arena.** The bytes, the buffer and its rules are Rust's ([`crate::frame::arena`]); the shim's own fills append to
-//!   it too, through the head it is lent. A record names where the range it uploads starts, and stages past it.
+//! - **Arena.** The bytes, the buffer and its rules are Rust's ([`crate::frame::arena`]); the shim reads the head it is lent and
+//!   appends through a call. A record names where the range it uploads starts, and stages past it.
 //!
 //! # Drawing with it (the how-to)
 //!

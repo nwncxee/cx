@@ -144,13 +144,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Group <paramref name="g"/>'s loose block (its tint) for program <paramref name="p"/> staged: its arena offset.</summary>
     private static int PartFixtureBlock(VkProg p, int g)
-    {
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try { LooseBlock.Set(p.Tint, PartFixtureGroups[g].Tint); }
-        finally { LooseBlock.EndCapture(); }
-        return VkArena(p.Block);
-    }
+        => VkArena(new FixtureBlock(VkMembers(p), p.BlockBytes).Set("uTint", PartFixtureGroups[g].Tint).Bytes);
 
     /// <summary>The group's bind as the particle pass lists it: its loose block, the record and order buffers, and the
     /// texture.</summary>

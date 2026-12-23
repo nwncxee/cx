@@ -3060,7 +3060,7 @@ public sealed unsafe partial class AlloyRenderer
             return;
         }
         for (int i = 1; i < binds; i++)
-            if (s.DrawAt[i] != s.DrawAt[i - 1]) LooseBlock.Tap(p.Members, c.ArenaBytes.Slice(s.DrawAt[i], p.Block.Length));
+            if (s.DrawAt[i] != s.DrawAt[i - 1]) VkTap(c, p, c.ArenaBytes.Slice(s.DrawAt[i], p.BlockBytes));
         float cut = AlloyClasses.Discard((byte)AlloyClass.Water);
         Span<ImageBinding> own = stackalloc ImageBinding[1];
         bool bound = false;
@@ -3185,7 +3185,7 @@ public sealed unsafe partial class AlloyRenderer
         var f = new RustAlloyFluidFxFrame
         {
             Color = c.Hdr, React = c.React, Depth = splash ? c.Depth : default, W = w, H = h, DepthClear = WorldDepth.Clear,
-            Prog = VkRustProg(vk, p), LooseAt = loose, LooseLen = p.Block.Length, Step = step,
+            Prog = VkRustProg(vk, p), LooseAt = loose, LooseLen = p.BlockBytes, Step = step,
             Compare = (byte)WorldDepth.NearerOrEqual, WritesReact = p.React ? (byte)1 : (byte)0, Warm = warm ? (byte)1 : (byte)0,
         };
         if (splash)

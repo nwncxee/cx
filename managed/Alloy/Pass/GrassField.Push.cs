@@ -24,10 +24,6 @@ internal static unsafe partial class GrassField
     /// in the vertex stage rather than removed from the scatter, because objects move. The flatten term needs
     /// its own channel: directly under a gob there is no direction to lean in, and that is where it is flattest.</summary>
     private const int PushChannels = 4;
-    /// <summary>Texture unit the push map binds on. It SHARES its unit with the post resolve, which is safe
-    /// only because they are different programs that never run in the same bracket -- and both rebind their
-    /// units every pass. <see cref="TextureSlots"/> is the ladder and the only place it is written down.</summary>
-    private const uint PushUnit = TextureSlots.GrassPush;
 
     /// <summary>The push field, CPU side -- four bytes a texel like the <c>RGBA8</c> texture it uploads to,
     /// with 128 as "no push". Allocated once.</summary>

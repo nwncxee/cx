@@ -134,11 +134,11 @@ public sealed unsafe partial class AlloyRenderer
         else
         {
             VkBindTally.CountStaged();
-            if (mine && at >= 0) VkLooseChanged(p, s, s.ArenaBytes.Slice(at, p.Block.Length));
+            if (mine && at >= 0) VkLooseChanged(p, s, s.ArenaBytes.Slice(at, p.BlockBytes));
         }
         (p.LooseAt, p.LooseFrame, p.LooseGen) = (at, _frameSeq, s.ArenaGen);
         (p.LastTerms, p.FeatSerial, p.LitSerial) = (b, t.FeatSerial, t.LitSerial);
-        if (at >= 0) LooseBlock.Tap(p.Members, s.ArenaBytes.Slice(at, p.Block.Length));
+        if (at >= 0) VkTap(s, p, s.ArenaBytes.Slice(at, p.BlockBytes));
         VkShadowSay(p, t);
         return at;
     }
@@ -147,12 +147,31 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkLooseMine(VkProg p, VkColourState s)
         => p.LooseAt >= 0 && p.LooseFrame == _frameSeq && p.LooseGen == s.ArenaGen;
 
-    /// <summary>The block of <paramref name="p"/> as Rust fills it on this device, handed over at its first bind.</summary>
+    /// <summary>The block of <paramref name="p"/> as Rust fills it on this device, made at its first bind.</summary>
     private static ulong VkLooseOf(VkProg p, VkColourState s)
     {
         if (p.Loose != 0 && p.LooseDev == s.ArenaKey) return p.Loose;
         p.LooseDev = s.ArenaKey;
-        return p.Loose = RustHost.LooseAdd(s.ArenaKey, p.Label, p.Members, p.Block.Length);
+        return p.Loose = RustHost.cxrs_alloy_loose_of(s.ArenaKey, p.Handle);
+    }
+
+    /// <summary>The members of <paramref name="p"/>'s block, all it declares. Cold: a check, or a line of the log.</summary>
+    private static LooseMember[] VkMembers(VkProg p)
+    {
+        ulong h = VkLooseOf(p, _vkc);
+        return _vkc.Dev?.Fake is { } f && f.Whole.TryGetValue(h, out LooseMember[]? all) ? all : RustHost.LooseMembers(p.LooseDev, h);
+    }
+
+    /// <summary>Hands a check's device the block just filled for <paramref name="p"/>. Nothing in the client.</summary>
+    private static void VkTap(VkColourState s, VkProg p, ReadOnlySpan<byte> block)
+    {
+        if (s.Dev?.Fake?.Filled is { } filled) filled(VkMembers(p), block.ToArray());
+    }
+
+    /// <summary>The same for a compute stage's block, at arena offset <paramref name="at"/>.</summary>
+    private static void VkTap(VkColourState s, VkDefStage st, int at)
+    {
+        if (s.Dev?.Fake?.Filled is { } filled) filled(st.Members, s.ArenaBytes.Slice(at, st.BlockBytes).ToArray());
     }
 
     /// <summary>A content pair's caster block at the shadow map's size, staged and recorded into <paramref name="cl"/> outside
@@ -169,8 +188,8 @@ public sealed unsafe partial class AlloyRenderer
         if (native) StageResources.VkNativeTerms(p.StageA, p.StageB, !_capturing, out n);
         int at = RustHost.cxrs_alloy_loose_stage(s.ArenaKey, VkLooseOf(p, s), &b, &f, null, native ? &n : null, -1);
         if (at < 0) return -1;
-        cl.UpdateBuffer(s.Arena, at, s.ArenaBytes.Slice(at, (p.Block.Length + 3) & ~3));
-        LooseBlock.Tap(p.Members, s.ArenaBytes.Slice(at, p.Block.Length));
+        cl.UpdateBuffer(s.Arena, at, s.ArenaBytes.Slice(at, (p.BlockBytes + 3) & ~3));
+        VkTap(s, p, s.ArenaBytes.Slice(at, p.BlockBytes));
         return at;
     }
 }

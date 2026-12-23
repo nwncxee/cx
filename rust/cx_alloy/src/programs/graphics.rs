@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use cx_core::alloy::shader::Log;
 use cx_core::alloy::shader::program::{self, DeviceOpts, Id, Key, Opts, ResolvedText};
-use cx_core::graphics::vk::glsl::{GlslProgramOut, glsl_translate_graphics, loose_block_align_bytes};
+use cx_core::graphics::vk::glsl::{GlslLooseOut, GlslProgramOut, glsl_translate_graphics, loose_block_align_bytes};
 use cx_core::graphics::vk::spirv_exact;
 use cx_host::platform::sync::SpinMutex;
 use cx_vk::toolchain::shaderc::digest;
@@ -207,15 +207,21 @@ fn writes(t: &GlslProgramOut) -> u32 {
     refl | has("fragReact", WRITES_REACTIVE) | has("oFolAlbedo", WRITES_FOLIAGE)
 }
 
+/// The block of the uniforms `loose` as `modules` lay it out, a whole number of vec4s: the fragment stage's, or the first
+/// stage's where that keeps none.
+pub fn laid_out(loose: &[GlslLooseOut], modules: &[Module]) -> Layout {
+    let of = |k: ShaderKind| modules.iter().find(|m| m.0 == k).map(|m| Layout::of(loose, &m.1));
+    let mut layout = of(ShaderKind::Fragment).unwrap_or_default();
+    if layout.members.is_empty() {
+        layout = of(ShaderKind::Vertex).or_else(|| of(ShaderKind::Task)).unwrap_or_default();
+    }
+    layout.bytes = loose_block_align_bytes(layout.bytes);
+    layout
+}
+
 impl Made {
     fn of(label: &str, t: Text, modules: &[Module], embedded: bool) -> Self {
-        // the fragment stage's block, or the first stage's where that keeps none
-        let of = |k: ShaderKind| modules.iter().find(|m| m.0 == k).map(|m| Layout::of(&t.vk, &m.1));
-        let mut layout = of(ShaderKind::Fragment).unwrap_or_default();
-        if layout.members.is_empty() {
-            layout = of(ShaderKind::Vertex).or_else(|| of(ShaderKind::Task)).unwrap_or_default();
-        }
-        layout.bytes = loose_block_align_bytes(layout.bytes);
+        let layout = laid_out(&t.vk.loose, modules);
         let writes = writes(&t.vk);
         let declares = GlslProgramOut { loose: t.vk.loose, opaques: t.vk.opaques, ..Default::default() };
         Self { label: label.into(), prints: t.prints, embedded, declares, layout, writes }

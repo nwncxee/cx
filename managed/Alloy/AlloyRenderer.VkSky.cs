@@ -81,15 +81,15 @@ public sealed unsafe partial class AlloyRenderer
             d.Count = _dCount[slot];
             d.FirstIndex = (int)(_dOff[slot] / sizeof(ushort));
             d.BaseVertex = _dBase[slot];
-            VkRustRoom(ref k.Blocks, nb + p.Block.Length);
-            if (!VkSkyFill(p, i, in vp, viewport, k.Blocks.AsSpan(nb, p.Block.Length)))
+            VkRustRoom(ref k.Blocks, nb + p.BlockBytes);
+            if (!VkSkyFill(p, i, in vp, viewport, k.Blocks.AsSpan(nb, p.BlockBytes)))
             {
                 d = default;
                 continue;
             }
             d.BlockAt = nb;
-            d.BlockLen = p.Block.Length;
-            nb += p.Block.Length;
+            d.BlockLen = p.BlockBytes;
+            nb += p.BlockBytes;
             VkRustRoom(ref k.Own, no + p.Plan.Length);
             VkRustRoom(ref k.Images, ni + p.Plan.Length);
             d.OwnAt = no;

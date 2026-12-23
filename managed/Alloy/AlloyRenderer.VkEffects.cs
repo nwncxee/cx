@@ -21,7 +21,7 @@ public sealed unsafe partial class AlloyRenderer
             var c = new RustAlloyEffectCall { Terms = t, Feat = feat, TermsLen = (uint)sizeof(T), Kind = T.Kind };
             at = RustHost.cxrs_alloy_effect_stage(s.ArenaKey, VkLooseOf(p, s), &c, reuse);
         }
-        if (at >= 0) LooseBlock.Tap(p.Members, s.ArenaBytes.Slice(at, p.Block.Length));
+        if (at >= 0) VkTap(s, p, s.ArenaBytes.Slice(at, p.BlockBytes));
         return at;
     }
 
@@ -40,7 +40,7 @@ public sealed unsafe partial class AlloyRenderer
             var c = new RustAlloyEffectCall { Terms = t, Feat = feat, Native = native ? &n : null, TermsLen = (uint)sizeof(T), Kind = T.Kind };
             ok = RustHost.cxrs_alloy_effect_fill(s.ArenaKey, VkLooseOf(p, s), &c, o, (nuint)into.Length) != 0;
         }
-        if (ok) LooseBlock.Tap(p.Members, into);
+        if (ok) VkTap(s, p, into);
         return ok;
     }
 
@@ -60,7 +60,7 @@ public sealed unsafe partial class AlloyRenderer
             var c = new RustAlloyEffectCall { Terms = t, Feat = feat, TermsLen = (uint)sizeof(T), Kind = T.Kind };
             ok = RustHost.cxrs_alloy_effect_each(s.ArenaKey, VkLooseOf(p, s), &c, o, (nuint)(own.Length / at.Length), (nuint)at.Length, a) != 0;
         }
-        if (ok) LooseBlock.Tap(p.Members, s.ArenaBytes.Slice(at[0], p.Block.Length));
+        if (ok) VkTap(s, p, s.ArenaBytes.Slice(at[0], p.BlockBytes));
         return ok;
     }
 
@@ -97,7 +97,7 @@ public sealed unsafe partial class AlloyRenderer
             };
             ok = RustHost.cxrs_alloy_dispatch_effect(s.ArenaKey, VkDispatchOf(st, s), &c, set, pa) != 0;
         }
-        if (ok) LooseBlock.Tap(st.Members, s.ArenaBytes.Slice(at.Loose, st.Block.Length));
+        if (ok) VkTap(s, st, at.Loose);
         return ok;
     }
 
@@ -112,7 +112,7 @@ public sealed unsafe partial class AlloyRenderer
             var c = new RustAlloyEffectDispatch { Effect = new RustAlloyEffectCall { Terms = t, TermsLen = (uint)sizeof(T), Kind = T.Kind } };
             if (RustHost.cxrs_alloy_dispatch_effect(s.ArenaKey, VkDispatchOf(st, s), &c, null, &at) == 0) return -1;
         }
-        LooseBlock.Tap(st.Members, s.ArenaBytes.Slice(at.Loose, st.Block.Length));
+        VkTap(s, st, at.Loose);
         return at.Loose;
     }
 }

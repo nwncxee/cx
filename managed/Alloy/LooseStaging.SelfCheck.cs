@@ -9,14 +9,10 @@ namespace CX.Alloy;
 /// hand-written views and arena offsets, and the block's own bytes read back out of the arena.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>A depth program as <c>VkProgOf</c> leaves one that declares the view alone: its member table and
-    /// its block.</summary>
+    /// <summary>A depth program as <c>VkProgOf</c> leaves one that declares the view alone: its block as Rust
+    /// fills it.</summary>
     private static VkProg LooseStagingProg()
-    {
-        var p = new VkProg { Label = "Depth", Members = [new LooseBlock.Member("uVP", 0, 64, 0)], Block = LooseBlock.Block(64) };
-        p.Names = LooseBlock.Index(p.Members);
-        return p;
-    }
+        => new() { Label = "Depth", BlockBytes = 64, LooseDev = _vkc.ArenaKey, Loose = RustHost.LooseAdd(_vkc.ArenaKey, "Depth", [new LooseMember("uVP", 0, 64, 0)], 64) };
 
     /// <summary>One bind of <paramref name="p"/> under view <paramref name="vp"/>: the arena offset it got.</summary>
     private static int LooseStagingBind(VkProg p, in Matrix4x4 vp)
@@ -57,6 +53,7 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(next == 0, $"the first bind of a new frame did not start the arena over ({next})");
 
         VkArenaRewind();
+        RustHost.cxrs_alloy_loose_remove(p.LooseDev, p.Loose);
         _frameSeq = frameWas;
         _vkc.LooseChanges = changesWas; _vkc.LooseChangeNote = noteWas;
         log.Info(check.Ok ? "AlloyRenderer.LooseStaging.SelfCheck: passed" : "AlloyRenderer.LooseStaging.SelfCheck: FAILED -- see above");

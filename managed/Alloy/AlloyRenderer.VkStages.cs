@@ -27,7 +27,7 @@ public sealed unsafe partial class AlloyRenderer
         ubo[nu++] = new BufferBinding(UboSlots.Sky, VkSkyBuf());
         if (eng >= 0) ubo[nu++] = new BufferBinding(UboSlots.Engine, arena, eng, len);
         if (!VkEffectDispatch(st, in native, false, in frame.Binds, default, sampled, images, set, out RustAlloyStaged at, &feat, ubo[..nu])) return false;
-        if (st.Block.Length > 0) cl.UpdateBuffer(_vkc.Arena, at.Loose, _vkc.ArenaBytes.Slice(at.Loose, (st.Block.Length + 3) & ~3));
+        if (st.BlockBytes > 0) cl.UpdateBuffer(_vkc.Arena, at.Loose, _vkc.ArenaBytes.Slice(at.Loose, (st.BlockBytes + 3) & ~3));
         return true;
     }
 

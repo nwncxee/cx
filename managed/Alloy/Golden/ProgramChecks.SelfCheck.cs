@@ -66,7 +66,7 @@ internal static class ProgramChecks
     /// <summary>A program's loose block as its compiled modules lay it out: the reflected members by their declared name and
     /// the block's size, beside the capture table in the translator's own order. Null when neither stage kept the block, which
     /// is what a program that reads no loose uniform compiles to.</summary>
-    internal static (Dictionary<string, (int Offset, int Size)> Reflected, int Bytes, LooseBlock.Member[] Members)?
+    internal static (Dictionary<string, (int Offset, int Size)> Reflected, int Bytes, LooseMember[] Members)?
         Layout(VkProgramText t, byte[] vs, byte[] fs)
     {
         if (t.Loose.Count == 0) return null;
@@ -74,7 +74,7 @@ internal static class ProgramChecks
         uint at = VulkanToolchain.UniformBase + UboSlots.Loose;
         if ((RustHost.SpirvUniformBlock(fs, 0, at, names) ?? RustHost.SpirvUniformBlock(vs, 0, at, names)) is not { } l) return null;
         Dictionary<string, (int Offset, int Size)> reflected = Declared(t, l.Members);
-        return (reflected, l.Bytes, LooseBlock.Members(t.Loose, reflected));
+        return (reflected, l.Bytes, LooseMember.Of(t.Loose, reflected));
     }
 
     /// <summary>How many ids a module decorates <paramref name="decoration"/>.</summary>

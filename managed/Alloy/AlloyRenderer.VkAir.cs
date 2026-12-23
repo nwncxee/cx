@@ -463,7 +463,7 @@ public sealed unsafe partial class AlloyRenderer
         if (loose < 0 || pass < 0) { d.LooseAt = -1; return; }
         d = new RustAlloyAirDraw
         {
-            Prog = VkRustProg(vk, p), Storage = new BufferBinding(ssboBinding, g.Buf), LooseAt = loose, LooseLen = p.Block.Length,
+            Prog = VkRustProg(vk, p), Storage = new BufferBinding(ssboBinding, g.Buf), LooseAt = loose, LooseLen = p.BlockBytes,
             Verts = vertsPerInst, Insts = instCount, React = p.React ? (byte)1 : (byte)0,
         };
         reads.Add(in p.Reads);

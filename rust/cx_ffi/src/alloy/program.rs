@@ -1,8 +1,9 @@
 //! The C ABI of the program table (`cx_core::alloy::shader::program`): a program's text by its number, that text as
 //! Vulkan GLSL, and the binding tables the shim's checks read.
 //!
-//! [`cxrs_prog_get`] builds one on a device (`cx_alloy::programs::graphics`) and answers a handle; [`cxrs_prog_layout`] is what
-//! the shim still needs to fill and bind it.
+//! [`cxrs_prog_get`] builds one on a device (`cx_alloy::programs::graphics`) and answers a handle; [`cxrs_prog_declares`] is what
+//! the shim needs to find the images it binds by name and to make pipelines of the modules; its loose block stays here
+//! (`cxrs_alloy_loose_of`).
 //!
 //! **Thread.** The calls that take a device, and [`cxrs_prog_text`], are the game's thread's; for the shipped text
 //! ([`TEXT_EMBEDDED`]) any thread may ask, and off the game's the resource chain is not reached. The rest run on any thread
@@ -19,7 +20,6 @@ use cx_core::graphics::vk::glsl::GlslProgramOut;
 use cx_vk::Device;
 
 use super::pass::{bytes_in, dev_in, out_ok};
-use super::program_slots::layout_buf;
 use super::shader::{Text, text_in};
 use crate::graphics::vk_glsl::{P16GlslBuf, pack_program, pack_units, unpack_units, vec_to_buf};
 
@@ -174,20 +174,20 @@ pub unsafe extern "C" fn cxrs_prog_current(dev: *const Device, handle: u64, flag
     same | if fell_back.is_some() { CURRENT_FELL_BACK } else { 0 }
 }
 
-/// What the shim fills and binds of a program; the buffers are the caller's to free. Until the shim no longer does.
+/// What the shim binds of a program; the buffers are the caller's to free.
 #[repr(C)]
 #[derive(Default)]
-pub struct ProgLayoutOut {
+pub struct ProgDeclaresOut {
     /// What the log calls it.
     pub label: P16GlslBuf,
     /// What it declares, packed as a translated program with no text.
     pub declared: P16GlslBuf,
-    /// Its loose block as [`super::program_slots::ProgOut::layout`] has one.
-    pub layout: P16GlslBuf,
     /// The modules: vertex, fragment, task, mesh, geometry.
     pub shaders: [u32; 5],
     /// The optional attachments its fragment stage writes (`cx_alloy::programs::graphics::WRITES_*`).
     pub writes: u32,
+    /// Its loose block's size, 0 for none.
+    pub block_bytes: i32,
 }
 
 /// What program `handle` declares, into `*out`. 1; 0 with nothing written for one that is not held: a handle whose program
@@ -196,18 +196,18 @@ pub struct ProgLayoutOut {
 /// # Safety
 /// `dev` as [`dev_in`]; `out` writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_prog_layout(dev: *const Device, handle: u64, out: *mut ProgLayoutOut) -> u8 {
+pub unsafe extern "C" fn cxrs_prog_declares(dev: *const Device, handle: u64, out: *mut ProgDeclaresOut) -> u8 {
     if !out_ok(out) {
         return 0;
     }
-    unsafe { out.write(ProgLayoutOut::default()) };
+    unsafe { out.write(ProgDeclaresOut::default()) };
     let Some(dev) = (unsafe { dev_in(dev) }) else { return 0 };
-    let read = graphics::with(dev, handle, |v| ProgLayoutOut {
+    let read = graphics::with(dev, handle, |v| ProgDeclaresOut {
         label: vec_to_buf(v.label.as_bytes().to_vec()),
         declared: vec_to_buf(pack_program(v.declares)),
-        layout: layout_buf(v.layout),
         shaders: v.shaders.map(|s| s.0),
         writes: v.writes,
+        block_bytes: v.layout.bytes,
     });
     let Some(read) = read else { return 0 };
     unsafe { out.write(read) };
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn a_program_is_not_built_without_a_device_or_a_name() {
-        let (mut got, mut lay) = (ProgGot { handle: 9, ..ProgGot::default() }, ProgLayoutOut::default());
+        let (mut got, mut lay) = (ProgGot { handle: 9, ..ProgGot::default() }, ProgDeclaresOut::default());
         let none = core::ptr::null();
         unsafe {
             cxrs_prog_get(none, Id::Beams as u32, 0xff, 0, 0, &mut got);
@@ -343,8 +343,8 @@ mod tests {
             assert_eq!((got.handle, got.says), (0, 0));
             assert_eq!(cxrs_prog_free(none, 1), 0);
             assert_eq!(cxrs_prog_current(none, 1, 0), 0);
-            assert_eq!(cxrs_prog_layout(none, 1, &mut lay), 0);
-            assert_eq!(cxrs_prog_layout(none, 1, core::ptr::null_mut()), 0);
+            assert_eq!(cxrs_prog_declares(none, 1, &mut lay), 0);
+            assert_eq!(cxrs_prog_declares(none, 1, core::ptr::null_mut()), 0);
         }
         assert_eq!(lay.shaders, [0; 5]);
     }

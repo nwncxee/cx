@@ -66,7 +66,7 @@ public sealed unsafe partial class AlloyRenderer
 
     private static void OracleSet(OracleRun r, string name, VkDefStage st, in RustAlloyFogBindSet set, RustAlloyStaged at)
     {
-        (r.Loose, r.Pass, r.LooseLen) = (at.Loose, at.Pass, st.Block.Length);
+        (r.Loose, r.Pass, r.LooseLen) = (at.Loose, at.Pass, st.BlockBytes);
         r.To.Say("bind", name, OracleBinds(r, set.UniformsFilled, set.StorageFilled, set.SampledFilled, set.ImagesFilled));
     }
 
@@ -186,7 +186,7 @@ public sealed unsafe partial class AlloyRenderer
             VkDefShared(ref g, in inv, in proj, in view, r.Viewport, OracleNear, OracleFar, _vkc.Slots);
             foreach ((int slot, string name, VkDefStage s) in def)
             {
-                if (s.At("uBinCap") is not (>= 0 and int at)) continue;
+                if (Array.FindIndex(s.Members, m => m.Name == "uBinCap") is not (>= 0 and int at)) continue;
                 bool shades = slot is not (RustHost.DefSlotShadow or RustHost.DefSlotDebt or RustHost.DefSlotSun);
                 RustAlloyFogBindSet set = room[0];
                 bool ok = VkDefDispatch(s, slot, ref g, default, &set, out RustAlloyStaged to);

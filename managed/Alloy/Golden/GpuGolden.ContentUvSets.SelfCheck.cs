@@ -86,7 +86,7 @@ internal static partial class GpuGolden
         if (ProgramChecks.Layout(text, vsSpv, fsSpv) is { } looseLayout)
         {
             looseBytes = Math.Max(looseLayout.Bytes, 64);
-            foreach (LooseBlock.Member m in looseLayout.Members)
+            foreach (LooseMember m in looseLayout.Members)
             {
                 if (m.Name == "uVP") vpOff = m.Offset;
                 else if (m.Name == "uCapture") capOff = m.Offset;

@@ -28,20 +28,7 @@ fn bounds_overflow_and_words() {
 }
 
 #[test]
-fn loose_block_math_and_std140() {
-    assert_eq!(loose_align_up(0, 16), Some(0));
-    assert_eq!(loose_align_up(1, 16), Some(16));
-    assert_eq!(loose_align_up(16, 16), Some(16));
-    assert_eq!(loose_align_up(17, 16), Some(32));
-    assert_eq!(loose_align_up(5, 0), None);
-    assert_eq!(loose_align_up(usize::MAX, 16), None);
-
-    assert_eq!(loose_ring_capacity(0, 5), Some(16));
-    assert_eq!(loose_ring_capacity(16, 16), Some(16));
-    assert_eq!(loose_ring_capacity(16, 17), Some(32));
-    assert_eq!(loose_ring_capacity(16, 100), Some(128));
-    assert_eq!(loose_ring_capacity(16, usize::MAX), None);
-
+fn loose_block_sizes_strides_and_kinds() {
     assert_eq!(loose_block_align_bytes(0), 0);
     assert_eq!(loose_block_align_bytes(4), 16);
     assert_eq!(loose_block_align_bytes(-1), -1);
@@ -56,34 +43,6 @@ fn loose_block_math_and_std140() {
     assert!(loose_is_int_kind(b"bvec4"));
     assert!(!loose_is_int_kind(b"float"));
     assert!(!loose_is_int_kind(b"vec4"));
-
-    // Verify LayoutFs hand-computed std140 offsets: float a(0), vec3 b(16), mat4 m(32, 64B),
-    // vec4 arr[3](96, 48B), float c(144), vec2 d(152), total 160B.
-    let mut cur = 0usize;
-    let (a_al, a_sz, _) = loose_std140_type_layout(b"float", 1).unwrap();
-    let (a_off, n1) = loose_std140_pack_member(cur, a_al as usize, a_sz as usize).unwrap();
-    assert_eq!((a_off, a_sz), (0, 4));
-    cur = n1;
-    let (b_al, b_sz, _) = loose_std140_type_layout(b"vec3", 1).unwrap();
-    let (b_off, n2) = loose_std140_pack_member(cur, b_al as usize, b_sz as usize).unwrap();
-    assert_eq!((b_off, b_sz), (16, 12));
-    cur = n2;
-    let (m_al, m_sz, _) = loose_std140_type_layout(b"mat4", 1).unwrap();
-    let (m_off, n3) = loose_std140_pack_member(cur, m_al as usize, m_sz as usize).unwrap();
-    assert_eq!((m_off, m_sz), (32, 64));
-    cur = n3;
-    let (ar_al, ar_sz, ar_st) = loose_std140_type_layout(b"vec4", 3).unwrap();
-    let (ar_off, n4) = loose_std140_pack_member(cur, ar_al as usize, ar_sz as usize).unwrap();
-    assert_eq!((ar_off, ar_sz, ar_st), (96, 48, 16));
-    cur = n4;
-    let (c_al, c_sz, _) = loose_std140_type_layout(b"float", 1).unwrap();
-    let (c_off, n5) = loose_std140_pack_member(cur, c_al as usize, c_sz as usize).unwrap();
-    assert_eq!((c_off, c_sz), (144, 4));
-    cur = n5;
-    let (d_al, d_sz, _) = loose_std140_type_layout(b"vec2", 1).unwrap();
-    let (d_off, n6) = loose_std140_pack_member(cur, d_al as usize, d_sz as usize).unwrap();
-    assert_eq!((d_off, d_sz), (152, 8));
-    assert_eq!(loose_align_up(n6, 16), Some(160));
 }
 
 #[test]

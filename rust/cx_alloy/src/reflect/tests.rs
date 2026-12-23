@@ -462,3 +462,34 @@ fn load_with_sees_bindings_lists_storage_and_writes_a_bare_block() {
     let again = r.write_block(|_| {}).to_vec();
     assert!(again.iter().all(|&b| b == 0), "each write starts from zero");
 }
+
+#[test]
+fn a_tables_program_lays_its_block_out_as_a_handed_over_one() {
+    let declared = |ty: &str, name: &str, array: &str| GlslLooseOut { ty: ty.into(), name: name.into(), array: array.into() };
+    let loose = [declared("mat4", "uVP", ""), declared("uvec2", "uAt", ""), declared("vec4", "uPlanes", "[2]")];
+    let at = [(0, 64), (64, 8), (80, 32)].map(|(offset, size)| MemberLayout { offset, size });
+    let mut of = Loose::of("a table's", &loose, &at, 112).unwrap();
+    let fields = [
+        LooseField { name: Span { at: 0, len: 3 }, offset: 0, bytes: 64, stride: 0, ints: 0 },
+        LooseField { name: Span { at: 3, len: 3 }, offset: 64, bytes: 8, stride: 0, ints: 1 },
+        LooseField { name: Span { at: 6, len: 7 }, offset: 80, bytes: 32, stride: 16, ints: 0 },
+    ];
+    let mut shim = Loose::of_shim("a shim's", "uVPuAtuPlanes", &fields, 112).unwrap();
+    assert!(of.members().eq(shim.members()));
+    assert_eq!(of.bytes(), shim.bytes());
+    for name in ["uVP", "uAt", "uPlanes", "uNone"] {
+        assert_eq!(of.loc(name), shim.loc(name));
+    }
+    let fill = |l: &mut Loose| {
+        let (a, p) = (l.loc("uAt"), l.loc("uPlanes"));
+        l.write(|b| {
+            b.ivec2(a, [7, 9]);
+            b.each_vec4(p, &[[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0]]);
+        })
+        .to_vec()
+    };
+    assert_eq!(fill(&mut of), fill(&mut shim));
+    // a program whose modules keep no block has no members, whatever its text declares
+    let none = Loose::of("none", &loose, &[], 0).unwrap();
+    assert_eq!((none.members().count(), none.bytes()), (0, 0));
+}

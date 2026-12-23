@@ -150,7 +150,7 @@ public static unsafe partial class RustHost
 
     /// <summary>A dispatch stage's block layout and plan, for its fills and sets in Rust; 0 when refused. Cold: once per stage
     /// loaded.</summary>
-    internal static ulong DispatchAdd(nint dev, string label, LooseBlock.Member[] members, int bytes, RustAlloyPlanEntry[] plan,
+    internal static ulong DispatchAdd(nint dev, string label, LooseMember[] members, int bytes, RustAlloyPlanEntry[] plan,
                                       VkOpaque[] declared)
     {
         var names = new List<byte>();

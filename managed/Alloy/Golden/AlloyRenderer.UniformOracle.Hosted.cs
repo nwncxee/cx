@@ -67,7 +67,7 @@ public sealed unsafe partial class AlloyRenderer
                 if (texts[(int)v].Error is { } why) { r.To.Say("refused", name, why); continue; }
                 if (OracleHostedProg(r, name, texts[(int)v], lit: true) is not { } p) continue;
                 VkContentDress(p, OracleFeat, v, ContentPrograms.Epoch(OracleFeat), -1, -1);
-                if (v == ContentVariant.CasterLayer && p.Block.Length > 0) caster ??= p;
+                if (v == ContentVariant.CasterLayer && p.BlockBytes > 0) caster ??= p;
                 progs.Add((name, p));
                 OraclePlan(r, name, p);
             }
@@ -112,7 +112,7 @@ public sealed unsafe partial class AlloyRenderer
         if (VkGet(r.Vk, ProgId.SkyDome) is { } stock) progs.Add(("sky, stock", stock));
         if (OracleHostedProg(r, "sky, hosted", HostedFixture.Sky("cx_fixskyv", "cx_fixskyf", false, ContentStage.FixtureText, r.Log), lit: false) is { } hosted)
         {
-            foreach (ContentStage.Param p in OracleSkyParams) r.To.Check.Expect(hosted.Names.ContainsKey($"cxSkyP{p.Lane}"), $"the hosted sky takes {p.Name} in lane {p.Lane}");
+            foreach (ContentStage.Param p in OracleSkyParams) r.To.Check.Expect(VkHas(hosted, $"cxSkyP{p.Lane}"), $"the hosted sky takes {p.Name} in lane {p.Lane}");
             hosted.SkyParams = OracleSkyParams;
             progs.Add(("sky, hosted", hosted));
         }
@@ -138,7 +138,7 @@ public sealed unsafe partial class AlloyRenderer
     private static byte[] OracleDome(OracleRun r, string name, VkProg p)
     {
         Matrix4x4 vp = r.Vp;
-        byte[] block = new byte[p.Block.Length];
+        byte[] block = new byte[p.BlockBytes];
         r.To.Taps(name, () => r.To.Check.Expect(VkSkyFill(p, 0, in vp, r.Viewport, block), $"{name} is filled"));
         var own = new ImageBinding[VkBackend.SampledSlots];
         var img = new ImageBinding[VkBackend.ImageSlots];
@@ -307,8 +307,8 @@ public sealed unsafe partial class AlloyRenderer
         int at = VkStageLoose(p, in vp, r.Viewport, OracleNear, OracleFar), seen = 0;
         r.To.Check.Expect(at >= 0, "the native program is bound as a batch's");
         if (at < 0) return;
-        ReadOnlySpan<byte> batch = _vkc.ArenaBytes.Slice(at, p.Block.Length);
-        foreach (LooseBlock.Member m in p.Members)
+        ReadOnlySpan<byte> batch = _vkc.ArenaBytes.Slice(at, p.BlockBytes);
+        foreach (LooseMember m in VkMembers(p))
         {
             if (m.Name is not ("cxFrame" or "cxMain" or "cxFresh" or "cxInvVp" or "cxPrevVp" or "cxEye" or "cxView" or "cxOverlay")) continue;
             seen++;
@@ -344,12 +344,12 @@ public sealed unsafe partial class AlloyRenderer
     private static void OracleOverrides(OracleRun r)
     {
         VkProg? own = HostedFixture.Over(n => n == ShdFullbrightFs ? OracleOwnFs : null, () => VkGet(r.Vk, ProgId.Fullbright));
-        r.To.Check.Expect(own != null && own.Names.ContainsKey("uMyBias") && !own.Names.ContainsKey("uAlphaCut"),
+        r.To.Check.Expect(own != null && VkHas(own, "uMyBias") && !VkHas(own, "uAlphaCut"),
                           "the author's unlit stage is the one that is built");
         // a sampler nobody knows refuses the whole stage, and the shipped one stands in its place
         string unknown = OracleOwnFs.Replace("uniform sampler2D uProbe;", "uniform sampler2D uProbe; uniform sampler2D uMyMap;").Replace("+ texture(uProbe, vUV)", "+ texture(uProbe, vUV) + texture(uMyMap, vUV)");
         VkProg? refused = HostedFixture.Over(n => n == ShdFullbrightFs ? unknown : null, () => VkGet(r.Vk, ProgId.Fullbright));
-        r.To.Say("refused", "author's unlit with an unknown sampler", refused == null ? "nothing is drawn" : refused.Names.ContainsKey("uMyBias") ? "it stands" : "the shipped stage stands in");
+        r.To.Say("refused", "author's unlit with an unknown sampler", refused == null ? "nothing is drawn" : VkHas(refused, "uMyBias") ? "it stands" : "the shipped stage stands in");
         // the shipped dispatch with one of its terms under another name
         string shipped = ShaderSource.Get("cx_defshadow_cs.glsl");
         string renamed = shipped.Replace("uInvVp", "uMyInvVp", StringComparison.Ordinal);

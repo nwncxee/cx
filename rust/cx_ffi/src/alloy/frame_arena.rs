@@ -43,6 +43,17 @@ pub extern "C" fn cxrs_alloy_arena_rewind(key: usize) {
     }
 }
 
+/// `block` appended (`ArenaHead::stage`): its offset, or -1 (said) when the arena is full. For the lightmap bake's own
+/// pass block, once a bake pass, and the checks.
+///
+/// # Safety
+/// `block` null or valid for reads of `len` bytes, outside the arena.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_arena_stage(key: usize, block: *const u8, len: usize) -> i32 {
+    let Some(b) = (unsafe { bytes_in(block, len) }).filter(|_| on_game_thread()) else { return -1 };
+    ARENAS.lock().head(key, |h| h.stage(b)).unwrap_or(-1)
+}
+
 /// The pass block's offset (`ArenaHead::pass`), or -1.
 ///
 /// # Safety
@@ -102,6 +113,7 @@ mod tests {
         // a key no test opens
         let key = 0x7711;
         let b = [1u8; 16];
+        assert_eq!(unsafe { cxrs_alloy_arena_stage(key, b.as_ptr(), 16) }, -1);
         assert_eq!(unsafe { cxrs_alloy_arena_pass(key, b.as_ptr(), 16, 1, 0.0, 0) }, -1);
         assert_eq!(unsafe { cxrs_alloy_engine_terms(1 as *const Device, core::ptr::null(), 0, 0) }, -1);
         assert_eq!(unsafe { cxrs_alloy_engine_terms(core::ptr::null(), core::ptr::null(), 0, 0) }, -1);

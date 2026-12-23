@@ -103,13 +103,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Quad <paramref name="d"/>'s loose block (its colour) staged: its arena offset.</summary>
     private static int GrassFixtureBlock(VkProg p, int d)
-    {
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try { LooseBlock.Set(p.Tint, GrassFixturePlan[d].Tint); }
-        finally { LooseBlock.EndCapture(); }
-        return VkArena(p.Block);
-    }
+        => VkArena(new FixtureBlock(VkMembers(p), p.BlockBytes).Set("uTint", GrassFixturePlan[d].Tint).Bytes);
 
     /// <summary>The fixture's three passes and its readbacks, into <paramref name="f"/>.</summary>
     private static bool GrassFixtureFrameRecord(VkBackend vk, VkProg p, GrassFixtureFrame f, BufferId cmd, ImageId cast, ImageId vel,

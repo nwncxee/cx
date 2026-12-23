@@ -107,8 +107,8 @@ the cleanup that earned it.
   passes that bind before they draw; `UboSlots.Check` pins the GLSL to it and `Std140.Pin` pins each block's
   members to the struct that stages them.
 - `uniform-blocks.sh`: a loose `Gl.Uniform*` call site under `managed/` counts against
-  `uniform-blocks.baseline`, which may only shrink. Alloy writes the Vulkan uniform block itself
-  (`LooseBlock`), so every site left is the vanilla CX-UI path drawing on the engine's own renderer, where
+  `uniform-blocks.baseline`, which may only shrink. Alloy's Vulkan uniform blocks are
+  filled in Rust (`cx_alloy::frame`), so every site left is the vanilla CX-UI path drawing on the engine's own renderer, where
   sampler units are opaque and count too; `python3 tools/gates/uniform-blocks.py -v` lists each site.
 - `gpu-frees.sh`: an immediate `Gl.Delete{Textures,Buffers,Framebuffers,VertexArrays,Renderbuffers,Samplers}`
   call site under `managed/` fails. Alloy's objects are Vulkan's, destroyed through the backend, which holds a

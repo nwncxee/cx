@@ -87,6 +87,7 @@ public sealed unsafe partial class AlloyRenderer
         var r = new OracleRun(to, log, vk);
         (r.Rect[2], r.Rect[3]) = (OracleW, OracleH);
         vk.Fake!.Program = got => OracleView(r, got);
+        to.Device = vk.Fake;
         using var pins = new UniformPins();
         pins.Hold(_vkc, v => _vkc = v, new VkColourState { Dev = vk });
         pins.Hold(_frameSeq, v => _frameSeq = v, OracleFrame);
@@ -126,16 +127,17 @@ public sealed unsafe partial class AlloyRenderer
         if (t.Ts.Length > 0) { v.Shaders[2] = ids.Make(label + " task"); v.Shaders[3] = ids.Make(label + " mesh"); }
         else v.Shaders[0] = ids.Make(label + " vertex");
         v.Shaders[1] = ids.Make(label + " fragment");
-        string[] names = ProgramChecks.LooseNames(t);
+        byte[]? first = null, fragment = null;
         foreach ((ShaderStage kind, string text) in stages)
         {
             byte[]? module = VulkanToolchain.CompileOffThread(text, "uniform oracle", kind, out string error);
             r.To.Check.Expect(module != null, $"{label}'s {kind} stage compiles ({error})");
             if (module == null) return null;
-            if (v.BlockBytes > 0 || names.Length == 0 || RustHost.SpirvUniformBlock(module, 0, VulkanToolchain.UniformBase + UboSlots.Loose, names) is not { } l) continue;
-            v.BlockBytes = RustHost.P16LooseBlockAlign(l.Bytes);
-            v.Fields = Array.ConvertAll(names, n => new ProgField { Offset = l.Members[n].Offset, Size = l.Members[n].Size });
+            if (kind == ShaderStage.Fragment) fragment = module;
+            else if (kind != ShaderStage.Mesh) first = module;
         }
+        v.Loose = RustHost.LooseLaidOut(label, t.Loose, first, fragment);
+        RustHost.LooseMembers(r.Vk.Handle, v.Loose, out v.BlockBytes);
         return v;
     }
 
@@ -435,11 +437,15 @@ public sealed unsafe partial class AlloyRenderer
     /// their own.</summary>
     private static void OracleUnnamed(VkProg p)
     {
-        LooseBlock.Member[] known = Array.FindAll(p.Members, m => m.Name is not ("uView" or "uProj" or "uNearFar" or "uEnvOk" or "uSplash" or "uLocalCubes"
+        LooseMember[] all = VkMembers(p), known = Array.FindAll(all, m => m.Name is not ("uView" or "uProj" or "uNearFar" or "uEnvOk" or "uSplash" or "uLocalCubes"
                                                                                  or "uFlFlow" or "uFlFlowTune" or "uFlMatter"));
-        p.LooseDev = _vkc.ArenaKey;
-        p.Loose = RustHost.LooseAdd(p.LooseDev, p.Label, known, p.Block.Length);
+        RustHost.cxrs_alloy_loose_remove(p.LooseDev, p.Loose);
+        p.Loose = RustHost.LooseAdd(p.LooseDev, p.Label, known, p.BlockBytes);
+        _vkc.Dev!.Fake!.Whole[p.Loose] = all;
     }
+
+    /// <summary>Does <paramref name="p"/>'s loose block hold <paramref name="name"/>?</summary>
+    private static bool VkHas(VkProg p, string name) => Array.Exists(VkMembers(p), m => m.Name == name);
 
     /// <summary>One bind of <paramref name="p"/> as the frame makes one: its loose block filled and staged, then its set as the
     /// world pass's record resolves it, and what of it the program hands Rust as its own.</summary>
@@ -452,7 +458,7 @@ public sealed unsafe partial class AlloyRenderer
             bool ok = VkStageProgram(p, in vp, r.Viewport, OracleNear, OracleFar, out r.Loose, out r.Pass);
             r.To.Check.Expect(ok, $"{name} is staged");
         });
-        r.LooseLen = p.Block.Length;
+        r.LooseLen = p.BlockBytes;
         VkWorldBegin(WorldKindGbuf);
         VkWorldBind(_vkWorld, s, p, p.Rust, tex, in vp, r.Viewport, OracleNear, OracleFar);
         _vkWorld.Collecting = false;

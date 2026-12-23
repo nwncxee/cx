@@ -69,7 +69,6 @@ public static class ServiceHost
         Native.Attach(log);
         CX.Alloy.ShaderResource.Attach();
         CommandRegistry.Global.Log = log;
-        CX.Graphics.Rhi.LooseBlock.Attach(log);
         if (SelfCheckGuard.Enabled)
             SelfCheckUnits.RunAll(SelfCheckUnits.Discover(SuitePhase.BeforeServices), log);
         KnobSurface.Register();

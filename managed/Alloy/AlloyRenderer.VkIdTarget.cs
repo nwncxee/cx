@@ -117,7 +117,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!s.Viz.IsNull) return true;
         if (s.VizRefused) return false;
         s.VizProg = SlotPrograms.Get(vk, (uint)ProgEffect.IdView).Handle;
-        if (RustHost.ProgLayout(vk.Handle, s.VizProg) is not { } made)
+        if (RustHost.ProgDeclares(vk.Handle, s.VizProg) is not { } made)
         {
             s.VizRefused = true;
             log.Always("AlloyRenderer: the Vulkan vis-ID viz did not build (logged above); /alloy viz 40 paints nothing");

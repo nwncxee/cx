@@ -361,7 +361,7 @@ public sealed unsafe partial class AlloyRenderer
             // the pointers are set again where the arrays are pinned, in the flush
             q = new RustAlloyWxStep { Set = set, Slot = slot, W = w, H = h, Target = target.Value };
         }
-        cl.UpdateBuffer(c.Arena, at.Loose, c.ArenaBytes.Slice(at.Loose, st.Block.Length));
+        cl.UpdateBuffer(c.Arena, at.Loose, c.ArenaBytes.Slice(at.Loose, st.BlockBytes));
         s.NSteps = k + 1;
         return true;
     }

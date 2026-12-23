@@ -26,7 +26,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int i = 0; i < w.NBinds; i++)
         {
             ref RustAlloyWorldBind d = ref w.Binds[i];
-            r.To.Check.Expect(d.LooseAt >= 0 && d.LooseLen == p.Block.Length, $"{name}: a bind names its program's block");
+            r.To.Check.Expect(d.LooseAt >= 0 && d.LooseLen == p.BlockBytes, $"{name}: a bind names its program's block");
             int k = blocks.IndexOf(d.LooseAt);
             if (k < 0)
             {
@@ -36,7 +36,7 @@ public sealed unsafe partial class AlloyRenderer
                 bool filled = false;
                 for (int f = from; f < r.To.Fills.Count; f++) filled |= r.To.Fills[f].Block.AsSpan().SequenceEqual(staged);
                 // a block edited after its capture closed is one no tap saw
-                if (!filled) r.To.Fill($"{name}, as staged", p.Members, staged);
+                if (!filled) r.To.Fill($"{name}, as staged", VkMembers(p), staged);
             }
             r.Pass = d.PassAt;
             r.To.Check.Expect(d.PassAt < 0 || d.PassAt == _vkc.PassAt, $"{name}: a bind names the frame's pass block");
@@ -138,7 +138,7 @@ public sealed unsafe partial class AlloyRenderer
     /// arena's last.</summary>
     private static void OracleBoundSet(OracleRun r, string name, VkDefStage st)
     {
-        r.LooseLen = st.Block.Length;
+        r.LooseLen = st.BlockBytes;
         r.Pass = _vkc.PassAt;
         // where the block went is what the set itself says; the bytes there are the ones the fill's row holds
         r.Loose = -1;

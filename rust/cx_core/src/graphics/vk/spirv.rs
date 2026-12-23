@@ -1,5 +1,5 @@
-//! Verus-verified SPIR-V uniform/push-constant block reflection and `LooseBlock` std140
-//! bounds checking (`managed/Graphics/Vulkan/LooseBlock.cs`).
+//! Verus-verified SPIR-V uniform/push-constant block reflection and the bounds of a write into a loose block's
+//! member.
 //!
 //! Guarantees termination on arbitrary SPIR-V word streams (including zero-length
 //! instructions and cyclic `OpTypeArray`/`OpTypeVector`/`OpTypeMatrix` graphs), zero OOB

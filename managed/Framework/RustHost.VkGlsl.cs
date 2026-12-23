@@ -99,14 +99,10 @@ public static unsafe partial class RustHost
     internal static bool P16BoundsInWords(long at, long bytes, long size)
         => cxrs_p16_bounds_in_words_i64(at, bytes, size) != 0;
 
-    // ---- 2. LooseBlock ----
+    // ---- 2. Loose uniform blocks ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p16_loose_block_align(int bytes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p16_loose_member_span(
-        int offset, int bytes, int stride, int elem, int writeBytes, int blockLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p16_loose_is_int_kind(byte* tyPtr, nuint tyLen);
@@ -116,10 +112,6 @@ public static unsafe partial class RustHost
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int P16LooseBlockAlign(int bytes) => cxrs_p16_loose_block_align(bytes);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int P16LooseMemberSpan(int offset, int bytes, int stride, int elem, int writeBytes, int blockLen)
-        => cxrs_p16_loose_member_span(offset, bytes, stride, elem, writeBytes, blockLen);
 
     internal static bool P16LooseIsIntKind(string type)
     {

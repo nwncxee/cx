@@ -1,7 +1,6 @@
 //! Verus-verified pure `#![no_std]` + `alloc` domain cores for Phase 16 Slice 3:
 //! - `Rhi/Bounds`: overflow-free range & word-alignment arithmetic (`managed/Rhi/Bounds.cs`).
-//! - `LooseBlock`: std140 alignment, ring capacity, type classification, and member write bounds
-//!   (`managed/Graphics/Vulkan/LooseBlock.cs`).
+//! - loose uniform blocks: their size, their arrays' strides and which members hold integers.
 //! - the GLSL translator: comment/whitespace scanner, identifier/integer lexer, opaque declaration scanner,
 //!   and GL 4.6 -> Vulkan 1.3 GLSL for a graphics, compute or mesh program.
 //! - `VulkanToolchain`: API version packing/comparison, vendor classification, physical device

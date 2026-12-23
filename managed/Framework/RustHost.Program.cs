@@ -33,13 +33,14 @@ internal struct RustProgGot
     public uint Says;
 }
 
-/// <summary>What a program declares (<c>ProgLayoutOut</c>, <c>cx_ffi/src/alloy/program.rs</c>).</summary>
+/// <summary>What a program declares (<c>ProgDeclaresOut</c>, <c>cx_ffi/src/alloy/program.rs</c>).</summary>
 [StructLayout(LayoutKind.Sequential)]
-internal unsafe struct RustProgLayoutOut
+internal unsafe struct RustProgDeclaresOut
 {
-    public RustP16GlslBuf Label, Declared, Layout;
+    public RustP16GlslBuf Label, Declared;
     public fixed uint Shaders[5];
     public uint Writes;
+    public int BlockBytes;
 }
 
 /// <summary>How a request for a program went: its handle in Rust, 0 when refused (said there); whether there is a program at
@@ -48,14 +49,16 @@ internal unsafe struct RustProgLayoutOut
 internal readonly record struct ProgGot(ulong Handle, bool Made, bool Embedded, string[] Lost);
 
 /// <summary>What a program in Rust declares: its modules (vertex, fragment, task, mesh, geometry; 0 for none), its images and
-/// blocks, its loose block as <see cref="ProgLoaded"/> has one, and the optional attachments it writes
+/// blocks, its loose block's size, and the optional attachments it writes
 /// (<c>RustHost.ProgWrites*</c>).</summary>
 internal sealed class ProgView
 {
     public string Label = "";
     public VkProgramText Declares = new();
     public int BlockBytes;
-    public ProgField[] Fields = [];
+    /// <summary>The block as Rust fills it, for a program a check holds instead of a device; else 0, and the table's
+    /// (<c>cxrs_alloy_loose_of</c>).</summary>
+    public ulong Loose;
     public readonly uint[] Shaders = new uint[5];
     public uint Writes;
 }
@@ -102,7 +105,7 @@ public static unsafe partial class RustHost
     private static extern uint cxrs_prog_current(nint dev, ulong handle, uint flags);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_prog_layout(nint dev, ulong handle, RustProgLayoutOut* outLayout);
+    private static extern byte cxrs_prog_declares(nint dev, ulong handle, RustProgDeclaresOut* outDeclares);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_prog_text(uint id, uint variant, uint flags, RustP16GlslBuf* outText);
@@ -181,15 +184,14 @@ public static unsafe partial class RustHost
     }
 
     /// <summary>What a program declares; null for one that is not held on <paramref name="dev"/>.</summary>
-    internal static ProgView? ProgLayout(nint dev, ulong handle)
+    internal static ProgView? ProgDeclares(nint dev, ulong handle)
     {
-        RustProgLayoutOut o = default;
-        if (cxrs_prog_layout(dev, handle, &o) == 0) return null;
-        byte[] layout = TakeP16GlslBytes(o.Layout);
+        RustProgDeclaresOut o = default;
+        if (cxrs_prog_declares(dev, handle, &o) == 0) return null;
         var v = new ProgView
         {
             Label = TakeP16GlslString(o.Label), Declares = UnpackProgram(TakeP16GlslBytes(o.Declared)), Writes = o.Writes,
-            BlockBytes = LayoutBytes(layout), Fields = LayoutFields(layout),
+            BlockBytes = o.BlockBytes,
         };
         for (int i = 0; i < v.Shaders.Length; i++) v.Shaders[i] = o.Shaders[i];
         return v;

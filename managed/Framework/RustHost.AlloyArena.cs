@@ -31,6 +31,8 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void cxrs_alloy_arena_rewind(nint key);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int cxrs_alloy_arena_stage(nint key, byte* block, nuint len);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int cxrs_alloy_arena_pass(nint key, byte* block, nuint len, long stamp, float mips, int since);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int cxrs_alloy_engine_terms(nint dev, EngineBlockPacked* terms, uint nullIndex, byte scalar);
