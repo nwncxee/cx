@@ -273,6 +273,7 @@ internal static class VkTextures
         {
             AlloyRenderer.HoldRecordTextures();
             EmitterSim.HoldTextures();
+            Db.ContentTable.HoldTextures();
             int n = RustHost.P19TexVkSelectEvict(bytes, vk.Frame - 1);
             if (n <= 0) return false;
             if (t.EvictBuf.Length < n) t.EvictBuf = new RustVkEvictCandidatePod[n];

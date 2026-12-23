@@ -31,6 +31,7 @@ internal static partial class GpuGolden
             {
                 slot = RecordHeldSpared(vk, check, log, held, loose);
                 RestoreRestagesRecords(vk, check, log, loose);
+                PaletteHeldSpared(vk, check, log, loose);
             }
         }
         finally
@@ -250,6 +251,22 @@ internal static partial class GpuGolden
         check.Expect(VkTextures.Resident(held), "evict held: the texture a live record holds was evicted because the record was not restaged");
         check.Expect(!VkTextures.Resident(loose), "evict held: the idle texture no record holds stayed on the device");
         return slot;
+    }
+
+    // Given a live content row whose last palette slot holds texture T, and frames in which no row changed
+    // When eviction runs for T's room, then again with the row freed
+    // Then T stays on the device while the row lives, and goes once it is free
+    private static void PaletteHeldSpared(VkBackend vk, Checker check, ExtenderLog log, uint palette)
+    {
+        int row = Db.ContentTable.HoldFixture(palette);
+        check.Expect(row >= 0, "evict palette: no content row was free for the fixture");
+        for (int f = 0; f < 3; f++) ResidencyFrame(vk, log);
+        vk.Residents?.Evict(VkTextures.Bytes(palette));
+        check.Expect(VkTextures.Resident(palette), "evict palette: a live content row's palette was evicted as idle");
+        Db.ContentTable.Free(row, int.MaxValue);
+        for (int f = 0; f < 3; f++) ResidencyFrame(vk, log);
+        vk.Residents?.Evict(VkTextures.Bytes(palette));
+        check.Expect(!VkTextures.Resident(palette), "evict palette: the freed row's palette stayed on the device");
     }
 
     // Given a parked texture a restaged record asked for, so the record holds the stand-in's index
