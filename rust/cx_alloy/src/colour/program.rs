@@ -57,11 +57,19 @@ pub struct Stages {
 
 /// What [`ColourState::pipeline_ahead`] found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum Ahead {
-    Refused,
-    Made,
-    /// A worker is building it; ask again.
-    Building,
+    Refused = 0,
+    Made = 1,
+    /// A worker is building it, or it was refused for what may pass and is tried again; ask again.
+    Building = 2,
+}
+
+impl Ahead {
+    /// The byte the C ABI hands out.
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
 }
 
 /// One registered program.
@@ -70,7 +78,8 @@ pub struct ColourProg {
     pub(crate) stages: Stages,
     plan: Vec<PlanEntry>,
     pub(crate) label: String,
-    /// Made pipelines by state; a null id is a refused one, not asked again until the program is replaced.
+    /// Made pipelines by state; a null id is one whose refusal stands, not asked again until the program is replaced.
+    /// One that is tried again ([`Refusal::NotYet`]) is not here: the device keeps when.
     pipes: Vec<(PipeState, PipelineId)>,
 }
 
@@ -174,40 +183,42 @@ impl ColourState {
     }
 
     /// The program's pipeline under `st`, made on first ask (`what` names it in the device's log). `None` for an
-    /// unknown program or a pipeline the device refused, which stays refused for this program.
+    /// unknown program or a pipeline the device refused: one it tries again is asked for at the next call, any other
+    /// stays refused for this program.
     pub fn pipeline(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Option<PipelineId> {
-        if self.key != dev.key() {
-            return None;
-        }
-        let i = self.slot(h)?;
-        let p = self.progs[i].as_mut()?;
-        if let Some(id) = p.made(st) {
-            return (!id.is_null()).then_some(id);
-        }
-        let (d, label) = p.wanted(st, what);
-        let id = dev.pipeline(&d, &label).unwrap_or(PipelineId::NULL);
-        p.pipes.push((*st, id));
-        (!id.is_null()).then_some(id)
+        self.ask(dev, h, st, what, true).ok()
+    }
+
+    /// [`Self::pipeline`], saying why there is none: [`Ahead::Building`] for one the device tries again, else
+    /// [`Ahead::Refused`].
+    pub fn try_pipeline(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Result<PipelineId, Ahead> {
+        self.ask(dev, h, st, what, true)
     }
 
     /// The same without waiting for the build: a worker makes it, and [`Self::pipeline`] finds it once this says
     /// [`Ahead::Made`]. Cold.
     pub fn pipeline_ahead(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Ahead {
+        self.ask(dev, h, st, what, false).map_or_else(|a| a, |_| Ahead::Made)
+    }
+
+    /// The program's pipeline under `st`, asked of the device when it was neither made nor refused for good; never
+    /// `Err(Ahead::Made)`.
+    fn ask(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str, wait: bool) -> Result<PipelineId, Ahead> {
         let slot = if self.key == dev.key() { self.slot(h) } else { None };
-        let Some(p) = slot.and_then(|i| self.progs[i].as_mut()) else { return Ahead::Refused };
+        let Some(p) = slot.and_then(|i| self.progs[i].as_mut()) else { return Err(Ahead::Refused) };
         let id = match p.made(st) {
             Some(id) => id,
             None => {
                 let (d, label) = p.wanted(st, what);
-                let id = match dev.pipeline_ahead(&d, &label) {
-                    Err(Refusal::NotYet) => return Ahead::Building,
+                let id = match if wait { dev.pipeline(&d, &label) } else { dev.pipeline_ahead(&d, &label) } {
+                    Err(Refusal::NotYet) => return Err(Ahead::Building),
                     got => got.unwrap_or(PipelineId::NULL),
                 };
                 p.pipes.push((*st, id));
                 id
             }
         };
-        if id.is_null() { Ahead::Refused } else { Ahead::Made }
+        if id.is_null() { Err(Ahead::Refused) } else { Ok(id) }
     }
 
     /// Live programs, for tests and the shim's census.

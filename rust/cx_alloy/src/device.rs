@@ -23,6 +23,7 @@ pub trait PassDevice {
     fn image(&self, desc: &ImageDescFfi, label: &str, alias: &str, last_try: bool) -> Outcome<ImageId>;
     fn sampler(&self, desc: &SamplerDescFfi) -> Outcome<SamplerId>;
     fn shader(&self, spirv: &[u8], kind: ShaderKind, label: &str) -> Outcome<ShaderId>;
+    /// [`Refusal::NotYet`] for one refused that the device tries again by itself: ask again. Any other refusal stands.
     fn pipeline(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId>;
     /// The same, built by a worker: [`Refusal::NotYet`] until it is.
     fn pipeline_ahead(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId>;

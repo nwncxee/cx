@@ -1235,25 +1235,9 @@ public sealed unsafe partial class AlloyRenderer
             BlendFactor src = VkFactor((blend - 1) >> 3), dst = VkFactor((blend - 1) & 7);
             d.Blend[0] = new AttachmentBlend(true, src, dst, src, dst);
         }
-        if (asyncOnly)
-        {
-            if (!s.Dev!.CreatePipelineAsync(in d, out PipelineId ready))
-            {
-                p.Pipes[key] = default;
-                id = default;
-                return false;
-            }
-            if (ready.IsNull)
-            {
-                id = default;
-                return false;
-            }
-            p.Pipes[key] = ready;
-            id = ready;
-            return true;
-        }
-        id = s.Dev!.CreatePipeline(in d);
-        p.Pipes[key] = id;
+        bool stands = !(asyncOnly ? s.Dev!.CreatePipelineAsync(in d, out id) : s.Dev!.TryCreatePipeline(in d, out id));
+        // one still being built, or refused and tried again, is asked for at the next need
+        if (stands || !id.IsNull) p.Pipes[key] = id;
         return !id.IsNull;
     }
 

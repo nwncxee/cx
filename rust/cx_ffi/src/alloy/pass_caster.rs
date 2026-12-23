@@ -75,7 +75,8 @@ pub unsafe extern "C" fn cxrs_alloy_caster_record(
 }
 
 /// Builds program `prog`'s depth pipeline for arena format `fmt` over vertex layout `layout` (the prewarm's,
-/// C# `VkPrewarm`): 1 when made (or already), 0 when refused or for a bad argument.
+/// C# `VkPrewarm`): 1 when made (or already), 0 when refused or for a bad argument, 2 for one
+/// refused that the device tries again.
 ///
 /// # Safety
 /// `dev` as [`dev_in`].
@@ -84,7 +85,7 @@ pub unsafe extern "C" fn cxrs_alloy_caster_pipeline(dev: *const Device, prog: u6
     let Some(d) = (unsafe { dev_in(dev) }) else { return 0 };
     let Ok(fmt) = usize::try_from(fmt) else { return 0 };
     let mut colours = COLOUR.lock();
-    u8::from(prewarm(&mut colours, d, prog, VertexLayoutId(layout), fmt, clamp))
+    prewarm(&mut colours, d, prog, VertexLayoutId(layout), fmt, clamp).code()
 }
 
 /// The byte size of a shared struct, for the shim's mirror check: 0 `CasterFrame`, 1 `CasterBatch`, 2

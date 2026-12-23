@@ -17,7 +17,7 @@ use cx_vk::types::{
 };
 
 use crate::caster_gather::CMD_BYTES;
-use crate::colour::{ColourState, Draw, FrameBinds, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
+use crate::colour::{Ahead, ColourState, Draw, FrameBinds, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
 use crate::device::PassDevice;
 use crate::world::WorldPush;
 use crate::{encoded, status};
@@ -128,7 +128,10 @@ pub struct CasterBind {
 #[repr(C)]
 pub struct CasterOut {
     pub status: u8,
-    pub _pad: [u8; 3],
+    /// The depth pipelines batches sat out for that the device tries again, a bit each: the arena format, plus
+    /// [`FORMATS`] for the masked program's. A layer the shim keeps is baked anew once they are made.
+    pub waits: u8,
+    pub _pad: [u8; 2],
     /// Batches drawn (C# `_mdiCalls`) and sat out (`_mdiSkipped`), and sets bound (`VkBindTally`'s casters).
     pub drawn: i32,
     pub skipped: i32,
@@ -200,7 +203,7 @@ impl CasterState {
         fb.ubo[plan::ubo::PASS as usize] = zero;
         let views = [BufferBinding { slot: f.view_slot, buffer: f.view_tbl, offset: 0, bytes: 0 }];
         let mut set = SetScratch::default();
-        let (mut drawn, mut skipped, mut binds) = (0i32, 0i32, 0i32);
+        let (mut drawn, mut skipped, mut binds, mut waits) = (0i32, 0i32, 0i32, 0u8);
         let bytes = encoded::record(|e| {
             let viewport = Rect { x: 0, y: 0, w: f.size, h: f.size };
             let mut r = Recorder::open(e, &[], Some(f.depth), viewport, (0.0, 1.0));
@@ -273,7 +276,11 @@ impl CasterState {
                 let (prog, loose_bytes) = if mask { (f.mask, f.mask_bytes) } else { (f.plain, f.plain_bytes) };
                 let pipe = *pipes[usize::from(mask)][fmt].get_or_insert_with(|| {
                     let st = pipe_state(f.layouts[fmt], f.clamp);
-                    colours.pipeline(dev, prog, &st, label(fmt, f.clamp != 0)).unwrap_or(PipelineId::NULL)
+                    let got = colours.try_pipeline(dev, prog, &st, label(fmt, f.clamp != 0));
+                    if got == Err(Ahead::Building) {
+                        waits |= 1 << (fmt + usize::from(mask) * FORMATS);
+                    }
+                    got.unwrap_or(PipelineId::NULL)
                 });
                 // a masked stage outside the cut block has no loose block to read
                 let cut = if mask { b.cut } else { 0 };
@@ -308,6 +315,7 @@ impl CasterState {
             }
             r.close();
         });
+        out.waits = waits;
         out.status = match bytes {
             None => {
                 global_always("CasterPass: the Vulkan caster bake's recording was refused (logged above) -- the chunk's views are NOT BAKED");
@@ -332,9 +340,12 @@ impl CasterState {
 }
 
 /// The prewarm's build of program `prog`'s depth pipeline for arena format `fmt` (C# `VkPrewarm`): the one a record
-/// asks for, so the record finds it made. False when the device refused it, or for no such program or format.
-pub fn prewarm(colours: &mut ColourState, dev: &impl PassDevice, prog: ProgHandle, layout: VertexLayoutId, fmt: usize, clamp: u8) -> bool {
-    fmt < FORMATS && !layout.is_null() && colours.pipeline(dev, prog, &pipe_state(layout, clamp), label(fmt, clamp != 0)).is_some()
+/// asks for, so the record finds it made. [`Ahead::Building`] for one the device tries again.
+pub fn prewarm(colours: &mut ColourState, dev: &impl PassDevice, prog: ProgHandle, layout: VertexLayoutId, fmt: usize, clamp: u8) -> Ahead {
+    if fmt >= FORMATS || layout.is_null() {
+        return Ahead::Refused;
+    }
+    colours.try_pipeline(dev, prog, &pipe_state(layout, clamp), label(fmt, clamp != 0)).map_or_else(|a| a, |_| Ahead::Made)
 }
 
 /// Batch `g`'s indirect-count draw over the chunk's commands: its run for every view, its group's count. `None`

@@ -774,7 +774,8 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
 }
 
 /// Builds the pipeline batch `b` of program `prog` (its bind's [`flags`] `prog_flags`) draws with under frame `f`,
-/// ahead of its first record (a prewarm step), here when `wait` and by a worker otherwise. Cold.
+/// ahead of its first record (a prewarm step), here when `wait` and by a worker otherwise. [`Ahead::Building`] also for
+/// one refused that is tried again: a record finds it once it is made, and sits its batches out till then. Cold.
 pub fn prewarm(
     colours: &mut ColourState,
     dev: &impl PassDevice,
@@ -786,8 +787,8 @@ pub fn prewarm(
 ) -> Ahead {
     match pipe_state(f, b, prog_flags) {
         Some(st) if !wait => colours.pipeline_ahead(dev, prog, &st, "world"),
-        Some(st) if colours.pipeline(dev, prog, &st, "world").is_some() => Ahead::Made,
-        _ => Ahead::Refused,
+        Some(st) => colours.try_pipeline(dev, prog, &st, "world").map_or_else(|a| a, |_| Ahead::Made),
+        None => Ahead::Refused,
     }
 }
 

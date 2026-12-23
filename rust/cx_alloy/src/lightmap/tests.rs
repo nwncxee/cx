@@ -313,6 +313,29 @@ fn a_bake_without_its_static_pipeline_or_scratch_fails() {
 }
 
 #[test]
+fn a_bake_waits_for_a_pipeline_that_is_tried_again() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut c = ColourState::fresh(0);
+    let h = c.add_with(&dev, bake_stages(), &bake_plan(), "lightmap bake");
+    let mut s = armed(&dev, HALF, 1);
+    let mut o = LightmapOut::default();
+    dev.refuse("vk lightmap bake Static coverage", Refusal::NotYet);
+    s.ready(&mut c, &dev, h, VertexLayoutId(40), &mut o);
+    assert_eq!(o.status, status::READY, "the bake does not stand down");
+    let mut bytes = vec![0u8; 256];
+    let mut arena = Arena::new(&mut bytes, 0, 0, 16, ARENA).unwrap();
+    let t = binds();
+    let input = LightmapBakeInputs { draws: &[draw(0, 2048)], loose: None, own: &[], binds: &t };
+    s.bake(&mut c, &dev, &frame(h, 0), &input, &mut arena, &mut o);
+    assert_eq!((o.status, o.bytes), (status::IDLE, 0), "no page is baked without its rects");
+    dev.s.borrow_mut().refuse.clear();
+    s.bake(&mut c, &dev, &frame(h, 0), &input, &mut arena, &mut o);
+    assert_eq!(o.status, status::RECORDED);
+    assert!(encoded::take(&mut vec![0u8; o.bytes as usize]));
+}
+
+#[test]
 fn the_encoder_dispatches_a_group_per_eight_blocks() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);

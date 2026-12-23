@@ -29,7 +29,7 @@ use cx_vk::types::{
     StoreOp, Topology, VertexLayoutId, Wrap,
 };
 
-use crate::colour::{Arena, ColourState, Draw, FrameBinds, Names, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
+use crate::colour::{Ahead, Arena, ColourState, Draw, FrameBinds, Names, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
 use crate::device::{PassDevice, Program, ProgramKind};
 use crate::{encoded, status};
 
@@ -616,18 +616,23 @@ impl LightmapState {
     }
 
     /// The bake program's pipelines for the `Static` format made ahead of a page: a program the device refuses
-    /// stands the bake down before it opens one. [`status::READY`] or [`status::FAILED`].
+    /// stands the bake down before it opens one, one it tries again holds its steps ([`Self::bake`]). [`status::READY`] or
+    /// [`status::FAILED`].
     pub fn ready(&mut self, colours: &mut ColourState, dev: &impl PassDevice, prog: ProgHandle, layout: VertexLayoutId, out: &mut LightmapOut) {
         *out = LightmapOut::default();
         self.adopt(dev.key());
         let ok = !layout.is_null()
-            && [false, true].into_iter().all(|light| colours.pipeline(dev, prog, &pipe_state(layout, light), what(0, light)).is_some());
+            && [false, true]
+                .into_iter()
+                .all(|light| colours.try_pipeline(dev, prog, &pipe_state(layout, light), what(0, light)) != Err(Ahead::Refused));
         out.status = if ok { status::READY } else { status::FAILED };
     }
 
     /// One step of a page into the scratch: coverage (`step` 0: the planes and depth cleared, every rect drawn
     /// unshadowed) or a light (loaded, depth tested, the cube read). One render pass, the whole page's viewport
     /// shifted left by the band so the stages keep their page-space positions, each rect scissored to its texels.
+    /// [`status::IDLE`], and nothing recorded, while the device tries a refused pipeline of it again: a page baked
+    /// without that format's rects would be kept.
     pub fn bake(
         &mut self,
         colours: &mut ColourState,
@@ -650,7 +655,13 @@ impl LightmapState {
             if i >= FORMATS || !pipes[i].is_null() || f.vertices[i].is_null() || f.layouts[i].is_null() {
                 continue;
             }
-            pipes[i] = colours.pipeline(dev, f.prog, &pipe_state(f.layouts[i], light), what(i, light)).unwrap_or(PipelineId::NULL);
+            pipes[i] = match colours.try_pipeline(dev, f.prog, &pipe_state(f.layouts[i], light), what(i, light)) {
+                Err(Ahead::Building) => {
+                    out.status = status::IDLE;
+                    return;
+                }
+                got => got.unwrap_or(PipelineId::NULL),
+            };
         }
         let first = if f.layouts[0].is_null() {
             None

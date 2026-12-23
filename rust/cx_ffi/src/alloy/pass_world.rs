@@ -4,7 +4,7 @@
 //! **Thread:** every export is the game thread's.
 
 use cx_alloy::colour::plan::usable;
-use cx_alloy::colour::{Ahead, COLOUR, FrameBinds, PlanEntry, SetScratch};
+use cx_alloy::colour::{COLOUR, FrameBinds, PlanEntry, SetScratch};
 use cx_alloy::device::PassDevice as _;
 use cx_alloy::frame::arena::ARENAS;
 use cx_alloy::programs::source::on_game_thread;
@@ -121,7 +121,7 @@ pub unsafe extern "C" fn cxrs_alloy_world_record(
 
 /// Builds the pipeline `*batch` of program `prog` (its bind's flags `flags`) draws with under `*frame`, ahead of its
 /// first record (a prewarm step): 1 when made (or already), 0 when refused or for a bad argument; with no `wait` a worker
-/// builds it, and 2 says it still does.
+/// builds it, and 2 says it still does, or that a refused one is tried again.
 ///
 /// # Safety
 /// `dev` as [`dev_in`]; `frame` and `batch` readable and aligned.
@@ -140,11 +140,7 @@ pub unsafe extern "C" fn cxrs_alloy_world_pipeline(
     }
     let (f, b) = unsafe { (*frame, *batch) };
     let mut colours = COLOUR.lock();
-    match prewarm(&mut colours, d, prog, &f, &b, flags, wait != 0) {
-        Ahead::Refused => 0,
-        Ahead::Made => 1,
-        Ahead::Building => 2,
-    }
+    prewarm(&mut colours, d, prog, &f, &b, flags, wait != 0).code()
 }
 
 /// Set 0 of bind `at` of the lists, as the record resolves it (`cx_alloy::world::bind_set`), into `*set`'s arrays; its program
