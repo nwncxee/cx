@@ -10,7 +10,7 @@ namespace CX.Services.Inventory;
 
 /// <summary>What the player asked the inventory to do; the service turns each into an engine send (or a
 /// <see cref="ServerPolicy"/> route).</summary>
-internal enum InvActKind { Equip, Unequip, Move, Merge, Split, Drop, Use, Radial, Close, Refused, Gold, Take, Put, CloseLoot, Target, Aim, Buy, Sell, SellMulti, Refresh }
+internal enum InvActKind { Equip, Unequip, Move, Merge, Split, Drop, Use, Radial, Close, Refused, Gold, Take, Put, CloseLoot, Target, Aim, Buy, Sell, SellMulti, Refresh, Reclaim }
 
 /// <summary>One request out of the window. <see cref="Mask"/>: an equip-slot bitmask (a Drop's source slot, 0 from the
 /// backpack); <see cref="X"/>/<see cref="Y"/>: a cell (global row; <see cref="InventoryWindow.AutoCell"/> when the server
@@ -72,6 +72,8 @@ internal sealed partial class InventoryWindow
     /// <summary>The store item the engine is dragging and its size in cells (<c>W</c> 0 when none). The service asks the
     /// engine's mouse captor; the self-check sets its own.</summary>
     public Func<(uint Oid, int W, int H)> StoreDrag = static () => default;
+    /// <summary>The same for an item dragged off the player's own side of a trade.</summary>
+    public Func<(uint Oid, int W, int H)> BarterDrag = static () => default;
     /// <summary>Whether the engine is dragging anything (a store item, a quickbar button, a stock panel's item). The service
     /// asks the engine; the self-check sets its own.</summary>
     public Func<bool> EngineDragging = static () => false;
@@ -825,15 +827,27 @@ internal sealed partial class InventoryWindow
         return StoreRelease(px, py);
     }
 
-    /// <summary>A release with no press of the window's own: over the window during the engine's store drag, a Buy at the
-    /// free cell under the centred footprint, or for the server to place. The release passes on, so the engine's drag ends.</summary>
+    /// <summary>The engine's drag the backpack takes: a store item (<paramref name="kind"/> Buy), else one dragged off the
+    /// player's own side of a trade (Reclaim). <c>W</c> 0 when neither.</summary>
+    internal (uint Oid, int W, int H) BoxDrag(out InvActKind kind)
+    {
+        kind = InvActKind.Buy;
+        (uint Oid, int W, int H) d = StoreDrag();
+        if (d.W > 0) return d;
+        kind = InvActKind.Reclaim;
+        return BarterDrag();
+    }
+
+    /// <summary>A release with no press of the window's own: over the window during the engine's store or trade drag, a Buy
+    /// or a Reclaim at the free cell under the centred footprint, or for the server to place. The release passes on, so the
+    /// engine's drag ends.</summary>
     private bool StoreRelease(float px, float py)
     {
-        (uint oid, int w, int h) = StoreDrag();
+        (uint oid, int w, int h) = BoxDrag(out InvActKind kind);
         if (w <= 0) return false;
         if (!Contains(px, py)) return false;
         if (!StoreCell(px, py, oid, w, h, out int x, out int y)) x = y = AutoCell;
-        Act?.Invoke(new InvAction(InvActKind.Buy, oid, X: x, Y: y));
+        Act?.Invoke(new InvAction(kind, oid, X: x, Y: y));
         return false;
     }
 
@@ -1119,8 +1133,8 @@ internal sealed partial class InventoryWindow
                 TouchAt(a.Oid); Model.Stale(now);
                 if (a.Kind is InvActKind.Take or InvActKind.Put || (Loot.Open && a.Other == Loot.Oid)) Loot.Stale(now);
                 return;
-            case InvActKind.Buy when a.X == AutoCell: Model.Stale(now); return;
-            case InvActKind.Buy: Model.Touch(a.Y / InventoryModel.Rows); Model.Stale(now); return;
+            case InvActKind.Buy or InvActKind.Reclaim when a.X == AutoCell: Model.Stale(now); return;
+            case InvActKind.Buy or InvActKind.Reclaim: Model.Touch(a.Y / InventoryModel.Rows); Model.Stale(now); return;
             case InvActKind.Move or InvActKind.Unequip: Model.Touch(a.Y / InventoryModel.Rows); Model.Defer(now); return;
             case InvActKind.Put: TouchAt(a.Oid); Model.Defer(now); Loot.Touch(a.Y / LootModel.Rows); Loot.Stale(now); return;
             case InvActKind.Take: TouchAt(a.Oid); Model.Touch(a.Y / InventoryModel.Rows); Model.Defer(now); Loot.Stale(now); return;

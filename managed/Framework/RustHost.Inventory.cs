@@ -563,6 +563,12 @@ public static unsafe partial class RustHost
     private static extern void cxrs_inv_store_drag(RustInvStoreDrag* outDrag);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_inv_barter_drag(RustInvStoreDrag* outDrag);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_inv_send_barter_remove(uint oid, int x, int globalY);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_inv_send_buy(uint oid, int x, int globalY);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -749,6 +755,14 @@ public static unsafe partial class RustHost
         return drag;
     }
 
+    internal static RustInvStoreDrag InvBarterDrag()
+    {
+        RustInvStoreDrag drag = default;
+        cxrs_inv_barter_drag(&drag);
+        return drag;
+    }
+
+    internal static void InvSendBarterRemove(uint oid, int x, int globalY) => cxrs_inv_send_barter_remove(oid, x, globalY);
     internal static void InvSendBuy(uint oid, int x, int globalY) => cxrs_inv_send_buy(oid, x, globalY);
     internal static void InvPriceInStore(uint oid) => cxrs_inv_price_in_store(oid);
     internal static void InvSendSell(uint oid) => cxrs_inv_send_sell(oid);

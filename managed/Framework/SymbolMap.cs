@@ -2706,6 +2706,11 @@ internal static unsafe class SymbolMap
     /// backpack item offered at a cell of the player's side, 0xff, 0xff for the server to pick.</summary>
     [Fn("void(IntPtr msg, uint item, byte x, byte y)")]
     public const string SendBarterAddItem = "_ZN11CNWCMessage31SendPlayerToServerBarterAddItemEjhh";
+    /// <summary><c>..._BarterRemoveItem(uint item, uchar x, uchar y)</c> @0x806600 (rva 0x7ba340), major 35 minor 6 -- an
+    /// offered item taken back to a backpack cell (<c>CGuiInvRepository::ProcessItemDrop</c>'s 'Bart' source); the server
+    /// finds another cell when it does not fit there, and 0xff, 0xff asks it to.</summary>
+    [Fn("void(IntPtr msg, uint item, byte x, byte y)")]
+    public const string SendBarterRemoveItem = "_ZN11CNWCMessage34SendPlayerToServerBarterRemoveItemEjhh";
     /// <summary><c>..._Input_UseItem(uint item, uchar, uchar, uint target, Vector)</c> @0x7ffa10 (rva 0x7c0610), major 6
     /// minor 9 -- a potion dropped on the player (vanilla passes 0, 0xff, the creature, a zero vector).</summary>
     [Fn("void(IntPtr msg, uint item, byte a, byte b, uint target, VectorArg pos)")]
@@ -4101,6 +4106,7 @@ internal static unsafe class SymbolMap
         [SetAlphaObject]         = Nm("?setalpha@@YAXPEAVCAurObject@@M@Z"),
         [SendBarterStart]        = At(),   // 35 / 1
         [SendBarterAddItem]      = At(),   // 35 / 5, the barter box drop's 'InvR' source
+        [SendBarterRemoveItem]   = At(),   // 35 / 6, the backpack drop's 'Bart' source
         [SendInputUseItem]       = At(),   // 6 / 9; the Vector by pointer
         [SendGoldTransfer]       = At(),   // 8 / 1, minor 0x0a / 0x16; the Vector by pointer
         [QuickButtonSetItem]     = At(),   // body read: CGuiQuickButton drop handler (vtbl +0xe8) calls it with 0xff00ff, 0

@@ -45,6 +45,10 @@ internal static class LegsRegress
     /// <summary>World units an ankle or the pelvis may stray from the animation and still be drawn as animated.</summary>
     private const float AsAnimated = 1e-4f;
 
+    /// <summary>The synthetic run's 1.5 units/s taken 25° to the right of the legs' line: far enough off it for a swing to be
+    /// aimed, near enough to be the direction the legs are walking and not one the body has just left.</summary>
+    private static readonly Vector2 Aslant = 1.5f * new Vector2(MathF.Sin(25f * MathF.PI / 180f), MathF.Cos(25f * MathF.PI / 180f));
+
     // Given a character running on flat ground at exactly the pace its run animation was made for
     // When it runs
     // Then its hips and knees are drawn as with Procedural animations off
@@ -131,7 +135,7 @@ internal static class LegsRegress
                      $"regress: the gap rule: steady {steady}, hitches {hitch}, stepped bands {mid}, far band and 8 fps {far}, unseen {unseen}");
     }
 
-    /// <summary>Two walks of the synthetic run travelling sideways to its legs (so swings are aimed and holds carry
+    /// <summary>Two walks of the synthetic run travelling 25° off its legs' line (so swings are aimed and holds carry
     /// offsets), one given a frame 0.15 s of wall time after its last (a hitch, the frame's own time one frame, not tracked)
     /// mid-walk, and again mid-settle after a stop handing a foot over 0.3 off its stance spot: each draws its feet and turns
     /// as the walk with no hitch does, within a tenth of a millimetre. Oracle: the same walk with no hitch.</summary>
@@ -139,7 +143,7 @@ internal static class LegsRegress
     {
         var a = new Walker();
         var b = new Walker();
-        Vector2 side = new(1.5f, 0f);
+        Vector2 side = Aslant;
         while (a.T < 1.3f) { a.Run(side); b.Run(side); }
         a.Run(side, tracked: false, since: 0.15f);
         b.Run(side);
@@ -187,13 +191,13 @@ internal static class LegsRegress
                      $"regress: walking on mid-settle under a fading-in walk keeps the feet: settle step {air:0.0000} up, largest jump {jump:0.0000}, largest turn {spin:0.000} a frame");
     }
 
-    /// <summary>A walk of the synthetic run travelling sideways to its legs (so its swings are aimed), told its clip changed
+    /// <summary>A walk of the synthetic run travelling 25° off its legs' line (so its swings are aimed), told its clip changed
     /// while its left foot is half way through a swing, the new clip reading that swing nine tenths done: the left foot
     /// moves by under a centimetre that frame. Oracle: a foot does not jump in a frame.</summary>
     private static void RebaseLate(Checker check)
     {
         var w = new Walker();
-        Vector2 side = new(1.5f, 0f);
+        Vector2 side = Aslant;
         while (w.T < 1.25f) w.Run(side);
         Vector3 anim = w.StandL, before = anim + w.P.WarpL;
         LegFrame f = w.Next(side, changed: true);
@@ -358,34 +362,34 @@ internal static class LegsRegress
                      $"regress: the adapter's phase order turns the hips as the whole step does: {worst:0.000000} rad apart, turned {b.S.Turn:0.000}");
     }
 
-    /// <summary>The synthetic run met for the first time travelling sideways to its legs, one foot planted and one half
+    /// <summary>The synthetic run met for the first time travelling 25° off its legs' line, one foot planted and one half
     /// way through its swing: neither foot is drawn off the animation that frame; met with a foot nine tenths through its
     /// swing, past where a swing is aimed, it lands unaimed. Oracle: a foot met anew has no aim or hold to carry yet, and
     /// none to start that late; the analytic walk at its own pace needs no correction.</summary>
     private static void FreshFeet(Checker check)
     {
         var w = new Walker { T = 0.3f };
-        w.Run(new Vector2(1.5f, 0f));
+        w.Run(Aslant);
         float off = MathF.Max(w.P.WarpR.Length(), w.P.WarpL.Length());
         var late = new Walker { T = 0.45f };
         float lateOff = 0f;
         for (int n = 0; n < 4; n++)
         {
-            late.Run(new Vector2(1.5f, 0f));
+            late.Run(Aslant);
             lateOff = MathF.Max(lateOff, late.P.WarpL.Length());
         }
         check.Expect(off < 1e-3f && lateOff < 1e-3f,
                      $"regress: feet met anew start on the animation: drawn {off:0.0000} off it, {lateOff:0.0000} met late in a swing");
     }
 
-    /// <summary>Two walks of the synthetic run travelling sideways to its legs (so the swing is aimed), the second told its
+    /// <summary>Two walks of the synthetic run travelling 25° off its legs' line (so the swing is aimed), the second told its
     /// clip changed while its left foot is half way through a swing: that frame both draw the left foot within a centimetre
     /// of each other. Oracle: the same walk without the clip change.</summary>
     private static void RebaseAim(Checker check)
     {
         var a = new Walker();
         var b = new Walker();
-        Vector2 side = new(1.5f, 0f);
+        Vector2 side = Aslant;
         float apart = 0f, aimed = 0f;
         while (a.T < 1.3f)
         {
@@ -394,7 +398,7 @@ internal static class LegsRegress
             b.Run(side, changed: change);
             if (change) { apart = Vector3.Distance(a.P.WarpL, b.P.WarpL); aimed = a.P.WarpL.Length(); }
         }
-        check.Expect(aimed > 0.05f && apart < 0.01f,
+        check.Expect(aimed > 0.02f && apart < 0.01f,
                      $"regress: a clip change mid-swing keeps the swing's aim: {apart:0.0000} apart of an aim of {aimed:0.0000}");
     }
 
@@ -469,13 +473,13 @@ internal static class LegsRegress
                      $"regress: a let-go step makes no footfall: {touchdowns} touchdowns for {landings} landings");
     }
 
-    /// <summary>One walk of the synthetic run at its own stride travelling sideways to its legs, the left foot aimed mid-swing,
+    /// <summary>One walk of the synthetic run at its own stride travelling 25° off its legs' line, the left foot aimed mid-swing,
     /// given its next frame at full walk weight and at half: the aim and the holds are where the foot is drawn, so both are
     /// the same. Oracle: the walk's weight scales the stride warp only, which is none at the clip's own stride.</summary>
     private static void AimWeighted(Checker check)
     {
         var w = new Walker();
-        Vector2 side = new(1.5f, 0f);
+        Vector2 side = Aslant;
         while (w.T < 1.2f) w.Run(side);
         LegState s = w.S;
         LegFrame full = w.Next(side), half = full;

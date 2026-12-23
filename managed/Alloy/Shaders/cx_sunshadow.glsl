@@ -32,6 +32,8 @@ layout(binding = 29) uniform sampler2DArray uSunShadowRaw;
 layout(binding = 30) uniform sampler2DArray uSunDynShadowRaw;
 // Search verdict carried into CxSunTaps: 0 = mixed/none, 1 = all search taps lit, 2 = all search taps blocked.
 int cxSunState = 0;
+// The receiver's plane normal for this fragment's taps (CxSunCast sets it), zero for none.
+vec3 cxSunNg = vec3(0.0);
 #endif
 
 // Cascade edge kept clear of the PCF kernel: a fragment whose taps would straddle the border falls
@@ -127,6 +129,22 @@ float CxSunTaps(int i, vec3 ndc, float slope, vec2 texel)
 }
 
 #ifdef CX_SUN_SOFT
+// #265: how the receiver's plane changes stored depth across cascade i's map, per unit of uv. A tap several texels off
+// the centre lands on the receiver's own face, and where that face leans toward the sun the map holds a depth nearer
+// than the centre's: compared with the centre's, a wall under a tree's shadow blocks itself in a noisy pattern. The
+// taps add the plane's step, ONE-SIDED (never past the centre's depth), so it can only drop a false blocker, and what
+// lies under the face's plane cannot shade it. Zero for a face turned from the sun, which only its wrap lights.
+// The rows of an orthographic fit are orthogonal, so each one's share of a step along the plane is its dot over its
+// squared length. The slope is held at 10, the cap CxSunCast's own tangent has.
+vec2 CxSunPlane(int i)
+{
+    mat3 m = transpose(mat3(uSunVp[i]));
+    float zz = dot(m[2], m[2]), nz = dot(cxSunNg, m[2]);
+    if (!(nz < 0.0) || zz <= 0.0) return vec2(0.0);
+    nz = min(nz, -0.1 * sqrt(zz));
+    return -vec2(dot(cxSunNg, m[0]) / dot(m[0], m[0]), dot(cxSunNg, m[1]) / dot(m[1], m[1])) * (zz / nz);
+}
+
 // CX-49: the penumbra radius in texels, 0 .. uLocalSoft.x -- PCSS with the sun's ANGULAR size as the source.
 // The mean of the blockers shadow.search raw reads (CX_SUN_SEARCH at most) find in front of the receiver, then
 // (receiver - blocker) * uSunPenum, which carries tan(half the sun's angular size) times the map size
@@ -142,7 +160,7 @@ float CxSunTaps(int i, vec3 ndc, float slope, vec2 texel)
 // and the widest penumbra any blocker in front of this fragment can make is ref * uSunPenum (a blocker at the
 // cascade's near plane). A wider ring would sample casters that cannot reach here at all.
 // `full` = every read found a blocker, so the cross already holds the umbra and the disc would re-confirm it.
-float CxSunPenumbra(vec2 uv, float layer, float ref, vec2 texel, bool dyn, out bool full)
+float CxSunPenumbra(vec2 uv, float layer, float ref, vec2 texel, bool dyn, vec2 plane, out bool full)
 {
     full = false;
     float sum = 0.0, n = 0.0;
@@ -158,7 +176,8 @@ float CxSunPenumbra(vec2 uv, float layer, float ref, vec2 texel, bool dyn, out b
         vec2 t = uv + o * texel;
         float zk = texture(uSunShadowRaw, vec3(t, layer)).r;
         if (dyn) zk = min(zk, texture(uSunDynShadowRaw, vec3(t, layer)).r);
-        if (zk < ref) { sum += zk; n += 1.0; }
+        float dz = min(dot(plane, o * texel), 0.0);
+        if (zk < ref + dz) { sum += zk - dz; n += 1.0; }
     }
     cxSunState = 1;
     if (n <= 0.0) return 0.0;
@@ -168,10 +187,10 @@ float CxSunPenumbra(vec2 uv, float layer, float ref, vec2 texel, bool dyn, out b
 }
 
 // One layer's rotated Vogel disc at `rs` texels, the centre tap included. Each fetch is itself a hardware 2x2
-// comparison, so the disc WIDENS that filter rather than replacing it. The reference depth is the centre's
-// for every tap: re-deriving it per tap would compare each neighbour against its own surface and dissolve the
-// penumbra the disc exists to create.
-float CxSunDisc(sampler2DArrayShadow map, vec2 uv, float layer, float ref, vec2 texel, float rs, int taps, float rot)
+// comparison, so the disc WIDENS that filter rather than replacing it. Each tap compares against the receiver's
+// plane (CxSunPlane), never against the surface recorded under the tap, which would dissolve the penumbra the
+// disc exists to create.
+float CxSunDisc(sampler2DArrayShadow map, vec2 uv, float layer, float ref, vec2 texel, float rs, int taps, float rot, vec2 plane)
 {
     float v = texture(map, vec4(uv, layer, ref));
     mat2 disc = CxSpin(taps, rot, rs);
@@ -180,7 +199,7 @@ float CxSunDisc(sampler2DArrayShadow map, vec2 uv, float layer, float ref, vec2 
     {
         vec2 o = disc * (sqrt(float(i) + 0.5) * dir);
         dir = CxVogelTurn(dir);
-        v += texture(map, vec4(uv + o * texel, layer, ref));
+        v += texture(map, vec4(uv + o * texel, layer, ref + min(dot(plane, o * texel), 0.0)));
     }
     return v / float(taps + 1);
 }
@@ -203,7 +222,7 @@ float CxSunRadius(int i, vec3 ndc, float slope, vec2 texel)
     // edge that comes out hard either way.
     if (uSunPenum * ref < CX_SUN_DISC_MIN) return -1.0;
     bool full;
-    float rs = CxSunPenumbra(ndc.xy * 0.5 + 0.5, float(i), ref, texel, uSunDyn[i] > 0.5, full);
+    float rs = CxSunPenumbra(ndc.xy * 0.5 + 0.5, float(i), ref, texel, uSunDyn[i] > 0.5, CxSunPlane(i), full);
     return full || rs < CX_SUN_DISC_MIN ? -1.0 : rs;
 #else
     return -1.0;
@@ -233,9 +252,10 @@ float CxSunFilter(int i, vec3 ndc, vec3 worldPos, float slope, vec2 texel, float
         float ref = ndc.z * 0.5 + 0.5 - uSunBias[i] * (1.0 + slope);
         int taps = min(int(uLocalPcss.z), CX_VOGEL_MAX);
         float rot = fract(CxShadowNoise(worldPos) + uLocalPcss.y);
-        float vs = CxSunDisc(uSunShadow, uv, layer, ref, texel, rs, taps, rot);
+        vec2 plane = CxSunPlane(i);
+        float vs = CxSunDisc(uSunShadow, uv, layer, ref, texel, rs, taps, rot, plane);
         if (vs <= 0.0) return 0.0;
-        float vd = uSunDyn[i] > 0.5 ? CxSunDisc(uSunDynShadow, uv, layer, ref, texel, rs, taps, rot) : 1.0;
+        float vd = uSunDyn[i] > 0.5 ? CxSunDisc(uSunDynShadow, uv, layer, ref, texel, rs, taps, rot, plane) : 1.0;
         return min(vs, vd);
     }
 #endif
@@ -291,6 +311,9 @@ float CxSunCast(vec3 worldPos, vec3 N, float ndl, float ndlRaw)
     float slope = !(ndlRaw > 0.0) ? 0.0
                   : min(sqrt(max(1.0 - ndlRaw * ndlRaw, 0.0)) / max(ndlRaw, 0.1), CX_SUN_SLOPE_MAX)
                     * (1.0 - uSunMedia);
+#ifdef CX_SUN_SOFT
+    cxSunNg = uSunMedia > 0.5 ? vec3(0.0) : CxShadowPlaneN(N);
+#endif
     for (int i = 0; i < uSunCascades; i++)
     {
         vec3 ndc = CxSunNdc(i, worldPos, N, slope);

@@ -50,6 +50,7 @@ uniform ivec4 uRect;     // the render viewport: xy = origin in window pixels, z
 uniform mat4 uInvVp;     // inverse of the JITTERED view-projection the prepass rasterised with
 uniform mat4 uProj;      // ...and that projection, whose depth row linearises the buffer
 uniform mat4 uView;      // world -> view matrix for the cooperative tile sphere cull
+#include "cx_defface.glsl"
 uniform ivec2 uShSize;   // the record's own size in texels
 uniform int uShRes;      // shadow.deferredres: the record's divisor, 1 = full resolution, 2 = half
 uniform int uLightCount; // uploaded lights this frame; cooperative tile gather runs up to 512
@@ -192,6 +193,7 @@ void main()
                 {
                     worldPos = h.xyz / h.w;
                     N = g.N;
+                    cxShadowNg = CxPlaneNormal(CxDefFace(uGbDepth, p, ndcZ, worldPos), N);
                     baked = (g.flags & CX_GB_BAKED) != 0u ? 1.0 : 0.0;
                     onMover = (g.flags & CX_GB_ONMOVER) != 0u ? 1.0 : 0.0;
                     needRec = true;

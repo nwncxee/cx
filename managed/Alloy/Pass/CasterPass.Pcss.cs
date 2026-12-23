@@ -45,8 +45,8 @@ public sealed unsafe partial class CasterPass
         check.Expect(sun.Contains("float rot = fract(CxShadowNoise(worldPos) + uLocalPcss.y);"),
           "sun disc: rotated per fragment by CxShadowNoise, taa phase only added on top");
         // Matching kernels across the split: one radius, one tap count, one rotation, min-composed.
-        check.Expect(sun.Contains("float vs = CxSunDisc(uSunShadow, uv, layer, ref, texel, rs, taps, rot);")
-          && sun.Contains("float vd = uSunDyn[i] > 0.5 ? CxSunDisc(uSunDynShadow, uv, layer, ref, texel, rs, taps, rot) : 1.0;")
+        check.Expect(sun.Contains("float vs = CxSunDisc(uSunShadow, uv, layer, ref, texel, rs, taps, rot, plane);")
+          && sun.Contains("float vd = uSunDyn[i] > 0.5 ? CxSunDisc(uSunDynShadow, uv, layer, ref, texel, rs, taps, rot, plane) : 1.0;")
           && sun.Contains("        return min(vs, vd);"),
           "sun disc: the dynamic layer takes the SAME radius, taps and rotation, min-composed");
         // One search for both layers, min-composed, because depth is a min-of-blockers.

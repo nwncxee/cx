@@ -33,7 +33,8 @@ pub const HOLD_SINK: f32 = 0.02;
 pub const STEP_TIME: f32 = 0.2;
 pub const STEP_LEAD: f32 = 0.15;
 pub const STEP_LIFT: f32 = 0.04;
-pub const AIM_CAP: f32 = 1.6;
+pub const AIM_FULL: f32 = 0.5;
+pub const AIM_NONE: f32 = 0.9;
 pub const SWING_END: f32 = 0.85;
 pub const YAW_EASE: f32 = 0.3;
 pub const LEFT_TIME: f32 = 0.15;
@@ -59,13 +60,10 @@ pub const SETTLE_SECOND: u8 = 3;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const SETTLE_EASING: u8 = 4;
 
-const SETTLE_STEP_TIME: f32 = 0.55;
-const SETTLE_STEP_UP_GAP: f32 = 0.2;
 const SETTLE_CATCH_GAP: f32 = 0.45;
 const SETTLE_STEP_UP_TIME: f32 = 0.4;
 const SETTLE_CATCH_TIME: f32 = 0.3;
 const SETTLE_MAX_LIFT: f32 = 0.08;
-const SETTLE_MAX_WAIT: f32 = 1.5;
 const SETTLE_LIFT: f32 = 0.025;
 const SETTLE_LIFT_FULL: f32 = 0.3;
 const SETTLE_ADJUST: f32 = 0.1;
@@ -1469,14 +1467,10 @@ fn settle_begin(
     s.settle_right = u8::from(right);
     s.settle_from = if right { drawn_r } else { drawn_l };
     s.settle_hold = if right { drawn_l } else { drawn_r };
-    s.settle_now = u8::from(gap > SETTLE_STEP_UP_GAP);
-    s.settle_step = if gap > SETTLE_CATCH_GAP {
-        SETTLE_CATCH_TIME
-    } else if s.settle_now != 0 {
-        SETTLE_STEP_UP_TIME
-    } else {
-        SETTLE_STEP_TIME
-    };
+    // the first step leaves with the stop, under the engine's fade: waiting the fade out left the legs in the walk's
+    // stride while the body already stood (#335)
+    s.settle_now = 1;
+    s.settle_step = if gap > SETTLE_CATCH_GAP { SETTLE_CATCH_TIME } else { SETTLE_STEP_UP_TIME };
     s.settle_turn = 0;
     settle_start(s);
 }
@@ -1554,7 +1548,7 @@ fn settle_pose(
                     || v3_len(cur_step) > SETTLE_TURN_SLACK * scale
                     || v3_len(cur_hold) > SETTLE_TURN_SLACK * scale
             } else {
-                s.settle_now != 0 || fade <= s.settle_step || s.settle_t >= SETTLE_MAX_WAIT
+                s.settle_now != 0
             };
             if dt > 0.0 && go {
                 s.settle_from = v3_add(acting, cur_step);
@@ -1959,6 +1953,14 @@ fn footing_breaks(f: &Footing, p: [f32; 3], r: &HoldLimits) -> bool {
     held > anim + r.sink
 }
 
+/// How far a swing is turned from the clip's line toward the travel `off` radians from it. The travel read here is
+/// smoothed (`POSE_MOTION_TIME`), so one far from the clip's line is mostly the direction the body has just left: the clip
+/// changed with the keys and the travel has not caught up. Turning a foot round the body after it threw the legs across
+/// each other on every quick change of direction (#335), so the aim is whole up to `AIM_FULL` and gone by `AIM_NONE`.
+fn aim_turn(off: f32) -> f32 {
+    off * clamp_f32((AIM_NONE - abs_f32(off)) / (AIM_NONE - AIM_FULL), 0.0, 1.0)
+}
+
 pub fn legs_aim(
     f: &mut Footing,
     p: [f32; 3],
@@ -1972,11 +1974,7 @@ pub fn legs_aim(
     let vel_sq = vel[0] * vel[0] + vel[1] * vel[1];
     let legs_sq = legs[0] * legs[0] + legs[1] * legs[1];
     if vel_sq >= MIN_TRAVEL * MIN_TRAVEL * scale * scale && legs_sq >= 1e-8 {
-        turn = clamp_f32(
-            footing_wrap(atan2_f32(vel[1], vel[0]) - atan2_f32(legs[1], legs[0])),
-            -AIM_CAP,
-            AIM_CAP,
-        );
+        turn = aim_turn(footing_wrap(atan2_f32(vel[1], vel[0]) - atan2_f32(legs[1], legs[0])));
     }
     let left = SWING_END - f.aim_u;
     let alpha = if left > 1e-4 {
@@ -2492,6 +2490,201 @@ mod tests {
             assert_eq!(p.ik, 0);
         }
         assert!(leg_s.planting != 0 && touchdowns >= 6 && worst < 1e-4 && body < 1e-6);
+    }
+
+    /// The synthetic walk (feet 0.1 either side, a 1 s cycle, 1.5 units/s) driven through the whole leg solve, for the
+    /// move the C# rig does not cover: a direction that flips faster than a step.
+    struct Rig {
+        s: LegState,
+        c: LegCounters,
+        p: LegPose,
+        t: f32,
+        origin: [f32; 3],
+        vel: [f32; 2],
+        r: [f32; 3],
+        l: [f32; 3],
+        anim_r: [f32; 3],
+        anim_l: [f32; 3],
+        clip: [f32; 2],
+    }
+
+    const RIG_DT: f32 = 1.0 / 60.0;
+
+    impl Rig {
+        fn new() -> Self {
+            Rig {
+                s: LegState::default(),
+                c: LegCounters::default(),
+                p: LegPose { rate_next: 1.0, ..LegPose::default() },
+                t: 0.0,
+                origin: [0.0; 3],
+                vel: [0.0, 1.5],
+                r: [0.0; 3],
+                l: [0.0; 3],
+                anim_r: [0.0; 3],
+                anim_l: [0.0; 3],
+                clip: [0.0; 2],
+            }
+        }
+
+        fn frame(&self) -> LegFrame {
+            let mut ff = FootFloor::default();
+            ff.under[0] = FloorSample { hit: 1, off: 0.0 };
+            ff.count = 1;
+            ff.land = FloorSample { hit: 1, off: 0.0 };
+            ff.new_f = 1;
+            ff.new_s = 1;
+            LegFrame {
+                dt: RIG_DT,
+                tracked: u8::from(self.t > 0.0),
+                knobs: LegKnobs {
+                    stride: 1,
+                    foot_ik: 1,
+                    max_slope: 0.5,
+                    lift: 0.25,
+                    mass: 1,
+                    diagonal: 1,
+                    pivot: 1,
+                    ..LegKnobs::default()
+                },
+                origin: self.origin,
+                facing: QUAT_ID_XYZW,
+                fwd_h: [0.0, 1.0, 0.0],
+                right: [1.0, 0.0, 0.0],
+                scale: 1.0,
+                weight: 1.0,
+                hips: 1,
+                floor_r: ff,
+                floor_l: ff,
+                ..LegFrame::default()
+            }
+        }
+
+        /// One frame travelling along `dir` on a clip whose own travel is `clip` (model frame): a walk, a sidestep. The
+        /// travel the solve reads is smoothed as `pose_motion` smooths it.
+        fn step(&mut self, anim: u16, dir: [f32; 2], clip: [f32; 2]) {
+            let a = RIG_DT / POSE_MOTION_TIME;
+            for i in 0..2 {
+                self.vel[i] += (1.5 * dir[i] - self.vel[i]) * a;
+                self.origin[i] += 1.5 * dir[i] * RIG_DT;
+            }
+            let walk = synthetic_clip(0.85, 0.08, 1.5, 0.12);
+            let phase = self.t - floor_f32(self.t);
+            let mut f = self.frame();
+            f.ground = 1.5;
+            f.vel = self.vel;
+            f.loco = 1;
+            f.paced = 1;
+            f.anim = i32::from(anim);
+            f.swapped = 1;
+            let mut p = LegPose::default();
+            legs_turn(&mut self.s, &f, &mut p);
+            let at = |v: [f32; 3]| v3_add(self.origin, quat_transform(p.legs, v));
+            let foot = |q: f32, side: f32| {
+                let v = synthetic_foot(q, 0.0, 0.08, 1.5, 0.12);
+                at([side + clip[0] * v[1], clip[1] * v[1], v[2]])
+            };
+            f.r_ankle = foot(phase, 0.1);
+            f.l_ankle = foot(phase + 0.5, -0.1);
+            f.r_thigh = at([0.1, 0.0, 0.85]);
+            f.l_thigh = at([-0.1, 0.0, 0.85]);
+            f.walk = LegWalk {
+                present: 1,
+                weight: 1.0,
+                strides: 1.0,
+                dir: [clip[0], clip[1], 0.0],
+                lead_dir: [clip[0], clip[1], 0.0],
+                speed: 1.5,
+                engine_rate: 1.0,
+                rate: 1.0,
+                phase,
+                length: 1.0,
+                cyclic: 1,
+                authored: 1,
+                changed: u8::from(self.clip != clip),
+                floor_r: 0.08,
+                floor_l: 0.08,
+                leg_length: 0.9,
+                down_r: 0.0,
+                down_l: 0.5,
+                land_r: [0.1, 0.45, 0.08],
+                land_l: [-0.1, 0.45, 0.08],
+                contact_r: u8::from(walk.contact(true, phase)),
+                contact_l: u8::from(walk.contact(false, phase)),
+                swing_r: walk.swing(true, phase),
+                swing_l: walk.swing(false, phase),
+            };
+            self.clip = clip;
+            self.anim_r = v3_sub(f.r_ankle, self.origin);
+            self.anim_l = v3_sub(f.l_ankle, self.origin);
+            self.finish(f, p);
+        }
+
+        fn finish(&mut self, f: LegFrame, mut p: LegPose) {
+            legs_stride(&mut self.s, &f, &mut p, &mut self.c);
+            legs_place(&mut self.s, &f, &mut p, &mut self.c);
+            self.r = v3_sub(v3_add(f.r_ankle, p.delta_r), self.origin);
+            self.l = v3_sub(v3_add(f.l_ankle, p.delta_l), self.origin);
+            self.p = p;
+            self.t += RIG_DT;
+        }
+    }
+
+    /// #335: keys that flip the travel faster than a step (Q, A, Q, A) keep every foot near its animation. Oracle: the
+    /// synthetic clips' own feet; a held foot may trail its animation by `HOLD_SHARE` of the 0.9 leg, 0.108.
+    #[test]
+    fn quick_direction_flips_do_not_throw_the_legs() {
+        let left = (0x4e, [-1.0, 0.0]);
+        let cases: [((u16, [f32; 2]), f32); 4] =
+            [((0x4f, [1.0, 0.0]), 0.11), ((2, [0.0, 1.0]), 0.28), ((3, [0.0, -1.0]), 0.28), ((4, [0.0, 1.0]), 0.28)];
+        for (other, most) in cases {
+            for period in [0.12f32, 0.2, 0.33, 0.5] {
+                let mut worst = 0.0f32;
+                for start in 0..10 {
+                    let mut r = Rig::new();
+                    while r.t < 4.0 {
+                        let turns = ((r.t + start as f32 * 0.1) / period) as i32;
+                        let (anim, dir) = if turns & 1 == 0 { left } else { other };
+                        r.step(anim, dir, dir);
+                        if r.t > 1.0 {
+                            worst = max_f32(worst, v3_len(flat(v3_sub(r.r, r.anim_r))));
+                            worst = max_f32(worst, v3_len(flat(v3_sub(r.l, r.anim_l))));
+                        }
+                    }
+                }
+                assert!(worst < most, "anim {} every {period} s: a foot {worst} off its animation", other.0);
+            }
+        }
+    }
+
+    /// #335: a stop puts its first foot in the air at once, wherever the walk left it, and both feet end on the stance.
+    /// Oracle: the hand-placed walk and stance spots, their gaps 0.16 and 0.4.
+    #[test]
+    fn a_stop_steps_at_once() {
+        for reach in [0.16f32, 0.4] {
+            let mut s = LegState { settle_loco: 1, ..LegState::default() };
+            let mut c = LegCounters::default();
+            let (rs, ls) = ([0.1, 0.0, 0.0], [-0.1, 0.0, 0.0]);
+            let mut lifted = f32::NAN;
+            let mut done = f32::NAN;
+            for i in 0..240 {
+                let t = i as f32 * RIG_DT;
+                let w = min_f32(1.0, t / 0.7);
+                let ra = [0.1, reach * (1.0 - w), 0.0];
+                let la = [-0.1, -0.5 * reach * (1.0 - w), 0.0];
+                let fade = max_f32(0.0, 0.7 - t);
+                let (dr, _) = settle_feet(&mut s, true, false, ra, la, rs, ls, fade, false, 0.0, 1.0, RIG_DT, &mut c);
+                if lifted.is_nan() && dr[2] > 1e-3 {
+                    lifted = t;
+                }
+                if s.settle_stage == SETTLE_NONE {
+                    done = t;
+                    break;
+                }
+            }
+            assert!(lifted <= 0.1, "a stop {reach} off its stance lifts its foot after {lifted} s");
+            assert!(done < 2.5, "a stop {reach} off its stance ends after {done} s");
+        }
     }
 
     #[test]

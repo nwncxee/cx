@@ -429,7 +429,7 @@ internal sealed partial class InventoryWindow
                         it.Unusable || Drop(h, true, describe: false) is { Kind: InvActKind.Refused } ? ChromeCol.Opaque(UnusableTint) : Ok);
             return;
         }
-        if (StoreDrag() is (uint oid, int sw, int sh) && sw > 0 && StoreCell(_mx, _my, oid, sw, sh, out int bx, out int by))
+        if (BoxDrag(out _) is (uint oid, int sw, int sh) && sw > 0 && StoreCell(_mx, _my, oid, sw, sh, out int bx, out int by))
             FootprintFill(gridOver, bx, by, sw, sh, Ok);
         if (Contains(_mx, _my))
         {
