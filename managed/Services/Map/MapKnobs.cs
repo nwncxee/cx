@@ -7,7 +7,7 @@ namespace CX.Services.Map;
 /// tile-discovery wavefront choreography, and quality-of-life overlays.</summary>
 internal static class MapKnobs
 {
-    internal const string ShapeCircle = "circle", ShapeSquare = "square";
+    internal const string ShapeCircle = "circle", ShapeSquare = "square", ShapeClock = "clock";
     internal const string LabelBelow = "below", LabelAbove = "above";
     internal const string ClockLocal = "local", ClockServer = "server", ClockModule = "module", ClockOff = "off";
     internal const string AnimWave = "wave", AnimFade = "fade", AnimOff = "off";
@@ -36,9 +36,10 @@ internal static class MapKnobs
         Minimap = G.Toggle("minimap", "Show persistent minimap", true,
             help: "Keeps a compact MMO-style minimap open on your HUD while in-game.").AllowServerDisableOnly();
         Shape = G.Dropdown("shape", "Minimap shape",
-            new[] { ShapeCircle, ShapeSquare }, ShapeCircle,
-            new[] { "Circle", "Square" },
-            help: "Draws the persistent minimap as a circular compass bezel or a clean square frame.").AllowServer();
+            new[] { ShapeCircle, ShapeSquare, ShapeClock }, ShapeCircle,
+            new[] { "Circle", "Square", "Clock only" },
+            help: "Draws the persistent minimap as a circular compass bezel or a clean square frame. Clock only leaves the map out and keeps a small clock you can drag anywhere.",
+            changed: MapService.Relayout).AllowServer();
         LabelPos = G.Dropdown("label", "Minimap label position",
             new[] { LabelBelow, LabelAbove }, LabelBelow,
             new[] { "Below", "Above" },

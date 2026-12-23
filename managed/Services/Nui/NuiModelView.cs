@@ -250,6 +250,7 @@ internal static unsafe partial class NuiModelView
     internal static bool Prepare(byte* resref)
     {
         if (!_s.Ready) return false;
+        DropExpired(KeyOf(resref));
         if (!NuiKnobs.Enabled.V || !NuiKnobs.ModelView.V)
         {
             _s.PendingKey = "";
@@ -268,6 +269,14 @@ internal static unsafe partial class NuiModelView
         }
         _s.PendingKey = key; _s.PendingPixels = px; _s.PendingW = pw; _s.PendingH = ph; _s.PendingStandin = standin;
         return true;
+    }
+
+    /// <summary>Drops <paramref name="key"/>'s views whose image has expired. It has to run before nk_loadimg does: loading a
+    /// name again erases the map's expired entry, which frees the control block <see cref="Alive"/> reads.</summary>
+    private static void DropExpired(string key)
+    {
+        for (int i = _s.Views.Count - 1; i >= 0; i--)
+            if (_s.Views[i] is { Owned: false } v && v.Key == key && !Alive(v)) Release(_s, v);
     }
 
     /// <summary>nk_loadimg returned <paramref name="ret"/>, a <c>shared_ptr&lt;NkImage&gt;</c> (pointer, control block).</summary>
@@ -328,7 +337,7 @@ internal static unsafe partial class NuiModelView
     }
 
     /// <summary>The image is alive while its shared_ptr control block counts an owner. The block outlives the image,
-    /// because nk_loadimg's name map keeps a weak reference to it.</summary>
+    /// because nk_loadimg's name map keeps a weak reference to it, until that name is loaded again (<see cref="DropExpired"/>).</summary>
     private static bool Alive(ViewData v) => v.Ctrl != IntPtr.Zero && new SharedPtrBlock(v.Ctrl).UseCount > 0;
 
     private static void Frame()

@@ -25,7 +25,7 @@ Opening your area map (with `M` or the stock HUD button) opens the CX Area Map i
 
 With **Show persistent minimap** (`map.minimap`, on by default) enabled, a compact minimap stays docked on your HUD while in-game (defaulting to the **bottom-right** corner):
 
-- **Circle or Square shape (`map.shape`):** Choose a circular compass bezel with smooth antialiased clipping and orbiting **N / E / S / W** badges, or a framed square minimap.
+- **Circle or Square shape (`map.shape`):** Choose a circular compass bezel with smooth antialiased clipping and orbiting **N / E / S / W** badges, or a framed square minimap. **Clock only** leaves the map out (see [Just the clock](#just-the-clock)).
 - **North-Up or Camera-Rotate (`map.rotate`):** Keep north fixed at the top, or rotate the map smoothly with your camera heading.
 - **Movable label bar (`map.label`):** Place the area name, coordinates, and clock pill **below** (default) or **above** the minimap — configurable in `/settings`, the right-click menu, or `/minimap above` / `/minimap below`.
 - **Snapping & drag-to-resize:** When unlocked (`map.lock` off), drag the minimap anywhere on screen with automatic snapping to screen edges, grid, and other CX windows. Hover to reveal a chatbox-style diagonal resize grabber on the inner screen-facing corner (for example, top-left when docked bottom-right) and drag to resize smoothly between `140` and `360` px while keeping the docked corner pinned.
@@ -44,6 +44,12 @@ The minimap label bar includes a configurable clock:
 - **Off** — Hides the clock.
 
 Hover the label bar at any time to see **Local**, **Server** (when provided by the server), and **Module** time side by side. You can also switch modes from the minimap right-click menu or `/minimap clock <local|server|module|off>`.
+
+### Just the clock
+
+To keep the time on screen without a minimap, turn on **Custom area map & minimap** (`map.enabled`) and set **Minimap shape** to **Clock only** (`map.shape`, the minimap's right-click menu, or `/minimap clockonly`). A small clock takes the minimap's place, just above the game's compass until you drag it somewhere else. It snaps, locks and anchors as the minimap does, and shows the time **Minimap clock** is set to; with that set to **Off** it shows your local time. A server that disables the area map hides the clock too.
+
+The game's own compass can be moved as well: turn on **Movable game panels** (`ui.nativemove`) and drag it.
 
 ## Tile Discovery Animations
 
@@ -76,6 +82,7 @@ Requires **Enable chat commands** (`general.commands`) to be turned on:
 | --- | --- |
 | `/minimap` | Toggles the persistent minimap on or off. |
 | `/minimap circle` / `square` | Switches minimap shape between circular and square. |
+| `/minimap clockonly` | Replaces the minimap with a small movable clock. |
 | `/minimap above` / `below` | Moves the minimap area/coords/clock pill above or below the map. |
 | `/minimap clock <local\|server\|module\|off>` | Changes the minimap clock mode. |
 | `/minimap rotate` | Toggles camera-follow rotation vs. North-Up. |

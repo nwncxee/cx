@@ -419,6 +419,30 @@ internal static class MapSelfCheck
                              && vb.VertexCount > preVerts,
                              $"oversized solo minimap title stays left-aligned at inner padding (nameX={overflowLayout.NameX})");
 
+                // The clock alone: no map, no resize grip, the time centred in a pill its own width, and never blank
+                MapKnobs.Shape.V = MapKnobs.ShapeClock;
+                MapKnobs.Lock.V = false;
+                MapKnobs.Coords.V = true;
+                MapKnobs.Clock.V = MapKnobs.ClockModule;
+                mm.X = 100f; mm.Y = 100f;
+                mm.ComputeGeometry(1920, 1080);
+                vb.Clear();
+                mm.DrawInfoPill(vb, CX.Ui.UiChrome.FlatOnly, atlas, pillSnap, unavailable: true, opacity: 1f, nowSec: 1.0);
+                float[] clockVerts = vb.ToArray();
+                int clockStart = (vb.VertexCount - "09:00".Length * 6) * CX.Ui.VertexBatch.Floats;
+                float clockX = clockStart >= 0 && clockStart < clockVerts.Length ? clockVerts[clockStart] : -1f;
+                float expectedClockX = RustHost.UiSnapCoord(mm.X + (mm.Size - CX.Ui.UiText.Measure(atlas, "09:00")) * 0.5f, true);
+                var clockOuter = mm.OuterRect;
+                check.Expect(MathF.Abs(clockX - expectedClockX) < 0.5f && clockOuter.W == mm.Size && clockOuter.H == mm.TotalH && mm.TotalH < 40f * s
+                             && mm.Contains(mm.X + mm.Size - 2f, mm.Y + mm.TotalH - 2f, 0) && !mm.Contains(mm.X + 20f, mm.Y + 100f * s, 0),
+                             $"clock-only minimap is just a pill with the time centred in it (x={clockX}, expected {expectedClockX}, {clockOuter.W}x{clockOuter.H})");
+                MapKnobs.Clock.V = MapKnobs.ClockOff;
+                vb.Clear();
+                mm.DrawInfoPill(vb, CX.Ui.UiChrome.FlatOnly, atlas, pillSnap, unavailable: false, opacity: 1f, nowSec: 1.0);
+                check.Expect(vb.VertexCount == clockVerts.Length / CX.Ui.VertexBatch.Floats, "clock-only minimap still shows a time with the clock set off");
+                MapKnobs.Shape.V = MapKnobs.ShapeCircle;
+                MapKnobs.Lock.V = true;
+
                 // Layout helper allocates nothing
                 AllocMark pillMark = AllocMark.Start();
                 for (int k = 0; k < 100; k++)

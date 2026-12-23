@@ -833,6 +833,18 @@ pub unsafe extern "C" fn cxrs_inv_store_drag(out_drag: *mut StoreDragData) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_inv_barter_drag(out_drag: *mut StoreDragData) {
+    if !out_drag.is_null() {
+        unsafe { *out_drag = inventory::barter_drag() };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_inv_send_barter_remove(oid: u32, x: i32, global_y: i32) {
+    inventory::send_barter_remove(oid, x, global_y);
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_inv_send_buy(oid: u32, x: i32, global_y: i32) {
     inventory::send_buy(oid, x, global_y);
 }
@@ -1004,6 +1016,7 @@ mod tests {
             assert_eq!(cxrs_inv_quick_button_at(0, 0, ptr::null_mut()), 0);
             assert_eq!(cxrs_inv_gui_object_at(0, 0, ptr::null_mut()), 0);
             cxrs_inv_store_drag(ptr::null_mut());
+            cxrs_inv_barter_drag(ptr::null_mut());
             cxrs_inv_send_drop_on(VERB_DROP, 1, ptr::null());
             assert_eq!(cxrs_inv_gold_target(ptr::null(), ptr::null_mut()), 0);
             cxrs_inv_send_gold(INVALID_OID, 10, ptr::null());

@@ -34,7 +34,6 @@ internal static unsafe partial class Legs
     internal const float HoldSink = 0.02f;
     internal const float StepTime = 0.2f, StepLead = 0.15f;
     internal const float StepLift = 0.04f;
-    internal const float AimCap = 1.6f;
     internal const float SwingEnd = 0.85f;
     internal const float YawEase = 0.3f;
     internal const float LeftTime = 0.15f;
@@ -104,10 +103,13 @@ internal static unsafe partial class Legs
         Footing a = default;
         Lift(ref a, 0f);
         Vector3 at = new(0f, 1f, 0f);
-        Vector2 across = new(-1f, 0f);
-        float half = Aim(ref a, at, Vector3.Zero, across, Vector3.UnitY, 0.425f, 1f).X;
-        float whole = Aim(ref a, at, Vector3.Zero, across, Vector3.UnitY, 0.85f, 1f).X;
-        bool aims = MathF.Abs(half + MathF.Sin(0.25f * MathF.PI)) < 1e-4f && MathF.Abs(whole + 1f) < 1e-4f;
+        Vector2 off = new(-MathF.Sin(0.4f), MathF.Cos(0.4f));
+        float half = Aim(ref a, at, Vector3.Zero, off, Vector3.UnitY, 0.425f, 1f).X;
+        float whole = Aim(ref a, at, Vector3.Zero, off, Vector3.UnitY, 0.85f, 1f).X;
+        Footing b = default;
+        Lift(ref b, 0f);
+        float across = Aim(ref b, at, Vector3.Zero, new Vector2(-1f, 0f), Vector3.UnitY, 0.85f, 1f).Length();
+        bool aims = MathF.Abs(half + MathF.Sin(0.2f)) < 1e-4f && MathF.Abs(whole + MathF.Sin(0.4f)) < 1e-4f && across < 1e-6f;
 
         LegState ls = default;
         LegFrame lf = default;

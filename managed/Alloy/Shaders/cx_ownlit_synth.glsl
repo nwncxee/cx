@@ -147,6 +147,7 @@ void main()
     float aoSlope = fwidth(gl_FragCoord.z);
     float aaKernel = CxSpecAAKernel(CxFaceNormal(vNrm, true));
     vec3 dp1 = dFdx(vWorld), dp2 = dFdy(vWorld);
+    cxShadowNg = CxPlaneNormal(cross(dp1, dp2), Ng);
     vec2 du1 = dFdx(vUV), du2 = dFdy(vUV);
     CxDraw d = uDraw[vDraw];
     int feat = int(d.feat.x);

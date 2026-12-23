@@ -91,6 +91,47 @@ mat2 CxSpin(int n, float rot, float radius)
     float a = rot * 6.283185, s = radius * inversesqrt(float(n));
     return mat2(cos(a), sin(a), -sin(a), cos(a)) * s;
 }
+// The receiver's GEOMETRIC normal, set by a stage that has one (the screen derivative of the world position, or the
+// depth buffer's neighbours). Zero = none, and the shading normal stands in: a normal map tilts that one off the plane
+// the shadow map recorded.
+vec3 cxShadowNg = vec3(0.0);
+// `c`, a cross product along the face, as a unit normal on `N`'s side; zero where it has no length or lies far off `N`
+// (a depth edge, a neighbour on another surface).
+vec3 CxPlaneNormal(vec3 c, vec3 N)
+{
+    float l2 = dot(c, c);
+    if (!(l2 > 0.0)) return vec3(0.0);
+    c *= inversesqrt(l2);
+    float s = dot(c, N);
+    return abs(s) >= 0.5 ? c * sign(s) : vec3(0.0);
+}
+vec3 CxShadowPlaneN(vec3 N) { return dot(cxShadowNg, cxShadowNg) > 0.0 ? cxShadowNg : N; }
+// Which way along the normal the acne offset goes: 1 out of a lit surface, -1.5 (the four-tap filter's reach) back into
+// one turned from the light. Pushed outwards, a turned face's sample leaves the object's outline as the light sees it,
+// and the light its wrap takes there shows the map's texel steps as teeth along the edge. Inwards is towards the light,
+// so a thin sheet still reads lit. `g` is the greater of the two cosines, the plane's and the shading normal's: a
+// smooth-shaded trunk has turned triangles its normal still lights, and by the plane alone they come out as dark facets.
+float CxFaceSide(float g) { return clamp(1.0 + 25.0 * g, -1.5, 1.0); }
+// The same for a point light at the origin of `d`; a volume keeps the plain offset. Only the deferred record's filters
+// take it: in CxLocalShadowQ, which the forward stages inline at every light, NVIDIA's compiler ran past 12 GB.
+float CxLocalSide(vec3 d, vec3 N)
+{
+    if (uLocalMedia > 0.5) return 1.0;
+    return CxFaceSide(-min(dot(CxShadowPlaneN(N), d), dot(N, d)) * inversesqrt(max(dot(d, d), 1e-8)));
+}
+// #244: the distance a tap along `dt` compares against. A tap several texels off the centre lands on the receiver's own
+// face, and where that face leans toward the light the map holds a depth nearer than the centre's `m`: compared with
+// `m`, the face shadows itself in texel-sized stripes. So the tap takes the depth of the plane through `d` along its own
+// ray. ONE-SIDED: never past `m`, so it can only drop a false blocker, and what lies under the face's plane cannot shade
+// it. A face turned from the light keeps `m` -- only its wrap is lit and it has no plane toward the light -- and so does
+// a volume (uLocalMedia).
+float CxTapDist(vec3 dt, vec3 d, vec3 n, float m, float bias, float near)
+{
+    float dn = dot(d, n), tn = dot(dt, n);
+    if (uLocalMedia > 0.5 || !(dn < 0.0 && tn < 0.0)) return m;
+    float mt = max(max(abs(dt.x), abs(dt.y)), abs(dt.z)) * max(dn / tn, 0.5) - bias;
+    return clamp(mt, near, m);
+}
 // The stored window depth back to a major-axis distance: the inverse of the `ref` line below.
 float CxCubeDist(float z, float near, float far) { return near / max(1.0 - z * (far - near) / far, 1e-4); }
 // #642: the penumbra radius in texels, 0 .. uLocalSoft.x -- PCSS: the mean depth of the blockers found
@@ -132,8 +173,10 @@ float CxPenumbra(samplerCubeArray raw, float layer, vec3 d, vec3 u1, vec3 v1,
             float s = abs(dn) > 1e-4 ? clamp(dot(d, N) / dn, 0.5, 2.0) : 1.0;
             mt = clamp(max(max(abs(dt.x), abs(dt.y)), abs(dt.z)) * s - CX_LOCAL_BIAS * (1.0 + slope), near, far);
         }
+        else mt = CxTapDist(dt, d, CxShadowPlaneN(N), m, CX_LOCAL_BIAS * (1.0 + slope), near);
         float mk = CxCubeDist(texture(raw, vec4(dt, layer)).r, near, far);
-        if (mk < mt) { sum += mk; n += 1.0; }
+        // the gap is measured from the tap's own reference; carried to the centre's, it is the same share of the distance
+        if (mk < mt) { sum += uLocalSoftWorld > 0.0 ? mk : mk * (m / mt); n += 1.0; }
     }
     if (n <= 0.0) return 0.0;
     full = n > float(ns);
@@ -224,9 +267,9 @@ float CxLocalShadowQ(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onMove
         if (full && uLocalSoftWorld <= 0.0) return mix(1.0, v, uLocalFade[slot]);
     }
     // #642: a rotated Vogel disc at the estimated radius. The cube fetch is already hardware PCF, so
-    // this WIDENS that filter rather than replacing it. The reference depth is deliberately the
-    // centre tap's for every tap -- re-deriving it per tap would compare each neighbour against its
-    // own surface and dissolve the penumbra it is there to create.
+    // this WIDENS that filter rather than replacing it. Each tap compares against the receiver's
+    // plane (CxTapDist), never against the surface recorded under the tap, which would dissolve
+    // the penumbra it is there to create.
     // ponytail: one disc for both maps at its own radius each; no per-tap weighting, no bilateral term.
     if (rs >= CX_LOCAL_DISC_MIN)
     {
@@ -247,6 +290,7 @@ float CxLocalShadowQ(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onMove
                 float mt = clamp(max(max(abs(dt.x), abs(dt.y)), abs(dt.z)) * s - CX_LOCAL_BIAS * (1.0 + slope), near, far);
                 rt = far / (far - near) * (1.0 - near / mt);
             }
+            else rt = far / (far - near) * (1.0 - near / CxTapDist(dt, d, CxShadowPlaneN(N), m, CX_LOCAL_BIAS * (1.0 + slope), near));
             vs += texture(uLocalShadow, vec4(dt, float(slot)), rt);
         }
         vs /= float(taps + 1);
@@ -259,7 +303,9 @@ float CxLocalShadowQ(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onMove
         {
             vec2 o = disc * (sqrt(float(i) + 0.5) * dir);
             dir = CxVogelTurn(dir);
-            vd += texture(uLocalDynShadow, vec4(d + u1 * o.x + v1 * o.y, pg - 1.0), ref);
+            vec3 dt = d + u1 * o.x + v1 * o.y;
+            float mt = CxTapDist(dt, d, CxShadowPlaneN(N), m, CX_LOCAL_BIAS * (1.0 + slope), near);
+            vd += texture(uLocalDynShadow, vec4(dt, pg - 1.0), far / (far - near) * (1.0 - near / mt));
         }
         vd /= float(taps + 1);
     }
@@ -381,7 +427,7 @@ float CxLocalShadowFast(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onM
     float slope = ndlRaw <= 0.0 ? 0.0
                   : min(sqrt(max(1.0 - ndlRaw * ndlRaw, 0.0)) / max(ndlRaw, 0.1),
                         CX_LOCAL_SLOPE_MAX) * (1.0 - uLocalMedia);
-    d += N * (biasTexel * (CX_LOCAL_NORMAL_OFFSET * (1.0 - uLocalMedia)
+    d += N * (CxLocalSide(d, N) * biasTexel * (CX_LOCAL_NORMAL_OFFSET * (1.0 - uLocalMedia)
                            + CX_LOCAL_SLOPE_OFFSET * slope));
     m = clamp(max(max(abs(d.x), abs(d.y)), abs(d.z)) - CX_LOCAL_BIAS * (1.0 + slope), near, far);
     float ref = far / (far - near) * (1.0 - near / m);
@@ -414,9 +460,10 @@ float CxLocalShadowFast(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onM
     {
         vec2 o = disc * (sqrt(float(i) + 0.5) * dir);
         dir = CxVogelTurn(dir);
-        // the centre tap's reference for every tap, as the live disc does: re-deriving it per tap compares
-        // each neighbour against its own surface and dissolves the penumbra
-        vs += texture(uLocalShadow, vec4(d + u1 * o.x + v1 * o.y, float(slot)), ref);
+        // against the receiver's plane, as the live disc does (CxTapDist)
+        vec3 dt = d + u1 * o.x + v1 * o.y;
+        float mt = CxTapDist(dt, d, CxShadowPlaneN(N), m, CX_LOCAL_BIAS * (1.0 + slope), near);
+        vs += texture(uLocalShadow, vec4(dt, float(slot)), far / (far - near) * (1.0 - near / mt));
     }
     return mix(1.0, min(vs / float(taps + 1), vd), uLocalFade[slot]);
 }
@@ -441,7 +488,7 @@ float CxLocalShadowHardStatic(int slot, vec3 worldPos, vec3 N, float ndlRaw, flo
     float slope = ndlRaw <= 0.0 ? 0.0
                   : min(sqrt(max(1.0 - ndlRaw * ndlRaw, 0.0)) / max(ndlRaw, 0.1),
                         CX_LOCAL_SLOPE_MAX) * (1.0 - uLocalMedia);
-    d += N * (texel * (CX_LOCAL_NORMAL_OFFSET * (1.0 - uLocalMedia)
+    d += N * (CxLocalSide(d, N) * texel * (CX_LOCAL_NORMAL_OFFSET * (1.0 - uLocalMedia)
                        + CX_LOCAL_SLOPE_OFFSET * slope));
     m = clamp(max(max(abs(d.x), abs(d.y)), abs(d.z)) - CX_LOCAL_BIAS * (1.0 + slope), near, far);
     float ref = far / (far - near) * (1.0 - near / m);

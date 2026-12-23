@@ -20,6 +20,7 @@ internal sealed partial class InventoryWindow
         Suite(log, "InventoryWindow.DropsSelfCheck", Drops);
         Suite(log, "InventoryWindow.LootDropSpillSelfCheck", LootDropSpill);
         Suite(log, "InventoryWindow.BarterSelfCheck", Barter);
+        Suite(log, "InventoryWindow.ReclaimSelfCheck", Reclaim);
         Suite(log, "InventoryWindow.BuySelfCheck", Buy);
         Suite(log, "InventoryWindow.StoreMotionSelfCheck", StoreMotion);
         Suite(log, "InventoryWindow.StoreHighlightApprovedExamples.SelfCheck", StoreHighlight);
@@ -497,6 +498,48 @@ internal sealed partial class InventoryWindow
         // Then the window takes the motion, as it does to show its tooltips
         button = false;
         check.Expect(w.MouseMove(b.Cx(4), b.Cy(5)), "with no store drag the window takes motion over it");
+    }
+
+    private static void Reclaim(Checker check, Bench b)
+    {
+        InventoryWindow w = b.W;
+        List<InvAction> acts = b.Acts;
+        (uint, int, int) drag = default;
+        w.BarterDrag = () => drag;
+
+        // Given a trade is open and the player has offered a helmet
+        // When they drag it off their side and let it go over a free backpack cell
+        // Then it is taken back into that cell, and the engine sees the release, so its drag ends
+        drag = (StoreHelm, 2, 2);
+        bool taken = Release(b, b.Cx(4), b.Cy(5));
+        check.Expect(!taken && Said(acts) == Said([new InvAction(InvActKind.Reclaim, StoreHelm, X: 3, Y: 4)]),
+                     $"an offered 2x2 helmet let go over cell (4, 5) is taken back into (3, 4) ({Said(acts)})");
+
+        // Given the same trade
+        // When the offered item is let go on an occupied cell, or on the window's title bar
+        // Then the server picks its cell
+        drag = (StoreRing, 1, 1);
+        Release(b, b.Cx(0), b.Cy(1));
+        string onSword = Said(acts);
+        Release(b, w.X + w.W / 2f, w.Y + 10f * w.S);
+        string auto = Said([new InvAction(InvActKind.Reclaim, StoreRing, X: AutoCell, Y: AutoCell)]);
+        check.Expect(onSword == auto && Said(acts) == auto,
+                     $"an offered ring let go on the sword or the title bar is taken back for the server to place (sword {onSword}, title {Said(acts)})");
+
+        // Given the same trade
+        // When the offered item is let go outside the window
+        // Then it stays in the trade
+        Release(b, w.X + w.W + 200f, w.Y + 10f);
+        check.Expect(acts.Count == 0, $"an offered ring let go over the world stays offered ({Said(acts)})");
+
+        // Given an offered item in one trade drag and a store item in another
+        // When a store drag is let go over the window
+        // Then it is bought, not taken back
+        w.StoreDrag = () => (StoreRing, 1, 1);
+        Release(b, b.Cx(4), b.Cy(5));
+        check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Buy, $"a store item is still bought ({Said(acts)})");
+        w.StoreDrag = static () => default;
+        w.BarterDrag = static () => default;
     }
 
     private static void Buy(Checker check, Bench b)

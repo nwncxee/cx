@@ -62,12 +62,14 @@ internal static class LegsFeetRegress
                      $"feet: a ramping run keeps its feet within {Bound} of the animation: {ahead:0.0000} ahead, {diagonal:0.0000} diagonal");
     }
 
-    /// <summary>The synthetic run 4 s on the rig straight sideways to its legs, so each swing is aimed far off the animation and
+    /// <summary>The synthetic run 4 s on the rig 28° off its legs' line, so each swing is aimed off the animation and
     /// let go as it lands: on the frame after, still rising, the foot is drawn where it landed (within a millimetre), not
     /// pulled toward the animation in a frame. Oracle: a step rises before it moves.</summary>
     private static void AimedLetGo(Checker check)
     {
         var r = new LegRig();
+        const float Off = 28f * MathF.PI / 180f;
+        Vector2 way = LegRig.Speed * new Vector2(MathF.Sin(Off), MathF.Cos(Off));
         int lets = 0;
         float worst = 0f;
         bool watch = false;
@@ -75,7 +77,7 @@ internal static class LegsFeetRegress
         while (r.Time < 4f)
         {
             byte was = r.S.FootingR.Stage;
-            r.Run(1f, 0x4f, false, new Vector2(LegRig.Speed, 0f)); // not-an-offset: anim id
+            r.Run(1f, 0x4f, false, way); // not-an-offset: anim id
             Vector3 drawn = r.Drawn(true);
             if (watch) { worst = MathF.Max(worst, Vector2.Distance(new Vector2(drawn.X, drawn.Y), landed)); watch = false; }
             if (was == Footing.Swing && r.S.FootingR.Stage == Footing.Stepping)

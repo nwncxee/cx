@@ -4214,6 +4214,7 @@ pub enum SymId {
     GetGameobjectHit,
     SendBarterStart,
     SendBarterAddItem,
+    SendBarterRemoveItem,
     SendInputUseItem,
     SendGoldTransfer,
     QuickButtonSetItem,
@@ -4397,7 +4398,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 812] = [
+pub const SYM_META: [SymMeta; 813] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -5029,6 +5030,7 @@ pub const SYM_META: [SymMeta; 812] = [
     SymMeta { const_name: "GetGameobjectHit", linux_name: "_Z16GetGameobjectHitR8CHitInfoPP10CNWCObject", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendBarterStart", linux_name: "_ZN11CNWCMessage35SendPlayerToServerBarterStartBarterEjj", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendBarterAddItem", linux_name: "_ZN11CNWCMessage31SendPlayerToServerBarterAddItemEjhh", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "SendBarterRemoveItem", linux_name: "_ZN11CNWCMessage34SendPlayerToServerBarterRemoveItemEjhh", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendInputUseItem", linux_name: "_ZN11CNWCMessage31SendPlayerToServerInput_UseItemEjhhj6Vector", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendGoldTransfer", linux_name: "_ZN11CNWCMessage35SendPlayerToServerGold_TransferGoldEj6Vectoriihh", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "QuickButtonSetItem", linux_name: "_ZN15CGuiQuickButton13SetButtonItemEjii", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -5213,7 +5215,7 @@ pub const SYM_META: [SymMeta; 812] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 812;
+    pub const COUNT: usize = 813;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5850,6 +5852,7 @@ impl SymId {
             "_Z16GetGameobjectHitR8CHitInfoPP10CNWCObject" => Some(Self::GetGameobjectHit),
             "_ZN11CNWCMessage35SendPlayerToServerBarterStartBarterEjj" => Some(Self::SendBarterStart),
             "_ZN11CNWCMessage31SendPlayerToServerBarterAddItemEjhh" => Some(Self::SendBarterAddItem),
+            "_ZN11CNWCMessage34SendPlayerToServerBarterRemoveItemEjhh" => Some(Self::SendBarterRemoveItem),
             "_ZN11CNWCMessage31SendPlayerToServerInput_UseItemEjhhj6Vector" => Some(Self::SendInputUseItem),
             "_ZN11CNWCMessage35SendPlayerToServerGold_TransferGoldEj6Vectoriihh" => Some(Self::SendGoldTransfer),
             "_ZN15CGuiQuickButton13SetButtonItemEjii" => Some(Self::QuickButtonSetItem),
@@ -6666,6 +6669,7 @@ impl SymId {
             "GetGameobjectHit" => Some(Self::GetGameobjectHit),
             "SendBarterStart" => Some(Self::SendBarterStart),
             "SendBarterAddItem" => Some(Self::SendBarterAddItem),
+            "SendBarterRemoveItem" => Some(Self::SendBarterRemoveItem),
             "SendInputUseItem" => Some(Self::SendInputUseItem),
             "SendGoldTransfer" => Some(Self::SendGoldTransfer),
             "QuickButtonSetItem" => Some(Self::QuickButtonSetItem),
@@ -25995,6 +25999,12 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::SendBarterAddItem);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SendBarterAddItemFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type SendBarterRemoveItemFn = unsafe extern "C" fn(isize, u32, u8, u8) -> ();
+    #[inline]
+    pub fn send_barter_remove_item() -> Option<SendBarterRemoveItemFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::SendBarterRemoveItem);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SendBarterRemoveItemFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type SendInputUseItemFn = unsafe extern "C" fn(isize, u32, u8, u8, u32, crate::engine::abi::VectorArg) -> ();
     #[inline]
     pub fn send_input_use_item() -> Option<SendInputUseItemFn> {
@@ -30402,6 +30412,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_send_barter_add_item(&mut self, handler: fns::SendBarterAddItemFn, priority: i32) -> *mut fns::SendBarterAddItemFn {
         self.chain_sym(SymId::SendBarterAddItem, handler as *const () as usize as isize, priority) as *mut fns::SendBarterAddItemFn
+    }
+    pub unsafe fn install_send_barter_remove_item(&mut self, handler: fns::SendBarterRemoveItemFn) -> Option<fns::SendBarterRemoveItemFn> {
+        let t = self.install_sym(SymId::SendBarterRemoveItem, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendBarterRemoveItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_send_barter_remove_item(&mut self, handler: fns::SendBarterRemoveItemFn, priority: i32) -> *mut fns::SendBarterRemoveItemFn {
+        self.chain_sym(SymId::SendBarterRemoveItem, handler as *const () as usize as isize, priority) as *mut fns::SendBarterRemoveItemFn
     }
     pub unsafe fn install_send_input_use_item(&mut self, handler: fns::SendInputUseItemFn) -> Option<fns::SendInputUseItemFn> {
         let t = self.install_sym(SymId::SendInputUseItem, handler as *const () as usize as isize);

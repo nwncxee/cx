@@ -24,6 +24,7 @@ vec2 cxPixel;
 #include "cx_lightfrag.glsl"
 #include "cx_material.glsl"
 #include "cx_defblk.glsl"
+#include "cx_defface.glsl"
 
 layout(binding = 3) uniform usampler2D uGb0;
 layout(binding = 4) uniform usampler2D uGb1;
@@ -56,6 +57,7 @@ void main()
     float sunGate = CxSunShadowGate(sunNdl, sunDot, uSss, 0.0);
     if (!(sunGate > 0.0)) return;
 
+    cxShadowNg = CxPlaneNormal(CxDefFace(uGbDepth, p, ndcZ, worldPos), g.N);
     float sunVis = (g.flags & CX_GB_NOSHADOW) != 0u ? 1.0 : CxSunShadow(worldPos, g.N, sunGate, sunRaw);
     if (!(sunVis > 0.0)) return;
 

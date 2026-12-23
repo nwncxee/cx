@@ -303,7 +303,17 @@ internal static unsafe class InventoryNative
         return (d.Oid, d.W, d.H);
     }
 
+    /// <summary>The item the engine is dragging off the player's own side of a trade, and its size in cells.</summary>
+    public static (uint Oid, int W, int H) BarterDrag()
+    {
+        RustInvStoreDrag d = RustHost.InvBarterDrag();
+        return (d.Oid, d.W, d.H);
+    }
+
     public static void Buy(uint oid, int x, int globalY) => RustHost.InvSendBuy(oid, x, globalY);
+
+    /// <summary>Take an offered item back out of the trade, to a backpack cell or one the server picks.</summary>
+    public static void Reclaim(uint oid, int x, int globalY) => RustHost.InvSendBarterRemove(oid, x, globalY);
 
     public static void PriceInStore(uint oid) => RustHost.InvPriceInStore(oid);
 

@@ -15,6 +15,9 @@ internal sealed class MinimapWindow
 {
     private const byte BtnLeft = 1, BtnRight = 3;
     private const float MinDesignSize = 140f, MaxDesignSize = 360f;
+    /// <summary>Design width of the clock-only shape, and the strip its default place leaves at the
+    /// bottom: the stock compass, whose top edge is 130 px up, and a gap.</summary>
+    private const float ClockDesignW = 104f, CompassClearH = 138f;
 
     private readonly Tooltip _tip = new();
     private readonly object _tipKeyHit = new();
@@ -23,11 +26,11 @@ internal sealed class MinimapWindow
     private readonly object _tipKeyPill = new();
 
     public float X, Y, Size = 210f;
-    public float TotalH => Size + _pillH + 3f * Metrics.Scale;
+    public float TotalH => ClockOnly ? _pillH : Size + _pillH + 3f * Metrics.Scale;
 
     /// <summary>Outer visual margins by which rim micro-buttons and compass badges protrude past <c>(X, Y, Size, TotalH)</c>.</summary>
     public CxMinimapMargins OuterMargins(float size)
-        => RustHost.MapMinimapMargins(size, Metrics.Scale, IsCircle, LabelAbove, MapKnobs.Rotate.V);
+        => ClockOnly ? default : RustHost.MapMinimapMargins(size, Metrics.Scale, IsCircle, LabelAbove, MapKnobs.Rotate.V);
 
     /// <summary>Outer visual bounding rect including protruding rim controls, for viewport clamping and window snapping.</summary>
     public (float X, float Y, float W, float H) OuterRect
@@ -106,7 +109,9 @@ internal sealed class MinimapWindow
     public Action<float, float>? OnMoved;
     public Action<float>? OnResized;
 
-    public bool IsCircle => MapKnobs.Shape.V != MapKnobs.ShapeSquare;
+    /// <summary>The map is left out: the info pill alone draws, with just the clock (<c>map.shape=clock</c>).</summary>
+    public static bool ClockOnly => MapKnobs.Shape.V == MapKnobs.ShapeClock;
+    public bool IsCircle => MapKnobs.Shape.V != MapKnobs.ShapeSquare && !ClockOnly;
     public bool LabelAbove => MapKnobs.LabelPos.V == MapKnobs.LabelAbove;
     public bool GripLeft => _gripLeft;
     public bool GripTop => _gripTop;
@@ -162,27 +167,30 @@ internal sealed class MinimapWindow
     public void EnsurePlaced(int vw, int vh)
     {
         float s = Metrics.Scale;
-        Size = MapKnobs.MinimapSize.V * s;
+        Size = DesignSize * s;
         _pillH = 22f * s;
-        float totalH = Size + _pillH + 3f * s;
+        float totalH = TotalH;
         CxMinimapMargins m = OuterMargins(Size);
+        float below = ClockOnly ? CompassClearH * Metrics.GameUiScale : MathF.Max(18f * s, m.Bottom + 8f * s);
 
         MapKnobs.MinimapPlacement.EnsureAnchored(vw, vh, Size, totalH);
         MapKnobs.MinimapPlacement.ResolvePosition(vw, vh, Size, totalH,
             MathF.Max(m.Left + 8f * s, vw - Size - MathF.Max(18f * s, m.Right + 8f * s)),
-            MathF.Max(m.Top + 8f * s, vh - totalH - MathF.Max(18f * s, m.Bottom + 8f * s)),
+            MathF.Max(m.Top + 8f * s, vh - totalH - below),
             out X, out Y);
         ComputeGeometry(vw, vh);
     }
+
+    private static float DesignSize => ClockOnly ? ClockDesignW : MapKnobs.MinimapSize.V;
 
     public void ComputeGeometry(int vw, int vh)
     {
         float s = Metrics.Scale;
         if (!_frame.Resizing)
-            Size = MapKnobs.MinimapSize.V * s;
+            Size = DesignSize * s;
         _pillH = 22f * s;
         float gap = 3f * s;
-        float totalH = Size + _pillH + gap;
+        float totalH = TotalH;
         CxMinimapMargins m = OuterMargins(Size);
         X = Math.Clamp(X, m.Left, MathF.Max(m.Left, vw - Size - m.Right));
         Y = Math.Clamp(Y, m.Top, MathF.Max(m.Top, vh - totalH - m.Bottom));
@@ -193,6 +201,12 @@ internal sealed class MinimapWindow
             // docked in any corner (including the default bottom-right) can grow cleanly into the screen.
             _gripLeft = X + Size * 0.5f > vw * 0.5f;
             _gripTop = Y + totalH * 0.5f > vh * 0.5f;
+        }
+
+        if (ClockOnly)
+        {
+            _pillY0 = Y;
+            return;
         }
 
         bool above = LabelAbove;
@@ -241,6 +255,7 @@ internal sealed class MinimapWindow
 
     private bool InMapViewport(float px, float py)
     {
+        if (ClockOnly) return false;
         if (IsCircle)
         {
             float dx = px - _cx, dy = py - _cy;
@@ -269,7 +284,7 @@ internal sealed class MinimapWindow
 
     private bool InResizeGrip(float px, float py)
     {
-        if (MapKnobs.Lock.V) return false;
+        if (MapKnobs.Lock.V || ClockOnly) return false;
         float s = Metrics.Scale;
         float g = 16f * s;
         GripCorner(out float cx, out float cy);
@@ -328,6 +343,16 @@ internal sealed class MinimapWindow
         float moveBlend = snap.Valid ? snap.MoveBlend : 0f;
         float moveMul = 1f - moveBlend * (1f - Math.Clamp(MapKnobs.MoveFade.V, 0.2f, 1f));
         float opacity = Math.Clamp(baseOp * (moveMul + (1f - moveMul) * _hoverReveal), 0.15f, 1f);
+
+        if (ClockOnly)
+        {
+            bezel.Clear();
+            DrawInfoPill(bezel, skin, small, snap, model.IsMapUnavailable, opacity, nowSec);
+            skin?.Flush();
+            if (bezel.VertexCount > 0)
+                TextRig.DrawBatch(bezel.AsSpan(), bezel.VertexCount);
+            return;
+        }
 
         bool circle = IsCircle;
         bool rotate = MapKnobs.Rotate.V;
@@ -491,7 +516,7 @@ internal sealed class MinimapWindow
         hr = 0; min = 0; tag = "";
         switch (MapKnobs.Clock.V)
         {
-            case MapKnobs.ClockOff:
+            case MapKnobs.ClockOff when !ClockOnly: // a clock with nothing to show would be an empty box: it reads local time
                 return false;
             case MapKnobs.ClockServer:
                 if (MapPolicy.TryGetServerTime(nowSec, out hr, out min, out tag))
@@ -521,7 +546,7 @@ internal sealed class MinimapWindow
         UiChrome.Frame(b, skin, px0, py0, px1, py1, opacity * (skin != null ? 1f : 0.92f));
 
         float textBase = py0 + (_pillH - small.LineHeight) * 0.5f + small.Ascent;
-        bool showCoords = !unavailable && MapKnobs.Coords.V && snap.Valid;
+        bool showCoords = !ClockOnly && !unavailable && MapKnobs.Coords.V && snap.Valid;
         bool showClock = ResolveClock(snap, nowSec, out int hr, out int min, out string tag);
         int flags = (showCoords ? 1 : 0) | (showClock ? 2 : 0);
         int ipx = showCoords ? (int)MathF.Round(snap.PlayerX) : 0;
@@ -540,13 +565,18 @@ internal sealed class MinimapWindow
         }
 
         // Leave corner clearance only when the resize grabber occupies this end of the info pill
-        bool showGrip = !MapKnobs.Lock.V && (_hoverReveal > 0.04f || _frame.Resizing);
+        bool showGrip = !ClockOnly && !MapKnobs.Lock.V && (_hoverReveal > 0.04f || _frame.Resizing);
         bool gripInPill = showGrip && (_gripTop == LabelAbove);
-        float rw = _pillRightText.Length > 0 ? UiText.Measure(small, _pillRightText) : 0f;
+        float rw = !ClockOnly && _pillRightText.Length > 0 ? UiText.Measure(small, _pillRightText) : 0f;
 
         string titleOverride = MapPolicy.TitleOverride;
         string name = !string.IsNullOrEmpty(titleOverride) ? titleOverride
                     : (snap.Valid && !string.IsNullOrEmpty(snap.AreaName) ? snap.AreaName : "Map Unavailable");
+        if (ClockOnly)
+        {
+            name = showClock ? _pillRightText : "--:--"; // alone in the pill, it centers as a lone title does
+            unavailable = false;
+        }
         float nw = UiText.Measure(small, name);
 
         CxMinimapPillLayout layout = RustHost.MapMinimapPillLayout(px0, px1, s, gripInPill, _gripLeft, nw, rw);
@@ -794,7 +824,7 @@ internal sealed class MinimapWindow
 
     public bool MouseWheel(MapModel model, int dy)
     {
-        if (dy == 0 || !_hoveredWidget || model.IsMapUnavailable) return false;
+        if (dy == 0 || !_hoveredWidget || ClockOnly || model.IsMapUnavailable) return false;
         float step = dy > 0 ? 0.5f : -0.5f;
         MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.Own + step);
         return true;
@@ -834,7 +864,7 @@ internal sealed class MinimapWindow
 
     private int HitMicroButton(float px, float py, int count)
     {
-        int n = Math.Min(count, _microBtns.Length);
+        int n = ClockOnly ? 0 : Math.Min(count, _microBtns.Length);
         for (int i = 0; i < n; i++)
         {
             var mb = _microBtns[i];

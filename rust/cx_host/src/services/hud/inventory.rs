@@ -92,7 +92,7 @@ pub struct FillLootResult {
     pub title_len: u32,
 }
 
-/// Result of `store_drag`.
+/// Result of `store_drag` and `barter_drag`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub struct StoreDragData {
@@ -2161,13 +2161,23 @@ fn engine_dragging() -> bool {
     unsafe { drag.handle_mouse_move_captured_fn() == drag_move && drag.dragging() != 0 }
 }
 
+/// The store item the engine is dragging (`w` 0 when none).
 pub fn store_drag() -> StoreDragData {
+    box_drag(STORE_BOX_TAG)
+}
+
+/// The item the engine is dragging off the player's own side of a trade (`w` 0 when none).
+pub fn barter_drag() -> StoreDragData {
+    box_drag(BARTER_BOX_TAG)
+}
+
+fn box_drag(source_tag: i32) -> StoreDragData {
     let gm = gui_man_ptr();
     if gm == 0 || !engine_dragging() {
         return StoreDragData::default();
     }
     let src = unsafe { CGuiMan::new(gm).mouse_capture() };
-    if src == 0 || unsafe { CGuiObject::new(src).get_gui_obj_type() } != STORE_BOX_TAG {
+    if src == 0 || unsafe { CGuiObject::new(src).get_gui_obj_type() } != source_tag {
         return StoreDragData::default();
     }
     let oid = unsafe { crate::engine::engine_gen::views::CGuiInvbox::new(src).dragged_id() };
@@ -2188,6 +2198,16 @@ pub fn send_buy(oid: u32, x: i32, global_y: i32) {
         && let Some(f) = fns::send_store_request_buy()
     {
         unsafe { f(msg, oid, x as u8, global_y as u8, player_id()) };
+    }
+}
+
+/// Take an offered item back to backpack cell (`x`, `global_y`), as the stock backpack grid does with one dropped on it.
+pub fn send_barter_remove(oid: u32, x: i32, global_y: i32) {
+    let msg = msg_ptr();
+    if msg != 0
+        && let Some(f) = fns::send_barter_remove_item()
+    {
+        unsafe { f(msg, oid, x as u8, global_y as u8) };
     }
 }
 

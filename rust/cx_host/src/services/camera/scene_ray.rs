@@ -125,7 +125,8 @@ impl FloorRayCache {
                 if e.is_hit && ignore != 0 && e.gob == ignore {
                     return FloorLookup::IgnoredMatch;
                 }
-                let out = e.is_hit.then_some((e.hit, e.gob));
+                // The gob may be freed by now, so it is only ever compared (above), never handed out to be read.
+                let out = e.is_hit.then_some((e.hit, 0));
                 self.hits += 1;
                 return FloorLookup::Hit(out);
             }
@@ -320,6 +321,10 @@ pub fn world_scene() -> isize {
     if bsp == 0 { 0 } else { s }
 }
 
+/// The first thing a segment meets in `scene` other than `ignore`: the point and its object.
+///
+/// A hit answered from the floor cache names no object (0), which every reader takes as plain ground: only tiles and
+/// placeables are cached.
 pub fn cast(
     scene: isize,
     from: Vec3,
@@ -478,7 +483,7 @@ mod tests {
         c.store(1, from, to, hit, 100);
         assert_eq!(
             c.lookup(1, v(10.02, 20.01, 5.01), v(10.02, 20.01, -4.99), 99, 500, 1000),
-            FloorLookup::Hit(hit)
+            FloorLookup::Hit(Some((v(10.01, 20.02, 0.5), 0)))
         );
         assert_eq!(c.hits, 1);
         // Past TTL expires without incrementing hits.
@@ -495,8 +500,8 @@ mod tests {
         c.store(1, from, to, hit, 100);
         assert_eq!(c.lookup(1, from, to, 77, 200, 1000), FloorLookup::IgnoredMatch);
         assert_eq!(c.hits, 0);
-        // Other callers still receive the cached hit intact.
-        assert_eq!(c.lookup(1, from, to, 88, 250, 1000), FloorLookup::Hit(hit));
+        // Other callers still receive the cached point, never the object, which may be gone.
+        assert_eq!(c.lookup(1, from, to, 88, 250, 1000), FloorLookup::Hit(Some((v(4.0, 5.0, 0.2), 0))));
         assert_eq!(c.hits, 1);
     }
 

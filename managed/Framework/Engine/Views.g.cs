@@ -488,6 +488,7 @@ global using unsafe GameCameraHitCheckFn = delegate* unmanaged<int, int, nint, n
 global using unsafe GetGameobjectHitFn = delegate* unmanaged<nint, nint*, int>;
 global using unsafe SendBarterStartFn = delegate* unmanaged<nint, uint, uint, void>;
 global using unsafe SendBarterAddItemFn = delegate* unmanaged<nint, uint, byte, byte, void>;
+global using unsafe SendBarterRemoveItemFn = delegate* unmanaged<nint, uint, byte, byte, void>;
 global using unsafe SendInputUseItemFn = delegate* unmanaged<nint, uint, byte, byte, uint, CX.Engine.VectorArg, void>;
 global using unsafe SendGoldTransferFn = delegate* unmanaged<nint, uint, CX.Engine.VectorArg, int, int, byte, byte, void>;
 global using unsafe QuickButtonSetItemFn = delegate* unmanaged<nint, uint, int, int, void>;
@@ -7398,6 +7399,10 @@ public static unsafe class EngineFn
     private static bool _SendBarterAddItemDone;
     /// <inheritdoc cref="SymbolMap.SendBarterAddItem"/>
     public static SendBarterAddItemFn SendBarterAddItem => (SendBarterAddItemFn)(_SendBarterAddItemDone ? _SendBarterAddItem : Resolve(ref _SendBarterAddItem, ref _SendBarterAddItemDone, SymbolMap.SendBarterAddItem));
+    private static IntPtr _SendBarterRemoveItem;
+    private static bool _SendBarterRemoveItemDone;
+    /// <inheritdoc cref="SymbolMap.SendBarterRemoveItem"/>
+    public static SendBarterRemoveItemFn SendBarterRemoveItem => (SendBarterRemoveItemFn)(_SendBarterRemoveItemDone ? _SendBarterRemoveItem : Resolve(ref _SendBarterRemoveItem, ref _SendBarterRemoveItemDone, SymbolMap.SendBarterRemoveItem));
     private static IntPtr _SendInputUseItem;
     private static bool _SendInputUseItemDone;
     /// <inheritdoc cref="SymbolMap.SendInputUseItem"/>
@@ -10999,6 +11004,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.SendBarterAddItem"/>; returns the slot holding the next layer, or null.</summary>
     public static SendBarterAddItemFn* ChainSendBarterAddItem(this HookService h, SendBarterAddItemFn handler, int priority) =>
         (SendBarterAddItemFn*)h.Chain(SymbolMap.SendBarterAddItem, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SendBarterRemoveItem"/>; returns the original, or null.</summary>
+    public static SendBarterRemoveItemFn InstallSendBarterRemoveItem(this HookService h, SendBarterRemoveItemFn handler) =>
+        (SendBarterRemoveItemFn)h.Install(SymbolMap.SendBarterRemoveItem, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SendBarterRemoveItem"/>; returns the slot holding the next layer, or null.</summary>
+    public static SendBarterRemoveItemFn* ChainSendBarterRemoveItem(this HookService h, SendBarterRemoveItemFn handler, int priority) =>
+        (SendBarterRemoveItemFn*)h.Chain(SymbolMap.SendBarterRemoveItem, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.SendInputUseItem"/>; returns the original, or null.</summary>
     public static SendInputUseItemFn InstallSendInputUseItem(this HookService h, SendInputUseItemFn handler) =>
         (SendInputUseItemFn)h.Install(SymbolMap.SendInputUseItem, (IntPtr)handler);

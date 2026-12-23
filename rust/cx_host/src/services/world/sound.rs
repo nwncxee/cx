@@ -1553,7 +1553,21 @@ fn winning_wav_kind(resref: &[u8]) -> u8 {
     (unsafe { core::ptr::read_unaligned(entry.res_id_ptr()) } & 0xFF) as u8
 }
 
+/// The engine's `CExoSound`, or 0 before it starts its sound.
+fn exo_sound() -> isize {
+    let at = crate::engine::symbols::resolve_sym(SymId::ExoSound);
+    if at <= 0 {
+        return 0;
+    }
+    // SAFETY: the symbol resolved to the address of a pointer-sized global.
+    unsafe { core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(at as usize)) }
+}
+
 fn play_gui_sound_raw(resref: &[u8]) {
+    // PlayGuiSound hands the global on unchecked, so a cue asked for at library load (a self-check in the client) crashed
+    if exo_sound() == 0 {
+        return;
+    }
     let Some(play) = crate::engine::engine_gen::fns::play_gui_sound() else {
         return;
     };
