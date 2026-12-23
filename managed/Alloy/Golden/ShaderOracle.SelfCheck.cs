@@ -83,6 +83,8 @@ internal static class ShaderOracle
             stages = Programs(cases, got, texts);
             Reached(check, cases);
             foreach ((string name, string value) in ShaderOracleBehaviour.Rows(log)) got.Add($"behaviour\t{name}\t{Escape(value)}");
+            ShaderOracleBehaviour.OfferNames(check);
+            AlloyRenderer.DispatchWaveSelfCheck(null, check);
         }
         finally
         {

@@ -215,6 +215,20 @@ fn the_early_step_is_queued_once_a_device_behind_what_is_asked_for() {
     assert!(!worker::step(&Picky::default()));
 }
 
+/// A read off the game's thread is said once a session, so the early step's own thread must not use it up. Not under Miri:
+/// it translates every program, and threads have one id there.
+#[cfg(not(miri))]
+#[test]
+fn the_early_step_reads_no_override_and_says_nothing_of_its_thread() {
+    let _g = as_game();
+    chain::take_told();
+    let with = Counted::new("", false);
+    let early = Early { caps: ALL, cpus: 2, sizes: Sizes::new() };
+    std::thread::scope(|s| s.spawn(|| early.over(&with, &|| {})).join().unwrap());
+    assert!(with.made() > 0);
+    assert!(!chain::take_told());
+}
+
 /// What a load compiles, by its own path over a fake device, is what the warm-up wrote down for it. Not under Miri: it
 /// translates every program.
 #[cfg(not(miri))]

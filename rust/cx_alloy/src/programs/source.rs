@@ -371,5 +371,11 @@ pub fn with_chain<T>(quiet: bool, f: impl FnOnce(&mut dyn Source) -> T) -> T {
     with_chain_if_here(quiet, f)
 }
 
+/// Whether a read off the game's thread has been said, and forgets it.
+#[cfg(test)]
+pub(super) fn take_told() -> bool {
+    core::mem::take(&mut CHAIN.lock().told)
+}
+
 #[cfg(test)]
 mod tests;

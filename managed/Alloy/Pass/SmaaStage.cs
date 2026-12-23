@@ -53,8 +53,17 @@ internal static partial class SmaaStage
         foreach (string r in new[] { ShdEdgeFs, ShdWeightFs, ShdBlendFs })
             check.Expect(ShaderStages.Source(r).Contains("#define SMAA_GLSL_4 1") && ShaderStages.Source(r).Contains("float2 SMAALumaEdgeDetectionPS("),
               $"{r} carries the port + library");
-        foreach (string r in new[] { ShdEdgeFs, ShdWeightFs })
-            check.Expect(RustHost.ShdTokens(ShaderStages.Source(r)).Contains($"#define CX_AA_LEVEL {Level}\n"), $"{r} takes the preset from $AA$");
+        int was = Level;
+        try
+        {
+            for (int level = 0; level <= 3; level++)
+            {
+                Level = level;
+                foreach (string r in new[] { ShdEdgeFs, ShdWeightFs })
+                    check.Expect(RustHost.ShdTokens(ShaderStages.Source(r)).Contains($"#define CX_AA_LEVEL {level}\n"), $"{r} takes preset {level} from $AA$");
+            }
+        }
+        finally { Level = was; }
         check.Expect(EdgeFs.Contains("uniform sampler2D uDepth;") && EdgeFs.Contains("CxSmaaDepthEdge"), "the edge pass declares depth predication");
         check.Expect(RendererContract.SlotSafe(ShaderStages.Source(ShdWeightFs), "uEdges", "uArea", "uSearch"), "the weight pass binds its three tables");
         using (Stream? a = typeof(SmaaStage).Assembly.GetManifestResourceStream("SmaaArea"))

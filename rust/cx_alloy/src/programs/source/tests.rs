@@ -116,11 +116,15 @@ fn only_the_claimed_thread_reads() {
     shim(SAYS_KEEP, &[("cx_a", b"a")]);
     let elsewhere = || std::thread::spawn(|| with_chain(true, |c| c.shd("cx_a"))).join().unwrap();
     assert_eq!(elsewhere(), text("a"), "nobody has claimed it yet");
+    assert!(!take_told());
     claim_game_thread();
     asked();
     assert_eq!(elsewhere(), Lookup::Absent);
     assert_eq!(asked(), vec![String::new(); 0], "and the shim was not asked");
+    assert!(take_told(), "a caller that wanted the overrides is told");
     assert_eq!(with_chain(true, |c| c.shd("cx_a")), text("a"));
+    std::thread::spawn(|| with_chain_if_here(true, |c| c.shd("cx_a"))).join().unwrap();
+    assert!(!take_told(), "one that takes the shipped text where it must is not");
 }
 
 #[test]

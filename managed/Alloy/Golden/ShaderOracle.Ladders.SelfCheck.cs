@@ -76,6 +76,45 @@ internal static partial class ShaderOracleBehaviour
     private static string DispatchName(string s)
         => s.Replace("vk deferred walk", "shader oracle dispatch", StringComparison.Ordinal).Replace("vk deferred film", "shader oracle dispatch", StringComparison.Ordinal);
 
+    /// <summary>The names the ladder rows leave out, for they were recorded under one name a kind of program: turns red when a load
+    /// offers a program under another program's name, or counts its lost override under one. Oracle: the names the C# loaders
+    /// gave them before Rust did.</summary>
+    internal static void OfferNames(Checker check)
+    {
+        string walk = DeferredLights.ShdCs, sky = AlloyRenderer.ShdFullbrightFs;
+        foreach ((byte pass, uint slot, string file, string name) in new (byte, uint, string, string)[]
+        {
+            (RustHost.PassDeferred, RustHost.DefSlotShadow, DeferredShadows.ShdCs, "vk deferred shadow record"),
+            (RustHost.PassDeferred, RustHost.DefSlotWalk, walk, "vk deferred walk"),
+            (RustHost.PassDeferred, RustHost.DefSlotFilm, walk, "vk deferred film"),
+            (RustHost.PassDeferred, RustHost.DefSlotDebt, MoverDebt.ShdCs, "vk mover debt"),
+            (RustHost.PassDeferred, RustHost.DefSlotInLoop, walk, "vk deferred in-loop taps"),
+            (RustHost.PassDeferred, RustHost.DefSlotWave, walk, "vk deferred walk with wave lockstep"),
+            (RustHost.PassDeferred, RustHost.DefSlotWaveFilm, walk, "vk deferred film with wave lockstep"),
+            (RustHost.PassSsao, SsaoPassVk.SlotVisibility, SsaoPass.ShdSsaoFs, "vk SSAO visibility"),
+            (RustHost.PassSsao, SsaoPassVk.SlotBlur, SsaoPass.ShdSsaoBlurFs, "vk SSAO blur"),
+            (RustHost.PassPrograms, (uint)ProgId.SkyDome, sky, "SkyDome"),
+        })
+        {
+            var offered = new List<string>();
+            string noted = "";
+            Climb(Chain((file, Bad(ShaderStages.Source(file)))), Takes, (_, _) =>
+            {
+                Func<ProgOffer, byte> device = RustHost.ProgTaker!;
+                RustHost.ProgTaker = o => { offered.Add(o.Label); return device(o); };
+                AlloyRenderer.OnPassShaderFallback = n => noted += n;
+                if (pass == RustHost.PassPrograms) AlloyRenderer.ShaderOracleBuild((ProgId)slot, allowEmbeddedFallback: true);
+                else SlotPrograms.Dispatch(null, pass, slot);
+                return Handed;
+            });
+            check.Expect(offered is [var one] && one == name && noted == name,
+                $"{name}, its override broken, is offered as \"{string.Join("\", \"", offered)}\" and noted as \"{noted}\"");
+        }
+        int level = SmaaStage.Level;
+        Climb(Chain(), Takes, (_, _) => { SmaaStage.LoadVk(null, RustHost.StackSmaaWeight + 2); level = SmaaStage.Level; return Handed; });
+        check.Expect(level == 2, $"loading SMAA's weight pass at its second preset leaves the blend stage at {level}");
+    }
+
     private const string Broken = "#error oracle\n";
 
     /// <summary>How a load that answers nothing ends.</summary>
