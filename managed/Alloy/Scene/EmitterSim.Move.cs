@@ -18,9 +18,8 @@ internal static unsafe partial class EmitterSim
     /// <para>The order is the engine's and two steps of it are not interchangeable -- the inherited velocity
     /// is measured against the position the spawn rectangle just chose, and the launch direction is composed
     /// ONTO the emitter's own orientation rather than replacing it.</para>
-    /// <para><paramref name="scale"/> shrinks the spawn rectangle with the object. <c>FountainEmitter::Update</c>
-    /// @0x4b1c70 and <c>ExplosionEmitter::Update</c> @0x4b23a0 pass <c>Gob::GetAdjustedScale</c>;
-    /// <c>SingleEmitter::Update</c> @0x4b2740 passes 1.</para></summary>
+    /// <para><paramref name="scale"/> shrinks the spawn rectangle with the object; <see cref="MotionScale"/> does the
+    /// same for the launch.</para></summary>
     private static void Spawn(ref Slot slot, ref Emitter e, float dt, float scale)
     {
         Particle p = Take(ref slot);
@@ -69,7 +68,7 @@ internal static unsafe partial class EmitterSim
 
         Vector3 dir = QuatZ(p.Quat);
         p.SplatNormal = dir;
-        p.Vel = dir * (e.Velocity + jitter * Centi);
+        p.Vel = dir * ((e.Velocity + jitter * Centi) * MotionScale(in e));
 
         // chkRandom: a "random" emitter starts each particle on a random cell of its own declared range,
         // which is what makes a sparse smoke plume not look like one animation played N times.
@@ -79,6 +78,12 @@ internal static unsafe partial class EmitterSim
             p.Frame = (int)(Rnd(ref slot.Rng, span) + e.FrameStart);
         }
     }
+
+    /// <summary>What an emitter's speeds and gravity are multiplied by: its object's scale, so a flame on a shrunk
+    /// candle is the full-size flame in miniature. Deliberate departure: <c>Particle::initialize</c> @0x4abbf0 and the
+    /// movers shrink the sprites and keep the speeds, which strings a small flame out into separate specks above its
+    /// wick. A p2p emitter's reach is its target's, and thrown chunks are debris in the world: both keep theirs.</summary>
+    private static float MotionScale(in Emitter e) => e.Chunk || (e.Flags & FP2P) != 0 ? 1f : e.Scale;
 
     /// <summary>A fresh record. The pool is reused, so a birth has to leave nothing of the particle that held
     /// this slot -- a stale velocity or splat byte is a particle that flies off or never moves.</summary>
@@ -200,11 +205,15 @@ internal static unsafe partial class EmitterSim
         // ballistic/bouncing projectiles; wind-affected emitters take full push, light ambient smoke/embers take a mild one.
         bool lightAmbient = !wind && (e.Flags & FBounce) == 0 && e.Gravity <= 0.05f && e.Velocity <= 3.5f;
         bool imp = WorldImpulses.HasActive && !slot.Chunk && !e.Chunk && (e.Flags & FInherit) == 0 && (wind || lightAmbient);
-        float impScale = wind ? 1f : 0.45f;
+        float motion = MotionScale(in e);
+        // Moving air carries a shrunk effect less, or it would strip the flame off its wick. A grown one gets no more
+        // than the air's own speed.
+        float push = MathF.Min(1f, motion);
+        float impScale = (wind ? 1f : 0.45f) * push;
         uint impObj = imp && (uint)e.Part < (uint)SceneDb.MaxParts ? SceneDb.PartObj[e.Part].Value : 0u;
         uint impModel = imp && (uint)e.Part < (uint)SceneDb.MaxParts ? WorldImpulses.ModelHash(SceneDb.PartModel[e.Part]?.Name) : 0u;
         bool bounce = (e.Flags & FBounce) != 0 && !e.Scene.IsNull;
-        float grav = e.Gravity * Gravity * dt;
+        float grav = e.Gravity * Gravity * motion * dt;
         for (int i = 0; i < slot.Live; i++)
         {
             Particle p = At(ref slot, i);
@@ -213,7 +222,7 @@ internal static unsafe partial class EmitterSim
             Vector3 start = Carry(ref e, p, rebase);
             float decay = p.InhDecay;
             Vector3 pos = start + p.Vel * dt + p.InhVel * (decay * dt);
-            if (wind) pos += Wind(in e, scene, pos, dt);
+            if (wind) pos += Wind(in e, scene, pos, dt) * push;
             if (imp) pos += WorldImpulses.SampleParticleDisplacement(pos, dt, impObj, impModel) * impScale;
             Vector3 v = p.Vel;
             p.Vel = new Vector3(v.X, v.Y, v.Z + grav);

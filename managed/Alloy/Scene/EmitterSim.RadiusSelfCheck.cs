@@ -42,6 +42,13 @@ internal static unsafe partial class EmitterSim
         m.Classification = 0;
         check.Expect(CullDb(part, out _, out float plain, out _) && MathF.Abs(plain - 22.32711f) < 1e-3f,
             $"a placeable's torch keeps the ballistic radius, 22.327 (got {plain})");
+        SceneDb.ObjWorld[obj.Index] = Matrix4x4.CreateScale(2f) * SceneDb.PartWorld[part];
+        check.Expect(CullDb(part, out _, out float grown, out _) && MathF.Abs(grown - 44.65422f) < 2e-3f,
+            $"...twice that on an object scaled by 2, whose particles rise twice as far (got {grown})");
+        SceneDb.ObjWorld[obj.Index] = Matrix4x4.CreateScale(0.1f) * SceneDb.PartWorld[part];
+        check.Expect(CullDb(part, out _, out float shrunk, out _) && shrunk == plain,
+            $"...and no less on a shrunk one (got {shrunk})");
+        SceneDb.ObjWorld[obj.Index] = SceneDb.PartWorld[part];
         m.Classification = ClassEffect;
         Emitter e = default;
         check.Expect(CullDb(part, out _, out float fx, out _) && fx == 1000f,

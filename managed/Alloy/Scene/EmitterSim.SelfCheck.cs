@@ -91,15 +91,17 @@ internal static unsafe partial class EmitterSim
         check.Expect(slot.Live == 1, "a p2p fountain of spawntype 0 births by time, target or not");
 
         // ---- the spawn rectangle shrinks with the object. Fountain and Explosion hand Particle::initialize
-        // Gob::GetAdjustedScale and Single hands it 1. Oracle: half of 10 cm is 5 cm, a tenth of that 5 mm.
+        // Gob::GetAdjustedScale. Oracle: half of 10 cm is 5 cm, a tenth of that 5 mm.
         float full = SpawnReach(ModeFountain, 1f), tenth = SpawnReach(ModeFountain, 0.1f);
         check.Expect(full > 0.03f && full <= 0.05f, $"a 10 cm fountain births up to 5 cm off its centre ({full:F4})");
         check.Expect(tenth > 0.003f && tenth <= 0.005f,
           $"...and on an object scaled to a tenth, up to 5 mm: a candle flame stays on its wick ({tenth:F4})");
         tenth = SpawnReach(ModeExplosion, 0.1f);
         check.Expect(tenth > 0.003f && tenth <= 0.005f, $"an explosion's burst shrinks the same way ({tenth:F4})");
-        check.Expect(SpawnReach(ModeSingle, 0.1f) == SpawnReach(ModeSingle, 1f),
-          "a single-particle emitter ignores the object's scale, as the engine's does");
+        full = SpawnReach(ModeSingle, 1f); tenth = SpawnReach(ModeSingle, 0.1f);
+        check.Expect(full > 0.005f && tenth > 0f && tenth <= 0.005f,
+          $"a single sprite's birthplace shrinks with the sprite ({full:F4}, {tenth:F4})");
+        Miniature(check);
 
         // ---- lifetime and death, and the ORDER death leaves behind. An index-domain fade and the linked
         // render type both read the live slice as oldest-first, so a swap-remove would recolour the chain.
@@ -1012,6 +1014,48 @@ internal static unsafe partial class EmitterSim
             reach = MathF.Max(reach, MathF.Max(MathF.Abs(at.X), MathF.Abs(at.Y)));
         }
         return reach;
+    }
+
+    /// <summary>A flame on a shrunk object is the full-size flame in miniature. Oracle: scaling every length of a motion
+    /// scales the path, so one seed at a tenth puts each particle at a tenth of the distance at the same moment.</summary>
+    private static void Miniature(Checker check)
+    {
+        var full = new Vector3[8];
+        var small = new Vector3[8];
+        int n = Rise(1f, false, full), m = Rise(0.1f, false, small);
+        bool same = n == m && n >= 4;
+        for (int i = 0; same && i < n; i++) same = (small[i] - full[i] * 0.1f).Length() < 1e-5f;
+        check.Expect(same && full[0].Z > 0.02f,
+          $"a flame scaled to a tenth is the same flame ten times smaller ({n} and {m} particles, tops {full[0]} and {small[0]})");
+        n = Rise(1f, true, full); m = Rise(0.1f, true, small);
+        check.Expect(n == m && n >= 4 && small[0] == full[0], "a thrown chunk keeps its speed and gravity whatever threw it");
+        Emitter e = Params(ModeFountain);
+        e.Scale = 0.1f;
+        check.Expect(MotionScale(in e) == 0.1f, "an emitter's speeds take its object's scale");
+        e.Flags = FP2P;
+        check.Expect(MotionScale(in e) == 1f, "a p2p emitter's do not: its target sets its reach");
+    }
+
+    /// <summary>Run a jittered, spreading, falling fountain for one second at <paramref name="scale"/> and copy out where
+    /// its particles are, oldest first.</summary>
+    private static int Rise(float scale, bool chunk, Span<Vector3> at)
+    {
+        Reset();
+        Emitter e = Params(ModeFountain);
+        e.Scale = scale;
+        e.BirthRate = 6f; e.Life = 10f; e.Velocity = 0.12f; e.RandVel = 0.1f; e.Spread = 0.35f; e.Gravity = 0.002f;
+        Slot0(in e, 8);
+        ref Slot slot = ref _tab[0];
+        e.Chunk = chunk;
+        for (int i = 0; i < 60; i++)
+        {
+            FountainAge(ref slot, ref e, 1f / 60f);
+            Standard(ref slot, ref e, IntPtr.Zero, 1f / 60f);
+            FountainBirth(ref slot, ref e, 1f / 60f);
+        }
+        int n = Math.Min(slot.Live, at.Length);
+        for (int i = 0; i < n; i++) at[i] = At(ref slot, i).Pos;
+        return n;
     }
 
     private static Span<byte> Lit(string s)
