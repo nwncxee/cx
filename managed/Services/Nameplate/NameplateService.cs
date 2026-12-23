@@ -65,7 +65,7 @@ public sealed unsafe class NameplateService : IExtenderService
                 hooks,
                 (nuint)(delegate* unmanaged[Cdecl]<nint, byte, void>)&OnRustNotePlate,
                 (nuint)(delegate* unmanaged[Cdecl]<nint, byte, byte*, nuint, float, int, void>)&OnRustNoteBubble,
-                (nuint)(delegate* unmanaged[Cdecl]<void>)&OnRustDismissBubbles))
+                (nuint)(delegate* unmanaged[Cdecl]<byte, void>)&OnRustDismissBubbles))
             return;
 
         if (!BandWords.Install(hooks))
@@ -111,9 +111,9 @@ public sealed unsafe class NameplateService : IExtenderService
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    private static void OnRustDismissBubbles()
+    private static void OnRustDismissBubbles(byte creaturesOnly)
     {
-        try { _table.NoteDismissBubbles(); }
+        try { _table.NoteDismissBubbles(creaturesOnly != 0); }
         catch (Exception e) { _log?.Info($"[nameplate] bubble dismiss fault: {e.GetType().Name}"); }
     }
 
@@ -226,33 +226,25 @@ public sealed unsafe class NameplateService : IExtenderService
     /// <summary>The <c>probe</c> button's press.</summary>
     internal static void ArmProbe() => _probe = true;
 
-    /// <summary><see cref="DrawGate"/>'s answer, the values of <c>cx_core::services::nameplate::GATE_*</c>.</summary>
-    internal enum Gate : byte { Hidden, Bubbles, All }
-
-    /// <summary>What may draw over the world this frame. Vanilla <c>CGuiInGame::ToggleOff</c> (<c>H</c>) hides HUD
-    /// panels without suppressing per-object hover tooltips, so plates stay visible while in-world with the HUD
-    /// hidden. Menus and photo mode hide everything; a cutscene hides the plates and keeps the chat bubbles, which
-    /// are its spoken lines.</summary>
-    internal static Gate DrawGate(bool inGame, bool inWorld, bool optionsOpen, bool freeCam, bool cutscene)
-        => (Gate)RustHost.NameplateDrawGate(inGame, inWorld, optionsOpen, freeCam, cutscene);
+    /// <summary>Whether plates and bubbles may draw over the world this frame. Vanilla <c>CGuiInGame::ToggleOff</c>
+    /// (<c>H</c>, and every cutscene) hides HUD panels without suppressing object hover names or speech, so both stay
+    /// while in-world with the HUD hidden. Menus and photo mode hide everything.</summary>
+    internal static bool DrawGate(bool inGame, bool inWorld, bool optionsOpen, bool freeCam)
+        => RustHost.NameplateDrawGate(inGame, inWorld, optionsOpen, freeCam);
 
     internal static void DrawGateSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "NameplateService.DrawGateSelfCheck");
-        check.Expect(DrawGate(inGame: true, inWorld: true, optionsOpen: false, freeCam: false, cutscene: false) == Gate.All,
+        check.Expect(DrawGate(inGame: true, inWorld: true, optionsOpen: false, freeCam: false),
             "draws normally in-game with HUD visible");
-        check.Expect(DrawGate(inGame: false, inWorld: true, optionsOpen: false, freeCam: false, cutscene: false) == Gate.All,
-            "still draws object hover plates when HUD is hidden via H (inGame=false, inWorld=true)");
-        check.Expect(DrawGate(inGame: false, inWorld: false, optionsOpen: false, freeCam: false, cutscene: false) == Gate.Hidden,
+        check.Expect(DrawGate(inGame: false, inWorld: true, optionsOpen: false, freeCam: false),
+            "still draws when the HUD is hidden, by H or a cutscene (inGame=false, inWorld=true)");
+        check.Expect(!DrawGate(inGame: false, inWorld: false, optionsOpen: false, freeCam: false),
             "hidden on main menu / loading screen / options sub-panels");
-        check.Expect(DrawGate(inGame: false, inWorld: true, optionsOpen: true, freeCam: false, cutscene: false) == Gate.Hidden,
+        check.Expect(!DrawGate(inGame: false, inWorld: true, optionsOpen: true, freeCam: false),
             "hidden while ESC/options panel is open");
-        check.Expect(DrawGate(inGame: false, inWorld: true, optionsOpen: false, freeCam: true, cutscene: false) == Gate.Hidden,
+        check.Expect(!DrawGate(inGame: false, inWorld: true, optionsOpen: false, freeCam: true),
             "hidden while photo mode is active");
-        check.Expect(DrawGate(inGame: false, inWorld: true, optionsOpen: false, freeCam: false, cutscene: true) == Gate.Bubbles,
-            "a cutscene keeps its chat bubbles and hides the plates");
-        check.Expect(DrawGate(inGame: false, inWorld: true, optionsOpen: true, freeCam: false, cutscene: true) == Gate.Hidden,
-            "a menu open in a cutscene hides the bubbles too");
 
         bool prevWorld = GameGate.InWorld;
         try
@@ -284,10 +276,7 @@ public sealed unsafe class NameplateService : IExtenderService
         _table.Drain(queue, animMs);   // BEFORE every early return below: the hook ring is fixed-size
 
         _hitCount[_hitCur ^ 1] = 0;
-        Gate gate = DrawGate(GameGate.InGame, GameGate.InWorld, GameGate.OptionsOpen,
-                             PhotoModeService.Active, RustHost.UiCutsceneMode());
-        if (gate == Gate.Hidden) { Publish(0); return; }
-        bool plates = gate == Gate.All;
+        if (!DrawGate(GameGate.InGame, GameGate.InWorld, GameGate.OptionsOpen, PhotoModeService.Active)) { Publish(0); return; }
         GlyphAtlas? atlas = TextRig.Atlas;
         if (atlas == null || !want) { Publish(0); return; }
 
@@ -295,7 +284,7 @@ public sealed unsafe class NameplateService : IExtenderService
         long now = Environment.TickCount64;
         long dt = _animPrimed ? now - _animClockMs : 0L;
         _animClockMs = now; _animPrimed = true;
-        _table.Refresh(now, dt, animMs, NameplateKnobs.MaxDist.V, NameplateKnobs.FadeDist.V, queue, vpW, vpH, plates);
+        _table.Refresh(now, dt, animMs, NameplateKnobs.MaxDist.V, NameplateKnobs.FadeDist.V, queue, vpW, vpH);
         if (_probe) { _probe = false; Probe(vpW, vpH); }
 
         int count = _table.VisibleCount;
@@ -305,7 +294,7 @@ public sealed unsafe class NameplateService : IExtenderService
         GlyphAtlas plate = NameplateKnobs.Plate.Face(atlas)!, bubble = NameplateKnobs.Bubble.Face(atlas)!;
         bool portraits = NameplateKnobs.Portraits.V;
         bool background = NameplateKnobs.Background.V;
-        bool stackPlate = plates && NameplateKnobs.WhileTalking.V;
+        bool stackPlate = NameplateKnobs.WhileTalking.V;
         bool apart = NameplateKnobs.Apart.V;
 
         Skin? skin = null;
@@ -1404,12 +1393,13 @@ public sealed unsafe class NameplateService : IExtenderService
     /// <summary>Click a plate's NAME to start a tell to it, through the chat's own Tell entry path
     /// (<see cref="ChatService.StartTell"/>). This window publishes NO hit-test override, so the pointer over a
     /// plate is not framework UI: the cursor stays the engine's and every click outside the narrow name box falls
-    /// through to the world. Opt-in, because even the name box is world the player would otherwise have clicked.</summary>
+    /// through to the world. Opt-in, because even the name box is world the player would otherwise have clicked.
+    /// Never in a cutscene, which hides the chat window the tell would open in.</summary>
     private static bool OnPlateClick(bool down, int button, int x, int y)
     {
         if (button != 1) return false;
         if (!down) { bool had = _plateGrab; _plateGrab = false; return had; }
-        if (!NameplateKnobs.ClickToTell.V) return false;
+        if (!NameplateKnobs.ClickToTell.V || RustHost.UiCutsceneMode()) return false;
         int cur = _hitCur;
         Hit[] h = _hits[cur];
         int n = _hitCount[cur];

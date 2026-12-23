@@ -37,7 +37,7 @@ internal static class NameplateKnobs
     static NameplateKnobs()
     {
         G = KnobGroup.Declare("nameplate", "Interface", "Nameplates & Combat", master: "Enable CX nameplates & chat bubbles",
-            masterHelp: "Draws sharper nameplates, portraits, and stacked speech bubbles over characters. Off uses the stock game's names and bubbles.",
+            masterHelp: "Draws sharper nameplates, portraits, and stacked speech bubbles over characters. Off uses the stock game's names and bubbles. The game's own \"Text bubble mode: Off\" hides chat bubbles here too.",
             order: 220, title: "Nameplates & chat bubbles");
         Enabled = G.Master!.AllowServer();
 

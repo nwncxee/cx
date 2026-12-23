@@ -1,1 +1,1 @@
-sleep:6500;shot:@SHOTS@/1-before.png;sleep:15500;shot:@SHOTS@/2-cutscene.png;sleep:14500;shot:@SHOTS@/3-after.png
+sleep:6500;shot:@SHOTS@/1-before.png;sleep:7000;move:600,262;sleep:300;move:637,262;sleep:1500;shot:@SHOTS@/1b-hover.png;sleep:6200;shot:@SHOTS@/2-cutscene.png;sleep:9000;shot:@SHOTS@/2b-no-name.png;sleep:5500;shot:@SHOTS@/3-after.png;sleep:12000;move:900,500;sleep:1000;move:637,262;sleep:1500;shot:@SHOTS@/4-clicks.png

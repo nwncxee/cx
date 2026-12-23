@@ -172,7 +172,7 @@ public static unsafe partial class RustHost
     private static extern void cxrs_nameplate_apply_master(byte on);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_nameplate_draw_gate(byte inGame, byte inWorld, byte optionsOpen, byte freeCam, byte cutscene);
+    private static extern byte cxrs_nameplate_draw_gate(byte inGame, byte inWorld, byte optionsOpen, byte freeCam);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_nameplate_channel_style(byte chatHooked, byte enabled, int channel, RustChannelStyleSpec* outStyle);
@@ -277,13 +277,12 @@ public static unsafe partial class RustHost
     internal static void NameplateSetEngineMode(int mode) => cxrs_nameplate_set_engine_mode(mode);
     internal static void NameplateApplyMaster(bool on) => cxrs_nameplate_apply_master(on ? (byte)1 : (byte)0);
 
-    internal static byte NameplateDrawGate(bool inGame, bool inWorld, bool optionsOpen, bool freeCam, bool cutscene)
+    internal static bool NameplateDrawGate(bool inGame, bool inWorld, bool optionsOpen, bool freeCam)
         => cxrs_nameplate_draw_gate(
             inGame ? (byte)1 : (byte)0,
             inWorld ? (byte)1 : (byte)0,
             optionsOpen ? (byte)1 : (byte)0,
-            freeCam ? (byte)1 : (byte)0,
-            cutscene ? (byte)1 : (byte)0);
+            freeCam ? (byte)1 : (byte)0) != 0;
 
     internal static RustChannelStyleSpec NameplateChannelStyle(bool chatHooked, bool enabled, int channel)
     {

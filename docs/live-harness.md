@@ -12,7 +12,7 @@ runs the framework in a stub host with no GPU and no engine, cannot tell you.
     tools/live/run-live.sh --ladder                    # the scripted ladder below (70 s)
 
 Options: `--module NAME` `--seconds N` `--cfg 'key=value'` (repeatable) `--out DIR` `--keys SCRIPT`
-`--char NAME` `--width W` `--height H` `--boot-timeout N` `--min-lit N` `--keep` `--beside-client` `--long-slot SECONDS` `--ladder` `--camera-mode N` (0 chase, 1 top-down, 2 driving).
+`--char NAME` `--width W` `--height H` `--boot-timeout N` `--min-lit N` `--keep` `--beside-client` `--long-slot SECONDS` `--ladder` `--text-bubbles N` (the game's text bubble mode: 0 off, 1 text only, 2 full) `--camera-mode N` (0 chase, 1 top-down, 2 driving).
 `--beside-client` lets a run start when another game client (`nwmain-linux` or `nwmain.exe`) the harness did not launch is already running, such as a developer's own open game. Harness runs still queue on the machine-wide `live.lock`, and only the run's own tagged processes are ever signalled or cleaned up; because the two clients share the GPU, the run notes at start and in `summary.txt` that its timing and perf numbers are not comparable.
 `--move-alias NAME` (repeatable) moves the run's folder for that `nwn.ini` alias (`NWSYNC`, `OVERRIDE`) to `$OUT/moved/` and points
 the alias there, as a player who keeps it off the default drive does. `--stage DIR` runs another staged `cx-linux-x64/`, such as an
@@ -584,9 +584,12 @@ duration visual and a darkness area of effect. Blindness and the area of effect 
 them, so they come last. Its keys save `0-plain.png`, one shot per effect and `6-after.png`. Run it with
 `--cfg chat.enabled=0`, once as is and once with `--cfg alloy.enabled=0`, and compare each shot's brightness.
 
-`cutscene` is chat bubbles through `SetCutsceneMode`: a stock creature facing the PC speaks before, during and after a cutscene. Its keys
-save `1-before.png`, `2-cutscene.png` (no HUD, and the bubble over the creature) and `3-after.png`. Run it with `--cfg chat.enabled=0`,
-and with `--cfg nameplate.enabled=0` for the engine's own bubbles.
+`cutscene` is chat bubbles through `SetCutsceneMode`: a stock creature facing the PC speaks before, during and after a cutscene, then a
+second cutscene allows left-clicking. The pointer rests on the creature from before the first one, and in
+the second it leaves and comes back, since stock does not bring a name back after speech while the pointer stays. Its keys save `1-before.png`, `1b-hover.png` (its name),
+`2-cutscene.png` (no HUD, and the bubble over the creature), `2b-no-name.png` (still hovered, no name), `3-after.png` and `4-clicks.png` (the name, in
+the second cutscene). Run it with `--cfg chat.enabled=0`, with `--cfg nameplate.enabled=0` for the engine's own bubbles, and with `--text-bubbles 0`
+(the game's "Text bubble mode: Off") for no bubble in any shot.
 
 `closebutton` opens two closable windows of one size side by side, the second under `nui.<id>.background=0`, presses where
 each close button sits, and logs `CXSHOW: show_close open` or `gone` every 2 s. A NUI button needs `down`, a pause and `up`:

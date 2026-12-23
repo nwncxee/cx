@@ -1,6 +1,7 @@
 //::///////////////////////////////////////////////
 //:: cutscene -- chat bubbles through a scripted cutscene: a stock creature faces the PC and speaks one line in normal
-//:: play, two in cutscene mode (stock hides the HUD there and keeps the bubbles) and one after it ends. No backdrop.
+//:: play, two in cutscene mode (stock hides the HUD there and keeps the bubbles) and one after it ends. A second cutscene
+//:: allows left-clicking, where stock also names the hovered creature. No backdrop.
 //::///////////////////////////////////////////////
 #include "inc_perf"
 
@@ -10,10 +11,10 @@ void Say(object oNpc, string sLine)
     ShowMark("say " + sLine);
 }
 
-void Mode(object oPC, int bOn)
+void Mode(object oPC, int bOn, int bClicks = FALSE)
 {
-    SetCutsceneMode(oPC, bOn);
-    ShowMark("cutscene " + IntToString(bOn));
+    SetCutsceneMode(oPC, bOn, bClicks);
+    ShowMark("cutscene " + IntToString(bOn) + " clicks " + IntToString(bClicks));
 }
 
 void Show(object oPC)
@@ -27,4 +28,6 @@ void Show(object oPC)
     DelayCommand(22.0, Say(oNpc, "Three: still in the cutscene."));
     DelayCommand(34.0, Mode(oPC, FALSE));
     DelayCommand(36.0, Say(oNpc, "Four: after the cutscene."));
+    DelayCommand(46.0, Mode(oPC, TRUE, TRUE));
+    DelayCommand(58.0, Mode(oPC, FALSE));
 }
