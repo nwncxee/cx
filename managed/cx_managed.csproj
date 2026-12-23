@@ -94,6 +94,8 @@
          main 65203c28's cx_deferred_cs standing in for a hak written against it. -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/DeferredWalk.*.bin.gz" LogicalName="golden/%(Filename)" WithCulture="false" />
     <EmbeddedResource Include="Alloy/Golden/Fixtures/DeferredWalkHak.txt" LogicalName="golden/DeferredWalkHak" />
+    <!-- What the shader path makes of every program, recorded once (ShaderOracle). -->
+    <EmbeddedResource Include="Alloy/Golden/Fixtures/ShaderOracle.tsv" LogicalName="golden/ShaderOracle" />
   </ItemGroup>
 
   <!-- The client builds CX is measured against (ClientBuilds): a new client build is a new file here,
@@ -102,14 +104,6 @@
     <EmbeddedResource Include="../packaging/allowed_signers" LogicalName="allowed_signers" />
     <EmbeddedResource Include="Services/Update/Fixtures/*" LogicalName="update/%(Filename)%(Extension)" WithCulture="false" />
     <EmbeddedResource Include="Framework/Builds/*.tsv" LogicalName="builds/%(Filename)%(Extension)" />
-  </ItemGroup>
-
-  <!-- #707: the Alloy pipeline's GLSL, one .glsl per stage or library, read through ShaderSource by file
-       name (which is what an `#include "Other.glsl"` line inside one names too). Embedded rather than
-       shipped as content (ADR 0012): a stage is overridden as a .shd through the resource chain, never by
-       editing what the extender compiles. -->
-  <ItemGroup>
-    <EmbeddedResource Include="Alloy/Shaders/*.glsl" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- funchook is linked IN, not shipped beside us: DirectPInvoke turns the DllImport("funchook") calls in

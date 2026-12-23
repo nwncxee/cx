@@ -20,7 +20,7 @@ use bytemuck::{Pod, Zeroable};
 use crate::device::{PassDevice, Program, ProgramKind};
 use crate::{encoded, status};
 
-/// The program slots, the bits of [`SurfaceBegin::need`] and the `slot` of `cxrs_alloy_program_load`.
+/// The program slots, the bits of [`SurfaceBegin::need`] and the `slot` of `cxrs_prog_load`.
 pub const SLOT_SCATTER: u8 = 0;
 pub const SLOT_INTEGRATE: u8 = 1;
 pub const SLOT_SHELTER: u8 = 2;

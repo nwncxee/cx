@@ -49,9 +49,6 @@ public static unsafe partial class RustHost
     internal static extern void cxrs_sky_clear();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    internal static extern byte cxrs_sky_driver_on();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern uint cxrs_sky_block_floats();
 
     /// <summary>The whole CxSky block for monotonic second <paramref name="nowSec"/>; 0 (nothing written) when

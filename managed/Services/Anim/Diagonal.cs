@@ -16,15 +16,7 @@ internal static unsafe class Diagonal
     private const ushort WalkFl = 0x54, WalkFr = 0x55, RunFl = 0x56, RunFr = 0x57; // not-an-offset: anim ids
     private const float Quarter = MathF.PI / 4f;
     private const float FallbackStep = 0.5f;
-    private const float UpperShare = 0.2f;
-    private const float MinTurn = 1e-3f;
     private const float MaxTwist = MathF.PI / 3f;
-
-    internal static int Swapped
-    {
-        get => RustHost.AnimDiagonalSwapped();
-        set => RustHost.AnimDiagonalSetSwapped(value);
-    }
 
     internal static void Install(ExtenderLog log, HookService hooks)
     {
@@ -54,28 +46,11 @@ internal static unsafe class Diagonal
     internal static void Ease(ref float turn, ref float v, float target, bool snap, float dt, float stepTime)
         => RustHost.AnimDiagonalEase(ref turn, ref v, target, snap, dt, stepTime);
 
-    internal static bool Hooked => RustHost.AnimDiagonalHooked();
-
     internal static bool Step(ref LegState s, in LegFrame f)
     {
         fixed (LegState* ps = &s)
         fixed (LegFrame* pf = &f)
             return RustHost.AnimDiagonalStep(ps, pf);
-    }
-
-    internal static void Write(in PoseService.Bones b, float turn)
-    {
-        Yaw(b.Pelvis, turn);
-        Yaw(b.Torso, UpperShare * turn);
-    }
-
-    private static void Yaw(IntPtr part, float angle)
-    {
-        IntPtr parent = part == IntPtr.Zero ? IntPtr.Zero : PoseRig.Parent(part);
-        if (parent == IntPtr.Zero) return;
-        World(parent, out _, out Quaternion qp);
-        World(part, out _, out Quaternion q);
-        SetLocal(part, Quaternion.Conjugate(qp) * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, angle) * q);
     }
 
     internal static bool SelfCheck()

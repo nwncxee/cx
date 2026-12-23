@@ -8,13 +8,12 @@ use cx_core::ui::fonts::{
     ATLAS_MAX_GLYPH_DIM, ATLAS_MAX_SIDE, ColorTokenMatch, CoverageSubrect, EllipsisPlan,
     FaceKeyParsed, FcMatchParsed, NameRecordSpan, PackPlanResult, RESREF_MAX_LEN, ScissorRect,
     SfntMetrics, WrapBreak, advance_atlas_epoch, atlas_dirty_band_union, atlas_total_bytes,
-    build_mip_level, clamp_coverage_subrect, clamp_font_ladder_px, clamp_outline_level,
-    clamp_weight, classify_face_key, color_pen_apply, color_token_at_utf16, content_edge_key,
-    effective_weight_and_style, ellipsis_prefix_len, face_px_scaled, fill_c_resref,
-    fill_halo_offsets, glyph_dense_slot, glyph_rect_in_sheet, glyph_sparse_lookup, glyph_uv_rect,
-    halo_radius_px, index_at_utf16, interleave_rg8_rows, is_family_selectable,
-    lookup_glyph_advance, measure_colored_utf16, measure_typed_utf16, nearest_weight,
-    needs_synthetic_slant, next_wrap_break, normalize_style, normalize_width_class,
+    build_mip_level, clamp_coverage_subrect, clamp_weight, classify_face_key, color_pen_apply,
+    color_token_at_utf16, content_edge_key, effective_weight_and_style, ellipsis_prefix_len,
+    face_px_scaled, fill_c_resref, fill_halo_offsets, glyph_dense_slot, glyph_rect_in_sheet,
+    glyph_sparse_lookup, glyph_uv_rect, halo_radius_px, index_at_utf16, interleave_rg8_rows,
+    is_family_selectable, lookup_glyph_advance, measure_colored_utf16, measure_typed_utf16,
+    nearest_weight, needs_synthetic_slant, next_wrap_break, normalize_style, normalize_width_class,
     pack_boxes_grow, parse_face_key_parts, parse_fc_match_bytes, pick_builtin_face,
     pick_catalog_face, prefer_medium_portrait, replay_cmd_valid, replay_scissor_rect,
     resolve_content_precedence, scroll_to_caret_utf16, sdf_budget_step, set_font_clamp_and_check,
@@ -640,11 +639,6 @@ pub extern "C" fn cxrs_uifonts_snap_coord(v: f32, snap: u8) -> f32 {
 // ---------------------------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_uifonts_clamp_font_ladder_px(size: i32, ui_font: i32) -> i32 {
-    clamp_font_ladder_px(size, ui_font)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_uifonts_style_follows_ui(
     size: i32,
     is_default_typeface: u8,
@@ -652,11 +646,6 @@ pub extern "C" fn cxrs_uifonts_style_follows_ui(
     style: i32,
 ) -> u8 {
     u8::from(style_follows_ui(size, is_default_typeface != 0, weight, style))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_uifonts_clamp_outline_level(level: i32) -> i32 {
-    clamp_outline_level(level)
 }
 
 #[unsafe(no_mangle)]

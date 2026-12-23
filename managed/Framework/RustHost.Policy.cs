@@ -42,9 +42,6 @@ public static unsafe partial class RustHost
     private static extern void cxrs_policy_release_prefix(byte* pfxPtr, nuint pfxLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_policy_clear();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_policy_reset_props_and_epoch();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -158,7 +155,6 @@ public static unsafe partial class RustHost
         fixed (byte* p = pb) cxrs_policy_release_prefix(p, (nuint)pb.Length);
     }
 
-    internal static void PolicyClear() => cxrs_policy_clear();
     internal static void PolicyResetPropsAndEpoch() => cxrs_policy_reset_props_and_epoch();
 
     internal static bool PolicyHasPrefix(string prefix)

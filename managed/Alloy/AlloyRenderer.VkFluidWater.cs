@@ -16,7 +16,7 @@ namespace CX.Alloy;
 /// pure Vulkan 1.3 compute dual-cascade 256x256 FFT ocean (<c>cx_flfft_init_cs</c>, <c>cx_flfft_spec_cs</c>,
 /// <c>cx_flfft_h_cs</c>, <c>cx_flfft_v_cs</c>, <c>cx_flfft_pack_cs</c>), solid-only top-down obstacle heightmap
 /// (<c>cx_flobs_cs</c>), layered local interactive ripple/wake simulation (<c>cx_flrip_cs</c>), subdivided real scene
-/// water meshes drawn through <see cref="VkPrograms.Id.WaterFluid"/>, and GPU ballistic splash particles
+/// water meshes drawn through <see cref="ProgId.WaterFluid"/>, and GPU ballistic splash particles
 /// (<c>cx_flpart_cs</c>, <c>cx_flpart_vs</c>/<c>cx_flpart_fs</c>).
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
@@ -234,14 +234,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkFluidWaterState s = _vkFluid;
         if (s.Dev != vk) return;
-        if (contentEdge && s.WaterProg != null && _log != null)
-        {
-            VkProgramText t = VkPrograms.Text(VkPrograms.Id.WaterFluid, _log, embeddedOnly: false);
-            if (t.Error == null
-                && string.Equals(s.WaterProg.SrcVs, t.Vs, StringComparison.Ordinal)
-                && string.Equals(s.WaterProg.SrcFs, t.Fs, StringComparison.Ordinal))
-                return;
-        }
+        if (contentEdge && s.WaterProg != null && (RustHost.ProgCurrent(vk.Handle, s.WaterProg.Handle, VulkanToolchain.ScalarBlocks) & RustHost.ProgCurrentVk) != 0) return;
         VkProgFree(vk, s.WaterProg); s.WaterProg = null;
         if (contentEdge) return;
         VkDefStageFree(vk, ref s.FftInitCs);
@@ -491,7 +484,7 @@ public sealed unsafe partial class AlloyRenderer
         return s.WetPing == 0 ? s.GroundWetA : s.GroundWetB;
     }
 
-    /// <summary>Ensure the fluid water surface program (<see cref="VkPrograms.Id.WaterFluid"/>), samplers, and vertex layout exist.</summary>
+    /// <summary>Ensure the fluid water surface program (<see cref="ProgId.WaterFluid"/>), samplers, and vertex layout exist.</summary>
     private static bool VkFluidWaterProgramEnsure(VkBackend vk, ExtenderLog log)
     {
         VkFluidWaterState s = _vkFluid;
@@ -510,7 +503,7 @@ public sealed unsafe partial class AlloyRenderer
                 new(3, 1, VertexType.Float, 32),
             ], FluidSubdivVertBytes, "vk fluid subdiv water"));
         if (s.WaterProg != null) return !s.LinearClamp.IsNull && !s.LinearRepeat.IsNull && !s.SubdivLayout.IsNull;
-        s.WaterProg = VkBuild(vk, VkPrograms.Id.WaterFluid, log);
+        s.WaterProg = VkGet(vk, ProgId.WaterFluid);
         if (s.WaterProg == null || s.LinearClamp.IsNull || s.LinearRepeat.IsNull || s.SubdivLayout.IsNull)
         {
             VkProgFree(vk, s.WaterProg); s.WaterProg = null;
@@ -535,7 +528,7 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>Populate loose uniforms for <see cref="VkPrograms.Id.WaterFluid"/> inside an open loose-block capture.</summary>
+    /// <summary>Populate loose uniforms for <see cref="ProgId.WaterFluid"/> inside an open loose-block capture.</summary>
     private static void VkFluidWaterTerms(VkProg p, in Matrix4x4 vp, int* viewport, float near, float far)
     {
         VkFluidWaterState s = _vkFluid;
@@ -1243,11 +1236,11 @@ public sealed unsafe partial class AlloyRenderer
 
         if (!s.FftFailed)
         {
-            s.FftInitCs ??= VkDefBuild(vk, FluidWater.ShdFftInitCs, null, "vk fluid fft init", log);
-            s.FftSpecCs ??= VkDefBuild(vk, FluidWater.ShdFftSpecCs, null, "vk fluid fft spec", log);
-            s.FftHCs ??= VkDefBuild(vk, FluidWater.ShdFftHCs, null, "vk fluid fft h", log);
-            s.FftVCs ??= VkDefBuild(vk, FluidWater.ShdFftVCs, null, "vk fluid fft v", log);
-            s.FftPackCs ??= VkDefBuild(vk, FluidWater.ShdFftPackCs, null, "vk fluid fft pack", log);
+            s.FftInitCs ??= VkDefOwned(vk, ProgOwned.FftInit);
+            s.FftSpecCs ??= VkDefOwned(vk, ProgOwned.FftSpec);
+            s.FftHCs ??= VkDefOwned(vk, ProgOwned.FftH);
+            s.FftVCs ??= VkDefOwned(vk, ProgOwned.FftV);
+            s.FftPackCs ??= VkDefOwned(vk, ProgOwned.FftPack);
             if (s.FftInitCs == null || s.FftSpecCs == null || s.FftHCs == null || s.FftVCs == null || s.FftPackCs == null)
             {
                 s.FftFailed = true;
@@ -1256,7 +1249,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (s.ObsCs == null && !s.ObsFailed)
         {
-            s.ObsCs = VkDefBuild(vk, FluidWater.ShdObsCs, null, "vk fluid obstacle", log);
+            s.ObsCs = VkDefOwned(vk, ProgOwned.Obstacle);
             if (s.ObsCs == null)
             {
                 s.ObsFailed = true;
@@ -1265,8 +1258,8 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (!s.ObsDiffFailed && (s.ObsDiffCs == null || s.ObsApplyCs == null))
         {
-            s.ObsDiffCs ??= VkDefBuild(vk, FluidWater.ShdObsDiffCs, null, "vk fluid obs diffuse", log);
-            s.ObsApplyCs ??= VkDefBuild(vk, FluidWater.ShdObsApplyCs, null, "vk fluid obs apply", log);
+            s.ObsDiffCs ??= VkDefOwned(vk, ProgOwned.ObsDiffuse);
+            s.ObsApplyCs ??= VkDefOwned(vk, ProgOwned.ObsApply);
             if (s.ObsDiffCs == null || s.ObsApplyCs == null)
             {
                 s.ObsDiffFailed = true;
@@ -1275,8 +1268,8 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (!s.FlowFailed && (s.FlowIterCs == null || s.FlowGradCs == null))
         {
-            s.FlowIterCs ??= VkDefBuild(vk, FluidWater.ShdFlowIterCs, null, "vk fluid flow iter", log);
-            s.FlowGradCs ??= VkDefBuild(vk, FluidWater.ShdFlowGradCs, null, "vk fluid flow grad", log);
+            s.FlowIterCs ??= VkDefOwned(vk, ProgOwned.FlowIter);
+            s.FlowGradCs ??= VkDefOwned(vk, ProgOwned.FlowGrad);
             if (s.FlowIterCs == null || s.FlowGradCs == null)
             {
                 s.FlowFailed = true;
@@ -1285,10 +1278,10 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (!s.NsFailed && (s.NsAdvCs == null || s.NsDivCs == null || s.NsSorCs == null || s.NsPrjCs == null))
         {
-            s.NsAdvCs ??= VkDefBuild(vk, FluidWater.ShdNsAdvCs, null, "vk fluid ns adv", log);
-            s.NsDivCs ??= VkDefBuild(vk, FluidWater.ShdNsDivCs, null, "vk fluid ns div", log);
-            s.NsSorCs ??= VkDefBuild(vk, FluidWater.ShdNsSorCs, null, "vk fluid ns sor", log);
-            s.NsPrjCs ??= VkDefBuild(vk, FluidWater.ShdNsPrjCs, null, "vk fluid ns prj", log);
+            s.NsAdvCs ??= VkDefOwned(vk, ProgOwned.NsAdvect);
+            s.NsDivCs ??= VkDefOwned(vk, ProgOwned.NsDivergence);
+            s.NsSorCs ??= VkDefOwned(vk, ProgOwned.NsSor);
+            s.NsPrjCs ??= VkDefOwned(vk, ProgOwned.NsProject);
             if (s.NsAdvCs == null || s.NsDivCs == null || s.NsSorCs == null || s.NsPrjCs == null)
             {
                 s.NsFailed = true;
@@ -1297,7 +1290,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (s.RipCs == null && !s.SimFailed)
         {
-            s.RipCs = VkDefBuild(vk, FluidWater.ShdRipCs, null, "vk fluid rip", log);
+            s.RipCs = VkDefOwned(vk, ProgOwned.Ripple);
             if (s.RipCs == null)
             {
                 s.SimFailed = true;
@@ -1306,7 +1299,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (s.WetCs == null && !s.WetFailed)
         {
-            s.WetCs = VkDefBuild(vk, FluidWater.ShdWetCs, null, "vk fluid ground wet", log);
+            s.WetCs = VkDefOwned(vk, ProgOwned.GroundWet);
             if (s.WetCs == null)
             {
                 s.WetFailed = true;
@@ -1315,7 +1308,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (FluidWater.SplashesActive && s.PartCs == null && !s.PartFailed)
         {
-            s.PartCs = VkDefBuild(vk, FluidWater.ShdPartCs, null, "vk fluid particles cs", log);
+            s.PartCs = VkDefOwned(vk, ProgOwned.Particles);
             if (s.PartCs == null)
             {
                 s.PartFailed = true;
@@ -1324,7 +1317,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (FluidWater.BuoyancyActive && s.BobCs == null && !s.BobFailed)
         {
-            s.BobCs = VkDefBuild(vk, FluidWater.ShdBobCs, null, "vk fluid bob", log);
+            s.BobCs = VkDefOwned(vk, ProgOwned.Bob);
             if (s.BobCs == null)
             {
                 s.BobFailed = true;
@@ -1552,7 +1545,7 @@ public sealed unsafe partial class AlloyRenderer
         // 2-4. Query obstacle capture need and run budgeted CPU wall-slice prep BEFORE PackBlock so uFlCounts.z
         //      bit 3 and uFlObsBounds stay aligned with the live s.Obstacle whenever a recenter defers cold work.
         bool obsCapable = !s.ObsFailed && s.ObsCs != null && !s.SolidDep.IsNull && !s.WaterDep.IsNull && !s.WallSlice.IsNull && !s.Obstacle.IsNull
-                       && !s.HullMap.IsNull && c.Progs[(int)VkPrograms.Id.Depth] != null && !MeshArena.VkEbo.IsNull;
+                       && !s.HullMap.IsNull && c.Progs[(int)ProgId.Depth] != null && !MeshArena.VkEbo.IsNull;
         if (!obsCapable) a.ObsCaptured = false;
         if (obsCapable && !a.ObsCaptured)
             FluidWater.MarkObstacleDirty();
@@ -1949,7 +1942,7 @@ public sealed unsafe partial class AlloyRenderer
                                                long curUboOff, int blockBytes, ExtenderLog log)
     {
         if (s.ObsCs == null || s.SolidDep.IsNull || s.WaterDep.IsNull || s.WallSlice.IsNull || s.Obstacle.IsNull || s.HullMap.IsNull || MeshArena.VkEbo.IsNull) return;
-        if (c.Progs[(int)VkPrograms.Id.Depth] is not { } depthProg) return;
+        if (c.Progs[(int)ProgId.Depth] is not { } depthProg) return;
         int obsSize = s.ObsSize;
         if (obsSize <= 0) return;
 
@@ -1964,7 +1957,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (s.ObsSolidProg == null && !s.ObsSolidFailed)
         {
-            s.ObsSolidProg = VkBuild(vk, VkPrograms.Id.FluidObs, log);
+            s.ObsSolidProg = VkGet(vk, ProgId.FluidObs);
             if (s.ObsSolidProg == null)
             {
                 s.ObsSolidFailed = true;
@@ -3250,10 +3243,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.PartProg != null) return true;
         if (s.PartFailed) return false;
-        string vsSrc = ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdPartVs + ".glsl"));
-        string fsSrc = ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdPartFs + ".glsl"));
-        VkProgramText t = WorldDepth.Translate(vsSrc, fsSrc, VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, "fluid splash", false, log);
+        VkProg? p = VkGet(vk, ProgEffect.FluidSplash);
         if (p != null)
         {
             LooseBlock.Resolve(p.Names, () =>
@@ -3488,10 +3478,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.UnderProg != null) return true;
         if (s.UnderFailed) return false;
-        string vsSrc = ShaderResource.Tokens(ShaderStages.Source(PostChain.ShdPostVs));
-        string fsSrc = ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdUnderFs + ".glsl"));
-        VkProgramText t = WorldDepth.Translate(vsSrc, fsSrc, VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, "fluid underwater", false, log);
+        VkProg? p = VkGet(vk, ProgEffect.FluidUnderwater);
         if (p != null)
         {
             LooseBlock.Resolve(p.Names, () =>

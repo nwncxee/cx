@@ -47,15 +47,15 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Does the blended range go through the pair this frame? GL's gate -- something blended, no capture,
     /// <see cref="OitPass.OrderFree"/> -- and the pair and resolve made at the render size.</summary>
-    private static bool VkOitArm(VkBackend vk, int w, int h, ExtenderLog log)
+    private static bool VkOitArm(VkBackend vk, int w, int h)
     {
         if (_vkOit.Dev != vk) _vkOit = new VkOitState { Dev = vk, Group = VkHdrSpaceGroupFor(vk.Caps.MaxComputeInvocations) };
         if (_gBlendEnd <= _gOpaqueEnd || _capturing || !OitPass.OrderFree) return false;
-        return VkOitReady(vk, w, h, log);
+        return VkOitReady(vk, w, h);
     }
 
     /// <summary>The pair and the composite made at the render size on <paramref name="vk"/>, whatever the frame holds.</summary>
-    private static bool VkOitReady(VkBackend vk, int w, int h, ExtenderLog log)
+    private static bool VkOitReady(VkBackend vk, int w, int h)
     {
         VkOitState o = _vkOit;
         if (o.Dev != vk) _vkOit = o = new VkOitState { Dev = vk, Group = VkHdrSpaceGroupFor(vk.Caps.MaxComputeInvocations) };
@@ -64,7 +64,7 @@ public sealed unsafe partial class AlloyRenderer
         RustHost.cxrs_alloy_oit_arm(vk.Handle, &r);
         if (r.Status == RustHost.PassNeedPrograms)
         {
-            VkOitLoad(vk, r.Need, log);
+            VkOitLoad(vk, r.Need);
             RustHost.cxrs_alloy_oit_arm(vk.Handle, &r);
         }
         if (r.Status != RustHost.PassReady) return false;
@@ -90,42 +90,15 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The composite's stages Rust asked for, built and handed over: each slot ends loaded or refused, so
     /// the next call does not ask again. Cold: once per device and shader reload.</summary>
-    private static void VkOitLoad(VkBackend vk, byte need, ExtenderLog log)
+    private static void VkOitLoad(VkBackend vk, byte need)
     {
         if ((need & (1 << RustHost.OitSlotResolve)) != 0)
-            PostChainVk.LoadReflected(vk, RustHost.PassOit, RustHost.OitSlotResolve, PostChain.FullscreenVs, OitPass.OitResolveFs,
-                                      "oit resolve", last: true, log);
+            SlotPrograms.Load(vk, RustHost.PassOit, RustHost.OitSlotResolve);
         if ((need & (1 << RustHost.OitSlotReact)) != 0)
-            PostChainVk.LoadReflected(vk, RustHost.PassOit, RustHost.OitSlotReact, PostChain.FullscreenVs,
-                                      ShaderStages.WithDefine(OitPass.OitResolveFs, "CX_OIT_REACT_ONLY 1"), "oit reactive", last: true, log);
+            SlotPrograms.Load(vk, RustHost.PassOit, RustHost.OitSlotReact);
         if ((need & (1 << RustHost.OitSlotComposite)) != 0)
-        {
-            const string label = "vk oit resolve compute";
-            string src = ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_oitresolve_cs.glsl")),
-                                                 $"CX_OITRESOLVE_GROUP {_vkOit.Group}");
-            byte[]? cs = VulkanToolchain.Compile(VkBackend.Translate(src), label, ShaderStage.Compute, out string error);
-            if (cs == null) log.Always($"AlloyRenderer: {label} did not compile -- {error}");
-            VkOitLoadCs(vk, RustHost.OitSlotComposite, cs ?? [], last: true);
-        }
+            SlotPrograms.Dispatch(vk, RustHost.PassOit, RustHost.OitSlotComposite, new ProgAt(_vkOit.Group));
         vk.WakeLinkerIfQueued();
-    }
-
-    /// <summary>A compute stage's SPIR-V into Rust's slot; empty is a refusal (for good under <paramref name="last"/>).</summary>
-    private static bool VkOitLoadCs(VkBackend vk, byte slot, byte[] spirv, bool last)
-    {
-        fixed (byte* p = spirv)
-            return RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassOit, slot, p, (nuint)spirv.Length, null, 0,
-                                                    last ? (byte)1 : (byte)0) == 0;
-    }
-
-    /// <summary><c>cx_oitfol_cs</c> (with <paramref name="define"/>) built into Rust's <paramref name="slot"/>, its
-    /// reflection kept here; null, and the slot refused, when it did not build.</summary>
-    private static VkDefStage? VkOitFolBuild(VkBackend vk, byte slot, string? define, string label, ExtenderLog log)
-    {
-        VkDefStage? st = VkDefBuild(vk, ShdOitFolCs, define, label, log, ShaderResource.Override(ShdOitFolCs, log), out _, default,
-                                    (spirv, last) => VkOitLoadCs(vk, slot, spirv, last));
-        if (st == null) VkOitLoadCs(vk, slot, [], last: true);
-        return st;
     }
 
     /// <summary><c>cx_oitresolve_cs</c>'s push constant, as Rust pushes it (the foliage golden records the stage itself).</summary>
@@ -156,7 +129,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkOitState o = _vkOit;
         if (o.Dev != vk) return false;
-        VkProg? folProg = _vkc.Progs[(int)VkPrograms.Id.LitOitFoliage];
+        VkProg? folProg = _vkc.Progs[(int)ProgId.LitOitFoliage];
         if (folProg == null || !folProg.OitFoliage) return false;
         bool any = false;
         for (int g = _gOpaqueEnd; g < _gBlendEnd; g++)
@@ -172,7 +145,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!o.FolTried)
         {
             o.FolTried = true;
-            o.FolLight = VkOitFolBuild(vk, RustHost.OitSlotFoliage, null, "vk oit foliage light", log);
+            o.FolLight = VkDefLoaded(vk, RustHost.PassOit, RustHost.OitSlotFoliage);
             if (o.FolLight == null)
                 log.Always("AlloyRenderer: the Vulkan OIT foliage lighting stage was REFUSED (logged above) -- "
                          + "soft-alpha foliage stays on forward LitBlended this session");
@@ -180,7 +153,7 @@ public sealed unsafe partial class AlloyRenderer
         if (o.FolLight == null) return false;
         if (vk.WaveOps && Lighting.DeferredWave.V && o.FolWave == null && !o.FolWaveFailed)
         {
-            o.FolWave = VkOitFolBuild(vk, RustHost.OitSlotFoliageWave, VkDefWave, "vk oit foliage light (wave)", log);
+            o.FolWave = VkDefLoaded(vk, RustHost.PassOit, RustHost.OitSlotFoliageWave);
             if (o.FolWave == null) o.FolWaveFailed = true;
         }
         if (o.FolAlbedo.IsNull || o.FolNormal.IsNull || o.FolW != w || o.FolH != h)
@@ -199,7 +172,7 @@ public sealed unsafe partial class AlloyRenderer
     /// per covered pixel (<c>cx_oitfol_cs</c>) and add the weighted lit colour into <c>o.Accum</c> ahead of OIT resolve.</summary>
     private static bool VkOitFoliageLight(VkBackend vk, CommandList cl, VkColourState s, in Matrix4x4 vp, in Matrix4x4 view,
                                           in Matrix4x4 proj, int* viewport, float near, float far, BufferId slots,
-                                          bool displayBlend, ExtenderLog log)
+                                          bool displayBlend)
     {
         VkOitState o = _vkOit;
         int w = viewport[2], h = viewport[3];
@@ -207,7 +180,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!Matrix4x4.Invert(vp, out Matrix4x4 invVp) || !Matrix4x4.Invert(view, out Matrix4x4 camToWorld)) return true;
         if (!VkDefEnsureBlock(vk)) return false;
         ReadOnlySpan<byte> rig = MemoryMarshal.AsBytes(AlloyLights.Staged);
-        if (!VkDefLights(vk, cl, rig, AlloyLights.UploadGen, log)) return false;
+        if (!VkDefLights(vk, cl, rig, AlloyLights.UploadGen)) return false;
 
         VkDefStage st = vk.WaveOps && Lighting.DeferredWave.V && o.FolWave != null ? o.FolWave : o.FolLight!;
         bool table = !VkClusterCounts.IsNull;
@@ -289,7 +262,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <paramref name="disp"/> answers whether the hosted batches blend in display space, <paramref name="hdrDisplayed"/>
     /// whether the step was recorded here. False when the composite could not be recorded.</summary>
     private static bool VkOitResolve(VkBackend vk, CommandList cl, VkColourState s, int w, int h, bool drew, bool oitDisp,
-                                     ref bool disp, ref bool hdrDisplayed, ExtenderLog log)
+                                     ref bool disp, ref bool hdrDisplayed)
     {
         VkOitState o = _vkOit;
         var f = new RustAlloyOitFrame
@@ -307,7 +280,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             f.LastTry = lastTry ? (byte)1 : (byte)0;
             RustHost.cxrs_alloy_oit_resolve(vk.Handle, &f, &r);
-            if (r.Status == RustHost.PassNeedPrograms) VkOitLoad(vk, r.Need, log);
+            if (r.Status == RustHost.PassNeedPrograms) VkOitLoad(vk, r.Need);
             else if (r.Status != RustHost.PassNeedRoom || !vk.MakeRoom(32 << 10, ref evictions, ref lastTry)) break;
         }
         disp = (r.Display & RustHost.OitDisplayHosted) != 0;
@@ -350,7 +323,7 @@ public sealed unsafe partial class AlloyRenderer
         VkWorldBegin(WorldKindOitFront);
         if (_prepassFeat)
         {
-            VkProg p = s.Progs[(int)VkPrograms.Id.DepthFeat]!;
+            VkProg p = s.Progs[(int)ProgId.DepthFeat]!;
             BufferId slots = indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots;
             var depth = new DepthState(true, true, WorldDepth.NearerOrEqual);
             float pull = WorldDepth.Pull(near, far);
@@ -388,7 +361,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (!_blendDepth || !_prepassFeat) return false;
         VkColourState s = _vkc;
-        VkProg p = s.Progs[(int)VkPrograms.Id.DepthFeat]!;
+        VkProg p = s.Progs[(int)ProgId.DepthFeat]!;
         BufferId slots = indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots;
         var depth = new DepthState(true, true, WorldDepth.NearerOrEqual);
         float pull = WorldDepth.Pull(near, far);

@@ -102,23 +102,6 @@ internal sealed class ChatLogSessionEntry
     public string SearchHitsText = "";
 }
 
-internal struct ChatLogRowView
-{
-    public uint LineIndex;
-    public uint Channel;
-    public byte Flags;
-    public byte Hour, Minute, Second;
-    public string Text;
-    public string Speaker;
-    public uint HlStart;
-    public uint HlLen;
-
-    public readonly bool IsMatch => (Flags & ChatLogFlags.IsMatch) != 0;
-    public readonly bool IsContext => (Flags & ChatLogFlags.IsContext) != 0;
-    public readonly bool IsDivider => (Flags & ChatLogFlags.IsDivider) != 0;
-    public readonly bool IsArea => (Flags & ChatLogFlags.IsArea) != 0;
-}
-
 public static unsafe partial class RustHost
 {
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

@@ -171,12 +171,21 @@ internal sealed unsafe partial class VkBackend : IDevice
                               c.MaxComputeInvocations, c.UniformAlign, c.StorageAlign, c.MaxAniso);
         DeviceFeaturesFfi f;
         cxrs_vk_dev_features(dev, &f);
-        _feat = f;
-        // the shader front end's index guard counts the seats this device's array holds
-        VkGlsl.BindlessCap = Math.Max(cxrs_vk_dev_bindless_cap(dev), 1u);
+        _feat = Adopt(in f);
         _meshWhy = Why(dev, &cxrs_vk_dev_mesh_refusal);
         _probe.ActivePath = ActivePath;
     }
+
+    /// <summary>Takes over what the opened device enabled, and with it the engine block's layout: here, before anything is
+    /// translated for this device, so that the texts, the staged bytes and the buffers' sizes follow one answer.</summary>
+    internal static DeviceFeaturesFfi Adopt(in DeviceFeaturesFfi f)
+    {
+        VulkanToolchain.ScalarBlocks = f.ScalarBlocks != 0;
+        return f;
+    }
+
+    /// <summary>The device enabled <c>scalarBlockLayout</c>.</summary>
+    internal bool HasScalarBlocks => _feat.ScalarBlocks != 0;
 
     private static byte B(bool b) => b ? (byte)1 : (byte)0;
 
@@ -281,6 +290,11 @@ internal sealed unsafe partial class VkBackend : IDevice
     internal bool HasAsync => _feat.HasAsync != 0;
     internal bool HasTransfer => _feat.HasTransfer != 0;
     internal bool MeshShaders => _feat.MeshShaders != 0;
+
+    /// <summary>Descriptors the bindless array holds: an index at or past it samples slot 0, the zero texel, rather than one
+    /// the host never wrote. A specialization constant of every stage, so the text, and the module cached from it, is the same
+    /// on every device.</summary>
+    internal uint BindlessCap => Math.Max(cxrs_vk_dev_bindless_cap(_dev), 1u);
 
     /// <summary>Why mesh shaders sit out on this device, or null when they run.</summary>
     internal string? MeshRefusal => _meshWhy;

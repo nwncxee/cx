@@ -23,8 +23,6 @@ internal static unsafe class ToonStage
     /// uniform location from the dead device survives as a field nobody remembered to zero.</summary>
     private sealed class ToonState
     {
-        public uint Prog;
-        public int LocProj, LocBands, LocInk, LocEdge, LocDepthThresh, LocColorThresh, LocHardness;
     }
 
     private static ToonState _gl = new();

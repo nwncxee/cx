@@ -32,7 +32,7 @@ internal static partial class GpuGolden
                      == "vec3 A(vec3 c) { return c; }\n", "glow layer: a one-line function is spliced alone");
 
         PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n" + CaseBlocks(3, 1)
-            + ShaderResource.Tokens(lin) + over + albedo + ShaderResource.Tokens(mesh) + ShaderResource.Tokens(display) + """
+            + RustHost.ShdTokens(lin) + over + albedo + RustHost.ShdTokens(mesh) + RustHost.ShdTokens(display) + """
             void main()
             {
                 int i = int(gl_WorkGroupID.x) * CX_GOLD_IN, o = int(gl_WorkGroupID.x) * CX_GOLD_OUT;

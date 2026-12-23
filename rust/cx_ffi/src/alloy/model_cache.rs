@@ -175,18 +175,6 @@ pub unsafe extern "C" fn cxrs_model_table_acquire_ref(t: *mut ModelTable, slot: 
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_model_table_add_ref(t: *mut ModelTable, slot: i32) {
-    if t.is_null() || slot < 0 {
-        return;
-    }
-    let tbl = unsafe { &mut *t };
-    let s = slot as usize;
-    if s < tbl.live.len() && tbl.live[s] && tbl.refs[s] < i32::MAX {
-        tbl.add_ref(s);
-    }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_model_table_del_ref(
     t: *mut ModelTable,
     slot: i32,

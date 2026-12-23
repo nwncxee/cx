@@ -10,11 +10,11 @@ namespace CX.Alloy;
 public sealed unsafe partial class AlloyRenderer
 {
     /// <summary>Every set-0 binding the deferred dispatches may declare, by kind, written out by hand from
-    /// <c>cx_deferred_cs</c>, <c>cx_defshadow_cs</c> and the air dust stages, whose march reads the sun's shadow and the fog -- the contract <see cref="VkDefBindSet"/> implements. A
+    /// <c>cx_deferred_cs</c>, <c>cx_defshadow_cs</c> and the air dust stages, whose march reads the sun's shadow and the fog -- the contract <see cref="VkDefBindFill"/> implements. A
     /// stage that decorates one not listed here is a descriptor the host leaves unwritten.</summary>
     private static readonly (VkBindKind Kind, uint[] Bindings)[] VkDefContract =
     [
-        (VkBindKind.UniformBlock, [UboSlots.Pass, UboSlots.ProbeSh, UboSlots.Deferred, VkGlsl.LooseBinding, UboSlots.Impulses]),
+        (VkBindKind.UniformBlock, [UboSlots.Pass, UboSlots.ProbeSh, UboSlots.Deferred, UboSlots.Loose, UboSlots.Impulses]),
         (VkBindKind.StorageBlock, [SsboSlots.Draw, SsboSlots.DrawIdx, SsboSlots.Lights, SsboSlots.ClusterCount,
                                    SsboSlots.ClusterIdx, SsboSlots.Movers, SsboSlots.Chart,
                                    SsboSlots.DeferredStats, SsboSlots.Air]),
@@ -76,16 +76,17 @@ public sealed unsafe partial class AlloyRenderer
                   && !up.Contains("fragReact", StringComparison.Ordinal),
             "the air dust stage stores into rgba16f/rg32f block images the lay-over stage samples without stamping a reactive mask, the formats the pass allocates");
 
-        foreach ((string Ref, string? Define, string Label) s in (ReadOnlySpan<(string, string?, string)>)
-                 [(DeferredLights.ShdCs, null, "deferred walk"), (DeferredLights.ShdCs, "CX_FILM_PASS 1", "deferred film"),
-                  (ShdDefSunCs, null, "deferred sun"),
-                  (ShdOitFolCs, null, "oit foliage light"),
-                  (ShdOitFolCs, VkDefWave, "oit foliage light (wave)"),
-                  (DeferredShadows.ShdCs, null, "deferred shadow record"),
-                  (MoverDebt.ShdCs, null, "mover debt"), (MoverDebt.ApplyCs, null, "mover debt apply"),
-                  (AirScene.ShdCs, VkAirDiv, "air dust")])
+        foreach ((byte Pass, uint Slot, bool Wave, string Label) s in (ReadOnlySpan<(byte, uint, bool, string)>)
+                 [(RustHost.PassDeferred, RustHost.DefSlotWalk, false, "deferred walk"), (RustHost.PassDeferred, RustHost.DefSlotFilm, false, "deferred film"),
+                  (RustHost.PassDeferred, RustHost.DefSlotSun, false, "deferred sun"),
+                  (RustHost.PassOit, RustHost.OitSlotFoliage, false, "oit foliage light"),
+                  (RustHost.PassOit, RustHost.OitSlotFoliageWave, true, "oit foliage light (wave)"),
+                  (RustHost.PassDeferred, RustHost.DefSlotShadow, false, "deferred shadow record"),
+                  (RustHost.PassDeferred, RustHost.DefSlotDebt, false, "mover debt"),
+                  (RustHost.PassOwned, (uint)ProgOwned.MoverApply, false, "mover debt apply"),
+                  (RustHost.PassAir, RustHost.AirSlotDust, false, "air dust")])
         {
-            if (VkDefText(s.Ref, s.Define, s.Label, log) is not ({ } t, { } src)) { check.Expect(false, $"{s.Label}: its record contract holds"); continue; }
+            VkProgramText t = SlotPrograms.Text(s.Pass, s.Slot, new ProgAt(Wave: s.Wave), live: true);
             if (t.Error != null) { check.Expect(false, $"{s.Label} translates -- {t.Error}"); continue; }
             byte[]? spirv = VulkanToolchain.Compile(VkBackend.Translate(t.Cs), s.Label, ShaderStage.Compute, out string e);
             check.Expect(spirv != null, $"{s.Label} compiles for Vulkan -- {e}");
@@ -95,16 +96,16 @@ public sealed unsafe partial class AlloyRenderer
                 if (o.Set != 0) continue;
                 uint[]? listed = Array.Find(VkDefContract, r => r.Kind == o.Kind).Bindings;
                 check.Expect(listed != null && Array.IndexOf(listed, o.Binding) >= 0,
-                    $"{s.Label}: {o.Name} declares {o.Kind} binding {o.Binding}, which VkDefBindSet has no row for");
+                    $"{s.Label}: {o.Name} declares {o.Kind} binding {o.Binding}, which VkDefBindFill has no row for");
             }
             // the apply stage walks no light, and the air dust stage reads the lamps from its own buffer, so the lighting libraries' loose terms are not its to carry
-            if (s.Ref is MoverDebt.ApplyCs or AirScene.ShdCs) continue;
+            if (s.Pass is RustHost.PassOwned or RustHost.PassAir) continue;
             var names = new List<string>(t.Loose.Count);
             foreach (VkLoose u in t.Loose) names.Add(u.Name);
-            var block = VkSpirv.Block(spirv, 0, VulkanToolchain.UniformBase + VkGlsl.LooseBinding, names);
+            var block = RustHost.SpirvUniformBlock(spirv, 0, VulkanToolchain.UniformBase + UboSlots.Loose, names);
             check.Expect(block is { } b && b.Members.Count == names.Count,
                 $"{s.Label}'s compiled loose block carries every one of the {names.Count} members the translator gathered");
-            if (s.Ref == ShdDefSunCs)
+            if (s is { Pass: RustHost.PassDeferred, Slot: RustHost.DefSlotSun })
             {
                 foreach (string term in (ReadOnlySpan<string>)["uMaterial", "uSunMedia"])
                     check.Expect(names.Contains(term), $"{s.Label}'s loose block carries {term}, which the per-frame fill writes");
@@ -112,7 +113,7 @@ public sealed unsafe partial class AlloyRenderer
                     $"{s.Label} reads the CxDeferred block the pass stages");
                 continue;
             }
-            if (s.Ref == ShdOitFolCs)
+            if (s.Pass == RustHost.PassOit)
             {
                 foreach (string term in (ReadOnlySpan<string>)["uLocalCubes", "uMaterial", "uLightOcc", "uLightVolMap", "uLightVolLive", "uWeather", "uWeatherLook", "uDisplayBlend", "uSkyTerm"])
                     check.Expect(names.Contains(term), $"{s.Label}'s loose block carries {term}, which the per-frame fill writes");
@@ -122,22 +123,19 @@ public sealed unsafe partial class AlloyRenderer
             }
             foreach (string term in (ReadOnlySpan<string>)["uLocalCubes", "uMaterial", "uLightOcc", "uLmMovers"])
                 check.Expect(names.Contains(term), $"{s.Label}'s loose block carries {term}, which the per-frame fill writes");
-            if (s.Ref == DeferredShadows.ShdCs)
+            if (s.Slot == RustHost.DefSlotShadow)
                 foreach (string term in (ReadOnlySpan<string>)["uRect", "uInvVp", "uProj", "uShSize", "uShRes"])
                     check.Expect(names.Contains(term), $"{s.Label}'s loose block carries {term}, which the per-frame fill writes");
             else
                 check.Expect(t.Opaques.Exists(o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Deferred),
                     $"{s.Label} reads the CxDeferred block the pass stages");
         }
-        foreach ((string Vs, string Fs, string? Define, string Label) g in (ReadOnlySpan<(string, string, string?, string)>)
-                 [(AirScene.PartVs, AirScene.PartFs, null, "air particles"),
-                  (AirScene.RibbonVs, AirScene.RibbonFs, null, "air ribbons"),
-                  ("cx_fullscreen_v", AirScene.DustUpFs, VkAirDiv, "air dust up")])
+        foreach ((ProgEffect Id, string Label) g in (ReadOnlySpan<(ProgEffect, string)>)
+                 [(ProgEffect.AirParticles, "air particles"),
+                  (ProgEffect.AirRibbons, "air ribbons"),
+                  (ProgEffect.AirDustUp, "air dust up")])
         {
-            string fsSrc = ShaderSource.Get(g.Fs + ".glsl");
-            if (g.Define != null) fsSrc = ShaderStages.WithDefine(fsSrc, g.Define);
-            VkProgramText gt = WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get(g.Vs + ".glsl")),
-                                                    ShaderResource.Tokens(fsSrc), VkPrograms.Units);
+            VkProgramText gt = SlotPrograms.Text(g.Id, log);
             check.Expect(gt.Error == null, $"{g.Label} translates -- {gt.Error}");
             if (gt.Error != null) continue;
             byte[]? vsSpv = VulkanToolchain.Compile(VkBackend.Translate(gt.Vs), g.Label + " vs", ShaderStage.Vertex, out string ve);
@@ -174,10 +172,9 @@ public sealed unsafe partial class AlloyRenderer
                      "the reflections' mirrors are the sizes Rust reads");
         check.Expect(RustHost.cxrs_alloy_hdr_space_abi_size() == (nuint)sizeof(RustAlloyHdrSpaceOut),
                      "the HDR colour-space bracket's mirror is the size Rust reads");
-        check.Expect(RustHost.cxrs_alloy_probe_abi_size(0) == (nuint)sizeof(RustAlloyProbeLayout)
-                  && RustHost.cxrs_alloy_probe_abi_size(1) == (nuint)sizeof(RustAlloyProbeFrame)
-                  && RustHost.cxrs_alloy_probe_abi_size(2) == (nuint)sizeof(RustAlloyProbeOut)
-                  && RustHost.cxrs_alloy_probe_abi_size(3) == (nuint)sizeof(RustAlloyProbeView),
+        check.Expect(RustHost.cxrs_alloy_probe_abi_size(0) == (nuint)sizeof(RustAlloyProbeFrame)
+                  && RustHost.cxrs_alloy_probe_abi_size(1) == (nuint)sizeof(RustAlloyProbeOut)
+                  && RustHost.cxrs_alloy_probe_abi_size(2) == (nuint)sizeof(RustAlloyProbeView),
                      "the environment probe's mirrors are the sizes Rust reads");
         log.Info(check.Ok ? "AlloyRenderer.VkDeferredSelfCheck: passed" : "AlloyRenderer.VkDeferredSelfCheck: FAILED");
     }

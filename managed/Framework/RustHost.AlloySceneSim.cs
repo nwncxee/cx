@@ -174,9 +174,6 @@ public static unsafe partial class RustHost
     private static extern uint cxrs_p18_scene_inputs_ghost_count();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_scene_inputs_stage();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p18_scene_inputs_try_begin_pass();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
@@ -199,7 +196,6 @@ public static unsafe partial class RustHost
     internal static void P18SceneInputsRevoke() => cxrs_p18_scene_inputs_revoke();
     internal static bool P18SceneInputsHasFading() => cxrs_p18_scene_inputs_has_fading() != 0;
     internal static int P18SceneInputsGhostCount() => (int)cxrs_p18_scene_inputs_ghost_count();
-    internal static int P18SceneInputsStage() => cxrs_p18_scene_inputs_stage();
     internal static int P18SceneInputsTryBeginPass() => cxrs_p18_scene_inputs_try_begin_pass();
     internal static void P18SceneInputsMarkPassDone() => cxrs_p18_scene_inputs_mark_pass_done();
 
@@ -270,16 +266,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_scene_unseen_parse_look(
         byte* srcPtr, nuint srcLen, RustP18UnseenLookParsed* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p18_scene_target_override_classify(
-        byte* textPtr, nuint textLen, byte hasStd, byte* stdPtr, nuint stdLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_scene_target_shape_sd_box(Vector3* p, Vector3* b);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_scene_target_shape_sd_cone(Vector2* w, float sinA, float cosA, float h);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern float cxrs_p18_scene_target_shape_distance(
@@ -357,22 +343,6 @@ public static unsafe partial class RustHost
             cxrs_p18_scene_unseen_parse_look(p, (nuint)utf8.Length, &res);
         return res;
     }
-
-    internal static byte P18SceneTargetOverrideClassify(string text, string? standard)
-    {
-        byte[] tb = string.IsNullOrEmpty(text) ? [] : Encoding.UTF8.GetBytes(text);
-        byte[] sb = string.IsNullOrEmpty(standard) ? [] : Encoding.UTF8.GetBytes(standard);
-        fixed (byte* tp = tb)
-        fixed (byte* sp = sb)
-            return cxrs_p18_scene_target_override_classify(
-                tp, (nuint)tb.Length, standard != null ? (byte)1 : (byte)0, sp, (nuint)sb.Length);
-    }
-
-    internal static float P18SceneTargetShapeSdBox(Vector3 p, Vector3 b)
-        => cxrs_p18_scene_target_shape_sd_box(&p, &b);
-
-    internal static float P18SceneTargetShapeSdCone(Vector2 w, float sinA, float cosA, float h)
-        => cxrs_p18_scene_target_shape_sd_cone(&w, sinA, cosA, h);
 
     internal static float P18SceneTargetShapeDistance(
         int shape, Vector3 world, Vector3 caster, Vector3 cursor,

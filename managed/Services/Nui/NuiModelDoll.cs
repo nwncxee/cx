@@ -60,7 +60,6 @@ internal static unsafe class NuiModelDoll
         public bool Rendered, Claimed;
         public ModelLight Light = NuiModelLook.EngineLight;
         public readonly NuiModelGear.GearState Gear = new();
-        public readonly NuiImageSpot.Spot Spot = new();
         public ModelSlot(int index) => Index = index;
     }
 

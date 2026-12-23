@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Text.RegularExpressions;
 using CX.Engine;
 using CX.Framework;
 using CX.Graphics;
@@ -45,9 +44,6 @@ internal static unsafe partial class GrassField
         internal Loc L;
         internal AlloyRenderer.FeatLoc F;
     }
-
-    /// <summary>The two graphics stages: the cards and the procedural blades.</summary>
-    internal enum VkStage { Cards, Blades }
 
     /// <summary>The indirect commands: blades near and far, then a card slot each; four words a command.</summary>
     internal const int VkCmds = Cmds;
@@ -216,93 +212,32 @@ internal static unsafe partial class GrassField
     /// <summary>Does this frame take the ground copy: the root tint, or any blade?</summary>
     internal static bool VkWantsGround(in VkFrame f) => Grass.GTint.V > 0f || f.BladeNear + f.BladeFar > 0;
 
-    /// <summary>Stage <paramref name="k"/>'s two texts as GL's build makes them -- the overridable pair, rebuilt from the
-    /// embedded text when an override still encodes to display space -- before the compile-time splice. The sky view
-    /// stays in: a Vulkan stage has the units GL's <c>WithSkyView</c> checks for.</summary>
-    internal static (string Vs, string Fs) VkTexts(VkStage k, ExtenderLog? log, bool embeddedOnly = false)
-    {
-        string what = $"GrassField Vulkan {k}";
-        if (k == VkStage.Blades)
-        {
-            string bvs = ShaderStages.Source(ShdBladeVs), bfs = ShaderStages.Source(ShdBladeFs);
-            if (embeddedOnly) return (bvs, bfs);
-            ShaderTexts.Pair(ShdBladeVs, bvs, ShdBladeFs, bfs, log, what, out string v, out string f);
-            if (!ShaderContract.LinearSafe(f)) { AlloyRenderer.NotePassShaderFallback(what); return (bvs, bfs); }
-            return (v, f);
-        }
-        string fs = EmbeddedFs, vs = ShaderStages.Source(ShdGrassVs);
-        if (embeddedOnly) return (vs, fs);
-        ShaderTexts.Pair(ShdGrassVs, vs, ShdGrassFs, fs, log, what, out string gv, out string gf);
-        if (!(ShaderContract.LinearSafe(gf) && RendererContract.SlotSafe(gf, "uTex"))) { AlloyRenderer.NotePassShaderFallback(what); gv = GrassVs; gf = fs; }
-        return (gv, gf);
-    }
-
-    /// <summary>Stage <paramref name="k"/>'s depth pair: the colour pair's vertex text with its light rig compiled out,
-    /// so an override sways both alike, over the depth stage; the velocity arm compiled into both when
-    /// <paramref name="motion"/>, null when that vertex text does not put last frame's blade back.</summary>
-    internal static (string Vs, string Fs)? VkDepthTexts(VkStage k, bool motion, ExtenderLog? log, bool embeddedOnly = false)
-    {
-        (string v, _) = VkTexts(k, log, embeddedOnly);
-        string f = k == VkStage.Blades ? BladeDepthFs : GrassDepthFs;
-        if (motion && !ShaderContract.SwaySafe(v)) return null;
-        v = ShaderStages.WithDefine(v, UnlitOn);
-        return motion ? (ShaderStages.WithDefine(v, MotionOn), ShaderStages.WithDefine(f, MotionOn)) : (v, f);
-    }
-
-    /// <summary>The samplers the grass stages declare without a binding, on the units GL's build gives them.</summary>
-    internal static readonly IReadOnlyDictionary<string, uint> VkUnits = new Dictionary<string, uint>(VkPrograms.Units)
-    {
-        ["uPushTex"] = PushUnit, ["uGround"] = TextureSlots.GrassGround, ["uSunDynShadow"] = TextureSlots.SunShadowDynGrass,
-    };
-
-    private static readonly Regex VkAttrib = new(@"layout\(location = [0-4]\) in vec[234] (aPos|aUV|iPos|iParam|iNrm);[^\n]*\n");
-
-    /// <summary><paramref name="vs"/> with its vertex inputs replaced: the three instance vec4 read from the scatter's
-    /// records at the instance index (its region's first record plus the instance), the card template's position and
-    /// cell uv from the same corner table <see cref="EnsureBuffers"/> uploads for GL.</summary>
-    internal static string VkInstanced(string vs)
-    {
-        var sb = new System.Text.StringBuilder();
-        sb.Append($"layout(std430, binding = {SsboSlots.GrassInst}) readonly buffer CxGrassInst {{ vec4 uGrassInst[]; }};\n");
-        sb.Append($"#define iPos uGrassInst[gl_InstanceIndex * {InstFloats / 4}]\n");
-        sb.Append($"#define iParam uGrassInst[gl_InstanceIndex * {InstFloats / 4} + 1]\n");
-        sb.Append($"#define iNrm uGrassInst[gl_InstanceIndex * {InstFloats / 4} + 2]\n");
-        sb.Append("const vec3 cxGrassTpl[6] = vec3[6](");
-        for (int i = 0; i < 6; i++)
-            sb.Append(System.FormattableString.Invariant($"{(i > 0 ? ", " : "")}vec3({Corner[i * 3]:0.0}, {Corner[i * 3 + 1]:0.0}, {Corner[i * 3 + 2]:0.0})"));
-        sb.Append(");\n");
-        sb.Append("#define aPos (cxGrassTpl[gl_VertexID % 6].x * (gl_VertexID < 6 ? vec3(0.5, 0.0, 0.0) : vec3(0.0, 0.5, 0.0)) "
-                + "+ vec3(0.0, 0.0, cxGrassTpl[gl_VertexID % 6].y))\n");
-        sb.Append("#define aUV vec2(cxGrassTpl[gl_VertexID % 6].z, cxGrassTpl[gl_VertexID % 6].y)\n");
-        bool first = true;
-        return VkAttrib.Replace(vs, _ =>
-        {
-            if (!first) return "";
-            first = false;
-            return sb.ToString();
-        });
-    }
-
     /// <summary>Off-device: the Vulkan vertex text keeps no vertex input and reads every attribute GL's VAO feeds.
     /// Oracle: the embedded GLSL text, whose declarations are matched and whose reads are kept.</summary>
     [SelfCheckSuite(SuitePhase.BeforeServices)]
     internal static void VkSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "GrassField.VkSelfCheck");
-        string cards = VkInstanced(ShaderStages.Source(ShdGrassVs)), blades = VkInstanced(ShaderStages.Source(ShdBladeVs));
+        string cards = SlotPrograms.Gl(ProgId.Grass, null, embeddedOnly: true).Vs, blades = SlotPrograms.Gl(ProgId.GrassBlade, null, embeddedOnly: true).Vs;
         check.Expect(!cards.Contains(" in vec4 iPos;") && !cards.Contains(" in vec3 aPos;") && !cards.Contains(" in vec2 aUV;"),
             "the card stage declares no vertex input on Vulkan");
         check.Expect(!blades.Contains(" in vec4 iNrm;") && blades.Contains("#define iNrm uGrassInst[gl_InstanceIndex * 3 + 2]"),
             "the blade stage reads its record by instance");
         check.Expect(cards.Contains("vec3(-1.0, 0.0, 0.0), vec3(1.0, 0.0, 1.0), vec3(1.0, 1.0, 1.0)"),
             "the template's first three corners as (side, z, u)");
+        // Rust writes the inputs: they have to read what the scatter here writes, where the pass binds it.
+        string corners = "", stride = $"gl_InstanceIndex * {InstFloats / 4}";
+        for (int i = 0; i < 6; i++)
+            corners += FormattableString.Invariant($"{(i > 0 ? ", " : "")}vec3({Corner[i * 3]:0.0}, {Corner[i * 3 + 1]:0.0}, {Corner[i * 3 + 2]:0.0})");
+        check.Expect(cards.Contains($"layout(std430, binding = {SsboSlots.GrassInst}) readonly buffer CxGrassInst") && cards.Contains($"uGrassInst[{stride} + 1]")
+                  && cards.Contains(corners),
+            "the records' binding and stride and the template's corners are the pass's own");
         check.Expect(cards.Contains("vCellUv = aUV;") && blades.Contains("vec3 root = iPos.xyz;"), "the reads stay as GL wrote them");
         check.Expect(GrassVmain.Contains("#ifndef CX_GRASS_UNLIT\n    if (uVLit != 0)") && BladeVmain.Contains("#ifndef CX_GRASS_UNLIT\n    if (uVLit != 0)"),
             "both vertex mains compile the light rig out under the unlit define");
         bool unlit = true;
-        foreach (VkStage k in (ReadOnlySpan<VkStage>)[VkStage.Cards, VkStage.Blades])
-            foreach (bool motion in (ReadOnlySpan<bool>)[false, true])
-                unlit &= VkDepthTexts(k, motion, null)?.Vs.Contains("#define CX_GRASS_UNLIT 1\n") == true;
+        foreach (ProgId id in (ReadOnlySpan<ProgId>)[ProgId.GrassDepth, ProgId.GrassBladeDepth, ProgId.GrassMotion, ProgId.GrassBladeMotion])
+            unlit &= SlotPrograms.Gl(id, null).Vs.Contains("#define CX_GRASS_UNLIT 1\n");
         check.Expect(unlit, "every depth and velocity variant's vertex stage takes the unlit define");
         // A blade past uShade is still sun-shadowed: its root asks once in the vertex stage, and the fragment
         // stage falls back to that answer instead of to "lit" (which left a far field bright on shadowed ground).

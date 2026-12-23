@@ -368,13 +368,6 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>A pass's name for <see cref="Step"/>; only reached under <c>alloy.gpudebug=1</c>.</summary>
     internal static string PassName(PassId id) => FramePump.Debug ? id.ToString() : "";
 
-    /// <summary>Ticks the zones <see cref="FrameZones.Zone.Passes"/> subtracts have taken this frame, so a pass
-    /// row can subtract the same ones and mean self time.</summary>
-    private static long PassChildTicks
-        => FrameZones.Ticks(FrameZones.Zone.Issue) + FrameZones.Ticks(FrameZones.Zone.Cull)
-         + FrameZones.Ticks(FrameZones.Zone.Post) + FrameZones.Ticks(FrameZones.Zone.Probe)
-         + FrameZones.Ticks(FrameZones.Zone.Lightmap);
-
     /// <summary><c>/alloy blenddepth</c>: the blended class's depth sweep (default on) -- the A/B for a
     /// translucent surface water or an additive effect draws over.</summary>
     private static bool _blendDepth => Renderer.BlendDepth.V;

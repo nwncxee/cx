@@ -8,6 +8,7 @@ pub mod renderer_host;
 pub mod renderer_scene;
 pub mod scene;
 pub mod seam;
+pub mod shader;
 pub mod sims;
 pub mod sky;
 pub mod tails;

@@ -12,12 +12,6 @@ namespace CX.Alloy;
 /// </summary>
 internal static partial class BehaviorMath
 {
-    /// <summary>The engine's own degree/radian constants (<c>DegToRad</c> @0x5b3100 and the literal
-    /// <c>57.295776</c> its Euler extractors multiply by) -- not <c>180/pi</c> to the last bit.</summary>
-    internal const float Deg2Rad = 0.017453292f;
-    /// <inheritdoc cref="Deg2Rad"/>
-    internal const float Rad2Deg = 57.295776f;
-
     internal static readonly Quat Identity = new() { W = 1f, X = 0f, Y = 0f, Z = 0f };
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -70,7 +64,4 @@ internal static partial class BehaviorMath
 
     /// <summary><c>Yaw(Vector const&amp;)</c> @0x5b6cc0 -- bearing in degrees (<c>+Y = 0</c>, <c>+X = -90</c>).</summary>
     internal static float YawOf(in Vector3 v) => RustHost.P17AsBehYawOf(v);
-
-    /// <summary><c>cross(Vector const&amp;, Vector const&amp;)</c> @0x5b3aa0, for the navigate solver's strafe axis.</summary>
-    internal static Vector3 Cross(in Vector3 a, in Vector3 b) => RustHost.P17AsBehCross(a, b);
 }

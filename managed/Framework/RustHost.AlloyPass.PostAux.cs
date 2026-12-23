@@ -34,7 +34,7 @@ public static unsafe partial class RustHost
     /// <summary><c>cx_alloy::PASS_POST_AUX</c>.</summary>
     internal const byte PassPostAux = 31;
     /// <summary><c>cx_alloy::post_aux::SLOT_*</c>.</summary>
-    internal const byte PostAuxTaa = 0, PostAuxCover = 1, PostAuxSkyFog = 2, PostAuxDofSky = 3;
+    internal const byte PostAuxTaa = 0, PostAuxCover = 1, PostAuxSkyFog = 2, PostAuxDofSky = 3, PostAuxMovie = 4;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern byte cxrs_alloy_post_aux_record(nint dev, RustAlloyPostAuxFrame* frame, RustAlloyResolveOut* output);

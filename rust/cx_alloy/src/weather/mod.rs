@@ -26,7 +26,7 @@ use cx_vk::types::{BufferDescFfi, BufferId, BufferUse, CopyBufferCmd, MemoryKind
 use crate::device::{Made, PassDevice, Program, ProgramKind};
 use crate::{encoded, status};
 
-/// The one program slot, its bit in [`WeatherBegin::need`] and the `slot` of `cxrs_alloy_program_load`.
+/// The one program slot, its bit in [`WeatherBegin::need`] and the `slot` of `cxrs_prog_load`.
 pub const SLOT_CULL: u8 = 0;
 
 /// The bytes of one kept drop's record: five vec4s (`CxWxPlace`).

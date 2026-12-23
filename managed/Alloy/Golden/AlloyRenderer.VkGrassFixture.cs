@@ -60,7 +60,7 @@ public sealed unsafe partial class AlloyRenderer
         try
         {
             if (!VkFixtureEnsure(vk, side, side, log)) { why = "the colour pass refused"; return null; }
-            p = VkBuild(vk, WorldDepth.Translate(GrassFixtureVs(), GrassFixtureFs, new Dictionary<string, uint>()), "golden grass", false, log);
+            p = VkProgOf(vk, SlotPrograms.Pair(vk, "golden grass", GrassFixtureVs(), GrassFixtureFs, new Dictionary<string, uint>()), lit: false);
             if (p == null) { why = "the fixture program was refused"; return null; }
             var cmds = new GrassFixtureCmd[GrassFixturePlan.Length];
             uint first = 0;
@@ -186,12 +186,12 @@ public sealed unsafe partial class AlloyRenderer
                 : [(q.X0, -0.5f), (q.X1, -0.5f), (q.X1, 0.5f), (q.X0, -0.5f), (q.X1, 0.5f), (q.X0, 0.5f)];
             foreach ((float x, float y) in corners) at.Add($"vec3({G(x)}, {G(y)}, {G(q.Z)})");
         }
-        return VkGlsl.Version + $"const vec3 cxPos[{at.Count}] = vec3[]({string.Join(", ", at)});\n"
+        return ShaderStages.Version + $"const vec3 cxPos[{at.Count}] = vec3[]({string.Join(", ", at)});\n"
              + "void main() { gl_Position = vec4(cxPos[gl_VertexID], 1.0); }\n";
     }
 
     private static string G(float v) => v.ToString("0.0###", System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>The fixture's fragment stage: the quad's colour.</summary>
-    private const string GrassFixtureFs = VkGlsl.Version + "uniform vec4 uTint;\nout vec4 cxOut;\nvoid main() { cxOut = uTint; }\n";
+    private const string GrassFixtureFs = ShaderStages.Version + "uniform vec4 uTint;\nout vec4 cxOut;\nvoid main() { cxOut = uTint; }\n";
 }

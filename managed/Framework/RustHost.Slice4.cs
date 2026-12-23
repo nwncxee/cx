@@ -37,13 +37,6 @@ internal struct RustCursorHold
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustCursorKey
-{
-    internal int DownA, DownB;
-    internal byte Free;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustTabCandidate
 {
     internal uint Id;
@@ -128,23 +121,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_cursor_hold_end(RustCursorHold* st);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_cursor_key_init(RustCursorKey* @out);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_cursor_key_reset(RustCursorKey* st);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_cursor_key_feed(
-        RustCursorKey* st, byte evKind, int code, byte repeat,
-        byte gateOpen, byte modeValid, int boundA, int boundB, byte altToggle, byte isModifier);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_cursor_key_freed(RustCursorKey* st, byte modeValid, byte altToggle);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_cursor_key_is_alt_name(byte* ptr, nuint len);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_tab_target_click(
@@ -310,43 +286,6 @@ public static unsafe partial class RustHost
     internal static int CursorHoldEnd(ref RustCursorHold st)
     {
         fixed (RustCursorHold* p = &st) return cxrs_cursor_hold_end(p);
-    }
-
-    internal static void CursorKeyInit(ref RustCursorKey st)
-    {
-        fixed (RustCursorKey* p = &st) cxrs_cursor_key_init(p);
-    }
-
-    internal static void CursorKeyReset(ref RustCursorKey st)
-    {
-        fixed (RustCursorKey* p = &st) cxrs_cursor_key_reset(p);
-    }
-
-    internal static bool CursorKeyFeed(
-        ref RustCursorKey st, byte evKind, int code, byte repeat,
-        bool gateOpen, bool modeValid, int boundA, int boundB, bool altToggle, bool isModifier)
-    {
-        fixed (RustCursorKey* p = &st)
-            return cxrs_cursor_key_feed(
-                       p, evKind, code, repeat,
-                       gateOpen ? (byte)1 : (byte)0,
-                       modeValid ? (byte)1 : (byte)0,
-                       boundA, boundB,
-                       altToggle ? (byte)1 : (byte)0,
-                       isModifier ? (byte)1 : (byte)0) != 0;
-    }
-
-    internal static bool CursorKeyFreed(in RustCursorKey st, bool modeValid, bool altToggle)
-    {
-        fixed (RustCursorKey* p = &st)
-            return cxrs_cursor_key_freed(p, modeValid ? (byte)1 : (byte)0, altToggle ? (byte)1 : (byte)0) != 0;
-    }
-
-    internal static bool CursorKeyIsAltName(string name)
-    {
-        if (name.Length == 0) return false;
-        byte[] b = Encoding.UTF8.GetBytes(name);
-        fixed (byte* p = b) return cxrs_cursor_key_is_alt_name(p, (nuint)b.Length) != 0;
     }
 
     internal static byte TabTargetClick(

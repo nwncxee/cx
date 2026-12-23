@@ -57,10 +57,10 @@ internal static partial class GpuGolden
 
         // Verify Lit, LitBlended, and Fullbright expose uDisplayBlend in their translated Vulkan stages, while
         // LitDeferred compiles it out of the G-buffer writer.
-        VkProgramText lit = VkPrograms.Text(VkPrograms.Id.Lit, log, embeddedOnly: true);
-        VkProgramText litBlended = VkPrograms.Text(VkPrograms.Id.LitBlended, log, embeddedOnly: true);
-        VkProgramText litDeferred = VkPrograms.Text(VkPrograms.Id.LitDeferred, log, embeddedOnly: true);
-        VkProgramText fullbright = VkPrograms.Text(VkPrograms.Id.Fullbright, log, embeddedOnly: true);
+        VkProgramText lit = SlotPrograms.Text(ProgId.Lit, log, embeddedOnly: true);
+        VkProgramText litBlended = SlotPrograms.Text(ProgId.LitBlended, log, embeddedOnly: true);
+        VkProgramText litDeferred = SlotPrograms.Text(ProgId.LitDeferred, log, embeddedOnly: true);
+        VkProgramText fullbright = SlotPrograms.Text(ProgId.Fullbright, log, embeddedOnly: true);
         check.Expect(lit.Error == null && lit.Fs.Contains("if (uDisplayBlend != 0) outC.rgb = CxDisplay(outC.rgb);", StringComparison.Ordinal),
                      "Lit forward stage carries the uDisplayBlend display-space encode");
         check.Expect(litBlended.Error == null && litBlended.Fs.Contains("if (uDisplayBlend != 0) outC.rgb = CxDisplay(outC.rgb);", StringComparison.Ordinal),
@@ -76,7 +76,7 @@ internal static partial class GpuGolden
 
     private static void DisplayBlendSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        bool space = AlloyRenderer.VkHdrSpaceReady(vk, log);
+        bool space = AlloyRenderer.VkHdrSpaceReady(vk);
         byte[]? vsSpv = VulkanToolchain.Compile(BlendVs, "golden disp blend vs", ShaderStage.Vertex, out string ve);
         byte[]? fsSpv = VulkanToolchain.Compile(DisplayBlendFs, "golden disp blend fs", ShaderStage.Fragment, out string fe);
         ShaderId vs = vsSpv == null ? default : vk.CreateShader(ShaderStage.Vertex, vsSpv, "golden disp blend vs");

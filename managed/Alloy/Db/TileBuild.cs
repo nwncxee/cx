@@ -20,10 +20,6 @@ public static partial class TileBuild
     /// <summary>The engine's own border ring (<c>CNWCArea::LoadBorder</c> walks -5..-1 and dim..dim+4).</summary>
     public const int EngineRing = 5;
 
-    /// <summary>Reveal factors per second: the <c>DeltaT * 4.0</c> of the fog-of-war step in the BSP visitor
-    /// (@0x481000), the same rate the two fade buckets move at.</summary>
-    private const float RevealRate = 4f;
-
     /// <summary><c>tilefade 1</c> -- the class <c>CheckFadePlane</c> @0x47bf30 tests. 2 is the cap and 4 the
     /// no-shadow class; <c>ProcessStaticParts</c> files those two in side lists instead.</summary>
     private const int TileFadeFades = 1;

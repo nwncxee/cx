@@ -245,7 +245,6 @@ internal static partial class FluidWater
     internal const int MaxWaterfalls = 8;
     internal const int FlowModeWaterfall = 4;
     internal const uint WfCandExplicitWaterfall = 1u << 0;
-    internal const uint WfCandExplicitOptOut = 1u << 1;
     internal const uint WfCandHasWaterClass = 1u << 2;
     internal const uint WfCandAnimUv = 1u << 3;
     internal const uint WfCandSoftAlpha = 1u << 4;
@@ -253,8 +252,6 @@ internal static partial class FluidWater
     internal const uint WfCandRejectEmissive = 1u << 6;
     internal const uint WfCandIsTile = 1u << 7;
     internal const uint WfCandMixedWaterMesh = 1u << 8;
-    internal const uint WfMatchHasUpper = 1u << 0;
-    internal const uint WfMatchHasLower = 1u << 1;
     internal const uint WfMatchSoftAlpha = 1u << 2;
     internal const uint WfMatchIsLip = 1u << 3;
     internal const uint WfMatchCapturedNonWater = 1u << 4;
@@ -265,10 +262,8 @@ internal static partial class FluidWater
     internal const int NsGridSize = 256;
     internal const int MaxParticles = 8192;
     internal const float FixedDt = 1f / 60f;
-    internal const int MaxSubstepsCap = 3;
     internal const int FlagReset = 1, FlagSplashes = 2, FlagFftReady = 4, FlagObsReady = 8, FlagFftReset = 16, FlagNsReady = 32;
     internal const float ObsZBelowM = 6f, ObsZAboveM = 10f;
-    internal const float ObsSlabAboveM = 0.60f;
     internal const float ObsWorldSpanM = 128f;
     private const float ObsAreaLockMaxExtentM = 112f;
     private const float ObsRecenterDriftM = 10f;
@@ -279,7 +274,6 @@ internal static partial class FluidWater
     internal const string ShdFftHCs = "cx_flfft_h_cs";
     internal const string ShdFftVCs = "cx_flfft_v_cs";
     internal const string ShdFftPackCs = "cx_flfft_pack_cs";
-    internal const string ShdObsVs = "cx_flobs_v";
     internal const string ShdObsFs = "cx_flobs_f";
     internal const string ShdObsCs = "cx_flobs_cs";
     internal const string ShdObsDiffCs = "cx_flobs_diff_cs";
@@ -293,13 +287,9 @@ internal static partial class FluidWater
     internal const string ShdRipCs = "cx_flrip_cs";
     internal const string ShdWetCs = "cx_flwet_cs";
     internal const string ShdPartCs = "cx_flpart_cs";
-    /// <summary>Linear drying duration (seconds) for wave-washed and splash-soaked ground in <c>cx_flwet_cs</c>.</summary>
-    internal const float GroundWetDrySeconds = 60f;
-    internal const string ShdPartVs = "cx_flpart_vs";
     internal const string ShdPartFs = "cx_flpart_fs";
     internal const string ShdWaterVs = "cx_flwater_vs";
     internal const string ShdWaterFs = "cx_flwater_fs";
-    internal const string ShdUnderFs = "cx_flunder_fs";
 
     private const float MinPlayerSpeed = 0.15f;
     private const float MaxPlayerStep = 6f;

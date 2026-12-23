@@ -31,13 +31,6 @@ internal struct RustDrawAppendPlan
     private byte _p0, _p1, _p2, _p3, _p4, _p5;
 }
 
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustPlacementRecord
-{
-    public ushort X, Y, W, H;
-    public byte Placed, HasW, HasH, Pad;
-}
-
 [InlineArray(32)]
 internal struct RustAttnOwners32
 {
@@ -143,18 +136,6 @@ public static unsafe partial class RustHost
     private static extern void cxrs_ui_host_call_nk_next(float aa);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_ui_host_swap_hooked();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_ui_host_nk_hooked();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_ui_host_view_hooked();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_ui_host_ttf_guard_hooked();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_ui_host_owe_hand_back();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -243,9 +224,6 @@ public static unsafe partial class RustHost
     internal const byte UiAnchorModeBottomRight = 9;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_ui_anchor_detect(float x, float y, float w, float h, float vw, float vh);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_ui_anchor_capture(
         byte mode, float x, float y, float w, float h, float vw, float vh,
         byte* outAnchor, float* outOx, float* outOy);
@@ -282,12 +260,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_ui_host_placement_resolve_pos(
         int vw, int vh, float w, float h, byte placed,
         float storedX, float storedY, float defX, float defY, float* outX, float* outY);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_ui_host_placement_encode(RustPlacementRecord* rec, byte* outBuf, nuint cap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_ui_host_placement_decode(byte* buf, nuint len, RustPlacementRecord* outRec);
 
     // ---- 4. UiDrawList / VertexBatch / QuadVerts ----
 
@@ -447,10 +419,6 @@ public static unsafe partial class RustHost
 
     internal static void UiHostCallSwapOrig(IntPtr window) => cxrs_ui_host_call_swap_orig(window);
     internal static void UiHostCallNkNext(float aa) => cxrs_ui_host_call_nk_next(aa);
-    internal static bool UiHostSwapHooked => cxrs_ui_host_swap_hooked() != 0;
-    internal static bool UiHostNkHooked => cxrs_ui_host_nk_hooked() != 0;
-    internal static bool UiHostViewHooked => cxrs_ui_host_view_hooked() != 0;
-    internal static bool UiHostTtfGuardHooked => cxrs_ui_host_ttf_guard_hooked() != 0;
 
     internal static void UiHostOweHandBack() => cxrs_ui_host_owe_hand_back();
     internal static bool UiHostHandBackOwed => cxrs_ui_host_hand_back_owed() != 0;
@@ -565,9 +533,6 @@ public static unsafe partial class RustHost
         x = lx; y = ly;
     }
 
-    internal static byte UiAnchorDetect(float x, float y, float w, float h, float vw, float vh)
-        => cxrs_ui_anchor_detect(x, y, w, h, vw, vh);
-
     internal static void UiAnchorCapture(
         byte mode, float x, float y, float w, float h, float vw, float vh,
         out byte anchor, out float ox, out float oy)
@@ -585,24 +550,6 @@ public static unsafe partial class RustHost
         float lx = 0f, ly = 0f;
         cxrs_ui_anchor_resolve(anchor, ox, oy, w, h, vw, vh, clamp ? (byte)1 : (byte)0, &lx, &ly);
         x = lx; y = ly;
-    }
-
-    internal static int UiHostPlacementEncode(in RustPlacementRecord rec, Span<byte> outBuf)
-    {
-        fixed (RustPlacementRecord* rp = &rec)
-        fixed (byte* bp = outBuf)
-            return (int)cxrs_ui_host_placement_encode(rp, bp, (nuint)outBuf.Length);
-    }
-
-    internal static bool UiHostPlacementDecode(ReadOnlySpan<byte> buf, out RustPlacementRecord rec)
-    {
-        RustPlacementRecord r = default;
-        fixed (byte* bp = buf)
-        {
-            bool ok = cxrs_ui_host_placement_decode(bp, (nuint)buf.Length, &r) != 0;
-            rec = r;
-            return ok;
-        }
     }
 
     internal static bool UiHostDrawAppendPlan(

@@ -1,14 +1,16 @@
 //! The sky-visibility bake on Vulkan (`PassId.SkyMap`): the overhead depth view the caster flush rendered becomes,
 //! in one compute dispatch, the 1024^2 Rg16F map the lit stage reads as `uSkyMap` -- the column's top surface and
 //! the share of the sky it sees. Once per area, and again when the static set changes. The C# side
-//! (`managed/Alloy/AlloyRenderer.VkSkyView.cs`) translates and compiles `cx_skybake` (its `.shd` override, then
-//! the embedded stage), reflects its loose block into a [`SkyLayout`], hands both to [`SkyViewState::load_program`],
-//! and splices what [`SkyViewState::record`] encodes after the shadow flush.
+//! (`managed/Alloy/AlloyRenderer.VkSkyView.cs`) asks for the program and splices what [`SkyViewState::record`] encodes
+//! after the shadow flush.
 //!
 //! Decisions that are integers live in `cx_core::alloy::pass::sky_view` (Verus); this file owns the map, the
 //! block buffer, the pipeline and the recording.
 
 use cx_core::alloy::pass::sky_view::{BLOCK_CAP, MAP_SIZE, block_fits, groups, member_fits};
+use cx_core::graphics::vk::glsl::types::{
+    BIND_SAMPLED, BIND_STORAGE_IMAGE, BIND_UNIFORM_BLOCK, GLSL_LOOSE_BINDING as LOOSE,
+};
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
 use cx_vk::error::Refusal;
@@ -21,6 +23,7 @@ use cx_vk::types::{
 use bytemuck::{Pod, Zeroable};
 
 use crate::device::{Made, PassDevice, Program, ProgramKind};
+use crate::programs::dispatch::{Offer, note};
 use crate::{encoded, status};
 
 /// The one program slot, and the bit it sets in [`SkyOut::need`].
@@ -28,7 +31,7 @@ pub const SLOT_BAKE: u8 = 0;
 const LABEL: &str = "vk sky bake";
 const BLOCK: usize = BLOCK_CAP as usize;
 
-/// Where the stage the shim compiled declares what the bake binds and fills (C# mirror `RustAlloySkyLayout`):
+/// Where the stage loaded declares what the bake binds and fills:
 /// the loose block's size and its three members' byte offsets (-1 = not declared), and the set-0 bindings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
@@ -53,6 +56,32 @@ pub struct SkyLayout {
 }
 
 impl SkyLayout {
+    /// What `o`'s stage declares. The counts run past what the arrays hold, so a stage it cannot bind whole is refused.
+    pub fn of(o: &Offer) -> Self {
+        let at = |name| o.layout.offset(o.declares, name);
+        let mut l = Self {
+            block_bytes: o.layout.bytes,
+            at_size: at("uSize"),
+            at_z: at("uSkyZ"),
+            at_fit: at("uSkyFit"),
+            loose_slot: -1,
+            ..Self::default()
+        };
+        for d in o.declares.opaques.iter().filter(|d| d.set == 0) {
+            match d.kind {
+                BIND_UNIFORM_BLOCK if d.binding == LOOSE => l.loose_slot = LOOSE as i32,
+                BIND_UNIFORM_BLOCK => note(&mut l.zero_slots, &mut l.zero_n, d.binding),
+                BIND_SAMPLED => note(&mut l.sampled_slots, &mut l.sampled_n, d.binding),
+                BIND_STORAGE_IMAGE => {
+                    l.storage_slot = d.binding;
+                    l.storage_n += 1;
+                }
+                _ => {}
+            }
+        }
+        l
+    }
+
     /// Can the pass fill and bind it: the counts within the arrays, a block it can upload, and each declared
     /// member whole inside it.
     pub fn usable(&self) -> bool {

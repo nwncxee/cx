@@ -21,9 +21,7 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>Per step: its label and the (knob index, value) pairs it sets over the restored baseline.</summary>
         public (string Label, (int K, string V)[] Set)[] Steps = [];
         public int Step, Frame;
-        public long T0, Start;
-        /// <summary>The hot-path census at the window's start: what the scene's movers did to the step, apart from the knob.</summary>
-        public long Hot0, Sph0, Eng0, Mov0;
+        public long Start;
         public double BaseFrame;
         /// <summary>Each step's WALL frame-time delta against the baseline, for the finish notice's three biggest
         /// savings. Wall time, not a GPU figure: on a capped display a saving becomes headroom and reads as zero

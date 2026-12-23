@@ -460,10 +460,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p19_tex_borrow_get_why(int etid);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern int cxrs_p19_tex_borrow_pre_ctx();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -688,22 +684,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p19_tex_dds_engine_uploads(byte fmt);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_tex_dds_channels_of(byte fmt);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_tex_dds_block_bytes(int channels);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern uint cxrs_p19_tex_dds_gl_format(byte fmt);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_dds_uploadable(byte fmt, byte ownsUploads, int probedMask);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -750,10 +730,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern int cxrs_p19_tex_load_kind_rank(int kind);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern int cxrs_p19_tex_load_pick_format(int k0, int k1, int k2, int k3);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -795,14 +771,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_load_entry_expired(byte overBudget, long drip, long entryDrip);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern long cxrs_p19_tex_raster_validate_tga_decode(int w, int h, int px, nuint dstLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tex_raster_validate_plt_decode(nuint pairsLen, nuint paletteLen, nuint rowsLen, nuint dstLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -1153,7 +1121,6 @@ public static unsafe partial class RustHost
     internal static bool P19TexBorrowAdd(int tid) => cxrs_p19_tex_borrow_add(tid) != 0;
     internal static long P19TexBorrowCount(int kind) => cxrs_p19_tex_borrow_count(kind);
     internal static bool P19TexBorrowHasWhy(int etid) => cxrs_p19_tex_borrow_has_why(etid) != 0;
-    internal static byte P19TexBorrowGetWhy(int etid) => cxrs_p19_tex_borrow_get_why(etid);
     internal static int P19TexBorrowPreCtx() => cxrs_p19_tex_borrow_pre_ctx();
     internal static bool P19TexBorrowRefreshed() => cxrs_p19_tex_borrow_refreshed() != 0;
     internal static void P19TexBorrowSetRefreshed(bool v) => cxrs_p19_tex_borrow_set_refreshed(v ? (byte)1 : (byte)0);
@@ -1374,10 +1341,6 @@ public static unsafe partial class RustHost
 
     internal static bool P19TexValidateGridCell(int nx, int ny, int cell) => cxrs_p19_tex_validate_grid_cell(nx, ny, cell) != 0;
     internal static uint P19TexDdsEngineFormat(int fi) => cxrs_p19_tex_dds_engine_format(fi);
-    internal static bool P19TexDdsEngineUploads(byte fmt) => cxrs_p19_tex_dds_engine_uploads(fmt) != 0;
-    internal static int P19TexDdsChannelsOf(byte fmt) => cxrs_p19_tex_dds_channels_of(fmt);
-    internal static int P19TexDdsBlockBytes(int channels) => cxrs_p19_tex_dds_block_bytes(channels);
-    internal static uint P19TexDdsGlFormat(byte fmt) => cxrs_p19_tex_dds_gl_format(fmt);
     internal static byte P19TexDdsUploadable(byte fmt, bool ownsUploads, int probedMask)
         => cxrs_p19_tex_dds_uploadable(fmt, ownsUploads ? (byte)1 : (byte)0, probedMask);
     internal static long P19TexDdsLevelSize(int w, int h, int channels) => cxrs_p19_tex_dds_level_size(w, h, channels);
@@ -1412,7 +1375,6 @@ public static unsafe partial class RustHost
     internal static int P19TexValidateSolidBytes(int w, int h, int maxTex)
         => cxrs_p19_tex_validate_solid_bytes(w, h, maxTex);
 
-    internal static int P19TexLoadKindRank(int kind) => cxrs_p19_tex_load_kind_rank(kind);
     internal static int P19TexLoadPickFormat(int k0, int k1, int k2, int k3) => cxrs_p19_tex_load_pick_format(k0, k1, k2, k3);
     internal static bool P19TexLoadPngBeatsWinner(ushort winRt, int winKind, uint winR2, int pngKind, uint pngR2)
         => cxrs_p19_tex_load_png_beats_winner(winRt, winKind, winR2, pngKind, pngR2) != 0;
@@ -1433,13 +1395,6 @@ public static unsafe partial class RustHost
         => cxrs_p19_tex_load_should_sweep(held, count, drip);
     internal static bool P19TexLoadEntryExpired(bool overBudget, long drip, long entryDrip)
         => cxrs_p19_tex_load_entry_expired(overBudget ? (byte)1 : (byte)0, drip, entryDrip) != 0;
-
-    internal static long P19TexRasterValidateTgaDecode(int w, int h, int px, int dstLen)
-        => dstLen < 0 ? 0 : cxrs_p19_tex_raster_validate_tga_decode(w, h, px, (nuint)dstLen);
-
-    internal static bool P19TexRasterValidatePltDecode(int pairsLen, int paletteLen, int rowsLen, int dstLen)
-        => pairsLen >= 0 && paletteLen >= 0 && rowsLen >= 0 && dstLen >= 0
-           && cxrs_p19_tex_raster_validate_plt_decode((nuint)pairsLen, (nuint)paletteLen, (nuint)rowsLen, (nuint)dstLen) != 0;
 
     internal static RustRasterForcedCheckOut P19TexRasterValidateForcedUnpack(
         int container, byte fmt, int dw, int dh, bool parsed, bool cube, int parsedFaces,

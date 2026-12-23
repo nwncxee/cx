@@ -21,8 +21,6 @@ internal static unsafe partial class Particles
     // (PartEmitter, Particle, MdlNodeEmitter, Material); the RE provenance lives on the EngineLayout rows
     // those are generated from, and PartEmitter::RenderEmitter @0x4ad4c0 is the function they all came off.
 
-    /// <summary>A list longer than this is a bad pointer, not a .mtr.</summary>
-    private const int MaxParams = 64;
     /// <summary>The .mtr parameter an effect declares to say how bright it really is. Named the way
     /// a content repo already names its own (<c>noirExempt</c> on <c>fsparticle</c>); absent means 1.0.</summary>
     private const string EmissiveParam = "fEmissive";
@@ -49,19 +47,10 @@ internal static unsafe partial class Particles
     /// under <c>Disable(1)</c> and get -1, the engine's own "no discard" sentinel.</summary>
     private const float PunchDiscard = 0.2f, NoDiscard = -1f;
 
-    /// <summary>The engine's own <c>particleSoftness</c>, from the disassembly at 0x4ae641 (the decompiler
-    /// renders it as a bare <c>SetShaderParamf(0)</c> -- the float is invisible there). It is <c>5.0</c> when
-    /// <c>0.2 * S &gt; 0.2</c> and <c>1 / (0.2 * S)</c> otherwise over the largest half-extent S the emitter
-    /// reaches, so the whole of it is <c>5 / min(S, 1)</c> -- a RECIPROCAL fade distance.</summary>
-    private const float SoftScale = 5f;
-    /// <summary>Softness is suppressed outright on splat emitters and on render types 1 and 2 -- the engine
-    /// does the same, and the reason is geometric: those quads are pinned to a plane rather than facing the
-    /// camera, so the depth gap under them is their own orientation and fading on it would eat the decal.
-    /// </summary>
-    private static bool SoftSuppressed(bool splat, int type) => RustHost.P18EnvPartSoftSuppressed(splat, type);
-
     /// <summary>The softness the stage pushes for one emitter: the collapsed <c>5 / min(S, 1)</c>, or 0 where
-    /// it is suppressed or the emitter reaches no size at all. The one definition, so the SelfCheck can call
+    /// it is suppressed or the emitter reaches no size at all. The engine's own <c>particleSoftness</c> (0x4ae641)
+    /// is <c>5.0</c> when <c>0.2 * S &gt; 0.2</c> and <c>1 / (0.2 * S)</c> otherwise, S the largest half-extent the
+    /// emitter reaches; it is suppressed on splat emitters and render types 1 and 2, whose quads lie on a plane. The one definition, so the SelfCheck can call
     /// it rather than restate it.</summary>
     internal static float SoftnessFor(bool splat, int type, float sMax)
         => RustHost.P18EnvPartSoftnessFor(splat, type, sMax);

@@ -13,22 +13,6 @@ internal struct RustTriggerHit
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustEditSelectState
-{
-    public int Anchor;
-    public byte Dragging;
-    private byte _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustEditSelectionRange
-{
-    public byte HasSel;
-    private byte _p0, _p1, _p2;
-    public int Lo, Hi;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustEditLineCol
 {
     public int Line, Col;
@@ -38,12 +22,6 @@ internal struct RustEditLineCol
 internal struct RustEditWordSpan
 {
     public int Start, End;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustTileOrientCosSin
-{
-    public int Cos, Sin;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -64,36 +42,6 @@ internal struct RustTilePosF32
 internal struct RustHlodChunkCoord
 {
     public int Cx, Cy;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustHlodTagDecoded
-{
-    public byte Mode, Valid;
-    private byte _p0, _p1;
-    public int Cx, Cy;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustHlodSettleState
-{
-    public int LastStaticGen, StableFrames, BuiltForGen;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustHlodSettleAction
-{
-    public byte ShouldBuild, ShouldClear;
-    private byte _p0, _p1;
-    public int NextStableFrames;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustLightSlotDecoded
-{
-    public byte IsStatic, IsAmbient;
-    private byte _p0, _p1;
-    public int Slot, SetIndex;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -131,23 +79,12 @@ internal struct RustTextPermVerdict
     private byte _p0, _p1;
 }
 
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustTextQuadBounds
-{
-    public nuint Verts;
-    public byte Ok;
-    private byte _p0, _p1, _p2, _p3, _p4, _p5, _p6;
-}
-
 public static unsafe partial class RustHost
 {
     // ---- 1. DbTriggers (`cxrs_p17_db_trigger_*`) ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_db_trigger_init(nint hooks, nint frames);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_trigger_is_armed();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_p17_db_trigger_tri_vert_count(int rawVerts);
@@ -174,25 +111,12 @@ public static unsafe partial class RustHost
     private static extern void cxrs_p17_db_trigger_clear();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_p17_db_trigger_count();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern ulong cxrs_p17_db_trigger_version();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_db_trigger_segment_tri(
         float ax, float ay, float az,
         float bx, float by, float bz,
         float v0x, float v0y, float v0z,
         float v1x, float v1y, float v1z,
         float v2x, float v2y, float v2z,
-        float eps, RustTriggerHit* outHit);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_trigger_segment_mesh(
-        float ax, float ay, float az,
-        float bx, float by, float bz,
-        float* vertsPtr, nuint vertsLen,
         float eps, RustTriggerHit* outHit);
 
     internal static bool P17DbTriggerSegmentTri(
@@ -213,8 +137,6 @@ public static unsafe partial class RustHost
 
     internal static bool P17DbTriggerInit(HookService hooks)
         => cxrs_p17_db_trigger_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
-
-    internal static bool P17DbTriggerIsArmed() => cxrs_p17_db_trigger_is_armed() != 0;
 
     internal static int P17DbTriggerTriVertCount(int rawVerts) => cxrs_p17_db_trigger_tri_vert_count(rawVerts);
 
@@ -238,54 +160,19 @@ public static unsafe partial class RustHost
 
     internal static void P17DbTriggerClear() => cxrs_p17_db_trigger_clear();
 
-    internal static int P17DbTriggerCount() => unchecked((int)cxrs_p17_db_trigger_count());
-
-    internal static ulong P17DbTriggerVersion() => cxrs_p17_db_trigger_version();
-
-    internal static bool P17DbTriggerSegmentMesh(Vector3 a, Vector3 b, ReadOnlySpan<Vector3> verts, float eps, out Vector3 hit)
-    {
-        hit = default;
-        if (verts.Length < 3) return false;
-        RustTriggerHit res = default;
-        fixed (Vector3* vp = verts)
-        {
-            if (cxrs_p17_db_trigger_segment_mesh(
-                    a.X, a.Y, a.Z, b.X, b.Y, b.Z,
-                    (float*)vp, (nuint)verts.Length * 3u, eps, &res) == 0 || res.Hit == 0)
-                return false;
-        }
-        hit = new Vector3(res.Hx, res.Hy, res.Hz);
-        return true;
-    }
-
     // ---- 2. EditSelect (`cxrs_p17_db_edit_*`) ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_db_edit_init(nint hooks, nint frames);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_edit_is_armed();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_edit_enabled();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_p17_db_edit_set_enabled(byte v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_p17_db_edit_on_focus(nuint editPtr);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_p17_db_edit_focused();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_p17_db_edit_backspace_key(byte isWindows);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_p17_db_edit_clear_collapsed_anchor(int anchor, int caret, int total);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_edit_selection_range(int anchor, int caret, int total, RustEditSelectionRange* outRange);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_p17_db_edit_total_bytes(int* lensPtr, nuint count);
@@ -311,32 +198,12 @@ public static unsafe partial class RustHost
     internal static bool P17DbEditInit(HookService hooks)
         => cxrs_p17_db_edit_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
 
-    internal static bool P17DbEditIsArmed() => cxrs_p17_db_edit_is_armed() != 0;
-
-    internal static bool P17DbEditEnabled() => cxrs_p17_db_edit_enabled() != 0;
-
-    internal static void P17DbEditSetEnabled(bool v) => cxrs_p17_db_edit_set_enabled(v ? (byte)1 : (byte)0);
-
     internal static void P17DbEditOnFocus(nint editPtr) => cxrs_p17_db_edit_on_focus(unchecked((nuint)editPtr));
-
-    internal static nint P17DbEditFocused() => unchecked((nint)cxrs_p17_db_edit_focused());
 
     internal static int P17DbEditBackspaceKey(bool isWindows) => cxrs_p17_db_edit_backspace_key(isWindows ? (byte)1 : (byte)0);
 
     internal static int P17DbEditClearCollapsedAnchor(int anchor, int caret, int total)
         => cxrs_p17_db_edit_clear_collapsed_anchor(anchor, caret, total);
-
-    internal static bool P17DbEditSelectionRange(int anchor, int caret, int total, out int lo, out int hi)
-    {
-        RustEditSelectionRange r = default;
-        if (cxrs_p17_db_edit_selection_range(anchor, caret, total, &r) == 0 || r.HasSel == 0)
-        {
-            lo = 0; hi = 0;
-            return false;
-        }
-        lo = r.Lo; hi = r.Hi;
-        return true;
-    }
 
     internal static int P17DbEditTotalBytes(ReadOnlySpan<int> lineLens)
     {
@@ -401,23 +268,11 @@ public static unsafe partial class RustHost
     private static extern float cxrs_p17_db_door_clamp(float alpha, float floor);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_p17_db_door_step(float alpha, float dt, byte opaque, float floor);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_p17_db_door_box_enter_face(
         float ax, float ay, float az,
         float bx, float by, float bz,
         float minx, float miny, float minz,
         float maxx, float maxy, float maxz);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_door_opaque(
-        float ax, float ay, float az,
-        float bx, float by, float bz,
-        float minx, float miny, float minz,
-        float maxx, float maxy, float maxz,
-        float nx, float ny, float nz,
-        byte hasNorm);
 
     internal static void P17DbDoorCacheReset(ulong sceneEpoch) => cxrs_p17_db_door_cache_reset(sceneEpoch);
 
@@ -434,25 +289,10 @@ public static unsafe partial class RustHost
 
     internal static float P17DbDoorClamp(float alpha, float floor) => cxrs_p17_db_door_clamp(alpha, floor);
 
-    internal static float P17DbDoorStep(float alpha, float dt, bool opaque, float floor)
-        => cxrs_p17_db_door_step(alpha, dt, opaque ? (byte)1 : (byte)0, floor);
-
     internal static int P17DbDoorBoxEnterFace(Vector3 a, Vector3 b, Vector3 min, Vector3 max)
         => cxrs_p17_db_door_box_enter_face(a.X, a.Y, a.Z, b.X, b.Y, b.Z, min.X, min.Y, min.Z, max.X, max.Y, max.Z);
 
-    internal static bool P17DbDoorOpaque(Vector3 a, Vector3 b, Vector3 min, Vector3 max, Vector3 norm, bool hasNorm)
-        => cxrs_p17_db_door_opaque(
-            a.X, a.Y, a.Z, b.X, b.Y, b.Z,
-            min.X, min.Y, min.Z, max.X, max.Y, max.Z,
-            norm.X, norm.Y, norm.Z, hasNorm ? (byte)1 : (byte)0) != 0;
-
     // ---- 4. TileBuild, TileBuild.Stitch & TileHlod (`cxrs_p17_db_tile_*`, `stitch_*`, `hlod_*`) ----
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_tile_orient_norm(int orient);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_tile_orient_cos_sin(int orient, RustTileOrientCosSin* outCs);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_p17_db_tile_ring_for_area(int gridW, int gridH, byte borderEnabled, int areaBorderRing);
@@ -470,9 +310,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p17_db_stitch_neighbor_coord(int gx, int gy, int dx, int dy, RustTileGridCoord* outCoord);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_stitch_validate_tri(uint i0, uint i1, uint i2, nuint vertCount);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_db_stitch_on_perimeter(float lx, float ly, float eps);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -488,12 +325,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p17_db_hlod_chunk_key_unpack(int key, RustHlodChunkCoord* outCoord);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern uint cxrs_p17_db_hlod_tag_encode_bits(int cx, int cy, byte mode);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_hlod_tag_decode_bits(uint bits, RustHlodTagDecoded* outDec);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_db_hlod_accept_bucket(int memberCount, int totalTris);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -501,18 +332,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_p17_db_hlod_next_cap(int cur, int need);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_hlod_settle_step(RustHlodSettleState* st, int staticGen, byte enabled, RustHlodSettleAction* outAct);
-
-    internal static int P17DbTileOrientNorm(int orient) => cxrs_p17_db_tile_orient_norm(orient);
-
-    internal static (int Cos, int Sin) P17DbTileOrientCosSin(int orient)
-    {
-        RustTileOrientCosSin cs = default;
-        cxrs_p17_db_tile_orient_cos_sin(orient, &cs);
-        return (cs.Cos, cs.Sin);
-    }
 
     internal static int P17DbTileRingForArea(int gridW, int gridH, bool borderEnabled, int areaBorderRing)
         => cxrs_p17_db_tile_ring_for_area(gridW, gridH, borderEnabled ? (byte)1 : (byte)0, areaBorderRing);
@@ -551,9 +370,6 @@ public static unsafe partial class RustHost
         return true;
     }
 
-    internal static bool P17DbStitchValidateTri(uint i0, uint i1, uint i2, int vertCount)
-        => vertCount > 0 && cxrs_p17_db_stitch_validate_tri(i0, i1, i2, (nuint)vertCount) != 0;
-
     internal static bool P17DbStitchOnPerimeter(float lx, float ly, float eps)
         => cxrs_p17_db_stitch_on_perimeter(lx, ly, eps) != 0;
 
@@ -577,21 +393,6 @@ public static unsafe partial class RustHost
         return true;
     }
 
-    internal static uint P17DbHlodTagEncodeBits(int cx, int cy, byte mode)
-        => cxrs_p17_db_hlod_tag_encode_bits(cx, cy, mode);
-
-    internal static bool P17DbHlodTagDecodeBits(uint bits, out byte mode, out int cx, out int cy)
-    {
-        RustHlodTagDecoded d = default;
-        if (cxrs_p17_db_hlod_tag_decode_bits(bits, &d) == 0 || d.Valid == 0)
-        {
-            mode = 0; cx = 0; cy = 0;
-            return false;
-        }
-        mode = d.Mode; cx = d.Cx; cy = d.Cy;
-        return true;
-    }
-
     internal static bool P17DbHlodAcceptBucket(int memberCount, int totalTris)
         => cxrs_p17_db_hlod_accept_bucket(memberCount, totalTris) != 0;
 
@@ -600,34 +401,11 @@ public static unsafe partial class RustHost
 
     internal static int P17DbHlodNextCap(int cur, int need) => cxrs_p17_db_hlod_next_cap(cur, need);
 
-    internal static RustHlodSettleAction P17DbHlodSettleStep(ref RustHlodSettleState st, int staticGen, bool enabled)
-    {
-        RustHlodSettleAction act = default;
-        fixed (RustHlodSettleState* sp = &st)
-            cxrs_p17_db_hlod_settle_step(sp, staticGen, enabled ? (byte)1 : (byte)0, &act);
-        return act;
-    }
-
     // ---- 5. DbLights (`cxrs_p17_db_light_*`) ----
 
     internal const byte LightAdmitReject = 0;
     internal const byte LightAdmitLocal = 1;
     internal const byte LightAdmitDir = 2;
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_p17_db_light_pack_slot_word(int slot, byte isStatic, byte isAmbient, int setIndex);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_light_is_static_word(int w);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_light_decode_slot_word(int w, RustLightSlotDecoded* outDec);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_light_static_source_eligible(byte isTile, byte dynamic, byte ambientOnly, byte lensFlare, byte shadowCaster);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_light_resync_due(int sinceResync);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern ulong cxrs_p17_db_light_fnv1a_mix(ulong h, ulong v);
@@ -645,28 +423,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p17_db_light_adjust(
         float range, float inten, float radiusMult, float overbrightScale,
         float r, float g, float b, RustLightAdjusted* outAdj);
-
-    internal static int P17DbLightPackSlotWord(int slot, bool isStatic, bool isAmbient, int setIndex)
-        => cxrs_p17_db_light_pack_slot_word(slot, isStatic ? (byte)1 : (byte)0, isAmbient ? (byte)1 : (byte)0, setIndex);
-
-    internal static bool P17DbLightIsStaticWord(int w) => cxrs_p17_db_light_is_static_word(w) != 0;
-
-    internal static RustLightSlotDecoded P17DbLightDecodeSlotWord(int w)
-    {
-        RustLightSlotDecoded d = default;
-        cxrs_p17_db_light_decode_slot_word(w, &d);
-        return d;
-    }
-
-    internal static bool P17DbLightStaticSourceEligible(bool isTile, bool dynamic, bool ambientOnly, bool lensFlare, bool shadowCaster)
-        => cxrs_p17_db_light_static_source_eligible(
-            isTile ? (byte)1 : (byte)0,
-            dynamic ? (byte)1 : (byte)0,
-            ambientOnly ? (byte)1 : (byte)0,
-            lensFlare ? (byte)1 : (byte)0,
-            shadowCaster ? (byte)1 : (byte)0) != 0;
-
-    internal static bool P17DbLightResyncDue(int sinceResync) => cxrs_p17_db_light_resync_due(sinceResync) != 0;
 
     internal static ulong P17DbLightFnv1aMix(ulong h, ulong v) => cxrs_p17_db_light_fnv1a_mix(h, v);
 
@@ -688,19 +444,7 @@ public static unsafe partial class RustHost
     // ---- 6. TextObjects & TextSlots (`cxrs_p17_db_text_*`) ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern uint cxrs_p17_db_text_pool_alloc();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_text_pool_valid(uint handle);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_text_pool_free(uint handle);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_p17_db_text_max_lines_norm(int maxLines);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_text_quad_vert_count(nuint glyphCount, RustTextQuadBounds* outBounds);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_p17_db_text_indexed_color_len(int index);
@@ -739,37 +483,11 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_p17_db_text_caret_alpha(uint milliseconds);
 
-    internal static uint P17DbTextPoolAlloc() => cxrs_p17_db_text_pool_alloc();
-
-    internal static bool P17DbTextPoolValid(uint handle) => cxrs_p17_db_text_pool_valid(handle) != 0;
-
-    internal static bool P17DbTextPoolFree(uint handle) => cxrs_p17_db_text_pool_free(handle) != 0;
-
     internal static int P17DbTextMaxLinesNorm(int maxLines) => cxrs_p17_db_text_max_lines_norm(maxLines);
-
-    internal static bool P17DbTextQuadVertCount(int glyphCount, out int verts)
-    {
-        verts = 0;
-        if (glyphCount < 0) return false;
-        RustTextQuadBounds b = default;
-        if (cxrs_p17_db_text_quad_vert_count((nuint)glyphCount, &b) == 0 || b.Ok == 0 || b.Verts > int.MaxValue)
-            return false;
-        verts = (int)b.Verts;
-        return true;
-    }
 
     internal static int P17DbTextIndexedColorLen(int index) => cxrs_p17_db_text_indexed_color_len(index);
 
     internal static int P17DbTextItemArrayCap(int n) => cxrs_p17_db_text_item_array_cap(n);
-
-    internal static RustTextPermVerdict P17DbTextValidatePermutation(ReadOnlySpan<nint> sentinels, Span<byte> scratch)
-    {
-        RustTextPermVerdict v = default;
-        fixed (nint* sp = sentinels)
-        fixed (byte* sc = scratch)
-            cxrs_p17_db_text_validate_permutation(sp, (nuint)sentinels.Length, sc, (nuint)scratch.Length, &v);
-        return v;
-    }
 
     internal static RustTextPermVerdict P17DbTextValidatePermutationPtr(nint sentinelsPtr, int len)
     {

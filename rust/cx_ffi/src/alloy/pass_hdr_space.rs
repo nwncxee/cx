@@ -1,6 +1,6 @@
 //! The HDR colour-space bracket's C ABI (`cx_alloy::hdr_space`), for the shim's `AlloyRenderer.VkHdrSpace*`: arming
 //! it (the side its text compiles at) and recording one conversion. The program loads through
-//! `cxrs_alloy_program_load` (pass `cx_alloy::PASS_HDR_SPACE`).
+//! `cxrs_prog_load` (pass `cx_alloy::PASS_HDR_SPACE`).
 //!
 //! **Thread:** every export is the game thread's.
 

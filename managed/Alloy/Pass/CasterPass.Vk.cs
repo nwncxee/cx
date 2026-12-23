@@ -40,6 +40,8 @@ public sealed unsafe partial class CasterPass
     /// out of its own block.</summary>
     internal sealed class VkCastProg
     {
+        /// <summary>The program in Rust's table of them, which holds the modules.</summary>
+        public ulong Handle;
         public ShaderId Vs, Fs;
         public string Label = "";
         public VkOpaque[] Opaques = [];
@@ -358,7 +360,7 @@ public sealed unsafe partial class CasterPass
             Span<int> done = stackalloc int[Math.Min(s.PendingContent.Count, 32)];
             int nd = 0;
             foreach (int feat in s.PendingContent)
-                if (VkContentCompile.IsSettled(feat, ContentVariant.CasterLayer) && nd < done.Length) done[nd++] = feat;
+                if (ContentPrograms.Compiled(feat, ContentVariant.CasterLayer) && nd < done.Length) done[nd++] = feat;
             for (int i = 0; i < nd; i++) s.PendingContent.Remove(done[i]);
             if (nd > 0) _invalidate = true;
         }
@@ -436,8 +438,8 @@ public sealed unsafe partial class CasterPass
         if (s.Plain != null && s.Mask != null && !s.Cuts.IsNull) return;
         if (log != null && !s.Layouts[0].IsNull)
         {
-            VkCastProg? nextPlain = VkCastBuild(vk, CastLayerVs, CastFs, "caster layered depth", log);
-            VkCastProg? nextMask = VkCastBuild(vk, CastLayerMaskVs, CastLayerMaskFs, "caster layered masked depth", log);
+            VkCastProg? nextPlain = VkCastGet(vk, ProgEffect.CasterDepth);
+            VkCastProg? nextMask = VkCastGet(vk, ProgEffect.CasterMasked);
             if (nextPlain != null && nextMask != null)
             {
                 VkCastFree(vk, ref s.Plain);
@@ -472,15 +474,14 @@ public sealed unsafe partial class CasterPass
         return !s.Cuts.IsNull;
     }
 
-    private static void VkCastFree(VkBackend vk, ref VkCastProg? p)
+    internal static void VkCastFree(VkBackend vk, ref VkCastProg? p)
     {
         if (p == null) return;
         // its pipelines are Rust's, and go with it ahead of the modules they were made of
         if (p.Rust != 0 && p.RustDev == vk.Handle) RustHost.cxrs_alloy_colour_prog_remove(vk.Handle, p.Rust);
         p.Rust = 0;
         p.RustDev = 0;
-        vk.Destroy(p.Vs);
-        vk.Destroy(p.Fs);
+        RustHost.ProgFree(vk.Handle, p.Handle);
         p = null;
     }
 
@@ -502,8 +503,8 @@ public sealed unsafe partial class CasterPass
                 s.Layouts[f] = vk.CreateVertexLayout(MeshArena.VkLayout((MeshArena.Fmt)f));
             if (s.Layouts[f].IsNull) { log.Always($"CasterPass: the Vulkan device REFUSED arena layout {(MeshArena.Fmt)f}"); return false; }
         }
-        s.Plain = VkCastBuild(vk, CastLayerVs, CastFs, "caster layered depth", log);
-        s.Mask = VkCastBuild(vk, CastLayerMaskVs, CastLayerMaskFs, "caster layered masked depth", log);
+        s.Plain = VkCastGet(vk, ProgEffect.CasterDepth);
+        s.Mask = VkCastGet(vk, ProgEffect.CasterMasked);
         if (s.Plain == null || s.Mask == null || !VkEnsureCuts(vk, s))
         {
             VkCastFree(vk, ref s.Plain);
@@ -517,39 +518,23 @@ public sealed unsafe partial class CasterPass
         return true;
     }
 
-    /// <summary>One depth program: translated, compiled, and its loose block's three members located in the module's
-    /// own offsets. Null (logged) when it did not translate or compile.</summary>
-    internal static VkCastProg? VkCastBuild(VkBackend vk, string vs, string fs, string label, ExtenderLog log)
+    /// <summary>Depth program <paramref name="id"/> of Rust's table; null when refused, said there.</summary>
+    private static VkCastProg? VkCastGet(VkBackend vk, ProgEffect id) => VkCastOf(vk, SlotPrograms.Get(vk, (uint)id));
+
+    /// <summary>What a depth program needs here: its modules, its images, and where its loose block's members sit.</summary>
+    internal static VkCastProg? VkCastOf(VkBackend vk, ProgGot got)
     {
-        var units = new Dictionary<string, uint> { ["uTex"] = 0 };
-        VkProgramText t = VkGlsl.Translate(vs, fs, units);
-        if (t.Error != null) { log.Always($"CasterPass: the Vulkan {label} program did not translate -- {t.Error}"); return null; }
-        byte[]? vb = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderStage.Vertex, out string ve);
-        byte[]? fb = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderStage.Fragment, out string fe);
-        if (vb == null || fb == null)
+        if (got.Handle == 0 || RustHost.ProgLayout(vk.Handle, got.Handle) is not { } v) return null;
+        int At(string name)
         {
-            log.Always($"CasterPass: the Vulkan {label} program did not compile -- {(vb == null ? ve : fe)}");
-            return null;
+            int i = v.Declares.Loose.FindIndex(l => l.Name == name);
+            return i >= 0 && i < v.Fields.Length ? v.Fields[i].Offset : -1;
         }
-        var p = new VkCastProg { Label = label, Opaques = t.Opaques.ToArray() };
-        p.Vs = vk.CreateShader(ShaderStage.Vertex, vb, $"vk {label} vs");
-        p.Fs = vk.CreateShader(ShaderStage.Fragment, fb, $"vk {label} fs");
-        if (p.Vs.IsNull || p.Fs.IsNull)
+        return new VkCastProg
         {
-            vk.Destroy(p.Vs);
-            vk.Destroy(p.Fs);
-            return null;
-        }
-        var names = new List<string>(t.Loose.Count);
-        foreach (VkLoose u in t.Loose) names.Add(u.Name);
-        uint at = VulkanToolchain.UniformBase + VkGlsl.LooseBinding;
-        if (names.Count > 0 && (VkSpirv.Block(fb, 0, at, names) ?? VkSpirv.Block(vb, 0, at, names)) is { } l)
-        {
-            p.Bytes = l.Bytes;
-            p.AtDither = l.Members.TryGetValue("uDither", out var d) ? d.Offset : -1;
-            p.AtEnv = l.Members.TryGetValue("uEnvAlpha", out var e) ? e.Offset : -1;
-        }
-        return p;
+            Handle = got.Handle, Label = v.Label, Vs = new ShaderId(v.Shaders[0]), Fs = new ShaderId(v.Shaders[1]),
+            Opaques = v.Declares.Opaques.ToArray(), Bytes = v.BlockBytes, AtDither = At("uDither"), AtEnv = At("uEnvAlpha"),
+        };
     }
 
     /// <summary>The three cut kinds' loose blocks for this frame -- the dither each kind asks for and the env-alpha
@@ -712,10 +697,15 @@ public sealed unsafe partial class CasterPass
         }
     }
 
-    /// <summary>Where the cut sits in the translated push block: every member of <c>VkGlsl.Push</c> is four bytes,
-    /// so taking the offset from that table rather than restating it is what keeps the two from drifting. The cut is
-    /// the only member a caster depth stage names; the rest stay at the zero no draw here writes.</summary>
-    private static readonly int CutPushAt = Array.FindIndex(VkGlsl.Push, static x => x.Name == "uAlphaCut") * sizeof(float);
+    /// <summary>Where the cut sits in the translated push block. It is the only member a caster depth stage names; the rest
+    /// stay at the zero no draw here writes.</summary>
+    private static readonly int CutPushAt = PushAlphaCutAt();
+
+    private static int PushAlphaCutAt()
+    {
+        var p = new RustAlloyWorldPush();
+        return Std140.At(ref p, ref p.AlphaCut);
+    }
 
     /// <summary>Depth program <paramref name="p"/> as Rust holds it on <paramref name="vk"/>, handed over the first
     /// time; 0 when Rust refused it. Cold: once per program and device.</summary>

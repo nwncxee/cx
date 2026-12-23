@@ -27,7 +27,7 @@ use crate::{encoded, status};
 #[cfg(test)]
 mod tests;
 
-/// The march's program slot (`cxrs_alloy_program_load`).
+/// The march's program slot (`cxrs_prog_load`).
 pub const SLOT_DUST: u8 = 0;
 
 /// One list of instances drawn from a storage buffer (C# mirror `RustAlloyAirDraw`, 56 bytes): the wind ribbons or

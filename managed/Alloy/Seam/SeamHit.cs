@@ -233,13 +233,6 @@ internal static unsafe class SeamHit
         GroundPlane = HitTest.GroundPlane,
     };
 
-    /// <summary>Invalidates all cached cast memo entries (for check resets or area edges).</summary>
-    internal static void ClearMemo()
-    {
-        MemoSlot[] slots = _state.Memo;
-        for (int k = 0; k < MemoSlots; k++) slots[k].Valid = false;
-    }
-
     private static bool TryMemo(SeamHitState st, in WorldStamp stamp, in HitQuery q,
                                 nint* ignoreList, int effIgnore, ulong ignoreHash,
                                 out bool hit, out HitResult res)
@@ -305,7 +298,7 @@ internal static unsafe class SeamHit
         s.Result = r;
     }
 
-    private const int MemoSlots = 4, MemoMaxIgnore = 512;
+    private const int MemoSlots = 4;
 
     private sealed class MemoSlot
     {

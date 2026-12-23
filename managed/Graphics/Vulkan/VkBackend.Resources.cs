@@ -158,7 +158,7 @@ internal sealed unsafe partial class VkBackend
         return CreateCompute(spirv, label);
     }
 
-    /// <summary>A compute pipeline from SPIR-V; one <see cref="WarmComputePipelines"/> built ahead is taken as is.</summary>
+    /// <summary>A compute pipeline from SPIR-V; one the warm-up built ahead is taken as is.</summary>
     internal PipelineId CreateCompute(byte[] spirv, string label)
     {
         if (!OnThread("CreateCompute")) return default;

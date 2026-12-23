@@ -83,7 +83,7 @@ internal struct RustAlloyDeferredView
 /// <summary>The deferred path's exports (<c>rust/cx_ffi/src/alloy/pass_deferred.rs</c>). Game thread only.</summary>
 public static unsafe partial class RustHost
 {
-    /// <summary><c>cx_alloy::PASS_DEFERRED</c>: its eight stages load through <c>cxrs_alloy_program_load</c>.</summary>
+    /// <summary><c>cx_alloy::PASS_DEFERRED</c>: its eight stages load through <c>cxrs_prog_load</c>.</summary>
     internal const byte PassDeferred = 51;
     /// <summary><c>cx_core::alloy::pass::deferred</c>'s stage slots.</summary>
     internal const byte DefSlotShadow = 0, DefSlotWalk = 1, DefSlotFilm = 2, DefSlotDebt = 3, DefSlotSun = 4, DefSlotInLoop = 5,

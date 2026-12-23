@@ -1,7 +1,7 @@
 //! The alpha-to-coverage layer's C ABI (`cx_alloy::cover`), for the shim's `AlloyRenderer.VkCover`: arming the
 //! layer for a frame (the pair and both pipelines), warming its pipelines ahead, and recording the run's three
 //! parts: the reads ahead of the pair's pass, the depth seed inside it, the resolve after it. The programs load
-//! through `cxrs_alloy_program_load_reflected` (pass `cx_alloy::PASS_COVER`).
+//! through `cxrs_prog_load` (pass `cx_alloy::PASS_COVER`).
 //!
 //! **Thread:** every export is the game thread's.
 

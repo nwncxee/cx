@@ -9,7 +9,7 @@ namespace CX.Alloy;
 /// </summary>
 internal static class ContentStageApprovedExamples
 {
-    private static readonly Dictionary<string, string> Stages = new()
+    internal static readonly Dictionary<string, string> Stages = new()
     {
         ["cx_fixalpha"] = "#include \"inc_standard\"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
                         + "    float a = texture2D(texUnit1, vTexCoords.xy).a;\n    ApplyStandardShader();\n"
@@ -31,20 +31,20 @@ internal static class ContentStageApprovedExamples
     internal static bool SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "ContentStageApprovedExamples.SelfCheck");
-        (_, string litFs) = VkPrograms.LitPair(log);
+        string litFs = SlotPrograms.Gl(ProgEffect.ContentLit, log).Fs;
 
         // Given a material whose fragment shader only sets its alpha after ApplyStandardShader, as fs_plt_hair does
         // When the shader is translated
         // Then cx.log names a deferred twin for it and does not call it forward only
         ContentStage.Result alpha = Translate("cx_fixalpha");
-        check.Expect(alpha.Refused == null && ContentPrograms.GetsDeferredTwin(alpha, litFs) && !alpha.RouteNote.Contains("forward only"),
+        check.Expect(alpha.Refused == null && ContentStage.GetsDeferredTwin(alpha, litFs) && !alpha.RouteNote.Contains("forward only"),
                      $"E1: an alpha-only stage routes as '{alpha.RouteNote}'");
 
         // Given a material whose fragment shader sets its alpha after ApplyStandardShader and then discards below a cutoff, as fslit_hair_nm does
         // When the shader is translated
         // Then cx.log names a deferred twin for it, and a pixel below the cutoff draws nothing, as it does today
         ContentStage.Result cut = Translate("cx_fixalphacut");
-        check.Expect(cut.Refused == null && ContentPrograms.GetsDeferredTwin(cut, litFs) && !cut.RouteNote.Contains("forward only"),
+        check.Expect(cut.Refused == null && ContentStage.GetsDeferredTwin(cut, litFs) && !cut.RouteNote.Contains("forward only"),
                      $"E2: a stage that cuts on its alpha routes as '{cut.RouteNote}'");
         check.Expect(cut.Cuts && cut.AlphaPost && cut.Host.Contains("void CxContentPost()") && cut.Host.Contains("discard;"),
                      "E2: the twin has no post body to make the stage's cut with");
@@ -118,12 +118,6 @@ internal static class ContentStageApprovedExamples
         check.Expect(inScope.Refused == null && inScope.Host.Contains("vec4 " + ContentStage.ShadowName + " = l.FragmentColor;")
                      && inScope.Host.Contains("FragmentColor = " + ContentStage.ShadowName + ";"),
                      $"E13: a member read beside a local FragmentColor is renamed ({inScope.Refused})");
-
-        // Given a stage whose braces do not balance
-        // When it is translated
-        // Then the stage reaches the translation as the server wrote it
-        const string unbalanced = "void main()\n{\n    vec4 FragmentColor = vec4(1.0);\n    gl_FragColor = FragmentColor;\n}\n}\n";
-        check.Expect(ContentStage.Unshadow(unbalanced) == unbalanced, "E8: a stage whose braces do not balance is rewritten");
 
         log.Info(check.Ok ? "ContentStageApprovedExamples.SelfCheck: passed" : "ContentStageApprovedExamples.SelfCheck: FAILED");
         return check.Ok;

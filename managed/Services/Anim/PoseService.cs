@@ -18,12 +18,10 @@ namespace CX.Services.Anim;
 /// <c>Gob::Animate</c> or riding <c>DbAnim</c>'s step through <see cref="RustHost.PoseDbVtable"/> callbacks: after the
 /// engine has posed a humanoid creature the modules correct it in order -- <see cref="FootPlacement"/>,
 /// <see cref="Stride"/>, <see cref="UpperBody"/>, <see cref="Follow"/> -- over an animation layer of
-/// <see cref="Transition"/> and <see cref="Diagonal"/>; only <see cref="Stride.Pre"/> runs first. <b>Hot</b>, no allocation.
+/// <see cref="Transition"/> and <see cref="Diagonal"/>. <b>Hot</b>, no allocation.
 /// </summary>
 public sealed unsafe class PoseService : IExtenderService
 {
-    /// <summary>Part-tree recursion guard: a cycle in a torn tree must not blow the stack. Real trees are ~6 deep.</summary>
-    private const int MaxDepth = 64;
     /// <summary>World units/s of travel under which the path has no heading to turn (standing, turning on the spot).</summary>
     internal const float MinTravel = 0.3f;
 
@@ -494,19 +492,6 @@ public sealed unsafe class PoseService : IExtenderService
 
     /// <summary>Whether <see cref="Diagonal"/> swaps <paramref name="gob"/>'s diagonal for the straight cycle.</summary>
     internal static bool Swaps(IntPtr gob) => RustHost.AnimPoseSwaps(gob);
-
-    /// <summary>One pass over the part tree, matching every bone name at once (first match wins).</summary>
-    internal static void FindBones(IntPtr part, byte[][] rig, ref Bones bones, int depth)
-    {
-        if (depth > MaxDepth) return;
-        IntPtr node = new Part(part).Node.Ptr;
-        int bone = node == IntPtr.Zero ? -1 : BoneIndex(new MdlNode(node).Chars, rig);
-        if (bone >= 0 && bones[bone] == IntPtr.Zero) bones[bone] = part;
-        IntPtr* kids = (IntPtr*)new Part(part).Children;
-        int n = new Part(part).ChildCount;
-        for (int i = 0; i < n && kids != null; i++)
-            if (kids[i] != IntPtr.Zero) FindBones(kids[i], rig, ref bones, depth + 1);
-    }
 
     /// <summary>The bone <paramref name="name"/> is in <paramref name="rig"/>, whole and case-insensitive: 0..5 for r-thigh,
     /// r-shin, r-foot, l-thigh, l-shin, l-foot, 6 torso, 7 neck, 8 head, 9 pelvis, 10..15 for r-bicep, r-forearm, r-hand,

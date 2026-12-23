@@ -1782,8 +1782,8 @@ public sealed unsafe partial class WorkshopService
             ShaderResource.FreshLooseOverride = static (rr, rt) => rr == GrassField.ShdGrassVs && rt == ShaderResource.ResTypeShd
                 ? System.Text.Encoding.ASCII.GetBytes("#version 460 core\nvoid main() { gl_Position = vec4(0.0); }\n")
                 : null;
-            bool motionNull = VkPrograms.GlText(VkPrograms.Id.GrassMotion, log, embeddedOnly: false) == null;
-            bool embeddedNonNull = VkPrograms.GlText(VkPrograms.Id.GrassMotion, log, embeddedOnly: true) != null;
+            bool motionNull = SlotPrograms.Gl(ProgId.GrassMotion, log).Error != null;
+            bool embeddedNonNull = SlotPrograms.Gl(ProgId.GrassMotion, log, embeddedOnly: true).Error == null;
             check.Expect(motionNull && embeddedNonNull && !AlloyRenderer.GrassAuxiliaryAllowsFallback(false) && AlloyRenderer.GrassAuxiliaryAllowsFallback(true),
                 "overridden grass VS without CX_MOTION refuses embedded fallback for GrassMotion");
         }

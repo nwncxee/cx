@@ -24,15 +24,11 @@ public sealed unsafe partial class AlloyRenderer
         public VkBackend? Dev;
         public bool Tried;
         public VkProg? Bake;
-        public ShaderId Gs;
         public VkDefStage? Enc;
         public uint EncUbo, EncTex, EncImg;
         public int BLight = -1, BColor = -1, BMode = -1, BCube = -1, BCubes = -1, ERegion = -1, ELayer = -1, EBand = -1;
         public ImageBinding[] Own = new ImageBinding[8], Images = new ImageBinding[4];
     }
-
-    /// <summary>The encoder's stage and define.</summary>
-    private const string VkLmEncShd = "cx_bakeenc_c", VkLmEncDefine = "CX_BAKEENC_LAYER 1";
 
     private static VkLmState _vkLm = new();
 
@@ -55,13 +51,12 @@ public sealed unsafe partial class AlloyRenderer
         s.Tried = false;
     }
 
-    /// <summary>The bake program <paramref name="p"/> (its Rust handle with it), the geometry stage, the encoder's
+    /// <summary>The bake program <paramref name="p"/> (its modules and Rust handle with it), the encoder's
     /// reflection and Rust's encoder dropped from <paramref name="s"/>.</summary>
     private static void VkLmFree(VkBackend vk, VkLmState s, VkProg? p)
     {
         VkProgFree(vk, p);
         s.Bake = null;
-        vk.Destroy(s.Gs); s.Gs = default;
         VkDefStageFree(vk, ref s.Enc);
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassLightmap);
     }
@@ -74,13 +69,9 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dev != vk) _vkLm = s = new VkLmState { Dev = vk };
         if (s.Tried) return s.Bake != null;
         s.Tried = true;
-        VkProg? p = VkBuild(vk, VkLmText(log, out string gs), "lightmap bake", false, log);
-        byte[]? g = VulkanToolchain.Compile(VkBackend.Translate(gs), "vk lightmap bake gs", ShaderStage.Geometry, out string ge);
-        if (g == null) log.Always($"AlloyRenderer: the Vulkan lightmap bake's geometry stage did not compile -- {ge}");
-        ShaderId gid = g == null ? default : vk.CreateShader(ShaderStage.Geometry, g, "vk lightmap bake gs");
+        VkProg? p = VkGet(vk, ProgEffect.LightmapBake);
         nint dev = vk.Handle;
-        s.Enc = VkDefBuild(vk, VkLmEncShd, VkLmEncDefine, "vk lightmap encoder", log, ShaderResource.Override(VkLmEncShd, log), out _,
-                           default, (spirv, last) => VkLmLoad(dev, spirv, last));
+        s.Enc = VkDefLoaded(vk, RustHost.PassLightmap, RustHost.LightmapSlotEncoder);
         vk.WakeLinkerIfQueued();
         if (p != null)
             LooseBlock.Resolve(p.Names, () =>
@@ -107,10 +98,9 @@ public sealed unsafe partial class AlloyRenderer
                 else if (o.Kind == VkBindKind.StorageImage) s.EncImg |= bit;
             }
         }
-        s.Gs = gid;
-        if (p != null && !gid.IsNull && s.Enc != null)
+        if (p != null && s.Enc != null)
         {
-            p.Rust = VkRustAdd(vk, p.Vs, p.Fs, p.Plan ??= VkBindPlan.Build(p.Opaques), p.Label, gid);
+            p.Rust = VkRustAdd(vk, p.Vs, p.Fs, p.Plan ??= VkBindPlan.Build(p.Opaques), p.Label, p.Gs);
             p.RustDev = dev;
             RustAlloyLightmapView view = default;
             RustAlloyLightmapOut o;
@@ -126,37 +116,6 @@ public sealed unsafe partial class AlloyRenderer
                  + "this session; surfaces with a cached bake still read it");
         return false;
     }
-
-    /// <summary>The bake's three stages as GL compiles them, its per-rect terms moved onto the push block (a light step
-    /// is hundreds of draws, past what a loose block a draw would leave of the arena): slot, rect origin and scale,
-    /// disc floor, channel and depth step. Returns the program's pair translated; <paramref name="gs"/> the geometry stage.</summary>
-    private static VkProgramText VkLmText(ExtenderLog log, out string gs)
-    {
-        const string what = "LightmapBake vk bake";
-        string v = VkLmFinal(LightmapBake.BakeVs, log, what), g = VkLmFinal(LightmapBake.BakeGs, log, what);
-        string f = VkLmFinal(LightmapBake.BakeFs, log, what);
-        v = v.Replace("uniform int uSlot;", "uniform int uDrawBase;\n#define uSlot uDrawBase\n", StringComparison.Ordinal)
-             .Replace("uniform vec4 uRect;", "uniform int uDecal;\nuniform int uSolid;\nuniform float uAlphaCut;\n"
-                                           + "#define uRect vec4(float(uDecal), float(uSolid), uAlphaCut, 0.0)\n", StringComparison.Ordinal);
-        f = f.Replace("uniform int uBakeChan;", "uniform int uOitGob;\n#define uBakeChan uOitGob\n", StringComparison.Ordinal)
-             .Replace("uniform float uLocalSoftWorld;", "uniform float uAoDirect;\n#define uLocalSoftWorld uAoDirect\n", StringComparison.Ordinal);
-        var push = new System.Text.StringBuilder("layout(push_constant) uniform CxBatch {");
-        foreach (var (t, n) in VkGlsl.Push) push.Append(' ').Append(t).Append(' ').Append(n).Append(';');
-        push.Append(" };\n#define uBakeDepth (float(uSsaoOn) / ").Append(LightmapBake.BakeDepthSteps).Append(".0)\n");
-        gs = ShaderStages.AfterVersion(g.Replace("uniform float uBakeDepth;", "", StringComparison.Ordinal), push.ToString());
-        return VkGlsl.Translate(v, f, VkPrograms.Units);
-    }
-
-    /// <summary>The encoder's SPIR-V handed to Rust's slot 0; false (and, on the last try, refused) when the device
-    /// would not take it.</summary>
-    private static bool VkLmLoad(nint dev, byte[] spirv, bool last)
-    {
-        fixed (byte* p = spirv)
-            return RustHost.cxrs_alloy_program_load(dev, RustHost.PassLightmap, 0, p, (nuint)spirv.Length, null, 0, last ? (byte)1 : (byte)0) == 0;
-    }
-
-    private static string VkLmFinal(string src, ExtenderLog log, string what)
-        => ShaderResource.Tokens(VanillaShader.Splice(ShaderTexts.Lib(src, log, what), log, what, true, true));
 
     /// <summary>One bake pass over <paramref name="draws"/> into the scratch planes of <paramref name="view"/>: coverage
     /// (<paramref name="step"/> 0, clearing the planes first) or light step <paramref name="step"/> of the page, its

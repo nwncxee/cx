@@ -55,9 +55,6 @@ public sealed class DanglyJointsState
 /// <c>cx_core::alloy_sims_core::dangly_joints_step</c>.</summary>
 public static class DanglyJoints
 {
-    /// <summary>The longest substep the integrator takes.</summary>
-    internal const float SubDt = 1f / 120f;
-
     /// <summary>Advance <paramref name="s"/> by one frame and write <see cref="DanglyRig.BoneCount"/> node-space
     /// bone matrices into <paramref name="bones"/>. False when the part is settled and nothing changed, so the
     /// caller publishes nothing.</summary>

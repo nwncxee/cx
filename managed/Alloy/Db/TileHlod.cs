@@ -17,10 +17,6 @@ internal static partial class TileHlod
     internal const int MaxBucketVerts = 65000;
     /// <summary>Minimum eligible static tile slots required in a 4x4 chunk before building HLOD for it.</summary>
     internal const int MinChunkMembers = 4;
-    /// <summary>Minimum triangles in a chunk material bucket to justify a proxy draw.</summary>
-    internal const int MinChunkTris = 120;
-    /// <summary>Minimum triangles for a single-member bucket (multi-member buckets only require <see cref="MinChunkTris"/>).</summary>
-    internal const int MinSingleMemberTris = 300;
     /// <summary>Minimum eligible chunks required in an area before activating HLOD (skips small interior rooms).</summary>
     internal const int MinAreaChunks = 4;
     /// <summary>Consecutive frames with unchanged <see cref="AlloyRenderer.StaticTileSetGen"/> before scanning.</summary>

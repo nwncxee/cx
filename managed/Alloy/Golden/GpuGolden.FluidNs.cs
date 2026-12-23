@@ -21,10 +21,10 @@ internal static partial class GpuGolden
     /// integer clipmap shift, and elevation-cliff isolation), then <c>cx_flrip_cs</c> for what a wader does do.</summary>
     private static void FluidNsSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        VkProgramText advT = VkGlsl.TranslateCompute(ShaderSource.Get(FluidWater.ShdNsAdvCs + ".glsl"), VkPrograms.Units);
-        VkProgramText divT = VkGlsl.TranslateCompute(ShaderSource.Get(FluidWater.ShdNsDivCs + ".glsl"), VkPrograms.Units);
-        VkProgramText sorT = VkGlsl.TranslateCompute(ShaderSource.Get(FluidWater.ShdNsSorCs + ".glsl"), VkPrograms.Units);
-        VkProgramText prjT = VkGlsl.TranslateCompute(ShaderSource.Get(FluidWater.ShdNsPrjCs + ".glsl"), VkPrograms.Units);
+        VkProgramText advT = RustHost.GlslCompute(ShaderSource.Get(FluidWater.ShdNsAdvCs + ".glsl"), RustHost.ProgUnits(RustHost.ProgUnitsWorld));
+        VkProgramText divT = RustHost.GlslCompute(ShaderSource.Get(FluidWater.ShdNsDivCs + ".glsl"), RustHost.ProgUnits(RustHost.ProgUnitsWorld));
+        VkProgramText sorT = RustHost.GlslCompute(ShaderSource.Get(FluidWater.ShdNsSorCs + ".glsl"), RustHost.ProgUnits(RustHost.ProgUnitsWorld));
+        VkProgramText prjT = RustHost.GlslCompute(ShaderSource.Get(FluidWater.ShdNsPrjCs + ".glsl"), RustHost.ProgUnits(RustHost.ProgUnitsWorld));
         if (advT.Error != null || divT.Error != null || sorT.Error != null || prjT.Error != null)
         {
             check.Expect(false, $"FluidNs golden shaders translate: adv={advT.Error} div={divT.Error} sor={sorT.Error} prj={prjT.Error}");
@@ -505,7 +505,7 @@ internal static partial class GpuGolden
                 $"FluidNs corner: wave slap deflects & sheds eddy (latUy={maxLatUy:F2}, maxW={maxCornerW:F2}, dockZero={dockZero})");
 
             // ---- Case 6: cx_flbob_cs 5-point wave height & slope probe + calm mode suppression ----
-            VkProgramText bobT = VkGlsl.TranslateCompute(ShaderSource.Get(FluidWater.ShdBobCs + ".glsl"), VkPrograms.Units);
+            VkProgramText bobT = RustHost.GlslCompute(ShaderSource.Get(FluidWater.ShdBobCs + ".glsl"), RustHost.ProgUnits(RustHost.ProgUnitsWorld));
             check.Expect(bobT.Error == null, $"FluidBob golden shader translates: {bobT.Error}");
             if (bobT.Error == null)
             {

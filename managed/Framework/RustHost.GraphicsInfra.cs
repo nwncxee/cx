@@ -191,10 +191,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p16_sdl_native_handles(RustSdlWmResult* outRes);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p16_sdl_extract_wm(
-        byte isWindows, int subsystem, nuint h0, nuint h1, RustSdlWmResult* outRes);
-
     internal static void P16SdlNoteWindow(IntPtr window)
         => cxrs_p16_sdl_note_window(unchecked((nuint)(nint)window));
 
@@ -202,20 +198,6 @@ public static unsafe partial class RustHost
     {
         RustSdlWmResult local = default;
         byte err = cxrs_p16_sdl_native_handles(&local);
-        res = local;
-        return err;
-    }
-
-    internal static byte P16SdlExtractWm(
-        bool isWindows, int subsystem, IntPtr h0, IntPtr h1, out RustSdlWmResult res)
-    {
-        RustSdlWmResult local = default;
-        byte err = cxrs_p16_sdl_extract_wm(
-            isWindows ? (byte)1 : (byte)0,
-            subsystem,
-            unchecked((nuint)(nint)h0),
-            unchecked((nuint)(nint)h1),
-            &local);
         res = local;
         return err;
     }

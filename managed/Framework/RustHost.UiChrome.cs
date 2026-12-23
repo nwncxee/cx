@@ -28,20 +28,6 @@ internal struct RustParsedPaletteLine
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustNineSliceBorders
-{
-    public int L, T, R, B, InnerW, InnerH;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustShadowBoundsI32
-{
-    public int Lead, Rx1, By1;
-    public byte HasRight, HasBottom, HasCorner;
-    private byte _pad;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustSkinQuad
 {
     public float X0, Y0, X1, Y1, U0, V0, U1, V1;
@@ -79,15 +65,6 @@ public static unsafe partial class RustHost
     // ---- Color packing, alpha scaling, and hex ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern uint cxrs_uichrome_pack_rgba(byte r, byte g, byte b, byte a);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_uichrome_unpack_rgba(uint c, byte* outR, byte* outG, byte* outB, byte* outA);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_uichrome_scale_alpha(byte a, byte ra);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_uichrome_apply_role_alpha(uint roleRgba, byte a);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -102,16 +79,7 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_uichrome_rgb_to_floats(uint rgb, float* outRgb);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_uichrome_parse_hex(byte* ptr, int len, uint* outRgba);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_uichrome_format_hex(uint rgba, byte* outBuf, int cap);
-
     // ---- ColorTokens (UTF-16) ----
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_uichrome_raw_inline_token_len(ushort* ptr, int len, int idx);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_uichrome_parse_inline_token(
@@ -148,9 +116,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_uichrome_is_server_content_kind(int kind);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_uichrome_parse_role_name(byte* ptr, int len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_uichrome_parse_at_role_name(byte* ptr, int len);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -182,10 +147,6 @@ public static unsafe partial class RustHost
         byte nativeA, uint* a, int lenA, byte nativeB, uint* b, int lenB);
 
     // ---- Skin, Nine-Slice, NativeChrome, PanelChrome, UiChrome ----
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_uichrome_clamp_nine_slice(
-        int rectW, int rectH, int l, int t, int r, int b, RustNineSliceBorders* outBorders);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_uichrome_skin_crop_in_bounds(
@@ -253,22 +214,7 @@ public static unsafe partial class RustHost
         float x0, float y0, float x1, float y1, float clampRight, float clampBottom,
         float alpha, float spread, float metricsScale, RustShadowStrip* outStrips, int cap);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_uichrome_drop_shadow_bounds_i32(
-        int x0, int y0, int x1, int y1, int spread, int clampR, int clampB, RustShadowBoundsI32* outBounds);
-
     // ---- Safe managed wrappers ----
-
-    internal static uint UiChromePackRgba(byte r, byte g, byte b, byte a) => cxrs_uichrome_pack_rgba(r, g, b, a);
-
-    internal static void UiChromeUnpackRgba(uint c, out byte r, out byte g, out byte b, out byte a)
-    {
-        byte lr = 0, lg = 0, lb = 0, la = 0;
-        cxrs_uichrome_unpack_rgba(c, &lr, &lg, &lb, &la);
-        r = lr; g = lg; b = lb; a = la;
-    }
-
-    internal static byte UiChromeScaleAlpha(byte a, byte ra) => cxrs_uichrome_scale_alpha(a, ra);
 
     internal static uint UiChromeApplyRoleAlpha(uint roleRgba, byte a) => cxrs_uichrome_apply_role_alpha(roleRgba, a);
 
@@ -288,32 +234,6 @@ public static unsafe partial class RustHost
         float* f = stackalloc float[3];
         cxrs_uichrome_rgb_to_floats(rgb, f);
         return (f[0], f[1], f[2]);
-    }
-
-    internal static bool UiChromeParseHex(ReadOnlySpan<byte> utf8, out uint rgba)
-    {
-        uint val = 0;
-        if (utf8.IsEmpty) { rgba = 0; return false; }
-        fixed (byte* p = utf8)
-        {
-            byte ok = cxrs_uichrome_parse_hex(p, utf8.Length, &val);
-            rgba = val;
-            return ok != 0;
-        }
-    }
-
-    internal static int UiChromeFormatHex(uint rgba, Span<byte> outBuf)
-    {
-        if (outBuf.Length < 9) return 0;
-        fixed (byte* p = outBuf)
-            return cxrs_uichrome_format_hex(rgba, p, outBuf.Length);
-    }
-
-    internal static int UiChromeRawInlineTokenLen(ReadOnlySpan<char> s, int idx)
-    {
-        if (s.IsEmpty || idx < 0 || idx >= s.Length) return 0;
-        fixed (char* p = s)
-            return cxrs_uichrome_raw_inline_token_len((ushort*)p, s.Length, idx);
     }
 
     internal static RustInlineTokenParse UiChromeParseInlineToken(
@@ -421,19 +341,6 @@ public static unsafe partial class RustHost
         return cxrs_uichrome_parse_at_role_name(buf, s.Length);
     }
 
-    internal static int UiChromeParseRoleName(ReadOnlySpan<char> s)
-    {
-        if (s.Length is 0 or > 32) return -1;
-        byte* buf = stackalloc byte[32];
-        for (int i = 0; i < s.Length; i++)
-        {
-            char c = s[i];
-            if (c > 0x7F) return -1;
-            buf[i] = (byte)c;
-        }
-        return cxrs_uichrome_parse_role_name(buf, s.Length);
-    }
-
     internal static RustParsedPaletteLine UiChromeParsePaletteLine(ReadOnlySpan<byte> utf8)
     {
         RustParsedPaletteLine res = default;
@@ -503,13 +410,6 @@ public static unsafe partial class RustHost
             return cxrs_uichrome_same_visual_palettes(
                 nativeA ? (byte)1 : (byte)0, pa, a.Length,
                 nativeB ? (byte)1 : (byte)0, pb, b.Length) != 0;
-    }
-
-    internal static RustNineSliceBorders UiChromeClampNineSlice(int rectW, int rectH, int l, int t, int r, int b)
-    {
-        RustNineSliceBorders res = default;
-        cxrs_uichrome_clamp_nine_slice(rectW, rectH, l, t, r, b, &res);
-        return res;
     }
 
     internal static bool UiChromeSkinCropInBounds(int texW, int texH, int srcX, int srcY, int srcW, int srcH)
@@ -619,13 +519,5 @@ public static unsafe partial class RustHost
         fixed (RustShadowStrip* p = outStrips)
             return cxrs_uichrome_drop_shadow_plan(
                 x0, y0, x1, y1, clampRight, clampBottom, alpha, spread, metricsScale, p, outStrips.Length);
-    }
-
-    internal static RustShadowBoundsI32 UiChromeDropShadowBoundsI32(
-        int x0, int y0, int x1, int y1, int spread, int clampR, int clampB)
-    {
-        RustShadowBoundsI32 res = default;
-        cxrs_uichrome_drop_shadow_bounds_i32(x0, y0, x1, y1, spread, clampR, clampB, &res);
-        return res;
     }
 }

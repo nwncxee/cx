@@ -134,14 +134,6 @@ pub unsafe extern "C" fn cxrs_lm_packer_pack_page(p: *const ShelfPacker) -> i32 
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_lm_packer_fine_page(p: *const ShelfPacker) -> i32 {
-    if p.is_null() {
-        return 0;
-    }
-    unsafe { (*p).fine_page }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_lm_packer_snapshot(p: *const ShelfPacker, out: *mut ShelfPacker) {
     if !p.is_null() && !out.is_null() {
         unsafe {

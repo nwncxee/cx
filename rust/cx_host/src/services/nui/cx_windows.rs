@@ -1,5 +1,5 @@
 //! Pure-Rust NUI JSON diagnostics, window `cx` policy bridge, and event push
-//! (`managed/Services/Nui/Cx/{CxWindows,CxTranslate,NuiJsonRead,CxEvent}.cs`).
+//! (`managed/Services/Nui/Cx/{CxWindows,CxTranslate,NuiJsonRead}.cs`).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;

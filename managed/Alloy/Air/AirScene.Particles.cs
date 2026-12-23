@@ -18,7 +18,7 @@ internal struct AirPartRec
 internal static partial class AirScene
 {
     /// <summary>Hardware-rasterized air particle shaders and SSBO record capacity.</summary>
-    internal const string PartVs = "cx_airpart_v", PartFs = "cx_airpart_f";
+    internal const string PartFs = "cx_airpart_f";
     internal const int MaxPackedParts = 2048;
 
     /// <summary>True when any visual particle class (motes, pollen/fluff, leaves, spindrift, or ambient preset grains) will draw.</summary>

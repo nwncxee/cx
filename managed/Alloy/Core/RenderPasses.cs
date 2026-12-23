@@ -471,7 +471,7 @@ internal static class RenderPasses
         {
             Name = "content",
             Attach = ContentPrograms.Attach,
-            SelfCheck = l => { VanillaShader.SelfCheck(l); ContentStage.SelfCheck(l); ContentStageApprovedExamples.SelfCheck(l); ContentPrograms.SelfCheck(l); Db.ContentRows.SelfCheck(l); },
+            SelfCheck = l => { ContentStage.SelfCheck(l); ContentStageApprovedExamples.SelfCheck(l); ContentPrograms.SelfCheck(l); Db.ContentRows.SelfCheck(l); },
             Revoke = PassLifecycle.NoRevoke("content-keyed shader stage programs"),
             ContextLost = ContentPrograms.ContextLost,
             Stats = _ => ContentPrograms.Note(),

@@ -66,7 +66,7 @@ public sealed unsafe partial class AlloyRenderer
             ref RustAlloySkyDome d = ref domes[i];
             d = default;
             VkProg? p = _skProg[i] != 0 ? VkSkyHosted(k, _skProg[i], log)
-                                        : s.Progs[(int)VkPrograms.Id.SkyDome];
+                                        : s.Progs[(int)ProgId.SkyDome];
             int fmt = _skFmt[i];
             // a dome with no program or a format not on Vulkan goes over with none: Rust counts it out
             if (p == null || (uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) continue;
@@ -151,14 +151,15 @@ public sealed unsafe partial class AlloyRenderer
         string key = $"{(natVs ? StageResources.Prefix : "")}{vs}/{(natFs ? StageResources.Prefix : "")}{fs}";
         if (k.Hosted.TryGetValue(key, out VkProg? hit)) return hit;
         VkProg? p = null;
-        if (VkPrograms.SkyText(vs, fs, natVs, natFs, stageVs, stageFs, log, out ContentStage.Param[] skyParams) is { } t && _vkSky.Dev is { } dev)
+        int sa = natVs && stageVs >= 0 ? stageVs : (natFs ? stageFs : -1);
+        int sb = natVs && stageVs >= 0 && natFs && stageFs >= 0 ? stageFs : -1;
+        PairNames names = SkyStage.Names(vs, fs, natVs, natFs);
+        if (_vkSky.Dev is { } dev && SlotPrograms.Sky(dev, in names, StageResources.VkImageList(sa, sb)) is { } sky)
         {
-            p = VkBuild(dev, t, $"sky {key}", lit: false, log);
+            p = VkProgOf(dev, sky.Got, lit: false);
             if (p != null)
             {
-                VkAttachSkyParams(p, skyParams);
-                int sa = natVs && stageVs >= 0 ? stageVs : (natFs ? stageFs : -1);
-                int sb = natVs && stageVs >= 0 && natFs && stageFs >= 0 ? stageFs : -1;
+                VkAttachSkyParams(p, sky.Params);
                 if (sa >= 0) VkStageAttach(p, sa, sb);
             }
             else

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text.RegularExpressions;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
@@ -9,7 +8,7 @@ using CX.Rhi;
 namespace CX.Alloy;
 
 /// <summary><b>The Vulkan half of <see cref="StageResources"/>:</b> the declared images as Vulkan images, the declared
-/// passes as compute pipelines translated from the text GL compiles, and the frame's head recorded into the frame's own
+/// passes as compute pipelines, and the frame's head recorded into the frame's own
 /// command list -- remakes, history swaps, the passes, their mips and the fog texel's readback -- before the first draw.
 /// A host's program finds its stages' images by name through <see cref="VkUnits"/> and <see cref="VkBinds"/>.</summary>
 internal static unsafe partial class StageResources
@@ -84,13 +83,6 @@ internal static unsafe partial class StageResources
     /// <summary>One RGBA texel of the widest format a fog image can have, and the readback ring's slots.</summary>
     private const int VkFogBytes = 16, VkFogSlots = 3;
 
-    /// <summary>The declaration types a stage image can be read through: <c>sampler2D</c>, <c>sampler3D</c>,
-    /// <c>image2D</c> and <c>image3D</c>.</summary>
-    private static bool StageImageType(string type) => type is "sampler2D" or "sampler3D" or "image2D" or "image3D";
-
-    /// <summary>A compute stage's work-group size, one axis per match.</summary>
-    private static readonly Regex LocalSize = new(@"\blocal_size_([xyz])\s*=\s*(\w+)", RegexOptions.CultureInvariant);
-
     private static Format VkFormat(uint gl) => gl switch
     {
         EngineTokens.RGBA8 => Format.Rgba8, EngineTokens.RGBA16F => Format.Rgba16F, EngineTokens.RGBA32F => Format.Rgba32F, EngineTokens.RG16F => Format.Rg16F,
@@ -126,33 +118,19 @@ internal static unsafe partial class StageResources
                                                               int b, uint imgUnits, out string why)
     {
         why = "";
-        if (!Live(a) && !Live(b)) return baseUnits;
-        var d = new Dictionary<string, uint>(baseUnits, StringComparer.Ordinal);
-        var taken = new HashSet<string>(StringComparer.Ordinal);
-        uint tex = TextureSlots.ResourceBase, img = 0;
-        var opaques = VkGlsl.Opaques(text);
-        foreach (bool images in (ReadOnlySpan<bool>)[true, false])
-        foreach ((string type, string name, _, _) in opaques)
-        {
-            if (type.StartsWith("image", StringComparison.Ordinal) != images) continue;
-            if (!StageImageType(type) || !FindImage(a, b, name, out int stage, out int image, out bool prev) || !taken.Add(name)) continue;
-            Img im = _gl.Stages[stage]!.Images[image];
-            if (prev && !im.History) { why = $"the program reads `{name}`, but `{im.Name}` is not declared `history`"; return null; }
-            bool wants3d = type.EndsWith("3D", StringComparison.Ordinal);
-            if (wants3d != (im.Shape == Shape.Tex3d))
-            { why = $"`{name}` is declared {(wants3d ? "3D" : "2D")} but its cx_image is {(im.Shape == Shape.Tex3d ? "3d" : "2d")}"; return null; }
-            if (type.StartsWith("image", StringComparison.Ordinal))
-            {
-                if (img >= imgUnits) { why = $"more than {imgUnits} image units are needed"; return null; }
-                d[name] = img++;
-            }
-            else
-            {
-                if (tex >= VkSampledTop) { why = $"more than {VkSampledTop - TextureSlots.ResourceBase} stage samplers are needed on Vulkan"; return null; }
-                d[name] = tex++;
-            }
-        }
-        return d;
+        return Live(a) || Live(b) ? RustHost.ProgStageUnits(baseUnits, text, VkImageList(a, b), imgUnits, out why) : baseUnits;
+    }
+
+    /// <summary>The images of stages <paramref name="a"/> and <paramref name="b"/>, as <see cref="RustHost.ProgStageUnits"/>
+    /// takes them.</summary>
+    internal static string VkImageList(int a, int b)
+    {
+        if (!Live(a) && !Live(b)) return "";
+        var list = new System.Text.StringBuilder();
+        foreach (int id in new[] { a, b })
+            if (At(id) is { Failed: false } s)
+                foreach (Img i in s.Images) list.Append((char)('0' + (i.History ? 1 : 0) + (i.Shape == Shape.Tex3d ? 2 : 0))).Append(i.Name).Append('\n');
+        return list.ToString();
     }
 
     /// <summary>The declarations of a translated program that name stages <paramref name="a"/> and <paramref name="b"/>'s
@@ -476,27 +454,20 @@ internal static unsafe partial class StageResources
         return true;
     }
 
-    /// <summary>Every declared pass as a Vulkan compute pipeline from the text GL compiles -- the <see cref="ShdPassCs"/>
-    /// wrapper with the pass spliced in, the override first -- then the swap and overlay rules checked against what the
+    /// <summary>Every declared pass as a Vulkan compute pipeline -- the <see cref="ShdPassCs"/> wrapper with the pass spliced
+    /// in, the override first -- then the swap and overlay rules checked against what the
     /// passes write. A pass that will not build refuses the whole stage, as on GL.</summary>
     private static bool VkBuildPasses(VkBackend vk, int id, Stage s, VkStageRes r, ExtenderLog? log)
     {
         r.Passes = new VkPassProg?[s.Passes.Length];
-        string embedded = ShaderStages.Source(ShdPassCs);
-        string over = ShaderResource.Override(ShdPassCs, log) ?? embedded;
         for (int i = 0; i < s.Passes.Length; i++)
         {
             Pass p = s.Passes[i];
             if (!VanillaShader.InChain(p.Ref))
             { Fail(id, $"pass {p.Ref}.shd is not in the resource chain (or alloy.vanillabridge=0)", log); return false; }
             string what = $"Vulkan pass ({s.Ref}: {p.Ref})";
-            VkPassProg? q = VkPass(vk, over, p.Ref, id, what, log);
-            if (q == null && !ReferenceEquals(over, embedded))
-            {
-                log?.Info($"{what}: the {ShdPassCs} override did not build -- taking the embedded wrapper");
-                q = VkPass(vk, embedded, p.Ref, id, what, log);
-            }
-            if (q == null) { Fail(id, $"pass {p.Ref}.shd did not build as a Vulkan compute pipeline (logged above)", log); return false; }
+            if (VkPass(vk, p.Ref, id, what) is not { } q)
+            { Fail(id, $"pass {p.Ref}.shd did not build as a Vulkan compute pipeline (logged above)", log); return false; }
             r.Passes[i] = q;
             var stores = new List<ImageBind>();
             var reads = new List<ImageBind>();
@@ -511,45 +482,15 @@ internal static unsafe partial class StageResources
         return true;
     }
 
-    /// <summary>One pass wrapper with the region's resref written in, translated, compiled and linked, its loose block
-    /// reflected and its locations resolved against it. Null, logged, when refused.</summary>
-    private static VkPassProg? VkPass(VkBackend vk, string wrapper, string resref, int id, string what, ExtenderLog? log)
+    /// <summary>One pass as a pipeline of this stage's, its loose block's locations resolved. Null, logged, when refused.</summary>
+    private static VkPassProg? VkPass(VkBackend? vk, string resref, int id, string what)
     {
-        string text = ShaderResource.Tokens(VanillaShader.Splice(ShaderTexts.Lib(wrapper.Replace(CsToken, resref, StringComparison.Ordinal),
-                                                                               log, what), log, what, true, true));
-        if (VkUnits(VkPrograms.Units, text, id, -1, PassImgUnits, out string why) is not { } units)
-        { log?.Always($"StageResources: {what} -- {why}"); return null; }
-        VkProgramText t = VkGlsl.TranslateCompute(text, units);
-        if (t.Error != null) { log?.Always($"StageResources: {what} did not translate -- {t.Error}"); return null; }
-        foreach (VkOpaque o in t.Opaques)
-            if (o.Set == 0 && (o.Kind == VkBindKind.StorageBlock
-                               || o.Kind == VkBindKind.UniformBlock && o.Binding != UboSlots.Engine && o.Binding != UboSlots.Sky
-                                  && o.Binding != VkGlsl.LooseBinding))
-            { log?.Always($"StageResources: {what} declares block {o.Name}, which a pass has no buffer for on Vulkan"); return null; }
-        byte[]? spirv = VulkanToolchain.Compile(VkBackend.Translate(t.Cs), what, ShaderStage.Compute, out string e);
-        if (spirv == null) { log?.Always($"StageResources: {what} did not compile -- {e}"); return null; }
-        List<uint> used = VkPrograms.Bindings(spirv);
-        // a binding the module reads and no opaque names is one the dispatch leaves unbound: a GPU hang, not a wrong picture
-        foreach (uint bound in used)
-            if (!t.Opaques.Exists(o => o.Set == 0 && VkPrograms.Shifted(o) == bound))
-            { log?.Always($"StageResources: {what} reads set 0 binding {bound}, which its translation names no resource for -- not run"); return null; }
-        var q = new VkPassProg { Opaques = t.Opaques.FindAll(o => o.Set != 0 || used.Contains(VkPrograms.Shifted(o))).ToArray() };
-        q.Pipe = vk.CreateCompute(spirv, what);
-        if (q.Pipe.IsNull) return null;
-        var names = new List<string>(t.Loose.Count);
-        foreach (VkLoose u in t.Loose) names.Add(u.Name);
-        if (VkSpirv.Block(spirv, 0, VulkanToolchain.UniformBase + VkGlsl.LooseBinding, names) is { } l)
-        {
-            q.Members = LooseBlock.Members(t.Loose, l.Members);
-            q.Block = LooseBlock.Block(l.Bytes);
-        }
+        if (SlotPrograms.StagePass(vk, resref, what, VkImageList(id, -1), out (int X, int Y, int Z) group) is not { } p) return null;
+        VkProgramText t = p.Declares;
+        var q = new VkPassProg { Pipe = new PipelineId(p.Pipe), Opaques = t.Opaques.ToArray(), Gx = group.X, Gy = group.Y, Gz = group.Z };
+        (q.Members, q.Block) = p.Loose(t);
         q.Names = LooseBlock.Index(q.Members);
         LooseBlock.Resolve(q.Names, () => { q.Env = StageEnvLoc.Locate(); q.Frame = FrameLoc.Locate(); });
-        foreach (Match m in LocalSize.Matches(VkGlsl.Mask(t.Cs)))
-        {
-            int n = Math.Max(VkGlsl.ResolveInt(m.Groups[2].Value, t.Cs) ?? 1, 1);
-            switch (m.Groups[1].Value) { case "x": q.Gx = n; break; case "y": q.Gy = n; break; default: q.Gz = n; break; }
-        }
         q.Binds = VkBinds(q.Opaques, id, -1, draw: false);
         return q;
     }

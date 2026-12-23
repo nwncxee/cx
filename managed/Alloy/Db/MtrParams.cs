@@ -10,10 +10,6 @@ namespace CX.Alloy.Db;
 /// </summary>
 internal static class MtrParams
 {
-    /// <summary>The ceiling on <c>CxEmissiveStrength</c>: well into bloom territory, short of the RGBA16F
-    /// target's 65504 once an 8-bit illumination texel of 1.0 is multiplied through.</summary>
-    internal const float MaxEmissiveStrength = 100f;
-
     /// <summary>Content pairs <see cref="NoteCustomPair"/> has already reported: the line is per PAIR, not per material
     /// -- one pair is named by hundreds of them.</summary>
     private static readonly System.Collections.Generic.HashSet<string> _pairSeen = new(StringComparer.OrdinalIgnoreCase);

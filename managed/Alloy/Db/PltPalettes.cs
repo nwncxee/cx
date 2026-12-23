@@ -38,20 +38,13 @@ internal static unsafe class PltPalettes
     private static long _loads, _uploads, _refused;
     private static bool _loudNoRes;
 
-    /// <summary>Texture unit the lit stage reads the master palette on. Past the 0..15 budget for
-    /// <c>LocalShadowRaw</c>'s reason -- every unit below is spent in the lit bracket -- and declared with
-    /// <c>layout(binding)</c> in <c>cx_plt.glsl</c>, which IS the unit: nothing assigns it by name.</summary>
-    internal const uint Unit = TextureSlots.PltPalette;
-
-    internal static bool Ready => _tex != 0;
-    /// <summary>The master-palette texture's name, 0 until <see cref="Create"/> has made one. A UI draw
-    /// that resolves a PLT itself binds it on a unit of its own rather than through <see cref="Bind"/>.</summary>
+    /// <summary>The master-palette texture's name, 0 until <see cref="Create"/> has made one. A pass
+    /// that resolves a PLT binds it itself.</summary>
     internal static uint Texture => _tex;
     internal static ReadOnlySpan<byte> Master => _master;
     /// <summary>Has any slot been read? False means every PLT in the scene would resolve black, which is the
     /// one state this class must not reach quietly.</summary>
     internal static bool Loaded => _loaded > 0;
-    internal static ReadOnlySpan<string> SlotNames => _slotNames;
     private static int _loaded;
     private static bool _loudEmpty;
 
@@ -132,9 +125,6 @@ internal static unsafe class PltPalettes
     /// <inheritdoc cref="Sent"/>
     internal static long Sends => _uploads;
 
-    /// <summary>Bind the master palette for a pass that resolves PLTs: the Vulkan frame binds its own.</summary>
-    internal static void Bind() { }
-
     /// <summary>Load the engine's seven defaults. Alloy mode calls this where the engine's own init does.
     /// Resource reads only -- the upload is <see cref="Create"/>'s, in Alloy's bracket, because a GL call
     /// from the game thread's context is not this class's to make.</summary>
@@ -205,8 +195,6 @@ internal static unsafe class PltPalettes
     /// <summary>Does one RGBA8 master row hold a shade the 0.2 cut keeps and the split's 0.99 solid test does not, an
     /// alpha of 52..252?</summary>
     internal static bool GradedRow(ReadOnlySpan<byte> rgba) => RustHost.P18SaPltRowIsGraded(rgba);
-    private const int AlphaByte = 3;
-    private const byte CutAlpha = 51, SolidAlpha = 253;
 
     private static void MarkGraded(int slot)
     {

@@ -13,12 +13,6 @@ internal static unsafe class Footfall
 {
     private const float MinGap = 0.12f;
 
-    internal static int Steps
-    {
-        get => RustHost.AnimFootfallSteps();
-        set => RustHost.AnimFootfallSetSteps(value);
-    }
-
     internal static void Install(ExtenderLog log, HookService hooks)
     {
         _ = log;
@@ -31,15 +25,6 @@ internal static unsafe class Footfall
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static byte WeatherFootstepCb(nint creature) => CX.Alloy.Weather.Footstep(creature) ? (byte)1 : (byte)0;
-
-    internal static void Step(ref PoseService.Slot s, IntPtr creature, bool snap, float dt)
-    {
-        bool stepping = RustHost.AnimFootfallArmed() && AnimKnobs.Footsteps.V && s.Loco && s.Unvoiced && !snap && creature != IntPtr.Zero
-                        && CX.Alloy.Weather.Shown(new CNWCObject(creature));
-        if (!stepping) { s.SinceStep = MinGap; return; }
-        if (!Due(ref s.SinceStep, s.Touchdown, dt)) return;
-        RustHost.AnimFootfallPlay(creature);
-    }
 
     internal static bool Due(ref float since, bool touched, float dt) => RustHost.AnimFootfallDue(ref since, touched, dt);
 

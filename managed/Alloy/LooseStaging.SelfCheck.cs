@@ -9,7 +9,7 @@ namespace CX.Alloy;
 /// hand-written views and arena offsets, and the block's own bytes read back out of the arena.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>A depth program as <c>VkBuild</c> leaves one that declares the view alone: its member table, its
+    /// <summary>A depth program as <c>VkProgOf</c> leaves one that declares the view alone: its member table, its
     /// block and the location table the non-lit arm resolves against it.</summary>
     private static VkProg LooseStagingProg()
     {

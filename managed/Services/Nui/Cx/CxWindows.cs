@@ -13,8 +13,6 @@ namespace CX.Services.Nui;
 /// </summary>
 internal static unsafe class CxWindows
 {
-    internal const long StaleMs = 3000;
-
     internal static void Init(ExtenderLog log, HookService hooks)
     {
         _ = (log, NuiKnobs.Enabled, NuiKnobs.CxJson);

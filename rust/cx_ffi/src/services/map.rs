@@ -252,11 +252,6 @@ pub unsafe extern "C" fn cxrs_map_hooks_attach(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_map_call_orig_toggle(gui: isize) {
-    map::call_orig_toggle(gui);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_map_close_stock_if_open(gui: isize) {
     map::close_stock_map_if_open(gui);
 }

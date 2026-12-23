@@ -12,19 +12,14 @@ use core::mem::size_of;
 use cx_core::alloy::renderer_host::{
     BenchFinishOut, BenchStepOut, BenchTickVerdict, BenchTopSavingsOut, CoverageRectOut,
     EndFrameEdgeIn, EndFrameEdgeOut, PeriodCadenceOut, PresentEnsurePlan, PresentStatsOut,
-    ProbeSettleOut, RendererEndFrameOut, RendererTelemetrySnapshot, RspPeriodOut, ScreenStatsOut,
+    RendererEndFrameOut, RendererTelemetrySnapshot, RspPeriodOut, ScreenStatsOut,
     StaleAuditStatsOut, StaleAuditTickOut, TargetExtentOut, VramSampleOut, VramSnapshotPod,
-    acoustic_tri_passes, bench_arm_valid, bench_tick_step, bench_top_savings,
-    present_target_plan_ensure, renderer_clamp_coverage_rect, renderer_clamp_extent,
-    renderer_clamp_wind_count, renderer_draws_per_batch, renderer_eval_end_frame_edges,
-    renderer_frame_refusal_allowed, renderer_per_frame_rate, renderer_period_cadence_step,
-    renderer_probe_light_settle, renderer_resolve_target_extents, renderer_safe_div_i64,
-    renderer_sanitize_f32, renderer_scale_render_size, renderer_stand_down_can_arm,
-    renderer_step_frame_seq, renderer_step_pass_gen, renderer_viewport_pixels,
-    renderer_vram_free_kib, renderer_vram_kib, rsp_shim_draw_action, rsp_shim_invariants_ok,
-    rsp_shim_period_step, screen_owner_clear_action, screen_owner_owned,
-    stale_audit_floats_differ, stale_audit_mirror_limit, stale_audit_should_log_slot,
-    stale_audit_slot_in_bounds, stale_audit_tick_step,
+    acoustic_tri_passes, bench_tick_step, bench_top_savings, present_target_plan_ensure,
+    renderer_clamp_coverage_rect, renderer_clamp_wind_count, renderer_draws_per_batch,
+    renderer_eval_end_frame_edges, renderer_per_frame_rate, renderer_period_cadence_step,
+    renderer_sanitize_f32, renderer_stand_down_can_arm, renderer_step_frame_seq,
+    renderer_step_pass_gen, renderer_viewport_pixels, rsp_shim_draw_action, rsp_shim_invariants_ok,
+    screen_owner_clear_action, stale_audit_floats_differ, stale_audit_mirror_limit,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
@@ -32,22 +27,20 @@ use cx_host::services::alloy::renderer::{
     AlloyRendererRustService, EndFrameCb, renderer_acoustic_note_gather,
     renderer_acoustic_note_slots, renderer_bench_arm, renderer_bench_finish,
     renderer_bench_is_active, renderer_check_content_edge, renderer_context_lost,
-    renderer_end_frame_step, renderer_eye_pos, renderer_frame_seq, renderer_is_armed,
-    renderer_note_db_no_draw, renderer_pass_gen, renderer_present_commit_resize,
-    renderer_present_context_lost, renderer_present_hand_back, renderer_present_mark_composed,
-    renderer_present_plan_ensure, renderer_present_stats, renderer_probe_settle_host,
-    renderer_rsp_count_passed, renderer_rsp_count_swallowed, renderer_rsp_is_armed,
-    renderer_rsp_on_draw, renderer_rsp_period, renderer_rsp_set_armed, renderer_screen_engine_frame,
-    renderer_screen_is_armed, renderer_screen_is_owned, renderer_screen_note_present,
-    renderer_screen_on_clear, renderer_screen_set_armed, renderer_screen_set_clear_color,
-    renderer_screen_set_engine_frame, renderer_screen_stats, renderer_service_initialized,
-    renderer_set_armed, renderer_set_capacity_spill, renderer_set_capture_mode,
-    renderer_set_end_frame_callback, renderer_set_eye_pos, renderer_set_frame_seq,
-    renderer_set_last_pixels, renderer_set_pass_gen, renderer_snapshot, renderer_stale_audit_finish,
+    renderer_end_frame_step, renderer_eye_pos, renderer_note_db_no_draw,
+    renderer_present_commit_resize, renderer_present_context_lost, renderer_present_hand_back,
+    renderer_present_mark_composed, renderer_present_plan_ensure, renderer_present_stats,
+    renderer_probe_settle_host, renderer_rsp_count_passed, renderer_rsp_count_swallowed,
+    renderer_rsp_is_armed, renderer_rsp_on_draw, renderer_rsp_period, renderer_rsp_set_armed,
+    renderer_screen_engine_frame, renderer_screen_is_armed, renderer_screen_is_owned,
+    renderer_screen_note_present, renderer_screen_on_clear, renderer_screen_set_armed,
+    renderer_screen_set_clear_color, renderer_screen_set_engine_frame, renderer_screen_stats,
+    renderer_set_armed, renderer_set_end_frame_callback, renderer_set_eye_pos,
+    renderer_set_last_pixels, renderer_snapshot, renderer_stale_audit_finish,
     renderer_stale_audit_note_mismatch, renderer_stale_audit_stats, renderer_stale_audit_tick,
-    renderer_step_pass_gen_host, renderer_step_trace_check, renderer_take_said_lit_terms,
-    renderer_target_forget, renderer_target_latch_step, renderer_vram_begin_sample,
-    renderer_vram_commit_sample, renderer_vram_restore, renderer_vram_snapshot,
+    renderer_step_trace_check, renderer_take_said_lit_terms, renderer_target_forget,
+    renderer_target_latch_step, renderer_vram_begin_sample, renderer_vram_commit_sample,
+    renderer_vram_restore, renderer_vram_snapshot,
 };
 
 use crate::host::services::init_rust_service;
@@ -104,52 +97,8 @@ pub unsafe extern "C" fn cxrs_p19_renderer_init(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_service_initialized() -> u8 {
-    u8::from(renderer_service_initialized())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_is_armed() -> u8 {
-    u8::from(renderer_is_armed())
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_renderer_set_armed(armed: u8, stand_reason: u8) {
     renderer_set_armed(armed != 0, stand_reason);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_step_pass_gen() -> i32 {
-    renderer_step_pass_gen_host()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_pass_gen() -> i32 {
-    renderer_pass_gen()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_set_pass_gen(generation: i32) {
-    renderer_set_pass_gen(generation);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_frame_seq() -> i32 {
-    renderer_frame_seq()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_set_frame_seq(seq: i32) {
-    renderer_set_frame_seq(seq);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_set_capture_mode(
-    capturing: u8,
-    planar: u8,
-    mirror_z: f32,
-) -> f32 {
-    renderer_set_capture_mode(capturing != 0, planar != 0, mirror_z)
 }
 
 #[unsafe(no_mangle)]
@@ -184,11 +133,6 @@ pub extern "C" fn cxrs_p19_renderer_set_last_pixels(pixels: i32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_renderer_note_db_no_draw() -> i64 {
     renderer_note_db_no_draw()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_set_capacity_spill(spill: i32) {
-    renderer_set_capacity_spill(spill);
 }
 
 #[unsafe(no_mangle)]
@@ -602,17 +546,6 @@ pub extern "C" fn cxrs_p19_renderer_pure_stand_down_can_arm(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_pure_frame_refusal_allowed(
-    in_frame_start: u8,
-    already_failed: u8,
-) -> u8 {
-    u8::from(renderer_frame_refusal_allowed(
-        in_frame_start != 0,
-        already_failed != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_renderer_pure_eval_edges(
     input: *const EndFrameEdgeIn,
     out_edges: *mut EndFrameEdgeOut,
@@ -641,11 +574,6 @@ pub unsafe extern "C" fn cxrs_p19_renderer_pure_period_cadence(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_pure_safe_div_i64(num: i64, denom: i64) -> i64 {
-    renderer_safe_div_i64(num, denom)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_renderer_pure_per_frame_rate(total: i64, frames: i32) -> f32 {
     renderer_per_frame_rate(total, frames)
 }
@@ -661,16 +589,6 @@ pub extern "C" fn cxrs_p19_renderer_pure_viewport_pixels(w: i32, h: i32) -> i32 
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_pure_clamp_extent(v: i32) -> i32 {
-    renderer_clamp_extent(v)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_pure_scale_render_size(display: i32, scale: f32) -> i32 {
-    renderer_scale_render_size(display, scale)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_renderer_pure_sanitize_f32(v: f32, fallback: f32) -> f32 {
     renderer_sanitize_f32(v, fallback)
 }
@@ -678,16 +596,6 @@ pub extern "C" fn cxrs_p19_renderer_pure_sanitize_f32(v: f32, fallback: f32) -> 
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_renderer_pure_clamp_wind_count(count: i32) -> i32 {
     renderer_clamp_wind_count(count)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_pure_vram_kib(bytes: i64) -> i32 {
-    renderer_vram_kib(bytes)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_pure_vram_free_kib(budget: i64, usage: i64) -> i32 {
-    renderer_vram_free_kib(budget, usage)
 }
 
 #[unsafe(no_mangle)]
@@ -711,24 +619,6 @@ pub unsafe extern "C" fn cxrs_p19_renderer_pure_clamp_coverage_rect(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_renderer_pure_resolve_target_extents(
-    cam_w: i32,
-    cam_h: i32,
-    screen_w: i32,
-    screen_h: i32,
-    has_screen: u8,
-    out_ext: *mut TargetExtentOut,
-) -> u8 {
-    if !mut_ptr_ok(out_ext) {
-        return 0;
-    }
-    unsafe {
-        *out_ext = renderer_resolve_target_extents(cam_w, cam_h, screen_w, screen_h, has_screen != 0);
-    }
-    1
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_renderer_pure_present_plan(
     cur_w: i32,
     cur_h: i32,
@@ -741,35 +631,6 @@ pub unsafe extern "C" fn cxrs_p19_renderer_pure_present_plan(
     }
     unsafe { *out_plan = present_target_plan_ensure(cur_w, cur_h, req_w, req_h) };
     1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_renderer_pure_probe_settle(
-    lx: f32,
-    ly: f32,
-    lz: f32,
-    was_x: f32,
-    was_y: f32,
-    was_z: f32,
-    has_sky: u8,
-    out_res: *mut ProbeSettleOut,
-) -> u8 {
-    if !mut_ptr_ok(out_res) {
-        return 0;
-    }
-    unsafe {
-        *out_res = renderer_probe_light_settle(lx, ly, lz, was_x, was_y, was_z, has_sky != 0);
-    }
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_pure_bench_arm_valid(
-    total_steps: i32,
-    settle: i32,
-    measure: i32,
-) -> u8 {
-    u8::from(bench_arm_valid(total_steps, settle, measure))
 }
 
 #[unsafe(no_mangle)]
@@ -820,34 +681,8 @@ pub extern "C" fn cxrs_p19_renderer_pure_stale_mirror_limit(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_pure_stale_slot_in_bounds(slot: i32, limit: usize) -> u8 {
-    u8::from(stale_audit_slot_in_bounds(slot, limit))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_pure_stale_should_log(
-    already_said: u8,
-    total_mismatch: i64,
-) -> u8 {
-    u8::from(stale_audit_should_log_slot(already_said != 0, total_mismatch))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_renderer_pure_stale_floats_differ(cpu: f32, gpu: f32) -> u8 {
     u8::from(stale_audit_floats_differ(cpu, gpu))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_renderer_pure_stale_tick(
-    period: i32,
-    cur_frame: i64,
-    out_tick: *mut StaleAuditTickOut,
-) -> u8 {
-    if !mut_ptr_ok(out_tick) {
-        return 0;
-    }
-    unsafe { *out_tick = stale_audit_tick_step(period, cur_frame) };
-    1
 }
 
 #[unsafe(no_mangle)]
@@ -868,37 +703,6 @@ pub extern "C" fn cxrs_p19_renderer_pure_rsp_invariants_ok(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_renderer_pure_rsp_draw_action(armed: u8, engine_frame: u8) -> u8 {
     rsp_shim_draw_action(armed != 0, engine_frame != 0)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_renderer_pure_rsp_period(
-    cur_frames: i64,
-    swallowed: i64,
-    passed: i64,
-    borrowed: i32,
-    last_ref_tex: i32,
-    out_period: *mut RspPeriodOut,
-) -> u8 {
-    if !mut_ptr_ok(out_period) {
-        return 0;
-    }
-    unsafe {
-        *out_period = rsp_shim_period_step(cur_frames, swallowed, passed, borrowed, last_ref_tex);
-    }
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_renderer_pure_screen_owned(
-    armed: u8,
-    renderer_on: u8,
-    pump_available: u8,
-) -> u8 {
-    u8::from(screen_owner_owned(
-        armed != 0,
-        renderer_on != 0,
-        pump_available != 0,
-    ))
 }
 
 #[unsafe(no_mangle)]

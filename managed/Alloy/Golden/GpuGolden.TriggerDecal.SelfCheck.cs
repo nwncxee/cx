@@ -33,7 +33,8 @@ internal static partial class GpuGolden
         try
         {
             PostChain.JitterX = PostChain.JitterY = 0f;
-            bool made = AlloyRenderer.VkFixtureEnsure(vk, TrigSide, TrigSide, log) && PostChainVk.Ensure(vk, log)
+            PostChainVk.Ensure(vk, log);
+            bool made = AlloyRenderer.VkFixtureEnsure(vk, TrigSide, TrigSide, log)
                         && !screen.IsNull && !depth.IsNull && !rb.IsNull;
             check.Expect(made, "trigger highlight: the golden's images were made (logged above)");
             if (!made) return;
@@ -57,7 +58,7 @@ internal static partial class GpuGolden
             long drawn = TriggerHighlight.Drawn;
             var cl = new CommandList("golden trigger", 1 << 14, log);
             PostChainVk.BeginFrame();
-            TriggerHighlight.DrawVk(vk, cl, screen, depth, Matrix4x4.Identity, display, log);
+            TriggerHighlight.DrawVk(vk, cl, screen, depth, Matrix4x4.Identity, display);
             bool ran = vk.Submit(cl);
             check.Expect(ran && TriggerHighlight.Drawn == drawn + 1, "trigger highlight: the draw was recorded and submitted (logged above)");
             if (!ran) return;

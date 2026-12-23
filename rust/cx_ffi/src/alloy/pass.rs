@@ -1,5 +1,5 @@
 //! The C ABI every Rust Alloy pass shares (`cx_alloy`): splicing a recorded pass into the shim's command list
-//! (`cxrs_alloy_take`), and loading or dropping a pass's programs by pass and slot. One pass's own exports live
+//! (`cxrs_alloy_take`), and dropping a pass's programs. One pass's own exports live
 //! beside this file (`pass_ssao.rs`); the helpers here are theirs too.
 //!
 //! **Thread:** every export is the game thread's, as the `VkBackend` calls it wraps.
@@ -28,6 +28,20 @@ pub(crate) unsafe fn bytes_in<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]
         return None;
     }
     Some(unsafe { core::slice::from_raw_parts(ptr, len) })
+}
+
+/// `n` elements at `p`: 0 accepts null; else non-null, aligned, no size overflow.
+///
+/// # Safety
+/// When accepted, `p` is valid for reads of `n` elements for `'a`.
+pub(super) unsafe fn slice_in<'a, T>(p: *const T, n: usize) -> Option<&'a [T]> {
+    if n == 0 {
+        return Some(&[]);
+    }
+    if p.is_null() || !p.is_aligned() || n.checked_mul(size_of::<T>())? > isize::MAX as usize {
+        return None;
+    }
+    Some(unsafe { core::slice::from_raw_parts(p, n) })
 }
 
 /// Bytes out, as [`bytes_in`].
@@ -62,32 +76,6 @@ pub unsafe extern "C" fn cxrs_alloy_take(dst: *mut u8, len: usize) -> u8 {
     u8::from(cx_alloy::encoded::take(d))
 }
 
-/// Loads slot `slot` of pass `pass` (`cx_alloy::PASS_*`) from SPIR-V: `a` the vertex stage (or the compute
-/// stage, `b` empty), `b` the fragment. `last` 1: the shim has no other text for the slot, so a refusal is
-/// final. 0, a refusal code, or `cx_alloy::status::BAD_SLOT`. The shim wakes the pipeline linker after.
-/// **Thread:** game.
-///
-/// # Safety
-/// `dev` as [`dev_in`]; `a` and `b` valid for their lengths.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_alloy_program_load(
-    dev: *const Device,
-    pass: u8,
-    slot: u8,
-    a: *const u8,
-    a_len: usize,
-    b: *const u8,
-    b_len: usize,
-    last: u8,
-) -> u8 {
-    const BAD: u8 = cx_vk::error::Refusal::BadArg.code();
-    let (Some(d), Some(a), Some(b)) = (unsafe { dev_in(dev) }, unsafe { bytes_in(a, a_len) }, unsafe { bytes_in(b, b_len) })
-    else {
-        return BAD;
-    };
-    cx_alloy::load_program(d, pass, slot, a, b, last != 0)
-}
-
 /// Drops pass `pass`'s pipelines on `dev` (a shader reload), keeping its targets. 1 for a known pass.
 /// **Thread:** game.
 ///
@@ -118,9 +106,6 @@ mod tests {
 
     #[test]
     fn a_null_device_is_refused() {
-        let a = [0u8; 4];
-        let bad = cx_vk::error::Refusal::BadArg.code();
-        assert_eq!(unsafe { cxrs_alloy_program_load(core::ptr::null(), 1, 0, a.as_ptr(), 4, a.as_ptr(), 4, 1) }, bad);
         assert_eq!(unsafe { cxrs_alloy_programs_drop(core::ptr::null(), 1) }, 0);
     }
 }

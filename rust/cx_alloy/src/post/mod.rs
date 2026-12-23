@@ -1,4 +1,4 @@
-//! What every post program samples, by the role its declaration names (C# `PostChainVk.Images`): the shared
+//! What every post program samples, by the role its declaration names: the shared
 //! half of the post passes ported to Rust. A pass loads its reflected programs with [`role_of`] and draws them with
 //! the frame's [`PostImages::roles`]; a declaration no role names takes the stand-in.
 
@@ -37,7 +37,7 @@ pub mod role {
     pub const COUNT: usize = 18;
 }
 
-/// A post program's role for sampler `name`, as C# `PostChainVk.Images` names them; [`NO_ROLE`] for any other.
+/// A post program's role for sampler `name`; [`NO_ROLE`] for any other.
 pub fn role_of(name: &str) -> u8 {
     match name {
         "uSrc" | "uHdr" | "uCur" | "texFBColor" => role::SRC,

@@ -138,7 +138,7 @@ internal static unsafe partial class LightmapBake
     /// <summary><c>ComputeStaticLighting</c> hook edges this period (the period line prints them).</summary>
     private static int _cslEdges;
 
-    private const ulong FnvOffset = 14695981039346656037UL, FnvPrime = 1099511628211UL;
+    private const ulong FnvOffset = 14695981039346656037UL;
     private static ulong Mix(ulong h, long v) => RustHost.P18PassLightLmFnv1aMix(h, v);
     private static long Q(float v, float step) => RustHost.P18PassLightLmQuantize(v, step);
 

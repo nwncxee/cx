@@ -59,19 +59,6 @@ internal struct RustScissorRect
     public int X, Y, W, H;
 }
 
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustWrapBreak
-{
-    public nuint End, Next;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustEllipsisPlan
-{
-    public nuint PrefixLen;
-    public byte Truncated, _p0, _p1, _p2;
-}
-
 public static unsafe partial class RustHost
 {
     internal const byte UiFontFaceKeyBuiltIn = 0;
@@ -83,12 +70,6 @@ public static unsafe partial class RustHost
     internal const byte UiFontNameEncLatin1 = 2;
 
     // ---- Font Registry / Catalog / Content ----
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_uifonts_clamp_weight(int weight, int lo, int hi);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_uifonts_normalize_style(int style);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_uifonts_normalize_width_class(int width);
@@ -107,10 +88,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_uifonts_is_family_selectable(
         byte isDefault, byte builtinDefault, byte isDeclaredOrEntry, byte inCatalog);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_uifonts_resolve_content_precedence(
-        byte hasServer, byte hasGame, byte hasInstalled);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_uifonts_source_accepted_in_content(byte source);
@@ -149,9 +126,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_uifonts_atlas_total_bytes(int side);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_uifonts_glyph_rect_in_sheet(int x, int y, int w, int h, int side);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_uifonts_clamp_coverage_subrect(
@@ -202,14 +176,8 @@ public static unsafe partial class RustHost
     // ---- TextStyle & TextRig ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_uifonts_clamp_font_ladder_px(int size, int uiFont);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_uifonts_style_follows_ui(
         int size, byte isDefaultTypeface, int weight, int style);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_uifonts_clamp_outline_level(int level);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_uifonts_face_px_scaled(int fontPx, int uiFontPx, float guiScale);
@@ -248,12 +216,6 @@ public static unsafe partial class RustHost
         uint* stack, nuint cap, nuint* depth, uint baseRgb, byte tokLen, byte tokOpen, uint tokRgb);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_uifonts_utf16_prev_boundary(ushort* units, nuint len, nuint i);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_uifonts_utf16_snap_boundary(ushort* units, nuint len, nuint idx);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_uifonts_lookup_glyph_advance(
         int cp, float* denseAdv, byte* denseOk, nuint denseLen,
         int* sparseCp, float* sparseAdv, nuint sparseLen, float spaceAdv);
@@ -288,23 +250,9 @@ public static unsafe partial class RustHost
         float* denseAdv, byte* denseOk, nuint denseLen,
         int* sparseCp, float* sparseAdv, nuint sparseLen, float spaceAdv);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_uifonts_next_wrap_break(
-        uint* advances, byte* isSpace, nuint len, nuint start, uint maxW, RustWrapBreak* outBreak);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_uifonts_ellipsis_prefix_len(
-        uint* advances, nuint len, uint maxW, uint ellipsisW, RustEllipsisPlan* outPlan);
-
     // -----------------------------------------------------------------------
     // Managed Wrappers
     // -----------------------------------------------------------------------
-
-    internal static int UiFontClampWeight(int weight, int lo, int hi)
-        => cxrs_uifonts_clamp_weight(weight, lo, hi);
-
-    internal static int UiFontNormalizeStyle(int style)
-        => cxrs_uifonts_normalize_style(style);
 
     internal static int UiFontNormalizeWidthClass(int width)
         => cxrs_uifonts_normalize_width_class(width);
@@ -332,12 +280,6 @@ public static unsafe partial class RustHost
             builtinDefault ? (byte)1 : (byte)0,
             isDeclaredOrEntry ? (byte)1 : (byte)0,
             inCatalog ? (byte)1 : (byte)0) != 0;
-
-    internal static byte UiFontResolveContentPrecedence(bool hasServer, bool hasGame, bool hasInstalled)
-        => cxrs_uifonts_resolve_content_precedence(
-            hasServer ? (byte)1 : (byte)0,
-            hasGame ? (byte)1 : (byte)0,
-            hasInstalled ? (byte)1 : (byte)0);
 
     internal static bool UiFontSourceAcceptedInContent(byte source)
         => cxrs_uifonts_source_accepted_in_content(source) != 0;
@@ -428,9 +370,6 @@ public static unsafe partial class RustHost
     }
 
     internal static int UiAtlasTotalBytes(int side) => cxrs_uifonts_atlas_total_bytes(side);
-
-    internal static bool UiAtlasRectInSheet(int x, int y, int w, int h, int side)
-        => cxrs_uifonts_glyph_rect_in_sheet(x, y, w, h, side) != 0;
 
     internal static RustCoverageSubrect UiAtlasClampCoverageSubrect(
         int bx0, int by0, int bw, int bh, int cx0, int cy0, int cx1, int cy1)
@@ -528,14 +467,8 @@ public static unsafe partial class RustHost
     internal static float UiSnapCoord(float v, bool snap)
         => cxrs_uifonts_snap_coord(v, snap ? (byte)1 : (byte)0);
 
-    internal static int UiTextStyleClampLadderPx(int size, int uiFont)
-        => cxrs_uifonts_clamp_font_ladder_px(size, uiFont);
-
     internal static bool UiTextStyleFollowsUi(int size, bool isDefaultTypeface, int weight, int style)
         => cxrs_uifonts_style_follows_ui(size, isDefaultTypeface ? (byte)1 : (byte)0, weight, style) != 0;
-
-    internal static int UiTextStyleClampOutline(int level)
-        => cxrs_uifonts_clamp_outline_level(level);
 
     internal static float UiTextFacePxScaled(int fontPx, int uiFontPx, float guiScale)
         => cxrs_uifonts_face_px_scaled(fontPx, uiFontPx, guiScale);
@@ -610,20 +543,6 @@ public static unsafe partial class RustHost
         RustColorTokenMatch m = default;
         fixed (char* p = s)
         fixed (ushort* cp = cpTable)
-        {
-            byte len = cxrs_uifonts_color_token_at_utf16((ushort*)p, (nuint)s.Length, (nuint)(i < 0 ? 0 : i), cp, &m);
-            open = m.Open != 0;
-            rgb = m.Rgb;
-            return len;
-        }
-    }
-
-    internal static int UiTextColorTokenAt(ReadOnlySpan<char> s, int i, out bool open, out uint rgb)
-    {
-        ushort* cp = stackalloc ushort[128];
-        FillCodepageTable(cp);
-        RustColorTokenMatch m = default;
-        fixed (char* p = s)
         {
             byte len = cxrs_uifonts_color_token_at_utf16((ushort*)p, (nuint)s.Length, (nuint)(i < 0 ? 0 : i), cp, &m);
             open = m.Open != 0;
@@ -735,23 +654,5 @@ public static unsafe partial class RustHost
             return (int)cxrs_uifonts_index_at_utf16(
                 (ushort*)ps, (nuint)s.Length, from, offsetX,
                 pda, pdo, (nuint)denseAdv.Length, psc, psa, (nuint)sparseCp.Length, spaceAdv);
-    }
-
-    internal static RustWrapBreak UiTextNextWrapBreak(ReadOnlySpan<uint> advances, ReadOnlySpan<byte> isSpace, int start, uint maxW)
-    {
-        RustWrapBreak r = default;
-        if (advances.Length != isSpace.Length) return r;
-        fixed (uint* pa = advances)
-        fixed (byte* ps = isSpace)
-            cxrs_uifonts_next_wrap_break(pa, ps, (nuint)advances.Length, (nuint)(start < 0 ? 0 : start), maxW, &r);
-        return r;
-    }
-
-    internal static RustEllipsisPlan UiTextEllipsisPrefixLen(ReadOnlySpan<uint> advances, uint maxW, uint ellipsisW)
-    {
-        RustEllipsisPlan r = default;
-        fixed (uint* pa = advances)
-            cxrs_uifonts_ellipsis_prefix_len(pa, (nuint)advances.Length, maxW, ellipsisW, &r);
-        return r;
     }
 }

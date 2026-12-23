@@ -65,12 +65,6 @@ internal readonly struct MovieRows
         RustMovieRowsOut r = RustHost.P19AsyncMovieRowsOf(selector, extFormat, width, height, align);
         return r.Ok != 0 ? new MovieRows(in r) : default;
     }
-
-    /// <summary>Validate an I420 planar Y/U/V frame layout's strides, offsets, and pairwise plane disjointness.</summary>
-    internal static bool ValidateI420(int width, int height, uint yStride, uint uStride, uint vStride,
-                                      ulong yOffset, ulong uOffset, ulong vOffset, ulong bufLen,
-                                      out RustMovieI420LayoutOut layout)
-        => RustHost.P19AsyncMovieI420Validate(width, height, yStride, uStride, vStride, yOffset, uOffset, vOffset, bufLen, out layout);
 }
 
 /// <summary>The movie frame as the DECODER hands it over, not as the engine's texture. One hook, on the

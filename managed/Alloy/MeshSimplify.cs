@@ -13,8 +13,6 @@ namespace CX.Alloy;
 /// </summary>
 internal static unsafe class MeshSimplify
 {
-    /// <summary>Indices are <c>GL_UNSIGNED_SHORT</c> everywhere in Alloy, so one part cannot address more.</summary>
-    internal const int MaxVerts = 1 << 16;
     /// <summary>Corner ceiling per part: a part past it is left alone rather than allocating from content.</summary>
     internal const int MaxCorners = 1 << 18;
     /// <summary>The farthest (world units) a collapse may move a surface, whatever the mesh's size.</summary>

@@ -9,22 +9,15 @@ public sealed unsafe partial class AlloyRenderer
     /// hero wind ribbons — as each is built the first frame its layer shows. Oracle: the device's own compiler.</summary>
     internal static void VkAirStagesSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        (string Resref, string? Define, string Label)[] stages =
-        [
-            (AirScene.ShdCs, VkAirDiv, "golden air dust"),
-        ];
-        foreach ((string resref, string? define, string label) in stages)
+        VkDefStage? dust = VkDefOwned(vk, RustHost.PassAir, RustHost.AirSlotDust);
+        check.Expect(dust != null, "the golden air dust stage did not build (logged above)");
+        if (dust != null) vk.Destroy(dust.Pipe);
+        foreach ((ProgEffect id, string label) in (ReadOnlySpan<(ProgEffect, string)>)
+                 [(ProgEffect.AirParticles, "golden air particles"),
+                  (ProgEffect.AirRibbons, "golden air ribbons"),
+                  (ProgEffect.AirDustUp, "golden air dust up")])
         {
-            VkDefStage? st = VkDefBuild(vk, resref, define, label, log, null, out _);
-            check.Expect(st != null, $"the {label} stage did not build (logged above)");
-            if (st != null) vk.Destroy(st.Pipe);
-        }
-        foreach ((string vs, string fs, string? define, string label) in (ReadOnlySpan<(string, string, string?, string)>)
-                 [(AirScene.PartVs, AirScene.PartFs, null, "golden air particles"),
-                  (AirScene.RibbonVs, AirScene.RibbonFs, null, "golden air ribbons"),
-                  ("cx_fullscreen_v", AirScene.DustUpFs, VkAirDiv, "golden air dust up")])
-        {
-            check.Expect(VkAirGfxBuildCheck(vk, vs, fs, label, log, define), $"the {label} program did not build (logged above)");
+            check.Expect(VkAirGfxBuildCheck(vk, id), $"the {label} program did not build (logged above)");
         }
     }
 }

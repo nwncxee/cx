@@ -1,12 +1,13 @@
-"""CX-303 content pairs, offline: the translation ContentStage.Translate makes and the engine's own assembly.
+"""CX-303 content pairs, offline: the translation CX makes of a content stage and the engine's own assembly.
 
 check-shaders.py compiles every content stage it can find twice -- once the way GLRender builds it (the engine
 prologue, its includes resolved from the content tree and the game's own keys), and once translated
 into an Alloy lit program pair -- and fails when a stage the engine can build is one Alloy cannot. The engine
 build is the independent oracle: it never passes through this file's translation.
 
-`translate` mirrors managed/Alloy/Core/ContentStage.cs. The two are kept in step by the shared fixture in
-ContentStage.SelfCheck (C#) and `selfcheck()` here: the same hand-written stage, the same expected facts.
+`translate` mirrors rust/cx_core/src/alloy/shader/content.rs and the scanners it calls in alloy/core/content_stage.rs; a "Mirrors
+ContentStage.X" below names the part of that translation. The two are kept in step by the shared fixture in ContentStage.SelfCheck
+(C#, over the Rust one) and `selfcheck()` here: the same hand-written stage, the same expected facts.
 """
 import os
 import re
@@ -119,7 +120,7 @@ def engine_text(resref, chain, depth=0):
     return "\n".join(out)
 
 
-# --- the translation (mirrors ContentStage.Translate) -------------------------------------------------------
+# --- the translation (mirrors cx_core::alloy::shader::content) ----------------------------------------------
 DROPPED = {"inc_common", "inc_uniforms", "inc_target", "inc_lighting", "inc_material", "inc_keyhole", "inc_fog",
            "inc_transform", "inc_envmap", "inc_random", "inc_tonemap", "inc_debug", "inc_displacement",
            "inc_framebuffer"}
@@ -1208,7 +1209,7 @@ def lit_at_own_call(text, head, adds):
 
 
 def split_main(text, r):
-    """Mirrors ContentStage.SplitMain."""
+    """Mirrors ac_split_main (cx_core, alloy::core::content_stage)."""
     head = re.search(r"\bvoid\s+" + PRE_FN + r"\s*\(\s*\)", text)
     if not head:
         return text

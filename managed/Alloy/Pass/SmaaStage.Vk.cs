@@ -52,7 +52,7 @@ internal static unsafe partial class SmaaStage
         if (!s.Built[level])
         {
             s.Built[level] = true;
-            if (!LoadVk(vk, (byte)(RustHost.StackSmaaEdge + level), log) || !LoadVk(vk, (byte)(RustHost.StackSmaaWeight + level), log))
+            if (!LoadVk(vk, (byte)(RustHost.StackSmaaEdge + level)) || !LoadVk(vk, (byte)(RustHost.StackSmaaWeight + level)))
                 return Fail(s, log, $"a SMAA {PresetName(level)} pass did not build (logged above)");
         }
         if (s.W == w && s.H == h) return true;
@@ -97,20 +97,12 @@ internal static unsafe partial class SmaaStage
     /// <summary><c>uRt</c>, SMAA's (1/w, 1/h, w, h), at the targets' size.</summary>
     internal static System.Numerics.Vector4 VkRt => new(1f / _vk.W, 1f / _vk.H, _vk.W, _vk.H);
 
-    /// <summary>Stack slot <paramref name="slot"/>'s SMAA pass, handed to Rust at the preset level the slot names: the
-    /// override first, then (logged) the embedded stage. Cold: once per level and reload.</summary>
-    internal static bool LoadVk(VkBackend vk, byte slot, ExtenderLog log)
+    /// <summary>Stack slot <paramref name="slot"/>'s SMAA pass, at the preset the slot names. That preset becomes
+    /// <see cref="Level"/>, which the blend stage's text is made at. Cold: once per level and reload.</summary>
+    internal static bool LoadVk(VkBackend? vk, byte slot)
     {
-        bool edge = slot < RustHost.StackSmaaWeight;
-        Level = slot - (edge ? RustHost.StackSmaaEdge : RustHost.StackSmaaWeight);
-        string fsRef = edge ? ShdEdgeFs : ShdWeightFs, label = edge ? "SMAA edges" : "SMAA weights";
-        string vs = ShaderStages.Source(PostChain.ShdPostVs), embFs = ShaderStages.Source(fsRef);
-        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, vs, fsRef, embFs, log, label, out string v, out string f);
-        if (PostChainVk.LoadReflected(vk, RustHost.PassStack, slot, v, f, label, stock, log) == 0) return true;
-        if (stock) return false;
-        AlloyRenderer.NotePassShaderFallback(label);
-        log.Always($"SmaaStage: {label}'s override did not build (logged above) -- falling back to the embedded stage");
-        return PostChainVk.LoadReflected(vk, RustHost.PassStack, slot, vs, embFs, label, last: true, log) == 0;
+        Level = slot - (slot < RustHost.StackSmaaWeight ? RustHost.StackSmaaEdge : RustHost.StackSmaaWeight);
+        return SlotPrograms.Load(vk, RustHost.PassStack, slot);
     }
 
     /// <summary>The two embedded tables, uploaded once per device.</summary>

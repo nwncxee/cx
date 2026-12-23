@@ -18,13 +18,8 @@ internal static unsafe class UpperBody
     private const float AimTime = 0.15f, AimFade = 0.2f;
     private const float HitHz = 2.5f, HitZeta = 0.4f;
     private const float Omega = 2f * MathF.PI * HitHz;
-    private const float TorsoYaw = 0.2f, NeckYaw = 0.3f, TorsoPitch = 0.1f, NeckPitch = 0.3f;
-    private const float LookTime = 0.3f;
 
     internal static bool Ready => RustHost.AnimUpperReady();
-    internal static int Looked { get => RustHost.AnimUpperLooked(); set => RustHost.AnimUpperSetLooked(value); }
-    internal static int Aimed { get => RustHost.AnimUpperAimed(); set => RustHost.AnimUpperSetAimed(value); }
-    internal static int Hits { get => RustHost.AnimUpperHits(); set => RustHost.AnimUpperSetHits(value); }
 
     internal static void Install(ExtenderLog log, HookService hooks)
     {
@@ -47,8 +42,6 @@ internal static unsafe class UpperBody
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static nint GobOfCb(nint creature) => PoseService.GobOf(creature);
-
-    internal static float Magnitude(int damage, bool crit) => RustHost.AnimUpperMagnitude(damage, crit);
 
     internal static Vector2 Launch(Vector3 push, Vector3 fwd, Vector3 right, float peak)
         => RustHost.AnimUpperLaunch(push, fwd, right, peak);
@@ -106,62 +99,6 @@ internal static unsafe class UpperBody
             Wobble(ref s.Hit, ref s.HitV, Omega, HitZeta, dt);
             RustHost.AnimUpperClampHit(ref s.Hit);
         }
-    }
-
-    internal static void Rotations(in PoseService.Slot s, bool gated, out Vector2 torso, out Vector2 neck)
-        => RustHost.AnimUpperRotations(s.Lean, s.AimPitch, s.AimW, s.Hit, gated, out torso, out neck);
-
-    internal static void Write(IntPtr torso, IntPtr neck, Vector3 fwdH, Vector3 right, Vector2 t, Vector2 n)
-    {
-        IntPtr parent = PoseRig.Parent(torso);
-        if (parent == IntPtr.Zero) return;
-        World(parent, out _, out Quaternion qp);
-        World(torso, out _, out Quaternion qt);
-        bool hasNeck = neck != IntPtr.Zero && PoseRig.Parent(neck) == torso;
-        Quaternion qn = Quaternion.Identity;
-        if (hasNeck) World(neck, out _, out qn);
-        Quaternion r = Tip(right, fwdH, t.X, t.Y);
-        Quaternion qt2 = Quaternion.Normalize(r * qt);
-        SetLocal(torso, Quaternion.Conjugate(qp) * qt2);
-        if (hasNeck) SetLocal(neck, Quaternion.Conjugate(qt2) * Tip(right, fwdH, n.X, n.Y) * r * qn);
-    }
-
-    internal static bool LookStep(ref PoseService.Slot s, in PoseService.Bones b, bool live, bool snap, float dt)
-    {
-        Vector2 target = default;
-        if (!LookChain(b)) { s.Look = s.LookV = default; return false; }
-        if (live && LookExcess(b, out float yaw, out float pitch)) target = new Vector2(yaw, pitch);
-        if (snap) { s.Look = target; s.LookV = default; }
-        else Smooth(ref s.Look, ref s.LookV, target, dt, LookTime);
-        return s.Look.LengthSquared() > 1e-8f;
-    }
-
-    private static bool LookChain(in PoseService.Bones b)
-        => b.Torso != IntPtr.Zero && b.Neck != IntPtr.Zero && b.Head != IntPtr.Zero
-           && PoseRig.Parent(b.Head) == b.Neck && PoseRig.Parent(b.Neck) == b.Torso;
-
-    internal static bool LookExcess(in PoseService.Bones b, out float yaw, out float pitch)
-    {
-        yaw = pitch = 0f;
-        return LookChain(b) && RustHost.AnimUpperLookExcess(Local(b.Head), out yaw, out pitch);
-    }
-
-    internal static void ShareLook(in PoseService.Bones b, float yaw, float pitch)
-    {
-        IntPtr parent = PoseRig.Parent(b.Torso);
-        if (parent == IntPtr.Zero) return;
-        World(parent, out _, out Quaternion qp);
-        World(b.Torso, out _, out Quaternion qt);
-        World(b.Neck, out _, out Quaternion qn);
-        World(b.Head, out _, out Quaternion qh);
-        Vector3 up = Vector3.Transform(Vector3.UnitZ, qn), side = Vector3.Transform(Vector3.UnitX, qn);
-        Quaternion st = Turn(up, side, yaw * TorsoYaw, pitch * TorsoPitch);
-        Quaternion sn = Turn(up, side, yaw * NeckYaw, pitch * NeckPitch);
-        Quaternion qt2 = Quaternion.Normalize(st * qt), qn2 = Quaternion.Normalize(sn * st * qn);
-        SetLocal(b.Torso, Quaternion.Conjugate(qp) * qt2);
-        SetLocal(b.Neck, Quaternion.Conjugate(qt2) * qn2);
-        SetLocal(b.Head, Quaternion.Conjugate(qn2) * qh);
-        RustHost.AnimUpperAddLooked();
     }
 
     internal static Quaternion Turn(Vector3 up, Vector3 side, float yaw, float pitch)

@@ -19,10 +19,7 @@ public sealed unsafe partial class MouseLookService : IExtenderService
     internal const uint SdlKeyDown = 0x300, SdlKeyUp = 0x301;  // not-an-offset: SDL key/event code
     internal const uint SdlkLAlt = 0x400000E2, SdlkRAlt = 0x400000E6;  // not-an-offset: SDL key/event code
 
-    internal const float TurnPerPx = -288f, TiltPerPx = -121.5f;
-
     internal static bool ActionHeld => RustHost.MouseLookActionHeld;
-    internal static bool PicksHooked => RustHost.MouseLookPicksHooked;
     private static int ToggleCode => ToggleCodeIn(CameraService.Mode);
     internal static int ToggleCodeIn(int mode) => RustHost.MouseLookToggleCodeIn(mode);
     internal static bool ActionAllowedIn(int mode) => RustHost.MouseLookActionAllowedIn(mode);
@@ -89,30 +86,6 @@ public sealed unsafe partial class MouseLookService : IExtenderService
     internal static void ActionChanged() => RustHost.MouseLookActionChanged();
     internal static void MasterChanged() => RustHost.MouseLookMasterChanged();
     internal static void SyncAction() => RustHost.MouseLookSyncAction();
-    internal static void Centre(out int x, out int y) => RustHost.MouseLookCentre(out x, out y);
-
-    internal static void ViewportCentre(out int x, out int y)
-    {
-        ViewportSize(out int w, out int h);
-        x = w / 2; y = h / 2;
-    }
-
-    internal static float ViewportWidth()
-    {
-        ViewportSize(out int w, out _);
-        return w;
-    }
-
-    private const int FallbackWidth = 1920, FallbackHeight = 1080;
-
-    internal static void ViewportSize(out int w, out int h)
-    {
-        IntPtr slot = Native.Sym(SymbolMap.GuiMan);
-        var gm = new CGuiMan(slot != IntPtr.Zero ? *(IntPtr*)slot : IntPtr.Zero);
-        w = !gm.IsNull ? gm.VpWidth : 0;
-        h = !gm.IsNull ? gm.VpHeight : 0;
-        if (w <= 0 || h <= 0) { w = FallbackWidth; h = FallbackHeight; }
-    }
 
     internal static string Report()
     {

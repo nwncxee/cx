@@ -66,11 +66,6 @@ pub extern "C" fn cxrs_p16_nullgl_active() -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p16_nullgl_swap_interval() -> i32 {
-    null_gl::swap_interval()
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p16_nullgl_refusal_code(
     renderer_on: u8,
     alloy_armed: u8,

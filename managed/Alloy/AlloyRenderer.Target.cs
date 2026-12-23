@@ -85,23 +85,6 @@ public sealed unsafe partial class AlloyRenderer
         return ref t.Frame;
     }
 
-    internal static bool Same(in Target a, in Target b)
-        => a.Vp0 == b.Vp0 && a.Vp1 == b.Vp1 && a.Vp2 == b.Vp2 && a.Vp3 == b.Vp3 && a.Srgb == b.Srgb;
-
-    /// <summary>Where the engine wants the result: viewport and the sRGB encode state. Alloy draws on Vulkan,
-    /// so it cannot desync GLRender's state and has nothing to restore -- it still has to be TOLD this much.</summary>
-    private static void ReadTarget(out Target t)
-    {
-        t = default;
-        // the camera's own view size, which is the world viewport the engine sets (origin 0), linear
-        float cw = RustHost.P19RendererSanitizeF32(FrameInputs.CamViewW, 0f);
-        float ch = RustHost.P19RendererSanitizeF32(FrameInputs.CamViewH, 0f);
-        t.Vp2 = cw > 0f && cw <= 32768f ? (int)cw : 0;
-        t.Vp3 = ch > 0f && ch <= 32768f ? (int)ch : 0;
-        if ((t.Vp2 <= 0 || t.Vp3 <= 0) && GuiPass.Screen(out int sw, out int sh)) { t.Vp2 = sw; t.Vp3 = sh; }
-        ReadClear(ref t);
-    }
-
     /// <summary>The target's clear COLOUR -- the area's fog colour, caught at the <c>SetFog</c> hook. The owned
     /// target starts from it. Read per frame, never latched: live area state, not frame topology.</summary>
     private static void ReadClear(ref Target t)

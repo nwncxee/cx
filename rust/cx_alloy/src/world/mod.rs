@@ -261,7 +261,7 @@ pub struct WorldBind {
     pub _pad: [u8; 6],
 }
 
-/// The per-batch push the colour programs read (C# `VkBatchPush`, `VkGlsl.Push`'s order).
+/// The per-batch push the colour programs read (C# `VkBatchPush`, in the order of the translator's push block).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub struct WorldPush {

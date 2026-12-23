@@ -27,7 +27,7 @@ pub const VK_IMAGE_BASE: u32 = 80;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const VK_BINDLESS_SET: u32 = 1;
 
-/// `VkGlsl` layout & push-constant limits.
+/// Translated-stage layout & push-constant limits.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const GLSL_LOOSE_BINDING: u32 = 4;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]

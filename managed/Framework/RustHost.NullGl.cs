@@ -39,13 +39,7 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p16_nullgl_active();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_p16_nullgl_swap_interval();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p16_nullgl_refusal_code(byte rendererOn, byte alloyArmed, byte guiArmed, byte screenArmed);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern uint cxrs_p16_nullgl_window_flags(uint flags, byte active);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_p16_nullgl_arm_strings(byte* vendorPtr, nuint vendorLen, byte* devicePtr, nuint deviceLen);
@@ -58,12 +52,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_p16_nullgl_proc(byte* namePtr, nuint nameLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_p16_nullgl_int_query(uint pname);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern uint cxrs_p16_nullgl_next_name();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p16_nullgl_unpack_rgba8(
@@ -89,17 +77,12 @@ public static unsafe partial class RustHost
 
     internal static bool P16NullGlActive => cxrs_p16_nullgl_active() != 0;
 
-    internal static int P16NullGlSwapInterval => cxrs_p16_nullgl_swap_interval();
-
     internal static byte P16NullGlRefusalCode(bool rendererOn, bool alloyArmed, bool guiArmed, bool screenArmed)
         => cxrs_p16_nullgl_refusal_code(
             rendererOn ? (byte)1 : (byte)0,
             alloyArmed ? (byte)1 : (byte)0,
             guiArmed ? (byte)1 : (byte)0,
             screenArmed ? (byte)1 : (byte)0);
-
-    internal static uint P16NullGlWindowFlags(uint flags, bool active)
-        => cxrs_p16_nullgl_window_flags(flags, active ? (byte)1 : (byte)0);
 
     internal static void P16NullGlArmStrings(string vendor, string device)
     {
@@ -133,10 +116,6 @@ public static unsafe partial class RustHost
         fixed (byte* p = heap)
             return (IntPtr)cxrs_p16_nullgl_proc(p, (nuint)heap.Length);
     }
-
-    internal static int P16NullGlIntQuery(uint pname) => cxrs_p16_nullgl_int_query(pname);
-
-    internal static uint P16NullGlNextName() => cxrs_p16_nullgl_next_name();
 
     internal static bool P16NullGlUnpackRgba8(
         ReadOnlySpan<byte> src, int x, int y, int w, int h, int dstW,

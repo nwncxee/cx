@@ -42,13 +42,6 @@ internal static unsafe class NuiNuklear
         RustHost.NuiNuklearEndRow((nint)panel, in r);
     }
 
-    internal static void ReadClip(byte* panel, ref Box b)
-    {
-        var r = new RustNuiWidgetBox { Panel = (nint)b.Panel, Left = b.Left, X = b.X, Y = b.Y, W = b.W, H = b.H };
-        RustHost.NuiNuklearReadClip((nint)panel, ref r);
-        b.ClipX = r.ClipX; b.ClipY = r.ClipY; b.ClipW = r.ClipW; b.ClipH = r.ClipH;
-    }
-
     internal static bool TryBox(IntPtr self, IntPtr ctx, out Box b)
     {
         bool ok = RustHost.NuiNuklearTryBox(self, ctx, out RustNuiWidgetBox r);

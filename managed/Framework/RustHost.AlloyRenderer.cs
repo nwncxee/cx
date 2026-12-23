@@ -3,47 +3,6 @@ using System.Runtime.InteropServices;
 
 namespace CX.Framework;
 
-/// <summary>Inputs to the EndFrame edge detector matching `cx_core::alloy::renderer_host::EndFrameEdgeIn`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustRendererEndFrameEdgeIn
-{
-    public long ContentEdge;
-    public long PrevContentEdge;
-    public byte Available;
-    public byte InModule;
-    public byte WasAvailable;
-    public byte WasInModule;
-    public byte HasContentEdge;
-    public byte PrevContentInModule;
-    private byte _p0, _p1;
-}
-
-/// <summary>Outputs of the EndFrame edge detector matching `cx_core::alloy::renderer_host::EndFrameEdgeOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustRendererEndFrameEdgeOut
-{
-    public long NextContentEdge;
-    public byte NextWasAvailable;
-    public byte NextWasInModule;
-    public byte DeviceLostEdge;
-    public byte RevokeDeviceLost;
-    public byte ModuleUnloadEdge;
-    public byte ContentEdgeChanged;
-    public byte NextHasContentEdge;
-    public byte NextContentInModule;
-}
-
-/// <summary>Period cadence step matching `cx_core::alloy::renderer_host::PeriodCadenceOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustRendererPeriodCadenceOut
-{
-    public int NextFrames;
-    public int ReportFrames;
-    public byte ShouldReport;
-    public byte NextLoggedOnce;
-    private byte _p0, _p1;
-}
-
 /// <summary>Clamped target extents matching `cx_core::alloy::renderer_host::TargetExtentOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustRendererTargetExtentOut
@@ -97,30 +56,6 @@ internal struct RustRendererVramSnapshotPod
     public int Skip;
     public byte Probed;
     private byte _p0, _p1, _p2;
-}
-
-/// <summary>Probe settle output matching `cx_core::alloy::renderer_host::ProbeSettleOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustRendererProbeSettleOut
-{
-    public float NextX;
-    public float NextY;
-    public float NextZ;
-    public byte Settled;
-    public byte Sanitized;
-    private byte _p0, _p1;
-}
-
-/// <summary>Pure bench tick verdict matching `cx_core::alloy::renderer_host::BenchTickVerdict`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustRendererBenchTickVerdict
-{
-    public int CompletedStep;
-    public int NextStep;
-    public int NextFrame;
-    public byte Action;
-    public byte NextActive;
-    private byte _p0, _p1;
 }
 
 /// <summary>Full bench step output matching `cx_core::alloy::renderer_host::BenchStepOut`.</summary>
@@ -244,42 +179,6 @@ internal struct RustRendererPresentStatsOut
     private byte _p0, _p1, _p2, _p3, _p4, _p5;
 }
 
-/// <summary>Full renderer telemetry snapshot matching `cx_core::alloy::renderer_host::RendererTelemetrySnapshot`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustRendererTelemetrySnapshot
-{
-    public long StaleAudits;
-    public long StaleMismatch;
-    public long PresentHandBacks;
-    public long ScreenPresents;
-    public long RspSwallowed;
-    public long RspPassed;
-    public long DbNoDrawN;
-    public long AcousticGatherCount;
-    public int FrameSeq;
-    public int PassGen;
-    public int PeriodFrames;
-    public int LastPixels;
-    public int BenchStep;
-    public int BenchTotal;
-    public int VramFreeKib;
-    public int VramTotalKib;
-    public int AcousticSlots;
-    public int AcousticTris;
-    public int PresentW;
-    public int PresentH;
-    public float MirrorZ;
-    public int CapacitySpill;
-    public byte Armed;
-    public byte StandReason;
-    public byte Capturing;
-    public byte Planar;
-    public byte LoggedOnce;
-    public byte BenchActive;
-    public byte VramProbed;
-    public byte RspArmed;
-}
-
 public static unsafe partial class RustHost
 {
     // --- Discriminants matching `cx_core::alloy::renderer_host::types` ---
@@ -319,31 +218,7 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p19_renderer_init(nint hooks, nint frames, nuint endFrameCb);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_renderer_service_initialized();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_renderer_is_armed();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern void cxrs_p19_renderer_set_armed(byte armed, byte standReason);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p19_renderer_step_pass_gen();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p19_renderer_pass_gen();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern void cxrs_p19_renderer_set_pass_gen(int gen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p19_renderer_frame_seq();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern void cxrs_p19_renderer_set_frame_seq(int seq);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p19_renderer_set_capture_mode(byte capturing, byte planar, float mirrorZ);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p19_renderer_set_eye_pos(float x, float y, float z);
@@ -358,9 +233,6 @@ public static unsafe partial class RustHost
     private static extern long cxrs_p19_renderer_note_db_no_draw();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern void cxrs_p19_renderer_set_capacity_spill(int spill);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern void cxrs_p19_renderer_context_lost();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
@@ -368,9 +240,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p19_renderer_probe_settle(float lx, float ly, float lz, byte hasSky);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_renderer_snapshot(RustRendererTelemetrySnapshot* outSnap);
 
     // =======================================================================
     // 2. Batched EndFrame, Content Edge, Target Latch, VRAM & Bench
@@ -546,20 +415,8 @@ public static unsafe partial class RustHost
     internal static bool P19RendererInit(HookService hooks, nint endFrameCb)
         => cxrs_p19_renderer_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, unchecked((nuint)endFrameCb)) != 0;
 
-    internal static bool P19RendererServiceInitialized() => cxrs_p19_renderer_service_initialized() != 0;
-    internal static bool P19RendererIsArmed() => cxrs_p19_renderer_is_armed() != 0;
-
     internal static void P19RendererSetArmed(bool armed, byte standReason = P19StandNone)
         => cxrs_p19_renderer_set_armed(armed ? (byte)1 : (byte)0, standReason);
-
-    internal static int P19RendererStepPassGen() => cxrs_p19_renderer_step_pass_gen();
-    internal static int P19RendererPassGen() => cxrs_p19_renderer_pass_gen();
-    internal static void P19RendererSetPassGen(int gen) => cxrs_p19_renderer_set_pass_gen(gen);
-    internal static int P19RendererFrameSeq() => cxrs_p19_renderer_frame_seq();
-    internal static void P19RendererSetFrameSeq(int seq) => cxrs_p19_renderer_set_frame_seq(seq);
-
-    internal static float P19RendererSetCaptureMode(bool capturing, bool planar, float mirrorZ)
-        => cxrs_p19_renderer_set_capture_mode(capturing ? (byte)1 : (byte)0, planar ? (byte)1 : (byte)0, mirrorZ);
 
     internal static bool P19RendererSetEyePos(float x, float y, float z)
         => cxrs_p19_renderer_set_eye_pos(x, y, z) != 0;
@@ -567,7 +424,6 @@ public static unsafe partial class RustHost
     internal static bool P19RendererTakeSaidLitTerms() => cxrs_p19_renderer_take_said_lit_terms() != 0;
     internal static void P19RendererSetLastPixels(int pixels) => cxrs_p19_renderer_set_last_pixels(pixels);
     internal static long P19RendererNoteDbNoDraw() => cxrs_p19_renderer_note_db_no_draw();
-    internal static void P19RendererSetCapacitySpill(int spill) => cxrs_p19_renderer_set_capacity_spill(spill);
     internal static void P19RendererContextLost() => cxrs_p19_renderer_context_lost();
 
     internal static bool P19RendererStepTraceCheck(bool debug)
@@ -575,13 +431,6 @@ public static unsafe partial class RustHost
 
     internal static bool P19RendererProbeSettle(float lx, float ly, float lz, bool hasSky)
         => cxrs_p19_renderer_probe_settle(lx, ly, lz, hasSky ? (byte)1 : (byte)0) != 0;
-
-    internal static RustRendererTelemetrySnapshot P19RendererSnapshot()
-    {
-        RustRendererTelemetrySnapshot s = default;
-        cxrs_p19_renderer_snapshot(&s);
-        return s;
-    }
 
     internal static bool P19RendererEndFrameStep(
         bool available, bool inModule, long contentEdge,

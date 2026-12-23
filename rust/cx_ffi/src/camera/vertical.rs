@@ -42,11 +42,6 @@ pub unsafe extern "C" fn cxrs_camera_bridge_configure(cfg: *const CameraUiBridge
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_camera_bridge_set_alloy_on(on: u8) {
-    camera_bridge::set_alloy_on(on != 0);
-}
-
 // ---- PointerCapture ----
 
 #[unsafe(no_mangle)]
@@ -58,16 +53,6 @@ pub unsafe extern "C" fn cxrs_pointer_capture_init(
         with_ffi_host_ctx(hooks, frames, |ctx| pointer_capture::init(ctx));
     }
     u8::from(!hooks.is_null() && !frames.is_null())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_pointer_capture_begin(x: i32, y: i32, warped: u8) {
-    pointer_capture::begin(x, y, warped != 0);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_pointer_capture_end() {
-    pointer_capture::end();
 }
 
 #[unsafe(no_mangle)]
@@ -138,21 +123,6 @@ pub extern "C" fn cxrs_camera_area_creatures() -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_camera_gate() -> u8 {
-    camera::gate()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_camera_gate_up() -> u8 {
-    u8::from(camera::gate_up())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_camera_live() -> u8 {
-    u8::from(camera::live())
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_camera_mode() -> i32 {
     camera::mode()
 }
@@ -181,11 +151,6 @@ pub unsafe extern "C" fn cxrs_camera_rendered(
     if !out_fov.is_null() {
         unsafe { *out_fov = fov };
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_camera_settle_collision(mod_ptr: isize) {
-    camera::settle_collision(mod_ptr);
 }
 
 #[unsafe(no_mangle)]
@@ -417,11 +382,6 @@ pub extern "C" fn cxrs_mouse_look_crosshair_visible() -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_mouse_look_picks_hooked() -> u8 {
-    u8::from(mouse_look::picks_hooked())
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_mouse_look_toggle_code_in(m: i32) -> i32 {
     mouse_look::toggle_code_in(m)
 }
@@ -469,17 +429,6 @@ pub extern "C" fn cxrs_mouse_look_sync_action() {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_mouse_look_centre(out_x: *mut i32, out_y: *mut i32) {
-    let (x, y) = mouse_look::centre();
-    if !out_x.is_null() {
-        unsafe { *out_x = x };
-    }
-    if !out_y.is_null() {
-        unsafe { *out_y = y };
-    }
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_mouse_look_walk_past(
     app: isize,
     x: f32,
@@ -500,52 +449,13 @@ pub unsafe extern "C" fn cxrs_mouse_look_report(out: *mut MouseLookReportStats) 
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_aim_assist_ready() -> u8 {
-    u8::from(mouse_look::aim_assist_ready())
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_aim_assist_target() -> u32 {
     mouse_look::aim_assist_target()
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_aim_assist_point(out_x: *mut i32, out_y: *mut i32) -> u8 {
-    let Some((x, y)) = mouse_look::aim_assist_point() else {
-        return 0;
-    };
-    if !out_x.is_null() {
-        unsafe { *out_x = x };
-    }
-    if !out_y.is_null() {
-        unsafe { *out_y = y };
-    }
-    1
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_aim_assist_cursor_id() -> i32 {
     mouse_look::cursor_id()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_aim_assist_resolve(self_ptr: isize) {
-    mouse_look::aim_assist_resolve(self_ptr);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_aim_assist_takes_object(self_ptr: isize) -> u8 {
-    u8::from(mouse_look::takes_an_object(self_ptr))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_target_fire_ready() -> u8 {
-    u8::from(mouse_look::target_fire_ready())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_target_fire_in_flight() -> u8 {
-    u8::from(mouse_look::target_fire_in_flight())
 }
 
 #[unsafe(no_mangle)]
@@ -792,11 +702,6 @@ pub extern "C" fn cxrs_tab_target_dead(obj: isize) -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_tab_target_on_activate(self_ptr: isize) -> u8 {
-    u8::from(tab_target::on_activate(self_ptr))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_tab_target_consume_select_hold() -> u8 {
     u8::from(tab_target::consume_select_hold())
 }
@@ -882,11 +787,6 @@ pub unsafe extern "C" fn cxrs_hotkey_input_init(
     }
     .unwrap_or(false);
     u8::from(ok)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_hotkey_input_typing() -> u8 {
-    u8::from(hotkey_input::typing())
 }
 
 #[unsafe(no_mangle)]

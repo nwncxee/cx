@@ -19,8 +19,6 @@ internal struct RustWrapRow
         HardBreak = hardBreak ? (byte)1 : (byte)0;
         _p0 = _p1 = _p2 = 0;
     }
-
-    public readonly bool IsHardBreak => HardBreak != 0;
 }
 
 /// <summary>C-ABI mirror of <c>cx_core::ui_widgets_core::CascadeDwellState</c>.</summary>

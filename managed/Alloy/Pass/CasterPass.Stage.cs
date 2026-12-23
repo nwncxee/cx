@@ -143,13 +143,6 @@ public sealed unsafe partial class CasterPass
     private static bool BatchIdle(int g, int sets)
         => RustHost.P19TailsCasterBatchIdle(_gDynN[g], _gLen[g], sets);
 
-    /// <summary>The GL primitive one batch draws. An ARENA batch is TRIANGLES by construction -- the mesh
-    /// arena holds one topology, and a DB slot carries no engine primitive enum to translate. Putting it
-    /// through the engine's <c>PrimTypeTranslationTable</c> anyway read index 0, which that table answers
-    /// <c>GL_POINTS</c>: the bake issued its draws and left a map with nothing in it to shadow with.</summary>
-    private static uint BatchMode(int g)
-        => AlloyRenderer.IsArenaVao(_gVao[g]) ? EngineTokens.TRIANGLES : _primTable[_gPrim[g]];
-
     /// <summary>Where each field of a batch key sits. Bits 32..33 are UNUSED and must stay zero: the decode reads
     /// only these, so no field may sort batches that the draw loop cannot tell apart.</summary>
     private const int KeyStage = 61, KeyCut = 58, KeyVao = 42, KeyPrim = 34;
@@ -180,8 +173,6 @@ public sealed unsafe partial class CasterPass
     /// incremental <see cref="GatherStage"/> updates without shifting existing records or re-uploading the full buffer.</summary>
     private sealed class StageIncState
     {
-        public const int MaxTailGroups = 32;
-        public const int MaxTombstones = 512;
         public const int MaxDirtyTrack = 512;
         public const int MaxMaskMoves = 64;
 

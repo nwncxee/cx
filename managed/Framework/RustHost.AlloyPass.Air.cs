@@ -44,7 +44,7 @@ internal struct RustAlloyAirOut
 /// <c>rust/cx_ffi/src/alloy/pass_air.rs</c>). Game thread only.</summary>
 public static unsafe partial class RustHost
 {
-    /// <summary><c>cx_alloy::PASS_AIR</c>, and the dust march's slot for <c>cxrs_alloy_program_load</c>.</summary>
+    /// <summary><c>cx_alloy::PASS_AIR</c>, and the dust march's slot for <c>cxrs_prog_load</c>.</summary>
     internal const byte PassAir = 56;
     internal const byte AirSlotDust = 0;
 

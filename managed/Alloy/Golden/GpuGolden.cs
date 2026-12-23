@@ -92,7 +92,7 @@ internal static partial class GpuGolden
         DestroyedBufferSelfCheck(vk, check, log);
         PassCrumbSelfCheck(vk, check, log);
         IndirectRangeSelfCheck(vk, check, log);
-        AlloyRenderer.VkComputeModuleSelfCheck(vk, check, log);
+        AlloyRenderer.VkComputeModuleSelfCheck(vk, check);
         AlloyRenderer.VkAirStagesSelfCheck(vk, check, log);
         WhenDoneSelfCheck(vk, check, log);
         ReversedZSelfCheck(vk, check, log);
@@ -191,6 +191,10 @@ internal static partial class GpuGolden
         CasterLayeredSelfCheck(vk, check, log);
         ContentSolidSelfCheck(vk, check, log);
         ContentTintSelfCheck(vk, check, log);
+        WarmUpSelfCheck(vk, check, log);
+        ThrownLoadSelfCheck(vk, check);
+        AlloyRenderer.RefusedContentSelfCheck(vk, check);
+        EngineLayoutSelfCheck(vk, check, log);
         ResidencyApprovedSelfCheck(vk, check, log);
         MoveBackFoundSelfCheck(vk, check, log);
         EvictFoundSelfCheck(vk, check, log);
@@ -217,7 +221,7 @@ internal static partial class GpuGolden
     static partial void FsrSelfCheck(VkBackend vk, Checker check, ExtenderLog log);
 
     /// <summary>The version line every golden stage opens with, and the one the shipped libraries open with.</summary>
-    private const string Version = VkGlsl.Version;
+    private const string Version = ShaderStages.Version;
 
     /// <summary>The storage block pair every case-per-group golden reads and writes, on the points
     /// <see cref="SsboSlots"/> names -- interpolated, so the GLSL and the bind are one number. Internal because

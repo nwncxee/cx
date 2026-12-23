@@ -114,9 +114,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_kp_alloy_ui_state(byte hasKnob, byte liveOn, byte bootOn, byte rtActive, byte rtIncapable);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_kp_alloy_ui_state_live(byte hasRt, byte rtActive, byte rtIncapable);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_kp_alloy_disabled_for_rows(byte hasKnob, byte liveOn, byte uiState);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -152,9 +149,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_kp_query_matches_fields(byte* query, int queryLen, byte* fieldsBlob, int fieldsLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_kp_fuzzy_score(byte* needle, int needleLen, byte* haystack, int haystackLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_kp_first_matching_index(int* counts, int len);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -164,9 +158,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_kp_show_if_allows(byte hasShowIf, byte predOk);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_kp_knob_shown_in_panel(byte tier, byte hasShowIf, byte predOk);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_kp_group_shown(byte ownSurface, byte hasStatus, byte hasUserOrAdv);
@@ -190,9 +181,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_kp_is_window_active(byte armed, long nowTicks, long armedAtTicks, long windowTicks);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_kp_show_sig_byte(byte hasShowIf, byte predOk);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_kp_build_show_sig(byte* flags, int flagsLen, byte* outBuf, int outCap);
@@ -378,12 +366,6 @@ public static unsafe partial class RustHost
             rtActive ? (byte)1 : (byte)0,
             rtIncapable ? (byte)1 : (byte)0);
 
-    internal static byte KpAlloyUiStateLive(bool hasRt, bool rtActive, bool rtIncapable)
-        => cxrs_kp_alloy_ui_state_live(
-            hasRt ? (byte)1 : (byte)0,
-            rtActive ? (byte)1 : (byte)0,
-            rtIncapable ? (byte)1 : (byte)0);
-
     internal static bool KpAlloyDisabledForRows(bool hasKnob, bool liveOn, byte uiState)
         => cxrs_kp_alloy_disabled_for_rows(hasKnob ? (byte)1 : (byte)0, liveOn ? (byte)1 : (byte)0, uiState) != 0;
 
@@ -430,16 +412,6 @@ public static unsafe partial class RustHost
             return cxrs_kp_query_matches_fields(qp, qLen, fp, fLen) != 0;
     }
 
-    internal static int KpFuzzyScore(string needle, string haystack)
-    {
-        if (string.IsNullOrEmpty(needle) || string.IsNullOrEmpty(haystack)) return 0;
-        byte[] nBytes = Encoding.UTF8.GetBytes(needle);
-        byte[] hBytes = Encoding.UTF8.GetBytes(haystack);
-        fixed (byte* np = nBytes)
-        fixed (byte* hp = hBytes)
-            return cxrs_kp_fuzzy_score(np, nBytes.Length, hp, hBytes.Length);
-    }
-
     internal static int KpFirstMatchingIndex(ReadOnlySpan<int> counts)
     {
         if (counts.IsEmpty) return -1;
@@ -452,9 +424,6 @@ public static unsafe partial class RustHost
 
     internal static bool KpShowIfAllows(bool hasShowIf, bool predOk)
         => cxrs_kp_show_if_allows(hasShowIf ? (byte)1 : (byte)0, predOk ? (byte)1 : (byte)0) != 0;
-
-    internal static bool KpKnobShownInPanel(byte tier, bool hasShowIf, bool predOk)
-        => cxrs_kp_knob_shown_in_panel(tier, hasShowIf ? (byte)1 : (byte)0, predOk ? (byte)1 : (byte)0) != 0;
 
     internal static bool KpGroupShown(bool ownSurface, bool hasStatus, bool hasUserOrAdv)
         => cxrs_kp_group_shown(ownSurface ? (byte)1 : (byte)0, hasStatus ? (byte)1 : (byte)0, hasUserOrAdv ? (byte)1 : (byte)0) != 0;
@@ -487,9 +456,6 @@ public static unsafe partial class RustHost
 
     internal static bool KpIsWindowActive(bool armed, long nowTicks, long armedAtTicks, long windowTicks)
         => cxrs_kp_is_window_active(armed ? (byte)1 : (byte)0, nowTicks, armedAtTicks, windowTicks) != 0;
-
-    internal static byte KpShowSigByte(bool hasShowIf, bool predOk)
-        => cxrs_kp_show_sig_byte(hasShowIf ? (byte)1 : (byte)0, predOk ? (byte)1 : (byte)0);
 
     internal static int KpBuildShowSig(ReadOnlySpan<byte> flags, Span<byte> outBuf)
     {

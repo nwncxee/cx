@@ -1,5 +1,5 @@
 //! Phase 13 Slice 3 FFI exports: cold NUI Kiwi layout diagnostics (`NuiLayoutErrors`)
-//! and `CxWindows` / `CxTranslate` / `NuiJsonRead` / `CxEvent`.
+//! and `CxWindows` / `CxTranslate` / `NuiJsonRead`.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -7,19 +7,16 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem::size_of;
 
-use cx_core::nui::cx_windows::{
-    CxPlan, CxRefusal, CxSet, StdAbiLayout, bound_text_from_json, translate,
-};
+use cx_core::nui::cx_windows::{CxPlan, CxSet, StdAbiLayout, translate};
 use cx_core::nui::layout_err::{
     Capture, Elem, ElemKind, REQUIRED_STRENGTH, Rule, Term, UNSATISFIABLE, explain, render_rule,
     why_rule, zero_pins,
 };
-use cx_core::framework::policy_store::RefusalKind;
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::platform::image::try_read_ptr;
 use cx_host::services::nui::cx_windows as nui_cx_windows;
-use cx_host::services::nui::cx_windows::{CxEventArena, PolicySetCb, dump_json, find_bind, push_refusal, read_std_string_utf8, string_is};
+use cx_host::services::nui::cx_windows::{CxEventArena, PolicySetCb, dump_json, find_bind, read_std_string_utf8, string_is};
 use cx_host::services::nui::layout_errors as nui_layout_errors;
 use cx_host::services::nui::layout_errors::{NoticeCb};
 
@@ -273,7 +270,7 @@ pub extern "C" fn cxrs_nui_layout_err_sc_rules() -> u8 {
 }
 
 // ---------------------------------------------------------------------------
-// CxWindows + CxTranslate + NuiJsonRead + CxEvent
+// CxWindows + CxTranslate + NuiJsonRead
 // ---------------------------------------------------------------------------
 
 #[unsafe(no_mangle)]
@@ -524,55 +521,6 @@ pub unsafe extern "C" fn cxrs_nui_cx_plan_refusal_at(
     let b = copy_str_out(&r.value, val_buf, val_cap, val_len);
     let c = copy_str_out(&r.reason, reason_buf, reason_cap, reason_len);
     if a != 0 && b != 0 && c != 0 { 1 } else { 0 }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_nui_cx_bound_text(
-    json_ptr: *const u8,
-    json_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_len: *mut usize,
-) -> u8 {
-    let json = core::str::from_utf8(unsafe { slice_or_empty(json_ptr, json_len) }).unwrap_or("");
-    let Some(text) = bound_text_from_json(json) else {
-        if !out_len.is_null() {
-            unsafe { *out_len = 0 };
-        }
-        return 0;
-    };
-    copy_str_out(&text, out_buf, out_cap, out_len)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_nui_cx_event_push_refusal(
-    window: isize,
-    kind: u8,
-    key_ptr: *const u8,
-    key_len: usize,
-    val_ptr: *const u8,
-    val_len: usize,
-    reason_ptr: *const u8,
-    reason_len: usize,
-) -> u8 {
-    let k = match kind {
-        0 => RefusalKind::Line,
-        1 => RefusalKind::Knob,
-        2 => RefusalKind::Window,
-        3 => RefusalKind::Card,
-        4 => RefusalKind::Style,
-        5 => RefusalKind::Model,
-        6 => RefusalKind::Held,
-        _ => RefusalKind::Property,
-    };
-    let r = CxRefusal {
-        kind: k,
-        key: String::from_utf8_lossy(unsafe { slice_or_empty(key_ptr, key_len) }).into_owned(),
-        value: String::from_utf8_lossy(unsafe { slice_or_empty(val_ptr, val_len) }).into_owned(),
-        reason: String::from_utf8_lossy(unsafe { slice_or_empty(reason_ptr, reason_len) })
-            .into_owned(),
-    };
-    u8::from(unsafe { push_refusal(window, &r) })
 }
 
 // ---------------------------------------------------------------------------

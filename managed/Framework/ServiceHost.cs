@@ -67,6 +67,7 @@ public static class ServiceHost
         // dependency in this host so far -- four services call it and none of them owns it.
         AurTex.Attach(log);
         Native.Attach(log);
+        CX.Alloy.ShaderResource.Attach();
         CommandRegistry.Global.Log = log;
         CX.Graphics.Rhi.LooseBlock.Attach(log);
         if (SelfCheckGuard.Enabled)

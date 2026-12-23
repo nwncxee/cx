@@ -12,12 +12,6 @@ public static class ObjectBridge
     /// section 3). Set by seam-obj.</summary>
     public static System.Action<DbId>? ObjectDestroy;
 
-    /// <summary><b>The one call that goes the other way, and seam-obj must make it.</b> On the object destroy
-    /// edge, synchronously, call <c>DbScene.ObjectDied(obj)</c>: a scene's member list, highlight set, shadow gob,
-    /// blind-light and skybox slots can each name the dying object, and the member COUNT is read by game code
-    /// (<c>GetAurSceneObjectCount</c>) without waiting for a frame boundary.</summary>
-    public const string ObjectDiedContract = "seam-obj: call DbScene.ObjectDied(obj) at the destroy edge";
-
     /// <summary>A scene was destroyed and this object was still in it. <b>Detach, do not destroy.</b>
     /// <c>Scene::~Scene</c> @0x472e40 walks its member list calling <c>Gob::SetScene(child, NULL)</c> and
     /// nothing else -- the gobs OUTLIVE their scene and the game deletes them through their own destructors, so

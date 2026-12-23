@@ -65,18 +65,9 @@ public sealed unsafe partial class AlloyRenderer
         {
             m.Tried[k] = true;
             string label = $"{VkWxLabel(k)} mesh";
-            (string ts, string ms, string fs) = Weather.VkMeshTexts(k == 1, log);
-            VkProg? p = BuildWxMeshStage(vk, m, k, ts, ms, fs, label, log);
-            if (p == null)
-            {
-                (string et, string em, string ef) = Weather.VkMeshTexts(k == 1, log, embeddedOnly: true);
-                if (et != ts || em != ms || ef != fs)
-                {
-                    log.Always($"AlloyRenderer: {label}'s shader override did not build (logged above) -- falling back to the embedded stage");
-                    NotePassShaderFallback(label);
-                    p = BuildWxMeshStage(vk, m, k, et, em, ef, label, log);
-                }
-            }
+            ProgEffect id = k == 1 ? ProgEffect.SnowMesh : ProgEffect.RainMesh;
+            VkProg? p = VkGet(vk, id);
+            if (p != null) LooseBlock.Resolve(p.Names, () => m.L[k] = Weather.VkLocs());
             m.Prog[k] = p;
             if (p == null)
             {
@@ -111,52 +102,12 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    private static VkProg? BuildWxMeshStage(VkBackend vk, VkWxMeshState m, int k, string ts, string ms, string fs,
-                                            string label, ExtenderLog log)
-    {
-        VkProgramText t = VkGlsl.TranslateMesh(ShaderResource.Tokens(ts), ShaderResource.Tokens(ms), ShaderResource.Tokens(fs), VkPrograms.Units);
-        VkProg? p = VkBuildMesh(vk, t, label, log);
-        if (p == null) return null;
-        LooseBlock.Resolve(p.Names, () => m.L[k] = Weather.VkLocs());
-        return p;
-    }
-
     /// <summary><see cref="VkWxPipeDesc"/> over a mesh program's task and mesh stages.</summary>
     private static PipelineDesc VkWxMeshPipeDesc(VkProg p, string label, bool scene)
     {
         PipelineDesc d = VkWxPipeDesc(p, label, scene);
         d.Vs = default; d.Ts = p.Ts; d.Ms = p.Ms;
         return d;
-    }
-
-    /// <summary>A mesh program: translated, its three stages compiled, its loose block laid out and the lit table resolved.
-    /// Null, logged, when refused.</summary>
-    private static VkProg? VkBuildMesh(VkBackend vk, VkProgramText t, string label, ExtenderLog log)
-    {
-        if (t.Error != null) { log.Always($"AlloyRenderer: the Vulkan {label} program did not translate -- {t.Error}"); return null; }
-        byte[]? ts = VulkanToolchain.Compile(t.Ts, $"vk {label} ts", ShaderStage.Task, out string te);
-        byte[]? ms = VulkanToolchain.Compile(t.Ms, $"vk {label} ms", ShaderStage.Mesh, out string me);
-        byte[]? fs = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderStage.Fragment, out string fe);
-        if (ts == null || ms == null || fs == null)
-        {
-            log.Always($"AlloyRenderer: the Vulkan {label} program did not compile -- {(ts == null ? te : ms == null ? me : fe)}");
-            return null;
-        }
-        var p = new VkProg { Lit = true, Label = label, Opaques = t.Opaques.ToArray() };
-        p.Ts = vk.CreateShader(ShaderStage.Task, ts, $"vk {label} ts");
-        p.Ms = vk.CreateShader(ShaderStage.Mesh, ms, $"vk {label} ms");
-        p.Fs = vk.CreateShader(ShaderStage.Fragment, fs, $"vk {label} fs");
-        if (p.Ts.IsNull || p.Ms.IsNull || p.Fs.IsNull)
-        {
-            vk.Destroy(p.Ts);
-            vk.Destroy(p.Ms);
-            vk.Destroy(p.Fs);
-            return null;
-        }
-        if (LooseBlock.Layout(t, ts, fs) is { } l) { p.Members = l.Members; p.Block = LooseBlock.Block(l.Bytes); }
-        p.Names = LooseBlock.Index(p.Members);
-        LooseBlock.Resolve(p.Names, () => p.L = Programs.LitLocs());
-        return p;
     }
 
     /// <summary>Program <paramref name="k"/>'s depth-less mesh pipeline, compiled asynchronously onto <c>LinkWorker</c>

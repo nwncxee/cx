@@ -14,34 +14,6 @@ internal struct RustTailsHlodDecoded
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustTailsCullSrcRec
-{
-    public uint IndexCount;
-    public uint FirstIndex;
-    public uint BaseVertex;
-    public uint Slot;
-    public uint Batch;
-    public uint OutBase;
-    public uint IndexCount1;
-    public uint FirstIndex1;
-    public uint IndexCount2;
-    public uint FirstIndex2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustTailsCullBufferSizes
-{
-    public ulong SrcBytes;
-    public ulong CmdBytes;
-    public ulong SlotBytes;
-    public ulong KeyBytes;
-    public ulong RejBytes;
-    public ulong CntBytes;
-    public ulong SphBytes;
-    public ulong BoxBytes;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustTailsCasterAuditOut
 {
     public int Want;
@@ -78,26 +50,6 @@ internal struct RustTailsStd140OffsetOut
     public int Offset;
     public int Size;
     public int Align;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustTailsShaderSliceBoundsOut
-{
-    public int Start;
-    public int Len;
-    public byte Found;
-    private byte _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustTailsSpirvValidateOut
-{
-    public byte Valid;
-    private byte _p0, _p1, _p2;
-    public int ErrCode;
-    public uint Detail0;
-    public uint Detail1;
-    public int WordCount;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -280,20 +232,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_cull_pack_src(
-        int idxCount, long byteOff, int baseVertex, int slot, int batch, int batchStart,
-        int idxCount1, long byteOff1, int idxCount2, long byteOff2, RustTailsCullSrcRec* outRec);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern uint cxrs_p19_tails_cull_dispatch_groups(uint drawN, uint groupSize);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_cull_buffer_sizes(uint drawN, uint groupCount, uint sphereSlots, RustTailsCullBufferSizes* outSizes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tails_cull_extract_planes(float* vp, float* outPlanes24);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -424,35 +362,7 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_shader_budget_take_expansion(int* expansions, byte* exceeded);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_shader_budget_take_chars(int* chars, int count, byte* exceeded);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_shader_parse_include_line(byte* line, nuint len, RustTailsShaderSliceBoundsOut* outBounds);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_shader_is_valid_embedded_name(byte* name, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_spirv_is_module(byte* bytes, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_spirv_validate(byte* bytes, nuint len, byte stage, RustTailsSpirvValidateOut* outVal);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tails_tex_slots_check_contract();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_tails_tex_slots_find_collision(uint* units, ulong* nameHashes, nuint len);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -484,10 +394,6 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern byte cxrs_p19_tails_shadow_point_face_vp(
         float lx, float ly, float lz, int face, float near, float far, float* outM16);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_shadow_cube_face_view(float ex, float ey, float ez, int face, float* outM16);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -629,10 +535,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern float cxrs_p19_tails_air_wrap_span(float v, float minV, float span);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern float cxrs_p19_tails_air_edge_fade(
         float px, float py, float feetX, float feetY, float half, float edge);
 
@@ -649,12 +551,6 @@ public static unsafe partial class RustHost
         RustTailsAirGrainStepParams* p, float* floor, nuint floorLen, float* gustMasks, nuint gustLen,
         Vector3* pos, Vector3* vel, Vector3* kick, float* spin, Vector3* phase, Vector3* rate,
         byte* dark, float* homeUp, nuint n);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_tails_air_pack_pollen(
-        float clock, float feetX, float feetY, Vector3* pos, byte* dark, float* born, nuint srcN,
-        Vector4* into, nuint intoLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -782,19 +678,6 @@ public static unsafe partial class RustHost
         }
         cx = cy = mode = 0;
     }
-
-    internal static void P19TailsCullPackSrc(
-        int idxCount, long byteOff, int baseVertex, int slot, int batch, int batchStart,
-        int idxCount1, long byteOff1, int idxCount2, long byteOff2, out RustTailsCullSrcRec rec)
-    {
-        RustTailsCullSrcRec tmp = default;
-        cxrs_p19_tails_cull_pack_src(idxCount, byteOff, baseVertex, slot, batch, batchStart,
-                                     idxCount1, byteOff1, idxCount2, byteOff2, &tmp);
-        rec = tmp;
-    }
-
-    internal static uint P19TailsCullDispatchGroups(uint drawN, uint groupSize)
-        => cxrs_p19_tails_cull_dispatch_groups(drawN, groupSize);
 
     internal static void P19TailsCullExtractPlanes(in Matrix4x4 vp, Span<float> outPlanes24)
     {
@@ -1014,74 +897,8 @@ public static unsafe partial class RustHost
         return r.Offset;
     }
 
-    internal static bool P19TailsShaderTakeExpansion(ref int expansions, ref bool exceeded)
-    {
-        int e = expansions;
-        byte ex = exceeded ? (byte)1 : (byte)0;
-        bool ok = cxrs_p19_tails_shader_budget_take_expansion(&e, &ex) != 0;
-        expansions = e;
-        exceeded = ex != 0;
-        return ok;
-    }
-
-    internal static bool P19TailsShaderTakeChars(ref int chars, int count, ref bool exceeded)
-    {
-        int c = chars;
-        byte ex = exceeded ? (byte)1 : (byte)0;
-        bool ok = cxrs_p19_tails_shader_budget_take_chars(&c, count, &ex) != 0;
-        chars = c;
-        exceeded = ex != 0;
-        return ok;
-    }
-
-    internal static string P19TailsShaderParseIncludeLine(string line)
-    {
-        Span<byte> buf = stackalloc byte[512];
-        RustTailsShaderSliceBoundsOut b = default;
-        if (TryUtf8Stack(line, buf, out byte[]? heap, out int len))
-        {
-            fixed (byte* p = buf) cxrs_p19_tails_shader_parse_include_line(p, (nuint)len, &b);
-            return b.Found != 0 ? Encoding.UTF8.GetString(buf.Slice(b.Start, b.Len)) : "";
-        }
-        fixed (byte* p = heap) cxrs_p19_tails_shader_parse_include_line(p, (nuint)len, &b);
-        return b.Found != 0 && heap != null ? Encoding.UTF8.GetString(heap, b.Start, b.Len) : "";
-    }
-
-    internal static bool P19TailsShaderIsValidEmbeddedName(string name)
-    {
-        Span<byte> buf = stackalloc byte[128];
-        if (TryUtf8Stack(name, buf, out byte[]? heap, out int len))
-        {
-            fixed (byte* p = buf) return cxrs_p19_tails_shader_is_valid_embedded_name(p, (nuint)len) != 0;
-        }
-        fixed (byte* p = heap) return cxrs_p19_tails_shader_is_valid_embedded_name(p, (nuint)len) != 0;
-    }
-
-    internal static bool P19TailsSpirvIsModule(ReadOnlySpan<byte> bytes)
-    {
-        fixed (byte* p = bytes)
-            return cxrs_p19_tails_spirv_is_module(p, (nuint)bytes.Length) != 0;
-    }
-
-    internal static bool P19TailsSpirvValidate(ReadOnlySpan<byte> bytes, byte stage, out RustTailsSpirvValidateOut res)
-    {
-        RustTailsSpirvValidateOut tmp = default;
-        fixed (byte* p = bytes)
-            cxrs_p19_tails_spirv_validate(p, (nuint)bytes.Length, stage, &tmp);
-        res = tmp;
-        return tmp.Valid != 0;
-    }
-
     internal static bool P19TailsTexSlotsCheckContract()
         => cxrs_p19_tails_tex_slots_check_contract() != 0;
-
-    internal static int P19TailsTexSlotsFindCollision(ReadOnlySpan<uint> units, ReadOnlySpan<ulong> nameHashes)
-    {
-        int n = Math.Min(units.Length, nameHashes.Length);
-        fixed (uint* pu = units)
-        fixed (ulong* ph = nameHashes)
-            return cxrs_p19_tails_tex_slots_find_collision(pu, ph, (nuint)n);
-    }
 
     internal static float P19TailsShadowCascadeRadius(int i, int count, float maxDist)
         => cxrs_p19_tails_shadow_cascade_radius(i, count, maxDist);
@@ -1120,13 +937,6 @@ public static unsafe partial class RustHost
     {
         Matrix4x4 m = default;
         cxrs_p19_tails_shadow_point_face_vp(lightPos.X, lightPos.Y, lightPos.Z, face, near, far, (float*)&m);
-        return m;
-    }
-
-    internal static Matrix4x4 P19TailsShadowCubeFaceView(Vector3 eye, int face)
-    {
-        Matrix4x4 m = default;
-        cxrs_p19_tails_shadow_cube_face_view(eye.X, eye.Y, eye.Z, face, (float*)&m);
         return m;
     }
 
@@ -1324,9 +1134,6 @@ public static unsafe partial class RustHost
     internal static float P19TailsAirMistShown(bool mistOn, float dusk, float mist, float gap, float laid, float sourceDepth)
         => cxrs_p19_tails_air_mist_shown(mistOn ? (byte)1 : (byte)0, dusk, mist, gap, laid, sourceDepth);
 
-    internal static float P19TailsAirWrapSpan(float v, float minV, float span)
-        => cxrs_p19_tails_air_wrap_span(v, minV, span);
-
     internal static float P19TailsAirEdgeFade(Vector3 p, Vector2 feet, float half, float edge)
         => cxrs_p19_tails_air_edge_fade(p.X, p.Y, feet.X, feet.Y, half, edge);
 
@@ -1370,17 +1177,6 @@ public static unsafe partial class RustHost
             cxrs_p19_tails_air_step_pollen(
                 &copy, pfl, (nuint)floor.Length, pgm, (nuint)gustMasks.Length,
                 pp, pv, pk, ps, pph, pr, (byte*)pd, phu, (nuint)pos.Length);
-    }
-
-    internal static int P19TailsAirPackPollen(
-        float clock, Vector2 feet, Vector3[] pos, bool[] dark, float[] born, Span<Vector4> into)
-    {
-        fixed (Vector3* pp = pos)
-        fixed (bool* pd = dark)
-        fixed (float* pbo = born)
-        fixed (Vector4* pi = into)
-            return cxrs_p19_tails_air_pack_pollen(
-                clock, feet.X, feet.Y, pp, (byte*)pd, pbo, (nuint)pos.Length, pi, (nuint)into.Length);
     }
 
     internal static void P19TailsAirSeedAmbient(

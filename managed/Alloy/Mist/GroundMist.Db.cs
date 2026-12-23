@@ -185,7 +185,6 @@ internal static partial class GroundMist
 
     /// <summary>Maximum dirty row-band slices emitted per array (`Cells` or `Planes`) before coalescing.</summary>
     internal const int AirBandMax = 4;
-    private const int AirBandGapBytes = 8 * 1024;
 
     /// <summary>Write the field and the air's dust and mist for the fog stage into <paramref name="into"/>: a head (corner,
     /// side, 1 while either shows; the slab; <see cref="PackWind"/>), then a <see cref="Cell"/> and a floor plane per
@@ -204,30 +203,6 @@ internal static partial class GroundMist
         PackBody(s, dust, fullCells: true, fullPlanes: true, px0: 0, px1: Side - 1, py0: 0, py1: Side - 1,
                  planesDirty: true, scanCells: true, into, pp: null, default, out _, default, out _);
         return PackedBytes;
-    }
-
-    /// <summary>Legacy single-span Vulkan pack entrypoint, forwarding to the slice-aware overload without throttling.</summary>
-    internal static bool Pack(ref int cellsGen, ref int planesGen, Span<byte> into,
-                              out int cellByteOffset, out int cellByteLength,
-                              out int planeByteOffset, out int planeByteLength)
-    {
-        Span<AirSlice> cellSlices = stackalloc AirSlice[AirBandMax];
-        Span<AirSlice> planeSlices = stackalloc AirSlice[AirBandMax];
-        bool ok = Pack(ref cellsGen, ref planesGen, into, throttle: false,
-                       cellSlices, out int cellCount, planeSlices, out int planeCount);
-        if (cellCount > 0)
-        {
-            cellByteOffset = cellSlices[0].Offset;
-            cellByteLength = (cellSlices[cellCount - 1].Offset + cellSlices[cellCount - 1].Length) - cellByteOffset;
-        }
-        else { cellByteOffset = Head; cellByteLength = 0; }
-        if (planeCount > 0)
-        {
-            planeByteOffset = planeSlices[0].Offset;
-            planeByteLength = (planeSlices[planeCount - 1].Offset + planeSlices[planeCount - 1].Length) - planeByteOffset;
-        }
-        else { planeByteOffset = PlanesAt; planeByteLength = 0; }
-        return ok;
     }
 
     /// <summary>Split cell/plane pack for Vulkan: tracks <paramref name="cellsGen"/> apart from

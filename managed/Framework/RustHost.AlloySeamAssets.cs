@@ -110,26 +110,6 @@ internal struct RustSaCameraPickHit
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustSaCameraViewportCheck
-{
-    public float X;
-    public float Y;
-    public float W;
-    public float H;
-    public byte Valid;
-    private byte _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSaCameraClipCheck
-{
-    public float Near;
-    public float Far;
-    public byte Valid;
-    private byte _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustSaTxiSamplerParse
 {
     public sbyte Clamp;
@@ -139,15 +119,6 @@ internal struct RustSaTxiSamplerParse
     private byte _p0, _p1, _p2, _p3;
     public nuint UnknownStart;
     public nuint UnknownLen;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSaMatParamKind
-{
-    public byte ParamId;
-    public byte IsReset;
-    public byte IsContent;
-    private byte _p0;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -261,36 +232,6 @@ internal struct RustSaPltWordIndexCheck
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustSaPltComposePlan
-{
-    public nuint BaseOff;
-    public nuint RowsToCopy;
-    public nuint RowSrcBytes;
-    public byte Ok;
-    private byte _p0, _p1, _p2, _p3, _p4, _p5, _p6;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSaMtrLineClassification
-{
-    public byte Kind;
-    public byte TexSlot;
-    private byte _p0, _p1, _p2, _p3, _p4, _p5;
-    public nuint RestStart;
-    public nuint RestLen;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSaFontNameParse
-{
-    public nuint ResrefStart;
-    public nuint ResrefLen;
-    public int PointSize;
-    public byte IsTtf;
-    private byte _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustSaAtlasSizeResult
 {
     public int Width;
@@ -329,23 +270,6 @@ internal struct RustSaEnhancePixelResult
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal unsafe struct RustSaTextMarkupRing
-{
-    public fixed float Stack[16 * 4];
-    public nuint Index;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSaMarkupStepResult
-{
-    public float R;
-    public float G;
-    public float B;
-    public float A;
-    public uint Consumed;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustSaTextQuadAllocPlan
 {
     public nuint QuadFloats;
@@ -373,19 +297,6 @@ internal struct RustSaDebugPlaceResult
     public int ClampedRow;
     public byte Ok;
     private byte _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSaDebugPostRecord
-{
-    public int Col;
-    public int Row;
-    public uint Len;
-    public uint Full;
-    public float R;
-    public float G;
-    public float B;
-    public float A;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -488,15 +399,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p18_seam_assets_obj_attach_grow_cap(nuint count, nuint cap, RustSaAttachCapResult* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_obj_carry_next_cap(nuint len, nuint top, RustSaAttachCapResult* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_obj_gather_can_descend(nuint depth);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_obj_part_range_valid(int first, int count, nuint maxParts);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_obj_apply_scale_channel(
         float ch0, float ch1, float scale, int channel, byte hasModel, RustSaScaleChannelResult* outRes);
 
@@ -521,9 +423,6 @@ public static unsafe partial class RustHost
         int slot, nuint toLen, byte hasRows, byte subtree, byte kind, RustSaObjectTexReplaceMode* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_obj_tex_is_clear_env(byte* name, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_hot_reload_match_part_snap(
         byte targetLod, byte* lods, byte* consumed, byte* nameMatches, nuint len, RustSaHotReloadPartMatch* outRes);
 
@@ -534,35 +433,8 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p18_seam_assets_scene_geom_fade_enabled(int props);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_scene_sky_slot_valid(int slot);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_scene_slot_index_valid(int slot);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_scene_set_sky_alpha(
         int cur, int desired, float curT, float alpha, int mode, RustSaSkyAlphaStep* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_camera_behavior_valid(int index);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_camera_view_plane_valid(int index);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_camera_slot_valid(int slot);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_camera_pick_budget_allow(
-        byte world, int camIndex, nuint maxCameras, int worldSaid, int worldMax, int guiSaid, int guiMax);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_camera_validate_viewport(
-        float x, float y, float w, float h, RustSaCameraViewportCheck* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_camera_validate_clip(
-        float near, float far, RustSaCameraClipCheck* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_camera_hit_view_volume_nearest(
@@ -571,17 +443,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_tex_seam_parse_txi_attrs(
         byte* attrs, nuint len, RustSaTxiSamplerParse* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_tex_seam_classify_mat_param(
-        byte* name, nuint nameLen, byte* value, nuint valueLen, RustSaMatParamKind* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_tex_seam_same_material(
-        byte* a, nuint aLen, byte* b, nuint bLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_string_slot_valid(int slot);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_string_line_ring_plan(
@@ -594,9 +455,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_arturo_is_pow2(int n);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_txi_normalize_grid(int numX, int numY, int* outX, int* outY);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_txi_cycle_step(
@@ -658,15 +516,8 @@ public static unsafe partial class RustHost
         ushort* rows10, byte clamp, byte rowsOnly, RustSaPltRecordPack* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern ushort cxrs_p18_seam_assets_plt_unpack_row(uint* words6, nuint layer);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_plt_word_index(
         int slot, int word, nuint maxRecords, nuint wordsLen, RustSaPltWordIndexCheck* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_plt_compose_plan(
-        int slot, int w, int h, nuint masterLen, nuint rgbaLen, RustSaPltComposePlan* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_plt_compose_slot(
@@ -677,10 +528,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_plt_verify_pixel_bytes(int w, int h, nuint* outBytes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_mtr_classify_line(
-        byte* line, nuint len, RustSaMtrLineClassification* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p18_seam_assets_mtr_extract_render_hint(byte* word, nuint len);
@@ -711,10 +558,6 @@ public static unsafe partial class RustHost
         float pixelSize, int glyphs, int maxWidth, RustSaAtlasSizeResult* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_text_parse_font_name(
-        byte* name, nuint len, RustSaFontNameParse* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_text_remap_font_name(
         byte* name, nuint len, byte largeDialog);
 
@@ -737,11 +580,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern uint cxrs_p18_seam_assets_text_markup_classify(byte* text, nuint len, nuint at);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_text_markup_step(
-        RustSaTextMarkupRing* ring, byte* text, nuint len, nuint at,
-        float r, float g, float b, float a, RustSaMarkupStepResult* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_text_quads_alloc_plan(
@@ -776,10 +614,6 @@ public static unsafe partial class RustHost
     private static extern float cxrs_p18_seam_assets_debug_sanitize_channel(float c);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_debug_slice_len(
-        byte* raw, nuint rawLen, nuint* outStored, nuint* outFull);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_debug_capture(
         byte* bytes, nuint len, int col, int row, float r, float g, float b, float a,
         RustSaDebugCaptureOutcome* outRes);
@@ -789,19 +623,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_debug_overflowed();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_debug_get_post(uint idx, RustSaDebugPostRecord* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern nuint cxrs_p18_seam_assets_debug_copy_text(uint idx, byte* outBuf, nuint cap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_debug_is_unchanged(int vw, int vh, float gui);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_debug_commit_and_consume(
-        int vw, int vh, float gui, RustSaDebugConsumeResult* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_debug_consume_only(RustSaDebugConsumeResult* outRes);
@@ -817,34 +638,15 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_funnel_is_armed();
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern void cxrs_p18_seam_assets_funnel_set_armed(byte armed);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_funnel_mode();
-
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p18_seam_assets_movie_init(nint hooks, nint frames, nuint drawCb);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_movie_is_armed();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_movie_plate_fit(
         int frameW, int frameH, int screenW, int screenH, RustSaMoviePlateFit* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_movie_validate_frame_dims(
-        int frameW, int frameH, int texW, int texH);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_movie_on_screen();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern uint cxrs_p18_seam_assets_movie_idle_count();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern void cxrs_p18_seam_assets_movie_set_idle_count(uint idle);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern uint cxrs_p18_seam_assets_movie_age_present();
@@ -870,9 +672,6 @@ public static unsafe partial class RustHost
         RustSaMoviePendingFrame* pending, byte hasScreenSyms, int screenW, int screenH,
         byte onVulkanNullGl, byte screenOwnerArmed, byte knobMovie, RustSaMovieDrawDecision* outRes);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern void cxrs_p18_seam_assets_movie_reset();
-
     // ===========================================================================
     // Managed Wrapper Helpers (`P18Sa*`)
     // ===========================================================================
@@ -886,20 +685,6 @@ public static unsafe partial class RustHost
         res = local;
         return ok;
     }
-
-    internal static bool P18SaObjCarryNextCap(nuint len, nuint top, out RustSaAttachCapResult res)
-    {
-        RustSaAttachCapResult local = default;
-        bool ok = cxrs_p18_seam_assets_obj_carry_next_cap(len, top, &local) != 0;
-        res = local;
-        return ok;
-    }
-
-    internal static bool P18SaObjGatherCanDescend(int depth)
-        => depth >= 0 && cxrs_p18_seam_assets_obj_gather_can_descend((nuint)depth) != 0;
-
-    internal static bool P18SaObjPartRangeValid(int first, int count, int maxParts)
-        => maxParts >= 0 && cxrs_p18_seam_assets_obj_part_range_valid(first, count, (nuint)maxParts) != 0;
 
     internal static bool P18SaObjApplyScaleChannel(
         float ch0, float ch1, float scale, int channel, bool hasModel, out RustSaScaleChannelResult res)
@@ -977,12 +762,6 @@ public static unsafe partial class RustHost
         return ok;
     }
 
-    internal static bool P18SaObjTexIsClearEnv(ReadOnlySpan<byte> name)
-    {
-        fixed (byte* p = name)
-            return cxrs_p18_seam_assets_obj_tex_is_clear_env(p, (nuint)name.Length) != 0;
-    }
-
     internal static bool P18SaHotReloadMatchPartSnap(
         byte targetLod, ReadOnlySpan<byte> lods, ReadOnlySpan<byte> consumed, ReadOnlySpan<byte> nameMatches,
         out RustSaHotReloadPartMatch res)
@@ -1009,8 +788,6 @@ public static unsafe partial class RustHost
 
     internal static bool P18SaSceneGeomFadeEnabled(int props) => cxrs_p18_seam_assets_scene_geom_fade_enabled(props) != 0;
 
-    internal static bool P18SaSceneSkySlotValid(int slot) => cxrs_p18_seam_assets_scene_sky_slot_valid(slot) != 0;
-
     internal static bool P18SaSceneSetSkyAlpha(int cur, int desired, float curT, float alpha, int mode, out RustSaSkyAlphaStep res)
     {
         RustSaSkyAlphaStep local = default;
@@ -1018,10 +795,6 @@ public static unsafe partial class RustHost
         res = local;
         return ok;
     }
-
-    internal static bool P18SaCameraBehaviorValid(int index) => cxrs_p18_seam_assets_camera_behavior_valid(index) != 0;
-
-    internal static bool P18SaCameraViewPlaneValid(int index) => cxrs_p18_seam_assets_camera_view_plane_valid(index) != 0;
 
     internal static bool P18SaCameraHitViewVolumeNearest(
         float* from3, float* to3, float* eye3, float bestFar, float* planes24, out RustSaCameraPickHit res)
@@ -1042,27 +815,6 @@ public static unsafe partial class RustHost
             res = local;
             return ok;
         }
-    }
-
-    internal static bool P18SaTexSeamClassifyMatParam(
-        ReadOnlySpan<byte> name, ReadOnlySpan<byte> value, out RustSaMatParamKind res)
-    {
-        RustSaMatParamKind local = default;
-        fixed (byte* pn = name)
-        fixed (byte* pv = value)
-        {
-            bool ok = cxrs_p18_seam_assets_tex_seam_classify_mat_param(
-                pn, (nuint)name.Length, pv, (nuint)value.Length, &local) != 0;
-            res = local;
-            return ok;
-        }
-    }
-
-    internal static bool P18SaTexSeamSameMaterial(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
-    {
-        fixed (byte* pa = a)
-        fixed (byte* pb = b)
-            return cxrs_p18_seam_assets_tex_seam_same_material(pa, (nuint)a.Length, pb, (nuint)b.Length) != 0;
     }
 
     internal static bool P18SaStringLineRingPlan(int next, int curCap, int srcLen, out RustSaLineRingSlotPlan res)
@@ -1154,28 +906,8 @@ public static unsafe partial class RustHost
     internal static bool P18SaTexStreamCanHold(int count, int cap)
         => cap >= 0 && cxrs_p18_seam_assets_tex_stream_can_hold(count, (nuint)cap) != 0;
 
-    internal static ulong P18SaResLocateFnv1aLower(ReadOnlySpan<byte> bytes)
-    {
-        fixed (byte* p = bytes)
-            return cxrs_p18_seam_assets_res_locate_fnv1a_lower(p, (nuint)bytes.Length);
-    }
-
     internal static ulong P18SaResLocateFnv1aLower(byte* bytes, int len)
         => cxrs_p18_seam_assets_res_locate_fnv1a_lower(bytes, len > 0 ? (nuint)len : 0);
-
-    internal static bool P18SaResLocateLoosePathPlan(
-        ReadOnlySpan<byte> dir, ReadOnlySpan<byte> resref, out RustSaResLoosePathResult res)
-    {
-        RustSaResLoosePathResult local = default;
-        fixed (byte* pd = dir)
-        fixed (byte* pr = resref)
-        {
-            bool ok = cxrs_p18_seam_assets_res_locate_loose_path_plan(
-                pd, (nuint)dir.Length, pr, (nuint)resref.Length, &local) != 0;
-            res = local;
-            return ok;
-        }
-    }
 
     internal static bool P18SaResLocateLoosePathPlan(
         byte* dir, int dirLen, ReadOnlySpan<byte> resref, out RustSaResLoosePathResult res)
@@ -1259,17 +991,6 @@ public static unsafe partial class RustHost
         return ok;
     }
 
-    internal static bool P18SaMtrClassifyLine(ReadOnlySpan<byte> line, out RustSaMtrLineClassification res)
-    {
-        RustSaMtrLineClassification local = default;
-        fixed (byte* p = line)
-        {
-            bool ok = cxrs_p18_seam_assets_mtr_classify_line(p, (nuint)line.Length, &local) != 0;
-            res = local;
-            return ok;
-        }
-    }
-
     internal static int P18SaMtrExtractRenderHint(ReadOnlySpan<byte> word)
     {
         fixed (byte* p = word)
@@ -1301,17 +1022,6 @@ public static unsafe partial class RustHost
         bool ok = cxrs_p18_seam_assets_text_fit_atlas_size(pixelSize, glyphs, maxWidth, &local) != 0;
         res = local;
         return ok;
-    }
-
-    internal static bool P18SaTextParseFontName(ReadOnlySpan<byte> name, out RustSaFontNameParse res)
-    {
-        RustSaFontNameParse local = default;
-        fixed (byte* p = name)
-        {
-            bool ok = cxrs_p18_seam_assets_text_parse_font_name(p, (nuint)name.Length, &local) != 0;
-            res = local;
-            return ok;
-        }
     }
 
     internal static byte P18SaTextRemapFontName(ReadOnlySpan<byte> name, bool largeDialog)
@@ -1370,26 +1080,6 @@ public static unsafe partial class RustHost
             return cxrs_p18_seam_assets_text_markup_classify(p, (nuint)text.Length, (nuint)at);
     }
 
-    internal static bool P18SaTextMarkupStep(
-        ref RustSaTextMarkupRing ring, ReadOnlySpan<byte> text, int at,
-        float r, float g, float b, float a, out RustSaMarkupStepResult res)
-    {
-        RustSaMarkupStepResult local = default;
-        if (at < 0)
-        {
-            res = new RustSaMarkupStepResult { R = r, G = g, B = b, A = a, Consumed = 0 };
-            return true;
-        }
-        fixed (RustSaTextMarkupRing* pr = &ring)
-        fixed (byte* pt = text)
-        {
-            bool ok = cxrs_p18_seam_assets_text_markup_step(
-                pr, pt, (nuint)text.Length, (nuint)at, r, g, b, a, &local) != 0;
-            res = local;
-            return ok;
-        }
-    }
-
     internal static bool P18SaTextQuadsAllocPlan(int glyphBudget, out RustSaTextQuadAllocPlan res)
     {
         RustSaTextQuadAllocPlan local = default;
@@ -1436,20 +1126,6 @@ public static unsafe partial class RustHost
         => cxrs_p18_seam_assets_debug_sanitize_channel(c);
 
     internal static bool P18SaDebugCapture(
-        ReadOnlySpan<byte> bytes, int col, int row, float r, float g, float b, float a,
-        out RustSaDebugCaptureOutcome res)
-    {
-        RustSaDebugCaptureOutcome local = default;
-        fixed (byte* p = bytes)
-        {
-            bool ok = cxrs_p18_seam_assets_debug_capture(
-                p, (nuint)bytes.Length, col, row, r, g, b, a, &local) != 0;
-            res = local;
-            return ok;
-        }
-    }
-
-    internal static bool P18SaDebugCapture(
         byte* bytes, int len, int col, int row, float r, float g, float b, float a,
         out RustSaDebugCaptureOutcome res)
     {
@@ -1463,31 +1139,6 @@ public static unsafe partial class RustHost
     internal static uint P18SaDebugCount() => cxrs_p18_seam_assets_debug_count();
 
     internal static bool P18SaDebugOverflowed() => cxrs_p18_seam_assets_debug_overflowed() != 0;
-
-    internal static bool P18SaDebugGetPost(uint idx, out RustSaDebugPostRecord res)
-    {
-        RustSaDebugPostRecord local = default;
-        bool ok = cxrs_p18_seam_assets_debug_get_post(idx, &local) != 0;
-        res = local;
-        return ok;
-    }
-
-    internal static int P18SaDebugCopyText(uint idx, Span<byte> outBuf)
-    {
-        fixed (byte* p = outBuf)
-            return (int)cxrs_p18_seam_assets_debug_copy_text(idx, p, (nuint)outBuf.Length);
-    }
-
-    internal static bool P18SaDebugIsUnchanged(int vw, int vh, float gui)
-        => cxrs_p18_seam_assets_debug_is_unchanged(vw, vh, gui) != 0;
-
-    internal static bool P18SaDebugCommitAndConsume(int vw, int vh, float gui, out RustSaDebugConsumeResult res)
-    {
-        RustSaDebugConsumeResult local = default;
-        bool ok = cxrs_p18_seam_assets_debug_commit_and_consume(vw, vh, gui, &local) != 0;
-        res = local;
-        return ok;
-    }
 
     internal static bool P18SaDebugConsumeOnly(out RustSaDebugConsumeResult res)
     {
@@ -1521,16 +1172,9 @@ public static unsafe partial class RustHost
 
     internal static bool P18SaFunnelIsArmed() => cxrs_p18_seam_assets_funnel_is_armed() != 0;
 
-    internal static void P18SaFunnelSetArmed(bool armed)
-        => cxrs_p18_seam_assets_funnel_set_armed(armed ? (byte)1 : (byte)0);
-
-    internal static byte P18SaFunnelMode() => cxrs_p18_seam_assets_funnel_mode();
-
     internal static bool P18SaMovieInit(HookService hooks, nint drawCb)
         => cxrs_p18_seam_assets_movie_init(
             hooks.RustHandle, FrameRegistry.Global.RustHandle, unchecked((nuint)drawCb)) != 0;
-
-    internal static bool P18SaMovieIsArmed() => cxrs_p18_seam_assets_movie_is_armed() != 0;
 
     internal static bool P18SaMoviePlateFit(
         int frameW, int frameH, int screenW, int screenH, out RustSaMoviePlateFit res)
@@ -1541,15 +1185,7 @@ public static unsafe partial class RustHost
         return ok;
     }
 
-    internal static bool P18SaMovieValidateFrameDims(int frameW, int frameH, int texW, int texH)
-        => cxrs_p18_seam_assets_movie_validate_frame_dims(frameW, frameH, texW, texH) != 0;
-
     internal static bool P18SaMovieOnScreen() => cxrs_p18_seam_assets_movie_on_screen() != 0;
-
-    internal static uint P18SaMovieIdleCount() => cxrs_p18_seam_assets_movie_idle_count();
-
-    internal static void P18SaMovieSetIdleCount(uint idle)
-        => cxrs_p18_seam_assets_movie_set_idle_count(idle);
 
     internal static uint P18SaMovieAgePresent() => cxrs_p18_seam_assets_movie_age_present();
 
@@ -1589,6 +1225,4 @@ public static unsafe partial class RustHost
         res = local;
         return ok;
     }
-
-    internal static void P18SaMovieReset() => cxrs_p18_seam_assets_movie_reset();
 }

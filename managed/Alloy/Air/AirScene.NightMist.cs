@@ -11,9 +11,6 @@ internal static partial class AirScene
     /// <summary>Mist a water column holds at rest by night, metres of full density.</summary>
     private const float BaseMist = 0.3f;
 
-    /// <summary>Share of the area fog hold applied to night/swamp mist depth (gentler than crypt dust since BaseMist
-    /// is 3x thicker) and the upper cap on combined night + emitter mist depth per column, metres.</summary>
-    private const float MistHoldShare = 0.20f;
     internal const float MaxMistDepth = 0.42f;
 
     /// <summary>How tall the mist stands over its floor, metres: past a standing character's waist.</summary>

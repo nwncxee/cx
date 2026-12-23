@@ -21,16 +21,7 @@ public static unsafe partial class RustHost
     private static extern float cxrs_anim_soften(float c, float animated, float reach);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_arc(float* u3, float* v3, float* out4);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_anim_tip(float* right3, float* fwd3, float r, float f, float* out4);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_log(float* q4, float* out3);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_exp(float* r3, float* out4);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_anim_two_bone(
@@ -48,31 +39,10 @@ public static unsafe partial class RustHost
 
     internal static float AnimSoften(float c, float animated, float reach) => cxrs_anim_soften(c, animated, reach);
 
-    internal static Quaternion AnimArc(Vector3 u, Vector3 v)
-    {
-        Quaternion r = default;
-        cxrs_anim_arc((float*)&u, (float*)&v, (float*)&r);
-        return r;
-    }
-
     internal static Quaternion AnimTip(Vector3 right, Vector3 fwd, float r, float f)
     {
         Quaternion q = default;
         cxrs_anim_tip((float*)&right, (float*)&fwd, r, f, (float*)&q);
-        return q;
-    }
-
-    internal static Vector3 AnimLog(Quaternion q)
-    {
-        Vector3 r = default;
-        cxrs_anim_log((float*)&q, (float*)&r);
-        return r;
-    }
-
-    internal static Quaternion AnimExp(Vector3 r)
-    {
-        Quaternion q = default;
-        cxrs_anim_exp((float*)&r, (float*)&q);
         return q;
     }
 
@@ -106,12 +76,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_anim_key_turn(
         float* times, int timesLen, float* values, int valuesLen, int n, float t, float* out4);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_key_slope(float* d0, float h0, float* d1, float h1, float* out3);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_key_spin(float* back, float hb, float* on, float ho, float* out3);
 
     internal static bool AnimCrossfadeInit(HookService hooks)
         => cxrs_anim_crossfade_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
@@ -152,20 +116,6 @@ public static unsafe partial class RustHost
         return false;
     }
 
-    internal static Vector3 AnimKeySlope(Vector3 d0, float h0, Vector3 d1, float h1)
-    {
-        Vector3 res = default;
-        cxrs_anim_key_slope((float*)&d0, h0, (float*)&d1, h1, (float*)&res);
-        return res;
-    }
-
-    internal static Vector3 AnimKeySpin(Vector3 back, float hb, Vector3 on, float ho)
-    {
-        Vector3 res = default;
-        cxrs_anim_key_spin((float*)&back, hb, (float*)&on, ho, (float*)&res);
-        return res;
-    }
-
     // ---- SceneRay ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -174,48 +124,10 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_anim_scene_ray_set_db(byte dbOn, nuint worldCb, nuint castCb, nuint isTileCb);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_anim_scene_ray_armed();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nint cxrs_anim_scene_ray_world_scene();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_anim_scene_ray_cast(
-        nint scene, float* from3, float* to3, nint ignore, byte statics, float* outHit3, nint* outGob);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_anim_scene_ray_is_placeable(nint gob);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_anim_scene_ray_is_tile(nint gob);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_scene_ray_release();
-
     internal static void AnimSceneRayInit(bool alloyOn) => cxrs_anim_scene_ray_init(alloyOn ? (byte)1 : (byte)0);
 
     internal static void AnimSceneRaySetDb(bool dbOn, nuint worldCb, nuint castCb, nuint isTileCb)
         => cxrs_anim_scene_ray_set_db(dbOn ? (byte)1 : (byte)0, worldCb, castCb, isTileCb);
-
-    internal static bool AnimSceneRayArmed() => cxrs_anim_scene_ray_armed() != 0;
-    internal static IntPtr AnimSceneRayWorldScene() => cxrs_anim_scene_ray_world_scene();
-
-    internal static bool AnimSceneRayCast(
-        IntPtr scene, Vector3 from, Vector3 to, IntPtr ignore, out Vector3 hit, out IntPtr gob, bool statics)
-    {
-        Vector3 h = default;
-        nint g = 0;
-        bool ok = cxrs_anim_scene_ray_cast(
-            scene, (float*)&from, (float*)&to, ignore, statics ? (byte)1 : (byte)0, (float*)&h, &g) != 0;
-        hit = h;
-        gob = g;
-        return ok;
-    }
-
-    internal static bool AnimSceneRayIsPlaceable(IntPtr gob) => cxrs_anim_scene_ray_is_placeable(gob) != 0;
-    internal static bool AnimSceneRayIsTile(IntPtr gob) => cxrs_anim_scene_ray_is_tile(gob) != 0;
-    internal static void AnimSceneRayRelease() => cxrs_anim_scene_ray_release();
 
     // ---- RigMap ----
 
@@ -367,15 +279,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_anim_diagonal_init(nint hooks, nint frames);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_anim_diagonal_hooked();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_anim_diagonal_swapped();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_diagonal_set_swapped(int v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern ushort cxrs_anim_diagonal_straight(ushort anim);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -401,19 +304,7 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_anim_footfall_init(nint hooks, nint frames);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_anim_footfall_armed();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_anim_footfall_steps();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_footfall_set_steps(int v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_anim_footfall_due(float* since, byte touched, float dt);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_anim_footfall_play(nint creature);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_anim_upper_init(nint hooks, nint frames);
@@ -422,43 +313,12 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_anim_upper_ready();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_anim_upper_looked();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_upper_set_looked(int v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_upper_add_looked();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_anim_upper_aimed();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_upper_set_aimed(int v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_anim_upper_hits();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_upper_set_hits(int v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_anim_upper_magnitude(int damage, byte crit);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_anim_upper_launch(
         float* push3, float* fwd3, float* right3, float peak, float* out2);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_anim_upper_lean_target(
         float speed, float yawRate, float accel, float slope, byte moving, float* travel2, float* out2);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_upper_rotations(
-        float* lean2, float aimPitch, float aimW, float* hit2, byte gated, float* outTorso2, float* outNeck2);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_anim_upper_look_excess(float* q4, float* outYaw, float* outPitch);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_anim_upper_turn_quat(
@@ -480,9 +340,6 @@ public static unsafe partial class RustHost
     internal static bool AnimDiagonalInit(HookService hooks)
         => cxrs_anim_diagonal_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
 
-    internal static bool AnimDiagonalHooked() => cxrs_anim_diagonal_hooked() != 0;
-    internal static int AnimDiagonalSwapped() => cxrs_anim_diagonal_swapped();
-    internal static void AnimDiagonalSetSwapped(int v) => cxrs_anim_diagonal_set_swapped(v);
     internal static ushort AnimDiagonalStraight(ushort anim) => cxrs_anim_diagonal_straight(anim);
     internal static int AnimDiagonalPlayed(int anim, bool swapped) => cxrs_anim_diagonal_played(anim, swapped ? (byte)1 : (byte)0);
     internal static float AnimDiagonalTarget(int anim, bool swapped, float fwd, float side)
@@ -501,9 +358,6 @@ public static unsafe partial class RustHost
 
     internal static bool AnimFootfallInit(HookService hooks)
         => cxrs_anim_footfall_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
-    internal static bool AnimFootfallArmed() => cxrs_anim_footfall_armed() != 0;
-    internal static int AnimFootfallSteps() => cxrs_anim_footfall_steps();
-    internal static void AnimFootfallSetSteps(int v) => cxrs_anim_footfall_set_steps(v);
 
     internal static bool AnimFootfallDue(ref float since, bool touched, float dt)
     {
@@ -511,20 +365,9 @@ public static unsafe partial class RustHost
             return cxrs_anim_footfall_due(ps, touched ? (byte)1 : (byte)0, dt) != 0;
     }
 
-    internal static bool AnimFootfallPlay(IntPtr creature) => cxrs_anim_footfall_play(creature) != 0;
-
     internal static bool AnimUpperInit(HookService hooks)
         => cxrs_anim_upper_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
     internal static bool AnimUpperReady() => cxrs_anim_upper_ready() != 0;
-    internal static int AnimUpperLooked() => cxrs_anim_upper_looked();
-    internal static void AnimUpperSetLooked(int v) => cxrs_anim_upper_set_looked(v);
-    internal static void AnimUpperAddLooked() => cxrs_anim_upper_add_looked();
-    internal static int AnimUpperAimed() => cxrs_anim_upper_aimed();
-    internal static void AnimUpperSetAimed(int v) => cxrs_anim_upper_set_aimed(v);
-    internal static int AnimUpperHits() => cxrs_anim_upper_hits();
-    internal static void AnimUpperSetHits(int v) => cxrs_anim_upper_set_hits(v);
-    internal static float AnimUpperMagnitude(int damage, bool crit)
-        => cxrs_anim_upper_magnitude(damage, crit ? (byte)1 : (byte)0);
 
     internal static Vector2 AnimUpperLaunch(Vector3 push, Vector3 fwd, Vector3 right, float peak)
     {
@@ -538,24 +381,6 @@ public static unsafe partial class RustHost
         Vector2 res = default;
         cxrs_anim_upper_lean_target(speed, yawRate, accel, slope, moving ? (byte)1 : (byte)0, (float*)&travel, (float*)&res);
         return res;
-    }
-
-    internal static void AnimUpperRotations(
-        Vector2 lean, float aimPitch, float aimW, Vector2 hit, bool gated, out Vector2 torso, out Vector2 neck)
-    {
-        Vector2 t = default, n = default;
-        cxrs_anim_upper_rotations((float*)&lean, aimPitch, aimW, (float*)&hit, gated ? (byte)1 : (byte)0, (float*)&t, (float*)&n);
-        torso = t;
-        neck = n;
-    }
-
-    internal static bool AnimUpperLookExcess(Quaternion q, out float yaw, out float pitch)
-    {
-        float y = 0, p = 0;
-        bool ok = cxrs_anim_upper_look_excess((float*)&q, &y, &p) != 0;
-        yaw = y;
-        pitch = p;
-        return ok;
     }
 
     internal static Quaternion AnimUpperTurnQuat(Vector3 up, Vector3 side, float yaw, float pitch)
@@ -637,20 +462,7 @@ public static unsafe partial class RustHost
     private static extern float cxrs_anim_skating_speed_gap(float gap, uint ms, float measured);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_anim_skating_speed_engine(nint creature, float measured);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_anim_gait_accel(float speed, float was, uint ms);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_anim_gait_rate(int anim, nint creature);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_anim_gait_remaining(nint creature);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_anim_gait_read_creature(
-        nint creature, int anim, byte* outMode, float* outSpeed, float* outFactor, uint* outMs);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_anim_weight_cue(byte gait, float accel, float gaitAccelVal, byte reset, float dt);
@@ -698,55 +510,12 @@ public static unsafe partial class RustHost
         float* eXyzw4, float* srcWxyz4, float* srcSpin3, float* outWxyz4, float* spin3, float* outWriteXyzw4);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_anim_follow_trailed();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_follow_set_trailed(int v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_follow_add_trailed();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_anim_follow_advance(
         float* spin3, float* accel3, byte live, byte reset, float dt,
         float* torsoSpin3, float* armR3, float* armRv3, float* armL3, float* armLv3, float* followW, float* followWv);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_follow_trail(
-        float* x3, float* v3, float* dw3, float* accel3, float* pivot3, float* hang3, float dt);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_anim_follow_steady(float* q4, float* v3, float* pose4, float dt, float* outLag3);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_follow_in_world(float* lag3, float* fwd3, float* right3, float* out4);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_anim_fp_rays();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_fp_set_rays(int v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_anim_fp_tile();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_fp_set_tile(int v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_anim_fp_placeable();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_fp_set_placeable(int v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_anim_fp_stairs();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_fp_set_stairs(int v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_fp_ease(void* s, void* f, void* p, void* outFeet);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_anim_fp_swing_target(float under, float land, float u);
@@ -758,41 +527,8 @@ public static unsafe partial class RustHost
     private static extern void cxrs_anim_fp_tilt(float* fwd3, float* right3, float f, float s, float* out4);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_anim_fp_floor_offset(
-        nint scene, nint selfGob, float* ankle3, float refZ, float max, float* outOff);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_anim_stride_locked_time(
         float own, float ownLength, float body, float bodyLength, float lead, byte looping);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_stride_add_strided();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_stride_add_synced();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_stride_add_unlocked();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_stride_period(
-        int frames, float* outStrided, float* outSynced, float* outUnlocked);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_stride_warp_dropped(float drop);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_stride_warp_add_matched();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_stride_warp_add_started();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_stride_warp_period(
-        int frames, int walks, int others, byte** outPtr, nuint* outLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_stride_warp_step(void* s, void* f, void* p, float* outDr3, float* outDl3);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_anim_stride_warp_ratio(byte paced, float speed, float clipSpeed, float rate);
@@ -824,9 +560,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_anim_stride_warp_ankle(
         float* a3, float* hip3, float* dir3, float floor, float stride, float w, float* out3);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_stride_warp_rebase(void* f, float u);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_anim_settle_steps();
@@ -951,20 +684,8 @@ public static unsafe partial class RustHost
 
     internal static bool AnimSkatingIsShuffle(int anim) => cxrs_anim_skating_is_shuffle(anim) != 0;
     internal static float AnimSkatingSpeed(float gap, uint ms, float measured) => cxrs_anim_skating_speed_gap(gap, ms, measured);
-    internal static float AnimSkatingSpeed(IntPtr creature, float measured) => cxrs_anim_skating_speed_engine(creature, measured);
 
     internal static float AnimGaitAccel(float speed, float was, uint ms) => cxrs_anim_gait_accel(speed, was, ms);
-    internal static float AnimGaitRate(int anim, IntPtr creature) => cxrs_anim_gait_rate(anim, creature);
-    internal static float AnimGaitRemaining(IntPtr creature) => cxrs_anim_gait_remaining(creature);
-
-    internal static bool AnimGaitReadCreature(
-        IntPtr creature, int anim, out byte mode, out float speed, out float factor, out uint ms)
-    {
-        byte m = 0; float s = 0, f = 0; uint st = 0;
-        bool valid = cxrs_anim_gait_read_creature(creature, anim, &m, &s, &f, &st) != 0;
-        mode = m; speed = s; factor = f; ms = st;
-        return valid;
-    }
 
     internal static float AnimWeightCue(byte gait, float accel, float gaitAccelVal, bool reset, float dt)
         => cxrs_anim_weight_cue(gait, accel, gaitAccelVal, reset ? (byte)1 : (byte)0, dt);
@@ -1014,10 +735,6 @@ public static unsafe partial class RustHost
         return write;
     }
 
-    internal static int AnimFollowTrailed() => cxrs_anim_follow_trailed();
-    internal static void AnimFollowSetTrailed(int v) => cxrs_anim_follow_set_trailed(v);
-    internal static void AnimFollowAddTrailed() => cxrs_anim_follow_add_trailed();
-
     internal static void AnimFollowAdvance(
         Vector3 spin, Vector3 accel, bool live, bool reset, float dt,
         ref Vector3 torsoSpin, ref Vector3 armR, ref Vector3 armRv, ref Vector3 armL, ref Vector3 armLv,
@@ -1032,13 +749,6 @@ public static unsafe partial class RustHost
         }
     }
 
-    internal static void AnimFollowTrail(
-        ref Vector3 x, ref Vector3 v, Vector3 dw, Vector3 accel, Vector3 pivot, Vector3 hang, float dt)
-    {
-        fixed (Vector3* px = &x, pv = &v)
-            cxrs_anim_follow_trail((float*)px, (float*)pv, (float*)&dw, (float*)&accel, (float*)&pivot, (float*)&hang, dt);
-    }
-
     internal static Vector3 AnimFollowSteady(ref Quaternion q, ref Vector3 v, Quaternion pose, float dt)
     {
         Vector3 lag = default;
@@ -1047,25 +757,6 @@ public static unsafe partial class RustHost
             cxrs_anim_follow_steady((float*)pq, (float*)pv, (float*)&pose, dt, (float*)&lag);
         return lag;
     }
-
-    internal static Quaternion AnimFollowInWorld(Vector3 lag, Vector3 fwdH, Vector3 right)
-    {
-        Quaternion q = default;
-        cxrs_anim_follow_in_world((float*)&lag, (float*)&fwdH, (float*)&right, (float*)&q);
-        return q;
-    }
-
-    internal static int AnimFpRays() => cxrs_anim_fp_rays();
-    internal static void AnimFpSetRays(int v) => cxrs_anim_fp_set_rays(v);
-    internal static int AnimFpTile() => cxrs_anim_fp_tile();
-    internal static void AnimFpSetTile(int v) => cxrs_anim_fp_set_tile(v);
-    internal static int AnimFpPlaceable() => cxrs_anim_fp_placeable();
-    internal static void AnimFpSetPlaceable(int v) => cxrs_anim_fp_set_placeable(v);
-    internal static int AnimFpStairs() => cxrs_anim_fp_stairs();
-    internal static void AnimFpSetStairs(int v) => cxrs_anim_fp_set_stairs(v);
-
-    internal static void AnimFpEase(void* s, void* f, void* p, void* outFeet)
-        => cxrs_anim_fp_ease(s, f, p, outFeet);
 
     internal static float AnimFpSwingTarget(float under, float land, float u) => cxrs_anim_fp_swing_target(under, land, u);
 
@@ -1081,48 +772,8 @@ public static unsafe partial class RustHost
         return q;
     }
 
-    internal static bool AnimFpFloorOffset(IntPtr scene, IntPtr selfGob, Vector3 ankle, float refZ, float max, out float off)
-    {
-        float o = 0;
-        bool ok = cxrs_anim_fp_floor_offset(scene, selfGob, (float*)&ankle, refZ, max, &o) != 0;
-        off = o;
-        return ok;
-    }
-
     internal static float AnimStrideLockedTime(float own, float ownLength, float body, float bodyLength, float lead, bool looping)
         => cxrs_anim_stride_locked_time(own, ownLength, body, bodyLength, lead, looping ? (byte)1 : (byte)0);
-
-    internal static void AnimStrideAddStrided() => cxrs_anim_stride_add_strided();
-    internal static void AnimStrideAddSynced() => cxrs_anim_stride_add_synced();
-    internal static void AnimStrideAddUnlocked() => cxrs_anim_stride_add_unlocked();
-
-    internal static (float Strided, float Synced, float Unlocked) AnimStridePeriod(int frames)
-    {
-        float a = 0, b = 0, c = 0;
-        cxrs_anim_stride_period(frames, &a, &b, &c);
-        return (a, b, c);
-    }
-
-    internal static void AnimStrideWarpDropped(float drop) => cxrs_anim_stride_warp_dropped(drop);
-    internal static void AnimStrideWarpAddMatched() => cxrs_anim_stride_warp_add_matched();
-    internal static void AnimStrideWarpAddStarted() => cxrs_anim_stride_warp_add_started();
-
-    internal static string AnimStrideWarpPeriod(int frames, int walks, int others)
-    {
-        byte* ptr = null;
-        nuint len = 0;
-        cxrs_anim_stride_warp_period(frames, walks, others, &ptr, &len);
-        if (ptr == null) return "";
-        try { return Encoding.UTF8.GetString(ptr, (int)len); }
-        finally { cxrs_anim_free_bytes(ptr, len); }
-    }
-
-    internal static void AnimStrideWarpStep(void* s, void* f, void* p, out Vector3 dR, out Vector3 dL)
-    {
-        Vector3 r = default, l = default;
-        cxrs_anim_stride_warp_step(s, f, p, (float*)&r, (float*)&l);
-        dR = r; dL = l;
-    }
 
     internal static float AnimStrideWarpRatio(bool paced, float speed, float clipSpeed, float rate)
         => cxrs_anim_stride_warp_ratio(paced ? (byte)1 : (byte)0, speed, clipSpeed, rate);
@@ -1160,8 +811,6 @@ public static unsafe partial class RustHost
         cxrs_anim_stride_warp_ankle((float*)&a, (float*)&hip, (float*)&dir, floor, stride, w, (float*)&o);
         return o;
     }
-
-    internal static void AnimStrideWarpRebase(void* f, float u) => cxrs_anim_stride_warp_rebase(f, u);
 
     internal static int AnimSettleSteps() => cxrs_anim_settle_steps();
     internal static void AnimSettleSetSteps(int v) => cxrs_anim_settle_set_steps(v);
@@ -1302,9 +951,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_anim_pose_init(nint hooks, nint frames, byte dbMode, PoseDbVtable* vtbl);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_anim_pose_armed();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_anim_pose_db_before(uint objId, float dt);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -1337,7 +983,6 @@ public static unsafe partial class RustHost
             return cxrs_anim_pose_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, dbMode ? (byte)1 : (byte)0, pv) != 0;
     }
 
-    internal static bool AnimPoseArmed() => cxrs_anim_pose_armed() != 0;
     internal static bool AnimPoseDbBefore(uint objId, float dt) => cxrs_anim_pose_db_before(objId, dt) != 0;
     internal static bool AnimPoseDbAfter(uint objId, float dt) => cxrs_anim_pose_db_after(objId, dt) != 0;
     internal static bool AnimPoseSwaps(IntPtr gob) => cxrs_anim_pose_swaps(gob) != 0;

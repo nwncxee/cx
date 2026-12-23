@@ -205,7 +205,10 @@ pub const MIST_SWIRL_CORE: f32 = 1.2;
 
 // ---- Behavior & Anim ----
 
+/// The engine's own degree/radian constants (`DegToRad` @0x5b3100 and the literal `57.295776` its Euler extractors
+/// multiply by), not `180/pi` to the last bit.
 pub const BEHAVIOR_DEG2RAD: f32 = 0.017_453_292;
+/// See [`BEHAVIOR_DEG2RAD`].
 pub const BEHAVIOR_RAD2DEG: f32 = 57.295_776;
 pub const BEHAVIOR_GUI_UNIT: f32 = 0.01;
 pub const BEHAVIOR_MAX_STEP: f32 = 0.1;
@@ -374,7 +377,7 @@ pub struct Mat4F {
     pub m: [f32; 16],
 }
 
-/// Precomputed per-part wind terms (`DanglyAir.PartWind`).
+/// Precomputed per-part wind terms.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]

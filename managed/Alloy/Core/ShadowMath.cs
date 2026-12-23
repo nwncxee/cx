@@ -54,12 +54,6 @@ public static partial class ShadowMath
     public static float LinearizeFaceDepth(float sd, float near, float far)
         => RustHost.P19TailsShadowLinearizeFaceDepth(sd, near, far);
 
-    /// <summary>The VIEW half of <see cref="PointLightFaceViewProj"/> alone -- what the probe capture
-    /// hands the cluster build, which needs the face's view without its projection. Shares the one face
-    /// basis rather than restating it: a duplicated up vector would mis-bin exactly one face's lights.</summary>
-    public static Matrix4x4 CubeFaceView(Vector3 eye, int face)
-        => RustHost.P19TailsShadowCubeFaceView(eye, face);
-
     /// <summary>Look direction of cube face <paramref name="face"/> -- the caster cull's "is this in front of
     /// the face" axis. Exposed rather than duplicated at the call site: a face axis that disagreed with the
     /// matrix it culls for would drop exactly the casters that face actually sees.</summary>

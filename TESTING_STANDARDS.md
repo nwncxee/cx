@@ -17,9 +17,10 @@ Test rules and verification surfaces; build & run commands live in [`AGENTS.md`]
   - `tools/selfcheck/run.sh` boots every self-check suite in a JIT host — run it locally when adding/editing a `SelfCheck` suite or verifying logic/GPU goldens covered by one.
   - `./run-demo.sh` boots the staged NativeAOT build in the stub host (plus rot-gate and config-isolation checks); both `./run-demo.sh` and `tools/selfcheck/run.sh` end with `>> <n> SelfCheck lines, none failed` and list any `SKIPPED` suite.
   - CI (`ci.yml`) runs `./run-demo.sh` and `tools/selfcheck/run.sh` (in parallel, parity-checked), `build-win-native.sh`, and `tools/gates/run.sh` on every ready PR, so routine local changes only need fast targeted checks while iterating and a single `./build.sh` at the end (see [`AGENTS.md`](AGENTS.md)). Use `CX_NO_BUILD=1 ./run-demo.sh` when explicitly running the demo against an already-staged build.
-- **Shaders:** Run `./check-shaders.py` after shader changes.
+- **Shaders:** Run `./check-shaders.py` after shader changes, and after moving a shader's name or a constant it reads between C# and Rust. CI runs it in the `gates` job.
 - **Live & Windows:** See [`docs/live-harness.md`](docs/live-harness.md) for `tools/live/run-live.sh` (`--ladder`, `--stock`), and [`BUILDING.md`](BUILDING.md) for `./build-win.sh`, `./run-proton.sh`, and `tools/live/run-proton-live.sh`.
 - **Vulkan validation:** `tools/vk/validate.sh` runs synchronization and GPU-assisted validation over the goldens (`tools/vk/report.py` confirms the validation layer actually loaded; `tools/vk/mutants.sh` holds the positive controls, five one-line faults in `rust/cx_vk` and `rust/cx_core` that show whether the layers still catch real hazards; its header says which have been measured on the current sites).
+- **Shader path table:** `ShaderOracle.SelfCheck` rebuilds every program's text, SPIR-V, interface and cache key and compares them with `managed/Alloy/Golden/Fixtures/ShaderOracle.tsv`. A shader edit re-records the rows it moves (the file's header says how); a change to the shader path itself never does.
 - **Test props:** Fixtures a self-check needs live beside it under `managed/`. Throwaway scripts or captures go in `.scratch/` (gitignored) — never leave test props in `media/`, `cx-linux-x64/`, or `cx-windows-x64/`.
 
 ## Self-checks

@@ -189,18 +189,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
         if (s.Samp.IsNull) s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Clamp));
-        (string vs, string fs) = Halos.VkTexts(log);
-        VkProg? p = BuildHaloProg(vk, s, vs, fs, log);
-        if (p == null)
-        {
-            (string ev, string ef) = Halos.VkTexts(log, embeddedOnly: true);
-            if (ev != vs || ef != fs)
-            {
-                log.Always("AlloyRenderer: halos' shader override did not build (logged above) -- falling back to the embedded stage");
-                NotePassShaderFallback("halos");
-                p = BuildHaloProg(vk, s, ev, ef, log);
-            }
-        }
+        VkProg? p = VkGet(vk, ProgEffect.Halos, h => VkHaloReady(vk, s, h));
         if (p != null)
         {
             s.Occ = vk.CreateCompute(ShaderSource.Get(Halos.OccCs + ".glsl"), "vk halo occlusion");
@@ -211,13 +200,8 @@ public sealed unsafe partial class AlloyRenderer
         return p != null;
     }
 
-    private static VkProg? BuildHaloProg(VkBackend vk, VkHaloState s, string vs, string fs, ExtenderLog log)
+    private static bool VkHaloReady(VkBackend vk, VkHaloState s, VkProg p)
     {
-        var units = new System.Collections.Generic.Dictionary<string, uint>(VkPrograms.Units) { ["uFlare"] = TextureSlots.Diffuse };
-        units.Remove("uTex");
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), units);
-        VkProg? p = VkBuild(vk, t, "halos", false, log);
-        if (p == null) return null;
         LooseBlock.Resolve(p.Names, () =>
         {
             s.View = LooseBlock.Loc("uView"); s.Proj = LooseBlock.Loc("uProj"); s.Viz = LooseBlock.Loc("uViz");
@@ -225,8 +209,6 @@ public sealed unsafe partial class AlloyRenderer
         });
         s.FlareSlot = VkPartSlot(p, "uFlare");
         s.DepthSlot = VkPartSlot(p, "uSceneDepth");
-        if (VkWorldPlainPipeline(vk, p, strip: true, VkTargets.Halos, VkHaloBlend)) return p;
-        VkProgFree(vk, p);
-        return null;
+        return VkWorldPlainPipeline(vk, p, strip: true, VkTargets.Halos, VkHaloBlend);
     }
 }

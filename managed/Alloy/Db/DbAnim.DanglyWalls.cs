@@ -20,9 +20,6 @@ public static unsafe partial class DbAnim
     /// window: an area's first frames gather for every hanging part in it at once.</summary>
     private const double WallBudget = 0.0005, WallWindow = 1.0 / 60.0;
 
-    /// <summary>A part pose within this of last frame's, per matrix element, has not moved.</summary>
-    private const float WallPoseSlack = 1e-4f;
-
     /// <summary>Faces one mesh part may offer a gather: past it the part's mesh query is cut short and counted.</summary>
     internal const int WallMeshFaces = 8192;
 

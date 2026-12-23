@@ -19,9 +19,6 @@ public static unsafe partial class DbAnim
     private const float BreezeTurn = 0.05f;
     /// <summary>The engine's own <c>dt</c> clamp, which the wind sample inherits.</summary>
     private const float MinDt = 0.0125f, MaxDt = 0.035f;
-    /// <summary>A node counts as posed once its animation turns it more than a degree off its rest orientation
-    /// (the cosine of half that angle) or moves it more than a centimetre off its rest position.</summary>
-    private const float PoseCosHalf = 0.99996192f, PoseMove = 0.01f;
     /// <summary>How close to its rest shape, model units, a posed part must hang before the CX motion takes it
     /// back: under a quarter of a centimetre, so the hand-back cannot be seen.</summary>
     private const float PoseSettle = 0.005f;

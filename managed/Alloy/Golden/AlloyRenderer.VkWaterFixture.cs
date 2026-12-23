@@ -25,15 +25,15 @@ public sealed unsafe partial class AlloyRenderer
     [StructLayout(LayoutKind.Sequential)]
     private struct WaterFixturePush { public Vector4 K; }
 
-    private const string WaterFixtureVs = VkGlsl.Version
+    private const string WaterFixtureVs = ShaderStages.Version
         + "void main() { vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
 
-    private const string WaterFixturePatternFs = VkGlsl.Version
+    private const string WaterFixturePatternFs = ShaderStages.Version
         + "layout(push_constant) uniform CxWaterFixture { vec4 uK; };\n"
         + "layout(location = 0) out vec4 o;\n"
         + "void main() { vec2 q = gl_FragCoord.xy / uK.x; o = vec4(q, uK.y, 1.0); gl_FragDepth = q.x * 0.5 + uK.z; }\n";
 
-    private const string WaterFixtureFetchFs = VkGlsl.Version
+    private const string WaterFixtureFetchFs = ShaderStages.Version
         + "layout(binding = 0) uniform sampler2D uCol;\n"
         + "layout(binding = 1) uniform sampler2D uDep;\n"
         + "layout(location = 0) out vec4 o;\n"

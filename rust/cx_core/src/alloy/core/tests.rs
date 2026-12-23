@@ -142,6 +142,8 @@ fn unshadow_matches_approved_examples_e5_to_e13() {
     // E8 unbalanced braces
     let e8 = "void main()\n{\n    vec4 FragmentColor = vec4(1.0);\n}\n}\n";
     assert_eq!(ac_unshadow(e8), e8);
+    let written = "void main()\n{\n    vec4 FragmentColor = vec4(1.0);\n    gl_FragColor = FragmentColor;\n}\n}\n";
+    assert_eq!(ac_unshadow(written), written);
 
     // E9 struct member untouched
     let e9 = "struct Layer { vec4 FragmentColor; float w; };\nvoid main() { Layer l; gl_FragColor = l.FragmentColor; }\n";
@@ -297,6 +299,12 @@ fn a_stage_that_edits_the_lit_colour_after_its_own_lighting_call_runs_again() {
     assert!(!ac_split_main(&own, false, false).text.contains("CxContentRun"));
     let named = "void CxContentMain()\n{\n    // ComputeLighting(FragmentColor, n);\n    FragmentColor = vec4(1.0);\n}\n";
     assert!(!ac_split_main(named, false, false).text.contains("CxContentRun"));
+}
+
+#[test]
+fn a_content_marker_is_read_with_its_end() {
+    let m = ac_parse_splice_marker(b"// $VANILLA-CONTENT fs_a vs_b\nstub\n// $VANILLA-END\n", 0);
+    assert_eq!((m.kind, m.has_end), (SPLICE_KIND_CONTENT, 1));
 }
 
 #[test]
@@ -723,6 +731,20 @@ fn content_pair_verdict_cover_wanted_requests_forward_even_without_alpha_alter()
     });
     assert_eq!(missing.is_forward_wanted, 0);
     assert_eq!(missing.is_plain, 1);
+}
+
+#[test]
+fn a_local_declaration_is_read_only_whole() {
+    let run = ["a b=".repeat(1 << 16).as_str(), "}"].concat();
+    assert!(parse_local_decl(&run).is_none());
+    let whole = parse_local_decl(&"xx float glow = 0.5, other = 1.0;"[3..]);
+    assert_eq!(whole, Some(("", "float", "glow = 0.5, other = 1.0", 30)));
+}
+
+#[test]
+fn an_unclosed_block_comment_runs_to_the_end() {
+    assert_eq!(ac_strip_comments_to_space(&"/* ".repeat(1 << 17)), " ");
+    assert_eq!(ac_strip_comments_to_space("a /* b */ c // d\ne /* f"), "a   c  \ne  ");
 }
 
 #[test]

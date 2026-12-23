@@ -10,7 +10,7 @@ internal static unsafe partial class FrameTap
 {
     /// <summary>Words a texel the scene colour reads back as: two halves to a word, as <c>cx_readback_c.glsl</c> packs
     /// <see cref="Format.Rgba16F"/> and <see cref="WriteColour"/> unpacks it.</summary>
-    private const int ColourWords = 2;
+    internal const int ColourWords = 2;
     /// <summary>The copy stage's local size, as <c>cx_readback_c.glsl</c> declares it.</summary>
     internal const int ReadbackGroup = 8;
 
@@ -18,7 +18,7 @@ internal static unsafe partial class FrameTap
     /// built, so a second reader of the same stage cannot drift from the frame tap's own.</summary>
     internal static string ReadbackCs(int words)
     {
-        const string Version = VkGlsl.Version;
+        const string Version = ShaderStages.Version;
         return ShaderSource.Get("cx_readback_c.glsl")
             .Replace(Version, Version + $"#define CX_READBACK_WORDS {words}\n", StringComparison.Ordinal);
     }

@@ -50,7 +50,7 @@ runs:
           build/libcxrs.so.key
         # Every file tools/rust-key.sh hashes, or a change to one leaves this key where it was and the rebuilt
         # library is never saved. The FidelityFX inputs are here because the Linux cdylib links libcxfsr.a in.
-        key: rust-Linux-${{ hashFiles('rust/**', '.cargo/config.toml', 'managed/Framework/Builds/**', 'tools/rust-key.sh', 'tools/cargo-src.sh', 'tools/deps.json', 'tools/deps.py', 'native/ffx/**', 'tools/ffx/**', 'nix/pins.lock') }}
+        key: rust-Linux-${{ hashFiles('rust/**', '.cargo/config.toml', 'managed/Framework/Builds/**', 'managed/Alloy/Shaders/*.glsl', 'tools/rust-key.sh', 'tools/cargo-src.sh', 'tools/deps.json', 'tools/deps.py', 'native/ffx/**', 'tools/ffx/**', 'nix/pins.lock') }}
 
     - id: rust-win
       if: runner.os == 'Windows'
@@ -60,7 +60,7 @@ runs:
           build/cx_rs.lib
           build/cx_rs.lib.key
         # build-win-native.sh holds the RUSTFLAGS the key counts.
-        key: rust-Windows-1.95.0-${{ hashFiles('rust/**', '.cargo/config.toml', 'managed/Framework/Builds/**', 'tools/rust-key.sh', 'tools/cargo-src.sh', 'build-win-native.sh') }}
+        key: rust-Windows-1.95.0-${{ hashFiles('rust/**', '.cargo/config.toml', 'managed/Framework/Builds/**', 'managed/Alloy/Shaders/*.glsl', 'tools/rust-key.sh', 'tools/cargo-src.sh', 'build-win-native.sh') }}
 
     # Only main saves NuGet: a pull request's copy is 0.6 GB per OS that no other pull request can read, and a few
     # of them evict the caches every run needs (GitHub keeps 10 GB for the repository).

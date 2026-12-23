@@ -24,17 +24,7 @@ public static class VanillaDangly
     /// <summary>The fixed step: what a 60 fps machine runs.</summary>
     public const float StepDt = 1f / 60f;
 
-    /// <summary>Steps one frame may run before the rest of the accumulated time is dropped.</summary>
-    public const int MaxSteps = 4;
-
     internal const float ConstraintMax = 255f;
-
-    /// <summary>The stock solve's gains on its two terms: half the constraint times tightness as the spring,
-    /// one and a half times period as the damping.</summary>
-    internal const float StiffnessGain = 0.5f, DampingGain = 1.5f;
-
-    /// <summary>What the stock solve multiplies the area's wind vector by before it drifts a vertex.</summary>
-    internal const float WindScale = 20f;
 
     /// <summary>Advance <paramref name="s"/> by <paramref name="dt"/> and write the drawn positions (node space)
     /// into <paramref name="dst"/>. Returns the largest vertex move against the previous draw, or

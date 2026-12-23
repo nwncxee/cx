@@ -238,8 +238,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_actionqueue_test_inject(RustAqSample* samples, uint n, ulong nowMs);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_actionqueue_test_tick(float dtMs, float motion);
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_actionqueue_test_release();
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_actionqueue_test_text(uint ns, uint id, byte* text, uint len);
@@ -307,7 +305,6 @@ public static unsafe partial class RustHost
             return cxrs_actionqueue_test_inject(p, (uint)samples.Length, nowMs) != 0;
     }
 
-    internal static void ActionQueueTestTick(float dtMs, float motion) => cxrs_actionqueue_test_tick(dtMs, motion);
     internal static void ActionQueueTestRelease() => cxrs_actionqueue_test_release();
 
     /// <summary>Test seam: hold the panel and drive the preview script at <paramref name="nowMs"/> from its start,

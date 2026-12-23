@@ -63,7 +63,7 @@ internal static unsafe class GobGlow
                      + "so a highlight the outline does not cover shows nothing");
     }
 
-    /// <summary>Once per frame that has a glow, before any <see cref="Stage"/>: the pulse, the eye, and the scene's glow
+    /// <summary>Once per frame that has a glow, before any <see cref="StageTree"/>: the pulse, the eye, and the scene's glow
     /// texture (<c>Scene::SetHighlightGobTexture</c>), read live -- <c>CNWCArea::LoadArea</c> rewrites the statics.</summary>
     internal static void Begin(DbId scene, Vector3 eye)
     {
@@ -100,16 +100,6 @@ internal static unsafe class GobGlow
     internal static void StageTree(DbId obj, Vector3 rgb)
     {
         if (!_s.Off) Tree(obj, rgb);
-    }
-
-    /// <summary>Stage one highlighted root, its alpha fade folded into the colour: its own tree, then every attached
-    /// object that propagates the highlight (<paramref name="kids"/>), all in the root's colour.</summary>
-    internal static void Stage(DbId root, Vector3 colour, IntPtr* kids, int nKids)
-    {
-        if (_s.Off || !SceneDb.Objects.Valid(root)) return;
-        Vector3 rgb = RootColour(root, colour);
-        Tree(root, rgb);
-        for (int i = 0; i < nKids; i++) Tree(new DbId((uint)kids[i]), rgb);
     }
 
     /// <summary><c>WritePartHighlightVertices</c>'s recursion over the flattened pre-order range: a disabled part prunes

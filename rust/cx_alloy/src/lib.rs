@@ -24,12 +24,12 @@
 //! [`Made::Room`]: answer [`status::NEED_ROOM`] and the shim evicts and records the pass again (its last try
 //! may spill to system RAM); any other refusal is final.
 //!
-//! **Programs.** The shim keeps text resolution and compilation (`.shd` overrides, translation, the toolchain,
-//! the embedded fallback) and hands the pass SPIR-V through `cxrs_alloy_program_load(dev, pass, slot, a, b, last)`.
-//! The pass makes the pipeline ([`device::load_program`]) and destroys the modules. A record that finds a
-//! slot it needs still [`Program::Wanted`] answers [`status::NEED_PROGRAMS`] with the slots' bits; the shim
-//! loads them, wakes the pipeline linker (`VkBackend.WakeLinkerIfQueued`: a linked pipeline queues its optimised
-//! link) and records again. Add the pass to [`load_program`] and [`drop_programs`] below.
+//! **Programs.** [`programs`] turns a slot number into SPIR-V (`.shd` overrides, translation, the toolchain, the
+//! embedded fallback) and offers it to the pass, which makes the pipeline ([`device::load_program`]) and destroys the
+//! modules. A record that finds a slot it needs still [`Program::Wanted`] answers [`status::NEED_PROGRAMS`] with the
+//! slots' bits; the shim loads them by number (`cxrs_prog_load`), wakes the pipeline linker
+//! (`VkBackend.WakeLinkerIfQueued`: a linked pipeline queues its optimised link) and records again. Add the pass to
+//! [`load_program`] and [`drop_programs`] below.
 //!
 //! **Recording.** A pass records into the shared encoder ([`encoded::record`]) and answers the byte count;
 //! the shim reserves that many bytes in its `CommandList` (`AppendRust`) and `cxrs_alloy_take` copies them in.
@@ -90,6 +90,7 @@ pub mod motion;
 pub mod oit;
 pub mod post;
 pub mod probe;
+pub mod programs;
 pub mod reflect;
 pub mod resolve;
 pub mod post_aux;
@@ -125,16 +126,16 @@ pub mod status {
     pub const FAILED: u8 = 4;
     /// A two-call pass's begin: the terms are ready; write the blocks and call its record.
     pub const READY: u8 = 5;
-    /// `cxrs_alloy_program_load`: no such pass or slot.
+    /// `cxrs_prog_load`: no such pass or slot.
     pub const BAD_SLOT: u8 = 0xFE;
 }
 
-/// The passes `cxrs_alloy_program_load` and `cxrs_alloy_programs_drop` name.
+/// The passes `cxrs_prog_load` and `cxrs_alloy_programs_drop` name.
 pub const PASS_SSAO: u8 = 1;
 pub const PASS_MOTION: u8 = 2;
 pub const PASS_BLOOM: u8 = 3;
 pub const PASS_FOG: u8 = 4;
-/// The sky bake loads through `cxrs_alloy_sky_view_load` (its program carries a reflected layout); it drops here.
+/// The sky bake ([`sky_view`]): one compute slot.
 pub const PASS_SKY_VIEW: u8 = 10;
 /// The caster cull's two embedded stages (slots `caster_gather::SLOT_VIEW`, `SLOT_LAYER`).
 pub const PASS_CASTER_GATHER: u8 = 11;
@@ -178,21 +179,27 @@ pub const PASS_COVER: u8 = 61;
 pub const PASS_SSR: u8 = 62;
 /// The HDR colour-space bracket ([`hdr_space`]): one compute slot.
 pub const PASS_HDR_SPACE: u8 = 63;
-/// The environment probe ([`probe`]): three compute slots, loaded through `cxrs_alloy_probe_load` (each carries a
-/// reflected layout); they drop here.
+/// The environment probe ([`probe`]): three compute slots.
 pub const PASS_PROBE: u8 = 64;
 /// The highlight's full-screen draws ([`highlight`]): three reflected slots.
 pub const PASS_HIGHLIGHT: u8 = 65;
 /// The GUI pass ([`gui`]).
 pub const PASS_GUI: u8 = 70;
+/// No pass: the dispatches the shim still records, each a pipeline of its own ([`programs::slots::Form::Owned`]).
+pub const PASS_OWNED: u8 = 71;
+/// No pass: the table's programs, in the slots their ids number ([`programs::graphics`]).
+pub const PASS_PROGRAMS: u8 = 72;
 
-/// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
-pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
+/// Loads one dispatch slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
+pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, o: &programs::dispatch::Offer) -> u8 {
+    let (a, b, last) = (o.a, o.b, o.last);
     match pass {
         PASS_SSAO => ssao::SSAO.lock().load_program(dev, slot, a, b, last),
         PASS_MOTION => motion::MOTION.lock().load_program(dev, slot, a, b, last),
         PASS_BLOOM => bloom::BLOOM.lock().load_program(dev, slot, a, b, last),
         PASS_FOG => fog::FOG.lock().load_program(dev, slot, a, b, last),
+        PASS_SKY_VIEW => sky_view::SKY_VIEW.lock().load_program(dev, a, &sky_view::SkyLayout::of(o), last),
+        PASS_PROBE => probe::PROBE.lock().load_program(dev, slot, a, &probe::ProbeLayout::of(o), last),
         PASS_CASTER_GATHER => caster_gather::CASTER_GATHER.lock().load_program(dev, slot, a),
         PASS_CULL => cull::CULL.lock().load_program(dev, slot, a),
         PASS_DEFERRED => deferred::DEFERRED.lock().load_program(dev, slot, a, b, last),
@@ -257,6 +264,14 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
     true
 }
 
+/// The device is about to be destroyed: no thread of ours outlives it. What the workers had yet to do is asked for again.
+/// **Thread:** the device's.
+pub fn leave_device() {
+    programs::worker::stop();
+    programs::warm::forget();
+    programs::content::clear();
+}
+
 /// The device with this key was destroyed: every pass forgets what it held on it.
 pub fn forget_device(key: usize) {
     ssao::SSAO.lock().forget(key);
@@ -291,12 +306,20 @@ pub fn forget_device(key: usize) {
     fsr::FSR.lock().forget(key);
     lut::LUT.lock().forget(key);
     gui::GUI.lock().forget(key);
+    programs::graphics::GRAPHICS.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).
 #[cfg(test)]
 mod serial {
     pub(crate) static TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// [`TEST_SERIAL`] held on the game's thread, whichever test claimed it last.
+    pub(crate) fn as_game() -> std::sync::MutexGuard<'static, ()> {
+        let held = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        crate::programs::source::claim_game_thread();
+        held
+    }
 }
 #[cfg(test)]
-pub(crate) use serial::TEST_SERIAL;
+pub(crate) use serial::{TEST_SERIAL, as_game};

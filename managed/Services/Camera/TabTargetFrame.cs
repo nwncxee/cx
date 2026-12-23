@@ -81,9 +81,6 @@ internal static unsafe class TabTargetFrame
             TabTarget.FramePlacement.Reanchor(S.Rects.X, S.Rects.Y, S.Rects.W, S.Rects.H, TextRig.ViewportW, TextRig.ViewportH);
     }
 
-    /// <summary>True while the player is dragging the target frame; pauses out-of-combat auto-clear mid-drag.</summary>
-    internal static bool Dragging => S.Frame?.Active ?? false;
-
     private static bool Showing => TabTargetService.Active && TabTarget.Frame.V && TabTargetService.Lock != 0;
 
     private static bool Hit(float px, float py) => Showing && S.Rects.W > 0f && S.Rects.Contains(px, py);

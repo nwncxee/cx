@@ -196,9 +196,9 @@ internal static class UnseenLookSelfCheck
                      $"a look with a declaration line CX cannot read is refused whole, and the log names the file each time: refused {refused}, named {named}");
 
         bool plain = Unseen.Wear(blue, log);
-        string lit = VkPrograms.LitPair(log).Fs;
+        string lit = SlotPrograms.Gl(ProgEffect.ContentLit, log).Fs;
         Unseen.Undress();
-        check.Expect(plain && lit.Contains("vec3(0.0, 0.02, 0.3)") && !VkPrograms.LitPair(log).Fs.Contains("vec3(0.0, 0.02, 0.3)"),
+        check.Expect(plain && lit.Contains("vec3(0.0, 0.02, 0.3)") && !SlotPrograms.Gl(ProgEffect.ContentLit, log).Fs.Contains("vec3(0.0, 0.02, 0.3)"),
                      "the lit stage carries the look that is worn, and the stock one once it is taken off");
         check.Expect(!lit.Contains("uniform sampler2D uTex;"),
                      "a worn look keeps the lit stage's per-draw textures (the bindless rewrite), so every surface does not draw one texture");

@@ -20,7 +20,7 @@ internal static partial class GpuGolden
         string lib = ShaderSource.Get("cx_wx_shade.glsl"), lf = ShaderSource.Get("cx_lightfrag.glsl");
         string shade = Function(lib, "vec4 CxWxShade("), lamp = Function(lib, "vec3 CxWxLamp(");
         string point = Function(lf, "bool CxPointLight("), cut = Function(lf, "float CxReachCut(");
-        string wrap = Function(lf, "float CxWrap("), linear = ShaderResource.Tokens(Function(lf, "vec3 CxLightLinear("));
+        string wrap = Function(lf, "float CxWrap("), linear = RustHost.ShdTokens(Function(lf, "vec3 CxLightLinear("));
         bool have = shade.Length > 0 && lamp.Length > 0 && point.Length > 0 && cut.Length > 0 && wrap.Length > 0 && linear.Length > 0;
         check.Expect(have, "rain look: cx_wx_shade declares CxWxShade and CxWxLamp, cx_lightfrag CxPointLight and CxLightLinear");
         if (!have) return;

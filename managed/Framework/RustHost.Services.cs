@@ -176,9 +176,6 @@ public static unsafe partial class RustHost
     private static extern nuint cxrs_hotkey_format_cfg(byte* outBuf, nuint cap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_hotkey_parse_arm_set(byte* ptr, nuint len, int* outKeys, nuint cap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_hotkey_plan_arm_set(
         int* consPtr, nuint consLen, int* propPtr, nuint propLen, nuint capMax,
         int* outCap, nuint capCap, nuint* outCapLen, int* outAdd, nuint addCap, nuint* outAddLen);
@@ -448,28 +445,6 @@ public static unsafe partial class RustHost
             fixed (byte* p = buf) cxrs_hotkey_format_cfg(p, (nuint)total);
         }
         return Encoding.UTF8.GetString(buf, 0, total);
-    }
-
-    internal static HashSet<int> HotkeyParseArmSet(string payload)
-    {
-        byte[] b = payload.Length == 0 ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(payload);
-        int cap = 64;
-        int[] buf = new int[cap];
-        nuint need;
-        fixed (byte* bp = b)
-        fixed (int* op = buf)
-            need = cxrs_hotkey_parse_arm_set(bp, (nuint)b.Length, op, (nuint)cap);
-        int total = (int)need;
-        if (total > cap)
-        {
-            buf = new int[total];
-            fixed (byte* bp = b)
-            fixed (int* op = buf)
-                cxrs_hotkey_parse_arm_set(bp, (nuint)b.Length, op, (nuint)total);
-        }
-        var set = new HashSet<int>(total);
-        for (int i = 0; i < total; i++) set.Add(buf[i]);
-        return set;
     }
 
     internal static (int, int, int)? UpdateParse3(string v)

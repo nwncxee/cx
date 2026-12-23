@@ -11,20 +11,6 @@ internal static partial class GuiPassVk
     /// <summary>How a model-view content draw was drawn, one bit each in the Rust pass's route answer.</summary>
     private enum ModelRoute { Fallback, Captured, Solid, Fringe, Sorted, Weighted, Coverage }
 
-    // Same material body for both passes. The preview stores positive view depth directly
-    // because its projection does not use the world's reversed depth mapping.
-    private static string? WeightedText(string fs, bool front, ExtenderLog log)
-    {
-        int at = fs.LastIndexOf("void main()", StringComparison.Ordinal);
-        if (at < 0 || !fs.Contains("out vec4 frag;", StringComparison.Ordinal)) return null;
-        string body = fs.Remove(at, "void main()".Length).Insert(at, "void CxModelShade()")
-            .Replace("out vec4 frag;", "layout(location = 0) out vec4 frag;", StringComparison.Ordinal);
-        string tail = Text(front ? "cx_mvfront.glsl" : "cx_mvoit.glsl", log);
-        if (front) tail = tail.Replace("CX_MODEL_FRONT_CUT",
-            AlloyRenderer.OitFrontDepthCut.ToString("R", System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        return body + "\n" + tail;
-    }
-
     /// <summary>Whether sorted-alpha draw <paramref name="d"/> of a model view may take the order-free path: the
     /// programs it needs (the resolve, its pair's front and accumulation variants) built, and its pair returned in
     /// <paramref name="variants"/>. The pipelines and targets are the Rust pass's, which may still keep it sorted.</summary>
@@ -49,16 +35,15 @@ internal static partial class GuiPassVk
         if (!s.ResolveTried)
         {
             s.ResolveTried = true;
-            if (LoadStage(vk, RustHost.GuiProgModelResolve, "cx_fullscreen_v.glsl", "cx_mvoit_f.glsl", EmptyUnits, "model OIT resolve",
-                          false, log, out _, out _, out _) != 0)
+            if (!LoadStage(vk, RustHost.GuiProgModelResolve, out _))
             {
                 s.ResolveFailed = true;
                 log.Always("GuiPassVk: weighted resolve unavailable, keeping sorted previews");
                 return false;
             }
         }
-        if (p.Front == RustHost.GuiNoProg) p.Front = Variant(vk, p, true, log);
-        if (p.Accum == RustHost.GuiNoProg) p.Accum = Variant(vk, p, false, log);
+        if (p.Front == RustHost.GuiNoProg) p.Front = Variant(vk, p, true);
+        if (p.Accum == RustHost.GuiNoProg) p.Accum = Variant(vk, p, false);
         if (p.Front == RustHost.GuiNoProg || p.Accum == RustHost.GuiNoProg)
         {
             p.VariantFailed = true;
@@ -71,12 +56,11 @@ internal static partial class GuiPassVk
 
     /// <summary><paramref name="p"/>'s front-distance (<paramref name="front"/>) or accumulation variant loaded under
     /// a program id of its own: the id, or <see cref="RustHost.GuiNoProg"/> when it has no text or did not build.</summary>
-    private static uint Variant(VkBackend vk, GuiContent.VkPair p, bool front, ExtenderLog log)
+    private static uint Variant(VkBackend vk, GuiContent.VkPair p, bool front)
     {
-        if (p.ModelVs == null || p.ModelFs == null || WeightedText(p.ModelFs, front, log) is not { } fs) return RustHost.GuiNoProg;
         uint id = GuiContent.TakeId(vk);
-        if (ReflectedProgram.LoadGui(vk, id, p.ModelVs, fs, EmptyUnits, p.Label + (front ? " front" : " accumulation"),
-                                     !front, true, log) == 0) return id;
+        if (id == RustHost.GuiNoProg) return id;
+        if (SlotPrograms.Load(vk, RustHost.PassGui, id, RustHost.ProgWeightedForm(p.Id, front), null, out _, out _) == 0) return id;
         GuiContent.GiveId(id);
         return RustHost.GuiNoProg;
     }

@@ -11,11 +11,6 @@ namespace CX.Services.Camera;
 /// </summary>
 public sealed unsafe class CameraDriveService : IExtenderService
 {
-    internal static bool NoForward => RustHost.CameraDriveStats().NoForward != 0;
-    internal static bool Held => RustHost.CameraDriveStats().Held != 0;
-    internal static bool Live => RustHost.CameraDriveStats().Live != 0;
-    internal static int TurnAxis => RustHost.CameraDriveStats().TurnAxis;
-
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         CameraKnobs.Declare();

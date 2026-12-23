@@ -28,8 +28,6 @@ public readonly record struct ImageRegion(int Mip, int X, int Y, int Z);
 
 /// <summary><see cref="Op.BeginRenderPass"/>'s header; the attachments follow it.</summary>
 public readonly record struct RenderPassCmd(int Colors, bool HasDepth, DepthAttachment Depth);
-/// <summary><see cref="Op.SetDepthBias"/>'s constants.</summary>
-public readonly record struct DepthBiasCmd(float Factor, float Units);
 /// <summary><see cref="Op.SetDepthRange"/>: the window-depth range the viewport maps clip z into.</summary>
 public readonly record struct DepthRangeCmd(float Min, float Max);
 /// <summary><see cref="Op.BindSet"/>'s header; the four binding arrays follow it in field order.</summary>
@@ -38,8 +36,6 @@ public readonly record struct BindSetCmd(int Set, int Uniforms, int Storage, int
 public readonly record struct IndexBufferCmd(BufferId Buffer, IndexType Type, long Offset);
 /// <summary><see cref="Op.Draw"/>.</summary>
 public readonly record struct DrawCmd(int Verts, int Insts, int FirstVert, int FirstInst);
-/// <summary><see cref="Op.DrawIndexed"/>.</summary>
-public readonly record struct DrawIndexedCmd(int Indices, int Insts, int FirstIndex, int BaseVertex, int FirstInst);
 /// <summary><see cref="Op.DrawIndexedIndirect"/>: up to <see cref="MaxDraws"/> five-word commands, the real count
 /// read from <see cref="Count"/> when it is not null.</summary>
 public readonly record struct IndirectCmd(BufferId Commands, long Offset, int MaxDraws, BufferId Count, long CountOffset);
@@ -115,13 +111,11 @@ internal static class CommandArenaNative
     [DllImport("cxrs"), SuppressGCTransition] internal static extern void cxrs_cmd_arena_take_pending(IntPtr a, out PendingSpan span);
     [DllImport("cxrs"), SuppressGCTransition] internal static extern void cxrs_cmd_arena_reset(IntPtr a);
     [DllImport("cxrs"), SuppressGCTransition] internal static extern void cxrs_cmd_arena_set_faulted(IntPtr a, byte v);
-    [DllImport("cxrs"), SuppressGCTransition] internal static extern int cxrs_cmd_arena_len(IntPtr a);
     [DllImport("cxrs"), SuppressGCTransition] internal static extern int cxrs_cmd_arena_cap(IntPtr a);
     [DllImport("cxrs"), SuppressGCTransition] internal static extern int cxrs_cmd_arena_growths(IntPtr a);
     [DllImport("cxrs"), SuppressGCTransition] internal static extern byte cxrs_cmd_arena_faulted(IntPtr a);
     [DllImport("cxrs"), SuppressGCTransition] internal static extern byte cxrs_cmd_check_push_constants(int offset, int len, int maxBytes);
     [DllImport("cxrs"), SuppressGCTransition] internal static extern byte cxrs_cmd_check_multi_draw(int n0, int n1, int n2);
-    [DllImport("cxrs"), SuppressGCTransition] internal static extern long cxrs_cmd_reader_step(nuint at, nuint bytes, nuint total);
 }
 
 /// <summary>One pass's recorded commands: an 8-byte opcode word and a fixed record per command, spans copied in
@@ -273,7 +267,6 @@ public sealed class CommandList : IDisposable
     public void SetPipeline(PipelineId p) { Head(Op.SetPipeline); Put(p); Sent(); }
     public void SetViewport(int x, int y, int w, int h) { Head(Op.SetViewport); Put(new Rect(x, y, w, h)); Sent(); }
     public void SetScissor(int x, int y, int w, int h) { Head(Op.SetScissor); Put(new Rect(x, y, w, h)); Sent(); }
-    public void SetDepthBias(float factor, float units) { Head(Op.SetDepthBias); Put(new DepthBiasCmd(factor, units)); Sent(); }
 
     /// <summary>The window-depth range the viewport maps clip z into, for the draws after it: a collapsed range
     /// (<c>1, 1</c>) is how a dome at the camera tests only where nothing has been drawn. Every render pass
@@ -322,9 +315,6 @@ public sealed class CommandList : IDisposable
 
     public void Draw(int verts, int insts = 1, int firstVert = 0, int firstInst = 0)
     { Head(Op.Draw); Put(new DrawCmd(verts, insts, firstVert, firstInst)); Sent(); }
-
-    public void DrawIndexed(int indices, int insts = 1, int firstIndex = 0, int baseVertex = 0, int firstInst = 0)
-    { Head(Op.DrawIndexed); Put(new DrawIndexedCmd(indices, insts, firstIndex, baseVertex, firstInst)); Sent(); }
 
     public void DrawIndexedIndirect(BufferId cmds, long offset, int maxDraws, BufferId count = default, long countOffset = 0)
     { Head(Op.DrawIndexedIndirect); Put(new IndirectCmd(cmds, offset, maxDraws, count, countOffset)); Sent(); }
@@ -391,8 +381,6 @@ public sealed class CommandList : IDisposable
     public void ClearDepthLayers(in ClearDepthCmd c) { Head(Op.ClearDepthLayers); Put(c); Sent(); }
     /// <summary>One FSR 3.1 upscale; the device must have said <c>FsrReady</c> for these sizes first.</summary>
     public void Upscale(in UpscaleCmd c) { Head(Op.Upscale); Put(c); Sent(); }
-    /// <summary>One depth of field; the device must have said <c>DofReady</c> for this colour's size first.</summary>
-    public void DepthOfField(in DofCmd c) { Head(Op.DepthOfField); Put(c); Sent(); }
     /// <summary><paramref name="i"/>'s mips past the base filled from it by linear blits, outside a pass; the image needs
     /// <c>CopySrc</c> and <c>CopyDst</c>.</summary>
     public void GenerateMips(ImageId i) { Head(Op.GenerateMips); Put(i); Sent(); }

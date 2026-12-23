@@ -80,8 +80,8 @@ public sealed unsafe partial class AlloyRenderer
         try
         {
             if (!VkFixtureEnsure(vk, n, n, log)) { why = "the colour pass refused"; return null; }
-            r.P = VkBuild(vk, WorldDepth.Translate(PartFixtureVs, PartFixtureFs, VkPrograms.Units), "golden particles", false, log);
-            r.M = VkBuild(vk, WorldDepth.Translate(PartFixtureVs, PartFixtureMotionFs, VkPrograms.Units), "golden particle velocity", false, log);
+            r.P = VkProgOf(vk, SlotPrograms.Pair(vk, "golden particles", PartFixtureVs, PartFixtureFs, RustHost.ProgUnits(RustHost.ProgUnitsWorld)), lit: false);
+            r.M = VkProgOf(vk, SlotPrograms.Pair(vk, "golden particle velocity", PartFixtureVs, PartFixtureMotionFs, RustHost.ProgUnits(RustHost.ProgUnitsWorld)), lit: false);
             if (r.P == null || r.M == null) { why = "a fixture program was refused"; return null; }
             r.Recs = WorldFixtureBuffer(vk, MemoryMarshal.AsBytes(PartFixtureRecs.AsSpan()), BufferUse.Storage, "golden particle records");
             r.Idx = WorldFixtureBuffer(vk, MemoryMarshal.AsBytes(PartFixtureOrder.AsSpan()), BufferUse.Storage, "golden particle order");
@@ -221,7 +221,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The fixture's vertex stage: the quad the order names for this vertex's sixth, its corners as a list.</summary>
-    private static readonly string PartFixtureVs = VkGlsl.Version
+    private static readonly string PartFixtureVs = ShaderStages.Version
         + $"layout(std430, binding = {Particles.BindRecs}) readonly buffer CxParticleBuf {{ vec4 fixRec[]; }};\n"
         + $"layout(std430, binding = {Particles.BindIdx}) readonly buffer CxParticleIdx {{ uint fixIdx[]; }};\n"
         + "flat out vec4 vCol;\n"
@@ -237,7 +237,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The fixture's colour stage: the quad's colour by the group's tint and the texture, cut, and its alpha as the
     /// reactive share.</summary>
-    private const string PartFixtureFs = VkGlsl.Version
+    private const string PartFixtureFs = ShaderStages.Version
         + "uniform vec4 uTint;\nuniform float uAlphaCut;\nuniform sampler2D uTex;\nflat in vec4 vCol;\nout vec4 cxOut;\n"
         + "layout(location = 1) out float fragReact;\n"
         + "void main() {\n"
@@ -248,7 +248,7 @@ public sealed unsafe partial class AlloyRenderer
         + "}\n";
 
     /// <summary>The fixture's velocity stage: the quad's red and green, cut as the colour stage cuts.</summary>
-    private const string PartFixtureMotionFs = VkGlsl.Version
+    private const string PartFixtureMotionFs = ShaderStages.Version
         + "uniform vec4 uTint;\nuniform float uAlphaCut;\nuniform sampler2D uTex;\nflat in vec4 vCol;\nout vec2 cxOut;\n"
         + "void main() {\n"
         + "    vec4 c = vCol * uTint * texture(uTex, vec2(0.5));\n"

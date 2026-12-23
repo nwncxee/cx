@@ -1,7 +1,5 @@
-using System.Collections.Generic;
 using System.Numerics;
 using CX.Framework;
-using CX.Graphics.Rhi;
 using CX.Rhi;
 
 namespace CX.Alloy;
@@ -44,9 +42,4 @@ internal static partial class WorldDepth
     /// <summary>What a pulled stage adds to its folded clip z so its depth is the point's at <see cref="EyePull"/> nearer
     /// the eye: M43 (1/s - 1), s = 1 - <see cref="EyePull"/>. Zero for an orthographic pass (no planes).</summary>
     internal static float Pull(float near, float far) => RustHost.P19TailsWorldDepthPull(near, far);
-
-    /// <summary>A world program's two stages for Vulkan: its clip z comes off a folded matrix, so it passes through;
-    /// <paramref name="pull"/> adds the batch's <see cref="Pull"/> to it.</summary>
-    internal static VkProgramText Translate(string vs, string fs, IReadOnlyDictionary<string, uint> units, bool pull = false)
-        => VkGlsl.Translate(vs, fs, units, glDepth: false, pull: pull);
 }

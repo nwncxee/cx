@@ -5,24 +5,21 @@ use core::mem::size_of;
 
 use cx_core::ui::knob_panel::{
     AnimStepOut, ClipRectI32, EditCursorState, EditInsertPlan, FacePxOut, KeyCaptureState,
-    KeyCaptureStep, WindowMeasureOut, accordion_toggle, accordion_visible_rows,
-    alloy_banner_clickable, alloy_disabled_for_rows, alloy_row_badge, alloy_ui_state, anim_step,
-    anim_toggle_step, build_show_sig, can_reset_dot, cat_content_y_f32, cat_hit_f32,
-    clamp_scroll_units, clamp_sub_index, content_alpha_permille, ease_out_cubic_permille,
-    edit_begin, edit_clear, edit_delete_selection, edit_insert_plan, edit_key_dispatch,
-    edit_move_end, edit_move_home, edit_move_left, edit_move_right, edit_select_all,
-    first_matching_index, fuzzy_match_score, group_shown_in_panel, has_alloy_divider,
-    is_modifier_key, is_window_active, keep_adding_scroll_units, key_capture_begin,
-    key_capture_confirm, key_capture_dismiss_click, key_capture_on_choose, key_capture_on_key,
-    key_capture_on_mouse_button, key_capture_poll_held_modifier, key_capture_stop,
-    knob_is_resettable, knob_needs_restart, knob_shown_in_panel, label_width_f32, lerp_f32,
-    mod_bit_of, native_column_scale, nav_hit_f32, pack_rgba_channel, panel_contains_f32,
-    panel_shown_h, query_matches_fields_blob, rect_contains_f32, resolve_show_sub,
-    route_category_click, row_art_clip_rect, row_has_restart_badge, row_height_f32, row_hit_index,
-    row_is_greyed, search_clear_should_restore, show_if_allows, show_sig_byte,
-    slider_from_permille, slider_norm_f32, slider_norm_i32_f32, slider_norm_permille,
-    slider_snap_f32, slider_snap_i32, slider_step_i32, slider_x_to_norm_f32, strips_stale,
-    unpack_rgba_channel, window_fit_face_px, window_measure,
+    KeyCaptureStep, WindowMeasureOut, accordion_toggle, alloy_banner_clickable,
+    alloy_disabled_for_rows, alloy_row_badge, alloy_ui_state, anim_step, anim_toggle_step,
+    build_show_sig, can_reset_dot, cat_content_y_f32, cat_hit_f32, clamp_sub_index, edit_begin,
+    edit_clear, edit_delete_selection, edit_insert_plan, edit_key_dispatch, edit_move_end,
+    edit_move_home, edit_move_left, edit_move_right, edit_select_all, first_matching_index,
+    fuzzy_match_score, group_shown_in_panel, has_alloy_divider, is_window_active,
+    keep_adding_scroll_units, key_capture_begin, key_capture_confirm, key_capture_dismiss_click,
+    key_capture_on_choose, key_capture_on_key, key_capture_on_mouse_button,
+    key_capture_poll_held_modifier, key_capture_stop, knob_is_resettable, knob_needs_restart,
+    label_width_f32, lerp_f32, native_column_scale, nav_hit_f32, pack_rgba_channel,
+    panel_contains_f32, panel_shown_h, query_matches_fields_blob, rect_contains_f32,
+    resolve_show_sub, route_category_click, row_art_clip_rect, row_has_restart_badge,
+    row_height_f32, row_hit_index, row_is_greyed, search_clear_should_restore, show_if_allows,
+    slider_norm_f32, slider_norm_i32_f32, slider_snap_f32, slider_snap_i32, slider_x_to_norm_f32,
+    strips_stale, unpack_rgba_channel, window_fit_face_px, window_measure,
 };
 use cx_host::services::ui::knob_panel as host_kp;
 
@@ -100,15 +97,6 @@ pub extern "C" fn cxrs_kp_alloy_ui_state(
         rt_active != 0,
         rt_incapable != 0,
     )
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_kp_alloy_ui_state_live(
-    has_rt: u8,
-    rt_active: u8,
-    rt_incapable: u8,
-) -> u8 {
-    host_kp::alloy_ui_state_from_store(has_rt != 0, rt_active != 0, rt_incapable != 0)
 }
 
 #[unsafe(no_mangle)]
@@ -273,11 +261,6 @@ pub extern "C" fn cxrs_kp_show_if_allows(has_show_if: u8, pred_ok: u8) -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_kp_knob_shown_in_panel(tier: u8, has_show_if: u8, pred_ok: u8) -> u8 {
-    u8::from(knob_shown_in_panel(tier, has_show_if != 0, pred_ok != 0))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_kp_group_shown(
     own_surface: u8,
     has_status: u8,
@@ -363,11 +346,6 @@ pub extern "C" fn cxrs_kp_is_window_active(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_kp_show_sig_byte(has_show_if: u8, pred_ok: u8) -> u8 {
-    show_sig_byte(has_show_if != 0, pred_ok != 0)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_kp_build_show_sig(
     flags: *const u8,
     flags_len: i32,
@@ -439,29 +417,6 @@ pub extern "C" fn cxrs_kp_slider_snap_f32(norm: f32, min: f32, max: f32, step: f
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_kp_slider_snap_i32(norm: f32, min: i32, max: i32, step: i32) -> i32 {
     slider_snap_i32(norm, min, max, step)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_kp_slider_norm_permille(val: i32, min: i32, max: i32) -> i32 {
-    let mn = min.clamp(-1_000_000, 1_000_000);
-    let mx = max.clamp(-1_000_000, 1_000_000);
-    slider_norm_permille(val, mn, mx)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_kp_slider_from_permille(permille: i32, min: i32, max: i32, step: i32) -> i32 {
-    let mn = min.clamp(-1_000_000, 1_000_000);
-    let mx = max.clamp(mn, 1_000_000);
-    let st = step.clamp(0, 1_000_000);
-    slider_from_permille(permille, mn, mx, st)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_kp_slider_step_i32(val: i32, min: i32, max: i32, step: i32) -> i32 {
-    let mn = min.clamp(-1_000_000, 1_000_000);
-    let mx = max.clamp(mn, 1_000_000);
-    let st = step.clamp(0, 1_000_000);
-    slider_step_i32(val, mn, mx, st)
 }
 
 #[unsafe(no_mangle)]
@@ -608,16 +563,6 @@ pub extern "C" fn cxrs_kp_edit_key_dispatch(
 // ---------------------------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_kp_is_modifier_key(code: i32) -> u8 {
-    u8::from(is_modifier_key(code))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_kp_mod_bit_of(sdl_key: i32) -> i32 {
-    mod_bit_of(sdl_key)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_kp_key_capture_begin(
     allow_chords: u8,
     keys_only: u8,
@@ -728,31 +673,8 @@ pub unsafe extern "C" fn cxrs_kp_key_capture_dismiss_click(st: *mut KeyCaptureSt
 // ---------------------------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_kp_ease_out_cubic_permille(u_permille: i32) -> i32 {
-    ease_out_cubic_permille(u_permille.clamp(0, 1000))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_kp_content_alpha_permille(u_permille: i32) -> i32 {
-    content_alpha_permille(u_permille.clamp(0, 1000))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_kp_accordion_toggle(was_open: u8) -> u8 {
     u8::from(accordion_toggle(was_open != 0))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_kp_accordion_visible_rows(open: u8, child_count: i32) -> i32 {
-    if child_count < 0 {
-        return 1;
-    }
-    accordion_visible_rows(open != 0, (child_count as usize).min((i32::MAX - 1) as usize)) as i32
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_kp_clamp_scroll_units(offset: i32, content_h: i32, view_h: i32) -> i32 {
-    clamp_scroll_units(offset, content_h.max(0), view_h.max(0))
 }
 
 #[unsafe(no_mangle)]

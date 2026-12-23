@@ -6,13 +6,6 @@ using System.Text;
 namespace CX.Framework;
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustP18TrackTexelAddr
-{
-    public byte Valid, _p0, _p1, _p2;
-    public int Tx, Ty, Lx, Ly, Index;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustP18TrackTagUnpacked
 {
     public int Tx, Ty;
@@ -225,14 +218,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern int cxrs_p18_pass_env_weather_esm_size_for(int mapSize);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p18_pass_env_weather_shelter_size_for(byte cacheOn, int mapSize);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern int cxrs_p18_pass_env_weather_edge_taps_clamp(int taps);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -269,14 +254,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern uint cxrs_p18_pass_env_storm_next_u32(uint rng);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern nuint cxrs_p18_pass_env_storm_clamp_stroke_count(int raw);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern float cxrs_p18_pass_env_storm_smoothstep(float e0, float e1, float x);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -340,12 +317,6 @@ public static unsafe partial class RustHost
     internal static bool P18EnvWeatherMotionWanted(bool fsr, bool taa, bool late)
         => cxrs_p18_pass_env_weather_motion_wanted(fsr ? (byte)1 : (byte)0, taa ? (byte)1 : (byte)0, late ? (byte)1 : (byte)0) != 0;
 
-    internal static int P18EnvWeatherEsmSizeFor(int mapSize)
-        => cxrs_p18_pass_env_weather_esm_size_for(mapSize);
-
-    internal static int P18EnvWeatherShelterSizeFor(bool cacheOn, int mapSize)
-        => cxrs_p18_pass_env_weather_shelter_size_for(cacheOn ? (byte)1 : (byte)0, mapSize);
-
     internal static int P18EnvWeatherEdgeTapsClamp(int taps)
         => cxrs_p18_pass_env_weather_edge_taps_clamp(taps);
 
@@ -389,12 +360,6 @@ public static unsafe partial class RustHost
 
     internal static uint P18EnvStormNextU32(uint rng)
         => cxrs_p18_pass_env_storm_next_u32(rng);
-
-    internal static int P18EnvStormClampStrokeCount(int raw)
-        => (int)cxrs_p18_pass_env_storm_clamp_stroke_count(raw);
-
-    internal static float P18EnvStormSmoothStep(float e0, float e1, float x)
-        => cxrs_p18_pass_env_storm_smoothstep(e0, e1, x);
 
     internal static float P18EnvStormStepStrength(float strength, bool active, float density, int chance, float dt, bool instantArrive)
         => cxrs_p18_pass_env_storm_step_strength(strength, active ? (byte)1 : (byte)0, density, chance, dt, instantArrive ? (byte)1 : (byte)0);
@@ -503,10 +468,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p18_pass_env_track_texel_addr(int gx, int gy, RustP18TrackTexelAddr* outAddr);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern float cxrs_p18_pass_env_track_pack_tag_f32(int tx, int ty, byte kind);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -562,10 +523,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern byte cxrs_p18_pass_env_wet_step_group(int size, byte isPlayer);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p18_pass_env_wet_step_is_dry_surface(int surface);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -632,13 +589,6 @@ public static unsafe partial class RustHost
 
     internal static int P18EnvTrackFloorDiv(int g)
         => cxrs_p18_pass_env_track_floor_div(g);
-
-    internal static RustP18TrackTexelAddr P18EnvTrackTexelAddr(int gx, int gy)
-    {
-        RustP18TrackTexelAddr addr = default;
-        cxrs_p18_pass_env_track_texel_addr(gx, gy, &addr);
-        return addr;
-    }
 
     internal static float P18EnvTrackPackTagF32(int tx, int ty, byte kind)
         => cxrs_p18_pass_env_track_pack_tag_f32(tx, ty, kind);
@@ -717,9 +667,6 @@ public static unsafe partial class RustHost
     internal static byte P18EnvWetStepGroup(int size, bool isPlayer)
         => cxrs_p18_pass_env_wet_step_group(size, isPlayer ? (byte)1 : (byte)0);
 
-    internal static bool P18EnvWetStepIsDrySurface(int surface)
-        => cxrs_p18_pass_env_wet_step_is_dry_surface(surface) != 0;
-
     internal static byte P18EnvWetStepChoose(bool open, int surface, bool snowOn, bool snowAbove, bool wetOn, bool wetAbove)
         => cxrs_p18_pass_env_wet_step_choose(
             open ? (byte)1 : (byte)0, surface,
@@ -759,9 +706,6 @@ public static unsafe partial class RustHost
         }
     }
 
-    internal static byte P18EnvTrackClassifySurfaceText(string? label, string? name, string? sound)
-        => P18EnvTrackClassifySurfaceText(label.AsSpan(), name.AsSpan(), sound.AsSpan());
-
     internal static byte P18EnvTrackResolvePrintKind(bool weatherSnow, byte surfKind, byte mtrOverride)
         => cxrs_p18_pass_env_track_resolve_print_kind(weatherSnow ? (byte)1 : (byte)0, surfKind, mtrOverride);
 
@@ -792,10 +736,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p18_pass_env_part_soft_suppressed(byte splat, int renderType);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern float cxrs_p18_pass_env_part_softness_for(byte splat, int renderType, float sMax);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -814,10 +754,6 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern byte cxrs_p18_pass_env_part_resolve_tint_mode(
         byte drawsLit, byte isTinted, RustP18PartTintModeOut* outMode);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p18_pass_env_part_clamp_color_byte(float v);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -888,9 +824,6 @@ public static unsafe partial class RustHost
 
     internal static bool P18EnvPartWillSort(int cls, int parts) => cxrs_p18_pass_env_part_will_sort(cls, parts) != 0;
 
-    internal static bool P18EnvPartSoftSuppressed(bool splat, int renderType)
-        => cxrs_p18_pass_env_part_soft_suppressed(splat ? (byte)1 : (byte)0, renderType) != 0;
-
     internal static float P18EnvPartSoftnessFor(bool splat, int renderType, float sMax)
         => cxrs_p18_pass_env_part_softness_for(splat ? (byte)1 : (byte)0, renderType, sMax);
 
@@ -909,9 +842,6 @@ public static unsafe partial class RustHost
         cxrs_p18_pass_env_part_resolve_tint_mode(drawsLit ? (byte)1 : (byte)0, isTinted ? (byte)1 : (byte)0, &res);
         return res;
     }
-
-    internal static byte P18EnvPartClampColorByte(float v)
-        => cxrs_p18_pass_env_part_clamp_color_byte(v);
 
     internal static Vector3 P18EnvPartPrevCentre(bool fresh, Vector3 held, Vector3 centre)
     {
@@ -1051,15 +981,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern int cxrs_p18_pass_env_grass_split_groups(long maxBlades);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p18_pass_env_grass_take_record_budget(
-        long* used, long want, long* outTaken, byte* outClipped);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern float cxrs_p18_pass_env_grass_snow_thin_share(
         float cover, float falling, float snowThinKnob, float snowFallKnob);
 
@@ -1083,10 +1004,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern float cxrs_p18_pass_env_grass_box_distance(Vector3* min, Vector3* max, Vector3* p);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern float cxrs_p18_pass_env_grass_box_far(Vector3* min, Vector3* max, Vector3* p);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -1140,19 +1057,6 @@ public static unsafe partial class RustHost
     internal static int P18EnvGrassBladesForFace(int authored, float per)
         => cxrs_p18_pass_env_grass_blades_for_face(authored, per);
 
-    internal static int P18EnvGrassSplitGroups(long maxBlades)
-        => cxrs_p18_pass_env_grass_split_groups(maxBlades);
-
-    internal static long P18EnvGrassTakeRecordBudget(ref long used, long want, out bool clipped)
-    {
-        long u = used, taken = 0;
-        byte cl = 0;
-        cxrs_p18_pass_env_grass_take_record_budget(&u, want, &taken, &cl);
-        used = u;
-        clipped = cl != 0;
-        return taken;
-    }
-
     internal static float P18EnvGrassSnowThinShare(float cover, float falling, float snowThinKnob, float snowFallKnob)
         => cxrs_p18_pass_env_grass_snow_thin_share(cover, falling, snowThinKnob, snowFallKnob);
 
@@ -1184,9 +1088,6 @@ public static unsafe partial class RustHost
 
     internal static float P18EnvGrassBoxDistance(Vector3 min, Vector3 max, Vector3 p)
         => cxrs_p18_pass_env_grass_box_distance(&min, &max, &p);
-
-    internal static float P18EnvGrassBoxFar(Vector3 min, Vector3 max, Vector3 p)
-        => cxrs_p18_pass_env_grass_box_far(&min, &max, &p);
 
     internal static bool P18EnvGrassSphereVisible(Vector3 centre, float radius, ReadOnlySpan<Vector4> planes)
     {
@@ -1243,14 +1144,6 @@ public static unsafe partial class RustHost
             return cxrs_p18_pass_env_grass_on_grass(mp, (nuint)mask.Length, x0, y0, x1, y1) != 0;
     }
 
-    internal static bool P18EnvGrassAtlasClassify(ReadOnlySpan<byte> rgba, int w, int h, Span<RustP18GrassAtlasCell> outCells)
-    {
-        if (outCells.Length < 4) return false;
-        fixed (byte* rp = rgba)
-        fixed (RustP18GrassAtlasCell* cp = outCells)
-            return cxrs_p18_pass_env_grass_atlas_classify(rp, (nuint)rgba.Length, w, h, cp) != 0;
-    }
-
     internal static bool P18EnvGrassAtlasClassify(byte* rgba, int rgbaLen, int w, int h, Span<RustP18GrassAtlasCell> outCells)
     {
         if (outCells.Length < 4 || rgbaLen < 0) return false;
@@ -1277,10 +1170,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern float cxrs_p18_pass_env_halo_fade_advance(float cur, byte visible, float dt);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p18_pass_env_halo_tint(Vector3* colour, Vector3* shift, Vector3* outTint);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -1296,16 +1185,8 @@ public static unsafe partial class RustHost
         Vector3* focus, float fogEnd);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p18_pass_env_halo_batch_sort_indices(
-        uint* texKeysPtr, nuint* orderPtr, nuint count);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern byte cxrs_p18_pass_env_beam_can_enroll(nuint count);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern nuint cxrs_p18_pass_env_beam_clamp_staged(nuint count);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -1317,10 +1198,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p18_pass_env_beam_direction_of_light(
         byte validLight, float range, int castShadows, int kind, Vector3* pos, RustP18BeamDirOut* outDir);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern float cxrs_p18_pass_env_beam_sanitize_alpha(byte hasAlpha, float rawAlpha);
-
     internal static int P18EnvHaloElementsCount(int texLen, int sizeLen, int posLen, int colLen)
         => (int)cxrs_p18_pass_env_halo_elements_count(
             texLen > 0 ? (nuint)texLen : 0, sizeLen > 0 ? (nuint)sizeLen : 0,
@@ -1331,9 +1208,6 @@ public static unsafe partial class RustHost
 
     internal static float P18EnvHaloFadeStep(float dt)
         => cxrs_p18_pass_env_halo_fade_step(dt);
-
-    internal static float P18EnvHaloFadeAdvance(float cur, bool visible, float dt)
-        => cxrs_p18_pass_env_halo_fade_advance(cur, visible ? (byte)1 : (byte)0, dt);
 
     internal static Vector3 P18EnvHaloTint(Vector3 colour, Vector3 shift)
     {
@@ -1354,19 +1228,8 @@ public static unsafe partial class RustHost
             dynamic ? (byte)1 : (byte)0, affectDynamic ? (byte)1 : (byte)0,
             &pos, &colour, radius, multiplier, adjRadius, &focus, fogEnd) != 0;
 
-    internal static bool P18EnvHaloBatchSortIndices(Span<uint> texKeys, Span<nuint> order, int count)
-    {
-        if (count <= 0 || count > texKeys.Length || count > order.Length) return true;
-        fixed (uint* kp = texKeys)
-        fixed (nuint* op = order)
-            return cxrs_p18_pass_env_halo_batch_sort_indices(kp, op, (nuint)count) != 0;
-    }
-
     internal static bool P18EnvBeamCanEnroll(int count)
         => cxrs_p18_pass_env_beam_can_enroll(count >= 0 ? (nuint)count : 0) != 0;
-
-    internal static int P18EnvBeamClampStaged(int count)
-        => (int)cxrs_p18_pass_env_beam_clamp_staged(count >= 0 ? (nuint)count : 0);
 
     internal static bool P18EnvBeamDirectionFromSun(bool hasSun, Vector3 sunDir, out Vector3 dir)
     {
@@ -1383,7 +1246,4 @@ public static unsafe partial class RustHost
         dir = res.Dir;
         return res.Valid != 0;
     }
-
-    internal static float P18EnvBeamSanitizeAlpha(bool hasAlpha, float rawAlpha)
-        => cxrs_p18_pass_env_beam_sanitize_alpha(hasAlpha ? (byte)1 : (byte)0, rawAlpha);
 }

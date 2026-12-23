@@ -16,33 +16,26 @@
 use core::mem::size_of;
 
 use cx_core::alloy::db::anim::{
-    ANIM_MAX_BLOCKS, ANIM_MAX_RUNS, AnimAdvancePhase, AnimRampOut, AnimRebindOut, AnimVisScaleOut,
-    AnimWeightRampOut, BehaviorPoseOut, DanglyFadeOut, DynMorphPlan, LookAtAnglesOut,
-    LookAtFadeOut, LookAtLimits, RateRankCutoffs, RateStepOut, SkinTailPlan, StitchPackResult,
-    WallBudgetPlan, WeaveNormalOut, anim_advance_fade_decrement, anim_advance_phase1,
-    anim_behavior_depth_ok, anim_behavior_is_attach_family, anim_behavior_is_cross_scene_attach,
-    anim_bezier_f32, anim_blend_quat, anim_blend_scalar, anim_blend_vec3,
-    anim_build_inverse_binding, anim_clamp_fade, anim_control_dispatch, anim_controller_holds,
-    anim_current_index, anim_gates_allow, anim_insert_index, anim_is_settled, anim_next_pass,
-    anim_play_init_time, anim_ramp_step, anim_rebind_time, anim_sample_float, anim_sample_quat,
-    anim_sample_vec3, anim_slot_index, anim_vis_scale_setup, anim_weight_ramp,
-    behavior_navigate_step, behavior_on_a_stick_step, census_cause_index, dangly_body_hash_mix,
-    dangly_cell_class, dangly_cell_for, dangly_choose_path, dangly_fade_step, dangly_mean_wind,
-    dangly_near_rest, dangly_page_cell_count, dangly_page_cell_offset, dangly_part_box_touches,
-    dangly_posed_check, dangly_reach, dangly_sphere_touches_aabb, dangly_wall_budget_check,
-    dangly_wall_pose_held, dangly_wall_source_ok, dyn_morph_plan, dyn_next_list_cap,
-    dyn_splitmix64, event_collect_window, event_depth_can_enter, event_name_clamp_len,
-    event_names_can_intern, lod_choose, lod_clamp_level, lod_levels_from_flags, lookat_angles,
-    lookat_ease, lookat_fade_step, lookat_sanitize_limits, lookat_step_rot, rate_band_clamp,
-    rate_choose_band3, rate_choose_band4, rate_choose_crowd_scale, rate_choose_effective_band,
-    rate_choose_rank_band, rate_compute_rank_cutoffs, rate_phase_due, rate_rests_dangly,
-    rate_step_time, rate_stride_for_band, skin_bone_base_from_slot, skin_build_slot_nodes,
-    skin_map_node, skin_name_eq_ascii_ci, skin_name_hash_ci, skin_name_is_root,
-    skin_palette_limit, skin_palette_tail_plan, skin_part_bone_slot, skin_slot_count,
-    skin_store_affine, stitch_can_accept, stitch_cell_key_f32, stitch_cell_key_i64,
-    stitch_pack_bone_indices, stitch_pair_key, stitch_part_mask_bit, stitch_slot_budget_can_add,
-    viewgate_sun_shadow_run, weave_matrix_near, weave_normal_changed, weave_normalize_influences,
-    weave_reortho_tangent,
+    ANIM_MAX_RUNS, AnimAdvancePhase, AnimRampOut, AnimRebindOut, AnimVisScaleOut, AnimWeightRampOut,
+    BehaviorPoseOut, DanglyFadeOut, DynMorphPlan, LookAtAnglesOut, LookAtFadeOut, LookAtLimits,
+    RateRankCutoffs, RateStepOut, SkinTailPlan, StitchPackResult, WallBudgetPlan, WeaveNormalOut,
+    anim_advance_fade_decrement, anim_advance_phase1, anim_behavior_is_attach_family,
+    anim_behavior_is_cross_scene_attach, anim_bezier_f32, anim_blend_quat, anim_blend_scalar,
+    anim_blend_vec3, anim_build_inverse_binding, anim_clamp_fade, anim_controller_holds,
+    anim_current_index, anim_gates_allow, anim_insert_index, anim_next_pass, anim_play_init_time,
+    anim_ramp_step, anim_rebind_time, anim_vis_scale_setup, anim_weight_ramp,
+    behavior_navigate_step, behavior_on_a_stick_step, dangly_body_hash_mix, dangly_cell_for,
+    dangly_choose_path, dangly_fade_step, dangly_mean_wind, dangly_near_rest,
+    dangly_part_box_touches, dangly_posed_check, dangly_reach, dangly_sphere_touches_aabb,
+    dangly_wall_budget_check, dangly_wall_pose_held, dangly_wall_source_ok, dyn_morph_plan,
+    dyn_splitmix64, event_collect_window, event_depth_can_enter, lod_choose, lod_clamp_level,
+    lod_levels_from_flags, lookat_angles, lookat_ease, lookat_fade_step, lookat_sanitize_limits,
+    lookat_step_rot, rate_choose_band3, rate_choose_band4, rate_choose_crowd_scale,
+    rate_choose_effective_band, rate_choose_rank_band, rate_compute_rank_cutoffs, rate_rests_dangly,
+    rate_step_time, skin_build_slot_nodes, skin_map_node, skin_name_eq_ascii_ci, skin_name_is_root,
+    skin_palette_tail_plan, skin_slot_count, skin_store_affine, stitch_cell_key_f32,
+    stitch_pack_bone_indices, stitch_pair_key, viewgate_sun_shadow_run, weave_matrix_near,
+    weave_normal_changed, weave_reortho_tangent,
 };
 use cx_core::alloy::sims::{Mat4F, QuatXyzw, Vec3F, Vec4F};
 
@@ -98,14 +91,6 @@ unsafe fn checked_bytes<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
 // ===========================================================================
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_run_slot_index(block: usize, k: usize) -> i32 {
-    if block >= ANIM_MAX_BLOCKS || k >= ANIM_MAX_RUNS {
-        return -1;
-    }
-    anim_slot_index(block, k) as i32
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_db_anim_run_next_pass(cur_frame: i32) -> i32 {
     anim_next_pass(cur_frame)
 }
@@ -146,28 +131,6 @@ pub unsafe extern "C" fn cxrs_p18_db_anim_run_insert_index(
         return -1;
     };
     anim_insert_index(flags, count, new_flags) as i32
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_run_is_settled(
-    flags_ptr: *const i32,
-    has_anim_ptr: *const u8,
-    blend_full_ptr: *const u8,
-    count: usize,
-) -> u8 {
-    if count > ANIM_MAX_RUNS {
-        return 0;
-    }
-    let Some(flags) = (unsafe { slice_from_raw(flags_ptr, count) }) else {
-        return 0;
-    };
-    let Some(has_anim) = (unsafe { checked_bytes(has_anim_ptr, count) }) else {
-        return 0;
-    };
-    let Some(blend_full) = (unsafe { checked_bytes(blend_full_ptr, count) }) else {
-        return 0;
-    };
-    u8::from(anim_is_settled(flags, has_anim, blend_full, count))
 }
 
 #[unsafe(no_mangle)]
@@ -307,11 +270,6 @@ pub unsafe extern "C" fn cxrs_p18_db_anim_pose_build_inverse(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_pose_control_dispatch(ctl_type: i32, part_kind: u8) -> u8 {
-    anim_control_dispatch(ctl_type, part_kind)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_db_anim_pose_bezier_f32(
     p0: f32,
     out_t: f32,
@@ -320,79 +278,6 @@ pub extern "C" fn cxrs_p18_db_anim_pose_bezier_f32(
     t: f32,
 ) -> f32 {
     anim_bezier_f32(p0, out_t, p3, in_t, t)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_pose_sample_float(
-    times_ptr: *const f32,
-    times_len: usize,
-    values_ptr: *const f32,
-    values_len: usize,
-    cols: usize,
-    bezier: u8,
-    t: f32,
-) -> f32 {
-    let Some(times) = (unsafe { slice_from_raw(times_ptr, times_len) }) else {
-        return 0.0;
-    };
-    let Some(values) = (unsafe { slice_from_raw(values_ptr, values_len) }) else {
-        return 0.0;
-    };
-    anim_sample_float(times, values, cols, bezier != 0, t)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_pose_sample_vec3(
-    times_ptr: *const f32,
-    times_len: usize,
-    values_ptr: *const f32,
-    values_len: usize,
-    cols: usize,
-    bezier: u8,
-    t: f32,
-    out: *mut Vec3F,
-) -> u8 {
-    if !mut_ptr_ok(out)
-        || !ranges_disjoint(times_ptr, times_len, out, 1)
-        || !ranges_disjoint(values_ptr, values_len, out, 1)
-    {
-        return 0;
-    }
-    let Some(times) = (unsafe { slice_from_raw(times_ptr, times_len) }) else {
-        return 0;
-    };
-    let Some(values) = (unsafe { slice_from_raw(values_ptr, values_len) }) else {
-        return 0;
-    };
-    unsafe { *out = anim_sample_vec3(times, values, cols, bezier != 0, t) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_pose_sample_quat(
-    times_ptr: *const f32,
-    times_len: usize,
-    values_ptr: *const f32,
-    values_len: usize,
-    cols: usize,
-    bezier: u8,
-    t: f32,
-    out: *mut QuatXyzw,
-) -> u8 {
-    if !mut_ptr_ok(out)
-        || !ranges_disjoint(times_ptr, times_len, out, 1)
-        || !ranges_disjoint(values_ptr, values_len, out, 1)
-    {
-        return 0;
-    }
-    let Some(times) = (unsafe { slice_from_raw(times_ptr, times_len) }) else {
-        return 0;
-    };
-    let Some(values) = (unsafe { slice_from_raw(values_ptr, values_len) }) else {
-        return 0;
-    };
-    unsafe { *out = anim_sample_quat(times, values, cols, bezier != 0, t) };
-    1
 }
 
 #[unsafe(no_mangle)]
@@ -502,11 +387,6 @@ pub extern "C" fn cxrs_p18_db_anim_beh_is_cross_scene_attach(kind: i32) -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_beh_depth_ok(depth: i32) -> u8 {
-    u8::from(anim_behavior_depth_ok(depth))
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_db_anim_beh_navigate_step(
     pos: *const Vec3F,
     rot: *const QuatXyzw,
@@ -559,24 +439,6 @@ pub unsafe extern "C" fn cxrs_p18_db_anim_skin_slot_count(
         return 0;
     };
     skin_slot_count(map)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_skin_palette_limit(slots: i32) -> i32 {
-    skin_palette_limit(slots) as i32
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_skin_part_bone_slot(part_bone_base: i32) -> i32 {
-    skin_part_bone_slot(part_bone_base)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_skin_bone_base_from_slot(slot: i32) -> i32 {
-    if !(0..=cx_core::alloy::db::anim::ANIM_MAX_BONE_SLOT).contains(&slot) {
-        return -1;
-    }
-    skin_bone_base_from_slot(slot)
 }
 
 #[unsafe(no_mangle)]
@@ -660,17 +522,6 @@ pub unsafe extern "C" fn cxrs_p18_db_anim_skin_name_eq_ci(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_skin_name_hash_ci(
-    name_ptr: *const u8,
-    name_len: usize,
-) -> u64 {
-    let Some(name) = (unsafe { checked_bytes(name_ptr, name_len) }) else {
-        return 0;
-    };
-    skin_name_hash_ci(name)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_db_anim_skin_store_affine(
     src: *const Mat4F,
     out: *mut Mat4F,
@@ -684,19 +535,6 @@ pub unsafe extern "C" fn cxrs_p18_db_anim_skin_store_affine(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_stitch_can_accept(part_count: usize, vert_count: usize) -> u8 {
-    u8::from(stitch_can_accept(part_count, vert_count))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_stitch_part_mask_bit(part_idx: usize) -> u32 {
-    if part_idx >= cx_core::alloy::db::anim::ANIM_MAX_STITCH_PARTS {
-        return 0;
-    }
-    stitch_part_mask_bit(part_idx)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_db_anim_stitch_pair_key(a: usize, b: usize) -> u32 {
     if a >= cx_core::alloy::db::anim::ANIM_MAX_STITCH_PARTS
         || b >= cx_core::alloy::db::anim::ANIM_MAX_STITCH_PARTS
@@ -704,11 +542,6 @@ pub extern "C" fn cxrs_p18_db_anim_stitch_pair_key(a: usize, b: usize) -> u32 {
         return u32::MAX;
     }
     stitch_pair_key(a, b)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_stitch_cell_key_i64(ix: i32, iy: i32, iz: i32) -> i64 {
-    stitch_cell_key_i64(ix, iy, iz)
 }
 
 #[unsafe(no_mangle)]
@@ -721,11 +554,6 @@ pub extern "C" fn cxrs_p18_db_anim_stitch_cell_key_f32(
     dz: f32,
 ) -> i64 {
     stitch_cell_key_f32(Vec3F { x: px, y: py, z: pz }, dx, dy, dz)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_stitch_slot_budget_can_add(current_count: usize) -> u8 {
-    u8::from(stitch_slot_budget_can_add(current_count))
 }
 
 #[unsafe(no_mangle)]
@@ -752,53 +580,6 @@ pub unsafe extern "C" fn cxrs_p18_db_anim_stitch_pack_bone_indices(
     };
     unsafe { *out_res = stitch_pack_bone_indices(indices, packed) };
     1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_weave_normalize_influences(
-    weights: *const Vec4F,
-    bone_indices_4: *const u16,
-    bone_parts_ptr: *const i32,
-    bone_parts_len: usize,
-    valid_name_mask: u8,
-    out_slots_4: *mut u16,
-    out_weights_4: *mut f32,
-) -> i32 {
-    if !ptr_ok(weights)
-        || !ptr_ok(bone_indices_4)
-        || !mut_ptr_ok(out_slots_4)
-        || !mut_ptr_ok(out_weights_4)
-        || !ranges_disjoint(out_slots_4, 4, out_weights_4, 4)
-        || !ranges_disjoint(weights, 1, out_slots_4, 4)
-        || !ranges_disjoint(weights, 1, out_weights_4, 4)
-        || !ranges_disjoint(bone_indices_4, 4, out_slots_4, 4)
-        || !ranges_disjoint(bone_indices_4, 4, out_weights_4, 4)
-        || !ranges_disjoint(bone_parts_ptr, bone_parts_len, out_slots_4, 4)
-        || !ranges_disjoint(bone_parts_ptr, bone_parts_len, out_weights_4, 4)
-    {
-        return -1;
-    }
-    let Some(bi) = (unsafe { slice_from_raw(bone_indices_4, 4) }) else {
-        return -1;
-    };
-    let Some(bp) = (unsafe { slice_from_raw(bone_parts_ptr, bone_parts_len) }) else {
-        return -1;
-    };
-    let mut os = [0u16; 4];
-    let mut ow = [0.0f32; 4];
-    let n = weave_normalize_influences(
-        unsafe { *weights },
-        [bi[0], bi[1], bi[2], bi[3]],
-        bp,
-        valid_name_mask,
-        &mut os,
-        &mut ow,
-    );
-    unsafe {
-        core::ptr::copy_nonoverlapping(os.as_ptr(), out_slots_4, 4);
-        core::ptr::copy_nonoverlapping(ow.as_ptr(), out_weights_4, 4);
-    }
-    n as i32
 }
 
 #[unsafe(no_mangle)]
@@ -864,34 +645,6 @@ pub extern "C" fn cxrs_p18_db_anim_dangly_choose_path(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_db_anim_dangly_cell_for(bones: i32) -> i32 {
     dangly_cell_for(bones) as i32
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_dangly_cell_class(cell: usize) -> i32 {
-    dangly_cell_class(cell) as i32
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_dangly_page_cell_count(cell: usize) -> i32 {
-    if dangly_cell_class(cell) == 0 {
-        return 0;
-    }
-    dangly_page_cell_count(cell) as i32
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_dangly_page_cell_offset(
-    slot: i32,
-    cell: usize,
-    cell_idx: usize,
-) -> i32 {
-    if !(0..=cx_core::alloy::db::anim::ANIM_MAX_BONE_SLOT).contains(&slot)
-        || dangly_cell_class(cell) == 0
-        || cell_idx >= dangly_page_cell_count(cell)
-    {
-        return -1;
-    }
-    dangly_page_cell_offset(slot, cell, cell_idx)
 }
 
 #[unsafe(no_mangle)]
@@ -1117,14 +870,6 @@ pub extern "C" fn cxrs_p18_db_anim_dyn_splitmix64(z: u64) -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_dyn_next_list_cap(cur: usize, max_parts: usize) -> usize {
-    if max_parts == 0 || max_parts > cx_core::alloy::db::anim::ANIM_MAX_PARTS {
-        return 0;
-    }
-    dyn_next_list_cap(cur, max_parts)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_db_anim_dyn_morph_plan(
     t: f32,
     period: f32,
@@ -1146,16 +891,6 @@ pub unsafe extern "C" fn cxrs_p18_db_anim_dyn_morph_plan(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_db_anim_event_depth_ok(depth: i32) -> u8 {
     u8::from(event_depth_can_enter(depth))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_event_names_can_intern(count: usize) -> u8 {
-    u8::from(event_names_can_intern(count))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_event_name_clamp_len(len: usize) -> usize {
-    event_name_clamp_len(len)
 }
 
 #[unsafe(no_mangle)]
@@ -1181,24 +916,8 @@ pub unsafe extern "C" fn cxrs_p18_db_anim_event_collect_window(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_rate_stride(band: i32) -> u32 {
-    rate_stride_for_band(band)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_rate_phase_due(pass: i32, root_idx: i32, band: i32) -> u8 {
-    let stride = rate_stride_for_band(band);
-    u8::from(rate_phase_due(pass, root_idx, stride))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_db_anim_rate_rests_dangly(rate_on: u8, band: u8) -> u8 {
     u8::from(rate_rests_dangly(rate_on != 0, band))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_rate_band_clamp(band: i32) -> u8 {
-    rate_band_clamp(band)
 }
 
 #[unsafe(no_mangle)]
@@ -1311,11 +1030,6 @@ pub unsafe extern "C" fn cxrs_p18_db_anim_rate_step_time(
         );
     }
     1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_census_cause_index(cause: i32) -> i32 {
-    census_cause_index(cause) as i32
 }
 
 // ===========================================================================

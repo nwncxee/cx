@@ -30,7 +30,7 @@ internal static class UboSlots
     /// pass runs and rebound before each of its dispatches.</summary>
     internal const uint Cull = 3, Deferred = 3, Ssao = 3, Gather = 3, MotionCam = 3;
 
-    /// <summary>Vulkan only: the block a translated stage's loose uniforms are gathered into (<c>VkGlsl</c>). No
+    /// <summary>Vulkan only: the block a translated stage's loose uniforms are gathered into (<c>GLSL_LOOSE_BINDING</c>). No
     /// embedded text declares it; the colour pass binds it with each program, so it shares no point with a pass's
     /// own block.</summary>
     internal const uint Loose = 4;
@@ -62,10 +62,10 @@ internal static class UboSlots
         ["CxMotionCam"] = (MotionCam, ["cx_motioncam_f.glsl"]),
     };
 
-    /// <summary>A uniform block's declaration: std140, scalar block layout, or the macro a block whose layout
-    /// follows the device takes its qualifier from. The point is a literal or a macro (<see cref="Point"/>).</summary>
+    /// <summary>A uniform block's declaration: std140, scalar block layout, or the macro a block that can be
+    /// either takes its qualifier from. The point is a literal or a macro (<see cref="Point"/>).</summary>
     private static readonly Regex Decl =
-        new(@"layout\((?:std140|scalar|" + VkGlsl.LayoutMacro + @"),\s*binding\s*=\s*(\w+)\)\s*uniform\s+(\w+)");
+        new(@"layout\((?:std140|scalar|" + Std140.LayoutMacro + @"),\s*binding\s*=\s*(\w+)\)\s*uniform\s+(\w+)");
 
     /// <summary>The point a declaration names: its literal, or the value the last <c>#define NAME &lt;digits&gt;</c> ahead
     /// of it in the same text gives its macro; null when nothing ahead defines the macro.</summary>
@@ -147,16 +147,16 @@ internal static class UboSlots
         // stage whose member was always loose, a stale block body is refused, and the shipped stages pass.
         string def = ShaderSource.Get("cx_deferred_cs.glsl");
         string loose = "#version 460 core\nuniform mat4 uInvVp;\nvoid main() { }";
-        check.Expect(!RendererContract.BlocksSafe(def, loose), "a cx_deferred_cs override declaring uInvVp loose is refused");
-        check.Expect(RendererContract.BlocksSafe(ShaderSource.Get("cx_defshadow_cs.glsl"), loose),
+        check.Expect(!RustHost.ShdBlocksSafe(def, loose), "a cx_deferred_cs override declaring uInvVp loose is refused");
+        check.Expect(RustHost.ShdBlocksSafe(ShaderSource.Get("cx_defshadow_cs.glsl"), loose),
           "...and the same text passes for cx_defshadow_cs, whose own uInvVp was never a block member");
-        check.Expect(!RendererContract.BlocksSafe(def, def.Replace("int uTiles;", "int uTileN;", StringComparison.Ordinal)),
+        check.Expect(!RustHost.ShdBlocksSafe(def, def.Replace("int uTiles;", "int uTileN;", StringComparison.Ordinal)),
           "...and so is a block whose body is not the library's");
         foreach (string stage in new[] { "cx_ssao_f.glsl", "cx_ssaoblur_f.glsl",
                                          "cx_cull_c.glsl", "cx_cullsort_c.glsl", "cx_deferred_cs.glsl" })
-            check.Expect(RendererContract.BlocksSafe(ShaderSource.Get(stage), ShaderSource.Get(stage)),
+            check.Expect(RustHost.ShdBlocksSafe(ShaderSource.Get(stage), ShaderSource.Get(stage)),
               $"the shipped {stage} passes the guard");
-        check.Expect(RendererContract.BlocksSafe(def, "#version 460 core\nvoid main() { }"), "a stage that reads no block is untouched");
+        check.Expect(RustHost.ShdBlocksSafe(def, "#version 460 core\nvoid main() { }"), "a stage that reads no block is untouched");
         var owner = new Dictionary<uint, string>();
         foreach ((string block, (uint at, string[] _)) in Blocks)
             if (at != Shared && !owner.TryAdd(at, block))

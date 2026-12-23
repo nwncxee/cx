@@ -31,7 +31,7 @@ public sealed unsafe partial class AlloyRenderer
         public bool Failed;
         /// <summary>The snapshot holds this frame's scene and the water / content binds may read it.</summary>
         public bool Ready;
-        /// <summary>Stock <see cref="VkPrograms.Id.Water"/> has both its compiled program and <c>solid_noise</c>.</summary>
+        /// <summary>Stock <see cref="ProgId.Water"/> has both its compiled program and <c>solid_noise</c>.</summary>
         public bool NoiseReady;
         /// <summary>This frame's env map is on Vulkan, so <c>uEnvOk</c> is honest.</summary>
         public bool EnvLive;
@@ -70,7 +70,7 @@ public sealed unsafe partial class AlloyRenderer
                                            ImageId cascades, int layer, int size, in Matrix4x4 coverVp)
     {
         VkColourState s = _vkc;
-        if (s.Progs[(int)VkPrograms.Id.Depth] is not { } p) return false;
+        if (s.Progs[(int)ProgId.Depth] is not { } p) return false;
         ulong prog = VkRustProg(vk, p);
         if (prog == 0) return false;
         if (!HeldBuffer.Doubled(vk, ref w.CoverSlots, ref w.CoverSlotCap, (long)n * sizeof(int),
@@ -110,7 +110,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dev != vk) return;
         if (contentEdge && s.Prog != null && _log is ExtenderLog log)
         {
-            VkProg? next = VkBuild(vk, VkPrograms.Id.Water, log, reuse: s.Prog);
+            VkProg? next = VkGet(vk, ProgId.Water, reuse: s.Prog);
             if (ReferenceEquals(next, s.Prog)) return;
             if (next != null) { VkProgFree(vk, s.Prog); s.Prog = next; s.Failed = false; VkWaterLocs(next, s); return; }
         }
@@ -141,15 +141,6 @@ public sealed unsafe partial class AlloyRenderer
             _ => w.EnvLive ? VkTextures.Image(AlloyEnvMap.Tid()) : default,
         };
     }
-
-    /// <summary>The sampler a water read takes: the colour copy filters linearly, the <c>D32F</c> depth copy uses
-    /// nearest filtering (Vulkan 1.3 does not guarantee linear filtering on <c>D32F</c>), and noise repeats.</summary>
-    private static SamplerId VkWaterSampler(string name)
-        => name == "uNoise" ? _vkWater.Noise : name == "uFbDepth" ? _vkc.Raw : _vkWater.Snap;
-
-    /// <summary>Does <paramref name="name"/> name one of the water stage's own reads?</summary>
-    private static bool VkIsWaterTex(string name)
-        => name is "uFbColor" or "uFbDepth" or "uNoise" or "uEnvMap";
 
     /// <summary>The scene colour and depth into the snapshot pair, recorded between the blended pass and the water
     /// one as <see cref="PassId.FbCopy"/> sits. False (logged) = no snapshot, so the class sits out this frame.</summary>
@@ -256,7 +247,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Failed) return false;
         if (s.Prog != null) return true;
         bool samplers = VkWaterSamplers(vk, s);
-        s.Prog = VkBuild(vk, VkPrograms.Id.Water, log);
+        s.Prog = VkGet(vk, ProgId.Water);
         if (s.Prog == null || !samplers)
         {
             VkWaterDropPrograms(vk);
@@ -369,8 +360,8 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The water class, gathered for Rust's world pass: hosted <c>sample_framebuffer 2</c> content shaders draw
-    /// through <see cref="ContentPrograms"/>, subdivided fluid water draws through <see cref="VkPrograms.Id.WaterFluid"/>,
-    /// and plain stock water draws through <see cref="VkPrograms.Id.Water"/>.</summary>
+    /// through <see cref="ContentPrograms"/>, subdivided fluid water draws through <see cref="ProgId.WaterFluid"/>,
+    /// and plain stock water draws through <see cref="ProgId.Water"/>.</summary>
     private static bool VkWaterIssue(ref VkBound b, int from, int to, in Matrix4x4 vp, int* viewport,
                                      float near, float far, bool indirect, out bool drew)
     {

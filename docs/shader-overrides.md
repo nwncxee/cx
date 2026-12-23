@@ -62,7 +62,7 @@ There is also a headless trigger for offline work: put `alloy.dumpshaders=1` in
 ### Sizing tokens
 
 Dumped files contain `$CAP$`, `$SORT$`, `$DYNSPH$`, `$CUBES$`, `$GROUP$`, `$SRGB$`, `$AA$`, `$POSTMASK$`
-and `$SQM$` unexpanded (the authoritative list is `ShaderResource.Tokens`). **Leave them
+and `$SQM$` unexpanded (the authoritative list is `rust/cx_core/src/alloy/shader/tokens.rs`). **Leave them
 that way.** The extender expands them when it compiles, for an override exactly as for
 its own embedded default, so a file that keeps the tokens stays correct when those sizes
 change on the C# side. Freezing today's numbers into your copy is how it goes stale.
@@ -97,7 +97,7 @@ them. Ship GLSL for those; the log says which it is when a module turns up for o
 
 #### What the module has to match
 
-Compile the **translated** stage, not the dumped one. `VkGlsl` (`managed/Graphics/Vulkan/VkGlsl.cs`) rewrites
+Compile the **translated** stage, not the dumped one. The translator (`rust/cx_core/src/graphics/vk/glsl/`) rewrites
 GL GLSL into Vulkan GLSL before shaderc sees it, and `compile_fresh` (`rust/cx_vk/src/toolchain/shaderc.rs`) is the exact
 invocation: target environment Vulkan 1.3, locations auto-mapped, and GL's binding spaces shifted apart into
 the one descriptor set — samplers from 0, uniform blocks from 48, storage blocks from 64, storage images from
@@ -924,7 +924,7 @@ forward loop's own taps instead. One that fails to link stands `light.deferred` 
 
 The guard predicates live in `managed/Alloy/Core/ShaderContract.cs`
 (`RecordSafe`, `CutoutSafe`, `SkinSafe`, `LinearSafe`, `ResolveSafe`, `DisplaySafe`), `managed/Alloy/Core/RendererContract.cs`
-(`DepthSafe`, `SlotSafe`, `BlocksSafe`) and
+(`DepthSafe`, `SlotSafe`), `rust/cx_core/src/alloy/shader/overrides.rs` (`blocks_safe`) and
 `managed/Alloy/Pass/CasterPass.cs` (`CastVsSafe`, `CastFsSafe`). Each is asserted
 in both directions by the SelfCheck suites — the embedded stages pass, and deliberately
 broken text is refused — and `run-demo.sh` fails the build if any suite fails. The one

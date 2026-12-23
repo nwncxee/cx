@@ -10,42 +10,10 @@ namespace CX.Services.Anim;
 /// </summary>
 internal static unsafe class StrideWarp
 {
-    internal const float RateMin = 0.75f, RateMax = 1.35f;
-    internal const float StrideMin = 0.7f, StrideMax = 1.4f;
     internal const float WarpMin = 0.6f, WarpMax = 1.6f;
 
     private const float LiftBend = 0.02f;
     private const float SyntheticSpeed = 1.5f, SyntheticFloor = 0.08f;
-
-    internal static string Period(int frames)
-    {
-        (int walks, int others) = GaitClips.Count;
-        return RustHost.AnimStrideWarpPeriod(frames, walks, others);
-    }
-
-    internal static void Step(ref LegState s, in LegFrame f, ref LegPose p, out Vector3 dR, out Vector3 dL)
-    {
-        fixed (LegState* ps = &s)
-        fixed (LegFrame* pf = &f)
-        fixed (LegPose* pp = &p)
-            RustHost.AnimStrideWarpStep(ps, pf, pp, out dR, out dL);
-    }
-
-    internal static void Dropped(float drop) => RustHost.AnimStrideWarpDropped(drop);
-
-    internal static void Gather(ref PoseService.Slot s, IntPtr gob, in PoseService.Bones bones, ref LegFrame f, Vector3 mr, Vector3 ml)
-    {
-        f.Walk = default;
-        if (f.Gated || f.Snap || !f.Knobs.Stride || s.Leg.SettleStage != Settle.None) { Forget(ref s); return; }
-        ReadOnlySpan<PoseService.RunRate> rates = s.Rates;
-        GatherCore(gob, bones, f.Paced, f.Ground / f.Scale, mr, ml, rates,
-                   ref s.Seeded, out GaitClip? lead, out AnimDef? leadAnim, out f.Walk, out int matched, out int started);
-        if (lead == null || leadAnim == null) { Forget(ref s); return; }
-        f.Walk.Changed = !ReferenceEquals(leadAnim, s.PlantClip);
-        s.PlantClip = leadAnim;
-        for (int i = 0; i < matched; i++) RustHost.AnimStrideWarpAddMatched();
-        for (int i = 0; i < started; i++) RustHost.AnimStrideWarpAddStarted();
-    }
 
     internal static void GatherRaw(
         IntPtr gob, in PoseService.Bones bones, bool paced, float groundScale, Vector3 mr, Vector3 ml,
@@ -127,12 +95,6 @@ internal static unsafe class StrideWarp
         if (fresh != null) SeedPhase(ref seeded, fresh, freshRun, other, otherRun, mr, ml, ref matched, ref started);
     }
 
-    private static void Forget(ref PoseService.Slot s)
-    {
-        s.PlantClip = null;
-        s.Seeded = 0L;
-    }
-
     internal static float Ratio(bool paced, float speed, float clipSpeed, float rate)
         => RustHost.AnimStrideWarpRatio(paced, speed, clipSpeed, rate);
 
@@ -194,11 +156,6 @@ internal static unsafe class StrideWarp
 
     internal static Vector3 Warp(Vector3 a, Vector3 hip, Vector3 dir, float floor, float stride, float w)
         => RustHost.AnimStrideWarpAnkle(a, hip, dir, floor, stride, w);
-
-    internal static void Rebase(ref Footing f, float u)
-    {
-        fixed (Footing* pf = &f) RustHost.AnimStrideWarpRebase(pf, u);
-    }
 
     internal static bool SelfCheck()
     {

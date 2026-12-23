@@ -13,17 +13,15 @@ use cx_core::alloy::async_jobs::{
     WaveResRefKey, WaveRiffParamsOut, WaveTelemetrySnapshot, area_key_compute_final,
     area_key_fold_i64, area_key_fold_placeables, area_key_fold_tileset, area_key_validate_end,
     chart_ledger_budget_bytes, chart_ledger_expected_bytes, chart_ledger_prune_plan,
-    chart_ledger_serialize, chart_ledger_unpack_body, chart_ledger_validate_header,
-    cube_strip_cut, cube_strip_place, cube_strip_rotate, framediff_centre_ray_aabb,
-    framediff_compare_metrics, framediff_keyhole_probe_eval, framediff_keyhole_terms,
-    framediff_select_top_k, framediff_step_gate, mesh_lod_box_flags, mesh_lod_character_level,
-    mesh_lod_cull_thresholds, mesh_lod_drawn_add, mesh_lod_level, mesh_lod_level_batch,
-    mesh_lod_shadow_level, mesh_lod_shadow_thresholds, model_alloc_bytes,
-    model_extract_supermodel, model_held_sub, model_is_mdl_ext, model_should_sweep_entry,
-    model_verify_chain_step, model_verify_eval_lookup, model_verify_index_bounds_ok,
-    model_verify_mesh_bounds_ok, model_verify_name_len, model_verify_scale_agrees,
-    movie_i420_packed_layout, movie_i420_validate_planes, movie_rows_of, movie_rows_widen_rgba8,
-    slot_file_matches, slot_filter_keys_for_slot, slot_key_item, slot_key_pack, slot_key_slot,
+    chart_ledger_serialize, chart_ledger_unpack_body, chart_ledger_validate_header, cube_strip_cut,
+    cube_strip_place, cube_strip_rotate, framediff_centre_ray_aabb, framediff_compare_metrics,
+    framediff_keyhole_probe_eval, framediff_keyhole_terms, framediff_select_top_k,
+    framediff_step_gate, mesh_lod_box_flags, mesh_lod_character_level, mesh_lod_cull_thresholds,
+    mesh_lod_drawn_add, mesh_lod_level, mesh_lod_shadow_level, mesh_lod_shadow_thresholds,
+    model_alloc_bytes, model_extract_supermodel, model_held_sub, model_is_mdl_ext,
+    model_should_sweep_entry, model_verify_chain_step, model_verify_eval_lookup,
+    model_verify_name_len, movie_i420_packed_layout, movie_rows_of, movie_rows_widen_rgba8,
+    slot_file_matches, slot_filter_keys_for_slot, slot_key_pack, slot_key_slot,
     slot_queue_claim_worker, slot_queue_has_room, slot_queue_new, slot_queue_offer,
     slot_queue_revoke, slot_queue_take, slot_queue_withdraw, slot_queue_worker_finish,
     wave_clip_to_i16, wave_convert_pcm_frame, wave_estimate_decode_cap, wave_frame_pcm_bytes,
@@ -34,11 +32,10 @@ use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::alloy::wave_async::{
     WaveAsyncRustService, wave_async_clear_cache, wave_async_copy_cached, wave_async_current_gen,
-    wave_async_dequeue, wave_async_enqueue, wave_async_is_armed, wave_async_lookup_len,
-    wave_async_mark_plain, wave_async_module_edge, wave_async_probe, wave_async_record_cache_hit,
+    wave_async_dequeue, wave_async_enqueue, wave_async_lookup_len, wave_async_mark_plain,
+    wave_async_module_edge, wave_async_probe, wave_async_record_cache_hit,
     wave_async_record_deferred_play, wave_async_restore_telemetry, wave_async_set_armed,
-    wave_async_set_max_cache_bytes_for_test, wave_async_snapshot, wave_async_store_decoded,
-    wave_async_sync_edge,
+    wave_async_snapshot, wave_async_store_decoded, wave_async_sync_edge,
 };
 
 use crate::host::services::init_rust_service;
@@ -119,11 +116,6 @@ pub unsafe extern "C" fn cxrs_p19_async_wave_init(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_async_wave_set_armed(armed: u8) {
     wave_async_set_armed(armed != 0);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_async_wave_is_armed() -> u8 {
-    u8::from(wave_async_is_armed())
 }
 
 #[unsafe(no_mangle)]
@@ -412,11 +404,6 @@ pub extern "C" fn cxrs_p19_async_wave_restore_telemetry(
     wave_async_restore_telemetry(decoded, decoded_bytes, plain_seen, evicted);
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_async_wave_set_max_cache_for_test(max_bytes: u64) {
-    wave_async_set_max_cache_bytes_for_test(max_bytes);
-}
-
 // ===========================================================================
 // 2. SlotJobTable (`cxrs_p19_async_slot_*`)
 // ===========================================================================
@@ -429,11 +416,6 @@ pub extern "C" fn cxrs_p19_async_slot_key_pack(slot: i32, item: i32) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_async_slot_key_slot(key: i64) -> i32 {
     slot_key_slot(key)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_async_slot_key_item(key: i64) -> i32 {
-    slot_key_item(key)
 }
 
 #[unsafe(no_mangle)]
@@ -723,37 +705,6 @@ pub extern "C" fn cxrs_p19_async_verify_chain_step(depth: i32) -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_async_verify_mesh_bounds(vert_count: i32, idx_count: i32) -> u8 {
-    u8::from(model_verify_mesh_bounds_ok(vert_count, idx_count))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_async_verify_index_bounds(
-    idx_ptr: *const u16,
-    idx_len: usize,
-    vert_count: usize,
-    reject_degenerate: u8,
-) -> u8 {
-    let Some(indices) = (unsafe { slice_from_raw(idx_ptr, idx_len) }) else {
-        return 0;
-    };
-    u8::from(model_verify_index_bounds_ok(
-        indices,
-        vert_count,
-        reject_degenerate != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_async_verify_scale_agrees(
-    cx_scale: f32,
-    eng_scale: f32,
-    eps: f32,
-) -> u8 {
-    u8::from(model_verify_scale_agrees(cx_scale, eng_scale, eps))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_async_verify_eval_lookup(
     mine_ptr: u64,
     eng_ptr: u64,
@@ -788,34 +739,6 @@ pub extern "C" fn cxrs_p19_async_lod_level(
     bias: f32,
 ) -> i32 {
     mesh_lod_level(r, dist, scale, px1, px2, bias)
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn cxrs_p19_async_lod_level_batch(
-    r_ptr: *const f32,
-    d_ptr: *const f32,
-    len: usize,
-    scale: f32,
-    px1: f32,
-    px2: f32,
-    bias: f32,
-    out_ptr: *mut u8,
-    out_len: usize,
-) -> usize {
-    if !ranges_disjoint(r_ptr, len, out_ptr, out_len)
-        || !ranges_disjoint(d_ptr, len, out_ptr, out_len)
-    {
-        return 0;
-    }
-    let (Some(radii), Some(dists), Some(out)) = (
-        unsafe { slice_from_raw(r_ptr, len) },
-        unsafe { slice_from_raw(d_ptr, len) },
-        unsafe { checked_bytes_mut(out_ptr, out_len) },
-    ) else {
-        return 0;
-    };
-    mesh_lod_level_batch(radii, dists, scale, px1, px2, bias, out)
 }
 
 #[unsafe(no_mangle)]
@@ -1211,30 +1134,6 @@ pub unsafe extern "C" fn cxrs_p19_async_movie_rows_widen(
         return 0;
     };
     u8::from(movie_rows_widen_rgba8(bpp, width, height, pitch, src, dst))
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn cxrs_p19_async_movie_i420_validate(
-    width: i32,
-    height: i32,
-    y_stride: u32,
-    u_stride: u32,
-    v_stride: u32,
-    y_offset: u64,
-    u_offset: u64,
-    v_offset: u64,
-    buf_len: u64,
-    out_layout: *mut MovieI420LayoutOut,
-) -> u8 {
-    if !mut_ptr_ok(out_layout) {
-        return 0;
-    }
-    let layout = movie_i420_validate_planes(
-        width, height, y_stride, u_stride, v_stride, y_offset, u_offset, v_offset, buf_len,
-    );
-    unsafe { out_layout.write(layout) };
-    layout.ok
 }
 
 #[unsafe(no_mangle)]

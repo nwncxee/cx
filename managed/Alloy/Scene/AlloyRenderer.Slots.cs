@@ -348,11 +348,5 @@ public sealed unsafe partial class AlloyRenderer
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int SlotBit(int s) => s == AoSlot ? AoBit : 1 << s;
 
-    /// <summary>Case-insensitive ASCII compare of a MaterialParameter's name field against a literal, over the
-    /// 0x40 bytes the engine's own <c>strncasecmp</c> compares. Allocation-free, and cold anyway. Internal
-    /// because <see cref="Particles"/> reads its own <c>.mtr</c> parameter off the same record layout, and two
-    /// spellings of "compare a material parameter name" is two answers to a case-folding question.</summary>
-    internal static bool NameIs(byte* rec, string name) => RustHost.P19SceneAsciiNameEq64(rec, name);
-
 
 }

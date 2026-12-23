@@ -51,7 +51,7 @@ internal struct RustAlloyGatherOut
 /// <summary>The caster cull's exports (<c>rust/cx_ffi/src/alloy/pass_caster_gather.rs</c>). Game thread only.</summary>
 public static unsafe partial class RustHost
 {
-    /// <summary><c>cx_alloy::PASS_CASTER_GATHER</c>: its two stages load through <c>cxrs_alloy_program_load</c>.</summary>
+    /// <summary><c>cx_alloy::PASS_CASTER_GATHER</c>: its two stages load through <c>cxrs_prog_load</c>.</summary>
     internal const byte PassCasterGather = 11;
     /// <summary><c>cx_alloy::caster_gather</c>'s operations, stage slots, flags and upload answers.</summary>
     internal const byte GatherOpSpheres = 0, GatherOpBegin = 1, GatherOpDynamic = 2, GatherOpView = 3, GatherOpLayer = 4;

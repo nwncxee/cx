@@ -17,8 +17,6 @@ internal static unsafe partial class Weather
     /// the shader's <c>mod</c> never sees a large float, and the per-instance speed steps of 1/8 land on a
     /// box multiple at the wrap (1024/8 = 128 lengths).</summary>
     private const int PhaseWrapLengths = 1024;
-    /// <summary>The wobble clock wraps where both wobble frequencies (1.0 and 1.5 rad/s) complete whole turns.</summary>
-    private const float WobbleWrap = 400f * MathF.PI;
 
     internal static Knob<float> DensityScale = null!, FlakeSize = null!, Brightness = null!, Opacity = null!,
                                 RainSpeed = null!, SnowSpeed = null!, WindLean = null!, Soft = null!, Drips = null!, Backscatter = null!, SnowAngle = null!,

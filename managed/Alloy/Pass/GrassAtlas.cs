@@ -20,15 +20,6 @@ internal static unsafe class GrassAtlas
         public float Height;
     }
 
-    /// <summary>Alpha a texel must clear to count as blade (the prototype's <c>CUT</c>).</summary>
-    private const int Cut = 127;
-    /// <summary>The prototype's four verdict thresholds: share of foreign-coloured texels, share of tip-side
-    /// texels surviving an erosion a blade is too thin for, mean opaque run width over the cell width, and
-    /// share of rows carrying any coverage.</summary>
-    private const float ForeignMax = 0.03f, BlobMax = 0.04f, RunMax = 0.05f, ExtentMin = 0.35f;
-    /// <summary>Hue window (degrees) that counts as grass: straw yellow through green.</summary>
-    private const float HueLo = 35f, HueHi = 175f;
-
     /// <summary>Classify the four cells of a tightly packed RGBA8 atlas (<paramref name="w"/> x
     /// <paramref name="h"/>, GL row order). Cold: one call per atlas upload.</summary>
     internal static void Classify(byte* rgba, int w, int h, Span<Cell> cells)

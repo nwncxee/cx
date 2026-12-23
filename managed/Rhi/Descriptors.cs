@@ -68,18 +68,6 @@ public enum ImageUse : ushort
     Transient = 512,
 }
 
-/// <summary>What an image use is, asked without a backend.</summary>
-public static class ImageUses
-{
-    /// <summary>Reached outside the pass that writes it: sampled, stored into, or either end of a copy. A
-    /// <see cref="ImageUse.Transient"/> attachment may name none of these.</summary>
-    public static bool LeavesItsPass(this ImageUse use)
-        => (use & (ImageUse.Sampled | ImageUse.Grey | ImageUse.Storage | ImageUse.CopySrc | ImageUse.CopyDst)) != 0;
-
-    /// <summary>Attached by a render pass at the colour or depth point.</summary>
-    public static bool IsTarget(this ImageUse use) => (use & (ImageUse.ColorTarget | ImageUse.DepthTarget)) != 0;
-}
-
 /// <summary>An image to create. <see cref="Layers"/> counts whole cubes for the cube kinds; <see cref="D"/> is
 /// the depth of a 3D image and 1 otherwise. Images that name one <see cref="Alias"/> share one allocation: each
 /// starts from nothing when another of them was used since, so none keeps contents past another's use.</summary>

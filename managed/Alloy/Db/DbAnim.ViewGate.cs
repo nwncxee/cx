@@ -30,10 +30,6 @@ internal sealed class ViewGateState
 /// also exempts an object and has no writer but the constructor in the dump, so nothing here reads it.</summary>
 public static unsafe partial class DbAnim
 {
-    /// <summary>How far below an object its shadow can still land, past the object's own height. ponytail: a shadow
-    /// thrown down a taller drop freezes at its edge; the area's height map is the upgrade if a cliff shows it.</summary>
-    private const float ShadowDrop = 5f;
-
     private static ViewGateState _view = new();
 
     /// <summary>Latch the world view for this walk. A view that is not a perspective one stands the gate down, and

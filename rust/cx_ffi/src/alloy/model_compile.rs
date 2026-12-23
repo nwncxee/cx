@@ -9,9 +9,8 @@ use cx_core::formats::mdl_binary_write::{COMPILE_MODE_NONE, parse_headless_compi
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::alloy::model_compile::{
-    HeadlessCompileCb, ModelCompileCb, ModelCompileRustService, is_headless,
-    resolve_model_compiler_dir, set_callback, set_headless, set_headless_callback,
-    write_compiled_mdl,
+    HeadlessCompileCb, ModelCompileCb, ModelCompileRustService, resolve_model_compiler_dir,
+    set_callback, set_headless, set_headless_callback, write_compiled_mdl,
 };
 
 use crate::bytes_from_raw;
@@ -59,21 +58,6 @@ pub unsafe extern "C" fn cxrs_mdl_compile_init(
     set_headless_callback(unsafe { opt_fn::<HeadlessCompileCb>(headless_cb) });
     let mut svc = ModelCompileRustService;
     unsafe { init_rust_service(&mut svc, hooks, frames) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_mdl_compile_set_cb(cb: usize) {
-    set_callback(unsafe { opt_fn::<ModelCompileCb>(cb) });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_mdl_compile_set_headless(active: u8) {
-    set_headless(active != 0);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_mdl_compile_is_headless() -> u8 {
-    u8::from(is_headless())
 }
 
 fn write_headless_plan(
@@ -156,34 +140,6 @@ pub unsafe extern "C" fn cxrs_mdl_compile_detect_headless(
         parse_nul_argv_bytes(raw)
     };
     set_headless(plan.active());
-    write_headless_plan(&plan, out_dir_buf, out_dir_cap, out_models_buf, out_models_cap)
-}
-
-/// Parse NUL-separated process argv bytes (`arg0\0arg1\0...`) via `parse_headless_compile_args`.
-///
-/// Writes `out_dir` (NUL-terminated) into `out_dir_buf` and NUL-separated model names (ending in
-/// an empty entry) into `out_models_buf`, returning the mode constant (`COMPILE_MODE_NONE` = 255
-/// when no headless compile flag is present).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_mdl_compile_parse_args(
-    nul_argv: *const u8,
-    nul_argv_len: usize,
-    out_dir_buf: *mut u8,
-    out_dir_cap: usize,
-    out_models_buf: *mut u8,
-    out_models_cap: usize,
-) -> u8 {
-    if !out_dir_buf.is_null() && out_dir_cap > 0 {
-        unsafe { *out_dir_buf = 0 };
-    }
-    if !out_models_buf.is_null() && out_models_cap > 0 {
-        unsafe { *out_models_buf = 0 };
-    }
-    let raw = unsafe { bytes_from_raw(nul_argv, nul_argv_len) };
-    if raw.is_empty() {
-        return COMPILE_MODE_NONE;
-    }
-    let plan = parse_nul_argv_bytes(raw);
     write_headless_plan(&plan, out_dir_buf, out_dir_cap, out_models_buf, out_models_cap)
 }
 

@@ -278,7 +278,7 @@ pub(crate) fn say_live(sh: &Shared, b: &Backend) {
         gpl_asked: gpu.props.asked.gpl != 0,
         device_fault: gpu.features.device_fault != 0,
         lazy_memory: gpu.props.lazy_memory,
-        scalar_blocks: gpu.props.scalar_block_layout,
+        scalar_blocks: gpu.features.scalar_blocks != 0,
         latency: lat.as_str(),
     };
     let mut line = String::new();
@@ -500,7 +500,7 @@ fn build(
         // EXT capability; the viewport-index feature makes enabling the EXT legal where the device has it
         shader_output_layer: vk::TRUE,
         shader_output_viewport_index: b32(props.viewport_index),
-        // scalar block layout packs the engine block's parallel wind lanes at their own size
+        // the engine block's layout wherever it is on; `DeviceFeatures::scalar_blocks` says so to whoever writes or reads it
         scalar_block_layout: b32(props.scalar_block_layout),
         shader_float16: b32(fp16),
         ..Default::default()
@@ -688,7 +688,8 @@ fn build(
         low_latency: lat_pick,
         device_fault: u8::from(has_fault),
         debug_utils: u8::from(inst.debug_utils),
-        _pad: [0; 2],
+        scalar_blocks: u8::from(on(on12.scalar_block_layout)),
+        _pad: 0,
     };
     let mesh_stages =
         if mesh { (vk::PipelineStageFlags2::TASK_SHADER_EXT | vk::PipelineStageFlags2::MESH_SHADER_EXT).as_raw() } else { 0 };

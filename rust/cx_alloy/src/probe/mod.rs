@@ -1,8 +1,7 @@
 //! The area's IBL probe on Vulkan (`EnvProbe`): the two cubes, the face depth and the SH9 block, the three
 //! compute stages that turn a capture into what the lit stages read, and their recording. The shim
 //! (`managed/Alloy/AlloyRenderer.VkProbe.cs`) keeps the capture's policy and its face draws -- the opaque set and
-//! the dome drawn six times into [`ProbeView::cap`] at [`ProbeView::depth`] -- and compiles the stages Rust
-//! asks for, reflecting each one's set 0 into a [`ProbeLayout`]; this file makes the targets, holds the pipelines
+//! the dome drawn six times into [`ProbeView::cap`] at [`ProbeView::depth`]; this file makes the targets, holds the pipelines
 //! and records the filter after the faces: the box chain down the capture, the GGX levels into the published cube
 //! and the SH9 projection into the block, then the cube handed to the stages that sample it.
 //!
@@ -10,7 +9,10 @@
 
 use cx_core::alloy::pass::probe::{SH_BYTES, SLOT_BOX, SLOT_GGX, SLOT_SH, SLOTS, box_level, chain_groups, mips_of};
 use cx_core::alloy::pass::sky_view::{BLOCK_CAP, block_fits, member_fits};
-use cx_core::graphics::vk::glsl::types::GLSL_PUSH_TAIL_AT;
+use cx_core::graphics::vk::glsl::types::{
+    BIND_SAMPLED, BIND_STORAGE_BLOCK, BIND_STORAGE_IMAGE, BIND_UNIFORM_BLOCK, GLSL_LOOSE_BINDING as LOOSE,
+    GLSL_PUSH_TAIL_AT,
+};
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
 use cx_vk::error::Refusal;
@@ -23,6 +25,7 @@ use cx_vk::types::{
 use bytemuck::{Pod, Zeroable};
 
 use crate::device::{Made, PassDevice, Program, ProgramKind};
+use crate::programs::dispatch::{Offer, note};
 use crate::{encoded, status};
 
 /// The stages' labels, by slot (C# `PipeFeatures.Probe` and what each one is).
@@ -34,7 +37,7 @@ const BLOCK: usize = BLOCK_CAP as usize;
 pub const FOLLOW_REVOKE: u8 = 1;
 pub const FOLLOW_CANCEL: u8 = 2;
 
-/// What one compiled stage declares in set 0 (C# mirror `RustAlloyProbeLayout`): its loose block's size and
+/// What one compiled stage declares in set 0: its loose block's size and
 /// `uOrigin`'s byte offset in it (-1 = not declared), the block's binding, and the bindings of every other
 /// uniform block, sampled image, storage image and storage block. A count past its array makes the pass refuse
 /// the stage.
@@ -63,6 +66,23 @@ pub struct ProbeLayout {
 }
 
 impl ProbeLayout {
+    /// What `o`'s stage declares, counted as [`crate::sky_view::SkyLayout::of`].
+    pub fn of(o: &Offer) -> Self {
+        let at_origin = o.layout.offset(o.declares, "uOrigin");
+        let mut l = Self { block_bytes: o.layout.bytes, at_origin, ..Self::NONE };
+        for d in o.declares.opaques.iter().filter(|d| d.set == 0) {
+            match d.kind {
+                BIND_UNIFORM_BLOCK if d.binding == LOOSE => l.loose_slot = LOOSE as i32,
+                BIND_UNIFORM_BLOCK => note(&mut l.zero_slots, &mut l.zero_n, d.binding),
+                BIND_SAMPLED => note(&mut l.sampled_slots, &mut l.sampled_n, d.binding),
+                BIND_STORAGE_IMAGE => note(&mut l.storage_slots, &mut l.storage_n, d.binding),
+                BIND_STORAGE_BLOCK => note(&mut l.buffer_slots, &mut l.buffer_n, d.binding),
+                _ => {}
+            }
+        }
+        l
+    }
+
     const NONE: Self = Self {
         block_bytes: 0,
         at_origin: -1,

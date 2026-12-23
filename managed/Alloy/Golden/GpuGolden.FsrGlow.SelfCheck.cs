@@ -100,7 +100,7 @@ internal static partial class GpuGolden
                 if (!vk.Upload(glow, 0, 0, MemoryMarshal.AsBytes(layer.AsSpan()))) return float.NaN;
                 var cl = new CommandList("golden glow", 1 << 14, log);
                 PostChainVk.BeginFrame();
-                ImageId held = AlloyRenderer.VkGlowResolveAt(n, vk, cl, glow, depth, GlowRw, GlowRh, Matrix4x4.Identity, n == 0, log);
+                ImageId held = AlloyRenderer.VkGlowResolveAt(n, vk, cl, glow, depth, GlowRw, GlowRh, Matrix4x4.Identity, n == 0);
                 PostChainVk.GlowInput layerIn = held.IsNull ? PostChainVk.GlowInput.Shifted(glow) : PostChainVk.GlowInput.Resolved(held);
                 if (!PostChainVk.Record(vk, cl, hdr, new PostChainVk.SkyInput(cover, Cover: true), layerIn, into, false, full, full, default, log)
                     || !vk.Submit(cl)) { check.Expect(false, "FSR glow: the resolve was refused (logged above)"); return float.NaN; }

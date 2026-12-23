@@ -428,7 +428,7 @@ pub struct OwnedTexMetaPod {
     pub _pad0: u16,
 }
 
-/// Cutout hole/graded-alpha fractions (`OwnedTextures.Stat`).
+/// Cutout hole/graded-alpha fractions.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct OwnedTexStatPod {

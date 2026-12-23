@@ -42,7 +42,7 @@ internal static unsafe partial class Unseen
         string why;
         // its declaration lines first, then the file compiled on its own: a look the lit stage cannot compile costs the whole lit world
         if (Declared(file, out why) is { } look
-            && VulkanToolchain.Compile(VkGlsl.Version + "layout(local_size_x = 1) in;\n" + LookText("#line 1\n" + file) + Probe, LookRef + ".shd", ShaderStage.Compute, out why) != null)
+            && VulkanToolchain.Compile(ShaderStages.Version + "layout(local_size_x = 1) in;\n" + LookText("#line 1\n" + file) + Probe, LookRef + ".shd", ShaderStage.Compute, out why) != null)
         {
             _look.File = file;
             _look.Look = look;

@@ -26,6 +26,12 @@ public static unsafe partial class VulkanToolchain
     /// The Vulkan loader itself is not here: it belongs to the machine, and the Rust toolchain finds it.</summary>
     internal static readonly string[] Libraries = [ShadercLibrary, VmaLibrary];
 
+    /// <summary>Every uniform block that can be is laid out <c>scalar</c> (<c>VK_EXT_scalar_block_layout</c>, core in Vulkan
+    /// 1.2), so an array element costs its own size rather than a whole vec4, and the staged struct follows; <c>std140</c>
+    /// where it is off. <see cref="VkBackend.Adopt"/> sets it as the device opens, from what that device enabled, and it holds
+    /// for the session. Only the self-checks set it otherwise, to try both layouts.</summary>
+    internal static bool ScalarBlocks { get; set; }
+
     /// <summary>The folder the extender was installed into: the one the launcher loaded it from, or the
     /// host's own when nothing says (the Windows proxy, which the game loads from beside nwmain.exe).</summary>
     internal static string InstallFolder =>
@@ -75,6 +81,7 @@ public static unsafe partial class VulkanToolchain
             byte ok;
             fixed (byte* p = folder) ok = VkNative.cxrs_vk_tc_init(p, (nuint)folder.Length);
             _state.Refusal = ok != 0 ? "" : VkNative.Text(&VkNative.cxrs_vk_tc_refusal);
+            RustHost.ProgSetNotice(CX.Alloy.LightmapBake.CompileNotice);
             Volatile.Write(ref _state.Loaded, ok != 0 ? 1 : 2);
         }
         // shaderc and the module cache need no Vulkan loader: the folder is named whatever else was refused
@@ -97,10 +104,16 @@ public static unsafe partial class VulkanToolchain
     internal static byte[]? CompileOffThread(string source, string name, ShaderStage kind, out string error)
         => CompileCore(source, name, kind, notify: false, out error);
 
-    private static byte[]? CompileCore(string source, string name, ShaderStage kind, bool notify, out string error)
+    /// <summary>The toolchain and its cache folder are named to Rust: ahead of a compile, here or by Rust itself.</summary>
+    internal static void Prepare()
     {
         Init();
         SyncCacheDir();
+    }
+
+    private static byte[]? CompileCore(string source, string name, ShaderStage kind, bool notify, out string error)
+    {
+        Prepare();
         byte[] src = Encoding.UTF8.GetBytes(source), label = Encoding.UTF8.GetBytes(name);
         IntPtr r = CompileNative(src, label, kind, notify);
         // A stage no cache holds comes back uncompiled with a notice owed: the notice goes up before the compile.
@@ -117,7 +130,7 @@ public static unsafe partial class VulkanToolchain
 
     /// <summary>Moves the names of the damaged files the Rust toolchain threw away into <see cref="CacheFile"/>'s
     /// tally, which says them in its one line. Allocates nothing when there are none.</summary>
-    private static void DrainCacheDamage()
+    internal static void DrainCacheDamage()
     {
         const int cap = 1024;
         byte* buf = stackalloc byte[cap];
@@ -159,9 +172,8 @@ public static unsafe partial class VulkanToolchain
         if (VkNative.cxrs_vk_tc_take_notices() != 0) CX.Alloy.LightmapBake.CompileNotice();
     }
 
-    /// <summary>Compiles every uncached stage in <paramref name="stages"/> in parallel across CPU worker threads into
-    /// the Rust toolchain's resident cache (which also writes each module file), so later <see cref="Compile"/>
-    /// calls hit at once. Rust says which stages miss; no-op when none does.</summary>
+    /// <summary>Has Rust compile every uncached stage in <paramref name="stages"/> across the CPUs into its resident cache
+    /// (which also writes each module file), so later <see cref="Compile"/> calls hit at once. The game's thread.</summary>
     internal static void PrecompileBatch(ReadOnlySpan<(string Source, string Name, ShaderStage Kind)> stages)
     {
         if (stages.Length == 0) return;
@@ -185,28 +197,7 @@ public static unsafe partial class VulkanToolchain
                     Name = namePins[i].AddrOfPinnedObject(), NameLen = (nuint)name.Length, Kind = (byte)s.Kind,
                 };
             }
-            var missed = new byte[n];
-            uint count;
-            fixed (VkNative.StageSourceFfi* p = all)
-            fixed (byte* m = missed)
-                count = VkNative.cxrs_vk_tc_precompile_misses(p, (nuint)n, m);
-            if (count == 0) return;
-            var todo = new VkNative.StageSourceFfi[count];
-            for (int i = 0, k = 0; i < n && k < todo.Length; i++) if (missed[i] != 0) todo[k++] = all[i];
-            CX.Alloy.LightmapBake.CompileNotice();
-            int workers = Math.Max(1, RustHost.P16TcPrecompileWorkers(todo.Length, Environment.ProcessorCount));
-            if (workers == 1) PrecompileShare(todo, 0, 1);
-            else
-            {
-                var threads = new Thread[workers];
-                for (int w = 0; w < workers; w++)
-                {
-                    int share = w;
-                    threads[w] = new Thread(() => PrecompileShare(todo, share, workers)) { Name = $"cx-shaderc-{w}", IsBackground = true };
-                    threads[w].Start();
-                }
-                for (int w = 0; w < workers; w++) threads[w].Join();
-            }
+            fixed (VkNative.StageSourceFfi* p = all) VkNative.cxrs_prog_precompile(p, (nuint)n, (uint)Environment.ProcessorCount);
         }
         finally
         {
@@ -216,17 +207,6 @@ public static unsafe partial class VulkanToolchain
                 if (namePins[k].IsAllocated) namePins[k].Free();
             }
         }
-    }
-
-    /// <summary>Every <paramref name="of"/>-th stage from <paramref name="share"/>, compiled into the Rust resident cache in
-    /// one <c>cxrs_vk_tc_precompile</c> call. Runs on a precompile worker; the caller keeps the strings pinned.</summary>
-    private static void PrecompileShare(VkNative.StageSourceFfi[] todo, int share, int of)
-    {
-        int n = (todo.Length - share + of - 1) / of;
-        if (n <= 0) return;
-        var mine = new VkNative.StageSourceFfi[n];
-        for (int k = 0, i = share; k < n; k++, i += of) mine[k] = todo[i];
-        fixed (VkNative.StageSourceFfi* p = mine) VkNative.cxrs_vk_tc_precompile(p, (nuint)n);
     }
 
     /// <summary>Returns cached SPIR-V bytes for (<paramref name="source"/>, <paramref name="kind"/>) without compiling,
@@ -249,31 +229,6 @@ public static unsafe partial class VulkanToolchain
         fixed (byte* s = src) len = VkNative.cxrs_vk_tc_cache_path(s, (nuint)src.Length, (byte)kind, buf, cap);
         return len <= cap ? VkNative.Utf8(buf, len) : "";
     }
-
-    /// <summary>True when <paramref name="source"/> contains a preprocessor <c>#include</c> directive outside GLSL
-    /// line and block comments. Every CX and hosted-engine include must be resolved before reaching shaderc.</summary>
-    internal static bool HasUnresolvedInclude(ReadOnlySpan<char> source)
-        => RustHost.P16TcHasUnresolvedInclude(source);
-
-    /// <summary>True iff packed Vulkan API version <paramref name="api"/> is at least <c>major.minor.patch</c>.</summary>
-    internal static bool VersionAtLeast(uint api, uint major, uint minor, uint patch = 0)
-        => RustHost.P16TcVersionAtLeast(api, major, minor, patch);
-
-    /// <summary>GL-style vendor label for PCI <paramref name="vendorId"/> (<c>0x10DE</c>/<c>0x1002</c>/<c>0x8086</c>).</summary>
-    internal static string VendorName(uint vendorId) => RustHost.P16TcVendorLabel(vendorId);
-
-    /// <summary>Physical device preference rank (discrete &gt; integrated &gt; virtual &gt; other).</summary>
-    internal static int DeviceRank(uint deviceType) => RustHost.P16TcDeviceRank(deviceType);
-
-    /// <summary>True iff two 16-byte Vulkan device UUID spans match byte-for-byte.</summary>
-    internal static bool UuidMatches(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b) => RustHost.P16TcUuidMatches(a, b);
-
-    /// <summary>Score a candidate physical device (<c>-1</c> when ineligible; UUID match outranks non-match).</summary>
-    internal static int ScoreDevice(uint deviceType, uint apiVersion, bool uuidMatched, bool hasRequired)
-        => RustHost.P16TcScoreDevice(deviceType, apiVersion, uuidMatched, hasRequired);
-
-    /// <summary>True iff <paramref name="bytes"/> carries a valid SPIR-V 1.6 module header.</summary>
-    internal static bool SpirvHeaderValid(ReadOnlySpan<byte> bytes) => RustHost.P16TcSpirvHeaderValid(bytes);
 
     /// <summary>The Rust toolchain's resident module for this stage, or null on a miss.</summary>
     private static byte[]? TryCachedNative(string source, ShaderStage kind)

@@ -647,26 +647,6 @@ public sealed unsafe partial class AlloyRenderer
             System.Threading.Volatile.Write(ref _pltCache.Entry[recipe], 0UL);
     }
 
-    /// <summary>Does any slot of this recipe resolve through the PLT shader? Cached per recipe and stamped with
-    /// <see cref="_stageTexSerial"/> (and invalidated on dynamic recipe mutation) so workers avoid looping 12 slots.</summary>
-    private static bool DbPartHasPlt(int recipe)
-    {
-        if ((uint)recipe < (uint)DrawRecipe.Max)
-        {
-            ulong tag = (ulong)(uint)_stageTexSerial << 2;
-            ulong e = System.Threading.Volatile.Read(ref _pltCache.Entry[recipe]);
-            if ((e & ~3UL) == tag && (e & 3UL) != 0)
-                return (e & 3UL) == 2UL;
-            bool has = false;
-            for (int s = 0; s < DrawRecipe.TexSlots; s++)
-                if (DrawRecipe.TexIsPlt(recipe, s)) { has = true; break; }
-            System.Threading.Volatile.Write(ref _pltCache.Entry[recipe], tag | (has ? 2UL : 1UL));
-            return has;
-        }
-        for (int s = 0; s < DrawRecipe.TexSlots; s++) if (DrawRecipe.TexIsPlt(recipe, s)) return true;
-        return false;
-    }
-
     /// <summary>Single-pass 16-float matrix motion classifier matching <c>cx_core::alloy::renderer_scene::move_levels</c>:
     /// computes caster/mover steps, guards non-finite entries, and detects >50m teleports so <c>prev</c> snaps cleanly.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

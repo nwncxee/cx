@@ -5,7 +5,7 @@ use vstd::prelude::*;
 // Constants (Verus-verified)
 // ===========================================================================
 
-/// Maximum resolved character length of a content stage (`ContentStage.MaxStageChars`).
+/// Maximum resolved character length of a content stage.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const AC_MAX_STAGE_CHARS: usize = 1 << 19;
 
@@ -17,11 +17,11 @@ pub const AC_MAX_LANES: usize = 1024;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const AC_SKY_MAX_LANES: usize = 64;
 
-/// Engine 16-character ResRef ceiling (`ContentStage.ResRefChars`).
+/// Engine 16-character ResRef ceiling.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const AC_RESREF_CHARS: usize = 16;
 
-/// Include nesting and count ceilings (`ContentStage.MaxDepth`, `ContentStage.MaxIncludes`).
+/// Include nesting and count ceilings.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const AC_MAX_INCLUDE_DEPTH: usize = 8;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -37,7 +37,7 @@ pub const PARAM_BOOL: u8 = 2;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const PARAM_VEC4: u8 = 3;
 
-/// PBR map slot bit flags (`ContentStage.MapSlotBits`).
+/// PBR map slot bit flags.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAP_BIT_NORMAL: u32 = 1;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -289,7 +289,7 @@ pub struct BuildVersion {
     pub revision: i32,
 }
 
-/// Extracted stage facts from flat stage text (`ContentStage.TranslateText`).
+/// Extracted stage facts from flat stage text.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub struct StageFacts {
@@ -338,7 +338,7 @@ pub struct SpliceMarkerSpan {
     pub partner_len: u32,
 }
 
-/// Library region replacement span (`ContentPrograms.WithRegion`).
+/// Library region replacement span.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub struct LibRegionSpan {

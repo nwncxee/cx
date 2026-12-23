@@ -1,7 +1,6 @@
 //! Order-independent transparency's C ABI (`cx_alloy::oit`), for the shim's `AlloyRenderer.VkOit`: arming the
 //! composite, recording it (fused compute or one graphics pass with the reactive mask beside), and the foliage's
-//! light walk. The programs load through `cxrs_alloy_program_load_reflected` and `cxrs_alloy_program_load` (pass
-//! `cx_alloy::PASS_OIT`).
+//! light walk. The programs load through `cxrs_prog_load` (pass `cx_alloy::PASS_OIT`).
 //!
 //! **Thread:** every export is the game thread's.
 

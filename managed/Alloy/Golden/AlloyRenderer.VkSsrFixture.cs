@@ -20,7 +20,7 @@ public sealed unsafe partial class AlloyRenderer
         Lighting.Ssr.V = true;
         try
         {
-            bool ok = VkEnsure(vk, w, h, log) && VkSsrArm(vk, w, h, gbuf: true, viz: 0, log);
+            bool ok = VkEnsure(vk, w, h, log) && VkSsrArm(vk, w, h, gbuf: true, viz: 0);
             hdr = ok ? _vkc.Hdr : default;
             depth = ok ? _vkc.Depth : default;
             return ok;

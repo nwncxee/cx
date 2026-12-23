@@ -12,101 +12,16 @@ internal static class Follow
 {
     private const float Deg = MathF.PI / 180f;
     private const float MaxLag = 7f * Deg;
-    private const float ForearmShare = 0.5f;
     private const float SteadyShare = 0.6f;
     private const float MaxSteady = 12f * Deg;
-    private const float MinLag = 1e-3f;
-    private const float ShownLag = 0.5f * Deg;
-    private const int TorsoBone = 6;
-
-    internal static int Trailed
-    {
-        get => RustHost.AnimFollowTrailed();
-        set => RustHost.AnimFollowSetTrailed(value);
-    }
-
-    internal static bool Step(ref PoseService.Slot s, int anim, bool gated, bool reset, float scale, float dt)
-    {
-        bool known = s.FixKnown && !reset && dt > 0f;
-        s.FixKnown = !reset;
-        Vector3 fixRate = known ? (s.TorsoFix - s.TorsoFixWas) / dt : Vector3.Zero;
-        s.TorsoFixWas = s.TorsoFix;
-        s.TorsoFix = Vector3.Zero;
-        Vector3 spin = fixRate + new Vector3(0f, 0f, s.PathRate);
-        bool write = false;
-        if (!AnimKnobs.Follow.V && s.FollowW < MinLag)
-        {
-            s.TorsoSpin = spin;
-            s.ArmR = s.ArmRV = s.ArmL = s.ArmLV = Vector3.Zero;
-            s.FollowW = 0f;
-            s.FollowWV = 0f;
-        }
-        else
-        {
-            bool live = AnimKnobs.Follow.V && !gated && Transition.Movement(anim);
-            Advance(ref s, spin, new Vector3(-s.Speed * s.PathRate, s.Cue, 0f) / scale, live, reset, dt);
-            write = s.FollowW > MinLag;
-        }
-        if (!write || reset) s.HeadKnown = false;
-        return write;
-    }
 
     internal static void Advance(ref PoseService.Slot s, Vector3 spin, Vector3 accel, bool live, bool reset, float dt)
         => RustHost.AnimFollowAdvance(
             spin, accel, live, reset, dt,
             ref s.TorsoSpin, ref s.ArmR, ref s.ArmRV, ref s.ArmL, ref s.ArmLV, ref s.FollowW, ref s.FollowWV);
 
-    internal static void Trail(ref Vector3 x, ref Vector3 v, Vector3 dw, Vector3 accel, Vector3 pivot, Vector3 hang, float dt)
-        => RustHost.AnimFollowTrail(ref x, ref v, dw, accel, pivot, hang, dt);
-
-    internal static void Measure(ref PoseService.Slot s, IntPtr torso)
-    {
-        if (torso == IntPtr.Zero) return;
-        s.TorsoFix = Log(Local(torso) * Quaternion.Conjugate(s.Out[TorsoBone]));
-    }
-
-    internal static void Write(ref PoseService.Slot s, in PoseService.Bones b, Vector3 fwdH, Vector3 right, float dt)
-    {
-        if (b.Torso == IntPtr.Zero) return;
-        World(b.Torso, out _, out Quaternion qt);
-        float w = Math.Clamp(s.FollowW, 0f, 1f);
-        Arm(b.Torso, qt, b.RBicep, b.RForearm, s.ArmR * w, fwdH, right);
-        Arm(b.Torso, qt, b.LBicep, b.LForearm, s.ArmL * w, fwdH, right);
-        float head = 0f;
-        if (b.Neck != IntPtr.Zero && b.Head != IntPtr.Zero && Parent(b.Neck) == b.Torso && Parent(b.Head) == b.Neck)
-        {
-            Quaternion facing = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.Atan2(-fwdH.X, fwdH.Y));
-            Quaternion qn = qt * Local(b.Neck), pose = Quaternion.Conjugate(facing) * qn * Local(b.Head);
-            if (!s.HeadKnown) { s.HeadQ = pose; s.HeadV = Vector3.Zero; s.HeadKnown = true; }
-            Vector3 lag = Steady(ref s.HeadQ, ref s.HeadV, pose, dt) * (w * SteadyShare);
-            Turn(b.Head, qn, Exp(Vector3.Transform(lag, facing)));
-            head = lag.Length();
-        }
-        if (MathF.Max(w * MathF.Max(s.ArmR.Length(), s.ArmL.Length()), head) > ShownLag)
-            RustHost.AnimFollowAddTrailed();
-    }
-
     internal static Vector3 Steady(ref Quaternion q, ref Vector3 v, Quaternion pose, float dt)
         => RustHost.AnimFollowSteady(ref q, ref v, pose, dt);
-
-    private static void Arm(IntPtr torso, Quaternion qt, IntPtr bicep, IntPtr forearm, Vector3 lag, Vector3 fwdH, Vector3 right)
-    {
-        if (bicep == IntPtr.Zero || Parent(bicep) != torso) return;
-        Quaternion qb = Turn(bicep, qt, InWorld(lag, fwdH, right));
-        if (forearm != IntPtr.Zero && Parent(forearm) == bicep) Turn(forearm, qb, InWorld(lag * ForearmShare, fwdH, right));
-    }
-
-    private static Quaternion Turn(IntPtr part, Quaternion qp, Quaternion r)
-    {
-        Quaternion q = Quaternion.Normalize(r * qp * Local(part));
-        SetLocal(part, Quaternion.Conjugate(qp) * q);
-        return q;
-    }
-
-    private static Quaternion InWorld(Vector3 lag, Vector3 fwdH, Vector3 right)
-        => RustHost.AnimFollowInWorld(lag, fwdH, right);
-
-    private static IntPtr Parent(IntPtr part) => PoseRig.Parent(part);
 
     internal static bool SelfCheck()
     {

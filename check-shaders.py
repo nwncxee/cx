@@ -16,7 +16,7 @@ Composition is not written down here. Every stage is a `managed/Alloy/Shaders/*.
 `#include` lines name the libraries it is built from (#707), and this script compiles those same
 files -- the ones the extender embeds -- so a stage checked here is the stage that ships, by
 construction. Only program *linkage* -- which stages link together, including the depth-only ones
-that have no resref -- lives below. `ShaderResource.Tokens`' sizing tokens are expanded with
+that have no resref -- lives below. The sizing tokens (`cx_core::alloy::shader::tokens`) are expanded with
 stand-in values, since only the shapes matter here.
 
 Why a second copy of a composition is never tolerable: a `CxDraw` record layout that lives in C#
@@ -25,7 +25,7 @@ stale copies read every draw out of a neighbour's slot and the world went black.
 now, and nothing here restates one either.
 
 The audit at the end is the other half of that: every `ShaderSource.Get("x.glsl")` in C# names a
-file that exists, and every file is reached by something. A typo'd name is otherwise a stage that
+file that exists, and every file is reached by something in C# or Rust. A typo'd name is otherwise a stage that
 composes to nothing, on a machine that reaches that feature.
 
 Needs glslangValidator (Arch: `glslang`); the module validation and the material pass also need
@@ -33,6 +33,7 @@ spirv-val and spirv-opt/spirv-dis (Arch: `spirv-tools`), and skip themselves wit
 they are absent.
 """
 import atexit
+import concurrent.futures
 import os
 import re
 import shutil
@@ -43,7 +44,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SHADERS = os.path.join(ROOT, "managed/Alloy/Shaders")
 MANAGED = os.path.join(ROOT, "managed")
-# ShaderResource.Tokens' sizing tokens. Any legal value compiles the same shapes.
+# The sizing tokens of cx_core::alloy::shader::tokens. Any legal value compiles the same shapes.
 TOKENS = {"$CAP$": "128", "$SORT$": "32", "$DYNSPH$": "4", "$CUBES$": "64", "$GROUP$": "8", "$SRGB$": "2.2", "$BAND$": "45.0, 0.0667", "$AA$": "3",
           # #352: the hosted post chain built with sharpen + vibrance on (the two hosted option bits), high quality
           "$POSTMASK$": "9", "$SQM$": "2"}
@@ -53,18 +54,18 @@ WX_REC_CAP = 1 << int(re.search(r"VkWxRecCap = 1 << (\d+);", open(os.path.join(o
 INCLUDE = re.compile(r'^\s*#include\s+"([^"]+\.glsl)"\s*$')
 GET = re.compile(r'ShaderSource\.Get\("([^"]+)"\)')
 RESREF = re.compile(r'"(cx_\w+)"')
-# A file is reached when C# names it, whether it hands the name straight to ShaderSource.Get or to a helper
+# A file is reached when C# or Rust names it, whether it hands the name straight to ShaderSource.Get or to a helper
 # that does (GuiPassVk.Text, say), so reachability reads the quoted file name itself.
 NAMED = re.compile(r'"(cx_\w+\.glsl)"')
 AUDIT_PASS = re.compile(r"^\s*#pragma\s+cx_pass\s+(?:once|frame)\s+(cx_\w+)\s")
 
 # --- the SPIR-V compile -------------------------------------------------------------------------------------
-# The runtime hands each stage to shaderc for one Vulkan environment, after VkGlsl has rewritten the text; the
+# The runtime hands each stage to shaderc for one Vulkan environment, after the translator has rewritten the text; the
 # numbers that say which environment and where the bindless array sits are read off that code so the two cannot
 # drift: the environment off cx_vk's shaderc toolchain, which makes the compile, the rest off the C# beside it.
 # Offline the same text goes through glslangValidator's Vulkan target: its relaxed rules gather a
-# stage's loose uniforms into one block, as VkGlsl's own CxLoose block does, and --amb/--aml stand in for the
-# sampler units and varying locations VkGlsl hands shaderc. A module the compiler accepts is then validated.
+# stage's loose uniforms into one block, as the translator's own CxLoose block does, and --amb/--aml stand in for the
+# sampler units and varying locations the translator hands shaderc. A module the compiler accepts is then validated.
 # What only a device can answer -- a pipeline refused at creation -- is VkBackend.SelfCheck.Stage's job, which
 # ./run-demo.sh runs.
 VK_TOOLCHAIN_CS = os.path.join(MANAGED, "Graphics/Vulkan/VulkanToolchain.cs")
@@ -78,8 +79,19 @@ VK_ENV = "vulkan" + _VK_ENV.expand(r"\1.\2")
 VK_UNIFORM_BASE, VK_STORAGE_BASE, VK_IMAGE_BASE = (
     re.search(r"UniformBase = (\d+), StorageBase = (\d+), ImageBase = (\d+)", _VK_SRC).groups())
 VK_BINDLESS_SET = re.search(r"BindlessSet = (\d+)", _VK_SRC).group(1)
-VK_BINDLESS_ARRAY = re.search(r'BindlessArray = "(\w+)"',
-                              open(os.path.join(MANAGED, "Graphics/Vulkan/VkGlsl.cs")).read()).group(1)
+# The GLSL translator (cx_core::graphics::vk::glsl): its names and constants, read out of it so the offline text is the one
+# the runtime compiles.
+_VK_GLSL_SRC = "".join(open(os.path.join(ROOT, "rust/cx_core/src/graphics/vk/glsl", f)).read() for f in ("translator.rs", "types.rs"))
+
+
+def _vk_glsl(pattern):
+    m = re.search(pattern, _VK_GLSL_SRC)
+    if m is None:
+        sys.exit(f"rust/cx_core/src/graphics/vk/glsl: nothing matches {pattern}, which the offline compile takes a name from")
+    return m.group(1)
+
+
+VK_BINDLESS_ARRAY = _vk_glsl(r'"layout\(set = \{\}, binding = 0\) uniform sampler2D (\w+)\[\]')
 VK_FLAGS = ["-V", "--target-env", VK_ENV, "-R", "--amb", "--aml",
             "--sub", VK_UNIFORM_BASE, "--sbb", VK_STORAGE_BASE, "--sib", VK_IMAGE_BASE]
 VK_BINDLESS_EXT = re.compile(r"^[ \t]*#extension\s+GL_ARB_bindless_texture\b[^\n]*\n?", re.M)
@@ -89,24 +101,22 @@ VK_BUILTINS = ((r"\bgl_DrawID\b", "gl_DrawIDARB"), (r"\bgl_BaseInstance\b", "gl_
                (r"\bgl_InstanceID\b", "(gl_InstanceIndex - gl_BaseInstanceARB)"))
 
 
-# The macro a block whose layout follows the device takes its qualifier from (VkGlsl.LayoutMacro).
-VK_LAYOUT_MACRO = "CX_ENGBLK"
+# The macro a block whose layout follows the device takes its qualifier from.
+VK_LAYOUT_MACRO = _vk_glsl(r'const LAYOUT_MACRO: &str = "(\w+)"')
 
-# The diagnostic-view selector, read out of VkGlsl so the offline text is the one the runtime compiles: the
-# block carries it under its own name and the name the stages use is a macro over a specialization constant.
-_VK_GLSL_SRC = open(os.path.join(MANAGED, "Graphics/Vulkan/VkGlsl.cs")).read()
-VK_VIZ, VK_VIZ_MEMBER, VK_VIZ_ON = re.search(
-    r'VizUniform = "(\w+)", VizMember = "(\w+)", VizOn = "(\w+)"', _VK_GLSL_SRC).groups()
-VK_VIZ_CONSTANT = re.search(r"VizOnConstant = (\d+)", _VK_GLSL_SRC).group(1)
+# The diagnostic-view selector: the block carries it under its own name and the name the stages use is a macro over a
+# specialization constant.
+VK_VIZ, VK_VIZ_MEMBER, VK_VIZ_ON = (_vk_glsl(rf'const VIZ_{n}: &str = "(\w+)"') for n in ("UNIFORM", "MEMBER", "ON"))
+VK_VIZ_CONSTANT = _vk_glsl(r"GLSL_VIZ_ON_CONST: u32 = (\d+)")
 VK_VIZ_DECL = re.compile(rf"\buniform\s+int\s+{VK_VIZ}\s*;")
 VK_VIZ_REDEFINE = re.compile(rf"^[ \t]*#define[ \t]+{VK_VIZ}\b", re.M)
 
 
 def vk_text(src, layout="scalar"):
-    """Mirrors VkGlsl: every `sampler2D(handle)` construction as an index into the bindless sampler array, the
+    """Mirrors the translator: every `sampler2D(handle)` construction as an index into the bindless sampler array, the
     extension line that declared handles gone, the draw and vertex built-ins in Vulkan's spellings, and a block
     whose layout follows the device resolved to `layout` -- scalar, as a device offering scalarBlockLayout
-    resolves it, or std140, where VkGlsl injects nothing and the text's own #ifndef answers."""
+    resolves it, or std140, where the translator injects nothing and the text's own #ifndef answers."""
     out, at, s = [], 0, VK_BINDLESS_EXT.sub("", src)
     for m in VK_CONSTRUCT.finditer(s):
         if m.start() < at:
@@ -181,12 +191,26 @@ def cs_sources():
                 yield os.path.join(base, f)
 
 
+def rust_sources():
+    """The Rust that makes programs, its tests left out: a file only a test names is reached by nothing."""
+    for crate in ("cx_core", "cx_alloy"):
+        for base, _, files in os.walk(os.path.join(ROOT, "rust", crate, "src")):
+            for f in sorted(files):
+                if f.endswith(".rs") and "tests" not in f and "tests" not in base:
+                    yield os.path.join(base, f)
+
+
 def audit(g):
     """Every name C# asks ShaderSource for exists, and every file is reached by something."""
     named, resrefs, literals = set(), set(), set()
     for p in cs_sources():
         text = open(p).read()
         named.update(GET.findall(text))
+        resrefs.update(RESREF.findall(text))
+        literals.update(NAMED.findall(text))
+    # a program of Rust's table names its stages with the extension or without
+    for p in rust_sources():
+        text = open(p, encoding="utf-8").read().split("#[cfg(test)]\nmod tests {")[0]
         resrefs.update(RESREF.findall(text))
         literals.update(NAMED.findall(text))
     included = {m.group(1) for f in g
@@ -204,7 +228,7 @@ def audit(g):
     for f in sorted(files - named - literals - included):
         if f[:-5] in resrefs:
             continue
-        print(f"audit: {f} is not included, named from C# or an overridable resref -- dead text"); bad = 1
+        print(f"audit: {f} is not included, named from C# or Rust or an overridable resref -- dead text"); bad = 1
     print(f"audit: {len(files)} embedded .glsl, {len(named)} named from C#, {len(included)} included"
           + (" -- ok" if not bad else ""))
     return bad
@@ -267,8 +291,8 @@ def read_shd(name):
     return open(hit).read() if hit else None
 
 
-# Mirrors VanillaShader.MaxDepth: an include that many files deep is dropped, not followed.
-INCLUDE_DEPTH = int(re.search(r"const int MaxDepth = (\d+)", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "managed/Alloy/Core/VanillaShader.cs")).read()).group(1))
+# Read off the runtime's include walk: an include that many files deep is dropped, not followed.
+INCLUDE_DEPTH = int(re.search(r"const MAX_DEPTH: usize = (\d+);", open(os.path.join(ROOT, "rust/cx_core/src/alloy/shader/content.rs")).read()).group(1))
 
 
 def expand(text, done, g, depth=0, read=read_shd, standard=STANDARD):
@@ -797,7 +821,7 @@ def programs(g):
            for t, d, n in (("float", "", 1), ("float", "", 2), ("uint", "#define CX_READBACK_UINT 1\n", 1), ("uint", "#define CX_READBACK_UINT 1\n", 4))},
         "grass blades": (g["cx_gblade_vs"], g["cx_gblade_fs"]),
         # the depth and velocity variants compile the vertex light rig out (GrassField.UnlitOn), and the velocity
-        # arm in (GrassField.MotionOn), as GrassField.VkDepthTexts makes them
+        # arm in (GrassField.MotionOn), as the program table's grass depth entries make them
         "grass blade depth": (define(g["cx_gblade_vs"], "CX_GRASS_UNLIT 1"), g["cx_gblade_df"]),
         "grass motion vectors": (define(define(g["cx_grass_vs"], "CX_GRASS_UNLIT 1"), "CX_MOTION 1"), define(g["cx_grassdepth_f"], "CX_MOTION 1")),
         "grass blade motion vectors": (define(define(g["cx_gblade_vs"], "CX_GRASS_UNLIT 1"), "CX_MOTION 1"), define(g["cx_gblade_df"], "CX_MOTION 1")),
@@ -1830,9 +1854,10 @@ def main():
     validate = shutil.which("spirv-val") is not None
     if not validate:
         print("spirv-val: SKIPPED -- not installed (Arch: spirv-tools); modules are compiled, not validated")
-    with tempfile.TemporaryDirectory() as tmp:
-        for name, stages in progs.items():
-            err = check_program(name, stages, tmp, validate)
+    with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        # each check waits on a glslang process, so threads are enough; the report keeps the table's order
+        errs = pool.map(lambda p: check_program(*p, tmp, validate), progs.items())
+        for (name, stages), err in zip(progs.items(), errs):
             stub = with_override_stubs(stages) if err is not None and name not in strict else stages
             if stub != stages and check_program(name, stub, tmp, validate) is None:
                 print(f"{name}: ok (fallback: the content inc_target.shd does not compile here, so Alloy's shape draws, "

@@ -124,49 +124,7 @@ internal static unsafe class PoseRig
         return true;
     }
 
-    /// <summary><c>Gob::GetAdjustedScale</c>: the seam's own answer in DB mode.</summary>
-    internal static float Scale(IntPtr gob, GobGetAdjustedScaleFn engine)
-    {
-        if (!Db) return engine(gob);
-        DbId o = Obj(gob);
-        return o.IsNull ? 0f : ObjectBridge.ObjectAdjustedScale?.Invoke(o) ?? SceneDb.ObjScale[o.Index];
-    }
-
-    internal static Vector3 Position(IntPtr gob)
-    {
-        if (!Db) return new Gob(gob).Position;
-        DbId o = Obj(gob);
-        return o.IsNull ? default : SceneDb.ObjPos[o.Index];
-    }
-
-    /// <summary>In the view volume. ponytail: DB mode has no per-object cull flag the layer can read, so every
-    /// body inside <c>anim.distance</c> counts; the upgrade is the feed's visible set.</summary>
-    internal static bool InView(IntPtr gob) => Db ? !Obj(gob).IsNull : new Gob(gob).InView != 0;
-
-    internal static bool InScene(IntPtr gob, IntPtr scene)
-    {
-        if (!Db) return new Gob(gob).Scene == scene;
-        DbId o = Obj(gob), s = Facade.SceneId(scene);
-        return !o.IsNull && !s.IsNull && SceneDb.ObjScene[o.Index].Value == s.Value;
-    }
-
-    /// <summary>The engine's live look-at on the body, not yet finished.</summary>
-    internal static bool LookingAt(IntPtr gob)
-    {
-        if (Db) return DbAnim.LookingAt(Obj(gob));
-        LookAtAnimation look = new Gob(gob).LookAt;
-        return !look.IsNull && look.Finished == 0;
-    }
-
-    /// <summary>Every bone the body's part range names by <paramref name="rig"/>'s names, first match wins. DB mode
-    /// scans the range by node name.</summary>
-    internal static void FindBones(IntPtr gob, IntPtr root, byte[][] rig, ref PoseService.Bones bones)
-    {
-        if (!Db) { PoseService.FindBones(root, rig, ref bones, 0); return; }
-        FindBones(Obj(gob), rig, ref bones);
-    }
-
-    /// <inheritdoc cref="FindBones(IntPtr, IntPtr, byte[][], ref PoseService.Bones)"/>
+    /// <summary>Find <paramref name="rig"/>'s bones among <paramref name="o"/>'s own parts by node name, first match wins.</summary>
     internal static void FindBones(DbId o, byte[][] rig, ref PoseService.Bones bones)
     {
         if (o.IsNull) return;
@@ -284,17 +242,6 @@ internal readonly unsafe struct RunRef
     /// <summary>The run's identity across frames: the <c>AnimRun*</c>, or in DB mode the animation it plays
     /// (pool slots shift as runs come and go, so a slot is no identity).</summary>
     public long Id => _d != 0 ? DbKey : (long)_e;
-
-    /// <summary>The animation the run plays, as a key: its <c>Animation*</c>, or the DB animation's identity.</summary>
-    public long AnimKey
-    {
-        get
-        {
-            if (_d != 0) return DbKey;
-            Animation a = new AnimRun(_e).Animation;
-            return (long)a.Ptr;
-        }
-    }
 
     private long DbKey
     {

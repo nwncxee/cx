@@ -448,7 +448,7 @@ What that sweep measured on an RTX 3070 under layer 1.4.341: sync validation cat
 dropped timeline wait and the dropped release barrier, and for the acquire and the release it is the only
 thing that does -- `run-demo.sh` passes on both. Two do not trip their pass. The missing order between repeat
 fills of one buffer leaves the layer silent and the transfer golden still reads the later fill, so nothing
-holds that order on this hardware. The bindless-guard mutant is caught by `VkGlsl.SelfCheck`, which reads the
+holds that order on this hardware. The bindless-guard mutant is caught by the translator's own tests (`cx_core::graphics::vk::glsl`), which read the
 emitted text before any GPU work, so GPU-assisted validation still has no control of its own: that wants a
 mutant which leaves the translated text alone and reads past the table at runtime.
 

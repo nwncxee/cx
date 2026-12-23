@@ -1,6 +1,6 @@
 //! Phase 17 Slice 2 (`alloy_core_p17`) C ABI exports and Miri alignment-guard tests for
 //! `cx_core::alloy_core_stages`:
-//! - `ContentStage` / `ContentStage.Split` / `ContentStage.Text`
+//! - `ContentStage`: the build version and the stock shape
 //! - `VanillaShader`
 //! - `ContentPrograms`
 //! - `WorldImpulses`
@@ -13,20 +13,12 @@ use core::mem::{ManuallyDrop, size_of};
 
 use cx_core::alloy::core::{
     BlastOutcome, BuildVersion, ContentPairFlags, ContentPairVerdict, ContentSettlePlan,
-    HeavyWaveReq, IMP_MAX_SLOTS, ImpulseBlockRaw, IncludeSpan, LibRegionSpan, PassOrderResult,
-    SpliceMarkerSpan, StageFacts, WaveEnvelopeOut, WorldImpulsesCore, ac_alloy_branch,
-    ac_blank_comments, ac_block_safe, ac_brace_delta, ac_content_grow_cap, ac_content_pair_hash,
-    ac_content_pair_verdict, ac_content_settle_plan, ac_content_slot_of_feat,
-    ac_content_twin_mask, ac_defined_cx_mask, ac_depth_safe, ac_edge_cache_should_clear,
-    ac_epoch_bump, ac_find_lib_region, ac_flare_safe, ac_gl_depth, ac_has_main_out, ac_has_splice,
-    ac_imp_count_live, ac_imp_model_hash, ac_imp_wave_envelope, ac_include_allowed,
-    ac_indexed_rewrite, ac_is_stock_pair, ac_join_clauses, ac_keeps_alpha, ac_keyholing_value,
-    ac_main_text_transform, ac_map_slot_bits, ac_own_copies, ac_parse_build_version,
-    ac_parse_include_line, ac_parse_splice_marker, ac_pass_id_of_name, ac_pass_safe,
-    ac_pinned_end_step, ac_record_safe, ac_slot_safe, ac_split_main, ac_stage_branch,
-    ac_stage_facts, ac_stock_shaped, ac_strip_comments_to_space, ac_strip_directives,
-    ac_strip_line_comments, ac_to_working_colour, ac_unshadow, ac_validate_pass_order,
-    ac_validate_stub, ac_writes_alpha,
+    HeavyWaveReq, IMP_MAX_SLOTS, ImpulseBlockRaw, PassOrderResult, WaveEnvelopeOut,
+    WorldImpulsesCore, ac_content_grow_cap, ac_content_pair_verdict, ac_content_settle_plan,
+    ac_content_slot_of_feat, ac_content_twin_mask, ac_depth_safe, ac_epoch_bump, ac_gl_depth,
+    ac_has_splice, ac_imp_count_live, ac_imp_model_hash, ac_imp_wave_envelope, ac_is_stock_pair,
+    ac_join_clauses, ac_parse_build_version, ac_pass_id_of_name, ac_pinned_end_step, ac_record_safe,
+    ac_slot_safe, ac_stock_shaped, ac_validate_pass_order,
 };
 
 use crate::bytes_from_raw;
@@ -48,21 +40,6 @@ impl Default for P17AcBuf {
             cap: 0,
         }
     }
-}
-
-/// Fixed-size metadata returned by `cxrs_p17_ac_split_main`.
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
-pub struct P17AcSplitMeta {
-    pub post: u8,
-    pub alpha_post: u8,
-    pub unlit_post: u8,
-    pub sets_alpha: u8,
-    pub cuts: u8,
-    pub has_refused: u8,
-    pub self_illum: u8,
-    pub _pad0: u8,
-    pub note_count: u32,
 }
 
 #[inline]
@@ -116,16 +93,6 @@ fn vec_to_buf(v: Vec<u8>) -> P17AcBuf {
     }
 }
 
-fn push_len_prefixed(dst: &mut Vec<u8>, bytes: &[u8]) {
-    let n = if bytes.len() <= u32::MAX as usize {
-        bytes.len() as u32
-    } else {
-        u32::MAX
-    };
-    dst.extend_from_slice(&n.to_le_bytes());
-    dst.extend_from_slice(&bytes[..n as usize]);
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p17_ac_buf_free(ptr: *mut u8, len: usize, cap: usize) {
     if !ptr.is_null() && cap > 0 && len <= cap {
@@ -154,181 +121,6 @@ pub unsafe extern "C" fn cxrs_p17_ac_parse_build_version(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_blank_comments(
-    ptr: *const u8,
-    len: usize,
-    out_buf: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_buf) {
-        return 0;
-    }
-    let Some(bytes) = (unsafe { bytes_checked(ptr, len) }) else {
-        return 0;
-    };
-    unsafe { *out_buf = vec_to_buf(ac_blank_comments(bytes)) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_strip_comments_to_space(
-    ptr: *const u8,
-    len: usize,
-    out_buf: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_buf) {
-        return 0;
-    }
-    let Some(s) = (unsafe { str_checked(ptr, len) }) else {
-        return 0;
-    };
-    unsafe { *out_buf = vec_to_buf(ac_strip_comments_to_space(s).into_bytes()) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_strip_directives(
-    ptr: *const u8,
-    len: usize,
-    out_buf: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_buf) {
-        return 0;
-    }
-    let Some(s) = (unsafe { str_checked(ptr, len) }) else {
-        return 0;
-    };
-    unsafe { *out_buf = vec_to_buf(ac_strip_directives(s).into_bytes()) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_strip_line_comments(
-    ptr: *const u8,
-    len: usize,
-    in_block: *mut u8,
-    out_buf: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(in_block) || !mut_ptr_ok(out_buf) {
-        return 0;
-    }
-    let Some(s) = (unsafe { str_checked(ptr, len) }) else {
-        return 0;
-    };
-    let mut blk = unsafe { *in_block != 0 };
-    let res = ac_strip_line_comments(s, &mut blk);
-    unsafe {
-        *in_block = u8::from(blk);
-        *out_buf = vec_to_buf(res.into_bytes());
-    }
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_brace_delta(ptr: *const u8, len: usize) -> i32 {
-    let Some(bytes) = (unsafe { bytes_checked(ptr, len) }) else {
-        return 0;
-    };
-    ac_brace_delta(bytes)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_keyholing_value(ptr: *const u8, len: usize) -> i32 {
-    let Some(bytes) = (unsafe { bytes_checked(ptr, len) }) else {
-        return -1;
-    };
-    ac_keyholing_value(bytes)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_map_slot_bits(ptr: *const u8, len: usize) -> u32 {
-    let Some(bytes) = (unsafe { bytes_checked(ptr, len) }) else {
-        return 0;
-    };
-    ac_map_slot_bits(bytes)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_defined_cx_mask(ptr: *const u8, len: usize) -> u32 {
-    let Some(bytes) = (unsafe { bytes_checked(ptr, len) }) else {
-        return 0;
-    };
-    ac_defined_cx_mask(bytes)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_keeps_alpha(ptr: *const u8, len: usize, at: usize) -> u8 {
-    let Some(bytes) = (unsafe { bytes_checked(ptr, len) }) else {
-        return 0;
-    };
-    u8::from(ac_keeps_alpha(bytes, at))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_writes_alpha(ptr: *const u8, len: usize) -> u8 {
-    let Some(bytes) = (unsafe { bytes_checked(ptr, len) }) else {
-        return 0;
-    };
-    u8::from(ac_writes_alpha(bytes))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_stage_facts(
-    text_ptr: *const u8,
-    text_len: usize,
-    flat_ptr: *const u8,
-    flat_len: usize,
-    fragment: u8,
-    sky: u8,
-    out: *mut StageFacts,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    let Some(text) = (unsafe { bytes_checked(text_ptr, text_len) }) else {
-        return 0;
-    };
-    let Some(flat) = (unsafe { bytes_checked(flat_ptr, flat_len) }) else {
-        return 0;
-    };
-    unsafe { *out = ac_stage_facts(text, flat, fragment != 0, sky != 0) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_stage_branch(
-    ptr: *const u8,
-    len: usize,
-    fragment: u8,
-    out_buf: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_buf) {
-        return 0;
-    }
-    let Some(s) = (unsafe { str_checked(ptr, len) }) else {
-        return 0;
-    };
-    unsafe { *out_buf = vec_to_buf(ac_stage_branch(s, fragment != 0).into_bytes()) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_alloy_branch(
-    ptr: *const u8,
-    len: usize,
-    cx_mask: u32,
-    out_buf: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_buf) {
-        return 0;
-    }
-    let Some(s) = (unsafe { str_checked(ptr, len) }) else {
-        return 0;
-    };
-    unsafe { *out_buf = vec_to_buf(ac_alloy_branch(s, cx_mask).into_bytes()) };
-    1
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p17_ac_stock_shaped(
     ptr: *const u8,
     len: usize,
@@ -338,158 +130,6 @@ pub unsafe extern "C" fn cxrs_p17_ac_stock_shaped(
         return 0;
     };
     u8::from(ac_stock_shaped(s, fragment != 0))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_unshadow(
-    ptr: *const u8,
-    len: usize,
-    out_buf: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_buf) {
-        return 0;
-    }
-    let Some(s) = (unsafe { str_checked(ptr, len) }) else {
-        return 0;
-    };
-    unsafe { *out_buf = vec_to_buf(ac_unshadow(s).into_bytes()) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_to_working_colour(
-    ptr: *const u8,
-    len: usize,
-    target_ptr: *const u8,
-    target_len: usize,
-    has_target: u8,
-    out_buf: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_buf) {
-        return 0;
-    }
-    let Some(s) = (unsafe { str_checked(ptr, len) }) else {
-        return 0;
-    };
-    let target = if has_target != 0 {
-        let Some(t) = (unsafe { str_checked(target_ptr, target_len) }) else {
-            return 0;
-        };
-        Some(t)
-    } else {
-        None
-    };
-    unsafe { *out_buf = vec_to_buf(ac_to_working_colour(s, target).into_bytes()) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_indexed_rewrite(
-    text_ptr: *const u8,
-    text_len: usize,
-    ident_ptr: *const u8,
-    ident_len: usize,
-    call_ptr: *const u8,
-    call_len: usize,
-    out_buf: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_buf) {
-        return 0;
-    }
-    let Some(text) = (unsafe { str_checked(text_ptr, text_len) }) else {
-        return 0;
-    };
-    let Some(ident) = (unsafe { str_checked(ident_ptr, ident_len) }) else {
-        return 0;
-    };
-    let Some(call) = (unsafe { str_checked(call_ptr, call_len) }) else {
-        return 0;
-    };
-    unsafe { *out_buf = vec_to_buf(ac_indexed_rewrite(text, ident, call).into_bytes()) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_own_copies(
-    text_ptr: *const u8,
-    text_len: usize,
-    ahead_ptr: *const u8,
-    ahead_len: usize,
-    out_buf: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_buf) {
-        return 0;
-    }
-    let Some(text) = (unsafe { str_checked(text_ptr, text_len) }) else {
-        return 0;
-    };
-    let Some(ahead) = (unsafe { str_checked(ahead_ptr, ahead_len) }) else {
-        return 0;
-    };
-    unsafe { *out_buf = vec_to_buf(ac_own_copies(text, ahead).into_bytes()) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_split_main(
-    ptr: *const u8,
-    len: usize,
-    reads_lights: u8,
-    writes_depth: u8,
-    out_meta: *mut P17AcSplitMeta,
-    out_buf: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_meta) || !mut_ptr_ok(out_buf) {
-        return 0;
-    }
-    let Some(s) = (unsafe { str_checked(ptr, len) }) else {
-        return 0;
-    };
-    let r = ac_split_main(s, reads_lights != 0, writes_depth != 0);
-    let mut payload = Vec::with_capacity(r.text.len() + 64);
-    push_len_prefixed(&mut payload, r.text.as_bytes());
-    let has_refused = match &r.refused {
-        Some(msg) => {
-            push_len_prefixed(&mut payload, msg.as_bytes());
-            1u8
-        }
-        None => 0u8,
-    };
-    for note in &r.notes {
-        push_len_prefixed(&mut payload, note.as_bytes());
-    }
-    unsafe {
-        *out_meta = P17AcSplitMeta {
-            post: u8::from(r.post),
-            alpha_post: u8::from(r.alpha_post),
-            unlit_post: u8::from(r.unlit_post),
-            sets_alpha: u8::from(r.sets_alpha),
-            cuts: u8::from(r.cuts),
-            has_refused,
-            self_illum: u8::from(r.self_illum),
-            _pad0: 0,
-            note_count: r.notes.len().min(u32::MAX as usize) as u32,
-        };
-        *out_buf = vec_to_buf(payload);
-    }
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_ac_include_allowed(
-    depth: usize,
-    count: usize,
-    is_cycle: u8,
-    max_depth: usize,
-    max_includes: usize,
-) -> u8 {
-    u8::from(ac_include_allowed(
-        depth,
-        count,
-        is_cycle != 0,
-        max_depth,
-        max_includes,
-    ))
 }
 
 // ===========================================================================
@@ -502,47 +142,6 @@ pub unsafe extern "C" fn cxrs_p17_ac_has_splice(ptr: *const u8, len: usize) -> u
         return 0;
     };
     u8::from(ac_has_splice(bytes))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_has_main_out(ptr: *const u8, len: usize) -> u8 {
-    let Some(bytes) = (unsafe { bytes_checked(ptr, len) }) else {
-        return 0;
-    };
-    u8::from(ac_has_main_out(bytes))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_parse_include_line(
-    ptr: *const u8,
-    len: usize,
-    out: *mut IncludeSpan,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    let Some(bytes) = (unsafe { bytes_checked(ptr, len) }) else {
-        return 0;
-    };
-    unsafe { *out = ac_parse_include_line(bytes) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_parse_splice_marker(
-    ptr: *const u8,
-    len: usize,
-    from: usize,
-    out: *mut SpliceMarkerSpan,
-) -> u8 {
-    if !mut_ptr_ok(out) || len > u32::MAX as usize || from > len {
-        return 0;
-    }
-    let Some(bytes) = (unsafe { bytes_checked(ptr, len) }) else {
-        return 0;
-    };
-    unsafe { *out = ac_parse_splice_marker(bytes, from) };
-    1
 }
 
 #[unsafe(no_mangle)]
@@ -561,97 +160,9 @@ pub unsafe extern "C" fn cxrs_p17_ac_gl_depth(
     1
 }
 
-/// Returns `1` if valid, `0` if a required stub function is missing (written to `out_missing`),
-/// or `2` on invalid pointer/UTF-8 arguments.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_validate_stub(
-    text_ptr: *const u8,
-    text_len: usize,
-    stub_ptr: *const u8,
-    stub_len: usize,
-    out_missing: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_missing) {
-        return 2;
-    }
-    let Some(text) = (unsafe { str_checked(text_ptr, text_len) }) else {
-        return 2;
-    };
-    let Some(stub) = (unsafe { str_checked(stub_ptr, stub_len) }) else {
-        return 2;
-    };
-    match ac_validate_stub(text, stub) {
-        None => {
-            unsafe { *out_missing = P17AcBuf::default() };
-            1
-        }
-        Some(missing) => {
-            unsafe { *out_missing = vec_to_buf(missing.into_bytes()) };
-            0
-        }
-    }
-}
-
-/// Returns `1` on success (transformed body in `out_buf`), `0` if `text` has no `main()`,
-/// or `2` on invalid pointers/UTF-8.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_main_text_transform(
-    text_ptr: *const u8,
-    text_len: usize,
-    stock_ptr: *const u8,
-    stock_len: usize,
-    env_ptr: *const u8,
-    env_len: usize,
-    out_buf: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_buf) {
-        return 2;
-    }
-    let Some(text) = (unsafe { str_checked(text_ptr, text_len) }) else {
-        return 2;
-    };
-    let Some(stock) = (unsafe { str_checked(stock_ptr, stock_len) }) else {
-        return 2;
-    };
-    let Some(env) = (unsafe { str_checked(env_ptr, env_len) }) else {
-        return 2;
-    };
-    match ac_main_text_transform(text, stock, env) {
-        Some(res) => {
-            unsafe { *out_buf = vec_to_buf(res.into_bytes()) };
-            1
-        }
-        None => {
-            unsafe { *out_buf = P17AcBuf::default() };
-            0
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_ac_edge_cache_should_clear(cur_edge: i64, req_edge: i64) -> u8 {
-    u8::from(ac_edge_cache_should_clear(cur_edge, req_edge))
-}
-
 // ===========================================================================
 // 3. ContentPrograms
 // ===========================================================================
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_content_pair_hash(
-    vs_ptr: *const u8,
-    vs_len: usize,
-    fs_ptr: *const u8,
-    fs_len: usize,
-) -> u64 {
-    let Some(vs) = (unsafe { bytes_checked(vs_ptr, vs_len) }) else {
-        return 0;
-    };
-    let Some(fs) = (unsafe { bytes_checked(fs_ptr, fs_len) }) else {
-        return 0;
-    };
-    ac_content_pair_hash(vs, fs)
-}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p17_ac_content_grow_cap(cur_cap: usize, max_content: usize) -> usize {
@@ -727,32 +238,6 @@ pub unsafe extern "C" fn cxrs_p17_ac_content_settle_plan(
             forward_only != 0,
         );
     }
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_find_lib_region(
-    lit_ptr: *const u8,
-    lit_len: usize,
-    open_ptr: *const u8,
-    open_len: usize,
-    close_ptr: *const u8,
-    close_len: usize,
-    out: *mut LibRegionSpan,
-) -> u8 {
-    if !mut_ptr_ok(out) || lit_len > u32::MAX as usize {
-        return 0;
-    }
-    let Some(lit) = (unsafe { bytes_checked(lit_ptr, lit_len) }) else {
-        return 0;
-    };
-    let Some(open) = (unsafe { bytes_checked(open_ptr, open_len) }) else {
-        return 0;
-    };
-    let Some(close) = (unsafe { bytes_checked(close_ptr, close_len) }) else {
-        return 0;
-    };
-    unsafe { *out = ac_find_lib_region(lit, open, close) };
     1
 }
 
@@ -1249,65 +734,6 @@ pub unsafe extern "C" fn cxrs_p17_ac_slot_safe(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_flare_safe(
-    vs_ptr: *const u8,
-    vs_len: usize,
-    fs_ptr: *const u8,
-    fs_len: usize,
-) -> u8 {
-    let Some(vs) = (unsafe { bytes_checked(vs_ptr, vs_len) }) else {
-        return 0;
-    };
-    let Some(fs) = (unsafe { bytes_checked(fs_ptr, fs_len) }) else {
-        return 0;
-    };
-    u8::from(ac_flare_safe(vs, fs))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_pass_safe(
-    src_ptr: *const u8,
-    src_len: usize,
-    ref_ptr: *const u8,
-    ref_len: usize,
-) -> u8 {
-    let Some(src) = (unsafe { str_checked(src_ptr, src_len) }) else {
-        return 0;
-    };
-    let Some(ref_src) = (unsafe { str_checked(ref_ptr, ref_len) }) else {
-        return 0;
-    };
-    u8::from(ac_pass_safe(src, ref_src))
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn cxrs_p17_ac_block_safe(
-    emb_ptr: *const u8,
-    emb_len: usize,
-    src_ptr: *const u8,
-    src_len: usize,
-    blk_ptr: *const u8,
-    blk_len: usize,
-    ref_ptr: *const u8,
-    ref_len: usize,
-) -> u8 {
-    let Some(emb) = (unsafe { str_checked(emb_ptr, emb_len) }) else {
-        return 0;
-    };
-    let Some(src) = (unsafe { str_checked(src_ptr, src_len) }) else {
-        return 0;
-    };
-    let Some(blk) = (unsafe { str_checked(blk_ptr, blk_len) }) else {
-        return 0;
-    };
-    let Some(ref_lib) = (unsafe { str_checked(ref_ptr, ref_len) }) else {
-        return 0;
-    };
-    u8::from(ac_block_safe(emb, src, blk, ref_lib))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p17_ac_pinned_end_step(cur_end: i32, offset: i32, size: i32) -> i32 {
     if cur_end < 0 {
         return 0;
@@ -1374,8 +800,7 @@ mod tests {
     use super::*;
     use crate::test_util::MisalignedBuf;
     use cx_core::alloy::core::{
-        PASS_EMITSIM, PASS_ORDER_OK, PASS_PARTICLES, PASS_REVOKE_EXPLICIT, SPLICE_KIND_CONTENT,
-    };
+        PASS_EMITSIM, PASS_ORDER_OK, PASS_PARTICLES, PASS_REVOKE_EXPLICIT,     };
 
     unsafe fn take_buf_string(buf: P17AcBuf) -> alloc::string::String {
         if buf.ptr.is_null() || buf.len == 0 {
@@ -1421,30 +846,9 @@ mod tests {
                 0
             );
 
-            // Misaligned P17AcBuf / SplitMeta / StageFacts / SpliceMarkerSpan / PassOrderResult
+            // Misaligned P17AcBuf
             assert_eq!(
-                cxrs_p17_ac_blank_comments(sample.as_ptr(), sample.len(), mis.mut_ptr::<P17AcBuf>()),
-                0
-            );
-            assert_eq!(
-                cxrs_p17_ac_stage_facts(
-                    sample.as_ptr(),
-                    sample.len(),
-                    sample.as_ptr(),
-                    sample.len(),
-                    1,
-                    0,
-                    mis.mut_ptr::<StageFacts>()
-                ),
-                0
-            );
-            assert_eq!(
-                cxrs_p17_ac_parse_splice_marker(
-                    sample.as_ptr(),
-                    sample.len(),
-                    0,
-                    mis.mut_ptr::<SpliceMarkerSpan>()
-                ),
+                cxrs_p17_ac_gl_depth(sample.as_ptr(), sample.len(), mis.mut_ptr::<P17AcBuf>()),
                 0
             );
             // Alignment & null guards for ContentPairFlags (align 4) and ContentPairVerdict (align 1)
@@ -1569,7 +973,7 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_stage_split_splice_impulses_and_passes_under_miri() {
+    fn roundtrip_text_impulses_and_passes_under_miri() {
         unsafe {
             // 1. Build version
             let mut bv = BuildVersion::default();
@@ -1578,32 +982,13 @@ mod tests {
             assert_eq!(bv.version, 8193);
             assert_eq!(bv.revision, 37);
 
-            // 2. Unshadow + SplitMain roundtrip
-            let src = b"void CxContentMain()\n{\n    float g = 0.5;\n    ApplyStandardShader();\n    FragmentColor.rgb += vec3(g);\n}\n";
-            let mut meta = P17AcSplitMeta::default();
+            // 2. A text roundtrip
+            let src = b"void main() { float z = gl_FragCoord.z; }\n";
             let mut buf = P17AcBuf::default();
-            assert_eq!(
-                cxrs_p17_ac_split_main(src.as_ptr(), src.len(), 0, 0, &mut meta, &mut buf),
-                1
-            );
-            assert_eq!(meta.post, 1);
-            assert_eq!(meta.has_refused, 0);
-            assert!(!buf.ptr.is_null() && buf.len >= 4);
-            let payload = core::slice::from_raw_parts(buf.ptr, buf.len);
-            let text_len = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
-            let text = core::str::from_utf8(&payload[4..4 + text_len]).unwrap();
-            assert!(text.contains("float cxHoist_g;"));
-            assert!(text.contains("void CxContentPost()"));
-            cxrs_p17_ac_buf_free(buf.ptr, buf.len, buf.cap);
+            assert_eq!(cxrs_p17_ac_gl_depth(src.as_ptr(), src.len(), &mut buf), 1);
+            assert!(!take_buf_string(buf).contains("gl_FragCoord.z"));
 
-            // 3. Splice marker
-            let sp_src = b"// $VANILLA-CONTENT fs_a vs_b\nstub\n// $VANILLA-END\n";
-            let mut sp = SpliceMarkerSpan::default();
-            assert_eq!(cxrs_p17_ac_parse_splice_marker(sp_src.as_ptr(), sp_src.len(), 0, &mut sp), 1);
-            assert_eq!(sp.kind, SPLICE_KIND_CONTENT);
-            assert_eq!(sp.has_end, 1);
-
-            // 4. WorldImpulses roundtrip
+            // 3. WorldImpulses roundtrip
             let mut imp = WorldImpulsesCore::new();
             assert_eq!(cxrs_p17_ac_imp_init(&mut imp), 1);
             let mut blast = BlastOutcome::default();
@@ -1619,7 +1004,7 @@ mod tests {
             assert_eq!(blk.counts[2], 1);
             assert_eq!(blk.counts[3], 1);
 
-            // 5. RenderPasses order + join
+            // 4. RenderPasses order + join
             let ids = [PASS_EMITSIM, PASS_PARTICLES];
             let revs = [PASS_REVOKE_EXPLICIT, PASS_REVOKE_EXPLICIT];
             let mut pres = PassOrderResult::default();

@@ -234,7 +234,7 @@ public sealed unsafe partial class CasterPass
 
     /// <summary>Frames a cube slot's shadow takes to fade in after its first bake and out after its light
     /// drops from the budget; 0 = pop. A draining slot keeps its depth and its light id and takes no newcomer
-    /// until it reaches zero, so the receiver keeps finding it through CubeSlotOf.</summary>
+    /// until it reaches zero, so the receiver keeps finding it by its light id.</summary>
     private static int _fadeFrames => Shadows.Fade.V;
     /// <summary>Slots held back from the ranking while the fade is on, so a light leaving the budget has a
     /// slot to drain in. Without it a full budget (the plaza's 32/32) swaps every departure into a newcomer
@@ -262,15 +262,6 @@ public sealed unsafe partial class CasterPass
         _cubeCombined[j] = false;
         if (_dynPageOf[j] >= 0) { int p = _dynPageOf[j]; _dynPageSlot[p] = -1; _dynHeldRun[p] = 0; _dynPageOf[j] = -1; }
         RustHost.P18PassLightCasterFreeCubeSlot(j);
-    }
-
-    /// <summary>Cube slot holding <paramref name="id"/>'s shadow, or -1. Called once per area light from the
-    /// light walk, so it is O(lights * cubes) = a few hundred comparisons a frame, alloc-free.</summary>
-    internal static int CubeSlotOf(IntPtr id)
-    {
-        if (!CubesFresh || id == IntPtr.Zero) return -1;
-        for (int i = 0; i < CubeCount; i++) if (CubeLightId[i] == id) return i;
-        return -1;
     }
 
     /// <summary>What a slot publishes when its six faces still stand: the bake key, never the live light,
@@ -326,7 +317,7 @@ public sealed unsafe partial class CasterPass
         // #241: STICKY slots. Slot used to be rank in the nearest-first sort, so a walking player reshuffled
         // every light's slot every frame and the predicate's slot term would have fired on all of them -- the
         // exact re-bake storm #151 measured under rank keys. A light keeps the slot it had; newcomers take
-        // what is free. The receiver looks slots up by light id (CubeSlotOf), so which number it is never
+        // what is free. The receiver looks slots up by light id, so which number it is never
         // mattered to it -- only that it stops moving.
         int* pick = stackalloc int[MaxCubes];
         bool* seated = stackalloc bool[MaxCubes];
@@ -761,14 +752,6 @@ public sealed unsafe partial class CasterPass
         w.Min = new Vector3(x - r, y - r, z - r); w.Max = new Vector3(x + r, y + r, z + r); w.Radius = r;
         return n + 1;
     }
-
-    /// <summary>Metres the hot-path ray test forgives round every mover sphere, before the angular share below.</summary>
-    private const float HotPadM = 0.05f;
-    /// <summary>How far, in dyn-page texels, the mover-visibility read (cx_localshadow <c>CxMoverVisQ</c>) can
-    /// sample off the fragment's own ray: the soft disc's diagonal (sqrt 2), the hardware tap's bilinear texel
-    /// (1), the normal offset at its slope ceiling (CX_LOCAL_NORMAL_OFFSET 1 + CX_LOCAL_SLOPE_OFFSET 0.75 x
-    /// CX_LOCAL_SLOPE_MAX 2). A texel at major-axis distance m is 2 m / face size, so this is an ANGLE.</summary>
-    internal const float HotPadTexels = 1.4143f + 1f + 1f + 0.75f * 2f;
 
     /// <summary>The slack a mover sphere <paramref name="d"/> metres from its light is published with: everything
     /// the shadow read can reach past the sphere's own cone. It was a flat 0.3 m, three times a rat's radius --

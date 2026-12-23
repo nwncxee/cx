@@ -344,7 +344,7 @@ pub struct RenderPassCmd {
     pub depth: DepthAttachment,
 }
 
-/// `SetDepthBias` (the shim's `DepthBiasCmd`).
+/// `SetDepthBias`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub struct DepthBiasCmd {
@@ -791,7 +791,9 @@ pub struct DeviceFeatures {
     pub low_latency: u8,
     pub device_fault: u8,
     pub debug_utils: u8,
-    pub _pad: [u8; 2],
+    /// `scalarBlockLayout` is enabled, so the engine block is laid out `scalar` (the shim's `VulkanToolchain.ScalarBlocks`).
+    pub scalar_blocks: u8,
+    pub _pad: u8,
 }
 
 /// Device open parameters (the arguments of the shim's `VkBackend.TryCreate`). Not `Pod`: it carries the pipeline-cache
@@ -884,14 +886,6 @@ pub struct WhenDoneDone {
     pub token: u32,
     pub ran: u8,
     pub _pad: [u8; 3],
-}
-
-/// One SPIR-V blob handed in by pointer (warm compute).
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct SpirvBlob {
-    pub ptr: *const u8,
-    pub len: usize,
 }
 
 /// One stage to precompile (`VulkanToolchain.PrecompileBatch`): UTF-8 source and name, and its [`ShaderKind`].
@@ -1081,7 +1075,6 @@ assert_layout!(NativeWindow, 16, window @ 8);
 const _: () = {
     assert!(size_of::<SubmitList>() == 56);
     assert!(offset_of!(SubmitList, flags) == 48);
-    assert!(size_of::<SpirvBlob>() == 16);
     assert!(size_of::<StageSource>() == 40);
     assert!(offset_of!(StageSource, kind) == 32);
 };

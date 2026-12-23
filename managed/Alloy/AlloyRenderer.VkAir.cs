@@ -221,9 +221,6 @@ public sealed unsafe partial class AlloyRenderer
         s.Ribbons.Failed = false;
     }
 
-    /// <summary>The define giving both dust stages the block size the pass allocates the dust image at.</summary>
-    private static readonly string VkAirDiv = $"CX_AIR_DIV {AirScene.DustDiv}";
-
     /// <summary>Run the complete air pass into <paramref name="cl"/> after the world passes finish.</summary>
     private static bool VkAirPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp,
                                   in Matrix4x4 view, in Matrix4x4 proj, int* viewport, float near, float far,
@@ -248,10 +245,10 @@ public sealed unsafe partial class AlloyRenderer
 
         bool dust = wantDust && VkAirEnsureDust(vk, s, w, h, log);
 
-        int ribbonCount = wantRibbons && VkAirEnsureGfx(vk, s.Ribbons, AirScene.RibbonVs, AirScene.RibbonFs, "vk air ribbons", log)
+        int ribbonCount = wantRibbons && VkAirEnsureGfx(vk, s.Ribbons, ProgEffect.AirRibbons, "vk air ribbons", log)
             ? AirScene.PackRibbons(s.RibbonData) : 0;
         int partCount = 0;
-        if (wantParts && VkAirEnsureGfx(vk, s.Parts, AirScene.PartVs, AirScene.PartFs, "vk air particles", log))
+        if (wantParts && VkAirEnsureGfx(vk, s.Parts, ProgEffect.AirParticles, "vk air particles", log))
         {
             if (AirScene.HasParticles) partCount += AirScene.PackAllParticles(s.PartData);
             if (Weather.HasFootDustParticles && partCount < s.PartData.Length)
@@ -406,18 +403,10 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dust == null)
         {
             // the march's pipeline is Rust's (pass 56); the lift's program is handed over and Rust makes its pipeline
-            nint dev = vk.Handle;
-            bool Load(byte[] spirv, bool last)
-            {
-                fixed (byte* p = spirv)
-                    return RustHost.cxrs_alloy_program_load(dev, RustHost.PassAir, RustHost.AirSlotDust, p, (nuint)spirv.Length, null, 0,
-                                                            last ? (byte)1 : (byte)0) == 0;
-            }
-            s.Dust = VkDefBuild(vk, AirScene.ShdCs, VkAirDiv, "vk air dust", log, ShaderResource.Override(AirScene.ShdCs, log), out _,
-                                default, Load);
+            s.Dust = VkDefLoaded(vk, RustHost.PassAir, RustHost.AirSlotDust);
             if (s.DustUpProg == null)
             {
-                s.DustUpProg = VkAirBuildGfx(vk, "cx_fullscreen_v", AirScene.DustUpFs, "vk air dust up", log, VkAirDiv);
+                s.DustUpProg = VkGet(vk, ProgEffect.AirDustUp);
                 if (s.DustUpProg is VkProg up && VkRustProg(vk, up) == 0) { VkProgFree(vk, up); s.DustUpProg = null; }
             }
             if (s.Dust != null)
@@ -462,11 +451,11 @@ public sealed unsafe partial class AlloyRenderer
         return false;
     }
 
-    private static bool VkAirEnsureGfx(VkBackend vk, VkAirGfxSlot g, string vs, string fs, string label, ExtenderLog log)
+    private static bool VkAirEnsureGfx(VkBackend vk, VkAirGfxSlot g, ProgEffect id, string label, ExtenderLog log)
     {
         if (g.Prog != null) return true;
         if (g.Failed) return false;
-        VkProg? p = VkAirBuildGfx(vk, vs, fs, label, log);
+        VkProg? p = VkGet(vk, id);
         if (p != null)
         {
             LooseBlock.Resolve(p.Names, () =>
@@ -493,23 +482,12 @@ public sealed unsafe partial class AlloyRenderer
         return false;
     }
 
-    private static VkProg? VkAirBuildGfx(VkBackend vk, string vs, string fs, string label, ExtenderLog log, string? fsDefine = null)
-    {
-        string fsSrc = ShaderSource.Get(fs + ".glsl");
-        if (fsDefine != null) fsSrc = ShaderStages.WithDefine(fsSrc, fsDefine);
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get(vs + ".glsl")),
-                                               ShaderResource.Tokens(fsSrc), VkPrograms.Units);
-        return VkBuild(vk, t, label, false, log);
-    }
-
     /// <summary>Device check helper for golden verification: builds an air graphics program and destroys it cleanly.</summary>
-    internal static bool VkAirGfxBuildCheck(VkBackend vk, string vs, string fs, string label, ExtenderLog log, string? fsDefine = null)
+    internal static bool VkAirGfxBuildCheck(VkBackend vk, ProgEffect id)
     {
-        VkProg? p = VkAirBuildGfx(vk, vs, fs, label, log, fsDefine);
-        if (p == null) return false;
-        vk.Destroy(p.Vs);
-        vk.Destroy(p.Fs);
-        return true;
+        VkProg? p = VkGet(vk, id);
+        VkProgFree(vk, p);
+        return p != null;
     }
 
     /// <summary>A list's loose block staged and its draw <paramref name="d"/> filled for Rust, its reads added to

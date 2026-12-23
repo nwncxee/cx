@@ -24,18 +24,12 @@ internal static partial class GroundMist
     /// <summary>Cardinal link bitmasks for <see cref="GroundMistState.Link"/>.</summary>
     private const byte LinkNegX = 1, LinkPosX = 2, LinkNegY = 4, LinkPosY = 8, AllLinks = LinkNegX | LinkPosX | LinkNegY | LinkPosY;
 
-    /// <summary>The field recentres on the feet in steps of this many metres, so the floors are laid again rarely.</summary>
-    private const int Snap = 16;
-
     /// <summary>Headroom over the player's feet used to resolve overlapping multi-level columns (such as a bridge
     /// deck above a road); non-overlapping higher ground falls back to its lowest face above headroom.</summary>
     private const float Headroom = 2f;
 
     /// <summary>The feet climb or drop this far before the floors are laid again, for a deck over a road.</summary>
     private const float Relay = 1f;
-
-    /// <summary>Metres of mist one metre of the area's fog amount lays, and the deepest floor area fog lays.</summary>
-    private const float DepthPerAmount = 1f / 3f, MaxArea = 2f;
 
     /// <summary>The depth a mist emitter's disc fills to.</summary>
     internal const float SourceDepth = 1f;
@@ -49,16 +43,6 @@ internal static partial class GroundMist
 
     /// <summary>Below this depth a column holds no mist.</summary>
     private const float Trace = 1e-4f;
-
-    /// <summary>How fast mist evens out over flat ground: the share of a depth difference one metre of depth sends a second.</summary>
-    private const float FlowRate = 0.5f;
-
-    /// <summary>How much harder a drop in the floor drives mist than the same difference in its depth: it runs off
-    /// slopes and creeps on the flat, so a pool keeps its place while a hillside drains.</summary>
-    private const float SlopeGain = 30f;
-
-    /// <summary>The most of a height difference one flow step moves across one edge; past a quarter the step rings.</summary>
-    private const float MaxShare = 0.24f;
 
     /// <summary>The highest floor step mist crosses between neighbouring columns: a deck's edge is a drop, not a slope.</summary>
     private const float MaxStep = 1f;
@@ -90,10 +74,6 @@ internal static partial class GroundMist
     /// <summary>The least share of a water face's normal that points up: steeper faces are a fall or a bank, not the
     /// surface the mist lies on.</summary>
     private const float Level = 0.9f;
-
-    /// <summary>The steepest a water face is taken to climb squared, metres a metre, matching <see cref="Level"/>:
-    /// a waterfall or chasm drop-off tagged as water or deep water is a wall, not a floor the mist lies on.</summary>
-    private const float WaterMaxSlopeSq = (1f - Level * Level) / (Level * Level);
 
     /// <summary>Take in one tile part's water surface under <paramref name="world"/>: its near-level faces, which lift
     /// the floor of each column whose own floor lies below them, so mist lies on a pool rather than its bed.</summary>
@@ -134,11 +114,7 @@ internal static partial class GroundMist
     /// <summary>The minimum |Z| share of a visual triangle's normal to count as floor/slope rather than a sheer wall,
     /// the vertical tolerance between a column's walkmesh floor and its backing visual mesh (metres), and the minimum
     /// vertical separation between overlapping walkmesh faces that creates a headroom-dependent multi-level split.</summary>
-    private const float VisMinUp = 0.35f, VisTol = 1f, OverlapSep = 0.1f;
-
-    /// <summary>Maximum world-space span (metres) of a single visual triangle accepted into the backing grid,
-    /// guarding against malformed/unbounded sky meshes.</summary>
-    private const int VisMaxTriSpan = 4096;
+    private const float VisMinUp = 0.35f, OverlapSep = 0.1f;
 
     /// <summary>Take in one tile or static part's rendered visual mesh under <paramref name="world"/>, rasterizing its
     /// floor-facing triangles once into the world-space backing grid so <see cref="PruneFloating"/> does O(1) column

@@ -166,11 +166,4 @@ internal static unsafe partial class Beams
 
         log.Info(check.Ok ? "Beams.SelfCheck: passed" : "Beams.SelfCheck: FAILED");
     }
-
-    // ---- shaders -----------------------------------------------------------------------------
-
-    /// <summary>The fragment stage: a flat tint, exactly as <c>fs_beamvol.shd</c> is once its fog term goes.
-    /// No encode -- the Alloy colour target is LINEAR and the one whole-frame encode happens at the resolve;
-    /// <c>uColor</c> is handed over already linearised.</summary>
-    private static string BeamFs => ShaderSource.Get("cx_beam_f.glsl");
 }

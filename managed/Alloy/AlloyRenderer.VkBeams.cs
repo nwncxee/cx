@@ -138,8 +138,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
-        VkProgramText t = WorldDepth.Translate(Beams.VkVs, Beams.VkFs, VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, "beams", false, log);
+        VkProg? p = VkGet(vk, ProgEffect.Beams);
         if (p != null)
             LooseBlock.Resolve(p.Names, () =>
             {

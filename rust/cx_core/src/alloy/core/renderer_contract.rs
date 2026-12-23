@@ -35,7 +35,7 @@ pub fn ac_depth_safe(vs: &[u8], clip_expr: &[u8]) -> bool {
         && ac_find_subslice(vs, 0, b"invariant gl_Position;").is_some()
 }
 
-/// Comment-aware, exact-token `struct <struct_name> { ... }` float-stride check (`RendererContract.RecordSafe`).
+/// Comment-aware, exact-token `struct <struct_name> { ... }` float-stride check (the per-draw record contract).
 /// Counts `mat4` (16 floats) and `vec4` (4 floats) fields inside the struct body, ignoring comments
 /// and other types such as `dmat4` or `ivec4`. Returns `true` if `src` does not declare the struct.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
@@ -185,8 +185,9 @@ pub fn ac_slot_safe(fs: &[u8], required: &[&[u8]]) -> bool {
     true
 }
 
-/// `RendererContract.FlareSafe`: verifies instance-index expression, `uniform int uTextured;`,
-/// and `uFlare` sampled declaration.
+/// The flare pair's own contract. The list is drawn one texture group at a time, the group's first element the draw's
+/// `firstInstance`, so a vertex stage that indexes the raw `gl_InstanceID` draws the first group's elements for every group,
+/// silently, and a fragment stage with no `uFlare`/`uTextured` samples the material diffuse left on unit 0.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn ac_flare_safe(vs: &[u8], fs: &[u8]) -> bool {
     ac_find_subslice(vs, 0, b"gl_BaseInstance + gl_InstanceID").is_some()
@@ -737,7 +738,7 @@ pub fn ac_std140_member_names(members: &str) -> Vec<String> {
     names
 }
 
-/// `RendererContract.PassSafe`: checks `CxPass` declaration matches reference `cx_pass.glsl`,
+/// Checks that the `CxPass` declaration matches reference `cx_pass.glsl`,
 /// or `src` names none of `uLocalLight`/`uSunVp`/`uAreaAmbient`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn ac_pass_safe(src: &str, ref_cx_pass: &str) -> bool {
@@ -750,7 +751,7 @@ pub fn ac_pass_safe(src: &str, ref_cx_pass: &str) -> bool {
         && !ac_has_ident(sb, b"uAreaAmbient")
 }
 
-/// `RendererContract.BlockSafe`: checks `block` matches `ref_lib`, or (when `embedded` declares
+/// Checks that `block` matches `ref_lib`, or (when `embedded` declares
 /// `block`) none of its member names appear loose in `src`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn ac_block_safe(embedded: &str, src: &str, block: &str, ref_lib: &str) -> bool {

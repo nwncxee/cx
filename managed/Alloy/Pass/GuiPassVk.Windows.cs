@@ -26,7 +26,7 @@ internal static unsafe partial class GuiPassVk
         public readonly int[] ListVertN = new int[NowList + 1];
     }
 
-    private const int KindCount = (int)UiDrawKind.IconPlt + 1;
+    internal const int KindCount = (int)UiDrawKind.IconPlt + 1;
 
     /// <summary>The vertex buffer <see cref="ReplayNow"/>'s list takes, past every band's.</summary>
     private static readonly int NowList = UiHost.Layers.Length;
@@ -160,6 +160,21 @@ internal static unsafe partial class GuiPassVk
         }
     }
 
+    /// <summary>The two stages CX's windows draw <paramref name="kind"/> with.</summary>
+    private static (string Vs, string Fs) WindowPair(UiDrawKind kind) => (Vk460(TextRig.VertexText), Vk460(TextRig.FragmentText(kind)));
+
+    private static readonly Dictionary<string, uint> WindowUnits = new(StringComparer.Ordinal)
+    {
+        ["uTex"] = 0, ["uPal"] = 1, ["uDepth"] = TextureSlots.HiliteDepth,
+    };
+
+    /// <summary>The program CX's windows draw <paramref name="kind"/> with, translated.</summary>
+    internal static VkProgramText WindowText(UiDrawKind kind)
+    {
+        (string vs, string fs) = WindowPair(kind);
+        return RustHost.GlslPair(vs, fs, WindowUnits);
+    }
+
     /// <summary>The window programs and the UI vertex layout (pos2, uv2, rgb3, alpha1), made on the first replay. A
     /// refusal is said once and CX's windows are NOT DRAWN on Vulkan for the session.</summary>
     private static bool WinEnsure(VkBackend vk, WinState w, ExtenderLog log)
@@ -172,18 +187,13 @@ internal static unsafe partial class GuiPassVk
             new(0, 2, VertexType.Float, 0), new(1, 2, VertexType.Float, 2 * sizeof(float)),
             new(2, 3, VertexType.Float, 4 * sizeof(float)), new(3, 1, VertexType.Float, 7 * sizeof(float)),
         ], stride, "ui windows"));
-        var units = new Dictionary<string, uint>(StringComparer.Ordinal)
-        {
-            ["uTex"] = 0, ["uPal"] = 1, ["uDepth"] = TextureSlots.HiliteDepth,
-        };
-        string vs = Vk460(TextRig.VertexText);
         if (!w.Layout.IsNull)
         {
             var batch = new List<(string Source, string Name, ShaderStage Kind)>(KindCount * 2);
             for (int k = 0; k < KindCount; k++)
             {
                 string label = $"{PipeFeatures.CxWindowProgram}{(UiDrawKind)k}";
-                VkProgramText t = VkGlsl.Translate(vs, Vk460(TextRig.FragmentText((UiDrawKind)k)), units);
+                VkProgramText t = WindowText((UiDrawKind)k);
                 if (t.Error != null) continue;
                 batch.Add((VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderStage.Vertex));
                 batch.Add((VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderStage.Fragment));
@@ -193,8 +203,8 @@ internal static unsafe partial class GuiPassVk
         w.Loaded = 0;
         for (int k = 0; k < KindCount && !w.Layout.IsNull; k++)
         {
-            if (ReflectedProgram.LoadGui(vk, RustHost.GuiProgWindow + (uint)k, vs, Vk460(TextRig.FragmentText((UiDrawKind)k)), units,
-                                         $"{PipeFeatures.CxWindowProgram}{(UiDrawKind)k}", false, true, log) != 0) break;
+            (string vs, string fs) = WindowPair((UiDrawKind)k);
+            if (!SlotPrograms.LoadInterface(vk, RustHost.GuiProgWindow + (uint)k, $"{PipeFeatures.CxWindowProgram}{(UiDrawKind)k}", vs, fs, WindowUnits)) break;
             w.Loaded++;
         }
         w.Ok = !w.Layout.IsNull && w.Loaded == KindCount;
@@ -205,6 +215,6 @@ internal static unsafe partial class GuiPassVk
     }
 
     /// <summary>The replay's GL 3.3 text at the version the Vulkan translation targets. The newline is part of the
-    /// match, so the line goes as a line and <see cref="VkGlsl.Version"/> arrives whole.</summary>
-    private static string Vk460(string glsl) => glsl.Replace("#version 330 core\n", VkGlsl.Version, StringComparison.Ordinal);
+    /// match, so the line goes as a line and <see cref="ShaderStages.Version"/> arrives whole.</summary>
+    internal static string Vk460(string glsl) => glsl.Replace("#version 330 core\n", ShaderStages.Version, StringComparison.Ordinal);
 }

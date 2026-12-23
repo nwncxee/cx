@@ -24,7 +24,7 @@ internal static partial class GpuGolden
     {
         const int W = 300, H = 200;
         var c = new MipChain(W, H, MipLevels(W, H), 4, sizeof(ushort));
-        PipelineId pipe = AlloyRenderer.VkSpdPipe(vk, false, "golden mip chain", log);
+        PipelineId pipe = new(SlotPrograms.Owned(vk, RustHost.PassSsr, RustHost.SsrSlotMip).Pipe);
         SamplerId smp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Nearest, Wrap.Clamp));
         ImageId src = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, W, H, 1, 1, 1, 1,
             ImageUse.Sampled | ImageUse.CopyDst, "golden mip chain source"));
@@ -81,7 +81,7 @@ internal static partial class GpuGolden
         const float Near = 1f, Far = 2f;
         var c = new MipChain(W, H, MipLevels(W, H), 1, sizeof(float));
         var oracle = new FoldOracle(true, 1e-6d, 1e-6d);
-        PipelineId pipe = AlloyRenderer.VkSpdPipe(vk, true, "golden hi-Z chain", log);
+        PipelineId pipe = new(SlotPrograms.Owned(vk, RustHost.PassSsr, RustHost.SsrSlotHiZ).Pipe);
         SamplerId smp = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Clamp));
         ImageId src = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R32F, W, H, 1, 1, 1, 1,
             ImageUse.Sampled | ImageUse.CopyDst, "golden hi-Z source"));

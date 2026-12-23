@@ -11,30 +11,29 @@ use cx_core::alloy::scene::{
     AirGroundParamsOut, AirQualityBudgetOut, DepartedLightRec, DepthRangeOut, EmitBasisOut,
     EmitBounceOut, EmitDeferOut, EmitRoomOut, FocusUpdateOut, GUI_MAX_IDX, GUI_MAX_LAYERS,
     GUI_MAX_VTX_BYTES, GhostLightRec, GuiLayerOrderKey, GuiPartitionOut, GuiStagePlanOut,
-    GuiStreamOffsets, Mat4F, MistDirtySlice, QuatWxyz, QuatXyzw, TileFadePlaneOut,
-    TileFadeStepOut, UnseenLookParsed, Vec2F, Vec3F, Vec4F, ViewportScaleOut, WIND_CELLS,
-    WindClockOut, WindSourceRec, air_drift_tint, air_ground_params, air_ground_tint,
-    air_leaf_advance_due, air_leaf_tint, air_mote_glow, air_profile, air_quality_budget,
-    air_ribbon_advance_accum, air_ribbon_tint, air_settle_keep, air_turn_wrap, area_grid_cell_f32,
-    cam_after_nui, cam_depth_range, cam_ortho, cam_perspective, cam_view_of, cam_viewport_scales,
-    emit_basis_from_quat, emit_blur_lerp, emit_land_p2p, emit_land_standard, emit_radius_arm,
-    emit_roll_step, emit_room, emit_select_mover, emit_should_defer_explosion_burst,
-    emit_view_radius_of, emit_want_f32, frame_delta_clamp, frame_read_p11,
-    frame_read_view_forward, gui_grow_cap, gui_is_lit_scene, gui_partition_layers, gui_plan_stage,
-    gui_stream_layout, mist_db_add_dirty_slice, mist_db_collapse_if_wide, placeable_holdable,
-    placeable_retire_elapsed, target_override_classify, target_shape_classify,
-    target_shape_distance, target_shape_sd_box, target_shape_sd_cone, tile_fade_box_above_plane,
-    tile_fade_live, tile_fade_plane, tile_fade_step, unseen_alpha, unseen_fade_step,
-    unseen_parse_look_pragmas, unseen_silhouetted, unseen_slot_mask, wind_cell_f32,
-    wind_clock_tick, wind_eval, wind_fill_noise_field, wind_point_vector, wind_source_valid,
+    GuiStreamOffsets, Mat4F, MistDirtySlice, QuatWxyz, QuatXyzw, TileFadePlaneOut, TileFadeStepOut,
+    UnseenLookParsed, Vec3F, Vec4F, ViewportScaleOut, WIND_CELLS, WindClockOut, WindSourceRec,
+    air_drift_tint, air_ground_params, air_ground_tint, air_leaf_advance_due, air_leaf_tint,
+    air_mote_glow, air_profile, air_quality_budget, air_ribbon_advance_accum, air_ribbon_tint,
+    air_settle_keep, air_turn_wrap, area_grid_cell_f32, cam_after_nui, cam_depth_range, cam_ortho,
+    cam_perspective, cam_view_of, cam_viewport_scales, emit_basis_from_quat, emit_blur_lerp,
+    emit_land_p2p, emit_land_standard, emit_radius_arm, emit_roll_step, emit_room,
+    emit_select_mover, emit_should_defer_explosion_burst, emit_view_radius_of, emit_want_f32,
+    frame_delta_clamp, frame_read_p11, frame_read_view_forward, gui_grow_cap, gui_is_lit_scene,
+    gui_partition_layers, gui_plan_stage, gui_stream_layout, mist_db_add_dirty_slice,
+    mist_db_collapse_if_wide, placeable_holdable, placeable_retire_elapsed, target_shape_classify,
+    target_shape_distance, tile_fade_box_above_plane, tile_fade_live, tile_fade_plane,
+    tile_fade_step, unseen_alpha, unseen_fade_step, unseen_parse_look_pragmas, unseen_silhouetted,
+    unseen_slot_mask, wind_cell_f32, wind_clock_tick, wind_eval, wind_fill_noise_field,
+    wind_point_vector, wind_source_valid,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::alloy::scene_inputs::{
     SceneInputsFrameEdgeCb, SceneInputsRustService, scene_inputs_fade_departed_lights,
     scene_inputs_ghost_count, scene_inputs_has_fading_lights, scene_inputs_mark_pass_done,
-    scene_inputs_revoke, scene_inputs_stage, scene_inputs_try_begin_pass,
-    scene_inputs_update_focus, set_frame_edge_callback,
+    scene_inputs_revoke, scene_inputs_try_begin_pass, scene_inputs_update_focus,
+    set_frame_edge_callback,
 };
 
 use crate::bytes_from_raw;
@@ -129,11 +128,6 @@ pub extern "C" fn cxrs_p18_scene_inputs_has_fading() -> u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_scene_inputs_ghost_count() -> u32 {
     scene_inputs_ghost_count() as u32
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_scene_inputs_stage() -> i32 {
-    scene_inputs_stage()
 }
 
 #[unsafe(no_mangle)]
@@ -322,52 +316,6 @@ pub unsafe extern "C" fn cxrs_p18_scene_unseen_parse_look(
     };
     unsafe { *out = unseen_parse_look_pragmas(src) };
     1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_scene_target_override_classify(
-    text_ptr: *const u8,
-    text_len: usize,
-    has_std: u8,
-    std_ptr: *const u8,
-    std_len: usize,
-) -> u8 {
-    let Some(text) = (unsafe { bytes_checked(text_ptr, text_len) }) else {
-        return 0;
-    };
-    let std_opt = if has_std != 0 {
-        let Some(s) = (unsafe { bytes_checked(std_ptr, std_len) }) else {
-            return 0;
-        };
-        Some(s)
-    } else {
-        None
-    };
-    target_override_classify(text, std_opt)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_scene_target_shape_sd_box(
-    p: *const Vec3F,
-    b: *const Vec3F,
-) -> f32 {
-    if !ptr_ok(p) || !ptr_ok(b) {
-        return f32::INFINITY;
-    }
-    target_shape_sd_box(unsafe { *p }, unsafe { *b })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_scene_target_shape_sd_cone(
-    w: *const Vec2F,
-    sin_a: f32,
-    cos_a: f32,
-    h: f32,
-) -> f32 {
-    if !ptr_ok(w) {
-        return f32::INFINITY;
-    }
-    target_shape_sd_cone(unsafe { *w }, sin_a, cos_a, h)
 }
 
 #[unsafe(no_mangle)]
@@ -1043,7 +991,7 @@ mod tests {
     use core::ptr;
     use cx_core::alloy::scene::{
         AIR_RIBBON_SEGS, GUI_FMT_POS, GUI_FMT_UV0, MIST_AIR_BAND_MAX, SCENE_MAX_GHOSTS,
-        TARGET_ADAPTER_STOCK, TARGET_SHAPE_SPHERE, TARGET_WHERE_INTERIOR,
+        TARGET_SHAPE_SPHERE, TARGET_WHERE_INTERIOR,
     };
 
     #[test]
@@ -1104,8 +1052,6 @@ mod tests {
             assert_eq!(look.valid, 1);
             assert_eq!(look.opacity_pct, 50);
 
-            let stock = b"void ApplyTargetGroundHighlighting(inout vec4 c) {}";
-            assert_eq!(cxrs_p18_scene_target_override_classify(stock.as_ptr(), stock.len(), 0, ptr::null(), 0), TARGET_ADAPTER_STOCK);
             assert_eq!(cxrs_p18_scene_target_shape_classify(TARGET_SHAPE_SPHERE, &cpos, &cpos, &cpos, 5.0, 0.0, 100.0, 0), TARGET_WHERE_INTERIOR);
             assert_eq!(cxrs_p18_scene_area_grid_cell(-1.0, -1.0), cxrs_p18_scene_area_grid_cell(639.0, 639.0));
 

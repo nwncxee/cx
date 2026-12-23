@@ -24,14 +24,6 @@ internal struct RustP17DanglySpringParams
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustP17DanglyPartWind
-{
-    public Vector3 BaseDir, BaseSide, BaseZ, EddyPhases;
-    public float Turb, Speed;
-    public byte Active, HasTurb, _p0, _p1;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustP17DanglyBodyBoxResult
 {
     public byte Accepted, Dropped, _p0, _p1;
@@ -97,13 +89,6 @@ internal struct RustP17MistBox
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustP17MistVisChunkAddr
-{
-    public long Key;
-    public uint LocalIndex, _pad;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustP17MistStepOut
 {
     public byte Sent, _p0, _p1, _p2;
@@ -133,13 +118,6 @@ internal struct RustP17MorphFrameResult
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustP17ParentChainWalk
-{
-    public uint Hops;
-    public byte ReachedRoot, CyclicOrOob, _p0, _p1;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustP17NavBasisResult
 {
     public Vector3 Forward, Right;
@@ -152,9 +130,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_as_behavior_init(nint hooks, nint frames);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_as_behavior_selfcheck();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_as_air_area_init(nint hooks, nint frames, nuint enterCb);
@@ -171,17 +146,11 @@ public static unsafe partial class RustHost
         Vector2* trunksPtr, nuint trunksLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern ulong cxrs_p17_as_air_area_reset();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_p17_as_air_places_clear_overrides();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_as_air_places_put_override(
         byte* setPtr, nuint setLen, byte* placePtr, nuint placeLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_as_air_places_lookup(byte* setPtr, nuint setLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_as_air_places_resolve(
@@ -200,13 +169,8 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_as_air_is_water_edge(byte* tagPtr, nuint tagLen);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_as_air_parse_place(byte* rawPtr, nuint rawLen);
-
     internal static bool P17AsBehaviorInit(HookService hooks)
         => cxrs_p17_as_behavior_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
-
-    internal static bool P17AsBehaviorSelfCheck() => cxrs_p17_as_behavior_selfcheck() != 0;
 
     internal static bool P17AsAirAreaInit(HookService hooks, nint enterCb)
         => cxrs_p17_as_air_area_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, unchecked((nuint)enterCb)) != 0;
@@ -231,8 +195,6 @@ public static unsafe partial class RustHost
             return cxrs_p17_as_air_area_commit_enter(
                 sp, (nuint)setBytes.Length, flags, &sum, tp, (nuint)trunks.Length);
     }
-
-    internal static ulong P17AsAirAreaReset() => cxrs_p17_as_air_area_reset();
 
     internal static void P17AsAirPlacesClearOverrides() => cxrs_p17_as_air_places_clear_overrides();
 
@@ -322,19 +284,8 @@ public static unsafe partial class RustHost
         byte isSwing, float width, float length, RustP17DanglyGridPlan* outPlan);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_p17_as_dangly_air_gust(float carried, float across);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_as_dangly_air_at(
         Vector3* at, float t, Vector3* mean, float field, Vector3* outV);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_as_dangly_air_sample_part(
-        Vector3* origin, float t, Vector3* mean, float field, RustP17DanglyPartWind* outW);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_as_dangly_air_at_part(
-        RustP17DanglyPartWind* w, Vector3* delta, Vector3* outV);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_as_dangly_body_closest(
@@ -348,13 +299,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p17_as_dangly_body_push(
         Vector3* capA, Vector3* capB, float* capR, nuint capCount,
         Vector3* x, Vector3* target, int* parent, nuint nj, Vector3* shove);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_as_dangly_colliders_push(
-        Vector4* plane, Vector4* e0, Vector4* e1, Vector4* e2, nuint faces,
-        int* first, int* count, nuint firstLen,
-        int* pairFace, float* pairClear, nuint pairs,
-        Vector3* x, Vector3* was, nuint nj);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_as_dangly_joints_step(
@@ -407,28 +351,10 @@ public static unsafe partial class RustHost
         return plan;
     }
 
-    internal static float P17AsDanglyAirGust(float carried, float across)
-        => cxrs_p17_as_dangly_air_gust(carried, across);
-
     internal static Vector3 P17AsDanglyAirAt(Vector3 at, float t, Vector3 mean, float field)
     {
         Vector3 res = default;
         cxrs_p17_as_dangly_air_at(&at, t, &mean, field, &res);
-        return res;
-    }
-
-    internal static RustP17DanglyPartWind P17AsDanglyAirSamplePart(Vector3 origin, float t, Vector3 mean, float field)
-    {
-        RustP17DanglyPartWind w = default;
-        cxrs_p17_as_dangly_air_sample_part(&origin, t, &mean, field, &w);
-        return w;
-    }
-
-    internal static Vector3 P17AsDanglyAirAtPart(in RustP17DanglyPartWind w, Vector3 delta)
-    {
-        RustP17DanglyPartWind copy = w;
-        Vector3 res = default;
-        cxrs_p17_as_dangly_air_at_part(&copy, &delta, &res);
         return res;
     }
 
@@ -463,32 +389,6 @@ public static unsafe partial class RustHost
         fixed (int* pp = parent)
         fixed (Vector3* ps = shove)
             cxrs_p17_as_dangly_body_push(pa, pb, pr, (nuint)capCount, px, pt, pp, (nuint)nj, ps);
-    }
-
-    internal static void P17AsDanglyCollidersPush(
-        ReadOnlySpan<Vector4> plane, ReadOnlySpan<Vector4> e0, ReadOnlySpan<Vector4> e1, ReadOnlySpan<Vector4> e2, int faces,
-        ReadOnlySpan<int> first, ReadOnlySpan<int> count,
-        ReadOnlySpan<int> pairFace, ReadOnlySpan<float> pairClear, int pairs,
-        Span<Vector3> x, ReadOnlySpan<Vector3> was, int nj)
-    {
-        faces = Math.Min(faces, Math.Min(plane.Length, Math.Min(e0.Length, Math.Min(e1.Length, e2.Length))));
-        pairs = Math.Min(pairs, Math.Min(pairFace.Length, pairClear.Length));
-        nj = Math.Min(nj, Math.Min(x.Length, was.Length));
-        if (faces <= 0 || pairs <= 0 || nj <= 0) return;
-        fixed (Vector4* ppl = plane)
-        fixed (Vector4* pe0 = e0)
-        fixed (Vector4* pe1 = e1)
-        fixed (Vector4* pe2 = e2)
-        fixed (int* pf = first)
-        fixed (int* pc = count)
-        fixed (int* ppf = pairFace)
-        fixed (float* ppc = pairClear)
-        fixed (Vector3* px = x)
-        fixed (Vector3* pw = was)
-            cxrs_p17_as_dangly_colliders_push(
-                ppl, pe0, pe1, pe2, (nuint)faces,
-                pf, pc, (nuint)Math.Min(first.Length, count.Length),
-                ppf, ppc, (nuint)pairs, px, pw, (nuint)nj);
     }
 
     internal static bool P17AsDanglyJointsStep(
@@ -597,9 +497,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p17_as_mist_vis_tri_span_ok(long wx0, long wx1, long wy0, long wy1);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_as_mist_vis_chunk_addr(int wx, int wy, RustP17MistVisChunkAddr* outAddr);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_p17_as_mist_area_level(byte on, float amount);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -608,9 +505,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_as_mist_try_slope(
         Vector3* a, Vector3* b, Vector3* c, float inv, byte water, Vector2* outSlope);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_p17_as_mist_hauls(float v);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_as_mist_eddy(Vector2* rel, float sign, Vector2* outV);
@@ -662,14 +556,6 @@ public static unsafe partial class RustHost
     internal static bool P17AsMistVisTriSpanOk(long wx0, long wx1, long wy0, long wy1)
         => cxrs_p17_as_mist_vis_tri_span_ok(wx0, wx1, wy0, wy1) != 0;
 
-    internal static long P17AsMistVisChunkKey(int wx, int wy, out int localIdx)
-    {
-        RustP17MistVisChunkAddr addr = default;
-        cxrs_p17_as_mist_vis_chunk_addr(wx, wy, &addr);
-        localIdx = (int)addr.LocalIndex;
-        return addr.Key;
-    }
-
     internal static float P17AsMistAreaLevel(bool on, float amount)
         => cxrs_p17_as_mist_area_level(on ? (byte)1 : (byte)0, amount);
 
@@ -688,8 +574,6 @@ public static unsafe partial class RustHost
         slope = s;
         return ok != 0;
     }
-
-    internal static float P17AsMistHauls(float v) => cxrs_p17_as_mist_hauls(v);
 
     internal static Vector2 P17AsMistEddy(Vector2 rel, float sign)
     {
@@ -865,9 +749,6 @@ public static unsafe partial class RustHost
     private static extern float cxrs_p17_as_beh_yaw_of(Vector3* v);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_as_beh_cross(Vector3* a, Vector3* b, Vector3* outV);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_p17_as_beh_zoom(float dist, float zoomVel, float dt);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -961,13 +842,6 @@ public static unsafe partial class RustHost
     internal static int P17AsBehRound(float v) => cxrs_p17_as_beh_round(v);
     internal static float P17AsBehYawOf(Vector3 v) => cxrs_p17_as_beh_yaw_of(&v);
 
-    internal static Vector3 P17AsBehCross(Vector3 a, Vector3 b)
-    {
-        Vector3 res = default;
-        cxrs_p17_as_beh_cross(&a, &b, &res);
-        return res;
-    }
-
     internal static float P17AsBehZoom(float dist, float zoomVel, float dt)
         => cxrs_p17_as_beh_zoom(dist, zoomVel, dt);
 
@@ -1009,9 +883,6 @@ public static unsafe partial class RustHost
     [DllImport("cxrs")]
     private static extern nint cxrs_foot_dust_new();
 
-    [DllImport("cxrs")]
-    private static extern void cxrs_foot_dust_free(nint ptr);
-
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern void cxrs_foot_dust_clear(nint ptr);
 
@@ -1029,7 +900,6 @@ public static unsafe partial class RustHost
     private static extern uint cxrs_foot_dust_pack(nint ptr, void* outPtr, uint cap);
 
     internal static nint FootDustNew() => cxrs_foot_dust_new();
-    internal static void FootDustFree(nint ptr) => cxrs_foot_dust_free(ptr);
     internal static void FootDustClear(nint ptr) => cxrs_foot_dust_clear(ptr);
     internal static void FootDustEmit(nint ptr, Vector3 pos, Vector2 heading, byte surfaceKind,
                                       float intensity, float scale, float wetness)

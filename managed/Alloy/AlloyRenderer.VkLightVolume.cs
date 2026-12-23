@@ -56,7 +56,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Whether this frame's walk may leave <paramref name="v"/>'s baked lights out: there are some, and the stage
     /// and an image of the grid's size stand. <paramref name="fill"/> is true when the texels have to be written first.</summary>
-    private static bool VkLightVolReady(VkBackend vk, in RustLightVolumeOut v, ExtenderLog log, out bool fill)
+    private static bool VkLightVolReady(VkBackend vk, in RustLightVolumeOut v, out bool fill)
     {
         fill = false;
         VkLightVolState s = _vkLightVol;
@@ -88,7 +88,7 @@ public sealed unsafe partial class AlloyRenderer
             _vkcl.Grid = o.View;
             s.Image = o.View.Volume;
             if (st == RustHost.PassReady) break;
-            if (st == RustHost.PassNeedPrograms) VkLightVolLoad(vk, s, log);
+            if (st == RustHost.PassNeedPrograms) VkLightVolLoad(vk, s);
             // an Rgba16F texel is 8 bytes
             else if (st != RustHost.PassNeedRoom || !vk.MakeRoom((long)v.Width * v.Height * v.Depth * 8, ref evictions, ref lastTry))
                 return false;
@@ -103,14 +103,12 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The fill stage Rust asked for, compiled and handed over with its reflection kept here: it ends loaded
-    /// or refused, so the next frame does not ask again. Cold: once per device and shader reload.</summary>
-    private static void VkLightVolLoad(VkBackend vk, VkLightVolState s, ExtenderLog log)
+    /// <summary>The fill stage Rust asked for, loaded, with its reflection kept here: it ends loaded or refused, so the next
+    /// frame does not ask again. Cold: once per device and shader reload.</summary>
+    private static void VkLightVolLoad(VkBackend vk, VkLightVolState s)
     {
-        s.Fill = VkDefBuild(vk, ShdLightVol, null, "vk light volume fill", log, ShaderResource.Override(ShdLightVol, log), out _,
-                            default, (spirv, last) => VkLightGridLoad(vk, RustHost.LightGridSlotVolume, spirv, last));
-        if (s.Fill == null) VkLightGridLoad(vk, RustHost.LightGridSlotVolume, [], true);
-        else
+        s.Fill = VkDefLoaded(vk, RustHost.PassLightGrid, RustHost.LightGridSlotVolume);
+        if (s.Fill != null)
         {
             VkLightVolState f = s;
             LooseBlock.Resolve(s.Fill.Names, () =>

@@ -2,9 +2,8 @@
 //! - `Rhi/Bounds`: overflow-free range & word-alignment arithmetic (`managed/Rhi/Bounds.cs`).
 //! - `LooseBlock`: std140 alignment, ring capacity, type classification, and member write bounds
 //!   (`managed/Graphics/Vulkan/LooseBlock.cs`).
-//! - `VkGlsl`: comment/whitespace scanner, identifier/integer lexer, opaque declaration scanner,
-//!   and full GL 4.6 -> Vulkan 1.3 GLSL graphics/compute/mesh translator
-//!   (`managed/Graphics/Vulkan/VkGlsl*.cs`).
+//! - the GLSL translator: comment/whitespace scanner, identifier/integer lexer, opaque declaration scanner,
+//!   and GL 4.6 -> Vulkan 1.3 GLSL for a graphics, compute or mesh program.
 //! - `VulkanToolchain`: API version packing/comparison, vendor classification, physical device
 //!   ranking/scoring & UUID matching, required feature/extension/limit refusal checks,
 //!   unresolved `#include` scanning, ASCII sanitization, worker clamping, and SPIR-V header validation

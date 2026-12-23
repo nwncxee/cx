@@ -17,9 +17,6 @@ public sealed unsafe partial class AlloyRenderer
     /// by box average.</summary>
     internal const string SpdCs = "cx_spd_c";
 
-    /// <summary>The define that picks the hi-Z variant out of the one text.</summary>
-    private const string SpdHiZ = "CX_SPD_HIZ 1";
-
     /// <summary>Levels one dispatch writes, counting its base: the tile folded five times.</summary>
     private const int SpdLevels = 6;
 
@@ -31,20 +28,6 @@ public sealed unsafe partial class AlloyRenderer
     {
         public Vector2 Nf;
         public int Levels, Gen;
-    }
-
-    /// <summary>The downsampler on one device, the hi-Z variant with <paramref name="hiZ"/>: a content override
-    /// that does not build falls back, logged, to the embedded stage. A null id is the backend's own refusal,
-    /// already logged.</summary>
-    internal static PipelineId VkSpdPipe(VkBackend vk, bool hiZ, string label, ExtenderLog log)
-    {
-        string embedded = ShaderStages.Source(SpdCs);
-        string over = ShaderResource.Override(SpdCs, log) ?? embedded;
-        PipelineId pipe = vk.CreateCompute(hiZ ? ShaderStages.WithDefine(over, SpdHiZ) : over, label);
-        if (!pipe.IsNull || ReferenceEquals(over, embedded)) return pipe;
-        log.Always($"AlloyRenderer: {label}'s {SpdCs} override did not build (logged above) -- building the embedded stage");
-        NotePassShaderFallback(label);
-        return vk.CreateCompute(hiZ ? ShaderStages.WithDefine(embedded, SpdHiZ) : embedded, label);
     }
 
     /// <summary><paramref name="img"/>'s whole <paramref name="levels"/>-level chain: the first dispatch makes the

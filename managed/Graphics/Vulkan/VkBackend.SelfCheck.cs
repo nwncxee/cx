@@ -123,7 +123,7 @@ internal sealed unsafe partial class VkBackend
         byte[]? spv = VulkanToolchain.Compile(src, "vk-ssbo-ro-check", ShaderStage.Compute, out string err);
         if (spv != null)
         {
-            uint mask = VkSpirv.WritableStorageMask(spv, VulkanToolchain.StorageBase);
+            uint mask = RustHost.SpirvWrites(spv, VulkanToolchain.StorageBase);
             check.Expect(mask == ((1u << 1) | (1u << 2)),
                 $"SPIR-V writable storage mask expected 0x6 (slots 1,2 writable; slots 0,3 readonly), got 0x{mask:x}");
         }

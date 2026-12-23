@@ -2,23 +2,6 @@ using System.Runtime.InteropServices;
 
 namespace CX.Framework;
 
-/// <summary>What one environment-probe stage declares in set 0, matching <c>cx_alloy::probe::ProbeLayout</c> (68 bytes;
-/// checked against <c>cxrs_alloy_probe_abi_size</c> by <c>VkDeferred.SelfCheck</c>). <c>AtOrigin</c> and <c>LooseSlot</c>
-/// are -1 when the stage does not declare them; a count past its array makes Rust refuse the stage.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal unsafe struct RustAlloyProbeLayout
-{
-    public int BlockBytes, AtOrigin, LooseSlot;
-    public int ZeroN;
-    public fixed uint ZeroSlots[4];
-    public int SampledN;
-    public fixed uint SampledSlots[2];
-    public int StorageN;
-    public fixed uint StorageSlots[2];
-    public int BufferN;
-    public fixed uint BufferSlots[2];
-}
-
 /// <summary>One probe filter's inputs, matching <c>cx_alloy::probe::ProbeFrame</c> (16 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyProbeFrame
@@ -55,8 +38,6 @@ public static unsafe partial class RustHost
     /// <summary><c>cx_alloy::probe::FOLLOW_REVOKE</c> and <c>FOLLOW_CANCEL</c>.</summary>
     internal const byte ProbeFollowRevoke = 1, ProbeFollowCancel = 2;
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern byte cxrs_alloy_probe_load(nint dev, byte slot, byte* spirv, nuint len, RustAlloyProbeLayout* layout, byte last);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_probe_ensure(nint dev, int size, byte lastTry, RustAlloyProbeOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

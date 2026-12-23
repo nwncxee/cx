@@ -78,7 +78,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.OcclTried) return s.Occl != null;
         s.OcclTried = true;
-        s.Occl = VkBuild(vk, VkPrograms.Id.GlowOcclude, log);
+        s.Occl = VkGet(vk, ProgId.GlowOcclude);
         if (s.Occl == null) log.Always("AlloyRenderer: the Vulkan glow occluder was REFUSED (logged above) -- the highlight glow draws "
                                      + "over the objects it lights this session");
         return s.Occl != null;
@@ -214,9 +214,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Tried) return s.Prog != null;
         s.GlowTarget = target;
         s.Tried = true;
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get("cx_gobglow_v.glsl")),
-                                               ShaderResource.Tokens(ShaderSource.Get("cx_gobglow_f.glsl")), VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, "highlight glow", false, log);
+        VkProg? p = VkGet(vk, ProgEffect.HighlightGlow);
         if (p != null)
         {
             LooseBlock.Resolve(p.Names, () =>

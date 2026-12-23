@@ -16,7 +16,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static bool VkProbeFixture(VkBackend vk, ExtenderLog log, out RustAlloyProbeView view)
     {
         VkProbeState s = VkProbeOwner(vk);
-        bool ok = VkEnsure(vk, 16, 16, log) && VkProbeEnsure(vk, s, log);
+        bool ok = VkEnsure(vk, 16, 16, log) && VkProbeEnsure(vk, s);
         view = s.View;
         return ok && view.Cap != 0 && view.Tex != 0 && view.Sh != 0;
     }

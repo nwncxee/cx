@@ -13,7 +13,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Resrefs the Alloy colour pass looks up before falling back to the embedded stage: an author
     /// drops <c>&lt;name&gt;.shd</c> in a hak, <c>override/</c> or NWSync and gets that stage instead. The lit
     /// fragment resref replaces the whole composed stage, <see cref="AlloyLights.FragmentLib"/> included, so an
-    /// override carries its own lighting helpers (sized by the <see cref="ShaderResource.Tokens"/>).</summary>
+    /// override carries its own lighting helpers (sized by the <see cref="RustHost.ShdTokens"/>).</summary>
     internal const string ShdFullbrightVs = "cx_own_vs", ShdFullbrightFs = "cx_own_fs";
     internal const string ShdLitVs = "cx_ownlit_vs", ShdLitFs = "cx_ownlit_fs";
     /// <summary>The water stage. Its own pair rather than the lit one's, so an author can rewrite the water
@@ -79,12 +79,6 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The environment a content vertex half compiles in, inside the lit vertex stage's host region.</summary>
     internal static string ContentEnvVs => ShaderSource.Get("cx_content_v.glsl");
-
-    /// <summary>What a stage Alloy runs WHOLE gets in place of <c>inc_standard</c> (<c>// $VANILLA-MAIN</c>).
-    /// No Alloy shading surrounds it, so both calls carry their stock body: setup takes the display-space
-    /// texel into working space and multiplies it in, apply reverts to display space. Its own <c>inc_noir</c>
-    /// comes with it, because a stock stage calls <c>ApplyNoirDesat</c> directly.</summary>
-    internal static string VanillaWholeFs => ShaderSource.Get("cx_vanwhole_f.glsl");
 
     /// <summary>The declarations half of the environment, after <see cref="VanillaEnvDefs"/>. The macro
     /// half is separate because a hosted stage re-issues it after scoping out its own defines.</summary>

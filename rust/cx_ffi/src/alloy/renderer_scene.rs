@@ -7,26 +7,20 @@
 use core::mem::size_of;
 
 use cx_core::alloy::renderer_scene::{
-    BONE_FLOATS, ENVMAP_RESREF_BYTES, HANDLE_TABLE_CAP, SCENE_ALLOY_CLASS_COUNT,
-    SCENE_MAX_ENG_TEX, SCENE_MAX_OWNED, SceneAuditSliceOut, SceneBoneCellOut, SceneBonePublishOut,
-    SceneBox, SceneCasterEvalOut, SceneCullPlane, SceneEnvMapStepOut, SceneHandleGenOut,
-    SceneHandleProbeOut, SceneMoveLevelsOut, SceneMoverSphereOut, SceneOrderMergeOut,
-    SceneRetireScanOut, SceneRouteGate, SceneSkyMasksOut, SceneSlotAllocOut, SceneSphere,
-    SceneSwapScanOut, SceneVec2Out, SceneVec3Out, SceneWorldBoxOut, alloc_bone_slot_pop_free,
-    alloc_slot_step, ascii_name_eq_64, audit_slice, bone_bit_words, bone_cell_range,
-    bone_offset_floats, bone_publish_slot, bone_slot_from_index, box_in_frustum, caster_classify,
-    caster_content_eligible, caster_frame_radius, caster_vao_id, clamp_slot_mask_f32,
-    compose_slot_mask, copy_bone_mask, cut_visible_classes, dangly_accumulate, envmap_copy_resref,
-    envmap_resref_len, envmap_same_resref, envmap_step_decision, free_slot_step,
-    handle_gen_advance, handle_gen_invalidate, handle_gen_is_valid, handle_table_drop,
-    handle_table_probe, handle_table_slot, has_valid_box, is_arena_vao, matrix_moved,
-    merge_static_and_dyn_order, move_levels, mover_depth_kind, mover_joins, mover_sphere_sanitize,
-    next_bone_cap, next_dangly_prev_cap, next_record_own_cap, pack_order_key, pal_slot_bit,
-    palette_moved, radix_sort_order_keys, rec_why_from_flags, route_wanted_eval, scan_retire_tids,
-    scan_swap_tids, scan_zero_handles, select_pass_wind, sky_park_offset, sky_record_slot,
-    sky_state_key, sky_unit_masks, slot_bit, slot_dangly_moving, slot_mover_now, slot_rec_moved,
-    sort_cut_and_mark_visible, sort_visible_by_order, sphere_in_frustum, toggle_env_slot,
-    trim_visible_batch, vis_drifted, vis_verdict, world_box_transform_and_diff,
+    BONE_FLOATS, ENVMAP_RESREF_BYTES, HANDLE_TABLE_CAP, SCENE_ALLOY_CLASS_COUNT, SCENE_MAX_ENG_TEX,
+    SCENE_MAX_OWNED, SceneAuditSliceOut, SceneBoneCellOut, SceneBonePublishOut, SceneBox,
+    SceneCasterEvalOut, SceneCullPlane, SceneEnvMapStepOut, SceneHandleGenOut, SceneHandleProbeOut,
+    SceneMoveLevelsOut, SceneOrderMergeOut, SceneRetireScanOut, SceneRouteGate, SceneSkyMasksOut,
+    SceneSlotAllocOut, SceneSphere, SceneSwapScanOut, SceneVec2Out, SceneVec3Out,
+    alloc_bone_slot_pop_free, alloc_slot_step, audit_slice, bone_bit_words, bone_cell_range,
+    bone_offset_floats, bone_publish_slot, bone_slot_from_index, caster_classify, copy_bone_mask,
+    cut_visible_classes, dangly_accumulate, envmap_copy_resref, envmap_resref_len,
+    envmap_same_resref, envmap_step_decision, free_slot_step, handle_gen_invalidate,
+    handle_table_drop, handle_table_probe, merge_static_and_dyn_order, move_levels, next_bone_cap,
+    next_dangly_prev_cap, next_record_own_cap, pal_slot_bit, palette_moved, radix_sort_order_keys,
+    scan_retire_tids, scan_swap_tids, scan_zero_handles, select_pass_wind, sky_park_offset,
+    sky_record_slot, sky_state_key, sky_unit_masks, slot_bit, sort_cut_and_mark_visible,
+    sort_visible_by_order, trim_visible_batch, vis_drifted, vis_verdict,
 };
 
 use crate::ranges_disjoint;
@@ -93,41 +87,6 @@ pub extern "C" fn cxrs_p19_scene_slot_bit(s: i32) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_scene_pal_slot_bit(k: i32) -> u32 {
     pal_slot_bit(k)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_compose_slot_mask(
-    map_bits_0_5: u32,
-    env: u8,
-    ao: u8,
-    no_shadow: u8,
-    pal_bits_0_3: u32,
-    silhouette: u32,
-    no_snow: u8,
-    no_wet: u8,
-    border: u8,
-) -> u32 {
-    compose_slot_mask(
-        map_bits_0_5,
-        env != 0,
-        ao != 0,
-        no_shadow != 0,
-        pal_bits_0_3,
-        silhouette,
-        no_snow != 0,
-        no_wet != 0,
-        border != 0,
-    )
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_toggle_env_slot(slots: u32, env: u8) -> u32 {
-    toggle_env_slot(slots, env != 0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_clamp_slot_mask_f32(raw: i32) -> i32 {
-    clamp_slot_mask_f32(raw)
 }
 
 #[unsafe(no_mangle)]
@@ -199,18 +158,6 @@ pub unsafe extern "C" fn cxrs_p19_scene_free_slot_step(
     let res = free_slot_step(slot, own_count, free_count, own_live, slots);
     unsafe { *out = res };
     1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_pack_order_key(
-    slot: i32,
-    cls: u8,
-    wash: i32,
-    sort_key: i32,
-    feat_prim: i32,
-    tex_key: i32,
-) -> u64 {
-    pack_order_key(slot, cls, wash, sort_key, feat_prim, tex_key)
 }
 
 /// Returns `0` if sorted result is in `keys_a`, `1` if in `keys_b`, `255` on invalid/aliased pointers.
@@ -285,29 +232,9 @@ pub unsafe extern "C" fn cxrs_p19_scene_merge_static_and_dyn_order(
     1
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_ascii_name_eq_64(
-    rec: *const u8,
-    rec_len: usize,
-    name: *const u8,
-    name_len: usize,
-) -> u8 {
-    let (Some(r), Some(n)) =
-        (unsafe { slice_from_raw(rec, rec_len) }, unsafe { slice_from_raw(name, name_len) })
-    else {
-        return 0;
-    };
-    u8::from(ascii_name_eq_64(r, n))
-}
-
 // ===========================================================================
 // 2. Open-Addressed Handle Table, Generation & Bulk Scans
 // ===========================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_handle_slot(tid: i32) -> i32 {
-    handle_table_slot(tid) as i32
-}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_scene_handle_probe(
@@ -342,16 +269,6 @@ pub unsafe extern "C" fn cxrs_p19_scene_handle_drop(
         return 0;
     };
     handle_table_drop(tids, vals, tid)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_handle_gen_advance(cur_gen: u32) -> u32 {
-    handle_gen_advance(cur_gen)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_handle_gen_is_valid(slot_gen: u32, handle_gen: u32) -> u8 {
-    u8::from(handle_gen_is_valid(slot_gen, handle_gen))
 }
 
 #[unsafe(no_mangle)]
@@ -533,44 +450,6 @@ pub unsafe extern "C" fn cxrs_p19_scene_audit_slice(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_has_valid_box(b: *const SceneBox) -> u8 {
-    if !const_ptr_ok(b) {
-        return 0;
-    }
-    u8::from(has_valid_box(unsafe { &*b }))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_box_in_frustum(
-    planes: *const SceneCullPlane,
-    b: *const SceneBox,
-    slack: f32,
-) -> u8 {
-    let Some(pl) = (unsafe { array_ref::<SceneCullPlane, 6>(planes) }) else {
-        return 1;
-    };
-    if !const_ptr_ok(b) {
-        return 1;
-    }
-    u8::from(box_in_frustum(pl, unsafe { &*b }, slack))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_sphere_in_frustum(
-    planes: *const SceneCullPlane,
-    s: *const SceneSphere,
-    extra: f32,
-) -> u8 {
-    let Some(pl) = (unsafe { array_ref::<SceneCullPlane, 6>(planes) }) else {
-        return 1;
-    };
-    if !const_ptr_ok(s) {
-        return 1;
-    }
-    u8::from(sphere_in_frustum(pl, unsafe { &*s }, extra))
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_scene_vis_drifted(
     eye_x: f32,
     eye_y: f32,
@@ -585,31 +464,6 @@ pub unsafe extern "C" fn cxrs_p19_scene_vis_drifted(
         return 1;
     };
     u8::from(vis_drifted([eye_x, eye_y, eye_z], pp, vp))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_route_wanted(
-    full_poll: u8,
-    frustum_ok: u8,
-    rec_epoch: i32,
-    gate: *const SceneRouteGate,
-    sphere: *const SceneSphere,
-    planes: *const SceneCullPlane,
-) -> u8 {
-    if !const_ptr_ok(gate) || !const_ptr_ok(sphere) {
-        return 1;
-    }
-    let Some(pl) = (unsafe { array_ref::<SceneCullPlane, 6>(planes) }) else {
-        return 1;
-    };
-    route_wanted_eval(
-        full_poll != 0,
-        frustum_ok != 0,
-        rec_epoch,
-        unsafe { &*gate },
-        unsafe { &*sphere },
-        pl,
-    )
 }
 
 #[unsafe(no_mangle)]
@@ -742,102 +596,6 @@ pub unsafe extern "C" fn cxrs_p19_scene_trim_visible_batch(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_world_box_transform_diff(
-    model_box: *const SceneBox,
-    mat: *const f32,
-    prev_box: *const SceneBox,
-    is_tile_or_static: u8,
-    out: *mut SceneWorldBoxOut,
-) -> u8 {
-    if !const_ptr_ok(model_box)
-        || !const_ptr_ok(prev_box)
-        || !mut_ptr_ok(out)
-        || !ranges_disjoint(model_box, 1, out, 1)
-        || !ranges_disjoint(prev_box, 1, out, 1)
-        || !ranges_disjoint(mat, 16, out, 1)
-    {
-        return 0;
-    }
-    let Some(m) = (unsafe { array_ref::<f32, 16>(mat) }) else {
-        return 0;
-    };
-    let res = world_box_transform_and_diff(
-        unsafe { &*model_box },
-        m,
-        unsafe { &*prev_box },
-        is_tile_or_static != 0,
-    );
-    unsafe { *out = res };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_rec_why_from_flags(
-    model_moved: u8,
-    prev_diff: u8,
-    dissolve_diff: u8,
-    alpha_diff: u8,
-    amb_diff: u8,
-    dif_diff: u8,
-    emi_diff: u8,
-    slots_diff: u8,
-    feat_diff: u8,
-    stale: u8,
-    reveal_moved: u8,
-    wet_moved: u8,
-) -> i32 {
-    rec_why_from_flags(
-        model_moved != 0,
-        prev_diff != 0,
-        dissolve_diff != 0,
-        alpha_diff != 0,
-        amb_diff != 0,
-        dif_diff != 0,
-        emi_diff != 0,
-        slots_diff != 0,
-        feat_diff != 0,
-        stale != 0,
-        reveal_moved != 0,
-        wet_moved != 0,
-    )
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_caster_vao_id(is_db: u8, arena_fmt: i32, o_vao: i32) -> i32 {
-    caster_vao_id(is_db != 0, arena_fmt, o_vao)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_is_arena_vao(vao: i32) -> u8 {
-    u8::from(is_arena_vao(vao))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_caster_content_eligible(
-    has_deferred: u8,
-    is_forward_only: u8,
-    cuts: u8,
-    sets_alpha: u8,
-    own_depth: u8,
-    has_cast_prog0: u8,
-    has_cast_prog1: u8,
-    blended: u8,
-    feat: i32,
-) -> i32 {
-    caster_content_eligible(
-        has_deferred != 0,
-        is_forward_only != 0,
-        cuts != 0,
-        sets_alpha != 0,
-        own_depth != 0,
-        has_cast_prog0 != 0,
-        has_cast_prog1 != 0,
-        blended != 0,
-        feat,
-    )
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_scene_caster_classify(
     tri_live: u8,
     cls: u8,
@@ -871,24 +629,6 @@ pub unsafe extern "C" fn cxrs_p19_scene_caster_classify(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_slot_rec_moved(
-    rec_moved_at: i32,
-    rec_frame: i32,
-    frame_seq: i32,
-) -> u8 {
-    u8::from(slot_rec_moved(rec_moved_at, rec_frame, frame_seq))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_slot_dangly_moving(
-    is_dangly: u8,
-    moved_at: i32,
-    frame_seq: i32,
-) -> u8 {
-    u8::from(slot_dangly_moving(is_dangly != 0, moved_at, frame_seq))
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_scene_dangly_accumulate(
     acc: *mut f32,
     dist: f32,
@@ -898,23 +638,6 @@ pub unsafe extern "C" fn cxrs_p19_scene_dangly_accumulate(
         return 0;
     }
     u8::from(dangly_accumulate(unsafe { &mut *acc }, dist, still))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_mover_sphere_sanitize(
-    s: *const SceneSphere,
-    out: *mut SceneMoverSphereOut,
-) -> u8 {
-    if !const_ptr_ok(s) || !mut_ptr_ok(out) || !ranges_disjoint(s, 1, out, 1) {
-        return 0;
-    }
-    unsafe { *out = mover_sphere_sanitize(&*s) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_caster_frame_radius(r: f32, slack: f32) -> f32 {
-    caster_frame_radius(r, slack)
 }
 
 #[unsafe(no_mangle)]
@@ -1189,20 +912,6 @@ pub unsafe extern "C" fn cxrs_p19_scene_bone_publish_slot(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_matrix_moved(
-    a: *const f32,
-    b: *const f32,
-    step: f32,
-) -> u8 {
-    let (Some(ma), Some(mb)) =
-        (unsafe { array_ref::<f32, 16>(a) }, unsafe { array_ref::<f32, 16>(b) })
-    else {
-        return 1;
-    };
-    u8::from(matrix_moved(ma, mb, step))
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_scene_move_levels(
     was: *const f32,
     now: *const f32,
@@ -1218,47 +927,6 @@ pub unsafe extern "C" fn cxrs_p19_scene_move_levels(
     };
     unsafe { *out = move_levels(mw, mn) };
     1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_mover_joins(
-    cls: i32,
-    own_depth: u8,
-    own_vertex: u8,
-    hosted: u8,
-    blend_depth: u8,
-) -> u8 {
-    u8::from(mover_joins(
-        cls,
-        own_depth != 0,
-        own_vertex != 0,
-        hosted != 0,
-        blend_depth != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_mover_depth_kind(cls: i32, own_coverage: u8) -> u8 {
-    mover_depth_kind(cls, own_coverage != 0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_slot_mover_now(
-    mv_moved_at: i32,
-    frame_seq: i32,
-    posed: u8,
-    pose_moved: u8,
-    dangly: u8,
-    has_mx: u8,
-) -> u8 {
-    u8::from(slot_mover_now(
-        mv_moved_at,
-        frame_seq,
-        posed != 0,
-        pose_moved != 0,
-        dangly != 0,
-        has_mx != 0,
-    ))
 }
 
 // ===========================================================================

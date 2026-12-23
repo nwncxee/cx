@@ -49,8 +49,4 @@ internal static partial class Beams
             _enrolled++;
         }
     }
-
-    /// <summary>The beam vertex stage: the frontal projection is the mesh normal, which the arena's static
-    /// format carries at location 2.</summary>
-    private static string BeamDbVs => ShaderSource.Get("cx_beamdb_v.glsl");
 }

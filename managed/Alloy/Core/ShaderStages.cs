@@ -11,6 +11,10 @@ namespace CX.Alloy;
 /// lines name its libraries, so <c>check-shaders.py</c> compiles the same files the extender does.</summary>
 internal static class ShaderStages
 {
+    /// <summary>The version line every stage composed in C# opens with: one declaration, so a stage built here and a stage
+    /// spliced into a shipped library agree.</summary>
+    internal const string Version = "#version 460 core\n";
+
     /// <summary>The dump folder, inside the client's own user directory (next to nwn.ini).</summary>
     internal static string DumpDir => EngineLink.ConfigPath("cx_shader_dump");
 
@@ -141,7 +145,7 @@ internal static class ShaderStages
     };
 
     /// <summary>The GLSL the extender compiles for one resref: the embedded <c>&lt;resref&gt;.glsl</c>
-    /// with its <c>#include</c>s spliced, sizing tokens left unexpanded (<see cref="ShaderResource.Tokens"/>
+    /// with its <c>#include</c>s spliced, sizing tokens left unexpanded (<see cref="RustHost.ShdTokens"/>
     /// expands them at compile time, for an override exactly as for the embedded default). Cold: one call
     /// per program build, one per dumped file.</summary>
     internal static string Source(string resref) => ShaderSource.Get(resref + ".glsl");
@@ -180,7 +184,7 @@ internal static class ShaderStages
                 n++;
             }
             File.WriteAllText(Path.Combine(dir, BindlessRef + ".shd"),
-                              BindlessNote + AlloyRenderer.BindlessFs(Source(AlloyRenderer.ShdLitVs), Source(AlloyRenderer.ShdLitFs)));
+                              BindlessNote + SlotPrograms.Gl(ProgEffect.ContentLit, null, embeddedOnly: true).Fs);
             n++;
             log?.Info($"ShaderStages: dumped {n} stages to {dir}");
             return n;

@@ -126,11 +126,11 @@ internal static partial class GpuGolden
         const string vs = Version + "flat out float vId;\nvoid main()\n{\n    int q = gl_VertexID / 6, k = gl_VertexID % 6;\n"
                         + "    vec2 c = vec2(k == 1 || k == 2 || k == 4 ? 1.0 : 0.0, k == 2 || k == 4 || k == 5 ? 1.0 : -1.0);\n"
                         + "    vId = float(q + 1);\n    gl_Position = vec4(c.x - float(1 - q), c.y, q == 0 ? 0.5 : -0.5, 1.0);\n}\n";
-        GuiVkProg? gui = GuiVkProg.Build(vk, vs, ZFs, new Dictionary<string, uint>(), "golden E5 gui", _ => { }, log);
-        CasterPass.VkCastProg? cast = CasterPass.VkCastBuild(vk, vs, ZFs, "golden E5 caster", log);
-        check.Expect(gui != null && cast != null, "E5: the GUI or caster stage did not build (logged above)");
+        (ShaderId Vs, ShaderId Fs) gui = ZModules(vk, RustHost.GlslPair(vs, ZFs, new Dictionary<string, uint>()), "golden E5 gui", log);
+        CasterPass.VkCastProg? cast = CasterPass.VkCastOf(vk, SlotPrograms.Pair(vk, "golden E5 caster", vs, ZFs, new Dictionary<string, uint> { ["uTex"] = 0 }, RustHost.ProgGetGlDepth));
+        check.Expect(!gui.Vs.IsNull && cast != null, "E5: the GUI or caster stage did not build (logged above)");
         foreach ((string who, ShaderId v, ShaderId f) in (ReadOnlySpan<(string, ShaderId, ShaderId)>)
-                 [("GUI", gui?.Vs ?? default, gui?.Fs ?? default), ("caster", cast?.Vs ?? default, cast?.Fs ?? default)])
+                 [("GUI", gui.Vs, gui.Fs), ("caster", cast?.Vs ?? default, cast?.Fs ?? default)])
         {
             if (v.IsNull) continue;
             float[]? px = ZRun(vk, log, v, f, 2, $"golden E5 {who}");
@@ -140,8 +140,8 @@ internal static partial class GpuGolden
             float left = px[(row * ZSide + ZSide / 4) * 2 + 1], right = px[(row * ZSide + ZSide * 3 / 4) * 2 + 1];
             check.Expect(left == 0.75f && right == 0.25f, $"E5: the {who} stage's clip z 0.5 / -0.5 landed at {left} / {right}, not 0.75 / 0.25");
         }
-        if (gui != null) { vk.Destroy(gui.Vs); vk.Destroy(gui.Fs); }
-        if (cast != null) { vk.Destroy(cast.Vs); vk.Destroy(cast.Fs); }
+        vk.Destroy(gui.Vs); vk.Destroy(gui.Fs);
+        CasterPass.VkCastFree(vk, ref cast);
     }
 
     /// <summary>The fixture's fragment stage: the quad's id and its window depth.</summary>
@@ -165,17 +165,25 @@ internal static partial class GpuGolden
                   + $"const vec3 cxPos[{at.Count}] = vec3[]({string.Join(", ", at)});\nconst mat4 cxM = {Mat(proj)};\n"
                   + $"flat out float vId;\nvoid main() {{ int q = gl_VertexID / 6; vId = {id};"
                   + $" gl_Position = {by} * vec4(cxPos[gl_VertexID], 1.0); }}\n";
-        VkProgramText t = WorldDepth.Translate(vs, ZFs, new Dictionary<string, uint>());
-        if (t.Error != null) { log.Always($"GpuGolden: {label} did not translate -- {t.Error}"); return null; }
-        byte[]? vb = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"{label} vs", ShaderStage.Vertex, out string ve);
-        byte[]? fb = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"{label} fs", ShaderStage.Fragment, out string fe);
-        if (vb == null || fb == null) { log.Always($"GpuGolden: {label} did not compile -- {(vb == null ? ve : fe)}"); return null; }
-        ShaderId v = vk.CreateShader(ShaderStage.Vertex, vb, $"{label} vs"), f = vk.CreateShader(ShaderStage.Fragment, fb, $"{label} fs");
+        (ShaderId v, ShaderId f) = ZModules(vk, RustHost.GlslPair(vs, ZFs, new Dictionary<string, uint>(), glDepth: false), label, log);
         BufferId engine = hak ? EngineBlockFor(vk, proj, ZHakQuad, label) : default;
-        float[]? px = v.IsNull || f.IsNull || hak && engine.IsNull ? null
+        float[]? px = v.IsNull || hak && engine.IsNull ? null
                     : ZRun(vk, log, v, f, quads.Length - (sky ? 1 : 0), label, true, sky, engine);
         vk.Destroy(v); vk.Destroy(f); vk.Destroy(engine);
         return px;
+    }
+
+    /// <summary>The two modules of <paramref name="t"/>; both null (logged) when a step refused.</summary>
+    private static (ShaderId Vs, ShaderId Fs) ZModules(VkBackend vk, VkProgramText t, string label, ExtenderLog log)
+    {
+        if (t.Error != null) { log.Always($"GpuGolden: {label} did not translate -- {t.Error}"); return default; }
+        byte[]? vb = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"{label} vs", ShaderStage.Vertex, out string ve);
+        byte[]? fb = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"{label} fs", ShaderStage.Fragment, out string fe);
+        if (vb == null || fb == null) { log.Always($"GpuGolden: {label} did not compile -- {(vb == null ? ve : fe)}"); return default; }
+        ShaderId v = vk.CreateShader(ShaderStage.Vertex, vb, $"{label} vs"), f = vk.CreateShader(ShaderStage.Fragment, fb, $"{label} fs");
+        if (!v.IsNull && !f.IsNull) return (v, f);
+        vk.Destroy(v); vk.Destroy(f);
+        return default;
     }
 
     /// <summary>The <c>CxEngine</c> block a content stage reads, staged the way the frame stages it -- packed where
@@ -192,11 +200,11 @@ internal static partial class GpuGolden
         return u;
     }
 
-    /// <summary>Block <paramref name="b"/> into <paramref name="u"/> as the bytes this device reads it from. The
-    /// std140 expansion is taken on the stack only on a device that needs it.</summary>
+    /// <summary>Block <paramref name="b"/> into <paramref name="u"/> in the layout the stages are built with, the
+    /// std140 expansion taken on the stack.</summary>
     private static bool EngineBlockUpload(VkBackend vk, BufferId u, in EngineBlockPacked b)
     {
-        if (VkGlsl.ScalarBlocks) return vk.Upload(u, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlockPacked>(in b)));
+        if (VulkanToolchain.ScalarBlocks) return vk.Upload(u, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlockPacked>(in b)));
         var pad = default(EngineBlock);
         EngineBlockPacked.ToStd140(in b, ref pad);
         return vk.Upload(u, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlock>(in pad)));

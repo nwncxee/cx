@@ -1,5 +1,5 @@
 //! Verus-verified pure `#![no_std]` + `alloc` cores for Phase 17 Slice 2 (`alloy_core`):
-//! - `ContentStage` / `ContentStage.Split` / `ContentStage.Text`: comment/preprocessor/brace/
+//! - `ContentStage`: comment/preprocessor/brace/
 //!   identifier-aware GLSL scanner, vertex/fragment/main splitter, directive & conditional branch
 //!   settler, local-shadow unshadower, and stage classification (zero regex, linear-time scanning
 //!   with Verus progress/bounds proofs).

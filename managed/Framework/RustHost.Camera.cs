@@ -131,25 +131,7 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_camera_bridge_configure(RustCameraUiBridgeConfig* cfg);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_camera_bridge_set_alloy_on(byte on);
-
     // ---- PointerCapture ----
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_pointer_capture_init(nint hooks, nint frames);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_pointer_capture_begin(int x, int y, byte warped);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_pointer_capture_end();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_pointer_capture_end_at(int x, int y);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_pointer_capture_delta(nint ev, int* outDx, int* outDy);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_pointer_capture_stats(RustPointerCaptureStats* @out);
@@ -178,22 +160,10 @@ public static unsafe partial class RustHost
     private static extern int cxrs_camera_area_creatures();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_camera_gate();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_camera_gate_up();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_camera_live();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_camera_mode();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_camera_rendered(float* outPos3, float* outYaw, float* outPitch, float* outFov);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_camera_settle_collision(nint modPtr);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_camera_settle_flag(int* flags, byte rigWantsOff, byte* weSet);
@@ -272,9 +242,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_mouse_look_crosshair_visible();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_mouse_look_picks_hooked();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_mouse_look_toggle_code_in(int m);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -302,37 +269,16 @@ public static unsafe partial class RustHost
     private static extern void cxrs_mouse_look_sync_action();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_mouse_look_centre(int* outX, int* outY);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_mouse_look_walk_past(nint app, float x, float y, float z, int flags, uint obj, int extra);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_mouse_look_report(RustMouseLookReportStats* @out);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_aim_assist_ready();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_aim_assist_target();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_aim_assist_point(int* outX, int* outY);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_aim_assist_cursor_id();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_aim_assist_resolve(nint selfPtr);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_aim_assist_takes_object(nint selfPtr);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_target_fire_ready();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_target_fire_in_flight();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_target_fire_set_cover(nuint cb);
@@ -420,9 +366,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_tab_target_dead(nint obj);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_tab_target_on_activate(nint selfPtr);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_tab_target_vanilla_default_action(nint selfPtr, nint objPtr);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -457,9 +400,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_hotkey_input_init(nint hooks, nint frames, byte chatEnabled);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_hotkey_input_typing();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_hotkey_input_wants_key(int key);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -470,26 +410,6 @@ public static unsafe partial class RustHost
     internal static void CameraBridgeConfigure(in RustCameraUiBridgeConfig cfg)
     {
         fixed (RustCameraUiBridgeConfig* p = &cfg) cxrs_camera_bridge_configure(p);
-    }
-
-    internal static void CameraBridgeSetAlloyOn(bool on) => cxrs_camera_bridge_set_alloy_on(on ? (byte)1 : (byte)0);
-
-    internal static bool PointerCaptureInit(HookService hooks)
-        => cxrs_pointer_capture_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
-
-    internal static void PointerCaptureBegin(int x, int y, bool warped)
-        => cxrs_pointer_capture_begin(x, y, warped ? (byte)1 : (byte)0);
-
-    internal static void PointerCaptureEnd() => cxrs_pointer_capture_end();
-
-    internal static void PointerCaptureEndAt(int x, int y) => cxrs_pointer_capture_end_at(x, y);
-
-    internal static bool PointerCaptureDelta(nint ev, out int dx, out int dy)
-    {
-        int lx = 0, ly = 0;
-        bool ok = cxrs_pointer_capture_delta(ev, &lx, &ly) != 0;
-        dx = lx; dy = ly;
-        return ok;
     }
 
     internal static RustPointerCaptureStats PointerCaptureStats()
@@ -508,9 +428,6 @@ public static unsafe partial class RustHost
     internal static nint CameraModule() => cxrs_camera_module();
     internal static nint CameraPlayerCreature() => cxrs_camera_player_creature();
     internal static int CameraAreaCreatures() => cxrs_camera_area_creatures();
-    internal static byte CameraGate() => cxrs_camera_gate();
-    internal static bool CameraGateUp() => cxrs_camera_gate_up() != 0;
-    internal static bool CameraLive() => cxrs_camera_live() != 0;
     internal static int CameraMode() => cxrs_camera_mode();
 
     internal static void CameraRendered(out Vector3 pos, out float yaw, out float pitch, out float fov)
@@ -521,8 +438,6 @@ public static unsafe partial class RustHost
         pos = new Vector3(p[0], p[1], p[2]);
         yaw = y; pitch = pt; fov = f;
     }
-
-    internal static void CameraSettleCollision(nint modPtr) => cxrs_camera_settle_collision(modPtr);
 
     internal static void CameraSettleFlag(ref int flags, bool rigWantsOff, ref bool weSet)
     {
@@ -636,7 +551,6 @@ public static unsafe partial class RustHost
 
     internal static bool MouseLookActionHeld => cxrs_mouse_look_action_held() != 0;
     internal static bool MouseLookCrosshairVisible => cxrs_mouse_look_crosshair_visible() != 0;
-    internal static bool MouseLookPicksHooked => cxrs_mouse_look_picks_hooked() != 0;
     internal static int MouseLookToggleCodeIn(int m) => cxrs_mouse_look_toggle_code_in(m);
     internal static bool MouseLookActionAllowedIn(int m) => cxrs_mouse_look_action_allowed_in(m) != 0;
     internal static bool MouseLookActionToggleWants(int toggle, int key) => cxrs_mouse_look_action_toggle_wants(toggle, key) != 0;
@@ -646,13 +560,6 @@ public static unsafe partial class RustHost
     internal static void MouseLookActionChanged() => cxrs_mouse_look_action_changed();
     internal static void MouseLookMasterChanged() => cxrs_mouse_look_master_changed();
     internal static void MouseLookSyncAction() => cxrs_mouse_look_sync_action();
-
-    internal static void MouseLookCentre(out int x, out int y)
-    {
-        int lx = 0, ly = 0;
-        cxrs_mouse_look_centre(&lx, &ly);
-        x = lx; y = ly;
-    }
 
     internal static int MouseLookWalkPast(nint app, float x, float y, float z, int flags, uint obj, int extra)
         => cxrs_mouse_look_walk_past(app, x, y, z, flags, obj, extra);
@@ -664,23 +571,10 @@ public static unsafe partial class RustHost
         return s;
     }
 
-    internal static bool AimAssistReady => cxrs_aim_assist_ready() != 0;
     internal static uint AimAssistTarget => cxrs_aim_assist_target();
 
-    internal static bool AimAssistPoint(out int x, out int y)
-    {
-        int lx = 0, ly = 0;
-        bool ok = cxrs_aim_assist_point(&lx, &ly) != 0;
-        x = lx; y = ly;
-        return ok;
-    }
-
     internal static int AimAssistCursorId() => cxrs_aim_assist_cursor_id();
-    internal static void AimAssistResolve(nint selfPtr) => cxrs_aim_assist_resolve(selfPtr);
-    internal static bool AimAssistTakesObject(nint selfPtr) => cxrs_aim_assist_takes_object(selfPtr) != 0;
 
-    internal static bool TargetFireReady => cxrs_target_fire_ready() != 0;
-    internal static bool TargetFireInFlight => cxrs_target_fire_in_flight() != 0;
     internal static void TargetFireSetCover(nuint cb) => cxrs_target_fire_set_cover(cb);
     internal static bool TargetFireExec(nint modePtr, nint objPtr) => cxrs_target_fire_exec(modePtr, objPtr) != 0;
 
@@ -785,7 +679,6 @@ public static unsafe partial class RustHost
     }
 
     internal static bool TabTargetDead(nint obj) => cxrs_tab_target_dead(obj) != 0;
-    internal static bool TabTargetOnActivate(nint selfPtr) => cxrs_tab_target_on_activate(selfPtr) != 0;
     internal static bool TabTargetConsumeSelectHold() => cxrs_tab_target_consume_select_hold() != 0;
     internal static int TabTargetVanillaDefaultAction(nint selfPtr, nint objPtr) => cxrs_tab_target_vanilla_default_action(selfPtr, objPtr);
     internal static void TabTargetSetKeys(int cycle, int ally, int attack, int clear, int lockCode)
@@ -813,7 +706,6 @@ public static unsafe partial class RustHost
     internal static bool HotkeyInputInit(HookService hooks, bool chatEnabled)
         => cxrs_hotkey_input_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, chatEnabled ? (byte)1 : (byte)0) != 0;
 
-    internal static bool HotkeyInputTyping => cxrs_hotkey_input_typing() != 0;
     internal static bool HotkeyInputWantsKey(int key) => cxrs_hotkey_input_wants_key(key) != 0;
     internal static bool HotkeyInputEmit(int code) => cxrs_hotkey_input_emit(code) != 0;
 }

@@ -50,10 +50,6 @@ public sealed unsafe partial class AlloyRenderer
         if (_diffScratch.Indices.Length < count) _diffScratch.Indices = new int[count];
     }
 
-    /// <summary>NaN/Inf-guarded frame-diff comparison metrics (L1, max-abs, RMSE) backed by Rust.</summary>
-    internal static RustFrameDiffMetricsOut CompareFrameMetrics(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
-        => RustHost.P19AsyncFrameDiffCompareMetrics(a, b);
-
     /// <summary>Everything the camera-follow object (the PC) carries, so a wrong focus Z names the column that
     /// holds it.</summary>
     private static string DbFollowDump()

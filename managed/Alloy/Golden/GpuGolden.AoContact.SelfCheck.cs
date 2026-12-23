@@ -33,8 +33,8 @@ internal static partial class GpuGolden
 
     private static void AoContactSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        PipelineId raw = SsaoPassVk.Pipeline(vk, SsaoPass.ShdSsaoFs, "golden ao raw", log);
-        PipelineId blur = SsaoPassVk.Pipeline(vk, SsaoPass.ShdSsaoBlurFs, "golden ao blur", log);
+        PipelineId raw = new(SlotPrograms.Owned(vk, RustHost.PassSsao, SsaoPassVk.SlotVisibility).Pipe);
+        PipelineId blur = new(SlotPrograms.Owned(vk, RustHost.PassSsao, SsaoPassVk.SlotBlur).Pipe);
         check.Expect(!raw.IsNull && !blur.IsNull, "the AO golden's stages build for the device");
         if (raw.IsNull || blur.IsNull) return;
         byte[]? open = AoRun(vk, log, raw, false), block = AoRun(vk, log, raw, true);

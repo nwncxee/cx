@@ -3,8 +3,8 @@ using CX.Framework;
 namespace CX.Alloy;
 
 /// <summary>A CONTENT <c>inc_target.shd</c> run in Alloy's lit stages. Alloy calls the shape as a strength and an
-/// apply (<c>CxTargetStrength</c>, <c>CxTargetApply</c>); a content copy names its own entry points, so this writes
-/// the two-line adapter between them. Pure text in, text out, which is what lets <see cref="SelfCheck"/> pin it.</summary>
+/// apply (<c>CxTargetStrength</c>, <c>CxTargetApply</c>); a content copy names its own entry points, so the
+/// two-line adapter between them (<c>cx_core::alloy::shader::splice</c>) goes in behind it.</summary>
 internal static class TargetOverride
 {
     /// <summary>The resref the override region names.</summary>
@@ -13,16 +13,7 @@ internal static class TargetOverride
     /// <summary>The adapter for <paramref name="text"/> under the winning <paramref name="standard"/>, or null -- the
     /// region then compiles Alloy's own. The entry point is the one that <c>inc_standard.shd</c> calls, as under
     /// vanilla, and <paramref name="text"/> must define it outside a comment.</summary>
-    internal static string? Adapter(string text, string? standard) => RustHost.P18SceneTargetOverrideClassify(text, standard) switch
-    {
-        2 => "float CxTargetStrength() { return GetTargetGroundHighlightStrength(); }\n"
-           + "void CxTargetApply(inout vec4 c, float s) { ApplyTargetGroundHighlight(c, s); }\n",
-        // CxTargetApply gets display colour, and the stock entry point runs on the working colour
-        1 => "float CxTargetStrength() { return 1.0; }\n"
-           + "void CxTargetApply(inout vec4 c, float s) { c.rgb = ApplyColorSpace(c.rgb); ApplyTargetGroundHighlighting(c); "
-           + "c.rgb = RevertColorSpace(c.rgb); }\n",
-        _ => null,
-    };
+    internal static string? Adapter(string text, string? standard) => RustHost.ShdTargetAdapter(text, standard);
 
     /// <summary>Oracle: hand-written (content, inc_standard) pairs and the entry-point names vanilla's stage calls --
     /// stock <c>inc_standard.shd</c> calls <c>ApplyTargetGroundHighlighting</c> before <c>RevertColorSpace</c>, a split

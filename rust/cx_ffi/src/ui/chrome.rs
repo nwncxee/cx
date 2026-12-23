@@ -5,18 +5,17 @@ use core::mem::size_of;
 use cx_core::ui::chrome::{
     ChromeFillRect, InlineTokenParse, NineSliceBorders, ParsedPaletteLine, ROLE_COUNT,
     ShadowBoundsI32, ShadowStrip, SkinQuad, alpha_to_byte, alpha_visible, apply_palette_slot,
-    apply_role_alpha, bevel_plan, build_builtin_palette, build_native_palette,
-    builtin_preset_index, clamp_label_len, clamp_nine_slice_borders, close_inset_f32,
-    decode_engine_text_needs_change, decode_engine_text_u16, drop_shadow_bounds_i32,
-    drop_shadow_plan, flat_button_roles, flat_scrollbar_thumb, flat_tab_roles, format_hex_color,
-    format_palette_role_line, is_server_content_kind, is_valid_palette_id, is_valid_resref_len,
-    native_bar_width, native_button_part, native_scrollbar_arrow, native_scrollbar_thumb_tint,
-    native_thumb_rect, native_white_tint, nine_slice_plan, nui_role_rgba, pack_rgba,
-    palette_scan_key, parse_at_role_name, parse_hex_color, parse_inline_token_u16,
-    parse_palette_line, parse_role_name, pen_current_rgb, press_offset, raw_inline_token_len_u16,
-    rgb_to_floats, rgba_to_floats, same_visual_palettes, scale_alpha, skin_aspect,
-    skin_border_scale, skin_crop_in_bounds, skin_cut_uvs, step_pen_stack, strip_palette_prefix,
-    unpack_rgba,
+    apply_role_alpha, bevel_plan, build_builtin_palette, build_native_palette, builtin_preset_index,
+    clamp_label_len, clamp_nine_slice_borders, close_inset_f32, decode_engine_text_needs_change,
+    decode_engine_text_u16, drop_shadow_bounds_i32, drop_shadow_plan, flat_button_roles,
+    flat_scrollbar_thumb, flat_tab_roles, format_hex_color, format_palette_role_line,
+    is_server_content_kind, is_valid_palette_id, is_valid_resref_len, native_bar_width,
+    native_button_part, native_scrollbar_arrow, native_scrollbar_thumb_tint, native_thumb_rect,
+    native_white_tint, nine_slice_plan, nui_role_rgba, pack_rgba, palette_scan_key,
+    parse_at_role_name, parse_hex_color, parse_inline_token_u16, parse_palette_line,
+    pen_current_rgb, press_offset, raw_inline_token_len_u16, rgb_to_floats, rgba_to_floats,
+    same_visual_palettes, skin_aspect, skin_border_scale, skin_crop_in_bounds, skin_cut_uvs,
+    step_pen_stack, strip_palette_prefix, unpack_rgba,
 };
 
 use crate::bytes_from_raw;
@@ -65,11 +64,6 @@ pub unsafe extern "C" fn cxrs_uichrome_unpack_rgba(
     if !out_a.is_null() {
         unsafe { *out_a = a };
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_uichrome_scale_alpha(a: u8, ra: u8) -> u8 {
-    scale_alpha(a, ra)
 }
 
 #[unsafe(no_mangle)]
@@ -376,15 +370,6 @@ pub extern "C" fn cxrs_uichrome_palette_scan_key(content_edge: i64, in_module: u
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_uichrome_is_server_content_kind(kind: i32) -> u8 {
     u8::from(is_server_content_kind(kind))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_uichrome_parse_role_name(ptr: *const u8, len: i32) -> i32 {
-    if len <= 0 || ptr.is_null() {
-        return -1;
-    }
-    let s = unsafe { bytes_from_raw(ptr, len as usize) };
-    parse_role_name(s)
 }
 
 #[unsafe(no_mangle)]

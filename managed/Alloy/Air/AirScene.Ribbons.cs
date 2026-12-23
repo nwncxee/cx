@@ -43,8 +43,7 @@ internal sealed class AirRibbons
 
 internal static partial class AirScene
 {
-    /// <summary>Shader names and fixed pool dimensions for curling wind ribbons.</summary>
-    internal const string RibbonVs = "cx_airribbon_v", RibbonFs = "cx_airribbon_f";
+    /// <summary>Fixed pool dimensions for curling wind ribbons.</summary>
     internal const int MaxRibbons = 28, RibbonSegs = 20, MaxRibbonSegs = MaxRibbons * RibbonSegs;
 
     private const float RibbonMinWind = 0.20f, RibbonSegSpacing = 0.28f, RibbonLookAhead = 1.4f, RibbonWallStep = 1.0f;

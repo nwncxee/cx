@@ -30,16 +30,10 @@ internal static unsafe partial class Weather
 
     /// <summary>Subdivision levels of the main bolt trunk (<c>1 &lt;&lt; 5 = 32</c> segments).</summary>
     private const int TrunkLevels = 5;
-    /// <summary>Subdivision levels of a primary branch (<c>1 &lt;&lt; 3 = 8</c> segments).</summary>
-    private const int BranchLevels = 3;
-    /// <summary>Subdivision levels of a secondary twig (<c>1 &lt;&lt; 2 = 4</c> segments).</summary>
-    private const int TwigLevels = 2;
     /// <summary>Maximum return strokes in one lightning discharge.</summary>
     private const int MaxStrokes = 4;
     /// <summary>Pending distance-delayed thunder queue size.</summary>
     private const int ThunderQueueCap = 4;
-    /// <summary>Seconds for storm atmosphere to ramp in and fade out.</summary>
-    private const float StormRampInSec = 5f, StormRampOutSec = 7f;
     /// <summary>Priority on <c>CNWCArea::Update</c> chain for game-thread thunder playback.</summary>
     private const int StormUpdatePriority = 40;
 
@@ -108,11 +102,6 @@ internal static unsafe partial class Weather
         public readonly StormSegRec[] Segs = new StormSegRec[MaxStormSegs];
         public int SegCount;
         public int SegGen;
-
-        // Scratch arrays for midpoint displacement (trunk max 33 points)
-        public readonly Vector3[] ScratchPts = new Vector3[(1 << TrunkLevels) + 1];
-        public readonly Vector3[] BranchPts = new Vector3[(1 << BranchLevels) + 1];
-        public readonly Vector3[] TwigPts = new Vector3[(1 << TwigLevels) + 1];
 
         // Game-thread thunder audio hook & lock-free pending slots
         public AreaUpdateFn* UpdateSlot;
@@ -273,8 +262,6 @@ internal static unsafe partial class Weather
     /// <summary>True when 3D bolt segments are active and enabled this frame.</summary>
     internal static bool StormBoltsActive
         => StormBaseActive && StormBolts.V && _storm.BoltIntensity > 0.002f && _storm.SegCount > 0;
-    /// <summary>Whether any storm visual pass (sky clouds, aerial scatter, or 3D bolts) is active this frame.</summary>
-    internal static bool StormVisualActive => StormSkyActive || StormAerialActive || StormBoltsActive;
     /// <summary>Active bolt segments buffer and count.</summary>
     internal static ReadOnlySpan<StormSegRec> StormSegments => _storm.Segs.AsSpan(0, _storm.SegCount);
     /// <summary>Generation bumped whenever a new bolt tree is generated.</summary>
@@ -582,8 +569,6 @@ internal static unsafe partial class Weather
     }
 
     private static float NextFloat(StormState s) => (NextU32(s) & 0xFFFFFFu) * (1f / 16777216f);
-
-    private static float SmoothStep(float e0, float e1, float x) => RustHost.P18EnvStormSmoothStep(e0, e1, x);
 
     private static string StormStats()
     {

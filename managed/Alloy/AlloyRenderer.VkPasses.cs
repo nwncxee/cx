@@ -33,9 +33,9 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("post"u8);
         if (!PostStack.RecordVk(vk, cl, hdr, depth, vp, vpClean, viewport, display, near, far, proj.M34 != 0f ? 2f * MathF.Atan(1f / proj.M22) : 0f, log)) return false;
         VkWarmGlow(vk, screen, log);
-        VkHighlightComposite(vk, cl, screen, depth, *vpClean, display, log);
+        VkHighlightComposite(vk, cl, screen, depth, *vpClean, display);
         if (!VkGlowPass(vk, cl, _vkc, screen, view, proj, display, log)) return false;
-        TriggerHighlight.DrawVk(vk, cl, screen, depth, *vpClean, display, log);
+        TriggerHighlight.DrawVk(vk, cl, screen, depth, *vpClean, display);
         cl.EndLabel();
         return true;
     }
@@ -74,7 +74,7 @@ public sealed unsafe partial class AlloyRenderer
         if (CasterPass.VkSkyTake(out ImageId sky, out var skyFit))
         {
             cl.BeginLabel("sky bake"u8);
-            VkSkyBake(vk, cl, sky, in skyFit, log);
+            VkSkyBake(vk, cl, sky, in skyFit);
             cl.EndLabel();
         }
         // the weather's surface maps off the cover layer the bake just landed, ahead of every stage that reads them
@@ -91,7 +91,7 @@ public sealed unsafe partial class AlloyRenderer
         rec.Lightmap = tScene0 - tLm0;
         // the froxel table every lit stage walks: ahead of the opaque class, whose forward-only parts light themselves
         cl.BeginLabel("light clusters"u8);
-        VkClusterBuild(vk, cl, log);
+        VkClusterBuild(vk, cl);
         cl.EndLabel();
         // the submit the async fog waits on: the bake, the froxel table and the uploads it reads are in it, and the
         // prepass through the sky run beside it. On the default synchronous path the volume builds right here, ahead of
@@ -118,7 +118,7 @@ public sealed unsafe partial class AlloyRenderer
         int viz = _capturing ? 0 : _lightViz;
         bool gbuf = lightingOn && perspective && Lighting.Deferred.V && (viz == 0 || viz == VizLightFrom);
         bool wantG3 = gbuf && Weather.WantG3;
-        bool refl = VkSsrArm(vk, w, h, gbuf, viz, log);
+        bool refl = VkSsrArm(vk, w, h, gbuf, viz);
         VkTargets colour = !gbuf ? VkTargets.Forward
                          : wantG3 ? (refl ? VkTargets.ColourRefl : VkTargets.Colour)
                                   : (refl ? VkTargets.ColourReflDry : VkTargets.ColourDry);
@@ -139,9 +139,9 @@ public sealed unsafe partial class AlloyRenderer
                         && VkDefSunReady(vk, s, log);
         bool noSunGbuf = !sunDeferred && gbuf && !_capturing && viz == 0 && !hasSunDiffuse
                       && Weather.Viz.V == 0
-                      && VkDefNoSunGbufReady(vk, s, log);
+                      && VkDefNoSunGbufReady(vk, s);
         bool noSoftGbuf = !sunDeferred && !noSunGbuf && gbuf && !_capturing && viz == 0 && !hasCascades
-                       && VkDefNoSoftGbufReady(vk, s, log);
+                       && VkDefNoSoftGbufReady(vk, s);
         _vkdef.SunActive = sunDeferred;
         _vkdef.SunGbufActive = sunDeferred || noSunGbuf;
         _vkdef.NoSoftGbufActive = noSoftGbuf;
@@ -174,7 +174,7 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("AO"u8);
         if (_depthPrepass)
             VkCopyDepth(cl, s);
-        fixed (Matrix4x4* pr = &proj) SsaoPassVk.Record(vk, cl, s.DepthRead, _depthPrepass, pr, vp, vpClean, viewport, log);
+        fixed (Matrix4x4* pr = &proj) SsaoPassVk.Record(vk, cl, s.DepthRead, _depthPrepass, pr, vp, vpClean, viewport);
         cl.EndLabel();
         cl.BeginLabel("decals"u8);
         // CX-273: the ground decals into their layer, off the list the cull just compacted and against the prepass
@@ -187,7 +187,7 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("G-buffer"u8);
         // The rig was staged before the prepass. UploadedLights covers live and baked tile-volume lights.
         bool keep = _capturing || viz != 0 || NeedsSurfaceRecords(AlloyLights.UploadedLights, s.MoverDebt, Weather.Film, AlloyLights.Volume.Baked > 0, sunDeferred);
-        if (!VkGbufPass(vk, cl, s, vp, viewport, near, far, indirect, colour, gbuf, wantG3, refl, keep, log, out bool cover)) return false;
+        if (!VkGbufPass(vk, cl, s, vp, viewport, near, far, indirect, colour, gbuf, wantG3, refl, keep, out bool cover)) return false;
         cl.EndLabel();
 
         // the sky after the G-buffer writers rather than between them as GL's graph has it: the dome draws only
@@ -213,7 +213,7 @@ public sealed unsafe partial class AlloyRenderer
         // before the blended one. A sky pixel has no G-buffer record, so both passes leave it alone.
         // Only outer labels receive Vulkan GPU timestamps, so VkDeferred emits its own top-level labels
         // ("deferred sun", "light volume", "def shadow", "def debt", "def walk", "def film") directly.
-        VkDeferred(vk, cl, vp, view, proj, viewport, near, far, indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots, log);
+        VkDeferred(vk, cl, vp, view, proj, viewport, near, far, indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots);
         // the passes the reactive mask covers, the coverage layer's first, add their own coverage, so it starts at zero
         cl.BeginLabel("reactive clear"u8);
         VkReactiveBegin(cl, s, log);
@@ -245,7 +245,7 @@ public sealed unsafe partial class AlloyRenderer
         bool washes = _gOpaqueEnd < _gBlendEnd;
         Span<ColorAttachment> colors = stackalloc ColorAttachment[ColourTargets];
         bool ok = true;
-        bool oit = VkOitArm(vk, w, h, log);
+        bool oit = VkOitArm(vk, w, h);
         VkHandOverReads(cl, s);
         cl.BeginLabel("glow occluder"u8);
         if (!VkHighlightGather(vk, cl, s, vp, viewport, near, far, groups, log)) return false;
@@ -263,7 +263,7 @@ public sealed unsafe partial class AlloyRenderer
         // the layer's readers are done with the blended range: additive takes it as GL does after DecalLayer.End
         VkRange add = fwd with { DepthMask = false, Decal = DecalLayer.ModeNone };
         bool disp = false, hdrDisplayed = false, needForwardPass = true;
-        bool wantDisp = !_capturing && viz == 0 && _gOpaqueEnd < _gBlendEnd && VkHdrSpaceReady(vk, log);
+        bool wantDisp = !_capturing && viz == 0 && _gOpaqueEnd < _gBlendEnd && VkHdrSpaceReady(vk);
         if (oit)
         {
             bool oitDisp = wantDisp && OitPass.Viz == 0;
@@ -297,11 +297,11 @@ public sealed unsafe partial class AlloyRenderer
             {
                 cl.BeginLabel("oit foliage"u8);
                 if (!VkOitFoliageLight(vk, cl, s, vp, view, proj, viewport, near, far,
-                                       indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots, oitDisp, log))
+                                       indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots, oitDisp))
                     return false;
                 cl.EndLabel();
             }
-            if (!VkOitResolve(vk, cl, s, w, h, oitDrew, oitDisp, ref disp, ref hdrDisplayed, log)) return false;
+            if (!VkOitResolve(vk, cl, s, w, h, oitDrew, oitDisp, ref disp, ref hdrDisplayed)) return false;
             arena0 = s.ArenaUsed;
             b = new VkBound { Tex = -1 };
             VkWorldBegin(WorldKindBlended);
@@ -497,20 +497,13 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Is Rust's in-place HDR colour-space bracket there on <paramref name="vk"/>: its text is compiled, at the
     /// side Rust asks for, the first time it is wanted (again after a shader reload).</summary>
-    internal static bool VkHdrSpaceReady(VkBackend vk, ExtenderLog log)
+    internal static bool VkHdrSpaceReady(VkBackend vk)
     {
         RustAlloyHdrSpaceOut o = default;
         uint inv = (uint)Math.Max(vk.Caps.MaxComputeInvocations, 0);
         if (RustHost.cxrs_alloy_hdr_space_arm(vk.Handle, inv, &o) == RustHost.PassNeedPrograms)
         {
-            const string label = "vk hdr space bracket";
-            string src = ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_hdrspace_cs.glsl")),
-                                                 $"CX_HDRSPACE_GROUP {o.Group}");
-            byte[]? cs = CX.Graphics.VulkanToolchain.Compile(VkBackend.Translate(src), label, ShaderStage.Compute, out string error);
-            if (cs == null) log.Always($"AlloyRenderer: {label} did not compile -- {error}");
-            cs ??= [];
-            fixed (byte* p = cs)
-                RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassHdrSpace, RustHost.HdrSpaceSlot, p, (nuint)cs.Length, null, 0, 1);
+            SlotPrograms.Dispatch(vk, RustHost.PassHdrSpace, RustHost.HdrSpaceSlot, new ProgAt(o.Group));
             RustHost.cxrs_alloy_hdr_space_arm(vk.Handle, inv, &o);
         }
         return o.Status == RustHost.PassReady;
@@ -929,7 +922,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Upper batch bound of a prepass phase: <see cref="CullPassVk.PhasePrepass"/> takes solid-interior
     /// blended batches up to <paramref name="blendEnd"/>, while <see cref="CullPassVk.PhaseRetest"/> stops at
-    /// <paramref name="opaqueEnd"/> (<see cref="CullPassVk.CompactBelow"/>) -- sorted batches are never hi-Z tested in
+    /// <paramref name="opaqueEnd"/> (the first blended batch) -- sorted batches are never hi-Z tested in
     /// phase one and <c>RecordRetest</c> writes neither their commands nor their slots.</summary>
     internal static int PrepassBatchEnd(int phase, int opaqueEnd, int blendEnd)
         => phase == CullPassVk.PhaseRetest ? opaqueEnd : blendEnd;
@@ -938,8 +931,7 @@ public sealed unsafe partial class AlloyRenderer
     /// (<paramref name="cover"/>), then the wash interiors, gathered for Rust and recorded in one call.
     /// <paramref name="keep"/> stores the G-buffer for a reader after the pass; false leaves it to the pass alone.</summary>
     private static bool VkGbufPass(VkBackend vk, CommandList cl, VkColourState s, in Matrix4x4 vp, int* viewport, float near,
-                                   float far, bool indirect, VkTargets colour, bool gbuf, bool wantG3, bool refl, bool keep,
-                                   ExtenderLog log, out bool cover)
+                                   float far, bool indirect, VkTargets colour, bool gbuf, bool wantG3, bool refl, bool keep, out bool cover)
     {
         cover = false;
         int arena0 = s.ArenaUsed;
@@ -956,7 +948,7 @@ public sealed unsafe partial class AlloyRenderer
         ok &= VkIssueClass(ref b, 0, _gCutoutStart, plain, vp, viewport, near, far, indirect);
         ok &= VkIssueClass(ref b, _gCutoutStart, _gA2cStart, plain, vp, viewport, near, far, indirect);
         // the coverage tail waits for its layer whenever one arms; otherwise it draws here, cut
-        cover = VkCoverArm(vk, vp, viewport, log);
+        cover = VkCoverArm(vk, vp, viewport);
         if (!cover) ok &= VkIssue(ref b, _gA2cStart, _gOpaqueEnd, plain with { MatchDepth = false }, vp, viewport, near, far, indirect);
         if (_gOpaqueEnd < _gBlendEnd) ok &= VkIssue(ref b, _gOpaqueEnd, _gBlendEnd, plain with { Interior = true }, vp, viewport, near, far, indirect);
         if (!ok) { VkWorldAbandon(arena0); return false; }
@@ -1001,7 +993,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             bool dis = sweep == 1;
             if (dis && !_prepassKey) break;
-            VkProg p = s.Progs[(int)(dis ? VkPrograms.Id.DepthKey : VkPrograms.Id.Depth)]!;
+            VkProg p = s.Progs[(int)(dis ? ProgId.DepthKey : ProgId.Depth)]!;
             for (int g = 0; g < groups; g++)
             {
                 if (ShaderFeatures.OutOfPrepass(_gFeat[g]) || _gCls[g] >= (byte)AlloyClass.Cutout || _gDis[g] != dis) continue;
@@ -1012,7 +1004,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (_depthPrepass && _prepassFeat)
         {
-            VkProg plain = s.Progs[(int)VkPrograms.Id.DepthFeat]!;
+            VkProg plain = s.Progs[(int)ProgId.DepthFeat]!;
             for (int g = 0; g < groups; g++)
             {
                 bool solid = SolidPrepassable(g);
@@ -1125,7 +1117,7 @@ public sealed unsafe partial class AlloyRenderer
                                 && _gWash[g] == WashFoliage && lit && !ShaderFeatures.IsContent(feat) && !_gDecal[g];
             VkProg p = contentProg
                        ?? (oitFoliageBatch
-                           ? s.Progs[(int)VkPrograms.Id.LitOitFoliage]!
+                           ? s.Progs[(int)ProgId.LitOitFoliage]!
                            : deferred && r.Targets != VkTargets.Glow && _vkdef.SunGbufActive && _vkdef.SunGbuf != null
                            ? _vkdef.SunGbuf
                            : deferred && r.Targets != VkTargets.Glow && _vkdef.NoSoftGbufActive && _vkdef.NoSoftGbuf != null
@@ -1162,15 +1154,19 @@ public sealed unsafe partial class AlloyRenderer
     internal static float GlowAlphaCut(byte cls, byte src)
         => src == Issue.AuroraSrcAlpha ? 0f : AlloyClasses.Discard(cls);
 
+    /// <summary>The glow-layer twin of a colour program: the additive class draws through it into the 8-bit
+    /// display-space layer.</summary>
+    internal static ProgId VkGlowTwin(ProgId id) => id == ProgId.Fullbright ? ProgId.FullbrightGlow : ProgId.LitGlow;
+
     /// <summary>The colour program a batch with no content pair draws through: the glow layer's twin there, and the lean
     /// blended variant on the blended pass.</summary>
-    private static VkPrograms.Id VkPlainProgram(bool lit, bool deferred, bool glow, bool blended = false)
+    private static ProgId VkPlainProgram(bool lit, bool deferred, bool glow, bool blended = false)
     {
-        VkPrograms.Id id = !lit ? VkPrograms.Id.Fullbright
-                         : deferred ? VkPrograms.Id.LitDeferred
-                         : blended && !glow ? VkPrograms.Id.LitBlended
-                         : VkPrograms.Id.Lit;
-        return glow ? VkPrograms.Glow(id) : id;
+        ProgId id = !lit ? ProgId.Fullbright
+                  : deferred ? ProgId.LitDeferred
+                  : blended && !glow ? ProgId.LitBlended
+                  : ProgId.Lit;
+        return glow ? VkGlowTwin(id) : id;
     }
 
     /// <summary>Batch <paramref name="g"/>'s cull, its winding flipped under the planar mirror.</summary>

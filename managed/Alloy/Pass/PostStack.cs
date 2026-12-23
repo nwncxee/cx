@@ -305,21 +305,15 @@ internal static unsafe partial class PostStack
                 if (st.Param != null) check.Expect(src.Contains($"uniform float {st.Param};"), $"{st.Name}: declares its param {st.Param}");
                 check.Expect(src.IndexOf("CxStage(texture(uSrc, vUV))", StringComparison.Ordinal)
                   < src.IndexOf("CxDither(c.rgb", StringComparison.Ordinal), $"{st.Name}: dithers AFTER the stage");
-                string? su = PostChainVk.SharedUnit(src);
+                string? su = RustHost.ProgSharedUnit(src);
                 check.Expect(su == null, $"{st.Name}: every sampler on a unit of its own on Vulkan, not {su}");
             }
             foreach ((string name, string fs) in (ReadOnlySpan<(string, string)>)[("taa accumulate", TaaStage.TaaFs),
                          ("camera velocity", MotionVectors.CameraFs), ("resolve", PostChain.ResolveFs)])
             {
-                string? su = PostChainVk.SharedUnit(fs);
+                string? su = RustHost.ProgSharedUnit(fs);
                 check.Expect(su == null, $"{name}: every sampler on a unit of its own on Vulkan, not {su}");
             }
-            string? commented = PostChainVk.SharedUnit("/*\nuniform sampler2D uSrc;\n*/\nuniform sampler2D uHdr;\n");
-            check.Expect(commented == null, $"a sampler inside a block comment claims no unit, not {commented}");
-            string? overlayVel = PostChainVk.SharedUnit("uniform sampler2D uOverlay;\nuniform sampler2D uVel;\n");
-            check.Expect(overlayVel == null, $"uOverlay and uVel each have a unit of their own, not {overlayVel}");
-            string? bound = PostChainVk.SharedUnit("layout(binding = 3) uniform sampler2D uSrc;\nuniform sampler2D uHdr;\n");
-            check.Expect(bound == null, $"a sampler on its own layout binding takes no unit from the table, not {bound}");
             // The whole point: the same expression as inc_postpr_gam.shd, exponent Gamma/2.2, so a client at
             // 2.2 is the identity and every other value moves the Alloy frame exactly as it moves vanilla's.
             check.Expect(GammaStageFs.Contains("vec3(uGamma / 2.2)"), "gamma is pow(c, g/2.2), the stock stage's exponent");
@@ -356,7 +350,6 @@ internal static unsafe partial class PostStack
             check.Expect(_fbpost == _stages[4], "the hosted chain is stage 4, after the four Alloy-owned effects");
             check.Expect(FbPostStage.SelfCheck(log), "the hosted chain's own checks");
             check.Expect(PostChainVk.SelfCheck(log), "the post draw's own checks");
-            check.Expect(ReflectedProgram.SelfCheck(log), "the reflected programs' own checks");
             check.Expect(VanillaShader.Splice(FbPostStage.FbPostFs, null, "x", fromContent: false) == FbPostStage.FbPostFs,
               "a chain with no fsfbpostpr leaves the text untouched, which is what Build reads as the stand-down");
             bool fb = Post.FbPost.V; Post.FbPost.V = false; check.Expect(!FbPostActive(), "post.fbpost off stands the hosted chain down"); Post.FbPost.V = fb;

@@ -52,9 +52,5 @@ internal static class OitPass
     /// so an object's overlapping parts thicken it as the weighted pair does.</summary>
     internal static bool Dedupes => false;
 
-    /// <summary>Composite: colour = accum.rgb / accum.a (the weighted mean), alpha = revealage, under
-    /// ONE_MINUS_SRC_ALPHA / SRC_ALPHA.</summary>
-    internal static string OitResolveFs => ShaderSource.Get("cx_oitresolve_f.glsl");
-
     internal static string Stats(int frames) => Mode == 0 ? "oit off" : "oit on";
 }

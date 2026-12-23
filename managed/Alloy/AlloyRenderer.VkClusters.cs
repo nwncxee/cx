@@ -67,7 +67,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The build into <paramref name="cl"/>, ahead of everything that reads a froxel list. Records nothing
     /// (and leaves the readers on the stand-in) when the GL rig did not build this frame -- a probe capture, a
     /// stood-down rig -- or when the device refused the stage.</summary>
-    internal static void VkClusterBuild(VkBackend vk, CommandList cl, ExtenderLog log)
+    internal static void VkClusterBuild(VkBackend vk, CommandList cl)
     {
         VkClusterState c = VkClusterOn(vk);
         AlloyLights.BuildTerms t = AlloyLights.Terms;
@@ -79,12 +79,12 @@ public sealed unsafe partial class AlloyRenderer
             GridX = t.GridX, GridY = t.GridY, GridZ = t.GridZ, Lights = t.LightCount,
             Ran = t.Ran && AlloyLights.Ready ? (byte)1 : (byte)0,
         };
-        VkDefStage? b = VkClusterBegin(vk, c, ref f, log);
+        VkDefStage? b = VkClusterBegin(vk, c, ref f);
         if (b == null) return;
         // the records the build bins, uploaded here rather than at the deferred pass: this dispatch is the first
         // reader of them in the frame, and a bind of a buffer that does not exist yet faults the whole recording
         if (!VkDefLights(vk, cl, System.Runtime.InteropServices.MemoryMarshal.AsBytes(AlloyLights.Staged),
-                         AlloyLights.UploadGen, log)
+                         AlloyLights.UploadGen)
             || VkDeferredLights().IsNull) return;
         VkColourState s = _vkc;
         int arena0 = s.ArenaUsed;
@@ -116,13 +116,13 @@ public sealed unsafe partial class AlloyRenderer
         if (loose < 0) return;
         int len = (s.ArenaUsed - arena0 + 3) & ~3;
         if (len > 0) cl.UpdateBuffer(s.Arena, arena0, s.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
-        VkClusterRecord(cl, new BufferBinding(VkGlsl.LooseBinding, s.Arena, loose, b.Block.Length), VkDeferredLights(),
+        VkClusterRecord(cl, new BufferBinding(UboSlots.Loose, s.Arena, loose, b.Block.Length), VkDeferredLights(),
                         spheres, CasterPass.CubeDynSphereGen);
     }
 
     /// <summary>The light grid's begin for <paramref name="f"/>, with the stage loaded and room made as it asks: the
     /// build's reflection when the table is ready to record, else null (nothing to record this frame).</summary>
-    private static VkDefStage? VkClusterBegin(VkBackend vk, VkClusterState c, ref RustAlloyClusterFrame f, ExtenderLog log)
+    private static VkDefStage? VkClusterBegin(VkBackend vk, VkClusterState c, ref RustAlloyClusterFrame f)
     {
         RustAlloyLightGridOut o;
         int evictions = 0;
@@ -135,7 +135,7 @@ public sealed unsafe partial class AlloyRenderer
             fixed (RustAlloyClusterFrame* pf = &f) st = RustHost.cxrs_alloy_light_grid_cluster_begin(vk.Handle, pf, &o);
             _vkcl.Grid = o.View;
             if (st == RustHost.PassReady) break;
-            if (st == RustHost.PassNeedPrograms) VkClusterLoad(vk, c, log);
+            if (st == RustHost.PassNeedPrograms) VkClusterLoad(vk, c);
             else if (st != RustHost.PassNeedRoom
                      || !vk.MakeRoom((long)f.Clusters * f.Cap * sizeof(uint), ref evictions, ref lastTry))
                 return null;
@@ -173,22 +173,11 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The build stage Rust asked for, compiled and handed over with its reflection kept here: it ends loaded
-    /// or refused, so the next begin does not ask again. Cold: once per device and shader reload.</summary>
-    private static void VkClusterLoad(VkBackend vk, VkClusterState c, ExtenderLog log)
+    /// <summary>The build stage Rust asked for, loaded, with its reflection kept here: it ends loaded or refused, so the next
+    /// begin does not ask again. Cold: once per device and shader reload.</summary>
+    private static void VkClusterLoad(VkBackend vk, VkClusterState c)
     {
-        c.Build = VkDefBuild(vk, AlloyLights.ShdClusterCs, null, "vk froxel build", log,
-                             ShaderResource.Override(AlloyLights.ShdClusterCs, log), out _, default,
-                             (spirv, last) => VkLightGridLoad(vk, RustHost.LightGridSlotCluster, spirv, last));
-        if (c.Build == null) VkLightGridLoad(vk, RustHost.LightGridSlotCluster, [], true);
+        c.Build = VkDefLoaded(vk, RustHost.PassLightGrid, RustHost.LightGridSlotCluster);
         vk.WakeLinkerIfQueued();   // a pipeline linked from libraries left its optimised link queued
-    }
-
-    /// <summary>One light-grid stage's SPIR-V to Rust; <paramref name="last"/>: no other text to try, so a refusal is final.</summary>
-    private static bool VkLightGridLoad(VkBackend vk, byte slot, byte[] spirv, bool last)
-    {
-        fixed (byte* p = spirv)
-            return RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassLightGrid, slot, p, (nuint)spirv.Length, null, 0,
-                                                    last ? (byte)1 : (byte)0) == 0;
     }
 }

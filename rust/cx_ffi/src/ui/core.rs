@@ -309,11 +309,6 @@ pub extern "C" fn cxrs_ui_set_key_diag(on: u8) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_ui_win_msg_hooked() -> u8 {
-    u8::from(ui_input::win_msg_hooked())
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_ui_snap_suppressed() -> u8 {
     u8::from(ui_input::snap_suppressed())
 }
@@ -350,11 +345,6 @@ pub unsafe extern "C" fn cxrs_ui_mouse_state(out_x: *mut i32, out_y: *mut i32) -
         *out_y = my;
     }
     1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_ui_native_dialog_open() -> u8 {
-    u8::from(sdl::native_dialog_open())
 }
 
 #[unsafe(no_mangle)]

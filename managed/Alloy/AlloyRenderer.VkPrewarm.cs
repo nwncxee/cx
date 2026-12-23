@@ -19,20 +19,20 @@ public sealed unsafe partial class AlloyRenderer
     /// Water and grass are not on it: their pipelines count among the line's others.</summary>
     private static ReadOnlySpan<VkTargets> VkPrewarmSets(VkProg p) => (p.Feat == 0, p.Id, p.Variant) switch
     {
-        (true, VkPrograms.Id.Lit or VkPrograms.Id.Fullbright, _) => LitSets,
+        (true, ProgId.Lit or ProgId.Fullbright, _) => LitSets,
         (false, _, ContentVariant.Forward) => ContentPrograms.IsForwardOnly(p.Feat) ? ContentForwardOnlySets
                                             : ContentPrograms.IsCoverageWanted(p.Feat) ? ContentCoverForwardSets
                                             : ContentForwardSets,
-        (true, VkPrograms.Id.LitDeferred, _) or (false, _, ContentVariant.Deferred or ContentVariant.DeferredNoSun) => GbufSets,
-        (true, VkPrograms.Id.LitBlended, _) => BlendedLitSets,
-        (true, VkPrograms.Id.LitOitFoliage, _) => OitFoliageSets,
-        (true, VkPrograms.Id.FullbrightGlow or VkPrograms.Id.LitGlow, _) => GlowSets,
-        (true, VkPrograms.Id.Depth or VkPrograms.Id.DepthKey, _) => PrepassSets,
+        (true, ProgId.LitDeferred, _) or (false, _, ContentVariant.Deferred or ContentVariant.DeferredNoSun) => GbufSets,
+        (true, ProgId.LitBlended, _) => BlendedLitSets,
+        (true, ProgId.LitOitFoliage, _) => OitFoliageSets,
+        (true, ProgId.FullbrightGlow or ProgId.LitGlow, _) => GlowSets,
+        (true, ProgId.Depth or ProgId.DepthKey, _) => PrepassSets,
         (false, _, ContentVariant.Depth) => ContentDepthSets,
-        (true, VkPrograms.Id.DepthFeat, _) => FeatDepthSets,
-        (true, VkPrograms.Id.Decal, _) or (false, _, ContentVariant.Decal) => DecalSets,
-        (true, VkPrograms.Id.HighlightMask or VkPrograms.Id.GlowOcclude, _) => MaskSets,
-        (true, VkPrograms.Id.Motion, _) => VelocitySets,
+        (true, ProgId.DepthFeat, _) => FeatDepthSets,
+        (true, ProgId.Decal, _) or (false, _, ContentVariant.Decal) => DecalSets,
+        (true, ProgId.HighlightMask or ProgId.GlowOcclude, _) => MaskSets,
+        (true, ProgId.Motion, _) => VelocitySets,
         _ => default,
     };
 
@@ -58,10 +58,10 @@ public sealed unsafe partial class AlloyRenderer
         long since = Stopwatch.GetTimestamp();
         long deadline = since + (long)(VkPrewarmBudgetMs * Stopwatch.Frequency / 1000.0);
         if (!_capturing && !_planar && _vkc.Dev == vk && !VkPrewarmSpent(since))
-            VkWarmCoverage(vk, log, deadline);
+            VkWarmCoverage(vk, deadline);
         if (VkPrewarmSpent(since) || !VkPrewarmMaterials(vk, log, since) || !CasterPass.VkPrewarm(vk, since) || VkPrewarmSpent(since)) return;
         // ponytail: the probe's three stages build in one frame, past the budget on a slow compiler; split it if one stalls
-        if (EnvProbe.On) VkProbeEnsure(vk, VkProbeOwner(vk), log);
+        if (EnvProbe.On) VkProbeEnsure(vk, VkProbeOwner(vk));
         if (VkPrewarmSpent(since)) return;
         GuiPassVk.PrewarmWindows(vk, since, log);
         if (VkPrewarmSpent(since)) return;
@@ -103,13 +103,7 @@ public sealed unsafe partial class AlloyRenderer
                     if (have != null && formats > 0 && !VkPrewarmProgram(have, live, since)) return;
                     continue;
                 }
-                if (!VkContentCompile.TryGetOrQueue(feat, (int)v, sync: false, out VkContentCompile.CompiledContent? compiled, log))
-                {
-                    if (Stopwatch.GetTimestamp() >= deadline) return;
-                    continue;
-                }
-                if (compiled != null && VkContent(feat, v) is { } built && formats > 0 && !VkPrewarmProgram(built, live, since))
-                    return;
+                if (VkContent(feat, v) is { } built && formats > 0 && !VkPrewarmProgram(built, live, since)) return;
                 if (Stopwatch.GetTimestamp() >= deadline) return;
             }
         }

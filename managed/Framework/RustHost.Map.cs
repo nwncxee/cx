@@ -146,9 +146,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_map_hooks_attach(nint hooks, nint frames, CxMapCallbacks cbs);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_map_call_orig_toggle(nint gui);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_map_close_stock_if_open(nint gui);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -254,7 +251,6 @@ public static unsafe partial class RustHost
     internal static bool MapHooksAttach(HookService hooks, in CxMapCallbacks cbs)
         => cxrs_map_hooks_attach(hooks.RustHandle, FrameRegistry.Global.RustHandle, cbs) != 0;
 
-    internal static void MapCallOrigToggle(nint gui) => cxrs_map_call_orig_toggle(gui);
     internal static void MapCloseStockIfOpen(nint gui) => cxrs_map_close_stock_if_open(gui);
     internal static bool MapNotifyGuiEvent(nint gui, int eventType, int integer, uint oid)
         => cxrs_map_notify_gui_event(gui, eventType, integer, oid) != 0;

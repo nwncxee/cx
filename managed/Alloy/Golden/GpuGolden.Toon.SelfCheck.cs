@@ -24,13 +24,8 @@ internal static partial class GpuGolden
 
     private static unsafe void ToonSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        if (!PostChainVk.Ensure(vk, log))
-        {
-            check.Expect(false, "Toon golden: PostChainVk.Ensure refused (logged above)");
-            return;
-        }
-        bool loaded = PostChainVk.LoadReflected(vk, RustHost.PassStack, PostStack.ToonSlot, ShaderStages.Source(PostChain.ShdPostVs),
-                                                ShaderStages.Source(PostStack.ShdToonFs), "golden toon", last: true, log) == 0;
+        PostChainVk.Ensure(vk, log);
+        bool loaded = SlotPrograms.Load(vk, RustHost.PassStack, PostStack.ToonSlot);
         ImageId src = PostImage(vk, Format.Rgba8, ToonSrcW, ToonSrcH, ImageUse.Sampled | ImageUse.CopyDst, "golden toon src");
         ImageId depth = PostImage(vk, Format.R32F, ToonDepthW, ToonDepthH, ImageUse.Sampled | ImageUse.CopyDst, "golden toon depth");
         ImageId into = PostImage(vk, Format.Rgba8, ToonSrcW, ToonSrcH, ImageUse.ColorTarget | ImageUse.CopySrc, "golden toon out");

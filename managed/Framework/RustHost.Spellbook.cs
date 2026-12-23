@@ -48,7 +48,7 @@ public struct CxLoadoutEntry
     public uint SpellId;
 }
 
-/// <summary>One quickbar slot snapshot serialized by <see cref="RustHost.SpellEncodeQbLoadout"/>.</summary>
+/// <summary>One quickbar slot of a spellbook loadout.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CxQbSlotEntry
 {
@@ -275,12 +275,6 @@ public static unsafe partial class RustHost
     private static extern uint cxrs_spell_decode_loadout(byte* data, uint len, CxLoadoutEntry* outEntries, uint outCap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern uint cxrs_spell_encode_qb_loadout(CxQbSlotEntry* slots, uint count, byte* outBuf, uint outCap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern uint cxrs_spell_decode_qb_loadout(byte* data, uint len, CxQbSlotEntry* outSlots, uint outCap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_spell_encode_radial(CxRadialSlotEntry* slots, uint count, byte* outBuf, uint outCap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -423,22 +417,6 @@ public static unsafe partial class RustHost
         fixed (byte* pd = data)
         fixed (CxLoadoutEntry* po = outEntries)
             return (int)cxrs_spell_decode_loadout(pd, (uint)data.Length, po, (uint)outEntries.Length);
-    }
-
-    /// <summary>Encode quickbar loadout slots to compact ASCII.</summary>
-    internal static int SpellEncodeQbLoadout(ReadOnlySpan<CxQbSlotEntry> slots, Span<byte> outBuf)
-    {
-        fixed (CxQbSlotEntry* ps = slots)
-        fixed (byte* po = outBuf)
-            return (int)cxrs_spell_encode_qb_loadout(ps, (uint)slots.Length, po, (uint)outBuf.Length);
-    }
-
-    /// <summary>Decode quickbar loadout slots from compact ASCII.</summary>
-    internal static int SpellDecodeQbLoadout(ReadOnlySpan<byte> data, Span<CxQbSlotEntry> outSlots)
-    {
-        fixed (byte* pd = data)
-        fixed (CxQbSlotEntry* po = outSlots)
-            return (int)cxrs_spell_decode_qb_loadout(pd, (uint)data.Length, po, (uint)outSlots.Length);
     }
 
     /// <summary>Encode spell radial slots to compact ASCII.</summary>

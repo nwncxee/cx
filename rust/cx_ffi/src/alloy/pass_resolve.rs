@@ -1,5 +1,5 @@
 //! The post chain's resolve's C ABI (`cx_alloy::resolve`), for the shim's `PostChainVk`: one frame's resolve
-//! recorded into the shared encoder. Its stage loads through `cxrs_alloy_program_load_reflected` (pass
+//! recorded into the shared encoder. Its stage loads through `cxrs_prog_load` (pass
 //! `cx_alloy::PASS_RESOLVE`).
 //!
 //! **Thread:** every export is the game thread's.

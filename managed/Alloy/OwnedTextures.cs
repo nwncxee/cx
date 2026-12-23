@@ -31,7 +31,6 @@ internal static unsafe partial class OwnedTextures
 
     private sealed class RustResView : IEnumerable<KeyValuePair<ulong, Entry>>
     {
-        public int Count => RustHost.P19TexResLen();
         public void Clear() => RustHost.P19TexResClear();
         public bool ContainsKey(ulong key) => RustHost.P19TexResContains(key);
         public bool TryGetValue(ulong key, out Entry e)
@@ -87,7 +86,6 @@ internal static unsafe partial class OwnedTextures
     {
         public void Clear() => RustHost.P19TexOwnedSetClear();
         public bool Add(uint name) => RustHost.P19TexOwnedSetAdd(name);
-        public bool Contains(uint name) => name != 0 && RustHost.P19TexIsOwned((int)name);
         public IEnumerator<uint> GetEnumerator()
         {
             int n = RustHost.P19TexOwnedSetLen();
@@ -370,8 +368,6 @@ internal static unsafe partial class OwnedTextures
         return $"single upload {(RustHost.P19TexIsSingle() ? "on" : "off")} ({s.SingleUploads} textures{DdsFormatNote(in s)}, "
              + $"{s.CutoutChains} alpha-weighted chain(s))";
     }
-
-    private struct Stat { public float Holes; public float Graded; }
 
     /// <summary>The hole and graded-alpha fractions of an owned name (or of the owned copy behind an engine tid).</summary>
     internal static bool TryHoles(int tid, out float holes, out float graded)

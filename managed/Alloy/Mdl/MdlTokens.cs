@@ -49,9 +49,6 @@ internal static unsafe class MdlAssetsNative
     }
 
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_is_sep(byte c);
-
-    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_aa_mdl_is_space(byte c);
 
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
@@ -152,7 +149,6 @@ internal static unsafe class MdlAssetsNative
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_p17_aa_mdl_pack_color_rgb(float r, float g, float b);
 
-    internal static bool IsSep(byte c) => cxrs_p17_aa_mdl_is_sep(c) != 0;
     internal static bool IsSpace(byte c) => cxrs_p17_aa_mdl_is_space(c) != 0;
 
     internal static int CstrLen(ReadOnlySpan<byte> s)
@@ -390,11 +386,6 @@ internal static unsafe class MdlAssetsNative
 /// and space.</summary>
 internal static class MdlTok
 {
-    /// <summary>The separators <c>firstword</c> stops on: NUL, tab, LF, CR, space (the engine's
-    /// <c>0x100002601</c> bit set over bytes &lt;= 0x20).</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool IsSep(byte c) => MdlAssetsNative.IsSep(c);
-
     /// <summary>The whitespace <c>sscanf</c> skips before a conversion, and that <c>%s</c> stops on.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool IsSpace(byte c) => MdlAssetsNative.IsSpace(c);

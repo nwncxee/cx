@@ -151,7 +151,7 @@ pub fn ac_has_splice(src: &[u8]) -> bool {
         || ac_find_subslice(src, 0, b"// $VANILLA-SKY-VS ").is_some()
 }
 
-/// True iff `ahead` declares `vec4 CxVanOut;` at line start (`VanillaShader.HasMainOut`).
+/// True iff `ahead` declares `vec4 CxVanOut;` at line start.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
     ensures ahead.len() < 14 ==> !ok,
 ))]
@@ -366,7 +366,7 @@ pub fn ac_parse_splice_marker(src: &[u8], from: usize) -> SpliceMarkerSpan {
     }
 }
 
-/// Edge-cache invalidation predicate (`VanillaShader.GetCachedEngineText`).
+/// Edge-cache invalidation predicate.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(clear =>
     ensures clear <==> (cur_edge != req_edge),

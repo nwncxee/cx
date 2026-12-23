@@ -24,12 +24,6 @@ public sealed class DanglyColliders
     internal readonly int[] PairFace = new int[MaxPairs];
     internal readonly float[] PairClear = new float[MaxPairs];
     public int Faces, Pairs;
-
-    /// <summary>Every joint this substep took into a face it rested in front of, back out to its clearance along
-    /// the face normal, its slide along the face held back by friction. Backed by <c>cx_core::alloy_sims_core</c>.</summary>
-    internal void Push(Span<Vector3> x, ReadOnlySpan<Vector3> was, int nj)
-        => RustHost.P17AsDanglyCollidersPush(
-            Plane, Edge0, Edge1, Edge2, Faces, First, Count, PairFace, PairClear, Pairs, x, was, nj);
 }
 
 /// <summary>Builds one part's <see cref="DanglyColliders"/> from the world faces the scene offers near it: per

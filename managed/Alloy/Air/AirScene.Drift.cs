@@ -32,8 +32,6 @@ internal static partial class AirScene
     /// <summary>Maximum concurrent outdoor spindrift wind streaks.</summary>
     internal const int MaxDrift = 192;
 
-    private const uint DriftSalt = 0x94D049BBu; // not-an-offset: a hash salt
-
     /// <summary>Whether outdoor spindrift streaks are active this frame.</summary>
     internal static bool HasDrift => _s.Laid && On(_s) && !_s.Indoors && !Air.Still && Air.Streaks.V && _s.Spindrift.Any;
 

@@ -81,7 +81,7 @@ pub fn tc_precompile_misses(stages: &[(&str, &str, ShaderKind)], missed: &mut [b
     shaderc::precompile_misses(stages, missed)
 }
 
-/// Precompiles a batch into the resident cache (any thread; the shim's precompile workers). Returns how many
+/// Precompiles a batch into the resident cache (any thread). Returns how many
 /// were compiled fresh.
 pub fn tc_precompile(stages: &[(&str, &str, ShaderKind)]) -> u32 {
     shaderc::precompile(stages)
@@ -97,6 +97,11 @@ pub fn tc_set_cache_dir(dir: &str) -> bool {
 /// none is left. Any thread.
 pub fn tc_take_cache_damage(out: &mut [u8]) -> usize {
     shaderc::take_damage(out)
+}
+
+/// Owes the shim's notice for compiles about to run on a thread that cannot put it up. Any thread.
+pub fn tc_owe_notice() {
+    shaderc::owe_notice();
 }
 
 /// Notices owed by compiles that ran shaderc without asking first, cleared by the read. Any thread.
@@ -581,8 +586,7 @@ pub fn pipe_jobs_pending(dev: &Device) -> u32 {
     jobs::pending(dev.shared())
 }
 
-/// Starts a warm-compute batch. Game thread only (refused `OffThread` elsewhere): a caller off it hands its blobs
-/// to the game thread (the shim's `WarmComputePipelines` with `mergeNow` false, built by `MergeWarmComputeCaches`).
+/// Starts a warm-compute batch. Game thread only (refused `OffThread` elsewhere).
 /// `NotYet` while an earlier batch is unmerged.
 pub fn pipe_warm_compute_begin(dev: &Device, spirvs: &[&[u8]]) -> Outcome<()> {
     dev.game("pipe_warm_compute_begin", |sh, b| jobs::warm_compute_begin(sh, b, spirvs))

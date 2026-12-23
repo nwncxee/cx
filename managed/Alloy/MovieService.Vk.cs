@@ -9,15 +9,14 @@ namespace CX.Alloy;
 /// black screen, which Vulkan's present then shows. No GL and no hand-back blit.</summary>
 public sealed unsafe partial class MovieService
 {
-    /// <summary>The plate's program, its image at the frame's size and its command list, on one device.</summary>
+    /// <summary>The plate's image at the frame's size and its command list, on one device.</summary>
     private sealed class MovieVkState
     {
         public VkBackend? Dev;
-        public GuiVkProg? Prog;
         public ImageId Img;
         public int W, H;
         public CommandList? Cmds;
-        public bool Tried, Announced;
+        public bool Announced;
     }
 
     private static MovieVkState _vk = new();
@@ -30,13 +29,6 @@ public sealed unsafe partial class MovieService
         if (!vk.HasScreen) return NotYet(ref _s.SaidNoScreen, "Vulkan's screen is not sized yet");
         MovieVkState s = _vk;
         if (s.Dev != vk) _vk = s = new MovieVkState { Dev = vk };
-        if (!s.Tried)
-        {
-            s.Tried = true;
-            s.Cmds = new CommandList("vulkan movie", 1 << 12, _log!);
-            s.Prog = PostChainVk.Program(vk, PostChain.FullscreenVs, ShaderSource.Get("cx_movie_vk_f.glsl"), "movie", _ => { }, _log!);
-        }
-        if (s.Prog == null || !PostChainVk.Ensure(vk, _log!)) return Stand("the Vulkan movie program was refused (logged above)");
         ReadOnlySpan<byte> rgba = MovieFrame.RgbaVk(frameW, frameH);
         if (rgba.IsEmpty) return false;
         if (s.Img.IsNull || s.W != frameW || s.H != frameH)
@@ -50,10 +42,10 @@ public sealed unsafe partial class MovieService
         if (!vk.Upload(s.Img, 0, 0, rgba)) return Stand("the movie frame's upload was refused (logged above)");
         MoviePlate p = MoviePlate.Fit(frameW, frameH, w, h);
         int pw = (int)MathF.Round(p.Sx * w), ph = (int)MathF.Round(p.Sy * h);
-        CommandList cl = s.Cmds!;
+        CommandList cl = s.Cmds ??= new CommandList("vulkan movie", 1 << 12, _log!);
         cl.Reset();
-        PostChainVk.Draw(cl, s.Prog, PostChainVk.FormatOf(vk.Screen()), PostChainVk.Blend.None, vk.Screen(), LoadOp.Clear,
-                         new Rect((w - pw) / 2, (h - ph) / 2, pw, ph), 0, new PostChainVk.Inputs(s.Img), _log);
+        if (!PostStack.MovieVk(vk, cl, s.Img, new Rect((w - pw) / 2, (h - ph) / 2, pw, ph), _log!))
+            return Stand("the Vulkan movie program was refused (logged above)");
         if (!vk.Submit(cl)) return Stand("the movie submit was refused (logged above)");
         if (!s.Announced)
         {

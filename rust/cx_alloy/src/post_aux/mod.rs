@@ -1,8 +1,7 @@
 //! The post chain's own full-screen programs on Vulkan, the ones content cannot override (C# `PostStack.Vk.cs`):
-//! TAA's accumulator, FSR's sky coverage, the bare-sky fog and the DoF-blurred sky coverage. Each is built from its
-//! embedded text (`cx_fullscreen_v` over its fragment stage), so the C# side hands the text over once per device and
-//! shader reload as a reflected program (`crate::reflect`), then hands in each draw's terms ([`AuxFrame`]) and
-//! splices what this pass records.
+//! TAA's accumulator, FSR's sky coverage, the bare-sky fog, the DoF-blurred sky coverage and a movie's frame. Each is built
+//! from its embedded text (`cx_fullscreen_v` over its fragment stage) by `crate::programs::slots`, asked for once per device
+//! and shader reload; the C# side hands in each draw's terms ([`AuxFrame`]) and splices what this pass records.
 
 use alloc::format;
 
@@ -25,7 +24,9 @@ pub const SLOT_COVER: u8 = 1;
 pub const SLOT_SKY_FOG: u8 = 2;
 /// The sky coverage blurred by depth of field (`cx_dofsky_f`).
 pub const SLOT_DOF_SKY: u8 = 3;
-const SLOTS: usize = 4;
+/// A movie's frame on its plate (`cx_movie_vk_f`).
+pub const SLOT_MOVIE: u8 = 4;
+const SLOTS: usize = 5;
 
 /// One draw's terms (C# mirror `RustAlloyPostAuxFrame`, 272 bytes). A program writes the ones it declares.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
@@ -114,9 +115,9 @@ impl Locs {
 }
 
 /// The programs' names, for what is said.
-const NAMES: [&str; SLOTS] = ["TAA accumulate", "FSR sky coverage", "bare-sky fog", "DoF sky coverage"];
+const NAMES: [&str; SLOTS] = ["TAA accumulate", "FSR sky coverage", "bare-sky fog", "DoF sky coverage", "movie frame"];
 
-/// The four programs on one device.
+/// The programs on one device.
 pub struct AuxState {
     /// [`PassDevice::key`] of the device the ids below live on; 0 = none.
     key: usize,
@@ -129,7 +130,7 @@ pub struct AuxState {
 
 impl AuxState {
     pub const fn fresh(key: usize) -> Self {
-        Self { key, progs: [Slot::Wanted, Slot::Wanted, Slot::Wanted, Slot::Wanted], at: [Locs::NONE; SLOTS], arena: UniformArena::new(), skip_said: 0 }
+        Self { key, progs: [const { Slot::Wanted }; SLOTS], at: [Locs::NONE; SLOTS], arena: UniformArena::new(), skip_said: 0 }
     }
 
     /// A different device: the ids held belong to the old one, so start over without destroying them.

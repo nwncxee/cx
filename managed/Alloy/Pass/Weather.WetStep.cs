@@ -117,10 +117,6 @@ internal static unsafe partial class Weather
         return !body.IsNull && MountHooves(body, hooves);
     }
 
-    /// <summary>footstepsounds.2da types whose creature has no feet on the ground: none, the two wing rows and the
-    /// invisible horse.</summary>
-    private const int FootNone = 12, FootWingA = 9, FootWingB = 10, FootInvisibleHorse = 30;
-
     /// <summary>The footstepsounds.2da row an appearance reads as when the tables cannot be read: a normal walker.</summary>
     private const int FootUnread = 0;
 
@@ -178,9 +174,6 @@ internal static unsafe partial class Weather
     /// <summary>The sound priority group a step plays in: the player's own, small for size categories 1 to 3, else large.</summary>
     internal static byte StepGroup(in StepFacts s, bool player)
         => RustHost.P18EnvWetStepGroup(s.Size, player);
-
-    /// <summary>The footstepsounds.2da row a soft step plays.</summary>
-    private const int SoftStepRow = 3;
 
     /// <summary>Does the game draw this creature at all? One it has faded out (invisible to the player) leaves no
     /// print and no splash, or the snow would show where it walks.</summary>

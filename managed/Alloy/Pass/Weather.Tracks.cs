@@ -354,10 +354,6 @@ internal static unsafe partial class Weather
         return shape.Scaled(k);
     }
 
-    /// <summary>Normalized ellipse radius where a print's flat floor starts beveling to zero, and the smooth-min fillet
-    /// width joining the toe and heel lobes across the arch.</summary>
-    private const float PrintFlatRadius = 0.40f, PrintArchSmooth = 0.24f;
-
     /// <summary><paramref name="shape"/>'s depth, 0..1, at <paramref name="rel"/> metres from the foot's centre along heading
     /// <paramref name="h"/> (unit): toe and heel lobes smoothly joined across the arch, beveled over the outer 60%.</summary>
     internal static float PrintDepth(Vector2 rel, Vector2 h, in PrintShape shape)

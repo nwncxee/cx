@@ -1,6 +1,6 @@
 10 managed/Alloy/AlloyRenderer.Batches.cs
 4 managed/Alloy/AlloyRenderer.Bones.cs
-26 managed/Alloy/AlloyRenderer.cs
+22 managed/Alloy/AlloyRenderer.cs
 7 managed/Alloy/AlloyRenderer.Frame.cs
 31 managed/Alloy/AlloyRenderer.Metrics.cs
 9 managed/Alloy/AlloyRenderer.Motion.cs
@@ -105,7 +105,7 @@
 5 managed/Alloy/OwnedTextures.Retire.cs
 25 managed/Alloy/OwnedTextures.Transcode.cs
 2 managed/Alloy/OwnedTextures.Upload.cs
-23 managed/Alloy/Pass/AlloyLights.cs
+22 managed/Alloy/Pass/AlloyLights.cs
 6 managed/Alloy/Pass/AreaBorder.cs
 9 managed/Alloy/Pass/Beams.cs
 4 managed/Alloy/Pass/Beams.Db.cs
@@ -120,7 +120,6 @@
 2 managed/Alloy/Pass/CasterPass.Target.cs
 4 managed/Alloy/Pass/CullPass.cs
 1 managed/Alloy/Pass/DeferredLights.cs
-1 managed/Alloy/Pass/DepthResource.cs
 6 managed/Alloy/Pass/EnvProbe.cs
 4 managed/Alloy/Pass/FbPostStage.cs
 4 managed/Alloy/Pass/FrameSnapshot.cs
@@ -131,7 +130,7 @@
 11 managed/Alloy/Pass/GuiPass.cs
 5 managed/Alloy/Pass/Halos.cs
 30 managed/Alloy/Pass/LightmapBake.Area.cs
-64 managed/Alloy/Pass/LightmapBake.cs
+51 managed/Alloy/Pass/LightmapBake.cs
 19 managed/Alloy/Pass/LightmapBake.Hold.cs
 27 managed/Alloy/Pass/LightmapBake.Lights.cs
 6 managed/Alloy/Pass/LightmapBake.Pack.cs

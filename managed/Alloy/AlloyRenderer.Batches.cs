@@ -1144,30 +1144,8 @@ public sealed unsafe partial class AlloyRenderer
         return Unseen.Alpha(o, SceneDb.ObjTint[o].W, _oLit[i]);
     }
 
-    /// <summary>The part's own alpha, off the scene DB's column: the part's <c>+0xa0</c>, which only an MDL
-    /// alpha controller writes.</summary>
-    private static float PartAlphaCached(int i, IntPtr tri) => SceneDb.PartAlpha[_oDbPart[i]];
-
-    /// <summary>This frame's whole alpha multiplier for a part -- its own animated alpha, the fade factor of
-    /// the tile it stands on, and the instance's two multiplies. Every term read live, none cached at
-    /// capture: a gob can fade a whole creature into the transparent run for a single frame and out again.</summary>
-    private static float LiveAlpha(int i, IntPtr tri)
-    {
-        int part = _oDbPart[i];
-        return LiveAlphaFor(i, part, SceneDb.PartObj[part].Index);
-    }
-
     private static float LiveAlphaFor(int i, int part, int objIdx)
         => SceneDb.PartAlpha[part] * SceneDb.PartFade[part] * Unseen.Alpha(objIdx, SceneDb.ObjTint[objIdx].W, _oLit[i]);
-
-    /// <summary>The blended sort key: a part sorts by its RUN ROOT's distance, so every part of one creature
-    /// carries the same key and the stable sort lands them contiguous. A part whose root is gone (a rider
-    /// outliving its creature) keeps its own centre.</summary>
-    private static float BlendKey(int i)
-    {
-        int part = _oDbPart[i];
-        return BlendKeyFor(i, part, SceneDb.PartObj[part].Index);
-    }
 
     private static float BlendKeyFor(int i, int part, int objIdx)
     {
@@ -1205,8 +1183,6 @@ public sealed unsafe partial class AlloyRenderer
         }
         return -1;
     }
-
-    private static float EyeDist2(int i) => EyeDist2For(i, _oDbPart[i]);
 
     private static float EyeDist2For(int i, int part)
     {
@@ -1442,7 +1418,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Does the unlit colour program read its diffuse out of the record's handle row? False before it is
     /// built and in a session Vulkan refused, where the bound unit is still what an unlit batch draws with.</summary>
-    private static bool UnlitSamplesByHandle => _vkc.Progs[(int)VkPrograms.Id.Fullbright] is { TexBound: false };
+    private static bool UnlitSamplesByHandle => _vkc.Progs[(int)ProgId.Fullbright] is { TexBound: false };
 
     /// <summary>Off-device: which classes drop the diffuse tid from the batch key, and opening batch 0 on an
     /// unmerged row (<c>cur.Groups == 0</c>). Oracle: the four merge answers written out by hand plus exact batch

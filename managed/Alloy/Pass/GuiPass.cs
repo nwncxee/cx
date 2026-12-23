@@ -89,15 +89,6 @@ internal static unsafe class GuiPass
         return ScreenOwner.Owned && PostChain.ResolveSeq == _seqAtFrame;
     }
 
-    /// <summary>Our own mechanism failed: said once. Nothing draws the game's panels after this -- the scene
-    /// database has no engine traversal underneath -- so it is a hard failure naming the way out.</summary>
-    private static void Fail(string why)
-    {
-        _failed = true;
-        _log?.Always($"GuiPass: {why} -- the game's GUI panels are NOT DRAWN for the rest of the session");
-        AlloyGate.Fail($"the interface could not be drawn ({why})");
-    }
-
     /// <summary>The frame's closing flush: the first <paramref name="panels"/> listed layers, CX's below-NUI windows,
     /// NUI up to <paramref name="front"/>, the above-NUI windows, then the overlay scenes from <paramref name="front"/> on.
     /// A flush that cannot draw still puts the windows over the screen.</summary>

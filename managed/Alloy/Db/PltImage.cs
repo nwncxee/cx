@@ -11,8 +11,6 @@ internal static unsafe class PltImage
     /// <summary>Bytes per PLT pixel on the GPU: R = intensity, G = layer, as RG8.</summary>
     internal const int BytesPerPixel = 2;
 
-    /// <summary>One PLT texel as the chain stores it: intensity, then layer.</summary>
-    internal struct Texel { public byte Intensity, Layer; }
     internal const int HeaderBytes = 24;
     /// <summary><c>'PLT '</c>, the dword <c>OnResourceServiced</c> compares.</summary>
     internal const uint Magic = 0x20544c50;   // not-an-offset: the file's magic dword
@@ -184,10 +182,6 @@ internal static unsafe class PltImage
         8 => $"an RLE literal run of {a} overruns the stream",
         _ => "invalid PLT RLE stream",
     };
-
-    /// <summary>The PLT mip chain, built once at load: majority layer of the four children, mean intensity over those carrying it.</summary>
-    internal static void BuildMips(byte* chain, int w, int h, int levels)
-        => cxrs_plt_build_mips(chain, (nuint)ChainBytes(w, h, levels), w, h, levels);
 
     /// <summary>The shader's resolve on the CPU: RGBA8 packed little-endian, matching <c>RasterReader.DecodePlt</c>.</summary>
     internal static uint Resolve(ReadOnlySpan<byte> master, ReadOnlySpan<ushort> rows, byte intensity, byte layer)

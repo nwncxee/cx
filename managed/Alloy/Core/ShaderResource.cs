@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -29,57 +27,51 @@ internal static unsafe class ShaderResource
     /// resource chain provides it (the common case). <b>OUR resrefs only</b> -- <c>cx_*</c>: where no
     /// <c>CRes</c> exists this makes a BARE one, and the engine reads a <c>.shd</c> back as a <c>CResSHD</c>,
     /// so a resref the engine also loads kills the client at its next shader compile.</summary>
-    internal static string? Override(string resref, ExtenderLog? log)
+    internal static string? Override(string resref, ExtenderLog? log) => RustHost.ShdOverride(resref, quiet: log == null);
+
+    /// <summary>Hands Rust the resource chain and the sizes a stage is told, before anything asks for an override.</summary>
+    internal static void Attach()
     {
-        bool cacheable = FreshLooseOverride == null && ChainUp;
-        if (cacheable && _fresh.OverrideCache.TryGetValue(resref, out string? cached))
-            return cached;
-        string? result = OverrideUncached(resref, log);
-        if (cacheable && Volatile.Read(ref _fresh.TransientRetryNeeded) == 0)
-            _fresh.OverrideCache[resref] = result;
-        return result;
+        RustHost.ShdSetSource(Read);
+        TellSizes();
     }
 
-    private static string? OverrideUncached(string resref, ExtenderLog? log)
+    /// <summary>The CPU-side sizes a pipeline source's tokens stand for, told to Rust: at start, and as the SMAA preset or
+    /// the hosted post chain's options change. A shipped .shd tracks them rather than freezing a copy.</summary>
+    internal static void TellSizes() => RustHost.ShdSetSizes(new RustShdSizes
     {
-        byte[]? b = Blob(resref, ResTypeShd, log);
-        if (b == null) return null;
-        if (ShaderBinary.IsModule(b))
+        ClusterCap = Renderer.ClusterCap.Boot, SortCap = AlloyLights.SortCap, DynSpheres = CasterPass.DynSpheres, Cubes = CasterPass.MaxCubes,
+        Group = AlloyLights.GroupSize, Aa = SmaaStage.Level, PostMask = FbPostStage.BuildMask, PostQuality = FbPostStage.BuildQuality,
+    });
+
+    /// <summary>The chain as <c>cx_alloy::programs::source</c> reads it: a <c>.shd</c>'s bytes, the silhouette look worn, a
+    /// stock file's, or the client build's name. An answer may be kept while the engine's chain is up and no self-check stands in for it.</summary>
+    private static uint Read(uint kind, string name, bool quiet, out byte[]? bytes, out long edge)
+    {
+        ExtenderLog? log = quiet ? null : RustHost.BridgeLog;
+        edge = NwSyncReader.ContentEdge;
+        bytes = null;
+        uint says = 0;
+        switch (kind)
         {
-            log?.Info($"shader override: {resref}.shd is a SPIR-V module, not text -- "
-                    + (SpirvArmed ? "the stage's own text still answers for its interface"
-                                  : "IGNORED, set alloy.spirv=1 in cx.cfg to accept it"));
-            return null;
+            case RustHost.ShdKindShd: bytes = Blob(name, ResTypeShd, log); break;
+            case RustHost.ShdKindLook: bytes = Unseen.LookFile(log) is { } look ? Encoding.UTF8.GetBytes(look) : null; break;
+            case RustHost.ShdKindFresh: says = VanillaShader.ReadFresh(name, log, out bytes); break;
+            case RustHost.ShdKindEngine: bytes = VanillaShader.ReadEngine(name); break;
+            case RustHost.ShdKindWinner: says = VanillaShader.FromContent(name) ? RustHost.ShdSaysContent : 0; break;
+            case RustHost.ShdKindBuild: bytes = ClientBuilds.Current is { } build ? Encoding.UTF8.GetBytes(build.Name) : null; break;
         }
-        if (b.Length > ShaderSource.MaxExpandedChars)
-        {
-            log?.Always($"shader override: refused {resref}.shd ({b.Length} bytes > {ShaderSource.MaxExpandedChars} byte ceiling)");
-            return null;
-        }
-        // A BOM ahead of #version is a compile error, and an editor on Windows writes one without asking.
-        string text = Encoding.UTF8.GetString(b).TrimStart('\uFEFF');
-        log?.Info($"shader override: {resref}.shd from resman ({b.Length} bytes)");
-        // its includes spliced as an embedded stage's are: unspliced, a block it includes reads as members named with
-        // no block declaring them, and the stage contracts refuse it
-        return ShaderSource.TryExpand(text, resref, out string? expanded) ? expanded : null;
+        return says | VanillaShader.Says | (ChainUp ? RustHost.ShdSaysUp : 0)
+             | (FreshLooseOverride == null && ChainUp ? RustHost.ShdSaysKeep : 0)
+             | (Volatile.Read(ref _fresh.TransientRetryNeeded) != 0 ? RustHost.ShdSaysRetry : 0)
+             | (SpirvArmed ? RustHost.ShdSaysModules : 0);
     }
 
-    /// <summary>Discard the per-module override cache on a module/content edge or shader hot-reload.</summary>
-    internal static void ClearCache() => _fresh.OverrideCache.Clear();
-
-    /// <summary>The raw SPIR-V a content author supplied for <paramref name="resref"/>, or null when the resource
-    /// is absent, is GLSL text, or the <c>spirv</c> capability gate is off. What may be read off it is checked in
-    /// <see cref="ShaderBinary.Validate"/>; the text machinery -- tokens, library splice, the stage contracts --
-    /// reaches no module, so the author owns the interface it declares.</summary>
-    internal static byte[]? OverrideSpirv(string resref, ExtenderLog? log)
-    {
-        if (!SpirvArmed) return null;
-        byte[]? b = Blob(resref, ResTypeShd, log);
-        return b != null && ShaderBinary.IsModule(b) ? b : null;
-    }
+    /// <summary>Discard the overrides kept for this module, on a module/content edge or shader hot-reload.</summary>
+    internal static void ClearCache() => RustHost.ShdEdge();
 
     /// <summary>Restart gate: a binary stage is opted into, because none of the text machinery can audit one --
-    /// only what <see cref="ShaderBinary.Validate"/> reads off the module itself.</summary>
+    /// only what can be read off the module itself (<c>cx_core::alloy::shader::authored</c>).</summary>
     internal static bool SpirvArmed => Renderer.Spirv.Boot;
 
     private sealed class FreshLooseState
@@ -88,7 +80,6 @@ internal static unsafe class ShaderResource
         public readonly object Gate = new();
         public readonly TexLoadRead.Handles Handles = new();
         public int TransientRetryNeeded;
-        public readonly Dictionary<string, string?> OverrideCache = new(StringComparer.OrdinalIgnoreCase);
     }
 
     private static readonly FreshLooseState _fresh = new();
@@ -201,19 +192,4 @@ internal static unsafe class ShaderResource
 
         return bytes;
     }
-
-    /// <summary>Expand the sizing tokens an Alloy pipeline source may carry, so a shipped .shd tracks the
-    /// CPU-side constants rather than freezing a copy of them: lights per cluster, the cluster sort array,
-    /// mover spheres per cube slot, cube slots, compute workgroup size, the engine's sRGB exponent, the SMAA
-    /// preset and the hosted post chain's option mask and quality. Applied to every stage that compiles.</summary>
-    internal static string Tokens(string src) => src
-        .Replace("$CAP$", AlloyLights.ClusterCap.ToString())
-        .Replace("$SORT$", AlloyLights.SortCap.ToString())
-        .Replace("$DYNSPH$", CasterPass.DynSpheres.ToString())
-        .Replace("$CUBES$", CasterPass.MaxCubes.ToString())
-        .Replace("$GROUP$", AlloyLights.GroupSize.ToString())
-        .Replace("$SRGB$", AlloyLights.SrgbGamma.ToString("0.0#", CultureInfo.InvariantCulture))
-        .Replace("$AA$", SmaaStage.Level.ToString())
-        .Replace("$POSTMASK$", FbPostStage.BuildMask.ToString())
-        .Replace("$SQM$", FbPostStage.BuildQuality.ToString());
 }

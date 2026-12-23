@@ -73,8 +73,7 @@ internal static unsafe partial class TriggerHighlight
     /// <summary>The pass on Vulkan, over the screen after the post stack (Rust's record, <c>cx_alloy::highlight</c>): the
     /// staged outlines uploaded, then the frame's jittered depth read back at the unjittered pixel and placed through the
     /// unjittered <paramref name="vpClean"/>, so a decal edge stays put.</summary>
-    internal static void DrawVk(VkBackend vk, CommandList cl, ImageId screen, ImageId depth, in Matrix4x4 vpClean, int* display,
-                                ExtenderLog log)
+    internal static void DrawVk(VkBackend vk, CommandList cl, ImageId screen, ImageId depth, in Matrix4x4 vpClean, int* display)
     {
         if (_count == 0 || depth.IsNull) return;
         RustAlloyHlFrame f = AlloyRenderer.VkHlFrame(RustHost.HlTrigger, depth, in vpClean, display);
@@ -83,7 +82,7 @@ internal static unsafe partial class TriggerHighlight
         f.TrigCount = _count;
         f.TrigPoints = _points;
         ReadOnlySpan<byte> staged = MemoryMarshal.AsBytes(new ReadOnlySpan<Vector4>(_stage, 0, PointBase + _points));
-        RustAlloyHlOut o = AlloyRenderer.VkHlRun(vk, cl, ref f, staged, log);
+        RustAlloyHlOut o = AlloyRenderer.VkHlRun(vk, cl, ref f, staged);
         if (o.Status == RustHost.PassRecorded && o.Skipped == 0) Drawn++;
     }
 

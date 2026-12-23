@@ -51,8 +51,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern byte cxrs_alloy_take(byte* dst, nuint len);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern byte cxrs_alloy_program_load(nint dev, byte pass, byte slot, byte* a, nuint aLen, byte* b, nuint bLen, byte last);
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_programs_drop(nint dev, byte pass);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -69,8 +67,6 @@ public static unsafe partial class RustHost
     internal static extern byte cxrs_alloy_ssao_first_view(int prev, int seq);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_ssao_history_follow(nint dev, uint h0, uint h1, int* seen, byte* valid);
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern uint cxrs_alloy_ssao_build(nint dev, byte slot, byte* a, nuint aLen, byte* b, nuint bLen);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_ssao_encode_stages(uint vis, uint blur, uint raw, uint target, uint depth,
                                                                int x, int y, int w, int h, uint ubo);

@@ -58,22 +58,8 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkGrassState g = _vkGrass;
         if (g.Dev != vk) return;
-        if (contentEdge && g.Tried && g.Scatter != null && g.Cards != null && !g.Cards.Embedded && _log is ExtenderLog log)
-        {
-            (string Vs, string Fs)? cardsGl = VkPrograms.GlText(VkPrograms.Id.Grass, log, embeddedOnly: false);
-            bool cardsSame = cardsGl is { } cg
-                && string.Equals(g.Cards.GlVs, cg.Vs, StringComparison.Ordinal)
-                && string.Equals(g.Cards.GlFs, cg.Fs, StringComparison.Ordinal);
-            bool bladesSame = false;
-            if (cardsSame && g.Blades != null && !g.Blades.Embedded)
-            {
-                (string Vs, string Fs)? bladesGl = VkPrograms.GlText(VkPrograms.Id.GrassBlade, log, embeddedOnly: false);
-                bladesSame = bladesGl is { } bg
-                    && string.Equals(g.Blades.GlVs, bg.Vs, StringComparison.Ordinal)
-                    && string.Equals(g.Blades.GlFs, bg.Fs, StringComparison.Ordinal);
-            }
-            if (cardsSame && bladesSame) return;
-        }
+        if (contentEdge && g.Tried && g.Scatter != null && g.Cards is { Embedded: false } cards && VkGrassCurrent(vk, cards, "GrassField Vulkan Cards")
+            && g.Blades is { Embedded: false } blades && VkGrassCurrent(vk, blades, "GrassField Vulkan Blades")) return;
         g.CastCards = g.CastBlades = g.MotionCards = g.MotionBlades = false;
         VkDefStageFree(vk, ref g.Scatter);
         VkProgFree(vk, g.Cards); VkProgFree(vk, g.Blades);
@@ -83,6 +69,15 @@ public sealed unsafe partial class AlloyRenderer
         g.Tried = false;
         g.Prepass = false;
         g.Step = 0;
+    }
+
+    /// <summary>Is <paramref name="p"/>'s text still what the resource chain gives? An override that broke the stage's contract on
+    /// the way is counted under <paramref name="note"/>.</summary>
+    private static bool VkGrassCurrent(VkBackend vk, VkProg p, string note)
+    {
+        uint now = RustHost.ProgCurrent(vk.Handle, p.Handle, VulkanToolchain.ScalarBlocks);
+        if ((now & RustHost.ProgCurrentFellBack) != 0) NotePassShaderFallback(note);
+        return (now & RustHost.ProgCurrentGl) != 0;
     }
 
     /// <summary>What one grass draw writes: the scene colour, the cards' prepass depth, a sun cascade's depth, or the
@@ -542,8 +537,7 @@ public sealed unsafe partial class AlloyRenderer
                     if (g.Clamp.IsNull) g.Clamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
                     // the blades read three channels of the ground and none of them negative, so it needs no alpha and no sign
                     if (g.GroundFmt == Format.Unknown) g.GroundFmt = PackedColour.Or16F(vk, GroundUse, PipeFeatures.Grass + "ground copy", log);
-                    string src = ShaderResource.Tokens(GrassField.ScatterCs);
-                    g.Scatter = VkDefCompile(vk, VkGlsl.TranslateCompute(src, GrassField.VkUnits), src, PipeFeatures.Grass + "scatter", log);
+                    g.Scatter = VkDefOwned(vk, ProgOwned.GrassScatter);
                     if (g.Scatter != null)
                     {
                         VkGrassState s = g;
@@ -553,12 +547,12 @@ public sealed unsafe partial class AlloyRenderer
                     break;
                 }
                 case 1:
-                    g.Cards = VkGrassProgram(vk, VkPrograms.Id.Grass, g.LC, log);
+                    g.Cards = VkGrassProgram(vk, ProgId.Grass, g.LC, log);
                     if (g.Cards != null && !VkWorldPlainPipeline(vk, g.Cards, false, VkTargets.Forward)) { VkProgFree(vk, g.Cards); g.Cards = null; }
                     g.Step = 2;
                     break;
                 case 2:
-                    g.Blades = VkGrassProgram(vk, VkPrograms.Id.GrassBlade, g.LB, log);
+                    g.Blades = VkGrassProgram(vk, ProgId.GrassBlade, g.LB, log);
                     if (g.Blades != null && !VkWorldPlainPipeline(vk, g.Blades, true, VkTargets.Forward))
                     {
                         VkProgFree(vk, g.Blades);
@@ -587,9 +581,9 @@ public sealed unsafe partial class AlloyRenderer
                 case 4:
                 {
                     bool cardsEmbedded = g.Cards!.Embedded;
-                    g.CardDepth = VkGrassProgram(vk, VkPrograms.Id.GrassDepth, g.LCD, log,
+                    g.CardDepth = VkGrassProgram(vk, ProgId.GrassDepth, g.LCD, log,
                                                  forceEmbedded: cardsEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(cardsEmbedded));
-                    g.CardMotion = VkGrassProgram(vk, VkPrograms.Id.GrassMotion, g.LCM, log,
+                    g.CardMotion = VkGrassProgram(vk, ProgId.GrassMotion, g.LCM, log,
                                                   forceEmbedded: cardsEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(cardsEmbedded));
                     // the prepass needs both its core and the cards' blended fringe over it
                     g.Prepass = g.CardDepth != null && VkWorldPlainPipeline(vk, g.CardDepth, false, VkTargets.ForwardDepth)
@@ -603,9 +597,9 @@ public sealed unsafe partial class AlloyRenderer
                     if (g.Blades != null)
                     {
                         bool bladesEmbedded = g.Blades.Embedded;
-                        g.BladeDepth = VkGrassProgram(vk, VkPrograms.Id.GrassBladeDepth, g.LBD, log,
+                        g.BladeDepth = VkGrassProgram(vk, ProgId.GrassBladeDepth, g.LBD, log,
                                                       forceEmbedded: bladesEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(bladesEmbedded));
-                        g.BladeMotion = VkGrassProgram(vk, VkPrograms.Id.GrassBladeMotion, g.LBM, log,
+                        g.BladeMotion = VkGrassProgram(vk, ProgId.GrassBladeMotion, g.LBM, log,
                                                        forceEmbedded: bladesEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(bladesEmbedded));
                         g.CastBlades = g.BladeDepth != null && VkWorldPlainPipeline(vk, g.BladeDepth, true, VkTargets.Cast);
                         g.MotionBlades = g.BladeMotion != null && VkWorldPlainPipeline(vk, g.BladeMotion, true, VkTargets.Velocity);
@@ -629,10 +623,10 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Program <paramref name="id"/> and its locations, or null (logged by the build).</summary>
-    private static VkProg? VkGrassProgram(VkBackend vk, VkPrograms.Id id, GrassField.VkLocs v, ExtenderLog log,
+    private static VkProg? VkGrassProgram(VkBackend vk, ProgId id, GrassField.VkLocs v, ExtenderLog log,
                                           bool forceEmbedded = false, bool allowEmbeddedFallback = true)
     {
-        VkProg? p = VkBuild(vk, id, log, forceEmbedded, allowEmbeddedFallback);
+        VkProg? p = VkGet(vk, id, forceEmbedded, allowEmbeddedFallback);
         if (p == null) return null;
         LooseBlock.Resolve(p.Names, () => { v.L = GrassField.Locate(); v.F = Programs.FeatLocs(); });
         return p;

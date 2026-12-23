@@ -1,7 +1,6 @@
-//! Programs built from content-overridable \`.shd\` texts whose uniforms are found by reflection: the Rust half of
-//! what \`LooseBlock\` and \`GuiVkProg\` do in C#. A pass whose stage a hak or NWSync may replace keeps one
-//! [\`Slot\`] per stage; the shim resolves the text (override or embedded), translates and compiles it, and hands the
-//! two SPIR-V modules with the translator's declarations to [\`Slot::load\`] (\`cxrs_alloy_program_load_reflected\`).
+//! Programs built from content-overridable `.shd` texts whose uniforms are found by reflection. A pass whose stage a hak
+//! or NWSync may replace keeps one [`Slot`] per stage; `crate::programs` resolves the text (override or embedded),
+//! translates and compiles it, and hands the two SPIR-V modules with the translator's declarations to [`Slot::load`].
 //!
 //! **Safe against an override that changes the layout.** The \`CxLoose\` block is reflected here, from the very
 //! modules the pipelines are built from, so an offset can never disagree with the module. A pass resolves each
@@ -14,7 +13,7 @@
 //! \`update_buffer\`); the bindings come from a plan made at load (binding, role, 3D-ness per sampler), so a draw
 //! walks a short array and allocates nothing. Pipelines are made on first use per (format, blend) and kept.
 //!
-//! The push tail is not reflected: the host declares it (C# \`VkPushTail\`), so a pass pushes its own \`#[repr(C)]\`
+//! The push tail is not reflected: the host declares it, so a pass pushes its own \`#[repr(C)]\`
 //! tail struct with [\`push_tail\`], mirrored member for member by the shim's declaration.
 
 use alloc::format;
@@ -60,8 +59,8 @@ pub struct Span {
     pub len: u32,
 }
 
-/// One loose uniform the translator gathered into \`CxLoose\`, in its order (C# \`VkLoose\`; mirror
-/// \`RustAlloyLooseFfi\`): the member index reflection reads it by is its place in [\`Source::loose\`].
+/// One loose uniform the translator gathered into \`CxLoose\`, in its order: the member index reflection reads it by
+/// is its place in [`Source::loose`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub struct LooseFfi {
@@ -73,7 +72,7 @@ pub struct LooseFfi {
     pub count: i32,
 }
 
-/// One sampler, image or block either stage declares (C# \`VkOpaque\`; mirror \`RustAlloyOpaqueFfi\`).
+/// One sampler, image or block either stage declares (C# `VkOpaque`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub struct OpaqueFfi {

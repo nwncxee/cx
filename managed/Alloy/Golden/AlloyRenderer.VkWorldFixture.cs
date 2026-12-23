@@ -283,7 +283,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!VkPrepass(cl, s, vp, viewport, 0.5f, 100f, indirect, CullPassVk.PhasePrepass)) return false;
         VkCopyDepth(cl, s);
         if (!VkGbufPass(vk, cl, s, vp, viewport, 0.5f, 100f, indirect, VkTargets.ColourDry, gbuf: true, wantG3: false, refl: false,
-                        keep: true, log, out _))
+                        keep: true, out _))
             return false;
         long drawn = s.Drawn, skipped = s.Skipped;
         // the opaque pair as ground decals, each on its own prepassed surface where it is the nearest
@@ -507,7 +507,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Every lane of a pixel into <see cref="SsboSlots.GoldenOut"/>: the G-buffer's three integer targets
     /// and the vis-ID carry no copy flag (it would cost them compression), so a dispatch reads them.</summary>
-    private static readonly string WorldFixtureLaneCs = VkGlsl.Version + $$"""
+    private static readonly string WorldFixtureLaneCs = ShaderStages.Version + $$"""
         layout(local_size_x = 8, local_size_y = 8) in;
         layout(binding = 0) uniform usampler2D uG0;
         layout(binding = 1) uniform usampler2D uG1;
@@ -529,7 +529,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The decal layer's alpha and its surface pair's decal view depth into <see cref="SsboSlots.GoldenOut"/>:
     /// both are storage images with no copy or sampled use, so a dispatch loads them.</summary>
-    private static readonly string WorldFixtureDecalCs = VkGlsl.Version + $$"""
+    private static readonly string WorldFixtureDecalCs = ShaderStages.Version + $$"""
         layout(local_size_x = 8, local_size_y = 8) in;
         layout(rgba16f, binding = 0) readonly uniform image2D uLayer;
         layout(rg32f, binding = 1) readonly uniform image2D uSurf;

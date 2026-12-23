@@ -1,7 +1,8 @@
-//! Work the shim's workers run: pipeline links, compute warm-up and the pipeline cache writer. The job book is the
-//! one place game thread and workers meet, behind `Shared::jobs`'s lock, held only to take or put a job (never across
-//! a Vulkan call). Every worker entry point is called inside `Shared::enter_worker` (api.rs `worker`) and reads only
-//! the job it took and `Shared`.
+//! Work that threads from outside this crate run: the shim's workers its pipeline links and the pipeline cache writer, the
+//! warm-up's (`cx_alloy::programs::warm`) its compute pipelines. The job book is the one place game thread and
+//! workers meet, behind `Shared::jobs`'s lock, held only to take or put a job (never across a Vulkan call). Every
+//! worker entry point is called inside `Shared::enter_worker` (api.rs `worker`) and reads only the job it took and
+//! `Shared`.
 //!
 //! Link jobs: the game thread queues an optimised link or a whole build (`library::queue_*`), a worker builds it
 //! ([`run_one`]) and files the result, the game thread swaps it in (`library::swap_optimised`).

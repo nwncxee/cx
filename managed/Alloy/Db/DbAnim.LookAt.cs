@@ -26,13 +26,6 @@ public static unsafe partial class DbAnim
         internal float AimYaw, AimPitch;
     }
 
-    /// <summary>The time of the generated track's aim key (<c>BuildAnimation</c>'s key times 0 and 0.25): the
-    /// head covers dt / this of the remaining turn each step, and the end fades over the same span.</summary>
-    private const float LookEase = 0.25f;
-
-    /// <summary>The engine's own clamp on both limits, at construction.</summary>
-    private const float LimitMax = 89.0f;
-
     private static readonly LookAtState[] _lookAt = new LookAtState[SceneDb.MaxObjects];
 
     private static void LookAtClear(int i) => _lookAt[i] = default;

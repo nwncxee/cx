@@ -81,7 +81,7 @@ public sealed unsafe partial class AlloyRenderer
             c.MainInvVp = invVp;
             c.FrameNow = 2f;
             _eyePos = FluidFxFixtureEye;
-            s.PartCs = VkDefBuild(vk, FluidWater.ShdPartCs, null, "golden fluid particles cs", log);
+            s.PartCs = VkDefOwned(vk, ProgOwned.Particles);
             s.PartsBuf = vk.CreateBuffer(new BufferDesc((long)FluidFxFixtureParts * FluidPartRecordBytes, BufferUse.Storage,
                                                         MemoryKind.Device, "golden fluid particles"));
             s.CmdBuf = vk.CreateBuffer(new BufferDesc(FluidCmdHeaderBytes + (long)FluidFxFixtureParts * sizeof(uint),

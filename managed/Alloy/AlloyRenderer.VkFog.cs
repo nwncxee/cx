@@ -142,29 +142,12 @@ public sealed unsafe partial class AlloyRenderer
         VkBindTally.Count(VkBindBy.Compute, o.Binds);
     }
 
-    /// <summary>The stages Rust asked for, compiled and handed over with their reflection kept here: each slot ends
-    /// loaded or refused, so the next begin does not ask again. Cold: once per device and shader reload.</summary>
+    /// <summary>The stages Rust asked for, loaded, with their reflection kept here: each slot ends loaded or refused, so
+    /// the next begin does not ask again. Cold: once per device and shader reload.</summary>
     private static void VkFogLoad(VkBackend vk, VkFogState s, byte need, ExtenderLog log)
     {
-        nint dev = vk.Handle;
-        bool Load(byte slot, byte[] spirv, bool last)
-        {
-            fixed (byte* p = spirv)
-                return RustHost.cxrs_alloy_program_load(dev, RustHost.PassFog, slot, p, (nuint)spirv.Length, null, 0,
-                                                        last ? (byte)1 : (byte)0) == 0;
-        }
-        if ((need & (1 << VkFogSlotLight)) != 0)
-        {
-            s.Light = VkDefBuild(vk, FogVolume.ShdLightCs, null, "vk vfog light", log, ShaderResource.Override(FogVolume.ShdLightCs, log),
-                                 out _, default, (spirv, last) => Load(VkFogSlotLight, spirv, last));
-            if (s.Light == null) Load(VkFogSlotLight, [], true);
-        }
-        if ((need & (1 << VkFogSlotSum)) != 0)
-        {
-            s.Sum = VkDefBuild(vk, FogVolume.ShdSumCs, null, "vk vfog integrate", log, ShaderResource.Override(FogVolume.ShdSumCs, log),
-                               out _, default, (spirv, last) => Load(VkFogSlotSum, spirv, last));
-            if (s.Sum == null) Load(VkFogSlotSum, [], true);
-        }
+        if ((need & (1 << VkFogSlotLight)) != 0) s.Light = VkDefLoaded(vk, RustHost.PassFog, VkFogSlotLight);
+        if ((need & (1 << VkFogSlotSum)) != 0) s.Sum = VkDefLoaded(vk, RustHost.PassFog, VkFogSlotSum);
         if (s.Light == null || s.Sum == null)
             log.Always("AlloyRenderer: a Vulkan volumetric fog stage was REFUSED (logged above) -- the fog stays the ramp until a shader reload");
         VkFogState f = s;

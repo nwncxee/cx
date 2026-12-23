@@ -41,7 +41,7 @@ internal static unsafe class CullPassVk
         public bool Publish;
         public int Groups, DrawN, SphereSlots;
         /// <summary>The block Rust staged for this frame, kept for the per-draw detail mirror
-        /// (<see cref="ResolveDrawLod(in CullSrcRec, in Sphere, out int, out int, out int)"/>).</summary>
+        /// (<see cref="ResolveDrawLod(in CullSrcRec, in Sphere, in CullBox, out int, out int, out int)"/>).</summary>
         public CullBlock Block;
     }
 
@@ -69,10 +69,6 @@ internal static unsafe class CullPassVk
 
     /// <summary>Phase <paramref name="p"/>'s compacted draw-to-record order, on the draw-index point.</summary>
     internal static BufferId Slots(int p) => new(_s.View.Slot[p]);
-
-    /// <summary>The first blended batch: batches below this are opaque/cutout; only batches satisfying
-    /// <see cref="IsSortedBatch(int)"/> defer to <c>cx_cullsort_c.glsl</c> (dense, zero-instance tail padding).</summary>
-    internal static int CompactBelow => _s.Block.CompactBelow;
 
     /// <summary>True when batch <paramref name="g"/> runs <c>cx_cullsort_c.glsl</c> (dense back-to-front commands);
     /// false when <c>cx_cull_c.glsl</c> compacts it directly into <see cref="Counts"/> (opaque, cutout, OIT-eligible
@@ -140,11 +136,6 @@ internal static unsafe class CullPassVk
     internal static void ResolveDrawLod(in CullSrcRec src, in Sphere sph, in CullBox box,
                                         out int count, out int firstIndex, out int baseVertex)
         => ResolveDrawLod(in _s.Block, in src, in sph, in box, Ran, out count, out firstIndex, out baseVertex);
-
-    /// <inheritdoc cref="ResolveDrawLod(in CullBlock, in CullSrcRec, in Sphere, in CullBox, bool, out int, out int, out int)"/>
-    internal static void ResolveDrawLod(in CullSrcRec src, in Sphere sph,
-                                        out int count, out int firstIndex, out int baseVertex)
-        => ResolveDrawLod(in _s.Block, in src, in sph, default, Ran, out count, out firstIndex, out baseVertex);
 
     private static bool HasSortedBatches(in CullBlock b, int groups)
     {
@@ -318,36 +309,14 @@ internal static unsafe class CullPassVk
         return true;
     }
 
-    private static string HiZCs => ShaderSource.Get("cx_hiz_c.glsl");
-
-    /// <summary>The first line of every embedded stage; a variant's define goes right after it.</summary>
-    private const string VersionLine = VkGlsl.Version;
-
-    /// <summary>The stages Rust asked for (<paramref name="need"/>, a bit per slot), compiled and handed over. The
-    /// stages are embedded, so each load is the last: Rust fails the cull (and says so once) on a refusal, empty
-    /// SPIR-V included. Cold: once per device.</summary>
-    private static bool Load(VkBackend vk, ExtenderLog log, byte need)
+    /// <summary>The stages Rust asked for (<paramref name="need"/>, a bit per slot). The stages are embedded, so each load is
+    /// the last: Rust fails the cull (and says so once) on a refusal. Cold: once per device.</summary>
+    private static bool Load(VkBackend vk, byte need)
     {
         bool ok = true;
-        if ((need & 1 << RustHost.CullSlotCull) != 0)
-            ok &= LoadStage(vk, RustHost.CullSlotCull, CullPass.CullCs, "CullPassVk frustum cull", log);
-        if ((need & 1 << RustHost.CullSlotSort) != 0)
-            ok &= LoadStage(vk, RustHost.CullSlotSort, CullPass.SortCs, "CullPassVk back-to-front rank sort", log);
-        if ((need & 1 << RustHost.CullSlotHiZFirst) != 0)
-            ok &= LoadStage(vk, RustHost.CullSlotHiZFirst, HiZCs.Replace(VersionLine, VersionLine + "#define CX_HIZ_FIRST\n"),
-                            "CullPassVk hi-Z first level", log);
-        if ((need & 1 << RustHost.CullSlotHiZ) != 0)
-            ok &= LoadStage(vk, RustHost.CullSlotHiZ, HiZCs, "CullPassVk hi-Z level", log);
+        foreach (byte slot in (ReadOnlySpan<byte>)[RustHost.CullSlotCull, RustHost.CullSlotSort, RustHost.CullSlotHiZFirst, RustHost.CullSlotHiZ])
+            if ((need & 1 << slot) != 0) ok &= SlotPrograms.Dispatch(vk, RustHost.PassCull, slot).Code == 0;
         return ok;
-    }
-
-    private static bool LoadStage(VkBackend vk, byte slot, string glsl, string label, ExtenderLog log)
-    {
-        byte[]? spirv = VulkanToolchain.Compile(VkBackend.Translate(glsl), label, ShaderStage.Compute, out string error);
-        if (spirv == null) log.Always($"CullPassVk: {label} did not compile -- {error}");
-        spirv ??= [];
-        fixed (byte* p = spirv)
-            return RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassCull, slot, p, (nuint)spirv.Length, null, 0, 1) == 0;
     }
 
     /// <summary>One operation run to its answer into <paramref name="cl"/>: stages loaded and room made as Rust asks,
@@ -384,7 +353,7 @@ internal static unsafe class CullPassVk
                     if (r.Binds > 0) VkBindTally.Count(VkBindBy.Compute, r.Binds);
                     break;
                 }
-                if (st == RustHost.PassNeedPrograms && _s.Log is { } log && Load(vk, log, r.Need)) continue;
+                if (st == RustHost.PassNeedPrograms && _s.Log != null && Load(vk, r.Need)) continue;
                 if (st == RustHost.PassNeedRoom && vk.MakeRoom(r.Room, ref evictions, ref lastTry)) continue;
                 break;
             }

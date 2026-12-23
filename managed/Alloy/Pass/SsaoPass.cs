@@ -61,20 +61,12 @@ internal static unsafe class SsaoPass
 
     /// <summary>The lit stage's <c>uAoDirect</c>, read at every lit program bind.</summary>
     internal static float Direct => Ao.Direct.V;
-    /// <summary><c>post.halfres</c>: the pass runs at half the frame's extent (a quarter of the pixels) and the
-    /// temporal accumulator upsamples bilaterally into a full-resolution history pair so the lit stage still reads
-    /// with one fetch (falling back to the lit stage's 4-tap upsample only when unaccumulated). Ships ON.</summary>
-    internal static bool Wanted => Post.HalfRes.V;
 
     internal const string ShdSsaoFs = "cx_ssao_fs", ShdSsaoBlurFs = "cx_ssaoblur_fs";
 
     /// <summary>The accumulator's own stage. Embedded, not a <c>.shd</c> override point: it is the pass's
     /// history bookkeeping rather than a look, and the two overridable stages above are the look.</summary>
     internal static string AccumFs => ShaderSource.Get("cx_aoaccum_f.glsl");
-
-    /// <summary>The history's share of a pixel that reprojected onto a surface at its own distance. One
-    /// number, not a knob: the accumulator is how a one-slice horizon becomes a quiet one.</summary>
-    internal const float HistoryWeight = 0.8f;
 
     internal static void Attach(ExtenderLog log)
     {

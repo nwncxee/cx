@@ -333,9 +333,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_held_model_stale(RustHeldModelState* st, int epoch, byte enabled);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_held_model_classify(byte* ptr, nuint len, uint* outOid);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_held_model_why_other(byte* ptr, nuint len, byte* outPtr, nuint outCap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -366,18 +363,6 @@ public static unsafe partial class RustHost
     {
         fixed (RustHeldModelState* p = &st)
             return cxrs_held_model_stale(p, epoch, enabled ? (byte)1 : (byte)0) != 0;
-    }
-
-    internal static byte HeldModelClassify(string value, out uint oid)
-    {
-        byte[] bytes = Encoding.UTF8.GetBytes(value);
-        uint o = 0;
-        fixed (byte* p = bytes)
-        {
-            byte k = cxrs_held_model_classify(p, (nuint)bytes.Length, &o);
-            oid = o;
-            return k;
-        }
     }
 
     internal static string HeldModelWhyOther(string value)

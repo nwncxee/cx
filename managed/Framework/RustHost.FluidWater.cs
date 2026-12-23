@@ -282,19 +282,10 @@ public static unsafe partial class RustHost
     private static extern nint cxrs_fluid_water_new();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_fluid_water_free(nint ptr);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_fluid_water_reset(nint ptr);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_fluid_water_quality_spec(byte tier, CxFluidQualitySpec* outSpec);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_fluid_water_ubo_stride(nuint blockBytes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_fluid_water_ubo_offset(uint sliceIdx, nuint blockBytes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_fluid_water_frame(
@@ -351,9 +342,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_fluid_water_set_water_z(nint core, float waterZ);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_fluid_water_set_wave_scale(nint core, float waveScale);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_fluid_water_take_obs_dirty(nint core);
@@ -668,9 +656,6 @@ public static unsafe partial class RustHost
     /// <summary>Allocate a new Rust <c>FluidWaterCore</c> simulation controller.</summary>
     public static nint FluidWaterNew() => cxrs_fluid_water_new();
 
-    /// <summary>Release a Rust <c>FluidWaterCore</c> instance.</summary>
-    public static void FluidWaterFree(nint ptr) => cxrs_fluid_water_free(ptr);
-
     /// <summary>Reset clipmap, accumulator, and FFT spectrum state on <paramref name="ptr"/>.</summary>
     public static void FluidWaterReset(nint ptr) => cxrs_fluid_water_reset(ptr);
 
@@ -681,14 +666,6 @@ public static unsafe partial class RustHost
         _ = cxrs_fluid_water_quality_spec(tier, &spec);
         return spec;
     }
-
-    /// <summary>Compute the 256-byte aligned dynamic UBO slice stride for <paramref name="blockBytes"/>.</summary>
-    public static int FluidWaterUboStride(int blockBytes)
-        => blockBytes < 0 ? 0 : (int)cxrs_fluid_water_ubo_stride((nuint)blockBytes);
-
-    /// <summary>Compute the 256-byte aligned byte offset of dynamic UBO slice <paramref name="sliceIdx"/>.</summary>
-    public static int FluidWaterUboOffset(uint sliceIdx, int blockBytes)
-        => blockBytes < 0 ? 0 : (int)cxrs_fluid_water_ubo_offset(sliceIdx, (nuint)blockBytes);
 
     /// <summary>Advance the fluid simulation controller by one rendered frame.</summary>
     public static bool FluidWaterFrame(
@@ -801,12 +778,6 @@ public static unsafe partial class RustHost
     public static void FluidWaterSetWaterZ(nint ptr, float waterZ)
     {
         if (ptr != 0) cxrs_fluid_water_set_water_z(ptr, waterZ);
-    }
-
-    /// <summary>Set the fluid water wave height multiplier (0.2..3.0; marks FFT spectrum dirty on change).</summary>
-    public static void FluidWaterSetWaveScale(nint core, float waveScale)
-    {
-        if (core != 0) cxrs_fluid_water_set_wave_scale(core, waveScale);
     }
 
     /// <summary>Consume and clear the pending top-down solid obstacle capture dirty flag.</summary>

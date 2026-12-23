@@ -140,9 +140,6 @@ internal static unsafe class CullPass
         && SortCs.Contains($"uSrc[j * {SrcUints}u + 4u] != batch")
         && SortCs.Contains("uCmd[c + 1u] = dropped ? 0u : 1u;");
 
-    /// <summary>Compute workgroup size; the dispatch is 1D over draws.</summary>
-    internal const int GroupSize = 64;
-
     /// <summary>The dispatch phases, and the <see cref="PhaseCount"/> output sets they fill. Each holds its own
     /// verdicts: <see cref="PhaseRetest"/> is the prepass's second phase, because an indirect-count draw takes a
     /// CPU byte offset for the start and phase one's count never comes back to say where its survivors end, and
@@ -269,7 +266,7 @@ internal static unsafe class CullPass
         log.Info(check.Ok ? "CullPass.SelfCheck: passed" : "CullPass.SelfCheck: FAILED -- see above");
     }
 
-    /// <summary>Off-device parity check for <see cref="CullPassVk.ResolveDrawLod"/>: matches <c>cx_cull_c.glsl</c>
+    /// <summary>Off-device parity check for <c>CullPassVk.ResolveDrawLod</c>: matches <c>cx_cull_c.glsl</c>
     /// across LOD0/1/2, absent-LOD2 fallback, sorted-batch LOD0 preservation, <c>NeverCull</c> exemption, and cull-off.</summary>
     private static void CheckResolveDrawLod(Checker check)
     {

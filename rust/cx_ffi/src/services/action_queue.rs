@@ -196,12 +196,6 @@ pub unsafe extern "C" fn cxrs_actionqueue_test_inject(samples: *const AqSample, 
     1
 }
 
-/// Self-check: advance animation by hand.
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_actionqueue_test_tick(dt_ms: f32, motion: f32) {
-    host::test_tick(dt_ms, motion);
-}
-
 /// Self-check: hand the poll back to the engine.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_actionqueue_test_release() {

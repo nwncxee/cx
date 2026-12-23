@@ -23,7 +23,7 @@ use cx_host::services::world::light_trace::{
 };
 use cx_host::services::world::load_bar::{
     HoldHookedCb, LoadBarRustService, bake_step, end as load_bar_end, engine_status, live_bar,
-    orig_addr, set_hold_hooked_cb, snapshot as load_bar_snapshot,
+    set_hold_hooked_cb, snapshot as load_bar_snapshot,
 };
 use cx_host::services::hud::prompt_command::{
     DispatchCb, KnowsCb, PromptCommandRustService, echo as prompt_echo,
@@ -145,11 +145,6 @@ pub extern "C" fn cxrs_load_bar_hit_skip(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_load_bar_live_bar() -> isize {
     live_bar()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_load_bar_orig() -> isize {
-    orig_addr()
 }
 
 #[unsafe(no_mangle)]

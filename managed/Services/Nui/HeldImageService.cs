@@ -29,8 +29,6 @@ public sealed unsafe class HeldImageService : IExtenderService
     private const string OpacityKey = "held.opacity", PickOpacityKey = "held.pickopacity", DxKey = "held.dx", DyKey = "held.dy";
     private const float MaxOffsetPx = 256f;
     private const int MinSizePx = 8, MaxSizePx = 128, MaxGraceMs = 60_000;
-    /// <summary>The probe waits this long after boot, past the loading screens and menus, which draw NUI too.</summary>
-    private const int ProbeAfterMs = 50_000;
     private const float DefaultSizePx = 32f, DefaultOpacity = 0.9f, DefaultPickOpacity = 0.55f;
 
     internal sealed class HeldState

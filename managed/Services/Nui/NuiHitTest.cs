@@ -83,7 +83,6 @@ internal static unsafe class NuiHitTest
         return ok;
     }
 
-    internal static bool Pointer(IntPtr ctx, out float x, out float y) => RustHost.NuiHitPointer(ctx, out x, out y);
     internal static bool Contains(float x, float y, float w, float h, float px, float py) => RustHost.NuiHitContains(x, y, w, h, px, py);
     internal static bool OverCurrent(IntPtr ctx) => RustHost.NuiHitOverCurrent(ctx);
 
@@ -91,13 +90,6 @@ internal static unsafe class NuiHitTest
     {
         RustNuiWidgetBox rb = NuiNuklear.FromBox(in b);
         return RustHost.NuiHitInside(ctx, in rb);
-    }
-
-    internal static bool Query(IntPtr self, IntPtr ctx, out NuiNuklear.Box b)
-    {
-        bool ok = RustHost.NuiHitQuery(self, ctx, out RustNuiWidgetBox rb);
-        b = NuiNuklear.ToBox(in rb);
-        return ok;
     }
 
     internal static bool CoveredAbove(IntPtr ctx, float mx, float my) => RustHost.NuiHitCoveredAbove(ctx, mx, my);

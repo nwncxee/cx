@@ -1,6 +1,6 @@
 //! Verus-verified `StdAbi` (libstdc++ vs MSVC C++ container layouts), bounded `nlohmann::json`
 //! formatting, minimal RFC 8259 JSON DOM, and `CxTranslate` JSON-to-policy planner
-//! (`managed/Framework/Engine/NuiStdLayouts.cs`, `managed/Services/Nui/Cx/{CxTranslate,CxWindows,NuiJsonRead,CxEvent}.cs`).
+//! (`managed/Framework/Engine/NuiStdLayouts.cs`, `managed/Services/Nui/Cx/{CxTranslate,CxWindows,NuiJsonRead}.cs`).
 
 extern crate alloc;
 
@@ -37,7 +37,7 @@ pub const DEQUE_CAP: usize = 4096;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const DEQUE_GCC_PER_NODE: usize = 8;
 
-/// `CxWindows` & `CxEvent` limits.
+/// `CxWindows` limits.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CX_STALE_MS: u64 = 3000;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]

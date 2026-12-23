@@ -1,7 +1,7 @@
 use cx_core::formats::gff::{
-    gff_data_span, gff_field, gff_list_count, gff_list_item, gff_struct, gff_struct_field,
-    gff_text_span, parse_gff_header, GffFieldInfo, GffHeader, GffListInfo, GffListItem, GffSpan,
-    GffStructInfo, ERR_OK,
+    gff_data_span, gff_list_count, gff_list_item, gff_struct, gff_struct_field, gff_text_span,
+    parse_gff_header, GffFieldInfo, GffHeader, GffListInfo, GffListItem, GffSpan, GffStructInfo,
+    ERR_OK,
 };
 
 use crate::bytes_from_raw;
@@ -57,31 +57,6 @@ pub unsafe extern "C" fn cxrs_gff_struct(
             GffStructInfo::default()
         } else {
             gff_struct(slice, h, index)
-        }
-    };
-    if !out_info.is_null() {
-        unsafe { *out_info = res; }
-    }
-    res.ok
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_gff_field(
-    raw: *const u8,
-    raw_len: usize,
-    hdr: *const GffHeader,
-    field_idx: u32,
-    out_info: *mut GffFieldInfo,
-) -> u8 {
-    let slice = unsafe { bytes_from_raw(raw, raw_len) };
-    let res = if hdr.is_null() {
-        GffFieldInfo::default()
-    } else {
-        let h = unsafe { &*hdr };
-        if !header_valid_for_len(h, slice.len()) {
-            GffFieldInfo::default()
-        } else {
-            gff_field(slice, h, field_idx)
         }
     };
     if !out_info.is_null() {

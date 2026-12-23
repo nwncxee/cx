@@ -17,29 +17,24 @@ public sealed class SamplerRegex : DiagnosticAnalyzer
     /// <summary>The rule's id, the one a build log names.</summary>
     public const string Id = "CX0008";
 
-    /// <summary>The reader every other caller asks instead: it lexes the stage, so a declaration is a declaration
-    /// however it is written.</summary>
-    private const string Home = "/managed/Graphics/Vulkan/VkGlsl";
-
     /// <summary>The bindless handle rewrite, and the content translation, which REWRITES every file-scope
-    /// declaration and reads the general global ones <see cref="Home"/>'s opaque reader does not answer for.
+    /// declaration and reads the general global ones the one reader does not answer for.
     /// <c>tools/gates/sampler-regex.sh</c> reads this list and refuses a name no file answers to.</summary>
     private static readonly string[] Allowed =
     {
         "/managed/Alloy/AlloyRenderer.Handles.cs",
-        "/managed/Alloy/Core/ContentStage.Text.cs",
     };
 
     private static readonly DiagnosticDescriptor Rule = new(
         Id,
         "a sampler declaration read by regex outside the one reader",
-        "this pattern reads a GLSL sampler or image declaration as text. Ask VkGlsl.Opaques, which lexes the stage: a regex misses a comment, doubled spaces, a second declarator and an array type, and its answer is a silent 'not declared'.",
+        "this pattern reads a GLSL sampler or image declaration as text. Ask RustHost.GlslOpaques, which lexes the stage: a regex misses a comment, doubled spaces, a second declarator and an array type, and its answer is a silent 'not declared'.",
         "CX.Alloy",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "Four readers of sampler declarations drifted apart, each blind to a different shape a content "
             + "override may use, and a wrong answer is a stage rebuilt or a unit left unbound with nothing in the log. "
-            + "VkGlsl.Opaques lexes the stage once and answers with each declaration's name, binding and bind kind. The "
+            + "RustHost.GlslOpaques lexes the stage once and answers with each declaration's name, binding and bind kind. The "
             + "files that REWRITE a declaration, which no reader does for them, are listed in CX0008.");
 
     /// <inheritdoc/>
@@ -106,7 +101,6 @@ public sealed class SamplerRegex : DiagnosticAnalyzer
     private static bool Permitted(string file)
     {
         string path = (file ?? "").Replace('\\', '/');
-        if (path.Contains(Home)) return true;
         foreach (string a in Allowed) if (path.Contains(a)) return true;
         return false;
     }

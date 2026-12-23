@@ -71,8 +71,6 @@ internal sealed class WorldImpulsesState
     {
         RustHost.P17AcImpInit(ref Core);
     }
-
-    public void ClearActive() => RustHost.P17AcImpClearActive(ref Core);
 }
 
 /// <summary>
@@ -187,16 +185,6 @@ internal static partial class WorldImpulses
         float maxJump = kind == ImpulseWakeKind.Projectile ? 6f : GroundMist.MaxPartStep;
         RustHost.P17AcImpAddWake(
             ref _s.Core, Enabled.V, was, now, radius, life, tintSrgb, crestBoost, strength, (byte)kind, maxJump);
-    }
-
-    /// <summary>Evaluate shockwave radius front, cavity strength, toroidal crest compression and inner glow envelope.</summary>
-    internal static void WaveEnvelope(float elapsed, float targetR, out float rFront, out float cavity, out float crest, out float glow)
-    {
-        RustP17AcWaveEnvelope e = RustHost.P17AcImpWaveEnvelope(elapsed, targetR);
-        rFront = e.RFront;
-        cavity = e.Cavity;
-        crest = e.Crest;
-        glow = e.Glow;
     }
 
     private static void FillReach(Vector3 center, float maxDist, out Vector4 reachA, out Vector4 reachB)

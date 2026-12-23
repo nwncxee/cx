@@ -49,7 +49,7 @@ internal static partial class GpuGolden
             // Given a content fsfbpostpr whose main hands over (0.25, 0.5, 0.75) as <name>
             // When the post stack runs it whole inside cx_fbpost_f
             // Then the stage hands on (0.25, 0.5, 0.75)
-            string? body = VanillaShader.MainText(text, "cx_goldmain", log, "golden hosted main", new List<string>(), wrapper[..region]);
+            string? body = VanillaShader.MainText(text, "cx_goldmain", wrapper[..region]);
             check.Expect(body != null, $"hosted main, {name}: the splice found a main() to run");
             if (body == null) continue;
             float[]? got = HostedRun(vk, log, globals + body + stage, "golden hosted main");
@@ -63,7 +63,7 @@ internal static partial class GpuGolden
         // When the post stack runs a main declaring its own local FragmentColor inside it
         // Then the stage builds and hands on (0.25, 0.5, 0.75)
         (string localName, string localMain) = HostedMains[2];
-        string? old = VanillaShader.MainText(localMain, "cx_goldmain", log, "golden hosted main", new List<string>(), HostedOldWrapper);
+        string? old = VanillaShader.MainText(localMain, "cx_goldmain", HostedOldWrapper);
         float[]? oldGot = old == null ? null : HostedRun(vk, log, HostedOldGlobals + old + HostedOldStage, "golden hosted main old wrapper");
         check.Expect(oldGot != null && HostedSame(oldGot),
                      $"hosted main, {localName}, in a wrapper override with no output of its own: the stage was refused or lost the colour");

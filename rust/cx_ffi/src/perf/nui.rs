@@ -323,11 +323,6 @@ pub unsafe extern "C" fn cxrs_model_zones_init(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_model_zones_is_armed() -> u8 {
-    u8::from(model_zones::is_armed())
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_model_zones_set_in_transition(active: u8) {
     model_zones::set_in_transition(active != 0);
 }

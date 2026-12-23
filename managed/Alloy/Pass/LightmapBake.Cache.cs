@@ -35,10 +35,6 @@ internal static unsafe class BakeCacheNative
 /// in-memory index over every blob's table, so adoption uploads straight out of the union, no allocation.</summary>
 internal sealed unsafe class BakeCache
 {
-    /// <summary>"CXLP" little-endian.</summary>
-    private const uint Magic = 0x504c5843;   // not-an-offset: the file's first four bytes
-    /// <summary>Bumped with every change to what a baked texel holds or how the file is laid out.</summary>
-    internal const int Version = 15;
     /// <summary>Blobs written between prunes (a blob is a page: 32 is a budget's worth).</summary>
     private const int PruneEvery = 32;
     internal const string Ext = ".lmp";
@@ -165,13 +161,6 @@ internal sealed unsafe class BakeCache
             _in.Enqueue(new Job { Rect = -1, Retarget = true, File = dir });
             Monitor.Pulse(_gate);
         }
-    }
-
-    /// <summary>Ask for a key's rect; the answer (a union and the rect's place in it, or null for a miss) comes
-    /// back through <see cref="TryTake"/>.</summary>
-    internal void Probe(int rect, ulong key, int w, int h)
-    {
-        lock (_gate) { _in.Enqueue(new Job { Rect = rect, Key = key, W = w, H = h }); Monitor.Pulse(_gate); }
     }
 
     /// <summary>Queue a batch of rect probes under a single lock and wake the cache thread once so every rect of a

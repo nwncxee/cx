@@ -13,9 +13,9 @@ namespace CX.Alloy;
 /// The deferred path on Vulkan (ADR 0029): the shim over the Rust pass (<c>rust/cx_alloy/src/deferred</c>), which owns
 /// the light records and their upload, the counters and their readback, the block, the light record, the visibility
 /// record and the mover occlusion, the eight stages' pipelines, and the six dispatches -- the sun, the visibility record,
-/// the mover debt, the walk (or its in-loop-tap or wave variant) and the film. This file compiles the stage texts Rust
+/// the mover debt, the walk (or its in-loop-tap or wave variant) and the film. This file loads the stages Rust
 /// asks for, keeps their reflection, writes their loose blocks into the uniform arena, fills their bind sets through the
-/// shared bind plan and splices the recorded commands in place; the bind plan and <see cref="VkDefBuild(VkBackend, string, string?, string, ExtenderLog, VkPushTail)"/>
+/// shared bind plan and splices the recorded commands in place; the bind plan and <see cref="VkDefLoaded"/>
 /// stay the shared face of the other compute passes.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
@@ -60,9 +60,9 @@ public sealed unsafe partial class AlloyRenderer
         public readonly VkDefStage?[] Stages = new VkDefStage?[RustHost.DefSlots];
         /// <summary>The slots whose pipeline Rust holds, as its last answer said.</summary>
         public byte Ready;
-        /// <summary>The dry/rain G-buffer program compiled without inline sun shadows (<see cref="VkPrograms.Id.LitDeferredNoSun"/>)
-        /// and the <c>CX_SUN_SOFT</c>-stripped G-buffer program (<see cref="VkPrograms.Id.LitDeferredNoSoft"/>), each paired
-        /// with the base <see cref="VkPrograms.Id.LitDeferred"/> instance it was derived from so shader/content reloads invalidate it.</summary>
+        /// <summary>The dry/rain G-buffer program compiled without inline sun shadows (<see cref="ProgId.LitDeferredNoSun"/>)
+        /// and the <c>CX_SUN_SOFT</c>-stripped G-buffer program (<see cref="ProgId.LitDeferredNoSoft"/>), each paired
+        /// with the base <see cref="ProgId.LitDeferred"/> instance it was derived from so shader/content reloads invalidate it.</summary>
         public VkProg? SunGbuf, SunGbufBase, NoSoftGbuf, NoSoftGbufBase;
         /// <summary>True on the current frame when the sun stage must run, when G-buffer binds <see cref="SunGbuf"/>,
         /// or when G-buffer binds <see cref="NoSoftGbuf"/>.</summary>
@@ -140,65 +140,25 @@ public sealed unsafe partial class AlloyRenderer
     internal const int VkDefStatsWords = 12;
     /// <summary>Where the period line's three sit: pixels the walk lit, the entries they walked, the most one walked.</summary>
     internal const int VkDefWalkWord = 8;
-    /// <summary>The define that compiles the walk's wave lockstep (L1), on a device whose subgroups offer ballot.</summary>
-    private const string VkDefWave = "CX_WALK_WAVE 1";
-    private const string VkDefWaveFilm = "CX_FILM_PASS 1\n" + VkDefWave;
 
-    /// <summary>Each Rust slot's cx.log label, as the stage was always named.</summary>
-    private static readonly string[] VkDefLabels =
-    [
-        "vk deferred shadow record", "vk deferred walk", "vk deferred film", "vk mover debt", "vk deferred sun",
-        "vk deferred in-loop taps", "vk deferred walk with wave lockstep", "vk deferred film with wave lockstep",
-    ];
-
-    /// <summary>A Rust slot's stage text and define: the record writer and the debt with the wave lockstep where the
-    /// device runs it, the walk's variants, and the sun.</summary>
-    private static (string Resref, string? Define) VkDefSource(VkBackend vk, byte slot) => slot switch
+    /// <summary>The stages Rust asked for, loaded, with their reflection kept here: each slot ends loaded or refused (Rust says
+    /// which refusals stand the path down), so the next ask does not repeat. Cold: once per device and shader reload.</summary>
+    private static void VkDefLoad(VkBackend vk, VkDeferredState d, byte need)
     {
-        RustHost.DefSlotShadow => (DeferredShadows.ShdCs, VkDefWaveOr(vk, null)),
-        RustHost.DefSlotWalk => (DeferredLights.ShdCs, null),
-        RustHost.DefSlotFilm => (DeferredLights.ShdCs, "CX_FILM_PASS 1"),
-        RustHost.DefSlotDebt => (MoverDebt.ShdCs, VkDefWaveOr(vk, null)),
-        RustHost.DefSlotSun => (ShdDefSunCs, null),
-        RustHost.DefSlotInLoop => (DeferredLights.ShdCs, "CX_SH_INLOOP 1"),
-        RustHost.DefSlotWave => (DeferredLights.ShdCs, VkDefWave),
-        _ => (DeferredLights.ShdCs, VkDefWaveFilm),
-    };
-
-    /// <summary>The stages Rust asked for, compiled and handed over with their reflection kept here: each slot ends
-    /// loaded or refused (Rust says which refusals stand the path down), so the next ask does not repeat. Cold: once
-    /// per device and shader reload.</summary>
-    private static void VkDefLoad(VkBackend vk, VkDeferredState d, byte need, ExtenderLog log)
-    {
-        nint dev = vk.Handle;
-        static bool Load(nint dev, byte slot, byte[] spirv, bool last)
-        {
-            fixed (byte* p = spirv)
-                return RustHost.cxrs_alloy_program_load(dev, RustHost.PassDeferred, slot, p, (nuint)spirv.Length, null, 0,
-                                                        last ? (byte)1 : (byte)0) == 0;
-        }
         for (byte slot = 0; slot < RustHost.DefSlots; slot++)
-        {
-            if ((need & (1 << slot)) == 0) continue;
-            (string resref, string? define) = VkDefSource(vk, slot);
-            byte at = slot;
-            VkDefStage? st = VkDefBuild(vk, resref, define, VkDefLabels[slot], log, ShaderResource.Override(resref, log), out _,
-                                        default, (spirv, last) => Load(dev, at, spirv, last));
-            if (st == null) Load(dev, slot, [], true);
-            d.Stages[slot] = st;
-        }
+            if ((need & (1 << slot)) != 0) d.Stages[slot] = VkDefLoaded(vk, RustHost.PassDeferred, slot);
         vk.WakeLinkerIfQueued();   // a pipeline linked from libraries left its optimised link queued
     }
 
     /// <summary>One answer of a round loop: 1 settled, 0 ask again (the stages loaded or room made), -1 give up.</summary>
     private static int VkDefSettle(VkBackend vk, VkDeferredState d, in RustAlloyDeferredOut o, long room, ref int evictions,
-                                   ref bool lastTry, ExtenderLog log)
+                                   ref bool lastTry)
     {
         VkDefSee(d, in o);
         switch (o.Status)
         {
             case RustHost.PassReady or RustHost.PassRecorded: return 1;
-            case RustHost.PassNeedPrograms: VkDefLoad(vk, d, o.Need, log); return 0;
+            case RustHost.PassNeedPrograms: VkDefLoad(vk, d, o.Need); return 0;
             case RustHost.PassNeedRoom: return vk.MakeRoom(room, ref evictions, ref lastTry) ? 0 : -1;
             default: return -1;
         }
@@ -222,7 +182,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The device's base stages (and the optional ones of <paramref name="want"/>), its counters and block.
     /// False when Rust stood the path down (said there): a deferred frame with no walk would leave every twin-drawn
     /// surface unlit by its point lights.</summary>
-    private static bool VkDefEnsure(VkBackend vk, VkDeferredState d, byte want, ExtenderLog log)
+    private static bool VkDefEnsure(VkBackend vk, VkDeferredState d, byte want)
     {
         RustAlloyDeferredOut o;
         int evictions = 0;
@@ -230,7 +190,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int round = 0; round < VkFogMaxRounds; round++)
         {
             _ = RustHost.cxrs_alloy_deferred_ensure(vk.Handle, want, vk.WaveOps ? (byte)1 : (byte)0, lastTry ? (byte)1 : (byte)0, &o);
-            int r = VkDefSettle(vk, d, in o, Std140.BlockBytes<DeferredBlock>(), ref evictions, ref lastTry, log);
+            int r = VkDefSettle(vk, d, in o, Std140.BlockBytes<DeferredBlock>(), ref evictions, ref lastTry);
             if (r < 0) return false;
             if (r > 0) return VkDefHeld(vk, d, o.Ready);
         }
@@ -242,8 +202,7 @@ public sealed unsafe partial class AlloyRenderer
     /// rasterised with (every world position is reconstructed from its inverse) and <paramref name="slots"/> the draw
     /// order the colour pass drew from, which is how a G-buffer record index resolves to its draw.</summary>
     internal static void VkDeferred(VkBackend vk, CommandList cl, in Matrix4x4 vp, in Matrix4x4 view,
-                                    in Matrix4x4 proj, int* viewport, float near, float far, BufferId slots,
-                                    ExtenderLog log)
+                                    in Matrix4x4 proj, int* viewport, float near, float far, BufferId slots)
     {
         VkDeferredState d = VkDefOn(vk);
         VkColourState s = _vkc;
@@ -275,7 +234,7 @@ public sealed unsafe partial class AlloyRenderer
             fr.LastTry = lastTry ? (byte)1 : (byte)0;
             fixed (float* pr = rig, pd = dynPage)
                 _ = RustHost.cxrs_alloy_deferred_begin(vk.Handle, &fr, pr, (nuint)rig.Length, pd, (nuint)dynPage.Length, &b);
-            int r = VkDefSettle(vk, d, in b.Out, Math.Max((long)rig.Length * sizeof(float), 64), ref evictions, ref lastTry, log);
+            int r = VkDefSettle(vk, d, in b.Out, Math.Max((long)rig.Length * sizeof(float), 64), ref evictions, ref lastTry);
             if (r < 0) return;
             if (r > 0) break;
         }
@@ -290,7 +249,7 @@ public sealed unsafe partial class AlloyRenderer
         bool table = !VkClusterCounts.IsNull, fillVol = false;
         RustLightVolumeOut v = AlloyLights.Volume;
         bool vol = walk.L.LightVolMap >= 0 && VkDefTiles(Lighting.DeferredTiles.V, table, v.Live) != 0
-                && VkLightVolReady(vk, in v, log, out fillVol);
+                && VkLightVolReady(vk, in v, out fillVol);
         int lights = vol ? v.Live : AlloyLights.UploadedLights;
         int shadowLights = AlloyLights.UploadedCubeLights;
         var t = new RustAlloyDeferredTargets
@@ -413,10 +372,6 @@ public sealed unsafe partial class AlloyRenderer
     internal static int VkDefTiles(bool tiles, bool table, int lights)
         => RustHost.cxrs_alloy_deferred_tiles(tiles ? (byte)1 : (byte)0, table ? (byte)1 : (byte)0, lights);
 
-    /// <summary><paramref name="define"/> with the walk's wave lockstep added where <paramref name="vk"/> runs it.</summary>
-    private static string? VkDefWaveOr(VkBackend vk, string? define)
-        => !vk.WaveOps ? define : define == null ? VkDefWave : define + "\n" + VkDefWave;
-
     /// <summary>The one cx.log line a device without wave operations gets, the first time; null after it, and on a
     /// device with them (<c>cx_core::alloy::pass::deferred::WAVE_NOTE</c>).</summary>
     internal static string? VkDefWaveNote(bool waveOps, ref bool noted)
@@ -466,13 +421,13 @@ public sealed unsafe partial class AlloyRenderer
         return false;
     }
 
-    /// <summary>Ensure a lazy G-buffer variant (<see cref="VkPrograms.Id.LitDeferredNoSun"/> or
-    /// <see cref="VkPrograms.Id.LitDeferredNoSoft"/>) matches the current <see cref="VkPrograms.Id.LitDeferred"/>
+    /// <summary>Ensure a lazy G-buffer variant (<see cref="ProgId.LitDeferredNoSun"/> or
+    /// <see cref="ProgId.LitDeferredNoSoft"/>) matches the current <see cref="ProgId.LitDeferred"/>
     /// instance and is compiled on <paramref name="vk"/>.</summary>
-    private static bool VkDefGbufProgReady(VkBackend vk, VkColourState s, VkPrograms.Id id, string label,
-                                           ref VkProg? prog, ref VkProg? baseProg, ref bool failed, ExtenderLog log)
+    private static bool VkDefGbufProgReady(VkBackend vk, VkColourState s, ProgId id, ref VkProg? prog, ref VkProg? baseProg,
+                                           ref bool failed)
     {
-        VkProg? curBase = s.Progs[(int)VkPrograms.Id.LitDeferred];
+        VkProg? curBase = s.Progs[(int)ProgId.LitDeferred];
         if (baseProg != curBase)
         {
             VkProgFree(vk, prog);
@@ -482,60 +437,36 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (prog == null && !failed)
         {
-            VkProgramText t = VkPrograms.Text(id, log);
-            VkProg? p = VkBuild(vk, t, label, true, log);
-            bool usedFallback = false;
-            if (p == null)
-            {
-                VkProgramText emb = VkPrograms.Text(id, log, embeddedOnly: true);
-                if (emb.Vs != t.Vs || emb.Fs != t.Fs)
-                {
-                    p = VkBuild(vk, emb, label, true, log);
-                    usedFallback = p != null;
-                }
-            }
-            if (p != null)
-            {
-                p.Id = id;
-                p.Deferred = true;
-                p.Embedded = usedFallback;
-                prog = p;
-            }
-            else
-            {
-                failed = true;
-            }
+            prog = VkGet(vk, id);
+            failed = prog == null;
         }
         return prog != null;
     }
 
 
-    /// <summary>Ensure the sun-stripped G-buffer program (<see cref="VkPrograms.Id.LitDeferredNoSun"/>) is ready
+    /// <summary>Ensure the sun-stripped G-buffer program (<see cref="ProgId.LitDeferredNoSun"/>) is ready
     /// on <paramref name="vk"/> (used for dry/rain nights with zero sun diffuse without launching <c>cx_defsun_cs</c>).</summary>
-    private static bool VkDefNoSunGbufReady(VkBackend vk, VkColourState s, ExtenderLog log)
+    private static bool VkDefNoSunGbufReady(VkBackend vk, VkColourState s)
     {
         VkDeferredState d = VkDefOn(vk);
-        return VkDefGbufProgReady(vk, s, VkPrograms.Id.LitDeferredNoSun, "LitDeferredNoSun",
-                                  ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed, log);
+        return VkDefGbufProgReady(vk, s, ProgId.LitDeferredNoSun, ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed);
     }
 
-    /// <summary>Ensure the <c>CX_SUN_SOFT</c>-stripped G-buffer program (<see cref="VkPrograms.Id.LitDeferredNoSoft"/>)
+    /// <summary>Ensure the <c>CX_SUN_SOFT</c>-stripped G-buffer program (<see cref="ProgId.LitDeferredNoSoft"/>)
     /// is ready on <paramref name="vk"/> (used whenever <c>CascadeCount == 0</c> and inline sun or snow probe terms remain active).</summary>
-    private static bool VkDefNoSoftGbufReady(VkBackend vk, VkColourState s, ExtenderLog log)
+    private static bool VkDefNoSoftGbufReady(VkBackend vk, VkColourState s)
     {
         VkDeferredState d = VkDefOn(vk);
-        return VkDefGbufProgReady(vk, s, VkPrograms.Id.LitDeferredNoSoft, "LitDeferredNoSoft",
-                                  ref d.NoSoftGbuf, ref d.NoSoftGbufBase, ref d.NoSoftGbufFailed, log);
+        return VkDefGbufProgReady(vk, s, ProgId.LitDeferredNoSoft, ref d.NoSoftGbuf, ref d.NoSoftGbufBase, ref d.NoSoftGbufFailed);
     }
 
     /// <summary>Ensure both the dedicated deferred sun compute pass and the sun-stripped G-buffer program are ready
-    /// on <paramref name="vk"/>. False falls back cleanly to inline sun in <see cref="VkPrograms.Id.LitDeferred"/>.</summary>
+    /// on <paramref name="vk"/>. False falls back cleanly to inline sun in <see cref="ProgId.LitDeferred"/>.</summary>
     private static bool VkDefSunReady(VkBackend vk, VkColourState s, ExtenderLog log)
     {
         VkDeferredState d = VkDefOn(vk);
-        if (!VkDefEnsure(vk, d, RustHost.DefWantSun, log) || (d.Ready & RustHost.DefWantSun) == 0) return false;
-        return VkDefGbufProgReady(vk, s, VkPrograms.Id.LitDeferredNoSun, "LitDeferredNoSun",
-                                  ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed, log);
+        if (!VkDefEnsure(vk, d, RustHost.DefWantSun) || (d.Ready & RustHost.DefWantSun) == 0) return false;
+        return VkDefGbufProgReady(vk, s, ProgId.LitDeferredNoSun, ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed);
     }
 
     /// <summary>The consumers of the three surface records: the walk, its shadow pass, mover debt, the baked
@@ -551,7 +482,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>This frame's light records into the device's copy, grown when a denser area arrives. The bytes are
     /// the rig's own staging, so the two devices walk identical records. False when Rust refused the buffer (said there).</summary>
-    private static bool VkDefLights(VkBackend vk, CommandList cl, ReadOnlySpan<byte> rig, int uploadGen, ExtenderLog log)
+    private static bool VkDefLights(VkBackend vk, CommandList cl, ReadOnlySpan<byte> rig, int uploadGen)
     {
         VkDeferredState d = VkDefOn(vk);
         RustAlloyDeferredOut o;
@@ -561,7 +492,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             fixed (byte* pr = rig)
                 _ = RustHost.cxrs_alloy_deferred_light_rig(vk.Handle, pr, (nuint)rig.Length, uploadGen, lastTry ? (byte)1 : (byte)0, &o);
-            int r = VkDefSettle(vk, d, in o, Math.Max(rig.Length, 64), ref evictions, ref lastTry, log);
+            int r = VkDefSettle(vk, d, in o, Math.Max(rig.Length, 64), ref evictions, ref lastTry);
             if (r < 0) return false;
             if (r == 0) continue;
             cl.AppendRust(o.Bytes);
@@ -722,26 +653,7 @@ public sealed unsafe partial class AlloyRenderer
              };
     }
 
-    /// <summary>One compute stage's set 0: every declaration it makes, on its real resource where that is on
-    /// Vulkan and on the stand-in of its kind otherwise. <paramref name="img0"/> and <paramref name="img1"/> are
-    /// the two stores the stage writes, in its own declaration order. <paramref name="shadowOn"/> binds the visibility
-    /// record pair (<c>uShVis</c>/<c>uShKey</c>); <paramref name="moverOccOn"/> binds <c>uMoverOcc</c>; false leaves
-    /// unused bindings on zero stand-ins so an unused alias lane stays untouched.</summary>
-    private static void VkDefBindSet(CommandList cl, VkDefStage st, ImageId img0, ImageId img1, int loose, int pass, BufferId slots,
-                                     ImageId hist = default, bool shadowOn = false, bool moverOccOn = false, bool depthOn = true,
-                                     ImageId lightVol = default, ImageId folAlbedo = default, ImageId folNormal = default)
-    {
-        Span<BufferBinding> ubo = stackalloc BufferBinding[(int)UboSlots.Budget];
-        Span<BufferBinding> ssbo = stackalloc BufferBinding[(int)SsboSlots.Budget];
-        Span<ImageBinding> sampled = stackalloc ImageBinding[(int)VkBackend.SampledSlots];
-        Span<ImageBinding> images = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
-        (int nu, int ns, int nt, int ni) = VkDefBindFill(st, img0, img1, loose, pass, slots, ubo, ssbo, sampled, images, hist, shadowOn,
-                                                         moverOccOn, depthOn, lightVol, folAlbedo, folNormal);
-        VkBindTally.Count(VkBindBy.Compute);
-        cl.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], images[..ni]));
-    }
-
-    /// <summary><see cref="VkDefBindSet"/>'s bindings into the caller's spans (each at least its budget long), for a
+    /// <summary>A deferred stage's set-0 bindings into the caller's spans (each at least its budget long), for a
     /// pass that records in Rust; the counts filled.</summary>
     private static (int Nu, int Ns, int Nt, int Ni) VkDefBindFill(VkDefStage st, ImageId img0, ImageId img1, int loose, int pass,
         BufferId slots, Span<BufferBinding> ubo, Span<BufferBinding> ssbo, Span<ImageBinding> sampled, Span<ImageBinding> images,
@@ -817,96 +729,9 @@ public sealed unsafe partial class AlloyRenderer
         return (nu, ns, nt, ni);
     }
 
-    /// <summary>Stage <paramref name="resref"/>'s text as GL would compile it -- its override, the library swaps inside
-    /// it -- with <paramref name="define"/> on top, translated for Vulkan; the embedded stage, logged, for an override the
-    /// block or record contract refuses. Null when the embedded stage itself is refused (logged).</summary>
-    private static (VkProgramText Text, string Src)? VkDefText(string resref, string? define, string label, ExtenderLog log,
-                                                              VkPushTail pushTail = default)
-        => VkDefText(resref, define, label, log, ShaderResource.Override(resref, log), out _, pushTail);
-
-    /// <summary><see cref="VkDefText(string, string?, string, ExtenderLog, VkPushTail)"/> over <paramref name="content"/> in place of the
-    /// resource chain's override (null = the embedded stage); <paramref name="fromContent"/> says whose text it is.</summary>
-    private static (VkProgramText Text, string Src)? VkDefText(string resref, string? define, string label, ExtenderLog log,
-                                                              string? content, out bool fromContent, VkPushTail pushTail = default)
+    /// <summary>Where each term the frame writes sits in <paramref name="st"/>'s block.</summary>
+    private static void VkDefResolve(VkDefStage st)
     {
-        string embedded = ShaderStages.Source(resref);
-        fromContent = content != null;
-        string src = ShaderSource.Content(content ?? embedded, log);
-        if (fromContent && !RendererContract.BlocksSafe(embedded, src))
-        {
-            log.Always($"AlloyRenderer: {label}'s override reads a uniform block's terms outside the block -- building the embedded stage");
-            NotePassShaderFallback(label);
-            src = ShaderSource.Content(embedded, log);
-            fromContent = false;
-        }
-        if (!RendererContract.RecordSafe(src) || !ShaderContract.RecordSafe(src, "CxChart", LightmapBake.RecFloats))
-        {
-            if (!fromContent)
-            {
-                log.Always($"AlloyRenderer: {label}'s CxDraw or CxChart record disagrees with the extender's");
-                return null;
-            }
-            log.Always($"AlloyRenderer: {label}'s override declares a CxDraw or CxChart record older than the extender's -- building the embedded stage");
-            NotePassShaderFallback(label);
-            return VkDefText(resref, define, label, log, null, out fromContent, pushTail);
-        }
-        if (define != null) src = ShaderStages.AfterVersion(src, "#define " + define.Replace("\n", "\n#define ") + "\n");
-        // the compile-time text GL's own compute build makes: the vanilla splice, then the sizing tokens
-        src = ShaderResource.Tokens(VanillaShader.Splice(src, log, label, true, true));
-        return (VkGlsl.TranslateCompute(src, VkPrograms.Units, pushTail), src);
-    }
-
-    /// <summary>Stage <paramref name="resref"/> (with <paramref name="define"/>, as GL's variants are defined)
-    /// translated, compiled and linked, its loose block reflected and its locations resolved. <paramref name="pushTail"/>
-    /// names the per-dispatch scalars it pushes. Null, logged, for a text a contract, the translator or the toolchain refused.</summary>
-    private static VkDefStage? VkDefBuild(VkBackend vk, string resref, string? define, string label, ExtenderLog log,
-                                          VkPushTail pushTail = default)
-        => VkDefBuild(vk, resref, define, label, log, ShaderResource.Override(resref, log), out _, pushTail);
-
-    /// <summary><see cref="VkDefBuild(VkBackend, string, string?, string, ExtenderLog, VkPushTail)"/> over <paramref name="content"/>
-    /// (null = the embedded stage): an override that does not build falls back, logged, to the embedded stage.</summary>
-    private static VkDefStage? VkDefBuild(VkBackend vk, string resref, string? define, string label, ExtenderLog log,
-                                          string? content, out bool fromContent, VkPushTail pushTail = default,
-                                          Func<byte[], bool, bool>? load = null)
-    {
-        if (VkDefText(resref, define, label, log, content, out fromContent, pushTail) is not ({ } t, { } src)) return null;
-        // a SPIR-V stand-in is for the stage as shipped: the wave define alone leaves its contract as it was
-        bool last = !fromContent;
-        VkDefStage? st = VkDefCompile(vk, t, src, label, log, define is null || define == VkDefWave || define == VkAirDiv ? resref : null,
-                                      load == null ? null : spirv => load(spirv, last));
-        if (st != null) st.External |= fromContent;
-        if (st != null || !fromContent) return st;
-        log.Always($"AlloyRenderer: {label}'s override did not build (logged above) -- building the embedded stage");
-        NotePassShaderFallback(label);
-        return VkDefBuild(vk, resref, define, label, log, null, out fromContent, pushTail, load);
-    }
-
-    /// <summary>A translated compute stage compiled and linked, its loose block reflected against
-    /// <paramref name="src"/> (the text it came from) and its locations resolved. A SPIR-V <c>&lt;resref&gt;.shd</c>
-    /// stands in for the compile where <paramref name="binRef"/> names one. Null, logged, when refused. A pass whose
-    /// pipeline Rust owns hands the SPIR-V to <paramref name="make"/> (false: refused) and keeps only the reflection.</summary>
-    private static VkDefStage? VkDefCompile(VkBackend vk, VkProgramText t, string src, string label, ExtenderLog log,
-                                            string? binRef = null, Func<byte[], bool>? make = null)
-    {
-        if (t.Error != null) { log.Always($"AlloyRenderer: {label} did not translate -- {t.Error}"); return null; }
-        byte[]? spirv = ShaderBinary.Stage(binRef, ShaderStage.Compute, t.Opaques, VkBackend.Translate(t.Cs),
-                                           label, log, out string e, out bool binary);
-        if (spirv == null) { log.Always($"AlloyRenderer: {label} did not compile -- {e}"); return null; }
-        var st = new VkDefStage { Opaques = t.Opaques.ToArray(), External = binary };
-        if (make != null) { if (!make(spirv)) return null; }
-        else
-        {
-            st.Pipe = vk.CreateCompute(spirv, label);
-            if (st.Pipe.IsNull) return null;
-        }
-        st.Plan = VkDefBindPlan.Build(st.Opaques);
-        var names = new List<string>(t.Loose.Count);
-        foreach (VkLoose u in t.Loose) names.Add(u.Name);
-        if (VkSpirv.Block(spirv, 0, VulkanToolchain.UniformBase + VkGlsl.LooseBinding, names) is { } l)
-        {
-            st.Members = LooseBlock.Members(t.Loose, l.Members);
-            st.Block = new byte[(l.Bytes + 15) & ~15];
-        }
         st.Names = LooseBlock.Index(st.Members);
         LooseBlock.Resolve(st.Names, () =>
         {
@@ -954,7 +779,30 @@ public sealed unsafe partial class AlloyRenderer
             st.L.DisplayBlend = LooseBlock.Loc("uDisplayBlend");
             st.L.LightVolLive = LooseBlock.Loc("uLightVolLive");
         });
-        log.Info($"AlloyRenderer: {label} is built -- {st.Members.Length} loose members, {st.Opaques.Length} declarations");
+    }
+
+    /// <summary>Dispatch slot <paramref name="slot"/> of <paramref name="pass"/>, loaded, as its reflection; its pipeline is the
+    /// pass's. Null, logged, when no text of it was taken.</summary>
+    private static VkDefStage? VkDefLoaded(VkBackend? vk, byte pass, uint slot)
+        => VkDefReflection(SlotPrograms.Dispatch(vk, pass, slot, new ProgAt(Wave: vk?.WaveOps ?? false)));
+
+    /// <summary>The same as a stage that owns its pipeline, which no pass holds.</summary>
+    private static VkDefStage? VkDefOwned(VkBackend? vk, byte pass, uint slot)
+        => VkDefReflection(SlotPrograms.Owned(vk, pass, slot, new ProgAt(Wave: vk?.WaveOps ?? false)));
+
+    /// <summary>Dispatch <paramref name="slot"/>, which no pass records.</summary>
+    private static VkDefStage? VkDefOwned(VkBackend? vk, ProgOwned slot) => VkDefOwned(vk, RustHost.PassOwned, (uint)slot);
+
+    /// <summary>A loaded dispatch's declarations and loose block, with the pipeline when the load handed it over; null for one
+    /// that was refused.</summary>
+    private static VkDefStage? VkDefReflection(ProgLoaded p)
+    {
+        if (p.Code != 0) return null;
+        VkProgramText t = p.Declares;
+        var st = new VkDefStage { Pipe = new PipelineId(p.Pipe), Opaques = t.Opaques.ToArray(), External = p.External };
+        st.Plan = VkDefBindPlan.Build(st.Opaques);
+        (st.Members, st.Block) = p.Loose(t);
+        VkDefResolve(st);
         return st;
     }
 }

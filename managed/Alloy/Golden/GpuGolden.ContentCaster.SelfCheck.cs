@@ -97,26 +97,8 @@ internal static partial class GpuGolden
 
     private static void RunContentCasterCase(VkBackend vk, Checker check, ExtenderLog log, string fsName, string label)
     {
-        (string litVs, string litFs) = VkPrograms.LitPair(log);
-        ContentStage.Result translated = ContentStage.Translate(fsName, true, ContentStage.FixtureText,
-            AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
-        check.Expect(translated.Refused == null, $"content caster ({label}): ContentStage translated ({translated.Refused})");
-        if (translated.Refused != null) return;
-        string open = ShaderSource.LibMark + ContentPrograms.FsLib + "\n";
-        string close = ShaderSource.EndMark + ContentPrograms.FsLib + "\n";
-        int a = litFs.IndexOf(open, StringComparison.Ordinal);
-        int b = a < 0 ? -1 : litFs.IndexOf(close, a, StringComparison.Ordinal);
-        check.Expect(b > a, $"content caster ({label}): lit stage carries content fragment region");
-        if (b <= a) return;
-        string fsHost = string.Concat(litFs.AsSpan(0, a), translated.Host, litFs.AsSpan(b + close.Length));
-
-        string? castVs = null, castFs = null;
-        foreach (var (_, tv, tf, slot) in ContentPrograms.Twins(litVs, fsHost, forwardOnly: false, ownDepth: true))
-            if (slot == 4) { castVs = tv; castFs = tf; break; }
-        check.Expect(castVs != null && castFs != null, $"content caster ({label}): Twins produced layered caster pair");
-        if (castVs == null || castFs == null) return;
-
-        VkProgramText text = VkPrograms.ContentTranslate(castVs, castFs, ContentVariant.CasterLayer, -1, -1, $"golden caster {fsName}", log);
+        const string StockVs = "cx_goldcast_vs";
+        VkProgramText text = HostedFixture.Pair(StockVs, fsName, n => n == StockVs ? ContentStage.Stock.Vs : ContentStage.FixtureText(n))[(int)ContentVariant.CasterLayer];
         check.Expect(text.Error == null, $"content caster ({label}): translation succeeded ({text.Error})");
         if (text.Error != null) return;
 
@@ -127,7 +109,7 @@ internal static partial class GpuGolden
 
         int looseBytes = 16;
         int ditherOff = -1;
-        if (LooseBlock.Layout(text, vsSpv, fsSpv) is { } looseLayout)
+        if (ProgramChecks.Layout(text, vsSpv, fsSpv) is { } looseLayout)
         {
             looseBytes = Math.Max(looseLayout.Bytes, 16);
             foreach (LooseBlock.Member m in looseLayout.Members)

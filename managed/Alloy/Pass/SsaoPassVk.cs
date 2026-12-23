@@ -16,7 +16,7 @@ namespace CX.Alloy;
 internal static unsafe class SsaoPassVk
 {
     /// <summary><c>cx_alloy::ssao::SLOT_*</c>: the programs Rust asks for by bit.</summary>
-    private const byte SlotVisibility = 0, SlotBlur = 1, SlotAccumulate = 2, SlotHalfDepth = 3;
+    internal const byte SlotVisibility = 0, SlotBlur = 1, SlotAccumulate = 2, SlotHalfDepth = 3;
 
     /// <summary>A record's rounds: a program load, the evictions <c>VkBackend.MakeRoom</c> may ask for (64), its last
     /// try, and the record that lands. A loop past it is a Rust answer that never settles: the frame goes without.</summary>
@@ -111,7 +111,7 @@ internal static unsafe class SsaoPassVk
     /// each pixel's ownership against. <paramref name="vp"/> and <paramref name="vpClean"/> are this frame's
     /// jittered and unjittered view-projections, which the accumulator reprojects its history through.</summary>
     internal static void Record(VkBackend vk, CommandList cl, ImageId depth, bool depthFilled, Matrix4x4* proj,
-                                in Matrix4x4 vp, in Matrix4x4 vpClean, int* viewport, ExtenderLog log)
+                                in Matrix4x4 vp, in Matrix4x4 vpClean, int* viewport)
     {
         var f = new RustAlloySsaoFrame
         {
@@ -138,7 +138,7 @@ internal static unsafe class SsaoPassVk
                     VkBindTally.Count(VkBindBy.Compute, o.Binds);
                     return;
                 case RustHost.PassNeedPrograms:
-                    LoadPrograms(vk, o.Need, log);
+                    LoadPrograms(vk, o.Need);
                     break;
                 case RustHost.PassNeedRoom:
                     // Rust's refusal left the bytes it wanted (cxrs_vk_res_evict_wanted); the fallback is one target's worth
@@ -150,106 +150,13 @@ internal static unsafe class SsaoPassVk
         }
     }
 
-    /// <summary>The programs Rust asked for, compiled and handed over: each slot ends loaded or refused, so the
-    /// next record does not ask again. Cold: once per device and shader reload.</summary>
-    private static void LoadPrograms(VkBackend vk, byte need, ExtenderLog log)
+    /// <summary>The programs Rust asked for: each slot ends loaded or refused, so the next record does not ask again. Cold:
+    /// once per device and shader reload.</summary>
+    private static void LoadPrograms(VkBackend vk, byte need)
     {
-        nint dev = vk.Handle;
-        bool Load(byte slot, byte[] a, byte[] b, bool last)
-        {
-            fixed (byte* pa = a) fixed (byte* pb = b)
-                return RustHost.cxrs_alloy_program_load(dev, RustHost.PassSsao, slot, pa, (nuint)a.Length, pb, (nuint)b.Length,
-                                                        last ? (byte)1 : (byte)0) == 0;
-        }
-        if ((need & (1 << SlotVisibility)) != 0)
-            Overridable(SsaoPass.ShdSsaoFs, "vk SSAO visibility", log, (v, f, last) => Load(SlotVisibility, v, f, last));
-        if ((need & (1 << SlotBlur)) != 0)
-            Overridable(SsaoPass.ShdSsaoBlurFs, "vk SSAO blur", log, (v, f, last) => Load(SlotBlur, v, f, last));
-        if ((need & (1 << SlotAccumulate)) != 0)
-        {
-            Accum(log, out byte[] v, out byte[] f);
-            Load(SlotAccumulate, v, f, true);
-        }
-        if ((need & (1 << SlotHalfDepth)) != 0)
-        {
-            const string Label = "vk ssao half depth";
-            byte[]? cs = VulkanToolchain.Compile(VkBackend.Translate(HalfDepthCs()), Label, ShaderStage.Compute, out string error);
-            if (cs == null) log.Always($"SsaoPassVk: {Label} did not compile -- {error}");
-            Load(SlotHalfDepth, cs ?? [], [], true);
-        }
+        for (byte slot = SlotVisibility; slot <= SlotHalfDepth; slot++)
+            if ((need & (1 << slot)) != 0) SlotPrograms.Dispatch(vk, RustHost.PassSsao, slot);
         vk.WakeLinkerIfQueued();   // a pipeline linked from libraries left its optimised link queued
-    }
-
-    /// <summary>The stage pair <paramref name="fsRef"/> names, as GL compiles it (its own override and library
-    /// swaps), translated and compiled for Vulkan -- or a SPIR-V <c>&lt;fsRef&gt;.shd</c> as the fragment module --
-    /// handed to <paramref name="take"/>; an override that does not compile or that the device refuses falls back to
-    /// the embedded stage. Empty SPIR-V, as the last text, for a pair nothing compiled: Rust marks the slot refused.</summary>
-    private static bool Overridable(string fsRef, string label, ExtenderLog log, Func<byte[], byte[], bool, bool> take)
-    {
-        string embVs = ShaderStages.Source(PostChain.ShdPostVs);
-        string embFs = ShaderStages.Source(fsRef);
-        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, embVs, fsRef, embFs, log, label, out string vsSrc, out string fsSrc);
-        bool built = Compile(fsRef, vsSrc, fsSrc, label, log, out byte[] v, out byte[] f);
-        if (built && take(v, f, stock)) return true;
-        if (stock) return !built && take([], [], true);
-        AlloyRenderer.NotePassShaderFallback(label);
-        log.Always($"SsaoPassVk: {label}'s override did not build (logged above) -- falling back to the embedded stage");
-        Compile(fsRef, embVs, embFs, label, log, out v, out f);
-        return take(v, f, true);
-    }
-
-    /// <summary>The accumulator's embedded stage pair, compiled. Not a <c>.shd</c> override point.</summary>
-    private static bool Accum(ExtenderLog log, out byte[] vs, out byte[] fs)
-        => Compile(null, PostChain.FullscreenVs, SsaoPass.AccumFs, "vk SSAO accumulate", log, out vs, out fs);
-
-    /// <summary>One pair translated and compiled; false, logged and with both outputs empty for a text the
-    /// toolchain refused or one that declares a loose uniform (every term of these stages is a <c>CxSsao</c>
-    /// member: a loose one would be a block this pass never fills). <paramref name="fsRef"/> null: an embedded
-    /// fragment stage with no binary override.</summary>
-    private static bool Compile(string? fsRef, string vsSrc, string fsSrc, string label, ExtenderLog log, out byte[] vs, out byte[] fs)
-    {
-        vs = []; fs = [];
-        VkProgramText t = VkGlsl.Translate(vsSrc, fsSrc, VkPrograms.Units);
-        if (t.Error != null) { log.Always($"SsaoPassVk: {label} did not translate -- {t.Error}"); return false; }
-        if (t.Loose.Count > 0)
-        {
-            log.Always($"SsaoPassVk: {label} declares {t.Loose.Count} loose uniforms ({t.Loose[0].Name} first) -- "
-                     + "the pass fills the CxSsao block alone, so it stands down rather than draw with zeros");
-            return false;
-        }
-        byte[]? v = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"{label} vs", ShaderStage.Vertex, out string ve);
-        string fe;
-        byte[]? f = fsRef == null
-            ? VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"{label} fs", ShaderStage.Fragment, out fe)
-            : ShaderBinary.Stage(fsRef, ShaderStage.Fragment, t.Opaques, VkBackend.Translate(t.Fs), $"{label} fs", log, out fe);
-        if (v == null || f == null) { log.Always($"SsaoPassVk: {label} did not compile -- {(v == null ? ve : fe)}"); return false; }
-        vs = v; fs = f;
-        return true;
-    }
-
-    /// <summary>A pipeline the caller owns for the stage <paramref name="fsRef"/> names (the visibility or the
-    /// blur), built as the pass builds it: the GPU golden drives the stages by hand. Null when refused.</summary>
-    internal static PipelineId Pipeline(VkBackend vk, string fsRef, string label, ExtenderLog log)
-    {
-        byte slot = fsRef == SsaoPass.ShdSsaoBlurFs ? SlotBlur : SlotVisibility;
-        PipelineId pipe = default;
-        Overridable(fsRef, label, log, (v, f, _) => !(pipe = Build(vk, slot, v, f)).IsNull);
-        vk.WakeLinkerIfQueued();
-        return pipe;
-    }
-
-    /// <summary>The accumulator's pipeline for a caller that owns it; null, logged, when refused.</summary>
-    internal static PipelineId AccumPipeline(VkBackend vk, ExtenderLog log)
-    {
-        PipelineId pipe = Accum(log, out byte[] v, out byte[] f) ? Build(vk, SlotAccumulate, v, f) : default;
-        vk.WakeLinkerIfQueued();
-        return pipe;
-    }
-
-    private static PipelineId Build(VkBackend vk, byte slot, byte[] a, byte[] b)
-    {
-        fixed (byte* pa = a) fixed (byte* pb = b)
-            return new PipelineId(RustHost.cxrs_alloy_ssao_build(vk.Handle, slot, pa, (nuint)a.Length, pb, (nuint)b.Length));
     }
 
     /// <summary>The raw stage, then the blur when <paramref name="blur"/> is a pipeline, into <paramref name="target"/>
@@ -265,19 +172,4 @@ internal static unsafe class SsaoPassVk
                                      SamplerId linear, Rect vp, BufferId ubo)
         => cl.AppendRust((int)RustHost.cxrs_alloy_ssao_encode_accum(accum.Value, write.Value, src.Value, hist.Value, depth.Value,
                                                                    linear.Value, vp.X, vp.Y, vp.W, vp.H, ubo.Value));
-
-    /// <summary>Downsamples full-resolution prepass depth into the half-resolution depth target so both the SSAO
-    /// horizon pass and the blur's <c>textureGather</c> fast path read aligned half-resolution depth.</summary>
-    internal static string HalfDepthCs() =>
-        VkGlsl.Version
-      + "layout(local_size_x = 8, local_size_y = 8) in;\n"
-      + "layout(binding = 0) uniform sampler2D uDepth;\n"
-      + "layout(r32f, binding = 0) uniform writeonly image2D uHalf;\n"
-      + "void main()\n"
-      + "{\n"
-      + "    ivec2 p = ivec2(gl_GlobalInvocationID.xy), sz = imageSize(uHalf);\n"
-      + "    if (any(greaterThanEqual(p, sz))) return;\n"
-      + "    ivec2 q = min(p * 2 + 1, textureSize(uDepth, 0) - 1);\n"
-      + "    imageStore(uHalf, p, vec4(texelFetch(uDepth, q, 0).r, 0.0, 0.0, 0.0));\n"
-      + "}\n";
 }

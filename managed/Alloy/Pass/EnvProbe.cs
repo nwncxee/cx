@@ -187,10 +187,6 @@ internal static class EnvProbe
         Mips = MipsOf(Size);
     }
 
-    /// <summary>Face <paramref name="face"/>'s exactly-90&deg; view-projection: the same face basis the shadow
-    /// cubes render and sample with, so the reflection vector round-trips.</summary>
-    internal static Matrix4x4 FaceVp(int face) => ShadowMath.PointLightFaceViewProj(Origin, face, FaceNear, _far);
-
     /// <summary>Face <paramref name="face"/>'s view-projection for an explicit origin and far plane (used by
     /// time-sliced live Vulkan captures while the previous published probe remains readable at <see cref="Origin"/>).</summary>
     internal static Matrix4x4 FaceVpAt(Vector3 origin, int face, float far)

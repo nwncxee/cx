@@ -11,9 +11,6 @@ internal static class DeferredShadows
     /// <summary>The overridable compute stage's resref (hak-limit length).</summary>
     internal const string ShdCs = "cx_defshadow_cs";
 
-    /// <summary>Bytes a record texel the two targets cost together, for the allocation line.</summary>
-    private const int BytesPerTexel = 4 + 8;
-
     /// <summary>Lights one record texel can hold -- <c>cx_shrec.glsl</c>'s <c>CX_SH_MAX</c>, which is the
     /// definition; this is the ceiling <c>shadow.perpixel</c> is declared against. Four packed slot bytes in one
     /// word and four visibility channels in one RGBA8, so widening it is a format change.</summary>

@@ -1,6 +1,6 @@
 //! The post chain's own programs' C ABI (`cx_alloy::post_aux`), for the shim's `PostStack`: one draw of TAA's
 //! accumulator, the FSR or DoF sky coverage, or the bare-sky fog, recorded into the shared encoder. The programs load
-//! through `cxrs_alloy_program_load_reflected` (pass `cx_alloy::PASS_POST_AUX`).
+//! through `cxrs_prog_load` (pass `cx_alloy::PASS_POST_AUX`).
 //!
 //! **Thread:** every export is the game thread's.
 

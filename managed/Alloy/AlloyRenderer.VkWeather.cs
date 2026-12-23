@@ -154,7 +154,7 @@ public sealed unsafe partial class AlloyRenderer
         bool any = count > 0 || drips > 0;
         // rain's own motion is drawn again from the cull's records, which only the compute path keeps
         bool mesh = any && VkWxMeshPath(vk, s, k, drips, Weather.MotionWanted(Fsr.On, PostChain.TaaOn, late), log);
-        bool culls = !mesh && any && VkWxCullEnsure(vk, s, log);
+        bool culls = !mesh && any && VkWxCullEnsure(vk, s);
         bool fall = count > 0 && (mesh || culls && VkWxEnsure(vk, s, k, log));
         bool drip = drips > 0 && (mesh || culls && VkWxEnsure(vk, s, 0, log));
         bool lit = lightingOn && AlloyLights.Ready;
@@ -380,7 +380,7 @@ public sealed unsafe partial class AlloyRenderer
     /// compiled here (through the compute path every resref takes, so a content override gets its guards and its
     /// fallback to the embedded stage) when Rust asks, room made when it asks. Refused, nothing falls until a shader
     /// reload, said once by Rust.</summary>
-    private static bool VkWxCullEnsure(VkBackend vk, VkWxState s, ExtenderLog log)
+    private static bool VkWxCullEnsure(VkBackend vk, VkWxState s)
     {
         RustAlloyWeatherBegin b;
         int evictions = 0;
@@ -391,7 +391,7 @@ public sealed unsafe partial class AlloyRenderer
             byte st = RustHost.cxrs_alloy_weather_begin(vk.Handle, lastTry ? (byte)1 : (byte)0, &b);
             // a state that never saw the stage (a new device here, the golden's own) has no reflection for Rust's pipeline
             if (st == RustHost.PassReady && s.Cull != null) break;
-            if (st == RustHost.PassNeedPrograms || st == RustHost.PassReady) VkWxCullLoad(vk, s, log);
+            if (st == RustHost.PassNeedPrograms || st == RustHost.PassReady) VkWxCullLoad(vk, s);
             else if (st == RustHost.PassNeedRoom)
             {
                 if (!vk.MakeRoom(VkWxDropsBytes, ref evictions, ref lastTry)) return false;
@@ -402,21 +402,12 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The cull stage compiled and handed to Rust, its reflection kept here; it ends loaded or refused, so the
-    /// next begin does not ask again. Cold: once per device and shader reload.</summary>
-    private static void VkWxCullLoad(VkBackend vk, VkWxState s, ExtenderLog log)
+    /// <summary>The cull stage loaded, its reflection kept here; it ends loaded or refused, so the next begin does not ask
+    /// again. Cold: once per device and shader reload.</summary>
+    private static void VkWxCullLoad(VkBackend vk, VkWxState s)
     {
-        nint dev = vk.Handle;
-        bool Load(byte[] spirv, bool last)
-        {
-            fixed (byte* p = spirv)
-                return RustHost.cxrs_alloy_program_load(dev, RustHost.PassWeather, 0, p, (nuint)spirv.Length, null, 0,
-                                                        last ? (byte)1 : (byte)0) == 0;
-        }
-        string define = $"CX_WX_REC_CAP {VkWxRecCap}u" + (vk.WaveOps ? "\nCX_WX_WAVE 1" : "");
-        s.Cull = VkDefBuild(vk, Weather.ShdWeatherCull, define, "vk weather cull", log, ShaderResource.Override(Weather.ShdWeatherCull, log),
-                            out _, default, Load);
-        if (s.Cull == null) { Load([], true); return; }
+        s.Cull = VkDefLoaded(vk, RustHost.PassWeather, 0);
+        if (s.Cull == null) return;
         VkWxState w = s;
         LooseBlock.Resolve(s.Cull.Names, () => w.CullL = Weather.VkLocs());
         vk.WakeLinkerIfQueued();
@@ -431,7 +422,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.SplashPreTried) return s.SplashPre != null;
         s.SplashPreTried = true;
-        s.SplashPre = VkDefBuild(vk, Weather.ShdSplashCs, null, "vk weather splash prepass", log);
+        s.SplashPre = VkDefOwned(vk, ProgOwned.SplashPre);
         s.SplashBuf = vk.CreateBuffer(new BufferDesc((long)Weather.MaxSplashCrowns * 6 * 16, BufferUse.Storage,
                                                      MemoryKind.Device, "vk splash crowns"));
         if (s.SplashPre == null || s.SplashBuf.IsNull)
@@ -564,21 +555,9 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.Tried[k]) return s.Prog[k] != null;
         s.Tried[k] = true;
-        string label = VkWxLabel(k);
-        (string vs, string fs) = k == VkSplashProg ? Weather.VkSplashTexts(log) : Weather.VkTexts(k == 1, log);
-        (string ev, string ef) = k == VkSplashProg
-            ? Weather.VkSplashTexts(log, embeddedOnly: true)
-            : Weather.VkTexts(k == 1, log, embeddedOnly: true);
-        bool usedEmbeddedVs = vs == ev;
-        VkProg? p = BuildWxProg(vk, s, k, vs, fs, label, log);
-        if (p == null && (ev != vs || ef != fs))
-        {
-            log.Always($"AlloyRenderer: {label}'s shader override did not build (logged above) -- falling back to the embedded stage");
-            NotePassShaderFallback(label);
-            p = BuildWxProg(vk, s, k, ev, ef, label, log);
-            usedEmbeddedVs = true;
-        }
-        if (k == 0) s.RainEmbedded = p != null && usedEmbeddedVs;
+        ProgEffect id = VkWxProgram(k);
+        VkProg? p = VkGet(vk, id, q => VkWxReady(vk, s, k, q));
+        if (k == 0) s.RainEmbedded = p != null && (p.Embedded || SlotPrograms.Gl(id, null).Vs == SlotPrograms.Gl(id, null, embeddedOnly: true).Vs);
         s.Prog[k] = p;
         if (p == null)
             log.Always(k == VkSplashProg ? "AlloyRenderer: the Vulkan splash program was REFUSED (logged above) -- no rain impacts on Vulkan this session"
@@ -586,12 +565,12 @@ public sealed unsafe partial class AlloyRenderer
         return p != null;
     }
 
-    private static VkProg? BuildWxProg(VkBackend vk, VkWxState s, int k, string vs, string fs, string label, ExtenderLog log)
+    /// <summary>Program <paramref name="k"/> of <see cref="VkWxEnsure"/> in Rust's table.</summary>
+    private static ProgEffect VkWxProgram(int k)
+        => k == VkSplashProg ? ProgEffect.Splashes : k == 1 ? ProgEffect.Snow : ProgEffect.Rain;
+
+    private static bool VkWxReady(VkBackend vk, VkWxState w, int k, VkProg p)
     {
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, label, true, log);
-        if (p == null) return null;
-        VkWxState w = s;
         if (k == VkSplashProg)
         {
             LooseBlock.Resolve(p.Names, () =>
@@ -601,8 +580,7 @@ public sealed unsafe partial class AlloyRenderer
             });
         }
         else LooseBlock.Resolve(p.Names, () => w.L[k] = Weather.VkLocs());
-        if (!VkWorldPlainPipeline(vk, p, true, VkTargets.Particles, VkWxBlend)) { VkProgFree(vk, p); return null; }
-        return p;
+        return VkWorldPlainPipeline(vk, p, true, VkTargets.Particles, VkWxBlend);
     }
 
     /// <summary>Under the loading hold: step weather compute cull, splash compute pre-pass, scene pipelines, late-resolve pipelines, and mesh
@@ -615,7 +593,7 @@ public sealed unsafe partial class AlloyRenderer
         if (vk.MeshShaders && !VkWxMeshPrewarmStep(vk, deadlineTicks, log)) return false;
         if (s.Cull == null)
         {
-            VkWxCullEnsure(vk, s, log);
+            VkWxCullEnsure(vk, s);
             if (Stopwatch.GetTimestamp() >= deadlineTicks) return false;
         }
         if (!s.SplashPreTried)

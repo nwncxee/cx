@@ -74,9 +74,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_ui_frame_drag_passed(float dx, float dy, float threshold, byte inclusive);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_ui_frame_ease_out_cubic(float t);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_ui_frame_open_fade(double elapsed, float dur, float* alpha);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -188,8 +185,6 @@ public static unsafe partial class RustHost
 
     internal static bool UiFrameDragPassed(float dx, float dy, float threshold, bool inclusive)
         => cxrs_ui_frame_drag_passed(dx, dy, threshold, inclusive ? (byte)1 : (byte)0) != 0;
-
-    internal static float UiFrameEaseOutCubic(float t) => cxrs_ui_frame_ease_out_cubic(t);
 
     /// <summary>The resize edges under the pointer (<c>FrameEdge*</c> mask), 0 for none: a grip corner first, then the
     /// side bands.</summary>

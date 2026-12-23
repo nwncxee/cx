@@ -35,7 +35,7 @@ internal static partial class GpuGolden
         ImageId white = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, 1, 1, 1, 1, 1, 1, ImageUse.Sampled | ImageUse.CopyDst, "golden bindless white"));
         bool up = !white.IsNull && vk.Upload(white, 0, 0, [255, 255, 255, 255]);
         BindlessHandle h = up ? vk.Bindless(white, default) : default;
-        VkProgramText t = VkGlsl.TranslateCompute(BindlessPastCs + "\n" + CaseBlocks(3, 12) + BindlessPastBody, new Dictionary<string, uint>());
+        VkProgramText t = RustHost.GlslCompute(BindlessPastCs + "\n" + CaseBlocks(3, 12) + BindlessPastBody, new Dictionary<string, uint>());
         check.Expect(t.Error == null, $"the bindless golden translates ({t.Error})");
         PipelineId pipe = t.Error == null ? vk.CreateCompute(t.Cs, "golden bindless past") : default;
         VkTextures.DeviceForCheck(vk);
@@ -52,7 +52,7 @@ internal static partial class GpuGolden
             float[]? got = pipe.IsNull || h.Value == 0 || nullIdx == 0 ? null
                          : RunCases(vk, log, pipe, 1,
                                     [BitConverter.UInt32BitsToSingle((uint)h.Value),
-                                     BitConverter.UInt32BitsToSingle(VkGlsl.BindlessCap + 7),
+                                     BitConverter.UInt32BitsToSingle(vk.BindlessCap + 7),
                                      BitConverter.UInt32BitsToSingle(nullIdx)],
                                     12, "golden bindless past");
             check.Expect(got != null, "the bindless golden's texture, pipeline or readback was refused (logged above)");

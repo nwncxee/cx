@@ -2,22 +2,6 @@ using System.Runtime.InteropServices;
 
 namespace CX.Framework;
 
-/// <summary>Where the sky bake's compiled stage declares what it fills and binds, matching
-/// <c>cx_alloy::sky_view::SkyLayout</c> (60 bytes; checked against <c>cxrs_alloy_sky_view_abi_size</c> by
-/// <c>SkyView.SelfCheck</c>). Offsets are -1 for a member the stage does not declare; a count past its array makes
-/// Rust refuse the stage.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal unsafe struct RustAlloySkyLayout
-{
-    public int BlockBytes, AtSize, AtZ, AtFit, LooseSlot;
-    public int ZeroN;
-    public fixed uint ZeroSlots[4];
-    public int SampledN;
-    public fixed uint SampledSlots[2];
-    public int StorageN;
-    public uint StorageSlot;
-}
-
 /// <summary>One sky bake's inputs, matching <c>cx_alloy::sky_view::SkyFrame</c> (28 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloySkyFrame
@@ -43,8 +27,6 @@ public static unsafe partial class RustHost
     /// <summary><c>cx_alloy::PASS_SKY_VIEW</c>: its programs drop through <c>cxrs_alloy_programs_drop</c>.</summary>
     internal const byte PassSkyView = 10;
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern byte cxrs_alloy_sky_view_load(nint dev, byte* spirv, nuint len, RustAlloySkyLayout* layout, byte last);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_sky_view_record(nint dev, RustAlloySkyFrame* frame, RustAlloySkyOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
