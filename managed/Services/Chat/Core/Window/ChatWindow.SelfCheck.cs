@@ -7,7 +7,7 @@ namespace CX.Services.Chat.Core;
 public sealed partial class ChatWindow
 {
     /// <summary>chat.stretchtop: a 12 px grab bar over the tab row stretches a 400 x 300 window at (100, 100) from its
-    /// bottom edge at 400, between the minimum height and the screen's top; off or locked, there is no bar and the tabs
+    /// bottom edge at 400, between the minimum height and the screen's top, locked or not; off, there is no bar and the tabs
     /// start at the window's top.</summary>
     private static void StretchTopCheck(Checker check, Tab[] tabs)
     {
@@ -43,7 +43,11 @@ public sealed partial class ChatWindow
             check.Expect(!tab.GrabHot && tab.SetHoverTab(300, 105, default) && tab.GrabHot && !tab.SetHoverTab(301, 105, default)
                 && tab.SetHoverTab(300, 200, default) && !tab.GrabHot, "stretchtop: the bar lights while the pointer is on it");
             ChatWindow held = Drag(103, 53, locked: true);
-            check.Expect(held.Y == 100 && held.H == 300 && held.ActiveTab == 1, "stretchtop: a locked window stays, its tabs still select");
+            check.Expect(held.Y == 50 && held.H == 350 && held.ActiveTab == 0, $"stretchtop: a locked window stretches by the bar ({held.Y},{held.H})");
+            ChatWindow heldTab = Drag(120, 70, locked: true);
+            heldTab.MouseDown(498, 398); heldTab.MouseMove(550, 450); heldTab.MouseUp(0, 0);
+            check.Expect(heldTab.X == 100 && heldTab.Y == 100 && heldTab.W == 400 && heldTab.H == 300 && heldTab.ActiveTab == 1,
+                "stretchtop: a locked window's tabs select, its grip does not resize");
         }
         finally { ChatKnobs.StretchTop.V = saved; }
     }

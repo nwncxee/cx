@@ -162,7 +162,7 @@ public sealed partial class SettingsWindow
         AddToggle(rows, SetAct.AutoHideFrame, "Auto-hide outline", win.AutoHideFrame, 0,
                   "The frame and its shadow hide until the pointer is over the window.");
         AddToggle(rows, SetAct.LockWin, "Lock window", win.Locked, 0,
-                  "No moving, resizing or tab dragging on this window.");
+                  "No moving, corner resizing or tab dragging on this window. The grab bar on top, if on, still stretches it.");
         AddDropdown(rows, SetAct.Anchor, "Anchor", UiAnchor.ModeLabels, (int)win.AnchorMode, UiAnchor.AnchorHelp);
         AddToggle(rows, SetAct.TellsHere, "Tells here", win.TellsHere, 0,
                   "Tells land in this window. Only one window can hold this.");
