@@ -495,7 +495,10 @@ void main()
             float w = str * impGain * zGate * wallGate;
 
             vh += (pm.z * ring * 4.8 - pm.y * cavity * 3.0) * w * dt;
-            foamAdd += w * (pm.z * ring * 3.8 + pm.y * cavity * 1.2);
+            // The front crosses every texel inside the blast, so foam laid without a cap leaves a solid white disc.
+            float ringCap = 0.45 * min(w, 1.0), cavCap = 0.20 * min(w, 1.0);
+            foamAdd += w * (pm.z * ring * 3.8 * max(0.0, 1.0 - prevC.b / max(ringCap, 0.05))
+                          + pm.y * cavity * 1.2 * max(0.0, 1.0 - prevC.b / max(cavCap, 0.05)));
             float wSpl = w * pm.z * ring * 2.5;
             splashDrive += wSpl;
             splashDir += rad * wSpl;
@@ -521,8 +524,7 @@ void main()
                     continue;
             }
             float zRel = closest.z - localWaterZ;
-            if (zRel > 0.35 || zRel < -2.2) continue;
-            float zGate = (1.0 - smoothstep(0.10, 0.35, zRel)) * (1.0 - smoothstep(1.2, 2.2, max(-zRel, 0.0)));
+            float zGate = CxFluidWakeGate(zRel);
             if (zGate <= 1e-3) continue;
 
             vec2 off = worldXY - closest.xy;
@@ -538,8 +540,10 @@ void main()
             float w = we.w * impGain * zGate * m;
 
             vh += (m - 0.35) * w * (1.9 * dt);
-            foamAdd += w * 0.45 * max(0.0, 1.0 - prevC.b / 0.35);
-            float kSpl = w * 0.35;
+            // Air moving over the water dents it; only what reaches the water froths it and throws drops.
+            float touch = 1.0 - smoothstep(0.15, 0.75, zRel);
+            foamAdd += w * touch * 0.45 * max(0.0, 1.0 - prevC.b / 0.35);
+            float kSpl = w * touch * 0.35;
             splashDrive += kSpl;
             splashDir += (rad * 0.7 + along * 0.4) * kSpl;
         }

@@ -261,7 +261,7 @@ public sealed partial class PlateTable
 
     private readonly Pending[] _pending = new Pending[PendingRing];
     private int _pendHead, _pendTail;
-    private bool _dismissPending;
+    private bool _dismissPending, _dismissAllPending;
     private readonly object _pendLock = new();
 
     private void Bank(in Pending p)
@@ -352,7 +352,7 @@ public sealed partial class PlateTable
     /// plate's own: queue it against this object. The Aurora colour grammar is parsed here.</summary>
     public void NoteBubble(IntPtr obj, byte type, string text, float decaySec, int channel, long nowMs)
     {
-        if (obj == IntPtr.Zero || text.Length == 0) return;
+        if (obj == IntPtr.Zero) return;
         Pending p = default;
         p.Id = NameplateNative.IdOf(obj);
         p.Type = type;
@@ -368,38 +368,50 @@ public sealed partial class PlateTable
         Bank(in p);
     }
 
-    /// <summary>COLD, from the <c>HandleTooltip(0)</c> hook on Tab release: dismiss all active chat bubbles
-    /// while preserving any speech that arrives afterwards. Cannot overflow the pending ring.</summary>
-    public void NoteDismissBubbles()
+    /// <summary>COLD, from the <c>HiliteAreaObjects(0)</c> hook (Tab release, or the keyboard going to a text box or
+    /// menu): dismiss the creatures' chat bubbles while preserving any speech that arrives afterwards. The player
+    /// turning text bubbles off dismisses every object's (<paramref name="creaturesOnly"/> false). Cannot overflow the
+    /// pending ring.</summary>
+    public void NoteDismissBubbles(bool creaturesOnly)
     {
         lock (_pendLock)
         {
             for (int i = _pendTail; i != _pendHead; i = (i + 1) % PendingRing)
-                if (!_pending[i].IsPlate) { _pending[i].Runs = null; _pending[i].Cancelled = true; }
-            _dismissPending = true;
+                if (!_pending[i].IsPlate && (!creaturesOnly || _pending[i].Type == NameplateNative.TypeCreature))
+                { _pending[i].Runs = null; _pending[i].Cancelled = true; }
+            if (creaturesOnly) _dismissPending = true;
+            else _dismissAllPending = true;
         }
     }
 
-    /// <summary>Drop every live chat bubble from the table immediately, matching vanilla's Tab-release
-    /// <c>CNWCCreature::SetPopUpBubbleDecayTime(0)</c>. Plain nameplates without bubbles are untouched.</summary>
-    internal void DismissBubbles()
+    /// <summary>Drop every creature's chat bubble from the table immediately, matching vanilla's Tab-release
+    /// <c>CNWCCreature::SetPopUpBubbleDecayTime(0)</c>. A placeable's or door's speech runs its time, as the engine's
+    /// does, unless <paramref name="creaturesOnly"/> is false. Plain nameplates without bubbles are untouched.</summary>
+    internal void DismissBubbles(bool creaturesOnly)
     {
         for (int i = 0; i < MaxEntries; i++)
         {
             Entry e = _entries[i];
-            if (!e.Used || (e.LineCount == 0 && !e.ShowBubble)) continue;
-            e.LineCount = 0;
-            e.TopLine = -1;
-            e.ShowBubble = false;
-            e.LastBubble = false;
-            e.LastH = 0f;
-            e.LastStackH = 0f;
-            e.YOff = 0f;
-            e.LastPush = 0f;
-            e.Alive = false;
-            e.Alpha = 0f;
-            for (int j = 0; j < MaxLines; j++) { e.Lines[j].Alpha = 0f; e.Lines[j].Fading = false; }
+            if (!e.Used || (creaturesOnly && e.Type != NameplateNative.TypeCreature)) continue;
+            if (e.LineCount == 0 && !e.ShowBubble) continue;
+            EndBubble(e);
         }
+    }
+
+    /// <summary>Take one object's bubble down at once, with no fade.</summary>
+    private static void EndBubble(Entry e)
+    {
+        e.LineCount = 0;
+        e.TopLine = -1;
+        e.ShowBubble = false;
+        e.LastBubble = false;
+        e.LastH = 0f;
+        e.LastStackH = 0f;
+        e.YOff = 0f;
+        e.LastPush = 0f;
+        e.Alive = false;
+        e.Alpha = 0f;
+        for (int j = 0; j < MaxLines; j++) { e.Lines[j].Alpha = 0f; e.Lines[j].Fading = false; }
     }
 
     /// <summary>Whether names break at their titles (<c>nameplate.titles</c>), as <see cref="Retitle"/> last heard.</summary>
@@ -420,7 +432,7 @@ public sealed partial class PlateTable
     /// claims the slot next (an object whose own <c>GetPortrait</c> returns "" never overwrites it).</summary>
     public void Clear()
     {
-        lock (_pendLock) { _pendHead = 0; _pendTail = 0; _dismissPending = false; }
+        lock (_pendLock) { _pendHead = 0; _pendTail = 0; _dismissPending = _dismissAllPending = false; }
         for (int i = 0; i < MaxEntries; i++)
         {
             Entry e = _entries[i];
@@ -439,13 +451,14 @@ public sealed partial class PlateTable
     {
         while (true)
         {
-            bool dismiss;
+            bool dismiss, all;
             Pending p = default;
             bool hasPending = false;
             lock (_pendLock)
             {
-                dismiss = _dismissPending;
-                _dismissPending = false;
+                all = _dismissAllPending;
+                dismiss = _dismissPending || all;
+                _dismissPending = _dismissAllPending = false;
                 if (!dismiss && _pendTail != _pendHead)
                 {
                     p = _pending[_pendTail];
@@ -453,7 +466,7 @@ public sealed partial class PlateTable
                     hasPending = true;
                 }
             }
-            if (dismiss) { DismissBubbles(); continue; }
+            if (dismiss) { DismissBubbles(creaturesOnly: !all); continue; }
             if (!hasPending) return;
             Apply(in p, queueCap, animMs);
         }
@@ -484,6 +497,12 @@ public sealed partial class PlateTable
     private void Apply(in Pending p, int queueCap, float animMs = 0f)
     {
         if (p.Cancelled) return;
+        if (!p.IsPlate && p.Runs is { Length: 0 })
+        {
+            // An empty line blanks the bubble in the engine too; scripts use it to cut a line short.
+            if (Find(p.Id) is { LineCount: > 0 } blanked) EndBubble(blanked);
+            return;
+        }
         Entry? e = Find(p.Id) ?? Claim(p.Id);
         if (e == null) return;
         e.Type = p.Type;
@@ -616,7 +635,12 @@ public sealed partial class PlateTable
 
             if (!NameplateNative.AnchorRaw(obj, out float ax, out float ay)) continue;
             PlateLayout.ToDrawSpace(ax, ay, rx, ry, rw, rh, gui, vpW, vpH, out e.AnchorX, out e.AnchorY);
-            if (e.AnchorX < 0f || e.AnchorY < 0f || e.AnchorX > vpW || e.AnchorY > vpH) continue;
+            // A live chat line wins over the plate, and un-hovering does not cut it short.
+            // (Vanilla enforces that through bubble+0x14c, which our own reset clears -- see the hook.)
+            // Latched while alive: a dying bubble must not flip to plate chrome half way through its fade.
+            if (e.Alive) e.ShowBubble = e.TopLine >= 0;
+            // A bubble goes with its box, not its anchor: only the draw, which measures it, knows when it has left.
+            if (!e.ShowBubble && (e.AnchorX < 0f || e.AnchorY < 0f || e.AnchorX > vpW || e.AnchorY > vpH)) continue;
 
             e.DistanceFade = 1f;
             e.Distance = 0f;
@@ -635,10 +659,6 @@ public sealed partial class PlateTable
             }
 
             e.Damage = NameplateNative.DamageLevel(obj, e.Type);
-            // A live chat line wins over the plate, and un-hovering does not cut it short.
-            // (Vanilla enforces that through bubble+0x14c, which our own reset clears -- see the hook.)
-            // Latched while alive: a dying bubble must not flip to plate chrome half way through its fade.
-            if (e.Alive) e.ShowBubble = e.TopLine >= 0;
             _visible[_visibleCount++] = e;
         }
     }

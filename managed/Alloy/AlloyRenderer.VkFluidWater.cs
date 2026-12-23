@@ -115,7 +115,7 @@ public sealed unsafe partial class AlloyRenderer
         public FeatLoc PartFeat;
 
         public VkProg? UnderProg;
-        public int UnderInvVpLoc = -1, UnderEyeLoc = -1, UnderNearFarLoc = -1, UnderParamsLoc = -1;
+        public int UnderInvVpLoc = -1, UnderEyeLoc = -1, UnderNearFarLoc = -1, UnderParamsLoc = -1, UnderTintLoc = -1;
         public int UnderCamRightLoc = -1, UnderCamUpLoc = -1;
         public bool UnderFailed;
         public bool UnderWarmAttempted;
@@ -405,7 +405,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <see cref="Water.Fluid"/>, so a toggle cycle retries once instead of staying stuck failed for the session.</summary>
     internal static void VkFluidWaterOnToggle()
     {
-        if (!Water.Fluid.V) return;
+        if (!Water.Fluid.V && !Water.FluidMaterials.V) return;
         VkFluidWaterState s = _vkFluid;
         s.WaterFailed = false;
         s.FftFailed = false;
@@ -771,7 +771,28 @@ public sealed unsafe partial class AlloyRenderer
         return written;
     }
 
-    /// <summary>Collect all live world non-hosted water slots in canonical slot order and hash only the geometry inputs
+    /// <summary>Does any water in the world ask for the simulation by its own material (<c>cx_fluid_enable 1</c>)? Only
+    /// asked while <c>water.fluid</c> is off, which simulates every water anyway. Hot: allocates nothing.</summary>
+    internal static bool VkFluidAnyMaterialAsks()
+    {
+        if (Water.Fluid.V || !Water.FluidMaterials.V) return false;
+        for (int k = _clsStart[(int)AlloyClass.Water], to = _clsEnd[(int)AlloyClass.Water]; k < to; k++)
+        {
+            int slot = _order[k];
+            if (_oTri[slot] == IntPtr.Zero || !DbSlot(slot) || _gate[slot].EnrollGen == 0) continue;
+            int recipe = _oDbRecipe[slot];
+            if (!FluidWater.Simulates(DrawRecipe.Mtr(recipe)) || VkWaterIsHostedContent(DrawRecipe.Feat(recipe))) continue;
+            int part = _oDbPart[slot];
+            if (!SceneDb.Parts.LiveAt(part)) continue;
+            DbId obj = SceneDb.PartObj[part];
+            if (!SceneDb.Objects.Valid(obj)) continue;
+            DbId sc = SceneDb.ObjScene[obj.Index];
+            if (SceneDb.Scenes.Valid(sc) && SceneDb.SceneIsWorld[sc.Index]) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Collect all live world non-hosted simulated water slots in canonical slot order and hash only the geometry inputs
     /// that affect <c>s.SubdivVbo</c> (quality tier, slot, mesh range/signature, quantized scale) -- never lazy
     /// textures, frustum <c>fallbackTex</c>, <c>PartFade</c>, visibility/LOD state, or <c>_order</c> permutations.</summary>
     private static ulong VkFluidComputeSubdivGeomSig(VkFluidWaterState s, out int slotCount)
@@ -783,7 +804,7 @@ public sealed unsafe partial class AlloyRenderer
             int slot = _order[k];
             if (_oTri[slot] == IntPtr.Zero || !DbSlot(slot)) continue;
             int recipe = _oDbRecipe[slot];
-            if (VkWaterIsHostedContent(DrawRecipe.Feat(recipe))) continue;
+            if (VkWaterIsHostedContent(DrawRecipe.Feat(recipe)) || !FluidWater.Simulates(DrawRecipe.Mtr(recipe))) continue;
             if (_gate[slot].EnrollGen == 0) continue;
             int part = _oDbPart[slot];
             if (!SceneDb.Parts.LiveAt(part) || SceneDb.PartMerged[part]) continue;
@@ -899,6 +920,7 @@ public sealed unsafe partial class AlloyRenderer
             if (range <= 0 || rangeSig == 0) continue;
 
             int tex = VkFluidResolveSlotTex(slot, part, recipe, fallbackTex);
+            TexId diffuse = DbTexOf(part, recipe, 0);
             int blendKey = blend ? 1 + Math.Min((int)_oSrc[slot], 7) * 8 + Math.Min((int)_oDst[slot], 7) : 0;
             CullMode cull = _oNoCull[slot] ? CullMode.None : CullMode.Back;
             FluidWater.ResolveFlow(DrawRecipe.Mtr(recipe), out Vector4 runFlow, out Vector4 runTune, out string flowMapName);
@@ -1002,7 +1024,7 @@ public sealed unsafe partial class AlloyRenderer
                                 MinX = hiMinX, MaxX = hiMaxX, MinY = hiMinY, MaxY = hiMaxY,
                                 WaterZ = (float)(hiZSum / hiCnt),
                                 FlowVx = boxFlow.X, FlowVy = boxFlow.Y, FlowTurb = runTune.X, FlowFoam = runTune.Y, Viscosity = runMatter.X,
-                                FlowMode = boxMode, TexId = tex,
+                                FlowMode = boxMode, TexId = tex, Diffuse = diffuse,
                             };
                         }
                         if (loCnt > 0 && loMaxX > loMinX + 0.05f && loMaxY > loMinY + 0.05f)
@@ -1014,7 +1036,7 @@ public sealed unsafe partial class AlloyRenderer
                                 MinX = loMinX, MaxX = loMaxX, MinY = loMinY, MaxY = loMaxY,
                                 WaterZ = (float)(loZSum / loCnt),
                                 FlowVx = boxFlow.X, FlowVy = boxFlow.Y, FlowTurb = runTune.X, FlowFoam = runTune.Y, Viscosity = runMatter.X,
-                                FlowMode = boxMode, TexId = tex,
+                                FlowMode = boxMode, TexId = tex, Diffuse = diffuse,
                             };
                         }
                     }
@@ -1036,6 +1058,7 @@ public sealed unsafe partial class AlloyRenderer
                             Viscosity = runMatter.X,
                             FlowMode = boxMode,
                             TexId = tex,
+                            Diffuse = diffuse,
                         };
                     }
                 }
@@ -1177,7 +1200,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Drop the regular runs of upright-only water slots that did not match as waterfalls, keeping run order.
     /// Such a slot (a bumpy-shiny portal pane, a magic screen) has no surface for the fluid shader to own: drawn
     /// through it, the sloped faces pick up waterfall shading. Released, it draws through stock water as with
-    /// <c>water.fluid</c> off. Its vertices stay in the VBO unread. Returns the new run count.</summary>
+    /// the simulation off. Its vertices stay in the VBO unread. Returns the new run count.</summary>
     private static int VkFluidReleaseUprightRuns(SubdivRun[] runs, int runCount, Dictionary<int, int> wfMatchBySlot)
     {
         int kept = 0;
@@ -2560,7 +2583,8 @@ public sealed unsafe partial class AlloyRenderer
             if (waterPass)
             {
                 bool fluidOwned = FluidWater.IsFluidOwnedSlot(slot);
-                if (!fluidOwned && !VkWaterShedsCover(_oCls[slot], _oDst[slot])) continue;
+                // Water left stock because nothing asked for it takes no part in the simulation: no splashes, no wet banks.
+                if (!fluidOwned && (!VkWaterShedsCover(_oCls[slot], _oDst[slot]) || !FluidWater.Simulates(DrawRecipe.Mtr(recipe)))) continue;
                 if (VkWaterIsHostedContent(DrawRecipe.Feat(recipe))) continue;
             }
             int part = _oDbPart[slot];
@@ -2680,7 +2704,8 @@ public sealed unsafe partial class AlloyRenderer
             if (waterPass)
             {
                 bool fluidOwned = FluidWater.IsFluidOwnedSlot(slot);
-                if (!fluidOwned && !VkWaterShedsCover(_oCls[slot], _oDst[slot])) continue;
+                // Water left stock because nothing asked for it takes no part in the simulation: no splashes, no wet banks.
+                if (!fluidOwned && (!VkWaterShedsCover(_oCls[slot], _oDst[slot]) || !FluidWater.Simulates(DrawRecipe.Mtr(recipe)))) continue;
                 if (VkWaterIsHostedContent(DrawRecipe.Feat(recipe))) continue;
             }
             if (_gate[slot].EnrollGen == 0 || _gate[slot].RecEnroll != _gate[slot].EnrollGen) continue;
@@ -3479,6 +3504,7 @@ public sealed unsafe partial class AlloyRenderer
                 s.UnderEyeLoc = LooseBlock.Loc("uEye");
                 s.UnderNearFarLoc = LooseBlock.Loc("uNearFar");
                 s.UnderParamsLoc = LooseBlock.Loc("uUnderParams");
+                s.UnderTintLoc = LooseBlock.Loc("uUnderTint");
                 s.UnderCamRightLoc = LooseBlock.Loc("uUnderCamRight");
                 s.UnderCamUpLoc = LooseBlock.Loc("uUnderCamUp");
             });
@@ -3488,6 +3514,16 @@ public sealed unsafe partial class AlloyRenderer
         s.UnderFailed = true;
         log.Always("AlloyRenderer: vk fluid underwater graphics program did not build (logged above) -- underwater lens skipped");
         return false;
+    }
+
+    /// <summary>The colour the water around the camera has by its own texture, linear: the average the surface is drawn
+    /// with (<c>cx_flwater_fs</c>'s <c>waterBase</c>). A dark grey until the texture has landed.</summary>
+    private static Vector3 VkFluidUnderTint()
+    {
+        if (!TexRegistry.TryMean(FluidWater.CameraWaterDiffuse, out Vector3 mean)) return new Vector3(0.03f);
+        return new Vector3(MathF.Pow(MathF.Max(mean.X, 0f), AlloyLights.SrgbGamma),
+                           MathF.Pow(MathF.Max(mean.Y, 0f), AlloyLights.SrgbGamma),
+                           MathF.Pow(MathF.Max(mean.Z, 0f), AlloyLights.SrgbGamma));
     }
 
     /// <summary>Composite physically-based underwater absorption, caustics, god-rays, suspended motes,
@@ -3562,6 +3598,7 @@ public sealed unsafe partial class AlloyRenderer
                            FluidWater.CameraLensWet,
                            FluidWater.CameraOverWater ? 1f : 0f,
                            FluidWater.CameraSubmergeFrac);
+            LooseBlock.Set(s.UnderTintLoc, VkFluidUnderTint());
             LooseBlock.Set(s.UnderCamRightLoc, camRight);
             LooseBlock.Set(s.UnderCamUpLoc, camUp);
             StagePass(viewport, near, far);

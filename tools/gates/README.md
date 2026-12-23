@@ -185,6 +185,10 @@ the cleanup that earned it.
 - `golden-glsl.sh`: a golden under `managed/Alloy/Golden/`, or in any file under `managed/Alloy/` that extends `GpuGolden`, declaring a `CX_*` constant a shipped shader declares (splice it
   with `GpuGolden.Declaration`), indexing `uIn`/`uOut` with a literal stride (use `CX_GOLD_IN`/`CX_GOLD_OUT`), or a shader
   comparing a light record's `w` with 128 (ask `CxLightIsStatic`) counts against `golden-glsl.baseline`, which may only shrink.
+- `shader-table.sh`: a `.glsl` under `managed/Alloy/Shaders/` whose text is not the one `ShaderOracle.tsv`'s `source` row
+  recorded, or that has no row, or a row whose file is gone, fails in CI and warns elsewhere, so an unfinished shader still
+  builds. `ShaderOracle.SelfCheck` compares what the shaders compile to and stays the judge of that. `tools/shader-table.sh`
+  re-records the rows from a failing self-check run.
 - `sky-schema.sh`: `tools/sky/schema.tsv` is the one declaration of the sky block. A generated file it
   disagrees with -- `managed/Alloy/Shaders/cx_se_block.glsl` or `rust/cx_core/src/alloy/sky/schema_gen.rs` -- fails, as
   does a schema row the generator refuses; `python3 tools/sky/gen.py` rewrites both. So does a hand-written block size

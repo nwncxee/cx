@@ -97,6 +97,8 @@ internal struct FluidWaterBox
     public float Viscosity;
     public int FlowMode;
     public int TexId;
+    /// <summary>The registry's id of the surface's diffuse, whose average colour is the water's.</summary>
+    public TexId Diffuse;
     public int BodyId;
     public int ClaimedRowIndex;
     public bool HasZoneBuoyancy;
@@ -180,6 +182,8 @@ internal sealed class FluidWaterState
     public int BuoyActiveCount;
     public int BuoyProbeCount;
     public int BuoyancyClock;
+    /// <summary>Frames left of <see cref="FluidWater.AskHoldFrames"/> since a material last asked for the simulation.</summary>
+    public int AskHold;
     public long BuoyTableEdge = long.MinValue;
     public bool BuoyTableOverrideForTest;
     public readonly Dictionary<string, uint> BuoyByModel = new(StringComparer.OrdinalIgnoreCase);
@@ -203,6 +207,8 @@ internal sealed class FluidWaterState
     public float LastFrameDt;
     public bool CamOverWater, CamNearWater, CamUnderwaterActive;
     public float CamWaterZ, CamLensWet, CamSubmergeFrac, CamAudioMuffle;
+    /// <summary>The diffuse of the water the camera is over or in; none away from water.</summary>
+    public TexId CamDiffuse;
     public uint CamLensWetMs;
 
     public bool HasWaterUnion, ObsHasBounds, ObsAreaLocked, ObsBoundsDirty, ObsForceDirty;
@@ -299,8 +305,26 @@ internal static partial class FluidWater
 
     private static FluidWaterState _s = new();
 
-    /// <summary>True when both master water and the GPU fluid simulation are enabled.</summary>
-    internal static bool Active => Water.Enabled.V && Water.Fluid.V;
+    /// <summary>Frames the simulation outlives the last water surface that asked for it, so an area's rebuild of its
+    /// draw order does not release and remake every fluid target.</summary>
+    internal const int AskHoldFrames = 120;
+
+    /// <summary>True when master water is on and the GPU fluid simulation runs: for all water (<c>water.fluid</c>), or
+    /// for the water whose own material asks for it (<see cref="Simulates"/>).</summary>
+    internal static bool Active => Water.Enabled.V && (Water.Fluid.V || (Water.FluidMaterials.V && _s.AskHold > 0));
+
+    /// <summary>Is water of this material simulated, rather than drawn stock? All of it under <c>water.fluid</c>; else
+    /// only a <c>cx_fluid_enable 1</c> material, while <c>water.fluid_materials</c> lets the module choose.</summary>
+    internal static bool Simulates(MtrDef? mtr)
+        => Water.Fluid.V || (Water.FluidMaterials.V && mtr is { FluidEnable: true, FluidMode: >= 0 });
+
+    /// <summary>Tell the simulation whether any water in the world asks for it this frame. Hot: allocates nothing.</summary>
+    internal static void NoteAsked(bool asked)
+    {
+        FluidWaterState s = _s;
+        if (asked) s.AskHold = AskHoldFrames;
+        else if (s.AskHold > 0) s.AskHold--;
+    }
 
     /// <summary>True when GPU water splashes and spray should simulate and render.</summary>
     internal static bool SplashesActive => Active && Water.Splashes.V;
@@ -443,7 +467,7 @@ internal static partial class FluidWater
         }
     }
 
-    /// <summary>Clear active waterfall lines and release any captured non-water slots (e.g. when <c>water.fluid</c> turns off).</summary>
+    /// <summary>Clear active waterfall lines and release any captured non-water slots (e.g. when the simulation ends).</summary>
     internal static void ClearWaterfalls() => ClearWaterfallsInternal(_s);
 
     /// <summary>Publish detected waterfall plunge lines to Rust and update the captured non-water slot bitset.
@@ -1547,7 +1571,7 @@ internal static partial class FluidWater
         FluidWaterState s = _s;
         if (!Active) return "fluid off";
         QualitySpec(out int g, out float span, out int maxSub, out int pCap);
-        return $"fluid on ({Water.FluidQuality.V}: FFT {FftSize}x{FftSize} {(FftReady ? "ready" : "pending")}, "
+        return $"fluid on{(Water.Fluid.V ? "" : " for the materials that ask")} ({Water.FluidQuality.V}: FFT {FftSize}x{FftSize} {(FftReady ? "ready" : "pending")}, "
              + $"NS {NsGridSize}x{NsGridSize} {(NsReady ? "ready" : "pending")}, "
              + $"ripples {g}x{g} over {span:F0}m, edge {MaxEdgeMeters:F2}m, substeps {s.Last.Substeps}/{maxSub}, "
              + $"splashes {(Water.Splashes.V ? $"on/{pCap}" : "off")}, movers {s.MoverCount}/{MaxMovers}, "

@@ -18,7 +18,7 @@ internal static partial class FluidWater
     {
         var check = new Checker(log, "FluidWater.SelfCheck");
         bool wasEnabled = Water.Enabled.V;
-        bool wasFluid = Water.Fluid.V;
+        bool wasFluid = Water.Fluid.V, wasMaterials = Water.FluidMaterials.V;
         string wasQuality = Water.FluidQuality.V;
         string wasArea = Water.Area.V;
         bool wasSplashes = Water.Splashes.V;
@@ -55,6 +55,7 @@ internal static partial class FluidWater
         {
             Water.Enabled.SetTransient(wasEnabled);
             Water.Fluid.SetTransient(wasFluid);
+            Water.FluidMaterials.SetTransient(wasMaterials);
             Water.FluidQuality.SetTransient(wasQuality);
             Water.Area.SetTransient(wasArea);
             Water.Splashes.SetTransient(wasSplashes);
@@ -87,8 +88,11 @@ internal static partial class FluidWater
                   && Water.FluidQuality.RungValue(3) == "High",
             "water.fluid_quality ladders Low/Medium/High/High on effects quality");
 
+        check.Expect(Water.FluidMaterials.Default, "water.fluid_materials defaults on: the module may choose its fluid water");
         Water.Enabled.SetTransient(true);
         Water.Fluid.SetTransient(false);
+        CheckMaterialChoice(check);
+        Water.FluidMaterials.SetTransient(false);
         check.Expect(!Active && !SplashesActive, "Active and SplashesActive are false while water.fluid is off");
         check.Expect(Water.Splashes.ShowIf != null && !Water.Splashes.ShowIf()
                   && Water.WetLens.ShowIf != null && !Water.WetLens.ShowIf()
@@ -96,7 +100,10 @@ internal static partial class FluidWater
                   && Water.Caustics.ShowIf != null && !Water.Caustics.ShowIf()
                   && Water.Foam.ShowIf != null && !Water.Foam.ShowIf()
                   && Water.Clarity.ShowIf != null && !Water.Clarity.ShowIf(),
-            "fluid-dependent water controls stay hidden while water.fluid is off");
+            "fluid-dependent water controls stay hidden while water.fluid and water.fluid_materials are off");
+        Water.FluidMaterials.SetTransient(true);
+        check.Expect(Water.Splashes.ShowIf() && Water.FluidQuality.ShowIf!() && Water.FluidMaterials.ShowIf!(),
+            "fluid-dependent water controls show while the module may choose its fluid water");
         Water.Fluid.SetTransient(true);
         Water.Splashes.SetTransient(true);
         check.Expect(Active && SplashesActive, "Active and SplashesActive turn on live");
@@ -637,6 +644,48 @@ internal static partial class FluidWater
         }
     }
 
+    /// <summary><c>cx_fluid_enable 1</c> simulates that one material with <c>water.fluid</c> off, and changes nothing about
+    /// how it looks; the simulation runs only while such water is in the world, plus the hold.</summary>
+    private static void CheckMaterialChoice(Checker check)
+    {
+        int keepHold = _s.AskHold;
+        MtrDef asks = MtrDef.Parse("texture0 ttd01_water01\nparameter int cx_fluid_enable 1\n"u8, "ttd01_water01");
+        MtrDef shapes = MtrDef.Parse("parameter int cx_fluid_mode 1\n"u8, "calm_pond");
+        MtrDef refused = MtrDef.Parse("parameter int cx_fluid_enable 0\n"u8, "refused");
+        MtrDef optOut = MtrDef.Parse("parameter int cx_fluid_enable 1\nparameter int cx_fluid_mode -1\n"u8, "opt_out");
+        try
+        {
+            Water.FluidMaterials.SetTransient(true);
+            check.Expect(Simulates(asks) && !Simulates(shapes) && !Simulates(refused) && !Simulates(optOut) && !Simulates(null),
+                "with water.fluid off only a cx_fluid_enable 1 material is simulated, and cx_fluid_mode -1 still opts out");
+            ResolveFlow(asks, out Vector4 flow, out Vector4 tune, out _);
+            ResolveFlow(null, out Vector4 flow0, out Vector4 tune0, out _);
+            check.Expect(flow == flow0 && tune == tune0 && ResolveMatter(asks) == WaterMatter,
+                $"cx_fluid_enable alone leaves the water as it looks with no .mtr (flow={flow}, tune={tune})");
+
+            _s.AskHold = 0;
+            NoteAsked(false);
+            check.Expect(!Active, "no asking water in the world leaves the simulation off");
+            NoteAsked(true);
+            check.Expect(Active, "one asking water surface runs the simulation");
+            for (int i = 1; i < AskHoldFrames; i++) NoteAsked(false);
+            check.Expect(Active, "the simulation outlives a rebuild of the draw order");
+            NoteAsked(false);
+            check.Expect(!Active, "...and ends once the hold is spent");
+
+            NoteAsked(true);
+            Water.FluidMaterials.SetTransient(false);
+            check.Expect(!Active && !Simulates(asks), "water.fluid_materials off keeps stock water whatever the module asks");
+            Water.Fluid.SetTransient(true);
+            check.Expect(Active && Simulates(null) && Simulates(asks), "water.fluid on simulates every water");
+            Water.Fluid.SetTransient(false);
+        }
+        finally
+        {
+            _s.AskHold = keepHold;
+        }
+    }
+
     private static void CheckMtrRiverFlow(Checker check)
     {
         // Null/non-fluid MTR defaults to stationary auto mode (zero flow, mode=0, hasFlowMap=0).
@@ -703,10 +752,9 @@ internal static partial class FluidWater
             "both fluid water stages declare the per-material uFlMatter uniform");
         check.Expect(matFs.Contains("uFlMatter.w < 0.0 ? matThick") && matFs.Contains("textureGrad(uTex"),
             "the fluid water fragment stage draws the material's own diffuse texture by the uFlMatter.w weight");
-        check.Expect(matFs.Contains("float seaHue = CxFlSeaHue(waterBase.rgb);")
-                  && matFs.Contains("shallowBody = mix(waterBase.rgb, shallowBody, seaHue);")
-                  && matFs.Contains("mix(murkSigma, mix(pureSigma, biomeSigma, 0.28), seaHue)"),
-            "only blue water is graded to teal: swamp, sewer and rural water keep the diffuse's average colour and stock's even absorption");
+        check.Expect(matFs.Contains("vec3 bodyLit = waterBase.rgb * subsurfaceLight * troughContrast;")
+                  && matFs.Contains("vec3 liquidSigma = vec3(CX_FL_STOCK_SIGMA * stockAlpha / (1.0 - stockAlpha));"),
+            "no water is graded: every surface keeps its diffuse's average colour and stock's even absorption");
 
         // Focus river selection packs nearest flowing box velocity into FluidBlock.River.
         Water.Enabled.SetTransient(true);

@@ -15,9 +15,9 @@ use cx_core::services::dialog::{
 use cx_core::services::nameplate::{
     CardMetrics, CardPartsResult, ChannelStyleSpec, OverridePlacement, PlateMetrics, band_color,
     band_line_visible, bubble_alpha, card_parts, channel_bubbles, channel_style, decay,
-    distance_fade, fade_step, has_content, line_x, measure_card, measure_card_styled,
+    distance_fade, draw_gate, fade_step, has_content, line_x, measure_card, measure_card_styled,
     measure_plate, measure_plate_styled, move_toward, order_by_recency, place, place_override,
-    portrait_end, portrait_top, reaction_color, separate, settle_offset, should_draw,
+    portrait_end, portrait_top, reaches_viewport, reaction_color, separate, settle_offset,
     speaker_prefix_len_u32, speaker_prefixed, split_lines_u16, split_override_u16, tail_points,
     takes_part, to_draw_space,
 };
@@ -139,19 +139,17 @@ pub extern "C" fn cxrs_nameplate_apply_master(on: u8) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_nameplate_should_draw(
+pub extern "C" fn cxrs_nameplate_draw_gate(
     in_game: u8,
     in_world: u8,
     options_open: u8,
     free_cam: u8,
-    cutscene: u8,
 ) -> u8 {
-    u8::from(should_draw(
+    u8::from(draw_gate(
         in_game != 0,
         in_world != 0,
         options_open != 0,
         free_cam != 0,
-        cutscene != 0,
     ))
 }
 
@@ -545,6 +543,18 @@ pub unsafe extern "C" fn cxrs_plate_place(
     if !out_y.is_null() {
         unsafe { *out_y = y };
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_plate_reaches_viewport(
+    anchor_x: f32,
+    anchor_y: f32,
+    w: f32,
+    h: f32,
+    vp_w: f32,
+    vp_h: f32,
+) -> i32 {
+    reaches_viewport(anchor_x, anchor_y, w, h, vp_w, vp_h) as i32
 }
 
 #[unsafe(no_mangle)]

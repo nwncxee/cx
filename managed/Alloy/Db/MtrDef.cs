@@ -52,6 +52,9 @@ public sealed class MtrDef
     /// <summary><c>cx_fluid_surface 1</c>: CX draws this material as a fluid surface whatever it is in vanilla --
     /// a plain or custom-shader material that is not water there (see <c>DrawRecipe.DeclaredWater</c>).</summary>
     public bool FluidSurface;
+    /// <summary><c>cx_fluid_enable 1</c>: this material is simulated even while the player's <c>water.fluid</c> is off
+    /// (<see cref="FluidWater.Simulates"/>). Every other <c>cx_fluid_*</c> line only says how, never whether.</summary>
+    public bool FluidEnable;
     public float FluidViscosity, FluidThickness, FluidClarity = 1f, FluidTexture;
     /// <summary>Optional <c>texture12</c> RG flowmap (<c>RG</c>=dir, <c>B</c>=speed, <c>A</c>=foam mask).</summary>
     public string FluidFlowMap => Textures[12].Equals("null", StringComparison.OrdinalIgnoreCase) ? "" : Textures[12];
@@ -205,6 +208,7 @@ public sealed class MtrDef
             ["cx_fluid_flow_space"] = (1, true, static (m, v) => m.FluidFlowSpace = RustHost.P18SaMtrSanitizeIntParam(v[0], true, m.FluidFlowSpace)),
             ["cx_fluid_mode"] = (1, true, static (m, v) => m.FluidMode = RustHost.P18SaMtrSanitizeIntParam(v[0], true, m.FluidMode)),
             ["cx_fluid_surface"] = (1, true, static (m, v) => m.FluidSurface = RustHost.P18SaMtrSanitizeIntParam(v[0], true, 0) > 0),
+            ["cx_fluid_enable"] = (1, true, static (m, v) => m.FluidEnable = RustHost.P18SaMtrSanitizeIntParam(v[0], true, 0) > 0),
             ["cx_fluid_turbulence"] = (1, true, static (m, v) => { m.HasFluidTurbulence = true; m.FluidTurbulence = v[0]; }),
             ["cx_fluid_foam"] = (1, true, static (m, v) => { m.HasFluidFoam = true; m.FluidFoam = v[0]; }),
             ["cx_fluid_viscosity"] = (1, true, static (m, v) => { m.HasFluidViscosity = true; m.FluidViscosity = v[0]; }),
