@@ -19,7 +19,7 @@ public sealed unsafe partial class AlloyRenderer
         int keepStart = _clsStart[waterCls];
         int keepEnd = _clsEnd[waterCls];
         bool wasEnabled = Water.Enabled.V;
-        bool wasFluid = Water.Fluid.V;
+        bool wasFluid = Water.Fluid.V, wasMaterials = Water.FluidMaterials.V;
         bool wasWetLens = Water.WetLens.V;
         try
         {
@@ -142,9 +142,14 @@ public sealed unsafe partial class AlloyRenderer
             check.Expect(VkFluidWaterSurfaceFailed && !string.IsNullOrEmpty(Water.Fluid.Note?.Invoke()),
                 "Water.Fluid.Note surfaces a latched fluid water surface shader failure");
             Water.Fluid.SetTransient(false);
+            Water.FluidMaterials.SetTransient(false);
             VkFluidWaterOnToggle();
             check.Expect(VkFluidWaterSurfaceFailed && _vkFluid.FftFailed,
-                "VkFluidWaterOnToggle while fluid is off leaves latched failure flags intact");
+                "VkFluidWaterOnToggle while water.fluid and water.fluid_materials are off leaves latched failure flags intact");
+            check.Expect(Water.FluidMaterials.Note?.Invoke() == null, "water.fluid_materials has no failure note while it is off");
+            Water.FluidMaterials.SetTransient(true);
+            check.Expect(!string.IsNullOrEmpty(Water.FluidMaterials.Note?.Invoke()),
+                "water.fluid_materials surfaces the latched shader failure while water.fluid is off");
             Water.Fluid.SetTransient(true);
             VkFluidWaterOnToggle();
             check.Expect(!VkFluidWaterSurfaceFailed && !_vkFluid.FftFailed && !_vkFluid.NsFailed && !_vkFluid.SimFailed && !_vkFluid.PartFailed
@@ -173,6 +178,7 @@ public sealed unsafe partial class AlloyRenderer
             _clsEnd[waterCls] = keepEnd;
             Water.Enabled.SetTransient(wasEnabled);
             Water.Fluid.SetTransient(wasFluid);
+            Water.FluidMaterials.SetTransient(wasMaterials);
             Water.WetLens.SetTransient(wasWetLens);
             FluidWater.Reset();
         }
@@ -252,6 +258,7 @@ public sealed unsafe partial class AlloyRenderer
         int keepEnd = _clsEnd[waterCls];
         int keepOrder0 = _order[0], keepOrder1 = _order[1];
         string keepQuality = Water.FluidQuality.V;
+        bool keepFluid = Water.Fluid.V;
         DbId worldScene = default, objA = default, objB = default, partA = default, partB = default;
         Mdl.ModelDef? model = null;
         int slotA = -1, slotB = -1;
@@ -327,6 +334,12 @@ public sealed unsafe partial class AlloyRenderer
             _order[1] = slotB;
             _recTid[slotA] = 0;
             _recTid[slotB] = 0;
+
+            Water.Fluid.SetTransient(false);
+            VkFluidComputeSubdivGeomSig(st, out int nStock);
+            check.Expect(nStock == 0 && !VkFluidAnyMaterialAsks(),
+                $"with water.fluid off, water whose material does not ask for the simulation stays stock (got {nStock})");
+            Water.Fluid.SetTransient(true);
 
             ulong sig0 = VkFluidComputeSubdivGeomSig(st, out int n0);
             check.Expect(n0 == 2, $"geometry signature collected both water slots (got {n0})");
@@ -427,6 +440,7 @@ public sealed unsafe partial class AlloyRenderer
         finally
         {
             Water.FluidQuality.SetTransient(keepQuality);
+            Water.Fluid.SetTransient(keepFluid);
             _clsStart[waterCls] = keepStart;
             _clsEnd[waterCls] = keepEnd;
             _order[0] = keepOrder0;
@@ -1182,6 +1196,19 @@ public sealed unsafe partial class AlloyRenderer
                              && a.ObsCandWaterEnd == 1 && st.ObsStaticCands[0].Slot == slot;
             check.Expect(StaticDbSetGen == genBefore && StaticBoxGen == boxGenBefore && movedToWater,
                 $"StaticKeyGen/WaterOwnClock rebuilds ObsStaticCands into water slice and admits fluid-owned AuroraOne water (opaqueEnd={a.ObsCandOpaqueEnd}, waterEnd={a.ObsCandWaterEnd})");
+
+            // Phase 3: stock water beside water that asked for the simulation is no part of its map.
+            _oDst[slot] = Issue.AuroraOneMinusSrcAlpha;
+            FluidWater.ClearFluidOwned();
+            Water.FluidMaterials.SetTransient(true);
+            Water.Fluid.SetTransient(false);
+            VkFluidEnsureObsStaticCands(st);
+            int stockCands = a.ObsCandWaterEnd;
+            Water.Fluid.SetTransient(true);
+            _orderSort.StaticKeyGen++;
+            VkFluidEnsureObsStaticCands(st);
+            check.Expect(stockCands == 0 && a.ObsCandWaterEnd == 1,
+                $"stock water enters the obstacle map under water.fluid only (materials only={stockCands}, water.fluid={a.ObsCandWaterEnd})");
         }
         finally
         {

@@ -3,7 +3,7 @@
 !!! info "Good to know first"
     Requires **Alloy** (Vulkan renderer). Fluid simulation is **off by default** and replaces NWN:EE's stock water pass cleanly when toggled on — leaving custom `sample_framebuffer 2` content shaders untouched.
 
-    **A material cannot switch it on.** `cx_fluid_*` lines in an `.mtr` and rows in `cx_water.2da` only say *how* a surface is simulated; nothing is simulated until `water.fluid` is on — set by the player, by an area variable (`cx.water.fluid`), or by a server. See [Controlling fluid water per area or server](#controlling-fluid-water-per-area-or-server).
+    **One line switches it on.** `parameter int cx_fluid_enable 1` in a water's `.mtr` simulates that water for every CX player, with no script, server, or setting. Every other `cx_fluid_*` line and the rows in `cx_water.2da` only say *how* a surface is simulated. `water.fluid` — set by the player, by an area variable (`cx.water.fluid`), or by a server — simulates all water, marked or not. See [Controlling fluid water per area or server](#controlling-fluid-water-per-area-or-server).
 
 **Fluid Simulation** brings GPU-driven fluid physics and modern water optics to existing NWN:EE areas under Alloy.
 
@@ -13,7 +13,7 @@ Currently, **Water** is the first simulated fluid type. A water material can be 
 
 ## Water
 
-When **Fluid water simulation** (`water.fluid`) is enabled, Alloy replaces stock water planes with a multi-stage Vulkan compute and subdivided-mesh simulation:
+When **Fluid water simulation** (`water.fluid`) is enabled, or the water's own `.mtr` says `cx_fluid_enable 1`, Alloy replaces stock water planes with a multi-stage Vulkan compute and subdivided-mesh simulation:
 
 - **Wind-driven 3D ocean swells:** A dual-cascade 256×256 JONSWAP GPU FFT ocean spectrum drives real 3D wave displacement, grazing Fresnel reflections, sunlit crests, and breaking whitecaps with wind-stretched foam trails. Swell height and direction follow the area's live wind automatically.
 - **The tileset's own water colour:** Water is the average colour of its diffuse texture, as in stock water, from above and from below. Nothing is graded: a blue sea, a brown swamp and a green sewer all stay as their author painted them, and hide the bed as much as the texture's alpha says.
@@ -34,7 +34,8 @@ All fluid water settings live under **`/settings` → Graphics → Environment �
 
 | Key | Label | Kind | Default | Tier | What it does |
 | --- | --- | --- | --- | --- | --- |
-| `water.fluid` | Fluid water simulation | Toggle | `off` | User | Replaces stock water with the GPU fluid water simulation. Off restores stock water immediately. |
+| `water.fluid` | Fluid water simulation | Toggle | `off` | User | Replaces stock water with the GPU fluid water simulation. Off restores stock water immediately, except where a material says `cx_fluid_enable 1`. |
+| `water.fluid_materials` | Fluid water chosen by the module | Toggle | `on` | User | Simulates the water whose `.mtr` says `cx_fluid_enable 1` while `water.fluid` is off. Off keeps stock water there too. |
 | `water.fluid_quality` | Fluid simulation detail | Dropdown | `Medium` (`Low` / `Medium` / `High`) | Advanced | Sets ripple clipmap resolution/span, solver substeps, splash particle cap, and mesh subdivision density. Follows `quality.effects`. |
 | `water.splashes` | Water splashes & spray | Toggle | `on` | User | GPU ballistic droplets, shore spray, and landing puddles from wading, waves, and spells. |
 | `water.wet_lens` | Underwater wet-lens droplets | Toggle | `on` | User | Water droplets and runoff streaks on the camera lens for a few seconds after surfacing from underwater. |
@@ -101,6 +102,7 @@ NWN tilesets do not store river flow vectors in tile geometry, so river currents
 
 | Parameter | Syntax / Range | Default | What it does |
 | --- | --- | --- | --- |
+| `cx_fluid_enable` | `parameter int cx_fluid_enable <0\|1>` | `0` | `1` simulates this water even while the player's `water.fluid` is off, along with the waterfall sheets that drop into it. Water beside it that does not ask stays stock. On its own it changes nothing about how the simulated water looks. `cx_fluid_mode -1` still opts out. |
 | `cx_fluid_flow` | `parameter float cx_fluid_flow <dx> <dy>` or `<dx> <dy> <speed>` | `0 0 0` | Flow vector in m/s (`0`–`8` m/s). With 2 floats, vector length is speed; with 3 floats, `<dx> <dy>` is normalized and `<speed>` sets m/s. |
 | `cx_fluid_flow_space` | `parameter int cx_fluid_flow_space <0..3>` | `0` (`channel`) | `0` = automatic GPU 2D Laplace channel streamlines using `<dx> <dy>` as the global downstream bias (bends around corners with zero tile-rotation seams); `1` = mesh-local XY; `2` = fixed world XY; `3` = UV ribbon space (`dP/du`, `dP/dv`). |
 | `cx_fluid_mode` | `parameter int cx_fluid_mode <-1..4>` | `0` (`auto`) | `-1` = `opt-out` (skips fluid simulation and keeps stock rendering); `0` = `auto` (basin-openness gated: narrow channels run river flow, river mouths blend smoothly into harbor swells, and open harbors/seas stop reading river-specific data and heave with 3D ocean waves); `1` = `calm` (flat mirror-calm pool/fountain); `2` = `river` (forces glassy flowing river everywhere regardless of basin width); `3` = `ocean` (forces full FFT ocean swells regardless of basin width); `4` = `waterfall` (forces waterfall curtain and plunge-pool integration). |
@@ -129,7 +131,7 @@ parameter float cx_fluid_viscosity 0.9
 parameter float cx_fluid_thickness 1.0
 ```
 
-The fluid surface takes its colour from the material's diffuse texture: its average hue by default, the texture itself with `cx_fluid_texture` or `cx_fluid_thickness` (see [Drawing the material's own texture](#drawing-the-materials-own-texture)). When the player has `water.fluid` off, CX draws such a material as its regular (non-simulated) water, not with the custom shader. `cx_fluid_mode -1` still opts a material out entirely. A shader pair that another material uses with `sample_framebuffer 2` keeps drawing as that hosted shader, so give a fluid surface a pair of its own or none.
+The fluid surface takes its colour from the material's diffuse texture: its average hue by default, the texture itself with `cx_fluid_texture` or `cx_fluid_thickness` (see [Drawing the material's own texture](#drawing-the-materials-own-texture)). When the player has `water.fluid` off and the material does not say `cx_fluid_enable 1`, CX draws such a material as its regular (non-simulated) water, not with the custom shader. `cx_fluid_mode -1` still opts a material out entirely. A shader pair that another material uses with `sample_framebuffer 2` keeps drawing as that hosted shader, so give a fluid surface a pair of its own or none.
 
 #### Drawing the material's own texture
 
@@ -142,6 +144,13 @@ Plain water only borrows the average colour of its diffuse texture, the way stoc
 - Left out, it follows `cx_fluid_thickness`. Write `cx_fluid_texture 0` to keep a thick liquid as a flat tint.
 
 #### Example `.mtr` recipes
+
+**Simulate a tileset's water, nothing else changed** (`ttr01_water01.mtr`, named after the water's texture):
+
+```text
+texture0 ttr01_water01
+parameter int cx_fluid_enable 1
+```
 
 **Lava or slime: the material's own texture, flowing, opaque, slow to heave:**
 
@@ -204,7 +213,7 @@ parameter int cx_fluid_mode 2
 
 ### Wave buoyancy and floating placeables (`CxBuoyancy`, `placeables.2da`, `cx_water.2da`)
 
-When `water.fluid` is enabled, simulated waves gently lift and rock supported objects without altering their gameplay coordinates or walkmeshes:
+Simulated waves gently lift and rock supported objects without altering their gameplay coordinates or walkmeshes:
 
 - **Creatures:** When baseline water elevation (`WaterZ`, independent of momentary wave height) exceeds **75%** of a creature's high-water standing height, vertical bobbing ramps smoothly from `0` to full strength at **95%**. Creatures bob strictly vertically (no pitch or roll) and are hard-clamped against the ground so wave troughs never push feet beneath the terrain (dipping below zero only by whatever clearance a swim animation lifts the mesh above ground).
 - **Placeables:** Waterline-touching static and dynamic placeables (never tileset geometry, doors, or VFX) sample a 5-point wave height and chord slope across their footprint, bobbing vertically and gently pitching/rolling (up to `±0.26 rad`) around their waterline pivot. Up to 128 objects are tracked simultaneously, prioritizing creatures over placeables.
@@ -239,8 +248,9 @@ DEFAULT: ****
 
 ### Controlling fluid water per area or server
 
-`water.fluid` is off by default and no `.mtr` or `cx_water.2da` turns it on. To show fluid water without asking each player to tick **Fluid water simulation**:
+`water.fluid` is off by default. To show fluid water without asking each player to tick **Fluid water simulation**:
 
+- **In the content itself (preferred):** Put `parameter int cx_fluid_enable 1` in the `.mtr` of each water material you ship. It works the same on a server, in single player, and when a toolset test-runs the module. Players can opt out with `water.fluid_materials`.
 - **Single-player / local modules:** Set the area local variable `cx.water.fluid` (`int`) to `1` in the toolset — no script needed. Others: `cx.water.clarity` (`float`), `cx.water.foam` (`float`), `cx.water.caustics` (`float`), or `cx.water.area` (`string`: template resref for `cx_water.2da`).
 - **Multiplayer servers:** Send `water.*` policy keys via `cx_policy` (NWScript) or `PolicySet` (C# / Anvil) — `water.fluid=1` to switch it on, and for example `water.clarity=0.45` in a murky swamp, `water.clarity=1.8` in a clear tropical cove, or `water.area=ar_template` inside an instanced area created via `CreateArea`/`CopyArea`. Leave `water.fluid_quality` unlocked for the player's GPU. See [Holdable Settings Reference](../server/holdable-settings.md).
 

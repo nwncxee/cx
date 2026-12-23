@@ -8,12 +8,14 @@ namespace CX.Alloy;
 internal static class Water
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, Fluid, Splashes, WetLens, ForceBuoyancy;
+    internal static readonly Knob<bool> Enabled, Fluid, FluidMaterials, Splashes, WetLens, ForceBuoyancy;
     internal static readonly Knob<string> FluidQuality, Area;
     internal static readonly Knob<float> Caustics, Foam, Clarity, ForceBuoyancyLevel;
 
     /// <summary>The <see cref="FluidQuality"/> dropdown values, cheapest first.</summary>
     internal static readonly string[] QualityLevels = ["Low", "Medium", "High"];
+
+    private const string SurfaceFailedNote = "Fluid water shader failed to build — falling back to stock water (see cx.log).";
 
     static Water()
     {
@@ -25,15 +27,21 @@ internal static class Water
         G.Status = Describe;
 
         Fluid = G.Toggle("fluid", "Fluid water simulation", false, Tier.User, Effect.Live,
-            help: "Replaces stock water with GPU shallow-water fluid simulation: physical waves, shore foam, refracted seabed caustics, subsurface scattering, wakes, and splashes. Off keeps stock water.",
+            help: "Replaces stock water with GPU shallow-water fluid simulation: physical waves, shore foam, refracted seabed caustics, subsurface scattering, wakes, and splashes. Off keeps stock water, except where the module marks its water as fluid.",
             changed: AlloyRenderer.VkFluidWaterOnToggle)
             .AllowServer();
         Fluid.Note = static () => !Fluid.V ? null
             : AlloyRenderer.VkFluidWaterSurfaceFailed
-                ? "Fluid water shader failed to build — falling back to stock water (see cx.log)."
+                ? SurfaceFailedNote
             : AlloyGate.Alloy && PartTable.BumpyWaterResolved && !PartTable.BumpyWaterOn
                 ? "NWN's Shiny Water option is off — classic water tiles will not use fluid simulation."
             : null;
+        FluidMaterials = G.Toggle("fluid_materials", "Fluid water chosen by the module", true, Tier.User, Effect.Live,
+            help: "Simulates the water a module marks as fluid in its material files, even while Fluid water simulation is off. Off keeps stock water there too.",
+            changed: AlloyRenderer.VkFluidWaterOnToggle)
+            .AllowServer();
+        FluidMaterials.ShowIf = static () => !Fluid.V;
+        FluidMaterials.Note = static () => !Fluid.V && FluidMaterials.V && AlloyRenderer.VkFluidWaterSurfaceFailed ? SurfaceFailedNote : null;
         FluidQuality = G.Dropdown("fluid_quality", "Fluid simulation detail", QualityLevels, "Medium",
             tier: Tier.Advanced, effect: Effect.Live,
             help: "Grid resolution, solver substeps, and splash particle budget for simulated fluid water.")
@@ -70,7 +78,7 @@ internal static class Water
             changed: FluidWater.OnAreaAliasChanged)
             .AllowServer();
 
-        static bool FluidOn() => Fluid.V;
+        static bool FluidOn() => Fluid.V || FluidMaterials.V;
         FluidQuality.ShowIf = FluidOn;
         Splashes.ShowIf = FluidOn;
         WetLens.ShowIf = FluidOn;
@@ -78,7 +86,7 @@ internal static class Water
         Foam.ShowIf = FluidOn;
         Clarity.ShowIf = FluidOn;
         ForceBuoyancy.ShowIf = FluidOn;
-        ForceBuoyancyLevel.ShowIf = static () => Fluid.V && ForceBuoyancy.V;
+        ForceBuoyancyLevel.ShowIf = static () => FluidOn() && ForceBuoyancy.V;
     }
 
     private static string Describe()

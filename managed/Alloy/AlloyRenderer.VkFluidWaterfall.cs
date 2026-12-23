@@ -349,7 +349,7 @@ public sealed unsafe partial class AlloyRenderer
                 int slot = _order[k];
                 if (_oTri[slot] == IntPtr.Zero || !DbSlot(slot) || _gate[slot].EnrollGen == 0) continue;
                 int recipe = _oDbRecipe[slot];
-                if (isWaterClass && VkWaterIsHostedContent(DrawRecipe.Feat(recipe))) continue;
+                if (isWaterClass && (VkWaterIsHostedContent(DrawRecipe.Feat(recipe)) || !FluidWater.Simulates(DrawRecipe.Mtr(recipe)))) continue;
                 if (!isWaterClass && ShaderFeatures.IsContent(DrawRecipe.Feat(recipe))) continue;
                 int part = _oDbPart[slot];
                 if (!SceneDb.Parts.LiveAt(part) || !SceneDb.PartEnabled[part] || SceneDb.PartMerged[part]) continue;
