@@ -1143,6 +1143,8 @@ arena	full: a loose block, twice	-1 -1, remembered -1
 arena	full: a lit bind	False -1 -1
 arena	full: a bind the world pass gathers	False, 0 gathered
 arena	rewound: the same bind	True 0 1024
+bind	native passes, the sky's block	u7=vk sky block; u2=ENGINE; u4=arena 10752+288; t32=vk stand-in 3D / smp Linear/Linear/None/Clamp; i0=vk stage cx_oracle_table cxTable
+bind	native passes, the sky's block @scalar	u7=vk sky block; u2=ENGINE; u4=arena 4096+288; t32=vk stand-in 3D / smp Linear/Linear/None/Clamp; i0=vk stage cx_oracle_table cxTable
 unset	members no recorded state fills	uFrame uLocalSoftWorld uMine uMsaa uMyBias uMyInvVp uOitDim
 members	Fullbright, on	uTimeOfDay uLodBias uNow uAreaWind uAreaFlags uCamPos uPlayerPos uCamFocus uVP uViz uSkyFog uTint uDisplayBlend uFogParams uFogColor uFogSky uFogSkyColor uFogSun uFogSunColor uFogOrigin uVFog uVFogVp uEyePos uOit uOitDim
 fill	Fullbright, on	400 bd6fb75ac7c855f7	400 bd6fb75ac7c855f7	Fullbright, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 447e 0 8a31 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a 0 0
@@ -1783,3 +1785,5 @@ fill	author's shadow record, off	304 4bd8dda5db88e18d	304 4bd8dda5db88e18d	autho
 fill	author's unlit, capture	192 6873bf55d9ffa368	192 6873bf55d9ffa368	author's unlit, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 0 0 0 8a31 0
 fill	unlit, another texture	400 bd6fb75ac7c855f7	400 bd6fb75ac7c855f7	Fullbright, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 447e 0 8a31 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a 0 0
 fill	lit, another texture	1008 1bf90b1f7469fe2d	1008 1bf90b1f7469fe2d	Lit, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a cf5b d5e3 f7c1 fb5e 5ba0 d18c 447e 0 0 67ab 26b2 0 264e 0 0 67ab fa42 2594 0 67ab d0cb 0 0 2594 0 0 1831 e2fb 67ab 0 0 fc7d b40e 3d13 3989 5fe7 e00e 6d62 03d4 1962 c3b8 b36c 0b02 0927 2a8b 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
+members	native passes, the sky's block	uTimeOfDay uLodBias uNow uAreaWind uAreaFlags uCamPos uPlayerPos uCamFocus uFogParams uFogColor uFogSky uFogSkyColor uFogSun uFogSunColor uFogOrigin uVFog uVFogVp uEyePos cxFrame
+fill	native passes, the sky's block	288 26f9f77301641a55	288 26f9f77301641a55	native passes, the sky's block	08a1 bd18 8902 3e22 44b3 720a 3fff 9581 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a 8696

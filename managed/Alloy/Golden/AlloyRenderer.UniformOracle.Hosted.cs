@@ -24,6 +24,7 @@ public sealed unsafe partial class AlloyRenderer
         OracleTextureStates(r);
         OracleArena(r);
         OracleReuse(r);
+        OracleSkyPass(r);
     }
 
     /// <summary><paramref name="text"/> as the renderer would hold it once built.</summary>
@@ -201,8 +202,40 @@ public sealed unsafe partial class AlloyRenderer
                 imageStore(cxBand, ivec2(gl_GlobalInvocationID.xy), textureLod(cxVolume, vec3(0.5), 2.0) * moduleTimeIntoTransition);
             }
             """,
+        "cx_oracle_table" => """
+            #pragma cx_image cxTable tex2d 16 16 rgba16f
+            #pragma cx_pass frame oracle_table cxTable
+            uniform sampler2D cxTable;
+            void main() { gl_FragColor = texture(cxTable, vec2(0.5)); }
+            """,
+        // the sky engine's block, declared through a macro as the sky engine's own passes declare it
+        "oracle_table" => """
+            #define ORACLE_SKY layout(std140, binding = 7) uniform CxSky { vec4 cxSkyV[261]; }
+            ORACLE_SKY;
+            layout(local_size_x = 8, local_size_y = 8) in;
+            layout(rgba16f) uniform image2D cxTable;
+            uniform int cxFrame;
+            void main() { imageStore(cxTable, ivec2(gl_GlobalInvocationID.xy), cxSkyV[3] * float(cxFrame) * moduleTimeIntoTransition); }
+            """,
         _ => null,
     };
+
+    /// <summary>A native stage whose pass reads the sky engine's block beside the engine's and its own.</summary>
+    private static void OracleSkyPass(OracleRun r) => HostedFixture.Over(OracleNativeText, () =>
+    {
+        using UniformPins pins = OraclePins(r, OracleStates[0]);
+        pins.Hold(_frameSeq, v => _frameSeq = v, OracleFrame);
+        VkArenaRewind();
+        int stage = StageResources.Declare("cx_oracle_table", r.Log);
+        Matrix4x4 vp = r.Vp;
+        StageResources.NoteView(r.Viewport, &vp, _eyePos);
+        StageResources.Use(stage);
+        const string Name = "native passes, the sky's block";
+        OracleSet(r, Name, cl => r.To.Taps(Name, () => StageResources.VkRun(r.Vk, cl, r.Viewport, capturing: false, r.Log)));
+        StageResources.Fail(stage, "the oracle stands it down", null);
+        VkArenaRewind();
+        return 0;
+    });
 
     private static void OracleNativeStage(OracleRun r) => HostedFixture.Over(OracleNativeText, () =>
     {
