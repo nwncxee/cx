@@ -1531,8 +1531,8 @@ fill	fluid falls, on #2	736 da5ae236f801d9cc	736 da5ae236f801d9cc	WaterFluid, on
 fill	fluid falls, on #3	736 e3c984e40a55c813	736 e3c984e40a55c813	WaterFluid, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 0 dc66 c709 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a cf5b d5e3 f7c1 d101 0594 5545 67ab 447e 0 2594 0 0 0 0 0 0 6662 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 members	fluid splashes, on	uTimeOfDay uLodBias uNow uAreaWind uAreaFlags uCamPos uPlayerPos uCamFocus uFogParams uFogColor uFogSky uFogSkyColor uFogSun uFogSunColor uFogOrigin uVFog uVFogVp uEyePos uKeyholeDia uKeyholeCam uPixel uVP uView uCamRight uCamUp uLocalCubes uLocalSoftWorld uLocalMedia uLightOcc uMaterial uLmMovers uNearFar
 fill	fluid splashes, on	544 f80a14192d5c963c	544 f80a14192d5c963c	fluid splashes, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a cf5b d5e3 f7c1 19bc d101 e682 2ddd 2594 0 0 0 0 0 5545
-members	fluid lens, on	uInvVp uEye uNearFar uUnderParams uUnderCamRight uUnderCamUp
-fill	fluid lens, on	144 90e3af47438d9083	144 90e3af47438d9083	fluid lens, on	e8c2 720a 5545 3991 e682 2ddd
+members	fluid lens, on	uInvVp uEye uNearFar uUnderParams uUnderTint uUnderCamRight uUnderCamUp
+fill	fluid lens, on	160 a8102a42bfdcd80c	160 a8102a42bfdcd80c	fluid lens, on	e8c2 720a 5545 3991 5791 e682 2ddd
 members	lightmap coverage, on	uBakeLight uBakeColor uBakeMode uBakeCube uLocalCubes uLocalMedia uLightOcc uMaterial uLmMovers
 fill	lightmap coverage, on	96 22224e732d3a3e4d	96 22224e732d3a3e4d	lightmap coverage, on	bbde d4ef 0 2594 0 0 0 0 0
 fill	lightmap light, on	96 dffab8c6807ec877	96 dffab8c6807ec877	lightmap coverage, on	bbde d4ef 67ab 2594 7aa8 0 0 0 0
@@ -1555,7 +1555,7 @@ fill	fluid water, off #3	736 16c8e13d7faabeaa	736 16c8e13d7faabeaa	WaterFluid, o
 fill	fluid falls, off	736 16c8e13d7faabeaa	736 16c8e13d7faabeaa	WaterFluid, on	0 0 1613 0 0 0 0 0 19bc 0 dc66 c709 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a 0 0 f7c1 d101 0594 5545 0 c245 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 fill	fluid falls, off #2	736 29b16f518d9792a6	736 29b16f518d9792a6	WaterFluid, on	0 0 1613 0 0 0 0 0 19bc b6b7 907f 5891 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a 0 0 f7c1 d101 0594 5545 0 c245 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 fill	fluid falls, off #3	736 16c8e13d7faabeaa	736 16c8e13d7faabeaa	WaterFluid, on	0 0 1613 0 0 0 0 0 19bc 0 dc66 c709 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a 0 0 f7c1 d101 0594 5545 0 c245 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
-fill	fluid lens, off	144 98fb0e0a422ab031	144 98fb0e0a422ab031	fluid lens, on	e8c2 720a 5545 0 e682 2ddd
+fill	fluid lens, off	160 eaacf17d5b2de53f	160 eaacf17d5b2de53f	fluid lens, on	e8c2 720a 5545 0 5791 e682 2ddd
 fill	lightmap coverage, off	96 22224e732d3a3e4d	96 22224e732d3a3e4d	lightmap coverage, on	bbde d4ef 0 2594 0 0 0 0 0
 fill	lightmap light, off	96 dffab8c6807ec877	96 dffab8c6807ec877	lightmap coverage, on	bbde d4ef 67ab 2594 7aa8 0 0 0 0
 fill	lightmap encode, off	48 9c05398b329cf9e3	48 9c05398b329cf9e3	lightmap encode, on	9d9f bd2d 47e4
@@ -1577,7 +1577,7 @@ fill	fluid falls, oit	736 e3c984e40a55c813	736 e3c984e40a55c813	WaterFluid, on	0
 fill	fluid falls, oit #2	736 da5ae236f801d9cc	736 da5ae236f801d9cc	WaterFluid, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc b6b7 907f 5891 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a cf5b d5e3 f7c1 d101 0594 5545 67ab 447e 0 2594 0 0 0 0 0 0 6662 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	fluid falls, oit #3	736 e3c984e40a55c813	736 e3c984e40a55c813	WaterFluid, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 0 dc66 c709 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a cf5b d5e3 f7c1 d101 0594 5545 67ab 447e 0 2594 0 0 0 0 0 0 6662 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	fluid splashes, oit	544 f80a14192d5c963c	544 f80a14192d5c963c	fluid splashes, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a cf5b d5e3 f7c1 19bc d101 e682 2ddd 2594 0 0 0 0 0 5545
-fill	fluid lens, oit	144 90e3af47438d9083	144 90e3af47438d9083	fluid lens, on	e8c2 720a 5545 3991 e682 2ddd
+fill	fluid lens, oit	160 a8102a42bfdcd80c	160 a8102a42bfdcd80c	fluid lens, on	e8c2 720a 5545 3991 5791 e682 2ddd
 fill	lightmap coverage, oit	96 22224e732d3a3e4d	96 22224e732d3a3e4d	lightmap coverage, on	bbde d4ef 0 2594 0 0 0 0 0
 fill	lightmap light, oit	96 dffab8c6807ec877	96 dffab8c6807ec877	lightmap coverage, on	bbde d4ef 67ab 2594 7aa8 0 0 0 0
 fill	lightmap encode, oit	48 9c05398b329cf9e3	48 9c05398b329cf9e3	lightmap encode, on	9d9f bd2d 47e4
@@ -1599,7 +1599,7 @@ fill	fluid falls, indoors	736 2db0789bd9cc6440	736 2db0789bd9cc6440	WaterFluid, 
 fill	fluid falls, indoors #2	736 5b482c80f03ebf1b	736 5b482c80f03ebf1b	WaterFluid, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc b6b7 907f 5891 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a cf5b d5e3 f7c1 d101 0594 5545 67ab 447e 0 2594 0 0 0 0 0 0 6662 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	fluid falls, indoors #3	736 2db0789bd9cc6440	736 2db0789bd9cc6440	WaterFluid, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 0 dc66 c709 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a cf5b d5e3 f7c1 d101 0594 5545 67ab 447e 0 2594 0 0 0 0 0 0 6662 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	fluid splashes, indoors	544 3e16fb51aeb2b762	544 3e16fb51aeb2b762	fluid splashes, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a cf5b d5e3 f7c1 19bc d101 e682 2ddd 2594 0 0 0 0 0 5545
-fill	fluid lens, indoors	144 90e3af47438d9083	144 90e3af47438d9083	fluid lens, on	e8c2 720a 5545 3991 e682 2ddd
+fill	fluid lens, indoors	160 a8102a42bfdcd80c	160 a8102a42bfdcd80c	fluid lens, on	e8c2 720a 5545 3991 5791 e682 2ddd
 fill	lightmap coverage, indoors	96 22224e732d3a3e4d	96 22224e732d3a3e4d	lightmap coverage, on	bbde d4ef 0 2594 0 0 0 0 0
 fill	lightmap light, indoors	96 dffab8c6807ec877	96 dffab8c6807ec877	lightmap coverage, on	bbde d4ef 67ab 2594 7aa8 0 0 0 0
 fill	lightmap encode, indoors	48 9c05398b329cf9e3	48 9c05398b329cf9e3	lightmap encode, on	9d9f bd2d 47e4
