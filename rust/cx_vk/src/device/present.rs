@@ -270,7 +270,8 @@ fn take_screen(sh: &Shared, b: &mut Backend) -> Outcome<ImageId> {
     if clamp_i32(s.extent.width) != w || clamp_i32(s.extent.height) != h || !window_readable(b) {
         return Ok(b.dev.swap.spare);
     }
-    let Some(idx) = acquire(sh, b)? else { return Ok(b.dev.swap.spare) };
+    // one round: with no image in time the frame goes to the spare, and the present asks again
+    let Some(idx) = acquire(sh, b, 1)? else { return Ok(b.dev.swap.spare) };
     let Some(&id) = b.dev.swap.ids.get(idx) else { return Ok(b.dev.swap.spare) };
     b.dev.swap.index = idx as i32;
     Ok(id)
@@ -283,8 +284,9 @@ fn window_readable(b: &Backend) -> bool {
 }
 
 /// The next window image into the next acquire semaphore, once the submit that last waited that semaphore has
-/// finished. `None` (logged) when the window gave none.
-fn acquire(sh: &Shared, b: &mut Backend) -> Outcome<Option<usize>> {
+/// finished, asked for up to `rounds` times while it only times out (a timed-out acquire leaves the semaphore as it
+/// was). `None` (logged) when the window gave none.
+fn acquire(sh: &Shared, b: &mut Backend, rounds: u32) -> Outcome<Option<usize>> {
     // An earlier acquire no submit waited (its wait-out failed, or the window went under it) still owes its
     // semaphore a wait: taking the next ring slot now would forget it and later acquire into a signalled one.
     if sync::acquire_pending(b) {
@@ -307,7 +309,7 @@ fn acquire(sh: &Shared, b: &mut Backend) -> Outcome<Option<usize>> {
         return Ok(None);
     };
     let t0 = monotonic_ticks();
-    let mut r = acquire_next(sh, b, sem);
+    let mut r = acquire_next(sh, b, sem, rounds);
     if r == Err(vk::Result::ERROR_OUT_OF_DATE_KHR) {
         b.dev.swap.stale = true;
         let (mode, w, h) = {
@@ -318,7 +320,7 @@ fn acquire(sh: &Shared, b: &mut Backend) -> Outcome<Option<usize>> {
             timing::note_acquire_wait(b, vk_ticks_to_ms(monotonic_ticks() - t0, tick_frequency()));
             return Ok(None);
         }
-        r = acquire_next(sh, b, sem);
+        r = acquire_next(sh, b, sem, rounds);
     }
     timing::note_acquire_wait(b, vk_ticks_to_ms(monotonic_ticks() - t0, tick_frequency()));
     let idx = match r {
@@ -331,6 +333,7 @@ fn acquire(sh: &Shared, b: &mut Backend) -> Outcome<Option<usize>> {
         Err(e) => {
             if e == vk::Result::TIMEOUT {
                 stall::say_stall(sh, b, None, 0);
+                b.dev.stall.gave_up |= rounds > 1;
             }
             b.faults.note(Refusal::Driver, format_args!("Present: vkAcquireNextImageKHR returned {e:?}"));
             return Ok(None);
@@ -350,16 +353,30 @@ fn acquire(sh: &Shared, b: &mut Backend) -> Outcome<Option<usize>> {
     Ok(Some(idx))
 }
 
-/// `vkAcquireNextImageKHR` on the live chain into `sem`.
-fn acquire_next(sh: &Shared, b: &Backend, sem: vk::Semaphore) -> Result<(u32, bool), vk::Result> {
+/// `vkAcquireNextImageKHR` on the live chain into `sem`, up to `rounds` times.
+fn acquire_next(sh: &Shared, b: &mut Backend, sem: vk::Semaphore, rounds: u32) -> Result<(u32, bool), vk::Result> {
     let Some(sc) = sh.gpu.ext.swapchain.as_ref() else { return Err(vk::Result::ERROR_EXTENSION_NOT_PRESENT) };
     let chain = b.dev.swap.swapchain;
     if chain == vk::SwapchainKHR::null() {
         return Err(vk::Result::ERROR_OUT_OF_DATE_KHR);
     }
-    // SAFETY: `chain` is the live swapchain and `sem` an unsignalled binary semaphore of the acquire ring
-    // (`acquire_free` waited out the submit that last waited it); the game thread owns both.
-    unsafe { sc.acquire_next_image(chain, WAIT_TIMEOUT_NS, sem, vk::Fence::null()) }
+    let t0 = monotonic_ticks();
+    let (r, timeouts) = sync::wait_rounds(rounds, |timeouts| {
+        if timeouts == 1 {
+            stall::say_waiting(sh, b, None, 0);
+        }
+        // SAFETY: `chain` is the live swapchain and `sem` an unsignalled binary semaphore of the acquire ring
+        // (`acquire_free` waited out the submit that last waited it, and a timeout signals nothing); the game thread
+        // owns both.
+        unsafe { sc.acquire_next_image(chain, WAIT_TIMEOUT_NS, sem, vk::Fence::null()) }
+    });
+    if r.is_ok() {
+        b.dev.stall.gave_up = false;
+        if timeouts > 0 {
+            stall::say_over(b, vk_ticks_to_ms(monotonic_ticks() - t0, tick_frequency()));
+        }
+    }
+    r
 }
 
 /// The frame is presented or dropped: the next ask takes a fresh screen.
@@ -512,7 +529,7 @@ fn show_screen(sh: &Shared, b: &mut Backend) -> Outcome<()> {
         if !ensure_swapchain(sh, b, mode, w, h)? {
             return withheld(b);
         }
-        match acquire(sh, b)? {
+        match acquire(sh, b, b.dev.stall.rounds())? {
             Some(i) => i,
             None => return withheld(b),
         }

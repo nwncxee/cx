@@ -60,6 +60,26 @@ pub const LANES: usize = 3;
 /// How long one wait on a semaphore or an acquire may take before it is a stall.
 pub const WAIT_TIMEOUT_NS: u64 = 2_000_000_000;
 
+/// How many times in a row a wait on submitted work may run out [`WAIT_TIMEOUT_NS`] before it is refused: 10 s in
+/// all. A shader compile, another program or a driver recovering can hold the GPU for seconds.
+pub const WAIT_ROUNDS: u32 = 5;
+
+/// `wait` until it answers anything but a timeout, or has timed out `rounds` times: its last answer, and how many
+/// times it timed out. `wait` is handed the timeouts before it. A lost device ends it at once.
+pub(crate) fn wait_rounds<T>(rounds: u32, mut wait: impl FnMut(u32) -> Result<T, vk::Result>) -> (Result<T, vk::Result>, u32) {
+    let mut timeouts = 0;
+    loop {
+        let r = wait(timeouts);
+        if !matches!(r, Err(vk::Result::TIMEOUT)) {
+            return (r, timeouts);
+        }
+        timeouts += 1;
+        if timeouts >= rounds {
+            return (r, timeouts);
+        }
+    }
+}
+
 /// Room reserved per WhenDone queue at open, so the per-frame path does not allocate in steady state.
 pub const WHEN_DONE_RESERVE: usize = 256;
 
@@ -338,8 +358,11 @@ pub(crate) fn refresh(sh: &Shared, b: &mut Backend) {
 }
 
 /// Waits until `lane`'s timeline reaches `value`: returns at once when the cached or a
-/// fresh reading covers it, else `vkWaitSemaphores` up to [`WAIT_TIMEOUT_NS`]; the time waited counts as GPU
-/// wait. A timeout says the stall report and refuses; a device loss marks the device lost.
+/// fresh reading covers it, else `vkWaitSemaphores` for [`stall::StallCheck::rounds`] times [`WAIT_TIMEOUT_NS`]; the time
+/// waited counts as GPU wait. The first timeout says the stall report, the last refuses; a device loss marks the
+/// device lost and refuses at once. Waiting again is safe for every caller: the value belongs to a submit already on
+/// its queue, the wait changes nothing, and all that a caller holds meanwhile (a slot, a staging block, a scratch
+/// buffer) is held because that submit still runs.
 pub(crate) fn wait_lane(sh: &Shared, b: &mut Backend, lane: Lane, value: u64) -> Outcome<()> {
     if value == 0 || passed(b, lane, value) {
         return Ok(());
@@ -356,19 +379,29 @@ pub(crate) fn wait_lane(sh: &Shared, b: &mut Backend, lane: Lane, value: u64) ->
     let sems = [sem];
     let values = [value];
     let wi = vk::SemaphoreWaitInfo::default().semaphores(&sems).values(&values);
-    // SAFETY: `wi` points at the two one-element arrays above, alive across the call; `sem` is live.
-    let r = unsafe { sh.gpu.device.wait_semaphores(&wi, WAIT_TIMEOUT_NS) };
-    b.dev.timing.wait.gpu += vk_ticks_to_ms(monotonic_ticks() - t0, tick_frequency());
+    let (r, timeouts) = wait_rounds(b.dev.stall.rounds(), |timeouts| {
+        if timeouts == 1 {
+            stall::say_waiting(sh, b, Some(lane), value);
+        }
+        // SAFETY: `wi` points at the two one-element arrays above, alive across the call; `sem` is live.
+        unsafe { sh.gpu.device.wait_semaphores(&wi, WAIT_TIMEOUT_NS) }
+    });
+    let waited = vk_ticks_to_ms(monotonic_ticks() - t0, tick_frequency());
+    b.dev.timing.wait.gpu += waited;
+    b.dev.stall.gave_up = matches!(r, Err(vk::Result::TIMEOUT));
     refresh_lane(sh, b, lane);
     match r {
-        Ok(()) => Ok(()),
-        Err(vk::Result::TIMEOUT) => {
-            stall::say_stall(sh, b, Some(lane), value);
-            Err(b.faults.note(
-                Refusal::Driver,
-                format_args!("the {lane:?} timeline did not reach {value} within {} ms", WAIT_TIMEOUT_NS / 1_000_000),
-            ))
+        Ok(()) => {
+            if timeouts > 0 {
+                stall::say_over(b, waited);
+            }
+            Ok(())
         }
+        // a stuck GPU: said when its first wait ran out
+        Err(vk::Result::TIMEOUT) => Err(b.faults.note(
+            Refusal::Driver,
+            format_args!("the {lane:?} timeline did not reach {value} within {waited:.0} ms"),
+        )),
         Err(vk::Result::ERROR_DEVICE_LOST) => {
             mark_lost(sh, b);
             Err(Refusal::DeviceLost)
@@ -949,6 +982,26 @@ pub(crate) fn destroy(sh: &Shared, b: &mut Backend) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Oracle: hand-written answers of a semaphore, and how often it may be asked.
+    #[test]
+    fn a_wait_that_times_out_is_asked_again_up_to_its_rounds() {
+        let ask = |answers: &[Result<(), vk::Result>], rounds: u32| {
+            let mut seen = Vec::new();
+            let (r, timeouts) = wait_rounds(rounds, |before| {
+                seen.push(before);
+                answers[before as usize]
+            });
+            (r, timeouts, seen)
+        };
+        let (late, lost) = (Err(vk::Result::TIMEOUT), Err(vk::Result::ERROR_DEVICE_LOST));
+        assert_eq!(ask(&[Ok(())], 5), (Ok(()), 0, alloc::vec![0]), "a wait that ends in time is asked once");
+        assert_eq!(ask(&[late, late, Ok(())], 5), (Ok(()), 2, alloc::vec![0, 1, 2]), "a stall that ends is no refusal");
+        assert_eq!(ask(&[late; 9], 5), (late, 5, alloc::vec![0, 1, 2, 3, 4]), "one that does not end is refused after its rounds");
+        assert_eq!(ask(&[late, lost, Ok(())], 5), (lost, 1, alloc::vec![0, 1]), "a lost device is not waited for");
+        assert_eq!(ask(&[late; 2], 1), (late, 1, alloc::vec![0]), "one round is a plain wait");
+        assert_eq!(WAIT_TIMEOUT_NS * u64::from(WAIT_ROUNDS), 10_000_000_000);
+    }
 
     fn drain_all(l: &mut WhenDoneLedger) -> Vec<(u32, u8)> {
         let mut out = [WhenDoneDone { token: 0, ran: 0, _pad: [0; 3] }; 4];
