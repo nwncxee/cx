@@ -1,0 +1,252 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Numerics;
+using CX.Engine;
+using CX.Framework;
+using CX.Graphics;
+using CX.Graphics.Rhi;
+using CX.Rhi;
+
+namespace CX.Alloy;
+
+public sealed unsafe partial class AlloyRenderer
+{
+    // --- the effect passes, which fill a block of their own and hand the world pass their own bindings
+
+    /// <summary>The blocks <paramref name="run"/> fills and the binds it hands a world pass, each naming the block it was given
+    /// by the order the pass staged them in.</summary>
+    private static void OracleGathered(OracleRun r, string name, VkProg p, Action run)
+    {
+        VkWorldState w = _vkWorld;
+        VkWorldBegin(WorldKindParticles);
+        int from = r.To.Fills.Count;
+        r.To.Taps(name, run);
+        var blocks = new List<int>();
+        for (int i = 0; i < w.NBinds; i++)
+        {
+            ref RustAlloyWorldBind d = ref w.Binds[i];
+            r.To.Check.Expect(d.LooseAt >= 0 && d.LooseLen == p.Block.Length, $"{name}: a bind names its program's block");
+            int k = blocks.IndexOf(d.LooseAt);
+            if (k < 0)
+            {
+                k = blocks.Count;
+                blocks.Add(d.LooseAt);
+                byte[] staged = _vkc.ArenaBytes.AsSpan(d.LooseAt, d.LooseLen).ToArray();
+                bool filled = false;
+                for (int f = from; f < r.To.Fills.Count; f++) filled |= r.To.Fills[f].Block.AsSpan().SequenceEqual(staged);
+                // a block edited after its capture closed is one no tap saw
+                if (!filled) r.To.Fill($"{name}, as staged", p.Members, staged);
+            }
+            r.Pass = d.PassAt;
+            r.To.Check.Expect(d.PassAt < 0 || d.PassAt == _vkc.PassAt, $"{name}: a bind names the frame's pass block");
+            r.To.Say("own", name, string.Create(CultureInfo.InvariantCulture, $"block {k + 1}, flags {d.Flags}{(d.PassAt >= 0 ? " PASS" : "")}{(d.EngineAt >= 0 ? " ENGINE" : "")}: ")
+                + OracleBinds(r, default, w.Storage.AsSpan(d.StorageAt, d.StorageN), w.Sampled.AsSpan(d.OwnAt, d.OwnN), w.Images.AsSpan(d.ImagesAt, d.ImagesN)));
+        }
+        w.Collecting = false;
+    }
+
+    /// <summary>The effect passes' programs, made once and drawn in every state.</summary>
+    private sealed class OracleEffectState(VkBackend vk)
+    {
+        public readonly VkWxState Wx = new() { Dev = vk, Drops = OracleBuffer(vk, "weather drops"), Cmd = OracleBuffer(vk, "weather commands"), Kind = 1 };
+        public readonly VkStormState Storm = new() { Dev = vk, DriftX = 12.5, DriftY = -3.25 };
+        public readonly VkPartState Part = new() { Dev = vk, Recs = OracleBuffer(vk, "particle records"), Idx = OracleBuffer(vk, "particle order"), DrewEye = new Vector3(33f, 21f, 9f) };
+        public readonly VkHaloState Halo = new() { Dev = vk, Recs = OracleBuffer(vk, "halo records") };
+        public readonly VkGlowState Glow = new() { Dev = vk, Recs = OracleBuffer(vk, "glow quads"), Mask = OracleImage(vk, "glow mask") };
+        public readonly VkMvState Mover = new() { Dev = vk, Dangly = OracleBuffer(vk, "dangly before") };
+        public readonly VkBeamState Beam = new() { Dev = vk };
+        public readonly VkHlState Mask = new() { Dev = vk };
+        public readonly VkWxSurfState Surf = new()
+        {
+            Dev = vk, Clamp = OracleSampler(vk, "weather clamp"), NearClamp = OracleSampler(vk, "weather nearest"), CoverDepth = OracleImage(vk, "cover depth"), Esm0 = OracleImage(vk, "snow field 0"),
+            Esm1 = OracleImage(vk, "snow field 1"), Map = OracleImage(vk, "wetness map"), ShelTex = OracleImage(vk, "shelter cache"), NoiseTex = OracleImage(vk, "weather noise"), RipTex = OracleImage(vk, "ripples"),
+        };
+    }
+
+    private static void OracleEffects(OracleRun r)
+    {
+        VkBackend vk = r.Vk;
+        var e = new OracleEffectState(vk);
+        bool ok = VkWxEnsure(vk, e.Wx, 0, r.Log) & VkWxEnsure(vk, e.Wx, 1, r.Log) & VkWxEnsure(vk, e.Wx, VkSplashProg, r.Log) & VkSplashPreEnsure(vk, e.Wx, r.Log) & VkWxMotionEnsure(vk, e.Wx, r.Log)
+                & VkWxMeshEnsure(vk, e.Wx, 0, r.Log, sync: true) & VkWxMeshEnsure(vk, e.Wx, 1, r.Log, sync: true) & VkStormEnsureSky(vk, e.Storm, r.Log) & VkStormEnsureBolt(vk, e.Storm, r.Log)
+                & VkPartEnsure(vk, e.Part, r.Log) & VkPartMotionEnsure(vk, e.Part, r.Log) & VkHaloEnsure(vk, e.Halo, r.Log) & VkGlowEnsure(vk, e.Glow, Format.Bgra8, r.Log) & VkMvEnsure(vk, e.Mover, r.Log)
+                & VkBeamEnsure(vk, e.Beam, r.Log) & VkHlPrograms(vk, e.Mask, r.Log);
+        VkWxCullLoad(vk, e.Wx);
+        VkWxsLoad(vk, e.Surf);
+        ok &= e.Wx.Cull != null && VkWxsHasStages(e.Surf);
+        r.To.Check.Expect(ok, "every effect pass's programs build");
+        if (!ok) return;
+        foreach ((string name, VkProg? p) in ((string, VkProg?)[])
+                 [("rain", e.Wx.Prog[0]), ("snow", e.Wx.Prog[1]), ("splashes", e.Wx.Prog[VkSplashProg]), ("weather motion", e.Wx.Motion), ("rain mesh", e.Wx.MeshState!.Prog[0]), ("snow mesh", e.Wx.MeshState.Prog[1]),
+                  ("storm sky", e.Storm.SkyProg), ("storm bolts", e.Storm.BoltProg), ("particles", e.Part.Prog), ("particle motion", e.Part.Motion), ("halos", e.Halo.Prog), ("highlight glow", e.Glow.Prog),
+                  ("mover motion", e.Mover.Prog), ("beams", e.Beam.Prog), ("highlight mask", e.Mask.Mask)])
+            OraclePlan(r, name, p!.Plan ??= VkBindPlan.Build(p.Opaques));
+        foreach ((string name, VkDefStage? s) in ((string, VkDefStage?)[])
+                 [("weather cull", e.Wx.Cull), ("splash crowns", e.Wx.SplashPre), ("cover scatter", e.Surf.Scat), ("wetness", e.Surf.Int), ("shelter", e.Surf.Shel), ("noise", e.Surf.Noise), ("ripples", e.Surf.Rip),
+                  ("snow field down", e.Surf.SnowDn), ("snow field blur", e.Surf.SnowBlur)])
+            OracleDispatchPlan(r, name, s!);
+        (e.Wx.View, e.Wx.Proj, e.Part.DrewView, e.Part.DrewProj) = (r.View, r.Proj, r.View, r.Proj);
+
+        foreach (OracleState st in OracleStates)
+        {
+            if (st.Capturing) continue;
+            using UniformPins pins = OraclePins(r, st);
+            VkArenaRewind();
+            OracleWeather(r, st, e);
+            OracleWeatherSurface(r, st, e.Surf);
+            OracleSprites(r, st, e);
+        }
+    }
+
+    private static void OracleWeather(OracleRun r, OracleState st, OracleEffectState e)
+    {
+        VkWxState s = e.Wx;
+        VkColourState c = _vkc;
+        bool lit = st.Full;
+        Matrix4x4 vp = r.Vp, prev = UniformPins.Mat(3);
+        foreach ((string name, int k, int kind) in ((string, int, int)[])[("rain", 0, 1), ("snow", 1, 2), ("drips", 0, 3)])
+        {
+            string at = $"{name}, {st.Name}";
+            OracleGathered(r, at, s.Prog[k]!, () => VkWxDraw(s, k, kind, 1, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit, late: st.Oit));
+            int loose = -1;
+            r.To.Taps($"cull {at}", () => loose = VkWxCullBlock(s, kind, 4096 + kind, kind == 3 ? 1 : 0, 0.04f, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit));
+            (r.Loose, r.Pass, r.LooseLen) = (loose, VkArenaPass(), s.Cull!.Block.Length);
+            OracleSet(r, $"cull {at}", cl => VkWxComputeBind(cl, s.Cull!, c, r.Loose, r.Pass, [new(SsboSlots.WxDrops, s.Drops), new(SsboSlots.WxCmd, s.Cmd)]));
+            VkProg mesh = s.MeshState!.Prog[k]!;
+            OracleTapSet(r, $"{name} mesh, {st.Name}", mesh, cl =>
+            {
+                Matrix4x4 v = r.View, p = r.Proj;
+                r.To.Check.Expect(VkWxMeshDraw(r.Vk, cl, s, c, k, kind, 777, false, &v, &p, r.Viewport, OracleNear, OracleFar, lit, r.Log), $"{name}'s mesh path draws");
+            });
+            OracleGathered(r, $"{name} motion, {st.Name}", s.Motion!, () => { Matrix4x4 m = vp; VkWxMotionDraw(s, kind, 0, OracleW, OracleH, &m, in prev); });
+        }
+        int n = 0;
+        bool ran = false;
+        // the dispatch and its set stand only where a crown lives
+        r.To.Taps($"splash crowns, {st.Name}", () => r.To.Check.Expect(VkSplashPre(r.Vk, r.Cl, s, c, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit, r.Log, out n, out ran) && ran, "the splash crowns are staged"));
+        r.To.Say("count", $"splash parts, {st.Name}", n.ToString(CultureInfo.InvariantCulture));
+        (r.Loose, r.Pass, r.LooseLen) = (n > 0 ? OracleArenaAt(s.SplashPre!.Block) : -1, n > 0 ? VkArenaPass() : -1, s.SplashPre!.Block.Length);
+        if (n > 0) OracleSet(r, $"splash crowns, {st.Name}", _ => { });
+        else r.Cl.TakePending();
+        OracleGathered(r, $"splashes, {st.Name}", s.Prog[VkSplashProg]!, () => VkSplashDraw(s, c, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit, late: st.Oit, n, preRan: true));
+        OracleGathered(r, $"splashes by vertex, {st.Name}", s.Prog[VkSplashProg]!, () => VkSplashDraw(s, c, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit, late: false, 0, preRan: false));
+    }
+
+    /// <summary>Where the arena holds <paramref name="block"/>, the last block staged with these bytes.</summary>
+    private static int OracleArenaAt(byte[] block)
+        => _vkc.ArenaBytes.AsSpan(0, _vkc.ArenaUsed).LastIndexOf(block);
+
+    /// <summary>A pass that fills, stages and binds in one call onto a command list of its own.</summary>
+    private static void OracleTapSet(OracleRun r, string name, VkProg p, Action<CommandList> record)
+    {
+        using var cl = new CommandList("uniform oracle side", 1 << 14, r.Log);
+        r.To.Taps(name, () => record(cl));
+        (r.Loose, r.Pass, r.LooseLen) = (OracleArenaAt(p.Block), _vkc.PassAt, p.Block.Length);
+        OracleSet(r, name, to => to.Append(cl));
+    }
+
+    private static readonly string[] OracleSurfaceNames = ["cover scatter", "wetness", "shelter", "noise", "ripples", "snow field down", "snow field blur"];
+
+    /// <summary>The weather's surface maps, each step as it is queued for Rust.</summary>
+    private static void OracleWeatherSurface(OracleRun r, OracleState st, VkWxSurfState s)
+    {
+        CommandList cl = r.Cl;
+        int Close(VkDefStage d) => VkWxClose(cl, d);
+        (s.NSteps, s.HasCopy, s.NoiseQueued) = (0, false, false);
+        r.To.Taps($"snow field, {st.Name}", () => VkWxFilterRecord(cl, s, st.Full ? CasterPass.VkCascadeMap : OracleImage(r.Vk, "sun cascades"), 3, 1024, 512));
+        r.To.Taps($"wetness, {st.Name}", () =>
+        {
+            VkWxOpen(s.Int!);
+            Weather.WriteIntegrateVk(s.Int!.Names, 0.25f, clear: !st.Full);
+            VkWxDispatch(s, RustHost.WxSlotIntegrate, s.Int, Close(s.Int), s.Map, default, 512, 512);
+        });
+        r.To.Taps($"cover scatter, {st.Name}", () =>
+        {
+            VkWxOpen(s.Scat!);
+            Weather.WriteScatterVk(s.Scat!.Names, out _, out _, out int w, out int h);
+            VkWxDispatch(s, RustHost.WxSlotScatter, s.Scat, Close(s.Scat), s.Map, s.CoverDepth, w, h);
+        });
+        r.To.Taps($"shelter, {st.Name}", () =>
+        {
+            VkWxOpen(s.Shel!);
+            Weather.WriteShelterVk(s.Shel!.Names, 256);
+            VkWxDispatch(s, RustHost.WxSlotShelter, s.Shel, Close(s.Shel), s.ShelTex, s.CoverDepth, 256, 256);
+        });
+        r.To.Taps($"noise, {st.Name}", () => VkWxNoiseRecord(cl, s, Weather.NoiseSizeVk));
+        r.To.Taps($"ripples, {st.Name}", () => VkWxRippleRecord(cl, s, Weather.RippleRateVk, Weather.RippleSizeVk));
+        cl.TakePending();
+        for (int k = 0; k < s.NSteps; k++)
+        {
+            RustAlloyWxStep q = s.Steps[k];
+            Span<BufferBinding> ubo = s.Ubo.AsSpan(k * VkWxsUbos, (int)q.Set.Nu);
+            // each step has a block of its own; what it is told by is the stage it is bound to
+            foreach (BufferBinding b in ubo) if (b.Buffer == _vkc.Arena) (r.Loose, r.LooseLen) = ((int)b.Offset, (int)b.Bytes);
+            r.To.Say("bind", $"{OracleSurfaceNames[Array.IndexOf(OracleSurfaceSlots, q.Slot)]}, {st.Name}", string.Create(CultureInfo.InvariantCulture, $"{q.W}x{q.H} into {OracleName(q.Target)}: ")
+                + OracleBinds(r, ubo, default, s.Sampled.AsSpan(k * VkWxsSamples, (int)q.Set.Nt), s.Images.AsSpan(k * VkWxsImages, (int)q.Set.Ni)));
+        }
+        (s.NSteps, s.HasCopy, s.NoiseQueued) = (0, false, false);
+    }
+
+    private static readonly byte[] OracleSurfaceSlots =
+        [RustHost.WxSlotScatter, RustHost.WxSlotIntegrate, RustHost.WxSlotShelter, RustHost.WxSlotNoise, RustHost.WxSlotRipple, RustHost.WxSlotSnowDown, RustHost.WxSlotSnowBlur];
+
+    /// <summary>The storm, the particles and their motion, the halos, the highlight's glow and mask, the light shafts and the
+    /// movers' velocity.</summary>
+    private static void OracleSprites(OracleRun r, OracleState st, OracleEffectState e)
+    {
+        VkColourState c = _vkc;
+        Matrix4x4 view = r.View, proj = r.Proj, vp = r.Vp, prev = UniformPins.Mat(3);
+        r.To.Check.Expect(Matrix4x4.Invert(vp, out Matrix4x4 inv), "the view inverts");
+        StormLook look = StormLookNow(e.Storm, skyDomeDrew: st.Full);
+        for (int mode = 0; mode < 2; mode++)
+            OracleGathered(r, $"storm {(mode == 0 ? "clouds" : "scatter")}, {st.Name}", e.Storm.SkyProg!, () => VkStormDrawSky(e.Storm, in inv, in proj, mode, in look));
+        OracleGathered(r, $"storm bolts, {st.Name}", e.Storm.BoltProg!, () => VkStormDrawBolts(e.Storm, in view, in proj, OracleW, OracleH, 9, in look));
+
+        VkPartState s = e.Part;
+        foreach (bool additive in (bool[])[false, true])
+            OracleGathered(r, $"particles{(additive ? " adding" : "")}, {st.Name}", s.Prog!, () =>
+            {
+                Matrix4x4 v = view, p = proj;
+                bool unlit = false, lit = false;
+                int unlitAt = -1, unlitOne = -1, litAt = -1, litOne = -1;
+                float unlitWas = float.NaN, litWas = float.NaN;
+                // as a layer of groups runs: the template, one of another glow, the plain one, then the first one's again
+                foreach ((float glow, uint tex) in ((float, uint)[])[(0.5f, OracleTexA), (2f, OracleTexB), (1f, OracleTexParked), (0.5f, 0)])
+                {
+                    int at = VkPartStageBlock(s, &v, &p, _eyePos, glow, false, additive, st.Full, r.Viewport, OracleNear, OracleFar, ref unlit, ref s.BaseUnlit, ref unlitAt, ref unlitOne, ref unlitWas);
+                    VkPartWorldBind(s, s.Prog!, s.TexSlot, c, at, -1, tex, st.Full);
+                    if (additive) continue;
+                    at = VkPartStageBlock(s, &v, &p, _eyePos, glow, true, false, st.Full, r.Viewport, OracleNear, OracleFar, ref lit, ref s.BaseLit, ref litAt, ref litOne, ref litWas);
+                    VkPartWorldBind(s, s.Prog!, s.TexSlot, c, at, VkArenaPass(), tex, st.Full);
+                }
+            });
+        foreach (bool additive in (bool[])[false, true])
+            OracleGathered(r, $"particle motion{(additive ? " adding" : "")}, {st.Name}", s.Motion!, () =>
+                VkPartWorldBind(s, s.Motion!, s.MTexSlot, c, VkPartMotionBlock(s, s.Motion!, additive, in prev, OracleW, OracleH), -1, OracleTexA, false));
+
+        OracleSet(r, $"halo occlusion, {st.Name}", cl => r.To.Check.Expect(VkHaloOcclude(r.Vk, cl, e.Halo, c, in view, in proj, 11), "the halos' occlusion probe records"));
+        OracleGathered(r, $"halos, {st.Name}", e.Halo.Prog!, () =>
+        {
+            int textured = -1, untextured = -1;
+            VkHaloAdd(e.Halo, c, 0, 3, VkTextures.Image(OracleTexA), in view, in proj, ref textured, ref untextured);
+            VkHaloAdd(e.Halo, c, 3, 2, default, in view, in proj, ref textured, ref untextured);
+            VkHaloAdd(e.Halo, c, 5, 4, VkTextures.Image(OracleTexB), in view, in proj, ref textured, ref untextured);
+        });
+        OracleGathered(r, $"highlight glow, {st.Name}", e.Glow.Prog!, () =>
+        {
+            int* display = stackalloc int[4] { 8, 16, 1600, 900 };
+            VkGlowRecord(r.Vk, r.Cl, e.Glow, c, OracleImage(r.Vk, "screen"), VkTextures.Image(OracleTexA), OracleSampler(r.Vk, "glow"), st.Full, 6, in view, in proj, display);
+        });
+        r.Cl.TakePending();
+        OracleGathered(r, $"highlight mask, {st.Name}", e.Mask.Mask!, () => VkWorldOwnBind(e.Mask.Mask!, VkHlMaskBlock(e.Mask.Mask!, e.Mask, in vp, new Vector3(0.9f, 0.7f, 0.2f)), default));
+        OracleGathered(r, $"beams, {st.Name}", e.Beam.Prog!, () =>
+            VkWorldOwnBind(e.Beam.Prog!, VkBeamLoose(e.Beam.Prog!, e.Beam, UniformPins.Mat(4), in view, in proj, UniformPins.Vec4(6), 2.75f, UniformPins.Vec4(7)), default));
+        OracleGathered(r, $"mover motion, {st.Name}", e.Mover.Prog!, () =>
+        {
+            Matrix4x4 m = vp;
+            ReadOnlySpan<BufferBinding> own = [new(BindBonesPrev, VkPrevBones), new(BindDanglyPrev, e.Mover.Dangly)];
+            VkWorldOwnBind(e.Mover.Prog!, VkMvStageLoose(e.Mover.Prog!, e.Mover, &m, in prev, OracleW, OracleH, 640, 32), own);
+        });
+    }
+}
