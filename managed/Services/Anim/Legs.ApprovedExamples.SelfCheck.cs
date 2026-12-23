@@ -290,14 +290,7 @@ internal sealed class LegRig
         f.RAnkle = AnimR; f.LAnkle = AnimL; f.RThigh = ThighR; f.LThigh = ThighL;
         _contactR = Grounded(q);
         _contactL = Grounded(q + 0.5f);
-        f.Walk = new LegWalk
-        {
-            Present = true, Weight = 1f, Strides = Math.Clamp(k / rate, StrideWarp.WarpMin, StrideWarp.WarpMax), Dir = Vector3.UnitY,
-            LeadDir = Vector3.UnitY, Speed = Speed, EngineRate = engine, Rate = rate, Phase = q, Length = 1f, Cyclic = true,
-            Authored = true, Changed = _first, FloorR = Floor, FloorL = Floor, LegLength = LegLength, DownR = 0f, DownL = 0.5f,
-            LandR = new Vector3(Side, Speed * Stance * 0.5f, Floor), LandL = new Vector3(-Side, Speed * Stance * 0.5f, Floor),
-            ContactR = _contactR, ContactL = _contactL, SwingR = Swing(q), SwingL = Swing(q + 0.5f),
-        };
+        f.Walk = Digest(q, rate, engine, Math.Clamp(k / rate, StrideWarp.WarpMin, StrideWarp.WarpMax), _first);
         f.FloorR = Flat(0f);
         f.FloorL = Flat(0f);
         Finish(ref f);
@@ -406,6 +399,37 @@ internal sealed class LegRig
         floor.Land = new FloorSample(true, h);
         floor.NewF = floor.NewS = true;
         return floor;
+    }
+
+    /// <summary>The synthetic walk at clip phase <paramref name="q"/> as the adapter digests it, worked by hand off its
+    /// construction: feet on the ground at <see cref="Speed"/> for <see cref="Stance"/> of a 1 s cycle, the left half a cycle
+    /// on. Played at <paramref name="rate"/>, the engine's own <paramref name="engine"/>, each stride
+    /// <paramref name="stride"/> times the clip's.</summary>
+    internal static LegWalk Digest(float q, float rate, float engine, float stride, bool changed)
+    {
+        float half = Speed * Stance * 0.5f;
+        float Left(float phase)
+        {
+            float to = rate < 0f ? phase - Stance : -phase;
+            return (to - MathF.Floor(to)) / MathF.Abs(rate);
+        }
+        // the curve's slope a thousandth of a cycle to either side, the same side of a landing or a lift-off
+        Vector3 Vel(float phase, float x)
+        {
+            const float E = 1e-3f;
+            float a = Grounded(phase - E) == Grounded(phase) ? phase - E : phase, b = Grounded(phase + E) == Grounded(phase) ? phase + E : phase;
+            return (GaitClip.SyntheticFoot(b, x, Floor, Speed, SwingLift) - GaitClip.SyntheticFoot(a, x, Floor, Speed, SwingLift)) * (rate / (b - a));
+        }
+        return new LegWalk
+        {
+            Present = true, Weight = 1f, Strides = stride, Dir = Vector3.UnitY, LeadDir = Vector3.UnitY, Speed = Speed,
+            EngineRate = engine, Rate = rate, Phase = q, Length = 1f, Cyclic = true, Authored = true, Changed = changed,
+            FloorR = Floor, FloorL = Floor, LegLength = LegLength, DownR = 0f, DownL = 0.5f,
+            LandR = new Vector3(Side, half, Floor), LandL = new Vector3(-Side, half, Floor),
+            ContactR = Grounded(q), ContactL = Grounded(q + 0.5f), SwingR = Swing(q), SwingL = Swing(q + 0.5f),
+            AtR = GaitClip.SyntheticFoot(q, Side, Floor, Speed, SwingLift), AtL = GaitClip.SyntheticFoot(q + 0.5f, -Side, Floor, Speed, SwingLift),
+            VelR = Vel(q, Side), VelL = Vel(q + 0.5f, -Side), LeftR = Left(q), LeftL = Left(q + 0.5f), Mid = 0f, Reach = 1.4f,
+        };
     }
 
     private static bool Grounded(float phase) => phase - MathF.Floor(phase) < Stance;

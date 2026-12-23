@@ -104,14 +104,7 @@ internal static unsafe partial class Legs
             f.LAnkle = origin + GaitClip.SyntheticFoot(phase + 0.5f, -0.1f, WalkFloor, WalkSpeed, WalkLift);
             f.RThigh = origin + new Vector3(0.1f, 0f, 0.85f);
             f.LThigh = origin + new Vector3(-0.1f, 0f, 0.85f);
-            f.Walk = new LegWalk
-            {
-                Present = true, Weight = 1f, Strides = 1f, Dir = Vector3.UnitY, LeadDir = Vector3.UnitY, Speed = WalkSpeed,
-                EngineRate = 1f, Rate = 1f, Phase = phase, Length = 1f, Cyclic = true, Authored = true, Changed = n == 0,
-                FloorR = WalkFloor, FloorL = WalkFloor, LegLength = 0.9f, DownR = 0f, DownL = 0.5f,
-                LandR = new Vector3(0.1f, 0.45f, WalkFloor), LandL = new Vector3(-0.1f, 0.45f, WalkFloor),
-                ContactR = Stance(phase), ContactL = Stance(phase + 0.5f), SwingR = Swing(phase), SwingL = Swing(phase + 0.5f),
-            };
+            f.Walk = LegRig.Digest(phase, 1f, 1f, 1f, n == 0);
             Flat(ref f.FloorR);
             Flat(ref f.FloorL);
             Step(ref s, f, out LegPose p);

@@ -12,7 +12,6 @@ internal static unsafe class StrideWarp
 {
     internal const float WarpMin = 0.6f, WarpMax = 1.6f;
 
-    private const float LiftBend = 0.02f;
     private const float SyntheticSpeed = 1.5f, SyntheticFloor = 0.08f;
 
     internal static void GatherRaw(
@@ -64,40 +63,27 @@ internal static unsafe class StrideWarp
             if (c.Cyclic && r.Blend < 1f && r.Id != seeded && Begun(r.Time, r.Rate, c.Length)) { fresh = c; freshRun = r; }
         }
         if (lead == null || weight < 1e-3f) return;
-        float phase = leadRun.Time / lead.Length;
         walk.Present = true;
         walk.Weight = weight;
         walk.Strides = strides;
         walk.Dir = dir;
-        walk.LeadDir = lead.Dir;
-        walk.Speed = lead.Speed;
         walk.EngineRate = paced ? Stride.EngineRate(rates, leadRun) : 0f;
-        walk.Rate = leadRun.Rate;
-        walk.Phase = phase;
-        walk.Length = lead.Length;
-        walk.Cyclic = lead.Cyclic;
         walk.Authored = lead.Authored;
-        walk.FloorR = lead.FloorR;
-        walk.FloorL = lead.FloorL;
-        walk.LegLength = lead.LegLength;
-        walk.DownR = lead.DownR;
-        walk.DownL = lead.DownL;
-        walk.LandR = lead.LandR;
-        walk.LandL = lead.LandL;
-        walk.ContactR = lead.Contact(true, phase);
-        walk.ContactL = lead.Contact(false, phase);
-        walk.SwingR = lead.Swing(true, phase);
-        walk.SwingL = lead.Swing(false, phase);
         leadOut = lead;
         leadAnimOut = leadAnim;
+        float phase = leadRun.Time / lead.Length;
         if (fresh != null)
         {
             seeded = freshRun.Id;
             float p = fresh.Seed(walking, freshRun.Rate, mr, ml, planted);
-            if (p < 0f) return;
-            freshRun.Time = p * fresh.Length;
-            if (walking) matched++; else started++;
+            if (p >= 0f)
+            {
+                freshRun.Time = p * fresh.Length;
+                if (freshRun.Id == leadRun.Id) phase = p; // the feet go by where the run is from here, not where it began
+                if (walking) matched++; else started++;
+            }
         }
+        lead.Lead(ref walk, phase, leadRun.Rate);
     }
 
     internal static float Ratio(bool paced, float speed, float clipSpeed, float rate)
@@ -145,65 +131,6 @@ internal static unsafe class StrideWarp
         bool ahead = MathF.Abs(SecondsTo(0.9f, 0.1f, 1.2f, 1.5f) - 0.16f) < 1e-5f && MathF.Abs(SecondsTo(0.2f, 0.5f, 1f, 1f) - 0.3f) < 1e-5f;
         bool held = RateShare(0.02f, 1f) == 0.5f && MathF.Abs(RateShare(0.02f, 1.4f) - 0.5f) < 1e-6f
                     && MathF.Abs(RateShare(0.36f, 1f) - 0.514286f) < 1e-4f && MathF.Abs(RateShare(1f, 1f) - 1f) < 1e-5f;
-        return paces && held && seeds && ahead && Walks();
-    }
-
-    private static bool Walks()
-    {
-        GaitClip c = GaitClip.Synthetic(0.85f, SyntheticFloor, SyntheticSpeed, 0.12f);
-        if (!c.Walk) return false;
-        const float Dt = 1f / 60f, Leg = 0.9f;
-        Vector3 hip = new(0f, 0f, 0.85f);
-        float t = 0f, body = 0f, rateNext = Pace(0.75f / SyntheticSpeed).Rate, worstSlide = 0f, worstBend = 0f;
-        int drags = 0;
-        Span<Footing> feet = stackalloc Footing[2];
-        Span<Vector2> p1 = stackalloc Vector2[2], p2 = stackalloc Vector2[2], d1 = stackalloc Vector2[2], d2 = stackalloc Vector2[2];
-        Span<bool> was = stackalloc bool[2], held = stackalloc bool[2];
-        for (int n = 0; n < 240; n++)
-        {
-            float time = n * Dt;
-            float g = time < 1f ? 0.75f + 2.25f * time : time < 2f ? 3f : time < 3f ? 3f - 2.25f * (time - 2f) : 0.75f;
-            float rate = rateNext;
-            t += rate * Dt;
-            body += g * Dt;
-            float k = g / SyntheticSpeed;
-            rateNext = Pace(k).Rate;
-            float phase = t, stride = Math.Clamp(k / rate, WarpMin, WarpMax);
-            bool steady = time is > 1.2f and < 2f or > 3.2f;
-            for (int side = 0; side < 2; side++)
-            {
-                bool right = side == 0;
-                float own = right ? phase : phase + 0.5f, x = right ? 0.1f : -0.1f;
-                bool stance = own - MathF.Floor(own) < 0.6f;
-                Vector3 a = GaitClip.SyntheticFoot(own, x, SyntheticFloor, SyntheticSpeed, 0.12f);
-                Vector3 w = Warp(a, hip, Vector3.UnitY, SyntheticFloor, stride, 1f);
-                Vector2 p = new(w.X, w.Y + body);
-                Vector3 thigh = new(x, body, hip.Z), ankle = new(a.X, a.Y + body, a.Z);
-                bool contact = c.Contact(right, phase);
-                var limits = new HoldLimits
-                {
-                    Hip = thigh, Reach = MathF.Max(Legs.Reach * Leg, Vector3.Distance(thigh, ankle)), Cap = Legs.MaxDrop * Leg,
-                    Sink = Legs.HoldSink * Leg, Hold = Legs.HoldShare * Leg, Lift = Legs.StepLift,
-                };
-                held[side] = feet[side].Stage == Footing.Held;
-                Vector3 off = Legs.Hold(ref feet[side], contact, c.Swing(right, phase), new Vector3(p, w.Z), MathF.PI / 2f, limits, Dt,
-                                        out _, out _, out _);
-                Vector2 drawn = p + new Vector2(off.X, off.Y);
-                if (steady && stance && was[side]) worstSlide = MathF.Max(worstSlide, Vector2.Distance(p, p1[side]) / Dt / g);
-                if (contact && n > 0 && off.Z < 1e-4f && Vector2.Distance(drawn, d1[side]) > 1e-4f && feet[side].Stage == Footing.Held
-                    && held[side]) drags++;
-                if (n >= 2)
-                {
-                    float ex = (drawn - 2f * d1[side] + d2[side]).Length() - (p - 2f * p1[side] + p2[side]).Length();
-                    worstBend = MathF.Max(worstBend, ex);
-                }
-                was[side] = stance;
-                p2[side] = p1[side];
-                p1[side] = p;
-                d2[side] = d1[side];
-                d1[side] = drawn;
-            }
-        }
-        return worstSlide < 0.02f && worstBend < LiftBend && drags == 0;
+        return paces && held && seeds && ahead;
     }
 }

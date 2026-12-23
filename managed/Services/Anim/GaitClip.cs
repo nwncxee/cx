@@ -43,6 +43,7 @@ internal struct GaitClipRaw
     public GaitContactBuf ContactR, ContactL;
     public byte _pad1_0, _pad1_1;
     public GaitAnkleBuf AnkleR, AnkleL;
+    public float Mid, Reach;
 }
 
 /// <summary>
@@ -95,6 +96,14 @@ internal sealed unsafe class GaitClip
     internal float Seed(bool walking, float rate, Vector3 r, Vector3 l, byte planted)
     {
         fixed (GaitClipRaw* p = &_raw) return RustHost.AnimStrideWarpSeed(p, walking, rate, r, l, planted);
+    }
+
+    /// <summary>Fills in <paramref name="walk"/> what is this clip's own at <paramref name="phase"/>, played at
+    /// <paramref name="rate"/>.</summary>
+    internal void Lead(ref LegWalk walk, float phase, float rate)
+    {
+        fixed (LegWalk* w = &walk)
+        fixed (GaitClipRaw* p = &_raw) RustHost.AnimLegWalkLead(w, p, phase, rate);
     }
 
     internal static GaitClip Analyse(ReadOnlySpan<Vector3> r, ReadOnlySpan<Vector3> l, ReadOnlySpan<Vector3> hip,

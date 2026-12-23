@@ -17,10 +17,9 @@ use cx_core::anim::gait_clip::{
     synthetic_clip, synthetic_foot,
 };
 use cx_core::anim::legs::{
-    FloorSample, FootFloor, Footing, HoldLimits, LegCounters, LegFrame, LegLayoutInfo, LegPose,
-    LegState, diagonal_step, follow_advance, follow_steady, foot_floor_combine, foot_floor_disagree,
-    foot_swing_target, foot_tilt, foot_weight, gait_accel, leg_layout_info, legs_aim, legs_axes,
-    legs_gap, legs_hold, legs_lift, legs_need, legs_pelvis, legs_place, legs_placing, legs_spread,
+    FloorSample, FootFloor, LegCounters, LegFrame, LegLayoutInfo, LegPose, LegState, LegWalk, diagonal_step, follow_advance, follow_steady, foot_floor_combine, foot_floor_disagree,
+    foot_swing_target, foot_tilt, foot_weight, gait_accel, leg_layout_info, legs_axes,
+    legs_gap, legs_need, legs_pelvis, legs_place, legs_placing, legs_spread,
     legs_step, legs_stretch, legs_stride, legs_targets, legs_tilting, legs_turn, mass_advance,
     mass_chest, mass_load, mass_settle, mass_step, pose_motion, settle_arc, settle_fade,
     settle_feet, settle_stop, settle_wants, skating_is_shuffle, skating_speed, stride_begun,
@@ -1273,7 +1272,7 @@ pub extern "C" fn cxrs_anim_stride_warp_seconds_to(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_anim_stride_warp_rate_share(k: f32, engine: f32) -> f32 {
-    stride_rate_share(k, engine)
+    stride_rate_share(k, f32::MAX, engine)
 }
 
 #[unsafe(no_mangle)]
@@ -1282,7 +1281,7 @@ pub unsafe extern "C" fn cxrs_anim_stride_warp_pace(
     out_rate: *mut f32,
     out_stride: *mut f32,
 ) {
-    let (r, s) = stride_pace(k);
+    let (r, s) = stride_pace(k, f32::MAX);
     if !out_rate.is_null() {
         unsafe { *out_rate = r };
     }
@@ -1601,78 +1600,13 @@ pub unsafe extern "C" fn cxrs_anim_legs_need(d3: *const f32, reach: f32, cap: f3
     unsafe { legs_need(read3(d3), reach, cap) }
 }
 
+/// Fills in `walk` what is the lead clip's own at `phase`, played at `rate`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_legs_lift(f: *mut Footing, u: f32) {
-    if f.is_null() {
+pub unsafe extern "C" fn cxrs_anim_leg_walk_lead(walk: *mut LegWalk, clip: *const GaitClipData, phase: f32, rate: f32) {
+    if walk.is_null() || clip.is_null() {
         return;
     }
-    unsafe { legs_lift(&mut *f, u) };
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_legs_aim(
-    f: *mut Footing,
-    p3: *const f32,
-    origin3: *const f32,
-    vel2: *const f32,
-    legs3: *const f32,
-    u: f32,
-    scale: f32,
-    out3: *mut f32,
-) {
-    if f.is_null()
-        || p3.is_null()
-        || origin3.is_null()
-        || vel2.is_null()
-        || legs3.is_null()
-        || out3.is_null()
-    {
-        return;
-    }
-    let aim = unsafe {
-        legs_aim(
-            &mut *f,
-            read3(p3),
-            read3(origin3),
-            [*vel2, *vel2.add(1)],
-            read3(legs3),
-            u,
-            scale,
-        )
-    };
-    unsafe { write3(out3, aim) };
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_legs_hold(
-    f: *mut Footing,
-    on: u8,
-    u: f32,
-    p3: *const f32,
-    heading: f32,
-    r: *const HoldLimits,
-    dt: f32,
-    aim3: *const f32,
-    out_yaw: *mut f32,
-    out_down: *mut u8,
-    out_let: *mut u8,
-    out_off3: *mut f32,
-) {
-    if f.is_null() || p3.is_null() || r.is_null() || aim3.is_null() || out_off3.is_null() {
-        return;
-    }
-    let (off, yaw, down, let_go) =
-        unsafe { legs_hold(&mut *f, on != 0, u, read3(p3), heading, &*r, dt, read3(aim3)) };
-    if !out_yaw.is_null() {
-        unsafe { *out_yaw = yaw };
-    }
-    if !out_down.is_null() {
-        unsafe { *out_down = u8::from(down) };
-    }
-    if !out_let.is_null() {
-        unsafe { *out_let = u8::from(let_go) };
-    }
-    unsafe { write3(out_off3, off) };
+    unsafe { (*walk).lead(&*clip, phase, rate) };
 }
 
 // ---- Phase 13 Slice 4C: PoseService runtime ----

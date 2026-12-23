@@ -2670,8 +2670,17 @@ fn apply_gob(
         frame_for_gather.r_thigh = rt;
         frame_for_gather.l_thigh = lt;
         let to_model = q_conj(p.legs);
-        mr = v3_scale(quat_transform(to_model, v3_sub(ra, adj_pos)), 1.0 / scale);
-        ml = v3_scale(quat_transform(to_model, v3_sub(la, adj_pos)), 1.0 / scale);
+        // a walk is taken up from where its feet were drawn, which the animation under them may be far from
+        let drawn = |foot: &cx_core::anim::legs::Footing, ankle: [f32; 3]| {
+            let d = if s.leg.seen != 0 && frame_for_gather.snap == 0 {
+                [foot.pos[0] - adj_pos[0], foot.pos[1] - adj_pos[1], foot.pos[2]]
+            } else {
+                v3_sub(ankle, adj_pos)
+            };
+            v3_scale(quat_transform(to_model, d), 1.0 / scale)
+        };
+        mr = drawn(&s.leg.footing_r, ra);
+        ml = drawn(&s.leg.footing_l, la);
         frame_for_gather.ground = if s.shuffling {
             anim_bridge::skating_speed_engine(creature, s.speed)
         } else if s.gait != GAIT_NONE {
