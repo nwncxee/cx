@@ -236,7 +236,7 @@ fn slice_of(a: &Arena<'_>, at: i32, len: i32) -> Option<BufferBinding> {
 /// end before the caller staged for it.
 ///
 /// # Safety
-/// As [`with`] and [`lend`]; `frame`, `lists`, `binds` readable and aligned, the lists valid for their counts.
+/// As [`with`]; `frame`, `lists`, `binds` readable and aligned, the lists valid for their counts.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_alloy_lightmap_bake(
     dev: *const Device,
@@ -266,7 +266,7 @@ pub unsafe extern "C" fn cxrs_alloy_lightmap_bake(
 /// One band encoded (`LightmapState::encode`), over its loose block in the arena.
 ///
 /// # Safety
-/// As [`with`] and [`lend`]; `frame` readable and aligned.
+/// As [`with`]; `frame` readable and aligned.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_alloy_lightmap_encode(
     dev: *const Device,
