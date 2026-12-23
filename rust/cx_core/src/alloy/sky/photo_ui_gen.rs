@@ -448,3 +448,6 @@ pub static UI: [UiField; 439] = [
     UiField { field: 128, name: "SUNDISC", group: Group::Global, kind: UiKind::Number, desc: "layer switch (sun); default: the reference profile; 1 when the profile has its layer" },
     UiField { field: 129, name: "MOONDISC", group: Group::Global, kind: UiKind::Number, desc: "layer switch (moon); default: the reference profile; 1 when the profile has its layer" },
 ];
+
+/// The fields (indices into `FIELDS`) whose slider spreads the low end of its range: the schema's `lo..hi^2`.
+pub static TAPERED: [usize; 3] = [146, 147, 153];

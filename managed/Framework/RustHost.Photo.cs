@@ -6,12 +6,14 @@ namespace CX.Framework;
 /// look, kept for the session and sent through the same local lines <c>/sky</c> uses.</summary>
 public static unsafe partial class RustHost
 {
-    /// <summary>One row of the Sky tab's generated table (<c>PhotoUiRow</c>, 28 bytes).</summary>
+    /// <summary>One row of the Sky tab's generated table (<c>PhotoUiRow</c>, 32 bytes).</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct PhotoUiRow
     {
         public uint Field, Offset, Width, Group, Kind;
         public float Lo, Hi;
+        /// <summary>1: the slider's value grows with the square of its position.</summary>
+        public uint Tapered;
     }
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

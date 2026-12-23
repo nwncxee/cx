@@ -6,7 +6,7 @@
 # Columns: name (the shader's name for the value), type (float|vec2|vec3|vec4|float[N]), group (state: written by the
 # engine each frame; global/atmosphere: blended by the profile weight; clouds/sun/moon/stars/horizon: blended by that
 # layer's weight; veins/tears/motes/nebula/aurora/eclipse/shafts: features of their own, blended by the profile weight), default (comma-separated; one
-# number fills every lane), range (lo..hi, or - for any finite value; only a state field may have -: photo mode's Sky tab draws every other field as a slider between its ends), blend (lerp; colour: lerp in decoded gamma-2.2 space; pick: the first profile's below weight 0.5, else the second's),
+# number fills every lane), range (lo..hi, or - for any finite value; only a state field may have -: photo mode's Sky tab draws every other field as a slider between its ends; lo..hi^2 is the same range on a slider that spreads its low end, for a field whose effect saturates early), blend (lerp; colour: lerp in decoded gamma-2.2 space; pick: the first profile's below weight 0.5, else the second's),
 # description (shown in the field reference: say what the value does, never where it came from). The defaults are the
 # reference server's sky (the content CX's sky stages were first built against), so an engine with no profile draws it.
 name	type	group	default	range	blend	description
@@ -156,14 +156,14 @@ SKY_RT	float	atmosphere	6460	1000..20000	lerp	look (atmosphere); default: the re
 SKY_EYE_KM	float	atmosphere	0.06	0..0.5	lerp	look (atmosphere); default: the reference profile
 SKY_RAY_SCAT	vec3	atmosphere	0.005802,0.013558,0.0331	0..0.2	lerp	look (atmosphere); default: the reference profile
 SKY_RAY_H	float	atmosphere	8	0..50	lerp	look (atmosphere); default: the reference profile
-SKY_MIE_SCAT	float	atmosphere	0.003996	0..0.2	lerp	look (atmosphere); default: the reference profile
-SKY_MIE_EXT	float	atmosphere	0.0044	0..0.5	lerp	look (atmosphere); default: the reference profile
+SKY_MIE_SCAT	float	atmosphere	0.003996	0..0.2^2	lerp	look (atmosphere); default: the reference profile
+SKY_MIE_EXT	float	atmosphere	0.0044	0..0.5^2	lerp	look (atmosphere); default: the reference profile
 SKY_MIE_H	float	atmosphere	1.2	0..20	lerp	look (atmosphere); default: the reference profile
 SKY_MIE_G	float	atmosphere	0.8	-0.999..0.999	lerp	look (atmosphere); default: the reference profile
 SKY_OZONE_ABS	vec3	atmosphere	0.00065,0.001881,0.000085	0..0.5	lerp	look (atmosphere); default: the reference profile
 SKY_GROUND_ALBEDO	float	atmosphere	0.3	0..2	lerp	look (atmosphere); default: the reference profile
 NIGHT_GLOW	vec3	atmosphere	0.1,0.2,0.4	0..5	lerp	look (palette); default: the reference profile
-SKY_HAZE_WEATHER	vec2	atmosphere	1.2,3	0..20	lerp	look (atmosphere); default: the reference profile
+SKY_HAZE_WEATHER	vec2	atmosphere	1.2,3	0..20^2	lerp	look (atmosphere); default: the reference profile
 SKY_OZONE_KM	vec2	atmosphere	25,15	0..100	lerp	look (atmosphere); default: the reference profile
 COVER_CLOSE_START	float	clouds	0.75	0..5	lerp	look (clouds); default: the reference profile
 COVER_CLOSE_FULL	float	clouds	0.95	0..5	lerp	look (clouds); default: the reference profile
