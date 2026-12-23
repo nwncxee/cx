@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using CX.Alloy.Db;
 using CX.Framework;
@@ -26,6 +27,7 @@ public sealed unsafe partial class AlloyRenderer
         OracleReuse(r);
         OracleSkyPass(r);
         OracleNativeAllocates(r);
+        OracleNativeTerms(r);
     }
 
     /// <summary><paramref name="text"/> as the renderer would hold it once built.</summary>
@@ -134,8 +136,8 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    /// <summary>Dome 0 as the sky pass fills it, and its own images. Its block.</summary>
-    private static byte[] OracleDome(OracleRun r, string name, VkProg p)
+    /// <summary>Dome 0 as the sky pass fills it, and its own images.</summary>
+    private static void OracleDome(OracleRun r, string name, VkProg p)
     {
         Matrix4x4 vp = r.Vp;
         byte[] block = new byte[p.BlockBytes];
@@ -145,7 +147,6 @@ public sealed unsafe partial class AlloyRenderer
         int no = 0, ni = 0;
         VkRustOwn(p, _vkc, own, ref no, img, ref ni);
         r.To.Say("own", name, OracleBinds(r, default, default, OracleOwn(p, own.AsSpan(0, no), _skTex[0]), img.AsSpan(0, ni)));
-        return block;
     }
 
     // --- a native stage: its images, its passes, and a sky that reads them
@@ -209,6 +210,26 @@ public sealed unsafe partial class AlloyRenderer
             uniform sampler2D cxTable;
             void main() { gl_FragColor = texture(cxTable, vec2(0.5)); }
             """,
+        "cx_oracle_terms" => """
+            #pragma cx_image cxGlow view 2 rgba16f
+            #pragma cx_pass frame oracle_glow cxGlow
+            #pragma cx_overlay cxGlow
+            uniform sampler2D cxGlow;
+            uniform mat4 cxInvVp, cxPrevVp;
+            uniform vec3 cxEye;
+            uniform ivec2 cxView;
+            uniform int cxFrame, cxMain, cxFresh, cxOverlay;
+            void main()
+            {
+                vec4 was = cxPrevVp * (cxInvVp * vec4(gl_FragCoord.xy / vec2(cxView), 0.5, 1.0));
+                gl_FragColor = texture(cxGlow, was.xy) + vec4(cxEye * float(cxFrame), float(cxMain + cxFresh + cxOverlay));
+            }
+            """,
+        "oracle_glow" => """
+            layout(local_size_x = 8, local_size_y = 8) in;
+            layout(rgba16f) uniform image2D cxGlow;
+            void main() { imageStore(cxGlow, ivec2(gl_GlobalInvocationID.xy), vec4(1.0)); }
+            """,
         // the sky engine's block, declared through a macro as the sky engine's own passes declare it
         "oracle_table" => """
             #define ORACLE_SKY layout(std140, binding = 7) uniform CxSky { vec4 cxSkyV[261]; }
@@ -260,7 +281,7 @@ public sealed unsafe partial class AlloyRenderer
         if (text == null || OracleHostedProg(r, "sky, native", text, lit: false) is not { } p) return 0;
         VkStageAttach(p, stage, -1);
         OraclePlan(r, "sky, native", p);
-        OracleNativeTerms(r, p, OracleDome(r, "sky, native, on", p));
+        OracleDome(r, "sky, native, on", p);
         StageResources.Fail(stage, "the oracle stands it down", null);
         OracleDome(r, "sky, native, stood down", p);
         return 0;
@@ -299,23 +320,77 @@ public sealed unsafe partial class AlloyRenderer
         }
     });
 
-    /// <summary>A world program built from a native stage takes the frame terms the sky does: <paramref name="sky"/>, the block the
-    /// sky pass just filled, against the same program bound as a batch's.</summary>
-    private static void OracleNativeTerms(OracleRun r, VkProg p, byte[] sky)
+    /// <summary>The frame terms of a native stage, all eight, in its sky's block and in the same program bound as a batch's:
+    /// behind the stage's passes, and in a capture. Oracle: the view, the frame and the eye the stage was told.</summary>
+    private static void OracleNativeTerms(OracleRun r) => HostedFixture.Over(OracleNativeText, () =>
     {
-        Matrix4x4 vp = r.Vp;
-        int at = VkStageLoose(p, in vp, r.Viewport, OracleNear, OracleFar), seen = 0;
-        r.To.Check.Expect(at >= 0, "the native program is bound as a batch's");
-        if (at < 0) return;
-        ReadOnlySpan<byte> batch = _vkc.ArenaBytes.Slice(at, p.BlockBytes);
-        foreach (LooseMember m in VkMembers(p))
+        using UniformPins pins = OraclePins(r, OracleStates[0]);
+        pins.Hold(_frameSeq, v => _frameSeq = v, OracleFrame - 1);
+        VkArenaRewind();
+        int stage = StageResources.Declare("cx_oracle_terms", r.Log);
+        VkProgramText? text = RustHost.SkyText(SkyStage.Names("", "oracle_terms", false, true), StageResources.VkImageList(stage, -1), VulkanToolchain.ScalarBlocks);
+        r.To.Check.Expect(text != null, "the native stage of every frame term has a text");
+        if (text == null || OracleHostedProg(r, "a native stage of every frame term", text, lit: false) is not { } p) return 0;
+        VkStageAttach(p, stage, -1);
+        LooseMember[] members = VkMembers(p);
+        int declared = OracleFrameTerms.Count(n => Array.Exists(members, m => m.Name == n));
+        r.To.Check.Expect(declared == OracleFrameTerms.Length, $"the native stage declares every frame term ({declared} of {OracleFrameTerms.Length})");
+        if (declared != OracleFrameTerms.Length) return 0;
+
+        Matrix4x4 vp = r.Vp, last = r.Proj;
+        Matrix4x4* told = stackalloc[] { last, vp };
+        StageResources.NoteView(r.Viewport, &told[0], _eyePos);
+        _frameSeq = OracleFrame;
+        StageResources.NoteView(r.Viewport, &told[1], _eyePos);
+        StageResources.Use(stage);
+
+        VkWorldBegin(WorldKindGbuf);
+        StageResources.VkRun(r.Vk, r.Cl, r.Viewport, capturing: false, r.Log);
+        r.Cl.Reset();
+        Bind("behind the stage's passes", main: 1, ran: 1);
+        _capturing = true;
+        Bind("in a capture", main: 0, ran: 1);
+        _vkWorld.Collecting = false;
+        StageResources.Fail(stage, "the oracle stands it down", null);
+        VkArenaRewind();
+        return 0;
+
+        void Bind(string when, int main, int ran)
         {
-            if (m.Name is not ("cxFrame" or "cxMain" or "cxFresh" or "cxInvVp" or "cxPrevVp" or "cxEye" or "cxView" or "cxOverlay")) continue;
-            seen++;
-            r.To.Check.Expect(batch.Slice(m.Offset, m.Bytes).SequenceEqual(sky.AsSpan(m.Offset, m.Bytes)), $"{m.Name} is one value in the sky and in a batch");
+            int at = VkStageLoose(p, in vp, r.Viewport, OracleNear, OracleFar);
+            r.To.Check.Expect(at >= 0, $"the native program is bound {when}");
+            if (at < 0) return;
+            Holds($"a batch {when}", _vkc.ArenaBytes.Slice(at, p.BlockBytes), main, ran);
+            byte[] sky = new byte[p.BlockBytes];
+            r.To.Check.Expect(VkSkyFill(p, 0, in vp, r.Viewport, sky), $"the native sky is filled {when}");
+            Holds($"the sky {when}", sky, main, ran);
         }
-        r.To.Check.Expect(seen > 0, "the native stage reads its frame terms");
-    }
+        void Holds(string what, ReadOnlySpan<byte> block, int main, int ran)
+        {
+            Is(what, block, "cxFrame", [OracleFrame]);
+            Is(what, block, "cxMain", [main]);
+            Is(what, block, "cxFresh", [ran]);
+            Is(what, block, "cxOverlay", [ran]);
+            Is(what, block, "cxView", [OracleW, OracleH]);
+            Is(what, block, "cxEye", [33f, 21f, 9f]);
+            Is(what, block, "cxPrevVp", MemoryMarshal.CreateReadOnlySpan(ref last.M11, 16));
+            Matrix4x4 back = MemoryMarshal.Read<Matrix4x4>(Of(block, "cxInvVp")) * vp, one = Matrix4x4.Identity;
+            float off = 0f;
+            for (int i = 0; i < 16; i++) off = MathF.Max(off, MathF.Abs(back[i / 4, i % 4] - one[i / 4, i % 4]));
+            r.To.Check.Expect(off < 1e-3f, $"cxInvVp undoes the view in {what} (off by {off})");
+        }
+        void Is<T>(string what, ReadOnlySpan<byte> block, string name, ReadOnlySpan<T> want) where T : unmanaged
+            => r.To.Check.Expect(Of(block, name).SequenceEqual(MemoryMarshal.AsBytes(want)),
+                                 $"{name} is {string.Join(' ', want.ToArray())} in {what} (got {string.Join(' ', MemoryMarshal.Cast<byte, T>(Of(block, name)).ToArray())})");
+        ReadOnlySpan<byte> Of(ReadOnlySpan<byte> block, string name)
+        {
+            LooseMember m = Array.Find(members, m => m.Name == name);
+            return block.Slice(m.Offset, m.Bytes);
+        }
+    });
+
+    /// <summary>What a native stage may read of the frame, by the names <c>docs/shader-overrides.md</c> gives.</summary>
+    private static readonly string[] OracleFrameTerms = ["cxFrame", "cxMain", "cxFresh", "cxInvVp", "cxPrevVp", "cxEye", "cxView", "cxOverlay"];
 
     // --- an author's overrides
 
