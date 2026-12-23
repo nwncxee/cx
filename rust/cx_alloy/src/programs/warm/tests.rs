@@ -4,6 +4,8 @@
 use alloc::vec;
 
 use super::super::slots::tests::Picky;
+#[cfg(not(miri))]
+use cx_core::alloy::shader::source::get;
 use super::*;
 use crate::{PASS_CULL, PASS_GUI, PASS_POST_AUX, as_game, cull, post_aux};
 
@@ -213,6 +215,39 @@ fn the_early_step_is_queued_once_a_device_behind_what_is_asked_for() {
     waits(0);
     forget();
     assert!(!worker::step(&Picky::default()));
+}
+
+/// Oracle: an override that says who it is, a job counted in its queue, and the one line the override of the lit stage earns.
+/// Not under Miri: it translates every program.
+#[cfg(not(miri))]
+#[test]
+fn the_second_step_ends_the_first_and_takes_the_chains_texts_unsaid() {
+    const MARK: &str = "// a server's own";
+    const LIT: &[u8] = b"#version 460 core\nuniform vec3 uAreaAmbient;\nvoid main() { }\n";
+    let depth = [&get("cx_spd_c.glsl", &mut Mute), MARK, "\n"].concat();
+    let _g = chain::tests::alone();
+    chain::tests::hold(&[("cx_spd_c", depth.into_bytes().leak()), ("cx_ownlit_fs", LIT)]);
+    worker::stop();
+    forget();
+    chain::tests::said();
+    let with = Counted::new("", false);
+    queue(7, NONE, 2);
+    assert_eq!(worker::waiting(Rank::Warm), 1);
+    over_chain(8, &NONE, 2, &with, &|| {}, &with);
+    assert_eq!(worker::waiting(Rank::Warm), 0, "the early step is over");
+    assert!(with.state.lock().made.iter().any(|s| s.text.contains(MARK)), "the shipped text was compiled in its place");
+    queue(8, NONE, 2);
+    assert_eq!(worker::waiting(Rank::Warm), 0, "a window made anew on the device has nothing left to warm");
+    // where a text came from is said as it is read, which is once an edge; the rest is its load's
+    let said = chain::tests::said();
+    assert!(said.len() == 2 && said.iter().all(|l| l.contains(".shd from resman")), "{said:?}");
+    let (dev, ask) = (crate::fake::FakeDevice::new(1), graphics::Ask { embedded: false, no_fallback: false });
+    for id in [Id::Lit, Id::LitDeferred] {
+        graphics::get(Some(&dev), key(id), ask, 0, NONE.device, &Picky::default());
+    }
+    let refused = |l: &&String| l.contains("reads a uniform block's terms outside the block");
+    assert_eq!(chain::tests::said().iter().filter(refused).count(), 1);
+    forget();
 }
 
 /// A read off the game's thread is said once a session, so the early step's own thread must not use it up. Not under Miri:

@@ -78,6 +78,8 @@ const UNIFORM_KIND_BUFFER: c_int = 3;
 const UNIFORM_KIND_STORAGE_BUFFER: c_int = 4;
 /// `shaderc_compilation_status_success`.
 const STATUS_SUCCESS: c_int = 0;
+/// `shaderc_compilation_status_compilation_error`: the source is at fault.
+const STATUS_COMPILATION_ERROR: c_int = 2;
 
 /// The `shaderc_shader_kind` a stage compiles as, also the kind word of the cache key: `vertex` 0, `fragment` 1,
 /// `compute` 2, `geometry` 3, `task` 26, `mesh` 27. [`ShaderKind`]'s own numbering is the record byte, not this.
@@ -217,6 +219,9 @@ pub struct SpirvCache {
     /// Modules by key. Filled only by [`precompile`] (one-off compiles stay out of it); [`try_cached`] reads only
     /// this.
     pub(crate) resident: HashMap<Key, Arc<[u8]>, rustc_hash::FxBuildHasher>,
+    /// What shaderc said of the sources [`precompile`] found at fault, by key: the stage's load says it without a second
+    /// compile. A repaired source has a key of its own.
+    refused: HashMap<Key, Arc<str>, rustc_hash::FxBuildHasher>,
     /// The folder `vk-{key}.spv` files live in (the shim's `ShaderCache.Dir`); empty until [`set_cache_dir`], and
     /// while empty nothing is read from or written to disk.
     pub(crate) dir: Arc<str>,
@@ -231,10 +236,16 @@ impl SpirvCache {
     pub fn new() -> Self {
         Self {
             resident: HashMap::with_hasher(rustc_hash::FxBuildHasher),
+            refused: HashMap::with_hasher(rustc_hash::FxBuildHasher),
             dir: Arc::from(""),
             damaged: Vec::new(),
             last_damage_ms: 0,
         }
+    }
+
+    /// Whether [`precompile`] has its answer for `key`, a module or a refusal.
+    fn settled(&self, key: &Key) -> bool {
+        self.resident.contains_key(key) || self.refused.contains_key(key)
     }
 
     /// The damage line once none has turned up for `quiet_ms`, clearing the tally; `None` before then or when
@@ -429,8 +440,8 @@ fn write_names(names: &[String], out: &mut [u8]) -> (usize, usize) {
 /// the fact ([`take_notices`]) when shaderc runs; false is the background variant. Returns the result even when
 /// refused (`spirv` empty, `error` set). Any thread.
 ///
-/// In order: refuse an unresolved `#include`; answer from the resident cache, then from `{dir}/vk-{key}.spv`
-/// (touched so the sweep keeps it); else count a fresh compile, compile, and write the module to disk (not to the
+/// In order: refuse an unresolved `#include`; answer from the resident cache and the refusals kept beside it, then
+/// from `{dir}/vk-{key}.spv` (touched so the sweep keeps it); else count a fresh compile, compile, and write the module to disk (not to the
 /// resident cache).
 pub fn compile(source: &str, name: &str, kind: ShaderKind, notify: bool) -> CompileResult {
     compile_with(source, name, kind, if notify { Notice::After } else { Notice::None })
@@ -460,13 +471,21 @@ fn compile_with(source: &str, name: &str, kind: ShaderKind, notice: Notice) -> C
     let Some(tc) = Toolchain::get() else {
         return CompileResult::refused(format!("shaderc library '{SHADERC_LIBRARY}' could not be loaded"));
     };
+    compile_on(tc, source, name, kind, notice)
+}
+
+/// [`compile_with`] over `tc`, for a source with no include left.
+fn compile_on(tc: &Toolchain, source: &str, name: &str, kind: ShaderKind, notice: Notice) -> CompileResult {
     let key = cache_key(source, kind);
-    let (resident, dir) = {
+    let (resident, refused, dir) = {
         let cache = tc.spirv.lock();
-        (cache.resident.get(&key).cloned(), cache.dir.clone())
+        (cache.resident.get(&key).cloned(), cache.refused.get(&key).cloned(), cache.dir.clone())
     };
     if let Some(resident) = resident {
         return CompileResult::ok(resident.to_vec());
+    }
+    if let Some(refused) = refused {
+        return CompileResult::refused(String::from(&*refused));
     }
     let path = module_path(&dir, &key);
     if let Some(hit) = path.as_deref().and_then(|p| read_cached(tc, p)) {
@@ -490,7 +509,7 @@ fn compile_with(source: &str, name: &str, kind: ShaderKind, notice: Notice) -> C
             }
             CompileResult::ok(spirv)
         }
-        Err(error) => CompileResult::refused(error),
+        Err(refusal) => CompileResult::refused(refusal.error),
     }
 }
 
@@ -521,12 +540,13 @@ fn keep_resident(tc: &Toolchain, key: Key, spirv: Vec<u8>) {
 
 /// Marks which stages of a batch [`precompile`] would compile, making every disk hit resident on the way, and
 /// returns how many it marked. `missed[i]` is set for stage `i` (`missed` holds at least `stages.len()` flags);
-/// empty and include-bearing sources, keys already resident and repeats are not marked. The caller has the notice
+/// empty and include-bearing sources, keys already resident or refused and repeats are not marked. The caller has the notice
 /// put up when this is non-zero, then precompiles the marked stages. Any thread.
 pub fn precompile_misses(stages: &[(&str, &str, ShaderKind)], missed: &mut [bool]) -> u32 {
-    let Some(tc) = Toolchain::get() else {
-        return 0;
-    };
+    Toolchain::get().map_or(0, |tc| precompile_misses_on(tc, stages, missed))
+}
+
+fn precompile_misses_on(tc: &Toolchain, stages: &[(&str, &str, ShaderKind)], missed: &mut [bool]) -> u32 {
     let dir = cache_dir(tc);
     let mut seen: HashSet<Key, rustc_hash::FxBuildHasher> = HashSet::with_hasher(rustc_hash::FxBuildHasher);
     let mut count = 0u32;
@@ -539,7 +559,7 @@ pub fn precompile_misses(stages: &[(&str, &str, ShaderKind)], missed: &mut [bool
             continue;
         }
         let key = cache_key(source, kind);
-        if tc.spirv.lock().resident.contains_key(&key) || !seen.insert(key) {
+        if tc.spirv.lock().settled(&key) || !seen.insert(key) {
             continue;
         }
         if let Some(hit) = module_path(&dir, &key).as_deref().and_then(|p| read_cached(tc, p)) {
@@ -559,17 +579,16 @@ pub fn precompile_misses(stages: &[(&str, &str, ShaderKind)], missed: &mut [bool
 /// Precompiles a batch into the resident cache: compiles each stage not already cached and stores it; returns how
 /// many were compiled fresh. Any thread (`cx_alloy::programs::warm` runs it a stage at a time on several).
 ///
-/// Empty and include-bearing sources, keys already resident and repeats are skipped; a disk hit becomes resident.
+/// Empty and include-bearing sources, keys already resident or refused and repeats are skipped; a disk hit becomes resident.
 /// When misses are left and shaderc is loaded, each miss is compiled in turn with one compiler object, counted
-/// fresh before it runs, and on success written to disk and made resident. It shows no notice: the caller asks
+/// fresh before it runs, and on success written to disk and made resident; what shaderc says of a source at fault is kept
+/// for [`compile`]. It shows no notice: the caller asks
 /// [`precompile_misses`] first and has one put up. Serial: this crate starts no threads.
 pub fn precompile(stages: &[(&str, &str, ShaderKind)]) -> u32 {
-    if stages.is_empty() {
-        return 0;
-    }
-    let Some(tc) = Toolchain::get() else {
-        return 0;
-    };
+    Toolchain::get().map_or(0, |tc| precompile_on(tc, stages))
+}
+
+fn precompile_on(tc: &Toolchain, stages: &[(&str, &str, ShaderKind)]) -> u32 {
     let dir = cache_dir(tc);
     let mut seen: HashSet<Key, rustc_hash::FxBuildHasher> = HashSet::with_hasher(rustc_hash::FxBuildHasher);
     let mut misses: Vec<(Key, Option<String>, &str, &str, ShaderKind)> = Vec::new();
@@ -578,7 +597,7 @@ pub fn precompile(stages: &[(&str, &str, ShaderKind)]) -> u32 {
             continue;
         }
         let key = cache_key(source, kind);
-        if tc.spirv.lock().resident.contains_key(&key) || !seen.insert(key) {
+        if tc.spirv.lock().settled(&key) || !seen.insert(key) {
             continue;
         }
         let path = module_path(&dir, &key);
@@ -603,25 +622,52 @@ pub fn precompile(stages: &[(&str, &str, ShaderKind)]) -> u32 {
     for (key, path, source, name, kind) in misses {
         tc.fresh.fetch_add(1, Ordering::Relaxed);
         fresh += 1;
-        let Ok(spirv) = compile_raw(sh, compiler, source, name, kind) else {
-            continue;
-        };
-        if let Some(path) = path.as_deref() {
-            write_cached(path, &spirv);
+        match compile_raw(sh, compiler, source, name, kind) {
+            Ok(spirv) => {
+                if let Some(path) = path.as_deref() {
+                    write_cached(path, &spirv);
+                }
+                keep_resident(tc, key, spirv);
+            }
+            Err(Refusal { error, source: true }) => {
+                let error = Arc::from(error);
+                tc.spirv.lock().refused.insert(key, error);
+            }
+            // it may compile yet
+            Err(_) => {}
         }
-        keep_resident(tc, key, spirv);
     }
     // SAFETY: `compiler` came from `shaderc_compiler_initialize` above, is non-null, and is released once.
     unsafe { (sh.compiler_release)(compiler) };
     fresh
 }
 
+/// Why a compile gave no module.
+#[derive(Debug)]
+struct Refusal {
+    error: String,
+    /// shaderc read the source and found it at fault: it always will.
+    source: bool,
+}
+
+impl From<String> for Refusal {
+    fn from(error: String) -> Self {
+        Self { error, source: false }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(error: &str) -> Self {
+        String::from(error).into()
+    }
+}
+
 /// The compile itself, uncached, with its own compiler object.
-fn compile_fresh(sh: &Shaderc, source: &str, name: &str, kind: ShaderKind) -> Result<Vec<u8>, String> {
+fn compile_fresh(sh: &Shaderc, source: &str, name: &str, kind: ShaderKind) -> Result<Vec<u8>, Refusal> {
     // SAFETY: a shaderc export resolved at load; it takes nothing and returns an owned compiler or null.
     let compiler = unsafe { (sh.compiler_initialize)() };
     if compiler.is_null() {
-        return Err(String::from("shaderc_compiler_initialize returned null"));
+        return Err("shaderc_compiler_initialize returned null".into());
     }
     let out = compile_raw(sh, compiler, source, name, kind);
     // SAFETY: `compiler` came from `shaderc_compiler_initialize` above, is non-null, and is released once.
@@ -640,11 +686,11 @@ fn compile_raw(
     source: &str,
     name: &str,
     kind: ShaderKind,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Refusal> {
     // SAFETY: a shaderc export resolved at load; it takes nothing and returns owned options or null.
     let options = unsafe { (sh.options_initialize)() };
     if options.is_null() {
-        return Err(String::from("shaderc_compile_options_initialize returned null"));
+        return Err("shaderc_compile_options_initialize returned null".into());
     }
     let mut src = Vec::from(source.as_bytes());
     tc_sanitize_ascii_in_place(&mut src);
@@ -675,7 +721,7 @@ fn compile_raw(
         )
     };
     let out = if result.is_null() {
-        Err(String::from("shaderc_compile_into_spv returned null"))
+        Err("shaderc_compile_into_spv returned null".into())
     } else {
         let read = read_result(sh, result);
         // SAFETY: `result` is the non-null result above, not used after this release.
@@ -685,7 +731,7 @@ fn compile_raw(
                 return Ok(spirv);
             }
             spirv_exact_arithmetic(&spirv)
-                .ok_or_else(|| format!("refused '{name}': its SPIR-V could not be decorated for exact arithmetic"))
+                .ok_or_else(|| format!("refused '{name}': its SPIR-V could not be decorated for exact arithmetic").into())
         })
     };
     // SAFETY: `options` is the live options object from above, released once, after its last use.
@@ -694,20 +740,20 @@ fn compile_raw(
 }
 
 /// The module or the diagnostic a live, non-null `shaderc_compilation_result` holds; copies either out.
-fn read_result(sh: &Shaderc, result: *mut c_void) -> Result<Vec<u8>, String> {
+fn read_result(sh: &Shaderc, result: *mut c_void) -> Result<Vec<u8>, Refusal> {
     // SAFETY: `result` is a live, non-null result object; the getter only reads it.
     let status = unsafe { (sh.result_get_compilation_status)(result) };
     if status == STATUS_SUCCESS {
         // SAFETY: as above; the length and bytes getters only read the result.
         let (len, ptr) = unsafe { ((sh.result_get_length)(result), (sh.result_get_bytes)(result)) };
         if ptr.is_null() || len == 0 || len > i32::MAX as usize {
-            return Err(String::from("shaderc returned empty bytecode"));
+            return Err("shaderc returned empty bytecode".into());
         }
         // SAFETY: shaderc owns `len` readable bytes at `ptr` until the result is released, which the caller
         // does only after this copy.
         let spirv = Vec::from(unsafe { core::slice::from_raw_parts(ptr.cast::<u8>(), len) });
         if !tc_spirv_header_valid(&spirv) {
-            return Err(String::from("shaderc returned a module that is not SPIR-V 1.6"));
+            return Err("shaderc returned a module that is not SPIR-V 1.6".into());
         }
         return Ok(spirv);
     }
@@ -722,7 +768,7 @@ fn read_result(sh: &Shaderc, result: *mut c_void) -> Result<Vec<u8>, String> {
     if error.is_empty() {
         write_status(status, &mut error);
     }
-    Err(error)
+    Err(Refusal { error, source: status == STATUS_COMPILATION_ERROR })
 }
 
 // ---- cache key ----
@@ -1123,6 +1169,10 @@ mod os {
 
 #[cfg(test)]
 mod tests {
+    use alloc::boxed::Box;
+    use core::sync::atomic::AtomicU32;
+    use cx_host::platform::sync::SpinMutex;
+
     use super::*;
 
     fn hex(bytes: &[u8; 32]) -> String {
@@ -1137,6 +1187,113 @@ mod tests {
             h.update(p);
         }
         h.finish()
+    }
+
+    /// shaderc's calls answered here: a source that says `wrong` is at fault, one that says `later` meets an internal
+    /// error, and any other is five words of SPIR-V 1.6. A result is its status.
+    mod fake {
+        use super::*;
+
+        static MODULE: [u32; 5] = [0x0723_0203, 0x0001_0600, 0, 1, 0];
+
+        extern "C" fn made() -> *mut c_void {
+            Box::into_raw(Box::new(0i32)).cast()
+        }
+
+        unsafe extern "C" fn gone(p: *mut c_void) {
+            // SAFETY: made by `made` or `compile`, and released once
+            drop(unsafe { Box::from_raw(p.cast::<c_int>()) });
+        }
+
+        unsafe extern "C" fn env(_: *mut c_void, _: c_int, _: u32) {}
+
+        unsafe extern "C" fn map(_: *mut c_void, _: bool) {}
+
+        unsafe extern "C" fn compile(
+            _: *mut c_void,
+            text: *const c_char,
+            len: usize,
+            _: c_int,
+            _: *const c_char,
+            _: *const c_char,
+            _: *mut c_void,
+        ) -> *mut c_void {
+            // SAFETY: the caller lends `len` bytes
+            let text = String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(text.cast::<u8>(), len) });
+            let status = if text.contains("wrong") { 2 } else if text.contains("later") { 3 } else { STATUS_SUCCESS };
+            Box::into_raw(Box::new(status)).cast()
+        }
+
+        unsafe extern "C" fn status(r: *mut c_void) -> c_int {
+            // SAFETY: a live result of `compile`
+            unsafe { *r.cast::<c_int>() }
+        }
+
+        extern "C" fn length(_: *mut c_void) -> usize {
+            size_of_val(&MODULE)
+        }
+
+        extern "C" fn bytes(_: *mut c_void) -> *const c_char {
+            MODULE.as_ptr().cast()
+        }
+
+        extern "C" fn message(_: *mut c_void) -> *const c_char {
+            c"no such word".as_ptr()
+        }
+
+        pub fn toolchain() -> Toolchain {
+            Toolchain {
+                vulkan: None,
+                shaderc: Some(Shaderc {
+                    compiler_initialize: made,
+                    compiler_release: gone,
+                    options_initialize: made,
+                    options_release: gone,
+                    options_set_target_env: env,
+                    options_set_auto_map_locations: map,
+                    options_set_binding_base: env,
+                    compile_into_spv: compile,
+                    result_get_compilation_status: status,
+                    result_get_length: length,
+                    result_get_bytes: bytes,
+                    result_get_error_message: message,
+                    result_release: gone,
+                }),
+                vma: None,
+                spirv: SpinMutex::new(SpirvCache::new()),
+                fresh: AtomicU32::new(0),
+                notices: AtomicU32::new(0),
+                refusal: SpinMutex::new(String::new()),
+            }
+        }
+    }
+
+    /// Oracle: the count of compiles started, and what the fake says of a source at fault.
+    #[test]
+    fn a_source_at_fault_is_compiled_ahead_once_and_its_load_says_why() {
+        let tc = fake::toolchain();
+        let fresh = || tc.fresh.load(Ordering::Relaxed);
+        let ahead = |text| {
+            let (stage, mut missed) = ([(text, "a stage", ShaderKind::Vertex)], [false]);
+            let marked = precompile_misses_on(&tc, &stage, &mut missed);
+            assert_eq!(marked, u32::from(missed[0]));
+            (marked, precompile_on(&tc, &stage))
+        };
+        let load = |text, notice| {
+            let r = compile_on(&tc, text, "a stage", ShaderKind::Vertex, notice);
+            (!r.spirv.is_empty(), r.error, r.notice_owed)
+        };
+        let why = || String::from("no such word");
+        assert_eq!((ahead("wrong"), fresh()), ((1, 1), 1));
+        assert_eq!(load("wrong", Notice::Before), (false, why(), false), "no notice for what is not compiled");
+        assert_eq!((load("wrong", Notice::None).1, ahead("wrong"), fresh()), (why(), (0, 0), 1));
+        // the author has mended it
+        assert_eq!((ahead("right"), load("right", Notice::Before).0, fresh()), ((1, 1), true, 2));
+        // the compiler's own trouble says nothing of the source
+        assert_eq!((ahead("later"), ahead("later"), fresh()), ((1, 1), (1, 1), 4));
+        assert_eq!((load("later", Notice::None).0, fresh()), (false, 5));
+        // and a load that was the first to ask keeps nothing
+        assert_eq!((load("wrong too", Notice::None).1, load("wrong too", Notice::None).1, fresh()), (why(), why(), 7));
     }
 
     #[test]
@@ -1326,7 +1483,7 @@ mod tests {
         let refused = compile_fresh(&sh, &including, "cx_vk_raw_inc.comp", ShaderKind::Compute);
         let _ = std::fs::remove_file(&probe);
         assert!(compiled.is_ok(), "the same stage without the include compiles: {compiled:?}");
-        let error = refused.err().unwrap_or_default();
+        let error = refused.err().map(|r| r.error).unwrap_or_default();
         assert!(!error.is_empty() && !error.contains(SENTINEL), "shaderc compiled an unresolved #include, or read it: {error}");
     }
 

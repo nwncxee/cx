@@ -1,22 +1,25 @@
 use std::string::ToString;
 use std::vec;
 
+use cx_host::runtime::log::set_global_log;
+
 use super::*;
 use crate::TEST_SERIAL;
 
 /// The serial lock, and a chain that holds nothing and no thread has claimed once the test is over: the reader stays
 /// registered for the process, so what the fake shim still held would be spliced into the programs another module's test
 /// loads.
-struct Alone {
+pub(in crate::programs) struct Alone {
     _held: std::sync::MutexGuard<'static, ()>,
 }
 
-fn alone() -> Alone {
+pub(in crate::programs) fn alone() -> Alone {
     Alone { _held: TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner()) }
 }
 
 impl Drop for Alone {
     fn drop(&mut self) {
+        set_global_log(None, 0);
         shim(0, &[]);
         edge();
         set_stub(false);
@@ -58,6 +61,28 @@ unsafe extern "C" fn read(kind: u32, name: *const u8, len: usize, _quiet: u8, re
 
 fn shim(says: u32, holds: &[(&'static str, &'static [u8])]) {
     *SHIM.lock() = ShimState { says, edge: 0, holds: holds.to_vec(), asked: Vec::new() };
+}
+
+/// A chain, kept and answering any thread, that holds `holds`; the caller has [`alone`].
+pub(in crate::programs) fn hold(holds: &[(&'static str, &'static [u8])]) {
+    drop(fresh());
+    CHAIN.lock().lit = None;
+    shim(SAYS_KEEP, holds);
+}
+
+struct SaidState(Vec<String>);
+
+static SAID: SpinMutex<SaidState> = SpinMutex::new(SaidState(Vec::new()));
+
+unsafe extern "C" fn say(_: usize, _: u8, line: *const u8, len: usize) {
+    let line = unsafe { core::slice::from_raw_parts(line, len) };
+    SAID.lock().0.push(String::from_utf8_lossy(line).into());
+}
+
+/// What the log was told since the last call, from the first one on; the caller has [`alone`].
+pub(in crate::programs) fn said() -> Vec<String> {
+    set_global_log(Some(say), 0);
+    core::mem::take(&mut SAID.lock().0)
 }
 
 fn asked() -> Vec<String> {

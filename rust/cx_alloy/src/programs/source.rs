@@ -371,6 +371,17 @@ pub fn with_chain<T>(quiet: bool, f: impl FnOnce(&mut dyn Source) -> T) -> T {
     with_chain_if_here(quiet, f)
 }
 
+/// [`with_chain`] for a reader ahead of the loads, which hushes what the loads say themselves. The lit pair is said as it
+/// is first read and then kept, so one that `f` was the first to read is not.
+pub(super) fn ahead<T>(f: impl FnOnce(&mut dyn Source) -> T) -> T {
+    let kept = CHAIN.lock().lit.is_some();
+    let out = with_chain(false, f);
+    if !kept {
+        CHAIN.lock().lit = None;
+    }
+    out
+}
+
 /// Whether a read off the game's thread has been said, and forgets it.
 #[cfg(test)]
 pub(super) fn take_told() -> bool {
@@ -378,4 +389,4 @@ pub(super) fn take_told() -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

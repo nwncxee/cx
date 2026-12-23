@@ -6,9 +6,9 @@
 //! resource chain nor the device. [`now`], as the world's renderer is made, ends that, takes the texts as the chain has them
 //! and returns once all are compiled and the compute pipelines are made.
 //!
-//! What a program declares, refuses or falls back to is its load's to say and to count. The programs left out are those whose
-//! text the shim makes: the post stack's hosted stage, the interface's windows and content, and a model view's weighted
-//! passes.
+//! What a program declares, refuses or falls back to is its load's to say and to count, a stage the compiler refused here
+//! included, which it does not compile again. The programs left out are those whose text the shim makes: the post stack's
+//! hosted stage, the interface's windows and content, and a model view's weighted passes.
 //!
 //! **Thread:** the game's, but for the job. **Locks:** none is held while a text is read or compiled.
 
@@ -33,7 +33,7 @@ use cx_vk::api;
 use cx_vk::types::ShaderKind;
 
 use super::build::{self, Compiler, tell};
-use super::source::{self as chain, Empty, HostLog, Mute, with_chain};
+use super::source::{self as chain, Empty, Mute};
 use super::worker::{self, Job, Rank};
 use super::{dispatch as dispatches, graphics, slots};
 use crate::{PASS_BLOOM, PASS_HDR_SPACE, PASS_OIT, PASS_SSR, PASS_STACK, bloom, oit, stack};
@@ -337,17 +337,17 @@ fn queue(on: usize, caps: Caps, cpus: usize) {
 /// Ends the early step and compiles every program as the resource chain has it, then makes the compute pipelines.
 pub fn now(dev: &Device, caps: Caps, cpus: usize) {
     if api::pipe_cache_seeded(dev).is_ok() && chain::on_game_thread() {
-        // a window made anew has nothing left to queue
-        WARM.lock().early = crate::device::PassDevice::key(dev);
-        over_chain(&caps, cpus, &Resident, &tell, dev);
+        over_chain(crate::device::PassDevice::key(dev), &caps, cpus, &Resident, &tell, dev);
     }
 }
 
-fn over_chain(caps: &Caps, cpus: usize, modules: &dyn Modules, tell: &dyn Fn(), pipes: &dyn Pipes) {
+fn over_chain(on: usize, caps: &Caps, cpus: usize, modules: &dyn Modules, tell: &dyn Fn(), pipes: &dyn Pipes) {
+    // a window made anew has nothing left to queue
+    WARM.lock().early = on;
     worker::end_warm();
     let sizes = chain::sizes();
     let pieces: Vec<Piece> =
-        with_chain(false, |c| list(caps).into_iter().filter_map(|e| read(e, false, &sizes, c, &mut HostLog)).collect());
+        chain::ahead(|c| list(caps).into_iter().filter_map(|e| read(e, false, &sizes, c, &mut Mute)).collect());
     let run = Run { cpus, device: caps.device, sizes, modules, going: &|| true };
     pipelines(&run.compile(&pieces, tell), cpus, modules, pipes);
 }
