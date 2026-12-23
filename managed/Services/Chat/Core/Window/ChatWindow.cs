@@ -288,8 +288,10 @@ public sealed partial class ChatWindow
     public float WinGrabH => StretchesFromTop ? GrabBarPx * ChromeScale : 0f;
     /// <summary>Top y of the tab row, under the grab bar.</summary>
     public float TabsTop => Y + WinGrabH;
-    /// <summary>The whole header: the grab bar and the tab row.</summary>
-    public float HeaderH => WinGrabH + WinTabBarH;
+    /// <summary>Whether the window draws tabs, and a row for them: a lone tab is not drawn.</summary>
+    public bool HasTabRow => _tabs.Length > 1;
+    /// <summary>The whole header: the grab bar and the tab row, each only when the window has it.</summary>
+    public float HeaderH => WinGrabH + (HasTabRow ? WinTabBarH : 0f);
     /// <summary>Maximum tab width (when few tabs). Tabs shrink to share the bar evenly.</summary>
     public static float MaxTabW => 120f * Metrics.Scale;
     public float WinMaxTabW => 120f * ChromeScale;
@@ -467,14 +469,16 @@ public sealed partial class ChatWindow
     private float _gx, _gy;             // tab-grab anchor: pointer at mouse-down
     private int _dragTabIdx;             // tab index being dragged
 
-    /// <summary>The move and resize: the tab bar's background moves the window (a tab does not), the bottom-right
+    /// <summary>The move and resize: the tab bar's background moves the window (a tab does not), and with no tab row its
+    /// whole body does, once the pointer has travelled <see cref="TabDragThreshold"/> so a click never nudges it; the bottom-right
     /// <see cref="WinResizeGrip"/> corner resizes it, the far edge on the grid, flush with the screen edge or a
     /// neighbouring window within the magnet, and at least the minimum. With <c>chat.stretchtop</c> on, the
     /// grab bar over the tab row stretches the window upward from its still bottom edge, no higher than the screen's
     /// top. A locked window's grip still eats the press; its bar press falls through to the tab path. The chat clamps nothing (a
     /// window may hang off the screen), and its own regions set the cursor.</summary>
     private readonly WindowFrame _frame;
-    /// <summary>Pixel distance the pointer must travel from the tab press before drag activates.</summary>
+    /// <summary>Pixel distance the pointer must travel from a press on a tab, or on a body that moves its window, before the
+    /// drag activates.</summary>
     private const float TabDragThreshold = 6f;
 
     /// <summary>Whether this window has a grab bar that stretches it.</summary>
@@ -516,7 +520,9 @@ public sealed partial class ChatWindow
             SnapExclude = this,
             ShowsGrid = false,
             Cursor = FrameCursor.None,
-            MoveHandle = (mx, my) => my <= Y + HeaderH && TabAt(mx, my) < 0,
+            ThresholdResizes = false,
+            InclusiveThreshold = true,
+            MoveHandle = (mx, my) => !HasTabRow || (my <= Y + HeaderH && TabAt(mx, my) < 0),
         };
     }
 
@@ -607,7 +613,7 @@ public sealed partial class ChatWindow
     public int TabBarDropIndex(float mx, float my)
     {
         if (ClickThrough) return -1;
-        if (my < Y || my > Y + HeaderH || mx < X || mx >= X + W - ButtonsW) return -1;
+        if (my < Y || my > TabsTop + WinTabBarH || mx < X || mx >= X + W - ButtonsW) return -1;
         int n = _tabs.Length;
         float tw = TabWFor(n);
         int i = (int)((mx - X) / tw);
@@ -703,9 +709,31 @@ public sealed partial class ChatWindow
     public bool OverResizeGrip(float mx, float my)
         => mx >= X + W - WinResizeGrip && mx <= X + W && my >= Y + H - WinResizeGrip && my <= Y + H;
 
-    /// <summary>True when the pointer is over the [⚙] button (rightmost slot of the tab bar).</summary>
+    /// <summary>Set by the shell while a tab is dragged anywhere: a window with no tab row draws where one can be dropped.</summary>
+    internal bool ShowDropRow;
+
+    /// <summary>The [⚙] button's rect: the rightmost slot of the tab row, or with no tab row a small box over the text at
+    /// the body's top right, clear of the scrollbar and under an input strip on top.</summary>
+    internal void GearRect(out float x0, out float y0, out float x1, out float y1)
+    {
+        if (HasTabRow)
+        {
+            x1 = X + W; x0 = x1 - WinGearW;
+            y0 = TabsTop; y1 = y0 + WinTabBarH;
+            return;
+        }
+        float side = 22f * ChromeScale, gap = 3f * ChromeScale;
+        BodyRect(out _, out float top, out _, out _, HeaderShown);
+        x1 = X + W - WinScrollbarW - gap; x0 = x1 - side;
+        y0 = top + gap; y1 = y0 + side;
+    }
+
+    /// <summary>True when the pointer is over the [⚙] button.</summary>
     public bool OverGear(float mx, float my)
-        => mx >= X + W - WinGearW && mx < X + W && my >= TabsTop && my <= TabsTop + WinTabBarH;
+    {
+        GearRect(out float x0, out float y0, out float x1, out float y1);
+        return mx >= x0 && mx < x1 && my >= y0 && my <= y1;
+    }
 
     /// <summary>Width of the ephemeral tab close button at the right edge.</summary>
     public static float TabBtnW => 16f * Metrics.Scale;
@@ -732,13 +760,11 @@ public sealed partial class ChatWindow
         return true;
     }
 
-    /// <summary>Tab index under the pointer in the tab bar, or -1 (bar background = the move handle). A lone tab is not
-    /// drawn, so its bar is all move handle.</summary>
+    /// <summary>Tab index under the pointer in the tab bar, or -1 (bar background = the move handle, or no tab row).</summary>
     private int TabAt(float mx, float my)
     {
-        if (my < TabsTop || my > TabsTop + WinTabBarH) return -1;
+        if (!HasTabRow || my < TabsTop || my > TabsTop + WinTabBarH) return -1;
         int n = _tabs.Length;
-        if (n <= 1) return -1;
         float tw = TabWFor(n);
         int i = (int)((mx - X) / tw);
         return (i >= 0 && i < n && mx >= X && mx < X + n * tw) ? i : -1;
@@ -774,6 +800,7 @@ public sealed partial class ChatWindow
         // Scrollbar track stops one ResizeGrip above the bottom (see SyncBar), so thumb and grip never share the
         // bottom-right corner -- both stay grabbable regardless of test order.
         if (BarDown(mx, my)) return true;
+        _frame.DragThreshold = HasTabRow ? 0f : TabDragThreshold;
         if (_frame.Press(mx, my)) return true;
         int tab = TabAt(mx, my);
         if (tab >= 0)

@@ -446,6 +446,7 @@ public sealed unsafe partial class ChatService
     {
         bool footer = focused && IsTyping && win.HasSendable && !win.ClickThrough;
         win.FooterVisible = footer;
+        win.ShowDropRow = _anyTabDrag;
         bool grip = (winIndex == _hoverIndex) || win.Dragging || _anyTabDrag;
         var frame = WindowRenderer.Build(win, focused ? _settings : _closedSettings, _store, WindowAtlas(win, atlas),
             footer, footer ? Edit.Text : "", footer ? Edit.Cursor : 0, grip,

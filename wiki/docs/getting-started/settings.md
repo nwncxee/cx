@@ -76,7 +76,7 @@ To pin a window to a specific corner, edge, or centre instead of **Auto**:
 
 Drag the grip in a chat window's bottom-right corner to resize it. To pull it taller from the top instead, as in the stock chat, turn on **Stretch chat from the top edge** (`chat.stretchtop`, off by default) under **Chatbox** in `/settings`. Each chat window's header then gets a full-width grab bar above its tabs. Drag the bar anywhere along its length, and the bottom of the window stays where it is. A locked window has no bar. With **Auto-hide header** on, the bar hides with the rest of the header until the pointer is over the window.
 
-A window with a single tab does not draw that tab. The tabs appear as soon as there are two, for example when a tell opens its own. A tell window keeps the player's name in its header.
+A window with a single tab has no tab row: the messages fill it, and its gear icon appears over their top-right corner while the pointer is over the window. Drag the window anywhere by its text to move it. The tabs appear as soon as there are two, for example when a tell opens its own. A tell window shows the player's name next to the gear.
 
 ## When a setting is greyed out
 

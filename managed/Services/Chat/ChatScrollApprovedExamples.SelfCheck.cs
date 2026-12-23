@@ -31,7 +31,7 @@ internal static class ChatScrollApprovedExamples
     }
 
     private static ChatWindow Win(float x = 100f, float y = 100f)
-        => new(x, y, 400, 300, new[] { new Tab("All", 0xffffffff) });
+        => new(x, y, 400, 300, new[] { new Tab("All", 0xffffffff), new Tab("Party", 0x040) });
 
     private static void Scrollbar(Checker check)
     {
@@ -103,7 +103,7 @@ internal static class ChatScrollApprovedExamples
         WindowSnap.Inject(new[] { new NuiSnapRect { X = 0f, Y = 90f, W = 200f, H = 80f } });
         {
             ChatWindow win = Win(500f, 500f);
-            float hx = win.X + win.TabW + 10f;
+            float hx = win.X + 2f * win.TabW + 10f;
             bool grabbed = win.MouseDown(hx, 505f) && win.Placing;
             win.MouseMove(hx - 295f, 105f);
             win.MouseUp(hx - 295f, 105f);
@@ -120,7 +120,7 @@ internal static class ChatScrollApprovedExamples
             try
             {
                 bool before = WindowSnap.AnyPlacing;
-                float hx = win.X + win.TabW + 10f;
+                float hx = win.X + 2f * win.TabW + 10f;
                 win.MouseDown(hx, 105f);
                 win.MouseMove(hx + 40f, 145f);
                 bool during = WindowSnap.AnyPlacing && ChatService.AnyWindowPlacing();

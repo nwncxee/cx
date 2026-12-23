@@ -234,19 +234,17 @@ public static partial class WindowRenderer
         int blinkStart = 0, blinkEnd = 0, hoverStart = 0, hoverEnd = 0, leftStart = 0, leftEnd = 0;
         if (showHeader)
         {
-            float barTop = win.TabsTop, barBot = barTop + win.WinTabBarH;   // the tab row, under the grab bar when there is one
-            if (sk != null) Art(NativeChrome.Header, win.X, win.Y, win.X + win.W, barBot, Tint(headerA));
-            else
+            // The tab row, under the grab bar when there is one. A lone tab is not drawn, and there is no row for it.
+            int drawn = tabs.Count > 1 ? tabs.Count : 0;
+            float barTop = win.TabsTop, barBot = drawn > 0 ? barTop + win.WinTabBarH : barTop;
+            bool header = barBot > win.Y;
+            if (header && sk != null) Art(NativeChrome.Header, win.X, win.Y, win.X + win.W, barBot, Tint(headerA));
+            else if (header)
             {
                 b.Rect(win.X, win.Y, win.X + win.W, barBot, p.TabBar.r, p.TabBar.g, p.TabBar.b, p.TabBar.a);
                 Fill(b, win.X, barBot - 1f, win.X + win.W, barBot, Border, p.TabBar.a);
             }
             if (barTop > win.Y) EmitGrabBar(b, win, p, barTop, sk, headerA);
-            // A lone tab is not drawn: there is nothing to switch to. A tell window's keeps its name, as plain text,
-            // because nothing else there says who the player is talking to.
-            int drawn = tabs.Count > 1 ? tabs.Count : 0;
-            if (drawn == 0 && active.Ephemeral)
-                UiText.Draw(b, chrome, active.Label, win.X + win.WinPad, barTop + chromeBase, p.TabTextRgb, win.X + win.W - win.ButtonsW);
             float tabW = win.TabWFor(tabs.Count);
             float ul = 2f * chromeScale;   // the active / unread underline
             // Unread tabs first, in one run of vertices the draw blinks: a warning-colour plate over the whole tab
@@ -471,12 +469,35 @@ public static partial class WindowRenderer
             GripLine(b, cx, cy, 16f, gr, gg, gb);
         }
 
-        // Tab-bar [⚙] at the right edge, shown on hover (or settings open).
-        if (showGrip || settings.Open)
+        // Where a dragged tab can land on a window with no tab row to show it.
+        if (tabs.Count == 1 && win.ShowDropRow && !win.ClickThrough)
         {
-            float gearLeft = win.X + win.W - win.WinGearW;
-            float gx = gearLeft + (win.WinGearW - UiText.Measure(chrome, "⚙")) * 0.5f;
-            UiText.Draw(b, chrome, "⚙", gx, win.TabsTop + chromeBase, settings.Open ? Hi : Tx2, win.X + win.W);
+            float dy0 = win.TabsTop, dy1 = dy0 + win.WinTabBarH;
+            b.Rect(win.X, dy0, win.X + win.W, dy1, p.TabBar.r, p.TabBar.g, p.TabBar.b, 0.8f);
+            b.Rect(win.X, dy0, win.X + win.W, dy1, p.TabActive.r, p.TabActive.g, p.TabActive.b, p.TabActive.a * HoverWash);
+            Outline(b, win.X, dy0, win.X + win.W, dy1, Border);
+        }
+
+        // [⚙], shown on hover (or settings open): at the tab row's right end, or with no tab row over the text on a
+        // backdrop. A tell window's name shares that backdrop while the header shows, since nothing else there says who
+        // the player is talking to.
+        bool gear = showGrip || settings.Open;
+        string name = tabs.Count == 1 && showHeader && active.Ephemeral ? active.Label : "";
+        if (gear || name.Length > 0)
+        {
+            win.GearRect(out float gx0, out float gy0, out float gx1, out float gy1);
+            float gearBase = gy0 + (gy1 - gy0 - chrome.LineHeight) * 0.5f + chrome.Ascent;
+            if (tabs.Count == 1)
+            {
+                float room = gx0 - win.X - 3f * win.WinPad;
+                float nw = name.Length > 0 ? System.Math.Min(UiText.Measure(chrome, name), room) : 0f;
+                float cx0 = nw > 0f ? gx0 - nw - win.WinPad : gx0, cx1 = gear ? gx1 : gx0 + win.WinPad;
+                b.Rect(cx0, gy0, cx1, gy1, p.TabBar.r, p.TabBar.g, p.TabBar.b, 0.8f);
+                Outline(b, cx0, gy0, cx1, gy1, Border, 0.7f);
+                if (nw > 0f) UiText.Draw(b, chrome, name, cx0 + win.WinPad, gearBase, p.TabTextRgb, cx0 + win.WinPad + nw);
+            }
+            if (gear)
+                UiText.Draw(b, chrome, "⚙", gx0 + (gx1 - gx0 - UiText.Measure(chrome, "⚙")) * 0.5f, gearBase, settings.Open ? Hi : Tx2, gx1);
         }
 
         // Channel dropdown list (open): stacked over the body (away from the strip), so it draws LAST = on top.

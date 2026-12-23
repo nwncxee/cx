@@ -182,9 +182,10 @@ public static partial class WindowRenderer
             var normal = new ChatWindow(0, 0, 400, 300, new[] { new Tab("ALL", 0xffffffff), new Tab("PARTY", 0x040) }) { AutoHideHeader = false };
             var fNorm = Build(normal, fs, empty, tabAtlas, showFooter: false, editText: "", caret: 0, showGrip: false);
             check.Expect(fTwo.Count - fNorm.Count == 6, "ephemeral Tell tab draws one glyph quad (close-X only, no pin)");
-            check.Expect(fSolo.Count == Build(new ChatWindow(0, 0, 400, 300, new[] { new Tab("ALL", 0xffffffff) }) { AutoHideHeader = false },
-                                              fs, empty, tabAtlas, showFooter: false, editText: "", caret: 0, showGrip: false).Count,
-                         "solo Tell tab draws neither close-X nor pin");
+            bool soloGlyph = false;
+            foreach (ShadedVertex v in System.Runtime.InteropServices.MemoryMarshal.Cast<float, ShadedVertex>(fSolo.Verts.AsSpan(0, fSolo.Count * VertexBatch.Floats)))
+                soloGlyph |= v.V == 1f;   // a test glyph's box spans v 0..1; the atlas has only the close-X and the pin
+            check.Expect(!soloGlyph, "solo Tell tab draws neither close-X nor pin");
         }
 
         // Per-window background opacity: OpacityByte, flat look (Solid, Linear, 0% transparent, 50%, 100% opaque),

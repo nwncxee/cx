@@ -425,17 +425,49 @@ internal static class ChatWindowRegressions
         if (check.Ok) log.Info("ChatWindowRegressions.SelfCheck: passed");
     }
 
-    /// <summary>A window's only tab is not drawn, and its place moves the window; a tell window keeps its name.</summary>
+    /// <summary>A window with one tab has no tab row: the text starts at its top, its gear sits on a backdrop over the text,
+    /// its body moves it, and a tell window shows its name beside the gear. Oracle: a 400 x 300 window at 500,500 with an
+    /// 8 px scrollbar gutter, the 22 px gear 3 px clear of it and of the top.</summary>
     private static void LoneTab(Checker check, GlyphAtlas atlas)
     {
-        // Given a window whose only tab is called "ana", with its header showing
-        // When it draws, and the player drags where the tab would be
-        // Then no tab and no name are drawn, and the window moves
+        // Given a window whose only tab is called "ana", with the pointer over it
+        // When it draws
+        // Then no tab and no name are drawn, the text has the whole window, and the gear is on its backdrop
         ChatWindow win = Lone(new Tab("ana", uint.MaxValue));
         RenderFrame f = Build(win, atlas, false, hover: true);
         check.Expect(win.HeaderShown && !TabBar(f, 500, 500) && Typed(f).Count == 0, "a lone tab is not drawn");
-        check.Expect(win.MouseDown(540, 510) && win.Placing && !win.TabDragActive, "the lone tab's place is the move handle");
-        win.MouseUp(540, 510);
+        win.BodyRect(out _, out float by, out _, out float bh, win.HeaderShown);
+        check.Expect(by == 500f && bh == 300f, $"with one tab the text has the whole window ({by},{bh})");
+        static bool Backdrop(RenderFrame f) => Quads(f).Exists(q => !q.Glyph && q.X0 == 867f && q.X1 == 889f && q.Y0 == 503f && q.Y1 == 525f);
+        check.Expect(Backdrop(f) && !Backdrop(Build(win, atlas, false)), "the gear's backdrop shows only under the pointer");
+        check.Expect(win.OverGear(878, 514) && !win.OverGear(895, 514) && !win.OverGear(878, 530) && !win.OverGear(860, 514),
+                     "the gear is its backdrop, clear of the scrollbar");
+        win.FooterVisible = win.InputOnTop = true;
+        check.Expect(!win.OverGear(878, 514) && win.OverGear(878, 542), "with the typing bar on top the gear sits under it");
+        win.FooterVisible = win.InputOnTop = false;
+
+        // When the player presses the text, moves 3 px and lets go, then presses and drags 40 px
+        // Then the click leaves the window alone and the drag moves it, unless it is locked
+        WindowSnap.Inject(System.Array.Empty<NuiSnapRect>());
+        try
+        {
+            void Drag(int dx) { win.MouseDown(700, 650); win.MouseMove(700 + dx, 650); win.MouseUp(700 + dx, 650); }
+            Drag(3);
+            check.Expect(win.X == 500f, "a click on the text does not nudge the window");
+            win.Locked = true; Drag(40);
+            check.Expect(win.X == 500f, "a locked window's text does not move it");
+            win.Locked = false; Drag(40);
+            check.Expect(win.X > 500f && win.Y == 500f && win.W == 400f, $"a drag of the text moves the window ({win.X},{win.Y})");
+            win.X = 500f; win.Y = 500f;
+        }
+        finally { WindowSnap.EndInject(); }
+
+        // While a tab is dragged from another window
+        // Then the strip it can be dropped on shows, and takes it
+        win.ShowDropRow = true;
+        check.Expect(Quads(Build(win, atlas, false, hover: true)).Exists(q => q.X0 == 500f && q.X1 == 900f && q.Y0 == 500f && q.Y1 == 528f)
+                     && win.TabBarDropIndex(510, 510) >= 0, "a one-tab window shows where a dragged tab can land");
+        win.ShowDropRow = false;
 
         // Given a second tab
         // When the window draws, then loses it again
@@ -447,9 +479,9 @@ internal static class ChatWindowRegressions
 
         // Given a window whose only tab is a tell to ana
         // When it draws
-        // Then her name is there as plain text, in the header
+        // Then her name is there as plain text, left of the gear on the same backdrop
         f = Build(Lone(new Tab("T:ana", 0x002) { PinnedName = "ana" }), atlas, false, hover: true);
-        check.Expect(!TabBar(f, 500, 500) && Typed(f).Count == 3 && Typed(f).TrueForAll(q => q.Y1 <= 528f),
+        check.Expect(!TabBar(f, 500, 500) && Typed(f).Count == 3 && Typed(f).TrueForAll(q => q.X0 >= 700f && q.X1 <= 867f && q.Y0 >= 503f && q.Y1 <= 525f),
                      $"a tell window says who it is with ({Typed(f).Count} letters, want 3)");
     }
 
