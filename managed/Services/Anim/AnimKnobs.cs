@@ -20,7 +20,6 @@ internal static class AnimKnobs
     internal static readonly Gated<bool> SyncAttach;
     internal static readonly Gated<bool> LookBody;
     internal static readonly Gated<bool> Diagonal;
-    internal static readonly Gated<bool> Blend;
     internal static readonly Gated<bool> Crossfade;
     internal static readonly Gated<bool> Pivot;
     internal static readonly Gated<bool> Curves;
@@ -51,7 +50,7 @@ internal static class AnimKnobs
         Lift = G.Slider("footik_lift", "Highest knee lift", 0.05f, 0.6f, 0.05f, 0.25f, "m", tier: Tier.ChatOnly,
             help: "How much higher one foot may be set than the other. A steep step past this leaves the foot in the step rather than folding the leg up to it.").AllowServer();
         Stride = new(G.Toggle("stride", "Match stride to speed", true, tier: Tier.ChatOnly,
-            help: "A character moving faster or slower than its walk or run was animated for takes quicker and longer steps, or slower and shorter ones, instead of playing the animation faster or slower, and each foot stays where it landed until the animation lifts it, or until holding it would overstretch or twist the leg, when it lets go and steps back under the body; on stopping or turning on the spot, the feet stay put and step round one at a time. The pace and the footfalls are read from the animation itself; one that is not a walk -- a swim, a crawl or a float -- is left as the game plays it.").AllowServer(), false);
+            help: "A character moving faster or slower than its walk or run was animated for takes quicker and longer steps, or slower and shorter ones, instead of playing the animation faster or slower, and each foot stays where it landed until the animation lifts it, or until holding it would overstretch or twist the leg, when it lets go and steps back under the body; on stopping or turning on the spot, the feet stay put and step round one at a time. A change of direction or gait is taken up from where the feet are. The pace and the footfalls are read from the animation itself; one that is not a walk -- a swim, a crawl or a float -- is left as the game plays it.").AllowServer(), false);
         Footsteps = new(G.Toggle("footsteps", "Footsteps on contact", true, tier: Tier.ChatOnly,
             help: "A walk or run animation that has no footstep sounds of its own plays one each time a foot lands (with Match stride to speed on). An animation that has its own keeps them, as the game plays them.").AllowServer(), false);
         SyncAttach = new(G.Toggle("syncattach", "Keep cloaks in step", true, tier: Tier.ChatOnly,
@@ -63,8 +62,6 @@ internal static class AnimKnobs
             help: "A character moving diagonally forward plays its ordinary walk or run with the hips and legs turned toward where it is going, instead of the engine's sideways shuffle; the chest stays mostly facing forward. Moving diagonally backward, which has no animation of its own, it walks backward with the legs turned the same way. The turn eases in and out as the direction changes.").AllowServer(), false);
         Pivot = new(G.Toggle("pivot", "Lead turns with the chest", true, tier: Tier.ChatOnly,
             help: "When a character turns on the spot, or turns round faster than it could walk the turn, the chest turns first and the hips and legs follow a moment later. A turn walked or run through is taken in stride by the legs. Without it the whole body turns at once.").AllowServer(), false);
-        Blend = new(G.Toggle("blend", "Smooth movement changes", true, tier: Tier.ChatOnly,
-            help: "When a character switches between walking, running, stepping aside or walking backward, its limbs carry on with the old movement for a moment and flow into the new one, instead of snapping. Starting and stopping are left to the engine's own fade. Walking forward into walking backward slows the legs through the turn rather than reversing them in one frame.").AllowServer(), false);
         Crossfade = new(G.Toggle("crossfade", "Ease animation changes", true, tier: Tier.ChatOnly,
             help: "When anything animated changes from one animation to another -- a character walking into standing, or standing into an attack -- the engine fades between the two at an even rate, so the change starts and stops with a jolt. This eases the fade in and out. Doors, placeables and creatures are included, at any distance.").AllowServer(), false);
         Curves = new(G.Toggle("curves", "Smooth animation curves", true, tier: Tier.ChatOnly,

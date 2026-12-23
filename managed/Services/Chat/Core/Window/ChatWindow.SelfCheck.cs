@@ -6,6 +6,48 @@ namespace CX.Services.Chat.Core;
 
 public sealed partial class ChatWindow
 {
+    /// <summary>chat.stretchtop: a 12 px grab bar over the tab row stretches a 400 x 300 window at (100, 100) from its
+    /// bottom edge at 400, between the minimum height and the screen's top; off or locked, there is no bar and the tabs
+    /// start at the window's top.</summary>
+    private static void StretchTopCheck(Checker check, Tab[] tabs)
+    {
+        bool saved = ChatKnobs.StretchTop.V;
+        try
+        {
+            ChatWindow Drag(float pressY, float toY, bool locked = false)
+            {
+                var w = new ChatWindow(100, 100, 400, 300, tabs) { Locked = locked };
+                w.MouseDown(100 + w.TabW + 5, pressY);
+                w.MouseMove(100 + w.TabW + 5, toY);
+                w.MouseUp(0, 0);
+                return w;
+            }
+
+            ChatKnobs.StretchTop.V = false;
+            ChatWindow off = Drag(103, 53);
+            check.Expect(off.Y == 100 && off.H == 300 && off.ActiveTab == 1, "stretchtop off: the top is the tabs'");
+
+            ChatKnobs.StretchTop.V = true;
+            ChatWindow up = Drag(103, 53);
+            check.Expect(up.X == 100 && up.W == 400 && up.Y == 50 && up.H == 350 && up.ActiveTab == 0,
+                $"stretchtop: dragging the bar up 50 grows it upward ({up.Y},{up.H})");
+            ChatWindow top = Drag(103, 0);
+            check.Expect(top.Y == 0 && top.H == 400, $"stretchtop: stops at the screen's top, the bottom still ({top.Y},{top.H})");
+            ChatWindow down = Drag(103, 900);
+            check.Expect(down.H == MinH && down.Y == 400 - MinH, $"stretchtop: stops at the minimum height ({down.Y},{down.H})");
+            ChatWindow tab = Drag(120, 70);
+            check.Expect(tab.Y == 100 && tab.H == 300 && tab.ActiveTab == 1, "stretchtop: a tab still selects under the bar");
+            tab.BodyRect(out _, out float by, out _, out float bh);
+            check.Expect(by == 140 && bh == 257, $"stretchtop: the text starts under the bar and the tabs ({by},{bh})");
+            check.Expect(tab.OverGear(490, 130) && !tab.OverGear(490, 105), "stretchtop: the gear sits in the tab row, the bar over it is the bar's");
+            check.Expect(!tab.GrabHot && tab.SetHoverTab(300, 105, default) && tab.GrabHot && !tab.SetHoverTab(301, 105, default)
+                && tab.SetHoverTab(300, 200, default) && !tab.GrabHot, "stretchtop: the bar lights while the pointer is on it");
+            ChatWindow held = Drag(103, 53, locked: true);
+            check.Expect(held.Y == 100 && held.H == 300 && held.ActiveTab == 1, "stretchtop: a locked window stays, its tabs still select");
+        }
+        finally { ChatKnobs.StretchTop.V = saved; }
+    }
+
     /// <summary>Off-device proof of the drag/resize/tab/scroll state machine.</summary>
     public static void SelfCheck(ExtenderLog log)
     {
@@ -35,6 +77,8 @@ public sealed partial class ChatWindow
         small.MouseMove(-500, -500);
         check.Expect(small.W == MinW && small.H == MinH, "resize clamped to minimum");
         small.MouseUp(0, 0);
+
+        StretchTopCheck(check, tabs);
 
         // tab switch: click the second tab region -> switches, drag only after threshold
         check.Expect(win.MouseDown(win.X + win.TabW + 5, win.Y + 5), "down on tab 1");

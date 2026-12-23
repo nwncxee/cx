@@ -4,7 +4,7 @@
 use crate::math::{clamp_f32, max_f32, min_f32, sin_f32};
 use crate::math::sqrt_f32;
 use crate::math::floor_f32;
-use crate::math::v3_dist;
+use crate::math::{v3_dist, v3_len_sq, v3_sub};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -32,6 +32,8 @@ const MIN_DUTY: f32 = 0.15;
 const MAX_DUTY: f32 = 0.85;
 const GAP: usize = 2;
 const MIN_RUN: usize = 4;
+/// How far off, as a share of the leg, a pose counts for each planted foot it holds in the air.
+const LIFTED: f32 = 0.22;
 
 const FOOTSTEP_EVENT: &[u8] = b"snd_footstep";
 
@@ -62,6 +64,8 @@ pub struct GaitClipData {
     pub contact_r: [u8; SAMPLE_LEN],
     pub contact_l: [u8; SAMPLE_LEN],
     pub _pad1: [u8; 2],
+    pub ankle_r: [[f32; 3]; SAMPLE_LEN],
+    pub ankle_l: [[f32; 3]; SAMPLE_LEN],
 }
 
 impl Default for GaitClipData {
@@ -90,6 +94,8 @@ impl Default for GaitClipData {
             contact_r: [0; SAMPLE_LEN],
             contact_l: [0; SAMPLE_LEN],
             _pad1: [0; 2],
+            ankle_r: [[0.0; 3]; SAMPLE_LEN],
+            ankle_l: [[0.0; 3]; SAMPLE_LEN],
         }
     }
 }
@@ -122,6 +128,28 @@ impl GaitClipData {
             let frac = x - (i as f32);
             u[i] + (u[i + 1] - u[i]) * frac
         }
+    }
+
+    /// The phase whose ankles are nearest `r` and `l` (model frame), keeping a `planted` foot (right, left) on the
+    /// ground where the clip can.
+    pub fn nearest_phase(&self, r: [f32; 3], l: [f32; 3], planted: [bool; 2]) -> f32 {
+        let lifted = LIFTED * self.leg_length;
+        let mut best = 0usize;
+        let mut least = f32::MAX;
+        for i in 0..SAMPLES {
+            let mut off = v3_len_sq(v3_sub(self.ankle_r[i], r)) + v3_len_sq(v3_sub(self.ankle_l[i], l));
+            if planted[0] && self.contact_r[i] == 0 {
+                off += lifted * lifted;
+            }
+            if planted[1] && self.contact_l[i] == 0 {
+                off += lifted * lifted;
+            }
+            if off < least {
+                least = off;
+                best = i;
+            }
+        }
+        (best as f32) / (SAMPLES as f32)
     }
 }
 
@@ -448,6 +476,8 @@ pub fn analyse(
     let mut c = GaitClipData {
         length,
         leg_length,
+        ankle_r: *r,
+        ankle_l: *l,
         ..GaitClipData::default()
     };
     if !(length > 0.0) || !(leg_length > 0.0) {
@@ -624,5 +654,23 @@ mod tests {
             l[i] = [-0.1, -0.5 - 0.05 * cos_f32(a), 0.3 - 0.1 * sin_f32(a)];
         }
         assert_eq!(analyse(&r, &l, &h, 0.9, 1.0).verdict, VERDICT_NOT_UPRIGHT);
+    }
+
+    /// Oracle: the phase each pose was taken at, and the synthetic walk's own stance (right 0 to 0.6, left 0.5 to 1.1).
+    #[test]
+    fn a_pose_finds_its_own_phase_and_keeps_its_planted_foot() {
+        let walk = synthetic_clip(0.85, 0.08, 1.5, 0.12);
+        for i in 0..SAMPLES {
+            let phase = (i as f32) / (SAMPLES as f32);
+            let r = synthetic_foot(phase, 0.1, 0.08, 1.5, 0.12);
+            let l = synthetic_foot(phase + 0.5, -0.1, 0.08, 1.5, 0.12);
+            assert!(abs_f32(walk.nearest_phase(r, l, [false; 2]) - phase) < 1e-4, "phase {phase}");
+        }
+        // Both ankles level and side by side fit either passing pose; the planted foot says which.
+        let (r, l) = ([0.1, 0.0, 0.12], [-0.1, 0.0, 0.12]);
+        let right = walk.nearest_phase(r, l, [true, false]);
+        let left = walk.nearest_phase(r, l, [false, true]);
+        assert!(walk.contact(true, right) && !walk.contact(false, right), "right planted at {right}");
+        assert!(walk.contact(false, left) && !walk.contact(true, left), "left planted at {left}");
     }
 }

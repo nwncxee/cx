@@ -96,6 +96,7 @@ public sealed unsafe partial class ChatService : IExtenderService
         InitEditControl(log);          // commands, history, player resolver
         InitRustHooks(hooks);          // all inbound tap, minor latch, suppression & opener hooks live in cx_host
         ChatKnobs.TellName.Changed = RelabelTells;
+        ChatKnobs.StretchTop.Changed = RelayoutHeaders;
         _ = SymbolMap.Require(log, "Chat desktop notifications", SymbolMap.SdlGetKeyboardFocus);   // unresolved: never notifies
     }
 
