@@ -4,6 +4,27 @@ use std::vec;
 use super::*;
 use crate::TEST_SERIAL;
 
+/// The serial lock, and a chain that holds nothing and no thread has claimed once the test is over: the reader stays
+/// registered for the process, so what the fake shim still held would be spliced into the programs another module's test
+/// loads.
+struct Alone {
+    _held: std::sync::MutexGuard<'static, ()>,
+}
+
+fn alone() -> Alone {
+    Alone { _held: TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner()) }
+}
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        shim(0, &[]);
+        edge();
+        set_stub(false);
+        let mut s = CHAIN.lock();
+        (s.thread, s.told) = (0, false);
+    }
+}
+
 /// What the fake shim says and holds, and what it was asked, in order.
 struct ShimState {
     says: u32,
@@ -62,7 +83,7 @@ fn text(t: &str) -> Lookup {
 
 #[test]
 fn an_answer_is_kept_until_an_edge() {
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = alone();
     let mut live = fresh();
     shim(SAYS_KEEP, &[("cx_a", b"one")]);
     assert_eq!((live.shd("cx_a"), live.shd("CX_A"), live.shd("cx_none"), live.shd("cx_none")),
@@ -76,7 +97,7 @@ fn an_answer_is_kept_until_an_edge() {
 
 #[test]
 fn nothing_is_kept_or_answered_from_store_while_the_shim_says_so() {
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = alone();
     let mut live = fresh();
     shim(SAYS_KEEP, &[("cx_a", b"kept")]);
     live.shd("cx_a");
@@ -89,7 +110,7 @@ fn nothing_is_kept_or_answered_from_store_while_the_shim_says_so() {
 
 #[test]
 fn a_failed_read_is_tried_again() {
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = alone();
     let mut live = fresh();
     shim(SAYS_KEEP | SAYS_RETRY, &[("cx_b", b"b")]);
     assert_eq!((live.shd("cx_a"), live.shd("cx_b")), (Lookup::TryAgain, text("b")));
@@ -99,7 +120,7 @@ fn a_failed_read_is_tried_again() {
 
 #[test]
 fn a_module_is_not_text_and_the_look_has_its_own_reader() {
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = alone();
     let mut live = fresh();
     shim(SAYS_KEEP, &[("cx_a", &[3, 2, 0x23, 7]), ("cx_silhouette", b"worn"), ("cx_b", b"b")]);
     assert_eq!((live.shd("cx_a"), live.library("cx_a")), (Lookup::Module, None));
@@ -111,7 +132,7 @@ fn a_module_is_not_text_and_the_look_has_its_own_reader() {
 #[cfg(not(miri))]
 #[test]
 fn only_the_claimed_thread_reads() {
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = alone();
     drop(fresh());
     shim(SAYS_KEEP, &[("cx_a", b"a")]);
     let elsewhere = || std::thread::spawn(|| with_chain(true, |c| c.shd("cx_a"))).join().unwrap();
@@ -129,14 +150,14 @@ fn only_the_claimed_thread_reads() {
 
 #[test]
 fn the_reader_is_registered_once() {
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = alone();
     drop(fresh());
     assert!(!set_reader(read));
 }
 
 #[test]
 fn an_engine_text_is_read_once_an_edge() {
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = alone();
     let mut live = fresh();
     shim(0, &[("inc_target", b"\xEF\xBB\xBF// target")]);
     assert_eq!((live.engine("inc_target").as_deref(), live.engine("INC_TARGET").as_deref()), (Some("// target"), Some("// target")));
@@ -153,7 +174,7 @@ fn an_engine_text_is_read_once_an_edge() {
 
 #[test]
 fn a_file_on_the_disk_that_cannot_be_read_is_not_asked_of_the_engine() {
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = alone();
     let mut live = fresh();
     for says in [SAYS_ON_DISK, SAYS_NO_ENGINE] {
         shim(says, &[("inc_target", b"stale")]);
@@ -164,7 +185,7 @@ fn a_file_on_the_disk_that_cannot_be_read_is_not_asked_of_the_engine() {
 
 #[test]
 fn the_shim_says_what_the_splice_may_ask_for() {
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = alone();
     let mut live = fresh();
     for (says, bridge, host, stub) in
         [(0, false, false, false), (SAYS_BRIDGE, true, false, false), (SAYS_HOST, false, true, true)]
@@ -182,7 +203,7 @@ fn the_shim_says_what_the_splice_may_ask_for() {
 
 #[test]
 fn the_clients_build_is_read_off_its_name() {
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = alone();
     let mut live = fresh();
     shim(0, &[("", b"8193.37-17")]);
     assert_eq!(live.build(), BuildVersion { version: 8193, revision: 37 });
