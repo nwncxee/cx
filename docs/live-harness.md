@@ -584,6 +584,10 @@ duration visual and a darkness area of effect. Blindness and the area of effect 
 them, so they come last. Its keys save `0-plain.png`, one shot per effect and `6-after.png`. Run it with
 `--cfg chat.enabled=0`, once as is and once with `--cfg alloy.enabled=0`, and compare each shot's brightness.
 
+`cutscene` is chat bubbles through `SetCutsceneMode`: a stock creature facing the PC speaks before, during and after a cutscene. Its keys
+save `1-before.png`, `2-cutscene.png` (no HUD, and the bubble over the creature) and `3-after.png`. Run it with `--cfg chat.enabled=0`,
+and with `--cfg nameplate.enabled=0` for the engine's own bubbles.
+
 `closebutton` opens two closable windows of one size side by side, the second under `nui.<id>.background=0`, presses where
 each close button sits, and logs `CXSHOW: show_close open` or `gone` every 2 s. A NUI button needs `down`, a pause and `up`:
 `click` releases in the same frame and NUI ignores it.

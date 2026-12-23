@@ -3719,7 +3719,7 @@ pub enum SymId {
     SetPopUpBubbleText,
     GuiPanelUnToggleOff,
     HandleServerToPlayerChat,
-    HandleTooltip,
+    HiliteAreaObjects,
     PlaceableUpdateDelete,
     ShowFloatyText,
     TlkGetSimpleString,
@@ -4535,7 +4535,7 @@ pub const SYM_META: [SymMeta; 813] = [
     SymMeta { const_name: "SetPopUpBubbleText", linux_name: "_ZN10CNWCObject18SetPopUpBubbleTextE10CExoStringiff", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiPanelUnToggleOff", linux_name: "_ZN9CGuiPanel11UnToggleOffEv", win: WinSpec::Nm("?UnToggleOff@CGuiPanel@@QEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "HandleServerToPlayerChat", linux_name: "_ZN11CNWCMessage24HandleServerToPlayerChatEh", win: WinSpec::At, linux_anchored: false, unique_key: true },
-    SymMeta { const_name: "HandleTooltip", linux_name: "_ZN21CClientExoAppInternal13HandleTooltipEi", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "HiliteAreaObjects", linux_name: "_ZN8CNWCArea17HiliteAreaObjectsEi", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "PlaceableUpdateDelete", linux_name: "_ZN11CNWCMessage42HandleServerToPlayerPlaceableUpdate_DeleteEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ShowFloatyText", linux_name: "_ZN10CNWCObject14ShowFloatyTextE10CExoString6VectorS0_i", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "TlkGetSimpleString", linux_name: "_ZN9CTlkTable15GetSimpleStringEj", win: WinSpec::Nm("?GetSimpleString@CTlkTable@@QEAA?AVCExoString@@I@Z"), linux_anchored: false, unique_key: true },
@@ -5358,7 +5358,7 @@ impl SymId {
             "_ZN10CNWCObject18SetPopUpBubbleTextE10CExoStringiff" => Some(Self::SetPopUpBubbleText),
             "_ZN9CGuiPanel11UnToggleOffEv" => Some(Self::GuiPanelUnToggleOff),
             "_ZN11CNWCMessage24HandleServerToPlayerChatEh" => Some(Self::HandleServerToPlayerChat),
-            "_ZN21CClientExoAppInternal13HandleTooltipEi" => Some(Self::HandleTooltip),
+            "_ZN8CNWCArea17HiliteAreaObjectsEi" => Some(Self::HiliteAreaObjects),
             "_ZN11CNWCMessage42HandleServerToPlayerPlaceableUpdate_DeleteEv" => Some(Self::PlaceableUpdateDelete),
             "_ZN10CNWCObject14ShowFloatyTextE10CExoString6VectorS0_i" => Some(Self::ShowFloatyText),
             "_ZN9CTlkTable15GetSimpleStringEj" => Some(Self::TlkGetSimpleString),
@@ -6174,7 +6174,7 @@ impl SymId {
             "SetPopUpBubbleText" => Some(Self::SetPopUpBubbleText),
             "GuiPanelUnToggleOff" => Some(Self::GuiPanelUnToggleOff),
             "HandleServerToPlayerChat" => Some(Self::HandleServerToPlayerChat),
-            "HandleTooltip" => Some(Self::HandleTooltip),
+            "HiliteAreaObjects" => Some(Self::HiliteAreaObjects),
             "PlaceableUpdateDelete" => Some(Self::PlaceableUpdateDelete),
             "ShowFloatyText" => Some(Self::ShowFloatyText),
             "TlkGetSimpleString" => Some(Self::TlkGetSimpleString),
@@ -9205,10 +9205,6 @@ pub mod views {
         #[inline]
         pub unsafe fn perform_default_action_on_object(&self, obj: isize) -> Option<i32> {
             super::fns::perform_default_action_on_object().map(|f| unsafe { f(self.ptr, obj) })
-        }
-        #[inline]
-        pub unsafe fn handle_tooltip(&self, on: i32) {
-            if let Some(f) = super::fns::handle_tooltip() { unsafe { f(self.ptr, on) } }
         }
         #[inline]
         pub unsafe fn update_drive_mode(&self) {
@@ -12939,6 +12935,10 @@ pub mod views {
         #[inline]
         pub unsafe fn area_set_tile(&self, tile: isize, id: i32, orientation: i32, height: i32) {
             if let Some(f) = super::fns::area_set_tile() { unsafe { f(self.ptr, tile, id, orientation, height) } }
+        }
+        #[inline]
+        pub unsafe fn hilite_area_objects(&self, on: i32) {
+            if let Some(f) = super::fns::hilite_area_objects() { unsafe { f(self.ptr, on) } }
         }
         #[inline]
         pub unsafe fn area_load_border(&self, loadscreen: isize, progress: f32) -> Option<i32> {
@@ -23745,11 +23745,11 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::HandleServerToPlayerChat);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), HandleServerToPlayerChatFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
-    pub type HandleTooltipFn = unsafe extern "C" fn(isize, i32) -> ();
+    pub type HiliteAreaObjectsFn = unsafe extern "C" fn(isize, i32) -> ();
     #[inline]
-    pub fn handle_tooltip() -> Option<HandleTooltipFn> {
-        let p = crate::engine::symbols::resolve_sym(super::SymId::HandleTooltip);
-        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), HandleTooltipFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    pub fn hilite_area_objects() -> Option<HiliteAreaObjectsFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::HiliteAreaObjects);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), HiliteAreaObjectsFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
     pub type PlaceableUpdateDeleteFn = unsafe extern "C" fn(isize) -> i32;
     #[inline]
@@ -27830,12 +27830,12 @@ impl crate::runtime::hooks::HookManager {
     pub unsafe fn chain_handle_server_to_player_chat(&mut self, handler: fns::HandleServerToPlayerChatFn, priority: i32) -> *mut fns::HandleServerToPlayerChatFn {
         self.chain_sym(SymId::HandleServerToPlayerChat, handler as *const () as usize as isize, priority) as *mut fns::HandleServerToPlayerChatFn
     }
-    pub unsafe fn install_handle_tooltip(&mut self, handler: fns::HandleTooltipFn) -> Option<fns::HandleTooltipFn> {
-        let t = self.install_sym(SymId::HandleTooltip, handler as *const () as usize as isize);
-        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HandleTooltipFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    pub unsafe fn install_hilite_area_objects(&mut self, handler: fns::HiliteAreaObjectsFn) -> Option<fns::HiliteAreaObjectsFn> {
+        let t = self.install_sym(SymId::HiliteAreaObjects, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HiliteAreaObjectsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
-    pub unsafe fn chain_handle_tooltip(&mut self, handler: fns::HandleTooltipFn, priority: i32) -> *mut fns::HandleTooltipFn {
-        self.chain_sym(SymId::HandleTooltip, handler as *const () as usize as isize, priority) as *mut fns::HandleTooltipFn
+    pub unsafe fn chain_hilite_area_objects(&mut self, handler: fns::HiliteAreaObjectsFn, priority: i32) -> *mut fns::HiliteAreaObjectsFn {
+        self.chain_sym(SymId::HiliteAreaObjects, handler as *const () as usize as isize, priority) as *mut fns::HiliteAreaObjectsFn
     }
     pub unsafe fn install_placeable_update_delete(&mut self, handler: fns::PlaceableUpdateDeleteFn) -> Option<fns::PlaceableUpdateDeleteFn> {
         let t = self.install_sym(SymId::PlaceableUpdateDelete, handler as *const () as usize as isize);

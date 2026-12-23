@@ -90,6 +90,8 @@ public sealed partial class PlateTable
         check.Expect(!fo.FadingOut, "and a re-hover before it disappears rejoins separation");
 
         var fb = new Entry { Used = true, Id = 6, Alive = true, Alpha = 1f, ShowBubble = true };
+        check.Expect(fo.Draws(plates: true) && fb.Draws(plates: true), "plates and bubbles both draw in normal play");
+        check.Expect(!fo.Draws(plates: false) && fb.Draws(plates: false), "in a cutscene the bubble draws and the plate does not");
         Fill(fb.Lines[0], ColorRunParser.Parse("old"), 1, 5f, 1000);
         Fill(fb.Lines[1], ColorRunParser.Parse("new"), 1, 5f, 4000);
         fb.LineCount = 2;
@@ -371,6 +373,25 @@ public sealed partial class PlateTable
         Entry? after = dis.Find(44);
         check.Expect(after != null && after.LineCount == 1 && after.Lines[0].Runes[0].Value == 's',
                      "speech arriving after Tab release survives the drain");
+
+        // The engine's Tab release walks the creatures only: a talking sign, live or still queued, says its line out.
+        var sign = new PlateTable();
+        sign.Apply(new Pending { Id = 45, Type = NameplateNative.TypePlaceable, Channel = 1, DecaySec = 60f,
+                                 PostedMs = 100, Name = "Sign", Runs = ColorRunParser.Parse("keep out") }, 2);
+        sign.Bank(new Pending { Id = 46, Type = NameplateNative.TypeDoor, Channel = 1, DecaySec = 60f,
+                                PostedMs = 150, Name = "Door", Runs = ColorRunParser.Parse("locked") });
+        sign.NoteDismissBubbles();
+        sign.Drain(2, 180f);
+        check.Expect(sign.Find(45) is { LineCount: 1 } && sign.Find(46) is { LineCount: 1 },
+                     "Tab-release dismiss leaves placeable and door speech up");
+
+        // An empty line blanks the speaker's bubble, whatever is stacked in it, and claims no slot for a silent one.
+        sign.Apply(new Pending { Id = 45, Type = NameplateNative.TypePlaceable, Channel = 1, DecaySec = 4f,
+                                 PostedMs = 200, Runs = ColorRunParser.Parse("") }, 2);
+        sign.Apply(new Pending { Id = 47, Type = NameplateNative.TypeCreature, Channel = 1, DecaySec = 4f,
+                                 PostedMs = 200, Runs = ColorRunParser.Parse("") }, 2);
+        check.Expect(sign.Find(45) is { LineCount: 0, ShowBubble: false } && sign.Find(47) == null,
+                     "an empty line ends the speaker's bubble and starts none");
 
         // Overflow resilience: a ring packed with Tab-down plates never drops NoteDismissBubbles.
         var packed = new PlateTable();

@@ -264,20 +264,40 @@ pub const fn speaker_prefixed(obj_type: u8) -> bool {
     obj_type == 7 || obj_type == TYPE_PLACEABLE || obj_type == TYPE_DOOR
 }
 
-/// Master draw gate for plates and bubbles (`NameplateService.ShouldDraw`).
+/// [`draw_gate`]: neither plates nor bubbles draw.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const GATE_HIDDEN: u8 = 0;
+/// [`draw_gate`]: chat bubbles draw, name plates do not.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const GATE_BUBBLES: u8 = 1;
+/// [`draw_gate`]: plates and bubbles draw.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const GATE_ALL: u8 = 2;
+
+/// Master draw gate for plates and bubbles (`NameplateService.DrawGate`). A cutscene keeps its spoken lines:
+/// `CClientExoAppInternal::SetCutsceneMode` hides the HUD panels and `CNWCArea::HiliteAreaObjects` refuses the
+/// Tab names, but `CNWCObject::UpdatePopUpBubble` goes on showing speech.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r <==> ((in_game || in_world) && !options_open && !free_cam && !cutscene),
+        r == GATE_HIDDEN <==> (!(in_game || in_world) || options_open || free_cam),
+        r == GATE_BUBBLES <==> ((in_game || in_world) && !options_open && !free_cam && cutscene),
+        r == GATE_ALL <==> ((in_game || in_world) && !options_open && !free_cam && !cutscene),
 ))]
-pub const fn should_draw(
+pub const fn draw_gate(
     in_game: bool,
     in_world: bool,
     options_open: bool,
     free_cam: bool,
     cutscene: bool,
-) -> bool {
-    (in_game || in_world) && !options_open && !free_cam && !cutscene
+) -> u8 {
+    if !(in_game || in_world) || options_open || free_cam {
+        GATE_HIDDEN
+    } else if cutscene {
+        GATE_BUBBLES
+    } else {
+        GATE_ALL
+    }
 }
 
 /// Effective mode forwarded to `SetChatBubbleMode` when armed.
@@ -306,19 +326,20 @@ pub const fn restore_bubble_mode(engine_mode: i32) -> i32 {
     }
 }
 
-/// Whether a `CClientExoAppInternal::HandleTooltip(on)` call dismisses active CX chat bubbles.
-/// Matches vanilla `CNWCArea::HiliteAreaObjects(0)`, which zeroes creature bubble decay on Tab release.
+/// Whether a `CNWCArea::HiliteAreaObjects(on)` call dismisses the creatures' CX chat bubbles, as the engine's own
+/// call with 0 zeroes their bubble decay. It runs on Tab release and whenever the keyboard goes elsewhere: a text
+/// box, the options menu, quick chat, the window losing focus.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r <==> (suppressed && enabled && tooltip_on == 0),
+        r <==> (suppressed && enabled && hilite_on == 0),
 ))]
-pub const fn should_dismiss_bubbles_on_tooltip(
+pub const fn should_dismiss_bubbles_on_hilite(
     suppressed: bool,
     enabled: bool,
-    tooltip_on: i32,
+    hilite_on: i32,
 ) -> bool {
-    suppressed && enabled && tooltip_on == 0
+    suppressed && enabled && hilite_on == 0
 }
 
 /// Whether a box takes part in overlap separation (`PlateLayout.TakesPart`).
@@ -1046,6 +1067,17 @@ pub fn place(
     (x, y)
 }
 
+/// Whether a `(w x h)` bubble standing on `(anchor_x, anchor_y)` reaches into the viewport at all
+/// (`PlateLayout.Reaches`). The engine lets a bubble slide off the edge with its speaker, so one whose anchor has
+/// just left the screen is still read. A missing viewport cuts nothing.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn reaches_viewport(anchor_x: f32, anchor_y: f32, w: f32, h: f32, vp_w: f32, vp_h: f32) -> bool {
+    let across = vp_w <= 0.0 || (anchor_x + w * 0.5 > 0.0 && anchor_x - w * 0.5 < vp_w);
+    let down = vp_h <= 0.0 || (anchor_y > 0.0 && anchor_y - h < vp_h);
+    across && down
+}
+
 /// Vertically center portrait against content column (`PlateLayout.PortraitTop`).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -1509,12 +1541,16 @@ mod tests {
 
     #[test]
     fn draw_gate_and_modes() {
-        assert!(should_draw(true, true, false, false, false));
-        assert!(should_draw(false, true, false, false, false));
-        assert!(!should_draw(false, false, false, false, false));
-        assert!(!should_draw(false, true, true, false, false));
-        assert!(!should_draw(false, true, false, true, false));
-        assert!(!should_draw(false, true, false, false, true));
+        assert_eq!(draw_gate(true, true, false, false, false), GATE_ALL);
+        assert_eq!(draw_gate(false, true, false, false, false), GATE_ALL);
+        assert_eq!(draw_gate(false, false, false, false, false), GATE_HIDDEN);
+        assert_eq!(draw_gate(false, true, true, false, false), GATE_HIDDEN);
+        assert_eq!(draw_gate(false, true, false, true, false), GATE_HIDDEN);
+        // A cutscene hides the HUD (in_game false) and keeps its chat bubbles; a menu or photo mode still wins.
+        assert_eq!(draw_gate(false, true, false, false, true), GATE_BUBBLES);
+        assert_eq!(draw_gate(false, true, true, false, true), GATE_HIDDEN);
+        assert_eq!(draw_gate(false, true, false, true, true), GATE_HIDDEN);
+        assert_eq!(draw_gate(false, false, false, false, true), GATE_HIDDEN);
 
         assert_eq!(effective_bubble_mode(true, 2), 0);
         assert_eq!(effective_bubble_mode(false, 2), 2);
@@ -1622,12 +1658,25 @@ mod tests {
     }
 
     #[test]
-    fn tooltip_release_dismisses_bubbles_only_when_suppressed_and_enabled() {
-        assert!(should_dismiss_bubbles_on_tooltip(true, true, 0));
-        assert!(!should_dismiss_bubbles_on_tooltip(true, true, 1));
-        assert!(!should_dismiss_bubbles_on_tooltip(true, true, -1));
-        assert!(!should_dismiss_bubbles_on_tooltip(false, true, 0));
-        assert!(!should_dismiss_bubbles_on_tooltip(true, false, 0));
+    fn a_bubble_stays_until_its_box_has_left_the_viewport() {
+        // 200x80 over a 1280x800 viewport.
+        let at = |x, y| reaches_viewport(x, y, 200.0, 80.0, 1280.0, 800.0);
+        assert!(at(640.0, 400.0));
+        assert!(at(-99.0, 400.0) && at(1379.0, 400.0));
+        assert!(!at(-100.0, 400.0) && !at(1380.0, 400.0));
+        assert!(at(640.0, 879.0) && !at(640.0, 880.0));
+        // It stands above its anchor, so an anchor off the top leaves nothing to see.
+        assert!(!at(640.0, 0.0));
+        assert!(reaches_viewport(-500.0, -500.0, 200.0, 80.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn hilite_off_dismisses_bubbles_only_when_suppressed_and_enabled() {
+        assert!(should_dismiss_bubbles_on_hilite(true, true, 0));
+        assert!(!should_dismiss_bubbles_on_hilite(true, true, 1));
+        assert!(!should_dismiss_bubbles_on_hilite(true, true, -1));
+        assert!(!should_dismiss_bubbles_on_hilite(false, true, 0));
+        assert!(!should_dismiss_bubbles_on_hilite(true, false, 0));
     }
 
     #[test]

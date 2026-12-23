@@ -51,6 +51,12 @@ public static partial class PlateLayout
         Place(640f, 400f, 100f, 40f, 0f, 0f, out px, out py);
         check.Expect(Near(px, 590f) && Near(py, 360f), "an unknown viewport leaves the point unclamped");
 
+        // ---- Reaches: a bubble goes with its box, a half width past either side and its height below ----
+        check.Expect(Reaches(-49f, 400f, 100f, 40f, 1280f, 800f) && Reaches(1329f, 400f, 100f, 40f, 1280f, 800f)
+                     && Reaches(640f, 839f, 100f, 40f, 1280f, 800f), "a bubble half off the screen still draws");
+        check.Expect(!Reaches(-50f, 400f, 100f, 40f, 1280f, 800f) && !Reaches(640f, 840f, 100f, 40f, 1280f, 800f)
+                     && !Reaches(640f, -1f, 100f, 40f, 1280f, 800f), "one wholly off it does not");
+
         // ---- ToDrawSpace: the engine's bottom-left pixels into the window's top-left ones ----
         // Camera viewport == draw viewport, GUI scale 1: a pure vertical mirror.
         ToDrawSpace(100f, 200f, 0f, 0f, 1280f, 800f, 1f, 1280f, 800f, out float dx, out float dy);
