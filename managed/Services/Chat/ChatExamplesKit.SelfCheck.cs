@@ -29,11 +29,11 @@ internal static class ChatExamplesKit
         return atlas;
     }
 
-    /// <summary>A plain one-tab window that sends on DM: its channel button and tab label are capitals, which the kit
-    /// atlas has no glyphs for, so every letter a frame draws is a typed or message letter.</summary>
+    /// <summary>A plain window of two tabs (one would not be drawn) that sends on DM: its channel button and tab labels are
+    /// capitals, which the kit atlas has no glyphs for, so every letter a frame draws is a typed or message letter.</summary>
     internal static ChatWindow Window(float x, float y, float w = 400f, float h = 300f)
     {
-        var win = new ChatWindow(x, y, w, h, new[] { new Tab("DM", 0x400) });
+        var win = new ChatWindow(x, y, w, h, new[] { new Tab("DM", 0x400), new Tab("PM", 0x400) });
         win.ClampSendChannel();
         return win;
     }
@@ -101,8 +101,8 @@ internal static class ChatExamplesKit
         return ok;
     }
 
-    /// <summary>True when the frame draws its tab bar: the active tab's 120 x 27 plate at the window's top-left (one or
-    /// two tabs, scale 1). The typing bar in the tab bar's place is full-width, so it never reads as one.</summary>
+    /// <summary>True when the frame draws its tab bar: the active tab's 120 x 27 plate at the window's top-left (two
+    /// tabs, scale 1). The typing bar in the tab bar's place is full-width, so it never reads as one.</summary>
     internal static bool TabBar(RenderFrame f, float x, float y)
         => Quads(f).Exists(q => !q.Glyph && q.X0 == x && q.X1 == x + 120f && q.Y0 == y && q.Y1 == y + 27f);
 

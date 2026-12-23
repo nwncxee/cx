@@ -31,23 +31,23 @@ internal static class ChatScrollApprovedExamples
     }
 
     private static ChatWindow Win(float x = 100f, float y = 100f)
-        => new(x, y, 400, 300, new[] { new Tab("All", 0xffffffff) });
+        => new(x, y, 400, 300, new[] { new Tab("All", 0xffffffff), new Tab("Party", 0x040) });
 
     private static void Scrollbar(Checker check)
     {
-        // Given a window whose tab bar is auto-hidden, so its body runs from its top (100) to its bottom (400)
+        // Given a window whose tab bar is auto-hidden, so its body runs from inside its frame's top edge (103) to inside its bottom one (397)
         // When history three views tall is pinned to the newest line, then scrolled to the oldest
-        // Then the thumb ends one grip above the bottom (386), then starts at the body top plus the inset (103)
+        // Then the thumb ends one grip above that bottom (383), then starts at the body top plus the inset (106)
         {
             ChatWindow win = Win();
             win.HeaderShown = false;
-            win.ViewH = 300f; win.ContentH = 900f;
+            win.ViewH = 294f; win.ContentH = 900f;
             win.Active.ScrollPx = 0f;
             bool newest = win.ThumbRect(out float t0, out float h0);
             win.Active.ScrollPx = win.MaxScroll;
             bool oldest = win.ThumbRect(out float t1, out _);
-            check.Expect(newest && oldest && System.Math.Abs(t0 + h0 - 386f) < 0.5f && System.Math.Abs(t1 - 103f) < 0.5f,
-                         $"E41 a hidden tab bar's thumb spans 103..386 (newest ends {t0 + h0}, oldest starts {t1})");
+            check.Expect(newest && oldest && System.Math.Abs(t0 + h0 - 383f) < 0.5f && System.Math.Abs(t1 - 106f) < 0.5f,
+                         $"E41 a hidden tab bar's thumb spans 106..383 (newest ends {t0 + h0}, oldest starts {t1})");
         }
 
         // Given a window typing with its input strip on top, so its body starts under the strip
@@ -103,7 +103,7 @@ internal static class ChatScrollApprovedExamples
         WindowSnap.Inject(new[] { new NuiSnapRect { X = 0f, Y = 90f, W = 200f, H = 80f } });
         {
             ChatWindow win = Win(500f, 500f);
-            float hx = win.X + win.TabW + 10f;
+            float hx = win.X + 2f * win.TabW + 10f;
             bool grabbed = win.MouseDown(hx, 505f) && win.Placing;
             win.MouseMove(hx - 295f, 105f);
             win.MouseUp(hx - 295f, 105f);
@@ -120,7 +120,7 @@ internal static class ChatScrollApprovedExamples
             try
             {
                 bool before = WindowSnap.AnyPlacing;
-                float hx = win.X + win.TabW + 10f;
+                float hx = win.X + 2f * win.TabW + 10f;
                 win.MouseDown(hx, 105f);
                 win.MouseMove(hx + 40f, 145f);
                 bool during = WindowSnap.AnyPlacing && ChatService.AnyWindowPlacing();

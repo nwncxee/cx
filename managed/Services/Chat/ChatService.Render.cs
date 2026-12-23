@@ -286,6 +286,14 @@ public sealed unsafe partial class ChatService
         TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
     }
 
+    /// <summary><c>chat.stretchtop</c> changed: every header grows or loses its grab bar, so all windows re-lay out at the
+    /// next content draw.</summary>
+    private static void RelayoutHeaders()
+    {
+        DirtyAll();
+        _ingest.Pending = true;
+    }
+
     /// <summary>Mark every window dirty (config change, UI-scale change, session reset).</summary>
     private static void DirtyAll()
     {
@@ -438,6 +446,7 @@ public sealed unsafe partial class ChatService
     {
         bool footer = focused && IsTyping && win.HasSendable && !win.ClickThrough;
         win.FooterVisible = footer;
+        win.ShowDropRow = _anyTabDrag;
         bool grip = (winIndex == _hoverIndex) || win.Dragging || _anyTabDrag;
         var frame = WindowRenderer.Build(win, focused ? _settings : _closedSettings, _store, WindowAtlas(win, atlas),
             footer, footer ? Edit.Text : "", footer ? Edit.Cursor : 0, grip,

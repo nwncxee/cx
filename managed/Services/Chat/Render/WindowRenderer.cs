@@ -234,27 +234,31 @@ public static partial class WindowRenderer
         int blinkStart = 0, blinkEnd = 0, hoverStart = 0, hoverEnd = 0, leftStart = 0, leftEnd = 0;
         if (showHeader)
         {
-            float barBot = win.Y + win.WinTabBarH;
-            if (sk != null) Art(NativeChrome.Header, win.X, win.Y, win.X + win.W, barBot, Tint(headerA));
-            else
+            // The tab row, under the grab bar when there is one. A lone tab is not drawn, and there is no row for it.
+            int drawn = tabs.Count > 1 ? tabs.Count : 0;
+            float barTop = win.TabsTop, barBot = drawn > 0 ? barTop + win.WinTabBarH : barTop;
+            bool header = barBot > win.Y;
+            if (header && sk != null) Art(NativeChrome.Header, win.X, win.Y, win.X + win.W, barBot, Tint(headerA));
+            else if (header)
             {
                 b.Rect(win.X, win.Y, win.X + win.W, barBot, p.TabBar.r, p.TabBar.g, p.TabBar.b, p.TabBar.a);
                 Fill(b, win.X, barBot - 1f, win.X + win.W, barBot, Border, p.TabBar.a);
             }
+            if (barTop > win.Y) EmitGrabBar(b, win, p, barTop, sk, headerA);
             float tabW = win.TabWFor(tabs.Count);
             float ul = 2f * chromeScale;   // the active / unread underline
             // Unread tabs first, in one run of vertices the draw blinks: a warning-colour plate over the whole tab
             // and a full-strength underline. Their labels draw after, outside the run, so they stay readable.
             blinkStart = b.VertexCount;
-            for (int i = 0; i < tabs.Count; i++)
+            for (int i = 0; i < drawn; i++)
             {
                 if (!tabs[i].Unread || i == activeTab) continue;
                 float tx = win.X + i * tabW;
-                Fill(b, tx, win.Y, tx + tabW, barBot - 1f, UnreadRgb, UnreadWash);
+                Fill(b, tx, barTop, tx + tabW, barBot - 1f, UnreadRgb, UnreadWash);
                 Fill(b, tx + 1f, barBot - ul, tx + tabW - 1f, barBot, UnreadRgb);
             }
             blinkEnd = b.VertexCount;
-            for (int i = 0; i < tabs.Count; i++)
+            for (int i = 0; i < drawn; i++)
             {
                 float tx = win.X + i * tabW;
                 bool on = i == activeTab, eph = tabs[i].Ephemeral;
@@ -263,32 +267,32 @@ public static partial class WindowRenderer
                 {
                     Art(on ? hot ? NativeChrome.ButtonOnHot : NativeChrome.ButtonOn
                            : hot ? NativeChrome.ButtonHot : NativeChrome.Button,
-                        tx, win.Y, tx + tabW, barBot, Tint(headerA));
+                        tx, barTop, tx + tabW, barBot, Tint(headerA));
                 }
                 else if (on)
                 {
-                    b.Rect(tx, win.Y, tx + tabW, barBot - 1f, p.TabActive.r, p.TabActive.g, p.TabActive.b, p.TabActive.a * 0.35f);
-                    Bevel(b, tx, win.Y, tx + tabW, barBot - 1f, raised: true, p.TabBar.a);
+                    b.Rect(tx, barTop, tx + tabW, barBot - 1f, p.TabActive.r, p.TabActive.g, p.TabActive.b, p.TabActive.a * 0.35f);
+                    Bevel(b, tx, barTop, tx + tabW, barBot - 1f, raised: true, p.TabBar.a);
                     b.Rect(tx + 1f, barBot - ul, tx + tabW - 1f, barBot, p.TabActive.r, p.TabActive.g, p.TabActive.b, p.TabActive.a);
                 }
                 else if (hot || i == win.LeftTab)
                 {
                     // Hover plate: a lighter Accent wash the draw eases in (entered) or out (left).
                     if (hot) hoverStart = b.VertexCount; else leftStart = b.VertexCount;
-                    b.Rect(tx, win.Y, tx + tabW, barBot - 1f, p.TabActive.r, p.TabActive.g, p.TabActive.b, p.TabActive.a * HoverWash);
+                    b.Rect(tx, barTop, tx + tabW, barBot - 1f, p.TabActive.r, p.TabActive.g, p.TabActive.b, p.TabActive.a * HoverWash);
                     if (hot) hoverEnd = b.VertexCount; else leftEnd = b.VertexCount;
-                    if (hot) Bevel(b, tx, win.Y, tx + tabW, barBot - 1f, raised: true, p.TabBar.a * 0.45f);
+                    if (hot) Bevel(b, tx, barTop, tx + tabW, barBot - 1f, raised: true, p.TabBar.a * 0.45f);
                 }
                 bool unread = !on && tabs[i].Unread;   // its flashing plate drew above; the label draws at full brightness
-                bool closeX = eph && tabs.Count > 1;
+                bool closeX = eph;
                 float btns = closeX ? win.WinTabBtnW : 0f;
                 float avail = tabW - 2f * win.WinPad - btns;
                 float lw = UiText.Measure(chrome, tabs[i].Label);
                 float lx = lw < avail ? tx + win.WinPad + (avail - lw) * 0.5f : tx + win.WinPad;   // centred when it fits
-                UiText.Draw(b, chrome, tabs[i].Label, lx, win.Y + chromeBase, unread ? Hi : p.TabTextRgb,
+                UiText.Draw(b, chrome, tabs[i].Label, lx, barTop + chromeBase, unread ? Hi : p.TabTextRgb,
                             tx + win.WinPad + avail, on || unread ? 1f : 0.62f);
                 if (closeX)
-                    UiText.Draw(b, chrome, "×", tx + tabW - win.WinTabBtnW, win.Y + chromeBase, Tx2, tx + tabW);
+                    UiText.Draw(b, chrome, "×", tx + tabW - win.WinTabBtnW, barTop + chromeBase, Tx2, tx + tabW);
             }
         }
 
@@ -465,12 +469,33 @@ public static partial class WindowRenderer
             GripLine(b, cx, cy, 16f, gr, gg, gb);
         }
 
-        // Tab-bar [⚙] at the right edge, shown on hover (or settings open).
-        if (showGrip || settings.Open)
+        // Where a dragged tab can land on a window with no tab row to show it.
+        if (tabs.Count == 1 && win.ShowDropRow && !win.ClickThrough)
         {
-            float gearLeft = win.X + win.W - win.WinGearW;
-            float gx = gearLeft + (win.WinGearW - UiText.Measure(chrome, "⚙")) * 0.5f;
-            UiText.Draw(b, chrome, "⚙", gx, win.Y + chromeBase, settings.Open ? Hi : Tx2, win.X + win.W);
+            float dy0 = win.TabsTop, dy1 = dy0 + win.WinTabBarH;
+            Backdrop(b, p, sk != null, win.X, dy0, win.X + win.W, dy1);
+            b.Rect(win.X, dy0, win.X + win.W, dy1, p.TabActive.r, p.TabActive.g, p.TabActive.b, p.TabActive.a * HoverWash);
+        }
+
+        // [⚙], shown on hover (or settings open): at the tab row's right end, or with no tab row over the text on a
+        // backdrop. A tell window's name shares that backdrop while the header shows, since nothing else there says who
+        // the player is talking to.
+        bool gear = showGrip || settings.Open;
+        string name = tabs.Count == 1 && showHeader && active.Ephemeral ? active.Label : "";
+        if (gear || name.Length > 0)
+        {
+            win.GearRect(out float gx0, out float gy0, out float gx1, out float gy1);
+            float gearBase = gy0 + (gy1 - gy0 - chrome.LineHeight) * 0.5f + chrome.Ascent;
+            if (tabs.Count == 1)
+            {
+                float room = gx0 - win.X - 3f * win.WinPad;
+                float nw = name.Length > 0 ? System.Math.Min(UiText.Measure(chrome, name), room) : 0f;
+                float cx0 = nw > 0f ? gx0 - nw - win.WinPad : gx0, cx1 = gear ? gx1 : gx0 + win.WinPad;
+                Backdrop(b, p, sk != null, cx0, gy0, cx1, gy1);
+                if (nw > 0f) UiText.Draw(b, chrome, name, cx0 + win.WinPad, gearBase, p.TabTextRgb, cx0 + win.WinPad + nw);
+            }
+            if (gear)
+                UiText.Draw(b, chrome, "⚙", gx0 + (gx1 - gx0 - UiText.Measure(chrome, "⚙")) * 0.5f, gearBase, settings.Open ? Hi : Tx2, gx1);
         }
 
         // Channel dropdown list (open): stacked over the body (away from the strip), so it draws LAST = on top.
@@ -577,6 +602,45 @@ public static partial class WindowRenderer
             Skin = art ? new[] { new SkinCmd(NativeChrome.ButtonOn, x, y, x + w, y + h, ArtWhite) }
                        : System.Array.Empty<SkinCmd>(),
         };
+    }
+
+    /// <summary>A box over the message text that keeps what is drawn on it readable: the header's colour in the flat look,
+    /// in the native one near black with a faint bronze edge, like the game's own window art.</summary>
+    private static void Backdrop(VertexBatch b, in Pal p, bool native, float x0, float y0, float x1, float y1)
+    {
+        if (native) b.Rect(x0, y0, x1, y1, 0f, 0f, 0f, 0.7f);
+        else b.Rect(x0, y0, x1, y1, p.TabBar.r, p.TabBar.g, p.TabBar.b, 0.8f);
+        Outline(b, x0, y0, x1, y1, native ? GripRgb : Border, native ? 0.3f : 0.7f);
+    }
+
+    /// <summary>The grab bar over the tab row, from the window's top to <paramref name="bottom"/>: a raised full-width
+    /// bar like the stock chat's, with three ridges in its middle, lit while the pointer is on it or stretches the
+    /// window. Native: the engine's own button art, its pressed one when lit.</summary>
+    private static void EmitGrabBar(VertexBatch b, ChatWindow win, in Pal p, float bottom, List<SkinCmd>? sk, byte alpha)
+    {
+        float x0 = win.X, y0 = win.Y, x1 = win.X + win.W, s = win.ChromeScale, a = alpha / 255f;
+        bool hot = win.GrabHot;
+        if (sk != null)
+        {
+            // The button's own art is mostly bevel this shallow, and near black: a wash in the grip's bronze gives it a face.
+            sk.Add(new SkinCmd(hot ? NativeChrome.ButtonOn : NativeChrome.Button, x0, y0, x1, bottom, Tint(alpha)));
+            Fill(b, x0 + 2f * s, y0 + 2f * s, x1 - 2f * s, bottom - 2f * s, GripRgb, a * (hot ? 0.45f : 0.28f));
+        }
+        else
+        {
+            b.Rect(x0, y0, x1, bottom, p.TabActive.r, p.TabActive.g, p.TabActive.b, p.TabActive.a * (hot ? 0.55f : 0.22f));
+            Bevel(b, x0, y0, x1, bottom, raised: true, a);
+            Fill(b, x0, bottom - 1f, x1, bottom, Border, a);
+        }
+        float px = System.MathF.Max(1f, System.MathF.Round(s)), pitch = 3f * px;
+        float half = 24f * s, mid = System.MathF.Round((x0 + x1) * 0.5f);
+        float top = System.MathF.Round((y0 + bottom) * 0.5f - 1.5f * pitch + 0.5f * px);
+        for (int i = 0; i < 3; i++)
+        {
+            float ry = top + i * pitch;
+            Fill(b, mid - half, ry, mid + half, ry + px, hot ? Hi : GripRgb);
+            b.Rect(mid - half, ry + px, mid + half, ry + 2f * px, 0f, 0f, 0f, 0.55f);
+        }
     }
 
     /// <summary>One diagonal grip line: a 45° segment (bottom-left to top-right) at corner-distance
