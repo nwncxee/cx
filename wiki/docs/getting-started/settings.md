@@ -72,6 +72,10 @@ To pin a window to a specific corner, edge, or centre instead of **Auto**:
 - **Chat windows:** Click the window's gear icon (or select a click-through window from the **Window** dropdown at the top of chat settings) and change **Anchor**.
 - **HUD widgets:** Open `/settings` and set **Anchor point** / **Minimap anchor** / **Quickcast anchor** / **Target frame anchor** (under Advanced settings) for the quickbar, minimap, Quickcast widget, FPS overlay, or tab-target frame, and **Anchor point** under **Action Queue** or **Effects List** for those panels, which anchor the corner they grow from ([HUD panels](hud-panels.md#where-the-panels-sit)).
 
+## Stretching a chat window
+
+Drag the grip in a chat window's bottom-right corner to resize it. To pull it taller from the top instead, as in the stock chat, turn on **Stretch chat from the top edge** (`chat.stretchtop`, off by default) under **Chatbox** in `/settings`. A short bar then marks the middle of the top edge while the pointer is over the window. Drag anywhere along that edge, and the bottom stays where it is. A locked window does not stretch.
+
 ## When a setting is greyed out
 
 A multiplayer server — or a single-player module's area variables — can temporarily lock certain Graphics, Interface, or Controls settings for the current area or play session (such as setting area fog or disabling photo mode for balance).

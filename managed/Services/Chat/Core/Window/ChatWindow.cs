@@ -460,12 +460,19 @@ public sealed partial class ChatWindow
 
     /// <summary>The move and resize: the tab bar's background moves the window (a tab does not), the bottom-right
     /// <see cref="WinResizeGrip"/> corner resizes it, the far edge on the grid, flush with the screen edge or a
-    /// neighbouring window within the magnet, and at least the minimum. A locked
-    /// window's grip still eats the press; its bar press falls through to the tab path. The chat clamps nothing (a
+    /// neighbouring window within the magnet, and at least the minimum. With <c>chat.stretchtop</c> on, the top
+    /// <see cref="TopBandPx"/> of the tab bar, tabs included, stretches the window upward from its still bottom edge,
+    /// no higher than the screen's top. A locked window's grip still eats the press; its bar press, top band
+    /// included, falls through to the tab path. The chat clamps nothing (a
     /// window may hang off the screen), and its own regions set the cursor.</summary>
     private readonly WindowFrame _frame;
     /// <summary>Pixel distance the pointer must travel from the tab press before drag activates.</summary>
     private const float TabDragThreshold = 6f;
+    /// <summary>Depth of the top edge's stretch band, in design px.</summary>
+    private const float TopBandPx = 6f;
+
+    /// <summary>Whether a drag of the top edge stretches this window now.</summary>
+    internal bool StretchesFromTop => ChatKnobs.StretchTop.V && !Locked;
 
     /// <summary>True while a tab is being dragged (for cross-window drop detection).
     /// The hold phase (pre-threshold) is not a drag — no reorder, no cross-window drop.</summary>
@@ -480,13 +487,17 @@ public sealed partial class ChatWindow
             Locked = () => Locked,
             SwallowLockedZones = true,
             Clamp = false,
-            ResizeEdges = (byte)(RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom),
+            ResizeEdges = (byte)(RustHost.FrameEdgeTop | RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom),
             GripCorners = RustHost.FrameGripBottomRight,
             GripPx = 14f,
+            EdgePx = TopBandPx,
+            BandFilter = (_, _, bands) => StretchesFromTop ? (byte)(bands & RustHost.FrameEdgeTop) : (byte)0,
             ZoneScale = () => ChromeScale,
             InclusiveZones = true,
             ZonesInside = true,
             MinSize = () => (WinMinW, WinMinH),
+            MaxSize = () => (float.PositiveInfinity,
+                (_frame!.GrabEdges & RustHost.FrameEdgeTop) != 0 ? Y + H : float.PositiveInfinity),
             ResizeSnap = FrameResizeSnap.Far,
             SnapExclude = this,
             ShowsGrid = false,
@@ -765,7 +776,8 @@ public sealed partial class ChatWindow
     public bool MouseMove(float mx, float my)
     {
         // A move snaps to the grid, then the screen edges, then (edge snap on) a neighbour's edge, which wins over both;
-        // a resize puts the far edge on the grid, at least the minimum, flush with the screen edge or a neighbour's edge within the magnet.
+        // a resize puts the far edge on the grid, at least the minimum, flush with the screen edge or a neighbour's edge within the magnet;
+        // the top edge follows the pointer, flush with a neighbour's edge within the magnet.
         if (_frame.Motion(mx, my)) return true;
         if (_bar.Dragging)
         {

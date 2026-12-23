@@ -463,6 +463,11 @@ public static partial class WindowRenderer
             GripLine(b, cx, cy, 6f, gr, gg, gb);
             GripLine(b, cx, cy, 11f, gr, gg, gb);
             GripLine(b, cx, cy, 16f, gr, gg, gb);
+            if (win.StretchesFromTop)   // the top edge's own handle: a short bar in the middle of its band
+            {
+                float mid = win.X + win.W * 0.5f, half = 16f * chromeScale, hy = win.Y + 2f * chromeScale;
+                Fill(b, mid - half, hy, mid + half, hy + 2f * chromeScale, GripRgb);
+            }
         }
 
         // Tab-bar [⚙] at the right edge, shown on hover (or settings open).
