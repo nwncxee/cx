@@ -50,6 +50,8 @@ public sealed unsafe partial class AlloyRenderer
             if (lm.Bake != null && lm.Enc != null) OracleLightmap(r, st, lm);
         }
         OracleFluidAsked(r);
+        OracleObstaclePass(r);
+        if (grass) OracleGrassPass(r, g);
         if (grass) OracleGrassFrame(r, g);
         if (grass && lm.Bake != null && lm.Enc != null) OracleGrassAllocates(r, g, lm);
     }

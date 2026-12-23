@@ -267,6 +267,14 @@ internal static unsafe partial class GrassField
         p.Hold((_pushOriginX, _pushOriginY, _pushPerUnit), v => (_pushOriginX, _pushOriginY, _pushPerUnit) = v, (8.5f, -3.25f, 5.5f));
         p.Hold((_bladeNear, _bladeFar), v => (_bladeNear, _bladeFar) = v, (4000, 9000));
     }
+
+    /// <summary>One material of the engine's at <paramref name="list"/>, drawn in card slot 0 with atlas <paramref name="tex"/>.</summary>
+    internal static void UniformOracleSlot(UniformPins p, EngineList list, int tex)
+    {
+        p.Hold(_grassInfo, v => _grassInfo = v, list);
+        p.Hold(_slotMat[0], v => _slotMat[0] = v, 0);
+        p.Hold(_vkg.Tids[0], v => _vkg.Tids[0] = v, tex);
+    }
 }
 
 internal static unsafe partial class MotionVectors

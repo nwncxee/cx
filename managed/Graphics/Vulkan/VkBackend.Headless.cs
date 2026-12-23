@@ -40,6 +40,10 @@ internal sealed unsafe partial class VkBackend
         /// <summary>Handed each loose block a fill staged, with its members.</summary>
         public Action<LooseMember[], byte[]>? Filled;
 
+        /// <summary>Handed the frame of each world pass in place of Rust, and answers whether it was recorded; with none Rust
+        /// is asked, which refuses a device that is not there.</summary>
+        public Func<RustAlloyWorldFrame, bool>? World;
+
         /// <summary>The members of a block handed to Rust without some of them, by its handle there.</summary>
         public readonly Dictionary<ulong, LooseMember[]> Whole = [];
     }

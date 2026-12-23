@@ -268,13 +268,15 @@ public sealed unsafe partial class AlloyRenderer
         VkArenaRewind();
         int stage = StageResources.Declare("cx_oracle_sky", r.Log);
         Matrix4x4 vp = r.Vp;
+        // both frames fill one arena, so the second reads the engine's block the first uploaded
+        var sent = new List<(long At, byte[] Bytes)>();
         for (int frame = 0; frame < 2; frame++)
         {
             _frameSeq = OracleFrame + frame;
             StageResources.NoteView(r.Viewport, &vp, _eyePos);
             StageResources.Use(stage);
             string name = $"native passes, {(frame == 0 ? "first" : "next")} frame";
-            OracleSet(r, name, cl => r.To.Taps(name, () => StageResources.VkRun(r.Vk, cl, r.Viewport, capturing: false, r.Log)));
+            OracleSet(r, name, cl => r.To.Taps(name, () => StageResources.VkRun(r.Vk, cl, r.Viewport, capturing: false, r.Log)), sent);
         }
         VkProgramText? text = RustHost.SkyText(SkyStage.Names("", "oracle_sky", false, true), StageResources.VkImageList(stage, -1), VulkanToolchain.ScalarBlocks);
         r.To.Check.Expect(text != null, "the native sky has a text");

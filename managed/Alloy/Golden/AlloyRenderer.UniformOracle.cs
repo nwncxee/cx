@@ -351,12 +351,15 @@ public sealed unsafe partial class AlloyRenderer
         return sb.Length == 0 ? "nothing" : sb.ToString(0, sb.Length - 2);
     }
 
-    /// <summary>Every set <paramref name="record"/> binds, and every constant block it pushes.</summary>
-    private static void OracleSet(OracleRun r, string name, Action<CommandList> record)
+    /// <summary>Every set <paramref name="record"/> binds, and every constant block it pushes. Each block of the
+    /// arena it binds was uploaded first, whole and as it stands, by this list or by one that left its uploads in
+    /// <paramref name="sent"/>; but for the pass block, which goes with the first pass of the frame to stage it.</summary>
+    private static void OracleSet(OracleRun r, string name, Action<CommandList> record, List<(long At, byte[] Bytes)>? sent = null)
     {
         record(r.Cl);
         CommandReader read = r.Cl.TakePending();
         int sets = 0;
+        sent ??= [];
         while (read.Next(out Op op))
             switch (op)
             {
@@ -365,11 +368,20 @@ public sealed unsafe partial class AlloyRenderer
                     ReadOnlySpan<BufferBinding> ubo = read.Span<BufferBinding>(c.Uniforms);
                     // a pass that stages for itself says in its set where its block went
                     if (r.Loose < 0) foreach (BufferBinding b in ubo) if (b.Slot == UboSlots.Loose && b.Buffer == _vkc.Arena) r.Loose = (int)b.Offset;
+                    foreach (BufferBinding b in ubo)
+                        if (b.Buffer == _vkc.Arena && b.Slot != UboSlots.Pass)
+                            r.To.Check.Expect(sent.Exists(u => u.At <= b.Offset && b.Offset + b.Bytes <= u.At + u.Bytes.Length
+                                                                 && u.Bytes.AsSpan((int)(b.Offset - u.At), (int)b.Bytes).SequenceEqual(_vkc.ArenaBytes.Slice((int)b.Offset, (int)b.Bytes))),
+                                              $"{name}: the block at binding {b.Slot} is uploaded before the set that binds it");
                     r.To.Say("bind", name, OracleBinds(r, ubo, read.Span<BufferBinding>(c.Storage), read.Span<ImageBinding>(c.Sampled), read.Span<ImageBinding>(c.StorageImages)));
                     sets++;
                     break;
                 case Op.PushConstants: r.To.Block($"{name}, pushed", read.Span<byte>(read.Read<PushConstantsCmd>().Bytes)); break;
-                case Op.UpdateBuffer: read.Span<byte>(read.Read<UpdateBufferCmd>().Bytes); break;
+                case Op.UpdateBuffer:
+                    UpdateBufferCmd u = read.Read<UpdateBufferCmd>();
+                    byte[] bytes = read.Span<byte>(u.Bytes).ToArray();
+                    if (u.Buffer == _vkc.Arena) sent.Add((u.Offset, bytes));
+                    break;
                 case Op.ZeroBuffer: read.Read<ZeroBufferCmd>(); break;
                 case Op.ClearImage or Op.GenerateMips: read.Read<ImageId>(); break;
                 case Op.SetPipeline: read.Read<PipelineId>(); break;

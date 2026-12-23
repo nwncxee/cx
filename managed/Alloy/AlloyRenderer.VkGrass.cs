@@ -267,20 +267,7 @@ public sealed unsafe partial class AlloyRenderer
 
         VkWorldBegin(WorldKindGrass);
         arena0 = c.ArenaUsed;
-        bool prepass = f.Slots > 0 && g.Prepass;
-        if (prepass)
-        {
-            var pre = new VkGrassView(GrassDraw.Prepass, &m, null, viewport, near, far, false, ground, true);
-            if (!VkGrassDraws(g, g.CardDepth!, in f, in pre, true, VkTargets.ForwardDepth, 0,
-                              new DepthState(true, true, WorldDepth.Nearer), own, storage[..ns])) { VkWorldAbandon(arena0); return false; }
-        }
-        var colour = new VkGrassView(GrassDraw.Colour, &m, null, viewport, near, far, lightingOn, ground, prepass);
-        if (f.BladeNear + f.BladeFar > 0 && g.Blades != null
-            && !VkGrassDraws(g, g.Blades, in f, in colour, false, VkTargets.Forward, 0,
-                             new DepthState(true, true, WorldDepth.NearerOrEqual), own, storage[..ns])) { VkWorldAbandon(arena0); return false; }
-        if (f.Slots > 0 && g.Cards != null
-            && !VkGrassDraws(g, g.Cards, in f, in colour, true, VkTargets.Forward, prepass ? GrassFringe : 0,
-                             new DepthState(true, !prepass, WorldDepth.NearerOrEqual), own, storage[..ns])) { VkWorldAbandon(arena0); return false; }
+        if (!VkGrassColour(g, in f, &m, viewport, near, far, lightingOn, ground, own, storage[..ns])) { VkWorldAbandon(arena0); return false; }
         ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default)];
         if (_vkWorld.NBatches == 0) VkWorldAbandon(arena0);
         else if (!VkWorldFlush(cl, c, arena0, colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear),
@@ -298,6 +285,28 @@ public sealed unsafe partial class AlloyRenderer
                      + $"{(g.Prepass ? "on, the fringe blended" : "REFUSED, the cards write their own depth")}, casting into the sun "
                      + $"cascades {VkGrassArmed(g.CastCards, g.CastBlades, g.Blades)}, velocity {VkGrassArmed(g.MotionCards, g.MotionBlades, g.Blades)}");
         }
+        return true;
+    }
+
+    /// <summary>The colour pass's draws in their order, into the world pass being gathered: the cards' depth, the blades, then
+    /// the cards over the depth they left. False only when the uniform arena is full.</summary>
+    private static bool VkGrassColour(VkGrassState g, in GrassField.VkFrame f, Matrix4x4* vp, int* viewport, float near, float far, bool lightingOn,
+                                      bool ground, ReadOnlySpan<ImageBinding> own, ReadOnlySpan<BufferBinding> storage)
+    {
+        bool prepass = f.Slots > 0 && g.Prepass;
+        if (prepass)
+        {
+            var pre = new VkGrassView(GrassDraw.Prepass, vp, null, viewport, near, far, false, ground, true);
+            if (!VkGrassDraws(g, g.CardDepth!, in f, in pre, true, VkTargets.ForwardDepth, 0,
+                              new DepthState(true, true, WorldDepth.Nearer), own, storage)) return false;
+        }
+        var colour = new VkGrassView(GrassDraw.Colour, vp, null, viewport, near, far, lightingOn, ground, prepass);
+        if (f.BladeNear + f.BladeFar > 0 && g.Blades != null
+            && !VkGrassDraws(g, g.Blades, in f, in colour, false, VkTargets.Forward, 0,
+                             new DepthState(true, true, WorldDepth.NearerOrEqual), own, storage)) return false;
+        if (f.Slots > 0 && g.Cards != null
+            && !VkGrassDraws(g, g.Cards, in f, in colour, true, VkTargets.Forward, prepass ? GrassFringe : 0,
+                             new DepthState(true, !prepass, WorldDepth.NearerOrEqual), own, storage)) return false;
         return true;
     }
 

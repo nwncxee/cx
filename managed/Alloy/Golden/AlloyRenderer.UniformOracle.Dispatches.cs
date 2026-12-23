@@ -61,6 +61,11 @@ public sealed unsafe partial class AlloyRenderer
         RustAlloyFogBindSet* ps = &set;
         r.To.Taps(name, () => ok = stage(ps, out at));
         r.To.Check.Expect(ok && at.Loose >= 0 && at.Pass >= 0, $"{name}'s blocks fit the arena");
+        if (at.Pass >= 0)
+        {
+            float mips = BitConverter.ToSingle(_vkc.ArenaBytes[(at.Pass + PbProbeMips)..]);
+            r.To.Check.Expect(mips == _vkProbe.View.Mips, $"{name}'s pass block says how many mips the probe has ({mips}, pinned {_vkProbe.View.Mips})");
+        }
         OracleSet(r, name, st, in set, at);
     }
 

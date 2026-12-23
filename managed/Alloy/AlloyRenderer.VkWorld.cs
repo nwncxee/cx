@@ -430,7 +430,7 @@ public sealed unsafe partial class AlloyRenderer
             if (writesDepth) s.Snapshot.Wrote();
             s.WorldPasses++;
         }
-        RustAlloyWorldOut o;
+        RustAlloyWorldOut o = default;
         byte rec;
         int[] counts = k.Counts ?? _dCount, bases = k.Bases ?? _dBase;
         nint[] offsets = k.Offsets ?? _dOff;
@@ -447,7 +447,8 @@ public sealed unsafe partial class AlloyRenderer
                 NBatches = k.NBatches, NBinds = k.NBinds, NSampled = k.NSampled, NImages = k.NImages, NDraws = Math.Min(counts.Length, Math.Min(bases.Length, offsets.Length)),
                 NStorage = k.NStorage,
             };
-            rec = RustHost.cxrs_alloy_world_record(s.Dev.Handle, &f, &lists, &binds, arena0, &o);
+            rec = s.Dev.Fake?.World is { } taken ? taken(f) ? RustHost.PassRecorded : RustHost.PassFailed
+                : RustHost.cxrs_alloy_world_record(s.Dev.Handle, &f, &lists, &binds, arena0, &o);
         }
         VkWorldSettle(k, s);
         if (rec != RustHost.PassRecorded)
