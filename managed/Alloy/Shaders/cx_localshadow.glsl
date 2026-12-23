@@ -106,6 +106,19 @@ vec3 CxPlaneNormal(vec3 c, vec3 N)
     return abs(s) >= 0.5 ? c * sign(s) : vec3(0.0);
 }
 vec3 CxShadowPlaneN(vec3 N) { return dot(cxShadowNg, cxShadowNg) > 0.0 ? cxShadowNg : N; }
+// Which way along the normal the acne offset goes: 1 out of a lit surface, -1.5 (the four-tap filter's reach) back into
+// one turned from the light. Pushed outwards, a turned face's sample leaves the object's outline as the light sees it,
+// and the light its wrap takes there shows the map's texel steps as teeth along the edge. Inwards is towards the light,
+// so a thin sheet still reads lit. `g` is the greater of the two cosines, the plane's and the shading normal's: a
+// smooth-shaded trunk has turned triangles its normal still lights, and by the plane alone they come out as dark facets.
+float CxFaceSide(float g) { return clamp(1.0 + 25.0 * g, -1.5, 1.0); }
+// The same for a point light at the origin of `d`; a volume keeps the plain offset. Only the deferred record's filters
+// take it: in CxLocalShadowQ, which the forward stages inline at every light, NVIDIA's compiler ran past 12 GB.
+float CxLocalSide(vec3 d, vec3 N)
+{
+    if (uLocalMedia > 0.5) return 1.0;
+    return CxFaceSide(-min(dot(CxShadowPlaneN(N), d), dot(N, d)) * inversesqrt(max(dot(d, d), 1e-8)));
+}
 // #244: the distance a tap along `dt` compares against. A tap several texels off the centre lands on the receiver's own
 // face, and where that face leans toward the light the map holds a depth nearer than the centre's `m`: compared with
 // `m`, the face shadows itself in texel-sized stripes. So the tap takes the depth of the plane through `d` along its own
@@ -414,7 +427,7 @@ float CxLocalShadowFast(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onM
     float slope = ndlRaw <= 0.0 ? 0.0
                   : min(sqrt(max(1.0 - ndlRaw * ndlRaw, 0.0)) / max(ndlRaw, 0.1),
                         CX_LOCAL_SLOPE_MAX) * (1.0 - uLocalMedia);
-    d += N * (biasTexel * (CX_LOCAL_NORMAL_OFFSET * (1.0 - uLocalMedia)
+    d += N * (CxLocalSide(d, N) * biasTexel * (CX_LOCAL_NORMAL_OFFSET * (1.0 - uLocalMedia)
                            + CX_LOCAL_SLOPE_OFFSET * slope));
     m = clamp(max(max(abs(d.x), abs(d.y)), abs(d.z)) - CX_LOCAL_BIAS * (1.0 + slope), near, far);
     float ref = far / (far - near) * (1.0 - near / m);
@@ -475,7 +488,7 @@ float CxLocalShadowHardStatic(int slot, vec3 worldPos, vec3 N, float ndlRaw, flo
     float slope = ndlRaw <= 0.0 ? 0.0
                   : min(sqrt(max(1.0 - ndlRaw * ndlRaw, 0.0)) / max(ndlRaw, 0.1),
                         CX_LOCAL_SLOPE_MAX) * (1.0 - uLocalMedia);
-    d += N * (texel * (CX_LOCAL_NORMAL_OFFSET * (1.0 - uLocalMedia)
+    d += N * (CxLocalSide(d, N) * texel * (CX_LOCAL_NORMAL_OFFSET * (1.0 - uLocalMedia)
                        + CX_LOCAL_SLOPE_OFFSET * slope));
     m = clamp(max(max(abs(d.x), abs(d.y)), abs(d.z)) - CX_LOCAL_BIAS * (1.0 + slope), near, far);
     float ref = far / (far - near) * (1.0 - near / m);

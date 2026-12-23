@@ -313,6 +313,8 @@ float CxSunCast(vec3 worldPos, vec3 N, float ndl, float ndlRaw)
                     * (1.0 - uSunMedia);
 #ifdef CX_SUN_SOFT
     cxSunNg = uSunMedia > 0.5 ? vec3(0.0) : CxShadowPlaneN(N);
+    // #265: a face turned from the sun is sampled from inside the object, not past its outline (CxFaceSide)
+    if (uSunMedia <= 0.5) N *= CxFaceSide(max(dot(cxSunNg, uAreaDir), dot(N, uAreaDir)));
 #endif
     for (int i = 0; i < uSunCascades; i++)
     {
