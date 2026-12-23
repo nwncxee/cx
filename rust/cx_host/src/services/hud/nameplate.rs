@@ -8,14 +8,14 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 use cx_core::services::nameplate::{
     BAND_WORDS_MAX_ROWS, BandGenTracker, TYPE_CREATURE, TYPE_ITEM, TYPE_PLACEABLE, decay,
-    effective_bubble_mode, restore_bubble_mode, should_dismiss_bubbles_on_tooltip,
+    effective_bubble_mode, restore_bubble_mode, should_dismiss_bubbles_on_hilite,
 };
 
 use crate::engine::abi::Vec3;
 use crate::engine::builds;
 use crate::engine::engine_gen::SymId;
 use crate::engine::engine_gen::fns::{
-    CreatureShowFeedbackBubbleTextFn, HandleServerToPlayerChatFn, HandleTooltipFn,
+    CreatureShowFeedbackBubbleTextFn, HandleServerToPlayerChatFn, HiliteAreaObjectsFn,
     ItemShowFeedbackBubbleTextFn, PlaceableShowFeedbackBubbleTextFn, RulesReloadAllFn,
     SetChatBubbleModeFn, SetPopUpBubbleTextFn, TlkClearOverridesFn, TlkCloseFileAlternateFn,
     TlkOpenFileAlternateFn, TlkReloadFn, TlkSetOverrideFn,
@@ -91,7 +91,7 @@ static ORIG_BUBBLE_TEXT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut(
 static ORIG_CREATURE_PLATE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ORIG_PLACEABLE_PLATE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ORIG_ITEM_PLATE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-static ORIG_HANDLE_TOOLTIP: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_HILITE_AREA: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CHAT_NEXT_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static NOTE_PLATE_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -334,7 +334,7 @@ fn ensure_app_mgr_sym() -> isize {
 }
 
 /// Install the nameplate/bubble hooks (`SetChatBubbleMode`, `SetPopUpBubbleText`,
-/// 3 `ShowFeedbackBubbleText` hooks, optional chained `HandleServerToPlayerChat`, and optional `HandleTooltip`).
+/// 3 `ShowFeedbackBubbleText` hooks, optional chained `HandleServerToPlayerChat`, and optional `HiliteAreaObjects`).
 pub fn init(
     ctx: &mut HostContext<'_>,
     note_plate_cb: Option<NotePlateCb>,
@@ -422,14 +422,14 @@ pub fn init(
     }
 
     if !store_trampoline(
-        &ORIG_HANDLE_TOOLTIP,
+        &ORIG_HILITE_AREA,
         ctx.hooks.install_sym(
-            SymId::HandleTooltip,
-            on_handle_tooltip as *const () as usize as isize,
+            SymId::HiliteAreaObjects,
+            on_hilite_area_objects as *const () as usize as isize,
         ),
     ) {
         ctx.log
-            .info("NameplateService: Tab-release bubble dismiss disabled (HandleTooltip unhooked)");
+            .info("NameplateService: Tab-release bubble dismiss disabled (HiliteAreaObjects unhooked)");
     }
 
     ARMED.store(true, Ordering::Release);
@@ -594,7 +594,8 @@ unsafe extern "C" fn on_set_pop_up_bubble_text(
         if let Some(cb) = unsafe { read_trampoline::<NotePlateCb>(&NOTE_PLATE_CB) } {
             unsafe { cb(self_ptr, obj_type) };
         }
-    } else if !copied_text.is_empty() {
+    } else {
+        // An empty line goes through too: the engine blanks the speaker's bubble with it.
         let dec = decay(full_len as i32, per_char, fixed_sec);
         if let Some(cb) = unsafe { read_trampoline::<NoteBubbleCb>(&NOTE_BUBBLE_CB) } {
             unsafe {
@@ -628,11 +629,11 @@ unsafe extern "C" fn on_server_chat(self_ptr: isize, channel: u8) {
     CHANNEL.store(prev, Ordering::Relaxed);
 }
 
-unsafe extern "C" fn on_handle_tooltip(self_ptr: isize, on: i32) {
-    if let Some(orig) = unsafe { read_trampoline::<HandleTooltipFn>(&ORIG_HANDLE_TOOLTIP) } {
+unsafe extern "C" fn on_hilite_area_objects(self_ptr: isize, on: i32) {
+    if let Some(orig) = unsafe { read_trampoline::<HiliteAreaObjectsFn>(&ORIG_HILITE_AREA) } {
         unsafe { orig(self_ptr, on) };
     }
-    if should_dismiss_bubbles_on_tooltip(
+    if should_dismiss_bubbles_on_hilite(
         SUPPRESSED.load(Ordering::Acquire),
         K_ENABLED.bool_or(true),
         on,
@@ -1100,7 +1101,7 @@ pub fn reset_for_test() {
     ORIG_CREATURE_PLATE.store(core::ptr::null_mut(), Ordering::Release);
     ORIG_PLACEABLE_PLATE.store(core::ptr::null_mut(), Ordering::Release);
     ORIG_ITEM_PLATE.store(core::ptr::null_mut(), Ordering::Release);
-    ORIG_HANDLE_TOOLTIP.store(core::ptr::null_mut(), Ordering::Release);
+    ORIG_HILITE_AREA.store(core::ptr::null_mut(), Ordering::Release);
     CHAT_NEXT_SLOT.store(core::ptr::null_mut(), Ordering::Release);
     NOTE_PLATE_CB.store(core::ptr::null_mut(), Ordering::Release);
     NOTE_BUBBLE_CB.store(core::ptr::null_mut(), Ordering::Release);
@@ -1203,13 +1204,13 @@ mod tests {
         );
     }
 
-    static TOOLTIP_CALLS: AtomicI32 = AtomicI32::new(0);
-    static TOOLTIP_LAST_ON: AtomicI32 = AtomicI32::new(-1);
+    static HILITE_CALLS: AtomicI32 = AtomicI32::new(0);
+    static HILITE_LAST_ON: AtomicI32 = AtomicI32::new(-1);
     static DISMISS_CALLS: AtomicI32 = AtomicI32::new(0);
 
-    unsafe extern "C" fn fake_handle_tooltip(_self: isize, on: i32) {
-        TOOLTIP_CALLS.fetch_add(1, Ordering::SeqCst);
-        TOOLTIP_LAST_ON.store(on, Ordering::SeqCst);
+    unsafe extern "C" fn fake_hilite_area(_self: isize, on: i32) {
+        HILITE_CALLS.fetch_add(1, Ordering::SeqCst);
+        HILITE_LAST_ON.store(on, Ordering::SeqCst);
     }
 
     unsafe extern "C" fn fake_dismiss_bubbles() {
@@ -1217,35 +1218,35 @@ mod tests {
     }
 
     #[test]
-    fn handle_tooltip_dismisses_bubbles_only_on_release_when_suppressed() {
+    fn hilite_off_dismisses_bubbles_only_when_suppressed() {
         let _guard = TEST_LOCK.lock();
         reset_for_test();
-        TOOLTIP_CALLS.store(0, Ordering::SeqCst);
-        TOOLTIP_LAST_ON.store(-1, Ordering::SeqCst);
+        HILITE_CALLS.store(0, Ordering::SeqCst);
+        HILITE_LAST_ON.store(-1, Ordering::SeqCst);
         DISMISS_CALLS.store(0, Ordering::SeqCst);
 
-        ORIG_HANDLE_TOOLTIP.store(
-            fake_handle_tooltip as *const () as *mut c_void,
+        ORIG_HILITE_AREA.store(
+            fake_hilite_area as *const () as *mut c_void,
             Ordering::Release,
         );
         store_opt_fn(&DISMISS_BUBBLES_CB, Some(fake_dismiss_bubbles as DismissBubblesCb));
 
         // While not suppressed, Tab release forwards to the engine and does not invoke the CX callback.
-        unsafe { on_handle_tooltip(0x1000, 0) };
-        assert_eq!(TOOLTIP_CALLS.load(Ordering::SeqCst), 1);
-        assert_eq!(TOOLTIP_LAST_ON.load(Ordering::SeqCst), 0);
+        unsafe { on_hilite_area_objects(0x1000, 0) };
+        assert_eq!(HILITE_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(HILITE_LAST_ON.load(Ordering::SeqCst), 0);
         assert_eq!(DISMISS_CALLS.load(Ordering::SeqCst), 0);
 
         // Suppressed: Tab press (on=1) does NOT dismiss; Tab release (on=0) DOES dismiss.
         SUPPRESSED.store(true, Ordering::Release);
-        unsafe { on_handle_tooltip(0x1000, 1) };
-        assert_eq!(TOOLTIP_CALLS.load(Ordering::SeqCst), 2);
-        assert_eq!(TOOLTIP_LAST_ON.load(Ordering::SeqCst), 1);
+        unsafe { on_hilite_area_objects(0x1000, 1) };
+        assert_eq!(HILITE_CALLS.load(Ordering::SeqCst), 2);
+        assert_eq!(HILITE_LAST_ON.load(Ordering::SeqCst), 1);
         assert_eq!(DISMISS_CALLS.load(Ordering::SeqCst), 0);
 
-        unsafe { on_handle_tooltip(0x1000, 0) };
-        assert_eq!(TOOLTIP_CALLS.load(Ordering::SeqCst), 3);
-        assert_eq!(TOOLTIP_LAST_ON.load(Ordering::SeqCst), 0);
+        unsafe { on_hilite_area_objects(0x1000, 0) };
+        assert_eq!(HILITE_CALLS.load(Ordering::SeqCst), 3);
+        assert_eq!(HILITE_LAST_ON.load(Ordering::SeqCst), 0);
         assert_eq!(DISMISS_CALLS.load(Ordering::SeqCst), 1);
     }
 }

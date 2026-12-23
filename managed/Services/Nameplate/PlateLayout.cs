@@ -94,6 +94,11 @@ public static partial class PlateLayout
                              out float x, out float y)
         => RustHost.PlatePlace(anchorX, anchorY, w, h, vpW, vpH, out x, out y);
 
+    /// <summary>Whether a bubble of this size still reaches the viewport from its anchor, before <see cref="Place"/>
+    /// clamps it in: one whose speaker has just left the screen is still read, as the engine's own is.</summary>
+    public static bool Reaches(float anchorX, float anchorY, float w, float h, float vpW, float vpH)
+        => RustHost.PlateReachesViewport(anchorX, anchorY, w, h, vpW, vpH);
+
     /// <summary>Lay out portrait, name and health band into one plate box, with a single-line name. Kept as the
     /// one-line door so every caller that has no line count reads unchanged.</summary>
     public static PlateMetrics Measure(float nameW, float bandW, bool portrait, bool band, float lineH, float scale) =>

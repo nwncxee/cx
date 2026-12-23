@@ -105,8 +105,7 @@ public sealed unsafe class NameplateService : IExtenderService
         try
         {
             string text = RustHost.DecodeLatin1Bytes(textPtr, textLen);
-            if (text.Length != 0)
-                _table.NoteBubble(obj, type, text, decaySec, channel, Environment.TickCount64);
+            _table.NoteBubble(obj, type, text, decaySec, channel, Environment.TickCount64);
         }
         catch (Exception e) { _log?.Info($"[nameplate] bubble note fault: {e.GetType().Name}"); }
     }
@@ -227,27 +226,33 @@ public sealed unsafe class NameplateService : IExtenderService
     /// <summary>The <c>probe</c> button's press.</summary>
     internal static void ArmProbe() => _probe = true;
 
-    /// <summary>Whether world-anchored plates and bubbles may draw this frame. Vanilla <c>CGuiInGame::ToggleOff</c>
-    /// (<c>H</c>) hides HUD panels without suppressing per-object hover tooltips, so plates stay visible while in-world
-    /// with the HUD hidden, while still yielding to menus, photo mode, and cutscenes.</summary>
-    internal static bool ShouldDraw(bool inGame, bool inWorld, bool optionsOpen, bool freeCam, bool cutscene)
-        => RustHost.NameplateShouldDraw(inGame, inWorld, optionsOpen, freeCam, cutscene);
+    /// <summary><see cref="DrawGate"/>'s answer, the values of <c>cx_core::services::nameplate::GATE_*</c>.</summary>
+    internal enum Gate : byte { Hidden, Bubbles, All }
+
+    /// <summary>What may draw over the world this frame. Vanilla <c>CGuiInGame::ToggleOff</c> (<c>H</c>) hides HUD
+    /// panels without suppressing per-object hover tooltips, so plates stay visible while in-world with the HUD
+    /// hidden. Menus and photo mode hide everything; a cutscene hides the plates and keeps the chat bubbles, which
+    /// are its spoken lines.</summary>
+    internal static Gate DrawGate(bool inGame, bool inWorld, bool optionsOpen, bool freeCam, bool cutscene)
+        => (Gate)RustHost.NameplateDrawGate(inGame, inWorld, optionsOpen, freeCam, cutscene);
 
     internal static void DrawGateSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "NameplateService.DrawGateSelfCheck");
-        check.Expect(ShouldDraw(inGame: true, inWorld: true, optionsOpen: false, freeCam: false, cutscene: false),
+        check.Expect(DrawGate(inGame: true, inWorld: true, optionsOpen: false, freeCam: false, cutscene: false) == Gate.All,
             "draws normally in-game with HUD visible");
-        check.Expect(ShouldDraw(inGame: false, inWorld: true, optionsOpen: false, freeCam: false, cutscene: false),
+        check.Expect(DrawGate(inGame: false, inWorld: true, optionsOpen: false, freeCam: false, cutscene: false) == Gate.All,
             "still draws object hover plates when HUD is hidden via H (inGame=false, inWorld=true)");
-        check.Expect(!ShouldDraw(inGame: false, inWorld: false, optionsOpen: false, freeCam: false, cutscene: false),
+        check.Expect(DrawGate(inGame: false, inWorld: false, optionsOpen: false, freeCam: false, cutscene: false) == Gate.Hidden,
             "hidden on main menu / loading screen / options sub-panels");
-        check.Expect(!ShouldDraw(inGame: false, inWorld: true, optionsOpen: true, freeCam: false, cutscene: false),
+        check.Expect(DrawGate(inGame: false, inWorld: true, optionsOpen: true, freeCam: false, cutscene: false) == Gate.Hidden,
             "hidden while ESC/options panel is open");
-        check.Expect(!ShouldDraw(inGame: false, inWorld: true, optionsOpen: false, freeCam: true, cutscene: false),
+        check.Expect(DrawGate(inGame: false, inWorld: true, optionsOpen: false, freeCam: true, cutscene: false) == Gate.Hidden,
             "hidden while photo mode is active");
-        check.Expect(!ShouldDraw(inGame: false, inWorld: true, optionsOpen: false, freeCam: false, cutscene: true),
-            "hidden during cutscenes");
+        check.Expect(DrawGate(inGame: false, inWorld: true, optionsOpen: false, freeCam: false, cutscene: true) == Gate.Bubbles,
+            "a cutscene keeps its chat bubbles and hides the plates");
+        check.Expect(DrawGate(inGame: false, inWorld: true, optionsOpen: true, freeCam: false, cutscene: true) == Gate.Hidden,
+            "a menu open in a cutscene hides the bubbles too");
 
         bool prevWorld = GameGate.InWorld;
         try
@@ -279,9 +284,10 @@ public sealed unsafe class NameplateService : IExtenderService
         _table.Drain(queue, animMs);   // BEFORE every early return below: the hook ring is fixed-size
 
         _hitCount[_hitCur ^ 1] = 0;
-        if (!ShouldDraw(GameGate.InGame, GameGate.InWorld, GameGate.OptionsOpen,
-                        PhotoModeService.Active, RustHost.UiCutsceneMode()))
-        { Publish(0); return; }
+        Gate gate = DrawGate(GameGate.InGame, GameGate.InWorld, GameGate.OptionsOpen,
+                             PhotoModeService.Active, RustHost.UiCutsceneMode());
+        if (gate == Gate.Hidden) { Publish(0); return; }
+        bool plates = gate == Gate.All;
         GlyphAtlas? atlas = TextRig.Atlas;
         if (atlas == null || !want) { Publish(0); return; }
 
@@ -289,7 +295,7 @@ public sealed unsafe class NameplateService : IExtenderService
         long now = Environment.TickCount64;
         long dt = _animPrimed ? now - _animClockMs : 0L;
         _animClockMs = now; _animPrimed = true;
-        _table.Refresh(now, dt, animMs, NameplateKnobs.MaxDist.V, NameplateKnobs.FadeDist.V, queue, vpW, vpH);
+        _table.Refresh(now, dt, animMs, NameplateKnobs.MaxDist.V, NameplateKnobs.FadeDist.V, queue, vpW, vpH, plates);
         if (_probe) { _probe = false; Probe(vpW, vpH); }
 
         int count = _table.VisibleCount;
@@ -299,7 +305,7 @@ public sealed unsafe class NameplateService : IExtenderService
         GlyphAtlas plate = NameplateKnobs.Plate.Face(atlas)!, bubble = NameplateKnobs.Bubble.Face(atlas)!;
         bool portraits = NameplateKnobs.Portraits.V;
         bool background = NameplateKnobs.Background.V;
-        bool stackPlate = NameplateKnobs.WhileTalking.V;
+        bool stackPlate = plates && NameplateKnobs.WhileTalking.V;
         bool apart = NameplateKnobs.Apart.V;
 
         Skin? skin = null;
@@ -353,6 +359,8 @@ public sealed unsafe class NameplateService : IExtenderService
             // The bubble's own fade is now PER LINE (PlateTable.ExpireLines), applied inside EmitBubble; all the
             // box alpha still owes it is the "no line left to draw" cut.
             _boxA[i] = e.DistanceFade * e.Alpha * (e.ShowBubble && e.TopLine < 0 ? 0f : 1f);
+            if (e.ShowBubble && !PlateLayout.Reaches(e.AnchorX, e.AnchorY, w, h, vpW, vpH))
+            { _boxA[i] = 0f; _boxIn[i] = false; }
         }
 
         int sepCount = PlateLayout.OrderByRecency(_boxOrder, _boxKey, _boxId, _boxIn, count);
