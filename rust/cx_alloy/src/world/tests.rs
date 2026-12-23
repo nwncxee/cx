@@ -964,8 +964,8 @@ fn the_fluid_water_draws_its_own_vertices_and_the_waterfalls_blend_over_a_separa
 
 #[test]
 fn every_kind_is_said_live_under_a_bit_of_its_own_the_fluid_pair_included() {
-    // the kinds the module names, by value: the run 0..=26 and the three past it
-    let named: Vec<u8> = (0..27).chain([30, 31, 32]).collect();
+    // the kinds the module names, by value: the run 0..=26 and the four past it
+    let named: Vec<u8> = (0..27).chain([30, 31, 32, 33]).collect();
     for (i, &a) in named.iter().enumerate() {
         for &b in &named[i + 1..] {
             assert_ne!(live_bit(a), live_bit(b), "kinds {a} and {b} share a LIVE bit");

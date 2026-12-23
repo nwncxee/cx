@@ -77,6 +77,7 @@ public sealed unsafe partial class AlloyRenderer
                 r.To.Check.Expect(!reached || !now.AsSpan().SequenceEqual(was), $"{m.Name} reaches {p.Label}'s block");
             }
         OracleReuseAllocates(r, [lit, unlit, glow, behind]);
+        OracleWaterReuse(r);
 
         (int At, byte[] Loose, byte[] Pass) Bind(VkProg p)
         {
@@ -112,6 +113,67 @@ public sealed unsafe partial class AlloyRenderer
                     foreach (VkProg p in progs)
                         for (int k = 0; k < 4; k++) VkStageProgram(p, k < 2 ? a : b, r.Viewport, OracleNear, OracleFar, out _, out _);
                 }
+            }
+        }
+    }
+
+    /// <summary>The stock water keeps its block while its terms stand, the obstacle captures draw every run they are handed, and
+    /// neither they nor the fluid's draws take anything from the heap.</summary>
+    private static void OracleWaterReuse(OracleRun r)
+    {
+        using UniformPins pins = OraclePins(r, OracleStates[0]);
+        VkArenaRewind();
+        VkColourState c = _vkc;
+        Matrix4x4 vp = r.Vp;
+        r.To.Check.Expect(VkFluidWaterProgramEnsure(r.Vk, r.Log), "the fluid water program builds");
+        if (VkGet(r.Vk, ProgId.Water) is not { } stock || VkGet(r.Vk, ProgId.FluidObs) is not { } solid || _vkFluid.WaterProg is not { } fluid) return;
+        int Bind() => VkStageProgram(stock, in vp, r.Viewport, OracleNear, OracleFar, out int at, out _) ? at : -1;
+        int first = Bind();
+        r.To.Check.Expect(first >= 0 && Bind() == first, "a water bind keeps its block while nothing moves");
+        _vkWater.EnvLive = !_vkWater.EnvLive;
+        int moved = Bind();
+        r.To.Check.Expect(moved > first && Bind() == moved, "...and takes a new one when the environment goes");
+        _vkWater.EnvLive = !_vkWater.EnvLive;
+
+        VkFluidWaterState s = _vkFluid;
+        (s.ObsOrderCount, s.ObsOrderOff, s.ObsOrderBase, s.ObsSlots) = ([6, 9, 12, 3], [0, 12, 30, 54], [0, 4, 8, 12], OracleBuffer(r.Vk, "obstacle slots"));
+        ImageId into = OracleImage(r.Vk, "obstacle depth");
+        Capture([2, 1], [1, 0]);
+        VkWorldState w = _vkWorld;
+        r.To.Check.Expect(w.Kind == WorldKindFluidObstacles && w.NBinds == 1 && w.NBatches == 3 && w.Slots == s.ObsSlots && w.Counts == s.ObsOrderCount
+                          && Is(0, 0, 0, 2, -1f) && Is(1, 1, 2, 1, -1f) && Is(2, 0, 3, 1, AlloyClasses.Discard((int)AlloyClass.Cutout)),
+                          "a capture draws each format's run, the cut ones after the whole and at their own cut");
+        Capture([], []);
+        r.To.Check.Expect(w.NBinds == 0 && w.NBatches == 0, "a capture of nothing binds nothing: it clears");
+
+        FluidDraw[] draws = [new() { Count = 6, Tex = OracleTexA }, new() { First = 6, Count = 6, Tex = OracleTexB, Flow = UniformPins.Vec4(1) }];
+        Frames(2);
+        AllocMark before = AllocMark.Start();
+        Frames(8);
+        long took = before.Delta();
+        r.To.Check.Expect(took == 0, $"the water's binds allocate nothing ({took} bytes over 8 frames)");
+        VkArenaRewind();
+
+        void Capture(ReadOnlySpan<int> whole, ReadOnlySpan<int> cut)
+        {
+            VkFluidObsDepth(r.Cl, s, c, solid, in vp, r.Viewport, [0, 2], whole, [3, 4], cut, into);
+            r.Cl.Reset();
+        }
+        bool Is(int k, int fmt, int start, int len, float cut)
+        {
+            ref RustAlloyWorldBatch b = ref w.Batches[k];
+            return b.Bind == 0 && b.Layout == c.Layouts[fmt] && b.Start == start && b.Len == len && b.Push.AlphaCut == cut && b.Sorted == 1
+                && b.Targets == (byte)VkTargets.OitDepth && b.Raster == new RasterState(CullMode.None) && b.Depth == new DepthState(true, true, WorldDepth.NearerOrEqual);
+        }
+        void Frames(int n)
+        {
+            for (int f = 0; f < n; f++)
+            {
+                VkArenaRewind();
+                Bind();
+                Capture([2, 1], [1, 0]);
+                VkFluidWaterDraws(r.Cl, c, s, fluid, in vp, r.Viewport, OracleNear, OracleFar, draws, falls: f % 2 != 0);
+                r.Cl.Reset();
             }
         }
     }

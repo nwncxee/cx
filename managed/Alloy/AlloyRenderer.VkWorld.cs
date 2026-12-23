@@ -153,7 +153,7 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>Program <paramref name="p"/>'s bind, staged as <see cref="VkBindProgram"/> stages it and listed for Rust
+    /// <summary>Program <paramref name="p"/>'s bind, staged (<see cref="VkStageProgram"/>) and listed for Rust
     /// with its own images. False when the arena had no room.</summary>
     private static bool VkWorldBind(VkWorldState w, VkColourState s, VkProg p, ulong prog, int tex, in Matrix4x4 vp,
                                     int* viewport, float near, float far)

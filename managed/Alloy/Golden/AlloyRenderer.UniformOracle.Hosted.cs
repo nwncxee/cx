@@ -315,7 +315,7 @@ public sealed unsafe partial class AlloyRenderer
             OracleWorldBind(r, $"lit, {what}", lit, tex);
         }
         // a frame's image that is not there leaves its reader the stand-in, never a null image
-        static bool Live(VkSampledKind k) => VkSampledLive(new RustAlloyPlanEntry { Class = RustAlloyPlanEntry.Sampled, Kind = (byte)k }, [], _vkc, 0, default, out _);
+        static bool Live(VkSampledKind k) => VkFrameImage(k, 0, _vkc, out _);
         r.To.Check.Expect(Live(VkSampledKind.TexUnitNoise) && Live(VkSampledKind.LightRec), "the frame's noise and light record are bound while they are there");
         pins.Hold(HeldInputs.S.Noise, v => HeldInputs.S.Noise = v, OracleTexParked);
         pins.Hold(_vkdef.LightRec, v => _vkdef.LightRec = v, default);

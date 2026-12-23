@@ -97,14 +97,14 @@ pub(super) unsafe fn with_effect<R>(c: *const EffectCall, f: impl FnOnce(&Call<'
     Some(f(&Call { kind: c.kind, terms, feat: feat.as_ref(), native: native.as_ref() }))
 }
 
-/// Fills program `h`'s block with an effect's terms and stages it (`FillState::effect`): its offset in the arena of `key`,
-/// or -1.
+/// Fills program `h`'s block with an effect's terms and stages it (`FillState::effect`), at `reuse` when the slice there holds
+/// the same bytes (negative for none): its offset in the arena of `key`, or -1.
 ///
 /// # Safety
 /// As [`EffectCall`]'s pointers say.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_alloy_effect_stage(key: usize, h: u64, call: *const EffectCall) -> i32 {
-    unsafe { with_effect(call, |c| FILLS.lock().effect(key, h, c)) }.unwrap_or(-1)
+pub unsafe extern "C" fn cxrs_alloy_effect_stage(key: usize, h: u64, call: *const EffectCall, reuse: i32) -> i32 {
+    unsafe { with_effect(call, |c| FILLS.lock().effect(key, h, c, reuse)) }.unwrap_or(-1)
 }
 
 /// The same into `out`, which is the block's `len` bytes (`FillState::effect_into`). 1 when it was filled.

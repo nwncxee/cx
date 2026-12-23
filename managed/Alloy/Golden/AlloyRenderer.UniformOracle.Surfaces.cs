@@ -168,7 +168,7 @@ public sealed unsafe partial class AlloyRenderer
         using var pin = new UniformPins();
         pin.Hold(c.MainInvVp, v => c.MainInvVp = v, UniformPins.Mat(5));
         int at = -1;
-        r.To.Taps($"fluid lens, {st.Name}", () => at = VkFluidLensBlock(s.UnderProg!, s, c, right, up, r.Viewport, OracleNear, OracleFar));
+        r.To.Taps($"fluid lens, {st.Name}", () => at = VkFluidLensBlock(s.UnderProg!, c, right, up, r.Viewport, OracleNear, OracleFar));
         return at >= 0;
     }
 

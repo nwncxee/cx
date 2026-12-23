@@ -41,8 +41,6 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>This frame's view and projection, latched at the frame's head: the Vulkan frame carries no
         /// matrices past its view-projection.</summary>
         public Matrix4x4 View, Proj;
-        /// <summary>The stage's own locations, past the ones a plain program's build resolves.</summary>
-        public int ViewLoc = -1, ProjLoc = -1, NearFar = -1, EnvOk = -1, CubeCount = -1, Splash = -1;
         public int PrewarmMask;
         /// <summary>Dedicated slot-index storage buffer and CPU scratch arrays for <c>VkWaterCover</c> so overhead
         /// static water roofs draw 360° unculled without mutating the colour frame's slot buffer or draw tallies.</summary>
@@ -112,7 +110,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             VkProg? next = VkGet(vk, ProgId.Water, reuse: s.Prog);
             if (ReferenceEquals(next, s.Prog)) return;
-            if (next != null) { VkProgFree(vk, s.Prog); s.Prog = next; s.Failed = false; VkWaterLocs(next, s); return; }
+            if (next != null) { VkProgFree(vk, s.Prog); s.Prog = next; s.Failed = false; return; }
         }
         VkProgFree(vk, s.Prog);
         s.Prog = null;
@@ -256,7 +254,6 @@ public sealed unsafe partial class AlloyRenderer
                      + "NOT DRAWN this session, as it was before the stage ported");
             return false;
         }
-        VkWaterLocs(s.Prog, s);
         return true;
     }
 
@@ -280,35 +277,19 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The stage's own uniforms, resolved against its loose block.</summary>
-    private static void VkWaterLocs(VkProg p, VkWaterState s)
-    {
-        LooseBlock.Resolve(p.Names, () =>
-        {
-            s.ViewLoc = LooseBlock.Loc("uView");
-            s.ProjLoc = LooseBlock.Loc("uProj");
-            s.NearFar = LooseBlock.Loc("uNearFar");
-            s.EnvOk = LooseBlock.Loc("uEnvOk");
-            s.Splash = LooseBlock.Loc("uSplash");
-            s.CubeCount = LooseBlock.Loc("uLocalCubes");
-        });
-    }
-
-    /// <summary>The water stage's terms into the open capture, as <c>Issue</c>'s water arm sets them: this pass's
-    /// own view and projection (the march is in view space), the near/far it linearises depth with, the env switch
-    /// and the shared pass block. Inside <see cref="VkBindProgram"/>'s capture.</summary>
-    private static void VkWaterTerms(VkProg p, in Matrix4x4 vp, int* viewport, float near, float far)
+    /// <summary>The water stage's terms: this pass's own view and projection (the march is in view space), the near and far it
+    /// linearises depth with, the env switch, and the engine's live state into <paramref name="feat"/>. The pass block is
+    /// staged beside them.</summary>
+    private static RustAlloyWaterTerms VkWaterTerms(in Matrix4x4 vp, int* viewport, float near, float far, out RustAlloyFeatTerms feat)
     {
         VkWaterState s = _vkWater;
-        LooseBlock.Set(p.Vp, vp);
-        LooseBlock.Set(s.ViewLoc, s.View);
-        LooseBlock.Set(s.ProjLoc, s.Proj);
-        LooseBlock.Set(s.NearFar, [near, far]);
-        LooseBlock.Set(p.Viz, _capturing ? 0 : _lightViz);
-        LooseBlock.Set(s.EnvOk, s.EnvLive ? 1 : 0);
-        LooseBlock.Set(s.Splash, Weather.SplashRate(_capturing));
-        UploadFeatureTerms(p.F, viewport);
-        BindPass(s.CubeCount, viewport, near, far);
+        FeatureTerms(viewport[2], viewport[3], out feat);
+        StagePass(viewport, near, far);
+        return new RustAlloyWaterTerms
+        {
+            Vp = vp, View = s.View, Proj = s.Proj, NearFar = new Vector2(near, far), Viz = _capturing ? 0 : _lightViz,
+            EnvOk = s.EnvLive ? 1 : 0, Splash = Weather.SplashRate(_capturing), Cubes = PassCubes,
+        };
     }
 
     /// <summary>Is <paramref name="feat"/> a hosted <c>sample_framebuffer 2</c> custom content shader for

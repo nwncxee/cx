@@ -173,6 +173,8 @@ public sealed unsafe partial class AlloyRenderer
     private static void OracleWorldResolved(OracleRun r, string name, VkProg p)
     {
         VkWorldState w = _vkWorld;
+        // a program that reads the pass block sits its draws out without one
+        r.To.Check.Expect((p.Reads.Ubo & 1u << (int)VkUboKind.Pass) == 0 || r.Pass >= 0, $"{name} is handed the pass block it reads");
         VkWorldShared(w, _vkc, out RustAlloyFrameBinds binds, out RustAlloyWorldFrame f);
         BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
         ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];

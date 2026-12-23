@@ -139,6 +139,8 @@ pub mod kind {
     pub const WATER_COVER: u8 = 30;
     pub const FLUID_WATER: u8 = 31;
     pub const FLUID_FALLS: u8 = 32;
+    /// The water's height, then the ground's and the hulls', from above: what the fluid's obstacle map is made of.
+    pub const FLUID_OBSTACLES: u8 = 33;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -173,6 +175,7 @@ pub mod kind {
             WATER_COVER => "the water cover",
             FLUID_WATER => "the fluid water",
             FLUID_FALLS => "the waterfalls",
+            FLUID_OBSTACLES => "the fluid's obstacles",
             _ => "a world pass",
         }
     }
@@ -551,7 +554,7 @@ impl WorldState {
 }
 
 /// The bit of [`WorldState::live`] a kind is said under: its own up to the word's last, which any later kind shares.
-/// Every kind [`kind`] names, the ones past the run included (the fluid water's and the waterfalls' at 31 and 32),
+/// Every kind [`kind`] names, the ones past the run included (the fluid's at 31 to 33),
 /// has a bit of its own.
 const fn live_bit(kind: u8) -> u64 {
     1u64 << if kind < 63 { kind } else { 63 }

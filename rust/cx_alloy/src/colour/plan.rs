@@ -1,8 +1,7 @@
 //! The bind plan: what each set-0 declaration of a colour program binds, resolved once per program, and the
 //! bind set a draw gets from it and the frame's resources.
 //!
-//! The plan is built once per program from what it declares ([`super::declared`]); the shim's own binds (`VkBindSet`) read
-//! the same entries. A record resolves each entry against:
+//! The plan is built once per program from what it declares ([`super::declared`]). A record resolves each entry against:
 //! - the item's own bindings ([`Own`]): what only the caller knows for this draw (a hosted stage's images, a
 //!   lightmap page by name, a pass's own storage);
 //! - the textures it goes by the engine's names for ([`Names`]): its diffuse and its engine units, looked up in the

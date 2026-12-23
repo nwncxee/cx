@@ -351,12 +351,12 @@ impl FillState {
         ARENAS.lock().head(key, |a| a.stage_or(block, reuse)).unwrap_or(-1)
     }
 
-    /// Fills program `h`'s block with an effect's terms and stages it in the arena of `key`. Its offset, or -1: the arena is
-    /// full (said), `h` is no program of `key`, or the call lacks what its kind reads. Hot: allocates nothing past the
-    /// program's first.
-    pub fn effect(&mut self, key: usize, h: Handle, c: &Call<'_>) -> i32 {
+    /// Fills program `h`'s block with an effect's terms and stages it in the arena of `key`, or finds it at `reuse` as
+    /// [`Self::stage`] does. Its offset, or -1: the arena is full (said), `h` is no program of `key`, or the call lacks what
+    /// its kind reads. Hot: allocates nothing past the program's first.
+    pub fn effect(&mut self, key: usize, h: Handle, c: &Call<'_>, reuse: i32) -> i32 {
         let Some(block) = self.fills.get(key, h).and_then(|f| f.effect(c)) else { return -1 };
-        ARENAS.lock().head(key, |a| a.stage(block)).unwrap_or(-1)
+        ARENAS.lock().head(key, |a| a.stage_or(block, reuse)).unwrap_or(-1)
     }
 
     /// [`Self::effect`] into `out`, for a pass that stages its own blocks as it records. False when refused, or `out` is not

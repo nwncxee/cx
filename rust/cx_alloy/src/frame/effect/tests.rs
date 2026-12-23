@@ -199,6 +199,37 @@ fn a_run_of_draws_shares_the_slices_that_are_alike() {
     ARENAS.lock().forget(KEY);
 }
 
+/// The fluid's draws: a flow, its tuning and its matter each, over one block; and the stock stage, which has none of them.
+#[test]
+fn a_waters_draws_flow_each_their_own_way() {
+    let _g = crate::TEST_SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(!ARENAS.lock().open(KEY, BufferId(1), 256).is_null());
+    let mut s = FillState::new();
+    let h = s.add(KEY, program([("uFlFlow", 4, false), ("uFlFlowTune", 4, false), ("uFlMatter", 4, false), ("uSplash", 1, false)]));
+    let mut t = WaterTerms { flow: [9.0; 4], splash: 0.5, has: 1, ..WaterTerms::zeroed() };
+    let feat = FeatTerms::default();
+    let c = |t: &WaterTerms| bytemuck::bytes_of(t).to_vec();
+    let terms = c(&t);
+    let call = Call { kind: kind::WATER, terms: &terms, feat: Some(&feat), native: None };
+    let own: [f32; 24] = core::array::from_fn(|i| i as f32);
+    let mut at = [-1; 3];
+    assert!(s.effect_each(KEY, h, &call, &[own.as_slice(), &own[12..]].concat(), &mut at));
+    let block = |at: i32| ARENAS.lock().head(KEY, |a| lanes(&a.bytes_mut()[at as usize..][..52])).unwrap();
+    assert_eq!((&block(at[0])[..12], &block(at[1])[..12]), (&own[..12], &own[12..]));
+    assert_eq!([block(at[0])[12], block(at[1])[12]], [0.5; 2], "what the draws share");
+    assert_eq!(at[2], at[1]);
+    // the stock stage: the slice it staged last while the bytes there are the same
+    t.has = 0;
+    let terms = c(&t);
+    let call = Call { terms: &terms, ..call };
+    let first = s.effect(KEY, h, &call, at[0]);
+    assert!(first > at[1], "other bytes are staged anew");
+    assert_eq!(block(first)[..12], [0.0; 12]);
+    assert_eq!(s.effect(KEY, h, &call, first), first);
+    assert!(s.effect(KEY, h, &call, -1) > first);
+    ARENAS.lock().forget(KEY);
+}
+
 #[test]
 fn a_call_that_lacks_what_its_kind_reads_is_refused() {
     let _g = crate::TEST_SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -207,17 +238,17 @@ fn a_call_that_lacks_what_its_kind_reads_is_refused() {
     let h = s.add(KEY, program([("uVP", 16, false)]));
     let t = MaskTerms { vp: [4.0; 16], ..MaskTerms::zeroed() };
     let good = Call { kind: kind::MASK, terms: bytemuck::bytes_of(&t), feat: None, native: None };
-    assert_eq!(s.effect(KEY, h, &good), 0);
-    assert_eq!(s.effect(KEY, h, &Call { kind: kind::BEAM, ..good }), -1, "another kind's bytes");
-    assert_eq!(s.effect(KEY, h, &Call { kind: u32::MAX, ..good }), -1, "no kind");
-    assert_eq!(s.effect(KEY + 1, h, &good), -1, "another device's program");
+    assert_eq!(s.effect(KEY, h, &good, -1), 0);
+    assert_eq!(s.effect(KEY, h, &Call { kind: kind::BEAM, ..good }, -1), -1, "another kind's bytes");
+    assert_eq!(s.effect(KEY, h, &Call { kind: u32::MAX, ..good }, -1), -1, "no kind");
+    assert_eq!(s.effect(KEY + 1, h, &good, -1), -1, "another device's program");
     let sky = SkyTerms::zeroed();
-    assert_eq!(s.effect(KEY, h, &Call { kind: kind::SKY, terms: bytemuck::bytes_of(&sky), ..good }), -1, "a sky without the engine's state");
+    assert_eq!(s.effect(KEY, h, &Call { kind: kind::SKY, terms: bytemuck::bytes_of(&sky), ..good }, -1), -1, "a sky without the engine's state");
     let mut out = [0; 64];
     assert!(s.effect_into(KEY, h, &good, &mut out) && out == *bytemuck::bytes_of(&[4f32; 16]));
     assert!(!s.effect_into(KEY, h, &good, &mut [0; 32]), "a block of another length");
     ARENAS.lock().head(KEY, ArenaHead::rewind);
-    assert_eq!(s.effect(KEY, h, &good), 0);
+    assert_eq!(s.effect(KEY, h, &good, -1), 0);
     ARENAS.lock().forget(KEY);
-    assert_eq!(s.effect(KEY, h, &good), -1, "a closed arena takes nothing");
+    assert_eq!(s.effect(KEY, h, &good, -1), -1, "a closed arena takes nothing");
 }

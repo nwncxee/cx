@@ -412,6 +412,7 @@ public sealed unsafe partial class AlloyRenderer
             VkProg? p = VkGet(r.Vk, id);
             r.To.Check.Expect(p != null, $"world program {id} builds");
             if (p == null) continue;
+            if (id is ProgId.Water or ProgId.WaterFluid) OracleUnnamed(p);
             progs.Add((id.ToString(), p));
             OraclePlan(r, id.ToString(), p);
         }
@@ -427,6 +428,17 @@ public sealed unsafe partial class AlloyRenderer
             r.To.Block($"engine block, {st.Name}", _vkc.ArenaBytes.Slice(Math.Max(VkEngine(), 0), EngineBytes));
             OracleFrameBinds(r, st.Name);
         }
+    }
+
+    /// <summary>Water program <paramref name="p"/> without the names its class looks up when it builds the stage: the rows that go
+    /// by the program's own name were recorded so, and hold those members at zero. The class's own stages have rows of
+    /// their own.</summary>
+    private static void OracleUnnamed(VkProg p)
+    {
+        LooseBlock.Member[] known = Array.FindAll(p.Members, m => m.Name is not ("uView" or "uProj" or "uNearFar" or "uEnvOk" or "uSplash" or "uLocalCubes"
+                                                                                 or "uFlFlow" or "uFlFlowTune" or "uFlMatter"));
+        p.LooseDev = _vkc.ArenaKey;
+        p.Loose = RustHost.LooseAdd(p.LooseDev, p.Label, known, p.Block.Length);
     }
 
     /// <summary>One bind of <paramref name="p"/> as the frame makes one: its loose block filled and staged, then its set as the

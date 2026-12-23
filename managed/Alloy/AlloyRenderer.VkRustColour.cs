@@ -10,7 +10,7 @@ namespace CX.Alloy;
 /// its frame state knows: it names a built <see cref="VkProg"/> once (<see cref="VkRustProg"/>; its plan is Rust's),
 /// fills the frame's resources by kind once per pass call (<see cref="VkRustBinds"/>), and lists each draw's own images
 /// (<see cref="VkRustOwn"/>). Rust makes the pipelines, stages the loose blocks into the lent arena, resolves each bind
-/// set as <see cref="VkBindSet"/> does and records the draws.
+/// set and records the draws.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
@@ -40,7 +40,7 @@ public sealed unsafe partial class AlloyRenderer
         if ((r.Ubo & 1u << (int)VkUboKind.Engine) != 0) engine = VkEngine();
     }
 
-    /// <summary>The frame's resources by kind for one call, as <see cref="VkBindSet"/> would bind each this frame: a
+    /// <summary>The frame's resources by kind for one call: a
     /// kind no program of the call reads, or one not live, is left null for Rust's fallback (the zero buffer, the
     /// stand-in). The four shadow maps carry the raw sampler; Rust gives a <c>*Shadow</c> declaration
     /// <see cref="VkColourState.Shadow"/>. <paramref name="slots"/> is the draw order the call's draws read.</summary>
@@ -93,7 +93,7 @@ public sealed unsafe partial class AlloyRenderer
         ulong frame = r.Sampled & ~(1ul << (int)VkSampledKind.StandIn | 1ul << (int)VkSampledKind.TexUnit
                                     | 1ul << (int)VkSampledKind.Diffuse | 1ul << (int)VkSampledKind.CustomName);
         for (int k = 0; frame != 0; k++, frame >>= 1)
-            if ((frame & 1) != 0 && VkSampledLive(new RustAlloyPlanEntry { Binding = RustAnySlot, Class = RustAlloyPlanEntry.Sampled, Kind = (byte)k }, [], s, 0, default, out ImageBinding b))
+            if ((frame & 1) != 0 && VkFrameImage((VkSampledKind)k, RustAnySlot, s, out ImageBinding b))
                 t.Sampled[k] = b;
         for (int k = 0; k < RustStandIns; k++) t.StandIn[k] = VkStandInOf((VkStandInKind)k, RustAnySlot, s);
         t.Shadow = s.Shadow;
@@ -107,7 +107,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>One draw's own images by <paramref name="p"/>'s plan, appended at <paramref name="ns"/> and
     /// <paramref name="ni"/>: a hosted stage's, then the lightmap pages and weather maps it takes by name. Its textures go
-    /// as the engine's names, which Rust looks up. What <see cref="VkBindSet"/> takes ahead of the frame's; the caller
+    /// as the engine's names, which Rust looks up. What a set takes ahead of the frame's; the caller
     /// leaves room for the whole plan in each list.</summary>
     private static void VkRustOwn(VkProg p, VkColourState s, Span<ImageBinding> sampled, ref int ns, Span<ImageBinding> images, ref int ni)
     {
@@ -122,7 +122,7 @@ public sealed unsafe partial class AlloyRenderer
                 else sampled[ns++] = st;
             }
             else if (!stored && (VkSampledKind)e.Kind == VkSampledKind.CustomName
-                     && VkSampledLive(in e, p.Opaques, s, 0, default, out ImageBinding b))
+                     && VkNamedImage(p.Opaques[e.Decl].Name, e.Binding, out ImageBinding b))
                 sampled[ns++] = b;
         }
     }

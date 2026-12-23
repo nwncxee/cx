@@ -10,16 +10,16 @@ namespace CX.Alloy;
 /// (<c>cx_alloy::frame::effect</c>) in one call. The engine's own state goes beside them for an effect that reads it.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>Program <paramref name="p"/>'s block of these terms in this frame's arena; negative when it is full (said).
-    /// Hot: allocates nothing.</summary>
-    private static int VkEffect<T>(VkProg p, in T terms, RustAlloyFeatTerms* feat = null) where T : unmanaged, IRustEffect
+    /// <summary>Program <paramref name="p"/>'s block of these terms in this frame's arena, or at <paramref name="reuse"/> when
+    /// the slice there holds the same bytes; negative when the arena is full (said). Hot: allocates nothing.</summary>
+    private static int VkEffect<T>(VkProg p, in T terms, RustAlloyFeatTerms* feat = null, int reuse = -1) where T : unmanaged, IRustEffect
     {
         VkColourState s = _vkc;
         int at;
         fixed (T* t = &terms)
         {
             var c = new RustAlloyEffectCall { Terms = t, Feat = feat, TermsLen = (uint)sizeof(T), Kind = T.Kind };
-            at = RustHost.cxrs_alloy_effect_stage(s.ArenaKey, VkLooseOf(p, s), &c);
+            at = RustHost.cxrs_alloy_effect_stage(s.ArenaKey, VkLooseOf(p, s), &c, reuse);
         }
         if (at >= 0) LooseBlock.Tap(p.Members, s.ArenaBytes.Slice(at, p.Block.Length));
         return at;

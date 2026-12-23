@@ -43,20 +43,12 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Main view inverse view-projection even in interiors without a sky dome.</summary>
     internal static System.Numerics.Matrix4x4 MainInvVp => _vkc.MainInvVp;
 
-    /// <summary>The frame uniforms and stage images of program <paramref name="p"/> when it is built from a native
-    /// stage: the terms into the block being captured. Hot.</summary>
-    private static void VkStageFrame(VkProg p)
-    {
-        if (p.StageA >= 0 || p.StageB >= 0) StageResources.VkUploadFrame(p.StageFrame, p.StageA, p.StageB, !_capturing);
-    }
-
     /// <summary>Program <paramref name="p"/>'s attachment to native stages <paramref name="a"/> and <paramref name="b"/>:
-    /// which of its declarations are their images, and where its frame uniforms are. Cold: once per program.</summary>
+    /// which of its declarations are their images. Cold: once per program.</summary>
     private static void VkStageAttach(VkProg p, int a, int b)
     {
         p.StageA = a;
         p.StageB = b;
         p.StageBinds = StageResources.VkBinds(p.Opaques, a, b, draw: true);
-        LooseBlock.Resolve(p.Names, () => p.StageFrame = FrameLoc.Locate());
     }
 }

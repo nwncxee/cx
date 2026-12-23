@@ -138,7 +138,7 @@ public sealed unsafe partial class AlloyRenderer
         int n = 0;
         foreach (ref readonly RustAlloyPlanEntry e in st.Declared.AsSpan())
             if (e.Class == RustAlloyPlanEntry.Sampled && (VkSampledKind)e.Kind == VkSampledKind.CustomName && n < into.Length
-                && VkSampledLive(in e, st.Opaques, _vkc, 0, default, out ImageBinding b))
+                && VkNamedImage(st.Opaques[e.Decl].Name, e.Binding, out ImageBinding b))
                 into[n++] = b;
         return n;
     }

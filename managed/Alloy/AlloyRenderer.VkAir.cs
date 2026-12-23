@@ -573,7 +573,7 @@ public sealed unsafe partial class AlloyRenderer
                     sampled[nt++] = o.Name == "uAirDust" ? new ImageBinding(o.Binding, s.DustLo, c.Raw)
                                  : o.Name == "uAirDepth" ? new ImageBinding(o.Binding, s.DustDepth, c.Raw)
                                  : (o.Name == "uGbDepth" || o.Binding == TextureSlots.GbufDepth) ? new ImageBinding(o.Binding, depthTex, c.Raw)
-                                 : VkSampled(in e, p.Opaques, c, 0);
+                                 : VkSampled(in e, p.Opaques, c);
                     break;
             }
         }
@@ -616,7 +616,7 @@ public sealed unsafe partial class AlloyRenderer
                 default:
                     sampled[nt++] = o.Name == "uAirNoise" ? new ImageBinding(o.Binding, s.AirNoise, s.AirNoiseSamp)
                                  : o.Binding == TextureSlots.GbufDepth ? new ImageBinding(o.Binding, depthTex)
-                                 : VkSampled(in e, st.Opaques, c, 0);
+                                 : VkSampled(in e, st.Opaques, c);
                     break;
             }
         }

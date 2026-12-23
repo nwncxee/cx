@@ -1,4 +1,4 @@
-//! The loose blocks of the effects: the sky, the storm, the weather, the sprites and what moves them. A stage's terms are one struct the
+//! The loose blocks of the effects: the sky, the storm, the weather, the water, the sprites and what moves them. A stage's terms are one struct the
 //! shim gathers whole, and [`effects!`] is the one list of what each term is called and written as: it makes the struct,
 //! its names and its writer. One call fills a block ([`super::fill::FillState::effect`]), or a compute stage's and its set
 //! ([`super::dispatch::DispatchState::effect`]).
@@ -350,6 +350,44 @@ effects! {
         time_of_day: i32 = "uTimeOfDay",
         size: i32 = "uSize",
         rate: f32 = "uRate",
+    }
+
+    /// The water's surface: the stock stage, or under 1 of `has` the fluid's, whose flow and matter are each draw's own.
+    WaterTerms = WATER 19, All, each [("uFlFlow", 4), ("uFlFlowTune", 4), ("uFlMatter", 4)] {
+        vp: mat4 = "uVP",
+        view: mat4 = "uView",
+        proj: mat4 = "uProj",
+        flow: vec4 = "uFlFlow" if 1,
+        tune: vec4 = "uFlFlowTune" if 1,
+        matter: vec4 = "uFlMatter" if 1,
+        near_far: vec2 = "uNearFar",
+        splash: f32 = "uSplash",
+        viz: i32 = "uViz",
+        env_ok: i32 = "uEnvOk",
+        cubes: i32 = "uLocalCubes",
+        capture: i32 = "uCapture" if 1;
+        has: u32,
+    }
+
+    /// The fluid's splashes and drips.
+    FluidSplashTerms = FLUID_SPLASH 20, All {
+        vp: mat4 = "uVP",
+        view: mat4 = "uView",
+        cam_right: vec3 = "uCamRight",
+        cam_up: vec3 = "uCamUp",
+        near_far: vec2 = "uNearFar",
+        cubes: i32 = "uLocalCubes",
+    }
+
+    /// The lens under water, and wet above it.
+    LensTerms = LENS 21, None {
+        inv_vp: mat4 = "uInvVp",
+        params: vec4 = "uUnderParams",
+        eye: vec3 = "uEye",
+        tint: vec3 = "uUnderTint",
+        cam_right: vec3 = "uUnderCamRight",
+        cam_up: vec3 = "uUnderCamUp",
+        near_far: vec2 = "uNearFar",
     }
 }
 

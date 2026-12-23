@@ -62,17 +62,14 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>Still declares <c>uTex</c> as a bound sampler, so its batches take the diffuse the issue loop
         /// binds. False once the bindless rewrite reached it: the diffuse then rides the record, per draw.</summary>
         public bool TexBound;
-        /// <summary>Where the terms a fill still made here writes sit; a world program's are Rust's (<see cref="VkStageLoose"/>).</summary>
-        public FeatLoc F;
-        public int Vp = -1, Viz = -1, Tint = -1, Capture = -1, CubeCount = -1;
+        public int Tint = -1, CubeCount = -1;
         /// <summary>The material parameters a content sky declares, each by the lane it reads.</summary>
         public ContentStage.Param[] SkyParams = [];
         public readonly Dictionary<long, PipelineId> Pipes = new();
-        /// <summary>The native stages it is built from (-1: none), its declarations that are their images, and where
-        /// their frame uniforms sit (<see cref="VkStageAttach"/>).</summary>
+        /// <summary>The native stages it is built from (-1: none), and its declarations that are their images
+        /// (<see cref="VkStageAttach"/>).</summary>
         public int StageA = -1, StageB = -1;
         public StageResources.VkBind[] StageBinds = [];
-        public FrameLoc StageFrame;
         /// <summary>The frame arena offset this program's loose block was last staged at (-1: none), and the frame
         /// and arena generation that staging belongs to. A refill equal to those bytes reuses the slice.</summary>
         public int LooseAt = -1;
@@ -665,12 +662,7 @@ public sealed unsafe partial class AlloyRenderer
             Rust = vk.Fake?.Make(v.Label) ?? 0,
         };
         if (lit) LooseBlock.Resolve(p.Names, () => p.CubeCount = LooseBlock.Loc("uLocalCubes"));
-        else LooseBlock.Resolve(p.Names, () =>
-        {
-            p.Vp = LooseBlock.Loc("uVP"); p.Viz = LooseBlock.Loc("uViz"); p.Tint = LooseBlock.Loc("uTint");
-            p.Capture = LooseBlock.Loc("uCapture");
-            p.F = Programs.FeatLocs();
-        });
+        else LooseBlock.Resolve(p.Names, () => p.Tint = LooseBlock.Loc("uTint"));
         if (!p.Ms.IsNull) return p;   // a mesh program is bound by its own pass
         p.ReadsEngine = (p.Reads.Ubo & 1u << (int)VkUboKind.Engine) != 0;
         p.ReadsPass = (p.Reads.Ubo & 1u << (int)VkUboKind.Pass) != 0;
@@ -757,18 +749,7 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>One program's bind: its loose block refilled, staged into the frame's arena -- or, byte for byte what
-    /// the program's own slice already holds this frame, that slice again -- then the pass block, then the bind set.
-    /// False (logged) when the arena is full.</summary>
-    private static bool VkBindProgram(CommandList cl, VkProg p, in Matrix4x4 vp, int* viewport, float near, float far,
-                                      BufferId slots, int tex)
-    {
-        if (!VkStageProgram(p, in vp, viewport, near, far, out int loose, out int pass)) return false;
-        VkBindSet(cl, p, _vkc, loose, pass, slots, tex, by: VkBindBy.Colour);
-        return true;
-    }
-
-    /// <summary><see cref="VkBindProgram"/>'s staging: the loose block's offset in the frame's arena and the pass
+    /// <summary>One program's blocks for a bind: the loose block's offset in the frame's arena and the pass
     /// block's (-1 for a program that takes none). False when the arena had no room for one the program reads.</summary>
     private static bool VkStageProgram(VkProg p, in Matrix4x4 vp, int* viewport, float near, float far, out int loose, out int pass)
     {
@@ -777,25 +758,6 @@ public sealed unsafe partial class AlloyRenderer
         loose = water ? VkStageWater(p, in vp, viewport, near, far) : VkStageLoose(p, in vp, viewport, near, far);
         pass = passed ? VkArenaPass() : -1;
         return loose >= 0 && !(passed && pass < 0) && !(p.ReadsEngine && VkEngine() < 0);
-    }
-
-    /// <summary>The just-filled block of <paramref name="p"/> in the frame's arena: its own slice again when the fill
-    /// landed on the same bytes, else a fresh one. Its offset, or -1 (said by the arena) when the arena is full.</summary>
-    private static int VkLooseStage(VkProg p, VkColourState s)
-    {
-        bool mine = VkLooseMine(p, s);
-        if (mine && p.Block.AsSpan().SequenceEqual(s.ArenaBytes.Slice(p.LooseAt, p.Block.Length)))
-        {
-            VkBindTally.CountReused();
-            return p.LooseAt;
-        }
-        VkBindTally.CountStaged();
-        if (mine) VkLooseChanged(p, s, p.Block);
-        int at = VkArena(p.Block);
-        p.LooseAt = at;
-        p.LooseFrame = _frameSeq;
-        p.LooseGen = s.ArenaGen;
-        return at;
     }
 
     /// <summary>Count a block that came out different inside one frame, <paramref name="now"/>, and, for the first few, name the program, the
@@ -817,19 +779,23 @@ public sealed unsafe partial class AlloyRenderer
         => _vkc.LooseChanges == 0 ? "no loose block changed inside a frame"
            : $"{_vkc.LooseChanges} loose blocks changed inside a frame (first: {_vkc.LooseChangeNote})";
 
-    /// <summary>A water program's loose block refilled at every bind and staged: its terms are the area's own.</summary>
+    /// <summary>A water program's loose block, filled at every bind: its terms are the area's own. Its last slice again while
+    /// the bytes come out the same.</summary>
     private static int VkStageWater(VkProg p, in Matrix4x4 vp, int* viewport, float near, float far)
     {
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
+        VkColourState s = _vkc;
+        RustAlloyFeatTerms f;
+        RustAlloyWaterTerms t = p.Id == ProgId.Water ? VkWaterTerms(in vp, viewport, near, far, out f) : VkFluidWaterTerms(in vp, viewport, near, far, out f);
+        bool mine = VkLooseMine(p, s);
+        int was = mine ? p.LooseAt : -1, at = VkEffect(p, in t, &f, was);
+        if (at >= 0 && at == was) VkBindTally.CountReused();
+        else
         {
-            if (p.Id == ProgId.Water) VkWaterTerms(p, in vp, viewport, near, far);
-            else VkFluidWaterTerms(p, in vp, viewport, near, far);
-            VkStageFrame(p);
+            VkBindTally.CountStaged();
+            if (mine && at >= 0) VkLooseChanged(p, s, s.ArenaBytes.Slice(at, p.Block.Length));
         }
-        finally { LooseBlock.EndCapture(); }
-        return VkLooseStage(p, _vkc);
+        (p.LooseAt, p.LooseFrame, p.LooseGen) = (at, _frameSeq, s.ArenaGen);
+        return at;
     }
 
     /// <summary>This frame's <c>CxEngine</c> block in the arena, staged at the first program that reads it; negative (logged once) when the arena is full.</summary>
@@ -968,245 +934,151 @@ public sealed unsafe partial class AlloyRenderer
         WaterFbColor, WaterFbDepth, WaterNoise, WaterEnvMap, FluidSim, FluidOceanC0, FluidOceanC0N, FluidOceanC1, FluidEnv, FluidObstacle, FluidHull, FluidFlowMap, FluidFlowField, FluidVel, FluidGroundWet, FluidWaterDep, WxStand, CustomName,
     }
 
-    /// <summary>The program's set 0: each declaration it makes, bound to its real resource where that is on Vulkan and to
-    /// the stand-in of its kind otherwise. <paramref name="tex"/> is the batch's bound diffuse (GL name), 0 for none;
-    /// <paramref name="storage"/> and <paramref name="sampledOwn"/> are the caller's buffers and images by binding.</summary>
-    private static void VkBindSet(CommandList cl, VkProg p, VkColourState s, int loose, int pass, BufferId slots, int tex,
-                                  ReadOnlySpan<int> extra = default, ReadOnlySpan<BufferBinding> storage = default,
-                                  ReadOnlySpan<ImageBinding> sampledOwn = default, VkBindBy by = VkBindBy.Effects)
+    /// <summary>Sampled entry <paramref name="e"/>'s binding in a set that is still resolved here (the fluid's solver, the air):
+    /// the frame's image of its kind, or the map it names, else the stand-in of its type. <paramref name="declared"/> are its
+    /// stage's declarations.</summary>
+    private static ImageBinding VkSampled(in RustAlloyPlanEntry e, VkOpaque[] declared, VkColourState s)
     {
-        VkBindTally.Count(by);
-        Span<BufferBinding> ubo = stackalloc BufferBinding[(int)UboSlots.Budget];
-        Span<BufferBinding> ssbo = stackalloc BufferBinding[(int)SsboSlots.Budget];
-        Span<ImageBinding> sampled = stackalloc ImageBinding[(int)VkBackend.SampledSlots];
-        Span<ImageBinding> images = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
-        int nu = 0, ns = 0, nt = 0, ni = 0;
-
-        BufferId lights = default, counts = default, idx = default, movers = default;
-        if (p.Reads.Ssbo != 0) (lights, counts, idx, movers) = (VkDeferredLights(), VkClusterCounts, VkClusterIdx, VkMovers);
-        bool litTables = !_capturing && !counts.IsNull;
-        bool hasStage = p.StageBinds.Length > 0;
-        foreach (ref readonly RustAlloyPlanEntry e in p.Plan.AsSpan())
-            switch (e.Class)
-            {
-                case RustAlloyPlanEntry.Uniform:
-                    ubo[nu++] = VkUniform(in e, p, s, loose, pass);
-                    break;
-                case RustAlloyPlanEntry.Storage:
-                    ssbo[ns++] = Bound(storage, e.Binding) ?? ((VkSsboKind)e.Kind == VkSsboKind.Content && !s.ContentRows.IsNull
-                        ? new BufferBinding(e.Binding, s.ContentRows, 0, s.ContentSentN)
-                        : new BufferBinding(e.Binding, (VkSsboKind)e.Kind switch
-                        {
-                            VkSsboKind.Lights when litTables && !lights.IsNull => lights,
-                            VkSsboKind.ClusterCount when litTables => counts,
-                            VkSsboKind.ClusterIdx when litTables && !idx.IsNull => idx,
-                            VkSsboKind.Movers when litTables && !movers.IsNull => movers,
-                            VkSsboKind.Draw => s.Records,
-                            VkSsboKind.DrawIdx => slots,
-                            VkSsboKind.Bones => VkBones,
-                            VkSsboKind.TexH => s.TexH,
-                            VkSsboKind.Plt when !s.Plt.IsNull => s.Plt,
-                            VkSsboKind.Chart when !LightmapBake.VkChart.IsNull => LightmapBake.VkChart,
-                            _ => s.ZeroSsbo,
-                        }));
-                    break;
-                case RustAlloyPlanEntry.Image:
-                    images[ni++] = hasStage && StageResources.VkImageFor(p.StageBinds, e.Binding, true) is { } stored ? stored
-                        : new ImageBinding(e.Binding, VkDecalImage((DecalImage)e.Kind, s), default, 0);
-                    break;
-                default:
-                    sampled[nt++] = Own(sampledOwn, e.Binding) is { } own ? own
-                        : hasStage && StageResources.VkImageFor(p.StageBinds, e.Binding, false) is { } st ? st
-                        : VkSampled(in e, p.Opaques, s, tex, extra);
-                    break;
-            }
-
-        cl.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], images[..ni]));
+        var kind = (VkSampledKind)e.Kind;
+        if (!(kind == VkSampledKind.CustomName ? VkNamedImage(declared[e.Decl].Name, e.Binding, out ImageBinding b) : VkFrameImage(kind, e.Binding, s, out b)))
+            return VkStandInOf((VkStandInKind)e.StandIn, e.Binding, s);
+        bool compared = (e.Flags & RustAlloyPlanEntry.Shadow) != 0
+            && kind is (VkSampledKind.SunShadow or VkSampledKind.SunDynShadow or VkSampledKind.LocalShadow or VkSampledKind.LocalDynShadow);
+        return compared ? new ImageBinding(e.Binding, b.Image, s.Shadow) : b;
     }
 
-    /// <summary>Uniform entry <paramref name="e"/> of <paramref name="p"/>'s set: its loose block at <paramref name="loose"/>,
-    /// the pass block at <paramref name="pass"/> (-1 for none), a frame's own, else the zero buffer.</summary>
-    private static BufferBinding VkUniform(in RustAlloyPlanEntry e, VkProg p, VkColourState s, int loose, int pass)
+    /// <summary>The frame's image of <paramref name="kind"/> on binding <paramref name="slot"/>, a shadow map under the raw
+    /// sampler: false (and <paramref name="b"/> default) when it is not live, or the kind is each draw's own. Rust
+    /// (<c>cx_alloy::colour::plan</c>) takes the stand-in itself.</summary>
+    private static bool VkFrameImage(VkSampledKind kind, uint slot, VkColourState s, out ImageBinding b)
     {
-        switch ((VkUboKind)e.Kind)
+        switch (kind)
         {
-            case VkUboKind.ProbeSh when VkProbeSh(e.Binding) is { } sh: return sh;
-            case VkUboKind.Loose when loose >= 0: return new BufferBinding(e.Binding, s.Arena, loose, p.Block.Length);
-            case VkUboKind.Pass when pass >= 0: return new BufferBinding(e.Binding, s.Arena, pass, PassBytes);
-            case VkUboKind.Engine when VkEngine() is >= 0 and int engine: return new BufferBinding(e.Binding, s.Arena, engine, EngineBytes);
-            case VkUboKind.Impulses when !s.Impulses.IsNull: return new BufferBinding(e.Binding, s.Impulses);
-            case VkUboKind.Sky when !s.Sky.IsNull: return new BufferBinding(e.Binding, s.Sky);
-            case VkUboKind.Fluid:
-                ref VkFluidArea area = ref _vkFluid.Area.Current;
-                if (!_vkFluid.Ubo.IsNull && area.UboBlockBytes > 0)
-                    return new BufferBinding(e.Binding, _vkFluid.Ubo, area.CurrentUboOffset, area.UboBlockBytes);
-                break;
-        }
-        return new BufferBinding(e.Binding, s.ZeroUbo);
-    }
-
-    /// <summary>The caller's own image for sampled binding <paramref name="slot"/>, or null.</summary>
-    private static ImageBinding? Own(ReadOnlySpan<ImageBinding> own, uint slot)
-    {
-        foreach (ImageBinding b in own) if (b.Slot == slot) return b;
-        return null;
-    }
-
-    /// <summary>The caller's own buffer for storage binding <paramref name="slot"/>, or null.</summary>
-    private static BufferBinding? Bound(ReadOnlySpan<BufferBinding> storage, uint slot)
-    {
-        foreach (BufferBinding b in storage) if (b.Slot == slot) return b;
-        return null;
-    }
-
-    /// <summary>Sampled entry <paramref name="e"/>'s binding: the batch's diffuse for a bound <c>uTex</c>, an engine unit out of
-    /// <paramref name="extra"/> (unit 1 first) for a <c>texUnit</c><i>n</i> a hosted stage declares,
-    /// <see cref="FrameSnapshot.Noise"/> for <c>texUnitNoise</c>, else the stand-in of its type.
-    /// <paramref name="declared"/> are its program's declarations, for the name a page or a weather map goes by.</summary>
-    private static ImageBinding VkSampled(in RustAlloyPlanEntry e, VkOpaque[] declared, VkColourState s, int tex, ReadOnlySpan<int> extra = default)
-        => VkSampledLive(in e, declared, s, tex, extra, out ImageBinding b) ? b : VkStandInOf((VkStandInKind)e.StandIn, e.Binding, s);
-
-    /// <summary>What <see cref="VkSampled"/> binds when the declaration's resource is live, without the stand-in: false
-    /// (and <paramref name="b"/> default) when it is not. Rust's bind (<c>cx_alloy::colour::plan</c>) takes the stand-in
-    /// itself.</summary>
-    private static bool VkSampledLive(in RustAlloyPlanEntry e, VkOpaque[] declared, VkColourState s, int tex, ReadOnlySpan<int> extra,
-                                      out ImageBinding b)
-    {
-        bool shadow = (e.Flags & RustAlloyPlanEntry.Shadow) != 0;
-        switch ((VkSampledKind)e.Kind)
-        {
-            case VkSampledKind.TexUnit:
-                if ((uint)(e.Unit - 1) < (uint)extra.Length && extra[e.Unit - 1] != 0 && !VkTextures.Image(extra[e.Unit - 1]).IsNull)
-                    return VkHit(out b, new ImageBinding(e.Binding, VkTextures.Image(extra[e.Unit - 1]), VkTextures.SamplerId(extra[e.Unit - 1])));
-                if (OwnedTextures.NullName is > 0 and int nullTid && VkTextures.Image(nullTid) is { IsNull: false } nullImg)
-                    return VkHit(out b, new ImageBinding(e.Binding, nullImg, VkTextures.SamplerId(nullTid)));
-                break;
             case VkSampledKind.TexUnitNoise:
                 int noise = FrameSnapshot.Noise;
-                if (noise != 0 && VkTextures.Image(noise) is { IsNull: false } grain) return VkHit(out b, new ImageBinding(e.Binding, grain, VkTextures.SamplerId(noise)));
-                break;
-            case VkSampledKind.Diffuse:
-                if (tex != 0 && !VkTextures.Image(tex).IsNull)
-                    return VkHit(out b, new ImageBinding(e.Binding, VkTextures.Image(tex), VkTextures.SamplerId(tex)));
+                if (noise != 0 && VkTextures.Image(noise) is { IsNull: false } grain) return VkHit(out b, new ImageBinding(slot, grain, VkTextures.SamplerId(noise)));
                 break;
             case VkSampledKind.PltPal:
-                if (!s.Palette.IsNull) return VkHit(out b, new ImageBinding(e.Binding, s.Palette));
+                if (!s.Palette.IsNull) return VkHit(out b, new ImageBinding(slot, s.Palette));
                 break;
             case VkSampledKind.Probe:
-                if (VkProbeLive) return VkHit(out b, new ImageBinding(e.Binding, _vkProbe.Tex, _vkProbe.Trilinear));
+                if (VkProbeLive) return VkHit(out b, new ImageBinding(slot, _vkProbe.Tex, _vkProbe.Trilinear));
                 break;
             case VkSampledKind.SunShadow:
                 if (CasterPass.VkCascadeMap is { IsNull: false } sun)
-                    return VkHit(out b, new ImageBinding(e.Binding, sun, shadow ? s.Shadow : s.Raw));
+                    return VkHit(out b, new ImageBinding(slot, sun, s.Raw));
                 break;
             case VkSampledKind.SunDynShadow:
                 if (CasterPass.VkSunDynMap is { IsNull: false } sunDyn)
-                    return VkHit(out b, new ImageBinding(e.Binding, sunDyn, shadow ? s.Shadow : s.Raw));
+                    return VkHit(out b, new ImageBinding(slot, sunDyn, s.Raw));
                 break;
             case VkSampledKind.LocalShadow:
                 if (CasterPass.VkCubeMap is { IsNull: false } cube)
-                    return VkHit(out b, new ImageBinding(e.Binding, cube, shadow ? s.Shadow : s.Raw));
+                    return VkHit(out b, new ImageBinding(slot, cube, s.Raw));
                 break;
             case VkSampledKind.LocalDynShadow:
                 if (CasterPass.VkCubeDynMap is { IsNull: false } cubeDyn)
-                    return VkHit(out b, new ImageBinding(e.Binding, cubeDyn, shadow ? s.Shadow : s.Raw));
+                    return VkHit(out b, new ImageBinding(slot, cubeDyn, s.Raw));
                 break;
             case VkSampledKind.LightRec:
-                if (s.LightRec && !_vkdef.LightRec.IsNull) return VkHit(out b, new ImageBinding(e.Binding, _vkdef.LightRec));
+                if (s.LightRec && !_vkdef.LightRec.IsNull) return VkHit(out b, new ImageBinding(slot, _vkdef.LightRec));
                 break;
             case VkSampledKind.LightVol:
-                if (_vkLightVol.FrameMap.W > 0f && !_vkLightVol.Image.IsNull) return VkHit(out b, new ImageBinding(e.Binding, _vkLightVol.Image, s.Linear));
+                if (_vkLightVol.FrameMap.W > 0f && !_vkLightVol.Image.IsNull) return VkHit(out b, new ImageBinding(slot, _vkLightVol.Image, s.Linear));
                 break;
             case VkSampledKind.Ssao:
-                if (SsaoPassVk.Live) return VkHit(out b, new ImageBinding(e.Binding, SsaoPassVk.Visibility));
+                if (SsaoPassVk.Live) return VkHit(out b, new ImageBinding(slot, SsaoPassVk.Visibility));
                 break;
             case VkSampledKind.SceneDepth:
-                if (!VkDecalDepth.IsNull) return VkHit(out b, new ImageBinding(e.Binding, VkDecalDepth));
-                if (s.Snapshot.Filled) return VkHit(out b, new ImageBinding(e.Binding, s.DepthRead));
+                if (!VkDecalDepth.IsNull) return VkHit(out b, new ImageBinding(slot, VkDecalDepth));
+                if (s.Snapshot.Filled) return VkHit(out b, new ImageBinding(slot, s.DepthRead));
                 break;
             case VkSampledKind.VFogVol:
-                if (!VkFogVolume.IsNull) return VkHit(out b, new ImageBinding(e.Binding, VkFogVolume, s.Linear));
+                if (!VkFogVolume.IsNull) return VkHit(out b, new ImageBinding(slot, VkFogVolume, s.Linear));
                 break;
             case VkSampledKind.SkyMap:
-                if (!VkSkyMap.IsNull) return VkHit(out b, new ImageBinding(e.Binding, VkSkyMap, s.Linear));
+                if (!VkSkyMap.IsNull) return VkHit(out b, new ImageBinding(slot, VkSkyMap, s.Linear));
                 break;
             case VkSampledKind.OitDepthOrCoverEsm:
-                if (s.Oit && !_vkOit.FrontDepth.IsNull) return VkHit(out b, new ImageBinding(e.Binding, _vkOit.FrontDepth, s.Raw));
-                if (VkWxSampled("uCoverEsm", out ImageId esm, out SamplerId esms)) return VkHit(out b, new ImageBinding(e.Binding, esm, esms));
+                if (s.Oit && !_vkOit.FrontDepth.IsNull) return VkHit(out b, new ImageBinding(slot, _vkOit.FrontDepth, s.Raw));
+                if (VkWxSampled("uCoverEsm", out ImageId esm, out SamplerId esms)) return VkHit(out b, new ImageBinding(slot, esm, esms));
                 break;
             case VkSampledKind.WaterFbColor:
-                if (_vkWater.Ready && !_vkWater.Col.IsNull) return VkHit(out b, new ImageBinding(e.Binding, _vkWater.Col, _vkWater.Snap));
+                if (_vkWater.Ready && !_vkWater.Col.IsNull) return VkHit(out b, new ImageBinding(slot, _vkWater.Col, _vkWater.Snap));
                 break;
             case VkSampledKind.WaterFbDepth:
                 // Vulkan 1.3 does not guarantee VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT on D32F, and
                 // linear filtering of non-linear depth smears silhouette edges in GetDepth/GetNormalVector.
-                if (_vkWater.Ready && !_vkWater.Dep.IsNull) return VkHit(out b, new ImageBinding(e.Binding, _vkWater.Dep, s.Raw));
-                if (!VkDecalDepth.IsNull) return VkHit(out b, new ImageBinding(e.Binding, VkDecalDepth, s.Raw));
-                if (!_capturing && s.Snapshot.Filled) return VkHit(out b, new ImageBinding(e.Binding, s.DepthRead, s.Raw));
+                if (_vkWater.Ready && !_vkWater.Dep.IsNull) return VkHit(out b, new ImageBinding(slot, _vkWater.Dep, s.Raw));
+                if (!VkDecalDepth.IsNull) return VkHit(out b, new ImageBinding(slot, VkDecalDepth, s.Raw));
+                if (!_capturing && s.Snapshot.Filled) return VkHit(out b, new ImageBinding(slot, s.DepthRead, s.Raw));
                 break;
             case VkSampledKind.WaterNoise:
                 if (_vkWater.Ready && VkTextures.Image(FrameSnapshot.Noise) is { IsNull: false } wn)
-                    return VkHit(out b, new ImageBinding(e.Binding, wn, _vkWater.Noise));
+                    return VkHit(out b, new ImageBinding(slot, wn, _vkWater.Noise));
                 break;
             case VkSampledKind.WaterEnvMap:
                 if (_vkWater.Ready && _vkWater.EnvLive && VkTextures.Image(AlloyEnvMap.Tid()) is { IsNull: false } we)
-                    return VkHit(out b, new ImageBinding(e.Binding, we, _vkWater.Snap));
+                    return VkHit(out b, new ImageBinding(slot, we, _vkWater.Snap));
                 break;
             case VkSampledKind.FluidSim:
                 if (VkFluidSampleSim() is { IsNull: false } flSim)
-                    return VkHit(out b, new ImageBinding(e.Binding, flSim, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
+                    return VkHit(out b, new ImageBinding(slot, flSim, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
                 break;
             case VkSampledKind.FluidOceanC0:
                 if (VkFluidSampleOceanC0() is { IsNull: false } flC0)
-                    return VkHit(out b, new ImageBinding(e.Binding, flC0, !_vkFluid.LinearRepeat.IsNull ? _vkFluid.LinearRepeat : s.Linear));
+                    return VkHit(out b, new ImageBinding(slot, flC0, !_vkFluid.LinearRepeat.IsNull ? _vkFluid.LinearRepeat : s.Linear));
                 break;
             case VkSampledKind.FluidOceanC0N:
                 if (VkFluidSampleOceanC0N() is { IsNull: false } flC0N)
-                    return VkHit(out b, new ImageBinding(e.Binding, flC0N, !_vkFluid.LinearRepeat.IsNull ? _vkFluid.LinearRepeat : s.Linear));
+                    return VkHit(out b, new ImageBinding(slot, flC0N, !_vkFluid.LinearRepeat.IsNull ? _vkFluid.LinearRepeat : s.Linear));
                 break;
             case VkSampledKind.FluidOceanC1:
                 if (VkFluidSampleOceanC1() is { IsNull: false } flC1)
-                    return VkHit(out b, new ImageBinding(e.Binding, flC1, !_vkFluid.LinearRepeat.IsNull ? _vkFluid.LinearRepeat : s.Linear));
+                    return VkHit(out b, new ImageBinding(slot, flC1, !_vkFluid.LinearRepeat.IsNull ? _vkFluid.LinearRepeat : s.Linear));
                 break;
             case VkSampledKind.FluidEnv:
                 if (FluidWater.Active && VkWaterTex("uEnvMap") is { IsNull: false } fle)
-                    return VkHit(out b, new ImageBinding(e.Binding, fle, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
+                    return VkHit(out b, new ImageBinding(slot, fle, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
                 break;
             case VkSampledKind.FluidObstacle:
                 if (VkFluidSampleObstacle() is { IsNull: false } flObs)
-                    return VkHit(out b, new ImageBinding(e.Binding, flObs, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
+                    return VkHit(out b, new ImageBinding(slot, flObs, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
                 break;
             case VkSampledKind.FluidHull:
                 if (VkFluidSampleHull() is { IsNull: false } flHull)
-                    return VkHit(out b, new ImageBinding(e.Binding, flHull, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
+                    return VkHit(out b, new ImageBinding(slot, flHull, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
                 break;
             case VkSampledKind.FluidFlowField:
                 if (VkFluidSampleFlowField() is { IsNull: false } flField)
-                    return VkHit(out b, new ImageBinding(e.Binding, flField, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
+                    return VkHit(out b, new ImageBinding(slot, flField, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
                 break;
             case VkSampledKind.FluidVel:
                 if (VkFluidSampleVel() is { IsNull: false } flVel)
-                    return VkHit(out b, new ImageBinding(e.Binding, flVel, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
+                    return VkHit(out b, new ImageBinding(slot, flVel, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
                 break;
             case VkSampledKind.FluidGroundWet:
                 if (VkFluidSampleGroundWet() is { IsNull: false } flGwet)
-                    return VkHit(out b, new ImageBinding(e.Binding, flGwet, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
+                    return VkHit(out b, new ImageBinding(slot, flGwet, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
                 break;
             case VkSampledKind.FluidWaterDep:
                 if (FluidWater.Active && !_vkFluid.WaterDep.IsNull)
-                    return VkHit(out b, new ImageBinding(e.Binding, _vkFluid.WaterDep, s.Raw));
+                    return VkHit(out b, new ImageBinding(slot, _vkFluid.WaterDep, s.Raw));
                 break;
             case VkSampledKind.WxStand:
-                if (!s.G3.IsNull && s.G3Written) return VkHit(out b, new ImageBinding(e.Binding, s.G3, s.Raw));
-                break;
-            case VkSampledKind.CustomName:
-                string name = declared[e.Decl].Name;
-                if (LightmapBake.VkPage(name, out SamplerId lms) is { IsNull: false } lm)
-                    return VkHit(out b, new ImageBinding(e.Binding, lm, lms));
-                if (VkWxSampled(name, out ImageId wx, out SamplerId wxs))
-                    return VkHit(out b, new ImageBinding(e.Binding, wx, wxs));
+                if (!s.G3.IsNull && s.G3Written) return VkHit(out b, new ImageBinding(slot, s.G3, s.Raw));
                 break;
         }
+        b = default;
+        return false;
+    }
+
+    /// <summary>The image a declaration takes by a name Rust has no table of, on binding <paramref name="slot"/>: a page of the
+    /// lightmap or a map of the weather's. False when neither has it.</summary>
+    private static bool VkNamedImage(string name, uint slot, out ImageBinding b)
+    {
+        if (LightmapBake.VkPage(name, out SamplerId lms) is { IsNull: false } lm) return VkHit(out b, new ImageBinding(slot, lm, lms));
+        if (VkWxSampled(name, out ImageId wx, out SamplerId wxs)) return VkHit(out b, new ImageBinding(slot, wx, wxs));
         b = default;
         return false;
     }
@@ -1421,33 +1293,6 @@ public sealed unsafe partial class AlloyRenderer
         }
         VkWaterCoverRecord(vk, cl, w, fmtCount, n, cascades, layer, size, in coverVp);
     }
-
-    /// <summary>Depth-only <c>D32F</c> pipeline for the top-down fluid obstacle and water depth captures.
-    /// Keeps <c>DepthClamp: false</c> so overhead geometry above <c>zTop</c> (masts, roofs, ceilings, sails)
-    /// clips cleanly instead of clamping to near depth and stamping onto open water.</summary>
-    private static PipelineId VkFluidObsPipe(VkBackend vk, VkProg depthProg, int fmt)
-    {
-        if ((uint)fmt >= MeshArena.Formats || _vkc.Layouts[fmt].IsNull) return default;
-        var d = new PipelineDesc
-        {
-            Vs = depthProg.Vs,
-            Fs = depthProg.Fs,
-            Layout = _vkc.Layouts[fmt],
-            Topo = Topology.Triangles,
-            Raster = new RasterState(CullMode.None, DepthClamp: false),
-            Depth = new DepthState(true, true, WorldDepth.NearerOrEqual),
-            Label = $"vk fluid obs {(MeshArena.Fmt)fmt}",
-        };
-        d.Targets.ColorCount = 0;
-        d.Targets.Depth = Format.D32F;
-        d.Targets.Samples = 1;
-        return vk.CreatePipeline(in d);
-    }
-
-    /// <summary>Flush a recorded solid-only top-down obstacle capture into <paramref name="depthTarget"/>,
-    /// clearing to <see cref="WorldDepth.Clear"/> so <see cref="WorldDepth.NearerOrEqual"/> keeps the highest solid surface.</summary>
-    private static void VkFluidObsFlush(CommandList cl, CommandList side, int arena0, ImageId depthTarget)
-        => VkFlushPass(cl, side, arena0, new RenderPassDesc(default, new DepthAttachment(depthTarget, 0, 0, LoadOp.Clear, StoreOp.Store, WorldDepth.Clear)), writesDepth: false);
 
     /// <summary>The dirty list cannot take <paramref name="n"/> more slots, so the whole table goes instead.</summary>
     internal static bool DirtyFull(int used, int n, int cap) => used + n > cap;

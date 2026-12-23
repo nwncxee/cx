@@ -246,6 +246,45 @@ internal struct RustAlloyRippleTerms : IRustEffect
     public float Rate;
 }
 
+/// <summary>The water's surface (<c>WaterTerms</c>). A fluid draw's flow, tuning and matter go beside them
+/// (<see cref="RustHost.cxrs_alloy_effect_each"/>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyWaterTerms : IRustEffect
+{
+    public static uint Kind => 19;
+    /// <summary><see cref="Has"/>: the fluid's stage, not the stock one.</summary>
+    public const uint Fluid = 1;
+    public Matrix4x4 Vp, View, Proj;
+    public Vector4 Flow, Tune, Matter;
+    public Vector2 NearFar;
+    public float Splash;
+    public int Viz, EnvOk, Cubes, Capture;
+    public uint Has;
+}
+
+/// <summary>The fluid's splashes and drips (<c>FluidSplashTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyFluidSplashTerms : IRustEffect
+{
+    public static uint Kind => 20;
+    public Matrix4x4 Vp, View;
+    public Vector3 CamRight, CamUp;
+    public Vector2 NearFar;
+    public int Cubes;
+}
+
+/// <summary>The lens under water, and wet above it (<c>LensTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyLensTerms : IRustEffect
+{
+    public static uint Kind => 21;
+    public Matrix4x4 InvVp;
+    /// <summary>The water's height there, how wet the lens is, whether the camera is over water, how much of it is under.</summary>
+    public Vector4 Params;
+    public Vector3 Eye, Tint, CamRight, CamUp;
+    public Vector2 NearFar;
+}
+
 /// <summary>One fill of an effect's block, matching <c>cx_ffi::alloy::frame_fill::EffectCall</c> (32 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct RustAlloyEffectCall
@@ -263,7 +302,7 @@ internal unsafe struct RustAlloyEffectCall
 public static unsafe partial class RustHost
 {
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int cxrs_alloy_effect_stage(nint key, ulong h, RustAlloyEffectCall* call);
+    internal static extern int cxrs_alloy_effect_stage(nint key, ulong h, RustAlloyEffectCall* call, int reuse);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_effect_fill(nint key, ulong h, RustAlloyEffectCall* call, byte* into, nuint len);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -280,7 +319,8 @@ public static unsafe partial class RustHost
             && Is<RustAlloyParticleTerms>() && Is<RustAlloyParticleMotionTerms>()
             && Is<RustAlloyWeatherTerms>() && Is<RustAlloySplashTerms>() && Is<RustAlloySnowDownTerms>() && Is<RustAlloySnowBlurTerms>()
             && Is<RustAlloyWetStepTerms>() && Is<RustAlloyWetScatterTerms>() && Is<RustAlloyShelterTerms>()
-            && Is<RustAlloyWeatherNoiseTerms>() && Is<RustAlloyRippleTerms>();
+            && Is<RustAlloyWeatherNoiseTerms>() && Is<RustAlloyRippleTerms>()
+            && Is<RustAlloyWaterTerms>() && Is<RustAlloyFluidSplashTerms>() && Is<RustAlloyLensTerms>();
 
         static bool Is<T>() where T : unmanaged, IRustEffect => cxrs_alloy_effect_abi_size(T.Kind) == (nuint)sizeof(T);
     }
