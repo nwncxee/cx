@@ -297,12 +297,12 @@ fn an_effects_set_is_a_draws_over_the_callers_own() {
         sampled: &[ImageBinding { slot: 4, image: ImageId(44), ..ImageBinding::default() }],
         images: &[ImageBinding { slot: 0, image: ImageId(40), ..ImageBinding::default() }],
         storage: &[BufferBinding { slot: 2, buffer: BufferId(22), ..BufferBinding::default() }],
-        names: None,
+        ..Own::default()
     };
     let t = SnowBlurTerms { size: [3, 4], params: [0.5; 4], ..SnowBlurTerms::zeroed() };
     let c = Call { kind: effects::SNOW_BLUR, terms: bytemuck::bytes_of(&t), feat: None, native: None };
     let mut out = SetScratch::default();
-    let at = d.effect(K, h, &c, None, &fb, &own, &mut out).unwrap();
+    let at = d.effect(K, h, &c, None, Some((&fb, &own, &mut out))).unwrap();
     assert_eq!(at, Staged { loose: 0, pass: -1 });
     let b = out.bindings();
     let block = |s: u32| b.uniforms.iter().find(|b| b.slot == s).map(|b| (b.buffer, b.offset, b.bytes)).unwrap();
@@ -316,7 +316,7 @@ fn an_effects_set_is_a_draws_over_the_callers_own() {
     let block_of = [1u8; 400];
     let pass = PassIn { block: &block_of, stamp: 8, mips: 0.0, since: 0 };
     let t = SnowBlurTerms { size: [5, 6], ..t };
-    let next = d.effect(K, h, &Call { terms: bytemuck::bytes_of(&t), ..c }, Some(&pass), &fb, &own, &mut out).unwrap();
+    let next = d.effect(K, h, &Call { terms: bytemuck::bytes_of(&t), ..c }, Some(&pass), Some((&fb, &own, &mut out))).unwrap();
     assert_eq!(next, Staged { loose: 256, pass: 512 });
     let b = out.bindings();
     let at = |s: u32| b.uniforms.iter().find(|b| b.slot == s).map(|b| (b.offset, b.bytes)).unwrap();
@@ -325,14 +325,14 @@ fn an_effects_set_is_a_draws_over_the_callers_own() {
     // another kind's terms on the same stage are resolved anew; what cannot be filled or bound is refused, staging nothing
     let mask = MaskTerms::zeroed();
     let c2 = Call { kind: effects::MASK, terms: bytemuck::bytes_of(&mask), ..c };
-    assert!(d.effect(K, h, &c2, None, &fb, &own, &mut out).is_some() && d.effect(K, h, &c, None, &fb, &own, &mut out).is_some());
+    assert!(d.effect(K, h, &c2, None, Some((&fb, &own, &mut out))).is_some() && d.effect(K, h, &c, None, Some((&fb, &own, &mut out))).is_some());
     let was = used(K);
-    assert_eq!(d.effect(K, h, &Call { kind: effects::MASK, ..c }, None, &fb, &own, &mut out), None, "another kind's bytes");
-    assert_eq!(d.effect(K, h + 1, &c, None, &fb, &own, &mut out), None);
-    assert_eq!(d.effect(K + 9, h, &c, None, &fb, &own, &mut out), None);
+    assert_eq!(d.effect(K, h, &Call { kind: effects::MASK, ..c }, None, Some((&fb, &own, &mut out))), None, "another kind's bytes");
+    assert_eq!(d.effect(K, h + 1, &c, None, Some((&fb, &own, &mut out))), None);
+    assert_eq!(d.effect(K + 9, h, &c, None, Some((&fb, &own, &mut out))), None);
     assert_eq!(used(K), was);
     fb.ubo[ubo::ZERO as usize].buffer = BufferId::NULL;
-    assert_eq!(d.effect(K, h, &c, None, &fb, &own, &mut out), None, "a declared block with nothing to read");
+    assert_eq!(d.effect(K, h, &c, None, Some((&fb, &own, &mut out))), None, "a declared block with nothing to read");
     ARENAS.lock().forget(K);
 }
 

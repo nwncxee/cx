@@ -240,7 +240,7 @@ impl CasterState {
                                         sampled: slice(input.sampled, bind.own_at, bind.own_n),
                                         images: slice(input.images, bind.images_at, bind.images_n),
                                         storage: &views,
-                                        names: None,
+                                        ..Own::default()
                                     };
                                     let loose = staged(f.arena, bind.loose_at, bind.loose_len);
                                     plan::resolve(p.plan(), &fb, loose, &own, &mut set).is_ok()

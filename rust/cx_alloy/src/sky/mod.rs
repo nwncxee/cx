@@ -215,8 +215,8 @@ impl SkyState {
                 let own = Own {
                     sampled: slice(input.sampled, d.own_at, d.own_n),
                     images: slice(input.images, d.images_at, d.images_n),
-                    storage: &[],
                     names: Some(Names { units: &d.tex, frame }),
+                    ..Own::default()
                 };
                 if plan::resolve(p.plan(), input.binds, rd.loose, &own, &mut set).is_err() {
                     continue;

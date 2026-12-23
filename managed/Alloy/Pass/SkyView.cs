@@ -81,27 +81,11 @@ internal static unsafe class SkyView
     /// of 0 is how every stand-down reaches the stage -- interior, another area, no bake yet, the knob off.
     /// <paramref name="capturing"/> excludes the probe capture, which is what keeps the term applied ONCE.
     /// </summary>
-    internal static void UploadLit(int locVp, int locTerm, bool capturing)
-    {
-        // a Vulkan stage's host borrows this setter inside a capture; the binder puts the map on uSkyMap
-        UploadLitVk(locVp, locTerm, AlloyRenderer.VkSkyMap, capturing);
-    }
-
-    /// <summary>What <see cref="UploadLit"/> writes, as values.</summary>
     internal static void LitTerms(ImageId map, bool capturing, out Matrix4x4 vp, out Vector4 term)
     {
         bool on = Wanted && !map.IsNull && CasterPass.SkyFresh && !capturing;
         vp = on ? CasterPass.SkyMapFit.Vp : default;
         term = new Vector4(on ? Lighting.Sky.V : 0f, StepM, CoverM, RiseM);
-    }
-
-    /// <summary><see cref="UploadLit"/> on Vulkan: the same two terms into the captured block, the map bound by the
-    /// caller where the stage declares it. <paramref name="map"/> is the null id until a bake landed.</summary>
-    internal static void UploadLitVk(int locVp, int locTerm, ImageId map, bool capturing)
-    {
-        LitTerms(map, capturing, out Matrix4x4 vp, out Vector4 term);
-        LooseBlock.Set(locVp, vp);
-        LooseBlock.Set(locTerm, term);
     }
 
     /// <summary>The baked map describes an area that has gone; <see cref="CasterPass.SkyAreaEdge"/> drops the
@@ -163,7 +147,7 @@ internal static unsafe class SkyView
         check.Expect(bake.Contains("d >= 1.0 ? CX_SKY_VOID_M") && bake.Contains("imageStore(uOut, t, vec4(CX_SKY_VOID_M, 1.0,"),
                      "a column no caster covered is stored as open, far below the world: neither a fragment over it nor a sweep into it reads cover");
 
-        // --- the lit library's resolve mirrors SkyMath.Term, term for term, in the order UploadLit sends
+        // --- the lit library's resolve mirrors SkyMath.Term, term for term, in the order LitTerms packs
         check.Expect(lib.Contains("uniform vec4 uSkyTerm;") && lib.Contains("vec3 probe = P + N * uSkyTerm.y;")
                   && lib.Contains("float open = mix(m.y, 1.0, clamp((dz - uSkyTerm.y) / max(uSkyTerm.w, 1e-3), 0.0, 1.0));")
                   && lib.Contains("open *= 1.0 - clamp(-dz / max(uSkyTerm.z, 1e-3), 0.0, 1.0);")

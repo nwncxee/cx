@@ -305,20 +305,63 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dust is not { } dust || s.DustUpProg is not { } up) return;
         VkColourState c = _vkc;
         ImageId depth = OracleImage(r.Vk, "scene depth copy");
-        int loose = -1, pass = -1;
-        r.To.Taps($"air dust, {st.Name}", () => VkAirDustBlocks(s, dust, new Vector4(0.6f, 0.8f, 3.5f, 0.75f), new Vector4(-11f, -7f, 83f, 61f), r.Viewport, OracleNear, OracleFar, out loose, ref pass));
-        (r.Loose, r.Pass, r.LooseLen) = (loose, pass, dust.Block.Length);
-        (int nu, int ns, int nt, int ni) = VkAirBindCompute(s, c, dust, s.DustLo, depth, loose, pass);
-        r.To.Say("bind", $"air dust, {st.Name}", OracleBinds(r, s.MarchUbo.AsSpan(0, nu), s.MarchSsbo.AsSpan(0, ns), s.MarchSampled.AsSpan(0, nt), s.MarchImages.AsSpan(0, ni)));
-        (nu, ns, nt) = VkAirBindDustUp(s, c, up, depth);
-        r.To.Say("bind", $"air dust lift, {st.Name}", OracleBinds(r, s.LiftUbo.AsSpan(0, nu), s.LiftSsbo.AsSpan(0, ns), s.LiftSampled.AsSpan(0, nt), default));
+        BufferBinding* ub = stackalloc BufferBinding[2 * (int)UboSlots.Budget], sb = stackalloc BufferBinding[2 * (int)SsboSlots.Budget];
+        ImageBinding* tb = stackalloc ImageBinding[2 * (int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[2 * (int)VkBackend.ImageSlots];
+        var room = new VkSetRoom(ub, sb, tb, ib);
+        RustAlloyFogBindSet march = room[0], own = room[1], lift = room[0];
+        RustAlloyFogBindSet* pm = &march;
+        var at = new RustAlloyStaged { Loose = -1, Pass = -1 };
+        bool ok = false;
+        r.To.Taps($"air dust, {st.Name}", () => ok = VkAirDustDispatch(s, new Vector4(0.6f, 0.8f, 3.5f, 0.75f), new Vector4(-11f, -7f, 83f, 61f), depth, r.Viewport, OracleNear, OracleFar, pm, out at));
+        r.To.Check.Expect(ok, "the dust's blocks fit the arena");
+        OracleSet(r, $"air dust, {st.Name}", dust, in march, at);
+        VkAirLiftOwn(s, up, depth, ref own);
+        VkRustBinds(c, in up.Reads, at.Pass, -1, c.Slots, out RustAlloyFrameBinds binds);
+        fixed (RustAlloyPlanEntry* plan = up.Plan)
+            r.To.Check.Expect(RustHost.cxrs_alloy_colour_set(plan, (nuint)up.Plan.Length, &own, &binds, &lift) != 0, "the lift's set resolves");
+        r.To.Say("bind", $"air dust lift, {st.Name}", OracleBinds(r, lift.UniformsFilled, lift.StorageFilled, lift.SampledFilled, lift.ImagesFilled));
         var reads = default(RustAlloyReads);
+        RustAlloyAirTerms t = VkAirTerms(r.View, r.Proj, 4.75f, r.Viewport, OracleNear, OracleFar, out RustAlloyFeatTerms feat);
+        RustAlloyFeatTerms* pf = &feat;
         foreach ((string name, VkAirGfxSlot g, uint slot) in ((string, VkAirGfxSlot, uint)[])[("air ribbons", s.Ribbons, SsboSlots.AirRibbons), ("air particles", s.Parts, SsboSlots.AirParts)])
         {
             RustAlloyAirDraw d = default;
-            r.To.Taps($"{name}, {st.Name}", () => VkAirStageGfx(r.Vk, g, c, slot, r.View, r.Proj, 4.75f, r.Viewport, OracleNear, OracleFar, ref pass, 4, 7, ref reads, out d));
+            r.To.Taps($"{name}, {st.Name}", () => VkAirStageGfx(r.Vk, g, slot, in t, pf, ref at.Pass, 4, 7, ref reads, out d));
             r.To.Say("own", $"{name}, {st.Name}", string.Create(CultureInfo.InvariantCulture, $"{d.Verts} x {d.Insts}{(d.React != 0 ? " reactive" : "")}, {d.LooseLen} bytes: s{d.Storage.Slot}={OracleBufferText(r, d.Storage)}"));
         }
         r.To.Say("reads", $"air, {st.Name}", string.Create(CultureInfo.InvariantCulture, $"u {reads.Ubo:x} s {reads.Ssbo:x} t {reads.Sampled:x} images {reads.Images != 0}"));
+        if (st == OracleStates[0]) OracleAirAllocates(r, s, depth);
+    }
+
+    /// <summary>The air's blocks and sets take nothing from the heap.</summary>
+    private static void OracleAirAllocates(OracleRun r, VkAirState s, ImageId depth)
+    {
+        Frames(2);
+        AllocMark before = AllocMark.Start();
+        int sat = Frames(8);
+        long took = before.Delta();
+        r.To.Check.Expect(sat == 0 && took == 0, $"the air allocates nothing ({took} bytes over 8 frames, {sat} sat out)");
+        VkArenaRewind();
+
+        int Frames(int n)
+        {
+            int sat = 0;
+            BufferBinding* ub = stackalloc BufferBinding[2 * (int)UboSlots.Budget], sb = stackalloc BufferBinding[2 * (int)SsboSlots.Budget];
+            ImageBinding* tb = stackalloc ImageBinding[2 * (int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[2 * (int)VkBackend.ImageSlots];
+            for (int f = 0; f < n; f++)
+            {
+                VkArenaRewind();
+                var room = new VkSetRoom(ub, sb, tb, ib);
+                RustAlloyFogBindSet march = room[0], own = room[1];
+                if (!VkAirDustDispatch(s, default, default, depth, r.Viewport, OracleNear, OracleFar, &march, out RustAlloyStaged at)) sat++;
+                VkAirLiftOwn(s, s.DustUpProg!, depth, ref own);
+                var reads = default(RustAlloyReads);
+                RustAlloyAirTerms t = VkAirTerms(r.View, r.Proj, f, r.Viewport, OracleNear, OracleFar, out RustAlloyFeatTerms feat);
+                VkAirStageGfx(r.Vk, s.Ribbons, SsboSlots.AirRibbons, in t, &feat, ref at.Pass, 4, 7, ref reads, out RustAlloyAirDraw a);
+                VkAirStageGfx(r.Vk, s.Parts, SsboSlots.AirParts, in t, &feat, ref at.Pass, 4, 7, ref reads, out RustAlloyAirDraw b);
+                if (a.LooseAt < 0 || b.LooseAt < 0) sat++;
+            }
+            return sat;
+        }
     }
 }

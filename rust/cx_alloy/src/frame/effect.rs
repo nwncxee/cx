@@ -1,4 +1,5 @@
-//! The loose blocks of the effects: the sky, the storm, the weather, the water, the sprites and what moves them. A stage's terms are one struct the
+//! The loose blocks of the effects: the sky, the storm, the weather, the water, the grass, the air, the sprites and what
+//! moves them, and the lightmap's bake. A stage's terms are one struct the
 //! shim gathers whole, and [`effects!`] is the one list of what each term is called and written as: it makes the struct,
 //! its names and its writer. One call fills a block ([`super::fill::FillState::effect`]), or a compute stage's and its set
 //! ([`super::dispatch::DispatchState::effect`]).
@@ -14,6 +15,7 @@ use alloc::vec::Vec;
 
 use bytemuck::{Pod, Zeroable};
 
+use super::dispatch::DARK_ROWS;
 use super::feat::{FeatLocs, FeatTerms, NativeLocs, NativeTerms};
 use crate::reflect::{Block, Loc, Loose};
 
@@ -21,7 +23,7 @@ use crate::reflect::{Block, Loc, Loose};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Feat {
     None,
-    /// The scene's fog alone.
+    /// The scene's fog alone, by a stage that declares it: one that does not is handed none.
     Fog,
     All,
 }
@@ -389,6 +391,114 @@ effects! {
         cam_up: vec3 = "uUnderCamUp",
         near_far: vec2 = "uNearFar",
     }
+
+    /// The grass: its blades' draws, and its cards', whose material's colours are each slot's own. 1 of `has` is a colour draw,
+    /// 2 the velocity's last frame.
+    GrassTerms = GRASS 22, All, each [("uMatDiffuse", 3), ("uMatAmbient", 3)] {
+        vp: mat4 = "uVP",
+        cover_vp: mat4 = "uCoverVp" if 1,
+        sky_vp: mat4 = "uSkyVp" if 1,
+        prev_vp: mat4 = "uPrevVP" if 2,
+        lod: vec4 = "uLod",
+        gust: vec4 = "uAirGust",
+        gust_prev: vec4 = "uAirGustPrev" if 2,
+        look: vec4 = "uLook" if 1,
+        map_xf: vec4 = "uWxMapXf" if 1,
+        map_p: vec4 = "uWxMapP" if 1,
+        cover_layer: vec4 = "uCoverLayer" if 1,
+        edge: vec4 = "uWxEdge" if 1,
+        cover_esm: vec4 = "uCoverEsmP" if 1,
+        sky_term: vec4 = "uSkyTerm" if 1,
+        push_window: vec3 = "uPushWindow",
+        fade: vec2 = "uFade",
+        snow: vec2 = "uSnow",
+        jitter: vec2 = "uJitter" if 2,
+        size: vec2 = "uSize" if 2,
+        tuft: f32 = "uTuft",
+        width: f32 = "uWidth",
+        cast_width: f32 = "uCastWidth",
+        wind_gain: f32 = "uWindGain",
+        wind_speed: f32 = "uWindSpeed",
+        cut: f32 = "uEdge",
+        push_gain: f32 = "uPushGain",
+        shade: f32 = "uShade" if 1,
+        root_ao: f32 = "uRootAo" if 1,
+        ground_tint: f32 = "uGroundTint" if 1,
+        cache: f32 = "uWxCache" if 1,
+        vertex_lit: i32 = "uVLit",
+        cast: i32 = "uCast",
+        frame: i32 = "uFrame",
+        segments: i32 = "uSegments",
+        ground_on: i32 = "uGroundOn",
+        soft_edge: i32 = "uSoftEdge",
+        ground_viz: i32 = "uGroundViz" if 1,
+        viz: i32 = "uViz" if 1,
+        lit: i32 = "uLit" if 1,
+        cubes: i32 = "uLocalCubes" if 1,
+        prev_time: i32 = "uPrevTimeOfDay" if 2;
+        has: u32,
+    }
+
+    /// The grass's scatter: every patch in view, then the clamp of what it counted (`uClamp` the materials it walks).
+    GrassScatterTerms = GRASS_SCATTER 23, None {
+        planes: each_vec4 [6] = "uPlanes",
+        lod: vec4 = "uLod",
+        eye: vec3 = "uEyePos",
+        push_window: vec3 = "uPushWindow",
+        fade: vec2 = "uFade",
+        clump: vec2 = "uClump",
+        blade_cap: ivec2 = "uBladeCap",
+        snow_thin: f32 = "uSnowThin",
+        near: f32 = "uNear",
+        card_keep: f32 = "uCardKeep",
+        clamp: i32 = "uClamp",
+    }
+
+    /// The air's ribbons and its particles.
+    AirTerms = AIR 24, All {
+        view: mat4 = "uView",
+        proj: mat4 = "uProj",
+        material: vec4 = "uMaterial",
+        ribbon_tint: vec3 = "uAirRibbonTint",
+        light_occ: vec2 = "uLightOcc",
+        local_media: f32 = "uLocalMedia",
+        sun_media: f32 = "uSunMedia",
+        lm_movers: i32 = "uLmMovers",
+        cubes: i32 = "uLocalCubes",
+        indoors: i32 = "uIndoors",
+        soft: i32 = "uSoftOn",
+    }
+
+    /// The air's dust, marched.
+    AirDustTerms = AIR_DUST 25, Fog {
+        hidden: each_i32 [DARK_ROWS] = "uAirHidden",
+        material: vec4 = "uMaterial",
+        wind: vec4 = "uAirWindDir",
+        place_tint: vec4 = "uAirPlaceTint",
+        bounds: vec4 = "uAirBoundsXY",
+        tiles: ivec3 = "uAirTiles",
+        light_occ: vec2 = "uLightOcc",
+        local_media: f32 = "uLocalMedia",
+        sun_media: f32 = "uSunMedia",
+        lm_movers: i32 = "uLmMovers",
+        cubes: i32 = "uLocalCubes",
+    }
+
+    /// A step of the lightmap's bake: one light of a page, or its coverage.
+    BakeTerms = BAKE 26, None {
+        light: vec4 = "uBakeLight",
+        color: vec3 = "uBakeColor",
+        mode: i32 = "uBakeMode",
+        cube: i32 = "uBakeCube",
+        cubes: i32 = "uLocalCubes",
+    }
+
+    /// A band of a baked page into its blocks.
+    BakeEncodeTerms = BAKE_ENCODE 27, None {
+        region: ivec4 = "uRegion",
+        layer: i32 = "uPageLayer",
+        band_x: i32 = "uBandX",
+    }
 }
 
 /// A content sky's own parameters, a value and a switch a lane.
@@ -493,6 +603,8 @@ impl Resolved {
             words = rest;
             if let &[x] = v {
                 b.f32(at, x);
+            } else if let Ok(v) = <[f32; 3]>::try_from(v) {
+                b.vec3(at, v);
             } else if let Ok(v) = <[f32; 4]>::try_from(v) {
                 b.vec4(at, v);
             }
@@ -501,7 +613,12 @@ impl Resolved {
 
     /// Is `c` everything the kind reads?
     pub fn takes(&self, c: &Call<'_>) -> bool {
-        c.terms.len() == self.kind.bytes && (self.kind.feat == Feat::None || c.feat.is_some())
+        let whole = match self.kind.feat {
+            Feat::None => true,
+            Feat::Fog => c.feat.is_some() || !self.feat.fogs(),
+            Feat::All => c.feat.is_some(),
+        };
+        whole && c.terms.len() == self.kind.bytes
     }
 
     /// `c`, which the kind [`Self::takes`], into the zeroed block. Hot: allocates nothing.

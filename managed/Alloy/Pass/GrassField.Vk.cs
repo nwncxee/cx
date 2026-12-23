@@ -38,13 +38,6 @@ internal static unsafe partial class GrassField
     /// the scatter's split, one past the highest material, the two blade regions and the card slots.</summary>
     internal readonly record struct VkFrame(int Patches, int Split, int Mats, int BladeNear, int BladeFar, int Slots);
 
-    /// <summary>A Vulkan program's locations, resolved against its block.</summary>
-    internal sealed class VkLocs
-    {
-        internal Loc L;
-        internal AlloyRenderer.FeatLoc F;
-    }
-
     /// <summary>The indirect commands: blades near and far, then a card slot each; four words a command.</summary>
     internal const int VkCmds = Cmds;
     /// <summary>Bytes of the resident faces, the scatter's records, and the push field.</summary>
@@ -154,56 +147,6 @@ internal static unsafe partial class GrassField
         if (info.IsNull) return 0;
         dif = info.Diffuse; amb = info.Ambient;
         return _vkg.Tids[mat];
-    }
-
-    /// <summary>The scatter's terms into the open capture, <paramref name="clamp"/> its pass switch.</summary>
-    internal static void VkScatterTerms(in ScatterLoc l, Matrix4x4* vp, int clamp)
-    {
-        Span<Vector4> planes = stackalloc Vector4[6];
-        Frustum(in *vp, planes);
-        FramePlan p = _vkg.Plan;
-        Vector3 eye = p.Eye;
-        var pw = new Vector3(_pushOriginX, _pushOriginY, _pushPerUnit / PushRes);
-        ScatterTerms(in l, planes, &eye, p.Near, p.Far, pw);
-        LooseBlock.Set(l.Clamp, clamp);
-    }
-
-    /// <summary>A colour stage's terms into the open capture; the cards' own three when <paramref name="cards"/>, the
-    /// fringe blended when <paramref name="soft"/> (the prepass laid the core's depth). The pass block is staged by the
-    /// light rig's bind inside.</summary>
-    internal static void VkColourTerms(VkLocs v, Matrix4x4* vp, int* viewport, float near, float far, bool lightingOn,
-                                       bool ground, bool cards, bool soft)
-    {
-        FramePlan p = _vkg.Plan;
-        Vector3 eye = p.Eye;
-        var pw = new Vector3(_pushOriginX, _pushOriginY, _pushPerUnit / PushRes);
-        ColourUniforms(in v.L, in v.F, vp, &eye, p.Near, p.Far, pw, viewport, near, far, lightingOn, ground);
-        if (!cards) return;
-        LooseBlock.Set(v.L.Msaa, 0);
-        LooseBlock.Set(v.L.SoftEdge, soft ? 1 : 0);
-        LooseBlock.Set(v.L.GroundViz, Grass.GViz.V);
-    }
-
-    /// <summary>A depth stage's terms into the open capture: the shared ones under no light rig, then the draw's own --
-    /// a cast view widens the blades, skips the keyhole and holds the dither still (a cascade is held across frames);
-    /// the prepass lays the core alone when the fringe blends (<paramref name="soft"/>); the velocity arm reads last
-    /// frame's camera and clock (<paramref name="prevVp"/> non-null) and the ground flag the colour pass drew with.</summary>
-    internal static void VkDepthTerms(VkLocs v, Matrix4x4* vp, int* viewport, bool cast, bool soft, Matrix4x4* prevVp, bool ground)
-    {
-        FramePlan p = _vkg.Plan;
-        Vector3 eye = p.Eye;
-        var pw = new Vector3(_pushOriginX, _pushOriginY, _pushPerUnit / PushRes);
-        SharedUniforms(in v.L, in v.F, vp, &eye, p.Near, p.Far, false, pw, viewport, vlit: false);
-        LooseBlock.Set(v.L.Cast, cast ? 1 : 0);
-        LooseBlock.Set(v.L.SoftEdge, soft ? 1 : 0);
-        if (cast) LooseBlock.Set(v.L.Frame, 0);
-        LooseBlock.Set(v.L.GroundOn, ground ? 1 : 0);
-        if (prevVp == null) return;
-        LooseBlock.Set(v.L.PrevVp, *prevVp);
-        LooseBlock.Set(v.L.PrevTime, MotionVectors.FieldPrevClock);
-        LooseBlock.Set(v.L.AirGustPrev, AirScene.GustPrevUniform);
-        LooseBlock.Set(v.L.Jitter, PostChain.JitterX, PostChain.JitterY);
-        LooseBlock.Set(v.L.MSize, (float)viewport[2], viewport[3]);
     }
 
     /// <summary>The strip pairs of blade draw <paramref name="far"/>.</summary>

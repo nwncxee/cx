@@ -87,23 +87,22 @@ internal unsafe struct RustAlloyDispatchCall
     private uint _pad;
 }
 
-/// <summary>One effect's dispatch, matching <c>cx_ffi::alloy::frame_dispatch::EffectDispatch</c> (112 bytes): its terms, the
-/// frame's resources by kind and the caller's own by slot.</summary>
+/// <summary>One effect's dispatch, matching <c>cx_ffi::alloy::frame_dispatch::EffectDispatch</c> (120 bytes): its terms, the
+/// frame's resources by kind (null leaves the set unresolved) and the caller's own by slot.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct RustAlloyEffectDispatch
 {
     public RustAlloyEffectCall Effect;
     public RustAlloyFrameBinds* Binds;
     public ImageBinding* Sampled, Images;
-    public BufferBinding* Storage;
+    public BufferBinding* Storage, Uniforms;
     /// <summary>The pass block to stage beside the dispatch's own; null for none.</summary>
     public byte* Block;
     public nuint BlockLen;
     public long Stamp;
-    public uint NSampled, NImages, NStorage;
+    public uint NSampled, NImages, NStorage, NUniforms;
     public float Mips;
     public int Since;
-    private uint _pad;
 }
 
 /// <summary>Where a dispatch's blocks were staged, matching <c>cx_alloy::frame::dispatch::Staged</c>; -1 for no pass

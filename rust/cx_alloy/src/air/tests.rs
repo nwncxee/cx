@@ -119,7 +119,7 @@ fn run_used(s: &mut AirState, c: &mut ColourState, dev: &FakeDevice, f: &AirFram
     let ubos = [BufferBinding { slot: 0, buffer: ARENA, offset: 64, bytes: 32 }];
     let sampled = [ImageBinding { slot: 3, image: ImageId(20), sampler: SamplerId(1), mip: 0 }];
     let march = Bindings { uniforms: &ubos, storage: &[], sampled: &[], storage_images: &[] };
-    let lift = Bindings { uniforms: &[], storage: &[], sampled: &sampled, storage_images: &[] };
+    let lift = Own { sampled: &sampled, ..Own::default() };
     let sets = DustSets { march, lift };
     let mut out = AirOut::default();
     s.record(c, dev, f, dust.then_some(&sets), &binds(), &mut arena, &mut out);
@@ -136,7 +136,8 @@ fn a_full_frame_marches_then_draws_the_lift_and_both_lists_in_one_pass() {
     let dev = FakeDevice::new(1);
     let (mut s, mut c) = (AirState::fresh(0), ColourState::fresh(0));
     loaded(&mut s, &dev);
-    let up = c.add(&dev, ShaderId(1), ShaderId(2), &[], "air dust up");
+    let dust = [PlanEntry { binding: 3, class: class::SAMPLED, kind: 0, ..PlanEntry::default() }];
+    let up = c.add(&dev, ShaderId(1), ShaderId(2), &dust, "air dust up");
     let gfx = c.add(&dev, ShaderId(3), ShaderId(4), &plan(), "air ribbons");
     let f = frame(up, list(gfx, 30, 40, 7), list(gfx, 31, 4, 100), true);
     let (out, used) = run_used(&mut s, &mut c, &dev, &f, true);

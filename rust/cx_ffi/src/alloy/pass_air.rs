@@ -9,10 +9,11 @@ use cx_alloy::frame::arena::ARENAS;
 use cx_vk::Device;
 
 use super::pass::{dev_in, out_ok};
+use super::pass_colour::own_of;
 use super::pass_fog::{FogBindSet, set_in};
 
-/// Records the frame's air into the shared encoder (`AirState::record`): `march` and `lift` the dust's bindings,
-/// both null for no dust this frame. `*out` says what happened (its status is returned too). The upload
+/// Records the frame's air into the shared encoder (`AirState::record`): `march` the dust's set and `lift` what its lift
+/// binds of its own, by slot, both null for no dust this frame. `*out` says what happened (its status is returned too). The upload
 /// starts at `arena_from`, the arena's end before the caller staged for this call.
 /// `cx_alloy::status::FAILED` for a bad argument, a device with no arena, or one of the two sets alone.
 ///
@@ -37,7 +38,7 @@ pub unsafe extern "C" fn cxrs_alloy_air_record(
     let sets = match (march.is_null(), lift.is_null()) {
         (true, true) => None,
         (false, false) => match unsafe { (set_in(march), set_in(lift)) } {
-            (Some(march), Some(lift)) => Some(DustSets { march, lift }),
+            (Some(march), Some(lift)) => Some(DustSets { march, lift: own_of(&lift) }),
             _ => return FAILED,
         },
         _ => return FAILED,

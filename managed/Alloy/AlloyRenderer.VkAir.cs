@@ -15,18 +15,13 @@ namespace CX.Alloy;
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>Shared program, buffer and loose-uniform state for a Vulkan air graphics layer; Rust makes its
-    /// pipeline.</summary>
+    /// <summary>A Vulkan air graphics layer's program and records; Rust makes its pipeline.</summary>
     private sealed class VkAirGfxSlot
     {
         public VkProg? Prog;
         public bool Failed;
         public BufferId Buf;
         public long Cap;
-        public int ViewLoc = -1, ProjLoc = -1, IndoorsLoc = -1, SoftOnLoc = -1, RibbonTintLoc = -1;
-        public int CubesLoc = -1, LocalMediaLoc = -1, SunMediaLoc = -1;
-        public int MaterialLoc = -1, LightOccLoc = -1, LmMoversLoc = -1;
-        public FeatLoc Feat;
     }
 
     /// <summary>All Vulkan resources, buffers and pass-order state for the air pass.</summary>
@@ -37,8 +32,6 @@ public sealed unsafe partial class AlloyRenderer
         public VkDefStage? Dust;
         public VkProg? DustUpProg;
         public bool DustFailed;
-        public int AirWindDirLoc = -1, AirPlaceTintLoc = -1, DustLocalMediaLoc = -1;
-        public int AirHiddenLoc = -1, AirTilesLoc = -1, AirBoundsXYLoc = -1;
         public BufferId Air;
         public readonly byte[] AirBytes = new byte[GroundMist.PackedBytes];
         public byte[]? AirSent;
@@ -50,12 +43,6 @@ public sealed unsafe partial class AlloyRenderer
 
         public ImageId DustLo, DustDepth;
         public int DustW, DustH;
-
-        /// <summary>The march's and the lift's set-0 bindings, filled each frame for Rust to bind.</summary>
-        public readonly BufferBinding[] MarchUbo = new BufferBinding[8], MarchSsbo = new BufferBinding[12];
-        public readonly ImageBinding[] MarchSampled = new ImageBinding[32], MarchImages = new ImageBinding[4];
-        public readonly BufferBinding[] LiftUbo = new BufferBinding[4], LiftSsbo = new BufferBinding[4];
-        public readonly ImageBinding[] LiftSampled = new ImageBinding[8];
 
         public readonly VkAirGfxSlot Parts = new();
         public readonly VkAirGfxSlot Ribbons = new();
@@ -321,9 +308,13 @@ public sealed unsafe partial class AlloyRenderer
             cl.UpdateBuffer(s.Def, 0, blkBytes);
         }
 
-        int arena0 = c.ArenaUsed, pass = -1, looseDust = -1;
-        if (dust && !VkAirDustBlocks(s, s.Dust!, windDir, boundsXY, viewport, near, far, out looseDust, ref pass))
-            return false;
+        int arena0 = c.ArenaUsed;
+        BufferBinding* ub = stackalloc BufferBinding[2 * (int)UboSlots.Budget], sb = stackalloc BufferBinding[2 * (int)SsboSlots.Budget];
+        ImageBinding* tb = stackalloc ImageBinding[2 * (int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[2 * (int)VkBackend.ImageSlots];
+        var room = new VkSetRoom(ub, sb, tb, ib);
+        RustAlloyFogBindSet march = room[0], lift = room[1];
+        var at = new RustAlloyStaged { Loose = -1, Pass = -1 };
+        if (dust && !VkAirDustDispatch(s, windDir, boundsXY, depthTex, viewport, near, far, &march, out at)) return false;
 
         var f = new RustAlloyAirFrame
         {
@@ -332,14 +323,13 @@ public sealed unsafe partial class AlloyRenderer
             DepthCopied = c.DepthRead.IsNull ? (byte)0 : (byte)1,
         };
         var reads = default(RustAlloyReads);
-        if (ribbonCount > 0)
-            VkAirStageGfx(vk, s.Ribbons, c, SsboSlots.AirRibbons, in view, in proj, now, viewport, near, far, ref pass,
-                          AirScene.RibbonSegs * 2, ribbonCount, ref reads, out f.Ribbons);
-        if (partCount > 0)
-            VkAirStageGfx(vk, s.Parts, c, SsboSlots.AirParts, in view, in proj, now, viewport, near, far, ref pass, 4, partCount,
-                          ref reads, out f.Parts);
-        (int Nu, int Ns, int Nt, int Ni) march = default;
-        (int Nu, int Ns, int Nt) lift = default;
+        if (ribbonCount > 0 || partCount > 0)
+        {
+            RustAlloyAirTerms t = VkAirTerms(in view, in proj, now, viewport, near, far, out RustAlloyFeatTerms feat);
+            if (ribbonCount > 0)
+                VkAirStageGfx(vk, s.Ribbons, SsboSlots.AirRibbons, in t, &feat, ref at.Pass, AirScene.RibbonSegs * 2, ribbonCount, ref reads, out f.Ribbons);
+            if (partCount > 0) VkAirStageGfx(vk, s.Parts, SsboSlots.AirParts, in t, &feat, ref at.Pass, 4, partCount, ref reads, out f.Parts);
+        }
         if (dust)
         {
             VkProg up = s.DustUpProg!;
@@ -347,28 +337,14 @@ public sealed unsafe partial class AlloyRenderer
             f.UpProg = VkRustProg(vk, up);
             f.UpReact = up.React ? (byte)1 : (byte)0;
             f.Read0 = s.DustLo; f.Read1 = s.DustDepth; f.Read2 = depthTex;
-            march = VkAirBindCompute(s, c, s.Dust!, s.DustLo, depthTex, looseDust, pass);
-            lift = VkAirBindDustUp(s, c, up, depthTex);
+            VkAirLiftOwn(s, up, depthTex, ref lift);
+            reads.Add(in up.Reads);
         }
         int engine = (reads.Ubo & 1u << (int)VkUboKind.Engine) != 0 ? VkEngine() : -1;
-        VkRustBinds(c, in reads, pass, engine, c.Slots, out RustAlloyFrameBinds binds);
+        VkRustBinds(c, in reads, at.Pass, engine, c.Slots, out RustAlloyFrameBinds binds);
 
         RustAlloyAirOut o;
-        byte rec;
-        fixed (BufferBinding* mu = s.MarchUbo, ms = s.MarchSsbo, lu = s.LiftUbo, ls = s.LiftSsbo)
-        fixed (ImageBinding* mt = s.MarchSampled, mi = s.MarchImages, lt = s.LiftSampled)
-        {
-            var ms0 = new RustAlloyFogBindSet
-            {
-                Uniforms = mu, Storage = ms, Sampled = mt, StorageImages = mi,
-                Nu = (uint)march.Nu, Ns = (uint)march.Ns, Nt = (uint)march.Nt, Ni = (uint)march.Ni,
-            };
-            var ls0 = new RustAlloyFogBindSet
-            {
-                Uniforms = lu, Storage = ls, Sampled = lt, Nu = (uint)lift.Nu, Ns = (uint)lift.Ns, Nt = (uint)lift.Nt,
-            };
-            rec = RustHost.cxrs_alloy_air_record(vk.Handle, &f, dust ? &ms0 : null, dust ? &ls0 : null, &binds, arena0, &o);
-        }
+        byte rec = RustHost.cxrs_alloy_air_record(vk.Handle, &f, dust ? &march : null, dust ? &lift : null, &binds, arena0, &o);
         if (rec != RustHost.PassRecorded)
         {
             // a block staged for this call that no upload carried is staged again by its next reader
@@ -404,18 +380,6 @@ public sealed unsafe partial class AlloyRenderer
             {
                 s.DustUpProg = VkGet(vk, ProgEffect.AirDustUp);
                 if (s.DustUpProg is VkProg up && VkRustProg(vk, up) == 0) { VkProgFree(vk, up); s.DustUpProg = null; }
-            }
-            if (s.Dust != null)
-            {
-                LooseBlock.Resolve(s.Dust.Names, () =>
-                {
-                    s.AirWindDirLoc = LooseBlock.Loc("uAirWindDir");
-                    s.AirPlaceTintLoc = LooseBlock.Loc("uAirPlaceTint");
-                    s.DustLocalMediaLoc = LooseBlock.Loc("uLocalMedia");
-                    s.AirHiddenLoc = LooseBlock.Loc("uAirHidden");
-                    s.AirTilesLoc = LooseBlock.Loc("uAirTiles");
-                    s.AirBoundsXYLoc = LooseBlock.Loc("uAirBoundsXY");
-                });
             }
             if (s.Air.IsNull) s.Air = vk.CreateBuffer(new BufferDesc(GroundMist.PackedBytes, BufferUse.Storage, MemoryKind.Device, "vk air field"));
             if (s.AirNoise.IsNull)
@@ -454,21 +418,6 @@ public sealed unsafe partial class AlloyRenderer
         VkProg? p = VkGet(vk, id);
         if (p != null)
         {
-            LooseBlock.Resolve(p.Names, () =>
-            {
-                g.ViewLoc = LooseBlock.Loc("uView");
-                g.ProjLoc = LooseBlock.Loc("uProj");
-                g.IndoorsLoc = LooseBlock.Loc("uIndoors");
-                g.SoftOnLoc = LooseBlock.Loc("uSoftOn");
-                g.RibbonTintLoc = LooseBlock.Loc("uAirRibbonTint");
-                g.CubesLoc = LooseBlock.Loc("uLocalCubes");
-                g.LocalMediaLoc = LooseBlock.Loc("uLocalMedia");
-                g.SunMediaLoc = LooseBlock.Loc("uSunMedia");
-                g.MaterialLoc = LooseBlock.Loc("uMaterial");
-                g.LightOccLoc = LooseBlock.Loc("uLightOcc");
-                g.LmMoversLoc = LooseBlock.Loc("uLmMovers");
-                g.Feat = Programs.FeatLocs();
-            });
             // Rust makes the pipeline the first frame it draws (cx_alloy::air's draw state)
             if (VkRustProg(vk, p) != 0) { g.Prog = p; return true; }
             VkProgFree(vk, p);
@@ -486,34 +435,30 @@ public sealed unsafe partial class AlloyRenderer
         return p != null;
     }
 
+    /// <summary>What the air's two lists share, on clock <paramref name="now"/>; the pass block is staged for the view.</summary>
+    private static RustAlloyAirTerms VkAirTerms(in Matrix4x4 view, in Matrix4x4 proj, float now, int* viewport, float near, float far,
+                                                out RustAlloyFeatTerms feat)
+    {
+        StagePass(viewport, near, far);
+        FeatureTerms(viewport[2], viewport[3], out feat);
+        feat.Now = now;
+        return new RustAlloyAirTerms
+        {
+            View = view, Proj = proj, Material = MaterialModel, RibbonTint = AirScene.RibbonTint,
+            LightOcc = new Vector2(Lighting.HiddenLights.V ? 1f : 0f, GlossyRough), LocalMedia = 1f, SunMedia = 1f,
+            LmMovers = LightmapBake.MoverMode, Cubes = PassCubes, Indoors = (AirScene.On() ? AirScene.Indoors : FrameInputs.Interior) ? 1 : 0,
+            Soft = !_vkc.DepthRead.IsNull ? 1 : 0,
+        };
+    }
+
     /// <summary>A list's loose block staged and its draw <paramref name="d"/> filled for Rust, its reads added to
     /// <paramref name="reads"/>; a block that did not fit leaves the list out.</summary>
-    private static void VkAirStageGfx(VkBackend vk, VkAirGfxSlot g, VkColourState c, uint ssboBinding, in Matrix4x4 view,
-                                      in Matrix4x4 proj, float now, int* viewport, float near, float far, ref int pass,
-                                      int vertsPerInst, int instCount, ref RustAlloyReads reads, out RustAlloyAirDraw d)
+    private static void VkAirStageGfx(VkBackend vk, VkAirGfxSlot g, uint ssboBinding, in RustAlloyAirTerms t, RustAlloyFeatTerms* feat,
+                                      ref int pass, int vertsPerInst, int instCount, ref RustAlloyReads reads, out RustAlloyAirDraw d)
     {
         d = default;
         VkProg p = g.Prog!;
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
-        {
-            BindPass(g.CubesLoc, viewport, near, far);
-            UploadFeatureTerms(g.Feat, viewport);
-            LooseBlock.Set(g.Feat.Now, now);
-            UploadMaterialModel(g.MaterialLoc);
-            LooseBlock.Set(g.LightOccLoc, [Lighting.HiddenLights.V ? 1f : 0f, GlossyRough]);
-            LooseBlock.Set(g.LmMoversLoc, LightmapBake.MoverMode);
-            LooseBlock.Set(g.ViewLoc, view);
-            LooseBlock.Set(g.ProjLoc, proj);
-            LooseBlock.Set(g.IndoorsLoc, (AirScene.On() ? AirScene.Indoors : FrameInputs.Interior) ? 1 : 0);
-            LooseBlock.Set(g.SoftOnLoc, !c.DepthRead.IsNull ? 1 : 0);
-            if (g.RibbonTintLoc >= 0) LooseBlock.Set(g.RibbonTintLoc, AirScene.RibbonTint);
-            LooseBlock.Set(g.LocalMediaLoc, 1f);
-            LooseBlock.Set(g.SunMediaLoc, 1f);
-        }
-        finally { LooseBlock.EndCapture(); }
-        int loose = VkArena(p.Block);
+        int loose = VkEffect(p, in t, feat);
         if (pass < 0) pass = VkArenaPass();
         if (loose < 0 || pass < 0) { d.LooseAt = -1; return; }
         d = new RustAlloyAirDraw
@@ -524,102 +469,50 @@ public sealed unsafe partial class AlloyRenderer
         reads.Add(in p.Reads);
     }
 
-    private static bool VkAirDustBlocks(VkAirState s, VkDefStage st, in Vector4 windDir, in Vector4 boundsXY,
-                                        int* viewport, float near, float far, out int loose, ref int pass)
+    /// <summary>The dust's march: its block and the pass block staged, and its set over the air's own field, noise, depth and
+    /// images. False as <see cref="VkEffectDispatch"/>.</summary>
+    private static bool VkAirDustDispatch(VkAirState s, in Vector4 windDir, in Vector4 boundsXY, ImageId depthTex, int* viewport, float near, float far,
+                                          RustAlloyFogBindSet* set, out RustAlloyStaged at)
     {
-        Array.Clear(st.Block);
-        LooseBlock.Capture(st.Members, st.Block);
-        try
+        VkDefStage st = s.Dust!;
+        StagePass(viewport, near, far);
+        var t = new RustAlloyAirDustTerms
         {
-            BindPass(st.L.Cubes, viewport, near, far);
-            UploadMaterialModel(st.L.Material);
-            LooseBlock.Set(st.L.LightOcc, [Lighting.HiddenLights.V ? 1f : 0f, GlossyRough]);
-            LooseBlock.Set(st.L.LmMovers, LightmapBake.MoverMode);
-            if (st.L.Feat.Fog >= 0) UploadFog(st.L.Feat);
-            LooseBlock.Set(st.L.SunMedia, 1f);
-            LooseBlock.Set(s.DustLocalMediaLoc, 1f);
-            LooseBlock.Set(s.AirWindDirLoc, in windDir);
-            LooseBlock.Set(s.AirPlaceTintLoc, AirScene.GroundTint);
-            LooseBlock.SetEach(s.AirHiddenLoc, AirScene.DarkRows);
-            LooseBlock.Set(s.AirTilesLoc, AirScene.DarkW, AirScene.DarkH, AirScene.DarkOutside ? 1 : 0);
-            LooseBlock.Set(s.AirBoundsXYLoc, in boundsXY);
-        }
-        finally { LooseBlock.EndCapture(); }
-        loose = VkArena(st.Block);
-        if (pass < 0) pass = VkArenaPass();
-        return loose >= 0 && pass >= 0;
-    }
-
-    /// <summary>The lift's set-0 bindings into <paramref name="s"/>'s lift lists; their counts.</summary>
-    private static (int Nu, int Ns, int Nt) VkAirBindDustUp(VkAirState s, VkColourState c, VkProg p, ImageId depthTex)
-    {
-        BufferBinding[] ubo = s.LiftUbo, ssbo = s.LiftSsbo;
-        ImageBinding[] sampled = s.LiftSampled;
-        int nu = 0, ns = 0, nt = 0;
-        foreach (ref readonly RustAlloyPlanEntry e in p.Plan.AsSpan())
-        {
-            VkOpaque o = p.Opaques[e.Decl];
-            switch (o.Kind)
-            {
-                case VkBindKind.UniformBlock:
-                    ubo[nu++] = o.Binding == UboSlots.Deferred
-                        ? new BufferBinding(o.Binding, s.Def)
-                        : new BufferBinding(o.Binding, c.ZeroUbo);
-                    break;
-                case VkBindKind.StorageBlock:
-                    ssbo[ns++] = new BufferBinding(o.Binding, c.ZeroSsbo);
-                    break;
-                default:
-                    sampled[nt++] = o.Name == "uAirDust" ? new ImageBinding(o.Binding, s.DustLo, c.Raw)
-                                 : o.Name == "uAirDepth" ? new ImageBinding(o.Binding, s.DustDepth, c.Raw)
-                                 : (o.Name == "uGbDepth" || o.Binding == TextureSlots.GbufDepth) ? new ImageBinding(o.Binding, depthTex, c.Raw)
-                                 : VkSampled(in e, p.Opaques, c);
-                    break;
-            }
-        }
-        return (nu, ns, nt);
-    }
-
-    /// <summary>The march's set-0 bindings into <paramref name="s"/>'s march lists; their counts.</summary>
-    private static (int Nu, int Ns, int Nt, int Ni) VkAirBindCompute(VkAirState s, VkColourState c, VkDefStage st, ImageId img0,
-                                                                    ImageId depthTex, int loose, int pass)
-    {
-        BufferId lights = VkDeferredLights();
-        BufferBinding[] ubo = s.MarchUbo, ssbo = s.MarchSsbo;
-        ImageBinding[] sampled = s.MarchSampled, images = s.MarchImages;
-        int nu = 0, ns = 0, nt = 0, ni = 0;
+            Material = MaterialModel, WindDir = windDir, PlaceTint = AirScene.GroundTint, BoundsXY = boundsXY,
+            Tiles = new Int3(AirScene.DarkW, AirScene.DarkH, AirScene.DarkOutside ? 1 : 0), LightOcc = new Vector2(Lighting.HiddenLights.V ? 1f : 0f, GlossyRough),
+            LocalMedia = 1f, SunMedia = 1f, LmMovers = LightmapBake.MoverMode, Cubes = PassCubes,
+        };
+        AirScene.DarkRows.CopyTo(t.Hidden);
+        RustAlloyFeatTerms feat = default;
+        if (st.Fogs) FogTerms(ref feat);
+        Span<ImageBinding> sampled = stackalloc ImageBinding[2], images = stackalloc ImageBinding[2];
+        int nt = 0, ni = 0;
         foreach (ref readonly RustAlloyPlanEntry e in st.Declared.AsSpan())
+            if (e.Class == RustAlloyPlanEntry.Image && ni < images.Length) images[ni++] = new ImageBinding(e.Binding, e.Binding == 1 ? s.DustDepth : s.DustLo);
+            else if (e.Class != RustAlloyPlanEntry.Sampled || nt >= sampled.Length) continue;
+            else if (st.Opaques[e.Decl].Name == "uAirNoise") sampled[nt++] = new ImageBinding(e.Binding, s.AirNoise, s.AirNoiseSamp);
+            else if (e.Binding == TextureSlots.GbufDepth) sampled[nt++] = new ImageBinding(e.Binding, depthTex);
+        VkDispatchFrame(in st.Reads, default, out RustAlloyDispatchFrame frame);
+        return VkEffectDispatch(st, in t, true, in frame.Binds, [new(SsboSlots.Air, s.Air)], sampled[..nt], images[..ni], set, out at,
+                                st.Fogs ? &feat : null, [new(UboSlots.Deferred, s.Def)]);
+    }
+
+    /// <summary>What the lift <paramref name="up"/> binds of its own, by slot, into <paramref name="own"/>'s arrays: the march's block and
+    /// images, the scene depth, and the maps it takes by name.</summary>
+    private static void VkAirLiftOwn(VkAirState s, VkProg up, ImageId depthTex, ref RustAlloyFogBindSet own)
+    {
+        SamplerId raw = _vkc.Raw;
+        int nt = 0, ni = 0;
+        foreach (ref readonly RustAlloyPlanEntry e in up.Plan.AsSpan())
         {
-            VkOpaque o = st.Opaques[e.Decl];
-            switch (o.Kind)
-            {
-                case VkBindKind.UniformBlock:
-                    ubo[nu++] = o.Binding == UboSlots.Loose ? new BufferBinding(o.Binding, c.Arena, loose, st.Block.Length)
-                              : o.Binding == UboSlots.Pass ? new BufferBinding(o.Binding, c.Arena, pass, PassBytes)
-                              : o.Binding == UboSlots.Deferred ? new BufferBinding(o.Binding, s.Def)
-                              : o.Binding == UboSlots.Impulses && !c.Impulses.IsNull ? new BufferBinding(o.Binding, c.Impulses)
-                              : new BufferBinding(o.Binding, c.ZeroUbo);
-                    break;
-                case VkBindKind.StorageBlock:
-                    ssbo[ns++] = new BufferBinding(o.Binding, o.Binding switch
-                    {
-                        SsboSlots.Lights when !lights.IsNull => lights,
-                        SsboSlots.ClusterCount or SsboSlots.ClusterIdx or SsboSlots.Movers
-                            => VkLitTable(o.Binding, _capturing, lights, VkClusterCounts, VkClusterIdx, VkMovers) ?? c.ZeroSsbo,
-                        SsboSlots.Air when !s.Air.IsNull => s.Air,
-                        _ => c.ZeroSsbo,
-                    });
-                    break;
-                case VkBindKind.StorageImage:
-                    images[ni++] = new ImageBinding(o.Binding, o.Binding == 1 ? s.DustDepth : img0, default, 0);
-                    break;
-                default:
-                    sampled[nt++] = o.Name == "uAirNoise" ? new ImageBinding(o.Binding, s.AirNoise, s.AirNoiseSamp)
-                                 : o.Binding == TextureSlots.GbufDepth ? new ImageBinding(o.Binding, depthTex)
-                                 : VkSampled(in e, st.Opaques, c);
-                    break;
-            }
+            if (e.Class != RustAlloyPlanEntry.Sampled) continue;
+            string name = up.Opaques[e.Decl].Name;
+            ImageId img = name == "uAirDust" ? s.DustLo : name == "uAirDepth" ? s.DustDepth
+                        : name == "uGbDepth" || e.Binding == TextureSlots.GbufDepth ? depthTex : default;
+            if (!img.IsNull) own.Sampled[nt++] = new ImageBinding(e.Binding, img, raw);
         }
-        return (nu, ns, nt, ni);
+        VkRustOwn(up, _vkc, own.SampledRoom, ref nt, own.ImagesRoom, ref ni);
+        own.Uniforms[0] = new BufferBinding(UboSlots.Deferred, s.Def);
+        (own.Nu, own.Ns, own.Nt, own.Ni) = (1, 0, (uint)nt, (uint)ni);
     }
 }

@@ -202,6 +202,7 @@ pub struct Own<'a> {
     pub sampled: &'a [ImageBinding],
     pub images: &'a [ImageBinding],
     pub storage: &'a [BufferBinding],
+    pub uniforms: &'a [BufferBinding],
     /// `None` leaves a diffuse or an engine unit its stand-in.
     pub names: Option<Names<'a>>,
 }
@@ -341,6 +342,10 @@ pub fn resolve(
         let slot = e.binding;
         match e.class {
             class::UBO => {
+                if let Some(b) = by_slot(own.uniforms, slot, |b| b.slot) {
+                    out.uniform(b);
+                    continue;
+                }
                 let b = match e.kind {
                     ubo::LOOSE => loose.map_or(zero_ubo(slot), |l| on(slot, l)),
                     ubo::PASS | ubo::ENGINE => {

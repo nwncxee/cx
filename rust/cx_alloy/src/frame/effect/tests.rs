@@ -30,14 +30,14 @@ fn every(k: &Kind) -> Loose {
     (k.names)(&mut |n| {
         let name = Span { at: names.len() as u32, len: n.len() as u32 };
         names.push_str(n);
-        let stride = if n == "uFoot" { 16 } else { 0 };
+        let stride = if matches!(n, "uFoot" | "uPlanes" | "uAirHidden") { 16 } else { 0 };
         fields.push(LooseField { name, offset: fields.len() as i32 * ROOM, bytes: ROOM, stride, ints: 0 });
     });
     Loose::of_shim("test", &names, &fields, fields.len() * ROOM as usize).unwrap()
 }
 
 /// The bytes [`every`] gives a member.
-const ROOM: i32 = 16 * FEET as i32;
+const ROOM: i32 = 16 * DARK_ROWS as i32;
 
 /// Terms whose every word is a number of its own, as a float and as an int, with every bit low enough to be a presence bit
 /// set, and every lane of a sky's in use.
@@ -228,6 +228,38 @@ fn a_waters_draws_flow_each_their_own_way() {
     assert_eq!(s.effect(KEY, h, &call, first), first);
     assert!(s.effect(KEY, h, &call, -1) > first);
     ARENAS.lock().forget(KEY);
+}
+
+/// A field's cards: their slots' two colours over one block.
+#[test]
+fn a_grass_cards_colours_are_its_slots() {
+    let _g = crate::TEST_SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(!ARENAS.lock().open(KEY, BufferId(1), 256).is_null());
+    let mut s = FillState::new();
+    let h = s.add(KEY, program([("uMatDiffuse", 4, false), ("uMatAmbient", 4, false), ("uTuft", 1, false), ("uLit", 1, true)]));
+    let t = GrassTerms { tuft: 3.0, lit: 1, has: 1, ..GrassTerms::zeroed() };
+    let feat = FeatTerms::default();
+    let call = Call { kind: kind::GRASS, terms: bytemuck::bytes_of(&t), feat: Some(&feat), native: None };
+    let own: [f32; 12] = core::array::from_fn(|i| i as f32 + 1.0);
+    let mut at = [-1; 2];
+    assert!(s.effect_each(KEY, h, &call, &own, &mut at));
+    let block = |at: i32| ARENAS.lock().head(KEY, |a| lanes(&a.bytes_mut()[at as usize..][..40])).unwrap();
+    for (k, at) in at.into_iter().enumerate() {
+        let (b, own) = (block(at), &own[k * 6..][..6]);
+        assert_eq!((&b[..3], b[3], &b[4..7], b[7]), (&own[..3], 0.0, &own[3..], 0.0), "slot {k}");
+        assert_eq!((b[8], b[9].to_bits()), (3.0, 1), "what the slots share");
+    }
+    ARENAS.lock().forget(KEY);
+}
+
+/// The fog is asked only of a stage that declares it.
+#[test]
+fn a_stage_without_fog_goes_without() {
+    let k = &KINDS[kind::AIR_DUST as usize];
+    let terms = alloc::vec![0u8; k.bytes];
+    let c = Call { kind: k.id, terms: &terms, feat: None, native: None };
+    let takes = |name| Resolved::of(k.id, &program([(name, 4, false)])).unwrap().takes(&c);
+    assert!(takes("uMaterial") && !takes("uFogParams"));
 }
 
 #[test]

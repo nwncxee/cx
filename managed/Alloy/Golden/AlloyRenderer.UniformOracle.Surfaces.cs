@@ -35,7 +35,7 @@ public sealed unsafe partial class AlloyRenderer
         r.To.Check.Expect(lm.Bake != null && lm.Enc != null, "the lightmap's bake and encoder build");
         if (lm.Bake != null && lm.Enc != null)
         {
-            VkLmLocs(lm, lm.Bake);
+            VkLmEncoderBinds(lm);
             OraclePlan(r, "lightmap bake", lm.Bake);
             r.To.Say("plan", "lightmap encoder", string.Create(CultureInfo.InvariantCulture, $"u {lm.EncUbo:x}; t {lm.EncTex:x}; i {lm.EncImg:x}"));
         }
@@ -51,6 +51,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         OracleFluidAsked(r);
         if (grass) OracleGrassFrame(r, g);
+        if (grass && lm.Bake != null && lm.Enc != null) OracleGrassAllocates(r, g, lm);
     }
 
     /// <summary>The dither's phase, which no row holds (a stack that draws is a game's): the frame's while the temporal pass
@@ -70,14 +71,86 @@ public sealed unsafe partial class AlloyRenderer
         Post.Stack.SetTransient(false);
         r.To.Check.Expect(Frame(GrassDraw.Colour, g.Cards!) == 0, "...and holds still under a stack that does not draw");
         VkArenaRewind();
+        OracleGrassSlots(r, g);
 
         int Frame(GrassDraw kind, VkProg p)
         {
             Matrix4x4 now = r.Vp, was = UniformPins.Mat(3);
             var d = new VkGrassView(kind, &now, kind == GrassDraw.Motion ? &was : null, r.Viewport, OracleNear, OracleFar, true, true, soft: true);
-            GrassField.VkLocs l = kind switch { GrassDraw.Colour => g.LC, GrassDraw.Motion => g.LCM, _ => g.LCD };
-            int at = VkGrassBlock(p, l, in d, true, false, default, default);
+            RustAlloyGrassTerms t = VkGrassTerms(in d, true, out RustAlloyFeatTerms f);
+            int at = VkEffect(p, in t, &f);
             return at < 0 ? -1 : MemoryMarshal.Read<int>(_vkc.ArenaBytes.Slice(at + Array.Find(p.Members, m => m.Name == "uFrame").Offset, 4));
+        }
+    }
+
+    /// <summary>Two card slots of one pass have each their own colours, atlas and commands, in the slots' order, over one set of
+    /// shared terms.</summary>
+    private static void OracleGrassSlots(OracleRun r, VkGrassState g)
+    {
+        VkWorldState w = _vkWorld;
+        Matrix4x4 now = r.Vp;
+        var d = new VkGrassView(GrassDraw.Colour, &now, null, r.Viewport, OracleNear, OracleFar, true, true, soft: false);
+        (g.Slot[0], g.Tid[0], g.Matter[0]) = (2, OracleTexA, new GrassMatter(new(0.1f, 0.2f, 0.3f), new(0.4f, 0.5f, 0.6f)));
+        (g.Slot[1], g.Tid[1], g.Matter[1]) = (5, OracleTexB, new GrassMatter(new(0.7f, 0.8f, 0.9f), new(1.1f, 1.2f, 1.3f)));
+        int from = _vkc.ArenaUsed;
+        VkWorldBegin(WorldKindParticles);
+        VkProg p = g.Cards!;
+        bool ok = VkGrassBinds(g, p, 2, in d, true, VkTargets.Forward, -1, default, default, default);
+        r.To.Check.Expect(ok && w.NBinds == 2 && w.NBatches == 2, "two card slots are two draws of their own binds");
+        if (ok && w.NBinds == 2)
+        {
+            ReadOnlySpan<byte> a = _vkc.ArenaBytes.Slice(w.Binds[0].LooseAt, p.Block.Length), b = _vkc.ArenaBytes.Slice(w.Binds[1].LooseAt, p.Block.Length);
+            int dif = Array.Find(p.Members, m => m.Name == "uMatDiffuse").Offset, amb = Array.Find(p.Members, m => m.Name == "uMatAmbient").Offset, lod = Array.Find(p.Members, m => m.Name == "uLod").Offset;
+            r.To.Check.Expect(MemoryMarshal.Read<Vector3>(a[dif..]) == g.Matter[0].Diffuse && MemoryMarshal.Read<Vector3>(a[amb..]) == g.Matter[0].Ambient
+                              && MemoryMarshal.Read<Vector3>(b[dif..]) == g.Matter[1].Diffuse && MemoryMarshal.Read<Vector3>(b[amb..]) == g.Matter[1].Ambient,
+                              "each card slot is lit by its own material");
+            r.To.Check.Expect(MemoryMarshal.Read<Vector4>(a[lod..]) != default && a.Slice(lod, 16).SequenceEqual(b.Slice(lod, 16)), "the slots of a pass share its terms");
+        }
+        VkWorldAbandon(from);
+        VkArenaRewind();
+    }
+
+    /// <summary>The grass's draws and dispatches, and the lightmap's steps, take nothing from the heap.</summary>
+    private static void OracleGrassAllocates(OracleRun r, VkGrassState g, VkLmState lm)
+    {
+        using UniformPins pins = OraclePins(r, OracleStates[0]);
+        pins.Hold(_vkLm, v => _vkLm = v, lm);
+        ImageId cubes = OracleImage(r.Vk, "lightmap cube");
+        Frames(2);
+        AllocMark before = AllocMark.Start();
+        int sat = Frames(8);
+        long took = before.Delta();
+        r.To.Check.Expect(sat == 0 && took == 0, $"the grass and the bake allocate nothing ({took} bytes over 8 frames, {sat} sat out)");
+        VkArenaRewind();
+
+        int Frames(int n)
+        {
+            int sat = 0;
+            BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
+            ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+            Matrix4x4 now = r.Vp, was = UniformPins.Mat(3);
+            RustAlloyLightmapView view = default;
+            for (int f = 0; f < n; f++)
+            {
+                VkArenaRewind();
+                RustAlloyFogBindSet set = new VkSetRoom(ub, sb, tb, ib)[0];
+                VkDispatchFrame(in g.Scatter!.Reads, _vkc.Slots, out RustAlloyDispatchFrame frame);
+                RustAlloyGrassScatterTerms t = GrassField.VkScatterTerms(in now);
+                if (!VkGrassScatter(g, in frame, ref t, f & 1, &set, out _)) sat++;
+                VkWorldBegin(WorldKindParticles);
+                (g.Slot[0], g.Tid[0], g.Slot[1], g.Tid[1]) = (0, OracleTexA, 1, OracleTexB);
+                var d = new VkGrassView(GrassDraw.Colour, &now, null, r.Viewport, OracleNear, OracleFar, true, true, soft: false);
+                if (!VkGrassBinds(g, g.Cards!, 2, in d, true, VkTargets.Forward, -1, default, default, default)) sat++;
+                if (!VkGrassBinds(g, g.Blades!, 2, in d, false, VkTargets.Forward, -1, default, default, default)) sat++;
+                var m = new VkGrassView(GrassDraw.Motion, &now, &was, r.Viewport, OracleNear, OracleFar, true, true, soft: false);
+                if (!VkGrassBinds(g, g.CardMotion!, 1, in m, true, VkTargets.Velocity, -1, default, default, default)) sat++;
+                _vkWorld.Collecting = false;
+                // the device records nothing, so neither answers that it was baked
+                VkLmBake(r.Cl, ref view, 2, new Vector4(12f, 14f, 3f, 9f), new Vector3(0.9f, 0.8f, 0.6f), 5, cubes, 512, 640, default);
+                VkLmEncode(r.Cl, ref view, 3, 16, 32, 64, 48, 640);
+                r.Cl.Reset();
+            }
+            return sat;
         }
     }
 
@@ -109,26 +182,33 @@ public sealed unsafe partial class AlloyRenderer
         ReadOnlySpan<BufferBinding> records = [new(SsboSlots.GrassMats, g.Mats), new(SsboSlots.GrassInst, g.Out)];
         BufferBinding[] storage = records.ToArray();
         ImageBinding[] own = [new(TextureSlots.GrassPush, g.Push, g.Clamp), new(TextureSlots.GrassGround, st.Full ? g.Ground : c.Tex2D, g.Clamp)];
-        foreach ((string name, bool cards, GrassDraw kind, VkProg? prog, GrassField.VkLocs locs) in ((string, bool, GrassDraw, VkProg?, GrassField.VkLocs)[])
-                 [("cards", true, GrassDraw.Colour, g.Cards, g.LC), ("blades", false, GrassDraw.Colour, g.Blades, g.LB), ("card prepass", true, GrassDraw.Prepass, g.CardDepth, g.LCD),
-                  ("card shadows", true, GrassDraw.Cast, g.CardDepth, g.LCD), ("blade shadows", false, GrassDraw.Cast, g.BladeDepth, g.LBD),
-                  ("card motion", true, GrassDraw.Motion, g.CardMotion, g.LCM), ("blade motion", false, GrassDraw.Motion, g.BladeMotion, g.LBM)])
+        foreach ((string name, bool cards, GrassDraw kind, VkProg? prog) in ((string, bool, GrassDraw, VkProg?)[])
+                 [("cards", true, GrassDraw.Colour, g.Cards), ("blades", false, GrassDraw.Colour, g.Blades), ("card prepass", true, GrassDraw.Prepass, g.CardDepth),
+                  ("card shadows", true, GrassDraw.Cast, g.CardDepth), ("blade shadows", false, GrassDraw.Cast, g.BladeDepth),
+                  ("card motion", true, GrassDraw.Motion, g.CardMotion), ("blade motion", false, GrassDraw.Motion, g.BladeMotion)])
             foreach (bool far in cards || kind == GrassDraw.Motion ? (bool[])[false] : [false, true])
                 OracleGathered(r, $"grass {name}{(far ? " far" : "")}, {st.Name}", prog!, () =>
                 {
                     Matrix4x4 now = vp, was = prev;
                     var d = new VkGrassView(kind, &now, kind == GrassDraw.Motion ? &was : null, r.Viewport, OracleNear, OracleFar, st.Full, st.Full, soft: st.Full);
-                    int at = VkGrassBlock(prog!, locs, in d, cards, far, UniformPins.Vec(3), UniformPins.Vec(4));
-                    int pass = kind == GrassDraw.Colour ? VkArenaPass() : -1;
+                    (g.Slot[0], g.Tid[0], g.Matter[0]) = (far ? 1 : 0, OracleTexA, new GrassMatter(UniformPins.Vec(3), UniformPins.Vec(4)));
                     Span<ImageBinding> cast = stackalloc ImageBinding[CastOwnMax];
-                    VkWorldOwnBind(prog!, at, storage, pass, cards ? OracleTexA : 0, kind == GrassDraw.Cast ? cast[..VkGrassCastOwn(prog!, g, c, cast)] : own);
+                    VkGrassBinds(g, prog!, 1, in d, cards, VkTargets.Forward, -1, default, kind == GrassDraw.Cast ? cast[..VkGrassCastOwn(prog!, g, c, cast)] : own, storage);
                 });
         foreach (int clamp in (int[])[0, 3])
         {
             string name = $"grass scatter{(clamp > 0 ? " clamp" : "")}, {st.Name}";
-            r.To.Taps(name, () => { Matrix4x4 now = WorldDepth.Unfold(vp); r.Loose = VkGrassScatterBlock(g, &now, clamp); });
-            r.LooseLen = g.Scatter!.Block.Length;
-            OracleSet(r, name, cl => VkGrassScatterBind(cl, g, c, r.Loose));
+            RustAlloyGrassScatterTerms t = GrassField.VkScatterTerms(WorldDepth.Unfold(vp));
+            BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
+            ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+            RustAlloyFogBindSet set = new VkSetRoom(ub, sb, tb, ib)[0];
+            RustAlloyFogBindSet* ps = &set;
+            VkDispatchFrame(in g.Scatter!.Reads, c.Slots, out RustAlloyDispatchFrame frame);
+            RustAlloyStaged at = default;
+            r.To.Taps(name, () => r.To.Check.Expect(VkGrassScatter(g, in frame, ref t, clamp, ps, out at), $"{name} fits the arena"));
+            r.Loose = at.Loose;
+            r.LooseLen = g.Scatter.Block.Length;
+            r.To.Say("bind", name, OracleBinds(r, set.UniformsFilled, set.StorageFilled, set.SampledFilled, set.ImagesFilled));
         }
     }
 

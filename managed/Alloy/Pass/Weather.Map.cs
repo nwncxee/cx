@@ -80,14 +80,6 @@ internal static unsafe partial class Weather
         p = new Vector4(PuddleDepth.V, MathF.Max(PuddleEdge.V * PuddleDepth.V, 1e-4f), MapShelterM, Puddles.V);
     }
 
-    /// <summary><see cref="MapTerms"/> into the open loose block, for a stage still filled here.</summary>
-    internal static void UploadMap(int locXf, int locP, bool capturing)
-    {
-        MapTerms(capturing, out Vector4 xf, out Vector4 p);
-        LooseBlock.Set(locXf, xf);
-        LooseBlock.Set(locP, p);
-    }
-
     /// <summary>The area edge: the map belongs to the area it was latched in.</summary>
     private static void MapReset() { _mapClear = true; _mapArrive = true; _mapTicks = 0; }
 

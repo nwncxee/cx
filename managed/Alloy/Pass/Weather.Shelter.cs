@@ -31,10 +31,7 @@ internal static unsafe partial class Weather
         => RustHost.P18EnvWeatherShelterParams(CoverRange.V, CoverSoft.V, EdgeBreak.V);
 
     /// <summary>Per lit / grass program bind: whether the cache belongs to the cover view the stage is reading.</summary>
-    private static void UploadCache(int locCache, bool cover)
-    {
-        if (locCache >= 0) LooseBlock.Set(locCache, cover && ShelterCache.V && ShelOk ? 1f : 0f);
-    }
+    private static float CacheTerm(bool cover) => cover && ShelterCache.V && ShelOk ? 1f : 0f;
 
     /// <summary>The cover bake is gone (area edge, flush failure): so is the cache baked from it.</summary>
     private static void ShelterRelease() => _vks.ShelValid = false;

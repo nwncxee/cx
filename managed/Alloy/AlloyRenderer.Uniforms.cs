@@ -209,9 +209,6 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    /// <summary><see cref="MaterialModel"/> into the open loose block, for a stage still filled here.</summary>
-    internal static void UploadMaterialModel(int loc) => LooseBlock.Set(loc, MaterialModel);
-
     /// <summary>The <c>CxPass</c> block's binding point, pinned by <see cref="UboSlots.Pass"/> against
     /// <c>cx_pass.glsl</c>'s own <c>layout(std140, binding = 0)</c>.</summary>
     internal const uint PassBinding = UboSlots.Pass;
@@ -245,7 +242,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The block as staged. Native, taken once, so a refill allocates nothing.</summary>
     private static NativeBuffer<byte> _passStage;
-    /// <summary>This period's <see cref="BindPass"/> calls -- every program switch that took the pass terms.</summary>
+    /// <summary>This period's <see cref="StagePass"/> calls -- every pass that took the pass terms.</summary>
     internal static int PassBinds;
     /// <summary>This period's binds that drew through another view's cluster table, walking it whole (the planar
     /// mirror). The screen's own passes must not be among them.</summary>
@@ -281,21 +278,11 @@ public sealed unsafe partial class AlloyRenderer
     }
     private static readonly PassStageState _ps = new();
 
-    /// <summary>This pass's shared scene terms into the <c>CxPass</c> staging block, then the program's own
-    /// <c>uLocalCubes</c>. Called at each program switch; a bind of the view already staged reuses the block, which
-    /// reaches the GPU when a pass copies it into the frame arena.</summary>
-    internal static void BindPass(int locCubes, int* viewport, float near, float far)
-    {
-        StagePass(viewport, near, far);
-        // a Vulkan pass reads the staged block and binds its own shadow maps
-        LooseBlock.Set(locCubes, PassCubes);
-    }
-
     /// <summary><c>uLocalCubes</c>: the cube maps a lit stage may read, none while the bake's are stale.</summary>
     private static int PassCubes => CasterPass.CubesFresh ? CasterPass.CubeCount : 0;
 
-    /// <summary>The pass block for this view alone, staged or reused. No loose member is written, so a bind that
-    /// reuses its own loose block can keep the pass block current for the view without opening a capture.</summary>
+    /// <summary>This view's shared scene terms into the <c>CxPass</c> staging block. A view already staged reuses the block, which
+    /// reaches the GPU when a pass copies it into the frame arena.</summary>
     internal static void StagePass(int* viewport, float near, float far)
     {
         PassBinds++;

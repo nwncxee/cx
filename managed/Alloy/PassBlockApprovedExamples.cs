@@ -3,13 +3,13 @@ using CX.Framework;
 namespace CX.Alloy;
 
 /// <summary>One view takes one pass block, and a block is never reused past what changed it. Runs the real
-/// <see cref="BindPass"/> off-device. Oracle: hand-written viewports, knob values and counts.</summary>
+/// <see cref="StagePass"/> off-device. Oracle: hand-written viewports, knob values and counts.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
     private static void PassBinds2(int x, int y, int w, int h, int count)
     {
         int* viewport = stackalloc int[4] { x, y, w, h };
-        for (int k = 0; k < count; k++) BindPass(-1, viewport, 1f, 100f);
+        for (int k = 0; k < count; k++) StagePass(viewport, 1f, 100f);
     }
 
     /// <summary>The pass block clause over one frame's worth of counts.</summary>
@@ -64,7 +64,7 @@ public sealed unsafe partial class AlloyRenderer
             PassBinds2(0, 0, 320, 240, 1);
             check.Expect(PassStagedBlock()->Tile.Z == 320f / AlloyLights.GridX, "E12: a half-size pass took the full view's block");
             int* viewport = stackalloc int[4] { 0, 0, 320, 240 };
-            BindPass(-1, viewport, 2f, 100f);
+            StagePass(viewport, 2f, 100f);
             check.Expect(PassStagedBlock()->Z.X == 2f, "E12: a pass with its own depth range took another's block");
         }
 

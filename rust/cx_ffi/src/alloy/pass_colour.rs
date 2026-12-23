@@ -4,15 +4,18 @@
 //! **Thread:** every export is the game thread's.
 
 use cx_alloy::colour::declared::Reads;
-use cx_alloy::colour::plan::{class, own_sampled};
+use cx_alloy::colour::plan::{SetScratch, class, own_sampled, resolve};
 use cx_alloy::colour::program::register;
 use cx_alloy::colour::{COLOUR, FrameBinds, Names, Own, PlanEntry};
 use cx_alloy::frame::arena::ArenaHead;
 use cx_alloy::programs::source::on_game_thread;
 use cx_vk::Device;
+use cx_vk::execute::encode::Bindings;
 use cx_vk::types::ImageBinding;
 
+use super::frame_dispatch::put_set;
 use super::pass::{dev_in, slice_in};
+use super::pass_fog::{FogBindSet, set_in};
 
 /// Registers program `handle` of the table (`cxrs_prog_get`, a content pair's) with the plan of its declarations
 /// (`cx_alloy::colour::program::register`). Its handle here, or 0 when refused: not held on `dev`, or no vertex stage.
@@ -58,6 +61,34 @@ pub unsafe extern "C" fn cxrs_alloy_colour_own(
         n += 1;
     }
     n
+}
+
+/// The set of a draw that binds `own` over the frame's `binds` (`cx_alloy::colour::plan::resolve`, which every record resolves
+/// by), with no loose block, into `*set`'s arrays. 1 when it resolved. For the self-checks, whose device records nothing.
+///
+/// # Safety
+/// `plan` null or valid for its count, `own` null or as [`set_in`], `binds` null or readable, `set` as [`put_set`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_colour_set(
+    plan: *const PlanEntry,
+    n_plan: usize,
+    own: *const FogBindSet,
+    binds: *const FrameBinds,
+    set: *mut FogBindSet,
+) -> u8 {
+    if !on_game_thread() {
+        return 0;
+    }
+    let (Some(plan), Some(own)) = (unsafe { slice_in(plan, n_plan) }, unsafe { set_in(own) }) else { return 0 };
+    let Some(binds) = (unsafe { slice_in(binds, 1) }).and_then(|b| b.first()) else { return 0 };
+    let mut scratch = SetScratch::default();
+    let ok = resolve(plan, binds, None, &own_of(&own), &mut scratch).is_ok();
+    u8::from(ok && unsafe { put_set(&scratch, set) }.is_some())
+}
+
+/// A set's bindings as a draw's own, by slot.
+pub(super) fn own_of<'a>(b: &Bindings<'a>) -> Own<'a> {
+    Own { sampled: b.sampled, images: b.storage_images, storage: b.storage, uniforms: b.uniforms, names: None }
 }
 
 /// Removes program `h`, destroying its pipelines. 1 when it was registered on `dev`.

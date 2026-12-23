@@ -53,7 +53,7 @@ internal struct RustAlloyLightmapBakeFrame
     private int _pad;
 }
 
-/// <summary>An encode's frame, matching <c>cx_alloy::lightmap::LightmapEncodeFrame</c> (48 bytes): the page layer,
+/// <summary>An encode's frame, matching <c>cx_alloy::lightmap::LightmapEncodeFrame</c> (52 bytes): the page layer,
 /// the block region, the band's left column, the encoder's set-0 bindings as masks (uniform, sampled, storage), the
 /// loose block's slot and the zero uniform buffer the other uniform slots take.</summary>
 [StructLayout(LayoutKind.Sequential)]
@@ -62,7 +62,7 @@ internal struct RustAlloyLightmapEncodeFrame
     public int Layer, Bx, By, Bw, Bh, BandX;
     public uint UboMask, TexMask, ImgMask, LooseSlot;
     public BufferId ZeroUbo;
-    private uint _pad;
+    public int LooseAt, LooseLen;
 }
 
 /// <summary>A page cell, matching <c>cx_alloy::lightmap::LightmapCell</c> (20 bytes): a copy's page and texel
@@ -73,15 +73,14 @@ internal struct RustAlloyLightmapCell
     public int Page, X, Y, W, H;
 }
 
-/// <summary>The lists a bake step reads, matching <c>cx_ffi::alloy::pass_lightmap::LightmapLists</c> (40 bytes).</summary>
+/// <summary>The lists a bake step reads, matching <c>cx_ffi::alloy::pass_lightmap::LightmapLists</c> (32 bytes): its
+/// loose block is in the arena, at a negative offset for none.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct RustAlloyLightmapLists
 {
     public RustAlloyLightmapDraw* Draws;
-    public byte* Block;
     public ImageBinding* Own;
-    public int NDraws, NBlock, NOwn;
-    private int _pad;
+    public int NDraws, NOwn, LooseAt, LooseLen;
 }
 
 /// <summary>The lightmap bake's exports (<c>rust/cx_ffi/src/alloy/pass_lightmap.rs</c>). Game thread only.</summary>
@@ -123,8 +122,8 @@ public static unsafe partial class RustHost
                                                          RustAlloyFrameBinds* binds, int arenaFrom,
                                                          RustAlloyLightmapView* view, RustAlloyLightmapOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern byte cxrs_alloy_lightmap_encode(nint dev, RustAlloyLightmapEncodeFrame* frame, byte* block, int nBlock,
-                                                           int arenaFrom, RustAlloyLightmapView* view,
+    internal static extern byte cxrs_alloy_lightmap_encode(nint dev, RustAlloyLightmapEncodeFrame* frame, int arenaFrom,
+                                                           RustAlloyLightmapView* view,
                                                            RustAlloyLightmapOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_lightmap_abi_size(byte which);

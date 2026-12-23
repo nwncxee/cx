@@ -190,7 +190,7 @@ internal static unsafe partial class Weather
         // z = uv per metre in the cover view (the fit is 2 x radius across), for the soft-edge taps
         t.CoverLayer = new Vector4(CasterPass.CoverLayer, HollowStepM / (CoverDepthRadii * radius), CoverSoft.V * 0.5f / radius, SplashRate(capturing));
         t.WxEdge = EdgeTerms(cover);
-        t.WxCache = cover && ShelterCache.V && ShelOk ? 1f : 0f;
+        t.WxCache = CacheTerm(cover);
         BindTracks();
         if (tracks.Frame != AlloyRenderer.FrameSeq || tracks.On != on)
             tracks = new TrackLatch { Frame = AlloyRenderer.FrameSeq, On = on, Clock = TrackUniform(on), Bounds = TrackBoundsUniform(on) };
@@ -208,17 +208,18 @@ internal static unsafe partial class Weather
         return new Vector4(cover ? 0.5f / radius : 0f, MathF.Max(CoverSoft.V * EdgeKernelShare, EdgeKernelMinM), EdgeBreak.V, RustHost.P18EnvWeatherEdgeTapsClamp(EdgeTaps.V));
     }
 
-    /// <summary>The grass programs' shelter read: the cover view, its layer and the kernel, so a blade
-    /// draws the SAME boundary the ground under it does. The lit stage gets these through
+    /// <summary>What a grass stage reads of the weather: the cover view, its layer and the kernel, so a blade draws the SAME
+    /// boundary the ground under it does, the wetness map and the snow field. The lit stage gets these through
     /// <see cref="LitTerms"/>; nothing else may grow its own shelter test.</summary>
-    internal static void UploadGrassEdge(int locCoverVp, int locCoverLayer, int locEdge, int locCache)
+    internal static void GrassTerms(ref RustAlloyGrassTerms t)
     {
+        MapTerms(false, out t.WxMapXf, out t.WxMapP);
         bool cover = !_off && Enabled.V && Cover.V && CasterPass.CoverFresh;
-        Matrix4x4 vp = cover ? CasterPass.CoverVp : default;
-        if (locCoverVp >= 0) LooseBlock.Set(locCoverVp, vp);
-        if (locCoverLayer >= 0) LooseBlock.Set(locCoverLayer, CasterPass.CoverLayer, 0f, 0f, 0f);
-        if (locEdge >= 0) LooseBlock.Set(locEdge, EdgeTerms(cover));
-        UploadCache(locCache, cover);
+        t.CoverVp = cover ? CasterPass.CoverVp : default;
+        t.CoverLayer = new Vector4(CasterPass.CoverLayer, 0f, 0f, 0f);
+        t.WxEdge = EdgeTerms(cover);
+        t.WxCache = CacheTerm(cover);
+        t.CoverEsm = EsmTerms(false);
     }
 
     /// <summary>Drops per cell per period, 0..1: the density under the splash knob while it rains.</summary>

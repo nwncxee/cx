@@ -285,6 +285,90 @@ internal struct RustAlloyLensTerms : IRustEffect
     public Vector2 NearFar;
 }
 
+/// <summary>The grass's draws (<c>GrassTerms</c>). A card slot's two material colours go beside them
+/// (<see cref="RustHost.cxrs_alloy_effect_each"/>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyGrassTerms : IRustEffect
+{
+    public static uint Kind => 22;
+    /// <summary><see cref="Has"/>: a colour draw's look and light, the velocity's last frame.</summary>
+    public const uint Coloured = 1, Moves = 2;
+    public Matrix4x4 Vp, CoverVp, SkyVp, PrevVp;
+    public Vector4 Lod, Gust, GustPrev, Look, WxMapXf, WxMapP, CoverLayer, WxEdge, CoverEsm, SkyTerm;
+    public Vector3 PushWindow;
+    public Vector2 Fade, Snow, Jitter, Size;
+    public float Tuft, Width, CastWidth, WindGain, WindSpeed, Edge, PushGain, Shade, RootAo, GroundTint, WxCache;
+    public int VertexLit, Cast, Frame, Segments, GroundOn, SoftEdge, GroundViz, Viz, Lit, Cubes, PrevTime;
+    public uint Has;
+}
+
+/// <summary>One of the grass's two scatter dispatches (<c>GrassScatterTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyGrassScatterTerms : IRustEffect
+{
+    public static uint Kind => 23;
+    public FrustumPlanes Planes;
+    public Vector4 Lod;
+    public Vector3 Eye, PushWindow;
+    public Vector2 Fade, Clump;
+    public Int2 BladeCap;
+    public float SnowThin, Near, CardKeep;
+    /// <summary><c>uClamp</c>: 0 scatters, past it clamps the counts of that many materials.</summary>
+    public int Clamp;
+
+    [InlineArray(6)]
+    internal struct FrustumPlanes { private Vector4 _plane; }
+}
+
+/// <summary>The air's ribbons and its particles (<c>AirTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyAirTerms : IRustEffect
+{
+    public static uint Kind => 24;
+    public Matrix4x4 View, Proj;
+    public Vector4 Material;
+    public Vector3 RibbonTint;
+    public Vector2 LightOcc;
+    public float LocalMedia, SunMedia;
+    public int LmMovers, Cubes, Indoors, Soft;
+}
+
+/// <summary>The air's dust, marched (<c>AirDustTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyAirDustTerms : IRustEffect
+{
+    public static uint Kind => 25;
+    public Rows Hidden;
+    public Vector4 Material, WindDir, PlaceTint, BoundsXY;
+    public Int3 Tiles;
+    public Vector2 LightOcc;
+    public float LocalMedia, SunMedia;
+    public int LmMovers, Cubes;
+
+    /// <summary>A bit for each dark tile, a word a row.</summary>
+    [InlineArray(CX.Alloy.FogVolume.MaskEdge)]
+    internal struct Rows { private int _row; }
+}
+
+/// <summary>A step of the lightmap's bake (<c>BakeTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyBakeTerms : IRustEffect
+{
+    public static uint Kind => 26;
+    public Vector4 Light;
+    public Vector3 Color;
+    public int Mode, Cube, Cubes;
+}
+
+/// <summary>A band of a baked page into its blocks (<c>BakeEncodeTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyBakeEncodeTerms : IRustEffect
+{
+    public static uint Kind => 27;
+    public Int4 Region;
+    public int Layer, BandX;
+}
+
 /// <summary>One fill of an effect's block, matching <c>cx_ffi::alloy::frame_fill::EffectCall</c> (32 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct RustAlloyEffectCall
@@ -320,7 +404,9 @@ public static unsafe partial class RustHost
             && Is<RustAlloyWeatherTerms>() && Is<RustAlloySplashTerms>() && Is<RustAlloySnowDownTerms>() && Is<RustAlloySnowBlurTerms>()
             && Is<RustAlloyWetStepTerms>() && Is<RustAlloyWetScatterTerms>() && Is<RustAlloyShelterTerms>()
             && Is<RustAlloyWeatherNoiseTerms>() && Is<RustAlloyRippleTerms>()
-            && Is<RustAlloyWaterTerms>() && Is<RustAlloyFluidSplashTerms>() && Is<RustAlloyLensTerms>();
+            && Is<RustAlloyWaterTerms>() && Is<RustAlloyFluidSplashTerms>() && Is<RustAlloyLensTerms>()
+            && Is<RustAlloyGrassTerms>() && Is<RustAlloyGrassScatterTerms>() && Is<RustAlloyAirTerms>() && Is<RustAlloyAirDustTerms>()
+            && Is<RustAlloyBakeTerms>() && Is<RustAlloyBakeEncodeTerms>();
 
         static bool Is<T>() where T : unmanaged, IRustEffect => cxrs_alloy_effect_abi_size(T.Kind) == (nuint)sizeof(T);
     }

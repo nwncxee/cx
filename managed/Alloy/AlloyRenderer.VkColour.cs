@@ -902,7 +902,7 @@ public sealed unsafe partial class AlloyRenderer
         return at;
     }
 
-    /// <summary>The pass block <see cref="BindPass"/> staged, in the arena with the probe as Vulkan has it (0 mips for none):
+    /// <summary>The pass block <see cref="StagePass"/> staged, in the arena with the probe as Vulkan has it (0 mips for none):
     /// copied the first time a block is asked for, and the same offset for every bind that reuses it. A list on another
     /// queue passes the first offset its own upload covers: a copy below it rides a list that may still be running.</summary>
     private static int VkArenaPass(int since = 0)
@@ -934,7 +934,7 @@ public sealed unsafe partial class AlloyRenderer
         WaterFbColor, WaterFbDepth, WaterNoise, WaterEnvMap, FluidSim, FluidOceanC0, FluidOceanC0N, FluidOceanC1, FluidEnv, FluidObstacle, FluidHull, FluidFlowMap, FluidFlowField, FluidVel, FluidGroundWet, FluidWaterDep, WxStand, CustomName,
     }
 
-    /// <summary>Sampled entry <paramref name="e"/>'s binding in a set that is still resolved here (the fluid's solver, the air):
+    /// <summary>Sampled entry <paramref name="e"/>'s binding in a set that is still resolved here (the fluid's solver):
     /// the frame's image of its kind, or the map it names, else the stand-in of its type. <paramref name="declared"/> are its
     /// stage's declarations.</summary>
     private static ImageBinding VkSampled(in RustAlloyPlanEntry e, VkOpaque[] declared, VkColourState s)

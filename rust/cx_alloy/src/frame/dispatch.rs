@@ -548,21 +548,20 @@ impl DispatchState {
     }
 
     /// The same for an effect's stage, `c` its terms. Its set is a draw's over the frame's `binds` and the caller's `own`
-    /// ([`plan::resolve`]); with no `pass` a declared pass block is the zero buffer. `None` as [`Self::stage`]. Hot: allocates
-    /// nothing past the stage's first.
+    /// ([`plan::resolve`]); with no `pass` a declared pass block is the zero buffer, and with no `set` it is its pass's to bind.
+    /// `None` as [`Self::stage`]. Hot: allocates nothing past the stage's first.
     pub fn effect(
         &mut self,
         key: usize,
         h: Handle,
         c: &Call<'_>,
         pass: Option<&PassIn<'_>>,
-        binds: &FrameBinds,
-        own: &Own<'_>,
-        out: &mut SetScratch,
+        set: Option<(&FrameBinds, &Own<'_>, &mut SetScratch)>,
     ) -> Option<Staged> {
         let Stage { loose, plan, effect, .. } = self.stages.get(key, h)?;
         let block = Resolved::fill(effect, loose, c)?;
         let (at, buffer) = staged(key, block, pass)?;
+        let Some((binds, own, out)) = set else { return Some(at) };
         let (loose, shared) = slices(at, buffer, block.len(), pass);
         let mut fb = *binds;
         let zero = fb.ubo[ubo::ZERO as usize];

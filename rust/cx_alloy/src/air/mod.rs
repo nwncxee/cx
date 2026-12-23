@@ -5,8 +5,8 @@
 //! The C# side keeps the field (`GroundMist`) and its upload, the records the ribbons and particles pack, the dust
 //! images, the noise volume and the deferred block, compiles the march and hands its SPIR-V to
 //! [`AirState::load_program`], builds the lift's and the draws' colour programs ([`crate::colour`]), writes every
-//! loose block into the arena and fills the march's and the lift's bindings. One call a frame hands that over; this
-//! file owns the march's pipeline and the lift's and draws' pipeline states, resolves the draws' bind sets and
+//! block's terms ([`crate::frame::effect`]) and has the march's set resolved with its block. One call a frame hands that
+//! over; this file owns the march's pipeline and the lift's and draws' pipeline states, resolves their bind sets and
 //! records. The decisions are `cx_core::alloy::pass::air`'s.
 
 use bytemuck::{Pod, Zeroable};
@@ -97,11 +97,11 @@ pub struct AirOut {
     pub bytes: i32,
 }
 
-/// The march's and the lift's bindings as the shim filled them.
+/// The march's set, resolved, and what the lift binds of its own: the march's block and images, the scene depth.
 #[derive(Clone, Copy, Debug)]
 pub struct DustSets<'a> {
     pub march: Bindings<'a>,
-    pub lift: Bindings<'a>,
+    pub lift: Own<'a>,
 }
 
 /// The march's pipeline on one device.
@@ -218,10 +218,14 @@ impl AirState {
             };
             let mut r = Recorder::open(e, &colors, Some(depth), Rect { x: 0, y: 0, w: f.w, h: f.h }, (0.0, 1.0));
             if let Some((s, _, l)) = dust {
-                r.pipeline(l);
-                r.bind_raw(&s.lift);
-                r.draw(Draw::Plain { verts: 3, insts: 1, first_vert: 0, first_inst: 0 });
-                drawn += 1;
+                if let Some(p) = colours.prog(dev, f.up_prog)
+                    && plan::resolve(p.plan(), binds, None, &s.lift, &mut set).is_ok()
+                {
+                    r.pipeline(l);
+                    r.bind(&set);
+                    r.draw(Draw::Plain { verts: 3, insts: 1, first_vert: 0, first_inst: 0 });
+                    drawn += 1;
+                }
             }
             for (step, d, ready) in [(STEP_RIBBONS, &f.ribbons, ribbons), (STEP_PARTS, &f.parts, parts)] {
                 let Some((pipe, loose)) = ready.filter(|_| st & step != 0) else { continue };

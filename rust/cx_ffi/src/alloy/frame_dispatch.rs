@@ -67,7 +67,7 @@ pub struct DispatchCall {
 }
 
 /// One effect's dispatch (C# mirror `RustAlloyEffectDispatch`): its terms, the frame's resources by kind and the caller's own
-/// by slot; `block` is the pass block to stage beside it, null for none.
+/// by slot; `block` is the pass block to stage beside it, null for none, and `binds` null leaves the set unresolved.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct EffectDispatch {
@@ -76,15 +76,16 @@ pub struct EffectDispatch {
     pub sampled: *const ImageBinding,
     pub images: *const ImageBinding,
     pub storage: *const BufferBinding,
+    pub uniforms: *const BufferBinding,
     pub block: *const u8,
     pub block_len: usize,
     pub stamp: i64,
     pub n_sampled: u32,
     pub n_images: u32,
     pub n_storage: u32,
+    pub n_uniforms: u32,
     pub mips: f32,
     pub since: i32,
-    pub _pad: u32,
 }
 
 /// Takes a dispatch stage of `dev` (null for a check's). Its handle, or 0 when refused.
@@ -185,20 +186,26 @@ pub unsafe extern "C" fn cxrs_alloy_dispatch_effect(
 /// # Safety
 /// As [`cxrs_alloy_dispatch_effect`], `staged` checked.
 unsafe fn effect(key: usize, h: u64, c: &EffectDispatch, set: *mut FogBindSet, staged: *mut Staged) -> Option<()> {
-    let binds = unsafe { slice_in(c.binds, 1) }?.first()?;
     let own = unsafe {
         Own {
             sampled: slice_in(c.sampled, c.n_sampled as usize)?,
             images: slice_in(c.images, c.n_images as usize)?,
             storage: slice_in(c.storage, c.n_storage as usize)?,
+            uniforms: slice_in(c.uniforms, c.n_uniforms as usize)?,
             names: None,
         }
     };
     let block = unsafe { bytes_in(c.block, c.block_len) }?;
     let pass = (!block.is_empty()).then_some(PassIn { block, stamp: c.stamp, mips: c.mips, since: c.since });
+    if c.binds.is_null() {
+        let at = unsafe { with_effect(&c.effect, |e| DISPATCHES.lock().effect(key, h, e, pass.as_ref(), None)) }??;
+        unsafe { staged.write(at) };
+        return Some(());
+    }
+    let binds = unsafe { slice_in(c.binds, 1) }?.first()?;
     let mut scratch = SetScratch::default();
     let at = unsafe {
-        with_effect(&c.effect, |e| DISPATCHES.lock().effect(key, h, e, pass.as_ref(), binds, &own, &mut scratch))
+        with_effect(&c.effect, |e| DISPATCHES.lock().effect(key, h, e, pass.as_ref(), Some((binds, &own, &mut scratch))))
     }??;
     unsafe { answer(&scratch, at, set, staged) }
 }
@@ -335,6 +342,6 @@ mod tests {
 
     #[test]
     fn the_mirrors_have_their_sizes() {
-        assert_eq!([0, 1, 2, 3, 4, 5, 6, 7, 8].map(|k| cxrs_alloy_dispatch_abi_size(k)), [312, 156, 1224, 40, 160, 80, 8, 112, 0]);
+        assert_eq!([0, 1, 2, 3, 4, 5, 6, 7, 8].map(|k| cxrs_alloy_dispatch_abi_size(k)), [312, 156, 1224, 40, 160, 80, 8, 120, 0]);
     }
 }

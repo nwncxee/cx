@@ -31,20 +31,12 @@ public sealed unsafe partial class AlloyRenderer
         public bool TakesVolume;
         /// <summary>The block a fill still in this half writes, and where.</summary>
         public byte[] Block = [];
-        public VkDefLoc L;
         /// <summary>The stage as Rust fills and binds it on <see cref="RustDev"/>, 0 before its first dispatch there.</summary>
         public ulong Rust;
         public nint RustDev;
 
         /// <summary>Loose member <paramref name="name"/>'s location in <see cref="Block"/>, -1 for one it lacks.</summary>
         public int At(string name) => Names.GetValueOrDefault(name, -1);
-    }
-
-    /// <summary>Where the terms the air's march and the weather's stages take from this half sit in their blocks.</summary>
-    private struct VkDefLoc
-    {
-        public int Cubes, Material, LightOcc, LmMovers, SunMedia;
-        public FeatLoc Feat;
     }
 
     /// <summary>What the dispatches recorded together share: read once for them.</summary>
@@ -186,23 +178,6 @@ public sealed unsafe partial class AlloyRenderer
         };
     }
 
-    /// <summary>Where <paramref name="st"/> keeps the terms this half still writes into it.</summary>
-    private static void VkDefResolve(VkDefStage st)
-    {
-        st.Names = LooseBlock.Index(st.Members);
-        st.Fogs = st.At("uFogParams") >= 0;
-        st.TakesVolume = st.At("uLightVolMap") >= 0;
-        LooseBlock.Resolve(st.Names, () =>
-        {
-            st.L.Cubes = LooseBlock.Loc("uLocalCubes");
-            st.L.Material = LooseBlock.Loc("uMaterial");
-            st.L.LightOcc = LooseBlock.Loc("uLightOcc");
-            st.L.LmMovers = LooseBlock.Loc("uLmMovers");
-            st.L.SunMedia = LooseBlock.Loc("uSunMedia");
-            st.L.Feat = Programs.FeatLocs();
-        });
-    }
-
     /// <summary>Dispatch slot <paramref name="slot"/> of <paramref name="pass"/>, loaded, as its reflection; its pipeline is the
     /// pass's. Null, logged, when no text of it was taken.</summary>
     private static VkDefStage? VkDefLoaded(VkBackend? vk, byte pass, uint slot)
@@ -226,7 +201,9 @@ public sealed unsafe partial class AlloyRenderer
             Pipe = new PipelineId(p.Pipe), Opaques = t.Opaques.ToArray(), Declared = t.Plan, Reads = t.Reads, External = p.External,
         };
         (st.Members, st.Block) = p.Loose(t);
-        VkDefResolve(st);
+        st.Names = LooseBlock.Index(st.Members);
+        st.Fogs = st.At("uFogParams") >= 0;
+        st.TakesVolume = st.At("uLightVolMap") >= 0;
         return st;
     }
 

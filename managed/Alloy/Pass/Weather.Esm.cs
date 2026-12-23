@@ -40,9 +40,6 @@ internal static unsafe partial class Weather
         return new Vector4(_vks.SnowSoftZ, _vks.SnowBaseLift, on ? 1f : 0f, _vks.SnowSlopeLift);
     }
 
-    /// <summary><see cref="EsmTerms"/> into the open loose block, for a stage still filled here.</summary>
-    internal static void BindEsm(int locParams, bool oit) => LooseBlock.Set(locParams, EsmTerms(oit));
-
     /// <summary>The cover map is gone with its bake (area edge, flush failure): so is the snow field.</summary>
     internal static void EsmRelease() { _vks.EsmValid = false; _vks.FilteredBake = -1; ShelterRelease(); }
 

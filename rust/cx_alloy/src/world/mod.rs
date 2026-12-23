@@ -594,6 +594,7 @@ pub fn bind_set(
         images: slice(lists.images, bind.images_at, bind.images_n),
         storage: slice(lists.storage, bind.storage_at, bind.storage_n),
         names: Some(Names { units: core::slice::from_ref(&bind.tex), frame: now }),
+        ..Own::default()
     };
     plan::resolve(plan, fb, staged(bind.loose_at, bind.loose_len), &own, set).is_ok()
 }
