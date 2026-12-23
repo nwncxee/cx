@@ -97,9 +97,15 @@ fn words_of<T: Pod>(t: &mut T) -> &mut [u32] {
     bytemuck::cast_slice_mut(bytemuck::bytes_of_mut(t))
 }
 
+/// A block's bytes as words of `T`, wherever the allocator put them.
+fn lanes<T: Pod>(b: &[u8]) -> Vec<T> {
+    b.chunks_exact(4).map(bytemuck::pod_read_unaligned).collect()
+}
+
 /// Every word of every struct a lit or a caster fill is handed reaches the block, but the ones named: what a term's reader
 /// needs to say so, or padding. A term added to a struct and forgotten in the fill fails here.
 #[test]
+#[cfg_attr(miri, ignore = "safe code, and a minute or two of it interpreted")]
 fn every_term_reaches_the_block() {
     let mut p = program(&every());
     let base = [kind::LIT, kind::CASTER].map(|k| filled(&mut p, &All::new(k).terms()));
@@ -140,7 +146,7 @@ fn an_unlit_fill_takes_its_own_terms_alone() {
     assert_eq!(filled(&mut p, &no_lit), was, "nothing lit is read");
     let mut p = named(&[("uTint", 3, false), ("uWeather", 4, false)]);
     let b = filled(&mut p, &a.terms());
-    assert_eq!(bytemuck::cast_slice::<u8, f32>(&b)[..4], [1.0, 1.0, 1.0, 0.0]);
+    assert_eq!(lanes::<f32>(&b)[..4], [1.0, 1.0, 1.0, 0.0]);
 }
 
 /// A program an author changed: a renamed term takes nothing, a retyped one the number converted, and one without
@@ -151,8 +157,8 @@ fn an_authors_program_is_filled_with_what_it_declares() {
     (a.bind.viz, a.lit.ao_map_off, a.lit.cover_layer) = (52, 7.9, [1.0; 4]);
     let mut p = named(&[("uViz", 1, false), ("uAoMapOff", 1, true), ("uMyBias", 1, false), ("uCoverLayer", 4, false)]);
     let b = filled(&mut p, &a.terms());
-    assert_eq!(bytemuck::cast_slice::<u8, f32>(&b)[0], 52.0);
-    assert_eq!(bytemuck::cast_slice::<u8, i32>(&b)[1..7], [7, 0, 0, 0, 0, 0]);
+    assert_eq!(lanes::<f32>(&b)[0], 52.0);
+    assert_eq!(lanes::<i32>(&b)[1..7], [7, 0, 0, 0, 0, 0]);
     assert_eq!((p.stats().mismatched, p.stats().dropped), (2, 0));
 }
 

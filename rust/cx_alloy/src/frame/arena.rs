@@ -159,7 +159,7 @@ struct Seat {
     head: *mut ArenaHead,
 }
 
-/// Every arena. A seat is made once and never freed.
+/// Every arena. A seat is made once and freed with its state alone: never, for [`ARENAS`].
 pub struct ArenaState {
     seats: Vec<Seat>,
 }
@@ -255,6 +255,18 @@ impl ArenaState {
             h.used = used as i32;
             Some(r)
         })?
+    }
+}
+
+impl Drop for ArenaState {
+    fn drop(&mut self) {
+        for s in self.seats.drain(..) {
+            // SAFETY: both were leaked by `seat`, `bytes` as `ARENA_CAP` of them, and nothing changed either pointer since
+            unsafe {
+                let head = Box::from_raw(s.head);
+                drop(Box::from_raw(core::ptr::slice_from_raw_parts_mut(head.bytes, ARENA_CAP)));
+            }
+        }
     }
 }
 

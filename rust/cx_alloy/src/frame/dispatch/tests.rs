@@ -82,6 +82,11 @@ fn stage_of(members: &[(&str, i32, i32, bool)]) -> (Loose, Vec<i32>) {
     (Loose::of_shim("test", &names, &fields, (at as usize).next_multiple_of(16)).unwrap(), offsets)
 }
 
+/// A block's bytes as words of `T`, wherever the allocator put them.
+fn lanes<T: Pod>(b: &[u8]) -> Vec<T> {
+    b.chunks_exact(4).map(bytemuck::pod_read_unaligned).collect()
+}
+
 /// Terms with every word its own: a small number that is one as an int and as a float.
 fn counted<T: Pod>(ints: bool, from: i32) -> T {
     let words: Vec<[u8; 4]> = (0..size_of::<T>() / 4)
@@ -104,7 +109,7 @@ fn touched(k: u32) -> Vec<&'static str> {
     let mut whole = None;
     let block = loose.write(|b| whole = locs.write(b, &t)).to_vec();
     assert_eq!(whole, Some(()));
-    let words: &[u32] = bytemuck::cast_slice(&block);
+    let words: Vec<u32> = lanes(&block);
     EVERY
         .iter()
         .zip(offsets)
@@ -119,6 +124,7 @@ fn touched(k: u32) -> Vec<&'static str> {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "safe code, and a minute or two of it interpreted")]
 fn a_kind_writes_its_own_members_whole_and_no_other() {
     for k in [kind::SHADE, kind::RECORD, kind::FOLIAGE, kind::VOLUME, kind::TABLE, kind::FOG_LIGHT, kind::FOG_SUM] {
         let (mut got, mut want) = (touched(k), written(k));
@@ -149,6 +155,7 @@ fn bare(of: &DispatchTerms) -> Terms<'_> {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "safe code, and a minute or two of it interpreted")]
 fn values_land_in_their_lanes() {
     let of = DispatchTerms {
         kind: kind::RECORD,
@@ -182,6 +189,7 @@ fn values_land_in_their_lanes() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "safe code, and a minute or two of it interpreted")]
 fn a_foliage_override_without_the_weather_takes_none_of_it() {
     let of = DispatchTerms { kind: kind::FOLIAGE, ..Zeroable::zeroed() };
     let lit: LitTerms = counted(false, 1);
@@ -264,6 +272,7 @@ fn the_set_names_the_blocks_it_was_staged_with() {
 /// Every word of every struct a fill is handed reaches some kind's block, but [`DispatchTerms::kind`]: a term added to a
 /// struct and forgotten in the fill fails here.
 #[test]
+#[cfg_attr(miri, ignore = "safe code, and a minute or two of it interpreted")]
 fn every_term_reaches_a_block() {
     let (mut loose, _) = stage_of(&EVERY);
     let locs = Locs::of(&loose);
