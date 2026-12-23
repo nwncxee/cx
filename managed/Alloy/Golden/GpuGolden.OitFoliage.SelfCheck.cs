@@ -175,13 +175,13 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Capture(st.Members, st.Block);
             try
             {
-                LooseBlock.Set(st.L.Cubes, 0);
-                LooseBlock.Set(st.L.Material, 0f, 0f, 0f, 0f);
-                LooseBlock.Set(st.L.LightOcc, [0f, GlossyRough]);
-                LooseBlock.Set(st.L.LightVolMap, Vector4.Zero);
-                LooseBlock.Set(st.L.LightVolLive, 0);
-                LooseBlock.Set(st.L.SunMedia, 0f);
-                LooseBlock.Set(st.L.DisplayBlend, c.DisplayBlend ? 1 : 0);
+                LooseBlock.Set(st.At("uLocalCubes"), 0);
+                LooseBlock.Set(st.At("uMaterial"), 0f, 0f, 0f, 0f);
+                LooseBlock.Set(st.At("uLightOcc"), [0f, GlossyRough]);
+                LooseBlock.Set(st.At("uLightVolMap"), Vector4.Zero);
+                LooseBlock.Set(st.At("uLightVolLive"), 0);
+                LooseBlock.Set(st.At("uSunMedia"), 0f);
+                LooseBlock.Set(st.At("uDisplayBlend"), c.DisplayBlend ? 1 : 0);
             }
             finally { LooseBlock.EndCapture(); }
             BufferId looseBuf = RigBuffer(vk, st.Block, BufferUse.Uniform, "golden fol loose");

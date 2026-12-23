@@ -188,18 +188,7 @@ impl FeatLocs {
         b.i32(self.shader_quality, f.shader_quality);
         b.f32(self.lod_bias, f.lod_bias);
         b.f32(self.now, f.now);
-        b.vec4(self.fog[0], f.fog);
-        b.vec4(self.fog[1], f.fog_color);
-        b.vec3(self.fog[2], f.eye);
-        b.vec4(self.fog[3], f.fog_origin);
-        b.vec3(self.fog_sky[0], f.fog_sky);
-        b.vec3(self.fog_sky[1], f.fog_sky_color);
-        b.vec4(self.fog_sky[2], f.fog_sun);
-        b.vec3(self.fog_sky[3], f.fog_sun_color);
-        b.vec4(self.vfog, f.vfog);
-        if f.vfog[0] != 0.0 {
-            b.mat4(self.vfog_vp, &f.vfog_vp);
-        }
+        self.write_fog(b, f);
         if f.has & has::KEYHOLE != 0 {
             b.vec3(self.keyhole_dia, f.keyhole_dia);
         }
@@ -228,6 +217,27 @@ impl FeatLocs {
             b.vec3(self.cam[1], f.cam_focus);
             b.vec3(self.cam[2], f.player);
             b.vec2(self.keyhole_cam, f.keyhole_cam);
+        }
+    }
+
+    /// Does the program fog itself: `uFogParams` is what says so.
+    pub fn fogs(&self) -> bool {
+        self.fog[0].found()
+    }
+
+    /// The scene's fog alone: every stage that fogs takes all of it, or two would fog one fragment differently.
+    pub fn write_fog(&self, b: &mut Block<'_>, f: &FeatTerms) {
+        b.vec4(self.fog[0], f.fog);
+        b.vec4(self.fog[1], f.fog_color);
+        b.vec3(self.fog[2], f.eye);
+        b.vec4(self.fog[3], f.fog_origin);
+        b.vec3(self.fog_sky[0], f.fog_sky);
+        b.vec3(self.fog_sky[1], f.fog_sky_color);
+        b.vec4(self.fog_sky[2], f.fog_sun);
+        b.vec3(self.fog_sky[3], f.fog_sun_color);
+        b.vec4(self.vfog, f.vfog);
+        if f.vfog[0] != 0.0 {
+            b.mat4(self.vfog_vp, &f.vfog_vp);
         }
     }
 

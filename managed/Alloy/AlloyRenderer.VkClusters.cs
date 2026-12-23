@@ -10,8 +10,7 @@ namespace CX.Alloy;
 /// terms that build sent, into this device's own cluster table. It is the list the deferred record writer picks
 /// its shadow candidates from, so without it that record is empty and every deferred light goes unshadowed. The
 /// pipeline, the table, the dispatch and when the table is this frame's are the Rust pass's
-/// (<c>cx_alloy::light_grid</c>); this shim compiles the stage, keeps its reflection, writes its block and fills its
-/// bindings.</summary>
+/// (<c>cx_alloy::light_grid</c>); this shim compiles the stage, keeps its reflection and lists the buffers it binds.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
     /// <summary>The build's reflection on one device, replaced whole with the device.</summary>
@@ -41,7 +40,7 @@ public sealed unsafe partial class AlloyRenderer
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassLightGrid);
         VkClusterState c = _vkcl;
         if (c.Dev != vk) return;
-        c.Build = null;
+        VkDefLetGo(ref c.Build);
     }
 
     /// <summary>The froxel table this frame, or a null id when the build did not run.</summary>
@@ -70,14 +69,14 @@ public sealed unsafe partial class AlloyRenderer
     internal static void VkClusterBuild(VkBackend vk, CommandList cl)
     {
         VkClusterState c = VkClusterOn(vk);
-        AlloyLights.BuildTerms t = AlloyLights.Terms;
+        ref readonly RustAlloyTableTerms t = ref AlloyLights.Terms;
         float[] spheres = CasterPass.CubeDynSphere;
         var f = new RustAlloyClusterFrame
         {
             Clusters = AlloyLights.Clusters, HeadWords = AlloyLights.ClusterHeadWords, Cap = AlloyLights.ClusterCap,
             Group = AlloyLights.GroupSize, MoverFloats = spheres.Length,
             GridX = t.GridX, GridY = t.GridY, GridZ = t.GridZ, Lights = t.LightCount,
-            Ran = t.Ran && AlloyLights.Ready ? (byte)1 : (byte)0,
+            Ran = AlloyLights.TermsRan && AlloyLights.Ready ? (byte)1 : (byte)0,
         };
         VkDefStage? b = VkClusterBegin(vk, c, ref f);
         if (b == null) return;
@@ -97,33 +96,15 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The build's loose block in this frame's arena: the grid, the light curve and the mover pages; negative when
     /// it is full.</summary>
-    private static int VkClusterBlock(VkDefStage b, in AlloyLights.BuildTerms t)
+    private static int VkClusterBlock(VkDefStage b, in RustAlloyTableTerms t)
     {
-        Array.Clear(b.Block);
-        LooseBlock.Capture(b.Members, b.Block);
-        try
+        var d = new RustAlloyDispatchTerms { Kind = RustHost.DispatchTable };
+        fixed (RustAlloyTableTerms* pt = &t)
+        fixed (float* pd = CasterPass.CubeDynPage)
         {
-            LooseBlock.Set(b.L.View, in t.View);
-            LooseBlock.Set(b.L.Grid, (ReadOnlySpan<int>)[t.GridX, t.GridY, t.GridZ]);
-            LooseBlock.Set(b.L.ProjXY, (ReadOnlySpan<float>)[t.ProjX, t.ProjY]);
-            LooseBlock.Set(b.L.Z, (ReadOnlySpan<float>)[t.Near, t.Far]);
-            LooseBlock.Set(b.L.LightCount, t.LightCount);
-            LooseBlock.Set(b.L.Reach, t.Reach);
-            LooseBlock.Set(b.L.LightFloor, (ReadOnlySpan<float>)[t.Floor, t.Gain]);
-            LooseBlock.Set(b.L.LightFar, t.LightFar);
-            LooseBlock.Set(b.L.BinCap, t.BinCap);
-            LooseBlock.Set(b.L.VolLive, t.VolLive);
-            LooseBlock.Set(b.L.Atten, (ReadOnlySpan<float>)[t.AttenX, t.AttenY]);
-            LooseBlock.Set(b.L.Hot, (ReadOnlySpan<float>)[t.HotX, t.HotY]);
-            LooseBlock.Set(b.L.Rel, (ReadOnlySpan<float>)[t.RelX, t.RelY]);
-            LooseBlock.Set(b.L.Pad, (ReadOnlySpan<float>)[t.PadX, t.PadY]);
-            LooseBlock.Set(b.L.Tally, t.Tally);
-            // the dyn-page table the hot partition reads, one float a cube slot -- an ARRAY member, so each element
-            // goes at the block's own stride rather than packed against its neighbour
-            LooseBlock.SetEach(b.L.DynPage, CasterPass.CubeDynPage.AsSpan(0, CasterPass.MaxCubes));
+            var c = new RustAlloyDispatchCall { Terms = &d, Table = pt, Slots = pd, NSlots = CasterPass.MaxCubes };
+            return VkDispatchCall(b, ref c, null, out RustAlloyStaged at) ? at.Loose : -1;
         }
-        finally { LooseBlock.EndCapture(); }
-        return VkArena(b.Block);
     }
 
     /// <summary>The light grid's begin for <paramref name="f"/>, with the stage loaded and room made as it asks: the
@@ -183,6 +164,7 @@ public sealed unsafe partial class AlloyRenderer
     /// begin does not ask again. Cold: once per device and shader reload.</summary>
     private static void VkClusterLoad(VkBackend vk, VkClusterState c)
     {
+        VkDefLetGo(ref c.Build);
         c.Build = VkDefLoaded(vk, RustHost.PassLightGrid, RustHost.LightGridSlotCluster);
         vk.WakeLinkerIfQueued();   // a pipeline linked from libraries left its optimised link queued
     }

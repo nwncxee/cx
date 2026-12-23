@@ -26,7 +26,10 @@ Rust's (`cx_alloy::frame::engine`): C# reads the engine's values into `EngineBlo
 unlit, content pair, its caster) is filled there too (`cx_alloy::frame::fill`): C# gathers the values into term structs
 (`AlloyRenderer.VkTerms.cs`), those a pass shares once for the pass and those of a bind at the bind, and one call fills and stages the
 block; a bind whose terms are byte for byte its program's last keeps the slice without a call. A term is added to a struct on both
-sides and written in `fill.rs`; one that can move inside a pass goes in `BindTerms`. All of the table is compiled ahead of its first draw (`cx_alloy::programs::warm`): the
+sides and written in `fill.rs`; one that can move inside a pass goes in `BindTerms`. A compute stage that shades or lights (the deferred walk
+and its helpers, the froxel table, the light volume, the blended foliage's light, the fog) is filled and bound by
+`cx_alloy::frame::dispatch`: `AlloyRenderer.VkDispatch.cs` reads what the dispatches recorded together share once, and one call a
+dispatch fills its block, stages it with the pass block and resolves its set by `cx_alloy::deferred::plan`. All of the table is compiled ahead of its first draw (`cx_alloy::programs::warm`): the
 shipped texts on that thread from when the window opens, then, as the world's renderer is made, whatever content changed. FSR 3.1's and FidelityFX DoF's shaders
 are the exception: AMD's GLSL, compiled when `build.sh` runs (`tools/ffx/`) and bound by AMD's backend, so
 `check-shaders.py`, the SSBO and UBO slot gates and the `cx_*.shd` contract never see them; they change through

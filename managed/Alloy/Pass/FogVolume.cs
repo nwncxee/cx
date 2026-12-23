@@ -30,17 +30,6 @@ internal static unsafe partial class FogVolume
     /// <see cref="End"/> on, rising from nothing at <see cref="Start"/>; both distances from the player.</summary>
     internal readonly record struct Medium(float Haze, float Wall, float Start, float End);
 
-    /// <summary>Uniform locations of the lighting pass.</summary>
-    internal struct LightLocs
-    {
-        internal GridLocs Grid;
-        internal int Height, Noise, Drift, Ambient, Sky, Sun, Local, Phase, Jitter, PrevVp, PrevZ, Cubes;
-        internal int Rain, CoverVp, CoverLayer, Hidden, Tiles;
-    }
-
-    /// <summary>Locations of the grid and medium uniforms both passes declare (<c>cx_vfogmed.glsl</c>).</summary>
-    internal struct GridLocs { internal int Size, Z, InvVp, Eye, Fwd, Med, Origin, Bank, Aerial; }
-
     /// <summary>What outlives a context: the log, the dark tiles, and the copy of what the Rust pass published.</summary>
     [SessionState]
     private sealed class FogVolumeSessionState
@@ -111,7 +100,7 @@ internal static unsafe partial class FogVolume
     private static byte B(bool v) => v ? (byte)1 : (byte)0;
 
     /// <summary>One frame's inputs as the Rust pass takes them: the area's fog, the weather, the clocks and the dark
-    /// tiles (into <see cref="FogVolumeSessionState.Hidden"/>, which <see cref="WriteLight"/> pushes). Only the gates
+    /// tiles (into <see cref="FogVolumeSessionState.Hidden"/>, which the light stage reads as <see cref="Dark"/>). Only the gates
     /// are read for a frame that builds nothing: the mode is off and no rain asks, or the view is not the main one.</summary>
     internal static void Gather(in Matrix4x4 view, in Matrix4x4 vpClean, int* viewport, float far, bool main, bool lightingOn,
                                 float rain, out RustAlloyFogFrame f)
@@ -164,33 +153,18 @@ internal static unsafe partial class FogVolume
         return built;
     }
 
-    /// <summary>The light pass's terms into the open loose block.</summary>
-    internal static void WriteLight(in RustAlloyFogTerms t, in LightLocs l, int* viewport, float near, float far)
+    /// <summary>The precipitation pass's own map and layer, for the light stage: outside it, and with none baked, the shader reads
+    /// open sky.</summary>
+    internal static void CoverTerms(in RustAlloyFogTerms t, out RustAlloyLitTerms l)
     {
-        AlloyRenderer.BindPass(l.Cubes, viewport, near, far);
-        PushGrid(in l.Grid, in t);
-        LooseBlock.Set(l.Height, t.Height.X, t.Height.Y);
-        LooseBlock.Set(l.Noise, t.Noise.X, t.Noise.Y);
-        LooseBlock.Set(l.Drift, t.Drift.X, t.Drift.Y, t.Drift.Z);
-        LooseBlock.Set(l.Ambient, t.Ambient.X, t.Ambient.Y, t.Ambient.Z);
-        LooseBlock.Set(l.Sky, t.SkyColor.X, t.SkyColor.Y, t.SkyColor.Z, t.SkyColor.W);
-        LooseBlock.Set(l.Sun, t.Sun.X, t.Sun.Y, t.Sun.Z, t.Sun.W);
-        LooseBlock.Set(l.Local, t.Local.X, t.Local.Y, t.Local.Z);
-        LooseBlock.Set(l.Phase, t.Phase);
-        LooseBlock.Set(l.Jitter, t.Jit.X, t.Jit.Y, t.Jit.Z);
-        LooseBlock.Set(l.PrevVp, t.PrevVp);
-        LooseBlock.Set(l.PrevZ, t.PrevZ.X, t.PrevZ.Y, t.PrevZ.Z, t.PrevZ.W);
-        LooseBlock.Set(l.Rain, t.Rain, t.Veil != 0 ? 0f : 1f);
-        // the precipitation pass's own map and layer: outside it, and with none baked, the shader reads open sky
+        l = default;
         bool cover = t.Rain > 0f && Weather.Cover.V && CasterPass.CoverFresh;
-        LooseBlock.Set(l.CoverVp, cover ? CasterPass.CoverVp : default);
-        LooseBlock.Set(l.CoverLayer, (float)CasterPass.CoverLayer);
-        LooseBlock.SetEach(l.Hidden, _s.Hidden);
-        LooseBlock.Set(l.Tiles, t.TilesW, t.TilesH, t.OutsideDark != 0 ? 1 : 0);
+        l.CoverVp = cover ? CasterPass.CoverVp : default;
+        l.CoverLayer = new Vector4(CasterPass.CoverLayer, 0f, 0f, 0f);
     }
 
-    /// <summary>The integration pass's terms, into the open loose block.</summary>
-    internal static void WriteSum(in RustAlloyFogTerms t, in GridLocs g) => PushGrid(in g, in t);
+    /// <summary>The world's dark tiles, a row of bits each, as <see cref="Gather"/> last took them.</summary>
+    internal static ReadOnlySpan<int> Dark => _s.Hidden;
 
     /// <summary>Read what the Rust pass published into the copy every reader serves from; an area edge first drops the
     /// pass's history (its froxels and flash window are another area's). The pass calls it once per frame and after
@@ -228,34 +202,6 @@ internal static unsafe partial class FogVolume
     /// <summary>Whether the next volume blends last frame's as its history.</summary>
     internal static bool HasHistory => View.History != 0;
 
-    /// <summary>The two programs' members of the loose block being resolved.</summary>
-    internal static LightLocs LightLocsOf() => new()
-    {
-        Grid = TakeGrid(), Height = LooseBlock.Loc("uVfHeight"), Noise = LooseBlock.Loc("uVfNoise"),
-        Drift = LooseBlock.Loc("uVfDrift"), Ambient = LooseBlock.Loc("uVfAmbient"), Sky = LooseBlock.Loc("uVfSky"), Sun = LooseBlock.Loc("uVfSun"),
-        Local = LooseBlock.Loc("uVfLocal"), Phase = LooseBlock.Loc("uVfPhase"), Jitter = LooseBlock.Loc("uVfJitter"),
-        PrevVp = LooseBlock.Loc("uVfPrevVp"), PrevZ = LooseBlock.Loc("uVfPrevZ"), Cubes = LooseBlock.Loc("uLocalCubes"),
-        Rain = LooseBlock.Loc("uVfRain"), CoverVp = LooseBlock.Loc("uVfCoverVp"), CoverLayer = LooseBlock.Loc("uVfCoverLayer"),
-        Hidden = LooseBlock.Loc("uVfHidden"), Tiles = LooseBlock.Loc("uVfTiles"),
-    };
-
-    /// <inheritdoc cref="LightLocsOf"/>
-    internal static GridLocs GridLocsOf() => TakeGrid();
-
-    /// <summary>The grid and medium uniforms, into whichever pass is bound.</summary>
-    private static void PushGrid(in GridLocs g, in RustAlloyFogTerms t)
-    {
-        LooseBlock.Set(g.Size, t.W, t.H, t.D);
-        LooseBlock.Set(g.Z, t.Near, t.Far, t.LogZ);
-        LooseBlock.Set(g.InvVp, t.InvVp);
-        LooseBlock.Set(g.Eye, t.Eye.X, t.Eye.Y, t.Eye.Z);
-        LooseBlock.Set(g.Fwd, t.Fwd.X, t.Fwd.Y, t.Fwd.Z);
-        LooseBlock.Set(g.Med, t.Medium.X, t.Medium.Y, t.Medium.Z, t.Medium.W);
-        LooseBlock.Set(g.Origin, t.Origin.X, t.Origin.Y, t.Origin.Z);
-        LooseBlock.Set(g.Bank, t.Bank.X, t.Bank.Y, t.Bank.Z, t.Bank.W);
-        LooseBlock.Set(g.Aerial, t.Aerial);
-    }
-
     /// <summary>The LINEAR light fully fogged geometry converges to, averaged over view directions, while this frame's
     /// volume is the whole fog: the area's fog colour as the medium scatters it. False under the veil alone, where
     /// the area's ramp still decides what the horizon converges to.</summary>
@@ -277,13 +223,6 @@ internal static unsafe partial class FogVolume
         vp = on ? a.Vp : Matrix4x4.Identity;
         return new Vector4(on ? (a.Veil != 0 ? VeilMode : WholeMode) : 0f, a.D, a.NearZ, a.InvLog);
     }
-
-    private static GridLocs TakeGrid() => new()
-    {
-        Size = LooseBlock.Loc("uVfGrid"), Z = LooseBlock.Loc("uVfZ"), InvVp = LooseBlock.Loc("uVfInvVp"),
-        Eye = LooseBlock.Loc("uVfEye"), Fwd = LooseBlock.Loc("uVfFwd"), Med = LooseBlock.Loc("uVfMed"),
-        Origin = LooseBlock.Loc("uVfOrigin"), Bank = LooseBlock.Loc("uVfBank"), Aerial = LooseBlock.Loc("uVfAerial"),
-    };
 
     /// <summary>A new area or a camera cut: drop the temporal history and the flash window.</summary>
     internal static void Revoke()

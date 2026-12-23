@@ -198,21 +198,6 @@ internal static unsafe partial class Weather
         t.TrackBounds = tracks.Bounds;
     }
 
-    /// <summary>The part of <see cref="LitTerms"/> the foliage light reads, into the open loose block. Absent on a stale content
-    /// override (<paramref name="locWeather"/> -1): none of it is written.</summary>
-    internal static void UploadLit(int locWeather, int locLook, int locCoverVp, int locCoverLayer, int locEdge)
-    {
-        if (locWeather < 0) return;
-        RustAlloyLitTerms t = default;
-        TrackLatch tracks = default;
-        LitTerms(ref t, capturing: false, ref tracks);
-        LooseBlock.Set(locWeather, t.Weather);
-        LooseBlock.Set(locLook, t.WeatherLook);
-        LooseBlock.Set(locCoverVp, t.CoverVp);
-        LooseBlock.Set(locCoverLayer, t.CoverLayer);
-        LooseBlock.Set(locEdge, t.WxEdge);
-    }
-
     /// <summary>R5: the shelter kernel <c>cx_wx_edge</c>'s <c>CxWetOpen</c> runs -- uv per metre in the cover
     /// view, the kernel's world radius, the breakup amount and the tap count. A zero uv per metre is "no
     /// cover map" and every consumer falls back to its own coarse read, so this is also how the test stands
@@ -225,7 +210,7 @@ internal static unsafe partial class Weather
 
     /// <summary>The grass programs' shelter read: the cover view, its layer and the kernel, so a blade
     /// draws the SAME boundary the ground under it does. The lit stage gets these through
-    /// <see cref="UploadLit"/>; nothing else may grow its own shelter test.</summary>
+    /// <see cref="LitTerms"/>; nothing else may grow its own shelter test.</summary>
     internal static void UploadGrassEdge(int locCoverVp, int locCoverLayer, int locEdge, int locCache)
     {
         bool cover = !_off && Enabled.V && Cover.V && CasterPass.CoverFresh;

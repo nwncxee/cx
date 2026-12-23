@@ -4,7 +4,10 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use bytemuck::Zeroable;
+use cx_alloy::colour::plan::{PlanEntry, SetScratch, class, sampled};
+use cx_alloy::deferred::plan::{DispatchFrame, DispatchImages, DispatchPlan};
 use cx_alloy::frame::arena::ARENAS;
+use cx_alloy::frame::dispatch::{self, DISPATCHES, DispatchTerms, PassIn, SetIn};
 use cx_alloy::frame::engine::{EngineTerms, STD140_BYTES};
 use cx_alloy::frame::feat::FeatTerms;
 use cx_alloy::frame::fill::{BindTerms, FILLS, LitTerms, Terms, kind};
@@ -43,6 +46,12 @@ fn a_frames_arena_allocates_nothing_once_open() {
     let fill = FILLS.lock().add(0, Loose::of_shim("test", names, &fields, 144).unwrap());
     let (mut bind, feat, lit) = (BindTerms::zeroed(), FeatTerms::zeroed(), LitTerms::zeroed());
     bind.kind = kind::LIT;
+    // a walk that declares its blocks, a texture by the engine's name and one of its own
+    let plan = [(class::UBO, 0, 0), (class::UBO, 4, 0), (class::SSBO, 8, 0), (class::SAMPLED, 12, sampled::TEX_UNIT), (class::SAMPLED, 3, 0)]
+        .map(|(class, binding, kind)| PlanEntry { class, binding, kind, ..PlanEntry::default() });
+    let walk = Loose::of_shim("test", names, &fields, 144).unwrap();
+    let walk = DISPATCHES.lock().add(0, walk, DispatchPlan::of(&plan, |_| "").unwrap());
+    let (of, binds, images) = (DispatchTerms::zeroed(), DispatchFrame::zeroed(), DispatchImages::default());
     let before = COUNT.with(Cell::get);
     for frame in 0..8 {
         let (mut terms, mut engine) = (EngineTerms::zeroed(), [0u8; STD140_BYTES]);
@@ -63,6 +72,11 @@ fn a_frames_arena_allocates_nothing_once_open() {
             at = FILLS.lock().stage(0, fill, &Terms { bind: &bind, feat: &feat, lit: Some(&lit), native: None }, at);
             assert!(at >= 0 && (at == was) == (k % 2 == 1), "every second fill comes out as the one before");
         }
+        let t = dispatch::Terms { of: &of, feat: None, lit: None, table: None, fog: None, slots: &[1.0; 64], dark: &[] };
+        let shared = PassIn { block: &pass, stamp: frame, mips: 1.0, since: 0 };
+        let (set, mut out) = (SetIn { frame: &binds, images: &images, named: &[], now: 0 }, SetScratch::default());
+        assert!(DISPATCHES.lock().stage(0, walk, &t, Some(&shared), Some((&set, &mut out))).is_some());
+        assert_eq!((out.bindings().uniforms.len(), out.bindings().sampled.len()), (2, 2));
         assert_eq!(ARENAS.lock().lend(0, 0, |a| a.stage(&[3; 64]).is_some()), Some(true));
     }
     assert_eq!(COUNT.with(Cell::get) - before, 0);

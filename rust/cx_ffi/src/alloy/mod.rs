@@ -14,6 +14,7 @@ pub mod emitter_pool;
 pub mod fluid_hull;
 pub mod fluid_water;
 pub mod frame_arena;
+pub mod frame_dispatch;
 pub mod frame_fill;
 pub mod hit_grid;
 pub mod lightmap_pack;

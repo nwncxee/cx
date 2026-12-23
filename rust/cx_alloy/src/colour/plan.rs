@@ -283,6 +283,30 @@ impl Default for SetScratch {
 }
 
 impl SetScratch {
+    pub(crate) fn clear(&mut self) {
+        self.n = [0; 4];
+    }
+
+    pub(crate) fn uniform(&mut self, b: BufferBinding) {
+        self.ubo[self.n[0]] = b;
+        self.n[0] += 1;
+    }
+
+    pub(crate) fn storage(&mut self, b: BufferBinding) {
+        self.ssbo[self.n[1]] = b;
+        self.n[1] += 1;
+    }
+
+    pub(crate) fn image(&mut self, b: ImageBinding) {
+        self.images[self.n[2]] = b;
+        self.n[2] += 1;
+    }
+
+    pub(crate) fn sampled(&mut self, b: ImageBinding) {
+        self.sampled[self.n[3]] = b;
+        self.n[3] += 1;
+    }
+
     /// The set as the encoder takes it.
     pub fn bindings(&self) -> Bindings<'_> {
         Bindings {
@@ -311,7 +335,7 @@ pub fn resolve(
     own: &Own<'_>,
     out: &mut SetScratch,
 ) -> Result<(), Missing> {
-    out.n = [0; 4];
+    out.clear();
     let zero_ubo = |slot| BufferBinding { slot, buffer: t.ubo[ubo::ZERO as usize].buffer, offset: 0, bytes: 0 };
     let zero_ssbo = |slot| BufferBinding { slot, buffer: t.ssbo[ssbo::ZERO as usize].buffer, offset: 0, bytes: 0 };
     for e in plan {
@@ -333,16 +357,14 @@ pub fn resolve(
                     }
                     _ => zero_ubo(slot),
                 };
-                out.ubo[out.n[0]] = b;
-                out.n[0] += 1;
+                out.uniform(b);
             }
             class::SSBO => {
                 let b = by_slot(own.storage, slot, |b| b.slot).unwrap_or_else(|| {
                     let b = t.ssbo[e.kind as usize];
                     if e.kind == ssbo::ZERO || b.buffer.is_null() { zero_ssbo(slot) } else { on(slot, b) }
                 });
-                out.ssbo[out.n[1]] = b;
-                out.n[1] += 1;
+                out.storage(b);
             }
             class::STORAGE_IMAGE => {
                 let b = by_slot(own.images, slot, |b| b.slot).unwrap_or(ImageBinding {
@@ -350,13 +372,11 @@ pub fn resolve(
                     image: t.decal[e.kind as usize],
                     ..ImageBinding::default()
                 });
-                out.images[out.n[2]] = b;
-                out.n[2] += 1;
+                out.image(b);
             }
             _ => {
                 let b = own_sampled(e, own).unwrap_or_else(|| sampled_of(e, t));
-                out.sampled[out.n[3]] = b;
-                out.n[3] += 1;
+                out.sampled(b);
             }
         }
     }
@@ -364,7 +384,7 @@ pub fn resolve(
 }
 
 /// A sampler declaration that is not the draw's own: the frame's image of its kind, else the stand-in of its type.
-fn sampled_of(e: &PlanEntry, t: &FrameBinds) -> ImageBinding {
+pub(crate) fn sampled_of(e: &PlanEntry, t: &FrameBinds) -> ImageBinding {
     let slot = e.binding;
     if e.kind != sampled::STAND_IN && !sampled::per_draw(e.kind) {
         let mut b = t.sampled[e.kind as usize];

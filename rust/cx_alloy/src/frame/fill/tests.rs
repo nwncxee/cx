@@ -183,13 +183,13 @@ fn a_handle_goes_with_its_program_and_with_its_device() {
     let mut s = FillState::new();
     let one = |s: &mut FillState, key| s.add(key, named(&[("uVP", 16, false)]));
     let (a, b) = (one(&mut s, KEY), one(&mut s, OTHER));
-    assert!(s.slot(OTHER, a).is_none() && s.slot(KEY, a).is_some());
+    assert!(s.fills.get(OTHER, a).is_none() && s.fills.get(KEY, a).is_some());
     assert!(!s.remove(OTHER, a) && s.remove(KEY, a) && !s.remove(KEY, a));
     let c = one(&mut s, KEY);
     assert_eq!((c & 0xFFFF_FFFF, a == c), (a & 0xFFFF_FFFF, false), "the slot is taken again under another serial");
-    assert!(s.slot(KEY, a).is_none());
+    assert!(s.fills.get(KEY, a).is_none());
     s.forget(KEY);
-    assert!(s.slot(KEY, c).is_none() && s.slot(OTHER, b).is_some());
+    assert!(s.fills.get(KEY, c).is_none() && s.fills.get(OTHER, b).is_some());
 }
 
 #[test]

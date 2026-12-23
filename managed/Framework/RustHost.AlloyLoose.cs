@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -81,24 +82,29 @@ public static unsafe partial class RustHost
     /// <summary>The layout of a program's loose block, for its fills in Rust; 0 when refused. Cold: once per program.</summary>
     internal static ulong LooseAdd(nint dev, string label, LooseBlock.Member[] members, int bytes)
     {
-        var names = new StringBuilder();
-        var fields = new RustAlloyLooseField[members.Length];
-        int at = 0;
-        for (int i = 0; i < members.Length; i++)
-        {
-            LooseBlock.Member m = members[i];
-            int len = Encoding.UTF8.GetByteCount(m.Name);
-            fields[i] = new RustAlloyLooseField
-            {
-                NameAt = (uint)at, NameLen = (uint)len, Offset = m.Offset, Bytes = m.Bytes, Stride = m.Stride, Ints = m.Ints ? 1u : 0u,
-            };
-            names.Append(m.Name);
-            at += len;
-        }
-        byte[] blob = Encoding.UTF8.GetBytes(names.ToString()), said = Encoding.UTF8.GetBytes(label);
+        var names = new List<byte>();
+        RustAlloyLooseField[] fields = LooseFields(members, names);
+        byte[] blob = names.ToArray(), said = Encoding.UTF8.GetBytes(label);
         fixed (byte* pn = blob, pl = said)
         fixed (RustAlloyLooseField* pf = fields)
             return cxrs_alloy_loose_add(dev, pl, (nuint)said.Length, pn, (nuint)blob.Length, pf, (nuint)fields.Length, (nuint)bytes);
+    }
+
+    /// <summary>A loose block's members as Rust takes them, their names appended to <paramref name="names"/>.</summary>
+    private static RustAlloyLooseField[] LooseFields(LooseBlock.Member[] members, List<byte> names)
+    {
+        var fields = new RustAlloyLooseField[members.Length];
+        for (int i = 0; i < members.Length; i++)
+        {
+            LooseBlock.Member m = members[i];
+            int at = names.Count;
+            names.AddRange(Encoding.UTF8.GetBytes(m.Name));
+            fields[i] = new RustAlloyLooseField
+            {
+                NameAt = (uint)at, NameLen = (uint)(names.Count - at), Offset = m.Offset, Bytes = m.Bytes, Stride = m.Stride, Ints = m.Ints ? 1u : 0u,
+            };
+        }
+        return fields;
     }
 
     /// <summary>Is this the first mismatched write into a member called <paramref name="name"/>, by either side's fills?

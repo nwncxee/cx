@@ -3,6 +3,8 @@
 //! **Thread:** the game's.
 
 pub mod arena;
+pub mod dispatch;
 pub mod engine;
 pub mod feat;
 pub mod fill;
+pub mod slots;

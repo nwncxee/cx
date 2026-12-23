@@ -83,6 +83,12 @@ public sealed unsafe partial class AlloyRenderer
 
         if (r.Images != 0) VkRustDecalImages(ref t, s);
 
+        VkRustSampled(ref t, in r, s);
+    }
+
+    /// <summary>The frame's images by kind, of the kinds in <paramref name="r"/>, and the stand-ins.</summary>
+    private static void VkRustSampled(ref RustAlloyFrameBinds t, in RustAlloyReads r, VkColourState s)
+    {
         // the per-draw kinds (a unit, the diffuse, a name) are each draw's own, never the frame's
         ulong frame = r.Sampled & ~(1ul << (int)VkSampledKind.StandIn | 1ul << (int)VkSampledKind.TexUnit
                                     | 1ul << (int)VkSampledKind.Diffuse | 1ul << (int)VkSampledKind.CustomName);

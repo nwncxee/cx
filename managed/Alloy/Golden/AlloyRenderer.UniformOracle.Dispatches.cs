@@ -14,15 +14,27 @@ public sealed unsafe partial class AlloyRenderer
 {
     // --- the compute stages that shade: the deferred walk and its helpers, the light tables, the fog and the air
 
-    /// <summary>What a dispatch's declarations were resolved to: each slot's kind, and what a sampler falls back to.</summary>
+    /// <summary><c>cx_alloy::deferred::plan::kind</c>, in order.</summary>
+    private enum OracleDefUbo : byte { Zero, Loose, Pass, Deferred, Impulses, ProbeSh }
+    private enum OracleDefSsbo : byte { Zero, Draw, DrawIdx, Lights, DeferredStats, ClusterCount, ClusterIdx, Movers, Chart }
+    private enum OracleDefSampled : byte { Colour, MoverOcc, Gbuf0, Gbuf1, Gbuf2, GbufDepth, ShadowVis, ShadowKey, VfHist, LightVol, FolAlbedo, FolNormal }
+
+    /// <summary>What Rust resolved a dispatch's declarations to: each slot's kind, and what a sampler falls back to.</summary>
     private static void OracleDispatchPlan(OracleRun r, string name, VkDefStage st)
     {
-        VkDefBindPlan p = st.Plan ??= VkDefBindPlan.Build(st);
+        var kinds = new byte[st.Declared.Length];
+        fixed (byte* pk = kinds)
+            r.To.Check.Expect(RustHost.cxrs_alloy_dispatch_kinds(_vkc.ArenaKey, VkDispatchOf(st, _vkc), pk, (nuint)kinds.Length) == (nuint)kinds.Length,
+                              $"{name}'s plan is Rust's, entry for entry");
         var sb = new StringBuilder();
-        foreach (VkDefUboEntry e in p.Ubos) sb.Append(CultureInfo.InvariantCulture, $"u{e.Binding}={e.Kind}; ");
-        foreach (VkDefSsboEntry e in p.Ssbos) sb.Append(CultureInfo.InvariantCulture, $"s{e.Binding}={e.Kind}; ");
-        foreach (VkDefSampledEntry e in p.Sampled) sb.Append(e.Kind).Append(' ').Append(OracleEntry(in e.Fallback, st.Opaques));
-        foreach (VkDefImageEntry e in p.Images) sb.Append(CultureInfo.InvariantCulture, $"i{e.Binding}={(e.IsSlot0 ? "first" : "second")}; ");
+        void Say(byte of, Func<RustAlloyPlanEntry, byte, string> text)
+        {
+            for (int i = 0; i < kinds.Length; i++) if (st.Declared[i].Class == of) sb.Append(text(st.Declared[i], kinds[i]));
+        }
+        Say(RustAlloyPlanEntry.Uniform, (e, k) => string.Create(CultureInfo.InvariantCulture, $"u{e.Binding}={(OracleDefUbo)k}; "));
+        Say(RustAlloyPlanEntry.Storage, (e, k) => string.Create(CultureInfo.InvariantCulture, $"s{e.Binding}={(OracleDefSsbo)k}; "));
+        Say(RustAlloyPlanEntry.Sampled, (e, k) => $"{(OracleDefSampled)k} {OracleEntry(in e, st.Opaques)}");
+        Say(RustAlloyPlanEntry.Image, (e, k) => string.Create(CultureInfo.InvariantCulture, $"i{e.Binding}={(k == 0 ? "first" : "second")}; "));
         r.To.Say("plan", name, sb.Length == 0 ? "nothing" : sb.ToString(0, sb.Length - 2));
     }
 
@@ -35,22 +47,27 @@ public sealed unsafe partial class AlloyRenderer
         return st;
     }
 
-    /// <summary>What a dispatch reads beside the frame's own, as <see cref="VkDefBindFill"/> takes it.</summary>
-    private readonly record struct OracleReads(ImageId Hist = default, bool Shadow = false, bool MoverOcc = false, bool Depth = true, ImageId LightVol = default,
-                                               ImageId FolAlbedo = default, ImageId FolNormal = default);
+    /// <summary>One of the renderer's own dispatches, into set <paramref name="set"/>'s arrays.</summary>
+    private delegate bool OracleStage(RustAlloyFogBindSet* set, out RustAlloyStaged at);
 
-    /// <summary>One dispatch's set, its loose block at <paramref name="loose"/>.</summary>
-    private static void OracleDispatchBind(OracleRun r, string name, VkDefStage st, ImageId img0, ImageId img1, int loose, int pass, OracleReads reads = default)
+    /// <summary>One dispatch as the renderer fills, stages and binds it: its block's row and its set's.</summary>
+    private static void OracleDispatched(OracleRun r, string name, VkDefStage st, OracleStage stage)
     {
-        r.To.Check.Expect(loose >= 0 && pass >= 0, $"{name}'s blocks fit the arena");
-        (r.Loose, r.Pass, r.LooseLen) = (loose, pass, st.Block.Length);
-        var ubo = new BufferBinding[UboSlots.Budget];
-        var ssbo = new BufferBinding[SsboSlots.Budget];
-        var tex = new ImageBinding[VkBackend.SampledSlots];
-        var img = new ImageBinding[VkBackend.ImageSlots];
-        (int nu, int ns, int nt, int ni) = VkDefBindFill(st, img0, img1, loose, pass, _vkc.Slots, ubo, ssbo, tex, img, reads.Hist, reads.Shadow, reads.MoverOcc, reads.Depth,
-                                                         reads.LightVol, reads.FolAlbedo, reads.FolNormal);
-        r.To.Say("bind", name, OracleBinds(r, ubo.AsSpan(0, nu), ssbo.AsSpan(0, ns), tex.AsSpan(0, nt), img.AsSpan(0, ni)));
+        BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
+        ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+        RustAlloyFogBindSet set = new VkSetRoom(ub, sb, tb, ib)[0];
+        RustAlloyStaged at = default;
+        bool ok = false;
+        RustAlloyFogBindSet* ps = &set;
+        r.To.Taps(name, () => ok = stage(ps, out at));
+        r.To.Check.Expect(ok && at.Loose >= 0 && at.Pass >= 0, $"{name}'s blocks fit the arena");
+        OracleSet(r, name, st, in set, at);
+    }
+
+    private static void OracleSet(OracleRun r, string name, VkDefStage st, in RustAlloyFogBindSet set, RustAlloyStaged at)
+    {
+        (r.Loose, r.Pass, r.LooseLen) = (at.Loose, at.Pass, st.Block.Length);
+        r.To.Say("bind", name, OracleBinds(r, set.UniformsFilled, set.StorageFilled, set.SampledFilled, set.ImagesFilled));
     }
 
     private static readonly string[] OracleDefNames = ["shadow record", "walk", "film", "mover debt", "sun", "walk in loop", "walk by wave", "film by wave"];
@@ -97,34 +114,142 @@ public sealed unsafe partial class AlloyRenderer
                 if (foliage[k] is { } f)
                 {
                     string name = $"foliage light{(k == 1 ? " by wave" : "")}, {st.Name}";
-                    int at = -1;
-                    r.To.Taps(name, () => at = VkOitFoliageBlock(f, st.Full, r.Viewport, OracleNear, OracleFar, st.DisplayBlend));
-                    OracleDispatchBind(r, name, f, OracleImage(r.Vk, "blended colour"), default, at, VkArenaPass(),
-                                       new OracleReads(Depth: false, LightVol: st.Full ? _vkLightVol.Image : default, FolAlbedo: _vkOit.FolAlbedo, FolNormal: _vkOit.FolNormal));
+                    OracleDispatched(r, name, f, (RustAlloyFogBindSet* set, out RustAlloyStaged at)
+                        => VkOitFoliageDispatch(f, st.Full, r.Viewport, OracleNear, OracleFar, st.DisplayBlend, OracleImage(r.Vk, "blended colour"), _vkc.Slots, set, out at));
                 }
             OracleLightTables(r, st, volume, table);
             OracleFog(r, st, fog);
             OracleAir(r, st, air);
         }
+        OracleBinCaps(r, def);
+        OracleDispatchAllocates(r, def, foliage[0], volume, table, fog);
     }
 
     /// <summary>One stage of the deferred frame as <see cref="VkDeferred"/> fills and binds it.</summary>
     private static void OracleDeferred(OracleRun r, OracleState st, int slot, string name, VkDefStage s)
     {
-        VkDeferredState d = _vkdef;
-        VkColourState c = _vkc;
-        Matrix4x4 view = r.View, proj = r.Proj;
         r.To.Check.Expect(Matrix4x4.Invert(r.Vp, out Matrix4x4 inv), "the view inverts");
         bool walk = slot is RustHost.DefSlotWalk or RustHost.DefSlotInLoop or RustHost.DefSlotWave, film = slot is RustHost.DefSlotFilm or RustHost.DefSlotWaveFilm;
         bool vol = st.Full && (walk || film);
-        var map = new Vector4(-3f, 5f, 0.5f, 0.25f);
-        int loose = -1, pass = -1;
-        r.To.Taps(name, () => VkDefBlocks(s, slot == RustHost.DefSlotShadow, r.Viewport, OracleNear, OracleFar, in inv, in proj, in view, 640, 360, 2, st.Full ? 37 : 0, st.Full ? 2 : 0,
-                                          out loose, ref pass, count: walk && st.Full, moverOccOn: walk && st.Gbuf, lightVol: vol && walk ? map : default, cutLights: vol,
-                                          sunMedia: slot == RustHost.DefSlotSun ? 0f : 1f));
-        (ImageId a, ImageId b) = slot == RustHost.DefSlotShadow ? (d.ShVis, d.ShKey) : slot == RustHost.DefSlotDebt ? (d.MoverOcc, default)
-                               : slot == RustHost.DefSlotSun ? (c.Hdr, default) : (c.Hdr, d.LightRec);
-        OracleDispatchBind(r, name, s, a, b, loose, pass, walk ? new OracleReads(Shadow: st.Full, MoverOcc: st.Gbuf, LightVol: vol ? _vkLightVol.Image : default) : new OracleReads());
+        var g = new VkDefShare
+        {
+            Rw = 640, Rh = 360, Div = 2, ShadowLights = st.Full ? 37 : 0, ShadowTiles = st.Full ? 2 : 0, Count = st.Full, Debt = st.Gbuf, Shadow = st.Full,
+            Vol = vol, LightVolMap = vol ? new Vector4(-3f, 5f, 0.5f, 0.25f) : default,
+        };
+        g.S.Add(s);
+        Matrix4x4 view = r.View, proj = r.Proj;
+        // the rows of the stages beside the walk were recorded with no scene depth, which every one of them reads in a frame:
+        // that is asked first, and the row filled without
+        using var pin = new UniformPins();
+        if (!walk)
+        {
+            OracleDepth(r, name, s, slot, ref g, in inv, in proj, in view);
+            pin.Hold(_vkc.Depth, v => _vkc.Depth = v, default);
+        }
+        VkDefShared(ref g, in inv, in proj, in view, r.Viewport, OracleNear, OracleFar, _vkc.Slots);
+        OracleDispatched(r, name, s, (RustAlloyFogBindSet* set, out RustAlloyStaged at) => VkDefDispatch(s, slot, ref g, _vkdef.LightRec, set, out at));
+    }
+
+    /// <summary>A stage that declares the scene's depth reads it, unfiltered.</summary>
+    private static void OracleDepth(OracleRun r, string name, VkDefStage s, int slot, ref VkDefShare g, in Matrix4x4 inv, in Matrix4x4 proj, in Matrix4x4 view)
+    {
+        BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
+        ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+        RustAlloyFogBindSet set = new VkSetRoom(ub, sb, tb, ib)[0];
+        VkDefShared(ref g, in inv, in proj, in view, r.Viewport, OracleNear, OracleFar, _vkc.Slots);
+        bool declared = false, bound = false;
+        foreach (RustAlloyPlanEntry e in s.Declared) declared |= e.Class == RustAlloyPlanEntry.Sampled && e.Binding == OracleDepthSlot;
+        r.To.Check.Expect(VkDefDispatch(s, slot, ref g, _vkdef.LightRec, &set, out _), $"{name} is staged with the scene's depth");
+        foreach (ImageBinding b in set.SampledFilled) bound |= b == new ImageBinding(OracleDepthSlot, _vkc.Depth);
+        r.To.Check.Expect(!_vkc.Depth.IsNull && declared && bound, $"{name} reads the scene's depth");
+    }
+
+    /// <summary>The cap on a froxel's lights, where the frame picks it: the walk and the film that leave the baked lights to
+    /// their volume take the cap of the lights left, every other dispatch the whole rig's. Every recorded state sets the cap, so no
+    /// row tells the two apart.</summary>
+    private static void OracleBinCaps(OracleRun r, List<(int Slot, string Name, VkDefStage St)> def)
+    {
+        const int All = 40, Live = 24;
+        using UniformPins pins = OraclePins(r, OracleStates[0]);
+        AlloyLights.UniformOracleCaps(pins, All, Live);
+        Matrix4x4 view = r.View, proj = r.Proj, inv = UniformPins.Mat(1);
+        BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
+        ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+        var room = new VkSetRoom(ub, sb, tb, ib);
+        int seen = 0;
+        VkArenaRewind();
+        for (int k = 0; k < 2; k++)
+        {
+            bool vol = k == 1;
+            var g = new VkDefShare { Vol = vol };
+            foreach ((int _, string _, VkDefStage s) in def) g.S.Add(s);
+            VkDefShared(ref g, in inv, in proj, in view, r.Viewport, OracleNear, OracleFar, _vkc.Slots);
+            foreach ((int slot, string name, VkDefStage s) in def)
+            {
+                if (s.At("uBinCap") is not (>= 0 and int at)) continue;
+                bool shades = slot is not (RustHost.DefSlotShadow or RustHost.DefSlotDebt or RustHost.DefSlotSun);
+                RustAlloyFogBindSet set = room[0];
+                bool ok = VkDefDispatch(s, slot, ref g, default, &set, out RustAlloyStaged to);
+                int cap = ok ? BitConverter.ToInt32(_vkc.ArenaBytes.Slice(to.Loose + s.Members[at].Offset, sizeof(int))) : -1, want = vol && shades ? Live : All;
+                r.To.Check.Expect(cap == want, $"{name} walks a froxel up to {want} lights {(vol ? "beside the volume" : "without one")} (got {cap})");
+                if (vol && shades) seen++;
+            }
+        }
+        r.To.Check.Expect(seen >= 2, $"the walk and the film take the cap ({seen})");
+        VkArenaRewind();
+    }
+
+    /// <summary>The slot every deferred stage declares the scene's depth on.</summary>
+    private const uint OracleDepthSlot = 7;
+
+    /// <summary>Frames of every kind of dispatch take nothing from the heap.</summary>
+    private static void OracleDispatchAllocates(OracleRun r, List<(int Slot, string Name, VkDefStage St)> def, VkDefStage? foliage, VkLightVolState volume, VkClusterState table, VkFogState fog)
+    {
+        if (foliage == null || volume.Fill == null || table.Build is not { } build || fog.Light is not { } l || fog.Sum is not { } m) return;
+        using UniformPins pins = OraclePins(r, OracleStates[0]);
+        pins.Hold(_frameSeq, v => _frameSeq = v, _frameSeq);
+        pins.Hold(_vkLightVol, v => _vkLightVol = v, volume);
+        ImageId colour = OracleImage(r.Vk, "blended colour"), cur = OracleImage(r.Vk, "fog scatter", ImageKind.Tex3D), total = OracleImage(r.Vk, "fog volume", ImageKind.Tex3D);
+        BufferBinding* ub = stackalloc BufferBinding[2 * (int)UboSlots.Budget], sb = stackalloc BufferBinding[2 * (int)SsboSlots.Budget];
+        ImageBinding* tb = stackalloc ImageBinding[2 * (int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[2 * (int)VkBackend.ImageSlots];
+        var room = new VkSetRoom(ub, sb, tb, ib);
+        Matrix4x4 view = r.View, proj = r.Proj, inv = UniformPins.Mat(1);
+        int sat = Frames(2);
+        AllocMark before = AllocMark.Start();
+        sat += Frames(8);
+        long took = before.Delta();
+        r.To.Check.Expect(sat == 0 && took == 0, $"the shading dispatches allocate nothing ({took} bytes over 8 frames, {sat} sat out)");
+        VkArenaRewind();
+
+        int Frames(int n)
+        {
+            int refused = 0;
+            for (int f = 0; f < n; f++)
+            {
+                _frameSeq++;
+                VkArenaRewind();
+                var g = new VkDefShare { Rw = 640, Rh = 360, Div = 2, ShadowLights = 37, ShadowTiles = 2, Count = true, Debt = true, Shadow = true };
+                foreach ((int _, string _, VkDefStage s) in def) g.S.Add(s);
+                VkDefShared(ref g, in inv, in proj, in view, r.Viewport, OracleNear, OracleFar, _vkc.Slots);
+                RustAlloyFogBindSet a = room[0], b = room[1];
+                foreach ((int slot, string _, VkDefStage s) in def)
+                {
+                    a = room[0];
+                    if (!VkDefDispatch(s, slot, ref g, _vkdef.LightRec, &a, out _)) refused++;
+                }
+                var v = new RustLightVolumeOut { Cell = 0.75f, Width = 64, Height = 48, Depth = 16, Live = 9, Baked = 21 };
+                a = room[0];
+                if (!VkLightVolDispatch(in v, ref g.S, &a, out _)) refused++;
+                a = room[0];
+                if (!VkOitFoliageDispatch(foliage, true, r.Viewport, OracleNear, OracleFar, false, colour, _vkc.Slots, &a, out _)) refused++;
+                a = room[0];
+                RustAlloyFogTerms t = default;
+                if (!VkFogDispatches(l, m, ref t, r.Viewport, OracleNear, OracleFar, cur, default, total, _vkc.Slots, _vkc.ArenaUsed, &a, &b, out _, out _)) refused++;
+                RustAlloyTableTerms lights = default;
+                if (VkClusterBlock(build, in lights) < 0) refused++;
+            }
+            return refused;
+        }
     }
 
     private static void OracleLightTables(OracleRun r, OracleState st, VkLightVolState volume, VkClusterState table)
@@ -136,12 +261,13 @@ public sealed unsafe partial class AlloyRenderer
             volume.Image = OracleImage(r.Vk, "light volume");
             pin.Hold(_vkLightVol, v => _vkLightVol = v, volume);
             var v = new RustLightVolumeOut { Origin = new Vector3(-4f, 6f, 1.5f), Cell = 0.75f, Width = 64, Height = 48, Depth = 16, Live = st.Full ? 9 : 0, Baked = 21, Generation = 3 };
-            int loose = -1, pass = -1;
-            r.To.Taps(name, () => VkLightVolBlocks(in v, r.Viewport, OracleNear, OracleFar, out loose, ref pass));
-            OracleDispatchBind(r, name, fill, volume.Image, default, loose, pass, new OracleReads(Depth: false));
+            VkShade g = default;
+            g.Add(fill);
+            VkShadeRead(ref g, r.Viewport, OracleNear, OracleFar, _vkc.Slots);
+            OracleDispatched(r, name, fill, (RustAlloyFogBindSet* set, out RustAlloyStaged at) => VkLightVolDispatch(in v, ref g, set, out at));
         }
         if (table.Build is not { } b || st.Oit) return;
-        var t = new AlloyLights.BuildTerms
+        var t = new RustAlloyTableTerms
         {
             View = r.View, GridX = 32, GridY = 18, GridZ = 24, LightCount = 37, BinCap = 48, Tally = st.Full ? 1 : 0, VolLive = st.Full ? 10 : 0,
             ProjX = 1.1f, ProjY = 1.9f, Near = OracleNear, Far = OracleFar, Reach = 1.25f, Floor = 0.004f, Gain = 1.5f, LightFar = 90f,
@@ -161,10 +287,17 @@ public sealed unsafe partial class AlloyRenderer
             Veil = st.Veil ? 1u : 0u, TilesW = st.Full ? 12 : 0, TilesH = st.Full ? 8 : 0, OutsideDark = st.Indoors ? 1u : 0u, Bank = UniformPins.Vec4(5), Aerial = 0.45f,
         };
         ImageId cur = OracleImage(r.Vk, "fog scatter", ImageKind.Tex3D), prev = st.Full ? OracleImage(r.Vk, "fog scatter before", ImageKind.Tex3D) : default, total = OracleImage(r.Vk, "fog volume", ImageKind.Tex3D);
-        int loose = -1, pass = -1, sum = -1;
-        r.To.Taps($"fog, {st.Name}", () => VkFogBlocks(fog, l, m, in t, r.Viewport, OracleNear, OracleFar, _vkc.ArenaUsed, out loose, out pass, out sum));
-        OracleDispatchBind(r, $"fog light, {st.Name}", l, cur, default, loose, pass, new OracleReads(Hist: prev));
-        OracleDispatchBind(r, $"fog sum, {st.Name}", m, cur, total, sum, pass);
+        BufferBinding* ub = stackalloc BufferBinding[2 * (int)UboSlots.Budget], sb = stackalloc BufferBinding[2 * (int)SsboSlots.Budget];
+        ImageBinding* tb = stackalloc ImageBinding[2 * (int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[2 * (int)VkBackend.ImageSlots];
+        var room = new VkSetRoom(ub, sb, tb, ib);
+        RustAlloyFogBindSet light = room[0], sum = room[1];
+        RustAlloyFogBindSet* pl = &light, ps = &sum;
+        RustAlloyStaged atLight = default, atSum = default;
+        bool ok = false;
+        r.To.Taps($"fog, {st.Name}", () => ok = VkFogDispatches(l, m, ref t, r.Viewport, OracleNear, OracleFar, cur, prev, total, _vkc.Slots, _vkc.ArenaUsed, pl, ps, out atLight, out atSum));
+        r.To.Check.Expect(ok, "the fog's blocks fit the arena");
+        OracleSet(r, $"fog light, {st.Name}", l, in light, atLight);
+        OracleSet(r, $"fog sum, {st.Name}", m, in sum, atSum);
     }
 
     private static void OracleAir(OracleRun r, OracleState st, VkAirState s)

@@ -71,6 +71,17 @@ internal sealed class UniformPins : IDisposable
     internal static Vector4 Vec4(int k) => new(Vec(k), 0.51f + 0.02f * k);
 }
 
+internal static unsafe partial class AlloyLights
+{
+    /// <summary>The caps as a frame picks them, for the whole rig and for the lights the volume does not hold.</summary>
+    internal static void UniformOracleCaps(UniformPins p, int all, int live)
+    {
+        p.Hold(Lighting.BinCap.V, Lighting.BinCap.SetTransient, 0);
+        p.Hold(_gl.AdaptiveBinCap, v => _gl.AdaptiveBinCap = v, all);
+        p.Hold(_gl.LiveBinCap, v => _gl.LiveBinCap = v, live);
+    }
+}
+
 public sealed unsafe partial class CasterPass
 {
     /// <summary>The shadow maps' state as a bake leaves it: every cascade and cube fresh, or none.</summary>

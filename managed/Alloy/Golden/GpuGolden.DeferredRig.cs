@@ -403,30 +403,30 @@ public sealed unsafe partial class AlloyRenderer
         LooseBlock.Capture(st.Members, st.Block);
         try
         {
-            LooseBlock.Set(st.L.Cubes, sc.Cubes.Length);
-            LooseBlock.Set(st.L.Material, 1f, 0.5f, 1f, 0f);
-            LooseBlock.Set(st.L.LightOcc, [1f, GlossyRough]);
-            LooseBlock.Set(st.L.LmMovers, 0);
-            LooseBlock.Set(st.L.View, in sc.View);
-            LooseBlock.Set(st.L.Grid, (ReadOnlySpan<int>)[RigGridX, RigGridY, RigGridZ]);
-            LooseBlock.Set(st.L.ProjXY, (ReadOnlySpan<float>)[sc.Proj.M11, sc.Proj.M22]);
-            LooseBlock.Set(st.L.Z, (ReadOnlySpan<float>)[sc.Near, sc.Far]);
-            LooseBlock.Set(st.L.LightCount, lights);
-            LooseBlock.Set(st.L.Reach, 0.8f);
-            LooseBlock.Set(st.L.LightFloor, (ReadOnlySpan<float>)[0.0003f, 1f]);
-            LooseBlock.Set(st.L.BinCap, 0);
-            LooseBlock.Set(st.L.Atten, (ReadOnlySpan<float>)[0f, 0f]);
-            LooseBlock.Set(st.L.Hot, (ReadOnlySpan<float>)[0f, 0f]);
-            LooseBlock.Set(st.L.Rel, (ReadOnlySpan<float>)[0.01f, 0.8f]);
-            LooseBlock.Set(st.L.Pad, (ReadOnlySpan<float>)[2f / w, 2f / sc.H]);
-            LooseBlock.Set(st.L.Tally, 0);
-            LooseBlock.Set(st.L.WalkCount, 1);
+            LooseBlock.Set(st.At("uLocalCubes"), sc.Cubes.Length);
+            LooseBlock.Set(st.At("uMaterial"), 1f, 0.5f, 1f, 0f);
+            LooseBlock.Set(st.At("uLightOcc"), [1f, GlossyRough]);
+            LooseBlock.Set(st.At("uLmMovers"), 0);
+            LooseBlock.Set(st.At("uView"), in sc.View);
+            LooseBlock.Set(st.At("uGrid"), (ReadOnlySpan<int>)[RigGridX, RigGridY, RigGridZ]);
+            LooseBlock.Set(st.At("uProjXY"), (ReadOnlySpan<float>)[sc.Proj.M11, sc.Proj.M22]);
+            LooseBlock.Set(st.At("uZ"), (ReadOnlySpan<float>)[sc.Near, sc.Far]);
+            LooseBlock.Set(st.At("uLightCount"), lights);
+            LooseBlock.Set(st.At("uReach"), 0.8f);
+            LooseBlock.Set(st.At("uLightFloor"), (ReadOnlySpan<float>)[0.0003f, 1f]);
+            LooseBlock.Set(st.At("uBinCap"), 0);
+            LooseBlock.Set(st.At("uAtten"), (ReadOnlySpan<float>)[0f, 0f]);
+            LooseBlock.Set(st.At("uHot"), (ReadOnlySpan<float>)[0f, 0f]);
+            LooseBlock.Set(st.At("uRel"), (ReadOnlySpan<float>)[0.01f, 0.8f]);
+            LooseBlock.Set(st.At("uPad"), (ReadOnlySpan<float>)[2f / w, 2f / sc.H]);
+            LooseBlock.Set(st.At("uTally"), 0);
+            LooseBlock.Set(st.At("uWalkCount"), 1);
         }
         finally { LooseBlock.EndCapture(); }
         return RigBuffer(vk, st.Block, BufferUse.Uniform, "rig loose");
     }
 
-    /// <summary>A deferred stage's set 0 over the rig's frame: the same routing as <see cref="VkDefBindFill"/>, onto
+    /// <summary>A deferred stage's set 0 over the rig's frame: the same routing as Rust's (<c>cx_alloy::deferred::plan</c>), onto
     /// the rig's own resources and stand-ins.</summary>
     private static void RigBind(CommandList cl, VkDefStage st, RigFrame f, BufferId loose)
     {

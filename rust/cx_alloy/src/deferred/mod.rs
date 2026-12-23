@@ -5,8 +5,8 @@
 //! writes its light record for the decals and the blended stage that read it.
 //!
 //! The C# side (`managed/Alloy/AlloyRenderer.VkDeferred.cs`) compiles the eight stages and hands their SPIR-V to
-//! [`DeferredState::load_program`], keeps their reflection, writes their loose blocks, fills the bindings off its bind
-//! plan, and runs the baked tile-light volume's fill between [`DeferredState::head`] and [`DeferredState::tail`]. This
+//! [`DeferredState::load_program`], keeps their reflection, has [`crate::frame::dispatch`] fill and bind them by
+//! [`plan`], and runs the baked tile-light volume's fill between [`DeferredState::head`] and [`DeferredState::tail`]. This
 //! file owns the pipelines, the light record buffer and its upload, the counters and their readback, the block, the
 //! light record, visibility record and mover occlusion targets, and the frame order; the decisions are
 //! `cx_core::alloy::pass::deferred`'s.
@@ -32,6 +32,7 @@ use cx_vk::types::{
 use crate::device::{Made, PassDevice, Program, ProgramKind};
 use crate::{LANE_SMALL, encoded, status};
 
+pub mod plan;
 #[cfg(test)]
 mod tests;
 

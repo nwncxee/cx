@@ -13,7 +13,6 @@
 //! **Thread:** the game's. Lock order: [`FILLS`] before [`super::arena::ARENAS`].
 
 use alloc::boxed::Box;
-use alloc::vec::Vec;
 
 use bytemuck::{Pod, Zeroable};
 use cx_host::platform::sync::SpinMutex;
@@ -21,6 +20,7 @@ use cx_host::platform::sync::SpinMutex;
 use super::arena::ARENAS;
 #[cfg(test)]
 use super::arena::ArenaHead;
+use super::slots::{Handle, Slots};
 use super::feat::{FeatLocs, FeatTerms, NativeLocs, NativeTerms};
 use crate::reflect::{Block, Loc, Loose};
 
@@ -299,65 +299,44 @@ impl WeatherLocs {
     }
 }
 
-/// A program's block as the shim holds it: its slot in the low word, its serial in the high one; 0 for none.
-pub type FillHandle = u64;
-
 struct Fill {
-    key: usize,
-    serial: u32,
     loose: Loose,
     locs: Box<Locs>,
 }
 
 /// Every world program's block, by handle.
 pub struct FillState {
-    serial: u32,
-    fills: Vec<Option<Fill>>,
+    fills: Slots<Fill>,
 }
 
 impl FillState {
     pub const fn new() -> Self {
-        Self { serial: 0, fills: Vec::new() }
+        Self { fills: Slots::new() }
     }
 
     /// Takes program `loose` of the device `key` (0 for a check's), its names resolved. Cold: once per program.
-    pub fn add(&mut self, key: usize, loose: Loose) -> FillHandle {
-        self.serial = self.serial.wrapping_add(1).max(1);
-        let f = Fill { key, serial: self.serial, locs: Box::new(Locs::of(&loose)), loose };
-        let slot = self.fills.iter().position(Option::is_none).unwrap_or(self.fills.len());
-        if slot == self.fills.len() {
-            self.fills.push(None);
-        }
-        self.fills[slot] = Some(f);
-        u64::from(self.serial) << 32 | slot as u64
-    }
-
-    fn slot(&mut self, key: usize, h: FillHandle) -> Option<&mut Option<Fill>> {
-        let s = self.fills.get_mut((h & 0xFFFF_FFFF) as usize)?;
-        s.as_ref().is_some_and(|f| f.key == key && f.serial == (h >> 32) as u32).then_some(s)
+    pub fn add(&mut self, key: usize, loose: Loose) -> Handle {
+        self.fills.add(key, Fill { locs: Box::new(Locs::of(&loose)), loose })
     }
 
     /// The program was freed. False for a handle nothing answers to.
-    pub fn remove(&mut self, key: usize, h: FillHandle) -> bool {
-        self.slot(key, h).is_some_and(|s| s.take().is_some())
+    pub fn remove(&mut self, key: usize, h: Handle) -> bool {
+        self.fills.remove(key, h)
     }
 
     /// The device was destroyed, and its programs with it.
     pub fn forget(&mut self, key: usize) {
-        for s in self.fills.iter_mut().filter(|s| s.as_ref().is_some_and(|f| f.key == key)) {
-            *s = None;
-        }
+        self.fills.forget(key);
     }
 
     /// Fills program `h`'s block with `t` and stages it in the arena of `key`: at `reuse` when the slice there, the one the
     /// program staged last this frame (negative for none), holds the same bytes. Its offset, or -1: the arena is full
     /// (said), or `h` is no program of `key`. Hot: allocates nothing.
-    pub fn stage(&mut self, key: usize, h: FillHandle, t: &Terms<'_>, reuse: i32) -> i32 {
-        let Some(f) = self.slot(key, h).and_then(Option::as_mut) else { return -1 };
+    pub fn stage(&mut self, key: usize, h: Handle, t: &Terms<'_>, reuse: i32) -> i32 {
+        let Some(Fill { loose, locs }) = self.fills.get(key, h) else { return -1 };
         if t.bind.kind == kind::LIT && t.lit.is_none() {
             return -1;
         }
-        let Fill { loose, locs, .. } = f;
         let block = loose.write(|b| locs.write(b, t));
         ARENAS.lock().head(key, |a| a.stage_or(block, reuse)).unwrap_or(-1)
     }

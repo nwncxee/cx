@@ -276,6 +276,7 @@ pub fn leave_device() {
 /// The device with this key was destroyed: every pass forgets what it held on it.
 pub fn forget_device(key: usize) {
     frame::fill::FILLS.lock().forget(key);
+    frame::dispatch::DISPATCHES.lock().forget(key);
     frame::arena::ARENAS.lock().forget(key);
     ssao::SSAO.lock().forget(key);
     motion::MOTION.lock().forget(key);
