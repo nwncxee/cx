@@ -101,7 +101,8 @@ public sealed partial class ChatWindow
     /// shell's motion path, read by Build for the hover plates the draw eases in/out.</summary>
     public int HoveredTab = -1, LeftTab = -1;
     public System.DateTime HoverSince, LeftSince;
-    /// <summary>When true, the window cannot be moved, resized, or have its tabs dragged.</summary>
+    /// <summary>When true, the window cannot be moved, resized by its corner grip, or have its tabs dragged. The grab bar
+    /// (<see cref="StretchesFromTop"/>) still stretches it.</summary>
     public bool Locked;
     /// <summary>When true, incoming Tell auto-opens route here instead of the focused window.</summary>
     public bool TellsHere;
@@ -284,7 +285,7 @@ public sealed partial class ChatWindow
     /// <summary>The grab bar's height, in design px: the full-width bar over the tab row that stretches the window
     /// (<c>chat.stretchtop</c>), as deep as the stock chat's.</summary>
     private const float GrabBarPx = 12f;
-    /// <summary>The grab bar's height now: 0 with the setting off or the window locked.</summary>
+    /// <summary>The grab bar's height now: 0 with the setting off.</summary>
     public float WinGrabH => StretchesFromTop ? GrabBarPx * ChromeScale : 0f;
     /// <summary>Top y of the tab row, under the grab bar.</summary>
     public float TabsTop => Y + WinGrabH;
@@ -474,7 +475,8 @@ public sealed partial class ChatWindow
     /// <see cref="WinResizeGrip"/> corner resizes it, the far edge on the grid, flush with the screen edge or a
     /// neighbouring window within the magnet, and at least the minimum. With <c>chat.stretchtop</c> on, the
     /// grab bar over the tab row stretches the window upward from its still bottom edge, no higher than the screen's
-    /// top. A locked window's grip still eats the press; its bar press falls through to the tab path. The chat clamps nothing (a
+    /// top. A locked window still stretches by its grab bar; its grip only eats the press, and a press on its
+    /// tab bar falls through to the tab path. The chat clamps nothing (a
     /// window may hang off the screen), and its own regions set the cursor.</summary>
     private readonly WindowFrame _frame;
     /// <summary>Pixel distance the pointer must travel from a press on a tab, or on a body that moves its window, before the
@@ -482,7 +484,7 @@ public sealed partial class ChatWindow
     private const float TabDragThreshold = 6f;
 
     /// <summary>Whether this window has a grab bar that stretches it.</summary>
-    internal bool StretchesFromTop => ChatKnobs.StretchTop.V && !Locked;
+    internal bool StretchesFromTop => ChatKnobs.StretchTop.V;
 
     /// <summary>The pointer is on the grab bar, as <see cref="SetHoverTab"/> last saw it.</summary>
     private bool _grabHover;
@@ -504,6 +506,7 @@ public sealed partial class ChatWindow
         {
             Locked = () => Locked,
             SwallowLockedZones = true,
+            LockFreeEdges = RustHost.FrameEdgeTop,
             Clamp = false,
             ResizeEdges = (byte)(RustHost.FrameEdgeTop | RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom),
             GripCorners = RustHost.FrameGripBottomRight,

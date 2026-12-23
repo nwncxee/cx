@@ -60,6 +60,8 @@ internal sealed class WindowFrame
     public bool CancelOnLock;
     /// <summary>The lock stops a resize as well as a move (false: the minimap's lock pins only its position).</summary>
     public bool LockStopsResize = true;
+    /// <summary>Edges a lock leaves working (the chat window's grab bar): a resize by these alone goes on while locked.</summary>
+    public byte LockFreeEdges;
     /// <summary>A locked press on a resize zone is still the frame's (true, nothing grabbed: the chat window's grip), or
     /// falls through to the move handle and the owner (false).</summary>
     public bool SwallowLockedZones;
@@ -306,6 +308,9 @@ internal sealed class WindowFrame
 
     private bool IsLocked => Locked?.Invoke() ?? false;
 
+    /// <summary>Whether a lock stops a grab by <paramref name="edges"/> (0: a move).</summary>
+    private bool LockStops(byte edges) => edges == 0 || (LockStopsResize && (edges & ~LockFreeEdges) != 0);
+
     private float Scale => ZoneScale?.Invoke() ?? Metrics.Scale;
 
     /// <summary>The resize edges under a point, 0 for none: <see cref="ResizeHandle"/> when set, else a grip corner first,
@@ -364,7 +369,7 @@ internal sealed class WindowFrame
         byte edges = EdgesAt(mx, my);
         if (edges == 0 && !MoveAt(mx, my)) return false;
         bool locked = IsLocked;
-        if (edges != 0 && locked && SwallowLockedZones) return true;
+        if (edges != 0 && locked && SwallowLockedZones && LockStops(edges)) return true;
         return Take(mx, my, edges, locked);
     }
 
@@ -378,7 +383,7 @@ internal sealed class WindowFrame
 
     private bool Take(float mx, float my, byte edges, bool locked)
     {
-        bool lockHere = locked && (edges == 0 || LockStopsResize);
+        bool lockHere = locked && LockStops(edges);
         bool pending = DragThreshold > 0f && (edges == 0 || ThresholdResizes);
         if (!RustHost.UiFrameGrabPress(ref _grab, edges, lockHere, pending))
         {
@@ -423,7 +428,7 @@ internal sealed class WindowFrame
         if (_grab.Kind == RustHost.FrameGrabNone) return false;
         bool passed = _grab.Kind != RustHost.FrameGrabPending
             || RustHost.UiFrameDragPassed(mx - _pressX, my - _pressY, DragThreshold, InclusiveThreshold);
-        bool locked = IsLocked && (_grab.Edges == 0 || LockStopsResize);
+        bool locked = IsLocked && LockStops(_grab.Edges);
         byte step = RustHost.UiFrameGrabMotion(ref _grab, passed, locked, CancelOnLock);
         if (step == RustHost.FrameStepCancelled)
         {
