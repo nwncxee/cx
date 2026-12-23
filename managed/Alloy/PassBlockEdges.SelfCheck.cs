@@ -15,8 +15,11 @@ public sealed unsafe partial class AlloyRenderer
         bool hasWas = FrameInputs.HasAreaAmbient, latchWas = Diag._ambientFallbackLogged;
         Vector3 ambWas = FrameInputs.AreaAmbient;
         float ambScaleWas = Lighting.Ambient.V;
+        VkColourState keep = _vkc;
         try
         {
+            // an arena of the check's own: the goldens' device closed the one it had when it went
+            _vkc = new VkColourState();
             _frameSeq = 7;
             ResetPassPeriod();
 
@@ -56,6 +59,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         finally
         {
+            _vkc = keep;
             Lighting.Ambient.V = ambScaleWas;
             CasterPass.CubeCount = cubesWas;
             FrameInputs.HasAreaAmbient = hasWas; FrameInputs.AreaAmbient = ambWas;

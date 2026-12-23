@@ -24,10 +24,11 @@ public sealed unsafe partial class AlloyRenderer
     internal static bool LooseStagingSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "AlloyRenderer.LooseStaging.SelfCheck");
-        int frameWas = _frameSeq, changesWas = _vkc.LooseChanges;
-        string noteWas = _vkc.LooseChangeNote;
+        int frameWas = _frameSeq;
+        // an arena of the check's own: the goldens' device closed the one it had when it went
+        VkColourState keep = _vkc;
+        _vkc = new VkColourState();
         _frameSeq = 11;
-        _vkc.LooseChanges = 0; _vkc.LooseChangeNote = "";
         VkArenaRewind();
         VkProg p = LooseStagingProg();
         Matrix4x4 a = Matrix4x4.CreateTranslation(1f, 2f, 3f), b = Matrix4x4.CreateTranslation(9f, 8f, 7f);
@@ -52,10 +53,9 @@ public sealed unsafe partial class AlloyRenderer
         int next = LooseStagingBind(p, in b);
         check.Expect(next == 0, $"the first bind of a new frame did not start the arena over ({next})");
 
-        VkArenaRewind();
         RustHost.cxrs_alloy_loose_remove(p.LooseDev, p.Loose);
         _frameSeq = frameWas;
-        _vkc.LooseChanges = changesWas; _vkc.LooseChangeNote = noteWas;
+        _vkc = keep;
         log.Info(check.Ok ? "AlloyRenderer.LooseStaging.SelfCheck: passed" : "AlloyRenderer.LooseStaging.SelfCheck: FAILED -- see above");
         return check.Ok;
     }

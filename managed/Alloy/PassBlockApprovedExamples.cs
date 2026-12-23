@@ -45,13 +45,18 @@ public sealed unsafe partial class AlloyRenderer
             PassBinds2(0, 0, 320, 240, 2);
             check.Expect(PassNoteOne().Contains("2 built/frame"), $"E11: a second view did not build one more (got \"{PassNoteOne()}\")");
 
+            // an arena of the check's own: the goldens' device closed the one it had when it went
             _frameSeq = 2;
+            VkColourState keep = _vkc;
+            _vkc = new VkColourState();
             VkArenaRewind();
             PassBinds2(0, 0, 640, 480, 1);
             int first = VkArenaPass();
             PassBinds2(0, 0, 640, 480, 1);
-            check.Expect(first >= 0 && VkArenaPass() == first, "E11: two binds of one view took two copies in the arena");
-            VkArenaRewind();
+            int second = VkArenaPass();
+            _vkc = keep;
+            check.Expect(first >= 0, "E11: the view's block was refused by an arena with room");
+            check.Expect(second == first, "E11: two binds of one view took two copies in the arena");
         }
 
         // Given a frame with a water mirror, a probe capture or a half-size pass
