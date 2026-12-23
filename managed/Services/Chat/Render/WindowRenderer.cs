@@ -473,9 +473,8 @@ public static partial class WindowRenderer
         if (tabs.Count == 1 && win.ShowDropRow && !win.ClickThrough)
         {
             float dy0 = win.TabsTop, dy1 = dy0 + win.WinTabBarH;
-            b.Rect(win.X, dy0, win.X + win.W, dy1, p.TabBar.r, p.TabBar.g, p.TabBar.b, 0.8f);
+            Backdrop(b, p, sk != null, win.X, dy0, win.X + win.W, dy1);
             b.Rect(win.X, dy0, win.X + win.W, dy1, p.TabActive.r, p.TabActive.g, p.TabActive.b, p.TabActive.a * HoverWash);
-            Outline(b, win.X, dy0, win.X + win.W, dy1, Border);
         }
 
         // [⚙], shown on hover (or settings open): at the tab row's right end, or with no tab row over the text on a
@@ -492,8 +491,7 @@ public static partial class WindowRenderer
                 float room = gx0 - win.X - 3f * win.WinPad;
                 float nw = name.Length > 0 ? System.Math.Min(UiText.Measure(chrome, name), room) : 0f;
                 float cx0 = nw > 0f ? gx0 - nw - win.WinPad : gx0, cx1 = gear ? gx1 : gx0 + win.WinPad;
-                b.Rect(cx0, gy0, cx1, gy1, p.TabBar.r, p.TabBar.g, p.TabBar.b, 0.8f);
-                Outline(b, cx0, gy0, cx1, gy1, Border, 0.7f);
+                Backdrop(b, p, sk != null, cx0, gy0, cx1, gy1);
                 if (nw > 0f) UiText.Draw(b, chrome, name, cx0 + win.WinPad, gearBase, p.TabTextRgb, cx0 + win.WinPad + nw);
             }
             if (gear)
@@ -604,6 +602,15 @@ public static partial class WindowRenderer
             Skin = art ? new[] { new SkinCmd(NativeChrome.ButtonOn, x, y, x + w, y + h, ArtWhite) }
                        : System.Array.Empty<SkinCmd>(),
         };
+    }
+
+    /// <summary>A box over the message text that keeps what is drawn on it readable: the header's colour in the flat look,
+    /// in the native one near black with a faint bronze edge, like the game's own window art.</summary>
+    private static void Backdrop(VertexBatch b, in Pal p, bool native, float x0, float y0, float x1, float y1)
+    {
+        if (native) b.Rect(x0, y0, x1, y1, 0f, 0f, 0f, 0.7f);
+        else b.Rect(x0, y0, x1, y1, p.TabBar.r, p.TabBar.g, p.TabBar.b, 0.8f);
+        Outline(b, x0, y0, x1, y1, native ? GripRgb : Border, native ? 0.3f : 0.7f);
     }
 
     /// <summary>The grab bar over the tab row, from the window's top to <paramref name="bottom"/>: a raised full-width

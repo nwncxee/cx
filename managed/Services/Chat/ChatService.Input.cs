@@ -150,7 +150,8 @@ public sealed unsafe partial class ChatService
                 break;
             }
             src.MouseUp(x, y);
-            src.Dirty = true;
+            _anyTabDrag = false;
+            DirtyAll();   // every window drew its header as a drop target
             SaveConfig(); Rebuild();
             return true;
         }
