@@ -402,6 +402,9 @@ rules:
   writes no per-sample mask: its edges cover every sample its cut keeps, rather than the mask's dithered ones.
 - The stock helpers the stand-ins supply (`NoiseSimplex2D`/`3D`, `Random`, …) are Alloy's own, with the same
   contract but not the same values. A stage that includes the engine's own file gets the engine's.
+- A map a material leaves out, or names and no resource holds, has `textureNBound` 0 and reads opaque black. The engine
+  leaves whatever texture the draw before put on that unit. A stage that discards and reads one channel of
+  `texUnit1`..`texUnit5` without naming its `textureNBound` reads white there instead, so a missing mask cuts nothing.
 - A vertex half reads `texUnit0`..`texUnit10`. The probe and noise units reach the fragment half only.
 
 **On a GUI part.** A pair on a model in a GUI scene, such as a character panel's doll, runs one of three ways:

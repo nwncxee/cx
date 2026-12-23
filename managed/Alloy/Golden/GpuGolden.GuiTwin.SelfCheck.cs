@@ -13,12 +13,12 @@ internal static unsafe partial class GpuGolden
 {
     /// <summary>A hand-written stage of the shape a dye shader has: a palette pick off a row of its atlas on
     /// <c>texUnit8</c>, the baked texel without one, a glow edit after <c>ApplyStandardShader</c>, and a self-illumination
-    /// term set ahead of it under <c>CX_SELFILLUM</c>.</summary>
+    /// term set ahead of it under <c>CX_SELFILLUM</c>. It cuts on the red of <c>texUnit1</c> without asking whether a map is there.</summary>
     private const string GuiTwinStage =
         "#define SHADER_TYPE 2\n#define LIGHTING 1\n#include \"inc_standard\"\n"
       + "uniform float pick; uniform float glow; uniform float illum;\nuniform lowp int texture8Bound;\nuniform sampler2D texUnit1;\nuniform sampler2D texUnit8;\n"
       + "void main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
-      + "    if (texture2D(texUnit1, vTexCoords.xy).a < 0.2) discard;\n"
+      + "    if (texture2D(texUnit1, vTexCoords.xy).r < 0.2) discard;\n"
       + "    vec3 display = RevertColorSpace(FragmentColor.rgb);\n"
       + "    if (pick >= 0.0) display = texture8Bound != 0 ? texelFetch(texUnit8, ivec2(0, int(pick)), 0).rgb : vec3(1.0, 0.0, 1.0);\n"
       + "    FragmentColor.rgb = ApplyColorSpace(display);\n"
@@ -29,7 +29,7 @@ internal static unsafe partial class GpuGolden
     /// <summary>One case: the object's values (null = its row is gone), the slot mask, and the colour worked out by
     /// hand from the three textures below.</summary>
     private readonly record struct GuiTwinCase(string What, string? Pick, string? Glow, int Slots, byte R, byte G, byte B, bool Due = false,
-                                               string? Illum = null);
+                                               string? Illum = null, bool Cut = false);
 
     /// <summary>Content draws through the whole GUI flush into an image: the stage translated into the GUI's program, its
     /// row off the live table and its maps bound by unit. Oracle: three hand-written textures and the colours above.</summary>
@@ -48,6 +48,9 @@ internal static unsafe partial class GpuGolden
             new("the slot mask reaches texture8Bound", "1", null, 0, 255, 0, 255),
             // a real recipe slot with no material behind it: its due fill states nothing, so pick falls to its default, 0
             new("a row due a fill is filled by the flush, with no world frame to do it", "1", null, palBit, 9, 9, 9, Due: true),
+            // every case above cuts on a map that is not there, which cuts nothing
+            new("a black map that is there cuts", "1", null, palBit | AlloyRenderer.SlotBit(0), 0, 0, 0, Cut: true),
+            new("a map with no flag is still read", "1", null, palBit, 0, 0, 0, Cut: true),
         ];
         const int Side = 4;
         // the opposite of the stage's own declaration order: the twin reads the lanes the rows were laid out with
@@ -65,6 +68,7 @@ internal static unsafe partial class GpuGolden
         uint baked = GuiTwinTexture(vk, [200, 0, 0, 255], 1, "baked");
         uint atlas = GuiTwinTexture(vk, [9, 9, 9, 255, 0, 64, 0, 255, 0, 0, 64, 255], 3, "atlas");
         uint decoy = GuiTwinTexture(vk, [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255], 3, "decoy");
+        uint black = GuiTwinTexture(vk, [0, 0, 0, 255, 0, 0, 0, 255], 2, "black");
         int w = Side * cases.Length;
         ImageId target = PostImage(vk, Format.Rgba8, w, Side, ImageUse.ColorTarget | ImageUse.CopySrc, "golden gui twin");
         BufferId rb = vk.CreateBuffer(new BufferDesc(w * Side * 4, BufferUse.CopyDst | BufferUse.CopySrc, MemoryKind.Device, "golden gui twin read"));
@@ -94,6 +98,7 @@ internal static unsafe partial class GpuGolden
             con = default;
             con.Row = rows[i];
             con.Slots = c.Slots;
+            if (c.Cut) con.Maps[0] = (int)black;
             con.Maps[7] = (int)atlas;
             con.Maps[8] = (int)decoy;
         }
