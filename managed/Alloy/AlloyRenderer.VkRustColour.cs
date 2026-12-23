@@ -51,7 +51,7 @@ public sealed unsafe partial class AlloyRenderer
         t.Ssbo[(int)VkSsboKind.Zero] = new BufferBinding(RustAnySlot, s.ZeroSsbo);
         if (pass >= 0) t.Ubo[(int)VkUboKind.Pass] = new BufferBinding(RustAnySlot, s.Arena, pass, PassBytes);
         if (engine >= 0) t.Ubo[(int)VkUboKind.Engine] = new BufferBinding(RustAnySlot, s.Arena, engine, EngineBytes);
-        if ((r.Ubo & 1u << (int)VkUboKind.ProbeSh) != 0 && VkProbeSh(RustAnySlot) is { } sh) t.Ubo[(int)VkUboKind.ProbeSh] = sh;
+        if ((r.Ubo & 1u << (int)VkUboKind.ProbeSh) != 0 && VkProbeSh(UboSlots.ProbeSh) is { } sh) t.Ubo[(int)VkUboKind.ProbeSh] = sh;
         t.Ubo[(int)VkUboKind.Impulses] = new BufferBinding(RustAnySlot, s.Impulses);
         t.Ubo[(int)VkUboKind.Sky] = new BufferBinding(RustAnySlot, s.Sky);
         if ((r.Ubo & 1u << (int)VkUboKind.Fluid) != 0)
