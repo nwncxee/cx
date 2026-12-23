@@ -3,14 +3,16 @@
 //!
 //! **Thread:** every export is the game thread's.
 
-use cx_alloy::colour::{COLOUR, FrameBinds, PlanEntry};
 use cx_alloy::colour::declared::Reads;
+use cx_alloy::colour::plan::{class, own_sampled};
 use cx_alloy::colour::program::register;
+use cx_alloy::colour::{COLOUR, FrameBinds, Names, Own, PlanEntry};
 use cx_alloy::frame::arena::ArenaHead;
 use cx_alloy::programs::source::on_game_thread;
 use cx_vk::Device;
+use cx_vk::types::ImageBinding;
 
-use super::pass::dev_in;
+use super::pass::{dev_in, slice_in};
 
 /// Registers program `handle` of the table (`cxrs_prog_get`, a content pair's) with the plan of its declarations
 /// (`cx_alloy::colour::program::register`). Its handle here, or 0 when refused: not held on `dev`, or no vertex stage.
@@ -21,6 +23,41 @@ use super::pass::dev_in;
 pub unsafe extern "C" fn cxrs_alloy_colour_prog_add(dev: *const Device, handle: u64) -> u64 {
     let Some(d) = (unsafe { dev_in(dev) }) else { return 0 };
     if on_game_thread() { register(d, handle) } else { 0 }
+}
+
+/// The sampled bindings of a draw that are its own (`cx_alloy::colour::plan::own_sampled`, which every record resolves
+/// by), in the plan's order: `own` by slot, then the textures it names in `units`. How many were written to `out`, which
+/// holds `cap`. For the self-checks, whose device records nothing.
+///
+/// # Safety
+/// `plan`, `units` and `own` are null or valid for their counts, and `out` for `cap` writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_colour_own(
+    plan: *const PlanEntry,
+    n_plan: usize,
+    units: *const i32,
+    n_units: usize,
+    own: *const ImageBinding,
+    n_own: usize,
+    out: *mut ImageBinding,
+    cap: usize,
+) -> usize {
+    if !on_game_thread() {
+        return 0;
+    }
+    let (plan, units, sampled) = unsafe {
+        (slice_in(plan, n_plan).unwrap_or(&[]), slice_in(units, n_units).unwrap_or(&[]), slice_in(own, n_own).unwrap_or(&[]))
+    };
+    let own = Own { sampled, names: Some(Names { units, frame: 0 }), ..Own::default() };
+    let mut n = 0;
+    for b in plan.iter().filter(|e| e.class == class::SAMPLED).filter_map(|e| own_sampled(e, &own)) {
+        if n >= cap || out.is_null() {
+            break;
+        }
+        unsafe { out.add(n).write(b) };
+        n += 1;
+    }
+    n
 }
 
 /// Removes program `h`, destroying its pipelines. 1 when it was registered on `dev`.
@@ -54,6 +91,20 @@ mod tests {
     fn bad_pointers_are_refused() {
         assert_eq!(unsafe { cxrs_alloy_colour_prog_add(core::ptr::null(), 1) }, 0);
         assert_eq!(unsafe { cxrs_alloy_colour_prog_remove(core::ptr::null(), 1) }, 0);
+    }
+
+    #[test]
+    fn a_draws_own_bindings_stop_at_the_room_given() {
+        let entry = |binding, class| PlanEntry { binding, class, kind: 34, ..PlanEntry::default() };
+        let plan = [entry(3, class::UBO), entry(3, class::SAMPLED), entry(4, class::SAMPLED), entry(5, class::SAMPLED)];
+        let own = [5, 3].map(|slot| ImageBinding { slot, image: cx_vk::types::ImageId(slot), ..ImageBinding::default() });
+        let mut out = [ImageBinding::default(); 2];
+        let mut run = |cap, plan: *const PlanEntry| unsafe {
+            cxrs_alloy_colour_own(plan, 4, core::ptr::null(), 0, own.as_ptr(), 2, out.as_mut_ptr(), cap)
+        };
+        assert_eq!((run(1, plan.as_ptr()), run(0, plan.as_ptr()), run(2, core::ptr::null())), (1, 0, 0));
+        assert_eq!(run(2, plan.as_ptr()), 2);
+        assert_eq!(out, [own[1], own[0]], "in the plan's order");
     }
 
     #[test]

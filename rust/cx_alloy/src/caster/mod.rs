@@ -240,6 +240,7 @@ impl CasterState {
                                         sampled: slice(input.sampled, bind.own_at, bind.own_n),
                                         images: slice(input.images, bind.images_at, bind.images_n),
                                         storage: &views,
+                                        names: None,
                                     };
                                     let loose = staged(f.arena, bind.loose_at, bind.loose_len);
                                     plan::resolve(p.plan(), &fb, loose, &own, &mut set).is_ok()
@@ -289,7 +290,7 @@ impl CasterState {
                         offset: i64::from(cut) * i64::from(f.cut_stride),
                         bytes: i64::from(loose_bytes),
                     });
-                    let own = Own { sampled: &[], images: &[], storage: &views };
+                    let own = Own { storage: &views, ..Own::default() };
                     if !colours.prog(dev, prog).is_some_and(|p| plan::resolve(p.plan(), &fb, loose, &own, &mut set).is_ok()) {
                         skipped += 1;
                         continue;

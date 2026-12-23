@@ -83,7 +83,7 @@ public sealed unsafe partial class AlloyRenderer
 
         if (r.Images != 0) VkRustDecalImages(ref t, s);
 
-        // the per-draw kinds (a unit, the diffuse, a name) are each draw's own (VkRustOwn), never the frame's
+        // the per-draw kinds (a unit, the diffuse, a name) are each draw's own, never the frame's
         ulong frame = r.Sampled & ~(1ul << (int)VkSampledKind.StandIn | 1ul << (int)VkSampledKind.TexUnit
                                     | 1ul << (int)VkSampledKind.Diffuse | 1ul << (int)VkSampledKind.CustomName);
         for (int k = 0; frame != 0; k++, frame >>= 1)
@@ -99,12 +99,11 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary><see cref="VkStandInKind"/>'s count, the stand-ins <see cref="RustAlloyFrameBinds"/> carries.</summary>
     private const int RustStandIns = (int)VkStandInKind.Tex3D + 1;
 
-    /// <summary>One draw's own bindings by <paramref name="p"/>'s plan, appended at <paramref name="ns"/> and
-    /// <paramref name="ni"/>: a hosted stage's images, then the per-draw sampler kinds that are live --
-    /// <paramref name="tex"/> the diffuse, <paramref name="extra"/> the engine units (unit 1 first), a name's page.
-    /// What <see cref="VkBindSet"/> takes ahead of the frame's; the caller leaves room for the whole plan in each list.</summary>
-    private static void VkRustOwn(VkProg p, VkColourState s, int tex, ReadOnlySpan<int> extra,
-                                  Span<ImageBinding> sampled, ref int ns, Span<ImageBinding> images, ref int ni)
+    /// <summary>One draw's own images by <paramref name="p"/>'s plan, appended at <paramref name="ns"/> and
+    /// <paramref name="ni"/>: a hosted stage's, then the lightmap pages and weather maps it takes by name. Its textures go
+    /// as the engine's names, which Rust looks up. What <see cref="VkBindSet"/> takes ahead of the frame's; the caller
+    /// leaves room for the whole plan in each list.</summary>
+    private static void VkRustOwn(VkProg p, VkColourState s, Span<ImageBinding> sampled, ref int ns, Span<ImageBinding> images, ref int ni)
     {
         bool hasStage = p.StageBinds.Length > 0;
         foreach (ref readonly RustAlloyPlanEntry e in p.Plan.AsSpan())
@@ -116,8 +115,8 @@ public sealed unsafe partial class AlloyRenderer
                 if (stored) images[ni++] = st;
                 else sampled[ns++] = st;
             }
-            else if (!stored && (VkSampledKind)e.Kind is VkSampledKind.TexUnit or VkSampledKind.Diffuse or VkSampledKind.CustomName
-                     && VkSampledLive(in e, p.Opaques, s, tex, extra, out ImageBinding b))
+            else if (!stored && (VkSampledKind)e.Kind == VkSampledKind.CustomName
+                     && VkSampledLive(in e, p.Opaques, s, 0, default, out ImageBinding b))
                 sampled[ns++] = b;
         }
     }

@@ -33,8 +33,8 @@ public sealed unsafe partial class AlloyRenderer
         VkRustDecalImages(ref t, s);
         if (!s.Palette.IsNull) t.Sampled[(int)VkSampledKind.PltPal] = new ImageBinding(RustAnySlot, s.Palette);
         int noise = FrameSnapshot.Noise;
-        if (noise != 0 && !VkTextures.Image(noise).IsNull)
-            t.Sampled[(int)VkSampledKind.TexUnitNoise] = new ImageBinding(RustAnySlot, VkTextures.Image(noise), VkTextures.SamplerId(noise));
+        if (noise != 0 && VkTextures.Image(noise) is { IsNull: false } grain)
+            t.Sampled[(int)VkSampledKind.TexUnitNoise] = new ImageBinding(RustAnySlot, grain, VkTextures.SamplerId(noise));
         for (int k = 0; k < RustStandIns; k++) t.StandIn[k] = VkStandInOf((VkStandInKind)k, RustAnySlot, s);
         t.Shadow = s.Shadow;
     }

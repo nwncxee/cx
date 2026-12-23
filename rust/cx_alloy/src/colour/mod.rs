@@ -13,7 +13,7 @@
 //! - **Frame resources.** The images and buffers a frame binds by kind live in C# subsystems not yet ported (the
 //!   shadow maps, the probe, water, fluid, the lightmap pages). The shim fills [`FrameBinds`] once per pass call
 //!   with the kinds that call's programs read (`AlloyRenderer.VkRustBinds`), and resolves what only a draw knows
-//!   (its engine texture units, its diffuse, a page by name, a hosted stage's images) into the draw's [`Own`]
+//!   (its textures by the engine's name, a page by name, a hosted stage's images) into the draw's [`Own`]
 //!   lists. Both cross with the one record call: no crossing per draw.
 //! - **Arena.** The bytes, the buffer and its rules are Rust's ([`crate::frame::arena`]); the shim's own fills append to
 //!   it too, through the head it is lent. A record names where the range it uploads starts, and stages past it.
@@ -36,7 +36,7 @@
 //!
 //! The shim's side (`AlloyRenderer.VkRustColour.cs`): `VkRustProg` registers each program it draws with,
 //! [`Reads`] or'ed over the call's programs say what it reads, `VkRustStage` stages the pass and engine blocks before the
-//! arena is lent, `VkRustBinds` fills [`FrameBinds`] and `VkRustOwn` lists a draw's own images. The bridge hands
+//! arena is lent, `VkRustBinds` fills [`FrameBinds`] and `VkRustOwn` lists a draw's own images (its textures go as names). The bridge hands
 //! a record the arena's end as it was before staging, where the record's upload starts.
 //!
 //! **Porting the layered caster loop** (`CasterPass.Vk.cs` `VkDrawLayered`/`VkCastBind`): one render pass per
@@ -62,7 +62,7 @@ mod tests;
 pub use crate::frame::arena::Arena;
 pub use declared::Reads;
 pub use draw::{Draw, Recorder};
-pub use plan::{FrameBinds, Missing, Own, PlanEntry, SetScratch};
+pub use plan::{FrameBinds, Missing, Names, Own, PlanEntry, SetScratch};
 pub use program::{COLOUR, ColourState, PipeState, ProgHandle};
 
 use cx_vk::types::BlendFactor;

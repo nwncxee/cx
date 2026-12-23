@@ -139,9 +139,8 @@ public sealed unsafe partial class AlloyRenderer
         var own = new ImageBinding[VkBackend.SampledSlots];
         var img = new ImageBinding[VkBackend.ImageSlots];
         int no = 0, ni = 0;
-        Span<int> tex = _skTex[0];
-        VkRustOwn(p, _vkc, tex[0], tex[1..], own, ref no, img, ref ni);
-        r.To.Say("own", name, OracleBinds(r, default, default, own.AsSpan(0, no), img.AsSpan(0, ni)));
+        VkRustOwn(p, _vkc, own, ref no, img, ref ni);
+        r.To.Say("own", name, OracleBinds(r, default, default, OracleOwn(p, own.AsSpan(0, no), _skTex[0]), img.AsSpan(0, ni)));
     }
 
     // --- a native stage: its images, its passes, and a sky that reads them
@@ -294,6 +293,12 @@ public sealed unsafe partial class AlloyRenderer
             OracleWorldBind(r, $"unlit, {what}", unlit, tex);
             OracleWorldBind(r, $"lit, {what}", lit, tex);
         }
+        // a frame's image that is not there leaves its reader the stand-in, never a null image
+        static bool Live(VkSampledKind k) => VkSampledLive(new RustAlloyPlanEntry { Class = RustAlloyPlanEntry.Sampled, Kind = (byte)k }, [], _vkc, 0, default, out _);
+        r.To.Check.Expect(Live(VkSampledKind.TexUnitNoise) && Live(VkSampledKind.LightRec), "the frame's noise and light record are bound while they are there");
+        pins.Hold(HeldInputs.S.Noise, v => HeldInputs.S.Noise = v, OracleTexParked);
+        pins.Hold(_vkdef.LightRec, v => _vkdef.LightRec = v, default);
+        r.To.Check.Expect(!Live(VkSampledKind.TexUnitNoise) && !Live(VkSampledKind.LightRec), "a noise texture that waits, and a light record nothing wrote, are not");
     }
 
     // --- the arena

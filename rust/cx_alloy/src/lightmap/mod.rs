@@ -29,7 +29,7 @@ use cx_vk::types::{
     StoreOp, Topology, VertexLayoutId, Wrap,
 };
 
-use crate::colour::{Arena, ColourState, Draw, FrameBinds, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
+use crate::colour::{Arena, ColourState, Draw, FrameBinds, Names, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
 use crate::device::{PassDevice, Program, ProgramKind};
 use crate::{encoded, status};
 
@@ -675,7 +675,7 @@ impl LightmapState {
             }
         };
         let mut set = SetScratch::default();
-        let own = Own { sampled: input.own, images: &[], storage: &[] };
+        let own = Own { sampled: input.own, names: Some(Names { units: &[], frame: dev.frame() }), ..Own::default() };
         if plan::resolve(p.plan(), input.binds, loose, &own, &mut set).is_err() {
             out.status = status::FAILED;
             return;

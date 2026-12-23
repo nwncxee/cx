@@ -129,7 +129,7 @@ mod tests {
     #[test]
     fn the_mirrors_have_their_sizes() {
         assert_eq!(cxrs_alloy_sky_abi_size(0), 32);
-        assert_eq!(cxrs_alloy_sky_abi_size(1), 64);
+        assert_eq!(cxrs_alloy_sky_abi_size(1), 104);
         assert_eq!(cxrs_alloy_sky_abi_size(2), 16);
         assert_eq!(cxrs_alloy_sky_abi_size(3), 48);
         assert_eq!(cxrs_alloy_sky_abi_size(4), 0);

@@ -23,7 +23,7 @@ use cx_vk::types::{
     RasterState, Rect, Topology, VertexLayoutId,
 };
 
-use crate::colour::{self, Arena, ColourState, Draw, FrameBinds, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
+use crate::colour::{self, Arena, ColourState, Draw, FrameBinds, Names, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
 use crate::device::PassDevice;
 use crate::{encoded, status};
 
@@ -258,7 +258,9 @@ pub struct WorldBind {
     pub light_rec: u8,
     /// [`flags`]
     pub flags: u8,
-    pub _pad: [u8; 6],
+    pub _pad: [u8; 2],
+    /// The engine's name of its draws' diffuse, for a program that samples it bound; 0 for none.
+    pub tex: i32,
 }
 
 /// The per-batch push the colour programs read (C# `VkBatchPush`, in the order of the translator's push block).
@@ -424,6 +426,7 @@ impl WorldState {
         }
         let (pipes, firsts) = (&self.pipes, &mut self.firsts);
         let colours = &*colours;
+        let frame = dev.frame();
         let mut fb = *input.frame_binds;
         let zero = BufferBinding { slot: 0, buffer: fb.ubo[plan::ubo::ZERO as usize].buffer, offset: 0, bytes: 0 };
         let mut set = SetScratch::default();
@@ -472,6 +475,7 @@ impl WorldState {
                             sampled: slice(input.sampled, bind.own_at, bind.own_n),
                             images: slice(input.images, bind.images_at, bind.images_n),
                             storage: slice(input.storage, bind.storage_at, bind.storage_n),
+                            names: Some(Names { units: core::slice::from_ref(&bind.tex), frame }),
                         };
                         let loose = staged(arena, bind.loose_at, bind.loose_len);
                         plan::resolve(p.plan(), &fb, loose, &own, &mut set).is_ok()

@@ -1192,7 +1192,7 @@ public sealed unsafe partial class AlloyRenderer
                 break;
             case VkSampledKind.TexUnitNoise:
                 int noise = FrameSnapshot.Noise;
-                if (noise != 0) return VkHit(out b, new ImageBinding(e.Binding, VkTextures.Image(noise), VkTextures.SamplerId(noise)));
+                if (noise != 0 && VkTextures.Image(noise) is { IsNull: false } grain) return VkHit(out b, new ImageBinding(e.Binding, grain, VkTextures.SamplerId(noise)));
                 break;
             case VkSampledKind.Diffuse:
                 if (tex != 0 && !VkTextures.Image(tex).IsNull)
@@ -1221,7 +1221,7 @@ public sealed unsafe partial class AlloyRenderer
                     return VkHit(out b, new ImageBinding(e.Binding, cubeDyn, shadow ? s.Shadow : s.Raw));
                 break;
             case VkSampledKind.LightRec:
-                if (s.LightRec) return VkHit(out b, new ImageBinding(e.Binding, _vkdef.LightRec));
+                if (s.LightRec && !_vkdef.LightRec.IsNull) return VkHit(out b, new ImageBinding(e.Binding, _vkdef.LightRec));
                 break;
             case VkSampledKind.LightVol:
                 if (_vkLightVol.FrameMap.W > 0f && !_vkLightVol.Image.IsNull) return VkHit(out b, new ImageBinding(e.Binding, _vkLightVol.Image, s.Linear));

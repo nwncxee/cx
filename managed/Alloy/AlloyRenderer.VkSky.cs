@@ -91,8 +91,8 @@ public sealed unsafe partial class AlloyRenderer
             VkRustRoom(ref k.Images, ni + p.Plan.Length);
             d.OwnAt = no;
             d.ImagesAt = ni;
-            Span<int> tex = _skTex[i];
-            VkRustOwn(p, s, tex[0], tex[1..], k.Own, ref no, k.Images, ref ni);
+            d.Tex = _skTex[i];
+            VkRustOwn(p, s, k.Own, ref no, k.Images, ref ni);
             d.OwnN = no - d.OwnAt;
             d.ImagesN = ni - d.ImagesAt;
             reads.Add(in p.Reads);

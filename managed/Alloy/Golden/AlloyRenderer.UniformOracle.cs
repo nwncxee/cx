@@ -439,19 +439,37 @@ public sealed unsafe partial class AlloyRenderer
         OracleSet(r, name, cl => VkBindSet(cl, p, s, r.Loose, r.Pass, s.Slots, tex, extra: [OracleTexB, 0, OracleTexParked, OracleTexNone]));
         VkWorldBegin(WorldKindGbuf);
         VkWorldBind(_vkWorld, s, p, p.Rust, tex, in vp, r.Viewport, OracleNear, OracleFar);
-        OracleWorldLast(r, name);
+        OracleWorldLast(r, name, p);
         _vkWorld.Collecting = false;
     }
 
     /// <summary>The last bind the world pass gathered: the offsets and flags it hands Rust, and the program's own images.</summary>
-    private static void OracleWorldLast(OracleRun r, string name)
+    private static void OracleWorldLast(OracleRun r, string name, VkProg p)
     {
         VkWorldState w = _vkWorld;
         ref RustAlloyWorldBind d = ref w.Binds[w.NBinds - 1];
         r.To.Check.Expect(d.LooseAt == r.Loose && d.LooseLen == r.LooseLen && d.PassAt == r.Pass && (d.EngineAt < 0 || d.EngineAt == _vkc.EngineAt),
                           $"{name}: the world pass is handed the blocks the bind staged");
         r.To.Say("own", name, string.Create(CultureInfo.InvariantCulture, $"flags {d.Flags}{(d.LightRec != 0 ? " light-record" : "")}{(d.PassAt >= 0 ? " PASS" : "")}{(d.EngineAt >= 0 ? " ENGINE" : "")}: ")
-            + OracleBinds(r, default, w.Storage.AsSpan(d.StorageAt, d.StorageN), w.Sampled.AsSpan(d.OwnAt, d.OwnN), w.Images.AsSpan(d.ImagesAt, d.ImagesN)));
+            + OracleBinds(r, default, w.Storage.AsSpan(d.StorageAt, d.StorageN), OracleOwn(p, w.Sampled.AsSpan(d.OwnAt, d.OwnN), [d.Tex]), w.Images.AsSpan(d.ImagesAt, d.ImagesN)));
+    }
+
+    /// <summary>A draw's own images as Rust binds them: what the shim listed (<paramref name="own"/>, the caller's before
+    /// what <see cref="VkRustOwn"/> adds) with the textures <paramref name="units"/> names, each at its place in
+    /// <paramref name="p"/>'s plan.</summary>
+    private static ImageBinding[] OracleOwn(VkProg p, ReadOnlySpan<ImageBinding> own, ReadOnlySpan<int> units)
+    {
+        var all = new ImageBinding[p.Plan.Length];
+        int n, listed = 0, images = 0;
+        VkRustOwn(p, _vkc, all, ref listed, new ImageBinding[p.Plan.Length], ref images);
+        ReadOnlySpan<ImageBinding> callers = own[..Math.Max(own.Length - listed, 0)];
+        fixed (RustAlloyPlanEntry* pe = p.Plan)
+        fixed (int* pu = units)
+        fixed (ImageBinding* po = own, pa = all)
+            n = (int)RustHost.cxrs_alloy_colour_own(pe, (nuint)p.Plan.Length, pu, (nuint)units.Length, po, (nuint)own.Length, pa, (nuint)all.Length);
+        var list = new List<ImageBinding>(callers.ToArray());
+        foreach (ImageBinding b in all.AsSpan(0, n)) if (!callers.Contains(b)) list.Add(b);
+        return [.. list];
     }
 
     /// <summary>The frame's resources by kind, as every pass recorded in Rust is handed them.</summary>

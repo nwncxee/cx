@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using CX.Alloy;
 using CX.Rhi;
 
 namespace CX.Framework;
@@ -20,9 +21,9 @@ internal struct RustAlloySkyPassFrame
     private byte _pad;
 }
 
-/// <summary>One staged dome, matching <c>cx_alloy::sky::SkyDome</c> (64 bytes): its program (<c>VkProg.Rust</c>, 0 for
+/// <summary>One staged dome, matching <c>cx_alloy::sky::SkyDome</c> (104 bytes): its program (<c>VkProg.Rust</c>, 0 for
 /// none), the format's layout and vertices, the engine blend indices, its draw, and where its loose block and own
-/// images sit in the call's lists.</summary>
+/// images sit in the call's lists, and the engine's names of its textures.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloySkyDome
 {
@@ -33,7 +34,7 @@ internal struct RustAlloySkyDome
     private byte _p0, _p1;
     public int DrawBase, Count, FirstIndex, BaseVertex;
     public int BlockAt, BlockLen, OwnAt, OwnN, ImagesAt, ImagesN;
-    private int _p2;
+    public SkyTexUnits Tex;
 }
 
 /// <summary>What a sky record answers, matching <c>cx_alloy::sky::SkyOut</c> (16 bytes).</summary>

@@ -169,7 +169,7 @@ public sealed unsafe partial class AlloyRenderer
             s.Own[no++] = new ImageBinding(CubeUnit, cubes, vc.Shadow);
             s.Own[no++] = new ImageBinding(TextureSlots.LocalShadowRaw, cubes, vc.Raw);
         }
-        VkRustOwn(p, vc, 0, default, s.Own, ref no, s.Images, ref ni);
+        VkRustOwn(p, vc, s.Own, ref no, s.Images, ref ni);
         var f = new RustAlloyLightmapBakeFrame
         {
             Prog = p.Rust, Index = MeshArena.VkEbo, Step = step, BandX = bandX,

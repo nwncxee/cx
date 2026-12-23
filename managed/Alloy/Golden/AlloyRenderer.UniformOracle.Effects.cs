@@ -41,7 +41,7 @@ public sealed unsafe partial class AlloyRenderer
             r.Pass = d.PassAt;
             r.To.Check.Expect(d.PassAt < 0 || d.PassAt == _vkc.PassAt, $"{name}: a bind names the frame's pass block");
             r.To.Say("own", name, string.Create(CultureInfo.InvariantCulture, $"block {k + 1}, flags {d.Flags}{(d.PassAt >= 0 ? " PASS" : "")}{(d.EngineAt >= 0 ? " ENGINE" : "")}: ")
-                + OracleBinds(r, default, w.Storage.AsSpan(d.StorageAt, d.StorageN), w.Sampled.AsSpan(d.OwnAt, d.OwnN), w.Images.AsSpan(d.ImagesAt, d.ImagesN)));
+                + OracleBinds(r, default, w.Storage.AsSpan(d.StorageAt, d.StorageN), OracleOwn(p, w.Sampled.AsSpan(d.OwnAt, d.OwnN), [d.Tex]), w.Images.AsSpan(d.ImagesAt, d.ImagesN)));
         }
         w.Collecting = false;
     }

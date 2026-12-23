@@ -950,3 +950,27 @@ fn every_kind_is_said_live_under_a_bit_of_its_own_the_fluid_pair_included() {
     }
     assert_eq!(s.live, live_bit(kind::FLUID_WATER) | live_bit(kind::FLUID_FALLS), "the waterfalls are said after the fluid water");
 }
+
+#[test]
+fn a_bind_names_its_diffuse() {
+    use cx_host::services::alloy::owned_textures::{vk_get_meta, vk_seat_synthetic, vk_unpark_synthetic};
+    let _serial = TEST_SERIAL.lock();
+    const GL: u32 = 0x7B00_0001;
+    let dev = FakeDevice::new(1);
+    dev.s.borrow_mut().frame = 88;
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "water");
+    let mut batches = [batch(0, 0, 1, targets::FORWARD), batch(1, 1, 1, targets::FORWARD)];
+    vk_seat_synthetic(GL, 610);
+    let r = run(&mut s, &mut c, &dev, &frame(), &mut batches, &[WorldBind { tex: GL as i32, ..bind(h) }, bind(h)]);
+    let drawn = vk_get_meta(GL).unwrap().drawn;
+    vk_unpark_synthetic(GL);
+    let seen: Vec<_> = cmds(&r.words)
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::BindSet { sampled, .. } => Some(sampled[1].image),
+            _ => None,
+        })
+        .collect();
+    assert_eq!((seen, drawn), (vec![ImageId(610), STAND_IN], 88), "its texture, marked drawn in the device's frame");
+}

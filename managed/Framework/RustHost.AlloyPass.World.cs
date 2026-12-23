@@ -34,14 +34,16 @@ internal struct RustAlloyWorldFrame
 
 /// <summary>One program bind of the world pass, matching <c>cx_alloy::world::WorldBind</c> (56 bytes): the program
 /// (<c>VkProg.Rust</c>), its loose, pass and engine blocks staged in the arena (-1: none), its own images and storage
-/// buffers in the call's lists, whether it reads the deferred walk's record, and what its program writes (<c>cx_alloy::world::flags</c>).</summary>
+/// buffers in the call's lists, whether it reads the deferred walk's record, what its program writes
+/// (<c>cx_alloy::world::flags</c>), and the engine's name of its draws' diffuse.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyWorldBind
 {
     public ulong Prog;
     public int LooseAt, LooseLen, PassAt, EngineAt, OwnAt, OwnN, ImagesAt, ImagesN, StorageAt, StorageN;
     public byte LightRec, Flags;
-    private byte _p0, _p1, _p2, _p3, _p4, _p5;
+    private byte _p0, _p1;
+    public int Tex;
 }
 
 /// <summary>The per-batch push the colour programs read, matching <c>cx_alloy::world::WorldPush</c> (32 bytes) and the

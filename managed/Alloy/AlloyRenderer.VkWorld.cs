@@ -164,12 +164,12 @@ public sealed unsafe partial class AlloyRenderer
         {
             Prog = prog, LooseAt = loose, LooseLen = p.Block.Length, PassAt = pass,
             EngineAt = p.ReadsEngine ? VkEngine() : -1, OwnAt = w.NSampled, ImagesAt = w.NImages,
-            LightRec = s.LightRec ? (byte)1 : (byte)0,
+            LightRec = s.LightRec ? (byte)1 : (byte)0, Tex = tex,
             Flags = (byte)((p.Deferred ? WorldFlagDeferred : 0) | (p.Refl ? WorldFlagRefl : 0)
                            | (p.Id == ProgId.Lit ? WorldFlagProbeAlpha : 0)
                            | (p.Id == ProgId.LitOitFoliage ? WorldFlagOitFoliage : 0)),
         };
-        VkRustOwn(p, s, tex, default, w.Sampled, ref w.NSampled, w.Images, ref w.NImages);
+        VkRustOwn(p, s, w.Sampled, ref w.NSampled, w.Images, ref w.NImages);
         d.OwnN = w.NSampled - d.OwnAt;
         d.ImagesN = w.NImages - d.ImagesAt;
         w.Reads.Add(in p.Reads);
@@ -198,11 +198,11 @@ public sealed unsafe partial class AlloyRenderer
         {
             Prog = prog, LooseAt = loose, LooseLen = p.Block.Length, PassAt = pass,
             EngineAt = p.ReadsEngine ? VkEngine() : -1, OwnAt = w.NSampled, ImagesAt = w.NImages, StorageAt = w.NStorage,
-            StorageN = storage.Length, Flags = p.React ? WorldFlagReact : (byte)0,
+            StorageN = storage.Length, Tex = tex, Flags = p.React ? WorldFlagReact : (byte)0,
         };
         sampledOwn.CopyTo(w.Sampled.AsSpan(w.NSampled));
         w.NSampled += sampledOwn.Length;
-        VkRustOwn(p, s, tex, default, w.Sampled, ref w.NSampled, w.Images, ref w.NImages);
+        VkRustOwn(p, s, w.Sampled, ref w.NSampled, w.Images, ref w.NImages);
         d.OwnN = w.NSampled - d.OwnAt;
         d.ImagesN = w.NImages - d.ImagesAt;
         storage.CopyTo(w.Storage.AsSpan(w.NStorage));

@@ -2331,6 +2331,21 @@ pub fn vk_mark_drawn(gl: u32, has_dev: bool, frame: i64) -> (bool, u32, u32) {
     (true, e.image_id, e.handle)
 }
 
+/// The image and sampler a bound read of `gl` goes through, both 0 when it has no image to read. As
+/// [`vk_mark_drawn`] does, it marks the entry drawn in `frame`, and wanted when it is parked, which brings it back.
+pub fn vk_bound(gl: u32, frame: i64) -> (u32, u32) {
+    let mut g = host_lock().lock();
+    let Some(e) = g.vk.by_name.get_mut(gl) else {
+        return (0, 0);
+    };
+    e.drawn = frame;
+    if e.image_id == 0 {
+        e.wanted = 1;
+        return (0, 0);
+    }
+    (e.image_id, e.sampler_id)
+}
+
 pub fn vk_mark_held(gl: u32, frame: i64) {
     let mut g = host_lock().lock();
     if let Some(e) = g.vk.by_name.get_mut(gl) {

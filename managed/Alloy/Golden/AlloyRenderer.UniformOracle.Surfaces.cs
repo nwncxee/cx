@@ -156,8 +156,8 @@ public sealed unsafe partial class AlloyRenderer
             // the bake packs a pass block of its own, the first thing it takes of the arena
             int at = (from + _vkc.Align - 1) / _vkc.Align * _vkc.Align;
             r.To.Block($"{name}, pass", _vkc.ArenaBytes.Slice(at, PassBytes));
-            int own = (step == 0 ? 0 : 2) + lm.Bake!.Plan.Count(e => e.Class == RustAlloyPlanEntry.Sampled && (VkSampledKind)e.Kind is VkSampledKind.TexUnit or VkSampledKind.Diffuse or VkSampledKind.CustomName);
-            r.To.Say("own", name, OracleBinds(r, default, default, lm.Own.AsSpan(0, own), default));
+            int own = (step == 0 ? 0 : 2) + lm.Bake!.Plan.Count(e => e.Class == RustAlloyPlanEntry.Sampled && (VkSampledKind)e.Kind == VkSampledKind.CustomName);
+            r.To.Say("own", name, OracleBinds(r, default, default, OracleOwn(lm.Bake!, lm.Own.AsSpan(0, own), []), default));
         }
         r.To.Taps($"lightmap encode, {st.Name}", () => VkLmEncode(r.Cl, ref view, 3, 16, 32, 64, 48, 640));
         r.Cl.TakePending();

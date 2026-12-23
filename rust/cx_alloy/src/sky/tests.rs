@@ -200,3 +200,27 @@ fn a_frame_without_the_pass_block_sits_its_readers_out() {
     s.record(&mut c, &dev, &frame(), &input, &mut arena, &mut out);
     assert_eq!((out.status, out.sat_out, arena.used()), (status::IDLE, 1, 0), "nothing staged for a dome that sits out");
 }
+
+#[test]
+fn a_dome_names_its_diffuse_and_its_units() {
+    use cx_host::services::alloy::owned_textures::{vk_seat_synthetic, vk_unpark_synthetic};
+    let _serial = TEST_SERIAL.lock();
+    const GL: u32 = 0x7C00_0001;
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (SkyState::fresh(0), ColourState::fresh(0));
+    let mut p = plan();
+    p.push(PlanEntry { binding: 9, class: class::SAMPLED, kind: sampled::TEX_UNIT, unit: 10, ..PlanEntry::default() });
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &p, "sky dome");
+    let mut d = dome(h, 40);
+    (d.tex[0], d.tex[10]) = (GL as i32, GL as i32 + 1);
+    vk_seat_synthetic(GL, 620);
+    vk_seat_synthetic(GL + 1, 621);
+    let r = run(&mut s, &mut c, &dev, &frame(), &[d], &[]);
+    vk_unpark_synthetic(GL);
+    vk_unpark_synthetic(GL + 1);
+    let set = cmds(&r.words).iter().find_map(|c| match c {
+        Cmd::BindSet { sampled, .. } => Some((sampled[0].image, sampled[1].image)),
+        _ => None,
+    });
+    assert_eq!(set, Some((ImageId(620), ImageId(621))));
+}
