@@ -127,7 +127,7 @@ internal static class VulkanFrame
                 log.Always($"VulkanFrame: [vkpass] GPU ms/frame (n={n}): {passes}");
         }
         if (_s.Frames % GpuPeriod == 0) log.Always($"VulkanFrame: {vk.PipelinePeriod()}");
-        PostChain.Painted();
+        if (!AlloyRenderer.VkSceneWaits) PostChain.Painted();   // else nothing covered the screen, and the GUI clears it
         long tEnd = Stopwatch.GetTimestamp();
         if (tracyFrame != 0)
             RustHost.TracyPlot("Alloy CPU ms\0"u8, (tEnd - tFrame0) * (1000.0 / Stopwatch.Frequency));

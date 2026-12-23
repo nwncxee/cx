@@ -19,6 +19,7 @@ internal static partial class GpuGolden
     {
         var check = new Checker(log, "GpuGolden.RefusedRoomFound");
         OnFullHeap(check, "palette", (dev, room) => PaletteSentAgain(dev, check, log, room));
+        OnFullHeap(check, "scene targets", (dev, room) => SceneTargetsWait(dev, check, log, room));
         if (!check.Ok) suite.Ok = false;
         log.Info(check.Ok ? "GpuGolden.RefusedRoomFound: passed" : "GpuGolden.RefusedRoomFound: FAILED");
     }
@@ -74,5 +75,45 @@ internal static partial class GpuGolden
         check.Expect(!rb.IsNull && dev.Submit(cl) && dev.WaitSubmitted() && dev.ReadMapped(rb, 0, got) && got.AsSpan().SequenceEqual(rgba),
                      "palette: the palette on the device holds other colours than were sent");
         dev.Destroy(rb);
+    }
+
+    /// <summary>Side of the scene targets the golden asks for: 8 MiB of scene colour by hand, past any hole left.</summary>
+    private const int SceneSide = 1024;
+
+    // Given a full device and a frame at a new resolution
+    // When the scene targets are asked for every frame, for longer than they are tried, then again at another size, and the heap empties
+    // Then a device with system RAM to spill to has them all at once, the depth copy too; one without waits, asking
+    // at the retry's rate, ends in a failure when no room ever comes, and has them all once some does
+    private static void SceneTargetsWait(VkBackend dev, Checker check, ExtenderLog log, Action room)
+    {
+        var lines = new List<string>();
+        var ear = new ExtenderLog { Tap = lines.Add };
+        var scene = new AlloyRenderer.VkTargetsFixture(dev);
+        bool ok = scene.Ask(SceneSide, SceneSide, ear);
+        if (!dev.UnifiedMemory)
+        {
+            check.Expect(ok && scene.Whole && dev.InSystemRam(scene.DepthCopy),
+                         $"scene targets: on a full card they did not all land in system RAM (whole {scene.Whole}), so a resolution change ends Alloy");
+            room();
+            return;
+        }
+        check.Expect(ok && scene.Tries == 1, $"scene targets: one refusal for room did not wait (goes on {ok}, tries {scene.Tries}), so a resolution change ends Alloy");
+        int frames = 0, asks = 1, faults = dev.Faults;
+        while (ok && frames < 1000)
+        {
+            ResidencyFrame(dev, log);
+            frames++;
+            ok = scene.Ask(SceneSide, SceneSide, ear);
+            if (dev.Faults == faults) continue;
+            faults = dev.Faults;
+            asks++;
+        }
+        check.Expect(!ok && asks == 20 && frames == 19 * 30, $"scene targets: room that never comes was asked for {asks} times over {frames} frames, not 20 over 570");
+        check.Expect(Count(lines, "[vram] scene waits") == 1, "scene targets: the wait was not said once");
+        check.Expect(scene.Ask(SceneSide / 2, SceneSide, ear) && scene.Tries == 1, "scene targets: precondition: another size did not wait");
+        room();
+        for (int f = 0; f < 30; f++) ResidencyFrame(dev, log);
+        check.Expect(scene.Ask(SceneSide / 2, SceneSide, ear) && scene.Whole && scene.Tries == 0 && Count(lines, "[vram] scene goes on") == 1,
+                     "scene targets: with room again they were not made, so the world stays undrawn");
     }
 }

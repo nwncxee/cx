@@ -327,6 +327,10 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>Render passes flushed over <see cref="Depth"/> on this device: the count the air's place in the frame is read against.</summary>
         public int WorldPasses;
         public int W, H;
+        /// <summary>Tries at the scene targets the device has refused for room so far, 0 with all of them made, and the
+        /// device frame of the next.</summary>
+        public int TargetTries;
+        public long TargetsAt;
         public BufferId Records, Slots, BonesA, BonesB, TexH, ZeroUbo, ZeroSsbo, Plt, Impulses, Sky;
         public long RecCap, SlotCap, BoneCapA, BoneCapB, PltCap;
         public int BonesParity, BoneSeedAllFrames = 2;
@@ -470,43 +474,87 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The device's colour resources and programs, made once per device; false (Alloy failed, loudly) when one
-    /// refused. The targets follow the render size.</summary>
+    /// refused. The targets follow the render size; <see cref="VkSceneWaits"/> says they wait for room.</summary>
     private static bool VkEnsure(VkBackend vk, int w, int h, ExtenderLog log)
     {
         if (_vkc.Dev != vk) _vkc = new VkColourState { Dev = vk };
         VkColourState s = _vkc;
         if (s.Failed) return false;
         if (s.ZeroUbo.IsNull && !VkMakeStatic(vk, s, log)) { s.Failed = true; return false; }
+        if (s.W != w || s.H != h || s.TargetTries != 0) s.Failed = !VkSceneTargets(vk, s, w, h, log);
+        return !s.Failed;
+    }
+
+    /// <summary>Frames between two tries at scene targets refused for room, and how many tries before Alloy fails:
+    /// about 10 s at 60 frames a second. The old size's targets are freed a few frames after they are let go, so
+    /// the second try has their room.</summary>
+    internal const int TargetRetryFrames = 30, TargetTries = 20;
+
+    /// <summary>The scene targets wait for video memory: the world is not drawn and the GUI clears the screen, as over a menu.</summary>
+    internal static bool VkSceneWaits => _vkc.TargetTries != 0;
+
+    /// <summary>The scene targets at <paramref name="w"/> x <paramref name="h"/>, those of another size let go first. One
+    /// refused for room leaves <see cref="VkColourState.TargetTries"/> counting: the ones made stay, and the rest are asked
+    /// for again <see cref="TargetRetryFrames"/> on. False when the device refused one for another reason, or the last try.</summary>
+    private static bool VkSceneTargets(VkBackend vk, VkColourState s, int w, int h, ExtenderLog log)
+    {
         if (s.W != w || s.H != h)
         {
-            vk.Destroy(s.Hdr); vk.Destroy(s.Depth); vk.Destroy(s.G0); vk.Destroy(s.G1); vk.Destroy(s.G2); vk.Destroy(s.G3);
-            vk.Destroy(s.DepthRead);
-            vk.Destroy(s.React);
-            vk.Destroy(s.Glow);
-            // the deferred dispatch loads and stores the scene colour as an image, so it is a storage image too
-            s.Hdr = VkTarget(vk, Format.Rgba16F, w, h, "vk scene colour", ImageUse.Storage | ImageUse.CopySrc);
-            s.Depth = VkTarget(vk, Format.D32F, w, h, "vk scene depth", ImageUse.CopySrc);
-            s.G0 = VkTarget(vk, Format.Rgba32Ui, w, h, "vk g-buffer 0", alias: AliasLanes.Wide);
-            s.G1 = VkTarget(vk, Format.Rgba32Ui, w, h, "vk g-buffer 1", alias: AliasLanes.Second);
-            s.G2 = VkTarget(vk, Format.Rg32Ui, w, h, "vk g-buffer 2", alias: AliasLanes.Narrow);
-            s.G3 = VkTarget(vk, Format.R8, w, h, "vk g-buffer standing water");
-            // cleared once a frame outside any pass, which is a transfer
-            s.React = VkTarget(vk, Format.R8, w, h, "vk reactive mask", ImageUse.CopyDst);
-            s.Glow = VkTarget(vk, Format.Rgba8, w, h, "vk glow layer", ImageUse.CopyDst);
-            s.GlowSeq = -1;
-            s.DepthRead = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, w, h, 1, 1, 1, 1,
-                                                       ImageUse.Sampled | ImageUse.CopyDst, "vk scene depth copy"));
-            s.W = w; s.H = h;
-            s.Snapshot.Remade();
-            if (s.Hdr.IsNull || s.Depth.IsNull || s.G0.IsNull || s.G1.IsNull || s.G2.IsNull || s.G3.IsNull
-                || s.React.IsNull || s.Glow.IsNull || s.DepthRead.IsNull)
-            {
-                s.Failed = true;
-                log.Always($"AlloyRenderer: the Vulkan scene targets at {w}x{h} were REFUSED (logged above)");
-                return false;
-            }
+            VkDropSceneTargets(vk, s);
+            (s.W, s.H, s.TargetTries, s.TargetsAt) = (w, h, 0, 0);
         }
-        return true;
+        if (vk.Frame < s.TargetsAt) return true;
+        // the deferred dispatch loads and stores the scene colour as an image, so it is a storage image too
+        bool all = Made(ref s.Hdr, Format.Rgba16F, "vk scene colour", ImageUse.Storage | ImageUse.CopySrc)
+                && Made(ref s.Depth, Format.D32F, "vk scene depth", ImageUse.CopySrc)
+                && Made(ref s.G0, Format.Rgba32Ui, "vk g-buffer 0", alias: AliasLanes.Wide)
+                && Made(ref s.G1, Format.Rgba32Ui, "vk g-buffer 1", alias: AliasLanes.Second)
+                && Made(ref s.G2, Format.Rg32Ui, "vk g-buffer 2", alias: AliasLanes.Narrow)
+                && Made(ref s.G3, Format.R8, "vk g-buffer standing water")
+                // cleared once a frame outside any pass, which is a transfer
+                && Made(ref s.React, Format.R8, "vk reactive mask", ImageUse.CopyDst)
+                && Made(ref s.Glow, Format.Rgba8, "vk glow layer", ImageUse.CopyDst)
+                // no pass draws into the copy; named a target, it may land in system RAM as the others may
+                && Made(ref s.DepthRead, Format.D32F, "vk scene depth copy", ImageUse.CopyDst);
+        if (all)
+        {
+            if (s.TargetTries != 0) log.Always($"AlloyRenderer: {TargetRoomTag} -- the Vulkan scene targets at {w}x{h} are made, the world draws again");
+            s.TargetTries = 0;
+            return true;
+        }
+        bool room = vk.LastRefusalWasRoom;
+        if (room && ++s.TargetTries < TargetTries)
+        {
+            if (s.TargetTries == 1)
+                log.Always($"AlloyRenderer: {TargetWaitTag} -- no video memory for the Vulkan scene targets at {w}x{h}; the world is not drawn "
+                         + $"until there is, asked for every {TargetRetryFrames} frames, {TargetTries} times at most");
+            s.TargetsAt = vk.Frame + TargetRetryFrames;
+            return true;
+        }
+        log.Always($"AlloyRenderer: the Vulkan scene targets at {w}x{h} were REFUSED (logged above)" + (room ? $" {TargetTries} times" : ""));
+        return false;
+
+        bool Made(ref ImageId target, Format f, string label, ImageUse extra = ImageUse.None, string? alias = null)
+        {
+            if (target.IsNull) target = VkTarget(vk, f, w, h, label, extra, alias);
+            return !target.IsNull;
+        }
+    }
+
+    /// <summary>The marker of the line that says the scene targets wait for room.</summary>
+    internal const string TargetWaitTag = "[vram] scene waits";
+
+    /// <summary>The marker of the line that says waiting scene targets found room.</summary>
+    internal const string TargetRoomTag = "[vram] scene goes on";
+
+    /// <summary>Every scene target let go, and what was held of their contents with them.</summary>
+    private static void VkDropSceneTargets(VkBackend vk, VkColourState s)
+    {
+        vk.Destroy(s.Hdr); vk.Destroy(s.Depth); vk.Destroy(s.G0); vk.Destroy(s.G1); vk.Destroy(s.G2); vk.Destroy(s.G3);
+        vk.Destroy(s.DepthRead); vk.Destroy(s.React); vk.Destroy(s.Glow);
+        s.Hdr = s.Depth = s.G0 = s.G1 = s.G2 = s.G3 = s.DepthRead = s.React = s.Glow = default;
+        s.GlowSeq = -1;
+        s.Snapshot.Remade();
     }
 
     /// <summary>The scene depth as it stands into <see cref="VkColourState.DepthRead"/>, outside any pass. Nothing

@@ -83,6 +83,8 @@ public sealed unsafe partial class AlloyRenderer
         cl.EndLabel();
         long tLm0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Shadow = tLm0 - tShd0;
+        // no room for the scene targets: what is recorded so far stands for the next frame, the rest draws into them
+        if (VkSceneWaits) return true;
         // the lightmap's slot: its static cubes were queued by the shadow bracket and baked by the flush just above
         cl.BeginLabel("lightmap bake"u8);
         if (lightingOn) LightmapBake.VkRun(vk, cl, _capturing, _frameSeq);
