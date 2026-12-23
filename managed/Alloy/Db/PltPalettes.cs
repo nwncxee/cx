@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Graphics;
+using CX.Graphics.Rhi;
+using CX.Rhi;
 using static CX.Alloy.TexLoadRead;
 
 namespace CX.Alloy.Db;
@@ -124,6 +126,32 @@ internal static unsafe class PltPalettes
 
     /// <inheritdoc cref="Sent"/>
     internal static long Sends => _uploads;
+
+    /// <summary>A Vulkan copy of the master palette: its image, the send it holds (-1 none), and the device frame a
+    /// refused send is tried again at.</summary>
+    internal struct VkCopy()
+    {
+        internal ImageId Image;
+        internal long Sends = -1, RetryAt;
+    }
+
+    /// <summary>Bring <paramref name="copy"/> up to the master palette. Costs one compare while it is.</summary>
+    internal static void SendVk(VkBackend vk, ref VkCopy copy, string label)
+    {
+        if (_uploads != copy.Sends && !Sent.IsEmpty) SendVk(vk, ref copy, label, Sent, _uploads);
+    }
+
+    /// <summary>Send <paramref name="rgba"/>, send number <paramref name="sends"/>, into <paramref name="copy"/>. Refused
+    /// (the device logged why), the copy keeps the colours it had and is tried again a move-back period on.</summary>
+    internal static void SendVk(VkBackend vk, ref VkCopy copy, string label, ReadOnlySpan<byte> rgba, long sends)
+    {
+        if (vk.Frame < copy.RetryAt) return;
+        if (copy.Image.IsNull)
+            copy.Image = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, Width, Height, 1, 1, 1, 1,
+                                                      ImageUse.Sampled | ImageUse.CopyDst, label));
+        if (!copy.Image.IsNull && vk.Upload(copy.Image, 0, 0, rgba)) copy.Sends = sends;
+        else copy.RetryAt = vk.Frame + VkBackend.MoveBackPeriod;
+    }
 
     /// <summary>Load the engine's seven defaults. Alloy mode calls this where the engine's own init does.
     /// Resource reads only -- the upload is <see cref="Create"/>'s, in Alloy's bracket, because a GL call

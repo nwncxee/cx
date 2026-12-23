@@ -203,8 +203,8 @@ public sealed unsafe partial class AlloyRenderer
         p.Hold((c.FrameNow, c.LightRec, c.DisplayBlend, c.Oit, c.GbufWritten, c.MoverDebt, c.G3Written, c.WhiteIndex, c.NullIndex),
                v => (c.FrameNow, c.LightRec, c.DisplayBlend, c.Oit, c.GbufWritten, c.MoverDebt, c.G3Written, c.WhiteIndex, c.NullIndex) = v,
                (12.625f, on && !st.Capturing, st.DisplayBlend, st.Oit, on && !st.Gbuf || st.Gbuf, st.Gbuf, on, 41u, 43u));
-        p.Hold((c.Records, c.Slots, c.BonesA, c.BonesB, c.TexH, c.Plt, c.Palette, c.ContentRows, c.ContentSentN, c.BonesParity),
-               v => (c.Records, c.Slots, c.BonesA, c.BonesB, c.TexH, c.Plt, c.Palette, c.ContentRows, c.ContentSentN, c.BonesParity) = v,
+        p.Hold((c.Records, c.Slots, c.BonesA, c.BonesB, c.TexH, c.Plt, c.Palette.Image, c.ContentRows, c.ContentSentN, c.BonesParity),
+               v => (c.Records, c.Slots, c.BonesA, c.BonesB, c.TexH, c.Plt, c.Palette.Image, c.ContentRows, c.ContentSentN, c.BonesParity) = v,
                !on ? (OracleBuffer(vk, "draw records"), OracleBuffer(vk, "draw order"), default, default, OracleBuffer(vk, "texture handles"), default, default, default, 0, 0)
                    : (OracleBuffer(vk, "draw records"), OracleBuffer(vk, "draw order"), OracleBuffer(vk, "bones A"), OracleBuffer(vk, "bones B"), OracleBuffer(vk, "texture handles"),
                       OracleBuffer(vk, "palette rows"), OracleImage(vk, "master palette"), OracleBuffer(vk, "content table"), 640, st.Pong ? 1 : 0));

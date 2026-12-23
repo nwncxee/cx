@@ -125,7 +125,7 @@ internal static unsafe partial class GuiPassVk
             b.Tex = c.Kind == UiDrawKind.Text ? new RustAlloyGuiBind { Image = atlas, Sampler = atlasSampler }
                 : c.Sampler ? Texture(s, (int)c.Tex) with { Sampler = s.Linear } : Texture(s, (int)c.Tex);
             b.Pal = c.Kind != UiDrawKind.IconPlt ? default
-                : c.Pal == Db.PltPalettes.Texture && !s.Palette.IsNull ? new RustAlloyGuiBind { Image = s.Palette, Sampler = s.Nearest }
+                : c.Pal == Db.PltPalettes.Texture && !s.Palette.Image.IsNull ? new RustAlloyGuiBind { Image = s.Palette.Image, Sampler = s.Nearest }
                 : Texture(s, (int)c.Pal);
         }
         var w = new RustAlloyGuiWin

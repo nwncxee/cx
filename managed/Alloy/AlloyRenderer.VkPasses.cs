@@ -741,14 +741,7 @@ public sealed unsafe partial class AlloyRenderer
             cl.UpdateBuffer(s.Plt, 0, rows);
             s.PltSends = Db.PltColors.Sends;
         }
-        if (Db.PltPalettes.Sends != s.PaletteSends && !Db.PltPalettes.Sent.IsEmpty)
-        {
-            vk.Destroy(s.Palette);
-            s.Palette = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, Db.PltPalettes.Width, Db.PltPalettes.Height,
-                                                     1, 1, 1, 1, ImageUse.Sampled | ImageUse.CopyDst, "vk plt palette"));
-            if (!s.Palette.IsNull) vk.Upload(s.Palette, 0, 0, Db.PltPalettes.Sent);
-            s.PaletteSends = Db.PltPalettes.Sends;
-        }
+        Db.PltPalettes.SendVk(vk, ref s.Palette, "vk plt palette");
         if (!VkContentRows(vk, cl)) return false;
         return VkUploadBones(vk, cl, s);
     }

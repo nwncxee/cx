@@ -61,9 +61,8 @@ internal static unsafe partial class GuiPassVk
         /// <summary>The GUI's own depth, over the whole screen, and the size it was made at.</summary>
         public ImageId Depth;
         public int DepthW, DepthH;
-        /// <summary>The master palette's Vulkan copy and the send count it came from.</summary>
-        public ImageId Palette;
-        public long PaletteSends = -1;
+        /// <summary>The master palette's Vulkan copy.</summary>
+        public Db.PltPalettes.VkCopy Palette = new();
         /// <summary>One transparent-black texel, for a draw whose texture has no Vulkan image, the opaque-black
         /// <c>(0, 0, 0, 1)</c> stand-in for unset content map units (<c>texUnit1..10</c>, matching OpenGL's unbound
         /// <c>GL_TEXTURE_2D</c>), and the cube a twin declares for the probe a GUI scene does not have.</summary>
@@ -336,14 +335,7 @@ internal static unsafe partial class GuiPassVk
             }
             log.Info($"GuiPassVk: drawing into the present image, {w}x{h} colour with a depth of Alloy's own ({DepthFormat})");
         }
-        if (Db.PltPalettes.Sends != s.PaletteSends && !Db.PltPalettes.Sent.IsEmpty)
-        {
-            vk.Destroy(s.Palette);
-            s.Palette = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, Db.PltPalettes.Width, Db.PltPalettes.Height,
-                                                     1, 1, 1, 1, ImageUse.Sampled | ImageUse.CopyDst, "vk gui plt palette"));
-            if (!s.Palette.IsNull) vk.Upload(s.Palette, 0, 0, Db.PltPalettes.Sent);
-            s.PaletteSends = Db.PltPalettes.Sends;
-        }
+        Db.PltPalettes.SendVk(vk, ref s.Palette, "vk gui plt palette");
         return true;
     }
 

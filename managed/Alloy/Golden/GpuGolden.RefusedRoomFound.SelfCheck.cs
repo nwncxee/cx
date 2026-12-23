@@ -1,0 +1,78 @@
+using System;
+using System.Collections.Generic;
+using CX.Alloy.Db;
+using CX.Framework;
+using CX.Graphics.Rhi;
+using CX.Rhi;
+
+namespace CX.Alloy;
+
+/// <summary>Found tests on what a refusal for want of video memory leaves behind, each on a device capped small and
+/// filled by hand. Oracle: what was refused is asked for again once there is room, and not before its time.</summary>
+internal static partial class GpuGolden
+{
+    /// <summary>The refused-room goldens' cap, MiB.</summary>
+    private const int RoomCapMiB = 256;
+
+    /// <summary>The found refused-room tests, under a name of their own; a failure fails <paramref name="suite"/> too.</summary>
+    private static void RefusedRoomFoundSelfCheck(Checker suite, ExtenderLog log)
+    {
+        var check = new Checker(log, "GpuGolden.RefusedRoomFound");
+        OnFullHeap(check, "palette", (dev, room) => PaletteSentAgain(dev, check, log, room));
+        if (!check.Ok) suite.Ok = false;
+        log.Info(check.Ok ? "GpuGolden.RefusedRoomFound: passed" : "GpuGolden.RefusedRoomFound: FAILED");
+    }
+
+    /// <summary><paramref name="body"/> on a capped device whose every device-local heap is full to the last MiB, with the
+    /// call that empties them again.</summary>
+    private static void OnFullHeap(Checker check, string why, Action<VkBackend, Action> body)
+    {
+        VkBackend? dev = Capped(check, [], RoomCapMiB, why);
+        if (dev == null) return;
+        try
+        {
+            var held = new List<BufferId> { Filler(dev, 0, "golden room filler"), OtherHeapsFiller(dev, "golden room other heaps") };
+            held.AddRange(HoleFillers(dev, "golden room hole"));
+            body(dev, () => { foreach (BufferId b in held) dev.Destroy(b); });
+        }
+        finally { dev.Dispose(); }
+    }
+
+    // Given a full device and a master palette it has not been sent
+    // When the palette is sent, sent again at once, and sent after the heap emptied and a period passed
+    // Then the refused send is not taken for a sent one, the second asks nothing, the third goes out, and the next one lands every colour
+    private static void PaletteSentAgain(VkBackend dev, Checker check, ExtenderLog log, Action room)
+    {
+        const long Send = 3;
+        var rgba = new byte[PltPalettes.Height * PltPalettes.RowBytes];
+        for (int i = 0; i < rgba.Length; i++) rgba[i] = (byte)(i * 5 + i / 253);
+        var copy = new PltPalettes.VkCopy();
+        PltPalettes.SendVk(dev, ref copy, "golden palette", rgba, Send);
+        check.Expect(copy.Image.IsNull && copy.Sends != Send, "palette: precondition: the full heap seated it, or the refused palette is marked as sent");
+        int faults = dev.Faults;
+        PltPalettes.SendVk(dev, ref copy, "golden palette", rgba, Send);
+        check.Expect(dev.Faults == faults, "palette: a refused palette was asked for again in the same frame");
+        room();
+        for (int f = 0; f < Period; f++) ResidencyFrame(dev, log);
+        PltPalettes.SendVk(dev, ref copy, "golden palette", rgba, Send);
+        check.Expect(!copy.Image.IsNull && copy.Sends == Send, "palette: with room again the palette was not sent");
+        // the next send goes into the image the copy has: one of the golden's own here, for the palette's cannot be read back
+        copy = new PltPalettes.VkCopy
+        {
+            Image = dev.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, PltPalettes.Width, PltPalettes.Height, 1, 1, 1, 1,
+                                                  ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc, "golden palette kept")),
+            Sends = Send,
+        };
+        ImageId kept = copy.Image;
+        PltPalettes.SendVk(dev, ref copy, "golden palette", rgba, Send + 1);
+        check.Expect(!kept.IsNull && copy.Image == kept && copy.Sends == Send + 1, "palette: the next send did not go into the image it has");
+        if (kept.IsNull) return;
+        BufferId rb = dev.CreateBuffer(new BufferDesc(rgba.Length, BufferUse.CopyDst, MemoryKind.Readback, "golden palette read"));
+        var cl = new CommandList("golden palette readback", 1 << 10, log);
+        cl.CopyImageToBuffer(new CopyToBufferCmd(copy.Image, new ImageRegion(0, 0, 0, 0), PltPalettes.Width, PltPalettes.Height, rb, 0));
+        var got = new byte[rgba.Length];
+        check.Expect(!rb.IsNull && dev.Submit(cl) && dev.WaitSubmitted() && dev.ReadMapped(rb, 0, got) && got.AsSpan().SequenceEqual(rgba),
+                     "palette: the palette on the device holds other colours than were sent");
+        dev.Destroy(rb);
+    }
+}

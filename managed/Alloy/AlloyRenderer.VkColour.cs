@@ -334,9 +334,9 @@ public sealed unsafe partial class AlloyRenderer
         public float FrameNow;
         /// <summary>Inverse view-projection of the main view regardless of whether a sky dome drew (used by resolve air-rip in interiors).</summary>
         public Matrix4x4 MainInvVp;
-        /// <summary>The PLT rows' and master palette's send counts last mirrored; -1 = never.</summary>
-        public long PltSends = -1, PaletteSends = -1;
-        public ImageId Palette;
+        /// <summary>The PLT rows' send count last mirrored; -1 = never.</summary>
+        public long PltSends = -1;
+        public Db.PltPalettes.VkCopy Palette = new();
         /// <summary>Record slots moved since the last upload; <see cref="DirtyAll"/> when the list overflowed.</summary>
         public int[] Dirty = new int[VkHandoverSeats];
         public int DirtyN;
@@ -950,7 +950,7 @@ public sealed unsafe partial class AlloyRenderer
                 if (noise != 0 && VkTextures.Image(noise) is { IsNull: false } grain) return VkHit(out b, new ImageBinding(slot, grain, VkTextures.SamplerId(noise)));
                 break;
             case VkSampledKind.PltPal:
-                if (!s.Palette.IsNull) return VkHit(out b, new ImageBinding(slot, s.Palette));
+                if (!s.Palette.Image.IsNull) return VkHit(out b, new ImageBinding(slot, s.Palette.Image));
                 break;
             case VkSampledKind.Probe:
                 if (VkProbeLive) return VkHit(out b, new ImageBinding(slot, _vkProbe.Tex, _vkProbe.Trilinear));
