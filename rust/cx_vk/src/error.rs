@@ -28,7 +28,8 @@ pub enum Refusal {
     NoRoom = 8,
     /// A Vulkan or library call failed with a result none of the above names.
     Driver = 9,
-    /// Not ready yet (an async pipeline in flight, a size settling, a prewarm running); ask again later.
+    /// Not ready yet (an async pipeline in flight, a pipeline refused for what may pass, a size settling, a prewarm
+    /// running); ask again later.
     NotYet = 10,
 }
 

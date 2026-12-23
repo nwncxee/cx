@@ -220,8 +220,18 @@ internal sealed unsafe partial class VkBackend
         return new PipelineId(id);
     }
 
-    /// <summary>Request a graphics pipeline on the link worker without stalling the frame thread. False on refusal;
-    /// true with <paramref name="ready"/> set once built, or <c>default</c> while it is still linking.</summary>
+    /// <summary><see cref="CreatePipeline"/>, answering as <see cref="CreatePipelineAsync"/> does: false when the refusal
+    /// stands, true with a null <paramref name="made"/> for one the device tries again, which is asked for at the next
+    /// need and not kept.</summary>
+    internal bool TryCreatePipeline(in PipelineDesc d, out PipelineId made)
+    {
+        made = CreatePipeline(in d);
+        return !made.IsNull || CreatePipelineAsync(in d, out made);
+    }
+
+    /// <summary>Request a graphics pipeline on the link worker without stalling the frame thread. False when its refusal
+    /// stands; true with <paramref name="ready"/> set once built, or <c>default</c> while it is still linking or a
+    /// refused one waits to be tried again.</summary>
     internal bool CreatePipelineAsync(in PipelineDesc d, out PipelineId ready)
     {
         ready = default;

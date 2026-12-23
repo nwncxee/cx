@@ -1316,7 +1316,8 @@ pub unsafe extern "C" fn cxrs_vk_exec_frame_end(dev: *const Device, submitted: u
 /// Presents to `window` (`interval` 0 immediate/mailbox, 1+ FIFO). A zero `window` is no window: the frame
 /// ends with nothing shown and the status is ok. `unpresentable` non-zero with a zero `window` says the game
 /// has a window whose handles the shim could not get: a frame that drew is then refused (status 7), not
-/// withheld. **Thread:** game.
+/// withheld. Status 10 (not yet) is a frame that ended well with a refused pipeline queued to be built again: call
+/// `cxrs_vk_pipe_job_run`. **Thread:** game.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_vk_swap_present(
     dev: *const Device,
@@ -1327,7 +1328,10 @@ pub unsafe extern "C" fn cxrs_vk_swap_present(
 ) -> u8 {
     let d = dev_or!(dev, BAD);
     let Some(window) = (unsafe { slice_in(window, 1) }) else { return BAD };
-    status(api::swap_present(d, interval, low_latency != 0, &window[0], unpresentable != 0))
+    match api::swap_present(d, interval, low_latency != 0, &window[0], unpresentable != 0) {
+        Ok(true) => Refusal::NotYet.code(),
+        r => status(r.map(|_| ())),
+    }
 }
 
 /// Why a surface whose images allow `VkImageUsageFlags` `usage` cannot be presented to: returns 1 and writes why

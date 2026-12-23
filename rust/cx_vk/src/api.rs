@@ -750,14 +750,19 @@ pub fn exec_frame_end(dev: &Device, submitted: bool) -> Outcome<()> {
 
 /// Presents. `unpresentable`: the game has a window the shim found no handles for (it passes a zero `window`),
 /// which refuses a frame that drew where having no window at all withholds it.
+/// True when a refused pipeline was queued to be built again since the last one: the shim wakes its worker, as what
+/// asked for the pipeline may not.
 pub fn swap_present(
     dev: &Device,
     interval: i32,
     low_latency: bool,
     window: &NativeWindow,
     unpresentable: bool,
-) -> Outcome<()> {
-    dev.game("swap_present", |sh, b| present::present(sh, b, interval, low_latency, window, unpresentable))
+) -> Outcome<bool> {
+    dev.game("swap_present", |sh, b| {
+        present::present(sh, b, interval, low_latency, window, unpresentable)?;
+        Ok(b.pipe.refused.take_queued())
+    })
 }
 
 /// Why a surface whose images support `usage` (`VkImageUsageFlags` bits) cannot take the present; false when it

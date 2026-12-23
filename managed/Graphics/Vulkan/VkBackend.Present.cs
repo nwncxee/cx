@@ -59,7 +59,10 @@ internal sealed unsafe partial class VkBackend
         // with nothing shown -- the held work still submits and the frame-in-flight wait still turns. A window
         // Vulkan cannot reach ends the frame the same way, but a frame drawn for it is refused
         bool unpresentable = WindowOf(out NativeWindowFfi w, log);
-        bool ok = Ok(cxrs_vk_swap_present(_dev, interval, B(lowLatency), &w, B(unpresentable)));
+        byte s = cxrs_vk_swap_present(_dev, interval, B(lowLatency), &w, B(unpresentable));
+        // not yet: the frame ended, and a refused pipeline is queued to be built again
+        bool again = s == (byte)VkStatus.NotYet, ok = again || Ok(s);
+        if (again) WakeLinker();
         DrainWhenDone();
         // Rust ended the frame and ran its move-back check inside the present; the residents' turn at the frame's
         // end is managed, so it is taken here (MoveBackCheck gives it to a caller that ends a frame by hand)

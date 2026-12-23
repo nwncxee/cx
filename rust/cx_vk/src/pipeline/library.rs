@@ -102,8 +102,6 @@ pub struct PipeObj {
     pub(crate) refs: u32,
     /// Built whole or optimised: no worker result replaces it.
     pub(crate) optimised: bool,
-    /// Its whole build was refused on a worker.
-    pub(crate) failed: bool,
     /// A stage it was to be built from was destroyed while its build was queued.
     pub(crate) dead: bool,
     pub(crate) desc: PipelineDescFfi,
@@ -365,7 +363,7 @@ pub(crate) fn reap(sh: &Shared, b: &mut Backend, oid: u64) {
     retire_pipeline(sh, b, o.handle);
 }
 
-/// Takes object `oid` out of the shared map (a failed or dead build, asked for again); it goes now when no id
+/// Takes object `oid` out of the shared map (a refused or dead build); it goes now when no id
 /// names it.
 pub(crate) fn forget(sh: &Shared, b: &mut Backend, oid: u64) {
     let Some(o) = b.pipe.library.objs.get_mut(&oid) else { return };
@@ -444,7 +442,7 @@ pub(crate) fn swap_optimised(sh: &Shared, b: &mut Backend) -> Outcome<u32> {
 
 /// One finished job applied; true when its result was swapped in.
 fn take_one(sh: &Shared, b: &mut Backend, d: LinkDone) -> bool {
-    let LinkDone { job, result, error } = d;
+    let LinkDone { job, result, error, kind } = d;
     let libs = job.input.libs;
     let oid = job.obj;
     if result == vk::Pipeline::null() {
@@ -454,11 +452,11 @@ fn take_one(sh: &Shared, b: &mut Backend, d: LinkDone) -> bool {
         let state = b.pipe.library.objs.get(&oid).map(|o| o.handle == vk::Pipeline::null());
         match state {
             Some(true) => {
-                if let Some(o) = b.pipe.library.objs.get_mut(&oid) {
-                    o.failed = true;
-                }
-                if !error.is_empty() {
-                    let _ = b.faults.note(Refusal::Driver, format_args!("{error}"));
+                // the object goes; the refusal is kept by key, unless the specialization it was built at is gone
+                let key = b.pipe.library.objs.get(&oid).and_then(|o| o.key);
+                forget(sh, b, oid);
+                if let Some(key) = key.filter(|_| job.generation == b.pipe.options.spec_gen) {
+                    let _ = pipe::refuse(b, key, kind, format_args!("{error}"));
                 }
             }
             Some(false) => {

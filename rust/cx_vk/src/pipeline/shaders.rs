@@ -94,6 +94,7 @@ pub(crate) fn destroy(sh: &Shared, b: &mut Backend, id: ShaderId) -> Outcome<()>
     let Some(s) = b.pipe.shaders.remove(id.0) else {
         return Ok(());
     };
+    b.pipe.refused.drop_shader(id.0);
     library::drop_libraries(sh, b, id.0);
     library::retire_module(sh, b, id.0, s.module);
     Ok(())

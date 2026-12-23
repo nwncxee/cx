@@ -8,6 +8,7 @@ pub mod jobs;
 pub mod layout;
 pub mod library;
 pub mod pipeline;
+pub mod refused;
 pub mod set_cache;
 pub mod shaders;
 
@@ -23,6 +24,8 @@ pub struct PipelineState {
     pub(crate) layouts: layout::Layouts,
     pub(crate) pipelines: Table<pipeline::VkPipe>,
     pub(crate) library: library::Libraries,
+    /// The graphics pipelines the driver refused.
+    pub(crate) refused: refused::RefusedPipes,
     pub(crate) cache: cache::Cache,
     pub(crate) sets: set_cache::Sets,
     pub(crate) options: pipeline::Options,
@@ -37,6 +40,7 @@ impl PipelineState {
             layouts: layout::Layouts::new(),
             pipelines: Table::new(),
             library: library::Libraries::new(),
+            refused: refused::RefusedPipes::new(),
             cache: cache::Cache::new(),
             sets: set_cache::Sets::new(),
             options: pipeline::Options::new(),
