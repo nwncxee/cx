@@ -264,40 +264,17 @@ pub const fn speaker_prefixed(obj_type: u8) -> bool {
     obj_type == 7 || obj_type == TYPE_PLACEABLE || obj_type == TYPE_DOOR
 }
 
-/// [`draw_gate`]: neither plates nor bubbles draw.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const GATE_HIDDEN: u8 = 0;
-/// [`draw_gate`]: chat bubbles draw, name plates do not.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const GATE_BUBBLES: u8 = 1;
-/// [`draw_gate`]: plates and bubbles draw.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const GATE_ALL: u8 = 2;
-
-/// Master draw gate for plates and bubbles (`NameplateService.DrawGate`). A cutscene keeps its spoken lines:
-/// `CClientExoAppInternal::SetCutsceneMode` hides the HUD panels and `CNWCArea::HiliteAreaObjects` refuses the
-/// Tab names, but `CNWCObject::UpdatePopUpBubble` goes on showing speech.
+/// Master draw gate for plates and bubbles (`NameplateService.DrawGate`). A cutscene is no reason to hide either: the
+/// engine goes on showing speech in one (`CNWCObject::UpdatePopUpBubble`), and it keeps the names down itself.
+/// `UpdateMouseCursorAppearance` drops the hovered object every tick unless the cutscene allows left-clicking, and
+/// `CNWCArea::HiliteAreaObjects` refuses the Tab names. Plates follow the flag those two set.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r == GATE_HIDDEN <==> (!(in_game || in_world) || options_open || free_cam),
-        r == GATE_BUBBLES <==> ((in_game || in_world) && !options_open && !free_cam && cutscene),
-        r == GATE_ALL <==> ((in_game || in_world) && !options_open && !free_cam && !cutscene),
+        r <==> ((in_game || in_world) && !options_open && !free_cam),
 ))]
-pub const fn draw_gate(
-    in_game: bool,
-    in_world: bool,
-    options_open: bool,
-    free_cam: bool,
-    cutscene: bool,
-) -> u8 {
-    if !(in_game || in_world) || options_open || free_cam {
-        GATE_HIDDEN
-    } else if cutscene {
-        GATE_BUBBLES
-    } else {
-        GATE_ALL
-    }
+pub const fn draw_gate(in_game: bool, in_world: bool, options_open: bool, free_cam: bool) -> bool {
+    (in_game || in_world) && !options_open && !free_cam
 }
 
 /// Effective mode forwarded to `SetChatBubbleMode` when armed.
@@ -309,6 +286,17 @@ pub const fn draw_gate(
 ))]
 pub const fn effective_bubble_mode(suppressed: bool, requested: i32) -> i32 {
     if suppressed { 0 } else { requested }
+}
+
+/// Whether CX draws chat bubbles under the player's own text-bubble mode: 0 is the options screen's "Off". A mode
+/// not heard yet (negative) is the default, which has them.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> engine_mode != 0,
+))]
+pub const fn mode_has_bubbles(engine_mode: i32) -> bool {
+    engine_mode != 0
 }
 
 /// Mode passed to `SetChatBubbleMode` when disabling nameplate suppression.
@@ -1541,21 +1529,19 @@ mod tests {
 
     #[test]
     fn draw_gate_and_modes() {
-        assert_eq!(draw_gate(true, true, false, false, false), GATE_ALL);
-        assert_eq!(draw_gate(false, true, false, false, false), GATE_ALL);
-        assert_eq!(draw_gate(false, false, false, false, false), GATE_HIDDEN);
-        assert_eq!(draw_gate(false, true, true, false, false), GATE_HIDDEN);
-        assert_eq!(draw_gate(false, true, false, true, false), GATE_HIDDEN);
-        // A cutscene hides the HUD (in_game false) and keeps its chat bubbles; a menu or photo mode still wins.
-        assert_eq!(draw_gate(false, true, false, false, true), GATE_BUBBLES);
-        assert_eq!(draw_gate(false, true, true, false, true), GATE_HIDDEN);
-        assert_eq!(draw_gate(false, true, false, true, true), GATE_HIDDEN);
-        assert_eq!(draw_gate(false, false, false, false, true), GATE_HIDDEN);
+        assert!(draw_gate(true, true, false, false));
+        // The HUD hidden, by H or by a cutscene.
+        assert!(draw_gate(false, true, false, false));
+        assert!(!draw_gate(false, false, false, false));
+        assert!(!draw_gate(false, true, true, false));
+        assert!(!draw_gate(false, true, false, true));
 
         assert_eq!(effective_bubble_mode(true, 2), 0);
         assert_eq!(effective_bubble_mode(false, 2), 2);
         assert_eq!(restore_bubble_mode(-1), DEFAULT_ENGINE_MODE);
         assert_eq!(restore_bubble_mode(1), 1);
+        assert!(!mode_has_bubbles(0));
+        assert!(mode_has_bubbles(1) && mode_has_bubbles(2) && mode_has_bubbles(-1));
     }
 
     #[test]

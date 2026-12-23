@@ -144,15 +144,13 @@ pub extern "C" fn cxrs_nameplate_draw_gate(
     in_world: u8,
     options_open: u8,
     free_cam: u8,
-    cutscene: u8,
 ) -> u8 {
-    draw_gate(
+    u8::from(draw_gate(
         in_game != 0,
         in_world != 0,
         options_open != 0,
         free_cam != 0,
-        cutscene != 0,
-    )
+    ))
 }
 
 #[unsafe(no_mangle)]

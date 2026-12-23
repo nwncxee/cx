@@ -165,9 +165,6 @@ public sealed partial class PlateTable
         public bool HasWorld;
         /// <summary>Set on the frame the entry is drawn as a bubble rather than a plate.</summary>
         public bool ShowBubble;
-        /// <summary>Whether the entry draws in a frame whose gate lets plates through (<paramref name="plates"/>) or
-        /// only bubbles.</summary>
-        public bool Draws(bool plates) => plates || ShowBubble;
         /// <summary>Index of the newest live bubble line, or -1.</summary>
         public int TopLine = -1;
 
@@ -264,7 +261,7 @@ public sealed partial class PlateTable
 
     private readonly Pending[] _pending = new Pending[PendingRing];
     private int _pendHead, _pendTail;
-    private bool _dismissPending;
+    private bool _dismissPending, _dismissAllPending;
     private readonly object _pendLock = new();
 
     private void Bank(in Pending p)
@@ -372,27 +369,31 @@ public sealed partial class PlateTable
     }
 
     /// <summary>COLD, from the <c>HiliteAreaObjects(0)</c> hook (Tab release, or the keyboard going to a text box or
-    /// menu): dismiss the creatures' chat bubbles while preserving any speech that arrives afterwards. Cannot
-    /// overflow the pending ring.</summary>
-    public void NoteDismissBubbles()
+    /// menu): dismiss the creatures' chat bubbles while preserving any speech that arrives afterwards. The player
+    /// turning text bubbles off dismisses every object's (<paramref name="creaturesOnly"/> false). Cannot overflow the
+    /// pending ring.</summary>
+    public void NoteDismissBubbles(bool creaturesOnly)
     {
         lock (_pendLock)
         {
             for (int i = _pendTail; i != _pendHead; i = (i + 1) % PendingRing)
-                if (!_pending[i].IsPlate && _pending[i].Type == NameplateNative.TypeCreature) { _pending[i].Runs = null; _pending[i].Cancelled = true; }
-            _dismissPending = true;
+                if (!_pending[i].IsPlate && (!creaturesOnly || _pending[i].Type == NameplateNative.TypeCreature))
+                { _pending[i].Runs = null; _pending[i].Cancelled = true; }
+            if (creaturesOnly) _dismissPending = true;
+            else _dismissAllPending = true;
         }
     }
 
     /// <summary>Drop every creature's chat bubble from the table immediately, matching vanilla's Tab-release
     /// <c>CNWCCreature::SetPopUpBubbleDecayTime(0)</c>. A placeable's or door's speech runs its time, as the engine's
-    /// does, and plain nameplates without bubbles are untouched.</summary>
-    internal void DismissBubbles()
+    /// does, unless <paramref name="creaturesOnly"/> is false. Plain nameplates without bubbles are untouched.</summary>
+    internal void DismissBubbles(bool creaturesOnly)
     {
         for (int i = 0; i < MaxEntries; i++)
         {
             Entry e = _entries[i];
-            if (!e.Used || e.Type != NameplateNative.TypeCreature || (e.LineCount == 0 && !e.ShowBubble)) continue;
+            if (!e.Used || (creaturesOnly && e.Type != NameplateNative.TypeCreature)) continue;
+            if (e.LineCount == 0 && !e.ShowBubble) continue;
             EndBubble(e);
         }
     }
@@ -431,7 +432,7 @@ public sealed partial class PlateTable
     /// claims the slot next (an object whose own <c>GetPortrait</c> returns "" never overwrites it).</summary>
     public void Clear()
     {
-        lock (_pendLock) { _pendHead = 0; _pendTail = 0; _dismissPending = false; }
+        lock (_pendLock) { _pendHead = 0; _pendTail = 0; _dismissPending = _dismissAllPending = false; }
         for (int i = 0; i < MaxEntries; i++)
         {
             Entry e = _entries[i];
@@ -450,13 +451,14 @@ public sealed partial class PlateTable
     {
         while (true)
         {
-            bool dismiss;
+            bool dismiss, all;
             Pending p = default;
             bool hasPending = false;
             lock (_pendLock)
             {
-                dismiss = _dismissPending;
-                _dismissPending = false;
+                all = _dismissAllPending;
+                dismiss = _dismissPending || all;
+                _dismissPending = _dismissAllPending = false;
                 if (!dismiss && _pendTail != _pendHead)
                 {
                     p = _pending[_pendTail];
@@ -464,7 +466,7 @@ public sealed partial class PlateTable
                     hasPending = true;
                 }
             }
-            if (dismiss) { DismissBubbles(); continue; }
+            if (dismiss) { DismissBubbles(creaturesOnly: !all); continue; }
             if (!hasPending) return;
             Apply(in p, queueCap, animMs);
         }
@@ -587,10 +589,8 @@ public sealed partial class PlateTable
     /// evicts on a miss, reads the anchor / flags / damage byte, applies the distance fade, and leaves the
     /// survivors compacted into <see cref="Visible"/>. Allocates nothing.</summary>
     /// <param name="dtMs">ms since the previous refresh, driving every ease; <paramref name="maxDist"/> is metres (0 = unlimited).</param>
-    /// <param name="plates">false leaves plate-only entries out of <see cref="Visible"/> but keeps them alive, so a
-    /// name still hovered when a cutscene ends is back at once.</param>
     public void Refresh(long nowMs, long dtMs, float animMs, float maxDist, float fadeDist, int queueCap,
-                        float vpW, float vpH, bool plates)
+                        float vpW, float vpH)
     {
         Drain(queueCap, animMs);
         _visibleCount = 0;
@@ -659,7 +659,6 @@ public sealed partial class PlateTable
             }
 
             e.Damage = NameplateNative.DamageLevel(obj, e.Type);
-            if (!e.Draws(plates)) continue;
             _visible[_visibleCount++] = e;
         }
     }

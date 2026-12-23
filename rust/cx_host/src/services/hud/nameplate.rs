@@ -8,7 +8,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 use cx_core::services::nameplate::{
     BAND_WORDS_MAX_ROWS, BandGenTracker, TYPE_CREATURE, TYPE_ITEM, TYPE_PLACEABLE, decay,
-    effective_bubble_mode, restore_bubble_mode, should_dismiss_bubbles_on_hilite,
+    effective_bubble_mode, mode_has_bubbles, restore_bubble_mode, should_dismiss_bubbles_on_hilite,
 };
 
 use crate::engine::abi::Vec3;
@@ -55,8 +55,9 @@ pub type NoteBubbleCb = unsafe extern "C" fn(
     channel: i32,
 );
 
-/// Managed callback dismissing active overhead chat bubbles (`_table.NoteDismissBubbles()`).
-pub type DismissBubblesCb = unsafe extern "C" fn();
+/// Managed callback dismissing active overhead chat bubbles (`_table.NoteDismissBubbles(...)`): the creatures' only,
+/// or with `creatures_only` 0 every object's.
+pub type DismissBubblesCb = unsafe extern "C" fn(creatures_only: u8);
 
 static K_ENABLED: KnobRef = KnobRef::new(b"nameplate.enabled");
 
@@ -499,9 +500,16 @@ unsafe extern "C" fn on_set_chat_bubble_mode(mode: i32) {
     }
     crate::runtime::log::global_info(&format!("[nameplate] text-bubble-mode {mode} requested"));
     ENGINE_MODE.store(mode, Ordering::Release);
-    let forwarded = effective_bubble_mode(SUPPRESSED.load(Ordering::Acquire), mode);
+    let suppressed = SUPPRESSED.load(Ordering::Acquire);
+    let forwarded = effective_bubble_mode(suppressed, mode);
     if let Some(f) = orig {
         unsafe { f(forwarded) };
+    }
+    if suppressed
+        && !mode_has_bubbles(mode)
+        && let Some(cb) = unsafe { read_trampoline::<DismissBubblesCb>(&DISMISS_BUBBLES_CB) }
+    {
+        unsafe { cb(0) };
     }
 }
 
@@ -594,7 +602,7 @@ unsafe extern "C" fn on_set_pop_up_bubble_text(
         if let Some(cb) = unsafe { read_trampoline::<NotePlateCb>(&NOTE_PLATE_CB) } {
             unsafe { cb(self_ptr, obj_type) };
         }
-    } else {
+    } else if mode_has_bubbles(ENGINE_MODE.load(Ordering::Acquire)) {
         // An empty line goes through too: the engine blanks the speaker's bubble with it.
         let dec = decay(full_len as i32, per_char, fixed_sec);
         if let Some(cb) = unsafe { read_trampoline::<NoteBubbleCb>(&NOTE_BUBBLE_CB) } {
@@ -639,7 +647,7 @@ unsafe extern "C" fn on_hilite_area_objects(self_ptr: isize, on: i32) {
         on,
     ) && let Some(cb) = unsafe { read_trampoline::<DismissBubblesCb>(&DISMISS_BUBBLES_CB) }
     {
-        unsafe { cb() };
+        unsafe { cb(1) };
     }
 }
 
@@ -1207,14 +1215,58 @@ mod tests {
     static HILITE_CALLS: AtomicI32 = AtomicI32::new(0);
     static HILITE_LAST_ON: AtomicI32 = AtomicI32::new(-1);
     static DISMISS_CALLS: AtomicI32 = AtomicI32::new(0);
+    static DISMISS_CREATURES_ONLY: AtomicI32 = AtomicI32::new(-1);
+    static BUBBLE_NOTES: AtomicI32 = AtomicI32::new(0);
 
     unsafe extern "C" fn fake_hilite_area(_self: isize, on: i32) {
         HILITE_CALLS.fetch_add(1, Ordering::SeqCst);
         HILITE_LAST_ON.store(on, Ordering::SeqCst);
     }
 
-    unsafe extern "C" fn fake_dismiss_bubbles() {
+    unsafe extern "C" fn fake_dismiss_bubbles(creatures_only: u8) {
         DISMISS_CALLS.fetch_add(1, Ordering::SeqCst);
+        DISMISS_CREATURES_ONLY.store(creatures_only as i32, Ordering::SeqCst);
+    }
+
+    unsafe extern "C" fn fake_note_bubble(_: isize, _: u8, _: *const u8, _: usize, _: f32, _: i32) {
+        BUBBLE_NOTES.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn text_bubble_mode_off_ends_every_bubble_and_notes_no_line() {
+        let _guard = TEST_LOCK.lock();
+        reset_for_test();
+        DISMISS_CALLS.store(0, Ordering::SeqCst);
+        BUBBLE_NOTES.store(0, Ordering::SeqCst);
+        ORIG_SET_MODE.store(fake_set_mode as *const () as *mut c_void, Ordering::Release);
+        store_opt_fn(&DISMISS_BUBBLES_CB, Some(fake_dismiss_bubbles as DismissBubblesCb));
+        store_opt_fn(&NOTE_BUBBLE_CB, Some(fake_note_bubble as NoteBubbleCb));
+        // Zeroed: no bubble panel, so the hook's own bubble writes stand aside.
+        let obj = [0u64; 512];
+        let speaker = obj.as_ptr().expose_provenance() as isize;
+        let speak = || unsafe { on_set_pop_up_bubble_text(speaker, 0, 1, 1.0, 0.0) };
+
+        // Suppression off: the engine draws its own bubbles and obeys its own mode.
+        ARMED.store(true, Ordering::Release);
+        unsafe { on_set_chat_bubble_mode(0) };
+        assert_eq!(DISMISS_CALLS.load(Ordering::SeqCst), 0);
+
+        SUPPRESSED.store(true, Ordering::Release);
+        unsafe { on_set_chat_bubble_mode(2) };
+        speak();
+        assert_eq!(BUBBLE_NOTES.load(Ordering::SeqCst), 1);
+        assert_eq!(DISMISS_CALLS.load(Ordering::SeqCst), 0);
+
+        unsafe { on_set_chat_bubble_mode(0) };
+        assert_eq!(DISMISS_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(DISMISS_CREATURES_ONLY.load(Ordering::SeqCst), 0);
+        speak();
+        assert_eq!(BUBBLE_NOTES.load(Ordering::SeqCst), 1);
+
+        // "Text only" and "Full" both bring them back.
+        unsafe { on_set_chat_bubble_mode(1) };
+        speak();
+        assert_eq!(BUBBLE_NOTES.load(Ordering::SeqCst), 2);
     }
 
     #[test]
@@ -1248,5 +1300,6 @@ mod tests {
         assert_eq!(HILITE_CALLS.load(Ordering::SeqCst), 3);
         assert_eq!(HILITE_LAST_ON.load(Ordering::SeqCst), 0);
         assert_eq!(DISMISS_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(DISMISS_CREATURES_ONLY.load(Ordering::SeqCst), 1);
     }
 }

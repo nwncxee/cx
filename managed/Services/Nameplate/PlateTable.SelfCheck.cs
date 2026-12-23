@@ -90,8 +90,6 @@ public sealed partial class PlateTable
         check.Expect(!fo.FadingOut, "and a re-hover before it disappears rejoins separation");
 
         var fb = new Entry { Used = true, Id = 6, Alive = true, Alpha = 1f, ShowBubble = true };
-        check.Expect(fo.Draws(plates: true) && fb.Draws(plates: true), "plates and bubbles both draw in normal play");
-        check.Expect(!fo.Draws(plates: false) && fb.Draws(plates: false), "in a cutscene the bubble draws and the plate does not");
         Fill(fb.Lines[0], ColorRunParser.Parse("old"), 1, 5f, 1000);
         Fill(fb.Lines[1], ColorRunParser.Parse("new"), 1, 5f, 4000);
         fb.LineCount = 2;
@@ -360,7 +358,7 @@ public sealed partial class PlateTable
         bard.Alive = true; bard.Alpha = 1f; bard.ShowBubble = true;
         dis.Bank(new Pending { Id = 43, Type = NameplateNative.TypeCreature, Channel = 1, DecaySec = 60f,
                                PostedMs = 150, Name = "Herald", Runs = ColorRunParser.Parse("queued before tab") });
-        dis.NoteDismissBubbles();
+        dis.NoteDismissBubbles(creaturesOnly: true);
         dis.Bank(new Pending { Id = 44, Type = NameplateNative.TypeCreature, Channel = 1, DecaySec = 60f,
                                PostedMs = 200, Name = "Towncrier", Runs = ColorRunParser.Parse("spoken after tab") });
         dis.Drain(2, 180f);
@@ -380,10 +378,23 @@ public sealed partial class PlateTable
                                  PostedMs = 100, Name = "Sign", Runs = ColorRunParser.Parse("keep out") }, 2);
         sign.Bank(new Pending { Id = 46, Type = NameplateNative.TypeDoor, Channel = 1, DecaySec = 60f,
                                 PostedMs = 150, Name = "Door", Runs = ColorRunParser.Parse("locked") });
-        sign.NoteDismissBubbles();
+        sign.NoteDismissBubbles(creaturesOnly: true);
         sign.Drain(2, 180f);
         check.Expect(sign.Find(45) is { LineCount: 1 } && sign.Find(46) is { LineCount: 1 },
                      "Tab-release dismiss leaves placeable and door speech up");
+
+        // Text bubbles switched off end everyone's, live or queued, and leave a name alone.
+        var off = new PlateTable();
+        off.Apply(new Pending { Id = 48, Type = NameplateNative.TypePlaceable, Channel = 1, DecaySec = 60f,
+                                PostedMs = 100, Name = "Sign", Runs = ColorRunParser.Parse("keep out") }, 2);
+        off.Apply(new Pending { Id = 49, Type = NameplateNative.TypeCreature, IsPlate = true, Name = "Guard" }, 2);
+        off.Find(49)!.Alpha = 1f;
+        off.Bank(new Pending { Id = 50, Type = NameplateNative.TypeDoor, Channel = 1, DecaySec = 60f,
+                               PostedMs = 150, Name = "Door", Runs = ColorRunParser.Parse("locked") });
+        off.NoteDismissBubbles(creaturesOnly: false);
+        off.Drain(2, 180f);
+        check.Expect(off.Find(48) is { LineCount: 0 } && off.Find(50) == null && off.Find(49) is { Alpha: 1f },
+                     "turning text bubbles off ends every bubble and no nameplate");
 
         // An empty line blanks the speaker's bubble, whatever is stacked in it, and claims no slot for a silent one.
         sign.Apply(new Pending { Id = 45, Type = NameplateNative.TypePlaceable, Channel = 1, DecaySec = 4f,
@@ -401,7 +412,7 @@ public sealed partial class PlateTable
         sp.Alive = true; sp.Alpha = 1f; sp.ShowBubble = true;
         for (uint i = 0; i < PendingRing + 8; i++)
             packed.Bank(new Pending { Id = 100 + i, Type = NameplateNative.TypeCreature, IsPlate = true, Name = "P" });
-        packed.NoteDismissBubbles();
+        packed.NoteDismissBubbles(creaturesOnly: true);
         packed.Drain(2, 180f);
         check.Expect(sp.LineCount == 0 && !sp.ShowBubble && sp.Alpha == 0f,
                      "Tab-release dismiss still fires even when the pending ring overflowed");
