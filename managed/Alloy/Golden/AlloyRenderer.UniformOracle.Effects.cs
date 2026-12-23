@@ -97,6 +97,7 @@ public sealed unsafe partial class AlloyRenderer
             OracleWeatherSurface(r, st, e.Surf);
             OracleSprites(r, st, e);
         }
+        OracleEffectReuse(r, e);
     }
 
     private static void OracleWeather(OracleRun r, OracleState st, OracleEffectState e)
@@ -208,17 +209,16 @@ public sealed unsafe partial class AlloyRenderer
             OracleGathered(r, $"particles{(additive ? " adding" : "")}, {st.Name}", s.Prog!, () =>
             {
                 Matrix4x4 v = view, p = proj;
-                bool unlit = false, lit = false;
-                int unlitAt = -1, unlitOne = -1, litAt = -1, litOne = -1;
-                float unlitWas = float.NaN, litWas = float.NaN;
-                // as a layer of groups runs: the template, one of another glow, the plain one, then the first one's again
-                foreach ((float glow, uint tex) in ((float, uint)[])[(0.5f, OracleTexA), (2f, OracleTexB), (1f, OracleTexParked), (0.5f, 0)])
+                // as a layer of groups runs: one of its glow, one of another, the plain one, then the first one's again
+                (float Glow, uint Tex)[] groups = [(0.5f, OracleTexA), (2f, OracleTexB), (1f, OracleTexParked), (0.5f, 0)];
+                s.Lit = groups.Length;
+                for (int g = 0; g < groups.Length; g++) s.Emissive[g] = s.Emissive[s.Lit + g] = groups[g].Glow;
+                r.To.Check.Expect(VkPartBlocks(s, &v, &p, _eyePos, 0, groups.Length, false, additive, st.Full, r.Viewport, OracleNear, OracleFar)
+                    && (additive || VkPartBlocks(s, &v, &p, _eyePos, s.Lit, groups.Length, true, false, st.Full, r.Viewport, OracleNear, OracleFar)), "the particles' blocks are staged");
+                for (int g = 0; g < groups.Length; g++)
                 {
-                    int at = VkPartStageBlock(s, &v, &p, _eyePos, glow, false, additive, st.Full, r.Viewport, OracleNear, OracleFar, ref unlit, ref s.BaseUnlit, ref unlitAt, ref unlitOne, ref unlitWas);
-                    VkPartWorldBind(s, s.Prog!, s.TexSlot, c, at, -1, tex, st.Full);
-                    if (additive) continue;
-                    at = VkPartStageBlock(s, &v, &p, _eyePos, glow, true, false, st.Full, r.Viewport, OracleNear, OracleFar, ref lit, ref s.BaseLit, ref litAt, ref litOne, ref litWas);
-                    VkPartWorldBind(s, s.Prog!, s.TexSlot, c, at, VkArenaPass(), tex, st.Full);
+                    VkPartWorldBind(s, s.Prog!, s.TexSlot, c, s.BlockAt[g], -1, groups[g].Tex, st.Full);
+                    if (!additive) VkPartWorldBind(s, s.Prog!, s.TexSlot, c, s.BlockAt[s.Lit + g], VkArenaPass(), groups[g].Tex, st.Full);
                 }
             });
         foreach (bool additive in (bool[])[false, true])
@@ -239,14 +239,14 @@ public sealed unsafe partial class AlloyRenderer
             VkGlowRecord(r.Vk, r.Cl, e.Glow, c, OracleImage(r.Vk, "screen"), VkTextures.Image(OracleTexA), OracleSampler(r.Vk, "glow"), st.Full, 6, in view, in proj, display);
         });
         r.Cl.TakePending();
-        OracleGathered(r, $"highlight mask, {st.Name}", e.Mask.Mask!, () => VkWorldOwnBind(e.Mask.Mask!, VkHlMaskBlock(e.Mask.Mask!, e.Mask, in vp, new Vector3(0.9f, 0.7f, 0.2f)), default));
+        OracleGathered(r, $"highlight mask, {st.Name}", e.Mask.Mask!, () => VkWorldOwnBind(e.Mask.Mask!, VkEffect(e.Mask.Mask!, new RustAlloyMaskTerms { Vp = vp, Color = new(0.9f, 0.7f, 0.2f) }), default));
         OracleGathered(r, $"beams, {st.Name}", e.Beam.Prog!, () =>
-            VkWorldOwnBind(e.Beam.Prog!, VkBeamLoose(e.Beam.Prog!, e.Beam, UniformPins.Mat(4), in view, in proj, UniformPins.Vec4(6), 2.75f, UniformPins.Vec4(7)), default));
+            VkWorldOwnBind(e.Beam.Prog!, VkEffect(e.Beam.Prog!, new RustAlloyBeamTerms { Model = UniformPins.Mat(4), View = view, Proj = proj, Src = UniformPins.Vec4(6), ZClip = 2.75f, Color = UniformPins.Vec4(7) }), default));
         OracleGathered(r, $"mover motion, {st.Name}", e.Mover.Prog!, () =>
         {
             Matrix4x4 m = vp;
             ReadOnlySpan<BufferBinding> own = [new(BindBonesPrev, VkPrevBones), new(BindDanglyPrev, e.Mover.Dangly)];
-            VkWorldOwnBind(e.Mover.Prog!, VkMvStageLoose(e.Mover.Prog!, e.Mover, &m, in prev, OracleW, OracleH, 640, 32), own);
+            VkWorldOwnBind(e.Mover.Prog!, VkMvStageLoose(e.Mover.Prog!, &m, in prev, OracleW, OracleH, 640, 32), own);
         });
     }
 }

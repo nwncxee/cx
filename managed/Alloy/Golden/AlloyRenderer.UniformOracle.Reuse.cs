@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
@@ -111,6 +112,48 @@ public sealed unsafe partial class AlloyRenderer
                     foreach (VkProg p in progs)
                         for (int k = 0; k < 4; k++) VkStageProgram(p, k < 2 ? a : b, r.Viewport, OracleNear, OracleFar, out _, out _);
                 }
+            }
+        }
+    }
+
+    /// <summary>A mover's place in the pre-solve positions is its draw's own, and the effects' fills take nothing from the
+    /// heap.</summary>
+    private static void OracleEffectReuse(OracleRun r, OracleEffectState e)
+    {
+        using UniformPins pins = OraclePins(r, OracleStates[0]);
+        VkArenaRewind();
+        Matrix4x4 vp = r.Vp, prev = r.Proj;
+        VkProg mover = e.Mover.Prog!;
+        int one = VkMvStageLoose(mover, &vp, in prev, OracleW, OracleH, 640, 32), two = VkMvStageLoose(mover, &vp, in prev, OracleW, OracleH, 704, 16);
+        LooseBlock.Member at = Array.Find(mover.Members, m => m.Name == "uDangly");
+        r.To.Check.Expect(one >= 0 && two > one, "two swaying parts have a block each");
+        if (one < 0 || two < 0) return;
+        ReadOnlySpan<int> a = MemoryMarshal.Cast<byte, int>(_vkc.ArenaBytes.Slice(one + at.Offset, 8)), b = MemoryMarshal.Cast<byte, int>(_vkc.ArenaBytes.Slice(two + at.Offset, 8));
+        r.To.Check.Expect(a.SequenceEqual([640, 32]) && b.SequenceEqual([704, 16]), "a swaying part's block says where it stood");
+
+        Frames(2);
+        AllocMark before = AllocMark.Start();
+        Frames(8);
+        long took = before.Delta();
+        r.To.Check.Expect(took == 0, $"the effects' blocks allocate nothing ({took} bytes over 8 frames)");
+        VkArenaRewind();
+
+        void Frames(int n)
+        {
+            Matrix4x4 m = r.Vp, v = r.View, p = r.Proj;
+            StormLook look = StormLookNow(e.Storm, skyDomeDrew: true);
+            for (int f = 0; f < n; f++)
+            {
+                VkArenaRewind();
+                VkWorldBegin(WorldKindParticles);
+                VkMvStageLoose(mover, &m, in prev, OracleW, OracleH, f, 32);
+                VkStormDrawSky(e.Storm, in m, in p, 0, in look);
+                VkStormDrawBolts(e.Storm, in v, in p, OracleW, OracleH, 9, in look);
+                for (int g = 0; g < 4; g++) e.Part.Emissive[g] = g;
+                VkPartBlocks(e.Part, &v, &p, _eyePos, 0, 4, false, false, true, r.Viewport, OracleNear, OracleFar);
+                VkPartMotionBlock(e.Part, e.Part.Motion!, false, in prev, OracleW, OracleH);
+                VkWxMotionDraw(e.Wx, 1, 0, OracleW, OracleH, &m, in prev);
+                _vkWorld.Collecting = false;
             }
         }
     }

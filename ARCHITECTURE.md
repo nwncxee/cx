@@ -26,7 +26,10 @@ Rust's (`cx_alloy::frame::engine`): C# reads the engine's values into `EngineBlo
 unlit, content pair, its caster) is filled there too (`cx_alloy::frame::fill`): C# gathers the values into term structs
 (`AlloyRenderer.VkTerms.cs`), those a pass shares once for the pass and those of a bind at the bind, and one call fills and stages the
 block; a bind whose terms are byte for byte its program's last keeps the slice without a call. A term is added to a struct on both
-sides and written in `fill.rs`; one that can move inside a pass goes in `BindTerms`. A compute stage that shades or lights (the deferred walk
+sides and written in `fill.rs`; one that can move inside a pass goes in `BindTerms`. An effect (a sky dome, the storm, the
+sprites, a velocity pass) has a struct of its own in `cx_alloy::frame::effect`, where one list says each term's type and uniform;
+its pass fills the C# mirror (`RustHost.AlloyEffects.cs`) and makes one call a block (`AlloyRenderer.VkEffects.cs`), or one for a
+run of draws that differ in a member or two. A compute stage that shades or lights (the deferred walk
 and its helpers, the froxel table, the light volume, the blended foliage's light, the fog) is filled and bound by
 `cx_alloy::frame::dispatch`: `AlloyRenderer.VkDispatch.cs` reads what the dispatches recorded together share once, and one call a
 dispatch fills its block, stages it with the pass block and resolves its set by `cx_alloy::deferred::plan`. All of the table is compiled ahead of its first draw (`cx_alloy::programs::warm`): the

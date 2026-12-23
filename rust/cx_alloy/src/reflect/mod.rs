@@ -174,6 +174,11 @@ impl Loose {
     /// The block zeroed and filled by `write`.
     pub fn write(&mut self, write: impl FnOnce(&mut Block<'_>)) -> &[u8] {
         self.block.fill(0);
+        self.rewrite(write)
+    }
+
+    /// The block as the last fill left it, with what `write` changes.
+    pub fn rewrite(&mut self, write: impl FnOnce(&mut Block<'_>)) -> &[u8] {
         let mut b = Block {
             bytes: &mut self.block,
             stats: &mut self.stats,

@@ -26,14 +26,6 @@ public sealed unsafe partial class AlloyRenderer
         public BufferId SegBuf;
         public int UploadedGen = -1;
 
-        // Sky / aerial stage loose uniform locations
-        public int SkyInvVp = -1, SkyProj = -1, SkyEye = -1, SkyParams = -1, SkyFlashDir = -1,
-                   SkyFlashCol = -1, SkyFlashTail = -1, SkyWindDrift = -1, SkyGrade = -1, SkyTone = -1, SkyMode = -1;
-
-        // Bolt stage loose uniform locations
-        public int BoltView = -1, BoltProj = -1, BoltEye = -1, BoltScreen = -1, BoltParams = -1,
-                   BoltFlashCol = -1, BoltFlashTail = -1, BoltSkyGrade = -1, BoltSkyTone = -1, BoltFar = -1;
-
         public double DriftX, DriftY;
         public float LastTime;
     }
@@ -234,24 +226,12 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkStormDrawSky(VkStormState s, in Matrix4x4 invVp, in Matrix4x4 proj, int mode, in StormLook look)
     {
         VkProg p = s.SkyProg!;
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
+        int loose = VkEffect(p, new RustAlloyStormSkyTerms
         {
-            LooseBlock.Set(s.SkyInvVp, invVp);
-            LooseBlock.Set(s.SkyProj, proj);
-            LooseBlock.Set(s.SkyEye, look.Eye);
-            LooseBlock.Set(s.SkyParams, look.Mood, look.SkyFlash, look.Sheet, look.Time);
-            LooseBlock.Set(s.SkyFlashDir, look.FlashDir.X, look.FlashDir.Y, look.FlashDir.Z, look.Spread);
-            LooseBlock.Set(s.SkyFlashCol, look.FlashCol);
-            LooseBlock.Set(s.SkyFlashTail, look.FlashTail);
-            LooseBlock.Set(s.SkyWindDrift, look.Drift.X, look.Drift.Y);
-            LooseBlock.Set(s.SkyGrade, look.Graded, Post.Exposure.V, Post.TmKnee.V, Post.AcesMix.V);
-            LooseBlock.Set(s.SkyTone, Post.Tonemap.V);
-            LooseBlock.Set(s.SkyMode, mode);
-        }
-        finally { LooseBlock.EndCapture(); }
-        int loose = VkArena(p.Block);
+            InvVp = invVp, Proj = proj, Eye = look.Eye, Params = new(look.Mood, look.SkyFlash, look.Sheet, look.Time),
+            FlashDir = new(look.FlashDir, look.Spread), FlashColor = look.FlashCol, FlashTail = look.FlashTail, WindDrift = look.Drift,
+            SkyGrade = new(look.Graded, Post.Exposure.V, Post.TmKnee.V, Post.AcesMix.V), SkyTone = Post.Tonemap.V, Mode = mode,
+        });
         if (loose < 0) return false;
         if (VkWorldOwnBind(p, loose, default))
             VkWorldInstanced(0, 1, 3, mode == 0 ? StormSkyDepth : StormAerialDepth, mode == 0 ? VkTargets.StormSky : VkTargets.Storm,
@@ -265,23 +245,12 @@ public sealed unsafe partial class AlloyRenderer
                                          in StormLook look)
     {
         VkProg p = s.BoltProg!;
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
+        int loose = VkEffect(p, new RustAlloyStormBoltTerms
         {
-            LooseBlock.Set(s.BoltView, view);
-            LooseBlock.Set(s.BoltProj, proj);
-            LooseBlock.Set(s.BoltEye, look.Eye);
-            LooseBlock.Set(s.BoltScreen, (float)w, (float)h);
-            LooseBlock.Set(s.BoltParams, look.BoltNow, look.Afterglow, look.Time, look.Strength);
-            LooseBlock.Set(s.BoltFlashCol, look.FlashCol);
-            LooseBlock.Set(s.BoltFlashTail, look.FlashTail);
-            LooseBlock.Set(s.BoltSkyGrade, look.Graded, Post.Exposure.V, Post.TmKnee.V, Post.AcesMix.V);
-            LooseBlock.Set(s.BoltSkyTone, Post.Tonemap.V);
-            LooseBlock.Set(s.BoltFar, look.Far);
-        }
-        finally { LooseBlock.EndCapture(); }
-        int loose = VkArena(p.Block);
+            View = view, Proj = proj, Eye = look.Eye, Screen = new(w, h), Params = new(look.BoltNow, look.Afterglow, look.Time, look.Strength),
+            FlashColor = look.FlashCol, FlashTail = look.FlashTail,
+            SkyGrade = new(look.Graded, Post.Exposure.V, Post.TmKnee.V, Post.AcesMix.V), SkyTone = Post.Tonemap.V, Far = look.Far,
+        });
         if (loose < 0) return false;
         ReadOnlySpan<BufferBinding> segs = [new(SsboSlots.StormSegs, s.SegBuf)];
         if (VkWorldOwnBind(p, loose, segs)) VkWorldInstanced(0, segCount, 4, VkWxDepth, VkTargets.Storm, StormBoltBlend);
@@ -292,33 +261,16 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.SkyTried) return s.SkyProg != null;
         s.SkyTried = true;
-        VkProg? p = VkGet(vk, ProgEffect.StormSky, q => VkStormSkyReady(vk, s, q));
+        VkProg? p = VkGet(vk, ProgEffect.StormSky, q => VkStormSkyReady(vk, q));
         s.SkyProg = p;
         if (p == null)
             log.Always("AlloyRenderer: the Vulkan storm sky program was REFUSED (logged above) -- no storm cloud flashes this session");
         return p != null;
     }
 
-    private static bool VkStormSkyReady(VkBackend vk, VkStormState s, VkProg p)
-    {
-        LooseBlock.Resolve(p.Names, () =>
-        {
-            s.SkyInvVp = LooseBlock.Loc("uStormInvVp");
-            s.SkyProj = LooseBlock.Loc("uProj");
-            s.SkyEye = LooseBlock.Loc("uEyePos");
-            s.SkyParams = LooseBlock.Loc("uStormParams");
-            s.SkyFlashDir = LooseBlock.Loc("uFlashDir");
-            s.SkyFlashCol = LooseBlock.Loc("uFlashColor");
-            s.SkyFlashTail = LooseBlock.Loc("uFlashTail");
-            s.SkyWindDrift = LooseBlock.Loc("uWindDrift");
-            s.SkyGrade = LooseBlock.Loc("uSkyGrade");
-            s.SkyTone = LooseBlock.Loc("uSkyTone");
-            s.SkyMode = LooseBlock.Loc("uStormMode");
-        });
-
-        // the clouds' pipeline over the sky, the flash scatter's over the scene and the mask
-        return VkWorldPlainPipeline(vk, p, true, VkTargets.StormSky, VkWxBlend) && VkWorldPlainPipeline(vk, p, true, VkTargets.Storm, VkWxBlend);
-    }
+    /// <summary>The clouds' pipeline over the sky, and the flash scatter's over the scene and the mask.</summary>
+    private static bool VkStormSkyReady(VkBackend vk, VkProg p)
+        => VkWorldPlainPipeline(vk, p, true, VkTargets.StormSky, VkWxBlend) && VkWorldPlainPipeline(vk, p, true, VkTargets.Storm, VkWxBlend);
 
     private static bool VkStormEnsureBolt(VkBackend vk, VkStormState s, ExtenderLog log)
     {
@@ -332,28 +284,10 @@ public sealed unsafe partial class AlloyRenderer
             log.Always("AlloyRenderer: the Vulkan storm bolt buffer was REFUSED (logged above) -- no 3D lightning bolts this session");
             return false;
         }
-        VkProg? p = VkGet(vk, ProgEffect.StormBolts, q => VkStormBoltReady(vk, s, q));
+        VkProg? p = VkGet(vk, ProgEffect.StormBolts, q => VkWorldPlainPipeline(vk, q, true, VkTargets.Storm, StormBoltBlend));
         s.BoltProg = p;
         if (p == null)
             log.Always("AlloyRenderer: the Vulkan storm bolt program was REFUSED (logged above) -- no 3D lightning bolts this session");
         return p != null;
-    }
-
-    private static bool VkStormBoltReady(VkBackend vk, VkStormState s, VkProg p)
-    {
-        LooseBlock.Resolve(p.Names, () =>
-        {
-            s.BoltView = LooseBlock.Loc("uView");
-            s.BoltProj = LooseBlock.Loc("uProj");
-            s.BoltEye = LooseBlock.Loc("uEyePos");
-            s.BoltScreen = LooseBlock.Loc("uScreen");
-            s.BoltParams = LooseBlock.Loc("uStormBolt");
-            s.BoltFlashCol = LooseBlock.Loc("uFlashColor");
-            s.BoltFlashTail = LooseBlock.Loc("uFlashTail");
-            s.BoltSkyGrade = LooseBlock.Loc("uSkyGrade");
-            s.BoltSkyTone = LooseBlock.Loc("uSkyTone");
-            s.BoltFar = LooseBlock.Loc("uBoltFar");
-        });
-        return VkWorldPlainPipeline(vk, p, true, VkTargets.Storm, StormBoltBlend);
     }
 }

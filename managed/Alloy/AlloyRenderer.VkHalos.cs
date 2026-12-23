@@ -18,7 +18,7 @@ namespace CX.Alloy;
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>The pass's program, its loose block's locations, its sampler slots and its buffers on one device.</summary>
+    /// <summary>The pass's program, its sampler slots and its buffers on one device.</summary>
     private sealed class VkHaloState
     {
         public VkBackend? Dev;
@@ -30,7 +30,6 @@ public sealed unsafe partial class AlloyRenderer
         public PipelineId Occ;
         public BufferId Fade;
         public long FadeCap;
-        public int View = -1, Proj = -1, Viz = -1, Gain = -1, Textured = -1;
         /// <summary>The program's bindings of the flare texture and the depth copy; -1 when it declares none.</summary>
         public int FlareSlot = -1, DepthSlot = -1;
     }
@@ -119,7 +118,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkProg p = s.Prog!;
         ref int loose = ref img.IsNull ? ref untextured : ref textured;
-        if (loose < 0) loose = VkHaloLoose(p, s, view, proj, textured: !img.IsNull);
+        if (loose < 0) loose = VkHaloLoose(p, view, proj, textured: !img.IsNull);
         if (loose < 0) return -1;
         Span<ImageBinding> own = stackalloc ImageBinding[2];
         int k = 0;
@@ -142,21 +141,8 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The halos' loose block for a draw with or without an authored texture, staged in this frame's arena
     /// on first use of its kind. The group's first element rides the draw's <c>firstInstance</c>, so nothing else in
     /// the block varies by group and a pass stages one slice per kind it draws. Negative when the arena is full.</summary>
-    private static int VkHaloLoose(VkProg p, VkHaloState s, in Matrix4x4 view, in Matrix4x4 proj, bool textured)
-    {
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
-        {
-            LooseBlock.Set(s.View, view);
-            LooseBlock.Set(s.Proj, proj);
-            LooseBlock.Set(s.Viz, Effects.HaloViz.V);
-            LooseBlock.Set(s.Gain, Effects.Halos.V);
-            LooseBlock.Set(s.Textured, textured ? 1 : 0);
-        }
-        finally { LooseBlock.EndCapture(); }
-        return VkArena(p.Block);
-    }
+    private static int VkHaloLoose(VkProg p, in Matrix4x4 view, in Matrix4x4 proj, bool textured)
+        => VkEffect(p, new RustAlloyHaloTerms { View = view, Proj = proj, Viz = Effects.HaloViz.V, Gain = Effects.Halos.V, Textured = textured ? 1 : 0 });
 
     /// <summary>The occlusion probe over this frame's <paramref name="n"/> elements, ahead of the draw that reads its
     /// fades; false only when the device refused the fade buffer.</summary>
@@ -202,11 +188,6 @@ public sealed unsafe partial class AlloyRenderer
 
     private static bool VkHaloReady(VkBackend vk, VkHaloState s, VkProg p)
     {
-        LooseBlock.Resolve(p.Names, () =>
-        {
-            s.View = LooseBlock.Loc("uView"); s.Proj = LooseBlock.Loc("uProj"); s.Viz = LooseBlock.Loc("uViz");
-            s.Gain = LooseBlock.Loc("uGain"); s.Textured = LooseBlock.Loc("uTextured");
-        });
         s.FlareSlot = VkPartSlot(p, "uFlare");
         s.DepthSlot = VkPartSlot(p, "uSceneDepth");
         return VkWorldPlainPipeline(vk, p, strip: true, VkTargets.Halos, VkHaloBlend);

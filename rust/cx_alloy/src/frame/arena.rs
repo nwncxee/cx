@@ -63,7 +63,7 @@ pub struct ArenaHead {
 }
 
 impl ArenaHead {
-    fn bytes_mut(&mut self) -> &mut [u8] {
+    pub(super) fn bytes_mut(&mut self) -> &mut [u8] {
         // SAFETY: `bytes` came from a leaked box of ARENA_CAP bytes and `cap` is that or 0; `&mut self` is the only
         // live borrow of them, for the shim touches neither while a call is under way (one thread, no callback)
         unsafe { core::slice::from_raw_parts_mut(self.bytes, usize::try_from(self.cap).unwrap_or(0).min(ARENA_CAP)) }

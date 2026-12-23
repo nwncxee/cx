@@ -111,7 +111,7 @@ public sealed unsafe partial class AlloyRenderer
         if (OracleHostedProg(r, "sky, hosted", HostedFixture.Sky("cx_fixskyv", "cx_fixskyf", false, ContentStage.FixtureText, r.Log), lit: false) is { } hosted)
         {
             foreach (ContentStage.Param p in OracleSkyParams) r.To.Check.Expect(hosted.Names.ContainsKey($"cxSkyP{p.Lane}"), $"the hosted sky takes {p.Name} in lane {p.Lane}");
-            VkAttachSkyParams(hosted, OracleSkyParams);
+            hosted.SkyParams = OracleSkyParams;
             progs.Add(("sky, hosted", hosted));
         }
         r.To.Check.Expect(progs.Count == 2, "both skies build");
@@ -132,16 +132,18 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    /// <summary>Dome 0 as the sky pass fills it, and its own images.</summary>
-    private static void OracleDome(OracleRun r, string name, VkProg p)
+    /// <summary>Dome 0 as the sky pass fills it, and its own images. Its block.</summary>
+    private static byte[] OracleDome(OracleRun r, string name, VkProg p)
     {
         Matrix4x4 vp = r.Vp;
-        r.To.Taps(name, () => VkSkyFill(p, 0, in vp, r.Viewport));
+        byte[] block = new byte[p.Block.Length];
+        r.To.Taps(name, () => r.To.Check.Expect(VkSkyFill(p, 0, in vp, r.Viewport, block), $"{name} is filled"));
         var own = new ImageBinding[VkBackend.SampledSlots];
         var img = new ImageBinding[VkBackend.ImageSlots];
         int no = 0, ni = 0;
         VkRustOwn(p, _vkc, own, ref no, img, ref ni);
         r.To.Say("own", name, OracleBinds(r, default, default, OracleOwn(p, own.AsSpan(0, no), _skTex[0]), img.AsSpan(0, ni)));
+        return block;
     }
 
     // --- a native stage: its images, its passes, and a sky that reads them
@@ -224,19 +226,17 @@ public sealed unsafe partial class AlloyRenderer
         if (text == null || OracleHostedProg(r, "sky, native", text, lit: false) is not { } p) return 0;
         VkStageAttach(p, stage, -1);
         OraclePlan(r, "sky, native", p);
-        OracleDome(r, "sky, native, on", p);
-        OracleNativeTerms(r, p);
+        OracleNativeTerms(r, p, OracleDome(r, "sky, native, on", p));
         StageResources.Fail(stage, "the oracle stands it down", null);
         OracleDome(r, "sky, native, stood down", p);
         return 0;
     });
 
-    /// <summary>A world program built from a native stage takes the frame terms the sky does: <paramref name="p"/>'s block as the
-    /// sky pass just filled it, against the same program bound as a batch's.</summary>
-    private static void OracleNativeTerms(OracleRun r, VkProg p)
+    /// <summary>A world program built from a native stage takes the frame terms the sky does: <paramref name="sky"/>, the block the
+    /// sky pass just filled, against the same program bound as a batch's.</summary>
+    private static void OracleNativeTerms(OracleRun r, VkProg p, byte[] sky)
     {
         Matrix4x4 vp = r.Vp;
-        byte[] sky = [.. p.Block];
         int at = VkStageLoose(p, in vp, r.Viewport, OracleNear, OracleFar), seen = 0;
         r.To.Check.Expect(at >= 0, "the native program is bound as a batch's");
         if (at < 0) return;

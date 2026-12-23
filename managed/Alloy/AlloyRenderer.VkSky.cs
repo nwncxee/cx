@@ -81,9 +81,12 @@ public sealed unsafe partial class AlloyRenderer
             d.Count = _dCount[slot];
             d.FirstIndex = (int)(_dOff[slot] / sizeof(ushort));
             d.BaseVertex = _dBase[slot];
-            VkSkyFill(p, i, in vp, viewport);
             VkRustRoom(ref k.Blocks, nb + p.Block.Length);
-            p.Block.CopyTo(k.Blocks.AsSpan(nb));
+            if (!VkSkyFill(p, i, in vp, viewport, k.Blocks.AsSpan(nb, p.Block.Length)))
+            {
+                d = default;
+                continue;
+            }
             d.BlockAt = nb;
             d.BlockLen = p.Block.Length;
             nb += p.Block.Length;
@@ -155,7 +158,7 @@ public sealed unsafe partial class AlloyRenderer
             p = VkProgOf(dev, sky.Got, lit: false);
             if (p != null)
             {
-                VkAttachSkyParams(p, sky.Params);
+                p.SkyParams = sky.Params;
                 if (sa >= 0) VkStageAttach(p, sa, sb);
             }
             else
@@ -170,43 +173,37 @@ public sealed unsafe partial class AlloyRenderer
         return p;
     }
 
-    /// <summary>Dome <paramref name="i"/>'s terms into its program's loose block: the per-pass terms the stage's own
-    /// uniforms carry and the per-draw ones its <c>Draw</c> does.</summary>
-    private static void VkSkyFill(VkProg p, int i, in Matrix4x4 vp, int* viewport)
+    /// <summary>Dome <paramref name="i"/>'s terms into <paramref name="into"/>, its program's block: the camera, the dome's own
+    /// tint and textures, its material's parameters and the engine's state. False when Rust refused the fill.</summary>
+    private static bool VkSkyFill(VkProg p, int i, in Matrix4x4 vp, int* viewport, Span<byte> into)
     {
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
+        Vector3 tint = _skTint[i];
+        var t = new RustAlloySkyTerms
         {
-            LooseBlock.Set(p.Vp, in vp);
-            LooseBlock.Set(p.Viz, _capturing ? 0 : _lightViz);
-            LooseBlock.Set(p.Capture, _capturing ? _planar ? 2 : 1 : 0);
-            Vector3 t = _skTint[i];
-            LooseBlock.Set(p.Tint, [t.X, t.Y, t.Z]);
-            LooseBlock.Set(p.SkyFog, SceneFog.SkyBand);
-            LooseBlock.Set(p.Global, [t.X, t.Y, t.Z, _skAlpha[i]]);
             // stock's sky reads the inverse view's translation column alone, so the eye position is the whole of it
-            LooseBlock.Set(p.ViewInv, Matrix4x4.CreateTranslation(_eyePos));
-            LooseBlock.Set(p.SkyTexMask, _skTexMask[i]);
-            LooseBlock.Set(p.SkyNoiseBound, FrameSnapshot.Noise != 0 ? 1 : 0);
-            if (p.SkyParams.Length > 0)
+            Vp = vp, ViewInv = Matrix4x4.CreateTranslation(_eyePos),
+            Global = new Vector4(tint, _skAlpha[i]), Tint = tint, SkyFog = SceneFog.SkyBand,
+            Viz = _capturing ? 0 : _lightViz, Capture = _capturing ? _planar ? 2 : 1 : 0,
+            TexMask = _skTexMask[i], NoiseBound = FrameSnapshot.Noise != 0 ? 1 : 0,
+        };
+        int count = Math.Min(p.SkyParams.Length, ContentStage.SkyMaxLanes);
+        if (count > 0)
+        {
+            Span<ContentTable.PoolEntry> on = stackalloc ContentTable.PoolEntry[1];
+            Span<Vector4> values = stackalloc Vector4[count];
+            on.Clear();
+            values.Clear();
+            ContentRows.Fill(on, values, _skMtr[i], p.SkyParams.AsSpan(0, count), Seam.MaterialParams.ContentOverrides(_skObj[i]));
+            for (int k = 0; k < count; k++)
             {
-                int count = Math.Min(p.SkyParams.Length, ContentStage.SkyMaxLanes);
-                Span<ContentTable.PoolEntry> on = stackalloc ContentTable.PoolEntry[1];
-                Span<Vector4> lanes = stackalloc Vector4[count];
-                on.Clear();
-                lanes.Clear();
-                ContentRows.Fill(on, lanes, _skMtr[i], p.SkyParams.AsSpan(0, count), Seam.MaterialParams.ContentOverrides(_skObj[i]));
-                for (int k = 0; k < count; k++)
-                {
-                    bool set = (ContentTable.MaskWord(on, k) & ContentTable.MaskBit(k)) != 0;
-                    LooseBlock.Set(p.SkyParamLocs[k].On, set ? 1 : 0);
-                    LooseBlock.Set(p.SkyParamLocs[k].Val, lanes[k]);
-                }
+                int lane = p.SkyParams[k].Lane;
+                if ((uint)lane >= ContentStage.SkyMaxLanes) continue;
+                t.LanesUsed.Set(lane);
+                if ((ContentTable.MaskWord(on, k) & ContentTable.MaskBit(k)) != 0) t.LanesOn.Set(lane);
+                t.Lanes[lane] = values[k];
             }
-            UploadFeatureTerms(p.F, viewport);
-            VkStageFrame(p);
         }
-        finally { LooseBlock.EndCapture(); }
+        FeatureTerms(viewport[2], viewport[3], out RustAlloyFeatTerms f);
+        return VkEffectInto(p, in t, &f, into);
     }
 }

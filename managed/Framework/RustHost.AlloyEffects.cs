@@ -1,0 +1,190 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace CX.Framework;
+
+/// <summary>One effect's terms, each the uniform of its name: a mirror of the struct of <c>cx_alloy::frame::effect</c> that has
+/// this number. Checked by <c>SkyStage.SelfCheck</c>.</summary>
+internal interface IRustEffect
+{
+    static abstract uint Kind { get; }
+}
+
+/// <summary>A sky dome (<c>SkyTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloySkyTerms : IRustEffect
+{
+    public static uint Kind => 0;
+    public Matrix4x4 Vp, ViewInv;
+    public Vector4 Global;
+    public Vector3 Tint;
+    public float SkyFog;
+    public int Viz, Capture, TexMask, NoiseBound;
+    /// <summary>A bit a lane the pair's parameters fill, and one a lane the material sets.</summary>
+    public Bits LanesUsed, LanesOn;
+    public LaneArray Lanes;
+
+    [InlineArray(2)]
+    internal struct Bits
+    {
+        private uint _word;
+        public void Set(int lane) => this[lane / 32] |= 1u << (lane % 32);
+    }
+
+    [InlineArray(CX.Alloy.ContentStage.SkyMaxLanes)]
+    internal struct LaneArray { private Vector4 _lane; }
+}
+
+/// <summary>The storm's clouds and its flash over the scene (<c>StormSkyTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyStormSkyTerms : IRustEffect
+{
+    public static uint Kind => 1;
+    public Matrix4x4 InvVp, Proj;
+    public Vector4 Params, FlashDir, SkyGrade;
+    public Vector3 Eye, FlashColor, FlashTail;
+    public Vector2 WindDrift;
+    public int SkyTone, Mode;
+}
+
+/// <summary>The storm's bolts (<c>StormBoltTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyStormBoltTerms : IRustEffect
+{
+    public static uint Kind => 2;
+    public Matrix4x4 View, Proj;
+    public Vector4 Params, SkyGrade;
+    public Vector3 Eye, FlashColor, FlashTail;
+    public Vector2 Screen;
+    public int SkyTone, Far;
+}
+
+/// <summary>One light shaft's volume (<c>BeamTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyBeamTerms : IRustEffect
+{
+    public static uint Kind => 3;
+    public Matrix4x4 Model, View, Proj;
+    public Vector4 Src, Color;
+    public float ZClip;
+}
+
+/// <summary>The light halos (<c>HaloTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyHaloTerms : IRustEffect
+{
+    public static uint Kind => 4;
+    public Matrix4x4 View, Proj;
+    public float Gain;
+    public int Viz, Textured;
+}
+
+/// <summary>The highlight's glow quads (<c>GlowTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyGlowTerms : IRustEffect
+{
+    public static uint Kind => 5;
+    public Matrix4x4 View, Proj;
+    public Vector4 ViewRect;
+    public Vector2 Unjitter;
+    public float MaskOn;
+}
+
+/// <summary>A highlighted group's mask (<c>MaskTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyMaskTerms : IRustEffect
+{
+    public static uint Kind => 6;
+    public Matrix4x4 Vp;
+    public Vector3 Color;
+}
+
+/// <summary>The movers' velocity (<c>MoverTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyMoverTerms : IRustEffect
+{
+    public static uint Kind => 7;
+    public Matrix4x4 Vp, PrevVp;
+    public Vector2 Jitter, Size;
+    public int DanglyBase, DanglyCount;
+}
+
+/// <summary>A particle layer's groups (<c>ParticleTerms</c>). A group's <c>uEmissive</c> goes beside them
+/// (<see cref="RustHost.cxrs_alloy_effect_each"/>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyParticleTerms : IRustEffect
+{
+    public static uint Kind => 8;
+    public Matrix4x4 View, Proj;
+    public Vector3 Eye;
+    public float Emissive;
+    public int Additive, React, Lit, Viz, Soft;
+    /// <summary>Written for a lit group alone (<see cref="Has"/> 1).</summary>
+    public int Cubes;
+    public float SunMedia, LocalMedia;
+    public uint Has;
+}
+
+/// <summary>The particles' velocity (<c>ParticleMotionTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyParticleMotionTerms : IRustEffect
+{
+    public static uint Kind => 9;
+    public Matrix4x4 View, Proj, PrevVp;
+    public Vector3 Eye;
+    public Vector2 Jitter, Size;
+    public int Additive;
+}
+
+/// <summary>The precipitation's velocity (<c>WeatherTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyWeatherTerms : IRustEffect
+{
+    public static uint Kind => 10;
+    public Matrix4x4 View, Proj, CoverVp, Vp, PrevVp;
+    public Vector3 Eye, Centre, Fall, Tint;
+    /// <summary><c>uBox</c> and <c>uQuad</c>: the field's extent and a flake's size.</summary>
+    public Vector2 Extent, Quad, Jitter, Size;
+    public float Phase, Time, Drift, Alpha, Soft, Back, CoverLayer, CoverSoft, Speed, Blur, PxScale;
+    /// <summary><c>uKind</c>: 1 rain, 2 snow, 3 drips.</summary>
+    public int Falls, Viz, Lit;
+}
+
+/// <summary>One fill of an effect's block, matching <c>cx_ffi::alloy::frame_fill::EffectCall</c> (32 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct RustAlloyEffectCall
+{
+    public void* Terms;
+    /// <summary>The engine's live state, for an effect that takes any of it.</summary>
+    public RustAlloyFeatTerms* Feat;
+    /// <summary>A native stage's frame terms, null for a program without one.</summary>
+    public RustAlloyNativeTerms* Native;
+    public uint TermsLen, Kind;
+}
+
+/// <summary>The effects' loose blocks (<c>rust/cx_ffi/src/alloy/frame_fill.rs</c>). Game thread only; <c>key</c> is the device's
+/// handle, 0 for a check's.</summary>
+public static unsafe partial class RustHost
+{
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int cxrs_alloy_effect_stage(nint key, ulong h, RustAlloyEffectCall* call);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_effect_fill(nint key, ulong h, RustAlloyEffectCall* call, byte* into, nuint len);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_effect_each(nint key, ulong h, RustAlloyEffectCall* call, float* own, nuint words, nuint n, int* at);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    private static extern nuint cxrs_alloy_effect_abi_size(uint kind);
+
+    /// <summary>Is every effect's struct the size of Rust's? For the self-check.</summary>
+    internal static bool EffectSizesMatch()
+    {
+        return cxrs_alloy_effect_abi_size(uint.MaxValue) == (nuint)sizeof(RustAlloyEffectCall)
+            && Is<RustAlloySkyTerms>() && Is<RustAlloyStormSkyTerms>() && Is<RustAlloyStormBoltTerms>() && Is<RustAlloyBeamTerms>()
+            && Is<RustAlloyHaloTerms>() && Is<RustAlloyGlowTerms>() && Is<RustAlloyMaskTerms>() && Is<RustAlloyMoverTerms>()
+            && Is<RustAlloyParticleTerms>() && Is<RustAlloyParticleMotionTerms>()
+            && Is<RustAlloyWeatherTerms>();
+
+        static bool Is<T>() where T : unmanaged, IRustEffect => cxrs_alloy_effect_abi_size(T.Kind) == (nuint)sizeof(T);
+    }
+}

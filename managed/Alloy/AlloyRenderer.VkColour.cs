@@ -64,11 +64,9 @@ public sealed unsafe partial class AlloyRenderer
         public bool TexBound;
         /// <summary>Where the terms a fill still made here writes sit; a world program's are Rust's (<see cref="VkStageLoose"/>).</summary>
         public FeatLoc F;
-        public int Vp = -1, Viz = -1, Tint = -1, SkyFog = -1, Capture = -1, CubeCount = -1;
-        /// <summary>The sky wrapper's terms: inverse view, globalColor, unit mask, noise bound, and <c>.mtr</c> param lanes.</summary>
-        public int ViewInv = -1, Global = -1, SkyTexMask = -1, SkyNoiseBound = -1;
+        public int Vp = -1, Viz = -1, Tint = -1, Capture = -1, CubeCount = -1;
+        /// <summary>The material parameters a content sky declares, each by the lane it reads.</summary>
         public ContentStage.Param[] SkyParams = [];
-        public (int Val, int On)[] SkyParamLocs = [];
         public readonly Dictionary<long, PipelineId> Pipes = new();
         /// <summary>The native stages it is built from (-1: none), its declarations that are their images, and where
         /// their frame uniforms sit (<see cref="VkStageAttach"/>).</summary>
@@ -670,10 +668,7 @@ public sealed unsafe partial class AlloyRenderer
         else LooseBlock.Resolve(p.Names, () =>
         {
             p.Vp = LooseBlock.Loc("uVP"); p.Viz = LooseBlock.Loc("uViz"); p.Tint = LooseBlock.Loc("uTint");
-            p.SkyFog = LooseBlock.Loc("uSkyFog");
             p.Capture = LooseBlock.Loc("uCapture");
-            p.ViewInv = LooseBlock.Loc("uViewInv"); p.Global = LooseBlock.Loc("globalColor");
-            p.SkyTexMask = LooseBlock.Loc("uSkyTexMask"); p.SkyNoiseBound = LooseBlock.Loc("uSkyNoiseBound");
             p.F = Programs.FeatLocs();
         });
         if (!p.Ms.IsNull) return p;   // a mesh program is bound by its own pass
@@ -760,19 +755,6 @@ public sealed unsafe partial class AlloyRenderer
         }
         vs = p.Vs; fs = p.Fs; epoch = p.Epoch; label = p.Label;
         return true;
-    }
-
-    /// <summary>Resolve a sky program's <c>cxSkyP{lane}</c> / <c>cxSkyOn{lane}</c> loose block locations once.</summary>
-    private static void VkAttachSkyParams(VkProg p, ContentStage.Param[] ps)
-    {
-        p.SkyParams = ps;
-        p.SkyParamLocs = ps.Length == 0 ? [] : new (int Val, int On)[ps.Length];
-        if (ps.Length == 0) return;
-        LooseBlock.Resolve(p.Names, () =>
-        {
-            for (int k = 0; k < ps.Length; k++)
-                p.SkyParamLocs[k] = (LooseBlock.Loc($"cxSkyP{ps[k].Lane}"), LooseBlock.Loc($"cxSkyOn{ps[k].Lane}"));
-        });
     }
 
     /// <summary>One program's bind: its loose block refilled, staged into the frame's arena -- or, byte for byte what

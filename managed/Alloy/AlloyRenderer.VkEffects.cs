@@ -1,0 +1,64 @@
+using System;
+using CX.Framework;
+using CX.Graphics.Rhi;
+
+namespace CX.Alloy;
+
+/// <summary>An effect's loose block: its terms gathered whole by the pass, the block filled and staged by Rust
+/// (<c>cx_alloy::frame::effect</c>) in one call. The engine's own state goes beside them for an effect that reads it.</summary>
+public sealed unsafe partial class AlloyRenderer
+{
+    /// <summary>Program <paramref name="p"/>'s block of these terms in this frame's arena; negative when it is full (said).
+    /// Hot: allocates nothing.</summary>
+    private static int VkEffect<T>(VkProg p, in T terms, RustAlloyFeatTerms* feat = null) where T : unmanaged, IRustEffect
+    {
+        VkColourState s = _vkc;
+        int at;
+        fixed (T* t = &terms)
+        {
+            var c = new RustAlloyEffectCall { Terms = t, Feat = feat, TermsLen = (uint)sizeof(T), Kind = T.Kind };
+            at = RustHost.cxrs_alloy_effect_stage(s.ArenaKey, VkLooseOf(p, s), &c);
+        }
+        if (at >= 0) LooseBlock.Tap(p.Members, s.ArenaBytes.Slice(at, p.Block.Length));
+        return at;
+    }
+
+    /// <summary>The same into <paramref name="into"/>, for a pass whose recording stages its blocks; a program built from a
+    /// native stage takes that stage's frame terms. False when Rust refused it.</summary>
+    private static bool VkEffectInto<T>(VkProg p, in T terms, RustAlloyFeatTerms* feat, Span<byte> into) where T : unmanaged, IRustEffect
+    {
+        VkColourState s = _vkc;
+        RustAlloyNativeTerms n = default;
+        bool native = p.StageA >= 0 || p.StageB >= 0;
+        if (native) StageResources.VkNativeTerms(p.StageA, p.StageB, !_capturing, out n);
+        bool ok;
+        fixed (T* t = &terms)
+        fixed (byte* o = into)
+        {
+            var c = new RustAlloyEffectCall { Terms = t, Feat = feat, Native = native ? &n : null, TermsLen = (uint)sizeof(T), Kind = T.Kind };
+            ok = RustHost.cxrs_alloy_effect_fill(s.ArenaKey, VkLooseOf(p, s), &c, o, (nuint)into.Length) != 0;
+        }
+        if (ok) LooseBlock.Tap(p.Members, into);
+        return ok;
+    }
+
+    /// <summary>The blocks of draws that differ only in what each has of its own, <paramref name="own"/> holding every draw's one
+    /// after the other: their offsets into <paramref name="at"/>, one slice for draws that are alike. One call. False when the
+    /// arena is full (said).</summary>
+    private static bool VkEffectEach<T>(VkProg p, in T terms, RustAlloyFeatTerms* feat, ReadOnlySpan<float> own, Span<int> at)
+        where T : unmanaged, IRustEffect
+    {
+        VkColourState s = _vkc;
+        if (at.IsEmpty) return true;
+        bool ok;
+        fixed (T* t = &terms)
+        fixed (float* o = own)
+        fixed (int* a = at)
+        {
+            var c = new RustAlloyEffectCall { Terms = t, Feat = feat, TermsLen = (uint)sizeof(T), Kind = T.Kind };
+            ok = RustHost.cxrs_alloy_effect_each(s.ArenaKey, VkLooseOf(p, s), &c, o, (nuint)(own.Length / at.Length), (nuint)at.Length, a) != 0;
+        }
+        if (ok) LooseBlock.Tap(p.Members, s.ArenaBytes.Slice(at[0], p.Block.Length));
+        return ok;
+    }
+}

@@ -4,6 +4,7 @@
 
 pub mod arena;
 pub mod dispatch;
+pub mod effect;
 pub mod engine;
 pub mod feat;
 pub mod fill;

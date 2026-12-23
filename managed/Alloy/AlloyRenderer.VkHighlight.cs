@@ -22,7 +22,6 @@ public sealed unsafe partial class AlloyRenderer
     {
         public VkBackend? Dev;
         public VkProg? Mask;
-        public int Color = -1;
         public bool Tried;
         /// <summary>Rust's programs handed over since the device or the last shader reload, a bit per <c>RustHost.Hl*</c> slot.</summary>
         public int Handed;
@@ -119,7 +118,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 if (p == s.Mask)
                 {
-                    int loose = VkHlMaskBlock(p, s, in vp, in rgb);
+                    int loose = VkEffect(p, new RustAlloyMaskTerms { Vp = vp, Color = rgb });
                     if (loose < 0 || !VkWorldOwnBind(p, loose, default)) { VkWorldAbandon(arena0); return false; }
                 }
                 else
@@ -148,17 +147,6 @@ public sealed unsafe partial class AlloyRenderer
             return true;
         drew = w.AnyDrawn;
         return true;
-    }
-
-    /// <summary>The mask program's loose block for a group in <paramref name="rgb"/>; negative when the arena is full.</summary>
-    private static int VkHlMaskBlock(VkProg p, VkHlState s, in Matrix4x4 vp, in Vector3 rgb)
-    {
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        LooseBlock.Set(p.Vp, vp);
-        LooseBlock.Set(s.Color, in rgb);
-        LooseBlock.EndCapture();
-        return VkArena(p.Block);
     }
 
     /// <summary>Can a part of content pair <paramref name="feat"/>, whose depth is its own, draw into the mask?</summary>
@@ -298,8 +286,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             s.Tried = true;
             s.Mask = VkGet(vk, ProgId.HighlightMask);
-            if (s.Mask != null) LooseBlock.Resolve(s.Mask.Names, () => s.Color = LooseBlock.Loc("uColor"));
-            else
+            if (s.Mask == null)
                 log.Always("AlloyRenderer: the Vulkan highlight mask was REFUSED (logged above) -- every highlight takes the "
                          + "vanilla glow on Vulkan this session");
             VkHlLoad(vk, s, (1 << RustHost.HlComp) | (1 << RustHost.HlResolve));

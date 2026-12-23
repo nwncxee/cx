@@ -66,45 +66,51 @@ internal static unsafe partial class Weather
         LooseBlock.Set(l.Slot, slot);
     }
 
-    /// <summary>The draw's terms into the open capture for <paramref name="kind"/> (1 rain, 2 snow, 3 drips), drawn into a
-    /// target <paramref name="screenH"/> pixels tall.</summary>
+    /// <summary>The draw's terms for <paramref name="kind"/> (1 rain, 2 snow, 3 drips), drawn into a target
+    /// <paramref name="screenH"/> pixels tall.</summary>
+    internal static RustAlloyWeatherTerms Terms(int kind, Matrix4x4* view, Matrix4x4* proj, Vector3 eye, bool lit, float screenH)
+    {
+        bool snow = kind == 2, cover = Cover.V && CasterPass.CoverFresh;
+        float c = snow ? Brightness.V * 1.67f : Brightness.V;
+        return new RustAlloyWeatherTerms
+        {
+            View = *view, Proj = *proj, Eye = eye, Centre = eye, Fall = _hold?.Fall ?? _fall, Phase = (float)(_hold?.Phase ?? _phase),
+            Time = _wobble, Speed = snow ? SnowSpeed.V : RainSpeed.V, Blur = Blur.V, PxScale = MathF.Abs(proj->M22) * screenH * 0.5f,
+            Extent = new(Box), Quad = new(snow ? FlakeSize.V : 0f), Falls = kind, Drift = snow ? 0.4f : 0f, Tint = new(c),
+            Lit = lit ? 1 : 0, Back = snow ? Backscatter.V : 0f,
+            Alpha = snow ? 0.9f : kind == 3 ? MathF.Min(Opacity.V * 2f, 1f) : Opacity.V, Soft = Soft.V, Viz = Viz.V,
+            CoverVp = _hold != null ? _hold.CoverVp : cover ? CasterPass.CoverVp : default,
+            CoverLayer = _hold != null ? 0f : CasterPass.CoverLayer, CoverSoft = CoverSoft.V,
+        };
+    }
+
+    /// <summary>Those terms into the open capture.</summary>
     internal static void WriteVk(in Loc l, int kind, Matrix4x4* view, Matrix4x4* proj, Vector3 eye, bool lit, float screenH)
     {
-        bool snow = kind == 2;
-        LooseBlock.Set(l.Speed, snow ? SnowSpeed.V : RainSpeed.V);
-        LooseBlock.Set(l.Blur, Blur.V);
-        LooseBlock.Set(l.PxScale, MathF.Abs(proj->M22) * screenH * 0.5f);
-        LooseBlock.Set(l.View, *view);
-        LooseBlock.Set(l.Proj, *proj);
-        LooseBlock.Set(l.Eye, [eye.X, eye.Y, eye.Z]);
-        LooseBlock.Set(l.Centre, [eye.X, eye.Y, eye.Z]);
-        Vector3 fall = _hold?.Fall ?? _fall;
-        LooseBlock.Set(l.Fall, [fall.X, fall.Y, fall.Z]);
-        LooseBlock.Set(l.Phase, (float)(_hold?.Phase ?? _phase));
-        LooseBlock.Set(l.Time, _wobble);
-        LooseBlock.Set(l.Box, [Box, Box]);
-        LooseBlock.Set(l.Size, [snow ? FlakeSize.V : 0f, snow ? FlakeSize.V : 0f]);
-        LooseBlock.Set(l.Kind, kind);
-        LooseBlock.Set(l.Drift, snow ? 0.4f : 0f);
-        float c = snow ? Brightness.V * 1.67f : Brightness.V;
-        LooseBlock.Set(l.Tint, [c, c, c]);
-        LooseBlock.Set(l.Lit, lit ? 1 : 0);
-        LooseBlock.Set(l.Back, snow ? Backscatter.V : 0f);
-        LooseBlock.Set(l.Alpha, snow ? 0.9f : kind == 3 ? MathF.Min(Opacity.V * 2f, 1f) : Opacity.V);
-        LooseBlock.Set(l.Soft, Soft.V);
-        LooseBlock.Set(l.Viz, Viz.V);
-        bool cover = Cover.V && CasterPass.CoverFresh;
-        if (_hold != null)
-        {
-            LooseBlock.Set(l.CoverVp, _hold.CoverVp);
-            LooseBlock.Set(l.CoverLayer, 0f);
-        }
-        else
-        {
-            LooseBlock.Set(l.CoverVp, cover ? CasterPass.CoverVp : default);
-            LooseBlock.Set(l.CoverLayer, (float)CasterPass.CoverLayer);
-        }
-        LooseBlock.Set(l.CoverSoft, CoverSoft.V);
+        RustAlloyWeatherTerms t = Terms(kind, view, proj, eye, lit, screenH);
+        LooseBlock.Set(l.Speed, t.Speed);
+        LooseBlock.Set(l.Blur, t.Blur);
+        LooseBlock.Set(l.PxScale, t.PxScale);
+        LooseBlock.Set(l.View, t.View);
+        LooseBlock.Set(l.Proj, t.Proj);
+        LooseBlock.Set(l.Eye, t.Eye);
+        LooseBlock.Set(l.Centre, t.Centre);
+        LooseBlock.Set(l.Fall, t.Fall);
+        LooseBlock.Set(l.Phase, t.Phase);
+        LooseBlock.Set(l.Time, t.Time);
+        LooseBlock.Set(l.Box, t.Extent);
+        LooseBlock.Set(l.Size, t.Quad);
+        LooseBlock.Set(l.Kind, t.Falls);
+        LooseBlock.Set(l.Drift, t.Drift);
+        LooseBlock.Set(l.Tint, t.Tint);
+        LooseBlock.Set(l.Lit, t.Lit);
+        LooseBlock.Set(l.Back, t.Back);
+        LooseBlock.Set(l.Alpha, t.Alpha);
+        LooseBlock.Set(l.Soft, t.Soft);
+        LooseBlock.Set(l.Viz, t.Viz);
+        LooseBlock.Set(l.CoverVp, t.CoverVp);
+        LooseBlock.Set(l.CoverLayer, t.CoverLayer);
+        LooseBlock.Set(l.CoverSoft, t.CoverSoft);
     }
 
     /// <summary>The splash draw's members of the loose block being resolved.</summary>

@@ -1,15 +1,17 @@
-//! The world programs' loose blocks' C ABI (`cx_alloy::frame::fill`), for the shim's `AlloyRenderer.VkStageLoose`.
+//! The world programs' loose blocks' C ABI (`cx_alloy::frame::fill`), for the shim's `AlloyRenderer.VkStageLoose`
+//! and `VkEffect`.
 //!
-//! **Calls:** one per block filled; a bind whose terms compare equal to its program's last reuses the slice without one.
+//! **Calls:** one per block filled, or one for a run of draws that differ in a member or two; a world bind whose terms compare equal to its program's last reuses the slice without one.
 //! **Thread:** every export is the game thread's.
 
+use cx_alloy::frame::effect::{Call, bytes_of};
 use cx_alloy::frame::feat::{FeatTerms, NativeTerms};
 use cx_alloy::frame::fill::{BindTerms, FILLS, LitTerms, Terms};
 use cx_alloy::programs::source::on_game_thread;
 use cx_alloy::reflect::{Loose, LooseField, mismatch_first_said};
 use cx_vk::Device;
 
-use super::pass::{bytes_in, dev_in, slice_in};
+use super::pass::{bytes_in, bytes_out, dev_in, out_ok, slice_in};
 use super::pass_gui::read_in;
 
 /// A block's size that no uniform binding takes.
@@ -67,6 +69,82 @@ pub unsafe extern "C" fn cxrs_alloy_loose_stage(
     let (Some(bind), Some(feat)) = (unsafe { (read_in(bind), read_in(feat)) }) else { return -1 };
     let (lit, native) = unsafe { (read_in(lit), read_in(native)) };
     FILLS.lock().stage(key, h, &Terms { bind: &bind, feat: &feat, lit: lit.as_ref(), native: native.as_ref() }, reuse)
+}
+
+/// One effect's terms as the shim gathered them (C# mirror `RustAlloyEffectCall`): `kind` and its struct
+/// (`cx_alloy::frame::effect`), the engine's state for a kind that takes any, a native stage's frame terms or null.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct EffectCall {
+    pub terms: *const u8,
+    pub feat: *const FeatTerms,
+    pub native: *const NativeTerms,
+    pub terms_len: u32,
+    pub kind: u32,
+}
+
+/// `f` over `c`'s terms, copied in; `None` for a bad pointer or off the game's thread.
+///
+/// # Safety
+/// `c` null or readable, its pointers null or valid for their counts.
+unsafe fn with_effect<R>(c: *const EffectCall, f: impl FnOnce(&Call<'_>) -> R) -> Option<R> {
+    if !on_game_thread() {
+        return None;
+    }
+    let c = unsafe { read_in(c) }?;
+    let terms = unsafe { bytes_in(c.terms, c.terms_len as usize) }?;
+    let (feat, native) = unsafe { (read_in(c.feat), read_in(c.native)) };
+    Some(f(&Call { kind: c.kind, terms, feat: feat.as_ref(), native: native.as_ref() }))
+}
+
+/// Fills program `h`'s block with an effect's terms and stages it (`FillState::effect`): its offset in the arena of `key`,
+/// or -1.
+///
+/// # Safety
+/// As [`EffectCall`]'s pointers say.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_effect_stage(key: usize, h: u64, call: *const EffectCall) -> i32 {
+    unsafe { with_effect(call, |c| FILLS.lock().effect(key, h, c)) }.unwrap_or(-1)
+}
+
+/// The same into `out`, which is the block's `len` bytes (`FillState::effect_into`). 1 when it was filled.
+///
+/// # Safety
+/// As [`cxrs_alloy_effect_stage`]; `out` null or writable for `len` bytes, and apart from what `call` names.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_effect_fill(key: usize, h: u64, call: *const EffectCall, out: *mut u8, len: usize) -> u8 {
+    let Some(into) = (unsafe { bytes_out(out, len) }) else { return 0 };
+    u8::from(unsafe { with_effect(call, |c| FILLS.lock().effect_into(key, h, c, into)) }.unwrap_or(false))
+}
+
+/// The blocks of `n` draws that differ in `words` words each has of its own (`FillState::effect_each`): their offsets into
+/// `at`. 1 when every one was staged.
+///
+/// # Safety
+/// As [`cxrs_alloy_effect_stage`]; `own` null or valid for `n * words` floats, `at` null or writable for `n`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_effect_each(
+    key: usize,
+    h: u64,
+    call: *const EffectCall,
+    own: *const f32,
+    words: usize,
+    n: usize,
+    at: *mut i32,
+) -> u8 {
+    let Some(total) = n.checked_mul(words).filter(|&t| t <= BLOCK_MAX) else { return 0 };
+    let Some(own) = (unsafe { slice_in(own, total) }) else { return 0 };
+    if n == 0 || !out_ok(at) {
+        return 0;
+    }
+    let at = unsafe { core::slice::from_raw_parts_mut(at, n) };
+    u8::from(unsafe { with_effect(call, |c| FILLS.lock().effect_each(key, h, c, own, at)) }.unwrap_or(false))
+}
+
+/// The byte size of effect `kind`'s terms, for the shim's mirror check; 0 for no kind. The call's own for `u32::MAX`.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_alloy_effect_abi_size(kind: u32) -> usize {
+    if kind == u32::MAX { size_of::<EffectCall>() } else { bytes_of(kind) }
 }
 
 /// 1 when a mismatched write into a member of this name was not said yet by either side; asking says it.

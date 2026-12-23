@@ -20,6 +20,7 @@ use cx_host::platform::sync::SpinMutex;
 use super::arena::ARENAS;
 #[cfg(test)]
 use super::arena::ArenaHead;
+use super::effect::{Call, Resolved};
 use super::slots::{Handle, Slots};
 use super::feat::{FeatLocs, FeatTerms, NativeLocs, NativeTerms};
 use crate::reflect::{Block, Loc, Loose};
@@ -302,6 +303,20 @@ impl WeatherLocs {
 struct Fill {
     loose: Loose,
     locs: Box<Locs>,
+    /// An effect's program: where its terms sit, from its first fill on.
+    effect: Option<Resolved>,
+}
+
+impl Fill {
+    /// `c` into the zeroed block. `None` for a call its kind refuses.
+    fn effect(&mut self, c: &Call<'_>) -> Option<&[u8]> {
+        if self.effect.as_ref().is_none_or(|e| !e.is(c.kind)) {
+            self.effect = Resolved::of(c.kind, &self.loose);
+        }
+        let e = self.effect.as_ref().filter(|e| e.takes(c))?;
+        let l = &self.locs;
+        Some(self.loose.write(|b| e.write(b, c, &l.feat, &l.native)))
+    }
 }
 
 /// Every world program's block, by handle.
@@ -316,7 +331,7 @@ impl FillState {
 
     /// Takes program `loose` of the device `key` (0 for a check's), its names resolved. Cold: once per program.
     pub fn add(&mut self, key: usize, loose: Loose) -> Handle {
-        self.fills.add(key, Fill { locs: Box::new(Locs::of(&loose)), loose })
+        self.fills.add(key, Fill { locs: Box::new(Locs::of(&loose)), loose, effect: None })
     }
 
     /// The program was freed. False for a handle nothing answers to.
@@ -333,12 +348,67 @@ impl FillState {
     /// program staged last this frame (negative for none), holds the same bytes. Its offset, or -1: the arena is full
     /// (said), or `h` is no program of `key`. Hot: allocates nothing.
     pub fn stage(&mut self, key: usize, h: Handle, t: &Terms<'_>, reuse: i32) -> i32 {
-        let Some(Fill { loose, locs }) = self.fills.get(key, h) else { return -1 };
+        let Some(Fill { loose, locs, .. }) = self.fills.get(key, h) else { return -1 };
         if t.bind.kind == kind::LIT && t.lit.is_none() {
             return -1;
         }
         let block = loose.write(|b| locs.write(b, t));
         ARENAS.lock().head(key, |a| a.stage_or(block, reuse)).unwrap_or(-1)
+    }
+
+    /// Fills program `h`'s block with an effect's terms and stages it in the arena of `key`. Its offset, or -1: the arena is
+    /// full (said), `h` is no program of `key`, or the call lacks what its kind reads. Hot: allocates nothing past the
+    /// program's first.
+    pub fn effect(&mut self, key: usize, h: Handle, c: &Call<'_>) -> i32 {
+        let Some(block) = self.fills.get(key, h).and_then(|f| f.effect(c)) else { return -1 };
+        ARENAS.lock().head(key, |a| a.stage(block)).unwrap_or(-1)
+    }
+
+    /// [`Self::effect`] into `out`, for a pass that stages its own blocks as it records. False when refused, or `out` is not
+    /// the block's length.
+    pub fn effect_into(&mut self, key: usize, h: Handle, c: &Call<'_>, out: &mut [u8]) -> bool {
+        match self.fills.get(key, h).and_then(|f| f.effect(c)) {
+            Some(block) if block.len() == out.len() => {
+                out.copy_from_slice(block);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The blocks of a run of draws that differ in their own members alone ([`super::effect::Effect::OWN`]): `own` holds
+    /// each draw's, one after the other, `at` takes their offsets. A draw like the one before it takes its slice; so does a
+    /// plain one (a single member of 1) after the first of them. False when refused or the arena is full (said).
+    pub fn effect_each(&mut self, key: usize, h: Handle, c: &Call<'_>, own: &[f32], at: &mut [i32]) -> bool {
+        let Some(f) = self.fills.get(key, h) else { return false };
+        if f.effect(c).is_none() {
+            return false;
+        }
+        let Fill { loose, effect: Some(e), .. } = f else { return false };
+        let n = e.own_words();
+        if n == 0 || own.len() != at.len() * n {
+            return false;
+        }
+        let (mut last, mut plain): (Option<(&[f32], i32)>, Option<i32>) = (None, None);
+        for (own, at) in own.chunks_exact(n).zip(at) {
+            *at = match (last, plain) {
+                (Some((was, at)), _) if was == own => at,
+                (_, Some(at)) if own == [1.0] => at,
+                _ => {
+                    let block = loose.rewrite(|b| e.write_own(b, own));
+                    let at = ARENAS.lock().head(key, |a| a.stage(block)).unwrap_or(-1);
+                    if at < 0 {
+                        return false;
+                    }
+                    at
+                }
+            };
+            last = Some((own, *at));
+            if own == [1.0] {
+                plain = Some(*at);
+            }
+        }
+        true
     }
 }
 

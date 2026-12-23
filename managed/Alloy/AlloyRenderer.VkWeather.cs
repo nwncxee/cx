@@ -53,8 +53,6 @@ public sealed unsafe partial class AlloyRenderer
         public BufferId SplashBuf;
         public bool SplashPreTried;
         public VkProg? Motion;
-        public Weather.Loc ML;
-        public int MVp, MPrevVp, MJitter, MSize;
         public bool MotionTried, MotionLive;
         /// <summary>The camera the weather pass drew with, for the velocity's contact fade and the late draw.</summary>
         public Matrix4x4 View, Proj;

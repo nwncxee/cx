@@ -30,7 +30,6 @@ public sealed unsafe partial class AlloyRenderer
         public long RecCap;
         public ImageId Mask;
         public int MaskW, MaskH;
-        public int View = -1, Proj = -1, Rect = -1, Unjitter = -1, MaskOn = -1;
         /// <summary>The program's own sampled bindings: the scene depth, the occluder mask and the highlight texture.</summary>
         public int DepthSlot = -1, MaskSlot = -1, TexSlot = -1;
     }
@@ -188,21 +187,14 @@ public sealed unsafe partial class AlloyRenderer
     {
         Matrix4x4 clean = proj;
         clean.M31 -= PostChain.JitterX * clean.M34; clean.M32 -= PostChain.JitterY * clean.M34;
-        VkProg p = s.Prog!;
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
+        // a screen's rows run from the top, so its fragments' y comes back to the scene depth's rows through a flipped origin
+        float flipH = vk.FlipHeight(screen), sy = 1f / Math.Max(display[3], 1);
+        return VkEffect(s.Prog!, new RustAlloyGlowTerms
         {
-            LooseBlock.Set(s.View, view);
-            LooseBlock.Set(s.Proj, clean);
-            // a screen's rows run from the top, so its fragments' y comes back to the scene depth's rows through a flipped origin
-            float flipH = vk.FlipHeight(screen), sy = 1f / Math.Max(display[3], 1);
-            LooseBlock.Set(s.Rect, [display[0], flipH == 0f ? display[1] : flipH - display[1], 1f / Math.Max(display[2], 1), flipH == 0f ? sy : -sy]);
-            LooseBlock.Set(s.Unjitter, PostChain.JitterUv);
-            LooseBlock.Set(s.MaskOn, hasMask ? 1f : 0f);
-        }
-        finally { LooseBlock.EndCapture(); }
-        return VkArena(p.Block);
+            View = view, Proj = clean,
+            ViewRect = new(display[0], flipH == 0f ? display[1] : flipH - display[1], 1f / Math.Max(display[2], 1), flipH == 0f ? sy : -sy),
+            Unjitter = PostChain.JitterUv, MaskOn = hasMask ? 1f : 0f,
+        });
     }
 
     /// <summary>The program, and its additive, depth-less pipeline into a screen of <paramref name="target"/>'s format
@@ -217,11 +209,6 @@ public sealed unsafe partial class AlloyRenderer
         VkProg? p = VkGet(vk, ProgEffect.HighlightGlow);
         if (p != null)
         {
-            LooseBlock.Resolve(p.Names, () =>
-            {
-                s.View = LooseBlock.Loc("uView"); s.Proj = LooseBlock.Loc("uProj"); s.Rect = LooseBlock.Loc("uViewRect");
-                s.Unjitter = LooseBlock.Loc("uUnjitter"); s.MaskOn = LooseBlock.Loc("uMaskOn");
-            });
             s.DepthSlot = VkPartSlot(p, "uSceneDepth");
             s.MaskSlot = VkPartSlot(p, "uGlowMask");
             s.TexSlot = VkPartSlot(p, "uTex");

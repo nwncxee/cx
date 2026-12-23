@@ -322,6 +322,7 @@ internal static unsafe class SkyStage
                   && RustHost.cxrs_alloy_loose_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloyNativeTerms>()
                   && RustHost.cxrs_alloy_loose_abi_size(3) == (nuint)Unsafe.SizeOf<RustAlloyLooseField>(),
                      "a loose fill's bind, lit and native terms and its members mirror Rust's byte for byte");
+        check.Expect(RustHost.EffectSizesMatch(), "every effect's terms and their call mirror Rust's byte for byte");
         check.Expect(RustHost.cxrs_alloy_dispatch_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloyDispatchTerms>()
                   && RustHost.cxrs_alloy_dispatch_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloyTableTerms>()
                   && RustHost.cxrs_alloy_dispatch_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloyDispatchFrame>()
