@@ -197,7 +197,7 @@ public static unsafe partial class RustHost
     private static extern uint cxrs_kp_pack_rgba_channel(uint rgba, int channel, int value);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_kp_slider_norm_f32(float val, float min, float max);
+    private static extern float cxrs_kp_slider_norm_f32(float val, float min, float max, byte tapered);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_kp_slider_norm_i32(int val, int min, int max);
@@ -206,7 +206,7 @@ public static unsafe partial class RustHost
     private static extern float cxrs_kp_slider_x_to_norm(float mx, float x0, float x1);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_kp_slider_snap_f32(float norm, float min, float max, float step);
+    private static extern float cxrs_kp_slider_snap_f32(float norm, float min, float max, float step, byte tapered);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_kp_slider_snap_i32(float norm, int min, int max, int step);
@@ -480,8 +480,8 @@ public static unsafe partial class RustHost
     internal static uint KpPackRgbaChannel(uint rgba, int channel, int value)
         => cxrs_kp_pack_rgba_channel(rgba, channel, value);
 
-    internal static float KpSliderNormF32(float val, float min, float max)
-        => cxrs_kp_slider_norm_f32(val, min, max);
+    internal static float KpSliderNormF32(float val, float min, float max, bool tapered)
+        => cxrs_kp_slider_norm_f32(val, min, max, tapered ? (byte)1 : (byte)0);
 
     internal static float KpSliderNormI32(int val, int min, int max)
         => cxrs_kp_slider_norm_i32(val, min, max);
@@ -489,8 +489,8 @@ public static unsafe partial class RustHost
     internal static float KpSliderXToNorm(float mx, float x0, float x1)
         => cxrs_kp_slider_x_to_norm(mx, x0, x1);
 
-    internal static float KpSliderSnapF32(float norm, float min, float max, float step)
-        => cxrs_kp_slider_snap_f32(norm, min, max, step);
+    internal static float KpSliderSnapF32(float norm, float min, float max, float step, bool tapered)
+        => cxrs_kp_slider_snap_f32(norm, min, max, step, tapered ? (byte)1 : (byte)0);
 
     internal static int KpSliderSnapI32(float norm, int min, int max, int step)
         => cxrs_kp_slider_snap_i32(norm, min, max, step);

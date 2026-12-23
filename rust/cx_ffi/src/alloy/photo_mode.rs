@@ -3,7 +3,7 @@
 //! shows, and the edits it makes. Every edit reaches the engine through the session's local lines on
 //! `cxrs_photo_flush`.
 
-use cx_core::alloy::sky::photo::{SCENE_RANGE, SCENE_SLOTS, UI, group_title, moon_hint_text};
+use cx_core::alloy::sky::photo::{SCENE_RANGE, SCENE_SLOTS, TAPERED, UI, group_title, moon_hint_text};
 use cx_core::alloy::sky::{FIELDS, SKY_FLOATS};
 use cx_host::services::alloy::sky_engine::{
     photo_active, photo_base, photo_hold, photo_enter, photo_error, photo_event, photo_export, photo_flush, photo_leave,
@@ -30,6 +30,8 @@ pub struct PhotoUiRow {
     pub kind: u32,
     pub lo: f32,
     pub hi: f32,
+    /// 1: the value grows with the square of the grip's position (`cxrs_kp_slider_snap_f32`'s `tapered`).
+    pub tapered: u32,
 }
 
 /// Photo mode came up: the Sky tab's kept edits go back in on the next flush.
@@ -314,6 +316,7 @@ pub unsafe extern "C" fn cxrs_photo_ui_row(i: u32, out: *mut PhotoUiRow) -> u8 {
             kind: row.kind as u32,
             lo,
             hi,
+            tapered: TAPERED.contains(&row.field) as u32,
         })
     };
     1
@@ -363,6 +366,20 @@ mod tests {
         assert_eq!(unsafe { cxrs_photo_scene_range(0, range.as_mut_ptr()) }, 1);
         assert_eq!(range, [0.0, 24.0, 12.0]);
         assert_eq!(unsafe { cxrs_photo_scene_range(SCENE_SLOTS as u32, range.as_mut_ptr()) }, 0);
+    }
+
+    /// Haze hides the sky's low end within the first fifth of its range, the painted horizon's mixes in evenly.
+    #[test]
+    fn the_haze_that_saturates_has_a_tapered_slider() {
+        let mut row = PhotoUiRow::default();
+        let mut tapered = |name: &str| {
+            let i = UI.iter().position(|r| r.name == name).unwrap();
+            assert_eq!(unsafe { cxrs_photo_ui_row(i as u32, &mut row) }, 1);
+            assert_eq!((row.lo, row.hi), FIELDS[row.field as usize].range.unwrap());
+            row.tapered == 1
+        };
+        assert!(tapered("SKY_HAZE_WEATHER") && tapered("SKY_MIE_SCAT") && tapered("SKY_MIE_EXT"));
+        assert!(!tapered("HORIZON_HAZE") && !tapered("SKY_MIE_G"));
     }
 
     fn row_field(i: u32) -> usize {

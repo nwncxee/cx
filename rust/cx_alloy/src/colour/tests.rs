@@ -12,7 +12,7 @@ use cx_vk::types::{
     SamplerId, ShaderId, VertexLayoutId,
 };
 
-use super::plan::{self, FLAG_DECAL_SURF, FLAG_SHADOW, class, sampled, ssbo, ubo};
+use super::plan::{self, FLAG_SHADOW, class, decal, sampled, ssbo, ubo};
 use super::*;
 use crate::fake::FakeDevice;
 
@@ -30,7 +30,7 @@ fn table() -> FrameBinds {
     for (k, s) in t.stand_in.iter_mut().enumerate() {
         *s = ImageBinding { slot: 0, image: ImageId(100 + k as u32), sampler: SamplerId(4), mip: 0 };
     }
-    t.decal = [ImageId(40), ImageId(41)];
+    t.decal = [ImageId(40), ImageId(41), ImageId(42), ImageId(43)];
     t.shadow = SamplerId(5);
     t
 }
@@ -44,7 +44,10 @@ fn the_plan_resolves_own_then_frame_then_stand_in() {
         e(64, class::SSBO, ssbo::DRAW),
         e(65, class::SSBO, ssbo::LIGHTS),
         e(66, class::SSBO, ssbo::BONES),
-        PlanEntry { binding: 1, class: class::STORAGE_IMAGE, flags: FLAG_DECAL_SURF, ..PlanEntry::default() },
+        e(1, class::STORAGE_IMAGE, decal::DEPTHS),
+        e(2, class::STORAGE_IMAGE, decal::ALBEDO),
+        e(6, class::STORAGE_IMAGE, decal::MATERIAL),
+        e(7, class::STORAGE_IMAGE, decal::NORMAL),
         PlanEntry { binding: 3, class: class::SAMPLED, kind: sampled::SUN_SHADOW, stand_in: 3, flags: FLAG_SHADOW },
         PlanEntry { binding: 4, class: class::SAMPLED, kind: sampled::SUN_DYN_SHADOW, stand_in: 3, flags: FLAG_SHADOW },
         PlanEntry { binding: 8, class: class::SAMPLED, kind: sampled::DIFFUSE, stand_in: 0, flags: 0 },
@@ -65,7 +68,8 @@ fn the_plan_resolves_own_then_frame_then_stand_in() {
         BufferBinding { slot: 7, buffer: BufferId(1), offset: 0, bytes: 0 },
     ]);
     assert_eq!(b.storage.iter().map(|x| (x.slot, x.buffer.0)).collect::<Vec<_>>(), vec![(64, 20), (65, 2), (66, 88)]);
-    assert_eq!(b.storage_images, &[ImageBinding { slot: 1, image: ImageId(41), ..ImageBinding::default() }]);
+    let images: Vec<_> = b.storage_images.iter().map(|x| (x.slot, x.image.0)).collect();
+    assert_eq!(images, vec![(1, 41), (2, 40), (6, 43), (7, 42)], "each decal image by its kind");
     let smp: Vec<_> = b.sampled.iter().map(|x| (x.slot, x.image.0, x.sampler.0)).collect();
     assert_eq!(smp, vec![(3, 30, 5), (4, 103, 4), (8, 77, 7), (9, 101, 4)], "shadow sampler, stand-ins by type, own wins");
 }
@@ -87,6 +91,7 @@ fn a_block_the_frame_could_not_stage_sits_the_draw_out() {
 fn a_plan_the_set_cannot_hold_is_refused() {
     assert!(!plan::usable(&[e(0, 9, 0)]));
     assert!(!plan::usable(&[e(0, class::UBO, ubo::KINDS as u8)]));
+    assert!(!plan::usable(&[e(0, class::STORAGE_IMAGE, decal::KINDS as u8)]));
     assert!(!plan::usable(&[PlanEntry { class: class::SAMPLED, stand_in: 8, ..PlanEntry::default() }]));
     let many: Vec<_> = (0..13).map(|i| e(i, class::UBO, ubo::ZERO)).collect();
     assert!(!plan::usable(&many));

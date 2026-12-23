@@ -704,8 +704,8 @@ public static unsafe partial class DbFeed
     }
 
     /// <summary>Settling a content pair with no recipe class change triggers <see cref="AlloyRenderer.DbReclassified"/>
-    /// from <see cref="FoldFrame"/>: alpha-modifying shaders stay out of <see cref="DecalLayer"/> while
-    /// non-alpha-modifying shaders promote to ground decals cleanly.</summary>
+    /// from <see cref="FoldFrame"/>: shaders that alter alpha and the lit colour stay out of <see cref="DecalLayer"/> while
+    /// the rest promote to ground decals cleanly.</summary>
     private static void ContentDecalPromotion(Checker check)
     {
         AlloyRenderer.DbSnapshot snap = AlloyRenderer.DbTableSnapshot();
@@ -742,7 +742,13 @@ public static unsafe partial class DbFeed
             ContentPrograms.SelfCheckSettle(feat, vsStock: true, cuts: true, setsAlpha: true);
             FoldFrame();
             check.Expect(slot >= 0 && AlloyRenderer.DbDecalForSelfCheck(slot) == 0,
-                         "a settled content pair with Cuts/SetsAlpha keeps _oDecal == 0 across FoldFrame");
+                         "a settled content pair with Cuts/SetsAlpha that edits the lit colour keeps _oDecal == 0 across FoldFrame");
+
+            ContentPrograms.SelfCheckSettle(feat, vsStock: true, cuts: true, setsAlpha: true, surfaceOnly: true);
+            FoldFrame();
+            slot = SceneDb.PartSlot[h.Index];
+            check.Expect(slot >= 0 && AlloyRenderer.DbDecalForSelfCheck(slot) == 1,
+                         "a road whose pair only sets its alpha is not promoted to DecalLayer when the pair settles");
 
             ContentPrograms.SelfCheckSettle(feat, vsStock: true, cuts: false, setsAlpha: false);
             FoldFrame();

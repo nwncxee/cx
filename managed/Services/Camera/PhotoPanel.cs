@@ -812,7 +812,7 @@ internal static unsafe partial class PhotoPanel
             if (Visible(cy, y1))
             {
                 Label(b, small, S.Labels[i], S.Tips[i], S.Tips[i], touched, x0, cy, x1, strong: r.Kind == KindAmount);
-                if (Slider(b, small, IdFieldSlider | (i << 8), S.Vals[r.Offset], r.Lo, r.Hi, x0, cy, x1, out float v))
+                if (Slider(b, small, IdFieldSlider | (i << 8), S.Vals[r.Offset], r.Lo, r.Hi, x0, cy, x1, out float v, r.Tapered != 0))
                     RustHost.cxrs_photo_set(r.Field, 0, v);
                 if (touched && ResetButton(b, small, x1 - ResetW(), cy, x1, y1)) RustHost.cxrs_photo_reset(r.Field);
             }
@@ -838,7 +838,7 @@ internal static unsafe partial class PhotoPanel
             if (Visible(cy, y1))
             {
                 Label(b, small, comps[c], S.Tips[i], S.Tips[i], false, x0 + 2f * S.Gap, cy, x1);
-                if (Slider(b, small, IdFieldSlider | (i << 8) | c, S.Vals[r.Offset + c], r.Lo, r.Hi, x0, cy, x1, out float v))
+                if (Slider(b, small, IdFieldSlider | (i << 8) | c, S.Vals[r.Offset + c], r.Lo, r.Hi, x0, cy, x1, out float v, r.Tapered != 0))
                     RustHost.cxrs_photo_set(r.Field, (uint)c, v);
             }
             cy = y1;
@@ -889,9 +889,9 @@ internal static unsafe partial class PhotoPanel
     }
 
     /// <summary>A slider from the label column to the value, over <paramref name="lo"/>..<paramref name="hi"/>. True,
-    /// with the new value, while a drag moves it.</summary>
+    /// with the new value, while a drag moves it. <paramref name="tapered"/>: the low end takes more of the track.</summary>
     private static bool Slider(VertexBatch b, GlyphAtlas small, int id, float v, float lo, float hi, float x0, float cy, float x1,
-                               out float next)
+                               out float next, bool tapered = false)
     {
         next = v;
         float rb = ResetW(), valW = MathF.Round(52f * S.Sc);
@@ -899,7 +899,7 @@ internal static unsafe partial class PhotoPanel
         float vx1 = x1 - rb - S.Gap;
         float my = cy + S.RowH * 0.5f, th = MathF.Max(3f, MathF.Round(4f * S.Sc));
         float span = hi - lo;
-        float f = span > 0f ? Math.Clamp((v - lo) / span, 0f, 1f) : 0f;
+        float f = Math.Clamp(RustHost.KpSliderNormF32(v, lo, hi, tapered), 0f, 1f);
         bool hot = HotIn(tx0, cy, tx1, cy + S.RowH) || S.Drag == id;
         // the theme's Track is near the panel's own fill: the groove takes the faint text colour so its length shows
         Fill(b, tx0, my - th * 0.5f, tx1, my + th * 0.5f, Tx3, 0.35f);
@@ -907,9 +907,8 @@ internal static unsafe partial class PhotoPanel
         float kw = MathF.Round(6f * S.Sc), kx = tx0 + (tx1 - tx0) * f;
         Fill(b, kx - kw * 0.5f, cy + S.RowH * 0.22f, kx + kw * 0.5f, cy + S.RowH * 0.78f, hot ? Hi : Tx);
 
-        float shown = S.Drag == id ? ValueAt(lo, hi, tx0, tx1) : v;
-        string fmt = MathF.Abs(shown) >= 100f ? "0.#" : MathF.Abs(shown) >= 10f ? "0.##" : "0.###";
-        if (shown.TryFormat(S.Fmt, out int n, fmt, CultureInfo.InvariantCulture))
+        float shown = S.Drag == id ? ValueAt(S.Mx, lo, hi, tx0, tx1, tapered) : v;
+        if (shown.TryFormat(S.Fmt, out int n, ValueFormat(shown), CultureInfo.InvariantCulture))
         {
             ReadOnlySpan<char> s = S.Fmt.AsSpan(0, n);
             float w = UiText.Measure(small, s);
@@ -918,12 +917,22 @@ internal static unsafe partial class PhotoPanel
 
         if (ClickedIn(tx0 - kw, cy, tx1 + kw, cy + S.RowH)) S.Drag = id;
         if (S.Drag != id || span <= 0f) return false;
-        next = ValueAt(lo, hi, tx0, tx1);
+        next = ValueAt(S.Mx, lo, hi, tx0, tx1, tapered);
         return next != v;
     }
 
-    private static float ValueAt(float lo, float hi, float tx0, float tx1)
-        => lo + Math.Clamp((S.Mx - tx0) / MathF.Max(1f, tx1 - tx0), 0f, 1f) * (hi - lo);
+    /// <summary>The digits a value shows: about three that count, so a drag on a small one (a haze density) is seen.</summary>
+    private static string ValueFormat(float v) => MathF.Abs(v) switch
+    {
+        >= 100f => "0.#",
+        >= 10f => "0.##",
+        >= 0.1f => "0.###",
+        >= 0.01f => "0.####",
+        _ => "0.#####",
+    };
+
+    private static float ValueAt(float mx, float lo, float hi, float tx0, float tx1, bool tapered)
+        => RustHost.KpSliderSnapF32(RustHost.KpSliderXToNorm(mx, tx0, tx1), lo, hi, 0f, tapered);
 
     // ---- the footer ----
 

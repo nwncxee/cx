@@ -35,6 +35,7 @@ public static unsafe partial class DbAnim
             Events(check, log);
             Reentrancy(check, log);
             Attach(check);
+            EmitterScale(check);
             NoOrientation(check);
             GuiScaleAttach(check);
             Scaled(check);

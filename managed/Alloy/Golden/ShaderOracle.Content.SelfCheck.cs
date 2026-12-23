@@ -10,7 +10,7 @@ using Case = CX.Alloy.ShaderOracle.Case;
 namespace CX.Alloy;
 
 /// <summary>The programs a server's stages become, from the fixtures the content suites translate: a pair hosted in all
-/// five variants, a sky pair, the GUI twins and a native stage's passes. The client build the stages are told of is
+/// seven variants, a sky pair, the GUI twins and a native stage's passes. The client build the stages are told of is
 /// written here, so a new game build moves no row.</summary>
 internal static class ShaderOracleContent
 {

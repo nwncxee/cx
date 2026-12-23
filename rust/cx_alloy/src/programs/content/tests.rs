@@ -72,17 +72,32 @@ fn what_is_on_screen_is_compiled_ahead_of_the_twins() {
     let _g = as_game();
     fresh();
     let (dev, with, p) = (FakeDevice::new(911), Picky::default(), hold(3, "A"));
-    for v in [Variant::CasterLayer, Variant::Depth, Variant::Forward, Variant::Deferred, Variant::Caster] {
+    for v in [
+        Variant::CasterLayer,
+        Variant::Depth,
+        Variant::Forward,
+        Variant::Deferred,
+        Variant::Caster,
+        Variant::DeferredNoSun,
+        Variant::Decal,
+    ] {
         assert_eq!(ask(&dev, p, v), Polled::Waiting);
     }
-    assert_eq!(settle(&with), 5);
+    assert_eq!(settle(&with), 7);
     let order: Vec<String> = with.asked.borrow().iter().step_by(2).cloned().collect();
-    let want = ["Forward", "Deferred", "CasterLayer", "Depth", "Caster"].map(|v| format!("vk content 3 {v} vs"));
+    let want = ["Forward", "Deferred", "DeferredNoSun", "Decal", "CasterLayer", "Depth", "Caster"].map(|v| format!("vk content 3 {v} vs"));
     assert_eq!(order, want);
-    // only the deferred one fills the G-buffer
-    let Polled::Ready(h) = ask(&dev, p, Variant::Depth) else { panic!("compiled") };
-    assert_eq!(graphics::with(&dev, h, |v| v.writes), Some(0));
-    graphics::free(&dev, h);
+    // only the deferred two fill the G-buffer, though every text names its outputs
+    for (v, writes) in [
+        (Variant::Depth, 0),
+        (Variant::Decal, 0),
+        (Variant::Deferred, graphics::WRITES_REFLECTION),
+        (Variant::DeferredNoSun, graphics::WRITES_REFLECTION),
+    ] {
+        let Polled::Ready(h) = ask(&dev, p, v) else { panic!("compiled") };
+        assert_eq!(graphics::with(&dev, h, |v| v.writes), Some(writes), "{v:?}");
+        graphics::free(&dev, h);
+    }
     release(p);
 }
 

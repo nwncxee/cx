@@ -33,7 +33,7 @@ internal static class HostedFixture
         }
     }
 
-    /// <summary>Pair (<paramref name="vs"/>, <paramref name="fs"/>)'s five programs by <see cref="ContentVariant"/>, or the reason it
+    /// <summary>Pair (<paramref name="vs"/>, <paramref name="fs"/>)'s seven programs by <see cref="ContentVariant"/>, or the reason it
     /// has none in each. <paramref name="host"/> false leaves its regions at their stubs.</summary>
     internal static VkProgramText[] Pair(string vs, string fs, Func<string, string?> stages, bool host = true, bool server = false)
         => Over(stages, () =>

@@ -553,8 +553,7 @@ internal static unsafe partial class Particles
         bool cpuTinted = tintMode.CpuTinted != 0;
         float litTinted = tintMode.LitCentreW;
 
-        // scale: the Gob's, through the vtable slot RenderEmitter calls. No Gob means 1; in DB mode it is the
-        // object's adjusted scale, which is the same quantity through ObjectBridge.
+        // scale: the object's composed one, the scale that placed the emitter (EmitterSim.PlacedScale).
         float scale = emv.Scale;
 
         // ---- per-emitter terms, all hoisted exactly as the engine hoists them ----

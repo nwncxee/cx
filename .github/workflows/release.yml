@@ -76,7 +76,7 @@ jobs:
           (cd "$stage" && zip -qrX "$GITHUB_WORKSPACE/dist/cx-moonglow-plugin-${TAG}.zip" "$id")
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: linux, path: dist/*.zip, if-no-files-found: error }
+        with: { name: linux, path: dist/*.zip, if-no-files-found: error, retention-days: 7 } # publish copies it to the release
 
   windows:
     runs-on: windows-2025-vs2026
@@ -114,7 +114,7 @@ jobs:
           mkdir -p dist && mv cx-windows-x64.zip "dist/cx-windows-x64-${TAG}.zip"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: windows, path: dist/*.zip, if-no-files-found: error }
+        with: { name: windows, path: dist/*.zip, if-no-files-found: error, retention-days: 7 }
 
   publish:
     needs: [linux, windows]

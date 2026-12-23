@@ -53,6 +53,12 @@ pub fn deferred(fs: &str) -> String {
     after_version(fs, "#define CX_DEFERRED 1\n#define CX_GBUF_OUT 1\n")
 }
 
+/// [`deferred`] without the sun: `cx_defsun_cs` adds it once per visible pixel, or the area has none. The stock G-buffer
+/// program's and every content pair's.
+pub fn deferred_no_sun(fs: &str) -> String {
+    define(&deferred(&without_sun_soft(fs)), "CX_DEFERRED_SUN 1")
+}
+
 /// A lit fragment stage whose sun is `CxSunTaps` alone: the two raw cascade samplers are not declared.
 pub fn without_sun_soft(fs: &str) -> String {
     // the line's text is part of every such stage's cache key

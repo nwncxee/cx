@@ -76,6 +76,19 @@ const float CX_FL_SSS_WRAP    = 1.0;
 const float CX_FL_SSS_ENERGY  = 2.0 * (1.0 + CX_FL_SSS_WRAP) / (2.0 + 3.14159265 * CX_FL_SSS_WRAP);
 const vec2  CX_FL_BODY_SHADOW = vec2(0.95, 0.995);
 
+/// Stock water's absorption per metre (cx_water_fmain's exp2 term as a natural exponent): the same in every
+/// channel, set by the diffuse texture's average alpha.
+const float CX_FL_STOCK_SIGMA = 0.25 * 0.69314718;
+
+/// How far a water material's average colour (linear) reads as blue sea: 0 for brown, olive, red or grey water,
+/// 1 from a slight blue on. Relative to the colour's own brightness, because every water texture is dark. The base
+/// game's blue waters measure (b - r) / max >= 0.17, its swamp, sewer and rural waters <= 0.
+float CxFlSeaHue(vec3 base)
+{
+    float peak = max(base.r, max(base.g, base.b));
+    return smoothstep(0.0, 0.15, (base.b - base.r) / max(peak, 1e-4));
+}
+
 float CxFlBodyShadow(float tr)
 {
     return smoothstep(CX_FL_BODY_SHADOW.x, CX_FL_BODY_SHADOW.y, clamp(1.0 - tr, 0.0, 1.0));
@@ -1133,10 +1146,16 @@ void main()
     }
 
     float clarity = clamp(uFlLook.x, 0.2, 3.0) * clamp(uFlMatter.z, 0.05, 3.0);
+    float seaHue = CxFlSeaHue(waterBase.rgb);
     vec3 pureSigma = vec3(0.48, 0.21, 0.16);
     vec3 biomeSigma = -log(clamp(waterBase.rgb, vec3(0.08), vec3(0.96))) * 0.32;
+    // Clear sea water takes the red out of the bed. Murky water hides it evenly, as stock water does: losing red
+    // first would turn a brown bed green.
+    float stockAlpha = clamp(waterBase.a, 0.0, 0.98);
+    vec3 murkSigma = vec3(CX_FL_STOCK_SIGMA * stockAlpha / (1.0 - stockAlpha));
+    vec3 liquidSigma = mix(murkSigma, mix(pureSigma, biomeSigma, 0.28), seaHue);
     // A thick material absorbs in its own colour rather than in water's.
-    vec3 sigma = mix(pureSigma, biomeSigma, mix(0.28, 1.0, matThick)) / clarity;
+    vec3 sigma = mix(liquidSigma, biomeSigma, matThick) / clarity;
 
     // ---- 2. Ray-Marched Refraction, True Reversed Depth & Beer-Lambert Absorption -----------
     float refrBedZ = screenBedZ;
@@ -1240,12 +1259,14 @@ void main()
                                         : (d.emi.w < 0.5 && CxBorderDist(d.model[3].xyz) > 0.0))));
     if (waterBorder && uBorderBox.z < 1.5) subsurfaceLight *= uBorderColor.rgb;
 
-    // Rich photographic ocean body: luminous cerulean/teal in daylight while preserving exotic
-    // biome hues (lava, blood, swamp) and staying naturally dark at night via subsurfaceLight.
+    // Rich photographic ocean body: luminous cerulean/teal in daylight for blue water. Any other hue (swamp, sewer,
+    // blood, lava) keeps the texture's own average colour, as stock water draws it. Dark at night via subsurfaceLight.
     vec3 baseTint = clamp(waterBase.rgb, vec3(0.03), vec3(0.95));
     float seaBias = smoothstep(0.0, 0.18, max(baseTint.b, baseTint.g * 0.85) - baseTint.r * 0.85 + 0.12);
     vec3 shallowBody = mix(baseTint * vec3(0.86, 1.10, 1.12), vec3(0.045, 0.28, 0.34), 0.46 * seaBias);
     vec3 deepBody    = mix(baseTint * vec3(0.28, 0.50, 0.64), vec3(0.016, 0.115, 0.215), 0.68 * seaBias);
+    shallowBody = mix(waterBase.rgb, shallowBody, seaHue);
+    deepBody    = mix(waterBase.rgb * 0.75, deepBody, seaHue);
     float troughContrast = mix(0.78, 1.12, smoothstep(-0.22, 0.24, vDispZ));
     vec3 bodyAlbedo = mix(shallowBody, deepBody, smoothstep(0.32, 4.2, waterDepth)) * troughContrast;
 
@@ -1264,7 +1285,7 @@ void main()
         float fallGlow = mix(0.24, 0.58, wfRibbon) * fallW * (0.45 + 0.55 * smoothstep(0.06, 0.34, tFall));
         sssCrest = max(sssCrest, fallGlow);
     }
-    vec3 sssTint = vec3(0.022, 0.21, 0.19) + shallowBody * vec3(0.18, 0.78, 0.74);
+    vec3 sssTint = mix(shallowBody * 1.5, vec3(0.022, 0.21, 0.19) + shallowBody * vec3(0.18, 0.78, 0.74), seaHue);
     vec3 sssLight = uAreaDiffuse * (sunBodyVis * (0.30 + 1.25 * sssView))
                   + pointDiffuse * 0.55
                   + uAreaAmbient * 0.12;
@@ -1484,7 +1505,10 @@ void main()
                 float subCloud = 0.0;
                 CxFlFoamSurface(vWorld.xy, drift, simT, foot, flatDensity, flatCover, flatRelief, foamBump, foamSparkle, subCloud);
                 subBubble = subCloud * flatFactor;
-                subBubbleCol = mix(shallowBody * 1.38 + vec3(0.03, 0.12, 0.15), vec3(0.26, 0.56, 0.62), 0.46) * subsurfaceLight;
+                vec3 seaBubble = mix(shallowBody * 1.38 + vec3(0.03, 0.12, 0.15), vec3(0.26, 0.56, 0.62), 0.46);
+                // Air in murky water pales the water's own colour instead of turning it aqua.
+                vec3 murkBubble = mix(shallowBody * 1.38, vec3(0.48), 0.30);
+                subBubbleCol = mix(murkBubble, seaBubble, seaHue) * subsurfaceLight;
             }
 
             // Preserve vertical waterfall curtain foam ribbons cleanly on sloped/vertical faces.
@@ -1513,7 +1537,7 @@ void main()
             vec3 foamN = normalize(upN - vec3(foamBump * (0.58 * flatFactor), 0.0));
             float sunFoam = clamp(dot(foamN, uAreaDir) * 0.72 + 0.28, 0.0, 1.0);
             float backScatter = pow(clamp(dot(V, -uAreaDir), 0.0, 1.0), 4.0) * (1.0 - flatRelief * 0.5) * 0.28;
-            vec3 creviceTint = mix(vec3(0.56, 0.74, 0.80), waterBase.rgb * 0.24 + vec3(0.58), 0.15);
+            vec3 creviceTint = mix(mix(vec3(0.72), vec3(0.56, 0.74, 0.80), seaHue), waterBase.rgb * 0.24 + vec3(0.58), 0.15);
             vec3 crestTint   = mix(vec3(0.96, 0.98, 1.0),  waterBase.rgb * 0.12 + vec3(0.86), 0.12);
             vec3 foamAlbedo  = mix(creviceTint, crestTint, smoothstep(0.08, 0.82, foamRelief));
             float bubbleSpec = CxSpecLobe(foamN, V, uAreaDir, 0.34, 1.0) * (0.14 + 0.32 * foamSparkle) * sunFoam * sunVis;
@@ -1602,7 +1626,7 @@ void main()
                 vec3 ssrCol = texture(uFbColor, ruv).rgb;
                 vec3 reflNormal = CxMarchNormal(uFbDepth, uProj, uNearFar, uPixel.xy, ruv);
                 reflMod *= edgeFade * clamp(0.28 - 3.5 * dot(reflNormal, vReflect), 0.0, 1.0);
-                tirReflection = mix(tirBase, ssrCol * vec3(0.58, 0.88, 0.94), clamp(reflMod * 0.82, 0.0, 0.85));
+                tirReflection = mix(tirBase, ssrCol * mix(vec3(0.84), vec3(0.58, 0.88, 0.94), seaHue), clamp(reflMod * 0.82, 0.0, 0.85));
             }
         }
 
@@ -1615,7 +1639,7 @@ void main()
                        * ((0.12 + 0.48 * critRing) * causticGain);
 
         vec3 underLit = mix(transmittedSky, tirReflection, underR);
-        vec3 lit = mix(underLit, foamLit * vec3(0.76, 0.92, 0.96), foamAlpha * 0.55);
+        vec3 lit = mix(underLit, foamLit * mix(vec3(0.89), vec3(0.76, 0.92, 0.96), seaHue), foamAlpha * 0.55);
 
         if (uViz == 9)  { frag = vec4(transmittedSky, 1.0); fragReact = 0.0; return; }
         if (uViz == 10) { frag = vec4(tirReflection, 1.0); fragReact = 0.0; return; }

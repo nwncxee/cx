@@ -154,7 +154,7 @@ public sealed partial class KnobPanel
                     _cb = kb.V; On = kb.V; break;
                 case Knob<float> kf:
                     if (_seeded && kf.V == _cf && !Dirty) return;
-                    _cf = kf.V; Norm = RustHost.KpSliderNormF32(kf.V, kf.Min, kf.Max); break;
+                    _cf = kf.V; Norm = RustHost.KpSliderNormF32(kf.V, kf.Min, kf.Max, kf.Tapered); break;
                 case Knob<int> ki:
                     if (_seeded && ki.V == _ci && !Dirty) return;
                     _ci = ki.V; Norm = RustHost.KpSliderNormI32(ki.V, ki.Min, ki.Max); break;
@@ -1714,7 +1714,7 @@ public sealed partial class KnobPanel
         {
             case Knob<float> kf:
             {
-                float v = RustHost.KpSliderSnapF32(norm, kf.Min, kf.Max, kf.Step);
+                float v = RustHost.KpSliderSnapF32(norm, kf.Min, kf.Max, kf.Step, kf.Tapered);
                 if (v != kf.V) { kf.Set(v); if (kf.Effect == Effect.Restart) RefreshRestartSummary(); }
                 break;
             }

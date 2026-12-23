@@ -12,7 +12,7 @@ outputs:
     value: ${{ runner.os == 'Windows' && steps.rust-win.outputs.cache-hit || steps.rust-linux.outputs.cache-hit }}
   nuget-hit:
     description: true when the NuGet cache hit
-    value: ${{ steps.nuget.outputs.cache-hit }}
+    value: ${{ steps.nuget.outputs.cache-hit || steps.nuget-pr.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -62,8 +62,19 @@ runs:
         # build-win-native.sh holds the RUSTFLAGS the key counts.
         key: rust-Windows-1.95.0-${{ hashFiles('rust/**', '.cargo/config.toml', 'managed/Framework/Builds/**', 'managed/Alloy/Shaders/*.glsl', 'tools/rust-key.sh', 'tools/cargo-src.sh', 'build-win-native.sh') }}
 
+    # Only main saves NuGet: a pull request's copy is 0.6 GB per OS that no other pull request can read, and a few
+    # of them evict the caches every run needs (GitHub keeps 10 GB for the repository).
     - id: nuget
+      if: github.event_name != 'pull_request'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.nuget/packages
+        key: nuget-v2-${{ runner.os }}-${{ hashFiles('managed/cx_managed.csproj', 'managed/packages.lock.json', 'tools/analyzers/cx_analyzers.csproj', 'nuget.config', 'global.json', 'nix/pins.lock') }}
+        restore-keys: nuget-v2-${{ runner.os }}-
+
+    - id: nuget-pr
+      if: github.event_name == 'pull_request'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.nuget/packages
         key: nuget-v2-${{ runner.os }}-${{ hashFiles('managed/cx_managed.csproj', 'managed/packages.lock.json', 'tools/analyzers/cx_analyzers.csproj', 'nuget.config', 'global.json', 'nix/pins.lock') }}

@@ -47,6 +47,11 @@ at = [i for i, r in enumerate(planets) if r["name"] == "KARPRI"][0]
 check(all(r["name"].startswith("KARPRI_") for r in planets[at + 1:at + 7]) and gen.ui_kind(planets[at], rows) == "Amount",
       "in a group of several each feature's amount leads its own rows")
 
+rows3 = with_rows(["PHOTO_TEST_EVEN\tfloat\tclouds\t1\t0..20\tlerp\teven", "PHOTO_TEST_FINE\tfloat\tclouds\t1\t0..20^2\tlerp\tfine"])
+listed = gen.photo_ui(rows3).split("TAPERED: ")[1].split("= [")[1].split("]")[0].split(", ")
+check(str(len(rows3) - 1) in listed and str(len(rows3) - 2) not in listed, "only a lo..hi^2 range makes a tapered slider")
+check((rows3[-1]["lo"], rows3[-1]["hi"]) == (0.0, 20.0), "and its ends are the range's own")
+
 try:
     with_rows(["PHOTO_TEST_BARE\tfloat\tclouds\t1\t-\tlerp\tno range"])
     check(False, "a field the panel shows with no range is refused")

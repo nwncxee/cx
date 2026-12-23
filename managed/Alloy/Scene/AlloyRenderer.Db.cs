@@ -323,8 +323,8 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Is this part a ground decal, folded into the surface under it (<see cref="DecalLayer"/>)? A lit
     /// sheet facing up whose <c>transparencyhint</c> would blend it (<see cref="RecipeFlag.HintBlended"/>), on a static object, with no self-illumination, env map, weather opt-out,
-    /// vertex-moving content stage or alpha-altering content fragment stage, nothing posed or morphed. Never an alpha-tested cover: it hides its ground, normal and material too. A content stage's
-    /// decal folds its plain albedo, and the surface it lies on runs its own body over it.</summary>
+    /// vertex-moving content stage, nothing posed or morphed. Never an alpha-tested cover: it hides its ground, normal and material too. A content stage's
+    /// decal folds what its own body made (<see cref="ContentPrograms.WritesDecal"/>), so one that alters coverage or alpha and has no such writer is refused.</summary>
     internal static bool DbDecal(int recipe, RecipeFlag rf, ObjFlag of, bool env)
     {
         ParamRow p = DrawRecipe.Params(recipe);
@@ -340,7 +340,7 @@ public sealed unsafe partial class AlloyRenderer
            && DrawRecipe.Src(recipe) == DrawRecipe.BlendSrcAlpha && DrawRecipe.Dst(recipe) == DrawRecipe.BlendInvSrcAlpha
            && (DrawRecipe.Slots(recipe) & IllumBit) == 0 && !env
            && !ContentPrograms.MayMove(DrawRecipe.Feat(recipe))
-           && !ContentPrograms.MayAlterAlpha(DrawRecipe.Feat(recipe));
+           && (!ContentPrograms.MayAlterAlpha(DrawRecipe.Feat(recipe)) || ContentPrograms.WritesDecal(DrawRecipe.Feat(recipe)));
 
     /// <summary>Does this part draw as a wash: a see-through sheet laid over a surface (<see cref="RecipeFlag.Wash"/>) on a
     /// static object, pulled toward the eye (<see cref="WorldDepth.Pull"/>) so it cannot z-fight the surface it lies on? Never opaque -- the opaque
@@ -478,9 +478,9 @@ public sealed unsafe partial class AlloyRenderer
          : (DrawRecipe.Slots(recipe) & IllumBit) != 0 ? "self-illumination map"
          : env ? "env map"
          : ContentPrograms.MayMove(DrawRecipe.Feat(recipe)) ? "a content vertex half that may move it"
-         : ContentPrograms.MayAlterAlpha(DrawRecipe.Feat(recipe))
+         : ContentPrograms.MayAlterAlpha(DrawRecipe.Feat(recipe)) && !ContentPrograms.WritesDecal(DrawRecipe.Feat(recipe))
              ? (ContentPrograms.Settled(DrawRecipe.Feat(recipe))
-                 ? "a content fragment half that alters its alpha or coverage"
+                 ? "a content fragment half that alters its alpha or coverage and the lit colour"
                  : "an unsettled content fragment half")
          : "?";
 

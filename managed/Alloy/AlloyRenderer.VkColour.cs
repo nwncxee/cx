@@ -360,7 +360,7 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>How many times the arena has been rewound. Every memo of an arena OFFSET carries it, so a
         /// rewind cannot leave a program reusing a slice another pass has since written over.</summary>
         public int ArenaGen;
-        public ImageId Tex2D, TexU2D, Tex2DArray, Tex3D, TexCube, TexCubeArray, Depth2DArray, DepthCubeArray, DecalLayer, DecalSurf;
+        public ImageId Tex2D, TexU2D, Tex2DArray, Tex3D, TexCube, TexCubeArray, Depth2DArray, DepthCubeArray, DecalLayer, DecalSurf, DecalNrm, DecalPbr;
         public SamplerId Linear, Shadow;
         /// <summary>The blocker search's sampler: no compare and NEAREST, so a raw view reads one stored depth
         /// rather than a blend of four, which is what GL's own sampler object strips the arrays down to.</summary>
@@ -551,6 +551,8 @@ public sealed unsafe partial class AlloyRenderer
         s.DepthCubeArray = VkStandIn(vk, ImageKind.CubeArray, Format.D32F, 6, "shadow cube array");
         s.DecalLayer = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, 1, 1, 1, 1, 1, 1, ImageUse.Storage, "vk decal layer stand-in"));
         s.DecalSurf = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg32F, 1, 1, 1, 1, 1, 1, ImageUse.Storage, "vk decal surface stand-in"));
+        s.DecalNrm = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, 1, 1, 1, 1, 1, 1, ImageUse.Storage, "vk decal normal stand-in"));
+        s.DecalPbr = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, 1, 1, 1, 1, 1, 1, ImageUse.Storage, "vk decal material stand-in"));
         // the resolve reads three never-negative channels of the weight record and no alpha; settled before the
         // prewarm builds a reflection-set pipeline, which keys on it
         s.SsrRecW = PackedColour.Or16F(vk, SsrAttach, SsrRecWLabel, log, SsrRecUnneeded);
@@ -558,7 +560,7 @@ public sealed unsafe partial class AlloyRenderer
         s.Async = new CommandList("vulkan async", 64 << 10, log) { Async = true };
         if (s.ZeroUbo.IsNull || s.ZeroSsbo.IsNull || s.Arena.IsNull || s.Impulses.IsNull || s.Sky.IsNull || s.Tex2D.IsNull || s.TexU2D.IsNull || s.Tex2DArray.IsNull
             || s.Tex3D.IsNull || s.TexCube.IsNull || s.TexCubeArray.IsNull || s.Depth2DArray.IsNull || s.DepthCubeArray.IsNull
-            || s.DecalLayer.IsNull || s.DecalSurf.IsNull || s.Linear.IsNull || s.Shadow.IsNull || s.Raw.IsNull)
+            || s.DecalLayer.IsNull || s.DecalSurf.IsNull || s.DecalNrm.IsNull || s.DecalPbr.IsNull || s.Linear.IsNull || s.Shadow.IsNull || s.Raw.IsNull)
         {
             log.Always("AlloyRenderer: the Vulkan colour pass's constant resources were REFUSED (logged above)");
             return false;
@@ -707,7 +709,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (p != null)
         {
-            p.Feat = feat; p.Epoch = epoch; p.Deferred = v == ContentVariant.Deferred; p.Variant = v;
+            p.Feat = feat; p.Epoch = epoch; p.Deferred = v is ContentVariant.Deferred or ContentVariant.DeferredNoSun; p.Variant = v;
             _log.Always($"AlloyRenderer: Vulkan {p.Label} built -- its parts draw the content's own stages");
         }
         else s.ContentFailed[key] = epoch;
@@ -1047,7 +1049,7 @@ public sealed unsafe partial class AlloyRenderer
 
     private readonly record struct VkUboEntry(uint Binding, VkUboKind Kind);
     private readonly record struct VkSsboEntry(uint Binding, VkSsboKind Kind);
-    private readonly record struct VkStorageImageEntry(uint Binding, bool IsDecalSurf);
+    private readonly record struct VkStorageImageEntry(uint Binding, DecalImage Image);
     private readonly record struct VkSampledEntry(uint Binding, VkSampledKind Kind, VkStandInKind StandIn, int Unit, bool ShadowSampler, string Name);
 
     /// <summary>Pre-resolved set-0 descriptor slots for a <see cref="VkProg"/>, replacing per-draw string matching,
@@ -1083,7 +1085,7 @@ public sealed unsafe partial class AlloyRenderer
                         ssbos.Add(new VkSsboEntry(o.Binding, ResolveSsbo(o.Binding)));
                         break;
                     case VkBindKind.StorageImage when images.Count < VkBackend.ImageSlots:
-                        images.Add(new VkStorageImageEntry(o.Binding, o.Name == "uDecalSurf"));
+                        images.Add(new VkStorageImageEntry(o.Binding, DecalImageOf(o.Name)));
                         break;
                     case VkBindKind.Sampled when sampled.Count < VkBackend.SampledSlots:
                         if (!MarkSeen(ref seenMask, sampled, o.Binding)) continue;
@@ -1292,7 +1294,7 @@ public sealed unsafe partial class AlloyRenderer
             if (hasStage && StageResources.VkImageFor(p.StageBinds, e.Binding, true) is { } stImg)
                 images[ni++] = stImg;
             else
-                images[ni++] = new ImageBinding(e.Binding, VkDecalImage(e.IsDecalSurf, s), default, 0);
+                images[ni++] = new ImageBinding(e.Binding, VkDecalImage(e.Image, s), default, 0);
         }
 
         bool hasOwnImg = !sampledOwn.IsEmpty;

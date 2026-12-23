@@ -211,14 +211,15 @@ internal static class ProgramTable
         log.Info(check.Ok ? $"ProgramTable.SelfCheck: passed -- loose members {string.Join(", ", counts)}" : "ProgramTable.SelfCheck: FAILED");
     }
 
-    /// <summary>A content pair with both halves its own compiles in all five variants, and every vertex stage but the casters'
+    /// <summary>A content pair with both halves its own compiles in all seven variants, and every vertex stage but the casters'
     /// is pulled. Oracles: shaderc; the table written here.</summary>
     private static void ContentVariants(Checker check)
     {
         VkProgramText[] made = HostedFixture.Pair("cx_fixvs", "cx_fixture", ContentStage.FixtureText);
-        check.Expect(made.Length == 5, $"a pair with its own depth has a forward program and four twins, not {made.Length}");
+        check.Expect(made.Length == 7, $"a pair with its own depth has a forward program and six twins, not {made.Length}");
         foreach ((ContentVariant v, bool pulled) in (ReadOnlySpan<(ContentVariant, bool)>)[(ContentVariant.Forward, true), (ContentVariant.Deferred, true),
-                     (ContentVariant.Depth, true), (ContentVariant.Caster, false), (ContentVariant.CasterLayer, false)])
+                     (ContentVariant.Depth, true), (ContentVariant.Caster, false), (ContentVariant.CasterLayer, false),
+                     (ContentVariant.Decal, true), (ContentVariant.DeferredNoSun, true)])
         {
             VkProgramText t = made[(int)v];
             if (!ProgramChecks.Compiles(check, $"program content fixture {v}", t)) continue;

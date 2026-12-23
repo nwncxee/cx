@@ -35,8 +35,7 @@ public sealed unsafe partial class AlloyRenderer
         t.Ssbo[(int)VkSsboKind.Bones] = new BufferBinding(RustAnySlot, VkBones);
         t.Ssbo[(int)VkSsboKind.TexH] = new BufferBinding(RustAnySlot, s.TexH);
         t.Ssbo[(int)VkSsboKind.Plt] = new BufferBinding(RustAnySlot, s.Plt);
-        t.Decal = VkDecalImage(false, s);
-        t.DecalSurf = VkDecalImage(true, s);
+        VkRustDecalImages(ref t, s);
         if (!s.Palette.IsNull) t.Sampled[(int)VkSampledKind.PltPal] = new ImageBinding(RustAnySlot, s.Palette);
         int noise = FrameSnapshot.Noise;
         if (noise != 0 && !VkTextures.Image(noise).IsNull)

@@ -23,14 +23,14 @@ public sealed unsafe partial class AlloyRenderer
         (false, _, ContentVariant.Forward) => ContentPrograms.IsForwardOnly(p.Feat) ? ContentForwardOnlySets
                                             : ContentPrograms.IsCoverageWanted(p.Feat) ? ContentCoverForwardSets
                                             : ContentForwardSets,
-        (true, ProgId.LitDeferred, _) or (false, _, ContentVariant.Deferred) => GbufSets,
+        (true, ProgId.LitDeferred, _) or (false, _, ContentVariant.Deferred or ContentVariant.DeferredNoSun) => GbufSets,
         (true, ProgId.LitBlended, _) => BlendedLitSets,
         (true, ProgId.LitOitFoliage, _) => OitFoliageSets,
         (true, ProgId.FullbrightGlow or ProgId.LitGlow, _) => GlowSets,
         (true, ProgId.Depth or ProgId.DepthKey, _) => PrepassSets,
         (false, _, ContentVariant.Depth) => ContentDepthSets,
         (true, ProgId.DepthFeat, _) => FeatDepthSets,
-        (true, ProgId.Decal, _) => DecalSets,
+        (true, ProgId.Decal, _) or (false, _, ContentVariant.Decal) => DecalSets,
         (true, ProgId.HighlightMask or ProgId.GlowOcclude, _) => MaskSets,
         (true, ProgId.Motion, _) => VelocitySets,
         _ => default,
@@ -87,7 +87,7 @@ public sealed unsafe partial class AlloyRenderer
         int first = (int)ShaderFeature.Content0, top = ContentPrograms.FeatureCount;
         ReadOnlySpan<ContentVariant> variants =
         [
-            ContentVariant.Deferred, ContentVariant.Depth, ContentVariant.Caster, ContentVariant.CasterLayer, ContentVariant.Forward,
+            ContentVariant.Deferred, ContentVariant.DeferredNoSun, ContentVariant.Depth, ContentVariant.Caster, ContentVariant.CasterLayer, ContentVariant.Forward,
         ];
         for (int feat = first; feat < top; feat++)
         {

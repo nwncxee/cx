@@ -128,12 +128,14 @@ fn each_variant_compiles_under_its_own_defines() {
         t.lines().filter_map(|l| l.strip_prefix("#define CX_")).map(String::from).collect::<Vec<_>>()
     };
     let all: Vec<_> = Variant::ALL.map(|v| (defines(&of(v).vs), defines(&of(v).fs))).into();
-    let want: [(&[&str], &[&str]); 5] = [
+    let want: [(&[&str], &[&str]); 7] = [
         (&[], &["BLENDED_LIT 1", "NO_HOT 1"]),
         (&[], &["DEFERRED 1", "GBUF_OUT 1", "SUN_SOFT 1"]),
         (&[], &["DEPTH_ONLY 1", "SUN_SOFT 1"]),
         (&["CAST 1"], &["CAST 1", "DEPTH_ONLY 1", "SUN_SOFT 1"]),
         (&["CAST_LAYER 1"], &["CAST 1", "DEPTH_ONLY 1", "SUN_SOFT 1"]),
+        (&[], &["DECAL_WRITE 1", "SUN_SOFT 1"]),
+        (&[], &["DEFERRED_SUN 1", "DEFERRED 1", "GBUF_OUT 1"]),
     ];
     for (at, ((v, f), (wv, wf))) in all.iter().zip(want).enumerate() {
         assert_eq!((v.as_slice(), f.as_slice()), (&wv.iter().map(|s| s.to_string()).collect::<Vec<_>>()[..],
@@ -141,9 +143,9 @@ fn each_variant_compiles_under_its_own_defines() {
     }
     // a shadow map keeps GL's depth and no wash batch draws into it; every one is compiled exactly
     let pulled: Vec<bool> = Variant::ALL.iter().map(|&v| of(v).vs.contains("gl_Position.z += uPull")).collect();
-    assert_eq!(pulled, [true, true, true, false, false]);
+    assert_eq!(pulled, [true, true, true, false, false, true, true]);
     assert!(Variant::ALL.iter().all(|&v| of(v).fs.contains("#pragma cx_exact_arithmetic")));
-    assert_eq!((Variant::of(4), Variant::of(5)), (Some(Variant::CasterLayer), None));
+    assert_eq!([4, 5, 6, 7].map(Variant::of), [Some(Variant::CasterLayer), Some(Variant::Decal), Some(Variant::DeferredNoSun), None]);
 }
 
 #[test]

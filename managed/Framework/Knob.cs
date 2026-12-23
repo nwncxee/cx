@@ -255,6 +255,8 @@ public sealed class Knob<T> : Knob
     public T Default { get; private set; }
     /// <summary>Slider range; the panel snaps to <see cref="Step"/>, chat accepts any in-range value.</summary>
     public readonly T Min, Max, Step;
+    /// <summary>The panel's slider moves the value with the square of its position (<see cref="Taper"/>).</summary>
+    public bool Tapered { get; private set; }
     public readonly string Unit;
     /// <summary>Dropdown: labels shown / values stored, index-aligned; an <see cref="Open"/> one may be re-offered.</summary>
     public string[] Choices { get; private set; }
@@ -537,6 +539,14 @@ public sealed class Knob<T> : Knob
     {
         SessionOnly = true;
         V = Boot = _bound = Default;
+        return this;
+    }
+
+    /// <summary>Spread the low end of a float slider over more of its track, for a value whose effect saturates early.
+    /// Only the panel's grip changes: the file, chat and a server name the same values as before.</summary>
+    public Knob<T> Taper()
+    {
+        Tapered = true;
         return this;
     }
 

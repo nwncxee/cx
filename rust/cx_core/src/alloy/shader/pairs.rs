@@ -1,5 +1,5 @@
 //! The programs of a server's own stages: a content pair, the `customShaderVS` and `customShaderFS` a `.mtr` names, spliced
-//! into the lit stages ([`read`]) and drawn as one of five variants ([`Variant`]); and a sky pair, spliced into the sky's
+//! into the lit stages ([`read`]) and drawn as one of seven variants ([`Variant`]); and a sky pair, spliced into the sky's
 //! ([`sky`]). Reading a pair asks the resource chain and is the game thread's; its texts then translate on any
 //! ([`translate`]).
 
@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use super::Log;
 use super::content::{Half, NATIVE, Param, SURFACE_LIB, VERTEX_LIB};
 use super::dispatch::DRAW_FLOATS;
-use super::edits::{BINDLESS_PROLOGUE, after_version, deferred, define, without_sun_soft};
+use super::edits::{BINDLESS_PROLOGUE, after_version, deferred, deferred_no_sun, define, without_sun_soft};
 use super::overrides::{self, Source};
 use super::program::{self, DeviceOpts, Id, Key, Opts, Variant as Form};
 use super::slots::{DRAW_STORAGE, StageImage, stage_units};
@@ -49,13 +49,35 @@ pub enum Variant {
     Depth,
     Caster,
     CasterLayer,
+    /// Writes the ground decal layer from the pair's own body.
+    Decal,
+    /// [`Self::Deferred`] without the sun, which `cx_defsun_cs` adds once per visible pixel.
+    DeferredNoSun,
 }
 
 impl Variant {
-    pub const ALL: [Self; 5] = [Self::Forward, Self::Deferred, Self::Depth, Self::Caster, Self::CasterLayer];
+    pub const ALL: [Self; 7] = [
+        Self::Forward,
+        Self::Deferred,
+        Self::Depth,
+        Self::Caster,
+        Self::CasterLayer,
+        Self::Decal,
+        Self::DeferredNoSun,
+    ];
 
     pub fn of(n: u32) -> Option<Self> {
         Self::ALL.get(n as usize).copied()
+    }
+
+    /// It fills the G-buffer.
+    pub const fn deferred(self) -> bool {
+        matches!(self, Self::Deferred | Self::DeferredNoSun)
+    }
+
+    /// A part on screen waits for it, not only the prepass or a shadow map.
+    pub const fn on_screen(self) -> bool {
+        matches!(self, Self::Forward | Self::Deferred | Self::Decal | Self::DeferredNoSun)
     }
 
     /// It draws into a shadow map: that keeps GL's window depth and takes no wash batch, whose pull every other one adds.
@@ -74,6 +96,8 @@ impl Variant {
             Self::Depth => (vs.into(), define(fs, "CX_DEPTH_ONLY 1")),
             Self::Caster => (define(vs, "CX_CAST 1"), after_version(fs, CAST)),
             Self::CasterLayer => (define(vs, "CX_CAST_LAYER 1"), after_version(fs, CAST)),
+            Self::Decal => (vs.into(), define(fs, "CX_DECAL_WRITE 1")),
+            Self::DeferredNoSun => (vs.into(), deferred_no_sun(fs)),
         }
     }
 }

@@ -146,13 +146,16 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
+    # The same tests take 6 to 10 minutes on main depending on the runner, and this suite is longer; a run cut off here is
+    # spent for no verdict.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Seeded on main by ffx-cache.yml's miri-cache job, which holds the same nightly; bump the two together.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/miri
           key: miri-sysroot-nightly-2026-04-14
@@ -234,13 +237,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/cx-verus
-          key: verus-${{ hashFiles('tools/verify-verus.sh') }}
-
+      # Not cached: the pinned zip downloads in 1 to 3 seconds, no slower than saving or restoring a cache of it.
       - name: Verus (state-machine proofs)
-        run: VERUS_DIR="$HOME/.cache/cx-verus" bash tools/verify-verus.sh
+        run: bash tools/verify-verus.sh
 
   gates:
     needs: changes

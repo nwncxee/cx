@@ -142,9 +142,24 @@ if [ ! -f build/libcx_rs.a ] || [ ! -f build/libcxrs.so ] || [ "$(cat build/libc
   _build_rust() {
     echo ">> building Rust core (libcx_rs.a, libcxrs.so)..."
     cx_cargo_fetch
-    cargo test --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --offline --quiet
-    cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --release --offline --quiet -p cx_ffi "${CX_CARGO_SHIP[@]}"
-    cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --release --offline --quiet -p cx_ffi "${CX_CARGO_SHIP[@]}" --lib --crate-type cdylib "${CX_CDYLIB_LINK[@]}"
+    local tests=(cargo test --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --offline --quiet)
+    if [ -n "${CI:-}" ]; then
+      # A CI runner has the machine to itself, so the tests build beside the libraries (cargo locks debug/ and release/
+      # apart) and without what a one-off build never reads: debug info and incremental state. A dev box runs them in
+      # turn, because several checkouts often build there at once and the two together can exhaust its memory.
+      local tests_pid tests_rc=0 ship_rc=0
+      CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 "${tests[@]}" > build/rust-tests.out 2>&1 &
+      tests_pid=$!
+      cx_cargo_ship_linux || ship_rc=$?
+      echo ">> Rust libraries: exit $ship_rc; waiting for the Rust tests..."
+      wait "$tests_pid" || tests_rc=$?
+      cat build/rust-tests.out
+      echo ">> Rust tests: exit $tests_rc"
+      [ "$ship_rc" -eq 0 ] && [ "$tests_rc" -eq 0 ] || return 1
+    else
+      "${tests[@]}"
+      cx_cargo_ship_linux
+    fi
     cp build/rust-target/release/libcx_rs.a build/libcx_rs.a
     cp build/rust-target/release/libcx_rs.so build/libcxrs.so
     echo "$rust_key" > build/libcx_rs.a.key

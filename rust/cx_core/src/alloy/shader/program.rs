@@ -7,7 +7,7 @@ use alloc::format;
 use alloc::string::String;
 
 use super::Log;
-use super::edits::{after_version, bindless, deferred, define, instanced, without_sun_soft};
+use super::edits::{after_version, bindless, deferred, deferred_no_sun, define, instanced, without_sun_soft};
 use super::overrides::{self, Source, Stage};
 use super::source::get;
 use super::splice::{self, Ask};
@@ -482,7 +482,7 @@ fn fixed(c: &mut Ctx, vs: &'static str, fs: &'static str) -> Result<ResolvedText
 fn lit_variant(id: Id, fs: String) -> String {
     match id {
         Id::LitDeferred => deferred(&fs),
-        Id::LitDeferredNoSun => define(&deferred(&without_sun_soft(&fs)), "CX_DEFERRED_SUN 1"),
+        Id::LitDeferredNoSun => deferred_no_sun(&fs),
         Id::LitDeferredNoSoft => deferred(&without_sun_soft(&fs)),
         Id::LitOitFoliage => define(&without_sun_soft(&fs), "CX_OIT_FOLIAGE 1"),
         Id::LitBlended | Id::LitGlow => {

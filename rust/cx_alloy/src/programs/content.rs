@@ -116,7 +116,7 @@ impl Build {
         let refused = |why, units| Outcome::Refused(Refusal { why, units });
         match pairs::translate(&self.pair.vs, &self.pair.fs, self.variant, &self.images, self.device) {
             Err(NoProgram(why)) => refused(why, true),
-            Ok(t) => match graphics::compile(&self.label, t, self.variant == Variant::Deferred, with) {
+            Ok(t) => match graphics::compile(&self.label, t, self.variant.deferred(), with) {
                 Ok(built) => Outcome::Built(Arc::new(built)),
                 Err(why) => refused(why, false),
             },
@@ -184,7 +184,7 @@ pub fn poll(
         Box::new(Build { ticket, of: pair, variant: v, label, pair: pair_text, images: images.into(), device })
     };
     // what a part on screen waits for goes ahead of the depth and shadow twins
-    worker::push(job, if matches!(v, Variant::Deferred | Variant::Forward) { Rank::First } else { Rank::Then });
+    worker::push(job, if v.on_screen() { Rank::First } else { Rank::Then });
     Polled::Waiting
 }
 
