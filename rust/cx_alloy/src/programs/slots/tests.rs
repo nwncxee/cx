@@ -9,7 +9,7 @@ use cx_core::graphics::vk::glsl::types::BIND_SAMPLED;
 use cx_vk::types::ShaderKind;
 
 use super::*;
-use crate::{TEST_SERIAL, as_game};
+use crate::as_game;
 use crate::fake::FakeDevice;
 use crate::reflect::tests::bare;
 
@@ -131,7 +131,7 @@ fn every_slot_has_a_program_and_no_other_does() {
 #[cfg(not(miri))]
 #[test]
 fn every_shipped_slot_translates() {
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = crate::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     for pass in 0..=255 {
         for slot in (0..32).filter(|&s| find(pass, s).is_some()) {
             // fbpost's shipped text is the hosted chain's

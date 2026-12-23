@@ -5,12 +5,12 @@ use alloc::vec;
 
 use super::super::slots::tests::Picky;
 use super::*;
-use crate::as_game;
-use crate::fake::FakeDevice;
+use crate::{PASS_CULL, PASS_GUI, PASS_POST_AUX, as_game, cull, post_aux};
 
 const ALL: Caps = Caps { wave: true, mesh: true, invocations: 256, packed: true, device: DeviceOpts { scalar_blocks: false } };
 const NONE: Caps = Caps { wave: false, mesh: false, invocations: 128, packed: false, device: DeviceOpts { scalar_blocks: false } };
 
+#[cfg(not(miri))]
 fn name(e: &Entry) -> String {
     match e {
         Entry::Program(id) => alloc::format!("{id:?}"),
@@ -20,6 +20,8 @@ fn name(e: &Entry) -> String {
 }
 
 /// Oracle: the tables counted by hand (a program that is none and the hosted stage left out), and what each device lacks.
+/// Not under Miri, which takes minutes over the tables' places; nothing here is unsafe.
+#[cfg(not(miri))]
 #[test]
 fn the_list_is_the_tables() {
     let (all, none) = (list(&ALL), list(&NONE));
@@ -41,6 +43,8 @@ fn the_list_is_the_tables() {
     assert!(all.iter().all(|e| !matches!(e, Entry::Slot(s) if s.label == "fbpost")));
 }
 
+/// Not under Miri, as [`the_list_is_the_tables`].
+#[cfg(not(miri))]
 #[test]
 fn a_dispatch_is_listed_at_what_its_pass_asks() {
     let at = |caps: &Caps, label| {
@@ -119,10 +123,24 @@ impl Pipes for Counted {
     }
 }
 
-/// A few of the list, which is long to translate whole.
+/// Six of the list, by their places: Miri runs these, and takes minutes over the whole table or a lit program.
 fn few() -> Vec<Entry> {
-    let keep = ["vk hdr space bracket", "CullPassVk hi-Z level", "vk SSAO blur", "post TAA resolve", "LitDeferred", "LitDeferredNoSun"];
-    list(&ALL).into_iter().filter(|e| keep.contains(&name(e).as_str())).collect()
+    let dispatch = |pass, slot| Entry::Dispatch(dispatches::find(pass, u32::from(slot)).unwrap(), ALL.at(pass, slot));
+    let slot = |pass, slot| Entry::Slot(slots::find(pass, u32::from(slot)).unwrap());
+    let few = vec![
+        Entry::Program(Id::IdView),
+        dispatch(PASS_HDR_SPACE, SLOT_SPACE),
+        dispatch(PASS_CULL, cull::SLOT_HIZ),
+        slot(PASS_POST_AUX, post_aux::SLOT_MOVIE),
+        // the model view's solve and the theme's transition
+        slot(PASS_GUI, 1),
+        slot(PASS_GUI, 2),
+    ];
+    if cfg!(not(miri)) {
+        let all = list(&ALL);
+        assert!(few.iter().all(|e| all.contains(e)));
+    }
+    few
 }
 
 fn pieces(of: &[Entry]) -> Vec<Piece> {
@@ -140,7 +158,7 @@ fn a_stage_two_programs_share_is_compiled_once_and_a_held_one_never() {
     let tell = || told.set(told.get() + 1);
     let with = Counted::new("", false);
     let all = run(&with, &|| true).compile(&pieces(&few), &tell);
-    // two compute stages, and four pairs of which two share the lit vertex stage
+    // two compute stages, and four pairs of which two share the full-screen vertex stage
     assert_eq!((all.len(), with.made(), told.get()), (10, 9, 1));
     run(&with, &|| true).compile(&pieces(&few), &tell);
     assert_eq!((with.made(), told.get()), (9, 1), "all is held: nothing is compiled and nothing said");
@@ -218,7 +236,7 @@ fn the_stages_are_those_the_loads_compile() {
             assert!(!s.is_empty(), "{} has no stage", name(&e));
             s.into_iter().map(|s| (s.text, s.kind)).collect::<Vec<_>>()
         };
-        let (dev, mut seen) = (FakeDevice::new(1), 0);
+        let (dev, mut seen) = (crate::fake::FakeDevice::new(1), 0);
         let mut same = |e, load: &dyn Fn(&Kept)| {
             let kept = Kept(RefCell::default());
             load(&kept);
