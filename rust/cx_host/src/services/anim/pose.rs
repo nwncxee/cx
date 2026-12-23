@@ -36,6 +36,7 @@ use crate::engine::engine_gen::views::{
     AnimRun, CAurBehaviorAttach, CGameObject, CNWCCreature, CNWCObject, Gob, Part,
 };
 use crate::engine::engine_gen::{LayoutId, SymId, fns};
+use crate::runtime::hook_points::current_frame;
 use crate::runtime::knobs::KnobRef;
 use crate::runtime::service::HostContext;
 use crate::services::{read_slot};
@@ -423,6 +424,7 @@ struct PendingAttach {
     gob: isize,
     slot: usize,
     at: i64,
+    frame: i64,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -503,6 +505,7 @@ impl PoseState {
                 gob: 0,
                 slot: 0,
                 at: 0,
+                frame: 0,
             }; PENDING_COUNT],
             pending_count: 0,
             player_pos: [0.0; 3],
@@ -1634,7 +1637,7 @@ fn apply_attach_child_z(
     }
 }
 
-fn queue_pending_attach(st: &mut PoseState, body: isize, gob: isize, slot: usize, now: i64) {
+fn queue_pending_attach(st: &mut PoseState, body: isize, gob: isize, slot: usize, now: i64, frame: i64) {
     let pending_ticks = tick_frequency() / 20;
     let mut n = st.pending_count;
     let mut i = n;
@@ -1651,12 +1654,15 @@ fn queue_pending_attach(st: &mut PoseState, body: isize, gob: isize, slot: usize
             gob,
             slot,
             at: now,
+            frame,
         };
         n += 1;
     }
     st.pending_count = n;
 }
 
+/// Finish the attachments that animated before `body` in this `frame`. One queued in an earlier frame is dropped unread:
+/// the game frees gobs between frames (an equipment change, an area load), and its cached parts would be written freed.
 fn flush_pending_attachments(
     st: &mut PoseState,
     body: isize,
@@ -1664,6 +1670,7 @@ fn flush_pending_attachments(
     copy_bones: bool,
     db: bool,
     v: &PoseDbVtable,
+    frame: i64,
 ) {
     if st.pending_count == 0 {
         return;
@@ -1687,7 +1694,7 @@ fn flush_pending_attachments(
         }
         n -= 1;
         st.pending[i] = st.pending[n];
-        if now.saturating_sub(pend.at) > pending_ticks {
+        if pend.frame != frame || now.saturating_sub(pend.at) > pending_ticks {
             continue;
         }
         let (s_gob, s_root, s_root_pos, s_applied, s_parts) = {
@@ -3087,7 +3094,7 @@ unsafe extern "C" fn on_gob_animate(gob: isize, dt: f32) {
                 if let Some(attach_scale) = rig_attached_to_root(gob, body, false, &v) {
                     apply_attach_child_z(root, root_pos, body_child_z, attach_scale, false, &v);
                 }
-                queue_pending_attach(&mut st, body, gob, slot_idx, now);
+                queue_pending_attach(&mut st, body, gob, slot_idx, now, current_frame());
             }
         }
         let t3 = monotonic_ticks();
@@ -3148,7 +3155,7 @@ unsafe extern "C" fn on_gob_animate(gob: isize, dt: f32) {
 
     {
         let mut st = STATE.lock();
-        flush_pending_attachments(&mut st, gob, &bones, true, false, &v);
+        flush_pending_attachments(&mut st, gob, &bones, true, false, &v, current_frame());
         let t3 = monotonic_ticks();
         st.ticks += (t1 - t0) + (t3 - t2);
     }
@@ -3304,7 +3311,7 @@ pub fn db_after(obj_id: u32, dt: f32) -> bool {
                     .unwrap_or(0.0);
                 if let Some(attach_scale) = rig_attached_to_root(gob, body, true, &v) {
                     apply_attach_child_z(root, root_pos, body_child_z, attach_scale, true, &v);
-                    queue_pending_attach(&mut st, body, gob, si, now);
+                    queue_pending_attach(&mut st, body, gob, si, now, current_frame());
                 }
             }
         }
@@ -3348,7 +3355,7 @@ pub fn db_after(obj_id: u32, dt: f32) -> bool {
         let mut st = STATE.lock();
         if st.pending_count > 0 {
             let bones = bones_opt.unwrap_or_else(|| rig_find_bones(gob, root, 0, true, creatures, &v));
-            flush_pending_attachments(&mut st, gob, &bones, false, true, &v);
+            flush_pending_attachments(&mut st, gob, &bones, false, true, &v, current_frame());
         }
         st.ticks += monotonic_ticks() - t0;
     }
@@ -3856,10 +3863,10 @@ mod tests {
             slots[wi].root = PART_WING_ROOT;
             slots[wi].applied = true;
         }
-        queue_pending_attach(&mut st, GOB_BODY, GOB_CLOAK, ci, now);
-        queue_pending_attach(&mut st, GOB_BODY, GOB_WING, wi, now);
+        queue_pending_attach(&mut st, GOB_BODY, GOB_CLOAK, ci, now, 1);
+        queue_pending_attach(&mut st, GOB_BODY, GOB_WING, wi, now, 1);
 
-        flush_pending_attachments(&mut st, GOB_BODY, &bones, false, true, &v);
+        flush_pending_attachments(&mut st, GOB_BODY, &bones, false, true, &v, 1);
 
         let adj = ATTACH.lock().adj_q;
         let expected_cloak_world = [0.0, 0.0, -0.06];
@@ -3881,9 +3888,17 @@ mod tests {
         // When body is no longer applied, flushing resets the root-attached cloak back to root_pos.
         st.ensure_slots()[bi].applied = false;
         st.ensure_slots()[bi].child_z = 0.0;
-        queue_pending_attach(&mut st, GOB_BODY, GOB_CLOAK, ci, now);
-        flush_pending_attachments(&mut st, GOB_BODY, &bones, false, true, &v);
+        queue_pending_attach(&mut st, GOB_BODY, GOB_CLOAK, ci, now, 1);
+        flush_pending_attachments(&mut st, GOB_BODY, &bones, false, true, &v, 1);
         assert!(v3_approx(ATTACH.lock().cloak_pos, [0.0, 0.0, 0.0], 1e-6));
+
+        // An attachment queued in an earlier frame may be freed by now: it is dropped and nothing of it is written.
+        st.ensure_slots()[bi].applied = true;
+        st.ensure_slots()[bi].child_z = -0.06;
+        queue_pending_attach(&mut st, GOB_BODY, GOB_CLOAK, ci, now, 1);
+        flush_pending_attachments(&mut st, GOB_BODY, &bones, false, true, &v, 2);
+        assert!(v3_approx(ATTACH.lock().cloak_pos, [0.0, 0.0, 0.0], 1e-6));
+        assert_eq!(st.pending_count, 0);
     }
 
     #[test]

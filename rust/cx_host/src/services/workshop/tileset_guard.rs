@@ -191,11 +191,17 @@ unsafe extern "C" fn on_tile_get_data(tile_set: isize, id: i32) -> isize {
         return 0;
     };
     let td = unsafe { next(tile_set, id) };
-    if td != 0 || tile_set == 0 {
+    if tile_set == 0 || is_tile_data(td, id) {
         return td;
     }
     let tile_count = unsafe { CNWTileSet::new(tile_set).tile_count() };
     handle_missing_tile(tile_set, id, tile_count, next)
+}
+
+/// Whether `GetTileData`'s answer is a tile. It checks an id against the tile count only, so a negative one comes back as
+/// an address before the array.
+fn is_tile_data(td: isize, id: i32) -> bool {
+    td != 0 && id >= 0
 }
 
 fn handle_missing_tile(
@@ -238,7 +244,7 @@ fn handle_missing_tile(
             "no fallback tile available"
         };
         crate::runtime::log::global_always(&format!(
-            "TilesetGuard: intercepted NULL CNWTileSet::GetTileData for '{tileset_name}' (TileID {id} >= TILES {tile_count}) -- {action}"
+            "TilesetGuard: intercepted a bad CNWTileSet::GetTileData for '{tileset_name}' (TileID {id} outside TILES {tile_count}) -- {action}"
         ));
     }
 
@@ -272,6 +278,13 @@ mod tests {
         PRESENT_MIN.store(min_id, Ordering::Relaxed);
         PRESENT_MAX.store(max_id, Ordering::Relaxed);
         PRESENT_HITS.store(hits, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_negative_tile_id_is_never_a_tile() {
+        assert!(is_tile_data(0xCAFE, 0) && is_tile_data(0xCAFE, 12));
+        assert!(!is_tile_data(0xCAFE, -1), "an address before the array");
+        assert!(!is_tile_data(0, 12));
     }
 
     #[test]

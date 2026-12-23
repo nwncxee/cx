@@ -668,6 +668,8 @@ public sealed unsafe class MapService : IExtenderService
                 list.Add(new("Open Full Area Map", tag: new CtxAction("open_full", wx, wy, wz, hit)));
             list.Add(new(MapKnobs.Shape.V == MapKnobs.ShapeSquare ? "Switch to Circle Shape" : "Switch to Square Shape",
                          tag: new CtxAction("toggle_shape", wx, wy, wz, hit)));
+            if (!MinimapWindow.ClockOnly)
+                list.Add(new("Show Clock Only", tag: new CtxAction("clock_only", wx, wy, wz, hit)));
             list.Add(new(MapKnobs.LabelPos.V == MapKnobs.LabelAbove ? "Move Label Below Minimap" : "Move Label Above Minimap",
                          tag: new CtxAction("toggle_label", wx, wy, wz, hit)));
             string clkLabel = MapKnobs.Clock.V switch
@@ -750,6 +752,9 @@ public sealed unsafe class MapService : IExtenderService
             case "toggle_shape":
                 MapKnobs.Shape.Set(MapKnobs.Shape.Own == MapKnobs.ShapeSquare ? MapKnobs.ShapeCircle : MapKnobs.ShapeSquare);
                 break;
+            case "clock_only":
+                MapKnobs.Shape.Set(MapKnobs.ShapeClock);
+                break;
             case "toggle_label":
                 MapKnobs.LabelPos.Set(MapKnobs.LabelPos.Own == MapKnobs.LabelAbove ? MapKnobs.LabelBelow : MapKnobs.LabelAbove);
                 break;
@@ -795,7 +800,7 @@ public sealed unsafe class MapService : IExtenderService
 
     private static void RegisterCommands()
     {
-        CommandRegistry.Global.Register("/minimap", "Toggle the persistent HUD minimap, or /minimap circle | square | above | below | clock <local|server|module|off> | rotate | lock | wave", args =>
+        CommandRegistry.Global.Register("/minimap", "Toggle the persistent HUD minimap, or /minimap circle | square | clockonly | above | below | clock <local|server|module|off> | rotate | lock | wave", args =>
         {
             if (!MapKnobs.Enabled.V) return "Enable map.enabled first (/map enabled on).";
             string t = args.Trim().ToLowerInvariant();
@@ -817,6 +822,9 @@ public sealed unsafe class MapService : IExtenderService
                 case "square":
                     MapKnobs.Shape.Set(MapKnobs.ShapeSquare);
                     return "Minimap shape: square.";
+                case "clockonly":
+                    MapKnobs.Shape.Set(MapKnobs.ShapeClock);
+                    return "Minimap: clock only.";
                 case "above":
                     MapKnobs.LabelPos.Set(MapKnobs.LabelAbove);
                     return "Minimap label: above.";
@@ -833,7 +841,7 @@ public sealed unsafe class MapService : IExtenderService
                     _s.Model.PreviewWave(NowSec());
                     return "Playing tile discovery wavefront preview.";
                 default:
-                    return "Usage: /minimap [circle | square | above | below | clock <local|server|module|off> | rotate | lock | wave]";
+                    return "Usage: /minimap [circle | square | clockonly | above | below | clock <local|server|module|off> | rotate | lock | wave]";
             }
         });
 

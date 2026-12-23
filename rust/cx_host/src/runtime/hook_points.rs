@@ -343,6 +343,11 @@ pub unsafe extern "C" fn fire_frame_native(point: usize) {
     fire_frame(point as i32);
 }
 
+/// The number of the frame `FRAME_START` last began.
+pub fn current_frame() -> i64 {
+    FRAME_CLOCK.lock().frame as i64
+}
+
 /// Fires one of the three built-in frame points, updating the frame counter and delta on `FRAME_START`.
 pub fn fire_frame(point: i32) {
     if point != FRAME_START && !hooked(point) {
