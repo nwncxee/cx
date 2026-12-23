@@ -23,13 +23,13 @@ use alloc::vec::Vec;
 
 use bytemuck::{Pod, Zeroable};
 use cx_core::graphics::vk::glsl::GlslLooseOut;
-use cx_core::graphics::vk::glsl::loose_block::{loose_array_stride, loose_is_int_kind};
+use cx_core::graphics::vk::glsl::loose_block::{loose_array_stride, loose_block_align_bytes, loose_is_int_kind};
 use cx_core::graphics::vk::glsl::types::{
     BIND_SAMPLED, BIND_STORAGE_BLOCK, BIND_STORAGE_IMAGE, BIND_UNIFORM_BLOCK, GLSL_LOOSE_BINDING, GLSL_PUSH_TAIL_AT,
     VK_UNIFORM_BASE,
 };
 use cx_core::graphics::vk::spirv::{
-    LooseMemberDesc, MemberLayout, STORAGE_UNIFORM, loose_block_align, loose_member_span, reflect_block,
+    LooseMemberDesc, MemberLayout, STORAGE_UNIFORM, loose_member_span, reflect_block,
 };
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
@@ -431,7 +431,7 @@ impl Reflected {
             if r.found == 0 {
                 r = reflect_block(&vw, STORAGE_UNIFORM, 0, at, src.loose.len(), &mut out);
             }
-            let bytes = loose_block_align(r.block_bytes);
+            let bytes = loose_block_align_bytes(r.block_bytes);
             if r.found != 0 && bytes > 0 {
                 block = vec![0u8; bytes as usize];
                 for (l, m) in src.loose.iter().zip(&out) {
@@ -843,17 +843,12 @@ impl Block<'_> {
         }
         self.stats.said = true;
         let name = self.members.get(usize::from(l.member)).and_then(|m| text(self.names, m.name)).unwrap_or("?");
-        if self.shim {
-            if mismatch_first_said(name) {
-                global_always(&format!(
-                    "LooseBlock: {kind} was written into {name}, which the shader declares the other kind -- converted, but the \
-                     call site names the wrong overload and must be fixed"
-                ));
-            }
+        // a shim's program shares its members' names with others, so a name is said once for all of them
+        if self.shim && !mismatch_first_said(name) {
             return;
         }
         global_always(&format!(
-            "reflected program {}: {kind} was written into {name}, which the shader declares the other kind -- \
+            "program {}: {kind} was written into {name}, which the shader declares the other kind -- \
              converted, but the pass names the wrong writer and must be fixed",
             self.label
         ));

@@ -604,19 +604,6 @@ pub fn reflect_block(
     none
 }
 
-/// Round a non-negative loose uniform block size up to 16-byte alignment, or `-1` on overflow/negative.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-    ensures
-        r >= 0 ==> (r >= bytes && r % 16 == 0 && r - bytes < 16),
-        bytes < 0 ==> r == -1,
-))]
-pub fn loose_block_align(bytes: i32) -> i32 {
-    if bytes < 0 || bytes > i32::MAX - 15 {
-        return -1;
-    }
-    ((bytes + 15) / 16) * 16
-}
-
 /// Compute the byte offset for writing `write_bytes` into element `elem` of a loose uniform member,
 /// returning `-1` when out of bounds, strideless on `elem > 0`, or overflowing.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>

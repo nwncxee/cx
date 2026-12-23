@@ -269,7 +269,7 @@ internal static unsafe partial class GuiPassVk
         LooseMember rows = members[at];
         check.Expect(rows.Stride == 16, $"uRows steps 16 bytes per element (got {rows.Stride})");
         int[] want = [0, 1, 770, 771, 1025, 1026, 1283, 1284, 0, 0];
-        byte[] block = new FixtureBlock(members, RustHost.P16LooseBlockAlign(rows.Offset + 16 * 10)).SetEach("uRows", want).Bytes;
+        byte[] block = new FixtureBlock(members, rows.Offset + 16 * 10).SetEach("uRows", want).Bytes;
         for (int i = 0; i < want.Length; i++)
         {
             int got = System.Runtime.InteropServices.MemoryMarshal.Read<int>(block.AsSpan(rows.Offset + 16 * i));

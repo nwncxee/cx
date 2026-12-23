@@ -101,17 +101,11 @@ public static unsafe partial class RustHost
 
     // ---- 2. Loose uniform blocks ----
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p16_loose_block_align(int bytes);
-
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p16_loose_is_int_kind(byte* tyPtr, nuint tyLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p16_loose_array_stride(int size, int count);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int P16LooseBlockAlign(int bytes) => cxrs_p16_loose_block_align(bytes);
 
     internal static bool P16LooseIsIntKind(string type)
     {

@@ -12,7 +12,7 @@ use core::mem::ManuallyDrop;
 use cx_alloy::colour::declared;
 use cx_core::graphics::vk::glsl::{
     GlslProgramOut, PushTailMember, bounds_in_words, bounds_in_words_i64, bounds_inside, bounds_inside_i64,
-    glsl_scan_opaques, glsl_translate_compute, glsl_translate_graphics, loose_array_stride, loose_block_align_bytes,
+    glsl_scan_opaques, glsl_translate_compute, glsl_translate_graphics, loose_array_stride,
     loose_is_int_kind,
 };
 
@@ -90,11 +90,6 @@ pub extern "C" fn cxrs_p16_bounds_in_words_i64(at: i64, n: i64, size: i64) -> u8
 // ===========================================================================
 // 2. Loose uniform blocks
 // ===========================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p16_loose_block_align(bytes: i32) -> i32 {
-    loose_block_align_bytes(bytes)
-}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p16_loose_is_int_kind(ty_ptr: *const u8, ty_len: usize) -> u8 {
@@ -369,7 +364,6 @@ mod tests {
         assert_eq!(cxrs_p16_bounds_in_words_i64(8, 16, 100), 1);
 
         unsafe {
-            assert_eq!(cxrs_p16_loose_block_align(4), 16);
             assert_eq!(cxrs_p16_loose_is_int_kind(b"ivec3".as_ptr(), 5), 1);
             assert_eq!(cxrs_p16_loose_array_stride(32, 2), 16);
         }
