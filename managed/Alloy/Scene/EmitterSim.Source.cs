@@ -93,7 +93,7 @@ internal struct Emitter
     internal Quat OwnerRot;
     /// <summary>Is the owner forcing animation while the scene is not animating?</summary>
     internal bool ForceAnimated;
-    /// <summary>The scale sprites and spawn extents are measured in: the one that placed the emitter on its object
+    /// <summary>The scale sprites, spawn extents and speeds are measured in: the one that placed the emitter on its object
     /// (<see cref="EmitterSim.PlacedScale"/>). One without an owner is unscaled.</summary>
     internal float Scale;
     /// <summary>The emitter part's own scale -- the lightning zigzag's amplitude is measured in it.</summary>
@@ -198,6 +198,10 @@ internal static unsafe partial class EmitterSim
         float s = DbAnim.ScaleOf(in SceneDb.ObjWorld[o]);
         return s > 0f ? s : 1f;
     }
+
+    /// <summary>How much further than its model says an emitter on object <paramref name="o"/> reaches: sprites and speeds
+    /// both grow with the object. Never below 1, since wind and chunks do not shrink a reach in step.</summary>
+    private static float ReachGrowth(int o) => MathF.Max(1f, PlacedScale(o));
 
     /// <summary>Fill a snapshot from the scene database -- <see cref="EmitterDef"/>, the node's rest keys
     /// blended with <see cref="DbEmitterChannels"/>, the part's own columns -- and the only place three engine
@@ -367,14 +371,7 @@ internal static unsafe partial class EmitterSim
         e.OwnerPos = ow.Translation;
         e.OwnerRot = SceneDb.ObjRot[o];
         e.ForceAnimated = false;
-        if (d.IsChunk || mode == ModeLightning || e.SpawnX != 0f || e.SpawnY != 0f)
-        {
-            e.Scale = PlacedScale(o);
-        }
-        else
-        {
-            e.Scale = 1f;
-        }
+        e.Scale = PlacedScale(o);
         e.PartScale = mode == ModeLightning && SceneDb.PartScale[part] > 0f ? SceneDb.PartScale[part] : 1f;
         e.Faded = IsPartFaded(part);
         e.HasTarget = pre.HasTarget;
@@ -394,13 +391,13 @@ internal static unsafe partial class EmitterSim
 
     /// <summary>Recompute ballistic view radius for an animated non-effect, non-targeted culled emitter
     /// directly from its channel block so <c>SleepCulled</c> can refresh radius without waking.</summary>
-    private static float ViewRadiusFromBlock(NodeDef nd, int b, float wind)
+    private static float ViewRadiusFromBlock(NodeDef nd, int b, float wind, float growth)
     {
         Vector4[] rest = RestOf(nd);
-        return ViewRadiusOf(Ch1(rest, b, ChMass), Ch1(rest, b, ChLifeExp), Ch1(rest, b, ChVelocity),
-                            Ch1(rest, b, ChRandVel), wind, Ch1(rest, b, ChSizeStart), Ch1(rest, b, ChSizeEnd),
-                            Ch1(rest, b, ChSizeStartY), Ch1(rest, b, ChSizeEndY),
-                            Ch1(rest, b, ChSizeMid), Ch1(rest, b, ChSizeMidY));
+        return growth * ViewRadiusOf(Ch1(rest, b, ChMass), Ch1(rest, b, ChLifeExp), Ch1(rest, b, ChVelocity),
+                                     Ch1(rest, b, ChRandVel), wind, Ch1(rest, b, ChSizeStart), Ch1(rest, b, ChSizeEnd),
+                                     Ch1(rest, b, ChSizeStartY), Ch1(rest, b, ChSizeEndY),
+                                     Ch1(rest, b, ChSizeMid), Ch1(rest, b, ChSizeMidY));
     }
 
     private static void FillDbCore(int part, DbId obj, int o, EmitterDef d, Vector4[] rest, int b,
@@ -573,7 +570,8 @@ internal static unsafe partial class EmitterSim
     }
 
     /// <summary>The radius <c>PartEmitter::CalculateRadius</c> @0x4ac350 gives emitter <paramref name="part"/> of object
-    /// <paramref name="o"/> at <paramref name="pos"/>, also returning the resolved p2p target.</summary>
+    /// <paramref name="o"/> at <paramref name="pos"/>, times <see cref="ReachGrowth"/>, also returning the resolved p2p
+    /// target.</summary>
     private static float RadiusOfWithTarget(int part, int o, EmitterDef d, Vector4[] rest, int b, Vector3 pos,
                                             out bool aimed, out DbId t, out bool hasRefChild, out bool effect)
     {
@@ -617,7 +615,7 @@ internal static unsafe partial class EmitterSim
                                      Ch1(rest, b, ChSizeMid), Ch1(rest, b, ChSizeMidY));
         }
         float chunkReach = d.IsChunk ? ChunkReach(part, pos) : 0f;
-        return MathF.Max(ballistic, chunkReach);
+        return MathF.Max(ballistic * ReachGrowth(o), chunkReach);
     }
 
     /// <summary>The model <c>classification</c> bit an <c>effect</c>/<c>effects</c> model sets (<c>Model+0x8e</c> bit 0).</summary>

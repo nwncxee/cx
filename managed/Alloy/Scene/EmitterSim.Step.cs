@@ -214,8 +214,9 @@ internal static unsafe partial class EmitterSim
             if (slot.Live > 0) Kill(ref slot, 0);
             return false;
         }
-        // Unscaled on purpose: SingleEmitter::Update never asks the gob for its adjusted scale.
-        if (slot.Live == 0) { Spawn(ref slot, ref e, dt, 1f); return false; }
+        // SingleEmitter::Update never asks the gob for its adjusted scale. Kept for a chunk; a sprite, which is drawn
+        // scaled, is born scaled too.
+        if (slot.Live == 0) { Spawn(ref slot, ref e, dt, e.Chunk ? 1f : e.Scale); return false; }
         Particle p = At(ref slot, 0);
         float life = e.Life;
         float age = p.Age + dt;

@@ -192,7 +192,7 @@ internal static unsafe partial class EmitterSim
         public ModelDef? Model, ObjModel;
         public long PartMark, PoseClock;
         public uint ObjGen, PartId;
-        public float Radius, WindLen, BirthRate, Spacing;
+        public float Radius, Growth, WindLen, BirthRate, Spacing;
         public Vector3 Pos, OwnerPos;
     }
 
@@ -643,7 +643,8 @@ internal static unsafe partial class EmitterSim
                     long mark = SceneDb.Parts.MarkAt(part);
                     if (sl.HadBlock == 0 || mark != sl.PartMark)
                     {
-                        sl.Radius = ViewRadiusFromBlock(sl.Model!.Nodes[sl.Node], cblk, sl.HasWind != 0 ? stepWind : 0f);
+                        sl.Growth = ReachGrowth(o);
+                        sl.Radius = ViewRadiusFromBlock(sl.Model!.Nodes[sl.Node], cblk, sl.HasWind != 0 ? stepWind : 0f, sl.Growth);
                         sl.PartMark = mark;
                         sl.HadBlock = 1;
                     }
@@ -660,6 +661,9 @@ internal static unsafe partial class EmitterSim
             }
             else
             {
+                // The object grew while its emitter slept: the radius is too small for it. The slack keeps a turning
+                // object's rounding from waking it.
+                if (sl.IsEffect == 0 && ReachGrowth(o) > sl.Growth * 1.01f) { WakeSleep(part); return false; }
                 ref Matrix4x4 pw = ref SceneDb.PartWorld[part];
                 cPos = new Vector3(pw.M41, pw.M42, pw.M43);
                 sl.Pos = cPos;
@@ -1006,6 +1010,7 @@ internal static unsafe partial class EmitterSim
             PartMark = SceneDb.Parts.MarkAt(part),
             PoseClock = SceneDb.PartPoseClock[part],
             Radius = pre.Radius,
+            Growth = ReachGrowth(objIdx),
             WindLen = stepWind,
             BirthRate = pre.BirthRate,
             Spacing = pre.BirthRate > 0f ? 1f / pre.BirthRate : 0f,

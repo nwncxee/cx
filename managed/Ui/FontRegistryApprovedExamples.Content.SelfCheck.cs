@@ -19,7 +19,7 @@ internal static partial class FontRegistryApprovedExamples
 
     /// <summary>Runs <paramref name="body"/> with <paramref name="installed"/> as the machine's fonts and <paramref name="content"/>
     /// as the loaded module's, putting both back after.</summary>
-    private static bool WithFonts(FontCatalog installed, FontCatalog content, Func<bool> body)
+    internal static bool WithFonts(FontCatalog installed, FontCatalog content, Func<bool> body)
     {
         FontCatalog wasInstalled = FontRegistry.UseCatalog(installed);
         FontCatalog wasContent = FontRegistry.UseContent(content);
