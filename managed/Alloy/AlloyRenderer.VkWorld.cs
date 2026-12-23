@@ -354,6 +354,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         ulong prog = VkRustProg(vk, p);
         if (prog == 0) return false;
+        if (vk.Fake != null) return true;
         var f = new RustAlloyWorldFrame
         {
             DepthClamp = vk.HasDepthClamp ? (byte)1 : (byte)0, Compare = (byte)WorldDepth.NearerOrEqual, Samples = 1,

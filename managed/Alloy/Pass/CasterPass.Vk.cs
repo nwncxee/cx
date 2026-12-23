@@ -524,7 +524,7 @@ public sealed unsafe partial class CasterPass
     /// <summary>What a depth program needs here: its modules, its images, and where its loose block's members sit.</summary>
     internal static VkCastProg? VkCastOf(VkBackend vk, ProgGot got)
     {
-        if (got.Handle == 0 || RustHost.ProgLayout(vk.Handle, got.Handle) is not { } v) return null;
+        if (AlloyRenderer.VkProgViewOf(vk, got) is not { } v) return null;
         int At(string name)
         {
             int i = v.Declares.Loose.FindIndex(l => l.Name == name);

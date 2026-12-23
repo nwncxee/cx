@@ -22,7 +22,7 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkSkyViewDropPrograms(VkBackend vk) => RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassSkyView);
 
     /// <summary>The baked map, or the null id until a bake landed for the area being drawn.</summary>
-    internal static ImageId VkSkyMap => new(RustHost.cxrs_alloy_sky_view_map());
+    internal static ImageId VkSkyMap => new(_vkc.Dev?.Fake?.SkyMap is { } held ? held : RustHost.cxrs_alloy_sky_view_map());
 
     /// <summary>The map describes an area that has gone; the next exterior frame bakes again.</summary>
     internal static void VkSkyRevoke() => RustHost.cxrs_alloy_sky_view_revoke();

@@ -515,7 +515,7 @@ public sealed unsafe partial class AlloyRenderer
             s.Layouts[f] = vk.CreateVertexLayout(MeshArena.VkLayout((MeshArena.Fmt)f));
             if (s.Layouts[f].IsNull) { log.Always($"AlloyRenderer: the Vulkan device REFUSED arena layout {(MeshArena.Fmt)f}"); return false; }
         }
-        SlotPrograms.Warm(vk, early: false);
+        if (vk.Fake == null) SlotPrograms.Warm(vk, early: false);
         foreach (ProgId id in VkFramePrograms)
         {
             VkProg? p = VkGet(vk, id);
@@ -627,11 +627,15 @@ public sealed unsafe partial class AlloyRenderer
         || (ProgEffect)id is ProgEffect.Rain or ProgEffect.Snow or ProgEffect.Splashes or ProgEffect.RainMotion
                                  or ProgEffect.RainMesh or ProgEffect.SnowMesh;
 
+    /// <summary>What <paramref name="got"/> declares, from the device that holds it; null when there is no program.</summary>
+    internal static ProgView? VkProgViewOf(VkBackend vk, ProgGot got)
+        => vk.Fake is { } fake ? fake.Program?.Invoke(got) : got.Handle == 0 ? null : RustHost.ProgLayout(vk.Handle, got.Handle);
+
     /// <summary>What <paramref name="got"/> needs here to be filled and bound: its loose block, the locations GL's setters
     /// resolve against it -- the lit table's when <paramref name="lit"/> -- and its bind plan. Null when there is none.</summary>
     private static VkProg? VkProgOf(VkBackend vk, ProgGot got, bool lit)
     {
-        if (got.Handle == 0 || RustHost.ProgLayout(vk.Handle, got.Handle) is not { } v) return null;
+        if (VkProgViewOf(vk, got) is not { } v) return null;
         VkProgramText t = v.Declares;
         (LooseBlock.Member[] members, byte[] block) = SlotPrograms.Loose(v.BlockBytes, v.Fields, t);
         var p = new VkProg
@@ -641,6 +645,7 @@ public sealed unsafe partial class AlloyRenderer
             Refl = (v.Writes & RustHost.ProgWritesReflection) != 0, React = (v.Writes & RustHost.ProgWritesReactive) != 0,
             OitFoliage = (v.Writes & RustHost.ProgWritesFoliage) != 0,
             Members = members, Block = block, Names = LooseBlock.Index(members),
+            Rust = vk.Fake?.Make(v.Label) ?? 0,
         };
         if (lit) LooseBlock.Resolve(p.Names, () => { p.L = Programs.LitLocs(); p.LmMoverOff = LooseBlock.Loc("uLmMoverOff"); });
         else LooseBlock.Resolve(p.Names, () =>
@@ -690,11 +695,7 @@ public sealed unsafe partial class AlloyRenderer
         VkProgFree(s.Dev, p);
         p = at == ContentPoll.Ready ? VkProgOf(s.Dev, new ProgGot(made, Made: true, Embedded: false, Lost: []), lit: true) : null;
         (int nativeVs, int nativeFs) = ContentPrograms.NativeStages(feat);
-        if (p != null)
-        {
-            LooseBlock.Resolve(p.Names, () => p.CastDither = LooseBlock.Loc("uCastDither"));
-            if (nativeVs >= 0 || nativeFs >= 0) { VkStageAttach(p, nativeVs, nativeFs); p.Plan = VkBindPlan.Build(p.Opaques); }
-        }
+        if (p != null) VkContentDress(p, feat, v, epoch, nativeVs, nativeFs);
         else if (at != ContentPoll.Unasked)
         {
             string label = $"content {feat} {v}";
@@ -708,13 +709,19 @@ public sealed unsafe partial class AlloyRenderer
             _log.Always($"AlloyRenderer: Vulkan {label} NOT RUN (logged above) -- its parts draw the plain program");
         }
         if (p != null)
-        {
-            p.Feat = feat; p.Epoch = epoch; p.Deferred = v is ContentVariant.Deferred or ContentVariant.DeferredNoSun; p.Variant = v;
             _log.Always($"AlloyRenderer: Vulkan {p.Label} built -- its parts draw the content's own stages");
-        }
         else s.ContentFailed[key] = epoch;
         s.Content[key] = p;
         return p;
+    }
+
+    /// <summary>What a content program needs beyond the lit table's: its own cast dither, its native stages' images and frame
+    /// terms, and which pair, build and variant it is.</summary>
+    private static void VkContentDress(VkProg p, int feat, ContentVariant v, int epoch, int nativeVs, int nativeFs)
+    {
+        LooseBlock.Resolve(p.Names, () => p.CastDither = LooseBlock.Loc("uCastDither"));
+        if (nativeVs >= 0 || nativeFs >= 0) { VkStageAttach(p, nativeVs, nativeFs); p.Plan = VkBindPlan.Build(p.Opaques); }
+        p.Feat = feat; p.Epoch = epoch; p.Deferred = v is ContentVariant.Deferred or ContentVariant.DeferredNoSun; p.Variant = v;
     }
 
     /// <summary>Prepare content pair <paramref name="feat"/>'s layered caster twin for this shadow flush, staging its
