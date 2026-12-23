@@ -111,7 +111,8 @@ internal static unsafe partial class LightmapBake
         int page = int.MaxValue;
         for (int ri = 0; ri < _rectN; ri++)
             if (_rects[ri].State == RState.Queued && _rects[ri].Page < page) page = _rects[ri].Page;
-        if (page == int.MaxValue) return false;
+        // the lowest page first, so every resident one is baked before a page that waits for room holds the bake up
+        if (page == int.MaxValue || page >= Layers && !VkEnsurePages(page + 1, exact: false)) return false;
         _bakeRects.Clear(); _bakeLights.Clear(); _bakePicks.Clear();
         for (int ri = 0; ri < _rectN; ri++)
         {

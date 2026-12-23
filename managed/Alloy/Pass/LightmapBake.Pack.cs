@@ -390,7 +390,7 @@ internal static unsafe partial class LightmapBake
         {
             if ((k & 31) == 0 && k > 0 && PackOverBudget(Stopwatch.GetTimestamp() - t0, Stopwatch.Frequency, Hold))
             {
-                if (placedN > 0 && !VkEnsurePages(PagesUsed, exact: false)) { _probes.Pending.Clear(); _toPack.Clear(); return; }
+                if (placedN > 0 && !PackPagesUp()) return;
                 FlushProbeBatch();
                 StampPack(placedN);
                 _toPack.RemoveRange(0, k);
@@ -425,10 +425,20 @@ internal static unsafe partial class LightmapBake
             r.State = RState.Probing; _pending++; placedN++;
             _probes.Pending.Add(new BakeCache.ProbeReq(ri, r.Key, r.W, r.H));
         }
-        if (placedN > 0 && !VkEnsurePages(PagesUsed, exact: false)) { _probes.Pending.Clear(); _toPack.Clear(); return; }
+        if (placedN > 0 && !PackPagesUp()) return;
         FlushProbeBatch();
         StampPack(placedN);
         _toPack.Clear();
+    }
+
+    /// <summary>The pages the packed rects sit on are resident, or wait for room: a rect past the resident ones stays
+    /// queued until its page is (<see cref="BeginPage"/>). False = the bake stood down, and nothing packed is probed.</summary>
+    private static bool PackPagesUp()
+    {
+        if (VkEnsurePages(PagesUsed, exact: false) || _vkb.PoolWaits) return true;
+        _probes.Pending.Clear();
+        _toPack.Clear();
+        return false;
     }
 
     private static void FlushProbeBatch()
