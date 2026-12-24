@@ -67,9 +67,9 @@ internal static partial class GpuGolden
     }
 
     /// <summary>A capped device whose log lands in <paramref name="heard"/>; null (failed) when it is refused.</summary>
-    private static VkBackend? Capped(Checker check, List<string> heard, int capMib, string why)
+    private static VkBackend? Capped(Checker check, List<string> heard, int capMib, string why, bool hostApart = false)
     {
-        VkBackend? dev = VkBackend.TryCreate(new ExtenderLog { Tap = heard.Add }, capMib: capMib);
+        VkBackend? dev = VkBackend.TryCreate(new ExtenderLog { Tap = heard.Add }, capMib: capMib, hostApart: hostApart);
         check.Expect(dev != null, $"{why}: a device capped at {capMib}MiB was refused");
         return dev;
     }

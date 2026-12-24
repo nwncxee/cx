@@ -1801,7 +1801,8 @@ pub unsafe extern "C" fn cxrs_vk_res_move_back_tries(dev: *const Device) -> i32 
     api::res_move_back_tries(d).unwrap_or(0)
 }
 
-/// Bytes the last `NoRoom` refusal wanted (the no-room protocol). **Thread:** game.
+/// Bytes the last `NoRoom` refusal wanted (the no-room protocol); below 0 when an eviction makes it no room.
+/// **Thread:** game.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_vk_res_evict_wanted(dev: *const Device) -> i64 {
     let d = dev_or!(dev, 0);

@@ -272,6 +272,15 @@ fn transfer_copy_readback_and_ffx() {
     assert!(!vk_dof_params_valid(-1.0, 2.0, 10.0, 0.1, 100.0));
 }
 
+/// Oracle: the bytes by hand, for a device with one heap and for a card with system RAM beside it.
+#[test]
+fn a_refused_upload_evicts_textures_only_from_the_heap_it_shares_with_them() {
+    assert_eq!(vk_upload_evict_wanted(2 << 20, true), 2 << 20);
+    assert_eq!(vk_upload_evict_wanted(0, true), 1, "0 would read as nothing pending");
+    assert_eq!(vk_upload_evict_wanted(2 << 20, false), EVICT_NOTHING);
+    assert_eq!(EVICT_NOTHING, -1, "the shim reads any figure below 0 as no eviction");
+}
+
 /// Oracle: heaps and types laid out by hand after real devices.
 #[test]
 fn a_readback_shares_the_heap_when_no_cpu_visible_memory_is_elsewhere() {

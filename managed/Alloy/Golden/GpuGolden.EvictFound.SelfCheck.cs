@@ -47,6 +47,8 @@ internal static partial class GpuGolden
         {
             FullHeapEvicts(check, log);
             UploadMakesRoom(check, log);
+            UploadAsksOnlyASharedHeap(check, log, hostApart: false);
+            UploadAsksOnlyASharedHeap(check, log, hostApart: true);
         }
         if (!check.Ok) suite.Ok = false;
         log.Info(check.Ok ? "GpuGolden.EvictFound: passed" : "GpuGolden.EvictFound: FAILED");
@@ -329,6 +331,42 @@ internal static partial class GpuGolden
         {
             VkTextures.Forget(idle);
             VkTextures.DeviceForCheck(null);
+            dev.Dispose();
+        }
+    }
+
+    /// <summary>A texture table with nothing idle, which counts the times it is asked for room.</summary>
+    private sealed class AskedForRoom : VkBackend.IResidents
+    {
+        public int Asked;
+        public bool Evict(long bytes) { Asked++; return false; }
+        public void FrameEnd() { }
+    }
+
+    // Given a full device, and the same one taken for a card whose CPU memory is a heap of its own
+    // When a buffer the CPU writes is refused for room
+    // Then the textures are asked to make some on the first, and left alone on the second, where theirs cannot hold it
+    private static void UploadAsksOnlyASharedHeap(Checker check, ExtenderLog log, bool hostApart)
+    {
+        VkBackend? dev = Capped(check, [], FullCapMiB, "room for an upload", hostApart);
+        if (dev == null) return;
+        try
+        {
+            check.Expect(dev.HostSharesDevice != hostApart, $"room for an upload: precondition: the device shares its heap {dev.HostSharesDevice}, apart {hostApart}");
+            Filler(dev, 0, "golden upload filler");
+            HoleFillers(dev, "golden upload hole");
+            var table = new AskedForRoom();
+            dev.Residents = table;
+            int faults = dev.Faults;
+            bool made = !dev.CreateBuffer(new BufferDesc(UploadBytes, BufferUse.Uniform, MemoryKind.Upload, "golden upload")).IsNull;
+            check.Expect(!made && dev.LastRefusalWasRoom && dev.Faults == faults + 1,
+                         $"room for an upload: precondition: the filled heap seats the buffer ({made}), or its refusal is not one fault ({dev.Faults - faults}): {dev.LastFault}");
+            check.Expect(table.Asked == (hostApart ? 0 : 1),
+                         $"room for an upload: with the CPU's memory {(hostApart ? "a heap of its own" : "on the textures' heap")} they were asked for room {table.Asked} times");
+        }
+        finally
+        {
+            dev.Residents = null;
             dev.Dispose();
         }
     }

@@ -810,7 +810,10 @@ pub struct OpenParams {
     pub dyn_blend: u8,
     pub gpl: u8,
     pub gpu_debug: u8,
-    pub _pad: [u8; 2],
+    /// Take the CPU's memory for a heap of its own whatever the device reports: a self-check's stand-in for a card with
+    /// system RAM beside it.
+    pub host_apart: u8,
+    pub _pad: u8,
     /// The folder the pipeline cache file lives in (the shim's `ShaderCache.Dir`), UTF-8; null with length 0 for none,
     /// and then the cache is never seeded or saved. Read only during `cxrs_vk_dev_create`; the copy the device
     /// keeps (`DeviceProps::asked`) has it null.
@@ -828,7 +831,8 @@ impl Default for OpenParams {
             dyn_blend: 0,
             gpl: 0,
             gpu_debug: 0,
-            _pad: [0; 2],
+            host_apart: 0,
+            _pad: 0,
             pipeline_dir: core::ptr::null(),
             pipeline_dir_len: 0,
         }

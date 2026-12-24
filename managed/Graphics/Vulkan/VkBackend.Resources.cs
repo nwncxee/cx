@@ -34,18 +34,19 @@ internal sealed unsafe partial class VkBackend
 
     /// <summary>The no-room protocol's step for a create already refused for room (a Rust pass answered so): ask
     /// <see cref="Residents"/> for the room Rust wants (or <paramref name="bytes"/>), or set
-    /// <paramref name="lastTry"/> when nothing more frees. False once the last try was spent.</summary>
+    /// <paramref name="lastTry"/> when nothing more frees, or when Rust's figure, below 0, says that an eviction makes the
+    /// refused resource no room. False once the last try was spent.</summary>
     internal bool MakeRoom(long bytes, ref int evictions, ref bool lastTry)
     {
         if (lastTry) return false;
         long wanted = cxrs_vk_res_evict_wanted(_dev);
-        if (evictions++ < MaxEvictions && Residents != null && Residents.Evict(wanted > 0 ? wanted : bytes)) return true;
+        if (wanted >= 0 && evictions++ < MaxEvictions && Residents != null && Residents.Evict(wanted > 0 ? wanted : bytes)) return true;
         lastTry = true;
         return true;
     }
 
     /// <summary>A buffer. One the CPU reads back never asks for an eviction, which itself reads back through one. One the
-    /// CPU writes is refused only where it shares its heap with the textures, and then the idle ones make room.</summary>
+    /// CPU writes has the idle textures make room only where it shares its heap with them.</summary>
     public BufferId CreateBuffer(in BufferDesc d)
     {
         if (!OnThread("CreateBuffer")) return default;

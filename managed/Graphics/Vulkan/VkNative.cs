@@ -425,8 +425,8 @@ internal static unsafe class VkNative
         public byte DynBlend;
         public byte Gpl;
         public byte GpuDebug;
+        public byte HostApart;
         public byte Pad0;
-        public byte Pad1;
         public byte* PipelineDir;
         public nuint PipelineDirLen;
     }

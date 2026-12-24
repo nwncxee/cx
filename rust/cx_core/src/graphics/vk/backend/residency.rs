@@ -243,6 +243,27 @@ pub fn vk_host_shares_device(types: &[(u32, u32)], heap_flags: &[u32]) -> bool {
     true
 }
 
+/// What the no-room protocol asks for when an eviction makes no room for the refused resource.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const EVICT_NOTHING: i64 = -1;
+
+/// Bytes to evict for a refused buffer of `bytes` that the CPU writes: its own where the CPU's memory is on the heaps the
+/// textures fill (`host_shares_device`, [`vk_host_shares_device`]), [`EVICT_NOTHING`] where a texture's memory cannot hold it.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        host_shares_device ==> r >= 1 && r >= bytes && (bytes >= 1 ==> r == bytes),
+        !host_shares_device ==> r == EVICT_NOTHING,
+))]
+pub const fn vk_upload_evict_wanted(bytes: i64, host_shares_device: bool) -> i64 {
+    if !host_shares_device {
+        EVICT_NOTHING
+    } else if bytes < 1 {
+        1
+    } else {
+        bytes
+    }
+}
+
 /// True when any memory type supports `VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT`
 /// (`VkBackend.HasLazyMemory`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>

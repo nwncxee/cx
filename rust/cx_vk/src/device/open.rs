@@ -691,7 +691,7 @@ fn build(
         device_fault: u8::from(has_fault),
         debug_utils: u8::from(inst.debug_utils),
         scalar_blocks: u8::from(on(on12.scalar_block_layout)),
-        host_shares_device: u8::from(vk_host_shares_device(&type_heaps[..types], &heap_flags[..heaps])),
+        host_shares_device: u8::from(params.host_apart == 0 && vk_host_shares_device(&type_heaps[..types], &heap_flags[..heaps])),
     };
     let mesh_stages =
         if mesh { (vk::PipelineStageFlags2::TASK_SHADER_EXT | vk::PipelineStageFlags2::MESH_SHADER_EXT).as_raw() } else { 0 };

@@ -3,7 +3,8 @@
 use alloc::string::String;
 use ash::vk;
 use cx_core::graphics::vk::backend::{
-    vk_buffer_is_high_priority, vk_buffer_overflow_policy, vk_is_no_room_result, vk_readback_next_ask, OVERFLOW_SYSTEM_RAM,
+    vk_buffer_is_high_priority, vk_buffer_overflow_policy, vk_is_no_room_result, vk_readback_next_ask, vk_upload_evict_wanted,
+    OVERFLOW_SYSTEM_RAM,
 };
 use cx_core::graphics::vk::staging::STAGING_BLOCK_BYTES;
 
@@ -127,13 +128,15 @@ pub(crate) fn create(sh: &Shared, b: &mut Backend, desc: &BufferDescFfi, label: 
                     b.res.residency.wanted = 0;
                     Placed::Done { made, alloc, info, spilled: false }
                 }
-                // VMA has tried system RAM by now: this is a device whose one heap holds the textures too, and what
-                // is idle of them makes room
+                // VMA has tried all the memory the CPU sees by now: idle textures make room only where they share it
                 Err(r) if !last_try && vk_is_no_room_result(r.as_raw()) => {
-                    b.res.residency.wanted = bytes;
+                    b.res.residency.wanted = vk_upload_evict_wanted(bytes, sh.gpu.features.host_shares_device != 0);
                     Placed::NoRoom(r)
                 }
-                Err(r) => Placed::Refused(r),
+                Err(r) => {
+                    b.res.residency.wanted = 0;
+                    Placed::Refused(r)
+                }
             }
         };
         match placed {
