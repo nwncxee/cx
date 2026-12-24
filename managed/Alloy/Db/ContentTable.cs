@@ -384,6 +384,11 @@ internal static unsafe class ContentTable
         }
     }
 
+    /// <summary>A recipe was given a palette map it lacked: the rows read theirs again at the next upload.</summary>
+    internal static void PalettesMoved() => Interlocked.Increment(ref _st.DirtyEpoch);
+
+    internal static long DirtyEpochForCheck => Volatile.Read(ref _st.DirtyEpoch);
+
     private static void FreeLocked(int row)
     {
         TableState s = _st;

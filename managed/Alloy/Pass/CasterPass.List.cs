@@ -298,6 +298,9 @@ public sealed unsafe partial class CasterPass
             if (ids[k].Value != 0) _streamMask.Pending.Add(ids[k].Value);
     }
 
+    /// <summary>As above, for one texture.</summary>
+    internal static void NotifyStreamMask(TexId id) => _streamMask.Pending.Add(id.Value);
+
     /// <summary>Apply pending streaming mask arrivals to the standing live list: updates only live casters using
     /// those textures, emitting localized static-set events instead of blanket shadow invalidation.</summary>
     private static bool ApplyStreamMaskChanges(bool checkRestage)

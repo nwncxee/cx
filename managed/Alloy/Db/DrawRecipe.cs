@@ -473,6 +473,7 @@ internal static unsafe partial class DrawRecipe
         _own.FaceTerms[r] = 0;
         UnlinkDiffuse(r);
         UnlinkMat(r);
+        ForgetRefused(r);
         for (int s = 0; s < TexSlots; s++)
         {
             int o = r * TexSlots + s;
@@ -756,6 +757,7 @@ internal static unsafe partial class DrawRecipe
     {
         cxrs_recipe_slots_pump_quarantine(_own.Slots);
         MakeRoom();
+        AskRefusedAgain();
         int landed = 0;
         // R1-7: the ranges that were NOT resident, drained only when the arena has actually reclaimed space
         // since the last unsuccessful sweep, and paced per frame so recovery never hitches.
@@ -1182,7 +1184,9 @@ internal static unsafe partial class DrawRecipe
             bool wait = !id.IsNull && !TexRegistry.Resident(id);
             if (wait) AddTexWait(o);
             else if (_texWait[o] != 0) RemoveTexWait(o);
-            if (!string.IsNullOrEmpty(name)) mask |= MaskBitOf(s, feat);
+            if (string.IsNullOrEmpty(name)) continue;
+            mask |= MaskBitOf(s, feat);
+            if (id.IsNull) NoteRefused(r);
         }
         LinkDiffuse(r, new TexId(_texId[r * TexSlots]));
         LinkMat(r, mtrOverride ? _own.MtrOverrideName[r] : MtrDef.NameOf(mesh));
@@ -1502,6 +1506,7 @@ internal static unsafe partial class DrawRecipe
             bool wait = !id.IsNull && !TexRegistry.Resident(id);
             if (wait) AddTexWait(dstBase + s);
             else if (dstWait[s] != 0) RemoveTexWait(dstBase + s);
+            if (id.IsNull && name.Length != 0) NoteRefused(r);
         }
         LinkDiffuse(r, new TexId(dstTexId[0]));
         LinkMat(r, _idx.MatKey[templateRecipe]);

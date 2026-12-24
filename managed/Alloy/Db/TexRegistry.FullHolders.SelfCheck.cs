@@ -31,8 +31,16 @@ namespace CX.Alloy.Db
                 while (_h->Live < MaxSlots - 1 || _h->IdleHead >= 0)
                 {
                     string n = $"cx_tfh_{_made++}";
-                    _held.Add((n, Held(n, 1, 0xF4000000u + (uint)_made)));
+                    _held.Add((n, TexRegistry.Held(n, 1, 0xF4000000u + (uint)_made)));
                 }
+            }
+
+            /// <summary>How many of the check's textures the table still has.</summary>
+            internal int Held()
+            {
+                int n = 0;
+                foreach ((_, TexId id) in _held) if (Valid(id)) n++;
+                return n;
             }
 
             /// <summary>Lets <paramref name="n"/> of the check's textures go: as many slots open.</summary>
@@ -49,10 +57,12 @@ namespace CX.Alloy.Db
 
             /// <summary>Opens a slot and gives it to <paramref name="name"/>, resident and held once by the caller: what a load
             /// that worked leaves, as the check's host has no archives to load from.</summary>
-            internal TexId OpenFor(string name)
+            internal TexId OpenFor(string name, TexCoverage cov = TexCoverage.Unknown)
             {
                 Open(1);
-                return Held(name, 1, 0xF4000000u + (uint)++_made);
+                TexId id = Acquire(name);
+                Land(id, 0xF4000000u + (uint)++_made, ResidencyMiB, cov: cov);
+                return id;
             }
 
             /// <summary>Whether every slot the check took went back, which a texture still held by somebody prevents.</summary>
