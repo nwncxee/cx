@@ -97,6 +97,13 @@ impl Budget {
         self.steps(n / BYTES_PER_STEP)
     }
 
+    /// Refuses at once what `count` lists of `each` bytes will be refused for before the last, and charges nothing: each
+    /// is charged when it is made, which may be long work apart.
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn fits(&self, count: usize, each: usize) -> Result<(), Short> {
+        if (count as u64).saturating_mul(each as u64) > self.bytes.get() { Err(Short::Bytes) } else { Ok(()) }
+    }
+
     /// Makes `v` hold `to` elements without growing again. The charge comes first: a size the budget refuses is never
     /// asked of the allocator.
     #[cold]

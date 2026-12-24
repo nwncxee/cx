@@ -443,6 +443,16 @@ fn a_model_made_to_be_searched_is_refused() {
     }
 }
 
+/// The normals of all frames are refused for their size before the first is worked out.
+#[test]
+fn frames_that_will_not_fit_are_refused_before_the_work() {
+    let faces = "0 0 0\n".repeat(5000);
+    let frames = "1 2 3\n".repeat(6000);
+    let file = part("animmesh", &alloc::format!(" verts 1\n0 0 0\n animverts 6000\n{frames} faces 5000\n{faces}"));
+    let b = budget(file.len());
+    assert_eq!(parse(&file, &mut Asked::default(), &b).0.err(), Some(Stop::Budget));
+}
+
 /// The host looks a material up by its name in tables of its own, which no list of the model pays for.
 #[test]
 fn a_question_to_the_host_is_paid_for() {

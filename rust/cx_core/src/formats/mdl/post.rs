@@ -440,6 +440,7 @@ impl AnimMesh {
         if self.positions.is_empty() || count == 0 {
             return Ok(());
         }
+        b.fits(self.positions.len(), count.saturating_mul(size_of::<Vec3>()))?;
         self.normals = List::room(self.positions.len(), b)?;
         for frame in self.positions.all(b)? {
             let mut out = List::zeroed(count, b)?;
