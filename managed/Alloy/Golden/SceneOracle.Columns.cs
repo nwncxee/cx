@@ -46,7 +46,7 @@ internal sealed class SceneTables : IDisposable
     /// <summary>What a column held before the check, in its first rows.</summary>
     private readonly List<(Column Col, byte[]? Bytes, object?[]? Refs)> _aside = [];
     private readonly List<Column> _columns = [];
-    private readonly Dictionary<DbTable, DbTable.Aside> _tables = [];
+    private readonly Dictionary<DbTable, nint> _tables = [];
     private readonly Dictionary<DbTable, (long Mark, long Static, long Re, long Pose)> _base = [];
     private readonly Dictionary<string, string> _last = new(StringComparer.Ordinal);
 
@@ -63,7 +63,6 @@ internal sealed class SceneTables : IDisposable
     {
         foreach (FieldInfo f in typeof(SceneDb).GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).OrderBy(f => f.Name, StringComparer.Ordinal))
         {
-            if (f.Name == nameof(SceneDb.PartPoseClock)) continue;   // the part table's own clock
             object? held = f.GetValue(null);
             (object?[]? refs, ILentColumn? lent) = (held as object?[], held as ILentColumn);
             if (refs == null && lent == null) { if (held is Array) Unclaimed.Add(f.Name); continue; }
@@ -131,15 +130,9 @@ internal sealed class SceneTables : IDisposable
         (long mark, long stat, long re, long pose) = _base[d];
         int high = d.High;
         var sink = new Sink(null);
-        bool agree = true;
-        for (int i = 0; i < high; i++)
-        {
-            uint word = d.GenWordForCheck(i);
-            agree &= word == d.GenInRustForCheck(i);
-            sink.Int(word);
-        }
+        for (int i = 0; i < high; i++) sink.Int(d.GenWordForCheck(i));
         string gens = sink.Take();
-        for (int i = 0; i < high; i++) { sink.Int(Since(d.MarkAt(i), mark)); sink.Int(Since(d.PoseAtForCheck(i), pose)); }
+        for (int i = 0; i < high; i++) { sink.Int(Since(d.MarkAt(i), mark)); sink.Int(Since(d.PoseClock.Or0(i), pose)); }
         string marks = sink.Take();
         for (int k = 0; k < d.DirtyCount; k++) { sink.Int(d.DirtyIndex(k)); sink.Int((long)d.DirtyAt(d.DirtyIndex(k))); }
         string dirty = d.DirtyCount == 0 ? "" : " " + sink.Take();
@@ -151,7 +144,7 @@ internal sealed class SceneTables : IDisposable
             ring = $" static {statics} {sink.Take()}";
         }
         return string.Create(CultureInfo.InvariantCulture,
-            $"high {high} live {d.Live} held {d.RangeHeld} gen {gens}{(agree ? "" : " MIRROR DIFFERS")} dirty {d.DirtyCount}{dirty} marks {d.MarkClock - mark} {marks} again {d.ReMarkClock - re}{ring}");
+            $"high {high} live {d.Live} held {d.RangeHeld} gen {gens} dirty {d.DirtyCount}{dirty} marks {d.MarkClock - mark} {marks} again {d.ReMarkClock - re}{ring}");
     }
 
     private static long Since(long v, long from) => v == 0 ? 0 : v - from;

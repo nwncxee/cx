@@ -96,249 +96,6 @@ public enum SeamFlag : uint
     HighlightIllum = 1 << 19,
 }
 
-/// <summary>The generation/free-list core every <see cref="SceneDb"/> table shares (backed by Verus-verified
-/// <c>cxrs</c>). Index 0 is reserved so a zero handle is null; generations advance on free, and single slots share
-/// the high-water cursor with power-of-two ranges so neither can overlap the other.</summary>
-public sealed unsafe partial class DbTable : IDisposable
-{
-    [DllImport("cxrs")]
-    private static extern IntPtr cxrs_db_table_new(int cap);
-    [DllImport("cxrs")]
-    private static extern void cxrs_db_table_free(IntPtr t);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern int cxrs_db_table_high(IntPtr t);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern int cxrs_db_table_live(IntPtr t);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern int cxrs_db_table_range_held(IntPtr t);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern uint cxrs_db_table_gen_at(IntPtr t, int i);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern uint cxrs_db_table_alloc(IntPtr t, uint* genOut);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern int cxrs_db_table_free_id(IntPtr t, uint id, uint* genOut);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern int cxrs_db_table_alloc_range(IntPtr t, int count, int* firstOut, uint* gensOut);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern int cxrs_db_table_free_range(IntPtr t, int first, uint* gensOut, int gensCap);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern void cxrs_db_table_trim_ranges(IntPtr t);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern void cxrs_db_table_mark(IntPtr t, int i, uint d);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern uint cxrs_db_table_dirty_at(IntPtr t, int i);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern int cxrs_db_table_dirty_count(IntPtr t);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern int cxrs_db_table_dirty_index(IntPtr t, int k);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern int cxrs_db_table_dirty_takes(IntPtr t);
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern void cxrs_db_table_take_dirty(IntPtr t);
-
-    public enum StaticTrackKind : byte { None = 0, Objects = 1, Parts = 2 }
-
-    /// <summary>Ring capacity for recent static-object / static-part marks; overflow falls back to a full watch scan.</summary>
-    public const int StaticDirtyRingCap = 256;
-    private const int StaticDirtyRingMask = StaticDirtyRingCap - 1;
-
-    private readonly uint[] _gen;
-    private readonly long[] _markAt;
-    private readonly long[]? _poseClock;
-    private readonly StaticTrackKind _staticKind;
-    private readonly int[]? _staticDirtyRing;
-    private long _markClock;
-    private long _staticMarkClock;
-    private long _reMarkClock;
-    private long _takeMarkClock;
-    private long _poseSeq;
-    private IntPtr _tbl;
-
-    public DbTable(int capacity, long[]? poseClock = null, StaticTrackKind staticKind = StaticTrackKind.None)
-    {
-        _gen = new uint[capacity];
-        _markAt = new long[capacity];
-        _poseClock = poseClock;
-        _staticKind = staticKind;
-        _staticDirtyRing = staticKind != StaticTrackKind.None ? new int[StaticDirtyRingCap] : null;
-        _tbl = cxrs_db_table_new(capacity);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void RecordStaticTouch(int i)
-    {
-        if (_staticDirtyRing == null) return;
-        if (_staticKind == StaticTrackKind.Objects)
-        {
-            if ((uint)i < (uint)SceneDb.ObjFlags.Length && (SceneDb.ObjFlags[i] & ObjFlag.Static) != 0)
-            {
-                long seq = unchecked(++_staticMarkClock);
-                _staticDirtyRing[(int)(seq & StaticDirtyRingMask)] = i;
-            }
-        }
-        else if ((uint)i < (uint)SceneDb.PartObj.Length)
-        {
-            int oi = SceneDb.PartObj[i].Index;
-            if ((uint)oi < (uint)SceneDb.ObjFlags.Length && (SceneDb.ObjFlags[oi] & ObjFlag.Static) != 0)
-            {
-                long seq = unchecked(++_staticMarkClock);
-                _staticDirtyRing[(int)(seq & StaticDirtyRingMask)] = i;
-            }
-        }
-    }
-
-    ~DbTable() => Dispose();
-
-    /// <summary>Release the native table backing this instance.</summary>
-    public void Dispose()
-    {
-        IntPtr p = _tbl;
-        if (p == IntPtr.Zero) return;
-        _tbl = IntPtr.Zero;
-        cxrs_db_table_free(p);
-        GC.SuppressFinalize(this);
-    }
-
-    public int Capacity => _gen.Length;
-    /// <summary>One past the highest index ever handed out: a dense walk's bound.</summary>
-    public int High => cxrs_db_table_high(_tbl);
-    public int Live => cxrs_db_table_live(_tbl);
-
-    /// <summary>Allocate a slot, or null when the table is full (the caller logs and refuses; never a quiet drop).</summary>
-    public DbId Alloc()
-    {
-        uint g;
-        uint id = cxrs_db_table_alloc(_tbl, &g);
-        if (id == 0) return default;
-        int idx = (int)(id & DbId.IndexMask);
-        _gen[idx] = g;
-        _markAt[idx] = unchecked(++_markClock);
-        if (_poseClock != null) _poseClock[idx] = 0;
-        return new DbId(id);
-    }
-
-    /// <summary>Free a live slot: the generation moves on now, so every outstanding handle to it is dead.</summary>
-    public void Free(DbId id)
-    {
-        uint g;
-        if (cxrs_db_table_free_id(_tbl, id.Value, &g) != 0)
-        {
-            int idx = id.Index;
-            _gen[idx] = g;
-            _markAt[idx] = unchecked(++_markClock);
-            _reMarkClock = unchecked(_reMarkClock + 1);
-            RecordStaticTouch(idx);
-            if (_poseClock != null) _poseClock[idx] = 0;
-        }
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool Valid(DbId id)
-    {
-        int i = id.Index;
-        uint g = (uint)i < (uint)_gen.Length ? _gen[i] : 0;
-        return i != 0 && (g & (1u << 31)) != 0 && (g & 0xFFF) == id.Gen;
-    }
-
-    /// <summary>Allocate <paramref name="count"/> contiguous live slots from a power-of-two chunk sharing the
-    /// single-slot cursor. False when the table is full or the run is past the biggest size class.</summary>
-    public bool AllocRange(int count, out int first)
-    {
-        first = 0;
-        if (count <= 0) return false;
-        int f;
-        if (cxrs_db_table_alloc_range(_tbl, count, &f, null) == 0) return false;
-        first = f;
-        for (int i = f; i < f + count; i++)
-        {
-            _gen[i] = cxrs_db_table_gen_at(_tbl, i);
-            _markAt[i] = unchecked(++_markClock);
-            if (_poseClock != null) _poseClock[i] = 0;
-        }
-        return true;
-    }
-
-    /// <summary>Release a run from <see cref="AllocRange"/>: every slot's generation advances now, each is marked
-    /// destroyed, and the chunk returns to <see cref="High"/> or its size-class bin.</summary>
-    public void FreeRange(int first, int count)
-    {
-        int cap = cxrs_db_table_free_range(_tbl, first, null, 0);
-        if (cap <= 0) return;
-        for (int i = first; i < first + cap; i++)
-        {
-            if (LiveAt(i))
-            {
-                _markAt[i] = unchecked(++_markClock);
-                RecordStaticTouch(i);
-            }
-            _gen[i] = cxrs_db_table_gen_at(_tbl, i);
-            if (_poseClock != null) _poseClock[i] = 0;
-        }
-    }
-
-    /// <summary>Give every free chunk that touches the top back to the cursor, repeatedly. The area edge;
-    /// it moves nothing.</summary>
-    public void TrimRanges() => cxrs_db_table_trim_ranges(_tbl);
-
-    /// <summary>Slots held by live chunks, including each chunk's rounding waste.</summary>
-    public int RangeHeld => cxrs_db_table_range_held(_tbl);
-
-    /// <summary>True for an allocated slot (a dense walk's test).</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool LiveAt(int i) => (_gen[i] & (1u << 31)) != 0;
-
-    public DbId IdAt(int i) => DbId.Make(i, _gen[i] & 0xFFF);
-
-    /// <summary>OR <paramref name="d"/> into slot <paramref name="i"/>'s dirty set; the first bit since the last
-    /// <see cref="TakeDirty"/> appends it to the dirty list.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Mark(int i, Dirty d)
-    {
-        cxrs_db_table_mark(_tbl, i, (uint)d);
-        if ((uint)i < (uint)_markAt.Length)
-        {
-            if (_markAt[i] > _takeMarkClock) _reMarkClock = unchecked(_reMarkClock + 1);
-            _markAt[i] = unchecked(++_markClock);
-            RecordStaticTouch(i);
-        }
-        if (_poseClock != null && (d & (Dirty.Anim | Dirty.Xform | Dirty.Tree)) != 0 && (uint)i < (uint)_poseClock.Length)
-            _poseClock[i] = unchecked(++_poseSeq);
-    }
-
-    /// <summary>Monotonic clock bumped whenever a slot is re-marked within the current dirty epoch or freed,
-    /// so incremental dirty-tail readers know to revisit earlier dirty-list entries.</summary>
-    public long ReMarkClock => _reMarkClock;
-
-    /// <summary>Monotonic clock bumped only on pose/xform/tree marks when backed by a pose-clock array.</summary>
-    public long PoseSeq => _poseSeq;
-
-    /// <summary>A monotonic stamp per mark on the game thread so readers can test change with one compare.</summary>
-    public long MarkClock => _markClock;
-    /// <summary>Monotonic stamp bumped only when a static (<see cref="ObjFlag.Static"/>) record is marked or freed.</summary>
-    public long StaticMarkClock => _staticMarkClock;
-    /// <summary>Record index recorded at static-mark sequence <paramref name="seq"/> inside the 256-entry dirty ring.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int StaticDirtyAt(long seq) => _staticDirtyRing![(int)(seq & StaticDirtyRingMask)];
-    /// <inheritdoc cref="MarkClock"/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public long MarkAt(int i) => (uint)i < (uint)_markAt.Length ? _markAt[i] : 0;
-
-    public Dirty DirtyAt(int i) => (Dirty)cxrs_db_table_dirty_at(_tbl, i);
-    public int DirtyCount => cxrs_db_table_dirty_count(_tbl);
-    public int DirtyIndex(int k) => cxrs_db_table_dirty_index(_tbl, k);
-    /// <summary>How many times <see cref="TakeDirty"/> has run: a reader's cursor is valid while unchanged.</summary>
-    public int DirtyTakes => cxrs_db_table_dirty_takes(_tbl);
-    /// <summary>The list's position as one value (takes, length): equal means nothing was marked since.</summary>
-    public long DirtyMark => ((long)DirtyTakes << 32) | (uint)DirtyCount;
-
-    /// <summary>Close the frame's dirty set: the consumer has visited <see cref="DirtyIndex"/>(0..<see cref="DirtyCount"/>).</summary>
-    public void TakeDirty()
-    {
-        _takeMarkClock = _markClock;
-        cxrs_db_table_take_dirty(_tbl);
-    }
-}
-
 /// <summary>ADR 0028: <b>CX's scene database</b> -- struct-of-arrays tables indexed by <see cref="DbId"/>,
 /// driven by the game layer through the Aurora seam and read by the renderer, in place of the engine's
 /// <c>Scene</c>/<c>Gob</c>/<c>Part</c> objects. The GAME thread is the only writer and the renderer reads a
@@ -349,15 +106,28 @@ public static partial class SceneDb
     /// across every live scene (the heaviest measured area ~3k gobs, GUI ~2k). Parts: the instance trees.</summary>
     public const int MaxScenes = 256, MaxObjects = 1 << 16, MaxParts = 1 << 19, MaxCameras = 512;
 
+    public static readonly DbTable Scenes = new(SceneTable.Scenes, MaxScenes);
+    public static readonly DbTable Objects = new(SceneTable.Objects, MaxObjects);
+    public static readonly DbTable Parts = new(SceneTable.Parts, MaxParts);
+    public static readonly DbTable Cameras = new(SceneTable.Cameras, MaxCameras);
+
     /// <summary>Per-part monotonic stamp updated only on <c>Dirty.Anim | Dirty.Xform | Dirty.Tree</c> so
     /// <c>Dirty.Deform</c>/<c>Dirty.Material</c> marks behind a dirty cursor do not force a recompose.</summary>
-    internal static readonly long[] PartPoseClock = new long[MaxParts];
+    internal static readonly Lent<long> PartPoseClock = Parts.PoseClock;
     internal static long PartPoseSeq => Parts.PoseSeq;
 
-    public static readonly DbTable Scenes = new(MaxScenes);
-    public static readonly DbTable Objects = new(MaxObjects, staticKind: DbTable.StaticTrackKind.Objects);
-    public static readonly DbTable Parts = new(MaxParts, PartPoseClock, DbTable.StaticTrackKind.Parts);
-    public static readonly DbTable Cameras = new(MaxCameras);
+    /// <summary>What the tables refused, for the <c>/alloy</c> line: empty while nothing has. A refusal changed nothing, so
+    /// what it stands for is a caller that kept a handle, or an index, longer than its record.</summary>
+    internal static string TableStats()
+    {
+        string all = "";
+        foreach ((string name, DbTable t) in new[] { ("scene", Scenes), ("object", Objects), ("part", Parts), ("camera", Cameras), ("tile", Tiles), ("light", Lights) })
+        {
+            if (t.RefusedFrees != 0) all += $", {t.RefusedFrees} {name} FREES REFUSED (not live)";
+            if (t.RefusedMarks != 0) all += $", {t.RefusedMarks} {name} MARKS REFUSED (no such row)";
+        }
+        return all;
+    }
 
     /// <summary>The column of this name, which Rust makes and shapes (<c>scene_columns.rs</c>): a new one is a line there
     /// and a field here. Columns of references stay arrays.</summary>
@@ -822,7 +592,7 @@ public static partial class SceneDb
     /// tops out at 40 tiles of ring on each side, so the worst case is <c>(32 + 80)^2 = 12544</c>; 16384
     /// covers it with the occupancy on the period line.</summary>
     public const int MaxTiles = 1 << 14;
-    public static readonly DbTable Tiles = new(MaxTiles);
+    public static readonly DbTable Tiles = new(SceneTable.Tiles, MaxTiles);
 
     public static readonly Col<DbId> TileScene = Bind<DbId>(nameof(TileScene), MaxTiles);
     /// <summary>The object record the tile's geometry hangs on (one object per placement).</summary>
@@ -876,7 +646,7 @@ public static partial class SceneDb
     /// <summary>Light records held at once. Sized from the deleted <c>LightRegistry</c>'s capacity, which was itself sized
     /// from a 32x32 area at the 2,4 lights per tile a lamp-lit city tileset measures.</summary>
     public const int MaxLights = 1 << 14;
-    public static readonly DbTable Lights = new(MaxLights);
+    public static readonly DbTable Lights = new(SceneTable.Lights, MaxLights);
 
     /// <summary>The object the light belongs to (a tile light's object is its placement's) and the part that
     /// instances its node, -1 while the part tree is a stub.</summary>

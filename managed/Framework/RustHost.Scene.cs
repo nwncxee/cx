@@ -20,8 +20,61 @@ internal struct RustSceneColumn
     public int Length, Bytes;
 }
 
+/// <summary>The six record tables as Rust numbers them (<c>SceneTable</c> in <c>scene_columns.rs</c>).</summary>
+internal enum SceneTable { Scenes, Objects, Parts, Cameras, Tiles, Lights }
+
+/// <summary>What a record table says of itself (<c>TableHead</c> in <c>record_table.rs</c>, where each field is explained;
+/// 80 bytes). Rust rewrites it inside its calls and C# reads it in place.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustTableHead
+{
+    public long Mark, StaticMark, ReMark, PoseSeq, TakeMark, RefusedFrees, RefusedMarks;
+    public int Cap, High, Live, Held, DirtyCount, Takes;
+}
+
+/// <summary>Where a record table is read in place (<c>TableView</c>; 56 bytes). The arrays stay put while the table lives.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct RustTableView
+{
+    public RustTableHead* Head;
+    public uint* Gen;
+    public long* MarkAt;
+    public uint* Dirty;
+    public nint* DirtyList;
+    public long* Pose;
+    public int* Ring;
+}
+
 public static unsafe partial class RustHost
 {
+    // The game thread makes every call on a table. None waits or calls back, and all but the check's two are short.
+    [DllImport(Lib)]
+    internal static extern nint cxrs_scene_table(SceneTable k, RustTableView* view);
+    [DllImport(Lib)]
+    internal static extern nint cxrs_scene_table_loose(int cap, RustTableView* view);
+    [DllImport(Lib)]
+    internal static extern void cxrs_scene_table_drop(nint t);
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern uint cxrs_scene_alloc(nint t);
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern int cxrs_scene_free(nint t, uint id);
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern int cxrs_scene_alloc_run(nint t, int count);
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern int cxrs_scene_free_run(nint t, int first);
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern void cxrs_scene_mark(nint t, int i, uint bits);
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern void cxrs_scene_take_dirty(nint t);
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern void cxrs_scene_trim(nint t);
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern void cxrs_scene_reset_pose(nint t, int i);
+    [DllImport(Lib)]
+    internal static extern nint cxrs_scene_set_aside(nint t);
+    [DllImport(Lib)]
+    internal static extern void cxrs_scene_put_back(nint t, nint had);
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_scene_columns(RustSceneColumn* into, int cap);
 

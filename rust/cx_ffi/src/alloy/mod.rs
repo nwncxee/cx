@@ -9,7 +9,6 @@ pub mod core;
 pub mod db;
 pub mod db_anim;
 pub mod db_scene;
-pub mod db_table;
 pub mod draw_recipe;
 pub mod emitter_pool;
 pub mod fluid_hull;

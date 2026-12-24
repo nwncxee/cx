@@ -261,7 +261,7 @@ internal static unsafe partial class EmitterSim
             SceneDb.PartModel[p] = null;
         }
         SceneDb.ObjPartCount[obj.Index] = 0;
-        SceneDb.Parts.FreeRange(first, count);
+        SceneDb.Parts.FreeRange(first);
         SceneDb.Objects.Free(obj);
     }
 }

@@ -491,7 +491,7 @@ internal static unsafe class DbKeyhole
 
         CorridorCullSelfCheck(check);
 
-        SceneDb.Parts.FreeRange(part, 1);
+        SceneDb.Parts.FreeRange(part);
         SceneDb.Objects.Free(obj);
         SceneDb.Parts.TakeDirty(); SceneDb.Objects.TakeDirty();
         (_lastCam, _lastOn, _lastCut, _lastP0, _lastP1, _lastP2, _lastP3,
@@ -573,8 +573,8 @@ internal static unsafe class DbKeyhole
         {
             AlloyRenderer._oBox[0] = b0;
             AlloyRenderer._oBox[1] = b1;
-            if (nearPart >= 0) SceneDb.Parts.FreeRange(nearPart, 1);
-            if (farPart >= 0) SceneDb.Parts.FreeRange(farPart, 1);
+            if (nearPart >= 0) SceneDb.Parts.FreeRange(nearPart);
+            if (farPart >= 0) SceneDb.Parts.FreeRange(farPart);
             if (!cam.IsNull) SceneDb.Cameras.Free(cam);
             if (!farTile.IsNull) SceneDb.Objects.Free(farTile);
             if (!nearTile.IsNull) SceneDb.Objects.Free(nearTile);

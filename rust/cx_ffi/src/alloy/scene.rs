@@ -1,9 +1,12 @@
 //! C ABI of the scene database (`cx_host::services::alloy::scene`), C# side `managed/Framework/RustHost.Scene.cs`.
 
+use alloc::boxed::Box;
 use core::ffi::c_void;
 
+use cx_core::alloy::db::record_table::{RecordTable, TableView};
 use cx_core::alloy::db::scene_columns::COLUMNS;
 use cx_host::services::alloy::scene::scene;
+use cx_host::services::alloy::scene_tables::SceneRows;
 
 /// One lent column: its C# field's name, zero-padded, where it starts, and its shape.
 #[repr(C)]
@@ -31,4 +34,126 @@ pub unsafe extern "C" fn cxrs_scene_columns(out: *mut SceneColumnDesc, cap: i32)
         }
     }
     COLUMNS.len() as i32
+}
+
+/// One of the six record tables and where to read it; null for a number that names none.
+///
+/// # Safety
+/// `view` has room for one view.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_table(k: i32, view: *mut TableView) -> *mut SceneRows {
+    let Some(t) = usize::try_from(k).ok().and_then(|k| scene().table(k)) else { return core::ptr::null_mut() };
+    // SAFETY: the table lives as long as the process; `view` is the caller's.
+    unsafe { view.write(SceneRows::lend(t)) };
+    t
+}
+
+/// A table of its own for a self-check, ended by [`cxrs_scene_table_drop`].
+///
+/// # Safety
+/// As [`cxrs_scene_table`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_table_loose(cap: i32, view: *mut TableView) -> *mut SceneRows {
+    let t = SceneRows::loose(cap.max(1) as usize);
+    // SAFETY: just made; `view` is the caller's.
+    unsafe { view.write(SceneRows::lend(t)) };
+    t
+}
+
+/// # Safety
+/// `t` came from [`cxrs_scene_table_loose`] and neither it nor its view is used again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_table_drop(t: *mut SceneRows) {
+    // SAFETY: the caller's.
+    unsafe { SceneRows::drop_loose(t) };
+}
+
+/// One row: its id, or 0 when the table is full.
+///
+/// # Safety
+/// `t` is a table of this module, called from the game thread. The same holds for every call below.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_alloc(t: *mut SceneRows) -> u32 {
+    // SAFETY: the caller's.
+    unsafe { (*t).alloc() }
+}
+
+/// Frees the row `id` names; 0, counted, when it names no live one.
+///
+/// # Safety
+/// As [`cxrs_scene_alloc`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_free(t: *mut SceneRows, id: u32) -> i32 {
+    // SAFETY: the caller's.
+    i32::from(unsafe { (*t).free(id) })
+}
+
+/// The first of `count` rows in a row, or 0.
+///
+/// # Safety
+/// As [`cxrs_scene_alloc`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_alloc_run(t: *mut SceneRows, count: i32) -> i32 {
+    // SAFETY: the caller's.
+    usize::try_from(count).ok().and_then(|n| unsafe { (*t).alloc_run(n) }).unwrap_or(0) as i32
+}
+
+/// Frees the run that starts at `first`; 0, counted, when none does.
+///
+/// # Safety
+/// As [`cxrs_scene_alloc`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_free_run(t: *mut SceneRows, first: i32) -> i32 {
+    // SAFETY: the caller's. A negative row is past every table's end.
+    i32::from(unsafe { (*t).free_run(first as usize) })
+}
+
+/// # Safety
+/// As [`cxrs_scene_alloc`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_mark(t: *mut SceneRows, i: i32, bits: u32) {
+    // SAFETY: the caller's. A negative row is past every table's end.
+    unsafe { (*t).mark(i as usize, bits) };
+}
+
+/// # Safety
+/// As [`cxrs_scene_alloc`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_take_dirty(t: *mut SceneRows) {
+    // SAFETY: the caller's.
+    unsafe { (*t).take_dirty() };
+}
+
+/// # Safety
+/// As [`cxrs_scene_alloc`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_trim(t: *mut SceneRows) {
+    // SAFETY: the caller's.
+    unsafe { (*t).trim() };
+}
+
+/// # Safety
+/// As [`cxrs_scene_alloc`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_reset_pose(t: *mut SceneRows, i: i32) {
+    // SAFETY: the caller's. A negative row is past every table's end.
+    unsafe { (*t).reset_pose(i as usize) };
+}
+
+/// Empties the table for a self-check, and what it held for [`cxrs_scene_put_back`].
+///
+/// # Safety
+/// As [`cxrs_scene_alloc`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_set_aside(t: *mut SceneRows) -> *mut RecordTable {
+    // SAFETY: the caller's.
+    Box::into_raw(Box::new(unsafe { (*t).set_aside() }))
+}
+
+/// # Safety
+/// As [`cxrs_scene_alloc`]; `had` came from [`cxrs_scene_set_aside`] of the same table and is not used again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_put_back(t: *mut SceneRows, had: *mut RecordTable) {
+    // SAFETY: the caller's.
+    unsafe { (*t).put_back(&Box::from_raw(had)) };
 }

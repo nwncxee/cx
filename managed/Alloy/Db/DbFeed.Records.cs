@@ -391,7 +391,7 @@ public static unsafe partial class DbFeed
         SceneDb.PartSlot[p] = -1;
         DbAnim.UnskinPart(p);
         DbAnim.StitchDropPart(p);
-        SceneDb.PartPoseClock[p] = 0;
+        SceneDb.Parts.ResetPose(p);
         DrawRecipe.Assign(p, -1);
         SceneDb.PartMtrOverride[p] = false;
         SceneDb.PartFade[p] = 1f;

@@ -51,9 +51,9 @@ internal sealed unsafe partial class SceneFeedScript
         t.Free(ids[1]); t.Free(ids[3]); t.Free(ids[3]);
         Say($"after freeing the second and the fourth, twice the last: {Mint()} {Mint()} {Mint()}, live {t.Live}, the old handle {(t.Valid(ids[3]) ? "holds" : "is dead")}");
         Say("runs " + string.Join(", ", new[] { 3, 4, 5, 1, 0, -1 }.Select(Run)) + $", held {t.RangeHeld} high {t.High}");
-        t.FreeRange(8, 3);
+        t.FreeRange(8);
         Say($"a freed run is dead to {Enumerable.Range(8, 4).Count(t.LiveAt)} of its slots, {Run(4)}, {Run(4)}");
-        t.FreeRange(9, 4);
+        t.FreeRange(9);
         Say($"a run freed from its middle leaves live {t.Live} held {t.RangeHeld}");
         Step("table: slots and runs");
         t.Mark(2, Dirty.Xform); t.Mark(2, Dirty.Anim); t.Mark(5, Dirty.Tree); t.Mark(63, Dirty.Text); t.Mark(64, Dirty.Text); t.Mark(-1, Dirty.Text);
@@ -585,7 +585,7 @@ internal sealed unsafe partial class SceneFeedScript
         for (int n = 1 << 16; n > 0; n >>= 1) while (SceneDb.Parts.AllocRange(n, out int first)) runs.Add((first, n));
         DbId bare = Put("sco_crate", _world, new Vector3(6f, 6f, 0f));
         Say($"parts held {SceneDb.Parts.RangeHeld} in {runs.Count} runs; the crate has {SceneDb.ObjPartCount[bare.Index]} parts");
-        foreach ((int first, int n) in runs) SceneDb.Parts.FreeRange(first, n);
+        foreach ((int first, int n) in runs) SceneDb.Parts.FreeRange(first);
         SceneDb.Parts.TrimRanges();
         Both("no room for a part tree");
         Destroy(bare);

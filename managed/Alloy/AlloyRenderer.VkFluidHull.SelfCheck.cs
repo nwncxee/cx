@@ -130,7 +130,7 @@ public sealed unsafe partial class AlloyRenderer
                     DrawRecipe.Assign(p + k, -1);
                     SceneDb.PartMesh[p + k] = -1;
                 }
-                SceneDb.Parts.FreeRange(p, parts);
+                SceneDb.Parts.FreeRange(p);
             }
             if (obj.Value != 0 && SceneDb.Objects.Valid(obj)) SceneDb.Objects.Free(obj);
             if (scene.Value != 0 && SceneDb.Scenes.Valid(scene))

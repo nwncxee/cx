@@ -23,6 +23,25 @@ impl SceneTable {
     }
 }
 
+/// The place of the column `name` in [`COLUMNS`]. Used in constants, where a name nobody declared, or one of another
+/// element size, does not compile.
+pub const fn column_named(name: &str, bytes: usize) -> usize {
+    let mut k = 0;
+    while k < COLUMNS.len() {
+        let (a, b) = (COLUMNS[k].name.as_bytes(), name.as_bytes());
+        let mut n = 0;
+        while n < a.len() && n < b.len() && a[n] == b[n] {
+            n += 1;
+        }
+        if n == a.len() && n == b.len() {
+            assert!(COLUMNS[k].bytes == bytes, "a column of another element size");
+            return k;
+        }
+        k += 1;
+    }
+    panic!("no column of that name")
+}
+
 /// One plain column. `name` is the C# field's, `bytes` one element's size, `per_row` the elements a row has.
 #[derive(Clone, Copy, Debug)]
 pub struct Column {

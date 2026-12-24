@@ -39,6 +39,32 @@ public readonly unsafe struct Col<T> : ILentColumn where T : unmanaged
     Span<byte> ILentColumn.Bytes => System.Runtime.InteropServices.MemoryMarshal.AsBytes(AsSpan());
 }
 
+/// <summary>An array Rust keeps and C# only reads: a <see cref="Col{T}"/> with no way to write through it.</summary>
+public readonly unsafe struct Lent<T> where T : unmanaged
+{
+    private readonly T* _at;
+    private readonly int _n;
+
+    internal Lent(T* at, int n) { _at = at; _n = at == null ? 0 : n; }
+
+    public int Length => _n;
+
+    /// <summary>Element <paramref name="i"/>, checked as an array's is.</summary>
+    public ref readonly T this[int i]
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            if ((uint)i >= (uint)_n) LentColumn.Outside(i, _n);
+            return ref _at[i];
+        }
+    }
+
+    /// <summary>Element <paramref name="i"/>, or a zero one outside.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public T Or0(int i) => (uint)i < (uint)_n ? _at[i] : default;
+}
+
 /// <summary>A column by what it is made of, for the checks that walk every column there is.</summary>
 internal interface ILentColumn
 {

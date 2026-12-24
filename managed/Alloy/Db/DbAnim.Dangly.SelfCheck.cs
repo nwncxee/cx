@@ -375,7 +375,7 @@ public static unsafe partial class DbAnim
             DanglyPartRecycled(p);
         }
         SceneDb.ObjFlags[obj.Index] = ObjFlag.None;
-        SceneDb.Parts.FreeRange(first, count);
+        SceneDb.Parts.FreeRange(first);
         SceneDb.Objects.Free(obj);
     }
 

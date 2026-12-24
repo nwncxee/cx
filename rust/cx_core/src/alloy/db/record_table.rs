@@ -62,7 +62,8 @@ pub struct RecordTable {
     slots: DbTable,
     pose: Vec<i64>,
     ring: Vec<i32>,
-    head: TableHead,
+    /// Lent like the arrays, so its address is the owner's to take.
+    pub head: TableHead,
 }
 
 impl RecordTable {
@@ -206,7 +207,9 @@ impl RecordTable {
 
     /// Forgets row `i`'s pose stamp: what a new tenant starts with.
     pub fn reset_pose(&mut self, i: usize) {
-        self.clear_pose(i, 1);
+        if let Some(at) = self.pose.get_mut(i) {
+            *at = 0;
+        }
     }
 
     fn clear_pose(&mut self, first: usize, n: usize) {

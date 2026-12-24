@@ -18,16 +18,21 @@ use alloc::alloc::{alloc_zeroed, handle_alloc_error};
 use alloc::vec::Vec;
 use core::alloc::Layout;
 
-use cx_core::alloy::db::scene_columns::{COLUMNS, Column};
+use cx_core::alloy::db::scene_columns::{COLUMNS, Column, SceneTable, column_named};
 
+use super::scene_tables::{SceneRows, Statics};
 use crate::platform::sync::LazyGlobal;
 
 /// Alignment of a column: a cache line, so no element of a power-of-two size straddles one.
 const COLUMN_ALIGN: usize = 64;
 
-/// Lifetime owner of the scene database's columns, one per [`COLUMNS`] entry.
+const OBJ_FLAGS: usize = column_named("ObjFlags", 2);
+const PART_OBJ: usize = column_named("PartObj", 4);
+
+/// Lifetime owner of the scene database: its columns, one per [`COLUMNS`] entry, and its six record tables.
 pub struct SceneState {
     columns: Vec<*mut u8>,
+    tables: [*mut SceneRows; 6],
 }
 
 // SAFETY: the pointers are to allocations nothing frees; who reads and writes through them when is the module's rule.
@@ -37,14 +42,30 @@ unsafe impl Sync for SceneState {}
 
 static SCENE: LazyGlobal<SceneState> = LazyGlobal::new();
 
-/// The scene database's columns, made by the first call.
+/// The scene database, made by the first call.
 pub fn scene() -> &'static SceneState {
     SCENE.get_or_init(SceneState::new)
 }
 
 impl SceneState {
     fn new() -> Self {
-        Self { columns: COLUMNS.iter().map(make).collect() }
+        let columns: Vec<*mut u8> = COLUMNS.iter().map(make).collect();
+        let (flags, obj) = (columns[OBJ_FLAGS].cast_const().cast(), columns[PART_OBJ].cast_const().cast());
+        let rows = SceneRows::owned;
+        let tables = [
+            rows(SceneTable::Scenes, Statics::None),
+            rows(SceneTable::Objects, Statics::Objects { flags }),
+            rows(SceneTable::Parts, Statics::Parts { obj, flags }),
+            rows(SceneTable::Cameras, Statics::None),
+            rows(SceneTable::Tiles, Statics::None),
+            rows(SceneTable::Lights, Statics::None),
+        ];
+        Self { columns, tables }
+    }
+
+    /// Record table `k`, as [`SceneTable`] numbers them. It lives as long as the process; the game thread calls it.
+    pub fn table(&self, k: usize) -> Option<*mut SceneRows> {
+        self.tables.get(k).copied()
     }
 
     /// Where column `k` starts; it holds [`Column::len`] elements.

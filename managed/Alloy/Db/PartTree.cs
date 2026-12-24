@@ -143,7 +143,7 @@ public static partial class PartTree
             if (SceneDb.PartMeshDef[p] != null) ModelCache.DropPlacement(SceneDb.PartMeshDef[p]!);
             Clear(p);
         }
-        SceneDb.Parts.FreeRange(first, count);
+        SceneDb.Parts.FreeRange(first);
         SceneDb.ObjPartFirst[i] = 0;
         SceneDb.ObjPartCount[i] = 0;
         SceneDb.Touch(obj, Dirty.Tree);
