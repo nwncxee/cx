@@ -73,6 +73,113 @@ internal static unsafe partial class TexRegistry
         log.Info(check.Ok ? "TexRegistry.HeldComesBack.SelfCheck: passed" : "TexRegistry.HeldComesBack.SelfCheck: FAILED");
     }
 
+    /// <summary>Found test: once a locked store is free its texture is there within two seconds, however long it was locked and
+    /// whoever holds it, a panel that wants it first or a holder that asks once; a refusal for want of memory goes on waiting
+    /// longer each time. Oracle: a lock the check times, and the reads it counts.</summary>
+    [SelfCheckSuite(SuitePhase.AfterServices)]
+    internal static void LockedStoreSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "TexRegistry.LockedStore.SelfCheck");
+        if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the registry holds the session's own textures"); return; }
+        using (var on = new OracleHost(static _ => { }))
+        {
+            foreach (string who in (string[])["a panel", "a recipe", "a loading screen"])
+                foreach (int locked in (int[])[3, 10, 30, 90, 200])
+                {
+                    string name = $"cx_lock_{who[2..5]}_{locked}";
+                    var f = on.Files[name] = new OracleFile { Busy = int.MaxValue };
+                    TexId id = Acquire(name);
+                    int reads = 0;
+                    long free = 0;
+                    void Frame()
+                    {
+                        int was = f.Busy;
+                        on.Clock.Step(50);
+                        if (who == "a panel") PromoteUrgent(id);
+                        if (who == "a loading screen") EnsureResidentSync(id);
+                        on.Work(); Drain(); Tick();
+                        if (f.Busy != was) reads++;
+                    }
+                    for (int k = 0; k < locked * 20; k++) Frame();
+                    int tried = reads;
+                    f.Busy = 0;
+                    for (; !Resident(id) && free < 120_000; free += 50) Frame();
+                    check.Expect(Resident(id) && free <= 2000, $"{who}: a store locked for {locked} s, and its texture is {StateOf(id)} {free} ms after it is free");
+                    check.Expect(tried <= locked + 8, $"{who}: {tried} reads of a store locked for {locked} s");
+                    Release(id);
+                }
+
+            // The two kinds in turn on one texture: the lock's wait is short after long ones, and lengthens none.
+            var both = on.Files["cx_lock_both"] = new OracleFile();
+            TexId b = Acquire("cx_lock_both");
+            long Away(Action refuse)
+            {
+                refuse();
+                long from = on.Clock.NowMs;
+                int seen = Seen();
+                do { on.Clock.Step(50); on.Work(); Drain(); Tick(); } while (Seen() == seen && on.Clock.NowMs - from < 100_000);
+                return on.Clock.NowMs - from;
+            }
+            int fails = 0;
+            int Seen() => fails = (int)_h->Failed;
+            void NoRoom() { both.Busy = 0; on.Gpu.RefuseUpload = 1; }
+            void Locked() { both.Busy = 1; on.Gpu.RefuseUpload = 0; }
+            for (int k = 0; k < 4; k++) Away(NoRoom);
+            long grown = Away(NoRoom), first = Away(Locked), second = Away(Locked), third = Away(Locked), room = Away(NoRoom), next = Away(NoRoom);
+            check.Expect(grown >= 8000 && first >= 8000 && second <= 1200 && third <= 1200 && room <= 1200 && next is >= 1000 and <= 1200,
+                         $"refused for memory {grown} ms on, then locked after {first}, {second} and {third} ms, then refused after {room} and {next} ms");
+            Release(b);
+            EvictIdle(); Drain(); Tick(); DropQueued();
+        }
+        log.Info(check.Ok ? "TexRegistry.LockedStore.SelfCheck: passed" : "TexRegistry.LockedStore.SelfCheck: FAILED");
+    }
+
+    /// <summary>Every way a load fails says of which kind it is. Oracle: what each means for a second try, written out: a picture
+    /// the device has no format for, or whose bytes are too few, is the same picture next time.</summary>
+    [SelfCheckSuite(SuitePhase.AfterServices)]
+    internal static void FailureKindsSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "TexRegistry.FailureKinds.SelfCheck");
+        if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the registry holds the session's own textures"); return; }
+        using (var on = new OracleHost(static _ => { }))
+        {
+            Job j = Rent();
+            foreach ((VkTextures.Went went, LoadFailure kind) in ((VkTextures.Went, LoadFailure)[])
+                [(VkTextures.Went.NoFormat, LoadFailure.ForGood), (VkTextures.Went.Short, LoadFailure.ForGood),
+                 (VkTextures.Went.Refused, LoadFailure.NoRoom), (VkTextures.Went.Level, LoadFailure.NoRoom)])
+            {
+                j.Failure = LoadFailure.NoRoom;
+                string? why = Why(j, went, 1);
+                check.Expect(why != null && j.Failure == kind, $"an upload that ended in {went} is {j.Failure}, not {kind}");
+            }
+            Recycle(j);
+
+            LoadFailure Of(string name, Func<Job, string?> work, int refuse = 0)
+            {
+                on.Files[name] = new OracleFile();
+                _stand.Decode = work;
+                on.Gpu.RefuseUpload = refuse;
+                TexId id = Acquire(name);
+                on.Work(); Drain();
+                LoadFailure kind = LoadFailure.ForGood;
+                bool failed = false;
+                while (NextLanded(out Landed l)) { failed = l.Why != null; kind = l.Failure; FileArrival(l); }
+                check.Expect(failed, $"precondition: {name} loaded");
+                Release(id);
+                return kind;
+            }
+            byte[] good = new DecodeScript().Ms(894720068, 16, 16, 5, 5);
+            foreach ((string name, LoadFailure got, LoadFailure want) in ((string, LoadFailure, LoadFailure)[])
+                [("cx_kind_junk", Of("cx_kind_junk", static j => { Decode(j, "no picture"u8); return null; }), LoadFailure.ForGood),
+                 ("cx_kind_io", Of("cx_kind_io", static _ => throw new System.IO.IOException("the disk")), LoadFailure.ForGood),
+                 ("cx_kind_memory", Of("cx_kind_memory", static _ => throw new OutOfMemoryException()), LoadFailure.NoRoom),
+                 ("cx_kind_upload", Of("cx_kind_upload", j => { Decode(j, good); return null; }, refuse: 1), LoadFailure.NoRoom)])
+                check.Expect(got == want, $"{name} failed as {got}, not {want}");
+            EvictIdle(); Drain(); Tick(); DropQueued();
+        }
+        log.Info(check.Ok ? "TexRegistry.FailureKinds.SelfCheck: passed" : "TexRegistry.FailureKinds.SelfCheck: FAILED");
+    }
+
     /// <summary>Found test: whoever holds a texture whose first uploads were refused is served once there is room, by asking as it
     /// asks each frame, and holds it once; nobody takes the refusal for a texture that will never come. Oracle: every kind of
     /// holder there is, a device that refuses twice (a panel has two loads under way at once), and the references counted over the table's slots.</summary>

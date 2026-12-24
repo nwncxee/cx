@@ -68,8 +68,8 @@ pub struct Landed {
     pub preview: u8,
     pub failed: u8,
     /// Asking again may help, and the registry asks again by itself.
-    pub retry: u8,
-    pub auto_retry: u8,
+    /// What kind of failure, as `tex_slots::Failure` numbers it.
+    pub failure: u8,
 }
 
 /// An upload the device has not finished, and what it will have come to.

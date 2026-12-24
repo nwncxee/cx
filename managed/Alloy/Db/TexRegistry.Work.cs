@@ -37,7 +37,8 @@ internal static unsafe partial class TexRegistry
         public ushort PltLayers;
         public TexCoverage Cov;
         public byte Holes, Graded;
-        public bool EnvMap, Preview, Failed, Retry, AutoRetry;
+        public bool EnvMap, Preview, Failed;
+        public LoadFailure Failure;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -141,12 +142,12 @@ internal static unsafe partial class TexRegistry
     private static LandedRow RowOf(in Landed l, int note) => new()
     {
         Handle = l.Handle, Bytes = l.Bytes, Id = l.Id, Revision = l.Revision, Name = l.Name, Note = note, PltLayers = l.PltLayers, Cov = l.Cov,
-        Holes = l.Holes, Graded = l.Graded, EnvMap = l.EnvMap, Preview = l.Preview, Failed = l.Why != null, Retry = l.Retry, AutoRetry = l.AutoRetry,
+        Holes = l.Holes, Graded = l.Graded, EnvMap = l.EnvMap, Preview = l.Preview, Failed = l.Why != null, Failure = l.Failure,
     };
 
     private static Landed LandedOf(in LandedRow r, in Words n)
-        => new(r.Id, r.Revision, r.Name, r.Handle, r.Bytes, r.Cov, n.BumpyShinyTarget, r.EnvMap, n.Why, r.Preview, n.CovWhy, r.Retry, r.PltLayers,
-               r.Holes, r.Graded, r.AutoRetry);
+        => new(r.Id, r.Revision, r.Name, r.Handle, r.Bytes, r.Cov, n.BumpyShinyTarget, r.EnvMap, n.Why, r.Preview, n.CovWhy, r.Failure, r.PltLayers,
+               r.Holes, r.Graded);
 
     private static void Publish(in Landed l)
     {

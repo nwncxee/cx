@@ -73,7 +73,13 @@ internal static unsafe partial class TexRegistry
         return Why(j, went, level);
     }
 
-    private static string? Why(Job j, VkTextures.Went went, int level) => went switch
+    private static string? Why(Job j, VkTextures.Went went, int level)
+    {
+        if (went is VkTextures.Went.NoFormat or VkTextures.Went.Short) j.Failure = LoadFailure.ForGood;
+        return Said(j, went, level);
+    }
+
+    private static string? Said(Job j, VkTextures.Went went, int level) => went switch
     {
         VkTextures.Went.NoFormat => $"GL format 0x{j.GlFmt:x} has no Vulkan format",
         VkTextures.Went.Short => $"{j.DataLen} decoded bytes do not hold a {j.W}x{j.H} {j.Levels}-level image",
@@ -88,7 +94,7 @@ internal static unsafe partial class TexRegistry
         string absent = VkTextures.Absent(_log);
         if (LoudOnce($"nodevice:{absent}"))
             _log?.Always($"TexRegistry: no Vulkan device for textures -- {absent}. A texture that loads meanwhile draws "
-                + "the white stand-in until it is asked for again");
+                + "the white stand-in until it is loaded again");
         return $"no Vulkan device for textures: {absent}";
     }
 }

@@ -137,7 +137,7 @@ internal static unsafe partial class TexRegistry
         private string? Decode(Job j)
         {
             OracleFile f = Files[j.Resref];
-            if (f.Busy > 0) { f.Busy--; j.Why = "the store was locked"; j.Retry = true; j.AutoRetry = true; return null; }
+            if (f.Busy > 0) { f.Busy--; j.Why = "the store was locked"; j.Failure = LoadFailure.Unread; return null; }
             if (f.Bad != null) { j.Why = f.Bad; return null; }
             j.Tail = j.Fast && !j.Urgent && f.Tail > 0;
             j.W = j.H = j.Tail ? PreviewSide : f.Side;

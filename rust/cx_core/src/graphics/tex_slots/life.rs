@@ -512,9 +512,9 @@ impl TexSlots {
         self.settle();
     }
 
-    /// The load failed. `refused_ms` is when, for one that failed for want of room and not for its file: it is asked for
-    /// again after a wait, which grows with each such failure in a row. A slot nobody references goes.
-    pub fn fail(&mut self, i: usize, refused_ms: Option<i64>, mark: MarkPart<'_>) {
+    /// The load failed at `now_ms`. What `why` says decides whether it is asked for again, and after which wait. A slot
+    /// nobody references goes.
+    pub fn fail(&mut self, i: usize, why: Failure, now_ms: i64, mark: MarkPart<'_>) {
         if self.settled(i) {
             return;
         }
@@ -528,15 +528,12 @@ impl TexSlots {
             self.mask_settled(i);
             self.stream_failed(i, had_preview);
         }
-        if refused_ms.is_some() {
+        if why != Failure::ForGood {
             self.lent.mask_watch[i].set(watched.0);
             self.lent.stream_watch[i].set(watched.1);
         }
         self.tell(i, mark);
-        let retry_at = refused_ms.map_or(0, |now| self.book.refused.wait(i, now));
-        if refused_ms.is_none() {
-            self.book.refused.forget(i);
-        }
+        let retry_at = self.book.refused.due(i, why, now_ms);
         if self.book.table.fail(i, retry_at).retired != 0 {
             self.empty(i, true);
         } else {

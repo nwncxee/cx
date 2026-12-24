@@ -305,8 +305,11 @@ impl Churn {
             self.handles.insert(l.handle);
         } else {
             (l.failed, l.preview) = (1, 0);
-            l.retry = u8::from(what != Outcome::NoFile);
-            l.auto_retry = u8::from(what == Outcome::Locked);
+            l.failure = match what {
+                Outcome::Refused => Failure::NoRoom,
+                Outcome::Locked => Failure::Unread,
+                _ => Failure::ForGood,
+            } as u8;
         }
         if self.rng.one_in(3) {
             let tag = self.w.next_tag();
@@ -327,13 +330,17 @@ impl Churn {
             return;
         }
         if l.failed != 0 {
-            if l.auto_retry != 0 && self.t.wait_busy(l.id, l.revision, what == Arrival::FileUrgent, self.now) {
+            let why = Failure::of(l.failure);
+            if why == Failure::Unread && self.t.wait_busy(l.id, l.revision, what == Arrival::FileUrgent, self.now) {
                 return;
             }
-            self.t.fail(i, (l.retry != 0).then_some(self.now), &mut nobody);
+            self.t.fail(i, why, self.now, &mut nobody);
             let x = self.textures.get_mut(&l.id).unwrap();
-            x.is = Is::Failed((l.retry != 0).then_some(self.now + WAITS[x.tries.min(6)]));
-            x.tries = if l.retry != 0 { x.tries + 1 } else { 0 };
+            (x.is, x.tries) = match why {
+                Failure::NoRoom => (Is::Failed(Some(self.now + WAITS[x.tries.min(6)])), x.tries + 1),
+                Failure::Unread => (Is::Failed(Some(self.now + WAITS[0])), 0),
+                Failure::ForGood => (Is::Failed(None), 0),
+            };
             x.asked = false;
             if x.refs == 0 {
                 self.goes(l.id);

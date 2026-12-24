@@ -85,10 +85,8 @@ internal static unsafe partial class TexRegistry
         /// <summary>Retained CPU memory bytes (native + managed) charged against the output queue backpressure cap.</summary>
         public long QueueBytes;
         public string? Why;
-        /// <summary>Failure was transient (NWSync SQLITE_BUSY, no memory) and should retry rather than sticking on the white stand-in.</summary>
-        public bool Retry;
-        /// <summary>Transient lock failure that <see cref="Tick"/> re-enqueues automatically for already-held slots.</summary>
-        public bool AutoRetry;
+        /// <summary>What kind of failure <see cref="Why"/> is.</summary>
+        public LoadFailure Failure;
         /// <summary>Came off the fast queue: a preview pass, which a texture needing no preview finishes whole.</summary>
         public bool Fast;
         /// <summary>Urgent GUI texture: runs ahead of world streaming with foreground I/O, no preview tail, and
@@ -143,11 +141,11 @@ internal static unsafe partial class TexRegistry
     }
 
     /// <summary>What the bracket publishes back to the game thread: the slot it uploaded for, the image revision
-    /// it uploaded against, and either a name and handle or the reason there is none, and whether asking again may fix it.</summary>
+    /// it uploaded against, and either a name and handle or the reason there is none, and of what kind that is.</summary>
     private readonly record struct Landed(TexId Id, uint Revision, uint Name, ulong Handle, long Bytes,
                                          TexCoverage Cov, string? BumpyShinyTarget, bool EnvMap, string? Why,
-                                         bool Preview = false, string? CovWhy = null, bool Retry = false, ushort PltLayers = 0,
-                                         byte Holes = 0, byte Graded = 0, bool AutoRetry = false);
+                                         bool Preview = false, string? CovWhy = null, LoadFailure Failure = LoadFailure.ForGood, ushort PltLayers = 0,
+                                         byte Holes = 0, byte Graded = 0);
 
     /// <summary>Tags the device handed back, a scratch list of the drain's.</summary>
     private sealed class DoneTagState { public readonly List<uint> Tags = []; }
@@ -159,6 +157,18 @@ internal static unsafe partial class TexRegistry
         public Func<Job, (uint Name, ulong Handle, string? Why)>? StandIn;
     }
     private static readonly SyncUploadState _sync = new();
+
+    /// <summary>Why a load failed, as far as it decides when the texture is read again; Rust's <c>Failure</c>, by number. Every
+    /// place that says a load failed names one, and one that names none has failed for good.</summary>
+    internal enum LoadFailure : byte
+    {
+        /// <summary>The file is not there or is no picture the device can take: it is never read again.</summary>
+        ForGood,
+        /// <summary>There was no memory for it, on the device or here. Each try costs a whole read, so the wait doubles.</summary>
+        NoRoom,
+        /// <summary>Its store was locked or between two manifests, so nothing was read: a short wait, always the same.</summary>
+        Unread,
+    }
 
     private static bool _worker;
     /// <summary>Per worker: the file handles each one keeps open.</summary>
@@ -254,7 +264,7 @@ internal static unsafe partial class TexRegistry
             {
                 if (!ReadStandInSync(j, resref, reqKind, isRaw))
                 {
-                    if (j.Why != null && (!j.AutoRetry || _state[i] == TexState.Failed)) FailSync(id, rev, j.Why, j.Retry);
+                    if (j.Why != null && (j.Failure != LoadFailure.Unread || _state[i] == TexState.Failed)) FailSync(id, rev, j.Why, j.Failure);
                     return false;
                 }
             }
@@ -265,7 +275,7 @@ internal static unsafe partial class TexRegistry
                 ResetSourceNote(i, resref, located, in j.Loc, locateWhy);
                 if (!located)
                 {
-                    FailSync(id, rev, locateWhy ?? "no resource", retry: false);
+                    FailSync(id, rev, locateWhy ?? "no resource", LoadFailure.ForGood);
                     return false;
                 }
                 j.Kind = found;
@@ -293,8 +303,8 @@ internal static unsafe partial class TexRegistry
                 if (j.Why != null)
                 {
                     // Transient lock (SQLITE_BUSY): keep slot Loading so async/retry recovers without stranding white.
-                    if (j.AutoRetry && _state[i] != TexState.Failed) return false;
-                    FailSync(id, rev, j.Why, j.Retry);
+                    if (j.Failure == LoadFailure.Unread && _state[i] != TexState.Failed) return false;
+                    FailSync(id, rev, j.Why, j.Failure);
                     return false;
                 }
             }
@@ -305,6 +315,7 @@ internal static unsafe partial class TexRegistry
             uint name;
             ulong handle;
             string? upWhy;
+            j.Failure = LoadFailure.NoRoom;
             if (standInUpload)
             {
                 (name, handle, upWhy) = _sync.StandIn!(j);
@@ -316,7 +327,7 @@ internal static unsafe partial class TexRegistry
             }
             if (name == 0)
             {
-                FailSync(id, rev, upWhy ?? "the driver refused the upload", retry: true);
+                FailSync(id, rev, upWhy ?? "the driver refused the upload", j.Failure);
                 return false;
             }
 
@@ -367,18 +378,18 @@ internal static unsafe partial class TexRegistry
         return false;
     }
 
-    private static void FailSync(TexId id, uint rev, string why, bool retry)
+    private static void FailSync(TexId id, uint rev, string why, LoadFailure kind)
     {
         int i = id.Index;
         if (!CurrentImage(id, rev) || (_name[i] != 0 && !_preview[i])) return;
-        Fail(i, why, retry);
+        Fail(i, why, kind);
     }
 
     private static void ResetJob(Job j, int i, uint gen, uint rev, string resref, TexKind kind, bool cuts, bool fast, bool urgent)
     {
         j.Slot = i; j.Gen = gen; j.Revision = rev; j.Resref = resref; j.Kind = kind;
         j.Loc = default; j.TxiLoc = default; j.RawLoc = default;
-        j.Data = null; j.DataLen = 0; j.Chained = false; j.Cuts = cuts; j.Why = null; j.Retry = false; j.AutoRetry = false;
+        j.Data = null; j.DataLen = 0; j.Chained = false; j.Cuts = cuts; j.Why = null; j.Failure = LoadFailure.ForGood;
         j.W = j.H = j.Levels = 0; j.Bytes = 0; j.QueueBytes = 0; j.Channels = 0;
         j.Fast = fast; j.Urgent = urgent; j.Tail = false; j.NativeCompressed = false; j.Skipped = false;
         FreeMotion(j); j.FullW = 0;
@@ -419,7 +430,7 @@ internal static unsafe partial class TexRegistry
             Recycle(j);
             cxrs_slots_urgent_done(i);
             if (!urgent) cxrs_slots_set_pend(i, PendNone);
-            FailSync(TexId.Make(i, gen), rev, why ?? "no resource", retry: false);
+            FailSync(TexId.Make(i, gen), rev, why ?? "no resource", LoadFailure.ForGood);
             return;
         }
         if (!j.TxiLoc.IsNull && found != TexKind.Plt && j.Loc.ResType != TgaResType)
@@ -632,8 +643,7 @@ internal static unsafe partial class TexRegistry
         j.CovWhy = null;
         j.BumpyShinyTarget = null;
         FreeMotion(j);
-        j.Retry = false;
-        j.AutoRetry = false;
+        j.Failure = LoadFailure.ForGood;
         j.Urgent = false;
         j.Skipped = false;
         FreeData(j);
@@ -656,7 +666,7 @@ internal static unsafe partial class TexRegistry
     private static void RunJob(Job j)
     {
         try { Work(j); }
-        catch (Exception e) { j.Why = $"{e.GetType().Name}: {e.Message}"; j.Retry = e is OutOfMemoryException; }
+        catch (Exception e) { j.Why = $"{e.GetType().Name}: {e.Message}"; j.Failure = e is OutOfMemoryException ? LoadFailure.NoRoom : LoadFailure.ForGood; }
         j.QueueBytes = QueueCharge(j);
     }
 
@@ -716,8 +726,7 @@ internal static unsafe partial class TexRegistry
                     j.Why = st == NwSyncReader.ReadStatus.Busy
                         ? "NWSync store was locked reading .txi (SQLITE_BUSY)"
                         : "NWSync store was transiently closed reading .txi";
-                    j.Retry = true;
-                    j.AutoRetry = true;
+                    j.Failure = LoadFailure.Unread;
                     return false;
                 }
             }
@@ -767,8 +776,7 @@ internal static unsafe partial class TexRegistry
                 j.Why = st == NwSyncReader.ReadStatus.Busy
                     ? "NWSync store was locked (SQLITE_BUSY)"
                     : "NWSync store was transiently closed";
-                j.Retry = true;
-                j.AutoRetry = true;
+                j.Failure = LoadFailure.Unread;
             }
             else
             {
@@ -803,7 +811,7 @@ internal static unsafe partial class TexRegistry
         If(RasterReader.Owns, TexDecode.Ask.OwnTga);
         bool made = TexDecode.Run(raw, j.Resref, ask, j.GridX, j.GridY, out TexDecode.Picture p);
         PltImage.Count(in p);
-        if (!made) { j.Why = p.Why.ToString(); j.Retry = p.Has(TexDecode.Is.Scarce); return; }
+        if (!made) { j.Why = p.Why.ToString(); j.Failure = p.Has(TexDecode.Is.Scarce) ? LoadFailure.NoRoom : LoadFailure.ForGood; return; }
         Take(j, in p);
         if (j.FullW > 0) KeepSheet(j);
         HoldRipple(j);
@@ -966,7 +974,7 @@ internal static unsafe partial class TexRegistry
             {
                 if (!Moved(tag, out Landed l, out _, out _)) continue;
                 dev.Abandon(tag);
-                Publish(new Landed(l.Id, l.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, "the transfer queue refused the async upload", Retry: true));
+                Publish(new Landed(l.Id, l.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, "the transfer queue refused the async upload", Failure: LoadFailure.NoRoom));
             }
         }
         ApplySamplerWishes();
@@ -997,7 +1005,7 @@ internal static unsafe partial class TexRegistry
             }
             if (!dev.Complete(tag))
             {
-                Publish(new Landed(l.Id, l.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, "device changed during async upload", Retry: true));
+                Publish(new Landed(l.Id, l.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, "device changed during async upload", Failure: LoadFailure.NoRoom));
                 continue;
             }
             if (!l.Preview)
@@ -1065,7 +1073,8 @@ internal static unsafe partial class TexRegistry
         if ((uint)i >= MaxSlots) return;
         TexId id = j.Id;
         if (!CurrentImage(id, j.Revision) || (_name[i] != 0 && !_preview[i])) return;
-        if (j.Why != null) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, j.Why, Retry: j.Retry, AutoRetry: j.AutoRetry)); return; }
+        if (j.Why != null) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, j.Why, Failure: j.Failure)); return; }
+        j.Failure = LoadFailure.NoRoom;   // whatever goes wrong from here on, but for a picture the device can never take
         if (useAsync && AsyncTransferEligible(j))
         {
             uint dst = Device.NewName();
@@ -1075,7 +1084,7 @@ internal static unsafe partial class TexRegistry
             {
                 if (asyncWhy != null)
                 {
-                    Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, asyncWhy, Retry: true));
+                    Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, asyncWhy, Failure: j.Failure));
                     return;
                 }
                 if (parked)
@@ -1090,7 +1099,7 @@ internal static unsafe partial class TexRegistry
             }
         }
         uint name = Device.Upload(j, out string? why);
-        if (name == 0) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, why ?? "the driver refused the upload", Retry: true)); return; }
+        if (name == 0) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, why ?? "the driver refused the upload", Failure: j.Failure)); return; }
         if (!j.Tail) SetMean(id, j.Revision, j);
         FileCycle(j);
         FileArturo(j);
@@ -1117,9 +1126,9 @@ internal static unsafe partial class TexRegistry
         if (l.Why != null)
         {
             // A store that was locked: the slot goes on loading, and is offered again in a while.
-            if (l.AutoRetry)
+            if (l.Failure == LoadFailure.Unread)
                 if (cxrs_slots_wait_busy(id.Value, l.Revision, what == SlotArrival.FileUrgent ? 1 : 0, _clk.Clock.NowMs) != 0) return;
-            Fail(id.Index, l.Why, l.Retry);
+            Fail(id.Index, l.Why, l.Failure);
             return;
         }
         cxrs_slots_end_busy(id.Index);
@@ -1248,17 +1257,16 @@ internal static unsafe partial class TexRegistry
     }
 
     /// <summary>The load failed. Loud once per resref, counted after that, and the slot keeps the white
-    /// stand-in as an explicit state -- never a quiet hole. A <paramref name="retry"/> failure (the upload, not the
-    /// file) loads again by itself after a wait: a second, and twice as long each time it fails again, up to a minute.
-    /// Game thread.</summary>
-    internal static void Fail(int i, string why, bool retry = false)
+    /// stand-in as an explicit state -- never a quiet hole. One of a <paramref name="failure"/> that passes loads again by
+    /// itself after a wait. Game thread.</summary>
+    internal static void Fail(int i, string why, LoadFailure failure = LoadFailure.ForGood)
     {
         string name; TexKind kind;
         name = NameAt(i) ?? "?"; kind = _kind[i];
-        cxrs_slots_fail(i, retry ? 1 : 0, _clk.Clock.NowMs);
+        cxrs_slots_fail(i, failure, _clk.Clock.NowMs);
         if (_log is { } log && LoadFailedOnce(name))
             log.Always($"TexRegistry: \"{name}\" ({kind}) did not load -- {why}. "
-                + (retry ? "It is tried again; until it loads, a diffuse slot naming it draws the WHITE STAND-IN, a map slot draws unbound (stock)"
+                + (failure != LoadFailure.ForGood ? "It is tried again; until it loads, a diffuse slot naming it draws the WHITE STAND-IN, a map slot draws unbound (stock)"
                          : "For the rest of the session a diffuse slot naming it draws the WHITE STAND-IN, a map slot draws unbound (stock)"));
     }
 

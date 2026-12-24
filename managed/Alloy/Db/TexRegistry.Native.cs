@@ -133,7 +133,7 @@ internal static unsafe partial class TexRegistry
     [DllImport("cxrs")] private static extern int cxrs_slots_arrive_now(uint id, uint revision, uint name, ulong handle, SamplerAxes sampler);
     [DllImport("cxrs")] private static extern void cxrs_slots_land(uint id, SlotImage* image);
     [DllImport("cxrs")] private static extern void cxrs_slots_land_preview(uint id, SlotImage* image);
-    [DllImport("cxrs")] private static extern void cxrs_slots_fail(int i, int retry, long nowMs);
+    [DllImport("cxrs")] private static extern void cxrs_slots_fail(int i, LoadFailure why, long nowMs);
     [DllImport("cxrs")] private static extern void cxrs_slots_refused_anew();
     [DllImport("cxrs")] private static extern int cxrs_slots_next_again(long nowMs, TexId* o, int len);
     [DllImport("cxrs")] private static extern int cxrs_slots_comes_back(uint id);

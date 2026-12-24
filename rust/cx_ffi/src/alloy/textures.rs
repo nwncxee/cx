@@ -9,7 +9,7 @@ use alloc::boxed::Box;
 use cx_core::graphics::tex_motion::{Held, Ripple, Sheet};
 use cx_core::graphics::tex_slots::shared::{Head, SharedView};
 use cx_core::graphics::tex_slots::{
-    Acquired, BusyDue, FlipbookGrid, Image, Place, Sampler, SamplerWish, SetAside, WorkerTxi,
+    Acquired, BusyDue, Failure, FlipbookGrid, Image, Place, Sampler, SamplerWish, SetAside, WorkerTxi,
 };
 use cx_host::services::alloy::textures::{mark_part, slots};
 
@@ -157,8 +157,8 @@ exports! {
     }
     fn cxrs_slots_land(t, id: u32, image: *const Image) { t.land(id, &*image, &mut mark_part); }
     fn cxrs_slots_land_preview(t, id: u32, image: *const Image) { t.land_preview(id, &*image, &mut mark_part); }
-    /// With `retry` the load is asked for again after a wait from `now_ms` on.
-    fn cxrs_slots_fail(t, i: i32, retry: i32, now_ms: i64) { t.fail(i as usize, (retry != 0).then_some(now_ms), &mut mark_part); }
+    /// `why` is a [`Failure`] by number.
+    fn cxrs_slots_fail(t, i: i32, why: u8, now_ms: i64) { t.fail(i as usize, Failure::of(why), now_ms, &mut mark_part); }
     fn cxrs_slots_refused_anew(t) { t.refused_anew(); }
     /// Writes up to `len` ids of held textures to load again now.
     fn cxrs_slots_next_again(t, now_ms: i64, out: *mut u32, len: i32) -> i32 { t.next_again(now_ms, room(out, len)) as i32 }

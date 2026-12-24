@@ -15,6 +15,33 @@ fn wait_ms(tries: u8) -> i64 {
     (RETRY_FIRST_MS << tries.min(6)).min(RETRY_MOST_MS)
 }
 
+/// The wait of a file that could not be read for now.
+pub const UNREAD_MS: i64 = 1000;
+
+/// Why a load failed, as far as it decides when the file is read again.
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Failure {
+    /// The file is not there or is no picture: it is never read again.
+    ForGood,
+    /// There was no memory for it. A try costs the whole read and decode, so the wait grows.
+    NoRoom,
+    /// Its store was locked. A try costs next to nothing, and the store may be free at any time: the wait is short, and
+    /// the same each time.
+    Unread,
+}
+
+impl Failure {
+    /// The one of that number; one that is none of them never loads again.
+    pub fn of(n: u8) -> Self {
+        match n {
+            1 => Self::NoRoom,
+            2 => Self::Unread,
+            _ => Self::ForGood,
+        }
+    }
+}
+
 /// How many textures one frame asks for again at most: each costs the game thread a lookup and a worker a whole file.
 pub const AGAIN_PER_FRAME: usize = 8;
 /// The least time between two words to the settled records that a texture came back after all, in milliseconds. Each has
@@ -24,7 +51,7 @@ const TELL_MS: i64 = 250;
 /// The slots whose present file could not be loaded for now and has not loaded since. They read as failed all that time,
 /// also while their next load is on its way, so what is drawn in their place does not come and go with every try.
 pub(super) struct Refused {
-    /// How often in a row, for each slot.
+    /// How often in a row for want of room, for each slot.
     tries: Vec<u8>,
     /// Slots with any.
     tried: usize,
@@ -57,16 +84,24 @@ impl Refused {
         }
     }
 
-    /// Slot `i` was refused at `now_ms`: when it is due.
-    pub(super) fn wait(&mut self, i: usize, now_ms: i64) -> i64 {
+    /// Slot `i` failed at `now_ms`: when it is due, 0 for never.
+    pub(super) fn due(&mut self, i: usize, why: Failure, now_ms: i64) -> i64 {
+        let had = self.tries[i];
+        let (tries, wait) = match why {
+            Failure::ForGood => {
+                self.forget(i);
+                return 0;
+            }
+            Failure::NoRoom => (had.saturating_add(1), wait_ms(had)),
+            Failure::Unread => (0, UNREAD_MS),
+        };
         if self.place[i] == 0 {
             self.slots.push(i as u32);
             self.place[i] = self.slots.len() as u32;
         }
-        let tries = self.tries[i];
-        self.tried += usize::from(tries == 0);
-        self.tries[i] = tries.saturating_add(1);
-        let due = now_ms + wait_ms(tries);
+        self.tried = self.tried + usize::from(tries != 0) - usize::from(had != 0);
+        self.tries[i] = tries;
+        let due = now_ms + wait;
         self.soonest = self.soonest.min(due);
         due
     }

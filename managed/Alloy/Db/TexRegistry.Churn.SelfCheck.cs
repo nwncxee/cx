@@ -110,7 +110,7 @@ internal static unsafe partial class TexRegistry
         private string? Read(Job j)
         {
             OracleFile f = _on.Files[j.Resref];
-            if (f.Busy > 0) { f.Busy--; j.Why = "the store was locked"; j.Retry = j.AutoRetry = true; Did("busy reads"); return null; }
+            if (f.Busy > 0) { f.Busy--; j.Why = "the store was locked"; j.Failure = LoadFailure.Unread; Did("busy reads"); return null; }
             if (!j.TxiLoc.IsNull && f.Txi != null) ApplyWorkerTxiText(j, f.Txi);
             int of = int.Parse(j.Resref.AsSpan(6), System.Globalization.CultureInfo.InvariantCulture);
             Decode(j, _files[of][_now[of]]);

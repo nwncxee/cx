@@ -760,13 +760,13 @@ internal static unsafe partial class TexRegistry
             {
                 cxrs_slots_set_pend(i, PendFlight);
                 FileArrival(new Landed(t, rev, 0, 0, 0, TexCoverage.Unknown, null, false,
-                                       "NWSync store was locked (SQLITE_BUSY)", Retry: true, AutoRetry: true));
+                                       "NWSync store was locked (SQLITE_BUSY)", Failure: LoadFailure.Unread));
                 check.Expect(StateOf(t) == TexState.Loading && cxrs_slots_busy_waiting() == 1 && _busy[i],
                              $"busy attempt {attempt} should keep slot Loading and queue backoff retry");
 
                 // Overlapping duplicate busy arrival while backoff is already scheduled must NOT burn another attempt.
                 FileArrival(new Landed(t, rev, 0, 0, 0, TexCoverage.Unknown, null, false,
-                                       "NWSync store was locked (SQLITE_BUSY)", Retry: true, AutoRetry: true));
+                                       "NWSync store was locked (SQLITE_BUSY)", Failure: LoadFailure.Unread));
                 check.Expect(cxrs_slots_busy_waiting() == 1 && _view.Attempts[i] == attempt,
                              $"duplicate busy arrival on attempt {attempt} burned an extra retry ({_view.Attempts[i]}) or queued twice ({cxrs_slots_busy_waiting()})");
 
@@ -785,7 +785,7 @@ internal static unsafe partial class TexRegistry
             }
             cxrs_slots_set_pend(i, PendFlight);
             FileArrival(new Landed(t, rev, 0, 0, 0, TexCoverage.Unknown, null, false,
-                                   "NWSync store was locked (SQLITE_BUSY)", Retry: true, AutoRetry: true));
+                                   "NWSync store was locked (SQLITE_BUSY)", Failure: LoadFailure.Unread));
             check.Expect(StateOf(t) == TexState.Failed && _view.Attempts[i] == 0 && !_busy[i],
                          "exhausted busy retries should transition to Failed (retryable)");
 
@@ -809,7 +809,7 @@ internal static unsafe partial class TexRegistry
 
             // Non-retryable Failed slot (genuine missing resource) stays Failed even after RetryMs.
             LoadFailedOnce("cx_busy_perm_fail");
-            Fail(permFail.Index, "genuine missing resource", retry: false);
+            Fail(permFail.Index, "genuine missing resource");
             stepped.Step(RetryMs * 2);
             PromoteUrgent(permFail);
             check.Expect(StateOf(permFail) == TexState.Failed && !Hurries(permFail),
@@ -919,7 +919,7 @@ internal static unsafe partial class TexRegistry
             long failedBefore = _h->Failed;
             FileArrival(new Landed(syncSlot, syncRev, 0x7999u, 0xC0FF7999u, 1024, TexCoverage.Opaque, null, false, null));
             FileArrival(new Landed(syncSlot, syncRev, 0x799Au, 0xC0FF799Au, 0, TexCoverage.Opaque, null, false, null, Preview: true));
-            FileArrival(new Landed(syncSlot, syncRev, 0, 0, 0, TexCoverage.Unknown, null, false, "late error", Retry: true));
+            FileArrival(new Landed(syncSlot, syncRev, 0, 0, 0, TexCoverage.Unknown, null, false, "late error", Failure: LoadFailure.NoRoom));
             check.Expect(StateOf(syncSlot) == TexState.Resident && _name[syncSlot.Index] == syncName && _h->Failed == failedBefore,
                          "late arrivals corrupted an already sync-landed slot or incremented _h->Failed");
             check.Expect(Buried(0x7999u) && Buried(0x799Au)

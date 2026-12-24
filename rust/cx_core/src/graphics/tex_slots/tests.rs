@@ -495,7 +495,7 @@ fn a_preview_says_what_a_texture_covers_only_while_nothing_else_does() {
 fn waits(t: &mut TexSlots, id: u32, now: &mut i64, n: usize) -> Vec<i64> {
     let mut all = Vec::new();
     while all.len() < n {
-        t.fail(1, Some(*now), &mut nobody);
+        t.fail(1, Failure::NoRoom, *now, &mut nobody);
         let from = *now;
         while !t.retry_failed(id, *now) {
             assert!(!t.retry_failed(id, *now + 499), "asked again between two half seconds");
@@ -513,7 +513,7 @@ fn a_refused_texture_waits_twice_as_long_each_time_up_to_a_minute() {
     let (id, mut now) = (take(&mut t, "a"), 5);
     assert_eq!(waits(&mut t, id, &mut now, 9), [1000, 2000, 4000, 8000, 16_000, 32_000, 60_000, 60_000, 60_000]);
     for _ in 0..300 {
-        t.fail(1, Some(now), &mut nobody);
+        t.fail(1, Failure::NoRoom, now, &mut nobody);
         assert!(!t.retry_failed(id, now + 59_999) && t.retry_failed(id, now + 60_000));
     }
 }
@@ -537,7 +537,7 @@ fn a_refused_texture_starts_anew_where_the_next_try_has_a_better_chance() {
         }),
         ("the device was lost", |t, _| t.context_lost(|_| {})),
         ("its file was broken, and is another one now", |t, _| {
-            t.fail(1, None, &mut nobody);
+            t.fail(1, Failure::ForGood, 0, &mut nobody);
             t.reset(1, &mut nobody);
         }),
         ("nothing", |_, _| {}),
@@ -566,7 +566,7 @@ fn room_ends_a_long_wait_but_none_shorter_than_a_second() {
     let mut t = TexSlots::new();
     let (id, mut now) = (take(&mut t, "a"), 5);
     waits(&mut t, id, &mut now, 6);
-    t.fail(1, Some(now), &mut nobody);
+    t.fail(1, Failure::NoRoom, now, &mut nobody);
     for _ in 0..3 {
         t.refused_anew();
         assert!(!t.retry_failed(id, now + 999), "tried again within a second");
@@ -600,7 +600,7 @@ fn a_held_refused_texture_is_loaded_again_and_its_records_look_again() {
     let mut t = TexSlots::new();
     let id = take(&mut t, "a");
     let serial = |t: &TexSlots| t.lent().head.invalidate_serial.get();
-    t.fail(1, Some(0), &mut nobody);
+    t.fail(1, Failure::NoRoom, 0, &mut nobody);
     let settled = serial(&t);
     assert!(again::<8>(&mut t, 999).is_empty());
     assert_eq!(again::<8>(&mut t, 1000), [id]);
@@ -609,7 +609,7 @@ fn a_held_refused_texture_is_loaded_again_and_its_records_look_again() {
     assert_eq!((t.lent().state[1].get(), t.comes_back(id), serial(&t)), (STATE_FAILED, true, settled), "nobody sees the try");
     // refused once more: twice the wait
     assert_eq!(t.arrive(id, 0, 0, 0, true, false), Arrival::File);
-    t.fail(1, Some(5000), &mut nobody);
+    t.fail(1, Failure::NoRoom, 5000, &mut nobody);
     assert!(again::<8>(&mut t, 6999).is_empty());
     assert_eq!(again::<8>(&mut t, 7000), [id]);
     assert_eq!(t.arrive(id, 0, 30, 1030, false, false), Arrival::File);
@@ -622,12 +622,12 @@ fn a_held_refused_texture_is_loaded_again_and_its_records_look_again() {
 fn a_texture_that_failed_for_good_is_never_loaded_again() {
     let mut t = TexSlots::new();
     let (bad, was_refused) = (take(&mut t, "bad"), take(&mut t, "gone"));
-    t.fail(1, None, &mut nobody);
-    t.fail(2, Some(0), &mut nobody);
+    t.fail(1, Failure::ForGood, 0, &mut nobody);
+    t.fail(2, Failure::NoRoom, 0, &mut nobody);
     assert_eq!(again::<8>(&mut t, 1000), [was_refused]);
     // The file went while it waited: the answer to the second load is the last word.
     assert_eq!(t.arrive(was_refused, 0, 0, 0, true, false), Arrival::File);
-    t.fail(2, None, &mut nobody);
+    t.fail(2, Failure::ForGood, 0, &mut nobody);
     for now in 0..200 {
         assert!(again::<8>(&mut t, 2000 + now * 1000).is_empty());
     }
@@ -638,9 +638,9 @@ fn a_texture_that_failed_for_good_is_never_loaded_again() {
 fn a_late_failure_of_a_load_nobody_waits_for_lengthens_no_wait() {
     let mut t = TexSlots::new();
     let id = take(&mut t, "a");
-    t.fail(1, Some(0), &mut nobody);
+    t.fail(1, Failure::NoRoom, 0, &mut nobody);
     assert_eq!(t.arrive(id, 0, 0, 0, true, false), Arrival::Stale);
-    t.fail(1, Some(900), &mut nobody);
+    t.fail(1, Failure::NoRoom, 900, &mut nobody);
     assert_eq!(again::<8>(&mut t, 1000), [id]);
 }
 
@@ -649,7 +649,7 @@ fn many_refused_at_once_are_loaded_again_a_few_a_frame_and_none_is_passed_over()
     let mut t = TexSlots::new();
     let ids: Vec<u32> = (0..100).map(|k| take(&mut t, &alloc::format!("t{k}"))).collect();
     for k in 1..=100 {
-        t.fail(k, Some(0), &mut nobody);
+        t.fail(k, Failure::NoRoom, 0, &mut nobody);
     }
     let mut asked = alloc::vec![0; 101];
     for frame in 0..200 {
@@ -659,7 +659,7 @@ fn many_refused_at_once_are_loaded_again_a_few_a_frame_and_none_is_passed_over()
         assert!(ids.len() <= 4);
         for id in ids {
             asked[slot_of(id)] += 1;
-            t.fail(slot_of(id), Some(now), &mut nobody);
+            t.fail(slot_of(id), Failure::NoRoom, now, &mut nobody);
             t.refused_anew();
         }
     }
@@ -671,7 +671,7 @@ fn many_refused_at_once_are_loaded_again_a_few_a_frame_and_none_is_passed_over()
 fn a_load_that_is_lost_is_made_again() {
     let mut t = TexSlots::new();
     let id = take(&mut t, "a");
-    t.fail(1, Some(0), &mut nobody);
+    t.fail(1, Failure::NoRoom, 0, &mut nobody);
     assert_eq!(again::<8>(&mut t, 1000), [id]);
     assert!(again::<8>(&mut t, 1999).is_empty());
     assert_eq!(again::<8>(&mut t, 2000), [id], "the caller could not take it");
@@ -681,7 +681,7 @@ fn a_load_that_is_lost_is_made_again() {
 fn a_panel_hurries_a_texture_that_is_loaded_again_but_ends_no_wait() {
     let mut t = TexSlots::new();
     let id = take(&mut t, "a");
-    t.fail(1, Some(0), &mut nobody);
+    t.fail(1, Failure::NoRoom, 0, &mut nobody);
     assert!(!t.promote(id, 999));
     assert_eq!(again::<8>(&mut t, 1000), [id]);
     t.set_pend(1, PEND_FLIGHT);
@@ -701,10 +701,10 @@ fn a_caster_hears_of_a_failure_once_and_of_the_image_that_comes_after_all() {
     };
     t.lent().mask_watch[1].set(1);
     t.lent().stream_watch[1].set(1);
-    t.fail(1, Some(0), &mut nobody);
+    t.fail(1, Failure::NoRoom, 0, &mut nobody);
     assert_eq!(landed(&t), 1);
     assert_eq!(again::<8>(&mut t, 1000), [id]);
-    t.fail(1, Some(1000), &mut nobody);
+    t.fail(1, Failure::NoRoom, 1000, &mut nobody);
     assert_eq!(landed(&t), 0, "each try has every shadow drawn anew");
     t.land(id, &Image { coverage: COV_CUTOUT, ..image(30) }, &mut nobody);
     let mut out = [0; 4];
@@ -716,11 +716,45 @@ fn a_table_of_waiting_textures_costs_a_frame_nothing_until_one_is_due() {
     let mut t = TexSlots::new();
     for k in 0..40 {
         take(&mut t, &alloc::format!("t{k}"));
-        t.fail(k + 1, Some(0), &mut nobody);
+        t.fail(k + 1, Failure::NoRoom, 0, &mut nobody);
     }
     let at = t.book.refused.at;
     for now in 0..1000 {
         assert!(again::<8>(&mut t, now).is_empty());
     }
     assert_eq!(t.book.refused.at, at, "a frame with nothing due walks the list");
+}
+
+#[test]
+fn a_locked_store_waits_a_second_however_often_and_lengthens_no_wait_for_room() {
+    let mut t = TexSlots::new();
+    let id = take(&mut t, "a");
+    let mut now = 0;
+    let mut wait = |t: &mut TexSlots, why| {
+        t.fail(1, why, now, &mut nobody);
+        let from = now;
+        while again::<1>(t, now) != [id] {
+            now += 100;
+            assert!(now - from <= 100_000, "never loaded again");
+        }
+        now - from
+    };
+    use Failure::{NoRoom, Unread};
+    let waits = [NoRoom, NoRoom, NoRoom, Unread, Unread, Unread, Unread, NoRoom, NoRoom, Unread].map(|why| wait(&mut t, why));
+    assert_eq!(waits, [1000, 2000, 4000, 1000, 1000, 1000, 1000, 1000, 2000, 1000]);
+    // room that opens shortens no wait that is short already
+    t.fail(1, NoRoom, now, &mut nobody);
+    assert_eq!(again::<1>(&mut t, now + 1000), [id]);
+    t.fail(1, Unread, now + 1000, &mut nobody);
+    t.refused_anew();
+    assert!(again::<1>(&mut t, now + 1999).is_empty());
+    assert_eq!(again::<1>(&mut t, now + 2000), [id]);
+}
+
+#[test]
+fn a_failure_of_no_known_kind_is_for_good() {
+    assert_eq!([0, 1, 2, 3, 255].map(Failure::of), [Failure::ForGood, Failure::NoRoom, Failure::Unread, Failure::ForGood, Failure::ForGood]);
+    for f in [Failure::ForGood, Failure::NoRoom, Failure::Unread] {
+        assert_eq!(Failure::of(f as u8), f);
+    }
 }
