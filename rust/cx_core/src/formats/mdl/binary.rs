@@ -2,13 +2,13 @@
 //! proved walkers of [`crate::formats::mdl_binary`]; here their plans become a model.
 
 use super::list::List;
+use super::table::{hash, Table};
 use super::{binary_payload, lex, plain, Anim, AnimNode, Budget, Event, Kind, Model, Name, Node, Stop, Track, Vec3};
 use crate::alloy::assets::mdl_track_fits;
 use crate::formats::mdl_binary::{
     parse_mdl_wrapper, validate_anim, validate_controllers, walk_node_tree, MdlNodePlan, SeenOffsets, EVENT_BYTES, M_WRAPPER,
     WRAP_BAD_GEOM, WRAP_BAD_ROOT, WRAP_BAD_SIZE,
 };
-use alloc::collections::BTreeSet;
 
 // Where the file states what, from the start of the model block, of an animation (which begins like one) or a node.
 const NAME: usize = 0x08;
@@ -29,6 +29,9 @@ const NODE_NAME: usize = 0x20;
 
 /// Nodes all the trees of one file may hold together.
 const MAX_SEEN: usize = 131_072;
+
+/// Steps to look an animation up by its offset and read its header, which lies anywhere in the file.
+const ANIM_STEPS: u64 = 32;
 
 /// The file's blocks and what is left of the budgets its model and animations share.
 pub(super) struct File<'a> {
@@ -86,14 +89,19 @@ pub(super) fn read(data: &[u8], b: &Budget) -> Result<Model, Stop> {
     m.nodes = f
         .tree(w.root_off, File::node)?
         .map_err(|bad| Stop::Refused(alloc::format!("node offset {bad} outside the model block")))?;
-    let mut read = BTreeSet::new();
+    let (mut seen, mut read) = (Table::default(), List::default());
     for i in 0..w.anim_count.max(0) as usize {
+        b.steps(ANIM_STEPS)?;
         let at = int(model, w.anim_at.max(0) as usize + i * 4);
-        if read.insert(at) {
-            let anim = f.anim(at)?;
-            m.anims.push(anim, b)?;
-        } else {
-            f.cycles = f.cycles.wrapping_add(1);
+        let hash = hash([at as u32].into_iter());
+        match seen.find(hash, b, |n| Ok(read.get(n) == Some(&at)))? {
+            Ok(_) => f.cycles = f.cycles.wrapping_add(1),
+            Err(seat) => {
+                seen.add(hash, seat, b)?;
+                read.push(at, b)?;
+                let anim = f.anim(at)?;
+                m.anims.push(anim, b)?;
+            }
         }
     }
     m.floats = f.floats;
@@ -147,7 +155,7 @@ impl File<'_> {
         root: i32,
         make: impl Fn(&mut Self, usize, &MdlNodePlan, &[i32]) -> Result<T, Stop>,
     ) -> Result<Result<List<T>, i32>, Stop> {
-        let walk = walk_node_tree(self.model, root, &mut self.seen, &mut self.cycles, &mut self.clamped);
+        let walk = walk_node_tree(self.model, root, &mut self.seen, &mut self.cycles, &mut self.clamped, self.b)?;
         if walk.has_error {
             return Ok(Err(walk.bad_offset));
         }

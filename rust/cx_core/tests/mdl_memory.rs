@@ -180,8 +180,8 @@ fn whatever_a_parse_takes_is_charged() {
     }
 }
 
-/// The table of the nodes seen, which is the same for every compiled file.
-const BESIDE: usize = 700 << 10;
+/// Two or three small things no file sizes.
+const BESIDE: usize = 1 << 10;
 
 #[test]
 fn a_thousand_flares_of_one_long_name_are_refused() {

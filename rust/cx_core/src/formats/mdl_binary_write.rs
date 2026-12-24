@@ -1383,6 +1383,7 @@ pub fn serialize_mdl(model: &MdlWriteModel) -> Result<Vec<u8>, MdlWriteError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formats::budget::Budget;
     use crate::formats::mdl_binary::{
         parse_mdl_wrapper, validate_anim, validate_controllers, walk_aabb_tree, walk_node_tree,
         PAYLOAD_AABB, PAYLOAD_ANIMMESH, PAYLOAD_DANGLY, PAYLOAD_EMITTER, PAYLOAD_LIGHT,
@@ -1674,10 +1675,11 @@ mod tests {
         let rdata = &bytes[M_WRAPPER + wrap.model_size as usize..];
         assert_eq!(rdata.len(), wrap.raw_size as usize);
 
+        let b = Budget::endless();
         let mut seen = SeenOffsets::new(1024);
         let mut cycles = 0;
         let mut clamped = 0;
-        let walk = walk_node_tree(mdata, wrap.root_off, &mut seen, &mut cycles, &mut clamped);
+        let walk = walk_node_tree(mdata, wrap.root_off, &mut seen, &mut cycles, &mut clamped, &b).unwrap();
         assert!(!walk.has_error);
         assert_eq!(cycles, 0);
         assert_eq!(clamped, 0);
@@ -1720,7 +1722,7 @@ mod tests {
         // Verify AABB tree walk.
         let aabb_at = walk.nodes[5].at as usize;
         let aabb_root = le_i32(mdata, aabb_at + 0x270);
-        let aabb_plan = walk_aabb_tree(mdata, aabb_root);
+        let aabb_plan = walk_aabb_tree(mdata, aabb_root, &b).unwrap();
         assert_eq!(aabb_plan.len(), 2);
         assert_eq!(aabb_plan[0].left, 1);
         assert_eq!(aabb_plan[0].right, -1);
@@ -1742,7 +1744,7 @@ mod tests {
         assert_eq!(aplan.ok, 1);
         assert_eq!(aplan.event_count, 1);
         assert_eq!(aplan.clamped, 0);
-        let awalk = walk_node_tree(mdata, aplan.root_at, &mut seen, &mut cycles, &mut clamped);
+        let awalk = walk_node_tree(mdata, aplan.root_at, &mut seen, &mut cycles, &mut clamped, &b).unwrap();
         assert!(!awalk.has_error);
         assert_eq!(awalk.nodes.len(), 1);
         let actls = validate_controllers(mdata, awalk.nodes[0].at as usize, &mut clamped);

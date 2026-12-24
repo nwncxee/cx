@@ -352,7 +352,7 @@ fn pool<const N: usize>(s: &[u8], at: Option<(usize, usize)>, verts: usize, b: &
 
 fn aabb(f: &mut File, at: usize) -> Result<List<AabbNode>, Stop> {
     let s = f.model;
-    let plan = walk_aabb_tree(s, int(s, at + 0x270));
+    let plan = walk_aabb_tree(s, int(s, at + 0x270), f.b)?;
     List::of(plan.iter().map(|p| {
         let at = p.at.max(0) as usize;
         AabbNode {

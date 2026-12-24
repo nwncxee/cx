@@ -315,13 +315,72 @@ fn events(n: usize) -> Vec<u8> {
     [&text("")[..], b"newanim a M\n", " event 1 a\n".repeat(n).as_bytes(), b"doneanim a M\n"].concat()
 }
 
+/// A compiled file: a plain root with these children, and behind it what `build` makes of the block.
+fn nodes_of(build: impl Fn(&mut Vec<u8>) -> Vec<i32>) -> Vec<u8> {
+    compiled(1, |m, n| {
+        let kids = build(m);
+        let list = m.len() as i32;
+        put(m, n + 0x48, list);
+        put(m, n + 0x4c, kids.len() as i32);
+        m.extend(kids.iter().flat_map(|k| k.to_le_bytes()));
+    })
+}
+
+/// `n` animations, the roots of which all have one list of `n` children, each of them the model's own root.
+fn one_list_of_children(n: usize) -> Vec<u8> {
+    compiled(1, |m, root| {
+        let kids = m.len();
+        m.extend(core::iter::repeat_n((root as i32).to_le_bytes(), n).flatten());
+        let first = m.len();
+        for i in 0..n {
+            let at = first + i * (0xc0 + 0x70);
+            m.resize(at + 0xc0 + 0x70, 0);
+            put(m, at + 0x48, at as i32 + 0xc0);
+            put(m, at + 0xc0 + 0x48, kids as i32);
+            put(m, at + 0xc0 + 0x4c, n as i32);
+        }
+        let list = m.len() as i32;
+        m.extend((0..n).flat_map(|i| ((first + i * (0xc0 + 0x70)) as i32).to_le_bytes()));
+        put(m, 0x78, list);
+        put(m, 0x7c, n as i32);
+    })
+}
+
+/// `n` walkmeshes that all have one tree of `n` nodes.
+fn one_walkmesh_tree(n: usize) -> Vec<u8> {
+    nodes_of(|m| {
+        let tree = m.len();
+        m.resize(tree + n * 0x28, 0);
+        for i in 1..n {
+            put(m, tree + (i - 1) / 2 * 0x28 + 0x18 + (i - 1) % 2 * 4, (tree + i * 0x28) as i32);
+        }
+        let first = m.len();
+        for i in 0..n {
+            let at = first + i * 0x2ac;
+            m.resize(at + 0x2ac, 0);
+            put(m, at + 0x6c, 0x221);
+            put(m, at + 0x270, tree as i32);
+        }
+        (0..n).map(|i| (first + i * 0x2ac) as i32).collect()
+    })
+}
+
+/// `n` nodes whose offsets want one seat of the table that knows them.
+fn far_apart(n: usize) -> Vec<u8> {
+    nodes_of(|m| {
+        let first = m.len();
+        m.resize(first + n * 1024, 0);
+        (0..n).map(|i| (first + i * 1024) as i32).collect()
+    })
+}
+
 /// Each search that looks through all of something the file repeats: twice as much of it is four times the steps, for
 /// they are counted where they are taken. What only grows with the file falls out of the difference.
 #[test]
 fn a_model_made_to_be_searched_is_refused() {
     const N: usize = if cfg!(miri) { 6 } else { 96 };
     type Make = fn(usize) -> Vec<u8>;
-    let searches: [(&str, Make, usize); 7] = [
+    let searches: [(&str, Make, usize); 10] = [
         ("faces that all turn away from the one large face that makes their normals", |n| {
             let small = "0 1 2 1\n".repeat(n - 1);
             part("trimesh", &alloc::format!(" verts 5\n{FLAT}999 0 0\n0 999 0\n faces {n}\n{small}0 4 3 1\n"))
@@ -339,6 +398,9 @@ fn a_model_made_to_be_searched_is_refused() {
             text(&(twins + "node dummy Twin2\n parent Root\nendnode\n" + &late))
         }, 1),
         ("events before one time", events, 1),
+        ("animations whose nodes share a list of children", one_list_of_children, 16),
+        ("walkmeshes that share a tree", one_walkmesh_tree, 80),
+        ("nodes that want one seat of the table of those seen", far_apart, 1),
     ];
     for (what, make, each) in searches {
         let more = steps_of(what, &make(2 * N)) - 2 * steps_of(what, &make(N));
