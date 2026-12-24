@@ -214,7 +214,11 @@ impl<S: Space> Arena<S> {
         let (min, max) = extent(positions);
         let bound = Bound::of_box(min, max);
         r.bound = Bound { radius: sqrt(dist2(bound.center, max)), ..bound };
-        self.book.enqueue_dyn_dirty(seat);
+        if !self.book.enqueue_dyn_dirty(seat) {
+            // too many moved this frame to list each: it goes with its store's spans
+            let (fmt, base, verts) = (r.fmt, r.base, r.verts);
+            self.verts[fmt as usize].touch(base, verts);
+        }
         true
     }
 }

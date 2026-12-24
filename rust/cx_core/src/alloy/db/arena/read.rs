@@ -53,7 +53,7 @@ pub struct Sums {
     pub parked: i32,
     pub over_released: i32,
     pub collisions: i32,
-    /// Moves dropped because too many ranges moved in one frame.
+    /// Moves past those a frame lists, which went with their store's spans.
     pub dyn_dropped: i32,
     /// Seats given up, each past its last generation, of [`super::MAX_RANGES`].
     pub retired: i32,

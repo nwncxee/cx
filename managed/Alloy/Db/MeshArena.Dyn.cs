@@ -23,7 +23,7 @@ public static unsafe partial class MeshArena
         if (s.DynUploads == 0 && s.DynDropped == 0 && s.Rebuilt == 0) return "";
         cxrs_arena_clear_moving_counts();
         return $", dynamic: {s.DynUploads} upload(s) / {s.DynBytes >> 10} KiB"
-             + (s.DynDropped == 0 ? "" : $", {s.DynDropped} DROPPED past the dirty cap (a frozen cloak)")
+             + (s.DynDropped == 0 ? "" : $", {s.DynDropped} past the list, sent in spans")
              + (s.Rebuilt == 0 ? "" : $", {s.Rebuilt} cached range(s) held another mesh and were rebuilt");
     }
 }
