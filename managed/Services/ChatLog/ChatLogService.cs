@@ -52,6 +52,14 @@ public sealed unsafe class ChatLogService : IExtenderService
         public long Faults;
 
         public string LastLogsDir = "";
+        public string LastCustomDir = "";
+        /// <summary>Ask the search thread whether the player's own logs folder works; <see cref="AnnounceDir"/> also
+        /// says so when it does.</summary>
+        public volatile bool PendingDirCheck;
+        public volatile bool AnnounceDir;
+        public int Copying;
+        /// <summary>A line for the player from a background thread, shown by the next frame in a module.</summary>
+        public string? PlayerLine;
         public bool WasInModule;
         public string LastServer = "";
         public string LastChar = "";
@@ -87,6 +95,7 @@ public sealed unsafe class ChatLogService : IExtenderService
 
         ChatLogKnobs.Callbacks.OnOpenRequested = RequestOpen;
         ChatLogKnobs.Callbacks.OnOpenFolderRequested = OpenLogsFolder;
+        ChatLogKnobs.Callbacks.OnCopyRequested = CopyExistingLogs;
         ChatLogKnobs.Callbacks.OnConfigChanged = SyncConfig;
         ChatLogKnobs.Key.Changed = UpdateKeybind;
 
@@ -110,6 +119,7 @@ public sealed unsafe class ChatLogService : IExtenderService
             HandleLogsCommand,
             exempt: false);
 
+        _s.LastCustomDir = ChatLogKnobs.Dir.V;
         SyncConfig();
 
         if (EngineLink.InClient())
@@ -140,7 +150,12 @@ public sealed unsafe class ChatLogService : IExtenderService
             "flat" => 2,
             _ => 0,
         };
-        byte split = ChatLogKnobs.Split.V == "daily" ? (byte)1 : (byte)0;
+        byte split = ChatLogKnobs.Split.V switch
+        {
+            "daily" => 1,
+            "daily_all" => 2,
+            _ => 0,
+        };
         var cfg = new RustChatLogConfig
         {
             Enabled = ChatLogKnobs.Enabled.V ? (byte)1 : (byte)0,
@@ -152,7 +167,58 @@ public sealed unsafe class ChatLogService : IExtenderService
             KeepDays = (uint)Math.Max(0, ChatLogKnobs.KeepDays.V),
             MaxTotalMb = (uint)Math.Max(0, ChatLogKnobs.MaxTotalMb.V),
         };
-        RustHost.ChatLogConfigure(dir, cfg);
+        string custom = ChatLogKnobs.Dir.V;
+        RustHost.ChatLogConfigure(dir, custom, cfg);
+        if (string.Equals(custom, _s.LastCustomDir, StringComparison.Ordinal)) return;
+        _s.LastCustomDir = custom;
+        _s.AnnounceDir = true;
+        _s.PendingDirCheck = true;
+        _s.PendingScan = true;
+        _s.SearchWake.Set();
+    }
+
+    /// <summary>What the player reads about their own logs folder; null when there is nothing to say.</summary>
+    internal static string? DirLine(ChatLogDirState state, bool announce) => state switch
+    {
+        ChatLogDirState.NotAbsolute => "Chat logs: the folder in \"Save logs to folder\" is not a full path. Logs go to the game's logs folder.",
+        ChatLogDirState.Unavailable => "Chat logs: your logs folder cannot be written to right now. Logs go to the game's logs folder.",
+        ChatLogDirState.Ready when announce => "Chat logs are now saved to your folder. \"Copy existing logs there\" brings the older ones over.",
+        ChatLogDirState.Unset when announce => "Chat logs are now saved to the game's logs folder.",
+        _ => null,
+    };
+
+    /// <summary>What the player reads once their logs are copied.</summary>
+    internal static string CopyLine(bool ran, in RustChatLogCopyResult r)
+    {
+        if (!ran) return "Chat logs: set \"Save logs to folder\" to a folder that can be written to, then copy again.";
+        string failed = r.Failed > 0 ? $", {r.Failed} could not be copied" : "";
+        return $"Chat logs: {r.Copied} file(s) copied, {r.AlreadyThere} already there{failed}.";
+    }
+
+    private static void CopyExistingLogs()
+    {
+        if (Interlocked.Exchange(ref _s.Copying, 1) != 0) return;
+        var t = new Thread(static () =>
+        {
+            try
+            {
+                bool ran = RustHost.ChatLogCopyExisting(out RustChatLogCopyResult r);
+                Volatile.Write(ref _s.PlayerLine, CopyLine(ran, r));
+                _s.PendingScan = true;
+                _s.SearchWake.Set();
+            }
+            catch (Exception ex)
+            {
+                try { _s.Log?.Info($"ChatLogService: copy fault ({ex.GetType().Name})"); } catch { }
+            }
+            finally { Volatile.Write(ref _s.Copying, 0); }
+        })
+        {
+            IsBackground = true,
+            Name = "cx-chatlog-copy",
+            Priority = ThreadPriority.BelowNormal,
+        };
+        t.Start();
     }
 
     private static void UpdateKeybind()
@@ -266,7 +332,7 @@ public sealed unsafe class ChatLogService : IExtenderService
 
     internal static void OpenLogsFolder()
     {
-        string dir = Path.Combine(UserFolders.Logs, "chat", "legacy");
+        string dir = Path.Combine(RustHost.ChatLogCurrentLogsDir(), "chat", "legacy");
         try { Directory.CreateDirectory(dir); } catch { }
         _ = SelectableText.Copy(dir);
 
@@ -383,6 +449,14 @@ public sealed unsafe class ChatLogService : IExtenderService
             if (_s.Stop) break;
             try
             {
+                if (_s.PendingDirCheck)
+                {
+                    _s.PendingDirCheck = false;
+                    bool announce = _s.AnnounceDir;
+                    _s.AnnounceDir = false;
+                    if (DirLine(RustHost.ChatLogCustomDirState(), announce) is { } line)
+                        Volatile.Write(ref _s.PlayerLine, line);
+                }
                 if (_s.PendingScan)
                 {
                     _s.PendingScan = false;
@@ -452,6 +526,11 @@ public sealed unsafe class ChatLogService : IExtenderService
             _s.LastAreaNameLen = 0;
             _s.NextIdentityPollTick = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
             RustHost.ChatLogSessionBegin(_s.LastServer, _s.LastChar, RustChatLogStamp.Now());
+            if (ChatLogKnobs.Dir.V.Length > 0 && ChatLogKnobs.Enabled.V)
+            {
+                _s.PendingDirCheck = true;
+                _s.SearchWake.Set();
+            }
         }
         else if (!inModule && _s.WasInModule)
         {
@@ -476,23 +555,19 @@ public sealed unsafe class ChatLogService : IExtenderService
                 if (!string.Equals(srv, _s.LastServer, StringComparison.Ordinal)
                     || !string.Equals(chr, _s.LastChar, StringComparison.Ordinal))
                 {
-                    bool charSwitched = _s.LastChar.Length > 0 && chr.Length > 0
-                        && !string.Equals(chr, _s.LastChar, StringComparison.Ordinal);
+                    // A server may rename a character at any time (a public descriptor), so a new name is never a
+                    // new session: playing another character means leaving the module first.
                     _s.LastServer = srv;
                     _s.LastChar = chr;
-                    if (charSwitched)
-                    {
-                        RustHost.ChatLogSessionEnd(RustChatLogStamp.Now());
-                        RustHost.ChatLogSessionBegin(srv, chr, RustChatLogStamp.Now());
-                    }
-                    else
-                    {
-                        RustHost.ChatLogSessionIdentity(srv, chr);
-                    }
+                    RustHost.ChatLogSessionIdentity(srv, chr);
                 }
             }
             if (ChatLogKnobs.Areas.V) PollAreaChange();
         }
+
+        if (GameGate.InGame && Volatile.Read(ref _s.PlayerLine) != null
+            && Interlocked.Exchange(ref _s.PlayerLine, null) is { } said)
+            Notice.Show(_s.Log, said);
 
         if (_s.OpenWanted)
         {

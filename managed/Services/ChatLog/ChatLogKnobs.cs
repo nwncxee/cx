@@ -12,6 +12,7 @@ internal static class ChatLogKnobs
     {
         public Action? OnOpenRequested;
         public Action? OnOpenFolderRequested;
+        public Action? OnCopyRequested;
         public Action? OnConfigChanged;
     }
 
@@ -19,8 +20,8 @@ internal static class ChatLogKnobs
 
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Combat, Areas, AboveNui;
-    internal static readonly KnobButton OpenBrowser, OpenFolder;
-    internal static readonly Knob<string> Key, Layout, Split;
+    internal static readonly KnobButton OpenBrowser, OpenFolder, CopyExisting;
+    internal static readonly Knob<string> Key, Layout, Split, Dir;
     internal static readonly Knob<int> MaxMb, KeepDays, MaxTotalMb;
     internal static readonly Knob<float> Scale, Opacity;
     internal static readonly WindowPlacement Placement;
@@ -39,6 +40,12 @@ internal static class ChatLogKnobs
             help: "Opens the in-game chat log browser to search, filter, and copy live or archived sessions.");
         OpenFolder = G.Button("folder", "Open Logs Folder", () => Callbacks.OnOpenFolderRequested?.Invoke(), Tier.User,
             help: "Opens your chat logs folder in your file manager and copies its path to the clipboard.");
+        Dir = G.Text("dir", "Save logs to folder", "",
+            help: "Full path of a folder of your own for chat logs, for example D:\\NWN Logs. The log browser reads that folder too. Empty, or reset with the dot next to it, uses the game's logs folder, which also takes over while yours cannot be written to.",
+            changed: NotifyConfigChanged);
+        CopyExisting = G.Button("copyold", "Copy existing logs there", () => Callbacks.OnCopyRequested?.Invoke(), Tier.User,
+            help: "Copies the chat logs in the game's logs folder into the folder above, so the log browser shows them. The originals stay where they are, and logs already copied are skipped.");
+        CopyExisting.Enabled = static () => Dir!.V.Length > 0;
         Key = G.KeyBind("key", "Log Browser hotkey",
             help: "Key or modifier chord to open or close the in-game chat log browser (works with vanilla chat too).",
             changed: NotifyConfigChanged, chords: true);
@@ -46,9 +53,9 @@ internal static class ChatLogKnobs
             new[] { "By server", "By server & character", "Flat" },
             help: "How rotated session log files are organized inside the chat logs folder.",
             changed: NotifyConfigChanged);
-        Split = G.Dropdown("split", "New file per", new[] { "session", "daily" }, "session",
-            new[] { "Session", "Day" },
-            help: "Starts a fresh log file on each login or character switch, or appends same-day relogs into one daily file.",
+        Split = G.Dropdown("split", "New file per", new[] { "session", "daily", "daily_all" }, "session",
+            new[] { "Session", "Day", "Day, all characters" },
+            help: "Session starts a file at each login. Day keeps one file per character and day. Day, all characters keeps one file per server and day whatever your character is called, and notes the name at each login.",
             changed: NotifyConfigChanged);
         Combat = G.Toggle("combat", "Log combat & feedback", true,
             help: "Includes combat rolls and system feedback lines in saved log files. Turn off for RP-only files.",

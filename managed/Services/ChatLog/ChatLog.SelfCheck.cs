@@ -31,7 +31,7 @@ internal static class ChatLogSelfCheck
                 KeepDays = 0,
                 MaxTotalMb = 0,
             };
-            RustHost.ChatLogConfigure(tempDir, cfg);
+            RustHost.ChatLogConfigure(tempDir, "", cfg);
 
             var t0 = new RustChatLogStamp
             {
@@ -192,6 +192,7 @@ internal static class ChatLogSelfCheck
             searched = RustHost.ChatLogSessionsSnapshot();
 
             TestWindow(check, searched);
+            TestCustomFolder(check, tempDir, cfg);
         }
         finally
         {
@@ -199,6 +200,35 @@ internal static class ChatLogSelfCheck
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
         log.Info(check.Ok ? "ChatLogService.SelfCheck: passed" : "ChatLogService.SelfCheck: FAILED");
+    }
+
+    /// <summary>The player's own logs folder through the bridge: its state, the folder in use, and the copy.</summary>
+    private static void TestCustomFolder(Checker check, string tempDir, in RustChatLogConfig cfg)
+    {
+        check.Expect(RustHost.ChatLogCustomDirState() == ChatLogDirState.Unset && RustHost.ChatLogCurrentLogsDir() == tempDir,
+            "with no folder of their own the game's logs folder is in use");
+        check.Expect(!RustHost.ChatLogCopyExisting(out RustChatLogCopyResult none) && none.Copied == 0, "nothing is copied without a folder");
+
+        RustHost.ChatLogConfigure(tempDir, "NWN Logs", cfg);
+        check.Expect(RustHost.ChatLogCustomDirState() == ChatLogDirState.NotAbsolute && RustHost.ChatLogCurrentLogsDir() == tempDir,
+            "a path that is not absolute is refused and the game's folder stays in use");
+
+        string own = Path.Combine(tempDir, "Moje Łogi");
+        RustHost.ChatLogConfigure(tempDir, "\"" + own + "\"", cfg);
+        check.Expect(RustHost.ChatLogCustomDirState() == ChatLogDirState.Ready && RustHost.ChatLogCurrentLogsDir() == own,
+            "a quoted absolute path with a non-ASCII name is made and used");
+        bool ran = RustHost.ChatLogCopyExisting(out RustChatLogCopyResult first);
+        bool again = RustHost.ChatLogCopyExisting(out RustChatLogCopyResult second);
+        int copied = Directory.GetFiles(own, "*.txt", SearchOption.AllDirectories).Length;
+        check.Expect(ran && first.Copied == 4 && first.Failed == 0 && copied == 4, $"both sessions are copied in both formats ({first.Copied}, on disk {copied})");
+        check.Expect(again && second.Copied == 0 && second.AlreadyThere == 4, $"a second copy adds nothing ({second.Copied}, {second.AlreadyThere})");
+        _ = RustHost.ChatLogScanSessions();
+        check.Expect(RustHost.ChatLogSessionsSnapshot().Count == 3, "the browser lists the copied sessions from the new folder");
+
+        check.Expect(ChatLogService.DirLine(ChatLogDirState.Ready, announce: false) == null
+            && ChatLogService.DirLine(ChatLogDirState.Unavailable, announce: false) != null
+            && ChatLogService.CopyLine(true, new RustChatLogCopyResult { Copied = 3, Failed = 1 }).Contains("1 could not be copied", StringComparison.Ordinal),
+            "a login speaks up only about a folder that fails, and a copy reports its failures");
     }
 
     private static void TestWindow(Checker check, List<ChatLogSessionEntry> sessions)

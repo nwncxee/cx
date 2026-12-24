@@ -38,13 +38,24 @@ internal struct RustChatLogConfig
 {
     public byte Enabled;      // 0/1
     public byte Layout;       // 0=server, 1=server_char, 2=flat
-    public byte Split;        // 0=session, 1=daily
+    public byte Split;        // 0=session, 1=daily, 2=daily for all characters
     public byte Combat;       // 0/1
     public byte Areas;        // 0/1
     public uint MaxMb;        // 0=unlimited, 1..=512 (default 512)
     public uint KeepDays;     // 0=forever
     public uint MaxTotalMb;   // 0=unlimited
 }
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustChatLogCopyResult
+{
+    public uint Copied;
+    public uint AlreadyThere;
+    public uint Failed;
+}
+
+/// <summary>What the player's own logs folder is good for, as Rust's <c>CUSTOM_DIR_*</c>.</summary>
+internal enum ChatLogDirState : byte { Unset = 0, Ready = 1, NotAbsolute = 2, Unavailable = 3 }
 
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustChatLogSessionInfo
@@ -105,7 +116,17 @@ internal sealed class ChatLogSessionEntry
 public static unsafe partial class RustHost
 {
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_chatlog_configure(byte* logsDir, nuint logsDirLen, RustChatLogConfig* cfg);
+    private static extern void cxrs_chatlog_configure(
+        byte* logsDir, nuint logsDirLen, byte* customDir, nuint customDirLen, RustChatLogConfig* cfg);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_chatlog_custom_dir_state();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_chatlog_current_logs_dir(byte* outBuf, nuint cap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_chatlog_copy_existing(RustChatLogCopyResult* outResult);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_chatlog_session_begin(byte* server, nuint serverLen, byte* ch, nuint chLen, RustChatLogStamp* stamp);
@@ -192,12 +213,38 @@ public static unsafe partial class RustHost
     private static byte[] EncodeUtf8(string? s)
         => string.IsNullOrEmpty(s) ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(s);
 
-    internal static void ChatLogConfigure(string logsDir, in RustChatLogConfig cfg)
+    internal static void ChatLogConfigure(string logsDir, string customDir, in RustChatLogConfig cfg)
     {
         byte[] dir = EncodeUtf8(logsDir);
+        byte[] custom = EncodeUtf8(customDir);
         RustChatLogConfig local = cfg;
         fixed (byte* dp = dir)
-            cxrs_chatlog_configure(dp, (nuint)dir.Length, &local);
+        fixed (byte* cp = custom)
+            cxrs_chatlog_configure(dp, (nuint)dir.Length, cp, (nuint)custom.Length, &local);
+    }
+
+    /// <summary>Whether the player's own logs folder is usable. Touches the disk.</summary>
+    internal static ChatLogDirState ChatLogCustomDirState() => (ChatLogDirState)cxrs_chatlog_custom_dir_state();
+
+    /// <summary>The logs folder in use now: the player's own while it can be written to, else the game's.
+    /// Touches the disk.</summary>
+    internal static string ChatLogCurrentLogsDir()
+    {
+        byte[] buf = new byte[4096];
+        nuint got;
+        fixed (byte* bp = buf)
+            got = cxrs_chatlog_current_logs_dir(bp, (nuint)buf.Length);
+        return got > (nuint)buf.Length ? "" : Encoding.UTF8.GetString(buf, 0, (int)got);
+    }
+
+    /// <summary>Copy the game's chat logs into the player's own folder; false when there is no usable one to copy
+    /// to. Slow: never on the main thread.</summary>
+    internal static bool ChatLogCopyExisting(out RustChatLogCopyResult result)
+    {
+        RustChatLogCopyResult r = default;
+        bool ok = cxrs_chatlog_copy_existing(&r) != 0;
+        result = r;
+        return ok;
     }
 
     internal static void ChatLogSessionBegin(string server, string character, in RustChatLogStamp stamp)

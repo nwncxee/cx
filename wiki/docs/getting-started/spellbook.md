@@ -38,7 +38,7 @@ The **Quickcast** widget is a floating HUD panel that lists your currently casta
 
 - **Hotkey / mouse chord:** Bind **Toggle Quickcast** (`spellbook.qckey`) under **`/settings` → Interface → Spellbook** to any key or modifier+mouse chord (for example `Shift+Q` or `Mouse4`).
 - **Chat command:** Type `/quickcast` (or `/qc`) in chat (requires `general.commands`).
-- **Right-click a spell** in Quickcast to cast, cast on self, examine, add it to a Spell Radial page or a buff sequence, or **Hide from Quickcast** (per-character exclusions are great for hiding spells you never cast in combat).
+- **Right-click a spell** in Quickcast to cast, cast on self, examine, add it to a Spell Radial page or a buff sequence, or **Hide from Quickcast** (per-character exclusions are great for hiding spells you never cast in combat). With metamagic feats this hides only the version you clicked, so you can hide Haste and keep extended Haste. **Hide All Versions from Quickcast** hides the spell in every form. To bring a hidden spell back, show excluded spells from the window's right-click menu, then right-click the spell.
 - **Right-click to cast on yourself:** turn on **Right-click casts on self** (`spellbook.qcrightself`, also in the Quickcast window's right-click menu) and a right-click on a spell casts it on you at once, with no trip to your character. **Shift+right-click** opens the spell's menu instead. A hostile spell that cannot target its caster still opens the menu, and a spell with sub-spells asks which one first.
 - **Right-click the Quickcast window** to toggle **Lock Quickcast** (prevents accidental dragging or closing), switch between **Compact Icon Grid** and **List View**, show/hide expended or excluded spells, or adjust background opacity (`0%`–`100%`).
 

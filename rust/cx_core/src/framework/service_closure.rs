@@ -2004,6 +2004,47 @@ pub fn spell_encode_exclusions(ids: &[u32]) -> Vec<u8> {
     out
 }
 
+/// The forms a spell can be readied in: unmodified, then NWN's six single metamagic bits.
+pub const SPELL_FORMS: [u8; 7] = [0, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20];
+
+const EXCLUSION_FORM_MARK: u32 = 0x4000_0000;
+const EXCLUSION_ID_MASK: u32 = 0x00FF_FFFF;
+
+/// The exclusion list entry that hides one form of `spell_id`. A bare spell ID, the only entry older builds wrote,
+/// hides every form.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub const fn spell_exclusion_form_key(spell_id: u32, meta: u8) -> u32 {
+    if spell_id > EXCLUSION_ID_MASK {
+        return spell_id;
+    }
+    EXCLUSION_FORM_MARK | ((meta & 0x3F) as u32) << 24 | spell_id
+}
+
+/// The exclusion list after the player hides or shows `spell_id`: every form of it when `whole`, else the form
+/// `meta` alone, the other forms staying as they were.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn spell_exclusion_toggle(ids: &[u32], spell_id: u32, meta: u8, whole: bool) -> Vec<u32> {
+    let bare = ids.contains(&spell_id);
+    let mut hidden = SPELL_FORMS.map(|m| bare || ids.contains(&spell_exclusion_form_key(spell_id, m)));
+    match SPELL_FORMS.iter().position(|&m| m == meta) {
+        Some(at) if !whole => hidden[at] = !hidden[at],
+        _ => hidden = [!hidden.iter().all(|&h| h); SPELL_FORMS.len()],
+    }
+
+    let mut out: Vec<u32> = ids.to_vec();
+    out.retain(|&id| id != spell_id && SPELL_FORMS.iter().all(|&m| id != spell_exclusion_form_key(spell_id, m)));
+    if hidden.iter().all(|&h| h) {
+        out.push(spell_id);
+    } else {
+        for (&m, _) in SPELL_FORMS.iter().zip(hidden).filter(|&(_, h)| h) {
+            out.push(spell_exclusion_form_key(spell_id, m));
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// FNV-1a 32-bit hash over UTF-16 code units (`SpellbookStore.Fnv1aHex`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn spell_fnv1a_utf16(chars: &[u16]) -> u32 {
@@ -2585,6 +2626,25 @@ mod tests {
         let en = spell_decode_exclusions(b"42, 7, 42, bad, 19", &mut ex);
         assert_eq!(&ex[..en], &[7, 19, 42]);
         assert_eq!(spell_encode_exclusions(&[42, 7, 42, 19]), b"7,19,42");
+
+        // Hiding extended Haste (78) leaves plain Haste shown, and showing it again leaves nothing behind.
+        let (plain, ext) = (spell_exclusion_form_key(78, 0), spell_exclusion_form_key(78, 2));
+        assert_eq!((plain, ext), (0x4000_004E, 0x4200_004E));
+        let one = spell_exclusion_toggle(&[7], 78, 2, false);
+        assert_eq!(one, [7, ext]);
+        assert_eq!(spell_exclusion_toggle(&one, 78, 2, false), [7]);
+        // An older build's bare entry hides every form; showing one keeps the other six hidden.
+        let six = spell_exclusion_toggle(&[7, 78], 78, 2, false);
+        assert_eq!(six.len(), 7);
+        assert!(six.contains(&plain) && !six.contains(&ext) && !six.contains(&78));
+        // Hiding the last shown form is the bare entry again, and so is hiding all from any mix.
+        assert_eq!(spell_exclusion_toggle(&six, 78, 2, false), [7, 78]);
+        assert_eq!(spell_exclusion_toggle(&one, 78, 0, true), [7, 78]);
+        assert_eq!(spell_exclusion_toggle(&[7, 78], 78, 0, true), [7]);
+        // The entries survive the stored text.
+        let mut back = [0u32; 8];
+        let n = spell_decode_exclusions(&spell_encode_exclusions(&six), &mut back);
+        assert_eq!(back[..n], six);
 
         let mut ring = FpsSampleRing::new();
         for i in 0..45u64 {

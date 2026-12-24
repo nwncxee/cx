@@ -15,8 +15,8 @@ use alloc::vec::Vec;
 use cx_core::services::chatlog::{
     CH_AREA, CH_COMBAT, CH_FEEDBACK, LogLayout, LogSplit, ParsedHeader, ParsedLine,
     PruneCandidate, Stamp, build_context_rows, build_session_rel_path, channel_tag,
-    format_cx_area, format_cx_header, format_cx_line, format_cx_resume, format_hms,
-    format_legacy_line, parse_cx_header, parse_cx_portrait_token, parse_log_buffer,
+    copy_candidate_rel, format_cx_area, format_cx_header, format_cx_line, format_cx_resume, format_hms,
+    format_legacy_line, normalize_log_dir, parse_cx_header, parse_cx_portrait_token, parse_log_buffer,
     select_pruned_sessions, should_roll_size, strip_color_tokens,
 };
 use regex::{Regex, RegexBuilder};
@@ -99,6 +99,35 @@ const OS_EEXIST_LINUX: i32 = 17;
 const OS_ERROR_FILE_EXISTS_WIN: i32 = 80;
 
 const LEGACY_PREFIX: &[u8] = b"[CHAT WINDOW TEXT] [";
+
+/// The two trees a session is written to, under the logs folder; a session has the same relative path in both.
+const CX_TREE: &str = "chat/cx";
+const LEGACY_TREE: &str = "chat/legacy";
+const COMPARE_CHUNK: usize = 256 * 1024;
+
+/// What the player's own logs folder is good for (`custom_dir_state`).
+pub const CUSTOM_DIR_UNSET: u8 = 0;
+pub const CUSTOM_DIR_READY: u8 = 1;
+pub const CUSTOM_DIR_NOT_ABSOLUTE: u8 = 2;
+pub const CUSTOM_DIR_UNAVAILABLE: u8 = 3;
+
+/// What `copy_existing_logs` did, counted in files.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChatLogCopyResult {
+    pub copied: u32,
+    pub already_there: u32,
+    pub failed: u32,
+}
+
+/// The player's own logs folder, as typed and as checked.
+struct CustomDir {
+    raw: String,
+    /// The folder `raw` names; empty when it is blank or not an absolute path.
+    path: String,
+    /// Whether a write was tried there since it was set or since the last login; `None` before the first.
+    writable: Option<bool>,
+}
 
 #[inline]
 fn is_exists_err(err: i32) -> bool {
@@ -194,6 +223,7 @@ enum PendingEvent {
 #[derive(Clone)]
 struct WriterSnapshot {
     session_seq: u64,
+    /// The logs folder this flush writes to.
     logs_dir: String,
     layout: u8,
     split: u8,
@@ -218,6 +248,8 @@ struct WriterSnapshot {
 
 struct ActiveWriter {
     active: bool,
+    /// The logs folder the open files are in; empty before the first is opened.
+    open_dir: String,
     session_seq: u64,
     server: String,
     character: String,
@@ -244,6 +276,7 @@ impl ActiveWriter {
     const fn new() -> Self {
         Self {
             active: false,
+            open_dir: String::new(),
             session_seq: 0,
             server: String::new(),
             character: String::new(),
@@ -347,7 +380,9 @@ struct ViewEntry {
 }
 
 struct ChatLogHostState {
+    /// The game's own logs folder.
     logs_dir: String,
+    custom: CustomDir,
     cfg: ChatLogConfig,
     writer: ActiveWriter,
     // Live session in-memory buffer (always id = 0).
@@ -386,6 +421,11 @@ impl ChatLogHostState {
     const fn new() -> Self {
         Self {
             logs_dir: String::new(),
+            custom: CustomDir {
+                raw: String::new(),
+                path: String::new(),
+                writable: None,
+            },
             cfg: ChatLogConfig {
                 enabled: 0,
                 layout: 0,
@@ -745,6 +785,101 @@ fn ensure_parent_dir(path: &str) {
     }
 }
 
+/// The logs folder in use now: the player's own while it can be written to, else the game's.
+fn resolve_logs_dir() -> String {
+    let (default_dir, custom, known) = {
+        let st = CHATLOG_STATE.lock();
+        (st.logs_dir.clone(), st.custom.path.clone(), st.custom.writable)
+    };
+    if custom.is_empty() {
+        return default_dir;
+    }
+    // A folder that passed can still go away with its drive, so its presence is asked for every time.
+    let usable = known != Some(false) && fs_os::create_dir_all(&join_path(&custom, CX_TREE));
+    if known.is_some() {
+        return if usable { custom } else { default_dir };
+    }
+    let writable = usable && can_write_in(&custom);
+    let mut st = CHATLOG_STATE.lock();
+    if st.custom.path == custom && st.custom.writable.is_none() {
+        st.custom.writable = Some(writable);
+        drop(st);
+        if !writable {
+            crate::runtime::log::global_info(
+                "[chatlog] the custom logs folder cannot be written to; using the game's logs folder",
+            );
+        }
+    }
+    if writable { custom } else { default_dir }
+}
+
+fn can_write_in(dir: &str) -> bool {
+    let probe = join_path(dir, &format!("chat/.cx-write-test-{}", clock::monotonic_ticks()));
+    fs_os::create_file_private_new(&probe, b"cx").is_ok() && fs_os::remove_file(&probe).is_ok()
+}
+
+/// Whether `whole` begins with every byte of `prefix`, so a copy that was appended to since still counts as one.
+fn file_starts_with(whole: &str, prefix: &str) -> bool {
+    let (Some((_, whole_len)), Some((_, len))) = (fs_os::file_stat(whole), fs_os::file_stat(prefix)) else {
+        return false;
+    };
+    if whole_len < len {
+        return false;
+    }
+    let mut at = 0u64;
+    while at < len {
+        let want = (len - at).min(COMPARE_CHUNK as u64) as usize;
+        let (Some(a), Some(b)) = (
+            fs_os::read_file_range(prefix, at, want),
+            fs_os::read_file_range(whole, at, want),
+        ) else {
+            return false;
+        };
+        if a.is_empty() || a != b {
+            return false;
+        }
+        at += a.len() as u64;
+    }
+    true
+}
+
+/// Copy one session's files (`rel` in each tree of `from` that has it) into `to`, both under the first name
+/// that is free or already holds them.
+fn copy_session(from: &str, to: &str, rel: &str, out: &mut ChatLogCopyResult) {
+    let trees: Vec<(&str, String)> = [CX_TREE, LEGACY_TREE]
+        .into_iter()
+        .map(|t| (t, join_path(&join_path(from, t), rel)))
+        .filter(|(_, src)| fs_os::file_stat(src).is_some())
+        .collect();
+    for n in 0..=MAX_COLLISION_IDX {
+        let name = copy_candidate_rel(rel, n);
+        let targets: Vec<(&str, String, bool)> = trees
+            .iter()
+            .map(|(t, src)| {
+                let dst = join_path(&join_path(to, t), &name);
+                let taken = fs_os::path_exists(&dst);
+                (src.as_str(), dst, taken)
+            })
+            .collect();
+        if targets.iter().any(|(src, dst, taken)| *taken && !file_starts_with(dst, src)) {
+            continue;
+        }
+        for (src, dst, taken) in &targets {
+            if *taken {
+                out.already_there += 1;
+                continue;
+            }
+            ensure_parent_dir(dst);
+            match fs_os::copy_file_new(src, dst) {
+                Ok(()) => out.copied += 1,
+                Err(_) => out.failed += 1,
+            }
+        }
+        return;
+    }
+    out.failed += trees.len() as u32;
+}
+
 fn open_session_pair(
     cx_root: &str,
     legacy_root: &str,
@@ -752,10 +887,16 @@ fn open_session_pair(
 ) -> bool {
     let layout = LogLayout::from_u8(snap.layout);
     let split = LogSplit::from_u8(snap.split);
-    let hdr = format_cx_header(&snap.start_stamp, &snap.server, &snap.character);
+    // A file every character shares names each one on its own line instead of in the header.
+    let shared = split == LogSplit::DailyAll;
+    let mut hdr = format_cx_header(&snap.start_stamp, &snap.server, if shared { "" } else { &snap.character });
+    let resume = format_cx_resume(&snap.start_stamp, if shared { &snap.character } else { "" });
+    if shared {
+        hdr.push_str(&resume);
+    }
 
     // Daily split (part 1): append/resume existing file if present.
-    if split == LogSplit::Daily && snap.part_num == 1 {
+    if split.is_daily() && snap.part_num == 1 {
         let rel = build_session_rel_path(layout, split, &snap.start_stamp, &snap.server, &snap.character, 1, 0);
         let cx_path = join_path(cx_root, &rel);
         let legacy_path = join_path(legacy_root, &rel);
@@ -765,7 +906,6 @@ fn open_session_pair(
         if let Some((_, sz)) = fs_os::file_stat(&cx_path)
             && sz > 0
         {
-            let resume = format_cx_resume(&snap.start_stamp);
             if !fs_os::append_file_private(&cx_path, resume.as_bytes()) {
                 return false;
             }
@@ -789,7 +929,6 @@ fn open_session_pair(
                 return true;
             }
             Err(e) if is_exists_err(e) => {
-                let resume = format_cx_resume(&snap.start_stamp);
                 if !fs_os::append_file_private(&cx_path, resume.as_bytes()) {
                     return false;
                 }
@@ -875,8 +1014,8 @@ fn write_batch_to_disk(snap: &mut WriterSnapshot, batch: &[PendingEvent]) -> u32
     if batch.is_empty() || snap.logs_dir.is_empty() {
         return 0;
     }
-    let cx_root = join_path(&snap.logs_dir, "chat/cx");
-    let legacy_root = join_path(&snap.logs_dir, "chat/legacy");
+    let cx_root = join_path(&snap.logs_dir, CX_TREE);
+    let legacy_root = join_path(&snap.logs_dir, LEGACY_TREE);
     if !snap.files_opened && !open_session_pair(&cx_root, &legacy_root, snap) {
         return 0;
     }
@@ -993,8 +1132,8 @@ fn prune_expired_sessions(
     if logs_dir.is_empty() || (keep_days == 0 && max_total_mb == 0) {
         return;
     }
-    let cx_root = join_path(logs_dir, "chat/cx");
-    let legacy_root = join_path(logs_dir, "chat/legacy");
+    let cx_root = join_path(logs_dir, CX_TREE);
+    let legacy_root = join_path(logs_dir, LEGACY_TREE);
     let files = walk_txt_files(&cx_root);
     if files.is_empty() {
         return;
@@ -1089,10 +1228,70 @@ fn estimate_lines(sample: &[u8], size_bytes: u64, is_cx: bool) -> u32 {
 // Public host API
 // ============================================================================
 
-pub fn configure(logs_dir: &str, cfg: ChatLogConfig) {
+/// Set the game's logs folder, the player's own (blank for none) and the settings. A new folder takes over at the
+/// next flush, a session already being written included.
+pub fn configure(logs_dir: &str, custom_dir: &str, cfg: ChatLogConfig) {
     let mut st = CHATLOG_STATE.lock();
     st.logs_dir = String::from(logs_dir.trim_end_matches(|c| c == '/' || c == '\\'));
+    if st.custom.raw != custom_dir {
+        st.custom = CustomDir {
+            raw: String::from(custom_dir),
+            path: normalize_log_dir(custom_dir, cfg!(target_os = "windows")).unwrap_or_default(),
+            writable: None,
+        };
+    }
     st.cfg = cfg;
+}
+
+/// Whether the player's own logs folder is set and usable (`CUSTOM_DIR_*`). Touches the disk.
+pub fn custom_dir_state() -> u8 {
+    let (blank, path) = {
+        let st = CHATLOG_STATE.lock();
+        (st.custom.raw.trim().is_empty(), st.custom.path.clone())
+    };
+    if blank {
+        CUSTOM_DIR_UNSET
+    } else if path.is_empty() {
+        CUSTOM_DIR_NOT_ABSOLUTE
+    } else if resolve_logs_dir() == path {
+        CUSTOM_DIR_READY
+    } else {
+        CUSTOM_DIR_UNAVAILABLE
+    }
+}
+
+/// The logs folder in use now. Touches the disk.
+pub fn current_logs_dir() -> String {
+    resolve_logs_dir()
+}
+
+/// Copy every session in the game's logs folder into the player's own, leaving the originals; run again, it copies
+/// only what is new. `None` when the player's folder is not set, not usable, or the game's own. Slow: call it off
+/// the main thread.
+pub fn copy_existing_logs() -> Option<ChatLogCopyResult> {
+    if custom_dir_state() != CUSTOM_DIR_READY {
+        return None;
+    }
+    let (from, to) = {
+        let st = CHATLOG_STATE.lock();
+        (st.logs_dir.clone(), st.custom.path.clone())
+    };
+    if from.is_empty() || fs_os::canonicalize_dir(&from) == fs_os::canonicalize_dir(&to) {
+        return None;
+    }
+    let mut rels = BTreeSet::new();
+    for tree in [CX_TREE, LEGACY_TREE] {
+        rels.extend(walk_txt_files(&join_path(&from, tree)).into_iter().map(|f| f.rel_path));
+    }
+    let mut out = ChatLogCopyResult::default();
+    for rel in &rels {
+        copy_session(&from, &to, rel, &mut out);
+    }
+    crate::runtime::log::global_info(&format!(
+        "[chatlog] copied {} log file(s) to the custom folder, {} already there, {} failed",
+        out.copied, out.already_there, out.failed
+    ));
+    Some(out)
 }
 
 pub fn session_begin(server: &str, ch: &str, stamp: ChatLogStamp) {
@@ -1100,11 +1299,13 @@ pub fn session_begin(server: &str, ch: &str, stamp: ChatLogStamp) {
     let _ = flush_tick(true);
 
     let mut st = CHATLOG_STATE.lock();
+    st.custom.writable = None;
     let seq = st.writer.session_seq.wrapping_add(1);
     let layout = st.cfg.layout;
     let split = st.cfg.split;
     st.writer = ActiveWriter {
         active: true,
+        open_dir: String::new(),
         session_seq: seq,
         server: String::from(server),
         character: String::from(ch),
@@ -1225,7 +1426,7 @@ pub fn push_area(area_utf8: &str, stamp: ChatLogStamp) {
 }
 
 pub fn flush_tick(force_all: bool) -> u32 {
-    let (batch, mut snap) = {
+    let (batch, mut snap, open_dir) = {
         let mut st = CHATLOG_STATE.lock();
         let has_pending = !st.writer.pending.is_empty();
         let should_prune = st.writer.prune_after_flush;
@@ -1253,7 +1454,7 @@ pub fn flush_tick(force_all: bool) -> u32 {
         st.writer.prune_after_flush = false;
         let snap = WriterSnapshot {
             session_seq: st.writer.session_seq,
-            logs_dir: st.logs_dir.clone(),
+            logs_dir: String::new(),
             layout: st.writer.layout,
             split: st.writer.split,
             max_mb: st.cfg.max_mb,
@@ -1274,10 +1475,18 @@ pub fn flush_tick(force_all: bool) -> u32 {
             end_stamp: st.writer.end_stamp,
             should_prune,
         };
-        (batch, snap)
+        (batch, snap, st.writer.open_dir.clone())
     };
 
     // Perform all filesystem I/O without holding CHATLOG_STATE.
+    snap.logs_dir = resolve_logs_dir();
+    if snap.files_opened && open_dir != snap.logs_dir {
+        // The folder changed, or its drive came or went: the session goes on in a new part over there.
+        snap.files_opened = false;
+        snap.header_written = false;
+        snap.part_num = snap.part_num.saturating_add(1);
+        snap.collision_idx = 0;
+    }
     let written = write_batch_to_disk(&mut snap, &batch);
 
     if snap.should_prune {
@@ -1297,6 +1506,9 @@ pub fn flush_tick(force_all: bool) -> u32 {
 
     let mut st = CHATLOG_STATE.lock();
     if st.writer.session_seq == snap.session_seq {
+        if snap.files_opened {
+            st.writer.open_dir = snap.logs_dir;
+        }
         st.writer.files_opened = snap.files_opened;
         st.writer.header_written = snap.header_written;
         st.writer.part_num = snap.part_num;
@@ -1314,13 +1526,14 @@ pub fn flush_tick(force_all: bool) -> u32 {
 }
 
 pub fn scan_sessions() -> u64 {
-    let (logs_dir, old_cache, prev_hits) = {
+    let logs_dir = resolve_logs_dir();
+    let (old_cache, prev_hits) = {
         let st = CHATLOG_STATE.lock();
         let mut hits = BTreeMap::new();
         for c in &st.catalog {
             hits.insert(c.id, c.search_hits);
         }
-        (st.logs_dir.clone(), st.header_cache.clone(), hits)
+        (st.header_cache.clone(), hits)
     };
 
     if logs_dir.is_empty() {
@@ -1330,8 +1543,8 @@ pub fn scan_sessions() -> u64 {
         return st.catalog_gen;
     }
 
-    let cx_root = join_path(&logs_dir, "chat/cx");
-    let legacy_root = join_path(&logs_dir, "chat/legacy");
+    let cx_root = join_path(&logs_dir, CX_TREE);
+    let legacy_root = join_path(&logs_dir, LEGACY_TREE);
     let cx_files = walk_txt_files(&cx_root);
     let legacy_files = walk_txt_files(&legacy_root);
 
@@ -2069,7 +2282,7 @@ pub fn export_snippet(
     legacy_fmt: bool,
     stamp: ChatLogStamp,
 ) -> Option<String> {
-    let logs_dir = CHATLOG_STATE.lock().logs_dir.clone();
+    let logs_dir = resolve_logs_dir();
     if logs_dir.is_empty() {
         return None;
     }
@@ -2125,6 +2338,7 @@ mod tests {
         let _g = TEST_LOCK.lock();
         reset_for_test();
         configure(
+            "",
             "",
             ChatLogConfig {
                 enabled: 1,
@@ -2265,7 +2479,7 @@ mod tests {
         let tmp = TempDir::new("dual");
         let mut cfg = base_cfg();
         cfg.combat = 0;
-        configure(&tmp.path_str(), cfg);
+        configure(&tmp.path_str(), "", cfg);
 
         let s = stamp(19, 14, 30, 5);
         session_begin("My Server", "Hero", s);
@@ -2312,7 +2526,7 @@ mod tests {
         let _g = TEST_LOCK.lock();
         reset_for_test();
         let tmp = TempDir::new("empty");
-        configure(&tmp.path_str(), base_cfg());
+        configure(&tmp.path_str(), "", base_cfg());
         let s = stamp(19, 10, 0, 0);
         session_begin("Srv", "Hero", s);
         session_end(s);
@@ -2326,7 +2540,7 @@ mod tests {
         let _g = TEST_LOCK.lock();
         reset_for_test();
         let tmp = TempDir::new("defer");
-        configure(&tmp.path_str(), base_cfg());
+        configure(&tmp.path_str(), "", base_cfg());
 
         let s = stamp(19, 12, 0, 0);
         session_begin("TestRealm", "", s);
@@ -2346,7 +2560,7 @@ mod tests {
         let _g = TEST_LOCK.lock();
         reset_for_test();
         let tmp = TempDir::new("collide");
-        configure(&tmp.path_str(), base_cfg());
+        configure(&tmp.path_str(), "", base_cfg());
 
         let s = stamp(19, 15, 0, 0);
         session_begin("Srv", "Hero", s);
@@ -2371,7 +2585,7 @@ mod tests {
         let tmp = TempDir::new("roll");
         let mut cfg = base_cfg();
         cfg.max_mb = 1;
-        configure(&tmp.path_str(), cfg);
+        configure(&tmp.path_str(), "", cfg);
 
         let s = stamp(19, 16, 0, 0);
         session_begin("Srv", "Hero", s);
@@ -2387,6 +2601,156 @@ mod tests {
         assert!(tmp.0.join("chat/cx/Srv/2026-12-19_1600_Hero_part2.txt").exists());
         assert!(tmp.0.join("chat/legacy/Srv/2026-12-19_1600_Hero.txt").exists());
         assert!(tmp.0.join("chat/legacy/Srv/2026-12-19_1600_Hero_part2.txt").exists());
+    }
+
+    #[test]
+    fn a_rename_during_a_session_keeps_one_file() {
+        let _g = TEST_LOCK.lock();
+        reset_for_test();
+        let tmp = TempDir::new("rename");
+        configure(&tmp.path_str(), "", base_cfg());
+
+        let s = stamp(19, 17, 0, 0);
+        session_begin("Srv", "Hero", s);
+        push_line(CH_TALK, "one", "", "", false, "", s);
+        flush_tick(true);
+        session_identity("Srv", "Hero [wounded]");
+        push_line(CH_TALK, "two", "", "", false, "", s);
+        session_end(s);
+        flush_tick(true);
+
+        let dir = tmp.0.join("chat/cx/Srv");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let text = std::fs::read_to_string(dir.join("2026-12-19_1700_Hero.txt")).unwrap();
+        assert!(text.contains("[Talk] one\n") && text.contains("[Talk] two\n"));
+    }
+
+    #[test]
+    fn one_daily_file_holds_every_character() {
+        let _g = TEST_LOCK.lock();
+        reset_for_test();
+        let tmp = TempDir::new("daily_all");
+        let mut cfg = base_cfg();
+        cfg.split = LogSplit::DailyAll as u8;
+        cfg.layout = LogLayout::ServerChar as u8;
+        configure(&tmp.path_str(), "", cfg);
+
+        for (hour, who) in [(10, "Hero"), (11, "Hero, resting"), (12, "Bard")] {
+            let s = stamp(19, hour, 0, 0);
+            session_begin("Srv", who, s);
+            push_line(CH_TALK, who, "", "", false, "", s);
+            session_end(s);
+            flush_tick(true);
+        }
+        let dir = tmp.0.join("chat/cx/Srv");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let text = std::fs::read_to_string(dir.join("2026-12-19.txt")).unwrap();
+        for line in [
+            "# --- Session resumed 2026-12-19 10:00:00 as Hero ---\n",
+            "# --- Session resumed 2026-12-19 11:00:00 as Hero, resting ---\n",
+            "# --- Session resumed 2026-12-19 12:00:00 as Bard ---\n",
+        ] {
+            assert!(text.contains(line), "{text}");
+        }
+        let _ = scan_sessions();
+        let (_, infos, sbuf, _) = sessions_snapshot(8, 1024);
+        assert_eq!(infos.len(), 2);
+        assert_eq!(infos[1].line_count, 3);
+        assert_eq!(str_span(&sbuf, infos[1].char_off, infos[1].char_len), "");
+    }
+
+    #[test]
+    fn a_custom_folder_takes_over_mid_session_and_is_what_the_browser_reads() {
+        let _g = TEST_LOCK.lock();
+        reset_for_test();
+        let (tmp, other) = (TempDir::new("dir_default"), TempDir::new("dir_custom"));
+        configure(&tmp.path_str(), "", base_cfg());
+        assert_eq!(custom_dir_state(), CUSTOM_DIR_UNSET);
+        assert_eq!(copy_existing_logs(), None);
+
+        let s = stamp(19, 18, 0, 0);
+        session_begin("Srv", "Hero", s);
+        push_line(CH_TALK, "before", "", "", false, "", s);
+        flush_tick(true);
+        configure(&tmp.path_str(), &other.path_str(), base_cfg());
+        assert_eq!(custom_dir_state(), CUSTOM_DIR_READY);
+        push_line(CH_TALK, "after", "", "", false, "", s);
+        flush_tick(true);
+        push_line(CH_TALK, "later", "", "", false, "", s);
+        session_end(s);
+        flush_tick(true);
+
+        let first = "chat/cx/Srv/2026-12-19_1800_Hero.txt";
+        let second = "chat/cx/Srv/2026-12-19_1800_Hero_part2.txt";
+        assert!(std::fs::read_to_string(tmp.0.join(first)).unwrap().contains("before"));
+        assert!(!tmp.0.join(second).exists());
+        let moved = std::fs::read_to_string(other.0.join(second)).unwrap();
+        assert!(moved.contains("after") && moved.contains("later"));
+
+        let _ = scan_sessions();
+        let (total, infos, sbuf, _) = sessions_snapshot(8, 1024);
+        assert_eq!(total, 2);
+        assert_eq!(
+            str_span(&sbuf, infos[1].path_off, infos[1].path_len),
+            "Srv/2026-12-19_1800_Hero_part2.txt"
+        );
+
+        // The copy brings the first half over, in both trees, and leaves the original.
+        let done = copy_existing_logs().unwrap();
+        assert_eq!(done, ChatLogCopyResult { copied: 2, already_there: 0, failed: 0 });
+        assert!(other.0.join(first).exists() && tmp.0.join(first).exists());
+        assert!(other.0.join("chat/legacy/Srv/2026-12-19_1800_Hero.txt").exists());
+        let probes = std::fs::read_dir(other.0.join("chat")).unwrap();
+        assert!(probes.flatten().all(|e| !e.file_name().to_string_lossy().starts_with(".cx-write-test")));
+
+        // Appended to since, a copy is still a copy; a different log of the same name is kept beside it.
+        std::fs::OpenOptions::new().append(true).open(other.0.join(first)).map(|mut f| {
+            use std::io::Write;
+            f.write_all(b"more\n").unwrap();
+        }).unwrap();
+        let again = copy_existing_logs().unwrap();
+        assert_eq!(again, ChatLogCopyResult { copied: 0, already_there: 2, failed: 0 });
+        std::fs::write(other.0.join(first), "someone else's").unwrap();
+        assert_eq!(copy_existing_logs().unwrap().copied, 2);
+        assert!(other.0.join("chat/cx/Srv/2026-12-19_1800_Hero_copy1.txt").exists());
+        assert_eq!(std::fs::read_to_string(other.0.join(first)).unwrap(), "someone else's");
+    }
+
+    #[test]
+    fn an_unusable_custom_folder_falls_back_and_comes_back_at_the_next_login() {
+        let _g = TEST_LOCK.lock();
+        reset_for_test();
+        let (tmp, other) = (TempDir::new("fall_default"), TempDir::new("fall_custom"));
+        configure(&tmp.path_str(), "logs/relative", base_cfg());
+        assert_eq!(custom_dir_state(), CUSTOM_DIR_NOT_ABSOLUTE);
+
+        // A file where the folder should be: it can be neither made nor entered.
+        let blocked = other.0.join("drive");
+        std::fs::write(&blocked, "").unwrap();
+        configure(&tmp.path_str(), &blocked.to_string_lossy(), base_cfg());
+        assert_eq!(custom_dir_state(), CUSTOM_DIR_UNAVAILABLE);
+        assert_eq!(current_logs_dir(), tmp.path_str());
+        let s = stamp(19, 19, 0, 0);
+        session_begin("Srv", "Hero", s);
+        push_line(CH_TALK, "kept", "", "", false, "", s);
+        session_end(s);
+        flush_tick(true);
+        assert!(tmp.0.join("chat/cx/Srv/2026-12-19_1900_Hero.txt").exists());
+
+        std::fs::remove_file(&blocked).unwrap();
+        session_begin("Srv", "Hero", s);
+        push_line(CH_TALK, "there", "", "", false, "", s);
+        flush_tick(true);
+        assert!(blocked.join("chat/cx/Srv/2026-12-19_1900_Hero.txt").exists());
+
+        // The drive goes away mid-session, and the session goes on in the game's folder.
+        std::fs::remove_dir_all(&blocked).unwrap();
+        std::fs::write(&blocked, "").unwrap();
+        push_line(CH_TALK, "rescued", "", "", false, "", s);
+        flush_tick(true);
+        let part2 = tmp.0.join("chat/cx/Srv/2026-12-19_1900_Hero_part2.txt");
+        assert!(std::fs::read_to_string(part2).unwrap().contains("rescued"));
+        reset_for_test();
     }
 
     #[test]
@@ -2406,7 +2770,7 @@ mod tests {
 
         let mut cfg = base_cfg();
         cfg.keep_days = 1;
-        configure(&tmp.path_str(), cfg);
+        configure(&tmp.path_str(), "", cfg);
 
         // End stamp far in the future so existing file mtime is expired.
         let future = Stamp {
@@ -2432,7 +2796,7 @@ mod tests {
         let _g = TEST_LOCK.lock();
         reset_for_test();
         let tmp = TempDir::new("browse");
-        configure(&tmp.path_str(), base_cfg());
+        configure(&tmp.path_str(), "", base_cfg());
 
         // Write one CX session.
         let s1 = stamp(19, 10, 0, 0);
@@ -2532,7 +2896,7 @@ mod tests {
         let _g = TEST_LOCK.lock();
         reset_for_test();
         let tmp = TempDir::new("cx_line_count");
-        configure(&tmp.path_str(), base_cfg());
+        configure(&tmp.path_str(), "", base_cfg());
 
         let s = stamp(19, 12, 0, 0);
         session_begin("Srv", "Lyra", s);
@@ -2552,7 +2916,7 @@ mod tests {
         let _g = TEST_LOCK.lock();
         reset_for_test();
         let tmp = TempDir::new("utf16_po");
-        configure(&tmp.path_str(), base_cfg());
+        configure(&tmp.path_str(), "", base_cfg());
 
         let s = stamp(19, 13, 0, 0);
         session_begin("Srv", "Lyra", s);

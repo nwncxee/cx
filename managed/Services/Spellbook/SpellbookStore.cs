@@ -466,6 +466,19 @@ internal static class SpellbookStore
         for (int i = 0; i < n; i++) dst.Add(buf[i]);
     }
 
+    /// <summary>Whether the <paramref name="meta"/> form of a spell is hidden from Quickcast.</summary>
+    internal static bool IsExcluded(HashSet<uint> set, uint spellId, byte meta)
+        => set.Count > 0 && (set.Contains(spellId) || set.Contains(RustHost.SpellExclusionFormKey(spellId, meta)));
+
+    /// <summary>Hide or show one form of a spell, or every form when <paramref name="whole"/>.</summary>
+    internal static void ToggleExclusion(HashSet<uint> set, uint spellId, byte meta, bool whole)
+    {
+        uint[] now = new uint[set.Count];
+        set.CopyTo(now);
+        set.Clear();
+        set.UnionWith(RustHost.SpellExclusionToggle(now, spellId, meta, whole));
+    }
+
     internal static void SaveExclusions(string charKey, HashSet<uint> set)
     {
         string key = IdentityKey(charKey);

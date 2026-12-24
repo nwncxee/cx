@@ -39,7 +39,7 @@ internal sealed class QuickcastWindow
     }
 
     private readonly record struct VisibleItem(ReadySpellEntry Entry, byte Relevance, byte Visibility, bool Excluded);
-    private readonly record struct HitItem(Rect Box, ReadySpellEntry Entry, byte Relevance, byte Visibility, bool Excluded);
+    private readonly record struct HitItem(Rect Box, ReadySpellEntry Entry, byte Relevance, byte Visibility);
     private readonly record struct MetaHitItem(Rect Box, byte Meta, sbyte Cost);
     private readonly record struct TipKey(uint Id, byte Meta, bool IsMetaBar, int LabelVer);
 
@@ -67,7 +67,7 @@ internal sealed class QuickcastWindow
     public Action<string>? OnSound;
     public Action<ReadySpellEntry, bool>? OnCast;
     public Action<float, float, ReadySpellEntry, bool>? OnSubSpellMenu;
-    public Action<float, float, ReadySpellEntry, bool>? OnSpellContextMenu;
+    public Action<float, float, ReadySpellEntry>? OnSpellContextMenu;
     public Action<float, float>? OnWindowContextMenu;
     public Func<float, float, long, bool>? OnDropQuickbar;
     public Action<float, float>? OnMoved;
@@ -385,7 +385,7 @@ internal sealed class QuickcastWindow
                     if (!RustHost.SpellQuickcastRightClickSelf(SpellbookKnobs.QuickcastRightSelf.V, (mods & SdlKeymod.Shift) != 0,
                             e.UsesLeft, e.Info.TargetType, e.Info.Hostile))
                     {
-                        OnSpellContextMenu?.Invoke(x, y, e, hit.Excluded);
+                        OnSpellContextMenu?.Invoke(x, y, e);
                     }
                     else if (e.Info.HasSubSpells)
                     {
@@ -608,7 +608,7 @@ internal sealed class QuickcastWindow
         {
             ReadySpellEntry e = snap.ReadySpells[i];
             byte rel = SpellbookSnapshot.ClassifyRelevance(snap.Target.Kind, e.Info, LookupSpell);
-            bool excluded = exclusions.Contains(e.SpellId);
+            bool excluded = SpellbookStore.IsExcluded(exclusions, e.SpellId, e.Meta);
             CasterClassView? cv = snap.FindClass(e.MultiClassIdx);
             bool isSpontBase = cv != null && !cv.MemorizesSpells && e.Meta == 0;
 
@@ -630,12 +630,12 @@ internal sealed class QuickcastWindow
                 {
                     byte bit = MetaMagicDef.Bits[m];
                     if ((snap.OwnedMetaMask & bit) == 0) continue;
-                    totalVisible += TryAddSpontaneousMeta(snap, cv!, e, bit, rel, excluded, readyOnly, ctxMode);
+                    totalVisible += TryAddSpontaneousMeta(snap, cv!, e, bit, rel, exclusions, readyOnly, ctxMode);
                 }
             }
             else
             {
-                totalVisible += TryAddSpontaneousMeta(snap, cv!, e, _activeMeta, rel, excluded, readyOnly, ctxMode);
+                totalVisible += TryAddSpontaneousMeta(snap, cv!, e, _activeMeta, rel, exclusions, readyOnly, ctxMode);
             }
         }
 
@@ -767,7 +767,7 @@ internal sealed class QuickcastWindow
             if (y1 <= _bodyRect.Y0 || y0 >= _bodyRect.Y1) continue;
 
             var box = new Rect(x0, y0, x1, y1);
-            _hits.Add(new HitItem(box, item.Entry, item.Relevance, item.Visibility, item.Excluded));
+            _hits.Add(new HitItem(box, item.Entry, item.Relevance, item.Visibility));
 
             bool hovered = mouseInBody && box.Contains(_mouseX, _mouseY);
             bool dimmed = item.Visibility == QcVis.Dimmed;
@@ -914,7 +914,7 @@ internal sealed class QuickcastWindow
 
             VisibleItem item = list[i];
             var box = new Rect(tx0, ty0, tx1, ty1);
-            _hits.Add(new HitItem(box, item.Entry, item.Relevance, item.Visibility, item.Excluded));
+            _hits.Add(new HitItem(box, item.Entry, item.Relevance, item.Visibility));
 
             bool hovered = mouseInBody && box.Contains(_mouseX, _mouseY);
             bool dimmed = item.Visibility == QcVis.Dimmed;
@@ -1043,7 +1043,7 @@ internal sealed class QuickcastWindow
 
     private int TryAddSpontaneousMeta(
         SpellbookSnapshot snap, CasterClassView cv, ReadySpellEntry baseEntry, byte metaBit,
-        byte rel, bool excluded, bool readyOnly, byte ctxMode)
+        byte rel, HashSet<uint> exclusions, bool readyOnly, byte ctxMode)
     {
         byte eff = snap.EffectiveSpellLevel(baseEntry.SpellLevel, metaBit, baseEntry.Info.AllowedMeta);
         if (eff >= SpellbookSnapshot.MaxLevels) return 0;
@@ -1051,6 +1051,7 @@ internal sealed class QuickcastWindow
         var projected = new ReadySpellEntry(
             baseEntry.SpellId, baseEntry.MultiClassIdx, baseEntry.ClassId, eff,
             baseEntry.DomainLevel, metaBit, Spontaneous: false, uses, baseEntry.Info);
+        bool excluded = SpellbookStore.IsExcluded(exclusions, baseEntry.SpellId, metaBit);
         return TryAddVisible(projected, rel, excluded, readyOnly, ctxMode);
     }
 

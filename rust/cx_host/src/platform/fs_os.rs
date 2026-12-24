@@ -89,6 +89,14 @@ pub fn remove_file(path: &str) -> Result<(), i32> {
     imp::remove_file(path)
 }
 
+/// Copy the regular file `src` to `dst`, keeping its modification time. `dst` appears whole or not at all (the
+/// bytes go through `dst.part`), and one that already exists is left alone: `Err(EEXIST)` on Linux,
+/// `ERROR_FILE_EXISTS` or `ERROR_ALREADY_EXISTS` on Windows. Miri runs no file system and answers `Err(0)`.
+#[inline]
+pub fn copy_file_new(src: &str, dst: &str) -> Result<(), i32> {
+    imp::copy_file_new(src, dst)
+}
+
 #[inline]
 pub fn read_dir(path: &str) -> Option<Vec<DirEntry>> {
     imp::read_dir(path)
@@ -271,6 +279,10 @@ mod imp {
     }
 
     pub fn remove_file(_path: &str) -> Result<(), i32> {
+        Err(0)
+    }
+
+    pub fn copy_file_new(_src: &str, _dst: &str) -> Result<(), i32> {
         Err(0)
     }
 
@@ -458,6 +470,14 @@ mod imp {
         }
     }
 
+    /// x86_64 `struct timespec`.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Timespec {
+        sec: i64,
+        nsec: i64,
+    }
+
     #[link(name = "c")]
     unsafe extern "C" {
         fn open(path: *const u8, oflag: i32, ...) -> i32;
@@ -470,6 +490,7 @@ mod imp {
         fn rename(old: *const u8, new: *const u8) -> i32;
         fn unlink(path: *const u8) -> i32;
         fn mkdir(path: *const u8, mode: u32) -> i32;
+        fn futimens(fd: i32, times: *const [Timespec; 2]) -> i32;
         fn syscall(num: i64, ...) -> i64;
         fn opendir(name: *const u8) -> *mut c_void;
         fn readdir64(dirp: *mut c_void) -> *const u8;
@@ -772,6 +793,73 @@ mod imp {
         }
         // SAFETY: glibc's thread-local errno slot, a valid pointer on the calling thread.
         Err(unsafe { *__errno_location() })
+    }
+
+    pub fn copy_file_new(src: &str, dst: &str) -> Result<(), i32> {
+        // SAFETY: glibc's thread-local errno slot, a valid pointer on the calling thread.
+        let errno = || unsafe { *__errno_location() };
+        let from = open_cloexec(src, O_RDONLY | O_NONBLOCK, 0).ok_or(EINVAL)?;
+        if from < 0 {
+            return Err(errno());
+        }
+        let _from = Fd(from);
+        let st = linux_fstat(from).ok_or(EIO)?;
+        if (st.st_mode() & S_IFMT) != S_IFREG {
+            return Err(EINVAL);
+        }
+        if path_exists(dst) {
+            return Err(EEXIST);
+        }
+        let tmp = format!("{dst}.part");
+        let _ = remove_file(&tmp);
+        let to = open_cloexec(&tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600).ok_or(EINVAL)?;
+        if to < 0 {
+            return Err(errno());
+        }
+        let copied = {
+            let _to = Fd(to);
+            copy_fd(from, to).map(|()| {
+                let ns = st.st_mtime_ns();
+                let t = Timespec { sec: ns.div_euclid(1_000_000_000), nsec: ns.rem_euclid(1_000_000_000) };
+                // SAFETY: `to` is open and the two-element array outlives the call. A file system that keeps no
+                // times leaves the copy's own, which costs only its place in the list.
+                unsafe { futimens(to, &[t, t]) };
+            })
+        };
+        let placed = copied.and_then(|()| {
+            if path_exists(dst) {
+                return Err(EEXIST);
+            }
+            let rc = with_cstr(&tmp, |old_p| {
+                // SAFETY: both paths are NUL-terminated copies that outlive the call.
+                with_cstr(dst, |new_p| unsafe { rename(old_p, new_p) }).unwrap_or(-1)
+            });
+            if rc == Some(0) { Ok(()) } else { Err(errno()) }
+        });
+        if placed.is_err() {
+            let _ = remove_file(&tmp);
+        }
+        placed
+    }
+
+    fn copy_fd(from: i32, to: i32) -> Result<(), i32> {
+        let mut chunk = vec![0u8; 64 * 1024];
+        loop {
+            // SAFETY: `chunk` is writable for the length passed and `from` is open.
+            let r = unsafe { read(from, chunk.as_mut_ptr(), chunk.len()) };
+            if r < 0 {
+                // SAFETY: glibc's thread-local errno slot, a valid pointer on the calling thread.
+                let err = unsafe { *__errno_location() };
+                if err == EINTR {
+                    continue;
+                }
+                return Err(err);
+            }
+            if r == 0 {
+                return Ok(());
+            }
+            write_all_fd(to, &chunk[..r as usize])?;
+        }
     }
 
     pub fn read_dir(path: &str) -> Option<Vec<DirEntry>> {
@@ -1414,6 +1502,11 @@ mod imp {
         fn GetFileType(h_file: isize) -> u32;
         fn DeleteFileW(lp_file_name: *const u16) -> i32;
         fn CreateDirectoryW(lp_path_name: *const u16, lp_security_attributes: *mut core::ffi::c_void) -> i32;
+        fn CopyFileW(
+            lp_existing_file_name: *const u16,
+            lp_new_file_name: *const u16,
+            b_fail_if_exists: i32,
+        ) -> i32;
         fn MoveFileExW(
             lp_existing_file_name: *const u16,
             lp_new_file_name: *const u16,
@@ -1947,6 +2040,33 @@ mod imp {
         }
         // SAFETY: reads this thread's last-error value; no preconditions.
         Err(unsafe { GetLastError() } as i32)
+    }
+
+    pub fn copy_file_new(src: &str, dst: &str) -> Result<(), i32> {
+        const ERROR_FILE_EXISTS: i32 = 80;
+        const ERROR_INVALID_NAME: i32 = 123;
+        if src.is_empty() || dst.is_empty() || src.contains('\0') || dst.contains('\0') {
+            return Err(ERROR_INVALID_NAME);
+        }
+        if path_exists(dst) {
+            return Err(ERROR_FILE_EXISTS);
+        }
+        let tmp = format!("{dst}.part");
+        let _ = remove_file(&tmp);
+        let (wide_src, wide_tmp, wide_dst) = (to_wide_long_nul(src), to_wide_long_nul(&tmp), to_wide_long_nul(dst));
+        // SAFETY: every path is NUL-terminated and outlives the calls, which only read them. CopyFileW carries the
+        // modification time over, and MoveFileExW without MOVEFILE_REPLACE_EXISTING refuses an existing target.
+        let done = unsafe {
+            CopyFileW(wide_src.as_ptr(), wide_tmp.as_ptr(), 1) != 0
+                && MoveFileExW(wide_tmp.as_ptr(), wide_dst.as_ptr(), 0) != 0
+        };
+        if done {
+            return Ok(());
+        }
+        // SAFETY: reads this thread's last-error value; no preconditions.
+        let err = unsafe { GetLastError() } as i32;
+        let _ = remove_file(&tmp);
+        Err(err)
     }
 
     pub fn read_dir(path: &str) -> Option<Vec<DirEntry>> {
@@ -2667,6 +2787,28 @@ mod tests {
         assert!(is_dir(exe_dir.as_deref().unwrap()));
         assert!(!canonicalize_dir("/tmp/.").is_empty());
         assert!(get_env("PATH").is_some());
+    }
+
+    #[test]
+    fn copy_file_new_keeps_time_and_never_overwrites() {
+        let base = format!("/tmp/cx-fs-os-copy-{}", crate::platform::clock::monotonic_ticks());
+        std::fs::create_dir_all(&base).unwrap();
+        let (src, dst) = (format!("{base}/a.txt"), format!("{base}/b.txt"));
+        let data = alloc::vec![b'x'; 200_000];
+        std::fs::write(&src, &data).unwrap();
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        std::fs::File::options().write(true).open(&src).unwrap().set_modified(old).unwrap();
+
+        assert_eq!(copy_file_new(&src, &dst), Ok(()));
+        assert_eq!(std::fs::read(&dst).unwrap(), data);
+        assert_eq!(file_mtime_ns(&dst), Some(1_700_000_000_000_000_000));
+        assert!(!path_exists(&format!("{dst}.part")));
+
+        std::fs::write(&dst, b"mine").unwrap();
+        assert_eq!(copy_file_new(&src, &dst), Err(17));
+        assert_eq!(std::fs::read(&dst).unwrap(), b"mine");
+        assert!(copy_file_new(&format!("{base}/none"), &format!("{base}/c")).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
