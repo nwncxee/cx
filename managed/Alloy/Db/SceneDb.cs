@@ -99,7 +99,7 @@ public enum SeamFlag : uint
 /// <summary>The generation/free-list core every <see cref="SceneDb"/> table shares (backed by Verus-verified
 /// <c>cxrs</c>). Index 0 is reserved so a zero handle is null; generations advance on free, and single slots share
 /// the high-water cursor with power-of-two ranges so neither can overlap the other.</summary>
-public sealed unsafe class DbTable : IDisposable
+public sealed unsafe partial class DbTable : IDisposable
 {
     [DllImport("cxrs")]
     private static extern IntPtr cxrs_db_table_new(int cap);

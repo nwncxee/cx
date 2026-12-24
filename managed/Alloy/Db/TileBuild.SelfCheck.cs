@@ -811,7 +811,7 @@ public static partial class TileBuildCheck
 
     /// <summary>A flat tile whose floor is its own <c>aabb</c> node, as tiles with an in-model walkmesh ship: one
     /// 10x10 quad at z 0 on surfacemat row 1 (Dirt), with the two-leaf tree <c>PartAABB</c> walks.</summary>
-    private static ModelDef FlatTileModel()
+    internal static ModelDef FlatTileModel()
     {
         var def = new ModelDef { Name = "cxtest_flat", Classification = HitTest.ClassTile };
         var mesh = new MeshDef
@@ -853,7 +853,7 @@ public static partial class TileBuildCheck
     /// <summary>A hand-built tile model: a 10x10 floor and a 4-high wall on two different textures (so they
     /// bucket apart), a third node that an animation names (so it does NOT merge), a second node on the
     /// FLOOR's texture (so one bucket does merge two nodes), and one light node at (2,0,3).</summary>
-    private static ModelDef TileModel()
+    internal static ModelDef TileModel()
     {
         var def = new ModelDef { Name = "cxtest_tile", Classification = 2, ContentHash = 13330086132014113046 };
         var nodes = new System.Collections.Generic.List<NodeDef>();
@@ -1180,7 +1180,7 @@ public static partial class TileBuildCheck
         }
     }
 
-    private static NodeDef Light(string name, int index, Vector3 pos)
+    internal static NodeDef Light(string name, int index, Vector3 pos)
     {
         var n = new NodeDef
         {
@@ -1196,7 +1196,7 @@ public static partial class TileBuildCheck
         return n;
     }
 
-    private static ModelDef MakeModel(string name, params NodeDef[] children)
+    internal static ModelDef MakeModel(string name, params NodeDef[] children)
     {
         var m = new ModelDef { Name = name, Classification = 2 };
         var nodes = new NodeDef[children.Length + 1];
@@ -1221,7 +1221,7 @@ public static partial class TileBuildCheck
         return m;
     }
 
-    private static NodeDef Quad(string name, int index, int parent, string tex,
+    internal static NodeDef Quad(string name, int index, int parent, string tex,
                                 float x0, float y0, float x1, float y1, float z)
     {
         var mesh = new MeshDef
