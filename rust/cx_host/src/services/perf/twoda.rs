@@ -2772,7 +2772,8 @@ mod tests {
         assert_eq!(seed, name_seed());
         let mask = (NameHashTable::with_expected(ROWS).unwrap().buckets.len() - 1) as u32;
 
-        // Row labels picked, with the process seed in hand, to share one home bucket.
+        // Row labels picked, with the process seed in hand, to home in four buckets side by side: one chain of probes, as
+        // from a single bucket, for a quarter of the search.
         let mut labels: Vec<Vec<u8>> = Vec::new();
         let mut nonce: u32 = 0;
         while labels.len() < ROWS {
@@ -2783,7 +2784,7 @@ mod tests {
                 b'a' + (nonce / 17_576 % 26) as u8,
             ];
             let h = cx_core::perf::twoda_cache::fnv1a_lower_64_seeded(seed, &cand);
-            if ((h as u32) & mask) == 3 {
+            if (3..7).contains(&((h as u32) & mask)) {
                 labels.push(cand.to_vec());
             }
             nonce += 1;

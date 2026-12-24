@@ -26,7 +26,11 @@ use crate::alloy::sims::fluid_water::{next_2da_token, trim_ascii_ws};
 /// The file's resref (`cx_skylooks.2da`, resource type 2DA).
 pub const LOOKS_RESREF: &str = "cx_skylooks";
 /// CX's own looks: `tools/sky/cx_skylooks.2da`, used while the game's resources hold no file of that name.
+#[cfg(not(miri))]
 pub const SHIPPED_LOOKS: &str = include_str!("../../../../../tools/sky/cx_skylooks.2da");
+/// Under Miri one row stands in: the parser is safe code, and the whole file takes it half a minute interpreted.
+#[cfg(miri)]
+pub const SHIPPED_LOOKS: &str = "2DA V2.0\n\n   Label Description STARS\n0  plain \"A plain sky.\" 0\n";
 /// The most looks a set holds, `default` included: `/sky looks` prints them all in chat.
 pub const MAX_LOOKS: usize = 24;
 /// The longest description, in characters.

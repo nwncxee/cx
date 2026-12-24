@@ -10,8 +10,10 @@ LOG=${1:?usage: verdict.sh <cx.log>}
 if ! grep -q 'SelfCheck' "$LOG"; then
   echo ">> FAIL: no SelfCheck lines in $LOG -- services never ran"; exit 1
 fi
-if grep -qE 'SelfCheck.*FAIL' "$LOG"; then
-  echo ">> FAIL: a SelfCheck suite failed:"; grep -E 'SelfCheck.*FAIL' "$LOG"; exit 1
+# A SKIPPED line is not one of them, though the reason it gives may quote a driver's ERROR_INITIALIZATION_FAILED.
+failed=$(grep -E 'SelfCheck.*FAIL' "$LOG" | grep -vE 'SelfCheck:? SKIPPED: ')
+if [ -n "$failed" ]; then
+  echo ">> FAIL: a SelfCheck suite failed:"; printf '%s\n' "$failed"; exit 1
 fi
 # A suite that THROWS takes its service's whole Initialize with it and prints no FAILED line.
 if grep -q 'init threw' "$LOG"; then
