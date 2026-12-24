@@ -46,6 +46,9 @@ impl Names {
     }
 }
 
+/// Steps to go to a node of the tree, which lies anywhere among them, and to leave it again.
+const VISIT: u64 = 8;
+
 type Kids = List<List<i32>>;
 
 /// Who is whose parent, as the engine finds it while it reads: a node told `parent NULL` is the root from then on, and
@@ -75,18 +78,7 @@ fn resolve(names: &List<Name>, parents: &List<Parent>, b: &Budget) -> Result<(Li
                 if !search {
                     found = wanted.and_then(|w| first.get(w)).copied().unwrap_or(-1);
                 } else if let (Some(w), Some(r)) = (wanted, root) {
-                    stack.truncate(0);
-                    stack.push(r, b)?;
-                    while let Some(at) = stack.pop() {
-                        b.steps(1)?;
-                        if id.get(at as usize) == Some(&w) {
-                            found = at;
-                            break;
-                        }
-                        if let Some(below) = kids.get(at as usize) {
-                            stack.extend(below.all(b)?.iter().rev().copied(), b)?;
-                        }
-                    }
+                    found = first_below(r, w, &id, &kids, &mut stack, b)?;
                 }
             }
         }
@@ -103,6 +95,35 @@ fn resolve(names: &List<Name>, parents: &List<Parent>, b: &Budget) -> Result<(Li
         search |= !new;
     }
     Ok((of, kids))
+}
+
+/// The first node of the name `wanted` at `root` or below it. No child is looked at before the walk is at it: a node may
+/// have tens of thousands.
+fn first_below(
+    root: i32,
+    wanted: usize,
+    names: &List<usize>,
+    kids: &Kids,
+    stack: &mut List<(usize, usize)>,
+    b: &Budget,
+) -> Result<i32, Stop> {
+    let mut at = root;
+    stack.truncate(0);
+    loop {
+        b.steps(VISIT)?;
+        if names.get(at as usize) == Some(&wanted) {
+            return Ok(at);
+        }
+        stack.push((at as usize, 0), b)?;
+        at = loop {
+            let Some((parent, next)) = stack.last_mut() else { return Ok(-1) };
+            if let Some(kid) = kids.get(*parent).and_then(|k| k.get(*next)) {
+                *next += 1;
+                break *kid;
+            }
+            stack.pop();
+        };
+    }
 }
 
 impl Reader<'_, '_, '_> {

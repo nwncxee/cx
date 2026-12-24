@@ -315,6 +315,24 @@ fn events(n: usize) -> Vec<u8> {
     [&text("")[..], b"newanim a M\n", " event 1 a\n".repeat(n).as_bytes(), b"doneanim a M\n"].concat()
 }
 
+/// A root with `n` children of one name, and `n` nodes more whose parent is the first of them.
+fn first_of_many(n: usize) -> Vec<u8> {
+    let kids = "node dummy a\n parent Root\nendnode\n".repeat(n);
+    text(&(kids + &"node dummy b\n parent a\nendnode\n".repeat(n)))
+}
+
+/// What is found at once costs no look at all that lies beside it: twice the file is twice the steps.
+#[test]
+fn a_large_model_costs_what_it_holds() {
+    const N: usize = if cfg!(miri) { 6 } else { 96 };
+    type Make = fn(usize) -> Vec<u8>;
+    let large: [(&str, Make); 1] = [("a parent that is the first of many children", first_of_many)];
+    for (what, make) in large {
+        let more = steps_of(what, &make(2 * N)) - 2 * steps_of(what, &make(N));
+        assert!(more < (N * N).max(500) as i64, "{what}: {more} steps");
+    }
+}
+
 /// A compiled file: a plain root with these children, and behind it what `build` makes of the block.
 fn nodes_of(build: impl Fn(&mut Vec<u8>) -> Vec<i32>) -> Vec<u8> {
     compiled(1, |m, n| {
@@ -402,7 +420,7 @@ fn a_model_made_to_be_searched_is_refused() {
             let twins = "node dummy Twin\n parent Root\nendnode\n".repeat(n);
             let late = "node dummy Late\n parent Twin2\nendnode\n".repeat(n);
             text(&(twins + "node dummy Twin2\n parent Root\nendnode\n" + &late))
-        }, 1),
+        }, 8),
         ("events before one time", events, 1),
         ("animations whose nodes share a list of children", one_list_of_children, 16),
         ("walkmeshes that share a tree", one_walkmesh_tree, 80),
