@@ -365,6 +365,7 @@ fn a_level_without_room_comes_once_there_is_some() {
 /// 4,000 indices: one mesh of 3,300, a hundred of 3 and what is left, 400. A hundred levels of 33 want 3,300, find 12 places
 /// there, and the rest find theirs once the big mesh has left.
 #[test]
+#[cfg_attr(miri, ignore = "a hundred meshes in safe code, whose every step a shorter test takes too")]
 fn every_level_without_room_is_tried_once_a_big_mesh_has_left() {
     let mut on = On::new(Caps { indices: Some(4000), ..Caps::default() });
     let big = on.load(&mut Made::new(1000, 6, 1100), false).unwrap();
@@ -511,7 +512,9 @@ fn a_lost_device_gives_back_what_waited_and_sends_all_again() {
 /// Thousands of loads, frees, frames and losses against a list of who should be there. Nothing stays behind.
 #[test]
 fn a_long_session_leaves_nothing_behind() {
-    let mut on = On::new(Caps { verts: Some(400), indices: Some(2000), ..Caps::default() });
+    // full sooner under Miri, which gets through a few steps only
+    let room = if cfg!(miri) { 100 } else { 400 };
+    let mut on = On::new(Caps { verts: Some(room), indices: Some(2000), ..Caps::default() });
     let mut meshes: Vec<Made> = (0..40).map(|k| Made::new(k, 5 + k as usize % 23, 1 + k as usize % 7)).collect();
     // by mesh: its range and the holders this side has
     let mut held: BTreeMap<usize, (i32, i32)> = BTreeMap::new();
@@ -523,7 +526,7 @@ fn a_long_session_leaves_nothing_behind() {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
         (seed >> 16) % n
     };
-    for step in 0..if cfg!(miri) { 150 } else { 40_000 } {
+    for step in 0..if cfg!(miri) { 60 } else { 40_000 } {
         if on.arena.shared().pending.load(Relaxed) == 0 {
             gone.append(&mut ending);
         }
