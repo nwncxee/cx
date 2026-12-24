@@ -11,12 +11,24 @@ struct Counting;
 
 thread_local! {
     static BYTES: Cell<usize> = const { Cell::new(0) };
+    /// The blocks a file could have sized until there is no memory for one; every later one is refused as well.
+    static UNTIL_NONE: Cell<usize> = const { Cell::new(usize::MAX) };
 }
+
+/// Blocks smaller than this are a refusal's words and the like.
+const SIZED: usize = 256;
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         // what an allocator keeps beside a small block is most of it
         BYTES.with(|c| c.set(c.get() + (l.size() + 16).max(32)));
+        if l.size() >= SIZED {
+            let left = UNTIL_NONE.with(Cell::get);
+            if left == 0 {
+                return std::ptr::null_mut();
+            }
+            UNTIL_NONE.with(|c| c.set(left - 1));
+        }
         unsafe { System.alloc(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
@@ -133,16 +145,14 @@ fn one_node(node: impl Fn(&mut [u8]), more: &[i32], fields: &[(usize, i32)], raw
 
 const MORE: usize = ROOT + 0x2ac;
 
-/// The budget is what bounds a parse, so nothing may be taken beside it: each file here has more to it once it is read
-/// than in the file, or takes room of its own while it is read.
-#[test]
-fn whatever_a_parse_takes_is_charged() {
+/// Files that have more to them once they are read than their bytes, or that take room of their own while they are read.
+fn files() -> Vec<(&'static str, Vec<u8>)> {
     let part = |kind: &str, lines: &str| text(&format!("node dummy r\nparent NULL\nendnode\nnode {kind} m\nparent r\n{lines}\nendnode\n"));
     let more = MORE as i32;
     let faces = "0 1 2 1 0 1 2 1\n".repeat(300);
     let verts = "verts 3\n0 0 0\n1 0 0\n0 1 0\ntverts 3\n0 0 0\n1 0 0\n0 1 0\n";
     let twins: String = (0..300).map(|i| format!("node dummy n{}\nparent n{}\nendnode\n", i % 100, i / 2)).collect();
-    let cases = [
+    vec![
         ("groups that are one list of shorts", {
             let mut lists = vec![3000; 40];
             lists.extend([36; 40]);
@@ -161,15 +171,22 @@ fn whatever_a_parse_takes_is_charged() {
         ("lists of nothing", part("trimesh", &format!("vertexindices 3000\n{}", "0\n".repeat(3000)))),
         ("a list that ends where it says", part("trimesh", &format!("tverts\n{}endlist", " \n".repeat(3000)))),
         ("keys", part("dummy", &format!("positionkey\n0 0 0 0\n{}endlist", " \n".repeat(3000)))),
+        ("controllers", one_node(|m| put(m, ROOT + 0x6c, 1), &[0; 9000], &[(0x54, more), (0x58, 3000)], 0)),
+        ("a skin to repair", part("skin", &format!("{verts}weights 3\nr 1\nr 9\nr 9\nfaces 300\n{faces}"))),
         ("a mesh", part("trimesh", &format!("{verts}faces 300\n{faces}"))),
-        ("a morphing mesh", part("animmesh", &format!("{verts}faces 300\n{faces}animverts 300\n{}", "0 0 0\n".repeat(300)))),
+        ("a morphing mesh", part("animmesh", &format!("{verts}faces 30\n{}animverts 300\n{}", "0 1 2 1\n".repeat(30), "0 0 0\n".repeat(300)))),
         ("nodes", text(&format!("{twins}{}", "node skin\nendnode\n".repeat(300)))),
         ("an animation", {
             let anim = format!("newanim a m\n{}animroot n7\n{twins}doneanim\n", "event 0 a\n".repeat(300));
             [text("node dummy r\nparent NULL\nendnode\n"), anim.into_bytes()].concat()
         }),
-    ];
-    for (what, file) in cases {
+    ]
+}
+
+/// The budget is what bounds a parse, so nothing may be taken beside it.
+#[test]
+fn whatever_a_parse_takes_is_charged() {
+    for (what, file) in files() {
         let b = budget(file.len());
         let (all, before) = (b.left().0, BYTES.with(Cell::get));
         let (answer, tally) = parse(&file, &mut Nobody, &b);
@@ -182,6 +199,27 @@ fn whatever_a_parse_takes_is_charged() {
 
 /// Two or three small things no file sizes.
 const BESIDE: usize = 1 << 10;
+
+/// A list that finds no memory refuses the file. One that did not ask first would end the process, and this test with it.
+#[test]
+fn a_file_there_is_no_memory_for_is_refused() {
+    for (what, file) in files() {
+        let parse_with = |blocks: usize| {
+            UNTIL_NONE.with(|c| c.set(blocks));
+            let b = budget(file.len());
+            let (answer, tally) = parse(&file, &mut Nobody, &b);
+            let block = pack(answer, tally, &b);
+            let left = UNTIL_NONE.with(|c| c.replace(usize::MAX));
+            (block, blocks - left)
+        };
+        let (_, all) = parse_with(1 << 30);
+        for blocks in (0..all).step_by((all / 40).max(1)) {
+            let (block, _) = parse_with(blocks);
+            let words = String::from_utf8_lossy(block.get(13..).unwrap_or_default());
+            assert!(block.first() == Some(&0) && words.starts_with("OutOfMemory"), "{what}, {blocks} of {all}: {words}");
+        }
+    }
+}
 
 #[test]
 fn a_thousand_flares_of_one_long_name_are_refused() {

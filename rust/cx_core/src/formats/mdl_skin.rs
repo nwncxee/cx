@@ -14,8 +14,9 @@
 
 extern crate alloc;
 
-use alloc::vec;
 use alloc::vec::Vec;
+
+use super::budget::{Budget, Short};
 
 /// Maximum bone palette slots per skinned draw (`ANIM_BONE_COUNT` / `AlloyRenderer.BoneCount`).
 pub const MAX_SKIN_BONES: usize = 64;
@@ -85,6 +86,9 @@ pub fn pack_bone_word(weights: [f32; 4], bone_indices: [u16; 4]) -> u32 {
     word
 }
 
+/// Steps the repair takes for a vertex or an edge, which it finds anywhere in the lists.
+const REPAIR_STEPS: u64 = 16;
+
 /// Validate, normalize, pack, and repair per-vertex skin weights and bone slots in place.
 ///
 /// Clean meshes exit after pass 1 with zero heap allocations. Corrupted vertices are repaired
@@ -100,11 +104,12 @@ pub fn sanitize_skin_vertices(
     mut influences: Option<&mut [i32]>,
     bone_nodes: &[i32],
     bone_nodes_are_map: bool,
-) -> MdlSkinSanitizeStats {
+    b: &Budget,
+) -> Result<MdlSkinSanitizeStats, Short> {
     let mut stats = MdlSkinSanitizeStats::default();
     let n = weights.len().min(bone_indices.len()).min(packed_bones.len());
     if n == 0 {
-        return stats;
+        return Ok(stats);
     }
 
     let max_slot = resolve_skin_max_slot(bone_nodes, bone_nodes_are_map);
@@ -112,7 +117,7 @@ pub fn sanitize_skin_vertices(
         for pb in &mut packed_bones[..n] {
             *pb = 0;
         }
-        return stats;
+        return Ok(stats);
     }
 
     // Pass 1: validate and normalize in O(n), zero heap allocations on clean meshes.
@@ -178,17 +183,17 @@ pub fn sanitize_skin_vertices(
     }
 
     if corrupt_count == 0 {
-        return stats;
+        return Ok(stats);
     }
 
     // Pass 2: wave-front BFS neighbor healing in O(n + F) using CSR undirected adjacency.
-    let mut valid = vec![false; n];
+    let mut valid = b.filled(n, false)?;
     for v in 0..n {
         let w = weights[v];
         valid[v] = (w[0] + w[1] + w[2] + w[3]) > 0.0;
     }
 
-    let mut degrees = vec![0usize; n];
+    let mut degrees = b.filled(n, 0usize)?;
     for tri in tri_indices.chunks_exact(3) {
         let a = tri[0] as usize;
         let b = tri[1] as usize;
@@ -209,13 +214,16 @@ pub fn sanitize_skin_vertices(
         }
     }
 
-    let mut offsets = vec![0usize; n + 1];
+    let mut offsets = b.filled(n + 1, 0usize)?;
     for v in 0..n {
         offsets[v + 1] = offsets[v] + degrees[v];
     }
     let total_edges = offsets[n];
-    let mut neighbors = vec![0u32; total_edges];
-    let mut cursor = offsets[..n].to_vec();
+    let mut neighbors = b.filled(total_edges, 0u32)?;
+    let mut cursor = Vec::new();
+    b.append(&mut cursor, &offsets[..n])?;
+    // each vertex joins one wave, and its neighbours are looked at three times
+    b.steps((n as u64 + total_edges as u64) * REPAIR_STEPS)?;
 
     for tri in tri_indices.chunks_exact(3) {
         let a = tri[0] as usize;
@@ -243,8 +251,9 @@ pub fn sanitize_skin_vertices(
         }
     }
 
-    let mut in_wave = vec![false; n];
-    let mut cur_wave: Vec<u32> = Vec::with_capacity(corrupt_count);
+    let mut in_wave = b.filled(n, false)?;
+    let mut cur_wave: Vec<u32> = Vec::new();
+    b.reserve(&mut cur_wave, corrupt_count)?;
     let mut next_wave: Vec<u32> = Vec::new();
     let mut resolved: Vec<(usize, usize)> = Vec::new();
 
@@ -256,7 +265,7 @@ pub fn sanitize_skin_vertices(
         let end = offsets[v + 1];
         if neighbors[start..end].iter().any(|&nb| valid[nb as usize]) {
             in_wave[v] = true;
-            cur_wave.push(v as u32);
+            b.push(&mut cur_wave, v as u32)?;
         }
     }
 
@@ -289,7 +298,7 @@ pub fn sanitize_skin_vertices(
                 }
             }
             if best_nb != usize::MAX {
-                resolved.push((v, best_nb));
+                b.push(&mut resolved, (v, best_nb))?;
             }
         }
 
@@ -318,7 +327,7 @@ pub fn sanitize_skin_vertices(
                 let nb = nbu as usize;
                 if !valid[nb] && !in_wave[nb] {
                     in_wave[nb] = true;
-                    next_wave.push(nbu);
+                    b.push(&mut next_wave, nbu)?;
                 }
             }
         }
@@ -344,12 +353,30 @@ pub fn sanitize_skin_vertices(
         stats.fallback = stats.fallback.saturating_add(1);
     }
 
-    stats
+    Ok(stats)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[allow(clippy::too_many_arguments)]
+    fn sanitize_skin_vertices(
+        weights: &mut [[f32; 4]],
+        bone_indices: &mut [[u16; 4]],
+        packed_bones: &mut [u32],
+        positions: Option<&[[f32; 3]]>,
+        tri_indices: &[u32],
+        influences: Option<&mut [i32]>,
+        bone_nodes: &[i32],
+        are_map: bool,
+    ) -> MdlSkinSanitizeStats {
+        let b = Budget::endless();
+        super::sanitize_skin_vertices(
+            weights, bone_indices, packed_bones, positions, tri_indices, influences, bone_nodes, are_map, &b,
+        )
+        .unwrap()
+    }
 
     fn approx(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-5

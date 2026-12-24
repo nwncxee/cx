@@ -3,33 +3,46 @@
 
 use super::ascii::{Parent, Reader};
 use super::list::List;
+use super::table::{hash, Table};
 use super::{lex, post, Anim, AnimNode, Budget, Kind, Name, Node, Skin, Stop};
 use crate::alloy::assets::{mdl_prune_to_anim_root, mdl_reorder_children};
 use crate::formats::mdl_binary::MAX_DEPTH;
-use alloc::collections::BTreeMap;
 
 /// Names compared without case, numbered as they come.
 #[derive(Default)]
 pub(super) struct Names {
-    seat: BTreeMap<Name, usize>,
+    table: Table,
+    /// Each number's name, as it is compared.
+    folded: List<Name>,
 }
 
 impl Names {
+    /// The number of `name`, or the hash and the seat a new one gets.
+    fn look(&self, name: &[u8], b: &Budget) -> Result<Result<usize, (u32, usize)>, Stop> {
+        let folded = || name.iter().map(|c| lex::upper(*c));
+        let long = name.len() as u64;
+        b.steps(long)?;
+        let hash = hash(folded().map(u32::from));
+        let found = self.table.find(hash, b, |n| {
+            b.steps(long)?;
+            Ok(self.folded.get(n).is_some_and(|f| f.iter().copied().eq(folded())))
+        })?;
+        Ok(found.map_err(|seat| (hash, seat)))
+    }
+
     /// The number of `name`, and whether it is new.
     pub fn add(&mut self, name: &[u8], b: &Budget) -> Result<(usize, bool), Stop> {
-        let (key, next) = (lex::fold(name, b)?, self.seat.len());
-        Ok(match self.seat.get(&key) {
-            Some(at) => (*at, false),
-            None => {
-                b.bytes(2, size_of::<(Name, usize)>())?;
-                self.seat.insert(key, next);
-                (next, true)
+        Ok(match self.look(name, b)? {
+            Ok(n) => (n, false),
+            Err((hash, seat)) => {
+                self.folded.push(lex::fold(name, b)?, b)?;
+                (self.table.add(hash, seat, b)?, true)
             }
         })
     }
 
     pub fn find(&self, name: &[u8], b: &Budget) -> Result<Option<usize>, Stop> {
-        Ok(self.seat.get(&lex::fold(name, b)?).copied())
+        Ok(self.look(name, b)?.ok())
     }
 }
 

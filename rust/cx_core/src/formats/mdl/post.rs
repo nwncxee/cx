@@ -74,7 +74,8 @@ fn sanitize_skin(n: &mut Node, b: &Budget) -> Result<(), Stop> {
         influences.all_mut(b)?.get_mut(..nv),
         bone_nodes.all(b)?,
         *bone_nodes_are_map,
-    );
+        b,
+    )?;
     Ok(())
 }
 

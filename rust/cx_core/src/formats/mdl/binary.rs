@@ -212,7 +212,7 @@ impl File<'_> {
             self.clamped += 1;
             return Ok(List::default());
         }
-        let plans = validate_controllers(self.model, at, &mut self.clamped);
+        let plans = validate_controllers(self.model, at, &mut self.clamped, self.b)?;
         let take = plans.len().min(self.records_left);
         self.clamped += i32::from(take < plans.len());
         self.records_left -= take;

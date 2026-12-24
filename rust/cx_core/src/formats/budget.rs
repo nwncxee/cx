@@ -111,7 +111,10 @@ impl Budget {
     }
 
     /// Room in `v` for `more` elements and no more than that.
-    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        ensures
+            final(v)@ == old(v)@,
+    ), verifier::external_body)]
     pub fn reserve<T>(&self, v: &mut Vec<T>, more: usize) -> Result<(), Short> {
         if v.capacity() - v.len() < more {
             self.grow(v, v.len().checked_add(more).ok_or(Short::Bytes)?)?;

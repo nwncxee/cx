@@ -546,6 +546,10 @@ const SEAT_STEPS: u64 = 2;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 const LINK_STEPS: u64 = 16;
 
+/// Steps to check one controller.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+const CTL_STEPS: u64 = 8;
+
 /// Puts `key` on the first free seat from its own on; `false` where it sits already, or no seat is free.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
@@ -921,13 +925,13 @@ pub fn walk_node_tree(
 }
 
 /// Validate and decode a node's controller headers and float-array bounds.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
         at + N_HEADER <= model.len(),
         model.len() <= i32::MAX as usize,
     ensures
-        forall|k: int| 0 <= k < out.len() as int ==> (
-            out[k].has_data == 1u8 ==> (
+        r matches Ok(out) ==> forall|k: int| 0 <= k < out.len() as int ==> (
+            (#[trigger] out[k]).has_data == 1u8 ==> (
                 out[k].keys > 0
                 && out[k].per > 0
                 && 0 <= out[k].time_byte_off
@@ -937,19 +941,24 @@ pub fn walk_node_tree(
             )
         ),
 ))]
-pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<MdlControllerPlan> {
+pub fn validate_controllers(
+    model: &[u8],
+    at: usize,
+    clamped: &mut i32,
+    b: &Budget,
+) -> Result<Vec<MdlControllerPlan>, Short> {
     let cn = read_i32_le(model, at + N_CTL_COUNT);
     let co = read_i32_le(model, at + N_CTL_OFFSET);
     let mut dn = read_i32_le(model, at + N_CTL_DATA_COUNT);
     let dof = read_i32_le(model, at + N_CTL_DATA_OFFSET);
     if cn <= 0 || co <= 0 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     if !fits_span(co as i64, cn as i64, CTL_BYTES as i64, model.len()) {
         if *clamped < i32::MAX {
             *clamped = *clamped + 1;
         }
-        return Vec::new();
+        return Ok(Vec::new());
     }
     if dn < 0 || dof < 0 || (dn > 0 && !fits_span(dof as i64, dn as i64, 4, model.len())) {
         if *clamped < i32::MAX {
@@ -971,6 +980,7 @@ pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<M
     };
     let mut float_used: usize = 0;
     let mut out: Vec<MdlControllerPlan> = Vec::new();
+    b.reserve(&mut out, cn_u)?;
     let mut i: usize = 0;
     while i < cn_u {
         #[cfg(verus_keep_ghost)]
@@ -994,6 +1004,7 @@ pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<M
             ]);
             verus_builtin::decreases(cn_u - i);
         });
+        b.steps(CTL_STEPS)?;
         let r = co_u + i * CTL_BYTES;
         let ctl_type = read_i32_le(model, r);
         let keys = read_u16_le(model, r + 4) as usize;
@@ -1023,7 +1034,7 @@ pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<M
             float_used = float_used + need_floats;
             let time_off = dof_u + tk * 4;
             let val_off = dof_u + vk * 4;
-            out.push(MdlControllerPlan {
+            b.push(&mut out, MdlControllerPlan {
                 ctl_type,
                 columns: cols as i32,
                 bezier: if bez { 1 } else { 0 },
@@ -1034,12 +1045,12 @@ pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<M
                 per: per as i32,
                 time_byte_off: time_off as i32,
                 val_byte_off: val_off as i32,
-            });
+            })?;
         } else {
             if has_data && *clamped < i32::MAX {
                 *clamped = *clamped + 1;
             }
-            out.push(MdlControllerPlan {
+            b.push(&mut out, MdlControllerPlan {
                 ctl_type,
                 columns: cols as i32,
                 bezier: if bez { 1 } else { 0 },
@@ -1050,11 +1061,11 @@ pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<M
                 per: per as i32,
                 time_byte_off: 0,
                 val_byte_off: 0,
-            });
+            })?;
         }
         i = i + 1;
     }
-    out
+    Ok(out)
 }
 
 /// Iterative pre-order walk of an AABB walkmesh binary tree with depth cap `<= 128`,
@@ -1276,7 +1287,7 @@ mod tests {
             model[r + 10] = 3; // cols = 3 -> 400 floats each -> 100 * 400 = 40,000 floats if uncapped
         }
         let mut clamped = 0;
-        let plans = validate_controllers(&model, at, &mut clamped);
+        let plans = validate_controllers(&model, at, &mut clamped, &Budget::endless()).unwrap();
         assert_eq!(plans.len(), ctl_cnt);
         let with_data = plans.iter().filter(|p| p.has_data != 0).count();
         assert_eq!(with_data, 10); // 10 * 400 = 4000 <= 4096

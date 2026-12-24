@@ -185,13 +185,17 @@ pub fn verbatim(w: &[u8], b: &Budget) -> Result<Name, Stop> {
     if w.is_empty() { Ok(Name::default()) } else { Ok(List::of(w.iter().copied(), b)?.boxed()) }
 }
 
-/// The letters `w` is compared by: Latin-1 in upper case, as the host compares names without case.
-pub fn fold(w: &[u8], b: &Budget) -> Result<Name, Stop> {
-    let upper = w.iter().map(|&c| match c {
+/// The letter `c` is compared by: Latin-1 in upper case, as the host compares names without case.
+pub fn upper(c: u8) -> u8 {
+    match c {
         b'a'..=b'z' | 0xE0..=0xF6 | 0xF8..=0xFE => c - 32,
         _ => c,
-    });
-    Ok(List::of(upper, b)?.boxed())
+    }
+}
+
+/// The letters `w` is compared by.
+pub fn fold(w: &[u8], b: &Budget) -> Result<Name, Stop> {
+    Ok(List::of(w.iter().map(|c| upper(*c)), b)?.boxed())
 }
 
 /// The file's word for no name at all, in any case.
