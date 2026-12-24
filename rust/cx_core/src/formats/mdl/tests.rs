@@ -327,13 +327,35 @@ fn first_of_many(n: usize) -> Vec<u8> {
     text(&(kids + &"node dummy b\n parent a\nendnode\n".repeat(n)))
 }
 
-/// What is found at once costs no look at all that lies beside it: twice the file is twice the steps.
+/// `n` nodes of one name, and behind them `n` whose parent has another.
+fn late_twins(n: usize) -> Vec<u8> {
+    let twins = "node dummy Twin\n parent Root\nendnode\n".repeat(n);
+    let late = "node dummy Late\n parent Twin2\nendnode\n".repeat(n);
+    text(&(twins + "node dummy Twin2\n parent Root\nendnode\n" + &late))
+}
+
+/// Two chains of `n` nodes, whose links bear the same names in both.
+fn chain_of_twins(n: usize) -> Vec<u8> {
+    let mut nodes = String::new();
+    for side in ["a", "b"] {
+        nodes += &alloc::format!("node dummy {side}0\n parent Root\nendnode\n");
+        for i in 1..n {
+            nodes += &alloc::format!("node dummy {side}{i}\n parent {side}{}\nendnode\nnode dummy t{i}\n parent {side}{i}\nendnode\n", i - 1);
+        }
+    }
+    text(&nodes)
+}
+
+/// What is found at once costs no look at all that lies beside it: twice the file is twice the steps, and a little more
+/// where something is put in order.
 #[test]
 fn a_large_model_costs_what_it_holds() {
     const N: usize = if cfg!(miri) { 6 } else { 96 };
     type Make = fn(usize) -> Vec<u8>;
-    let large: [(&str, Make); 6] = [
+    let large: [(&str, Make); 8] = [
         ("a parent that is the first of many children", first_of_many),
+        ("a parent looked for among nodes of one name", late_twins),
+        ("nodes of one name that hang from each other", chain_of_twins),
         ("the neighbours of faces that all meet at one corner", |n| part("trimesh", &star(n))),
         ("a neighbour looked for behind faces that have no such edge", |n| part("trimesh", &edge(n))),
         ("a walkmesh whose faces touch at one corner", |n| part("aabb", &star(n))),
@@ -347,7 +369,7 @@ fn a_large_model_costs_what_it_holds() {
     ];
     for (what, make) in large {
         let more = steps_of(what, &make(2 * N)) - 2 * steps_of(what, &make(N));
-        assert!(more < (N * N).max(500) as i64, "{what}: {more} steps");
+        assert!(more < (2 * N * N).max(500) as i64, "{what}: {more} steps");
     }
 }
 
@@ -416,7 +438,7 @@ fn far_apart(n: usize) -> Vec<u8> {
 fn a_model_made_to_be_searched_is_refused() {
     const N: usize = if cfg!(miri) { 6 } else { 96 };
     type Make = fn(usize) -> Vec<u8>;
-    let searches: [(&str, Make, usize); 8] = [
+    let searches: [(&str, Make, usize); 7] = [
         ("faces that all turn away from the one large face that makes their normals", |n| {
             let small = "0 1 2 1\n".repeat(n - 1);
             part("trimesh", &alloc::format!(" verts 5\n{FLAT}999 0 0\n0 999 0\n faces {n}\n{small}0 4 3 1\n"))
@@ -427,11 +449,6 @@ fn a_model_made_to_be_searched_is_refused() {
             part("animmesh", &alloc::format!(" verts 5\n{verts} faces {n}\n{small}0 4 3 1\n animverts 10\n{verts}{verts}"))
         }, (1 + 2) * 10),
         ("vertices that want one seat of the weld's table", |n| part("trimesh", &one_seat(2 * n)), 2),
-        ("a parent looked for among nodes of one name", |n| {
-            let twins = "node dummy Twin\n parent Root\nendnode\n".repeat(n);
-            let late = "node dummy Late\n parent Twin2\nendnode\n".repeat(n);
-            text(&(twins + "node dummy Twin2\n parent Root\nendnode\n" + &late))
-        }, 8),
         ("events before one time", events, 1),
         ("animations whose nodes share a list of children", one_list_of_children, 16),
         ("walkmeshes that share a tree", one_walkmesh_tree, 80),

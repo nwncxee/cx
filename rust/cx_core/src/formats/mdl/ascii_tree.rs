@@ -46,84 +46,135 @@ impl Names {
     }
 }
 
-/// Steps to go to a node of the tree, which lies anywhere among them, and to leave it again.
+type Kids = List<List<i32>>;
+
+/// Steps to go from one node of the tree to another, which lies anywhere among them.
 const VISIT: u64 = 8;
 
-type Kids = List<List<i32>>;
+/// Where a node hangs. Besides its parent it knows an ancestor further up, such that the way up to any depth takes few
+/// steps: a file can chain its nodes tens of thousands deep.
+#[derive(Clone, Copy)]
+struct Place {
+    up: usize,
+    far: usize,
+    depth: usize,
+    top: usize,
+}
+
+/// The nodes read so far, each below the parent it found.
+struct Tree(List<Place>);
+
+impl Tree {
+    fn at(&self, i: usize) -> Place {
+        self.0.get(i).copied().unwrap_or(Place { up: i, far: i, depth: 0, top: i })
+    }
+
+    /// Hangs the next node below `parent`, or makes it a top.
+    fn add(&mut self, parent: Option<usize>, b: &Budget) -> Result<(), Stop> {
+        let me = self.0.len();
+        let place = match parent {
+            None => Place { up: me, far: me, depth: 0, top: me },
+            Some(up) => {
+                b.steps(VISIT)?;
+                let p = self.at(up);
+                let far = self.at(p.far);
+                // two ways of one length become one of both, as when 1 is added to a number with its digits
+                let even = p.depth - far.depth == far.depth - self.at(far.far).depth;
+                Place { up, far: if even { far.far } else { up }, depth: p.depth + 1, top: p.top }
+            }
+        };
+        self.0.push(place, b)
+    }
+
+    /// The node at `depth` on the way from `i` to its top.
+    fn above(&self, mut i: usize, depth: usize, b: &Budget) -> Result<usize, Stop> {
+        loop {
+            let p = self.at(i);
+            if p.depth <= depth {
+                return Ok(i);
+            }
+            b.steps(VISIT)?;
+            i = if self.at(p.far).depth < depth { p.up } else { p.far };
+        }
+    }
+
+    /// Whether a walk down the tree that holds both comes to `x` before `y`: to a node before its children, and to these
+    /// in the order of the file.
+    fn before(&self, x: usize, y: usize, b: &Budget) -> Result<bool, Stop> {
+        let (dx, dy) = (self.at(x).depth, self.at(y).depth);
+        let (mut p, mut q) = (self.above(x, dy, b)?, self.above(y, dx, b)?);
+        if p == q {
+            // one is above the other
+            return Ok(dx < dy);
+        }
+        loop {
+            b.steps(VISIT)?;
+            let (at, other) = (self.at(p), self.at(q));
+            if at.up == other.up || at.depth == 0 {
+                return Ok(p < q);
+            }
+            (p, q) = if at.far == other.far { (at.up, other.up) } else { (at.far, other.far) };
+        }
+    }
+}
 
 /// Who is whose parent, as the engine finds it while it reads: a node told `parent NULL` is the root from then on, and
 /// a name is looked for from the root down, first child first, among the nodes read so far. While no name has come
 /// twice and there is one root, that is the first node of the name. So a parent always comes before its children, and
 /// no loop can form.
-fn resolve(names: &List<Name>, parents: &List<Parent>, b: &Budget) -> Result<(List<i32>, Kids), Stop> {
+fn resolve<'n>(nodes: impl ExactSizeIterator<Item = (&'n Name, &'n Parent)>, b: &Budget) -> Result<List<i32>, Stop> {
+    let n = nodes.len();
     let mut seen = Names::default();
-    let mut id = List::room(names.len(), b)?;
-    // the first node of each name, by the name's number, while it is the answer
-    let mut first = List::room(names.len(), b)?;
-    let mut search = false;
+    // the node of each name that is found, by the name's number
+    let mut found = List::room(n, b)?;
+    // false while that is the first one there is, wherever it hangs
+    let mut below = false;
     let mut root = None;
-    let mut of = List::room(names.len(), b)?;
-    let mut kids: Kids = List::room(names.len(), b)?;
-    let mut stack = List::default();
-    for (i, (name, parent)) in names.all(b)?.iter().zip(parents.all(b)?).enumerate() {
-        let mut found = -1;
+    let mut of = List::room(n, b)?;
+    let mut tree = Tree(List::room(n, b)?);
+    for (i, (name, parent)) in nodes.enumerate() {
+        let mut up = None;
         match parent {
             Parent::Unsaid => {}
             Parent::Null => {
-                search |= root.is_some();
-                root = Some(i as i32);
+                below |= root.is_some();
+                root = Some(i);
             }
             Parent::Named(p) => {
-                let wanted = seen.find(p, b)?;
-                if !search {
-                    found = wanted.and_then(|w| first.get(w)).copied().unwrap_or(-1);
-                } else if let (Some(w), Some(r)) = (wanted, root) {
-                    found = first_below(r, w, &id, &kids, &mut stack, b)?;
+                up = seen.find(p, b)?.and_then(|n| found.get(n)).copied();
+                if below {
+                    b.steps(VISIT)?;
+                    up = up.filter(|u| Some(tree.at(*u).top) == root);
                 }
             }
         }
-        of.push(found, b)?;
-        kids.push(List::default(), b)?;
-        if let Some(k) = usize::try_from(found).ok().and_then(|f| kids.get_mut(f)) {
-            k.push(i as i32, b)?;
-        }
+        of.push(up.map_or(-1, |u| u as i32), b)?;
+        tree.add(up, b)?;
         let (n, new) = seen.add(name, b)?;
-        id.push(n, b)?;
         if new {
-            first.push(i as i32, b)?;
+            found.push(i, b)?;
+            continue;
         }
-        search |= !new;
+        below = true;
+        // a node that hangs below no root now never will: a later root is a new node
+        let Some(first) = found.get_mut(n).filter(|_| Some(tree.at(i).top) == root) else { continue };
+        if tree.at(*first).top != tree.at(i).top || tree.before(i, *first, b)? {
+            *first = i;
+        }
     }
-    Ok((of, kids))
+    Ok(of)
 }
 
-/// The first node of the name `wanted` at `root` or below it. No child is looked at before the walk is at it: a node may
-/// have tens of thousands.
-fn first_below(
-    root: i32,
-    wanted: usize,
-    names: &List<usize>,
-    kids: &Kids,
-    stack: &mut List<(usize, usize)>,
-    b: &Budget,
-) -> Result<i32, Stop> {
-    let mut at = root;
-    stack.truncate(0);
-    loop {
-        b.steps(VISIT)?;
-        if names.get(at as usize) == Some(&wanted) {
-            return Ok(at);
+/// Each node's children, in the order of the file.
+fn children(of: &List<i32>, b: &Budget) -> Result<Kids, Stop> {
+    let mut kids: Kids = List::room(of.len(), b)?;
+    for (i, up) in of.all(b)?.iter().enumerate() {
+        kids.push(List::default(), b)?;
+        if let Some(k) = usize::try_from(*up).ok().and_then(|u| kids.get_mut(u)) {
+            k.push(i as i32, b)?;
         }
-        stack.push((at as usize, 0), b)?;
-        at = loop {
-            let Some((parent, next)) = stack.last_mut() else { return Ok(-1) };
-            if let Some(kid) = kids.get(*parent).and_then(|k| k.get(*next)) {
-                *next += 1;
-                break *kid;
-            }
-            stack.pop();
-        };
     }
+    Ok(kids)
 }
 
 impl Reader<'_, '_, '_> {
@@ -137,7 +188,7 @@ impl Reader<'_, '_, '_> {
             post::anim_frames(n, self.ctx)?;
         }
         let names = List::of(nodes.all_mut(b)?.iter_mut().map(|n| core::mem::take(&mut n.name)), b)?;
-        let (of, _) = resolve(&names, &parents, b)?;
+        let of = resolve(names.all(b)?.iter().zip(parents.all(b)?), b)?;
         // the count is the one before the animation is cut down
         anim.raw_node_count = nodes.len() as i32;
         let cut = cut_to_root(&anim.root, &names, &of, b)?;
@@ -175,8 +226,8 @@ impl Reader<'_, '_, '_> {
             return if self.walkmesh { Ok(()) } else { Err(Stop::Refused(Why::NoNodes)) };
         }
         let n = file.len();
-        let names = List::of(file.all_mut(b)?.iter_mut().map(|n| core::mem::take(&mut n.name)), b)?;
-        let (of, mut kids) = resolve(&names, &self.parents, b)?;
+        let of = resolve(file.all(b)?.iter().map(|n| &n.name).zip(self.parents.all(b)?), b)?;
+        let mut kids = children(&of, b)?;
 
         // the engine sorts each node's children once the block closes, and a compiled file stores that order
         let is_mesh = List::of(file.all(b)?.iter().map(|n| u8::from(n.mesh.is_some())), b)?;
@@ -198,12 +249,11 @@ impl Reader<'_, '_, '_> {
         // what is still not reached lies too deep
         self.clamped += (n - order.len()) as i32;
 
-        let mut taken: List<(Option<Node>, Name)> = List::of(file.drain(b)?.map(Some).zip(names.drain(b)?), b)?;
         let new_seat = |old: i32| usize::try_from(old).ok().and_then(|o| seat.get(o)).copied().unwrap_or(-1);
         self.model.nodes = List::room(order.len(), b)?;
         for at in order.drain(b)? {
-            let Some((Some(mut node), name)) = taken.get_mut(at).map(core::mem::take) else { continue };
-            node.name = name;
+            // each once, for no node has two seats
+            let Some(mut node) = file.get_mut(at).map(core::mem::take) else { continue };
             node.parent = of.get(at).map_or(-1, |p| new_seat(*p));
             let reached = |k: &&i32| new_seat(**k) >= 0;
             if let Some(below) = kids.get(at).filter(|k| !k.is_empty()) {
