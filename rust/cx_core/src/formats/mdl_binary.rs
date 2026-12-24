@@ -1,6 +1,5 @@
 //! Verus-verified binary `.mdl` wrapper, node-tree walker, controller validator,
-//! AABB tree walker, and overflow-free stream span checks
-//! (`managed/Alloy/Mdl/MdlBinary.cs`, `MdlBinaryPayload.cs`).
+//! AABB tree walker, and overflow-free stream span checks.
 //!
 //! Guarantees termination on cyclic or exponential node/AABB offset graphs,
 //! bounds-checked node/animation/controller/stream spans, and zero panics on
@@ -285,7 +284,7 @@ fn read_u16_le(b: &[u8], off: usize) -> u16 {
     (b[off] as u16) | ((b[off + 1] as u16) << 8)
 }
 
-/// Overflow-free span check matching `MdlBinaryPayload.Fits(at, count, stride, len)`.
+/// Overflow-free span check.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
@@ -1076,7 +1075,7 @@ pub fn walk_aabb_tree(model: &[u8], root_at: i32) -> Vec<MdlAabbPlan> {
     out
 }
 
-/// Engine controller ID piecewise remap (`MdlBinary.EngineControllerId`).
+/// Engine controller ID piecewise remap.
 /// `kind_class`: 0 = generic/dummy, 1 = light, 2 = mesh family (incl. trigger), 3 = emitter.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures

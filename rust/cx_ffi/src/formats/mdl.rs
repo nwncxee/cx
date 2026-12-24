@@ -7,6 +7,7 @@ use core::sync::atomic::{AtomicI64, Ordering};
 use alloc::vec::Vec;
 use cx_core::formats::mdl::tangents::{tangents, Source};
 use cx_core::formats::mdl::{pack, parse, Host, Model, Stop, Tally};
+use cx_core::formats::mdl_binary::engine_controller_id;
 
 use crate::bytes_from_raw;
 
@@ -128,6 +129,12 @@ pub unsafe extern "C" fn cxrs_mdl_block_free(block: *mut u8, len: usize) {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_mdl_blocks_live() -> i64 {
     LIVE.load(Ordering::Relaxed)
+}
+
+/// The engine's number for a file's controller id, by the class of its node.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_mdl_engine_controller_id(file: i32, kind_class: u8) -> i32 {
+    engine_controller_id(file, kind_class)
 }
 
 #[cfg(test)]

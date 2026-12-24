@@ -11,10 +11,10 @@ use crate::math::{abs_f32, cos_f32, sin_f32, sqrt_f32};
 use super::types::*;
 
 // ===========================================================================
-// 2. MdlAscii & MdlPost Structural Validators, Graph & Geometry Helpers
+// 2. Model Structural Validators, Graph & Geometry Helpers
 // ===========================================================================
 
-/// Cap a declared ASCII array count against remaining bytes (`MdlAscii.Cap`).
+/// Cap a declared ASCII array count against remaining bytes.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r.count >= 0,
@@ -65,34 +65,7 @@ pub fn mdl_cap_elements(
     }
 }
 
-/// Overflow-free check that a raw blob of `count * stride` bytes fits inside `data_len` starting at `at`.
-/// Fixes `MdlAscii.Blob` signed `long` wraparound when `n` is near `i64::MAX`.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-    ensures
-        r.is_some() ==> (at <= data_len && r.unwrap() <= data_len - at),
-        (count < 0 || stride <= 0 || at > data_len) ==> r.is_none(),
-))]
-pub fn mdl_blob_slice_fits(at: usize, data_len: usize, count: i32, stride: i32) -> Option<usize> {
-    if count < 0 || stride <= 0 || at > data_len {
-        return None;
-    }
-    let c = count as u64;
-    let s = stride as u64;
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert((c as int) * (s as int) <= (u64::MAX as int)) by (nonlinear_arith)
-            requires 0 <= c <= (i32::MAX as u64), 1 <= s <= (i32::MAX as u64);
-    }
-    let need = c * s;
-    let room = (data_len - at) as u64;
-    if need > room || need > i32::MAX as u64 {
-        None
-    } else {
-        Some(need as usize)
-    }
-}
-
-/// Verify a parsed controller track's width and value array length (`MdlBinary.TrackFits`), overflow-free.
+/// Verify a parsed controller track's width and value array length, overflow-free.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
     ensures
         key_count == 0 ==> ok,
@@ -138,157 +111,7 @@ pub fn mdl_track_fits(
     true
 }
 
-/// Three-color cycle breaker over `parents[0..n]` (`MdlAscii.BreakParentCycles`).
-/// Cuts back-edges (and any self-loop or out-of-range parent) to `-1`.
-/// Returns the exact number of cut edges (`<= parents.len()`).
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(cuts =>
-    requires
-        parents.len() <= i32::MAX as usize,
-    ensures
-        final(parents).len() == old(parents).len(),
-        cuts <= old(parents).len(),
-        (cuts as int) == spec_cut_count(old(parents)@, final(parents)@, old(parents).len() as int),
-        forall|k: int| 0 <= k < final(parents).len() as int ==>
-            final(parents)@[k] == -1
-                || (0 <= final(parents)@[k]
-                    && (final(parents)@[k] as int) < final(parents).len() as int
-                    && (final(parents)@[k] as int) != k),
-))]
-pub fn mdl_break_parent_cycles(parents: &mut [i32]) -> usize {
-    let n = parents.len();
-    if n == 0 {
-        return 0;
-    }
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        lemma_cut_count_eq_init(old(parents)@, n as int);
-    }
-    let mut cuts: usize = 0;
-    let mut idx: usize = 0;
-    while idx < n {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                idx <= n,
-                n == parents.len(),
-                n == old(parents).len(),
-                n <= i32::MAX as usize,
-                cuts <= idx,
-                (cuts as int) == spec_cut_count(old(parents)@, parents@, n as int),
-                forall|k: int| 0 <= k < n as int ==>
-                    (parents@[k] == old(parents)@[k] || parents@[k] == -1),
-                forall|k: int| 0 <= k < idx as int ==>
-                    parents@[k] == -1
-                        || (0 <= parents@[k] && (parents@[k] as int) < n as int && (parents@[k] as int) != k),
-            ]);
-            verus_builtin::decreases(n - idx);
-        });
-        let p = parents[idx];
-        if p < -1 || (p >= 0 && (p as usize) >= n) || (p >= 0 && (p as usize) == idx) {
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                assert(p != -1);
-                assert(old(parents)@[idx as int] != -1);
-                lemma_cut_count_update_to_neg1(old(parents)@, parents@, idx as int, n as int);
-            }
-            parents[idx] = -1;
-            cuts += 1;
-        }
-        idx += 1;
-    }
-
-    let mut state: Vec<u8> = vec![0u8; n];
-    let mut i: usize = 0;
-    while i < n {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                i <= n,
-                n == parents.len(),
-                n == old(parents).len(),
-                n <= i32::MAX as usize,
-                state.len() == n,
-                cuts <= n,
-                (cuts as int) == spec_cut_count(old(parents)@, parents@, n as int),
-                forall|k: int| 0 <= k < n as int ==>
-                    (parents@[k] == old(parents)@[k] || parents@[k] == -1),
-                forall|k: int| 0 <= k < n as int ==>
-                    parents@[k] == -1
-                        || (0 <= parents@[k] && (parents@[k] as int) < n as int && (parents@[k] as int) != k),
-            ]);
-            verus_builtin::decreases(n - i);
-        });
-        let mut at: i32 = i as i32;
-        let mut steps: usize = 0;
-        while at >= 0 && (at as usize) < n && state[at as usize] == 0 && steps <= n {
-            #[cfg(verus_keep_ghost)]
-            verus_builtin_macros::verus_proof_expr!({
-                verus_builtin::invariant([
-                    n == parents.len(),
-                    n == old(parents).len(),
-                    n <= i32::MAX as usize,
-                    state.len() == n,
-                    steps <= n + 1,
-                    cuts <= n,
-                    (cuts as int) == spec_cut_count(old(parents)@, parents@, n as int),
-                    forall|k: int| 0 <= k < n as int ==>
-                        (parents@[k] == old(parents)@[k] || parents@[k] == -1),
-                    forall|k: int| 0 <= k < n as int ==>
-                        parents@[k] == -1
-                            || (0 <= parents@[k] && (parents@[k] as int) < n as int && (parents@[k] as int) != k),
-                ]);
-                verus_builtin::decreases(n + 1 - steps);
-            });
-            let u = at as usize;
-            state[u] = 1;
-            let up = parents[u];
-            if up >= 0 && (up as usize) < n && state[up as usize] == 1 {
-                #[cfg(verus_keep_ghost)]
-                proof! {
-                    assert(parents@[u as int] != -1);
-                    assert(old(parents)@[u as int] != -1);
-                    lemma_cut_count_update_to_neg1(old(parents)@, parents@, u as int, n as int);
-                    lemma_cut_count_bounds(old(parents)@, parents@.update(u as int, -1i32), n as int);
-                }
-                parents[u] = -1;
-                cuts += 1;
-                break;
-            }
-            at = up;
-            steps += 1;
-        }
-        let mut cur: i32 = i as i32;
-        let mut mark_steps: usize = 0;
-        while cur >= 0 && (cur as usize) < n && state[cur as usize] == 1 && mark_steps <= n {
-            #[cfg(verus_keep_ghost)]
-            verus_builtin_macros::verus_proof_expr!({
-                verus_builtin::invariant([
-                    n == parents.len(),
-                    n == old(parents).len(),
-                    n <= i32::MAX as usize,
-                    state.len() == n,
-                    mark_steps <= n + 1,
-                    cuts <= n,
-                    (cuts as int) == spec_cut_count(old(parents)@, parents@, n as int),
-                    forall|k: int| 0 <= k < n as int ==>
-                        (parents@[k] == old(parents)@[k] || parents@[k] == -1),
-                    forall|k: int| 0 <= k < n as int ==>
-                        parents@[k] == -1
-                            || (0 <= parents@[k] && (parents@[k] as int) < n as int && (parents@[k] as int) != k),
-                ]);
-                verus_builtin::decreases(n + 1 - mark_steps);
-            });
-            let u = cur as usize;
-            state[u] = 2;
-            cur = parents[u];
-            mark_steps += 1;
-        }
-        i += 1;
-    }
-    cuts
-}
-
-/// Scope an animation tree to `root_idx` (`MdlAscii.PruneToAnimRoot`).
+/// Scope an animation tree to `root_idx`.
 /// Marks descendants of `root_idx` in `out_keep`, marks ancestors of `root_idx` in `out_keep` + `out_clear_ctl`,
 /// and populates `out_remap[i]` with `-1` or the compacted index `< kept_count`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(kept =>
@@ -474,7 +297,7 @@ fn child_less(a: i32, b: i32, is_mesh: &[u8], trans_hint: &[i32]) -> bool {
 ))]
 fn guarded_linear_insert(a: &mut [i32], mut i: usize, is_mesh: &[u8], trans_hint: &[i32]) {
     let v = a[i];
-    // Guard `i > 0` fixes the C# `MdlAscii.LinearInsert` out-of-bounds crash when introsort hits depth 0.
+    // Guard `i > 0`: at depth 0 the introsort would step before the first element.
     while i > 0 && child_less(v, a[i - 1], is_mesh, trans_hint) {
         #[cfg(verus_keep_ghost)]
         verus_builtin_macros::verus_proof_expr!({
@@ -709,7 +532,7 @@ fn floor_log2_usize(mut n: usize) -> usize {
     lg
 }
 
-/// Reorder a node's child list matching `MdlNode::ReorderChildren` (`MdlAscii.ReorderKids`).
+/// Reorder a node's child list matching `MdlNode::ReorderChildren`.
 /// Only sorts when at least one mesh child has `transparency_hint >= 1`.
 /// Uses guarded linear insertion so hostile inputs hitting `depth == 0` can never index `a[0 - 1]`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(sorted =>
@@ -774,7 +597,7 @@ pub fn mdl_reorder_children(
     true
 }
 
-/// Pass 1 of `MdlPost.BuildTouch`: count incident faces per vertex and compute prefix sums into `out_at`.
+/// Pass 1 of the touch table: count incident faces per vertex and compute prefix sums into `out_at`.
 /// Returns `Some(total_entries)` when overflow-free, or `None` if `out_at.len() != verts + 1` or total overflows `i32`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(res =>
     requires
@@ -880,7 +703,7 @@ pub fn mdl_build_touch_counts(
     Some(running)
 }
 
-/// Pass 2 of `MdlPost.BuildTouch`: fill CSR face-index runs (deduplicating repeated corners per face)
+/// Pass 2 of the touch table: fill CSR face-index runs (deduplicating repeated corners per face)
 /// and pad unused tails with `-1`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
     requires
@@ -1025,7 +848,6 @@ pub fn mdl_build_touch_fill(
 }
 
 /// O(F) compaction of non-degenerate faces (`v0 != v1 && v1 != v2 && v0 != v2`).
-/// Fixes the O(F^2) `List.RemoveAt` DoS in `MdlPost.Mesh`.
 /// Writes surviving face indices (in ascending order) into `out_keep_indices` and returns count kept.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(kept =>
     requires
@@ -1087,35 +909,7 @@ pub fn mdl_purge_degenerate_faces(
     kept
 }
 
-/// Overflow-free `v * 4 + slot` index into `SkinDef.BoneIndices` (`MdlPost.Bone` / `CompactSkin`).
-/// Fixes C# signed 32-bit `v * 4 + k` wraparound OOB read on hostile vertex indices.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-    ensures
-        r.is_some() ==> (
-            vert_idx >= 0 && slot >= 0 && slot < 4
-            && (r.unwrap() as int) == (vert_idx as int) * 4 + (slot as int)
-            && r.unwrap() < bone_indices_len
-        ),
-        (vert_idx < 0 || slot < 0 || slot >= 4) ==> r.is_none(),
-))]
-pub const fn mdl_skin_bone_slot_index(
-    vert_idx: i32,
-    slot: i32,
-    bone_indices_len: usize,
-) -> Option<usize> {
-    if vert_idx < 0 || slot < 0 || slot >= 4 {
-        return None;
-    }
-    let idx_u64 = (vert_idx as u64) * 4 + (slot as u64);
-    if idx_u64 >= bone_indices_len as u64 || idx_u64 > usize::MAX as u64 {
-        None
-    } else {
-        Some(idx_u64 as usize)
-    }
-}
-
-/// Pure `no_std` engine-exact `Vector::Normalize` (`MdlPost.Normalize`).
+/// Pure `no_std` engine-exact `Vector::Normalize`.
 /// Leaves length^2 within `[0.99999, 1.00001]` untouched, maps zero (or non-finite) to `(1, 0, 0)`,
 /// and scales by `sqrt(1 / len2)` to match engine rounding.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -1137,7 +931,7 @@ pub fn mdl_normalize_vec3(v: [f32; 3]) -> [f32; 3] {
     [v[0] * s, v[1] * s, v[2] * s]
 }
 
-/// Pure `no_std` walkmesh AABB split-plane derivation (`MdlAscii.DerivePlane`).
+/// Pure `no_std` walkmesh AABB split-plane derivation.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn mdl_derive_aabb_plane(
     c0_min: [f32; 3],
@@ -1162,7 +956,7 @@ pub fn mdl_derive_aabb_plane(
     }
 }
 
-/// Pure `no_std` axis-angle to quaternion conversion (`MdlAscii.AxisAngle`).
+/// Pure `no_std` axis-angle to quaternion conversion.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn mdl_axis_angle_to_quat(x: f32, y: f32, z: f32, angle: f32) -> [f32; 4] {
     let half = angle * 0.5;
@@ -1172,7 +966,7 @@ pub fn mdl_axis_angle_to_quat(x: f32, y: f32, z: f32, angle: f32) -> [f32; 4] {
     [n[0] * s, n[1] * s, n[2] * s, c]
 }
 
-/// Pure `no_std` vertex color packing (`MdlPost.Pack`: `0xff000000 | B<<16 | G<<8 | R`).
+/// Pure `no_std` vertex color packing (`0xff000000 | B<<16 | G<<8 | R`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn mdl_pack_color_rgb(c: [f32; 3]) -> u32 {
     #[inline]

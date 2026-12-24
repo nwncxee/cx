@@ -1,11 +1,10 @@
 //! Verus-verified pure `#![no_std]` + `alloc` domain cores for Phase 17 Slice 1 (`alloy_assets`):
-//! - `MdlTokens` (`managed/Alloy/Mdl/MdlTokens.cs`): separator/space classification, C-string NUL
-//!   bounds, line/word scanners, sscanf `%d`/`%s`/`%f`-prefix lexers, bool/int/keyword classifiers.
-//! - `MdlAscii` / `MdlPost` (`managed/Alloy/Mdl/MdlAscii.cs`, `MdlPost.cs`): overflow-free element
-//!   caps & blob bounds, track width validation, 3-color parent-cycle breaking, `animroot` pruning,
-//!   guarded libstdc++-compatible child introsort/insertion reorder, CSR face-vertex touch table,
-//!   O(F) degenerate-face compaction, overflow-free skin bone-slot indexing, and pure `no_std`
-//!   geometry helpers (normalize, AABB split plane, color packing, axis-angle quaternion).
+//! - `mdl_tokens` (for [`crate::formats::mdl`]): separator/space classification, C-string NUL
+//!   bounds, word scanners, sscanf `%d`/`%s`/`%f`-prefix lexers, bool/int/keyword classifiers.
+//! - `mdl_ascii` (for [`crate::formats::mdl`]): overflow-free element caps, track width validation,
+//!   `animroot` pruning, guarded libstdc++-compatible child introsort/insertion reorder, CSR
+//!   face-vertex touch table, O(F) degenerate-face compaction, and pure `no_std` geometry helpers
+//!   (normalize, AABB split plane, color packing, axis-angle quaternion).
 //! - `NwSyncReader` (`managed/Alloy/NwSyncReader.cs`): SHA-1 40-hex validation, 64-bit shard key &
 //!   160-bit pack key parsing, resref normalization, SQLite path classification & path-traversal
 //!   validation, packability/enqueue policies, unaligned-safe NSYC+zstd header framing, and I/O

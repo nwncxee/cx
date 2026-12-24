@@ -5,19 +5,19 @@ use vstd::prelude::*;
 // Constants
 // ===========================================================================
 
-/// Maximum nodes one ASCII model may declare (`MdlAscii.MaxNodes`).
+/// Maximum nodes one ASCII model may declare.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MDL_MAX_NODES: usize = 65_536;
 
-/// Maximum node hierarchy depth (`MdlBinary.MaxDepth`).
+/// Maximum node hierarchy depth.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MDL_MAX_DEPTH: usize = 256;
 
-/// Maximum walkmesh AABB recursion depth (`MdlAscii.MaxAabbDepth`).
+/// Maximum walkmesh AABB recursion depth.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MDL_MAX_AABB_DEPTH: usize = 128;
 
-/// Maximum walkmesh AABB nodes (`MdlAscii.MaxAabbNodes`).
+/// Maximum walkmesh AABB nodes.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MDL_MAX_AABB_NODES: usize = 262_144;
 
@@ -49,7 +49,7 @@ pub const MDL_NODE_DANGLY: u8 = 8;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MDL_NODE_AABB: u8 = 9;
 
-/// Top-level ASCII `.mdl` command ordinals (`MdlAscii.Command`).
+/// Top-level ASCII `.mdl` command ordinals.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MDL_CMD_NONE: u8 = 0;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -263,17 +263,6 @@ pub const FNV1A_PRIME: u64 = 1099511628211;
 // C-ABI Structs
 // ===========================================================================
 
-/// Trimmed line span returned by `mdl_next_line`.
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
-pub struct MdlLineSpan {
-    pub start: usize,
-    pub end: usize,
-    pub next_at: usize,
-    pub dropped: u8,
-    pub _pad: [u8; 7],
-}
-
 /// Word span returned by `mdl_word_at` and `mdl_scan_word`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
@@ -434,9 +423,6 @@ pub struct TileBlockState {
 
 #[cfg(verus_keep_ghost)]
 verus! {
-    #[verifier::external_type_specification]
-    pub struct ExMdlLineSpan(MdlLineSpan);
-
     #[verifier::external_type_specification]
     pub struct ExMdlWordSpan(MdlWordSpan);
 

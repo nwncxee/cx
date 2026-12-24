@@ -3,8 +3,8 @@
 //! Produces the exact `{0, model_data_size, raw_data_size}` container, model/animation headers,
 //! node headers, controller records + float pools, raw vertex/index streams, and every node
 //! payload type (`Dummy`, `Light`, `Emitter`, `Camera`, `Reference`, `TriMesh`, `Skin`,
-//! `AnimMesh`, `Dangly`, `Aabb`, `Trigger`) so both vanilla `nwmain` and Alloy's `MdlBinary`
-//! reader load the output cleanly.
+//! `AnimMesh`, `Dangly`, `Aabb`, `Trigger`) so both vanilla `nwmain` and Alloy's parser
+//! load the output cleanly.
 
 extern crate alloc;
 
