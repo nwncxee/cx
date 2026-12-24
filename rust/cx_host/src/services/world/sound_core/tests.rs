@@ -6,7 +6,7 @@ mod cases {
     use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, Ordering};
 
     use cx_core::services::sound::CxaStats;
-    use cx_core::services::sound_mix::{MAX_REFL, PcmFormat, RING_FRAMES, decode_pcm, rel_dir};
+    use cx_core::services::sound_mix::{CAT_AMBIENT, MAX_REFL, PcmFormat, RING_FRAMES, decode_pcm, rel_dir};
 
     use super::super::al;
     use super::super::api;
@@ -450,6 +450,31 @@ mod cases {
         assert_eq!(CORE.lock().dead_blobs, held, "the render queues the last release and frees nothing");
         blob_drain(&CORE);
         assert!(CORE.lock().dead_blobs.is_null());
+    }
+
+    /// A looping ambient outlives any change of the ambient treble: its shelf follows the setting it runs under, where
+    /// one that started at 0 dB had no design and turned the loop silent.
+    #[test]
+    fn a_playing_loops_shelf_follows_the_ambient_treble() {
+        let _u = up();
+        start(FRAME * 4, -1);
+        {
+            let mut g = CORE.lock();
+            g.slots[0].looping = true;
+            g.slots[0].cat = CAT_AMBIENT;
+            g.cfg.shelf_db = 0.0;
+        }
+        frame();
+        assert!(r().voices[0].playing);
+        assert_eq!(r().voices[0].shelf_db, 0.0);
+        for db in [-6.0f32, 3.0] {
+            CORE.lock().cfg.shelf_db = db;
+            frame();
+            let v = r().voices[0];
+            assert_eq!(v.shelf_db, db);
+            let dc = (v.shelf.b0 + v.shelf.b1 + v.shelf.b2) / (1.0 + v.shelf.a1 + v.shelf.a2);
+            assert!((dc - 1.0).abs() < 1e-3, "a high shelf passes the lows whole, not {dc}");
+        }
     }
 
     /// Oracle: 2048 samples ready and a 1536-sample callback leave 512, under one 1024-sample mix pass.

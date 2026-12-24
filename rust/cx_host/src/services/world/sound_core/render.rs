@@ -124,9 +124,6 @@ pub(super) fn render_take(core: &SoundCoreState, r: &mut RenderPriv, bus_gen: u3
             let mut seed = sl.drift_seed | 1;
             v.lfo_phase = urand(&mut seed) * TAU;
             v.lfo_rate = 0.05 + urand(&mut seed) * 0.15;
-            if r.view.cfg.shelf_db != 0.0 {
-                v.shelf.design_shelf(sa.rate as f32, 5000.0, r.view.cfg.shelf_db);
-            }
             v.shelf.clear();
             let fx = sa.fx[i];
             call!(ipl, direct_reset(fx.direct));
@@ -350,6 +347,11 @@ pub(super) unsafe fn render_frame(core: &SoundCoreState, r: &mut RenderPriv, bus
         }
         v.gain_sm = g;
         if sl.looping && sl.cat == CAT_AMBIENT && cfg.shelf_db != 0.0 {
+            // Designed here, not at the start: the setting moves under a loop that never restarts.
+            if v.shelf_db != cfg.shelf_db {
+                v.shelf.design_shelf(rate, 5000.0, cfg.shelf_db);
+                v.shelf_db = cfg.shelf_db;
+            }
             for s in input.iter_mut() {
                 *s = v.shelf.run(*s);
             }
