@@ -332,13 +332,17 @@ fn first_of_many(n: usize) -> Vec<u8> {
 fn a_large_model_costs_what_it_holds() {
     const N: usize = if cfg!(miri) { 6 } else { 96 };
     type Make = fn(usize) -> Vec<u8>;
-    let large: [(&str, Make); 5] = [
+    let large: [(&str, Make); 6] = [
         ("a parent that is the first of many children", first_of_many),
         ("the neighbours of faces that all meet at one corner", |n| part("trimesh", &star(n))),
         ("a neighbour looked for behind faces that have no such edge", |n| part("trimesh", &edge(n))),
         ("a walkmesh whose faces touch at one corner", |n| part("aabb", &star(n))),
         ("a walkmesh of faces with a corner twice", |n| {
             part("aabb", &alloc::format!(" verts 3\n{FLAT} faces {n}\n{}", "0 0 1\n".repeat(n)))
+        }),
+        ("the normals of the frames of a fan in one group", |n| {
+            part("animmesh", &alloc::format!("{} animverts {}\n{}", star(n).replace("normals 3\n0 0 1\n0 0 1\n0 0 1\n", ""),
+                2 * (2 * n + 1), "1 2 3\n".repeat(2 * (2 * n + 1))))
         }),
     ];
     for (what, make) in large {
@@ -412,21 +416,16 @@ fn far_apart(n: usize) -> Vec<u8> {
 fn a_model_made_to_be_searched_is_refused() {
     const N: usize = if cfg!(miri) { 6 } else { 96 };
     type Make = fn(usize) -> Vec<u8>;
-    let searches: [(&str, Make, usize); 9] = [
+    let searches: [(&str, Make, usize); 8] = [
         ("faces that all turn away from the one large face that makes their normals", |n| {
             let small = "0 1 2 1\n".repeat(n - 1);
             part("trimesh", &alloc::format!(" verts 5\n{FLAT}999 0 0\n0 999 0\n faces {n}\n{small}0 4 3 1\n"))
-        }, 13),
-        ("the normals of each frame", |n| {
-            let faces = "0 1 2 1\n".repeat(n);
-            part("animmesh", &alloc::format!(" verts 3\n{FLAT} faces {n}\n{faces} sampleperiod 1\n animverts 6\n{FLAT}{FLAT}"))
-        }, 6 * 13),
-        ("frames of a mesh whose faces name no vertex it has", |n| {
-            let faces = "9 9 9 1\n".repeat(n);
-            let frames = "0 0 0\n".repeat(n);
-            let normals = "normals 1\n0 0 1\n";
-            part("animmesh", &alloc::format!(" verts 1\n0 0 0\n{normals} faces {n}\n{faces} animverts {n}\n{frames}"))
-        }, 13),
+        }, 10),
+        ("the same in two frames, where no two faces have the same groups", |n| {
+            let small: String = (1..n).map(|i| alloc::format!("0 1 2 {}\n", 2 * i + 1)).collect();
+            let verts = alloc::format!("{FLAT}999 0 0\n0 999 0\n");
+            part("animmesh", &alloc::format!(" verts 5\n{verts} faces {n}\n{small}0 4 3 1\n animverts 10\n{verts}{verts}"))
+        }, (1 + 2) * 10),
         ("vertices that want one seat of the weld's table", |n| part("trimesh", &one_seat(2 * n)), 2),
         ("a parent looked for among nodes of one name", |n| {
             let twins = "node dummy Twin\n parent Root\nendnode\n".repeat(n);

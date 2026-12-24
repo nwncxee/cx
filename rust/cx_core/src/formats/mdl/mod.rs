@@ -620,6 +620,13 @@ pub struct Tally {
     pub hint_misses: u32,
 }
 
+impl Tally {
+    /// Counts `n` indices that lead nowhere.
+    fn count(&mut self, n: u32) {
+        self.out_of_range = self.out_of_range.wrapping_add(n);
+    }
+}
+
 impl Ctx<'_> {
     /// The element `i`, or the default for an index the file made up, which is counted.
     #[inline]
@@ -627,7 +634,7 @@ impl Ctx<'_> {
         match usize::try_from(i).ok().and_then(|i| a.get(i)) {
             Some(v) => *v,
             None => {
-                self.tally.out_of_range = self.tally.out_of_range.wrapping_add(1);
+                self.tally.count(1);
                 T::default()
             }
         }

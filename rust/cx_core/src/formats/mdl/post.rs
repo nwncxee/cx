@@ -12,7 +12,6 @@ use crate::alloy::assets::{
     mdl_build_touch_counts, mdl_build_touch_fill, mdl_normalize_vec3, mdl_pack_color_rgb, mdl_purge_degenerate_faces,
 };
 use crate::alloy::db::arena::layout::sqrt;
-use crate::formats::budget::Short;
 use crate::formats::mdl_skin::sanitize_skin_vertices;
 
 /// Runs over every node of a parsed model.
@@ -144,13 +143,19 @@ fn enclose(min: &mut Vec3, max: &mut Vec3, v: Vec3) {
     }
 }
 
-/// Steps to look at a face by its number: it may be anywhere in memory.
-const FACE: u64 = 5;
+/// Steps to look whether a face at a vertex shares a smoothing group: the groups lie side by side.
+const GROUP: u64 = 2;
+
+/// Steps for a face that does: its number, and the numbers of what it has at its corners, lead anywhere in memory.
+const FACE: u64 = 8;
 
 /// Which faces touch each authored vertex, in ascending order. The engine looks through all faces instead.
+#[derive(Default)]
 struct Touch {
     at: List<i32>,
     faces: List<i32>,
+    /// The smoothing groups of each of [`Self::faces`].
+    groups: List<i32>,
 }
 
 impl Touch {
@@ -162,35 +167,59 @@ impl Touch {
         if let Some(total) = mdl_build_touch_counts(v0, v1, v2, verts, at.all_mut(b)?) {
             let mut list = List::zeroed(total, b)?;
             if mdl_build_touch_fill(v0, v1, v2, verts, at.all(b)?, list.all_mut(b)?, b)? {
-                return Ok(Touch { at, faces: list });
+                b.steps(total as u64 * FACE)?;
+                let group = |f: &i32| usize::try_from(*f).ok().and_then(|f| faces.get(f)).map_or(0, |f| f.smooth_group);
+                let groups = List::of(list.all(b)?.iter().map(group), b)?;
+                return Ok(Touch { at, faces: list, groups });
             }
         }
-        Ok(Touch { at: List::zeroed(verts + 1, b)?, faces: List::default() })
+        Ok(Touch { at: List::zeroed(verts + 1, b)?, faces: List::default(), groups: List::default() })
     }
 
-    /// The faces at `v`: none for a vertex that is not there, but the last number there is ends the parse.
-    fn of<'a>(&'a self, v: i32, b: &'a Budget) -> Result<impl Iterator<Item = Result<usize, Short>> + 'a, Stop> {
+    /// Hands `with` the faces at `v` that share one of `groups`, until it says to stop. None are at a vertex that is not
+    /// there, but the last number there is ends the parse.
+    #[inline]
+    fn sharing(&self, v: i32, groups: i32, b: &Budget, mut with: impl FnMut(usize) -> bool) -> Result<(), Stop> {
+        const AT_ONCE: usize = 16;
         if v == i32::MAX {
             return Err(Stop::Index);
         }
         // the look itself, also where no face is
-        b.steps(1)?;
+        b.steps(FACE)?;
         let range = usize::try_from(v).ok().and_then(|v| Some(*self.at.get(v)? as usize..*self.at.get(v + 1)? as usize));
         let r = range.unwrap_or_default();
-        Ok(self.faces.search(r.start, r.len(), FACE, b).map(|f| f.map(|f| *f as usize)))
+        let (faces, of) = (self.faces.part(r.clone()), self.groups.part(r));
+        for (faces, of) in faces.chunks(AT_ONCE).zip(of.chunks(AT_ONCE)) {
+            b.steps(of.len() as u64 * GROUP)?;
+            for (face, _) in faces.iter().zip(of).filter(|(_, of)| **of & groups != 0) {
+                b.steps(FACE)?;
+                if !with(*face as usize) {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
     }
 }
 
-/// Steps to look up what a face found by a search has at its corners, beside the look at the face.
+/// Steps to look up what a face has at its corners.
 const CORNERS: u64 = 8;
 
-/// The edges' cross product at a face, twice its area long.
-#[inline]
-fn spread(ctx: &mut Ctx, verts: &List<Vec3>, [a, b, c]: [i32; 3]) -> Result<Vec3, Short> {
-    ctx.budget.steps(CORNERS)?;
-    let (vb, va) = (ctx.at(verts, b), ctx.at(verts, a));
-    let (vc, vb2) = (ctx.at(verts, c), ctx.at(verts, b));
-    Ok(cross(sub(vb, va), sub(vc, vb2)))
+/// Writes the edges' cross product at each face, twice its area long, to `to`. It counts nothing: see [`misses`].
+fn spread(faces: &List<RawFace>, verts: &List<Vec3>, to: &mut List<Vec3>, b: &Budget) -> Result<(), Stop> {
+    b.steps(faces.len() as u64 * CORNERS)?;
+    let at = |i: i32| usize::try_from(i).ok().and_then(|i| verts.get(i)).copied().unwrap_or_default();
+    for (to, f) in to.all_mut(b)?.iter_mut().zip(faces.all(b)?) {
+        let [a, b, c] = f.v.map(at);
+        *to = cross(sub(b, a), sub(c, b));
+    }
+    Ok(())
+}
+
+/// How many corners a face names in vain when it is spread, for the counter: the engine reads the middle one twice.
+fn misses(f: &RawFace, verts: usize) -> u32 {
+    let [a, b, c] = f.v.map(|v| u32::from(usize::try_from(v).is_ok_and(|v| v < verts)) ^ 1);
+    a + 2 * b + c
 }
 
 /// A normal for each corner of each face: the file's own, one a vertex, or the engine's from smoothing groups.
@@ -206,40 +235,40 @@ fn normals(raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<Normals, Stop> {
         let list = List::of(raw.normals.all(b)?.iter().copied(), b)?;
         return Ok(Normals { list, of: List::of(faces.iter().map(|f| f.v), b)? });
     }
+    let verts = raw.verts.len();
+    let mut spreads = List::zeroed(faces.len(), b)?;
+    spread(&raw.faces, &raw.verts, &mut spreads, b)?;
+    let astray = |f: &RawFace| misses(f, verts);
+    let any_astray = faces.iter().any(|f| astray(f) != 0);
     let mut n = Normals { list: List::default(), of: List::room(faces.len(), b)? };
-    for (i, f) in faces.iter().enumerate() {
+    for (i, (f, own)) in faces.iter().zip(spreads.all(b)?).enumerate() {
         n.of.push([-1; 3], b)?;
-        let before = ctx.tally.out_of_range;
-        let own = spread(ctx, &raw.verts, f.v)?;
-        let flat = mdl_normalize_vec3(own);
-        let outside = ctx.tally.out_of_range.wrapping_sub(before);
+        let flat = mdl_normalize_vec3(*own);
         for (c, v) in f.v.into_iter().enumerate() {
-            if c > 0 {
-                // the face is the same at each of its corners, and the counter counts it at each
-                ctx.tally.out_of_range = ctx.tally.out_of_range.wrapping_add(outside);
-            }
-            let mut sum = own;
+            // the face is the same at each of its corners, and the counter counts it at each
+            ctx.tally.count(astray(f));
+            let mut sum = *own;
             let mut shared = None;
             if f.smooth_group != 0 {
-                for j in touch.of(v, b)? {
-                    let j = j?;
-                    let Some(g) = raw.faces.get(j).filter(|g| j != i && g.smooth_group & f.smooth_group != 0) else { continue };
-                    // the engine tests the last corner first, which tells where a face names a vertex twice
-                    let Some(k) = g.v.iter().rposition(|w| *w == v) else { continue };
+                touch.sharing(v, f.smooth_group, b, |j| {
                     if j > i {
-                        sum = add(sum, spread(ctx, &raw.verts, g.v)?);
-                        continue;
+                        sum = add(sum, spreads.get(j).copied().unwrap_or_default());
+                        if any_astray {
+                            ctx.tally.count(raw.faces.get(j).map_or(0, astray));
+                        }
+                    } else if j < i {
+                        // the engine tests the last corner first, which tells where a face names a vertex twice
+                        let corner = raw.faces.get(j).and_then(|g| g.v.iter().rposition(|w| *w == v));
+                        let theirs = corner.and_then(|k| n.of.get(j)?.get(k)).copied().unwrap_or(-1);
+                        // only a nearly opposite normal is turned down, so the first face of an island makes the normal
+                        // and the rest share it
+                        let normal = usize::try_from(theirs).ok().and_then(|t| n.list.get(t));
+                        if normal.is_some_and(|m| dot(*m, flat) >= -0.99) {
+                            shared = Some(theirs);
+                        }
                     }
-                    b.steps(CORNERS)?;
-                    // only a nearly opposite normal is turned down, so the first face of an island makes the normal
-                    // and the rest share it
-                    let theirs = n.of.get(j).map_or(-1, |of| of[k]);
-                    let normal = usize::try_from(theirs).ok().and_then(|t| n.list.get(t));
-                    if normal.is_some_and(|m| dot(*m, flat) >= -0.99) {
-                        shared = Some(theirs);
-                        break;
-                    }
-                }
+                    shared.is_none()
+                })?;
             }
             let normal = match shared {
                 Some(s) => s,
@@ -266,7 +295,11 @@ fn mesh(n: &mut Node, ctx: &mut Ctx) -> Result<(), Stop> {
         a.positions = reshape(core::mem::take(&mut a.positions), raw.verts.len(), b)?;
         a.uvs = reshape(core::mem::take(&mut a.uvs), raw.tverts[0].len(), b)?;
     }
-    let touch = Touch::new(&raw.faces, raw.verts.len(), b)?;
+    // a mesh that states its normals and has no frames asks for no face by a vertex
+    let touch = match raw.normals.is_empty() || frames.is_some() {
+        true => Touch::new(&raw.faces, raw.verts.len(), b)?,
+        false => Touch::default(),
+    };
     let normals = normals(&raw, &touch, ctx)?;
     bounds(md, raw.verts.all(b)?);
     if let Some(a) = frames.as_deref_mut() {
@@ -429,6 +462,47 @@ fn reseat<T: Copy + Default>(frames: &mut List<List<T>>, keys: &List<Key>, of: f
     Ok(())
 }
 
+/// A sum over the faces at a vertex, and the normal it makes. The order brings those together that are one sum.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Sum {
+    at: i32,
+    /// The smoothing groups the faces share one of. With none it is the one face alone.
+    groups: i32,
+    face: i32,
+    normal: i32,
+}
+
+impl Sum {
+    fn new(f: &RawFace, face: usize, corner: usize, normal: i32) -> Sum {
+        Sum { at: f.v[corner], groups: f.smooth_group, face: if f.smooth_group == 0 { face as i32 } else { -1 }, normal }
+    }
+
+    fn like(&self, other: &Sum) -> bool {
+        (self.at, self.groups, self.face) == (other.at, other.groups, other.face)
+    }
+
+    /// Hands `with` each of the faces.
+    #[inline]
+    fn faces(&self, touch: &Touch, b: &Budget, mut with: impl FnMut(usize)) -> Result<(), Stop> {
+        if self.groups != 0 {
+            return touch.sharing(self.at, self.groups, b, |j| {
+                with(j);
+                true
+            });
+        }
+        b.steps(FACE)?;
+        if usize::try_from(self.at).is_ok_and(|v| v + 1 < touch.at.len()) {
+            with(self.face as usize);
+        }
+        Ok(())
+    }
+}
+
+/// Steps to put one element in its place among `n` when they are sorted.
+fn sorting(n: usize) -> u64 {
+    2 * u64::from(n.max(2).ilog2())
+}
+
 impl AnimMesh {
     /// A normal in each frame for each normal of the mesh: the plain sum over the faces at the vertex that share a
     /// group with the face, and the face itself.
@@ -438,21 +512,61 @@ impl AnimMesh {
             return Ok(());
         }
         b.fits(self.positions.len(), count.saturating_mul(size_of::<Vec3>()))?;
+        let known = faces.all(b)?.iter().zip(normals.of.all(b)?);
+        let corners = known.enumerate().flat_map(|(i, (f, of))| (0..3).map(move |c| (f, i, c, of[c])));
+        // the engine has no list for the last number there is
+        let ends = corners.clone().any(|(f, _, c, _)| f.v[c] == i32::MAX);
+        let corners = corners.take_while(|(f, _, c, _)| f.v[*c] != i32::MAX);
+
+        // each corner makes its normal anew, so the last one's stands
+        let mut sums = List::filled(count, Sum { at: -1, groups: 0, face: -1, normal: -1 }, b)?;
+        b.steps(faces.len() as u64 * CORNERS)?;
+        for (f, i, c, normal) in corners.clone() {
+            if let Some(s) = usize::try_from(normal).ok().and_then(|n| sums.get_mut(n)) {
+                *s = Sum::new(f, i, c, normal);
+            }
+        }
+        b.steps(count as u64 * sorting(count))?;
+        sums.all_mut(b)?.sort_unstable();
+
+        // what one frame counts: they are all as long as the mesh has vertices
+        let verts = touch.at.len().saturating_sub(1);
+        let astray = |j: usize| faces.get(j).map_or(0, |f| misses(f, verts));
+        let mut missed = 0u32;
+        if faces.all(b)?.iter().any(|f| misses(f, verts) != 0) {
+            let n = faces.len() * 3;
+            let mut all = List::room(n, b)?;
+            for (f, i, c, _) in corners {
+                all.push(Sum::new(f, i, c, -1), b)?;
+            }
+            b.steps(n as u64 * sorting(n))?;
+            all.all_mut(b)?.sort_unstable();
+            for same in all.all(b)?.chunk_by(Sum::like) {
+                let mut once = 0u32;
+                if let Some(s) = same.first() {
+                    s.faces(touch, b, |j| once = once.wrapping_add(astray(j)))?;
+                }
+                missed = missed.wrapping_add(once.wrapping_mul(same.len() as u32));
+            }
+        }
+
+        let mut spreads = List::zeroed(faces.len(), b)?;
         self.normals = List::room(self.positions.len(), b)?;
         for frame in self.positions.all(b)? {
+            ctx.tally.count(missed);
+            if ends {
+                return Err(Stop::Index);
+            }
+            spread(faces, frame, &mut spreads, b)?;
             let mut out = List::zeroed(count, b)?;
-            for (i, (f, of)) in faces.all(b)?.iter().zip(normals.of.all(b)?).enumerate() {
-                for (v, normal) in f.v.into_iter().zip(of) {
-                    let mut sum = [0.0; 3];
-                    for j in touch.of(v, b)? {
-                        let j = j?;
-                        let Some(g) = faces.get(j) else { continue };
-                        if j == i || g.smooth_group & f.smooth_group != 0 {
-                            sum = add(sum, spread(ctx, frame, g.v)?);
-                        }
-                    }
-                    if let Some(o) = usize::try_from(*normal).ok().and_then(|n| out.get_mut(n)) {
-                        *o = mdl_normalize_vec3(sum);
+            for same in sums.all(b)?.chunk_by(Sum::like) {
+                let Some(s) = same.first().filter(|s| s.normal >= 0) else { continue };
+                let mut sum = [0.0; 3];
+                s.faces(touch, b, |j| sum = add(sum, spreads.get(j).copied().unwrap_or_default()))?;
+                let normal = mdl_normalize_vec3(sum);
+                for s in same {
+                    if let Some(o) = out.get_mut(s.normal as usize) {
+                        *o = normal;
                     }
                 }
             }
