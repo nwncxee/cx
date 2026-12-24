@@ -4,12 +4,13 @@
 
 use super::lex::{self, first, is, skip, starts, Scan};
 use super::list::List;
-use super::{Anim, Budget, Ctx, Event, Kind, Model, Name, Node, Stop, Track};
+use super::{post, Anim, AnimMesh, Budget, Ctx, Event, Kind, Model, Name, Node, Stop, Track};
 use crate::alloy::assets::{
     mdl_cap_elements, mdl_classify_model_type, mdl_classify_node_kind, mdl_classify_top_command, mdl_is_space,
     MDL_CMD_BEGINMODELGEOM, MDL_CMD_BEGINWALKMESHGEOM, MDL_CMD_CLASSIFICATION, MDL_CMD_IGNOREFOG, MDL_CMD_NEWANIM,
     MDL_CMD_NEWMODEL, MDL_CMD_SETANIMATIONSCALE, MDL_CMD_SETSUPERMODEL,
 };
+use alloc::boxed::Box;
 
 /// Nodes one file may declare. The heaviest real model has a few hundred.
 const MAX_NODES: usize = 1 << 16;
@@ -25,6 +26,15 @@ pub(super) enum Parent {
     Named(Name),
 }
 
+/// What an animation keeps of a node, whatever else the node states.
+pub(super) struct Moving {
+    pub name: Name,
+    pub kind: Kind,
+    pub parent: Parent,
+    pub tracks: List<Track>,
+    pub anim_mesh: Option<Box<AnimMesh>>,
+}
+
 pub(super) struct Reader<'a, 'c, 'h> {
     d: &'a [u8],
     at: usize,
@@ -34,6 +44,11 @@ pub(super) struct Reader<'a, 'c, 'h> {
     /// The nodes in file order, and beside each what it said its parent is.
     pub file: List<Node>,
     pub parents: List<Parent>,
+    /// The nodes of the animation being read, likewise.
+    pub moving: List<Moving>,
+    /// What the animation's nodes hold while they are read. It is handed on from one to the next: an exporter writes
+    /// the whole mesh into every animation, and nothing of it is kept.
+    pub spare: Node,
     pub root: Option<usize>,
     /// The file opened a walkmesh, which may hold nothing at all: a tileset's filler tiles are such files.
     pub walkmesh: bool,
@@ -69,6 +84,8 @@ pub(super) fn read(data: &[u8], ctx: &mut Ctx) -> Result<Model, Stop> {
         },
         file: List::default(),
         parents: List::default(),
+        moving: List::default(),
+        spare: Node::default(),
         root: None,
         walkmesh: false,
         counter: 0,
@@ -166,11 +183,10 @@ impl<'a> Reader<'a, '_, '_> {
             }
             MDL_CMD_NEWANIM => {
                 let mut anim = Anim { name: lex::string(args, b)?, length: 1.0, trans_time: 0.25, ..Anim::default() };
-                let first_node = self.file.len();
                 // an animation is a tree of its own, with its own numbers and root
                 let outer = (core::mem::take(&mut self.counter), self.root.take());
                 self.tree(Some(&mut anim))?;
-                self.close_anim(anim, first_node)?;
+                self.close_anim(anim)?;
                 (self.counter, self.root) = outer;
             }
             _ => {}
@@ -186,7 +202,7 @@ impl<'a> Reader<'a, '_, '_> {
                 return Ok(());
             }
             if starts(line, "node") {
-                self.node(lex::from(line, 4))?;
+                self.node(lex::from(line, 4), anim.is_some())?;
             } else if let Some(a) = anim.as_deref_mut() {
                 self.anim_field(a, line)?;
             } else {
@@ -238,9 +254,9 @@ impl<'a> Reader<'a, '_, '_> {
         core::mem::take(&mut self.events)
     }
 
-    fn node(&mut self, args: &[u8]) -> Result<(), Stop> {
-        let me = self.file.len();
-        if me >= MAX_NODES {
+    fn node(&mut self, args: &[u8], moving: bool) -> Result<(), Stop> {
+        let me = if moving { self.moving.len() } else { self.file.len() };
+        if self.file.len() + self.moving.len() >= MAX_NODES {
             self.clamped += 1;
             while self.next_line().is_some_and(|l| !starts(skip(l), "endnode")) {}
             return Ok(());
@@ -253,7 +269,7 @@ impl<'a> Reader<'a, '_, '_> {
             file_index: me as i32,
             ..Node::default()
         };
-        n.payload(self.b)?;
+        n.payload(&mut self.spare, self.b)?;
         let mut parent = Parent::Unsaid;
         while let Some(raw) = self.next_line() {
             let line = skip(raw);
@@ -262,7 +278,14 @@ impl<'a> Reader<'a, '_, '_> {
             }
             self.node_field(&mut n, me, &mut parent, line)?;
         }
-        n.tracks = core::mem::take(&mut self.tracks);
+        let tracks = core::mem::take(&mut self.tracks);
+        if moving {
+            post::anim_frames(&mut n, self.ctx)?;
+            let kept = Moving { name: core::mem::take(&mut n.name), kind, parent, tracks, anim_mesh: n.anim_mesh.take() };
+            self.spare.keep_payload(n);
+            return self.moving.push(kept, self.b);
+        }
+        n.tracks = tracks;
         n.part_number = self.counter;
         self.counter = self.counter.wrapping_add(1);
         self.file.push(n, self.b)?;

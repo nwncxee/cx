@@ -1,10 +1,10 @@
 //! What closes a text model's trees: who is whose parent, an animation cut down to its root, and the nodes put in the
 //! order a compiled file stores them.
 
-use super::ascii::{Parent, Reader};
+use super::ascii::{Moving, Parent, Reader};
 use super::list::List;
 use super::table::{hash, Table};
-use super::{lex, post, Anim, AnimNode, Budget, Kind, Name, Node, Note, Skin, Stop, Why};
+use super::{lex, Anim, AnimNode, Budget, Name, Node, Note, Skin, Stop, Why};
 use crate::alloy::assets::{mdl_prune_to_anim_root, mdl_reorder_children};
 use crate::formats::mdl_binary::MAX_DEPTH;
 
@@ -178,22 +178,18 @@ fn children(of: &List<i32>, b: &Budget) -> Result<Kids, Stop> {
 }
 
 impl Reader<'_, '_, '_> {
-    /// Moves the nodes read since `first_node` into the animation, which keeps of each its name, tracks and frames.
-    pub(super) fn close_anim(&mut self, mut anim: Anim, first_node: usize) -> Result<(), Stop> {
+    /// Moves the nodes read since the animation opened into it.
+    pub(super) fn close_anim(&mut self, mut anim: Anim) -> Result<(), Stop> {
         let b = self.b;
         anim.events = self.take_events();
-        let mut nodes = self.file.split_off(first_node, b)?;
-        let parents = self.parents.split_off(first_node, b)?;
-        for n in nodes.all_mut(b)?.iter_mut().filter(|n| n.kind == Kind::AnimMesh) {
-            post::anim_frames(n, self.ctx)?;
-        }
-        let names = List::of(nodes.all_mut(b)?.iter_mut().map(|n| core::mem::take(&mut n.name)), b)?;
-        let of = resolve(names.all(b)?.iter().zip(parents.all(b)?), b)?;
+        self.spare = Node::default();
+        let nodes = core::mem::take(&mut self.moving);
+        let of = resolve(nodes.all(b)?.iter().map(|n| (&n.name, &n.parent)), b)?;
         // the count is the one before the animation is cut down
         anim.raw_node_count = nodes.len() as i32;
-        let cut = cut_to_root(&anim.root, &names, &of, b)?;
+        let cut = cut_to_root(&anim.root, &nodes, &of, b)?;
         anim.nodes = List::room(nodes.len(), b)?;
-        for (i, ((n, name), parent)) in nodes.drain(b)?.zip(names.drain(b)?).zip(of.drain(b)?).enumerate() {
+        for (i, (n, parent)) in nodes.drain(b)?.zip(of.drain(b)?).enumerate() {
             let (keep, clear, parent) = match &cut {
                 None => (true, false, parent),
                 Some(c) => (
@@ -204,7 +200,7 @@ impl Reader<'_, '_, '_> {
             };
             if keep {
                 anim.nodes.push(AnimNode {
-                    name,
+                    name: n.name,
                     kind: n.kind,
                     declared_index: i as i32,
                     part_number: i32::MIN,
@@ -306,11 +302,11 @@ struct Cut {
 }
 
 /// None where the animation stays whole: no root is stated, or no node has exactly its name.
-fn cut_to_root(root: &[u8], names: &List<Name>, parents: &List<i32>, b: &Budget) -> Result<Option<Cut>, Stop> {
+fn cut_to_root(root: &[u8], nodes: &List<Moving>, parents: &List<i32>, b: &Budget) -> Result<Option<Cut>, Stop> {
     if root.is_empty() || lex::is_null(root) {
         return Ok(None);
     }
-    let Some(r) = names.all(b)?.iter().position(|n| **n == *root) else { return Ok(None) };
+    let Some(r) = nodes.all(b)?.iter().position(|n| *n.name == *root) else { return Ok(None) };
     let n = parents.len();
     let mut cut = Cut { keep: List::zeroed(n, b)?, clear: List::zeroed(n, b)?, remap: List::zeroed(n, b)? };
     let Cut { keep, clear, remap } = &mut cut;

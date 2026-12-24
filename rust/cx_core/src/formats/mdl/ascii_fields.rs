@@ -6,6 +6,7 @@ use super::lex::{self, first, is, skip, starts, Scan};
 use super::list::List;
 use super::{ctl, AabbNode, AnimMesh, Budget, Dangly, Emitter, Kind, Light, Mesh, Node, Raw, Reference, Skin, Stop};
 use crate::alloy::assets::{mdl_classify_render_hint, mdl_derive_aabb_plane};
+use alloc::boxed::Box;
 
 /// A balanced tree over 65,536 faces is 17 deep, and no engine mesh holds more.
 const MAX_AABB_DEPTH: usize = 128;
@@ -36,31 +37,58 @@ const EMITTER_FLAGS: [(&str, u32); 10] = [
 ];
 
 impl Node {
-    /// What a node of its kind holds before any field, as the engine's constructors leave it.
-    pub(super) fn payload(&mut self, b: &Budget) -> Result<(), Stop> {
+    /// What a node of its kind holds before any field, as the engine's constructors leave it. The boxes `spare` has are
+    /// used again.
+    pub(super) fn payload(&mut self, spare: &mut Node, b: &Budget) -> Result<(), Stop> {
+        fn new<T>(spare: Option<Box<T>>, x: T, b: &Budget) -> Result<Option<Box<T>>, Stop> {
+            Ok(Some(match spare {
+                Some(mut again) => {
+                    *again = x;
+                    again
+                }
+                None => b.boxed(x)?,
+            }))
+        }
         if self.kind.is_mesh() {
             // a walkmesh is only ever drawn as a debug view
             let walk_mesh = self.kind == Kind::Aabb;
-            self.mesh = Some(b.boxed(Mesh {
-                raw: Some(b.boxed(Raw::default())?),
+            let mut again = spare.mesh.take();
+            let raw = new(again.as_mut().and_then(|m| m.raw.take()), Raw::default(), b)?;
+            self.mesh = new(again, Mesh {
+                raw,
                 shininess: 1.0,
                 render: !walk_mesh,
                 shadow: !walk_mesh,
                 walk_mesh,
                 ..Mesh::default()
-            })?);
+            }, b)?;
         }
         match self.kind {
-            Kind::Skin => self.skin = Some(b.boxed(Skin::default())?),
-            Kind::Dangly => self.dangly = Some(b.boxed(Dangly::default())?),
-            Kind::AnimMesh => self.anim_mesh = Some(b.boxed(AnimMesh::default())?),
+            Kind::Skin => self.skin = new(spare.skin.take(), Skin::default(), b)?,
+            Kind::Dangly => self.dangly = new(spare.dangly.take(), Dangly::default(), b)?,
+            Kind::AnimMesh => self.anim_mesh = new(None, AnimMesh::default(), b)?,
             Kind::Aabb => self.aabb = Some(List::default()),
-            Kind::Light => self.light = Some(b.boxed(Light::default())?),
-            Kind::Emitter => self.emitter = Some(b.boxed(Emitter::default())?),
-            Kind::Reference => self.reference = Some(b.boxed(Reference::default())?),
+            Kind::Light => self.light = new(spare.light.take(), Light::default(), b)?,
+            Kind::Emitter => self.emitter = new(spare.emitter.take(), Emitter::default(), b)?,
+            Kind::Reference => self.reference = new(spare.reference.take(), Reference::default(), b)?,
             Kind::Dummy | Kind::Camera | Kind::TriMesh | Kind::Trigger => {}
         }
         Ok(())
+    }
+
+    /// Takes the boxes `done` has, for the next node.
+    pub(super) fn keep_payload(&mut self, done: Node) {
+        fn keep<T>(to: &mut Option<Box<T>>, from: Option<Box<T>>) {
+            if from.is_some() {
+                *to = from;
+            }
+        }
+        keep(&mut self.mesh, done.mesh);
+        keep(&mut self.skin, done.skin);
+        keep(&mut self.dangly, done.dangly);
+        keep(&mut self.light, done.light);
+        keep(&mut self.emitter, done.emitter);
+        keep(&mut self.reference, done.reference);
     }
 }
 
