@@ -452,6 +452,12 @@ pub extern "C" fn cxrs_tex_device_drop_moving() {
     jobs::drop_moving();
 }
 
+/// Images the lane is moving, for a check's count.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tex_device_moving() -> usize {
+    jobs::moving()
+}
+
 /// 1 when the lane can take `bytes` more now.
 ///
 /// # Safety

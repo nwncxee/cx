@@ -92,6 +92,7 @@ internal static unsafe partial class VkTextures
     [DllImport("cxrs")] private static extern byte cxrs_tex_device_complete(OnDevice* on, uint tag);
     [DllImport("cxrs")] private static extern void cxrs_tex_device_abandon(OnDevice* on, uint tag);
     [DllImport("cxrs")] private static extern void cxrs_tex_device_drop_moving();
+    [DllImport("cxrs")] private static extern nuint cxrs_tex_device_moving();
     [DllImport("cxrs")] private static extern byte cxrs_tex_device_has_staging(OnDevice* on, long bytes);
     [DllImport("cxrs")] private static extern nuint cxrs_tex_device_send(OnDevice* on, uint* refused, nuint cap);
     [DllImport("cxrs")] private static extern nuint cxrs_tex_device_poll(OnDevice* on, uint* done, nuint cap);
@@ -270,6 +271,9 @@ internal static unsafe partial class VkTextures
 
     /// <summary>The device the transfer lane was on is gone, and every image on its way with it.</summary>
     internal static void DropMoving() => cxrs_tex_device_drop_moving();
+
+    /// <summary>Images the transfer lane is moving.</summary>
+    internal static int MovingForCheck => (int)cxrs_tex_device_moving();
 
     /// <summary>Can the transfer lane take <paramref name="bytes"/> more now?</summary>
     internal static bool HasStaging(VkBackend vk, long bytes)

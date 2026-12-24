@@ -36,6 +36,8 @@ internal static unsafe partial class TexRegistry
         /// <summary>Uploads let through before the refusals start.</summary>
         internal int UploadsFirst;
         internal bool Quiet;
+        /// <summary>Transfers the next poll finds done, the oldest first.</summary>
+        internal int Finishes = int.MaxValue;
         /// <summary>Asked inside a readback's making, as a create there would ask it.</summary>
         internal Func<bool>? Inside;
 
@@ -182,9 +184,9 @@ internal static unsafe partial class TexRegistry
 
         public override int Poll(List<uint> done)
         {
-            int n = _moving.Count;
-            done.AddRange(_moving);
-            _moving.Clear();
+            int n = Math.Min(Finishes, _moving.Count);
+            done.AddRange(_moving.GetRange(0, n));
+            _moving.RemoveRange(0, n);
             return n;
         }
     }
