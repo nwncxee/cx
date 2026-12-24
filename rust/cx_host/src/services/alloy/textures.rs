@@ -1,4 +1,4 @@
-//! The texture registry's owner: one [`TexSlots`] and one [`TexWork`] for the process, reached by
+//! The texture registry's owner: one [`TexSlots`], one [`TexWork`] and one budget [`Period`] for the process, reached by
 //! C# through the calls of `cx_ffi::alloy::textures` and `cx_ffi::alloy::tex_work`.
 //!
 //! The locks are the C#'s until the decode workers are Rust's: they wait on a monitor of its. Lock order, before and
@@ -8,6 +8,7 @@
 use core::cell::UnsafeCell;
 
 use cx_core::alloy::db::scene_columns::SceneTable;
+use cx_core::graphics::tex_budget::Period;
 use cx_core::graphics::tex_slots::TexSlots;
 use cx_core::graphics::tex_work::TexWork;
 
@@ -21,6 +22,7 @@ const DIRTY_TEXTURE: u32 = 1 << 5;
 pub struct TextureState {
     slots: UnsafeCell<TexSlots>,
     work: UnsafeCell<TexWork>,
+    budget: Period,
 }
 
 // SAFETY: the slots are reached only through `slots` and the work only through `work`, whose callers hold the lock of each.
@@ -32,6 +34,7 @@ fn state() -> &'static TextureState {
     TEXTURES.get_or_init(|| TextureState {
         slots: UnsafeCell::new(TexSlots::new()),
         work: UnsafeCell::new(TexWork::new()),
+        budget: Period::new(),
     })
 }
 
@@ -55,6 +58,11 @@ pub unsafe fn slots() -> &'static mut TexSlots {
 pub unsafe fn work() -> &'static mut TexWork {
     // SAFETY: the caller's.
     unsafe { &mut *state().work.get() }
+}
+
+/// The texture budget's current period.
+pub fn budget() -> &'static Period {
+    &state().budget
 }
 
 /// Marks a live part whose texture changed. Game thread, as every caller of what tells the parts is.
