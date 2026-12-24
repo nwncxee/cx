@@ -22,6 +22,7 @@ mod runtime {
     unsafe extern "C" {
         fn malloc(size: usize) -> *mut u8;
         fn calloc(count: usize, size: usize) -> *mut u8;
+        fn realloc(ptr: *mut u8, size: usize) -> *mut u8;
         fn free(ptr: *mut u8);
         fn abort() -> !;
     }
@@ -81,6 +82,22 @@ mod runtime {
             }
             let raw = unsafe { *((ptr as usize - core::mem::size_of::<usize>()) as *const *mut u8) };
             unsafe { free(raw) };
+        }
+
+        /// The C runtime's own, which grows a big block by its page table; the default copies it whole, also to give
+        /// back the end of it.
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+            if layout.align() <= 16 {
+                return unsafe { realloc(ptr, size.max(1)) };
+            }
+            let to = unsafe { self.alloc(Layout::from_size_align_unchecked(size, layout.align())) };
+            if !to.is_null() {
+                unsafe {
+                    core::ptr::copy_nonoverlapping(ptr, to, layout.size().min(size));
+                    self.dealloc(ptr, layout);
+                }
+            }
+            to
         }
     }
 
