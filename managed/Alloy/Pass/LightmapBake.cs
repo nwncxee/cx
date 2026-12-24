@@ -298,6 +298,7 @@ internal static unsafe partial class LightmapBake
         r.State = RState.PastCap; r.Slot = -1;
         _byKey.Remove(r.Key);
         _free.Push(ri);
+        _queue.Gen++;
     }
 
     private static void Disown(int ri, int i)
@@ -576,9 +577,9 @@ internal static unsafe partial class LightmapBake
                 // the key guards a stale answer: a Revoke between the probe and the answer re-numbers the rects
                 if (ri >= _rectN || _rects[ri].State != RState.Probing || _rects[ri].Key != key) continue;
                 ref Rect r = ref _rects[ri];
-                if (union == null) { r.State = RState.Queued; _queuedAt = _frame; continue; }
+                if (union == null) { Queue(ri); continue; }
                 CellOf(r, out int cx, out int cy, out int cw, out int ch);
-                if (r.Page >= Layers && !VkEnsurePages(r.Page + 1, exact: false)) { r.State = RState.Queued; _queuedAt = _frame; continue; }
+                if (r.Page >= Layers && !VkEnsurePages(r.Page + 1, exact: false)) { Queue(ri); continue; }
                 int ux = x - Gutter, uy = y - Gutter;
                 uploaded += (long)cw * ch * TexelBytes;
                 VkUpload(union.Span, r.Page, cx, cy, cw, ch, ux, uy, uw, uh);
