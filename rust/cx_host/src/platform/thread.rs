@@ -109,7 +109,8 @@ impl Wake {
         Self { raw: UnsafeCell::new(imp::RAW_WAKE_INIT) }
     }
 
-    /// Once, before the first post or wait, with no other thread using it yet.
+    /// Once, before the first post or wait, with no other thread using it yet, and where it stays: a semaphore that is made
+    /// may not move, so keep it in a static or a box.
     pub fn init(&self) {
         // SAFETY: the caller's contract: nothing else touches the primitive during init.
         unsafe { imp::wake_init(self.raw.get()) };

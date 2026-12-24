@@ -49,7 +49,6 @@ unsafe extern "C" fn stamp(
 #[test]
 fn a_burst_wakes_every_worker_and_each_level_reaches_its_own_range() {
     let on = Owner::<Tape>::default();
-    on.wake.init();
     let (n, going) = (if cfg!(miri) { 12 } else { 400 }, AtomicBool::new(true));
     std::thread::scope(|s| {
         for _ in 0..3 {

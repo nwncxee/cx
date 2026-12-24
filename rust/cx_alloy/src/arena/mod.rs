@@ -2,16 +2,18 @@
 //! that cut the coarser levels of its meshes.
 //!
 //! **Threads:** any thread may load, read back and let go of a mesh; the pump, the device's answers and the edges are the
-//! device's thread's. A draw reads the lent rows ([`lent`]) and takes no lock. **Lock:** the arena's, held for a call and
-//! never while a thread is waited for, a buffer is made or a level is cut. An upload runs under it: it copies into the
-//! device's staging memory and calls nothing that comes back here. No other lock of this process is taken inside it but
-//! what that upload takes.
+//! device's thread's. A draw reads the lent rows ([`Owner::lent`]) and takes no lock. **Lock:** the arena's, held for a call and
+//! never while one of this library's threads is waited for, a buffer is made or a level is cut. An upload runs under it:
+//! it copies into the device's staging memory and calls nothing that comes back here. With that memory full it first
+//! submits and waits for the GPU, on a stalled one up to 10 s for each block, and whoever wants the arena waits as long.
+//! No other lock of this process is taken inside it but what that upload takes.
 //!
 //! **Workers** take a job under the lock, cut without it, and leave the levels for the next pump.
 //! A job whose range has gone meanwhile is dropped, before the cut or after it. They live as long as the process, and
 //! wait on a wake-up that holds one post: whoever takes a job and leaves others posts again, so a burst wakes them all.
 //! Where the OS gives no thread, the next job asks again. A panic in one ends the process, as anywhere in this library.
 
+use alloc::boxed::Box;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering::*};
 
@@ -26,7 +28,7 @@ use cx_vk::api;
 use crate::programs::worker::unpin;
 
 /// A VMA virtual block.
-pub struct Block(Option<alloc::boxed::Box<cx_vk::toolchain::vma::VirtualBlock>>);
+pub struct Block(Option<Box<cx_vk::toolchain::vma::VirtualBlock>>);
 
 // SAFETY: the block is VMA's bookkeeping alone, tied to no thread; `&mut` keeps it to one at a time.
 unsafe impl Send for Block {}
@@ -92,7 +94,8 @@ pub struct Owner<S> {
     arena: UnsafeCell<Arena<S>>,
     /// What `arena` lends: it never moves.
     head: *const Head,
-    wake: Wake,
+    /// In a box of its own: a semaphore may not move once it is made, and the owner does.
+    wake: Box<Wake>,
     /// A [`CutLevels`], null before there is one.
     cut: AtomicPtr<()>,
     /// Threads wanted, and those there are.
@@ -108,7 +111,8 @@ unsafe impl<S: Send> Send for Owner<S> {}
 impl<S: Space> Default for Owner<S> {
     fn default() -> Self {
         let arena = Arena::default();
-        let wake = Wake::new();
+        let wake = Box::new(Wake::new());
+        wake.init();
         Self {
             lock: OsLock::new(),
             head: &raw const **arena.shared(),
@@ -124,7 +128,7 @@ impl<S: Space> Default for Owner<S> {
 const NAMES: [&[u8]; 4] = [b"cx-lod-0\0", b"cx-lod-1\0", b"cx-lod-2\0", b"cx-lod-3\0"];
 
 impl<S: Space> Owner<S> {
-    /// One call on the arena. `f` neither calls back in here nor waits.
+    /// One call on the arena. `f` does not call back in here, and waits for nothing but the device an upload goes to.
     pub fn with<R>(&self, f: impl FnOnce(&mut Arena<S>) -> R) -> R {
         let _held = self.lock.lock();
         // SAFETY: the lock is held, and every way to the arena is this one.
@@ -193,7 +197,6 @@ static ARENA: LazyGlobal<Owner<Block>> = LazyGlobal::new();
 pub fn arena() -> &'static Owner<Block> {
     ARENA.get_or_init(|| {
         let owner = Owner::default();
-        owner.wake.init();
         // SAFETY: the arena in `owner` keeps it in a box of its own and lives as long as the process.
         scene_audit::arena_lends(unsafe { &*owner.head });
         owner
