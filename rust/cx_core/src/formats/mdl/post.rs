@@ -79,6 +79,9 @@ fn sanitize_skin(n: &mut Node, b: &Budget) -> Result<(), Stop> {
     Ok(())
 }
 
+/// Steps of a question to the host, who looks a material up by its name.
+const ASK: u64 = 512;
+
 /// Gives a mesh a tangent frame where the file or its material asks for one and the file has none.
 fn wear_tangents(n: &mut Node, ctx: &mut Ctx) -> Result<(), Stop> {
     let Some(m) = n.mesh.as_deref() else { return Ok(()) };
@@ -91,6 +94,7 @@ fn wear_tangents(n: &mut Node, ctx: &mut Ctx) -> Result<(), Stop> {
         if material.is_empty() {
             return Ok(());
         }
+        ctx.budget.steps(ASK)?;
         hint = ctx.host.hint(material)?;
         ctx.tally.hint_misses = ctx.tally.hint_misses.wrapping_add(u32::from(hint == 0));
     }
@@ -138,6 +142,9 @@ fn enclose(min: &mut Vec3, max: &mut Vec3, v: Vec3) {
     }
 }
 
+/// Steps to look at a face a search names, beside the look at its number: it may be anywhere in memory.
+const FACE: u64 = 4;
+
 /// Which faces touch each authored vertex, in ascending order. The engine looks through all faces instead.
 struct Touch {
     at: List<i32>,
@@ -174,12 +181,15 @@ impl Touch {
         b.steps(1)?;
         let range = usize::try_from(v).ok().and_then(|v| Some(*self.at.get(v)? as usize..*self.at.get(v + 1)? as usize));
         let r = range.unwrap_or_default();
-        Ok(self.faces.search(r.start, r.len(), b).map(|f| f.map(|f| *f as usize)))
+        Ok(self.faces.search(r.start, r.len(), b).map(|f| {
+            b.steps(FACE)?;
+            f.map(|f| *f as usize).map_err(Stop::from)
+        }))
     }
 }
 
 /// Steps to look up what a face found by a search has at its corners, beside the look at the face.
-const CORNERS: u64 = 6;
+const CORNERS: u64 = 8;
 
 /// The edges' cross product at a face, twice its area long.
 fn spread(ctx: &mut Ctx, verts: &List<Vec3>, [a, b, c]: [i32; 3]) -> Result<Vec3, Stop> {
