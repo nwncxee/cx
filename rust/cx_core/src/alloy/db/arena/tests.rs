@@ -169,6 +169,13 @@ impl On {
             self.arena.passed(ask, true);
         }
     }
+    /// Where the device has the vertices of `r`.
+    fn on_device(&self, r: i32) -> Vec<[f32; 3]> {
+        let (w, stride) = (self.arena.words(r).unwrap(), Fmt::Static.stride());
+        let memory = &self.memory[&self.arena.shared().buffers[w.fmt as usize].load(Relaxed)];
+        let float = |i: usize| f32::from_le_bytes(memory[i * 4..][..4].try_into().unwrap());
+        (0..w.verts as usize).map(|v| core::array::from_fn(|k| float((w.base as usize + v) * stride + k))).collect()
+    }
     fn row(&self, r: i32) -> Seen {
         self.arena.shared().row(seat_of(r)).read().unwrap()
     }
@@ -333,23 +340,38 @@ fn a_level_without_room_comes_once_there_is_some() {
     on.pass(1);
     on.pump();
     assert_eq!((on.row(a).count, on.arena.live().indices), ([30, 15, 9], 54));
-    // and a mesh that goes takes its own along
-    let c = on.load(&mut Made::new(3, 6, 15), true).unwrap();
-    let mut job = on.arena.next_job(0).unwrap();
-    job.levels[0] = vec![0; 40];
-    on.arena.cut_done(job);
+    // and meshes that go take their own along, more of them than are tried at once
+    let gone: Vec<i32> = (0..12).map(|k| on.load(&mut Made::new(3 + k, 6, 1), true).unwrap()).collect();
+    while let Some(mut job) = on.arena.next_job(0) {
+        job.levels[0] = vec![0; 40];
+        on.arena.cut_done(job);
+    }
     on.pump();
-    on.arena.release(c);
+    assert_eq!(on.arena.levels.refused(), 12);
+    gone.iter().for_each(|r| assert!(on.arena.release(*r)));
     on.pump();
     on.submit(&[a]);
     on.pass(2);
-    on.pump();
     on.pump();
     assert_eq!((on.arena.sums().live_indices, on.arena.levels.refused()), (54, 0));
     on.arena.release(a);
     on.pump();
     on.arena.lost();
     on.arena.reset().unwrap();
+}
+
+#[test]
+fn a_move_the_device_refuses_is_sent_again() {
+    let mut on = On::new(Caps::default());
+    let mut m = Made::new(1, 3, 1);
+    let r = on.arena.moving(&Mesh { positions: &m.positions, indices: &m.indices, ..Mesh::default() }, 77, &mut m.key).unwrap();
+    on.pump();
+    m.positions = vec![[5.0; 3]; 3];
+    assert!(on.arena.write_moving(r, &m.positions, None));
+    on.arena.send_moved(1, &mut |_, _, _| false);
+    assert_ne!(on.on_device(r), m.positions);
+    on.pump();
+    assert_eq!(on.on_device(r), m.positions);
 }
 
 #[test]
@@ -450,7 +472,7 @@ fn a_long_session_leaves_nothing_behind() {
     // ids whose range has gone, and how often they were tried
     let (mut gone, mut ending, mut tried): (Vec<i32>, Vec<i32>, i32) = (vec![], vec![], 0);
     on.arena.book.last_gen = 6;
-    let (mut seed, mut refused) = (7u32, 0);
+    let (mut seed, mut refused, mut compared) = (7u32, 0, 0);
     let mut rand = |n: u32| {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
         (seed >> 16) % n
@@ -504,10 +526,15 @@ fn a_long_session_leaves_nothing_behind() {
                 }
             }
             _ if rand(200) == 0 => {
-                on.arena.lost();
+                // a device goes, said so or found out at the next pump
+                if rand(2) == 0 {
+                    on.arena.lost();
+                }
                 (on.device, on.submits, on.passed) = (on.device + 1, 0, 0);
                 (on.drawn, on.asks) = (vec![], vec![]);
                 on.memory.clear();
+                on.pump();
+                assert_eq!(on.arena.parked(), 0, "places wait for a clock that is gone");
             }
             _ if rand(20) == 0 => {
                 // an area's edge, as often without word from the device: then nothing that waits comes back
@@ -529,11 +556,16 @@ fn a_long_session_leaves_nothing_behind() {
                 assert_eq!((v.as_flattened_of(), i), (meshes[*k].positions.clone(), meshes[*k].run()));
                 let s = on.row(*r);
                 assert_eq!((s.id, s.base, s.count, s.sig), (*r as u32, w.base, w.count, w.sig));
+                if on.arena.unsent(0).0 == 0 && on.stamp() >= 0 {
+                    assert_eq!(on.on_device(*r), meshes[*k].positions);
+                    compared += 1;
+                }
             }
             assert_eq!(on.arena.sums().holders, held.values().map(|h| i64::from(h.1)).sum::<i64>());
         }
     }
     assert!(refused > 0, "the arena was never full");
+    assert!(cfg!(miri) || compared > 1000, "{compared} meshes looked at on the device");
     let s = on.arena.sums();
     assert_eq!(s.counts.stale, tried);
     assert!(cfg!(miri) || s.retired > 100, "{} seats given up", s.retired);
