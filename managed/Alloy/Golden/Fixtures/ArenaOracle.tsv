@@ -27,6 +27,8 @@
 #   vertices until they moved again.
 # - A range whose vertices moved says the box they moved to: `published box` is in no row any more. The draw side was told the first pose's box
 #   for good, in `moving`, `moving past the queue` and `long session`.
+# - A level that found no room is placed once a place is free again. In `levels without room` the mesh drew its full detail for as long as it
+#   was loaded, with half the arena free.
 #
 # Not here: threads and locks, how long anything takes, log lines, a second device in use at once, and what a draw makes of an answer.
 # Other suites and the GPU goldens hold those.
@@ -406,9 +408,9 @@ books	levels too late: let go and wanted before the frame	meshes 1 holders 1 sea
 answers	levels without room: levels for which there is no room	a=1.0, b=2.0, c=3.0, makes #1 arena Static vertices 6291456, writes #1 0+16992 ff80e024, makes #2 arena indices 4000, writes #2 0+3612 b28e838f
 ranges	levels without room: levels for which there is no room	1.0 refs 1 Static at 0+225 runs 0+1176 keys 1 box 0,0,1..14,14,1@7,7,1r9.8995 bytes 8cc4a9a6 sig ff5b789d557d9cfa device same; 2.0 refs 1 Static at 225+121 runs 1176+600 keys 1 box 0,0,2..10,10,2@5,5,2r7.0711 bytes 94859539 sig e7066469d68be119 device same; 3.0 refs 1 Static at 346+8 runs 1776+30 keys 1 box 3,0,0..6.5,4,2@4.75,2,1r2.5617 bytes 5fdb2d40 sig a35dc6f59f8a68f1 device same
 books	levels without room: levels for which there is no room	meshes 3 holders 3 seats 3 placed 20604 held 6295456 host 6295456 parked 0 live 1806i 354* 0 0 0; epoch 4; acquired 3; welded 1; no normals 2; unshared 16992
-answers	levels without room: room comes back	is asked for 2
-ranges	levels without room: room comes back	2 free
-books	levels without room: room comes back	meshes 2 holders 2 seats 3 placed 13596 held 6295456 host 6295456 parked 0 live 1206i 233* 0 0 0; epoch 1; reclaim epoch 1; freed 1; unshared -5808
+answers	levels without room: room comes back	is asked for 2, writes #2 2352+1176 f7d481ca
+ranges	levels without room: room comes back	1.0 refs 1 Static at 0+225 runs 0+1176 1176+588 keys 1 box 0,0,1..14,14,1@7,7,1r9.8995 bytes 8cc4a9a6 sig ff5b789d557d9cfa device same; 2 free
+books	levels without room: room comes back	meshes 2 holders 2 seats 3 placed 14772 held 6295456 host 6295456 parked 0 live 1794i 233* 0 0 0; epoch 2; reclaim epoch 1; lod epoch 1; freed 1; unshared -5808
 answers	module: a model goes and its parts still draw	a=1.0, b=2.0, a of two=1.0, makes #1 arena Static vertices 6291456, writes #1 0+768 0397994d, makes #2 arena indices 1048576, writes #2 0+48 eafd0c02, mapped False False True
 ranges	module: a model goes and its parts still draw	1.0 refs 2 Static at 0+8 runs 0+12 keys 1 box 1,0,0..4.5,4,2@2.75,2,1r2.6575 bytes 9a69aad4 sig 41a37546b5c80419 device same; 2.0 refs 1 Static at 8+8 runs 12+12 box 2,0,0..5.5,4,2@3.75,2,1r2.5617 bytes 99cad086 sig f295eda6c342e8b9 device same
 books	module: a model goes and its parts still draw	meshes 2 holders 3 seats 2 placed 816 held 7340032 host 7340032 parked 0 live 24i 16* 0 0 0; epoch 3; acquired 2; held past eviction 1; welded 2; unshared 1152

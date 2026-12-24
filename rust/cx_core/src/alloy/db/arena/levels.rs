@@ -34,6 +34,19 @@ impl LodJob {
 pub(super) struct Levels {
     pub waiting: VecDeque<LodJob>,
     done: VecDeque<LodJob>,
+    /// Those with a level the full arena took no more, at most one a range, and when some were last tried.
+    no_room: VecDeque<LodJob>,
+    tried_at: i32,
+}
+
+/// How many of those are tried at once.
+const TRIES: usize = 8;
+
+#[cfg(test)]
+impl Levels {
+    pub fn refused(&self) -> usize {
+        self.no_room.len()
+    }
 }
 
 impl<S: Space> Arena<S> {
@@ -59,27 +72,61 @@ impl<S: Space> Arena<S> {
         self.levels.waiting.clear();
     }
 
+    /// Places the levels that came, and those that found no room before once a place is free again.
     pub(super) fn drain_levels(&mut self) {
-        while let Some(LodJob { at, levels, gains, .. }) = self.levels.done.pop_front() {
-            let Some(seat) = self.still(at) else { continue };
-            if self.ranges[seat].runs[1..].iter().any(|r| r.count > 0) {
-                continue;
-            }
-            for k in 0..2 {
-                self.ranges[seat].runs[k + 1] = self.place_level(RunIn { indices: &levels[k], gain: gains[k] });
-            }
-            let added: usize = self.ranges[seat].runs[1..].iter().map(|r| r.count).sum();
-            if added == 0 {
-                continue;
-            }
-            if self.book.refs_of(seat) > 0 {
-                self.live.indices += added as i64;
-            }
-            self.publish(seat);
-            self.shared.lod_epoch.fetch_add(1, Release);
-            if self.ranges[seat].fixed {
-                self.shared.static_lod_epoch.fetch_add(1, Release);
+        let now = self.reclaim_epoch();
+        if self.levels.tried_at != now {
+            self.levels.tried_at = now;
+            let mut left = core::mem::take(&mut self.levels.no_room);
+            left.retain(|job| self.wants(job));
+            // some in turn: a full arena is asked again with every place it gets back
+            self.levels.done.extend(left.drain(..left.len().min(TRIES)));
+            self.levels.no_room = left;
+        }
+        while let Some(mut job) = self.levels.done.pop_front() {
+            if let Some(seat) = self.still(job.at) {
+                self.install(seat, &mut job);
+                self.keep_unplaced(job);
             }
         }
+    }
+    fn install(&mut self, seat: usize, job: &mut LodJob) {
+        let mut added = 0;
+        for k in 0..2 {
+            if self.ranges[seat].runs[k + 1].count == 0 {
+                let run = self.place_level(RunIn { indices: &job.levels[k], gain: job.gains[k] });
+                added += run.count;
+                self.ranges[seat].runs[k + 1] = run;
+            }
+            if self.ranges[seat].runs[k + 1].count > 0 {
+                job.levels[k].clear();
+            }
+        }
+        if added == 0 {
+            return;
+        }
+        if self.book.refs_of(seat) > 0 {
+            self.live.indices += added as i64;
+        }
+        self.publish(seat);
+        self.shared.lod_epoch.fetch_add(1, Release);
+        if self.ranges[seat].fixed {
+            self.shared.static_lod_epoch.fetch_add(1, Release);
+        }
+    }
+    /// A level that found no room is tried again when there is some; its range draws the one before it until then.
+    fn keep_unplaced(&mut self, job: LodJob) {
+        if job.levels.iter().any(|l| !l.is_empty()) {
+            // the mesh itself is not needed for that
+            self.levels.no_room.push_back(LodJob { indices: Vec::new(), positions: Vec::new(), uv: Vec::new(), ..job });
+        }
+    }
+    /// The same of levels that came with their mesh.
+    pub(super) fn keep_refused(&mut self, seat: usize, runs: [RunIn<'_>; 2]) {
+        let mut job = LodJob::new(self.where_is(seat), &Mesh::default(), &[]);
+        for (k, run) in runs.into_iter().enumerate().filter(|(k, _)| self.ranges[seat].runs[k + 1].count == 0) {
+            (job.levels[k], job.gains[k]) = (run.indices.to_vec(), run.gain);
+        }
+        self.keep_unplaced(job);
     }
 }

@@ -314,6 +314,45 @@ fn levels_for_a_range_that_went_are_dropped() {
 }
 
 #[test]
+fn a_level_without_room_comes_once_there_is_some() {
+    let mut on = On::new(Caps { indices: Some(100), ..Caps::default() });
+    let mut m = [Made::new(1, 6, 10), Made::new(2, 6, 20)];
+    let a = on.load(&mut m[0], true).unwrap();
+    let b = on.load(&mut m[1], false).unwrap();
+    let mut job = on.arena.next_job(0).unwrap();
+    job.levels = [vec![0; 15], vec![0; 9]];
+    on.arena.cut_done(job);
+    on.pump();
+    assert_eq!(on.row(a).count, [30, 0, 9], "the nearer one waits, the coarser fits");
+    let epoch = on.arena.shared().lod_epoch.load(Relaxed);
+    on.pump();
+    assert_eq!(on.arena.shared().lod_epoch.load(Relaxed), epoch, "nothing came free");
+    on.arena.release(b);
+    on.pump();
+    on.submit(&[a]);
+    on.pass(1);
+    on.pump();
+    assert_eq!((on.row(a).count, on.arena.live().indices), ([30, 15, 9], 54));
+    // and a mesh that goes takes its own along
+    let c = on.load(&mut Made::new(3, 6, 15), true).unwrap();
+    let mut job = on.arena.next_job(0).unwrap();
+    job.levels[0] = vec![0; 40];
+    on.arena.cut_done(job);
+    on.pump();
+    on.arena.release(c);
+    on.pump();
+    on.submit(&[a]);
+    on.pass(2);
+    on.pump();
+    on.pump();
+    assert_eq!((on.arena.sums().live_indices, on.arena.levels.refused()), (54, 0));
+    on.arena.release(a);
+    on.pump();
+    on.arena.lost();
+    on.arena.reset().unwrap();
+}
+
+#[test]
 fn a_moved_range_says_the_box_it_moved_to() {
     let mut on = On::new(Caps::default());
     let mut m = Made::new(1, 3, 1);

@@ -512,6 +512,7 @@ impl<S: Space> Arena<S> {
         // only now: a refused mesh leaves nothing to send
         self.verts[fmt as usize].placed(base, verts);
         self.ranges[seat].runs = [full, self.place_level(runs[1]), self.place_level(runs[2])];
+        self.keep_refused(seat, [runs[1], runs[2]]);
         self.book.commit_content(seat, content.0, content.1, verts as u32, indices as u32);
         self.count_live(seat, 1);
         self.counts.acquired += 1;
@@ -677,6 +678,7 @@ impl<S: Space> Arena<S> {
         self.book.reset();
         self.ranges.clear();
         self.shortcuts.clear();
+        self.levels = levels::Levels::default();
         // the device's buffers stay, for what comes next
         let buffers = self.verts.each_ref().map(|s| s.buffer);
         self.verts = vert_stores(self.caps);
