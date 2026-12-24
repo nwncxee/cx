@@ -4,8 +4,10 @@
 //! when it does; a callback answers, it never throws.
 
 use cx_alloy::tex_device::jobs::{self, Job, Went};
+use cx_alloy::tex_device::motion::{self, Moved};
 use cx_alloy::tex_device::palette::{self, PaletteCopy, PaletteTable};
 use cx_alloy::tex_device::{self as tex, Ask, Gone, Host, Made, TexDevice};
+use cx_core::graphics::tex_motion::{Ripple, Sheet};
 use cx_vk::Device;
 use cx_vk::error::{Outcome, Refusal};
 use cx_vk::types::{BindlessHandle, BufferId, Format, ImageDescFfi, ImageId, SamplerDescFfi, SamplerId};
@@ -494,6 +496,44 @@ pub unsafe extern "C" fn cxrs_tex_device_poll(on: *const OnDevice, done: *mut u3
     }
 }
 
+/// Moves the flipbooks on by `cycles` seconds and the ripples by `ripples`.
+///
+/// # Safety
+/// `on` as [`OnDevice::with`]; `out` has room for one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tex_device_step(on: *const OnDevice, cycles: f32, ripples: f32, out: *mut Moved) {
+    // SAFETY: the caller's.
+    unsafe { out.write(OnDevice::with(on, |d, _| motion::step(d, cycles, ripples)).unwrap_or_default()) };
+}
+
+/// For a check: cell `frame` of `sheet` and `ripple` as it stands, whichever is not null, into `gl`'s image.
+///
+/// # Safety
+/// `on` as [`OnDevice::with`]; `sheet` and `ripple` each null or one nothing else uses; `out` has room for one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tex_device_show(
+    on: *const OnDevice,
+    gl: u32,
+    sheet: *mut Sheet,
+    frame: i32,
+    ripple: *mut Ripple,
+    out: *mut Moved,
+) {
+    // SAFETY: the caller's.
+    unsafe {
+        let mut done = Moved::default();
+        OnDevice::with(on, |d, _| {
+            if let Some(sheet) = sheet.as_mut() {
+                motion::show_cell(d, gl, sheet, frame, &mut done);
+            }
+            if let Some(ripple) = ripple.as_mut() {
+                motion::show_warp(d, gl, ripple, &mut done);
+            }
+        });
+        out.write(done);
+    }
+}
+
 /// The master palette, at one address for good.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_tex_palette_table() -> *const PaletteTable {
@@ -563,7 +603,7 @@ pub extern "C" fn cxrs_tex_device_fail_reads(fail: u8) {
 }
 
 /// The byte size of a mirrored struct: 0 [`OnDevice`], 1 [`AskView`], 2 [`Made`], 3 [`HostCalls`], 4 [`LentCalls`],
-/// 5 [`JobView`], 6 [`PaletteTable`], 7 [`PaletteCopy`]; 0 for another.
+/// 5 [`JobView`], 6 [`PaletteTable`], 7 [`PaletteCopy`], 8 [`Moved`]; 0 for another.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_tex_device_abi_size(which: u32) -> usize {
     match which {
@@ -575,6 +615,7 @@ pub extern "C" fn cxrs_tex_device_abi_size(which: u32) -> usize {
         5 => size_of::<JobView>(),
         6 => size_of::<PaletteTable>(),
         7 => size_of::<PaletteCopy>(),
+        8 => size_of::<Moved>(),
         _ => 0,
     }
 }

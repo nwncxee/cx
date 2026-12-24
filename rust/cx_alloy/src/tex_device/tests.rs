@@ -37,6 +37,7 @@ struct Card {
     batch: Vec<(u32, Vec<Copy>)>,
     flying: Vec<(u32, Vec<Copy>)>,
     refuse_send: u32,
+    mipped: Vec<u32>,
 }
 
 /// One level on its way to an image.
@@ -114,7 +115,9 @@ impl TexDevice for Fake {
         i.levels[mip as usize] = bytes.into();
         true
     }
-    fn generate_mips(&self, _: ImageId) {}
+    fn generate_mips(&self, id: ImageId) {
+        self.c.borrow_mut().mipped.push(id.0);
+    }
     fn bind(&self, id: ImageId, _: SamplerId) -> BindlessHandle {
         let mut c = self.c.borrow_mut();
         c.next += 1;
@@ -624,4 +627,74 @@ fn a_sampler_is_kept_in_the_tables_words() {
 fn a_size_is_said_to_one_place() {
     let said = |b: i64| String::from(waits_line("x", b).split_once("needs ").unwrap().1.split_once(" MiB").unwrap().0);
     assert_eq!([64 << 20, 3 << 19, 1 << 18, 1, 0].map(said), ["64", "1.5", "0.3", "0", "0"]);
+}
+
+/// The one test of the process that has the registry's slots.
+#[test]
+fn what_moves_is_shown_only_where_it_is_drawn() {
+    use core::sync::atomic::Ordering::Relaxed;
+    use cx_core::graphics::tex_motion::{Held, Ripple, RippleWords, Sheet, Texels as Px, Trig};
+    use cx_core::graphics::tex_slots::{FlipbookGrid, Image as Landed};
+    use cx_host::services::alloy::textures::{lent, slots};
+
+    let dev = Fake::new(77, 1 << 20);
+    on(&dev, || {
+        let took = |name: &str, gl: u32| {
+            create(&dev, &Shim, &ask(gl, Format::Rgba8, 2, 1));
+            assert!(upload(&dev, gl, 0, &[0; 16]));
+            let name: Vec<u16> = name.encode_utf16().collect();
+            let id = slots().acquire(&name, 0, 0, false, 0).id;
+            slots().land(id, &Landed { name: gl, ..Landed::default() }, &mut |_| false);
+            id
+        };
+        let (cell, wave) = (VK_FIRST_NAME + 901, VK_FIRST_NAME + 902);
+        let (a, b) = (took("sheet", cell), took("pond", wave));
+        let px: Vec<u8> = (0..32).collect();
+        let sheet = Sheet::new(Px { px: &px, w: 2, h: 2, channels: 4 }, 4, 2, true).ok().unwrap();
+        let grid = FlipbookGrid { num_x: 2, num_y: 1, fps: 10.0 };
+        assert!(slots().file_flipbook(a, 0, grid, Held::new(sheet).ok().unwrap()));
+        let words = RippleWords { grid_w: 2, grid_h: 2, angle: 1, amplitude: 5.0, speed: 20.0 };
+        let by = Trig { sin: |x| x - x * x * x / 6.0, cos: |x| 1.0 - x * x / 2.0 };
+        let pond = || Ripple::new(Px { px: &px[..16], w: 2, h: 2, channels: 4 }, &words, 1, false, by).ok().unwrap().unwrap();
+        assert!(slots().file_ripple(b, 0, Held::new(pond()).ok().unwrap()));
+
+        let went = |cells, warps, refused| motion::Moved { cells, warps, refused };
+        assert_eq!(motion::step(&dev, 0.2, 0.05), went(1, 1, 0));
+        let second: Vec<u8> = (8..16).chain(24..32).collect();
+        assert_eq!(dev.holds(cell).unwrap()[0], second);
+        assert_eq!(dev.c.borrow().mipped, [table::vk_resident_image(cell)], "the sheet's chain and not the pond's");
+        // The pond by hand, on a clock of its own: the same waves and the same warps.
+        let mut twin = pond();
+        let mut shown = twin.warp().to_vec();
+        twin.tick(0.05);
+        for frame in 0..12 {
+            assert_eq!(dev.holds(wave).unwrap()[0], shown, "after {frame}");
+            motion::step(&dev, 0.0, 0.05);
+            let due = twin.tick(0.05);
+            if due.wave {
+                twin.wave();
+            }
+            if due.warp {
+                shown = twin.warp().to_vec();
+            }
+        }
+        // Under a tenth of a second no cell is due.
+        assert_eq!(motion::step(&dev, 0.05, 0.0), went(0, 0, 0));
+        dev.c.borrow_mut().refuse_upload = 1;
+        assert_eq!(motion::step(&dev, 0.2, 0.0), went(1, 0, 1));
+        // No image, no device, nobody who holds it: the clocks of what is held run on, and nothing is asked.
+        assert_eq!(motion::step(&Gone, 0.2, 0.05), went(0, 0, 0));
+        forget(&dev, cell);
+        assert_eq!(motion::step(&dev, 0.2, 0.0).cells, 0);
+        slots().release(a);
+        slots().release(b);
+        let was = slots().flipbook_at((a & 0xf_ffff) as usize);
+        assert_eq!(motion::step(&dev, 0.2, 0.05), went(0, 0, 0));
+        assert_eq!(slots().flipbook_at((a & 0xf_ffff) as usize), was);
+        assert_eq!((lent().head.cycling.load(Relaxed), lent().head.rippling.load(Relaxed)), (1, 1));
+        forget(&dev, wave);
+        slots().trim_idle();
+        assert_eq!(motion::step(&dev, 0.2, 0.05), went(0, 0, 0));
+        assert_eq!((lent().head.cycling.load(Relaxed), lent().head.rippling.load(Relaxed)), (0, 0));
+    });
 }

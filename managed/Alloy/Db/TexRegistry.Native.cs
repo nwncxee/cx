@@ -86,12 +86,6 @@ internal static unsafe partial class TexRegistry
     [StructLayout(LayoutKind.Sequential)]
     private struct FlipbookGrid { public int NumX, NumY; public float Fps; }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct FlipbookStep { public nint Sheet; public int Slot; public uint Name; public int Frame; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RippleDue { public nint Ripple; public int Slot; public uint Name; public int Wave, Warp; }
-
     [DllImport("cxrs")] private static extern ulong cxrs_tex_key_of(char* chars, int len, int cell);
     [DllImport("cxrs")] private static extern void cxrs_tex_resref_fold(char* chars, int charLen, byte* dst, int dstLen, int maxBytes);
 
@@ -151,10 +145,8 @@ internal static unsafe partial class TexRegistry
     [DllImport("cxrs")] private static extern void cxrs_slots_wish_again(int i, uint name);
     [DllImport("cxrs")] private static extern int cxrs_slots_take_copy(int i, uint name, uint copy, ulong handle, ulong old);
     [DllImport("cxrs")] private static extern int cxrs_slots_file_flipbook(uint id, uint revision, FlipbookGrid grid, nint sheet);
-    [DllImport("cxrs")] private static extern int cxrs_slots_next_flipbook(int* at, float dt, FlipbookStep* o);
     [DllImport("cxrs")] private static extern int cxrs_slots_flipbooks_running();
     [DllImport("cxrs")] private static extern int cxrs_slots_file_ripple(uint id, uint revision, nint ripple);
-    [DllImport("cxrs")] private static extern int cxrs_slots_next_ripple(int* at, float dt, RippleDue* o);
     [DllImport("cxrs")] private static extern int cxrs_slots_ripples_running();
     [DllImport("cxrs")] private static extern int cxrs_slots_take_coverage(int* o, int cap);
     [DllImport("cxrs")] private static extern int cxrs_slots_take_stream(TexId* o, int cap);

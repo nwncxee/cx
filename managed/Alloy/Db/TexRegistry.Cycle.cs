@@ -69,38 +69,32 @@ internal static unsafe partial class TexRegistry
         _ = cxrs_slots_file_flipbook(id.Value, revision, grid, sheet.At);
     }
 
-    /// <summary>BRACKET, once a frame: step every actively referenced resident cycle the way
-    /// <c>CycleTIDTextureController::Control</c> does -- the frame's time accumulates and, once past <c>1/fps</c>,
-    /// resets to 0 and the cell advances by one, wrapping at <c>numx*numy</c>. Idle (zero-reference) slots pause
-    /// without stepping or touching <see cref="VkTextures"/> and resume if re-acquired.
-    /// ponytail: one clock for all; the engine's steps only while the texture is bound, so an unseen flipbook pauses there.</summary>
-    private static void StepCycles()
+    /// <summary>BRACKET, once a frame: every actively referenced resident texture that moves, on by the frame's time. A cycle
+    /// steps the way <c>CycleTIDTextureController::Control</c> does -- the time accumulates and, once past <c>1/fps</c>, resets
+    /// to 0 and the cell advances by one, wrapping at <c>numx*numy</c>. A ripple runs on its controller's own clock -- one
+    /// sub-step per 0.03 s, the phase advanced on the first of three and the warp on the third. Idle (zero-reference) slots
+    /// pause without touching <see cref="VkTextures"/> and resume if re-acquired.
+    /// ponytail: one clock for all cycles; the engine's steps only while the texture is bound, so an unseen flipbook pauses
+    /// there. A ripple takes at most one sub-step a frame, so under 33 fps it slows with the frame; the engine shares one
+    /// clock across all of them and steps it from every bind instead.</summary>
+    private static void StepMotion()
     {
         long now = Ticks();
-        float dt = _cycleLast == 0 ? 0f : (now - _cycleLast) / (float)System.Diagnostics.Stopwatch.Frequency;
-        _cycleLast = now;
-        StepCycles(dt);
-    }
-
-    private static void StepCycles(float dt)
-    {
-        int at = _h->Cycling;
-        while (at > 0)
+        static float Since(ref long last, long now)
         {
-            FlipbookStep step;
-            if (cxrs_slots_next_flipbook(&at, dt, &step) == 0) return;
-            UploadCell(step.Name, new TexMotion.Sheet(step.Sheet), step.Frame);
+            float dt = last == 0 ? 0f : (now - last) / (float)System.Diagnostics.Stopwatch.Frequency;
+            last = now;
+            return dt;
         }
+        StepMotion(Since(ref _cycleLast, now), Since(ref _artState.Last, now));
     }
 
-    /// <summary>Cell <paramref name="frame"/> out of the kept image into the slot's texture, mips regenerated.
-    /// Skips parked/evicted mirrors without marking them drawn or wanted.</summary>
-    private static void UploadCell(uint name, TexMotion.Sheet sheet, int frame)
+    private static void StepMotion(float cycles, float ripples)
     {
-        ImageId img = VkTextures.ResidentImage(name);
-        if (img.IsNull || VkTextures.Device(_log) is not VkBackend vk) return;
-        if (vk.Upload(img, 0, 0, sheet.Cell(frame, out bool mip)) && mip) vk.GenerateMips(img);
-        _cycleSteps++;
+        if (_h->Cycling == 0 && _h->Rippling == 0) return;
+        VkTextures.Moved m = VkTextures.StepMotion(VkTextures.Device(_log), cycles, ripples);
+        _cycleSteps += m.Cells;
+        _artState.Warps += m.Warps;
     }
 
     /// <summary>The cycle clause of the registry's note.</summary>

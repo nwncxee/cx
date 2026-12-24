@@ -68,6 +68,10 @@ internal static unsafe partial class VkTextures
         public uint Gl;
     }
 
+    /// <summary>Mirrors <c>Moved</c>: the cells and warps a step showed, and whether the device would not take one.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Moved { public int Cells, Warps, Refused; }
+
     /// <summary>What became of a picture, as the <c>cxrs_tex_device_put*</c> answer it.</summary>
     internal enum Went : byte
     {
@@ -96,6 +100,8 @@ internal static unsafe partial class VkTextures
     [DllImport("cxrs")] private static extern byte cxrs_tex_device_has_staging(OnDevice* on, long bytes);
     [DllImport("cxrs")] private static extern nuint cxrs_tex_device_send(OnDevice* on, uint* refused, nuint cap);
     [DllImport("cxrs")] private static extern nuint cxrs_tex_device_poll(OnDevice* on, uint* done, nuint cap);
+    [DllImport("cxrs")] private static extern void cxrs_tex_device_step(OnDevice* on, float cycles, float ripples, Moved* o);
+    [DllImport("cxrs")] private static extern void cxrs_tex_device_show(OnDevice* on, uint gl, nint sheet, int frame, nint ripple, Moved* o);
     [DllImport("cxrs")] private static extern void cxrs_tex_palette_send(OnDevice* on, PltPalettes.VkCopy* copy, byte* label, nuint len, byte* rgba, nuint bytes, long sends);
     [DllImport("cxrs")] private static extern void cxrs_tex_device_cap_readback(long most);
     [DllImport("cxrs")] private static extern void cxrs_tex_device_fail_reads(byte fail);
@@ -309,6 +315,25 @@ internal static unsafe partial class VkTextures
         return all;
     }
 
+    /// <summary>Moves the flipbooks and the ripples the slots hold on by so many seconds, each onto the image its slot draws.</summary>
+    internal static Moved StepMotion(VkBackend? vk, float cycles, float ripples)
+    {
+        OnDevice on = On(vk);
+        Moved m;
+        cxrs_tex_device_step(&on, cycles, ripples, &m);
+        if (m.Refused != 0) vk?.SayRefusals();
+        return m;
+    }
+
+    /// <summary>For a check: a cell of <paramref name="sheet"/>, or <paramref name="ripple"/> as it stands, into <paramref name="gl"/>'s image.</summary>
+    internal static Moved ShowForCheck(VkBackend? vk, uint gl, TexMotion.Sheet sheet, int frame, TexMotion.Ripple ripple)
+    {
+        OnDevice on = On(vk);
+        Moved m;
+        cxrs_tex_device_show(&on, gl, sheet.At, frame, ripple.At, &m);
+        return m;
+    }
+
     /// <summary>Level <paramref name="level"/> of <paramref name="gl"/>'s texels: onto its image, or kept for when it has room.</summary>
     internal static bool Upload(VkBackend vk, uint gl, int level, ReadOnlySpan<byte> bytes)
     {
@@ -392,5 +417,6 @@ internal static unsafe partial class VkTextures
         => cxrs_tex_device_abi_size(0) == (nuint)sizeof(OnDevice) && cxrs_tex_device_abi_size(1) == (nuint)sizeof(AskView)
         && cxrs_tex_device_abi_size(2) == (nuint)sizeof(Made) && cxrs_tex_device_abi_size(3) == (nuint)sizeof(HostCalls)
         && cxrs_tex_device_abi_size(4) == (nuint)sizeof(VkBackend.LentCalls) && cxrs_tex_device_abi_size(5) == (nuint)sizeof(JobView)
-        && cxrs_tex_device_abi_size(6) == (nuint)sizeof(PltPalettes.Table) && cxrs_tex_device_abi_size(7) == (nuint)sizeof(PltPalettes.VkCopy);
+        && cxrs_tex_device_abi_size(6) == (nuint)sizeof(PltPalettes.Table) && cxrs_tex_device_abi_size(7) == (nuint)sizeof(PltPalettes.VkCopy)
+        && cxrs_tex_device_abi_size(8) == (nuint)sizeof(Moved);
 }

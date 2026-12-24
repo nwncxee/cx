@@ -974,8 +974,7 @@ internal static unsafe partial class TexRegistry
             }
         }
         ApplySamplerWishes();
-        StepCycles();
-        StepRipples();
+        StepMotion();
         // ...and AGAIN: ApplySamplerWishes drops and re-mints handles of its own, and leaving those to the
         // next frame's drain is a whole frame of records pointing at a handle this one just retired.
         ZeroDyingHandles();

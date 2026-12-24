@@ -996,8 +996,7 @@ internal static unsafe partial class TexRegistry
             VkTextures.ParkForCheck(artName);
 
             // Live resident slots advance, and touching a parked mirror never marks it Wanted for restore.
-            StepCycles(0.2f);
-            StepRipples(0.05f);
+            StepMotion(0.2f, 0.05f);
             check.Expect(FlipbookAt(cyc.Index).Frame == 1 && !VkTextures.IsWantedForCheck(cycName),
                 $"live flipbook stepped to frame {FlipbookAt(cyc.Index).Frame} (wanted={VkTextures.IsWantedForCheck(cycName)}), expected frame 1 and wanted=false");
             check.Expect(arturo.Seen.Sub == 2 && !VkTextures.IsWantedForCheck(artName),
@@ -1019,11 +1018,9 @@ internal static unsafe partial class TexRegistry
             (int cFrame, float cAcc) = FlipbookAt(cyc.Index);
             int aSub = arturo.Seen.Sub;
             (float aAcc, float aPhase) = (arturo.Seen.Acc, arturo.Seen.Phase);
-            StepCycles(0.2f);
-            StepRipples(0.05f);
+            StepMotion(0.2f, 0.05f);
             AllocMark idleMark = AllocMark.Start();
-            StepCycles(0.2f);
-            StepRipples(0.05f);
+            StepMotion(0.2f, 0.05f);
             long idleAlloc = idleMark.Delta();
             (int nowFrame, float nowAcc) = FlipbookAt(cyc.Index);
             check.Expect(nowFrame == cFrame && nowAcc == cAcc, $"idle flipbook advanced (frame {nowFrame} vs {cFrame}, acc {nowAcc} vs {cAcc})");
@@ -1042,16 +1039,14 @@ internal static unsafe partial class TexRegistry
                 "re-acquiring idle flipbook did not restore Resident state");
             check.Expect(art2.Index == art.Index && StateOf(art2) == TexState.Resident && _refs[art2.Index] == 1,
                 "re-acquiring idle ripple did not restore Resident state");
-            StepCycles(0.2f);
-            StepRipples(0.05f);
+            StepMotion(0.2f, 0.05f);
             check.Expect(FlipbookAt(cyc.Index).Frame == 2 && arturo.Seen.Sub == 0,
                 $"re-acquired animations did not resume cleanly (cycle frame {FlipbookAt(cyc.Index).Frame}, ripple sub {arturo.Seen.Sub})");
 
             // Retiring clears the controllers and prunes the slots on the next step.
             Retire(cyc2.Index);
             Retire(art2.Index);
-            StepCycles(0.2f);
-            StepRipples(0.05f);
+            StepMotion(0.2f, 0.05f);
             check.Expect(FlipbookAt(cyc2.Index).Frame == -1 && !(Array.IndexOf(Listed(SlotList.Cycling), (ulong)cyc2.Index) >= 0)
                       && RippleAt(art2.Index).IsNull && !(Array.IndexOf(Listed(SlotList.Rippling), (ulong)art2.Index) >= 0),
                 "retired animated slots were not cleared and pruned");

@@ -56,42 +56,6 @@ internal static unsafe partial class TexRegistry
         j.Ripple = default;
     }
 
-    /// <summary>BRACKET, once a frame: step every actively referenced resident ripple on the controller's own clock --
-    /// one sub-step per 0.03 s, the phase advanced on the first of three and the warp on the third. Idle (zero-reference)
-    /// slots pause without stepping or touching <see cref="VkTextures"/> and resume if re-acquired.
-    /// ponytail: one clock per texture and at most one sub-step a frame, so under 33 fps the ripple slows with the
-    /// frame; the engine shares one clock across all of them and steps it from every bind instead.</summary>
-    private static void StepRipples()
-    {
-        long now = Ticks();
-        float dt = _artState.Last == 0 ? 0f : (now - _artState.Last) / (float)System.Diagnostics.Stopwatch.Frequency;
-        _artState.Last = now;
-        StepRipples(dt);
-    }
-
-    private static void StepRipples(float dt)
-    {
-        int at = _h->Rippling;
-        while (at > 0)
-        {
-            RippleDue due;
-            if (cxrs_slots_next_ripple(&at, dt, &due) == 0) return;
-            var ripple = new TexMotion.Ripple(due.Ripple);
-            if (due.Wave != 0) ripple.Wave();
-            if (due.Warp != 0) UploadWarp(due.Name, ripple);
-        }
-    }
-
-    /// <summary>One warp into level 0 of the slot's own image, the one materials already sample, and its mips after.
-    /// Skips parked/evicted mirrors without marking them drawn or wanted.</summary>
-    private static void UploadWarp(uint name, TexMotion.Ripple ripple)
-    {
-        ImageId img = VkTextures.ResidentImage(name);
-        if (img.IsNull || VkTextures.Device(_log) is not VkBackend vk) return;
-        if (vk.Upload(img, 0, 0, ripple.Warp(out bool mip)) && mip) vk.GenerateMips(img);
-        _artState.Warps++;
-    }
-
     /// <summary>Off-device. Oracles: the shipped <c>tcn01_water01.txi</c> text and the two constructors' defaults, as
     /// hand-written literals.</summary>
     internal static bool ArturoSelfCheck(Checker check)
