@@ -50,14 +50,14 @@ unsafe extern "C" fn stamp(
 }
 
 /// Whether `done` came true before `LIMIT` ran out: no test here waits for ever on a worker that does not come.
-fn soon(done: impl Fn() -> bool) -> bool {
+fn soon(mut done: impl FnMut() -> bool) -> bool {
     const LIMIT: Duration = Duration::from_secs(20);
     let began = Instant::now();
     while !done() {
         if began.elapsed() > LIMIT {
             return false;
         }
-        std::thread::sleep(Duration::from_millis(1));
+        std::thread::yield_now();
     }
     true
 }
@@ -151,6 +151,33 @@ fn no_more_threads_start_than_are_wanted() {
     assert!(soon(|| CAME.load(Acquire) == all));
     std::thread::sleep(Duration::from_millis(20));
     assert_eq!(CAME.load(Acquire), all);
+}
+
+/// A range moves under a reader that takes no lock: each box it gets is one move's, and none is older than the last. Here
+/// for Miri, which shows a write that misses its fence; a PC's memory never does.
+#[test]
+fn a_reader_beside_a_moving_range_gets_one_box_whole() {
+    let on = Owner::<Tape>::default();
+    let mesh = Mesh { positions: &[[0.0; 3]; 3], indices: &[0, 1, 2], ..Mesh::default() };
+    let r = on.with(|a| a.moving(&mesh, 1, &mut Key(0))).unwrap();
+    let moves = if cfg!(miri) { 40 } else { 20_000 };
+    std::thread::scope(|s| {
+        s.spawn(|| (1..=moves).for_each(|n| assert!(on.with(|a| a.write_moving(r, &[[n as f32; 3]; 3], None)))));
+        for _ in 0..2 {
+            s.spawn(|| {
+                let mut last = 0.0;
+                assert!(soon(|| {
+                    if let Some(v) = on.lent().row(r as usize).read() {
+                        let b = v.bound;
+                        assert_eq!([b.min, b.max, b.center], [[b.min[0]; 3]; 3], "a torn row");
+                        assert!(b.min[0] >= last);
+                        last = b.min[0];
+                    }
+                    last == moves as f32
+                }));
+            });
+        }
+    });
 }
 
 #[test]

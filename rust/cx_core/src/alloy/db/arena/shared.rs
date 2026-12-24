@@ -135,7 +135,8 @@ pub struct Head {
 
 /// The memory a reader is lent, for as long as the arena lives.
 pub struct Shared {
-    head: Box<Head>,
+    /// From a box, and freed with this. Kept as a pointer: a box that moves takes back every pointer lent of what it holds.
+    head: *mut Head,
     /// The page of nobody, never written: a whole boxed slice, as every page.
     empty: *mut Row,
 }
@@ -156,7 +157,7 @@ impl Default for Shared {
         let empty = page();
         Self {
             empty,
-            head: Box::new(Head {
+            head: Box::into_raw(Box::new(Head {
                 epoch: AtomicI32::new(1),
                 reclaim_epoch: AtomicI32::new(1),
                 lod_epoch: AtomicI32::new(0),
@@ -167,7 +168,7 @@ impl Default for Shared {
                 device: AtomicU32::new(0),
                 buffers: Default::default(),
                 pages: core::array::from_fn(|_| AtomicPtr::new(empty)),
-            }),
+            })),
         }
     }
 }
@@ -175,7 +176,8 @@ impl Default for Shared {
 impl core::ops::Deref for Shared {
     type Target = Head;
     fn deref(&self) -> &Head {
-        &self.head
+        // SAFETY: a box's memory, freed with `self` alone, and only ever shared.
+        unsafe { &*self.head }
     }
 }
 
@@ -206,7 +208,9 @@ impl Shared {
 
 impl Drop for Shared {
     fn drop(&mut self) {
-        let made = self.head.pages.iter().map(|p| p.load(Relaxed)).filter(|p| *p != self.empty);
+        // SAFETY: the box `default` made, and nobody can hold what it lent past the owner.
+        let head = unsafe { Box::from_raw(self.head) };
+        let made = head.pages.iter().map(|p| p.load(Relaxed)).filter(|p| *p != self.empty);
         for page in made.chain([self.empty]) {
             // SAFETY: `page` made it from a box of this length, and nobody can hold a row past the owner.
             drop(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(page, 1 << PAGE_SHIFT)) });
