@@ -325,7 +325,9 @@ fn a_readback_of_any_size_brings_every_row_back() {
         dev.c.borrow_mut().shares = shares;
         dev.c.borrow_mut().host_left = host;
         on(&dev, || {
-            let kinds = [(1, Format::Rgba8, 64, 7), (2, Format::Bc1, 128, 8), (3, Format::R8, 65, 1), (4, Format::Bc7, 6, 3)];
+            // A quarter as wide where every byte is watched.
+            let less = if cfg!(miri) { 2 } else { 0 };
+            let kinds = [(1, Format::Rgba8, 64 >> less, 7 - less), (2, Format::Bc1, 128 >> less, 8 - less), (3, Format::R8, 65, 1), (4, Format::Bc7, 6, 3)];
             let made: Vec<_> = kinds.map(|(gl, f, side, mips)| make(&dev, &ask(gl, f, side, mips))).into();
             dev.c.borrow_mut().frame += 3;
             if shares {
@@ -580,6 +582,16 @@ fn the_palette_reaches_each_copy_and_a_refused_one_later() {
 
         let file: Vec<u8> = [[9u8, 9, 9, 255], [7, 7, 7, 128]].iter().flat_map(|p| p.repeat(256)).collect();
         palette::fill(2, &file, 256, 2);
+        if cfg!(miri) {
+            // A slot takes seconds where every byte is watched: one is filled, refused, and sent a while later.
+            assert!(palette::make());
+            dev.c.borrow_mut().refuse_upload = 1;
+            palette::send(&dev, &Shim, &mut copy, "p");
+            assert_eq!((copy.sends, copy.refused), (-1, 1));
+            dev.c.borrow_mut().frame += MOVE_BACK_PERIOD;
+            palette::send(&dev, &Shim, &mut copy, "p");
+            return assert_eq!((copy.sends, sent(&copy) == t().master), (1, true));
+        }
         palette::fill(2, &file, 256, 2);
         palette::fill(7, &file, 256, 2);
         assert_eq!((t().loaded, t().loads, t().set), (1, 2, [0, 0, 1, 0, 0, 0, 0]));
