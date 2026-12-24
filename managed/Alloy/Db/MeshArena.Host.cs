@@ -2,38 +2,57 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace CX.Alloy.Db;
 
-/// <summary>The arena read back on the HOST, for consumers that want triangles rather than a draw -- today the
-/// acoustic scene and the lightmap charter. It reads the arena's own mirrors, so it costs no GL call and no
-/// readback, which the driver would answer by waiting out the whole queued frame.</summary>
+/// <summary>The arena read back on the HOST, for consumers that want triangles rather than a draw -- the acoustic scene,
+/// the tile proxies and the lightmap charter. It reads the arena's own mirrors, so it costs no readback, which the driver
+/// would answer by waiting out the whole queued frame.</summary>
 public static unsafe partial class MeshArena
 {
+    /// <summary>Copy one live range's CPU vertex mirror and index run (LOD-0, or coarsest available LOD when
+    /// <paramref name="coarsestLod"/> is true) into caller-owned scratch arrays for geometry subdivision or slicing.
+    /// When <paramref name="positionsOnly"/> is true, packs only XYZ positions (stride 3 floats) instead of full vertices.
+    /// Returns false if the range is dead or empty.</summary>
+    internal static bool CopyRangeMirror(int range, ref float[] verts, out int strideFloats, out int vertCount,
+                                         ref ushort[] indices, out int idxCount, bool coarsestLod = false,
+                                         bool positionsOnly = false)
+    {
+        strideFloats = vertCount = idxCount = 0;
+        while (true)
+        {
+            Shape s;
+            fixed (float* v = verts)
+            fixed (ushort* i = indices)
+                if (cxrs_arena_read(range, coarsestLod ? 1 : 0, positionsOnly ? 1 : 0, v, verts.Length, i, indices.Length, &s) == 0) return false;
+            int floats = s.Verts * s.Stride;
+            if (verts.Length >= floats && indices.Length >= s.Indices)
+            {
+                strideFloats = s.Stride; vertCount = s.Verts; idxCount = s.Indices;
+                return true;
+            }
+            if (verts.Length < floats) verts = new float[Math.Max(floats, verts.Length * 2)];
+            if (indices.Length < s.Indices) indices = new ushort[Math.Max(s.Indices, indices.Length * 2)];
+        }
+    }
+
     /// <summary>Snapshot one fine mesh into reusable local-space buffers. The caller validates
     /// individual triangle indices, transforms the vertices and filters outside the arena lock.</summary>
     internal static bool HostTriangles(int range, List<Vector3> positions, List<ushort> indices)
     {
-        lock (_gate)
+        while (true)
         {
-            if (!Alive(range)) return false;
-            ref Range r = ref _ranges[range];
-            if (r.Cnt0 < 3 || r.NV <= 0) return false;
-            Section s = _sect[(int)r.Format];
-            int stride = StrideOf[(int)r.Format];
-            long at = (long)r.Off0 / 2;
-            if ((long)(r.Base + r.NV) * stride > s.Mirror.Length || at + r.Cnt0 > _idx.High) return false;
-
-            CollectionsMarshal.SetCount(positions, r.NV);
             Span<Vector3> xyz = CollectionsMarshal.AsSpan(positions);
-            for (int v = 0; v < xyz.Length; v++)
-            {
-                float[] page = s.Mirror.At(r.Base + v, out int o);
-                xyz[v] = new Vector3(page[o], page[o + 1], page[o + 2]);
-            }
-            CollectionsMarshal.SetCount(indices, r.Cnt0);
-            _idx.Mirror.Read((int)at, CollectionsMarshal.AsSpan(indices));
-            return true;
+            Span<ushort> idx = CollectionsMarshal.AsSpan(indices);
+            Shape s;
+            fixed (Vector3* v = xyz)
+            fixed (ushort* i = idx)
+                if (cxrs_arena_read(range, 0, 1, (float*)v, xyz.Length * 3, i, idx.Length, &s) == 0) return false;
+            bool fits = xyz.Length >= s.Verts && idx.Length >= s.Indices;
+            CollectionsMarshal.SetCount(positions, s.Verts);
+            CollectionsMarshal.SetCount(indices, s.Indices);
+            if (fits) return true;
         }
     }
 
@@ -42,130 +61,51 @@ public static unsafe partial class MeshArena
     /// (gone, charted already, skinned, or under a triangle).</summary>
     internal static bool HostMeshSize(int range, out int nv, out int ni, out ulong content, out uint gen, out Fmt fmt)
     {
-        nv = ni = 0; content = 0; gen = 0; fmt = Fmt.Static;
-        lock (_gate)
-        {
-            if (!Alive(range)) return false;
-            ref Range r = ref _ranges[range];
-            // A charted range is the chart's OWN output: charting it again would key a chart on a chart.
-            if (r.Charted || r.Offered || IsSkinned(r.Format) || r.Cnt0 < 3 || r.NV <= 0) return false;
-            nv = r.NV; ni = (int)r.Cnt0; content = cxrs_arena_book_content(_book, range); gen = cxrs_arena_book_gen(_book, range); fmt = r.Format;
-            return true;
-        }
+        Shape s;
+        Words w = default;
+        bool there = cxrs_arena_chartable(range, &s) != 0 && cxrs_arena_words(range, &w) != 0;
+        if (!there) { s = default; w = default; }
+        nv = s.Verts; ni = s.Indices; content = w.Content; gen = w.Gen; fmt = s.Format;
+        return there;
     }
 
     /// <summary>Copy that run's attributes out, densely: the arena's vertices are already range-local, so the
     /// indices come back as they are and the caller needs no remap. Spans must be at least the sizes
     /// <see cref="HostMeshSize"/> gave (<paramref name="uvSets"/> six floats a vertex, for a format that carries
-    /// UV sets 1..3), nothing freed in between; a range that died between the calls answers false. Cold.</summary>
+    /// UV sets 1..3); a range that died between the calls answers false. Cold.</summary>
     internal static bool HostMeshCopy(int range, Span<float> pos, Span<float> nrm, Span<float> uv,
                                       Span<uint> tangent, Span<uint> paint, Span<ushort> idx, Span<float> uvSets)
     {
-        lock (_gate)
+        int verts = Math.Min(Math.Min(Math.Min(pos.Length, nrm.Length) / 3, uv.Length / 2), Math.Min(tangent.Length, paint.Length));
+        fixed (float* p = pos, n = nrm, t = uv, sets = uvSets)
+        fixed (uint* tan = tangent, col = paint)
+        fixed (ushort* i = idx)
         {
-            if (!Alive(range)) return false;
-            ref Range r = ref _ranges[range];
-            if (r.Charted || IsSkinned(r.Format) || r.Cnt0 < 3 || r.NV <= 0) return false;
-            Section s = _sect[(int)r.Format];
-            int stride = StrideOf[(int)r.Format];
-            int tanWord = TanWord(r.Format), paintWord = PaintWord(r.Format);
-            int setWord = CarriesUvSets(r.Format) ? UvSetWord(r.Format) : -1;
-            if (setWord >= 0 && uvSets.Length < r.NV * 6) return false;
-            long at = (long)r.Off0 / 2;
-            if ((long)(r.Base + r.NV) * stride > s.Mirror.Length || at + r.Cnt0 > _idx.High) return false;
-            if (pos.Length < r.NV * 3 || nrm.Length < r.NV * 3 || uv.Length < r.NV * 2 || idx.Length < r.Cnt0) return false;
-            if (tangent.Length < r.NV || paint.Length < r.NV) return false;
-            for (int v = 0; v < r.NV; v++)
+            var to = new PartsOut
             {
-                float[] page = s.Mirror.At(r.Base + v, out int o);
-                page.AsSpan(o, 3).CopyTo(pos.Slice(v * 3, 3));
-                page.AsSpan(o + 3, 3).CopyTo(nrm.Slice(v * 3, 3));
-                page.AsSpan(o + 6, 2).CopyTo(uv.Slice(v * 2, 2));
-                // The packed words ride through the chart untouched: a chart SPLITS vertices and adds a UV
-                // set, so a charted vertex's tangent and paint are its source vertex's.
-                tangent[v] = BitConverter.SingleToUInt32Bits(page[o + tanWord]);
-                paint[v] = BitConverter.SingleToUInt32Bits(page[o + paintWord]);
-                if (setWord >= 0) page.AsSpan(o + setWord, 6).CopyTo(uvSets.Slice(v * 6, 6));
-            }
-            _idx.Mirror.Read((int)at, idx[..r.Cnt0]);
-            for (int k = 0; k < r.Cnt0; k++)
-                if (idx[k] >= r.NV) return false;
-            return true;
+                Positions = p, Normals = n, Uv = t, Tangents = tan, Paint = col, Sets = sets, Indices = i,
+                Verts = verts, SetVerts = uvSets.Length / 6, IndexCount = idx.Length,
+            };
+            return cxrs_arena_take_apart(range, &to) != 0;
         }
     }
-
-    /// <summary>Live unoffered offerable range counter so <see cref="NextOfferable"/> answers -1 in O(1) without locking.</summary>
-    private sealed class OfferState { public int UnofferedCount; }
-    private static readonly OfferState _offer = new();
-
-    private static bool IsOfferable(in Range r)
-        => r.Bake && !r.Charted && !r.Offered && !IsSkinned(r.Format) && r.Cnt0 >= 3 && r.NV > 0;
 
     /// <summary>A bakeable part was seated on this range; <see cref="NextOfferable"/> hands it to the charter.</summary>
-    internal static void WantBake(int range)
-    {
-        lock (_gate)
-        {
-            if (!Alive(range)) return;
-            ref Range r = ref _ranges[range];
-            bool was = IsOfferable(in r);
-            r.Bake = true;
-            if (!was && IsOfferable(in r))
-                System.Threading.Volatile.Write(ref _offer.UnofferedCount, _offer.UnofferedCount + 1);
-        }
-    }
+    internal static void WantBake(int range) => cxrs_arena_want_bake(range);
 
     /// <summary>The offer was made: this range is the charter's now, and no later frame re-offers it.
     /// <see cref="HostMeshSize"/> refuses a marked range, which is what keeps the DB offer once per mesh.</summary>
-    internal static void MarkOffered(int range)
-    {
-        lock (_gate)
-        {
-            if (!Alive(range)) return;
-            ref Range r = ref _ranges[range];
-            bool was = IsOfferable(in r);
-            r.Offered = true;
-            if (was && !IsOfferable(in r))
-                System.Threading.Volatile.Write(ref _offer.UnofferedCount, _offer.UnofferedCount - 1);
-        }
-    }
+    internal static void MarkOffered(int range) => cxrs_arena_mark_offered(range);
 
     /// <summary>Let a later light census re-offer a mesh whose chart became unnecessary.
     /// A recycled range or a chart's own output must keep its current owner's marks.</summary>
-    internal static void ReturnBakeOffer(int range, ulong signature)
-    {
-        lock (_gate)
-        {
-            if (!Alive(range)) return;
-            ref Range r = ref _ranges[range];
-            if (r.Charted || !r.Offered
-                || Sig(cxrs_arena_book_content(_book, range), cxrs_arena_book_gen(_book, range)) != signature) return;
-            r.Offered = false;
-            if (IsOfferable(in r))
-                System.Threading.Volatile.Write(ref _offer.UnofferedCount, _offer.UnofferedCount + 1);
-        }
-    }
+    internal static void ReturnBakeOffer(int range, ulong signature) => cxrs_arena_return_offer(range, signature);
 
     /// <summary>Every offer mark goes back. The mark means "this range is the charter's already", which a world
     /// edge undoes: <see cref="CX.Alloy.MeshChart.Revoke"/> drops every chart entry, so a range that kept its mark
     /// would never be offered again and the next area would never chart. A CHARTED range keeps its mark -- it is
     /// the charter's own output, not an input to anything.</summary>
-    internal static void ClearOfferMarks()
-    {
-        lock (_gate)
-        {
-            int high = cxrs_arena_book_high(_book);
-            int count = 0;
-            for (int i = 1; i < high; i++)
-            {
-                if (!Alive(i)) continue;
-                ref Range r = ref _ranges[i];
-                if (!r.Charted) r.Offered = false;
-                if (IsOfferable(in r)) count++;
-            }
-            System.Threading.Volatile.Write(ref _offer.UnofferedCount, count);
-        }
-    }
+    internal static void ClearOfferMarks() => cxrs_arena_clear_offers();
 
     /// <summary>The next range the charter has not been offered, from <paramref name="cursor"/> onwards (the
     /// cursor advances past it and wraps to 0 when it runs out). -1 = none left this sweep. Offers run on the
@@ -173,27 +113,7 @@ public static unsafe partial class MeshArena
     /// up, and the bake's hold is waiting for exactly those charts.</summary>
     internal static int NextOfferable(ref int cursor)
     {
-        if (System.Threading.Volatile.Read(ref _offer.UnofferedCount) <= 0)
-        {
-            cursor = 0;
-            return -1;
-        }
-        lock (_gate)
-        {
-            int n = cxrs_arena_book_high(_book);
-            if (cursor >= n) cursor = 0;
-            for (int k = 0; k < n; k++)
-            {
-                int i = cursor + k;
-                if (i >= n) i -= n;
-                if (!Alive(i)) continue;
-                ref Range r = ref _ranges[i];
-                if (IsOfferable(in r))
-                { cursor = i + 1; return i; }
-            }
-            System.Threading.Volatile.Write(ref _offer.UnofferedCount, 0);
-            cursor = 0;
-            return -1;
-        }
+        if (Volatile.Read(ref _head->Unoffered) <= 0) { cursor = 0; return -1; }
+        fixed (int* c = &cursor) return cxrs_arena_next_offer(c);
     }
 }

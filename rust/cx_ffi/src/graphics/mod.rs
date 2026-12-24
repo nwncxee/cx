@@ -1,5 +1,4 @@
 pub mod atlas_shelf;
-pub mod dirty_spans;
 pub mod infra;
 pub mod null_gl;
 pub mod rhi_cmd;

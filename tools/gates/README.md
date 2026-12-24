@@ -40,13 +40,6 @@ the cleanup that earned it.
   The only GL CX keeps draws CX's own windows on the engine's renderer in a session Vulkan refused, plus the
   stubs for the entry points the engine itself imports; new work records on the seam (`managed/Rhi/`, `CX.Rhi`).
   GL enum numbers the engine's own data speaks are `EngineTokens`, not an entry point, and need no permission.
-- `vma-confined.sh`: a file named in CX0005's `Allowed` that is not in the tree fails. The RULE -- the device is
-  the backend's -- is CX0005 (`tools/analyzers/VulkanDevice.cs`), which the compiler checks because it can tell an
-  extern from a managed wrapper of the same prefix: outside `managed/Graphics/` a call to a `cxrs_vk_*` export, the
-  Rust backend's C ABI, is refused, and the one exception is VMA's virtual-block family (`cxrs_vk_tc_vblock_*`),
-  which touches no device, in the files that keep books on it (the mesh arena). This gate refuses a permission that
-  outlived its file; the list is read out of `VulkanDevice.cs`, never restated. The seam's types are data, and are
-  free anywhere.
 - `rust-queue-sync.sh`: a `queue_submit2`, a queue, device, fence or timeline wait, an `acquire_next_image`, a
   `queue_present` or a `latency_sleep` call under `rust/cx_vk/src/` outside `device/sync.rs`, `device/latency.rs`
   and `device/present.rs` fails. Those files own the timelines every lifetime waits on and the acquire ring, so a

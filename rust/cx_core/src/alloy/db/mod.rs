@@ -11,6 +11,7 @@
 //! under `verifier::external` with explicit NaN/Inf/division-by-zero guards.
 
 pub mod anim;
+pub mod arena;
 pub mod db_table;
 pub mod draw_recipe;
 pub mod hit_grid;

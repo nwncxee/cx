@@ -466,9 +466,11 @@ public sealed class MeshDef
     /// <summary>Model-space bounds of this mesh, its average point and its total face area.</summary>
     public Vector3 BMin, BMax, Average;
     public float Radius, SurfaceArea;
-    /// <summary><c>MeshArena.Epoch</c> when the arena last refused this mesh, 0 never: a retry at the same
+    /// <summary><c>MeshArena.ReclaimEpoch</c> when the arena last refused this mesh, 0 never: a retry at the same
     /// value is refused without re-hashing.</summary>
     internal int ArenaRefused;
+    /// <summary>The arena's shortcut from this mesh to its range, 0 for none; the arena alone reads it.</summary>
+    internal ulong ArenaKey;
 
     /// <summary>What the file authored, before the post-process paired positions with UVs. Non-null whenever
     /// the source stated it (every ASCII mesh, and a binary one for the arrays it still carries).</summary>
@@ -492,7 +494,12 @@ public sealed class MeshDef
     /// <summary>A field-for-field copy, for a consumer that owns per-INSTANCE geometry (the part-boundary
     /// stitch): the arrays are shared until the caller replaces the ones it rewrites, so a copy that changes
     /// only its normals costs one array.</summary>
-    public MeshDef Copy() => (MeshDef)MemberwiseClone();
+    public MeshDef Copy()
+    {
+        var m = (MeshDef)MemberwiseClone();
+        m.ArenaKey = 0;   // the copy may change, and must not find the original's range
+        return m;
+    }
 }
 
 /// <summary>One triangle: corner vertex indices, smoothing group, surface (material) id, the three edge-adjacent

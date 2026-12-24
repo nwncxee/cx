@@ -78,9 +78,9 @@ That is the whole of ADR 0028's claim that "no table keyed on a `DbId` needs a d
 and it holds: `SceneDb.SceneHighlights`, `SceneObjects`, `TileObj`, `LitObj`, `ObjAttachTo`, `CamObj` and the
 facade columns all store handles, and every reader resolves through `Valid` before it dereferences anything.
 
-**It stops holding wherever a table stores a bare index instead of a handle**, and there are five of those.
-A part index, an ownership-slot number and an arena range id are all plain `int`s drawn from a recycling
-allocator with no generation beside them:
+**It stops holding wherever a table stores a bare index instead of a handle**, and there are four of those.
+A part index and an ownership-slot number are plain `int`s drawn from a recycling allocator with no generation
+beside them. An arena range id was a fifth; it is an `int` still, but carries its seat's generation:
 
 | Table | Key | Guard that exists | What is left |
 |---|---|---|---|
@@ -88,7 +88,7 @@ allocator with no generation beside them:
 | the texture slots' waiting parts (`tex_slots/deps.rs`) | bare part number | `mark_part` tests that the part is live | a recycled index gets a spurious `Dirty.Texture` — one extra restage, benign |
 | `DbInputs._lightPart` / `_emitPart` | bare `int part` | `Light`/`Emitter` test `Parts.LiveAt(p)`; `PartDestroyed` is called from both folds | told, so closed (R1-11 fixed exactly this: "a reused part index revived a dead light") |
 | `PltColors._words` | ownership-slot number | `Stage` validates the **object** handle and `Clear`s the slot on a dead one | the flag word persists on a slot until something restages or clears it |
-| `MeshArena._ranges` range ids | recycled slot number, no generation | `Alive(r)` tests `Live`; `DrainFrees` only unmaps `_byContent` "when the key still names THIS range" | the holders (`SceneDb.PartMesh`, `DrawRecipe._range`) release before the free, so closed — but this is the recycled-address shape with no fingerprint |
+| arena range ids (`SceneDb.PartMesh`, `DrawRecipe._range`, stitch and merge plans) | seat in bits 0-19, generation from bit 20 | every read, reference, move and release compares the generation; a stale one is refused and counted (`refused stale ids`), and a seat past generation 2046 is given up | closed; the scene audit counts the live parts whose `PartMesh` names a mesh that has gone |
 
 The draw path keeps one generation check as a net rather than as the mechanism:
 `AlloyRenderer.DbStage` (`Scene/AlloyRenderer.DbStage.cs`) tests `SceneDb.Objects.Valid(obj)` before it reads
@@ -108,8 +108,8 @@ wired to it: a lost device shows up as a fault on the submit or a wait (`VK_ERRO
 `rust/cx_vk/src/device/sync.rs`, which marks the device lost so every later call is refused), which calls none of these handlers. Recovering from a lost device is open work, and
 this section is its checklist. The handlers as written:
 
-- `MeshArena.ContextLost` marks every section non-resident and zeroes the uploaded counts, destroys nothing,
-  and **keeps both CPU mirrors** so a rebuilt device would re-upload from them rather than from engine memory.
+- `MeshArena.ContextLost` marks every store as not on the device, destroys nothing, gives back the places that
+  waited for the dead device's submits, and **keeps every CPU mirror** so a rebuilt device would re-upload from them rather than from engine memory.
 - `TexRegistry.ContextLost` clears the graves without issuing the destroys, forgets every name and handle,
   retires the unreferenced slots and drops everything that was queued: each held slot is queued again (`TexSlots::context_lost`,
   `TexWork::device_lost`).
@@ -161,10 +161,10 @@ the engine-scene path on 2026-10-07 and the DB object-destroy edge replaced it, 
 that edge to defer, because `MeshArena.Release` only queues a byte range.
 
 That range is the one case the backend's deferral does not cover, because the buffer behind it is never
-destroyed, so the arena defers it itself. `MeshArena.DrainFrees` does not hand a freed range's places straight
-back: it stamps them with `VkBackend.FreeStamp` (the submit that will next read them) and parks them, and
-`GiveBackUpTo` returns them to their blocks when `VkBackend.WhenPassed` reports that submit done (one ask per stamp). Without the
-stamp the next `Acquire` could land in those bytes and upload over geometry the previous frame's command
+destroyed, so the arena defers it itself (`rust/cx_core/src/alloy/db/arena/pump.rs`). A freed range's places do not go
+straight back: they are stamped with `VkBackend.FreeStamp` (the submit that will next read them) and parked, and
+return to their blocks when `VkBackend.WhenPassed` reports that submit done (one ask per stamp). An ask the device refuses is
+made again at the next pump, and gives nothing back until then. Without the stamp the next `Acquire` could land in those bytes and upload over geometry the previous frame's command
 buffer still draws — a wrong mesh for one frame rather than a crash, which is why it went unnoticed.
 
 ## Threading: who may touch what
@@ -215,7 +215,7 @@ authoritative statement of the contract and is worth reading before touching eit
 the game thread, and every "render thread" row below means the draw side of the boundary on that thread.
 
 Of the three latent races that only arm with that thread, two are closed by the fence, which runs ahead of the
-fold; the third stands:
+fold, and the third by the arena itself:
 
 1. ~~**`RenderSnapshot.Publish` folds before it waits.**~~ `RenderSnapshot.AwaitDrained` is called first in
    `SeamDraw.OnBoundary`, so the fold for frame N runs with the renderer already parked instead of rewriting
@@ -226,21 +226,21 @@ fold; the third stands:
    now inside the fence, and the draw side that reads the table (`AlloyRenderer.Db.cs`, `DbStage.cs`,
    `Casters.cs`, `DbInputs.cs`) runs outside it. The two spans are disjoint by construction. A writer added
    OUTSIDE the fold would re-open this, which is what `MeshArena.Dyn.cs` is really warning about.
-3. **`MeshArena`'s read API is lock-free against a locked writer.** `Draw`, `Runs`, `Bounds`, `RefsOf`,
-   `Alive` read `_ranges` with no lock; `NewRange` reassigns the array under the lock. A placed range never
-   moves, so the only thing a reader can see go stale is a range that has been freed.
+3. ~~**`MeshArena`'s read API is lock-free against a locked writer.**~~ `Draw`, `Runs`, `Bounds` and `Alive` still
+   take no lock, but each reads one row the arena lends, guarded by a sequence number and named by its tenant's id:
+   a reader gets one mesh's words whole, or that the mesh is gone. `rust/cx_core/src/alloy/db/arena/shared.rs` has the
+   rule and why it holds on a weak memory order.
 
 Two things cross threads correctly today and must keep doing so: `MeshArena.Pump` (the only place frees land
-and both mirrors go up, under `_gate`) and `TexRegistry.Drain` (GPU only — it forgets the graveyard's names,
+and the mirrors go up, under the arena's lock) and `TexRegistry.Drain` (GPU only — it forgets the graveyard's names,
 uploads at most 8 finished jobs and publishes them; it reads no engine memory and writes no
 `SceneDb`). The texture decode worker (`cx-tex`) and the model parse worker (`cx-model`) see only value
 records copied for them at the offer, touch no engine memory and no GPU object, and are both background
 threads with no stop token — process lifetime, deliberately.
 
 One priority inversion worth knowing about: `MeshArena.Acquire` (from the fold, game thread) and
-`MeshArena.Forget` (from an eviction, game thread) take `_gate`, which the draw side holds for the whole of
-`Pump` and every upload it makes. And `MeshSimplify.Run` — two calls per distinct mesh, from
-`CutLods` inside `Build` — runs on the game thread *while holding `_gate`*.
+`MeshArena.Forget` (from an eviction, game thread) take the arena's lock, which the draw side holds for the uploads
+`Pump` makes. No level is cut under it: `MeshSimplify.Run` works on a copy of the mesh, on the `cx-lod-*` threads.
 
 ## The tables
 
@@ -272,11 +272,11 @@ One priority inversion worth knowing about: `MeshArena.Acquire` (from the fold, 
 | The model table (`ModelCache._table`/`_bySlot`/`_lru`) | `ModelCache.InsertModel`, from `Publish` | `ModelCache.Evict`, from `Trim` (idle bytes past `models.budget`, default 192 MiB), `EvictLeastRecent` (from `TexRegistry.EvictPastBudget`, while textures pass the period's texture budget with no idle texture left) or `Clear` (a source change / module unload). `AreaEdge` reports the census and drops the read-ahead references; it releases nothing held | none — it owns no GPU object |
 | Parsed `ModelDef`s | `MdlParser.Parse` on the `cx-model` worker | GC, once `Evict` has removed the slot and every `Evicting` subscriber has dropped its strong references | none |
 | The parse queue and jobs | `ModelCache.Start`, which lazily mints the one `cx-model` background thread | jobs by `_flight.Remove`/`_done.Dequeue`; `Clear` bumps `_sourceGen` so in-flight work publishes stale and is dropped. The thread lives for the process | none |
-| Arena ranges (`MeshArena._ranges`, `_byContent`, `_byMesh`) and their placements (one VMA virtual block per vertex format plus one over the shared element arena) | `MeshArena.Acquire` → `Build`, `AcquireRaw`, `AcquireDynamic`, each placing its vertices and index runs best-fit in those blocks | `MeshArena.Release` last-ref queues into `_pendingFree`; the kill is `DrainFrees` inside `Pump`, which stamps every placement with the submit being recorded and parks it in `_flight.Parked` — `GiveBackUpTo`, run when `VkBackend.WhenPassed` reports that submit done, hands it back to its block for the next mesh that fits once that submit has finished, never while a command buffer may still draw those bytes. `Forget(ModelDef)` drops the `_byMesh` shortcuts only and **releases nothing**, counting `_heldPastEviction` for a part that outlived its model | `MeshArena.ContextLost` forgets the device names, keeps the blocks, the ranges and both mirrors; `ResetForCheck` destroys and remakes the blocks |
-| The arena's two CPU mirrors (`Section.Mirror`, `_idx.Mirror`) | `GrowMirror` / `PlaceRun`, each reaching as far as the highest placement | nothing: grow-only — a freed gap is reused where it lies and the arrays never shrink. `ResetForCheck` is off-device only | kept, deliberately |
-| Mesh LOD levels | `MeshArena.CutLods` — two `MeshSimplify.Run` calls per distinct mesh, on the game thread under `_gate`, each level kept only if it saves `MeshLod.MinSaving` | with the range | with the names |
+| Arena ranges, their content index and shortcuts, and their placements (one VMA virtual block per vertex format plus one over the shared element arena); all Rust's (`rust/cx_alloy/src/arena/`, `rust/cx_core/src/alloy/db/arena/`) | `MeshArena.Acquire`, `AcquireRaw`, `AcquireDynamic`, each placing its vertices and index runs best-fit in those blocks | `MeshArena.Release` last-ref queues the range; the kill is in `Pump`, which stamps every placement with the submit being recorded and parks it until `VkBackend.WhenPassed` reports that submit done, never while a command buffer may still draw those bytes. `Forget(ModelDef)` drops the model's shortcuts only and **releases nothing**, counting the ranges a part still holds | `MeshArena.ContextLost` forgets the device names, keeps the blocks, the ranges and the mirrors; a check's reset destroys and remakes the blocks |
+| The arena's CPU mirrors, one a vertex format and one of the indices (`arena/mirror.rs`) | pages, made as placements reach them | an area's edge lets go of the pages past the last placement; a freed gap below it is reused where it lies | kept, deliberately |
+| Mesh LOD levels | `MeshSimplify.Run`, twice per distinct mesh, on a copy of it: on the `cx-lod-*` threads, or in the load itself where those are off. Each level is kept only if it saves `MeshLod.MinSaving`; one the full arena refuses waits and is tried again when a place comes free | with the range | with the names |
 | Dynamic (dangly/animmesh) ranges and their native vertex buffers | `DbAnim.TakeRange` → `MeshArena.AcquireDynamic` with a per-part splitmix key so nothing dedups onto it, plus `DbAnim.DynTake`'s `NativeMemory.Alloc` (cap `MaxDynParts` 2048, refused loudly past it) | `DbAnim.DanglyForget(obj)` from `DbAnim.OnRetire` — the object-destroy edge: free both native buffers, `MeshArena.Release` the range, swap-remove from `_dynList`. The private recipe row is only retired by `DrawRecipe.Forget` | with the arena |
-| The dynamic patch queue | `MeshArena.WriteDynamic` (game thread, under `_gate`: patches positions in the mirror and recomputes the cull bounds so the sphere follows the pose) | `MeshArena.DynUpload` inside `Pump` — one buffer upload per dirty range, under the same lock. `_dynDirty` is a fixed 4096; overflow is counted and named as "a frozen cloak" | not cleared by `ContextLost` — frozen, inert |
+| The dynamic patch queue | `MeshArena.WriteDynamic` (patches positions in the mirror under the arena's lock and recomputes the bounds, so the sphere follows the pose) | `MeshArena.Pump` — one buffer upload per moved range. The list holds 4096; a move past it is sent as a span of its store | with no device the list is emptied: a new one is sent every mirror whole |
 | The part index space (`PartTree._free` — 17 size-class free lists, `_cursor`, `_cap`) | `PartTree.Alloc(n)`, rounded up to a power of two; refused past `SceneDb.MaxParts` | `PartTree.Release(first)` from `PartTree.Free(obj)`, which also `MeshArena.Release`s and `DropPlacement`s every part first. No compaction, at most 2× waste (an explicit `ponytail:`) | none |
 | Draw recipes (`DrawRecipe`, max 65536), the stable half of a draw | `DrawRecipe.Intern(model, node)` → `Fill`, which takes one `MeshArena` reference and up to eight `TexRegistry` references | `DrawRecipe.Forget(ModelDef)`, wired by `DrawRecipe.Attach` to the model's eviction, retires each slot no part draws: its range and `TexId`s are released and the slot waits two `Pump`s (`Retiring`, `Cooling`) before it is reused. Room is made by evicting idle models, least recently used first: each `Pump` while under a sixteenth of the table or of `TexRegistry`'s slots is free (`MakeRoom`, at most `RoomPerFrame` a frame), and `DrawRecipe.AreaEdge` down to a quarter in use. `Spilled` counts a part refused while the table is full | the recipe is CPU state; the names it points at are the registry's |
 | Placement / resident-mesh census (`ModelCache.Census`) | `NotePlacement` from `PartTree.Write`, `CombinePlan`, `MergeInto`; `NoteResidentMeshes(+1)` in `InsertModel` | `DropPlacement` from `PartTree.Free` and the two merge paths; `(−1)` in `Evict`. An unmatched drop is `_strayDrops` plus a named line | none |

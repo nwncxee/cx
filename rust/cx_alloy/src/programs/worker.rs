@@ -132,10 +132,10 @@ pub fn end_warm() {
 }
 
 /// Gives the calling thread, a worker's, the CPUs the game's was kept to one of.
-fn unpin() {
+pub(crate) fn unpin() {
     let cpus = POOL.lock().cpus;
     if cpus.is_some_and(|c| !c.take()) {
-        log::global_always("Alloy: the kernel refused to unpin a shader worker -- it shares the pinned main thread's core");
+        log::global_always("Alloy: the kernel refused to unpin a worker thread -- it shares the pinned main thread's core");
     }
 }
 

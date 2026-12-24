@@ -1,0 +1,506 @@
+# What the mesh arena decides over one fixed script: ArenaOracle.SelfCheck plays the script through the arena's own entry points
+# and compares. The meshes are made, the device keeps in memory what it is sent, and its clock counts submits: the script says when
+# one goes out and when it has passed. The arena starts empty for each scene, and the script cuts LOD levels by hand, in the order it says.
+#
+# answers    scene: step; what the calls of the step answered, and everything the device was asked, in order
+# ranges     scene: step; every range whose words moved; past eight, how many, a digest of all of them, the first two and the last
+# books      scene: step; the arena's sums, when they moved; then what each counter moved by
+#
+# `3.1` is seat 3, generation 1. A range says its holders, its vertex format, its place `at first vertex+vertices`, its index runs `first+count`
+# (levels 1 and 2 after the full one, `-` for none, `~40` for a leaf-card level's gain), its marks, its box `min..max@centre r radius`, a digest
+# of its bytes in the host's copy, its signature, and what the device holds of it: the same bytes, others, or none. `published box` is what a
+# draw is told where that differs; anything else a draw is told that the record does not say is in capitals.
+# `held` is what the device buffers take, `host` the copies here. `live 24i 12* 0 0 0` is the indices, then the vertices of each format, in use; `*` is a format on the device; `dirty 2@0..576` two spans
+# not sent yet, the first of them those bytes. `writes #1 0+576 9307e4e6` is an upload to buffer 1: offset, bytes, digest.
+# `WRITES OVER WHAT SUBMIT 3 DRAWS` is a place handed on while a list on its way still reads it. A digest is the first 8 hex digits of a SHA-256.
+#
+# Changed on purpose since:
+# - A range's id carries its seat's generation, so one kept past its mesh reaches nobody: `stale ids` said that it moved, held, marked and
+#   let go of the seat's next mesh. Such a call is refused and counted (`refused stale ids`), in `shared`, `moving` and `offers` as well,
+#   where the script always made one.
+# - An ask the device refuses gives nothing back. `asks refused` said that every place waiting went back at once, and the next mesh was
+#   written over what submit 1 still drew. The places wait on and the next frame asks again. In `loss` they so go back when the arena hears of
+#   the loss, or meets another device, whose buffers are its own.
+# - An edge while a list is being recorded waits for the submits made and gives back what those drew. In `edge while a list is recorded` it gave
+#   back everything, and the next mesh was written over what the list drew when it went out.
+# - Moves past the 4096 a frame lists are sent as spans of their store. `moving past the queue` left the device on the last four meshes' old
+#   vertices until they moved again.
+# - A range whose vertices moved says the box they moved to: `published box` is in no row any more. The draw side was told the first pose's box
+#   for good, in `moving`, `moving past the queue` and `long session`.
+# - A level that found no room is placed once a place is free again. In `levels without room` the mesh drew its full detail for as long as it
+#   was loaded, with half the arena free.
+#
+# Not here: threads and locks, how long anything takes, log lines, a second device in use at once, and what a draw makes of an answer.
+# Other suites and the GPU goldens hold those.
+#
+# Recorded once, by hand, from the C# path. A change to where the arena lives never re-records a row: a row that moves there is the
+# fault this table is for. A rule changed on purpose re-records the rows it moves in its own commit, and says why here. A failing run
+# leaves every row, and every range that moved, in the shader cache's `arena-oracle` folder.
+answers	shared: one mesh twice, its twin, another	a=1.0, a again=1.0, its twin=1.0, another=2.0
+ranges	shared: one mesh twice, its twin, another	1.0 refs 3 Static at 0+6 runs 0+12 keys 2 box 1,0,0..3.5,4,2@2.25,2,1r2.25 bytes 1bd685b0 sig 222dead609058624 not drawn yet device none; 2.0 refs 1 Static at 6+6 runs 12+12 keys 1 box 2,0,0..4.5,4,2@3.25,2,1r2.136 bytes 1900d883 sig e16ed735963b45bd not drawn yet device none
+books	shared: one mesh twice, its twin, another	meshes 2 holders 4 seats 2 placed 624 held 7340032 host 7340032 parked 0 live 24i 12 dirty 1@0..576 0 0 0 indices dirty 1@0..48; epoch 2; acquired 2; welded 2; unshared 1152
+answers	shared: a frame	makes #1 arena Static vertices 6291456, writes #1 0+576 9307e4e6, makes #2 arena indices 1048576, writes #2 0+48 eafd0c02
+ranges	shared: a frame	1.0 refs 3 Static at 0+6 runs 0+12 keys 2 box 1,0,0..3.5,4,2@2.25,2,1r2.25 bytes 1bd685b0 sig 222dead609058624 device same; 2.0 refs 1 Static at 6+6 runs 12+12 keys 1 box 2,0,0..4.5,4,2@3.25,2,1r2.136 bytes 1900d883 sig e16ed735963b45bd device same
+books	shared: a frame	meshes 2 holders 4 seats 2 placed 624 held 7340032 host 7340032 parked 0 live 24i 12* 0 0 0; epoch 1
+answers	shared: one more holder, and holders of nothing	-
+ranges	shared: one more holder, and holders of nothing	2.0 refs 2 Static at 6+6 runs 12+12 keys 1 box 2,0,0..4.5,4,2@3.25,2,1r2.136 bytes 1900d883 sig e16ed735963b45bd device same
+books	shared: one more holder, and holders of nothing	meshes 2 holders 5 seats 2 placed 624 held 7340032 host 7340032 parked 0 live 24i 12* 0 0 0; unshared 288; refused stale ids 1
+answers	shared: two of three holders gone	-
+ranges	shared: two of three holders gone	1.0 refs 1 Static at 0+6 runs 0+12 keys 2 box 1,0,0..3.5,4,2@2.25,2,1r2.25 bytes 1bd685b0 sig 222dead609058624 device same
+books	shared: two of three holders gone	meshes 2 holders 3 seats 2 placed 624 held 7340032 host 7340032 parked 0 live 24i 12* 0 0 0; unshared -576
+answers	shared: the last holder gone, before the pump	-
+ranges	shared: the last holder gone, before the pump	1.0 refs 0 Static at 0+6 runs 0+12 keys 2 box 1,0,0..3.5,4,2@2.25,2,1r2.25 bytes 1bd685b0 sig 222dead609058624 device same
+books	shared: the last holder gone, before the pump	meshes 2 holders 2 seats 2 placed 624 held 7340032 host 7340032 parked 0 live 12i 6* 0 0 0; unshared -288
+answers	shared: wanted again before the pump	a back=1.0
+ranges	shared: wanted again before the pump	1.0 refs 1 Static at 0+6 runs 0+12 keys 2 box 1,0,0..3.5,4,2@2.25,2,1r2.25 bytes 1bd685b0 sig 222dead609058624 device same
+books	shared: wanted again before the pump	meshes 2 holders 3 seats 2 placed 624 held 7340032 host 7340032 parked 0 live 24i 12* 0 0 0; unshared 288
+answers	shared: gone for good	is asked for 2, twin mapped False, first mapped False, another mapped True
+ranges	shared: gone for good	1 free
+books	shared: gone for good	meshes 1 holders 2 seats 2 placed 624 held 7340032 host 7340032 parked 1 live 12i 6* 0 0 0; epoch 1; freed 1; unshared -288
+answers	shared: a range that is gone let go, and one let go too often	-
+ranges	shared: a range that is gone let go, and one let go too often	2.0 refs 0 Static at 6+6 runs 12+12 keys 1 box 2,0,0..4.5,4,2@3.25,2,1r2.136 bytes 1900d883 sig e16ed735963b45bd device same
+books	shared: a range that is gone let go, and one let go too often	meshes 1 holders 0 seats 2 placed 624 held 7340032 host 7340032 parked 1 live 0i 0* 0 0 0; over-released 1; unshared -576; refused stale ids 1
+answers	shared: the places and seats go round	a new one=1.1, a once more=3.0, new 0>0:12/48+6 1>0:12/48+6 2>0:12/48+6 drawn plain levels 0 0, fresh 0>0:16/60+12 1>0:16/60+12 2>0:16/60+12 drawn plain levels 0 0
+ranges	shared: the places and seats go round	1.1 refs 1 Static at 12+4 runs 24+6 keys 1 box 3,0,0..4.5,4,2@3.75,2,1r2.3585 bytes d16af15c sig 1cd6baacbfb00190 device other bytes; 3.0 refs 1 Static at 16+6 runs 30+12 keys 1 box 1,0,0..3.5,4,2@2.25,2,1r2.25 bytes 1bd685b0 sig 222dead609058624 device other bytes
+books	shared: the places and seats go round	meshes 3 holders 2 seats 3 placed 1140 held 7340032 host 7340032 parked 1 live 18i 10* dirty 1@576..1056 0 0 0 indices dirty 1@48..84; epoch 2; acquired 2; welded 2; unshared 480
+answers	shared: what is said of it	3 distinct meshes serving 2 holders, 1 KiB of 7 MiB held, arena 3 meshes / 2 holders (0.7x shared), placed 1 KiB of 7 MiB held, normals 4 from the parse, 1 freed, 2 call(s) with the id of a range long gone REFUSED, 1 OVER-RELEASED, 1 place(s) waiting on a submit, host mirror 7 MiB
+ranges	shared: what is said of it	-
+books	shared: what is said of it	-
+answers	formats: one of each	plain=1.0, skinned=2.0, uv sets=3.0, both=4.0
+ranges	formats: one of each	1.0 refs 1 Static at 0+5 runs 0+9 keys 1 box 1,0,0..3,4,2@2,2,1r2.2361 bytes af159eb2 sig eab976b7ebfbc428 not drawn yet device none; 2.0 refs 1 Skinned at 0+5 runs 9+9 keys 1 box 1,0,0..3,4,2@2,2,1r2.2361 bytes 92a434f9 sig 3b94635a657504b1 not drawn yet device none; 3.0 refs 1 StaticUv at 0+5 runs 18+9 keys 1 box 1,0,0..3,4,2@2,2,1r2.2361 bytes f45b9665 sig d6ef4bc1ea4b009d not drawn yet device none; 4.0 refs 1 SkinnedUv at 0+5 runs 27+9 keys 1 box 1,0,0..3,4,2@2,2,1r2.2361 bytes 293e3c19 sig 8108985cad56019e not drawn yet device none
+books	formats: one of each	meshes 4 holders 4 seats 4 placed 1472 held 37748736 host 37748736 parked 0 live 36i 5 dirty 1@0..240 5 dirty 1@0..340 5 dirty 1@0..360 5 dirty 1@0..460 indices dirty 1@0..72; epoch 4; acquired 4; welded 4; unshared 1400
+answers	formats: tangents, paint, what is missing, and one mesh both ways	dressed=5.0, bare=6.0, half dressed=7.0, too few bones=8.0, m=9.0, m skinned=10.0, m plain=9.0
+ranges	formats: tangents, paint, what is missing, and one mesh both ways	5.0 refs 1 Static at 5+5 runs 36+9 keys 1 box 1,0,0..3,4,2@2,2,1r2.2361 bytes 68cd49b5 sig 4e83c5f4a951d5f2 not drawn yet device none; 6.0 refs 1 Static at 10+5 runs 45+9 keys 1 box 1,0,0..3,4,2@2,2,1r2.2361 bytes 8c2b886c sig cd63a6854e982382 not drawn yet device none; 7.0 refs 1 Static at 15+5 runs 54+9 keys 1 box 1,0,0..3,4,2@2,2,1r2.2361 bytes f13dde1f sig 1603f43e904cb0cf not drawn yet device none; 8.0 refs 1 Static at 20+5 runs 63+9 keys 1 box 9,0,0..11,4,2@10,2,1r2.4495 bytes afd6bad3 sig 194bf63490374dd4 not drawn yet device none; 9.0 refs 2 Static at 25+5 runs 72+9 keys 1 box 4,0,0..6,4,2@5,2,1r2.4495 bytes d63b05e3 sig bdee3432f0e923a7 not drawn yet device none; 10.0 refs 1 Skinned at 5+5 runs 81+9 keys 1 box 4,0,0..6,4,2@5,2,1r2.4495 bytes 77685e68 sig 486146feaa9b3746 not drawn yet device none
+books	formats: tangents, paint, what is missing, and one mesh both ways	meshes 10 holders 11 seats 10 placed 3120 held 37748736 host 37748736 parked 0 live 90i 30 dirty 1@0..1440 10 dirty 1@0..680 5 dirty 1@0..360 5 dirty 1@0..460 indices dirty 1@0..180; epoch 6; acquired 6; welded 4; no normals 2; unshared 1780
+answers	formats: a frame	makes #1 arena Static vertices 6291456, writes #1 0+1440 21df2d0e, makes #2 arena Skinned vertices 8912896, writes #2 0+680 fd3712ac, makes #3 arena StaticUv vertices 9437184, writes #3 0+360 3c1655cc, makes #4 arena SkinnedUv vertices 12058624, writes #4 0+460 b0f2956d, makes #5 arena indices 1048576, writes #5 0+180 3c22c015
+ranges	formats: a frame	10 moved a8a5f8e5: 1.0 refs 1 Static at 0+5 runs 0+9 keys 1 box 1,0,0..3,4,2@2,2,1r2.2361 bytes af159eb2 sig eab976b7ebfbc428 device same; 2.0 refs 1 Skinned at 0+5 runs 9+9 keys 1 box 1,0,0..3,4,2@2,2,1r2.2361 bytes 92a434f9 sig 3b94635a657504b1 device same; .. 10.0 refs 1 Skinned at 5+5 runs 81+9 keys 1 box 4,0,0..6,4,2@5,2,1r2.4495 bytes 77685e68 sig 486146feaa9b3746 device same
+books	formats: a frame	meshes 10 holders 11 seats 10 placed 3120 held 37748736 host 37748736 parked 0 live 90i 30* 10* 5* 5*; epoch 1
+answers	formats: vertices read back	1.0 <2.5, 2, 0> <0, 1, 0> <0.75, 0.125> <0, 0> 0 ff000000 sets False <0, 0> False <0, 0>, 2.0 <2.5, 2, 0> <0, 1, 0> <0.75, 0.125> <0, 0> 0 ff000000 sets False <0, 0> False <0, 0>, 3.0 <2.5, 2, 0> <0, 1, 0> <0.75, 0.125> <0, 0> 0 ff000000 sets True <1, 0.5> True <0, 0>, 4.0 <2.5, 2, 0> <0, 1, 0> <0.75, 0.125> <0, 0> 0 ff000000 sets True <0, 0> True <3, 0.5>, past the last False False False False
+ranges	formats: vertices read back	-
+books	formats: vertices read back	-
+answers	refusals: empty and too large	no indices=none, no vertices=none, too many=none, the most=1.0
+ranges	refusals: empty and too large	1.0 refs 1 Static at 0+65536 runs 0+3 keys 1 box 0,0,0..0,0,0@0,0,0r0 bytes cb7215e4 sig 4cb8adf13bc38a84 not drawn yet device none
+books	refusals: empty and too large	meshes 1 holders 1 seats 1 placed 3145734 held 7340032 host 7340032 parked 0 live 3i 65536 dirty 1@0..3145728 0 0 0 indices dirty 1@0..6; epoch 1; acquired 1; no normals 1; unshared 3145728; refused empty 2; refused verts 1
+answers	refusals: the other ways in	dynamic none none, raw none none none, raw too short none
+ranges	refusals: the other ways in	-
+books	refusals: the other ways in	refused empty 4; refused verts 2
+answers	full vertices: a full section	a=1.0, b=none, b again=none, a small one=2.0, raw none, dynamic none
+ranges	full vertices: a full section	1.0 refs 1 Static at 0+600 runs 0+3 keys 1 box 1,0,0..300.5,4,2@150.75,2,1r149.77 bytes 4b170463 sig 173fa3c52ff64bec not drawn yet device none; 2.0 refs 1 Static at 600+300 runs 3+3 keys 1 box 3,0,0..152.5,4,2@77.75,2,1r74.763 bytes 69965d1a sig 6768985d49ed4160 not drawn yet device none
+books	full vertices: a full section	meshes 2 holders 2 seats 2 placed 43212 held 1096576 host 1096576 parked 0 live 6i 900 dirty 1@0..43200 0 0 0 indices dirty 1@0..12; epoch 2; acquired 2; welded 2; unshared 43200; refused section 3; refused again 1
+answers	full vertices: its place waits on a submit	makes #1 arena Static vertices 48000, writes #1 0+43200 8a54b912, makes #2 arena indices 1048576, writes #2 0+12 12902621, is asked for 2, b while a is on its way=none
+ranges	full vertices: its place waits on a submit	1 free; 2.0 refs 1 Static at 600+300 runs 3+3 keys 1 box 3,0,0..152.5,4,2@77.75,2,1r74.763 bytes 69965d1a sig 6768985d49ed4160 device same
+books	full vertices: its place waits on a submit	meshes 1 holders 1 seats 2 placed 43212 held 1096576 host 1096576 parked 1 live 3i 300* 0 0 0; epoch 2; freed 1; unshared -28800; refused again 1
+answers	full vertices: its place is back	b=1.1, b again=1.1
+ranges	full vertices: its place is back	1.1 refs 2 Static at 0+600 runs 0+3 keys 1 box 2,0,0..301.5,4,2@151.75,2,1r149.77 bytes 271e4bb3 sig 6a0908c9dd1d8270 device other bytes
+books	full vertices: its place is back	meshes 2 holders 3 seats 2 placed 43212 held 1096576 host 1096576 parked 0 live 6i 900* dirty 1@0..28800 0 0 0 indices dirty 1@0..6; epoch 1; reclaim epoch 1; acquired 1; welded 1; unshared 57600
+answers	full vertices: a format of its own	another format=3.0
+ranges	full vertices: a format of its own	3.0 refs 1 Skinned at 0+600 runs 6+3 keys 1 box 4,0,0..303.5,4,2@153.75,2,1r149.77 bytes 9f7e0954 sig 2b01c183fae13d94 not drawn yet device none
+books	full vertices: a format of its own	meshes 3 holders 4 seats 3 placed 84018 held 1164576 host 1164576 parked 0 live 9i 900* dirty 1@0..28800 600 dirty 1@0..40800 0 0 indices dirty 2@0..6; epoch 1; acquired 1; welded 1; unshared 40800
+answers	full indices: a full element store, a level that finds no room	a=1.0, more=none, more again=none, with levels 2.1, without none
+ranges	full indices: a full element store, a level that finds no room	1.0 refs 1 Static at 0+6 runs 0+300 keys 1 box 1,0,0..3.5,4,2@2.25,2,1r2.25 bytes b7c8f5fc sig 5684f6ba03d9ca9b not drawn yet device none; 2.1 refs 1 Static at 6+6 runs 300+240 - 540+60 charted offered box -1,-2,-3..1,2,3@0,0,0r3.7417 bytes 5e484982 sig 6369617274656401 not drawn yet device none
+books	full indices: a full element store, a level that finds no room	meshes 2 holders 2 seats 3 placed 1776 held 6292656 host 6292656 parked 0 live 600i 12 dirty 1@0..576 0 0 0 indices dirty 1@0..1200; epoch 2; acquired 2; welded 2; unshared 576; refused elements 2; refused again 1
+answers	full indices: room again	makes #1 arena Static vertices 6291456, writes #1 0+576 05ef3507, makes #2 arena indices 1200, writes #2 0+1200 7cb7d5cc, more=1.1
+ranges	full indices: room again	1.1 refs 1 Static at 0+6 runs 0+330 keys 1 box 2,0,0..4.5,4,2@3.25,2,1r2.136 bytes 518a403d sig ca531fc412190d27 device other bytes; 2 free
+books	full indices: room again	meshes 1 holders 1 seats 3 placed 948 held 6292656 host 6292656 parked 0 live 330i 6* dirty 1@0..288 0 0 0 indices dirty 1@0..660; epoch 4; reclaim epoch 2; acquired 1; freed 2; welded 1; unshared -288
+answers	full table: more than the table holds	m0=1.0, m1=2.0, m2=3.0, m3=4.0, m4=none, m5=none, raw none, dynamic none
+ranges	full table: more than the table holds	1.0 refs 1 Static at 0+4 runs 0+6 keys 1 box 0,0,0..1.5,4,2@0.75,2,1r2.3585 bytes 0143c55e sig eca9a02942a198a0 not drawn yet device none; 2.0 refs 1 Static at 4+4 runs 6+6 keys 1 box 1,0,0..2.5,3,2@1.75,1.5,1r1.82 bytes 9b527c5b sig 98d649af06a533d9 not drawn yet device none; 3.0 refs 1 Static at 8+4 runs 12+6 keys 1 box 2,1,0..3.5,4,2@2.75,2.5,1r1.82 bytes e646978d sig d1982ab74ea628e9 not drawn yet device none; 4.0 refs 1 Static at 12+4 runs 18+6 keys 1 box 3,0,0..4.5,4,2@3.75,2,1r2.3585 bytes d16af15c sig 1cd7baacbfb00190 not drawn yet device none
+books	full table: more than the table holds	meshes 4 holders 4 seats 4 placed 816 held 7340032 host 7340032 parked 0 live 24i 16 dirty 1@0..768 0 0 0 indices dirty 1@0..48; epoch 4; acquired 4; welded 4; unshared 768; refused table 4
+answers	full table: a seat again	makes #1 arena Static vertices 6291456, writes #1 0+768 ed3fdba8, makes #2 arena indices 1048576, writes #2 0+48 eca5990d, the last=2.1, one more=none
+ranges	full table: a seat again	1.0 refs 1 Static at 0+4 runs 0+6 keys 1 box 0,0,0..1.5,4,2@0.75,2,1r2.3585 bytes 0143c55e sig eca9a02942a198a0 device same; 2.1 refs 1 Static at 4+4 runs 6+6 keys 1 box 5,0,0..6.5,4,2@5.75,2,1r2.3585 bytes 5dd2ca1c sig 5a89ee0914875199 device other bytes; 3.0 refs 1 Static at 8+4 runs 12+6 keys 1 box 2,1,0..3.5,4,2@2.75,2.5,1r1.82 bytes e646978d sig d1982ab74ea628e9 device same; 4.0 refs 1 Static at 12+4 runs 18+6 keys 1 box 3,0,0..4.5,4,2@3.75,2,1r2.3585 bytes d16af15c sig 1cd7baacbfb00190 device same
+books	full table: a seat again	meshes 4 holders 4 seats 4 placed 816 held 7340032 host 7340032 parked 0 live 24i 16* dirty 1@192..384 0 0 0 indices dirty 1@12..24; epoch 3; reclaim epoch 1; acquired 1; freed 1; welded 1; refused table 1
+answers	in flight: let go before anything was drawn	a=1.0, b=2.0, c=3.0, makes #1 arena Static vertices 6291456, writes #1 0+14400 7fcadd1f, makes #2 arena indices 1048576, writes #2 0+36 dfbce421
+ranges	in flight: let go before anything was drawn	1.0 refs 1 Static at 0+100 runs 0+6 keys 1 box 1,0,0..50.5,4,2@25.75,2,1r24.851 bytes 87fbbb0c sig 8a03b49200ec8e16 device same; 3.0 refs 1 Static at 200+100 runs 12+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes 07f6193a sig 9b513f20f09ce716 device same
+books	in flight: let go before anything was drawn	meshes 2 holders 2 seats 3 placed 9624 held 7340032 host 7340032 parked 0 live 12i 200* 0 0 0; epoch 5; reclaim epoch 1; acquired 3; freed 1; welded 3; unshared 9600
+answers	in flight: d while b's submit is on its way	b=2.1, writes #1 4800+4800 e5480bba, writes #2 12+12 1e155979, is asked for 2, d=2.2, writes #1 14400+3840 50c4eb63, writes #2 36+12 1e155979
+ranges	in flight: d while b's submit is on its way	2.2 refs 1 Static at 300+80 runs 18+6 keys 1 box 4,0,0..43.5,4,2@23.75,2,1r19.876 bytes 054947da sig fa0b1d0ba952e158 device same
+books	in flight: d while b's submit is on its way	meshes 3 holders 3 seats 3 placed 18288 held 7340032 host 7340032 parked 1 live 18i 280* 0 0 0; epoch 3; acquired 2; freed 1; welded 2; unshared 3840
+answers	in flight: frames without a submit	is asked for 4
+ranges	in flight: frames without a submit	3 free
+books	in flight: frames without a submit	meshes 2 holders 2 seats 3 placed 18288 held 7340032 host 7340032 parked 2 live 12i 180* 0 0 0; epoch 1; freed 1; unshared -4800
+answers	in flight: the submit before has passed	e=3.1
+ranges	in flight: the submit before has passed	3.1 refs 1 Static at 380+80 runs 24+6 keys 1 box 5,0,0..44.5,4,2@24.75,2,1r19.876 bytes e32a5d31 sig 6107d00f1dac59f6 device other bytes
+books	in flight: the submit before has passed	meshes 3 holders 3 seats 3 placed 22140 held 7340032 host 7340032 parked 2 live 18i 260* dirty 1@18240..22080 0 0 0 indices dirty 1@48..60; epoch 1; acquired 1; welded 1; unshared 3840
+answers	in flight: the one b waits on has passed	f=4.0
+ranges	in flight: the one b waits on has passed	4.0 refs 1 Static at 100+80 runs 6+6 keys 1 box 6,0,0..45.5,4,2@25.75,2,1r19.851 bytes ddd24749 sig 7cf3171b9e36b30 device other bytes
+books	in flight: the one b waits on has passed	meshes 4 holders 4 seats 4 placed 21180 held 7340032 host 7340032 parked 1 live 24i 340* dirty 2@18240..22080 0 0 0 indices dirty 2@48..60; epoch 1; reclaim epoch 1; acquired 1; welded 1; unshared 3840
+answers	in flight: three on their way	writes #1 18240+3840 07f46851, writes #1 4800+3840 95eeb4f4, writes #2 48+12 1e155979, writes #2 12+12 1e155979, is asked for 5, is asked for 6
+ranges	in flight: three on their way	1 free; 2 free; 3 free; 4.0 refs 1 Static at 100+80 runs 6+6 keys 1 box 6,0,0..45.5,4,2@25.75,2,1r19.851 bytes ddd24749 sig 7cf3171b9e36b30 device same
+books	in flight: three on their way	meshes 1 holders 1 seats 4 placed 21180 held 7340032 host 7340032 parked 4 live 6i 80* 0 0 0; epoch 3; freed 3; unshared -12480
+answers	in flight: one passes	-
+ranges	in flight: one passes	-
+books	in flight: one passes	meshes 1 holders 1 seats 4 placed 16368 held 7340032 host 7340032 parked 3 live 6i 80* 0 0 0; reclaim epoch 1
+answers	in flight: the rest pass	-
+ranges	in flight: the rest pass	-
+books	in flight: the rest pass	meshes 1 holders 1 seats 4 placed 3852 held 7340032 host 7340032 parked 0 live 6i 80* 0 0 0; reclaim epoch 3
+answers	in flight: all of it is one gap again	g=3.2, writes #1 8640+14400 128a5014, writes #2 0+12 1e155979
+ranges	in flight: all of it is one gap again	3.2 refs 1 Static at 180+300 runs 0+6 keys 1 box 7,0,0..156.5,4,2@81.75,2,1r74.783 bytes bb5e5cd7 sig 6d5980b2059aa1f9 device same
+books	in flight: all of it is one gap again	meshes 2 holders 2 seats 4 placed 18264 held 7340032 host 7340032 parked 0 live 12i 380* 0 0 0; epoch 1; acquired 1; welded 1; unshared 14400
+answers	asks refused: the device will not be asked	a=1.0, b=2.0, c=3.0, makes #1 arena Static vertices 6291456, writes #1 0+14400 7fcadd1f, makes #2 arena indices 1048576, writes #2 0+36 dfbce421, is asked for 2
+ranges	asks refused: the device will not be asked	3.0 refs 1 Static at 200+100 runs 12+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes 07f6193a sig 9b513f20f09ce716 device same
+books	asks refused: the device will not be asked	meshes 1 holders 1 seats 3 placed 14436 held 7340032 host 7340032 parked 2 live 6i 100* 0 0 0; epoch 6; acquired 3; freed 2; welded 3; unshared 4800
+answers	asks refused: a mesh after it	d=1.1, is asked for 2, writes #1 14400+4800 d5817d80, writes #2 36+12 1e155979
+ranges	asks refused: a mesh after it	1.1 refs 1 Static at 300+100 runs 18+6 keys 1 box 4,0,0..53.5,4,2@28.75,2,1r24.851 bytes 937f443a sig 19ac1a43974f92c0 device same
+books	asks refused: a mesh after it	meshes 2 holders 2 seats 3 placed 19248 held 7340032 host 7340032 parked 2 live 12i 200* 0 0 0; epoch 1; acquired 1; welded 1; unshared 4800
+answers	asks refused: asked again	is asked for 3
+ranges	asks refused: asked again	3 free
+books	asks refused: asked again	meshes 1 holders 1 seats 3 placed 19248 held 7340032 host 7340032 parked 3 live 6i 100* 0 0 0; epoch 1; freed 1; unshared -4800
+answers	asks refused: and answered	-
+ranges	asks refused: and answered	-
+books	asks refused: and answered	meshes 1 holders 1 seats 3 placed 9624 held 7340032 host 7340032 parked 1 live 6i 100* 0 0 0; reclaim epoch 2
+answers	stalled: an edge the GPU does not finish for	a=1.0, b=2.0, makes #1 arena Static vertices 6291456, writes #1 0+9600 b2482556, makes #2 arena indices 1048576, writes #2 0+24 efe7ce51, is asked for 2, waits in vain, c=1.1, writes #1 9600+4800 4dfa5b37, writes #2 24+12 1e155979
+ranges	stalled: an edge the GPU does not finish for	1.1 refs 1 Static at 200+100 runs 12+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes 07f6193a sig 9b503f20f09ce716 device same; 2.0 refs 1 Static at 100+100 runs 6+6 keys 1 box 2,0,0..51.5,4,2@26.75,2,1r24.851 bytes 0104288f sig 6160fe3dceea6acc device same
+books	stalled: an edge the GPU does not finish for	meshes 2 holders 2 seats 2 placed 14436 held 7340032 host 7340032 parked 1 live 12i 200* 0 0 0; epoch 5; acquired 3; freed 1; welded 3; unshared 9600
+answers	stalled: it gets there after all	d=3.0, writes #1 0+4800 d5817d80, writes #2 0+12 1e155979
+ranges	stalled: it gets there after all	3.0 refs 1 Static at 0+100 runs 0+6 keys 1 box 4,0,0..53.5,4,2@28.75,2,1r24.851 bytes 937f443a sig 19ad1a43974f92c0 device same
+books	stalled: it gets there after all	meshes 3 holders 3 seats 3 placed 14436 held 7340032 host 7340032 parked 0 live 18i 300* 0 0 0; epoch 1; reclaim epoch 1; acquired 1; welded 1; unshared 4800
+answers	edge: an empty arena	-
+ranges	edge: an empty arena	-
+books	edge: an empty arena	-
+answers	edge: three pages of vertices	-
+ranges	edge: three pages of vertices	20 moved 836ae0c8: 1.0 refs 1 Static at 0+60000 runs 0+6 keys 1 box 0,0,0..30000,4,2@15000,2,1r15000 bytes 1b3c6cd1 sig 412357e54b11aab4 not drawn yet device none; 2.0 refs 1 Static at 60000+60000 runs 6+6 keys 1 box 1,0,0..30000,4,2@15001,2,1r15000 bytes 9ddafd8d sig 19c644a1427121c6 not drawn yet device none; .. 20.0 refs 1 Static at 1140000+60000 runs 114+6 keys 1 box 19,0,0..30018,4,2@15019,2,1r15000 bytes d86194fe sig 75123c0a6936ad9e not drawn yet device none
+books	edge: three pages of vertices	meshes 20 holders 20 seats 20 placed 57600240 held 101711872 host 76546048 parked 0 live 120i 1200000 dirty 1@0..57600000 0 0 0 indices dirty 1@0..240; epoch 20; acquired 20; welded 20; unshared 57600000
+answers	edge: an edge that lets most of it go	makes #1 arena Static vertices 100663296, writes #1 0+25165824 aba34918, writes #1 25165824+25165824 a499e587, writes #1 50331648+7268352 33c09548, makes #2 arena indices 1048576, writes #2 0+240 c4665f4e, is asked for 2, waits for all
+ranges	edge: an edge that lets most of it go	20 moved 43b16a9c: 1.0 refs 1 Static at 0+60000 runs 0+6 keys 1 box 0,0,0..30000,4,2@15000,2,1r15000 bytes 1b3c6cd1 sig 412357e54b11aab4 device same; 2 free; .. 20 free
+books	edge: an edge that lets most of it go	meshes 1 holders 1 seats 20 placed 2880012 held 101711872 host 51380224 parked 0 live 6i 60000* 0 0 0; epoch 20; reclaim epoch 19; freed 19; unshared -54720000
+answers	edge: and all of it	after it=2.1, writes #1 2880000+2880000 9e809280, writes #2 12+12 1e155979, is asked for 3, waits for all
+ranges	edge: and all of it	1 free
+books	edge: and all of it	meshes 0 holders 0 seats 20 placed 0 held 101711872 host 1048576 parked 0 live 0i 0* 0 0 0; epoch 3; reclaim epoch 2; acquired 1; freed 2; welded 1; unshared -2880000
+answers	edge: let go and never pumped	the next area=1.1, is asked for 3, waits for all
+ranges	edge: let go and never pumped	-
+books	edge: let go and never pumped	meshes 0 holders 0 seats 20 placed 0 held 101711872 host 26214400 parked 0 live 0i 0* dirty 1@0..48000 0 0 0 indices dirty 1@0..12; epoch 2; reclaim epoch 1; acquired 1; freed 1; welded 1
+answers	edge: asks from before the edge	the next area=1.2, writes #1 0+48000 05e8915d, writes #2 0+12 1e155979, is asked for 4, waits for all
+ranges	edge: asks from before the edge	-
+books	edge: asks from before the edge	meshes 0 holders 0 seats 20 placed 0 held 101711872 host 26214400 parked 0 live 0i 0* 0 0 0; epoch 2; reclaim epoch 1; acquired 1; freed 1; welded 1
+answers	edge: are answered by nobody	-
+ranges	edge: are answered by nobody	-
+books	edge: are answered by nobody	-
+answers	edge while a list is recorded: an edge in the middle of a list	a=1.0, b=2.0, makes #1 arena Static vertices 6291456, writes #1 0+9600 b2482556, makes #2 arena indices 1048576, writes #2 0+24 efe7ce51, is asked for 2, waits for all
+ranges	edge while a list is recorded: an edge in the middle of a list	2.0 refs 1 Static at 100+100 runs 6+6 keys 1 box 2,0,0..51.5,4,2@26.75,2,1r24.851 bytes 0104288f sig 6160fe3dceea6acc device same
+books	edge while a list is recorded: an edge in the middle of a list	meshes 1 holders 1 seats 2 placed 9624 held 7340032 host 7340032 parked 1 live 6i 100* 0 0 0; epoch 4; acquired 2; freed 1; welded 2; unshared 4800
+answers	edge while a list is recorded: the next mesh	c=1.1, writes #1 9600+4800 4dfa5b37, writes #2 24+12 1e155979
+ranges	edge while a list is recorded: the next mesh	1.1 refs 1 Static at 200+100 runs 12+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes 07f6193a sig 9b503f20f09ce716 device same
+books	edge while a list is recorded: the next mesh	meshes 2 holders 2 seats 2 placed 14436 held 7340032 host 7340032 parked 1 live 12i 200* 0 0 0; epoch 1; acquired 1; welded 1; unshared 4800
+answers	edge while a list is recorded: the list goes out and passes	-
+ranges	edge while a list is recorded: the list goes out and passes	-
+books	edge while a list is recorded: the list goes out and passes	meshes 2 holders 2 seats 2 placed 9624 held 7340032 host 7340032 parked 0 live 12i 200* 0 0 0; reclaim epoch 1
+answers	loss: asks answered by the loss	a=1.0, b=2.0, c=3.0, makes #1 arena Static vertices 6291456, writes #1 0+9600 b2482556, makes #2 arena Skinned vertices 8912896, writes #2 0+6800 39f9096b, makes #3 arena indices 1048576, writes #3 0+36 dfbce421, is asked for 2
+ranges	loss: asks answered by the loss	2.0 refs 0 Static at 100+100 runs 6+6 keys 1 box 2,0,0..51.5,4,2@26.75,2,1r24.851 bytes 0104288f sig 6160fe3dceea6acc device same; 3.0 refs 1 Skinned at 0+100 runs 12+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes f326db53 sig de44cfbf7ea85e9a device same
+books	loss: asks answered by the loss	meshes 2 holders 1 seats 3 placed 16436 held 16252928 host 16252928 parked 1 live 6i 0* 100* 0 0; epoch 5; acquired 3; freed 1; welded 3; unshared 6800
+answers	loss: a pump on a dead device	-
+ranges	loss: a pump on a dead device	2 free
+books	loss: a pump on a dead device	meshes 1 holders 1 seats 3 placed 16436 held 16252928 host 16252928 parked 2 live 6i 0* 100* 0 0; epoch 1; freed 1
+answers	loss: an edge on a dead device	is asked for 2, is not there to wait for
+ranges	loss: an edge on a dead device	-
+books	loss: an edge on a dead device	-
+answers	loss: the arena hears of it	-
+ranges	loss: the arena hears of it	3.0 refs 1 Skinned at 0+100 runs 12+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes f326db53 sig de44cfbf7ea85e9a not drawn yet device none
+books	loss: the arena hears of it	meshes 1 holders 1 seats 3 placed 6812 held 16252928 host 16252928 parked 0 live 6i 0 dirty 1@0..9600 100 dirty 1@0..6800 0 0 indices dirty 1@0..36; epoch 1; reclaim epoch 2
+answers	loss: a pump without a device	d while there is none=2.1
+ranges	loss: a pump without a device	2.1 refs 1 Static at 0+100 runs 0+6 keys 1 box 4,0,0..53.5,4,2@28.75,2,1r24.851 bytes 937f443a sig 19ac1a43974f92c0 not drawn yet device none
+books	loss: a pump without a device	meshes 2 holders 2 seats 3 placed 11624 held 16252928 host 16252928 parked 0 live 12i 100 dirty 1@0..9600 100 dirty 1@0..6800 0 0 indices dirty 1@0..36; epoch 1; acquired 1; welded 1; unshared 4800
+answers	loss: another device	makes #1 arena Static vertices 6291456, writes #1 0+9600 5e690418, makes #2 arena Skinned vertices 8912896, writes #2 0+6800 39f9096b, makes #3 arena indices 1048576, writes #3 0+36 dfbce421
+ranges	loss: another device	2.1 refs 1 Static at 0+100 runs 0+6 keys 1 box 4,0,0..53.5,4,2@28.75,2,1r24.851 bytes 937f443a sig 19ac1a43974f92c0 device same; 3.0 refs 1 Skinned at 0+100 runs 12+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes f326db53 sig de44cfbf7ea85e9a device same
+books	loss: another device	meshes 2 holders 2 seats 3 placed 11624 held 16252928 host 16252928 parked 0 live 12i 100* 100* 0 0; epoch 1
+answers	loss: and it counts from its own start	is asked for 2
+ranges	loss: and it counts from its own start	2 free
+books	loss: and it counts from its own start	meshes 1 holders 1 seats 3 placed 6812 held 16252928 host 16252928 parked 0 live 6i 0* 100* 0 0; epoch 1; reclaim epoch 1; freed 1; unshared -4800
+answers	loss: a device nobody said was lost	is asked for 3, makes #1 arena Static vertices 6291456, writes #1 0+9600 5e690418, makes #2 arena Skinned vertices 8912896, writes #2 0+6800 39f9096b, makes #3 arena indices 1048576, writes #3 0+36 dfbce421
+ranges	loss: a device nobody said was lost	3 free
+books	loss: a device nobody said was lost	meshes 0 holders 0 seats 3 placed 0 held 16252928 host 16252928 parked 0 live 0i 0* 0* 0 0; epoch 1; reclaim epoch 1; freed 1; unshared -6800
+answers	loss: said late	makes #4 arena Static vertices 6291456, writes #4 0+9600 5e690418, makes #5 arena Skinned vertices 8912896, writes #5 0+6800 39f9096b, makes #6 arena indices 1048576, writes #6 0+36 dfbce421
+ranges	loss: said late	-
+books	loss: said late	epoch 2
+answers	loss with levels waiting: a level done before the loss	a=1.0, b=2.0, makes #1 arena Static vertices 6291456, writes #1 0+7776 dded5c0c, makes #2 arena indices 1048576, writes #2 0+1536 882d0ed2, makes #1 arena Static vertices 6291456, writes #1 0+7776 dded5c0c, makes #2 arena indices 1048576, writes #2 0+1536 5e85aa4e
+ranges	loss with levels waiting: a level done before the loss	1.0 refs 1 Static at 0+81 runs 0+384 384+192 576+90 keys 1 box 0,0,1..8,8,1@4,4,1r5.6569 bytes 596117fd sig 4199051459dcef11 device same
+books	loss with levels waiting: a level done before the loss	meshes 1 holders 1 seats 2 placed 5220 held 7340032 host 7340032 parked 0 live 666i 81* 0 0 0; epoch 7; reclaim epoch 1; lod epoch 1; acquired 2; freed 1; no normals 2; unshared 3888
+answers	loss with levels waiting: one for a mesh that went with it	-
+ranges	loss with levels waiting: one for a mesh that went with it	-
+books	loss with levels waiting: one for a mesh that went with it	-
+answers	buffers grow: the first buffer refused	a=1.0, refuses arena Static vertices 6291456, makes #1 arena indices 1048576, writes #1 0+12 1e155979
+ranges	buffers grow: the first buffer refused	1.0 refs 1 Static at 0+60000 runs 0+6 keys 1 box 1,0,0..30000,4,2@15001,2,1r15000 bytes 9ddafd8d sig 19c644a1427121c6 not drawn yet device none
+books	buffers grow: the first buffer refused	meshes 1 holders 1 seats 1 placed 2880012 held 7340032 host 7340032 parked 0 live 6i 60000 dirty 1@0..2880000 0 0 0; epoch 1; acquired 1; welded 1; unshared 2880000
+answers	buffers grow: tried again at once	makes #2 arena Static vertices 6291456, writes #2 0+2880000 2e34ccc4
+ranges	buffers grow: tried again at once	1.0 refs 1 Static at 0+60000 runs 0+6 keys 1 box 1,0,0..30000,4,2@15001,2,1r15000 bytes 9ddafd8d sig 19c644a1427121c6 device same
+books	buffers grow: tried again at once	meshes 1 holders 1 seats 1 placed 2880012 held 7340032 host 7340032 parked 0 live 6i 60000* 0 0 0; epoch 1
+answers	buffers grow: a grow refused	b=2.0, c=3.0, refuses arena Static vertices 12582912, writes #2 2880000+3411456 f55af2d6, writes #1 12+24 efe7ce51
+ranges	buffers grow: a grow refused	2.0 refs 1 Static at 60000+60000 runs 6+6 keys 1 box 2,0,0..30002,4,2@15002,2,1r15000 bytes efd44a2e sig 7c89d659546a1a79 device same; 3.0 refs 1 Static at 120000+60000 runs 12+6 keys 1 box 3,0,0..30002,4,2@15003,2,1r15000 bytes 9f83d302 sig 785a888be215f7d2 device too short
+books	buffers grow: a grow refused	meshes 3 holders 3 seats 3 placed 8640036 held 13631488 host 13631488 parked 0 live 18i 180000* 0 0 0; epoch 2; acquired 2; welded 2; unshared 5760000
+answers	buffers grow: frames that do not ask	-
+ranges	buffers grow: frames that do not ask	-
+books	buffers grow: frames that do not ask	-
+answers	buffers grow: asked again a period later	makes #3 arena Static vertices 12582912, drops #2, writes #3 0+8640000 a26fa552
+ranges	buffers grow: asked again a period later	3.0 refs 1 Static at 120000+60000 runs 12+6 keys 1 box 3,0,0..30002,4,2@15003,2,1r15000 bytes 9f83d302 sig 785a888be215f7d2 device same
+books	buffers grow: asked again a period later	-
+answers	buffers grow: vertices on a new device, and no indices	makes #1 arena Static vertices 12582912, writes #1 0+8640000 a26fa552, refuses arena indices 1048576
+ranges	buffers grow: vertices on a new device, and no indices	1.0 refs 1 Static at 0+60000 runs 0+6 keys 1 box 1,0,0..30000,4,2@15001,2,1r15000 bytes 9ddafd8d sig 19c644a1427121c6 not drawn yet device none; 2.0 refs 1 Static at 60000+60000 runs 6+6 keys 1 box 2,0,0..30002,4,2@15002,2,1r15000 bytes efd44a2e sig 7c89d659546a1a79 not drawn yet device none; 3.0 refs 1 Static at 120000+60000 runs 12+6 keys 1 box 3,0,0..30002,4,2@15003,2,1r15000 bytes 9f83d302 sig 785a888be215f7d2 not drawn yet device none
+books	buffers grow: vertices on a new device, and no indices	meshes 3 holders 3 seats 3 placed 8640036 held 13631488 host 13631488 parked 0 live 18i 180000 0 0 0 indices dirty 1@0..36; epoch 1
+answers	buffers grow: both	makes #2 arena indices 1048576, writes #2 0+36 dfbce421
+ranges	buffers grow: both	1.0 refs 1 Static at 0+60000 runs 0+6 keys 1 box 1,0,0..30000,4,2@15001,2,1r15000 bytes 9ddafd8d sig 19c644a1427121c6 device same; 2.0 refs 1 Static at 60000+60000 runs 6+6 keys 1 box 2,0,0..30002,4,2@15002,2,1r15000 bytes efd44a2e sig 7c89d659546a1a79 device same; 3.0 refs 1 Static at 120000+60000 runs 12+6 keys 1 box 3,0,0..30002,4,2@15003,2,1r15000 bytes 9f83d302 sig 785a888be215f7d2 device same
+books	buffers grow: both	meshes 3 holders 3 seats 3 placed 8640036 held 13631488 host 13631488 parked 0 live 18i 180000* 0 0 0; epoch 1
+answers	buffers grow: the index buffer's grow refused	writes #1 8640000+8640 3b5c147f, writes #2 36+1048540 4018c989
+ranges	buffers grow: the index buffer's grow refused	9 moved 911aaa9a: 4.0 refs 1 Static at 180000+20 runs 18+60000 charted offered box -1,-2,-3..50,2,3@24.5,0,0r25.754 bytes 806b8d93 sig 6368617274656432 device same; 5.0 refs 1 Static at 180020+20 runs 60018+60000 charted offered box -1,-2,-3..51,2,3@25,0,0r26.249 bytes 0d70194b sig 6368617274656433 device same; .. 12.0 refs 1 Static at 180160+20 runs 480018+60000 charted offered box -1,-2,-3..58,2,3@28.5,0,0r29.72 bytes 6b294a31 sig 636861727465643a device too short
+books	buffers grow: the index buffer's grow refused	meshes 12 holders 12 seats 12 placed 9728676 held 14680064 host 14680064 parked 0 live 540018i 180180* 0 0 0; epoch 9; acquired 9; unshared 8640
+answers	buffers grow: and made	refuses arena indices 2097152
+ranges	buffers grow: and made	-
+books	buffers grow: and made	-
+answers	uploads refused: the vertices refused	a=1.0, makes #1 arena Static vertices 6291456, refuses #1 0+4800, makes #2 arena indices 1048576, writes #2 0+12 1e155979
+ranges	uploads refused: the vertices refused	1.0 refs 1 Static at 0+100 runs 0+6 keys 1 box 1,0,0..50.5,4,2@25.75,2,1r24.851 bytes 87fbbb0c sig 8a03b49200ec8e16 not drawn yet device other bytes
+books	uploads refused: the vertices refused	meshes 1 holders 1 seats 1 placed 4812 held 7340032 host 7340032 parked 0 live 6i 100 dirty 1@0..4800 0 0 0; epoch 1; acquired 1; welded 1; unshared 4800
+answers	uploads refused: sent again	writes #1 0+4800 d23b1b81
+ranges	uploads refused: sent again	1.0 refs 1 Static at 0+100 runs 0+6 keys 1 box 1,0,0..50.5,4,2@25.75,2,1r24.851 bytes 87fbbb0c sig 8a03b49200ec8e16 device same
+books	uploads refused: sent again	meshes 1 holders 1 seats 1 placed 4812 held 7340032 host 7340032 parked 0 live 6i 100* 0 0 0; epoch 1
+answers	uploads refused: the indices refused	b=2.0, writes #1 4800+4800 e5480bba, refuses #2 12+12
+ranges	uploads refused: the indices refused	2.0 refs 1 Static at 100+100 runs 6+6 keys 1 box 2,0,0..51.5,4,2@26.75,2,1r24.851 bytes 0104288f sig 6160fe3dceea6acc device other bytes
+books	uploads refused: the indices refused	meshes 2 holders 2 seats 2 placed 9624 held 7340032 host 7340032 parked 0 live 12i 200* 0 0 0 indices dirty 1@12..24; epoch 1; acquired 1; welded 1; unshared 4800
+answers	uploads refused: a gap's bytes refused	is asked for 4, writes #2 12+12 1e155979, c=1.1, refuses #1 0+4800, refuses #2 0+12
+ranges	uploads refused: a gap's bytes refused	1.1 refs 1 Static at 0+100 runs 0+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes 07f6193a sig 9b503f20f09ce716 device other bytes; 2.0 refs 1 Static at 100+100 runs 6+6 keys 1 box 2,0,0..51.5,4,2@26.75,2,1r24.851 bytes 0104288f sig 6160fe3dceea6acc device same
+books	uploads refused: a gap's bytes refused	meshes 2 holders 2 seats 2 placed 9624 held 7340032 host 7340032 parked 0 live 12i 200* dirty 1@0..4800 0 0 0 indices dirty 1@0..12; epoch 2; reclaim epoch 1; acquired 1; freed 1; welded 1
+answers	uploads refused: and sent	writes #1 0+4800 4dfa5b37, writes #2 0+12 1e155979
+ranges	uploads refused: and sent	1.1 refs 1 Static at 0+100 runs 0+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes 07f6193a sig 9b503f20f09ce716 device same
+books	uploads refused: and sent	meshes 2 holders 2 seats 2 placed 9624 held 7340032 host 7340032 parked 0 live 12i 200* 0 0 0
+answers	uploads refused: the second page refused	d=3.0, makes #3 arena Static vertices 50331648, drops #1, writes #3 0+25165824 e33e614a, refuses #3 25165824+3643776, writes #2 24+120 ab8759ba
+ranges	uploads refused: the second page refused	12 moved 9947c568: 1.1 refs 1 Static at 0+100 runs 0+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes 07f6193a sig 9b503f20f09ce716 not drawn yet device same; 2.0 refs 1 Static at 100+100 runs 6+6 keys 1 box 2,0,0..51.5,4,2@26.75,2,1r24.851 bytes 0104288f sig 6160fe3dceea6acc not drawn yet device same; .. 12.0 refs 1 Static at 540200+60000 runs 66+6 keys 1 box 18,0,0..30018,4,2@15018,2,1r15000 bytes 0726cdf8 sig 70580beb48e88579 not drawn yet device other bytes
+books	uploads refused: the second page refused	meshes 12 holders 12 seats 12 placed 28809744 held 51380224 host 51380224 parked 0 live 72i 600200 dirty 1@0..28809600 0 0 0; epoch 11; acquired 10; welded 10; unshared 28800000
+answers	uploads refused: both sent again	writes #3 0+25165824 e33e614a, writes #3 25165824+3643776 5d5ca3b3
+ranges	uploads refused: both sent again	12 moved b118843c: 1.1 refs 1 Static at 0+100 runs 0+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes 07f6193a sig 9b503f20f09ce716 device same; 2.0 refs 1 Static at 100+100 runs 6+6 keys 1 box 2,0,0..51.5,4,2@26.75,2,1r24.851 bytes 0104288f sig 6160fe3dceea6acc device same; .. 12.0 refs 1 Static at 540200+60000 runs 66+6 keys 1 box 18,0,0..30018,4,2@15018,2,1r15000 bytes 0726cdf8 sig 70580beb48e88579 device same
+books	uploads refused: both sent again	meshes 12 holders 12 seats 12 placed 28809744 held 51380224 host 51380224 parked 0 live 72i 600200* 0 0 0; epoch 1
+answers	spans: fifty gaps	makes #1 arena Static vertices 6291456, writes #1 0+48000 b05c9ec2, makes #2 arena indices 1048576, writes #2 0+1200 d043f408, is asked for 2
+ranges	spans: fifty gaps	50 moved 6609fdab: 2.0 refs 1 Static at 10+10 runs 6+6 keys 1 box 1,0,0..5.5,4,2@3.25,2,1r3.1721 bytes 1d884864 sig 2afd275bca444aa4 device same; 4.0 refs 1 Static at 30+10 runs 18+6 keys 1 box 3,0,0..7.5,4,2@5.25,2,1r2.8395 bytes 63bc2fe8 sig dfc453bceaf83b14 device same; .. 100.0 refs 1 Static at 990+10 runs 594+6 keys 1 box 99,0,0..103.5,4,2@101.25,2,1r3.1721 bytes d5c3a682 sig 26bf52a10e548d71 device same
+books	spans: fifty gaps	meshes 50 holders 50 seats 100 placed 24600 held 7340032 host 7340032 parked 0 live 300i 500* 0 0 0; epoch 151; reclaim epoch 50; acquired 100; freed 50; welded 100; unshared 24000
+answers	spans: filled	-
+ranges	spans: filled	50 moved 411e204b: 1.1 refs 1 Static at 0+10 runs 0+6 keys 1 box 200,0,0..204.5,4,2@202.25,2,1r3.1721 bytes 5d1138ca sig f95134b7b0d634a0 device other bytes; 3.1 refs 1 Static at 20+10 runs 12+6 keys 1 box 202,0,0..206.5,4,2@204.25,2,1r3.1721 bytes cc7b0b67 sig 4fa9ce8153936254 device other bytes; .. 99.1 refs 1 Static at 980+10 runs 588+6 keys 1 box 298,0,0..302.5,4,2@300.25,2,1r2.8395 bytes b51b4a4a sig 948bfd3c20bf10a0 device other bytes
+books	spans: filled	meshes 100 holders 100 seats 100 placed 49200 held 7340032 host 7340032 parked 0 live 600i 1000* dirty 32@0..480 0 0 0 indices dirty 32@0..12; epoch 50; acquired 50; welded 50; unshared 24000
+answers	spans: more spans than are kept apart	writes #1 0+480 b22f8d27, writes #1 960+480 b211cd71, writes #1 1920+480 5481105a, writes #1 2880+480 063953e7, writes #1 3840+480 a48667bb, writes #1 4800+480 3ac82d08, writes #1 5760+480 638b6b7b, writes #1 6720+480 9923a5ce, writes #1 7680+480 8770edbd, writes #1 8640+480 dc82a13a, writes #1 9600+480 5d79af21, writes #1 10560+480 4fe01439, writes #1 11520+480 0d3998e4, writes #1 12480+480 97648 .. 2 1e155979, writes #2 600+12 1e155979, writes #2 624+12 1e155979, writes #2 648+12 1e155979, writes #2 672+12 1e155979, writes #2 696+12 1e155979, writes #2 720+12 1e155979, writes #2 744+444 df8ba8a4 (1804 characters, a32f204d)
+ranges	spans: more spans than are kept apart	50 moved cc83b4f3: 1.1 refs 1 Static at 0+10 runs 0+6 keys 1 box 200,0,0..204.5,4,2@202.25,2,1r3.1721 bytes 5d1138ca sig f95134b7b0d634a0 device same; 3.1 refs 1 Static at 20+10 runs 12+6 keys 1 box 202,0,0..206.5,4,2@204.25,2,1r3.1721 bytes cc7b0b67 sig 4fa9ce8153936254 device same; .. 99.1 refs 1 Static at 980+10 runs 588+6 keys 1 box 298,0,0..302.5,4,2@300.25,2,1r2.8395 bytes b51b4a4a sig 948bfd3c20bf10a0 device same
+books	spans: more spans than are kept apart	meshes 100 holders 100 seats 100 placed 49200 held 7340032 host 7340032 parked 0 live 600i 1000* 0 0 0
+answers	moving: one each, one shared by its key, one key with another mesh	1.0 1.0 2.0 3.0, none none, shared 4.0
+ranges	moving: one each, one shared by its key, one key with another mesh	1.0 refs 2 Static at 0+40 runs 0+18 keys 1 box 1,0,0..20.5,4,2@10.75,2,1r10.003 bytes df22750f sig 47 not drawn yet device none; 2.0 refs 1 Static at 40+40 runs 18+18 keys 1 box 1,0,0..20.5,4,2@10.75,2,1r10.003 bytes df22750f sig 48 not drawn yet device none; 3.0 refs 1 Static at 80+40 runs 36+18 keys 1 box 2,0,0..21.5,4,2@11.75,2,1r10.003 bytes d36d5a85 sig 47 not drawn yet device none; 4.0 refs 1 Static at 120+40 runs 54+18 keys 1 box 1,0,0..20.5,4,2@10.75,2,1r10.003 bytes df22750f sig c4a68be376a29fdc not drawn yet device none
+books	moving: one each, one shared by its key, one key with another mesh	meshes 4 holders 5 seats 4 placed 7824 held 7340032 host 7340032 parked 0 live 72i 160 dirty 1@0..7680 0 0 0 indices dirty 1@0..144; epoch 4; acquired 4; welded 4; unshared 9600; dynamic rebuilt 1
+answers	moving: moved before it was sent	before the first pump True, makes #1 arena Static vertices 6291456, writes #1 0+7680 127fb9ae, makes #2 arena indices 1048576, writes #2 0+144 85469a2d, writes #1 0+1920 d853283b
+ranges	moving: moved before it was sent	1.0 refs 2 Static at 0+40 runs 0+18 keys 1 box 5,6,7..122,123,124@63.5,64.5,65.5r101.32 bytes b7df11d8 sig 47 device same; 2.0 refs 1 Static at 40+40 runs 18+18 keys 1 box 1,0,0..20.5,4,2@10.75,2,1r10.003 bytes df22750f sig 48 device same; 3.0 refs 1 Static at 80+40 runs 36+18 keys 1 box 2,0,0..21.5,4,2@11.75,2,1r10.003 bytes d36d5a85 sig 47 device same; 4.0 refs 1 Static at 120+40 runs 54+18 keys 1 box 1,0,0..20.5,4,2@10.75,2,1r10.003 bytes df22750f sig c4a68be376a29fdc device same
+books	moving: moved before it was sent	meshes 4 holders 5 seats 4 placed 7824 held 7340032 host 7340032 parked 0 live 72i 160* 0 0 0; epoch 1; dynamic uploads 1; dynamic bytes 1920
+answers	moving: moved twice, moved in part, and refused	True True True too many False none False null False nobody False False
+ranges	moving: moved twice, moved in part, and refused	1.0 refs 2 Static at 0+40 runs 0+18 keys 1 box 10,11,12..127,128,129@68.5,69.5,70.5r101.32 bytes e608a307 sig 47 device other bytes; 2.0 refs 1 Static at 40+40 runs 18+18 keys 1 box 7,8,9..40,41,42@23.5,24.5,25.5r28.579 bytes 49ad96ce sig 48 device other bytes
+books	moving: moved twice, moved in part, and refused	refused stale ids 1
+answers	moving: sent once	writes #1 0+1920 0efeba4e, writes #1 1920+1920 3c6c15a8
+ranges	moving: sent once	1.0 refs 2 Static at 0+40 runs 0+18 keys 1 box 10,11,12..127,128,129@68.5,69.5,70.5r101.32 bytes e608a307 sig 47 device same; 2.0 refs 1 Static at 40+40 runs 18+18 keys 1 box 7,8,9..40,41,42@23.5,24.5,25.5r28.579 bytes 49ad96ce sig 48 device same
+books	moving: sent once	dynamic uploads 2; dynamic bytes 3840
+answers	moving: an upload refused	refuses #1 0+1920
+ranges	moving: an upload refused	1.0 refs 2 Static at 0+40 runs 0+18 keys 1 box 20,21,22..137,138,139@78.5,79.5,80.5r101.32 bytes 568c54d8 sig 47 device other bytes
+books	moving: an upload refused	meshes 4 holders 5 seats 4 placed 7824 held 7340032 host 7340032 parked 0 live 72i 160* dirty 1@0..1920 0 0 0
+answers	moving: sent by the next frame	writes #1 0+1920 cce72bc7
+ranges	moving: sent by the next frame	1.0 refs 2 Static at 0+40 runs 0+18 keys 1 box 20,21,22..137,138,139@78.5,79.5,80.5r101.32 bytes 568c54d8 sig 47 device same
+books	moving: sent by the next frame	meshes 4 holders 5 seats 4 placed 7824 held 7340032 host 7340032 parked 0 live 72i 160* 0 0 0
+answers	moving: let go with a move waiting	is asked for 5
+ranges	moving: let go with a move waiting	2 free
+books	moving: let go with a move waiting	meshes 3 holders 4 seats 4 placed 7824 held 7340032 host 7340032 parked 1 live 54i 120* 0 0 0; epoch 1; freed 1; unshared -1920
+answers	moving: its place goes to another	a dead one False, writes #1 1920+1920 6d0ca786, writes #2 36+36 7c2d492c, writes #1 1920+1920 6d0ca786, , dynamic: 4 upload(s) / 7 KiB, 1 cached range(s) held another mesh and were rebuilt, then ``
+ranges	moving: its place goes to another	2.1 refs 1 Static at 40+40 runs 18+18 keys 1 box 40,41,42..157,158,159@98.5,99.5,100.5r101.32 bytes 6ad89891 sig 1000000000049 device same
+books	moving: its place goes to another	meshes 4 holders 5 seats 4 placed 7824 held 7340032 host 7340032 parked 0 live 72i 160* 0 0 0; epoch 1; reclaim epoch 1; acquired 1; welded 1; unshared 1920; dynamic uploads -3; dynamic bytes -5760; dynamic rebuilt -1; refused stale ids 1
+answers	moving: a move over a loss	makes #1 arena Static vertices 6291456, writes #1 0+7680 b91a2503, makes #2 arena indices 1048576, writes #2 0+144 85469a2d, writes #1 0+1920 cdb14203
+ranges	moving: a move over a loss	1.0 refs 2 Static at 0+40 runs 0+18 keys 1 box 50,51,52..167,168,169@108.5,109.5,110.5r101.32 bytes 85566c20 sig 47 device same
+books	moving: a move over a loss	epoch 2; dynamic uploads 1; dynamic bytes 1920
+answers	moving past the queue: four thousand and more at once	makes #1 arena Static vertices 6291456, writes #1 0+787200 a18e7cf1, makes #2 arena indices 1048576, writes #2 0+24600 e45bd221, 4097 sent
+ranges	moving past the queue: four thousand and more at once	4100 moved 6969ece4: 1.0 refs 1 Static at 0+4 runs 0+3 keys 1 box 0,1,2..9,10,11@4.5,5.5,6.5r7.7942 bytes 9d904909 sig 3e8 device same; 2.0 refs 1 Static at 4+4 runs 3+3 keys 1 box 1,2,3..10,11,12@5.5,6.5,7.5r7.7942 bytes ee50e5cf sig 3e9 device same; .. 4100.0 refs 1 Static at 16396+4 runs 12297+3 keys 1 box 4099,4100,4101..4108,4109,4110@4103.5,4104.5,4105.5r7.7942 bytes a465ed2d sig 13eb device same
+books	moving past the queue: four thousand and more at once	meshes 4100 holders 4100 seats 4100 placed 811800 held 7340032 host 7340032 parked 0 live 12300i 16400* 0 0 0; epoch 4101; acquired 4100; welded 4100; unshared 787200; dynamic uploads 4096; dynamic bytes 786432; dynamic dropped 4
+answers	moving past the queue: the last ones move again	-
+ranges	moving past the queue: the last ones move again	4095.0 refs 1 Static at 16376+4 runs 12282+3 keys 1 box 3,4,5..12,13,14@7.5,8.5,9.5r7.7942 bytes e9381fcb sig 13e6 device same; 4096.0 refs 1 Static at 16380+4 runs 12285+3 keys 1 box 3,4,5..12,13,14@7.5,8.5,9.5r7.7942 bytes e9381fcb sig 13e7 device same; 4097.0 refs 1 Static at 16384+4 runs 12288+3 keys 1 box 3,4,5..12,13,14@7.5,8.5,9.5r7.7942 bytes e9381fcb sig 13e8 device same; 4098.0 refs 1 Static at 16388+4 runs 12291+3 keys 1 box 3,4,5..12,13,14@7.5,8.5,9.5r7.7942 bytes e9381fcb sig 13e9 device same; 4099.0 refs 1 Static at 16392+4 runs 12294+3 keys 1 box 3,4,5..12,13,14@7.5,8.5,9.5r7.7942 bytes e9381fcb sig 13ea device same; 4100.0 refs 1 Static at 16396+4 runs 12297+3 keys 1 box 3,4,5..12,13,14@7.5,8.5,9.5r7.7942 bytes e9381fcb sig 13eb device same
+books	moving past the queue: the last ones move again	dynamic uploads 6; dynamic bytes 1152
+answers	one hash: the first hash is another's key	222dead609058624 d072677c8ce2a112, skinned 302757baa28b070f f6bf411218a6c199, a=2.0, its twin=2.0
+ranges	one hash: the first hash is another's key	1.0 refs 1 Static at 0+6 runs 0+12 keys 1 box 2,0,0..4.5,4,2@3.25,2,1r2.136 bytes 1900d883 sig 222dead609058624 not drawn yet device none; 2.0 refs 2 Static at 6+6 runs 12+12 keys 2 box 1,0,0..3.5,4,2@2.25,2,1r2.25 bytes 1bd685b0 sig 222dead609058624 not drawn yet device none
+books	one hash: the first hash is another's key	meshes 2 holders 3 seats 2 placed 624 held 7340032 host 7340032 parked 0 live 24i 12 dirty 1@0..576 0 0 0 indices dirty 1@0..48; epoch 2; acquired 2; collisions 2; welded 2; unshared 864
+answers	one hash: alone	makes #1 arena Static vertices 6291456, writes #1 0+576 7ea679dd, makes #2 arena indices 1048576, writes #2 0+48 eafd0c02, a=1.1
+ranges	one hash: alone	1.1 refs 1 Static at 0+6 runs 0+12 keys 1 box 1,0,0..3.5,4,2@2.25,2,1r2.25 bytes 1bd685b0 sig 222cead609058624 device other bytes; 2 free
+books	one hash: alone	meshes 1 holders 1 seats 2 placed 312 held 7340032 host 7340032 parked 0 live 12i 6* dirty 1@0..288 0 0 0 indices dirty 1@0..24; epoch 4; reclaim epoch 2; acquired 1; freed 2; welded 1; unshared -576
+answers	charts: with levels, shared, with sets, with cards	1.0 1.0 2.0 3.0, no second level 4.0, only the second 5.0
+ranges	charts: with levels, shared, with sets, with cards	1.0 refs 2 Static at 0+8 runs 0+12 12+6 18+3 charted offered box -1,-2,-3..1,2,3@0,0,0r3.7417 bytes 8a1df396 sig 6368617274656401 not drawn yet device none; 2.0 refs 1 StaticUv at 0+8 runs 21+12 charted offered box -1,-2,-3..2,2,3@0.5,0,0r3.9051 bytes 6ad8f075 sig 6368617274656402 not drawn yet device none; 3.0 refs 1 Static at 8+8 runs 33+12 45+6~40 51+3~90 charted offered box -1,-2,-3..3,2,3@1,0,0r4.1231 bytes a077d9a1 sig 6368617274656403 not drawn yet device none; 4.0 refs 1 Static at 16+8 runs 54+12 66+6~7 charted offered box -1,-2,-3..4,2,3@1.5,0,0r4.3875 bytes 03dab10b sig 6368617274656404 not drawn yet device none; 5.0 refs 1 Static at 24+8 runs 72+12 - 84+3 charted offered box -1,-2,-3..5,2,3@2,0,0r4.6904 bytes 16aee690 sig 6368617274656405 not drawn yet device none
+books	charts: with levels, shared, with sets, with cards	meshes 5 holders 6 seats 5 placed 2286 held 16777216 host 16777216 parked 0 live 87i 32 dirty 1@0..1536 0 8 dirty 1@0..576 0 indices dirty 1@0..174; epoch 5; acquired 5; unshared 2496
+answers	charts: drawn	makes #1 arena Static vertices 6291456, writes #1 0+1536 ab250c3e, makes #2 arena StaticUv vertices 9437184, writes #2 0+576 34d4bbbc, makes #3 arena indices 1048576, writes #3 0+174 dcab2a4c, a 0>0:0/0+12 1>1:0/24+6 2>2:0/36+3 drawn plain levels 6 3, cards 0>0:8/66+12 1>0:8/66+12 2>0:8/66+12 drawn plain levels 0 0, nobody 0>none 1>none 2>none not drawn no levels, none 0>none 1>none 2>none not drawn no levels
+ranges	charts: drawn	1.0 refs 2 Static at 0+8 runs 0+12 12+6 18+3 charted offered box -1,-2,-3..1,2,3@0,0,0r3.7417 bytes 8a1df396 sig 6368617274656401 device same; 2.0 refs 1 StaticUv at 0+8 runs 21+12 charted offered box -1,-2,-3..2,2,3@0.5,0,0r3.9051 bytes 6ad8f075 sig 6368617274656402 device same; 3.0 refs 1 Static at 8+8 runs 33+12 45+6~40 51+3~90 charted offered box -1,-2,-3..3,2,3@1,0,0r4.1231 bytes a077d9a1 sig 6368617274656403 device same; 4.0 refs 1 Static at 16+8 runs 54+12 66+6~7 charted offered box -1,-2,-3..4,2,3@1.5,0,0r4.3875 bytes 03dab10b sig 6368617274656404 device same; 5.0 refs 1 Static at 24+8 runs 72+12 - 84+3 charted offered box -1,-2,-3..5,2,3@2,0,0r4.6904 bytes 16aee690 sig 6368617274656405 device same
+books	charts: drawn	meshes 5 holders 6 seats 5 placed 2286 held 16777216 host 16777216 parked 0 live 87i 32* 0 8* 0; epoch 1
+answers	charts: gone and filed again	is asked for 2, 1.1
+ranges	charts: gone and filed again	1.1 refs 1 Static at 32+8 runs 87+12 99+6 105+3 charted offered box -1,-2,-3..1,2,3@0,0,0r3.7417 bytes 8a1df396 sig 6369617274656401 device other bytes
+books	charts: gone and filed again	meshes 5 holders 5 seats 5 placed 2712 held 16777216 host 16777216 parked 1 live 87i 32* dirty 1@1536..1920 0 8* 0 indices dirty 1@174..216; epoch 2; acquired 1; freed 1; unshared -384
+answers	charts: across the end of a page	-
+ranges	charts: across the end of a page	9 moved 056f6e1a: 6.0 refs 1 Static at 40+65000 runs 108+3 charted offered box -1,-2,-3..100,2,3@49.5,0,0r50.629 bytes fcf50601 sig 6368617274656464 device other bytes; 7.0 refs 1 Static at 65040+65000 runs 111+3 charted offered box -1,-2,-3..101,2,3@50,0,0r51.127 bytes 6cb524b4 sig 6368617274656465 device other bytes; .. 14.0 refs 1 Static at 520040+65000 runs 132+3 charted offered box -1,-2,-3..108,2,3@53.5,0,0r54.619 bytes 0b3ff0b2 sig 636861727465646c device too short
+books	charts: across the end of a page	meshes 14 holders 14 seats 14 placed 28082766 held 60817408 host 60817408 parked 1 live 114i 585032* dirty 1@1536..28081920 0 8* 0 indices dirty 1@174..270; epoch 9; acquired 9; unshared 28080000
+answers	charts: one with bones	box without 15.0
+ranges	charts: one with bones	15.0 refs 1 Skinned at 0+3 runs 135+3 charted offered box 0,0,0..0,0,0@0,0,0r0 bytes d8462ea3 sig 636861727465644d not drawn yet device none
+books	charts: one with bones	meshes 15 holders 15 seats 15 placed 28082976 held 69730304 host 69730304 parked 1 live 117i 585032* dirty 1@1536..28081920 3 dirty 1@0..204 8* 0 indices dirty 1@174..276; epoch 1; acquired 1; unshared 204
+answers	offers: who may bake	a=1.0, b=2.0, skinned=3.0, sets=5.0, nobody bakes none@0
+ranges	offers: who may bake	1.0 refs 1 Static at 0+8 runs 0+12 keys 1 bakes box 1,0,0..4.5,4,2@2.75,2,1r2.6575 bytes 9a69aad4 sig 41a37546b5c80419 not drawn yet device none; 2.0 refs 1 Static at 8+8 runs 12+12 keys 1 bakes box 2,0,0..5.5,4,2@3.75,2,1r2.5617 bytes 99cad086 sig f295eda6c342e8b9 not drawn yet device none; 3.0 refs 1 Skinned at 0+8 runs 24+12 keys 1 bakes box 3,0,0..6.5,4,2@4.75,2,1r2.5617 bytes de3c8717 sig 596050832d286198 not drawn yet device none; 4.0 refs 1 Static at 16+8 runs 36+12 charted offered bakes box -1,-2,-3..1,2,3@0,0,0r3.7417 bytes 8a1df396 sig 6368617274656401 not drawn yet device none; 5.0 refs 1 StaticUv at 0+8 runs 48+12 keys 1 bakes box 4,0,0..7.5,4,2@5.75,2,1r2.8395 bytes d6574b9c sig b4e917d5b7167b3c not drawn yet device none
+books	offers: who may bake	meshes 5 holders 5 seats 5 placed 2392 held 25690112 host 25690112 parked 0 live 60i 24 dirty 1@0..1152 8 dirty 1@0..544 8 dirty 1@0..576 0 indices dirty 1@0..120; epoch 5; acquired 5; welded 4; unshared 2272; offers waiting 3; refused stale ids 1
+answers	offers: handed round	1.0@2, 2.0@3, 5.0@6, 1.0@2, 5.0@6
+ranges	offers: handed round	2.0 refs 1 Static at 8+8 runs 12+12 keys 1 offered bakes box 2,0,0..5.5,4,2@3.75,2,1r2.5617 bytes 99cad086 sig f295eda6c342e8b9 not drawn yet device none
+books	offers: handed round	offers waiting -1
+answers	offers: copied for the charter	1.0 True 8 12 41a37546b5c80419 0 Static, True 13de3dc0, short False False True, 2.0 False 0 0 0 0 Static, True 607bdf79, short False False True, 3.0 False 0 0 0 0 Static, False 22fec3bc, short False False False, 4.0 False 0 0 0 0 Static, False 22fec3bc, short False False False, 5.0 True 8 12 b4e917d5b7167b3c 0 StaticUv, True ac6b3b0b, short False False False, 99.0 False 0 0 0 0 Static, False 22fec3bc, short False False False
+ranges	offers: copied for the charter	-
+books	offers: copied for the charter	-
+answers	offers: all offered	none@0
+ranges	offers: all offered	1.0 refs 1 Static at 0+8 runs 0+12 keys 1 offered bakes box 1,0,0..4.5,4,2@2.75,2,1r2.6575 bytes 9a69aad4 sig 41a37546b5c80419 not drawn yet device none; 5.0 refs 1 StaticUv at 0+8 runs 48+12 keys 1 offered bakes box 4,0,0..7.5,4,2@5.75,2,1r2.8395 bytes d6574b9c sig b4e917d5b7167b3c not drawn yet device none
+books	offers: all offered	offers waiting -2; refused stale ids 1
+answers	offers: one handed back by a wrong name	none@0
+ranges	offers: one handed back by a wrong name	-
+books	offers: one handed back by a wrong name	-
+answers	offers: and by its own, twice	1.0@2
+ranges	offers: and by its own, twice	1.0 refs 1 Static at 0+8 runs 0+12 keys 1 bakes box 1,0,0..4.5,4,2@2.75,2,1r2.6575 bytes 9a69aad4 sig 41a37546b5c80419 not drawn yet device none
+books	offers: and by its own, twice	offers waiting 1
+answers	offers: it goes while it waits	makes #1 arena Static vertices 6291456, writes #1 0+1152 1c4221a3, makes #2 arena Skinned vertices 8912896, writes #2 0+544 41ca611c, makes #3 arena StaticUv vertices 9437184, writes #3 0+576 7486ec61, makes #4 arena indices 1048576, writes #4 0+120 c5e1328c, none@0
+ranges	offers: it goes while it waits	1 free; 2.0 refs 1 Static at 8+8 runs 12+12 keys 1 offered bakes box 2,0,0..5.5,4,2@3.75,2,1r2.5617 bytes 99cad086 sig f295eda6c342e8b9 device same; 3.0 refs 1 Skinned at 0+8 runs 24+12 keys 1 bakes box 3,0,0..6.5,4,2@4.75,2,1r2.5617 bytes de3c8717 sig 596050832d286198 device same; 4.0 refs 1 Static at 16+8 runs 36+12 charted offered bakes box -1,-2,-3..1,2,3@0,0,0r3.7417 bytes 8a1df396 sig 6368617274656401 device same; 5.0 refs 1 StaticUv at 0+8 runs 48+12 keys 1 offered bakes box 4,0,0..7.5,4,2@5.75,2,1r2.8395 bytes d6574b9c sig b4e917d5b7167b3c device same
+books	offers: it goes while it waits	meshes 4 holders 4 seats 5 placed 1984 held 25690112 host 25690112 parked 0 live 48i 16* 8* 8* 0; epoch 2; reclaim epoch 1; freed 1; unshared -384; offers waiting -1
+answers	offers: every mark cleared	2.0@3
+ranges	offers: every mark cleared	2.0 refs 1 Static at 8+8 runs 12+12 keys 1 bakes box 2,0,0..5.5,4,2@3.75,2,1r2.5617 bytes 99cad086 sig f295eda6c342e8b9 device same; 5.0 refs 1 StaticUv at 0+8 runs 48+12 keys 1 bakes box 4,0,0..7.5,4,2@5.75,2,1r2.8395 bytes d6574b9c sig b4e917d5b7167b3c device same
+books	offers: every mark cleared	offers waiting 2
+answers	levels in order: queued	s0=1.0, s1=2.0, strip=3.0, s2=4.0, s3=5.0, makes #1 arena Static vertices 6291456, writes #1 0+12432 f0efb1da, makes #2 arena Skinned vertices 8912896, writes #2 0+11492 9d688846, makes #3 arena indices 1048576, writes #3 0+4152 6c25cad1
+ranges	levels in order: queued	1.0 refs 1 Static at 0+49 runs 0+216 keys 1 box 0,0,0..6,6,0@3,3,0r4.2426 bytes bd1656fd sig 142716f46e333ef device same; 2.0 refs 1 Static at 49+81 runs 216+384 keys 1 static box 0,0,1..8,8,1@4,4,1r5.6569 bytes 596117fd sig 4199051459dcef11 device same; 3.0 refs 1 Static at 130+8 runs 600+12 keys 1 box 9,0,0..12.5,4,2@10.75,2,1r2.8395 bytes d8b9b429 sig 6ed9d387688c3289 device same; 4.0 refs 1 Static at 138+121 runs 612+600 keys 1 box 0,0,2..10,10,2@5,5,2r7.0711 bytes 94859539 sig e7066469d68be119 device same; 5.0 refs 1 Skinned at 0+169 runs 1212+864 keys 1 box 0,0,3..12,12,3@6,6,3r8.4853 bytes 358a9776 sig f135e9833fea44c3 device same
+books	levels in order: queued	meshes 5 holders 5 seats 5 placed 28076 held 16252928 host 16252928 parked 0 live 2076i 259* 169* 0 0; epoch 7; acquired 5; welded 1; no normals 4; unshared 23924
+answers	levels in order: round 0	writes #3 4152+348 5bd45a98
+ranges	levels in order: round 0	1.0 refs 1 Static at 0+49 runs 0+216 2076+108 2184+66 keys 1 box 0,0,0..6,6,0@3,3,0r4.2426 bytes bd1656fd sig 142716f46e333ef device same
+books	levels in order: round 0	meshes 5 holders 5 seats 5 placed 28424 held 16252928 host 16252928 parked 0 live 2250i 259* 169* 0 0; epoch 1; lod epoch 1
+answers	levels in order: round 1	writes #3 4500+564 bee19b79
+ranges	levels in order: round 1	2.0 refs 1 Static at 49+81 runs 216+384 2250+192 2442+90 keys 1 static box 0,0,1..8,8,1@4,4,1r5.6569 bytes 596117fd sig 4199051459dcef11 device same
+books	levels in order: round 1	meshes 5 holders 5 seats 5 placed 28988 held 16252928 host 16252928 parked 0 live 2532i 259* 169* 0 0; epoch 1; lod epoch 1; static lod epoch 1
+answers	levels in order: round 2	writes #3 5064+840 27873f02
+ranges	levels in order: round 2	4.0 refs 1 Static at 138+121 runs 612+600 2532+300 2832+120 keys 1 box 0,0,2..10,10,2@5,5,2r7.0711 bytes 94859539 sig e7066469d68be119 device same
+books	levels in order: round 2	meshes 5 holders 5 seats 5 placed 29828 held 16252928 host 16252928 parked 0 live 2952i 259* 169* 0 0; epoch 1; lod epoch 1
+answers	levels in order: round 3	writes #3 5904+1200 62084662
+ranges	levels in order: round 3	5.0 refs 1 Skinned at 0+169 runs 1212+864 2952+432 3384+168 keys 1 box 0,0,3..12,12,3@6,6,3r8.4853 bytes 358a9776 sig f135e9833fea44c3 device same
+books	levels in order: round 3	meshes 5 holders 5 seats 5 placed 31028 held 16252928 host 16252928 parked 0 live 3552i 259* 169* 0 0; epoch 1; lod epoch 1
+answers	levels in order: what is drawn of each	1.0 0>0:0/0+216 1>1:0/4152+108 2>2:0/4368+66 drawn plain levels 108 66, 2.0 0>0:49/432+384 1>1:49/4500+192 2>2:49/4884+90 drawn plain levels 192 90, 3.0 0>0:130/1200+12 1>0:130/1200+12 2>0:130/1200+12 drawn plain levels 0 0, 4.0 0>0:138/1224+600 1>1:138/5064+300 2>2:138/5664+120 drawn plain levels 300 120, 5.0 0>0:0/2424+864 1>1:0/5904+432 2>2:0/6768+168 drawn plain levels 432 168
+ranges	levels in order: what is drawn of each	-
+books	levels in order: what is drawn of each	-
+answers	levels in order: a mesh with levels asked for again	known already 2.0, none left False
+ranges	levels in order: a mesh with levels asked for again	2.0 refs 2 Static at 49+81 runs 216+384 2250+192 2442+90 keys 2 static box 0,0,1..8,8,1@4,4,1r5.6569 bytes 596117fd sig 4199051459dcef11 device same
+books	levels in order: a mesh with levels asked for again	meshes 5 holders 6 seats 5 placed 31028 held 16252928 host 16252928 parked 0 live 3552i 259* 169* 0 0; unshared 3888
+answers	levels in mixed order: queued	s0=1.0, s1=2.0, strip=3.0, s2=4.0, s3=5.0, makes #1 arena Static vertices 6291456, writes #1 0+12432 f0efb1da, makes #2 arena Skinned vertices 8912896, writes #2 0+11492 9d688846, makes #3 arena indices 1048576, writes #3 0+4152 6c25cad1
+ranges	levels in mixed order: queued	1.0 refs 1 Static at 0+49 runs 0+216 keys 1 box 0,0,0..6,6,0@3,3,0r4.2426 bytes bd1656fd sig 142716f46e333ef device same; 2.0 refs 1 Static at 49+81 runs 216+384 keys 1 static box 0,0,1..8,8,1@4,4,1r5.6569 bytes 596117fd sig 4199051459dcef11 device same; 3.0 refs 1 Static at 130+8 runs 600+12 keys 1 box 9,0,0..12.5,4,2@10.75,2,1r2.8395 bytes d8b9b429 sig 6ed9d387688c3289 device same; 4.0 refs 1 Static at 138+121 runs 612+600 keys 1 box 0,0,2..10,10,2@5,5,2r7.0711 bytes 94859539 sig e7066469d68be119 device same; 5.0 refs 1 Skinned at 0+169 runs 1212+864 keys 1 box 0,0,3..12,12,3@6,6,3r8.4853 bytes 358a9776 sig f135e9833fea44c3 device same
+books	levels in mixed order: queued	meshes 5 holders 5 seats 5 placed 28076 held 16252928 host 16252928 parked 0 live 2076i 259* 169* 0 0; epoch 7; acquired 5; welded 1; no normals 4; unshared 23924
+answers	levels in mixed order: round 0	writes #3 4152+840 27873f02
+ranges	levels in mixed order: round 0	4.0 refs 1 Static at 138+121 runs 612+600 2076+300 2376+120 keys 1 box 0,0,2..10,10,2@5,5,2r7.0711 bytes 94859539 sig e7066469d68be119 device same
+books	levels in mixed order: round 0	meshes 5 holders 5 seats 5 placed 28916 held 16252928 host 16252928 parked 0 live 2496i 259* 169* 0 0; epoch 1; lod epoch 1
+answers	levels in mixed order: round 1	writes #3 4992+912 6c6324cd
+ranges	levels in mixed order: round 1	1.0 refs 1 Static at 0+49 runs 0+216 2778+108 2886+66 keys 1 box 0,0,0..6,6,0@3,3,0r4.2426 bytes bd1656fd sig 142716f46e333ef device same; 2.0 refs 1 Static at 49+81 runs 216+384 2496+192 2688+90 keys 1 static box 0,0,1..8,8,1@4,4,1r5.6569 bytes 596117fd sig 4199051459dcef11 device same
+books	levels in mixed order: round 1	meshes 5 holders 5 seats 5 placed 29828 held 16252928 host 16252928 parked 0 live 2952i 259* 169* 0 0; epoch 2; lod epoch 2; static lod epoch 1
+answers	levels in mixed order: round 2	writes #3 5904+1200 62084662
+ranges	levels in mixed order: round 2	5.0 refs 1 Skinned at 0+169 runs 1212+864 2952+432 3384+168 keys 1 box 0,0,3..12,12,3@6,6,3r8.4853 bytes 358a9776 sig f135e9833fea44c3 device same
+books	levels in mixed order: round 2	meshes 5 holders 5 seats 5 placed 31028 held 16252928 host 16252928 parked 0 live 3552i 259* 169* 0 0; epoch 1; lod epoch 1
+answers	levels in mixed order: what is drawn of each	1.0 0>0:0/0+216 1>1:0/5556+108 2>2:0/5772+66 drawn plain levels 108 66, 2.0 0>0:49/432+384 1>1:49/4992+192 2>2:49/5376+90 drawn plain levels 192 90, 3.0 0>0:130/1200+12 1>0:130/1200+12 2>0:130/1200+12 drawn plain levels 0 0, 4.0 0>0:138/1224+600 1>1:138/4152+300 2>2:138/4752+120 drawn plain levels 300 120, 5.0 0>0:0/2424+864 1>1:0/5904+432 2>2:0/6768+168 drawn plain levels 432 168
+ranges	levels in mixed order: what is drawn of each	-
+books	levels in mixed order: what is drawn of each	-
+answers	levels in mixed order: a mesh with levels asked for again	known already 2.0, none left False
+ranges	levels in mixed order: a mesh with levels asked for again	2.0 refs 2 Static at 49+81 runs 216+384 2496+192 2688+90 keys 2 static box 0,0,1..8,8,1@4,4,1r5.6569 bytes 596117fd sig 4199051459dcef11 device same
+books	levels in mixed order: a mesh with levels asked for again	meshes 5 holders 6 seats 5 placed 31028 held 16252928 host 16252928 parked 0 live 3552i 259* 169* 0 0; unshared 3888
+answers	levels too late: gone before its levels	a=1.0, makes #1 arena Static vertices 6291456, writes #1 0+3888 27ba0728, makes #2 arena indices 1048576, writes #2 0+768 66049958, is asked for 2
+ranges	levels too late: gone before its levels	-
+books	levels too late: gone before its levels	meshes 0 holders 0 seats 1 placed 0 held 7340032 host 7340032 parked 0 live 0i 0* 0 0 0; epoch 3; reclaim epoch 1; acquired 1; freed 1; no normals 1
+answers	levels too late: they find another mesh there	another in its seat=1.1, writes #1 0+960 f4ab689e, writes #2 0+24 3afcab5c
+ranges	levels too late: they find another mesh there	1.1 refs 1 Static at 0+20 runs 0+12 keys 1 box 5,0,0..14.5,4,2@9.75,2,1r5.25 bytes 4afc60a5 sig 6e6fd6c303fe6e39 device same
+books	levels too late: they find another mesh there	meshes 1 holders 1 seats 1 placed 984 held 7340032 host 7340032 parked 0 live 12i 20* 0 0 0; epoch 1; acquired 1; welded 1; unshared 960
+answers	levels too late: they find the mesh itself, loaded again	is asked for 4, a=1.2, is asked for 5, writes #1 0+3888 27ba0728, writes #2 0+768 66049958, a=1.3, writes #1 3888+3888 27ba0728, writes #2 768+768 66049958
+ranges	levels too late: they find the mesh itself, loaded again	1.3 refs 1 Static at 81+81 runs 384+384 keys 1 box 0,0,1..8,8,1@4,4,1r5.6569 bytes 596117fd sig 419a051459dcef11 device same
+books	levels too late: they find the mesh itself, loaded again	meshes 1 holders 1 seats 1 placed 9312 held 7340032 host 7340032 parked 1 live 384i 81* 0 0 0; epoch 4; reclaim epoch 1; acquired 2; freed 2; no normals 2; unshared 2928
+answers	levels too late: filed as it is let go	is asked for 6
+ranges	levels too late: filed as it is let go	1 free
+books	levels too late: filed as it is let go	meshes 0 holders 0 seats 1 placed 9312 held 7340032 host 7340032 parked 2 live 0i 0* 0 0 0; epoch 1; freed 1; unshared -3888
+answers	levels too late: let go and wanted before the frame	a=1.4, a=1.4, writes #1 7776+3888 27ba0728, writes #2 1536+1332 5a8d4fe4
+ranges	levels too late: let go and wanted before the frame	1.4 refs 1 Static at 162+81 runs 768+384 1152+192 1344+90 keys 1 box 0,0,1..8,8,1@4,4,1r5.6569 bytes 596117fd sig 419d051459dcef11 device same
+books	levels too late: let go and wanted before the frame	meshes 1 holders 1 seats 1 placed 14532 held 7340032 host 7340032 parked 2 live 666i 81* 0 0 0; epoch 2; lod epoch 1; acquired 1; no normals 1; unshared 3888
+answers	levels without room: levels for which there is no room	a=1.0, b=2.0, c=3.0, makes #1 arena Static vertices 6291456, writes #1 0+16992 ff80e024, makes #2 arena indices 4000, writes #2 0+3612 b28e838f
+ranges	levels without room: levels for which there is no room	1.0 refs 1 Static at 0+225 runs 0+1176 keys 1 box 0,0,1..14,14,1@7,7,1r9.8995 bytes 8cc4a9a6 sig ff5b789d557d9cfa device same; 2.0 refs 1 Static at 225+121 runs 1176+600 keys 1 box 0,0,2..10,10,2@5,5,2r7.0711 bytes 94859539 sig e7066469d68be119 device same; 3.0 refs 1 Static at 346+8 runs 1776+30 keys 1 box 3,0,0..6.5,4,2@4.75,2,1r2.5617 bytes 5fdb2d40 sig a35dc6f59f8a68f1 device same
+books	levels without room: levels for which there is no room	meshes 3 holders 3 seats 3 placed 20604 held 6295456 host 6295456 parked 0 live 1806i 354* 0 0 0; epoch 4; acquired 3; welded 1; no normals 2; unshared 16992
+answers	levels without room: room comes back	is asked for 2, writes #2 2352+1176 f7d481ca
+ranges	levels without room: room comes back	1.0 refs 1 Static at 0+225 runs 0+1176 1176+588 keys 1 box 0,0,1..14,14,1@7,7,1r9.8995 bytes 8cc4a9a6 sig ff5b789d557d9cfa device same; 2 free
+books	levels without room: room comes back	meshes 2 holders 2 seats 3 placed 14772 held 6295456 host 6295456 parked 0 live 1794i 233* 0 0 0; epoch 2; reclaim epoch 1; lod epoch 1; freed 1; unshared -5808
+answers	module: a model goes and its parts still draw	a=1.0, b=2.0, a of two=1.0, makes #1 arena Static vertices 6291456, writes #1 0+768 0397994d, makes #2 arena indices 1048576, writes #2 0+48 eafd0c02, mapped False False True
+ranges	module: a model goes and its parts still draw	1.0 refs 2 Static at 0+8 runs 0+12 keys 1 box 1,0,0..4.5,4,2@2.75,2,1r2.6575 bytes 9a69aad4 sig 41a37546b5c80419 device same; 2.0 refs 1 Static at 8+8 runs 12+12 box 2,0,0..5.5,4,2@3.75,2,1r2.5617 bytes 99cad086 sig f295eda6c342e8b9 device same
+books	module: a model goes and its parts still draw	meshes 2 holders 3 seats 2 placed 816 held 7340032 host 7340032 parked 0 live 24i 16* 0 0 0; epoch 3; acquired 2; held past eviction 1; welded 2; unshared 1152
+answers	module: the other goes with one part left	-
+ranges	module: the other goes with one part left	1.0 refs 1 Static at 0+8 runs 0+12 box 1,0,0..4.5,4,2@2.75,2,1r2.6575 bytes 9a69aad4 sig 41a37546b5c80419 device same; 2.0 refs 0 Static at 8+8 runs 12+12 box 2,0,0..5.5,4,2@3.75,2,1r2.5617 bytes 99cad086 sig f295eda6c342e8b9 device same
+books	module: the other goes with one part left	meshes 2 holders 1 seats 2 placed 816 held 7340032 host 7340032 parked 0 live 12i 8* 0 0 0; held past eviction 1; unshared -768
+answers	module: all gone	is asked for 2
+ranges	module: all gone	1 free; 2 free
+books	module: all gone	meshes 0 holders 0 seats 2 placed 816 held 7340032 host 7340032 parked 2 live 0i 0* 0 0 0; epoch 2; freed 2; unshared -384
+answers	module: merged meshes forgotten	a=2.1, mapped False, a again=2.1
+ranges	module: merged meshes forgotten	2.1 refs 2 Static at 16+8 runs 24+12 keys 1 box 1,0,0..4.5,4,2@2.75,2,1r2.6575 bytes 9a69aad4 sig 41a27546b5c80419 device other bytes
+books	module: merged meshes forgotten	meshes 1 holders 2 seats 2 placed 1224 held 7340032 host 7340032 parked 2 live 12i 8* dirty 1@768..1152 0 0 0 indices dirty 1@48..72; epoch 1; acquired 1; welded 1; unshared 768
+answers	module: the module's edge	waits for all
+ranges	module: the module's edge	2 free
+books	module: the module's edge	meshes 0 holders 0 seats 2 placed 0 held 7340032 host 7340032 parked 0 live 0i 0* dirty 1@768..1152 0 0 0 indices dirty 1@48..72; epoch 1; reclaim epoch 3; freed 1; unshared -768
+answers	module: the next module	a=2.2, b=1.1, writes #1 384+768 6f6b7b28, writes #1 0+384 92836eed, writes #2 24+48 eafd0c02, writes #2 0+24 3afcab5c
+ranges	module: the next module	1.1 refs 1 Static at 8+8 runs 12+12 keys 1 box 2,0,0..5.5,4,2@3.75,2,1r2.5617 bytes 99cad086 sig f294eda6c342e8b9 device same; 2.2 refs 1 Static at 0+8 runs 0+12 keys 1 box 1,0,0..4.5,4,2@2.75,2,1r2.6575 bytes 9a69aad4 sig 41a17546b5c80419 device same
+books	module: the next module	meshes 2 holders 2 seats 2 placed 816 held 7340032 host 7340032 parked 0 live 24i 16* 0 0 0; epoch 2; acquired 2; welded 2; unshared 768
+answers	shares: vertices	False False False False, False False, False True, True True
+ranges	shares: vertices	1.0 refs 1 Static at 0+5000 runs 0+3 keys 1 box 1,0,0..2500.5,4,2@1250.8,2,1r1249.8 bytes 14825e77 sig b8f4b7be9df004ed not drawn yet device none; 2.0 refs 1 Static at 5000+3750 runs 3+3 keys 1 box 3,0,0..1877.5,4,2@940.25,2,1r937.25 bytes bd8f433c sig 80fa8c27a77d4ef4 not drawn yet device none; 3.0 refs 1 Static at 8750+1 runs 6+3 keys 1 box 2,2,0..2,2,0@2,2,0r0 bytes 84791bc2 sig c25eed93e1cfdf22 not drawn yet device none
+books	shares: vertices	meshes 3 holders 3 seats 3 placed 420066 held 500000 host 500000 parked 0 live 9i 8751 dirty 1@0..420048 0 0 0 indices dirty 1@0..18; epoch 3; acquired 3; welded 3; unshared 420048
+answers	shares: let go, not yet pumped	False False
+ranges	shares: let go, not yet pumped	1.0 refs 0 Static at 0+5000 runs 0+3 keys 1 box 1,0,0..2500.5,4,2@1250.8,2,1r1249.8 bytes 14825e77 sig b8f4b7be9df004ed not drawn yet device none; 2.0 refs 0 Static at 5000+3750 runs 3+3 keys 1 box 3,0,0..1877.5,4,2@940.25,2,1r937.25 bytes bd8f433c sig 80fa8c27a77d4ef4 not drawn yet device none; 3.0 refs 0 Static at 8750+1 runs 6+3 keys 1 box 2,2,0..2,2,0@2,2,0r0 bytes 84791bc2 sig c25eed93e1cfdf22 not drawn yet device none
+books	shares: let go, not yet pumped	meshes 3 holders 0 seats 3 placed 420066 held 500000 host 500000 parked 0 live 0i 0 dirty 1@0..420048 0 0 0 indices dirty 1@0..18; unshared -420048
+answers	shares: indices	True True
+ranges	shares: indices	4.0 refs 1 Static at 8751+3 runs 9+8751 keys 1 box 4,1,0..5,4,2@4.5,2.5,1r1.8708 bytes 7a71fdf2 sig 2fd1b25f8f20e09f not drawn yet device none
+books	shares: indices	meshes 4 holders 1 seats 4 placed 437712 held 500000 host 500000 parked 0 live 8751i 3 dirty 1@0..420192 0 0 0 indices dirty 1@0..17520; epoch 1; acquired 1; welded 1; unshared 144
+answers	read back: read from the host's copy	a=1.0, 1.0 True 12 7 15 91b1b671, 1.0 True 3 7 15 88f61dbc, 1.0 True 12 7 15 91b1b671, 1.0 True 3 7 15 88f61dbc, 2.0 True 12 8 12 a077d9a1, 2.0 True 3 8 12 3ab8ef88, 2.0 True 12 8 6 087aabe5, 2.0 True 3 8 6 989b01ef, 3.0 True 12 8 12 03dab10b, 3.0 True 3 8 12 49708a1b, 3.0 True 12 8 3 79c1bd9f, 3.0 True 3 8 3 26f2f90f, none False 0 0 0 -, none False 0 0 0 -, none False 0 0 0 -, none False 0 0 0 -, 0.0 False 0 0 0 -, 0.0 False 0 0 0 -, 0.0 False 0 0 0 -, 0.0 False 0 0 0 -, 99.0 False 0 0 0 -, 99.0 False 0 0 0 -, 99.0 False 0 0 0 -, 99.0 False 0 0 0 -, True 7 15 0 1 2 1, True 8 12 0 1 2 3, False 8 12 0 1 2 3
+ranges	read back: read from the host's copy	1.0 refs 1 Static at 0+7 runs 0+15 keys 1 box 1,0,0..4,4,2@2.5,2,1r2.2913 bytes 91b1b671 sig fd6c4643f31db526 not drawn yet device none; 2.0 refs 1 Static at 7+8 runs 15+12 27+6 33+3~90 charted offered box -1,-2,-3..3,2,3@1,0,0r4.1231 bytes a077d9a1 sig 6368617274656403 not drawn yet device none; 3.0 refs 1 Static at 15+8 runs 36+12 48+6 54+3 charted offered box -1,-2,-3..4,2,3@1.5,0,0r4.3875 bytes 03dab10b sig 6368617274656404 not drawn yet device none
+books	read back: read from the host's copy	meshes 3 holders 3 seats 3 placed 1218 held 7340032 host 7340032 parked 0 live 57i 23 dirty 1@0..1104 0 0 0 indices dirty 1@0..114; epoch 3; acquired 3; welded 1; unshared 1104
+answers	stale ids: another mesh in the seat	a=1.0, makes #1 arena Static vertices 6291456, writes #1 0+384 92836eed, makes #2 arena indices 1048576, writes #2 0+24 3afcab5c, is asked for 2, b=1.1, writes #1 384+384 e487d5c3, writes #2 24+24 3afcab5c
+ranges	stale ids: another mesh in the seat	1.1 refs 1 Static at 8+8 runs 12+12 keys 1 box 2,0,0..5.5,4,2@3.75,2,1r2.5617 bytes 99cad086 sig f294eda6c342e8b9 device same
+books	stale ids: another mesh in the seat	meshes 1 holders 1 seats 1 placed 816 held 7340032 host 7340032 parked 1 live 12i 8* 0 0 0; epoch 4; acquired 2; freed 1; welded 2; unshared 384
+answers	stale ids: written and read by the old id	same seat True, moved False, sized False, drawn by the old id 0>none 1>none 2>none not drawn no levels
+ranges	stale ids: written and read by the old id	-
+books	stale ids: written and read by the old id	refused stale ids 1
+answers	stale ids: held and marked by it	-
+ranges	stale ids: held and marked by it	-
+books	stale ids: held and marked by it	refused stale ids 3
+answers	stale ids: let go by it, twice	-
+ranges	stale ids: let go by it, twice	-
+books	stale ids: let go by it, twice	refused stale ids 2
+answers	stale ids: and the frame after	-
+ranges	stale ids: and the frame after	-
+books	stale ids: and the frame after	-
+answers	recycled: fifteen hundred tenants	1.0 98d649af06a533d9, 1.1500, 1501 names
+ranges	recycled: fifteen hundred tenants	1.1500 refs 1 Static at 0+4 runs 0+6 keys 1 box 1,0,0..2.5,3,2@1.75,1.5,1r1.82 bytes 9b527c5b sig 9d0a49af06a533d9 not drawn yet device none
+books	recycled: fifteen hundred tenants	meshes 1 holders 1 seats 1 placed 204 held 7340032 host 7340032 parked 0 live 6i 4 dirty 1@0..192 0 0 0 indices dirty 1@0..12; epoch 3001; reclaim epoch 1500; acquired 1501; freed 1500; welded 1501; unshared 192
+answers	long session: frame 0	0 refused, 0 uploads
+ranges	long session: frame 0	-
+books	long session: frame 0	-
+answers	long session: frame 299	is asked for 3, makes #1 arena Static vertices 2880000, makes #2 arena indices 1048576, is asked for 4, is asked for 5, is asked for 6, makes #3 arena Skinned vertices 4080000, is asked for 7, is asked for 12, is asked for 13, is asked for 14, is asked for 15, is asked for 16, is asked for 26, is asked for 27, is asked for 28, is asked for 29, is asked for 30, is asked for 32, is asked for 35, is  ..  asked for 238, is asked for 239, is asked for 241, is asked for 242, is asked for 245, is asked for 246, is asked for 247, is asked for 249, is asked for 252, is asked for 253, 0 refused, 825 uploads (2463 characters, cbeeb2f2)
+ranges	long session: frame 299	113 moved d7c7bdeb: 1.11 refs 1 Static at 49827+64 runs 2178+294 keys 1 box 0,0,160..7,7,160@3.5,3.5,160r4.9497 bytes 3a4ac6e9 sig 7a2c96e2bb20a815 device same; 3.5 refs 1 Static at 15136+21 runs 2034+18 240+9 249+3 charted offered box 239,240,241..248,249,250@243.5,244.5,245.5r7.7942 bytes 1ffb4eaf sig 636d61727465606b device same; .. 120.0 refs 1 Static at 8965+143 runs 2106+18 keys 1 box 258,259,260..267,268,269@262.5,263.5,264.5r7.7942 bytes 70e266e3 sig a8235326b2f97853 device same
+books	long session: frame 299	meshes 113 holders 116 seats 120 placed 2063524 held 8008576 host 8008576 parked 4 live 12594i 36302* 3134* 0 0; epoch 732; reclaim epoch 283; lod epoch 43; acquired 400; freed 287; welded 292; no normals 55; unshared 1991896; dynamic uploads 50; dynamic bytes 927344
+answers	long session: frame 599	is asked for 256, is asked for 257, is asked for 259, is asked for 261, is asked for 262, is asked for 263, is asked for 266, is asked for 267, is asked for 269, is asked for 270, is asked for 271, is asked for 272, is asked for 274, is asked for 275, is asked for 278, is asked for 279, is asked for 280, is asked for 281, is asked for 282, is asked for 285, is asked for 286, is asked for 287, is a .. asked for 480, is asked for 481, is asked for 485, is asked for 487, is asked for 488, is asked for 489, is asked for 490, is asked for 492, is asked for 494, is asked for 495, 0 refused, 1832 uploads (2741 characters, c0b971e6)
+ranges	long session: frame 599	122 moved d8339ba3: 1.14 refs 1 Static at 57265+350 runs 504+18 18+9 27+3 charted offered box -1,-2,-3..1178,2,3@588.5,0,0r589.51 bytes 4d048af3 sig 636661727465609a device same; 2.17 refs 1 Static at 30501+64 runs 6792+294 12228+144 7380+84 keys 1 box 0,0,52..7,7,52@3.5,3.5,52r4.9497 bytes a95d13fb sig 472c89a39da80c55 device same; .. 127.0 refs 1 Static at 58422+389 runs 7836+18 keys 1 box 589,590,591..598,599,600@593.5,594.5,595.5r7.7942 bytes 40943766 sig be30e7bd62e72936 device same
+books	long session: frame 599	meshes 114 holders 119 seats 127 placed 2438552 held 8008576 host 8008576 parked 2 live 7788i 43333* 4582* 0 0; epoch 872; reclaim epoch 416; lod epoch 43; acquired 415; freed 414; welded 304; no normals 50; unshared 528344; dynamic uploads 67; dynamic bytes 1349060
+answers	long session: frame 899	is asked for 496, is asked for 497, is asked for 499, is asked for 501, is asked for 502, is asked for 503, is asked for 504, is asked for 505, is asked for 506, is asked for 508, is asked for 509, is asked for 510, is asked for 511, is asked for 512, is asked for 513, is asked for 517, is asked for 519, is asked for 520, is asked for 522, is asked for 523, is asked for 524, is asked for 525, is a .. is asked for 746, is asked for 748, is asked for 749, is asked for 750, is asked for 751, is asked for 752, is asked for 753, is asked for 754, is asked for 755, waits for all, 0 refused, 2851 uploads (3206 characters, 06f5e88e)
+ranges	long session: frame 899	114 moved 46ce440b: 1 free; 2 free; .. 127 free
+books	long session: frame 899	meshes 0 holders 0 seats 128 placed 0 held 8008576 host 8008576 parked 0 live 0i 0* 0* 0 0; epoch 983; reclaim epoch 526; lod epoch 49; acquired 410; freed 524; welded 294; no normals 52; unshared -2520240; dynamic uploads 58; dynamic bytes 1197548
+answers	long session: frame 900	0 refused, 2853 uploads
+ranges	long session: frame 900	113.7 refs 1 Static at 0+847 runs 0+18 keys 1 box 249,0,0..672,4,2@460.5,2,1r211.51 bytes 6980a027 sig 2ee3170787a29884 device same
+books	long session: frame 900	meshes 1 holders 1 seats 128 placed 40692 held 8008576 host 8008576 parked 0 live 18i 847* 0* 0 0; epoch 1; acquired 1; welded 1; unshared 40656
+answers	long session: frame 1199	is asked for 759, is asked for 760, is asked for 763, is asked for 764, is asked for 765, is asked for 769, is asked for 771, is asked for 774, is asked for 775, is asked for 777, is asked for 778, is asked for 779, is asked for 781, is asked for 783, is asked for 784, is asked for 790, is asked for 792, is asked for 793, is asked for 795, is asked for 797, is asked for 798, is asked for 802, is a ..  for 993, is asked for 996, is asked for 997, is asked for 998, is asked for 999, is asked for 1001, is asked for 1002, is asked for 1003, is asked for 1004, is asked for 1006, 0 refused, 3749 uploads (2368 characters, f81d116f)
+ranges	long session: frame 1199	116 moved cc59ad0f: 1.22 refs 1 Static at 28004+340 runs 438+18 456+9 465+3 charted offered box -1,-2,-3..1048,2,3@523.5,0,0r524.51 bytes 69799e45 sig 637e617274656018 device same; 2.26 refs 1 Static at 15969+64 runs 9732+294 10614+144 10758+84 keys 1 box 0,0,23..7,7,23@3.5,3.5,23r4.9497 bytes 8188a095 sig 53ed64874cb25c75 device same; .. 128.9 refs 1 Static at 22479+819 runs 11418+18 keys 2 box 245,0,0..654,4,2@449.5,2,1r204.51 bytes 52613632 sig f837963204c51169 device same
+books	long session: frame 1199	meshes 116 holders 120 seats 128 placed 2109536 held 8008576 host 8008576 parked 1 live 10116i 39190* 2737* 0 0; epoch 744; reclaim epoch 291; lod epoch 45; acquired 407; freed 292; welded 297; no normals 55; unshared 2145332; dynamic uploads 64; dynamic bytes 1229644
+answers	long session: frame 1499	is asked for 1008, is asked for 1009, is asked for 1012, is asked for 1014, is asked for 1016, is asked for 1017, is asked for 1019, is asked for 1020, is asked for 1023, is asked for 1024, is asked for 1025, is asked for 1026, is asked for 1027, is asked for 1028, is asked for 1029, is asked for 1031, is asked for 1032, is asked for 1033, is asked for 1034, is asked for 1035, is asked for 1036, i .. 1244, is asked for 1245, is asked for 1246, is asked for 1248, is asked for 1249, is asked for 1250, is asked for 1251, is asked for 1252, is asked for 1253, is asked for 1254, 0 refused, 4806 uploads (3234 characters, e32f5981)
+ranges	long session: frame 1499	120 moved cb29fa8a: 1.29 refs 1 Static at 59196+304 runs 3303+18 keys 1 box 300,0,0..451.5,4,2@375.75,2,1r75.783 bytes efb76875 sig c2cfddbdd7c512a1 device same; 2.32 refs 1 Static at 49626+4 runs 11520+18 keys 1 box 0,0,0..1.5,4,2@0.75,2,1r2.3585 bytes 4e96b765 sig 8eb8083f5b313e54 device same; .. 128.10 refs 1 Static at 32675+644 runs 5556+18 keys 1 box 1458,1459,1460..1467,1468,1469@1462.5,1463.5,1464.5r7.7942 bytes 80d213e7 sig a0000004c7889 device same
+books	long session: frame 1499	meshes 117 holders 120 seats 128 placed 2240900 held 8008576 host 8008576 parked 2 live 6894i 41008* 3178* 0 0; epoch 903; reclaim epoch 426; lod epoch 48; acquired 428; freed 427; welded 305; no normals 57; unshared 57348; dynamic uploads 69; dynamic bytes 1295676
+answers	long session: frame 1799	is asked for 1255, is asked for 1257, is asked for 1258, is asked for 1259, is asked for 1260, is asked for 1262, is asked for 1266, is asked for 1267, is asked for 1269, is asked for 1271, is asked for 1272, is asked for 1276, is asked for 1277, is asked for 1280, is asked for 1282, is asked for 1283, is asked for 1284, is asked for 1288, is asked for 1289, is asked for 1291, is asked for 1292, i .. for 1496, is asked for 1497, is asked for 1498, is asked for 1499, is asked for 1500, is asked for 1502, is asked for 1506, is asked for 1507, is asked for 1509, waits for all, 0 refused, 5764 uploads (3059 characters, 006b3413)
+ranges	long session: frame 1799	117 moved 64a7bccd: 1 free; 2 free; .. 128 free
+books	long session: frame 1799	meshes 0 holders 0 seats 128 placed 0 held 8008576 host 8008576 parked 0 live 0i 0* 0* 0 0; epoch 963; reclaim epoch 517; lod epoch 50; acquired 398; freed 515; welded 296; no normals 61; unshared -2243336; dynamic uploads 58; dynamic bytes 1192908
+answers	long session: frame 1800	0 refused, 5766 uploads
+ranges	long session: frame 1800	29.15 refs 1 Static at 402+249 runs 30+18 keys 1 box 35,0,0..159,4,2@97,2,1r62.04 bytes 0632ee84 sig f0000004c8382 device same; 82.12 refs 1 Static at 0+402 runs 0+18 18+9 27+3 charted offered box -1,-2,-3..1314,2,3@656.5,0,0r657.51 bytes d736446f sig 6364617274656122 device same; 104.7 refs 1 Static at 651+798 runs 48+18 keys 1 box 242,0,0..640.5,4,2@441.25,2,1r199.26 bytes 714344a6 sig 831015611ea537d device same
+books	long session: frame 1800	meshes 3 holders 3 seats 128 placed 69684 held 8008576 host 8008576 parked 0 live 66i 1449* 0* 0 0; epoch 3; acquired 3; welded 2; unshared 69552
+answers	long session: frame 2099	is asked for 1511, is asked for 1512, is asked for 1513, is asked for 1516, is asked for 1519, is asked for 1522, is asked for 1523, is asked for 1524, is asked for 1525, is asked for 1526, is asked for 1530, is asked for 1533, is asked for 1534, is asked for 1541, is asked for 1543, is asked for 1544, is asked for 1546, is asked for 1548, is asked for 1554, is asked for 1555, is asked for 1556, i .. 1745, is asked for 1746, is asked for 1748, is asked for 1749, is asked for 1750, is asked for 1751, is asked for 1752, is asked for 1753, is asked for 1754, is asked for 1756, 0 refused, 6674 uploads (2721 characters, 6178c24b)
+ranges	long session: frame 2099	115 moved a9ff5ab5: 1.35 refs 1 Static at 19287+630 runs 4770+18 4476+9 4485+3 charted offered box -1,-2,-3..1218,2,3@608.5,0,0r609.51 bytes 59207673 sig 634b6172746560c2 device same; 2.36 refs 1 Static at 52337+64 runs 3948+294 10167+144 10311+84 keys 1 box 0,0,69..7,7,69@3.5,3.5,69r4.9497 bytes db3046ed sig d43b34039aaa23cd device same; .. 128.14 refs 1 Skinned at 5974+711 runs 2448+18 keys 1 box 101,0,0..456,4,2@278.5,2,1r177.51 bytes ddfbc1df sig 86ba12dac5183a49 device same
+books	long session: frame 2099	meshes 115 holders 121 seats 128 placed 2629336 held 8008576 host 8008576 parked 4 live 8298i 40626* 9050* 0 0; epoch 796; reclaim epoch 315; lod epoch 46; acquired 431; freed 319; welded 335; no normals 52; unshared 2713480; dynamic uploads 55; dynamic bytes 1215320
+answers	long session: frame 2399	is asked for 1758, is asked for 1759, is asked for 1760, is asked for 1764, is asked for 1765, is asked for 1766, is asked for 1767, is asked for 1768, is asked for 1769, is asked for 1770, is asked for 1771, is asked for 1772, is asked for 1773, is asked for 1774, is asked for 1775, is asked for 1777, is asked for 1779, is asked for 1781, is asked for 1782, is asked for 1784, is asked for 1785, i .. 1991, is asked for 1993, is asked for 1994, is asked for 1996, is asked for 1997, is asked for 2001, is asked for 2002, is asked for 2003, is asked for 2005, is asked for 2006, 0 refused, 7624 uploads (2892 characters, 52ae77fe)
+ranges	long session: frame 2399	120 moved ef7cd72c: 1.37 refs 1 Static at 5655+550 runs 4770+18 102+9 5619+3 charted offered box -1,-2,-3..1078,2,3@538.5,0,0r539.51 bytes cd833fdd sig 634d617274656036 device same; 2.39 refs 1 Static at 56343+102 runs 8112+18 keys 1 box 14,0,0..64.5,4,2@39.25,2,1r25.349 bytes 5b805017 sig 281e6f8bde18cb53 device same; .. 128.16 refs 1 Static at 11104+60 runs 5562+18 keys 1 box 8,0,0..37.5,4,2@22.75,2,1r14.818 bytes f028a2cf sig f70ca5609bf7db51 device same
+books	long session: frame 2399	meshes 116 holders 119 seats 128 placed 2412156 held 8008576 host 8008576 parked 3 live 9096i 38634* 7044* 0 0; epoch 819; reclaim epoch 389; lod epoch 42; acquired 389; freed 388; welded 291; no normals 48; unshared -357688; dynamic uploads 53; dynamic bytes 1052108
+answers	long session: frame 2699	is asked for 2007, is asked for 2009, is asked for 2011, is asked for 2012, is asked for 2013, is asked for 2015, is asked for 2018, is asked for 2020, is asked for 2021, is asked for 2022, is asked for 2023, is asked for 2026, is asked for 2027, is asked for 2028, is asked for 2029, is asked for 2031, is asked for 2033, is asked for 2034, is asked for 2035, is asked for 2036, is asked for 2037, i .. for 2256, is asked for 2257, is asked for 2258, is asked for 2259, is asked for 2260, is asked for 2261, is asked for 2263, is asked for 2265, is asked for 2266, waits for all, 0 refused, 8627 uploads (3116 characters, e3986e81)
+ranges	long session: frame 2699	116 moved 80613593: 1 free; 2 free; .. 128 free
+books	long session: frame 2699	meshes 0 holders 0 seats 128 placed 0 held 8008576 host 8008576 parked 0 live 0i 0* 0* 0 0; epoch 985; reclaim epoch 526; lod epoch 55; acquired 407; freed 523; welded 299; no normals 60; unshared -2425344; dynamic uploads 62; dynamic bytes 1056692
+answers	long session: frame 2700	is asked for 2266, 0 refused, 8629 uploads
+ranges	long session: frame 2700	-
+books	long session: frame 2700	meshes 0 holders 0 seats 128 placed 38328 held 8008576 host 8008576 parked 2 live 0i 0* 0* 0 0; epoch 4; acquired 2; freed 2; no normals 1
+answers	long session: frame 2999	is asked for 2267, is asked for 2268, is asked for 2269, is asked for 2272, is asked for 2273, is asked for 2275, is asked for 2276, is asked for 2278, is asked for 2280, is asked for 2281, is asked for 2283, is asked for 2284, is asked for 2287, is asked for 2288, is asked for 2290, is asked for 2291, is asked for 2292, is asked for 2294, is asked for 2296, is asked for 2301, is asked for 2303, i .. 2503, is asked for 2504, is asked for 2505, is asked for 2510, is asked for 2511, is asked for 2512, is asked for 2513, is asked for 2514, is asked for 2515, is asked for 2516, 0 refused, 9523 uploads (2683 characters, a63ef0e5)
+ranges	long session: frame 2999	117 moved 09d2d49a: 1.44 refs 1 Static at 47807+64 runs 13752+294 1008+144 4044+84 keys 1 box 0,0,267..7,7,267@3.5,3.5,267r4.9497 bytes d720052f sig 7213b8c2c686c325 device same; 2.42 refs 1 Static at 23802+662 runs 6756+18 keys 2 box 94,0,0..424.5,4,2@259.25,2,1r165.27 bytes 4757a69f sig fcc743a03b0073a5 device same; .. 128.22 refs 1 Static at 15635+669 runs 1608+18 keys 1 box 95,0,0..429,4,2@262,2,1r167.01 bytes 620f5f44 sig 2cd0f1c949691198 device same
+books	long session: frame 2999	meshes 117 holders 119 seats 128 placed 2247460 held 8008576 host 8008576 parked 9 live 12846i 36330* 4694* 0 0; epoch 738; reclaim epoch 283; lod epoch 41; acquired 407; freed 290; welded 300; no normals 50; unshared 2104216; dynamic uploads 50; dynamic bytes 989248
+answers	long session: all let go	is asked for 2517
+ranges	long session: all let go	117 moved 2affa224: 1 free; 2 free; .. 128 free
+books	long session: all let go	meshes 0 holders 0 seats 128 placed 2088724 held 8008576 host 8008576 parked 117 live 0i 0* 0* 0 0; epoch 117; reclaim epoch 9; freed 117; unshared -2104216

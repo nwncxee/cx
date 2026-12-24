@@ -1,3 +1,4 @@
+pub mod arena;
 pub mod assets;
 pub mod async_jobs;
 pub mod bake_cache;
@@ -18,7 +19,6 @@ pub mod frame_dispatch;
 pub mod frame_fill;
 pub mod hit_grid;
 pub mod lightmap_pack;
-pub mod mesh_arena;
 pub mod leafcut;
 pub mod mesh_bvh;
 pub mod model_cache;

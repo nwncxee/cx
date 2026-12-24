@@ -144,6 +144,8 @@ internal static unsafe partial class MeshChart
     {
         internal long Key;
         internal ulong Sig;
+        /// <summary>The arena range it was read from.</summary>
+        internal int Range;
         internal ulong AreaEpoch;
         internal ulong Content;
         internal int IdxCount, VertCount;
@@ -219,10 +221,11 @@ internal static unsafe partial class MeshChart
         log.Info($"MeshChart: {Workers} worker(s) up -- static meshes are charted as they enrol while lightmap.enabled is on");
     }
 
-    internal static long KeyOf(int slot, int item) => SlotJobTable<Job, Entry>.KeyOf(slot, item);
+    internal static long KeyOf(int slot, int item) => SlotJobTable<Job, Entry>.KeyOf(slot, slot == DbSlot ? CX.Alloy.Db.MeshArena.SeatOf(item) : item);
 
-    /// <summary>The slot half of a mesh's chart key, shared by every scene-DB mesh: the item half is the ARENA
-    /// RANGE, an identity the arena already dedups by content, so one range is one distinct mesh and two
+    /// <summary>The slot half of a mesh's chart key, shared by every scene-DB mesh: the item half is the SEAT of its
+    /// arena range, so a seat's next mesh takes the entry of the one before (<see cref="Current"/> tells them apart). The
+    /// range is an identity the arena already dedups by content, so one range is one distinct mesh and two
     /// instances of it share a chart. Negative, so it can never collide with a real VDO slot index.</summary>
     internal const int DbSlot = -1;
 
@@ -260,7 +263,7 @@ internal static unsafe partial class MeshChart
         ulong sig = CX.Alloy.Db.MeshArena.Sig(content, gen);
         if (!Wanted(DbSlot, range, ni, sig, out _)) return false;
         Job j = _jobs.Rent();
-        j.Key = KeyOf(DbSlot, range); j.Sig = sig;
+        j.Key = KeyOf(DbSlot, range); j.Range = range; j.Sig = sig;
         j.AreaEpoch = AreaClock.Epoch;
         j.IdxCount = ni; j.HasNrm = true; j.HasUv = true; j.HasPacked = true; j.Format = fmt;
         j.Refused = Refusal.None; j.Hit = false; j.Stale = false;
@@ -527,7 +530,7 @@ internal static unsafe partial class MeshChart
     {
         if (!_table.TryGetValue(j.Key, out Entry claim) || claim.Sig != j.Sig || claim.Done) return;
         _table.Remove(j.Key);
-        CX.Alloy.Db.MeshArena.ReturnBakeOffer((int)(uint)j.Key, j.Sig);
+        CX.Alloy.Db.MeshArena.ReturnBakeOffer(j.Range, j.Sig);
         _epoch++;
     }
 
@@ -649,8 +652,8 @@ internal static unsafe partial class MeshChart
     internal static int RangeOf(int slot, int item)
         => _table.TryGetValue(KeyOf(slot, item), out Entry e) && e.Done && e.Refused == Refusal.None ? e.Range : -1;
 
-    /// <summary>Is a DB entry's chart still of the mesh its arena range holds? The key is the range INDEX, and an
-    /// area hop recycles indices: until the new tenant is re-offered, the old entry would hand its draws the
+    /// <summary>Is a DB entry's chart still of the mesh its arena range holds? The key is the range's SEAT, and an
+    /// area hop recycles seats: until the new tenant is re-offered, the old entry would hand its draws the
     /// previous tenant's charted geometry -- a whole roof drawn from another tile's mesh, lightmap on only.</summary>
     private static bool Current(int slot, int item, in Entry e)
         => slot != DbSlot || e.Sig == CX.Alloy.Db.MeshArena.SigOf(item);

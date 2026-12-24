@@ -67,6 +67,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod air;
+pub mod arena;
 pub mod bloom;
 pub mod caster;
 pub mod caster_gather;

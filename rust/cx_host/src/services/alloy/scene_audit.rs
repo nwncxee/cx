@@ -12,6 +12,9 @@ extern crate alloc;
 use alloc::format;
 use alloc::vec::Vec;
 
+use core::sync::atomic::{AtomicPtr, Ordering::{Acquire, Release}};
+
+use cx_core::alloy::db::arena::shared::Head;
 use cx_core::alloy::db::db_table::GEN_MASK;
 use cx_core::alloy::db::scene_columns::{COLUMNS, Names, SceneTable};
 use cx_core::graphics::tex_slots::shared::Shared;
@@ -26,6 +29,28 @@ pub const AUDIT_SHARE: usize = 64;
 
 /// What a table holds, as [`SceneTable`] numbers them.
 const RECORDS: [&str; 6] = ["scene", "object", "part", "camera", "tile", "light"];
+
+/// What the mesh arena lends, null while there is none: its owner is in a crate above this one.
+static ARENA: AtomicPtr<Head> = AtomicPtr::new(core::ptr::null_mut());
+
+/// The process's arena has been made, and lends `head`.
+pub fn arena_lends(head: &'static Head) {
+    ARENA.store(core::ptr::from_ref(head).cast_mut(), Release);
+}
+
+fn arena() -> Option<&'static Head> {
+    // SAFETY: null, or a `&'static Head` that `arena_lends` was given; it is only ever shared.
+    unsafe { ARENA.load(Acquire).as_ref() }
+}
+
+/// Whoever an id may name, for one step.
+#[derive(Clone, Copy)]
+struct Homes<'a> {
+    tables: &'a [*mut SceneRows; 6],
+    textures: &'a Shared,
+    /// Without one no range is asked after.
+    ranges: Option<&'a Head>,
+}
 
 struct Named {
     at: *const u32,
@@ -58,8 +83,9 @@ impl SceneAudit {
     /// Walks one share of the rows, and closes the pass after the last. Nothing is allocated but for a line `say` gets.
     ///
     /// # Safety
-    /// On the game thread; `tables` are live.
-    unsafe fn step(&mut self, tables: &[*mut SceneRows; 6], textures: &Shared, say: impl FnMut(&str)) {
+    /// On the game thread; the tables are live.
+    unsafe fn step(&mut self, homes: Homes<'_>, say: impl FnMut(&str)) {
+        let Homes { tables, textures, ranges } = homes;
         let share = |high: usize, k: usize| high * k / AUDIT_SHARE;
         for (c, found) in self.named.iter().zip(&mut self.found) {
             // SAFETY: the caller's; nothing below changes a table.
@@ -68,6 +94,7 @@ impl SceneAudit {
                 // SAFETY: as above.
                 Names::Records(t) => unsafe { &*tables[t as usize] }.valid(id),
                 Names::Textures => textures.names(id),
+                Names::Ranges => id == u32::MAX || ranges.is_none_or(|r| r.names(id)),
             };
             for i in share(rows.high(), self.turn).max(1)..share(rows.high(), self.turn + 1) {
                 if rows.live_at(i) {
@@ -118,7 +145,7 @@ impl SceneState {
         // SAFETY: the caller's; the audit lives as long as the process.
         let all = unsafe { &mut *self.audit };
         // SAFETY: the caller's.
-        unsafe { all.step(&self.tables, textures::lent(), global_always) };
+        unsafe { all.step(Homes { tables: &self.tables, textures: textures::lent(), ranges: arena() }, global_always) };
         all.passes
     }
 
@@ -137,6 +164,7 @@ impl SceneState {
 
 #[cfg(test)]
 mod tests {
+    use cx_core::alloy::db::arena::shared as arena;
     use cx_core::graphics::tex_slots::TexSlots;
 
     use super::*;
@@ -164,7 +192,7 @@ mod tests {
             for pass in 1..=2 {
                 for k in 0..AUDIT_SHARE {
                     assert_eq!(audit.passes, pass - 1, "closed early, at share {k}");
-                    audit.step(&tables, textures.lent(), |line| panic!("{line}"));
+                    audit.step(Homes { tables: &tables, textures: textures.lent(), ranges: None }, |line| panic!("{line}"));
                 }
                 // 66 rows hold it and every other one of those is dead itself; the one past the bound is not asked
                 assert_eq!((audit.passes, audit.last[0], audit.found[0]), (pass, 33, 0));
@@ -194,7 +222,7 @@ mod tests {
             let mut audit = SceneAudit { named, turn: 0, found: alloc::vec![0], last: alloc::vec![0], passes: 0, said: [false; 6] };
             let mut pass = |t: &TexSlots| {
                 for _ in 0..AUDIT_SHARE {
-                    audit.step(&tables, t.lent(), |line| panic!("{line}"));
+                    audit.step(Homes { tables: &tables, textures: t.lent(), ranges: None }, |line| panic!("{line}"));
                 }
                 audit.last[0]
             };
@@ -203,6 +231,41 @@ mod tests {
             assert_eq!(pass(&textures), 3);
             textures.acquire(&[u16::from(b'c')], 0, 0, false, 0);
             assert_eq!(pass(&textures), 3);
+            for t in tables {
+                SceneRows::drop_loose(t);
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_that_keeps_a_range_past_its_mesh_is_found() {
+        let tables: [*mut SceneRows; 6] = core::array::from_fn(|_| SceneRows::loose(8));
+        let (textures, ranges) = (TexSlots::new(), arena::Shared::default());
+        let tenant = |generation: u32| {
+            let id = 5 | generation << 20;
+            ranges.row_made(5).write(&arena::Seen { id, ..Default::default() });
+            id
+        };
+        // SAFETY: as in the first test.
+        unsafe {
+            let parts = tables[SceneTable::Parts as usize];
+            for _ in 1..=4 {
+                (*parts).alloc();
+            }
+            let first = tenant(0);
+            // one with no mesh, one never written, two that draw the first tenant
+            let ids = [0, u32::MAX, 0, first, first, 0, 0, 0];
+            let named = alloc::vec![Named { at: ids.as_ptr(), of: SceneTable::Parts, per_row: 1, names: Names::Ranges }];
+            let mut audit = SceneAudit { named, turn: 0, found: alloc::vec![0], last: alloc::vec![0], passes: 0, said: [false; 6] };
+            let mut pass = |ranges| {
+                for _ in 0..AUDIT_SHARE {
+                    audit.step(Homes { tables: &tables, textures: textures.lent(), ranges }, |line| panic!("{line}"));
+                }
+                audit.last[0]
+            };
+            assert_eq!(pass(Some(&*ranges)), 0);
+            tenant(1);
+            assert_eq!((pass(Some(&*ranges)), pass(None)), (2, 0));
             for t in tables {
                 SceneRows::drop_loose(t);
             }
@@ -222,7 +285,7 @@ mod tests {
             let mut pass = || {
                 let had = lines.len();
                 for _ in 0..AUDIT_SHARE {
-                    audit.step(&tables, textures.lent(), |line| lines.push(alloc::string::String::from(line)));
+                    audit.step(Homes { tables: &tables, textures: textures.lent(), ranges: None }, |line| lines.push(alloc::string::String::from(line)));
                 }
                 lines[had..].join("|")
             };

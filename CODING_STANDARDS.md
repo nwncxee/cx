@@ -80,9 +80,7 @@ The rules every change to `managed/` follows. **New code is Rust-only (`rust/`) 
   `rust/cx_vk/src/device/{sync,latency,present}.rs`.
 - **The device is the backend's (CX0005).** A `cxrs_vk_*` export -- the Rust backend's C ABI, which is how every
   Vulkan, VMA and FidelityFX call leaves managed code -- called outside `managed/Graphics/` is refused: record the
-  work on the seam (`managed/Rhi/`). VMA's virtual blocks (`cxrs_vk_tc_vblock_*`) touch no device, so the family
-  is the one exception, in the files CX0005's `Allowed` names -- the mesh arena, which places meshes in a number
-  line. The seam's types are data, not calls, and are free anywhere.
+  work on the seam (`managed/Rhi/`). The seam's types are data, not calls, and are free anywhere.
 - **The world's depth is reversed (CX0006).** A world pass tests `WorldDepth.Nearer` or `NearerOrEqual` and clears
   to `WorldDepth.Clear`. GL's less and less-or-equal tests, a clear to a literal 1 and a depth test that names no
   comparison are refused outside the backend; the casters, shadow cascades and the GUI keep GL's depth through

@@ -40,9 +40,9 @@ public static partial class MeshArena
 
     /// <summary>A static mesh of <paramref name="nv"/> vertices keyed by <paramref name="content"/>, every vertex the same.</summary>
     private static int Mesh(ulong content, int nv, float[] verts)
-        => AcquireRaw(content, Fmt.Static, nv, verts.AsSpan(0, nv * StrideOf[(int)Fmt.Static]), Tri, 3, null, 0, null, 0, Vector3.Zero, Vector3.One);
+        => AcquireRaw(content, Fmt.Static, nv, verts.AsSpan(0, nv * StrideOf(Fmt.Static)), Tri, 3, null, 0, null, 0, Vector3.Zero, Vector3.One);
 
-    private static float[] Verts(int nv) => new float[nv * StrideOf[(int)Fmt.Static]];
+    private static float[] Verts(int nv) => new float[nv * StrideOf(Fmt.Static)];
 
     /// <summary>V1: B's gap takes D, A and C stay put; a mesh larger than any gap goes after C. The three
     /// 1000-vertex meshes land at 0, 1000 and 2000, so B's gap is at 1000 and the tail starts at 3000.</summary>
@@ -190,16 +190,16 @@ public static partial class MeshArena
                 Indices = [0, 1, 2],
             };
             int fail1 = Acquire(big);
-            int secAfter1 = _refusedBy[(int)Refusal.Section];
-            int againAfter1 = _refusedBy[(int)Refusal.Again];
+            int secAfter1 = RefusedForCheck(Refusal.Section);
+            int againAfter1 = RefusedForCheck(Refusal.Again);
             // An unrelated small range fits into the remaining 4 vertices and bumps Epoch, NOT ReclaimEpoch.
             int tiny = Mesh(0xE378_0003, 4, v);
             check.Expect(tiny > 0 && ReclaimEpoch == re0,
                          "ReclaimEpochGating: unrelated acquire advanced ReclaimEpoch");
             int fail2 = Acquire(big);
             check.Expect(fail1 < 0 && fail2 < 0
-                         && _refusedBy[(int)Refusal.Section] == secAfter1
-                         && _refusedBy[(int)Refusal.Again] == againAfter1 + 1,
+                         && RefusedForCheck(Refusal.Section) == secAfter1
+                         && RefusedForCheck(Refusal.Again) == againAfter1 + 1,
                          "ReclaimEpochGating: refused mesh re-hashed instead of returning Again after unrelated acquire");
             Release(b);
             ReclaimAtEdge();
