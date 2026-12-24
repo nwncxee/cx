@@ -39,4 +39,25 @@ public sealed unsafe partial class AlloyRenderer
         finally { UiScene.Spent(); }
         log.Info(check.Ok ? "AlloyRenderer.SceneWaitSelfCheck: passed" : "AlloyRenderer.SceneWaitSelfCheck: FAILED");
     }
+
+    // Given a frame whose scene targets wait for room
+    // When it is recorded
+    // Then it ends well after the shadows, before the lightmap and the first pass that draws into those targets
+    private static void OracleSceneWaits(OracleRun r)
+    {
+        using UniformPins pins = OraclePins(r, OracleStates[0]);
+        // a colour state of the frame's own: the pinned one holds buffers of the harness's
+        pins.Hold(_vkc, v => _vkc = v, new VkColourState { Dev = r.Vk });
+        r.To.Check.Expect(VkEnsure(r.Vk, OracleW, OracleH, r.Log), "precondition: the colour bracket stands");
+        (_vkc.TargetTries, _vkc.TargetsAt) = (1, long.MaxValue);
+        int* display = stackalloc int[4] { 0, 0, OracleW, OracleH };
+        Matrix4x4 vp = r.Vp;
+        var rec = default(VulkanFrame.RecordPhaseTicks);
+        r.Cl.Reset();
+        bool ok = VkRecordFrame(r.Vk, r.Cl, default, in vp, in vp, in r.View, in r.Proj, r.Viewport, display, OracleNear, OracleFar,
+                                lightingOn: true, perspective: true, groups: 0, r.Log, ref rec);
+        r.To.Check.Expect(ok, "a frame whose scene targets wait for room ends Alloy");
+        r.To.Check.Expect(rec.Shadow > 0 && rec.Lightmap == 0, $"a frame draws into scene targets it does not have (shadow {rec.Shadow}, lightmap {rec.Lightmap} ticks)");
+        r.Cl.Reset();
+    }
 }

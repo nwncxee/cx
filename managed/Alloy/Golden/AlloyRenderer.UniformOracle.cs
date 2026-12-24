@@ -102,6 +102,7 @@ public sealed unsafe partial class AlloyRenderer
             OracleEffects(r);
             OracleSurfaces(r);
             OracleHosted(r);
+            OracleSceneWaits(r);
             to.Say("unset", "members no recorded state fills", string.Join(' ', to.NeverSet));
         }
         finally { RustHost.ProgTaker = null; }
