@@ -15,7 +15,7 @@ use core::ffi::{c_char, CStr};
 use core::fmt::Write;
 
 use cx_core::graphics::vk::backend::{
-    vk_compute_heap_limits, vk_has_lazy_memory, vk_is_unified_memory, vk_pick_low_latency, HeapLimitResult,
+    vk_compute_heap_limits, vk_has_lazy_memory, vk_host_shares_device, vk_is_unified_memory, vk_pick_low_latency, HeapLimitResult,
 };
 use cx_core::graphics::vk::sync::{pick_async_family, pick_transfer_family};
 use cx_host::runtime::log::global_always;
@@ -667,8 +667,10 @@ fn build(
 
     let types = (memory.memory_type_count as usize).min(vk::MAX_MEMORY_TYPES);
     let mut type_flags = [0u32; vk::MAX_MEMORY_TYPES];
+    let mut type_heaps = [(0u32, 0u32); vk::MAX_MEMORY_TYPES];
     for (i, t) in memory.memory_types[..types].iter().enumerate() {
         type_flags[i] = t.property_flags.as_raw();
+        type_heaps[i] = (t.property_flags.as_raw(), t.heap_index);
     }
     props.lazy_memory = vk_has_lazy_memory(&type_flags[..types]);
     props.mesh_refusal = probe::mesh_why(mesh_asked, mesh_ext, mesh);
@@ -689,7 +691,7 @@ fn build(
         device_fault: u8::from(has_fault),
         debug_utils: u8::from(inst.debug_utils),
         scalar_blocks: u8::from(on(on12.scalar_block_layout)),
-        _pad: 0,
+        host_shares_device: u8::from(vk_host_shares_device(&type_heaps[..types], &heap_flags[..heaps])),
     };
     let mesh_stages =
         if mesh { (vk::PipelineStageFlags2::TASK_SHADER_EXT | vk::PipelineStageFlags2::MESH_SHADER_EXT).as_raw() } else { 0 };

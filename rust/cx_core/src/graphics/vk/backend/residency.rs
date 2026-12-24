@@ -196,6 +196,53 @@ pub fn vk_is_unified_memory(type_flags: &[u32]) -> bool {
     true
 }
 
+/// The memory type `ty` (property flags, heap index) takes no room outside the device-local heaps that the CPU could use:
+/// it is on one, or the CPU cannot see it.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> ((ty.0 & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0 ==>
+            ((ty.1 as int) < heap_flags@.len() && (heap_flags@[ty.1 as int] & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0)),
+))]
+const fn host_type_on_device(ty: (u32, u32), heap_flags: &[u32]) -> bool {
+    (ty.0 & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) == 0
+        || ((ty.1 as usize) < heap_flags.len() && (heap_flags[ty.1 as usize] & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0)
+}
+
+/// True when all memory the CPU can see sits on the device-local heaps, `types` being each type's property flags and heap:
+/// a readback then takes its room from the heap the textures fill (`VkBackend.HostSharesDevice`). A type only the GPU sees
+/// says nothing about it.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> (forall|i: int| 0 <= i < types@.len() ==>
+            ((types@[i].0 & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0 ==>
+                ((types@[i].1 as int) < heap_flags@.len()
+                    && (heap_flags@[types@[i].1 as int] & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0))),
+))]
+pub fn vk_host_shares_device(types: &[(u32, u32)], heap_flags: &[u32]) -> bool {
+    let n = types.len();
+    let mut i: usize = 0;
+    while i < n {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                i <= n,
+                n == types.len(),
+                forall|k: int| 0 <= k < i as int ==>
+                    ((types@[k].0 & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0 ==>
+                        ((types@[k].1 as int) < heap_flags@.len()
+                            && (heap_flags@[types@[k].1 as int] & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0)),
+            ]);
+            verus_builtin::decreases(n - i);
+        });
+        if !host_type_on_device(types[i], heap_flags) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// True when any memory type supports `VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT`
 /// (`VkBackend.HasLazyMemory`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>

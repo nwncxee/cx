@@ -41,7 +41,7 @@ internal static partial class GpuGolden
             VkTextures.Forget(loose);
             VkTextures.DeviceForCheck(null);
         }
-        if (vk.UnifiedMemory) FullHeapEvicts(check, log);
+        if (vk.HostSharesDevice) FullHeapEvicts(check, log);
         if (!check.Ok) suite.Ok = false;
         log.Info(check.Ok ? "GpuGolden.EvictFound: passed" : "GpuGolden.EvictFound: FAILED");
     }

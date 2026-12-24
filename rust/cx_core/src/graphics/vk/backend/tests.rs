@@ -271,3 +271,17 @@ fn transfer_copy_readback_and_ffx() {
     assert!(vk_dof_params_valid(1.0, 2.0, 10.0, 0.1, 100.0));
     assert!(!vk_dof_params_valid(-1.0, 2.0, 10.0, 0.1, 100.0));
 }
+
+/// Oracle: heaps and types laid out by hand after real devices.
+#[test]
+fn a_readback_shares_the_heap_when_no_cpu_visible_memory_is_elsewhere() {
+    const GPU: u32 = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    const CPU: u32 = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    const LOCAL: u32 = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+    assert!(vk_host_shares_device(&[(GPU | CPU, 0)], &[LOCAL]), "one heap, all of it visible");
+    assert!(vk_host_shares_device(&[(GPU, 0), (GPU | CPU, 0)], &[LOCAL]), "one heap with a type only the GPU sees");
+    assert!(vk_host_shares_device(&[(GPU, 0), (CPU, 0)], &[LOCAL]), "the heap counts, not the type's own flag");
+    assert!(!vk_host_shares_device(&[(GPU, 0), (CPU, 1)], &[LOCAL, 0]), "a card with system RAM beside it");
+    assert!(!vk_host_shares_device(&[(GPU | CPU, 0), (CPU, 1)], &[LOCAL, 0]), "a card whose own memory is all visible");
+    assert!(!vk_host_shares_device(&[(CPU, 1)], &[LOCAL]), "a heap the device does not list is not its own");
+}

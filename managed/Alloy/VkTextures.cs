@@ -37,8 +37,8 @@ internal static class VkTextures
         public readonly List<byte[]?[]> EvictTexels = new();
         /// <summary>An eviction is running.</summary>
         public bool Evicting;
-        /// <summary>A device with a single heap: a <see cref="SpareReadback"/> held since it had room, for a heap so full
-        /// that no readback fits; null on any other, whose readbacks sit in system RAM.</summary>
+        /// <summary>A device whose readbacks share the textures' heap: a <see cref="SpareReadback"/> held since it had room,
+        /// for a heap so full that no readback fits; null on any other, whose readbacks sit in system RAM.</summary>
         public BufferId Spare;
         /// <summary>The most one readback asks for: no limit but in a golden.</summary>
         public long ReadbackMost = long.MaxValue;
@@ -162,7 +162,7 @@ internal static class VkTextures
         _s = new VkTexState { Dev = vk };
         if (vk == null) return;
         vk.Residents = _s;
-        if (vk.UnifiedMemory) _s.Spare = vk.CreateReadback(SpareReadback, SpareReadback, "spare eviction readback", out _);
+        if (vk.HostSharesDevice) _s.Spare = vk.CreateReadback(SpareReadback, SpareReadback, "spare eviction readback", out _);
     }
 
     /// <summary>A new Vulkan image for owned name <paramref name="gl"/>, replacing whatever the name held.</summary>
@@ -259,7 +259,7 @@ internal static class VkTextures
     /// heap leaves, and a row of the widest texture if that is more.</summary>
     private const long LeastReadback = 64 << 10;
 
-    /// <summary>Bytes of the readback a device with a single heap keeps for evictions: room for a row of any texture.</summary>
+    /// <summary>Bytes of the readback a device whose readbacks share the textures' heap keeps for evictions: room for a row of any texture.</summary>
     private const long SpareReadback = 1 << 20;
 
     /// <summary>Free about <paramref name="bytes"/> of idle mirrors, least recently drawn first. Victim selection

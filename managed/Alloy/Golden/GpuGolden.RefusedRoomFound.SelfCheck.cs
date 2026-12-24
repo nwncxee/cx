@@ -90,7 +90,7 @@ internal static partial class GpuGolden
         var ear = new ExtenderLog { Tap = lines.Add };
         var scene = new AlloyRenderer.VkTargetsFixture(dev);
         bool ok = scene.Ask(SceneSide, SceneSide, ear);
-        if (!dev.UnifiedMemory)
+        if (!dev.HostSharesDevice)
         {
             check.Expect(ok && scene.Whole && dev.InSystemRam(scene.DepthCopy),
                          $"scene targets: on a full card they did not all land in system RAM (whole {scene.Whole}), so a resolution change ends Alloy");

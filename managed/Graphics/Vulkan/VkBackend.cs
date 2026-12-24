@@ -196,6 +196,10 @@ internal sealed unsafe partial class VkBackend : IDevice
     /// <summary>Every device-local memory type is also host-visible: an integrated GPU, whose one heap is system RAM.</summary>
     internal bool UnifiedMemory => _feat.UnifiedMemory != 0;
 
+    /// <summary>All memory the CPU can see is on the device's own heaps, so a readback takes its room from the heap the
+    /// textures fill. Not the same as <see cref="UnifiedMemory"/>: a type only the GPU sees may sit on that one heap too.</summary>
+    internal bool HostSharesDevice => _feat.HostSharesDevice != 0;
+
     /// <summary>The by-feature line the window after a loading lift closes with: each feature's pipelines built under
     /// the hold and on the frame since it lifted.</summary>
     internal string FeatureLine => Text(_dev, &cxrs_vk_dev_feature_line);

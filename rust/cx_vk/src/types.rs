@@ -793,7 +793,8 @@ pub struct DeviceFeatures {
     pub debug_utils: u8,
     /// `scalarBlockLayout` is enabled, so the engine block is laid out `scalar` (the shim's `VulkanToolchain.ScalarBlocks`).
     pub scalar_blocks: u8,
-    pub _pad: u8,
+    /// All memory the CPU can see is on the device-local heaps (`cx_core` `vk_host_shares_device`).
+    pub host_shares_device: u8,
 }
 
 /// Device open parameters (the arguments of the shim's `VkBackend.TryCreate`). Not `Pod`: it carries the pipeline-cache
