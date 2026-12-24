@@ -618,6 +618,33 @@ fn a_held_refused_texture_is_loaded_again_and_its_records_look_again() {
     assert!(again::<8>(&mut t, 1_000_000).is_empty() && !t.comes_back(id));
 }
 
+/// Each word has every settled record look its textures up again, so many that come back one after another share a few.
+#[test]
+fn textures_that_come_back_together_are_told_of_together() {
+    let mut t = TexSlots::new();
+    let ids: Vec<u32> = (0..60).map(|k| take(&mut t, &alloc::format!("t{k}"))).collect();
+    for k in 1..=60 {
+        t.fail(k, Failure::NoRoom, 0, &mut nobody);
+    }
+    let (first, mut last, mut told) = (t.lent().head.invalidate_serial.get(), 0, 0);
+    let mut seen = first;
+    for frame in 0..60 {
+        let now = 1000 + frame * 16;
+        for id in again::<1>(&mut t, now) {
+            assert_eq!(t.arrive(id, 0, 30, 1030, false, false), Arrival::File);
+            t.land(id, &image(30), &mut nobody);
+        }
+        let serial = t.lent().head.invalidate_serial.get();
+        if serial != seen {
+            assert!(told == 0 || now - last >= 250, "told again after {} ms", now - last);
+            (seen, last, told) = (serial, now, told + 1);
+        }
+    }
+    again::<1>(&mut t, 3000);
+    assert!(ids.iter().all(|&id| !t.comes_back(id)) && (3..=4).contains(&told), "told {told} times");
+    assert_ne!(t.lent().head.invalidate_serial.get(), seen, "the last ones are told of too");
+}
+
 #[test]
 fn a_texture_that_failed_for_good_is_never_loaded_again() {
     let mut t = TexSlots::new();
