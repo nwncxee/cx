@@ -200,8 +200,12 @@ impl TexSlots {
         }
     }
 
-    /// Slot `i` leaves the table: its generation moves on, so every id of it is dead.
+    /// Slot `i` leaves the table: its generation moves on, so every id of it is dead. One that holds no texture is left as
+    /// it is, not counted out twice.
     pub fn retire(&mut self, i: usize) {
+        if self.book.table.state[i] == STATE_FREE {
+            return;
+        }
         self.book.table.retire(i);
         self.empty(i, true);
         self.settle();

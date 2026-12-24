@@ -82,6 +82,17 @@ fn what_a_slot_lets_go_of_is_buried_once() {
 }
 
 #[test]
+fn a_slot_that_is_gone_is_not_retired_again() {
+    let mut t = TexSlots::new();
+    let (a, _b) = (take(&mut t, "a"), take(&mut t, "b"));
+    t.retire(slot_of(a));
+    let left = (t.lent().head.live.get(), t.lent().slot_gen[slot_of(a)].get());
+    t.retire(slot_of(a));
+    assert_eq!((t.lent().head.live.get(), t.lent().slot_gen[slot_of(a)].get()), left);
+    assert_eq!(left.0, 1);
+}
+
+#[test]
 fn a_reset_fences_off_what_was_read_before_it() {
     let mut t = TexSlots::new();
     let a = take(&mut t, "a");
