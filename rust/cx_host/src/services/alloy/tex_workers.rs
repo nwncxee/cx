@@ -10,7 +10,8 @@ use alloc::vec::Vec;
 
 use cx_core::graphics::tex_work::{TexWork, Ticket};
 
-use crate::platform::thread::{self, OsMutex, OsMutexGuard, Wake};
+use crate::platform::thread::{self, Cpus, OsMutex, OsMutexGuard, Wake};
+use crate::runtime::log;
 
 /// Threads there may be.
 pub const MOST: usize = 8;
@@ -39,6 +40,9 @@ pub struct Gate {
     threads: usize,
     /// Workers that have taken their number.
     numbered: usize,
+    /// What the game's thread could run on before the frame pins it to one, which its children inherit. None where the OS
+    /// names none.
+    cpus: Option<Cpus>,
     /// The workers that wait, a bit each.
     asleep: u32,
     /// Job numbers handed out so far, and the ones nothing holds.
@@ -53,6 +57,7 @@ static GATE: OsMutex<Gate> = OsMutex::new(Gate {
     hands: None,
     threads: 0,
     numbered: 0,
+    cpus: None,
     asleep: 0,
     seats: 0,
     free: Vec::new(),
@@ -137,6 +142,12 @@ pub fn give_back(seat: i32) {
     gate().free.push(seat);
 }
 
+/// Keeps the calling thread's CPUs for the workers: the extender's start calls it, before the frame pins that thread.
+pub fn attach() {
+    let here = Cpus::here();
+    gate().cpus = here;
+}
+
 /// Starts up to `n` workers, once a process: how many there are now.
 pub fn start(n: usize, hands: Hands) -> usize {
     {
@@ -180,11 +191,14 @@ pub fn help() {
 }
 
 fn main() {
-    let me = {
+    let (me, cpus) = {
         let mut g = gate();
         g.numbered += 1;
-        (g.numbered - 1) % MOST
+        ((g.numbered - 1) % MOST, g.cpus)
     };
+    if cpus.is_some_and(|c| !c.take()) {
+        log::global_always("TexRegistry: the kernel refused to unpin a decode worker -- it shares the pinned main thread's core");
+    }
     thread::name_this(NAMES[me]);
     thread::prio_lower();
     loop {

@@ -13,16 +13,20 @@ struct SeenState {
     /// Jobs wait in a worker's hands while it is set, and how many do.
     slow: AtomicBool,
     held: AtomicI32,
+    /// Jobs whose thread had more CPUs than the one the test was kept to.
+    roomy: AtomicU32,
     /// How often each job ran, was let go of by a worker, and was taken by the last drains.
     ran: Counts,
     let_go: Counts,
     late: Counts,
 }
 
-static SEEN: SeenState = SeenState { turn: Mutex::new(()), slow: AtomicBool::new(false), held: AtomicI32::new(0), ran: NONE, let_go: NONE, late: NONE };
+static SEEN: SeenState = SeenState { turn: Mutex::new(()), slow: AtomicBool::new(false), held: AtomicI32::new(0), roomy: AtomicU32::new(0), ran: NONE, let_go: NONE, late: NONE };
 
 extern "C" fn run(ticket: *mut Ticket) {
     SEEN.held.fetch_add(1, Ordering::SeqCst);
+    #[cfg(all(not(miri), target_os = "linux"))]
+    SEEN.roomy.fetch_add(u32::from(std::thread::available_parallelism().unwrap().get() > 1), Ordering::SeqCst);
     while SEEN.slow.load(Ordering::SeqCst) {
         std::thread::yield_now();
     }
@@ -186,6 +190,39 @@ fn a_number_given_back_is_the_next_one_out() {
     assert_eq!(rent(), a);
     give_back(b);
     give_back(a);
+}
+
+/// The workers get the CPUs the extender started with, though the thread that starts them has been pinned to one since. In a
+/// process of its own: the workers start once.
+#[cfg(all(not(miri), target_os = "linux"))]
+#[test]
+fn a_worker_does_not_share_the_pinned_threads_core() {
+    const ME: &str = "services::alloy::tex_workers::tests::a_worker_does_not_share_the_pinned_threads_core";
+    unsafe extern "C" {
+        fn sched_setaffinity(pid: i32, size: usize, mask: *const u8) -> i32;
+        fn sched_getcpu() -> i32;
+    }
+    if std::env::var_os("CX_TEX_WORKERS_PIN").is_none() {
+        let mut me = std::process::Command::new(std::env::current_exe().unwrap());
+        let out = me.args(["--exact", ME]).env("CX_TEX_WORKERS_PIN", "1").output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        return;
+    }
+    if std::thread::available_parallelism().unwrap().get() < 2 {
+        return;
+    }
+    attach();
+    let mut one = [0u8; 128];
+    // SAFETY: the calling thread's own mask, of the size given.
+    unsafe {
+        let cpu = sched_getcpu() as usize;
+        one[cpu / 8] = 1 << (cpu % 8);
+        assert_eq!(sched_setaffinity(0, one.len(), one.as_ptr()), 0);
+    }
+    let _turn = fresh();
+    offer(job(0, Lane::Full), false);
+    until(|| SEEN.ran[0].load(Ordering::SeqCst) == 1);
+    assert_eq!(SEEN.roomy.load(Ordering::SeqCst), 1);
 }
 
 /// The process ends while every worker is in the middle of a job, and none of them can stop it.

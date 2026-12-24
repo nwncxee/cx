@@ -48,11 +48,12 @@ pub unsafe extern "C" fn cxrs_shd_reply(reply: *mut Reply, bytes: *const u8, len
 }
 
 /// Registers the shim's reader of the resource chain, once a process. 1; 0 for none or with one held already. The workers
-/// that build shaders take the calling thread's CPUs. **Thread:** the one the extender starts on, before any other call here
-/// and before the frame pins the game's thread.
+/// that build shaders and those that decode textures take the calling thread's CPUs. **Thread:** the one the extender starts
+/// on, before any other call here and before the frame pins the game's thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_shd_set_source(read: Option<ReadFn>) -> u8 {
     worker::attach();
+    cx_host::services::alloy::tex_workers::attach();
     u8::from(read.is_some_and(chain::set_reader))
 }
 
