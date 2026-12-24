@@ -13,5 +13,6 @@ pub mod native_panels;
 pub mod pointer_track;
 pub mod registry;
 pub mod sound;
+pub mod typed_number;
 pub mod widgets;
 pub mod window_frame;

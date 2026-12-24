@@ -298,6 +298,12 @@ pub extern "C" fn cxrs_free_cam_set_point_key(code: i32) {
     free_cam::set_point_key(code);
 }
 
+/// Binds `photo.replacekey`, the key that stores the moment in the timeline's key it stands on; 0 unbinds it.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_free_cam_set_replace_key(code: i32) {
+    free_cam::set_replace_key(code);
+}
+
 /// The toolset's field of view (`roll` 0) or roll (1) slider, in degrees.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_free_cam_set_lens(roll: u8, deg: f32) {

@@ -61,6 +61,11 @@ mod cases {
         out
     }
 
+    /// The timeline shows `look`.
+    fn give(look: &Look, keyed: bool, moving: bool) {
+        show(&LookDue { look, made: true, keyed, moving });
+    }
+
     const SWAP: &str = "LUT_3D_SIZE 2\n0 0 0\n0 1 0\n0 0 1\n0 1 1\n1 0 0\n1 1 0\n1 0 1\n1 1 1\n";
 
     #[test]
@@ -79,14 +84,19 @@ mod cases {
         assert_eq!(load(&ask("dusk_over")), ASKS);
         assert_eq!(load(&Load { sure: true, ..ask("dusk_over") }), DONE, "{}", said());
         assert!(number(P_CONTRAST) == 40.0 && baked() == kept && !unfiled());
-        assert!(undo() && number(P_CONTRAST) == -40.0, "opening is undone too");
 
-        // starting over and taking that back leaves the saved look saved
-        assert_eq!(load(&Load { sure: true, ..ask("dusk_over") }), DONE);
+        // starting over and taking that back (the timeline hands in the look from before) leaves the saved look saved
+        let (was, ..) = take_edit().unwrap();
         start_over();
         assert!(open_name().is_empty() && !unfiled());
-        assert!(undo() && !unfiled());
+        give(&was, false, false);
+        assert!(!unfiled());
         assert_eq!(open_name(), "dusk_over");
+        // on the timeline a look that opens takes one key's place, which an undo gives back: nothing to ask
+        set(P_CONTRAST, 1.0);
+        give(&take_edit().unwrap().0, true, false);
+        assert!(keyed() && unfiled() && load(&ask("dusk_over")) == DONE);
+        give(&was, false, false);
 
         assert_eq!((delete("dusk_over", false), delete("dusk_over", true), delete("dusk_over", true)), (ASKS, DONE, REFUSED));
         assert_eq!((d.again(), load(&Load { sure: true, ..ask("dusk_over") })), (0, NOT_HERE));
@@ -149,7 +159,8 @@ mod cases {
         assert_eq!(load(&ask("mine")), DONE);
         assert!(start_name() == "mine" && said().contains("changed outside"), "{}", said());
         drop_start();
-        assert!(start_name().is_empty() && undo() && start_name() == "mine");
+        assert!(start_name().is_empty());
+        assert_eq!(load(&Load { sure: true, ..ask("mine") }), DONE);
         d.put("mine.txt", "LUT_3D_SIZE 2\n0 0 0\n");
         assert_eq!(load(&Load { sure: true, ..ask("mine") }), REFUSED);
         assert_eq!(start_name(), "mine", "a file that does not load changes nothing");
@@ -161,10 +172,10 @@ mod cases {
         let _d = Dir::new("follow");
         let follow = Load { raw: Some((SWAP.as_bytes(), KIND_CUBE)), follow: true, strength: 0.75, ..ask("lut_area") };
         assert_eq!(load(&follow), DONE);
-        assert!(!owned() && !can_undo() && start_name() == "lut_area" && number(P_BASE) == 75.0);
+        assert!(!owned() && start_name() == "lut_area" && number(P_BASE) == 75.0);
+        assert!(take_edit().is_some_and(|(_, made, _)| !made), "the timeline knows it, as no change of the player's");
         set(P_CONTRAST, 10.0);
-        assert!(owned() && unfiled());
-        assert!(undo() && !owned() && !undo(), "undone all the way, it follows again");
+        assert!(owned() && unfiled() && take_edit().is_some_and(|(_, made, _)| made));
         assert_eq!(load(&Load { raw: Some((b"junk", KIND_CUBE)), ..follow }), REFUSED);
         assert_eq!(save("kept", false), DONE);
         follow_none();
@@ -172,42 +183,70 @@ mod cases {
     }
 
     #[test]
-    fn a_drag_is_one_change_to_undo() {
+    fn a_drag_is_one_change_and_what_changes_nothing_is_none() {
         let _t = TEST_LOCK.lock();
         let _d = Dir::new("undo");
-        for v in 1..=20 {
-            set(P_CONTRAST, v as f32);
-        }
+        let change = || take_edit().map(|(_, _, n)| n);
+        let _ = change();
+        let drag = |v: f32| {
+            set(P_CONTRAST, v);
+            change().unwrap()
+        };
+        let first = drag(1.0);
+        assert!((2..=20).all(|v| drag(v as f32) == first));
         set(P_SATURATION, 5.0);
+        assert_eq!(change(), Some(first + 1));
         settle();
         set(P_SATURATION, 9.0);
+        assert_eq!(change(), Some(first + 2));
         set(P_SATURATION, 9.0);
+        assert_eq!(change(), None);
         reset(P_SATURATION);
-        let walk = [(20.0, 9.0), (20.0, 5.0), (20.0, 0.0), (0.0, 0.0)];
-        for want in walk {
-            assert!(undo());
-            assert_eq!((number(P_CONTRAST), number(P_SATURATION)), want);
-        }
-        assert!(!undo() && !can_undo());
+        assert_eq!((change(), number(P_SATURATION)), (Some(first + 3), 0.0));
 
         let at = curve_add(2, 0.5, 0.7).unwrap();
+        let placed = change();
         for i in 0..5 {
             assert!(curve_move(2, at, 0.4, 0.15 * i as f32));
         }
         assert!(curve_moved(2) && !curve_moved(0) && !curve_moved(9));
         let (mut p, mut line) = ([0.0; 16], [0.0; 5]);
         assert_eq!((curve_view(2, &mut p, &mut line), p[2], p[3], line[4]), (3, 0.4, 0.6, 1.0));
-        assert!(undo() && !curve_moved(2), "placing a point and dragging it is one change");
+        assert_eq!(change(), placed, "placing a point and dragging it is one change");
         assert!(curve_add(9, 0.5, 0.5).is_none() && !curve_remove(2, 0) && curve_view(9, &mut p, &mut line) == 0);
+        assert!(!preset(99) && change().is_none());
         curve_reset(2);
-        assert!(!can_undo(), "a straight curve made straight is no change");
+        assert!(!curve_moved(2) && change().is_some());
+        curve_reset(2);
+        assert_eq!(change(), None, "a straight curve made straight is no change");
+    }
 
-        assert!(preset(0) && !preset(99) && undo() && number(P_CONTRAST) == 0.0);
-        for i in 0..200 {
-            settle();
-            set(P_CONTRAST, (i % 50) as f32 + 1.0);
-        }
-        assert_eq!((0..).take_while(|_| undo()).count(), MAX_UNDO);
+    #[test]
+    fn the_timelines_look_is_shown_and_is_no_change() {
+        let _t = TEST_LOCK.lock();
+        let _d = Dir::new("shown");
+        set(P_CONTRAST, 3.0);
+        let (mut look, ..) = take_edit().unwrap();
+        let side = || {
+            let mut n = 0;
+            bake(|d, _| n = d.size as usize).then_some(n)
+        };
+        assert_eq!(side(), Some(SIDE));
+        look.recipe.set(P_CONTRAST, 30.0);
+        give(&look, true, true);
+        assert_eq!((side(), number(P_CONTRAST), take_edit().is_none()), (Some(SIDE_MOVING), 30.0, true));
+        give(&look, true, true);
+        assert_eq!(side(), None, "a look that stands is not baked again");
+        give(&look, true, false);
+        assert_eq!(side(), Some(SIDE), "but once more, whole, when the timeline stops");
+        // part of two LUTs is no file's recipe
+        let start = Start { name: "b".into(), sum: 2 };
+        look.recipe.start = Some(Start { name: "a".into(), sum: 1 });
+        look.others = vec![cx_core::alloy::pass::grade::mix::Other { start, base: None, amount: 50.0 }];
+        give(&look, true, false);
+        assert_eq!((start_name().as_str(), save("mixed", true)), ("a and b", REFUSED));
+        drop_start();
+        assert_eq!((start_name().as_str(), save("mixed", true)), ("", DONE));
     }
 
     #[test]
@@ -226,7 +265,7 @@ mod cases {
         assert!(go() && !go());
         set(P_CONTRAST, 5.0);
         assert!(!go());
-        undo();
+        start_over();
         assert!(go());
         assert_eq!(n, 3);
     }

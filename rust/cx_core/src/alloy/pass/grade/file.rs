@@ -3,7 +3,7 @@
 //! sum of what follows the comments, and a file edited since opens as a finished LUT to start from instead.
 
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
@@ -11,7 +11,7 @@ use super::{BaseCube, COUNT, CURVE_MAX, CURVES, Curve, Grader, PARAMS, Recipe, S
 
 /// The line every look's comments start with, holding the format's number.
 const MARK: &str = "# cx_color_look 1";
-const CURVE_KEYS: [&str; CURVES] = ["curve_all", "curve_red", "curve_green", "curve_blue"];
+pub(crate) const CURVE_KEYS: [&str; CURVES] = ["curve_all", "curve_red", "curve_green", "curve_blue"];
 /// The longest name: a resref's.
 pub const NAME_MAX: usize = 16;
 
@@ -149,7 +149,7 @@ pub fn read(raw: &[u8]) -> Read {
             }
             ["start", name, s] => match u64::from_str_radix(s, 16) {
                 Ok(s) if name_refusal(name).is_none() => {
-                    r.start = Some(Start { name: name.to_string(), sum: s });
+                    r.start = Some(Start { name: name.into(), sum: s });
                     true
                 }
                 _ => false,

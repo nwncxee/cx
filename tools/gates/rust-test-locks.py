@@ -202,6 +202,8 @@ def check_file(path: pathlib.Path, rel: str) -> list[str]:
             continue
         mod_body = masked[open_brace + 1 : close_brace]
         lock_names = set(STATIC_MUTEX_RE.findall(mod_body))
+        # one lock may be shared by the test modules of several files that reset the same state
+        lock_names |= set(re.findall(r"\b([A-Z0-9_]*TEST_LOCK)\b", mod_body))
 
         items = parse_block_items(masked, open_brace + 1, close_brace)
         if not items:

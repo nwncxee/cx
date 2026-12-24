@@ -17,6 +17,7 @@ use alloc::vec::Vec;
 
 use super::{Blend, FIELDS, Field, Group, SKY_FLOATS, off};
 use crate::alloy::pass::env::types::pow_f32;
+use crate::alloy::pass::grade::mix::Look;
 use crate::camera::film::{CamState, PicState};
 
 /// The most keys a track holds.
@@ -331,6 +332,12 @@ impl<S> Span<'_, S> {
         u * v * v * self.secs * m0 + u * u * (3.0 - 2.0 * u) * d - u * u * v * self.secs * m1
     }
 
+    /// How far along the way to `b` it is, 0 to 1, resting at each key: for what goes from one key to the next as a whole.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn part(&self) -> f64 {
+        self.come(None, 1.0, None)
+    }
+
     /// The value `f` gives each key, at this moment.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn number(&self, f: impl Fn(&S) -> f64) -> f64 {
@@ -534,12 +541,13 @@ pub struct SkyNow {
     pub hours: f64,
 }
 
-/// Photo mode's timeline: a track each for the sky, the camera and the picture, and how long they run.
+/// Photo mode's timeline: a track each for the sky, the camera, the picture and its color grading, and how long they run.
 #[derive(Clone, Debug, Default)]
 pub struct Timeline {
     pub sky: Track<SkyState>,
     pub cam: Track<CamState>,
     pub pic: Track<PicState>,
+    pub look: Track<Look>,
     /// Seconds from start to end at speed 1.
     pub length: f64,
 }
@@ -548,13 +556,16 @@ impl Timeline {
     /// The last key's time, whichever track it is on.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn end(&self) -> f64 {
-        self.sky.end().max(self.cam.end()).max(self.pic.end())
+        self.sky.end().max(self.cam.end()).max(self.pic.end()).max(self.look.end())
     }
 
     /// No track has a key.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn is_empty(&self) -> bool {
-        self.sky.keys().is_empty() && self.cam.keys().is_empty() && self.pic.keys().is_empty()
+        self.sky.keys().is_empty()
+            && self.cam.keys().is_empty()
+            && self.pic.keys().is_empty()
+            && self.look.keys().is_empty()
     }
 
     /// The game hour at key `i`, counted on from the first key's.

@@ -68,6 +68,8 @@ pub struct SkySession {
     theirs: SkyEngine,
     mode: u8,
     failed: bool,
+    /// Photo mode's "CX sky" switch is off: the engine rests whoever drives it.
+    muted: bool,
     server: Vec<Line>,
     local: Vec<Line>,
     /// Counts every change to the server's lines, so a reader of [`Self::server_values`] knows when to read again.
@@ -146,6 +148,7 @@ impl SkySession {
             theirs: SkyEngine::new(),
             mode: MODE_AUTO,
             failed: false,
+            muted: false,
             server: Vec::new(),
             local: Vec::new(),
             server_gen: 0,
@@ -231,7 +234,19 @@ impl SkySession {
     /// Does the engine draw the sky this frame? Off, or latched failed: no. On: yes. Auto: when the server drives it.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn engine_on(&self) -> bool {
-        !self.failed && (self.mode == MODE_ON || (self.mode == MODE_AUTO && self.engine.driver_on()))
+        !self.failed && !self.muted && (self.mode == MODE_ON || (self.mode == MODE_AUTO && self.engine.driver_on()))
+    }
+
+    /// Would the engine draw with the server's lines and the switch alone, without a line of the player's own?
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn draws_unasked(&self) -> bool {
+        !self.failed && (self.mode == MODE_ON || (self.mode == MODE_AUTO && self.theirs.driver_on()))
+    }
+
+    /// Photo mode's switch: see [`Self::muted`].
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
     }
 
     /// The server's line. Checked whether or not a local line hides it: a refusal is the server's to see.

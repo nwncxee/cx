@@ -5,7 +5,7 @@
 //! A look is a [`Recipe`]: the numbers of [`PARAMS`], four [`Curve`]s and the name of the LUT it starts from. A neutral recipe
 //! is the identity to the bit, so a control that was not moved costs the picture nothing.
 
-use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use super::lighting::lut_scale_bias;
@@ -13,9 +13,14 @@ use super::lut::{LutDecodeOut, TEXEL_BYTES, half_f32, put};
 use crate::math::{clamp_f32, exp_f32, floor_f32, pow_f32};
 
 pub mod file;
+pub mod mix;
+use mix::{Look, MIX_MAX};
 
 /// The side of the volume a look bakes to and is saved as. Miri's is small: it takes a quarter of an hour over 33.
 pub const SIDE: usize = if cfg!(miri) { 5 } else { 33 };
+/// The side while the timeline changes the look every frame: a seventh of the work, and the same picture to about one step
+/// of a screen's 255.
+pub const SIDE_MOVING: usize = if cfg!(miri) { 5 } else { 17 };
 
 /// The sections of the Color tab, in order ([`GROUP_TITLES`]).
 pub const G_LIGHT: u8 = 0;
@@ -323,7 +328,7 @@ pub const CURVE_NAMES: [&str; CURVES] = ["All", "Red", "Green", "Blue"];
 /// The LUT a look starts from: the name it is found by, and what its bytes summed to ([`file::sum`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Start {
-    pub name: String,
+    pub name: Arc<str>,
     pub sum: u64,
 }
 
@@ -366,6 +371,7 @@ impl Recipe {
 }
 
 /// A decoded LUT as numbers, to grade on top of.
+#[derive(Debug)]
 pub struct BaseCube {
     n: usize,
     rgb: Vec<[f32; 3]>,
@@ -445,7 +451,8 @@ const STEPS: usize = 1024;
 /// A recipe made ready to grade colours with. What each channel does on its own (white balance, brightness, contrast,
 /// the curves) is one table a channel, so a bake costs a few operations a texel whatever is set.
 pub struct Grader<'a> {
-    base: Option<(&'a BaseCube, f32)>,
+    /// The starting LUTs with how much of each; the empty places are last.
+    bases: [Option<(&'a BaseCube, f32)>; MIX_MAX],
     /// Empty when no channel changes on its own.
     table: Vec<[f32; 3]>,
     saturation: f32,
@@ -460,12 +467,25 @@ pub struct Grader<'a> {
 impl<'a> Grader<'a> {
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn new(r: &Recipe, base: Option<&'a BaseCube>) -> Self {
-        Self::reuse(r, base, Vec::new())
+        let mut bases = [None; MIX_MAX];
+        bases[0] = base.map(|b| (b, r.v[P_BASE] / 100.0)).filter(|(_, a)| *a > 0.0);
+        Self::reuse(r, bases, Vec::new())
     }
 
-    /// As [`Grader::new`], over the table of a grader done with, whatever it holds.
+    /// As [`Grader::new`] for a whole look, over the table of a grader done with, whatever it holds.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn reuse(r: &Recipe, base: Option<&'a BaseCube>, mut table: Vec<[f32; 3]>) -> Self {
+    fn over(l: &'a Look, table: Vec<[f32; 3]>) -> Self {
+        let own = l.base.as_deref().map(|b| (b, l.recipe.v[P_BASE]));
+        let others = l.others.iter().filter_map(|o| Some((o.base.as_deref()?, o.amount)));
+        let mut bases = [None; MIX_MAX];
+        for (at, (b, a)) in bases.iter_mut().zip(own.into_iter().chain(others).filter(|(_, a)| *a > 0.0)) {
+            *at = Some((b, a / 100.0));
+        }
+        Self::reuse(&l.recipe, bases, table)
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn reuse(r: &Recipe, bases: [Option<(&'a BaseCube, f32)>; MIX_MAX], mut table: Vec<[f32; 3]>) -> Self {
         Self::fill(r, &mut table);
         let v = |i: usize| r.v[i] / 100.0;
         let set = |from: usize, n: usize| r.v[from..from + n].iter().any(|x| *x != 0.0);
@@ -485,7 +505,7 @@ impl<'a> Grader<'a> {
             })
         });
         Self {
-            base: base.map(|b| (b, v(P_BASE))).filter(|(_, a)| *a > 0.0),
+            bases,
             table,
             saturation: 1.0 + v(P_SATURATION),
             vibrance: v(P_VIBRANCE),
@@ -535,9 +555,13 @@ impl<'a> Grader<'a> {
     /// `c` graded, in 0..1.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn apply(&self, mut c: [f32; 3]) -> [f32; 3] {
-        if let Some((b, a)) = self.base {
-            let g = b.sample(c);
-            c = core::array::from_fn(|k| clamp_f32(if a == 1.0 { g[k] } else { c[k] + (g[k] - c[k]) * a }, 0.0, 1.0));
+        let from = c;
+        for (i, (b, a)) in self.bases.iter().map_while(|b| *b).enumerate() {
+            let g = b.sample(from);
+            c = core::array::from_fn(|k| if a == 1.0 && i == 0 { g[k] } else { c[k] + (g[k] - from[k]) * a });
+        }
+        if self.bases[0].is_some() {
+            c = c.map(|x| clamp_f32(x, 0.0, 1.0));
         }
         if !self.table.is_empty() {
             c = core::array::from_fn(|k| {
@@ -600,16 +624,17 @@ fn each(g: &Grader, n: usize, mut put: impl FnMut(usize, [f32; 3])) {
     }
 }
 
-/// The look as the volume the resolve samples: `texels` filled, and its size, scale and bias. `table` is room to work in:
-/// with the last bake's buffers this allocates nothing.
+/// The look as the volume the resolve samples, `side` texels a side ([`SIDE`] or [`SIDE_MOVING`]): `texels` filled, and its
+/// size, scale and bias. `table` is room to work in: with the last bake's buffers this allocates nothing.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn bake(r: &Recipe, base: Option<&BaseCube>, texels: &mut Vec<u8>, table: &mut Vec<[f32; 3]>) -> LutDecodeOut {
-    texels.resize(SIDE * SIDE * SIDE * TEXEL_BYTES, 0);
-    let g = Grader::reuse(r, base, core::mem::take(table));
-    each(&g, SIDE, |i, c| put(texels, i, c));
+pub fn bake(l: &Look, side: usize, texels: &mut Vec<u8>, table: &mut Vec<[f32; 3]>) -> LutDecodeOut {
+    let side = side.max(2);
+    texels.resize(side * side * side * TEXEL_BYTES, 0);
+    let g = Grader::over(l, core::mem::take(table));
+    each(&g, side, |i, c| put(texels, i, c));
     *table = g.table;
-    let (scale, bias) = lut_scale_bias(SIDE as i32, [0.0; 3], [1.0; 3]).unwrap_or(([1.0; 3], [0.0; 3]));
-    LutDecodeOut { size: SIDE as i32, scale, bias, ..LutDecodeOut::default() }
+    let (scale, bias) = lut_scale_bias(side as i32, [0.0; 3], [1.0; 3]).unwrap_or(([1.0; 3], [0.0; 3]));
+    LutDecodeOut { size: side as i32, scale, bias, ..LutDecodeOut::default() }
 }
 
 #[cfg(test)]

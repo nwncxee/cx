@@ -5,11 +5,13 @@ use cx_core::alloy::sky::photo::animate::AnimView;
 use cx_core::alloy::sky::timeline::{curve_at, curve_of};
 use cx_core::camera::film::PIC_SLOTS;
 use cx_host::services::alloy::sky_engine::{
-    photo_anim_do, photo_anim_keys, photo_anim_set_curve, photo_anim_view, photo_base_index, photo_picture,
+    photo_anim_do, photo_anim_keys, photo_anim_set_curve, photo_anim_view, photo_base_index, photo_look_give,
+    photo_look_wanted, photo_picture, photo_settle,
 };
 use cx_host::services::camera::free_cam;
 
-use crate::ranges_disjoint;
+use super::sky_engine::write_out;
+use crate::{bytes_from_raw, ranges_disjoint};
 
 /// The animation's state into `out`; 0 for a null or misaligned one.
 ///
@@ -24,7 +26,7 @@ pub unsafe extern "C" fn cxrs_photo_anim_view(out: *mut AnimView) -> u8 {
     1
 }
 
-/// Track `lane`'s (0 sky, 1 camera, 2 picture) keys' times (seconds) and easings (0 smooth, 1 linear, 2 hold, 3 a curve
+/// Track `lane`'s (0 sky, 1 camera, 2 picture, 3 color grading) keys' times (seconds) and easings (0 smooth, 1 linear, 2 hold, 3 a curve
 /// of their own) in time order, up to `cap`; how many were written.
 ///
 /// # Safety
@@ -117,6 +119,33 @@ pub extern "C" fn cxrs_photo_base_index() -> i32 {
     photo_base_index()
 }
 
+/// The mouse button went up: the next change is one of its own to undo.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_photo_settle() {
+    photo_settle();
+}
+
+/// The name of the starting LUT number `i` that a loaded file's color looks still want: its length, with as much as fits
+/// written to `buf`; 0 past the last.
+///
+/// # Safety
+/// `buf` (when not null) must be valid for writes of `cap` bytes for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_photo_look_wanted(i: u32, buf: *mut u8, cap: usize) -> usize {
+    unsafe { write_out(photo_look_wanted(i as usize).as_bytes(), buf, cap) }
+}
+
+/// The bytes of the LUT called `name` (`kind` a `lut::KIND_*`) for the looks that want it: 1 when it is the one they were
+/// made from.
+///
+/// # Safety
+/// `name` and `raw` must be valid for reads of their lengths for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_photo_look_give(name: *const u8, name_len: usize, raw: *const u8, raw_len: usize, kind: u8) -> u8 {
+    let Ok(name) = core::str::from_utf8(unsafe { bytes_from_raw(name, name_len) }) else { return 0 };
+    photo_look_give(name, unsafe { bytes_from_raw(raw, raw_len) }, kind).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,7 +161,7 @@ mod tests {
     #[test]
     fn a_day_is_made_played_edited_and_dropped_through_the_c_abi() {
         let _lock = crate::alloy::sky_engine::SKY_TEST_LOCK.lock();
-        assert_eq!(size_of::<AnimView>(), 152, "the size C# reads it at");
+        assert_eq!(size_of::<AnimView>(), 176, "the size C# reads it at");
         assert_eq!(unsafe { cxrs_photo_anim_view(core::ptr::null_mut()) }, 0);
         cxrs_photo_enter();
         cxrs_photo_set_sky(1);
@@ -159,6 +188,47 @@ mod tests {
         cxrs_photo_leave(10.4);
         cxrs_photo_set_sky(0);
         assert_eq!(unsafe { cxrs_photo_anim_keys(LANE_SKY, core::ptr::null_mut(), core::ptr::null_mut(), 0) }, 0);
+    }
+
+    #[test]
+    fn the_color_tab_is_keyed_and_undone_through_the_c_abi() {
+        use crate::alloy::color_look::*;
+        let _lock = crate::alloy::sky_engine::SKY_TEST_LOCK.lock();
+        let contrast = || {
+            let mut v = [0.0f32; 2];
+            unsafe { cxrs_color_view(v.as_mut_ptr(), 2) };
+            v[1]
+        };
+        cx_host::services::alloy::color_look::reset_for_test();
+        cxrs_photo_enter();
+        assert_eq!((cxrs_photo_anim_do(DO_ON, 1, 0.0), cxrs_photo_anim_do(DO_LANE, LANE_LOOK as i32, 0.0)), (1, 1));
+        // another test may have left the timeline as short as its own keys
+        assert_eq!(cxrs_photo_anim_do(DO_LENGTH, 0, 10.0), 1);
+        let undone = view().undo;
+        assert_eq!(cxrs_color_set(1, 20.0), 1);
+        cxrs_photo_flush(50.0);
+        assert_eq!((cxrs_photo_anim_do(DO_SET_KEY, 0, 0.0), cxrs_photo_anim_do(DO_SCRUB, 0, 8.0)), (1, 1));
+        assert_eq!(cxrs_color_set(1, 60.0), 1);
+        cxrs_photo_flush(50.1);
+        let v = view();
+        assert!(v.look_keys == 2 && v.sel == 1 && v.target == 1 && v.undo == undone + 3, "{v:?}");
+        assert_eq!(cxrs_color_state(), STATE_OWNED | STATE_KEYED | STATE_UNFILED);
+        assert_eq!(cxrs_photo_anim_do(DO_SCRUB, 0, 4.0), 1);
+        cxrs_photo_flush(50.2);
+        assert_eq!(contrast(), 40.0, "half way between two keys that rest at each");
+        cxrs_photo_settle();
+        assert_eq!(cxrs_photo_anim_do(DO_UNDO, 0, 0.0), 1);
+        cxrs_photo_flush(50.3);
+        assert_eq!((view().look_keys, contrast()), (1, 20.0));
+        assert_eq!((cxrs_photo_anim_do(DO_REDO, 0, 0.0), view().look_keys), (1, 2));
+        assert_eq!((cxrs_photo_anim_do(DO_CLEAR, 0, 0.0), cxrs_photo_anim_do(DO_ON, 0, 0.0)), (1, 1));
+        cxrs_photo_leave(50.4);
+        assert_eq!((contrast(), cxrs_color_state()), (20.0, STATE_OWNED | STATE_UNFILED), "the player's own look is back");
+        assert_eq!(unsafe { cxrs_photo_look_wanted(0, core::ptr::null_mut(), 0) }, 0);
+        assert_eq!(unsafe { cxrs_photo_look_give(b"x".as_ptr(), 1, b"y".as_ptr(), 1, 0) }, 0);
+        cxrs_photo_anim_do(DO_LANE, LANE_SKY as i32, 0.0);
+        cx_host::services::alloy::color_look::reset_for_test();
+        cxrs_photo_flush(50.5);
     }
 
     #[test]

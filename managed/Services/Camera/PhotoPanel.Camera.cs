@@ -8,17 +8,15 @@ using static CX.Ui.PanelChrome;
 
 namespace CX.Services.Camera;
 
-/// <summary>The toolset's Camera tab: the lens, the camera's path, the picture and what is kept out of it; the curve editor
-/// over the strip; and what the picture and the path draw on the screen. The path, its keys and curves and the picture's
-/// values are Rust's (<c>cx_core::camera::film</c>, <c>cx_core::alloy::sky::photo::animate</c>); this draws them and sends
-/// one command per press or drag. It works indoors, and with the CX sky off.</summary>
+/// <summary>The toolset's Camera tab: the lens, the camera's path and what helps while filming; the curve editor over the strip; and
+/// what the path draws in the world. The path, its keys and curves are Rust's (<c>cx_core::camera::film</c>,
+/// <c>cx_core::alloy::sky::photo::animate</c>); this draws them and sends one command per press or drag. It works indoors, and
+/// with the CX sky off.</summary>
 internal static unsafe partial class PhotoPanel
 {
     private const int IdCurveHandle = 9 << 24, IdLens = 10 << 24, IdPicture = 11 << 24, IdFilmKnob = 12 << 24;
     private const int CamFollow = 1, CamFace = 2, CamClosed = 4;
     private const int PathSteps = 160, CurveLine = 49;
-    /// <summary>The widescreen shape the bars close to.</summary>
-    private const float WideAspect = 2.39f;
     /// <summary>What the curve's square shows below its start and above its end, for a move that passes the next key.</summary>
     private const float CurveLow = -0.5f, CurveHigh = 1.5f;
 
@@ -37,16 +35,6 @@ internal static unsafe partial class PhotoPanel
 
         public readonly string[] CurveNames = ["Ease", "Slow start", "Slow stop", "Overshoot"];
         public readonly Vector4[] Curves = [new(0.42f, 0f, 0.58f, 1f), new(0.6f, 0f, 1f, 1f), new(0f, 0f, 0.4f, 1f), new(0.34f, 0f, 0.5f, 1.5f)];
-
-        public readonly string[] PicNames = ["Focus distance", "Sharp depth", "Blur", "Color grading", "Black bars", "Fade to black"];
-        public readonly string[] PicTips =
-            ["How far from the camera the picture is sharp, in meters. It shows once Blur is above 0.",
-             "How deep the sharp part is around the focus distance, in meters.",
-             "How much is blurred in front of and behind the sharp part. At 0 your own depth of field setting applies.",
-             "How much of the color grading (LUT) in play is mixed in: key it to fade a look in or out.",
-             "Black bars over and under the picture, up to the 2.39:1 of the cinema. They stay when the toolset is hidden.",
-             "The whole picture into black, for the start or the end of a shot. It stays when the toolset is hidden."];
-        public readonly float[] PicLo = [0.5f, 0f, 0f, 0f, 0f, 0f], PicHi = [45f, 30f, 5f, 1f, 1f, 1f], PicDef = [6f, 3f, 0f, 1f, 0f, 0f];
     }
 
     private const string AddPointTip = "A key where the camera is now, a few seconds after the last one: fly, press, fly on, press again. The camera then " +
@@ -55,38 +43,7 @@ internal static unsafe partial class PhotoPanel
     /// <summary>The camera as it stands, for the lens rows.</summary>
     private static void RefreshFilm() => S.Film.Cam = RustHost.FreeCamStats();
 
-    // ---- on the picture ----
-
-    /// <summary>The bars and the fade, under the toolset.</summary>
-    private static bool DrawPicture(VertexBatch b, int vw, int vh)
-    {
-        float* v = stackalloc float[PhotoPicture.Slots];
-        if (!PhotoPicture.Read(v)) return false;
-        float bars = Bar(vw, vh, v[PhotoPicture.Bars]), fade = v[PhotoPicture.Fade];
-        if (bars > 0f)
-        {
-            b.Rect(0f, 0f, vw, bars, 0f, 0f, 0f, 1f);
-            b.Rect(0f, vh - bars, vw, vh, 0f, 0f, 0f, 1f);
-        }
-        if (fade > 0f) b.Rect(0f, 0f, vw, vh, 0f, 0f, 0f, fade);
-        return bars > 0f || fade > 0f;
-    }
-
-    /// <summary>How tall each bar is on a <paramref name="vw"/> x <paramref name="vh"/> screen.</summary>
-    internal static float Bar(int vw, int vh, float amount)
-        => MathF.Round(MathF.Max(0f, vh - vw / WideAspect) * 0.5f * Math.Clamp(amount, 0f, 1f));
-
-    /// <summary>The bars and the fade while the toolset is hidden.</summary>
-    private static void DrawPictureAlone()
-    {
-        if (!S.Ready || !RustHost.FreeCamActive || !GameGate.InWorld || !S.Faces.Ensure(FontRegistry.DefaultName)) return;
-        int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
-        if (vw <= 0 || vh <= 0) return;
-        GlyphAtlas text = S.Faces.Text!;
-        VertexBatch b = S.Batch ??= new VertexBatch(text.SolidU, text.SolidV);
-        b.Reset(text.SolidU, text.SolidV);
-        if (DrawPicture(b, vw, vh)) TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
-    }
+    // ---- in the world ----
 
     /// <summary>What helps to frame a shot and is never in one: the thirds and the middle, and the camera's path.</summary>
     private static void DrawGuides(VertexBatch b, int vw, int vh)
@@ -133,53 +90,37 @@ internal static unsafe partial class PhotoPanel
     private static void CameraContent(VertexBatch b, GlyphAtlas small, float x0, float vy0, float x1, float vy1)
     {
         PhotoFilmState f = S.Film;
-        ref RustHost.PhotoAnimView v = ref S.Strip.V;
-        f.Scroll.Scale = S.Sc;
-        f.Scroll.SetRect(x0, vy0, x1 - x0 + S.Pad * 0.5f, vy1 - vy0);
-        S.ViewTop = vy0;
-        S.ViewBottom = vy1;
-        float cx1 = x1 - f.Scroll.Width - S.Gap;
-        b.ClipY(vy0, vy1);
-        float top = f.Scroll.ToScreen(0f), cy = top;
+        float shake = S.Strip.V.Shake, top = BeginColumn(b, f.Scroll, x0, vy0, x1, vy1, out float cx1), cy = top;
 
-        cy = Section(b, small, "Camera", -1, x0, cy, cx1);
-        cy = LensRow(b, small, 0, "Field of view", "The lens, in degrees up and down: small is a long lens, wide takes in more. With a camera key selected it is the key's.",
-                     f.Cam.Fov, CameraKnobs.FovMin, CameraKnobs.FovMax, 1f, PhotoMode.Fov.Enforced, x0, cy, cx1);
-        cy = LensRow(b, small, 1, "Roll", "The camera's tilt, in degrees. With a camera key selected it is the key's.", f.Cam.Roll, -180f, 180f, 1f, false, x0, cy, cx1);
-        cy = LensRow(b, small, 2, "Handheld shake", "A camera held by hand: small, slow sway and a little tremor. With a camera key selected it is the key's.",
-                     v.Shake, 0f, 1f, 0.05f, false, x0, cy, cx1);
-        cy = KnobRow(b, small, PhotoMode.Smooth, 0, "Smooth flying", 0.05f, x0, cy, cx1);
-
-        cy = Section(b, small, "Path", -1, x0, cy, cx1);
-        cy = PathRows(b, small, x0, cy, cx1);
-
-        cy = Section(b, small, "Picture", -1, x0, cy, cx1);
-        for (int slot = 0; slot < PhotoPicture.Slots; slot++) cy = PictureRow(b, small, slot, x0, cy, cx1);
-        float y1 = cy + S.RowH;
-        if (Visible(cy, y1))
+        if (Section(b, small, "Lens and movement", ref S.Open[SecLens], (f.Cam.Roll != 0f ? 1 : 0) + (shake != 0f ? 1 : 0), x0, ref cy, cx1))
         {
-            if (TextButton(b, UiChrome.FlatOnly, small, "Focus on me", x0, cy, cx1, y1, false, scrolled: true) && !Anim(DoFocusMe)) Say("The track is full: delete a key first.");
-            if (HotIn(x0, cy, cx1, y1)) Hover("photo:focusme", "Sets the focus distance to your character's eyes, with some blur if there is none.", x0, cy, y1);
+            cy = LensRow(b, small, 0, "Field of view", "The lens, in degrees up and down: small is a long lens, wide takes in more. With a camera key selected it is the key's.",
+                         f.Cam.Fov, CameraKnobs.FovMin, CameraKnobs.FovMax, 1f, PhotoMode.Fov.Enforced, x0, cy, cx1);
+            cy = LensRow(b, small, 1, "Roll", "The camera's tilt, in degrees. With a camera key selected it is the key's.", f.Cam.Roll, -180f, 180f, 1f, false, x0, cy, cx1);
+            cy = LensRow(b, small, 2, "Handheld shake", "A camera held by hand: small, slow sway and a little tremor. With a camera key selected it is the key's.",
+                         shake, 0f, 1f, 0.05f, false, x0, cy, cx1);
+            cy = KnobRow(b, small, 0, "Smooth flying", 0.05f, x0, cy, cx1);
         }
-        cy = y1 + S.Gap * 0.5f;
-
-        cy = Section(b, small, "While recording", -1, x0, cy, cx1);
-        cy = KnobSwitch(b, small, PhotoMode.HidePointer, x0, cy, cx1);
-        cy = KnobSwitch(b, small, PhotoMode.HideHover, x0, cy, cx1);
-        cy = KnobSwitch(b, small, PhotoMode.Walk, x0, cy, cx1);
-        cy = KnobSwitch(b, small, PhotoMode.Lines, x0, cy, cx1);
-        cy = KnobSwitch(b, small, PhotoMode.ShowPath, x0, cy, cx1);
-        cy += S.Gap;
-        b.ClearClip();
-        f.Scroll.ContentH = cy - top;
-        f.Scroll.Clamp();
-        f.Scroll.Draw(b, C(Grip), null, f.Scroll.Contains(S.Mx, S.My));
+        if (Section(b, small, "Path", ref S.Open[SecPath], 0, x0, ref cy, cx1)) cy = PathRows(b, small, x0, cy, cx1);
+        if (Section(b, small, "Guides", ref S.Open[SecView], 0, x0, ref cy, cx1))
+        {
+            cy = KnobSwitch(b, small, PhotoMode.Lines, x0, cy, cx1);
+            cy = KnobSwitch(b, small, PhotoMode.ShowPath, x0, cy, cx1);
+        }
+        if (Section(b, small, "While recording", ref S.Open[SecRecord], 0, x0, ref cy, cx1))
+        {
+            cy = KnobSwitch(b, small, PhotoMode.HidePointer, x0, cy, cx1);
+            cy = KnobSwitch(b, small, PhotoMode.HideHover, x0, cy, cx1);
+            cy = KnobSwitch(b, small, PhotoMode.Walk, x0, cy, cx1);
+        }
+        EndColumn(b, f.Scroll, top, cy);
     }
 
     private static float LensRow(VertexBatch b, GlyphAtlas small, int which, string label, string tip, float v, float lo, float hi, float step, bool held,
                                  float x0, float cy, float x1)
     {
         float y1 = cy + S.RowH;
+        if (!held) Pass(IdLens | which, cy);
         if (!Visible(cy, y1)) return y1;
         Label(b, small, label, tip, tip, which != 0 && v != 0f, x0, cy, x1);
         if (held)
@@ -187,7 +128,7 @@ internal static unsafe partial class PhotoPanel
             UiText.Draw(b, small, "set by the server", x0 + LabelW(x0, x1), Baseline(small, cy, S.RowH), Tx3, x1);
             return y1;
         }
-        if (Slider(b, small, IdLens | which, v, lo, hi, x0, cy, x1, out float next, step: step, centered: which == 1)) SetLens(which, next);
+        Slider(b, small, IdLens | which, v, lo, hi, x0, cy, x1, step: step, centered: which == 1);
         if (which != 0 && v != 0f && S.Drag != (IdLens | which) && ResetButton(b, small, x1 - ResetW(), cy, x1, y1, "Back to 0.")) SetLens(which, 0f);
         return y1;
     }
@@ -199,9 +140,11 @@ internal static unsafe partial class PhotoPanel
     }
 
     /// <summary>A setting's slider, kept when the drag ends (<see cref="CameraLetGo"/>).</summary>
-    private static float KnobRow(VertexBatch b, GlyphAtlas small, Knob<float> k, int which, string label, float step, float x0, float cy, float x1)
+    private static float KnobRow(VertexBatch b, GlyphAtlas small, int which, string label, float step, float x0, float cy, float x1)
     {
+        Knob<float> k = FilmKnob(which);
         float y1 = cy + S.RowH;
+        if (!k.Enforced) Pass(IdFilmKnob | which, cy);
         if (!Visible(cy, y1)) return y1;
         Label(b, small, label, k.Help, k.Help, k.V != k.Default, x0, cy, x1);
         if (k.Enforced)
@@ -210,7 +153,7 @@ internal static unsafe partial class PhotoPanel
             return y1;
         }
         int id = IdFilmKnob | which;
-        if (Slider(b, small, id, k.V, k.Min, k.Max, x0, cy, x1, out float next, step: step)) k.SetTransient(next);
+        Slider(b, small, id, k.V, k.Min, k.Max, x0, cy, x1, step: step);
         if (k.V != k.Default && S.Drag != id && ResetButton(b, small, x1 - ResetW(), cy, x1, y1, "Back to the default.")) k.Set(k.Default);
         return y1;
     }
@@ -218,9 +161,13 @@ internal static unsafe partial class PhotoPanel
     private static void CameraLetGo()
     {
         // the player's own, not the server's if it took the setting over mid-drag
-        if (S.Drag == IdFilmKnob) PhotoMode.Smooth.Set(PhotoMode.Smooth.Own);
-        else if (S.Drag == (IdFilmKnob | 1)) PhotoMode.PointGap.Set(PhotoMode.PointGap.Own);
+        if ((S.Drag & KindMask) != IdFilmKnob) return;
+        Knob<float> k = FilmKnob(S.Drag & ~KindMask);
+        k.Set(k.Own);
     }
+
+    /// <summary>The settings with a slider on the Camera tab.</summary>
+    private static Knob<float> FilmKnob(int which) => which == 0 ? PhotoMode.Smooth : PhotoMode.PointGap;
 
     private static float KnobSwitch(VertexBatch b, GlyphAtlas small, Knob<bool> k, float x0, float cy, float x1)
     {
@@ -233,26 +180,6 @@ internal static unsafe partial class PhotoPanel
         if (hot) Hover(k.Help, k.Help, x0, cy, y1);
         if (ClickedIn(x0, cy, x1, y1) && !k.Enforced) k.Set(!k.V);
         return y1;
-    }
-
-    private static float PictureRow(VertexBatch b, GlyphAtlas small, int slot, float x0, float cy, float x1)
-    {
-        float y1 = cy + S.RowH;
-        if (!Visible(cy, y1)) return y1;
-        PhotoFilmState f = S.Film;
-        float v = S.Strip.V.Pic[slot];
-        bool touched = v != f.PicDef[slot];
-        Label(b, small, f.PicNames[slot], f.PicTips[slot], f.PicTips[slot], touched, x0, cy, x1);
-        if (Slider(b, small, IdPicture | slot, v, f.PicLo[slot], f.PicHi[slot], x0, cy, x1, out float next, tapered: slot <= PhotoPicture.Range, step: slot <= PhotoPicture.Range ? 0.1f : 0.01f))
-            SetPicture(slot, next);
-        if (touched && S.Drag != (IdPicture | slot) && ResetButton(b, small, x1 - ResetW(), cy, x1, y1, "Back to where it starts.")) SetPicture(slot, f.PicDef[slot]);
-        return y1;
-    }
-
-    private static void SetPicture(int slot, float v)
-    {
-        if (!Anim(DoPic, slot, v)) Say("The Picture track is full: delete a key first.");
-        else if (slot == PhotoPicture.Blur && v > 0f && Dof.Enabled.Enforced && !Dof.Enabled.V) Say("The server keeps depth of field off.");
     }
 
     private static float PathRows(VertexBatch b, GlyphAtlas small, float x0, float cy, float x1)
@@ -273,7 +200,7 @@ internal static unsafe partial class PhotoPanel
             if (HotIn(a, cy, e, y1)) Hover("photo:here", "Move the whole path to where your character stands now: for a saved path in another place.", a, cy, y1);
         }
         cy = next;
-        cy = KnobRow(b, small, PhotoMode.PointGap, 1, "Time between points", 0.5f, x0, cy, x1) + S.Gap * 0.5f;
+        cy = KnobRow(b, small, 1, "Time between points", 0.5f, x0, cy, x1) + S.Gap * 0.5f;
 
         (y1, next) = (cy + S.RowH, cy + S.RowH + S.Gap * 0.5f);
         if (Visible(cy, y1))
@@ -340,14 +267,14 @@ internal static unsafe partial class PhotoPanel
         return f.AsSpan(0, at + 2);
     }
 
-    private static void CameraFooter(VertexBatch b, GlyphAtlas small, float x0, float cy, float x1)
+    private static string CameraLine()
     {
         ref RustHost.PhotoAnimView v = ref S.Strip.V;
-        string line = Environment.TickCount64 < S.StatusUntil ? S.Status
-            : v.State == AnimPlaying && v.CamKeys > 0 ? "The path has the camera until it pauses or stops."
-            : v.CamHeld != 0 && v.CamKeys > 0 ? "The camera is on its path. Fly off it at any time; Set key keeps where you are."
+        return v.CamKeys == 0 ? ""
+            : v.State == AnimPlaying ? "The path has the camera until it pauses or stops."
+            : v.CamHeld != 0 ? "The camera is on its path. Fly off it at any time: the path stays as it is."
+            : v.Lane == LaneCamera && v.Target >= 0 ? "Flown off the key: Replace key puts it here, or press its marker to go back."
             : "";
-        TwoLines(b, small, line, x0, cy, x1, Tx3);
     }
 
     // ---- the curve editor ----
@@ -440,8 +367,8 @@ internal static unsafe partial class PhotoPanel
         check.Expect(MathF.Abs(Bar(1920, 1080, 1f) - 138f) <= 1f && Bar(1920, 1080, 0f) == 0f && Bar(3440, 1080, 1f) == 0f,
                      $"the bars close 16:9 to the cinema's shape and leave a wider screen alone ({Bar(1920, 1080, 1f)})");
         PhotoFilmState f = S.Film;
-        check.Expect(f.PicNames.Length == PhotoPicture.Slots && f.PicTips.Length == PhotoPicture.Slots && f.CurveNames.Length == f.Curves.Length
-                     && S.Strip.LaneNames.Length == Lanes && S.Strip.LaneTips.Length == Lanes && S.Strip.EaseNames.Length == EaseCurve + 1,
+        check.Expect(S.Picture.PicNames.Length == PhotoPicture.Slots && S.Picture.PicTips.Length == PhotoPicture.Slots && f.CurveNames.Length == f.Curves.Length
+                     && S.Strip.LaneTips.Length == Lanes && S.Strip.EaseNames.Length == EaseCurve + 1,
                      "every picture value, curve, track and easing has its name");
         if (RustHost.FreeCamActive || RustHost.cxrs_photo_sky() != 0) return;
         RustHost.PhotoAnimView v = default;
@@ -457,11 +384,11 @@ internal static unsafe partial class PhotoPanel
         {
             Anim(DoPic, slot, 1e9);
             RustHost.cxrs_photo_anim_view(&v);
-            defaults &= v.Pic[slot] == f.PicHi[slot];
+            defaults &= v.Pic[slot] == S.Picture.PicHi[slot];
             Anim(DoPic, slot, -1e9);
             RustHost.cxrs_photo_anim_view(&v);
-            defaults &= v.Pic[slot] == f.PicLo[slot];
-            Anim(DoPic, slot, f.PicDef[slot]);
+            defaults &= v.Pic[slot] == S.Picture.PicLo[slot];
+            Anim(DoPic, slot, S.Picture.PicDef[slot]);
         }
         check.Expect(defaults, "the picture's sliders end where Rust's limits do");
         double now = 2000.0;

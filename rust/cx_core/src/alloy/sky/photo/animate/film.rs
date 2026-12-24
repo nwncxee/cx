@@ -300,7 +300,7 @@ impl Photo {
         let flat = crate::math::scalar::sqrt_f32(dx * dx + dy * dy);
         let (r, start) = (flat.max(ORBIT_MIN), if flat > 0.01 { crate::math::scalar::atan2_f32(dy, dx) } else { 0.0 });
         // the ring closes from the last key to the first, so the timeline is as long as the turn
-        let length = self.anim.line.sky.end().max(self.anim.line.pic.end()).max(24.0);
+        let length = self.anim.line.sky.end().max(self.anim.line.pic.end()).max(self.anim.line.look.end()).max(24.0);
         let keys: [(f64, CamState); ORBIT_KEYS] = core::array::from_fn(|i| {
             let part = i as f32 / ORBIT_KEYS as f32;
             let at = start + part * core::f32::consts::TAU;
@@ -328,6 +328,6 @@ impl Photo {
 
 /// The key the playhead at `head` stands on, near enough.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn at_head<S>(keys: &[Key<S>], head: f64) -> Option<usize> {
+pub(super) fn at_head<S>(keys: &[Key<S>], head: f64) -> Option<usize> {
     keys.iter().position(|k| k.time >= head - 0.02 && k.time <= head + 0.02)
 }

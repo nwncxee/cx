@@ -104,6 +104,21 @@ public static unsafe partial class RustHost
     private static extern int cxrs_ui_text_truncate_u16(char* ptr, int len, int room);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_ui_typed_number(byte* ptr, nuint len, double lo, double hi, double* @out);
+
+    /// <summary>The number typed as <paramref name="text"/>, kept from <paramref name="lo"/> to <paramref name="hi"/>: 1 as typed, 2 brought to an
+    /// end of the range, 0 for no number. A comma is a decimal point too, and <c>18:30</c> is eighteen and a half.</summary>
+    internal static byte UiTypedNumber(string text, double lo, double hi, out double v)
+    {
+        byte[] b = System.Text.Encoding.UTF8.GetBytes(text);
+        double got = 0;
+        byte r;
+        fixed (byte* p = b) r = cxrs_ui_typed_number(p, (nuint)b.Length, lo, hi, &got);
+        v = got;
+        return r;
+    }
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_ui_text_normalize_singleline_u16(char* src, int srcLen, char* dst, int dstCap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

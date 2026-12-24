@@ -81,6 +81,9 @@ internal static class CameraKnobs
         check.Expect(KnobGroup.Find("photo.pointkey") == PhotoMode.PointKey && PhotoMode.PointKey.Default == "K" && PhotoMode.PointKey.KeysOnly
           && PhotoMode.PointKey.KeyScope == "photo" && KnobGroup.KeyHolder('k', PhotoMode.PanelKey, KeyNames.Code) == PhotoMode.PointKey,
           "photo.pointkey adds a camera point, K by default, a photo-mode-only bind no other photo key holds");
+        check.Expect(KnobGroup.Find("photo.replacekey") == PhotoMode.ReplaceKey && PhotoMode.ReplaceKey.Default == "R" && PhotoMode.ReplaceKey.KeysOnly
+          && PhotoMode.ReplaceKey.KeyScope == "photo" && KnobGroup.KeyHolder('r', PhotoMode.PanelKey, KeyNames.Code) == PhotoMode.ReplaceKey,
+          "photo.replacekey replaces the selected key, R by default, a photo-mode-only bind no other photo key holds");
         check.Expect(PhotoMode.HidePointer.Default && PhotoMode.HideHover.Default && !PhotoMode.Walk.Default && !PhotoMode.Lines.Default
           && PhotoMode.ShowPath.Default && PhotoMode.Smooth.Default == 0f && PhotoMode.PointGap.Default == 4f,
           "photo mode keeps the pointer and its highlight out of the picture, and flies as it did until smoothing is asked for");
@@ -314,8 +317,8 @@ internal static class PhotoMode
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, ExitOnCombat, HidePointer, HideHover, Walk, Lines, ShowPath;
     internal static readonly KnobButton Enter;
-    internal static readonly Knob<float> Speed, Leash, Fov, Sens, Turn, Roll, Smooth, PointGap;
-    internal static readonly Knob<string> ToggleKey, UpKey, DownKey, RollLeftKey, RollRightKey, PanelKey, PlayKey, PointKey;
+    internal static readonly Knob<float> Speed, Leash, Fov, Sens, Turn, Roll, Smooth, PointGap, PanelWidth, PanelHeight;
+    internal static readonly Knob<string> ToggleKey, UpKey, DownKey, RollLeftKey, RollRightKey, PanelKey, PlayKey, PointKey, ReplaceKey;
 
     /// <summary>The engine's own 25 m max-dist default; a server raises it through <c>SetCameraLimits</c>, never the client.</summary>
     internal const float LeashMax = 25f;
@@ -355,7 +358,9 @@ internal static class PhotoMode
                             help: "Key that plays and pauses photo mode's timeline (the sky, the camera's path and the picture) while Animate is on, with the toolset shown or hidden. Press Backspace to clear.");
         PointKey = G.KeyBind("pointkey", "Add camera point key", changed: PhotoModeService.PointKeyChanged, def: "K", buttons: false,
                              help: "Key that adds a point to the camera's path in photo mode where the camera is now, with the toolset shown or hidden. Fly, press it, fly on, press it again, then play. Press Backspace to clear.");
-        UpKey.KeyScope = DownKey.KeyScope = RollLeftKey.KeyScope = RollRightKey.KeyScope = PanelKey.KeyScope = PlayKey.KeyScope = PointKey.KeyScope = "photo";
+        ReplaceKey = G.KeyBind("replacekey", "Replace key on the timeline key", changed: PhotoModeService.ReplaceKeyChanged, def: "R", buttons: false,
+                               help: "Key that puts what you see now into the selected key of photo mode's timeline, or the key at the playhead: the camera, the picture, the color or the sky, by the track you are on. Press Backspace to clear.");
+        UpKey.KeyScope = DownKey.KeyScope = RollLeftKey.KeyScope = RollRightKey.KeyScope = PanelKey.KeyScope = PlayKey.KeyScope = PointKey.KeyScope = ReplaceKey.KeyScope = "photo";
         G.Section("Feel");
         Speed = G.Slider("speed", "Fly speed", 0.1f, 200f, 0.5f, 8f, "m/s",
                          help: "Base movement speed in meters per second while flying in photo mode. Hold Shift for 4x speed or scroll the mouse wheel to adjust.").AllowServer();
@@ -373,6 +378,11 @@ internal static class PhotoMode
                         help: "How fast the turn keys rotate the photo mode camera in degrees per second. Higher values spin faster.").AllowServer();
         Roll = G.Slider("roll", "Roll on entry", -180f, 180f, 5f, 0f, "deg", Tier.Advanced,
                         help: "Initial tilt angle in degrees applied when entering photo mode (adjust live with Z and X). 0 starts level.", changed: PhotoModeService.RollChanged).AllowServer();
+        G.Section("Toolset");
+        PanelWidth = G.Slider("panelwidth", "Toolset width", PhotoPanel.WidthMin, PhotoPanel.WidthMax, 10f, PhotoPanel.WidthDefault, "px", Tier.Advanced,
+                              help: "How wide the photo mode toolset is, before the interface scale. You can also drag its left edge.");
+        PanelHeight = G.Slider("panelheight", "Toolset height", PhotoPanel.HeightMin, PhotoPanel.HeightMax, 10f, PhotoPanel.HeightDefault, "px", Tier.Advanced,
+                               help: "How tall the photo mode toolset is, before the interface scale. You can also drag its top edge.");
         G.Section("Recording");
         HidePointer = G.Toggle("hidepointer", "Hide the pointer with the toolset", true,
                                help: "While the photo mode toolset is hidden, the mouse pointer is hidden too, so it is not in your screenshots and videos.");

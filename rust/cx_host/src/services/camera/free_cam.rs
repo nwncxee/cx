@@ -7,7 +7,7 @@
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
 
-use cx_core::alloy::sky::photo::animate::{DO_CAM_LENS, DONE};
+use cx_core::alloy::sky::photo::animate::{DO_CAM_LENS, DO_REDO, DO_UNDO, DONE};
 use cx_core::camera::drive::key_axes;
 use cx_core::camera::film::{CamState, Glide};
 use cx_core::camera::solve::{
@@ -18,6 +18,7 @@ use cx_core::camera::solve::{
     free_cam_flight_slot, free_cam_yields_to_drive, leash_clamp, pose_roll_quat, quat_forward,
     quat_right, wrap_deg,
 };
+use cx_core::ui::modifiers::{KMOD_CTRL, KMOD_SHIFT};
 
 use crate::engine::engine_gen::views::{
     CClientExoApp, CClientExoAppInternal, CGuiInGame, CNWCCreature, CNWCModule, CNWCObject,
@@ -126,6 +127,8 @@ struct FreeCamState {
     play_code: i32,
     /// SDL keycode of `photo.pointkey`, which adds a point to the camera's path; 0 = unbound.
     point_code: i32,
+    /// SDL keycode of `photo.replacekey`, which stores the moment in the timeline's key it stands on; 0 = unbound.
+    replace_code: i32,
     /// The toolset is hidden (`photo.panelkey` or its own button): every entry starts it shown.
     panel_hidden: bool,
     /// Flying by hand comes to speed and to rest by `photo.smooth`.
@@ -172,6 +175,7 @@ impl FreeCamState {
             panel_code: b'\t' as i32,
             play_code: b'p' as i32,
             point_code: b'k' as i32,
+            replace_code: b'r' as i32,
             panel_hidden: false,
             glide: Glide::new(),
             eye: [0.0; 2],
@@ -622,6 +626,21 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
                 }
                 return 0;
             }
+            if !chat_busy && toggle_key_hit(STATE.lock().replace_code, sym) {
+                if down && rep == 0 {
+                    sky_engine::photo_replace_key();
+                }
+                return 0;
+            }
+            // Ctrl+Z takes back a change of the toolset's, Ctrl+Y or Ctrl+Shift+Z brings it back; Z alone rolls
+            let mods = unsafe { raw.key_mod() } as i32;
+            if down && !chat_busy && mods & KMOD_CTRL != 0 && (sym == b'z' as i32 || sym == b'y' as i32) {
+                if panel_shown() {
+                    let back = sym == b'z' as i32 && mods & KMOD_SHIFT == 0;
+                    sky_engine::photo_anim_do(if back { DO_UNDO } else { DO_REDO }, 0, 0.0);
+                }
+                return 0;
+            }
             if (sc == SC_LSHIFT || sc == SC_RSHIFT) && (!chat_busy || !down) {
                 STATE.lock().fast = down;
             } else {
@@ -1051,6 +1070,11 @@ pub fn set_point_key(code: i32) {
     STATE.lock().point_code = code.max(0);
 }
 
+/// Binds `photo.replacekey` to SDL keycode `code`; 0 unbinds it (the strip's own button still replaces a key).
+pub fn set_replace_key(code: i32) {
+    STATE.lock().replace_code = code.max(0);
+}
+
 /// Whether the toolset was hidden this photo mode session.
 #[inline]
 pub fn panel_hidden() -> bool {
@@ -1204,6 +1228,9 @@ mod tests {
         assert_eq!(STATE.lock().point_code, b'k' as i32, "photo.pointkey is K until it is bound");
         set_point_key(-1);
         assert_eq!(STATE.lock().point_code, 0, "a mouse button code binds nothing");
+        assert_eq!(STATE.lock().replace_code, b'r' as i32, "photo.replacekey is R until it is bound");
+        set_replace_key(-1);
+        assert_eq!(STATE.lock().replace_code, 0, "a mouse button code binds nothing");
         reset_for_test();
     }
 

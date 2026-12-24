@@ -1,5 +1,5 @@
-//! A sky made in photo mode as a file the player keeps: the look, the fields moved off it, the scene and the whole
-//! animation with its camera path and picture, as JSON. Fields go by their schema names and only where they differ, so a file outlives the schema it was
+//! What was made in photo mode as a file the player keeps: the look, the fields moved off it, the scene and the whole
+//! animation with its camera path, picture and color grading, as JSON. Fields go by their schema names and only where they differ, so a file outlives the schema it was
 //! written with: a name this build lacks is left out and counted, a value is clamped to its range, and a look the
 //! loaded file lacks is said. Nothing changes until the whole file has been read.
 
@@ -17,6 +17,9 @@ use super::{
     Photo, SCENE_COVER, SCENE_HOUR, SCENE_MOON_AZ, SCENE_PHASE, SCENE_RANGE, SCENE_SLOTS, SCENE_STARS, SCENE_STORM,
     SCENE_SUN_AZ, SCENE_TINT_R, clamp_to, partners, put_num,
 };
+use crate::alloy::pass::grade::file::CURVE_KEYS;
+use crate::alloy::pass::grade::mix::{Look, MIX_MAX, Other};
+use crate::alloy::pass::grade::{CURVES, Curve as ToneCurve, PARAMS, Start};
 use crate::camera::film::{CamState, PIC_SLOTS, PicState};
 use crate::nui::cx_windows::{JsonKind, JsonNode, parse_json, write_json_quoted};
 
@@ -125,6 +128,35 @@ fn put_picture(out: &mut String, p: &PicState) {
     for (i, name) in PICTURE.iter().enumerate() {
         let _ = write!(out, "{}\"{name}\": ", if i > 0 { ", " } else { "" });
         put_num(out, p.0[i]);
+    }
+}
+
+/// A color look: only the numbers and curves off neutral, and the LUTs it starts from by name and sum.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn put_grading(out: &mut String, l: &Look) {
+    out.push_str("\"numbers\": {");
+    let mut first = true;
+    for (p, v) in PARAMS.iter().zip(l.recipe.v).filter(|(p, v)| *v != p.def) {
+        let _ = write!(out, "{}\"{}\": ", if core::mem::take(&mut first) { "" } else { ", " }, p.key);
+        put_num(out, v);
+    }
+    out.push('}');
+    for (name, c) in CURVE_KEYS.iter().zip(&l.recipe.curves).filter(|(_, c)| !c.is_straight()) {
+        let _ = write!(out, ", \"{name}\": ");
+        put_list(out, c.points().as_flattened(), false);
+    }
+    if let Some(s) = &l.recipe.start {
+        let _ = write!(out, ", \"start\": \"{}\", \"start_sum\": \"{:016x}\"", s.name, s.sum);
+    }
+    if !l.others.is_empty() {
+        out.push_str(", \"beside\": [");
+        for (i, o) in l.others.iter().enumerate() {
+            let sep = if i > 0 { ", " } else { "" };
+            let _ = write!(out, "{sep}{{\"start\": \"{}\", \"start_sum\": \"{:016x}\", \"amount\": ", o.start.name, o.start.sum);
+            put_num(out, o.amount);
+            out.push('}');
+        }
+        out.push(']');
     }
 }
 
@@ -262,6 +294,51 @@ impl Reader<'_> {
         p
     }
 
+    /// The starting LUT `n` names.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn start(n: &JsonNode) -> Option<Start> {
+        let text = |name: &str| match n.get_prop(name).map(|n| &n.kind) {
+            Some(JsonKind::Str(s)) => Some(s.as_str()),
+            _ => None,
+        };
+        let name = text("start").filter(|s| crate::alloy::pass::grade::file::name_refusal(s).is_none())?;
+        Some(Start { name: name.into(), sum: u64::from_str_radix(text("start_sum")?, 16).ok()? })
+    }
+
+    /// A color look, its starting LUTs by name alone. A number or curve this build lacks is counted.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn grading(&mut self, n: &JsonNode) -> Look {
+        let mut l = Look::default();
+        if let Some(JsonKind::Obj(entries)) = n.get_prop("numbers").map(|n| &n.kind) {
+            for (name, node) in entries {
+                let at = PARAMS.iter().position(|p| p.key == name);
+                let set = at.zip(self.float(node)).is_some_and(|(i, v)| l.recipe.set(i, v));
+                self.skipped += usize::from(!set);
+            }
+        }
+        for c in 0..CURVES {
+            let Some(JsonKind::Arr(items)) = n.get_prop(CURVE_KEYS[c]).map(|n| &n.kind) else { continue };
+            let read: Vec<f32> = items.iter().filter_map(|n| self.float(n)).collect();
+            let points: Vec<[f32; 2]> = read.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
+            match ToneCurve::of(&points).filter(|_| read.len() == items.len() && read.len() % 2 == 0) {
+                Some(curve) => l.recipe.curves[c] = curve,
+                None => self.skipped += 1,
+            }
+        }
+        l.recipe.start = Self::start(n);
+        if let Some(JsonKind::Arr(items)) = n.get_prop("beside").map(|n| &n.kind) {
+            l.others = items
+                .iter()
+                .take(MIX_MAX - 1)
+                .filter_map(|n| {
+                    let amount = n.get_prop("amount").and_then(|n| self.float(n))?.clamp(0.0, 100.0);
+                    Some(Other { start: Self::start(n)?, base: None, amount })
+                })
+                .collect();
+        }
+        l
+    }
+
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn key(&mut self, n: &JsonNode, s: &SkySession, defaults: &[f32]) -> Option<Put<SkyState>> {
         let mut vals = Vec::from(defaults);
@@ -358,6 +435,21 @@ impl Photo {
             }
             out.push_str("]}");
         }
+        if !a.look.is_empty() || a.look_made {
+            out.push_str(",\n  \"color\": {");
+            if a.look_made {
+                out.push_str("\"look\": {");
+                put_grading(&mut out, &a.own_look);
+                out.push_str("}, ");
+            }
+            out.push_str("\"keys\": [");
+            for (n, k) in a.look.iter().enumerate() {
+                put_key(&mut out, n == 0, k);
+                put_grading(&mut out, &k.state);
+                out.push('}');
+            }
+            out.push_str("]}");
+        }
         // a path made with the server's sky, or indoors, does not bring a sky with it
         if !self.sky && !a.cam.is_empty() {
             out.push_str(",\n  \"sky\": false");
@@ -417,8 +509,22 @@ impl Photo {
             kept.still = r.picture(p);
             kept.pic.extend(keys(p).iter().filter_map(|k| r.put(k, r.picture(k))));
         }
+        // a file that says nothing of the color look leaves the player's as it is
+        let mine = self.kept();
+        (kept.own_look, kept.look_made) = (mine.own_look, mine.look_made);
+        if let Some(c) = root.get_prop("color") {
+            if let Some(l) = c.get_prop("look") {
+                (kept.own_look, kept.look_made) = (r.grading(l), true);
+            }
+            for k in keys(c) {
+                let look = r.grading(&k);
+                kept.look.extend(r.put(&k, look));
+            }
+        }
+        let was = self.open_step(0);
         self.put_back(own, kept);
-        self.sky = Reader::flag(root.get_prop("sky")).unwrap_or(true);
+        self.close_step(0, was, true);
+        self.set_sky(Reader::flag(root.get_prop("sky")).unwrap_or(true));
         (self.flash, self.comet, self.hold) = (None, None, false);
         self.dirty = true;
         self.filed = Some(self.to_file());

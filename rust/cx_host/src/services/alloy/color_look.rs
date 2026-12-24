@@ -1,9 +1,11 @@
-//! Photo mode's Color tab: the look being built (`cx_core::alloy::pass::grade`), its undo, and the looks saved as files in
+//! Photo mode's Color tab: the look being built (`cx_core::alloy::pass::grade`), and the looks saved as files in
 //! `override/`, where the game finds a LUT by name. The engine lists that folder once, at startup, so a file saved since is
 //! read from here by its path ([`read_file`]).
 //!
 //! The panel follows the LUT the game draws until the player changes something ([`owned`]): from then on the look is
-//! theirs and photo mode shows it. Every call is the game thread's; nothing here logs.
+//! theirs and photo mode shows it. Photo mode's timeline takes every change ([`take_edit`]) for its keys and its undo, and
+//! hands back the look its color track has now ([`show`]); `sky_engine` runs both, once a frame. This lock is taken inside
+//! that one's and never the other way round. Every call is the game thread's; nothing here logs.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -11,9 +13,12 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use cx_core::alloy::pass::grade::file::{self, Read, is_cube, is_look, name_of, name_refusal, sum};
-use cx_core::alloy::pass::grade::{self, BaseCube, CURVES, Curve, P_BASE, Recipe, Start};
+use cx_core::alloy::pass::grade::mix::Look;
+use cx_core::alloy::pass::grade::{self, BaseCube, CURVES, Curve, P_BASE, Recipe, SIDE, SIDE_MOVING, Start};
 use cx_core::alloy::pass::lighting::LUT_MAX_FILE_BYTES;
 use cx_core::alloy::pass::lut::{KIND_CUBE, LutDecodeOut, lut_decode};
+use cx_core::alloy::sky::photo::animate::LookDue;
+use cx_core::alloy::sky::timeline::Same;
 
 use crate::platform::fs_os;
 use crate::platform::sync::{LazyGlobal, SpinMutex};
@@ -21,9 +26,8 @@ use crate::platform::sync::{LazyGlobal, SpinMutex};
 const EXT: &str = ".txt";
 /// As much of a file as says what it is: a look's comments and the first lines of its cube.
 const HEAD: usize = 8 << 10;
-/// The most text files looked into, and the most changes undone.
+/// The most text files looked into.
 const MAX_LOOKED_AT: usize = 4000;
-const MAX_UNDO: usize = 64;
 
 /// What [`save`], [`delete`] and [`load`] answer: refused, done, asked for a second press (something would be lost), no
 /// file of that name here, or a starting LUT wanted ([`wanted`]) that is not among the files.
@@ -47,12 +51,6 @@ pub struct Found {
 /// A LUT asset's bytes and what they are (`lut::KIND_*`).
 pub type Asset<'a> = (&'a [u8], u8);
 
-#[derive(Clone, Default)]
-struct Look {
-    recipe: Recipe,
-    base: Option<Arc<BaseCube>>,
-}
-
 /// The change a drag is in the middle of making: more of the same is undone with it.
 #[derive(Clone, Copy, PartialEq)]
 enum Step {
@@ -64,8 +62,14 @@ enum Step {
 struct ColorLookState {
     look: Look,
     owned: bool,
-    undo: Vec<(Look, bool)>,
     step: Option<Step>,
+    /// Counts the player's changes, a drag as one: what the timeline undoes together.
+    gesture: u32,
+    /// The look changed since [`take_edit`].
+    edited: bool,
+    /// The timeline's keys have the look, and it is on its way from one to the next.
+    keyed: bool,
+    moving: bool,
     /// The recipe as it was last saved or opened: nothing is lost while the look is this.
     filed: Option<Recipe>,
     /// The saved look [`ColorLookState::filed`] is; empty when it is no file's.
@@ -88,21 +92,16 @@ fn with<R>(f: impl FnOnce(&mut ColorLookState) -> R) -> R {
 }
 
 impl ColorLookState {
-    /// Keeps the look as it stands for [`undo`], unless the change to come goes on with the last one.
+    /// Notes a change of the player's, a new one unless it goes on with the last.
     fn mark(&mut self, step: Option<Step>) {
         if step.is_none() || step != self.step {
-            if self.undo.len() == MAX_UNDO {
-                self.undo.remove(0);
-            }
-            self.undo.push((self.look.clone(), self.owned));
+            self.gesture = (self.gesture + 1) & 0xff_ffff;
         }
         self.step = step;
-        self.owned = true;
-        self.stale = true;
+        (self.owned, self.stale, self.edited) = (true, true, true);
     }
 
-    /// Changes the recipe's numbers and curves with `f`, which says whether it did; a change that was none leaves nothing to
-    /// undo. The starting LUT is kept from `f`, so a drag copies no string.
+    /// Changes the recipe's numbers and curves with `f`, which says whether it did; a change that was none is not noted. The starting LUT is kept from `f`, so a drag copies no string.
     fn change<R>(&mut self, step: Option<Step>, f: impl FnOnce(&mut Recipe) -> Option<R>) -> Option<R> {
         let start = self.look.recipe.start.take();
         let mut next = self.look.recipe.clone();
@@ -201,14 +200,18 @@ pub fn preset(i: usize) -> bool {
 pub fn start_over() {
     with(|s| {
         s.mark(None);
-        // which file it was stays known, for an undo
+        // which file it was stays known: an undo brings it back
         s.look = Look::default();
     });
 }
 
 /// The game draws no LUT: a neutral look, not the player's until they change it.
 pub fn follow_none() {
-    with(|s| *s = ColorLookState { dir: core::mem::take(&mut s.dir), files: core::mem::take(&mut s.files), stale: true, ..ColorLookState::default() });
+    with(|s| {
+        (s.look, s.owned, s.step) = (Look::default(), false, None);
+        (s.filed, s.open) = (None, String::new());
+        (s.stale, s.edited) = (true, true);
+    });
 }
 
 /// Without the LUT it starts from, the sliders as they are.
@@ -217,23 +220,33 @@ pub fn drop_start() {
         if s.look.recipe.start.is_some() {
             s.mark(None);
             s.look.base = None;
+            s.look.others.clear();
             s.look.recipe.start = None;
             s.look.recipe.v[P_BASE] = 100.0;
         }
     });
 }
 
-/// Back before the last change; false when there is none.
-pub fn undo() -> bool {
-    with(|s| {
-        let Some((look, owned)) = s.undo.pop() else { return false };
-        (s.look, s.owned, s.step, s.stale) = (look, owned, None, true);
-        true
-    })
+/// The look when it changed since this was last asked: whether it is the player's, and the change's number.
+pub fn take_edit() -> Option<(Look, bool, u32)> {
+    with(|s| core::mem::take(&mut s.edited).then(|| (s.look.clone(), s.owned, s.gesture)))
 }
 
-pub fn can_undo() -> bool {
-    with(|s| !s.undo.is_empty())
+/// The look the timeline has: what the tab shows from now on. Not a change of the player's.
+pub fn show(due: &LookDue) {
+    with(|s| {
+        s.owned = due.made;
+        s.keyed = due.keyed;
+        // the smaller cube was for the way: at rest the look is baked whole
+        s.stale |= !s.look.same(due.look) || s.moving && !due.moving;
+        s.moving = due.moving;
+        s.look.copy(due.look);
+    });
+}
+
+/// The timeline's keys have the look.
+pub fn keyed() -> bool {
+    with(|s| s.keyed)
 }
 
 /// The look differs from what a file last had, and is not a neutral one.
@@ -248,7 +261,14 @@ pub fn open_name() -> String {
 
 /// The LUT the look starts from; empty for none.
 pub fn start_name() -> String {
-    with(|s| s.look.recipe.start.as_ref().map(|x| x.name.clone()).unwrap_or_default())
+    with(|s| {
+        let mut out = s.look.recipe.start.as_ref().map(|x| String::from(&*x.name)).unwrap_or_default();
+        for o in &s.look.others {
+            out.push_str(" and ");
+            out.push_str(&o.start.name);
+        }
+        out
+    })
 }
 
 /// Hands `f` the look as a volume when it changed since it was last handed out. `f` may take the texels and leave any
@@ -259,7 +279,8 @@ pub fn bake(f: impl FnOnce(&LutDecodeOut, &mut Vec<u8>)) -> bool {
             return false;
         }
         (s.baked, s.stale) = (true, false);
-        let d = grade::bake(&s.look.recipe, s.look.base.as_deref(), &mut s.texels, &mut s.table);
+        let side = if s.moving { SIDE_MOVING } else { SIDE };
+        let d = grade::bake(&s.look, side, &mut s.texels, &mut s.table);
         f(&d, &mut s.texels);
         true
     })
@@ -364,8 +385,11 @@ fn save_as(dir: &str, name: &str, sure: bool) -> (u8, String) {
         return (REFUSED, String::from("There is no folder to save in."));
     }
     let look = with(|s| s.look.clone());
-    if look.recipe.start.as_ref().is_some_and(|s| s.name == name) {
+    if look.recipe.start.as_ref().is_some_and(|s| &*s.name == name) {
         return (REFUSED, format!("This look starts from {name}: save it under another name."));
+    }
+    if !look.others.is_empty() {
+        return (REFUSED, String::from("This look is part way from one starting LUT to another: stand on a key to save it."));
     }
     let there = find(dir, name);
     if let Some(path) = &there {
@@ -427,7 +451,8 @@ pub struct Load<'a> {
 
 /// Opens a LUT: a look made here with its sliders, any other as the starting point of a new one.
 pub fn load(q: &Load) -> u8 {
-    if !q.follow && !q.sure && with(|s| s.unfiled()) {
+    // a key that is replaced comes back with an undo, and its look was never a file of its own
+    if !q.follow && !q.sure && with(|s| s.unfiled() && !s.keyed) {
         return say((ASKS, String::from("That drops changes you have not saved: press it again.")));
     }
     let dir = with(|s| s.dir.clone());
@@ -445,11 +470,7 @@ pub fn load(q: &Load) -> u8 {
     match open(q, &dir, raw, kind) {
         Ok((look, ours, said)) => {
             with(|s| {
-                if q.follow {
-                    s.undo.clear();
-                } else {
-                    s.mark(None);
-                }
+                s.mark(None);
                 (s.filed, s.open) = (Some(look.recipe.clone()), String::from(if ours { q.name } else { "" }));
                 s.look = look;
                 s.owned = !q.follow;
@@ -482,19 +503,19 @@ fn open(q: &Load, dir: &str, raw: &[u8], kind: u8) -> Result<Opened, (u8, String
         Read::Look(recipe, skipped) => match start_of(q, dir, &recipe)? {
             Some(base) => {
                 let more = if skipped == 0 { "" } else { " Some of it is from a newer CX, and was left out." };
-                return Ok((Look { recipe, base }, true, format!("Loaded {name}.{more}")));
+                return Ok((Look { recipe, base, others: Vec::new() }, true, format!("Loaded {name}.{more}")));
             }
             None => {
-                let from = recipe.start.map(|s| s.name).unwrap_or_default();
+                let from = recipe.start.map(|s| String::from(&*s.name)).unwrap_or_default();
                 format!("{name} was made from {from}, which is gone or changed: it opened as it looks, with its sliders at zero.")
             }
         },
         Read::Changed => format!("{name} was changed outside the game: it opened as it looks, with its sliders at zero."),
         Read::Foreign => format!("Starting from {name}."),
     };
-    let mut recipe = Recipe { start: Some(Start { name: String::from(name), sum: sum(raw) }), ..Recipe::default() };
+    let mut recipe = Recipe { start: Some(Start { name: name.into(), sum: sum(raw) }), ..Recipe::default() };
     recipe.set(P_BASE, q.strength * 100.0);
-    Ok((Look { recipe, base: Some(whole) }, false, note))
+    Ok((Look { recipe, base: Some(whole), others: Vec::new() }, false, note))
 }
 
 /// The LUT `r` starts from: `Some(None)` when it starts from none, `None` when the one it was made from is not to be had.
@@ -504,10 +525,15 @@ fn start_of(q: &Load, dir: &str, r: &Recipe) -> Result<Option<Option<Arc<BaseCub
         return Ok(decoded((&raw, KIND_CUBE)).map(Some));
     }
     if !q.looked {
-        with(|st| st.wanted = s.name.clone());
+        with(|st| st.wanted = String::from(&*s.name));
         return Err((WANTS_START, String::new()));
     }
     Ok(q.start.filter(|(raw, _)| sum(raw) == s.sum).and_then(decoded).map(Some))
+}
+
+/// The LUT `start` names out of `raw`; `None` when it is another by that name, or none the game can read.
+pub fn start_cube(start: &Start, raw: Asset) -> Option<Arc<BaseCube>> {
+    (sum(raw.0) == start.sum).then(|| decoded(raw)).flatten()
 }
 
 /// Everything back to how a session starts; a test's.

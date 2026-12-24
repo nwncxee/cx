@@ -6,7 +6,7 @@ namespace CX.Framework;
 /// camera and picture tracks, its commands, and what the camera's path and the picture draw.</summary>
 public static unsafe partial class RustHost
 {
-    /// <summary>What the strip shows (<c>AnimView</c>, 152 bytes): seconds of the timeline, speeds, the selected key
+    /// <summary>What the strip shows (<c>AnimView</c>, 176 bytes): seconds of the timeline, speeds, the selected key
     /// (<see cref="Sel"/> -1 for none) of the track the controls act on (<see cref="Lane"/>), and the camera's path.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct PhotoAnimView
@@ -19,6 +19,14 @@ public static unsafe partial class RustHost
         public fixed float SelCurve[4];
         public fixed float Pic[6];
         public float Shake, CamMetres;
+        public uint LookKeys;
+        /// <summary>The key a stored moment replaces: the selected one, else the one at the playhead; -1 for none.</summary>
+        public int Target;
+        /// <summary>How many steps there are to take back, and to do again.</summary>
+        public uint Undo, Redo;
+        /// <summary>Counts the moments kept by a key or a button, so the toolset can say which key has it.</summary>
+        public uint Stored;
+        private uint _pad;
     }
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -61,6 +69,39 @@ public static unsafe partial class RustHost
     /// <summary>Binds <c>photo.pointkey</c>; 0 unbinds it.</summary>
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void cxrs_free_cam_set_point_key(int code);
+
+    /// <summary>Binds <c>photo.replacekey</c>; 0 unbinds it.</summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void cxrs_free_cam_set_replace_key(int code);
+
+    /// <summary>The mouse button went up, or a typed value was taken: the next change is one of its own to undo.</summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void cxrs_photo_settle();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_photo_look_wanted(uint i, byte* buf, nuint cap);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_photo_look_give(byte* name, nuint nameLen, byte* raw, nuint rawLen, byte kind);
+
+    /// <summary>The name of starting LUT number <paramref name="i"/> that a loaded scene's color looks still want; empty past the last.</summary>
+    internal static string PhotoLookWanted(uint i)
+    {
+        nuint n = cxrs_photo_look_wanted(i, null, 0);
+        if (n == 0) return "";
+        byte[] buf = new byte[(int)n];
+        fixed (byte* p = buf) cxrs_photo_look_wanted(i, p, n);
+        return System.Text.Encoding.UTF8.GetString(buf);
+    }
+
+    /// <summary>LUT <paramref name="name"/>'s bytes for the looks that want it (<paramref name="kind"/> a <c>LutKind*</c>); true when it is
+    /// the one they were made from.</summary>
+    internal static bool PhotoLookGive(string name, byte[] raw, byte kind)
+    {
+        byte[] n = System.Text.Encoding.UTF8.GetBytes(name);
+        fixed (byte* np = n)
+        fixed (byte* rp = raw)
+            return cxrs_photo_look_give(np, (nuint)n.Length, rp, (nuint)raw.Length, kind) != 0;
+    }
 
     /// <summary>One command (Rust's <c>DO_*</c>): 1 done, 0 refused, 2 when the bodies are placed by hand and run time
     /// has nothing to move.</summary>

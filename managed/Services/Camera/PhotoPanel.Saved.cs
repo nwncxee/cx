@@ -1,16 +1,15 @@
 using System;
-using System.Runtime.InteropServices;
-using CX.Engine;
+using CX.Alloy;
 using CX.Framework;
 using CX.Ui;
 using static CX.Ui.PanelChrome;
 
 namespace CX.Services.Camera;
 
-/// <summary>The toolset's saved skies: a name to save under and the list of what was saved, in the Sky and Camera tabs' place while
-/// "Saved" is on; the Color tab's list (<c>PhotoPanel.ColorSaved.cs</c>) shares the name box and the second press. The files, their format and every rule about them are Rust's
-/// (<c>cx_host::services::alloy::photo_saved</c>, <c>cx_core::alloy::sky::photo::saved</c>); this draws the list and sends
-/// one command per press.</summary>
+/// <summary>The toolset's saved scenes: a name to save under and the list of what was saved, in the tabs' place while "Scenes" is on;
+/// the Color tab's list of looks (<c>PhotoPanel.ColorSaved.cs</c>) shares the name box and the second press. The files, their
+/// format and every rule about them are Rust's (<c>cx_host::services::alloy::photo_saved</c>,
+/// <c>cx_core::alloy::sky::photo::saved</c>); this draws the list and sends one command per press.</summary>
 internal static unsafe partial class PhotoPanel
 {
     private const byte SavedSave = 0, SavedLoad = 1, SavedDelete = 2;
@@ -21,7 +20,7 @@ internal static unsafe partial class PhotoPanel
 
     private sealed class PhotoSavedState(int nameMax)
     {
-        public bool Open, Typing;
+        public bool Open;
         public readonly TextInput Name = new() { MaxLength = nameMax };
         public readonly ScrollColumn Scroll = new() { BarWidthPx = 8f };
         public string[] Names = [];
@@ -33,49 +32,34 @@ internal static unsafe partial class PhotoPanel
         public byte Ask;
         public string AskName = "";
         public long AskUntil;
-
-        // the name box as last drawn
-        public float Bx0, By0, Bx1, By1;
     }
 
-    /// <summary>The shown tab's saved list.</summary>
-    private static PhotoSavedState Saved => S.Tab == TabColor ? S.ColorSaved : S.SkySaved;
+    /// <summary>The list that is open, at most one of the two; with none, the scenes'.</summary>
+    private static PhotoSavedState Saved => S.ColorSaved.Open ? S.ColorSaved : S.SkySaved;
 
     /// <summary>The column that scrolls now: the shown tab's or its saved list's.</summary>
     private static ScrollColumn Column => Saved.Open ? Saved.Scroll : S.Tab switch
     {
         TabColor => S.Color.Scroll,
         TabCamera => S.Film.Scroll,
+        TabPicture => S.Picture.Scroll,
         _ => S.Scroll,
     };
 
-    /// <summary>The Saved button in the toolset's header, right of the tabs.</summary>
-    private static void SavedButton(VertexBatch b, Skin? skin, GlyphAtlas small, float x0, float cy, float x1)
-    {
-        float bx1 = MathF.Min(x0 + MathF.Round(UiText.Measure(small, "Saved") + 2f * S.Pad), x1);
-        if (bx1 <= x0) return;
-        if (TextButton(b, skin, small, "Saved", x0, cy, bx1, cy + S.RowH, Saved.Open, scrolled: false)) ShowSaved(!Saved.Open);
-        if (!Hot(x0, cy, bx1, cy + S.RowH)) return;
-        if (S.Tab == TabColor)
-            Hover("photo:savedlooks", "Save this look to a file, or open one: yours, or any LUT in the game's override folder.", x0, cy, cy + S.RowH);
-        else
-            Hover("photo:saved", "Save this scene to a file, or load one: the look, your changes, the picture, and the animation with the camera's path.",
-                  x0, cy, cy + S.RowH);
-    }
-
-    private static void ShowSaved(bool open)
+    private static void ShowSaved(PhotoSavedState list, bool open)
     {
         StopTyping();
-        S.Drag = 0;
-        Saved.Open = open;
-        Saved.Ask = 0;
+        LetGo();
+        S.SkySaved.Open = S.ColorSaved.Open = false;
+        list.Open = open;
+        list.Ask = 0;
         S.Color.UseOnSave = false;
         if (open) ReadSaved();
     }
 
     private static void ReadSaved()
     {
-        if (S.Tab == TabColor)
+        if (Saved == S.ColorSaved)
         {
             ReadColorFiles();
             return;
@@ -87,12 +71,12 @@ internal static unsafe partial class PhotoPanel
     {
         string dir = EngineLink.ConfigPath(SavedFolder);
         S.SkySaved.Names = RustHost.PhotoSavedNames(dir);
-        S.SkySaved.FolderTip = "Each sky is a file in " + dir + ". Give one to another player, or put theirs there.";
+        S.SkySaved.FolderTip = "Each scene is a file in " + dir + ". Give one to another player, or put theirs there.";
     }
 
     private static void SavedContent(VertexBatch b, GlyphAtlas small, float x0, float vy0, float x1, float vy1)
     {
-        if (S.Tab == TabColor)
+        if (Saved == S.ColorSaved)
         {
             ColorSavedContent(b, small, x0, vy0, x1, vy1);
             return;
@@ -105,13 +89,13 @@ internal static unsafe partial class PhotoPanel
         // the name and Save stay put over the list
         float cy = vy0, y1 = cy + S.RowH;
         float saveW = MathF.Round(AskW(small, "Save") + 2f * S.Pad), sx0 = x1 - saveW;
-        NameBox(b, small, x0, cy, sx0 - S.Gap, "Name this sky");
+        NameBox(b, small, x0, cy, sx0 - S.Gap, "Name this scene");
         if (TextButton(b, UiChrome.FlatOnly, small, Sureness(SavedSave, t.Name.Text, "Save"), sx0, cy, x1, y1, false, scrolled: false))
             Do(SavedSave, t.Name.Text);
         if (Hot(sx0, cy, x1, y1))
-            Hover("photo:save", "Save the look, your changes, the scene, the picture, and the animation with the camera's path under this name.", sx0, cy, y1);
+            Hover("photo:save", "Save the camera's path, the picture, the color, the sky and every key under this name.", sx0, cy, y1);
         cy = y1 + S.Gap;
-        UiText.Draw(b, small, t.Names.Length == 0 ? "Nothing saved yet." : "Your saved skies", x0, Baseline(small, cy, S.RowH), Tx3, x1);
+        UiText.Draw(b, small, t.Names.Length == 0 ? "Nothing saved yet." : "Your saved scenes", x0, Baseline(small, cy, S.RowH), Tx3, x1);
         if (Hot(x0, cy, x1, cy + S.RowH)) Hover(t.FolderTip, t.FolderTip, x0, cy, cy + S.RowH);
         cy += S.RowH;
 
@@ -132,16 +116,7 @@ internal static unsafe partial class PhotoPanel
 
     /// <summary>The box the shown list's name is typed in.</summary>
     private static void NameBox(VertexBatch b, GlyphAtlas small, float x0, float cy, float x1, string hint)
-    {
-        PhotoSavedState t = Saved;
-        float y1 = cy + S.RowH;
-        (t.Bx0, t.By0, t.Bx1, t.By1) = (x0, cy, x1, y1);
-        UiChrome.Edit(b, UiChrome.FlatOnly, x0, cy, x1, y1, t.Typing);
-        t.Name.Draw(b, small, x0 + S.Gap, x1 - S.Gap, cy, y1, Baseline(small, cy, S.RowH), 1f, t.Typing, hint);
-        if (!Clicked(x0, cy, x1, y1)) return;
-        t.Name.MouseDown(small, x0 + S.Gap, x1 - S.Gap, S.PressX);
-        StartTyping();
-    }
+        => WordBox(b, small, TypeName, Saved.Name, x0, cy, x1, hint);
 
     /// <summary>One saved thing's name (<paramref name="label"/> in its place when given), marked when it is the current one; a
     /// press puts the name in the box, to save over.</summary>
@@ -188,7 +163,7 @@ internal static unsafe partial class PhotoPanel
             t.AskUntil = Environment.TickCount64 + 4000;
             return;
         }
-        S.Log?.Info("PhotoMode: saved skies: " + said);
+        S.Log?.Info("PhotoMode: saved scenes: " + said);
         if (r != SavedDone) return;
         StopTyping();
         string name = typed.Trim();
@@ -196,48 +171,23 @@ internal static unsafe partial class PhotoPanel
         else if (string.Equals(t.Current, name, StringComparison.OrdinalIgnoreCase)) t.Current = "";
         if (cmd != SavedDelete) t.Name.Set(name);
         ReadSaved();
+        if (cmd == SavedLoad) GiveLooks();
     }
 
-    // ---- the name box ----
-
-    private static void StartTyping()
+    /// <summary>After a scene is loaded: the LUTs its color looks start from, which the file only names. What the game does not have
+    /// here is said.</summary>
+    private static void GiveLooks()
     {
-        if (S.Win is not { } w) return;
-        if (!Saved.Typing)
+        Changed();
+        S.Color.Follows = false;
+        string missing = "";
+        for (uint i = 0; RustHost.PhotoLookWanted(i) is { Length: > 0 } name;)
         {
-            Saved.Typing = true;
-            UiHost.RequestKeyboard(w, true);
+            // one that is taken leaves the list, and the next is at its place
+            if (LutPass.ReadAsset(name, out bool tga) is { } raw && RustHost.PhotoLookGive(name, raw, tga ? RustHost.LutKindTga : RustHost.LutKindCube)) continue;
+            missing += (missing.Length > 0 ? ", " : "") + name;
+            i++;
         }
-        if (EngineFn.SdlStartTextInput != null) EngineFn.SdlStartTextInput();
-    }
-
-    private static void StopTyping()
-    {
-        if (!Saved.Typing) return;
-        Saved.Typing = false;
-        Saved.Name.MouseUp();
-        if (S.Win is { } w) UiHost.RequestKeyboard(w, false);
-    }
-
-    private static bool InNameBox(float x, float y)
-        => Saved.Open && x >= Saved.Bx0 && x < Saved.Bx1 && y >= Saved.By0 && y < Saved.By1;
-
-    /// <summary>Every key while the box has the keyboard: Enter saves, Escape leaves the box and not photo mode.</summary>
-    private static bool OnKey(uint key, int mods)
-    {
-        if (!Saved.Typing) return false;
-        if (key == KeyEscape) StopTyping();
-        else if (key is KeyReturn or KeyKpEnter)
-        {
-            if (S.Tab == TabColor) SaveLook();
-            else Do(SavedSave, Saved.Name.Text);
-        }
-        else Saved.Name.Key(key, mods, out _);
-        return true;
-    }
-
-    private static void OnText(IntPtr payload)
-    {
-        if (Saved.Typing && payload != IntPtr.Zero) Saved.Name.Insert(Marshal.PtrToStringUTF8(payload));
+        if (missing.Length > 0) Say("Loaded, but its colors start from LUTs that are not here, or have changed: " + missing + ".");
     }
 }

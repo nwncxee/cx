@@ -6,13 +6,15 @@
 use alloc::format;
 use alloc::string::String;
 
+use cx_core::alloy::pass::grade::mix::Look;
 use cx_core::alloy::sky::lightning::{self, Placement, StormIn, StormOut, StrikeFeed};
-use cx_core::alloy::sky::photo::animate::{AnimView, DO_CAM_NEXT, DO_ON, DO_PLAY, LANE_CAM};
+use cx_core::alloy::sky::photo::animate::{AnimView, DO_CAM_NEXT, DO_ON, DO_PLAY, DO_REPLACE, FIELD_STEP, LANE_CAM, SCENE_STEP};
 use cx_core::alloy::sky::photo::saved::name_refusal;
 use cx_core::alloy::sky::photo::{Photo, SCENE_SLOTS};
 use cx_core::alloy::sky::{FIELDS, LookSet, LooksFrom, Report, SkySession, World};
 use cx_core::camera::film::{CamState, PicState};
 
+use super::color_look;
 use super::photo_saved::{self, ASKS, DO_DELETE, DO_LOAD, DO_SAVE, DONE, REFUSED, SavedSkies};
 use crate::platform::sync::{LazyGlobal, SpinMutex};
 
@@ -44,8 +46,23 @@ fn with_photo<R>(f: impl FnOnce(&mut Photo, &mut SkySession) -> R) -> R {
 }
 
 /// As [`with_photo`] for an edit of the Sky tab's: with keys on the animation's timeline it is stored in one of them.
-fn with_edit<R>(f: impl FnOnce(&mut Photo, &SkySession) -> R) -> R {
-    with_photo(|p, s| p.edit(s, f))
+/// `step`: what a drag undoes as one ([`Photo::edit_step`]).
+fn with_edit<R>(step: u32, f: impl FnOnce(&mut Photo, &SkySession) -> R) -> R {
+    with_photo(|p, s| p.edit_step(s, step, f))
+}
+
+/// The Color tab's side of the timeline: what the player changed there goes in, and the look the keys have comes back.
+/// The tab's own lock is taken inside this one's, never the other way.
+fn sync_look(p: &mut Photo, edit: Option<(Look, bool, u32)>) {
+    if let Some((look, made, gesture)) = edit {
+        p.look_edit(&look, made, gesture);
+    }
+}
+
+fn show_look(p: &mut Photo) {
+    if let Some(due) = p.look_due() {
+        color_look::show(&due);
+    }
 }
 
 /// Photo mode came up: the Sky tab's kept edits go back in on the next flush.
@@ -55,12 +72,23 @@ pub fn photo_enter() {
 
 /// Photo mode went: every line the Sky tab holds is dropped now; the edits are kept for the session.
 pub fn photo_leave(now: f64) {
-    with_photo(|p, s| p.leave(s, now));
+    let edit = color_look::take_edit();
+    with_photo(|p, s| {
+        sync_look(p, edit);
+        p.leave(s, now);
+        show_look(p);
+    });
 }
 
 /// Bring the session's lines to what the Sky tab says. Cheap when nothing changed. See [`Photo::flush`].
 pub fn photo_flush(now: f64) -> bool {
-    with_photo(|p, s| p.flush(s, now))
+    let edit = color_look::take_edit();
+    with_photo(|p, s| {
+        sync_look(p, edit);
+        let moved = p.flush(s, now);
+        show_look(p);
+        moved
+    })
 }
 
 pub fn photo_active() -> bool {
@@ -105,15 +133,15 @@ pub fn photo_view(vals: &mut [f32], touched: &mut [u8]) {
 
 /// Move component `comp` of field `i`, clamped to its range. See [`Photo::set`].
 pub fn photo_set(i: usize, comp: usize, v: f32) -> bool {
-    with_edit(|p, s| p.set(s, i, comp, v))
+    with_edit(FIELD_STEP | (i as u32 & 0xffff) << 8 | comp as u32 & 0xff, |p, s| p.set(s, i, comp, v))
 }
 
 pub fn photo_reset(i: usize) {
-    with_edit(|p, _| p.reset(i));
+    with_edit(0, |p, _| p.reset(i));
 }
 
 pub fn photo_reset_all() {
-    with_edit(|p, _| p.reset_all());
+    with_edit(0, |p, _| p.reset_all());
 }
 
 /// The scene slots' values (the player's where moved, else what is in force) and, per slot, 1 where the player moved
@@ -132,16 +160,16 @@ pub fn photo_scene_view(vals: &mut [f32], touched: &mut [u8]) {
 }
 
 pub fn photo_set_scene(slot: usize, v: f32) -> bool {
-    with_edit(|p, s| p.set_scene(s, slot, v))
+    with_edit(SCENE_STEP | slot as u32 & 0xffff, |p, s| p.set_scene(s, slot, v))
 }
 
 pub fn photo_reset_scene(slot: usize) {
-    with_edit(|p, _| p.reset_scene(slot));
+    with_edit(0, |p, _| p.reset_scene(slot));
 }
 
 /// Place the sun, moon and stars by hand (true) or by the hour.
 pub fn photo_set_place(place: bool) {
-    with_edit(|p, _| p.set_place(place));
+    with_edit(0, |p, _| p.set_place(place));
 }
 
 pub fn photo_place() -> bool {
@@ -165,7 +193,7 @@ pub fn photo_moon() -> bool {
 
 /// The Moon switch. See [`Photo::set_moon`].
 pub fn photo_set_moon(on: bool) {
-    with_edit(|p, s| p.set_moon(s, on));
+    with_edit(0, |p, s| p.set_moon(s, on));
 }
 
 /// Whether the Tears draw by what the Sky tab says. See [`Photo::tears_on`].
@@ -175,12 +203,12 @@ pub fn photo_tears() -> bool {
 
 /// The Tears switch. See [`Photo::set_tears`].
 pub fn photo_set_tears(on: bool) {
-    with_edit(|p, s| p.set_tears(s, on));
+    with_edit(0, |p, s| p.set_tears(s, on));
 }
 
 /// "Shuffle": the Tears on, scattered anew.
 pub fn photo_shuffle_tears() {
-    with_edit(|p, s| p.shuffle_tears(s));
+    with_edit(0, |p, s| p.shuffle_tears(s));
 }
 
 /// Why Selune, switched on, does not show: a `HINT_*` code. See [`Photo::moon_hint`].
@@ -375,6 +403,37 @@ pub fn photo_anim_do(cmd: u32, arg: i32, v: f64) -> u8 {
     // read before the lock: the camera's own is never taken inside this one
     let here = crate::services::camera::free_cam::here();
     with_photo(|p, s| p.anim_do_at(s, cmd, arg, v, &here))
+}
+
+/// The mouse button went up: the next change is one of its own to undo.
+pub fn photo_settle() {
+    with_photo(|p, _| p.settle());
+}
+
+/// `photo.replacekey`: the camera, the sky or the look as it is now into the key that is selected or under the playhead, on
+/// the strip's track. False when there is none.
+pub fn photo_replace_key() -> bool {
+    let edit = color_look::take_edit();
+    with_photo(|p, _| sync_look(p, edit));
+    photo_anim_do(DO_REPLACE, 0, 0.0) == cx_core::alloy::sky::photo::animate::DONE
+}
+
+/// The starting LUT number `i` that the looks of a loaded file name and nothing has given yet; empty past the last.
+pub fn photo_look_wanted(i: usize) -> String {
+    with_photo(|p, _| p.looks_wanted().get(i).map(|s| String::from(&*s.name)).unwrap_or_default())
+}
+
+/// The LUT called `name`, for the looks that wait for it: false when it is not the one they were made from.
+pub fn photo_look_give(name: &str, raw: &[u8], kind: u8) -> bool {
+    let starts = with_photo(|p, _| p.looks_wanted());
+    let mut given = false;
+    for start in starts.iter().filter(|s| &*s.name == name) {
+        if let Some(cube) = color_look::start_cube(start, (raw, kind)) {
+            with_photo(|p, _| p.looks_give(start, &cube));
+            given = true;
+        }
+    }
+    given
 }
 
 /// `photo.playkey`: play or pause. False (the key is the game's) while the animation is off.

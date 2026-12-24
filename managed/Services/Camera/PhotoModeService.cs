@@ -39,6 +39,7 @@ public sealed unsafe class PhotoModeService : IExtenderService
         PanelKeyChanged();
         PlayKeyChanged();
         PointKeyChanged();
+        ReplaceKeyChanged();
         PhotoPanel.Attach(log);
         KnobSurface.Note(Report);
     }
@@ -124,6 +125,16 @@ public sealed unsafe class PhotoModeService : IExtenderService
         if (code == 0 && !string.IsNullOrWhiteSpace(name))
             S.Log?.Info($"PhotoMode: '{name}' for photo.pointkey is not an SDL key name; nothing bound");
         RustHost.cxrs_free_cam_set_point_key(code);
+    }
+
+    /// <summary>Hands Rust the SDL code of <c>photo.replacekey</c>, which puts the moment into the key the timeline stands on.</summary>
+    internal static void ReplaceKeyChanged()
+    {
+        string name = PhotoMode.ReplaceKey.V;
+        int code = Math.Max(KeyNames.Code(name), 0);
+        if (code == 0 && !string.IsNullOrWhiteSpace(name))
+            S.Log?.Info($"PhotoMode: '{name}' for photo.replacekey is not an SDL key name; nothing bound");
+        RustHost.cxrs_free_cam_set_replace_key(code);
     }
 
     internal static void MasterChanged() => RustHost.FreeCamEnabledChanged();

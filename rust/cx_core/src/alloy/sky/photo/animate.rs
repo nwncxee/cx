@@ -1,4 +1,4 @@
-//! Photo mode's animation of the sky, the camera and the picture (the last two in [`film`]): the timeline's transport, "run time" with no keys at all, the speed of the sky's own motion,
+//! Photo mode's animation of the sky, the camera and the picture ([`film`]) and its color grading ([`color`]): the timeline's transport, "run time" with no keys at all, the speed of the sky's own motion,
 //! and how the Sky tab edits a key. The keys and what lies between them are [`super::super::timeline`]'s.
 //!
 //! While it draws, the evaluated sky goes to the engine whole ([`DirectSky`]) and photo mode holds no line but the
@@ -9,6 +9,7 @@
 //! go.
 
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -20,11 +21,21 @@ use super::{
     Photo, SCENE_COVER, SCENE_HOUR, SCENE_MOON_AZ, SCENE_MOON_EL, SCENE_PHASE, SCENE_RANGE, SCENE_SLOTS, SCENE_STARS,
     SCENE_STORM, SCENE_SUN_AZ, SCENE_SUN_EL, SCENE_TINT_R, clamp_to,
 };
+use crate::alloy::pass::grade::BaseCube;
+use crate::alloy::pass::grade::mix::Look;
 use crate::camera::film::{CamState, PIC_SLOTS, PicState};
 
+mod color;
+#[cfg(test)]
+mod color_tests;
 mod film;
 #[cfg(test)]
 mod film_tests;
+pub use color::LookDue;
+use color::Grading;
+pub(super) use undo::History;
+pub use undo::{COMMAND_STEP, FIELD_STEP, SCENE_STEP};
+use undo::{COLOR_STEP, CURVE_STEP};
 
 /// The transport.
 pub const STOPPED: u32 = 0;
@@ -71,12 +82,16 @@ pub const DO_PUSH_IN: u32 = 29; // and slowly in to them
 pub const DO_RISE: u32 = 30; // and up over them
 pub const DO_FIT: u32 = 31; // the timeline as long as its last key
 pub const DO_FOCUS_ME: u32 = 32; // the picture's focus on the character, with some blur if there is none
+pub const DO_REPLACE: u32 = 33; // as DO_SET_KEY, but only over the selected key or the one at the playhead
+pub const DO_UNDO: u32 = 34;
+pub const DO_REDO: u32 = 35;
 
 /// The timeline's tracks.
 pub const LANE_SKY: u32 = 0;
 pub const LANE_CAM: u32 = 1;
 pub const LANE_PIC: u32 = 2;
-pub const LANES: u32 = 3;
+pub const LANE_LOOK: u32 = 3;
+pub const LANES: u32 = 4;
 
 /// The path keeps its places from the character, wherever they walk.
 pub const CAM_FOLLOW: u32 = 1;
@@ -91,6 +106,8 @@ pub const REFUSED: u8 = 0;
 pub const DONE: u8 = 1;
 /// Run time has nothing to move: the sun, moon and stars are placed by hand.
 pub const PLACED: u8 = 2;
+
+const FULL: &str = "The timeline is full: delete a key first.";
 
 /// The most real seconds one frame counts: after a stall the animation goes on, it does not leap.
 const FRAME_MAX: f64 = 0.25;
@@ -143,6 +160,15 @@ pub struct AnimView {
     pub shake: f32,
     /// The path's length in metres.
     pub cam_metres: f32,
+    pub look_keys: u32,
+    /// The key of this track that a stored moment replaces: the selected one, else the one at the playhead; -1 for none.
+    pub target: i32,
+    /// How many changes can be taken back, and brought back.
+    pub undo: u32,
+    pub redo: u32,
+    /// Counts the moments stored by a key or a button, so the panel can say so.
+    pub stored: u32,
+    pub _pad: u32,
 }
 
 /// The tab's own edits: as they were before the timeline took the controls, and as a saved sky holds them.
@@ -173,6 +199,10 @@ pub(super) struct Kept {
     pub(super) shake: f32,
     /// The picture with no keys.
     pub(super) still: PicState,
+    pub(super) look: Vec<Put<Look>>,
+    /// The color look with no keys, and whether the player made it.
+    pub(super) own_look: Look,
+    pub(super) look_made: bool,
 }
 
 /// A key as a file holds it.
@@ -203,6 +233,10 @@ macro_rules! on_lane {
                 let $t = &$line.pic;
                 $e
             }
+            LANE_LOOK => {
+                let $t = &$line.look;
+                $e
+            }
             _ => {
                 let $t = &$line.sky;
                 $e
@@ -219,6 +253,10 @@ macro_rules! on_lane {
                 let $t = &mut $line.pic;
                 $e
             }
+            LANE_LOOK => {
+                let $t = &mut $line.look;
+                $e
+            }
             _ => {
                 let $t = &mut $line.sky;
                 $e
@@ -226,6 +264,9 @@ macro_rules! on_lane {
         }
     };
 }
+
+// below the macro it uses
+mod undo;
 
 pub(super) struct Anim {
     on: bool,
@@ -264,6 +305,8 @@ pub(super) struct Anim {
     played: f64,
     /// The picture with no keys.
     still: PicState,
+    grading: Grading,
+    stored: u32,
 }
 
 impl Anim {
@@ -296,6 +339,8 @@ impl Anim {
             shake: 0.0,
             played: 0.0,
             still: PicState::default(),
+            grading: Grading::default(),
+            stored: 0,
         }
     }
 
@@ -317,6 +362,12 @@ impl Anim {
             return None;
         }
         self.sel.and_then(|id| on_lane!(self.line, lane, t => t.index_of(id)))
+    }
+
+    /// What shows was changed: the next frame reads the timeline again though nothing plays.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn touch(&mut self) {
+        (self.stale, self.grading.stale) = (true, true);
     }
 
     /// The ring a closed camera path is.
@@ -385,6 +436,7 @@ impl Photo {
         let key = sel.map(|i| on_lane!(a.line, a.lane, t => (t.keys()[i].time, t.keys()[i].ease, t.keys()[i].curve)));
         let days = a.selected().map_or(0, |i| a.line.sky.keys()[i].state.days);
         let count = |lane: u32| on_lane!(a.line, lane, t => t.keys().len()) as u32;
+        let (undo, redo) = self.undos();
         AnimView {
             head: a.head,
             length: a.line.length,
@@ -410,6 +462,12 @@ impl Photo {
             pic: self.pic_shown().0,
             shake: self.cam_shake(),
             cam_metres: self.cam_metres(),
+            look_keys: count(LANE_LOOK),
+            target: self.target().map_or(-1, |i| i as i32),
+            undo: undo as u32,
+            redo: redo as u32,
+            stored: a.stored,
+            _pad: 0,
         }
     }
 
@@ -425,15 +483,37 @@ impl Photo {
         on_lane!(self.anim.line, lane, t => t.keys().get(i).map(|k| (k.time, k.ease)))
     }
 
+    /// The key of the strip's track that a stored moment replaces: the selected one, else the one at the playhead.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn target(&self) -> Option<usize> {
+        let a = &self.anim;
+        a.picked(a.lane).or_else(|| on_lane!(a.line, a.lane, t => film::at_head(t.keys(), a.head)))
+    }
+
+    /// Selects the key the playhead stands on, if it stands on one; nothing while playing.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn pick_here(&mut self) {
+        let a = &mut self.anim;
+        a.sel = None;
+        if a.state != PLAYING {
+            a.sel = on_lane!(a.line, a.lane, t => film::at_head(t.keys(), a.head).map(|i| t.keys()[i].id));
+        }
+    }
+
     /// The selected key's curve, and with it the easing that follows it.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn anim_set_curve(&mut self, curve: Curve) -> bool {
+        self.step(CURVE_STEP, |p| p.shape_key(curve))
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn shape_key(&mut self, curve: Curve) -> bool {
         let lane = self.anim.lane;
         let Some(i) = self.anim.picked(lane) else { return false };
         on_lane!(mut self.anim.line, lane, t => if let Some(k) = t.get_mut(i) {
             (k.ease, k.curve) = (Ease::Curve, curve_of(curve));
         });
-        self.anim.stale = true;
+        self.anim.touch();
         true
     }
 
@@ -452,7 +532,29 @@ impl Photo {
     /// One command of the strip's: `DO_*`. `here`: the camera now, its `from` where the character stands.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn anim_do_at(&mut self, s: &SkySession, cmd: u32, arg: i32, v: f64, here: &CamState) -> u8 {
+        let step = match cmd {
+            // these change nothing that was made
+            DO_ON | DO_PLAY | DO_STOP | DO_SCRUB | DO_SELECT | DO_LANE => return self.command(s, cmd, arg, v, here),
+            DO_UNDO | DO_REDO => return if self.undo(cmd == DO_UNDO) { DONE } else { REFUSED },
+            DO_LENGTH | DO_SPEED | DO_RUN | DO_MOTION | DO_MOVE | DO_DAYS | DO_CAM_SHAKE | DO_CAM_LENS | DO_PIC => {
+                COMMAND_STEP | cmd << 16 | arg as u32 & 0xffff
+            }
+            _ => 0,
+        };
+        let was = self.open_step(step);
+        let done = self.command(s, cmd, arg, v, here);
+        self.close_step(step, was, done != REFUSED);
+        self.anim.stored += u32::from(done == DONE && matches!(cmd, DO_SET_KEY | DO_REPLACE | DO_CAM_NEXT));
+        done
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn command(&mut self, s: &SkySession, cmd: u32, arg: i32, v: f64, here: &CamState) -> u8 {
         if !v.is_finite() {
+            return REFUSED;
+        }
+        if cmd == DO_REPLACE && self.target().is_none() {
+            self.error = String::from("There is no key here to replace: select one on the timeline first.");
             return REFUSED;
         }
         let lane = self.anim.lane;
@@ -472,7 +574,7 @@ impl Photo {
                     true
                 } else {
                     let a = &mut self.anim;
-                    let keys = !a.line.cam.keys().is_empty() || !a.line.pic.keys().is_empty();
+                    let keys = [LANE_CAM, LANE_PIC, LANE_LOOK].iter().any(|l| on_lane!(a.line, *l, t => !t.keys().is_empty()));
                     if keys || (self.sky && a.keyed()) {
                         if a.mode == MODE_ONCE && a.head >= a.line.length {
                             a.head = 0.0;
@@ -496,8 +598,8 @@ impl Photo {
             DO_STOP => {
                 self.halt();
                 self.anim.head = 0.0;
-                self.anim.sel = None;
                 self.anim.cam_held = true;
+                self.pick_here();
                 true
             }
             DO_SCRUB => {
@@ -547,9 +649,10 @@ impl Photo {
                 }
                 moved
             }
-            DO_SET_KEY => match lane {
+            DO_SET_KEY | DO_REPLACE => match lane {
                 LANE_CAM => self.cam_store(here),
                 LANE_PIC => self.pic_store(self.pic_shown()),
+                LANE_LOOK => self.look_store(self.look_shown()),
                 // nothing shows the sky a key would keep
                 _ => self.sky && self.store(s),
             },
@@ -602,14 +705,15 @@ impl Photo {
             DO_LANE => {
                 let to = (arg.max(0) as u32).min(LANES - 1);
                 if to != lane {
-                    (self.anim.lane, self.anim.sel) = (to, None);
+                    self.anim.lane = to;
+                    self.pick_here();
                 }
                 true
             }
             _ => self.film_do(cmd, arg, v, here),
         };
         self.set_aside();
-        self.anim.stale = true;
+        self.anim.touch();
         if ok { DONE } else { REFUSED }
     }
 
@@ -625,11 +729,23 @@ impl Photo {
         if self.dirty {
             self.hold_still();
             if !self.store(s) {
-                self.error = String::from("The timeline is full: delete a key first.");
+                self.error = String::from(FULL);
             }
             self.anim.stale = true;
         }
         self.dirty |= was;
+        r
+    }
+
+    /// [`Photo::edit`] as step `step` to undo ([`FIELD_STEP`], [`SCENE_STEP`], or 0 for one of its own).
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn edit_step<R>(&mut self, s: &SkySession, step: u32, f: impl FnOnce(&mut Self, &SkySession) -> R) -> R {
+        let was = self.open_step(step);
+        let dirty = core::mem::replace(&mut self.dirty, false);
+        let r = self.edit(s, f);
+        let changed = self.dirty;
+        self.dirty |= dirty;
+        self.close_step(step, was, changed);
         r
     }
 
@@ -638,7 +754,7 @@ impl Photo {
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn edit_base(&mut self, s: &SkySession, id: &str) -> bool {
         let between = self.anim.keyed() && self.anim.selected().is_none();
-        self.edit(s, |p, s| {
+        self.edit_step(s, 0, |p, s| {
             let taken = p.set_base(s, id);
             if taken && between {
                 p.touched.iter_mut().for_each(|t| *t = false);
@@ -858,6 +974,9 @@ impl Photo {
             cam_flags: a.cam_flags,
             shake: a.shake,
             still: a.still,
+            look: a.line.look.keys().iter().map(Put::of).collect(),
+            own_look: a.grading.own.clone(),
+            look_made: a.grading.made,
         }
     }
 
@@ -882,13 +1001,19 @@ impl Photo {
         for k in kept.pic {
             a.line.pic.insert_curved(k.time.clamp(0.0, LENGTH_MAX), k.ease, k.curve, k.state);
         }
+        a.line.look.clear();
+        for k in kept.look {
+            a.line.look.insert_curved(k.time.clamp(0.0, LENGTH_MAX), k.ease, k.curve, k.state);
+        }
+        (a.grading.own, a.grading.made) = (kept.own_look, kept.look_made);
         (a.cam_flags, a.shake, a.still) = (kept.cam_flags & CAM_BITS, kept.shake.clamp(0.0, 1.0), kept.still);
         a.line.length = kept.length.clamp(LENGTH_MIN, LENGTH_MAX).max(a.line.end());
         (a.on, a.mode, a.sel, a.head) = (kept.on, kept.mode.min(MODE_ONCE), None, 0.0);
         a.speed = kept.speed.clamp(SPEED_MIN, SPEED_MAX);
         a.run = kept.run.clamp(-RUN_MAX, RUN_MAX);
         a.motion = kept.motion.clamp(0.0, MOTION_MAX);
-        a.stale = true;
+        a.touch();
+        self.pick_here();
         self.set_aside();
     }
 

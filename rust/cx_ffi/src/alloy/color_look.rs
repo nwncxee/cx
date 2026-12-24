@@ -134,7 +134,6 @@ pub extern "C" fn cxrs_color_settle() {
 }
 
 /// `cxrs_color_do`'s commands.
-pub const DO_UNDO: u8 = 0;
 pub const DO_START_OVER: u8 = 1;
 pub const DO_DROP_START: u8 = 2;
 /// Preset `arg`.
@@ -149,7 +148,6 @@ pub const DO_FOLLOW_NONE: u8 = 5;
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_color_do(cmd: u8, arg: u32) -> u8 {
     match cmd {
-        DO_UNDO => return look::undo().into(),
         DO_START_OVER => look::start_over(),
         DO_DROP_START => look::drop_start(),
         DO_PRESET => return look::preset(arg as usize).into(),
@@ -162,17 +160,18 @@ pub extern "C" fn cxrs_color_do(cmd: u8, arg: u32) -> u8 {
 
 /// `cxrs_color_state`'s bits.
 pub const STATE_OWNED: u32 = 1;
-pub const STATE_CAN_UNDO: u32 = 2;
+/// The timeline's keys have the look: a change goes into one of them.
+pub const STATE_KEYED: u32 = 2;
 pub const STATE_UNFILED: u32 = 4;
 /// Curve `c` is moved: this shifted left by `c`.
 pub const STATE_CURVE: u32 = 16;
 
-/// What the look stands at, as bits: the player's own, something to undo, changes in no file, and each curve moved.
+/// What the look stands at, as bits: the player's own, the timeline's, changes in no file, and each curve moved.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_color_state() -> u32 {
     let bit = |on: bool, b: u32| if on { b } else { 0 };
     let curves = (0..CURVE_NAMES.len()).fold(0, |s, c| s | bit(look::curve_moved(c), STATE_CURVE << c));
-    curves | bit(look::owned(), STATE_OWNED) | bit(look::can_undo(), STATE_CAN_UNDO) | bit(look::unfiled(), STATE_UNFILED)
+    curves | bit(look::owned(), STATE_OWNED) | bit(look::keyed(), STATE_KEYED) | bit(look::unfiled(), STATE_UNFILED)
 }
 
 /// Curve `c`'s points into `points` (x then y) and its line at even steps into `line`, as much as fits: how many points
@@ -321,9 +320,8 @@ pub extern "C" fn cxrs_color_abi_size(which: u32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The look is one global: its tests take turns.
-    static TEST_LOCK: cx_host::platform::sync::SpinMutex<()> = cx_host::platform::sync::SpinMutex::new(());
+    // the look is one global, and photo mode's timeline changes it too: their tests take turns
+    use crate::alloy::sky_engine::SKY_TEST_LOCK;
 
     fn text(which: u8, i: u32) -> String {
         let mut buf = [0u8; 256];
@@ -351,14 +349,14 @@ mod tests {
     }
 
     #[test]
-    fn a_change_shows_and_is_undone_and_bad_pointers_are_refused() {
-        let _t = TEST_LOCK.lock();
+    fn a_change_shows_and_bad_pointers_are_refused() {
+        let _t = SKY_TEST_LOCK.lock();
         look::reset_for_test();
         assert_eq!((cxrs_color_state(), cxrs_color_set(1, 30.0), cxrs_color_set(999, 1.0)), (0, 1, 0));
         let mut v = [0.0f32; 3];
         unsafe { cxrs_color_view(v.as_mut_ptr(), 3) };
-        assert_eq!((v, cxrs_color_state()), ([0.0, 30.0, 0.0], STATE_OWNED | STATE_CAN_UNDO | STATE_UNFILED));
-        assert_eq!((cxrs_color_do(DO_UNDO, 0), cxrs_color_do(DO_UNDO, 0), cxrs_color_state()), (1, 0, 0));
+        assert_eq!((v, cxrs_color_state()), ([0.0, 30.0, 0.0], STATE_OWNED | STATE_UNFILED));
+        assert_eq!((cxrs_color_do(0, 0), cxrs_color_do(DO_FOLLOW_NONE, 0), cxrs_color_state()), (0, 1, 0));
 
         assert_eq!((cxrs_color_curve_add(1, 0.5, 0.8), cxrs_color_curve_add(9, 0.5, 0.8)), (1, -1));
         let (mut p, mut l) = ([0.0f32; 16], [0.0f32; 3]);
@@ -380,7 +378,7 @@ mod tests {
 
     #[test]
     fn a_lut_of_the_servers_opens_from_its_bytes_and_bakes() {
-        let _t = TEST_LOCK.lock();
+        let _t = SKY_TEST_LOCK.lock();
         look::reset_for_test();
         let raw = b"LUT_3D_SIZE 2\n0 0 0\n0 1 0\n0 0 1\n0 1 1\n1 0 0\n1 1 0\n1 0 1\n1 1 1\n";
         let none = core::ptr::null();
