@@ -183,6 +183,9 @@ mod tests {
         pipe_key(&PipelineDescFfi { vs: ShaderId(vs), fs: ShaderId(fs), ..PipelineDescFfi::default() }, false)
     }
 
+    /// How long the tests ask. Miri takes minutes over the whole of it, and sees every try of a refusal without a cause in this.
+    const FRAMES: i64 = if cfg!(miri) { 1000 } else { 9000 };
+
     /// The frames `kind` is built in when it is asked for every frame of `0..frames` and refused each time.
     fn builds(kind: Refusal, frames: i64) -> (alloc::vec::Vec<i64>, Ask) {
         let (mut r, k) = (RefusedPipes::new(), key(1, 2));
@@ -220,14 +223,16 @@ mod tests {
 
     #[test]
     fn a_build_waits_twice_as_long_after_each_refusal() {
-        let (at, _) = builds(Refusal::NoRoom, 9000);
-        assert_eq!(at, [0, 30, 90, 210, 450, 930, 1890, 3810, 5730, 7650], "30 frames doubling to 1920, and no end to it");
+        let (at, _) = builds(Refusal::NoRoom, FRAMES);
+        let all = [0, 30, 90, 210, 450, 930, 1890, 3810, 5730, 7650];
+        let due: alloc::vec::Vec<i64> = all.into_iter().filter(|&t| t < FRAMES).collect();
+        assert_eq!(at, due, "30 frames doubling to 1920, and no end to it");
     }
 
     #[test]
     fn a_refusal_without_a_cause_stands_after_its_tries() {
-        assert_eq!(builds(Refusal::Driver, 9000), (alloc::vec![0, 30, 90, 210, 450, 930], Ask::Stands(Refusal::Driver)));
-        assert_eq!(builds(Refusal::BadArg, 9000), (alloc::vec![0], Ask::Stands(Refusal::BadArg)));
+        assert_eq!(builds(Refusal::Driver, FRAMES), (alloc::vec![0, 30, 90, 210, 450, 930], Ask::Stands(Refusal::Driver)));
+        assert_eq!(builds(Refusal::BadArg, FRAMES), (alloc::vec![0], Ask::Stands(Refusal::BadArg)));
     }
 
     #[test]
