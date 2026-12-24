@@ -360,6 +360,29 @@ fn a_level_without_room_comes_once_there_is_some() {
     on.arena.reset().unwrap();
 }
 
+/// 4,000 indices: one mesh of 3,300, a hundred of 3 and what is left, 400. A hundred levels of 33 want 3,300, find 12 places
+/// there, and the rest find theirs once the big mesh has left.
+#[test]
+fn every_level_without_room_is_tried_once_a_big_mesh_has_left() {
+    let mut on = On::new(Caps { indices: Some(4000), ..Caps::default() });
+    let big = on.load(&mut Made::new(1000, 6, 1100), false).unwrap();
+    let ids: Vec<i32> = (0..100).map(|k| on.load(&mut Made::new(k, 6, 1), true).unwrap()).collect();
+    while let Some(mut job) = on.arena.next_job(0) {
+        job.levels[0] = vec![0; 33];
+        on.arena.cut_done(job);
+    }
+    on.pump();
+    assert_eq!(on.arena.levels.refused(), 88);
+    on.arena.release(big);
+    on.pump();
+    on.submit(&ids);
+    on.pass(1);
+    // no more than eight a pump: a full arena may hold thousands of them
+    let left: Vec<usize> = (0..12).map(|_| { on.pump(); on.arena.levels.refused() }).collect();
+    assert_eq!(left, [80, 72, 64, 56, 48, 40, 32, 24, 16, 8, 0, 0]);
+    assert!(ids.iter().all(|r| on.row(*r).count == [3, 33, 0]));
+}
+
 #[test]
 fn a_move_the_device_refuses_is_sent_again() {
     let mut on = On::new(Caps::default());

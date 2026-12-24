@@ -34,12 +34,14 @@ impl LodJob {
 pub(super) struct Levels {
     pub waiting: VecDeque<LodJob>,
     done: VecDeque<LodJob>,
-    /// Those with a level the full arena took no more, at most one a range, and when some were last tried.
+    /// Those with a level the full arena took no more, at most one a range. The first `untried` have not been tried since
+    /// places came back at `tried_at`.
     no_room: VecDeque<LodJob>,
+    untried: usize,
     tried_at: i32,
 }
 
-/// How many of those are tried at once.
+/// How many of those one pump tries.
 const TRIES: usize = 8;
 
 #[cfg(test)]
@@ -72,17 +74,21 @@ impl<S: Space> Arena<S> {
         self.levels.waiting.clear();
     }
 
-    /// Places the levels that came, and those that found no room before once a place is free again.
+    /// Places the levels that came, and once places are free again those that found no room before, some with each pump
+    /// until all were tried.
     pub(super) fn drain_levels(&mut self) {
         let now = self.reclaim_epoch();
         if self.levels.tried_at != now {
-            self.levels.tried_at = now;
             let mut left = core::mem::take(&mut self.levels.no_room);
             left.retain(|job| self.wants(job));
-            // some in turn: a full arena is asked again with every place it gets back
-            self.levels.done.extend(left.drain(..left.len().min(TRIES)));
+            self.levels.untried = left.len();
             self.levels.no_room = left;
+            self.levels.tried_at = now;
         }
+        let l = &mut self.levels;
+        let n = l.untried.min(TRIES);
+        l.untried -= n;
+        l.done.extend(l.no_room.drain(..n));
         while let Some(mut job) = self.levels.done.pop_front() {
             if let Some(seat) = self.still(job.at) {
                 self.install(seat, &mut job);
