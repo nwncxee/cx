@@ -381,11 +381,11 @@ sky.over.odd={"fields":{"STRAYS":1,"STRAYS_COUNT":2,"STRAYS_PLACE":[6,0.9,7.2,0.
 
 Two nebulae of Realmspace have a shape of their own. `GALLEON` is the Galleon Nebula, a ship of many-coloured gas under full sail; `COLORSPRAY` is the Color Spray Nebula, a fan of colour bursting from one bright point. Each is off (0) by default and has:
 
-- `_PLACE`: where it stands, x the compass bearing in degrees and y the height above the horizon.
+- `_PLACE`: where it stands, x the compass bearing in degrees and y the height above the horizon. A height under the horizon counts down from 360: 38 degrees below it is 322.
 - `_SIZE` and `_ROLL`: how many degrees it spans, and how it leans.
 - `_COL`, `_COL2`, `_COL3`: its three colours.
 
-`NEBULAE_TURN` 0, the default, keeps them where they are put; 1 makes each place the one at midnight and turns the nebula with the stars from there. `NEBULAE_DAY` is how much of them stays by day. With `NEBULAE_TURN` 1 the `_ROLL` is read as the nebula stands at midnight; `NEBULAE_UPRIGHT` 1 reads it at the highest point of its path instead, so 0 stands it upright there in every season. In the lore the two stand opposite each other, so Toril never sees both at once, and the Galleon belongs to autumn and early winter. Place them opposite and set `NEBULAE_RISE`, how high in degrees a nebula's middle climbs before it shows whole. Nothing of it shows while its middle is under the horizon, so one is always gone before the other comes in. At 0, the default, the edge of one can still be up as the edge of the other rises.
+`NEBULAE_TURN` 0, the default, keeps them where they are put; 1 makes each place the one at midnight and turns the nebula with the stars from there. `NEBULAE_DAY` is how much of them stays by day. With `NEBULAE_TURN` 1 the `_ROLL` is read as the nebula stands at midnight; `NEBULAE_UPRIGHT` 1 reads it at the highest point of its path instead, so 0 stands it upright there in every season. In the lore the two stand opposite each other, so Toril never sees both at once, and the Galleon belongs to autumn and early winter. Place them opposite (`[180,38]` and `[0,322]`) and set `NEBULAE_RISE`, how high in degrees a nebula's middle climbs before it shows whole. Nothing of it shows while its middle is under the horizon, so one is always gone before the other comes in. At 0, the default, the edge of one can still be up as the edge of the other rises.
 
 ### Planets
 

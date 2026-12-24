@@ -279,7 +279,7 @@ source	cx_sky_f.glsl	cf3348053763a107
 source	cx_sky_fs.glsl	bdcee59c40aadaef
 source	cx_skybake.glsl	017d2acddf86fc4b
 source	cx_skycov_f.glsl	c606d974a7c89220
-source	cx_skyengine.glsl	f3e180d8a1171427
+source	cx_skyengine.glsl	42035d6070ada532
 source	cx_skyenv_f.glsl	2bd443748d3027ad
 source	cx_skyfog_f.glsl	622d3fa397ead338
 source	cx_skyview.glsl	3b5c8c823ecf2190
@@ -879,7 +879,7 @@ interface	sky pass cx_se_gasview	loose=464,int uTimeOfDay@0+4/0i,float uLodBias@
 stage	sky pass cx_se_lens	Compute	9f8d2ec088e3d1bb	vk-c45d5178c35c3f1c363ba36d3a70868734499a6b2c691a5c8c8520db31495120.spv	24868	3c64725c2db4336c
 interface	sky pass cx_se_lens	loose=464,int uTimeOfDay@0+4/0i,float uLodBias@4+4/0,float uNow@8+4/0,vec3 uAreaWind@16+12/0,int uAreaFlags@28+4/0i,vec3 uCamPos@32+12/0,vec3 uPlayerPos@48+12/0,vec3 uCamFocus@64+12/0,vec4 uFogParams@80+16/0,vec4 uFogColor@96+16/0,vec3 uFogSky@112+12/0,vec3 uFogSkyColor@128+12/0,vec4 uFogSun@144+16/0,vec3 uFogSunColor@160+12/0,vec4 uFogOrigin@176+16/0,vec4 uVFog@192+16/0,mat4 uVFogVp@208+64/0,vec3 uEyePos@272+12/0,int cxFrame@284+4/0i,int cxMain@288+4/0i,int cxFresh@292+4/0i,mat4 cxInvVp@304+64/0,mat4 cxPrevVp@368+64/0,vec3 cxEye@432+12/0,ivec2 cxView@448+8/0i; opaque=CxSky CxSky@0.7u,sampler3D uVFogVol@0.32t,CxEngine CxEngine@0.2u,sampler2D skyTrans@0.36t,sampler2D skyView@0.37t,sampler3D skyShape@0.38t,sampler2D skyConst@0.39t,image2D skyLens@0.0i,CxLoose CxLoose@0.4u; push.Compute=32; Compute=32 36 37 38 39 50 52 55 80 writes 0
 stage	sky engine dome	Vertex	cf8d0c6bf0779280	vk-d75fd415d414124a926e65bd3b249411506eaf1f01902636ef095584c800a8d3.spv	11620	e4954d7e68ee462e
-stage	sky engine dome	Fragment	cb3b1f18f89ab8cb	vk-5f5f194f6871ee937eefa4723fa459b58e2d644fdbf2c7532bad2dcbeaf9cf85.spv	496640	04f84c0b9029ee32
+stage	sky engine dome	Fragment	b1ad00fc69a0720a	vk-ccfcf889ef129a41dded13046635241784e9e71455892666b7f5675ae3da4b5a.spv	496716	a6728b237958db12
 interface	sky engine dome	loose=688,int uTimeOfDay@0+4/0i,float uLodBias@4+4/0,float uNow@8+4/0,vec3 uAreaWind@16+12/0,int uAreaFlags@28+4/0i,vec3 uCamPos@32+12/0,vec3 uPlayerPos@48+12/0,vec3 uCamFocus@64+12/0,mat4 uVP@80+64/0,vec4 uFogParams@144+16/0,vec4 uFogColor@160+16/0,vec3 uFogSky@176+12/0,vec3 uFogSkyColor@192+12/0,vec4 uFogSun@208+16/0,vec3 uFogSunColor@224+12/0,vec4 uFogOrigin@240+16/0,vec4 uVFog@256+16/0,mat4 uVFogVp@272+64/0,vec3 uEyePos@336+12/0,int uOit@348+4/0i,ivec2 uOitDim@352+8/0i,vec3 uTint@368+12/0,float uSkyFog@380+4/0,mat4 uViewInv@384+64/0,vec4 globalColor@448+16/0,vec3 uKeyholeDia@464+12/0,vec2 uKeyholeCam@480+8/0,vec3 uPixel@496+12/0,int uSkyTexMask@508+4/0i,int uSkyNoiseBound@512+4/0i,int cxFrame@516+4/0i,int cxMain@520+4/0i,int cxFresh@524+4/0i,mat4 cxInvVp@528+64/0,mat4 cxPrevVp@592+64/0,vec3 cxEye@656+12/0,ivec2 cxView@672+8/0i; opaque=CxDrawBuf CxDrawBuf@0.0s,CxDrawIdxBuf CxDrawIdxBuf@0.1s,CxBoneBuf CxBoneBuf@0.2s,CxLoose CxLoose@0.4u,CxSky CxSky@0.7u,sampler3D uVFogVol@0.32t,sampler2D uOitDepth@0.14t,CxPass CxPass@0.0u,sampler2D uTex@0.0t,CxEngine CxEngine@0.2u,sampler2D texUnit1@0.3t,sampler2D texUnit2@0.4t,sampler2D texUnit3@0.5t,sampler2D texUnit4@0.6t,sampler2D texUnit5@0.7t,sampler2D texUnit6@0.8t,sampler2D texUnit7@0.9t,sampler2D texUnit8@0.20t,sampler2D texUnit9@0.21t,sampler2D texUnit10@0.22t,sampler2D texUnitNoise@0.15t,samplerCube uProbe@0.12t,sampler2D skyTrans@0.36t,sampler2D skyView@0.37t,sampler3D skyShape@0.38t,sampler2D skyConst@0.39t,sampler3D skyDetail@0.40t,sampler2D skyWeather@0.41t,sampler3D skyGas@0.42t,image2D skySunSeen@0.0i,sampler2D skyCloud@0.43t,sampler2D skyPano@0.44t,sampler2D skyNebula@0.45t,sampler2D skyFlash@0.46t,sampler2D skyShafts@0.47t; push.Vertex=32; push.Fragment=32; Vertex=52 64 65 66 writes 0; Fragment=0 3 4 5 6 7 8 9 12 14 15 20 21 22 32 36 37 38 39 40 41 42 43 44 45 46 47 48 50 52 55 80 writes 0
 stage	glsl loose	Vertex	5ef93d584a6097f1	vk-a12fb3b409c887e8b334249ec19b59bac619661bf32919da9a26682e760f0f21.spv	2688	83b42db9f2ae7596
 stage	glsl loose	Fragment	c046959ef92152a1	vk-d5aac2042026a5c8ce875927bea7ff8a21bfa6714e527e73a8287fe3e210f6df.spv	2380	795c89469762ac53
@@ -1104,7 +1104,7 @@ interface	sky pass cx_se_gasview @scalar	as sky pass cx_se_gasview
 stage	sky pass cx_se_lens @scalar	Compute	e421dac2b57dd7d3	vk-3e0052c5d3b513e9d947616cf817b3b1a9c3c624ab0cded7469628f19a178f64.spv	24900	63577d6b2cee5d3c
 interface	sky pass cx_se_lens @scalar	as sky pass cx_se_lens
 stage	sky engine dome @scalar	Vertex	cf8d0c6bf0779280	vk-d75fd415d414124a926e65bd3b249411506eaf1f01902636ef095584c800a8d3.spv	11620	e4954d7e68ee462e
-stage	sky engine dome @scalar	Fragment	db0516ab9bd67d54	vk-a2c873726ac002ca241450db35bf00c0c391072bb140530ff1631620de80ed86.spv	496672	dc59fed3d9ffeb1a
+stage	sky engine dome @scalar	Fragment	5271b8121b0443df	vk-49e7f9bd7fb5919009fac2a3715813a8b2aff2fad0900932092175c264f534ac.spv	496748	3138afd1f17a4457
 interface	sky engine dome @scalar	as sky engine dome
 stage	content pair Forward @scalar	Vertex	6b94a687370d7780	vk-d8a609c774097f7e00fc2e448ad39f8df941453ee7190858dc991691eed3f51d.spv	40188	6dd1f0bed59af81f
 stage	content pair Forward @scalar	Fragment	3b80d245de17c8f4	vk-6116460f84488a5f6e3ccc9f68e62fd87e2bbb4d9ed813f88ba65b5994a5042e.spv	377384	bde7a4195d03d5c5

@@ -284,6 +284,7 @@ void main()
         {
             vec3 strays = Strays(ds, px, dim);
             art = art * dim + strays;
+            dim = mix(1.0, dim, artNight);  // the gas may show by day: the dark comes over it as the stars come out
         }
         art += Comet(ds, px);
         art += Meteors(ds, px);

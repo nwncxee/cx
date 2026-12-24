@@ -4,7 +4,7 @@
 
 use super::schema_gen::{SKY_FLOATS, off};
 use crate::alloy::pass::env::types::pow_f32;
-use crate::math::sqrt_f64;
+use crate::math::{cos_f32, sin_f32, sqrt_f64};
 
 /// The ambient light an aurora that fills the sky casts at `AURORA` 1, over its own colour, linear.
 const AURORA_CAST: f32 = 0.09;
@@ -40,6 +40,37 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn colour(b: &[f32], at: usize) -> [f32; 3] {
     [0, 1, 2].map(|i| pow_f32(b[at + i].max(0.0), 2.2))
+}
+
+/// The sine of the height a thing placed at `at` (x its bearing, y its height, degrees) stands at now: the third row of
+/// the turn the shader gives the sky (cx_se_lib.glsl's SkyAtMidnight), for a place that is given as at midnight.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn height(b: &[f32], at: usize) -> f32 {
+    let (az, el) = (b[at].to_radians(), b[at + 1].to_radians());
+    let p = [sin_f32(az) * cos_f32(el), cos_f32(az) * cos_f32(el), sin_f32(el)];
+    if b[off::NEBULAE_TURN] <= 0.5 {
+        return p[2];
+    }
+    let k = &b[off::SKY_STAR_AXIS..off::SKY_STAR_AXIS + 3];
+    let len = (sqrt_f64((k[0] * k[0] + k[1] * k[1] + k[2] * k[2]) as f64) as f32).max(1e-6);
+    let k = [k[0] / len, k[1] / len, k[2] / len];
+    let a = b[off::SKY_STAR_ANGLE] - core::f32::consts::PI;
+    let (sn, cs) = (sin_f32(a), cos_f32(a));
+    // the zenith as the sky stands at midnight
+    let top = [k[1] * sn + k[2] * k[0] * (1.0 - cs), -k[0] * sn + k[2] * k[1] * (1.0 - cs), cs + k[2] * k[2] * (1.0 - cs)];
+    top[0] * p[0] + top[1] * p[1] + top[2] * p[2]
+}
+
+/// How much of a nebula `size` degrees across its height lets show: the shader's WonderRisen with `NEBULAE_RISE`, and
+/// without it about the part of it that is over the horizon.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn risen(b: &[f32], at: usize, size: f32) -> f32 {
+    let rise = b[off::NEBULAE_RISE];
+    if rise > 0.0 {
+        return smooth(0.0, sin_f32(rise.to_radians()), height(b, at));
+    }
+    let half = sin_f32((0.5 * size).clamp(1.0, 90.0).to_radians());
+    smooth(-half, half, height(b, at))
 }
 
 /// The world's share of a packed block; nothing for one that is short.
@@ -85,16 +116,18 @@ pub fn world(b: &[f32]) -> World {
         (off::COLORSPRAY, off::COLORSPRAY_SIZE, off::COLORSPRAY_PLACE,
          [off::COLORSPRAY_COL, off::COLORSPRAY_COL2, off::COLORSPRAY_COL3]),
     ] {
-        // one that turns with the stars is judged by where it stands at midnight: near enough for a tint
-        if b[amount] > 0.0 && b[place + 1] > -5.0 {
+        if b[amount] > 0.0 {
             let wide = b[size] / 60.0;
+            let by = b[amount] * NEBULA_CAST * wide * wide * wonders * risen(b, place, b[size]);
             for c in cols {
-                add(colour(b, c), b[amount] * NEBULA_CAST * wide * wide * wonders / 3.0);
+                add(colour(b, c), by / 3.0);
             }
         }
     }
-    if b[off::HAIRSTAR] > 0.0 && b[off::HAIRSTAR_PLACE + 1] > -5.0 {
-        let by = b[off::HAIRSTAR] * HAIRSTAR_CAST * (b[off::HAIRSTAR_TAIL] / 40.0).min(2.0) * wonders;
+    if b[off::HAIRSTAR] > 0.0 {
+        // its head comes up through about ten degrees
+        let up = smooth(-0.09, 0.09, height(b, off::HAIRSTAR_PLACE));
+        let by = b[off::HAIRSTAR] * HAIRSTAR_CAST * (b[off::HAIRSTAR_TAIL] / 40.0).min(2.0) * wonders * up;
         add(colour(b, off::HAIRSTAR_COL), 0.6 * by);
         add(colour(b, off::HAIRSTAR_COL2), 0.4 * by);
     }
@@ -145,6 +178,38 @@ mod tests {
         let deck = world(&block(&[("sky.scene", r#"{"sun":[0,-40],"cover":1}"#), ("sky.over.a", OVER)])).light;
         assert!(deck[1] > 0.0 && deck[1] < 0.2 * lit[1], "{deck:?} against {lit:?}");
         assert_eq!(world(&block(&[NIGHT])), World::default());
+    }
+
+    /// The ground's light at an hour under a red Galleon at `at` and a blue Color Spray opposite the south's 38 degrees.
+    fn two_opposite(hour: f32, rise: f32, at: &str) -> [f32; 3] {
+        let look = alloc::format!(
+            r#"{{"fields":{{"GALLEON":1,"GALLEON_SIZE":50,"GALLEON_PLACE":{at},"GALLEON_COL":[1,0,0],"GALLEON_COL2":[1,0,0],"GALLEON_COL3":[1,0,0],"COLORSPRAY":1,"COLORSPRAY_SIZE":50,"COLORSPRAY_PLACE":[0,322],"COLORSPRAY_COL":[0,0,1],"COLORSPRAY_COL2":[0,0,1],"COLORSPRAY_COL3":[0,0,1],"NEBULAE_TURN":1,"NEBULAE_RISE":{rise}}}}}"#
+        );
+        let clock = alloc::format!(r#"{{"hour":{hour}}}"#);
+        world(&block(&[NIGHT, ("sky.clock", &clock), ("sky.over.n", &look)])).light
+    }
+
+    #[test]
+    fn of_two_opposite_nebulae_only_the_one_that_is_up_lights_the_ground() {
+        let (mut red, mut blue) = (0, 0);
+        for i in 0..96 {
+            let l = two_opposite(i as f32 * 0.25, 20.0, "[180,38]");
+            assert!(l[0] == 0.0 || l[2] == 0.0, "both at {} h: {l:?}", i as f32 * 0.25);
+            red += (l[0] > 0.0) as i32;
+            blue += (l[2] > 0.0) as i32;
+        }
+        assert!(red > 20 && blue > 20, "each has its turn: {red} and {blue} of 96");
+        let l = two_opposite(0.0, 20.0, "[180,38]");
+        assert!(l[0] > 0.005 && l[2] == 0.0, "at midnight each stands at its place: {l:?}");
+        // what stands in the east at midnight came up in the evening and is higher by morning
+        assert_eq!(two_opposite(21.0, 20.0, "[90,10]")[0], 0.0);
+        assert!(two_opposite(3.0, 20.0, "[90,10]")[0] > two_opposite(0.0, 20.0, "[90,10]")[0]);
+        // without NEBULAE_RISE the edge of one is up as the edge of the other sets
+        let both = |i: i32| {
+            let l = two_opposite(i as f32 * 0.25, 0.0, "[180,38]");
+            l[0] > 0.0 && l[2] > 0.0
+        };
+        assert!((0..96).any(both));
     }
 
     #[test]
