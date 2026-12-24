@@ -68,6 +68,12 @@ pub extern "C" fn cxrs_work_give_back(seat: i32) {
     workers::give_back(seat);
 }
 
+/// The job numbers that are out, for a check.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_work_rented() -> i32 {
+    workers::rented()
+}
+
 /// Queues a job, and wakes a worker for it.
 ///
 /// # Safety

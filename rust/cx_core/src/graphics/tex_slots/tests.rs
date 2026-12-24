@@ -1,6 +1,7 @@
 use crate::graphics::tex_motion::{Held, Ripple, RippleWords, Sheet, Texels, Trig};
 use crate::math::scalar::{cos_f32, sin_f32};
 use super::*;
+use crate::graphics::tex_coverage::{COV_BLENDED, COV_CUTOUT};
 use crate::graphics::tex_table::{LAST_GEN, PEND_NONE, PEND_WAITING, STATE_IDLE, STATE_LOADING, make_tex_id};
 use alloc::string::String;
 
@@ -393,4 +394,34 @@ fn a_full_table_lets_a_second_idle_texture_go_when_the_first_was_worn() {
     }
     assert_eq!(take(&mut t, "late"), make_tex_id(2, 1));
     assert_eq!((t.lent().state[1].get(), t.lent().state[3].get()), (STATE_FREE, STATE_IDLE));
+}
+
+#[test]
+fn a_casters_mask_is_told_of_each_time_it_changes() {
+    let mut t = TexSlots::new();
+    let a = take(&mut t, "a");
+    let mut out = [0; 4];
+    for round in 0..3 {
+        let name = 10 + 10 * round;
+        t.lent().stream_watch[1].set(1);
+        t.land_preview(a, &Image { coverage: COV_CUTOUT, ..image(name) }, &mut nobody);
+        t.land(a, &Image { coverage: COV_CUTOUT, ..image(name + 1) }, &mut nobody);
+        assert_eq!((t.take_stream(&mut out), out[0]), (1, a), "round {round}: once for the preview and the image together");
+        assert_eq!(t.take_stream(&mut out), 0);
+        t.reset(1, &mut nobody);
+    }
+}
+
+#[test]
+fn a_preview_says_what_a_texture_covers_only_while_nothing_else_does() {
+    let mut t = TexSlots::new();
+    let a = take(&mut t, "a");
+    let said = |t: &TexSlots| (t.lent().coverage[1].get(), t.lent().holes[1].get(), t.lent().graded[1].get());
+    t.land_preview(a, &Image { coverage: COV_CUTOUT, holes: 90, graded: 3, ..image(10) }, &mut nobody);
+    assert_eq!(said(&t), (COV_CUTOUT, 90, 3));
+    t.land(a, &Image { coverage: COV_BLENDED, holes: 10, graded: 200, ..image(11) }, &mut nobody);
+    // the device is lost, and what the whole image said stays while a preview of the same file stands in
+    t.context_lost(|_| {});
+    t.land_preview(a, &Image { coverage: COV_CUTOUT, holes: 90, graded: 3, ..image(20) }, &mut nobody);
+    assert_eq!((said(&t), t.lent().name[1].get()), ((COV_BLENDED, 10, 200), 20));
 }

@@ -9,11 +9,11 @@ namespace CX.Alloy.Db;
 internal static unsafe partial class TexRegistry
 {
     /// <summary>The rows <see cref="TexOracle"/> compares. With <paramref name="said"/>, every slot a step moved is written
-    /// there too.</summary>
-    internal static List<string> OracleRows(StringBuilder? said) => new OracleScript(said).Run();
+    /// there too. <paramref name="kept"/> hears of each scene that kept a seat of the jobs or the notes.</summary>
+    internal static List<string> OracleRows(StringBuilder? said, Action<string>? kept = null) => new OracleScript(said, kept).Run();
 
     /// <summary>The fixed script: each scene starts from an empty table, and each step of it is three rows.</summary>
-    private sealed class OracleScript(StringBuilder? said)
+    private sealed class OracleScript(StringBuilder? said, Action<string>? kept)
     {
         private readonly List<string> _rows = [];
         private readonly StringBuilder _answers = new();
@@ -57,7 +57,15 @@ internal static unsafe partial class TexRegistry
         {
             _scene = name;
             _answers.Clear();
-            using (_on = new OracleHost(Say)) play();
+            (int Jobs, int Notes) had = SeatsTaken();
+            using (_on = new OracleHost(Say))
+            {
+                play();
+                _on.Back();
+                DropQueued();
+            }
+            (int jobs, int notes) = SeatsTaken();
+            if ((jobs, notes) != had) kept?.Invoke($"scene \"{name}\" kept {jobs - had.Jobs} jobs and {notes - had.Notes} notes out of their seats");
         }
 
         private void Say(string what) => _answers.Append(_answers.Length == 0 ? "" : ", ").Append(what);

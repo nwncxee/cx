@@ -142,6 +142,12 @@ pub fn give_back(seat: i32) {
     gate().free.push(seat);
 }
 
+/// Numbers that are out.
+pub fn rented() -> i32 {
+    let g = gate();
+    g.seats - g.free.len() as i32
+}
+
 /// Keeps the calling thread's CPUs for the workers: the extender's start calls it, before the frame pins that thread.
 pub fn attach() {
     let here = Cpus::here();

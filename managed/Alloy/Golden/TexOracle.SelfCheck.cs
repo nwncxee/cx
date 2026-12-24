@@ -26,7 +26,7 @@ internal static class TexOracle
     {
         var check = new Checker(log, "TexOracle.SelfCheck");
         if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the script would run through the session's own textures"); return; }
-        List<string> rows = TexRegistry.OracleRows(null), again = TexRegistry.OracleRows(null);
+        List<string> rows = TexRegistry.OracleRows(null, kept => check.Expect(false, kept)), again = TexRegistry.OracleRows(null);
         int at = rows.Zip(again).TakeWhile(r => r.First == r.Second).Count();
         check.Expect(rows.Count == again.Count && at == rows.Count,
             $"a second run records what the first did, not `{again.ElementAtOrDefault(at)}` for `{rows.ElementAtOrDefault(at)}`");

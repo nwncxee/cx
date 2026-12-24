@@ -136,6 +136,8 @@ internal static unsafe partial class TexRegistry
     [DllImport("cxrs")] private static extern void cxrs_work_put_back(nint had);
     [DllImport("cxrs")] private static extern int cxrs_work_listed(WorkList which, WorkSeen* o, int cap);
     [DllImport("cxrs")] private static extern void cxrs_work_flow(WorkFlow* o);
+    /// <summary>Job numbers rented and not given back.</summary>
+    [DllImport("cxrs")] private static extern int cxrs_work_rented();
 
     /// <summary>The work queues, as <c>TexWork::listed</c> numbers them.</summary>
     private enum WorkList { InUrgent, InFast, In, OutUrgent, OutFast, Out, Moving, Waiting, Landed, Reminted }

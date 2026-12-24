@@ -146,3 +146,42 @@ fn a_lost_device_takes_its_uploads_and_results_with_it() {
     w.remint(3);
     assert_eq!((w.next_reminted(), w.next_reminted()), (Some(3), None));
 }
+
+#[test]
+fn a_lane_counts_what_its_results_hold_and_not_what_they_upload() {
+    let mut w = TexWork::new();
+    // a cut grid holds its whole sheet, and uploads one cell of it
+    let grid = |lane, job| Ticket { bytes: MIB / 4, ..ticket(lane, job, 20) };
+    for round in 0..8 {
+        for lane in [Lane::Full, Lane::Fast] {
+            (0..2).for_each(|k| w.offer(grid(lane, k)));
+            let two = [w.start(false).unwrap(), w.start(false).unwrap()];
+            assert!(two.into_iter().all(|t| w.hand_back(t)), "round {round}");
+        }
+        assert_eq!(w.flow().out_bytes, [0, 40 * MIB, 40 * MIB]);
+        w.offer(ticket(Lane::Full, 9, 1));
+        assert_eq!(w.start(false), None, "40 MiB wait in a lane that may hold 32");
+        w.begin_drain(false, false, 0, 10);
+        assert_eq!(drained(&mut w, 0).len(), 4);
+        assert_eq!(w.flow().out_bytes, [0; 3], "an empty lane holds nothing");
+        let last = w.start(false).unwrap();
+        w.hand_back(last);
+        w.begin_drain(false, false, 0, 10);
+        assert_eq!(drained(&mut w, 0), [9]);
+    }
+}
+
+#[test]
+fn the_loading_screen_lets_each_world_lane_hold_more() {
+    for (lane, still, held) in [(Lane::Fast, 64, 256), (Lane::Full, 32, 128)] {
+        for (hold, cap) in [(false, still), (true, held)] {
+            let mut w = TexWork::new();
+            decoded(&mut w, ticket(lane, 1, cap - 1));
+            w.offer(ticket(lane, 2, 1));
+            let last = w.start(hold).expect("a MiB is left");
+            w.hand_back(last);
+            w.offer(ticket(lane, 3, 1));
+            assert_eq!(w.start(hold), None, "{lane:?} holds {cap} MiB, hold {hold}");
+        }
+    }
+}
