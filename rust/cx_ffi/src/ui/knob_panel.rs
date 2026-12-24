@@ -66,15 +66,12 @@ fn sanitize_key_state(s: KeyCaptureState) -> KeyCaptureState {
 
 #[inline]
 fn sanitize_edit_state(s: EditCursorState) -> EditCursorState {
-    let max_len = s.max_len.min(cx_core::ui::knob_panel::EDIT_MAX_LEN);
-    let len = s.len.min(max_len);
-    let caret = s.caret.min(len);
-    let anchor = s.anchor.min(len);
+    // `len` is the text's own length: `max_len` limits typing, not a value that was already longer.
     EditCursorState {
-        len,
-        caret,
-        anchor,
-        max_len,
+        len: s.len,
+        caret: s.caret.min(s.len),
+        anchor: s.anchor.min(s.len),
+        max_len: s.max_len.min(cx_core::ui::knob_panel::EDIT_MAX_LEN),
     }
 }
 

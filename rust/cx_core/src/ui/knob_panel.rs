@@ -379,7 +379,6 @@ pub open spec fn spec_clamp_byte(v: int) -> u8 {
 
 pub open spec fn spec_edit_wf(s: EditCursorState) -> bool {
     s.max_len <= EDIT_MAX_LEN
-        && s.len <= s.max_len
         && s.caret <= s.len
         && s.anchor <= s.len
 }
@@ -1456,16 +1455,16 @@ pub fn slider_from_permille(permille: i32, min: i32, max: i32, step: i32) -> i32
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         spec_edit_wf(r),
+        r.len == seed_len,
         r.caret == r.len,
         r.anchor == r.len,
 ))]
 pub const fn edit_begin(seed_len: u32, max_len: u32) -> EditCursorState {
     let cap = if max_len > EDIT_MAX_LEN { EDIT_MAX_LEN } else { max_len };
-    let l = if seed_len > cap { cap } else { seed_len };
     EditCursorState {
-        len: l,
-        caret: l,
-        anchor: l,
+        len: seed_len,
+        caret: seed_len,
+        anchor: seed_len,
         max_len: cap,
     }
 }
@@ -1641,7 +1640,8 @@ pub const fn edit_move_right(s: EditCursorState, shift: bool, target: u32) -> Ed
 }
 
 /// Plan an insertion of `clean_len` sanitized chars into the active edit buffer, replacing any
-/// active selection and capping to `s.max_len`.
+/// active selection. `s.max_len` bounds what may be typed, never the text already there: a longer value (a
+/// consumer's label, a hand-edited config) keeps all its characters and only refuses more.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
@@ -1654,12 +1654,13 @@ pub const fn edit_move_right(s: EditCursorState, shift: bool, target: u32) -> Ed
         r.next.len == s.len - r.splice_del_len + r.insert_len,
         r.next.caret == r.splice_start + r.insert_len,
         r.next.anchor == r.next.caret,
+        r.insert_len > 0 ==> r.next.len <= s.max_len,
 ))]
 pub const fn edit_insert_plan(s: EditCursorState, clean_len: u32) -> EditInsertPlan {
     let (a, z) = edit_selection_range(s);
     let del = z - a;
     let after_del = s.len - del;
-    let room = s.max_len - after_del;
+    let room = if after_del < s.max_len { s.max_len - after_del } else { 0 };
     let ins = if clean_len > room { room } else { clean_len };
     let new_len = after_del + ins;
     let new_caret = a + ins;
@@ -3158,6 +3159,16 @@ mod tests {
         assert_eq!(plan.insert_len, 3);
         assert_eq!(plan.next.len, 3);
         assert_eq!(plan.next.caret, 3);
+
+        // A value already longer than the limit keeps its whole length: the caret reaches its end, select-all takes
+        // all of it, and only typing more is refused until it is short enough again.
+        let long = edit_begin(EDIT_MAX_LEN + 60, EDIT_MAX_LEN);
+        assert_eq!((long.len, long.caret), (EDIT_MAX_LEN + 60, EDIT_MAX_LEN + 60));
+        assert_eq!(edit_insert_plan(long, 5).insert_len, 0);
+        assert_eq!(edit_insert_plan(long, 5).next.len, EDIT_MAX_LEN + 60);
+        let all = edit_select_all(long);
+        assert_eq!(edit_selection_range(all), (0, EDIT_MAX_LEN + 60));
+        assert_eq!(edit_insert_plan(all, 5).next.len, 5);
 
         // Escape priority: edit -> cancel, search -> clear, idle -> close.
         assert_eq!(
