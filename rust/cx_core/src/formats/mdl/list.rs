@@ -2,7 +2,7 @@
 //! price of a pass over them: a loop in a loop is counted without anyone having to think of it.
 
 use super::Stop;
-use crate::formats::budget::Budget;
+use crate::formats::budget::{Budget, Short};
 use alloc::boxed::Box;
 use alloc::vec::{IntoIter, Vec};
 
@@ -139,11 +139,12 @@ impl<T> List<T> {
         Ok(self.0.get(at..).and_then(|v| v.get(..n)).unwrap_or_default())
     }
 
-    /// The same for a search, which pays for each element it looks at and may end before the last.
+    /// The same for a search, which may end before the last: a look at an element takes `each` steps, paid for the next
+    /// few looks at a time.
     #[inline]
-    pub fn search(&self, at: usize, n: usize, b: &Budget) -> impl Iterator<Item = Result<&T, Stop>> {
+    pub fn search<'a>(&'a self, at: usize, n: usize, each: u64, b: &'a Budget) -> Search<'a, T> {
         let of = self.0.get(at..).and_then(|v| v.get(..n)).unwrap_or_default();
-        of.iter().map(|x| b.steps(1).map(|()| x).map_err(Stop::from))
+        Search { of: of.iter(), paid: 0, each, b }
     }
 
     /// The elements themselves.
@@ -161,6 +162,34 @@ impl<T> List<T> {
     pub(super) fn room_for(&mut self, n: usize, b: &Budget) -> Result<&mut Vec<T>, Stop> {
         b.make_room(&mut self.0, n)?;
         Ok(&mut self.0)
+    }
+}
+
+/// The looks of one search.
+pub struct Search<'a, T> {
+    of: core::slice::Iter<'a, T>,
+    /// How many of the next looks are paid for.
+    paid: usize,
+    each: u64,
+    b: &'a Budget,
+}
+
+/// Looks a search pays for at once.
+const LOOKS: usize = 16;
+
+impl<'a, T> Iterator for Search<'a, T> {
+    type Item = Result<&'a T, Short>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.paid == 0 {
+            self.paid = self.of.len().min(LOOKS);
+            if let Err(short) = self.b.steps(self.paid as u64 * self.each) {
+                return Some(Err(short));
+            }
+        }
+        self.paid = self.paid.saturating_sub(1);
+        self.of.next().map(Ok)
     }
 }
 

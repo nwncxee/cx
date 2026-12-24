@@ -111,9 +111,9 @@ impl Budget {
     fn grow<T>(&self, v: &mut Vec<T>, to: usize) -> Result<(), Short> {
         let each = size_of::<T>();
         let small = LEAST_CHUNK.saturating_sub((to as u64).saturating_mul(each as u64));
-        self.bytes(1, small.max(CHUNK) as usize)?;
-        // the old room is let go of only when the new one is filled
-        self.bytes(to, each)?;
+        // all of the new room: the old is let go of only when the new one is filled
+        let bytes = to.checked_mul(each).and_then(|n| n.checked_add(small.max(CHUNK) as usize));
+        self.bytes(1, bytes.unwrap_or(usize::MAX))?;
         v.try_reserve_exact(to - v.len()).map_err(|_| Short::Memory)
     }
 

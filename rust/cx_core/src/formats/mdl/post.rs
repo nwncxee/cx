@@ -11,6 +11,7 @@ use crate::alloy::assets::{
     mdl_build_touch_counts, mdl_build_touch_fill, mdl_normalize_vec3, mdl_pack_color_rgb, mdl_purge_degenerate_faces,
 };
 use crate::alloy::db::arena::layout::sqrt;
+use crate::formats::budget::Short;
 use crate::formats::mdl_skin::sanitize_skin_vertices;
 
 /// Runs over every node of a parsed model.
@@ -142,8 +143,8 @@ fn enclose(min: &mut Vec3, max: &mut Vec3, v: Vec3) {
     }
 }
 
-/// Steps to look at a face a search names, beside the look at its number: it may be anywhere in memory.
-const FACE: u64 = 4;
+/// Steps to look at a face by its number: it may be anywhere in memory.
+const FACE: u64 = 5;
 
 /// Which faces touch each authored vertex, in ascending order. The engine looks through all faces instead.
 struct Touch {
@@ -173,7 +174,7 @@ impl Touch {
     }
 
     /// The faces at `v`: none for a vertex that is not there, but the last number there is ends the parse.
-    fn of(&self, v: i32, b: &Budget) -> Result<impl Iterator<Item = Result<usize, Stop>>, Stop> {
+    fn of<'a>(&'a self, v: i32, b: &'a Budget) -> Result<impl Iterator<Item = Result<usize, Short>> + 'a, Stop> {
         if v == i32::MAX {
             return Err(Stop::Index);
         }
@@ -181,10 +182,7 @@ impl Touch {
         b.steps(1)?;
         let range = usize::try_from(v).ok().and_then(|v| Some(*self.at.get(v)? as usize..*self.at.get(v + 1)? as usize));
         let r = range.unwrap_or_default();
-        Ok(self.faces.search(r.start, r.len(), b).map(|f| {
-            b.steps(FACE)?;
-            f.map(|f| *f as usize).map_err(Stop::from)
-        }))
+        Ok(self.faces.search(r.start, r.len(), FACE, b).map(|f| f.map(|f| *f as usize)))
     }
 }
 
@@ -192,7 +190,8 @@ impl Touch {
 const CORNERS: u64 = 8;
 
 /// The edges' cross product at a face, twice its area long.
-fn spread(ctx: &mut Ctx, verts: &List<Vec3>, [a, b, c]: [i32; 3]) -> Result<Vec3, Stop> {
+#[inline]
+fn spread(ctx: &mut Ctx, verts: &List<Vec3>, [a, b, c]: [i32; 3]) -> Result<Vec3, Short> {
     ctx.budget.steps(CORNERS)?;
     let (vb, va) = (ctx.at(verts, b), ctx.at(verts, a));
     let (vc, vb2) = (ctx.at(verts, c), ctx.at(verts, b));
@@ -215,9 +214,16 @@ fn normals(raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<Normals, Stop> {
     let mut n = Normals { list: List::default(), of: List::room(faces.len(), b)? };
     for (i, f) in faces.iter().enumerate() {
         n.of.push([-1; 3], b)?;
+        let before = ctx.tally.out_of_range;
+        let own = spread(ctx, &raw.verts, f.v)?;
+        let flat = mdl_normalize_vec3(own);
+        let outside = ctx.tally.out_of_range.wrapping_sub(before);
         for (c, v) in f.v.into_iter().enumerate() {
-            let mut sum = spread(ctx, &raw.verts, f.v)?;
-            let flat = mdl_normalize_vec3(sum);
+            if c > 0 {
+                // the face is the same at each of its corners, and the counter counts it at each
+                ctx.tally.out_of_range = ctx.tally.out_of_range.wrapping_add(outside);
+            }
+            let mut sum = own;
             let mut shared = None;
             if f.smooth_group != 0 {
                 for j in touch.of(v, b)? {
@@ -240,7 +246,7 @@ fn normals(raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<Normals, Stop> {
                     }
                 }
             }
-            let own = match shared {
+            let normal = match shared {
                 Some(s) => s,
                 None => {
                     n.list.push(if len2(sum) != 0.0 { mdl_normalize_vec3(sum) } else { flat }, b)?;
@@ -248,7 +254,7 @@ fn normals(raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<Normals, Stop> {
                 }
             };
             if let Some(of) = n.of.last_mut() {
-                of[c] = own;
+                of[c] = normal;
             }
         }
     }

@@ -50,7 +50,9 @@ pub(super) struct Reader<'a, 'c, 'h> {
 
 pub(super) fn read(data: &[u8], ctx: &mut Ctx) -> Result<Model, Stop> {
     let b = ctx.budget;
-    let lines = data.iter().filter(|c| matches!(c, b'\n' | b'\r')).count();
+    // a sum of bytes at a time, which no 255 of them pass
+    let ends = |part: &[u8]| part.iter().map(|c| u8::from(matches!(c, b'\n' | b'\r'))).sum::<u8>();
+    let lines: usize = data.chunks(255).map(|part| usize::from(ends(part))).sum();
     b.steps(data.len() as u64 * BYTE + lines as u64 * LINE)?;
     let mut r = Reader {
         d: data,

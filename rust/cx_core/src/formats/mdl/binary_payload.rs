@@ -178,9 +178,8 @@ impl File<'_> {
 /// The three corners of every face, which is what a mesh without indices draws.
 pub(super) fn corners(faces: &List<Face>, b: &Budget) -> Result<List<u32>, Stop> {
     let mut v = List::room(faces.len() * 3, b)?;
-    for f in faces.all(b)? {
-        v.extend(f.v.into_iter().map(|c| c as u32), b)?;
-    }
+    let to = v.room_for(faces.len() * 3, b)?;
+    faces.all(b)?.iter().for_each(|f| to.extend(f.v.map(|c| c as u32)));
     Ok(v)
 }
 
@@ -226,9 +225,7 @@ fn mesh(f: &mut File, at: usize) -> Result<Mesh, Stop> {
         // a node may state more faces than are good, and every node the same ones
         b.steps(count as u64 * FACE_STEPS)?;
         m.faces = List::room(count, b)?;
-        for f in all.iter().take(count).map(face).filter(inside) {
-            m.faces.push(f, b)?;
-        }
+        m.faces.room_for(count, b)?.extend(all.iter().take(count).map(face).filter(inside));
     }
     m.normals = f.stated_stream(uint(s, at + T::NORMALS), verts)?;
     let tangents: List<Vec3> = f.stream(uint(s, at + T::TANGENTS), verts)?;
