@@ -21,6 +21,8 @@
 # - An ask the device refuses gives nothing back. `asks refused` said that every place waiting went back at once, and the next mesh was
 #   written over what submit 1 still drew. The places wait on and the next frame asks again. In `loss` they so go back when the arena hears of
 #   the loss, or meets another device, whose buffers are its own.
+# - An edge while a list is being recorded waits for the submits made and gives back what those drew. In `edge while a list is recorded` it gave
+#   back everything, and the next mesh was written over what the list drew when it went out.
 #
 # Not here: threads and locks, how long anything takes, log lines, a second device in use at once, and what a draw makes of an answer.
 # Other suites and the GPU goldens hold those.
@@ -168,13 +170,13 @@ ranges	edge: are answered by nobody	-
 books	edge: are answered by nobody	-
 answers	edge while a list is recorded: an edge in the middle of a list	a=1.0, b=2.0, makes #1 arena Static vertices 6291456, writes #1 0+9600 b2482556, makes #2 arena indices 1048576, writes #2 0+24 efe7ce51, is asked for 2, waits for all
 ranges	edge while a list is recorded: an edge in the middle of a list	2.0 refs 1 Static at 100+100 runs 6+6 keys 1 box 2,0,0..51.5,4,2@26.75,2,1r24.851 bytes 0104288f sig 6160fe3dceea6acc device same
-books	edge while a list is recorded: an edge in the middle of a list	meshes 1 holders 1 seats 2 placed 4812 held 7340032 host 7340032 parked 0 live 6i 100* 0 0 0; epoch 4; reclaim epoch 1; acquired 2; freed 1; welded 2; unshared 4800
-answers	edge while a list is recorded: the next mesh	c=1.1, writes #1 0+4800 4dfa5b37, WRITES OVER WHAT SUBMIT 2 DRAWS, writes #2 0+12 1e155979
-ranges	edge while a list is recorded: the next mesh	1.1 refs 1 Static at 0+100 runs 0+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes 07f6193a sig 9b503f20f09ce716 device same
-books	edge while a list is recorded: the next mesh	meshes 2 holders 2 seats 2 placed 9624 held 7340032 host 7340032 parked 0 live 12i 200* 0 0 0; epoch 1; acquired 1; welded 1; unshared 4800
+books	edge while a list is recorded: an edge in the middle of a list	meshes 1 holders 1 seats 2 placed 9624 held 7340032 host 7340032 parked 1 live 6i 100* 0 0 0; epoch 4; acquired 2; freed 1; welded 2; unshared 4800
+answers	edge while a list is recorded: the next mesh	c=1.1, writes #1 9600+4800 4dfa5b37, writes #2 24+12 1e155979
+ranges	edge while a list is recorded: the next mesh	1.1 refs 1 Static at 200+100 runs 12+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes 07f6193a sig 9b503f20f09ce716 device same
+books	edge while a list is recorded: the next mesh	meshes 2 holders 2 seats 2 placed 14436 held 7340032 host 7340032 parked 1 live 12i 200* 0 0 0; epoch 1; acquired 1; welded 1; unshared 4800
 answers	edge while a list is recorded: the list goes out and passes	-
 ranges	edge while a list is recorded: the list goes out and passes	-
-books	edge while a list is recorded: the list goes out and passes	-
+books	edge while a list is recorded: the list goes out and passes	meshes 2 holders 2 seats 2 placed 9624 held 7340032 host 7340032 parked 0 live 12i 200* 0 0 0; reclaim epoch 1
 answers	loss: asks answered by the loss	a=1.0, b=2.0, c=3.0, makes #1 arena Static vertices 6291456, writes #1 0+9600 b2482556, makes #2 arena Skinned vertices 8912896, writes #2 0+6800 39f9096b, makes #3 arena indices 1048576, writes #3 0+36 dfbce421, is asked for 2
 ranges	loss: asks answered by the loss	2.0 refs 0 Static at 100+100 runs 6+6 keys 1 box 2,0,0..51.5,4,2@26.75,2,1r24.851 bytes 0104288f sig 6160fe3dceea6acc device same; 3.0 refs 1 Skinned at 0+100 runs 12+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes f326db53 sig de44cfbf7ea85e9a device same
 books	loss: asks answered by the loss	meshes 2 holders 1 seats 3 placed 16436 held 16252928 host 16252928 parked 1 live 6i 0* 100* 0 0; epoch 5; acquired 3; freed 1; welded 3; unshared 6800

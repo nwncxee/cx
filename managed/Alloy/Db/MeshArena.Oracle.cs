@@ -289,6 +289,8 @@ public static unsafe partial class MeshArena
             return true;
         }
 
+        internal override long Finished => _drawn.Exists(d => d.Stamp > Submitted) ? Submitted : long.MaxValue;
+
         /// <summary>One list goes out, and draws <paramref name="ranges"/> as published.</summary>
         internal void Submit(params ReadOnlySpan<int> ranges)
         {

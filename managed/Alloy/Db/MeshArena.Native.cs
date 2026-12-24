@@ -126,7 +126,7 @@ public static unsafe partial class MeshArena
     [DllImport("cxrs")] private static extern int cxrs_arena_leads(ulong key);
     [DllImport("cxrs")] private static extern int cxrs_arena_drain(long stamp);
     [DllImport("cxrs")] private static extern void cxrs_arena_passed(int ask, int ran);
-    [DllImport("cxrs")] private static extern long cxrs_arena_edge(int waited);
+    [DllImport("cxrs")] private static extern long cxrs_arena_edge(long done);
     [DllImport("cxrs")] private static extern void cxrs_arena_lost();
     [DllImport("cxrs")] private static extern long cxrs_arena_reset();
     [DllImport("cxrs")] private static extern uint cxrs_arena_pump(uint device);

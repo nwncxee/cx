@@ -138,12 +138,12 @@ public static unsafe partial class MeshArena
     {
         Device? on = Drawing();
         DrainFrees(on);
-        long released = cxrs_arena_edge(0);
+        long released = cxrs_arena_edge(-1);
         if (released < 0)
         {
             if (on == null || Volatile.Read(ref _head->Device) != on.Key || !on.FinishInFlight()) return;
             DrainFrees(on);
-            released = cxrs_arena_edge(1);
+            released = cxrs_arena_edge(on.Finished);
         }
         if (released > 0) Log?.Info($"MeshArena: [mirror-trim] released_bytes={released}");
     }

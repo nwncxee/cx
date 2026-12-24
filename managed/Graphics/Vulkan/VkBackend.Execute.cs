@@ -271,13 +271,22 @@ internal sealed unsafe partial class VkBackend
     internal void BeginFrameRecording(CommandList frame)
     {
         _ = frame;
-        if (OnThread("BeginFrameRecording")) cxrs_vk_exec_frame_begin(_dev);
+        if (!OnThread("BeginFrameRecording")) return;
+        Recording = true;
+        cxrs_vk_exec_frame_begin(_dev);
     }
+
+    /// <summary>A frame is being recorded: its list has not gone out, so no wait covers what it draws.</summary>
+    internal bool Recording { get; private set; }
 
     /// <summary>A frame's recording ended; <paramref name="submitted"/> when it submitted work.</summary>
     internal void EndFrameRecording(bool submitted)
     {
-        if (OnThread("EndFrameRecording")) cxrs_vk_exec_frame_end(_dev, B(submitted));
+        if (OnThread("EndFrameRecording"))
+        {
+            Recording = false;
+            cxrs_vk_exec_frame_end(_dev, B(submitted));
+        }
         DrainWhenDone();
     }
 }

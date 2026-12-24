@@ -314,6 +314,35 @@ fn levels_for_a_range_that_went_are_dropped() {
 }
 
 #[test]
+fn an_edge_in_the_middle_of_a_list_keeps_what_the_list_may_draw() {
+    let mut on = On::new(Caps { verts: Some(30), ..Caps::default() });
+    let [a, b, c] = [1, 2, 3].map(|k| on.load(&mut Made::new(k, 10, 1), false).unwrap());
+    on.pump();
+    on.submit(&[a, b, c]);
+    on.arena.release(a);
+    on.drain();
+    on.submit(&[b, c]);
+    on.arena.release(b);
+    on.drain();
+    assert_eq!(on.arena.edge(None), None, "the device is to be waited for");
+    on.pass(2);
+    // submit 3 is being recorded, and names b
+    on.drawn.push((3, vec![(0, 10, 10)]));
+    assert!(on.arena.edge(Some(2)).is_some());
+    assert_eq!(on.arena.parked(), 1);
+    let d = on.load(&mut Made::new(4, 10, 1), false).unwrap();
+    assert_eq!(on.arena.words(d).unwrap().base, 0);
+    assert_eq!(on.load(&mut Made::new(5, 10, 1), false), Err(Refusal::Section));
+    on.submits = 3;
+    on.pass(3);
+    assert_eq!(on.arena.parked(), 0, "the ask from before the edge still stands");
+    on.arena.release(d);
+    on.drain();
+    assert!(on.arena.edge(Some(i64::MAX)).is_some());
+    assert_eq!(on.arena.parked(), 0);
+}
+
+#[test]
 fn an_ask_the_device_refused_gives_nothing_back_and_is_made_again() {
     let mut on = On::new(Caps { verts: Some(20), ..Caps::default() });
     let (a, b) = (on.load(&mut Made::new(1, 10, 1), false).unwrap(), on.load(&mut Made::new(2, 10, 1), false).unwrap());

@@ -195,8 +195,9 @@ exports! {
     /// Frees what nobody holds. Above 0 it is an ask for `stamp`, and there may be more to free.
     fn cxrs_arena_drain(a, stamp: i64) -> i32 { a.drain(stamp).unwrap_or(0) }
     fn cxrs_arena_passed(a, ask: i32, ran: i32) { a.passed(ask, ran != 0); }
-    /// The bytes of host memory let go at an area's edge, or below 0: wait for the device first.
-    fn cxrs_arena_edge(a, waited: i32) -> i64 { a.edge(waited != 0).unwrap_or(-1) }
+    /// The bytes of host memory let go at an area's edge, or below 0: wait for the device first, and say with `done` what
+    /// has passed ([`cx_core::alloy::db::arena::Arena::edge`]). Below 0, `done` says that nobody waited yet.
+    fn cxrs_arena_edge(a, done: i64) -> i64 { a.edge(Some(done).filter(|d| *d >= 0)).unwrap_or(-1) }
     fn cxrs_arena_lost(a) { a.lost(); }
     /// How many holders forbid it; 0 when it is done.
     fn cxrs_arena_reset(a) -> i64 { a.reset().map_or_else(|held| held as i64, |()| 0) }

@@ -644,13 +644,15 @@ impl<S: Space> Arena<S> {
     pub fn parked(&self) -> usize {
         self.book.flight.parked_len()
     }
-    /// At an area's edge, after a [`Self::drain`]. With `waited`, all the device was given has passed. The bytes of host
-    /// memory let go; `None` when places still wait, and the device is to be waited for first.
-    pub fn edge(&mut self, waited: bool) -> Option<i64> {
-        if waited {
-            self.give_back_all();
-        } else if self.parked() > 0 {
-            return None;
+    /// At an area's edge, after a [`Self::drain`]. The bytes of host memory let go; `None` when places still wait, and the
+    /// device is to be waited for first. `done` is then the last submit that has passed, or `i64::MAX` when no list is
+    /// being recorded: one that is may name what was let go while it was, and goes out later.
+    pub fn edge(&mut self, done: Option<i64>) -> Option<i64> {
+        match done {
+            Some(i64::MAX) => self.give_back_all(),
+            Some(done) => self.give_back_up_to(done),
+            None if self.parked() > 0 => return None,
+            None => {}
         }
         Some(self.trim())
     }

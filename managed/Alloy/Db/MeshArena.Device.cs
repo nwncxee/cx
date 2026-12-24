@@ -26,6 +26,9 @@ public static unsafe partial class MeshArena
         internal abstract void WhenPassed(long stamp, Action<int, bool> fn, int arg);
         /// <summary>Waits out the frames in flight.</summary>
         internal abstract bool FinishInFlight();
+        /// <summary>After it: the last submit made, or <see cref="long.MaxValue"/> when no list is being recorded that
+        /// could still draw what is let go.</summary>
+        internal abstract long Finished { get; }
     }
 
     /// <summary>A session's device.</summary>
@@ -40,6 +43,7 @@ public static unsafe partial class MeshArena
         internal override long FreeStamp => Vk.FreeStamp;
         internal override void WhenPassed(long stamp, Action<int, bool> fn, int arg) => Vk.WhenPassed(stamp, fn, arg);
         internal override bool FinishInFlight() => Vk.FinishInFlight();
+        internal override long Finished => Vk.Recording ? Vk.Submits : long.MaxValue;
     }
 
     private sealed class DeviceState
