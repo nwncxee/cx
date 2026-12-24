@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 use core::alloc::Layout;
 
 use cx_core::alloy::db::piece_links::PieceCounts;
-use cx_core::alloy::db::scene_columns::{COLUMNS, Column, SceneTable, column_named};
+use cx_core::alloy::db::scene_columns::{COLUMNS, SceneTable, column_named};
 
 use super::scene_audit::SceneAudit;
 use super::scene_tables::{SceneRows, Statics};
@@ -75,7 +75,7 @@ impl SceneState {
         self.tables.get(k).copied()
     }
 
-    /// Where column `k` starts; it holds [`Column::len`] elements.
+    /// Where column `k` starts; it holds [`Column::len`](cx_core::alloy::db::scene_columns::Column::len) elements.
     pub fn column(&self, k: usize) -> Option<*mut u8> {
         self.columns.get(k).copied()
     }
@@ -129,6 +129,7 @@ unsafe fn give_back(at: *mut u8, k: usize, bytes: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cx_core::alloy::db::scene_columns::Column;
 
     fn at(name: &str) -> (*mut u8, &'static Column) {
         let k = COLUMNS.iter().position(|c| c.name == name).expect(name);
