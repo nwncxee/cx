@@ -1,6 +1,6 @@
 //! Verus-verified MeshArena range table, refcount conservation, sorted content-dedup index,
-//! deduplicated dynamic-dirty queue, and GPU timeline-stamped placement retirement queue
-//! (`managed/Alloy/Db/MeshArena.cs`, `managed/Alloy/Db/MeshArena.Dyn.cs`).
+//! deduplicated dynamic-dirty queue, and GPU timeline-stamped placement retirement queue. [`super::arena`] is its one
+//! user and holds all that is not proved here.
 
 extern crate alloc;
 

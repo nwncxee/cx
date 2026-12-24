@@ -55,7 +55,6 @@ use core::mem::size_of;
 use cx_vk::api;
 use cx_vk::error::{LineBuf, Outcome, Refusal, TextOut};
 use cx_vk::toolchain::shaderc::CompileResult;
-use cx_vk::toolchain::vma::VirtualBlock;
 use cx_vk::types::{
     BindlessHandle, BufferDescFfi, BufferId, DeviceCaps, DeviceFeatures, DeviceLocalFfi, Format, ImageDescFfi,
     ImageId, ImageUse, LargestHeapFfi, LatencyTake, NamedEntry, NativeWindow, OpCostFfi, OpenParams,
@@ -329,64 +328,6 @@ pub unsafe extern "C" fn cxrs_vk_tc_cache_path(source: *const u8, source_len: us
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_vk_tc_fresh_compiles() -> u32 {
     api::tc_fresh_compiles()
-}
-
-/// A VMA virtual block over `size` units, or null. Needs only `cxrs_vk_tc_init`, no device. **Thread:** any;
-/// one thread at a time per block.
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_vk_tc_vblock_create(size: u64) -> *mut VirtualBlock {
-    api::tc_vblock_create(size).map_or(core::ptr::null_mut(), Box::into_raw)
-}
-
-/// Places `size` units at `align`; writes the handle (non-zero) and offset. Returns 1 when placed.
-/// **Thread:** the block's.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_tc_vblock_alloc(
-    block: *mut VirtualBlock,
-    size: u64,
-    align: u64,
-    min_memory: u8,
-    out_handle: *mut u64,
-    out_offset: *mut u64,
-) -> u8 {
-    if block.is_null() || !block.is_aligned() || !out_ok(out_handle) || !out_ok(out_offset) {
-        return 0;
-    }
-    match api::tc_vblock_alloc(unsafe { &mut *block }, size, align, min_memory != 0) {
-        Some((h, off)) => {
-            unsafe {
-                out_handle.write(h);
-                out_offset.write(off);
-            }
-            1
-        }
-        None => 0,
-    }
-}
-
-/// Gives a placement back (handle 0 is ignored). **Thread:** the block's.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_tc_vblock_free(block: *mut VirtualBlock, handle: u64) {
-    if !block.is_null() && block.is_aligned() {
-        api::tc_vblock_free(unsafe { &mut *block }, handle);
-    }
-}
-
-/// Units the live placements occupy. **Thread:** the block's.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_tc_vblock_used(block: *const VirtualBlock) -> u64 {
-    if block.is_null() || !block.is_aligned() {
-        return 0;
-    }
-    api::tc_vblock_used(unsafe { &*block })
-}
-
-/// Destroys a block (null is ignored). **Thread:** the block's, once.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_tc_vblock_destroy(block: *mut VirtualBlock) {
-    if !block.is_null() && block.is_aligned() {
-        api::tc_vblock_destroy(unsafe { Box::from_raw(block) });
-    }
 }
 
 // ====================================================================================================
