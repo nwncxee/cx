@@ -104,6 +104,8 @@
     <EmbeddedResource Include="Alloy/Golden/Fixtures/TexOracle.tsv" LogicalName="golden/TexOracle" />
     <!-- What the texture decode makes of made files of every kind, byte for byte, recorded once (TexDecodeOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/TexDecodeOracle.tsv" LogicalName="golden/TexDecodeOracle" />
+    <!-- What the texture table asks of a device whose memory runs out, over a fixed script, recorded once (TexHeapOracle). -->
+    <EmbeddedResource Include="Alloy/Golden/Fixtures/TexHeapOracle.tsv" LogicalName="golden/TexHeapOracle" />
   </ItemGroup>
 
   <!-- The client builds CX is measured against (ClientBuilds): a new client build is a new file here,

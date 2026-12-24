@@ -128,6 +128,7 @@ internal sealed unsafe partial class VkBackend
     private bool Submit(CommandList list, uint flags)
     {
         if (!OnThread("Submit")) return false;
+        if (Fake?.Heap is { } heap) return heap.Submit(list);
         if (_inWhenDone > 0) return Fault($"list {list.Name} was submitted from WhenDone work, which must not submit");
         if (list.Async) flags |= SubmitAsync;
         ReadOnlySpan<byte> bytes = list.TakePendingBytes(), name = ListName(list);
@@ -205,6 +206,7 @@ internal sealed unsafe partial class VkBackend
     internal bool WaitSubmitted()
     {
         if (!OnThread("WaitSubmitted")) return false;
+        if (Fake?.Heap is { } heap) return heap.Wait();
         if (_inWhenDone > 0) return Fault("a wait from WhenDone work, which must not wait");
         bool ok = Ok(cxrs_vk_exec_wait_submitted(_dev));
         DrainWhenDone();
@@ -253,6 +255,7 @@ internal sealed unsafe partial class VkBackend
     internal bool ReadMapped(BufferId b, long offset, Span<byte> dst)
     {
         if (!OnThread("ReadMapped")) return false;
+        if (Fake?.Heap is { } heap) return heap.Read(b.Value, offset, dst);
         fixed (byte* p = dst) return Ok(cxrs_vk_buf_read_mapped(_dev, b.Value, offset, p, (nuint)dst.Length));
     }
 

@@ -44,8 +44,43 @@ internal sealed unsafe partial class VkBackend
         /// is asked, which refuses a device that is not there.</summary>
         public Func<RustAlloyWorldFrame, bool>? World;
 
+        /// <summary>Memory that runs out and queues that refuse, for a check of who asks for what in which order; null on a
+        /// device that makes everything.</summary>
+        public Heap? Heap;
+
         /// <summary>The members of a block handed to Rust without some of them, by its handle there.</summary>
         public readonly Dictionary<ulong, LooseMember[]> Whole = [];
+    }
+
+    /// <summary>What a check answers in place of the device's memory and its transfer queue: each call one of the backend's.</summary>
+    internal abstract class Heap
+    {
+        public long Frame;
+        /// <summary>The last create was refused for want of room.</summary>
+        public bool NoRoom;
+        /// <summary>A readback takes its room from here too, as on a card with no memory of its own.</summary>
+        public bool SharesHost;
+        /// <summary>Bytes an eviction must free for the create just refused, as <c>cxrs_vk_res_evict_wanted</c> answers.</summary>
+        public abstract long Wanted { get; }
+        public abstract uint Create(in ImageDesc d, bool lastTry);
+        public abstract uint Readback(long want, long least, out long bytes);
+        public abstract bool Upload(uint image, int mip, ReadOnlySpan<byte> bytes);
+        public abstract void GenerateMips(uint image);
+        public abstract uint Bind(uint image, uint sampler);
+        public abstract void Unbind(uint handle);
+        public abstract void Destroy(uint image);
+        public abstract void DestroyNow(uint image, uint handle);
+        public abstract void Free(uint buffer);
+        public abstract bool Submit(CommandList list);
+        public abstract bool Wait();
+        public abstract bool Read(uint buffer, long offset, Span<byte> to);
+        public abstract bool HasTransfer { get; }
+        public abstract bool HasStaging(long bytes);
+        public abstract bool Stage(uint image, int mip, ReadOnlySpan<byte> bytes);
+        public abstract void Tag(uint tag);
+        public abstract void Cancel(uint image);
+        public abstract bool Send(List<uint>? refused);
+        public abstract int Poll(List<uint> done);
     }
 
     /// <summary>Set on the self-checks' device alone.</summary>

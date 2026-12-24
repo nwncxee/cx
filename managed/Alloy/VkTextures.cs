@@ -44,6 +44,8 @@ internal static class VkTextures
         public long ReadbackMost = long.MaxValue;
         /// <summary>Every piece read back is refused: a golden's stand-in for a device that went away.</summary>
         public bool ReadsFail;
+        /// <summary><see cref="Dev"/> is a check's, and <see cref="Device"/> answers it whatever the session draws with.</summary>
+        public bool Lent;
 
         public bool Evict(long bytes) => EvictIdle(this, bytes);
         public void FrameEnd() => Restore(this);
@@ -138,6 +140,7 @@ internal static class VkTextures
     /// <summary>The device the mirror writes to, or null.</summary>
     internal static VkBackend? Device(ExtenderLog? log)
     {
+        if (_s.Lent) return _s.Dev;
         if (!Renderer.OnVulkan || log == null || !OwnedTextures.Armed || AlloyGate.Failed) return null;
         if (AlloyDevice.Vulkan(log) is not VkBackend vk) return null;
         if (_s.Dev != vk) Attach(vk);
@@ -155,6 +158,22 @@ internal static class VkTextures
 
     /// <summary>A golden's device for the mirror, which it drops again with null.</summary>
     internal static void DeviceForCheck(VkBackend? vk) => Attach(vk);
+
+    /// <summary><see cref="DeviceForCheck"/>, and <see cref="Device"/> answers it too until null is lent.</summary>
+    internal static void LendForCheck(VkBackend? vk)
+    {
+        Attach(vk);
+        _s.Lent = vk != null;
+    }
+
+    /// <summary>Bytes of texels kept in system memory for textures that wait for room, and how many names they are kept under.</summary>
+    internal static (long Bytes, int Names) ParkedForCheck()
+    {
+        long bytes = 0;
+        foreach (byte[]?[] levels in _s.ParkedTexels.Values)
+            foreach (byte[]? l in levels) bytes += l?.LongLength ?? 0;
+        return (bytes, _s.ParkedTexels.Count);
+    }
 
     private static void Attach(VkBackend? vk)
     {

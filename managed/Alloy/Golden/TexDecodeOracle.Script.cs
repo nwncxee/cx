@@ -25,7 +25,7 @@ internal static unsafe partial class TexRegistry
                            Bc4S = 1395934018, Bc5U = 1429553986, Bc5S = 1395999554, Dx10 = 808540228;
         private readonly List<string> _rows = [];
         private readonly StringBuilder _all = new();
-        private uint _rng;
+        private uint _rng = 1;
 
         internal List<string> Run()
         {
@@ -82,7 +82,7 @@ internal static unsafe partial class TexRegistry
 
         /// <summary>A Microsoft DDS of <paramref name="stored"/> levels whose header says <paramref name="said"/>. The blocks are
         /// noise; with <paramref name="alpha"/> the first bytes of each are a BC3 alpha block of that kind.</summary>
-        private byte[] Ms(uint four, int w, int h, int stored, int said, int dxgi = 0, int alpha = -1, int faces = 1)
+        internal byte[] Ms(uint four, int w, int h, int stored, int said, int dxgi = 0, int alpha = -1, int faces = 1)
         {
             int block = BlockOf(four, dxgi), head = four == Dx10 ? 148 : 128, body = ChainOf(w, h, block, stored) * faces;
             var f = new byte[head + body];
@@ -123,7 +123,7 @@ internal static unsafe partial class TexRegistry
             return f;
         }
 
-        private static byte[] TgaFile(int type, int w, int h, int bits, int desc, ReadOnlySpan<byte> body, int idLen = 0,
+        internal static byte[] TgaFile(int type, int w, int h, int bits, int desc, ReadOnlySpan<byte> body, int idLen = 0,
                                       int mapType = 0, int mapFirst = 0, int mapLen = 0, int mapBits = 0)
         {
             var f = new byte[18 + idLen + body.Length];
@@ -150,7 +150,7 @@ internal static unsafe partial class TexRegistry
             return [.. o];
         }
 
-        private static byte[] PltFile(int w, int h, int layers, bool rle, ReadOnlySpan<byte> body)
+        internal static byte[] PltFile(int w, int h, int layers, bool rle, ReadOnlySpan<byte> body)
         {
             var f = new byte[24 + body.Length];
             BinaryPrimitives.WriteUInt32LittleEndian(f, PltImage.Magic);
@@ -184,7 +184,7 @@ internal static unsafe partial class TexRegistry
 
         private static string F(float v) => v.ToString("R", CultureInfo.InvariantCulture);
 
-        private static Job Asked(TexKind kind, ushort resType, Ask ask, string resref, string? txi)
+        internal static Job Asked(TexKind kind, ushort resType, Ask ask, string resref, string? txi)
         {
             var j = new Job { Slot = 5, Kind = kind, Resref = resref, Mip = true };
             j.Loc = new TexLocation((ask & Ask.NwSync) != 0 ? KindNwSync : (byte)2, 0, resref, 0, 0, 0, false, resType);
@@ -213,7 +213,7 @@ internal static unsafe partial class TexRegistry
             return s;
         }
 
-        private static void Free(Job j)
+        internal static void Free(Job j)
         {
             if (j.Data == null) return;
             if (j.Kind == TexKind.Plain && j.Compressed && !j.Tail && !j.NativeCompressed) DdsReader.FreePrepared(j.Data);

@@ -1,0 +1,392 @@
+# What the texture table asks of a device whose memory runs out, before it moves to Rust: TexHeapOracle.SelfCheck plays a script over
+# VkTextures, the registry's uploads and transfers, the steps of flipbooks and ripples, and the palette's copy, on a device that keeps
+# the texels it is given, runs an eviction's copies out of them, and refuses on cue.
+#
+# asks       scene: step; everything the device was asked and what the calls answered, in order
+# names      scene: step; every name whose words moved: its image, seat, sampler, bytes, the frame it was drawn last and a digest of the
+#            texels on the device, or that it waits and when it is due; then what waits, the texels kept for it, what the device
+#            holds, and what each counter moved by
+#
+# `i3` is an image, `b4` a readback, `s1` a sampler, `t5` a transfer, `n0` a name in the order the scene made them; `owned n0` is the
+# label a texture comes back under. Digests are the first 8 hex digits of a SHA-256; a long list is cut to its start, end and digest.
+# `churn` is 9000 random steps, after each of which every image must hold the texels its name was given last.
+#
+# Not here: which of two textures drawn on one frame goes first (the table's own order), what the driver does with a call, a device
+# lost in the middle of an eviction, that the renderer's records are told a texture came back, and log lines. The GPU goldens hold the
+# second.
+#
+# Recorded once, by hand, from the C# path. A change to where the table lives never re-records a row: a row that moves there is the
+# fault this table is for. A rule changed on purpose re-records the rows it moves in its own commit, and says why here. A failing run
+# leaves every row in the shader cache's `tex-heap-oracle` folder.
+asks	made: five kinds	i1 is tex 0 Rgba8 16x8x5, i1 sits at 1 under s1, i1 level 0 takes 512 152dbcec, in, i1 level 1 takes 128 021ca748, in, i1 level 2 takes 32 348f47ce, in, i1 level 3 takes 8 b3e71dd5, in, i1 level 4 takes 4 4d9f5399, in, i2 is tex 1 Bc1 20x12x5, i2 sits at 2 under s1, i2 level 0 takes 120 b2d85b9e, in, i2 level 1 takes 48 634b5fa2, in, i2 level 2 takes 16 66b96d5f, in, i2 level 3 takes 8 2fdd6bc5, in, i2 level 4 takes 8 3773a6b4, in, i3 is tex 2 Bc3 8x8x1, i3 sits at 3 under s1, i3 level 0 takes 64 fc629620, in, i4 is tex 3 R8 7x5x3 grey, i4 sits at 4 under s1, i4 level 0 takes 35 b767b5e3, in, i4 level 1 takes 6 9961399a, in, i4 level 2 takes 1 5bad0d11, in, i5 is tex 4 Rg8 4x4x3, i5 sits at 5 under s1, i5 level 0 takes 32 75192827, in, i5 level 1 takes 8 9c624830, in, i5 level 2 takes 2 ef499071, in
+names	made: five kinds	n0 i1 at 1 s1 bytes 684 drawn 1001 holds 684 26c4052d; n1 i2 at 2 s1 bytes 200 drawn 1002 holds 200 458fd71e; n2 i3 at 3 s1 bytes 64 drawn 1003 holds 64 fc629620; n3 i4 at 4 s1 bytes 42 drawn 1004 holds 42 cd80ca78; n4 i5 at 5 s1 bytes 42 drawn 1005 holds 42 f53d7d42; waiting 0 keeping 0 under 0; device 1032 in 5, 5 seats, 0 buffers, mirrored 5, gen 5
+asks	made: one that is not drawn	i6 is never drawn Rgba8 4x4x1, i6 sits at 6 under s1
+names	made: one that is not drawn	n5 i6 at 6 s1 bytes 64 drawn never holds 0 e3b0c442; waiting 0 keeping 0 under 0; device 1096 in 6, 6 seats, 0 buffers, mirrored 1, gen 1
+asks	made: mips made on the device	i7 is tex 6 Rgba8 16x16x5, i7 sits at 7 under s1, i7 level 0 takes 1024 ce007d0c, in, i7 makes its mips
+names	made: mips made on the device	n6 i7 at 7 s1 bytes 1364 drawn 1006 holds 1364 f10c41f4; waiting 0 keeping 0 under 0; device 2460 in 7, 7 seats, 0 buffers, mirrored 1, gen 1
+asks	made: a second image under a name	7 is empty, i7 goes, i8 is tex 6 Rgba8 8x8x1, i8 sits at 8 under s1, i8 level 0 takes 256 d840518d, in
+names	made: a second image under a name	n6 i8 at 8 s1 bytes 256 drawn 1007 holds 256 d840518d; waiting 0 keeping 0 under 0; device 1352 in 7, 7 seats, 0 buffers, mirrored 1, gen 2, mutate 1, world mutate 1
+asks	made: no side, no level	not in
+names	made: no side, no level	n7 gone; n8 gone; waiting 0 keeping 0 under 0; device 1352 in 7, 7 seats, 0 buffers, refused 2
+asks	made: the device cannot make it	cannot make tex 9 Rgba8 8x8x1, not in
+names	made: the device cannot make it	n9 gone; waiting 0 keeping 0 under 0; device 1352 in 7, 7 seats, 0 buffers, refused 1
+asks	made: levels that do not go up	level 9 False, level -1 False, a name nobody has False, i1 level 0 takes 4 df3f6198 and refuses, refused False
+names	made: levels that do not go up	waiting 0 keeping 0 under 0; device 1352 in 7, 7 seats, 0 buffers
+asks	evicted: five, drawn in turn	i1 is tex 0 Rgba8 32x32x6, i1 sits at 1 under s1, i1 level 0 takes 4096 ca0c29b9, in, i1 level 1 takes 1024 aa3f0831, in, i1 level 2 takes 256 45c6d2bb, in, i1 level 3 takes 64 0aebc1c8, in, i1 level 4 takes 16 8fd07d27, in, i1 level 5 takes 4 d28f0ed1, in, n0 draws at 1, i2 is tex 1 Bc3 32x32x6, i2 sits at 2 under s1, i2 level 0 takes 1024 471598ae, in, i2 level 1 takes 256 b4c4238c, in, i2 level 2 takes 64 28f47744, in, i2 level 3 takes 16 b901f75e, in, i2 level 4 takes 16 cb1907d0, in, i2 level 5 takes 16 b1fa518e, in, n1 draws at 2, i3 is tex 2 Rgba8 32x32x6, i3 sits at 3 under s1, i3 level 0 takes 4096 522c547d, in, i3 level 1 takes 1024 d121c8f5, in, i3 level 2 takes 256 2c290ef8, in, i3 level 3 takes 64 c3c03b46, in, i3 level 4 takes 16 02b3f953, in, i3 level 5 takes 4 5f841a12, in, n2 draws at 3, i4 is tex 3 Rgba8 32x32x6, i4 sits at 4 under s1, i4 level 0 takes 4096 04fbcc5b, in, i4 level 1 takes 1024 c4af8372, in, i4 level 2 takes 256 f4bea5c8, in, i4 level 3 takes 64 58bd81bd, in, i4 level 4 takes 16 6e7db980, in, i4 level 5 takes 4 31b38fd9, in, n3 draws at 4, i5 is tex 4 Bc3 32x32x6, i5 sits at 5 under s1, i5 level 0 takes 1024 368a3e16, in, i5 level 1 takes 256 630d19f5, in, i5 level 2 takes 64 54b8edc8, in, i5 level 3 takes 16 7ae71ffc, in, i5 level 4 takes 16 ff1f403e, in, i5 level 5 takes 16 8e7f83bb, in, n4 draws at 5
+names	evicted: five, drawn in turn	n0 i1 at 1 s1 bytes 5460 drawn 1005 holds 5460 bac75b64; n1 i2 at 2 s1 bytes 1392 drawn 1010 holds 1392 da1e446e; n2 i3 at 3 s1 bytes 5460 drawn 1015 holds 5460 5381bd08; n3 i4 at 4 s1 bytes 5460 drawn 1020 holds 5460 53931f82; n4 i5 at 5 s1 bytes 1392 drawn 1025 holds 1392 e9213628; waiting 0 keeping 0 under 0; device 19164 in 5, 5 seats, 0 buffers, mirrored 5, gen 5
+asks	evicted: a sixth puts out the one drawn longest ago	n0 draws at 1, no room for tex 5 Rgba8 32x32x6, 4460 short, b6 reads 6864 back of 6864, at least 65536, copies 12 pieces be9aab0f, i2 at 2 goes now, i3 at 3 goes now, b6 goes, i7 is tex 5 Rgba8 32x32x6, i7 sits at 6 under s1, i7 level 0 takes 4096 81136880, in, i7 level 1 takes 1024 4a5e3c5c, in, i7 level 2 takes 256 b4ade275, in, i7 level 3 takes 64 2e7bf4b3, in, i7 level 4 takes 16 fbb4e8e7, in, i7 level 5 takes 4 fa10a6b0, in
+names	evicted: a sixth puts out the one drawn longest ago	n0 i1 at 1 s1 bytes 5460 drawn 1026 holds 5460 bac75b64; n1 waits, bytes 1392 s1 drawn 1010 due 1026; n2 waits, bytes 5460 s1 drawn 1015 due 1026; n5 i7 at 6 s1 bytes 5460 drawn 1027 holds 5460 7a925e0f; waiting 2 keeping 6852 under 2; device 17772 in 4, 4 seats, 0 buffers, mirrored 1, evictions 2, gen 2, mutate 1, world mutate 1
+asks	evicted: held ones stay while their frame is new	no room for tex 6 Rgba8 32x32x6, 3068 short, b8 reads 6864 back of 6864, at least 65536, copies 12 pieces 29280799, i5 at 5 goes now, i1 at 1 goes now, b8 goes, i9 is tex 6 Rgba8 32x32x6, i9 sits at 7 under s1, i9 level 0 takes 4096 2bc09c01, in, i9 level 1 takes 1024 70d877f5, in, i9 level 2 takes 256 d0923111, in, i9 level 3 takes 64 a26d2b13, in, i9 level 4 takes 16 683aeb34, in, i9 level 5 takes 4 94f87749, in
+names	evicted: held ones stay while their frame is new	n0 waits, bytes 5460 s1 drawn 1026 due 1029; n2 waits, bytes 5460 s1 drawn 1028 due 1026; n3 i4 at 4 s1 bytes 5460 drawn 1029 holds 5460 53931f82; n4 waits, bytes 1392 s1 drawn 1025 due 1029; n6 i9 at 7 s1 bytes 5460 drawn 1030 holds 5460 0347d489; waiting 4 keeping 13704 under 4; device 16380 in 3, 3 seats, 0 buffers, mirrored 1, evictions 2, gen 2, mutate 1, world mutate 1
+asks	evicted: a big one puts out several	no room for tex 7 Rgba8 64x64x1, 12600 short, b10 reads 16416 back of 16416, at least 65536, copies 18 pieces 8e917d0b, i7 at 6 goes now, i4 at 4 goes now, i9 at 7 goes now, b10 goes, i11 is tex 7 Rgba8 64x64x1, i11 sits at 8 under s1, i11 level 0 takes 16384 2994599e, in
+names	evicted: a big one puts out several	n3 waits, bytes 5460 s1 drawn 1029 due 1035; n5 waits, bytes 5460 s1 drawn 1027 due 1035; n6 waits, bytes 5460 s1 drawn 1030 due 1035; n7 i11 at 8 s1 bytes 16384 drawn 1036 holds 16384 2994599e; waiting 7 keeping 30084 under 7; device 16384 in 1, 1 seats, 0 buffers, mirrored 1, evictions 3, gen 2, mutate 1, world mutate 1
+asks	evicted: one that waits, asked about	image 0 resident False has True bytes 1392 plain 0
+names	evicted: one that waits, asked about	n1 waits, bytes 1392 s1 drawn 1036 due 1026 wanted; waiting 7 keeping 30084 under 7; device 16384 in 1, 1 seats, 0 buffers
+asks	evicted: an eviction would not help	no room for tex 8 Rgba8 64x64x1, 12604 short, no room for tex 8 Rgba8 64x64x1, last try, 12604 short, in
+names	evicted: an eviction would not help	n8 waits, bytes 16384 s1 drawn 1037 due 1336; waiting 8 keeping 46468 under 8; device 16384 in 1, 1 seats, 0 buffers, refused 1, gen 1
+asks	evicted: none idle, and the last try spills	no room for tex 9 Rgba8 64x64x1, 12604 short, i12 is tex 9 Rgba8 64x64x1, last try, spilled, i12 sits at 9 under s1, i12 level 0 takes 16384 26dd127f, in
+names	evicted: none idle, and the last try spills	n0 waits, bytes 5460 s1 drawn 1038 due 1029; n1 waits, bytes 1392 s1 drawn 1039 due 1026 wanted; n2 waits, bytes 5460 s1 drawn 1040 due 1026; n3 waits, bytes 5460 s1 drawn 1041 due 1035; n4 waits, bytes 1392 s1 drawn 1042 due 1029; n5 waits, bytes 5460 s1 drawn 1043 due 1035; n6 waits, bytes 5460 s1 drawn 1044 due 1035; n7 i11 at 8 s1 bytes 16384 drawn 1045 holds 16384 2994599e; n8 waits, bytes 16384 s1 drawn 1046 due 1336; n9 i12 at 9 s1 bytes 16384 drawn 1047 holds 16384 26dd127f; waiting 8 keeping 46468 under 8; device 16384 in 2, 2 seats, 0 buffers, mirrored 1, gen 1
+asks	evicted: none idle, and it waits with its texels	no room for tex 10 Rgba8 64x64x1, 12604 short, b13 reads 16384 back of 16384, at least 65536, copies i11 level 0 rows 0+64 to 0, i11 at 8 goes now, b13 goes, i14 is tex 10 Rgba8 64x64x1, i14 sits at 10 under s1, i14 level 0 takes 16384 ad972df0, in
+names	evicted: none idle, and it waits with its texels	n7 waits, bytes 16384 s1 drawn 1045 due 1047; n10 i14 at 10 s1 bytes 16384 drawn 1048 holds 16384 ad972df0; waiting 9 keeping 62852 under 9; device 16384 in 2, 2 seats, 0 buffers, mirrored 1, evictions 1, gen 2, mutate 1, world mutate 1
+asks	evicted: one that waits is to make its mips	no room for tex 11 Rgba8 64x64x7, 18064 short, no room for tex 11 Rgba8 64x64x7, last try, 18064 short, in
+names	evicted: one that waits is to make its mips	n11 waits, bytes 21844 s1 drawn 1049 due 1348 makes mips; waiting 10 keeping 79236 under 10; device 16384 in 2, 2 seats, 0 buffers, refused 1, gen 1
+asks	pieces: four of them	-
+names	pieces: four of them	n0 i1 at 1 s1 bytes 21844 drawn 1005 holds 21844 50345f04; n1 i2 at 2 s1 bytes 5488 drawn 1010 holds 5488 f71585b9; n2 i3 at 3 s1 bytes 21844 drawn 1015 holds 21844 40271b75; n3 i4 at 4 s1 bytes 21844 drawn 1020 holds 21844 3186edf0; waiting 0 keeping 0 under 0; device 71020 in 4, 4 seats, 0 buffers, mirrored 4, gen 4
+asks	pieces: through a readback of 5000 bytes	b5 reads 5000 back of 5000, at least 65536, copies i1 level 0 rows 0+19 to 0, copies i1 level 0 rows 19+19 to 0, copies i1 level 0 rows 38+19 to 0, copies i1 level 0 rows 57+7 to 0, i1 level 1 rows 0+25 to 1792, copies 7 pieces 9fbf9d0a, i1 at 1 goes now, copies 8 pieces 64de07e4, i2 at 2 goes now, copies i3 level 0 rows 8+19 to 0, copies i3 level 0 rows 27+19 to 0, copies i3 level 0 rows 46+18 to 0, i3 level 1 rows 0+3 to 4608, copies i3 level 1 rows 3+29 to 0, i3 level 2 rows 0+16 to 3712, i3 level 3 rows 0+8 to 4736, copies i3 level 4 rows 0+4 to 0, i3 level 5 rows 0+2 to 64, i3 level 6 rows 0+1 to 80, i3 at 3 goes now, b5 goes, evicts True
+names	pieces: through a readback of 5000 bytes	n0 waits, bytes 21844 s1 drawn 1005 due 1029; n1 waits, bytes 5488 s1 drawn 1010 due 1029; n2 waits, bytes 21844 s1 drawn 1015 due 1029; waiting 3 keeping 49176 under 3; device 21844 in 1, 1 seats, 0 buffers, evictions 3, gen 1, mutate 1, world mutate 1
+asks	pieces: and back, whole	n0 draws at 0, n1 draws at 0, n2 draws at 0, n3 draws at 4, i6 is owned n2 Rgba8 64x64x7, i6 level 0 takes 16384 724975c3, i6 level 1 takes 4096 26d302a9, i6 level 2 takes 1024 d27a84ac, i6 level 3 takes 256 4c9d4256, i6 level 4 takes 64 3d2d526b, i6 level 5 takes 16 c6342888, i6 level 6 takes 4 774db59e, i6 sits at 5 under s1, i7 is owned n1 Bc3 64x64x7, i7 level 0 takes 4096 597b9161, i7 level 1 takes 1024 f53caca5, i7 level 2 takes 256 aa8af49d, i7 level 3 takes 64 d6e3161a, i7 level 4 takes 16 cb1907d0, i7 level 5 takes 16 b1fa518e, i7 level 6 takes 16 03f592d6, i7 sits at 6 under s1, i8 is owned n0 Rgba8 64x64x7, i8 level 0 takes 16384 2c7ac7a7, i8 level 1 takes 4096 3f5fadef, i8 level 2 takes 1024 3f1b609c, i8 level 3 takes 256 70bbff2f, i8 level 4 takes 64 2148ec40, i8 level 5 takes 16 206c4b90, i8 level 6 takes 4 57248d97, i8 sits at 7 under s1
+names	pieces: and back, whole	n0 i8 at 7 s1 bytes 21844 drawn 1034 holds 21844 50345f04; n1 i7 at 6 s1 bytes 5488 drawn 1034 holds 5488 f71585b9; n2 i6 at 5 s1 bytes 21844 drawn 1034 holds 21844 40271b75; n3 i4 at 4 s1 bytes 21844 drawn 1033 holds 21844 3186edf0; waiting 0 keeping 0 under 0; device 71020 in 4, 4 seats, 0 buffers, gen 3, mutate 3, world mutate 3
+asks	pieces: through the largest readback there is	b10 reads 65536 back of 234896, at least 65536, copies 22 pieces e0195cee, i8 at 7 goes now, i7 at 6 goes now, i6 at 5 goes now, copies 8 pieces 768e13ba, i4 at 4 goes now, copies i9 level 0 rows 29+32 to 0, copies i9 level 0 rows 61+3 to 0, i9 level 1 rows 0+32 to 6144, i9 at 8 goes now, b10 goes, evicts True
+names	pieces: through the largest readback there is	n0 waits, bytes 21844 s1 drawn 1035 due 1057; n1 waits, bytes 5488 s1 drawn 1036 due 1057; n2 waits, bytes 21844 s1 drawn 1037 due 1057; n3 waits, bytes 21844 s1 drawn 1038 due 1057; n4 waits, bytes 163840 s1 drawn 1048 due 1057; waiting 5 keeping 234860 under 5; device 0 in 0, 0 seats, 0 buffers, mirrored 1, evictions 5, gen 2, mutate 1, world mutate 1
+asks	pieces: no readback at all	no readback of 234896, nor of 65536, evicts False
+names	pieces: no readback at all	n0 i15 at 13 s1 bytes 21844 drawn 1064 holds 21844 50345f04; n1 i14 at 12 s1 bytes 5488 drawn 1065 holds 5488 f71585b9; n2 i13 at 11 s1 bytes 21844 drawn 1066 holds 21844 40271b75; n3 i12 at 10 s1 bytes 21844 drawn 1067 holds 21844 3186edf0; n4 i11 at 9 s1 bytes 163840 drawn 1068 holds 163840 2936f8a6; waiting 0 keeping 0 under 0; device 234860 in 5, 5 seats, 0 buffers, gen 5, mutate 5, world mutate 5
+asks	pieces: an eviction asked for inside one	asked for room inside an eviction: False, b16 reads 21856 back of 21856, at least 65536, copies 7 pieces b05ca45b, i15 at 13 goes now, b16 goes, evicts True, nothing False
+names	pieces: an eviction asked for inside one	n0 waits, bytes 21844 s1 drawn 1064 due 1077; waiting 1 keeping 21844 under 1; device 213016 in 4, 4 seats, 0 buffers, evictions 1, gen 1, mutate 1, world mutate 1
+asks	spare: a card that shares its memory keeps one	b1 reads 1048576 back of 1048576, at least 1048576
+names	spare: a card that shares its memory keeps one	waiting 0 keeping 0 under 0; device 0 in 0, 0 seats, 1 buffers
+asks	spare: and a full one evicts through it	no readback of 49200, nor of 65536, copies 21 pieces 92bbf2b6, i2 at 1 goes now, i3 at 2 goes now, i4 at 3 goes now, evicts True
+names	spare: and a full one evicts through it	n0 waits, bytes 21844 s1 drawn 1005 due 1024; n1 waits, bytes 5488 s1 drawn 1010 due 1024; n2 waits, bytes 21844 s1 drawn 1015 due 1024; waiting 3 keeping 49176 under 3; device 0 in 0, 0 seats, 1 buffers, mirrored 3, evictions 3, gen 4, mutate 1, world mutate 1
+asks	spare: which goes with the device	b1 goes
+names	spare: which goes with the device	n0 gone; n1 gone; n2 gone; waiting 0 keeping 0 under 0; device 0 in 0, 0 seats, 0 buffers, mirrored -3, evictions -3, gen 1, mutate 1, world mutate 1
+asks	refused eviction: the submit is refused	b5 reads 30000 back of 30000, at least 65536, copies 15 pieces 6068a2f7 and refuses, b5 goes, evicts False
+names	refused eviction: the submit is refused	n0 i1 at 1 s1 bytes 21844 drawn 1005 holds 21844 50345f04; n1 i2 at 2 s1 bytes 5488 drawn 1010 holds 5488 f71585b9; n2 i3 at 3 s1 bytes 21844 drawn 1015 holds 21844 40271b75; n3 i4 at 4 s1 bytes 21844 drawn 1020 holds 21844 3186edf0; waiting 0 keeping 0 under 0; device 71020 in 4, 4 seats, 0 buffers, mirrored 4, gen 4
+asks	refused eviction: the wait fails	b6 reads 30000 back of 30000, at least 65536, copies 15 pieces 6068a2f7, the wait fails, b6 goes, evicts False
+names	refused eviction: the wait fails	waiting 0 keeping 0 under 0; device 71020 in 4, 4 seats, 0 buffers
+asks	refused eviction: the first read fails	b7 reads 30000 back of 30000, at least 65536, copies 15 pieces 6068a2f7, the read fails, b7 goes, evicts False
+names	refused eviction: the first read fails	waiting 0 keeping 0 under 0; device 71020 in 4, 4 seats, 0 buffers
+asks	refused eviction: every read fails	b8 reads 30000 back of 30000, at least 65536, copies 15 pieces 6068a2f7, b8 goes, evicts False
+names	refused eviction: every read fails	waiting 0 keeping 0 under 0; device 71020 in 4, 4 seats, 0 buffers
+asks	back: all four out	i1 is tex 0 Rgba8 32x32x6, i1 sits at 1 under s1, i1 level 0 takes 4096 ca0c29b9, in, i1 level 1 takes 1024 aa3f0831, in, i1 level 2 takes 256 45c6d2bb, in, i1 level 3 takes 64 0aebc1c8, in, i1 level 4 takes 16 8fd07d27, in, i1 level 5 takes 4 d28f0ed1, in, n0 draws at 1, i2 is tex 1 Bc3 32x32x6, i2 sits at 2 under s1, i2 level 0 takes 1024 471598ae, in, i2 level 1 takes 256 b4c4238c, in, i2 level 2 takes 64 28f47744, in, i2 level 3 takes 16 b901f75e, in, i2 level 4 takes 16 cb1907d0, in, i2 level 5 takes 16 b1fa518e, in, n1 draws at 2, i3 is tex 2 Rgba8 32x32x6, i3 sits at 3 under s1, i3 level 0 takes 4096 522c547d, in, i3 level 1 takes 1024 d121c8f5, in, i3 level 2 takes 256 2c290ef8, in, i3 level 3 takes 64 c3c03b46, in, i3 level 4 takes 16 02b3f953, in, i3 level 5 takes 4 5f841a12, in, n2 draws at 3, i4 is tex 3 Rgba8 32x32x6, i4 sits at 4 under s1, i4 level 0 takes 4096 04fbcc5b, in, i4 level 1 takes 1024 c4af8372, in, i4 level 2 takes 256 f4bea5c8, in, i4 level 3 takes 64 58bd81bd, in, i4 level 4 takes 16 6e7db980, in, i4 level 5 takes 4 31b38fd9, in, n3 draws at 4, b5 reads 17808 back of 17808, at least 65536, copies 24 pieces 255cd908, i1 at 1 goes now, i2 at 2 goes now, i3 at 3 goes now, i4 at 4 goes now, b5 goes, evicts True
+names	back: all four out	n0 waits, bytes 5460 s1 drawn 1005 due 1029; n1 waits, bytes 1392 s1 drawn 1010 due 1029; n2 waits, bytes 5460 s1 drawn 1015 due 1029; n3 waits, bytes 5460 s1 drawn 1020 due 1029; waiting 4 keeping 17772 under 4; device 0 in 0, 0 seats, 0 buffers, mirrored 4, evictions 4, gen 5, mutate 1, world mutate 1
+asks	back: none was asked for, so none comes back	-
+names	back: none was asked for, so none comes back	waiting 4 keeping 17772 under 4; device 0 in 0, 0 seats, 0 buffers
+asks	back: the one drawn comes back	n2 draws at 0, i6 is owned n2 Rgba8 32x32x6, i6 level 0 takes 4096 522c547d, i6 level 1 takes 1024 d121c8f5, i6 level 2 takes 256 2c290ef8, i6 level 3 takes 64 c3c03b46, i6 level 4 takes 16 02b3f953, i6 level 5 takes 4 5f841a12, i6 sits at 5 under s1
+names	back: the one drawn comes back	n2 i6 at 5 s1 bytes 5460 drawn 1034 holds 5460 5381bd08; waiting 3 keeping 12312 under 3; device 5460 in 1, 1 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	back: one cannot be made	n0 draws at 0, n1 draws at 0, cannot make owned n1 Bc3 32x32x6, i7 is owned n0 Rgba8 32x32x6, i7 level 0 takes 4096 ca0c29b9, i7 level 1 takes 1024 aa3f0831, i7 level 2 takes 256 45c6d2bb, i7 level 3 takes 64 0aebc1c8, i7 level 4 takes 16 8fd07d27, i7 level 5 takes 4 d28f0ed1, i7 sits at 6 under s1
+names	back: one cannot be made	n0 i7 at 6 s1 bytes 5460 drawn 1037 holds 5460 bac75b64; n1 waits, bytes 1392 s1 drawn 1036 due 1337 wanted; waiting 2 keeping 6852 under 2; device 10920 in 2, 2 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	back: not before its time	-
+names	back: not before its time	waiting 2 keeping 6852 under 2; device 10920 in 2, 2 seats, 0 buffers
+asks	back: then it comes back	n0 draws at 6, n1 draws at 0, i8 is owned n1 Bc3 32x32x6, i8 level 0 takes 1024 471598ae, i8 level 1 takes 256 b4c4238c, i8 level 2 takes 64 28f47744, i8 level 3 takes 16 b901f75e, i8 level 4 takes 16 cb1907d0, i8 level 5 takes 16 b1fa518e, i8 sits at 7 under s1
+names	back: then it comes back	n0 i7 at 6 s1 bytes 5460 drawn 1337 holds 5460 bac75b64; n1 i8 at 7 s1 bytes 1392 drawn 1339 holds 1392 da1e446e; waiting 1 keeping 5460 under 1; device 12312 in 3, 3 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	back: a level is refused on the way back	n3 draws at 0, i9 is owned n3 Rgba8 32x32x6, i9 level 0 takes 4096 04fbcc5b, i9 level 1 takes 1024 c4af8372, i9 level 2 takes 256 f4bea5c8 and refuses, i9 goes
+names	back: a level is refused on the way back	n3 waits, bytes 5460 s1 drawn 1340 due 1641 wanted; waiting 1 keeping 5460 under 1; device 12312 in 3, 3 seats, 0 buffers
+asks	back: and it is whole the next time	i10 is owned n3 Rgba8 32x32x6, i10 level 0 takes 4096 04fbcc5b, i10 level 1 takes 1024 c4af8372, i10 level 2 takes 256 f4bea5c8, i10 level 3 takes 64 58bd81bd, i10 level 4 takes 16 6e7db980, i10 level 5 takes 4 31b38fd9, i10 sits at 8 under s1
+names	back: and it is whole the next time	n3 i10 at 8 s1 bytes 5460 drawn 1641 holds 5460 53931f82; waiting 0 keeping 0 under 0; device 17772 in 4, 4 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	back: a new one waits, wanted	no room for tex 4 Rgba8 16x16x5, 1364 short, b11 reads 5472 back of 5472, at least 65536, copies i7 level 0 rows 0+32 to 0, i7 level 1 rows 0+16 to 4096, i7 level 2 rows 0+8 to 5120, i7 level 3 rows 0+4 to 5376, i7 level 4 rows 0+2 to 5440, i7 level 5 rows 0+1 to 5456, i7 at 6 goes now, b11 goes, i12 is tex 4 Rgba8 16x16x5, i12 sits at 9 under s1, i12 level 0 takes 1024 368a3e16, in, i12 makes its mips, n4 draws at 9
+names	back: a new one waits, wanted	n0 waits, bytes 5460 s1 drawn 1642 due 1645; n1 i8 at 7 s1 bytes 1392 drawn 1643 holds 1392 da1e446e; n2 i6 at 5 s1 bytes 5460 drawn 1644 holds 5460 5381bd08; n3 i10 at 8 s1 bytes 5460 drawn 1645 holds 5460 53931f82; n4 i12 at 9 s1 bytes 1364 drawn 1647 holds 1364 f79126b0; waiting 1 keeping 5460 under 1; device 13676 in 4, 4 seats, 0 buffers, mirrored 1, evictions 1, gen 2, mutate 1, world mutate 1
+asks	back: room, and it comes with its mips to make	-
+names	back: room, and it comes with its mips to make	waiting 1 keeping 5460 under 1; device 13676 in 4, 4 seats, 0 buffers
+asks	copies: one image under two names and samplers	i1 is tex 0 Rgba8 16x16x5, i1 sits at 1 under s1, i1 level 0 takes 1024 bb8c672f, in, i1 level 1 takes 256 f7eaf0bf, in, i1 level 2 takes 64 ade9167b, in, i1 level 3 takes 16 c330de70, in, i1 level 4 takes 4 4d9f5399, in, n0 draws at 1, i1 sits at 2 under s2, copied True
+names	copies: one image under two names and samplers	n0 i1 at 1 s1 bytes 1364 drawn 1002 holds 1364 71c7f06c; n1 i1 at 2 s2 bytes 1364 drawn never holds 1364 71c7f06c; waiting 0 keeping 0 under 0; device 1364 in 1, 2 seats, 0 buffers, mirrored 1, gen 2, mutate 1, world mutate 1
+asks	copies: a shared image is not put out	evicts False
+names	copies: a shared image is not put out	waiting 0 keeping 0 under 0; device 1364 in 1, 2 seats, 0 buffers
+asks	copies: the first name goes	1 is empty
+names	copies: the first name goes	n0 gone; waiting 0 keeping 0 under 0; device 1364 in 1, 1 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	copies: one that waits is not copied, and is wanted	n1 draws at 2, b2 reads 1376 back of 1376, at least 65536, copies i1 level 0 rows 0+16 to 0, i1 level 1 rows 0+8 to 1024, i1 level 2 rows 0+4 to 1280, i1 level 3 rows 0+2 to 1344, i1 level 4 rows 0+1 to 1360, i1 at 2 goes now, b2 goes, evicts True, copied False, of nothing False
+names	copies: one that waits is not copied, and is wanted	n1 waits, bytes 1364 s2 drawn 1012 due 1021 wanted; n2 gone; waiting 1 keeping 1364 under 1; device 0 in 0, 0 seats, 0 buffers, evictions 1, gen 1, mutate 1, world mutate 1
+asks	copies: over a name that had an image	i3 is owned n1 Rgba8 16x16x5, i3 level 0 takes 1024 bb8c672f, i3 level 1 takes 256 f7eaf0bf, i3 level 2 takes 64 ade9167b, i3 level 3 takes 16 c330de70, i3 level 4 takes 4 4d9f5399, i3 sits at 3 under s2, i4 is tex 3 Bc1 8x8x1, i4 sits at 4 under s1, i4 level 0 takes 32 308835b4, in, i3 sits at 5 under s1, 4 is empty, i4 goes, copied True
+names	copies: over a name that had an image	n1 i3 at 3 s2 bytes 1364 drawn 1022 holds 1364 71c7f06c; n3 i3 at 5 s1 bytes 1364 drawn never holds 1364 71c7f06c; waiting 0 keeping 0 under 0; device 1364 in 1, 2 seats, 0 buffers, mirrored 1, gen 4, mutate 3, world mutate 3
+asks	copies: both names go, one twice	3 is empty, 5 is empty, i3 goes
+names	copies: both names go, one twice	n1 gone; n3 gone; waiting 0 keeping 0 under 0; device 0 in 0, 0 seats, 0 buffers, gen 2, mutate 2, world mutate 2
+asks	forgotten: some out	i1 is tex 0 Rgba8 32x32x6, i1 sits at 1 under s1, i1 level 0 takes 4096 ca0c29b9, in, i1 level 1 takes 1024 aa3f0831, in, i1 level 2 takes 256 45c6d2bb, in, i1 level 3 takes 64 0aebc1c8, in, i1 level 4 takes 16 8fd07d27, in, i1 level 5 takes 4 d28f0ed1, in, n0 draws at 1, i2 is tex 1 Bc3 32x32x6, i2 sits at 2 under s1, i2 level 0 takes 1024 471598ae, in, i2 level 1 takes 256 b4c4238c, in, i2 level 2 takes 64 28f47744, in, i2 level 3 takes 16 b901f75e, in, i2 level 4 takes 16 cb1907d0, in, i2 level 5 takes 16 b1fa518e, in, n1 draws at 2, i3 is tex 2 Rgba8 32x32x6, i3 sits at 3 under s1, i3 level 0 takes 4096 522c547d, in, i3 level 1 takes 1024 d121c8f5, in, i3 level 2 takes 256 2c290ef8, in, i3 level 3 takes 64 c3c03b46, in, i3 level 4 takes 16 02b3f953, in, i3 level 5 takes 4 5f841a12, in, n2 draws at 3, b4 reads 12336 back of 12336, at least 65536, copies 18 pieces be59b333, i1 at 1 goes now, i2 at 2 goes now, i3 at 3 goes now, b4 goes
+names	forgotten: some out	n0 waits, bytes 5460 s1 drawn 1005 due 1024; n1 waits, bytes 1392 s1 drawn 1010 due 1024; n2 waits, bytes 5460 s1 drawn 1015 due 1024; waiting 3 keeping 12312 under 3; device 0 in 0, 0 seats, 0 buffers, mirrored 3, evictions 3, gen 4, mutate 1, world mutate 1
+asks	forgotten: all forgotten: nothing is kept	-
+names	forgotten: all forgotten: nothing is kept	n0 gone; n1 gone; n2 gone; waiting 0 keeping 0 under 0; device 0 in 0, 0 seats, 0 buffers, gen 3, mutate 3, world mutate 3
+asks	forgotten: one that waits from the start	no room for tex 3 Rgba8 16x16x5, 1264 short, no room for tex 3 Rgba8 16x16x5, last try, 1264 short, in, in, in, in, in
+names	forgotten: one that waits from the start	n3 waits, bytes 1364 s1 drawn 1025 due 1324; waiting 1 keeping 1364 under 1; device 0 in 0, 0 seats, 0 buffers, refused 1, gen 1
+asks	forgotten: its name made again, small enough	i5 is tex 3 Rgba8 4x4x1, i5 sits at 4 under s1, i5 level 0 takes 64 9baec6a3, in
+names	forgotten: its name made again, small enough	n3 i5 at 4 s1 bytes 64 drawn 1026 holds 64 9baec6a3; waiting 0 keeping 0 under 0; device 64 in 1, 1 seats, 0 buffers, mirrored 1, gen 2, mutate 1, world mutate 1
+asks	jobs: blocks	i1 is tex a Bc3 16x8x5, i1 sits at 1 under s1, i1 level 0 takes 128 bcbac6fc, i1 level 1 takes 32 239e2cc4, i1 level 2 takes 16 90655d28, i1 level 3 takes 16 34a484e5, i1 level 4 takes 16 41e4e436, up
+names	jobs: blocks	n0 i1 at 1 s1 bytes 208 drawn never holds 208 8cc8ea30; waiting 0 keeping 0 under 0; device 208 in 1, 1 seats, 0 buffers, mirrored 1, gen 1
+asks	jobs: blocks, refused	cannot make tex a Bc3 16x8x5, Vulkan refused a 16x8 5-level 0x83f3 image
+names	jobs: blocks, refused	n1 gone; waiting 0 keeping 0 under 0; device 208 in 1, 1 seats, 0 buffers, refused 1
+asks	jobs: blocks, a level refused	i2 is tex a Bc3 16x8x5, i2 sits at 2 under s1, i2 level 0 takes 128 bcbac6fc, i2 level 1 takes 32 239e2cc4 and refuses, 2 is empty, i2 goes, Vulkan refused level 1 of a 16x8 0x83f3 image
+names	jobs: blocks, a level refused	waiting 0 keeping 0 under 0; device 208 in 1, 1 seats, 0 buffers, mirrored 1, gen 2, mutate 1, world mutate 1
+asks	jobs: blocks, with no room	no room for tex a Bc3 16x8x5, 208 short, no room for tex a Bc3 16x8x5, last try, 208 short, up
+names	jobs: blocks, with no room	n3 waits, bytes 208 s1 drawn never due 1300; waiting 1 keeping 208 under 1; device 208 in 1, 1 seats, 0 buffers, refused 1, gen 1
+asks	jobs: blocks, and then with it	i3 is tex a Bc3 16x8x5, i3 level 0 takes 128 bcbac6fc, i3 level 1 takes 32 239e2cc4, i3 level 2 takes 16 90655d28, i3 level 3 takes 16 34a484e5, i3 level 4 takes 16 41e4e436, i3 sits at 3 under s1
+names	jobs: blocks, and then with it	n3 i3 at 3 s1 bytes 208 drawn 1300 holds 208 8cc8ea30; waiting 0 keeping 0 under 0; device 416 in 2, 2 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	jobs: one-channel blocks	i4 is tex b Bc4 16x8x5 grey, i4 sits at 4 under s1, i4 level 0 takes 64 a40cdc7b, i4 level 1 takes 16 2c47e773, i4 level 2 takes 8 f25a4296, i4 level 3 takes 8 cb14ae89, i4 level 4 takes 8 5978f8a3, up
+names	jobs: one-channel blocks	n4 i4 at 4 s1 bytes 104 drawn never holds 104 7330c17b; waiting 0 keeping 0 under 0; device 520 in 3, 3 seats, 0 buffers, mirrored 1, gen 1
+asks	jobs: one-channel blocks, refused	cannot make tex b Bc4 16x8x5 grey, Vulkan refused a 16x8 5-level 0x8dbb image
+names	jobs: one-channel blocks, refused	waiting 0 keeping 0 under 0; device 520 in 3, 3 seats, 0 buffers, refused 1
+asks	jobs: one-channel blocks, a level refused	i5 is tex b Bc4 16x8x5 grey, i5 sits at 5 under s1, i5 level 0 takes 64 a40cdc7b, i5 level 1 takes 16 2c47e773 and refuses, 5 is empty, i5 goes, Vulkan refused level 1 of a 16x8 0x8dbb image
+names	jobs: one-channel blocks, a level refused	waiting 0 keeping 0 under 0; device 520 in 3, 3 seats, 0 buffers, mirrored 1, gen 2, mutate 1, world mutate 1
+asks	jobs: one-channel blocks, with no room	no room for tex b Bc4 16x8x5 grey, 104 short, no room for tex b Bc4 16x8x5 grey, last try, 104 short, up
+names	jobs: one-channel blocks, with no room	n7 waits, bytes 104 s1 drawn never due 1600; waiting 1 keeping 104 under 1; device 520 in 3, 3 seats, 0 buffers, refused 1, gen 1
+asks	jobs: one-channel blocks, and then with it	i6 is tex b Bc4 16x8x5 grey, i6 level 0 takes 64 a40cdc7b, i6 level 1 takes 16 2c47e773, i6 level 2 takes 8 f25a4296, i6 level 3 takes 8 cb14ae89, i6 level 4 takes 8 5978f8a3, i6 sits at 6 under s1
+names	jobs: one-channel blocks, and then with it	n7 i6 at 6 s1 bytes 104 drawn 1600 holds 104 7330c17b; waiting 0 keeping 0 under 0; device 624 in 4, 4 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	jobs: a preview	i7 is tex c Bc3 64x32x7, i7 sits at 7 under s1, i7 level 0 takes 2048 a7303fa3, i7 level 1 takes 512 d6d90cd4, i7 level 2 takes 128 483d7196, i7 level 3 takes 32 605bec4c, i7 level 4 takes 16 b0650c71, i7 level 5 takes 16 5fadd86e, i7 level 6 takes 16 0f5a8df3, up
+names	jobs: a preview	n8 i7 at 7 s1 bytes 2768 drawn never holds 2768 afeb7cdf; waiting 0 keeping 0 under 0; device 3392 in 5, 5 seats, 0 buffers, mirrored 1, gen 1
+asks	jobs: a preview, refused	cannot make tex c Bc3 64x32x7, Vulkan refused a 64x32 7-level 0x83f3 image
+names	jobs: a preview, refused	waiting 0 keeping 0 under 0; device 3392 in 5, 5 seats, 0 buffers, refused 1
+asks	jobs: a preview, a level refused	i8 is tex c Bc3 64x32x7, i8 sits at 8 under s1, i8 level 0 takes 2048 a7303fa3, i8 level 1 takes 512 d6d90cd4 and refuses, 8 is empty, i8 goes, Vulkan refused level 1 of a 64x32 0x83f3 image
+names	jobs: a preview, a level refused	waiting 0 keeping 0 under 0; device 3392 in 5, 5 seats, 0 buffers, mirrored 1, gen 2, mutate 1, world mutate 1
+asks	jobs: a preview, with no room	no room for tex c Bc3 64x32x7, 2768 short, no room for tex c Bc3 64x32x7, last try, 2768 short, up
+names	jobs: a preview, with no room	n11 waits, bytes 2768 s1 drawn never due 1900; waiting 1 keeping 2768 under 1; device 3392 in 5, 5 seats, 0 buffers, refused 1, gen 1
+asks	jobs: a preview, and then with it	i9 is tex c Bc3 64x32x7, i9 level 0 takes 2048 a7303fa3, i9 level 1 takes 512 d6d90cd4, i9 level 2 takes 128 483d7196, i9 level 3 takes 32 605bec4c, i9 level 4 takes 16 b0650c71, i9 level 5 takes 16 5fadd86e, i9 level 6 takes 16 0f5a8df3, i9 sits at 9 under s1
+names	jobs: a preview, and then with it	n11 i9 at 9 s1 bytes 2768 drawn 1900 holds 2768 afeb7cdf; waiting 0 keeping 0 under 0; device 6160 in 6, 6 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	jobs: a PLT	i10 is tex d Rg8 8x8x4, i10 sits at 10 under s2, i10 level 0 takes 128 af3187c3, i10 level 1 takes 32 754a3f07, i10 level 2 takes 8 f657681d, i10 level 3 takes 2 63ab1284, up
+names	jobs: a PLT	n12 i10 at 10 s2 bytes 170 drawn never holds 170 939644b5; waiting 0 keeping 0 under 0; device 6330 in 7, 7 seats, 0 buffers, mirrored 1, gen 1
+asks	jobs: a PLT, refused	cannot make tex d Rg8 8x8x4, Vulkan refused a 8x8 4-level 0x822b image
+names	jobs: a PLT, refused	waiting 0 keeping 0 under 0; device 6330 in 7, 7 seats, 0 buffers, refused 1
+asks	jobs: a PLT, a level refused	i11 is tex d Rg8 8x8x4, i11 sits at 11 under s2, i11 level 0 takes 128 af3187c3, i11 level 1 takes 32 754a3f07 and refuses, 11 is empty, i11 goes, Vulkan refused level 1 of a 8x8 0x822b image
+names	jobs: a PLT, a level refused	waiting 0 keeping 0 under 0; device 6330 in 7, 7 seats, 0 buffers, mirrored 1, gen 2, mutate 1, world mutate 1
+asks	jobs: a PLT, with no room	no room for tex d Rg8 8x8x4, 170 short, no room for tex d Rg8 8x8x4, last try, 170 short, up
+names	jobs: a PLT, with no room	n15 waits, bytes 170 s2 drawn never due 2200; waiting 1 keeping 170 under 1; device 6330 in 7, 7 seats, 0 buffers, refused 1, gen 1
+asks	jobs: a PLT, and then with it	i12 is tex d Rg8 8x8x4, i12 level 0 takes 128 af3187c3, i12 level 1 takes 32 754a3f07, i12 level 2 takes 8 f657681d, i12 level 3 takes 2 63ab1284, i12 sits at 12 under s2
+names	jobs: a PLT, and then with it	n15 i12 at 12 s2 bytes 170 drawn 2200 holds 170 939644b5; waiting 0 keeping 0 under 0; device 6500 in 8, 8 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	jobs: a chain	i13 is tex e Rgba8 16x16x5, i13 sits at 13 under s1, i13 level 0 takes 1024 f7558b68, i13 level 1 takes 256 76c68b0f, i13 level 2 takes 64 27c33b82, i13 level 3 takes 16 5553cda0, i13 level 4 takes 4 6cdd433f, up
+names	jobs: a chain	n16 i13 at 13 s1 bytes 1364 drawn never holds 1364 0496d7fb; waiting 0 keeping 0 under 0; device 7864 in 9, 9 seats, 0 buffers, mirrored 1, gen 1
+asks	jobs: a chain, refused	cannot make tex e Rgba8 16x16x5, Vulkan refused a 16x16 5-level 0x8058 image
+names	jobs: a chain, refused	waiting 0 keeping 0 under 0; device 7864 in 9, 9 seats, 0 buffers, refused 1
+asks	jobs: a chain, a level refused	i14 is tex e Rgba8 16x16x5, i14 sits at 14 under s1, i14 level 0 takes 1024 f7558b68, i14 level 1 takes 256 76c68b0f and refuses, 14 is empty, i14 goes, Vulkan refused level 1 of a 16x16 0x8058 image
+names	jobs: a chain, a level refused	waiting 0 keeping 0 under 0; device 7864 in 9, 9 seats, 0 buffers, mirrored 1, gen 2, mutate 1, world mutate 1
+asks	jobs: a chain, with no room	no room for tex e Rgba8 16x16x5, 1364 short, no room for tex e Rgba8 16x16x5, last try, 1364 short, up
+names	jobs: a chain, with no room	n19 waits, bytes 1364 s1 drawn never due 2500; waiting 1 keeping 1364 under 1; device 7864 in 9, 9 seats, 0 buffers, refused 1, gen 1
+asks	jobs: a chain, and then with it	i15 is tex e Rgba8 16x16x5, i15 level 0 takes 1024 f7558b68, i15 level 1 takes 256 76c68b0f, i15 level 2 takes 64 27c33b82, i15 level 3 takes 16 5553cda0, i15 level 4 takes 4 6cdd433f, i15 sits at 15 under s1
+names	jobs: a chain, and then with it	n19 i15 at 15 s1 bytes 1364 drawn 2500 holds 1364 0496d7fb; waiting 0 keeping 0 under 0; device 9228 in 10, 10 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	jobs: a grey chain	i16 is tex f R8 16x16x5 grey, i16 sits at 16 under s1, i16 level 0 takes 256 b707c50b, i16 level 1 takes 64 e6be5c1f, i16 level 2 takes 16 fed6e183, i16 level 3 takes 4 c014f06b, i16 level 4 takes 1 cbe5cfdf, up
+names	jobs: a grey chain	n20 i16 at 16 s1 bytes 341 drawn never holds 341 b3e06bf2; waiting 0 keeping 0 under 0; device 9569 in 11, 11 seats, 0 buffers, mirrored 1, gen 1
+asks	jobs: a grey chain, refused	cannot make tex f R8 16x16x5 grey, Vulkan refused a 16x16 5-level 0x8229 image
+names	jobs: a grey chain, refused	waiting 0 keeping 0 under 0; device 9569 in 11, 11 seats, 0 buffers, refused 1
+asks	jobs: a grey chain, a level refused	i17 is tex f R8 16x16x5 grey, i17 sits at 17 under s1, i17 level 0 takes 256 b707c50b, i17 level 1 takes 64 e6be5c1f and refuses, 17 is empty, i17 goes, Vulkan refused level 1 of a 16x16 0x8229 image
+names	jobs: a grey chain, a level refused	waiting 0 keeping 0 under 0; device 9569 in 11, 11 seats, 0 buffers, mirrored 1, gen 2, mutate 1, world mutate 1
+asks	jobs: a grey chain, with no room	no room for tex f R8 16x16x5 grey, 341 short, no room for tex f R8 16x16x5 grey, last try, 341 short, up
+names	jobs: a grey chain, with no room	n23 waits, bytes 341 s1 drawn never due 2800; waiting 1 keeping 341 under 1; device 9569 in 11, 11 seats, 0 buffers, refused 1, gen 1
+asks	jobs: a grey chain, and then with it	i18 is tex f R8 16x16x5 grey, i18 level 0 takes 256 b707c50b, i18 level 1 takes 64 e6be5c1f, i18 level 2 takes 16 fed6e183, i18 level 3 takes 4 c014f06b, i18 level 4 takes 1 cbe5cfdf, i18 sits at 18 under s1
+names	jobs: a grey chain, and then with it	n23 i18 at 18 s1 bytes 341 drawn 2800 holds 341 b3e06bf2; waiting 0 keeping 0 under 0; device 9910 in 12, 12 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	jobs: one level	i19 is tex g Rgba8 16x16x5, i19 sits at 19 under s3, i19 level 0 takes 1024 f7558b68, i19 makes its mips, up
+names	jobs: one level	n24 i19 at 19 s3 bytes 1364 drawn never holds 1364 cf801031; waiting 0 keeping 0 under 0; device 11274 in 13, 13 seats, 0 buffers, mirrored 1, gen 1
+asks	jobs: one level, refused	cannot make tex g Rgba8 16x16x5, Vulkan refused a 16x16 5-level 0x8058 image
+names	jobs: one level, refused	waiting 0 keeping 0 under 0; device 11274 in 13, 13 seats, 0 buffers, refused 1
+asks	jobs: one level, a level refused	i20 is tex g Rgba8 16x16x5, i20 sits at 20 under s3, i20 level 0 takes 1024 f7558b68 and refuses, 20 is empty, i20 goes, Vulkan refused level 0 of a 16x16 0x8058 image
+names	jobs: one level, a level refused	waiting 0 keeping 0 under 0; device 11274 in 13, 13 seats, 0 buffers, mirrored 1, gen 2, mutate 1, world mutate 1
+asks	jobs: one level, with no room	no room for tex g Rgba8 16x16x5, 1364 short, no room for tex g Rgba8 16x16x5, last try, 1364 short, up
+names	jobs: one level, with no room	n27 waits, bytes 1364 s3 drawn never due 3100 makes mips; waiting 1 keeping 1024 under 1; device 11274 in 13, 13 seats, 0 buffers, refused 1, gen 1
+asks	jobs: one level, and then with it	i21 is tex g Rgba8 16x16x5, i21 level 0 takes 1024 f7558b68, i21 sits at 21 under s3, i21 makes its mips
+names	jobs: one level, and then with it	n27 i21 at 21 s3 bytes 1364 drawn 3100 holds 1364 cf801031; waiting 0 keeping 0 under 0; device 12638 in 14, 14 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	jobs: one grey level	i22 is tex h R8 1x1x1 grey, i22 sits at 22 under s4, i22 level 0 takes 1 86be9a55, up
+names	jobs: one grey level	n28 i22 at 22 s4 bytes 1 drawn never holds 1 86be9a55; waiting 0 keeping 0 under 0; device 12639 in 15, 15 seats, 0 buffers, mirrored 1, gen 1
+asks	jobs: one grey level, refused	cannot make tex h R8 1x1x1 grey, Vulkan refused a 1x1 1-level 0x8229 image
+names	jobs: one grey level, refused	waiting 0 keeping 0 under 0; device 12639 in 15, 15 seats, 0 buffers, refused 1
+asks	jobs: one grey level, a level refused	i23 is tex h R8 1x1x1 grey, i23 sits at 23 under s4, i23 level 0 takes 1 86be9a55 and refuses, 23 is empty, i23 goes, Vulkan refused level 0 of a 1x1 0x8229 image
+names	jobs: one grey level, a level refused	waiting 0 keeping 0 under 0; device 12639 in 15, 15 seats, 0 buffers, mirrored 1, gen 2, mutate 1, world mutate 1
+asks	jobs: one grey level, with no room	no room for tex h R8 1x1x1 grey, 1 short, no room for tex h R8 1x1x1 grey, last try, 1 short, up
+names	jobs: one grey level, with no room	n31 waits, bytes 1 s4 drawn never due 3400; waiting 1 keeping 1 under 1; device 12639 in 15, 15 seats, 0 buffers, refused 1, gen 1
+asks	jobs: one grey level, and then with it	i24 is tex h R8 1x1x1 grey, i24 level 0 takes 1 86be9a55, i24 sits at 24 under s4
+names	jobs: one grey level, and then with it	n31 i24 at 24 s4 bytes 1 drawn 3400 holds 1 86be9a55; waiting 0 keeping 0 under 0; device 12640 in 16, 16 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	jobs: a sheet of three channels	i25 is tex i Rgba8 8x8x4, i25 sits at 25 under s1, i25 level 0 takes 256 e34914de, i25 makes its mips, up
+names	jobs: a sheet of three channels	n32 i25 at 25 s1 bytes 340 drawn never holds 340 4e76c2a6; waiting 0 keeping 0 under 0; device 12980 in 17, 17 seats, 0 buffers, mirrored 1, gen 1
+asks	jobs: a sheet of three channels, refused	cannot make tex i Rgba8 8x8x4, Vulkan refused a 8x8 4-level 0x8051 image
+names	jobs: a sheet of three channels, refused	waiting 0 keeping 0 under 0; device 12980 in 17, 17 seats, 0 buffers, refused 1
+asks	jobs: a sheet of three channels, a level refused	i26 is tex i Rgba8 8x8x4, i26 sits at 26 under s1, i26 level 0 takes 256 e34914de and refuses, 26 is empty, i26 goes, Vulkan refused level 0 of a 8x8 0x8051 image
+names	jobs: a sheet of three channels, a level refused	waiting 0 keeping 0 under 0; device 12980 in 17, 17 seats, 0 buffers, mirrored 1, gen 2, mutate 1, world mutate 1
+asks	jobs: a sheet of three channels, with no room	no room for tex i Rgba8 8x8x4, 340 short, no room for tex i Rgba8 8x8x4, last try, 340 short, up
+names	jobs: a sheet of three channels, with no room	n35 waits, bytes 340 s1 drawn never due 3700 makes mips; waiting 1 keeping 256 under 1; device 12980 in 17, 17 seats, 0 buffers, refused 1, gen 1
+asks	jobs: a sheet of three channels, and then with it	i27 is tex i Rgba8 8x8x4, i27 level 0 takes 256 e34914de, i27 sits at 27 under s1, i27 makes its mips
+names	jobs: a sheet of three channels, and then with it	n35 i27 at 27 s1 bytes 340 drawn 3700 holds 340 4e76c2a6; waiting 0 keeping 0 under 0; device 13320 in 18, 18 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	jobs: encoded	i28 is tex j Bc3 64x64x7, i28 sits at 28 under s1, i28 level 0 takes 4096 74f9c6db, i28 level 1 takes 1024 c1cce9ba, i28 level 2 takes 256 e493ed80, i28 level 3 takes 64 5a94e0c4, i28 level 4 takes 16 e88cb716, i28 level 5 takes 16 27ad80d7, i28 level 6 takes 16 47d2814a, up
+names	jobs: encoded	n36 i28 at 28 s1 bytes 5488 drawn never holds 5488 f4e9b55e; waiting 0 keeping 0 under 0; device 18808 in 19, 19 seats, 0 buffers, mirrored 1, gen 1
+asks	jobs: encoded, refused	cannot make tex j Bc3 64x64x7, Vulkan refused a 64x64 7-level 0x83f3 image
+names	jobs: encoded, refused	waiting 0 keeping 0 under 0; device 18808 in 19, 19 seats, 0 buffers, refused 1
+asks	jobs: encoded, a level refused	i29 is tex j Bc3 64x64x7, i29 sits at 29 under s1, i29 level 0 takes 4096 74f9c6db, i29 level 1 takes 1024 c1cce9ba and refuses, 29 is empty, i29 goes, Vulkan refused level 1 of a 64x64 0x83f3 image
+names	jobs: encoded, a level refused	waiting 0 keeping 0 under 0; device 18808 in 19, 19 seats, 0 buffers, mirrored 1, gen 2, mutate 1, world mutate 1
+asks	jobs: encoded, with no room	no room for tex j Bc3 64x64x7, 5488 short, no room for tex j Bc3 64x64x7, last try, 5488 short, up
+names	jobs: encoded, with no room	n39 waits, bytes 5488 s1 drawn never due 4000; waiting 1 keeping 5488 under 1; device 18808 in 19, 19 seats, 0 buffers, refused 1, gen 1
+asks	jobs: encoded, and then with it	i30 is tex j Bc3 64x64x7, i30 level 0 takes 4096 74f9c6db, i30 level 1 takes 1024 c1cce9ba, i30 level 2 takes 256 e493ed80, i30 level 3 takes 64 5a94e0c4, i30 level 4 takes 16 e88cb716, i30 level 5 takes 16 27ad80d7, i30 level 6 takes 16 47d2814a, i30 sits at 30 under s1
+names	jobs: encoded, and then with it	n39 i30 at 30 s1 bytes 5488 drawn 4000 holds 5488 f4e9b55e; waiting 0 keeping 0 under 0; device 24296 in 20, 20 seats, 0 buffers, gen 1, mutate 1, world mutate 1
+asks	jobs: a format Vulkan has none of	GL format 0x1 has no Vulkan format
+names	jobs: a format Vulkan has none of	waiting 0 keeping 0 under 0; device 24296 in 20, 20 seats, 0 buffers, refused 1
+asks	jobs: a format Vulkan has none of, refused	GL format 0x1 has no Vulkan format
+names	jobs: a format Vulkan has none of, refused	waiting 0 keeping 0 under 0; device 24296 in 20, 20 seats, 0 buffers, refused 1
+asks	jobs: a format Vulkan has none of, a level refused	GL format 0x1 has no Vulkan format
+names	jobs: a format Vulkan has none of, a level refused	waiting 0 keeping 0 under 0; device 24296 in 20, 20 seats, 0 buffers, refused 1
+asks	jobs: a format Vulkan has none of, with no room	GL format 0x1 has no Vulkan format
+names	jobs: a format Vulkan has none of, with no room	waiting 0 keeping 0 under 0; device 24296 in 20, 20 seats, 0 buffers, refused 1
+asks	jobs: a format Vulkan has none of, and then with it	-
+names	jobs: a format Vulkan has none of, and then with it	waiting 0 keeping 0 under 0; device 24296 in 20, 20 seats, 0 buffers
+asks	transfers: blocks, staged	renewed True, again False, lane True, room True, i1 is tex a Bc3 16x8x5, i1 level 0 stages 128 bcbac6fc, i1 level 1 stages 32 239e2cc4, i1 level 2 stages 16 90655d28, i1 level 3 stages 16 34a484e5, i1 level 4 stages 16 41e4e436, t1 staged, t1 n0 begun
+names	transfers: blocks, staged	n0 gone; waiting 0 keeping 0 under 0; device 208 in 1, 0 seats, 0 buffers
+asks	transfers: blocks, seated	sends 1, i1 sits at 1 under s1, done 1, seated True, again False
+names	transfers: blocks, seated	n0 i1 at 1 s1 bytes 208 drawn never holds 208 8cc8ea30; waiting 0 keeping 0 under 0; device 208 in 1, 1 seats, 0 buffers, mirrored 1, gen 1
+asks	transfers: blocks, no staging for all of it	i2 is tex a Bc3 16x8x5, i2 level 0 stages 128 bcbac6fc, i2 level 1 stages 32 239e2cc4 and has no room, i2's copies are dropped, i2 goes, t2 n1 begun no staging
+names	transfers: blocks, no staging for all of it	n1 gone; waiting 0 keeping 0 under 0; device 208 in 1, 1 seats, 0 buffers
+asks	transfers: blocks, refused	cannot make tex a Bc3 16x8x5, t3 n2 Vulkan refused a 16x8 5-level 0x83f3 image
+names	transfers: blocks, refused	n2 gone; waiting 0 keeping 0 under 0; device 208 in 1, 1 seats, 0 buffers, refused 1
+asks	transfers: blocks, no room on the device	no room for tex a Bc3 16x8x5, 208 short, no room for tex a Bc3 16x8x5, last try, 208 short, t4 n3 begun parked
+names	transfers: blocks, no room on the device	n3 waits, bytes 208 s1 drawn never due 1300; waiting 1 keeping 208 under 1; device 208 in 1, 1 seats, 0 buffers, refused 1, gen 1
+asks	transfers: one-channel blocks, staged	i3 is tex b Bc4 16x8x5 grey, i3 level 0 stages 64 a40cdc7b, i3 level 1 stages 16 2c47e773, i3 level 2 stages 8 f25a4296, i3 level 3 stages 8 cb14ae89, i3 level 4 stages 8 5978f8a3, t5 staged, t5 n4 begun
+names	transfers: one-channel blocks, staged	n4 gone; waiting 1 keeping 208 under 1; device 312 in 2, 1 seats, 0 buffers
+asks	transfers: one-channel blocks, seated	sends 1, i3 sits at 2 under s1, done 1, seated True, again False
+names	transfers: one-channel blocks, seated	n4 i3 at 2 s1 bytes 104 drawn never holds 104 7330c17b; waiting 1 keeping 208 under 1; device 312 in 2, 2 seats, 0 buffers, mirrored 1, gen 1
+asks	transfers: one-channel blocks, no staging for all of it	i4 is tex b Bc4 16x8x5 grey, i4 level 0 stages 64 a40cdc7b, i4 level 1 stages 16 2c47e773, i4 level 2 stages 8 f25a4296, i4 level 3 stages 8 cb14ae89, i4 level 4 stages 8 5978f8a3, t6 staged, t6 n5 begun
+names	transfers: one-channel blocks, no staging for all of it	n5 gone; waiting 1 keeping 208 under 1; device 416 in 3, 2 seats, 0 buffers
+asks	transfers: one-channel blocks, refused	cannot make tex b Bc4 16x8x5 grey, t7 n6 Vulkan refused a 16x8 5-level 0x8dbb image
+names	transfers: one-channel blocks, refused	n6 gone; waiting 1 keeping 208 under 1; device 416 in 3, 2 seats, 0 buffers, refused 1
+asks	transfers: one-channel blocks, no room on the device	no room for tex b Bc4 16x8x5 grey, 104 short, no room for tex b Bc4 16x8x5 grey, last try, 104 short, t8 n7 begun parked
+names	transfers: one-channel blocks, no room on the device	n7 waits, bytes 104 s1 drawn never due 1300; waiting 2 keeping 312 under 2; device 416 in 3, 2 seats, 0 buffers, refused 1, gen 1
+asks	transfers: a preview, staged	i5 is tex c Bc3 64x32x7, i5 level 0 stages 2048 a7303fa3, i5 level 1 stages 512 d6d90cd4, i5 level 2 stages 128 483d7196, i5 level 3 stages 32 605bec4c, i5 level 4 stages 16 b0650c71, i5 level 5 stages 16 5fadd86e, i5 level 6 stages 16 0f5a8df3, t9 staged, t9 n8 begun
+names	transfers: a preview, staged	n8 gone; waiting 2 keeping 312 under 2; device 3184 in 4, 2 seats, 0 buffers
+asks	transfers: a preview, seated	sends 2, i5 sits at 3 under s1, done 2, seated True, again False
+names	transfers: a preview, seated	n8 i5 at 3 s1 bytes 2768 drawn never holds 2768 afeb7cdf; waiting 2 keeping 312 under 2; device 3184 in 4, 3 seats, 0 buffers, mirrored 1, gen 1
+asks	transfers: a preview, no staging for all of it	i6 is tex c Bc3 64x32x7, i6 level 0 stages 2048 a7303fa3 and has no room, i6's copies are dropped, i6 goes, t10 n9 begun no staging
+names	transfers: a preview, no staging for all of it	n9 gone; waiting 2 keeping 312 under 2; device 3184 in 4, 3 seats, 0 buffers
+asks	transfers: a preview, refused	cannot make tex c Bc3 64x32x7, t11 n10 Vulkan refused a 64x32 7-level 0x83f3 image
+names	transfers: a preview, refused	n10 gone; waiting 2 keeping 312 under 2; device 3184 in 4, 3 seats, 0 buffers, refused 1
+asks	transfers: a preview, no room on the device	no room for tex c Bc3 64x32x7, 2768 short, no room for tex c Bc3 64x32x7, last try, 2768 short, t12 n11 begun parked
+names	transfers: a preview, no room on the device	n11 waits, bytes 2768 s1 drawn never due 1300; waiting 3 keeping 3080 under 3; device 3184 in 4, 3 seats, 0 buffers, refused 1, gen 1
+asks	transfers: a PLT, staged	i7 is tex d Rg8 8x8x4, i7 level 0 stages 128 af3187c3, i7 level 1 stages 32 754a3f07, i7 level 2 stages 8 f657681d, i7 level 3 stages 2 63ab1284, t13 staged, t13 n12 begun
+names	transfers: a PLT, staged	n12 gone; waiting 3 keeping 3080 under 3; device 3354 in 5, 3 seats, 0 buffers
+asks	transfers: a PLT, seated	sends 1, i7 sits at 4 under s2, done 1, seated True, again False
+names	transfers: a PLT, seated	n12 i7 at 4 s2 bytes 170 drawn never holds 170 939644b5; waiting 3 keeping 3080 under 3; device 3354 in 5, 4 seats, 0 buffers, mirrored 1, gen 1
+asks	transfers: a PLT, no staging for all of it	i8 is tex d Rg8 8x8x4, i8 level 0 stages 128 af3187c3, i8 level 1 stages 32 754a3f07 and has no room, i8's copies are dropped, i8 goes, t14 n13 begun no staging
+names	transfers: a PLT, no staging for all of it	n13 gone; waiting 3 keeping 3080 under 3; device 3354 in 5, 4 seats, 0 buffers
+asks	transfers: a PLT, refused	cannot make tex d Rg8 8x8x4, t15 n14 Vulkan refused a 8x8 4-level 0x822b image
+names	transfers: a PLT, refused	n14 gone; waiting 3 keeping 3080 under 3; device 3354 in 5, 4 seats, 0 buffers, refused 1
+asks	transfers: a PLT, no room on the device	no room for tex d Rg8 8x8x4, 170 short, no room for tex d Rg8 8x8x4, last try, 170 short, t16 n15 begun parked
+names	transfers: a PLT, no room on the device	n15 waits, bytes 170 s2 drawn never due 1300; waiting 4 keeping 3250 under 4; device 3354 in 5, 4 seats, 0 buffers, refused 1, gen 1
+asks	transfers: a chain, staged	i9 is tex e Rgba8 16x16x5, i9 level 0 stages 1024 f7558b68, i9 level 1 stages 256 76c68b0f, i9 level 2 stages 64 27c33b82, i9 level 3 stages 16 5553cda0, i9 level 4 stages 4 6cdd433f, t17 staged, t17 n16 begun
+names	transfers: a chain, staged	n16 gone; waiting 4 keeping 3250 under 4; device 4718 in 6, 4 seats, 0 buffers
+asks	transfers: a chain, seated	sends 1, i9 sits at 5 under s1, done 1, seated True, again False
+names	transfers: a chain, seated	n16 i9 at 5 s1 bytes 1364 drawn never holds 1364 0496d7fb; waiting 4 keeping 3250 under 4; device 4718 in 6, 5 seats, 0 buffers, mirrored 1, gen 1
+asks	transfers: a chain, no staging for all of it	i10 is tex e Rgba8 16x16x5, i10 level 0 stages 1024 f7558b68 and has no room, i10's copies are dropped, i10 goes, t18 n17 begun no staging
+names	transfers: a chain, no staging for all of it	n17 gone; waiting 4 keeping 3250 under 4; device 4718 in 6, 5 seats, 0 buffers
+asks	transfers: a chain, refused	cannot make tex e Rgba8 16x16x5, t19 n18 Vulkan refused a 16x16 5-level 0x8058 image
+names	transfers: a chain, refused	n18 gone; waiting 4 keeping 3250 under 4; device 4718 in 6, 5 seats, 0 buffers, refused 1
+asks	transfers: a chain, no room on the device	no room for tex e Rgba8 16x16x5, 1364 short, no room for tex e Rgba8 16x16x5, last try, 1364 short, t20 n19 begun parked
+names	transfers: a chain, no room on the device	n19 waits, bytes 1364 s1 drawn never due 1300; waiting 5 keeping 4614 under 5; device 4718 in 6, 5 seats, 0 buffers, refused 1, gen 1
+asks	transfers: a grey chain, staged	i11 is tex f R8 16x16x5 grey, i11 level 0 stages 256 b707c50b, i11 level 1 stages 64 e6be5c1f, i11 level 2 stages 16 fed6e183, i11 level 3 stages 4 c014f06b, i11 level 4 stages 1 cbe5cfdf, t21 staged, t21 n20 begun
+names	transfers: a grey chain, staged	n20 gone; waiting 5 keeping 4614 under 5; device 5059 in 7, 5 seats, 0 buffers
+asks	transfers: a grey chain, seated	sends 1, i11 sits at 6 under s1, done 1, seated True, again False
+names	transfers: a grey chain, seated	n20 i11 at 6 s1 bytes 341 drawn never holds 341 b3e06bf2; waiting 5 keeping 4614 under 5; device 5059 in 7, 6 seats, 0 buffers, mirrored 1, gen 1
+asks	transfers: a grey chain, no staging for all of it	i12 is tex f R8 16x16x5 grey, i12 level 0 stages 256 b707c50b and has no room, i12's copies are dropped, i12 goes, t22 n21 begun no staging
+names	transfers: a grey chain, no staging for all of it	n21 gone; waiting 5 keeping 4614 under 5; device 5059 in 7, 6 seats, 0 buffers
+asks	transfers: a grey chain, refused	cannot make tex f R8 16x16x5 grey, t23 n22 Vulkan refused a 16x16 5-level 0x8229 image
+names	transfers: a grey chain, refused	n22 gone; waiting 5 keeping 4614 under 5; device 5059 in 7, 6 seats, 0 buffers, refused 1
+asks	transfers: a grey chain, no room on the device	no room for tex f R8 16x16x5 grey, 341 short, no room for tex f R8 16x16x5 grey, last try, 341 short, t24 n23 begun parked
+names	transfers: a grey chain, no room on the device	n23 waits, bytes 341 s1 drawn never due 1300; waiting 6 keeping 4955 under 6; device 5059 in 7, 6 seats, 0 buffers, refused 1, gen 1
+asks	transfers: one level	not for the lane
+names	transfers: one level	waiting 6 keeping 4955 under 6; device 5059 in 7, 6 seats, 0 buffers
+asks	transfers: one grey level, staged	i13 is tex h R8 1x1x1 grey, i13 level 0 stages 1 86be9a55, t25 staged, t25 n24 begun
+names	transfers: one grey level, staged	n24 gone; waiting 6 keeping 4955 under 6; device 5060 in 8, 6 seats, 0 buffers
+asks	transfers: one grey level, seated	sends 1, i13 sits at 7 under s3, done 1, seated True, again False
+names	transfers: one grey level, seated	n24 i13 at 7 s3 bytes 1 drawn never holds 1 86be9a55; waiting 6 keeping 4955 under 6; device 5060 in 8, 7 seats, 0 buffers, mirrored 1, gen 1
+asks	transfers: one grey level, no staging for all of it	i14 is tex h R8 1x1x1 grey, i14 level 0 stages 1 86be9a55, t26 staged, t26 n25 begun
+names	transfers: one grey level, no staging for all of it	n25 gone; waiting 6 keeping 4955 under 6; device 5061 in 9, 7 seats, 0 buffers
+asks	transfers: one grey level, refused	cannot make tex h R8 1x1x1 grey, t27 n26 Vulkan refused a 1x1 1-level 0x8229 image
+names	transfers: one grey level, refused	n26 gone; waiting 6 keeping 4955 under 6; device 5061 in 9, 7 seats, 0 buffers, refused 1
+asks	transfers: one grey level, no room on the device	no room for tex h R8 1x1x1 grey, 1 short, no room for tex h R8 1x1x1 grey, last try, 1 short, t28 n27 begun parked
+names	transfers: one grey level, no room on the device	n27 waits, bytes 1 s3 drawn never due 1300; waiting 7 keeping 4956 under 7; device 5061 in 9, 7 seats, 0 buffers, refused 1, gen 1
+asks	transfers: a sheet of three channels	not for the lane
+names	transfers: a sheet of three channels	waiting 7 keeping 4956 under 7; device 5061 in 9, 7 seats, 0 buffers
+asks	transfers: encoded, staged	i15 is tex j Bc3 64x64x7, i15 level 0 stages 4096 74f9c6db, i15 level 1 stages 1024 c1cce9ba, i15 level 2 stages 256 e493ed80, i15 level 3 stages 64 5a94e0c4, i15 level 4 stages 16 e88cb716, i15 level 5 stages 16 27ad80d7, i15 level 6 stages 16 47d2814a, t29 staged, t29 n28 begun
+names	transfers: encoded, staged	n28 gone; waiting 7 keeping 4956 under 7; device 10549 in 10, 7 seats, 0 buffers
+asks	transfers: encoded, seated	sends 2, i15 sits at 8 under s1, done 2, seated True, again False
+names	transfers: encoded, seated	n28 i15 at 8 s1 bytes 5488 drawn never holds 5488 f4e9b55e; waiting 7 keeping 4956 under 7; device 10549 in 10, 8 seats, 0 buffers, mirrored 1, gen 1
+asks	transfers: encoded, no staging for all of it	i16 is tex j Bc3 64x64x7, i16 level 0 stages 4096 74f9c6db and has no room, i16's copies are dropped, i16 goes, t30 n29 begun no staging
+names	transfers: encoded, no staging for all of it	n29 gone; waiting 7 keeping 4956 under 7; device 10549 in 10, 8 seats, 0 buffers
+asks	transfers: encoded, refused	cannot make tex j Bc3 64x64x7, t31 n30 Vulkan refused a 64x64 7-level 0x83f3 image
+names	transfers: encoded, refused	n30 gone; waiting 7 keeping 4956 under 7; device 10549 in 10, 8 seats, 0 buffers, refused 1
+asks	transfers: encoded, no room on the device	no room for tex j Bc3 64x64x7, 5488 short, no room for tex j Bc3 64x64x7, last try, 5488 short, t32 n31 begun parked
+names	transfers: encoded, no room on the device	n31 waits, bytes 5488 s1 drawn never due 1300; waiting 8 keeping 10444 under 8; device 10549 in 10, 8 seats, 0 buffers, refused 1, gen 1
+asks	transfers: a format Vulkan has none of, staged	t33 n32 GL format 0x1 has no Vulkan format
+names	transfers: a format Vulkan has none of, staged	n32 gone; waiting 8 keeping 10444 under 8; device 10549 in 10, 8 seats, 0 buffers, refused 1
+asks	transfers: a format Vulkan has none of, seated	done 0, seated False, again False
+names	transfers: a format Vulkan has none of, seated	waiting 8 keeping 10444 under 8; device 10549 in 10, 8 seats, 0 buffers
+asks	transfers: a format Vulkan has none of, no staging for all of it	t34 n33 GL format 0x1 has no Vulkan format
+names	transfers: a format Vulkan has none of, no staging for all of it	n33 gone; waiting 8 keeping 10444 under 8; device 10549 in 10, 8 seats, 0 buffers, refused 1
+asks	transfers: a format Vulkan has none of, refused	t35 n34 GL format 0x1 has no Vulkan format
+names	transfers: a format Vulkan has none of, refused	n34 gone; waiting 8 keeping 10444 under 8; device 10549 in 10, 8 seats, 0 buffers, refused 1
+asks	transfers: a format Vulkan has none of, no room on the device	t36 n35 GL format 0x1 has no Vulkan format
+names	transfers: a format Vulkan has none of, no room on the device	n35 gone; waiting 8 keeping 10444 under 8; device 10549 in 10, 8 seats, 0 buffers, refused 1
+asks	transfers: nobody wants it any more	i17 is tex a Bc3 16x8x5, i17 level 0 stages 128 bcbac6fc, i17 level 1 stages 32 239e2cc4, i17 level 2 stages 16 90655d28, i17 level 3 stages 16 34a484e5, i17 level 4 stages 16 41e4e436, t37 staged, t37 n36 begun, i17 goes
+names	transfers: nobody wants it any more	n36 gone; waiting 8 keeping 10444 under 8; device 10549 in 10, 8 seats, 0 buffers
+asks	transfers: the queue refuses	i18 is tex a Bc3 16x8x5, i18 level 0 stages 128 bcbac6fc, i18 level 1 stages 32 239e2cc4, i18 level 2 stages 16 90655d28, i18 level 3 stages 16 34a484e5, i18 level 4 stages 16 41e4e436, t38 staged, t38 n37 begun, sends 2 and refuses, handed back 2
+names	transfers: the queue refuses	n37 gone; waiting 8 keeping 10444 under 8; device 10757 in 11, 8 seats, 0 buffers
+asks	transfers: the transfers are dropped	i19 is tex a Bc3 16x8x5, i19 level 0 stages 128 bcbac6fc, i19 level 1 stages 32 239e2cc4, i19 level 2 stages 16 90655d28, i19 level 3 stages 16 34a484e5, i19 level 4 stages 16 41e4e436, t39 staged, t39 n38 begun, seated False, renewed True
+names	transfers: the transfers are dropped	n38 gone; waiting 8 keeping 10444 under 8; device 10965 in 12, 8 seats, 0 buffers
+asks	steps: four cells of a sheet	i1 is tex 0 Rgba8 8x8x4, i1 sits at 1 under s1, i1 level 0 takes 256 e8100f13, in, i1 makes its mips, i1 level 0 takes 256 1f6d3252, i1 makes its mips, i1 level 0 takes 256 d3621277, i1 makes its mips, i1 level 0 takes 256 1e7dc752, i1 makes its mips, i1 level 0 takes 256 a9012db5, i1 makes its mips, steps 4
+names	steps: four cells of a sheet	n0 i1 at 1 s1 bytes 340 drawn 1001 holds 340 8f650ccb; waiting 0 keeping 0 under 0; device 340 in 1, 1 seats, 0 buffers, mirrored 1, gen 1
+asks	steps: a warp	i1 level 0 takes 256 17b94045, i1 makes its mips, warps 1
+names	steps: a warp	n0 i1 at 1 s1 bytes 340 drawn 1001 holds 340 fd6a36f2; waiting 0 keeping 0 under 0; device 340 in 1, 1 seats, 0 buffers
+asks	steps: one that waits is neither stepped nor wanted	b2 reads 352 back of 352, at least 65536, copies i1 level 0 rows 0+8 to 0, i1 level 1 rows 0+4 to 256, i1 level 2 rows 0+2 to 320, i1 level 3 rows 0+1 to 336, i1 at 1 goes now, b2 goes, evicts True, steps 4, warps 1
+names	steps: one that waits is neither stepped nor wanted	n0 waits, bytes 340 s1 drawn 1010 due 1019; waiting 1 keeping 340 under 1; device 0 in 0, 0 seats, 0 buffers, evictions 1, gen 1, mutate 1, world mutate 1
+asks	palette: its image is refused	cannot make palette Rgba8 256x1792x1, holds -1 refused 1 again at 1300
+names	palette: its image is refused	waiting 0 keeping 0 under 0; device 0 in 0, 0 seats, 0 buffers
+asks	palette: not again at once	holds -1 refused 1 again at 1300
+names	palette: not again at once	waiting 0 keeping 0 under 0; device 0 in 0, 0 seats, 0 buffers
+asks	palette: again a period on, and the upload is refused	i1 is palette Rgba8 256x1792x1, i1 level 0 takes 1835008 ccf09396 and refuses, holds -1 refused 1 again at 1600
+names	palette: again a period on, and the upload is refused	waiting 0 keeping 0 under 0; device 1835008 in 1, 0 seats, 0 buffers
+asks	palette: a newer one waits for nothing	i1 level 0 takes 1835008 ccf09396 and refuses, holds -1 refused 2 again at 1600
+names	palette: a newer one waits for nothing	waiting 0 keeping 0 under 0; device 1835008 in 1, 0 seats, 0 buffers
+asks	palette: which is refused too	holds -1 refused 2 again at 1600
+names	palette: which is refused too	waiting 0 keeping 0 under 0; device 1835008 in 1, 0 seats, 0 buffers
+asks	palette: and goes up	i1 level 0 takes 1835008 ccf09396, holds 2 refused 2 again at 1600
+names	palette: and goes up	waiting 0 keeping 0 under 0; device 1835008 in 1, 0 seats, 0 buffers
+asks	registry: texture 0	takes fast 1.0, i1 is tex orc_h0 Bc3 64x64x7, i1 level 0 stages 4096 4a917f48, i1 level 1 stages 1024 58e257e1, i1 level 2 stages 256 6cf3e651, i1 level 3 stages 64 f8c24524, i1 level 4 stages 16 3a75eccc, i1 level 5 stages 16 f07dc1a0, i1 level 6 stages 16 8e0eda1b, t1 staged, sends 1, takes nothing, i1 sits at 1 under s1, draws x
+names	registry: texture 0	waiting 0 keeping 0 under 0; device 5488 in 1, 1 seats, 0 buffers, mirrored 1, gen 1
+asks	registry: texture 1	takes fast 2.0, i2 is tex orc_h1 Bc3 64x64x7, i2 level 0 stages 4096 4a917f48, i2 level 1 stages 1024 58e257e1, i2 level 2 stages 256 6cf3e651, i2 level 3 stages 64 f8c24524, i2 level 4 stages 16 3a75eccc, i2 level 5 stages 16 f07dc1a0, i2 level 6 stages 16 8e0eda1b, t2 staged, sends 1, takes nothing, i2 sits at 2 under s1, draws x x
+names	registry: texture 1	waiting 0 keeping 0 under 0; device 10976 in 2, 2 seats, 0 buffers, mirrored 1, gen 1
+asks	registry: texture 2	takes fast 3.0, i3 is tex orc_h2 Bc3 64x64x7, i3 level 0 stages 4096 4a917f48, i3 level 1 stages 1024 58e257e1, i3 level 2 stages 256 6cf3e651, i3 level 3 stages 64 f8c24524, i3 level 4 stages 16 3a75eccc, i3 level 5 stages 16 f07dc1a0, i3 level 6 stages 16 8e0eda1b, t3 staged, sends 1, takes nothing, i3 sits at 3 under s1, draws x x x
+names	registry: texture 2	waiting 0 keeping 0 under 0; device 16464 in 3, 3 seats, 0 buffers, mirrored 1, gen 1
+asks	registry: texture 3	takes fast 4.0, i4 is tex orc_h3 Bc3 64x64x7, i4 level 0 stages 4096 4a917f48, i4 level 1 stages 1024 58e257e1, i4 level 2 stages 256 6cf3e651, i4 level 3 stages 64 f8c24524, i4 level 4 stages 16 3a75eccc, i4 level 5 stages 16 f07dc1a0, i4 level 6 stages 16 8e0eda1b, t4 staged, sends 1, takes nothing, i4 sits at 4 under s1, draws x x x x
+names	registry: texture 3	waiting 0 keeping 0 under 0; device 21952 in 4, 4 seats, 0 buffers, mirrored 1, gen 1
+asks	registry: texture 4	takes fast 5.0, i5 is tex orc_h4 Bc3 64x64x7, i5 level 0 stages 4096 4a917f48, i5 level 1 stages 1024 58e257e1, i5 level 2 stages 256 6cf3e651, i5 level 3 stages 64 f8c24524, i5 level 4 stages 16 3a75eccc, i5 level 5 stages 16 f07dc1a0, i5 level 6 stages 16 8e0eda1b, t5 staged, sends 1, takes nothing, i5 sits at 5 under s1, draws x x x x x
+names	registry: texture 4	waiting 0 keeping 0 under 0; device 27440 in 5, 5 seats, 0 buffers, mirrored 1, gen 1
+asks	registry: texture 5	takes fast 6.0, i6 is tex orc_h5 Bc3 64x64x7, i6 level 0 stages 4096 4a917f48, i6 level 1 stages 1024 58e257e1, i6 level 2 stages 256 6cf3e651, i6 level 3 stages 64 f8c24524, i6 level 4 stages 16 3a75eccc, i6 level 5 stages 16 f07dc1a0, i6 level 6 stages 16 8e0eda1b, t6 staged, sends 1, takes nothing, i6 sits at 6 under s1, draws x x x x x x
+names	registry: texture 5	waiting 0 keeping 0 under 0; device 32928 in 6, 6 seats, 0 buffers, mirrored 1, gen 1
+asks	registry: texture 6	takes fast 7.0, no room for tex orc_h6 Bc3 64x64x7, 5488 short, no room for tex orc_h6 Bc3 64x64x7, last try, 5488 short, takes nothing, draws x x x x x x w
+names	registry: texture 6	waiting 1 keeping 5488 under 1; device 32928 in 6, 6 seats, 0 buffers, refused 1, gen 1
+asks	registry: texture 7	takes fast 8.0, no room for tex orc_h7 Bc3 64x64x7, 5488 short, no room for tex orc_h7 Bc3 64x64x7, last try, 5488 short, takes nothing, draws x x x x x x w w
+names	registry: texture 7	waiting 2 keeping 10976 under 2; device 32928 in 6, 6 seats, 0 buffers, refused 1, gen 1
+asks	registry: texture 8	takes fast 9.0, no room for tex orc_h8 Bc3 64x64x7, 5488 short, no room for tex orc_h8 Bc3 64x64x7, last try, 5488 short, takes nothing, draws x x x x x x w w w
+names	registry: texture 8	waiting 3 keeping 16464 under 3; device 32928 in 6, 6 seats, 0 buffers, refused 1, gen 1
+asks	registry: texture 9	takes fast 10.0, no room for tex orc_h9 Bc3 64x64x7, 5488 short, no room for tex orc_h9 Bc3 64x64x7, last try, 5488 short, takes nothing, draws x x x x x x w w w w
+names	registry: texture 9	waiting 4 keeping 21952 under 4; device 32928 in 6, 6 seats, 0 buffers, refused 1, gen 1
+asks	registry: three let go, room for one more	takes nothing, draws x x x x x x w w w w, takes nothing, draws x x x x x x w w w w, takes nothing, draws x x x x x x w w w w
+names	registry: three let go, room for one more	waiting 4 keeping 21952 under 4; device 32928 in 6, 6 seats, 0 buffers
+asks	registry: two forgotten: the ones that wait come back	takes nothing, 1 is empty, i1 goes, 2 is empty, i2 goes, draws - - x x x x w w w w, takes nothing, i7 is tex orc_h9 Bc3 64x64x7, i7 level 0 takes 4096 4a917f48, i7 level 1 takes 1024 58e257e1, i7 level 2 takes 256 6cf3e651, i7 level 3 takes 64 f8c24524, i7 level 4 takes 16 3a75eccc, i7 level 5 takes 16 f07dc1a0, i7 level 6 takes 16 8e0eda1b, i7 sits at 7 under s1, i8 is tex orc_h8 Bc3 64x64x7, i8 level 0 takes 4096 4a917f48, i8 level 1 takes 1024 58e257e1, i8 level 2 takes 256 6cf3e651, i8 level 3 takes 64 f8c24524, i8 level 4 takes 16 3a75eccc, i8 level 5 takes 16 f07dc1a0, i8 level 6 takes 16 8e0eda1b, i8 sits at 8 under s1, i9 is tex orc_h7 Bc3 64x64x7, i9 level 0 takes 4096 4a917f48, i9 level 1 takes 1024 58e257e1, i9 level 2 takes 256 6cf3e651, i9 level 3 takes 64 f8c24524, i9 level 4 takes 16 3a75eccc, i9 level 5 takes 16 f07dc1a0, i9 level 6 takes 16 8e0eda1b, i9 sits at 9 under s1, no room for tex orc_h6 Bc3 64x64x7, 5488 short, no room for tex orc_h6 Bc3 64x64x7, last try, 5488 short, draws - - x x x x w x x x, takes nothing, no room for tex orc_h6 Bc3 64x64x7, 5488 short, no room for tex orc_h6 Bc3 64x64x7, last try, 5488 short, draws - - x x x x w x x x, takes nothing, no room for tex orc_h6 Bc3 64x64x7, 5488 short, no room for tex orc_h6 Bc3 64x64x7, last try, 5488 short, draws - - x x x x w x x x
+names	registry: two forgotten: the ones that wait come back	waiting 1 keeping 5488 under 1; device 38416 in 7, 7 seats, 0 buffers, gen 5, mutate 5, world mutate 5
+asks	registry: all gone: nothing is held anywhere	takes nothing, 3 is empty, i3 goes, 4 is empty, i4 goes, 5 is empty, i5 goes, 6 is empty, i6 goes, 9 is empty, i9 goes, 8 is empty, i8 goes, 7 is empty, i7 goes, takes nothing, takes nothing, takes nothing
+names	registry: all gone: nothing is held anywhere	waiting 0 keeping 0 under 0; device 0 in 0, 0 seats, 0 buffers, gen 8, mutate 8, world mutate 8
+asks	loss: one out, three in	i1 is tex 0 Rgba8 32x32x6, i1 sits at 1 under s1, i1 level 0 takes 4096 ca0c29b9, in, i1 level 1 takes 1024 aa3f0831, in, i1 level 2 takes 256 45c6d2bb, in, i1 level 3 takes 64 0aebc1c8, in, i1 level 4 takes 16 8fd07d27, in, i1 level 5 takes 4 d28f0ed1, in, n0 draws at 1, i2 is tex 1 Bc3 32x32x6, i2 sits at 2 under s1, i2 level 0 takes 1024 471598ae, in, i2 level 1 takes 256 b4c4238c, in, i2 level 2 takes 64 28f47744, in, i2 level 3 takes 16 b901f75e, in, i2 level 4 takes 16 cb1907d0, in, i2 level 5 takes 16 b1fa518e, in, n1 draws at 2, i3 is tex 2 Rgba8 32x32x6, i3 sits at 3 under s1, i3 level 0 takes 4096 522c547d, in, i3 level 1 takes 1024 d121c8f5, in, i3 level 2 takes 256 2c290ef8, in, i3 level 3 takes 64 c3c03b46, in, i3 level 4 takes 16 02b3f953, in, i3 level 5 takes 4 5f841a12, in, n2 draws at 3, i4 is tex 3 Rgba8 32x32x6, i4 sits at 4 under s1, i4 level 0 takes 4096 04fbcc5b, in, i4 level 1 takes 1024 c4af8372, in, i4 level 2 takes 256 f4bea5c8, in, i4 level 3 takes 64 58bd81bd, in, i4 level 4 takes 16 6e7db980, in, i4 level 5 takes 4 31b38fd9, in, n3 draws at 4, b5 reads 5472 back of 5472, at least 65536, copies i1 level 0 rows 0+32 to 0, i1 level 1 rows 0+16 to 4096, i1 level 2 rows 0+8 to 5120, i1 level 3 rows 0+4 to 5376, i1 level 4 rows 0+2 to 5440, i1 level 5 rows 0+1 to 5456, i1 at 1 goes now, b5 goes
+names	loss: one out, three in	n0 waits, bytes 5460 s1 drawn 1005 due 1029; n1 i2 at 2 s1 bytes 1392 drawn 1010 holds 1392 da1e446e; n2 i3 at 3 s1 bytes 5460 drawn 1015 holds 5460 5381bd08; n3 i4 at 4 s1 bytes 5460 drawn 1020 holds 5460 53931f82; waiting 1 keeping 5460 under 1; device 12312 in 3, 3 seats, 0 buffers, mirrored 4, evictions 1, gen 5, mutate 1, world mutate 1
+asks	loss: another device: the names are gone and nothing is kept	-
+names	loss: another device: the names are gone and nothing is kept	n0 gone; n1 gone; n2 gone; n3 gone; waiting 0 keeping 0 under 0; device 0 in 0, 0 seats, 0 buffers
+asks	loss: and it takes new ones	n0 draws at 0, i1 is tex 4 Rgba8 8x8x1, i1 sits at 1 under s1, i1 level 0 takes 256 22adf45c, in
+names	loss: and it takes new ones	n4 i1 at 1 s1 bytes 256 drawn 1004 holds 256 22adf45c; waiting 0 keeping 0 under 0; device 256 in 1, 1 seats, 0 buffers, mirrored 1, gen 1
+asks	churn: part 0	143 names, 30006 looked at, 0 with other texels, 84132 waiting
+names	churn: part 0	waiting 118 keeping 177856 under 118; device 35008 in 25, 25 seats, 0 buffers, mirrored 361, evictions 749, gen 1248, mutate 887, world mutate 887
+asks	churn: part 1	248 names, 65206 looked at, 0 with other texels, 344660 waiting
+names	churn: part 1	waiting 206 keeping 294848 under 206; device 39168 in 42, 42 seats, 0 buffers, mirrored 357, evictions 981, gen 1565, mutate 1208, world mutate 1208
+asks	churn: part 2	383 names, 98567 looked at, 0 with other texels, 787869 waiting
+names	churn: part 2	waiting 363 keeping 488832 under 363; device 25280 in 20, 20 seats, 0 buffers, mirrored 354, evictions 1072, gen 1531, mutate 1177, world mutate 1177
+asks	churn: part 3	523 names, 133128 looked at, 0 with other texels, 1439675 waiting
+names	churn: part 3	waiting 493 keeping 678784 under 493; device 32832 in 30, 30 seats, 0 buffers, mirrored 367, evictions 1081, gen 1601, mutate 1234, world mutate 1234
+asks	churn: part 4	685 names, 165319 looked at, 0 with other texels, 2304716 waiting
+names	churn: part 4	waiting 661 keeping 829504 under 661; device 36096 in 24, 24 seats, 0 buffers, mirrored 369, evictions 1100, gen 1547, mutate 1178, world mutate 1178
+asks	churn: part 5	796 names, 199339 looked at, 0 with other texels, 3377163 waiting
+names	churn: part 5	waiting 773 keeping 1044032 under 773; device 29312 in 23, 23 seats, 0 buffers, mirrored 361, evictions 1082, gen 1591, mutate 1230, world mutate 1230
+asks	churn: all forgotten	-
+names	churn: all forgotten	waiting 0 keeping 0 under 0; device 0 in 0, 0 seats, 0 buffers, gen 796, mutate 796, world mutate 796
