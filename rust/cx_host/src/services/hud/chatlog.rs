@@ -745,11 +745,9 @@ fn regex_err_reason(err: &regex::Error) -> String {
 
 fn build_session_label(rel_path: &str, hdr: &ParsedHeader, is_legacy_only: bool) -> String {
     if !is_legacy_only && hdr.is_cx && !hdr.session.is_empty() {
-        let short_dt = if hdr.session.len() >= 16 {
-            &hdr.session[..16]
-        } else {
-            &hdr.session
-        };
+        // a header is what a file says, so the cut goes where a character ends
+        let end = (0..=hdr.session.len().min(16)).rev().find(|&i| hdr.session.is_char_boundary(i)).unwrap_or(0);
+        let short_dt = &hdr.session[..end];
         if !hdr.server.is_empty() && !hdr.character.is_empty() {
             return format!("{short_dt}  {} \u{2014} {}", hdr.server, hdr.character);
         } else if !hdr.server.is_empty() {
@@ -2331,6 +2329,17 @@ mod tests {
 
     fn str_span(buf: &[u8], off: u32, len: u32) -> &str {
         core::str::from_utf8(&buf[off as usize..(off + len) as usize]).unwrap()
+    }
+
+    #[test]
+    fn a_session_label_is_cut_where_a_character_ends() {
+        let label = |session: &str| {
+            let hdr = ParsedHeader { session: String::from(session), is_cx: true, ..ParsedHeader::default() };
+            build_session_label("a.txt", &hdr, false)
+        };
+        assert_eq!(label("2026-12-24 20:15:33"), "2026-12-24 20:15");
+        assert_eq!(label("2026-12-24 20:1\u{17C}\u{17C}"), "2026-12-24 20:1", "the 16th byte is inside a character");
+        assert_eq!(label("\u{17C}"), "\u{17C}");
     }
 
     #[test]
