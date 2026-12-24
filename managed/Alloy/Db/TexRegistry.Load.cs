@@ -236,20 +236,6 @@ internal static unsafe partial class TexRegistry
     private sealed class FullOutState { public long Bytes; public bool Yielded; }
     private static readonly FullOutState _outState = new();
 
-    /// <summary>Automatic bounded backoff retries for transient NWSync lock failures (<c>SQLITE_BUSY</c>) so
-    /// already-acquired tile and placeable textures recover without waiting for a fresh <c>Acquire</c>.</summary>
-    private const int MaxBusyRetries = 5;
-    private const long BusyRetryDelayMs = 100;
-    private struct BusyRetryEntry { public TexId Id; public uint Revision; public long DueMs; }
-    private sealed class BusyRetryState
-    {
-        public readonly List<BusyRetryEntry> Pending = new();
-        public readonly byte[] Attempts = new byte[MaxSlots];
-        public readonly bool[] Scheduled = new bool[MaxSlots];
-        public readonly bool[] Urgent = new bool[MaxSlots];
-    }
-    private static readonly BusyRetryState _busyRetry = new();
-    private static long _previews;
     private static readonly Stack<Job> _pool = new();
     private static readonly Queue<int> _waiting = new();
     private static readonly Queue<Landed> _landed = new();
@@ -280,10 +266,8 @@ internal static unsafe partial class TexRegistry
     {
         public readonly Queue<Job> In = new();
         public readonly Queue<Job> Out = new();
-        public readonly bool[] Queued = new bool[MaxSlots];
         public int Pending;
         public long OutBytes;
-        public long SyncLoads, UrgentPromotions;
         /// <summary>Off-device self-check hook replacing GPU upload + handle mint inside <see cref="EnsureResidentSync"/>.</summary>
         public Func<Job, (uint Name, ulong Handle, string? Why)>? SyncUploadStandIn;
     }
@@ -306,7 +290,7 @@ internal static unsafe partial class TexRegistry
     /// <summary>Offer slot <paramref name="i"/>'s load, or queue it for a later <see cref="Tick"/>. Game thread.</summary>
     private static void Enqueue(int i, bool priority = true)
     {
-        lock (_lock) if (cxrs_tex_get_pend(_tbl, i) != PendNone) return;   // already queued or in flight: one offer per load, ever
+        lock (_lock) if (_pend[i] != PendNone) return;   // already queued or in flight: one offer per load, ever
         if (!ResourcesReady(out string? why))
         { Fail(i, $"the resource manager is not attached ({why ?? "no reason given"})"); return; }
         bool fast = priority && !_preview[i] && Renderer.TexPreview.V;
@@ -318,7 +302,7 @@ internal static unsafe partial class TexRegistry
             {
                 lock (_lock)
                 {
-                    cxrs_tex_set_pend(_tbl, i, PendWaiting);
+                    cxrs_slots_set_pend(i, PendWaiting);
                     lock (_gate) _waiting.Enqueue(i);
                 }
                 return;
@@ -330,7 +314,7 @@ internal static unsafe partial class TexRegistry
     /// <summary>Promote an in-game GUI texture still in <see cref="TexState.Loading"/> (or a retry-eligible
     /// <see cref="TexState.Failed"/> slot whose retry window has elapsed) onto the urgent worker lane, ahead of
     /// world textures, NWSync demotion, preview tails, background I/O throttling, and async transfer lag.
-    /// Respects any active <see cref="BusyRetryState"/> backoff instead of burning retries every frame.
+    /// Respects any active busy backoff instead of burning retries every frame.
     /// Non-blocking; at most one urgent job is queued per slot load. Game thread.</summary>
     internal static void PromoteUrgent(TexId id)
     {
@@ -338,35 +322,15 @@ internal static unsafe partial class TexRegistry
         int i = id.Index;
         TexState st = _state[i];
         if (st != TexState.Loading && st != TexState.Failed) return;
-        if (st == TexState.Loading && _urg.Queued[i]) return;
+        if (st == TexState.Loading && (_urgentQueued[i] || (_busy[i] && _busyUrgent[i]))) return;
         lock (_lock)
-        {
-            if (!Valid(id) || (_name[i] != 0 && !_preview[i])) return;
-            if (_state[i] == TexState.Failed)
-            {
-                if (cxrs_tex_retry_failed(_tbl, id.Value, _clk.Clock.NowMs) == 0) return;
-                SyncSlotLocked(i);
-                SyncTableLocked();
-                BumpInvalidateLocked();
-            }
-            else if (_state[i] != TexState.Loading)
-            {
-                return;
-            }
-            if (_urg.Queued[i]) return;
-            if (_busyRetry.Scheduled[i])
-            {
-                _busyRetry.Urgent[i] = true;
-                return;
-            }
-            _urg.Queued[i] = true;
-        }
+            if (cxrs_slots_promote(id.Value, _clk.Clock.NowMs) == 0) return;
         if (!ResourcesReady(out _))
         {
-            lock (_lock) _urg.Queued[i] = false;
+            lock (_lock) cxrs_slots_urgent_done(i);
             return;
         }
-        _urg.UrgentPromotions++;
+        _h->Promotions++;
         Offer(i, fast: false, urgent: true);
     }
 
@@ -395,16 +359,10 @@ internal static unsafe partial class TexRegistry
         {
             if (!Valid(id)) return false;
             if (_name[i] != 0 && !_preview[i]) return true;
-            if (_state[i] == TexState.Failed)
-            {
-                if (cxrs_tex_retry_failed(_tbl, id.Value, _clk.Clock.NowMs) == 0) return false;
-                SyncSlotLocked(i);
-                SyncTableLocked();
-                BumpInvalidateLocked();
-            }
-            resref = _resref[i] ?? "";
+            if (_state[i] == TexState.Failed && cxrs_slots_retry_failed(id.Value, _clk.Clock.NowMs) == 0) return false;
+            resref = _called[i] ?? "";
             gen = _gen[i];
-            rev = cxrs_tex_slot_revision(_tbl, i);
+            rev = _revision[i];
             reqKind = _requestedKind[i];
             cuts = _cuts[i];
         }
@@ -460,12 +418,10 @@ internal static unsafe partial class TexRegistry
                 {
                     if (!CurrentImage(id, rev)) return false;
                     if (_name[i] != 0 && !_preview[i]) return true;
-                    _kind[i] = found;
                     _src.Loc[i] = j.Loc;
                     _src.LooseStamp[i] = stamp;
                     _src.Raw[i] = isRaw;
-                    cxrs_tex_bump_serial(_tbl);
-                    SyncTableLocked();
+                    cxrs_slots_located(i, found, flight: 0);
                 }
 
                 if (j.Loc.Kind == KindNwSync)
@@ -519,22 +475,8 @@ internal static unsafe partial class TexRegistry
 
             lock (_lock)
             {
-                if (!CurrentImage(id, rev) || (_name[i] != 0 && !_preview[i]))
-                {
-                    DropValue(handle);
-                    _graveyard.Enqueue(name);
-                    return Resident(id);
-                }
-                _mean[i] = j.Mean;
-                _meanOk[i] = j.MeanOk;
-                // Upload already read _clamp/_nearest/_mipmap; drop any pending sampler clone wish if unchanged.
-                if (_samplerWish[i] && _clamp[i] == j.Clamp && _nearest[i] == j.Nearest && _mipmap[i] == j.Mip)
-                    _samplerWish[i] = false;
-                cxrs_tex_check_arrival(_tbl, id.Value, rev);
-                _urg.Queued[i] = false;
-                _busyRetry.Scheduled[i] = false;
-                _busyRetry.Urgent[i] = false;
-                _busyRetry.Attempts[i] = 0;
+                if (cxrs_slots_arrive_now(id.Value, rev, name, handle, Axes(j.Clamp, j.Nearest, j.Mip)) == 0) return Resident(id);
+                SetMeanLocked(id, rev, j);
             }
             if (!standInUpload)
             {
@@ -542,7 +484,7 @@ internal static unsafe partial class TexRegistry
                 FileArturo(j);
             }
             Land(id, name, j.Bytes, handle, j.Cov, IsCubeMapTarget(j.BumpyShinyTarget), j.EnvMap, j.CovWhy, j.PltLayers, j.CovHoles, j.CovGraded);
-            _urg.SyncLoads++;
+            _h->SyncLoads++;
             return Resident(id);
         }
         finally { Recycle(j); }
@@ -573,9 +515,7 @@ internal static unsafe partial class TexRegistry
                 lock (_lock)
                 {
                     if (!CurrentImage(j.Id, j.Revision)) return false;
-                    _kind[j.Slot] = found;
-                    cxrs_tex_bump_serial(_tbl);
-                    SyncTableLocked();
+                    cxrs_slots_located(j.Slot, found, flight: 0);
                 }
                 Decode(j, raw);
                 return j.Why == null;
@@ -593,9 +533,7 @@ internal static unsafe partial class TexRegistry
         {
             if (!CurrentImage(id, rev) || (_name[i] != 0 && !_preview[i]) || _state[i] == TexState.Failed)
                 return;
-            _urg.Queued[i] = false;
         }
-        _busyRetry.Attempts[i] = 0;
         Fail(i, why, retry);
     }
 
@@ -616,14 +554,14 @@ internal static unsafe partial class TexRegistry
 
     private static void Offer(int i, bool fast, bool urgent = false)
     {
-        string resref = _resref[i] ?? "";
+        string resref = _called[i] ?? "";
         uint gen, rev;
         TexKind kind;
         bool cuts;
         lock (_lock)
         {
             gen = _gen[i];
-            rev = cxrs_tex_slot_revision(_tbl, i);
+            rev = _revision[i];
             kind = urgent ? _requestedKind[i] : _kind[i];
             cuts = _cuts[i];
         }
@@ -654,8 +592,8 @@ internal static unsafe partial class TexRegistry
             Recycle(j);
             lock (_lock)
             {
-                _urg.Queued[i] = false;
-                if (!urgent) cxrs_tex_set_pend(_tbl, i, PendNone);
+                cxrs_slots_urgent_done(i);
+                if (!urgent) cxrs_slots_set_pend(i, PendNone);
             }
             FailSync(TexId.Make(i, gen), rev, why ?? "no resource", retry: false);
             return;
@@ -680,7 +618,7 @@ internal static unsafe partial class TexRegistry
                 Recycle(j);
                 lock (_lock)
                 {
-                    cxrs_tex_set_pend(_tbl, i, PendWaiting);
+                    cxrs_slots_set_pend(i, PendWaiting);
                     lock (_gate) _waiting.Enqueue(i);
                 }
                 return;
@@ -693,13 +631,10 @@ internal static unsafe partial class TexRegistry
         long stamp = j.Loc.Kind == KindLoose ? LooseStamp(j.Loc.Path) : 0;
         lock (_lock)
         {
-            _kind[i] = found;
             _src.Loc[i] = j.Loc;
             _src.LooseStamp[i] = stamp;
             _src.Raw[i] = isRaw;
-            cxrs_tex_bump_serial(_tbl);
-            cxrs_tex_set_pend(_tbl, i, PendFlight);
-            SyncTableLocked();
+            cxrs_slots_located(i, found, flight: 1);
         }
         StartWorker();
         lock (_gate)
@@ -721,9 +656,7 @@ internal static unsafe partial class TexRegistry
         {
             bool clamp = _clamp[i], nearest = _nearest[i], mip = _mipmap[i];
             TxiSamplerWords(txi, ref clamp, ref nearest, ref mip);
-            if ((_samplerOverrides[i] & SamplerOverrides.Clamp) == 0) _clamp[i] = clamp;
-            if ((_samplerOverrides[i] & SamplerOverrides.Nearest) == 0) _nearest[i] = nearest;
-            if ((_samplerOverrides[i] & SamplerOverrides.Mipmap) == 0) _mipmap[i] = mip;
+            cxrs_slots_txi_words(i, Axes(clamp, nearest, mip));
         }
     }
 
@@ -1076,16 +1009,7 @@ internal static unsafe partial class TexRegistry
             if (!CurrentImage(j.Id, j.Revision) || (_name[i] != 0 && !_preview[i])) return;
             bool clamp = _clamp[i], nearest = _nearest[i], mip = _mipmap[i];
             TxiSamplerWords(txi, ref clamp, ref nearest, ref mip);
-            if ((_samplerOverrides[i] & SamplerOverrides.Clamp) == 0) _clamp[i] = clamp;
-            if ((_samplerOverrides[i] & SamplerOverrides.Nearest) == 0) _nearest[i] = nearest;
-            if ((_samplerOverrides[i] & SamplerOverrides.Mipmap) == 0) _mipmap[i] = mip;
-            if (_txiBlend[i] != blend || _txiDecal[i] != decal)
-            {
-                _txiBlend[i] = blend;
-                _txiDecal[i] = decal;
-                CoverageSerial++;
-                BumpSerialLocked();
-            }
+            cxrs_slots_worker_txi(i, Axes(clamp, nearest, mip), blend, decal ? 1 : 0);
             j.Clamp = _clamp[i];
             j.Nearest = _nearest[i];
             j.Mip = _mipmap[i];
@@ -1512,12 +1436,12 @@ internal static unsafe partial class TexRegistry
         long drainStart = Ticks();
         TexDevice dev = Device;
         int graves;
-        lock (_lock) graves = _graveyard.Count;
+        lock (_lock) graves = _h->Graves;
         ZeroDyingHandles();
         for (; graves > 0; graves--)
         {
             uint dead;
-            lock (_lock) { if (_graveyard.Count == 0) break; dead = _graveyard.Dequeue(); }
+            lock (_lock) { if (_h->Graves == 0) break; dead = cxrs_slots_next_grave(); }
             // The handle went non-resident above, but the frames in flight were submitted holding it.
             dev.Forget(dead);
         }
@@ -1657,7 +1581,7 @@ internal static unsafe partial class TexRegistry
                 continue;
             }
             if (!p.Tail)
-                lock (_lock) if (CurrentImage(p.Id, p.Revision)) { _mean[p.Slot] = p.Mean; _meanOk[p.Slot] = p.MeanOk; }
+                lock (_lock) SetMeanLocked(p.Id, p.Revision, p.Mean, p.MeanOk);
             ulong handle = MintHandle(p.Name, p.Resref);
             if (FramePump.Debug)
                 _log?.Always($"TexRegistry: [gpudebug] minted async \"{p.Resref}\" tex {p.Name} {p.W}x{p.H} levels {p.Mips} handle 0x{handle:x}");
@@ -1672,43 +1596,27 @@ internal static unsafe partial class TexRegistry
     /// A slot that is not resident yet keeps its wish: the upload reads the same columns.</summary>
     private static void ApplySamplerWishes()
     {
-        int limit;
-        lock (_lock) limit = _samplerQ.Count;
-        for (int step = 0; step < limit; step++)
+        int left;
+        lock (_lock) left = _h->Sampler;
+        while (left > 0)
         {
-            int i;
-            uint name;
-            bool clamp, nearest, mip;
-            lock (_lock)
-            {
-                if (_samplerQ.Count == 0) break;
-                i = _samplerQ.Dequeue();
-                if (!_samplerWish[i] || _state[i] == TexState.Free) continue;
-                if (_state[i] == TexState.Idle || cxrs_tex_slot_refs(_tbl, i) <= 0) continue;
-                name = _name[i];
-                if (name == 0) continue;       // not uploaded yet; Upload reads _clamp/_nearest/_mipmap itself
-                clamp = _clamp[i]; nearest = _nearest[i]; mip = _mipmap[i];
-                _samplerWish[i] = false;
-            }
+            SlotWish w;
+            lock (_lock) if (cxrs_slots_next_wish(&left, &w) == 0) return;
+            int i = w.Slot;
             uint target = Device.NewName();
             if (target == 0)
             {
-                if (LoudOnce("clone")) _log?.Always($"TexRegistry: the sampler change on \"{_resref[i]}\" could not copy the texture -- it keeps the state it was minted with");
+                if (LoudOnce("clone")) _log?.Always($"TexRegistry: the sampler change on \"{NameAt(i)}\" could not copy the texture -- it keeps the state it was minted with");
                 continue;
             }
-            if (!Device.Clone(name, target, clamp, nearest, mip))
+            if (!Device.Clone(w.Name, target, (w.Sampler & SamplerAxes.Clamp) != 0, (w.Sampler & SamplerAxes.Nearest) != 0, (w.Sampler & SamplerAxes.Mipmap) != 0))
             {
-                if (Device.Has(name))
-                    lock (_lock)
-                        if (_state[i] != TexState.Free && _name[i] == name && !_samplerWish[i])
-                        {
-                            _samplerWish[i] = true;
-                            if (_state[i] == TexState.Resident && cxrs_tex_slot_refs(_tbl, i) > 0) _samplerQ.Enqueue(i);
-                        }
+                if (Device.Has(w.Name))
+                    lock (_lock) cxrs_slots_wish_again(i, w.Name);
                 continue;
             }
-            ulong fresh = MintHandle(target, _resref[i] ?? "");
-            lock (_lock) if (!PublishClone(i, name, target, fresh)) continue;
+            ulong fresh = MintHandle(target, NameAt(i) ?? "");
+            lock (_lock) if (!PublishClone(i, w.Name, target, fresh)) continue;
             lock (_gate) _reminted.Enqueue(i);
         }
     }
@@ -1716,16 +1624,11 @@ internal static unsafe partial class TexRegistry
     /// <summary>Moves slot <paramref name="i"/> from <paramref name="name"/> to its sampler copy, unless a reset or
     /// the last release reached the slot while the copy was made: then the copy is freed. Caller holds <see cref="_lock"/>.</summary>
     private static bool PublishClone(int i, uint name, uint target, ulong fresh)
-    {
-        if (cxrs_tex_publish_clone(_tbl, i, _name[i] == name ? 1 : 0, fresh != 0 ? 1 : 0) == 0)
-        { DropValue(fresh); _graveyard.Enqueue(target); return false; }
-        ulong oldH = _handle[i] != 0 ? _handle[i] : Device.HandleOf(name);
-        if (oldH != 0) _dyingHandles.Enqueue(oldH);
-        _graveyard.Enqueue(name);
-        _name[i] = target; _handle[i] = fresh;
-        _samplerDone++; SyncTableLocked(); BumpInvalidateLocked(); if (fresh != 0) _mints++;
-        return true;
-    }
+        => cxrs_slots_take_copy(i, name, target, fresh, _handle[i] == 0 && _name[i] == name ? Device.HandleOf(name) : 0) != 0;
+
+    private static void SetMeanLocked(TexId id, uint revision, Job j) => SetMeanLocked(id, revision, j.Mean, j.MeanOk);
+    private static void SetMeanLocked(TexId id, uint revision, System.Numerics.Vector3 mean, bool ok)
+        => cxrs_slots_set_mean(id.Value, revision, ok ? &mean : null);
 
     /// <summary>The anisotropy every linear mipmapped texture gets: the player's <c>post.aniso</c> level, bound at
     /// launch because a sampler is minted with its texture. Sampler creation clamps it to the device's ceiling.</summary>
@@ -1734,7 +1637,7 @@ internal static unsafe partial class TexRegistry
     /// <summary>Is this the image the slot still wants: the same tenant, and no reset since the job read it? A
     /// <see cref="TexId"/> outlives several images when a server's texture override changes its file. Caller holds <see cref="_lock"/>.</summary>
     private static bool CurrentImage(TexId id, uint revision)
-        => cxrs_tex_current_image(_tbl, id.Value, revision) != 0;
+        => Valid(id) && _revision[id.Index] == revision;
 
     /// <summary>One finished job, uploaded (over the transfer lane with <paramref name="useAsync"/>, when eligible) and published,
     /// at the frame's own point.</summary>
@@ -1762,7 +1665,7 @@ internal static unsafe partial class TexRegistry
                 }
                 if (parked)
                 {
-                    if (!j.Tail) lock (_lock) if (CurrentImage(id, j.Revision)) { _mean[i] = j.Mean; _meanOk[i] = j.MeanOk; }
+                    if (!j.Tail) lock (_lock) SetMeanLocked(id, j.Revision, j);
                     ulong parkedHandle = MintHandle(dst, j.Resref);
                     Publish(new Landed(id, j.Revision, dst, parkedHandle, j.Bytes, j.Cov, j.BumpyShinyTarget, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded));
                     return;
@@ -1776,7 +1679,7 @@ internal static unsafe partial class TexRegistry
         }
         uint name = Device.Upload(j, out string? why);
         if (name == 0) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, why ?? "the driver refused the upload", Retry: true)); return; }
-        if (!j.Tail) lock (_lock) if (CurrentImage(id, j.Revision)) { _mean[i] = j.Mean; _meanOk[i] = j.MeanOk; }
+        if (!j.Tail) lock (_lock) SetMeanLocked(id, j.Revision, j);
         FileCycle(j);
         FileArturo(j);
         ulong handle = MintHandle(name, j.Resref);
@@ -1804,112 +1707,39 @@ internal static unsafe partial class TexRegistry
     {
         TexId id = l.Id;
         if ((uint)id.Index >= MaxSlots) return;
-        bool wasUrgent;
-        lock (_lock)
-        {
-            if (cxrs_tex_check_arrival(_tbl, id.Value, l.Revision) == 0)
-            {
-                DropValue(l.Handle);
-                if (l.Name != 0) _graveyard.Enqueue(l.Name);
-                return;
-            }
-            if ((_name[id.Index] != 0 && !_preview[id.Index]) || (l.Why != null && _state[id.Index] == TexState.Failed))
-            {
-                DropValue(l.Handle);
-                if (l.Name != 0) _graveyard.Enqueue(l.Name);
-                return;
-            }
-            wasUrgent = _urg.Queued[id.Index];
-            if (!l.Preview) _urg.Queued[id.Index] = false;
-        }
+        SlotArrival what;
+        lock (_lock) what = cxrs_slots_arrive(id.Value, l.Revision, l.Name, l.Handle, l.Why != null ? 1 : 0, l.Preview ? 1 : 0);
+        if (what == SlotArrival.Stale) return;
         if (l.Why != null)
         {
-            if (l.AutoRetry && ScheduleBusyRetry(id, l.Revision, wasUrgent)) return;
-            lock (_lock)
-            {
-                _busyRetry.Scheduled[id.Index] = false;
-                _busyRetry.Urgent[id.Index] = false;
-                _busyRetry.Attempts[id.Index] = 0;
-            }
+            // A store that was locked: the slot goes on loading, and is offered again in a while.
+            if (l.AutoRetry)
+                lock (_lock) if (cxrs_slots_wait_busy(id.Value, l.Revision, what == SlotArrival.FileUrgent ? 1 : 0, _clk.Clock.NowMs) != 0) return;
             Fail(id.Index, l.Why, l.Retry);
+            return;
         }
-        else if (l.Preview)
+        lock (_lock) cxrs_slots_end_busy(id.Index);
+        if (l.Preview)
         {
-            lock (_lock)
-            {
-                _busyRetry.Scheduled[id.Index] = false;
-                _busyRetry.Urgent[id.Index] = false;
-                _busyRetry.Attempts[id.Index] = 0;
-            }
             LandPreview(id, l.Name, l.Handle, l.Cov, l.Holes, l.Graded);
-            if (!_urg.Queued[id.Index]) Enqueue(id.Index);
+            if (!_urgentQueued[id.Index]) Enqueue(id.Index);
         }
-        else
-        {
-            lock (_lock)
-            {
-                _busyRetry.Scheduled[id.Index] = false;
-                _busyRetry.Urgent[id.Index] = false;
-                _busyRetry.Attempts[id.Index] = 0;
-            }
-            Land(id, l.Name, l.Bytes, l.Handle, l.Cov, IsCubeMapTarget(l.BumpyShinyTarget), l.EnvMap, l.CovWhy, l.PltLayers, l.Holes, l.Graded);
-        }
-    }
-
-    /// <summary>Defer a transient NWSync/upload failure for automatic re-enqueue in <see cref="Tick"/> while keeping
-    /// the slot in <see cref="TexState.Loading"/>, up to <see cref="MaxBusyRetries"/> attempts. Deduplicates
-    /// overlapping arrivals so concurrent normal + urgent failures never burn multiple attempts.</summary>
-    private static bool ScheduleBusyRetry(TexId id, uint revision, bool urgent)
-    {
-        int i = id.Index;
-        byte attempts;
-        lock (_lock)
-        {
-            if (!CurrentImage(id, revision) || _state[i] != TexState.Loading) return false;
-            if (_busyRetry.Scheduled[i])
-            {
-                if (urgent) _busyRetry.Urgent[i] = true;
-                cxrs_tex_set_pend(_tbl, i, PendNone);
-                return true;
-            }
-            attempts = _busyRetry.Attempts[i];
-            if (attempts >= MaxBusyRetries) return false;
-            attempts++;
-            _busyRetry.Attempts[i] = attempts;
-            _busyRetry.Scheduled[i] = true;
-            _busyRetry.Urgent[i] = urgent;
-            cxrs_tex_set_pend(_tbl, i, PendNone);
-        }
-        _busyRetry.Pending.Add(new BusyRetryEntry { Id = id, Revision = revision, DueMs = _clk.Clock.NowMs + BusyRetryDelayMs * attempts });
-        return true;
+        else Land(id, l.Name, l.Bytes, l.Handle, l.Cov, IsCubeMapTarget(l.BumpyShinyTarget), l.EnvMap, l.CovWhy, l.PltLayers, l.Holes, l.Graded);
     }
 
     /// <summary>Re-enqueue any transient busy retries whose backoff has elapsed. Game thread.</summary>
     private static void DrainBusyRetries()
     {
-        List<BusyRetryEntry> list = _busyRetry.Pending;
-        if (list.Count == 0) return;
+        int at;
+        lock (_lock) at = cxrs_slots_busy_waiting();
+        if (at == 0) return;
         long now = _clk.Clock.NowMs;
-        for (int k = list.Count - 1; k >= 0; k--)
+        while (at > 0)
         {
-            BusyRetryEntry e = list[k];
-            if (now < e.DueMs) continue;
-            int last = list.Count - 1;
-            list[k] = list[last];
-            list.RemoveAt(last);
-            int idx = e.Id.Index;
-            bool stillLoading, wasUrgent;
-            lock (_lock)
-            {
-                _busyRetry.Scheduled[idx] = false;
-                wasUrgent = _busyRetry.Urgent[idx];
-                _busyRetry.Urgent[idx] = false;
-                stillLoading = CurrentImage(e.Id, e.Revision) && _state[idx] == TexState.Loading;
-                if (!stillLoading) _busyRetry.Attempts[idx] = 0;
-            }
-            if (!stillLoading) continue;
-            if (wasUrgent) PromoteUrgent(e.Id);
-            else Enqueue(idx, priority: false);
+            SlotBusyDue due;
+            lock (_lock) if (cxrs_slots_next_busy(&at, now, &due) == 0) return;
+            if (due.Urgent != 0) PromoteUrgent(due.Id);
+            else Enqueue(due.Id.Index, priority: false);
         }
     }
 
@@ -1928,7 +1758,7 @@ internal static unsafe partial class TexRegistry
         {
             int r;
             lock (_gate) { if (_reminted.Count == 0) break; r = _reminted.Dequeue(); }
-            lock (_lock) MarkDependents(r);
+            lock (_lock) cxrs_slots_tell(r);
         }
         FileLanded();
         DrainBusyRetries();
@@ -1940,12 +1770,13 @@ internal static unsafe partial class TexRegistry
             lock (_gate) { if (_pending >= MaxPending || _waiting.Count == 0) break; i = _waiting.Dequeue(); }
             lock (_lock)
             {
-                if (cxrs_tex_get_pend(_tbl, i) != PendWaiting) continue;   // released and re-acquired, or retired, while it waited
-                cxrs_tex_set_pend(_tbl, i, PendNone);
+                if (_pend[i] != PendWaiting) continue;   // released and re-acquired, or retired, while it waited
+                cxrs_slots_set_pend(i, PendNone);
             }
             Enqueue(i);
         }
         EvictPastBudget();
+        SayLostDependents();
     }
 
     /// <summary>The <c>texcov:</c> note, once per load, for every texture the cutout test will NOT reach: an
@@ -1958,7 +1789,7 @@ internal static unsafe partial class TexRegistry
         int i = id.Index;
         if ((uint)i >= MaxSlots) return;
         string env = envMap ? " -- env-mapped (.txi envmaptexture): its alpha is REFLECTIVITY, never coverage" : "";
-        _log?.Info($"texcov: \"{_resref[i] ?? ""}\" {covWhy ?? $"no route recorded -> {cov}"}{env}");
+        _log?.Info($"texcov: \"{_called[i] ?? ""}\" {covWhy ?? $"no route recorded -> {cov}"}{env}");
     }
 
     /// <summary>A texture arrived: the slot takes its name and the handle the bracket minted for it, and every
@@ -1972,38 +1803,11 @@ internal static unsafe partial class TexRegistry
         TexNote(id, cov, envMap, covWhy);
         lock (_lock)
         {
-            NativeLand o = default;
-            cxrs_tex_land(_tbl, id.Value, bytes, handle != 0 ? 1 : 0, &o);
-            if (o.RejectDup != 0) { _graveyard.Enqueue(name); DropValue(handle); return; }   // a second upload for one slot: keep the first
-            if (o.Accepted == 0) return;
-            int i = o.Slot;
-            if (o.ReplacedPreview != 0)
+            var image = new SlotImage
             {
-                if (_handle[i] != 0) { _dyingHandles.Enqueue(_handle[i]); _handle[i] = 0; }
-                if (_name[i] != 0) { _graveyard.Enqueue(_name[i]); _name[i] = 0; }
-            }
-            MaskSettled(i);
-            StreamMaskLandedLocked(i, id, o.ReplacedPreview != 0, cov, envMap);
-            bool covMoved = _cov[i] != cov || _bumpyShiny[i] != bumpyShiny || _envMap[i] != envMap || _pltLayers[i] != pltLayers;
-            _holes[i] = holes;
-            _graded[i] = graded;
-            _cov[i] = cov;
-            _pltLayers[i] = pltLayers;
-            _bumpyShiny[i] = bumpyShiny;
-            if (bumpyShiny) _bumpyShinySeen++;
-            _envMap[i] = envMap;
-            if (envMap) _envMapSeen++;
-            if (covMoved) NoteCovChangedLocked(i);
-            if (cov == TexCoverage.Unknown) _covUnknown++;
-            _name[i] = name;
-            if (o.BecameResident != 0) { _handle[i] = handle; if (handle != 0) _mints++; }
-            else { DropValue(handle); _handle[i] = 0; }
-            _preview[i] = false;
-            _urg.Queued[i] = false;
-            SyncSlotLocked(i);
-            SyncTableLocked();
-            _uploads++;
-            MarkDependents(i);
+                Name = name, Handle = handle, Bytes = bytes, Cov = cov, Bumpy = bumpyShiny, EnvMap = envMap, PltLayers = pltLayers, Holes = holes, Graded = graded,
+            };
+            cxrs_slots_land(id.Value, &image);
         }
     }
 
@@ -2017,7 +1821,7 @@ internal static unsafe partial class TexRegistry
         lock (_lock)
         {
             if (!Valid(id)) return;
-            rev = cxrs_tex_slot_revision(_tbl, id.Index);
+            rev = _revision[id.Index];
         }
         lock (_gate) _landed.Enqueue(new Landed(id, rev, name, handle, bytes, cov, null, false, null, Preview: preview, Holes: holes, Graded: graded));
     }
@@ -2034,41 +1838,9 @@ internal static unsafe partial class TexRegistry
     {
         lock (_lock)
         {
-            NativePreview o = default;
-            cxrs_tex_land_preview(_tbl, id.Value, handle != 0 ? 1 : 0, &o);
-            if (o.Accepted == 0)
-            {
-                if (o.DropNewName != 0) _graveyard.Enqueue(name);
-                if (o.DropNewHandle != 0) DropValue(handle);
-                return;
-            }
-            int i = o.Slot;
-            if (o.DropNewHandle != 0) { DropValue(handle); handle = 0; }
-            _name[i] = name;
-            // Keep _maskWatch[i] armed until full Land() replaces the preview so both transitions restage casters.
-            if (_maskWatch[i]) _maskLanded.Landed = true;
-            StreamMaskPreviewLocked(i, id, cov);
-            _handle[i] = o.KeptHandle != 0 ? handle : 0;
-            _preview[i] = true;
-            if (_cov[i] == TexCoverage.Unknown && cov != TexCoverage.Unknown)
-            {
-                _holes[i] = holes; _graded[i] = graded; _cov[i] = cov;
-                NoteCovChangedLocked(i);
-            }
-            SyncSlotLocked(i);
-            SyncTableLocked();
-            if (o.KeptHandle != 0 && handle != 0) _mints++;
-            _previews++;
-            MarkDependents(i);
+            var image = new SlotImage { Name = name, Handle = handle, Cov = cov, Holes = holes, Graded = graded };
+            cxrs_slots_land_preview(id.Value, &image);
         }
-    }
-
-    /// <summary>A minted handle no slot keeps: queued for the bracket, which makes it non-resident and zeroes it
-    /// out of the records. Caller holds <see cref="_lock"/>.</summary>
-    private static void DropValue(ulong handle)
-    {
-        if (handle == 0) return;
-        _dyingHandles.Enqueue(handle);
     }
 
     /// <summary>The load failed. Loud once per resref, counted after that, and the slot keeps the white
@@ -2079,20 +1851,9 @@ internal static unsafe partial class TexRegistry
         string name; TexKind kind;
         lock (_lock)
         {
-            NativeFail o = default;
-            bool hadPreview = _preview[i];
-            cxrs_tex_fail(_tbl, i, retry ? _clk.Clock.NowMs + RetryMs : 0, &o);
-            _urg.Queued[i] = false;
-            _busyRetry.Scheduled[i] = false;
-            _busyRetry.Urgent[i] = false;
-            _busyRetry.Attempts[i] = 0;
-            _failed++;
-            MaskSettled(i);
-            StreamMaskFailedLocked(i, TexId.Make(i, _gen[i]), hadPreview);
-            name = _resref[i] ?? "?"; kind = _kind[i];
-            MarkDependents(i);
-            if (o.Retired != 0) CleanupRetiredSlotLocked(i, queueResources: true);
-            else { SyncSlotLocked(i); SyncTableLocked(); }
+            name = NameAt(i) ?? "?"; kind = _kind[i];
+            cxrs_slots_fail(i, retry ? _clk.Clock.NowMs + RetryMs : 0);
+            SweepLocked();
         }
         if (_log is { } log && LoadFailedOnce(name))
             log.Always($"TexRegistry: \"{name}\" ({kind}) did not load -- {why}. "
@@ -2112,18 +1873,6 @@ internal static unsafe partial class TexRegistry
         return Device.HandleOf(name);
     }
 
-    /// <summary>Release a slot's handle. Caller holds <see cref="_lock"/>, on any thread: no GL here, because
-    /// residency is per context and the game thread has the ENGINE's current. The value is queued for
-    /// <see cref="ZeroDyingHandles"/>, which makes it non-resident in Alloy's context and zeroes the records' copies.</summary>
-    private static void DropHandle(int i)
-    {
-        bool dropped = cxrs_tex_drop_handle(_tbl, i) != 0;
-        if (_handle[i] == 0 && !dropped) return;
-        if (_handle[i] != 0) { _dyingHandles.Enqueue(_handle[i]); _handle[i] = 0; }
-        SyncTableLocked();
-        BumpInvalidateLocked();
-    }
-
     // ---- budget ----
 
     /// <summary>ADR 0023's budget: the period's shared texture budget, which <see cref="TexBudget.BeginPeriod"/>
@@ -2131,7 +1880,9 @@ internal static unsafe partial class TexRegistry
     internal static long BudgetBytes() => TexBudget.Bytes;
 
     /// <summary>The bytes the world textures hold on the device, resident and idle.</summary>
-    internal static long HeldBytes { get { lock (_lock) return cxrs_tex_resident_bytes(_tbl) + cxrs_tex_idle_bytes(_tbl); } }
+    private static long HeldLocked() => _h->ResidentBytes + _h->IdleBytes;
+    /// <inheritdoc cref="HeldLocked"/>
+    internal static long HeldBytes { get { lock (_lock) return HeldLocked(); } }
 
     /// <summary>References counted by <see cref="Tally"/> since the last <see cref="TakeSoleBytes"/>, and the slots they name.</summary>
     private sealed class TallyState
@@ -2160,7 +1911,7 @@ internal static unsafe partial class TexRegistry
             for (int k = 0; k < _tally.N; k++)
             {
                 int i = _tally.Slots[k];
-                if (cxrs_tex_slot_refs(_tbl, i) == _tally.Refs[i]) sum += cxrs_tex_slot_bytes(_tbl, i);
+                if (_refs[i] == _tally.Refs[i]) sum += _bytes[i];
                 _tally.Refs[i] = 0;
             }
         _tally.N = 0;
@@ -2189,14 +1940,15 @@ internal static unsafe partial class TexRegistry
     /// oldest first, until it fits the budget. Game thread, where every upload is seated.</summary>
     internal static void RefusedForRoom(long bytes)
     {
-        long room = BudgetBytes() - bytes;
-        lock (_lock)
-        {
-            int head;
-            while ((head = cxrs_tex_idle_head(_tbl)) >= 0
-                   && cxrs_tex_resident_bytes(_tbl) + cxrs_tex_idle_bytes(_tbl) > room)
-                Retire(head);
-        }
+        lock (_lock) TrimLocked(BudgetBytes() - bytes);
+    }
+
+    /// <summary>Retires idle textures, oldest first, until what is held fits <paramref name="bytes"/> or none is left.</summary>
+    private static void TrimLocked(long bytes)
+    {
+        if (_h->IdleHead < 0 || HeldLocked() <= bytes) return;
+        cxrs_slots_trim(bytes);
+        SweepLocked();
     }
 
     /// <summary>Every idle texture let go now, oldest first, whatever the budget: the bytes that freed. Game thread;
@@ -2205,10 +1957,9 @@ internal static unsafe partial class TexRegistry
     {
         lock (_lock)
         {
-            long before = cxrs_tex_idle_bytes(_tbl);
-            int head;
-            while ((head = cxrs_tex_idle_head(_tbl)) >= 0) Retire(head);
-            return before - cxrs_tex_idle_bytes(_tbl);
+            long freed = cxrs_slots_trim_idle();
+            SweepLocked();
+            return freed;
         }
     }
 
@@ -2222,16 +1973,13 @@ internal static unsafe partial class TexRegistry
         {
             lock (_lock)
             {
-                int head;
-                while ((head = cxrs_tex_idle_head(_tbl)) >= 0
-                       && cxrs_tex_resident_bytes(_tbl) + cxrs_tex_idle_bytes(_tbl) > budget)
-                    Retire(head);
-                if (cxrs_tex_resident_bytes(_tbl) + cxrs_tex_idle_bytes(_tbl) <= budget) { TexBudget.NoteOver(0); return; }
+                TrimLocked(budget);
+                if (HeldLocked() <= budget) { TexBudget.NoteOver(0); return; }
             }
             if (!(_stand.EvictModel?.Invoke() ?? ModelCache.EvictLeastRecent())) break;
             TexBudget.CountEvicted();
         }
-        lock (_lock) TexBudget.NoteOver(cxrs_tex_resident_bytes(_tbl) + cxrs_tex_idle_bytes(_tbl) - budget);
+        lock (_lock) TexBudget.NoteOver(HeldLocked() - budget);
     }
 
     /// <summary>Terminal per session (<c>docs/owned-resource-lifetimes.md</c>): every name and handle this
@@ -2242,13 +1990,6 @@ internal static unsafe partial class TexRegistry
     {
         lock (_lock)
         {
-            // Ahead of the clear: the ripples' own textures are forgotten here, so the retires below cannot
-            // queue a dead device's names into a graveyard this frame has already emptied.
-            _graveyard.Clear();
-            // Nothing to zero in the records either: the device that owned them is gone, and the renderer's
-            // own loss path rebuilds its tables. The queue is DROPPED rather than drained, so a handle value
-            // the next device mints cannot be matched by a stale entry from the old one.
-            _dyingHandles.Clear();
             lock (_gate)
             {
                 _async.Pending.Clear();
@@ -2259,28 +2000,13 @@ internal static unsafe partial class TexRegistry
                 // Tick would take it and leave the slot Resident on a dead name, its reload called off.
                 _landed.Clear();
             }
-            int high = cxrs_tex_high(_tbl);
-            for (int i = 1; i < high; i++)
-            {
-                NativeContextLost o = default;
-                cxrs_tex_context_lost_slot(_tbl, i, &o);
-                if (o.Touched == 0) continue;
-                if (o.Retired != 0) { CleanupRetiredSlotLocked(i, queueResources: false); continue; }
-                _handle[i] = 0;
-                _name[i] = 0;
-                _preview[i] = false;
-                _urg.Queued[i] = false;
-                SyncSlotLocked(i);
-                SyncTableLocked();
-                BumpInvalidateLocked();
-                // _cov is NOT cleared: it is a property of the content, the reload derives the same verdict,
-                // and clearing it would make every draw re-classify as blended for the frames in between.
-                if (o.Reloaded != 0)
-                {
-                    lock (_gate) _waiting.Enqueue(i);   // lock order is always _lock -> _gate, never the reverse
-                    _reloads++;
-                }
-            }
+            // Forgotten, not buried: a queued name or handle of the lost device must not meet one the next device makes.
+            var again = new int[MaxSlots];
+            int n;
+            fixed (int* p = again) n = cxrs_slots_context_lost(p, again.Length);
+            SweepLocked();
+            lock (_gate)
+                for (int k = 0; k < n; k++) _waiting.Enqueue(again[k]);
         }
     }
 }

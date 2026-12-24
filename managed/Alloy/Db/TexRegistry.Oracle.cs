@@ -83,43 +83,26 @@ internal static unsafe partial class TexRegistry
         /// <summary>The table, every column and every queue put aside and emptied, to go back at the end.</summary>
         private void Borrow()
         {
-            IntPtr was = cxrs_tex_table_clone(_tbl), fresh = cxrs_tex_table_new();
-            cxrs_tex_table_restore(_tbl, fresh);
-            cxrs_tex_table_free(fresh);
-            _back.Add(() => { cxrs_tex_table_restore(_tbl, was); cxrs_tex_table_free(was); SyncTableLocked(); });
-            Aside(_gen); Aside(_state); Aside(_kind); Aside(_requestedKind); Aside(_name); Aside(_handle); Aside(_resref);
-            Aside(_cov); Aside(_holes); Aside(_graded); Aside(_pltLayers); Aside(_mean); Aside(_meanOk); Aside(_bumpyShiny); Aside(_envMap);
-            Aside(_clamp); Aside(_nearest); Aside(_mipmap); Aside(_samplerWish); Aside(_samplerOverrides); Aside(_cuts); Aside(_preview);
-            Aside(_resetSource); Aside(_maskWatch); Aside(_streamMask.Watch); Aside(_txiBlend); Aside(_txiDecal); Aside(_cycle); Aside(_artState.Slots);
-            Aside(_busyRetry.Attempts); Aside(_busyRetry.Scheduled); Aside(_busyRetry.Urgent); Aside(_urg.Queued);
-            Aside(_src.Loc); Aside(_src.LooseStamp); Aside(_src.Raw); Aside(_tally.Refs); Aside(_depHead);
-            Array.Fill(_depHead, -1);
+            var slots = new SlotsAside();
+            _back.Add(slots.Dispose);
+            Aside(_tally.Refs);
             Aside(_in); Aside(_out); Aside(_inFast); Aside(_outFast); Aside(_urg.In); Aside(_urg.Out); Aside(_waiting); Aside(_landed);
-            Aside(_reminted); Aside(_samplerQ); Aside(_graveyard); Aside(_dyingHandles);
-            Aside(_busyRetry.Pending); Aside(_cycling); Aside(_covState.Slots); Aside(_streamMask.Changed);
-            Aside(_resetNames); Aside(_covState.Dedup); Aside(_streamMask.Dedup); Aside(_depDedup.Seen); Aside(_loudOnce);
+            Aside(_reminted); Aside(_resetNames); Aside(_loudOnce);
             var cubes = new Dictionary<string, bool>(_cubeCache.ByName);
             _cubeCache.ByName.Clear();
             _back.Add(() => { _cubeCache.ByName.Clear(); foreach ((string k, bool v) in cubes) _cubeCache.ByName[k] = v; });
-            DepDedupState d = _depDedup;
-            (int[] Part, int[] Next, int Free, int Used) deps = (d.Part, d.Next, d.Free, d.Used);
-            (d.Part, d.Next, d.Free, d.Used) = (new int[InitialDeps], new int[InitialDeps], -1, 0);
-            _back.Add(() => (d.Part, d.Next, d.Free, d.Used) = deps);
             var pending = new Dictionary<uint, AsyncPendingTex>(_async.Pending);
             _async.Pending.Clear();
             (uint Tag, int Count) lane = (_async.NextTag, _async.Count);
             (_async.NextTag, _async.Count) = (1, 0);
             _back.Add(() => { _async.Pending.Clear(); foreach ((uint k, AsyncPendingTex v) in pending) _async.Pending[k] = v; (_async.NextTag, _async.Count) = lane; });
-            (int P, int F, int U, long O, long Of, long Ou, bool Y, bool Yf, bool C, bool M) flow =
-                (_pending, _fastPending, _urg.Pending, _outState.Bytes, _outFastState.Bytes, _urg.OutBytes, _outState.Yielded, _outFastState.Yielded, _covState.Full, _maskLanded.Landed);
-            (_pending, _fastPending, _urg.Pending, _outState.Bytes, _outFastState.Bytes, _urg.OutBytes, _outState.Yielded, _outFastState.Yielded, _covState.Full, _maskLanded.Landed) = default((int, int, int, long, long, long, bool, bool, bool, bool));
-            _back.Add(() => (_pending, _fastPending, _urg.Pending, _outState.Bytes, _outFastState.Bytes, _urg.OutBytes, _outState.Yielded, _outFastState.Yielded, _covState.Full, _maskLanded.Landed) = flow);
-            var counters = (_acquires, _hits, _uploads, _failed, _evicted, _reloads, _marks, _full, _mints, _previews, _samplerAsks, _samplerDone,
-                            _covUnknown, _bumpyShinySeen, _envMapSeen, _depOverflow, _depRefused, _handlesDropped, _urg.UrgentPromotions, _urg.SyncLoads, _cycleSteps, _cycleLast);
+            (int P, int F, int U, long O, long Of, long Ou, bool Y, bool Yf) flow =
+                (_pending, _fastPending, _urg.Pending, _outState.Bytes, _outFastState.Bytes, _urg.OutBytes, _outState.Yielded, _outFastState.Yielded);
+            (_pending, _fastPending, _urg.Pending, _outState.Bytes, _outFastState.Bytes, _urg.OutBytes, _outState.Yielded, _outFastState.Yielded) = default((int, int, int, long, long, long, bool, bool));
+            _back.Add(() => (_pending, _fastPending, _urg.Pending, _outState.Bytes, _outFastState.Bytes, _urg.OutBytes, _outState.Yielded, _outFastState.Yielded) = flow);
+            (long Steps, long Last) cycles = (_cycleSteps, _cycleLast);
             _cycleLast = 0;
-            _back.Add(() => (_acquires, _hits, _uploads, _failed, _evicted, _reloads, _marks, _full, _mints, _previews, _samplerAsks, _samplerDone,
-                             _covUnknown, _bumpyShinySeen, _envMapSeen, _depOverflow, _depRefused, _handlesDropped, _urg.UrgentPromotions, _urg.SyncLoads, _cycleSteps, _cycleLast) = counters);
-            lock (_lock) SyncTableLocked();
+            _back.Add(() => (_cycleSteps, _cycleLast) = cycles);
             _counted = Counts();
         }
 
@@ -230,8 +213,7 @@ internal static unsafe partial class TexRegistry
         internal string Slots(StringBuilder? said)
         {
             var moved = new List<string>();
-            int high = cxrs_tex_high(_tbl);
-            for (int i = 1; i < high; i++)
+            for (int i = 1; i < _h->High; i++)
             {
                 string now = Slot(i);
                 if (_slots.TryGetValue(i, out string? was) && was == now) continue;
@@ -247,30 +229,30 @@ internal static unsafe partial class TexRegistry
             var s = new StringBuilder();
             TexState st = _state[i];
             s.Append(CultureInfo.InvariantCulture, $"{i}.{_gen[i]} {st}");
-            if ((byte)st != cxrs_tex_slot_state(_tbl, i) || _gen[i] != cxrs_tex_slot_gen(_tbl, i)) s.Append(" MIRROR DISAGREES");
+            if (cxrs_slots_agrees(i) == 0) s.Append(" MIRROR DISAGREES");
             void If(bool on, string what) { if (on) s.Append(' ').Append(what); }
             if (st != TexState.Free)
             {
-                s.Append(CultureInfo.InvariantCulture, $" \"{_resref[i]}\" {_requestedKind[i]}>{_kind[i]} refs {cxrs_tex_slot_refs(_tbl, i)} pend {cxrs_tex_get_pend(_tbl, i)} rev {cxrs_tex_slot_revision(_tbl, i)} bytes {cxrs_tex_slot_bytes(_tbl, i)}");
+                s.Append(CultureInfo.InvariantCulture, $" \"{NameAt(i)}\" {_requestedKind[i]}>{_kind[i]} refs {_refs[i]} pend {_pend[i]} rev {_revision[i]} bytes {_bytes[i]}");
                 If(_name[i] != 0, $"name {_name[i]}");
                 If(_handle[i] != 0, Handle(_handle[i]));
                 If(_preview[i], "preview");
-                If(cxrs_tex_slot_detached(_tbl, i) != 0, "detached");
+                If(_detached[i], "detached");
                 If(_cov[i] != TexCoverage.Unknown, $"{_cov[i]} {_holes[i]}/{_graded[i]}");
                 If(_pltLayers[i] != 0, $"layers {_pltLayers[i]:x}");
-                If(_meanOk[i], $"mean {F(_mean[i].X)}");
+                If(_meanOk[i], $"mean {F(_meanR[i])}");
                 If(_bumpyShiny[i], "bumpy"); If(_envMap[i], "env"); If(_cuts[i], "cuts");
                 If(_clamp[i], "clamp"); If(_nearest[i], "nearest"); If(!_mipmap[i], "nomip"); If(_samplerWish[i], "wish");
-                If(_samplerOverrides[i] != 0, $"set {(byte)_samplerOverrides[i]}");
+                If(_view.Overrides[i] != 0, $"set {(byte)_view.Overrides[i]}");
                 If(_txiBlend[i] != 0, $"blend {_txiBlend[i]}"); If(_txiDecal[i], "decal");
-                If(_resetSource[i], "reset"); If(_maskWatch[i], "watched"); If(_streamMask.Watch[i] != 0, $"stream {_streamMask.Watch[i]}");
-                If(_cycle[i] != null, $"cell {_cycle[i]?.Frame}");
+                If(_resetSource[i], "reset"); If(_maskWatch[i], "watched"); If(_streamWatch[i] != 0, $"stream {_streamWatch[i]}");
+                If(_flipbook[i], $"cell {FlipbookAt(i).Frame}");
                 If(!_src.Loc[i].IsNull, $"from {_src.Loc[i].Kind}:{_src.Loc[i].ResType}:{_src.Loc[i].TableId}");
             }
-            If(_urg.Queued[i], "urgent");
-            If(_busyRetry.Attempts[i] != 0, $"tries {_busyRetry.Attempts[i]}"); If(_busyRetry.Scheduled[i], "scheduled"); If(_busyRetry.Urgent[i], "scheduled-urgent");
+            If(_urgentQueued[i], "urgent");
+            If(_view.Attempts[i] != 0, $"tries {_view.Attempts[i]}"); If(_busy[i], "scheduled"); If(_busyUrgent[i], "scheduled-urgent");
             var deps = new List<string>();
-            for (int e = _depHead[i]; e >= 0; e = _depDedup.Next[e]) deps.Add(_depDedup.Part[e].ToString(CultureInfo.InvariantCulture));
+            foreach (uint part in WaitFor(i)) deps.Add(part.ToString(CultureInfo.InvariantCulture));
             If(deps.Count > 0, $"parts {List(deps)}");
             return s.ToString();
         }
@@ -280,8 +262,8 @@ internal static unsafe partial class TexRegistry
         internal string Books()
         {
             var b = new StringBuilder();
-            b.Append(CultureInfo.InvariantCulture, $"live {cxrs_tex_live(_tbl)} high {cxrs_tex_high(_tbl)} idle {cxrs_tex_idle_head(_tbl)}..{cxrs_tex_idle_tail(_tbl)}"
-                + $" bytes {cxrs_tex_resident_bytes(_tbl)}+{cxrs_tex_idle_bytes(_tbl)} peak {cxrs_tex_peak_bytes(_tbl)} over {TexBudget.OverBytes} evicted models {TexBudget.ModelsEvicted}");
+            b.Append(CultureInfo.InvariantCulture, $"live {_h->Live} high {_h->High} idle {_h->IdleHead}..{_h->IdleTail}"
+                + $" bytes {_h->ResidentBytes}+{_h->IdleBytes} peak {_h->PeakBytes} over {TexBudget.OverBytes} evicted models {TexBudget.ModelsEvicted}");
             void Q<T>(string name, IEnumerable<T> of, Func<T, string> say)
             {
                 var all = new List<string>();
@@ -296,12 +278,12 @@ internal static unsafe partial class TexRegistry
             if (_outState.Yielded || _outFastState.Yielded) b.Append(CultureInfo.InvariantCulture, $"; yielded {(_outState.Yielded ? "full" : "")}{(_outFastState.Yielded ? "fast" : "")}");
             Q("moving", _async.Pending, p => $"t{p.Key}={p.Value.Slot}.{p.Value.Id.Gen}r{p.Value.Revision}");
             Q("waiting", _waiting, i => $"{i}"); Q("landed", _landed, l => $"{Id(l.Id)}r{l.Revision}{(l.Why != null ? " failed" : l.Preview ? " preview" : "")} {l.Name}");
-            Q("reminted", _reminted, i => $"{i}"); Q("sampler", _samplerQ, i => $"{i}");
-            Q("graves", _graveyard, n => $"{n}"); Q("dying", _dyingHandles, Handle);
-            Q("busy", _busyRetry.Pending, e => $"{Id(e.Id)}r{e.Revision}@{e.DueMs}");
-            Q("cycling", _cycling, i => $"{i}"); Q("resets", _resetNames, n => n);
-            Q("coverage", _covState.Slots, i => $"{i}"); if (_covState.Full) b.Append("; coverage all");
-            Q("masks", _streamMask.Changed, Id); if (_maskLanded.Landed) b.Append("; a mask landed");
+            Q("reminted", _reminted, i => $"{i}"); Q("sampler", Listed(SlotList.Sampler), i => $"{i}");
+            Q("graves", Listed(SlotList.Graves), n => $"{n}"); Q("dying", Listed(SlotList.Dying), Handle);
+            Q("busy", System.Linq.Enumerable.Chunk(Listed(SlotList.Busy), 2), e => $"{Id(new TexId((uint)(e[0] >> 32)))}r{(uint)e[0]}@{e[1]}");
+            Q("cycling", Listed(SlotList.Cycling), i => $"{i}"); Q("resets", _resetNames, n => n);
+            Q("coverage", Listed(SlotList.Coverage), i => $"{i}"); if (_h->CovChanged < 0) b.Append("; coverage all");
+            Q("masks", Listed(SlotList.Stream), id => Id(new TexId((uint)id))); if (_h->MaskLanded != 0) b.Append("; a mask landed");
             string now = b.ToString(), out_ = now == _booked ? "" : now;
             _booked = now;
             long[] n2 = Counts();
@@ -320,8 +302,8 @@ internal static unsafe partial class TexRegistry
             ["acquires", "hits", "uploads", "failed", "retired", "reloads", "marks", "refused", "mints", "previews", "sampler asks", "sampler done", "coverage unknown",
              "bumpy seen", "env seen", "parts lost", "parts refused", "handles dropped", "promotions", "sync loads", "table serial", "invalidate serial", "coverage serial"];
 
-        private static long[] Counts() => [_acquires, _hits, _uploads, _failed, _evicted, _reloads, _marks, _full, _mints, _previews, _samplerAsks, _samplerDone, _covUnknown,
-            _bumpyShinySeen, _envMapSeen, _depOverflow, _depRefused, _handlesDropped, _urg.UrgentPromotions, _urg.SyncLoads, TableSerial, InvalidateSerial, CoverageSerial];
+        private static long[] Counts() => [_h->Acquires, _h->Hits, _h->Uploads, _h->Failed, _h->Retired, _h->Reloads, _h->Marks, _h->Full, _h->Mints, _h->Previews, _h->SamplerAsks, _h->SamplerDone,
+            _h->CovUnknown, _h->BumpySeen, _h->EnvSeen, _h->DepOverflow, _h->DepRefused, _h->HandlesDropped, _h->Promotions, _h->SyncLoads, TableSerial, InvalidateSerial, CoverageSerial];
 
         internal static string List(List<string> all)
             => all.Count == 0 ? "nothing" : all.Count <= 16 ? string.Join(' ', all) : $"({all.Count}: {string.Join(' ', all.GetRange(0, 3))} .. {all[^1]} {Digest(string.Join(' ', all))})";
@@ -368,7 +350,7 @@ internal static unsafe partial class TexRegistry
         public override bool Has(uint name) => _has.Contains(name);
         /// <summary>A record may still hold a handle that is queued, so an image goes only after its handle has.</summary>
         public override void Forget(uint name)
-            => say($"forgets {name}{(_has.Remove(name) ? "" : " it never had")}{(_dyingHandles.Contains(HandleBase + name) ? " before its handle" : "")}");
+            => say($"forgets {name}{(_has.Remove(name) ? "" : " it never had")}{(Dying(HandleBase + name) ? " before its handle" : "")}");
 
         public override bool Clone(uint from, uint to, bool clamp, bool nearest, bool mip)
         {

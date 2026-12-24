@@ -870,7 +870,7 @@ internal static unsafe partial class DrawRecipe
     {
         // Every input is a landed texture's answer, a landed .mtr or the bumpy-water global; a frame where
         // none moved has nothing to re-ask (this walked all recipes with string compares, twice a frame).
-        int serial = System.Threading.Volatile.Read(ref TexRegistry.CoverageSerial);
+        int serial = TexRegistry.CoverageSerial;
         int landed = System.Threading.Volatile.Read(ref _own.MtrSerial);
         bool covMoved = serial != _classSerial;
         bool material = landed != _own.MtrSeen;

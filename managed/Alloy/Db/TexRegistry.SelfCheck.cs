@@ -16,7 +16,11 @@ internal static unsafe partial class TexRegistry
     internal static TexId UniformOracleTexture(UniformPins p, System.Numerics.Vector3 mean)
     {
         const int i = MaxSlots - 1;
-        p.Hold((_state[i], _name[i], _mean[i], _meanOk[i]), v => (_state[i], _name[i], _mean[i], _meanOk[i]) = v, (TexState.Resident, 1u, mean, true));
+        p.Hold<System.Numerics.Vector3?>(_state[i] == TexState.Free ? null : MeanAt(i), static v =>
+        {
+            System.Numerics.Vector3 m = v ?? default;
+            lock (_lock) cxrs_slots_show(i, v.HasValue ? &m : null);
+        }, mean);
         return TexId.Make(i, _gen[i]);
     }
 
@@ -256,46 +260,8 @@ internal static unsafe partial class TexRegistry
         }
         // The check drives the real table, so its tallies must not reach the period line: a deliberate
         // Fail() reported as "2 FAILED (white stand-in)" in a live session is a counter that lies.
-        (long sv_acq, long sv_hits, long sv_up, long sv_fail, long sv_evict, long sv_marks, long sv_full) =
-            (_acquires, _hits, _uploads, _failed, _evicted, _marks, _full);
-        long sv_cov = _covUnknown;
-        long sv_depOverflow = _depOverflow;
         var sv_loud = new List<string>(_loudOnce);
-        // Snapshot the whole Rust state machine plus the C# mirror arrays before the check runs.
-        IntPtr sv_tbl;
-        int sv_high;
-        uint[] sv_gen;
-        TexState[] sv_state;
-        uint[] sv_name;
-        ulong[] sv_handle;
-        bool[] sv_preview;
-        string?[] sv_resref;
-        int[] sv_depHead;
-        int[] sv_depPart;
-        int[] sv_depNext;
-        int sv_depFree, sv_depUsed;
-        List<ulong> sv_depSeen;
-        int sv_mints = (int)_mints;
-        lock (_lock)
-        {
-            sv_tbl = cxrs_tex_table_clone(_tbl);
-            sv_high = cxrs_tex_high(_tbl);
-            sv_gen = (uint[])_gen.Clone();
-            sv_state = (TexState[])_state.Clone();
-            sv_name = (uint[])_name.Clone();
-            sv_handle = (ulong[])_handle.Clone();
-            sv_preview = (bool[])_preview.Clone();
-            sv_resref = (string?[])_resref.Clone();
-            sv_depHead = (int[])_depHead.Clone();
-            sv_depPart = (int[])_depDedup.Part.Clone();
-            sv_depNext = (int[])_depDedup.Next.Clone();
-            sv_depFree = _depDedup.Free;
-            sv_depUsed = _depDedup.Used;
-            sv_depSeen = new List<ulong>(_depDedup.Seen);
-        }
-        var sv_grave = new List<uint>(_graveyard);
-        var sv_dying = new List<ulong>(_dyingHandles);
-        long sv_dropped = _handlesDropped;
+        using var aside = new SlotsAside();
 
         Expect(KeyOf("tex_core_0145_d", 0) != KeyOf("tex_core_0154_d", 0),
             "an anagram pair shares a key -- the engine's AurTextureCalculateHashID collision is back");
@@ -318,7 +284,7 @@ internal static unsafe partial class TexRegistry
         int save = Watermark;
         TexId a = Insert("cx_selfcheck_a", TexKind.Plain);
         TexId b = Insert("cx_selfcheck_a", TexKind.Plain);
-        Expect(a.Index == b.Index && cxrs_tex_slot_refs(_tbl, a.Index) == 2, "two acquires of one resref are not one slot with two references");
+        Expect(a.Index == b.Index && _refs[a.Index] == 2, "two acquires of one resref are not one slot with two references");
         TexId c = Insert("cx_selfcheck_b", TexKind.Plt);
         Expect(c.Index != a.Index, "two different resrefs share a slot");
         // One resref is one slot whatever kind is ASKED: the kind is a property of the resource, resolved at
@@ -336,12 +302,12 @@ internal static unsafe partial class TexRegistry
         AddDependent(a, p1);
         AddDependent(a, p2);
         AddDependent(c, p3);
-        long refusedBefore = _depRefused;
+        long refusedBefore = _h->DepRefused;
         // Pre-claim the cause so the DELIBERATE refusal below does not print a line that reads, in a live
         // cx.log, as a caller handing out bad part indices. The cause set is restored at the end either way.
         LoudOnce("deppart");
         AddDependent(a, SceneDb.MaxParts + 7);
-        Expect(_depRefused == refusedBefore + 1, "a part index past the table was accepted as a dependent");
+        Expect(_h->DepRefused == refusedBefore + 1, "a part index past the table was accepted as a dependent");
         Land(a, 0xBEEF, 4096, 0);
         Expect(SceneDb.Parts.DirtyCount == 2, $"arrival marked {SceneDb.Parts.DirtyCount} part records, not 2");
         Expect((SceneDb.Parts.DirtyAt(p1) & Dirty.Texture) != 0 && (SceneDb.Parts.DirtyAt(p2) & Dirty.Texture) != 0,
@@ -383,15 +349,15 @@ internal static unsafe partial class TexRegistry
         // goes Idle with no name, and re-acquiring it has to re-OFFER it. Before the fix it was set back to
         // Loading and never offered again -- white for ever, with nothing logged.
         TexId d = Insert("cx_selfcheck_c", TexKind.Auto);
-        Expect(cxrs_tex_get_pend(_tbl, d.Index) == PendNone, "the hand-built slot should not claim to be in flight");
-        cxrs_tex_set_pend(_tbl, d.Index, PendFlight);       // pretend the worker has it
+        Expect(_pend[d.Index] == PendNone, "the hand-built slot should not claim to be in flight");
+        cxrs_slots_set_pend(d.Index, PendFlight);       // pretend the worker has it
         Release(d);
         Expect(StateOf(d) == TexState.Idle && _name[d.Index] == 0,
             "a release during a load did not leave the slot idle-with-no-name");
         TexId d2 = Alloc("cx_selfcheck_c", TexKind.Auto, 0, out bool offer2);
         Expect(d2.Index == d.Index, "re-acquiring the released slot did not find it");
         Expect(!offer2, "a slot still IN FLIGHT was offered a second time");
-        cxrs_tex_set_pend(_tbl, d.Index, PendNone);         // the job came back and settled nothing
+        cxrs_slots_set_pend(d.Index, PendNone);         // the job came back and settled nothing
         TexId d3 = Alloc("cx_selfcheck_c", TexKind.Auto, 0, out bool offer3);
         Expect(d3.Index == d.Index && offer3 && StateOf(d3) == TexState.Loading,
             "a nameless, idle, not-in-flight slot was not re-offered -- that is the forever-white bug");
@@ -412,25 +378,23 @@ internal static unsafe partial class TexRegistry
         // on NVIDIA, a GPU page fault on radeonsi. Every drop goes through DropHandle, so the queue is checked
         // on the two edges that reach it: a last release to idle, and a retire.
         const ulong fakeIdle = 0xC0FFEE01u, fakeRetire = 0xC0FFEE02u;   // not-an-offset: stand-in handle values, never dereferenced
-        int dyingBefore = _dyingHandles.Count;
+        int dyingBefore = _h->Dying;
         TexId h1 = Insert("cx_selfcheck_h1", TexKind.Plain);
-        _handle[h1.Index] = fakeIdle;
-        cxrs_tex_set_handle_flag_for_check(_tbl, h1.Index, 1);
+        lock (_lock) cxrs_slots_plant(h1.Index, _name[h1.Index], fakeIdle);
         Release(h1);
-        Expect(_dyingHandles.Count == dyingBefore + 1 && _handle[h1.Index] == 0,
+        Expect(_h->Dying == dyingBefore + 1 && _handle[h1.Index] == 0,
             "a last release did not queue its bindless handle -- every record still holding it samples a dead one");
         TexId h2 = Insert("cx_selfcheck_h2", TexKind.Plain);
-        _handle[h2.Index] = fakeRetire;
-        cxrs_tex_set_handle_flag_for_check(_tbl, h2.Index, 1);
+        lock (_lock) cxrs_slots_plant(h2.Index, _name[h2.Index], fakeRetire);
         Retire(h2.Index);
-        Expect(_dyingHandles.Count == dyingBefore + 2, "a retire did not queue its bindless handle");
-        Expect(_dyingHandles.Contains(fakeIdle) && _dyingHandles.Contains(fakeRetire),
+        Expect(_h->Dying == dyingBefore + 2, "a retire did not queue its bindless handle");
+        Expect(Dying(fakeIdle) && Dying(fakeRetire),
             "the queue holds something other than the two handles that died");
-        long droppedBefore = _handlesDropped;
+        long droppedBefore = _h->HandlesDropped;
         ZeroDyingHandles();
-        Expect(_dyingHandles.Count == 0 && _handlesDropped == droppedBefore + dyingBefore + 2,
-            $"the bracket's drain left {_dyingHandles.Count} queued and counted "
-          + $"{_handlesDropped - droppedBefore} drops -- the records keep the dead handles until it empties");
+        Expect(_h->Dying == 0 && _h->HandlesDropped == droppedBefore + dyingBefore + 2,
+            $"the bracket's drain left {_h->Dying} queued and counted "
+          + $"{_h->HandlesDropped - droppedBefore} drops -- the records keep the dead handles until it empties");
 
         // CX-188: every edge that can change what a record samples moves TableSerial. The renderer stamps it
         // per slot and skips re-resolving a part's textures while it holds still, so a missing bump IS a
@@ -455,9 +419,8 @@ internal static unsafe partial class TexRegistry
         Expect(!Final(t1), "a RESIDENT slot is final -- only a null id and a failed load are");
         serial0 = TableSerial;
         inv0 = InvalidateSerial;
-        _handle[t1.Index] = 0xC0FFEE03u;   // not-an-offset: a stand-in handle value, never dereferenced
-        cxrs_tex_set_handle_flag_for_check(_tbl, t1.Index, 1);
-        DropHandle(t1.Index);
+        lock (_lock) cxrs_slots_plant(t1.Index, _name[t1.Index], 0xC0FFEE03u);
+        lock (_lock) cxrs_slots_drop_handle(t1.Index);
         Expect(TableSerial != serial0, "a dropped handle did not move TableSerial");
         Expect(InvalidateSerial != inv0, "a dropped handle did not move InvalidateSerial");
         serial0 = TableSerial;
@@ -479,8 +442,7 @@ internal static unsafe partial class TexRegistry
         TxiForCheck(t2, "blending punchthrough\r\n");
         int afterTxi = TableSerial;
         Expect(afterTxi != stampTxi, "a .txi blend change did not move TableSerial");
-        Expect(afterTxi == cxrs_tex_table_serial(_tbl),
-            $"TableSerial reads {afterTxi} after a .txi change but the table holds {cxrs_tex_table_serial(_tbl)}");
+        lock (_lock) Expect(cxrs_slots_agrees(t2.Index) != 0, $"TableSerial reads {afterTxi} after a .txi change and the table holds another");
         Land(t2, 4243u, 16, cov: TexCoverage.Opaque);
         Expect(TableSerial != stampTxi && TableSerial != afterTxi,
             $"an arrival after a .txi change showed serial {TableSerial} again (shown since stamp {stampTxi}: {afterTxi})");
@@ -499,7 +461,7 @@ internal static unsafe partial class TexRegistry
             "an opaque streaming arrival triggered shadow mask invalidation");
         // Already-resident slot must not re-arm a stream mask watch.
         WatchStreamMask(smOpaque, anyArrival: true);
-        Expect(_streamMask.Watch[smOpaque.Index] == 0, "an already-resident texture armed a stream mask watch");
+        Expect(_streamWatch[smOpaque.Index] == 0, "an already-resident texture armed a stream mask watch");
         TexId smCutout = Insert("cx_selfcheck_sm_cutout", TexKind.Plain);
         WatchStreamMask(smCutout, anyArrival: false);
         Land(smCutout, 0xB2u, 16, cov: TexCoverage.Cutout);
@@ -517,12 +479,11 @@ internal static unsafe partial class TexRegistry
 
         // Progressive streaming: a preview draws while the slot keeps LOADING, so the part waiting on it is told
         // twice -- once for the preview, once for the full chain that replaces it.
-        long svPreviews = _previews;
         TexId pv = Insert("cx_selfcheck_pv", TexKind.Plain);
         int pp = SceneDb.Parts.Alloc().Index;
         SceneDb.Parts.TakeDirty();
         AddDependent(pv, pp);
-        int graveBefore = _graveyard.Count;
+        int graveBefore = _h->Graves;
         LandPreview(pv, 0xA1u, 0, TexCoverage.Cutout);
         Expect(TryDrawable(pv, out uint pn, out _) && pn == 0xA1u && StateOf(pv) == TexState.Loading,
             "a preview did not draw while its slot kept loading");
@@ -536,13 +497,12 @@ internal static unsafe partial class TexRegistry
         Land(pv, 0xA2u, 64, 0);
         Expect(TryResident(pv, out pn, out _) && pn == 0xA2u && StateOf(pv) == TexState.Resident && !_preview[pv.Index],
             "the full chain did not replace the preview");
-        Expect(_graveyard.Count == graveBefore + 1, "the preview's name was not retired");
+        Expect(_h->Graves == graveBefore + 1, "the preview's name was not retired");
         Expect((SceneDb.Parts.DirtyAt(pp) & Dirty.Texture) != 0, "the full chain did not reach a part drawing the preview");
         SceneDb.Parts.TakeDirty();
         SceneDb.Parts.Free(SceneDb.Parts.IdAt(pp));
         SceneDb.Parts.TakeDirty();
         Retire(pv.Index);
-        _previews = svPreviews;
         // ...and the tail starts at the first level within PreviewSide, past exactly the bytes above it.
         Expect(TailLevel(256, 128, 4, out int tl, out int tw, out int th, out long tskip) && tl == 2 && tw == 64 && th == 32
                && tskip == DdsReader.LevelSize(256, 128, 4) + DdsReader.LevelSize(128, 64, 4),
@@ -607,39 +567,6 @@ internal static unsafe partial class TexRegistry
         int endHigh = Watermark;
         for (int i = save; i < endHigh; i++) if (_state[i] != TexState.Free) Retire(i);
 
-        // Restore the cloned Rust table and C# mirror arrays.
-        lock (_lock)
-        {
-            cxrs_tex_table_restore(_tbl, sv_tbl);
-            cxrs_tex_table_free(sv_tbl);
-            sv_gen.CopyTo(_gen, 0);
-            sv_state.CopyTo(_state, 0);
-            sv_name.CopyTo(_name, 0);
-            sv_handle.CopyTo(_handle, 0);
-            sv_preview.CopyTo(_preview, 0);
-            sv_resref.CopyTo(_resref, 0);
-            sv_depHead.CopyTo(_depHead, 0);
-            _depDedup.Part = sv_depPart;
-            _depDedup.Next = sv_depNext;
-            _depDedup.Free = sv_depFree;
-            _depDedup.Used = sv_depUsed;
-            _depDedup.Seen.Clear();
-            foreach (ulong k in sv_depSeen) _depDedup.Seen.Add(k);
-            SyncTableLocked();
-        }
-        _mints = sv_mints;
-        _graveyard.Clear();
-        foreach (uint n in sv_grave) _graveyard.Enqueue(n);
-        // The check's own retires must not leave a dying handle for the next bracket to hunt through the
-        // record table for. Headless they are all 0 and never queued; restore anyway, for the GL session.
-        _dyingHandles.Clear();
-        foreach (ulong v in sv_dying) _dyingHandles.Enqueue(v);
-        _handlesDropped = sv_dropped;
-        for (int i = sv_high; i < MaxSlots && _resref[i] != null; i++) _resref[i] = null;
-        (_acquires, _hits, _uploads, _failed, _evicted, _marks, _full) =
-            (sv_acq, sv_hits, sv_up, sv_fail, sv_evict, sv_marks, sv_full);
-        _covUnknown = sv_cov;
-        _depOverflow = sv_depOverflow;
         _loudOnce.Clear();
         foreach (string cause in sv_loud) _loudOnce.Add(cause);
         return ok;
@@ -663,15 +590,15 @@ internal static unsafe partial class TexRegistry
         Land(alias, 12, 64);
         Release(idleCell);
         var waiting = _waiting.ToArray();
-        long resident = cxrs_tex_resident_bytes(_tbl), idle = cxrs_tex_idle_bytes(_tbl);
-        uint oldRevision = cxrs_tex_slot_revision(_tbl, floor.Index);
+        long resident = _h->ResidentBytes, idle = _h->IdleBytes;
+        uint oldRevision = _revision[floor.Index];
         var late = new Landed(floor, oldRevision, 40, 41, 64, TexCoverage.Opaque, null, false, null);
         QueueReset("CX_RESET_FLOOR");
         QueueReset(source);
         ApplyResets();
         check.Expect(Valid(floor) && !TryDrawable(floor, out _, out _) && Coverage(floor) == TexCoverage.Unknown,
                      "a live floor still draws its old image, or its material lost its TexId");
-        check.Expect(!Valid(idleCell) && cxrs_tex_idle_bytes(_tbl) == idle - 64 && cxrs_tex_resident_bytes(_tbl) == resident - 64,
+        check.Expect(!Valid(idleCell) && _h->IdleBytes == idle - 64 && _h->ResidentBytes == resident - 64,
                      "the idle atlas cell or its bytes survived the source reset");
         check.Expect(TryResident(alias, out uint other, out _) && other == 12,
                      "a different source lost its image in the same reset");
@@ -679,16 +606,16 @@ internal static unsafe partial class TexRegistry
         FileArrival(late);
         FileArrival(late with { Why = "obsolete failure", Name = 0, Handle = 0 });
         check.Expect(StateOf(floor) == TexState.Loading && !TryDrawable(floor, out _, out _)
-                     && _graveyard.Contains(40) && _dyingHandles.Contains(41),
+                     && Buried(40) && Dying(41),
                      "a stale upload or failure took over the slot, or its GPU allocation leaked");
-        FileArrival(late with { Revision = cxrs_tex_slot_revision(_tbl, floor.Index), Name = 20, Handle = 0, Cov = TexCoverage.Cutout });
+        FileArrival(late with { Revision = _revision[floor.Index], Name = 20, Handle = 0, Cov = TexCoverage.Cutout });
         check.Expect(TryResident(floor, out uint replacement, out _) && replacement == 20
                      && Coverage(floor) == TexCoverage.Cutout, "the original TexId did not draw the replacement");
         QueueReset(source);
         ApplyResets();
         Release(floor);
-        FileArrival(late with { Revision = cxrs_tex_slot_revision(_tbl, floor.Index), Why = "missing replacement", Name = 0, Handle = 0 });
-        check.Expect(!Valid(floor) && cxrs_tex_idle_head(_tbl) != floor.Index && cxrs_tex_idle_tail(_tbl) != floor.Index,
+        FileArrival(late with { Revision = _revision[floor.Index], Why = "missing replacement", Name = 0, Handle = 0 });
+        check.Expect(!Valid(floor) && _h->IdleHead != floor.Index && _h->IdleTail != floor.Index,
                      "a failed reload left an unreferenced texture in the idle list");
         _waiting.Clear();
         foreach (int slot in waiting) _waiting.Enqueue(slot);
@@ -708,18 +635,18 @@ internal static unsafe partial class TexRegistry
         Landed[] landed;
         lock (_gate) landed = _landed.ToArray();
         TexId full = Insert("cx_loss_full", TexKind.Plain), tail = Insert("cx_loss_tail", TexKind.Plain), missing = Insert("cx_loss_miss", TexKind.Plain);
-        uint revision = cxrs_tex_slot_revision(_tbl, full.Index);
+        uint revision = _revision[full.Index];
         var dead = new Landed(full, revision, 40, 41, 64, TexCoverage.Opaque, null, false, null);
         Publish(dead);
-        Publish(dead with { Id = tail, Revision = cxrs_tex_slot_revision(_tbl, tail.Index), Name = 42, Handle = 43, Preview = true });
-        Publish(dead with { Id = missing, Revision = cxrs_tex_slot_revision(_tbl, missing.Index), Name = 0, Handle = 0, Why = "the device went" });
+        Publish(dead with { Id = tail, Revision = _revision[tail.Index], Name = 42, Handle = 43, Preview = true });
+        Publish(dead with { Id = missing, Revision = _revision[missing.Index], Name = 0, Handle = 0, Why = "the device went" });
         ContextLost();
         FileLanded();
         foreach (TexId id in (ReadOnlySpan<TexId>)[full, tail, missing])
             check.Expect(StateOf(id) == TexState.Loading && !TryDrawable(id, out _, out _) && _name[id.Index] == 0
-                         && cxrs_tex_get_pend(_tbl, id.Index) == PendWaiting && _waiting.Contains(id.Index),
-                         $"\"{_resref[id.Index]}\" took a result of the lost device ({StateOf(id)}, name {_name[id.Index]}) or lost its reload");
-        Publish(dead with { Revision = cxrs_tex_slot_revision(_tbl, full.Index), Name = 50, Handle = 51 });
+                         && _pend[id.Index] == PendWaiting && _waiting.Contains(id.Index),
+                         $"\"{NameAt(id.Index)}\" took a result of the lost device ({StateOf(id)}, name {_name[id.Index]}) or lost its reload");
+        Publish(dead with { Revision = _revision[full.Index], Name = 50, Handle = 51 });
         FileLanded();
         check.Expect(TryResident(full, out uint name, out ulong handle) && name == 50 && handle == 51,
                      $"the next device's upload did not land after the loss (name {name}, handle {handle})");
@@ -737,7 +664,6 @@ internal static unsafe partial class TexRegistry
     {
         var check = new Checker(log, "TexRegistry.SamplerOverride.SelfCheck");
         const string source = "cx_reset_sampler";
-        var queued = _samplerQ.ToArray();
         var waiting = _waiting.ToArray();
         TexId t = Insert(source, TexKind.Auto);
         int i = t.Index;
@@ -751,22 +677,20 @@ internal static unsafe partial class TexRegistry
 
         Land(t, 51, 64);
         bool took = PublishClone(i, 51, 52, 53);
-        check.Expect(took && _name[i] == 52 && _handle[i] == 53 && _graveyard.Contains(51),
+        check.Expect(took && _name[i] == 52 && _handle[i] == 53 && Buried(51),
                      "a sampler copy of a live slot did not replace its image, or the old image leaked");
         QueueReset(source);
         ApplyResets();
         bool late = PublishClone(i, 52, 54, 55);
-        check.Expect(!late && _name[i] == 0 && _graveyard.Contains(54) && _dyingHandles.Contains(55),
+        check.Expect(!late && _name[i] == 0 && Buried(54) && Dying(55),
                      "a sampler copy finished after a reset took over the reloading slot, or its copy leaked");
         Land(t, 56, 64);
         Release(t);
         bool idle = PublishClone(i, 56, 57, 58);
-        check.Expect(!idle && _name[i] == 56 && _graveyard.Contains(57) && _dyingHandles.Contains(58),
+        check.Expect(!idle && _name[i] == 56 && Buried(57) && Dying(58),
                      "a sampler copy of an idle slot was drawn, or its copy leaked");
 
         if (Valid(t)) Retire(i);
-        _samplerQ.Clear();
-        foreach (int q in queued) _samplerQ.Enqueue(q);
         _waiting.Clear();
         foreach (int w in waiting) _waiting.Enqueue(w);
         log.Info(check.Ok ? "TexRegistry.SamplerOverride.SelfCheck: passed" : "TexRegistry.SamplerOverride.SelfCheck: FAILED");
@@ -775,24 +699,21 @@ internal static unsafe partial class TexRegistry
 
     /// <summary>Repeated <see cref="AddDependent"/> calls for the same (slot, part) record a single edge, and
     /// parts waiting on a remint-pending resident slot (<c>_handle == 0 &amp;&amp; _samplerWish</c>) are recorded
-    /// and woken when <see cref="MarkDependents"/> runs.</summary>
+    /// and woken when <c>cxrs_slots_tell</c> runs.</summary>
     private static bool DependentDedupAndRemintCheck(ExtenderLog log)
     {
         var check = new Checker(log, "TexRegistry.DependentDedupAndRemint.SelfCheck");
-        int[] queued;
-        lock (_lock) queued = _samplerQ.ToArray();
         int p = SceneDb.Parts.Alloc().Index;
         SceneDb.Parts.TakeDirty();
 
-        long over0 = _depOverflow;
+        long over0 = _h->DepOverflow;
         TexId loading = Insert("cx_dep_dedup", TexKind.Plain);
         for (int k = 0; k < 100; k++) AddDependent(loading, p);
-        int edges = 0;
-        lock (_lock) for (int e = _depHead[loading.Index]; e >= 0; e = _depDedup.Next[e]) edges++;
-        check.Expect(edges == 1 && _depOverflow == over0,
-            $"duplicate dependent edges did not deduplicate (edges {edges}, overflow {_depOverflow - over0})");
+        int edges = WaitFor(loading.Index).Length;
+        check.Expect(edges == 1 && _h->DepOverflow == over0,
+            $"duplicate dependent edges did not deduplicate (edges {edges}, overflow {_h->DepOverflow - over0})");
         Land(loading, 0xB1u, 64);
-        check.Expect(_depHead[loading.Index] == -1 && !_depDedup.Seen.Contains(DepKey(loading.Index, p))
+        check.Expect(WaitFor(loading.Index).Length == 0
                      && (SceneDb.Parts.DirtyAt(p) & Dirty.Texture) != 0,
             "landing did not wake deduplicated dependent part and free its edge");
 
@@ -805,33 +726,26 @@ internal static unsafe partial class TexRegistry
             "re-acquiring a previously handled idle slot did not arm sampler remint");
         AddDependent(again, p);
         AddDependent(again, p);
-        edges = 0;
-        lock (_lock) for (int e = _depHead[again.Index]; e >= 0; e = _depDedup.Next[e]) edges++;
+        edges = WaitFor(again.Index).Length;
         check.Expect(edges == 1, $"remint-pending dependent did not record once (edges {edges})");
-        lock (_lock) MarkDependents(again.Index);
-        check.Expect(_depHead[again.Index] == -1 && !_depDedup.Seen.Contains(DepKey(again.Index, p))
+        lock (_lock) cxrs_slots_tell(again.Index);
+        check.Expect(WaitFor(again.Index).Length == 0
                      && (SceneDb.Parts.DirtyAt(p) & Dirty.Texture) != 0,
             "remint completion did not mark its dependent part Dirty.Texture or free its edge");
 
         // Pool growth past InitialDeps (65,536 edges) during large area transitions must not lose dependents.
         TexId growA = Insert("cx_dep_grow_a", TexKind.Plain);
         TexId growB = Insert("cx_dep_grow_b", TexKind.Plain);
-        long overGrow = _depOverflow;
-        const int PerTex = (InitialDeps / 2) + 128;
+        long overGrow = _h->DepOverflow;
+        const int InitialDeps = 1 << 16, PerTex = (InitialDeps / 2) + 128;   // FIRST_EDGES in tex_slots/deps.rs
         for (int k = 0; k < PerTex; k++)
         {
             AddDependent(growA, k);
             AddDependent(growB, k);
         }
-        int edgesA = 0, edgesB = 0;
-        lock (_lock)
-        {
-            for (int e = _depHead[growA.Index]; e >= 0; e = _depDedup.Next[e]) edgesA++;
-            for (int e = _depHead[growB.Index]; e >= 0; e = _depDedup.Next[e]) edgesB++;
-        }
-        check.Expect(edgesA == PerTex && edgesB == PerTex && _depOverflow == overGrow && _depDedup.Part.Length > InitialDeps,
-            $"dependent pool did not grow past {InitialDeps} edges cleanly (edges {edgesA}+{edgesB}, cap {_depDedup.Part.Length}, overflow {_depOverflow - overGrow})");
-        lock (_lock) { FreeDeps(growA.Index); FreeDeps(growB.Index); }
+        int edgesA = WaitFor(growA.Index).Length, edgesB = WaitFor(growB.Index).Length;
+        check.Expect(edgesA == PerTex && edgesB == PerTex && _h->DepOverflow == overGrow,
+            $"dependent pool did not grow past {InitialDeps} edges cleanly (edges {edgesA}+{edgesB}, overflow {_h->DepOverflow - overGrow})");
         if (Valid(growA)) Retire(growA.Index);
         if (Valid(growB)) Retire(growB.Index);
 
@@ -841,11 +755,6 @@ internal static unsafe partial class TexRegistry
         if (Valid(loading)) Retire(loading.Index);
         if (Valid(remint)) Retire(remint.Index);
         if (Valid(again)) Retire(again.Index);
-        lock (_lock)
-        {
-            _samplerQ.Clear();
-            foreach (int q in queued) _samplerQ.Enqueue(q);
-        }
         log.Info(check.Ok ? "TexRegistry.DependentDedupAndRemint.SelfCheck: passed" : "TexRegistry.DependentDedupAndRemint.SelfCheck: FAILED");
         return check.Ok;
     }
@@ -858,56 +767,58 @@ internal static unsafe partial class TexRegistry
         var check = new Checker(log, "TexRegistry.BusyRetryAndWorkerTxi.SelfCheck");
         Clock stepped = Clock.Stepped();
         Clock wasClk = UseRetryClock(stepped);
-        var savedBusy = _busyRetry.Pending.ToArray();
         var savedWaiting = _waiting.ToArray();
-        long savedUrgPromos = _urg.UrgentPromotions;
-        _busyRetry.Pending.Clear();
+        long savedUrgPromos = _h->Promotions;
         TexId t = Insert("cx_busy_retry", TexKind.Plain);
         TexId permFail = Insert("cx_busy_perm_fail", TexKind.Plain);
         int i = t.Index;
         try
         {
-            uint rev = cxrs_tex_slot_revision(_tbl, i);
+            uint rev = _revision[i];
+            const int MaxBusyRetries = 5;   // MAX_ATTEMPTS in tex_slots/busy.rs
             for (int attempt = 1; attempt <= MaxBusyRetries; attempt++)
             {
-                lock (_lock) cxrs_tex_set_pend(_tbl, i, PendFlight);
+                lock (_lock) cxrs_slots_set_pend(i, PendFlight);
                 FileArrival(new Landed(t, rev, 0, 0, 0, TexCoverage.Unknown, null, false,
                                        "NWSync store was locked (SQLITE_BUSY)", Retry: true, AutoRetry: true));
-                check.Expect(StateOf(t) == TexState.Loading && _busyRetry.Pending.Count == 1 && _busyRetry.Scheduled[i],
+                check.Expect(StateOf(t) == TexState.Loading && cxrs_slots_busy_waiting() == 1 && _busy[i],
                              $"busy attempt {attempt} should keep slot Loading and queue backoff retry");
 
                 // Overlapping duplicate busy arrival while backoff is already scheduled must NOT burn another attempt.
                 FileArrival(new Landed(t, rev, 0, 0, 0, TexCoverage.Unknown, null, false,
                                        "NWSync store was locked (SQLITE_BUSY)", Retry: true, AutoRetry: true));
-                check.Expect(_busyRetry.Pending.Count == 1 && _busyRetry.Attempts[i] == attempt,
-                             $"duplicate busy arrival on attempt {attempt} burned an extra retry ({_busyRetry.Attempts[i]}) or queued twice ({_busyRetry.Pending.Count})");
+                check.Expect(cxrs_slots_busy_waiting() == 1 && _view.Attempts[i] == attempt,
+                             $"duplicate busy arrival on attempt {attempt} burned an extra retry ({_view.Attempts[i]}) or queued twice ({cxrs_slots_busy_waiting()})");
 
                 // Calling PromoteUrgent every frame (as DbGui.Parts does for HUD portraits) must respect backoff
                 // instead of burning MaxBusyRetries in 5 frames, and mark the pending retry urgent for when due.
-                long promosBefore = _urg.UrgentPromotions;
+                long promosBefore = _h->Promotions;
                 PromoteUrgent(t);
-                check.Expect(_urg.UrgentPromotions == promosBefore && !_urg.Queued[i] && _busyRetry.Urgent[i],
-                             $"PromoteUrgent bypassed busy backoff on attempt {attempt} (promos {_urg.UrgentPromotions - promosBefore}, queued {_urg.Queued[i]})");
+                check.Expect(_h->Promotions == promosBefore && !_urgentQueued[i] && _busyUrgent[i],
+                             $"PromoteUrgent bypassed busy backoff on attempt {attempt} (promos {_h->Promotions - promosBefore}, queued {_urgentQueued[i]})");
 
-                _busyRetry.Pending.Clear();
-                lock (_lock) { _busyRetry.Scheduled[i] = false; _busyRetry.Urgent[i] = false; }
+                stepped.Step(100 * attempt);
+                SlotBusyDue due;
+                int at = 1;
+                lock (_lock) check.Expect(cxrs_slots_next_busy(&at, stepped.NowMs, &due) != 0 && due.Id == t && due.Urgent != 0,
+                    $"the wait of attempt {attempt} did not end in an urgent retry");
             }
-            lock (_lock) cxrs_tex_set_pend(_tbl, i, PendFlight);
+            lock (_lock) cxrs_slots_set_pend(i, PendFlight);
             FileArrival(new Landed(t, rev, 0, 0, 0, TexCoverage.Unknown, null, false,
                                    "NWSync store was locked (SQLITE_BUSY)", Retry: true, AutoRetry: true));
-            check.Expect(StateOf(t) == TexState.Failed && _busyRetry.Attempts[i] == 0 && !_busyRetry.Scheduled[i],
+            check.Expect(StateOf(t) == TexState.Failed && _view.Attempts[i] == 0 && !_busy[i],
                          "exhausted busy retries should transition to Failed (retryable)");
 
             // Already-mounted GUI portraits never re-Acquire: PromoteUrgent must respect RetryMs, then resurrect
             // the held retryable Failed slot back to Loading (preserving refs) instead of staying invisible forever.
-            int refsBefore = cxrs_tex_slot_refs(_tbl, i);
+            int refsBefore = _refs[i];
             PromoteUrgent(t);
             check.Expect(StateOf(t) == TexState.Failed,
                          "PromoteUrgent resurrected a retryable Failed slot before RetryMs elapsed");
             stepped.Step(RetryMs);
             PromoteUrgent(t);
-            check.Expect(StateOf(t) == TexState.Loading && cxrs_tex_slot_refs(_tbl, i) == refsBefore,
-                         $"PromoteUrgent did not resurrect a held retryable Failed GUI slot after RetryMs (state={StateOf(t)}, refs={cxrs_tex_slot_refs(_tbl, i)}/{refsBefore})");
+            check.Expect(StateOf(t) == TexState.Loading && _refs[i] == refsBefore,
+                         $"PromoteUrgent did not resurrect a held retryable Failed GUI slot after RetryMs (state={StateOf(t)}, refs={_refs[i]}/{refsBefore})");
 
             // Non-retryable Failed slot (genuine missing resource) stays Failed even after RetryMs.
             LoadFailedOnce("cx_busy_perm_fail");
@@ -927,12 +838,7 @@ internal static unsafe partial class TexRegistry
         }
         finally
         {
-            _urg.UrgentPromotions = savedUrgPromos;
-            _busyRetry.Attempts[i] = 0;
-            _busyRetry.Scheduled[i] = false;
-            _busyRetry.Urgent[i] = false;
-            _busyRetry.Pending.Clear();
-            foreach (BusyRetryEntry e in savedBusy) _busyRetry.Pending.Add(e);
+            _h->Promotions = savedUrgPromos;
             _waiting.Clear();
             foreach (int w in savedWaiting) _waiting.Enqueue(w);
             if (Valid(t)) Retire(i);
@@ -969,11 +875,8 @@ internal static unsafe partial class TexRegistry
 
         StandInRead? savedRes = ResourceStandIn;
         Func<Job, (uint Name, ulong Handle, string? Why)>? savedUp = _urg.SyncUploadStandIn;
-        long savedSyncLoads = _urg.SyncLoads;
-        long savedUrgentPromos = _urg.UrgentPromotions;
-        long savedPreviews = _previews;
-        int[] savedSamplerQ;
-        lock (_lock) savedSamplerQ = _samplerQ.ToArray();
+        long savedSyncLoads = _h->SyncLoads;
+        long savedUrgentPromos = _h->Promotions;
         Landed[] savedLanded;
         lock (_gate) savedLanded = _landed.ToArray();
 
@@ -1003,7 +906,7 @@ internal static unsafe partial class TexRegistry
 
             // 1. Full immediate residency on a >64px DDS with pre-requested sampler overrides (loadscreens.txi).
             syncSlot = Insert("cx_sync_dds", TexKind.Plain);
-            lock (_lock) cxrs_tex_set_pend(_tbl, syncSlot.Index, PendWaiting);
+            lock (_lock) cxrs_slots_set_pend(syncSlot.Index, PendWaiting);
             RequestSampler(syncSlot, clamp: true, nearest: null, mipmap: false);
             bool ok1 = EnsureResidentSync(syncSlot);
             check.Expect(ok1 && Resident(syncSlot) && !_preview[syncSlot.Index],
@@ -1014,11 +917,11 @@ internal static unsafe partial class TexRegistry
                          $"sync upload decoded {lastW}x{lastH} L{lastLevels} tail={lastTail}, expected full {Side}x{Side} L{LevelsCount}");
             check.Expect(lastClamp && !lastMip && !_samplerWish[syncSlot.Index],
                          "sync upload did not honor RequestSampler or left a redundant sampler clone wish");
-            check.Expect(cxrs_tex_get_pend(_tbl, syncSlot.Index) == PendNone,
+            check.Expect(_pend[syncSlot.Index] == PendNone,
                          "sync load did not clear PendWaiting so _waiting would skip it");
 
             // 2. Concurrent slow worker job / late arrivals for the already-landed slot are safely discarded.
-            uint syncRev = cxrs_tex_slot_revision(_tbl, syncSlot.Index);
+            uint syncRev = _revision[syncSlot.Index];
             var dupWork = new Job { Slot = syncSlot.Index, Gen = syncSlot.Gen, Revision = syncRev, Resref = "cx_sync_dds" };
             Work(dupWork);
             check.Expect(dupWork.Skipped, "Work() did not short-circuit an already-resident slot before disk I/O");
@@ -1031,14 +934,14 @@ internal static unsafe partial class TexRegistry
             check.Expect(landedAfter == landedBefore && StateOf(syncSlot) == TexState.Resident,
                          "Finish() published a late failure for an already-resident slot");
 
-            long failedBefore = _failed;
+            long failedBefore = _h->Failed;
             FileArrival(new Landed(syncSlot, syncRev, 0x7999u, 0xC0FF7999u, 1024, TexCoverage.Opaque, null, false, null));
             FileArrival(new Landed(syncSlot, syncRev, 0x799Au, 0xC0FF799Au, 0, TexCoverage.Opaque, null, false, null, Preview: true));
             FileArrival(new Landed(syncSlot, syncRev, 0, 0, 0, TexCoverage.Unknown, null, false, "late error", Retry: true));
-            check.Expect(StateOf(syncSlot) == TexState.Resident && _name[syncSlot.Index] == syncName && _failed == failedBefore,
-                         "late arrivals corrupted an already sync-landed slot or incremented _failed");
-            check.Expect(_graveyard.Contains(0x7999u) && _graveyard.Contains(0x799Au)
-                         && _dyingHandles.Contains(0xC0FF7999u) && _dyingHandles.Contains(0xC0FF799Au),
+            check.Expect(StateOf(syncSlot) == TexState.Resident && _name[syncSlot.Index] == syncName && _h->Failed == failedBefore,
+                         "late arrivals corrupted an already sync-landed slot or incremented _h->Failed");
+            check.Expect(Buried(0x7999u) && Buried(0x799Au)
+                         && Dying(0xC0FF7999u) && Dying(0xC0FF799Au),
                          "late duplicate arrival GPU names or handles leaked instead of retiring");
 
             // 3. Replacing an already-landed 64px preview via EnsureResidentSync retires the preview cleanly.
@@ -1049,7 +952,7 @@ internal static unsafe partial class TexRegistry
             bool ok3 = EnsureResidentSync(previewSlot);
             check.Expect(ok3 && Resident(previewSlot) && !_preview[previewSlot.Index]
                          && _name[previewSlot.Index] == 0x7101u
-                         && _graveyard.Contains(0x7200u) && _dyingHandles.Contains(0xC0FF7200u),
+                         && Buried(0x7200u) && Dying(0xC0FF7200u),
                          "EnsureResidentSync did not replace an existing preview and retire its old image/handle");
 
             // 4. Missing resource fails cleanly without calling GPU upload, and stays cached Failed.
@@ -1074,27 +977,21 @@ internal static unsafe partial class TexRegistry
 
             // 6. Preview arrival while an urgent full job is already queued must not trigger a third Enqueue.
             urgPrevSlot = Insert("cx_urg_prev", TexKind.Plain);
-            uint urgRev = cxrs_tex_slot_revision(_tbl, urgPrevSlot.Index);
-            lock (_lock) { _urg.Queued[urgPrevSlot.Index] = true; cxrs_tex_set_pend(_tbl, urgPrevSlot.Index, PendFlight); }
+            uint urgRev = _revision[urgPrevSlot.Index];
+            lock (_lock) { cxrs_slots_promote(urgPrevSlot.Value, 0); cxrs_slots_set_pend(urgPrevSlot.Index, PendFlight); }
             FileArrival(new Landed(urgPrevSlot, urgRev, 0x7300u, 0xC0FF7300u, 0, TexCoverage.Opaque, null, false, null, Preview: true));
-            check.Expect(_preview[urgPrevSlot.Index] && _urg.Queued[urgPrevSlot.Index]
-                         && cxrs_tex_get_pend(_tbl, urgPrevSlot.Index) == PendNone,
+            check.Expect(_preview[urgPrevSlot.Index] && _urgentQueued[urgPrevSlot.Index]
+                         && _pend[urgPrevSlot.Index] == PendNone,
                          "preview arrival while urgent job was queued unexpectedly re-offered or dropped _urg.Queued");
         }
         finally
         {
             ResourceStandIn = savedRes;
             _urg.SyncUploadStandIn = savedUp;
-            _urg.SyncLoads = savedSyncLoads;
-            _urg.UrgentPromotions = savedUrgentPromos;
-            _previews = savedPreviews;
+            _h->SyncLoads = savedSyncLoads;
+            _h->Promotions = savedUrgentPromos;
             foreach (TexId t in (ReadOnlySpan<TexId>)[syncSlot, previewSlot, noDevSlot, missSlot, urgPrevSlot])
                 if (Valid(t)) Retire(t.Index);
-            lock (_lock)
-            {
-                _samplerQ.Clear();
-                foreach (int q in savedSamplerQ) _samplerQ.Enqueue(q);
-            }
             lock (_gate)
             {
                 _landed.Clear();
@@ -1112,13 +1009,10 @@ internal static unsafe partial class TexRegistry
     {
         var check = new Checker(log, "TexRegistry.IdleAnimation.SelfCheck");
         const uint cycName = 0x7FFF0001u, artName = 0x7FFF0002u, swName = 0x7FFF0003u;   // not-an-offset: synthetic GL texture names for self-check
-        int[] savedCycling, savedRunning, savedSamplerQ;
+        int[] savedRunning;
         lock (_lock)
         {
-            savedCycling = _cycling.ToArray();
             savedRunning = _artState.Running.ToArray();
-            savedSamplerQ = _samplerQ.ToArray();
-            _samplerQ.Clear();
         }
         long savedSteps = _cycleSteps, savedWarps = _artState.Warps;
         TexId cyc = default, art = default, sw = default;
@@ -1126,16 +1020,10 @@ internal static unsafe partial class TexRegistry
         {
             cyc = Insert("cx_idle_cycle", TexKind.Plain);
             Land(cyc, cycName, 64, handle: 0xC0FF8001u);
-            var cycle = new Cycle
+            FileSheet(cyc, 0, new FlipbookGrid { NumX = 2, NumY = 2, Fps = 10f }, new Sheet
             {
-                NumX = 2, NumY = 2, CellW = 2, CellH = 2, FullW = 4, Px = 4, Fps = 10f,
-                Pixels = new byte[4 * 4 * 4], Cell = new byte[2 * 2 * 4],
-            };
-            lock (_lock)
-            {
-                _cycle[cyc.Index] = cycle;
-                if (!_cycling.Contains(cyc.Index)) _cycling.Add(cyc.Index);
-            }
+                NumX = 2, CellW = 2, CellH = 2, FullW = 4, Px = 4, Pixels = new byte[4 * 4 * 4], Cell = new byte[2 * 2 * 4],
+            });
 
             art = Insert("cx_idle_arturo", TexKind.Plain);
             Land(art, artName, 64, handle: 0xC0FF8002u);
@@ -1157,8 +1045,8 @@ internal static unsafe partial class TexRegistry
             // Live resident slots advance, and touching a parked mirror never marks it Wanted for restore.
             StepCycles(0.2f);
             StepRipples(0.05f);
-            check.Expect(cycle.Frame == 1 && !VkTextures.IsWantedForCheck(cycName),
-                $"live flipbook stepped to frame {cycle.Frame} (wanted={VkTextures.IsWantedForCheck(cycName)}), expected frame 1 and wanted=false");
+            check.Expect(FlipbookAt(cyc.Index).Frame == 1 && !VkTextures.IsWantedForCheck(cycName),
+                $"live flipbook stepped to frame {FlipbookAt(cyc.Index).Frame} (wanted={VkTextures.IsWantedForCheck(cycName)}), expected frame 1 and wanted=false");
             check.Expect(arturo.Sub == 2 && !VkTextures.IsWantedForCheck(artName),
                 $"live ripple stepped to sub {arturo.Sub} (wanted={VkTextures.IsWantedForCheck(artName)}), expected sub 2 and wanted=false");
             lock (_lock)
@@ -1169,16 +1057,15 @@ internal static unsafe partial class TexRegistry
             // allocate zero bytes, and never resurrect parked VRAM mirrors.
             Release(cyc);
             Release(art);
-            check.Expect(StateOf(cyc) == TexState.Idle && _name[cyc.Index] == cycName && cxrs_tex_slot_refs(_tbl, cyc.Index) == 0,
+            check.Expect(StateOf(cyc) == TexState.Idle && _name[cyc.Index] == cycName && _refs[cyc.Index] == 0,
                 "flipbook release did not leave slot idle with its cached name");
-            check.Expect(StateOf(art) == TexState.Idle && _name[art.Index] == artName && cxrs_tex_slot_refs(_tbl, art.Index) == 0,
+            check.Expect(StateOf(art) == TexState.Idle && _name[art.Index] == artName && _refs[art.Index] == 0,
                 "ripple release did not leave slot idle with its cached name");
             lock (_lock)
                 check.Expect(LiveResidentNameLocked(cyc.Index) == 0 && LiveResidentNameLocked(art.Index) == 0,
                     "idle animated slots still reported active names");
 
-            int cFrame = cycle.Frame;
-            float cAcc = cycle.Acc;
+            (int cFrame, float cAcc) = FlipbookAt(cyc.Index);
             int aSub = arturo.Sub;
             float aAcc = arturo.Acc, aPhase = arturo.Phase;
             StepCycles(0.2f);
@@ -1187,28 +1074,28 @@ internal static unsafe partial class TexRegistry
             StepCycles(0.2f);
             StepRipples(0.05f);
             long idleAlloc = idleMark.Delta();
-            check.Expect(cycle.Frame == cFrame && cycle.Acc == cAcc,
-                $"idle flipbook advanced (frame {cycle.Frame} vs {cFrame}, acc {cycle.Acc} vs {cAcc})");
+            (int nowFrame, float nowAcc) = FlipbookAt(cyc.Index);
+            check.Expect(nowFrame == cFrame && nowAcc == cAcc, $"idle flipbook advanced (frame {nowFrame} vs {cFrame}, acc {nowAcc} vs {cAcc})");
             check.Expect(arturo.Sub == aSub && arturo.Acc == aAcc && arturo.Phase == aPhase,
                 $"idle ripple advanced (sub {arturo.Sub} vs {aSub}, acc {arturo.Acc} vs {aAcc}, phase {arturo.Phase} vs {aPhase})");
             check.Expect(!VkTextures.IsWantedForCheck(cycName) && !VkTextures.IsWantedForCheck(artName),
                 "idle animated slots marked parked VRAM mirrors wanted for restore");
             check.Expect(idleAlloc == 0, $"stepping idle animated slots allocated {idleAlloc} bytes");
             lock (_lock)
-                check.Expect(_cycling.Contains(cyc.Index) && _artState.Running.Contains(art.Index),
+                check.Expect((Array.IndexOf(Listed(SlotList.Cycling), (ulong)cyc.Index) >= 0) && _artState.Running.Contains(art.Index),
                     "idle animated slots were dropped from their lists before retirement");
 
             // Re-acquiring the cached idle slots resumes both animations cleanly.
             TexId cyc2 = Insert("cx_idle_cycle", TexKind.Plain);
             TexId art2 = Insert("cx_idle_arturo", TexKind.Plain);
-            check.Expect(cyc2.Index == cyc.Index && StateOf(cyc2) == TexState.Resident && cxrs_tex_slot_refs(_tbl, cyc2.Index) == 1,
+            check.Expect(cyc2.Index == cyc.Index && StateOf(cyc2) == TexState.Resident && _refs[cyc2.Index] == 1,
                 "re-acquiring idle flipbook did not restore Resident state");
-            check.Expect(art2.Index == art.Index && StateOf(art2) == TexState.Resident && cxrs_tex_slot_refs(_tbl, art2.Index) == 1,
+            check.Expect(art2.Index == art.Index && StateOf(art2) == TexState.Resident && _refs[art2.Index] == 1,
                 "re-acquiring idle ripple did not restore Resident state");
             StepCycles(0.2f);
             StepRipples(0.05f);
-            check.Expect(cycle.Frame == 2 && arturo.Sub == 0,
-                $"re-acquired animations did not resume cleanly (cycle frame {cycle.Frame}, ripple sub {arturo.Sub})");
+            check.Expect(FlipbookAt(cyc.Index).Frame == 2 && arturo.Sub == 0,
+                $"re-acquired animations did not resume cleanly (cycle frame {FlipbookAt(cyc.Index).Frame}, ripple sub {arturo.Sub})");
 
             // Retiring clears the controllers and prunes the slots on the next step.
             Retire(cyc2.Index);
@@ -1216,7 +1103,7 @@ internal static unsafe partial class TexRegistry
             StepCycles(0.2f);
             StepRipples(0.05f);
             lock (_lock)
-                check.Expect(_cycle[cyc2.Index] == null && !_cycling.Contains(cyc2.Index)
+                check.Expect(_sheets[cyc2.Index] == null && !(Array.IndexOf(Listed(SlotList.Cycling), (ulong)cyc2.Index) >= 0)
                           && _artState.Slots[art2.Index] == null && !_artState.Running.Contains(art2.Index),
                     "retired animated slots were not cleared and pruned");
 
@@ -1228,12 +1115,12 @@ internal static unsafe partial class TexRegistry
             Release(sw);
             ApplySamplerWishes();
             bool deferredIdle;
-            lock (_lock) deferredIdle = _samplerWish[sw.Index] && _samplerQ.Count == 0;
+            lock (_lock) deferredIdle = _samplerWish[sw.Index] && _h->Sampler == 0;
             check.Expect(deferredIdle && !VkTextures.IsWantedForCheck(swName),
                 "ApplySamplerWishes did not defer the idle slot's sampler wish without touching VkTextures");
             TexId sw2 = Insert("cx_idle_sw", TexKind.Plain);
             bool requeuedOnAcquire;
-            lock (_lock) requeuedOnAcquire = sw2.Index == sw.Index && _samplerWish[sw2.Index] && _samplerQ.Contains(sw2.Index);
+            lock (_lock) requeuedOnAcquire = sw2.Index == sw.Index && _samplerWish[sw2.Index] && Array.IndexOf(Listed(SlotList.Sampler), (ulong)sw2.Index) >= 0;
             check.Expect(requeuedOnAcquire,
                 "re-acquiring an idle slot with a deferred sampler wish did not re-enqueue it");
         }
@@ -1247,12 +1134,8 @@ internal static unsafe partial class TexRegistry
             if (Valid(sw)) Retire(sw.Index);
             lock (_lock)
             {
-                _cycling.Clear();
-                foreach (int s in savedCycling) _cycling.Add(s);
                 _artState.Running.Clear();
                 foreach (int s in savedRunning) _artState.Running.Add(s);
-                _samplerQ.Clear();
-                foreach (int q in savedSamplerQ) _samplerQ.Enqueue(q);
             }
             _cycleSteps = savedSteps;
             _artState.Warps = savedWarps;
@@ -1266,14 +1149,14 @@ internal static unsafe partial class TexRegistry
     private static bool RecycleDropsManagedBuffersCheck(ExtenderLog log)
     {
         var check = new Checker(log, "TexRegistry.Recycle.SelfCheck");
-        (WeakReference pixRef, WeakReference ripRef, WeakReference livePixRef, Cycle keepLive) = RecycleJobsForCheck();
+        (WeakReference pixRef, WeakReference ripRef, WeakReference livePixRef, Sheet keepLive) = RecycleJobsForCheck();
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
         check.Expect(!pixRef.IsAlive, "a recycled job's unowned Pixels array must be collectable without another rent");
         check.Expect(!ripRef.IsAlive, "a recycled job's unowned Ripple state must be collectable without another rent");
         check.Expect(livePixRef.IsAlive && keepLive.Pixels.Length == 4096,
-            "a live Cycle that took ownership of a job's Pixels array must stay alive after Recycle");
+            "a live Sheet that took ownership of a job's Pixels array must stay alive after Recycle");
         GC.KeepAlive(keepLive);
         Job rented = Rent();
         try
@@ -1330,7 +1213,7 @@ internal static unsafe partial class TexRegistry
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static (WeakReference Pix, WeakReference Rip, WeakReference LivePix, Cycle KeepLive) RecycleJobsForCheck()
+    private static (WeakReference Pix, WeakReference Rip, WeakReference LivePix, Sheet KeepLive) RecycleJobsForCheck()
     {
         Job unowned = Rent();
         var unownedPixels = new byte[4096];
@@ -1349,7 +1232,7 @@ internal static unsafe partial class TexRegistry
         Job owned = Rent();
         var livePixels = new byte[4096];
         owned.Pixels = livePixels;
-        var keepLive = new Cycle { Pixels = livePixels };
+        var keepLive = new Sheet { Pixels = livePixels };
         var livePixRef = new WeakReference(livePixels);
         Recycle(owned);
 

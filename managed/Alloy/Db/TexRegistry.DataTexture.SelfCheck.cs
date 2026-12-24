@@ -89,7 +89,7 @@ internal static unsafe partial class TexRegistry
         byte blend = _txiBlend[0];
         bool decal = _txiDecal[0];
         try { TxiMaterial(0, txi, j); }
-        finally { _txiBlend[0] = blend; _txiDecal[0] = decal; }
+        finally { lock (_lock) cxrs_slots_txi_material(0, blend, decal ? 1 : 0); }
         Decode(j, dds);
         return j;
     }

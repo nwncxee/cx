@@ -1,0 +1,90 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+namespace CX.Alloy.Db;
+
+/// <summary>What only a self-check asks of the slots: their queues read out, and a registry of its own to use.</summary>
+internal static unsafe partial class TexRegistry
+{
+    [DllImport("cxrs")] private static extern nint cxrs_slots_set_aside();
+    [DllImport("cxrs")] private static extern void cxrs_slots_put_back(nint had);
+    [DllImport("cxrs")] private static extern void cxrs_slots_plant(int i, uint name, ulong handle);
+    [DllImport("cxrs")] private static extern void cxrs_slots_show(int i, System.Numerics.Vector3* mean);
+    [DllImport("cxrs")] private static extern int cxrs_slots_agrees(int i);
+    [DllImport("cxrs")] private static extern int cxrs_slots_listed(SlotList which, ulong* o, int cap);
+    [DllImport("cxrs")] private static extern int cxrs_slots_waits_for(int i, uint* o, int cap);
+    [DllImport("cxrs")] private static extern int cxrs_slots_flipbook_at(int i, int* frame, float* acc);
+
+    /// <summary>Move <see cref="TableSerial"/> as a load that found its file would, through the table: slot 0 is no texture's.</summary>
+    internal static void BumpTableSerialForCheck()
+    {
+        lock (_lock) cxrs_slots_located(0, _kind[0], flight: 0);
+    }
+
+    /// <summary>The queues of slots, as <c>TexSlots::listed</c> numbers them.</summary>
+    private enum SlotList { Graves, Dying, Sampler, Cycling, Coverage, Stream, Busy }
+
+    private static ulong[] Listed(SlotList which)
+    {
+        lock (_lock)
+        {
+            var all = new ulong[cxrs_slots_listed(which, null, 0)];
+            fixed (ulong* p = all) _ = cxrs_slots_listed(which, p, all.Length);
+            return all;
+        }
+    }
+
+    private static bool Buried(uint name) => Array.IndexOf(Listed(SlotList.Graves), name) >= 0;
+    private static bool Dying(ulong handle) => Array.IndexOf(Listed(SlotList.Dying), handle) >= 0;
+
+    /// <summary>The parts waiting for slot <paramref name="i"/>, the last one noted first.</summary>
+    private static uint[] WaitFor(int i)
+    {
+        lock (_lock)
+        {
+            var all = new uint[cxrs_slots_waits_for(i, null, 0)];
+            fixed (uint* p = all) _ = cxrs_slots_waits_for(i, p, all.Length);
+            return all;
+        }
+    }
+
+    /// <summary>The cell slot <paramref name="i"/>'s flipbook shows and the time since it did, (-1, 0) for none.</summary>
+    private static (int Frame, float Acc) FlipbookAt(int i)
+    {
+        int frame = -1; float acc = 0;
+        lock (_lock) _ = cxrs_slots_flipbook_at(i, &frame, &acc);
+        return (frame, acc);
+    }
+
+    /// <summary>The slots put aside and an empty registry in their place, until disposed. The serials run on.</summary>
+    private sealed class SlotsAside : IDisposable
+    {
+        private readonly nint _had;
+        private readonly List<Action> _back = [];
+
+        public SlotsAside()
+        {
+            lock (_lock)
+            {
+                _had = cxrs_slots_set_aside();
+                Hold(_called); Hold(_sheets); Hold(_artState.Slots); Hold(_src.Loc); Hold(_src.LooseStamp); Hold(_src.Raw);
+            }
+            void Hold<T>(T[] column)
+            {
+                var was = (T[])column.Clone();
+                Array.Clear(column);
+                _back.Add(() => was.CopyTo(column, 0));
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_lock)
+            {
+                cxrs_slots_put_back(_had);
+                foreach (Action back in _back) back();
+            }
+        }
+    }
+}

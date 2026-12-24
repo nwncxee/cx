@@ -1,175 +1,222 @@
 using System;
 using System.Runtime.InteropServices;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
+/// <summary>The registry's slots as Rust lends them (<c>cx_core::graphics::tex_slots</c>, which says what each column holds,
+/// who writes it and why it may be read without the lock). C# writes the watches, the inbox, and the counts of what it does
+/// itself, and nothing else.</summary>
 internal static unsafe partial class TexRegistry
 {
+    /// <summary>The registry's numbers (<c>Head</c> in <c>tex_slots/shared.rs</c>; 248 bytes).</summary>
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativeAcquireHit
+    private struct SlotsHead
     {
-        public uint TexId;
-        public byte Offer, NeedRemint, SerialBumped, Resurrected;
+        public int TableSerial, InvalidateSerial, CoverageSerial, High, Live, IdleHead, IdleTail, Graves, Dying, Sampler, Cycling, Emptied,
+            CovChanged, StreamChanged, MaskLanded, Inbox;
+        public long ResidentBytes, IdleBytes, PeakBytes;
+        public long Acquires, Hits, Uploads, Failed, Retired, Reloads, Marks, Full, Mints, Previews, SamplerAsks, SamplerDone, CovUnknown, BumpySeen,
+            EnvSeen, DepOverflow, DepRefused, HandlesDropped, Promotions, SyncLoads;
     }
 
+    /// <summary>A part left for the slot's list of those that wait for it.</summary>
+    private readonly record struct WaitingPart(TexId Id, int Part);
+
+    /// <summary>Where each column is (<c>SharedView</c>), in Rust's order.</summary>
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativeAcquireNew
+    private struct SlotsView
     {
-        public uint TexId;
-        public int Slot, EvictedSlot;
-        public byte EvictedHadName, EvictedHadHandle, Ok;
+        public SlotsHead* Head;
+        public uint* Gen, Revision;
+        public int* Refs;
+        public long* Bytes;
+        public uint* Name;
+        public ulong* Handle;
+        public byte* Pend;
+        public TexState* State;
+        public bool* Detached, Preview;
+        public TexKind* Kind, Asked;
+        public bool* Cuts;
+        public TexCoverage* Coverage;
+        public byte* Holes, Graded;
+        public bool* Bumpy, EnvMap;
+        public ushort* PltLayers;
+        public bool* Clamp, Nearest, Mipmap, Wish;
+        public SamplerAxes* Overrides;
+        public byte* TxiBlend;
+        public bool* TxiDecal, Flipbook, Urgent, Busy, BusyUrgent;
+        public byte* Attempts;
+        public bool* MaskWatch;
+        public byte* StreamWatch;
+        public bool* ResetSource, MeanOk;
+        public float* MeanR, MeanG, MeanB;
+        public WaitingPart* Inbox;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativeRelease
-    {
-        public byte Valid, Retired, BecameIdle, DropHandle, DropName;
-        public int Slot;
-    }
+    /// <summary>The words of a sampler, a bit each: what is set, or which of them a caller speaks of.</summary>
+    [Flags]
+    private enum SamplerAxes : byte { None, Clamp = 1, Nearest = 2, Mipmap = 4 }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativeLand
-    {
-        public byte Accepted, RejectDup, ReplacedPreview, DropOldHandle, BecameResident;
-        public int Slot;
-    }
+    private struct SlotAcquired { public TexId Id; public byte Offer, Refused, Fresh; }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativePreview
+    private struct SlotImage
     {
-        public byte Accepted, DropNewHandle, DropNewName, KeptHandle;
-        public int Slot;
+        public ulong Handle;
+        public long Bytes;
+        public uint Name;
+        public ushort PltLayers;
+        public TexCoverage Cov;
+        public byte Holes, Graded;
+        public bool Bumpy, EnvMap;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativeFail
-    {
-        public byte Valid, Retired, DropHandle, DropName;
-    }
+    private enum SlotArrival : byte { Stale, File, FileUrgent }
+
+    private enum SlotReset : byte { Untouched, Retired, Reloads, Queue }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativeRetire
-    {
-        public byte Retired, DropHandle, DropName;
-    }
+    private struct SlotBusyDue { public TexId Id; public byte Urgent; }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativeReset
-    {
-        public byte Retired, Reloaded, DropHandle, DropName, EnqueueWaiting;
-    }
+    private struct SlotWish { public int Slot; public uint Name; public SamplerAxes Sampler; }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativeContextLost
-    {
-        public byte Touched, Retired, Reloaded;
-    }
+    private struct FlipbookGrid { public int NumX, NumY; public float Fps; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FlipbookStep { public int Slot; public uint Name; public int Frame; }
 
     [DllImport("cxrs")] private static extern ulong cxrs_tex_key_of(char* chars, int len, int cell);
     [DllImport("cxrs")] private static extern void cxrs_tex_resref_fold(char* chars, int charLen, byte* dst, int dstLen, int maxBytes);
-    [DllImport("cxrs")] private static extern IntPtr cxrs_tex_table_new();
-    [DllImport("cxrs")] private static extern void cxrs_tex_table_free(IntPtr table);
-    [DllImport("cxrs")] private static extern IntPtr cxrs_tex_table_clone(IntPtr table);
-    [DllImport("cxrs")] private static extern void cxrs_tex_table_restore(IntPtr dst, IntPtr src);
-    [DllImport("cxrs")] private static extern int cxrs_tex_current_image(IntPtr table, uint id, uint revision);
-    [DllImport("cxrs")] private static extern int cxrs_tex_check_arrival(IntPtr table, uint id, uint revision);
-    [DllImport("cxrs")] private static extern int cxrs_tex_probe_step(IntPtr table, ulong key, int cell, int stepIn, int firstFreeIn, int* firstFreeOut, int* nextStepOut);
-    [DllImport("cxrs")] private static extern void cxrs_tex_acquire_hit(IntPtr table, int slot, long nowMs, NativeAcquireHit* o);
-    [DllImport("cxrs")] private static extern void cxrs_tex_acquire_new(IntPtr table, ulong key, int cell, int bucket, NativeAcquireNew* o);
-    [DllImport("cxrs")] private static extern void cxrs_tex_release(IntPtr table, uint id, NativeRelease* o);
-    [DllImport("cxrs")] private static extern void cxrs_tex_land(IntPtr table, uint id, long bytes, int hasHandle, NativeLand* o);
-    [DllImport("cxrs")] private static extern void cxrs_tex_land_preview(IntPtr table, uint id, int hasHandle, NativePreview* o);
-    [DllImport("cxrs")] private static extern void cxrs_tex_fail(IntPtr table, int slot, long retryAt, NativeFail* o);
-    [DllImport("cxrs")] private static extern byte cxrs_tex_retry_failed(IntPtr table, uint id, long nowMs);
-    [DllImport("cxrs")] private static extern void cxrs_tex_retire(IntPtr table, int slot, NativeRetire* o);
-    [DllImport("cxrs")] private static extern void cxrs_tex_detach(IntPtr table, int slot);
-    [DllImport("cxrs")] private static extern int cxrs_tex_drop_handle(IntPtr table, int slot);
-    [DllImport("cxrs")] private static extern void cxrs_tex_reset_slot(IntPtr table, int slot, NativeReset* o);
-    [DllImport("cxrs")] private static extern void cxrs_tex_context_lost_slot(IntPtr table, int slot, NativeContextLost* o);
-    [DllImport("cxrs")] private static extern int cxrs_tex_publish_clone(IntPtr table, int slot, int sameName, int hasFreshHandle);
-    [DllImport("cxrs")] private static extern int cxrs_tex_rewind_to(IntPtr table, int mark);
-    [DllImport("cxrs")] private static extern int cxrs_tex_slots_short(IntPtr table, int want);
-    [DllImport("cxrs")] private static extern void cxrs_tex_set_pend(IntPtr table, int slot, byte pend);
-    [DllImport("cxrs")] private static extern byte cxrs_tex_get_pend(IntPtr table, int slot);
-    [DllImport("cxrs")] private static extern void cxrs_tex_set_handle_flag_for_check(IntPtr table, int slot, int hasHandle);
-    [DllImport("cxrs")] private static extern int cxrs_tex_bump_serial(IntPtr table);
-    [DllImport("cxrs")] private static extern int cxrs_tex_high(IntPtr table);
-    [DllImport("cxrs")] private static extern int cxrs_tex_live(IntPtr table);
-    [DllImport("cxrs")] private static extern int cxrs_tex_has_free(IntPtr table);
-    [DllImport("cxrs")] private static extern int cxrs_tex_idle_head(IntPtr table);
-    [DllImport("cxrs")] private static extern int cxrs_tex_idle_tail(IntPtr table);
-    [DllImport("cxrs")] private static extern long cxrs_tex_resident_bytes(IntPtr table);
-    [DllImport("cxrs")] private static extern long cxrs_tex_idle_bytes(IntPtr table);
-    [DllImport("cxrs")] private static extern long cxrs_tex_peak_bytes(IntPtr table);
-    [DllImport("cxrs")] private static extern int cxrs_tex_table_serial(IntPtr table);
-    [DllImport("cxrs")] private static extern uint cxrs_tex_slot_gen(IntPtr table, int slot);
-    [DllImport("cxrs")] private static extern byte cxrs_tex_slot_state(IntPtr table, int slot);
-    [DllImport("cxrs")] private static extern int cxrs_tex_slot_refs(IntPtr table, int slot);
-    [DllImport("cxrs")] private static extern long cxrs_tex_slot_bytes(IntPtr table, int slot);
-    [DllImport("cxrs")] private static extern uint cxrs_tex_slot_revision(IntPtr table, int slot);
-    [DllImport("cxrs")] private static extern int cxrs_tex_slot_detached(IntPtr table, int slot);
 
-    /// <summary>Verus-verified slot table and lifecycle state machine in <c>cxrs</c>; accessed only under <see cref="_lock"/>.</summary>
-    private static readonly IntPtr _tbl = cxrs_tex_table_new();
+    // Every call below is made under _lock. None waits or calls back; one that may walk the table lets the GC run beside it.
+    [DllImport("cxrs")] private static extern int cxrs_slots_view(SlotsView* view, int viewBytes, int headBytes);
+    [DllImport("cxrs")] private static extern void cxrs_slots_acquire(char* name, int len, int cell, TexKind kind, int cuts, long nowMs, SlotAcquired* o);
+    [DllImport("cxrs")] private static extern int cxrs_slots_forget(char* name, int len, int cell);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_release(uint id);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_retire(int i);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_detach(int i);
+    [DllImport("cxrs")] private static extern int cxrs_slots_module_edge(int* detached);
+    [DllImport("cxrs")] private static extern SlotReset cxrs_slots_reset(int i);
+    [DllImport("cxrs")] private static extern int cxrs_slots_short(int want);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_located(int i, TexKind kind, int flight);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_set_pend(int i, byte pend);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_txi_words(int i, SamplerAxes sampler);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_txi_material(int i, byte blend, int decal);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_worker_txi(int i, SamplerAxes sampler, byte blend, int decal);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_set_mean(uint id, uint revision, System.Numerics.Vector3* mean);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_retry_failed(uint id, long nowMs);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_promote(uint id, long nowMs);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_urgent_done(int i);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern SlotArrival cxrs_slots_arrive(uint id, uint revision, uint name, ulong handle, int failed, int preview);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_arrive_now(uint id, uint revision, uint name, ulong handle, SamplerAxes sampler);
+    [DllImport("cxrs")] private static extern void cxrs_slots_land(uint id, SlotImage* image);
+    [DllImport("cxrs")] private static extern void cxrs_slots_land_preview(uint id, SlotImage* image);
+    [DllImport("cxrs")] private static extern void cxrs_slots_fail(int i, long retryAt);
+    [DllImport("cxrs")] private static extern void cxrs_slots_tell(int i);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_drop_handle(int i);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_end_busy(int i);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_wait_busy(uint id, uint revision, int urgent, long nowMs);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_busy_waiting();
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_next_busy(int* at, long nowMs, SlotBusyDue* o);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_request_sampler(uint id, SamplerAxes which, SamplerAxes sampler);
+    [DllImport("cxrs")] private static extern int cxrs_slots_next_wish(int* left, SlotWish* o);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_wish_again(int i, uint name);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_take_copy(int i, uint name, uint copy, ulong handle, ulong old);
+    [DllImport("cxrs")] private static extern int cxrs_slots_file_flipbook(uint id, uint revision, FlipbookGrid grid);
+    [DllImport("cxrs")] private static extern int cxrs_slots_next_flipbook(int* at, float dt, FlipbookStep* o);
+    [DllImport("cxrs")] private static extern int cxrs_slots_flipbooks_running();
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_take_coverage(int* o, int cap);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_take_stream(TexId* o, int cap);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern uint cxrs_slots_next_grave();
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_take_dying(ulong* o, int cap);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_next_emptied();
+    [DllImport("cxrs")] private static extern void cxrs_slots_take_inbox();
+    [DllImport("cxrs")] private static extern void cxrs_slots_trim(long bytes);
+    [DllImport("cxrs")] private static extern long cxrs_slots_trim_idle();
+    [DllImport("cxrs")] private static extern int cxrs_slots_context_lost(int* reload, int cap);
+    [DllImport("cxrs")] private static extern int cxrs_slots_rewind_to(int mark);
 
-    private static void SyncTableLocked()
+    private static readonly SlotsView _view = View();
+    /// <summary>The registry's numbers, in place. The serials move with a release after what they speak for, so they are read
+    /// with <see cref="System.Threading.Volatile"/>; everything else is read under <see cref="_lock"/> or on the game thread.</summary>
+    private static readonly SlotsHead* _h = _view.Head;
+    private static readonly Lent<uint> _gen = new(_view.Gen, MaxSlots), _revision = new(_view.Revision, MaxSlots);
+    private static readonly Lent<int> _refs = new(_view.Refs, MaxSlots);
+    private static readonly Lent<long> _bytes = new(_view.Bytes, MaxSlots);
+    private static readonly Lent<TexState> _state = new(_view.State, MaxSlots);
+    private static readonly Lent<bool> _detached = new(_view.Detached, MaxSlots);
+    /// <summary>One of <see cref="PendNone"/>, <see cref="PendWaiting"/> and <see cref="PendFlight"/>.</summary>
+    private static readonly Lent<byte> _pend = new(_view.Pend, MaxSlots);
+    /// <summary>What the resource tables resolved the slot to, and the kind it was asked for, from which a reset resolves again.</summary>
+    private static readonly Lent<TexKind> _kind = new(_view.Kind, MaxSlots), _requestedKind = new(_view.Asked, MaxSlots);
+    /// <summary>The image's name and its resident bindless handle; 0 until the upload lands.</summary>
+    private static readonly Lent<uint> _name = new(_view.Name, MaxSlots);
+    private static readonly Lent<ulong> _handle = new(_view.Handle, MaxSlots);
+    /// <summary>The slot's name and handle are its PREVIEW (the mip tail from 64 px down, <see cref="LandPreview"/>):
+    /// drawable, but the slot is still <see cref="TexState.Loading"/> and the full chain replaces it in <see cref="Land"/>.</summary>
+    private static readonly Lent<bool> _preview = new(_view.Preview, MaxSlots);
+    /// <summary>What the slot's alpha channel MEANS, for the draw classification. Derived from the DECODED
+    /// pixels on the worker, once, and kept across a context loss: it is a property of the content, not of
+    /// the name it was uploaded under.</summary>
+    private static readonly Lent<TexCoverage> _cov = new(_view.Coverage, MaxSlots);
+    /// <summary>Quantized alpha hole (<c>a &lt;= 51</c>) and graded (<c>51 &lt; a &lt; 245</c>) fractions in
+    /// <c>[0, 255]</c>, kept alongside <see cref="_cov"/> across context loss.</summary>
+    private static readonly Lent<byte> _holes = new(_view.Holes, MaxSlots), _graded = new(_view.Graded, MaxSlots);
+    /// <summary>The layers a PLT uses (<see cref="PltImage.LayerMask"/>), 0 until it is decoded.</summary>
+    private static readonly Lent<ushort> _pltLayers = new(_view.PltLayers, MaxSlots);
+    /// <summary>The slot's <c>.txi</c> named a <c>bumpyshinytexture</c> (<c>Material::HasBumpyShinyMap</c>), or an
+    /// <c>envmaptexture</c> (<c>Material::HasEnvMap</c> @0x5c6180). Content, like <see cref="_cov"/>.</summary>
+    private static readonly Lent<bool> _bumpyShiny = new(_view.Bumpy, MaxSlots), _envMap = new(_view.EnvMap, MaxSlots);
+    /// <summary>The slot's sampler words. <see cref="_clamp"/> is staged into the PLT flag word too, because
+    /// <c>cx_plt.glsl</c> does its own addressing; <see cref="_mipmap"/> starts true, <c>CAurTextureBasic</c>'s own default
+    /// (<c>+0xe4</c>, set in its constructor).</summary>
+    private static readonly Lent<bool> _clamp = new(_view.Clamp, MaxSlots), _nearest = new(_view.Nearest, MaxSlots), _mipmap = new(_view.Mipmap, MaxSlots);
+    /// <summary>The bracket still owes the slot's image the sampler above, or a handle.</summary>
+    private static readonly Lent<bool> _samplerWish = new(_view.Wish, MaxSlots);
+    /// <summary>A diffuse of a part whose alpha cuts it, which earns <see cref="MipChain"/>.</summary>
+    private static readonly Lent<bool> _cuts = new(_view.Cuts, MaxSlots);
+    private static readonly Lent<byte> _txiBlend = new(_view.TxiBlend, MaxSlots);
+    private static readonly Lent<bool> _txiDecal = new(_view.TxiDecal, MaxSlots), _flipbook = new(_view.Flipbook, MaxSlots);
+    /// <summary>An urgent job is queued for the slot; a busy retry waits for it, and whether that one goes the urgent way.</summary>
+    private static readonly Lent<bool> _urgentQueued = new(_view.Urgent, MaxSlots), _busy = new(_view.Busy, MaxSlots), _busyUrgent = new(_view.BusyUrgent, MaxSlots);
+    /// <summary>Slots a reset reloaded whose next located file is still to be named on a <c>texreset:</c> line.</summary>
+    private static readonly Col<bool> _resetSource = new(_view.ResetSource, MaxSlots);
+    /// <summary>Slots whose next landing or failure changes what a caster masks with: a reset's reloads, and the
+    /// diffuse a material reset named afresh. Cleared when it lands, fails or retires.</summary>
+    private static readonly Col<bool> _maskWatch = new(_view.MaskWatch, MaxSlots);
+    /// <summary>Normal streaming shadow-caster mask watches (separate from explicit runtime override resets):
+    /// mode 1 notifies only when the texture brings alpha/coverage changes or replaces a preview; mode 2 notifies
+    /// on any arrival (blended, faded, coverage, or content casters).</summary>
+    private static readonly Col<byte> _streamWatch = new(_view.StreamWatch, MaxSlots);
+    private static readonly Lent<bool> _meanOk = new(_view.MeanOk, MaxSlots);
+    private static readonly Lent<float> _meanR = new(_view.MeanR, MaxSlots), _meanG = new(_view.MeanG, MaxSlots), _meanB = new(_view.MeanB, MaxSlots);
+
+    private static SlotsView View()
     {
-        _highCache = cxrs_tex_high(_tbl);
-        System.Threading.Volatile.Write(ref _tableSerial, cxrs_tex_table_serial(_tbl));
+        SlotsView v;
+        if (cxrs_slots_view(&v, sizeof(SlotsView), sizeof(SlotsHead)) == 0)
+            throw new InvalidOperationException("the texture registry's columns are laid out otherwise in Rust");
+        return v;
     }
 
-    /// <summary>A slot's answer changed where the table cannot see it (a `.txi` word): the table moves its serial
-    /// and <see cref="TableSerial"/> copies it. Caller holds <see cref="_lock"/>.</summary>
-    private static void BumpSerialLocked()
-    {
-        cxrs_tex_bump_serial(_tbl);
-        SyncTableLocked();
-    }
+    private static SamplerAxes Axes(bool clamp, bool nearest, bool mipmap)
+        => (clamp ? SamplerAxes.Clamp : 0) | (nearest ? SamplerAxes.Nearest : 0) | (mipmap ? SamplerAxes.Mipmap : 0);
 
-    /// <summary>Self-check only: move <see cref="TableSerial"/> as a `.txi` change would, through the table.</summary>
-    internal static void BumpTableSerialForCheck()
-    {
-        lock (_lock) BumpSerialLocked();
-    }
+    private static System.Numerics.Vector3 MeanAt(int i) => new(_meanR[i], _meanG[i], _meanB[i]);
 
-    private static void SyncSlotLocked(int i)
+    /// <summary>Lets go of what C# keeps by slot number for each slot whose tenant or image just went. Called before
+    /// <see cref="_lock"/> is let go by whoever made a call that may empty a slot.</summary>
+    private static void SweepLocked()
     {
-        _gen[i] = cxrs_tex_slot_gen(_tbl, i);
-        _state[i] = (TexState)cxrs_tex_slot_state(_tbl, i);
-    }
-
-    private static void CleanupRetiredSlotLocked(int i, bool queueResources)
-    {
-        MaskSettled(i);
-        _streamMask.Watch[i] = 0;
-        _resetSource[i] = false;
-        if (queueResources)
+        while (_h->Emptied != 0)
         {
-            if (_handle[i] != 0) _dyingHandles.Enqueue(_handle[i]);
-            if (_name[i] != 0) _graveyard.Enqueue(_name[i]);
+            int i = cxrs_slots_next_emptied();
+            _src.Loc[i] = default; _src.LooseStamp[i] = 0;
+            _sheets[i] = null; _artState.Slots[i] = null;
         }
-        _handle[i] = 0;
-        _name[i] = 0;
-        _preview[i] = false;
-        _urg.Queued[i] = false;
-        _busyRetry.Scheduled[i] = false;
-        _busyRetry.Urgent[i] = false;
-        _busyRetry.Attempts[i] = 0;
-        FreeDeps(i);
-        _resref[i] = null;
-        _cov[i] = TexCoverage.Unknown;
-        _holes[i] = 0;
-        _graded[i] = 0;
-        _bumpyShiny[i] = false;
-        _envMap[i] = false;
-        _txiBlend[i] = 0;
-        _txiDecal[i] = false;
-        _cycle[i] = null;
-        _artState.Slots[i] = null;
-        SyncSlotLocked(i);
-        NoteCovChangedLocked(i);
-        SyncTableLocked();
-        BumpInvalidateLocked();
-        _evicted++;
     }
 }
