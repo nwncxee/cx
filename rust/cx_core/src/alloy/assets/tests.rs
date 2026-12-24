@@ -4,6 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::*;
+use crate::formats::budget::Budget;
 
 #[test]
 fn mdl_tokens_int_bool_float_prefix_and_classifiers() {
@@ -84,7 +85,7 @@ fn mdl_ascii_prune_reorder_and_bounds() {
     let is_mesh = [0u8, 1, 0, 1, 1];
     let trans = [0, 2, 0, 0, 5];
     let mut kids = [1, 2, 4, 3, 0];
-    assert!(mdl_reorder_children(&mut kids, &is_mesh, &trans));
+    assert!(mdl_reorder_children(&mut kids, &is_mesh, &trans, &Budget::endless()).unwrap());
     assert_eq!(is_mesh[kids[0] as usize], 0);
     assert_eq!(is_mesh[kids[1] as usize], 0);
     assert_eq!(kids[2], 3);
@@ -96,8 +97,28 @@ fn mdl_ascii_prune_reorder_and_bounds() {
     let mut big_trans: Vec<i32> = (0..64).rev().collect();
     big_trans[0] = 100;
     let mut big_kids: Vec<i32> = (0..64).collect();
-    assert!(mdl_reorder_children(&mut big_kids, &big_mesh, &big_trans));
+    assert!(mdl_reorder_children(&mut big_kids, &big_mesh, &big_trans, &Budget::endless()).unwrap());
     assert_eq!(big_kids[0], 63);
+}
+
+/// An order whose every median is the least but one leaves almost all of it to insertion: each place an element is moved
+/// is a step, and the order of a real model takes next to none.
+#[test]
+fn children_in_an_order_made_for_the_sort_are_counted() {
+    const N: usize = if cfg!(miri) { 128 } else { 1024 };
+    let half = N / 2;
+    let mut made = vec![0; N];
+    for i in 0..half {
+        made[i] = if i % 2 == 0 { i + 1 } else { half + i + 1 - half % 2 } as i32;
+        made[half + i] = 2 * (i as i32 + 1);
+    }
+    let steps = |hint: &[i32]| {
+        let b = Budget::endless();
+        mdl_reorder_children(&mut (0..N as i32).collect::<Vec<_>>(), &vec![1; N], hint, &b).unwrap();
+        u64::MAX - b.left().1
+    };
+    let (made, plain) = (steps(&made), steps(&(1..=N as i32).collect::<Vec<_>>()));
+    assert!(made > plain + (N * N / 32) as u64, "{made} steps, and {plain} for children in order");
 }
 
 #[test]

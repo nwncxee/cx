@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+use crate::formats::budget::{Budget, Short};
 use crate::math::{abs_f32, cos_f32, sin_f32, sqrt_f32};
 
 use super::types::*;
@@ -279,13 +280,21 @@ fn child_less(a: i32, b: i32, is_mesh: &[u8], trans_hint: &[i32]) -> bool {
     ensures
         final(a).len() == old(a).len(),
 ))]
-fn guarded_linear_insert(a: &mut [i32], mut i: usize, is_mesh: &[u8], trans_hint: &[i32]) {
+fn guarded_linear_insert(
+    a: &mut [i32],
+    mut i: usize,
+    is_mesh: &[u8],
+    trans_hint: &[i32],
+    b: &Budget,
+) -> Result<(), Short> {
     let v = a[i];
+    let from = i;
     // Guard `i > 0`: at depth 0 the introsort would step before the first element.
     while i > 0 && child_less(v, a[i - 1], is_mesh, trans_hint) {
         #[cfg(verus_keep_ghost)]
         verus_builtin_macros::verus_proof_expr!({
             verus_builtin::invariant([
+                i <= from,
                 i < a.len(),
                 a.len() == old(a).len(),
                 is_mesh.len() == trans_hint.len(),
@@ -296,6 +305,8 @@ fn guarded_linear_insert(a: &mut [i32], mut i: usize, is_mesh: &[u8], trans_hint
         i -= 1;
     }
     a[i] = v;
+    // the pivots of a crafted order leave long runs to this, each element going past all before it
+    b.steps((from - i) as u64)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
@@ -305,9 +316,16 @@ fn guarded_linear_insert(a: &mut [i32], mut i: usize, is_mesh: &[u8], trans_hint
     ensures
         final(a).len() == old(a).len(),
 ))]
-fn child_insertion_sort(a: &mut [i32], first: usize, last: usize, is_mesh: &[u8], trans_hint: &[i32]) {
+fn child_insertion_sort(
+    a: &mut [i32],
+    first: usize,
+    last: usize,
+    is_mesh: &[u8],
+    trans_hint: &[i32],
+    b: &Budget,
+) -> Result<(), Short> {
     if first >= last {
-        return;
+        return Ok(());
     }
     let mut i = first + 1;
     while i < last {
@@ -337,10 +355,11 @@ fn child_insertion_sort(a: &mut [i32], first: usize, last: usize, is_mesh: &[u8]
             }
             a[first] = v;
         } else {
-            guarded_linear_insert(a, i, is_mesh, trans_hint);
+            guarded_linear_insert(a, i, is_mesh, trans_hint, b)?;
         }
         i += 1;
     }
+    Ok(())
 }
 
 #[inline]
@@ -529,10 +548,11 @@ pub fn mdl_reorder_children(
     children: &mut [i32],
     is_mesh: &[u8],
     trans_hint: &[i32],
-) -> bool {
+    b: &Budget,
+) -> Result<bool, Short> {
     let n = children.len();
     if n < 2 {
-        return false;
+        return Ok(false);
     }
     let mut need_sort = false;
     let mut i: usize = 0;
@@ -554,14 +574,15 @@ pub fn mdl_reorder_children(
         i += 1;
     }
     if !need_sort {
-        return false;
+        return Ok(false);
     }
     let depth = 2 * floor_log2_usize(n);
+    b.steps((n as u64).saturating_mul(depth as u64))?;
     child_introsort(children, 0, n, depth, is_mesh, trans_hint);
     if n <= MDL_INTROSORT_THRESHOLD {
-        child_insertion_sort(children, 0, n, is_mesh, trans_hint);
+        child_insertion_sort(children, 0, n, is_mesh, trans_hint, b)?;
     } else {
-        child_insertion_sort(children, 0, MDL_INTROSORT_THRESHOLD, is_mesh, trans_hint);
+        child_insertion_sort(children, 0, MDL_INTROSORT_THRESHOLD, is_mesh, trans_hint, b)?;
         let mut k = MDL_INTROSORT_THRESHOLD;
         while k < n {
             #[cfg(verus_keep_ghost)]
@@ -574,11 +595,11 @@ pub fn mdl_reorder_children(
                 ]);
                 verus_builtin::decreases(n - k);
             });
-            guarded_linear_insert(children, k, is_mesh, trans_hint);
+            guarded_linear_insert(children, k, is_mesh, trans_hint, b)?;
             k += 1;
         }
     }
-    true
+    Ok(true)
 }
 
 /// Pass 1 of the touch table: count incident faces per vertex and compute prefix sums into `out_at`.

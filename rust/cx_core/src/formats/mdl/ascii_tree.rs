@@ -183,7 +183,7 @@ impl Reader<'_, '_, '_> {
         let hint = List::of(file.all(b)?.iter().map(|n| n.mesh.as_ref().map_or(0, |m| m.transparency_hint)), b)?;
         let (is_mesh, hint) = (is_mesh.all(b)?, hint.all(b)?);
         for k in kids.all_mut(b)?.iter_mut().filter(|k| k.len() > 1) {
-            mdl_reorder_children(k.all_mut(b)?, is_mesh, hint);
+            mdl_reorder_children(k.all_mut(b)?, is_mesh, hint, b)?;
         }
 
         let mut walk = Walk { kids: &kids, order: List::room(n, b)?, seat: List::filled(n, -1, b)?, work: List::default() };
