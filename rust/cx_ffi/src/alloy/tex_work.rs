@@ -27,7 +27,8 @@ exports! {
     fn cxrs_work_fast_in_flight(w) -> i32 { w.fast_in_flight() }
 
     fn cxrs_work_start(w, hold: i32, out: *mut Ticket) -> i32 { give(out, w.start(hold != 0)) }
-    fn cxrs_work_hand_back(w, ticket: *const Ticket) { w.hand_back(*ticket); }
+    /// 0 when the job is the caller's to let go of.
+    fn cxrs_work_hand_back(w, ticket: *const Ticket) -> i32 { i32::from(w.hand_back(*ticket)) }
 
     fn cxrs_work_begin_drain(w, hold: i32, transfers: i32, start: i64, budget: i64) {
         w.begin_drain(hold != 0, transfers != 0, start, budget);
@@ -45,6 +46,9 @@ exports! {
     fn cxrs_work_device_lost(w) { w.device_lost(); }
     /// A note nobody will read, or -1.
     fn cxrs_work_next_dropped(w) -> i32 { w.next_dropped().unwrap_or(-1) }
+
+    /// A job nobody will upload, or -1.
+    fn cxrs_work_next_dropped_job(w) -> i32 { w.next_dropped_job().unwrap_or(-1) }
 
     /// Leaves the queues empty for a check.
     fn cxrs_work_set_aside(w) -> *mut TexWork { Box::into_raw(Box::new(core::mem::take(w))) }
@@ -70,15 +74,15 @@ mod tests {
 
     #[test]
     fn a_job_goes_through_the_c_calls() {
-        assert_eq!([size_of::<Ticket>(), size_of::<Landed>(), size_of::<Moving>(), size_of::<Flow>()], [32, 48, 64, 48]);
+        assert_eq!([size_of::<Ticket>(), size_of::<Landed>(), size_of::<Moving>(), size_of::<Flow>()], [40, 48, 64, 48]);
         // SAFETY: the one test of the process that touches the queues, on one thread.
         unsafe {
             let had = cxrs_work_set_aside();
-            let mut t = Ticket { bytes: 5, queue_bytes: 6, id: 7, revision: 1, job: 3, lane: Lane::Fast };
+            let mut t = Ticket { bytes: 5, queue_bytes: 6, id: 7, revision: 1, job: 3, device: 0, lane: Lane::Fast };
             cxrs_work_offer(&t);
             assert_eq!((cxrs_work_in_flight(), cxrs_work_fast_in_flight(), cxrs_work_room()), (1, 1, 1));
             assert_eq!(cxrs_work_start(0, &mut t), 1);
-            cxrs_work_hand_back(&t);
+            assert_eq!(cxrs_work_hand_back(&t), 1);
             cxrs_work_begin_drain(0, 1, 0, 9);
             let (mut r, mut f) = (Ready::default(), Flow::default());
             cxrs_work_flow(&mut f);
@@ -89,7 +93,8 @@ mod tests {
             let mut seen = [Seen::default(); 1];
             assert_eq!((cxrs_work_listed(6, seen.as_mut_ptr(), 1), seen[0].name), (1, tag));
             cxrs_work_device_lost();
-            assert_eq!((cxrs_work_next_dropped(), cxrs_work_next_dropped()), (2, -1));
+            assert_eq!((cxrs_work_next_dropped(), cxrs_work_next_dropped(), cxrs_work_next_dropped_job()), (2, -1, -1));
+            assert_eq!(cxrs_work_hand_back(&t), 0);
             cxrs_work_put_back(had);
         }
     }

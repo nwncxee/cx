@@ -44,6 +44,8 @@ pub struct Ticket {
     pub revision: u32,
     /// The caller's number for the job itself.
     pub job: i32,
+    /// Which device the job was offered under, by count. Filled in at the offer.
+    pub device: u32,
     pub lane: Lane,
 }
 
@@ -180,8 +182,11 @@ pub struct TexWork {
     moving: Vec<Option<(u32, Moving)>>,
     moving_free: Vec<usize>,
     last_tag: u32,
-    /// Notes of results nobody will file.
+    /// Devices lost so far.
+    device: u32,
+    /// Notes of results nobody will file, and jobs nobody will upload.
     dropped: Vec<i32>,
+    dropped_jobs: Vec<i32>,
     drain: Drain,
 }
 
@@ -209,7 +214,7 @@ impl TexWork {
     pub fn offer(&mut self, ticket: Ticket) {
         let lane = &mut self.lanes[ticket.lane as usize];
         lane.pending += 1;
-        lane.todo.push_back(ticket);
+        lane.todo.push_back(Ticket { device: self.device, ..ticket });
     }
 
     pub fn next_landed(&mut self) -> Option<Landed> {
@@ -243,11 +248,16 @@ impl TexWork {
         self.lanes[lane as usize].todo.pop_front()
     }
 
-    /// The job is decoded, and waits for the drain.
-    pub fn hand_back(&mut self, ticket: Ticket) {
+    /// The job is decoded, and waits for the drain. False when the device it was offered under is gone: its slot was
+    /// queued again, and the job is the caller's to let go of.
+    pub fn hand_back(&mut self, ticket: Ticket) -> bool {
+        if ticket.device != self.device {
+            return false;
+        }
         let lane = &mut self.lanes[ticket.lane as usize];
         lane.out_bytes += ticket.queue_bytes;
         lane.done.push_back(ticket);
+        true
     }
 
     // ---- the drain ----
@@ -337,9 +347,17 @@ impl TexWork {
         self.moving_free.clear();
     }
 
-    /// As above, with the results that name an image of it. Their slots keep their revision, so filing one would leave a
-    /// slot resident on a dead image with its reload called off.
+    /// As above, with everything else that is queued: the caller queues every slot in use again, so an old entry would
+    /// only load it twice. A result names an image of the lost device under a revision its slot still has, and filing it
+    /// would leave the slot resident on a dead image with its reload called off.
     pub fn device_lost(&mut self) {
+        self.device = self.device.wrapping_add(1);
+        for lane in &mut self.lanes {
+            self.dropped_jobs.extend(lane.todo.drain(..).chain(lane.done.drain(..)).map(|t| t.job));
+            *lane = Queues::default();
+        }
+        self.waiting.clear();
+        self.reminted.clear();
         self.drop_moving();
         self.dropped.extend(self.landed.drain(..).map(|l| l.note).filter(|&n| n >= 0));
     }
@@ -347,6 +365,11 @@ impl TexWork {
     /// A note whose result was dropped, for the caller to let go of.
     pub fn next_dropped(&mut self) -> Option<i32> {
         self.dropped.pop()
+    }
+
+    /// A job that was dropped, likewise.
+    pub fn next_dropped_job(&mut self) -> Option<i32> {
+        self.dropped_jobs.pop()
     }
 
     // ---- for a check ----

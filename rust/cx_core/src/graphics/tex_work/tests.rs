@@ -3,7 +3,7 @@ use super::*;
 const MIB: i64 = 1 << 20;
 
 fn ticket(lane: Lane, job: i32, mib: i64) -> Ticket {
-    Ticket { bytes: mib * MIB, queue_bytes: mib * MIB, id: job as u32, revision: 0, job, lane }
+    Ticket { bytes: mib * MIB, queue_bytes: mib * MIB, id: job as u32, revision: 0, job, device: 0, lane }
 }
 
 /// Offers, decodes and hands back.
@@ -108,6 +108,25 @@ fn a_world_upload_asks_the_transfer_lane_for_room_once_it_holds_something() {
 }
 
 #[test]
+fn a_lost_device_takes_all_that_was_queued_with_it() {
+    let mut w = TexWork::new();
+    for (k, lane) in LANES.into_iter().enumerate() {
+        decoded(&mut w, ticket(lane, k as i32, 1));
+    }
+    w.offer(ticket(Lane::Fast, 4, 1));
+    let in_hand = w.start(true).unwrap();
+    w.offer(ticket(Lane::Full, 5, 1));
+    w.wait(9, 0);
+    w.device_lost();
+    assert_eq!((w.in_flight(), w.flow()), (0, Flow::default()));
+    assert_eq!(core::iter::from_fn(|| w.next_dropped_job()).collect::<Vec<_>>(), [2, 5, 1, 0]);
+    assert!(!w.hand_back(in_hand), "read for the lost device");
+    assert_eq!(w.flow(), Flow::default());
+    decoded(&mut w, ticket(Lane::Fast, 6, 1));
+    assert_eq!(w.flow().pending, [0, 1, 0]);
+}
+
+#[test]
 fn a_lost_device_takes_its_uploads_and_results_with_it() {
     let mut w = TexWork::new();
     w.last_tag = u32::MAX;
@@ -123,5 +142,7 @@ fn a_lost_device_takes_its_uploads_and_results_with_it() {
     w.device_lost();
     assert_eq!((w.next_landed(), w.moved(1), w.fast_in_flight()), (None, None, 0));
     assert_eq!([w.next_dropped(), w.next_dropped(), w.next_dropped()], [Some(6), Some(4), None]);
+    assert_eq!(w.next_reminted(), None);
+    w.remint(3);
     assert_eq!((w.next_reminted(), w.next_reminted()), (Some(3), None));
 }

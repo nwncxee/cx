@@ -560,10 +560,12 @@ impl TexSlots {
     }
 
     /// The device is gone with every image and handle: they are forgotten, not buried, so no name of it meets one the
-    /// next device makes. An unreferenced slot goes; `reload` is told each one to queue.
+    /// next device makes. An unreferenced slot goes; every other loads again and `reload` is told each, so nothing that was
+    /// queued for them is still needed.
     pub fn context_lost(&mut self, mut reload: impl FnMut(i32)) {
         self.book.graves.clear();
         self.book.dying.clear();
+        self.book.busy.clear();
         for i in 1..self.book.table.high {
             let o = self.book.table.context_lost_slot(i);
             if o.touched == 0 {
@@ -577,6 +579,7 @@ impl TexSlots {
             self.lent.handle[i].set(0);
             self.lent.name[i].set(0);
             self.lent.urgent[i].set(0);
+            self.end_busy(i);
             self.publish(i);
             self.invalidate();
             if o.reloaded != 0 {

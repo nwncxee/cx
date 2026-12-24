@@ -30,6 +30,8 @@ internal static unsafe partial class TexRegistry
     {
         /// <summary>Its number in the queues; a check's own job has none.</summary>
         public int Seat = -1;
+        /// <summary>The device it was taken under (<see cref="Ticket.Device"/>).</summary>
+        public uint Device;
         public int Slot;
         public uint Gen;
         public uint Revision;
@@ -1371,7 +1373,7 @@ internal static unsafe partial class TexRegistry
     private static void PollAsyncUploads(TexDevice dev)
     {
         if (dev.Renewed())
-            lock (_gate) { cxrs_work_drop_moving(); SweepNotes(); }
+            lock (_gate) { cxrs_work_drop_moving(); SweepDropped(); }
         if (!dev.HasTransfer) return;
         List<uint> done = _done.Tags;
         done.Clear();
@@ -1797,10 +1799,9 @@ internal static unsafe partial class TexRegistry
         {
             lock (_gate)
             {
-                // A result not filed yet names an image of the device that went. Its slot keeps the revision, so
-                // Tick would take it and leave the slot Resident on a dead name, its reload called off.
+                // Every slot in use is queued again below, so a job on its way would only load it twice.
                 cxrs_work_device_lost();
-                SweepNotes();
+                SweepDropped();
                 Device.DropTransfers();
             }
             // Forgotten, not buried: a queued name or handle of the lost device must not meet one the next device makes.

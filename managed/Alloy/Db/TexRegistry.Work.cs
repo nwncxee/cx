@@ -19,6 +19,8 @@ internal static unsafe partial class TexRegistry
         public TexId Id;
         public uint Revision;
         public int Job;
+        /// <summary>The device it was offered under, by count: Rust's to write.</summary>
+        public uint Device;
         public Lane Lane;
     }
 
@@ -58,7 +60,7 @@ internal static unsafe partial class TexRegistry
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_in_flight();
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_fast_in_flight();
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_start(int hold, Ticket* o);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_work_hand_back(Ticket* ticket);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_hand_back(Ticket* ticket);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_work_begin_drain(int hold, int transfers, long start, long budget);
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_ready(Lane lane, long now, WorkReady* o);
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_take(Lane lane, long now, Ticket* o);
@@ -70,6 +72,8 @@ internal static unsafe partial class TexRegistry
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_work_drop_moving();
     [DllImport("cxrs")] private static extern void cxrs_work_device_lost();
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_next_dropped();
+
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_next_dropped_job();
 
     /// <summary>What the workers wait on, and the lock of everything in this file. Taken after <see cref="_lock"/>, never
     /// before, and never held over a call to the device, the resource tables or a decode.</summary>
@@ -112,9 +116,10 @@ internal static unsafe partial class TexRegistry
         return note;
     }
 
-    /// <summary>Lets go of the notes of results the queues dropped. Caller holds <see cref="_gate"/>.</summary>
-    private static void SweepNotes()
+    /// <summary>Lets go of the notes of results and of the jobs the queues dropped. Caller holds <see cref="_gate"/>.</summary>
+    private static void SweepDropped()
     {
+        for (int seat; (seat = cxrs_work_next_dropped_job()) >= 0;) Recycle(_jobs.All[seat]);
         for (int at; (at = cxrs_work_next_dropped()) >= 0;) TakeNote(at);
     }
 
@@ -184,7 +189,7 @@ internal static unsafe partial class TexRegistry
 
     private static Lane LaneOf(Job j) => j.Urgent ? Lane.Urgent : j.Fast ? Lane.Fast : Lane.Full;
 
-    private static Ticket TicketOf(Job j) => new() { Bytes = j.Bytes, QueueBytes = j.QueueBytes, Id = j.Id, Revision = j.Revision, Job = j.Seat, Lane = LaneOf(j) };
+    private static Ticket TicketOf(Job j) => new() { Bytes = j.Bytes, QueueBytes = j.QueueBytes, Id = j.Id, Revision = j.Revision, Job = j.Seat, Device = j.Device, Lane = LaneOf(j) };
 
     /// <summary>Textures on their way in: being read and decoded, transferring asynchronously, or waiting for a place. The
     /// streaming bar's texture term; 0 once an area has settled.</summary>
@@ -218,16 +223,20 @@ internal static unsafe partial class TexRegistry
     private static Job? TakeJob()
     {
         Ticket t;
-        return cxrs_work_start(LightmapBake.Hold ? 1 : 0, &t) != 0 ? _jobs.All[t.Job] : null;
+        if (cxrs_work_start(LightmapBake.Hold ? 1 : 0, &t) == 0) return null;
+        Job j = _jobs.All[t.Job];
+        j.Device = t.Device;
+        return j;
     }
 
-    /// <summary>A worker is done with <paramref name="j"/>: it waits in its lane for the drain.</summary>
+    /// <summary>A worker is done with <paramref name="j"/>: it waits in its lane for the drain, or goes when the device it
+    /// was read for is lost.</summary>
     private static void HandBack(Job j)
     {
         lock (_gate)
         {
             Ticket t = TicketOf(j);
-            cxrs_work_hand_back(&t);
+            if (cxrs_work_hand_back(&t) == 0) Recycle(j);
         }
     }
 
