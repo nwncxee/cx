@@ -399,7 +399,7 @@ pub fn hud_cursor_hidden() -> bool {
     !crate::services::camera::free_cam::panel_shown()
         && hud_cursor_hidden_for(
             HIDE_HUD_CURSOR.bool_or(true),
-            UI_HIDE_HUD_CURSOR.bool_or(false),
+            UI_HIDE_HUD_CURSOR.bool_or(false) || crate::services::camera::free_cam::pointer_off(),
             mode_action_allowed(mode()),
             game_gate::in_game(),
             game_gate::in_world(),

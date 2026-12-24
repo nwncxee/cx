@@ -9,8 +9,10 @@
 
 use bytemuck::{Pod, Zeroable};
 use cx_core::alloy::pass::dof::{
-    Band, Knobs, MAX_DISTANCE, MIN_DISTANCE, READS, Scene, coc_scale, ease, focus, metres, read_points, reads_depths,
+    Band, HELD_MIN, Knobs, MAX_DISTANCE, MIN_DISTANCE, READS, Scene, coc_scale, ease, focus, held, metres, read_points,
+    reads_depths,
 };
+use cx_core::camera::film::{PIC_BLUR, PIC_FOCUS, PIC_RANGE};
 use cx_core::alloy::tails::core_math::world_depth_decode;
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::knobs::KnobRef;
@@ -114,6 +116,12 @@ pub fn amount() -> f32 {
     K_AMOUNT.f32_or(1.0)
 }
 
+/// Photo mode's focus while its picture has one: the sharp band the player set and how much is blurred past it.
+pub fn photo_focus() -> Option<(Band, f32)> {
+    let (pic, true) = cx_host::services::alloy::sky_engine::photo_picture()? else { return None };
+    Some((held(pic.0[PIC_FOCUS], pic.0[PIC_RANGE]), pic.0[PIC_BLUR]))
+}
+
 /// One dispatch in AMD's terms from Alloy's: the blur per metre past the band at this `height`, the band, and the
 /// depth decode the near and far planes give.
 #[allow(clippy::too_many_arguments)]
@@ -206,8 +214,9 @@ impl DofState {
 
     /// The effect on this frame, the device being ready for its size: RECORDED with the dispatch in `out.cmd` (its
     /// output the image the frame goes on with); IDLE for no colour, depth or size; NEED_ROOM; FAILED with
-    /// [`why::OUTPUT`] when the output image was refused for good.
-    pub fn record(&mut self, dev: &impl PassDevice, f: &DofFrame, k: &Knobs, amount: f32, out: &mut DofOut) {
+    /// [`why::OUTPUT`] when the output image was refused for good. `photo`: the band photo mode holds in place of the
+    /// rules' focus ([`photo_focus`]); it is the player's own move, so nothing eases it.
+    pub fn record(&mut self, dev: &impl PassDevice, f: &DofFrame, k: &Knobs, amount: f32, photo: Option<Band>, out: &mut DofOut) {
         self.adopt(dev.key());
         *out = DofOut { status: status::IDLE, ticket: self.read_gen, read: self.read, ..DofOut::default() };
         if f.color.is_null() || f.depth.is_null() || f.w <= 0 || f.h <= 0 {
@@ -243,10 +252,18 @@ impl DofState {
             s.mouse_depth = self.ahead[0];
             (s.ahead_u, s.ahead_l, s.ahead_r) = (self.ahead[0], self.ahead[1], self.ahead[2]);
         }
-        let target = focus(&s, k);
-        self.band = if self.has_band { ease(&self.band, &target, f.dt) } else { target };
+        self.band = match photo {
+            Some(band) => band,
+            None => {
+                let target = focus(&s, k);
+                if self.has_band { ease(&self.band, &target, f.dt) } else { target }
+            }
+        };
         self.has_band = true;
-        let cmd = command(f.color, f.depth, self.out, &self.band, f.h, f.near, f.far, f.jitter_uv, amount);
+        let mut cmd = command(f.color, f.depth, self.out, &self.band, f.h, f.near, f.far, f.jitter_uv, amount);
+        if photo.is_some() {
+            cmd.depth_min = HELD_MIN;
+        }
         let made = encoded::record(|e| {
             e.begin_label("depth of field");
             e.depth_of_field(cmd);

@@ -595,7 +595,7 @@ Label Description CLOUD_GLOW CLOUD_GLOW_COL
 
 A row made over a look carries that look's columns too, so its header is longer. Give the row your own label and description and add it to your file. A client with no clipboard writes the row to `cx.log` and to `cx_photosky.2da` beside its `cx.cfg`.
 
-The tab works through the player's local lines, the same path as `/sky <key>=<value>`: while CX sky is on it holds a local `sky.driver=server`, the look (`sky.look`, or a profile named `photomode` drawn through `sky.blend` once a field is changed), and the scene and event lines its controls set. Leaving photo mode or switching CX sky off releases those lines and your own lines draw again; `/sky clear` releases them as well.
+The tab works through the player's local lines, the same path as `/sky <key>=<value>`: while CX sky is on it holds a local `sky.driver=server` (none is needed where your server holds that line already, and the switch starts on), the look (`sky.look`, or a profile named `photomode` drawn through `sky.blend` once a field is changed), and the scene and event lines its controls set. Leaving photo mode releases those lines and your own lines draw again; switching CX sky off releases them too, and shows the area's own sky until photo mode is left; `/sky clear` releases them as well.
 
 ## What the player controls
 

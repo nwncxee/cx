@@ -511,6 +511,11 @@ unsafe extern "C" fn on_lost_focus(this: isize) {
 }
 
 unsafe extern "C" fn on_update_cursor(this: isize, mut param1: i32) {
+    // told the pointer is taken, the engine looks for nothing under it and lets go of what it had highlighted; it does
+    // this every tick, so a pointer outside the window finds nothing either
+    if crate::services::camera::free_cam::hover_off() {
+        param1 = 1;
+    }
     if !CURSOR_FOLD_ACTIVE.load(Ordering::Acquire) {
         if let Some(orig) = unsafe { crate::services::read_trampoline::<UpdateMouseCursorAppearanceFn>(&ORIG_UPDATE_CURSOR) } {
             unsafe { orig(this, param1) };

@@ -47,9 +47,9 @@ public static unsafe partial class RustHost
                         ColorTextPresetTip = 6, ColorTextCurve = 7, ColorTextSaid = 8, ColorTextStart = 9, ColorTextWanted = 10,
                         ColorTextOpen = 11, ColorTextFile = 12;
     /// <summary><c>color_look::DO_*</c>.</summary>
-    internal const byte ColorUndo = 0, ColorStartOver = 1, ColorDropStart = 2, ColorPreset = 3, ColorCurveReset = 4, ColorFollowNone = 5;
-    /// <summary><c>color_look::STATE_*</c>; a curve's bit is <see cref="ColorStateCurve"/> shifted left by its number.</summary>
-    internal const uint ColorStateOwned = 1, ColorStateCanUndo = 2, ColorStateUnfiled = 4, ColorStateCurve = 16;
+    internal const byte ColorStartOver = 1, ColorDropStart = 2, ColorPreset = 3, ColorCurveReset = 4, ColorFollowNone = 5;
+    /// <summary><c>color_look::STATE_*</c>; keyed: the look is the Color track's; a curve's bit is <see cref="ColorStateCurve"/> shifted left by its number.</summary>
+    internal const uint ColorStateOwned = 1, ColorStateKeyed = 2, ColorStateUnfiled = 4, ColorStateCurve = 16;
     /// <summary>The answers of a save, a delete or a load.</summary>
     internal const byte ColorRefused = 0, ColorDone = 1, ColorAsks = 2, ColorNotHere = 3, ColorWantsStart = 4;
 

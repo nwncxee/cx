@@ -1,5 +1,5 @@
-//! A sky made in photo mode as a file the player keeps: the look, the fields moved off it, the scene and the whole
-//! animation, as JSON. Fields go by their schema names and only where they differ, so a file outlives the schema it was
+//! What was made in photo mode as a file the player keeps: the look, the fields moved off it, the scene and the whole
+//! animation with its camera path, picture and color grading, as JSON. Fields go by their schema names and only where they differ, so a file outlives the schema it was
 //! written with: a name this build lacks is left out and counted, a value is clamped to its range, and a look the
 //! loaded file lacks is said. Nothing changes until the whole file has been read.
 
@@ -10,12 +10,17 @@ use core::fmt::Write;
 
 use super::super::engine::number;
 use super::super::looks::{count_fits, writable};
-use super::super::timeline::{Ease, KEYS_MAX, SkyState};
+use super::super::timeline::{CURVE_EASY, Curve, Ease, KEYS_MAX, SkyState};
 use super::super::{FIELDS, SkySession};
+use super::animate::Put;
 use super::{
     Photo, SCENE_COVER, SCENE_HOUR, SCENE_MOON_AZ, SCENE_PHASE, SCENE_RANGE, SCENE_SLOTS, SCENE_STARS, SCENE_STORM,
     SCENE_SUN_AZ, SCENE_TINT_R, clamp_to, partners, put_num,
 };
+use crate::alloy::pass::grade::file::CURVE_KEYS;
+use crate::alloy::pass::grade::mix::{Look, MIX_MAX, Other};
+use crate::alloy::pass::grade::{CURVES, Curve as ToneCurve, PARAMS, Start};
+use crate::camera::film::{CamState, PIC_SLOTS, PicState};
 use crate::nui::cx_windows::{JsonKind, JsonNode, parse_json, write_json_quoted};
 
 /// The most characters a saved sky's name has.
@@ -27,7 +32,9 @@ const SLOTS: [&str; SCENE_SLOTS] = [
     "hour", "sun_azimuth", "sun_elevation", "selune_azimuth", "selune_elevation", "selune_phase", "star_rotation", "cover",
     "storm", "tint_red", "tint_green", "tint_blue",
 ];
-const EASES: [&str; 3] = ["smooth", "linear", "hold"];
+const EASES: [&str; 4] = ["smooth", "linear", "hold", "curve"];
+/// The picture's slots by name, in slot order.
+const PICTURE: [&str; PIC_SLOTS] = ["focus", "range", "blur", "look", "bars", "fade"];
 
 /// Why `name` cannot be a saved sky's (it is the file's name on every system), or `None` when it can.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -102,6 +109,54 @@ fn put_look(out: &mut String, base: &Option<String>) {
         out.push_str("\"look\": ");
         write_json_quoted(out, id);
         out.push_str(", ");
+    }
+}
+
+/// `"time": 1, "ease": "curve", "curve": [..], `: how a key of any track starts. The curve only where it was shaped.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn put_key<S>(out: &mut String, first: bool, k: &Put<S>) {
+    let _ = write!(out, "{}\n    {{\"time\": {}, \"ease\": \"{}\", ", if first { "" } else { "," }, k.time, EASES[k.ease as usize]);
+    if k.curve != CURVE_EASY {
+        out.push_str("\"curve\": ");
+        put_list(out, &k.curve, false);
+        out.push_str(", ");
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn put_picture(out: &mut String, p: &PicState) {
+    for (i, name) in PICTURE.iter().enumerate() {
+        let _ = write!(out, "{}\"{name}\": ", if i > 0 { ", " } else { "" });
+        put_num(out, p.0[i]);
+    }
+}
+
+/// A color look: only the numbers and curves off neutral, and the LUTs it starts from by name and sum.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn put_grading(out: &mut String, l: &Look) {
+    out.push_str("\"numbers\": {");
+    let mut first = true;
+    for (p, v) in PARAMS.iter().zip(l.recipe.v).filter(|(p, v)| *v != p.def) {
+        let _ = write!(out, "{}\"{}\": ", if core::mem::take(&mut first) { "" } else { ", " }, p.key);
+        put_num(out, v);
+    }
+    out.push('}');
+    for (name, c) in CURVE_KEYS.iter().zip(&l.recipe.curves).filter(|(_, c)| !c.is_straight()) {
+        let _ = write!(out, ", \"{name}\": ");
+        put_list(out, c.points().as_flattened(), false);
+    }
+    if let Some(s) = &l.recipe.start {
+        let _ = write!(out, ", \"start\": \"{}\", \"start_sum\": \"{:016x}\"", s.name, s.sum);
+    }
+    if !l.others.is_empty() {
+        out.push_str(", \"beside\": [");
+        for (i, o) in l.others.iter().enumerate() {
+            let sep = if i > 0 { ", " } else { "" };
+            let _ = write!(out, "{sep}{{\"start\": \"{}\", \"start_sum\": \"{:016x}\", \"amount\": ", o.start.name, o.start.sum);
+            put_num(out, o.amount);
+            out.push('}');
+        }
+        out.push(']');
     }
 }
 
@@ -192,13 +247,100 @@ impl Reader<'_> {
         found
     }
 
+    /// As many numbers as `N` in an array, or `None`.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn key(&mut self, n: &JsonNode, s: &SkySession, defaults: &[f32]) -> Option<(f64, Ease, SkyState)> {
-        let time = self.num(n.get_prop("time"))?;
+    fn list<const N: usize>(&self, n: Option<&JsonNode>) -> Option<[f32; N]> {
+        let JsonKind::Arr(items) = &n?.kind else { return None };
+        let read: Vec<f32> = items.iter().map(|n| self.float(n)).collect::<Option<_>>()?;
+        read.try_into().ok()
+    }
+
+    /// A key's time, easing and curve, of any track, with `state`.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn put<S>(&self, n: &JsonNode, state: S) -> Option<Put<S>> {
         let ease = match n.get_prop("ease").map(|n| &n.kind) {
             Some(JsonKind::Str(e)) => Ease::of(EASES.iter().position(|x| x == e).unwrap_or(0) as u32),
             _ => Ease::Smooth,
         };
+        let curve: Curve = self.list(n.get_prop("curve")).unwrap_or(CURVE_EASY);
+        Some(Put { time: self.num(n.get_prop("time"))?, ease, curve, state })
+    }
+
+    /// A camera key; none without a whole place.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn camera(&self, n: &JsonNode) -> Option<Put<CamState>> {
+        let pos: [f32; 3] = self.list(n.get_prop("at"))?;
+        let or = |name: &str, d: f32| n.get_prop(name).and_then(|n| self.float(n)).unwrap_or(d);
+        let state = CamState {
+            pos,
+            from: self.list(n.get_prop("from")).unwrap_or(pos),
+            yaw: or("yaw", 0.0) % 360.0,
+            pitch: or("pitch", 90.0).clamp(0.0, 180.0),
+            roll: or("roll", 0.0) % 360.0,
+            fov: or("fov", 55.0).clamp(1.0, 170.0),
+            shake: or("shake", 0.0).clamp(0.0, 1.0),
+        };
+        self.put(n, state)
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn picture(&self, n: &JsonNode) -> PicState {
+        let mut p = PicState::default();
+        for (i, name) in PICTURE.iter().enumerate() {
+            if let Some(v) = n.get_prop(name).and_then(|n| self.float(n)) {
+                p.set(i, v);
+            }
+        }
+        p
+    }
+
+    /// The starting LUT `n` names.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn start(n: &JsonNode) -> Option<Start> {
+        let text = |name: &str| match n.get_prop(name).map(|n| &n.kind) {
+            Some(JsonKind::Str(s)) => Some(s.as_str()),
+            _ => None,
+        };
+        let name = text("start").filter(|s| crate::alloy::pass::grade::file::name_refusal(s).is_none())?;
+        Some(Start { name: name.into(), sum: u64::from_str_radix(text("start_sum")?, 16).ok()? })
+    }
+
+    /// A color look, its starting LUTs by name alone. A number or curve this build lacks is counted.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn grading(&mut self, n: &JsonNode) -> Look {
+        let mut l = Look::default();
+        if let Some(JsonKind::Obj(entries)) = n.get_prop("numbers").map(|n| &n.kind) {
+            for (name, node) in entries {
+                let at = PARAMS.iter().position(|p| p.key == name);
+                let set = at.zip(self.float(node)).is_some_and(|(i, v)| l.recipe.set(i, v));
+                self.skipped += usize::from(!set);
+            }
+        }
+        for c in 0..CURVES {
+            let Some(JsonKind::Arr(items)) = n.get_prop(CURVE_KEYS[c]).map(|n| &n.kind) else { continue };
+            let read: Vec<f32> = items.iter().filter_map(|n| self.float(n)).collect();
+            let points: Vec<[f32; 2]> = read.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
+            match ToneCurve::of(&points).filter(|_| read.len() == items.len() && read.len() % 2 == 0) {
+                Some(curve) => l.recipe.curves[c] = curve,
+                None => self.skipped += 1,
+            }
+        }
+        l.recipe.start = Self::start(n);
+        if let Some(JsonKind::Arr(items)) = n.get_prop("beside").map(|n| &n.kind) {
+            l.others = items
+                .iter()
+                .take(MIX_MAX - 1)
+                .filter_map(|n| {
+                    let amount = n.get_prop("amount").and_then(|n| self.float(n))?.clamp(0.0, 100.0);
+                    Some(Other { start: Self::start(n)?, base: None, amount })
+                })
+                .collect();
+        }
+        l
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn key(&mut self, n: &JsonNode, s: &SkySession, defaults: &[f32]) -> Option<Put<SkyState>> {
         let mut vals = Vec::from(defaults);
         self.fields(n.get_prop("fields"), &mut vals, |_| ());
         let mut v = SCENE_RANGE.map(|(_, _, d)| d);
@@ -220,7 +362,7 @@ impl Reader<'_> {
             storm: v[SCENE_STORM],
             tint: [v[SCENE_TINT_R], v[SCENE_TINT_R + 1], v[SCENE_TINT_R + 2]],
         };
-        Some((time, ease, state))
+        self.put(n, state)
     }
 }
 
@@ -248,8 +390,9 @@ impl Photo {
             ",\n  \"animation\": {{\"on\": {}, \"mode\": {}, \"length\": {}, \"speed\": {}, \"run\": {}, \"motion\": {}, \"keys\": [",
             a.on, a.mode, a.length, a.speed, a.run, a.motion
         );
-        for (n, (time, ease, st)) in a.keys.iter().enumerate() {
-            let _ = write!(out, "{}\n    {{\"time\": {time}, \"ease\": \"{}\", ", if n > 0 { "," } else { "" }, EASES[*ease as usize]);
+        for (n, k) in a.keys.iter().enumerate() {
+            put_key(&mut out, n == 0, k);
+            let st = &k.state;
             put_look(&mut out, &st.base);
             let _ = write!(out, "\"days\": {}, \"place\": {}, \"scene\": ", st.days, st.place);
             put_scene(&mut out, &slots_of(st), |_| true);
@@ -262,7 +405,56 @@ impl Photo {
             });
             out.push('}');
         }
-        out.push_str("]}\n}\n");
+        out.push_str("]}");
+        // a file with neither is as it always was
+        if !a.cam.is_empty() || a.shake > 0.0 || a.cam_flags != 0 {
+            let _ = write!(out, ",\n  \"camera\": {{\"flags\": {}, \"shake\": {}, \"keys\": [", a.cam_flags, a.shake);
+            for (n, k) in a.cam.iter().enumerate() {
+                put_key(&mut out, n == 0, k);
+                let c = &k.state;
+                out.push_str("\"at\": ");
+                put_list(&mut out, &c.pos, false);
+                out.push_str(", \"from\": ");
+                put_list(&mut out, &c.from, false);
+                for (name, v) in [("yaw", c.yaw), ("pitch", c.pitch), ("roll", c.roll), ("fov", c.fov), ("shake", c.shake)] {
+                    let _ = write!(out, ", \"{name}\": ");
+                    put_num(&mut out, v);
+                }
+                out.push('}');
+            }
+            out.push_str("]}");
+        }
+        if !a.pic.is_empty() || a.still != PicState::default() {
+            out.push_str(",\n  \"picture\": {");
+            put_picture(&mut out, &a.still);
+            out.push_str(", \"keys\": [");
+            for (n, k) in a.pic.iter().enumerate() {
+                put_key(&mut out, n == 0, k);
+                put_picture(&mut out, &k.state);
+                out.push('}');
+            }
+            out.push_str("]}");
+        }
+        if !a.look.is_empty() || a.look_made {
+            out.push_str(",\n  \"color\": {");
+            if a.look_made {
+                out.push_str("\"look\": {");
+                put_grading(&mut out, &a.own_look);
+                out.push_str("}, ");
+            }
+            out.push_str("\"keys\": [");
+            for (n, k) in a.look.iter().enumerate() {
+                put_key(&mut out, n == 0, k);
+                put_grading(&mut out, &k.state);
+                out.push('}');
+            }
+            out.push_str("]}");
+        }
+        // a path made with the server's sky, or indoors, does not bring a sky with it
+        if !self.sky && !a.cam.is_empty() {
+            out.push_str(",\n  \"sky\": false");
+        }
+        out.push_str("\n}\n");
         out
     }
 
@@ -304,8 +496,35 @@ impl Photo {
                 }
             }
         }
+        let keys = |n: &JsonNode| match n.get_prop("keys").map(|n| &n.kind) {
+            Some(JsonKind::Arr(keys)) => keys.iter().take(KEYS_MAX).cloned().collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        if let Some(c) = root.get_prop("camera") {
+            kept.cam_flags = r.num(c.get_prop("flags")).unwrap_or(0.0) as u32;
+            kept.shake = c.get_prop("shake").and_then(|n| r.float(n)).unwrap_or(0.0);
+            kept.cam.extend(keys(c).iter().filter_map(|k| r.camera(k)));
+        }
+        if let Some(p) = root.get_prop("picture") {
+            kept.still = r.picture(p);
+            kept.pic.extend(keys(p).iter().filter_map(|k| r.put(k, r.picture(k))));
+        }
+        // a file that says nothing of the color look leaves the player's as it is
+        let mine = self.kept();
+        (kept.own_look, kept.look_made) = (mine.own_look, mine.look_made);
+        if let Some(c) = root.get_prop("color") {
+            if let Some(l) = c.get_prop("look") {
+                (kept.own_look, kept.look_made) = (r.grading(l), true);
+            }
+            for k in keys(c) {
+                let look = r.grading(&k);
+                kept.look.extend(r.put(&k, look));
+            }
+        }
+        let was = self.open_step(0);
         self.put_back(own, kept);
-        self.sky = true;
+        self.close_step(0, was, true);
+        self.set_sky(Reader::flag(root.get_prop("sky")).unwrap_or(true));
         (self.flash, self.comet, self.hold) = (None, None, false);
         self.dirty = true;
         self.filed = Some(self.to_file());

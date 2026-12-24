@@ -31,9 +31,16 @@ internal static unsafe partial class LutPass
     /// is for walking from area to area.</summary>
     private static void TakeLook(ref RustAlloyLutFrame f)
     {
-        if (_look.Show == LookShown.Off) return;
-        f.Want = _look.Show == LookShown.Look ? RustHost.cxrs_color_bake() : 0;
-        f.Strength = Lut.Strength.V;
+        if (_look.Show != LookShown.Off)
+        {
+            f.Want = _look.Show == LookShown.Look ? RustHost.cxrs_color_bake() : 0;
+            f.Strength = Lut.Strength.V;
+            f.Fade = 0f;
+        }
+        // photo mode's own strength over any LUT, keyed on its timeline: a fade would trail behind it
+        float look = Lut.Strength.Enforced ? 1f : PhotoPicture.Look;
+        if (look >= 1f) return;
+        f.Strength *= look;
         f.Fade = 0f;
     }
 

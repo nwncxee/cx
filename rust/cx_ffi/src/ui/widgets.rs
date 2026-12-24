@@ -146,6 +146,26 @@ pub unsafe extern "C" fn cxrs_ui_text_truncate_u16(
     truncate_u16_fit(buf, room as usize) as i32
 }
 
+/// The number typed as the UTF-8 `ptr`/`len`, from `lo` to `hi`, into `out`: 1 as typed, 2 brought to an end of the range, 0 (and
+/// nothing written) when it is no number.
+///
+/// # Safety
+/// `ptr` must be valid for reads of `len` bytes, `out` for a write of one double, for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_ui_typed_number(ptr: *const u8, len: usize, lo: f64, hi: f64, out: *mut f64) -> u8 {
+    let Ok(text) = core::str::from_utf8(unsafe { crate::bytes_from_raw(ptr, len) }) else { return 0 };
+    let (v, code) = match cx_core::ui::typed_number::typed_number(text, lo, hi) {
+        cx_core::ui::typed_number::Typed::Not => return 0,
+        cx_core::ui::typed_number::Typed::As(v) => (v, 1),
+        cx_core::ui::typed_number::Typed::Cut(v) => (v, 2),
+    };
+    if out.is_null() || !out.is_aligned() {
+        return 0;
+    }
+    unsafe { out.write(v) };
+    code
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_ui_text_normalize_singleline_u16(
     src: *const u16,

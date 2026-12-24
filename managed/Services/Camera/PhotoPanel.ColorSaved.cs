@@ -7,7 +7,7 @@ using static CX.Ui.PanelChrome;
 
 namespace CX.Services.Camera;
 
-/// <summary>The Color tab's saved looks, in its place while "Saved" is on: every <c>.cube</c> in the game's <c>override/</c>
+/// <summary>The Color tab's saved looks, in its place while "Looks" is on: every <c>.cube</c> in the game's <c>override/</c>
 /// folder, where the game finds a LUT by name, and the LUT this area draws. The files and every rule about them are Rust's
 /// (<c>cx_host::services::alloy::color_look</c>).</summary>
 internal static unsafe partial class PhotoPanel

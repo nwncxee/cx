@@ -19,7 +19,7 @@ pub use super::photo_ui_gen::{TAPERED, UI};
 
 pub mod animate;
 pub mod saved;
-use animate::Anim;
+use animate::{Anim, History};
 
 /// How the Sky tab draws a field.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -191,8 +191,12 @@ fn scene_slot(n: &SceneNow, slot: usize) -> f32 {
 pub struct Photo {
     /// Photo mode is up.
     active: bool,
-    /// The "CX sky" switch.
+    /// The "CX sky" switch as it stands: the player's, or until they press it whether the sky engine draws without photo
+    /// mode (a server that drives it, or `sky.engine=on`).
     sky: bool,
+    sky_set: Option<bool>,
+    /// The sky engine draws without photo mode.
+    sky_given: bool,
     /// The look the edits lie over; `None`: the server's sky.
     base: Option<String>,
     /// The server's sky as it draws, refreshed when the server's lines change.
@@ -228,6 +232,7 @@ pub struct Photo {
     anim: Anim,
     /// What the last save or load left in a file ([`saved`]); `None` before either.
     filed: Option<String>,
+    history: History,
 }
 
 impl Default for Photo {
@@ -264,6 +269,8 @@ impl Photo {
         Self {
             active: false,
             sky: false,
+            sky_set: None,
+            sky_given: false,
             base: None,
             server: defaults.clone(),
             server_seen: None,
@@ -286,6 +293,7 @@ impl Photo {
             error: String::new(),
             anim: Anim::new(),
             filed: None,
+            history: History::default(),
         }
     }
 
@@ -353,9 +361,16 @@ impl Photo {
         self.flush(s, now);
     }
 
-    /// The "CX sky" switch. Off releases everything the panel draws; the edits are kept.
+    /// The "CX sky" switch. Off releases everything the panel draws, and the sky engine rests also where the server
+    /// drives it; the edits are kept.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn set_sky(&mut self, on: bool) {
+        self.sky_set = Some(on);
+        self.turn_sky(on);
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn turn_sky(&mut self, on: bool) {
         if self.sky != on {
             self.sky = on;
             self.flash = None;
@@ -730,7 +745,9 @@ impl Photo {
         if !self.active || !self.sky {
             return want;
         }
-        want.push(("sky.driver", String::from("server")));
+        if !self.sky_given {
+            want.push(("sky.driver", String::from("server")));
+        }
         if self.driving() {
             // the animation hands the engine its whole sky; the events still go by line
             self.want_events(&mut want);
@@ -781,6 +798,12 @@ impl Photo {
         if now.is_finite() {
             self.now = now;
         }
+        let given = s.draws_unasked();
+        if given != self.sky_given {
+            self.sky_given = given;
+            self.dirty = true;
+        }
+        self.turn_sky(self.sky_set.unwrap_or(given));
         let generation = s.server_generation();
         if self.base.is_none() && self.server_seen != Some(generation) {
             s.server_values(&mut self.server);
@@ -788,7 +811,9 @@ impl Photo {
             self.dirty = true;
         }
         self.animate(s, self.now);
-        s.engine_mut().live_mut().photo = self.active && self.sky;
+        // the finer clouds are for a sky the player works on: one that is only the server's stays as it was in play
+        s.engine_mut().live_mut().photo = self.active && self.sky && (self.sky_set.is_some() || self.holds() || self.driving());
+        s.set_muted(self.active && !self.sky);
         if !self.dirty {
             return false;
         }

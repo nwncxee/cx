@@ -1,7 +1,5 @@
 //! The grade against values worked out by hand, and its file against the `.cube` reader the game loads LUTs with.
 
-use alloc::string::ToString;
-
 use super::file::{Read, is_cube, is_look, name_of, name_refusal, read, sum, write};
 use super::*;
 use crate::alloy::pass::lut::{KIND_CUBE, lut_decode};
@@ -49,7 +47,7 @@ fn a_neutral_look_changes_nothing_to_the_bit() {
     // a hue with no amount behind it is neutral too
     assert_eq!(grade(&[(P_TONES, 10.0), (P_TONES + 3, 200.0)], SOME[3]), SOME[3]);
     let mut t = Vec::new();
-    let d = bake(&Recipe::default(), None, &mut t, &mut Vec::new());
+    let d = bake(&Look::default(), SIDE, &mut t, &mut Vec::new());
     assert_eq!((d.err, d.size, t.len()), (0, 33, 33 * 33 * 33 * TEXEL_BYTES));
     // half a texel in from each side: 1/66, and 32/33 of the way across
     assert!((d.scale[0] - 32.0 / 33.0).abs() < 1e-6 && (d.bias[2] - 1.0 / 66.0).abs() < 1e-6);
@@ -188,7 +186,7 @@ fn the_table_is_whole_and_its_names_are_its_own() {
     assert_eq!(PARAMS[P_TONES + 6].key, "highlight_hue");
     for (i, p) in PRESETS.iter().enumerate() {
         let mut r = with(&[(P_BANDS, 5.0), (P_BASE, 40.0)]);
-        r.start = Some(Start { name: "x".to_string(), sum: 1 });
+        r.start = Some(Start { name: "x".into(), sum: 1 });
         r.curves[1].move_to(0, 0.0, 0.2);
         assert!(r.preset(i));
         // a preset replaces what the player had, and keeps the LUT under it
@@ -273,7 +271,7 @@ fn full_look() -> Recipe {
 #[test]
 fn a_look_comes_back_from_its_file_as_it_was() {
     let mut r = full_look();
-    r.start = Some(Start { name: "lut_swamp".to_string(), sum: 0xabc });
+    r.start = Some(Start { name: "lut_swamp".into(), sum: 0xabc });
     let text = write("dusk", &r, None);
     assert_eq!(read(text.as_bytes()), Read::Look(r.clone(), 0));
     assert!(is_look(text.as_bytes()) && is_cube(&text.as_bytes()[..4096]), "the head says what it is");
@@ -301,11 +299,12 @@ fn a_file_changed_since_no_longer_vouches_for_its_sliders() {
 
 #[test]
 fn the_game_loads_the_file_as_what_the_player_saw() {
-    let swap = cube_of(3, |[r, g, b]| [b, r, g], "");
+    let swap = Arc::new(cube_of(3, |[r, g, b]| [b, r, g], ""));
     let r = full_look();
+    let look = Look { recipe: r.clone(), base: Some(swap.clone()), others: Vec::new() };
     let (mut seen, mut loaded) = (Vec::new(), Vec::new());
     let mut room = vec![[9.0; 3]; 7];
-    let b = bake(&r, Some(&swap), &mut seen, &mut room);
+    let b = bake(&look, SIDE, &mut seen, &mut room);
     let d = lut_decode(write("dusk", &r, Some(&swap)).as_bytes(), KIND_CUBE, &mut loaded);
     assert_eq!((d.err, d.size, d.scale, d.bias), (0, b.size, b.scale, b.bias));
     assert_eq!(seen.len(), loaded.len());

@@ -505,7 +505,10 @@ pub fn drive_ctx() -> CameraDriveCtx {
     let turn_rate = mk.map_or(540.0, |k| k.turn.f32_or(540.0));
     let hz = mk.map_or(10.0, |k| k.hz.f32_or(10.0));
     CameraDriveCtx {
-        free_active: u8::from(crate::services::camera::free_cam::active()),
+        // a path that plays may leave the move keys to the character
+        free_active: u8::from(
+            crate::services::camera::free_cam::active() && !crate::services::camera::free_cam::walks(),
+        ),
         mode: m,
         mode_enabled: u8::from(mode_enabled_flag),
         mode_drive: u8::from(mode_drive),

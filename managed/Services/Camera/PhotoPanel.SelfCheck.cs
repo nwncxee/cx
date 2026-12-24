@@ -88,11 +88,11 @@ internal static unsafe partial class PhotoPanel
         foreach ((int vw, int vh, float s) in new[] { (1280, 720, 1f), (1280, 720, 1.5f), (1920, 1080, 1f), (3840, 2160, 2f) })
         {
             float rowH = 26f * s;
-            Rect(vw, vh, s, rowH, full: true, out float x, out float y, out float w, out float h);
+            Rect(vw, vh, s, rowH, WidthDefault, HeightDefault, full: true, 0, out float x, out float y, out float w, out float h);
             bool fits = x >= 0f && y >= 0f && x + w <= vw && y + h <= vh && w >= 300f * MathF.Min(s, 1.4f) && h >= rowH * 12f;
             bool docked = vw - (x + w) < 40f * s && vh - (y + h) < 40f * s;
             check.Expect(fits && docked, $"the toolset fits bottom-right at {vw}x{vh} scale {s} ({x},{y} {w}x{h})");
-            Rect(vw, vh, s, rowH, full: false, out _, out float cy, out _, out float ch);
+            Rect(vw, vh, s, rowH, WidthDefault, HeightDefault, full: false, 6, out _, out float cy, out _, out float ch);
             check.Expect(ch < h && cy + ch <= vh, $"switched off, the toolset is its header and a line at {vw}x{vh} scale {s}");
         }
 
@@ -111,11 +111,44 @@ internal static unsafe partial class PhotoPanel
         foreach (string bad in new[] { "", "../x", "a/b", "nul", new string('x', 41) })
             names &= RustHost.PhotoSavedDo(SavedSave, bad, sure: true, out string why) == 0 && why.Length > 0;
         check.Expect(names, "a name that cannot be a file's saves nothing and says why");
-        check.Expect(!OnKey(KeyEscape, 0) && !InNameBox(0f, 0f), "with nothing typed the toolset takes no key");
+        check.Expect(!OnKey(KeyEscape, 0) && !InTypingBox(0f, 0f), "with nothing typed the toolset takes no key");
+
+        CheckTyping(check);
 
         CheckStrip(check);
         CheckColor(check);
 
         log.Info(check.Ok ? "PhotoPanel.SelfCheck: passed" : "PhotoPanel.SelfCheck: FAILED");
+    }
+
+    /// <summary>The value boxes: what is typed is read by Rust's rules, one id's kind never runs into another's, and Tab finds the
+    /// next value and the one before.</summary>
+    private static void CheckTyping(Checker check)
+    {
+        check.Expect(RustHost.UiTypedNumber("12,5", 0, 20, out double v) == 1 && v == 12.5 && RustHost.UiTypedNumber("99", 0, 24, out v) == 2 && v == 24
+                     && RustHost.UiTypedNumber("18:30", 0, 24, out v) == 1 && v == 18.5 && RustHost.UiTypedNumber("x", 0, 1, out _) == 0,
+                     "a typed value takes a comma and a clock's hour, stops at its range, and a word is no number");
+        int[] kinds = [IdFieldSlider, IdSceneSlider, IdTrack, IdKey, IdColorSlider, IdCurvePoint, IdCompare, IdStrength, IdCurveHandle, IdLens, IdPicture,
+                       IdFilmKnob, IdStrip, IdSize];
+        var seen = new HashSet<int>();
+        bool apart = true;
+        foreach (int kind in kinds) apart &= (kind & ~KindMask) == 0 && seen.Add(kind);
+        check.Expect(apart, "every kind of drag and value has an id of its own");
+
+        PhotoTypingState t = S.Type;
+        int Tabbed(int from, int way)
+        {
+            (t.From, t.Move, t.Found, t.Prev, t.Want) = (from, way, false, 0, 0);
+            (S.ViewTop, S.ViewBottom, S.RowH) = (0f, 100f, 10f);
+            for (int id = 1; id <= 3; id++) Pass(id, id * 10f);
+            int got = t.Want;
+            (t.Move, t.Want) = (0, 0);
+            return got;
+        }
+        check.Expect(Tabbed(1, 1) == 2 && Tabbed(2, 1) == 3 && Tabbed(3, 1) == 0 && Tabbed(3, -1) == 2 && Tabbed(1, -1) == 0,
+                     "Tab goes to the next value and Shift+Tab to the one before, and at the ends nowhere");
+        bool ordered = S.Order.Length == Tabs && S.TabNames.Length == Tabs && S.TabTips.Length == Tabs;
+        for (int tab = 0; tab < Tabs; tab++) ordered &= Array.IndexOf(S.Order, tab) >= 0;
+        check.Expect(ordered, "every tab is drawn once, with its name and its tooltip");
     }
 }

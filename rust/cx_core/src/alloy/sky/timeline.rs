@@ -8,13 +8,17 @@
 //! up or down; the hour and the moon's phase only ever run forward. A looping timeline is a ring: past its last key it
 //! goes on to its first, so a day that ends where it began has no seam.
 //!
-//! [`Track`] knows only keys, times and easings, so a camera can have a track of its own beside the sky's.
+//! [`Track`] knows only keys, times and easings: the camera and the picture (`crate::camera::film`) have tracks of
+//! their own beside the sky's, on one [`Timeline`]. A key may also carry a curve of the player's own ([`Ease::Curve`]):
+//! how far along the way to the next key each moment is.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Blend, FIELDS, Field, Group, SKY_FLOATS, off};
 use crate::alloy::pass::env::types::pow_f32;
+use crate::alloy::pass::grade::mix::Look;
+use crate::camera::film::{CamState, PicState};
 
 /// The most keys a track holds.
 pub const KEYS_MAX: usize = 64;
@@ -34,6 +38,53 @@ pub enum Ease {
     Linear = 1,
     /// Stand still, then cut.
     Hold = 2,
+    /// Along the key's own [`Curve`].
+    Curve = 3,
+}
+
+/// The two handles (x1, y1, x2, y2) of a cubic Bezier from (0, 0) to (1, 1): time along x, the way to the next key
+/// along y. The xs lie in 0..1, so every moment has one place; the ys may pass the ends, which overshoots.
+pub type Curve = [f32; 4];
+
+/// The curve a key has until the player shapes it: slow away, slow in.
+pub const CURVE_EASY: Curve = [0.42, 0.0, 0.58, 1.0];
+/// How far past the ends a handle may pull.
+pub const CURVE_LO: f32 = -1.0;
+pub const CURVE_HI: f32 = 2.0;
+
+/// `c` with its handles where a curve can have them; [`CURVE_EASY`] when one is not a number.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn curve_of(c: Curve) -> Curve {
+    if c.iter().any(|v| !v.is_finite()) {
+        return CURVE_EASY;
+    }
+    [c[0].clamp(0.0, 1.0), c[1].clamp(CURVE_LO, CURVE_HI), c[2].clamp(0.0, 1.0), c[3].clamp(CURVE_LO, CURVE_HI)]
+}
+
+/// How far along curve `c` is at `u` of its time.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn curve_at(c: &Curve, u: f64) -> f64 {
+    if u <= 0.0 {
+        return 0.0;
+    }
+    if u >= 1.0 {
+        return 1.0;
+    }
+    let along = |p1: f32, p2: f32, t: f64| {
+        let v = 1.0 - t;
+        3.0 * v * v * t * p1 as f64 + 3.0 * v * t * t * p2 as f64 + t * t * t
+    };
+    // x only ever rises with t, so halving always closes in; 40 halvings are past f32's last bit
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    for _ in 0..40 {
+        let mid = 0.5 * (lo + hi);
+        if along(c[0], c[2], mid) < u {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    along(c[1], c[3], 0.5 * (lo + hi))
 }
 
 impl Ease {
@@ -42,6 +93,7 @@ impl Ease {
         match code {
             1 => Ease::Linear,
             2 => Ease::Hold,
+            3 => Ease::Curve,
             _ => Ease::Smooth,
         }
     }
@@ -50,6 +102,8 @@ impl Ease {
 /// What a track needs of its states: whether two are the same moment, so a loop whose ends match runs through its seam.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub trait Same {
+    /// A curve may carry it past a key and back. A sky's values stop at the key's: past it some have no meaning.
+    const OVERSHOOTS: bool = false;
     fn same(&self, other: &Self) -> bool;
 }
 
@@ -60,6 +114,8 @@ pub struct Key<S> {
     pub id: u32,
     pub time: f64,
     pub ease: Ease,
+    /// [`Ease::Curve`]'s handles; kept while another easing is picked.
+    pub curve: Curve,
     pub state: S,
 }
 
@@ -86,6 +142,8 @@ pub struct Span<'a, S> {
     pub after: Option<(&'a Key<S>, f64)>,
     pub secs: f64,
     pub u: f64,
+    /// How far on the way that is: `u`, but along [`Ease::Curve`] what the curve says.
+    pub way: f64,
     /// `a`'s index.
     pub at: usize,
 }
@@ -115,12 +173,18 @@ impl<S: Same> Track<S> {
     /// A new key; its id, or `None` when the track is full or the time is not a number.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn insert(&mut self, time: f64, ease: Ease, state: S) -> Option<u32> {
+        self.insert_curved(time, ease, CURVE_EASY, state)
+    }
+
+    /// As [`Self::insert`], with the key's curve.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn insert_curved(&mut self, time: f64, ease: Ease, curve: Curve, state: S) -> Option<u32> {
         if self.keys.len() >= KEYS_MAX || !time.is_finite() {
             return None;
         }
         let id = self.next;
         self.next = self.next.wrapping_add(1).max(1);
-        self.put(Key { id, time: time.max(0.0), ease, state });
+        self.put(Key { id, time: time.max(0.0), ease, curve: curve_of(curve), state });
         Some(id)
     }
 
@@ -203,7 +267,7 @@ impl<S: Same> Track<S> {
             return None;
         }
         let after = self.keys.partition_point(|k| k.time <= t);
-        let still = |i: usize| Span { before: None, a: &self.keys[i], b: &self.keys[i], after: None, secs: 0.0, u: 0.0, at: i };
+        let still = |i: usize| Span { before: None, a: &self.keys[i], b: &self.keys[i], after: None, secs: 0.0, u: 0.0, way: 0.0, at: i };
         let (i, from) = match (after, ring) {
             (0, Some(len)) if n > 1 => (n - 1, self.keys[n - 1].time - len),
             (0, _) => return Some(still(0)),
@@ -214,13 +278,19 @@ impl<S: Same> Track<S> {
         if secs <= SAME_TIME || self.keys[i].ease == Ease::Hold {
             return Some(still(i));
         }
+        let u = ((t - from) / secs).clamp(0.0, 1.0);
+        let way = match self.keys[i].ease {
+            Ease::Curve => curve_at(&self.keys[i].curve, u),
+            _ => u,
+        };
         Some(Span {
             before: self.beyond(i, false, ring),
             a: &self.keys[i],
             b: &self.keys[j],
             after: self.beyond(j, true, ring),
             secs,
-            u: ((t - from) / secs).clamp(0.0, 1.0),
+            u,
+            way: if S::OVERSHOOTS { way } else { way.clamp(0.0, 1.0) },
             at: i,
         })
     }
@@ -247,8 +317,8 @@ impl<S> Span<'_, S> {
             return 0.0;
         }
         let u = self.u;
-        if self.a.ease == Ease::Linear {
-            return d * u;
+        if matches!(self.a.ease, Ease::Linear | Ease::Curve) {
+            return d * self.way;
         }
         let m0 = match (d0, &self.before) {
             (Some(d0), Some((_, h0))) => slope(d0, *h0, d, self.secs),
@@ -262,9 +332,15 @@ impl<S> Span<'_, S> {
         u * v * v * self.secs * m0 + u * u * (3.0 - 2.0 * u) * d - u * u * v * self.secs * m1
     }
 
+    /// How far along the way to `b` it is, 0 to 1, resting at each key: for what goes from one key to the next as a whole.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn part(&self) -> f64 {
+        self.come(None, 1.0, None)
+    }
+
     /// The value `f` gives each key, at this moment.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn number(&self, f: impl Fn(&S) -> f64) -> f64 {
+    pub fn number(&self, f: impl Fn(&S) -> f64) -> f64 {
         let (a, b) = (f(&self.a.state), f(&self.b.state));
         let (d0, d2) = (self.before.as_ref().map(|(k, _)| a - f(&k.state)), self.after.as_ref().map(|(k, _)| f(&k.state) - b));
         a + self.come(d0, b - a, d2)
@@ -272,7 +348,7 @@ impl<S> Span<'_, S> {
 
     /// As [`Self::number`] for a value on a circle, `diff` saying how one goes to another; what it has come from `a`.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn turned(&self, f: impl Fn(&S) -> f64, diff: impl Fn(f64, f64) -> f64) -> f64 {
+    pub fn turned(&self, f: impl Fn(&S) -> f64, diff: impl Fn(f64, f64) -> f64) -> f64 {
         let (a, b) = (f(&self.a.state), f(&self.b.state));
         let d0 = self.before.as_ref().map(|(k, _)| diff(f(&k.state), a));
         let d2 = self.after.as_ref().map(|(k, _)| diff(b, f(&k.state)));
@@ -282,7 +358,7 @@ impl<S> Span<'_, S> {
     /// The nearer key's state: what cannot blend switches half way.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn nearer(&self) -> &S {
-        if self.u < 0.5 { &self.a.state } else { &self.b.state }
+        if self.way < 0.5 { &self.a.state } else { &self.b.state }
     }
 }
 
@@ -295,7 +371,7 @@ pub(super) fn wrap(x: f64, period: f64) -> f64 {
 
 /// Degrees from bearing `a` to `b` the short way round, -180 up to 180.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn short_way(a: f64, b: f64) -> f64 {
+pub fn short_way(a: f64, b: f64) -> f64 {
     let d = wrap(b - a, 360.0);
     if d > 180.0 { d - 360.0 } else { d }
 }
@@ -465,15 +541,33 @@ pub struct SkyNow {
     pub hours: f64,
 }
 
-/// Photo mode's timeline: the sky's track and how long it runs.
+/// Photo mode's timeline: a track each for the sky, the camera, the picture and its color grading, and how long they run.
 #[derive(Clone, Debug, Default)]
 pub struct Timeline {
     pub sky: Track<SkyState>,
+    pub cam: Track<CamState>,
+    pub pic: Track<PicState>,
+    pub look: Track<Look>,
     /// Seconds from start to end at speed 1.
     pub length: f64,
 }
 
 impl Timeline {
+    /// The last key's time, whichever track it is on.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn end(&self) -> f64 {
+        self.sky.end().max(self.cam.end()).max(self.pic.end()).max(self.look.end())
+    }
+
+    /// No track has a key.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn is_empty(&self) -> bool {
+        self.sky.keys().is_empty()
+            && self.cam.keys().is_empty()
+            && self.pic.keys().is_empty()
+            && self.look.keys().is_empty()
+    }
+
     /// The game hour at key `i`, counted on from the first key's.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn hours_at(&self, i: usize) -> f64 {

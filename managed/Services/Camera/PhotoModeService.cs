@@ -38,6 +38,8 @@ public sealed unsafe class PhotoModeService : IExtenderService
         FlightKeysChanged();
         PanelKeyChanged();
         PlayKeyChanged();
+        PointKeyChanged();
+        ReplaceKeyChanged();
         PhotoPanel.Attach(log);
         KnobSurface.Note(Report);
     }
@@ -105,7 +107,7 @@ public sealed unsafe class PhotoModeService : IExtenderService
         RustHost.PhotoSetPanelKey(code);
     }
 
-    /// <summary>Hands Rust the SDL code of <c>photo.playkey</c>, which plays and pauses the sky animation.</summary>
+    /// <summary>Hands Rust the SDL code of <c>photo.playkey</c>, which plays and pauses the timeline.</summary>
     internal static void PlayKeyChanged()
     {
         string name = PhotoMode.PlayKey.V;
@@ -113,6 +115,26 @@ public sealed unsafe class PhotoModeService : IExtenderService
         if (code == 0 && !string.IsNullOrWhiteSpace(name))
             S.Log?.Info($"PhotoMode: '{name}' for photo.playkey is not an SDL key name; nothing bound");
         RustHost.cxrs_free_cam_set_play_key(code);
+    }
+
+    /// <summary>Hands Rust the SDL code of <c>photo.pointkey</c>, which adds a point to the camera's path.</summary>
+    internal static void PointKeyChanged()
+    {
+        string name = PhotoMode.PointKey.V;
+        int code = Math.Max(KeyNames.Code(name), 0);
+        if (code == 0 && !string.IsNullOrWhiteSpace(name))
+            S.Log?.Info($"PhotoMode: '{name}' for photo.pointkey is not an SDL key name; nothing bound");
+        RustHost.cxrs_free_cam_set_point_key(code);
+    }
+
+    /// <summary>Hands Rust the SDL code of <c>photo.replacekey</c>, which puts the moment into the key the timeline stands on.</summary>
+    internal static void ReplaceKeyChanged()
+    {
+        string name = PhotoMode.ReplaceKey.V;
+        int code = Math.Max(KeyNames.Code(name), 0);
+        if (code == 0 && !string.IsNullOrWhiteSpace(name))
+            S.Log?.Info($"PhotoMode: '{name}' for photo.replacekey is not an SDL key name; nothing bound");
+        RustHost.cxrs_free_cam_set_replace_key(code);
     }
 
     internal static void MasterChanged() => RustHost.FreeCamEnabledChanged();

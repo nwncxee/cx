@@ -183,6 +183,20 @@ pub fn focus(s: &Scene, k: &Knobs) -> Band {
     }
 }
 
+/// How near a depth still counts under a band the player holds: a close-up focuses well inside [`MIN_DISTANCE`].
+pub const HELD_MIN: f32 = 0.25;
+
+/// The band a player holds: sharp `range` metres deep about `at` metres from the eye.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn held(at: f32, range: f32) -> Band {
+    let half = 0.5 * range;
+    Band {
+        near: clamp_f32(at - half, HELD_MIN, MAX_DISTANCE),
+        far: clamp_f32(at + half, HELD_MIN, MAX_DISTANCE),
+        reference: max_f32(at, HELD_MIN),
+    }
+}
+
 /// The focus a step of `dt` seconds nearer `target`, so a far move never jumps.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn ease(cur: &Band, target: &Band, dt: f32) -> Band {

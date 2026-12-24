@@ -8,7 +8,7 @@ using static CX.Ui.PanelChrome;
 namespace CX.Services.Camera;
 
 /// <summary>The toolset's Color tab: the player builds a LUT from starting points, sliders, curves and another LUT, and sees it
-/// on the game as they drag. The look, its maths, its undo and its files are Rust's (<c>cx_core::alloy::pass::grade</c>,
+/// on the game as they drag. The look, its maths, its keys and its files are Rust's (<c>cx_core::alloy::pass::grade</c>,
 /// <c>cx_host::services::alloy::color_look</c>); this draws the table it publishes and sends one command per press or drag.
 /// Until something is changed the tab follows the LUT the game draws, so the first drag goes on from what is on screen.</summary>
 internal static unsafe partial class PhotoPanel
@@ -39,6 +39,8 @@ internal static unsafe partial class PhotoPanel
         /// <summary>The starting LUT's and the open file's names, read when the look may have changed.</summary>
         public string Start = "", Open = "";
         public bool NamesStale = true;
+        /// <summary>Where on the timeline the names were last read, while the look is its keys'.</summary>
+        public double NamedAt;
 
         /// <summary>The cube normal play draws, as the tab last looked, and what the tab says of it.</summary>
         public LutCube? Followed;
@@ -183,6 +185,13 @@ internal static unsafe partial class PhotoPanel
         fixed (float* l = c.Line)
             c.PointCount = (int)RustHost.cxrs_color_curve((uint)c.Curve, &p->X, 2 * (nuint)c.Points.Length, l, (nuint)c.Line.Length);
         if (c.Point >= c.PointCount) c.Point = -1;
+        // the track's keys bring their own starting LUTs; while it plays the name waits
+        bool keyed = (c.Bits & RustHost.ColorStateKeyed) != 0;
+        if (keyed && S.Strip.V.State != AnimPlaying && S.Strip.V.Head != c.NamedAt)
+        {
+            c.NamedAt = S.Strip.V.Head;
+            Changed();
+        }
         if (!c.NamesStale) return;
         c.NamesStale = false;
         c.Start = RustHost.ColorText(RustHost.ColorTextStart);
@@ -201,8 +210,6 @@ internal static unsafe partial class PhotoPanel
     private static bool ColorDo(byte cmd, uint arg = 0)
     {
         Changed();
-        // undone all the way the look is the game's again, and the LUT in play may have changed since
-        if (cmd == RustHost.ColorUndo) S.Color.Follows = false;
         return RustHost.cxrs_color_do(cmd, arg) != 0;
     }
 
@@ -223,33 +230,21 @@ internal static unsafe partial class PhotoPanel
     private static void ColorContent(VertexBatch b, GlyphAtlas small, float x0, float vy0, float x1, float vy1)
     {
         PhotoColorState c = S.Color;
-        c.Scroll.Scale = S.Sc;
-        c.Scroll.SetRect(x0, vy0, x1 - x0 + S.Pad * 0.5f, vy1 - vy0);
-        S.ViewTop = vy0;
-        S.ViewBottom = vy1;
-        float cx1 = x1 - c.Scroll.Width - S.Gap;
-        b.ClipY(vy0, vy1);
-        float top = c.Scroll.ToScreen(0f), cy = top;
-
-        if (c.AreaNote.Length > 0) cy = NoteRow(b, small, c.AreaNote, x0, cy, cx1);
-        cy = Section(b, small, "Starting points", -1, x0, cy, cx1);
-        cy = PresetRows(b, small, x0, cy, cx1);
+        float top = BeginColumn(b, c.Scroll, x0, vy0, x1, vy1, out float cx1), cy = top;
+        bool keyed = (c.Bits & RustHost.ColorStateKeyed) != 0;
+        if (c.AreaNote.Length > 0 && !keyed) cy = NoteRow(b, small, c.AreaNote, x0, cy, cx1);
+        if (Section(b, small, "Starting points", ref S.Open[SecPresets], 0, x0, ref cy, cx1)) cy = PresetRows(b, small, x0, cy, cx1);
         cy = ColorGroup(b, small, RustHost.ColorLight, 0, x0, cy, cx1);
         cy = ColorGroup(b, small, RustHost.ColorColor, 0, x0, cy, cx1);
         cy = ColorGroup(b, small, RustHost.ColorTones, c.Tone, x0, cy, cx1);
-        cy = Section(b, small, "Curves", -1, x0, cy, cx1);
-        cy = CurveRows(b, small, x0, cy, cx1);
+        int bent = 0;
+        for (int i = 0; i < Curves; i++)
+            if ((c.Bits & RustHost.ColorStateCurve << i) != 0) bent++;
+        if (Section(b, small, "Curves", ref S.Open[SecCurves], bent, x0, ref cy, cx1)) cy = CurveRows(b, small, x0, cy, cx1);
         cy = ColorGroup(b, small, RustHost.ColorHues, c.Band, x0, cy, cx1);
-        cy = Section(b, small, c.Groups[RustHost.ColorBase], -1, x0, cy, cx1);
-        cy = StartRow(b, small, x0, cy, cx1);
-        if (c.Start.Length > 0) cy = ColorSliders(b, small, RustHost.ColorBase, 0, x0, cy, cx1);
-        cy = Section(b, small, "Strength", -1, x0, cy, cx1);
-        cy = StrengthRow(b, small, x0, cy, cx1);
-        cy += S.Gap;
-        b.ClearClip();
-        c.Scroll.ContentH = cy - top;
-        c.Scroll.Clamp();
-        c.Scroll.Draw(b, C(Grip), null, c.Scroll.Contains(S.Mx, S.My));
+        cy = ColorGroup(b, small, RustHost.ColorBase, 0, x0, cy, cx1);
+        if (Section(b, small, "Strength", ref S.Open[SecStrength], Lut.Strength.V != Lut.Strength.Default ? 1 : 0, x0, ref cy, cx1)) cy = StrengthRow(b, small, x0, cy, cx1);
+        EndColumn(b, c.Scroll, top, cy);
     }
 
     private static float NoteRow(VertexBatch b, GlyphAtlas small, string note, float x0, float cy, float x1)
@@ -307,9 +302,18 @@ internal static unsafe partial class PhotoPanel
     /// <summary>A section of Rust's table: its title, the picker of a part when it has parts, and the part's sliders.</summary>
     private static float ColorGroup(VertexBatch b, GlyphAtlas small, uint group, int sub, float x0, float cy, float x1)
     {
-        cy = Section(b, small, S.Color.Groups[group], -1, x0, cy, x1);
+        PhotoColorState c = S.Color;
+        int changed = 0;
+        for (int i = 0; i < c.Rows.Length; i++)
+            if (c.Rows[i].Group == group && c.Vals[i] != c.Rows[i].Def) changed++;
+        if (!Section(b, small, c.Groups[group], ref S.Open[SecColor + group], changed, x0, ref cy, x1)) return cy;
         if (group == RustHost.ColorTones) cy = ToneRow(b, small, x0, cy, x1);
         else if (group == RustHost.ColorHues) cy = BandRow(b, small, x0, cy, x1);
+        else if (group == RustHost.ColorBase)
+        {
+            cy = StartRow(b, small, x0, cy, x1);
+            if (c.Start.Length == 0) return cy;
+        }
         return ColorSliders(b, small, group, sub, x0, cy, x1);
     }
 
@@ -321,15 +325,12 @@ internal static unsafe partial class PhotoPanel
             ref readonly RustHost.ColorRow r = ref c.Rows[i];
             if (r.Group != group || r.Sub != (uint)sub) continue;
             float y1 = cy + S.RowH;
+            Pass(IdColorSlider | i, cy);
             if (Visible(cy, y1))
             {
                 bool touched = c.Vals[i] != r.Def;
                 Label(b, small, c.Labels[i], c.Tips[i], c.Tips[i], touched, x0, cy, x1);
-                if (Slider(b, small, IdColorSlider | i, c.Vals[i], r.Lo, r.Hi, x0, cy, x1, out float v, step: 1f, centered: r.Lo == -r.Hi))
-                {
-                    RustHost.cxrs_color_set((uint)i, v);
-                    Moved();
-                }
+                Slider(b, small, IdColorSlider | i, c.Vals[i], r.Lo, r.Hi, x0, cy, x1, step: 1f, centered: r.Lo == -r.Hi);
                 if (touched && ResetButton(b, small, x1 - ResetW(), cy, x1, y1, "Back to where it starts."))
                 {
                     RustHost.cxrs_color_reset((uint)i);
@@ -398,7 +399,7 @@ internal static unsafe partial class PhotoPanel
         if (!Visible(cy, y1)) return y1;
         bool any = S.Color.Start.Length > 0;
         float dx0 = x1 - MathF.Round(UiText.Measure(small, "Take out") + 2f * S.Pad);
-        UiText.Draw(b, small, any ? S.Color.Start : "None. Open a LUT under Saved to build on it.", x0, Baseline(small, cy, S.RowH),
+        UiText.Draw(b, small, any ? S.Color.Start : "None. Open a LUT under Looks to build on it.", x0, Baseline(small, cy, S.RowH),
                     any ? Hi : Tx3, any ? dx0 - S.Gap : x1);
         if (any && TextButton(b, UiChrome.FlatOnly, small, "Take out", dx0, cy, x1, y1, false, scrolled: true)) ColorDo(RustHost.ColorDropStart);
         if (HotIn(x0, cy, x1, y1))
@@ -410,6 +411,7 @@ internal static unsafe partial class PhotoPanel
     private static float StrengthRow(VertexBatch b, GlyphAtlas small, float x0, float cy, float x1)
     {
         float y1 = cy + S.RowH;
+        if (!Lut.Strength.Enforced) Pass(IdStrength, cy);
         if (!Visible(cy, y1)) return y1;
         Knob<float> k = Lut.Strength;
         const string Tip = "How strongly the finished look is mixed in, here and while you play. It is the LUT strength setting, not part of the look.";
@@ -420,7 +422,7 @@ internal static unsafe partial class PhotoPanel
             return y1;
         }
         // kept once the drag ends (ColorLetGo)
-        if (Slider(b, small, IdStrength, k.V * 100f, 0f, 100f, x0, cy, x1, out float v, step: 1f)) k.SetTransient(v / 100f);
+        Slider(b, small, IdStrength, k.V * 100f, 0f, 100f, x0, cy, x1, step: 1f);
         if (k.V != k.Default && S.Drag != IdStrength && ResetButton(b, small, x1 - ResetW(), cy, x1, y1, "Back to full strength.")) k.Set(k.Default);
         return y1;
     }
@@ -536,24 +538,23 @@ internal static unsafe partial class PhotoPanel
     /// <summary>The saved look the tab shows, unchanged, is the one the player's setting names.</summary>
     private static bool InUse() => S.Color.Open.Length > 0 && string.Equals(S.Color.Open, Lut.Name.V, StringComparison.OrdinalIgnoreCase);
 
-    private static void ColorFooter(VertexBatch b, Skin? skin, GlyphAtlas small, float x0, float cy, float x1)
+    /// <summary>What the status line says of the look while nothing else is said.</summary>
+    private static string ColorLine()
     {
         PhotoColorState c = S.Color;
-        bool owned = (c.Bits & RustHost.ColorStateOwned) != 0, unfiled = (c.Bits & RustHost.ColorStateUnfiled) != 0;
-        string line = Environment.TickCount64 < S.StatusUntil ? S.Status
-            : !owned ? c.AreaName.Length > 0 ? "Showing the LUT in play. Change anything to make it yours." : "Pick a starting point, or move a slider."
-            : unfiled ? "Not saved yet." : c.Open.Length > 0 ? "Saved." : "";
-        TwoLines(b, small, line, x0, cy, x1, Tx3);
-        cy += StatusH();
-        float y1 = cy + S.RowH;
+        return (c.Bits & RustHost.ColorStateKeyed) != 0 ? "The look is the timeline's: it goes from key to key."
+            : (c.Bits & RustHost.ColorStateOwned) == 0
+                ? c.AreaName.Length > 0 ? "Showing the LUT in play. Change anything to make it yours." : "Pick a starting point, or move a slider."
+            : (c.Bits & RustHost.ColorStateUnfiled) != 0 ? "Not saved yet: Looks keeps it." : c.Open.Length > 0 ? "Saved." : "";
+    }
 
-        (float a, float e) = Cell(0, 3, x0, x1);
+    private static void ColorFooter(VertexBatch b, Skin? skin, GlyphAtlas small, float x0, float cy, float x1)
+    {
+        float y1 = cy + S.RowH;
+        (float a, float e) = Cell(0, 2, x0, x1);
         if (TextButton(b, skin, small, "Compare", a, cy, e, y1, S.Drag == IdCompare, scrolled: false)) S.Drag = IdCompare;
         if (Hot(a, cy, e, y1)) Hover("photo:compare", "Hold the button down to see the game without any color grading.", a, cy, y1);
-        (a, e) = Cell(1, 3, x0, x1);
-        if (TextButton(b, skin, small, "Undo", a, cy, e, y1, false, scrolled: false) && !ColorDo(RustHost.ColorUndo)) Say("Nothing to undo.");
-        if (Hot(a, cy, e, y1)) Hover("photo:undo", "Take back the last change.", a, cy, y1);
-        (a, e) = Cell(2, 3, x0, x1);
+        (a, e) = Cell(1, 2, x0, x1);
         if (TextButton(b, skin, small, "Start over", a, cy, e, y1, false, scrolled: false) && ColorDo(RustHost.ColorStartOver))
             Say("Everything back to neutral. Undo brings it back.");
         if (Hot(a, cy, e, y1)) Hover("photo:startover", "Every slider and curve back to neutral, with no starting LUT.", a, cy, y1);
@@ -577,8 +578,8 @@ internal static unsafe partial class PhotoPanel
         else if (S.Color.Open.Length > 0) UseLook(S.Color.Open);
         else
         {
-            ShowSaved(true);
-            StartTyping();
+            ShowSaved(S.ColorSaved, true);
+            StartTyping(TypeName, S.ColorSaved.Name);
             S.Color.UseOnSave = true;
             Say("Give it a name and press Save; then it is used.");
         }
