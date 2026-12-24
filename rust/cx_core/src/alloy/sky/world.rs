@@ -7,15 +7,13 @@ use crate::alloy::pass::env::types::pow_f32;
 use crate::math::sqrt_f64;
 
 /// The ambient light an aurora that fills the sky casts at `AURORA` 1, over its own colour, linear.
-const AURORA_CAST: f32 = 0.05;
+const AURORA_CAST: f32 = 0.09;
 /// A nebula's at amount 1, for one 60 degrees across.
 const NEBULA_CAST: f32 = 0.02;
 /// The hairstar's, for a tail 40 degrees long.
 const HAIRSTAR_CAST: f32 = 0.02;
 /// What a closed deck still lets through of it.
 const THROUGH_CLOUD: f32 = 0.12;
-/// Fog that lies further off than this many times where the area's own ends changes nothing.
-const BANK_REACH: f32 = 1.0;
 
 /// The world's share of the sky.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -76,7 +74,7 @@ pub fn world(b: &[f32]) -> World {
     };
     let aurora = b[off::AURORA];
     if aurora > 0.0 {
-        let share = (b[off::AURORA_TOWARD + 1] / 180.0).clamp(0.0, 1.0);
+        let share = (b[off::AURORA_TOWARD + 1] / 120.0).clamp(0.0, 1.0);
         let by = aurora * AURORA_CAST * share * show(b[off::AURORA_DAY]);
         add(colour(b, off::AURORA_COL), 0.7 * by);
         add(colour(b, off::AURORA_COL2), 0.3 * by);
@@ -108,15 +106,14 @@ pub fn world(b: &[f32]) -> World {
 /// area's own, which places the start where fog is measured from the player (30 m less it).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn close_fog(see: f32, start: f32, end: f32, amount: f32) -> (f32, f32, f32) {
-    let far = see * BANK_REACH;
-    if !(see > 0.0) || !(far < end) {
+    if !(see > 0.0 && see < end) {
         return (start, end, amount);
     }
     // how far it has closed in, 1 at half the area's own distance
-    let k = ((end - far) / (0.5 * end)).clamp(0.0, 1.0);
-    let from = |s: f32| s.min(0.35 * far) * (1.0 - k) + s.min(0.0) * k;
+    let k = ((end - see) / (0.5 * end)).clamp(0.0, 1.0);
+    let from = |s: f32| s.min(0.35 * see) * (1.0 - k) + s.min(0.0) * k;
     let near = from(30.0 - amount);
-    (from(start), far, amount.max(30.0 - near))
+    (from(start), see, amount.max(30.0 - near))
 }
 
 #[cfg(test)]

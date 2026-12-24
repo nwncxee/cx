@@ -370,8 +370,6 @@ Blended by the horizon layer's weight.
 | `HORIZON3_HAZE` | number | `0` | 0..1 | lerp | how far the third row has gone into the haze |
 | `HORIZON3_COLOUR` | array of 3 numbers | `[0, 0, 0]` | 0..1 | colour | the third row's colour, display rgb |
 | `HORIZON3_FACE` | array of 2 numbers | `[0, 360]` | 0..360 | bearing | the part of the compass the third row fills: x the bearing of its middle (0 north, 90 east), y how wide it is, in degrees; 360 all round. It sinks to the ground at its ends |
-| `HORIZON_PAINTING` | number | `0` | 0..2 | lerp | how strongly the module's own horizon painting shows (sky.horizon names the texture): 0 none, 1 as painted. It stands behind the painted rows |
-| `HORIZON_PAINTING_SPAN` | array of 4 numbers | `[0, 360, -2, 12]` | -90..360 | lerp | where the horizon painting lies: x the compass bearing of its left edge, y how many degrees of the compass it spans, z and w the heights of its bottom and its top, in degrees |
 | `HORIZON_RIDGES_CELLS` | array of 3 numbers | `[7, 19, 61]` | 0..500 | lerp |  |
 | `HORIZON_RIDGES` | array of 4 numbers | `[0.1, 0.55, 0.2, 0.15]` | 0..5 | lerp |  |
 | `HORIZON_DUNES_CELLS` | array of 2 numbers | `[9, 97]` | 0..500 | lerp |  |
@@ -700,4 +698,4 @@ profile that names one is refused.
 | `SKY_CONST_LINE_SPAN` | 64 | for each constellation, the first of its lines in SKY_CONST_LINES and the one after the last |
 | `SKY_CONST_NEAR` | 32 | the cosine of how far from its centre each constellation still draws |
 
-The block holds 526 fields in 540 vec4s (8640 bytes).
+The block holds 524 fields in 539 vec4s (8624 bytes).

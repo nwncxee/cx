@@ -299,11 +299,11 @@ const float CONST_LINE_CLEAR = 0.006;       // rad a line stops short of the sta
 /// The light of the line from star `a` to star `b` at `d`, all unit: 0..1, `w` half wide.
 float ConstLine(vec3 d, vec3 a, vec3 b, float w)
 {
-    vec3 ab = b - a, ad = d - a;
-    float len = length(ab), at = dot(ad, ab) / max(len * len, 1e-8);
-    vec3 off = ad - ab * SkySat(at);
-    float ends = min(SkySat(at), 1.0 - SkySat(at)) * len;
-    return exp(-dot(off, off) / (w * w)) * smoothstep(0.35 * CONST_LINE_CLEAR, CONST_LINE_CLEAR, ends);
+    // along the great circle: a chord would sink under the sky between two stars far apart
+    vec3 n = cross(a, b);
+    n /= max(length(n), 1e-6);
+    float off = dot(d, n), ends = min(dot(d, cross(n, a)), dot(d, cross(b, n)));
+    return exp(-off * off / (w * w)) * smoothstep(0.35 * CONST_LINE_CLEAR, CONST_LINE_CLEAR, ends);
 }
 
 /// The profile's figures, each on the sky's tangent plane at its centre (SkyConstStarDir): every star as bright and of
@@ -391,7 +391,7 @@ vec3 Meteors(vec3 ds, SkyPixel px)
         float tail = 0.45 * reach, back = (head - along) / tail;
         float streak = step(0.0, back) * step(0.0, along) * pow(1.0 - SkySat(back), 1.7);
         float spot = exp(-(dot(vec2(across, along - head), vec2(across, along - head))) / (3.2 * w * w));
-        col += mix(tint, vec3(1.0), 0.55) * (2.2 * power * fly * spot) + tint * (0.9 * power * fly * streak * side);
+        col += mix(tint, vec3(1.0), 0.55) * (2.2 * power * fly * spot) + tint * (1.3 * power * fly * streak * side);
         // the train of a bright one, green with glowing air, thinning and spreading after it has gone
         float train = power > 0.9 ? smoothstep(0.0, 0.1, along) * (1.0 - smoothstep(0.8, 1.0, along / reach)) * step(along, head) : 0.0;
         if (train > 0.0)

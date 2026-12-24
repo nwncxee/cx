@@ -524,8 +524,8 @@ vec4 CloudCurtains(vec3 dir, float jitter, SkyClouds c, int steps, out float km)
     vec2 lean = CloudFieldToWorld(SKY_CLOUD_LEAN.xy) * SKY_PRECIP.w;
     // rain is a grey veil; snow is whiter and closes in sooner; dust is the ground's own colour
     vec3 kind = SKY_PRECIP.xyz / max(SKY_PRECIP.x + SKY_PRECIP.y + SKY_PRECIP.z, 1e-3);
-    float ext = dot(kind, vec3(0.26, 0.42, 0.3)) * falls;
-    vec3 body = vec3(0.5, 0.54, 0.6) * kind.x + vec3(0.95) * kind.y + vec3(0.86, 0.64, 0.42) * kind.z;
+    float ext = dot(kind, vec3(0.42, 0.42, 0.3)) * falls;
+    vec3 body = vec3(0.3, 0.34, 0.4) * kind.x + vec3(0.95) * kind.y + vec3(0.86, 0.64, 0.42) * kind.z;
     vec3 lit = body * SkyConst(SKYC_AMBIENT).rgb / SKY_PI * mix(1.0, 0.55, c.storm);
     vec3 air = SkyUnderDeck(SkyViewRadiance(dir)), sum = vec3(0.0);
     float T = 1.0, w = 0.0, hidden = 0.0, t = CURTAIN_FROM_KM * (1.0 + grow * jitter);
@@ -538,9 +538,9 @@ vec4 CloudCurtains(vec3 dir, float jitter, SkyClouds c, int steps, out float km)
         vec2 q = CloudField(vec3(p.xy + lean * (c.base - p.z), 0.0)).xy / CLOUD_WEATHER_KM;
         vec4 m = textureLod(skyWeather, q, clamp(log2(dt * 1024.0 / CLOUD_WEATHER_KM) - 1.0, 0.0, 5.0));
         float thick = 0.55 * mix(m.g, m.r, CLOUD_FIELD_MIX) + 0.45 * m.a;
-        float d = smoothstep(0.72 - 0.8 * heavy, 0.95 - 0.5 * heavy, thick) * smoothstep(0.0, 0.25, CloudCoverage(mix(m.g, m.r, CLOUD_FIELD_MIX), c) + 0.1);
+        float d = smoothstep(0.72 - 0.55 * heavy, 0.95 - 0.35 * heavy, thick) * smoothstep(0.0, 0.25, CloudCoverage(mix(m.g, m.r, CLOUD_FIELD_MIX), c) + 0.1);
         // shafts within it, each running down its own line of fall
-        d *= 0.45 + 1.1 * textureLod(skyWeather, q * 7.3 + 0.37, clamp(log2(dt * 7.3 * 1024.0 / CLOUD_WEATHER_KM) - 1.0, 0.0, 4.0)).r;
+        d *= 0.12 + 1.9 * smoothstep(0.3, 0.75, textureLod(skyWeather, q * 5.3 + 0.37, clamp(log2(dt * 5.3 * 1024.0 / CLOUD_WEATHER_KM) - 1.0, 0.0, 3.0)).r);
         d *= mix(smoothstep(0.0, 0.6, p.z / c.base), 1.0, smoothstep(0.1, 0.5, heavy)) * smoothstep(CURTAIN_FROM_KM, 2.5 * CURTAIN_FROM_KM, t);
         if (d > 0.0)
         {

@@ -22,6 +22,7 @@
 const float RAINBOW_AT = 42.4, RAINBOW_WIDE = 2.1;      // degrees from the antisolar point to its red edge, and its width
 const float RAINBOW2_AT = 50.2, RAINBOW2_WIDE = 3.4;
 const float HALO_AT = 21.7;                             // degrees from the light to its inner edge
+const float ICE = 1.309;                                // how strongly ice bends light: what puts the halo there
 
 /// A bow's colours from its red edge (0) to its violet one (1), linear; nothing past either.
 vec3 SkyBow(float x)
@@ -65,8 +66,10 @@ vec3 SkyHaloAt(vec3 dir, vec3 L)
     {
         float high = degrees(asin(clamp(dir.z, -1.0, 1.0))) - el;
         float side = degrees(acos(clamp(dot(normalize(dir.xy), normalize(L.xy + 1e-6)), -1.0, 1.0)));
-        // the light's slant through the ice carries them out past the ring as it climbs
-        float x = side - (HALO_AT + 0.6 + 9.0 * pow(el / 45.0, 2.0)) / max(cos(radians(el)), 0.5);
+        // light slants through the upright faces of flat crystals as through denser ice (Bravais), so the two move out
+        // past the ring as it climbs and are gone past 60 degrees
+        float slant = sqrt(ICE * ICE - L.z * L.z) / max(cos(radians(el)), 0.4);
+        float x = side - (2.0 * degrees(asin(min(0.5 * slant, 1.0))) - 60.0);
         float dog = smoothstep(-0.7, 0.5, x) * exp(-max(x - 0.5, 0.0) / 2.8) * exp(-high * high / (0.9 + 0.12 * max(x, 0.0)));
         vec3 hue = mix(vec3(1.0, 0.36, 0.16), vec3(1.0, 0.86, 0.6), smoothstep(-0.6, 0.6, x));
         hue = mix(hue, vec3(0.88, 0.95, 1.0), smoothstep(0.5, 2.2, x));
@@ -82,12 +85,12 @@ vec3 SkyHaloAt(vec3 dir, vec3 L)
 vec3 SkyCoronaAt(vec3 dir, vec3 L, float R)
 {
     float x = (degrees(acos(clamp(dot(dir, L), -1.0, 1.0)) - R)) / 2.6;
-    if (x > 2.6 || x < -0.5)
+    if (x > 2.6)
         return vec3(0.0);
     vec3 a = (vec3(x) - vec3(0.95, 1.35, 1.8)) / vec3(0.2, 0.17, 0.2);
     a = exp(-a * a);
     return vec3(0.72, 0.85, 1.0) * (0.55 * exp(-0.9 * max(x, 0.0)) * (1.0 - smoothstep(0.55, 1.05, x)))
-         + vec3(0.62, 0.3, 0.12) * (0.42 * a.x) + vec3(0.08, 0.3, 0.26) * (0.24 * a.y) + vec3(0.4, 0.16, 0.12) * (0.2 * a.z);
+         + vec3(0.62, 0.34, 0.18) * (0.36 * a.x) + vec3(0.14, 0.3, 0.28) * (0.15 * a.y) + vec3(0.36, 0.2, 0.16) * (0.13 * a.z);
 }
 
 /// All of these about the sun and Selune toward `dir`, display-linear; `through` is what the clouds let by, `night`
@@ -110,9 +113,9 @@ vec3 SkyOptics(vec3 dir, vec3 S, vec3 sunEye, float through, float night)
         vec3 M = SkyMoonDir();
         float lit = SkyMoonLit(), moon = night * lit * lit * smoothstep(-0.01, 0.1, M.z);
         if (halo)
-            col += SkyHaloAt(dir, M) * vec3(0.8, 0.9, 1.0) * (0.3 * moon * through);
+            col += SkyHaloAt(dir, M) * vec3(0.8, 0.9, 1.0) * (0.17 * moon * through);
         if (CORONA > 0.0)
-            col += SkyCoronaAt(dir, M, MOON_ANG_RADIUS) * (0.6 * CORONA * moon * mix(1.0, through, 0.6));
+            col += SkyCoronaAt(dir, M, MOON_ANG_RADIUS) * (0.3 * CORONA * moon * mix(1.0, through, 0.6));
     }
     return col;
 }
