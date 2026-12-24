@@ -602,7 +602,8 @@ internal sealed unsafe partial class SceneFeedScript
         Both("no room for a tile's light or a tile");
     }
 
-    /// <summary>One index through every generation there is: the handle its first tenant had names the last one.</summary>
+    /// <summary>One index through every generation there is: the slot is given up after the last, so the handle its first
+    /// tenant had never names another.</summary>
     private void Wrap()
     {
         DbId first = Put("sco_flame", _world, new Vector3(7f, 7f, 0f));
@@ -610,9 +611,9 @@ internal sealed unsafe partial class SceneFeedScript
         Destroy(first);
         DbId now = default;
         int uses = 0;
-        do { now = SceneDb.Objects.Alloc(); uses++; if (now.Value != first.Value) SceneDb.Objects.Free(now); }
-        while (now.Value != first.Value && uses < 5000);
-        Say($"{uses} tenants later the slot reads {Id(now)}, and the first one's handle {(SceneDb.Objects.Valid(first) ? "holds" : "is dead")}");
+        do { now = SceneDb.Objects.Alloc(); uses++; if (now.Index == first.Index) SceneDb.Objects.Free(now); }
+        while (now.Index == first.Index && uses < 5000);
+        Say($"{uses} tenants later the slot reads {Id(now)}, and the first one's handle {(SceneDb.Objects.Valid(first) ? "holds" : "is dead")}, retired {SceneDb.Objects.Retired}");
         SceneDb.Objects.Free(now);
         Both("an index used until its generation came round");
     }

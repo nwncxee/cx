@@ -24,12 +24,12 @@ internal struct RustSceneColumn
 internal enum SceneTable { Scenes, Objects, Parts, Cameras, Tiles, Lights }
 
 /// <summary>What a record table says of itself (<c>TableHead</c> in <c>record_table.rs</c>, where each field is explained;
-/// 80 bytes). Rust rewrites it inside its calls and C# reads it in place.</summary>
+/// 88 bytes). Rust rewrites it inside its calls and C# reads it in place.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustTableHead
 {
     public long Mark, StaticMark, ReMark, PoseSeq, TakeMark, RefusedFrees, RefusedMarks;
-    public int Cap, High, Live, Held, DirtyCount, Takes;
+    public int Cap, High, Live, Held, DirtyCount, Takes, Retired;
 }
 
 /// <summary>Where a record table is read in place (<c>TableView</c>; 56 bytes). The arrays stay put while the table lives.</summary>

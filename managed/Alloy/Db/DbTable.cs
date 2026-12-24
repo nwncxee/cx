@@ -7,7 +7,7 @@ namespace CX.Alloy.Db;
 /// <summary>The identity of one <see cref="SceneDb"/> table's rows: which live and under which generation, what was marked,
 /// and the clocks that say nothing changed. All of it is Rust's (<c>cx_core::alloy::db::record_table</c>); this holds the
 /// handle and reads the arrays in place, so there is no second copy to disagree. Index 0 is reserved so a zero handle is
-/// null; generations advance on free, and single slots share the high-water cursor with power-of-two ranges so neither
+/// null; generations advance on free and never start over, and single slots share the high-water cursor with power-of-two ranges so neither
 /// can overlap the other.
 /// <para>The game thread changes a table. A worker reads one while that thread waits for it.</para></summary>
 public sealed unsafe class DbTable : IDisposable
@@ -151,6 +151,9 @@ public sealed unsafe class DbTable : IDisposable
 
     /// <summary>Close the frame's dirty set: the consumer has visited <see cref="DirtyIndex"/>(0..<see cref="DirtyCount"/>).</summary>
     public void TakeDirty() => RustHost.cxrs_scene_take_dirty(_table);
+
+    /// <summary>Slots that will never be handed out again: a slot freed under its last generation, and the run it is in.</summary>
+    internal int Retired => _head->Retired;
 
     /// <summary>Releases that named no live slot or run, and marks past the end. Each changed nothing.</summary>
     internal long RefusedFrees => _head->RefusedFrees;

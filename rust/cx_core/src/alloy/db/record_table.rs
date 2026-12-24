@@ -40,6 +40,8 @@ pub struct TableHead {
     pub dirty_n: i32,
     /// Times the dirty list was taken: a cursor into it is good while this stands.
     pub takes: i32,
+    /// Rows never handed out again, because one of them has had its last generation.
+    pub retired: i32,
 }
 
 /// Where C# reads a table in place. The arrays never move or grow while the table lives; `pose` and `ring` are null
@@ -48,7 +50,7 @@ pub struct TableHead {
 #[repr(C)]
 pub struct TableView {
     pub head: *const TableHead,
-    /// Generation in the low 12 bits, bit 31 set while the row lives.
+    /// Generation in the low 12 bits, bit 31 set while the row lives, bit 30 once it is spent.
     pub slot_gen: *const u32,
     pub mark_at: *const i64,
     pub dirty: *const u32,
@@ -234,6 +236,7 @@ impl RecordTable {
         h.held = s.range_held as i32;
         h.dirty_n = s.dirty_n as i32;
         h.takes = s.takes;
+        h.retired = s.retired as i32;
     }
 
     /// Empties the table for a self-check and returns what it held, for [`Self::put_back`]. The arrays stay where they
@@ -276,15 +279,16 @@ impl RecordTable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::collections::BTreeMap;
+    use alloc::collections::{BTreeMap, BTreeSet};
 
-    /// A few generations a slot, so that they run out thousands of times in a run of the churn.
+    /// A few generations a slot, so that every one of them runs out in each round of the churn.
     const GENS: u32 = 3;
 
     #[derive(Clone, Copy, Default)]
     struct Row {
         live: bool,
         generation: u32,
+        spent: bool,
         run: usize,
         dirty: u32,
         at: i64,
@@ -298,8 +302,10 @@ mod tests {
         dirty: Vec<usize>,
         head: TableHead,
         ring: Vec<i32>,
-        /// Every id ever handed out.
+        /// Every id handed out, but for old ones dropped to keep the check quick.
         issued: Vec<u32>,
+        ever: BTreeSet<u32>,
+        retired: BTreeSet<usize>,
     }
 
     fn is_static(i: usize) -> bool {
@@ -331,6 +337,7 @@ mod tests {
 
         fn born(&mut self, i: usize, run: usize) -> u32 {
             assert!(i != 0 && !self.rows[i].live, "row {i} was handed out twice");
+            assert!(!self.rows[i].spent && !self.retired.contains(&i), "row {i} was handed out after its last generation");
             assert!(self.runs.iter().all(|(&f, &n)| f == run || i < f || i >= f + n), "row {i} is inside another run");
             let r = &mut self.rows[i];
             (r.live, r.run, r.pose) = (true, run, 0);
@@ -339,6 +346,7 @@ mod tests {
             }
             let id = r.generation << 20 | i as u32;
             self.stamp(i, 128);
+            assert!(self.ever.insert(id), "id {id:#x} names a second record");
             self.issued.push(id);
             id
         }
@@ -346,7 +354,11 @@ mod tests {
         fn dies(&mut self, i: usize) {
             let r = &mut self.rows[i];
             r.live = false;
-            r.generation = if r.generation >= GENS { 1 } else { r.generation + 1 };
+            r.spent = r.generation >= GENS;
+            r.generation += u32::from(!r.spent);
+            if r.run == 0 && r.spent {
+                self.retired.insert(i);
+            }
             self.stamp(i, 256);
             self.statics(i);
         }
@@ -355,13 +367,14 @@ mod tests {
             let live = self.rows.iter().filter(|r| r.live).count();
             let h = t.head();
             assert_eq!(h.live as usize, live);
+            assert_eq!(h.retired as usize, self.retired.len());
             assert_eq!(h.held as usize, self.runs.values().sum::<usize>());
             assert_eq!(h.dirty_n as usize, self.dirty.len());
             assert_eq!(&t.slots.dirty_list[..self.dirty.len()], &self.dirty[..]);
             for (i, r) in self.rows.iter().enumerate() {
                 assert_eq!(t.live_at(i), r.live, "row {i}");
                 assert!(!r.live || i < h.high as usize, "a live row past the bound");
-                let word = r.generation | if r.live { 1 << 31 } else { 0 };
+                let word = r.generation | if r.live { 1 << 31 } else { 0 } | if r.spent { 1 << 30 } else { 0 };
                 assert_eq!((t.gen_word(i), t.slots.dirty[i], t.slots.mark_at[i], t.pose[i]), (word, r.dirty, r.at, r.pose), "row {i}");
             }
             for &id in &self.issued {
@@ -376,20 +389,10 @@ mod tests {
         }
     }
 
-    /// Random allocations, releases, runs, marks and wrong ids against the model, with generations that run out.
+    /// Random allocations, releases, runs, marks and wrong ids against the model, with generations that run out: each
+    /// round uses a table up, to the point where nothing can be had from it.
     #[test]
     fn churn_agrees_with_a_simple_model() {
-        let (cap, steps) = if cfg!(miri) { (48, 1_500) } else { (200, 60_000) };
-        let mut t = RecordTable::new(cap, true, true);
-        t.slots.gen_last = GENS;
-        let mut m = Model {
-            rows: vec![Row::default(); cap],
-            runs: BTreeMap::new(),
-            dirty: Vec::new(),
-            head: TableHead::default(),
-            ring: Vec::new(),
-            issued: Vec::new(),
-        };
         let mut seed = 0x9E37_79B9_7F4A_7C15u64;
         let mut roll = |n: usize| {
             seed ^= seed << 13;
@@ -397,13 +400,41 @@ mod tests {
             seed ^= seed << 17;
             (seed >> 16) as usize % n
         };
-        let (mut full, mut came_back) = (0, 0);
+        let (cap, rounds, steps) = if cfg!(miri) { (24, 2, 700) } else { (200, 30, 4_000) };
+        for round in 0..rounds {
+            let mut t = RecordTable::new(cap, true, true);
+            t.slots.gen_last = GENS;
+            let mut m = Model {
+                rows: vec![Row::default(); cap],
+                runs: BTreeMap::new(),
+                dirty: Vec::new(),
+                head: TableHead::default(),
+                ring: Vec::new(),
+                issued: Vec::new(),
+                ever: BTreeSet::new(),
+                retired: BTreeSet::new(),
+            };
+            churn(&mut t, &mut m, steps, &mut roll);
+            for id in m.issued.clone() {
+                if m.valid(id) && m.rows[(id & INDEX_MASK) as usize].run == 0 {
+                    assert!(t.free(id, |_| false));
+                }
+            }
+            for &first in m.runs.keys() {
+                assert!(t.free_run(first, |_| false));
+            }
+            assert_eq!((t.head().live, t.head().held), (0, 0));
+            assert!(cfg!(miri) || t.head().retired as usize > cap / 2, "round {round}: {:?}", t.head());
+        }
+    }
+
+    fn churn(t: &mut RecordTable, m: &mut Model, steps: usize, roll: &mut impl FnMut(usize) -> usize) {
+        let cap = m.rows.len();
         for step in 0..steps {
             match roll(16) {
                 0..=3 => {
                     let id = t.alloc();
                     if id == 0 {
-                        full += 1;
                         assert_eq!(t.head().high as usize, cap, "refused with room above the cursor");
                     } else {
                         assert_eq!(m.born((id & INDEX_MASK) as usize, 0), id);
@@ -444,6 +475,9 @@ mod tests {
                                 }
                                 m.rows[i].pose = 0;
                             }
+                            if m.rows[first..first + n].iter().any(|r| r.spent) {
+                                m.retired.extend(first..first + n);
+                            }
                         }
                         None => m.head.refused_frees += 1,
                     }
@@ -473,15 +507,34 @@ mod tests {
                 _ => t.trim(),
             }
             if step % 97 == 0 || step + 1 == steps {
-                m.check(&t);
-                came_back += m.issued.len() - m.issued.iter().collect::<alloc::collections::BTreeSet<_>>().len();
+                m.check(t);
                 // forgotten in bulk so the test stays quick; what is left still outlives many generations
                 if m.issued.len() > 4 * cap {
                     m.issued.drain(..cap);
                 }
             }
         }
-        assert!(cfg!(miri) || (full > 0 && came_back > 0), "the table never filled ({full}) or no generation ran out ({came_back})");
+    }
+
+    #[test]
+    fn a_run_is_retired_for_any_of_its_rows() {
+        let mut t = RecordTable::new(16, false, false);
+        t.slots.gen_last = GENS;
+        assert_eq!(t.alloc_run(1), Some(1));
+        for _ in 1..GENS {
+            assert_eq!(t.alloc_run(1), Some(2));
+            t.free_run(2, |_| false);
+        }
+        t.free_run(1, |_| false);
+        // the cursor is back at row 1, and only the second row of the run made there now is in its last generation
+        assert_eq!((t.alloc_run(2), t.gen_word(1) & 0xFFF, t.gen_word(2) & 0xFFF), (Some(1), 2, GENS));
+        let last = GENS << 20 | 2;
+        assert!(t.valid(last) && t.free_run(1, |_| false) && !t.valid(last));
+        assert_eq!((t.head().retired, t.head().held, t.head().high), (2, 0, 3));
+        assert!(!t.free_run(1, |_| false), "a retired run is nobody's to free");
+        t.trim();
+        assert_eq!(t.alloc_run(2), Some(3));
+        assert!(!t.valid(last));
     }
 
     #[test]

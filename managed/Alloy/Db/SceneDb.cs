@@ -116,13 +116,14 @@ public static partial class SceneDb
     internal static readonly Lent<long> PartPoseClock = Parts.PoseClock;
     internal static long PartPoseSeq => Parts.PoseSeq;
 
-    /// <summary>What the tables refused, for the <c>/alloy</c> line: empty while nothing has. A refusal changed nothing, so
+    /// <summary>What the tables retired and refused, for the <c>/alloy</c> line: empty while nothing has. A refusal changed nothing, so
     /// what it stands for is a caller that kept a handle, or an index, longer than its record.</summary>
     internal static string TableStats()
     {
         string all = "";
         foreach ((string name, DbTable t) in new[] { ("scene", Scenes), ("object", Objects), ("part", Parts), ("camera", Cameras), ("tile", Tiles), ("light", Lights) })
         {
+            if (t.Retired != 0) all += $", {t.Retired} {name} rows retired";
             if (t.RefusedFrees != 0) all += $", {t.RefusedFrees} {name} FREES REFUSED (not live)";
             if (t.RefusedMarks != 0) all += $", {t.RefusedMarks} {name} MARKS REFUSED (no such row)";
         }
