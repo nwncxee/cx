@@ -188,6 +188,8 @@ columns! {
     txi_decal: AtomicU8,
     /// The slot runs a flipbook.
     flipbook: AtomicU8,
+    /// The slot ripples.
+    ripple: AtomicU8,
     /// An urgent job is queued for the slot.
     urgent: AtomicU8,
     /// A busy retry waits for the slot, whether it goes the urgent way, and how many there were.

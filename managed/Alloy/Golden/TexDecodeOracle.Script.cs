@@ -213,7 +213,7 @@ internal static unsafe partial class TexRegistry
             return s;
         }
 
-        internal static void Free(Job j) => FreeData(j);
+        internal static void Free(Job j) { FreeData(j); FreeMotion(j); }
 
         private static string Said(Job j)
         {
@@ -221,14 +221,14 @@ internal static unsafe partial class TexRegistry
             if (j.Why != null) s.Append("refused: ").Append(j.Why);
             if (j.Data == null) return s.Append(j.Why == null ? "nothing" : "").ToString();
             if (j.Why != null) s.Append(", and holds ");
-            long held = j.FullW > 0 && j.Pixels != null ? j.Pixels.LongLength : j.Bytes;
+            long held = j.FullW > 0 && !j.Sheet.IsNull ? j.Sheet.Pixels.Length : j.Bytes;
             s.Append(CultureInfo.InvariantCulture, $"{j.W}x{j.H} levels {j.Levels} channels {j.Channels} format {j.GlFmt} bytes {j.Bytes} of {held} charge {j.QueueBytes} {Sum(Copied(j.Data, held))}");
             void If(bool on, string what) { if (on) s.Append(' ').Append(what); }
             If(j.Compressed, "blocks"); If(j.NativeCompressed, "own"); If(j.Tail, "preview"); If(j.Chained, "chain"); If(j.GenMips, "genmips");
             s.Append(CultureInfo.InvariantCulture, $"; {j.Cov} {j.CovHoles}/{j.CovGraded}");
             If(j.PltLayers != 0, $"layers {j.PltLayers}");
             If(j.MeanOk, $"mean {F(j.Mean.X)} {F(j.Mean.Y)} {F(j.Mean.Z)}");
-            If(j.Pixels != null, $"sheet {j.FullW} {Sum(j.Pixels ?? [])}");
+            If(!j.Sheet.IsNull, $"sheet {j.FullW} {Sum(j.Sheet.Pixels.ToArray())}");
             s.Append("; ").Append(j.CovWhy ?? "no note");
             return s.ToString();
         }
@@ -442,13 +442,13 @@ internal static unsafe partial class TexRegistry
                     j.QueueBytes = QueueCharge(j);
                     string at = $"{name}, {w}x{h} of {channels}";
                     Row("ripple", at, Said(j));
-                    if (j.Ripple is { } r)
+                    if (j.Ripple is { IsNull: false } r)
                     {
                         Row("ripple", $"{at}, laid", Ripple(r));
-                        r.Phase = 0.25f; r.Warp();
+                        r.Pose(r.Seen.Sub, 0.25f); r.Warp(out _);
                         Row("ripple", $"{at}, warped at a quarter", Ripple(r));
                         for (int k = 0; k < 50; k++) r.Wave();
-                        r.Phase = 0.8125f; r.Warp();
+                        r.Pose(r.Seen.Sub, 0.8125f); r.Warp(out _);
                         Row("ripple", $"{at}, warped after fifty waves", Ripple(r));
                     }
                     Free(j);
@@ -456,15 +456,18 @@ internal static unsafe partial class TexRegistry
         }
 
         /// <summary>The heights go in to a hundredth, so a sine that rounds its last bit the other way is the same ripple.</summary>
-        private static string Ripple(Arturo r)
+        private static string Ripple(TexMotion.Ripple of)
         {
-            static string Heights(float[] of)
+            static string Heights(ReadOnlySpan<float> of)
             {
                 var n = new int[of.Length];
                 for (int i = 0; i < n.Length; i++) n[i] = (int)MathF.Round(of[i] * 100f);
                 return Sum(n);
             }
-            return $"{r.W}x{r.H} of {r.Px} grid {r.Aw}x{r.Ah} speed {F(r.Speed)} sub {r.Sub} mip {r.Mip} rng {r.Rng} heights {Heights(r.Cur)} before {Heights(r.Prev)} offsets {Sum(r.Dx)} {Sum(r.Dy)} source {Sum(r.Src)} out {Sum(r.Out)}";
+            TexMotion.View r = of.Seen;
+            int cells = r.GridW * r.GridH;
+            static T[] Read<T>(T* at, int n) where T : unmanaged => MemoryMarshal.Cast<byte, T>(Native.Bytes((nint)at, n * sizeof(T))).ToArray();
+            return $"{r.W}x{r.H} of {r.Px} grid {r.GridW}x{r.GridH} speed {F(r.Speed)} sub {r.Sub} mip {r.Mip != 0} rng {r.Rng} heights {Heights(Read(r.Cur, cells))} before {Heights(Read(r.Prev, cells))} offsets {Sum(Read(r.Dx, 256))} {Sum(Read(r.Dy, 256))} source {Sum(Read(r.Src, r.Bytes))} out {Sum(Read(r.Out, r.Bytes))}";
         }
 
         // ---- PLT ----

@@ -166,17 +166,6 @@ internal struct RustSaArturoTxiParse
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustSaArturoStepResult
-{
-    public float NextAcc;
-    public float NextPhase;
-    public int NextSub;
-    public byte DoWave;
-    public byte DoWarp;
-    private byte _p0, _p1;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustSaTexScanCellBounds
 {
     public int Cw;
@@ -451,18 +440,8 @@ public static unsafe partial class RustHost
     // ---- 2. Assets Tables: TexRegistry / TexScan / TexStream / ResLocate / Feeds ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_seam_assets_arturo_clamp_grid(int n);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_arturo_is_pow2(int n);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_txi_cycle_step(
         float acc, float dt, float fps, int frame, int numX, int numY, RustSaCycleStepResult* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_arturo_step_clock(
-        float acc, float dt, int sub, float phase, float speed, RustSaArturoStepResult* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_txi_parse_cycle(
@@ -832,24 +811,11 @@ public static unsafe partial class RustHost
 
     // ---- Assets Tables Wrappers ----
 
-    internal static int P18SaArturoClampGrid(int n) => cxrs_p18_seam_assets_arturo_clamp_grid(n);
-
-    internal static bool P18SaArturoIsPow2(int n) => cxrs_p18_seam_assets_arturo_is_pow2(n) != 0;
-
     internal static bool P18SaTxiCycleStep(
         float acc, float dt, float fps, int frame, int numX, int numY, out RustSaCycleStepResult res)
     {
         RustSaCycleStepResult local = default;
         bool ok = cxrs_p18_seam_assets_txi_cycle_step(acc, dt, fps, frame, numX, numY, &local) != 0;
-        res = local;
-        return ok;
-    }
-
-    internal static bool P18SaArturoStepClock(
-        float acc, float dt, int sub, float phase, float speed, out RustSaArturoStepResult res)
-    {
-        RustSaArturoStepResult local = default;
-        bool ok = cxrs_p18_seam_assets_arturo_step_clock(acc, dt, sub, phase, speed, &local) != 0;
         res = local;
         return ok;
     }

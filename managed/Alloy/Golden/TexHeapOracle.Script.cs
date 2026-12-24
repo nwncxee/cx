@@ -623,21 +623,22 @@ internal static unsafe partial class TexRegistry
         private void Steps()
         {
             int k = Make(Format.Rgba8, 8, 8, 4, genMips: true);
-            var c = new Sheet { NumX = 2, CellW = 8, CellH = 8, FullW = 16, Px = 3, Mip = true, Pixels = Texels(9, 0, 768), Cell = new byte[256] };
+            TexMotion.Sheet c = TexMotion.Sheet.Of(Texels(9, 0, 768), 8, 8, 3, 16, 2, mip: true);
             long steps = _cycleSteps, warps = _artState.Warps;
             for (int frame = 0; frame < 4; frame++) UploadCell(_names[k], c, frame);
             Say($"steps {_cycleSteps - steps}");
             Step("four cells of a sheet");
             Job j = Decoded("w", DecodeScript.TgaFile(2, 8, 8, 32, 0, Texels(10, 0, 256)), TgaResType, Ask.None, "proceduretype arturo\ndistort 1\n");
-            UploadWarp(_names[k], j.Ripple!);
+            UploadWarp(_names[k], j.Ripple);
             Say($"warps {_artState.Warps - warps}");
             Step("a warp");
             _heap.Frame += 9; VkTextures.Held(_names[k]); _heap.Frame += 9;
             Say($"evicts {_vk.Residents!.Evict(100)}");
-            UploadCell(_names[k], c, 1); UploadWarp(_names[k], j.Ripple!);
+            UploadCell(_names[k], c, 1); UploadWarp(_names[k], j.Ripple);
             Say($"steps {_cycleSteps - steps}, warps {_artState.Warps - warps}");
             Step("one that waits is neither stepped nor wanted");
             (_cycleSteps, _artState.Warps) = (steps, warps);
+            c.Free();
             DecodeScript.Free(j);
         }
 

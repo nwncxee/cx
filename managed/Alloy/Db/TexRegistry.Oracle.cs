@@ -148,7 +148,7 @@ internal static unsafe partial class TexRegistry
             j.CovWhy = "the script says so";
             j.Mean = new System.Numerics.Vector3(f.Version / 8f); j.MeanOk = f.Type != PltResType;
             string? txi = j.TxiLoc.IsNull ? null : f.Txi;
-            if (txi != null && txi.Contains("numx", StringComparison.Ordinal)) { j.FullW = f.Side; j.Pixels = new byte[f.Side * f.Side * 4]; }
+            if (txi != null && txi.Contains("numx", StringComparison.Ordinal)) { j.FullW = f.Side; j.Sheet = TexMotion.Sheet.Of(new byte[f.Side * f.Side * 4], 1, 1, 4, f.Side, 1, false); j.MotionBytes = f.Side * f.Side * 4; }
             return txi;
         }
 

@@ -28,12 +28,13 @@ use self::changes::CoverageChanges;
 use self::deps::Deps;
 use self::flipbook::Flipbook;
 use self::shared::{Cell, Head, INBOX, Lent, Shared, count};
+use super::tex_motion::{Held, Ripple};
 use super::tex_table::{
     HASH_MASK, HASH_SIZE, MAX_SLOTS, PEND_FLIGHT, STATE_FAILED, STATE_FREE, STATE_RESIDENT, TexTable, hash_bucket,
 };
 
 pub use self::busy::BusyDue;
-pub use self::flipbook::{FlipbookGrid, FlipbookStep};
+pub use self::flipbook::{FlipbookGrid, FlipbookStep, RippleDue};
 pub use self::life::{Acquired, Arrival, Image, Reset};
 pub use self::sampler::{Sampler, SamplerWish};
 
@@ -63,6 +64,9 @@ struct Book {
     flipbooks: Vec<Option<Flipbook>>,
     /// Slots that may run a flipbook; one whose flipbook is gone drops off at the walk.
     cycling: Vec<i32>,
+    ripples: Vec<Option<Held<Ripple>>>,
+    /// As `cycling`, for the ripples.
+    rippling: Vec<i32>,
     /// Slots whose image or tenant went, for a holder of something the slot index alone names.
     emptied: Vec<i32>,
     coverage: CoverageChanges,
@@ -83,6 +87,8 @@ impl Book {
             busy: Vec::new(),
             flipbooks: (0..MAX_SLOTS).map(|_| None).collect(),
             cycling: Vec::new(),
+            ripples: (0..MAX_SLOTS).map(|_| None).collect(),
+            rippling: Vec::new(),
             emptied: Vec::new(),
             coverage: CoverageChanges::new(),
             stream: Vec::new(),
@@ -341,7 +347,7 @@ impl TexSlots {
         ok
     }
 
-    /// The queues by number, for a check to read: graves, dying, sampler, cycling, coverage, stream, busy.
+    /// The queues by number, for a check to read: graves, dying, sampler, cycling, coverage, stream, busy, rippling.
     pub fn listed(&self, which: usize, mut each: impl FnMut(u64)) {
         let b = &self.book;
         match which {
@@ -355,6 +361,7 @@ impl TexSlots {
                 each(u64::from(e.id) << 32 | u64::from(e.revision));
                 each(e.due_ms as u64);
             }),
+            7 => b.rippling.iter().for_each(|i| each(*i as u64)),
             _ => {}
         }
     }

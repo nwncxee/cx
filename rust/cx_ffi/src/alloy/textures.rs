@@ -6,8 +6,11 @@
 
 use alloc::boxed::Box;
 
+use cx_core::graphics::tex_motion::{Held, Ripple, Sheet};
 use cx_core::graphics::tex_slots::shared::{Head, SharedView};
-use cx_core::graphics::tex_slots::{Acquired, BusyDue, FlipbookGrid, FlipbookStep, Image, Sampler, SamplerWish, SetAside};
+use cx_core::graphics::tex_slots::{
+    Acquired, BusyDue, FlipbookGrid, FlipbookStep, Image, RippleDue, Sampler, SamplerWish, SetAside,
+};
 use cx_host::services::alloy::textures::{mark_part, slots};
 
 /// `len` elements at `at`, or none.
@@ -131,11 +134,20 @@ exports! {
         i32::from(t.take_copy(i as usize, name, copy, handle, old))
     }
 
-    fn cxrs_slots_file_flipbook(t, id: u32, revision: u32, grid: FlipbookGrid) -> i32 {
-        i32::from(t.file_flipbook(id, revision, grid))
+    /// Takes `sheet` over, whatever the answer.
+    fn cxrs_slots_file_flipbook(t, id: u32, revision: u32, grid: FlipbookGrid, sheet: *mut Sheet) -> i32 {
+        i32::from(Held::from_raw(sheet).is_some_and(|s| t.file_flipbook(id, revision, grid, s)))
     }
     fn cxrs_slots_next_flipbook(t, at: *mut i32, dt: f32, out: *mut FlipbookStep) -> i32 { give(out, t.next_flipbook(&mut *at, dt)) }
     fn cxrs_slots_flipbooks_running(t) -> i32 { t.flipbooks_running() }
+    /// Takes `ripple` over, whatever the answer.
+    fn cxrs_slots_file_ripple(t, id: u32, revision: u32, ripple: *mut Ripple) -> i32 {
+        i32::from(Held::from_raw(ripple).is_some_and(|r| t.file_ripple(id, revision, r)))
+    }
+    fn cxrs_slots_rippling(t) -> i32 { t.rippling() }
+    fn cxrs_slots_next_ripple(t, at: *mut i32, dt: f32, out: *mut RippleDue) -> i32 { give(out, t.next_ripple(&mut *at, dt)) }
+    fn cxrs_slots_ripples_running(t) -> i32 { t.ripples_running() }
+    fn cxrs_slots_ripple_at(t, i: i32) -> *mut Ripple { t.ripple_at(i as usize) }
 
     fn cxrs_slots_take_coverage(t, out: *mut i32, cap: i32) -> i32 { t.take_coverage(room(out, cap)) }
     fn cxrs_slots_take_stream(t, out: *mut u32, cap: i32) -> i32 { t.take_stream(room(out, cap)) as i32 }

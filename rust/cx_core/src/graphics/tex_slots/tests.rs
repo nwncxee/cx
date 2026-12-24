@@ -1,3 +1,5 @@
+use crate::graphics::tex_motion::{Held, Ripple, RippleWords, Sheet, Texels, Trig};
+use crate::math::scalar::{cos_f32, sin_f32};
 use super::*;
 use crate::graphics::tex_table::{LAST_GEN, PEND_NONE, PEND_WAITING, STATE_IDLE, STATE_LOADING, make_tex_id};
 use alloc::string::String;
@@ -160,8 +162,12 @@ fn a_flipbook_runs_while_its_slot_is_held() {
     let a = take(&mut t, "a");
     t.land(a, &image(10), &mut nobody);
     let grid = FlipbookGrid { num_x: 2, num_y: 2, fps: 10.0 };
-    assert!(!t.file_flipbook(a, 1, grid) && t.file_flipbook(a, 0, grid) && t.file_flipbook(a, 0, grid));
+    let of = Texels { px: &[7; 16], w: 2, h: 2, channels: 1 };
+    let sheet = || Held::new(Sheet::new(of, 4, 2, false).unwrap()).unwrap();
+    assert!(!t.file_flipbook(a, 1, grid, sheet()) && t.file_flipbook(a, 0, grid, sheet()) && t.file_flipbook(a, 0, grid, sheet()));
     let s = t.next_flipbook(&mut 1, 0.2).unwrap();
+    // SAFETY: the slot holds it, and nothing else runs.
+    assert_eq!(unsafe { (*s.sheet).cell(s.frame) }, [7; 4]);
     assert_eq!((s.slot, s.name, s.frame, t.flipbooks_running()), (1, 10, 1, 1));
     t.release(a);
     assert!(t.next_flipbook(&mut 1, 0.2).is_none());
@@ -169,6 +175,28 @@ fn a_flipbook_runs_while_its_slot_is_held() {
     t.retire(1);
     assert!(t.next_flipbook(&mut 1, 0.2).is_none());
     assert_eq!(t.lent().head.cycling.get(), 0);
+}
+
+#[test]
+fn a_ripple_runs_while_its_slot_is_held() {
+    let mut t = TexSlots::new();
+    let a = take(&mut t, "a");
+    t.land(a, &image(10), &mut nobody);
+    let words = RippleWords { grid_w: 2, grid_h: 2, angle: 1, amplitude: 5.0, speed: 20.0 };
+    let of = Texels { px: &[7; 16], w: 4, h: 4, channels: 1 };
+    // Slot 1 starts at sub-step 1: the first tick owes a warp and the second a wave.
+    let ripple = || Held::new(Ripple::new(of, &words, 1, false, Trig { sin: sin_f32, cos: cos_f32 }).unwrap().unwrap()).unwrap();
+    assert!(!t.file_ripple(a, 1, ripple()) && t.file_ripple(a, 0, ripple()) && t.file_ripple(a, 0, ripple()));
+    assert_eq!((t.rippling(), t.ripples_running(), t.lent().ripple[1].get()), (1, 1, 1));
+    let due = |t: &mut TexSlots| t.next_ripple(&mut 1, 0.05).map(|d| (d.slot, d.name, d.wave, d.warp));
+    assert_eq!((due(&mut t), due(&mut t), due(&mut t)), (Some((1, 10, 0, 1)), Some((1, 10, 1, 0)), None));
+    t.release(a);
+    assert_eq!((due(&mut t), due(&mut t), t.ripples_running()), (None, None, 0));
+    assert_eq!(take(&mut t, "a"), a);
+    assert_eq!(due(&mut t), Some((1, 10, 0, 1)), "it went on where it stood");
+    t.retire(1);
+    assert!(t.ripple_at(1).is_null() && t.lent().ripple[1].get() == 0);
+    assert_eq!((due(&mut t), t.rippling()), (None, 0));
 }
 
 #[test]

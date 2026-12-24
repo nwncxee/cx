@@ -546,7 +546,7 @@ internal static unsafe partial class TexRegistry
         ok &= BusyRetryAndWorkerTxiCheck(log);
         ok &= SyncAndUrgentCheck(log);
         ok &= IdleAnimationCheck(log);
-        ok &= RecycleDropsManagedBuffersCheck(log);
+        ok &= RecycleLetsGoCheck(log);
 
         // a handle to an evicted slot resolves to nothing: the whole reason no holder needs a death notice
         Retire(a.Index);
@@ -978,35 +978,19 @@ internal static unsafe partial class TexRegistry
     {
         var check = new Checker(log, "TexRegistry.IdleAnimation.SelfCheck");
         const uint cycName = 0x7FFF0001u, artName = 0x7FFF0002u, swName = 0x7FFF0003u;   // not-an-offset: synthetic GL texture names for self-check
-        int[] savedRunning;
-        lock (_lock)
-        {
-            savedRunning = _artState.Running.ToArray();
-        }
         long savedSteps = _cycleSteps, savedWarps = _artState.Warps;
         TexId cyc = default, art = default, sw = default;
         try
         {
             cyc = Insert("cx_idle_cycle", TexKind.Plain);
             Land(cyc, cycName, 64, handle: 0xC0FF8001u);
-            FileSheet(cyc, 0, new FlipbookGrid { NumX = 2, NumY = 2, Fps = 10f }, new Sheet
-            {
-                NumX = 2, CellW = 2, CellH = 2, FullW = 4, Px = 4, Pixels = new byte[4 * 4 * 4], Cell = new byte[2 * 2 * 4],
-            });
+            FileSheet(cyc, 0, new FlipbookGrid { NumX = 2, NumY = 2, Fps = 10f }, TexMotion.Sheet.Of(new byte[4 * 4 * 4], 2, 2, 4, 4, 2, mip: false));
 
             art = Insert("cx_idle_arturo", TexKind.Plain);
             Land(art, artName, 64, handle: 0xC0FF8002u);
-            var arturo = new Arturo
-            {
-                W = 4, H = 4, Aw = 2, Ah = 2, Px = 4, Speed = 20f, Sub = 1, Rng = 1u,
-                Cur = new float[4], Prev = new float[4], Next = new float[4],
-                Src = new byte[64], Out = new byte[64],
-            };
-            lock (_lock)
-            {
-                _artState.Slots[art.Index] = arturo;
-                if (!_artState.Running.Contains(art.Index)) _artState.Running.Add(art.Index);
-            }
+            TexMotion.Ripple arturo = TexMotion.Ripple.Of(new byte[64], 4, 4, 4, new TexMotion.Words { GridW = 2, GridH = 2, Speed = 20f }, 0, mip: false);
+            arturo.Pose(1, 0f);
+            lock (_lock) check.Expect(cxrs_slots_file_ripple(art.Value, 0, arturo.At) != 0, "the slot took no ripple");
 
             VkTextures.ParkForCheck(cycName);
             VkTextures.ParkForCheck(artName);
@@ -1016,8 +1000,8 @@ internal static unsafe partial class TexRegistry
             StepRipples(0.05f);
             check.Expect(FlipbookAt(cyc.Index).Frame == 1 && !VkTextures.IsWantedForCheck(cycName),
                 $"live flipbook stepped to frame {FlipbookAt(cyc.Index).Frame} (wanted={VkTextures.IsWantedForCheck(cycName)}), expected frame 1 and wanted=false");
-            check.Expect(arturo.Sub == 2 && !VkTextures.IsWantedForCheck(artName),
-                $"live ripple stepped to sub {arturo.Sub} (wanted={VkTextures.IsWantedForCheck(artName)}), expected sub 2 and wanted=false");
+            check.Expect(arturo.Seen.Sub == 2 && !VkTextures.IsWantedForCheck(artName),
+                $"live ripple stepped to sub {arturo.Seen.Sub} (wanted={VkTextures.IsWantedForCheck(artName)}), expected sub 2 and wanted=false");
             lock (_lock)
                 check.Expect(LiveResidentNameLocked(cyc.Index) == cycName && LiveResidentNameLocked(art.Index) == artName,
                     "resident animated slots did not report active names");
@@ -1035,8 +1019,8 @@ internal static unsafe partial class TexRegistry
                     "idle animated slots still reported active names");
 
             (int cFrame, float cAcc) = FlipbookAt(cyc.Index);
-            int aSub = arturo.Sub;
-            float aAcc = arturo.Acc, aPhase = arturo.Phase;
+            int aSub = arturo.Seen.Sub;
+            (float aAcc, float aPhase) = (arturo.Seen.Acc, arturo.Seen.Phase);
             StepCycles(0.2f);
             StepRipples(0.05f);
             AllocMark idleMark = AllocMark.Start();
@@ -1045,13 +1029,13 @@ internal static unsafe partial class TexRegistry
             long idleAlloc = idleMark.Delta();
             (int nowFrame, float nowAcc) = FlipbookAt(cyc.Index);
             check.Expect(nowFrame == cFrame && nowAcc == cAcc, $"idle flipbook advanced (frame {nowFrame} vs {cFrame}, acc {nowAcc} vs {cAcc})");
-            check.Expect(arturo.Sub == aSub && arturo.Acc == aAcc && arturo.Phase == aPhase,
-                $"idle ripple advanced (sub {arturo.Sub} vs {aSub}, acc {arturo.Acc} vs {aAcc}, phase {arturo.Phase} vs {aPhase})");
+            check.Expect(arturo.Seen.Sub == aSub && arturo.Seen.Acc == aAcc && arturo.Seen.Phase == aPhase,
+                $"idle ripple advanced (sub {arturo.Seen.Sub} vs {aSub}, acc {arturo.Seen.Acc} vs {aAcc}, phase {arturo.Seen.Phase} vs {aPhase})");
             check.Expect(!VkTextures.IsWantedForCheck(cycName) && !VkTextures.IsWantedForCheck(artName),
                 "idle animated slots marked parked VRAM mirrors wanted for restore");
             check.Expect(idleAlloc == 0, $"stepping idle animated slots allocated {idleAlloc} bytes");
             lock (_lock)
-                check.Expect((Array.IndexOf(Listed(SlotList.Cycling), (ulong)cyc.Index) >= 0) && _artState.Running.Contains(art.Index),
+                check.Expect((Array.IndexOf(Listed(SlotList.Cycling), (ulong)cyc.Index) >= 0) && Array.IndexOf(Listed(SlotList.Rippling), (ulong)art.Index) >= 0,
                     "idle animated slots were dropped from their lists before retirement");
 
             // Re-acquiring the cached idle slots resumes both animations cleanly.
@@ -1063,8 +1047,8 @@ internal static unsafe partial class TexRegistry
                 "re-acquiring idle ripple did not restore Resident state");
             StepCycles(0.2f);
             StepRipples(0.05f);
-            check.Expect(FlipbookAt(cyc.Index).Frame == 2 && arturo.Sub == 0,
-                $"re-acquired animations did not resume cleanly (cycle frame {FlipbookAt(cyc.Index).Frame}, ripple sub {arturo.Sub})");
+            check.Expect(FlipbookAt(cyc.Index).Frame == 2 && arturo.Seen.Sub == 0,
+                $"re-acquired animations did not resume cleanly (cycle frame {FlipbookAt(cyc.Index).Frame}, ripple sub {arturo.Seen.Sub})");
 
             // Retiring clears the controllers and prunes the slots on the next step.
             Retire(cyc2.Index);
@@ -1072,8 +1056,8 @@ internal static unsafe partial class TexRegistry
             StepCycles(0.2f);
             StepRipples(0.05f);
             lock (_lock)
-                check.Expect(_sheets[cyc2.Index] == null && !(Array.IndexOf(Listed(SlotList.Cycling), (ulong)cyc2.Index) >= 0)
-                          && _artState.Slots[art2.Index] == null && !_artState.Running.Contains(art2.Index),
+                check.Expect(FlipbookAt(cyc2.Index).Frame == -1 && !(Array.IndexOf(Listed(SlotList.Cycling), (ulong)cyc2.Index) >= 0)
+                          && RippleAt(art2.Index).IsNull && !(Array.IndexOf(Listed(SlotList.Rippling), (ulong)art2.Index) >= 0),
                     "retired animated slots were not cleared and pruned");
 
             // ApplySamplerWishes defers idle slots without cloning or resurrecting parked mirrors, and re-acquire re-enqueues the wish.
@@ -1101,11 +1085,6 @@ internal static unsafe partial class TexRegistry
             if (Valid(cyc)) Retire(cyc.Index);
             if (Valid(art)) Retire(art.Index);
             if (Valid(sw)) Retire(sw.Index);
-            lock (_lock)
-            {
-                _artState.Running.Clear();
-                foreach (int s in savedRunning) _artState.Running.Add(s);
-            }
             _cycleSteps = savedSteps;
             _artState.Warps = savedWarps;
         }
@@ -1113,29 +1092,36 @@ internal static unsafe partial class TexRegistry
         return check.Ok;
     }
 
-    /// <summary>Recycled jobs release their managed <c>Pixels</c>/<c>Ripple</c> references immediately without
-    /// waiting for the next rent, while a live animation that took ownership of the buffer keeps it alive.</summary>
-    private static bool RecycleDropsManagedBuffersCheck(ExtenderLog log)
+    /// <summary>A recycled job lets go of its sheet or its ripple at once, not at the next rent, while one a slot took lives on
+    /// until the slot's image goes.</summary>
+    private static bool RecycleLetsGoCheck(ExtenderLog log)
     {
         var check = new Checker(log, "TexRegistry.Recycle.SelfCheck");
-        (WeakReference pixRef, WeakReference ripRef, WeakReference livePixRef, Sheet keepLive) = RecycleJobsForCheck();
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-        check.Expect(!pixRef.IsAlive, "a recycled job's unowned Pixels array must be collectable without another rent");
-        check.Expect(!ripRef.IsAlive, "a recycled job's unowned Ripple state must be collectable without another rent");
-        check.Expect(livePixRef.IsAlive && keepLive.Pixels.Length == 4096,
-            "a live Sheet that took ownership of a job's Pixels array must stay alive after Recycle");
-        GC.KeepAlive(keepLive);
+        int before = TexMotion.Alive;
+        Job unowned = Rent();
+        unowned.Sheet = TexMotion.Sheet.Of(new byte[4096], 16, 16, 4, 32, 2, mip: false);
+        unowned.Ripple = TexMotion.Ripple.Of(new byte[64], 4, 4, 4, new TexMotion.Words { GridW = 2, GridH = 2 }, 0, mip: false);
+        check.Expect(TexMotion.Alive == before + 2, "a job's sheet and ripple are not counted");
+        Recycle(unowned);
+        check.Expect(TexMotion.Alive == before, $"a recycled job still holds {TexMotion.Alive - before} of its sheet and ripple");
+        TexId moving = Insert("cx_recycle_cycle", TexKind.Plain);
+        Land(moving, 0x7FFF0004u, 64, handle: 0xC0FF8004u);   // not-an-offset: synthetic texture name for self-check
+        Job owned = Rent();
+        ResetJob(owned, moving.Index, _gen[moving.Index], _revision[moving.Index], "cx_recycle_cycle", TexKind.Plain, cuts: false, fast: false, urgent: false);
+        (owned.GridX, owned.GridY, owned.Cycle, owned.Sheet) = (2, 2, true, TexMotion.Sheet.Of(new byte[4096], 16, 16, 4, 32, 2, mip: false));
+        FileCycle(owned);
+        Recycle(owned);
+        check.Expect(TexMotion.Alive == before + 1, "a sheet its slot took over went with the job");
+        Retire(moving.Index);
+        check.Expect(TexMotion.Alive == before, "a retired slot keeps its sheet");
         Job rented = Rent();
         try
         {
-            check.Expect(rented.Pixels == null && rented.Ripple == null,
-                "a pooled job must hold null Pixels and Ripple references");
+            check.Expect(rented.Sheet.IsNull && rented.Ripple.IsNull, "a pooled job holds a sheet or a ripple");
         }
         finally { Recycle(rented); }
 
-        // #359: CutGrid keeps the full native sheet in j.Data and copies it into j.Pixels while shrinking j.Bytes
+        // #359: a cut grid keeps the full sheet in j.Data and a copy of it in j.Sheet while j.Bytes shrinks
         // to one cell; queue backpressure must charge both retained buffers rather than one cell.
         byte[] tga = new byte[18 + 16 * 16 * 4];
         tga[2] = 2;
@@ -1153,7 +1139,7 @@ internal static unsafe partial class TexRegistry
             check.Expect(grid.Why == null && grid.Bytes == 4 * 4 * 4,
                 $"a 4x4 grid of a 16x16 RGBA TGA uploads one 64 B cell (why={grid.Why}, bytes={grid.Bytes})");
             check.Expect(QueueCharge(grid) == 2L * 16 * 16 * 4,
-                $"a 4x4 grid charges both native and managed full-sheet buffers (2048 B, got {QueueCharge(grid)})");
+                $"a 4x4 grid charges both full-sheet buffers (2048 B, got {QueueCharge(grid)})");
         }
         finally { Recycle(grid); }
 
@@ -1179,32 +1165,5 @@ internal static unsafe partial class TexRegistry
 
         log.Info(check.Ok ? "TexRegistry.Recycle.SelfCheck: passed" : "TexRegistry.Recycle.SelfCheck: FAILED");
         return check.Ok;
-    }
-
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static (WeakReference Pix, WeakReference Rip, WeakReference LivePix, Sheet KeepLive) RecycleJobsForCheck()
-    {
-        Job unowned = Rent();
-        var unownedPixels = new byte[4096];
-        var unownedRipple = new Arturo
-        {
-            W = 4, H = 4, Aw = 2, Ah = 2, Px = 4, Speed = 1f,
-            Cur = new float[4], Prev = new float[4], Next = new float[4],
-            Src = new byte[64], Out = new byte[64],
-        };
-        unowned.Pixels = unownedPixels;
-        unowned.Ripple = unownedRipple;
-        var pixRef = new WeakReference(unownedPixels);
-        var ripRef = new WeakReference(unownedRipple);
-        Recycle(unowned);
-
-        Job owned = Rent();
-        var livePixels = new byte[4096];
-        owned.Pixels = livePixels;
-        var keepLive = new Sheet { Pixels = livePixels };
-        var livePixRef = new WeakReference(livePixels);
-        Recycle(owned);
-
-        return (pixRef, ripRef, livePixRef, keepLive);
     }
 }

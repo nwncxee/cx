@@ -45,7 +45,7 @@ internal static unsafe partial class TexRegistry
         public bool* Clamp, Nearest, Mipmap, Wish;
         public SamplerAxes* Overrides;
         public byte* TxiBlend;
-        public bool* TxiDecal, Flipbook, Urgent, Busy, BusyUrgent;
+        public bool* TxiDecal, Flipbook, Ripple, Urgent, Busy, BusyUrgent;
         public byte* Attempts;
         public bool* MaskWatch;
         public byte* StreamWatch;
@@ -87,7 +87,10 @@ internal static unsafe partial class TexRegistry
     private struct FlipbookGrid { public int NumX, NumY; public float Fps; }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct FlipbookStep { public int Slot; public uint Name; public int Frame; }
+    private struct FlipbookStep { public nint Sheet; public int Slot; public uint Name; public int Frame; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RippleDue { public nint Ripple; public int Slot; public uint Name; public int Wave, Warp; }
 
     [DllImport("cxrs")] private static extern ulong cxrs_tex_key_of(char* chars, int len, int cell);
     [DllImport("cxrs")] private static extern void cxrs_tex_resref_fold(char* chars, int charLen, byte* dst, int dstLen, int maxBytes);
@@ -126,9 +129,13 @@ internal static unsafe partial class TexRegistry
     [DllImport("cxrs")] private static extern int cxrs_slots_next_wish(int* left, SlotWish* o);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_wish_again(int i, uint name);
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_take_copy(int i, uint name, uint copy, ulong handle, ulong old);
-    [DllImport("cxrs")] private static extern int cxrs_slots_file_flipbook(uint id, uint revision, FlipbookGrid grid);
+    [DllImport("cxrs")] private static extern int cxrs_slots_file_flipbook(uint id, uint revision, FlipbookGrid grid, nint sheet);
     [DllImport("cxrs")] private static extern int cxrs_slots_next_flipbook(int* at, float dt, FlipbookStep* o);
     [DllImport("cxrs")] private static extern int cxrs_slots_flipbooks_running();
+    [DllImport("cxrs")] private static extern int cxrs_slots_file_ripple(uint id, uint revision, nint ripple);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_rippling();
+    [DllImport("cxrs")] private static extern int cxrs_slots_next_ripple(int* at, float dt, RippleDue* o);
+    [DllImport("cxrs")] private static extern int cxrs_slots_ripples_running();
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_take_coverage(int* o, int cap);
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_take_stream(TexId* o, int cap);
     [DllImport("cxrs"), SuppressGCTransition] private static extern uint cxrs_slots_next_grave();
@@ -180,7 +187,7 @@ internal static unsafe partial class TexRegistry
     /// <summary>A diffuse of a part whose alpha cuts it, which earns <see cref="MipChain"/>.</summary>
     private static readonly Lent<bool> _cuts = new(_view.Cuts, MaxSlots);
     private static readonly Lent<byte> _txiBlend = new(_view.TxiBlend, MaxSlots);
-    private static readonly Lent<bool> _txiDecal = new(_view.TxiDecal, MaxSlots), _flipbook = new(_view.Flipbook, MaxSlots);
+    private static readonly Lent<bool> _txiDecal = new(_view.TxiDecal, MaxSlots), _flipbook = new(_view.Flipbook, MaxSlots), _ripple = new(_view.Ripple, MaxSlots);
     /// <summary>An urgent job is queued for the slot; a busy retry waits for it, and whether that one goes the urgent way.</summary>
     private static readonly Lent<bool> _urgentQueued = new(_view.Urgent, MaxSlots), _busy = new(_view.Busy, MaxSlots), _busyUrgent = new(_view.BusyUrgent, MaxSlots);
     /// <summary>Slots a reset reloaded whose next located file is still to be named on a <c>texreset:</c> line.</summary>
@@ -216,7 +223,6 @@ internal static unsafe partial class TexRegistry
         {
             int i = cxrs_slots_next_emptied();
             _src.Loc[i] = default; _src.LooseStamp[i] = 0;
-            _sheets[i] = null; _artState.Slots[i] = null;
         }
     }
 }

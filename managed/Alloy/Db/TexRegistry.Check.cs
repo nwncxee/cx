@@ -14,6 +14,7 @@ internal static unsafe partial class TexRegistry
     [DllImport("cxrs")] private static extern int cxrs_slots_agrees(int i);
     [DllImport("cxrs")] private static extern int cxrs_slots_listed(SlotList which, ulong* o, int cap);
     [DllImport("cxrs")] private static extern int cxrs_slots_waits_for(int i, uint* o, int cap);
+    [DllImport("cxrs")] private static extern nint cxrs_slots_ripple_at(int i);
     [DllImport("cxrs")] private static extern int cxrs_slots_flipbook_at(int i, int* frame, float* acc);
 
     /// <summary>Move <see cref="TableSerial"/> as a load that found its file would, through the table: slot 0 is no texture's.</summary>
@@ -23,7 +24,7 @@ internal static unsafe partial class TexRegistry
     }
 
     /// <summary>The queues of slots, as <c>TexSlots::listed</c> numbers them.</summary>
-    private enum SlotList { Graves, Dying, Sampler, Cycling, Coverage, Stream, Busy }
+    private enum SlotList { Graves, Dying, Sampler, Cycling, Coverage, Stream, Busy, Rippling }
 
     private static ulong[] Listed(SlotList which)
     {
@@ -57,6 +58,12 @@ internal static unsafe partial class TexRegistry
         return (frame, acc);
     }
 
+    /// <summary>The ripple slot <paramref name="i"/> runs, null for none.</summary>
+    private static TexMotion.Ripple RippleAt(int i)
+    {
+        lock (_lock) return new TexMotion.Ripple(cxrs_slots_ripple_at(i));
+    }
+
     /// <summary>The slots put aside and an empty registry in their place, until disposed. The serials run on.</summary>
     private sealed class SlotsAside : IDisposable
     {
@@ -68,7 +75,7 @@ internal static unsafe partial class TexRegistry
             lock (_lock)
             {
                 _had = cxrs_slots_set_aside();
-                Hold(_called); Hold(_sheets); Hold(_artState.Slots); Hold(_src.Loc); Hold(_src.LooseStamp); Hold(_src.Raw);
+                Hold(_called); Hold(_src.Loc); Hold(_src.LooseStamp); Hold(_src.Raw);
             }
             void Hold<T>(T[] column)
             {

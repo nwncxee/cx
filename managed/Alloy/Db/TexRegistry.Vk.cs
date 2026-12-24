@@ -92,7 +92,7 @@ internal static unsafe partial class TexRegistry
     /// <summary>True when <paramref name="j"/> carries all mip levels needed for a zero-blit async transfer-queue
     /// upload (DDS, PLT, pre-mipped TGA chain, or single-level raw TGA with no cycle/ripple controller).</summary>
     private static bool AsyncTransferEligible(Job j)
-        => j.Pixels == null && j.Ripple == null
+        => j.Sheet.IsNull && j.Ripple.IsNull
            && (j.Compressed || j.Kind == TexKind.Plt || j.Chained
                || (j.FullW == 0 && j.Channels is 1 or 2 or 4 && (!j.GenMips || j.Levels <= 1)));
 

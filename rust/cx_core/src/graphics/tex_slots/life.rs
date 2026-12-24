@@ -169,7 +169,7 @@ impl TexSlots {
         for c in [&s.coverage, &s.holes, &s.graded, &s.bumpy, &s.env_map, &s.txi_blend, &s.txi_decal] {
             c[i].set(0);
         }
-        self.end_flipbook(i);
+        self.end_motion(i);
         self.book.emptied.push(i as i32);
     }
 

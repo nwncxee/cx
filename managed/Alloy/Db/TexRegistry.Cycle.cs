@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Text;
 using CX.Framework;
 using CX.Graphics;
@@ -19,18 +18,6 @@ internal static unsafe partial class TexRegistry
     /// <c>blendTranslationTable</c>; <c>default</c> and any other word leave the material's (SRC_ALPHA, ONE_MINUS_SRC_ALPHA).</summary>
     private const byte TxiBlendAdditive = 1, TxiBlendPunchthrough = 2;
 
-    /// <summary>The picture of a grid whose cells run: the whole decoded image kept on the CPU and its reusable packed cell
-    /// buffer. Which cell shows, and when it moves on, is Rust's.</summary>
-    private sealed class Sheet
-    {
-        public int NumX, CellW, CellH, FullW, Px;
-        public bool Mip;
-        public byte[] Pixels = [];
-        public byte[] Cell = [];
-    }
-
-    /// <summary>Per slot that runs a flipbook, its picture; let go of when the slot's image goes (<see cref="SweepLocked"/>).</summary>
-    private static readonly Sheet?[] _sheets = new Sheet?[MaxSlots];
     private static long _cycleLast;
     private static long _cycleSteps;
 
@@ -52,7 +39,7 @@ internal static unsafe partial class TexRegistry
     internal static bool TxiDecal(TexId id) => Valid(id) && _txiDecal[id.Index];
 
     /// <summary>Does this texture run a procedural <c>.txi</c> flipbook (<c>cycle</c>) or wave warp (<c>arturo</c>)?</summary>
-    internal static bool Animated(TexId id) => Valid(id) && (_flipbook[id.Index] || _artState.Slots[id.Index] != null);
+    internal static bool Animated(TexId id) => Valid(id) && (_flipbook[id.Index] || _ripple[id.Index]);
 
     /// <summary>The <c>.txi</c> words this file owns, parsed line by line as <c>CAurTextureBasic::ParseField</c>
     /// @0x5881e0 and <c>Material::ParseField</c> @0x5c5850 do: the first word is the key, so a <c>#</c> line is nothing. <c>fps</c>
@@ -86,32 +73,26 @@ internal static unsafe partial class TexRegistry
         }
     }
 
-    /// <summary>WORKER: the job's decoded raster as a managed copy, which is what a texture the registry
-    /// re-uploads part of every frame is built out of.</summary>
-    private static byte[] KeepWholeImage(Job j)
+    /// <summary>WORKER: the job's decoded picture kept, which is what a texture the registry re-uploads part of every frame is
+    /// built out of.</summary>
+    private static void KeepSheet(Job j)
     {
-        var px = new byte[j.DataLen];
-        new ReadOnlySpan<byte>(j.Data, px.Length).CopyTo(px);
-        return px;
+        j.Sheet = TexMotion.Sheet.Of(Native.Bytes((nint)j.Data, (int)j.DataLen), j.W, j.H, j.Channels, j.FullW, j.GridX, j.GenMips);
+        j.MotionBytes = j.DataLen;
     }
 
     /// <summary>BRACKET, after the upload: file the slot's cycle (a grid with no <c>cycle</c> shows cell 0, as the engine's does).</summary>
     private static void FileCycle(Job j)
     {
-        if (j.Pixels == null || !j.Cycle) return;
-        int outPx = VkTextures.PackStride(j.Channels, nibbles: false, out _);
-        var c = new Sheet
-        {
-            NumX = j.GridX, CellW = j.W, CellH = j.H, FullW = j.FullW, Px = j.Channels,
-            Mip = j.GenMips, Pixels = j.Pixels, Cell = new byte[j.W * j.H * outPx],
-        };
-        FileSheet(j.Id, j.Revision, new FlipbookGrid { NumX = j.GridX, NumY = j.GridY, Fps = j.Fps }, c);
+        if (j.Sheet.IsNull || !j.Cycle) return;
+        FileSheet(j.Id, j.Revision, new FlipbookGrid { NumX = j.GridX, NumY = j.GridY, Fps = j.Fps }, j.Sheet);
+        j.Sheet = default;
     }
 
-    private static void FileSheet(TexId id, uint revision, FlipbookGrid grid, Sheet sheet)
+    /// <summary>The slot takes the sheet over; one whose image went meanwhile frees it.</summary>
+    private static void FileSheet(TexId id, uint revision, FlipbookGrid grid, TexMotion.Sheet sheet)
     {
-        lock (_lock)
-            if (cxrs_slots_file_flipbook(id.Value, revision, grid) != 0) _sheets[id.Index] = sheet;
+        lock (_lock) _ = cxrs_slots_file_flipbook(id.Value, revision, grid, sheet.At);
     }
 
     /// <summary>BRACKET, once a frame: step every actively referenced resident cycle the way
@@ -134,25 +115,18 @@ internal static unsafe partial class TexRegistry
         while (at > 0)
         {
             FlipbookStep step;
-            Sheet? c;
-            lock (_lock)
-            {
-                if (cxrs_slots_next_flipbook(&at, dt, &step) == 0) return;
-                c = _sheets[step.Slot];
-            }
-            if (c != null) UploadCell(step.Name, c, step.Frame);
+            lock (_lock) if (cxrs_slots_next_flipbook(&at, dt, &step) == 0) return;
+            UploadCell(step.Name, new TexMotion.Sheet(step.Sheet), step.Frame);
         }
     }
 
     /// <summary>Cell <paramref name="frame"/> out of the kept image into the slot's texture, mips regenerated.
     /// Skips parked/evicted mirrors without marking them drawn or wanted.</summary>
-    private static void UploadCell(uint name, Sheet c, int frame)
+    private static void UploadCell(uint name, TexMotion.Sheet sheet, int frame)
     {
         ImageId img = VkTextures.ResidentImage(name);
         if (img.IsNull || VkTextures.Device(_log) is not VkBackend vk) return;
-        int x = frame % c.NumX * c.CellW, y = frame / c.NumX * c.CellH;
-        VkTextures.PackInto(c.Pixels, c.FullW, x, y, c.CellW, c.CellH, c.Px, nibbles: false, c.Cell, out _);
-        if (vk.Upload(img, 0, 0, c.Cell) && c.Mip) vk.GenerateMips(img);
+        if (vk.Upload(img, 0, 0, sheet.Cell(frame, out bool mip)) && mip) vk.GenerateMips(img);
         _cycleSteps++;
     }
 

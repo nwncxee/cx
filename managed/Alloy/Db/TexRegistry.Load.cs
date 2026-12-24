@@ -101,16 +101,18 @@ internal static unsafe partial class TexRegistry
         /// <summary>Short-circuited in <see cref="Work"/> because the slot already landed (e.g. via synchronous load
         /// or an urgent duplicate); <see cref="Finish"/> drops it without uploading or publishing.</summary>
         public bool Skipped;
-        /// <summary>The <c>.txi</c> grid and flipbook (<see cref="TxiMaterial"/>); <see cref="Pixels"/> is the whole
-        /// image once <see cref="CutGrid"/> made the upload one cell of it.</summary>
+        /// <summary>The <c>.txi</c> grid and flipbook (<see cref="TxiMaterial"/>); <see cref="Sheet"/> is the whole
+        /// image once the decode made the upload one cell of it.</summary>
         public int GridX = 1, GridY = 1, FullW;
         public bool Cycle;
         public float Fps = 1f;
-        public byte[]? Pixels;
+        public TexMotion.Sheet Sheet;
         /// <summary>The <c>.txi</c> ripple words (<see cref="ParseArturo"/>), which decide the container.</summary>
         public ArturoTxi Arturo;
         /// <summary>The running ripple <see cref="HoldRipple"/> built, which <see cref="FileArturo"/> files on the slot.</summary>
-        public Arturo? Ripple;
+        public TexMotion.Ripple Ripple;
+        /// <summary>Bytes <see cref="Sheet"/> or <see cref="Ripple"/> keeps, for <see cref="QueueCharge"/>.</summary>
+        public long MotionBytes;
     }
 
     /// <summary>Cached <c>cube 1</c> verdicts for <c>bumpyshinytexture</c> target resrefs (game thread).</summary>
@@ -476,7 +478,7 @@ internal static unsafe partial class TexRegistry
         j.Data = null; j.DataLen = 0; j.Chained = false; j.Cuts = cuts; j.Why = null; j.Retry = false; j.AutoRetry = false;
         j.W = j.H = j.Levels = 0; j.Bytes = 0; j.QueueBytes = 0; j.Channels = 0;
         j.Fast = fast; j.Urgent = urgent; j.Tail = false; j.NativeCompressed = false; j.Skipped = false;
-        j.Pixels = null; j.FullW = 0; j.Ripple = null;
+        FreeMotion(j); j.FullW = 0;
         j.GridX = 1; j.GridY = 1; j.Cycle = false; j.Fps = 1f; j.DataTexture = false; j.Punchthrough = false; j.Arturo = default;
         j.Compressed = false; j.GenMips = false; j.Clamp = false; j.Nearest = false; j.Mip = true;
         j.Cov = TexCoverage.Unknown; j.CovHoles = 0; j.CovGraded = 0; j.PltLayers = 0; j.CovWhy = null;
@@ -763,8 +765,7 @@ internal static unsafe partial class TexRegistry
         j.Why = null;
         j.CovWhy = null;
         j.BumpyShinyTarget = null;
-        j.Pixels = null;
-        j.Ripple = null;
+        FreeMotion(j);
         j.Retry = false;
         j.AutoRetry = false;
         j.Urgent = false;
@@ -803,18 +804,14 @@ internal static unsafe partial class TexRegistry
         j.QueueBytes = QueueCharge(j);
     }
 
-    /// <summary>Total CPU bytes held by a queued <see cref="Job"/> (native <see cref="Job.Data"/> plus any managed
-    /// <see cref="Job.Pixels"/> sheet or <see cref="Job.Ripple"/> buffers). Used for output-queue backpressure so a
+    /// <summary>Total CPU bytes held by a queued <see cref="Job"/> (<see cref="Job.Data"/> plus any
+    /// <see cref="Job.Sheet"/> or <see cref="Job.Ripple"/> buffers). Used for output-queue backpressure so a
     /// cut grid whose <see cref="Job.Bytes"/> shrinks to one cell for GPU upload throttling still charges its full
     /// retained buffers.</summary>
     private static long QueueCharge(Job j)
     {
-        long nativeBytes = j.Data != null
-            ? (j.FullW > 0 && j.Pixels != null ? j.Pixels.LongLength : j.Bytes)
-            : 0;
-        long managedBytes = (j.Pixels?.LongLength ?? 0)
-            + (j.Ripple != null ? (long)j.Ripple.Src.Length + j.Ripple.Out.Length : 0);
-        return Math.Max(j.Bytes, nativeBytes + managedBytes);
+        long picture = j.Data == null ? 0 : j.FullW > 0 && !j.Sheet.IsNull ? j.MotionBytes : j.Bytes;
+        return Math.Max(j.Bytes, picture + j.MotionBytes);
     }
 
     /// <summary>The worker: read and decode. No GL, no engine memory -- everything it reads was copied for it
@@ -966,7 +963,7 @@ internal static unsafe partial class TexRegistry
         PltImage.Count(in p);
         if (!made) { j.Why = p.Why.ToString(); return; }
         Take(j, in p);
-        if (j.FullW > 0) j.Pixels = KeepWholeImage(j);
+        if (j.FullW > 0) KeepSheet(j);
         HoldRipple(j);
     }
 
@@ -987,6 +984,13 @@ internal static unsafe partial class TexRegistry
         TexDecode.Free(j.Data, j.DataLen);
         j.Data = null;
         j.DataLen = 0;
+    }
+
+    /// <summary>What the job kept to move its texture, let go of unless a slot took it.</summary>
+    private static void FreeMotion(Job j)
+    {
+        j.Sheet.Free(); j.Ripple.Free();
+        j.Sheet = default; j.Ripple = default; j.MotionBytes = 0;
     }
 
     /// <summary>The preview out of <paramref name="raw"/>, a window of the file that starts <paramref name="origin"/> bytes in.
