@@ -171,14 +171,46 @@ fn the_game_helps_where_there_is_no_worker() {
     gate().work.offer(job(1, Lane::Fast));
     assert!(!step());
     let threads = core::mem::take(&mut gate().threads);
-    help();
+    assert_eq!(drain(), []);
     assert_eq!(SEEN.ran[1].load(Ordering::SeqCst), 0);
     gate().by_hand = false;
-    help();
+    assert_eq!(drain(), [1], "the drain that finds nobody at work does the job, and takes it");
     assert_eq!(SEEN.ran[1].load(Ordering::SeqCst), 1);
     gate().threads = threads;
     by_hand(false);
-    until(|| drain() == [1]);
+}
+
+/// A job queued between a worker's last job and its wait is not slept on: whoever offered it saw nobody waiting to wake.
+#[test]
+fn a_worker_looks_once_more_before_it_sleeps() {
+    let mut g = Gate { work: TexWork::new(), hold: false, by_hand: false, hands: None, threads: 0, numbered: 0, cpus: None, asleep: 0, seats: 0, free: Vec::new() };
+    assert_eq!((g.lie_down(3), g.asleep), (true, 1 << 3));
+    g.work.offer(job(1, Lane::Full));
+    assert_eq!((g.lie_down(1), g.asleep), (false, 1 << 3), "it takes the job and is not counted as waiting");
+    assert_eq!((g.rouse(true), g.asleep), (1 << 3, 0));
+}
+
+/// Forty MiB of whole images decoded and not taken: past what play allows to pile up, and within what a loading screen does.
+/// An offer brings the rule it is made under, with no drain in between.
+#[test]
+fn an_offer_says_whether_a_loading_screen_is_up() {
+    let _turn = fresh();
+    by_hand(true);
+    let piled = Ticket { queue_bytes: 40 << 20, ..job(0, Lane::Full) };
+    gate().work.offer(piled);
+    gate().work.start(true);
+    gate().work.hand_back(piled);
+    begin_drain(false, false, 0, 0);
+    offer(job(1, Lane::Full), false);
+    gate().by_hand = false;
+    assert!(!step(), "the lane is full");
+    offer(job(2, Lane::Full), true);
+    until(|| {
+        step();
+        SEEN.ran[2].load(Ordering::SeqCst) == 1
+    });
+    assert_eq!(SEEN.ran[1].load(Ordering::SeqCst), 1);
+    until(|| drain().is_empty() && gate().work.in_flight() == 0);
 }
 
 #[test]

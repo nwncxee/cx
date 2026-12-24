@@ -443,6 +443,19 @@ mod tests {
         }
     }
 
+    /// Three ticks of 0.04 s are a turn, which owes a warp on its second and moves the phase on its third by speed * dt * 1.5,
+    /// 0.48 at speed 8; the turn that takes it past one owes a wave and keeps the rest. By hand.
+    #[test]
+    fn the_clock_blends_one_wave_into_the_next() {
+        let words = RippleWords { speed: 8.0, ..WORDS };
+        let mut r = Ripple::new(grey(&[0; 16]), &words, 0, false, OWN).unwrap().unwrap();
+        for (phase, wave) in [(0.48, false), (0.96, false), (0.44, true), (0.92, false), (0.40, true)] {
+            let turn = [r.tick(0.04), r.tick(0.04), r.tick(0.04)].map(|s| (s.wave, s.warp));
+            assert_eq!(turn, [(false, false), (false, true), (wave, false)]);
+            assert!(near(r.phase, phase, 1e-4), "{} for {phase}", r.phase);
+        }
+    }
+
     #[test]
     fn a_flat_wave_moves_the_picture_by_one_offset() {
         let mut rows = [0u8; 16];

@@ -161,8 +161,6 @@ internal static unsafe partial class TexRegistry
     private static readonly SyncUploadState _sync = new();
 
     private static bool _worker;
-    /// <summary>There is no worker after all: the drain does a job of its own each frame.</summary>
-    private static bool _alone;
     /// <summary>Per worker: the file handles each one keeps open.</summary>
     [ThreadStatic] private static Handles? _handles;
 
@@ -652,8 +650,8 @@ internal static unsafe partial class TexRegistry
     {
         if (_worker || _stand.ByHand) return;
         _worker = true;
-        _alone = cxrs_tex_workers_start(Workers, &DoJob, &DropJob) == 0;
-        if (_alone) _log?.Always("TexRegistry: the OS gave no thread to decode textures on -- the game's own does one a frame");
+        if (cxrs_tex_workers_start(Workers, &DoJob, &DropJob) == 0)
+            _log?.Always("TexRegistry: the OS gave no thread to decode textures on -- the game's own does one a frame");
     }
 
     private static void RunJob(Job j)
@@ -955,7 +953,6 @@ internal static unsafe partial class TexRegistry
         PollAsyncUploads(dev);
         bool useAsync = !hold && dev.HasTransfer;
         long budget = (long)(UploadBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
-        if (_alone) cxrs_tex_workers_help();
         cxrs_work_begin_drain(hold ? 1 : 0, useAsync ? 1 : 0, drainStart, budget);
         bool woke = DrainLane(dev, Lane.Urgent, useAsync: false);
         woke |= DrainLane(dev, Lane.Fast, useAsync);

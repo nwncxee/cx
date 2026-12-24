@@ -19,12 +19,7 @@ internal static unsafe partial class TexRegistry
         var check = new Checker(log, Name);
         if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the script would take the session's textures off its device"); return; }
         long started = Stopwatch.GetTimestamp();
-        (int Jobs, int Notes) seats = SeatsTaken();
-        int moving = TexMotion.Alive;
-        string did;
-        using (var play = new PathChurn(log, check)) did = play.Run();
-        check.Expect(SeatsTaken() == seats, $"{SeatsTaken()} seats of jobs and notes taken after it, {seats} before");
-        check.Expect(TexMotion.Alive == moving, $"{TexMotion.Alive} sheets and ripples alive after it, {moving} before");
+        string did = LeavesNothing(check, () => { using var play = new PathChurn(log, check); return play.Run(); });
         log.Info(check.Ok ? $"{Name}: passed ({did}, {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms)" : $"{Name}: FAILED ({did})");
     }
 

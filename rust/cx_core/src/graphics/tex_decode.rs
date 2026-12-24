@@ -3,8 +3,10 @@
 //! from a server's hak as often as from the game, so nothing here trusts a header, and memory that cannot be had refuses the
 //! picture instead of ending the process.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
+use core::sync::atomic::{AtomicI32, Ordering};
 
 use crate::alloy::assets::model_load::raster_prepare_tga_eligible;
 use crate::alloy::assets::types::{RASTER_PREP_BAD_PX, RASTER_PREP_BEYOND_NOT_OWNED, RASTER_PREP_NOT_PIXELS, RASTER_PREP_OK};
@@ -123,6 +125,44 @@ impl Ask<'_> {
         self.data
             || (fmt >= DdsFmt::Bc4 as u8 && fmt <= DdsFmt::Bc5S as u8)
             || [&b"_n"[..], b"_s", b"_r", b"_h", b"_ao"].iter().any(|t| self.ends(t))
+    }
+}
+
+/// Pictures given out and not back yet.
+static OUT: AtomicI32 = AtomicI32::new(0);
+
+/// How many [`Pixels`] there are.
+pub fn pixels_out() -> i32 {
+    OUT.load(Ordering::Relaxed)
+}
+
+/// A picture's bytes on their way from the decode to the upload, counted for as long as somebody has them.
+pub struct Pixels(Box<[u8]>);
+
+impl Pixels {
+    pub fn new(px: Vec<u8>) -> Self {
+        OUT.fetch_add(1, Ordering::Relaxed);
+        Self(px.into_boxed_slice())
+    }
+
+    /// Lets the caller own them by their address and length.
+    pub fn into_raw(self) -> (*mut u8, usize) {
+        let mut own = core::mem::ManuallyDrop::new(self);
+        let len = own.0.len();
+        (Box::into_raw(core::mem::take(&mut own.0)).cast(), len)
+    }
+
+    /// # Safety
+    /// Both came from one [`Pixels::into_raw`], and nobody else owns them.
+    pub unsafe fn from_raw(at: *mut u8, len: usize) -> Self {
+        // SAFETY: the caller's.
+        Self(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(at, len)) })
+    }
+}
+
+impl Drop for Pixels {
+    fn drop(&mut self) {
+        OUT.fetch_sub(1, Ordering::Relaxed);
     }
 }
 

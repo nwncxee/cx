@@ -39,12 +39,6 @@ pub extern "C" fn cxrs_tex_workers_start(n: i32, run: extern "C" fn(*mut Ticket)
     workers::start(n.max(0) as usize, Hands { run, drop }) as i32
 }
 
-/// Does a job on the calling thread where there is no worker.
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_tex_workers_help() {
-    workers::help();
-}
-
 /// A check's script does the workers' part while this is on.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_tex_workers_by_hand(on: i32) {

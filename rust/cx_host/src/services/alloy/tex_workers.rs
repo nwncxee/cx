@@ -80,6 +80,14 @@ impl Gate {
         let hands = self.hands.filter(|_| self.startable())?;
         Some((self.work.start(self.hold)?, hands))
     }
+
+    /// Worker `me` is about to wait, and is to be woken from here on. False when it has no need to: a job queued since it last
+    /// looked is one nobody was woken for.
+    fn lie_down(&mut self, me: usize) -> bool {
+        let idle = !self.startable();
+        self.asleep |= u32::from(idle) << me;
+        idle
+    }
 }
 
 /// The gate, taken.
@@ -105,8 +113,16 @@ pub fn offer(ticket: Ticket, hold: bool) {
     wake(who);
 }
 
-/// A drain begins: the rules it goes by are the workers' too.
+/// A drain begins: the rules it goes by are the workers' too. Where the OS gave no thread at all it does a job itself first, so
+/// that textures still come.
 pub fn begin_drain(hold: bool, transfers: bool, start: i64, budget: i64) {
+    let alone = {
+        let g = gate();
+        g.hands.is_some() && g.threads == 0
+    };
+    if alone {
+        step();
+    }
     let mut g = gate();
     g.hold = hold;
     g.work.begin_drain(hold, transfers, start, budget);
@@ -185,17 +201,6 @@ pub fn step() -> bool {
     true
 }
 
-/// Where the OS gave no thread at all, does one job where the game asks, so that textures still come.
-pub fn help() {
-    let alone = {
-        let g = gate();
-        g.hands.is_some() && g.threads == 0
-    };
-    if alone {
-        step();
-    }
-}
-
 fn main() {
     let (me, cpus) = {
         let mut g = gate();
@@ -209,13 +214,8 @@ fn main() {
     thread::prio_lower();
     loop {
         while step() {}
-        {
-            let mut g = gate();
-            // Asked again with the gate held: a job queued since is one nobody was woken for.
-            if g.startable() {
-                continue;
-            }
-            g.asleep |= 1 << me;
+        if !gate().lie_down(me) {
+            continue;
         }
         WAKES[me].wait(60_000);
         gate().asleep &= !(1 << me);

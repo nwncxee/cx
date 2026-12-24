@@ -153,14 +153,12 @@ internal static unsafe partial class TexRegistry
         Tick();
     }
 
-    /// <summary>A 16x16 five-level DXT1 job, the shape of the reporter's GUI textures.</summary>
-    private static Job UploadJob(int slot, uint gen, string resref)
+    /// <summary>A 16x16 five-level DXT1 job, the shape of the reporter's GUI textures; the check's own, so it takes no seat.</summary>
+    private static Job UploadJob(int slot, uint gen, string resref) => new()
     {
-        Job j = Rent();
-        j.Slot = slot; j.Gen = gen; j.Resref = resref; j.Kind = TexKind.Plain; j.Why = null; j.Tail = false;
-        j.W = j.H = 16; j.Levels = 5; j.GlFmt = 0x83F0; j.Compressed = true; j.Channels = 3;   // not-an-offset: COMPRESSED_RGB_S3TC_DXT1
-        return j;
-    }
+        Slot = slot, Gen = gen, Resref = resref, Kind = TexKind.Plain,
+        W = 16, H = 16, Levels = 5, GlFmt = 0x83F0, Compressed = true, Channels = 3,   // not-an-offset: COMPRESSED_RGB_S3TC_DXT1
+    };
 
     /// <summary>The lines <see cref="_log"/> writes from here on.</summary>
     private static List<string> Listen()

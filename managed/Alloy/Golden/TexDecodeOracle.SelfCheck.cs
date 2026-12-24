@@ -16,7 +16,7 @@ internal static class TexDecodeOracle
     {
         var check = new Checker(log, "TexDecodeOracle.SelfCheck");
         if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: which kinds of TGA are Alloy's to decode is the session's setting"); return; }
-        List<string> rows = TexRegistry.DecodeRows();
+        List<string> rows = TexRegistry.LeavesNothing(check, TexRegistry.DecodeRows);
         TexOracle.Compare(check, rows, "golden/TexDecodeOracle", "tex-decode-oracle", null);
         log.Info(check.Ok ? $"TexDecodeOracle.SelfCheck: passed ({rows.Count} rows)" : "TexDecodeOracle.SelfCheck: FAILED");
     }

@@ -26,9 +26,10 @@ internal static unsafe partial class TexRegistry
 
     internal static bool SelfCheck(ExtenderLog log)
     {
-        bool ok = PltCheck(log) & PaletteCheck(log) & RegistryCheck(log) & PltColors.SelfCheck(log)
+        var check = new Checker(log, "TexRegistry.Loose.SelfCheck");
+        bool ok = LeavesNothing(check, () => PltCheck(log) & PaletteCheck(log) & RegistryCheck(log) & PltColors.SelfCheck(log)
                 & TexCoverageOf.SelfCheck(log) & MipChainApprovedExamples.SelfCheck(log) & SkyProfileApprovedExamplesSelfCheck(log) & UploadApprovedExamplesSelfCheck(log) & UploadHoldsTodaySelfCheck(log) & SkyProfileHoldsTodaySelfCheck(log) & DataTextureSelfCheck(log) & MipChain.SelfCheck(log) & TxiCheck(log) & TxiSelfCheck(new Checker(log, "TexRegistry.TxiSelfCheck"))
-                & ArturoSelfCheck(new Checker(log, "TexRegistry.ArturoSelfCheck")) & ResidencyApprovedExamplesSelfCheck(log) & FullTableSelfCheck(log) & SlotsShortSelfCheck(log);
+                & ArturoSelfCheck(new Checker(log, "TexRegistry.ArturoSelfCheck")) & ResidencyApprovedExamplesSelfCheck(log) & FullTableSelfCheck(log) & SlotsShortSelfCheck(log)) & check.Ok;
         log.Info(ok ? "TexRegistry.SelfCheck: passed" : "TexRegistry.SelfCheck: FAILED");
         return ok;
     }

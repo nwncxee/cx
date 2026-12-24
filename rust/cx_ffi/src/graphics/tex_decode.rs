@@ -1,8 +1,7 @@
 //! The registry's decode over the C ABI: a file's bytes and what is asked of them in, a picture out.
 
-use alloc::boxed::Box;
 use cx_core::formats::{dds::DdsInfo, plt::PltHeader, tga::TgaInfo};
-use cx_core::graphics::tex_decode::{self, Ask, Decoded, Line, Picture};
+use cx_core::graphics::tex_decode::{self, Ask, Decoded, Line, Picture, Pixels};
 
 use crate::{bytes_from_raw, bytes_from_raw_mut};
 
@@ -78,10 +77,10 @@ impl TexPicturePod {
             | on(d.over_layers, OVER_LAYERS)
             | on(d.stray_pixels, STRAY_PIXELS)
             | on(d.scarce, SCARCE);
-        let px_len = p.px.len() as u64;
+        let (px, px_len) = if p.px.is_empty() { (core::ptr::null_mut(), 0) } else { Pixels::new(p.px).into_raw() };
         Self {
-            px: if px_len == 0 { core::ptr::null_mut() } else { Box::into_raw(p.px.into_boxed_slice()).cast() },
-            px_len,
+            px,
+            px_len: px_len as u64,
             bytes: p.bytes,
             w: p.w,
             h: p.h,
@@ -167,8 +166,15 @@ pub unsafe extern "C" fn cxrs_tex_preview(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_tex_free(px: *mut u8, len: u64) {
     if !px.is_null() {
-        drop(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(px, len as usize)) });
+        // SAFETY: the caller's.
+        drop(unsafe { Pixels::from_raw(px, len as usize) });
     }
+}
+
+/// How many pictures one of the calls above gave out and nobody gave back.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tex_pictures_out() -> i32 {
+    tex_decode::pixels_out()
 }
 
 /// The chain of `info`'s file into `dst`, its missing levels made or padded. 0 when there was no memory to make them with.

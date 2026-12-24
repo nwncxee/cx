@@ -18,7 +18,7 @@ internal static class TexHeapOracle
     {
         var check = new Checker(log, "TexHeapOracle.SelfCheck");
         if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the script would take the session's textures off its device"); return; }
-        List<string> rows = TexRegistry.HeapRows(log);
+        List<string> rows = TexRegistry.LeavesNothing(check, () => TexRegistry.HeapRows(log));
         // Other numbers for the names: no row may hang on them, as other suites take names too.
         for (int n = 0; n < 977; n++) VkTextures.NewName();
         List<string> again = TexRegistry.HeapRows(log);

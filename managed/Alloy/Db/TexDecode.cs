@@ -89,6 +89,12 @@ internal static unsafe class TexDecode
         }
     }
 
+    [DllImport("cxrs")]
+    private static extern int cxrs_tex_pictures_out();
+
+    /// <summary>Pictures decoded and not given back: in jobs, as a rule.</summary>
+    internal static int Out => cxrs_tex_pictures_out();
+
     /// <summary>Give back a picture's bytes, with the length they came with. Null is nothing.</summary>
     internal static void Free(byte* px, long len) => cxrs_tex_free(px, (ulong)len);
 }

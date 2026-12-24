@@ -78,7 +78,6 @@ internal static unsafe partial class TexRegistry
     [DllImport("cxrs")] private static extern int cxrs_work_rent();
     [DllImport("cxrs")] private static extern void cxrs_work_give_back(int seat);
     [DllImport("cxrs")] private static extern int cxrs_tex_workers_start(int n, delegate* unmanaged<Ticket*, void> run, delegate* unmanaged<int, void> drop);
-    [DllImport("cxrs")] private static extern void cxrs_tex_workers_help();
     [DllImport("cxrs")] private static extern void cxrs_tex_workers_by_hand(int on);
     [DllImport("cxrs")] private static extern void cxrs_tex_workers_wake();
 

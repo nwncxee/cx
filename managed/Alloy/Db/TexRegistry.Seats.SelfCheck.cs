@@ -7,9 +7,20 @@ namespace CX.Alloy.Db;
 
 internal static unsafe partial class TexRegistry
 {
-    /// <summary>Jobs and notes out of their seats: each is a job somewhere between its offer and its upload, or the words of
-    /// a result not filed yet.</summary>
-    private static (int Jobs, int Notes) SeatsTaken() => (cxrs_work_rented(), _notes.All.Count - _notes.Free.Count);
+    /// <summary>What textures on their way have out: a job somewhere between its offer and its upload, the words of a result not
+    /// filed yet, a decoded picture, and a sheet or a ripple, which its slot may have taken over since.</summary>
+    internal readonly record struct Loose(int Jobs, int Notes, int Pictures, int Motions);
+
+    internal static Loose LooseNow() => new(cxrs_work_rented(), _notes.All.Count - _notes.Free.Count, TexDecode.Out, TexMotion.Alive);
+
+    /// <summary>Holds <paramref name="play"/> to leaving nothing out that was not before it.</summary>
+    internal static T LeavesNothing<T>(Checker check, Func<T> play)
+    {
+        Loose before = LooseNow();
+        T made = play();
+        check.Expect(LooseNow() == before, $"{LooseNow()} is out after it, {before} before");
+        return made;
+    }
 
     /// <summary>Lets go of all that is queued, as the loss of a device does; whatever is out of its seat then stays out.</summary>
     private static void DropQueued()
@@ -25,7 +36,7 @@ internal static unsafe partial class TexRegistry
     {
         var check = new Checker(log, "TexRegistry.WorkersWake.SelfCheck");
         if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the session's own workers are at work"); return; }
-        (int Jobs, int Notes) before = SeatsTaken();
+        Loose before = LooseNow();
         long started = Stopwatch.GetTimestamp();
         using (var on = new OracleHost(static _ => { }))
         {
@@ -75,9 +86,68 @@ internal static unsafe partial class TexRegistry
             cxrs_tex_workers_by_hand(1);
             DropQueued();
         }
-        check.Expect(SeatsTaken() == before, $"{SeatsTaken()} seats of jobs and notes taken after the check, {before} before");
+        check.Expect(LooseNow() == before, $"{LooseNow()} is out after the check, {before} before");
         log.Info(check.Ok ? $"TexRegistry.WorkersWake.SelfCheck: passed ({Workers} workers, {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms)"
                           : "TexRegistry.WorkersWake.SelfCheck: FAILED");
+    }
+
+    /// <summary>Found test: the loss of a device lets go at once of every job that waits, read or not, and of the one in a worker's
+    /// hands as it comes back. Oracle: the count of what is out.</summary>
+    [SelfCheckSuite(SuitePhase.AfterServices)]
+    internal static void LossSweepsSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "TexRegistry.LossSweeps.SelfCheck");
+        if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the registry holds the session's own textures"); return; }
+        using (var on = new OracleHost(static _ => { }))
+        {
+            Loose before = LooseNow();
+            byte[] file = new DecodeScript().Ms(894720068, 16, 16, 5, 5);
+            _stand.Decode = j => { Decode(j, file); return null; };
+            for (int k = 0; k < 4; k++) { on.Files[$"cx_swept_{k}"] = new OracleFile(); Acquire($"cx_swept_{k}", priority: false); }
+            on.Work(2);
+            on.Take(1);
+            check.Expect(LooseNow() == before with { Jobs = before.Jobs + 4, Pictures = before.Pictures + 3 }, $"precondition: {LooseNow()} is out with four jobs, three of them read, {before} before");
+            ContextLost();
+            check.Expect(LooseNow() == before with { Jobs = before.Jobs + 1, Pictures = before.Pictures + 1 }, $"{LooseNow()} is out after a loss with one job in a worker's hands, {before} before");
+            on.Back();
+            check.Expect(LooseNow() == before, $"{LooseNow()} is out when that one is back, {before} before");
+            DropQueued();
+        }
+        log.Info(check.Ok ? "TexRegistry.LossSweeps.SelfCheck: passed" : "TexRegistry.LossSweeps.SelfCheck: FAILED");
+    }
+
+    /// <summary>Found test: a flipbook there was no memory for is no broken file: asked for a second later, it loads. Oracle: a
+    /// sheet whose cell no machine has the memory for, then one it has.</summary>
+    [SelfCheckSuite(SuitePhase.AfterServices)]
+    internal static void ScarceSheetSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "TexRegistry.ScarceSheet.SelfCheck");
+        if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the registry holds the session's own textures"); return; }
+        using (var on = new OracleHost(static _ => { }))
+        {
+            Loose before = LooseNow();
+            int side = int.MaxValue;
+            _stand.Decode = j =>
+            {
+                Decode(j, new DecodeScript().Ms(894720068, 16, 16, 5, 5));
+                (j.W, j.H, j.Channels, j.FullW) = (side, side, 4, 1);
+                KeepSheet(j);
+                (j.W, j.H, j.FullW) = (16, 16, 0);
+                return null;
+            };
+            on.Files["cx_scarce"] = new OracleFile();
+            TexId id = Acquire("cx_scarce");
+            on.Work(); Drain(); Tick();
+            check.Expect(StateOf(id) == TexState.Failed, $"precondition: with no memory for its sheet the texture is {StateOf(id)}, not failed");
+            side = 1;
+            on.Clock.Step(RetryMs);
+            Release(Acquire("cx_scarce"));
+            on.Work(); Drain(); Tick();
+            check.Expect(Resident(id), $"a texture whose sheet found no memory is {StateOf(id)} when it is asked for a second later");
+            Release(id); EvictIdle(); DropQueued();
+            check.Expect(LooseNow() == before, $"{LooseNow()} is out after it, {before} before");
+        }
+        log.Info(check.Ok ? "TexRegistry.ScarceSheet.SelfCheck: passed" : "TexRegistry.ScarceSheet.SelfCheck: FAILED");
     }
 
     /// <summary>How long a woken worker may take, and so how long a check whose worker sleeps on goes on for.</summary>
