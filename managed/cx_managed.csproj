@@ -98,6 +98,8 @@
     <EmbeddedResource Include="Alloy/Golden/Fixtures/ShaderOracle.tsv" LogicalName="golden/ShaderOracle" />
     <!-- What every uniform fill and bind makes of fixed inputs, recorded once (UniformOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/UniformOracle.tsv" LogicalName="golden/UniformOracle" />
+    <!-- What the scene database makes of a fixed script of engine calls, recorded once (SceneOracle). -->
+    <EmbeddedResource Include="Alloy/Golden/Fixtures/SceneOracle.tsv" LogicalName="golden/SceneOracle" />
   </ItemGroup>
 
   <!-- The client builds CX is measured against (ClientBuilds): a new client build is a new file here,
