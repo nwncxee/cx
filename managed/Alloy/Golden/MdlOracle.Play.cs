@@ -17,14 +17,23 @@ internal static partial class MdlOracle
     /// <summary>Parts of one model said one by one; the rest of a larger one is a digest.</summary>
     private const int PartsSaid = 8;
 
-    /// <summary>The table as the parser makes it now.</summary>
-    internal static List<string> Rows(List<Case> cases)
+    /// <summary>A model parser: its answer, its reason for none, and the materials it names on the way.</summary>
+    internal delegate ModelDef? Parser(byte[] file, string name, out string? error, Action<List<string>> named);
+
+    /// <summary>The parser in C# and the one in Rust.</summary>
+    internal static readonly Parser Old = static (byte[] file, string name, out string? error, Action<List<string>> named)
+        => MdlParser.Parse(file, name, out error, m => named([.. Materials(m)]));
+    internal static readonly Parser New = static (byte[] file, string name, out string? error, Action<List<string>> named)
+        => MdlRust.Parse(file, name, out error, named);
+
+    /// <summary>The table as <paramref name="parser"/> makes it now.</summary>
+    internal static List<string> Rows(List<Case> cases, Parser parser)
     {
         List<string> rows = [];
-        foreach (string n in Numbers) rows.Add($"number\t{MdlFields.Say(n)}\t{Number(n)}");
+        foreach (string n in Numbers) rows.Add($"number\t{MdlFields.Say(n)}\t{Number(n, parser)}");
         foreach (Case c in cases)
         {
-            Played p = Play(c.File);
+            Played p = Play(c.File, parser);
             rows.Add($"answer\t{c.Name}\t{p.Answer}");
             foreach (MdlFields.Part part in p.Parts.Take(PartsSaid)) rows.Add($"part\t{c.Name}: {part.Where}\t{Line(part)}");
             if (p.Parts.Count > PartsSaid)
@@ -37,7 +46,7 @@ internal static partial class MdlOracle
             var all = new uint[Batch];
             for (int i = 0; i < Batch; i++)
             {
-                Played p = Play(damaged.Next().File);
+                Played p = Play(damaged.Next().File, parser);
                 all[i] = p.Digest();
                 if (p.Accepted) accepted++;
             }
@@ -71,7 +80,7 @@ internal static partial class MdlOracle
         return material.StartsWith("hint", StringComparison.Ordinal) && material.Length > 4 && char.IsAsciiDigit(material[4]) ? material[4] - '0' : 0;
     }
 
-    internal static Played Play(byte[] file, string name = "made")
+    internal static Played Play(byte[] file, Parser parser, string name = "made")
     {
         Func<string, int>? hints = MdlParser.MaterialHint;
         (int misses, int outside) = (MdlParser.MaterialHintMisses, MdlPost.OutOfRange);
@@ -79,7 +88,7 @@ internal static partial class MdlOracle
         try
         {
             MdlParser.MaterialHint = m => { asked.Add(m); return Hint(m); };
-            ModelDef? model = MdlParser.Parse(file, name, out string? error, m => named.AddRange(Materials(m)));
+            ModelDef? model = parser(file, name, out string? error, named.AddRange);
             var said = new StringBuilder(model != null && error == null ? "accepted" : $"refused: {error}{(model != null ? " with a model" : "")}");
             Add(said, "materials", named);
             Add(said, "asked", asked);
@@ -109,9 +118,9 @@ internal static partial class MdlOracle
     private static void Count(StringBuilder to, string what, int n) { if (n != 0) to.Append(CultureInfo.InvariantCulture, $"; {n} {what}"); }
 
     /// <summary>What <paramref name="token"/> reads as: a float, the first of three floats, an integer and a boolean.</summary>
-    internal static string Number(string token)
+    internal static string Number(string token, Parser parser)
     {
-        ModelDef? m = MdlParser.Parse(Bytes(Geo($"radius {token}\nbmin {token} 8 9\n" + Node("light", $" lightpriority {token}\n generateflare {token}") + Node("trimesh", $" rotatetexture {token}", "b"))), "n", out string? error);
+        ModelDef? m = parser(Bytes(Geo($"radius {token}\nbmin {token} 8 9\n" + Node("light", $" lightpriority {token}\n generateflare {token}") + Node("trimesh", $" rotatetexture {token}", "b"))), "n", out string? error, static _ => { });
         if (m == null) return $"refused: {error}";
         Dictionary<string, string> model = MdlFields.Of(m)[0].Fields.ToDictionary(f => f.Name, f => f.Value);
         LightDef l = m.Nodes[1].Light!;

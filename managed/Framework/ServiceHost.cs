@@ -98,6 +98,7 @@ public static class ServiceHost
         if (SelfCheckGuard.Enabled)
         {
             CX.Alloy.Db.DbSceneSelfCheck.NoFixtureOutlived(log);   // the game has made no scene yet, so one still live is a suite's
+            CX.Alloy.MdlOracle.NoBlockOutlived(log);
             CX.Services.Chat.ChatSaveRegressions.NoFixtureOutlived(log);   // nor a chat line, so one in the chat is a suite's
             // nor, off the client, a Vulkan device: one up here is a suite's, and a host that exits with it open leaves
             // its objects to the driver's and the validation layer's exit handlers

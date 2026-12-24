@@ -21,7 +21,7 @@ internal static partial class MdlOracle
     /// <summary>Failures said one by one; past these the count says enough, and the folder holds every row.</summary>
     private const int Said = 12;
 
-    /// <summary>The table against the parser as it is now. Oracle: the recorded rows, which nothing here writes back.</summary>
+    /// <summary>The table against the parsers as they are now. Oracle: the recorded rows, which nothing here writes back.</summary>
     [SelfCheckSuite(SuitePhase.BeforeServices)]
     internal static void SelfCheck(ExtenderLog log)
     {
@@ -29,12 +29,45 @@ internal static partial class MdlOracle
         if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the script would answer the session's material hints"); return; }
         List<Case> cases = Cases();
         EveryFieldIsSaid(check);
-        List<string> rows = Rows(cases);
-        Compare(check, rows);
+        ABlockIsFreedOnce(check);
+        List<string> rows = Rows(cases, Old);
+        Compare(check, "C#", rows);
+        Compare(check, "Rust", Rows(cases, New));
         log.Info(check.Ok ? $"MdlOracle.SelfCheck: passed ({rows.Count} rows, {cases.Count} made models, {Batch * Batches} damaged ones)" : "MdlOracle.SelfCheck: FAILED");
     }
 
-    private static void Compare(Checker check, List<string> got)
+    /// <summary>The block a parse hands over is freed when it was read, refused, or what reads or answers throws.</summary>
+    private static void ABlockIsFreedOnce(Checker check)
+    {
+        long before = RustHost.MdlBlocksLive, during = 0;
+        byte[] file = Bytes(Geo(Node("trimesh", " bitmap wall\n" + Quad)));
+        RustHost.MdlParse(file, null, null, _ => during = RustHost.MdlBlocksLive - before);
+        check.Expect(during == 1, $"{during} blocks are out while one is read");
+        RustHost.MdlParse(file[..40], null, null, static block => !new MdlBlock(block).Answered);
+        (string What, Action Parse)[] throws =
+        [
+            ("the reader", () => RustHost.MdlParse<int>(file, null, null, static _ => throw new InvalidOperationException("made"))),
+            ("the list of materials", () => RustHost.MdlParse(file, static _ => throw new InvalidOperationException("made"), null, static _ => 0)),
+            ("a hint", () => RustHost.MdlParse(file, null, static _ => throw new InvalidOperationException("made"), static _ => 0)),
+        ];
+        foreach ((string what, Action parse) in throws)
+        {
+            string? said = null;
+            try { parse(); }
+            catch (InvalidOperationException e) { said = e.Message; }
+            check.Expect(said == "made", $"what {what} throws reaches the caller, got `{said}`");
+        }
+        check.Expect(RustHost.MdlBlocksLive == before, $"{RustHost.MdlBlocksLive - before} blocks are left after reads that threw");
+    }
+
+    /// <summary>Said after the last suite, when no model was asked for yet: a block still out was leaked by one of them.</summary>
+    internal static void NoBlockOutlived(ExtenderLog log)
+    {
+        long live = RustHost.MdlBlocksLive;
+        log.Info(live == 0 ? "MdlOracle.SelfCheck: no block of the model parser outlived the suites" : $"MdlOracle.SelfCheck FAIL: {live} block(s) of the model parser are left after the suites");
+    }
+
+    private static void Compare(Checker check, string parser, List<string> got)
     {
         using Stream? s = typeof(MdlOracle).Assembly.GetManifestResourceStream(Fixture);
         string recorded = s == null ? "" : new StreamReader(s).ReadToEnd();
@@ -43,15 +76,15 @@ internal static partial class MdlOracle
         if (want.SequenceEqual(got)) return;
         string dir = Path.Combine(ShaderCache.Dir, "mdl-oracle");
         Directory.CreateDirectory(dir);
-        File.WriteAllLines(Path.Combine(dir, "actual.tsv"), got);
+        File.WriteAllLines(Path.Combine(dir, $"{parser}.tsv"), got);
         static string Key(string row) => string.Join(' ', row.Split('\t', 3)[..2]);
         ILookup<string, string> wantBy = want.ToLookup(Key), gotBy = got.ToLookup(Key);
         check.Expect(wantBy.Count == want.Count && gotBy.Count == got.Count, "no two rows of the table name one thing");
         List<string> bad = [.. got.Where(r => wantBy[Key(r)].FirstOrDefault() != r).Select(r => $"{Key(r)}: {Differs(wantBy[Key(r)].FirstOrDefault(), r)}"),
                             .. wantBy.Where(w => !gotBy.Contains(w.Key)).Select(w => $"{w.Key} is recorded, and nothing produced it")];
         if (bad.Count == 0) bad.Add("the rows come in another order");
-        foreach (string b in bad.Take(Said)) check.Expect(false, b);
-        check.Expect(false, $"{bad.Count} of {want.Count} recorded rows differ -- {dir} holds every row as it is now");
+        foreach (string b in bad.Take(Said)) check.Expect(false, $"{parser}: {b}");
+        check.Expect(false, $"{parser}: {bad.Count} of {want.Count} recorded rows differ -- {dir} holds every row as it is now");
     }
 
     /// <summary>The words where two rows of one thing part.</summary>
