@@ -41,33 +41,10 @@ internal static unsafe partial class TexRegistry
     /// <summary>Does this texture run a procedural <c>.txi</c> flipbook (<c>cycle</c>) or wave warp (<c>arturo</c>)?</summary>
     internal static bool Animated(TexId id) => Valid(id) && (_flipbook[id.Index] || _ripple[id.Index]);
 
-    /// <summary>The <c>.txi</c> words this file owns, parsed line by line as <c>CAurTextureBasic::ParseField</c>
-    /// @0x5881e0 and <c>Material::ParseField</c> @0x5c5850 do: the first word is the key, so a <c>#</c> line is nothing. <c>fps</c>
-    /// reaches the cycle only once a <c>proceduretype cycle</c> line has created it, and a later <c>proceduretype</c> replaces
-    /// it. <c>data 1</c> is the extender's own word, which the engine skips: the texture holds values, not colour.</summary>
-    internal static void ParseTxi(string? txi, out byte blend, out bool decal, out int numX, out int numY, out bool cycle, out float fps, out bool data)
-    {
-        blend = 0; decal = false; numX = 1; numY = 1; cycle = false; fps = 1f; data = false;
-        if (string.IsNullOrEmpty(txi)) return;
-        byte[] utf8 = Encoding.UTF8.GetBytes(txi);
-        if (!RustHost.P18SaTxiParseCycle(utf8, out RustSaTxiCycleParse r)) return;
-        blend = r.Blend; decal = r.Decal != 0; numX = r.NumX; numY = r.NumY;
-        cycle = r.Cycle != 0; fps = r.Fps; data = r.Data != 0;
-    }
-
     /// <summary>Off-device: file <paramref name="txi"/>'s material words on a landed stand-in, as its offer would.</summary>
     internal static void TxiForCheck(TexId id, string? txi)
     {
         if (Valid(id)) TxiMaterial(id.Index, txi, new Job());
-    }
-
-    /// <summary>GAME thread, at the offer: file the material words on the slot and hand the grid to the job.</summary>
-    private static void TxiMaterial(int i, string? txi, Job j)
-    {
-        ParseTxi(txi, out byte blend, out bool decal, out j.GridX, out j.GridY, out j.Cycle, out j.Fps, out j.DataTexture);
-        j.Punchthrough = blend == TxiBlendPunchthrough;
-        ParseArturo(txi, out j.Arturo);
-        cxrs_slots_txi_material(i, blend, decal ? 1 : 0);
     }
 
     /// <summary>WORKER: the job's decoded picture kept, which is what a texture the registry re-uploads part of every frame is

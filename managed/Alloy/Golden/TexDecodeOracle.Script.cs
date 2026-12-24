@@ -558,12 +558,12 @@ internal static unsafe partial class TexRegistry
         private static string Txi(string? txi)
         {
             ParseTxi(txi, out byte blend, out bool decal, out int nx, out int ny, out bool cycle, out float fps, out bool data);
-            ParseArturo(txi, out ArturoTxi a);
+            ParseArturo(txi, out TexTxi.Ripple a);
             bool c0 = false, n0 = false, m0 = true, c1 = true, n1 = true, m1 = false;
             TxiSamplerWords(txi, ref c0, ref n0, ref m0);
             TxiSamplerWords(txi, ref c1, ref n1, ref m1);
             return $"blend {blend} decal {decal} grid {nx}x{ny} cycle {cycle} fps {F(fps)} data {data}; arturo {a.On} {a.GridW}x{a.GridH} distort {a.Distort} angle {a.Angle} amplitude {F(a.Amplitude)} speed {F(a.Speed)}"
-                 + $" procedural {TxiIsProcedural(a, nx, ny)}; sampler {c0} {n0} {m0} over {c1} {n1} {m1}; bumpy {TxiBumpyShinyTarget(txi) ?? "none"} env {TxiNamesEnvMap(txi)} cube {TxiIsCubeMap(txi)}";
+                 + $" procedural {TxiIsProcedural(txi)}; sampler {c0} {n0} {m0} over {c1} {n1} {m1}; bumpy {TxiBumpyShinyTarget(txi) ?? "none"} env {TxiNamesEnvMap(txi)} cube {TxiIsCubeMap(txi)}";
         }
 
         private void Words()

@@ -9,6 +9,7 @@ pub mod tex_coverage;
 pub mod tex_decode;
 pub mod tex_motion;
 pub mod tex_slots;
+pub mod tex_txi;
 pub mod tex_table;
 pub mod tex_work;
 pub mod vk;

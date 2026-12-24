@@ -27,9 +27,34 @@ internal static unsafe partial class TexRegistry
     /// <summary>The sampler words of one <c>.txi</c> text over the state a slot already has.</summary>
     private static void TxiSamplerWords(string? txi, ref bool clamp, ref bool nearest, ref bool mip)
     {
-        SamplerAxes which = TxiSamplerWords(txi, out SamplerAxes to);
-        void Set(SamplerAxes axis, ref bool now) { if ((which & axis) != 0) now = (to & axis) != 0; }
+        TexTxi.Words t = TexTxi.Read(txi).Said;
+        void Set(SamplerAxes axis, ref bool now) { if (((SamplerAxes)t.Which & axis) != 0) now = ((SamplerAxes)t.Sampler & axis) != 0; }
         Set(SamplerAxes.Clamp, ref clamp); Set(SamplerAxes.Nearest, ref nearest); Set(SamplerAxes.Mipmap, ref mip);
+    }
+
+    private static void ParseTxi(string? txi, out byte blend, out bool decal, out int numX, out int numY, out bool cycle, out float fps, out bool data)
+    {
+        TexTxi.Words t = TexTxi.Read(txi).Said;
+        blend = t.Blend; decal = t.Decal; numX = t.NumX; numY = t.NumY; cycle = t.Cycle; fps = t.Fps; data = t.Data;
+    }
+
+    private static void ParseArturo(string? txi, out TexTxi.Ripple a) => a = TexTxi.Read(txi).Said.Arturo;
+    private static string? TxiBumpyShinyTarget(string? txi) => TexTxi.Read(txi).BumpyShinyTarget;
+    private static bool TxiNamesEnvMap(string? txi) => TexTxi.Read(txi).Said.EnvMap;
+    private static bool TxiIsCubeMap(string? txi) => TexTxi.Read(txi).Said.Cube;
+    private static bool TxiIsProcedural(string? txi) => TexTxi.Read(txi).Said.Procedural;
+
+    private static void TxiMaterial(int i, string? txi, Job j)
+    {
+        TexTxi t = TexTxi.Read(txi);
+        cxrs_slots_txi_material(i, t.Said.Blend, t.Said.Decal ? 1 : 0);
+        TakeTxi(j, in t);
+    }
+
+    private static void TxiSampler(int i, string? txi)
+    {
+        TexTxi.Words t = TexTxi.Read(txi).Said;
+        cxrs_slots_txi_words(i, (SamplerAxes)t.Which, (SamplerAxes)t.Sampler);
     }
 
     /// <summary>Would a slot that loaded <paramref name="a"/> load the same bytes from <paramref name="b"/>?</summary>

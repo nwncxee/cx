@@ -5,9 +5,9 @@ use super::shared::{Cell, count};
 use super::{TexSlots, slot_of};
 use crate::graphics::tex_table::{STATE_FREE, STATE_IDLE, STATE_RESIDENT};
 
-const CLAMP: u8 = 1;
-const NEAREST: u8 = 2;
-const MIPMAP: u8 = 4;
+pub const CLAMP: u8 = 1;
+pub const NEAREST: u8 = 2;
+pub const MIPMAP: u8 = 4;
 pub(super) const ALL_AXES: u8 = CLAMP | NEAREST | MIPMAP;
 
 /// The three words, a bit each: clamp, nearest, mipmap.

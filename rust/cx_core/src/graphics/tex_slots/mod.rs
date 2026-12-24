@@ -37,7 +37,7 @@ use super::tex_table::{
 pub use self::busy::BusyDue;
 pub use self::flipbook::{FlipbookGrid, FlipbookStep, RippleDue};
 pub use self::life::{Acquired, Arrival, Image, Reset};
-pub use self::sampler::{Sampler, SamplerWish};
+pub use self::sampler::{CLAMP, MIPMAP, NEAREST, Sampler, SamplerWish};
 pub use self::source::{Place, WorkerTxi};
 
 /// Marks a part whose texture changed; false when no live part has that number.

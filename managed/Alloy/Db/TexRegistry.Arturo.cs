@@ -13,19 +13,6 @@ namespace CX.Alloy.Db;
 /// and level 0 goes up through the path a flipbook cell takes, so a record's bindless handle never moves.</summary>
 internal static unsafe partial class TexRegistry
 {
-    /// <summary>The arturo words off one <c>.txi</c>. Defaults are the two constructors':
-    /// <c>ArturoTextureController</c> @0x5d8960 writes the 15x15 grid, <c>TextureController</c> @0x5d70f0
-    /// writes <c>distortangle</c> 1, <c>distortionamplitude</c> 5 and <c>speed</c> 1.</summary>
-    internal struct ArturoTxi
-    {
-        public bool On;
-        public int GridW, GridH, Distort, Angle;
-        public float Amplitude, Speed;
-    }
-
-    /// <summary>The grid edge both <c>arturowidth</c> and <c>arturoheight</c> default to.</summary>
-    private const int ArturoGrid = 15;
-
     /// <summary>The widest wave grid a <c>.txi</c> may ask for. The stock extreme is 128, and the grid is a square of
     /// floats, so this is the line past which content would be sizing the bracket's own memory.</summary>
     private const int ArturoGridMax = 512;
@@ -39,27 +26,6 @@ internal static unsafe partial class TexRegistry
     }
 
     private static readonly ArturoState _artState = new();
-
-    /// <summary>The arturo words, line by line as <c>CAurTextureBasic::ParseField</c> @0x5881e0 feeds them:
-    /// a <c>proceduretype</c> line replaces the controller, so the words before it are lost and a later
-    /// <c>proceduretype</c> of another kind takes the ripple away.</summary>
-    internal static void ParseArturo(string? txi, out ArturoTxi a)
-    {
-        a = new ArturoTxi { GridW = ArturoGrid, GridH = ArturoGrid, Angle = 1, Amplitude = 5f, Speed = 1f };
-        if (string.IsNullOrEmpty(txi)) return;
-        byte[] utf8 = Encoding.UTF8.GetBytes(txi);
-        if (!RustHost.P18SaTxiParseArturo(utf8, out RustSaArturoTxiParse r)) return;
-        a = new ArturoTxi
-        {
-            GridW = r.GridW, GridH = r.GridH, Distort = r.Distort, Angle = r.Angle,
-            Amplitude = r.Amplitude, Speed = r.Speed, On = r.On != 0,
-        };
-    }
-
-    /// <summary>Does this <c>.txi</c> put a controller on the texture? <c>AurGetImageWrapper</c> @0x584cc0
-    /// reaches for the compressed container only when the texture has neither a controller nor a grid, so
-    /// a declared one is what makes the engine load the uncompressed image instead.</summary>
-    private static bool TxiIsProcedural(in ArturoTxi a, int gridX, int gridY) => a.On || gridX * gridY > 1;
 
     /// <summary>WORKER: a rippling texture keeps its image and the buffers the step runs in, so the bracket allocates
     /// nothing. A BCn or grid image stands out, counted at the file: a controller is what sends vanilla's down the
@@ -133,7 +99,7 @@ internal static unsafe partial class TexRegistry
         // Verbatim from data/xp2_tiles.bif, with no `distortangle` line -- so the default must survive it.
         ParseArturo("bumpyshinytexture ttr01__env\nbumpmaptexture shinywater\n\nproceduretype arturo\n"
                   + "distort 1\narturowidth 32\narturoheight 32\ndistortionamplitude 6\nspeed 20\n"
-                  + "defaultheight 64\ndefaultwidth 64\n\nalphamean 0.999\n", out ArturoTxi a);
+                  + "defaultheight 64\ndefaultwidth 64\n\nalphamean 0.999\n", out TexTxi.Ripple a);
         check.Expect(a.On && a.GridW == 32 && a.GridH == 32 && a.Distort == 1 && a.Angle == 1
                      && a.Amplitude == 6f && a.Speed == 20f,
                      "the shipped water .txi reads as a 32x32 angled ripple at amplitude 6, speed 20");
@@ -147,10 +113,8 @@ internal static unsafe partial class TexRegistry
 
         // The term that sends a texture down the uncompressed path. Every stock arturo water ships a BCn DDS
         // beside its TGA, which is what the engine loads instead once no controller is declared.
-        ParseArturo("proceduretype arturo\ndistort 1\n", out a);
-        check.Expect(TxiIsProcedural(a, 1, 1), "a declared ripple takes the uncompressed container");
-        ParseArturo("envmaptexture tm_coinbase01\n", out a);
-        check.Expect(!TxiIsProcedural(a, 1, 1) && TxiIsProcedural(a, 4, 4),
+        check.Expect(TxiIsProcedural("proceduretype arturo\ndistort 1\n"), "a declared ripple takes the uncompressed container");
+        check.Expect(!TxiIsProcedural("envmaptexture tm_coinbase01\n") && TxiIsProcedural("envmaptexture tm_coinbase01\nnumx 4\nnumy 4\n"),
                      "a plain texture races for its container, a flipbook grid does not");
 
         return check.Ok;

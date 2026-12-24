@@ -51,7 +51,7 @@ internal static unsafe partial class TexRegistry
         public bool Chained;
         /// <summary>This texture cuts a surface: <see cref="TexRegistry.Acquire"/> says so.</summary>
         public bool Cuts;
-        /// <summary>The <c>.txi</c> says <c>data 1</c> (<see cref="ParseTxi"/>): its bytes go up as the file holds them,
+        /// <summary>The <c>.txi</c> says <c>data 1</c> (<see cref="TexTxi"/>): its bytes go up as the file holds them,
         /// with no coverage scan and no rebuilt chain.</summary>
         public bool DataTexture;
         /// <summary>The <c>.txi</c> says <c>blending punchthrough</c>: always drawn as a hard 0.2 cutout, so
@@ -79,7 +79,7 @@ internal static unsafe partial class TexRegistry
         public string? BumpyShinyTarget;
         /// <summary>The slot's <c>.txi</c> names an active <c>envmaptexture</c> (<c>Material::ParseField</c>
         /// @0x5c5850, <c>Material::HasEnvMap</c> @0x5c6180) -- the flag the lit stage spends the diffuse alpha as
-        /// reflectivity on. <see cref="TxiNamesEnvMap"/>.</summary>
+        /// reflectivity on. </summary>
         public bool EnvMap;
         public long Bytes;
         /// <summary>Retained CPU memory bytes (native + managed) charged against the output queue backpressure cap.</summary>
@@ -101,14 +101,14 @@ internal static unsafe partial class TexRegistry
         /// <summary>Short-circuited in <see cref="Work"/> because the slot already landed (e.g. via synchronous load
         /// or an urgent duplicate); <see cref="Finish"/> drops it without uploading or publishing.</summary>
         public bool Skipped;
-        /// <summary>The <c>.txi</c> grid and flipbook (<see cref="TxiMaterial"/>); <see cref="Sheet"/> is the whole
+        /// <summary>The <c>.txi</c> grid and flipbook (<see cref="TexTxi"/>); <see cref="Sheet"/> is the whole
         /// image once the decode made the upload one cell of it.</summary>
         public int GridX = 1, GridY = 1, FullW;
         public bool Cycle;
         public float Fps = 1f;
         public TexMotion.Sheet Sheet;
-        /// <summary>The <c>.txi</c> ripple words (<see cref="ParseArturo"/>), which decide the container.</summary>
-        public ArturoTxi Arturo;
+        /// <summary>The <c>.txi</c> ripple words (<see cref="TexTxi.Ripple"/>), which decide the container.</summary>
+        public TexTxi.Ripple Arturo;
         /// <summary>The running ripple <see cref="HoldRipple"/> built, which <see cref="FileArturo"/> files on the slot.</summary>
         public TexMotion.Ripple Ripple;
         /// <summary>Bytes <see cref="Sheet"/> or <see cref="Ripple"/> keeps, for <see cref="QueueCharge"/>.</summary>
@@ -121,63 +121,6 @@ internal static unsafe partial class TexRegistry
         public readonly Dictionary<string, bool> ByName = new(StringComparer.OrdinalIgnoreCase);
     }
     private static readonly CubeMapCacheState _cubeCache = new();
-
-    /// <summary>Last non-empty argument for a <c>.txi</c> keyword, matched line-by-line on the first token as
-    /// <c>Material::ParseField</c> @0x5c5850 and <c>firstword</c> @0x546630 do (so <c>#</c>-commented lines are
-    /// ignored).</summary>
-    private static string? TxiKeywordValue(string? txi, string keyword)
-    {
-        if (txi == null) return null;
-        string? value = null;
-        foreach (string raw in txi.Split('\n'))
-        {
-            ReadOnlySpan<char> line = raw.AsSpan().Trim();
-            int sp = line.IndexOfAny(' ', '\t');
-            if (sp < 0) continue;
-            if (!line[..sp].Equals(keyword, StringComparison.OrdinalIgnoreCase)) continue;
-            ReadOnlySpan<char> val = line[(sp + 1)..].Trim();
-            int vsp = val.IndexOfAny(' ', '\t');
-            if (vsp >= 0) val = val[..vsp];
-            if (!val.IsEmpty) value = val.ToString();
-        }
-        return value;
-    }
-
-    /// <summary>Target resref named by an active <c>bumpyshinytexture</c> line, or null when absent, commented, or
-    /// <c>NULL</c> (<c>Material::ParseField</c> @0x5c5850, <c>Material::Load</c>).</summary>
-    private static string? TxiBumpyShinyTarget(string? txi)
-    {
-        string? target = TxiKeywordValue(txi, "bumpyshinytexture");
-        return target == null || target.Equals("NULL", StringComparison.OrdinalIgnoreCase) ? null : target;
-    }
-
-    /// <summary>Does <paramref name="txi"/> name an active non-<c>NULL</c> <c>envmaptexture</c>
-    /// (<c>Material::HasEnvMap</c> @0x5c6180)?</summary>
-    private static bool TxiNamesEnvMap(string? txi)
-        => TxiKeywordValue(txi, "envmaptexture") is string v && !v.Equals("NULL", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>Does <paramref name="txi"/> mark the texture as a cubemap (<c>cube 1</c> / <c>cube true</c>), as
-    /// <c>CAurTextureBasic::ParseField</c> @0x5881e0 and <c>Parse(char const*, bool&amp;)</c> @0x546900 set
-    /// <c>CAurTexture::IsCubeMap</c> @0x584430?</summary>
-    private static bool TxiIsCubeMap(string? txi)
-    {
-        if (txi == null) return false;
-        bool cube = false;
-        foreach (string raw in txi.Split('\n'))
-        {
-            ReadOnlySpan<char> line = raw.AsSpan().Trim();
-            int sp = line.IndexOfAny(' ', '\t');
-            if (sp < 0 || !line[..sp].Equals("cube", StringComparison.OrdinalIgnoreCase)) continue;
-            ReadOnlySpan<char> val = line[(sp + 1)..].Trim();
-            int vsp = val.IndexOfAny(' ', '\t');
-            if (vsp >= 0) val = val[..vsp];
-            if (val.Equals("1", StringComparison.Ordinal) || val.Equals("true", StringComparison.OrdinalIgnoreCase))
-                cube = true;
-            else if (val.Equals("0", StringComparison.Ordinal) || val.Equals("false", StringComparison.OrdinalIgnoreCase))
-                cube = false;
-        }
-        return cube;
-    }
 
     /// <summary>Does <paramref name="target"/>'s <c>.txi</c> declare <c>cube 1</c>? Matches
     /// <c>Material::HasBumpyShinyMap</c> @0x5c5ca0, which tests <c>CAurTexture::IsCubeMap</c> and drops non-cubemap
@@ -194,7 +137,7 @@ internal static unsafe partial class TexRegistry
             _cubeCache.ByName[target] = false;
             return false;
         }
-        bool isCube = TxiIsCubeMap(System.Text.Encoding.ASCII.GetString(bytes));
+        bool isCube = TexTxi.Read(System.Text.Encoding.ASCII.GetString(bytes)).Said.Cube;
         _cubeCache.ByName[target] = isCube;
         return isCube;
     }
@@ -299,11 +242,9 @@ internal static unsafe partial class TexRegistry
             bool isRaw = false;
             if (txi != null)
             {
-                TxiSampler(i, txi);
-                TxiMaterial(i, txi, j);
-                j.BumpyShinyTarget = TxiBumpyShinyTarget(txi);
-                j.EnvMap = TxiNamesEnvMap(txi);
-                isRaw = TxiIsProcedural(j.Arturo, j.GridX, j.GridY);
+                TexTxi t = TexTxi.Read(txi);
+                FileTxi(i, in t, j);
+                isRaw = t.Said.Procedural;
             }
             if (!CurrentImage(id, rev)) return false;
             if (_name[i] != 0 && !_preview[i]) return true;
@@ -464,12 +405,9 @@ internal static unsafe partial class TexRegistry
         // game thread; the file/NWSync read and parse run on cx-tex so streaming textures never stall the main loop.
         if (_resStandIn.Read != null)
         {
-            string? txi = ReadResourceText(resref, TextFontLoad.ResTxi);
-            TxiSampler(i, txi);
-            TxiMaterial(i, txi, j);
-            j.BumpyShinyTarget = TxiBumpyShinyTarget(txi);
-            j.EnvMap = TxiNamesEnvMap(txi);
-            isRaw = TxiIsProcedural(j.Arturo, j.GridX, j.GridY);
+            TexTxi t = TexTxi.Read(ReadResourceText(resref, TextFontLoad.ResTxi));
+            FileTxi(i, in t, j);
+            isRaw = t.Said.Procedural;
         }
         else if (TryLocateResource(resref, TextFontLoad.ResTxi, out TexLocation txiLoc, out _))
         {
@@ -518,37 +456,23 @@ internal static unsafe partial class TexRegistry
         Offer(j);
     }
 
-    /// <summary>The sampler words <c>CAurTextureBasic::ParseField</c> @0x5881e0 reads from the texture's own
-    /// <c>.txi</c> -- <c>clamp</c> (+200), <c>mipmap</c> (+0xe4), <c>filter</c> (+0xe5) -- which
-    /// <c>GLRender::SetTextureParameters</c> @0x5ca180 applies. No <c>.txi</c> keeps the ctor's 0/1/1.</summary>
-    private static void TxiSampler(int i, string? txi)
+    /// <summary>GAME thread: slot <paramref name="i"/> and its job take what the texture's own <c>.txi</c> says. The slot keeps the
+    /// sampler words an object set.</summary>
+    private static void FileTxi(int i, in TexTxi t, Job j)
     {
-        if (txi == null) return;
-        SamplerAxes which = TxiSamplerWords(txi, out SamplerAxes to);
-        cxrs_slots_txi_words(i, which, to);
+        cxrs_slots_txi_words(i, (SamplerAxes)t.Said.Which, (SamplerAxes)t.Said.Sampler);
+        cxrs_slots_txi_material(i, t.Said.Blend, t.Said.Decal ? 1 : 0);
+        TakeTxi(j, in t);
     }
 
-    /// <summary>The sampler words one <c>.txi</c> text names, and what it sets each <paramref name="to"/>: a word
-    /// the text does not name leaves its flag where it was, as the engine's ctor defaults do.</summary>
-    private static SamplerAxes TxiSamplerWords(string? txi, out SamplerAxes to)
+    /// <summary>The job takes over what the <c>.txi</c> says of the decode and of the texture's motion.</summary>
+    private static void TakeTxi(Job j, in TexTxi t)
     {
-        SamplerAxes which = 0, on = 0;
-        to = 0;
-        if (txi == null) return 0;
-        void Say(SamplerAxes axis, bool set) { which |= axis; on = set ? on | axis : on & ~axis; }
-        foreach (string raw in txi.Split('\n'))
-        {
-            string line = raw.Trim();
-            int sp = line.IndexOfAny([' ', '\t']);
-            if (sp < 0 || !int.TryParse(line.AsSpan(sp + 1).Trim(), out int v)) continue;
-            ReadOnlySpan<char> key = line.AsSpan(0, sp);
-            // ponytail: one bool for both axes, so a one-axis clamp (1 or 2) clamps both; per-axis = a bits column.
-            if (key.Equals("clamp", StringComparison.OrdinalIgnoreCase)) Say(SamplerAxes.Clamp, (v & 3) != 0);
-            else if (key.Equals("filter", StringComparison.OrdinalIgnoreCase)) Say(SamplerAxes.Nearest, v == 0);
-            else if (key.Equals("mipmap", StringComparison.OrdinalIgnoreCase)) Say(SamplerAxes.Mipmap, v != 0);
-        }
-        to = on;
-        return which;
+        j.GridX = t.Said.NumX; j.GridY = t.Said.NumY; j.Cycle = t.Said.Cycle; j.Fps = t.Said.Fps; j.DataTexture = t.Said.Data;
+        j.Punchthrough = t.Said.Blend == TxiBlendPunchthrough;
+        j.Arturo = t.Said.Arturo;
+        j.BumpyShinyTarget = t.BumpyShinyTarget;
+        j.EnvMap = t.Said.EnvMap;
     }
 
     /// <summary>Is there a PLT named <paramref name="resref"/>? <c>Material::ReplaceTexturePLT</c> @0x5c7a10's
@@ -623,10 +547,7 @@ internal static unsafe partial class TexRegistry
         if (!ResLocate.Ready) return false;
         int prevRaw = cxrs_slots_source_raw(id.Index);
         if (prevRaw < 0) return false;
-        string? txi = ReadResourceText(resref, TextFontLoad.ResTxi);
-        ParseTxi(txi, out _, out _, out int gx, out int gy, out _, out _, out _);
-        ParseArturo(txi, out ArturoTxi arturo);
-        bool nowRaw = TxiIsProcedural(in arturo, gx, gy);
+        bool nowRaw = TexTxi.Read(ReadResourceText(resref, TextFontLoad.ResTxi)).Said.Procedural;
         if (nowRaw != (prevRaw != 0)) return true;
         uint* resId = stackalloc uint[ResLocate.ResIdWords];
         if (!LocateFor(resref, kind, raw: nowRaw, resId, out TexLocation now, out _, out _)) return true;
@@ -636,7 +557,7 @@ internal static unsafe partial class TexRegistry
     /// <summary>Where this resref's bytes live, for the kind asked. A PLT slot takes the PLT restype alone --
     /// a PLT and a DDS of the same name are different images and resolving one as the other is how a head
     /// ends up wearing a wall. A DDS/TGA pair goes in the engine's race order, except that
-    /// <paramref name="raw"/> puts the TGA first -- <see cref="TxiIsProcedural"/>.</summary>
+    /// <paramref name="raw"/> puts the TGA first -- <see cref="TexTxi.Words.Procedural"/>.</summary>
     private static bool LocateFor(string resref, TexKind kind, bool raw, uint* resId, out TexLocation loc, out TexKind found, out string? why)
     {
         loc = default; why = null; found = TexKind.Plain;
@@ -819,19 +740,14 @@ internal static unsafe partial class TexRegistry
     /// only if the slot still holds the same image revision (guards against slot recycle or override reset).</summary>
     private static void ApplyWorkerTxiText(Job j, string txi)
     {
-        ParseTxi(txi, out byte blend, out bool decal, out j.GridX, out j.GridY, out j.Cycle, out j.Fps, out j.DataTexture);
-        j.Punchthrough = blend == TxiBlendPunchthrough;
-        ParseArturo(txi, out j.Arturo);
-        j.BumpyShinyTarget = TxiBumpyShinyTarget(txi);
-        j.EnvMap = TxiNamesEnvMap(txi);
-        bool isRaw = TxiIsProcedural(j.Arturo, j.GridX, j.GridY);
-        SamplerAxes which = TxiSamplerWords(txi, out SamplerAxes to);
-        bool fromRaw = isRaw && !j.RawLoc.IsNull;
+        TexTxi t = TexTxi.Read(txi);
+        TakeTxi(j, in t);
+        bool fromRaw = t.Said.Procedural && !j.RawLoc.IsNull;
         int sampler;
         fixed (char* path = j.RawLoc.Path)
         {
             SlotPlace raw = fromRaw ? PlaceOf(in j.RawLoc, path, StampOf(in j.RawLoc)) : default;
-            sampler = cxrs_slots_worker_txi(j.Id.Value, j.Revision, which, to, blend, decal ? 1 : 0, fromRaw ? &raw : null);
+            sampler = cxrs_slots_worker_txi(j.Id.Value, j.Revision, (SamplerAxes)t.Said.Which, (SamplerAxes)t.Said.Sampler, t.Said.Blend, t.Said.Decal ? 1 : 0, fromRaw ? &raw : null);
         }
         if (sampler < 0) return;
         j.Clamp = ((SamplerAxes)sampler & SamplerAxes.Clamp) != 0;
