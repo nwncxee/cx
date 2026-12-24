@@ -5,12 +5,12 @@
 use super::{Blend, Field, Group};
 
 /// The block's vec4 count (GLSL `CX_SKY_VEC4S`).
-pub const SKY_VEC4S: usize = 532;
+pub const SKY_VEC4S: usize = 540;
 /// The block's float count: what one pack writes.
 pub const SKY_FLOATS: usize = SKY_VEC4S * 4;
 
 /// Every field of the block, in schema order.
-pub static FIELDS: [Field; 525] = [
+pub static FIELDS: [Field; 526] = [
     Field { name: "SKY_SUN_DIR", offset: 0, width: 3, array: false, defaults: &[0.0, -0.5, 0.8660254], range: None, blend: Blend::Pick, group: Group::State, amount: None },
     Field { name: "SKY_MOON_DIR", offset: 4, width: 3, array: false, defaults: &[0.0, 0.5735764, -0.819152], range: None, blend: Blend::Pick, group: Group::State, amount: None },
     Field { name: "SKY_MOON_PHASE", offset: 3, width: 1, array: false, defaults: &[0.5], range: None, blend: Blend::Pick, group: Group::State, amount: None },
@@ -536,6 +536,7 @@ pub static FIELDS: [Field; 525] = [
     Field { name: "FOGBANK_HEIGHT", offset: 2124, width: 1, array: false, defaults: &[6.0e1], range: Some((1.0, 2.0e3)), blend: Blend::Lerp, group: Group::Fogbank, amount: None },
     Field { name: "FOGBANK_CHURN", offset: 2125, width: 1, array: false, defaults: &[0.4], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Fogbank, amount: None },
     Field { name: "FOGBANK_GRIT", offset: 2126, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Fogbank, amount: None },
+    Field { name: "SKY_CONST_NEAR", offset: 2128, width: 32, array: true, defaults: &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
 ];
 
 /// Each field's first float in the block.
@@ -1065,4 +1066,5 @@ pub mod off {
     pub const FOGBANK_HEIGHT: usize = 2124;
     pub const FOGBANK_CHURN: usize = 2125;
     pub const FOGBANK_GRIT: usize = 2126;
+    pub const SKY_CONST_NEAR: usize = 2128;
 }

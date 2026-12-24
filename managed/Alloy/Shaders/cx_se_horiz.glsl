@@ -5,13 +5,11 @@
 // The painted horizon: the silhouette a sky profile's horizon layer describes by its kind, height, roughness and
 // haze (HORIZON_KIND .. HORIZON_HAZE), each kind's look from its HORIZON_<KIND>* values. Up to three rows of it stand one
 // behind another (HORIZON2_*, HORIZON3_*), each on its own part of the compass (HORIZON_FACE). The dome (cx_skyengine)
-// asks SkyHorizonRow for each and lights the row's colour (HORIZON_COLOUR) as it lights the land.
+// asks SkyHorizonRow for each and lights the row's colour (HORIZON_COLOUR) as it lights the land. Needs cx_se_lib.
 //=============================================================================
 
 #ifndef CX_SE_HORIZ
 #define CX_SE_HORIZ
-
-#include "cx_se_lib.glsl"
 
 // The painted horizon's kinds, as the profile's HORIZON_KIND numbers them.
 const int HORIZON_KIND_NONE = 0;

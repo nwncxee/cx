@@ -15,6 +15,7 @@ pub mod photo;
 #[rustfmt::skip]
 mod photo_ui_gen;
 mod session;
+pub mod world;
 pub mod timeline;
 #[rustfmt::skip]
 pub mod schema_gen;
@@ -36,7 +37,8 @@ mod timeline_tests;
 mod animate_tests;
 
 pub use engine::{DirectSky, MAX_OVERLAYS, MAX_PROFILE_ID, MAX_PROFILES, SceneNow, SkyEngine};
-pub use session::{MODE_AUTO, MODE_OFF, MODE_ON, SkySession};
+pub use session::{MODE_AUTO, MODE_OFF, MODE_ON, Report, SkySession};
+pub use world::World;
 pub use looks::{LookSet, LooksFrom};
 pub use schema_gen::{FIELDS, SKY_FLOATS, SKY_VEC4S, off};
 

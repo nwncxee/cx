@@ -21,7 +21,6 @@
 #ifndef CX_SE_NEBULA
 #define CX_SE_NEBULA
 
-#include "cx_se_luts.glsl"
 #include "cx_se_night.glsl"
 
 uniform sampler3D skyGas;

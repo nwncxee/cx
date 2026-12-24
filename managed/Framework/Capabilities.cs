@@ -50,6 +50,14 @@ public static class Capabilities
         foreach (var (n, v) in Collect(_s.Version)) send(n, v);
     }
 
+    /// <summary>One device property of a feature's own to the server, as the login set goes: false before a login.</summary>
+    internal static bool Tell(string name, int value)
+    {
+        if (!_s.LoggedIn || _s.Send == null) return false;
+        _s.Send(name, value);
+        return true;
+    }
+
     /// <summary>A knob or hook changed what is live: sends the whole set again, a stood-down capability as 0.</summary>
     public static void Refresh()
     {
@@ -77,13 +85,15 @@ public static class Capabilities
         knobOn = true; hookOk = false;
         check.Expect(Joined(Collect("0.7.0")) == "cx_version=7000,cx_cap_other=3", "hook stood down: the capability is left out");
         Refresh();
-        check.Expect(sent.Count == 0, "no refresh before a login");
+        check.Expect(sent.Count == 0 && !Tell("cx_x", 1) && sent.Count == 0, "no refresh and no property before a login");
         Advertise(Send);
         check.Expect(string.Join(",", sent) == "cx_version=7000,cx_cap_other=3", "login sends only what is live");
         sent.Clear(); hookOk = true; Refresh();
         check.Expect(string.Join(",", sent) == "cx_version=7000,cx_cap_itemicon=1,cx_cap_other=3", "refresh after a hook recovers");
         sent.Clear(); knobOn = false; Refresh();
         check.Expect(string.Join(",", sent) == "cx_version=7000,cx_cap_itemicon=0,cx_cap_other=3", "refresh withdraws a capability as 0");
+        sent.Clear();
+        check.Expect(Tell("cx_x", 5) && string.Join(",", sent) == "cx_x=5", "a feature's own property goes the way the login set does");
         _s = saved;
         log.Info(check.Ok ? "Capabilities.SelfCheck: passed" : "Capabilities.SelfCheck: FAILED");
     }

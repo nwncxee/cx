@@ -1200,11 +1200,15 @@ impl SkyEngine {
     }
 }
 
-/// Where each constellation's stars and lines begin and end in the drawn profile's lists, so a pixel near one figure
-/// reads no other's.
+/// How far past its outermost star a constellation still draws, rad: the star's own glow.
+const FIGURE_EDGE: f64 = 0.03;
+
+/// Where each constellation's stars and lines begin and end in the drawn profile's lists, and how far it reaches from
+/// its centre (never under `CONST_REACH`), so a pixel near one figure reads no other's.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn put_spans(out: &mut [f32]) {
     const FIGURES: usize = 32;
+    let cos_f64 = |a: f64| sin_f64(a + core::f64::consts::FRAC_PI_2);
     let span = |spans: &mut [f32; 2 * FIGURES], fig: f32, i: usize| {
         let f = (fig + 0.5) as usize;
         if f < FIGURES {
@@ -1214,9 +1218,26 @@ fn put_spans(out: &mut [f32]) {
         }
     };
     let (mut stars, mut lines) = ([0.0f32; 2 * FIGURES], [0.0f32; 2 * FIGURES]);
+    let mut near = [0.0f32; FIGURES];
     let n = (out[off::SKY_CONST_COUNT] as usize).min(128);
     for i in 0..n {
-        span(&mut stars, out[off::SKY_CONST_STARS + 3 * i + 2], i);
+        let star = &out[off::SKY_CONST_STARS + 3 * i..off::SKY_CONST_STARS + 3 * i + 3];
+        span(&mut stars, star[2], i);
+        let f = (star[2] + 0.5) as usize;
+        if f < FIGURES {
+            // the star as SkyConstStarDir lays it on the tangent plane at the figure's centre
+            let tan = |a: f32, c: f32| {
+                let t = ((a - c) as f64 * (core::f64::consts::PI / 5.0)).clamp(-1.4, 1.4);
+                sin_f64(t) / cos_f64(t)
+            };
+            let ctr = off::SKY_CONST_CENTRES + 2 * f;
+            let (x, y) = (tan(star[0], out[ctr]), tan(star[1], out[ctr + 1]));
+            // the cosine of the star's angle from the centre, and of a little more
+            let c = 1.0 / sqrt_f64(1.0 + x * x + y * y);
+            let s = sqrt_f64((1.0 - c * c).max(0.0));
+            let least = if near[f] == 0.0 { out[off::CONST_REACH] } else { near[f] };
+            near[f] = least.min((c * cos_f64(FIGURE_EDGE) - s * sin_f64(FIGURE_EDGE)) as f32);
+        }
     }
     for i in 0..(out[off::SKY_CONST_LINE_COUNT] as usize).min(160) {
         let a = (out[off::SKY_CONST_LINES + 2 * i] + 0.5) as usize;
@@ -1224,6 +1245,7 @@ fn put_spans(out: &mut [f32]) {
             span(&mut lines, out[off::SKY_CONST_STARS + 3 * a + 2], i);
         }
     }
+    out[off::SKY_CONST_NEAR..off::SKY_CONST_NEAR + FIGURES].copy_from_slice(&near);
     out[off::SKY_CONST_SPAN..off::SKY_CONST_SPAN + 2 * FIGURES].copy_from_slice(&stars);
     out[off::SKY_CONST_LINE_SPAN..off::SKY_CONST_LINE_SPAN + 2 * FIGURES].copy_from_slice(&lines);
 }

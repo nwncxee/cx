@@ -535,3 +535,4 @@ FOGBANK_SEE	float	fogbank	90	5..2000^2	lerp	how far one can see inside the bank 
 FOGBANK_HEIGHT	float	fogbank	60	1..2000^2	lerp	how high the bank reaches over the ground, in metres: a low one leaves the sky overhead clear
 FOGBANK_CHURN	float	fogbank	0.4	0..1	lerp	how uneven the bank is: 0 an even veil, 1 rolling banks with thinner lanes between them
 FOGBANK_GRIT	float	fogbank	0	0..1	lerp	streaks of sand and dust driven along inside the bank: 0 none, a still fog; 1 a howling dust storm
+SKY_CONST_NEAR	float[32]	state	0	-	pick	engine-written: the cosine of how far from its centre each constellation still draws

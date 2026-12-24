@@ -27,13 +27,13 @@ internal static unsafe class SkyEngine
     private const string Group = "sky";
     internal const string PolicyPrefix = Group + ".";
 
-    /// <summary>The CxSky block: <c>vec4 cxSkyV[532]</c> at <see cref="UboSlots.Sky"/>. The self-check holds Rust's
+    /// <summary>The CxSky block: <c>vec4 cxSkyV[540]</c> at <see cref="UboSlots.Sky"/>. The self-check holds Rust's
     /// count and the GLSL's to it.</summary>
-    internal const int BlockFloats = 2128, BlockBytes = BlockFloats * sizeof(float);
+    internal const int BlockFloats = 2160, BlockBytes = BlockFloats * sizeof(float);
 
     /// <summary>The <c>capability</c> name: <c>cx_cap_sky</c>.</summary>
     internal const string CapName = Group;
-    internal const int CapVersion = 1;
+    internal const int CapVersion = 2;
 
     private static readonly string[] Modes = ["auto", "on", "off"];
     private static readonly string[] CloudLevels = ["low", "normal", "high", "photo"];
@@ -194,9 +194,47 @@ internal static unsafe class SkyEngine
         string key = (PolicyPrefix + rest).ToLowerInvariant();
         SyncLooks();
         string? why = Apply(key, value, local: false);
-        if (why == null) return true;
+        if (why == null)
+        {
+            Answer();
+            return true;
+        }
         PolicyRefusals.Add(RefusalKind.Property, key, value, why);
         return false;
+    }
+
+    /// <summary>The device properties a <c>sky.report</c> is answered with. The question's own number goes last, so a
+    /// server that sees it has the rest.</summary>
+    internal const string StateProperty = "cx_sky_state", RefusedProperty = "cx_sky_refused", HeldProperty = "cx_sky_held",
+                          ReportProperty = "cx_sky_report";
+
+    /// <summary>Answer the server's last <c>sky.report</c>, if it has asked. Cold: after a policy line.</summary>
+    private static void Answer()
+    {
+        RustSkyReport r;
+        if (RustHost.cxrs_sky_report(&r) == 0) return;
+        Capabilities.Tell(StateProperty, r.State);
+        Capabilities.Tell(RefusedProperty, r.Refused);
+        Capabilities.Tell(HeldProperty, r.Held);
+        Capabilities.Tell(ReportProperty, r.Asked);
+    }
+
+    /// <summary>What the last drawn sky does to the world: light for the area's ambient, and how far one sees in its bank of
+    /// fog (0: none). Game thread, once per fold; allocates nothing.</summary>
+    internal static void World(out System.Numerics.Vector3 light, out float see)
+    {
+        RustSkyWorld w;
+        RustHost.cxrs_sky_world(&w);
+        light = w.Light;
+        see = w.See;
+    }
+
+    /// <summary>The bank over an area's fog: the range closed in, never opened.</summary>
+    internal static void CloseFog(float see, ref FrameHoist.ViewFog fog)
+    {
+        float* f = stackalloc float[3] { fog.Start, fog.End, fog.Amount };
+        RustHost.cxrs_sky_close_fog(see, f);
+        fog.Start = f[0]; fog.End = f[1]; fog.Amount = f[2];
     }
 
     internal static void Release(string prefix)

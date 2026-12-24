@@ -274,11 +274,11 @@ fn a_shower_counts_its_meteors_the_same_everywhere() {
     ok(&mut e, "sky.clock", r#"{"hour":0,"seconds":600}"#, 0.0);
     ok(&mut e, "sky.meteors", r#"{"rate":30,"radiant":[0,3,4],"light":2,"seed":7}"#, 0.0);
     let m = get(&e, 10.0, "SKY_METEORS");
-    assert!(near(&m, &[305.0, 0.5, 2.0, 7.0], 1e-3), "half a second a meteor since the clock's zero: {m:?}");
+    assert!(near(&m, &[305.0 - 256.0, 0.5, 2.0, 7.0], 1e-3), "half a second a meteor since the clock's zero, in rounds of 256: {m:?}");
     assert!(near(&get(&e, 10.0, "SKY_RADIANT"), &[0.0, 0.6, 0.8, 1.0], 1e-6));
     // thinning out over a minute, the count goes on from where it was, by the rate as it falls
     ok(&mut e, "sky.meteors", r#"{"rate":0,"fade":60}"#, 10.0);
-    let (mut n, mut t) = (305.0f64, 10.0f64);
+    let (mut n, mut t) = (305.0f64 - 256.0, 10.0f64);
     while t < 40.0 {
         n += get(&e, t + 0.005, "SKY_METEORS")[1] as f64 * 0.01;
         t += 0.01;
@@ -360,4 +360,66 @@ fn a_rebuild_half_way_through_an_ease_does_not_show() {
     s.local_apply("sky.tears", r#"{"on":true}"#, 17.0).unwrap();
     s.local_apply("sky.tears", "", 17.0).unwrap();
     assert_eq!(packed(s.engine(), 17.0), was);
+}
+
+/// The FNV-1a of a text, worked out here on its own.
+fn fnv(text: &str) -> i32 {
+    let mut h = 2166136261u64;
+    for b in text.bytes() {
+        h = ((h ^ b as u64) * 16777619) % (1 << 32);
+    }
+    (h % (1 << 31)) as i32
+}
+
+#[test]
+fn a_report_says_what_the_client_holds_and_draws_once_for_each_question() {
+    let mut s = SkySession::new();
+    assert_eq!(s.report(), None);
+    s.server_apply("sky.report", "7", 0.0).unwrap();
+    assert_eq!(s.report(), Some(Report { asked: 7, state: 1, refused: 0, held: fnv("") }));
+    assert_eq!(s.report(), None, "one question, one answer");
+
+    s.server_apply("sky.weather", r#"{"cover":0.5}"#, 0.0).unwrap();
+    s.server_apply("SKY.driver", "server", 0.0).unwrap();
+    s.server_apply("sky.flash", r#"{"power":1}"#, 0.0).unwrap();
+    assert!(s.server_apply("sky.sun", r#"{"dir":[0,0,0]}"#, 0.0).is_err());
+    assert!(s.server_apply("sky.report", "soon", 0.0).is_err());
+    s.server_apply("sky.report", "8", 0.0).unwrap();
+    let held = fnv("sky.driver=server\nsky.weather={\"cover\":0.5}\n");
+    assert_eq!(s.report(), Some(Report { asked: 8, state: 2, refused: 2, held }));
+    // the player's own line changes what they see, not what the server's lines are
+    s.local_apply("sky.weather", r#"{"cover":1}"#, 0.0).unwrap();
+    s.set_mode(MODE_OFF);
+    s.server_apply("sky.report", "9", 0.0).unwrap();
+    assert_eq!(s.report(), Some(Report { asked: 9, state: 3, refused: 0, held }));
+    s.set_mode(MODE_AUTO);
+    s.fail();
+    s.server_apply("sky.report", "10", 0.0).unwrap();
+    assert_eq!(s.report().map(|r| r.state), Some(4));
+}
+
+#[test]
+fn the_world_keeps_what_the_last_drawn_sky_does_to_it_only_while_the_engine_draws() {
+    let mut s = SkySession::new();
+    let mut out = vec![0.0; SKY_FLOATS];
+    s.server_apply("sky.over.f", r#"{"fields":{"FOGBANK":1,"FOGBANK_SEE":80}}"#, 0.0).unwrap();
+    assert!(s.pack_frame(0.0, &mut out));
+    assert_eq!(s.world().see, 0.0, "nothing drives the engine");
+    s.server_apply("sky.driver", "server", 0.0).unwrap();
+    assert!(s.pack_frame(0.0, &mut out));
+    assert_eq!(s.world().see, 80.0);
+    s.set_mode(MODE_OFF);
+    assert_eq!(s.world(), World::default());
+}
+
+#[test]
+fn a_constellation_reaches_past_its_outermost_star_and_never_less_than_the_profile_says() {
+    let mut e = SkyEngine::new();
+    // figure 0 is 36 degrees tall, figure 1 a single star: art space is 36 degrees a unit
+    ok(&mut e, "sky.over.a", r#"{"fields":{"SKY_CONST_COUNT":3,"SKY_CONST_FIGURES":2,"SKY_CONST_CENTRES":[5,0,3,1],
+        "SKY_CONST_STARS":[5,0.5,0,5,-0.7,0,3,1,1]}}"#, 0.0);
+    let near = get(&e, 0.0, "SKY_CONST_NEAR");
+    let out = near[0].acos().to_degrees();
+    assert!(out > 25.2 && out < 28.0, "{out}: the lower star is 25.2 degrees from the centre");
+    assert_eq!(near[1], 0.93);
 }

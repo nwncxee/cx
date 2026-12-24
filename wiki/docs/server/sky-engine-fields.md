@@ -698,5 +698,6 @@ profile that names one is refused.
 | `SKY_TEARS_LIGHT` | 1 | how brightly the Tears shine now, from sky.tears, over the look's TEARS |
 | `SKY_CONST_SPAN` | 64 | for each constellation, the first of its stars in SKY_CONST_STARS and the one after the last |
 | `SKY_CONST_LINE_SPAN` | 64 | for each constellation, the first of its lines in SKY_CONST_LINES and the one after the last |
+| `SKY_CONST_NEAR` | 32 | the cosine of how far from its centre each constellation still draws |
 
-The block holds 525 fields in 532 vec4s (8512 bytes).
+The block holds 526 fields in 540 vec4s (8640 bytes).

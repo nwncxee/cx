@@ -11,7 +11,7 @@
 #error "cx_se_block: define CX_SKY_BINDING (the CxSky binding point) before including it"
 #endif
 
-#define CX_SKY_VEC4S 532
+#define CX_SKY_VEC4S 540
 // Declared through a macro: the dome is hosted as a native sky stage, and the content translator that hosting
 // runs rewrites every uniform declaration in a stage's own text into a material lane (a block it cannot map
 // is dropped, leaving its closing brace). A preprocessor line passes through it as written.
@@ -588,5 +588,8 @@ float SKY_CONST_LINE_SPAN(int i) { return cxSkyV[513 + (i >> 2)][i & 3]; }
 #define FOGBANK_HEIGHT (cxSkyV[531].x)
 #define FOGBANK_CHURN (cxSkyV[531].y)
 #define FOGBANK_GRIT (cxSkyV[531].z)
+
+// state
+float SKY_CONST_NEAR(int i) { return cxSkyV[532 + (i >> 2)][i & 3]; }
 
 #endif

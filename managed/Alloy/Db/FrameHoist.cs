@@ -47,6 +47,10 @@ public struct FrameHoist
     public int PlaceableLights;
     /// <summary>The area's lightning chance (0..100), read off <c>CNWCArea</c> on the game thread.</summary>
     public byte ChanceLightning;
+    /// <summary>What the CX sky does to an outdoor area under it: the light of its aurora and nebulae, linear, for the
+    /// ambient, and how far one sees in its bank of fog, in metres (0: none). Off the sky last drawn, a frame late.</summary>
+    public Vector3 SkyLight;
+    public float SkySee;
 
     /// <summary>Read every term above off the engine, on the GAME thread. Hot (once per frame), allocates
     /// nothing, and every deref is guarded exactly as the engine guards it -- the area pointer is null at the
@@ -58,6 +62,7 @@ public struct FrameHoist
         CNWCArea a = SceneInputs.CurrentArea();
         h.Area = a.Ptr;
         h.HaveArea = !a.IsNull;
+        h.SkyLight = default; h.SkySee = 0f;
         if (a.IsNull)
         {
             h.Interior = false; h.Extent = default; h.Night = false;
@@ -69,6 +74,7 @@ public struct FrameHoist
         else
         {
             h.Interior = (a.Flags & InteriorFlag) != 0;
+            if (!h.Interior) SkyEngine.World(out h.SkyLight, out h.SkySee);
             h.Extent = new Vector2(a.TileWidth * AreaBorder.TileSize, a.TileHeight * AreaBorder.TileSize);
             bool night = a.IsNight != 0;
             h.Night = night;
@@ -109,6 +115,12 @@ public struct FrameHoist
     /// <summary>Resolve <paramref name="scene"/>'s fog, with <paramref name="h"/>'s already-folded area
     /// terms. Game thread: it reads the engine scene shell.</summary>
     internal static void FoldFog(DbId scene, in FrameHoist h, out ViewFog fog)
+    {
+        SelectFog(scene, in h, out fog);
+        if (fog.On && fog.Path == ViewFog.AreaPath && h.SkySee > 0f) SkyEngine.CloseFog(h.SkySee, ref fog);
+    }
+
+    private static void SelectFog(DbId scene, in FrameHoist h, out ViewFog fog)
     {
         fog = default;
         bool valid = SceneDb.Scenes.Valid(scene);
@@ -161,6 +173,10 @@ public struct FrameHoist
         FoldFog(default, in h, out f);
         check.Expect(f.Path == 1 && f.On && f.Start == 30f && f.End == 45f && f.Colour == new Vector3(0.2f, 0.3f, 0.4f),
                      "fog amount 0 still fogs over the area's own range, as the engine's clamped ramp does");
+        h.SkySee = 20f;
+        FoldFog(default, in h, out f);
+        check.Expect(f.On && f.End == 20f && f.Start <= 0f && f.Amount >= 30f, "the sky's bank of fog closes the area's own in");
+        h.SkySee = 0f;
         h.FogAmount = 10;
         h.HaveAreaScene = false;
         FoldFog(default, in h, out f);

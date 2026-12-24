@@ -317,8 +317,8 @@ vec3 Constellations(vec3 ds, SkyPixel px)
     for (int fig = 0; fig < int(SKY_CONST_FIGURES); fig++)
     {
         SkyFigure f = SkyConstFigureAt(fig);
-        if (dot(ds, f.c) < CONST_REACH)
-            continue;   // every figure lies within CONST_REACH of its centre
+        if (dot(ds, f.c) < SKY_CONST_NEAR(fig))
+            continue;
         for (int i = int(SKY_CONST_SPAN(2 * fig)); i < int(SKY_CONST_SPAN(2 * fig + 1)); i++)
         {
             float mag = SKY_CONST_MAG(i), hue = SKY_CONST_HUE(i);
