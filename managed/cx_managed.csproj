@@ -110,6 +110,8 @@
     <EmbeddedResource Include="Alloy/Golden/Fixtures/ArenaOracle.tsv" LogicalName="golden/ArenaOracle" />
     <!-- What the model parser makes of made and damaged models, recorded once (MdlOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/MdlOracle.tsv" LogicalName="golden/MdlOracle" />
+    <!-- What the model store decides over a fixed script of requests, parses, evictions and reloads, recorded once (StoreOracle). -->
+    <EmbeddedResource Include="Alloy/Golden/Fixtures/StoreOracle.tsv" LogicalName="golden/StoreOracle" />
   </ItemGroup>
 
   <!-- The client builds CX is measured against (ClientBuilds): a new client build is a new file here,
