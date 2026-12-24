@@ -26,6 +26,10 @@ public static unsafe partial class SceneDb
         return check.Ok;
     }
 
+    /// <summary>Whether <paramref name="column"/> is one of the three links, which a new object has none of.</summary>
+    private static bool IsPieceLink(string column)
+        => column is nameof(ObjSeamAppendHead) or nameof(ObjSeamAppendNext) or nameof(ObjSeamAppendOwner);
+
     /// <summary>A record with both link columns clear, which is what a folded one starts as.</summary>
     private static DbId PieceSubject()
     {

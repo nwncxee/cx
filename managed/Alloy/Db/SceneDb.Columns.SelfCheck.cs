@@ -1,5 +1,4 @@
 using System;
-using System.Numerics;
 using CX.Framework;
 
 namespace CX.Alloy.Db;
@@ -23,27 +22,7 @@ public static partial class SceneDb
         check.Expect(Throws<IndexOutOfRangeException>(() => _ = PartSlot[MaxParts]) && Throws<IndexOutOfRangeException>(() => _ = PartSlot[-1]),
                      "a column was read past its end");
         check.Expect(Throws<ArgumentOutOfRangeException>(() => PartSlot.AsSpan(MaxParts - 1, 2).Clear()), "a span ran past its column");
-        // a cleared part keeps nothing: no recorded script sees a dead row, so what each column is emptied to is asked here
-        Parts.AllocRange(1, out int p);
-        (DbId some, Vector3 far) = (DbId.Make(3, 1), new Vector3(9f));
-        (PartObj[p], PartRefObj[p], PartNode[p], PartParent[p], PartMesh[p]) = (some, some, 7, 7, 7);
-        (PartEnabled[p], PartMerged[p], PartPltOwn[p], PartKindOf[p]) = (true, true, true, PartKind.Light);
-        (PartPos[p], PartSelfIllum[p], PartBMin[p], PartBMax[p], PartCenter[p], PartRadius[p]) = (far, far, far, far, far, 9f);
-        (PartScale[p], PartRot[p], PartWorld[p]) = (9f, default, default);
-        Span<int> textures = PartTexId.AsSpan(p * 4, 4);
-        textures.Fill(7);
-        PartMtl[p] = new PartMaterial { RenderHint = 7, Render = true, RotateTexture = true };
-        Parts.Empty(p);
-        check.Expect(PartObj[p].IsNull && PartRefObj[p].IsNull && PartNode[p] == 0 && PartParent[p] == -1 && PartMesh[p] == -1,
-                     "a cleared part still names its object, its node or its mesh");
-        check.Expect(!PartEnabled[p] && !PartMerged[p] && !PartPltOwn[p] && PartKindOf[p] == PartKind.Dummy, "a cleared part keeps its kind or a flag");
-        check.Expect(PartPos[p] == default && PartSelfIllum[p] == default && PartBMin[p] == default && PartBMax[p] == default
-                     && PartCenter[p] == default && PartRadius[p] == 0f, "a cleared part keeps its place, its glow or its bounds");
-        check.Expect(PartScale[p] == 1f && PartRot[p] == Quaternion.Identity && PartWorld[p] == Matrix4x4.Identity, "a cleared part has no unit pose");
-        check.Expect(textures.IndexOfAnyExcept(0) < 0 && PartMtl[p] is { RenderHint: 0, Render: false, RotateTexture: false },
-                     "a cleared part keeps a texture or its material");
-        Parts.Seed(p);
-        Parts.FreeRange(p);
+        StartsSelfCheck(check);
         // the audit: a live tile that names a scene which is gone, found once a pass and no longer once it lets go
         (DbId scene, DbId tile) = (Scenes.Alloc(), Tiles.Alloc());
         (DbId was, TileScene[tile.Index]) = (TileScene[tile.Index], scene);
