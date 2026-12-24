@@ -18,12 +18,12 @@ use cx_core::services::inventory::{
     ALL_ASSOCIATES_CAN_INTERACT, BAG_MAX_ITEMS, BAG_PAGES, BAG_ROWS, BARTER_BOX_TAG,
     CAST_SPELL_PROPERTY, EQUIPPED_ITEMS_COUNT, HEAD_SLOT_INDEX, HIT_MASK, INBOUND_INV_EXTERNAL_CHANGE,
     INBOUND_INV_SELECT_PANEL, INVALID_OID, InvItemData, LOOT_COLS, LOOT_MAX_ITEMS, LOOT_MAX_PAGES,
-    LOOT_ROWS, LabelKey, LabelState, MAX_LABEL_LINES, MAX_SEEN, NO_PROPERTY, QUICK_ITEM_PROP,
+    LOOT_ROWS, LabelKey, LabelState, MAX_LABEL_LINES, MAX_SEEN, NO_PROPERTY, PORTRAIT_TAG, QUICK_ITEM_PROP,
     QUICKBAR_BUTTON_COUNT, RADIAL_EQUIPPED, RADIAL_POSSESSED, SIZEOF_HIT_INFO, SLOT_COUNT,
     SLOT_MASKS, STORE_BOX_TAG, TYPE_CREATURE, TYPE_ITEM, VERB_BARTER, VERB_DROP, VERB_NONE,
     VERB_USE, WORLD_GROUND, WORLD_OBJECT, WorldHitData, classify_inbound_inv_packet, drop_cell,
     drop_verb_code, flip_row, gold_target_allowed, label_invalidate, label_observe, label_reset,
-    label_synced, mix_item, pack_item_flags, resolve_worn_ids, settle_worn_head,
+    label_synced, mix_item, pack_item_flags, portrait_verb_code, resolve_worn_ids, settle_worn_head,
 };
 
 use crate::engine::abi::{ResRef, ResRefArg, Vec3, VectorArg};
@@ -34,7 +34,7 @@ use crate::engine::engine_gen::fns::{
     SendPossessFamiliarFn,
 };
 use crate::engine::engine_gen::views::{
-    CAurString, CClientExoApp, CGuiDragSource, CGuiLabel, CGuiMan, CGuiMultiInvbox, CGuiObject,
+    CAurString, CClientExoApp, CCustomCreaturePortrait, CGuiDragSource, CGuiLabel, CGuiMan, CGuiMultiInvbox, CGuiObject,
     CGuiPanel, CHitInfo, CNWBaseItem, CNWCCreature, CNWCItem, CNWCObject, CNWRules,
     CPanelInventory, Gob,
 };
@@ -1998,6 +1998,44 @@ pub fn pick_world(sx: i32, sy: i32) -> WorldHitData {
     r
 }
 
+fn base_item_of(oid: u32) -> i32 {
+    let it = item_ptr(app_ptr(), oid);
+    if it == 0 {
+        -1
+    } else {
+        unsafe { CNWCItem::new(it).base_item() }
+    }
+}
+
+/// The creature item `oid` is used on when dropped on the engine GUI object `gui_obj`, or `INVALID_OID`: the stock
+/// `CGuiInvbox::HandleDropAsSource` takes a potion on a party-bar portrait of the player or of one of their associates.
+/// The master comes from the portrait's panel, so an associate the client holds no creature for still counts.
+pub fn portrait_target(gui_obj: isize, oid: u32) -> u32 {
+    if gui_obj == 0
+        || !builds::require_classes(&["CCustomCreaturePortrait", "CPanelPartyMember"])
+        || unsafe { CGuiObject::new(gui_obj).get_gui_obj_type() } != PORTRAIT_TAG
+    {
+        return INVALID_OID;
+    }
+    let portrait = CCustomCreaturePortrait::new(gui_obj);
+    let creature = unsafe { portrait.creature_id() };
+    let pid = player_id();
+    if pid == INVALID_OID || creature == INVALID_OID {
+        return INVALID_OID;
+    }
+    let panel = unsafe { portrait.member_panel() };
+    let (associate_type, master) = if panel.is_null() {
+        (0, INVALID_OID)
+    } else {
+        unsafe { (panel.associate_type(), panel.master_id()) }
+    };
+    if portrait_verb_code(creature, pid, associate_type, master, base_item_of(oid)) == VERB_USE {
+        creature
+    } else {
+        INVALID_OID
+    }
+}
+
 /// Returns `VERB_NONE` (0), `VERB_DROP` (1), `VERB_USE` (2), or `VERB_BARTER` (3).
 pub fn drop_verb(oid: u32, not_backpack: bool, w: &WorldHitData) -> u8 {
     if w.kind == WORLD_GROUND {
@@ -2013,14 +2051,7 @@ pub fn drop_verb(oid: u32, not_backpack: bool, w: &WorldHitData) -> u8 {
         || (cre != 0
             && unsafe { CNWCCreature::new(cre).is_associate() } != 0
             && unsafe { CNWCCreature::new(cre).master_id() } == pid);
-    let app = app_ptr();
-    let it = item_ptr(app, oid);
-    let base_id = if it == 0 {
-        -1
-    } else {
-        unsafe { CNWCItem::new(it).base_item() }
-    };
-    drop_verb_code(w.kind, w.obj_type, is_mine, is_self, not_backpack, base_id)
+    drop_verb_code(w.kind, w.obj_type, is_mine, is_self, not_backpack, base_item_of(oid))
 }
 
 pub fn quick_button_at(sx: i32, sy: i32, out_slot: &mut i32) -> isize {

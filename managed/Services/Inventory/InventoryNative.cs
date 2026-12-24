@@ -295,6 +295,16 @@ internal static unsafe class InventoryNative
 
     public static IntPtr GuiObjectAt(int sx, int sy, out int tag) => RustHost.InvGuiObjectAt(sx, sy, out tag);
 
+    /// <summary>Does item <paramref name="oid"/>, dropped on the engine GUI object <paramref name="gui"/>, get used on a creature? True
+    /// for a potion on the party-bar portrait of the player or one of their associates, with that creature as the target.</summary>
+    public static bool PortraitTarget(IntPtr gui, uint oid, out WorldHit w)
+    {
+        uint target = RustHost.InvPortraitTarget(gui, oid);
+        bool takes = target != InventoryModel.Invalid;
+        w = takes ? new WorldHit(WorldKind.Object, target, HitCreature, default) : default;
+        return takes;
+    }
+
     public static void Offer(IntPtr box, uint oid) => RustHost.InvOffer(box, oid);
 
     public static (uint Oid, int W, int H) StoreDrag()

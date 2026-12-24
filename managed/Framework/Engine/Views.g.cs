@@ -1377,6 +1377,19 @@ public readonly unsafe partial struct CCompositeIcon(IntPtr ptr)
     public Span<byte> Resref3 { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.CompositeIconResRef3), 17); }
 }
 
+/// <summary>Typed view of an engine <c>CCustomCreaturePortrait*</c>.</summary>
+public readonly unsafe partial struct CCustomCreaturePortrait(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.PortraitCreatureId"/>
+    public ref uint CreatureId => ref *(uint*)(Ptr + EngineLayout.PortraitCreatureId);
+    /// <inheritdoc cref="EngineLayout.PortraitMemberPanel"/>
+    public ref CPanelPartyMember MemberPanel => ref *(CPanelPartyMember*)(Ptr + EngineLayout.PortraitMemberPanel);
+}
+
 /// <summary>Typed view of an engine <c>CExoAliasList*</c>.</summary>
 public readonly unsafe partial struct CExoAliasList(IntPtr ptr)
 {
@@ -3645,6 +3658,8 @@ public readonly unsafe partial struct CPanelPartyMember(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.PartyMemberAreaId"/>
     public ref uint AreaId => ref *(uint*)(Ptr + EngineLayout.PartyMemberAreaId);
+    /// <inheritdoc cref="EngineLayout.PartyMemberAssociateType"/>
+    public ref int AssociateType => ref *(int*)(Ptr + EngineLayout.PartyMemberAssociateType);
     /// <inheritdoc cref="EngineLayout.PartyMemberHp"/>
     public ref int Hp => ref *(int*)(Ptr + EngineLayout.PartyMemberHp);
     /// <inheritdoc cref="EngineLayout.PartyMemberMasterId"/>

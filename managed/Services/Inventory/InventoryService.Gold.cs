@@ -128,7 +128,7 @@ public sealed unsafe partial class InventoryService
 
     /// <summary>An item dragged out of the window, released at the action's screen point: over another CX window, or the CX
     /// bar away from its buttons, nothing; over a quickbar button it is assigned there (route <c>inventory.quickbar</c>, the slot 0-35 in the amount field; allowed from backpack, worn slots and open item bags, refused from non-item containers); over the player's side of a trade it is offered (<c>inventory.offer</c>); over a store it is
-    /// sold, ghosted until the server takes it; in the world the stock drop rules (<see cref="InventoryNative.DropVerb"/>) pick drop / use / barter.</summary>
+    /// sold, ghosted until the server takes it; a potion over the party-bar portrait of the player or their associate is used on them; in the world the stock drop rules (<see cref="InventoryNative.DropVerb"/>) pick drop / use / barter.</summary>
     private static void DropInWorld(InvAction a)
     {
         Window? over = UiHost.HitTest(a.X, a.Y);
@@ -160,8 +160,12 @@ public sealed unsafe partial class InventoryService
             return;
         }
         if (!InventoryKnobs.DragDrop.V) return;
-        WorldHit w = InventoryNative.PickWorld(a.X, a.Y);
-        string? verb = InventoryNative.DropVerb(a.Oid, a.Mask != 0 || a.Other != 0, w);
+        string? verb = "use";
+        if (!InventoryNative.PortraitTarget(box, a.Oid, out WorldHit w))
+        {
+            w = InventoryNative.PickWorld(a.X, a.Y);
+            verb = InventoryNative.DropVerb(a.Oid, a.Mask != 0 || a.Other != 0, w);
+        }
         if (verb == null) return;
         if (!Routed("inventory." + verb, a.Oid, a.Mask, 0, w)) return;
         InventoryNative.DropOn(verb, a.Oid, w);

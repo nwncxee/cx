@@ -63,10 +63,22 @@ public static unsafe partial class EngineLayout
     /// <summary>CPanelPartyMember -&gt; associate master object id (<c>0x7f000000</c> for non-associates), read by
     /// <c>CPanelPartyMember::GetMapPinControl</c> to distinguish own associates (green) from party members (red).</summary>
     public static readonly int PartyMemberMasterId = Field<uint>("CPanelPartyMember", "masterId");
+    /// <summary>CPanelPartyMember -&gt; associate type (<c>int</c>), 0 for a party member who is nobody's associate. Written with
+    /// the master by <c>CPanelPartyBar::SetMemberMaster</c>; <c>CGuiInvbox::HandleDropAsSource</c> (Linux nm @0x690990, Windows
+    /// rva 0x8813d0) tests both before it uses a potion dropped on the member's portrait.</summary>
+    public static readonly int PartyMemberAssociateType = Field<int>("CPanelPartyMember", "associateType");
     /// <summary>CPanelPartyMember -&gt; area object id the party member currently occupies, updated by
     /// <c>HandleServerToPlayerParty</c> and compared in <c>CPanelAreaMap::Update</c>.</summary>
     public static readonly int PartyMemberAreaId = Field<uint>("CPanelPartyMember", "areaId");
     /// <summary>CPanelPartyMember -&gt; world position (<c>Vector3</c>) synced from the server even beyond
     /// client perception distance, read by <c>CPanelAreaMap::Update</c>.</summary>
     public static readonly int PartyMemberPos = Field<System.Numerics.Vector3>("CPanelPartyMember", "pos");
+
+    // ---- CCustomCreaturePortrait ----
+    /// <summary>CCustomCreaturePortrait -&gt; object id of the creature it shows, the target
+    /// <c>CGuiInvbox::HandleDropAsSource</c> (Linux nm @0x690990, Windows rva 0x8813d0) sends for a potion dropped on it.</summary>
+    public static readonly int PortraitCreatureId = Field<uint>("CCustomCreaturePortrait", "creatureId");
+    /// <summary>CCustomCreaturePortrait -&gt; the <c>CPanelPartyMember*</c> it is embedded in, null for the player's own portrait
+    /// on the party bar. Read by the same drop handler on both builds.</summary>
+    public static readonly int PortraitMemberPanel = Field<CX.Engine.CPanelPartyMember>("CCustomCreaturePortrait", "memberPanel");
 }

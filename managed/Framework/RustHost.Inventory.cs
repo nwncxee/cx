@@ -557,6 +557,9 @@ public static unsafe partial class RustHost
     private static extern nint cxrs_inv_gui_object_at(int sx, int sy, int* outTag);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_inv_portrait_target(nint guiObj, uint oid);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_inv_offer(nint boxPtr, uint oid);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -745,6 +748,8 @@ public static unsafe partial class RustHost
         tag = t;
         return obj;
     }
+
+    internal static uint InvPortraitTarget(nint guiObj, uint oid) => cxrs_inv_portrait_target(guiObj, oid);
 
     internal static void InvOffer(nint boxPtr, uint oid) => cxrs_inv_offer(boxPtr, oid);
 
