@@ -368,12 +368,14 @@ unsafe fn map_scene_view_owner(
         return direct;
     }
     // Follow CAurBehaviorSubwindow -> target Gob -> parent Scene (up to 4 hops for nested viewports).
-    let has_beh_layout = builds::offset(LayoutId::SeamCameraGobSub) >= 0
-        && builds::offset(LayoutId::GobAttach) >= 0
-        && builds::offset(LayoutId::BehaviorTarget) >= 0
-        && builds::offset(LayoutId::BehaviorControlSlot) >= 0
-        && builds::offset(LayoutId::GobScene) >= 0;
-    if has_beh_layout {
+    // Only that class is known to keep a Gob in the target field, so without its Control to compare, follow none.
+    let can_follow = subwindow_control_fn != 0
+        && builds::has_offset(LayoutId::SeamCameraGobSub)
+        && builds::has_offset(LayoutId::GobAttach)
+        && builds::has_offset(LayoutId::BehaviorTarget)
+        && builds::has_offset(LayoutId::BehaviorControlSlot)
+        && builds::has_offset(LayoutId::GobScene);
+    if can_follow {
         let mut cur_sv = sv;
         for _ in 0..4 {
             let cam_ptr = unsafe { CSceneView::new(cur_sv).camera() };
@@ -385,7 +387,7 @@ unsafe fn map_scene_view_owner(
             if beh.is_null() {
                 break;
             }
-            if subwindow_control_fn != 0 && unsafe { beh.control_fn() } != subwindow_control_fn {
+            if unsafe { beh.control_fn() } != subwindow_control_fn {
                 break;
             }
             let target = unsafe { beh.target() };
