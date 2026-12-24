@@ -252,8 +252,9 @@ mod tests {
     #[test]
     fn a_seeded_row_starts_as_declared_and_no_neighbour_moves() {
         let table = SceneTable::Lights;
-        let mut own: Vec<Vec<u8>> = [4, 16, 4, 64, 1, 12].iter().map(|n| alloc::vec![7; n * 3]).collect();
-        let at: Vec<*mut u8> = own.iter_mut().map(|c| c.as_mut_ptr()).collect();
+        // columns are aligned for the words the table writes, so these are made of words and not of bytes
+        let mut words: Vec<Vec<u32>> = [4usize, 16, 4, 64, 1, 12].iter().map(|n| alloc::vec![0x0707_0707; (n * 3).div_ceil(4)]).collect();
+        let at: Vec<*mut u8> = words.iter_mut().map(|c| c.as_mut_ptr().cast()).collect();
         let named = |name: &str| COLUMNS.iter().find(|c| c.name == name).expect(name);
         let start = |k: usize, name: &str| match named(name).fresh {
             Fresh::Seed(fill) | Fresh::Empty(fill) => Start::new(named(name), at[k], fill),
@@ -271,6 +272,8 @@ mod tests {
             (*t).seed(usize::MAX);
             drop(Box::from_raw(t));
         }
+        let bytes = |(w, n): (&Vec<u32>, usize)| w.iter().flat_map(|w| w.to_ne_bytes()).take(n * 3).collect::<Vec<u8>>();
+        let own: Vec<Vec<u8>> = words.iter().zip([4, 16, 4, 64, 1, 12]).map(bytes).collect();
         let floats = |k: usize| own[k].chunks_exact(4).map(|b| f32::from_ne_bytes([b[0], b[1], b[2], b[3]])).collect::<Vec<_>>();
         assert_eq!(own[0], [7, 7, 7, 7, 255, 255, 255, 255, 7, 7, 7, 7]);
         assert_eq!(own[4], [7, 1, 7]);
