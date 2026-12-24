@@ -173,17 +173,6 @@ pub const fn part_tree_lod_tree_tag(k: usize, end0: usize, end1: usize) -> u8 {
     }
 }
 
-/// Overflow-free `SceneDb.LodHidden(tree, shown)` predicate (avoids `u8` wrap when `shown == 255`).
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(hidden =>
-    ensures
-        tree == 0u8 ==> !hidden,
-        hidden == (tree != 0u8 && (tree as int) != (shown as int) + 1),
-))]
-pub const fn part_tree_lod_hidden(tree: u8, shown: u8) -> bool {
-    tree != 0 && (tree as u16) != (shown as u16) + 1
-}
-
 /// Safe bucket index (`0..8`) for `DbAnim._byMode[mode & 7]`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(b =>
@@ -262,8 +251,8 @@ pub fn xform_graft_root(
 
 #[cfg(verus_keep_ghost)]
 verus! {
-    /// Proves `part_tree_is_under`, `part_tree_subtree_enabled`, `part_tree_merge_can_add`,
-    /// and `part_tree_lod_hidden` enforce bounded traversal and overflow-free merge limits.
+    /// Proves `part_tree_is_under`, `part_tree_subtree_enabled` and `part_tree_merge_can_add`
+    /// enforce bounded traversal and overflow-free merge limits.
     pub fn prove_part_tree_bounded_walk_and_merge() {
         let m0 = part_tree_merge_can_add(65_000, 534);
         let m1 = part_tree_merge_can_add(65_000, 535);
@@ -271,13 +260,10 @@ verus! {
         let m3 = part_tree_merge_can_add(10, 0);
         assert(m0 && !m1 && !m2 && !m3);
 
-        let h0 = part_tree_lod_hidden(0, 255);
-        let h1 = part_tree_lod_hidden(1, 255);
-        let h2 = part_tree_lod_hidden(2, 1);
         let t0 = part_tree_lod_tree_tag(0, 5, 10);
         let t1 = part_tree_lod_tree_tag(5, 5, 10);
         let t2 = part_tree_lod_tree_tag(10, 5, 10);
-        assert(!h0 && h1 && !h2 && t0 == 1u8 && t1 == 2u8 && t2 == 3u8);
+        assert(t0 == 1u8 && t1 == 2u8 && t2 == 3u8);
         assert(PART_MAX_HOPS == 64usize);
     }
 }
