@@ -43,4 +43,12 @@ internal static unsafe partial class LightmapBake
         }
         return q;
     }
+
+    /// <summary>The rects queued on pages a waiting pool has no room for: no work of the bake's own is left on them, and
+    /// their surfaces keep the real-time loop until the pool grows.</summary>
+    private static int WaitingRects => _vkb.PoolWaits ? Queued().Past : 0;
+
+    /// <summary>Every rect that has room is packed and baked; one that waits for a page (<see cref="WaitingRects"/>) holds
+    /// nothing up.</summary>
+    private static bool AllBaked => _toPack.Count == 0 && _bakePage < 0 && _pending == WaitingRects;
 }

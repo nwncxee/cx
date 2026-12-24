@@ -100,9 +100,13 @@ internal static unsafe partial class LightmapBake
 
     private static bool RestorePacker(NativePacker snap) => cxrs_lm_packer_restore(_packer, &snap) != 0;
 
-    private static void ExportPacker(out byte[] pageClass, out int[] shelfX, out int[] shelfY, out int[] shelfH, out int packPage, out int finePage)
+    /// <summary>The packing as a plan keeps it: its first <paramref name="pages"/> pages, any after them empty.</summary>
+    private static void ExportPacker(int pages, out byte[] pageClass, out int[] shelfX, out int[] shelfY, out int[] shelfH, out int packPage, out int finePage)
     {
+        NativePacker live = SnapshotPacker();
+        for (int p = Math.Max(pages, 0); p < MaxPages; p++) if (live.PageClass[p] != 0) cxrs_lm_packer_evict_page(_packer, p);
         NativePacker snap = SnapshotPacker();
+        RestorePacker(live);
         pageClass = new byte[MaxPages];
         shelfX = new int[MaxPages];
         shelfY = new int[MaxPages];

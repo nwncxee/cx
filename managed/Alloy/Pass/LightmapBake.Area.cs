@@ -176,6 +176,8 @@ internal static unsafe partial class LightmapBake
     {
         public int Next, Row;
         public bool Done;
+        /// <summary>The plan this visit wrote lacks the rects that waited for room for their page.</summary>
+        public bool Short;
     }
     private static AreaUploadState _areaUp = new();
     /// <summary>The page blobs this area's rects live in: what the plan named plus every union this visit
@@ -495,13 +497,17 @@ internal static unsafe partial class LightmapBake
     private const int AreaCalmFrames = 120;
     private static int _areaCalmFrom;
 
+    /// <summary>This visit's plan is written, and is the best it can be: one written short is written again when the
+    /// rects it lacks have their page.</summary>
+    private static bool AreaSettled => _areaWritten && (!_areaUp.Short || WaitingRects > 0);
+
     /// <summary>Everything <see cref="AreaWrite"/> would refuse a plan for, as a silent predicate: the frame
     /// driver asks it every frame, so a refusal here must not log. An adopted plan whose static set drifted on load
     /// is allowed to overwrite the stale disk cache once all re-keyed rects have finished baking and the area has
     /// been calm for <see cref="AreaCalmFrames"/>.</summary>
     private static bool AreaWriteReady
-        => _areaKey != 0 && !_areaWritten && Enabled && SetHash != 0 && _closed && !_edgePending
-        && (!_areaAdopted || _areaSetOk || _areaDrift > 0) && _rectN > 0 && _pending == 0 && _toPack.Count == 0 && _bakePage < 0
+        => _areaKey != 0 && !AreaSettled && Enabled && SetHash != 0 && _closed && !_edgePending
+        && (!_areaAdopted || _areaSetOk || _areaDrift > 0) && _rectN > 0 && AllBaked && (WaitingRects == 0 || _landed > 0)
         && _refused + _pastCap == 0 && _bakeSkips == 0 && MeshChart.InFlight == 0;
 
     /// <summary>Once a frame: drive the page readbacks a pending plan is waiting on, or -- for a visit no hold
@@ -597,6 +603,8 @@ internal static unsafe partial class LightmapBake
             _log?.Always($"LightmapBake: the area bake cache for {plan.Key:x16} is written SHORT -- {lost} page(s) went without a readback (the area ended first, "
                        + "or the card refused one), so their rects carry no union and the next visit probes them one by one");
         }
+        // a plan written short is written again, and these blobs hold its pages still
+        if (_areaUp.Short) { _areaUnions.Clear(); _areaUnions.AddRange(plan.Unions); }
         _cache.SaveArea(plan);
         _log?.Info($"LightmapBake: area bake cache {plan.Key:x16} written -- {plan.Rects.Length} rects on {plan.Layers} pages over {plan.Unions.Length} page blob(s)"
                  + $" ({_areaSnapUnions.Count} read back whole), static set {plan.SetHash:x16}");
@@ -629,25 +637,34 @@ internal static unsafe partial class LightmapBake
     /// (<see cref="AreaSnap"/>), so every rect the plan places is inside a union laid out where it places it.</summary>
     private static void AreaWrite(bool complete)
     {
-        if (_areaKey == 0 || _areaWritten || !Enabled || SetHash == 0) return;
+        if (_areaKey == 0 || AreaSettled || !Enabled || SetHash == 0 || _areaPlanOut != null) return;
+        int waiting = WaitingRects;
         string? no = !complete ? "the hold released before the bake was in"
                    : !_closed ? "the static set never closed on a walk"
                    : _areaAdopted && !_areaSetOk && _areaDrift == 0 ? "the adopted set has not been confirmed yet"
                    : _rectN == 0 ? "the area placed no rect"
                    : _refused + _pastCap > 0 ? $"{_refused + _pastCap} rect(s) were refused or past the page cap"
-                   : _pending > 0 || _toPack.Count > 0 || _bakePage >= 0 ? (_areaAdopted && !_areaSetOk ? "the adopted set drifted, so the area is still re-keying" : "rects are still pending")
-                   : _bakeSkips > 0 ? $"{_bakeSkips} bake step(s) were skipped" : null;
+                   : !AllBaked ? (_areaAdopted && !_areaSetOk ? "the adopted set drifted, so the area is still re-keying" : "rects are still pending")
+                   : _bakeSkips > 0 ? $"{_bakeSkips} bake step(s) were skipped"
+                   : waiting > 0 && _landed == 0 ? "the page pool has room for no page" : null;
         if (no != null) { _log?.Info($"LightmapBake: the area bake cache for {_areaKey:x16} is NOT written -- {no}"); return; }
-        ExportPacker(out byte[] pageClass, out int[] shelfX, out int[] shelfY, out int[] shelfH, out int packPage, out int finePage);
+        // the pages the pool has no room for go out empty and the rects waiting on them are left out: the next visit
+        // enrols those as newcomers, where a plan with their room taken and nothing in it would leave holes
+        int pages = waiting > 0 ? Math.Min(PagesUsed, Layers) : PagesUsed;
+        long placed = _placedArea;
+        if (waiting > 0)
+            for (int ri = 0; ri < _rectN; ri++) if (_rects[ri].State == RState.Queued && _rects[ri].Page >= Layers) placed -= Area(_rects[ri]);
+        ExportPacker(pages, out byte[] pageClass, out int[] shelfX, out int[] shelfY, out int[] shelfH, out int packPage, out int finePage);
         var plan = new LightmapAreaPlan
         {
             Key = _areaKey, Settings = AreaSettingsHash(), SetHash = SetHash,
             SetPosR = new Vector4[_setN], SetCol = new Vector3[_setN],
-            Layers = PagesUsed, AreaHalve = _areaHalve, PackPage = packPage, FinePage = finePage, PlacedArea = _placedArea,
+            Layers = pages, AreaHalve = _areaHalve, PackPage = packPage, FinePage = finePage, PlacedArea = placed,
             PageClass = pageClass, ShelfX = shelfX, ShelfY = shelfY, ShelfH = shelfH,
             Unions = _areaUnions.ToArray(),
         };
-        _areaWritten = true;
+        _areaWritten = true; _areaUp.Short = waiting > 0;
+        if (waiting > 0) _log?.Info($"LightmapBake: the area bake cache for {_areaKey:x16} goes out without {waiting} rect(s) that wait for room for their page; it is written again once they are baked");
         Array.Copy(_setPosR, plan.SetPosR, _setN); Array.Copy(_setCol, plan.SetCol, _setN);
         int n = 0;
         for (int ri = 0; ri < _rectN; ri++) if (_rects[ri].State == RState.Landed && _rects[ri].Page >= 0) n++;
@@ -685,7 +702,7 @@ internal static unsafe partial class LightmapBake
             AreaPlanOut(0);
             return;
         }
-        _log?.Info($"LightmapBake: area bake cache {_areaKey:x16} holds {n} rects on {PagesUsed} pages; {want} page(s) ({snap >> 20} MiB) are read back whole "
+        _log?.Info($"LightmapBake: area bake cache {_areaKey:x16} holds {n} rects on {pages} pages; {want} page(s) ({snap >> 20} MiB) are read back whole "
                  + "before it goes out -- their rects landed from another packing's blobs, which cannot be uploaded whole");
     }
 
