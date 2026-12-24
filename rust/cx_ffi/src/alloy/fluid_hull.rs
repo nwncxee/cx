@@ -139,7 +139,11 @@ mod tests {
         ];
         let id: [f32; 16] =
             [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
-        let sea = WaterSliceBand { min_x: -9.0, max_x: 19.0, min_y: -9.0, max_y: 19.0, water_z: 0.0 };
+        // Miri makes the same calls over a sea too low to float the box: finding a boat is safe code, and a minute and a
+        // half of it interpreted
+        let floats = !cfg!(miri);
+        let water_z = if floats { 0.0 } else { -9.0 };
+        let sea = WaterSliceBand { min_x: -9.0, max_x: 19.0, min_y: -9.0, max_y: 19.0, water_z };
         let mut map = vec![0u8; 64 * 64 * 2];
         let mut walls = vec![0u8; 32 * 32];
         let (ml, wl) = (map.len() as u32, walls.len() as u32);
@@ -157,16 +161,18 @@ mod tests {
             assert_eq!(cxrs_fluid_hulls_add_mesh(s, null(), 3, 8, i.as_ptr(), 30, id.as_ptr()), 0);
             assert_eq!(cxrs_fluid_hulls_add_mesh(s, v.as_ptr(), 3, 8, i.as_ptr(), 30, null()), 0);
             assert_eq!(cxrs_fluid_hulls_add_mesh(s, v.as_ptr(), 3, 8, i.as_ptr(), 30, id.as_ptr()), 1);
-            assert_eq!(cxrs_fluid_hulls_commit(s, 1, 1, 0), 1);
+            assert_eq!(cxrs_fluid_hulls_commit(s, 1, 1, 0), u8::from(floats));
             assert_eq!(cxrs_fluid_hulls_begin_object(s, 1, 1), 1);
             let w = walls.as_mut_ptr();
             assert_eq!(cxrs_fluid_hulls_compose(s, 0.0, 0.0, 8.0, 64, null_mut(), ml, 32, w, wl), 0);
             assert_eq!(cxrs_fluid_hulls_compose(s, 0.0, 0.0, 8.0, 64, map.as_mut_ptr(), 9, 32, w, wl), 0);
-            assert_eq!(cxrs_fluid_hulls_compose(s, 0.0, 0.0, 8.0, 64, map.as_mut_ptr(), ml, 32, w, wl), 1);
+            assert_eq!(cxrs_fluid_hulls_compose(s, 0.0, 0.0, 8.0, 64, map.as_mut_ptr(), ml, 32, w, wl), u32::from(floats));
             cxrs_fluid_hulls_clear(s);
             cxrs_fluid_hulls_free(s);
         }
-        assert!(map[(32 * 64 + 32) * 2] > 200);
-        assert_eq!(walls[16 * 32 + 16], 1);
+        if floats {
+            assert!(map[(32 * 64 + 32) * 2] > 200);
+            assert_eq!(walls[16 * 32 + 16], 1);
+        }
     }
 }

@@ -90,7 +90,8 @@ fn a_modules_refusal_crosses() {
 #[test]
 fn texts_cross_by_slot() {
     let mut out = P16GlslBuf::default();
-    assert_eq!(unsafe { cxrs_prog_slot_text(POST_STACK, 2, PLAIN, null(), 0, &mut out) }, 1);
+    // a slot with a short text: Miri interprets the building of it
+    assert_eq!(unsafe { cxrs_prog_slot_text(cx_alloy::PASS_SSR, 3, PLAIN, null(), 0, &mut out) }, 1);
     assert!(taken(out).len() > 500);
     let clash = "uniform sampler2D uSrc;\nuniform sampler2D uHdr;\n";
     assert_eq!(unsafe { cxrs_prog_shared_unit(clash.as_ptr(), clash.len(), &mut out) }, 1);

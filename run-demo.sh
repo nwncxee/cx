@@ -40,8 +40,9 @@ LOG="$(logs_of "$DEMOHOME")/cx.log"
 STUB="$DEMOHOME/nwmain-demo"
 bash tools/stub-host.sh "$STUB" || exit 1
 
-# Prepare all four isolated stub-host homes up front, then boot them one at a time: each host runs the whole
-# suite with its GPU goldens, and four at once starve a desktop of memory and VRAM. Each home has its own HOME/XDG_DATA_HOME.
+# Prepare three isolated stub-host homes up front, then boot them one at a time: two of the hosts run the whole suite
+# with its GPU goldens, and more than one at once starves a desktop of memory and VRAM. A CI runner has no GPU and nothing
+# else to do, so those two run side by side there. Each home has its own HOME/XDG_DATA_HOME.
 
 # 1. Clean demo home: runs every SelfCheck suite in the staged NativeAOT image.
 rm -rf "$DEMOHOME/.local"
@@ -53,20 +54,14 @@ rm -rf "$ROTHOME"; mkdir -p "$ROTHOME"
 cp "$(readlink -f "$(command -v sh)")" "$ROTHOME/nwmain-rot"
 ROTLOG="$(logs_of "$ROTHOME")/cx.log"
 
-# 3. Old general.logs=0: the launch must still write cx.log and rotate the last launch into cx.1.log.
-OFFHOME="$DEMO_ROOT/logs-off"
-rm -rf "$OFFHOME"; mkdir -p "$OFFHOME/.local/share/Neverwinter Nights"
-echo "general.logs=0" > "$OFFHOME/.local/share/Neverwinter Nights/cx.cfg"
-OFFLOGS="$(logs_of "$OFFHOME")"
-mkdir -p "$OFFLOGS"
-echo "the last launch" > "$OFFLOGS/cx.log"
-
-# 4. Populated cx.cfg: every self-check passes under SelfCheckGuard and cx.cfg survives unchanged.
+# 3. Populated cx.cfg from an old version: every self-check passes under SelfCheckGuard and cx.cfg survives unchanged. Its
+# general.logs=0 is retired: the launch must still write cx.log and rotate the last launch into cx.1.log.
 CFGHOME="$DEMO_ROOT/cfg"
 rm -rf "$CFGHOME"; mkdir -p "$CFGHOME/.local/share/Neverwinter Nights"
 CFGFILE="$CFGHOME/.local/share/Neverwinter Nights/cx.cfg"
 cat > "$CFGFILE" <<'EOF'
 # player settings
+general.logs=0
 actioncam.migrated=1
 chat.w0.h=300
 chat.w0.t0.label=All
@@ -92,13 +87,25 @@ interact.lootkey=H
 radial.p0=custom_pin
 EOF
 cp "$CFGFILE" "$CFGHOME/cx.cfg.before"
-CFGLOG="$(logs_of "$CFGHOME")/cx.log"
+CFGLOGS="$(logs_of "$CFGHOME")"
+CFGLOG="$CFGLOGS/cx.log"
+mkdir -p "$CFGLOGS"
+echo "the last launch" > "$CFGLOG"
 
-echo ">> launching the demo hosts with the extender preloaded (4 cases, one at a time: each host boots the whole suite, and four at once starve the box)..."
-HOME="$DEMOHOME" XDG_DATA_HOME="$DEMOHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null
-HOME="$ROTHOME" XDG_DATA_HOME="$ROTHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$ROTHOME/nwmain-rot" -c true >/dev/null
-HOME="$OFFHOME" XDG_DATA_HOME="$OFFHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null
-HOME="$CFGHOME" XDG_DATA_HOME="$CFGHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null
+boot() { # <home> <host> [args]...
+  home=$1; shift
+  HOME="$home" XDG_DATA_HOME="$home/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$@" >/dev/null
+}
+echo ">> launching the demo hosts with the extender preloaded (3 cases)..."
+boot "$ROTHOME" "$ROTHOME/nwmain-rot" -c true
+if [ -n "${CI:-}" ]; then
+  boot "$DEMOHOME" "$STUB" & demo=$!
+  boot "$CFGHOME" "$STUB"
+  wait "$demo"
+else
+  boot "$DEMOHOME" "$STUB"
+  boot "$CFGHOME" "$STUB"
+fi
 
 mkdir -p "$PWD/build/demo"
 SAVED_LOG="$PWD/build/demo/cx.log"
@@ -123,8 +130,8 @@ fi
 echo ">> rot: extender stood down whole, nothing discovered."
 
 echo
-if [ "$(cat "$OFFLOGS/cx.1.log" 2>/dev/null)" != "the last launch" ] || grep -q 'the last launch' "$OFFLOGS/cx.log" || ! grep -q 'KnobFile.SelfCheck: passed' "$OFFLOGS/cx.log"; then
-  echo ">> FAIL: with an old general.logs=0, a launch did not write cx.log and rotate the last one into cx.1.log ($OFFLOGS)"; exit 1
+if [ "$(cat "$CFGLOGS/cx.1.log" 2>/dev/null)" != "the last launch" ] || grep -q 'the last launch' "$CFGLOG" || ! grep -q 'KnobFile.SelfCheck: passed' "$CFGLOG"; then
+  echo ">> FAIL: with an old general.logs=0, a launch did not write cx.log and rotate the last one into cx.1.log ($CFGLOGS)"; exit 1
 fi
 echo ">> old general.logs=0: the launch wrote cx.log and rotated the last one."
 

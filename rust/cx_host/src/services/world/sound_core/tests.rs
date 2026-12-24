@@ -586,7 +586,7 @@ mod cases {
     fn a_stopped_voice_keeps_its_tail_and_a_replay_starts_clean() {
         let _u = up();
         reflections(2);
-        start(48000, 1);
+        start(8 * FRAME, 1);
         frame();
         {
             let mut g = CORE.lock();

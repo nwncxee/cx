@@ -105,6 +105,7 @@ fn both_stages_are_compiled_whatever_the_first_ones_fate() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "safe code, and half a minute of it interpreted")]
 fn every_slot_has_a_program_and_no_other_does() {
     let slots = |pass| (0..300).filter(|&s| find(pass, s).is_some()).count();
     let want = [
@@ -171,6 +172,7 @@ fn nothing_loads_without_a_device_or_off_the_games_thread() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "safe code, and a quarter of a minute of it interpreted")]
 fn a_weighted_pass_is_made_of_the_text_its_program_took() {
     let _g = as_game();
     let (dev, opts, with) = (FakeDevice::new(0x51), DeviceOpts::default(), Picky::default());
