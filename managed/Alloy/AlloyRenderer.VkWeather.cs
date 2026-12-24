@@ -307,15 +307,17 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The splash program's slot in <see cref="VkWxState"/>, past rain's and snow's.</summary>
     private const int VkSplashProg = 2;
 
-    /// <summary>The per-crown splash compute pre-pass and its SSBO, made once per device; if refused, splash rendering
+    /// <summary>The per-crown splash compute pre-pass and its SSBO, the program made again on a
+    /// shader reload and the buffer once per device; if refused, splash rendering
     /// falls back to the per-vertex path (re-enabling G3 standing water if needed).</summary>
     private static bool VkSplashPreEnsure(VkBackend vk, VkWxState s, ExtenderLog log)
     {
         if (s.SplashPreTried) return s.SplashPre != null;
         s.SplashPreTried = true;
         s.SplashPre = VkDefOwned(vk, ProgOwned.SplashPre);
-        s.SplashBuf = vk.CreateBuffer(new BufferDesc((long)Weather.MaxSplashCrowns * 6 * 16, BufferUse.Storage,
-                                                     MemoryKind.Device, "vk splash crowns"));
+        if (s.SplashBuf.IsNull)
+            s.SplashBuf = vk.CreateBuffer(new BufferDesc((long)Weather.MaxSplashCrowns * 6 * 16, BufferUse.Storage,
+                                                         MemoryKind.Device, "vk splash crowns"));
         if (s.SplashPre == null || s.SplashBuf.IsNull)
         {
             VkDefStageFree(vk, ref s.SplashPre);
