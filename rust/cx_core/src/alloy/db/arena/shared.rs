@@ -1,0 +1,251 @@
+//! What the arena says of itself to a reader that takes no lock: one [`Row`] a seat, and the [`Head`].
+//!
+//! The render thread and the threads that stage for it read rows while the game thread loads and frees meshes. A row is
+//! guarded by its own sequence number (a seqlock), so a reader gets one tenant's words or takes them again, never half of each:
+//!
+//! - The writer holds the arena's lock, so there is one at a time. It makes `seq` odd, puts a release fence after that,
+//!   writes the words, and stores the next even `seq` with release.
+//! - A reader loads `seq` with acquire, reads the words, puts an acquire fence after them, and loads `seq` again. Two
+//!   equal even numbers mean that no write began before its reads ended: had a word come from a later write, the pair
+//!   of fences would show the reader that write's odd number at the least.
+//!
+//! x86-64 gives all of that for plain loads and stores; ARM64 needs the fences, and C# has them (`Volatile.Read`,
+//! `Volatile.ReadBarrier`). Every word is an atomic here, so a read beside a write is defined.
+//!
+//! Rows live in pages that are made once and never move or go, so a pointer into one stays good.
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicI32, AtomicPtr, AtomicU32, AtomicU64, Ordering::Relaxed, fence};
+use core::sync::atomic::Ordering::{Acquire, Release};
+
+use super::layout::{Bound, FORMATS, Fmt};
+
+/// Rows a page holds, as a shift.
+pub const PAGE_SHIFT: usize = 10;
+/// Seats there can be.
+pub const MAX_SEATS: usize = 1 << 20;
+const PAGES: usize = MAX_SEATS >> PAGE_SHIFT;
+
+/// A static batch draws the range ([`Row::words`]).
+pub const STATIC: u32 = 1 << 24;
+
+/// One range as a draw reads it. The first cache line is all a draw takes.
+#[repr(C, align(64))]
+#[derive(Default)]
+pub struct Row {
+    seq: AtomicU32,
+    /// The tenant's id, 0 for none.
+    id: AtomicU32,
+    base: AtomicI32,
+    count: [AtomicI32; 3],
+    first: [AtomicI32; 3],
+    /// Gain of level 1, gain of level 2, format, [`STATIC`]: a byte each from the lowest.
+    words: AtomicU32,
+    sig: AtomicU64,
+    _hot: [u32; 4],
+    bound: [AtomicU32; 10],
+}
+
+/// What a [`Row`] says.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub id: u32,
+    pub base: i32,
+    pub count: [i32; 3],
+    /// First index of each run.
+    pub first: [i32; 3],
+    pub gain: [u8; 2],
+    pub fmt: Fmt,
+    pub fixed: bool,
+    pub sig: u64,
+    pub bound: Bound,
+}
+
+impl Row {
+    /// Under the arena's lock.
+    pub fn write(&self, v: &Seen) {
+        let seq = self.seq.load(Relaxed);
+        self.seq.store(seq.wrapping_add(1), Relaxed);
+        fence(Release);
+        self.id.store(v.id, Relaxed);
+        self.base.store(v.base, Relaxed);
+        for k in 0..3 {
+            self.count[k].store(v.count[k], Relaxed);
+            self.first[k].store(v.first[k], Relaxed);
+        }
+        let fixed = if v.fixed { STATIC } else { 0 };
+        self.words.store(u32::from_le_bytes([v.gain[0], v.gain[1], v.fmt as u8, 0]) | fixed, Relaxed);
+        self.sig.store(v.sig, Relaxed);
+        let b = &v.bound;
+        for (to, x) in self.bound.iter().zip(b.min.iter().chain(&b.max).chain(&b.center).chain([&b.radius])) {
+            to.store(x.to_bits(), Relaxed);
+        }
+        self.seq.store(seq.wrapping_add(2), Release);
+    }
+
+    /// As C# reads it: `None` while a write is on.
+    pub fn read(&self) -> Option<Seen> {
+        let seq = self.seq.load(Acquire);
+        if seq & 1 != 0 {
+            return None;
+        }
+        let [g1, g2, fmt, flags] = self.words.load(Relaxed).to_le_bytes();
+        let f = |k: usize| f32::from_bits(self.bound[k].load(Relaxed));
+        let v = Seen {
+            id: self.id.load(Relaxed),
+            base: self.base.load(Relaxed),
+            count: core::array::from_fn(|k| self.count[k].load(Relaxed)),
+            first: core::array::from_fn(|k| self.first[k].load(Relaxed)),
+            gain: [g1, g2],
+            fmt: Fmt::of(fmt),
+            fixed: flags != 0,
+            sig: self.sig.load(Relaxed),
+            bound: Bound { min: [f(0), f(1), f(2)], max: [f(3), f(4), f(5)], center: [f(6), f(7), f(8)], radius: f(9) },
+        };
+        fence(Acquire);
+        (self.seq.load(Relaxed) == seq).then_some(v)
+    }
+}
+
+/// The arena's own words and the way to the rows.
+#[repr(C)]
+pub struct Head {
+    /// Moves with anything that changes what a draw is told.
+    pub epoch: AtomicI32,
+    /// Moves when a place is free again: a mesh refused for room is not looked at before.
+    pub reclaim_epoch: AtomicI32,
+    /// Moves when LOD levels arrive.
+    pub lod_epoch: AtomicI32,
+    /// Moves when they arrive for a range a static batch draws.
+    pub static_lod_epoch: AtomicI32,
+    /// Ranges the charter may still be offered.
+    pub unoffered: AtomicI32,
+    /// Ranges let go and not collected yet.
+    pub pending: AtomicI32,
+    /// By format: vertices and indices are on the device.
+    pub resident: [AtomicU32; FORMATS],
+    /// Which device the buffers are on; 0 for none.
+    pub device: AtomicU32,
+    /// The device's vertex buffers by format, then its index buffer; 0 for none.
+    pub buffers: [AtomicU32; FORMATS + 1],
+    pages: [AtomicPtr<Row>; PAGES],
+}
+
+/// The memory a reader is lent, for as long as the arena lives.
+pub struct Shared {
+    head: Box<Head>,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            head: Box::new(Head {
+                epoch: AtomicI32::new(1),
+                reclaim_epoch: AtomicI32::new(1),
+                lod_epoch: AtomicI32::new(0),
+                static_lod_epoch: AtomicI32::new(0),
+                unoffered: AtomicI32::new(0),
+                pending: AtomicI32::new(0),
+                resident: Default::default(),
+                device: AtomicU32::new(0),
+                buffers: Default::default(),
+                pages: [const { AtomicPtr::new(core::ptr::null_mut()) }; PAGES],
+            }),
+        }
+    }
+}
+
+impl core::ops::Deref for Shared {
+    type Target = Head;
+    fn deref(&self) -> &Head {
+        &self.head
+    }
+}
+
+impl Head {
+    /// Seat `i`'s row, if its page was ever wanted.
+    pub fn row(&self, i: usize) -> Option<&Row> {
+        let page = self.pages.get(i >> PAGE_SHIFT)?.load(Acquire);
+        // SAFETY: a page is a whole boxed slice of `1 << PAGE_SHIFT` rows, stored once and freed with the head's owner alone.
+        (!page.is_null()).then(|| unsafe { &*page.add(i & ((1 << PAGE_SHIFT) - 1)) })
+    }
+
+    /// The same, its page made if there is none. Under the arena's lock.
+    pub fn row_made(&self, i: usize) -> &Row {
+        let slot = &self.pages[i >> PAGE_SHIFT];
+        if slot.load(Relaxed).is_null() {
+            let page: Vec<Row> = (0..1 << PAGE_SHIFT).map(|_| Row::default()).collect();
+            slot.store(Box::into_raw(page.into_boxed_slice()).cast(), Release);
+        }
+        self.row(i).expect("made above")
+    }
+
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        for p in &self.head.pages {
+            let page = p.load(Relaxed);
+            if !page.is_null() {
+                // SAFETY: `row_made` made it from a box of this length, and nobody can hold a row past the owner.
+                drop(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(page, 1 << PAGE_SHIFT)) });
+            }
+        }
+    }
+}
+
+const _: () = assert!(size_of::<Row>() == 128 && core::mem::offset_of!(Row, bound) == 64);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(n: i32) -> Seen {
+        let v = [n as f32; 3];
+        Seen {
+            id: n as u32,
+            base: n,
+            count: [n; 3],
+            first: [n; 3],
+            gain: [n as u8; 2],
+            fmt: Fmt::of(n as u8 & 3),
+            fixed: n & 1 != 0,
+            sig: n as u64,
+            bound: Bound { min: v, max: v, center: v, radius: n as f32 },
+        }
+    }
+
+    /// Two threads on one row: whatever a reader gets is one write's, and later reads never go back.
+    #[test]
+    fn a_reader_beside_the_writer_gets_one_tenant_whole() {
+        let shared = Shared::default();
+        let row = shared.row_made(5);
+        let writes = if cfg!(miri) { 60 } else { 200_000 };
+        std::thread::scope(|s| {
+            s.spawn(|| (1..=writes).for_each(|n| row.write(&seen(n))));
+            for _ in 0..2 {
+                s.spawn(|| {
+                    let mut last = 0;
+                    while last < writes {
+                        if let Some(v) = row.read() {
+                            assert_eq!(v, seen(v.base), "a torn row");
+                            assert!(v.base >= last);
+                            last = v.base;
+                        }
+                        std::thread::yield_now();
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn a_row_is_there_once_its_page_was_wanted() {
+        let shared = Shared::default();
+        assert!(shared.row(3000).is_none() && shared.row(MAX_SEATS).is_none());
+        shared.row_made(3000).write(&seen(9));
+        assert_eq!(shared.row(3000).unwrap().read(), Some(seen(9)));
+        assert!(shared.row(100).is_none());
+    }
+}

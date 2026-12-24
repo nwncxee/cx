@@ -1,0 +1,393 @@
+//! The arena on a device made here: a clock moved by hand, and a list of what each submit still on its way draws.
+
+use alloc::collections::BTreeMap;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::layout::*;
+use super::shared::Seen;
+use super::*;
+
+/// Best fit over a sorted list of gaps; a handle is one more than the first element.
+pub struct Gaps {
+    gaps: Vec<(u32, u32)>,
+    placed: BTreeMap<u32, u32>,
+}
+
+impl Space for Gaps {
+    fn make(size: u64) -> Option<Self> {
+        Some(Self { gaps: vec![(0, size as u32)], placed: BTreeMap::new() })
+    }
+    fn place(&mut self, n: u32) -> Option<(u64, u32)> {
+        let k = (0..self.gaps.len()).filter(|k| self.gaps[*k].1 >= n).min_by_key(|k| self.gaps[*k].1)?;
+        let (at, len) = self.gaps[k];
+        self.gaps[k] = (at + n, len - n);
+        self.gaps.retain(|g| g.1 > 0);
+        self.placed.insert(at, n);
+        Some((u64::from(at) + 1, at))
+    }
+    fn free(&mut self, handle: u64) {
+        let at = handle as u32 - 1;
+        let n = self.placed.remove(&at).expect("a place given back twice");
+        self.gaps.push((at, n));
+        self.gaps.sort_unstable();
+        let mut joined: Vec<(u32, u32)> = vec![];
+        for (at, n) in self.gaps.drain(..) {
+            match joined.last_mut() {
+                Some(g) if g.0 + g.1 == at => g.1 += n,
+                _ => joined.push((at, n)),
+            }
+        }
+        self.gaps = joined;
+    }
+    fn used(&self) -> u64 {
+        self.placed.values().map(|n| u64::from(*n)).sum()
+    }
+}
+
+/// A mesh made of `seed`, and the key it carries.
+struct Made {
+    positions: Vec<[f32; 3]>,
+    indices: Vec<u32>,
+    key: Key,
+    refused_at: i32,
+}
+
+impl Made {
+    fn new(seed: u32, verts: usize, tris: usize) -> Self {
+        let positions = (0..verts).map(|i| [seed as f32, i as f32, (i % 3) as f32]).collect();
+        let indices = (0..tris * 3).map(|i| (i % verts) as u32).collect();
+        Self { positions, indices, key: Key(0), refused_at: 0 }
+    }
+    fn mesh(&self) -> Mesh<'_> {
+        Mesh { positions: &self.positions, indices: &self.indices, ..Mesh::default() }
+    }
+    fn run(&self) -> Vec<u16> {
+        self.indices.iter().map(|i| *i as u16).collect()
+    }
+}
+
+/// What is drawn: a store, and its first element and their number.
+type Span = (usize, usize, usize);
+
+/// The arena and its device.
+struct On {
+    arena: Arena<Gaps>,
+    submits: i64,
+    passed: i64,
+    asks: Vec<(i64, i32)>,
+    drawn: Vec<(i64, Vec<Span>)>,
+    /// What the device holds, by buffer.
+    memory: BTreeMap<u32, Vec<u8>>,
+    device: u32,
+}
+
+impl On {
+    fn new(caps: Caps) -> Self {
+        let mut arena = Arena { caps, ..Arena::default() };
+        arena.reset().unwrap();
+        Self { arena, submits: 0, passed: 0, asks: vec![], drawn: vec![], memory: BTreeMap::new(), device: 1 }
+    }
+    fn load(&mut self, m: &mut Made, later: bool) -> Filed {
+        if let Some(r) = self.arena.again(&mut m.key, false) {
+            return Ok(r);
+        }
+        self.arena.check(m.positions.len(), m.indices.len(), m.refused_at)?;
+        let (content, run) = (content_key(&m.mesh()), m.run());
+        let mut key = m.key;
+        let r = self.arena.file(&m.mesh(), content, [RunIn { indices: &run, gain: 0 }, RunIn::default(), RunIn::default()], later, &mut key);
+        m.key = key;
+        match r {
+            Ok(r) => self.not_drawn(r),
+            Err(_) => m.refused_at = self.arena.reclaim_epoch(),
+        }
+        r
+    }
+    fn spans(&self, r: i32) -> Vec<Span> {
+        let w = self.arena.words(r).unwrap();
+        let mut s = vec![(w.fmt as usize, w.base as usize, w.verts as usize)];
+        s.extend((0..3).filter(|k| w.count[*k] > 0).map(|k| (INDICES, w.first[k] as usize, w.count[k] as usize)));
+        s
+    }
+    /// No list on its way reads what `r` was just given.
+    fn not_drawn(&self, r: i32) {
+        for (store, at, n) in self.spans(r) {
+            for (stamp, drawn) in &self.drawn {
+                let hit = drawn.iter().any(|d| d.0 == store && d.1 < at + n && at < d.1 + d.2);
+                assert!(!hit || self.held_before(r, *stamp), "range {r} was given what submit {stamp} draws");
+            }
+        }
+    }
+    /// The range was drawn by that submit itself: it was shared, not placed.
+    fn held_before(&self, r: i32, stamp: i64) -> bool {
+        let s = self.spans(r);
+        self.drawn.iter().any(|d| d.0 == stamp && d.1.contains(&s[0]))
+    }
+    fn drain(&mut self) {
+        while let Some(ask) = self.arena.drain(self.stamp()) {
+            self.asks.push((self.submits + 1, ask));
+        }
+    }
+    fn stamp(&self) -> i64 {
+        if self.arena.shared().device.load(Relaxed) == self.device { self.submits + 1 } else { -1 }
+    }
+    fn pump(&mut self) {
+        self.drain();
+        let (d, frame) = (self.device, self.submits);
+        let work = self.arena.pump(d);
+        for n in 0..=INDICES {
+            let bytes = if work >> n & 1 != 0 { self.arena.grow(n, d, frame) } else { 0 };
+            if bytes > 0 {
+                let id = 1 + self.memory.keys().max().copied().unwrap_or(0);
+                self.memory.insert(id, vec![0; bytes as usize]);
+                self.arena.grew(n, d, id, bytes, 0);
+            }
+            let m = &mut self.memory;
+            self.arena.send(n, d, &mut |id, at, bytes| {
+                m.get_mut(&id).unwrap()[at as usize..][..bytes.len()].copy_from_slice(bytes);
+                true
+            });
+        }
+        if work != 0 {
+            self.arena.settle();
+        }
+    }
+    fn submit(&mut self, ranges: &[i32]) {
+        self.submits += 1;
+        self.drawn.push((self.submits, ranges.iter().flat_map(|r| self.spans(*r)).collect()));
+    }
+    fn pass(&mut self, stamp: i64) {
+        self.passed = self.passed.max(stamp.min(self.submits));
+        self.drawn.retain(|d| d.0 > self.passed);
+        for (_, ask) in self.asks.extract_if(.., |a| a.0 <= self.passed).collect::<Vec<_>>() {
+            self.arena.passed(ask, true);
+        }
+    }
+    fn row(&self, r: i32) -> Seen {
+        self.arena.shared().row(r as usize).unwrap().read().unwrap()
+    }
+}
+
+#[test]
+fn one_mesh_in_two_models_is_one_range_and_goes_with_its_last_holder() {
+    let mut on = On::new(Caps::default());
+    let (mut a, mut twin) = (Made::new(1, 4, 2), Made::new(1, 4, 2));
+    let r = on.load(&mut a, false).unwrap();
+    assert_eq!((on.load(&mut a, false), on.load(&mut twin, false)), (Ok(r), Ok(r)));
+    assert_eq!(on.arena.words(r).map(|w| (w.refs, w.keys)), Some((3, 2)));
+    assert_eq!(on.row(r).count, [6, 0, 0]);
+    for _ in 0..3 {
+        assert!(on.arena.release(r));
+    }
+    assert!(!on.arena.release(r), "once more than it was taken");
+    on.drain();
+    assert_eq!((on.arena.words(r), on.row(r)), (None, Seen::default()));
+    let s = on.arena.sums();
+    assert_eq!((s.meshes, s.holders, s.placed, s.counts.unshared, on.arena.shortcuts.len()), (0, 0, 0, 0, 0));
+    assert_eq!(on.arena.live(), Live::default());
+}
+
+#[test]
+fn a_mesh_forgotten_while_it_draws_is_counted_unless_a_twin_leads_there() {
+    let mut on = On::new(Caps::default());
+    let (mut a, mut twin) = (Made::new(1, 4, 2), Made::new(1, 4, 2));
+    on.load(&mut a, false).unwrap();
+    on.load(&mut twin, false).unwrap();
+    assert_eq!(on.arena.forget(a.key), None);
+    assert_eq!(on.arena.forget(twin.key), Some(2));
+    assert_eq!(on.arena.forget(twin.key), None);
+    assert_eq!(on.arena.sums().counts.held_past_eviction, 1);
+}
+
+#[test]
+fn a_refused_mesh_is_looked_at_again_once_room_came() {
+    let mut on = On::new(Caps { verts: Some(100), ..Caps::default() });
+    let (mut a, mut b) = (Made::new(1, 60, 1), Made::new(2, 60, 1));
+    let r = on.load(&mut a, false).unwrap();
+    on.pump();
+    on.submit(&[r]);
+    assert_eq!((on.load(&mut b, false), on.load(&mut b, false)), (Err(Refusal::Section), Err(Refusal::Again)));
+    on.arena.release(r);
+    on.drain();
+    assert_eq!(on.load(&mut b, false), Err(Refusal::Again), "its place waits for submit 2");
+    on.pass(1);
+    assert_eq!((on.load(&mut b, false), on.arena.parked()), (Err(Refusal::Again), 1));
+    on.submit(&[]);
+    on.pass(2);
+    on.load(&mut b, false).unwrap();
+}
+
+/// Each clears what a mesh without room took, in the order it was taken.
+#[test]
+fn a_refusal_leaves_nothing_taken() {
+    let mut on = On::new(Caps { indices: Some(6), ranges: Some(1), ..Caps::default() });
+    assert_eq!(on.load(&mut Made::new(1, 4, 3), false), Err(Refusal::Elements));
+    assert_eq!((on.arena.sums().placed, on.arena.sums().meshes), (0, 0));
+    on.load(&mut Made::new(2, 4, 1), false).unwrap();
+    let placed = on.arena.sums().placed;
+    assert_eq!(on.load(&mut Made::new(3, 4, 1), false), Err(Refusal::Table));
+    assert_eq!(on.arena.sums().placed, placed);
+}
+
+#[test]
+fn a_span_the_device_refuses_is_sent_again_and_the_others_not() {
+    let mut on = On::new(Caps::default());
+    let ids: Vec<i32> = (0..3).map(|k| on.load(&mut Made::new(k, 10, 1), false).unwrap()).collect();
+    on.pump();
+    on.arena.all_sent();
+    for (k, r) in ids.iter().enumerate().filter(|(k, _)| *k != 1) {
+        assert!(on.arena.write_moving(*r, &vec![[k as f32; 3]; 10], None));
+        let at = on.arena.words(*r).unwrap().base as usize;
+        on.arena.verts[0].touch(at, 10);
+    }
+    let mut went = vec![];
+    let mut calls = 0;
+    on.arena.send(0, 1, &mut |_, at, b| {
+        calls += 1;
+        went.push((at, b.len()));
+        calls != 1
+    });
+    assert_eq!(went, [(0, 480), (960, 480)]);
+    assert_eq!(on.arena.unsent(0), (1, 0, 480));
+}
+
+#[test]
+fn levels_for_a_range_that_went_are_dropped() {
+    let mut on = On::new(Caps::default());
+    let (mut a, mut b) = (Made::new(1, 6, 4), Made::new(2, 6, 4));
+    let (ra, rb) = (on.load(&mut a, true).unwrap(), on.load(&mut b, true).unwrap());
+    let rc = on.load(&mut Made::new(4, 6, 4), true).unwrap();
+    let cut = |j: Option<LodJob>| {
+        let mut j = j.unwrap();
+        (j.levels[0], j.gains) = (vec![0, 1, 2], [7, 0]);
+        j
+    };
+    let (ja, jb) = (cut(on.arena.next_job(0)), cut(on.arena.next_job(0)));
+    assert!(jb.uv.is_empty() && jb.positions == b.positions && jb.indices == b.run());
+    on.arena.cut_done(ja);
+    on.arena.cut_done(jb);
+    on.arena.mark_static(rb);
+    on.arena.release(ra);
+    on.arena.release(rc);
+    on.drain();
+    let late = on.arena.next_job(0).unwrap();
+    assert!(!on.arena.wants(&late), "nobody need cut it");
+    let new = on.load(&mut Made::new(3, 6, 4), false).unwrap();
+    assert!([ra, rc].contains(&new), "the seat went on");
+    on.pump();
+    assert_eq!((on.row(new).count, on.row(rb).count, on.row(rb).gain), ([12, 0, 0], [12, 3, 0], [7, 0]));
+    assert_eq!(on.arena.shared().static_lod_epoch.load(Relaxed), 2, "one for the reset");
+}
+
+#[test]
+fn a_lost_device_gives_back_what_waited_and_sends_all_again() {
+    let mut on = On::new(Caps::default());
+    let (a, b) = (on.load(&mut Made::new(1, 10, 1), false).unwrap(), on.load(&mut Made::new(2, 10, 1), false).unwrap());
+    on.pump();
+    on.submit(&[a, b]);
+    on.arena.release(a);
+    on.drain();
+    assert_eq!(on.arena.parked(), 1);
+    on.arena.lost();
+    let head = on.arena.shared();
+    assert_eq!((on.arena.parked(), head.resident[0].load(Relaxed), head.buffers[0].load(Relaxed)), (0, 0, 0));
+    let late = on.asks[0].1;
+    on.arena.passed(late, true);
+    on.device = 2;
+    on.drawn.clear();
+    on.pump();
+    let w = on.arena.words(b).unwrap();
+    let id = on.arena.shared().buffers[0].load(Relaxed);
+    assert_eq!(on.memory[&id][w.base as usize * 48..][..4], 2f32.to_le_bytes());
+    assert_eq!(on.arena.shared().resident[0].load(Relaxed), 1);
+    assert_eq!(on.arena.grew(0, 1, 77, 480, 0), Grown { gone: 77, say: 0 }, "a buffer of the device before is not taken");
+}
+
+/// Thousands of loads, frees, frames and losses against a list of who should be there. Nothing stays behind.
+#[test]
+fn a_long_session_leaves_nothing_behind() {
+    let mut on = On::new(Caps { verts: Some(400), indices: Some(2000), ..Caps::default() });
+    let mut meshes: Vec<Made> = (0..40).map(|k| Made::new(k, 5 + k as usize % 23, 1 + k as usize % 7)).collect();
+    // by mesh: its range and the holders this side has
+    let mut held: BTreeMap<usize, (i32, i32)> = BTreeMap::new();
+    let (mut seed, mut refused) = (7u32, 0);
+    let mut rand = |n: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        (seed >> 16) % n
+    };
+    for step in 0..if cfg!(miri) { 300 } else { 40_000 } {
+        match rand(10) {
+            0..=3 => {
+                let k = rand(40) as usize;
+                match on.load(&mut meshes[k], rand(2) == 0) {
+                    Ok(r) => {
+                        let h = held.entry(k).or_insert((r, 0));
+                        assert_eq!(h.0, r);
+                        h.1 += 1;
+                    }
+                    Err(_) => refused += 1,
+                }
+            }
+            4..=7 => {
+                let Some((&k, _)) = held.iter().nth(rand(held.len().max(1) as u32) as usize) else { continue };
+                let h = held.get_mut(&k).unwrap();
+                on.arena.release(h.0);
+                h.1 -= 1;
+                if h.1 == 0 {
+                    held.remove(&k);
+                    if rand(4) == 0 {
+                        on.arena.forget(meshes[k].key);
+                    }
+                }
+            }
+            8 => {
+                on.pump();
+                let r: Vec<i32> = held.values().map(|h| h.0).collect();
+                on.submit(&r);
+                if let Some(mut job) = on.arena.next_job(0) {
+                    job.levels[0] = job.indices[..3].to_vec();
+                    on.arena.cut_done(job);
+                }
+            }
+            _ if rand(200) == 0 => {
+                on.arena.lost();
+                (on.device, on.submits, on.passed) = (on.device + 1, 0, 0);
+                (on.drawn, on.asks) = (vec![], vec![]);
+                on.memory.clear();
+            }
+            _ => on.pass(on.submits - i64::from(rand(3))),
+        }
+        if step % 16 == 0 {
+            for (k, (r, refs)) in &held {
+                let w = on.arena.words(*r).unwrap();
+                assert_eq!((w.refs, w.verts as usize), (*refs, meshes[*k].positions.len()));
+                let (mut v, mut i) = (vec![0.0; w.verts as usize * 3], vec![0; w.count[0] as usize]);
+                on.arena.read(*r, false, true, &mut v, &mut i).unwrap();
+                assert_eq!((v.as_flattened_of(), i), (meshes[*k].positions.clone(), meshes[*k].run()));
+                let s = on.row(*r);
+                assert_eq!((s.id, s.base, s.count, s.sig), (*r as u32, w.base, w.count, w.sig));
+            }
+            assert_eq!(on.arena.sums().holders, held.values().map(|h| i64::from(h.1)).sum::<i64>());
+        }
+    }
+    assert!(refused > 0, "the arena was never full");
+    for (r, refs) in held.into_values() {
+        (0..refs).for_each(|_| assert!(on.arena.release(r)));
+    }
+    on.pump();
+    on.submit(&[]);
+    on.pass(on.submits);
+    let s = on.arena.sums();
+    assert_eq!((s.meshes, s.holders, s.placed, s.parked, s.over_released), (0, 0, 0, 0, 0));
+    assert_eq!((s.counts.unshared, on.arena.live(), on.arena.shortcuts.len()), (0, Live::default(), 0));
+    on.arena.reset().unwrap();
+}
+
+trait Threes {
+    fn as_flattened_of(&self) -> Vec<[f32; 3]>;
+}
+impl Threes for Vec<f32> {
+    fn as_flattened_of(&self) -> Vec<[f32; 3]> {
+        self.as_chunks::<3>().0.to_vec()
+    }
+}
