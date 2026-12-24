@@ -145,6 +145,15 @@ internal static unsafe partial class TexRegistry
         return id;
     }
 
+    /// <summary>The texture a holder keeps for good, acquired the first time it is wanted. A full table answers null, and
+    /// that is no answer to keep: the next call asks again.</summary>
+    internal static TexId AcquireOnce(ref TexId held, string resref, TexKind kind = TexKind.Auto)
+        => held.IsNull ? held = Acquire(resref, kind) : held;
+
+    /// <summary>As above, for a holder of many by name.</summary>
+    internal static TexId AcquireOnce(Dictionary<string, TexId> held, string resref, TexKind kind = TexKind.Auto)
+        => AcquireOnce(ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(held, resref, out _), resref, kind);
+
     /// <summary>The table half of <see cref="Acquire"/>, with no load started: the slot and whether it wants
     /// an offer. Split out so the off-device check drives the real allocator instead of a hand copy of it
     /// that could drift (review r1 finding 19), and so the offer -- which reads the engine's resource

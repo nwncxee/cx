@@ -76,10 +76,13 @@ internal static unsafe class GobGlow
         s.AlphaScale = *s.Intensity;
         s.Eye = eye;
         string name = SceneFeed.HighlightTexture(scene);
-        if (name == s.TexName) return;
-        if (!s.Tex.IsNull) TexRegistry.Release(s.Tex);
-        s.TexName = name;
-        s.Tex = name.Length == 0 ? default : TexRegistry.Acquire(name);
+        if (name != s.TexName)
+        {
+            if (!s.Tex.IsNull) TexRegistry.Release(s.Tex);
+            s.TexName = name;
+            s.Tex = default;
+        }
+        if (name.Length != 0) TexRegistry.AcquireOnce(ref s.Tex, name);
     }
 
     /// <summary>The box scale about its centre: <c>((sin * 0.5 + 0.5) * (0.25 * amplitude) + 1) * size</c>,

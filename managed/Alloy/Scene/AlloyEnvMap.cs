@@ -133,6 +133,7 @@ internal static unsafe class AlloyEnvMap
     {
         if (!_armed) return;
         if (_dirty) AdoptWanted();
+        else if (_tex.IsNull && _resref[0] != 0) Hold();   // the texture table was full
         RustSceneEnvMapStepOut st = RustHost.P19SceneEnvMapStepDecision(
             _armed, dirty: false, _missing, _onFallback, TexRegistry.Final(_tex), _wanted[0] == 0);
         if (st.Action == 2)

@@ -521,11 +521,7 @@ public sealed unsafe partial class AlloyRenderer
     private static int VkFluidResolveFlowMapTex(VkFluidWaterState s, string resref)
     {
         if (resref.Length == 0) return 0;
-        if (!s.FlowMapCache.TryGetValue(resref, out TexId id))
-        {
-            id = TexRegistry.Acquire(resref, TexKind.Plain);
-            s.FlowMapCache[resref] = id;
-        }
+        TexId id = TexRegistry.AcquireOnce(s.FlowMapCache, resref, TexKind.Plain);
         return !id.IsNull && TexRegistry.TryDrawable(id, out uint texName, out _) ? (int)texName : 0;
     }
 

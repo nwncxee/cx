@@ -90,6 +90,7 @@ internal static unsafe partial class TexRegistry
         int mark = Watermark;
         using Quieted quiet = Quiet();
         bool lastHeld = false;
+        var once = new Dictionary<string, TexId>();
         try
         {
             TexBudget.BeginPeriod(new TexBudgetInputs(1 << 20, 5169 * ResidencyMiB, 0));
@@ -100,15 +101,21 @@ internal static unsafe partial class TexRegistry
                 ids.Add(Held(n, 1, 0xF2000000u + (uint)names.Count));
             }
             lastHeld = true;
+            check.Expect(AcquireOnce(once, "cx_tshort_once").IsNull, "a full table of held textures took one more");
             check.Expect(SlotsShort(1), $"a table of {names.Count} held textures with no slot open is not short of one");
             Release(ids[^1]);
             lastHeld = false;
             check.Expect(!SlotsShort(1) && SlotsShort(2),
                          $"one released texture in a full table: short of one {SlotsShort(1)}, short of two {SlotsShort(2)}");
+            TexId late = AcquireOnce(once, "cx_tshort_once");
+            check.Expect(Valid(late) && AcquireOnce(once, "cx_tshort_once") == late && _refs[late.Index] == 1,
+                         "a texture the full table refused is not asked for again when a slot came free, or more than once");
         }
         catch (Exception e) { check.Expect(false, $"threw -- {e}"); }
         finally
         {
+            foreach (TexId id in once.Values) Release(id);
+            Forget("cx_tshort_once");
             for (int k = 0; k < ids.Count - (lastHeld ? 0 : 1); k++) Release(ids[k]);
             foreach (string n in names) Forget(n);
             _h->Full = hadFull;

@@ -572,7 +572,7 @@ internal static unsafe class DbGui
     {
         string? name = SceneDb.ObjEnvMap[o];
         if (name == null || name.Equals("default", StringComparison.OrdinalIgnoreCase)) return 0;
-        if (!_envMaps.TryGetValue(name, out TexId id)) _envMaps[name] = id = TexRegistry.Acquire(name);
+        TexId id = TexRegistry.AcquireOnce(_envMaps, name);
         if (!TexRegistry.Resident(id))
         {
             if (syncTex) TexRegistry.EnsureResidentSync(id);

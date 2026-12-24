@@ -223,7 +223,7 @@ internal static unsafe partial class Halos
     private static uint TexName(string resref)
     {
         if (resref.Length == 0) return 0;
-        if (!_st.Textures.TryGetValue(resref, out Db.TexId id)) _st.Textures[resref] = id = Db.TexRegistry.Acquire(resref);
+        Db.TexId id = Db.TexRegistry.AcquireOnce(_st.Textures, resref);
         return Db.TexRegistry.TryResident(id, out uint name, out _) ? name : 0u;
     }
 
