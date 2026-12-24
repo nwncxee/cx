@@ -15,6 +15,8 @@ mod flipbook;
 mod life;
 mod sampler;
 #[cfg(test)]
+mod churn;
+#[cfg(test)]
 mod tests;
 
 use alloc::collections::VecDeque;
