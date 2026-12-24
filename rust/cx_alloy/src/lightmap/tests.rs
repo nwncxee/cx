@@ -440,3 +440,18 @@ fn a_third_device_leaves_the_live_ones_whole_and_reuses_a_freed_slot() {
     assert_eq!(all.on(1).view(), first);
     assert_eq!(all.on(3).view(), held[2]);
 }
+
+/// The baked planes are only sampled and copied, so a full heap refuses them on every device: the pool waits for room
+/// and never grows into system RAM.
+#[test]
+fn the_page_arrays_never_spill_to_system_ram() {
+    use cx_core::graphics::vk::backend::{OVERFLOW_REFUSE, vk_image_overflow_policy};
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    armed(&dev, HALF, 1);
+    let made = &dev.s.borrow().images;
+    for plane in ["vk lightmap irradiance", "vk lightmap direction"] {
+        let (_, desc, _) = made.iter().find(|i| i.0 == plane).unwrap();
+        assert_eq!(vk_image_overflow_policy(desc.usage), OVERFLOW_REFUSE, "{plane}");
+    }
+}

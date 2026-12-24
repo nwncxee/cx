@@ -150,7 +150,7 @@ internal static unsafe partial class LightmapBake
     // When it is asked to grow, asked again at once, and asked after the heap emptied and a period passed
     // Then it keeps its pages and baked light stays on, the second ask costs the device nothing, and the third grows it
     /// <summary>Oracle: the hand-written cap and ballast, the page counts by hand, and the device's count of refusals.
-    /// The pool may spill to system RAM where there is any, so a device with some grows at once.</summary>
+    /// The page arrays are only sampled, so none spills to system RAM and a full card's pool waits like any other.</summary>
     private static void PoolWaitsThenGrows(Checker check, ExtenderLog log)
     {
         VkBackend? capped = VkBackend.TryCreate(log, capMib: 512);
@@ -167,7 +167,6 @@ internal static unsafe partial class LightmapBake
             ballast = capped.CreateBuffer(new BufferDesc(400 * GoldMiB, BufferUse.Storage, MemoryKind.Device, "golden vram ballast"));
             check.Expect(!ballast.IsNull, "found: precondition: the 400 MiB ballast did not fit beside one page");
             bool grew = VkEnsurePages(5, exact: true);
-            if (!capped.UnifiedMemory) { check.Expect(grew && _vkb.Layers == 5, "found: a full card's page pool did not spill to system RAM"); return; }
             check.Expect(!grew && _vkb.Layers == 1 && !_down.Failed,
                          $"found: one refused growth left {_vkb.Layers} pages, stood down {_down.Failed}: baked light is off for the session");
             int faults = capped.Faults;
