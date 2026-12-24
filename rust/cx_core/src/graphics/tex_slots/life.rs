@@ -180,7 +180,11 @@ impl TexSlots {
         self.mask_settled(i);
         self.lent.stream_watch[i].set(0);
         self.lent.reset_source[i].set(0);
+        self.book.refused.forget(i);
         if bury {
+            if self.lent.bytes[i].get() != 0 {
+                self.refused_anew();
+            }
             self.bury(i);
         }
         self.lent.handle[i].set(0);
@@ -278,6 +282,7 @@ impl TexSlots {
             return Reset::Retired;
         }
         self.bury(i);
+        self.book.refused.forget(i);
         self.lent.stream_watch[i].set(0);
         self.fresh_image(i);
         self.publish(i);
@@ -437,6 +442,7 @@ impl TexSlots {
         if o.replaced_preview != 0 {
             self.bury(i);
         }
+        self.book.refused.forget(i);
         self.mask_settled(i);
         self.stream_landed(i, id, o.replaced_preview != 0, image.coverage, image.env_map != 0);
         let s = &*self.lent;
@@ -512,8 +518,9 @@ impl TexSlots {
         self.settle();
     }
 
-    /// The load failed; with a `retry_at` it may be asked for again then. A slot nobody references goes.
-    pub fn fail(&mut self, i: usize, retry_at: i64, mark: MarkPart<'_>) {
+    /// The load failed. `refused_ms` is when, for one that failed for want of room and not for its file: it may be asked
+    /// for again after a wait, which grows with each such failure in a row. A slot nobody references goes.
+    pub fn fail(&mut self, i: usize, refused_ms: Option<i64>, mark: MarkPart<'_>) {
         let had_preview = self.book.table.preview[i];
         self.lent.urgent[i].set(0);
         self.end_busy(i);
@@ -521,6 +528,10 @@ impl TexSlots {
         self.mask_settled(i);
         self.stream_failed(i, had_preview);
         self.tell(i, mark);
+        let retry_at = refused_ms.map_or(0, |now| now + self.book.refused.wait(i));
+        if refused_ms.is_none() {
+            self.book.refused.forget(i);
+        }
         if self.book.table.fail(i, retry_at).retired != 0 {
             self.empty(i, true);
         } else {
@@ -584,6 +595,7 @@ impl TexSlots {
             self.lent.name[i].set(0);
             self.lent.urgent[i].set(0);
             self.end_busy(i);
+            self.book.refused.forget(i);
             self.publish(i);
             self.invalidate();
             if o.reloaded != 0 {

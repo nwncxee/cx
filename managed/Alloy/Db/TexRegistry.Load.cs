@@ -1236,17 +1236,22 @@ internal static unsafe partial class TexRegistry
 
     /// <summary>The load failed. Loud once per resref, counted after that, and the slot keeps the white
     /// stand-in as an explicit state -- never a quiet hole. A <paramref name="retry"/> failure (the upload, not the
-    /// file) loads again when asked for after <see cref="RetryMs"/>. Game thread.</summary>
+    /// file) loads again when asked for after a wait: a second, and twice as long each time it fails again, up to a minute.
+    /// Game thread.</summary>
     internal static void Fail(int i, string why, bool retry = false)
     {
         string name; TexKind kind;
         name = NameAt(i) ?? "?"; kind = _kind[i];
-        cxrs_slots_fail(i, retry ? _clk.Clock.NowMs + RetryMs : 0);
+        cxrs_slots_fail(i, retry ? 1 : 0, _clk.Clock.NowMs);
         if (_log is { } log && LoadFailedOnce(name))
             log.Always($"TexRegistry: \"{name}\" ({kind}) did not load -- {why}. "
                 + (retry ? "Until it loads when asked for again, a diffuse slot naming it draws the WHITE STAND-IN, a map slot draws unbound (stock)"
                          : "For the rest of the session a diffuse slot naming it draws the WHITE STAND-IN, a map slot draws unbound (stock)"));
     }
+
+    /// <summary>The area changes, so what found no room may find it now: each such texture waits as after its first refusal.
+    /// Game thread.</summary>
+    internal static void RefusedAnew() => cxrs_slots_refused_anew();
 
     // ---- handles ----
 

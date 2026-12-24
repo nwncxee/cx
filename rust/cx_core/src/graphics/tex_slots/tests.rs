@@ -490,3 +490,95 @@ fn a_preview_says_what_a_texture_covers_only_while_nothing_else_does() {
     t.land_preview(a, &Image { coverage: COV_CUTOUT, holes: 90, graded: 3, ..image(20) }, &mut nobody);
     assert_eq!((said(&t), t.lent().name[1].get()), ((COV_BLENDED, 10, 200), 20));
 }
+
+/// Refuses slot 1 whenever it may be asked again, and says after how many seconds each time.
+fn waits(t: &mut TexSlots, id: u32, now: &mut i64, n: usize) -> Vec<i64> {
+    let mut all = Vec::new();
+    while all.len() < n {
+        t.fail(1, Some(*now), &mut nobody);
+        let from = *now;
+        while !t.retry_failed(id, *now) {
+            assert!(!t.retry_failed(id, *now + 499), "asked again between two half seconds");
+            *now += 500;
+            assert!(*now - from <= 100_000, "never asked again");
+        }
+        all.push(*now - from);
+    }
+    all
+}
+
+#[test]
+fn a_refused_texture_waits_twice_as_long_each_time_up_to_a_minute() {
+    let mut t = TexSlots::new();
+    let (id, mut now) = (take(&mut t, "a"), 5);
+    assert_eq!(waits(&mut t, id, &mut now, 9), [1000, 2000, 4000, 8000, 16_000, 32_000, 60_000, 60_000, 60_000]);
+    for _ in 0..300 {
+        t.fail(1, Some(now), &mut nobody);
+        assert!(!t.retry_failed(id, now + 59_999) && t.retry_failed(id, now + 60_000));
+    }
+}
+
+#[test]
+fn a_refused_texture_starts_anew_where_the_next_try_has_a_better_chance() {
+    let mut t = TexSlots::new();
+    let (id, mut now) = (take(&mut t, "a"), 5);
+    let start: [(&str, fn(&mut TexSlots, u32)); 7] = [
+        ("the caller says there may be room", |t, _| t.refused_anew()),
+        ("another texture went", |t, _| {
+            let other = take(t, "room");
+            t.land(other, &image(30), &mut nobody);
+            t.release(other);
+            t.trim(0);
+        }),
+        ("the file changed", |t, _| assert_eq!(t.reset(1, &mut nobody), Reset::Queue)),
+        ("it loaded, and its file changed", |t, id| {
+            t.land(id, &image(31), &mut nobody);
+            t.reset(1, &mut nobody);
+        }),
+        ("the device was lost", |t, _| t.context_lost(|_| {})),
+        ("its file is broken", |t, _| t.fail(1, None, &mut nobody)),
+        ("nothing", |_, _| {}),
+    ];
+    for (why, how) in start {
+        waits(&mut t, id, &mut now, 3);
+        how(&mut t, id);
+        let first = if why == "nothing" { 8000 } else { 1000 };
+        assert_eq!(waits(&mut t, id, &mut now, 1), [first], "{why}");
+        t.refused_anew();
+        assert_eq!(t.refused_now(), 0);
+    }
+}
+
+#[test]
+fn a_texture_that_loaded_waits_a_second_at_its_next_refusal() {
+    let mut t = TexSlots::new();
+    let (id, mut now) = (take(&mut t, "a"), 5);
+    waits(&mut t, id, &mut now, 3);
+    t.land(id, &image(30), &mut nobody);
+    assert_eq!(t.refused_now(), 0);
+}
+
+#[test]
+fn room_ends_a_long_wait_but_none_shorter_than_a_second() {
+    let mut t = TexSlots::new();
+    let (id, mut now) = (take(&mut t, "a"), 5);
+    waits(&mut t, id, &mut now, 6);
+    t.fail(1, Some(now), &mut nobody);
+    for _ in 0..3 {
+        t.refused_anew();
+        assert!(!t.retry_failed(id, now + 999), "tried again within a second");
+    }
+    assert!(t.retry_failed(id, now + 1000));
+}
+
+#[test]
+fn a_slots_next_tenant_has_not_been_refused() {
+    let mut t = TexSlots::new();
+    let (id, mut now) = (take(&mut t, "a"), 5);
+    waits(&mut t, id, &mut now, 3);
+    t.release(id);
+    t.retire(1);
+    let next = take(&mut t, "b");
+    assert_eq!((slot_of(next), t.refused_now()), (1, 0));
+    assert_eq!(waits(&mut t, next, &mut now, 1), [1000]);
+}

@@ -435,7 +435,7 @@ internal static unsafe partial class TexRegistry
             Gpu.Changed = true;
             Frames(1); Frame("the device changed under two");
             Gpu.Changed = false; Gpu.New = true;
-            _on.Clock.Step(1000);
+            _on.Clock.Step(2000);   // refused twice, so it waits twice as long
             Get("orc_c001");
             Frames(1);
             Frame("it loads on the new one");

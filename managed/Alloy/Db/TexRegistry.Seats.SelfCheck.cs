@@ -150,6 +150,72 @@ internal static unsafe partial class TexRegistry
         log.Info(check.Ok ? "TexRegistry.ScarceSheet.SelfCheck: passed" : "TexRegistry.ScarceSheet.SelfCheck: FAILED");
     }
 
+    /// <summary>The wait after a first refused upload, in milliseconds. Oracle: what players were promised.</summary>
+    private const long RetryMs = 1000;
+
+    /// <summary>Found test: a texture the memory cannot hold is read ever less often, the loading screen's way too, and soon
+    /// again after an area's edge. Oracle: the doubled waits written out, up to a minute.</summary>
+    [SelfCheckSuite(SuitePhase.AfterServices)]
+    internal static void RefusedWaitsSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "TexRegistry.RefusedWaits.SelfCheck");
+        if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the registry holds the session's own textures"); return; }
+        using (var on = new OracleHost(static _ => { }))
+        {
+            Loose before = LooseNow();
+            Func<Job, (uint Name, ulong Handle, string? Why)>? upload = _sync.StandIn;
+            StandInRead? files = ResourceStandIn;
+            try
+            {
+                int reads = 0;
+                var tga = new byte[18 + 64];
+                (tga[2], tga[12], tga[14], tga[16], tga[17]) = (2, 4, 4, 32, 8);
+                ResourceStandIn = (string _, ushort type, out string? why) => { why = null; if (type != TgaResType) return null; reads++; return tga; };
+                _sync.StandIn = static _ => (0, 0, "the device has no memory for it");
+                byte[] file = new DecodeScript().Ms(894720068, 16, 16, 5, 5);
+                _stand.Decode = j => { reads++; Decode(j, file); return null; };
+                on.Files["cx_refused"] = new OracleFile();
+                on.Files["cx_refused_now"] = new OracleFile();
+                TexId id = Acquire("cx_refused"), now = Acquire("cx_refused_now");
+                void Read() { on.Gpu.RefuseUpload = 9; on.Work(); Drain(); Tick(); }
+                Read();
+                check.Expect(StateOf(id) == TexState.Failed && StateOf(now) == TexState.Failed, $"precondition: {StateOf(id)} and {StateOf(now)}, not both refused");
+                string Waits(Action ask, int most)
+                {
+                    var waits = new System.Text.StringBuilder();
+                    long asked = on.Clock.NowMs;
+                    reads = 0;
+                    for (int k = 0; k < 400 && most > 0; k++)
+                    {
+                        on.Clock.Step(1000);
+                        ask();
+                        if (reads == 0) continue;
+                        waits.Append(waits.Length == 0 ? "" : " ").Append((on.Clock.NowMs - asked) / 1000);
+                        (asked, reads) = (on.Clock.NowMs, 0);
+                        most--;
+                    }
+                    return waits.ToString();
+                }
+                string had = Waits(() => { Release(Acquire("cx_refused")); Read(); }, 8);
+                check.Expect(had == "1 2 4 8 16 32 60 60", $"a texture that finds no memory is read after {had} s");
+                on.Clock.Step(5000);
+                RefusedAnew();
+                had = Waits(() => { Release(Acquire("cx_refused")); Read(); }, 3);
+                // Its last refusal is more than a second past, so it is read at once; from there on as after a first one.
+                check.Expect(had == "1 1 2", $"past an area's edge it is read after {had} s");
+                RefusedAnew();
+                on.Clock.Step(1000);
+                EnsureResidentSync(now);
+                had = Waits(() => EnsureResidentSync(now), 7);
+                check.Expect(had == "1 2 4 8 16 32 60", $"asked for at once each second it is read after {had} s");
+                Release(id); Release(now); EvictIdle(); DropQueued();
+            }
+            finally { _sync.StandIn = upload; ResourceStandIn = files; }
+            check.Expect(LooseNow() == before, $"{LooseNow()} is out after it, {before} before");
+        }
+        log.Info(check.Ok ? "TexRegistry.RefusedWaits.SelfCheck: passed" : "TexRegistry.RefusedWaits.SelfCheck: FAILED");
+    }
+
     /// <summary>How long a woken worker may take, and so how long a check whose worker sleeps on goes on for.</summary>
     private const int WakeLimitMs = 5000;
 

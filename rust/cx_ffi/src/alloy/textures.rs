@@ -157,7 +157,9 @@ exports! {
     }
     fn cxrs_slots_land(t, id: u32, image: *const Image) { t.land(id, &*image, &mut mark_part); }
     fn cxrs_slots_land_preview(t, id: u32, image: *const Image) { t.land_preview(id, &*image, &mut mark_part); }
-    fn cxrs_slots_fail(t, i: i32, retry_at: i64) { t.fail(i as usize, retry_at, &mut mark_part); }
+    /// With `retry` the load is asked for again after a wait from `now_ms` on.
+    fn cxrs_slots_fail(t, i: i32, retry: i32, now_ms: i64) { t.fail(i as usize, (retry != 0).then_some(now_ms), &mut mark_part); }
+    fn cxrs_slots_refused_anew(t) { t.refused_anew(); }
     fn cxrs_slots_tell(t, i: i32) { t.tell(i as usize, &mut mark_part); }
     fn cxrs_slots_drop_handle(t, i: i32) { t.drop_handle(i as usize); }
 

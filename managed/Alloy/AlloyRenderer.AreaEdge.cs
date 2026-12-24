@@ -18,6 +18,7 @@ public sealed unsafe partial class AlloyRenderer
         RevokeAll(why);                    // every pass's captured world
         CasterPass.ForgetLocalShadows();
         Db.MeshArena.ReclaimAtEdge();      // finish departed GPU flight so freed ranges return before LoadArea starts
+        Db.TexRegistry.RefusedAnew();      // ...and a texture that found no memory is soon tried again
         InvalidateRecords(RecordWhole.AreaEdge);   // ...and the per-slot draw-arg range cache (_cIdx/_cOff/_cBase)
         FrameDiffAreaEdge();               // the diff's pass count is per AREA, not per session
         CreatureParityAreaEdge();          // ...and so is the creature dump's

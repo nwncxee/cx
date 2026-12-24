@@ -10,7 +10,8 @@ use crate::graphics::tex_work::{LANES, Landed, Lane, Moving, TexWork, Ticket};
 
 const SLOTS: usize = 24;
 const NAMES: usize = 40;
-const RETRY_MS: i64 = 2000;
+/// What a texture waits after each refusal in a row, in milliseconds.
+const WAITS: [i64; 7] = [1000, 2000, 4000, 8000, 16_000, 32_000, 60_000];
 const FIRST: usize = MAX_SLOTS - SLOTS;
 
 struct Rng(u64);
@@ -44,6 +45,8 @@ struct Texture {
     revision: u32,
     is: Is,
     bytes: i64,
+    /// Refusals since it last loaded, or since there may be room.
+    tries: usize,
     /// Out of the index: goes with its last reference.
     detached: bool,
 }
@@ -140,11 +143,27 @@ impl Churn {
     }
 
     fn goes(&mut self, id: u32) {
-        assert!(self.textures.remove(&id).is_some() && self.dead.insert(id), "{id:x} goes twice");
+        let went = self.textures.remove(&id);
+        assert!(went.is_some() && self.dead.insert(id), "{id:x} goes twice");
+        if went.is_some_and(|x| x.bytes != 0) {
+            self.anew();
+        }
         self.idle.retain(|&i| i != id);
         let (slot, generation) = (slot_of(id), id >> 20);
         if generation < LAST_GEN {
             self.open.insert(slot, generation + 1);
+        }
+    }
+
+    /// There may be room: a refusal in a row counts as the first.
+    fn anew(&mut self) {
+        for x in self.textures.values_mut() {
+            if let Is::Failed(Some(at)) = &mut x.is
+                && x.tries != 0
+            {
+                *at += WAITS[0] - WAITS[(x.tries - 1).min(6)];
+            }
+            x.tries = 0;
         }
     }
 
@@ -186,7 +205,7 @@ impl Churn {
             let (slot, generation) = (slot_of(got.id), got.id >> 20);
             assert_eq!(self.open.remove(&slot), Some(generation), "slot {slot} was not to be had, or not under {generation}");
             assert!(!self.dead.contains(&got.id) && got.offer == 1, "{:x} was good before", got.id);
-            let x = Texture { name: k, refs: 1, revision: self.t.lent.revision[slot].get(), is: Is::Loading, bytes: 0, detached: false };
+            let x = Texture { name: k, refs: 1, revision: self.t.lent.revision[slot].get(), is: Is::Loading, bytes: 0, tries: 0, detached: false };
             self.textures.insert(got.id, x);
         }
         if got.offer != 0 {
@@ -307,10 +326,10 @@ impl Churn {
             if l.auto_retry != 0 && self.t.wait_busy(l.id, l.revision, what == Arrival::FileUrgent, self.now) {
                 return;
             }
-            let again = (l.retry != 0).then_some(self.now + RETRY_MS);
-            self.t.fail(i, again.unwrap_or(0), &mut nobody);
+            self.t.fail(i, (l.retry != 0).then_some(self.now), &mut nobody);
             let x = self.textures.get_mut(&l.id).unwrap();
-            x.is = Is::Failed(again);
+            x.is = Is::Failed((l.retry != 0).then_some(self.now + WAITS[x.tries.min(6)]));
+            x.tries = if l.retry != 0 { x.tries + 1 } else { 0 };
             if x.refs == 0 {
                 self.goes(l.id);
             }
@@ -327,7 +346,7 @@ impl Churn {
         }
         self.t.land(l.id, &image, &mut nobody);
         let x = self.textures.get_mut(&l.id).unwrap();
-        (x.is, x.bytes) = (Is::Here, l.bytes);
+        (x.is, x.bytes, x.tries) = (Is::Here, l.bytes, 0);
         if x.refs == 0 {
             self.idle.retain(|&id| id != l.id);
             self.idle.push_back(l.id);
@@ -372,7 +391,7 @@ impl Churn {
             self.goes(id);
             return;
         }
-        (x.is, x.bytes, x.revision) = (Is::Loading, 0, x.revision.wrapping_add(1));
+        (x.is, x.bytes, x.tries, x.revision) = (Is::Loading, 0, 0, x.revision.wrapping_add(1));
         if did == Reset::Queue {
             self.wait(i);
         }
@@ -399,7 +418,7 @@ impl Churn {
             self.goes(id);
         }
         for x in self.textures.values_mut() {
-            (x.is, x.bytes) = (Is::Loading, 0);
+            (x.is, x.bytes, x.tries) = (Is::Loading, 0, 0);
         }
         again.sort_unstable();
         let mut held: Vec<usize> = self.textures.keys().map(|&id| slot_of(id)).collect();
@@ -523,7 +542,7 @@ impl Churn {
     /// Nothing new is asked: all that is on its way comes in, and every refusal is asked again.
     fn settle_down(&mut self) {
         for _ in 0..400 {
-            self.now += RETRY_MS;
+            self.now += WAITS[6];
             while let Some(t) = self.w.start(true) {
                 self.hands.push(t);
             }

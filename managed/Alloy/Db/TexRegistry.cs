@@ -52,9 +52,6 @@ internal static unsafe partial class TexRegistry
     private static ExtenderLog? _log;
     private static bool _attached;
 
-    /// <summary>The least time between two tries of a failed upload, in milliseconds.</summary>
-    private const long RetryMs = 1000;
-
     /// <summary>The clock a failed upload's retry waits on: the system's, or a self-check's stepped one.</summary>
     private static readonly ClockSlot _clk = new();
 

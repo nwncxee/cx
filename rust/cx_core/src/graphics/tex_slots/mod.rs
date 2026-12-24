@@ -12,6 +12,7 @@ mod busy;
 mod changes;
 mod flipbook;
 mod life;
+mod refused;
 mod sampler;
 mod source;
 #[cfg(test)]
@@ -27,6 +28,7 @@ use self::busy::BusyRetry;
 use self::changes::CoverageChanges;
 use self::deps::Deps;
 use self::flipbook::Flipbook;
+use self::refused::Refused;
 use self::source::Source;
 use self::shared::{Cell, Head, INBOX, Lent, Shared, count};
 use super::tex_motion::{Held, Ripple};
@@ -37,6 +39,7 @@ use super::tex_table::{
 pub use self::busy::BusyDue;
 pub use self::flipbook::{FlipbookGrid, FlipbookStep, RippleDue};
 pub use self::life::{Acquired, Arrival, Image, Reset};
+pub use self::refused::{RETRY_FIRST_MS, RETRY_MOST_MS};
 pub use self::sampler::{CLAMP, MIPMAP, NEAREST, Sampler, SamplerWish};
 pub use self::source::{Place, WorkerTxi};
 
@@ -63,6 +66,7 @@ struct Book {
     /// Slots whose image is owed another sampler, or a handle.
     sampler: VecDeque<i32>,
     busy: Vec<BusyRetry>,
+    refused: Refused,
     flipbooks: Vec<Option<Flipbook>>,
     /// Slots that may run a flipbook; one whose flipbook is gone drops off at the walk.
     cycling: Vec<i32>,
@@ -87,6 +91,7 @@ impl Book {
             dying: VecDeque::new(),
             sampler: VecDeque::new(),
             busy: Vec::new(),
+            refused: Refused::new(),
             flipbooks: (0..MAX_SLOTS).map(|_| None).collect(),
             cycling: Vec::new(),
             ripples: (0..MAX_SLOTS).map(|_| None).collect(),
