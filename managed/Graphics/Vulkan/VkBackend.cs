@@ -200,7 +200,7 @@ internal sealed unsafe partial class VkBackend : IDevice
 
     /// <summary>All memory the CPU can see is on the device's own heaps, so a readback takes its room from the heap the
     /// textures fill. Not the same as <see cref="UnifiedMemory"/>: a type only the GPU sees may sit on that one heap too.</summary>
-    internal bool HostSharesDevice => Fake?.Heap is { } h ? h.SharesHost : _feat.HostSharesDevice != 0;
+    internal bool HostSharesDevice => _feat.HostSharesDevice != 0;
 
     /// <summary>The by-feature line the window after a loading lift closes with: each feature's pipelines built under
     /// the hold and on the frame since it lifted.</summary>
@@ -280,7 +280,7 @@ internal sealed unsafe partial class VkBackend : IDevice
     internal string LastFault => cxrs_vk_dev_faults(_dev) > _rustFaultsAtShim ? Text(_dev, &cxrs_vk_dev_last_fault) : _lastFault;
 
     /// <summary>The last refusal was for want of room on every heap: its reason carries <see cref="NoRoomTag"/>.</summary>
-    internal bool LastRefusalWasRoom => Fake?.Heap is { } h ? h.NoRoom : cxrs_vk_dev_faults(_dev) > _rustFaultsAtShim && cxrs_vk_dev_last_refusal_was_room(_dev) != 0;
+    internal bool LastRefusalWasRoom => cxrs_vk_dev_faults(_dev) > _rustFaultsAtShim && cxrs_vk_dev_last_refusal_was_room(_dev) != 0;
 
     /// <summary>The log this device writes to: what an owner says about one of its allocations goes beside it.</summary>
     internal ExtenderLog Log => _log;

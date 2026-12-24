@@ -30,7 +30,7 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Whether a create refused with id 0 should try again: true after <see cref="Residents"/> freed something
     /// for it, or once (setting <paramref name="lastTry"/>) when nothing more frees, so the overflow policy may spill.</summary>
     private bool TryAgain(long bytes, ref int evictions, ref bool lastTry)
-        => (Fake?.Heap is { } h ? h.NoRoom : cxrs_vk_dev_last_refusal_was_room(_dev) != 0) && MakeRoom(bytes, ref evictions, ref lastTry);
+        => cxrs_vk_dev_last_refusal_was_room(_dev) != 0 && MakeRoom(bytes, ref evictions, ref lastTry);
 
     /// <summary>The no-room protocol's step for a create already refused for room (a Rust pass answered so): ask
     /// <see cref="Residents"/> for the room Rust wants (or <paramref name="bytes"/>), or set
@@ -39,7 +39,7 @@ internal sealed unsafe partial class VkBackend
     internal bool MakeRoom(long bytes, ref int evictions, ref bool lastTry)
     {
         if (lastTry) return false;
-        long wanted = Fake?.Heap?.Wanted ?? cxrs_vk_res_evict_wanted(_dev);
+        long wanted = cxrs_vk_res_evict_wanted(_dev);
         if (wanted >= 0 && evictions++ < MaxEvictions && Residents != null && Residents.Evict(wanted > 0 ? wanted : bytes)) return true;
         lastTry = true;
         return true;
@@ -68,7 +68,7 @@ internal sealed unsafe partial class VkBackend
     {
         bytes = 0;
         if (!OnThread("CreateReadback")) return default;
-        if (Fake != null) return Fake.Heap is { } h ? new BufferId(h.Readback(want, least, out bytes)) : default;
+        if (Fake != null) return default;
         byte[] l = Bytes(label);
         long got = 0;
         uint id;
@@ -77,14 +77,10 @@ internal sealed unsafe partial class VkBackend
         return new BufferId(id);
     }
 
-    /// <summary>Rows of <paramref name="rowBytes"/> the next piece of a readback takes of an image level's
-    /// <paramref name="rowsLeft"/>, with <paramref name="room"/> bytes left in the buffer.</summary>
-    internal static int ReadbackRows(long rowBytes, int rowsLeft, long room) => cxrs_vk_buf_readback_rows(rowBytes, rowsLeft, room);
-
     public ImageId CreateImage(in ImageDesc d)
     {
         if (!OnThread("CreateImage")) return default;
-        if (Fake != null) return new ImageId(Fake.Heap is { } heap ? HeapImage(heap, in d) : Fake.Make(d.Label));
+        if (Fake != null) return new ImageId(Fake.Make(d.Label));
         ImageDescFfi f = Ffi(d);
         byte[] label = Bytes(d.Label), alias = Bytes(d.Alias);
         long bytes = ImageBytes(d);
@@ -95,16 +91,6 @@ internal sealed unsafe partial class VkBackend
             do id = cxrs_vk_img_create(_dev, &f, l, (nuint)label.Length, a, (nuint)alias.Length, B(lastTry));
             while (id == 0 && TryAgain(bytes, ref evictions, ref lastTry));
         return new ImageId(id);
-    }
-
-    private uint HeapImage(Heap heap, in ImageDesc d)
-    {
-        uint id;
-        int evictions = 0;
-        bool lastTry = false;
-        do id = heap.Create(in d, lastTry);
-        while (id == 0 && TryAgain(ImageBytes(d), ref evictions, ref lastTry));
-        return id;
     }
 
     private static ImageDescFfi Ffi(in ImageDesc d) => new()
@@ -294,11 +280,10 @@ internal sealed unsafe partial class VkBackend
         return f;
     }
 
-    public void Destroy(BufferId b) { Fake?.Heap?.Free(b.Value); if (!b.IsNull && Fake == null && OnThread("Destroy")) cxrs_vk_buf_destroy(_dev, b.Value); }
+    public void Destroy(BufferId b) { if (!b.IsNull && Fake == null && OnThread("Destroy")) cxrs_vk_buf_destroy(_dev, b.Value); }
 
     public void Destroy(ImageId i)
     {
-        if (!i.IsNull) Fake?.Heap?.Destroy(i.Value);
         if (i.IsNull || Fake != null || !OnThread("Destroy")) return;
         cxrs_vk_img_destroy(_dev, i.Value);
     }
@@ -307,20 +292,11 @@ internal sealed unsafe partial class VkBackend
     public void Destroy(ShaderId s) { if (!s.IsNull && Fake == null && OnThread("Destroy")) cxrs_vk_shd_destroy(_dev, s.Value); }
     public void Destroy(PipelineId p) { if (!p.IsNull && Fake == null && OnThread("Destroy")) cxrs_vk_pipe_destroy(_dev, p.Value); }
 
-    /// <summary>Free <paramref name="i"/> and its bindless seat <paramref name="h"/> now, not after the frames in
-    /// flight: for an image the GPU has never been handed.</summary>
-    internal void DestroyNow(ImageId i, BindlessHandle h)
-    {
-        if (i.IsNull || !OnThread("DestroyNow")) return;
-        if (Fake?.Heap is { } heap) { heap.DestroyNow(i.Value, (uint)h.Value); return; }
-        cxrs_vk_img_destroy_now(_dev, i.Value, h.Value);
-    }
-
     /// <summary>Copy <paramref name="bytes"/> -- one mip of one layer, tightly packed -- into the image.</summary>
     internal bool Upload(ImageId i, int mip, int layer, ReadOnlySpan<byte> bytes)
     {
         if (!OnThread("Upload")) return false;
-        if (Fake != null) return Fake.Heap?.Upload(i.Value, mip, bytes) ?? true;
+        if (Fake != null) return true;
         fixed (byte* p = bytes) return Ok(cxrs_vk_img_upload(_dev, i.Value, mip, layer, p, (nuint)bytes.Length));
     }
 
@@ -342,17 +318,15 @@ internal sealed unsafe partial class VkBackend
 
     internal void GenerateMips(ImageId i)
     {
-        if (Fake?.Heap is { } heap) { heap.GenerateMips(i.Value); return; }
         if (OnThread("GenerateMips")) cxrs_vk_img_generate_mips(_dev, i.Value);
     }
 
     /// <summary>A bindless seat for <paramref name="i"/> sampled through <paramref name="s"/>; null when refused.</summary>
     internal BindlessHandle Bindless(ImageId i, SamplerId s)
-        => Fake?.Heap is { } heap ? new BindlessHandle(heap.Bind(i.Value, s.Value)) : OnThread("Bindless") ? new BindlessHandle(cxrs_vk_img_bindless(_dev, i.Value, s.Value)) : default;
+        => OnThread("Bindless") ? new BindlessHandle(cxrs_vk_img_bindless(_dev, i.Value, s.Value)) : default;
 
     internal void Unbind(BindlessHandle h)
     {
-        if (h.Value != 0 && Fake?.Heap is { } heap) { heap.Unbind((uint)h.Value); return; }
         if (h.Value != 0 && OnThread("Unbind")) cxrs_vk_img_unbind(_dev, h.Value);
     }
 
