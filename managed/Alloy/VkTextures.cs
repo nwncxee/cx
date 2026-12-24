@@ -32,10 +32,25 @@ internal static class VkTextures
         public RustVkEvictCandidatePod[] EvictBuf = new RustVkEvictCandidatePod[64];
         public uint[] EvictGls = new uint[64];
         public RustVkTexEntryMetaPod[] RestoreBuf = new RustVkTexEntryMetaPod[64];
+        /// <summary>An eviction's rows on their way through its readback, and each victim's levels as they fill.</summary>
+        public readonly List<EvictPiece> Pieces = new();
+        public readonly List<byte[]?[]> EvictTexels = new();
+        /// <summary>An eviction is running.</summary>
+        public bool Evicting;
+        /// <summary>A device whose readbacks share the textures' heap: a <see cref="SpareReadback"/> held since it had room,
+        /// for a heap so full that no readback fits; null on any other, whose readbacks sit in system RAM.</summary>
+        public BufferId Spare;
+        /// <summary>The most one readback asks for: no limit but in a golden.</summary>
+        public long ReadbackMost = long.MaxValue;
+        /// <summary>Every piece read back is refused: a golden's stand-in for a device that went away.</summary>
+        public bool ReadsFail;
 
         public bool Evict(long bytes) => EvictIdle(this, bytes);
         public void FrameEnd() => Restore(this);
     }
+
+    /// <summary>Whole rows of one victim's level: their place in its bytes and in the readback.</summary>
+    private readonly record struct EvictPiece(byte[] Level, long At, long From, int Bytes);
 
     private static VkTexState _s = new();
 
@@ -144,9 +159,12 @@ internal static class VkTextures
     private static void Attach(VkBackend? vk)
     {
         if (_s.Dev?.Residents == _s) _s.Dev.Residents = null;
+        if (!_s.Spare.IsNull) _s.Dev?.Destroy(_s.Spare);
         RustHost.P19TexVkAttachDevice();
         _s = new VkTexState { Dev = vk };
-        if (vk != null) vk.Residents = _s;
+        if (vk == null) return;
+        vk.Residents = _s;
+        if (vk.HostSharesDevice) _s.Spare = vk.CreateReadback(SpareReadback, SpareReadback, "spare eviction readback", out _);
     }
 
     /// <summary>A new Vulkan image for owned name <paramref name="gl"/>, replacing whatever the name held.</summary>
@@ -239,74 +257,137 @@ internal static class VkTextures
         if (imageId != 0) vk.GenerateMips(new ImageId(imageId));
     }
 
+    /// <summary>The least an eviction's readback shrinks to when no larger one has room: small enough for a gap a full
+    /// heap leaves, and a row of the widest texture if that is more.</summary>
+    private const long LeastReadback = 64 << 10;
+
+    /// <summary>Bytes of the readback a device whose readbacks share the textures' heap keeps for evictions: room for a row of any texture.</summary>
+    private const long SpareReadback = 1 << 20;
+
     /// <summary>Free about <paramref name="bytes"/> of idle mirrors, least recently drawn first. Victim selection
-    /// runs in a single O(N + M log M) pass inside Rust with zero managed closure allocations.</summary>
+    /// runs in a single O(N + M log M) pass inside Rust with zero managed closure allocations. Refused inside
+    /// itself: what an eviction creates on its way may find no room either.</summary>
     private static bool EvictIdle(VkTexState t, long bytes)
     {
-        VkBackend? vk = t.Dev;
-        if (vk == null) return false;
-        AlloyRenderer.HoldRecordTextures();
-        EmitterSim.HoldTextures();
-        long idleBefore = vk.Frame - 1;
-        int n = RustHost.P19TexVkSelectEvict(bytes, idleBefore);
-        if (n <= 0) return false;
-        if (t.EvictBuf.Length < n) t.EvictBuf = new RustVkEvictCandidatePod[n];
-        if (t.EvictGls.Length < n) t.EvictGls = new uint[n];
-        int got = RustHost.P19TexVkCopyEvictCandidates(t.EvictBuf.AsSpan(0, n));
-        if (got <= 0) return false;
-
-        long at = 0;
-        for (int i = 0; i < got; i++)
+        if (t.Dev is not VkBackend vk || t.Evicting) return false;
+        t.Evicting = true;
+        try
         {
-            ref RustVkEvictCandidatePod c = ref t.EvictBuf[i];
-            c.ReadbackOff = at;
-            ImageDesc d = DescOf(FromVkFmt(c.Fmt), c.W, c.H, c.Mips, c.Grey != 0, $"owned {c.Gl}");
-            for (int l = 0; l < c.Mips; l++) at += Aligned(VkBackend.LevelBytes(d, l));
+            AlloyRenderer.HoldRecordTextures();
+            EmitterSim.HoldTextures();
+            Db.ContentTable.HoldTextures();
+            int n = RustHost.P19TexVkSelectEvict(bytes, vk.Frame - 1);
+            if (n <= 0) return false;
+            if (t.EvictBuf.Length < n) t.EvictBuf = new RustVkEvictCandidatePod[n];
+            if (t.EvictGls.Length < n) t.EvictGls = new uint[n];
+            int got = RustHost.P19TexVkCopyEvictCandidates(t.EvictBuf.AsSpan(0, n));
+            return got > 0 && ReadOut(t, vk, got);
         }
-        if (at <= 0) return false;
+        finally { t.Evicting = false; }
+    }
 
-        BufferId rb = vk.CreateBuffer(new BufferDesc(at, BufferUse.CopyDst, MemoryKind.Readback, "evicted textures"));
+    /// <summary>The first <paramref name="n"/> victims of <c>EvictBuf</c> read into system memory and freed: in one submit
+    /// when a readback for all of them has room, else a piece at a time through the largest that has or the spare, each texture
+    /// freed as its last piece lands. True when any was freed.</summary>
+    private static bool ReadOut(VkTexState t, VkBackend vk, int n)
+    {
+        long all = 0, row = 0;
+        for (int i = 0; i < n; i++)
+        {
+            ref readonly RustVkEvictCandidatePod c = ref t.EvictBuf[i];
+            ImageDesc d = DescOf(FromVkFmt(c.Fmt), c.W, c.H, c.Mips, c.Grey != 0, "");
+            for (int l = 0; l < c.Mips; l++)
+            {
+                all += Aligned(VkBackend.LevelBytes(d, l));
+                row = Math.Max(row, VkBackend.LevelBytes(d, l) / BlockRows(d, l));
+            }
+        }
+        if (all <= 0) return false;
+        BufferId rb = vk.CreateReadback(Math.Min(all, t.ReadbackMost), Math.Max(LeastReadback, row), "evicted textures", out long room);
+        bool spare = rb.IsNull && row <= SpareReadback;
+        if (spare) (rb, room) = (t.Spare, SpareReadback);
         if (rb.IsNull) return false;
         var cl = new CommandList("evict textures", 1 << 12, vk.Log);
-        for (int i = 0; i < got; i++)
+        t.Pieces.Clear();
+        t.EvictTexels.Clear();
+        int freed = 0;
+        long used = 0;
+        bool ok = true;
+        for (int i = 0; ok && i < n; i++)
         {
-            ref readonly RustVkEvictCandidatePod c = ref t.EvictBuf[i];
-            ImageDesc d = DescOf(FromVkFmt(c.Fmt), c.W, c.H, c.Mips, c.Grey != 0, $"owned {c.Gl}");
-            long o = 0;
-            for (int l = 0; l < c.Mips; l++)
-            {
-                int w = Math.Max(1, c.W >> l), h = Math.Max(1, c.H >> l);
-                cl.CopyImageToBuffer(new CopyToBufferCmd(new ImageId(c.ImageId), new ImageRegion(l, 0, 0, 0), w, h, rb, c.ReadbackOff + o));
-                o += Aligned(VkBackend.LevelBytes(d, l));
-            }
-        }
-        if (!vk.Submit(cl) || !vk.WaitSubmitted())
-        {
-            vk.Destroy(rb);
-            return false;
-        }
-        for (int i = 0; i < got; i++)
-        {
-            ref readonly RustVkEvictCandidatePod c = ref t.EvictBuf[i];
-            t.EvictGls[i] = c.Gl;
+            RustVkEvictCandidatePod c = t.EvictBuf[i];
+            ImageDesc d = DescOf(FromVkFmt(c.Fmt), c.W, c.H, c.Mips, c.Grey != 0, "");
             var texels = new byte[c.Mips][];
-            ImageDesc d = DescOf(FromVkFmt(c.Fmt), c.W, c.H, c.Mips, c.Grey != 0, $"owned {c.Gl}");
-            long o = 0;
-            for (int l = 0; l < c.Mips; l++)
+            t.EvictTexels.Add(texels);
+            for (int l = 0; ok && l < c.Mips; l++)
             {
-                long lvlBytes = VkBackend.LevelBytes(d, l);
-                texels[l] = new byte[lvlBytes];
-                vk.ReadMapped(rb, c.ReadbackOff + o, texels[l]);
-                o += Aligned(lvlBytes);
+                long level = VkBackend.LevelBytes(d, l);
+                int rows = BlockRows(d, l), w = Math.Max(1, c.W >> l), h = Math.Max(1, c.H >> l);
+                int tall = d.Fmt.IsCompressed() ? 4 : 1;
+                long pitch = level / rows;
+                texels[l] = new byte[level];
+                for (int y = 0; y < rows;)
+                {
+                    int take = VkBackend.ReadbackRows(pitch, rows - y, room - used);
+                    if (take <= 0)
+                    {
+                        ok = used > 0 && Land(t, vk, cl, rb, i, ref freed);
+                        if (!ok) break;
+                        used = 0;
+                        continue;
+                    }
+                    cl.CopyImageToBuffer(new CopyToBufferCmd(new ImageId(c.ImageId), new ImageRegion(l, 0, y * tall, 0),
+                                                             w, Math.Min(take * tall, h - y * tall), rb, used));
+                    t.Pieces.Add(new EvictPiece(texels[l], y * pitch, used, (int)(take * pitch)));
+                    used += Aligned(take * pitch);
+                    y += take;
+                }
             }
+        }
+        if (ok) Land(t, vk, cl, rb, n, ref freed);
+        if (!spare) vk.Destroy(rb);
+        t.Pieces.Clear();
+        t.EvictTexels.Clear();
+        if (freed > 0) RustHost.P19TexVkCommitEvict(t.EvictGls.AsSpan(0, freed), vk.Frame);
+        return freed > 0;
+    }
+
+    /// <summary>Submit the pieces recorded so far, wait, copy them out, and free the victims before
+    /// <paramref name="whole"/>, whose every piece has landed. False when the device refused: nothing more is freed.</summary>
+    private static bool Land(VkTexState t, VkBackend vk, CommandList cl, BufferId rb, int whole, ref int freed)
+    {
+        if (!vk.Submit(cl) || !vk.WaitSubmitted()) return false;
+        foreach (EvictPiece p in t.Pieces)
+            if (!Read(t, vk, rb, in p)) return false;
+        t.Pieces.Clear();
+        cl.Reset();
+        for (; freed < whole; freed++)
+        {
+            ref readonly RustVkEvictCandidatePod c = ref t.EvictBuf[freed];
+            t.EvictGls[freed] = c.Gl;
             vk.DestroyNow(new ImageId(c.ImageId), new BindlessHandle(c.Handle));
-            t.ParkedTexels[c.Gl] = texels;
+            t.ParkedTexels[c.Gl] = t.EvictTexels[freed];
             t.ParkedLabels[c.Gl] = $"owned {c.Gl}";
         }
-        vk.Destroy(rb);
-        RustHost.P19TexVkCommitEvict(t.EvictGls.AsSpan(0, got), vk.Frame);
         return true;
     }
+
+    /// <summary>One landed piece out of the readback into its level.</summary>
+    private static bool Read(VkTexState t, VkBackend vk, BufferId rb, in EvictPiece p)
+        => !t.ReadsFail && vk.ReadMapped(rb, p.From, p.Level.AsSpan((int)p.At, p.Bytes));
+
+    /// <summary>Rows of texels level <paramref name="level"/> of <paramref name="d"/> holds, or of blocks for a compressed one.</summary>
+    private static int BlockRows(in ImageDesc d, int level)
+    {
+        int h = Math.Max(1, d.H >> level);
+        return d.Fmt.IsCompressed() ? (h + 3) / 4 : h;
+    }
+
+    /// <summary>The golden's hold on the readback's size, so the pieces run on a card whose system RAM always has room.</summary>
+    internal static void CapReadbackForCheck(long most) => _s.ReadbackMost = most;
+
+    /// <inheritdoc cref="VkTexState.ReadsFail"/>
+    internal static void FailReadsForCheck(bool fail) => _s.ReadsFail = fail;
 
     private static long Aligned(long n) => RustHost.P19TexVkAlignLevel(n);
 

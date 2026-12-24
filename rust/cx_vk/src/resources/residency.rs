@@ -38,7 +38,7 @@ use crate::Refusal;
 
 /// Residency state.
 pub struct Residency {
-    /// Bytes the last no-room refusal wanted (0 after a placement succeeds).
+    /// Bytes the last no-room refusal wanted: 0 after a placement succeeds, `EVICT_NOTHING` when no eviction makes room.
     pub(crate) wanted: i64,
     /// Frames ended on this device: the move-back check counts one each, so it is the residency clock.
     pub(crate) move_back_checks: i64,
@@ -68,7 +68,7 @@ impl Residency {
     }
 }
 
-/// Bytes the last `NoRoom` create wanted (0: none pending).
+/// Bytes the last `NoRoom` create wanted (0: none pending, below 0: an eviction makes it no room).
 pub(crate) fn evict_wanted(b: &Backend) -> i64 {
     b.res.residency.wanted
 }

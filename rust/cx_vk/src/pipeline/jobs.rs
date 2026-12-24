@@ -22,7 +22,7 @@ use crate::backend::{Backend, FxMap, Shared, fx_map};
 use crate::device::tally;
 use crate::error::{Outcome, TextOut};
 use crate::pipeline::pipeline::{self as pipe, BuildInput, BuildRefusal, PART_WHOLE};
-use crate::pipeline::shaders;
+use crate::pipeline::{refused, shaders};
 use crate::resources::retire::{self, Dead};
 use crate::Refusal;
 
@@ -37,12 +37,13 @@ pub struct LinkJob {
     pub(crate) what: String,
 }
 
-/// A finished worker build: the pipeline, or null and the refusal text.
+/// A finished worker build: the pipeline, or null, the refusal text and what it means.
 #[derive(Debug)]
 pub struct LinkDone {
     pub(crate) job: LinkJob,
     pub(crate) result: vk::Pipeline,
     pub(crate) error: String,
+    pub(crate) kind: Refusal,
 }
 
 /// A warm-compute batch.
@@ -189,14 +190,15 @@ pub(crate) fn run_one(sh: &Shared) -> Outcome<bool> {
         book.running += 1;
         job
     };
-    let (result, error) = match pipe::build_graphics(&sh.gpu.device, &job.input) {
-        Ok(p) => (p, String::new()),
-        Err(_) => {
+    let (result, error, kind) = match pipe::build_graphics(&sh.gpu.device, &job.input) {
+        Ok(p) => (p, String::new(), Refusal::Driver),
+        Err(r) => {
             let why = BuildRefusal { linked: job.input.libs.is_some(), parts: PART_WHOLE };
-            (vk::Pipeline::null(), format!("{}: vkCreateGraphicsPipelines refused ({why})", job.what))
+            let text = format!("{}: vkCreateGraphicsPipelines refused ({why}): {r:?}", job.what);
+            (vk::Pipeline::null(), text, refused::kind_of(r))
         }
     };
-    let filed = LinkDone { job, result, error };
+    let filed = LinkDone { job, result, error, kind };
     let mut book = sh.jobs.lock();
     book.running = book.running.saturating_sub(1);
     // `queue_link` kept a seat for this result, so the push does not allocate under the lock
@@ -375,7 +377,7 @@ mod tests {
         while let Some(j) = book.link.pop_front() {
             book.running += 1;
             book.running -= 1;
-            book.done.push(LinkDone { job: j, result: vk::Pipeline::null(), error: String::new() });
+            book.done.push(LinkDone { job: j, result: vk::Pipeline::null(), error: String::new(), kind: Refusal::Driver });
         }
         assert_eq!((book.done.len(), book.done.capacity(), book.done.as_ptr()), (9, seats, at));
 

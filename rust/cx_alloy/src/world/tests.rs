@@ -308,6 +308,22 @@ fn a_batch_that_cannot_draw_sits_out_and_the_pass_still_clears() {
 }
 
 #[test]
+fn a_batch_whose_pipeline_is_tried_again_draws_once_it_is_made() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "lit");
+    dev.refuse("vk lit world", Refusal::NotYet);
+    assert_eq!(prewarm(&mut c, &dev, h, &frame(), &batch(0, 0, 1, targets::FORWARD), 0, true), Ahead::Building);
+    let mut batches = [batch(0, 0, 1, targets::FORWARD)];
+    let r = run(&mut s, &mut c, &dev, &frame(), &mut batches, &[bind(h)]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.sat_out), (status::RECORDED, 0, 1));
+    dev.s.borrow_mut().refuse.clear();
+    let r = run(&mut s, &mut c, &dev, &frame(), &mut batches, &[bind(h)]);
+    assert_eq!((r.out.drawn, r.out.sat_out, batches[0].drawn), (1, 0, 1));
+}
+
+#[test]
 fn a_bind_missing_its_pass_block_sits_its_batches_out() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);

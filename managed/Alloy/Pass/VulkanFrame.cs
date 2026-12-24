@@ -47,6 +47,14 @@ internal static class VulkanFrame
     /// <summary>Frames between two GPU-time lines.</summary>
     private const int GpuPeriod = 300;
 
+    /// <summary>What the GUI draws over once the frame is sent: the world's camera and depth, and a screen the world
+    /// covered. While the scene targets wait there is neither: no anchor is tested, and the GUI clears the screen.</summary>
+    internal static unsafe void NoteWorld(Matrix4x4 vp, Matrix4x4 proj, int* viewport)
+    {
+        UiScene.NoteVk(&vp, &proj, viewport, AlloyRenderer.VkSceneDepth);
+        if (!AlloyRenderer.VkSceneWaits) PostChain.Painted();
+    }
+
     /// <summary>Render this frame into the screen. A frame that cannot -- no backend, no screen, a refused
     /// submit -- fails Alloy loudly: the screen would otherwise hold a stale frame.</summary>
     internal static unsafe void Run(ExtenderLog? log, in Matrix4x4 vp, in Matrix4x4 vpClean, in Matrix4x4 view, in Matrix4x4 proj,
@@ -99,8 +107,7 @@ internal static class VulkanFrame
             return;
         }
         vk.FrameTimed();
-        Matrix4x4 vpN = vp, projN = proj;
-        UiScene.NoteVk(&vpN, &projN, viewport, AlloyRenderer.VkSceneDepth);
+        NoteWorld(vp, proj, viewport);
         AlloyRenderer.VkFrameTap(vk);
         if (++_s.Frames % CacheSavePeriod == 0) vk.SavePipelineCache();
         if (_s.Frames % GpuPeriod == 0 && vk.TakeGpuMs(out int n) is var ms && n > 0)
@@ -127,7 +134,6 @@ internal static class VulkanFrame
                 log.Always($"VulkanFrame: [vkpass] GPU ms/frame (n={n}): {passes}");
         }
         if (_s.Frames % GpuPeriod == 0) log.Always($"VulkanFrame: {vk.PipelinePeriod()}");
-        PostChain.Painted();
         long tEnd = Stopwatch.GetTimestamp();
         if (tracyFrame != 0)
             RustHost.TracyPlot("Alloy CPU ms\0"u8, (tEnd - tFrame0) * (1000.0 / Stopwatch.Frequency));

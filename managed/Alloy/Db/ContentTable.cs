@@ -591,6 +591,43 @@ internal static unsafe class ContentTable
         }
     }
 
+    /// <summary>Every owned texture a live row's palette slots hold, marked drawn this frame, and how many slots held one: the
+    /// rows are resolved to indices only when they change, so a palette drawn every frame looks idle. Cold: an eviction's.</summary>
+    internal static int HoldTextures()
+    {
+        lock (_lock)
+        {
+            TableState s = _st;
+            int held = 0;
+            if (s.Used == 0) return 0;
+            for (int w = 0; w < s.LiveBits.Length; w++)
+                for (ulong bits = s.LiveBits[w]; bits != 0; bits &= bits - 1)
+                {
+                    ref readonly Row r = ref s.Rows[(w << 6) + BitOperations.TrailingZeroCount(bits)];
+                    for (int k = 0; k < PalSlots; k++)
+                    {
+                        uint gl = r.Pal[k] != 0 ? RustHost.P19TexVkGlOfHandle(r.Pal[k]) : 0;
+                        if (gl == 0) continue;
+                        VkTextures.Held(gl);
+                        held++;
+                    }
+                }
+            return held;
+        }
+    }
+
+    /// <summary>A golden's row, its last palette slot holding owned name <paramref name="gl"/>; given back by <see cref="Free"/>
+    /// of <see cref="int.MaxValue"/>.</summary>
+    internal static int HoldFixture(uint gl)
+    {
+        lock (_lock)
+        {
+            int row = AllocLocked(int.MaxValue, 0);
+            if (row >= 0) SetHandle(row, PalSlots - 1, VkTextures.HandleOf(gl));
+            return row;
+        }
+    }
+
     /// <summary>Row <paramref name="r"/>'s lanes, when they are older than its pair's layout. An owner past the recipe
     /// table is a golden's, filled by hand.</summary>
     private static void FillIfDue(int r, int owner)
@@ -722,6 +759,7 @@ internal static unsafe class ContentTable
         PoolSelfCheck(check);
         TableScaleSelfCheck(check);
         DirtyGateSelfCheck(check);
+        HoldSelfCheck(check);
         log.Info(check.Ok ? $"ContentTable.SelfCheck: passed ({InitialRows}..{MaxRows} rows of {RowBytes} bytes at binding {Binding})"
                           : "ContentTable.SelfCheck: FAILED");
         return check.Ok;
@@ -843,6 +881,30 @@ internal static unsafe class ContentTable
                 FillRow(6, null, [new("p2", ContentStage.ParamKind.Float, 2)], null);
                 check.Expect(s.PoolSpilled == 1 && s.Rows[6].CpN == 0 && s.SpanLen(6) == 0 && !LaneAt(6, 2).On,
                              "a row past the pool's limit is not counted and off");
+            }
+            finally { _st.Dispose(); _st = live; }
+        }
+    }
+
+    // Given three rows: a live one with textures in its first and last slot, a live one with none, a freed one that had one
+    // When an eviction holds what the rows draw
+    // Then the two slots of the first hold, and nothing else does
+    private static void HoldSelfCheck(Checker check)
+    {
+        lock (_lock)
+        {
+            TableState live = _st;
+            _st = new TableState();
+            try
+            {
+                int drawn = ObjectRow(int.MaxValue, 1u), bare = ObjectRow(int.MaxValue, 2u), gone = AllocLocked(int.MaxValue - 1, 0);
+                uint a = VkTextures.NewName(), b = VkTextures.NewName();
+                SetHandle(drawn, 0, VkTextures.HandleOf(a));
+                SetHandle(drawn, PalSlots - 1, VkTextures.HandleOf(b));
+                SetHandle(gone, 1, VkTextures.HandleOf(a));
+                Free(gone, int.MaxValue - 1);
+                int held = HoldTextures();
+                check.Expect(bare >= 0 && held == 2, $"an eviction holds {held} palette slot(s) of the live rows, not the 2 that carry a texture");
             }
             finally { _st.Dispose(); _st = live; }
         }

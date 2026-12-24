@@ -6,8 +6,8 @@ using static CX.Graphics.Rhi.VkNative;
 namespace CX.Graphics.Rhi;
 
 /// <summary>Resources: buffers, images, samplers, shaders, vertex layouts and pipelines, each made by Rust and named
-/// here by its Rhi id. A create Rust refuses for want of heap room asks <see cref="Residents"/> for room and tries
-/// again (the no-room protocol), then once more with leave to spill to system RAM.</summary>
+/// here by its Rhi id. An image or buffer Rust refuses for want of heap room asks <see cref="Residents"/> for
+/// room and tries again (the no-room protocol), then once more with leave to spill to system RAM.</summary>
 internal sealed unsafe partial class VkBackend
 {
     /// <summary>Evictions one create asks for before its last try: a table that keeps answering true without freeing
@@ -34,16 +34,19 @@ internal sealed unsafe partial class VkBackend
 
     /// <summary>The no-room protocol's step for a create already refused for room (a Rust pass answered so): ask
     /// <see cref="Residents"/> for the room Rust wants (or <paramref name="bytes"/>), or set
-    /// <paramref name="lastTry"/> when nothing more frees. False once the last try was spent.</summary>
+    /// <paramref name="lastTry"/> when nothing more frees, or when Rust's figure, below 0, says that an eviction makes the
+    /// refused resource no room. False once the last try was spent.</summary>
     internal bool MakeRoom(long bytes, ref int evictions, ref bool lastTry)
     {
         if (lastTry) return false;
         long wanted = cxrs_vk_res_evict_wanted(_dev);
-        if (evictions++ < MaxEvictions && Residents != null && Residents.Evict(wanted > 0 ? wanted : bytes)) return true;
+        if (wanted >= 0 && evictions++ < MaxEvictions && Residents != null && Residents.Evict(wanted > 0 ? wanted : bytes)) return true;
         lastTry = true;
         return true;
     }
 
+    /// <summary>A buffer. One the CPU reads back never asks for an eviction, which itself reads back through one. One the
+    /// CPU writes has the idle textures make room only where it shares its heap with them.</summary>
     public BufferId CreateBuffer(in BufferDesc d)
     {
         if (!OnThread("CreateBuffer")) return default;
@@ -52,12 +55,30 @@ internal sealed unsafe partial class VkBackend
         byte[] label = Bytes(d.Label);
         uint id;
         int evictions = 0;
-        bool lastTry = false;
+        bool lastTry = d.Memory == MemoryKind.Readback;
         fixed (byte* l = label)
             do id = cxrs_vk_buf_create(_dev, &f, l, (nuint)label.Length, B(lastTry));
             while (id == 0 && TryAgain(d.Bytes, ref evictions, ref lastTry));
         return new BufferId(id);
     }
+
+    /// <summary>A readback buffer of <paramref name="want"/> bytes to copy into, or the largest of its halves down to
+    /// <paramref name="least"/> that has room, and the bytes it holds; null, without a log line, when none has.</summary>
+    internal BufferId CreateReadback(long want, long least, string label, out long bytes)
+    {
+        bytes = 0;
+        if (!OnThread("CreateReadback") || Fake != null) return default;
+        byte[] l = Bytes(label);
+        long got = 0;
+        uint id;
+        fixed (byte* p = l) id = cxrs_vk_buf_create_readback(_dev, want, least, p, (nuint)l.Length, &got);
+        bytes = got;
+        return new BufferId(id);
+    }
+
+    /// <summary>Rows of <paramref name="rowBytes"/> the next piece of a readback takes of an image level's
+    /// <paramref name="rowsLeft"/>, with <paramref name="room"/> bytes left in the buffer.</summary>
+    internal static int ReadbackRows(long rowBytes, int rowsLeft, long room) => cxrs_vk_buf_readback_rows(rowBytes, rowsLeft, room);
 
     public ImageId CreateImage(in ImageDesc d)
     {
@@ -200,8 +221,18 @@ internal sealed unsafe partial class VkBackend
         return new PipelineId(id);
     }
 
-    /// <summary>Request a graphics pipeline on the link worker without stalling the frame thread. False on refusal;
-    /// true with <paramref name="ready"/> set once built, or <c>default</c> while it is still linking.</summary>
+    /// <summary><see cref="CreatePipeline"/>, answering as <see cref="CreatePipelineAsync"/> does: false when the refusal
+    /// stands, true with a null <paramref name="made"/> for one the device tries again, which is asked for at the next
+    /// need and not kept.</summary>
+    internal bool TryCreatePipeline(in PipelineDesc d, out PipelineId made)
+    {
+        made = CreatePipeline(in d);
+        return !made.IsNull || CreatePipelineAsync(in d, out made);
+    }
+
+    /// <summary>Request a graphics pipeline on the link worker without stalling the frame thread. False when its refusal
+    /// stands; true with <paramref name="ready"/> set once built, or <c>default</c> while it is still linking or a
+    /// refused one waits to be tried again.</summary>
     internal bool CreatePipelineAsync(in PipelineDesc d, out PipelineId ready)
     {
         ready = default;

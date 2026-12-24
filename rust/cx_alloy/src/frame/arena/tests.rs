@@ -214,3 +214,71 @@ fn a_device_that_refuses_the_buffer_says_so_with_a_null_one() {
     assert!(!p.is_null() && s.head(503, |h| h.buffer.is_null()) == Some(true));
     assert!(s.lend(503, 0, |_| ()).is_none(), "nothing records over no buffer");
 }
+
+/// A pass that sits out is said once an episode, by what was refused: frames of it say nothing more, and 300 rewinds
+/// with nothing refused end the episode. Oracle: the lines counted by hand.
+#[test]
+fn a_pass_that_sits_out_is_said_once_an_episode_with_its_reason() {
+    let (mut s, _) = open();
+    let (beams, halos) = (1, 2);
+    let full = |s: &mut ArenaState| {
+        on(s, |h| {
+            h.used = ARENA_CAP as i32;
+            assert_eq!(h.stage(&[1]), -1);
+        });
+    };
+    full(&mut s);
+    assert_eq!(on(&mut s, |h| h.sits(beams)), Some(Why::Full));
+    for _ in 0..1000 {
+        on(&mut s, ArenaHead::rewind);
+        full(&mut s);
+        assert_eq!(on(&mut s, |h| h.sits(beams)), None, "said again inside the episode");
+    }
+    // another pass, and another reason of the same one, are news of their own
+    full(&mut s);
+    assert_eq!(on(&mut s, |h| h.sits(halos)), Some(Why::Full));
+    on(&mut s, ArenaHead::refused);
+    assert_eq!(on(&mut s, |h| h.sits(beams)), Some(Why::Refused), "a wrong handle is not a lack of room");
+    for _ in 0..299 {
+        on(&mut s, ArenaHead::rewind);
+    }
+    full(&mut s);
+    assert_eq!(on(&mut s, |h| h.sits(beams)), None, "299 quiet frames do not end it");
+    for _ in 0..300 {
+        on(&mut s, ArenaHead::rewind);
+    }
+    full(&mut s);
+    assert_eq!(on(&mut s, |h| h.sits(beams)), Some(Why::Full), "300 do");
+}
+
+#[test]
+fn the_reason_is_the_last_refusals_own() {
+    let (mut s, _) = open();
+    // nothing was refused for room, so the arena is not blamed
+    assert_eq!(on(&mut s, |h| h.sits(0)), Some(Why::Refused));
+    // the engine block is refused once a frame and remembered: a later pass meets the memory, not the arena
+    on(&mut s, |h| h.used = ARENA_CAP as i32);
+    assert_eq!(on(&mut s, |h| h.engine(&[1; 32])), -1);
+    assert_eq!(on(&mut s, |h| h.sits(3)), Some(Why::Full));
+    assert_eq!(on(&mut s, |h| (h.engine(&[1; 32]), h.sits(4))), (ENGINE_REFUSED, Some(Why::Full)));
+    // a block refused inside a record says the same as one refused outside it
+    let (mut s, _) = open();
+    on(&mut s, |h| h.used = ARENA_CAP as i32);
+    assert_eq!(s.lend(0, ARENA_CAP as i32, |a| a.stage(&[1]).is_none()), Some(true));
+    assert_eq!(on(&mut s, |h| h.sits(5)), Some(Why::Full));
+}
+
+/// Every pass has bits of its own for either reason, and the head keeps the size its mirror has.
+#[test]
+fn every_sitter_has_a_line_of_its_own() {
+    let (mut s, _) = open();
+    for pass in 0..SITTERS.len() as u8 {
+        on(&mut s, ArenaHead::refused);
+        assert_eq!(on(&mut s, |h| h.sits(pass)), Some(Why::Refused), "{pass}");
+        on(&mut s, |h| h.used = ARENA_CAP as i32);
+        assert_eq!(on(&mut s, |h| h.stage(&[1])), -1);
+        assert_eq!(on(&mut s, |h| h.sits(pass)), Some(Why::Full), "{pass}");
+    }
+    assert!(SITTERS.len() * 2 <= 32);
+    assert_eq!(size_of::<ArenaHead>(), 56);
+}

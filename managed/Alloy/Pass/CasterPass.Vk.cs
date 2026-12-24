@@ -64,6 +64,8 @@ public sealed unsafe partial class CasterPass
 
     /// <summary>Maximum concurrent asynchronous custom content caster pipeline links tracked at once.</summary>
     private const int MaxPendingCasterLinks = 32;
+    /// <summary>Where the clamped pipelines' bits of <see cref="CasterVkState.DepthWaits"/> begin.</summary>
+    private const int ClampedWaits = 2 * MeshArena.Formats;
 
     /// <summary>Everything the Vulkan device owns for the bake, replaced whole when the device is.</summary>
     private sealed class CasterVkState
@@ -103,6 +105,9 @@ public sealed unsafe partial class CasterPass
         public readonly Dictionary<(int Feat, int Dither), PreparedContent> PreparedContent = new();
         public readonly Dictionary<(int Feat, int Fmt, bool Clamp), CasterLink> Links = new();
         public readonly HashSet<int> PendingContent = new();
+        /// <summary>Depth pipelines batches sat out for that the device tries again: <c>RustAlloyCasterOut.Waits</c>, the
+        /// clamped ones <see cref="ClampedWaits"/> bits up.</summary>
+        public int DepthWaits;
         /// <summary>The three cut kinds' loose blocks, one after another at the device's alignment.</summary>
         public BufferId Cuts;
         public long CutCap;
@@ -354,6 +359,7 @@ public sealed unsafe partial class CasterPass
         int moves = VkMoves(vk, s);
         if (moves != s.Moves) { s.Moves = moves; _invalidate = true; }
         if (s.Links.Count != 0) VkPollCasterLinks(s);
+        if (s.DepthWaits != 0) VkPollDepthPipes(vk, s);
         if (s.PendingContent.Count > 0)
         {
             Span<int> done = stackalloc int[Math.Min(s.PendingContent.Count, 32)];
@@ -800,6 +806,7 @@ public sealed unsafe partial class CasterPass
         }
         if (rec != RustHost.PassRecorded) return false;
         cl.AppendRust(o.Bytes);
+        s.DepthWaits |= o.Waits << (clamp ? ClampedWaits : 0);
         _mdiCalls += o.Drawn;
         _mdiSkipped += o.Skipped;
         VkBindTally.Count(VkBindBy.Casters, o.Binds);
@@ -852,8 +859,26 @@ public sealed unsafe partial class CasterPass
                 if (!id.IsNull) return true;
             }
         }
-        id = VkCastContentPipeline(feat, pc.Epoch, pc.Vs, pc.Fs, pc.Label, fmt, clamp, asyncOnly: false, out _);
-        return true;
+        id = VkCastContentPipeline(feat, pc.Epoch, pc.Vs, pc.Fs, pc.Label, fmt, clamp, asyncOnly: false, out bool waits);
+        if (waits && s.Links.Count < MaxPendingCasterLinks) s.Links[(feat, fmt, clamp)] = new(pc.Epoch, pc.Vs, pc.Fs, pc.Label);
+        return !waits;
+    }
+
+    /// <summary>The depth pipelines the device tries again, asked for once a frame: the layers kept without their casters
+    /// bake anew when one is made.</summary>
+    private static void VkPollDepthPipes(VkBackend vk, CasterVkState s)
+    {
+        for (int bit = 0; bit < 2 * ClampedWaits; bit++)
+        {
+            if ((s.DepthWaits & 1 << bit) == 0) continue;
+            int fmt = bit % MeshArena.Formats;
+            VkCastProg? p = bit / MeshArena.Formats % 2 == 0 ? s.Plain : s.Mask;
+            byte got = p == null ? (byte)0
+                : RustHost.cxrs_alloy_caster_pipeline(vk.Handle, VkRustCast(vk, p), s.Layouts[fmt].Value, fmt, bit >= ClampedWaits ? (byte)1 : (byte)0);
+            if (got == RustHost.PipelineWaits) continue;
+            s.DepthWaits &= ~(1 << bit);
+            if (got != 0) _invalidate = true;
+        }
     }
 
     private static void VkPollCasterLinks(CasterVkState s)
@@ -876,7 +901,8 @@ public sealed unsafe partial class CasterPass
         if (n != 0) _invalidate = true;
     }
 
-    /// <summary>Depth-only pipeline for content pair <paramref name="feat"/>'s layered caster twin.</summary>
+    /// <summary>Depth-only pipeline for content pair <paramref name="feat"/>'s layered caster twin; <paramref name="pending"/>
+    /// while a worker builds it, or a refused one waits to be tried again.</summary>
     private static PipelineId VkCastContentPipeline(int feat, int epoch, ShaderId vs, ShaderId fs, string label,
                                                     int fmt, bool clamp, bool asyncOnly, out bool pending)
     {
@@ -906,7 +932,7 @@ public sealed unsafe partial class CasterPass
             if (!s.Dev!.CreatePipelineAsync(in d, out id)) return default;
             if (id.IsNull) { pending = true; return default; }
         }
-        else id = s.Dev!.CreatePipeline(in d);
+        else if (s.Dev!.TryCreatePipeline(in d, out id) && id.IsNull) { pending = true; return default; }
         set.Pipes[key] = id;
         return id;
     }

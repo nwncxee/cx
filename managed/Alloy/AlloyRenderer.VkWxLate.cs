@@ -17,7 +17,7 @@ public sealed unsafe partial class AlloyRenderer
 {
     /// <summary>The fall, the drips and the crowns the weather pass held back, onto <paramref name="into"/> at
     /// <paramref name="w"/> by <paramref name="h"/>: the upscaled frame, the taa overlay (<paramref name="clear"/>), or the
-    /// scene's own frame when neither resolve ran after the scene held them. False only when the arena is full.</summary>
+    /// scene's own frame when neither resolve ran after the scene held them. False only when the recording was refused.</summary>
     internal static bool VkWeatherLate(VkBackend vk, CommandList cl, ImageId into, bool clear, int w, int h, float near, float far,
                                        ExtenderLog log)
     {
@@ -91,7 +91,7 @@ public sealed unsafe partial class AlloyRenderer
         => s.Dev == vk && s.Late && (s.Fell || s.Dripped || s.Splashed) && !_capturing;
 
     /// <summary>The held fall, drips and crowns onto <paramref name="into"/> in one pass. A <paramref name="clear"/> with
-    /// nothing to draw still clears. False only when the arena is full.</summary>
+    /// nothing to draw, or no room for its blocks, still clears: the taa stage samples it. False when the recording was refused.</summary>
     private static bool VkWxLateDraws(VkBackend vk, CommandList cl, VkWxState s, VkColourState c, ImageId into, bool clear, int w,
                                       int h, Matrix4x4 view, Matrix4x4 proj, int* full, float near, float far, int preN, bool preRan,
                                       ExtenderLog log)
@@ -104,8 +104,9 @@ public sealed unsafe partial class AlloyRenderer
             || (s.Splashed && VkWxLateReady(vk, s, VkSplashProg, log)
                 && !VkSplashDraw(s, c, view, proj, full, near, far, s.Lit, true, preN, preRan)))
         {
-            VkWorldAbandon(arena0);
-            return false;
+            VkSitsOut(VkSit.WeatherLate, arena0);
+            arena0 = c.ArenaUsed;
+            VkWorldBegin(WorldKindWeatherLate);
         }
         if (_vkWorld.NBatches == 0 && load != LoadOp.Clear)
         {

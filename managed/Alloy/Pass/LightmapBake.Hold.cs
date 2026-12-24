@@ -180,7 +180,7 @@ internal static unsafe partial class LightmapBake
     /// closed with no static light (SetHash 0): nothing to bake, nothing to wait for. On a confirmed area-cache hit
     /// whose blobs have uploaded and whose baseline rects are already claimed, release without blocking on a handful
     /// of newcomer props that chart and bake seamlessly in play. A <c>LoadArea</c> the engine refused closes no set
-    /// at all, and that is the whole of the wait too. A lit set with no rect minted is a world the sweep has not seen
+    /// at all, and that is the whole of the wait too. Nor is a rect waited for whose page the pool has no room for. A lit set with no rect minted is a world the sweep has not seen
     /// yet, not a drained one.</summary>
     private static bool BaselineIn
         => _loadRefused
@@ -188,7 +188,7 @@ internal static unsafe partial class LightmapBake
             (_closed || _areaAdopted) && !_edgePending
             && (SetHash == 0
                 || (_areaAdopted && _areaSetOk && AreaUploadsIn && _areaBase > 0 && _areaClaimed * 2 >= _areaBase)
-                || (_rectN > 0 && AreaUploadsIn && MeshChart.InFlight == 0 && _toPack.Count == 0 && _pending == 0 && _bakePage < 0
+                || (_rectN > 0 && AreaUploadsIn && MeshChart.InFlight == 0 && AllBaked
                     && ClaimsIn && Drained(_frame, _quietFrom, QuietFrames, QuietSince, QuietSeconds))),
             TexturesIn);
 
@@ -363,7 +363,7 @@ internal static unsafe partial class LightmapBake
         if (PlayerDriving(app)) { Release("the player is moving"); return; }
         _skipOpen = true;
         bool bakeDone = (_closed || _areaAdopted) && !_edgePending
-            && (SetHash == 0 || _rectN > 0 && AreaUploadsIn && MeshChart.InFlight == 0 && _toPack.Count == 0 && _pending == 0 && _bakePage < 0);
+            && (SetHash == 0 || _rectN > 0 && AreaUploadsIn && MeshChart.InFlight == 0 && AllBaked);
         int phase = bakeDone && !TexturesIn ? 2 : (_closed && MeshChart.InFlight == 0 ? 1 : 0);
         int n = phase == 2 ? TexRegistry.FastInFlight : (phase == 0 ? MeshChart.Done : PagesDone());
         int m = phase == 2 ? 0 : (phase == 0 ? MeshChart.Offered : PagesUsed);

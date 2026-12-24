@@ -277,7 +277,7 @@ internal static unsafe partial class GuiPassVk
         {
             Screen = screen, Depth = s.Depth, W = s.W, H = s.H, Loose = s.Loose, LooseCap = (int)s.LooseCap, UniformAlign = vk.UniformAlign,
             Recs = s.Recs, ConRows = s.ConRows, ConBytes = s.ConSentN,
-            StandIn = s.StandIn, MapStandIn = s.MapStandIn, StandInCube = s.StandInCube, Palette = s.Palette,
+            StandIn = s.StandIn, MapStandIn = s.MapStandIn, StandInCube = s.StandInCube, Palette = s.Palette.Image,
             Linear = s.Linear, Nearest = s.Nearest,
             EngineBytes = AlloyRenderer.EngineBytes, BoneStart = GuiCapture.DrawN * (GuiCapture.RecFloats / 4),
             TimeOfDay = AlloyRenderer.TimeOfDay, CoverCut = CoverageLayer.Cut,

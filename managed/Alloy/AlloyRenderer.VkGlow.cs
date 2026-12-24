@@ -119,7 +119,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The glow over <paramref name="screen"/> at <paramref name="display"/>, for every highlighted root the
-    /// outline mask did not cover. False only when the device refused an upload or the uniform arena is full.</summary>
+    /// outline mask did not cover. False only when the device refused an upload.</summary>
     private static bool VkGlowPass(VkBackend vk, CommandList cl, VkColourState c, ImageId screen, in Matrix4x4 view,
                                    in Matrix4x4 proj, int* display, ExtenderLog log)
     {
@@ -145,7 +145,6 @@ public sealed unsafe partial class AlloyRenderer
         ReadOnlySpan<ImageId> read = hasMask ? [c.Depth, s.Mask] : [c.Depth];
         cl.ReadImages(read);
         int drew = VkGlowRecord(vk, cl, s, c, screen, img, VkTextures.SamplerId((int)tex), hasMask, n, in view, in proj, display);
-        if (drew < 0) return false;
         if (drew > 0 && !s.Live)
         {
             s.Live = true;
@@ -157,15 +156,15 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The <paramref name="n"/> quads staged in the record buffer, textured by <paramref name="img"/>, added over
     /// <paramref name="screen"/> at <paramref name="display"/> as one instanced batch of the world pass, held behind the
-    /// objects' own surfaces when <paramref name="hasMask"/>: 1 when it drew, 0 when the bind or the recording was refused
-    /// (logged by Rust), -1 when the arena is full.</summary>
+    /// objects' own surfaces when <paramref name="hasMask"/>: 1 when it drew, 0 when it sat out: the arena was full, or the bind
+    /// or the recording refused (logged by Rust).</summary>
     private static int VkGlowRecord(VkBackend vk, CommandList cl, VkGlowState s, VkColourState c, ImageId screen, ImageId img,
                                     SamplerId samp, bool hasMask, int n, in Matrix4x4 view, in Matrix4x4 proj, int* display)
     {
         int arena0 = c.ArenaUsed;
         VkWorldBegin(WorldKindHighlightGlow);
         int loose = VkGlowLoose(vk, s, screen, in view, in proj, display, hasMask);
-        if (loose < 0) { VkWorldAbandon(arena0); return -1; }
+        if (loose < 0) { VkSitsOut(VkSit.Glow, arena0); return 0; }
         Span<ImageBinding> own = stackalloc ImageBinding[3];
         int k = 0;
         if (s.DepthSlot >= 0) own[k++] = new ImageBinding((uint)s.DepthSlot, c.Depth);

@@ -60,8 +60,8 @@ public sealed unsafe partial class AlloyRenderer
     private const int VkHaloFadeSlots = 1024;
 
     /// <summary>The halos into <paramref name="cl"/> as their own pass, recorded through the world pass (its halos kind):
-    /// each texture run of the staged elements one instanced plain batch. False only when the device refused an upload
-    /// or the arena is full.</summary>
+    /// each texture run of the staged elements one instanced plain batch. False only when the device refused an upload;
+    /// they sit out while the arena is full.</summary>
     private static bool VkHaloPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 view, in Matrix4x4 proj,
                                    int* viewport, ExtenderLog log)
     {
@@ -87,7 +87,7 @@ public sealed unsafe partial class AlloyRenderer
             while (at + run < n && Halos.VkTex(at + run) == tex) run++;
             ImageId img = tex != 0 ? VkTextures.Image((int)tex) : default;
             int added = VkHaloAdd(s, c, at, run, img, in view, in proj, ref textured, ref untextured);
-            if (added < 0) { VkWorldAbandon(arena0); return false; }
+            if (added < 0) return VkSitsOut(VkSit.Halos, arena0);
             if (added > 0)
             {
                 groups++;

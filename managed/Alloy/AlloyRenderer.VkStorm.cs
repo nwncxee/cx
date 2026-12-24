@@ -56,7 +56,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Pass 1 (right after <c>VkRecordSky</c>): draws brooding storm anvil clouds and backlit sheet lightning
     /// onto bare sky pixels via hardware depth test at <c>WorldDepth.Clear</c>, with no depth copy. False only when the
-    /// uniform arena is full.</summary>
+    /// recording was refused.</summary>
     private static bool VkStormSkyPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp, in Matrix4x4 proj,
                                        int* viewport, ExtenderLog log)
     {
@@ -88,7 +88,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Pass 2 (right after halos): draws distant aerial flash scatter + sky/world flash reactive weights and
-    /// 3D depth-tested forked lightning bolts. Completely skipped between strikes. False only when the uniform arena is full.</summary>
+    /// 3D depth-tested forked lightning bolts. Completely skipped between strikes. False only when the recording was refused.</summary>
     private static bool VkStormEffectsPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp, in Matrix4x4 view,
                                            in Matrix4x4 proj, int* viewport, ExtenderLog log)
     {
@@ -175,18 +175,14 @@ public sealed unsafe partial class AlloyRenderer
     };
 
     /// <summary>The clouds and backlit flash (mode 0) over the bare sky of <paramref name="hdr"/>, depth-tested against
-    /// <paramref name="depth"/>, recorded through the world pass's storm clouds kind. False when the uniform arena is
-    /// full or the recording was refused.</summary>
+    /// <paramref name="depth"/>, recorded through the world pass's storm clouds kind. They sit out while the uniform arena
+    /// is full; false when the recording was refused.</summary>
     private static bool VkStormSkyRecord(CommandList cl, VkStormState s, VkColourState c, ImageId hdr, ImageId depth,
                                          in Matrix4x4 invVp, in Matrix4x4 proj, int w, int h, in StormLook look)
     {
         int arena0 = c.ArenaUsed;
         VkWorldBegin(WorldKindStormSky);
-        if (!VkStormDrawSky(s, invVp, proj, mode: 0, in look))
-        {
-            VkWorldAbandon(arena0);
-            return false;
-        }
+        if (!VkStormDrawSky(s, invVp, proj, mode: 0, in look)) return VkSitsOut(VkSit.StormClouds, arena0);
         if (_vkWorld.NBatches == 0)
         {
             VkWorldAbandon(arena0);
@@ -199,7 +195,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The aerial flash scatter (mode 1, when <paramref name="aerial"/>) and <paramref name="segs"/> bolt
     /// segments over <paramref name="hdr"/> and into the mask <paramref name="react"/>, recorded through the world pass's
-    /// storm kind. False when the uniform arena is full or the recording was refused.</summary>
+    /// storm kind; they sit out while the uniform arena is full. False when the recording was refused.</summary>
     private static bool VkStormEffectsRecord(CommandList cl, VkStormState s, VkColourState c, ImageId hdr, in ColorAttachment react,
                                              ImageId depth, bool aerial, in Matrix4x4 invVp, int segs, in Matrix4x4 view,
                                              in Matrix4x4 proj, int w, int h, in StormLook look)
@@ -207,10 +203,7 @@ public sealed unsafe partial class AlloyRenderer
         int arena0 = c.ArenaUsed;
         VkWorldBegin(WorldKindStorm);
         if ((aerial && !VkStormDrawSky(s, invVp, proj, mode: 1, in look)) || (segs > 0 && !VkStormDrawBolts(s, view, proj, w, h, segs, in look)))
-        {
-            VkWorldAbandon(arena0);
-            return false;
-        }
+            return VkSitsOut(VkSit.Storm, arena0);
         if (_vkWorld.NBatches == 0)
         {
             VkWorldAbandon(arena0);

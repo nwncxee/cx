@@ -43,17 +43,27 @@ impl SubmitNote {
     }
 }
 
-/// Stall state: the ring of notes, how many were ever noted, and whether the report was said.
+/// Stall state: the ring of notes, how many were ever noted, whether the report was said, and the waits that ran past
+/// their first limit.
 pub struct StallCheck {
     pub(crate) ring: [SubmitNote; STALL_RING],
     pub(crate) count: u64,
     pub(crate) said: bool,
+    pub(crate) waits: u32,
+    /// A wait ran out all its rounds and none has ended since.
+    pub(crate) gave_up: bool,
 }
 
 impl StallCheck {
     /// Nothing noted.
     pub const fn new() -> Self {
-        Self { ring: [SubmitNote::EMPTY; STALL_RING], count: 0, said: false }
+        Self { ring: [SubmitNote::EMPTY; STALL_RING], count: 0, said: false, waits: 0, gave_up: false }
+    }
+
+    /// The rounds the next wait gets: all of them, or one while the GPU is given up on, so that a stuck one costs its
+    /// 10 s once and not at every wait after.
+    pub(crate) const fn rounds(&self) -> u32 {
+        if self.gave_up { 1 } else { sync::WAIT_ROUNDS }
     }
 }
 
@@ -75,6 +85,29 @@ pub(crate) fn verdict(n: &SubmitNote, async_done: i64, transfer_done: i64, out: 
         ),
         _ => out.write_str("it waits on nothing unmet: the GPU is still running it, or the queue behind an earlier submit"),
     };
+}
+
+/// A wait ran out its first limit and goes on: the report of what stalled ([`say_stall`]), and one line for the
+/// first, second, fourth, eighth... such wait of the session. Cold.
+pub(crate) fn say_waiting(sh: &Shared, b: &mut Backend, lane: Lane, value: u64) {
+    say_stall(sh, b, Some(lane), value);
+    let st = &mut b.dev.stall;
+    st.waits = st.waits.saturating_add(1);
+    if st.waits.is_power_of_two() {
+        cx_host::runtime::log::global_always(&alloc::format!(
+            "VkBackend: [stall] the GPU has not answered for {} ms -- waiting on, {} ms at most (stall {} this session)",
+            sync::WAIT_TIMEOUT_NS / 1_000_000,
+            sync::WAIT_TIMEOUT_NS / 1_000_000 * u64::from(sync::WAIT_ROUNDS),
+            st.waits
+        ));
+    }
+}
+
+/// The wait [`say_waiting`] named ended after `ms` and the frame goes on; said as often as that line. Cold.
+pub(crate) fn say_over(b: &Backend, ms: f64) {
+    if b.dev.stall.waits.is_power_of_two() {
+        cx_host::runtime::log::global_always(&alloc::format!("VkBackend: [stall] the GPU answered after {ms:.0} ms -- the frame goes on"));
+    }
 }
 
 /// The report, once a session: a wait on `lane` for `value` ran out its limit; `lane`

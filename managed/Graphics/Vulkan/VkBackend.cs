@@ -112,9 +112,10 @@ internal sealed unsafe partial class VkBackend : IDevice
 
     /// <summary>The backend on the first device that can run it, or null (logged) when none can. <paramref name="capMib"/>
     /// caps device-local memory (0: no cap); <paramref name="oneQueue"/> rides every submit on the graphics queue;
-    /// <paramref name="lowLatency"/> sets the initial low-latency pacing state.</summary>
+    /// <paramref name="lowLatency"/> sets the initial low-latency pacing state; <paramref name="hostApart"/> takes the CPU's
+    /// memory for a heap of its own, as a card with system RAM beside it has.</summary>
     public static VkBackend? TryCreate(ExtenderLog log, bool meshShaders = true, bool oneQueue = false, long capMib = 0, bool lowLatency = true,
-                                       bool dynBlend = true, bool gpl = true, bool gpuDebug = false)
+                                       bool dynBlend = true, bool gpl = true, bool gpuDebug = false, bool hostApart = false)
     {
         if (Refusal(log) is string why) { log.Always($"VkBackend: REFUSED -- {why}"); return null; }
         var p = new OpenParamsFfi
@@ -126,6 +127,7 @@ internal sealed unsafe partial class VkBackend : IDevice
             DynBlend = B(dynBlend),
             Gpl = B(gpl),
             GpuDebug = B(gpuDebug),
+            HostApart = B(hostApart),
         };
         IntPtr dev = IntPtr.Zero;
         byte* late = stackalloc byte[WhyCap];
@@ -195,6 +197,10 @@ internal sealed unsafe partial class VkBackend : IDevice
 
     /// <summary>Every device-local memory type is also host-visible: an integrated GPU, whose one heap is system RAM.</summary>
     internal bool UnifiedMemory => _feat.UnifiedMemory != 0;
+
+    /// <summary>All memory the CPU can see is on the device's own heaps, so a readback takes its room from the heap the
+    /// textures fill. Not the same as <see cref="UnifiedMemory"/>: a type only the GPU sees may sit on that one heap too.</summary>
+    internal bool HostSharesDevice => _feat.HostSharesDevice != 0;
 
     /// <summary>The by-feature line the window after a loading lift closes with: each feature's pipelines built under
     /// the hold and on the frame since it lifted.</summary>

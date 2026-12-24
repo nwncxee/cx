@@ -85,8 +85,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Record <paramref name="n"/> mask draws into <paramref name="target"/> against the frame's depth, through
     /// the world pass: each draw its own entry, at the level the cull chose for it, biased toward the eye. The outline's
     /// cutouts test equal instead; with <paramref name="occluder"/> the draws are the glow occluder's, which that program
-    /// cuts itself and lays over each other by alpha. False when the arena had no room; a recording Rust refused leaves
-    /// the mask undrawn.</summary>
+    /// cuts itself and lays over each other by alpha. A full arena or a recording Rust refused leaves the mask undrawn.</summary>
     private static bool VkRecordMaskPass(CommandList cl, VkColourState c, VkHlState s, ImageId target, in Matrix4x4 vp,
                                          int* viewport, float near, float far, int n, VkProg? occluder, out bool drew)
     {
@@ -119,12 +118,12 @@ public sealed unsafe partial class AlloyRenderer
                 if (p == s.Mask)
                 {
                     int loose = VkEffect(p, new RustAlloyMaskTerms { Vp = vp, Color = rgb });
-                    if (loose < 0 || !VkWorldOwnBind(p, loose, default)) { VkWorldAbandon(arena0); return false; }
+                    if (loose < 0 || !VkWorldOwnBind(p, loose, default)) return VkSitsOut(VkSit.HighlightMask, arena0);
                 }
                 else
                 {
                     s.TwinColour = colour;
-                    if (!VkWorldBind(w, c, p, rust, 0, in vp, viewport, near, far)) { VkWorldAbandon(arena0); return false; }
+                    if (!VkWorldBind(w, c, p, rust, 0, in vp, viewport, near, far)) return VkSitsOut(VkSit.HighlightMask, arena0);
                 }
                 prog = p; bound = colour;
             }

@@ -28,6 +28,7 @@ use cx_core::alloy::pass::gui_draw::{
 use cx_core::alloy::shader::slots;
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
+use cx_vk::error::Refusal;
 use cx_vk::execute::encode::{Bindings, Encoder};
 use cx_vk::types::{
     Access, AttachmentBlend, BlendFactor, BufferBinding, BufferId, ColorAttachment, ColorMask, CompareOp, CullMode,
@@ -508,7 +509,8 @@ fn ready(progs: &[Entry], id: u32) -> bool {
 
 /// [`prog_mut`]'s pipeline for `layout` under blend key `blend` and `topo` into `fmt`, made on first ask (C#
 /// `GuiPassVk.Pipeline`): depth, culling, winding, the viewport and the depth range are dynamic, so one covers a
-/// layer's per-draw state. The null id when refused (said once, and not asked again).
+/// layer's per-draw state. The null id when refused: said once and not asked again, or asked at the next call for one
+/// the device tries again.
 #[allow(clippy::too_many_arguments)]
 fn pipeline(dev: &impl PassDevice, p: &mut Prog, layout: VertexLayoutId, blend: u8, topo: u8, fmt: u8, samples: i32, coverage: bool) -> PipelineId {
     let key = layout.0 as u64
@@ -550,7 +552,10 @@ fn pipeline(dev: &impl PassDevice, p: &mut Prog, layout: VertexLayoutId, blend: 
         Topology::from_u8(topo).unwrap_or(Topology::Triangles),
         Format::from_u8(fmt).unwrap_or(Format::Unknown)
     );
-    let id = p.r.pipeline(dev, &d, &label).unwrap_or(PipelineId::NULL);
+    let id = match p.r.pipeline(dev, &d, &label) {
+        Err(Refusal::NotYet) => return PipelineId::NULL,
+        got => got.unwrap_or(PipelineId::NULL),
+    };
     if id.is_null() {
         global_always(&format!("GuiPassVk: the device REFUSED pipeline {label} (logged above) -- attempting an available fallback"));
     }
@@ -1442,7 +1447,10 @@ impl GuiState {
             let blend = factors(BlendFactor::OneMinusSrcAlpha, BlendFactor::SrcAlpha, BlendFactor::Zero, BlendFactor::One);
             let desc = fullscreen_desc(VIEW_FMT, 1, DepthState::default(), blend);
             self.resolve_pipe = match prog_mut(&mut self.progs, PROG_MODEL_RESOLVE) {
-                Some(p) => p.r.pipeline(dev, &desc, "vk model OIT resolve").unwrap_or(PipelineId::NULL),
+                Some(p) => match p.r.pipeline(dev, &desc, "vk model OIT resolve") {
+                    Err(Refusal::NotYet) => return false,
+                    got => got.unwrap_or(PipelineId::NULL),
+                },
                 None => PipelineId::NULL,
             };
             if self.resolve_pipe.is_null() {
@@ -1536,14 +1544,20 @@ impl GuiState {
                 DepthState { test: 1, write: 1, compare: CompareOp::Always as u8, ..DepthState::default() },
                 AttachmentBlend { masked: ColorMask::all().bits(), ..AttachmentBlend::default() },
             );
-            self.seed_pipe = p.r.pipeline(dev, &desc, &format!("vk model coverage seed {samples}x")).unwrap_or(PipelineId::NULL);
+            self.seed_pipe = match p.r.pipeline(dev, &desc, &format!("vk model coverage seed {samples}x")) {
+                Err(Refusal::NotYet) => return 1,
+                got => got.unwrap_or(PipelineId::NULL),
+            };
         }
         if self.cover_resolve_pipe.is_null()
             && let Some(p) = prog_mut(&mut self.progs, PROG_COVER_RESOLVE)
         {
             let blend = factors(BlendFactor::One, BlendFactor::OneMinusSrcAlpha, BlendFactor::One, BlendFactor::OneMinusSrcAlpha);
             let desc = fullscreen_desc(VIEW_FMT, 1, nearer_or_equal(), blend);
-            self.cover_resolve_pipe = p.r.pipeline(dev, &desc, "vk model coverage resolve").unwrap_or(PipelineId::NULL);
+            self.cover_resolve_pipe = match p.r.pipeline(dev, &desc, "vk model coverage resolve") {
+                Err(Refusal::NotYet) => return 1,
+                got => got.unwrap_or(PipelineId::NULL),
+            };
         }
         let v = self.views[k].v;
         if !self.seed_pipe.is_null() && !self.cover_resolve_pipe.is_null() {

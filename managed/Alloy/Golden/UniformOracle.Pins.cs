@@ -277,6 +277,34 @@ internal static unsafe partial class GrassField
     }
 }
 
+internal static unsafe partial class Beams
+{
+    /// <summary>One volume captured, of arena range <paramref name="range"/>, and the engine's own switch out of reach.</summary>
+    internal static void UniformOracleVolume(UniformPins p, int range)
+    {
+        p.Hold((_count, _beams[0], _off), v => (_count, _beams[0], _off) = v, (1, new Beam { Part = 0, Range = range }, false));
+        p.Hold((nint)_enable, v => _enable = (int*)v, 0);
+    }
+}
+
+internal static unsafe partial class Halos
+{
+    /// <summary>One element staged, the untextured disc.</summary>
+    internal static void UniformOracleElement(UniformPins p) => p.Hold(_st, v => _st = v, new HaloStageState { Count = 1 });
+}
+
+internal static unsafe partial class Particles
+{
+    /// <summary>One blended group of three particles staged, with texture <paramref name="tex"/>.</summary>
+    internal static void UniformOracleGroup(UniformPins p, int tex)
+    {
+        PartTableState st = _st;
+        p.Hold((st.GStart[0], st.GParts[0], st.GCls[0], st.GCull[0], st.GDb[0], st.GTexObj[0], st.GEmis[0]),
+               v => (st.GStart[0], st.GParts[0], st.GCls[0], st.GCull[0], st.GDb[0], st.GTexObj[0], st.GEmis[0]) = v,
+               (0, 3, ClsBlend, 0, true, (IntPtr)tex, 0.25f));
+    }
+}
+
 internal static unsafe partial class MotionVectors
 {
     internal static void UniformOraclePins(UniformPins p) => p.Hold(_view.FieldClock, v => _view.FieldClock = v, 43177);

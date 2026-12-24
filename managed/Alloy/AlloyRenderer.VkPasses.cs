@@ -83,6 +83,8 @@ public sealed unsafe partial class AlloyRenderer
         cl.EndLabel();
         long tLm0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Shadow = tLm0 - tShd0;
+        // no room for the scene targets: what is recorded so far stands for the next frame, the rest draws into them
+        if (VkSceneWaits) return true;
         // the lightmap's slot: its static cubes were queued by the shadow bracket and baked by the flush just above
         cl.BeginLabel("lightmap bake"u8);
         if (lightingOn) LightmapBake.VkRun(vk, cl, _capturing, _frameSeq);
@@ -741,14 +743,7 @@ public sealed unsafe partial class AlloyRenderer
             cl.UpdateBuffer(s.Plt, 0, rows);
             s.PltSends = Db.PltColors.Sends;
         }
-        if (Db.PltPalettes.Sends != s.PaletteSends && !Db.PltPalettes.Sent.IsEmpty)
-        {
-            vk.Destroy(s.Palette);
-            s.Palette = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, Db.PltPalettes.Width, Db.PltPalettes.Height,
-                                                     1, 1, 1, 1, ImageUse.Sampled | ImageUse.CopyDst, "vk plt palette"));
-            if (!s.Palette.IsNull) vk.Upload(s.Palette, 0, 0, Db.PltPalettes.Sent);
-            s.PaletteSends = Db.PltPalettes.Sends;
-        }
+        Db.PltPalettes.SendVk(vk, ref s.Palette, "vk plt palette");
         if (!VkContentRows(vk, cl)) return false;
         return VkUploadBones(vk, cl, s);
     }

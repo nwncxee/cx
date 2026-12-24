@@ -69,6 +69,8 @@ internal static unsafe partial class LightmapBake
         /// copied out (draining).</summary>
         public int ReadGen;
         public bool ReadQueued, Draining;
+        /// <summary>Every readback is refused: a golden's stand-in for a device with no room for its buffer.</summary>
+        public bool ReadsRefused;
         /// <summary>The frames since anything last needed the scratch.</summary>
         public int ScratchIdle;
         /// <summary>The device bytes the last scratch made took, as the allocator counted them.</summary>
@@ -80,6 +82,10 @@ internal static unsafe partial class LightmapBake
         /// <summary>While a page waits: the ladder's eased periods and the device frame its last try saw.</summary>
         public int WaitEased;
         public long WaitFrame;
+        /// <summary>The page pool waits for room to grow and keeps the pages it has, with what its last try saw, as above.</summary>
+        public bool PoolWaits;
+        public int PoolWaitEased;
+        public long PoolWaitFrame;
         /// <summary>The light steps the shadow bracket queued cubes for: page, first light, static set, and each
         /// step's light index into the set.</summary>
         public readonly int[] QLight = new int[VkCubes];
@@ -180,14 +186,28 @@ internal static unsafe partial class LightmapBake
         try
         {
             RunInner(frame);
-            if (Hold || _bakePage >= 0 || _pending > 0 || _toPack.Count > 0 || _rekeyPending || _vkb.ReadQueued || _vkb.Draining)
-                _vkb.ScratchIdle = 0;
-            else if (++_vkb.ScratchIdle >= ScratchIdleFrames) VkFreeScratch();
+            if (ScratchDone()) VkFreeScratch();
             // the pages leave this slot readable: a lit bind inside the colour pass cannot place their barrier
             BakeVkState s = _vkb;
             if (s.Layers > 0) cl.ReadImages([s.View.PageA, s.View.PageB, s.View.PageC]);
         }
         finally { _vkb.Cl = null; _allocRun += AllocMark.TelemetryBytes() - a0; }
+    }
+
+    /// <summary>Once a frame: nothing has needed the scratch for <see cref="ScratchIdleFrames"/>, or all that is left to
+    /// bake waits for a page, and the scratch is room the page pool could grow into. Never in the frame that landed a
+    /// page: its list, not yet submitted, names the scratch.</summary>
+    private static bool ScratchDone()
+    {
+        BakeVkState s = _vkb;
+        bool waits = WaitingRects > 0 && AllBaked && !_rekeyPending;
+        bool bakes = !waits && (Hold || _bakePage >= 0 || _pending > 0 || _toPack.Count > 0 || _rekeyPending);
+        if (bakes || s.ReadQueued || s.Draining)
+        {
+            s.ScratchIdle = 0;
+            return false;
+        }
+        return ++s.ScratchIdle >= ScratchIdleFrames || waits && s.Scratched && s.ScratchIdle > 1;
     }
 
     /// <summary><see cref="VkLmReadyCheck"/>, made once: checking lightmap programs allocates no delegate.</summary>
@@ -282,6 +302,9 @@ internal static unsafe partial class LightmapBake
     /// <summary>The marker of the line that says a waiting page found room and goes on.</summary>
     internal const string ScratchRoomTag = "[vram] bake goes on";
 
+    /// <summary>The markers of the lines that say the page pool waits for room to grow, and that it found it.</summary>
+    internal const string PoolWaitTag = "[vram] page pool waits", PoolRoomTag = "[vram] page pool goes on";
+
     /// <summary>Bytes the scratch of <paramref name="cols"/> holds: three RGBA16F planes, a D16 depth and two RGBA32UI block images.</summary>
     private static long ScratchBytes(int cols) => (long)cols * PageSize * (3 * 8 + 2) + 2L * (cols / Block) * (PageSize / Block) * 16;
 
@@ -345,7 +368,8 @@ internal static unsafe partial class LightmapBake
 
     /// <summary>Ensure resident Vulkan page arrays hold at least <paramref name="need"/> layers (clamped to
     /// <see cref="PoolLimit"/>), allocating lazily on first demand; Rust copies layers <c>0..oldLayers</c> over on
-    /// step-2 growth and clears plane C's new ones.</summary>
+    /// step-2 growth and clears plane C's new ones. False when it could not: refused for room, the pool keeps its pages
+    /// and is asked to grow again as <see cref="VkScratch"/> is.</summary>
     private static bool VkEnsurePages(int need, bool exact)
     {
         BakeVkState s = _vkb;
@@ -361,6 +385,7 @@ internal static unsafe partial class LightmapBake
         int target = PoolAllocLayers(need, s.Layers, cap, exact);
         if (target <= 0) return false;
         if (target <= s.Layers) { VkClearPages(); return true; }
+        if (s.PoolWaits && VramLadder.Eased == s.PoolWaitEased && vk.Frame < s.PoolWaitFrame + VkBackend.MoveBackPeriod) return false;
         bool record = s.Cl != null, carry = record && !s.ClearDue && s.Layers > 0;
         long bytes = (long)target * PageMiB << 20;
         RustAlloyLightmapOut o;
@@ -374,11 +399,20 @@ internal static unsafe partial class LightmapBake
         if (st != RustHost.PassRecorded && st != RustHost.PassReady)
         {
             // a refused pool keeps the old one
+            if (o.Room != 0)
+            {
+                if (!s.PoolWaits) _log?.Always($"LightmapBake: {PoolWaitTag} -- no room for a {target}-page pool ({target * PageMiB} MiB, {AlloyRenderer.VramFreeMib} MiB free); "
+                                             + $"it stays at {s.Layers} page(s), and surfaces on none keep the real-time loop until the budget holds more");
+                s.PoolWaits = true; s.PoolWaitEased = VramLadder.Eased; s.PoolWaitFrame = vk.Frame;
+                return false;
+            }
             _log?.Always($"LightmapBake: a {target}-page pool ({target * PageMiB} MiB) was refused by the Vulkan device ({AlloyRenderer.VramFreeMib} MiB free)");
             return _down.Fail(_log, "the page pool could not be allocated (out of video memory?)", "every surface keeps the real-time loop");
         }
         if (st == RustHost.PassRecorded) s.Cl!.AppendRust(o.Bytes);
         s.Layers = s.View.Layers;
+        if (s.PoolWaits) _log?.Always($"LightmapBake: {PoolRoomTag} -- the waiting page pool grows to {target} pages");
+        s.PoolWaits = false;
         if (o.Cleared != 0) s.PagesClearFrame = true;
         s.ClearDue = o.Cleared == 0;
         // a carry-over the list could not take lost the old layers: the next pool check revokes and relands them
@@ -428,7 +462,7 @@ internal static unsafe partial class LightmapBake
                 RustHost.cxrs_alloy_lightmap_free_pages(s.Dev.Handle, s.Cl != null ? (byte)1 : (byte)0, v, &o);
             if (had > 0) _log?.Info($"LightmapBake: {had} Vulkan pages freed ({had * PageMiB} MiB)");
         }
-        s.Layers = 0; s.ClearDue = false;
+        s.Layers = 0; s.ClearDue = false; s.PoolWaits = false;
     }
 
     /// <summary>The page's light steps whose cubes this frame's flush baked, then its finish bands, then the next
@@ -528,7 +562,7 @@ internal static unsafe partial class LightmapBake
     private static void VkQueueReadback(int page, int x0, int y0, int w, int h)
     {
         BakeVkState s = _vkb;
-        if (s.Cl == null || s.Dev is not VkBackend vk) return;
+        if (s.ReadsRefused || s.Cl == null || s.Dev is not VkBackend vk) return;
         long bytes = Math.Max((long)w * h * TexelBytes, 16L << 20);
         var region = new RustAlloyLightmapCell { Page = page, X = x0, Y = y0, W = w, H = h };
         RustAlloyLightmapOut o;

@@ -99,6 +99,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         OracleEffectReuse(r, e);
         OracleWeatherPass(r, e);
+        OracleFullArena(r, e);
     }
 
     private static void OracleWeather(OracleRun r, OracleState st, OracleEffectState e)

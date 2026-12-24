@@ -4,7 +4,8 @@
 //!
 //! **No-room protocol**: a create that finds no device-local room refuses with [`crate::Refusal::NoRoom`] and records
 //! the bytes it wanted ([`residency::evict_wanted`]). The shim then asks its texture table to evict about that
-//! much (calling `cxrs_vk_img_destroy_now`), and retries; when nothing was evictable it retries with
+//! much (calling `cxrs_vk_img_destroy_now`), and retries; when nothing was evictable, or the figure is below 0 because
+//! the refused resource takes no room from the heaps the textures fill, it retries with
 //! `last_try = 1`, which lets the overflow policy place the resource in system RAM. Nothing in Rust calls
 //! back into C#.
 

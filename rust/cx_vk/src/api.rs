@@ -309,6 +309,11 @@ pub fn buf_create(dev: &Device, desc: &BufferDescFfi, label: &str, last_try: boo
     dev.game("buf_create", |sh, b| buffers::create(sh, b, desc, label, last_try))
 }
 
+/// A readback buffer of `want` bytes or the largest half of it, down to `least`, that has room, with its size.
+pub fn buf_create_readback(dev: &Device, want: i64, least: i64, label: &str) -> Outcome<(BufferId, i64)> {
+    dev.game("buf_create_readback", |sh, b| buffers::create_readback(sh, b, want, least, label))
+}
+
 /// Destroys a buffer.
 pub fn buf_destroy(dev: &Device, id: BufferId) -> Outcome<()> {
     dev.game("buf_destroy", |sh, b| buffers::destroy(sh, b, id))
@@ -745,14 +750,19 @@ pub fn exec_frame_end(dev: &Device, submitted: bool) -> Outcome<()> {
 
 /// Presents. `unpresentable`: the game has a window the shim found no handles for (it passes a zero `window`),
 /// which refuses a frame that drew where having no window at all withholds it.
+/// True when a refused pipeline was queued to be built again since the last one: the shim wakes its worker, as what
+/// asked for the pipeline may not.
 pub fn swap_present(
     dev: &Device,
     interval: i32,
     low_latency: bool,
     window: &NativeWindow,
     unpresentable: bool,
-) -> Outcome<()> {
-    dev.game("swap_present", |sh, b| present::present(sh, b, interval, low_latency, window, unpresentable))
+) -> Outcome<bool> {
+    dev.game("swap_present", |sh, b| {
+        present::present(sh, b, interval, low_latency, window, unpresentable)?;
+        Ok(b.pipe.refused.take_queued())
+    })
 }
 
 /// Why a surface whose images support `usage` (`VkImageUsageFlags` bits) cannot take the present; false when it

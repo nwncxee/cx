@@ -224,6 +224,23 @@ fn a_refused_pipeline_stands_the_layer_down_until_a_reload() {
 }
 
 #[test]
+fn a_pipeline_that_is_tried_again_only_sits_its_frames_out() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = CoverState::fresh(0);
+    arm(&mut s, &dev, &arm_frame());
+    for slot in [SLOT_SEED, SLOT_RESOLVE] {
+        assert_eq!(load(&mut s, &dev, slot, false), 0);
+    }
+    dev.refuse(LABELS[SLOT_SEED as usize], Refusal::NotYet);
+    for _ in 0..2 {
+        assert_eq!(arm(&mut s, &dev, &arm_frame()).status, status::FAILED);
+    }
+    dev.s.borrow_mut().refuse.clear();
+    assert_eq!(arm(&mut s, &dev, &arm_frame()).status, status::READY);
+}
+
+#[test]
 fn a_refused_program_or_no_count_stands_down_too() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);

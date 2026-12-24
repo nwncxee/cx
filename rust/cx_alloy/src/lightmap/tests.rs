@@ -313,6 +313,29 @@ fn a_bake_without_its_static_pipeline_or_scratch_fails() {
 }
 
 #[test]
+fn a_bake_waits_for_a_pipeline_that_is_tried_again() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut c = ColourState::fresh(0);
+    let h = c.add_with(&dev, bake_stages(), &bake_plan(), "lightmap bake");
+    let mut s = armed(&dev, HALF, 1);
+    let mut o = LightmapOut::default();
+    dev.refuse("vk lightmap bake Static coverage", Refusal::NotYet);
+    s.ready(&mut c, &dev, h, VertexLayoutId(40), &mut o);
+    assert_eq!(o.status, status::READY, "the bake does not stand down");
+    let mut bytes = vec![0u8; 256];
+    let mut arena = Arena::new(&mut bytes, 0, 0, 16, ARENA).unwrap();
+    let t = binds();
+    let input = LightmapBakeInputs { draws: &[draw(0, 2048)], loose: None, own: &[], binds: &t };
+    s.bake(&mut c, &dev, &frame(h, 0), &input, &mut arena, &mut o);
+    assert_eq!((o.status, o.bytes), (status::IDLE, 0), "no page is baked without its rects");
+    dev.s.borrow_mut().refuse.clear();
+    s.bake(&mut c, &dev, &frame(h, 0), &input, &mut arena, &mut o);
+    assert_eq!(o.status, status::RECORDED);
+    assert!(encoded::take(&mut vec![0u8; o.bytes as usize]));
+}
+
+#[test]
 fn the_encoder_dispatches_a_group_per_eight_blocks() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
@@ -416,4 +439,19 @@ fn a_third_device_leaves_the_live_ones_whole_and_reuses_a_freed_slot() {
     assert_eq!(all.slots.len(), 3, "the freed slot is taken before the list grows");
     assert_eq!(all.on(1).view(), first);
     assert_eq!(all.on(3).view(), held[2]);
+}
+
+/// The baked planes are only sampled and copied, so a full heap refuses them on every device: the pool waits for room
+/// and never grows into system RAM.
+#[test]
+fn the_page_arrays_never_spill_to_system_ram() {
+    use cx_core::graphics::vk::backend::{OVERFLOW_REFUSE, vk_image_overflow_policy};
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    armed(&dev, HALF, 1);
+    let made = &dev.s.borrow().images;
+    for plane in ["vk lightmap irradiance", "vk lightmap direction"] {
+        let (_, desc, _) = made.iter().find(|i| i.0 == plane).unwrap();
+        assert_eq!(vk_image_overflow_policy(desc.usage), OVERFLOW_REFUSE, "{plane}");
+    }
 }

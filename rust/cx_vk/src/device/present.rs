@@ -358,8 +358,22 @@ fn acquire_next(sh: &Shared, b: &Backend, sem: vk::Semaphore) -> Result<(u32, bo
         return Err(vk::Result::ERROR_OUT_OF_DATE_KHR);
     }
     // SAFETY: `chain` is the live swapchain and `sem` an unsignalled binary semaphore of the acquire ring
-    // (`acquire_free` waited out the submit that last waited it); the game thread owns both.
+    // (`acquire_free` waited out the submit that last waited it, and a timeout signals nothing); the game thread owns
+    // both.
     unsafe { sc.acquire_next_image(chain, WAIT_TIMEOUT_NS, sem, vk::Fence::null()) }
+}
+
+/// The present's [`acquire`]. A window whose images all wait for a stalled GPU has none to give in time: the submits are
+/// then waited for as any other work is, and the window is asked once more. One that gives none while the GPU has nothing
+/// left to do is not waited for again.
+fn acquire_to_show(sh: &Shared, b: &mut Backend) -> Outcome<Option<usize>> {
+    let got = acquire(sh, b)?;
+    if got.is_some() || !sync::graphics_busy(sh, b) {
+        return Ok(got);
+    }
+    let sent = sync::submits(b, Lane::Graphics);
+    sync::wait_lane(sh, b, Lane::Graphics, sent)?;
+    acquire(sh, b)
 }
 
 /// The frame is presented or dropped: the next ask takes a fresh screen.
@@ -512,7 +526,7 @@ fn show_screen(sh: &Shared, b: &mut Backend) -> Outcome<()> {
         if !ensure_swapchain(sh, b, mode, w, h)? {
             return withheld(b);
         }
-        match acquire(sh, b)? {
+        match acquire_to_show(sh, b)? {
             Some(i) => i,
             None => return withheld(b),
         }

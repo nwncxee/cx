@@ -14,8 +14,8 @@ use crate::math::{clamp_f32, exp_f32, floor_f32, pow_f32};
 
 pub mod file;
 
-/// The side of the volume a look bakes to and is saved as.
-pub const SIDE: usize = 33;
+/// The side of the volume a look bakes to and is saved as. Miri's is small: it takes a quarter of an hour over 33.
+pub const SIDE: usize = if cfg!(miri) { 5 } else { 33 };
 
 /// The sections of the Color tab, in order ([`GROUP_TITLES`]).
 pub const G_LIGHT: u8 = 0;

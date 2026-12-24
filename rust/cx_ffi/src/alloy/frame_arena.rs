@@ -104,6 +104,16 @@ pub extern "C" fn cxrs_alloy_arena_abandon(key: usize, from: i32) {
     }
 }
 
+/// Pass `pass` (`cx_alloy::frame::arena::SITTERS`) sits this frame out over the block refused last, said once an episode
+/// with its reason (`ArenaHead::sits`): 1 for no room, 2 for a refused block, 0 when nothing was said. Cold: a pass given up.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_alloy_arena_sits(key: usize, pass: u8) -> u8 {
+    if !on_game_thread() {
+        return 0;
+    }
+    ARENAS.lock().head(key, |h| h.sits(pass)).flatten().map_or(0, |w| w as u8)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +129,7 @@ mod tests {
         assert_eq!(unsafe { cxrs_alloy_engine_terms(core::ptr::null(), core::ptr::null(), 0, 0) }, -1);
         cxrs_alloy_arena_rewind(key);
         cxrs_alloy_arena_abandon(key, 0);
+        assert_eq!(cxrs_alloy_arena_sits(key, 0), 0);
         assert_eq!(unsafe { cxrs_alloy_engine_block(core::ptr::null(), 0, core::ptr::null_mut(), 0) }, 0);
         assert!(unsafe { cxrs_alloy_arena_open(core::ptr::null(), BufferId(1), 24) }.is_null());
         assert!(unsafe { cxrs_alloy_arena_open(1 as *const Device, BufferId(1), 256) }.is_null());

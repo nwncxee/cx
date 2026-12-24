@@ -97,7 +97,7 @@ internal static unsafe partial class LightmapBake
     /// leftmost cell on, the static lights reaching any of them, the scratch cleared and their coverage laid down.</summary>
     private static bool BeginPage()
     {
-        // a queued rect is a pending one: with none pending, the scan below is 20-30k rects for nothing, every frame.
+        // a queued rect is a pending one: with none pending there is no page to open.
         // Under the hold, Pack() already settled enrolments, so open the page immediately without a second settle wait.
         if (_pending == 0 || (!Hold && _frame - _queuedAt < SettleFrames)) return false;
         // the bake renders the STATIC caster set: a caster still waiting out the mover hold (every one on a fresh load)
@@ -108,10 +108,9 @@ internal static unsafe partial class LightmapBake
             _held.Peak = Math.Max(_held.Peak, CasterPass.HeldStill);
             return false;
         }
-        int page = int.MaxValue;
-        for (int ri = 0; ri < _rectN; ri++)
-            if (_rects[ri].State == RState.Queued && _rects[ri].Page < page) page = _rects[ri].Page;
-        if (page == int.MaxValue) return false;
+        int page = Queued().Lowest;
+        // the lowest page first, so every resident one is baked before a page that waits for room holds the bake up
+        if (page == int.MaxValue || page >= Layers && !VkEnsurePages(page + 1, exact: false)) return false;
         _bakeRects.Clear(); _bakeLights.Clear(); _bakePicks.Clear();
         for (int ri = 0; ri < _rectN; ri++)
         {

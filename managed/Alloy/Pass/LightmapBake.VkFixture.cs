@@ -33,8 +33,9 @@ internal static unsafe partial class LightmapBake
 
     /// <summary>A fixture area baked on <paramref name="vk"/> through the bake's own path, with the scratch the ladder
     /// gives now, its disk cache in <paramref name="cacheDir"/>: the stable rects' page bytes, null when it could not run,
-    /// the rects the cache answered, and the bytes the bake's scratch took.</summary>
-    internal static byte[]? FixtureBake(VkBackend vk, ExtenderLog log, string cacheDir, out int cacheHits, out long scratchBytes)
+    /// the rects the cache answered, and the bytes the bake's scratch took. With <paramref name="starved"/> one more rect
+    /// waits for a page the pool never gets and every readback is refused, and the bake runs on until its scratch is freed.</summary>
+    internal static byte[]? FixtureBake(VkBackend vk, ExtenderLog log, string cacheDir, out int cacheHits, out long scratchBytes, bool starved = false)
     {
         cacheHits = 0;
         scratchBytes = 0;
@@ -49,7 +50,7 @@ internal static unsafe partial class LightmapBake
         var charted = new bool[n];
         master.V = true; Lightmap.Vram.V = 192; Lightmap.Tiers.V = 1; Lightmap.Density.V = 8;
         Hold = false; _noLoadEdge = false;
-        _vkb = new BakeVkState { Dev = vk };
+        _vkb = new BakeVkState { Dev = vk, ReadsRefused = starved };
         VkSync(_vkb);
         _bakePage = -1;
         Revoke();
@@ -78,15 +79,18 @@ internal static unsafe partial class LightmapBake
             }
             SetHash = FixtureContent; _setN = 0; _sweepAt = FixtureSlot;
             int frame0 = _frame + 1;
-            for (int f = 0; f < FixtureFrames && !FixtureIn(n); f++)
+            if (starved) QueuePastThePool();
+            for (int f = 0; f < FixtureFrames && !(FixtureIn(n) && !(starved && _vkb.Scratched)); f++)
             {
+                // a period that never comes: the pool holds the page the fixture bakes on and asks for no other
+                if (starved && _vkb.Layers > 0) (_vkb.PoolWaits, _vkb.PoolWaitEased, _vkb.PoolWaitFrame) = (true, VramLadder.Eased, vk.Frame);
                 var cl = new CommandList("golden lightmap fixture", 1 << 16, log);
                 if (!AlloyRenderer.VkFixtureFrame(vk, cl)) return null;
                 VkRun(vk, cl, false, frame0 + f);
                 scratchBytes = Math.Max(scratchBytes, _vkb.ScratchTook);
                 if (!vk.Submit(cl) || !vk.WaitSubmitted()) return null;
             }
-            if (!FixtureIn(n)) { log.Info($"LightmapBake.FixtureBake: the fixture did not land in {FixtureFrames} frames"); return null; }
+            if (!FixtureIn(n) || starved && _vkb.Scratched) { log.Info($"LightmapBake.FixtureBake: the fixture did not land in {FixtureFrames} frames"); return null; }
             cacheHits = _landedHits;
             return FixturePages(vk, log, n - 1);
         }
@@ -115,6 +119,15 @@ internal static unsafe partial class LightmapBake
         }
     }
 
+    /// <summary>A rect with no surface behind it, queued on the last page a pool may have.</summary>
+    private static void QueuePastThePool()
+    {
+        int ri = NewRect();
+        _rects[ri] = new Rect { Key = FixtureContent - 1, Slot = -1, Page = MaxPages - 1, W = 4, H = 4, S = 1f };
+        Queue(ri);
+        _pending++;
+    }
+
     /// <summary>One triangle over half of a <paramref name="w"/> x <paramref name="h"/> chart, in the static arena's layout.</summary>
     private static float[] FixtureTri(int w, int h)
     {
@@ -134,7 +147,7 @@ internal static unsafe partial class LightmapBake
     /// <summary>The fixture triangle's indices.</summary>
     private static readonly ushort[] FixtureIdx = [0, 1, 2];
 
-    /// <summary>Every fixture rect has landed, no page is open, and nothing is left to read back or write to the cache.</summary>
+    /// <summary>Every fixture rect has landed, no page is open, and but for a rect that waits for one nothing is left to read back or write to the cache.</summary>
     private static bool FixtureIn(int n)
     {
         for (int k = 0; k < n; k++)
@@ -142,7 +155,7 @@ internal static unsafe partial class LightmapBake
             int ri = _slotRect[FixtureSlot + k];
             if (ri < 0 || _rects[ri].State != RState.Landed) return false;
         }
-        return _bakePage < 0 && _pending == 0 && ReadbackIdle && _cache.Outstanding == 0;
+        return AllBaked && ReadbackIdle && _cache.Outstanding == 0;
     }
 
     /// <summary>The cells of the first <paramref name="n"/> fixture rects read off the pages, A, B then C for each, in slot order.</summary>

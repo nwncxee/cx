@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics.Rhi;
@@ -31,6 +32,8 @@ internal static unsafe partial class LightmapBake
         Guarded(vk, log, cube0, dyn0, () => PoolTakesCap(check));
         Guarded(vk, log, cube0, dyn0, () => TexturesEvict(check, cube0, dyn0));
         Guarded(vk, log, cube0, dyn0, () => WaitAsksOnce(check, log));
+        Guarded(vk, log, cube0, dyn0, () => PoolWaitsThenGrows(check, log));
+        Guarded(vk, log, cube0, dyn0, () => RefusedReadKeepsTheFrame(vk, check, log));
     }
 
     /// <summary>Found: under load-hold, a half scratch held when the ladder takes the half back is remade whole on a
@@ -143,5 +146,67 @@ internal static unsafe partial class LightmapBake
             VkSync(_vkb);
             capped.Dispose();
         }
+    }
+
+    // Given a page pool on a full device that has room for no more pages
+    // When it is asked to grow, asked again at once, and asked after the heap emptied and a period passed
+    // Then it keeps its pages and baked light stays on, the second ask costs the device nothing, and the third grows it
+    /// <summary>Oracle: the hand-written cap and ballast, the page counts by hand, and the device's count of refusals.
+    /// The page arrays are only sampled, so none spills to system RAM and a full card's pool waits like any other.</summary>
+    private static void PoolWaitsThenGrows(Checker check, ExtenderLog log)
+    {
+        VkBackend? capped = VkBackend.TryCreate(log, capMib: 512);
+        check.Expect(capped != null, "found: the 512 MiB capped device was refused (logged above)");
+        if (capped == null) return;
+        BakeVkState mine = _vkb;
+        int vram = Lightmap.Vram.V;
+        Lightmap.Vram.V = FoundVramMib;
+        _vkb = new BakeVkState { Dev = capped };
+        BufferId ballast = default, rb = capped.CreateBuffer(new BufferDesc(64, BufferUse.CopyDst | BufferUse.CopySrc, MemoryKind.Device, "golden vram read"));
+        try
+        {
+            check.Expect(VkEnsurePages(1, exact: true) && _vkb.Layers == 1, "found: precondition: one page did not fit under the 512 MiB cap");
+            ballast = capped.CreateBuffer(new BufferDesc(400 * GoldMiB, BufferUse.Storage, MemoryKind.Device, "golden vram ballast"));
+            check.Expect(!ballast.IsNull, "found: precondition: the 400 MiB ballast did not fit beside one page");
+            bool grew = VkEnsurePages(5, exact: true);
+            check.Expect(!grew && _vkb.Layers == 1 && !_down.Failed,
+                         $"found: one refused growth left {_vkb.Layers} pages, stood down {_down.Failed}: baked light is off for the session");
+            int faults = capped.Faults;
+            check.Expect(!VkEnsurePages(5, exact: true) && capped.Faults == faults, "found: the waiting pool asked the device again in the same frame");
+            capped.Destroy(ballast); ballast = default;
+            GpuGolden.Settle(capped, log, rb);
+            for (int f = 0; f < VkBackend.MoveBackPeriod; f++) capped.MoveBackCheck();
+            check.Expect(VkEnsurePages(5, exact: true) && _vkb.Layers == 5 && !_vkb.PoolWaits, $"found: with room again the pool has {_vkb.Layers} pages, not 5");
+        }
+        finally
+        {
+            if (!ballast.IsNull) capped.Destroy(ballast);
+            capped.Destroy(rb);
+            VkFreePages();
+            _vkb = mine;
+            VkSync(_vkb);
+            Lightmap.Vram.V = vram;
+            capped.Dispose();
+        }
+    }
+
+    // Given a page pool that waits for room, and a device that refuses the readback of the last page that has some
+    // When that page lands
+    // Then the frame that baked it is submitted with its scratch alive, and the scratch goes after it
+    /// <summary>Oracle: the device takes every frame's list with no fault, and no bake reached the disk cache. Both
+    /// refusals are forced, so the card's size does not matter.</summary>
+    private static void RefusedReadKeepsTheFrame(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        string dir = GoldDir();
+        try
+        {
+            int faults = vk.Faults;
+            byte[]? pages = FixtureBake(vk, log, dir, out _, out _, starved: true);
+            check.Expect(pages != null && vk.Faults == faults,
+                         $"found: a landing with its readback refused while the pool waits lost its frame or kept its scratch (baked {pages != null}, {vk.Faults - faults} faults: {vk.LastFault})");
+            int files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories).Length;
+            check.Expect(files == 0, $"found: precondition: {files} file(s) were cached though every readback was refused");
+        }
+        finally { Directory.Delete(dir, true); }
     }
 }

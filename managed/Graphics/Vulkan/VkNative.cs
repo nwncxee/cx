@@ -72,6 +72,8 @@ internal static unsafe class VkNative
     [DllImport(Lib)] internal static extern nuint cxrs_vk_dev_pipeline_period(IntPtr dev, byte* buf, nuint cap);
     [DllImport(Lib)] internal static extern byte cxrs_vk_dev_end_alias_frame(IntPtr dev);
     [DllImport(Lib)] internal static extern uint cxrs_vk_buf_create(IntPtr dev, BufferDescFfi* desc, byte* label, nuint labelLen, byte lastTry);
+    [DllImport(Lib)] internal static extern uint cxrs_vk_buf_create_readback(IntPtr dev, long want, long least, byte* label, nuint labelLen, long* outBytes);
+    [DllImport(Lib)] internal static extern int cxrs_vk_buf_readback_rows(long rowBytes, int rowsLeft, long room);
     [DllImport(Lib)] internal static extern byte cxrs_vk_buf_destroy(IntPtr dev, uint id);
     [DllImport(Lib)] internal static extern byte cxrs_vk_buf_upload(IntPtr dev, uint id, long offset, byte* bytes, nuint len);
     [DllImport(Lib)] internal static extern byte cxrs_vk_buf_read_mapped(IntPtr dev, uint id, long offset, byte* dst, nuint len);
@@ -408,7 +410,7 @@ internal static unsafe class VkNative
         public byte DeviceFault;
         public byte DebugUtils;
         public byte ScalarBlocks;
-        public byte Pad0;
+        public byte HostSharesDevice;
     }
 
     /// <summary>Rust <c>OpenParams</c> (cx_vk types.rs), field for field: 32 bytes. <c>PipelineDir</c> is the
@@ -423,8 +425,8 @@ internal static unsafe class VkNative
         public byte DynBlend;
         public byte Gpl;
         public byte GpuDebug;
+        public byte HostApart;
         public byte Pad0;
-        public byte Pad1;
         public byte* PipelineDir;
         public nuint PipelineDirLen;
     }

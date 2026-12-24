@@ -365,7 +365,11 @@ public sealed unsafe partial class AlloyRenderer
             r.To.Say("own", $"{name}, {st.Name}", string.Create(CultureInfo.InvariantCulture, $"{d.Verts} x {d.Insts}{(d.React != 0 ? " reactive" : "")}, {d.LooseLen} bytes: s{d.Storage.Slot}={OracleBufferText(r, d.Storage)}"));
         }
         r.To.Say("reads", $"air, {st.Name}", string.Create(CultureInfo.InvariantCulture, $"u {reads.Ubo:x} s {reads.Ssbo:x} t {reads.Sampled:x} images {reads.Images != 0}"));
-        if (st == OracleStates[0]) OracleAirAllocates(r, s, depth);
+        if (st != OracleStates[0]) return;
+        OracleAirAllocates(r, s, depth);
+        OracleQuiet();
+        OracleSitsOut(r, "the air's dust", VkSit.AirDust, 0, () => VkAirRecord(r.Cl, s, c, OracleImage(r.Vk, "mask"), dust: true, 0, 0, default, default, default, 0f, r.View, r.Proj,
+                                                                              r.Viewport, OracleNear, OracleFar, out bool laid) && !laid);
     }
 
     /// <summary>The air's blocks and sets take nothing from the heap.</summary>

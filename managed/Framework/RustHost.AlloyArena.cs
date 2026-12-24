@@ -16,11 +16,16 @@ internal unsafe struct RustAlloyArenaHead
     public long PassStamp;
     public float PassMips;
     public BufferId Buffer;
-    private ulong _pad;
+    /// <summary>What was refused and said of it: Rust's own.</summary>
+    private ulong _refusals;
 
     /// <summary>The arena's bytes, <see cref="Cap"/> of them.</summary>
     public readonly Span<byte> Bytes => new(_bytes, Cap);
 }
+
+/// <summary>A pass that sits a frame out when a block of its own was refused, numbered as <c>cx_alloy::frame::arena::SITTERS</c>
+/// names them.</summary>
+internal enum VkSit : byte { Grass, Beams, Halos, Particles, StormClouds, Storm, Weather, Splash, WeatherLate, Glow, HighlightMask, AirDust, Air }
 
 /// <summary>The arena's exports (<c>rust/cx_ffi/src/alloy/frame_arena.rs</c>). Game thread only; <c>key</c> is the device's
 /// handle, 0 for a check's.</summary>
@@ -40,6 +45,8 @@ public static unsafe partial class RustHost
     private static extern nuint cxrs_alloy_engine_block(EngineBlockPacked* terms, byte scalar, byte* output, nuint cap);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void cxrs_alloy_arena_abandon(nint key, int from);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_arena_sits(nint key, VkSit pass);
 
     /// <summary>Engine block <paramref name="b"/> as the bytes a stage reads it from, for a self-check's own buffer: Rust
     /// stages the frame's itself.</summary>

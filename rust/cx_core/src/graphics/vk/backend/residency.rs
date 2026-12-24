@@ -118,6 +118,50 @@ pub const fn vk_next_move_back_frame(frame: i64) -> i64 {
     }
 }
 
+/// The size of the readback to ask for after one of `asked` bytes found no room: half of it, never under `least`.
+/// 0 when `least` itself was refused, so a caller asks a bounded number of times.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        asked <= least || least <= 0 ==> r == 0,
+        asked > least && least > 0 ==> least <= r < asked,
+))]
+pub const fn vk_readback_next_ask(asked: i64, least: i64) -> i64 {
+    if least <= 0 || asked <= least {
+        0
+    } else if asked / 2 > least {
+        asked / 2
+    } else {
+        least
+    }
+}
+
+/// Rows of an image level, `row_bytes` each (a row of blocks for a compressed format), that the next readback
+/// piece takes: what is left of the level, or as many as `room` holds.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        row_bytes <= 0 || rows_left <= 0 || room < row_bytes ==> r == 0,
+        row_bytes > 0 && rows_left > 0 && room >= row_bytes ==> 1 <= r <= rows_left,
+        r > 0 ==> r <= room / row_bytes,
+))]
+pub const fn vk_readback_rows(row_bytes: i64, rows_left: i32, room: i64) -> i32 {
+    if row_bytes <= 0 || rows_left <= 0 || room < row_bytes {
+        return 0;
+    }
+    let fit = room / row_bytes;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(fit >= 1) by(nonlinear_arith)
+            requires fit == room / row_bytes, room >= row_bytes, row_bytes > 0;
+    }
+    if fit < rows_left as i64 {
+        fit as i32
+    } else {
+        rows_left
+    }
+}
+
 /// True when every device-local memory type is also host-visible (integrated / unified memory)
 /// (`VkBackend.UnifiedMemory`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -150,6 +194,74 @@ pub fn vk_is_unified_memory(type_flags: &[u32]) -> bool {
         i += 1;
     }
     true
+}
+
+/// The memory type `ty` (property flags, heap index) takes no room outside the device-local heaps that the CPU could use:
+/// it is on one, or the CPU cannot see it.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> ((ty.0 & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0 ==>
+            ((ty.1 as int) < heap_flags@.len() && (heap_flags@[ty.1 as int] & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0)),
+))]
+const fn host_type_on_device(ty: (u32, u32), heap_flags: &[u32]) -> bool {
+    (ty.0 & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) == 0
+        || ((ty.1 as usize) < heap_flags.len() && (heap_flags[ty.1 as usize] & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0)
+}
+
+/// True when all memory the CPU can see sits on the device-local heaps, `types` being each type's property flags and heap:
+/// a readback then takes its room from the heap the textures fill (`VkBackend.HostSharesDevice`). A type only the GPU sees
+/// says nothing about it.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> (forall|i: int| 0 <= i < types@.len() ==>
+            ((types@[i].0 & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0 ==>
+                ((types@[i].1 as int) < heap_flags@.len()
+                    && (heap_flags@[types@[i].1 as int] & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0))),
+))]
+pub fn vk_host_shares_device(types: &[(u32, u32)], heap_flags: &[u32]) -> bool {
+    let n = types.len();
+    let mut i: usize = 0;
+    while i < n {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                i <= n,
+                n == types.len(),
+                forall|k: int| 0 <= k < i as int ==>
+                    ((types@[k].0 & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0 ==>
+                        ((types@[k].1 as int) < heap_flags@.len()
+                            && (heap_flags@[types@[k].1 as int] & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0)),
+            ]);
+            verus_builtin::decreases(n - i);
+        });
+        if !host_type_on_device(types[i], heap_flags) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// What the no-room protocol asks for when an eviction makes no room for the refused resource.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const EVICT_NOTHING: i64 = -1;
+
+/// Bytes to evict for a refused buffer of `bytes` that the CPU writes: its own where the CPU's memory is on the heaps the
+/// textures fill (`host_shares_device`, [`vk_host_shares_device`]), [`EVICT_NOTHING`] where a texture's memory cannot hold it.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        host_shares_device ==> r >= 1 && r >= bytes && (bytes >= 1 ==> r == bytes),
+        !host_shares_device ==> r == EVICT_NOTHING,
+))]
+pub const fn vk_upload_evict_wanted(bytes: i64, host_shares_device: bool) -> i64 {
+    if !host_shares_device {
+        EVICT_NOTHING
+    } else if bytes < 1 {
+        1
+    } else {
+        bytes
+    }
 }
 
 /// True when any memory type supports `VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT`

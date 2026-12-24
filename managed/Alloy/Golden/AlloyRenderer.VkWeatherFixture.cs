@@ -100,11 +100,10 @@ public sealed unsafe partial class AlloyRenderer
         var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
         // the live pass's own world kind, its colour and mask
         VkWorldBegin(WorldKindWeather);
-        bool culled = true;
         bool ok = path == Weather.WxPath.Mesh
             ? VkWxMeshDraw(s, k, kind, VkWxFixtureCount, view, proj, viewport, 0.1f, 100f, false, false, own)
-            : VkWxCull(cl, s, c, kind == 3 ? 1 : kind, fall, drips, 0f, view, proj, viewport, 0.1f, 100f, false, out culled, own)
-              && culled && VkWxDraw(s, k, kind, kind == 3 ? 1 : 0, view, proj, viewport, 0.1f, 100f, false, false, own);
+            : VkWxCull(cl, s, c, kind == 3 ? 1 : kind, fall, drips, 0f, view, proj, viewport, 0.1f, 100f, false, own)
+              && VkWxDraw(s, k, kind, kind == 3 ? 1 : 0, view, proj, viewport, 0.1f, 100f, false, false, own);
         ReadOnlySpan<ColorAttachment> colors = [new(col, 0, 0, LoadOp.Clear, StoreOp.Store, default),
                                                 new(react, 0, 0, LoadOp.Clear, StoreOp.Store, default)];
         if (!ok || _vkWorld.NBatches == 0

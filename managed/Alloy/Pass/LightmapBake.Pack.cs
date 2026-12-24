@@ -100,9 +100,13 @@ internal static unsafe partial class LightmapBake
 
     private static bool RestorePacker(NativePacker snap) => cxrs_lm_packer_restore(_packer, &snap) != 0;
 
-    private static void ExportPacker(out byte[] pageClass, out int[] shelfX, out int[] shelfY, out int[] shelfH, out int packPage, out int finePage)
+    /// <summary>The packing as a plan keeps it: its first <paramref name="pages"/> pages, any after them empty.</summary>
+    private static void ExportPacker(int pages, out byte[] pageClass, out int[] shelfX, out int[] shelfY, out int[] shelfH, out int packPage, out int finePage)
     {
+        NativePacker live = SnapshotPacker();
+        for (int p = Math.Max(pages, 0); p < MaxPages; p++) if (live.PageClass[p] != 0) cxrs_lm_packer_evict_page(_packer, p);
         NativePacker snap = SnapshotPacker();
+        RestorePacker(live);
         pageClass = new byte[MaxPages];
         shelfX = new int[MaxPages];
         shelfY = new int[MaxPages];
@@ -390,7 +394,7 @@ internal static unsafe partial class LightmapBake
         {
             if ((k & 31) == 0 && k > 0 && PackOverBudget(Stopwatch.GetTimestamp() - t0, Stopwatch.Frequency, Hold))
             {
-                if (placedN > 0 && !VkEnsurePages(PagesUsed, exact: false)) { _probes.Pending.Clear(); _toPack.Clear(); return; }
+                if (placedN > 0 && !PackPagesUp()) return;
                 FlushProbeBatch();
                 StampPack(placedN);
                 _toPack.RemoveRange(0, k);
@@ -425,10 +429,20 @@ internal static unsafe partial class LightmapBake
             r.State = RState.Probing; _pending++; placedN++;
             _probes.Pending.Add(new BakeCache.ProbeReq(ri, r.Key, r.W, r.H));
         }
-        if (placedN > 0 && !VkEnsurePages(PagesUsed, exact: false)) { _probes.Pending.Clear(); _toPack.Clear(); return; }
+        if (placedN > 0 && !PackPagesUp()) return;
         FlushProbeBatch();
         StampPack(placedN);
         _toPack.Clear();
+    }
+
+    /// <summary>The pages the packed rects sit on are resident, or wait for room: a rect past the resident ones stays
+    /// queued until its page is (<see cref="BeginPage"/>). False = the bake stood down, and nothing packed is probed.</summary>
+    private static bool PackPagesUp()
+    {
+        if (VkEnsurePages(PagesUsed, exact: false) || _vkb.PoolWaits) return true;
+        _probes.Pending.Clear();
+        _toPack.Clear();
+        return false;
     }
 
     private static void FlushProbeBatch()

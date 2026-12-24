@@ -139,6 +139,34 @@ fn a_refused_pipeline_stays_refused() {
 }
 
 #[test]
+fn a_pipeline_the_device_tries_again_is_asked_for_until_it_is_made() {
+    let dev = FakeDevice::new(1);
+    let mut c = ColourState::fresh(0);
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &[], "dome");
+    let (st, late) = (PipeState::default(), PipeState { alpha_to_coverage: 1, ..PipeState::default() });
+    dev.refuse("vk dome sky", Refusal::NotYet);
+    for _ in 0..3 {
+        assert_eq!(c.try_pipeline(&dev, h, &st, "sky"), Err(Ahead::Building));
+        assert_eq!(c.pipeline(&dev, h, &st, "sky"), None);
+        assert_eq!(c.pipeline_ahead(&dev, h, &late, "sky"), Ahead::Building);
+    }
+    // the device gives one up
+    dev.s.borrow_mut().refuse.clear();
+    dev.refuse("vk dome sky", Refusal::Driver);
+    assert_eq!(c.pipeline_ahead(&dev, h, &late, "sky"), Ahead::Refused);
+    dev.s.borrow_mut().refuse.clear();
+    let p = c.pipeline(&dev, h, &st, "sky");
+    assert!(p.is_some(), "drawn once the device has it");
+    assert_eq!(c.pipeline(&dev, h, &st, "sky"), p);
+    assert_eq!(c.try_pipeline(&dev, h, &late, "sky"), Err(Ahead::Refused), "what was given up stays so");
+    assert_eq!(dev.live("pipeline"), 1);
+    // a reload hands over the program anew
+    assert!(c.remove(&dev, h));
+    let h = c.add(&dev, ShaderId(3), ShaderId(4), &[], "dome");
+    assert!(c.pipeline(&dev, h, &late, "sky").is_some());
+}
+
+#[test]
 fn another_device_finds_none_of_the_old_programs() {
     let (a, b) = (FakeDevice::new(1), FakeDevice::new(2));
     let mut c = ColourState::fresh(0);

@@ -3,7 +3,7 @@ use alloc::string::String;
 use cx_vk::types::BufferId;
 
 use super::*;
-use crate::frame::arena::{ARENAS, ArenaHead};
+use crate::frame::arena::{ARENAS, ArenaHead, Why};
 use crate::frame::feat::has;
 use crate::frame::fill::FillState;
 use crate::reflect::{LooseField, Span};
@@ -196,6 +196,30 @@ fn a_run_of_draws_shares_the_slices_that_are_alike() {
     ARENAS.lock().head(KEY, |a| a.used = a.cap - 1024);
     let many: Vec<f32> = (0..64).map(|i| i as f32 + 2.0).collect();
     assert!(!s.effect_each(KEY, h, &c, &many, &mut [0; 64]));
+    ARENAS.lock().forget(KEY);
+}
+
+/// A handle nothing answers to and terms that are missing answer as a full arena does; the pass that sits out is told
+/// which it was.
+#[test]
+fn a_refused_block_is_told_from_a_full_arena() {
+    let _g = crate::TEST_SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(!ARENAS.lock().open(KEY, BufferId(1), 256).is_null());
+    let sits = |pass: u8| ARENAS.lock().head(KEY, |a| a.sits(pass)).flatten();
+    let mut s = FillState::new();
+    let h = s.add(KEY, program([("uEmissive", 1, false), ("uViz", 1, true)]));
+    let t = ParticleTerms::zeroed();
+    let feat = FeatTerms::default();
+    let c = Call { kind: kind::PARTICLE, terms: bytemuck::bytes_of(&t), feat: Some(&feat), native: None };
+    let bare = Call { terms: &[], ..c };
+    assert_eq!((s.effect(KEY, 0, &c, -1), sits(0)), (-1, Some(Why::Refused)), "no program answers");
+    assert_eq!((s.effect(KEY, h, &bare, -1), sits(1)), (-1, Some(Why::Refused)), "its terms are missing");
+    assert_eq!((s.effect_each(KEY, h, &c, &[1.0], &mut [0; 2]), sits(2)), (false, Some(Why::Refused)), "a count that does not fit");
+    ARENAS.lock().head(KEY, |a| a.used = a.cap);
+    assert_eq!((s.effect(KEY, h, &c, -1), sits(3)), (-1, Some(Why::Full)));
+    assert_eq!((s.effect_each(KEY, h, &c, &[0.5, 2.0], &mut [0; 2]), sits(4)), (false, Some(Why::Full)));
+    // full, but that is not why this one was refused
+    assert_eq!((s.effect(KEY, 0, &c, -1), sits(3)), (-1, Some(Why::Refused)));
     ARENAS.lock().forget(KEY);
 }
 

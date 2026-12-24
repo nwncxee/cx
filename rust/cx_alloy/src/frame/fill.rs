@@ -17,9 +17,7 @@ use alloc::boxed::Box;
 use bytemuck::{Pod, Zeroable};
 use cx_host::platform::sync::SpinMutex;
 
-use super::arena::ARENAS;
-#[cfg(test)]
-use super::arena::ArenaHead;
+use super::arena::{ARENAS, ArenaHead};
 use super::effect::{Call, Resolved};
 use super::slots::{Handle, Slots};
 use super::feat::{FeatLocs, FeatTerms, NativeLocs, NativeTerms};
@@ -312,6 +310,16 @@ impl Fill {
     fn effect(&mut self, c: &Call<'_>) -> Option<&[u8]> {
         Resolved::fill(&mut self.effect, &mut self.loose, c)
     }
+
+    /// Do `words` words make `draws` draws of the members an effect has of its own?
+    fn owns(&self, words: usize, draws: usize) -> bool {
+        self.effect.as_ref().is_some_and(|e| e.own_words() != 0 && words == draws * e.own_words())
+    }
+}
+
+/// A block of `key` was not filled: noted, so that the pass sitting out is not said to lack room.
+fn refused(key: usize) {
+    ARENAS.lock().head(key, ArenaHead::refused);
 }
 
 /// Every world program's block, by handle.
@@ -348,10 +356,10 @@ impl FillState {
     /// program staged last this frame (negative for none), holds the same bytes. Its offset, or -1: the arena is full
     /// (said), or `h` is no program of `key`. Hot: allocates nothing.
     pub fn stage(&mut self, key: usize, h: Handle, t: &Terms<'_>, reuse: i32) -> i32 {
-        let Some(Fill { loose, locs, .. }) = self.fills.get(key, h) else { return -1 };
-        if t.bind.kind == kind::LIT && t.lit.is_none() {
+        let Some(Fill { loose, locs, .. }) = self.fills.get(key, h).filter(|_| t.bind.kind != kind::LIT || t.lit.is_some()) else {
+            refused(key);
             return -1;
-        }
+        };
         let block = loose.write(|b| locs.write(b, t));
         ARENAS.lock().head(key, |a| a.stage_or(block, reuse)).unwrap_or(-1)
     }
@@ -360,7 +368,10 @@ impl FillState {
     /// [`Self::stage`] does. Its offset, or -1: the arena is full (said), `h` is no program of `key`, or the call lacks what
     /// its kind reads. Hot: allocates nothing past the program's first.
     pub fn effect(&mut self, key: usize, h: Handle, c: &Call<'_>, reuse: i32) -> i32 {
-        let Some(block) = self.fills.get(key, h).and_then(|f| f.effect(c)) else { return -1 };
+        let Some(block) = self.fills.get(key, h).and_then(|f| f.effect(c)) else {
+            refused(key);
+            return -1;
+        };
         ARENAS.lock().head(key, |a| a.stage_or(block, reuse)).unwrap_or(-1)
     }
 
@@ -380,15 +391,12 @@ impl FillState {
     /// each draw's, one after the other, `at` takes their offsets. A draw like the one before it takes its slice; so does a
     /// plain one (a single member of 1) after the first of them. False when refused or the arena is full (said).
     pub fn effect_each(&mut self, key: usize, h: Handle, c: &Call<'_>, own: &[f32], at: &mut [i32]) -> bool {
-        let Some(f) = self.fills.get(key, h) else { return false };
-        if f.effect(c).is_none() {
+        let filled = self.fills.get(key, h).and_then(|f| f.effect(c).is_some().then_some(f));
+        let Some(Fill { loose, effect: Some(e), .. }) = filled.filter(|f| f.owns(own.len(), at.len())) else {
+            refused(key);
             return false;
-        }
-        let Fill { loose, effect: Some(e), .. } = f else { return false };
+        };
         let n = e.own_words();
-        if n == 0 || own.len() != at.len() * n {
-            return false;
-        }
         let (mut last, mut plain): (Option<(&[f32], i32)>, Option<i32>) = (None, None);
         for (own, at) in own.chunks_exact(n).zip(at) {
             *at = match (last, plain) {
