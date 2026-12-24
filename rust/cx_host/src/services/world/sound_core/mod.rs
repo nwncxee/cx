@@ -50,5 +50,7 @@ pub(self) use call_or;
 
 /// Seconds on the monotonic clock.
 pub(self) fn now() -> f64 {
-    crate::platform::clock::monotonic_secs_f64()
+    // Not monotonic_secs_f64: on Windows that steps by the 10-16 ms system tick, longer than a whole render frame.
+    use crate::platform::clock::{monotonic_ticks, tick_frequency};
+    monotonic_ticks() as f64 / tick_frequency().max(1) as f64
 }
