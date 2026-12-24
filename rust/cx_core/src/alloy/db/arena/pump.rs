@@ -11,7 +11,7 @@ use core::sync::atomic::Ordering::Release;
 
 use super::layout::{Bound, FORMATS, dist2, extent, sqrt};
 use super::store::{Buffer, Space, Store};
-use super::{Arena, DirtyStores};
+use super::{Arena, DirtyStores, Range};
 use crate::alloy::db::mesh_arena::DYN_DIRTY_CAP;
 
 /// The bit of [`Arena::pump`]'s answer for ranges whose vertices moved. Those below are the stores, the index store last.
@@ -210,13 +210,15 @@ impl<S: Space> Arena<S> {
                 i += 1;
             }
         }
-        // a cloak is culled by the pose it is in, not the one it was made in
+        // the box of the pose it is in, not of the one it was made in
         let (min, max) = extent(positions);
         let bound = Bound::of_box(min, max);
         r.bound = Bound { radius: sqrt(dist2(bound.center, max)), ..bound };
+        // no epoch moves: what a cached draw keeps of a range is where it lies, and that stands
+        self.write_row(seat);
         if !self.book.enqueue_dyn_dirty(seat) {
             // too many moved this frame to list each: it goes with its store's spans
-            let (fmt, base, verts) = (r.fmt, r.base, r.verts);
+            let Range { fmt, base, verts, .. } = self.ranges[seat];
             self.verts[fmt as usize].touch(base, verts);
         }
         true

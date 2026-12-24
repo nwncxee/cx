@@ -314,6 +314,18 @@ fn levels_for_a_range_that_went_are_dropped() {
 }
 
 #[test]
+fn a_moved_range_says_the_box_it_moved_to() {
+    let mut on = On::new(Caps::default());
+    let mut m = Made::new(1, 3, 1);
+    let r = on.arena.moving(&Mesh { positions: &m.positions, indices: &m.indices, ..Mesh::default() }, 77, &mut m.key).unwrap();
+    let epoch = on.arena.shared().epoch.load(Relaxed);
+    assert!(on.arena.write_moving(r, &[[5.0, 6.0, 7.0], [9.0, 6.0, 7.0], [5.0, 10.0, 7.0]], None));
+    let seen = on.row(r).bound;
+    assert_eq!((seen.min, seen.max, seen.center), ([5.0, 6.0, 7.0], [9.0, 10.0, 7.0], [7.0, 8.0, 7.0]));
+    assert_eq!((seen, epoch), (on.arena.words(r).unwrap().bound, on.arena.shared().epoch.load(Relaxed)));
+}
+
+#[test]
 fn an_edge_in_the_middle_of_a_list_keeps_what_the_list_may_draw() {
     let mut on = On::new(Caps { verts: Some(30), ..Caps::default() });
     let [a, b, c] = [1, 2, 3].map(|k| on.load(&mut Made::new(k, 10, 1), false).unwrap());
