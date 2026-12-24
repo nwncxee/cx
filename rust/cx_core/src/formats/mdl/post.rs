@@ -3,6 +3,7 @@
 //! order of summation and its slips are kept, for the compiled files carry them.
 
 use super::binary_payload::corners;
+use super::edges::meet;
 use super::list::List;
 use super::tangents::{add, dot, scale, sub, tangents, Source};
 use super::weld::{Key, Weld, Welder};
@@ -165,12 +166,6 @@ impl Touch {
             }
         }
         Ok(Touch { at: List::zeroed(verts + 1, b)?, faces: List::default() })
-    }
-
-    /// How many faces are at `v`, or nothing where no such vertex is.
-    fn count(&self, v: i32) -> Option<i32> {
-        let v = usize::try_from(v).ok()?;
-        Some(self.at.get(v + 1)? - self.at.get(v)?)
     }
 
     /// The faces at `v`: none for a vertex that is not there, but the last number there is ends the parse.
@@ -336,7 +331,7 @@ fn mesh(n: &mut Node, ctx: &mut Ctx) -> Result<(), Stop> {
         reseat(&mut a.normals, &keys, |k| k.normal, ctx)?;
     }
 
-    neighbours(&mut faces, &raw, &touch, ctx)?;
+    neighbours(&mut faces, &raw, ctx)?;
     md.indices = corners(&faces, b)?;
     md.faces = faces;
     md.raw = Some(raw);
@@ -390,31 +385,27 @@ fn purge(faces: &mut List<Face>, b: &Budget) -> Result<(), Stop> {
 }
 
 /// Each face's plane, and across each of its edges the first other face that has it, over the authored corners.
-fn neighbours(faces: &mut List<Face>, raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<(), Stop> {
+fn neighbours(faces: &mut List<Face>, raw: &Raw, ctx: &mut Ctx) -> Result<(), Stop> {
     let b = ctx.budget;
-    let count = faces.len();
-    for (i, (face, f)) in faces.all_mut(b)?.iter_mut().zip(raw.faces.all(b)?).enumerate() {
+    for (face, f) in faces.all_mut(b)?.iter_mut().zip(raw.faces.all(b)?) {
         let p0 = ctx.at(&raw.verts, f.v[0]);
         let e0 = sub(ctx.at(&raw.verts, f.v[1]), p0);
         let e1 = sub(ctx.at(&raw.verts, f.v[2]), ctx.at(&raw.verts, f.v[1]));
         face.normal = mdl_normalize_vec3(cross(e0, e1));
         face.distance = -dot(face.normal, p0);
-        for (e, adjacent) in face.adjacent.iter_mut().enumerate() {
-            let (from, to) = (f.v[e], f.v[(e + 1) % 3]);
-            let has_edge = |g: &RawFace| (0..3).any(|k| g.v[k] == from && (g.v[(k + 1) % 3] == to || g.v[(k + 2) % 3] == to));
-            let across = |j: &usize| *j != i && *j < count && raw.faces.get(*j).is_some_and(has_edge);
-            // a face with the edge is at both its ends, so the end with fewer faces has the same first one
-            let fewer = touch.count(from).zip(touch.count(to)).is_some_and(|(from, to)| to < from);
-            for j in touch.of(if fewer { to } else { from }, b)? {
-                let j = j?;
-                if across(&j) {
-                    *adjacent = j as i32;
-                    break;
-                }
-            }
+        // the engine looks up the faces at each corner, and for the last number there is it has no list
+        if f.v.contains(&i32::MAX) {
+            return Err(Stop::Index);
         }
     }
-    Ok(())
+    let (count, verts) = (faces.len(), raw.verts.len());
+    meet(&raw.faces, |f| f.v, verts, b, |i, e, other| {
+        let Some((face, f)) = faces.get_mut(i).zip(raw.faces.get(i)) else { return };
+        // the engine looks at the faces of the edge's first end, and a vertex that is not there has none
+        if other < count && usize::try_from(f.v[e]).is_ok_and(|v| v < verts) {
+            face.adjacent[e] = other as i32;
+        }
+    })
 }
 
 /// A morphing mesh states its frames as one flat list; how many it has is that list's length over the authored

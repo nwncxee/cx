@@ -8,6 +8,7 @@ mod ascii_fields;
 mod ascii_tree;
 mod binary;
 mod binary_payload;
+mod edges;
 mod lex;
 mod list;
 pub mod pack;

@@ -1,6 +1,7 @@
 //! The weld: corners that agree in everything a vertex holds become one vertex. The engine compares floats, so 0 and -0
 //! are one and a NaN is like nothing, not even itself.
 
+use super::edges::meet;
 use super::list::List;
 use super::table::{hash, Table};
 use super::{Budget, Ctx, Face, Raw, RawFace, Skin, Stop, Vec3};
@@ -62,8 +63,8 @@ impl Held {
     }
 }
 
-/// Steps from one face at three vertices to the next.
-const NEAR: u64 = 8;
+/// Steps to look up the vertices of the face a face of a walkmesh is welded to.
+const LIKE: u64 = 24;
 
 /// Steps it takes to gather what one vertex holds, each of it from a list of its own.
 const HOLD: u64 = 16;
@@ -109,8 +110,8 @@ impl Welder<'_, '_, '_> {
         Ok(h)
     }
 
-    /// The number of the vertex `k` makes, and whether it is a new one. `of` holds each number's key.
-    fn number(&mut self, table: &mut Table, of: &mut List<Key>, k: Key) -> Result<(usize, bool), Stop> {
+    /// The number of the vertex `k` makes. `of` holds each number's key.
+    fn number(&mut self, table: &mut Table, of: &mut List<Key>, k: Key) -> Result<i32, Stop> {
         let (h, b) = (self.hold(&k)?, self.b);
         let n = if h.nan {
             // like none before it and none to come
@@ -129,12 +130,12 @@ impl Welder<'_, '_, '_> {
                 Ok(!other.nan && other.held() == h.held())
             })?;
             match found {
-                Ok(n) => return Ok((n, false)),
+                Ok(n) => return Ok(n as i32),
                 Err(seat) => table.add(hash, seat, b)?,
             }
         };
         of.push(k, b)?;
-        Ok((n, true))
+        Ok(n as i32)
     }
 
     fn corners(&self, i: usize, f: &RawFace, normals: &[i32; 3]) -> [Key; 3] {
@@ -143,39 +144,15 @@ impl Welder<'_, '_, '_> {
     }
 
     pub fn weld(&mut self, normals: &List<[i32; 3]>, walkmesh: bool) -> Result<Weld, Stop> {
-        let (faces, b) = (&self.raw.faces, self.b);
-        let (mut table, mut of) = (Table::default(), List::default());
-        let mut out = Weld { keys: List::default(), faces: List::room(faces.len(), b)? };
-        let mut near = walkmesh.then(Near::default);
-        for (i, (f, normal)) in faces.all(b)?.iter().zip(normals.all(b)?).enumerate() {
-            let keys = self.corners(i, f, normal);
-            let mut ids = [0; 3];
-            for (id, k) in ids.iter_mut().zip(keys) {
-                let (n, new) = self.number(&mut table, &mut of, k)?;
-                *id = n;
-                if let Some(near) = near.as_mut().filter(|_| new) {
-                    near.vertex(b)?;
-                }
+        let (from, b) = (&self.raw.faces, self.b);
+        let (mut table, mut keys) = (Table::default(), List::default());
+        let mut faces = List::room(from.len(), b)?;
+        for (i, (f, normal)) in from.all(b)?.iter().zip(normals.all(b)?).enumerate() {
+            let mut v = [0; 3];
+            for (v, k) in v.iter_mut().zip(self.corners(i, f, normal)) {
+                *v = self.number(&mut table, &mut keys, k)?;
             }
-            let v = match near.as_mut() {
-                None => ids.map(|n| n as i32),
-                Some(near) => {
-                    let like = near.first_like(ids, b)?.and_then(|p| Some((near.ids.get(p)?, out.faces.get(p)?.v)));
-                    let mut v = [0; 3];
-                    for ((v, id), k) in v.iter_mut().zip(ids).zip(keys) {
-                        *v = match like.and_then(|(theirs, at)| Some(at[theirs.iter().position(|t| *t == id)?])) {
-                            Some(at) => at,
-                            None => {
-                                out.keys.push(k, b)?;
-                                (out.keys.len() - 1) as i32
-                            }
-                        };
-                    }
-                    near.face(ids, b)?;
-                    v
-                }
-            };
-            out.faces.push(Face {
+            faces.push(Face {
                 v,
                 smooth_group: f.smooth_group,
                 surface: f.surface,
@@ -183,69 +160,61 @@ impl Welder<'_, '_, '_> {
                 ..Face::default()
             }, b)?;
         }
-        if !walkmesh {
-            out.keys = of;
+        if walkmesh {
+            keys = self.part(&mut faces, keys.len(), normals)?;
         }
-        Ok(out)
-    }
-}
-
-/// A walkmesh is welded a face at a time: against the first earlier face that has two of its corners, and no other, so
-/// that its triangles stay apart. This knows the faces at each different vertex.
-#[derive(Default)]
-struct Near {
-    /// Each face's three vertices, by number.
-    ids: List<[usize; 3]>,
-    /// The first and the last face at each vertex, one past it in number; 0 for none.
-    ends: List<(u32, u32)>,
-    /// For each corner of each face the next face at its vertex, likewise.
-    next: List<[u32; 3]>,
-}
-
-impl Near {
-    fn vertex(&mut self, b: &Budget) -> Result<(), Stop> {
-        self.ends.push((0, 0), b)
+        Ok(Weld { keys, faces })
     }
 
-    /// Lists the face at each of its vertices, once at each.
-    fn face(&mut self, ids: [usize; 3], b: &Budget) -> Result<(), Stop> {
-        let me = self.ids.len() as u32 + 1;
-        self.ids.push(ids, b)?;
-        self.next.push([0; 3], b)?;
-        for (c, id) in ids.iter().enumerate() {
-            if ids.iter().take(c).any(|before| before == id) {
-                continue;
+    /// A walkmesh is welded a face at a time: against the first earlier face that has two of its corners, and no other,
+    /// so that its triangles stay apart. Every other corner is a vertex of its own. Answers the vertices' keys.
+    fn part(&self, faces: &mut List<Face>, vertices: usize, normals: &List<[i32; 3]>) -> Result<List<Key>, Stop> {
+        const NONE: u32 = u32::MAX;
+        let b = self.b;
+        // each face's vertices while like corners were one
+        let one = List::of(faces.all(b)?.iter().map(|f| f.v), b)?;
+        let mut like = List::filled(one.len(), NONE, b)?;
+        // the first face at two corners is the first one along one of the edges
+        meet(&one, |v| *v, vertices, b, |face, _, other| {
+            if let Some(l) = like.get_mut(face).filter(|_| other < face) {
+                *l = (*l).min(other as u32);
             }
-            let Some((first, last)) = self.ends.get_mut(*id) else { continue };
-            let before = core::mem::replace(last, me);
-            if before == 0 {
-                *first = me;
-            } else if let Some(n) = self.link(before, *id) {
-                *n = me;
+        })?;
+        // or, for a face with a vertex twice, the first one at that vertex
+        let twice = |[a, b, c]: [i32; 3]| if a == b || a == c { Some(a) } else { Some(b).filter(|b| *b == c) };
+        if one.all(b)?.iter().any(|v| twice(*v).is_some()) {
+            let mut first = List::filled(vertices, NONE, b)?;
+            b.steps(one.len() as u64 * LIKE)?;
+            for (i, (v, like)) in one.all(b)?.iter().zip(like.all_mut(b)?).enumerate() {
+                if let Some(first) = twice(*v).and_then(|v| first.get(v as usize)) {
+                    *like = (*like).min(*first);
+                }
+                for v in v {
+                    if let Some(first) = first.get_mut(*v as usize).filter(|f| **f == NONE) {
+                        *first = i as u32;
+                    }
+                }
             }
         }
-        Ok(())
-    }
-
-    /// The place that holds which face comes after `face` at vertex `id`.
-    fn link(&mut self, face: u32, id: usize) -> Option<&mut u32> {
-        let at = (face as usize).checked_sub(1)?;
-        let c = self.ids.get(at)?.iter().position(|i| *i == id)?;
-        self.next.get_mut(at)?.get_mut(c)
-    }
-
-    /// The first face at two of the three corners. The three lists ascend, so they are walked side by side.
-    fn first_like(&mut self, ids: [usize; 3], b: &Budget) -> Result<Option<usize>, Stop> {
-        let mut at = ids.map(|id| self.ends.get(id).map_or(0, |e| e.0));
-        loop {
-            b.steps(NEAR)?;
-            let Some(least) = at.iter().copied().filter(|f| *f != 0).min() else { return Ok(None) };
-            if at.iter().filter(|f| **f == least).count() >= 2 {
-                return Ok(Some(least as usize - 1));
+        let mut keys = List::default();
+        b.steps(one.len() as u64 * LIKE)?;
+        let from = self.raw.faces.all(b)?.iter().zip(normals.all(b)?);
+        for (i, ((v, like), (f, normal))) in one.all(b)?.iter().zip(like.all(b)?).zip(from).enumerate() {
+            let theirs = one.get(*like as usize).zip(faces.get(*like as usize).map(|f| f.v));
+            let mut mine = [0; 3];
+            for ((mine, v), k) in mine.iter_mut().zip(v).zip(self.corners(i, f, normal)) {
+                *mine = match theirs.and_then(|(one, at)| Some(at[one.iter().position(|t| t == v)?])) {
+                    Some(at) => at,
+                    None => {
+                        keys.push(k, b)?;
+                        (keys.len() - 1) as i32
+                    }
+                };
             }
-            for (f, id) in at.iter_mut().zip(ids).filter(|(f, _)| **f == least) {
-                *f = self.link(least, id).map_or(0, |n| *n);
+            if let Some(f) = faces.get_mut(i) {
+                f.v = mine;
             }
         }
+        Ok(keys)
     }
 }
