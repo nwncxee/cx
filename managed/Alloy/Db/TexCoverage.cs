@@ -29,16 +29,16 @@ internal static unsafe class TexCoverageOf
     /// is fractional (tolerance absorbs BCn alpha-ramp quantization).</summary>
     internal const int CutoutAt = 2, OpaqueAt = 253;
 
-    [DllImport("cxrs"), SuppressGCTransition]
+    [DllImport("cxrs")]
     private static extern byte cxrs_tex_cov_raster(byte* px, nuint pxLen, uint w, uint h, uint stride);
 
-    [DllImport("cxrs"), SuppressGCTransition]
+    [DllImport("cxrs")]
     private static extern byte cxrs_tex_cov_bcn(byte* blocks, nuint blocksLen, uint w, uint h, byte fmt);
 
-    [DllImport("cxrs"), SuppressGCTransition]
+    [DllImport("cxrs")]
     private static extern uint cxrs_tex_cov_stats_raster(byte* px, nuint pxLen, uint w, uint h, uint stride);
 
-    [DllImport("cxrs"), SuppressGCTransition]
+    [DllImport("cxrs")]
     private static extern uint cxrs_tex_cov_stats_bcn(byte* blocks, nuint blocksLen, uint w, uint h, byte fmt);
 
     /// <summary>The verdict for an RGBA8 image, read off the alpha channel at <paramref name="stride"/>-byte

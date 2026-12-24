@@ -247,7 +247,6 @@ public static unsafe partial class RustHost
     // =======================================================================
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_configure_boot(
         byte armed, byte bcnWanted, int transBudget, int budgetCfgMb, byte single, int texDelete, byte handleDrop);
 
@@ -268,24 +267,19 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p19_tex_is_owned(int name);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_draw(int engineTid, RustOwnedDrawOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_replace(
         ulong key, int etid, uint owned, long bytes, byte preserveIdle, RustOwnedReplaceOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_fresh_name(uint name);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_forget(uint name);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_mark_single_adopt(uint oldEtid, uint newDst, byte onVulkan);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -293,7 +287,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p19_tex_is_engine_held(uint name);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_set_stat(uint owned, byte hasStat, float holes, float graded);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -301,46 +294,36 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p19_tex_try_stat(int tid, RustOwnedTexStatPod* outStat);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_filter_retire(
         uint* names, nuint n, byte onVulkan, uint* passOut, nuint passCap, uint* scrubOut, nuint scrubCap, RustOwnedFilterRetireOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_retire(uint* names, nuint n, byte onVulkan);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern uint cxrs_p19_tex_evict(long externalBudget);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern uint cxrs_p19_tex_evict_if_due(long externalBudget);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_prepare_drop_handles(RustOwnedDropHandlesCountsOut* outCounts);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_copy_drop_handles(
         uint* pendingOut, nuint pendingCap, uint* handlesOut, nuint handlesCap, uint* forgetOut, nuint forgetCap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_drain_advance(RustOwnedDrainCountsOut* outCounts);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_copy_drain_due(
         uint* dueOut, nuint dueCap, uint* dueVkOut, nuint dueVkCap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_module_unloaded();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_context_lost();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -402,7 +385,6 @@ public static unsafe partial class RustHost
     // ---- Warm Metadata, Borrow, StandIn, PLT, Transcode, Census ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_meta_set(ulong k0, RustOwnedTexMetaPod* meta);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -410,7 +392,6 @@ public static unsafe partial class RustHost
     private static extern void cxrs_p19_tex_meta_remove(ulong k0);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_meta_clear();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -431,7 +412,6 @@ public static unsafe partial class RustHost
     private static extern int cxrs_p19_tex_warm_resolve_cells(ulong k0, int nx, int ny, uint* outNames, nuint outCap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_warm_commit_cells(ulong k0, uint* names, nuint n);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -439,7 +419,6 @@ public static unsafe partial class RustHost
     private static extern void cxrs_p19_tex_record_cache_miss();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_borrow_declined(int etid, byte why);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -447,7 +426,6 @@ public static unsafe partial class RustHost
     private static extern void cxrs_p19_tex_borrow_forget(int tid);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_borrow_add(int tid);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -487,16 +465,13 @@ public static unsafe partial class RustHost
     private static extern long cxrs_p19_tex_borrow_inc_cutout_chains();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_borrow_reset();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern nuint cxrs_p19_tex_borrow_snapshot(
         long* countsOut, long* scalarsOut, int* whyTidsOut, byte* whyKindsOut, nuint whyCap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_borrow_restore(
         long* counts, long* scalars, int* whyTids, byte* whyKinds, nuint whyLen);
 
@@ -529,7 +504,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p19_tex_trans_snap(RustOwnedTransSnap* outSnap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_trans_enqueue(ulong key, int w, int h, long pixelLen, int* outCtx);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -579,7 +553,6 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern nuint cxrs_p19_tex_res_len();
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_res_clear();
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -588,17 +561,14 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_res_get(ulong key, RustOwnedResEntryPod* outEntry);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_res_set(RustOwnedResEntryPod* entry);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern nuint cxrs_p19_tex_res_copy_all(RustOwnedResEntryPod* outBuf, nuint cap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern nuint cxrs_p19_tex_index_len();
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_index_clear();
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -607,33 +577,26 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_index_get(int etid, ulong* outKey);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_index_set(int etid, ulong key);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern nuint cxrs_p19_tex_index_copy_all(RustOwnedIndexEntryPod* outBuf, nuint cap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern nuint cxrs_p19_tex_owned_set_len();
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_owned_set_clear();
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_owned_set_add(uint name);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern nuint cxrs_p19_tex_owned_set_copy_all(uint* outBuf, nuint cap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern nuint cxrs_p19_tex_borrowed_len();
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_borrowed_clear();
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern nuint cxrs_p19_tex_borrowed_copy_all(int* outBuf, nuint cap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -643,7 +606,6 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern uint cxrs_p19_tex_pending_at(nuint idx);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_pending_remove_range(nuint start, nuint count);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -663,7 +625,6 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern void cxrs_p19_tex_bytes_state_set(long total, long idle, byte evictDue, byte flushAll);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern nuint cxrs_p19_tex_meta_copy_all(ulong* keysOut, RustOwnedTexMetaPod* metasOut, nuint cap);
 
     // =======================================================================
@@ -783,7 +744,6 @@ public static unsafe partial class RustHost
     // =======================================================================
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_dds_answers_put(nuint ptr, RustDdsInfoPod* info);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -855,7 +815,6 @@ public static unsafe partial class RustHost
         byte nibbles, byte* dst, nuint dstLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tex_vk_seat(RustVkTexEntryMetaPod* entry, byte mutated, byte countMirrored);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -877,15 +836,12 @@ public static unsafe partial class RustHost
     private static extern long cxrs_p19_tex_vk_kept_sums(int* names);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_vk_park_synthetic(uint gl);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_vk_seat_synthetic(uint gl, uint imageId);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern void cxrs_p19_tex_vk_unpark_synthetic(uint gl);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -944,7 +900,6 @@ public static unsafe partial class RustHost
     private static extern nuint cxrs_p19_tex_vk_select_evict(long bytesNeeded, long idleBefore);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern nuint cxrs_p19_tex_vk_copy_evict_candidates(RustVkEvictCandidatePod* outBuf, nuint cap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -955,7 +910,6 @@ public static unsafe partial class RustHost
     private static extern nuint cxrs_p19_tex_vk_parked_len();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern nuint cxrs_p19_tex_vk_copy_due_restores(long frame, RustVkTexEntryMetaPod* outBuf, nuint cap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
