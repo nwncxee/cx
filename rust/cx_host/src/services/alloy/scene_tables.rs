@@ -151,6 +151,11 @@ impl SceneRows {
         self.rec.live_at(i)
     }
 
+    /// Rows the table can hand out, and those of them it never will again.
+    pub fn worn(&self) -> (i32, i32) {
+        (self.rec.head().cap - 1, self.rec.head().retired)
+    }
+
     /// One past the highest row ever handed out.
     pub fn high(&self) -> usize {
         self.rec.head().high as usize

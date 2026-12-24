@@ -135,7 +135,7 @@ public static partial class SceneDb
 
     /// <summary>Looks through a 64th of the live rows for ids whose record is gone, for <see cref="TableStats"/>. It changes
     /// nothing: a reader asks <see cref="DbTable.Valid"/> anyway, and a count that keeps growing is somebody not letting go.
-    /// Answers the whole passes made so far.</summary>
+    /// Answers the whole passes made so far, and after each says once in the log which table has given up half its rows.</summary>
     internal static long Audit() => RustHost.cxrs_scene_audit();
 
     /// <summary>The column of this name, which Rust makes and shapes (<c>scene_columns.rs</c>): a new one is a line there

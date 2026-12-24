@@ -57,7 +57,7 @@ internal enum LinkRefusal { None, Dead, Itself, Owned, Cycle, Index }
 
 public static unsafe partial class RustHost
 {
-    // The game thread makes every call on a table. None waits or calls back, and all but the check's two are short.
+    // The game thread makes every call on a table. None waits, none but the audit calls back, and all but the check's two are short.
     [DllImport(Lib)]
     internal static extern nint cxrs_scene_table(SceneTable k, RustTableView* view);
     [DllImport(Lib)]
@@ -100,7 +100,8 @@ public static unsafe partial class RustHost
     [DllImport(Lib), SuppressGCTransition]
     internal static extern void cxrs_scene_piece_walk_cut(int ring);
 
-    [DllImport(Lib), SuppressGCTransition]
+    /// <summary>Alone of the short calls it goes through a transition: it may write a line to the log, which calls back.</summary>
+    [DllImport(Lib)]
     internal static extern long cxrs_scene_audit();
     [DllImport(Lib)]
     private static extern int cxrs_scene_audited(int k, int* column);
