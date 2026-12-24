@@ -89,8 +89,8 @@ pub(crate) fn verdict(n: &SubmitNote, async_done: i64, transfer_done: i64, out: 
 
 /// A wait ran out its first limit and goes on: the report of what stalled ([`say_stall`]), and one line for the
 /// first, second, fourth, eighth... such wait of the session. Cold.
-pub(crate) fn say_waiting(sh: &Shared, b: &mut Backend, lane: Option<Lane>, value: u64) {
-    say_stall(sh, b, lane, value);
+pub(crate) fn say_waiting(sh: &Shared, b: &mut Backend, lane: Lane, value: u64) {
+    say_stall(sh, b, Some(lane), value);
     let st = &mut b.dev.stall;
     st.waits = st.waits.saturating_add(1);
     if st.waits.is_power_of_two() {
@@ -223,16 +223,6 @@ mod tests {
         let n = SubmitNote::new(1, 0, false, 0, 0, &long);
         assert!(n.name.len() <= 48);
         assert!(long.starts_with(n.name.as_str()));
-    }
-
-    #[test]
-    fn a_stuck_gpu_costs_its_rounds_once() {
-        let mut st = StallCheck::new();
-        assert_eq!(st.rounds(), 5);
-        st.gave_up = true;
-        assert_eq!(st.rounds(), 1);
-        st.gave_up = false;
-        assert_eq!(st.rounds(), 5);
     }
 
     #[test]
