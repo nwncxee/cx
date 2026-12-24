@@ -29,6 +29,7 @@ use cx_vk::types::{
     SamplerDescFfi, SamplerId, SubmitFlags, Wrap,
 };
 
+pub mod jobs;
 #[cfg(test)]
 mod tests;
 
@@ -79,6 +80,18 @@ pub trait TexDevice {
     /// Everything submitted is done.
     fn wait(&self) -> bool;
     fn read(&self, id: BufferId, offset: i64, to: &mut [u8]) -> bool;
+    /// Can the transfer lane take `bytes` more now?
+    fn has_staging(&self, bytes: i64) -> bool;
+    /// One level into the lane's current batch; false when it has no room or the call is refused.
+    fn stage(&self, id: ImageId, mip: i32, bytes: &[u8]) -> bool;
+    /// The levels staged since the last tag are `tag`'s.
+    fn tag(&self, tag: u32);
+    /// What was staged for `id` and not sent is dropped.
+    fn cancel(&self, id: ImageId);
+    /// Sends the batch; the tags the queue would not take go to `refused`, and how many there are is answered.
+    fn send(&self, refused: &mut [u32]) -> usize;
+    /// The tags whose transfers are done, as many as `done` holds.
+    fn poll(&self, done: &mut [u32]) -> usize;
 }
 
 /// No device, or one that has closed: it refuses everything.
@@ -125,6 +138,20 @@ impl TexDevice for Gone {
     }
     fn read(&self, _: BufferId, _: i64, _: &mut [u8]) -> bool {
         false
+    }
+    fn has_staging(&self, _: i64) -> bool {
+        false
+    }
+    fn stage(&self, _: ImageId, _: i32, _: &[u8]) -> bool {
+        false
+    }
+    fn tag(&self, _: u32) {}
+    fn cancel(&self, _: ImageId) {}
+    fn send(&self, _: &mut [u32]) -> usize {
+        0
+    }
+    fn poll(&self, _: &mut [u32]) -> usize {
+        0
     }
 }
 
@@ -179,6 +206,24 @@ impl TexDevice for Device {
     }
     fn read(&self, id: BufferId, offset: i64, to: &mut [u8]) -> bool {
         api::buf_read_mapped(self, id, offset, to).is_ok()
+    }
+    fn has_staging(&self, bytes: i64) -> bool {
+        api::xfer_has_room(self, bytes).unwrap_or(false)
+    }
+    fn stage(&self, id: ImageId, mip: i32, bytes: &[u8]) -> bool {
+        api::xfer_upload(self, id, mip, 0, bytes).is_ok()
+    }
+    fn tag(&self, tag: u32) {
+        let _ = api::xfer_tag(self, tag);
+    }
+    fn cancel(&self, id: ImageId) {
+        let _ = api::xfer_cancel_image(self, id);
+    }
+    fn send(&self, refused: &mut [u32]) -> usize {
+        api::xfer_submit(self, refused).unwrap_or(0).min(refused.len())
+    }
+    fn poll(&self, done: &mut [u32]) -> usize {
+        api::xfer_poll(self, done).unwrap_or(0).min(done.len())
     }
 }
 

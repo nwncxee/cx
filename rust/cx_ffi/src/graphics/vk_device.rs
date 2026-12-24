@@ -101,7 +101,7 @@ unsafe fn slice_in<'a, T>(ptr: *const T, len: usize) -> Option<&'a [T]> {
 /// # Safety
 /// When accepted, `ptr` is valid for writes of `len` elements for `'a` and aliases nothing else passed.
 #[inline]
-unsafe fn slice_out<'a, T>(ptr: *mut T, len: usize) -> Option<&'a mut [T]> {
+pub(crate) unsafe fn slice_out<'a, T>(ptr: *mut T, len: usize) -> Option<&'a mut [T]> {
     if len == 0 {
         return Some(&mut []);
     }
@@ -1813,13 +1813,6 @@ pub unsafe extern "C" fn cxrs_vk_res_evict_wanted(dev: *const Device) -> i64 {
 // Async transfer
 // ====================================================================================================
 
-/// Is there staging room for `bytes`? **Thread:** game.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_xfer_has_room(dev: *const Device, bytes: i64) -> u8 {
-    let d = dev_or!(dev, 0);
-    api::xfer_has_room(d, bytes).unwrap_or(false) as u8
-}
-
 /// Records an async upload of one mip of one layer. **Thread:** game.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_vk_xfer_upload(
@@ -1840,13 +1833,6 @@ pub unsafe extern "C" fn cxrs_vk_xfer_upload(
 pub unsafe extern "C" fn cxrs_vk_xfer_tag(dev: *const Device, tag: u32) -> u8 {
     let d = dev_or!(dev, BAD);
     status(api::xfer_tag(d, tag))
-}
-
-/// Cancels an image's pending async uploads. **Thread:** game.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_xfer_cancel_image(dev: *const Device, id: u32) -> u8 {
-    let d = dev_or!(dev, BAD);
-    status(api::xfer_cancel_image(d, ImageId(id)))
 }
 
 /// Submits the recorded uploads; tags that failed go to `failed` (never past `cap`; the rest wait for the next

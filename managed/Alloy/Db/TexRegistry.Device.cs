@@ -45,10 +45,6 @@ internal static unsafe partial class TexRegistry
     /// <summary>The session's: <see cref="VkTextures"/> and the backend behind it.</summary>
     private sealed class VkTexDevice : TexDevice
     {
-        private readonly record struct Moving(uint Name, ImageId Image, SamplerId SamplerId, Format Fmt, int W, int H, int Mips,
-                                              bool Grey, SamplerDesc Sampler, string Label, long Bytes);
-
-        private readonly Dictionary<uint, Moving> _moving = new();
         private VkBackend? _on;
         /// <summary>The backend this frame; read once by <see cref="Renewed"/>, which the drain asks first.</summary>
         private VkBackend? _vk;
@@ -77,41 +73,20 @@ internal static unsafe partial class TexRegistry
             _vk = VkTextures.Device(_log);
             if (_on == _vk) return false;
             _on = _vk;
-            _moving.Clear();
+            VkTextures.DropMoving();
             return true;
         }
 
-        public override bool HasRoom(long bytes) => _vk!.HasAsyncStagingRoom(bytes);
+        public override bool HasRoom(long bytes) => VkTextures.HasStaging(_vk!, bytes);
 
         public override string? Begin(Job j, uint name, uint tag, out bool parked, out bool noStaging)
-        {
-            VkBackend vk = _vk!;
-            string? why = MirrorJobAsync(vk, name, j, out ImageId img, out SamplerId sid, out Format fmt, out int levels, out bool grey,
-                                         out SamplerDesc sampler, out string label, out long bytes, out parked, out noStaging);
-            if (noStaging || why != null || parked) return why;
-            _moving[tag] = new Moving(name, img, sid, fmt, j.W, j.H, levels, grey, sampler, label, bytes);
-            vk.TagAsyncUpload(tag);
-            return null;
-        }
+            => MirrorJobAsync(_vk!, name, j, tag, out parked, out noStaging);
 
-        public override int Poll(List<uint> tags) => _vk!.PollAsyncTransfers(tags);
-        public override void Submit(List<uint> refused) => _vk!.SubmitAsyncTransfers(refused);
-
-        public override bool Complete(uint tag)
-        {
-            if (!_moving.Remove(tag, out Moving m)) return false;
-            SamplerDesc sampler = m.Sampler;
-            if (VkTextures.CompleteAsync(_vk!, m.Name, m.Image, m.SamplerId, m.Fmt, m.W, m.H, m.Mips, m.Grey, in sampler, m.Label, m.Bytes)) return true;
-            _vk!.Destroy(m.Image);
-            return false;
-        }
-
-        public override void Abandon(uint tag)
-        {
-            if (_moving.Remove(tag, out Moving m)) _vk!.Destroy(m.Image);
-        }
-
-        public override void DropTransfers() { _moving.Clear(); _on = null; }
+        public override int Poll(List<uint> tags) => VkTextures.Poll(_vk!, tags);
+        public override void Submit(List<uint> refused) => VkTextures.Send(_vk!, refused);
+        public override bool Complete(uint tag) => VkTextures.Complete(_vk!, tag);
+        public override void Abandon(uint tag) => VkTextures.Abandon(_vk!, tag);
+        public override void DropTransfers() { VkTextures.DropMoving(); _on = null; }
     }
 
     /// <summary>What stands in for the world outside the registry while a self-check plays a script through it. Every

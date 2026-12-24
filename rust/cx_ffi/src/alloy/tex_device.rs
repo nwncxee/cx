@@ -3,12 +3,15 @@
 //! **Thread:** every export is the render thread's. Each may call back into C# through [`HostCalls`], and holds no lock
 //! when it does; a callback answers, it never throws.
 
+use cx_alloy::tex_device::jobs::{self, Job, Went};
 use cx_alloy::tex_device::{self as tex, Ask, Gone, Host, Made, TexDevice};
 use cx_vk::Device;
 use cx_vk::error::{Outcome, Refusal};
 use cx_vk::types::{BindlessHandle, BufferId, Format, ImageDescFfi, ImageId, SamplerDescFfi, SamplerId};
 
 use super::pass::{bytes_in, dev_in};
+use crate::graphics::tex_upload::PictureView;
+use crate::graphics::vk_device::slice_out;
 
 /// C#'s half (`cx_alloy::tex_device::Host`).
 #[repr(C)]
@@ -64,6 +67,12 @@ pub struct LentCalls {
     submit: extern "C" fn(at: isize, bytes: *const u8, len: usize) -> u8,
     wait: extern "C" fn(at: isize) -> u8,
     read: extern "C" fn(at: isize, buffer: u32, offset: i64, to: *mut u8, len: usize) -> u8,
+    has_staging: extern "C" fn(at: isize, bytes: i64) -> u8,
+    stage: extern "C" fn(at: isize, image: u32, mip: i32, bytes: *const u8, len: usize) -> u8,
+    tag: extern "C" fn(at: isize, tag: u32),
+    cancel: extern "C" fn(at: isize, image: u32),
+    send: extern "C" fn(at: isize, refused: *mut u32, cap: usize) -> usize,
+    poll: extern "C" fn(at: isize, done: *mut u32, cap: usize) -> usize,
 }
 
 struct Lent {
@@ -129,6 +138,24 @@ impl TexDevice for Lent {
     }
     fn read(&self, id: BufferId, offset: i64, to: &mut [u8]) -> bool {
         (self.ask.read)(self.at, id.0, offset, to.as_mut_ptr(), to.len()) != 0
+    }
+    fn has_staging(&self, bytes: i64) -> bool {
+        (self.ask.has_staging)(self.at, bytes) != 0
+    }
+    fn stage(&self, id: ImageId, mip: i32, bytes: &[u8]) -> bool {
+        (self.ask.stage)(self.at, id.0, mip, bytes.as_ptr(), bytes.len()) != 0
+    }
+    fn tag(&self, tag: u32) {
+        (self.ask.tag)(self.at, tag);
+    }
+    fn cancel(&self, id: ImageId) {
+        (self.ask.cancel)(self.at, id.0);
+    }
+    fn send(&self, refused: &mut [u32]) -> usize {
+        (self.ask.send)(self.at, refused.as_mut_ptr(), refused.len()).min(refused.len())
+    }
+    fn poll(&self, done: &mut [u32]) -> usize {
+        (self.ask.poll)(self.at, done.as_mut_ptr(), done.len()).min(done.len())
     }
 }
 
@@ -334,6 +361,132 @@ pub unsafe extern "C" fn cxrs_tex_device_refuse(on: *const OnDevice, why: *const
     }
 }
 
+/// A decoded picture, its name and its sampler (`cx_alloy::tex_device::jobs::Job`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct JobView {
+    picture: PictureView,
+    texels: *const u8,
+    label: *const u8,
+    label_len: usize,
+    sampler: SamplerDescFfi,
+    gl: u32,
+}
+
+/// Runs `f` on `job` and answers what became of it: 0 up, 1 no format, 2 too short, 3 refused, 4 `level` refused, 5 moving,
+/// 6 no room in the lane.
+///
+/// # Safety
+/// `on` as [`OnDevice::with`]; `job` readable, with `picture.bytes` texels and a label of UTF-8; `level` has room for one.
+unsafe fn job(
+    on: *const OnDevice,
+    job: *const JobView,
+    level: *mut i32,
+    f: impl FnOnce(&dyn TexDevice, &dyn Host, &Job<'_>) -> Went,
+) -> u8 {
+    // SAFETY: the caller's.
+    unsafe {
+        let Some(v) = job.as_ref() else { return 3 };
+        let texels = usize::try_from(v.picture.bytes).ok().and_then(|n| bytes_in(v.texels, n)).unwrap_or_default();
+        let label = bytes_in(v.label, v.label_len).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or_default();
+        let j = Job { gl: v.gl, picture: v.picture.into(), texels, sampler: v.sampler, label };
+        match OnDevice::with(on, |d, h| f(d, h, &j)).unwrap_or(Went::Refused) {
+            Went::Up => 0,
+            Went::NoFormat => 1,
+            Went::Short => 2,
+            Went::Refused => 3,
+            Went::Level(l) => {
+                level.write(l);
+                4
+            }
+            Went::Moving => 5,
+            Went::NoStaging => 6,
+        }
+    }
+}
+
+/// A picture onto the device now.
+///
+/// # Safety
+/// As [`job`]'s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tex_device_put(on: *const OnDevice, view: *const JobView, level: *mut i32) -> u8 {
+    // SAFETY: the caller's.
+    unsafe { job(on, view, level, |d, h, j| jobs::put(d, h, j)) }
+}
+
+/// A picture onto the transfer lane under `tag`.
+///
+/// # Safety
+/// As [`job`]'s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tex_device_put_later(on: *const OnDevice, view: *const JobView, tag: u32, level: *mut i32) -> u8 {
+    // SAFETY: the caller's.
+    unsafe { job(on, view, level, |d, h, j| jobs::put_later(d, h, j, tag)) }
+}
+
+/// `tag`'s image goes under its name: 0 when the device changed meanwhile.
+///
+/// # Safety
+/// `on` as [`OnDevice::with`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tex_device_complete(on: *const OnDevice, tag: u32) -> u8 {
+    // SAFETY: the caller's.
+    unsafe { OnDevice::with(on, |d, _| jobs::complete(d, tag)) }.unwrap_or(false).into()
+}
+
+/// Nobody wants `tag`'s image any more.
+///
+/// # Safety
+/// `on` as [`OnDevice::with`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tex_device_abandon(on: *const OnDevice, tag: u32) {
+    // SAFETY: the caller's.
+    unsafe { OnDevice::with(on, |d, _| jobs::abandon(d, tag)) };
+}
+
+/// The device the lane was on is gone.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tex_device_drop_moving() {
+    jobs::drop_moving();
+}
+
+/// 1 when the lane can take `bytes` more now.
+///
+/// # Safety
+/// `on` as [`OnDevice::with`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tex_device_has_staging(on: *const OnDevice, bytes: i64) -> u8 {
+    // SAFETY: the caller's.
+    unsafe { OnDevice::with(on, |d, _| d.has_staging(bytes)) }.unwrap_or(false).into()
+}
+
+/// Sends what the lane holds: how many tags its queue would not take, which go to `refused`.
+///
+/// # Safety
+/// `on` as [`OnDevice::with`]; `refused` has room for `cap`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tex_device_send(on: *const OnDevice, refused: *mut u32, cap: usize) -> usize {
+    // SAFETY: the caller's.
+    unsafe {
+        let Some(to) = slice_out(refused, cap) else { return 0 };
+        OnDevice::with(on, |d, _| d.send(to)).unwrap_or(0)
+    }
+}
+
+/// The transfers that are done, at most `cap`: how many.
+///
+/// # Safety
+/// As [`cxrs_tex_device_send`]'s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tex_device_poll(on: *const OnDevice, done: *mut u32, cap: usize) -> usize {
+    // SAFETY: the caller's.
+    unsafe {
+        let Some(to) = slice_out(done, cap) else { return 0 };
+        OnDevice::with(on, |d, _| d.poll(to)).unwrap_or(0)
+    }
+}
+
 /// A check's hold on the size of an eviction's readback.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_tex_device_cap_readback(most: i64) {
@@ -346,8 +499,8 @@ pub extern "C" fn cxrs_tex_device_fail_reads(fail: u8) {
     tex::fail_reads_for_check(fail != 0);
 }
 
-/// The byte size of a mirrored struct: 0 [`OnDevice`], 1 [`AskView`], 2 [`Made`], 3 [`HostCalls`], 4 [`LentCalls`]; 0
-/// for another.
+/// The byte size of a mirrored struct: 0 [`OnDevice`], 1 [`AskView`], 2 [`Made`], 3 [`HostCalls`], 4 [`LentCalls`],
+/// 5 [`JobView`]; 0 for another.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_tex_device_abi_size(which: u32) -> usize {
     match which {
@@ -356,6 +509,7 @@ pub extern "C" fn cxrs_tex_device_abi_size(which: u32) -> usize {
         2 => size_of::<Made>(),
         3 => size_of::<HostCalls>(),
         4 => size_of::<LentCalls>(),
+        5 => size_of::<JobView>(),
         _ => 0,
     }
 }

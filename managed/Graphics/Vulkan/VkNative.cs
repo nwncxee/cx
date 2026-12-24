@@ -173,10 +173,8 @@ internal static unsafe class VkNative
     [DllImport(Lib)] internal static extern long cxrs_vk_res_move_back_checks(IntPtr dev);
     [DllImport(Lib)] internal static extern int cxrs_vk_res_move_back_tries(IntPtr dev);
     [DllImport(Lib)] internal static extern long cxrs_vk_res_evict_wanted(IntPtr dev);
-    [DllImport(Lib)] internal static extern byte cxrs_vk_xfer_has_room(IntPtr dev, long bytes);
     [DllImport(Lib)] internal static extern byte cxrs_vk_xfer_upload(IntPtr dev, uint id, int mip, int layer, byte* bytes, nuint len);
     [DllImport(Lib)] internal static extern byte cxrs_vk_xfer_tag(IntPtr dev, uint tag);
-    [DllImport(Lib)] internal static extern byte cxrs_vk_xfer_cancel_image(IntPtr dev, uint id);
     [DllImport(Lib)] internal static extern byte cxrs_vk_xfer_submit(IntPtr dev, uint* failed, nuint cap, nuint* outFailed);
     [DllImport(Lib)] internal static extern nuint cxrs_vk_xfer_poll(IntPtr dev, uint* done, nuint cap);
     [DllImport(Lib)] internal static extern long cxrs_vk_xfer_shipped(IntPtr dev);

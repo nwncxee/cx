@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
@@ -56,6 +57,25 @@ internal static unsafe partial class VkTextures
         private fixed byte _pad[7];
     }
 
+    /// <summary>Mirrors <c>JobView</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobView
+    {
+        public TexRegistry.UploadPicture Picture;
+        public byte* Texels, Label;
+        public nuint LabelLen;
+        public VkNative.SamplerDescFfi Sampler;
+        public uint Gl;
+    }
+
+    /// <summary>What became of a picture, as the <c>cxrs_tex_device_put*</c> answer it.</summary>
+    internal enum Went : byte
+    {
+        /// <summary>On the device, or in memory until there is room.</summary>
+        Up,
+        NoFormat, Short, Refused, Level, Moving, NoStaging,
+    }
+
     [DllImport("cxrs")] private static extern void cxrs_tex_device_attach(OnDevice* old, OnDevice* now);
     [DllImport("cxrs")] private static extern uint cxrs_tex_device_create(OnDevice* on, AskView* ask, byte* label, nuint len);
     [DllImport("cxrs")] private static extern void cxrs_tex_device_begin(OnDevice* on, AskView* ask, byte* label, nuint len, Made* made);
@@ -67,6 +87,14 @@ internal static unsafe partial class VkTextures
     [DllImport("cxrs")] private static extern byte cxrs_tex_device_evict(OnDevice* on, long bytes);
     [DllImport("cxrs")] private static extern void cxrs_tex_device_frame_end(OnDevice* on);
     [DllImport("cxrs")] private static extern void cxrs_tex_device_refuse(OnDevice* on, byte* why, nuint len);
+    [DllImport("cxrs")] private static extern Went cxrs_tex_device_put(OnDevice* on, JobView* job, int* level);
+    [DllImport("cxrs")] private static extern Went cxrs_tex_device_put_later(OnDevice* on, JobView* job, uint tag, int* level);
+    [DllImport("cxrs")] private static extern byte cxrs_tex_device_complete(OnDevice* on, uint tag);
+    [DllImport("cxrs")] private static extern void cxrs_tex_device_abandon(OnDevice* on, uint tag);
+    [DllImport("cxrs")] private static extern void cxrs_tex_device_drop_moving();
+    [DllImport("cxrs")] private static extern byte cxrs_tex_device_has_staging(OnDevice* on, long bytes);
+    [DllImport("cxrs")] private static extern nuint cxrs_tex_device_send(OnDevice* on, uint* refused, nuint cap);
+    [DllImport("cxrs")] private static extern nuint cxrs_tex_device_poll(OnDevice* on, uint* done, nuint cap);
     [DllImport("cxrs")] private static extern void cxrs_tex_device_cap_readback(long most);
     [DllImport("cxrs")] private static extern void cxrs_tex_device_fail_reads(byte fail);
     [DllImport("cxrs")] private static extern nuint cxrs_tex_device_abi_size(uint which);
@@ -198,6 +226,84 @@ internal static unsafe partial class VkTextures
         return true;
     }
 
+    /// <summary><paramref name="p"/>'s bytes at <paramref name="texels"/> under <paramref name="gl"/>, a name that holds
+    /// nothing: every level it brings, and the rest mipped on the device.</summary>
+    internal static Went Put(VkBackend vk, uint gl, in TexRegistry.UploadPicture p, byte* texels, in SamplerDesc s, string label, out int level)
+        => Put(vk, gl, in p, texels, in s, label, tag: null, out level);
+
+    /// <summary><see cref="Put"/> over the transfer lane, of a picture that goes up as it is: <see cref="Complete"/> seats it
+    /// once <see cref="Poll"/> gives <paramref name="tag"/> back.</summary>
+    internal static Went PutLater(VkBackend vk, uint gl, in TexRegistry.UploadPicture p, byte* texels, in SamplerDesc s, string label, uint tag, out int level)
+        => Put(vk, gl, in p, texels, in s, label, (uint?)tag, out level);
+
+    private static Went Put(VkBackend vk, uint gl, in TexRegistry.UploadPicture p, byte* texels, in SamplerDesc s, string label, uint? tag, out int level)
+    {
+        OnDevice on = On(vk);
+        byte[] l = Encoding.UTF8.GetBytes(label);
+        int at = 0;
+        Went went;
+        fixed (byte* name = l)
+        {
+            JobView job = new() { Picture = p, Texels = texels, Label = name, LabelLen = (nuint)l.Length, Sampler = VkBackend.Ffi(in s), Gl = gl };
+            went = tag is { } t ? cxrs_tex_device_put_later(&on, &job, t, &at) : cxrs_tex_device_put(&on, &job, &at);
+        }
+        level = at;
+        if (went == Went.Level) vk.SayRefusals();
+        Rethrow();
+        return went;
+    }
+
+    /// <summary><paramref name="tag"/>'s image goes under its name; false when the device changed meanwhile.</summary>
+    internal static bool Complete(VkBackend vk, uint tag)
+    {
+        OnDevice on = On(vk);
+        return cxrs_tex_device_complete(&on, tag) != 0;
+    }
+
+    /// <summary>Nobody wants <paramref name="tag"/>'s image any more.</summary>
+    internal static void Abandon(VkBackend vk, uint tag)
+    {
+        OnDevice on = On(vk);
+        cxrs_tex_device_abandon(&on, tag);
+    }
+
+    /// <summary>The device the transfer lane was on is gone, and every image on its way with it.</summary>
+    internal static void DropMoving() => cxrs_tex_device_drop_moving();
+
+    /// <summary>Can the transfer lane take <paramref name="bytes"/> more now?</summary>
+    internal static bool HasStaging(VkBackend vk, long bytes)
+    {
+        OnDevice on = On(vk);
+        return cxrs_tex_device_has_staging(&on, bytes) != 0;
+    }
+
+    /// <summary>Tags one call hands back at most.</summary>
+    private const int TagCap = 1024;
+
+    /// <summary>Sends what the transfer lane holds; <paramref name="refused"/> gets the tags its queue would not take.</summary>
+    internal static void Send(VkBackend vk, List<uint> refused)
+    {
+        OnDevice on = On(vk);
+        uint* t = stackalloc uint[TagCap];
+        int n = (int)cxrs_tex_device_send(&on, t, TagCap);
+        for (int i = 0; i < n; i++) refused.Add(t[i]);
+    }
+
+    /// <summary>Every transfer that is done, onto <paramref name="done"/>; returns how many.</summary>
+    internal static int Poll(VkBackend vk, List<uint> done)
+    {
+        OnDevice on = On(vk);
+        uint* t = stackalloc uint[TagCap];
+        int all = 0, n;
+        do
+        {
+            n = (int)cxrs_tex_device_poll(&on, t, TagCap);
+            for (int i = 0; i < n; i++) done.Add(t[i]);
+            all += n;
+        } while (n == TagCap);
+        return all;
+    }
+
     /// <summary>Level <paramref name="level"/> of <paramref name="gl"/>'s texels: onto its image, or kept for when it has room.</summary>
     internal static bool Upload(VkBackend vk, uint gl, int level, ReadOnlySpan<byte> bytes)
     {
@@ -268,5 +374,5 @@ internal static unsafe partial class VkTextures
     private static bool LayoutsMatch()
         => cxrs_tex_device_abi_size(0) == (nuint)sizeof(OnDevice) && cxrs_tex_device_abi_size(1) == (nuint)sizeof(AskView)
         && cxrs_tex_device_abi_size(2) == (nuint)sizeof(Made) && cxrs_tex_device_abi_size(3) == (nuint)sizeof(HostCalls)
-        && cxrs_tex_device_abi_size(4) == (nuint)sizeof(VkBackend.LentCalls);
+        && cxrs_tex_device_abi_size(4) == (nuint)sizeof(VkBackend.LentCalls) && cxrs_tex_device_abi_size(5) == (nuint)sizeof(JobView);
 }

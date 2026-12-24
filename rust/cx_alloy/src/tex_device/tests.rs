@@ -6,7 +6,9 @@ use core::cell::{Cell, RefCell};
 use cx_vk::execute::stream::{Cmd, Reader};
 use cx_vk::types::Filter;
 
+use super::jobs::{self, Job, Went};
 use super::*;
+use cx_core::graphics::tex_upload::{Picture, Texels};
 
 struct Image {
     desc: ImageDescFfi,
@@ -29,7 +31,16 @@ struct Card {
     frame: i64,
     refuse_upload: u32,
     refuse_submit: u32,
+    /// The transfer lane: bytes it still takes, what is staged for no tag yet, sent never, and on its way.
+    lane_left: i64,
+    staged: Vec<Copy>,
+    batch: Vec<(u32, Vec<Copy>)>,
+    flying: Vec<(u32, Vec<Copy>)>,
+    refuse_send: u32,
 }
+
+/// One level on its way to an image.
+type Copy = (u32, i32, Vec<u8>);
 
 struct Fake {
     key: usize,
@@ -168,6 +179,56 @@ impl TexDevice for Fake {
     fn read(&self, id: BufferId, offset: i64, to: &mut [u8]) -> bool {
         to.copy_from_slice(&self.c.borrow().buffers[&id.0][offset as usize..][..to.len()]);
         true
+    }
+    fn has_staging(&self, bytes: i64) -> bool {
+        self.c.borrow().lane_left >= bytes
+    }
+    fn stage(&self, id: ImageId, mip: i32, bytes: &[u8]) -> bool {
+        unlocked();
+        let mut c = self.c.borrow_mut();
+        assert_eq!(bytes.len() as i64, level_bytes(&c.images[&id.0].desc, mip));
+        let fits = c.lane_left >= bytes.len() as i64;
+        if fits {
+            c.lane_left -= bytes.len() as i64;
+            c.staged.push((id.0, mip, bytes.into()));
+        }
+        fits
+    }
+    fn tag(&self, tag: u32) {
+        unlocked();
+        let mut c = self.c.borrow_mut();
+        let of = core::mem::take(&mut c.staged);
+        c.batch.push((tag, of));
+    }
+    fn cancel(&self, id: ImageId) {
+        unlocked();
+        self.c.borrow_mut().staged.retain(|s| s.0 != id.0);
+    }
+    fn send(&self, refused: &mut [u32]) -> usize {
+        let c = &mut *self.c.borrow_mut();
+        let sent = core::mem::take(&mut c.batch);
+        if !spend(&mut c.refuse_send) {
+            c.flying.extend(sent);
+            return 0;
+        }
+        for (to, (tag, _)) in refused.iter_mut().zip(&sent) {
+            *to = *tag;
+        }
+        sent.len()
+    }
+    fn poll(&self, done: &mut [u32]) -> usize {
+        let c = &mut *self.c.borrow_mut();
+        let n = done.len().min(c.flying.len());
+        for (to, (tag, copies)) in done.iter_mut().zip(c.flying.drain(..n)) {
+            *to = tag;
+            for (id, mip, bytes) in copies {
+                c.lane_left += bytes.len() as i64;
+                if let Some(i) = c.images.get_mut(&id) {
+                    i.levels[mip as usize] = bytes;
+                }
+            }
+        }
+        n
     }
 }
 
@@ -380,6 +441,122 @@ fn what_only_c_sharp_knows_is_asked_there() {
         create(&dev, &heard, &ask(6, Format::R8, 0, 1));
         assert_eq!(heard.take(), ["true:  REFUSED tex a: invalid dimensions 0x0 mips=1 -- the texture draws as the stand-in on Vulkan"]);
         [1, 2, 4, 5].into_iter().for_each(|gl| forget(&dev, gl));
+    });
+}
+
+/// A chain of `side`'s square and the levels below it, four bytes to the texel.
+fn chain(side: i32, levels: i32, seed: u8) -> (Picture, Vec<u8>) {
+    let texels: i32 = (0..levels).map(|l| (side >> l).max(1).pow(2)).sum();
+    let p = Picture { w: side, h: side, levels, channels: 4, texels: Texels::Chain, ..Picture::default() };
+    (p, (0..texels * 4).map(|i| (i as u8).wrapping_mul(31) ^ seed).collect())
+}
+
+fn job<'a>(gl: u32, picture: Picture, texels: &'a [u8]) -> Job<'a> {
+    Job { gl, picture, texels, sampler: SMOOTH, label: "tex j" }
+}
+
+#[test]
+fn a_picture_goes_up_at_once_or_later_and_reads_the_same() {
+    let dev = Fake::new(8, 4 * 336);
+    on(&dev, || {
+        let (p, t) = chain(8, 3, 1);
+        let whole = [&t[..256], &t[256..320], &t[320..]].map(Vec::from);
+        assert_eq!(jobs::put(&dev, &Shim, &job(1, p, &t)), Went::Up);
+        assert_eq!(dev.holds(1).unwrap(), whole);
+
+        assert_eq!(jobs::put_later(&dev, &Shim, &job(2, p, &t), 20), Went::NoStaging, "the lane is full");
+        assert_eq!((dev.c.borrow().images.len(), dev.c.borrow().staged.len(), jobs::moving()), (1, 0, 0));
+        dev.c.borrow_mut().lane_left = 320;
+        assert_eq!(jobs::put_later(&dev, &Shim, &job(2, p, &t), 20), Went::NoStaging, "no room for its last level");
+        assert_eq!((dev.c.borrow().images.len(), dev.c.borrow().staged.len(), jobs::moving()), (1, 0, 0));
+
+        dev.c.borrow_mut().lane_left = 4096;
+        for (gl, tag) in [(2, 20), (3, 30), (4, 40)] {
+            assert_eq!(jobs::put_later(&dev, &Shim, &job(gl, p, &t), tag), Went::Moving);
+        }
+        assert!(!table::vk_has(2), "nothing draws it yet");
+        let mut tags = [0; 8];
+        assert_eq!((dev.send(&mut tags), dev.poll(&mut tags), &tags[..3]), (0, 3, &[20, 30, 40][..]));
+        assert!(jobs::complete(&dev, 20) && dev.holds(2).unwrap() == whole);
+        assert!(!jobs::complete(&dev, 20), "it is seated once");
+        jobs::abandon(&dev, 30);
+        jobs::abandon(&dev, 30);
+        assert_eq!((jobs::moving(), dev.c.borrow().images.len(), table::vk_has(3)), (1, 3, false));
+        jobs::drop_moving();
+        assert!(!jobs::complete(&dev, 40));
+        [1, 2].into_iter().for_each(|gl| forget(&dev, gl));
+        assert_eq!(dev.c.borrow().images.len(), 1, "a lost device's image is not destroyed");
+        let (left, _) = dev.c.borrow_mut().images.pop_first().unwrap();
+        dev.c.borrow_mut().seats.retain(|_, i| *i != left);
+    });
+}
+
+#[test]
+fn an_image_that_arrives_on_another_device_is_not_seated() {
+    let dev = Fake::new(9, 4096);
+    on(&dev, || {
+        let (p, t) = chain(4, 1, 2);
+        dev.c.borrow_mut().lane_left = 4096;
+        assert_eq!(jobs::put_later(&dev, &Shim, &job(1, p, &t), 10), Went::Moving);
+        attach(Some(&dev), None);
+        assert!(!jobs::complete(&dev, 10) && !table::vk_has(1));
+        assert_eq!((dev.c.borrow().images.len(), jobs::moving()), (0, 0));
+    });
+}
+
+#[test]
+fn a_picture_the_device_cannot_take_leaves_nothing() {
+    let dev = Fake::new(10, 4096);
+    let heard = Heard::default();
+    on(&dev, || {
+        let (p, t) = chain(8, 3, 3);
+        let first = |heard: &Heard| heard.take().first().map(|s| String::from(s.split(" -- ").next().unwrap()));
+        assert_eq!(jobs::put(&dev, &heard, &job(1, p, &t[1..])), Went::Short);
+        assert_eq!(first(&heard).unwrap(), "true:  REFUSED tex j: 335 bytes");
+        assert_eq!(jobs::put_later(&dev, &heard, &job(1, Picture { texels: Texels::Blocks, gl_fmt: 0x9274, ..p }, &t), 1), Went::NoFormat);
+        assert_eq!(first(&heard).unwrap(), "true:  REFUSED tex j: GL format 0x9274");
+        dev.c.borrow_mut().refuse_upload = 1;
+        assert_eq!(jobs::put(&dev, &Shim, &job(1, p, &t)), Went::Level(0));
+        assert_eq!(jobs::put(&Gone, &Shim, &job(1, p, &t)), Went::Refused);
+        assert_eq!(jobs::put_later(&Gone, &Shim, &job(1, p, &t), 1), Went::Refused);
+        assert!(!table::vk_has(1) && dev.c.borrow().images.is_empty() && dev.c.borrow().seats.is_empty());
+    });
+}
+
+#[test]
+fn a_picture_with_no_room_waits_in_memory_whole() {
+    let dev = Fake::new(11, 336);
+    on(&dev, || {
+        let (p, t) = chain(8, 3, 4);
+        assert_eq!(jobs::put(&dev, &Shim, &job(1, p, &t)), Went::Up);
+        table::vk_mark_held(1, i64::MAX);
+        assert_eq!((jobs::put(&dev, &Shim, &job(2, p, &t)), jobs::put_later(&dev, &Shim, &job(3, p, &t), 9)), (Went::Up, Went::Up));
+        assert_eq!((table::vk_kept_sums(), jobs::moving()), ((672, 2), 0));
+        for gl in [3, 2] {
+            forget(&dev, if gl == 3 { 1 } else { 3 });
+            table::vk_mark_drawn(gl, true, dev.frame());
+            dev.c.borrow_mut().frame += MOVE_BACK_PERIOD;
+            frame_end(&dev, &Shim);
+            assert_eq!(dev.holds(gl).unwrap().concat(), t);
+        }
+        forget(&dev, 2);
+    });
+}
+
+/// The first 2x2 cell of a sheet four wide, and three bytes to the texel.
+#[test]
+fn a_cell_and_a_narrow_texel_are_packed_first() {
+    let dev = Fake::new(12, 4096);
+    on(&dev, || {
+        let sheet: Vec<u8> = (0..32).collect();
+        let cell = Picture { w: 2, h: 2, levels: 1, channels: 4, row: 4, ..Picture::default() };
+        assert_eq!(jobs::put(&dev, &Shim, &job(1, cell, &sheet)), Went::Up);
+        assert_eq!(dev.holds(1).unwrap(), [(0..8).chain(16..24).collect::<Vec<u8>>()]);
+        let narrow = Picture { row: 0, channels: 3, ..cell };
+        assert!(!jobs::whole(&narrow) && !jobs::whole(&cell) && jobs::whole(&chain(8, 3, 0).0));
+        assert_eq!(jobs::put(&dev, &Shim, &job(2, narrow, &sheet[..12])), Went::Up);
+        assert_eq!(dev.holds(2).unwrap(), [[0, 1, 2, 255, 3, 4, 5, 255, 6, 7, 8, 255, 9, 10, 11, 255]]);
+        [1, 2].into_iter().for_each(|gl| forget(&dev, gl));
     });
 }
 

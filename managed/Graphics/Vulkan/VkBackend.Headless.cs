@@ -125,6 +125,10 @@ internal sealed unsafe partial class VkBackend
         public delegate* unmanaged[Cdecl]<nint, byte*, nuint, byte> Submit;
         public delegate* unmanaged[Cdecl]<nint, byte> Wait;
         public delegate* unmanaged[Cdecl]<nint, uint, long, byte*, nuint, byte> Read;
+        public delegate* unmanaged[Cdecl]<nint, long, byte> HasStaging;
+        public delegate* unmanaged[Cdecl]<nint, uint, int, byte*, nuint, byte> Stage;
+        public delegate* unmanaged[Cdecl]<nint, uint, void> Tag, Cancel;
+        public delegate* unmanaged[Cdecl]<nint, uint*, nuint, nuint> Send, Poll;
     }
 
     /// <summary>The calls of a <see cref="Headless"/> device; null on a real one, which Rust asks itself.</summary>
@@ -142,7 +146,7 @@ internal sealed unsafe partial class VkBackend
             Frame = &LentFrame, SharesHost = &LentShares, Image = &LentImage, EvictWanted = &LentWanted, Sampler = &LentSampler,
             Upload = &LentUpload, GenerateMips = &LentMips, Bind = &LentBind, Unbind = &LentUnbind, DropImage = &LentDrop,
             DropNow = &LentDropNow, Readback = &LentReadback, DropBuffer = &LentDropBuffer, Submit = &LentSubmit, Wait = &LentWait,
-            Read = &LentRead,
+            Read = &LentRead, HasStaging = &LentHasStaging, Stage = &LentStage, Tag = &LentTag, Cancel = &LentCancel, Send = &LentSend, Poll = &LentPoll,
         };
         return l;
     }
@@ -213,6 +217,42 @@ internal sealed unsafe partial class VkBackend
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static byte LentRead(nint at, uint buffer, long offset, byte* to, nuint len)
         => Yes(Ids(at).Heap is { } h && h.Read(buffer, offset, Native.Room((nint)to, (int)len)));
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte LentHasStaging(nint at, long bytes) => Yes(Ids(at).Heap is { } h && h.HasStaging(bytes));
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte LentStage(nint at, uint image, int mip, byte* bytes, nuint len)
+        => Yes(Ids(at).Heap is { } h && h.Stage(image, mip, Native.Bytes((nint)bytes, (int)len)));
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void LentTag(nint at, uint tag) => Ids(at).Heap?.Tag(tag);
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void LentCancel(nint at, uint image) => Ids(at).Heap?.Cancel(image);
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static nuint LentSend(nint at, uint* refused, nuint cap)
+    {
+        var tags = new List<uint>();
+        Ids(at).Heap?.Send(tags);
+        return Handed(tags, refused, cap);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static nuint LentPoll(nint at, uint* done, nuint cap)
+    {
+        var tags = new List<uint>();
+        Ids(at).Heap?.Poll(tags);
+        return Handed(tags, done, cap);
+    }
+
+    private static nuint Handed(List<uint> tags, uint* to, nuint cap)
+    {
+        if (tags.Count > (int)cap) throw new InvalidOperationException($"{tags.Count} tags at once, for a call that takes {cap}");
+        for (int i = 0; i < tags.Count; i++) to[i] = tags[i];
+        return (nuint)tags.Count;
+    }
 
     private static string FakeName(in SamplerDesc d)
         => $"smp {d.Min}/{d.Mag}/{d.Mip}/{d.Wrap}{(d.WrapT is { } t ? $"-{t}" : "")}{(d.Compare is { } c ? $"/{c}" : "")}";

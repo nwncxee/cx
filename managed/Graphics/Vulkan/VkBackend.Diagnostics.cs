@@ -334,15 +334,11 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Copies sent on the transfer queue so far.</summary>
     internal long Shipped => cxrs_vk_xfer_shipped(_dev);
 
-    /// <summary>True when the async transfer staging lane can accept <paramref name="bytes"/> without blocking.</summary>
-    internal bool HasAsyncStagingRoom(long bytes) => Fake?.Heap is { } h ? h.HasStaging(bytes) : cxrs_vk_xfer_has_room(_dev, bytes) != 0;
-
     /// <summary>Stage one mip level into the asynchronous transfer lane without blocking. False when staging is full
     /// (the caller defers) or the call was refused.</summary>
     internal bool UploadAsync(ImageId i, int mip, int layer, ReadOnlySpan<byte> bytes)
     {
         if (!OnThread("UploadAsync")) return false;
-        if (Fake?.Heap is { } heap) return heap.Stage(i.Value, mip, bytes);
         fixed (byte* p = bytes) return cxrs_vk_xfer_upload(_dev, i.Value, mip, layer, p, (nuint)bytes.Length) == (byte)VkStatus.Ok;
     }
 
@@ -350,15 +346,7 @@ internal sealed unsafe partial class VkBackend
     /// <see cref="PollAsyncTransfers"/> returns it once the transfer completes.</summary>
     internal void TagAsyncUpload(uint tag)
     {
-        if (Fake?.Heap is { } heap) heap.Tag(tag);
-        else if (OnThread("TagAsyncUpload")) cxrs_vk_xfer_tag(_dev, tag);
-    }
-
-    /// <summary>Drop any uncommitted async copies for <paramref name="i"/> when a multi-mip upload aborted mid-chain.</summary>
-    internal void CancelAsyncImage(ImageId i)
-    {
-        if (Fake?.Heap is { } heap) heap.Cancel(i.Value);
-        else if (OnThread("CancelAsyncImage")) cxrs_vk_xfer_cancel_image(_dev, i.Value);
+        if (OnThread("TagAsyncUpload")) cxrs_vk_xfer_tag(_dev, tag);
     }
 
     /// <summary>Tags one transfer submit or poll reads back.</summary>
@@ -369,7 +357,6 @@ internal sealed unsafe partial class VkBackend
     internal bool SubmitAsyncTransfers(List<uint>? failedTags = null)
     {
         if (!OnThread("SubmitAsyncTransfers")) return false;
-        if (Fake?.Heap is { } heap) return heap.Send(failedTags);
         nuint failed = 0;
         byte s;
         fixed (uint* t = _xferTags) s = cxrs_vk_xfer_submit(_dev, t, (nuint)_xferTags.Length, &failed);
@@ -383,7 +370,6 @@ internal sealed unsafe partial class VkBackend
     internal int PollAsyncTransfers(List<uint> completedTags)
     {
         if (!OnThread("PollAsyncTransfers")) return 0;
-        if (Fake?.Heap is { } heap) return heap.Poll(completedTags);
         int added = 0;
         nuint n;
         do
