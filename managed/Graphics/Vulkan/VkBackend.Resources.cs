@@ -156,15 +156,17 @@ internal sealed unsafe partial class VkBackend
     {
         if (!OnThread("CreateSampler")) return default;
         if (Fake != null) return new SamplerId(Fake.Make(FakeName(in d)));
-        var f = new SamplerDescFfi
-        {
-            Min = (byte)d.Min, Mag = (byte)d.Mag, Mip = (byte)d.Mip, Wrap = (byte)d.Wrap,
-            Compare = d.Compare is CompareOp c ? (byte)c : SamplerUnset,
-            WrapT = d.WrapT is Wrap t ? (byte)t : SamplerUnset,
-            Aniso = d.Aniso, LodBias = d.LodBias,
-        };
+        SamplerDescFfi f = Ffi(in d);
         return new SamplerId(cxrs_vk_smp_create(_dev, &f));
     }
+
+    internal static SamplerDescFfi Ffi(in SamplerDesc d) => new()
+    {
+        Min = (byte)d.Min, Mag = (byte)d.Mag, Mip = (byte)d.Mip, Wrap = (byte)d.Wrap,
+        Compare = d.Compare is CompareOp c ? (byte)c : SamplerUnset,
+        WrapT = d.WrapT is Wrap t ? (byte)t : SamplerUnset,
+        Aniso = d.Aniso, LodBias = d.LodBias,
+    };
 
     /// <summary>A shader from GLSL: translated, compiled by shaderc (the cache first), and made a module.</summary>
     public ShaderId CreateShader(in ShaderDesc d)

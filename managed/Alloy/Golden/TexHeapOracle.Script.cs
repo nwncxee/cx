@@ -121,9 +121,9 @@ internal static unsafe partial class TexRegistry
         public override void Free(uint buffer) { if (buffer != 0) Say($"b{buffer} goes{(_buffers.Remove(buffer) ? "" : " and is not there")}"); }
 
         /// <summary>The list's copies, made in the order it holds them.</summary>
-        public override bool Submit(CommandList list)
+        public override bool Submit(ReadOnlySpan<byte> list)
         {
-            var r = new CommandReader(list.TakePendingBytes());
+            var r = new CommandReader(list);
             bool ok = !Spend(ref RefuseSubmit);
             var said = new StringBuilder();
             int n = 0;

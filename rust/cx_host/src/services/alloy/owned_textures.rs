@@ -8,6 +8,8 @@
 //! paths via cache-friendly flat open-addressed tables (`FlatMap`) and pre-allocated reusable
 //! scratch vectors.
 
+use alloc::format;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -2285,13 +2287,12 @@ pub fn vk_kept_level(gl: u32, level: usize) -> (*const u8, usize) {
     kept.map_or((core::ptr::null(), 0), |b| (b.as_ptr(), b.len()))
 }
 
-/// What the log calls a texture that waits, into `out` as far as it fits: the length, or `None` when no texels are kept.
-pub fn vk_kept_label(gl: u32, out: &mut [u8]) -> Option<usize> {
+/// What the log calls a texture that waits, `None` when no texels are kept for `gl`. One put out by an eviction has only
+/// its number.
+pub fn vk_kept_label(gl: u32) -> Option<String> {
     let g = host_lock().lock();
     let (label, _) = g.vk.texels.of(gl)?;
-    let n = label.len().min(out.len());
-    out[..n].copy_from_slice(&label[..n]);
-    Some(n)
+    Some(if label.is_empty() { format!("owned {gl}") } else { String::from_utf8_lossy(label).into_owned() })
 }
 
 /// The bytes kept for all that wait, and under how many names.

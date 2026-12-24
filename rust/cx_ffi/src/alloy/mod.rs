@@ -78,6 +78,7 @@ pub mod simplify;
 pub mod sims;
 pub mod sky_engine;
 pub mod tails;
+pub mod tex_device;
 pub mod tex_owned;
 pub mod tex_work;
 pub mod textures;

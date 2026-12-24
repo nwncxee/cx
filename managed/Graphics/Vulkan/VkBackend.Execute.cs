@@ -128,7 +128,7 @@ internal sealed unsafe partial class VkBackend
     private bool Submit(CommandList list, uint flags)
     {
         if (!OnThread("Submit")) return false;
-        if (Fake?.Heap is { } heap) return heap.Submit(list);
+        if (Fake?.Heap is { } heap) return heap.Submit(list.TakePendingBytes());
         if (_inWhenDone > 0) return Fault($"list {list.Name} was submitted from WhenDone work, which must not submit");
         if (list.Async) flags |= SubmitAsync;
         ReadOnlySpan<byte> bytes = list.TakePendingBytes(), name = ListName(list);
@@ -211,6 +211,17 @@ internal sealed unsafe partial class VkBackend
         bool ok = Ok(cxrs_vk_exec_wait_submitted(_dev));
         DrainWhenDone();
         return ok;
+    }
+
+    /// <summary>May Rust submit <paramref name="list"/> for a caller here? Not from <see cref="CommandList.WhenDone"/> work.</summary>
+    internal bool MaySubmit(string list)
+        => _inWhenDone == 0 || Fault($"list {list} was submitted from WhenDone work, which must not submit");
+
+    /// <summary>A submit or a wait Rust made returned: run the WhenDone work it completed, and hand on what it refused.</summary>
+    internal void Landed()
+    {
+        SayRefusals();
+        DrainWhenDone();
     }
 
     /// <summary>Graphics submits so far: the timeline value the last one signals, so a buffer held for the present

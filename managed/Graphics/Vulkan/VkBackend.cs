@@ -259,6 +259,9 @@ internal sealed unsafe partial class VkBackend : IDevice
         return false;
     }
 
+    /// <summary>A call Rust made for another part of the shim was refused: its line is handed on as <see cref="Ok"/> does.</summary>
+    internal void SayRefusals() { if (_dev != IntPtr.Zero && OnOwnThread) DrainFault(); }
+
     /// <summary>Rust's newest refusal into <see cref="_log"/>, once per refusal: skipped when Rust's own line went to
     /// that log already, and past the ones Rust logs.</summary>
     private void DrainFault()

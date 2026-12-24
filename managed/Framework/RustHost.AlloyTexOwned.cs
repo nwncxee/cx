@@ -180,18 +180,6 @@ internal struct RustVkTexStatsSnap
     public int ByNameCount, ParkedCount;
 }
 
-/// <summary>Eviction victim selected by `VkTextures.EvictIdle` matching `VkEvictCandidatePod`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustVkEvictCandidatePod
-{
-    public long Bytes, ReadbackOff;
-    public uint Gl, ImageId, Handle;
-    public int W, H, Mips;
-    public byte Fmt, Grey;
-    private byte _pad0, _pad1;
-    private int _pad2;
-}
-
 /// <summary>Verified raw-cell upload check matching `UploadCellCheckOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustUploadCellCheckOut
@@ -771,9 +759,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p19_tex_dds_beyond_counts(long* outBeyond, long* outRefused);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_p19_tex_vk_attach_device();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern uint cxrs_p19_tex_vk_alloc_name();
 
@@ -784,10 +769,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern uint cxrs_p19_tex_vk_gl_of_handle(ulong handle);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern long cxrs_p19_tex_vk_align_level(long n);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -815,24 +796,6 @@ public static unsafe partial class RustHost
         byte nibbles, byte* dst, nuint dstLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p19_tex_vk_seat(RustVkTexEntryMetaPod* entry, byte mutated, byte countMirrored);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p19_tex_vk_park(RustVkTexEntryMetaPod* entry, byte countRefusal, byte* label, nuint labelLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p19_tex_vk_keep_level(uint gl, int level, byte* texels, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte* cxrs_p19_tex_vk_evict_level(uint gl, int mips, int level, long bytes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte* cxrs_p19_tex_vk_kept_level(uint gl, int level, nuint* len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_p19_tex_vk_kept_label(uint gl, byte* dst, nuint cap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern long cxrs_p19_tex_vk_kept_sums(int* names);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -843,9 +806,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_p19_tex_vk_unpark_synthetic(uint gl);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p19_tex_vk_forget(uint gl, uint* outUnbindHandle, uint* outDestroyImage);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -885,39 +845,7 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p19_tex_vk_set_gen_mips_parked(uint gl, uint* outImageId);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p19_tex_vk_clone_entry(
-        uint srcGl, uint dstGl, uint handle, uint samplerId, RustVkSamplerDescPod* sampler,
-        uint* outOldHandle, uint* outOldImage);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern long cxrs_p19_tex_vk_note_refusal();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_p19_tex_vk_select_evict(long bytesNeeded, long idleBefore);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_p19_tex_vk_copy_evict_candidates(RustVkEvictCandidatePod* outBuf, nuint cap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p19_tex_vk_commit_evict(uint* gls, nuint n, long frame);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern nuint cxrs_p19_tex_vk_parked_len();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_p19_tex_vk_copy_due_restores(long frame, RustVkTexEntryMetaPod* outBuf, nuint cap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p19_tex_vk_commit_restore(uint gl, uint imageId, uint handle, long frame);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern void cxrs_p19_tex_vk_defer_restore(uint gl, long nextRetryAt);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -1413,11 +1341,9 @@ public static unsafe partial class RustHost
 
     // ---- VkTextures Host & Pure Core Wrappers ----
 
-    internal static void P19TexVkAttachDevice() => cxrs_p19_tex_vk_attach_device();
     internal static uint P19TexVkAllocName() => cxrs_p19_tex_vk_alloc_name();
     internal static ulong P19TexVkHandleOf(uint gl) => cxrs_p19_tex_vk_handle_of(gl);
     internal static uint P19TexVkGlOfHandle(ulong handle) => cxrs_p19_tex_vk_gl_of_handle(handle);
-    internal static long P19TexVkAlignLevel(long n) => cxrs_p19_tex_vk_align_level(n);
     internal static byte P19TexVkCompressedFormat(uint glFmt) => cxrs_p19_tex_vk_compressed_format(glFmt);
 
     internal static RustVkSamplerDescPod P19TexVkTranslateSampler(int min, int mag, int wrapS, int wrapT, float aniso)
@@ -1456,46 +1382,6 @@ public static unsafe partial class RustHost
                 nibbles ? (byte)1 : (byte)0, dp, (nuint)dst.Length);
     }
 
-    internal static void P19TexVkSeat(in RustVkTexEntryMetaPod entry, bool mutated, bool countMirrored)
-    {
-        RustVkTexEntryMetaPod e = entry;
-        cxrs_p19_tex_vk_seat(&e, mutated ? (byte)1 : (byte)0, countMirrored ? (byte)1 : (byte)0);
-    }
-
-    /// <summary>The entry waits for room under what the log calls it; <see cref="P19TexVkKeepLevel"/> gives its texels.</summary>
-    internal static void P19TexVkPark(in RustVkTexEntryMetaPod entry, bool countRefusal, string label)
-    {
-        RustVkTexEntryMetaPod e = entry;
-        byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(label);
-        fixed (byte* l = utf8) cxrs_p19_tex_vk_park(&e, countRefusal ? (byte)1 : (byte)0, l, (nuint)utf8.Length);
-    }
-
-    /// <summary>A copy of one level is kept until <paramref name="gl"/> has room; false when it does not wait or there is no memory.</summary>
-    internal static bool P19TexVkKeepLevel(uint gl, int level, ReadOnlySpan<byte> texels)
-    {
-        fixed (byte* p = texels) return cxrs_p19_tex_vk_keep_level(gl, level, p, (nuint)texels.Length) != 0;
-    }
-
-    /// <summary>Where an eviction reads one level of a victim into, good until <see cref="P19TexVkCommitEvict"/>; 0 without memory for it.</summary>
-    internal static nint P19TexVkEvictLevel(uint gl, int mips, int level, long bytes)
-        => (nint)cxrs_p19_tex_vk_evict_level(gl, mips, level, bytes);
-
-    /// <summary>One level kept for <paramref name="gl"/>, good until it goes back or its name dies; empty when it never came.</summary>
-    internal static ReadOnlySpan<byte> P19TexVkKeptLevel(uint gl, int level)
-    {
-        nuint n;
-        byte* p = cxrs_p19_tex_vk_kept_level(gl, level, &n);
-        return Native.Bytes((nint)p, checked((int)n));
-    }
-
-    /// <summary>What the log calls a texture that waits; null when no texels are kept for it.</summary>
-    internal static string? P19TexVkKeptLabel(uint gl)
-    {
-        byte* b = stackalloc byte[256];
-        int n = cxrs_p19_tex_vk_kept_label(gl, b, 256);
-        return n < 0 ? null : n == 0 ? $"owned {gl}" : System.Text.Encoding.UTF8.GetString(b, n);
-    }
-
     /// <summary>The bytes kept for all that wait, and under how many names.</summary>
     internal static (long Bytes, int Names) P19TexVkKeptSums()
     {
@@ -1507,14 +1393,6 @@ public static unsafe partial class RustHost
     internal static void P19TexVkParkSynthetic(uint gl) => cxrs_p19_tex_vk_park_synthetic(gl);
     internal static void P19TexVkSeatSynthetic(uint gl, uint imageId) => cxrs_p19_tex_vk_seat_synthetic(gl, imageId);
     internal static void P19TexVkUnparkSynthetic(uint gl) => cxrs_p19_tex_vk_unpark_synthetic(gl);
-
-    internal static bool P19TexVkForget(uint gl, out uint unbindHandle, out uint destroyImage)
-    {
-        uint h = 0, img = 0;
-        bool found = cxrs_p19_tex_vk_forget(gl, &h, &img) != 0;
-        unbindHandle = h; destroyImage = img;
-        return found;
-    }
 
     internal static bool P19TexVkHas(uint gl) => cxrs_p19_tex_vk_has(gl) != 0;
     internal static bool P19TexVkResident(uint gl) => cxrs_p19_tex_vk_resident(gl) != 0;
@@ -1541,55 +1419,7 @@ public static unsafe partial class RustHost
     internal static uint P19TexVkSamplerIdOf(uint gl) => cxrs_p19_tex_vk_sampler_id_of(gl);
     internal static bool P19TexVkIsWanted(uint gl) => cxrs_p19_tex_vk_is_wanted(gl) != 0;
 
-    internal static bool P19TexVkSetGenMipsParked(uint gl, out uint imageId)
-    {
-        uint img = 0;
-        bool ok = cxrs_p19_tex_vk_set_gen_mips_parked(gl, &img) != 0;
-        imageId = img;
-        return ok;
-    }
-
-    internal static bool P19TexVkCloneEntry(
-        uint srcGl, uint dstGl, uint handle, uint samplerId, in RustVkSamplerDescPod sampler,
-        out uint oldHandle, out uint oldImage)
-    {
-        RustVkSamplerDescPod s = sampler;
-        uint oh = 0, oi = 0;
-        bool ok = cxrs_p19_tex_vk_clone_entry(srcGl, dstGl, handle, samplerId, &s, &oh, &oi) != 0;
-        oldHandle = oh; oldImage = oi;
-        return ok;
-    }
-
-    internal static long P19TexVkNoteRefusal() => cxrs_p19_tex_vk_note_refusal();
-    internal static int P19TexVkSelectEvict(long bytesNeeded, long idleBefore)
-        => (int)cxrs_p19_tex_vk_select_evict(bytesNeeded, idleBefore);
-
-    internal static int P19TexVkCopyEvictCandidates(Span<RustVkEvictCandidatePod> dst)
-    {
-        fixed (RustVkEvictCandidatePod* p = dst)
-            return (int)cxrs_p19_tex_vk_copy_evict_candidates(p, (nuint)dst.Length);
-    }
-
-    /// <summary>The eviction is over: the texels read of <paramref name="gls"/> are kept, any other victim's go.</summary>
-    internal static void P19TexVkCommitEvict(ReadOnlySpan<uint> gls, long frame)
-    {
-        fixed (uint* p = gls)
-            cxrs_p19_tex_vk_commit_evict(p, (nuint)gls.Length, frame);
-    }
-
     internal static int P19TexVkParkedLen() => (int)cxrs_p19_tex_vk_parked_len();
-
-    internal static int P19TexVkCopyDueRestores(long frame, Span<RustVkTexEntryMetaPod> dst)
-    {
-        fixed (RustVkTexEntryMetaPod* p = dst)
-            return (int)cxrs_p19_tex_vk_copy_due_restores(frame, p, (nuint)dst.Length);
-    }
-
-    internal static bool P19TexVkCommitRestore(uint gl, uint imageId, uint handle, long frame)
-        => cxrs_p19_tex_vk_commit_restore(gl, imageId, handle, frame) != 0;
-
-    internal static void P19TexVkDeferRestore(uint gl, long nextRetryAt)
-        => cxrs_p19_tex_vk_defer_restore(gl, nextRetryAt);
 
     internal static RustVkTexStatsSnap P19TexVkStatsSnap()
     {
