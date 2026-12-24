@@ -125,8 +125,10 @@ impl On {
         let s = self.spans(r);
         self.drawn.iter().any(|d| d.0 == stamp && d.1.contains(&s[0]))
     }
+    /// As the device's thread does it: a drain only where the head says that one has work.
     fn drain(&mut self) {
-        while let Some(ask) = self.arena.drain(self.stamp()) {
+        while self.arena.shared().pending.load(Relaxed) != 0 {
+            let Some(ask) = self.arena.drain(self.stamp()) else { return };
             if self.refuses {
                 self.arena.passed(ask, false);
                 continue;
@@ -459,6 +461,27 @@ fn an_ask_the_device_refused_gives_nothing_back_and_is_made_again() {
     on.load(&mut Made::new(3, 10, 1), false).unwrap();
     on.pump();
     assert_eq!(on.asks.len(), 0, "nothing waits");
+}
+
+/// One holder of a mesh that stays lets go between the refusal and the next frame.
+#[test]
+fn a_refused_ask_is_made_again_though_a_holder_let_go_meanwhile() {
+    let mut on = On::new(Caps::default());
+    let (mut a, mut b) = (Made::new(1, 10, 1), Made::new(2, 10, 1));
+    let (ra, rb) = (on.load(&mut a, false).unwrap(), on.load(&mut b, false).unwrap());
+    on.load(&mut b, false).unwrap();
+    on.pump();
+    on.submit(&[ra, rb]);
+    on.refuses = true;
+    on.arena.release(ra);
+    on.pump();
+    on.refuses = false;
+    assert!(on.arena.release(rb));
+    on.pump();
+    assert_eq!((on.asks.len(), on.arena.parked()), (1, 1));
+    on.submit(&[rb]);
+    on.pass(2);
+    assert_eq!((on.arena.parked(), on.arena.words(rb).unwrap().refs), (0, 1));
 }
 
 #[test]

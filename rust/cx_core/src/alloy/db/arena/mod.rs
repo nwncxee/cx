@@ -318,7 +318,7 @@ impl<S: Space> Arena<S> {
     pub fn release(&mut self, range: i32) -> bool {
         let Some(seat) = self.seat_or_count(range) else { return true };
         let was = self.book.release(seat);
-        self.shared.pending.store(self.book.pending_free_len() as i32, Relaxed);
+        self.note_pending();
         if was == RELEASE_OVER || was == RELEASE_NOT_LIVE {
             return was != RELEASE_OVER;
         }
@@ -327,6 +327,12 @@ impl<S: Space> Arena<S> {
         }
         self.counts.unshared -= self.vert_bytes(seat);
         true
+    }
+
+    /// Whether a [`Self::drain`] has work: ranges let go, or an ask the device refused, which is made again.
+    fn note_pending(&self) {
+        let n = self.book.pending_free_len().max(usize::from(self.ask_again));
+        self.shared.pending.store(n as i32, Release);
     }
 
     // ---- a mesh comes ----

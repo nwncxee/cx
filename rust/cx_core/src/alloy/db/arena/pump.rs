@@ -69,7 +69,7 @@ impl<S: Space> Arena<S> {
         if core::mem::take(&mut self.ask_refused) {
             // the next drain is called for it
             self.ask_again = true;
-            self.shared.pending.store(self.book.pending_free_len().max(1) as i32, Release);
+            self.note_pending();
         }
         if device == 0 {
             // what moved is in the mirror, and a new device is sent all of it
