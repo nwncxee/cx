@@ -16,7 +16,7 @@ internal static unsafe partial class PhotoPanel
     {
         var check = new Checker(log, "PhotoPanel.SelfCheck");
         uint n = RustHost.cxrs_photo_ui_count(), fields = RustHost.cxrs_photo_field_count();
-        check.Expect(n > 0 && fields >= n && n < 1u << 16, $"the Sky tab's table has rows ({n}) over the schema's fields ({fields}), few enough for a slider's id");
+        check.Expect(n > 0 && fields >= n && n < 1u << (24 - ElementBits), $"the Sky tab's table has rows ({n}) over the schema's fields ({fields}), few enough for a slider's id");
 
         bool rowsOk = true, ranged = true, contiguous = true, amountFirst = true, named = true;
         string badRow = "";
@@ -34,7 +34,7 @@ internal static unsafe partial class PhotoPanel
                 0 or 1 => r.Width == 1,
                 2 => r.Width == 3,
                 3 => r.Width is >= 2 and <= 4,
-                4 => r.Width is >= 2 and < 256,
+                4 => r.Width is >= 2 and < 1 << ElementBits,
                 _ => false,
             };
             if (r.Field >= fields || !shape || r.Offset + r.Width > SkyEngine.BlockFloats || !fieldsSeen.Add(r.Field))

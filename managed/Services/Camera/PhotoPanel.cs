@@ -29,6 +29,8 @@ internal static unsafe partial class PhotoPanel
 
     // What a press or a drag is on: the kind in the top byte, the row or slot below it.
     private const int IdFieldSlider = 1 << 24, IdSceneSlider = 2 << 24;
+    /// <summary>A field slider's id under its kind: the row, then this many bits for the element of it.</summary>
+    private const int ElementBits = 12;
 
     private const int TabSky = 0, TabColor = 1;
 
@@ -865,7 +867,7 @@ internal static unsafe partial class PhotoPanel
             if (Visible(cy, y1))
             {
                 Label(b, small, S.Labels[i], S.Tips[i], S.Tips[i], touched, x0, cy, x1, strong: r.Kind == KindAmount);
-                if (Slider(b, small, IdFieldSlider | (i << 8), S.Vals[r.Offset], r.Lo, r.Hi, x0, cy, x1, out float v, r.Tapered != 0))
+                if (Slider(b, small, IdFieldSlider | (i << ElementBits), S.Vals[r.Offset], r.Lo, r.Hi, x0, cy, x1, out float v, r.Tapered != 0))
                     RustHost.cxrs_photo_set(r.Field, 0, v);
                 if (touched && ResetButton(b, small, x1 - ResetW(), cy, x1, y1)) RustHost.cxrs_photo_reset(r.Field);
             }
@@ -891,7 +893,7 @@ internal static unsafe partial class PhotoPanel
             if (Visible(cy, y1))
             {
                 Label(b, small, comps[c], S.Tips[i], S.Tips[i], false, x0 + 2f * S.Gap, cy, x1);
-                if (Slider(b, small, IdFieldSlider | (i << 8) | c, S.Vals[r.Offset + c], r.Lo, r.Hi, x0, cy, x1, out float v, r.Tapered != 0))
+                if (Slider(b, small, IdFieldSlider | (i << ElementBits) | c, S.Vals[r.Offset + c], r.Lo, r.Hi, x0, cy, x1, out float v, r.Tapered != 0))
                     RustHost.cxrs_photo_set(r.Field, (uint)c, v);
             }
             cy = y1;
