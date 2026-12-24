@@ -20,6 +20,7 @@ use cx_core::alloy::db::arena::store::Space;
 use cx_core::alloy::db::arena::{Arena, LodJob};
 use cx_host::platform::sync::LazyGlobal;
 use cx_host::platform::thread::{self, OsLock, Wake};
+use cx_host::services::alloy::scene_audit;
 use cx_vk::api;
 
 use crate::programs::worker::unpin;
@@ -190,6 +191,8 @@ pub fn arena() -> &'static Owner<Block> {
     ARENA.get_or_init(|| {
         let owner = Owner::default();
         owner.wake.init();
+        // SAFETY: the arena in `owner` keeps it in a box of its own and lives as long as the process.
+        scene_audit::arena_lends(unsafe { &*owner.head });
         owner
     })
 }

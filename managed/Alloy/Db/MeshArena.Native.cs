@@ -172,6 +172,9 @@ public static unsafe partial class MeshArena
     /// know their tenant by <see cref="SigOf"/>. Below 0 for none.</summary>
     internal static int SeatOf(int range) => range < 0 ? range : (int)((uint)range & SeatMask);
 
+    /// <summary><paramref name="range"/> for a line of the log: seat 5's third mesh is <c>5.2</c>.</summary>
+    private static string NameOf(int range) => $"{SeatOf(range)}.{range >> 20}";
+
     private static Head* View()
     {
         int* sizes = stackalloc int[]

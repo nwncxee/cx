@@ -73,6 +73,8 @@ pub enum Names {
     Records(SceneTable),
     /// Slots of the texture registry.
     Textures,
+    /// Ranges of the mesh arena; all ones is none.
+    Ranges,
 }
 
 /// One plain column. `name` is the C# field's, `bytes` one element's size, `per_row` the elements a row has.
@@ -114,6 +116,10 @@ impl Column {
 
     const fn names_textures(self) -> Self {
         Self { names: Some(Names::Textures), ..self }
+    }
+
+    const fn names_ranges(self) -> Self {
+        Self { names: Some(Names::Ranges), ..self }
     }
 }
 
@@ -234,7 +240,7 @@ pub const COLUMNS: &[Column] = &[
     col("PartMerged", Parts, 1, EMPTY),
     col("PartAlpha", Parts, 4, ONES),
     col("PartSelfIllum", Parts, 12, EMPTY),
-    col("PartMesh", Parts, 4, Empty(Fill::Words(&[NONE]))),
+    col("PartMesh", Parts, 4, Empty(Fill::Words(&[NONE]))).names_ranges(),
     col("PartRefObj", Parts, 4, EMPTY).names(Objects),
     col("PartDetonate", Parts, 1, ZERO),
     col("PartKindOf", Parts, 1, EMPTY),

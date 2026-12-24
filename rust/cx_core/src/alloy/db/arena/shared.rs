@@ -181,6 +181,10 @@ impl Head {
         self.row(i).expect("made above")
     }
 
+    /// Whether a mesh has the range `id` now. True while its row is being written: only a dead id is told for sure.
+    pub fn names(&self, id: u32) -> bool {
+        id != 0 && self.row(id as usize & (MAX_SEATS - 1)).is_some_and(|row| row.read().is_none_or(|v| v.id == id))
+    }
 }
 
 impl Drop for Shared {
@@ -247,5 +251,9 @@ mod tests {
         shared.row_made(3000).write(&seen(9));
         assert_eq!(shared.row(3000).unwrap().read(), Some(seen(9)));
         assert!(shared.row(100).is_none());
+        assert_eq!([9, 3000, 0].map(|id| shared.names(id)), [false; 3]);
+        let id = 3000 | 7 << 20;
+        shared.row_made(3000).write(&Seen { id, ..seen(9) });
+        assert_eq!([id, 3000, 3000 | 6 << 20, 3001].map(|id| shared.names(id)), [true, false, false, false]);
     }
 }

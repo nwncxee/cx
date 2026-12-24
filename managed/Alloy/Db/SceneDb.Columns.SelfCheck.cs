@@ -34,6 +34,18 @@ public static partial class SceneDb
                      $"the audit said '{held}' of a tile whose scene is gone, and '{standing}' before");
         TileScene[tile.Index] = was;
         Tiles.Free(tile);
+        // and a live part that names a mesh the arena never had; the arena answers from the moment it is there
+        int meshes = MeshArena.MeshCount;
+        DbId part = Parts.Alloc();
+        (int mesh, PartMesh[part.Index]) = (PartMesh[part.Index], -1);
+        standing = Held();
+        PartMesh[part.Index] = (1 << 20) - 1;
+        held = Held();
+        PartMesh[part.Index] = -1;
+        check.Expect(held != standing && held.Contains(nameof(PartMesh)) && Held() == standing,
+                     $"the audit said '{held}' of a part whose mesh is gone, and '{standing}' before, with {meshes} mesh(es) there");
+        PartMesh[part.Index] = mesh;
+        Parts.Free(part);
         // a table of its own: a refusal counted on the session's would stand on its /alloy line
         using (var own = new DbTable(4))
         {

@@ -218,7 +218,7 @@ public static unsafe partial class MeshArena
     /// place goes back to its block only once the submits that could still draw it have passed.</summary>
     public static void Release(int range)
     {
-        if (cxrs_arena_release(range) == 0 && _side.LogLeft-- > 0) _side.Log?.Info($"MeshArena: range {range} released more times than it was taken");
+        if (cxrs_arena_release(range) == 0 && _side.LogLeft-- > 0) _side.Log?.Info($"MeshArena: range {NameOf(range)} released more times than it was taken");
     }
 
     /// <summary>The model-cache post-eviction edge (<c>ModelCache.EvictingAfter</c>): runs after <c>TileBuild</c>
@@ -259,7 +259,7 @@ public static unsafe partial class MeshArena
         if (_side.LogLeft <= 0 || cxrs_arena_words(range, &w) == 0 || w.Refs != 1) return range;
         _side.LogLeft--;
         Sums s = Now;
-        _side.Log?.Info($"MeshArena: mesh {w.Cnt0 / 3} tris {w.Verts} verts -> range {range} {(IsSkinned(w.Format) ? "(skinned) " : "")}{(CarriesUvSets(w.Format) ? "(uv sets 1-3) " : "")}"
+        _side.Log?.Info($"MeshArena: mesh {w.Cnt0 / 3} tris {w.Verts} verts -> range {NameOf(range)} {(IsSkinned(w.Format) ? "(skinned) " : "")}{(CarriesUvSets(w.Format) ? "(uv sets 1-3) " : "")}"
                         + $"(lod {w.Cnt1 / 3}/{w.Cnt2 / 3})"
                         + (mesh.Tangents.Length != 0 ? " +tangents" : " NO tangents")
                         + (mesh.Colors.Length != 0 ? " +paint" : "") + $", arena {Bytes(s.Placed)} of {Bytes(s.Held)} held");
