@@ -48,11 +48,12 @@ internal static class VulkanFrame
     private const int GpuPeriod = 300;
 
     /// <summary>What the GUI draws over once the frame is sent: the world's camera and depth, and a screen the world
-    /// covered. While the scene targets wait there is neither: no anchor is tested, and the GUI clears the screen.</summary>
+    /// covered. While the scene targets wait there is neither: no anchor is tested, and the GUI clears the screen. It clears
+    /// it too on a frame whose resolve sat out.</summary>
     internal static unsafe void NoteWorld(Matrix4x4 vp, Matrix4x4 proj, int* viewport)
     {
         UiScene.NoteVk(&vp, &proj, viewport, AlloyRenderer.VkSceneDepth);
-        if (!AlloyRenderer.VkSceneWaits) PostChain.Painted();
+        if (!AlloyRenderer.VkSceneWaits && !PostChainVk.ResolveSat) PostChain.Painted();
     }
 
     /// <summary>Render this frame into the screen. A frame that cannot -- no backend, no screen, a refused

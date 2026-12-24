@@ -223,6 +223,26 @@ fn a_refused_stage_pipeline_stands_down_until_a_reload() {
 }
 
 #[test]
+fn a_stage_pipeline_the_device_builds_again_is_asked_for_again() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = SsrState::fresh(0);
+    for slot in SLOT_HIZ..=SLOT_DRY {
+        s.load_program(&dev, slot, &[1, 2, 3, 4], &[], true);
+    }
+    for slot in SLOT_TRACE..=SLOT_HIST {
+        load_stage(&mut s, &dev, slot);
+    }
+    dev.refuse("post test", Refusal::NotYet);
+    s.track.valid = true;
+    assert_eq!(arm(&mut s, &dev, &arm_frame()).status, status::IDLE);
+    assert!(!s.track.valid, "a frame that waits leaves the history behind");
+    dev.s.borrow_mut().refuse.clear();
+    let o = arm(&mut s, &dev, &arm_frame());
+    assert_eq!((o.status, o.need), (status::READY, 0), "with no reload");
+}
+
+#[test]
 fn a_refused_dry_ring_only_turns_the_scan_off() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);

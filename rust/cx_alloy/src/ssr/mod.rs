@@ -36,7 +36,7 @@ use cx_vk::types::{
 };
 
 use crate::device::{Made, PassDevice, Program, ProgramKind};
-use crate::reflect::{Blend, ENGINE_SLOT, IMPULSES_SLOT, Inputs, NO_ROLE, Reflected, Slot, Source, UniformArena};
+use crate::reflect::{Blend, ENGINE_SLOT, IMPULSES_SLOT, Inputs, NO_ROLE, Reflected, Skip, Slot, Source, UniformArena};
 use crate::ssao::HistoryTrack;
 use crate::{encoded, status};
 
@@ -370,7 +370,8 @@ impl SsrState {
         *out = SsrOut { status, dry_arg: -1, dry_group: self.dry_group, dry_read: self.dry_read, ..SsrOut::default() };
     }
 
-    /// The samplers, the three stages' pipelines and the dry ring, made once per device. `Err` with the status.
+    /// The samplers, the three stages' pipelines and the dry ring, made once per device. `Err` with the status:
+    /// `IDLE` while the device builds a refused pipeline again, which the next frame asks for.
     fn ensure(&mut self, dev: &impl PassDevice, last_try: bool) -> Result<(), u8> {
         let core = self.progs[..SLOT_DRY as usize].iter().all(|p| p.id().is_some());
         let mut ok = core && self.refl.iter_mut().all(|r| r.get().is_some());
@@ -385,9 +386,14 @@ impl SsrState {
         if ok {
             let [tr, rs, hs] = &mut self.refl;
             let (Some(tr), Some(rs), Some(hs)) = (tr.get(), rs.get(), hs.get()) else { return Err(status::FAILED) };
-            ok = tr.pipe(dev, Format::Rgba32F as u8, Blend::None).is_some()
-                && rs.pipe(dev, Format::Rgba16F as u8, Blend::None).is_some()
-                && hs.pipe_beside(dev, Format::Rgba16F as u8, Blend::None, Some((Format::Rgba16F as u8, Blend::Add))).is_some();
+            let made = tr
+                .pipe(dev, Format::Rgba32F as u8, Blend::None)
+                .and_then(|_| rs.pipe(dev, Format::Rgba16F as u8, Blend::None))
+                .and_then(|_| hs.pipe_beside(dev, Format::Rgba16F as u8, Blend::None, Some((Format::Rgba16F as u8, Blend::Add))));
+            if made == Err(Skip::NotYet) {
+                return Err(status::IDLE);
+            }
+            ok = made.is_ok();
         }
         if !ok {
             self.drop_stages(dev);
@@ -505,6 +511,8 @@ impl SsrState {
         }
         let last_try = f.last_try != 0;
         if let Err(s) = self.ensure(dev, last_try) {
+            // so does one whose pipeline waits
+            self.track.valid &= s != status::IDLE;
             return self.answer(out, s);
         }
         if f.w <= 0 || f.h <= 0 {
@@ -892,7 +900,7 @@ fn encode(
         rs.pipe(dev, rgba16, Blend::None),
         hs.pipe_beside(dev, rgba16, Blend::None, Some((rgba16, Blend::Add))),
     );
-    let (Some(tp), Some(rp), Some(hp)) = pipes else { return Err(Skipped::Draw) };
+    let (Ok(tp), Ok(rp), Ok(hp)) = pipes else { return Err(Skipped::Draw) };
     let at = |image, load: LoadOp| ColorAttachment { image, load: load as u8, store: StoreOp::Store as u8, ..ColorAttachment::default() };
     let mut post = stage(e, tr, tp, tb, &t, &[at(r.out, LoadOp::DontCare)], r.ow, r.oh)?;
     e.read_images(&[r.out], Access::SampledRead);

@@ -77,6 +77,17 @@ pub unsafe extern "C" fn cxrs_alloy_stack_record_hosted(
     o.status
 }
 
+/// Whether the stage in `slot` can draw into one `fmt` target now (`cx_alloy::stack::StackState::ready`): 0, 1 when its
+/// refusal stands, 2 when the device builds its pipeline again; plus 4 when its program reads the engine block.
+///
+/// # Safety
+/// `dev` as [`dev_in`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_stack_ready(dev: *const Device, slot: u8, fmt: u8) -> u8 {
+    let Some(d) = (unsafe { dev_in(dev) }) else { return cx_alloy::reflect::SKIP_STANDS };
+    STACK.lock().ready(d, slot, fmt)
+}
+
 /// 1 when the program in stage slot `slot` declares the loose member `name` (`len` UTF-8 bytes), else 0. Cold: once
 /// per load.
 ///
@@ -117,10 +128,11 @@ mod tests {
         let f = StageFrame::default();
         let mut o = ResolveOut::default();
         assert_eq!(unsafe { cxrs_alloy_stack_record(core::ptr::null(), &f, &mut o) }, cx_alloy::status::FAILED);
-        assert_eq!(cxrs_alloy_stack_abi_size(), 272);
+        assert_eq!(cxrs_alloy_stack_abi_size(), 304);
+        assert_eq!(unsafe { cxrs_alloy_stack_ready(core::ptr::null(), 0, 1) }, cx_alloy::reflect::SKIP_STANDS);
         let h = HostTerms::default();
         let none = core::ptr::null();
         assert_eq!(unsafe { cxrs_alloy_stack_record_hosted(none, &f, &h, none.cast(), 0, none.cast(), 0, &mut o) }, cx_alloy::status::FAILED);
-        assert_eq!((cxrs_alloy_stack_hosted_abi_size(0), cxrs_alloy_stack_hosted_abi_size(1), cxrs_alloy_stack_hosted_abi_size(2)), (760, 1112, 0));
+        assert_eq!((cxrs_alloy_stack_hosted_abi_size(0), cxrs_alloy_stack_hosted_abi_size(1), cxrs_alloy_stack_hosted_abi_size(2)), (760, 1084, 0));
     }
 }

@@ -557,6 +557,11 @@ pub(crate) fn set_time_frame(b: &mut Backend, on: bool) {
     b.dev.timing.time_frame = on;
 }
 
+/// Is `time_ops` set?
+pub(crate) fn time_ops(b: &Backend) -> bool {
+    b.dev.timing.time_ops
+}
+
 /// Sets `time_ops`.
 pub(crate) fn set_time_ops(b: &mut Backend, on: bool) {
     b.dev.timing.time_ops = on;

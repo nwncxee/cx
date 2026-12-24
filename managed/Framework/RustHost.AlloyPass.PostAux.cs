@@ -38,6 +38,11 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern byte cxrs_alloy_post_aux_record(nint dev, RustAlloyPostAuxFrame* frame, RustAlloyResolveOut* output);
+    /// <summary>Whether program <paramref name="slot"/> can draw into one <paramref name="fmt"/> target now: 0,
+    /// <see cref="SkipStands"/> or <see cref="SkipWaits"/>. Creates pipelines and logs, so no
+    /// <c>SuppressGCTransition</c>.</summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_post_aux_ready(nint dev, byte slot, byte fmt);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_post_aux_abi_size();
 }

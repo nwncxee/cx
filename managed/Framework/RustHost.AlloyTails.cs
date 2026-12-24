@@ -570,7 +570,7 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern byte cxrs_p19_tails_air_step_drift(
-        RustTailsAirDriftStepParams* p, float* floor, nuint floorLen, float* gustMasks, nuint gustLen,
+        RustTailsAirDriftStepParams* p, float* floor, nuint floorLen, RustP17AcImpCore* impulses, float impulseStrength,
         Vector3* pos, Vector3* vel, float* age, float* life, float* seed, byte* live, nuint n, RustTailsAirDriftStepOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -1230,13 +1230,13 @@ public static unsafe partial class RustHost
     }
 
     internal static RustTailsAirDriftStepOut P19TailsAirStepDrift(
-        in RustTailsAirDriftStepParams p, float[] floor, ReadOnlySpan<float> gustMasks,
+        in RustTailsAirDriftStepParams p, float[] floor, ref RustP17AcImpCore impulses, float impulseStrength,
         Vector3[] pos, Vector3[] vel, float[] age, float[] life, float[] seed, bool[] live)
     {
         RustTailsAirDriftStepParams copy = p;
         RustTailsAirDriftStepOut res = default;
         fixed (float* pfl = floor)
-        fixed (float* pgm = gustMasks)
+        fixed (RustP17AcImpCore* pim = &impulses)
         fixed (Vector3* pp = pos)
         fixed (Vector3* pv = vel)
         fixed (float* pa = age)
@@ -1244,7 +1244,7 @@ public static unsafe partial class RustHost
         fixed (float* ps = seed)
         fixed (bool* plv = live)
             cxrs_p19_tails_air_step_drift(
-                &copy, pfl, (nuint)floor.Length, pgm, (nuint)gustMasks.Length,
+                &copy, pfl, (nuint)floor.Length, pim, impulseStrength,
                 pp, pv, pa, pl, ps, (byte*)plv, (nuint)pos.Length, &res);
         return res;
     }

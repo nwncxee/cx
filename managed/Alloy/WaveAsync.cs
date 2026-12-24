@@ -399,6 +399,7 @@ internal static unsafe class WaveAsync
 
     private static void WorkerLoop()
     {
+        Affinity.ClearThis();   // created by the (possibly pinned) main thread, which spins on this worker's lock
         var handles = new Handles();
         byte* libBuf = (byte*)NativeMemory.AlignedAlloc(LibBufBytes, 16);
         byte* iterBuf = (byte*)NativeMemory.AlignedAlloc(IterBufBytes, 16);

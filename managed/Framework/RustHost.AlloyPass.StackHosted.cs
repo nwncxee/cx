@@ -59,7 +59,7 @@ internal unsafe struct RustAlloyFeatTerms
 }
 
 /// <summary>One hosted-chain (<c>fbpost</c>) draw's terms past the stage's own, matching
-/// <c>cx_alloy::stack::HostTerms</c> (1112 bytes).</summary>
+/// <c>cx_alloy::stack::HostTerms</c> (1084 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyHostTerms
 {
@@ -73,10 +73,6 @@ internal struct RustAlloyHostTerms
     public int Frame, Main, Fresh, ViewW, ViewH, Overlay;
     /// <summary>1: the program was built from the chain's native stage and the <c>cx*</c> frame terms above are its.</summary>
     public uint Native;
-    /// <summary>The frame's <c>CxImpulses</c> block; 0 for none.</summary>
-    public uint Impulses;
-    /// <summary>The engine block staged this frame; a null buffer for none.</summary>
-    public BufferBinding Engine;
 }
 
 /// <summary>The hosted chain's export (<c>rust/cx_ffi/src/alloy/pass_stack.rs</c>).</summary>

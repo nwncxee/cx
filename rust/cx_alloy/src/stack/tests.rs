@@ -4,6 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use cx_core::graphics::vk::glsl::types::{BIND_SAMPLED, BIND_UNIFORM_BLOCK};
+use cx_vk::error::Refusal;
 use cx_vk::execute::stream::{Cmd, Reader};
 use cx_vk::types::{BufferBinding, BufferId, Format, ImageBinding, SamplerId};
 
@@ -11,6 +12,7 @@ use super::*;
 use crate::fake::FakeDevice;
 use crate::frame::feat::{FeatTerms, has};
 use crate::post::role;
+use crate::reflect::SKIP_WAITS;
 use crate::reflect::tests::{Decl, LOOSE_AT, T_FLOAT, T_INT, T_MAT4, T_VEC4, bare, module};
 use crate::{TEST_SERIAL, status};
 
@@ -148,7 +150,7 @@ fn a_malformed_frame_records_nothing() {
     for f in [StageFrame { into: ImageId::NULL, ..frame(0) }, StageFrame { load: 9, ..frame(0) }, StageFrame { param_at: 4, ..frame(0) }, frame(SLOTS as u8)] {
         assert_eq!(rec(&mut s, &dev, &f).status, status::FAILED);
     }
-    assert_eq!(size_of::<StageFrame>(), 272);
+    assert_eq!(size_of::<StageFrame>(), 304);
 }
 
 /// The hosted chain's stage: `uDither`, `scriptableFloat1`, `cxFrame`, `uFogParams` and `m_view` in its block, `uSrc`
@@ -176,8 +178,6 @@ fn host_terms() -> HostTerms {
     h.view[15] = 1.0;
     h.frame = 42;
     h.native = 1;
-    h.engine = BufferBinding { slot: 0, buffer: BufferId(4), offset: 256, bytes: 64 };
-    h.impulses = BufferId(5);
     h
 }
 
@@ -196,6 +196,7 @@ fn the_hosted_stage_writes_its_terms_and_binds_the_engine_and_its_own_images() {
     let own = [ImageBinding { slot: 3, image: ImageId(77), sampler: SamplerId(8), mip: 0 }];
     let mut f = frame(2);
     f.param_at = 0;
+    f.engine = BufferBinding { slot: 0, buffer: BufferId(4), offset: 256, bytes: 64 };
     let out = rec_hosted(&mut s, &dev, &f, &host_terms(), &own);
     assert_eq!((out.status, out.skipped), (status::RECORDED, 0));
     let v = seen(&out);
@@ -214,7 +215,7 @@ fn the_hosted_stage_writes_its_terms_and_binds_the_engine_and_its_own_images() {
     let v = seen(&rec_hosted(&mut s, &dev, &f, &h, &own));
     assert_eq!((at(&v.block, 4), at(&v.block, 8)), ([0; 4], [0; 4]), "terms the shim could not read stay unwritten");
 
-    h.engine = BufferBinding::default();
+    f.engine = BufferBinding::default();
     let out = rec_hosted(&mut s, &dev, &f, &h, &own);
     assert_eq!((out.status, out.skipped), (status::RECORDED, 1), "no engine block staged: the stage sits out");
     let _ = seen(&out);
@@ -226,11 +227,61 @@ fn a_reload_of_the_hosted_slot_resolves_its_names_again() {
     let dev = FakeDevice::new(1);
     let mut s = StackState::fresh(0);
     assert_eq!(load_hosted(&mut s, &dev, 2, 0), 0);
-    let f = StageFrame { param_at: 0, ..frame(2) };
+    let f = StageFrame { param_at: 0, engine: BufferBinding { slot: 0, buffer: BufferId(4), offset: 256, bytes: 64 }, ..frame(2) };
     let _ = seen(&rec_hosted(&mut s, &dev, &f, &host_terms(), &[]));
     assert_eq!(load_hosted(&mut s, &dev, 2, 96), 0);
     let v = seen(&rec_hosted(&mut s, &dev, &f, &host_terms(), &[]));
     assert_eq!(at(&v.block, 100), 0.75f32.to_le_bytes(), "scriptableFloat1 where the new program keeps it");
     assert_eq!(at(&v.block, 4), [0; 4]);
-    assert_eq!((size_of::<FeatTerms>(), size_of::<HostTerms>()), (760, 1112));
+    assert_eq!((size_of::<FeatTerms>(), size_of::<HostTerms>()), (760, 1084));
+}
+
+/// An override of a stage other than the hosted one, reading the engine and the impulses blocks.
+#[test]
+fn any_stage_that_reads_the_frames_blocks_gets_them() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = StackState::fresh(0);
+    let mut d = Decl::empty();
+    d.loose("float", "uDither", 1);
+    d.opaque("sampler2D", "uSrc", 1, BIND_SAMPLED);
+    d.opaque("", "CxEngine", ENGINE_SLOT, BIND_UNIFORM_BLOCK);
+    d.opaque("", "CxImpulses", IMPULSES_SLOT, BIND_UNIFORM_BLOCK);
+    let fs = module(LOOSE_AT, &[T_FLOAT], &[0]);
+    assert_eq!(s.load_reflected(&dev, 0, &d.source(&bare(), &fs), true), 0);
+    assert_eq!(s.ready(&dev, 0, Format::Rgba8 as u8), READS_ENGINE);
+    let f = StageFrame { engine: BufferBinding { slot: 0, buffer: BufferId(4), offset: 256, bytes: 64 }, impulses: BufferId(5), ..frame(0) };
+    let out = rec(&mut s, &dev, &f);
+    assert_eq!((out.status, out.skipped), (status::RECORDED, 0));
+    let v = seen(&out);
+    let at = |slot| v.uniforms.iter().find(|u| u.slot == slot).map(|u| (u.buffer, u.offset));
+    assert_eq!((at(ENGINE_SLOT), at(IMPULSES_SLOT)), (Some((BufferId(4), 256)), Some((BufferId(5), 0))));
+}
+
+#[test]
+fn a_stage_says_whether_it_can_draw_before_it_does() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let fmt = Format::Rgba8 as u8;
+    let mut s = StackState::fresh(0);
+    assert_eq!(s.ready(&dev, 0, fmt), 0, "never loaded: its draw asks for it");
+    assert_eq!(load(&mut s, &dev, 0), 0);
+    assert_eq!((s.ready(&dev, 0, 0), dev.live("pipeline")), (0, 0), "no target yet: nothing is asked of the device");
+    dev.refuse("post test", Refusal::NotYet);
+    assert_eq!(s.ready(&dev, 0, fmt), SKIP_WAITS);
+    let out = rec(&mut s, &dev, &frame(0));
+    assert_eq!((out.status, out.skipped), (status::RECORDED, SKIP_WAITS));
+    let _ = seen(&out);
+    dev.s.borrow_mut().refuse.clear();
+    assert_eq!(s.ready(&dev, 0, fmt), 0, "the device made it: the stage is back with no reload");
+    let out = rec(&mut s, &dev, &frame(0));
+    assert_eq!((out.status, out.skipped), (status::RECORDED, 0));
+    let _ = seen(&out);
+    dev.refuse("post test", Refusal::BadArg);
+    assert_eq!(s.ready(&dev, 0, Format::Bgra8 as u8), SKIP_STANDS);
+    dev.s.borrow_mut().refuse.clear();
+    assert_eq!(s.ready(&dev, 0, Format::Bgra8 as u8), SKIP_STANDS, "a refusal that stands is not asked again");
+    let d = Decl::empty();
+    assert_ne!(s.load_reflected(&dev, 3, &d.source(&[], &[]), true), 0);
+    assert_eq!((s.ready(&dev, 3, fmt), s.ready(&dev, SLOTS as u8, fmt)), (SKIP_STANDS, SKIP_STANDS));
 }

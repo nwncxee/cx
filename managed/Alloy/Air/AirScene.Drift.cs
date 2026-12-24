@@ -76,19 +76,7 @@ internal static partial class AirScene
             FrontLive = f.Live ? (byte)1 : (byte)0,
             Laid = s.Laid ? (byte)1 : (byte)0,
         };
-        RustTailsAirDriftStepOut res;
-        if (WorldImpulses.HasActive)
-        {
-            Span<float> gm = stackalloc float[MaxDrift];
-            for (int i = 0; i < MaxDrift; i++)
-                gm[i] = d.Live[i] ? WorldImpulses.GustMaskAt(new Vector2(d.Pos[i].X, d.Pos[i].Y)) : 1f;
-            res = RustHost.P19TailsAirStepDrift(in dp, s.Floor, gm, d.Pos, d.Vel, d.Age, d.Life, d.Seed, d.Live);
-        }
-        else
-        {
-            res = RustHost.P19TailsAirStepDrift(
-                in dp, s.Floor, ReadOnlySpan<float>.Empty, d.Pos, d.Vel, d.Age, d.Life, d.Seed, d.Live);
-        }
+        RustTailsAirDriftStepOut res = WorldImpulses.StepDrift(in dp, s.Floor, d);
         d.Due = res.Due;
         d.Next = res.NextSlot;
         d.Births = res.Births;

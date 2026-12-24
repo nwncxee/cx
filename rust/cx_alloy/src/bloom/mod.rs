@@ -17,12 +17,12 @@ use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
 use cx_vk::execute::encode::{Bindings, Encoder};
 use cx_vk::types::{
-    Filter, ImageBinding, ImageDescFfi, ImageId, ImageKind, ImageUse, LoadOp, MipMode, PipelineId, Rect, SAMPLER_UNSET,
+    BufferBinding, BufferId, Filter, ImageBinding, ImageDescFfi, ImageId, ImageKind, ImageUse, LoadOp, MipMode, PipelineId, Rect, SAMPLER_UNSET,
     SamplerDescFfi, SamplerId, Wrap,
 };
 
 use crate::device::{Made, PassDevice, Program, ProgramKind};
-use crate::reflect::{Blend, Inputs, Loc, NO_ROLE, Reflected, Slot, Source, UniformArena};
+use crate::reflect::{Blend, ENGINE_SLOT, IMPULSES_SLOT, Inputs, Loc, NO_ROLE, Reflected, Skip, Slot, Source, UniformArena};
 use crate::{encoded, status};
 
 /// The program slots, each the bit it sets in [`BloomOut::need`]: the compute chain, and the fragment chain's
@@ -105,6 +105,11 @@ pub struct BloomFrame {
     pub seq: u32,
     /// What a fragment stage samples where it declares an image this pass does not supply: 2D and 3D.
     pub stand_in: [ImageId; 2],
+    /// The engine block staged this frame, for an override of a fragment stage that reads it; a null buffer for none.
+    pub engine: BufferBinding,
+    /// The frame's `CxImpulses` block; null for none.
+    pub impulses: BufferId,
+    pub _pad1: u32,
 }
 
 /// What [`BloomState::record`] answers (C# mirror `RustAlloyBloomOut`).
@@ -406,35 +411,34 @@ impl BloomState {
         self.arena.begin(f.seq);
         let (arena, linear, levels, n) = (&mut self.arena, self.linear, &self.levels, self.n);
         let (da, ua) = (self.down_at, self.up_at);
-        let mut binds = 0;
-        let recorded = encoded::record(|e| {
+        let mut drew = Ok(0);
+        let recorded = encoded::record(|e| drew = (|| {
+            let mut binds = 0;
             for i in 0..n {
                 let (sw, sh) = if i == 0 { (w, h) } else { (level(w, i as i32 - 1), level(h, i as i32 - 1)) };
-                let Ok(block) = down.fill(e, arena, |b| {
+                let block = down.fill(e, arena, |b| {
                     b.f32(da.exposure, f.exposure);
                     b.i32(da.lod, 0);
                     b.i32(da.first, i32::from(i == 0));
                     b.vec2(da.texel, [1.0 / sw as f32, 1.0 / sh as f32]);
                     b.vec2(da.thresh, f.thresh);
-                }) else {
-                    continue;
-                };
+                }).map_err(|_| Skip::NoPipeline)?;
                 let src = if i == 0 { f.src } else { levels[i - 1] };
                 let rect = Rect { x: 0, y: 0, w: level(w, i as i32), h: level(h, i as i32) };
-                binds += draw(dev, e, down, levels[i], f, Blend::None, LoadOp::DontCare, rect, block, src, linear);
+                binds += draw(dev, e, down, levels[i], f, Blend::None, LoadOp::DontCare, rect, block, src, linear)?;
             }
             for i in (1..n).rev() {
-                let Ok(block) = up.fill(e, arena, |b| {
+                let block = up.fill(e, arena, |b| {
                     b.i32(ua.lod, 0);
                     b.vec2(ua.texel, [1.0 / level(w, i as i32) as f32, 1.0 / level(h, i as i32) as f32]);
-                }) else {
-                    continue;
-                };
+                }).map_err(|_| Skip::NoPipeline)?;
                 let rect = Rect { x: 0, y: 0, w: level(w, i as i32 - 1), h: level(h, i as i32 - 1) };
-                binds += draw(dev, e, up, levels[i - 1], f, Blend::Add, LoadOp::Load, rect, block, levels[i], linear);
+                binds += draw(dev, e, up, levels[i - 1], f, Blend::Add, LoadOp::Load, rect, block, levels[i], linear)?;
             }
-        });
-        let Some(bytes) = recorded else {
+            Ok::<i32, Skip>(binds)
+        })());
+        // a level its draw left out holds nothing: the frame resolves without bloom, and asks again
+        let (Some(bytes), Ok(binds)) = (recorded, drew) else {
             out.status = status::FAILED;
             return;
         };
@@ -442,8 +446,7 @@ impl BloomState {
     }
 }
 
-/// One fragment bloom draw of `p` into level `into`, reading `src`; the sets bound (0 when it sat out, said by
-/// `reflect`).
+/// One fragment bloom draw of `p` into level `into`, reading `src`; the sets bound, or why it sat out.
 #[allow(clippy::too_many_arguments)]
 fn draw(
     dev: &impl PassDevice,
@@ -454,13 +457,20 @@ fn draw(
     blend: Blend,
     load: LoadOp,
     rect: Rect,
-    block: Option<cx_vk::types::BufferBinding>,
+    block: Option<BufferBinding>,
     src: ImageId,
     linear: SamplerId,
-) -> i32 {
+) -> Result<i32, Skip> {
     let roles = [(src, linear)];
-    let t = Inputs { roles: &roles, stand_in: f.stand_in, fallback: linear, ..Inputs::default() };
-    p.draw(dev, e, into, f.fmt, blend, load, rect, block, &t).unwrap_or(0)
+    let t = Inputs {
+        roles: &roles,
+        stand_in: f.stand_in,
+        fallback: linear,
+        engine: (!f.engine.buffer.is_null()).then_some(BufferBinding { slot: ENGINE_SLOT, ..f.engine }),
+        impulses: (!f.impulses.is_null()).then_some(BufferBinding { slot: IMPULSES_SLOT, buffer: f.impulses, offset: 0, bytes: 0 }),
+        ..Inputs::default()
+    };
+    p.draw(dev, e, into, f.fmt, blend, load, rect, block, &t)
 }
 
 /// The chain as dispatches: down from `f.src` through every level, then up, adding. Returns the sets bound.

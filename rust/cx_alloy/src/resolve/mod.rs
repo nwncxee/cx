@@ -95,7 +95,7 @@ pub struct ResolveOut {
     pub status: u8,
     /// [`status::NEED_PROGRAMS`]: the slots to load, a bit each.
     pub need: u8,
-    /// 1: the draw sat out (its pipeline was refused, or it reads an engine block the frame did not stage).
+    /// Not 0: the draw sat out, for one of [`crate::reflect`]'s `SKIP_*` reasons.
     pub skipped: u8,
     pub _pad: u8,
     pub bytes: i32,
@@ -264,12 +264,13 @@ impl ResolveState {
         match drew {
             Ok(binds) => out.binds = binds,
             Err(why) => {
-                out.skipped = 1;
-                if !self.skip_said {
+                out.skipped = why.code();
+                // the device said it builds this one again
+                if why != Skip::NotYet && !self.skip_said {
                     self.skip_said = true;
                     let what = match why {
                         Skip::NoEngine => "it reads the engine block, which the frame could not stage",
-                        Skip::NoPipeline => "its pipeline or its uniform block was refused",
+                        _ => "its pipeline or its uniform block was refused",
                     };
                     global_always(&format!("PostChainVk: the resolve NOT DRAWN -- {what}"));
                 }

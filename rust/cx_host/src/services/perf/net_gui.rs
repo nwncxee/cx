@@ -1,10 +1,10 @@
 //! Pure-Rust network CRC slice-by-8, packet decompression pre-validation,
-//! GUI/picking hit-check memoization, and sweep-and-prune popup bubble layout.
+//! GUI/picking hit-check memoization, and popup bubble layout.
 //!
 //! Hooks:
 //! - `CNetLayerInternal::CRCBlock`: verified slice-by-8 CRC-32 after one-time table match.
 //! - `CNetLayerInternal::UncompressMessage`: bounds and expansion-ceiling pre-validation.
-//! - `CGuiInGamePopUpBubble::BumpAllBubbles`: nameplate skip or O(B log B) sweep-and-prune layout.
+//! - `CGuiInGamePopUpBubble::BumpAllBubbles`: nameplate skip, or the same list-order layout over plain integers.
 //! - `CGuiMan::GuiObjectHitCheck`: chained at priority `-10` (innermost, below `mouse_look` / `quickbar`).
 //! - `CClientExoAppInternal::FeedbackHitCheck*`: chained at priority `-10` (with Linux dispatch fallback)
 //!   with TTL, camera pose, area/event epoch, and live `GetGameObject` liveness verification.
@@ -15,10 +15,10 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicI32, AtomicPtr, AtomicU8, AtomicU64, Ordering};
 
 use cx_core::perf::gui::{
-    BubbleRect, BubbleSweepScratch, DEFAULT_FEEDBACK_MAX_FRAME_AGE, DEFAULT_FEEDBACK_TTL_MS,
+    BubbleRect, DEFAULT_FEEDBACK_MAX_FRAME_AGE, DEFAULT_FEEDBACK_TTL_MS,
     FEEDBACK_MODE_HOSTILE, FEEDBACK_MODE_NON_HOSTILE, FeedbackHitKey,
     FeedbackHitResult, GuiHitKey, HitMemoCache, MAX_BUBBLES, MAX_FEEDBACK_TTL_MS,
-    bubble_from_f32, bubble_pad_for_mode, bump_bubbles_sweep_with_scratch, hash_camera_pose_bits,
+    bubble_from_f32, bubble_pad_for_mode, bump_bubbles, hash_camera_pose_bits,
 };
 use cx_core::perf::net_crc::{
     CRC_TABLE_ENTRIES, FRAME_HEADER_LEN, crc_slice8, validate_uncompress_header, verify_crc_table,
@@ -158,7 +158,6 @@ struct BubbleWork {
     orig_ix: Vec<i32>,
     orig_iy: Vec<i32>,
     anchor_z: Vec<f32>,
-    scratch: BubbleSweepScratch,
 }
 
 impl BubbleWork {
@@ -171,7 +170,6 @@ impl BubbleWork {
             orig_ix: Vec::with_capacity(64),
             orig_iy: Vec::with_capacity(64),
             anchor_z: Vec::with_capacity(64),
-            scratch: BubbleSweepScratch::default(),
         }
     }
 }
@@ -430,7 +428,7 @@ unsafe extern "C" fn on_uncompress_message(
 }
 
 // ---------------------------------------------------------------------------
-// Hook 3: CGuiInGamePopUpBubble::BumpAllBubbles (Sweep-and-Prune / Skip)
+// Hook 3: CGuiInGamePopUpBubble::BumpAllBubbles (Layout / Skip)
 // ---------------------------------------------------------------------------
 
 #[inline]
@@ -499,7 +497,7 @@ unsafe fn bump_all_bubbles_unsuppressed() {
     }
 
     // Fast path for a single bubble: still apply SetPositionScreenVector when active,
-    // matching `CGuiInGamePopUpBubble::BumpAllBubbles` without touching any mutex or scratch.
+    // matching `CGuiInGamePopUpBubble::BumpAllBubbles` without touching any mutex.
     if count == 1 {
         let bp = unsafe {
             core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(arr.items as usize))
@@ -595,7 +593,7 @@ unsafe fn bump_all_bubbles_unsuppressed() {
     }
 
     let pad_x = bubble_pad_for_mode(chat_mode);
-    let moved = bump_bubbles_sweep_with_scratch(&mut work.rects, pad_x, &mut work.scratch);
+    let moved = bump_bubbles(&mut work.rects, pad_x);
     STAT_BUBBLE_SWEEP_CALLS.fetch_add(1, Ordering::Relaxed);
     STAT_BUBBLE_MOVED_TOTAL.fetch_add(moved as u64, Ordering::Relaxed);
 
@@ -1163,7 +1161,7 @@ unsafe extern "C" fn on_fb_non_hostile(
 // ---------------------------------------------------------------------------
 
 /// Install all available network CRC, decompression guard, GUI hit-check memoization,
-/// feedback hit-check memoization, and popup-bubble sweep-and-prune hooks.
+/// feedback hit-check memoization, and popup-bubble layout hooks.
 pub fn init(ctx: &mut HostContext<'_>) -> u8 {
     let mut mask: u8 = 0;
 

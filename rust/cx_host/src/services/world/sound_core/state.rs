@@ -130,6 +130,8 @@ pub(super) struct Voice {
     pub lfo_rate: f32,
     pub lp_state: f32,
     pub shelf: Biquad,
+    /// The gain `shelf` was designed for; 0 while it has no design.
+    pub shelf_db: f32,
 }
 
 impl Voice {
@@ -150,6 +152,7 @@ impl Voice {
         lfo_rate: 0.0,
         lp_state: 0.0,
         shelf: Biquad::ZERO,
+        shelf_db: 0.0,
     };
 
     #[inline]

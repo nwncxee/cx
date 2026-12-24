@@ -248,6 +248,12 @@ internal static partial class WorldImpulses
     internal static float GustMaskAt(Vector2 xy)
         => RustHost.P17AcImpGustMaskAt(ref _s.Core, Enabled.V, Strength.V, xy);
 
+    /// <summary>One step of the ambient wind streaks, which ask the same mask themselves: where each one is and where a
+    /// new one would be born.</summary>
+    internal static RustTailsAirDriftStepOut StepDrift(in RustTailsAirDriftStepParams p, float[] floor, AirSpindrift d)
+        => RustHost.P19TailsAirStepDrift(in p, floor, ref _s.Core, HasActive ? Strength.V : 0f,
+                                         d.Pos, d.Vel, d.Age, d.Life, d.Seed, d.Live);
+
     internal static string Describe()
     {
         WorldImpulsesState s = _s;

@@ -36,7 +36,7 @@ use crate::engine::engine_gen::views::{
     AnimRun, CAurBehaviorAttach, CGameObject, CNWCCreature, CNWCObject, Gob, Part,
 };
 use crate::engine::engine_gen::{LayoutId, SymId, fns};
-use crate::runtime::hook_points::current_frame;
+use crate::services::graphics::frame_pump::presents;
 use crate::runtime::knobs::KnobRef;
 use crate::runtime::service::HostContext;
 use crate::services::{read_slot};
@@ -3047,7 +3047,7 @@ unsafe extern "C" fn on_gob_animate(gob: isize, dt: f32) {
                 if let Some(attach_scale) = rig_attached_to_root(gob, body, false, &v) {
                     apply_attach_child_z(root, root_pos, body_child_z, attach_scale, false, &v);
                 }
-                queue_pending_attach(&mut st, body, gob, slot_idx, now, current_frame());
+                queue_pending_attach(&mut st, body, gob, slot_idx, now, i64::from(presents()));
             }
         }
         let t3 = monotonic_ticks();
@@ -3108,7 +3108,7 @@ unsafe extern "C" fn on_gob_animate(gob: isize, dt: f32) {
 
     {
         let mut st = STATE.lock();
-        flush_pending_attachments(&mut st, gob, &bones, true, false, &v, current_frame());
+        flush_pending_attachments(&mut st, gob, &bones, true, false, &v, i64::from(presents()));
         let t3 = monotonic_ticks();
         st.ticks += (t1 - t0) + (t3 - t2);
     }
@@ -3264,7 +3264,7 @@ pub fn db_after(obj_id: u32, dt: f32) -> bool {
                     .unwrap_or(0.0);
                 if let Some(attach_scale) = rig_attached_to_root(gob, body, true, &v) {
                     apply_attach_child_z(root, root_pos, body_child_z, attach_scale, true, &v);
-                    queue_pending_attach(&mut st, body, gob, si, now, current_frame());
+                    queue_pending_attach(&mut st, body, gob, si, now, i64::from(presents()));
                 }
             }
         }
@@ -3308,7 +3308,7 @@ pub fn db_after(obj_id: u32, dt: f32) -> bool {
         let mut st = STATE.lock();
         if st.pending_count > 0 {
             let bones = bones_opt.unwrap_or_else(|| rig_find_bones(gob, root, 0, true, creatures, &v));
-            flush_pending_attachments(&mut st, gob, &bones, false, true, &v, current_frame());
+            flush_pending_attachments(&mut st, gob, &bones, false, true, &v, i64::from(presents()));
         }
         st.ticks += monotonic_ticks() - t0;
     }

@@ -350,7 +350,7 @@ fn pipelines_are_kept_per_format_and_blend() {
     let mut r = loaded(&dev, &bare(), &embedded());
     let f = Format::Rgba16F as u8;
     let p = r.pipe(&dev, f, Blend::Add).unwrap();
-    assert_eq!(r.pipe(&dev, f, Blend::Add), Some(p));
+    assert_eq!(r.pipe(&dev, f, Blend::Add), Ok(p));
     let add = dev.s.borrow().last_pipe.unwrap();
     assert_eq!((add.blend[0].enable, add.blend[0].src_rgb, add.blend[0].dst_rgb), (1, 1, 1));
     r.pipe(&dev, f, Blend::Fog).unwrap();
@@ -361,14 +361,14 @@ fn pipelines_are_kept_per_format_and_blend() {
     }
     assert_eq!(dev.live("pipeline"), PIPES, "a full cache replaces one");
     dev.refuse("post test", Refusal::BadArg);
-    assert_eq!(r.pipe(&dev, Format::R8 as u8, Blend::None), None);
-    assert_eq!(r.pipe(&dev, Format::R8 as u8, Blend::None), None, "not asked again");
+    assert_eq!(r.pipe(&dev, Format::R8 as u8, Blend::None), Err(Skip::NoPipeline));
+    assert_eq!(r.pipe(&dev, Format::R8 as u8, Blend::None), Err(Skip::NoPipeline), "not asked again");
     dev.s.borrow_mut().refuse.clear();
     dev.refuse("post test", Refusal::NotYet);
-    assert_eq!(r.pipe(&dev, Format::Rg16F as u8, Blend::None), None);
+    assert_eq!(r.pipe(&dev, Format::Rg16F as u8, Blend::None), Err(Skip::NotYet));
     dev.s.borrow_mut().refuse.clear();
-    assert!(r.pipe(&dev, Format::Rg16F as u8, Blend::None).is_some(), "one the device tries again is");
-    assert_eq!(r.pipe(&dev, Format::R8 as u8, Blend::None), None, "what stands does");
+    assert!(r.pipe(&dev, Format::Rg16F as u8, Blend::None).is_ok(), "one the device tries again is");
+    assert_eq!(r.pipe(&dev, Format::R8 as u8, Blend::None), Err(Skip::NoPipeline), "what stands does");
     r.destroy(&dev);
     assert_eq!(dev.live("shader") + dev.live("pipeline"), 0);
 }
@@ -429,7 +429,7 @@ fn a_draw_beside_writes_both_targets_under_their_blends() {
     assert_eq!((rv.src_rgb, rv.dst_rgb, rv.src_a, rv.dst_a), (3, 2, 3, 2), "the revealage weighs the target");
     assert_eq!((cv.src_rgb, cv.dst_rgb, cv.src_a, cv.dst_a), (1, 5, 1, 5), "coverage over coverage");
     assert_eq!(dev.live("pipeline"), 2, "the pair is its own pipeline beside the single target's");
-    assert_eq!(r.pipe(&dev, hdr, Blend::Reveal), Some(one), "the single target's is kept");
+    assert_eq!(r.pipe(&dev, hdr, Blend::Reveal), Ok(one), "the single target's is kept");
     let mut begun = 0;
     each(&e, |c| {
         if let Cmd::BeginRenderPass { colors, .. } = c {

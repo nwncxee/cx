@@ -157,6 +157,24 @@ fn a_refused_fragment_stage_resolves_the_frame_without_bloom() {
 }
 
 #[test]
+fn a_fragment_draw_that_waits_resolves_the_frame_without_bloom() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = BloomState::fresh(0);
+    let f = frame(64, 64, false);
+    assert_eq!(rec(&mut s, &dev, &f).status, status::NEED_PROGRAMS);
+    for slot in [SLOT_DOWN, SLOT_UP] {
+        assert_eq!(load_stage(&mut s, &dev, slot), 0);
+    }
+    dev.refuse("post test", Refusal::NotYet);
+    let out = rec(&mut s, &dev, &f);
+    assert_eq!((out.status, out.bytes), (status::FAILED, 0), "the resolve would add levels nothing wrote");
+    dev.s.borrow_mut().refuse.clear();
+    let out = rec(&mut s, &dev, &f);
+    assert_eq!((out.status, out.binds), (status::RECORDED, 5), "with no reload");
+}
+
+#[test]
 fn the_levels_alone_when_the_shim_draws_fragments() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
@@ -268,4 +286,37 @@ fn a_new_device_starts_over() {
     assert_eq!(b.live("image"), 3);
     s.forget(2);
     assert_eq!(s.key, 0);
+}
+
+#[test]
+fn an_override_of_a_fragment_stage_gets_the_frames_blocks() {
+    use crate::reflect::tests::{Decl, LOOSE_AT, T_INT, bare, module};
+    use cx_core::graphics::vk::glsl::types::{BIND_SAMPLED, BIND_UNIFORM_BLOCK};
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = BloomState::fresh(0);
+    let f = BloomFrame { engine: BufferBinding { slot: 0, buffer: BufferId(4), offset: 256, bytes: 64 }, impulses: BufferId(5), ..frame(64, 80, false) };
+    assert_eq!(rec(&mut s, &dev, &f).status, status::NEED_PROGRAMS);
+    for slot in [SLOT_DOWN, SLOT_UP] {
+        let mut d = Decl::empty();
+        d.loose("int", "uLod", 1);
+        d.opaque("sampler2D", "uSrc", 0, BIND_SAMPLED);
+        d.opaque("", "CxEngine", ENGINE_SLOT, BIND_UNIFORM_BLOCK);
+        d.opaque("", "CxImpulses", IMPULSES_SLOT, BIND_UNIFORM_BLOCK);
+        let fs = module(LOOSE_AT, &[T_INT], &[0]);
+        assert_eq!(s.load_reflected(&dev, slot, &d.source(&bare(), &fs), true), 0);
+    }
+    let out = rec(&mut s, &dev, &f);
+    let mut w = vec![0u64; out.bytes as usize / 8];
+    assert!(encoded::take(bytemuck::cast_slice_mut(&mut w)));
+    let mut r = Reader::new(bytemuck::cast_slice(&w)).unwrap();
+    let mut sets = 0;
+    while let Some(c) = r.next().unwrap() {
+        if let Cmd::BindSet { uniforms, .. } = c {
+            let at = |slot| uniforms.iter().find(|u| u.slot == slot).map(|u| (u.buffer, u.offset));
+            assert_eq!((at(ENGINE_SLOT), at(IMPULSES_SLOT)), (Some((BufferId(4), 256)), Some((BufferId(5), 0))));
+            sets += 1;
+        }
+    }
+    assert_eq!(sets, 5, "every level's draw, none sat out");
 }

@@ -5,12 +5,12 @@
 //! stage's block, each with the lane count the shim's own upload used.
 
 use bytemuck::{Pod, Zeroable};
-use cx_vk::types::{BufferBinding, BufferId, ImageBinding};
+use cx_vk::types::ImageBinding;
 
 use crate::frame::feat::{FeatLocs, FeatTerms, NativeLocs, NativeTerms};
 use crate::reflect::{Block, Loc, Reflected};
 
-/// One hosted draw's terms past the stage's own (C# mirror `RustAlloyHostTerms`, 1112 bytes).
+/// One hosted draw's terms past the stage's own (C# mirror `RustAlloyHostTerms`, 1084 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub struct HostTerms {
@@ -37,10 +37,6 @@ pub struct HostTerms {
     pub overlay: i32,
     /// 1: the program was built from the chain's native stage, whose frame terms these are; 0 leaves them unwritten.
     pub native: u32,
-    /// The frame's `CxImpulses` block; null for none.
-    pub impulses: BufferId,
-    /// The engine block staged this frame; a null buffer for none (a program that reads it then sits out).
-    pub engine: BufferBinding,
 }
 
 impl Default for HostTerms {

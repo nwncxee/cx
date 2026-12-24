@@ -137,6 +137,39 @@ fn a_refused_composite_stands_the_pair_down_until_a_reload() {
 }
 
 #[test]
+fn a_composite_the_device_builds_again_sits_out_only_until_it_has() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = OitState::fresh(0);
+    assert_eq!(load(&mut s, &dev, SLOT_RESOLVE), 0);
+    dev.refuse("post test", Refusal::NotYet);
+    let mut o = OitOut::default();
+    s.arm(&dev, &mut o);
+    assert_eq!((o.status, s.resolve_failed), (status::IDLE, false));
+    dev.s.borrow_mut().refuse.clear();
+    s.arm(&dev, &mut o);
+    assert_eq!(o.status, status::READY, "with no reload");
+}
+
+#[test]
+fn a_fused_mask_the_device_builds_again_leaves_the_graphics_composite_one_frame() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = armed(&dev);
+    assert_eq!(s.load_program(&dev, SLOT_COMPOSITE, &[1; 8], &[], true), 0);
+    assert_eq!(load(&mut s, &dev, SLOT_REACT), 0);
+    dev.refuse("post test", Refusal::NotYet);
+    let o = rec(&mut s, &dev, &frame());
+    assert_eq!((o.status, o.path), (status::RECORDED, PATH_GRAPHICS));
+    let _ = seen(o.bytes);
+    dev.s.borrow_mut().refuse.clear();
+    let o = rec(&mut s, &dev, &frame());
+    assert_eq!((o.status, s.fused_failed), (status::RECORDED, false));
+    assert_ne!(o.path, PATH_GRAPHICS);
+    let _ = seen(o.bytes);
+}
+
+#[test]
 fn nothing_drawn_composites_nothing_and_brackets_only_the_batches_that_sat_out() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);

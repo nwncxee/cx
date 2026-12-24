@@ -47,7 +47,7 @@ mod tests {
         let f = BloomFrame::default();
         let mut o = BloomOut::default();
         assert_eq!(unsafe { cxrs_alloy_bloom_record(core::ptr::null(), &f, &mut o) }, cx_alloy::status::FAILED);
-        assert_eq!(cxrs_alloy_bloom_abi_size(0), 56);
+        assert_eq!(cxrs_alloy_bloom_abi_size(0), 88);
         assert_eq!(cxrs_alloy_bloom_abi_size(1), 96);
         assert_eq!(cxrs_alloy_bloom_abi_size(2), 0);
     }

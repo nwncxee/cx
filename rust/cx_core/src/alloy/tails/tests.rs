@@ -207,3 +207,40 @@ fn air_noise_and_db_tails_sanity() {
     assert!(text_bake_crop_enhance_rgba(&mut cov, 8, 4, 4, 1.0, 0.1, 0.35, &mut rgba));
     assert_eq!(rgba[3], 255);
 }
+
+/// No streak starts in the calm a blast makes, and the ones already flying there age out faster.
+#[test]
+fn no_wind_streak_is_born_where_an_impulse_holds_the_wind() {
+    let floor = vec![0.0f32; AIR_GRID_CELLS];
+    let params = AirDriftStepParams {
+        dt: 0.1,
+        wind_x: 2.0,
+        speed: 2.0,
+        dir_x: 1.0,
+        due: 8.0,
+        ox: -128,
+        oy: -128,
+        laid: 1,
+        ..AirDriftStepParams::default()
+    };
+    let born = |calm_east: bool| {
+        let n = AIR_MAX_DRIFT;
+        let (mut pos, mut vel) = (vec![[0.0f32; 3]; n], vec![[0.0f32; 3]; n]);
+        let (mut age, mut life, mut seed, mut live) =
+            (vec![0.0f32; n], vec![0.0f32; n], vec![0.0f32; n], vec![0u8; n]);
+        // the mask is asked again as each streak moves, so births are told by place, not by the calls made
+        let mask = |xy: [f32; 2]| if calm_east && xy[0] > 0.0 { 0.0 } else { 1.0 };
+        let mut p = params;
+        for _ in 0..4 {
+            let out = air_step_drift(&p, &floor, mask, &mut pos, &mut vel, &mut age, &mut life, &mut seed, &mut live);
+            (p.due, p.next_slot, p.births) = (8.0, out.next_slot, out.births);
+        }
+        let east = (0..n).filter(|&i| live[i] != 0 && pos[i][0] > 1.5).count();
+        (east, live.iter().filter(|&&l| l != 0).count())
+    };
+    let (east, all) = born(false);
+    assert!(east > 0 && all > east, "streaks start on both sides of the feet: {east} of {all}");
+    let (east, all) = born(true);
+    assert_eq!(east, 0, "none starts in the calm");
+    assert!(all > 0, "the open side still gets its streaks");
+}

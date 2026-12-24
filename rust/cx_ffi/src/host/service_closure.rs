@@ -264,8 +264,8 @@ pub extern "C" fn cxrs_sc_map_is_unavailable(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_sc_map_marker_id_valid(ptr: *const u8, len: usize) -> u8 {
-    u8::from(map_marker_id_valid(unsafe { bytes_from_raw(ptr, len) }))
+pub unsafe extern "C" fn cxrs_sc_map_marker_id_valid(ptr: *const u16, len: usize) -> u8 {
+    u8::from(unsafe { slice_from_raw(ptr, len) }.is_some_and(map_marker_id_valid))
 }
 
 #[unsafe(no_mangle)]

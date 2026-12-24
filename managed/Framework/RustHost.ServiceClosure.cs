@@ -197,7 +197,7 @@ public static unsafe partial class RustHost
         byte snapValid, byte hasTileData, byte globalDisabled, byte areaDisabled);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_sc_map_marker_id_valid(byte* ptr, nuint len);
+    private static extern byte cxrs_sc_map_marker_id_valid(ushort* ptr, nuint len);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_sc_map_can_insert_marker(byte existing, nuint count);
@@ -278,9 +278,8 @@ public static unsafe partial class RustHost
     internal static bool MapMarkerIdValid(string? id)
     {
         if (string.IsNullOrEmpty(id)) return false;
-        byte[] bytes = Encoding.UTF8.GetBytes(id);
-        fixed (byte* p = bytes)
-            return cxrs_sc_map_marker_id_valid(p, (nuint)bytes.Length) != 0;
+        fixed (char* p = id)
+            return cxrs_sc_map_marker_id_valid((ushort*)p, (nuint)id.Length) != 0;
     }
 
     internal static bool MapCanInsertMarker(bool existing, int count)

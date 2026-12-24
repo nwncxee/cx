@@ -1,15 +1,13 @@
-//! Verus-verified GUI/picking hit-check memoization and O(B log B) sweep-and-prune bubble layout.
+//! Verus-verified GUI/picking hit-check memoization and popup bubble layout.
 //!
 //! Covers two pure-logic performance kernels:
 //! 1. [`HitMemoCache`]: epoch-, modal-, capture-, fresh-, and TTL-gated memoization for
 //!    `CGuiMan::GuiObjectHitCheck` and `CClientExoAppInternal::FeedbackHitCheck*`.
-//! 2. [`bump_bubbles_sweep_with_scratch`]: overflow-free `i64` sorted-X sweep-and-prune layout
-//!    replacing the quadratic scan in `CGuiInGamePopUpBubble::BumpAllBubbles`.
+//! 2. [`bump_bubbles`]: overflow-free `i64` layout replacing `CGuiInGamePopUpBubble::BumpAllBubbles`, in the
+//!    engine's own order.
 
 use alloc::vec::Vec;
 
-#[cfg(verus_keep_ghost)]
-use vstd::multiset::Multiset;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -33,7 +31,7 @@ pub const FEEDBACK_MODE_HOSTILE: u8 = 1;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FEEDBACK_MODE_NON_HOSTILE: u8 = 2;
 
-/// Maximum bubble count processed in one sweep-and-prune pass.
+/// Maximum bubble count one layout takes.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_BUBBLES: usize = 4096;
 
@@ -65,17 +63,13 @@ pub const MAX_STEP_X: i64 = 66_048;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_STEP_Y: i64 = 65_536;
 
-/// Strict upper bound on any `i64` coordinate during a full `MAX_BUBBLES` sweep (`< i32::MAX`).
+/// Strict upper bound on any `i64` coordinate during a full `MAX_BUBBLES` layout (`< i32::MAX`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const BUMP_COORD_BOUND: i64 = 300_000_000;
 
 /// Sentinel unconstrained clearance cap (`10^12`, strictly above any possible overlap).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CAP_INF: i64 = 1_000_000_000_000;
-
-/// Horizontal sweep-and-prune margin (`2 * MAX_STEP_X`) in doubled-coordinate units.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PRUNE_MARGIN: i64 = 132_096;
 
 /// Lookup key for `CGuiMan::GuiObjectHitCheck` memoization.
 #[repr(C)]
@@ -144,7 +138,7 @@ pub struct HitMemoCache {
     pub fb_non_hostile: FeedbackHitMemo,
 }
 
-/// Integer-quantized popup bubble rectangle for `bump_bubbles_sweep`.
+/// Integer-quantized popup bubble rectangle for `bump_bubbles`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub struct BubbleRect {
@@ -173,20 +167,6 @@ pub struct BubbleCursor {
     pub moved: bool,
 }
 
-/// Reusable scratch buffers for zero-allocation steady-state `bump_bubbles_sweep_with_scratch`.
-#[derive(Clone, Debug, Default)]
-pub struct BubbleSweepScratch {
-    pub active_orig: Vec<usize>,
-    pub left_keys: Vec<i64>,
-    pub order: Vec<usize>,
-    pub merge_tmp: Vec<usize>,
-    pub placed_x: Vec<i64>,
-    pub placed_y: Vec<i64>,
-    pub placed_w: Vec<i64>,
-    pub placed_h: Vec<i64>,
-    pub prefix_max_right: Vec<i64>,
-}
-
 #[cfg(verus_keep_ghost)]
 verus! {
     #[verifier::external_type_specification]
@@ -212,9 +192,6 @@ verus! {
 
     #[verifier::external_type_specification]
     pub struct ExBubbleCursor(BubbleCursor);
-
-    #[verifier::external_type_specification]
-    pub struct ExBubbleSweepScratch(BubbleSweepScratch);
 
     pub open spec fn spec_gui_key_eq(a: GuiHitKey, b: GuiHitKey) -> bool {
         a.x == b.x
@@ -319,19 +296,6 @@ verus! {
         assert(spec_canonical_f32_bits(rot_a[3]) == spec_canonical_f32_bits(rot_b[3]));
     }
 
-    pub open spec fn spec_bubble_ox(
-        cur_x: int,
-        cur_w: int,
-        other_x: int,
-        other_w: int,
-        pad_x: int,
-    ) -> int {
-        let dx = cur_x - other_x;
-        let abs_dx = if dx < 0 { -dx } else { dx };
-        let half_w = (other_w + cur_w + pad_x) / 2;
-        half_w - abs_dx
-    }
-
     pub open spec fn spec_count_moved(bubbles: Seq<BubbleRect>, hi: int) -> int
         decreases if hi > 0 { hi } else { 0 },
     {
@@ -339,19 +303,6 @@ verus! {
             0
         } else {
             spec_count_moved(bubbles, hi - 1) + if bubbles[hi - 1].moved != 0u8 { 1int } else { 0int }
-        }
-    }
-
-    proof fn lemma_count_moved_all_zero(bubbles: Seq<BubbleRect>, hi: int)
-        requires
-            0 <= hi <= bubbles.len(),
-            forall|k: int| 0 <= k < hi ==> bubbles[k].moved == 0u8,
-        ensures
-            spec_count_moved(bubbles, hi) == 0,
-        decreases hi,
-    {
-        if hi > 0 {
-            lemma_count_moved_all_zero(bubbles, hi - 1);
         }
     }
 
@@ -377,200 +328,6 @@ verus! {
         }
     }
 
-    pub proof fn lemma_nondecreasing_le(s: Seq<i64>, k: int, q: int)
-        requires
-            spec_nondecreasing_i64(s),
-            0 <= k <= q < s.len(),
-        ensures
-            s[k] <= s[q],
-        decreases q - k,
-    {
-        if k < q {
-            lemma_nondecreasing_le(s, k, q - 1);
-        }
-    }
-
-    /// Sweep-and-prune soundness theorem: if `prefix_max_right[q] <= cur_left - PRUNE_MARGIN`,
-    /// then EVERY previously placed bubble `k <= q` has `ox(cur, k) <= -MAX_STEP_X <= 0`
-    /// and therefore CANNOT overlap `cur`.
-    pub proof fn lemma_sweep_prune_sound(
-        cur_x: int,
-        cur_w: int,
-        other_x: int,
-        other_w: int,
-        pad_x: int,
-        max_r: int,
-    )
-        requires
-            0 <= cur_w && cur_w <= DIM_LIMIT as int,
-            0 <= other_w && other_w <= DIM_LIMIT as int,
-            0 <= pad_x && pad_x <= PAD_LIMIT as int,
-            max_r >= 2 * other_x + other_w + pad_x,
-            max_r <= (2 * cur_x - cur_w - pad_x) - (PRUNE_MARGIN as int),
-        ensures
-            spec_bubble_ox(cur_x, cur_w, other_x, other_w, pad_x) <= 0,
-            spec_bubble_ox(cur_x, cur_w, other_x, other_w, pad_x) <= -(MAX_STEP_X as int),
-    {
-        let sum_w = other_w + cur_w + pad_x;
-        let half_w = sum_w / 2;
-        let dx = cur_x - other_x;
-        assert(2 * half_w <= sum_w);
-        assert(2 * dx >= sum_w + pad_x + (PRUNE_MARGIN as int));
-        assert(PRUNE_MARGIN as int == 2 * (MAX_STEP_X as int));
-        assert(dx >= 0);
-        assert(half_w - dx <= -(MAX_STEP_X as int));
-    }
-
-    proof fn lemma_empty_seq_to_multiset()
-        ensures
-            Seq::<usize>::empty().to_multiset() == Multiset::<usize>::empty(),
-    {
-        broadcast use vstd::seq_lib::group_to_multiset_ensures;
-        assert(Seq::<usize>::empty().len() == 0);
-        assert(Seq::<usize>::empty().to_multiset() =~= Multiset::<usize>::empty());
-    }
-
-    proof fn lemma_push_to_multiset(s: Seq<usize>, x: usize)
-        ensures
-            s.push(x).to_multiset() == s.to_multiset().insert(x),
-    {
-        broadcast use vstd::seq_lib::group_to_multiset_ensures;
-        assert(s.push(x).drop_last() =~= s);
-        assert(s.push(x).to_multiset() =~= s.to_multiset().insert(x));
-    }
-
-    proof fn lemma_subrange_split_multiset(s: Seq<usize>, a: int, b: int, c: int)
-        requires
-            0 <= a <= b <= c <= s.len(),
-        ensures
-            s.subrange(a, c).to_multiset()
-                == s.subrange(a, b).to_multiset().add(s.subrange(b, c).to_multiset()),
-        decreases c - b,
-    {
-        broadcast use vstd::seq_lib::group_to_multiset_ensures;
-        if b == c {
-            assert(s.subrange(b, c) =~= Seq::empty());
-            lemma_empty_seq_to_multiset();
-            assert(s.subrange(a, c) =~= s.subrange(a, b));
-            assert(s.subrange(a, b).to_multiset().add(Multiset::empty()) =~= s.subrange(a, b).to_multiset());
-        } else {
-            lemma_subrange_split_multiset(s, a, b, c - 1);
-            let s_ac_prev = s.subrange(a, c - 1);
-            let s_bc_prev = s.subrange(b, c - 1);
-            let x = s[c - 1];
-            assert(s.subrange(a, c) =~= s_ac_prev.push(x));
-            assert(s.subrange(b, c) =~= s_bc_prev.push(x));
-            lemma_push_to_multiset(s_ac_prev, x);
-            lemma_push_to_multiset(s_bc_prev, x);
-            assert(
-                s.subrange(a, b).to_multiset().add(s_bc_prev.to_multiset()).insert(x)
-                    =~= s.subrange(a, b).to_multiset().add(s_bc_prev.to_multiset().insert(x))
-            );
-        }
-    }
-
-    proof fn lemma_merge_step_left_multiset(
-        old_dst: Seq<usize>,
-        new_dst: Seq<usize>,
-        src: Seq<usize>,
-        left: int,
-        mid: int,
-        i: int,
-        j: int,
-        w: int,
-    )
-        requires
-            0 <= left <= i < mid <= j <= src.len(),
-            left <= w < new_dst.len(),
-            old_dst.len() == new_dst.len(),
-            new_dst == old_dst.update(w, src[i]),
-            old_dst.subrange(left, w).to_multiset()
-                == src.subrange(left, i).to_multiset().add(src.subrange(mid, j).to_multiset()),
-        ensures
-            new_dst.subrange(left, w + 1).to_multiset()
-                == src.subrange(left, i + 1).to_multiset().add(src.subrange(mid, j).to_multiset()),
-    {
-        let pick = src[i];
-        assert(new_dst.subrange(left, w + 1) =~= old_dst.subrange(left, w).push(pick));
-        assert(src.subrange(left, i + 1) =~= src.subrange(left, i).push(pick));
-        lemma_push_to_multiset(old_dst.subrange(left, w), pick);
-        lemma_push_to_multiset(src.subrange(left, i), pick);
-        assert(
-            src.subrange(left, i).to_multiset().add(src.subrange(mid, j).to_multiset()).insert(pick)
-                =~= src.subrange(left, i).to_multiset().insert(pick).add(src.subrange(mid, j).to_multiset())
-        );
-    }
-
-    proof fn lemma_merge_step_right_multiset(
-        old_dst: Seq<usize>,
-        new_dst: Seq<usize>,
-        src: Seq<usize>,
-        left: int,
-        mid: int,
-        i: int,
-        j: int,
-        w: int,
-    )
-        requires
-            0 <= left <= i <= mid <= j < src.len(),
-            left <= w < new_dst.len(),
-            old_dst.len() == new_dst.len(),
-            new_dst == old_dst.update(w, src[j]),
-            old_dst.subrange(left, w).to_multiset()
-                == src.subrange(left, i).to_multiset().add(src.subrange(mid, j).to_multiset()),
-        ensures
-            new_dst.subrange(left, w + 1).to_multiset()
-                == src.subrange(left, i).to_multiset().add(src.subrange(mid, j + 1).to_multiset()),
-    {
-        let pick = src[j];
-        assert(new_dst.subrange(left, w + 1) =~= old_dst.subrange(left, w).push(pick));
-        assert(src.subrange(mid, j + 1) =~= src.subrange(mid, j).push(pick));
-        lemma_push_to_multiset(old_dst.subrange(left, w), pick);
-        lemma_push_to_multiset(src.subrange(mid, j), pick);
-        assert(
-            src.subrange(left, i).to_multiset().add(src.subrange(mid, j).to_multiset()).insert(pick)
-                =~= src.subrange(left, i).to_multiset().add(src.subrange(mid, j).to_multiset().insert(pick))
-        );
-    }
-
-    proof fn lemma_seq_elem_in_multiset(s: Seq<usize>, idx: int)
-        requires
-            0 <= idx < s.len(),
-        ensures
-            s.to_multiset().count(s[idx]) >= 1,
-    {
-        lemma_subrange_split_multiset(s, 0, idx, s.len() as int);
-        lemma_subrange_split_multiset(s, idx, idx + 1, s.len() as int);
-        assert(s.subrange(0, s.len() as int) =~= s);
-        assert(s.subrange(idx, idx + 1) =~= Seq::<usize>::empty().push(s[idx]));
-        lemma_empty_seq_to_multiset();
-        lemma_push_to_multiset(Seq::<usize>::empty(), s[idx]);
-        assert(s.subrange(idx, idx + 1).to_multiset().count(s[idx]) == 1);
-    }
-
-    proof fn lemma_multiset_count_le_one_distinct(s: Seq<usize>)
-        requires
-            forall|x: usize| #[trigger] s.to_multiset().count(x) <= 1,
-        ensures
-            forall|a: int, b: int| #![trigger s[a], s[b]] 0 <= a < b < s.len() ==> s[a] != s[b],
-    {
-        assert forall|a: int, b: int| #![trigger s[a], s[b]] 0 <= a < b < s.len() implies s[a] != s[b] by {
-            if s[a] == s[b] {
-                let x = s[a];
-                lemma_subrange_split_multiset(s, 0, a + 1, s.len() as int);
-                assert(s.subrange(0, s.len() as int) =~= s);
-                let left = s.subrange(0, a + 1);
-                let right = s.subrange(a + 1, s.len() as int);
-                assert(left[a] == x);
-                assert(right[b - (a + 1)] == x);
-                lemma_seq_elem_in_multiset(left, a);
-                lemma_seq_elem_in_multiset(right, b - (a + 1));
-                assert(s.to_multiset().count(x) == left.to_multiset().count(x) + right.to_multiset().count(x));
-                assert(s.to_multiset().count(x) >= 2);
-            }
-        }
-    }
-
     pub open spec fn spec_bubble_in_range(b: BubbleRect) -> bool {
         -COORD_LIMIT <= b.x && b.x <= COORD_LIMIT
             && -COORD_LIMIT <= b.y && b.y <= COORD_LIMIT
@@ -583,35 +340,6 @@ verus! {
             && -(BUMP_COORD_BOUND as int) <= (b.y as int) && (b.y as int) <= (BUMP_COORD_BOUND as int)
             && 0 <= b.w && b.w <= DIM_LIMIT
             && 0 <= b.h && b.h <= DIM_LIMIT
-    }
-
-    pub open spec fn spec_indices_in_bounds(idxs: Seq<usize>, limit: int) -> bool {
-        forall|k: int| 0 <= k < idxs.len() ==> (#[trigger] idxs[k] as int) < limit
-    }
-
-    pub open spec fn spec_adj_sorted(idxs: Seq<usize>, keys: Seq<i64>, lo: int, hi: int) -> bool {
-        forall|k: int| lo <= k && k + 1 < hi
-            ==> keys[#[trigger] idxs[k] as int] <= keys[idxs[k + 1] as int]
-    }
-
-    pub open spec fn spec_run_lo(width: int, r: int) -> int {
-        r * width
-    }
-
-    pub open spec fn spec_run_hi(width: int, r: int, n: int) -> int {
-        if (r + 1) * width < n { (r + 1) * width } else { n }
-    }
-
-    pub open spec fn spec_run_sorted(idxs: Seq<usize>, keys: Seq<i64>, width: int, r: int) -> bool {
-        spec_adj_sorted(idxs, keys, spec_run_lo(width, r), spec_run_hi(width, r, idxs.len() as int))
-    }
-
-    pub open spec fn spec_prefix_runs_sorted(idxs: Seq<usize>, keys: Seq<i64>, step: int, run_pair: int) -> bool {
-        forall|p: int| 0 <= p < run_pair ==> #[trigger] spec_run_sorted(idxs, keys, step, p)
-    }
-
-    pub open spec fn spec_nondecreasing_i64(s: Seq<i64>) -> bool {
-        forall|k: int| 0 <= k && k + 1 < s.len() ==> #[trigger] s[k] <= s[k + 1]
     }
 }
 
@@ -1122,7 +850,7 @@ impl HitMemoCache {
 }
 
 // ---------------------------------------------------------------------------
-// Part 2: Sweep-and-Prune Popup Bubble Layout (`BumpAllBubbles`)
+// Part 2: Popup Bubble Layout (`BumpAllBubbles`)
 // ---------------------------------------------------------------------------
 
 /// Sanitize floating-point engine bubble geometry into an overflow-safe [`BubbleRect`].
@@ -1200,355 +928,6 @@ pub fn bubble_pad_for_mode(chat_bubble_mode: i32) -> i32 {
         BUBBLE_MODE2_PAD_X
     } else {
         0
-    }
-}
-
-/// Merge two adjacent sorted runs `src[left..mid]` and `src[mid..right]` into `dst[left..right]`.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
-    requires
-        src.len() == old(dst).len(),
-        src.len() == keys.len(),
-        left <= mid && mid <= right && right <= src.len(),
-        spec_indices_in_bounds(src@, keys.len() as int),
-        spec_adj_sorted(src@, keys@, left as int, mid as int),
-        spec_adj_sorted(src@, keys@, mid as int, right as int),
-    ensures
-        final(dst).len() == old(dst).len(),
-        forall|k: int| 0 <= k < left as int ==> #[trigger] final(dst)@[k] == old(dst)@[k],
-        forall|k: int| right as int <= k < final(dst).len() ==> #[trigger] final(dst)@[k] == old(dst)@[k],
-        forall|k: int| left as int <= k < right as int ==> (#[trigger] final(dst)@[k] as int) < keys.len(),
-        spec_adj_sorted(final(dst)@, keys@, left as int, right as int),
-        final(dst)@.subrange(left as int, right as int).to_multiset()
-            == src@.subrange(left as int, right as int).to_multiset(),
-        old(dst)@.subrange(0, left as int).to_multiset() == src@.subrange(0, left as int).to_multiset()
-            ==> final(dst)@.subrange(0, right as int).to_multiset()
-                == src@.subrange(0, right as int).to_multiset(),
-        forall|step: int, rp: int|
-            step >= 1 && rp >= 0 && rp * step <= left as int
-                && #[trigger] spec_prefix_runs_sorted(old(dst)@, keys@, step, rp)
-            ==> spec_prefix_runs_sorted(final(dst)@, keys@, step, rp),
-))]
-fn merge_two_runs(
-    src: &Vec<usize>,
-    dst: &mut Vec<usize>,
-    keys: &Vec<i64>,
-    left: usize,
-    mid: usize,
-    right: usize,
-) {
-    let mut i = left;
-    let mut j = mid;
-    let mut w = left;
-
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert(dst@.subrange(left as int, left as int) =~= Seq::empty());
-        assert(src@.subrange(left as int, left as int) =~= Seq::empty());
-        assert(src@.subrange(mid as int, mid as int) =~= Seq::empty());
-        lemma_empty_seq_to_multiset();
-        assert(Multiset::<usize>::empty().add(Multiset::<usize>::empty()) =~= Multiset::<usize>::empty());
-    }
-
-    while w < right {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                left <= i && i <= mid,
-                mid <= j && j <= right,
-                right <= src.len(),
-                src.len() == keys.len(),
-                dst.len() == src.len(),
-                w == left + (i - left) + (j - mid),
-                spec_indices_in_bounds(src@, keys.len() as int),
-                spec_adj_sorted(src@, keys@, left as int, mid as int),
-                spec_adj_sorted(src@, keys@, mid as int, right as int),
-                forall|k: int| 0 <= k < left as int ==> #[trigger] dst@[k] == old(dst)@[k],
-                forall|k: int| right as int <= k < dst.len() ==> #[trigger] dst@[k] == old(dst)@[k],
-                forall|k: int| left as int <= k < w as int ==> (#[trigger] dst@[k] as int) < keys.len(),
-                spec_adj_sorted(dst@, keys@, left as int, w as int),
-                (w > left && i < mid) ==> keys@[dst@[(w - 1) as int] as int] <= keys@[src@[i as int] as int],
-                (w > left && j < right) ==> keys@[dst@[(w - 1) as int] as int] <= keys@[src@[j as int] as int],
-                dst@.subrange(left as int, w as int).to_multiset()
-                    == src@.subrange(left as int, i as int).to_multiset()
-                        .add(src@.subrange(mid as int, j as int).to_multiset()),
-            ]);
-            verus_builtin::decreases(right - w);
-        });
-
-        let take_left = if i < mid {
-            if j < right {
-                keys[src[i]] <= keys[src[j]]
-            } else {
-                true
-            }
-        } else {
-            false
-        };
-
-        if take_left {
-            let pick = src[i];
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                lemma_merge_step_left_multiset(
-                    dst@,
-                    dst@.update(w as int, pick),
-                    src@,
-                    left as int,
-                    mid as int,
-                    i as int,
-                    j as int,
-                    w as int,
-                );
-            }
-            dst[w] = pick;
-            i = i + 1;
-        } else {
-            let pick = src[j];
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                lemma_merge_step_right_multiset(
-                    dst@,
-                    dst@.update(w as int, pick),
-                    src@,
-                    left as int,
-                    mid as int,
-                    i as int,
-                    j as int,
-                    w as int,
-                );
-            }
-            dst[w] = pick;
-            j = j + 1;
-        }
-        w = w + 1;
-    }
-
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert(i == mid && j == right);
-        lemma_subrange_split_multiset(src@, left as int, mid as int, right as int);
-        assert(dst@.subrange(0, left as int) =~= old(dst)@.subrange(0, left as int));
-        lemma_subrange_split_multiset(dst@, 0, left as int, right as int);
-        lemma_subrange_split_multiset(src@, 0, left as int, right as int);
-        assert forall|step: int, rp: int|
-            step >= 1 && rp >= 0 && rp * step <= left as int
-                && #[trigger] spec_prefix_runs_sorted(old(dst)@, keys@, step, rp)
-            implies spec_prefix_runs_sorted(dst@, keys@, step, rp)
-        by {
-            assert forall|p: int| 0 <= p < rp
-                implies #[trigger] spec_run_sorted(dst@, keys@, step, p)
-            by {
-                assert(0 <= p * step && (p + 1) * step <= rp * step) by (nonlinear_arith)
-                    requires 0 <= p, p < rp, step >= 1;
-                assert(spec_run_sorted(old(dst)@, keys@, step, p));
-                assert forall|k: int| spec_run_lo(step, p) <= k
-                    && k + 1 < spec_run_hi(step, p, dst@.len() as int)
-                    implies keys@[#[trigger] dst@[k] as int] <= keys@[dst@[k + 1] as int]
-                by {
-                    assert(0 <= k && k + 1 < left as int);
-                    assert(dst@[k] == old(dst)@[k]);
-                    assert(dst@[k + 1] == old(dst)@[k + 1]);
-                }
-            }
-        }
-    }
-}
-
-/// Bottom-up O(m log m) merge sort of `indices` ordered by `keys[indices[k]]`.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
-    requires
-        keys.len() <= MAX_BUBBLES,
-        old(indices).len() == keys.len(),
-        old(scratch).len() == keys.len(),
-        spec_indices_in_bounds(old(indices)@, keys.len() as int),
-    ensures
-        final(indices).len() == keys.len(),
-        final(scratch).len() == keys.len(),
-        spec_indices_in_bounds(final(indices)@, keys.len() as int),
-        spec_adj_sorted(final(indices)@, keys@, 0, keys.len() as int),
-        final(indices)@.to_multiset() == old(indices)@.to_multiset(),
-))]
-pub fn sort_bubble_indices(keys: &Vec<i64>, indices: &mut Vec<usize>, scratch: &mut Vec<usize>) {
-    let n = keys.len();
-    if n <= 1 {
-        return;
-    }
-
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert forall|r: int| 0 <= r && r * 1 < n as int
-            implies #[trigger] spec_run_sorted(indices@, keys@, 1, r)
-        by {
-            assert(spec_run_lo(1, r) == r);
-            assert(spec_run_hi(1, r, n as int) == r + 1);
-        }
-    }
-
-    let mut width: usize = 1;
-    while width < n {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                1 <= width && width <= n,
-                n == keys.len(),
-                n <= MAX_BUBBLES,
-                indices.len() == n,
-                scratch.len() == n,
-                spec_indices_in_bounds(indices@, n as int),
-                indices@.to_multiset() == old(indices)@.to_multiset(),
-                forall|r: int| 0 <= r && r * (width as int) < n as int
-                    ==> #[trigger] spec_run_sorted(indices@, keys@, width as int, r),
-            ]);
-            verus_builtin::decreases(n - width);
-        });
-
-        let step = width + width;
-        let mut run_pair: usize = 0;
-        let mut left: usize = 0;
-
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            assert(scratch@.subrange(0, 0) =~= Seq::empty());
-            assert(indices@.subrange(0, 0) =~= Seq::empty());
-        }
-
-        while left < n {
-            #[cfg(verus_keep_ghost)]
-            verus_builtin_macros::verus_proof_expr!({
-                verus_builtin::invariant([
-                    1 <= width && width < n,
-                    step == width + width,
-                    n == keys.len(),
-                    n <= MAX_BUBBLES,
-                    indices.len() == n,
-                    scratch.len() == n,
-                    left <= n,
-                    run_pair <= left,
-                    left < n ==> (left as int) == (run_pair as int) * (step as int),
-                    left == n ==> (run_pair as int) * (step as int) >= n as int,
-                    spec_indices_in_bounds(indices@, n as int),
-                    indices@.to_multiset() == old(indices)@.to_multiset(),
-                    forall|r: int| 0 <= r && r * (width as int) < n as int
-                        ==> #[trigger] spec_run_sorted(indices@, keys@, width as int, r),
-                    forall|k: int| 0 <= k < left as int ==> (#[trigger] scratch@[k] as int) < n,
-                    spec_prefix_runs_sorted(scratch@, keys@, step as int, run_pair as int),
-                    scratch@.subrange(0, left as int).to_multiset()
-                        == indices@.subrange(0, left as int).to_multiset(),
-                ]);
-                verus_builtin::decreases(n - left);
-            });
-
-            let mid = if n - left > width { left + width } else { n };
-            let right = if n - left > step { left + step } else { n };
-
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                let r0: int = 2 * (run_pair as int);
-                let r1: int = r0 + 1;
-                assert(r0 * (width as int) == left as int) by (nonlinear_arith)
-                    requires (left as int) == (run_pair as int) * (step as int),
-                             (step as int) == 2 * (width as int),
-                             r0 == 2 * (run_pair as int);
-                assert((r0 + 1) * (width as int) == (left as int) + (width as int)) by (nonlinear_arith)
-                    requires r0 * (width as int) == left as int;
-                assert(spec_run_sorted(indices@, keys@, width as int, r0));
-                assert(spec_adj_sorted(indices@, keys@, left as int, mid as int));
-
-                if mid < right {
-                    assert(r1 * (width as int) == mid as int) by (nonlinear_arith)
-                        requires (left as int) == (run_pair as int) * (step as int),
-                                 (step as int) == 2 * (width as int),
-                                 r1 == 2 * (run_pair as int) + 1,
-                                 (mid as int) == (left as int) + (width as int);
-                    assert((r1 + 1) * (width as int) == (left as int) + (step as int)) by (nonlinear_arith)
-                        requires r1 * (width as int) == (left as int) + (width as int),
-                                 (step as int) == 2 * (width as int);
-                    assert(spec_run_sorted(indices@, keys@, width as int, r1));
-                    assert(spec_adj_sorted(indices@, keys@, mid as int, right as int));
-                }
-            }
-
-            merge_two_runs(indices, scratch, keys, left, mid, right);
-
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                assert((run_pair as int + 1) * (step as int) == (left as int) + (step as int))
-                    by (nonlinear_arith)
-                    requires (left as int) == (run_pair as int) * (step as int);
-                assert(spec_prefix_runs_sorted(scratch@, keys@, step as int, run_pair as int));
-                assert(spec_run_sorted(scratch@, keys@, step as int, run_pair as int));
-                assert(spec_prefix_runs_sorted(scratch@, keys@, step as int, run_pair as int + 1));
-            }
-
-            left = right;
-            run_pair = run_pair + 1;
-        }
-
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            assert(scratch@.subrange(0, n as int) =~= scratch@);
-            assert(indices@.subrange(0, n as int) =~= indices@);
-            assert(scratch@.to_multiset() == old(indices)@.to_multiset());
-            assert forall|p: int| 0 <= p && p * (step as int) < n as int
-                implies #[trigger] spec_run_sorted(scratch@, keys@, step as int, p)
-            by {
-                assert(p < run_pair as int) by (nonlinear_arith)
-                    requires p * (step as int) < n as int,
-                             (run_pair as int) * (step as int) >= n as int,
-                             step >= 1;
-            }
-        }
-
-        // Copy merged runs from `scratch` back to `indices`.
-        let mut c: usize = 0;
-        while c < n {
-            #[cfg(verus_keep_ghost)]
-            verus_builtin_macros::verus_proof_expr!({
-                verus_builtin::invariant([
-                    c <= n,
-                    n == keys.len(),
-                    indices.len() == n,
-                    scratch.len() == n,
-                    spec_indices_in_bounds(scratch@, n as int),
-                    scratch@.to_multiset() == old(indices)@.to_multiset(),
-                    forall|p: int| 0 <= p && p * (step as int) < n as int
-                        ==> #[trigger] spec_run_sorted(scratch@, keys@, step as int, p),
-                    forall|k: int| 0 <= k < c as int ==> #[trigger] indices@[k] == scratch@[k],
-                ]);
-                verus_builtin::decreases(n - c);
-            });
-            indices[c] = scratch[c];
-            c = c + 1;
-        }
-
-        let next_width = if step < n { step } else { n };
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            assert(indices@ =~= scratch@);
-            assert forall|p: int| 0 <= p && p * (next_width as int) < n as int
-                implies #[trigger] spec_run_sorted(indices@, keys@, next_width as int, p)
-            by {
-                if step < n {
-                    assert(next_width == step);
-                    assert(spec_run_sorted(scratch@, keys@, step as int, p));
-                } else {
-                    assert(p == 0) by (nonlinear_arith)
-                        requires 0 <= p, p * (n as int) < n as int, n >= 2;
-                    assert(spec_run_sorted(scratch@, keys@, step as int, 0));
-                    assert(spec_run_lo(step as int, 0) == 0);
-                    assert(spec_run_hi(step as int, 0, n as int) == n as int);
-                }
-            }
-        }
-        width = next_width;
-    }
-
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert(width == n);
-        assert(spec_run_sorted(indices@, keys@, n as int, 0));
-        assert(spec_run_lo(n as int, 0) == 0);
-        assert(spec_run_hi(n as int, 0, n as int) == n as int);
     }
 }
 
@@ -1703,12 +1082,13 @@ pub fn resolve_bubble_pair_i64(
     c
 }
 
-/// Sweep-and-prune popup bubble overlap layout using reusable `scratch` buffers.
+/// Popup bubble overlap layout, as `CGuiInGamePopUpBubble::BumpAllBubbles` lays it: front to back through the
+/// list, each active bubble moved clear of the active ones before it, first to last. The order is the layout: the
+/// earlier bubble of a pair keeps its place wherever the two sit on screen, and each pair passed narrows how far the
+/// next may push.
 ///
-/// Resets `moved = 0` on every bubble, sorts active bubbles in O(B log B) by horizontal left edge,
-/// maintains a monotonically non-decreasing `prefix_max_right` envelope for sound early sweep pruning,
-/// resolves overlaps in overflow-free `i64` arithmetic, writes updated `(x, y, moved)` back to
-/// `bubbles`, and returns the exact number of bubbles moved.
+/// Resets `moved = 0` on every bubble, resolves overlaps in overflow-free `i64` arithmetic, writes updated
+/// `(x, y, moved)` back to `bubbles`, and returns the exact number of bubbles moved.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
         old(bubbles).len() <= MAX_BUBBLES,
@@ -1744,194 +1124,50 @@ pub fn resolve_bubble_pair_i64(
             )
         ),
 ))]
-pub fn bump_bubbles_sweep_with_scratch(
-    bubbles: &mut Vec<BubbleRect>,
-    pad_x: i32,
-    scratch: &mut BubbleSweepScratch,
-) -> usize {
+pub fn bump_bubbles(bubbles: &mut Vec<BubbleRect>, pad_x: i32) -> usize {
     let n = bubbles.len();
-    scratch.active_orig.clear();
-    scratch.left_keys.clear();
-    scratch.order.clear();
-    scratch.merge_tmp.clear();
-    scratch.placed_x.clear();
-    scratch.placed_y.clear();
-    scratch.placed_w.clear();
-    scratch.placed_h.clear();
-    scratch.prefix_max_right.clear();
-
     let pad_x64 = pad_x as i64;
-    let mut idx: usize = 0;
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert(scratch.order@ =~= Seq::empty());
-        lemma_empty_seq_to_multiset();
-    }
-    while idx < n {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                idx <= n,
-                n == bubbles.len(),
-                n == old(bubbles).len(),
-                n <= MAX_BUBBLES,
-                pad_x64 == pad_x as i64,
-                0 <= pad_x64 && pad_x64 <= PAD_LIMIT as i64,
-                scratch.active_orig.len() <= idx,
-                scratch.left_keys.len() == scratch.active_orig.len(),
-                scratch.order.len() == scratch.active_orig.len(),
-                scratch.merge_tmp.len() == scratch.active_orig.len(),
-                forall|k: int| 0 <= k < n as int ==> (
-                    bubbles@[k].x == old(bubbles)@[k].x
-                    && bubbles@[k].y == old(bubbles)@[k].y
-                    && bubbles@[k].w == old(bubbles)@[k].w
-                    && bubbles@[k].h == old(bubbles)@[k].h
-                    && bubbles@[k].active == old(bubbles)@[k].active
-                    && spec_bubble_in_range(#[trigger] bubbles@[k])
-                ),
-                forall|k: int| 0 <= k < idx as int ==> #[trigger] bubbles@[k].moved == 0u8,
-                forall|k: int| 0 <= k < scratch.active_orig.len() as int ==> (
-                    (#[trigger] scratch.active_orig@[k] as int) < idx as int
-                    && old(bubbles)@[scratch.active_orig@[k] as int].active != 0u8
-                ),
-                forall|a: int, b: int| #![trigger scratch.active_orig@[a], scratch.active_orig@[b]]
-                    0 <= a < b < scratch.active_orig.len() as int
-                        ==> scratch.active_orig@[a] < scratch.active_orig@[b],
-                forall|k: int| 0 <= k < scratch.order.len() as int
-                    ==> (#[trigger] scratch.order@[k] as int) < scratch.active_orig.len(),
-                forall|v: usize| #[trigger] scratch.order@.to_multiset().count(v)
-                    == (if (v as int) < scratch.order@.len() { 1nat } else { 0nat }),
-            ]);
-            verus_builtin::decreases(n - idx);
-        });
-        let b = bubbles[idx];
-        bubbles[idx] = BubbleRect {
-            x: b.x,
-            y: b.y,
-            w: b.w,
-            h: b.h,
-            active: b.active,
-            moved: 0,
-            _pad0: b._pad0,
-        };
-        if b.active != 0 {
-            let m = scratch.active_orig.len();
-            let left_key = (b.x as i64) * 2 - (b.w as i64) - pad_x64;
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                lemma_push_to_multiset(scratch.order@, m);
-            }
-            scratch.active_orig.push(idx);
-            scratch.left_keys.push(left_key);
-            scratch.order.push(m);
-            scratch.merge_tmp.push(m);
-        }
-        idx = idx + 1;
-    }
-
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        lemma_count_moved_all_zero(bubbles@, n as int);
-    }
-
-    let m = scratch.active_orig.len();
-    if m <= 1 {
-        return 0;
-    }
-
-    sort_bubble_indices(&scratch.left_keys, &mut scratch.order, &mut scratch.merge_tmp);
-
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        lemma_multiset_count_le_one_distinct(scratch.order@);
-    }
-
     let mut moved_count: usize = 0;
-    let mut p: usize = 0;
-    while p < m {
+    let mut i: usize = 0;
+    while i < n {
         #[cfg(verus_keep_ghost)]
         verus_builtin_macros::verus_proof_expr!({
             verus_builtin::invariant([
-                p <= m,
-                m <= n,
+                i <= n,
                 n == bubbles.len(),
                 n == old(bubbles).len(),
                 n <= MAX_BUBBLES,
-                moved_count <= p,
-                moved_count as int == spec_count_moved(bubbles@, n as int),
+                moved_count <= i,
+                moved_count as int == spec_count_moved(bubbles@, i as int),
+                n <= 1 ==> moved_count == 0,
                 pad_x64 == pad_x as i64,
                 0 <= pad_x64 && pad_x64 <= PAD_LIMIT as i64,
-                scratch.active_orig.len() == m,
-                scratch.order.len() == m,
-                scratch.placed_x.len() == p,
-                scratch.placed_y.len() == p,
-                scratch.placed_w.len() == p,
-                scratch.placed_h.len() == p,
-                scratch.prefix_max_right.len() == p,
-                spec_indices_in_bounds(scratch.active_orig@, n as int),
-                spec_indices_in_bounds(scratch.order@, m as int),
-                spec_nondecreasing_i64(scratch.prefix_max_right@),
-                forall|k: int| 0 <= k < m as int
-                    ==> old(bubbles)@[#[trigger] scratch.active_orig@[k] as int].active != 0u8,
-                forall|a: int, b: int| #![trigger scratch.active_orig@[a], scratch.active_orig@[b]]
-                    0 <= a < b < m as int ==> scratch.active_orig@[a] < scratch.active_orig@[b],
-                forall|a: int, b: int| #![trigger scratch.order@[a], scratch.order@[b]]
-                    0 <= a < b < m as int ==> scratch.order@[a] != scratch.order@[b],
-                forall|k: int| 0 <= k < n as int ==> (
-                    spec_bubble_output_in_range(#[trigger] bubbles@[k])
-                    && bubbles@[k].w == old(bubbles)@[k].w
+                forall|k: int| 0 <= k < i as int ==> spec_bubble_output_in_range(#[trigger] bubbles@[k]),
+                forall|k: int| 0 <= k < i as int ==> (
+                    (#[trigger] bubbles@[k]).w == old(bubbles)@[k].w
                     && bubbles@[k].h == old(bubbles)@[k].h
                     && bubbles@[k].active == old(bubbles)@[k].active
                     && (bubbles@[k].moved == 0u8 || bubbles@[k].moved == 1u8)
                 ),
-                forall|k: int| 0 <= k < n as int && old(bubbles)@[k].active == 0u8 ==> (
-                    bubbles@[k].x == old(bubbles)@[k].x
-                    && bubbles@[k].y == old(bubbles)@[k].y
-                    && bubbles@[k].moved == 0u8
-                ),
-                forall|k: int| 0 <= k < n as int && bubbles@[k].moved == 0u8 ==> (
+                forall|k: int| 0 <= k < i as int && old(bubbles)@[k].active == 0u8
+                    ==> (#[trigger] bubbles@[k]).moved == 0u8,
+                forall|k: int| 0 <= k < i as int && (#[trigger] bubbles@[k]).moved == 0u8 ==> (
                     bubbles@[k].x == old(bubbles)@[k].x
                     && bubbles@[k].y == old(bubbles)@[k].y
                 ),
-                forall|q: int| p as int <= q < m as int ==>
-                    bubbles@[scratch.active_orig@[#[trigger] scratch.order@[q] as int] as int].moved == 0u8,
-                forall|k: int| 0 <= k < p as int ==> (
-                    -BUMP_COORD_BOUND <= #[trigger] scratch.placed_x@[k]
-                    && scratch.placed_x@[k] <= BUMP_COORD_BOUND
-                    && -BUMP_COORD_BOUND <= scratch.placed_y@[k]
-                    && scratch.placed_y@[k] <= BUMP_COORD_BOUND
-                    && 0 <= scratch.placed_w@[k] && scratch.placed_w@[k] <= DIM_LIMIT as i64
-                    && 0 <= scratch.placed_h@[k] && scratch.placed_h@[k] <= DIM_LIMIT as i64
-                    && scratch.prefix_max_right@[k] >= 2 * scratch.placed_x@[k] + scratch.placed_w@[k] + pad_x64
+                forall|k: int| n <= 1 && 0 <= k < i as int ==> (#[trigger] bubbles@[k]).moved == 0u8,
+                forall|k: int| i as int <= k < n as int ==> (
+                    #[trigger] bubbles@[k] == old(bubbles)@[k]
+                    && spec_bubble_in_range(bubbles@[k])
                 ),
             ]);
-            verus_builtin::decreases(m - p);
+            verus_builtin::decreases(n - i);
         });
 
-        let active_slot = scratch.order[p];
-        let orig_idx = scratch.active_orig[active_slot];
-        let b = bubbles[orig_idx];
-        let orig_x = b.x as i64;
-        let orig_y = b.y as i64;
-        // Clamp starting anchor if an input slot were ever duplicated in a caller slice.
-        let start_x = if orig_x < -(COORD_LIMIT as i64) {
-            -(COORD_LIMIT as i64)
-        } else if orig_x > (COORD_LIMIT as i64) {
-            COORD_LIMIT as i64
-        } else {
-            orig_x
-        };
-        let start_y = if orig_y < -(COORD_LIMIT as i64) {
-            -(COORD_LIMIT as i64)
-        } else if orig_y > (COORD_LIMIT as i64) {
-            COORD_LIMIT as i64
-        } else {
-            orig_y
-        };
-
+        let b = bubbles[i];
         let mut cur = BubbleCursor {
-            x: start_x,
-            y: start_y,
+            x: b.x as i64,
+            y: b.y as i64,
             w: b.w as i64,
             h: b.h as i64,
             moved_x: 0,
@@ -1943,184 +1179,62 @@ pub fn bump_bubbles_sweep_with_scratch(
             moved: false,
         };
 
-        let mut rem: usize = p;
-        let mut pruned = false;
-        while rem > 0 && !pruned {
+        let mut k: usize = 0;
+        while b.active != 0 && k < i {
             #[cfg(verus_keep_ghost)]
             verus_builtin_macros::verus_proof_expr!({
                 verus_builtin::invariant([
-                    rem <= p,
-                    p < m,
-                    m <= MAX_BUBBLES,
-                    pad_x64 == pad_x as i64,
+                    k <= i,
+                    i < n,
+                    n == bubbles.len(),
+                    n <= MAX_BUBBLES,
                     0 <= pad_x64 && pad_x64 <= PAD_LIMIT as i64,
-                    scratch.placed_x.len() == p,
-                    scratch.placed_y.len() == p,
-                    scratch.placed_w.len() == p,
-                    scratch.placed_h.len() == p,
-                    scratch.prefix_max_right.len() == p,
-                    spec_nondecreasing_i64(scratch.prefix_max_right@),
-                    0 <= cur.w && cur.w <= DIM_LIMIT as i64,
-                    0 <= cur.h && cur.h <= DIM_LIMIT as i64,
-                    0 <= cur.moved_x && (cur.moved_x as int) <= ((p - rem) as int) * (MAX_STEP_X as int),
-                    0 <= cur.moved_y && (cur.moved_y as int) <= ((p - rem) as int) * (MAX_STEP_Y as int),
-                    -(COORD_LIMIT as int) - ((p - rem) as int) * (MAX_STEP_X as int) <= (cur.x as int),
-                    (cur.x as int) <= (COORD_LIMIT as int) + ((p - rem) as int) * (MAX_STEP_X as int),
-                    -(COORD_LIMIT as int) - ((p - rem) as int) * (MAX_STEP_Y as int) <= (cur.y as int),
-                    (cur.y as int) <= (COORD_LIMIT as int) + ((p - rem) as int) * (MAX_STEP_Y as int),
+                    spec_bubble_in_range(b),
+                    forall|q: int| 0 <= q < i as int ==> spec_bubble_output_in_range(#[trigger] bubbles@[q]),
+                    cur.w == b.w as i64 && cur.h == b.h as i64,
+                    0 <= cur.moved_x && (cur.moved_x as int) <= (k as int) * (MAX_STEP_X as int),
+                    0 <= cur.moved_y && (cur.moved_y as int) <= (k as int) * (MAX_STEP_Y as int),
+                    -(COORD_LIMIT as int) - (k as int) * (MAX_STEP_X as int) <= (cur.x as int),
+                    (cur.x as int) <= (COORD_LIMIT as int) + (k as int) * (MAX_STEP_X as int),
+                    -(COORD_LIMIT as int) - (k as int) * (MAX_STEP_Y as int) <= (cur.y as int),
+                    (cur.y as int) <= (COORD_LIMIT as int) + (k as int) * (MAX_STEP_Y as int),
                     -MAX_STEP_X <= cur.cap_neg_x && cur.cap_neg_x <= CAP_INF,
                     -MAX_STEP_X <= cur.cap_pos_x && cur.cap_pos_x <= CAP_INF,
                     -MAX_STEP_Y <= cur.cap_neg_y && cur.cap_neg_y <= CAP_INF,
                     -MAX_STEP_Y <= cur.cap_pos_y && cur.cap_pos_y <= CAP_INF,
-                    forall|k: int| 0 <= k < p as int ==> (
-                        -BUMP_COORD_BOUND <= #[trigger] scratch.placed_x@[k]
-                        && scratch.placed_x@[k] <= BUMP_COORD_BOUND
-                        && -BUMP_COORD_BOUND <= scratch.placed_y@[k]
-                        && scratch.placed_y@[k] <= BUMP_COORD_BOUND
-                        && 0 <= scratch.placed_w@[k] && scratch.placed_w@[k] <= DIM_LIMIT as i64
-                        && 0 <= scratch.placed_h@[k] && scratch.placed_h@[k] <= DIM_LIMIT as i64
-                        && scratch.prefix_max_right@[k] >= 2 * scratch.placed_x@[k] + scratch.placed_w@[k] + pad_x64
-                    ),
+                    !cur.moved ==> (cur.x == b.x as i64 && cur.y == b.y as i64),
+                    (k == 0 || b.active == 0u8) ==> !cur.moved,
                 ]);
-                verus_builtin::decreases(rem);
+                verus_builtin::decreases(i - k);
             });
-
-            let q = rem - 1;
-            let cur_left = cur.x * 2 - cur.w - pad_x64;
-            let max_r = scratch.prefix_max_right[q];
-            if max_r <= cur_left - PRUNE_MARGIN {
-                #[cfg(verus_keep_ghost)]
-                proof! {
-                    assert forall|k: int| 0 <= k <= q as int
-                        implies spec_bubble_ox(
-                            cur.x as int,
-                            cur.w as int,
-                            scratch.placed_x@[k] as int,
-                            scratch.placed_w@[k] as int,
-                            pad_x64 as int,
-                        ) <= 0
-                    by {
-                        lemma_nondecreasing_le(scratch.prefix_max_right@, k, q as int);
-                        assert(scratch.prefix_max_right@[k] <= max_r);
-                        lemma_sweep_prune_sound(
-                            cur.x as int,
-                            cur.w as int,
-                            scratch.placed_x@[k] as int,
-                            scratch.placed_w@[k] as int,
-                            pad_x64 as int,
-                            max_r as int,
-                        );
-                    }
-                }
-                pruned = true;
-            } else {
-                cur = resolve_bubble_pair_i64(
-                    cur,
-                    scratch.placed_x[q],
-                    scratch.placed_y[q],
-                    scratch.placed_w[q],
-                    scratch.placed_h[q],
-                    pad_x64,
-                );
+            let o = bubbles[k];
+            if o.active != 0 {
+                cur = resolve_bubble_pair_i64(cur, o.x as i64, o.y as i64, o.w as i64, o.h as i64, pad_x64);
             }
-            rem = q;
+            k = k + 1;
         }
 
-        let placed_right = cur.x * 2 + cur.w + pad_x64;
-        let new_max_right = if p == 0 {
-            placed_right
-        } else {
-            let prev = scratch.prefix_max_right[p - 1];
-            if placed_right > prev { placed_right } else { prev }
+        let placed = BubbleRect {
+            x: if cur.moved { cur.x as i32 } else { b.x },
+            y: if cur.moved { cur.y as i32 } else { b.y },
+            w: b.w,
+            h: b.h,
+            active: b.active,
+            moved: if cur.moved { 1 } else { 0 },
+            _pad0: b._pad0,
         };
-
-        scratch.placed_x.push(cur.x);
-        scratch.placed_y.push(cur.y);
-        scratch.placed_w.push(cur.w);
-        scratch.placed_h.push(cur.h);
-        scratch.prefix_max_right.push(new_max_right);
-
-        if cur.moved {
-            let updated = BubbleRect {
-                x: cur.x as i32,
-                y: cur.y as i32,
-                w: b.w,
-                h: b.h,
-                active: b.active,
-                moved: 1,
-                _pad0: [0, 0],
-            };
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                assert(bubbles@[orig_idx as int].moved == 0u8);
-                lemma_count_moved_update(bubbles@, n as int, orig_idx as int, updated);
-            }
-            bubbles[orig_idx] = updated;
-            moved_count = moved_count + 1;
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                assert forall|q: int| (p + 1) as int <= q < m as int
-                    implies bubbles@[scratch.active_orig@[#[trigger] scratch.order@[q] as int] as int].moved == 0u8
-                by {
-                    let s1 = scratch.order@[p as int] as int;
-                    let s2 = scratch.order@[q] as int;
-                    assert(s1 != s2);
-                    if s1 < s2 {
-                        assert(scratch.active_orig@[s1] < scratch.active_orig@[s2]);
-                    } else {
-                        assert(scratch.active_orig@[s2] < scratch.active_orig@[s1]);
-                    }
-                }
-            }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            lemma_count_moved_update(bubbles@, i as int, i as int, placed);
         }
-
-        p = p + 1;
+        bubbles[i] = placed;
+        if cur.moved {
+            moved_count = moved_count + 1;
+        }
+        i = i + 1;
     }
 
     moved_count
-}
-
-/// Convenience wrapper allocating temporary scratch storage for [`bump_bubbles_sweep_with_scratch`].
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-    requires
-        old(bubbles).len() <= MAX_BUBBLES,
-        0 <= pad_x && pad_x <= PAD_LIMIT,
-        forall|k: int| 0 <= k < old(bubbles).len() ==> spec_bubble_in_range(#[trigger] old(bubbles)@[k]),
-    ensures
-        final(bubbles).len() == old(bubbles).len(),
-        r <= old(bubbles).len(),
-        r as int == spec_count_moved(final(bubbles)@, final(bubbles).len() as int),
-        forall|k: int| 0 <= k < final(bubbles).len()
-            ==> spec_bubble_output_in_range(#[trigger] final(bubbles)@[k]),
-        forall|k: int| 0 <= k < final(bubbles).len() ==> (
-            final(bubbles)@[k].w == old(bubbles)@[k].w
-            && final(bubbles)@[k].h == old(bubbles)@[k].h
-            && final(bubbles)@[k].active == old(bubbles)@[k].active
-            && (final(bubbles)@[k].moved == 0u8 || final(bubbles)@[k].moved == 1u8)
-        ),
-        forall|k: int| 0 <= k < final(bubbles).len() && old(bubbles)@[k].active == 0u8 ==> (
-            final(bubbles)@[k].x == old(bubbles)@[k].x
-            && final(bubbles)@[k].y == old(bubbles)@[k].y
-            && final(bubbles)@[k].moved == 0u8
-        ),
-        forall|k: int| 0 <= k < final(bubbles).len() && final(bubbles)@[k].moved == 0u8 ==> (
-            final(bubbles)@[k].x == old(bubbles)@[k].x
-            && final(bubbles)@[k].y == old(bubbles)@[k].y
-        ),
-))]
-pub fn bump_bubbles_sweep(bubbles: &mut Vec<BubbleRect>, pad_x: i32) -> usize {
-    let mut scratch = BubbleSweepScratch {
-        active_orig: Vec::new(),
-        left_keys: Vec::new(),
-        order: Vec::new(),
-        merge_tmp: Vec::new(),
-        placed_x: Vec::new(),
-        placed_y: Vec::new(),
-        placed_w: Vec::new(),
-        placed_h: Vec::new(),
-        prefix_max_right: Vec::new(),
-    };
-    bump_bubbles_sweep_with_scratch(bubbles, pad_x, &mut scratch)
 }
 
 #[cfg(test)]
@@ -2274,13 +1388,13 @@ mod tests {
     }
 
     #[test]
-    fn bump_bubbles_sweep_resolves_overlaps_and_leaves_disjoint_untouched() {
+    fn bump_bubbles_resolves_overlaps_and_leaves_disjoint_untouched() {
         // Empty & single bubble.
         let mut empty: Vec<BubbleRect> = Vec::new();
-        assert_eq!(bump_bubbles_sweep(&mut empty, 0), 0);
+        assert_eq!(bump_bubbles(&mut empty, 0), 0);
 
         let mut single = vec![bubble_from_f32(100.0, 100.0, 80.0, 24.0, true)];
-        assert_eq!(bump_bubbles_sweep(&mut single, 40), 0);
+        assert_eq!(bump_bubbles(&mut single, 40), 0);
         assert_eq!(single[0].moved, 0);
 
         // Two completely overlapping identical bubbles: second is bumped cleanly without overlap.
@@ -2288,7 +1402,7 @@ mod tests {
             bubble_from_f32(200.0, 200.0, 100.0, 30.0, true),
             bubble_from_f32(200.0, 200.0, 100.0, 30.0, true),
         ];
-        let moved = bump_bubbles_sweep(&mut pair, 0);
+        let moved = bump_bubbles(&mut pair, 0);
         assert_eq!(moved, 1);
         assert_eq!(pair[0].x, 200);
         assert_eq!(pair[0].y, 200);
@@ -2297,27 +1411,39 @@ mod tests {
         assert_eq!(pair[1].x, 200);
         assert_eq!(pair[1].y, 230);
 
-        // Two horizontally far-apart bubbles: early sweep prune skips them and moves 0.
+        // Two horizontally far-apart bubbles: nothing moves.
         let mut disjoint = vec![
             bubble_from_f32(0.0, 100.0, 80.0, 24.0, true),
             bubble_from_f32(500.0, 100.0, 80.0, 24.0, true),
         ];
-        assert_eq!(bump_bubbles_sweep(&mut disjoint, 40), 0);
+        assert_eq!(bump_bubbles(&mut disjoint, 40), 0);
         assert_eq!(disjoint[0].moved, 0);
         assert_eq!(disjoint[1].moved, 0);
     }
 
     #[test]
-    fn bump_bubbles_sweep_handles_stress_and_extreme_coords_without_overflow() {
-        let mut scratch = BubbleSweepScratch::default();
+    fn the_earlier_bubble_keeps_its_place_whichever_is_further_left() {
+        for left_first in [true, false] {
+            let (a, b) = if left_first { (200.0, 210.0) } else { (210.0, 200.0) };
+            let mut pair = vec![
+                bubble_from_f32(a, 200.0, 100.0, 30.0, true),
+                bubble_from_f32(b, 200.0, 100.0, 30.0, true),
+            ];
+            assert_eq!(bump_bubbles(&mut pair, 0), 1);
+            assert_eq!((pair[0].x, pair[0].y, pair[0].moved), (a as i32, 200, 0));
+            assert_eq!((pair[1].x, pair[1].y, pair[1].moved), (b as i32, 230, 1));
+        }
+    }
 
+    #[test]
+    fn bump_bubbles_handles_stress_and_extreme_coords_without_overflow() {
         // Extreme opposite coordinates + max dimensions (would overflow i32 in naive subtraction).
         let mut extreme = vec![
             bubble_from_f32(COORD_LIMIT as f32, COORD_LIMIT as f32, DIM_LIMIT as f32, DIM_LIMIT as f32, true),
             bubble_from_f32(-COORD_LIMIT as f32, -COORD_LIMIT as f32, DIM_LIMIT as f32, DIM_LIMIT as f32, true),
             bubble_from_f32(COORD_LIMIT as f32, COORD_LIMIT as f32, DIM_LIMIT as f32, DIM_LIMIT as f32, true),
         ];
-        let moved_ext = bump_bubbles_sweep_with_scratch(&mut extreme, PAD_LIMIT, &mut scratch);
+        let moved_ext = bump_bubbles(&mut extreme, PAD_LIMIT);
         assert_eq!(moved_ext, 1);
 
         // Dense cluster of 200 bubbles + inactive entries + reverse-sorted input order.
@@ -2330,7 +1456,7 @@ mod tests {
                 cluster.push(bubble_from_f32(0.0, 0.0, 64.0, 18.0, false));
             }
         }
-        let moved_cluster = bump_bubbles_sweep_with_scratch(&mut cluster, BUBBLE_MODE2_PAD_X, &mut scratch);
+        let moved_cluster = bump_bubbles(&mut cluster, BUBBLE_MODE2_PAD_X);
         assert!(moved_cluster > 0);
         for b in &cluster {
             if b.active == 0 {
@@ -2342,37 +1468,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn sort_bubble_indices_produces_nondecreasing_keys_across_sizes() {
-        for n in [0usize, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 63, 64, 100] {
-            let mut keys = Vec::with_capacity(n);
-            let mut order = Vec::with_capacity(n);
-            let mut tmp = Vec::with_capacity(n);
-            let mut x: u64 = 0x1234_5678_9ABC_DEF0 ^ (n as u64);
-            for i in 0..n {
-                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                keys.push(((x >> 32) as i32) as i64);
-                order.push(i);
-                tmp.push(i);
-            }
-            sort_bubble_indices(&keys, &mut order, &mut tmp);
-            for w in order.windows(2) {
-                assert!(keys[w[0]] <= keys[w[1]], "unsorted at n={n}");
-            }
-            let mut seen = vec![false; n];
-            for &idx in &order {
-                assert!(!seen[idx], "duplicate index {idx} at n={n}");
-                seen[idx] = true;
-            }
-        }
-    }
-
-    /// Independent unpruned O(m^2) pairwise oracle over a given placement order,
-    /// directly matching `CGuiInGamePopUpBubble::BumpAllBubbles` geometry & cap rules.
-    fn unpruned_order_oracle(bubbles: &mut [BubbleRect], order: &[usize], pad_x: i32) -> usize {
+    /// Independent pairwise oracle in list order, directly matching `CGuiInGamePopUpBubble::BumpAllBubbles`
+    /// geometry & cap rules.
+    fn list_order_oracle(bubbles: &mut [BubbleRect], pad_x: i32) -> usize {
         let mut moved_total = 0usize;
         let mut placed: Vec<(i64, i64, i64, i64)> = Vec::new();
-        for &orig_idx in order {
+        for orig_idx in 0..bubbles.len() {
             let b = bubbles[orig_idx];
             if b.active == 0 {
                 continue;
@@ -2389,7 +1490,7 @@ mod tests {
             let mut cap_pos_y = CAP_INF;
             let mut moved = false;
 
-            for &(ox0, oy0, ow, oh) in placed.iter().rev() {
+            for &(ox0, oy0, ow, oh) in placed.iter() {
                 let dx = x - ox0;
                 let ox = (ow + w + pad_x as i64) / 2 - dx.abs();
                 let dy = (h - oh) / 2 + (y - oy0);
@@ -2456,7 +1557,7 @@ mod tests {
     }
 
     #[test]
-    fn bubble_bottom_alignment_cap_fallback_and_sweep_oracle_parity() {
+    fn bubble_bottom_alignment_cap_fallback_and_oracle_parity() {
         // Different heights at same bottom anchor (0, 0):
         // h0 = 20 -> vertical center at +10; h1 = 80 -> vertical center at +40.
         // dy = (80 - 20)/2 + (0 - 0) = +30, half_h = (20 + 80)/2 = 50 -> oy = 50 - 30 = 20!
@@ -2465,7 +1566,7 @@ mod tests {
             bubble_from_f32(100.0, 100.0, 200.0, 20.0, true),
             bubble_from_f32(100.0, 100.0, 200.0, 80.0, true),
         ];
-        let moved = bump_bubbles_sweep(&mut diff_h, 0);
+        let moved = bump_bubbles(&mut diff_h, 0);
         assert_eq!(moved, 1);
         assert_eq!(diff_h[1].x, 100);
         assert_eq!(diff_h[1].y, 120);
@@ -2492,8 +1593,7 @@ mod tests {
         assert_eq!(next.x, 100);
         assert_eq!(next.y, 200);
 
-        // Sweep-and-prune parity against unpruned oracle across close clusters and wide-separated
-        // groups (> PRUNE_MARGIN / 2 apart so early pruning activates).
+        // Parity against the oracle across close clusters and wide-separated groups.
         let mut input = Vec::new();
         let mut rng: u64 = 0xCAFE_BABE_1234_5678;
         for i in 0..80 {
@@ -2510,26 +1610,17 @@ mod tests {
             let h = (16 + ((rng >> 4) as i32).rem_euclid(48)) as f32;
             input.push(bubble_from_f32(x, y, w, h, true));
         }
-        let mut sweep_out = input.clone();
-        let mut scratch = BubbleSweepScratch::default();
-        let m_sweep = bump_bubbles_sweep_with_scratch(&mut sweep_out, BUBBLE_MODE2_PAD_X, &mut scratch);
+        let mut laid_out = input.clone();
+        let m_laid = bump_bubbles(&mut laid_out, BUBBLE_MODE2_PAD_X);
 
-        let sorted_orig: Vec<usize> = scratch.order.iter().map(|&slot| scratch.active_orig[slot]).collect();
         let mut oracle_out = input;
-        let m_oracle = unpruned_order_oracle(&mut oracle_out, &sorted_orig, BUBBLE_MODE2_PAD_X);
-        assert_eq!(m_sweep, m_oracle);
-        assert_eq!(sweep_out, oracle_out);
+        let m_oracle = list_order_oracle(&mut oracle_out, BUBBLE_MODE2_PAD_X);
+        assert_eq!(m_laid, m_oracle);
+        assert_eq!(laid_out, oracle_out);
     }
 
     #[test]
-    fn sort_stability_and_memo_u64_boundaries() {
-        // Equal keys preserve ascending original order (merge sort stability).
-        let keys = vec![5i64, 1, 5, 1, 5, 1, 5];
-        let mut order: Vec<usize> = (0..keys.len()).collect();
-        let mut tmp = order.clone();
-        sort_bubble_indices(&keys, &mut order, &mut tmp);
-        assert_eq!(order, vec![1, 3, 5, 0, 2, 4, 6]);
-
+    fn memo_u64_boundaries() {
         // HitMemoCache u64::MAX timestamp and frame_gen boundaries + zero max_frame_age.
         let mut cache = HitMemoCache::new();
         let k = FeedbackHitKey {
@@ -2562,8 +1653,6 @@ mod tests {
 
     #[test]
     fn stale_moved_flag_reset_on_buffer_reuse() {
-        let mut scratch = BubbleSweepScratch::default();
-
         // 1. Single bubble with pre-set stale `moved: 1` (n == 1 path).
         let mut single = vec![BubbleRect {
             x: 100,
@@ -2574,7 +1663,7 @@ mod tests {
             moved: 1,
             _pad0: [0; 2],
         }];
-        assert_eq!(bump_bubbles_sweep_with_scratch(&mut single, 0, &mut scratch), 0);
+        assert_eq!(bump_bubbles(&mut single, 0), 0);
         assert_eq!(single[0].moved, 0);
         assert_eq!((single[0].x, single[0].y), (100, 200));
 
@@ -2584,7 +1673,7 @@ mod tests {
             BubbleRect { x: 50, y: 60, w: 80, h: 24, active: 1, moved: 1, _pad0: [0; 2] },
             BubbleRect { x: 90, y: 100, w: 40, h: 16, active: 0, moved: 1, _pad0: [0; 2] },
         ];
-        assert_eq!(bump_bubbles_sweep_with_scratch(&mut one_active, 40, &mut scratch), 0);
+        assert_eq!(bump_bubbles(&mut one_active, 40), 0);
         for b in &one_active {
             assert_eq!(b.moved, 0);
         }
@@ -2600,7 +1689,7 @@ mod tests {
             BubbleRect { x: 900, y: 200, w: 60, h: 20, active: 1, moved: 1, _pad0: [0; 2] },
             BubbleRect { x: 200, y: 200, w: 100, h: 30, active: 0, moved: 1, _pad0: [0; 2] },
         ];
-        let moved = bump_bubbles_sweep_with_scratch(&mut multi, 0, &mut scratch);
+        let moved = bump_bubbles(&mut multi, 0);
         assert_eq!(moved, 1);
         assert_eq!(multi[0].moved, 0);
         assert_eq!(multi[1].moved, 1);
@@ -2609,7 +1698,7 @@ mod tests {
         assert_eq!((multi[3].x, multi[3].y), (200, 200));
 
         // Re-running on already-separated buffer must clear `multi[1].moved` back to 0!
-        assert_eq!(bump_bubbles_sweep_with_scratch(&mut multi, 0, &mut scratch), 0);
+        assert_eq!(bump_bubbles(&mut multi, 0), 0);
         for b in &multi {
             assert_eq!(b.moved, 0);
         }
@@ -2617,8 +1706,6 @@ mod tests {
 
     #[test]
     fn dense_200_bubble_oracle_parity_negative_odd_zero_and_all_cap_directions() {
-        let mut scratch = BubbleSweepScratch::default();
-
         // 1. All 4 cap-blocked directions (-X, +X, -Y, +Y) plus double-blocked (both axes capped).
         // (a) -X blocked -> falls back to +Y:
         let c_neg_x = resolve_bubble_pair_i64(
@@ -2718,22 +1805,17 @@ mod tests {
                 });
             }
 
-            let mut sweep_out = input.clone();
-            let m_sweep = bump_bubbles_sweep_with_scratch(&mut sweep_out, pad_x, &mut scratch);
+            let mut laid_out = input.clone();
+            let m_laid = bump_bubbles(&mut laid_out, pad_x);
 
-            let sorted_orig: Vec<usize> = scratch
-                .order
-                .iter()
-                .map(|&slot| scratch.active_orig[slot])
-                .collect();
             let mut oracle_out = input;
             for b in &mut oracle_out {
                 b.moved = 0;
             }
-            let m_oracle = unpruned_order_oracle(&mut oracle_out, &sorted_orig, pad_x);
+            let m_oracle = list_order_oracle(&mut oracle_out, pad_x);
 
-            assert_eq!(m_sweep, m_oracle, "moved count mismatch for pad_x={pad_x}");
-            assert_eq!(sweep_out, oracle_out, "layout mismatch for pad_x={pad_x}");
+            assert_eq!(m_laid, m_oracle, "moved count mismatch for pad_x={pad_x}");
+            assert_eq!(laid_out, oracle_out, "layout mismatch for pad_x={pad_x}");
         }
     }
 

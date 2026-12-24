@@ -364,9 +364,24 @@ pub struct Reflected {
 pub enum Skip {
     /// The device refused the pipeline (said once per format and blend).
     NoPipeline,
+    /// The device refused the pipeline and builds it again by itself: ask again, nothing stands.
+    NotYet,
     /// The program reads the engine block and none was handed in.
     NoEngine,
 }
+
+impl Skip {
+    /// What a pass answers in its "skipped" byte: [`SKIP_WAITS`] for a draw to ask for again, [`SKIP_STANDS`] for
+    /// one whose refusal stands.
+    pub fn code(self) -> u8 {
+        if self == Self::NotYet { SKIP_WAITS } else { SKIP_STANDS }
+    }
+}
+
+/// A draw sat out for good: its pipeline or its block was refused.
+pub const SKIP_STANDS: u8 = 1;
+/// A draw sat this frame out: the device builds its pipeline again.
+pub const SKIP_WAITS: u8 = 2;
 
 /// What one draw samples and reads.
 #[derive(Clone, Copy, Debug, Default)]
@@ -568,9 +583,10 @@ impl Reflected {
         self.storage_blocks.contains(&binding)
     }
 
-    /// The pipeline into one \`fmt\` target under \`blend\`, made on first ask. \`None\` when the device refused it
-    /// (said, and not asked again until the program reloads), or tries it again (asked at the next call).
-    pub fn pipe(&mut self, dev: &impl PassDevice, fmt: u8, blend: Blend) -> Option<PipelineId> {
+    /// The pipeline into one `fmt` target under `blend`, made on first ask. [`Skip::NoPipeline`] when the device
+    /// refused it (said, and not asked again until the program reloads), [`Skip::NotYet`] when it tries it again (asked
+    /// at the next call).
+    pub fn pipe(&mut self, dev: &impl PassDevice, fmt: u8, blend: Blend) -> Result<PipelineId, Skip> {
         self.pipe_beside(dev, fmt, blend, None)
     }
 
@@ -581,11 +597,11 @@ impl Reflected {
         fmt: u8,
         blend: Blend,
         beside: Option<(u8, Blend)>,
-    ) -> Option<PipelineId> {
+    ) -> Result<PipelineId, Skip> {
         let (bf, bb) = beside.map_or((0, 0), |(f, b)| (u32::from(f), b as u32));
         let key = 1 << 31 | bb << 24 | bf << 16 | (blend as u32) << 8 | u32::from(fmt);
         if let Some(p) = self.pipes.iter().find(|p| p.key == key) {
-            return (!p.id.is_null()).then_some(p.id);
+            return if p.id.is_null() { Err(Skip::NoPipeline) } else { Ok(p.id) };
         }
         let mut d = PipelineDescFfi { vs: self.vs, fs: self.fs, ..PipelineDescFfi::default() };
         d.targets.colors[0] = fmt;
@@ -599,7 +615,7 @@ impl Reflected {
         }
         let id = match dev.pipeline(&d, &self.loose.label) {
             Ok(id) => id,
-            Err(Refusal::NotYet) => return None,
+            Err(Refusal::NotYet) => return Err(Skip::NotYet),
             Err(_) => {
                 global_always(&format!(
                     "reflected program {}: the device REFUSED its pipeline into format {fmt} under {blend:?} (logged \
@@ -619,7 +635,7 @@ impl Reflected {
             }
         };
         self.pipes[at] = Pipe { key, id };
-        (!id.is_null()).then_some(id)
+        if id.is_null() { Err(Skip::NoPipeline) } else { Ok(id) }
     }
 
     /// One full-screen triangle into \`into\` (\`fmt\`) at \`rect\`, and into \`t.beside\` when given, reading
@@ -640,7 +656,7 @@ impl Reflected {
         if self.engine && t.engine.is_none() {
             return Err(Skip::NoEngine);
         }
-        let pipe = self.pipe_beside(dev, fmt, blend, t.beside.map(|b| (b.fmt, b.blend))).ok_or(Skip::NoPipeline)?;
+        let pipe = self.pipe_beside(dev, fmt, blend, t.beside.map(|b| (b.fmt, b.blend)))?;
         let mut colors = [ColorAttachment {
             image: into,
             load: load as u8,

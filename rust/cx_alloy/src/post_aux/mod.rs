@@ -12,7 +12,7 @@ use cx_vk::types::{ImageId, LoadOp, Rect};
 
 use crate::device::{Made, PassDevice};
 use crate::post::{PostImages, role_of};
-use crate::reflect::{Blend, Inputs, Loc, Reflected, Skip, Slot, Source, UniformArena};
+use crate::reflect::{Blend, Inputs, Loc, Reflected, SKIP_STANDS, Skip, Slot, Source, UniformArena};
 use crate::resolve::ResolveOut;
 use crate::{encoded, status};
 
@@ -117,6 +117,11 @@ impl Locs {
 /// The programs' names, for what is said.
 const NAMES: [&str; SLOTS] = ["TAA accumulate", "FSR sky coverage", "bare-sky fog", "DoF sky coverage", "movie frame"];
 
+/// How the program in `slot` meets its target.
+fn blend_of(slot: u8) -> Blend {
+    if slot == SLOT_SKY_FOG { Blend::Fog } else { Blend::None }
+}
+
 /// The programs on one device.
 pub struct AuxState {
     /// [`PassDevice::key`] of the device the ids below live on; 0 = none.
@@ -171,6 +176,19 @@ impl AuxState {
         self.at = [Locs::NONE; SLOTS];
     }
 
+    /// Can the program in `slot` draw into one `fmt` target now? 0, or the [`crate::reflect`] `SKIP_*` code its draw would
+    /// answer. A program never loaded is ready: its draw asks for it.
+    pub fn ready(&mut self, dev: &impl PassDevice, slot: u8, fmt: u8) -> u8 {
+        if self.key != dev.key() {
+            return 0;
+        }
+        match self.progs.get_mut(slot as usize) {
+            Some(Slot::Ready(p)) => p.pipe(dev, fmt, blend_of(slot)).map_or_else(Skip::code, |_| 0),
+            Some(s) if s.is_wanted() => 0,
+            _ => SKIP_STANDS,
+        }
+    }
+
     /// Records one draw into the shared encoder. [`status::FAILED`] when its program or the arena was refused for
     /// good, or the frame is malformed; `skipped` when the draw sat out (its pipeline or its block refused).
     pub fn record(&mut self, dev: &impl PassDevice, f: &AuxFrame, out: &mut ResolveOut) {
@@ -209,7 +227,7 @@ impl AuxState {
         };
         self.arena.begin(f.seq);
         let (arena, at) = (&mut self.arena, self.at[i]);
-        let blend = if f.slot == SLOT_SKY_FOG { Blend::Fog } else { Blend::None };
+        let blend = blend_of(f.slot);
         let mut drew = Ok(0);
         let recorded = encoded::record(|e| {
             let Ok(block) = p.fill(e, arena, |b| {
@@ -241,9 +259,10 @@ impl AuxState {
         };
         match drew {
             Ok(binds) => out.binds = binds,
-            Err(_) => {
-                out.skipped = 1;
-                if self.skip_said & (1 << f.slot) == 0 {
+            Err(why) => {
+                out.skipped = why.code();
+                // the device said it builds this one again
+                if why != Skip::NotYet && self.skip_said & (1 << f.slot) == 0 {
                     self.skip_said |= 1 << f.slot;
                     global_always(&format!("PostStack: the {} NOT DRAWN -- its pipeline or its uniform block was refused", NAMES[i]));
                 }

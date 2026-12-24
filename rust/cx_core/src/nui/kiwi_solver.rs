@@ -382,78 +382,6 @@ pub fn first_pivotable_sym(syms: &[u32], kinds: &[u8]) -> u32 {
     INVALID_SYM
 }
 
-/// Pick the pivotable (`Slack` or `Error`) symbol with the smallest column degree
-/// (Markowitz minimum-fill-in rule; ties broken by largest index / newest local symbol).
-/// Returns `INVALID_SYM` if no pivotable symbol exists.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-    requires
-        syms.len() == kinds.len(),
-        syms.len() == degs.len(),
-        forall|k: int| 0 <= k < syms.len() ==> syms[k] != INVALID_SYM,
-    ensures
-        (r == INVALID_SYM) <==> (forall|k: int| 0 <= k < kinds.len() ==> !(kinds[k] == SYM_SLACK || kinds[k] == SYM_ERROR)),
-        r != INVALID_SYM ==> (exists|k: int| 0 <= k < syms.len()
-            && syms[k] == r
-            && (kinds[k] == SYM_SLACK || kinds[k] == SYM_ERROR)
-            && (forall|j: int| 0 <= j < syms.len() && (kinds[j] == SYM_SLACK || kinds[j] == SYM_ERROR) ==> degs[k] <= degs[j])
-            && (forall|j: int| k < j < syms.len() && (kinds[j] == SYM_SLACK || kinds[j] == SYM_ERROR) ==> degs[k] < degs[j])),
-))]
-pub fn select_min_degree_pivotable(syms: &[u32], kinds: &[u8], degs: &[usize]) -> u32 {
-    let n = syms.len();
-    let mut best_sym: u32 = INVALID_SYM;
-    #[cfg(verus_keep_ghost)]
-    let mut best_idx: usize = 0;
-    let mut best_deg: usize = usize::MAX;
-    let mut i: usize = 0;
-    while i < n {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                n == syms@.len(),
-                n == kinds@.len(),
-                n == degs@.len(),
-                i <= n,
-                forall|k: int| 0 <= k < n ==> syms@[k] != INVALID_SYM,
-                best_sym == INVALID_SYM ==> (
-                    forall|k: int| 0 <= k < i ==> !(kinds@[k] == SYM_SLACK || kinds@[k] == SYM_ERROR)
-                ),
-                best_sym != INVALID_SYM ==> (
-                    best_idx < i
-                    && syms@[best_idx as int] == best_sym
-                    && (kinds@[best_idx as int] == SYM_SLACK || kinds@[best_idx as int] == SYM_ERROR)
-                    && degs@[best_idx as int] == best_deg
-                    && (forall|j: int| 0 <= j < i && (kinds@[j] == SYM_SLACK || kinds@[j] == SYM_ERROR) ==> best_deg <= degs@[j])
-                    && (forall|j: int| (best_idx as int) < j < i && (kinds@[j] == SYM_SLACK || kinds@[j] == SYM_ERROR) ==> best_deg < degs@[j])
-                ),
-            ]);
-            verus_builtin::decreases(n - i);
-        });
-        if sym_is_pivotable(kinds[i]) {
-            let d = degs[i];
-            if best_sym == INVALID_SYM || d <= best_deg {
-                best_sym = syms[i];
-                #[cfg(verus_keep_ghost)]
-                {
-                    best_idx = i;
-                }
-                best_deg = d;
-            }
-        }
-        i += 1;
-    }
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        if best_sym != INVALID_SYM {
-            let k = best_idx as int;
-            assert(0 <= k < syms@.len()
-                && syms@[k] == best_sym
-                && (kinds@[k] == SYM_SLACK || kinds@[k] == SYM_ERROR));
-        }
-    }
-    best_sym
-}
-
 /// Exact Kiwi `chooseSubject` rule:
 /// 1. First `External` symbol in ascending `syms` order.
 /// 2. Else `marker` if pivotable and its row coefficient is strictly negative.
@@ -3256,7 +3184,6 @@ mod engine {
         scratch_terms: Vec<(usize, f64)>,
         scratch_canon: Vec<(usize, f64)>,
         scratch_kinds: Vec<u8>,
-        scratch_degs: Vec<usize>,
         scratch_row_syms: Vec<u32>,
         scratch_row_vals: Vec<f64>,
         scratch_keep: Vec<bool>,
@@ -3301,7 +3228,6 @@ mod engine {
                 scratch_terms: Vec::new(),
                 scratch_canon: Vec::new(),
                 scratch_kinds: Vec::new(),
-                scratch_degs: Vec::new(),
                 scratch_row_syms: Vec::new(),
                 scratch_row_vals: Vec::new(),
                 scratch_keep: Vec::new(),
@@ -3643,67 +3569,22 @@ mod engine {
             }
         }
 
-        fn get_entering_symbol(&self, target: OptTarget, pivots: usize) -> u32 {
+        fn get_entering_symbol(&self, target: OptTarget) -> u32 {
             let row = match target {
                 OptTarget::Objective => &self.objective,
                 OptTarget::Artificial => self.artificial.as_ref().expect("artificial row active"),
             };
-            // After 128 pivots in one optimize call, fall back to strict Bland's rule
-            // (smallest SymId) to guarantee finite termination with zero cycling.
-            if pivots >= 128 {
-                for i in 0..row.syms.len() {
-                    let s = row.syms[i];
-                    if self.sym_kind[s as usize] != SYM_DUMMY && row.vals[i] < 0.0 {
-                        return s;
-                    }
-                }
-                return INVALID_SYM;
-            }
-            match target {
-                OptTarget::Artificial => {
-                    // Phase-I: prefer a newly introduced / free slack (highest SymId, e.g. the
-                    // widget's own x>=0 slack) that can zero the artificial variable in 1 pivot
-                    // instead of cascading through O(N) earlier degenerate error variables.
-                    let mut best_free = INVALID_SYM;
-                    let mut best_any = INVALID_SYM;
-                    let mut best_val = 0.0f64;
-                    let mut i = row.syms.len();
-                    while i > 0 {
-                        i -= 1;
-                        let s = row.syms[i];
-                        let v = row.vals[i];
-                        if v < 0.0 && self.sym_kind[s as usize] != SYM_DUMMY {
-                            if best_free == INVALID_SYM && self.col_rows[s as usize].len() <= 2 {
-                                best_free = s;
-                            }
-                            if v < best_val {
-                                best_val = v;
-                                best_any = s;
-                            }
-                        }
-                    }
-                    if best_free != INVALID_SYM {
-                        best_free
-                    } else {
-                        best_any
-                    }
-                }
-                OptTarget::Objective => {
-                    // Dantzig's rule: pick most negative objective coefficient (highest strength
-                    // violation first). Ties broken by ascending SymId.
-                    let mut best = INVALID_SYM;
-                    let mut best_val = 0.0f64;
-                    for i in 0..row.syms.len() {
-                        let s = row.syms[i];
-                        let v = row.vals[i];
-                        if v < best_val && self.sym_kind[s as usize] != SYM_DUMMY {
-                            best_val = v;
-                            best = s;
-                        }
-                    }
-                    best
+            // The engine's own choice (`SolverImpl::optimize`): the lowest id of the symbols that lower the objective, in
+            // both phases. Layouts are full of ties, and which of the equal optima a widget lands on is decided by
+            // the pivots alone, so a rule that gets there in fewer of them shows a different window. It is also
+            // Bland's rule, which never cycles.
+            for i in 0..row.syms.len() {
+                let s = row.syms[i];
+                if row.vals[i] < 0.0 && self.sym_kind[s as usize] != SYM_DUMMY {
+                    return s;
                 }
             }
+            INVALID_SYM
         }
 
         /// Column-indexed leaving-row selection with verified in-place compaction and Bland tie-breaking.
@@ -3767,7 +3648,7 @@ mod engine {
         fn optimize(&mut self, target: OptTarget) -> Result<(), SolveError> {
             let mut pivots = 0usize;
             loop {
-                let entering = self.get_entering_symbol(target, pivots);
+                let entering = self.get_entering_symbol(target);
                 if entering == INVALID_SYM {
                     return Ok(());
                 }
@@ -3808,9 +3689,16 @@ mod engine {
             entering
         }
 
+        /// The infeasible row the engine would take next: it walks every row in id order after each pivot, pushes the
+        /// negative ones and pops the last, so always the highest id. The list here holds them in column order.
+        fn pop_infeasible(&mut self) -> Option<u32> {
+            let at = (0..self.infeasible.len()).max_by_key(|&i| self.infeasible[i])?;
+            Some(self.infeasible.swap_remove(at))
+        }
+
         fn dual_optimize(&mut self) -> Result<(), SolveError> {
             let mut pivots = 0usize;
-            while let Some(leaving) = self.infeasible.pop() {
+            while let Some(leaving) = self.pop_infeasible() {
                 let r = self.sym_to_row[leaving as usize];
                 if r == NONE_ROW {
                     continue;
@@ -3854,16 +3742,10 @@ mod engine {
                     return Ok(success);
                 }
                 self.scratch_kinds.clear();
-                self.scratch_degs.clear();
                 for &s in &art_row.syms {
                     self.scratch_kinds.push(self.sym_kind[s as usize]);
-                    self.scratch_degs.push(self.col_rows[s as usize].len());
                 }
-                let entering = select_min_degree_pivotable(
-                    &art_row.syms,
-                    &self.scratch_kinds,
-                    &self.scratch_degs,
-                );
+                let entering = first_pivotable_sym(&art_row.syms, &self.scratch_kinds);
                 if entering == INVALID_SYM {
                     return Ok(false);
                 }
@@ -5922,6 +5804,136 @@ mod tests {
         }
     }
 
+    /// Ties are the rule in a layout, not the exception: a sibling that keeps a row tall lets a nested group's height
+    /// trade one for one with its children's, and every split costs the same. The stock client shows the one its pivots
+    /// reach, so the values must agree, not only the objective.
+    #[test]
+    fn a_layouts_ties_settle_where_the_stock_client_settles_them() {
+        struct Node {
+            /// x, y, w, h, margin
+            v: [usize; 5],
+            margin: f64,
+            row: bool,
+            kids: Vec<Node>,
+            size: [Option<f64>; 2],
+        }
+        fn build(rng: &mut impl FnMut() -> u64, depth: usize, next: &mut usize) -> Node {
+            let v = [*next, *next + 8, *next + 16, *next + 24, *next + 32];
+            *next += 40;
+            let n = if depth == 0 { 0 } else { rng() as usize % 4 };
+            let mut size = [None; 2];
+            for s in &mut size {
+                if rng() % 5 < 2 {
+                    *s = Some((20 + rng() % 12 * 10) as f64);
+                }
+            }
+            let row = rng() % 2 == 0;
+            let margin = (rng() % 3 * 4) as f64;
+            Node { v, margin, row, kids: (0..n).map(|_| build(rng, depth - 1, next)).collect(), size }
+        }
+        type Cn = (Vec<(usize, f64)>, f64, u32, f64);
+        const MEDIUM: f64 = 1000.0;
+        const WEAK: f64 = 1.0;
+        fn emit(n: &Node, explicit: f64, out: &mut Vec<Cn>) {
+            // the margin is a pin, folded away by the fast path, and still held to zero or more
+            out.push((vec![(n.v[4], 1.0)], -n.margin, OP_EQ, STRENGTH_REQUIRED));
+            for k in [4, 0, 1, 2, 3] {
+                out.push((vec![(n.v[k], 1.0)], 0.0, OP_GE, STRENGTH_REQUIRED));
+            }
+            for (k, s) in n.size.iter().enumerate() {
+                if let Some(s) = s {
+                    out.push((vec![(n.v[2 + k], 1.0)], -s, OP_EQ, explicit));
+                }
+            }
+            // main and cross axis: 0 is x/w, 1 is y/h
+            let (m, c) = if n.row { (0, 1) } else { (1, 0) };
+            let mut sum = vec![(n.v[2 + m], 1.0)];
+            for (i, k) in n.kids.iter().enumerate() {
+                // the stock client states the cross-axis place twice; the second is deduplicated
+                for _ in 0..2 {
+                    out.push((vec![(k.v[c], 1.0), (n.v[c], -1.0), (k.v[4], -1.0)], 0.0, OP_EQ, STRENGTH_REQUIRED));
+                }
+                let across = vec![(n.v[2 + c], 1.0), (k.v[2 + c], -1.0), (k.v[4], -2.0)];
+                out.push((across.clone(), 0.0, OP_GE, STRENGTH_REQUIRED));
+                out.push((across, 0.0, OP_EQ, MEDIUM));
+                match i.checked_sub(1).map(|p| &n.kids[p]) {
+                    None => {
+                        out.push((vec![(k.v[m], 1.0), (n.v[m], -1.0), (k.v[4], -1.0)], 0.0, OP_EQ, STRENGTH_REQUIRED));
+                    }
+                    Some(p) => {
+                        out.push((
+                            vec![(k.v[m], 1.0), (p.v[m], -1.0), (p.v[2 + m], -1.0), (p.v[4], -1.0), (k.v[4], -1.0)],
+                            0.0,
+                            OP_EQ,
+                            STRENGTH_REQUIRED,
+                        ));
+                        if k.size[m].is_none() && p.size[m].is_none() {
+                            out.push((vec![(k.v[2 + m], 1.0), (p.v[2 + m], -1.0)], 0.0, OP_EQ, WEAK));
+                        }
+                    }
+                }
+                sum.push((k.v[2 + m], -1.0));
+                sum.push((k.v[4], -2.0));
+            }
+            if !n.kids.is_empty() {
+                out.push((sum, 0.0, OP_EQ, STRENGTH_REQUIRED));
+            }
+            for k in &n.kids {
+                emit(k, explicit, out);
+            }
+        }
+
+        let mut seed: u64 = 0x0b0e_57a9_1dea_1234;
+        let mut rng = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let (mut trees, mut solved, mut off) = (0usize, 0usize, 0usize);
+        let (mut folded, mut deduped) = (0, 0);
+        for case in 0..if cfg!(miri) { 12 } else { 900 } {
+            let mut next = 0x10000usize;
+            let root = build(&mut rng, 3, &mut next);
+            let mut cns: Vec<Cn> = Vec::new();
+            emit(&root, [MEDIUM, 1_000_000.0, STRENGTH_REQUIRED][case % 3], &mut cns);
+            trees += 1;
+            let (mut fast, mut stock) = (KiwiSolver::new(), oracle::StockKiwi::new());
+            for k in [2, 3] {
+                fast.mark_unpinnable(root.v[k]);
+                fast.add_edit_variable(root.v[k], 1_000_000.0).unwrap();
+                stock.add_edit(root.v[k], 1_000_000.0).unwrap();
+            }
+            let mut ok = true;
+            for (i, (terms, c, op, s)) in cns.iter_mut().enumerate() {
+                // the engine reduces an expression through a map keyed by the variable's address
+                terms.sort_by_key(|t| t.0);
+                let a = fast.add_constraint(0x90_0000 + i * 8, terms, *c, *op, *s).is_ok();
+                let b = stock.add_cn(0x90_0000 + i * 8, terms, *c, *op, *s).is_ok();
+                assert_eq!(a, b, "case={case} cn={i}");
+                if !a {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                continue;
+            }
+            for (k, to) in [(2, 400.0), (3, 300.0)] {
+                fast.suggest_value(root.v[k], to).unwrap();
+                stock.suggest(root.v[k], to).unwrap();
+            }
+            solved += 1;
+            folded += fast.stats().folded_pins;
+            deduped += fast.stats().deduped_eqs;
+            if (0x10000..next).step_by(8).any(|v| (fast.value_of(v) - stock.value_of(v)).abs() > 1e-6) {
+                off += 1;            }
+        }
+        assert!(solved * 2 > trees, "most trees can be laid out: {solved} of {trees}");
+        assert!(folded > 0 && deduped > 0, "the shortcuts are taken: {folded} pins, {deduped} duplicates");
+        assert_eq!(off, 0, "{off} of {solved} layouts put a widget elsewhere than the stock solver");
+    }
+
     #[test]
     fn remove_linearly_dependent_required_eq_preserves_remaining_required_eqs() {
         // Construct a linearly-dependent triple of required equalities (not scalar multiples,
@@ -6353,14 +6365,11 @@ mod tests {
         let mut empty: Vec<u32> = Vec::new();
         assert_eq!(compact_live_col_rows(&mut empty, &[]), 0);
 
-        // first_pivotable_sym & select_min_degree_pivotable tie-breaker (largest index wins)
+        // first_pivotable_sym
         let syms = [10u32, 20, 30, 40, 50];
         let kinds = [SYM_EXTERNAL, SYM_DUMMY, SYM_SLACK, SYM_ERROR, SYM_SLACK];
-        let degs = [0usize, 0, 5, 2, 2];
         assert_eq!(first_pivotable_sym(&syms, &kinds), 30);
-        assert_eq!(select_min_degree_pivotable(&syms, &kinds, &degs), 50); // tie deg=2 -> index 4 > index 3
         assert_eq!(first_pivotable_sym(&[1, 2], &[SYM_EXTERNAL, SYM_DUMMY]), INVALID_SYM);
-        assert_eq!(select_min_degree_pivotable(&[1, 2], &[SYM_EXTERNAL, SYM_DUMMY], &[0, 0]), INVALID_SYM);
 
         // next_pow2_cap minimality & clamp
         for &n in &[0usize, 1, 15, 16, 17, 31, 32, 33, 65535, 65536, 65537, MAX_HASH_CAP - 1, MAX_HASH_CAP, MAX_HASH_CAP + 1, usize::MAX] {

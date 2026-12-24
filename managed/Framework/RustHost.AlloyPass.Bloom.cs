@@ -1,10 +1,11 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using CX.Rhi;
 
 namespace CX.Framework;
 
-/// <summary>One frame's bloom inputs, matching <c>cx_alloy::bloom::BloomFrame</c> (56 bytes; checked against
+/// <summary>One frame's bloom inputs, matching <c>cx_alloy::bloom::BloomFrame</c> (88 bytes; checked against
 /// <c>cxrs_alloy_bloom_abi_size</c> by <c>PostChainVk.SelfCheck</c>).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyBloomFrame
@@ -18,6 +19,12 @@ internal struct RustAlloyBloomFrame
     public float Exposure;
     public uint Seq;
     public uint StandIn2D, StandIn3D;
+    /// <summary>The engine block staged this frame, for an override of a fragment stage that reads it; a null buffer for
+    /// none.</summary>
+    public BufferBinding Engine;
+    /// <summary>The frame's <c>CxImpulses</c> block; 0 for none.</summary>
+    public uint Impulses;
+    private uint _p3;
 }
 
 /// <summary>The bloom levels' image ids, one per level.</summary>

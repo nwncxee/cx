@@ -459,12 +459,14 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
             sdl::SDL_MOUSEBUTTONUP => {
                 mod_on_button(sdl::raw_mods(), kb_mode);
                 let btn = unsafe { raw.button() };
-                if crate::services::ui::native_panels::on_sdl_mouse_up(btn) {
-                    return 0;
-                }
-                if let Some(cb) = unsafe { crate::services::read_trampoline::<MouseUpCb>(&CB_MOUSE_UP) }
-                    && unsafe { cb(btn, raw.mouse_x(), raw.mouse_y()) } != 0
-                {
+                let panel_dropped = crate::services::ui::native_panels::on_sdl_mouse_up(btn);
+                // The release that drops a stock panel is told too: its press was, and a button the managed side
+                // still counts as held keeps hover and focus off every window until the next click.
+                let taken = match unsafe { crate::services::read_trampoline::<MouseUpCb>(&CB_MOUSE_UP) } {
+                    Some(cb) => unsafe { cb(btn, raw.mouse_x(), raw.mouse_y()) != 0 },
+                    None => false,
+                };
+                if panel_dropped || taken {
                     return 0;
                 }
             }

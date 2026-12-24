@@ -66,6 +66,17 @@ internal static unsafe partial class SmaaStage
         return true;
     }
 
+    /// <summary>Can this preset's edge and weight passes draw this frame: 0, or why not (<see cref="PostStack.SlotReady"/>)? A
+    /// refusal that stands sits the stage out on this device (said once).</summary>
+    internal static int PassesReady(VkBackend vk, CommandList cl, ExtenderLog log)
+    {
+        int l = Post.Smaa.V;
+        int why = PostStack.SlotReady(vk, cl, (byte)(RustHost.StackSmaaEdge + l), Format.Rgba8, log);
+        if (why == 0) why = PostStack.SlotReady(vk, cl, (byte)(RustHost.StackSmaaWeight + l), Format.Rgba8, log);
+        if (why == RustHost.SkipStands) Fail(_vk, log, $"a SMAA {PresetName(l)} pass's pipeline was REFUSED (logged above)");
+        return why;
+    }
+
     /// <summary>Edges of <paramref name="src"/> (predicated against <paramref name="depth"/>), then the weights off them, ahead
     /// of the blend stage's draw. False when either did not draw: the blend then has no weights of this frame's to read,
     /// and a pass refused for good sits the stage out from the next frame on (said once).</summary>

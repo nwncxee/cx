@@ -634,18 +634,30 @@ pub const fn map_overlay_precedence(has_exact: bool, has_global: bool) -> u8 {
     }
 }
 
-/// Validate a `map.marker.<id>` identifier (`1..=64` bytes, not all whitespace).
+/// Validate a `map.marker.<id>` identifier: `1..=64` UTF-16 characters, as a server counts them, not all whitespace.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         (id@.len() == 0 || id@.len() > MAP_MAX_ID_LEN) ==> !r,
         r ==> (1 <= id@.len() <= MAP_MAX_ID_LEN),
 ))]
-pub fn map_marker_id_valid(id: &[u8]) -> bool {
+pub fn map_marker_id_valid(id: &[u16]) -> bool {
     if id.is_empty() || id.len() > MAP_MAX_ID_LEN {
         return false;
     }
-    let (lo, hi) = trim_ascii_bounds(id);
-    lo < hi
+    let mut i: usize = 0;
+    while i < id.len() {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([i <= id.len(), 1 <= id.len() <= MAP_MAX_ID_LEN]);
+            verus_builtin::decreases(id.len() - i);
+        });
+        let u = id[i];
+        if u >= 0x80 || !is_ascii_ws(u as u8) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Marker capacity gate (`MAP_MAX_MARKERS = 128`).
@@ -2495,9 +2507,12 @@ mod tests {
         assert_eq!(map_overlay_precedence(false, true), OVERLAY_GLOBAL);
         assert_eq!(map_overlay_precedence(false, false), OVERLAY_NONE);
 
-        assert!(map_marker_id_valid(b"boss1"));
-        assert!(!map_marker_id_valid(b"   "));
-        assert!(!map_marker_id_valid(&[b'a'; 65]));
+        assert!(map_marker_id_valid(&[b'b' as u16, b' ' as u16]));
+        assert!(!map_marker_id_valid(&[]));
+        assert!(!map_marker_id_valid(&[b' ' as u16; 3]));
+        // 64 Cyrillic letters: 128 bytes of UTF-8, still 64 characters.
+        assert!(map_marker_id_valid(&[0x0416; 64]));
+        assert!(!map_marker_id_valid(&[b'a' as u16; 65]));
         assert!(map_can_insert_marker(false, 127));
         assert!(!map_can_insert_marker(false, 128));
         assert!(map_can_insert_marker(true, 128));

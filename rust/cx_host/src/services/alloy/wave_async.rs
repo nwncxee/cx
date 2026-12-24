@@ -58,6 +58,8 @@ struct WaveAsyncState {
     index: BTreeMap<(u64, u64), usize>,
     slots: Vec<CacheSlot>,
     free_slots: Vec<usize>,
+    /// Buffers no entry holds any more, freed by `with_state` once the lock is released.
+    dropped: Vec<Vec<u8>>,
     lru_head: usize,
     lru_tail: usize,
     urgent_q: VecDeque<WaveQueuedJob>,
@@ -83,6 +85,7 @@ impl WaveAsyncState {
             index: BTreeMap::new(),
             slots: Vec::new(),
             free_slots: Vec::new(),
+            dropped: Vec::new(),
             lru_head: NONE,
             lru_tail: NONE,
             urgent_q: VecDeque::new(),
@@ -177,7 +180,7 @@ impl WaveAsyncState {
             let vbytes = self.slots[victim].pcm.len() as u64;
             self.cached_bytes = wave_lru_remove_safe(self.cached_bytes, vbytes);
             let vkey = self.slots[victim].key;
-            self.slots[victim].pcm = Vec::new();
+            self.dropped.push(core::mem::take(&mut self.slots[victim].pcm));
             self.slots[victim].occupied = false;
             self.index.remove(&vkey);
             self.free_slots.push(victim);
@@ -187,7 +190,11 @@ impl WaveAsyncState {
 
     fn clear_cache(&mut self) {
         self.index.clear();
-        self.slots.clear();
+        for slot in self.slots.drain(..) {
+            if !slot.pcm.is_empty() {
+                self.dropped.push(slot.pcm);
+            }
+        }
         self.free_slots.clear();
         self.lru_head = NONE;
         self.lru_tail = NONE;
@@ -217,20 +224,24 @@ impl WaveAsyncState {
         let len = pcm.len() as u64;
         if !wave_lru_can_admit(len) || len > self.max_cache_bytes {
             self.mark_plain(key, generation);
+            self.dropped.push(pcm);
             return false;
         }
         if generation != self.generation {
+            self.dropped.push(pcm);
             return false;
         }
         if let Some(&idx) = self.index.get(&key) {
             if self.slots[idx].kind == WAVE_ENTRY_DECODED {
                 self.lru_touch(idx);
+                self.dropped.push(pcm);
                 return true;
             }
         }
         self.evict_for(len);
         let Some(next_cached) = wave_lru_insert_safe(self.cached_bytes, len, self.max_cache_bytes)
         else {
+            self.dropped.push(pcm);
             return false;
         };
         let idx = if let Some(&existing) = self.index.get(&key) {
@@ -283,6 +294,17 @@ fn state_lock() -> &'static SpinMutex<WaveAsyncState> {
     STATE.get_or_init(|| SpinMutex::new(WaveAsyncState::new()))
 }
 
+/// Run `f` on the state, then free the waves it let go of with the lock released: the game thread spins on this
+/// lock in its sound hooks, and giving a decoded wave's memory back takes milliseconds.
+fn with_state<R>(f: impl FnOnce(&mut WaveAsyncState) -> R) -> R {
+    let mut st = state_lock().lock();
+    let out = f(&mut st);
+    let dropped = core::mem::take(&mut st.dropped);
+    drop(st);
+    drop(dropped);
+    out
+}
+
 /// Pure-Rust `RustService` backing `CX.Alloy.WaveAsync`.
 pub struct WaveAsyncRustService;
 
@@ -313,29 +335,32 @@ pub fn wave_async_is_armed() -> bool {
 /// whenever the edge changes. Returns the current generation.
 #[inline]
 pub fn wave_async_sync_edge(edge: i64) -> i32 {
-    let mut st = state_lock().lock();
-    if st.edge != edge {
-        st.clear_cache();
-        st.edge = edge;
-    }
-    st.generation
+    with_state(|st| {
+        if st.edge != edge {
+            st.clear_cache();
+            st.edge = edge;
+        }
+        st.generation
+    })
 }
 
 /// Drop cached PCM waves on a module transition and record the new content edge.
 #[inline]
 pub fn wave_async_module_edge(edge: i64) -> i32 {
-    let mut st = state_lock().lock();
-    st.clear_cache();
-    st.edge = edge;
-    st.generation
+    with_state(|st| {
+        st.clear_cache();
+        st.edge = edge;
+        st.generation
+    })
 }
 
 /// Clear cache entries & queues and bump generation without altering `edge`. Returns new `gen`.
 #[inline]
 pub fn wave_async_clear_cache() -> i32 {
-    let mut st = state_lock().lock();
-    st.clear_cache();
-    st.generation
+    with_state(|st| {
+        st.clear_cache();
+        st.generation
+    })
 }
 
 /// Current generation stamp.
@@ -519,8 +544,9 @@ pub fn wave_async_store_decoded(
     generation: i32,
     from_sync: bool,
 ) -> bool {
-    let mut st = state_lock().lock();
-    st.store_decoded((key_lo, key_hi), pcm.to_vec(), generation, from_sync)
+    // Copied before the lock is taken, for the same reason `with_state` frees after it is released.
+    let pcm = pcm.to_vec();
+    with_state(|st| st.store_decoded((key_lo, key_hi), pcm, generation, from_sync))
 }
 
 /// Hot-path O(1) cache lookup: touches LRU and returns cached PCM byte length (`0` on miss).

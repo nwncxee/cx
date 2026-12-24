@@ -509,9 +509,10 @@ pub(crate) fn under_hold(b: &Backend) -> bool {
 }
 
 /// Logs once per list name that `name` was submitted while the frame was still being recorded.
-/// `execute` calls it for a graphics submit while [`FrameHold::is_open`].
+/// `execute` calls it for a graphics submit while [`FrameHold::is_open`]. The frame's own list, held for the present,
+/// goes out under the hold that rides it, and is not one.
 pub(crate) fn note_mid_frame_submit(b: &mut Backend, name: &str) {
-    if !b.dev.sync.hold.is_open() {
+    if !b.dev.sync.hold.is_open() || b.dev.sync.rides_held {
         return;
     }
     let h = cx_core::graphics::vk::backend::vk_fnv1a_64_trim_nul(name.as_bytes()).hash;
