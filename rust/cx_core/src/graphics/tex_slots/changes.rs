@@ -55,13 +55,9 @@ impl CoverageChanges {
 impl TexSlots {
     /// Slot `i`'s class may differ. The columns were written before.
     pub(super) fn note_coverage(&mut self, i: usize) {
-        self.move_coverage_serial();
-        self.book.coverage.note(i);
-    }
-
-    pub(super) fn move_coverage_serial(&self) {
         let s = &self.lent.head.coverage_serial;
         s.store(s.get().wrapping_add(1), Ordering::Release);
+        self.book.coverage.note(i);
     }
 
     /// The listed slots, up to `out`'s length, or -1 for all of them; either way the list starts over.

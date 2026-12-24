@@ -13,13 +13,13 @@
 # ms. Lists past 16 are cut to their first three, their last and a digest: the first 8 hex digits of a SHA-256. `-` is nothing.
 #
 # Recorded as it is today, right or not:
-#   coverage: a worker that reads a .txi's words moves the coverage serial and names no slot
 #   recycled: after its 4095th generation a slot starts over, and the oldest handle to it is good again
 #
 # Changed on purpose since:
 #   loss: the queues go with the device. Every slot in use is queued again then, so a job on its way was read, decoded and uploaded
 #         twice; now it is dropped, wherever it is, and each slot loads once
 #   busy: a wait that ends late looks whose slot it is before it clears a flag, so the slot's next tenant keeps its panel's turn
+#   coverage: a worker that reads a .txi's words names the slot, so only that texture's recipes are looked at again
 #
 # Not here: the reading and decoding of files, what the upload does with a texture, ripples, real threads, how long a search of the
 # index takes, log lines, and what a draw makes of an answer. Other suites and the GPU goldens hold those.
@@ -672,7 +672,7 @@ books	masks: nothing more	live 4 high 6 idle -1..-1 bytes 192+0 peak 256 over 0 
 answers	coverage: three cut-outs land	orc_a: 3 from 1.0 to 3.0, takes fast 1.0 fast 2.0 fast 3.0, uploads 1 for 1.0, uploads 2 for 2.0, uploads 3 for 3.0, takes nothing, True False 1 2 3, again False
 slots	coverage: three cut-outs land	1.0 Resident "orc_a000" Auto>Plain refs 1 pend 0 rev 0 bytes 65536 name 1 h1 Cutout 90/3 mean 0.125 from 2:2033:1; 2.0 Resident "orc_a001" Auto>Plain refs 1 pend 0 rev 0 bytes 65536 name 2 h2 Cutout 90/3 mean 0.125 from 2:2033:1; 3.0 Resident "orc_a002" Auto>Plain refs 1 pend 0 rev 0 bytes 65536 name 3 h3 Cutout 90/3 mean 0.125 from 2:2033:1
 books	coverage: three cut-outs land	live 3 high 4 idle -1..-1 bytes 196608+0 peak 196608 over 0 evicted models 0; acquires 3; uploads 3; mints 3; table serial 9; coverage serial 3
-answers	coverage: a worker reads a .txi's words	orc_t=4.0, takes fast 4.0, noted False False nothing, additive True, decal True
+answers	coverage: a worker reads a .txi's words	orc_t=4.0, takes fast 4.0, noted True False 4, additive True, decal True
 slots	coverage: a worker reads a .txi's words	4.0 Loading "orc_t" Auto>Plain refs 1 pend 2 rev 0 bytes 0 blend 1 decal from 2:2033:1
 books	coverage: a worker reads a .txi's words	live 4 high 5 idle -1..-1 bytes 196608+0 peak 196608 over 0 evicted models 0; fast out 4.0r0; pending 0+1+0; out bytes 0+65536+0; acquires 1; table serial 3; coverage serial 1
 answers	coverage: and it lands	uploads 4 for 4.0, env True, bumpy False, graded False

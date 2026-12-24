@@ -319,7 +319,7 @@ impl TexSlots {
     pub fn worker_txi(&mut self, i: usize, sampler: Sampler, blend: u8, decal: bool) {
         self.txi_sampler(i, sampler);
         if self.write_material(i, blend, decal) {
-            self.move_coverage_serial();
+            self.note_coverage(i);
             self.book.table.bump_serial();
             self.settle();
         }

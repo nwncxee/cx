@@ -126,6 +126,19 @@ fn a_wait_that_ends_late_leaves_the_next_tenants_alone() {
 }
 
 #[test]
+fn a_workers_txi_names_the_slot_it_changed() {
+    let mut t = TexSlots::new();
+    take(&mut t, "a");
+    let mut out = [0; 4];
+    t.take_coverage(&mut out);
+    let serial = t.lent().head.coverage_serial.get();
+    t.worker_txi(1, Sampler(4), 1, false);
+    assert_eq!((t.take_coverage(&mut out), out[0], t.lent().head.coverage_serial.get()), (1, 1, serial + 1));
+    t.worker_txi(1, Sampler(4), 1, false);
+    assert_eq!((t.take_coverage(&mut out), t.lent().head.coverage_serial.get()), (0, serial + 1), "the same words change nothing");
+}
+
+#[test]
 fn a_wish_waits_for_a_referenced_image() {
     let mut t = TexSlots::new();
     let a = take(&mut t, "a");
