@@ -87,4 +87,55 @@ internal static unsafe partial class TexRegistry
             }
         }
     }
+
+    [DllImport("cxrs")] private static extern nint cxrs_work_set_aside();
+    [DllImport("cxrs")] private static extern void cxrs_work_put_back(nint had);
+    [DllImport("cxrs")] private static extern int cxrs_work_listed(WorkList which, WorkSeen* o, int cap);
+    [DllImport("cxrs")] private static extern void cxrs_work_flow(WorkFlow* o);
+
+    /// <summary>The work queues, as <c>TexWork::listed</c> numbers them.</summary>
+    private enum WorkList { InUrgent, InFast, In, OutUrgent, OutFast, Out, Moving, Waiting, Landed, Reminted }
+
+    /// <summary>An entry of a work queue: <see cref="Name"/> is a result's image or a moving upload's tag.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WorkSeen
+    {
+        public TexId Id;
+        public uint Revision, Name;
+        /// <summary>1 failed, 2 preview.</summary>
+        public int What;
+    }
+
+    /// <summary>What the lanes add up to, the urgent one first.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WorkFlow
+    {
+        public long OutUrgent, OutFast, Out;
+        public int PendingUrgent, PendingFast, Pending, YieldedUrgent, YieldedFast, Yielded;
+    }
+
+    private static WorkSeen[] Queued(WorkList which)
+    {
+        lock (_gate)
+        {
+            var all = new WorkSeen[cxrs_work_listed(which, null, 0)];
+            fixed (WorkSeen* p = all) _ = cxrs_work_listed(which, p, all.Length);
+            return all;
+        }
+    }
+
+    private static WorkFlow Flow()
+    {
+        WorkFlow f;
+        lock (_gate) cxrs_work_flow(&f);
+        return f;
+    }
+
+    /// <summary>The work queues put aside and empty ones in their place, until disposed.</summary>
+    private sealed class WorkAside : IDisposable
+    {
+        private readonly nint _had;
+        public WorkAside() { lock (_gate) _had = cxrs_work_set_aside(); }
+        public void Dispose() { lock (_gate) cxrs_work_put_back(_had); }
+    }
 }

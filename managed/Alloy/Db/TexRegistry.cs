@@ -229,7 +229,7 @@ internal static unsafe partial class TexRegistry
             {
                 if (NameAt(i) is not string name || _detached[i] || !_resetNames.Contains(name)) continue;
                 SlotReset did = cxrs_slots_reset(i);
-                if (did == SlotReset.Queue) lock (_gate) _waiting.Enqueue(i);
+                if (did == SlotReset.Queue) Waits(i);
                 reloaded |= did is SlotReset.Reloads or SlotReset.Queue;
             }
             SweepLocked();

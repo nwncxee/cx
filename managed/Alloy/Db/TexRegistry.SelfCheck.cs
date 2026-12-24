@@ -589,7 +589,7 @@ internal static unsafe partial class TexRegistry
         Land(idleCell, 11, 64);
         Land(alias, 12, 64);
         Release(idleCell);
-        var waiting = _waiting.ToArray();
+        using var aside = new WorkAside();
         long resident = _h->ResidentBytes, idle = _h->IdleBytes;
         uint oldRevision = _revision[floor.Index];
         var late = new Landed(floor, oldRevision, 40, 41, 64, TexCoverage.Opaque, null, false, null);
@@ -602,7 +602,7 @@ internal static unsafe partial class TexRegistry
                      "the idle atlas cell or its bytes survived the source reset");
         check.Expect(TryResident(alias, out uint other, out _) && other == 12,
                      "a different source lost its image in the same reset");
-        check.Expect(_waiting.Count == waiting.Length + 1, "repeated resets queued more than one reload");
+        check.Expect(Queued(WorkList.Waiting).Length == 1, "repeated resets queued more than one reload");
         FileArrival(late);
         FileArrival(late with { Why = "obsolete failure", Name = 0, Handle = 0 });
         check.Expect(StateOf(floor) == TexState.Loading && !TryDrawable(floor, out _, out _)
@@ -617,8 +617,6 @@ internal static unsafe partial class TexRegistry
         FileArrival(late with { Revision = _revision[floor.Index], Why = "missing replacement", Name = 0, Handle = 0 });
         check.Expect(!Valid(floor) && _h->IdleHead != floor.Index && _h->IdleTail != floor.Index,
                      "a failed reload left an unreferenced texture in the idle list");
-        _waiting.Clear();
-        foreach (int slot in waiting) _waiting.Enqueue(slot);
         if (Valid(floor)) Retire(floor.Index);
         Retire(alias.Index);
         if (Valid(idleCell)) Retire(idleCell.Index);
@@ -631,9 +629,7 @@ internal static unsafe partial class TexRegistry
     private static bool DeviceLossCheck(ExtenderLog log)
     {
         var check = new Checker(log, "TexRegistry.DeviceLoss.SelfCheck");
-        int[] waiting = _waiting.ToArray();
-        Landed[] landed;
-        lock (_gate) landed = _landed.ToArray();
+        using var aside = new WorkAside();
         TexId full = Insert("cx_loss_full", TexKind.Plain), tail = Insert("cx_loss_tail", TexKind.Plain), missing = Insert("cx_loss_miss", TexKind.Plain);
         uint revision = _revision[full.Index];
         var dead = new Landed(full, revision, 40, 41, 64, TexCoverage.Opaque, null, false, null);
@@ -644,16 +640,13 @@ internal static unsafe partial class TexRegistry
         FileLanded();
         foreach (TexId id in (ReadOnlySpan<TexId>)[full, tail, missing])
             check.Expect(StateOf(id) == TexState.Loading && !TryDrawable(id, out _, out _) && _name[id.Index] == 0
-                         && _pend[id.Index] == PendWaiting && _waiting.Contains(id.Index),
+                         && _pend[id.Index] == PendWaiting && Array.Exists(Queued(WorkList.Waiting), w => w.Id == id),
                          $"\"{NameAt(id.Index)}\" took a result of the lost device ({StateOf(id)}, name {_name[id.Index]}) or lost its reload");
         Publish(dead with { Revision = _revision[full.Index], Name = 50, Handle = 51 });
         FileLanded();
         check.Expect(TryResident(full, out uint name, out ulong handle) && name == 50 && handle == 51,
                      $"the next device's upload did not land after the loss (name {name}, handle {handle})");
         foreach (TexId id in (ReadOnlySpan<TexId>)[full, tail, missing]) if (Valid(id)) Retire(id.Index);
-        _waiting.Clear();
-        foreach (int slot in waiting) _waiting.Enqueue(slot);
-        lock (_gate) { _landed.Clear(); foreach (Landed l in landed) _landed.Enqueue(l); }
         log.Info(check.Ok ? "TexRegistry.DeviceLoss.SelfCheck: passed" : "TexRegistry.DeviceLoss.SelfCheck: FAILED");
         return check.Ok;
     }
@@ -664,7 +657,7 @@ internal static unsafe partial class TexRegistry
     {
         var check = new Checker(log, "TexRegistry.SamplerOverride.SelfCheck");
         const string source = "cx_reset_sampler";
-        var waiting = _waiting.ToArray();
+        using var aside = new WorkAside();
         TexId t = Insert(source, TexKind.Auto);
         int i = t.Index;
         Land(t, 50, 64);
@@ -691,8 +684,6 @@ internal static unsafe partial class TexRegistry
                      "a sampler copy of an idle slot was drawn, or its copy leaked");
 
         if (Valid(t)) Retire(i);
-        _waiting.Clear();
-        foreach (int w in waiting) _waiting.Enqueue(w);
         log.Info(check.Ok ? "TexRegistry.SamplerOverride.SelfCheck: passed" : "TexRegistry.SamplerOverride.SelfCheck: FAILED");
         return check.Ok;
     }
@@ -767,7 +758,7 @@ internal static unsafe partial class TexRegistry
         var check = new Checker(log, "TexRegistry.BusyRetryAndWorkerTxi.SelfCheck");
         Clock stepped = Clock.Stepped();
         Clock wasClk = UseRetryClock(stepped);
-        var savedWaiting = _waiting.ToArray();
+        using var aside = new WorkAside();
         long savedUrgPromos = _h->Promotions;
         TexId t = Insert("cx_busy_retry", TexKind.Plain);
         TexId permFail = Insert("cx_busy_perm_fail", TexKind.Plain);
@@ -839,8 +830,6 @@ internal static unsafe partial class TexRegistry
         finally
         {
             _h->Promotions = savedUrgPromos;
-            _waiting.Clear();
-            foreach (int w in savedWaiting) _waiting.Enqueue(w);
             if (Valid(t)) Retire(i);
             if (Valid(permFail)) Retire(permFail.Index);
             UseRetryClock(wasClk);
@@ -874,11 +863,10 @@ internal static unsafe partial class TexRegistry
         "DXT1"u8.CopyTo(dds128.AsSpan(84));
 
         StandInRead? savedRes = ResourceStandIn;
-        Func<Job, (uint Name, ulong Handle, string? Why)>? savedUp = _urg.SyncUploadStandIn;
+        Func<Job, (uint Name, ulong Handle, string? Why)>? savedUp = _sync.StandIn;
         long savedSyncLoads = _h->SyncLoads;
         long savedUrgentPromos = _h->Promotions;
-        Landed[] savedLanded;
-        lock (_gate) savedLanded = _landed.ToArray();
+        using var aside = new WorkAside();
 
         TexId syncSlot = default, previewSlot = default, noDevSlot = default, missSlot = default, urgPrevSlot = default;
         int uploadCalls = 0, lastW = 0, lastH = 0, lastLevels = 0;
@@ -896,7 +884,7 @@ internal static unsafe partial class TexRegistry
                     return dds128;
                 return null;
             };
-            _urg.SyncUploadStandIn = j =>
+            _sync.StandIn = j =>
             {
                 uploadCalls++;
                 lastW = j.W; lastH = j.H; lastLevels = j.Levels;
@@ -918,19 +906,17 @@ internal static unsafe partial class TexRegistry
             check.Expect(lastClamp && !lastMip && !_samplerWish[syncSlot.Index],
                          "sync upload did not honor RequestSampler or left a redundant sampler clone wish");
             check.Expect(_pend[syncSlot.Index] == PendNone,
-                         "sync load did not clear PendWaiting so _waiting would skip it");
+                         "sync load did not clear PendWaiting so the queue would skip it");
 
             // 2. Concurrent slow worker job / late arrivals for the already-landed slot are safely discarded.
             uint syncRev = _revision[syncSlot.Index];
             var dupWork = new Job { Slot = syncSlot.Index, Gen = syncSlot.Gen, Revision = syncRev, Resref = "cx_sync_dds" };
             Work(dupWork);
             check.Expect(dupWork.Skipped, "Work() did not short-circuit an already-resident slot before disk I/O");
-            int landedBefore;
-            lock (_gate) landedBefore = _landed.Count;
+            int landedBefore = Queued(WorkList.Landed).Length;
             var lateFailJob = new Job { Slot = syncSlot.Index, Gen = syncSlot.Gen, Revision = syncRev, Why = "late worker busy" };
             Finish(lateFailJob);
-            int landedAfter;
-            lock (_gate) landedAfter = _landed.Count;
+            int landedAfter = Queued(WorkList.Landed).Length;
             check.Expect(landedAfter == landedBefore && StateOf(syncSlot) == TexState.Resident,
                          "Finish() published a late failure for an already-resident slot");
 
@@ -964,7 +950,7 @@ internal static unsafe partial class TexRegistry
                          "missing resource did not fail cleanly without uploading");
 
             // 5. Missing Vulkan device (headless / pre-device) leaves the slot Loading rather than Failed.
-            _urg.SyncUploadStandIn = null;
+            _sync.StandIn = null;
             noDevSlot = Insert("cx_sync_nodev", TexKind.Plain);
             // no log is no device to the mirror: on a box with a card, an earlier golden may have left the real one up
             ExtenderLog? logWas = _log;
@@ -982,21 +968,16 @@ internal static unsafe partial class TexRegistry
             FileArrival(new Landed(urgPrevSlot, urgRev, 0x7300u, 0xC0FF7300u, 0, TexCoverage.Opaque, null, false, null, Preview: true));
             check.Expect(_preview[urgPrevSlot.Index] && _urgentQueued[urgPrevSlot.Index]
                          && _pend[urgPrevSlot.Index] == PendNone,
-                         "preview arrival while urgent job was queued unexpectedly re-offered or dropped _urg.Queued");
+                         "preview arrival while urgent job was queued unexpectedly re-offered or dropped the urgent mark");
         }
         finally
         {
             ResourceStandIn = savedRes;
-            _urg.SyncUploadStandIn = savedUp;
+            _sync.StandIn = savedUp;
             _h->SyncLoads = savedSyncLoads;
             _h->Promotions = savedUrgentPromos;
             foreach (TexId t in (ReadOnlySpan<TexId>)[syncSlot, previewSlot, noDevSlot, missSlot, urgPrevSlot])
                 if (Valid(t)) Retire(t.Index);
-            lock (_gate)
-            {
-                _landed.Clear();
-                foreach (Landed l in savedLanded) _landed.Enqueue(l);
-            }
         }
         log.Info(check.Ok ? "TexRegistry.SyncAndUrgent.SelfCheck: passed" : "TexRegistry.SyncAndUrgent.SelfCheck: FAILED");
         return check.Ok;

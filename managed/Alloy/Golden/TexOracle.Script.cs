@@ -698,11 +698,11 @@ internal static unsafe partial class TexRegistry
             (tga[2], tga[12], tga[14], tga[16], tga[17]) = (2, 4, 4, 32, 8);
             tga.AsSpan(18).Fill(200);
             StandInRead? files = ResourceStandIn;
-            Func<Job, (uint Name, ulong Handle, string? Why)>? upload = _urg.SyncUploadStandIn;
+            Func<Job, (uint Name, ulong Handle, string? Why)>? upload = _sync.StandIn;
             try
             {
                 ResourceStandIn = (string n, ushort t, out string? why) => { why = null; return t == TgaResType && _on.Files.ContainsKey(n) ? tga : null; };
-                _urg.SyncUploadStandIn = j => { uint n = Gpu.Upload(j, out string? why); return (n, Gpu.HandleOf(n), why); };
+                _sync.StandIn = j => { uint n = Gpu.Upload(j, out string? why); return (n, Gpu.HandleOf(n), why); };
                 foreach (string n in (string[])["orc_a", "orc_b", "orc_c"]) _on.Files[n] = new OracleFile { Tail = 4000 };
                 TexId a = Get("orc_a"), b = Get("orc_b"), c = Get("orc_c"), none = Get("orc_none");
                 _on.Take(1);
@@ -724,7 +724,7 @@ internal static unsafe partial class TexRegistry
                 Draws(a, b, c, none);
                 Step("settled");
             }
-            finally { ResourceStandIn = files; _urg.SyncUploadStandIn = upload; }
+            finally { ResourceStandIn = files; _sync.StandIn = upload; }
         }
 
         private void Masks()
