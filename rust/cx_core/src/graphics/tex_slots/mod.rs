@@ -40,7 +40,7 @@ use super::tex_table::{
 pub use self::busy::BusyDue;
 pub use self::flipbook::{FlipbookGrid, FlipbookStep, RippleDue};
 pub use self::life::{Acquired, Arrival, Image, Reset};
-pub use self::refused::{RETRY_FIRST_MS, RETRY_MOST_MS};
+pub use self::refused::{AGAIN_PER_FRAME, RETRY_FIRST_MS, RETRY_MOST_MS};
 pub use self::sampler::{CLAMP, MIPMAP, NEAREST, Sampler, SamplerWish};
 pub use self::source::{Place, WorkerTxi};
 

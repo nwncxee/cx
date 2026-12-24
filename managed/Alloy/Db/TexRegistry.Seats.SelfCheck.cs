@@ -167,13 +167,15 @@ internal static unsafe partial class TexRegistry
             StandInRead? files = ResourceStandIn;
             try
             {
+                // The registry loads both again by itself, so each is counted by its name.
                 int reads = 0;
+                string of = "cx_refused";
                 var tga = new byte[18 + 64];
                 (tga[2], tga[12], tga[14], tga[16], tga[17]) = (2, 4, 4, 32, 8);
-                ResourceStandIn = (string _, ushort type, out string? why) => { why = null; if (type != TgaResType) return null; reads++; return tga; };
+                ResourceStandIn = (string name, ushort type, out string? why) => { why = null; if (type != TgaResType) return null; if (name == of) reads++; return tga; };
                 _sync.StandIn = static _ => (0, 0, "the device has no memory for it");
                 byte[] file = new DecodeScript().Ms(894720068, 16, 16, 5, 5);
-                _stand.Decode = j => { reads++; Decode(j, file); return null; };
+                _stand.Decode = j => { if (j.Resref == of) reads++; Decode(j, file); return null; };
                 on.Files["cx_refused"] = new OracleFile();
                 on.Files["cx_refused_now"] = new OracleFile();
                 TexId id = Acquire("cx_refused"), now = Acquire("cx_refused_now");
@@ -203,6 +205,7 @@ internal static unsafe partial class TexRegistry
                 had = Waits(() => { Release(Acquire("cx_refused")); Read(); }, 3);
                 // Its last refusal is more than a second past, so it is read at once; from there on as after a first one.
                 check.Expect(had == "1 1 2", $"past an area's edge it is read after {had} s");
+                of = "cx_refused_now";
                 RefusedAnew();
                 on.Clock.Step(1000);
                 EnsureResidentSync(now);

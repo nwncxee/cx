@@ -536,7 +536,10 @@ fn a_refused_texture_starts_anew_where_the_next_try_has_a_better_chance() {
             t.reset(1, &mut nobody);
         }),
         ("the device was lost", |t, _| t.context_lost(|_| {})),
-        ("its file is broken", |t, _| t.fail(1, None, &mut nobody)),
+        ("its file was broken, and is another one now", |t, _| {
+            t.fail(1, None, &mut nobody);
+            t.reset(1, &mut nobody);
+        }),
         ("nothing", |_, _| {}),
     ];
     for (why, how) in start {
@@ -581,4 +584,143 @@ fn a_slots_next_tenant_has_not_been_refused() {
     let next = take(&mut t, "b");
     assert_eq!((slot_of(next), t.refused_now()), (1, 0));
     assert_eq!(waits(&mut t, next, &mut now, 1), [1000]);
+}
+
+// ---- textures that come back by themselves ----
+
+/// The ids one frame is to load again, one that takes at most `N`.
+fn again<const N: usize>(t: &mut TexSlots, now: i64) -> Vec<u32> {
+    let mut out = [0; N];
+    let n = t.next_again(now, &mut out);
+    out[..n].to_vec()
+}
+
+#[test]
+fn a_held_refused_texture_is_loaded_again_and_its_records_look_again() {
+    let mut t = TexSlots::new();
+    let id = take(&mut t, "a");
+    let serial = |t: &TexSlots| t.lent().head.invalidate_serial.get();
+    t.fail(1, Some(0), &mut nobody);
+    let settled = serial(&t);
+    assert!(again::<8>(&mut t, 999).is_empty());
+    assert_eq!(again::<8>(&mut t, 1000), [id]);
+    t.set_pend(1, PEND_FLIGHT);
+    assert!(again::<8>(&mut t, 5000).is_empty(), "loaded twice at once");
+    assert_eq!((t.lent().state[1].get(), t.comes_back(id), serial(&t)), (STATE_FAILED, true, settled), "nobody sees the try");
+    // refused once more: twice the wait
+    assert_eq!(t.arrive(id, 0, 0, 0, true, false), Arrival::File);
+    t.fail(1, Some(5000), &mut nobody);
+    assert!(again::<8>(&mut t, 6999).is_empty());
+    assert_eq!(again::<8>(&mut t, 7000), [id]);
+    assert_eq!(t.arrive(id, 0, 30, 1030, false, false), Arrival::File);
+    t.land(id, &image(30), &mut nobody);
+    assert!(again::<8>(&mut t, 7016).is_empty() && serial(&t) != settled, "the records that drew the stand-in keep it");
+    assert!(again::<8>(&mut t, 1_000_000).is_empty() && !t.comes_back(id));
+}
+
+#[test]
+fn a_texture_that_failed_for_good_is_never_loaded_again() {
+    let mut t = TexSlots::new();
+    let (bad, was_refused) = (take(&mut t, "bad"), take(&mut t, "gone"));
+    t.fail(1, None, &mut nobody);
+    t.fail(2, Some(0), &mut nobody);
+    assert_eq!(again::<8>(&mut t, 1000), [was_refused]);
+    // The file went while it waited: the answer to the second load is the last word.
+    assert_eq!(t.arrive(was_refused, 0, 0, 0, true, false), Arrival::File);
+    t.fail(2, None, &mut nobody);
+    for now in 0..200 {
+        assert!(again::<8>(&mut t, 2000 + now * 1000).is_empty());
+    }
+    assert!(!t.comes_back(bad) && !t.comes_back(was_refused) && !t.promote(bad, 1 << 40) && !t.promote(was_refused, 1 << 40));
+}
+
+#[test]
+fn a_late_failure_of_a_load_nobody_waits_for_lengthens_no_wait() {
+    let mut t = TexSlots::new();
+    let id = take(&mut t, "a");
+    t.fail(1, Some(0), &mut nobody);
+    assert_eq!(t.arrive(id, 0, 0, 0, true, false), Arrival::Stale);
+    t.fail(1, Some(900), &mut nobody);
+    assert_eq!(again::<8>(&mut t, 1000), [id]);
+}
+
+#[test]
+fn many_refused_at_once_are_loaded_again_a_few_a_frame_and_none_is_passed_over() {
+    let mut t = TexSlots::new();
+    let ids: Vec<u32> = (0..100).map(|k| take(&mut t, &alloc::format!("t{k}"))).collect();
+    for k in 1..=100 {
+        t.fail(k, Some(0), &mut nobody);
+    }
+    let mut asked = alloc::vec![0; 101];
+    for frame in 0..200 {
+        // each is refused again at once, so the first are due again before the last had their turn
+        let now = 1000 + frame * 200;
+        let ids = again::<4>(&mut t, now);
+        assert!(ids.len() <= 4);
+        for id in ids {
+            asked[slot_of(id)] += 1;
+            t.fail(slot_of(id), Some(now), &mut nobody);
+            t.refused_anew();
+        }
+    }
+    let (least, most) = (asked[1..].iter().min().unwrap(), asked[1..].iter().max().unwrap());
+    assert!(ids.len() == 100 && *least >= 7 && most - least <= 1, "between {least} and {most} times");
+}
+
+#[test]
+fn a_load_that_is_lost_is_made_again() {
+    let mut t = TexSlots::new();
+    let id = take(&mut t, "a");
+    t.fail(1, Some(0), &mut nobody);
+    assert_eq!(again::<8>(&mut t, 1000), [id]);
+    assert!(again::<8>(&mut t, 1999).is_empty());
+    assert_eq!(again::<8>(&mut t, 2000), [id], "the caller could not take it");
+}
+
+#[test]
+fn a_panel_hurries_a_texture_that_is_loaded_again_but_ends_no_wait() {
+    let mut t = TexSlots::new();
+    let id = take(&mut t, "a");
+    t.fail(1, Some(0), &mut nobody);
+    assert!(!t.promote(id, 999));
+    assert_eq!(again::<8>(&mut t, 1000), [id]);
+    t.set_pend(1, PEND_FLIGHT);
+    assert!(t.promote(id, 1001) && !t.promote(id, 1002), "hurried, once");
+    assert!(again::<8>(&mut t, 9000).is_empty());
+    assert_eq!(t.lent().state[1].get(), STATE_FAILED);
+}
+
+#[test]
+fn a_caster_hears_of_a_failure_once_and_of_the_image_that_comes_after_all() {
+    let mut t = TexSlots::new();
+    let id = take(&mut t, "leaf");
+    let landed = |t: &TexSlots| {
+        let was = t.lent().head.mask_landed.get();
+        t.lent().head.mask_landed.set(0);
+        was
+    };
+    t.lent().mask_watch[1].set(1);
+    t.lent().stream_watch[1].set(1);
+    t.fail(1, Some(0), &mut nobody);
+    assert_eq!(landed(&t), 1);
+    assert_eq!(again::<8>(&mut t, 1000), [id]);
+    t.fail(1, Some(1000), &mut nobody);
+    assert_eq!(landed(&t), 0, "each try has every shadow drawn anew");
+    t.land(id, &Image { coverage: COV_CUTOUT, ..image(30) }, &mut nobody);
+    let mut out = [0; 4];
+    assert_eq!((landed(&t), t.take_stream(&mut out), out[0]), (1, 1, id));
+}
+
+#[test]
+fn a_table_of_waiting_textures_costs_a_frame_nothing_until_one_is_due() {
+    let mut t = TexSlots::new();
+    for k in 0..40 {
+        take(&mut t, &alloc::format!("t{k}"));
+        t.fail(k + 1, Some(0), &mut nobody);
+    }
+    let at = t.book.refused.at;
+    for now in 0..1000 {
+        assert!(again::<8>(&mut t, now).is_empty());
+    }
+    assert_eq!(t.book.refused.at, at, "a frame with nothing due walks the list");
 }

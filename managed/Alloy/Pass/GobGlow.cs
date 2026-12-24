@@ -216,7 +216,7 @@ internal static unsafe partial class GobGlow
         return TexRegistry.TryDrawable(s.Tex, out uint name, out _) ? name : 0u;
     }
 
-    private static bool NeverDraws(GobGlowState s) => s.TexName.Length == 0 || TexRegistry.StateOf(s.Tex) == TexState.Failed;
+    private static bool NeverDraws(GobGlowState s) => s.TexName.Length == 0 || TexRegistry.GaveUp(s.Tex);
 
     /// <summary>Off-device: the pulse range and the quad geometry, which fail silently on screen (a glow in the wrong
     /// place, or none). Oracle: hand-worked boxes under known transforms.</summary>

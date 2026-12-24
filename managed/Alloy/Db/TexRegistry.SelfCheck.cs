@@ -789,23 +789,30 @@ internal static unsafe partial class TexRegistry
             check.Expect(StateOf(t) == TexState.Failed && _view.Attempts[i] == 0 && !_busy[i],
                          "exhausted busy retries should transition to Failed (retryable)");
 
-            // Already-mounted GUI portraits never re-Acquire: PromoteUrgent must respect RetryMs, then resurrect
-            // the held retryable Failed slot back to Loading (preserving refs) instead of staying invisible forever.
+            // Already-mounted GUI portraits never re-Acquire: PromoteUrgent must respect RetryMs, then load the held
+            // retryable Failed slot ahead of the world's; it reads as Failed, so the panel keeps its stand-in meanwhile.
+            // Nothing can be located here, so what a promotion decides is asked for itself.
+            bool Hurries(TexId id)
+            {
+                bool yes = cxrs_slots_promote(id.Value, stepped.NowMs) != 0;
+                cxrs_slots_urgent_done(id.Index);
+                return yes;
+            }
             int refsBefore = _refs[i];
             PromoteUrgent(t);
-            check.Expect(StateOf(t) == TexState.Failed,
+            check.Expect(StateOf(t) == TexState.Failed && !Hurries(t),
                          "PromoteUrgent resurrected a retryable Failed slot before RetryMs elapsed");
             stepped.Step(RetryMs);
             PromoteUrgent(t);
-            check.Expect(StateOf(t) == TexState.Loading && _refs[i] == refsBefore,
-                         $"PromoteUrgent did not resurrect a held retryable Failed GUI slot after RetryMs (state={StateOf(t)}, refs={_refs[i]}/{refsBefore})");
+            check.Expect(StateOf(t) == TexState.Failed && !GaveUp(t) && Hurries(t) && _refs[i] == refsBefore,
+                         $"PromoteUrgent does not load a held retryable Failed GUI slot after RetryMs (state={StateOf(t)}, refs={_refs[i]}/{refsBefore})");
 
             // Non-retryable Failed slot (genuine missing resource) stays Failed even after RetryMs.
             LoadFailedOnce("cx_busy_perm_fail");
             Fail(permFail.Index, "genuine missing resource", retry: false);
             stepped.Step(RetryMs * 2);
             PromoteUrgent(permFail);
-            check.Expect(StateOf(permFail) == TexState.Failed,
+            check.Expect(StateOf(permFail) == TexState.Failed && !Hurries(permFail),
                          "PromoteUrgent resurrected a non-retryable permanently Failed slot");
 
             // Stale worker .txi parse after an override reset must not overwrite the new revision's sampler/material.

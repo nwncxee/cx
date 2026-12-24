@@ -348,17 +348,6 @@ impl TexSlots {
         s.mean_ok[i].set(u8::from(mean.is_some()));
     }
 
-    /// A held slot whose upload was refused loads again once its wait is over.
-    pub fn retry_failed(&mut self, id: u32, now_ms: i64) -> bool {
-        if self.book.table.retry_failed(id, now_ms) == 0 {
-            return false;
-        }
-        self.publish(slot_of(id));
-        self.invalidate();
-        self.settle();
-        true
-    }
-
     /// A visible panel wants this one first. True when the caller is to offer it the urgent way; a load that waits for
     /// a busy store goes that way when its wait is over.
     pub fn promote(&mut self, id: u32, now_ms: i64) -> bool {
@@ -366,11 +355,7 @@ impl TexSlots {
         if !self.valid(id) || self.landed(i) {
             return false;
         }
-        let state = self.book.table.state[i];
-        if state != STATE_LOADING && (state != STATE_FAILED || !self.retry_failed(id, now_ms)) {
-            return false;
-        }
-        if self.lent.urgent[i].get() != 0 {
+        if self.lent.urgent[i].get() != 0 || self.book.table.state[i] != STATE_LOADING && !self.retry_failed(id, now_ms) {
             return false;
         }
         if self.lent.busy[i].get() != 0 {
@@ -395,7 +380,7 @@ impl TexSlots {
         if current {
             self.publish(i);
         }
-        if !current || self.landed(i) || failed && self.book.table.state[i] == STATE_FAILED {
+        if !current || self.landed(i) || failed && self.settled(i) {
             self.discard(name, handle);
             self.settle();
             return Arrival::Stale;
@@ -405,6 +390,11 @@ impl TexSlots {
             self.lent.urgent[i].set(0);
         }
         if urgent { Arrival::FileUrgent } else { Arrival::File }
+    }
+
+    /// Slot `i` failed and nobody asked for it since: another load of the same time that fails says nothing new.
+    fn settled(&self, i: usize) -> bool {
+        self.book.table.state[i] == STATE_FAILED && !self.book.refused.is_asked(i)
     }
 
     /// The game thread uploaded this one itself, with `sampler`. False, and the upload buried, when the slot wants it
@@ -429,6 +419,7 @@ impl TexSlots {
 
     /// The whole image is here, in the place of a preview if there was one. A second one for a slot is buried.
     pub fn land(&mut self, id: u32, image: &Image, mark: MarkPart<'_>) {
+        let gave_up = self.valid(id) && self.book.table.state[slot_of(id)] == STATE_FAILED;
         let o = self.book.table.land(id, image.bytes, image.handle != 0);
         if o.reject_dup != 0 {
             self.book.graves.push_back(image.name);
@@ -443,6 +434,9 @@ impl TexSlots {
             self.bury(i);
         }
         self.book.refused.forget(i);
+        if gave_up {
+            self.book.refused.came_back();
+        }
         self.mask_settled(i);
         self.stream_landed(i, id, o.replaced_preview != 0, image.coverage, image.env_map != 0);
         let s = &*self.lent;
@@ -518,17 +512,28 @@ impl TexSlots {
         self.settle();
     }
 
-    /// The load failed. `refused_ms` is when, for one that failed for want of room and not for its file: it may be asked
-    /// for again after a wait, which grows with each such failure in a row. A slot nobody references goes.
+    /// The load failed. `refused_ms` is when, for one that failed for want of room and not for its file: it is asked for
+    /// again after a wait, which grows with each such failure in a row. A slot nobody references goes.
     pub fn fail(&mut self, i: usize, refused_ms: Option<i64>, mark: MarkPart<'_>) {
-        let had_preview = self.book.table.preview[i];
+        if self.settled(i) {
+            return;
+        }
+        let (had_preview, again) = (self.book.table.preview[i], self.book.refused.take_asked(i));
         self.lent.urgent[i].set(0);
         self.end_busy(i);
         count(&self.lent.head.counts.failed);
-        self.mask_settled(i);
-        self.stream_failed(i, had_preview);
+        // Who masks with it does without for now. It hears that once, and again when the image is here after all.
+        let watched = (self.lent.mask_watch[i].get(), self.lent.stream_watch[i].get());
+        if !again {
+            self.mask_settled(i);
+            self.stream_failed(i, had_preview);
+        }
+        if refused_ms.is_some() {
+            self.lent.mask_watch[i].set(watched.0);
+            self.lent.stream_watch[i].set(watched.1);
+        }
         self.tell(i, mark);
-        let retry_at = refused_ms.map_or(0, |now| now + self.book.refused.wait(i));
+        let retry_at = refused_ms.map_or(0, |now| self.book.refused.wait(i, now));
         if refused_ms.is_none() {
             self.book.refused.forget(i);
         }

@@ -1,7 +1,9 @@
-//! How long a texture the device had no room for waits before it is read again. Each refusal costs the read and the decode
-//! of a whole file, so the wait doubles while nothing changes, and starts anew where the next try has a better chance.
+//! Textures that failed for a reason that passes: when each is read again, and that it is, whoever holds it. Each refusal
+//! costs the read and the decode of a whole file, so the wait doubles while nothing changes, and starts anew where the next
+//! try has a better chance.
 
 use super::*;
+use crate::graphics::tex_table::{PEND_NONE, make_tex_id};
 
 /// The wait after a first refusal, in milliseconds.
 pub const RETRY_FIRST_MS: i64 = 1000;
@@ -13,35 +15,86 @@ fn wait_ms(tries: u8) -> i64 {
     (RETRY_FIRST_MS << tries.min(6)).min(RETRY_MOST_MS)
 }
 
-/// The slots whose present file was refused and has not loaded since.
+/// How many textures one frame asks for again at most: each costs the game thread a lookup and a worker a whole file.
+pub const AGAIN_PER_FRAME: usize = 8;
+/// The least time between two words to the settled records that a texture came back after all, in milliseconds. Each has
+/// every record look its textures up again.
+const TELL_MS: i64 = 250;
+
+/// The slots whose present file could not be loaded for now and has not loaded since. They read as failed all that time,
+/// also while their next load is on its way, so what is drawn in their place does not come and go with every try.
 pub(super) struct Refused {
-    /// How often, for each slot.
+    /// How often in a row, for each slot.
     tries: Vec<u8>,
-    /// Those with any.
-    slots: Vec<usize>,
+    /// Slots with any.
+    tried: usize,
+    /// Per slot its place in `slots` and one more, 0 for none.
+    place: Vec<u32>,
+    slots: Vec<u32>,
+    /// The slot was asked for again and its failure is news.
+    asked: Vec<bool>,
+    /// No slot is due before.
+    soonest: i64,
+    /// Where the next walk goes on, so that no slot is passed over for ever.
+    pub(super) at: usize,
+    /// A texture came back that records had given up on, and when they may be told next.
+    back: bool,
+    tell_at: i64,
 }
 
 impl Refused {
     pub(super) fn new() -> Self {
-        Self { tries: alloc::vec![0; MAX_SLOTS], slots: Vec::new() }
+        Self {
+            tries: alloc::vec![0; MAX_SLOTS],
+            tried: 0,
+            place: alloc::vec![0; MAX_SLOTS],
+            slots: Vec::new(),
+            asked: alloc::vec![false; MAX_SLOTS],
+            soonest: i64::MAX,
+            at: 0,
+            back: false,
+            tell_at: i64::MIN,
+        }
     }
 
-    /// Slot `i` was refused: how long it waits now.
-    pub(super) fn wait(&mut self, i: usize) -> i64 {
-        let tries = self.tries[i];
-        if tries == 0 {
-            self.slots.push(i);
+    /// Slot `i` was refused at `now_ms`: when it is due.
+    pub(super) fn wait(&mut self, i: usize, now_ms: i64) -> i64 {
+        if self.place[i] == 0 {
+            self.slots.push(i as u32);
+            self.place[i] = self.slots.len() as u32;
         }
+        let tries = self.tries[i];
+        self.tried += usize::from(tries == 0);
         self.tries[i] = tries.saturating_add(1);
-        wait_ms(tries)
+        let due = now_ms + wait_ms(tries);
+        self.soonest = self.soonest.min(due);
+        due
     }
 
     /// Slot `i` loaded, or is another file's.
     pub(super) fn forget(&mut self, i: usize) {
-        if self.tries[i] != 0 {
-            self.tries[i] = 0;
-            self.slots.retain(|&s| s != i);
+        self.asked[i] = false;
+        self.tried -= usize::from(self.tries[i] != 0);
+        self.tries[i] = 0;
+        if let Some(k) = (core::mem::take(&mut self.place[i]) as usize).checked_sub(1) {
+            self.slots.swap_remove(k);
+            if let Some(&moved) = self.slots.get(k) {
+                self.place[moved as usize] = k as u32 + 1;
+            }
         }
+    }
+
+    /// Whether slot `i`'s failure answers a load it was asked again for, and that question is over.
+    pub(super) fn take_asked(&mut self, i: usize) -> bool {
+        core::mem::take(&mut self.asked[i])
+    }
+
+    pub(super) fn is_asked(&self, i: usize) -> bool {
+        self.asked[i]
+    }
+
+    pub(super) fn came_back(&mut self) {
+        self.back = true;
     }
 }
 
@@ -50,17 +103,83 @@ impl TexSlots {
     /// tried more often than that, however often this is called.
     pub fn refused_anew(&mut self) {
         let Book { table, refused, .. } = &mut self.book;
-        for i in refused.slots.drain(..) {
-            let last = wait_ms(refused.tries[i] - 1);
+        if refused.tried == 0 {
+            return;
+        }
+        for &i in &refused.slots {
+            let i = i as usize;
+            let Some(last) = refused.tries[i].checked_sub(1) else { continue };
             refused.tries[i] = 0;
             if table.state[i] == STATE_FAILED {
-                table.retry_at[i] -= last - RETRY_FIRST_MS;
+                table.retry_at[i] -= wait_ms(last) - RETRY_FIRST_MS;
+                refused.soonest = refused.soonest.min(table.retry_at[i]);
             }
         }
+        refused.tried = 0;
+    }
+
+    /// Slot `i` failed in a way that passes, so it is still to come.
+    fn comes_back_at(&self, i: usize) -> bool {
+        self.book.table.state[i] == STATE_FAILED && self.book.table.retry_at[i] != 0
+    }
+
+    pub fn comes_back(&self, id: u32) -> bool {
+        self.valid(id) && self.comes_back_at(slot_of(id))
+    }
+
+    /// Is another load of the failed slot `i` queued or under way?
+    fn on_its_way(&self, i: usize) -> bool {
+        self.book.table.pend[i] != PEND_NONE || self.lent.urgent[i].get() != 0
+    }
+
+    /// Somebody wants a failed texture first. False while its wait lasts, and for one that never loads; else the caller
+    /// loads it. The slot reads as failed until its image is here.
+    pub fn retry_failed(&mut self, id: u32, now_ms: i64) -> bool {
+        let i = slot_of(id);
+        if !self.comes_back(id) || !self.on_its_way(i) && now_ms < self.book.table.retry_at[i] {
+            return false;
+        }
+        self.book.refused.asked[i] = true;
+        true
+    }
+
+    /// Once a frame: the held textures whose wait is over, up to `out`'s length, for the caller to load as
+    /// [`retry_failed`](Self::retry_failed) says. A frame before the soonest is due looks at none. The records that had
+    /// settled on a stand-in hear here that their texture came back.
+    pub fn next_again(&mut self, now_ms: i64, out: &mut [u32]) -> usize {
+        if self.book.refused.back && now_ms >= self.book.refused.tell_at {
+            self.book.refused.back = false;
+            self.book.refused.tell_at = now_ms + TELL_MS;
+            self.invalidate();
+        }
+        if now_ms < self.book.refused.soonest {
+            return 0;
+        }
+        let (mut n, mut soonest) = (0, i64::MAX);
+        for _ in 0..self.book.refused.slots.len() {
+            let r = &self.book.refused;
+            let at = if r.at < r.slots.len() { r.at } else { 0 };
+            let i = r.slots[at] as usize;
+            // One that loads is looked at again in a while, should its load be lost.
+            let due = if self.comes_back_at(i) && !self.on_its_way(i) { self.book.table.retry_at[i] } else { now_ms + RETRY_FIRST_MS };
+            if due > now_ms {
+                soonest = soonest.min(due);
+            } else if let Some(to) = out.get_mut(n) {
+                *to = make_tex_id(i, self.book.table.slot_gen[i]);
+                self.book.refused.asked[i] = true;
+                soonest = soonest.min(now_ms + RETRY_FIRST_MS);
+                n += 1;
+            } else {
+                return n;
+            }
+            self.book.refused.at = at + 1;
+        }
+        self.book.refused.soonest = soonest;
+        n
     }
 
     #[cfg(test)]
     pub(super) fn refused_now(&self) -> usize {
-        self.book.refused.slots.len()
+        self.book.refused.tried
     }
 }

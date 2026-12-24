@@ -373,6 +373,52 @@ namespace CX.Alloy
             }
         }
 
+        /// <summary>The area's environment map refused by the device: the fallback stands in, the area's own takes its place
+        /// back by itself, and a file that is not there is given up. Oracle: the engine's rule, as above.</summary>
+        internal static void RefusedSelfCheck(Checker check, ExtenderLog log, Action<string> file, Action<int> refuse, Action frame)
+        {
+            const string own = "cx_tag_sky", none = "cx_tag_none";
+            Attach(log);
+            (bool armed, bool missing, bool onFallback, TexId had, string name) = (_armed, _missing, _onFallback, _held.Tex, _held.Name);
+            (long adopts, long fallbacks, long failures) = (_adopts, _fallbacks, _failures);
+            byte* hadWanted = stackalloc byte[ResRefBytes];
+            RustHost.P19SceneEnvMapCopyResref(_wanted, ResRefBytes, hadWanted);
+            (_held.Tex, _held.Own) = (default, default);
+            try
+            {
+                _armed = true;
+                file(own); file(FallbackResref);
+                Ask(own);
+                Step();
+                refuse(1); frame(); Step(); frame(); Step();
+                check.Expect(_onFallback && _held.Name == FallbackResref && TexRegistry.Resident(_held.Tex) && TexRegistry.RefsOf(own) == 1,
+                             $"the area's environment map was refused: {_held.Name} stands in, {TexRegistry.StateOf(_held.Tex)}, and the area's is held {TexRegistry.RefsOf(own)} times");
+                for (int k = 0; k < 40 && _onFallback; k++) { frame(); Step(); }
+                check.Expect(!_onFallback && _held.Name == own && TexRegistry.Resident(_held.Tex) && TexRegistry.RefsOf(own) == 1 && TexRegistry.RefsOf(FallbackResref) == 0,
+                             $"the area's environment map came back, and {_held.Name} is drawn: held {TexRegistry.RefsOf(own)} times, the fallback {TexRegistry.RefsOf(FallbackResref)}");
+                Ask(none);
+                Step(); frame(); Step(); frame(); Step();
+                check.Expect(_onFallback && !_missing && _held.Own.IsNull && TexRegistry.RefsOf(own) == 0, "an environment map no archive holds is waited for");
+
+                // an area is left while its map is still away
+                Ask(own);
+                Step(); TexRegistry.QueueReset(own); frame(); refuse(1); frame(); Step();
+                bool away = !_held.Own.IsNull;
+                Ask(none);
+                Step();
+                check.Expect(away && _held.Own.IsNull && TexRegistry.RefsOf(own) == 0, $"the last area's map, still away {away}, is held on to");
+            }
+            finally
+            {
+                TexRegistry.Release(_held.Tex); TexRegistry.Release(_held.Own);
+                (_held.Tex, _held.Own, _held.Name) = (had, default, name);
+                RustHost.P19SceneEnvMapCopyResref(hadWanted, ResRefBytes, _wanted);
+                (_armed, _missing, _onFallback) = (armed, missing, onFallback);
+                (_adopts, _fallbacks, _failures) = (adopts, fallbacks, failures);
+                _dirty = true;
+            }
+        }
+
         private static void Ask(string name)
         {
             byte* n = stackalloc byte[ResRefBytes];

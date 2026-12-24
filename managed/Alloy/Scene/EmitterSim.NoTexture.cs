@@ -21,7 +21,7 @@ internal static unsafe partial class EmitterSim
     private static void NoteNoTexture(ref Slot slot)
     {
         var id = new TexId(slot.Tex);
-        if (id.IsNull ? !string.IsNullOrEmpty(TexNamed(slot.Part)) : !TexRegistry.Final(id)) return;
+        if (id.IsNull ? !string.IsNullOrEmpty(TexNamed(slot.Part)) : !TexRegistry.GaveUp(id)) return;
         SayNoTexture(_log, _noTexSaid, id.IsNull ? "" : TexRegistry.ResrefOf(id), slot.Part);
     }
 

@@ -254,7 +254,7 @@ internal static unsafe partial class TexRegistry
             {
                 if (!ReadStandInSync(j, resref, reqKind, isRaw))
                 {
-                    if (j.Why != null && !j.AutoRetry) FailSync(id, rev, j.Why, j.Retry);
+                    if (j.Why != null && (!j.AutoRetry || _state[i] == TexState.Failed)) FailSync(id, rev, j.Why, j.Retry);
                     return false;
                 }
             }
@@ -293,7 +293,7 @@ internal static unsafe partial class TexRegistry
                 if (j.Why != null)
                 {
                     // Transient lock (SQLITE_BUSY): keep slot Loading so async/retry recovers without stranding white.
-                    if (j.AutoRetry) return false;
+                    if (j.AutoRetry && _state[i] != TexState.Failed) return false;
                     FailSync(id, rev, j.Why, j.Retry);
                     return false;
                 }
@@ -370,8 +370,7 @@ internal static unsafe partial class TexRegistry
     private static void FailSync(TexId id, uint rev, string why, bool retry)
     {
         int i = id.Index;
-        if (!CurrentImage(id, rev) || (_name[i] != 0 && !_preview[i]) || _state[i] == TexState.Failed)
-            return;
+        if (!CurrentImage(id, rev) || (_name[i] != 0 && !_preview[i])) return;
         Fail(i, why, retry);
     }
 
@@ -1147,6 +1146,19 @@ internal static unsafe partial class TexRegistry
         }
     }
 
+    /// <summary>Textures one frame loads again at most: <c>AGAIN_PER_FRAME</c> of Rust's.</summary>
+    private const int AgainPerFrame = 8;
+
+    /// <summary>Loads again the held textures that failed for a reason that passes and whose wait is over, whoever holds
+    /// them; no holder has to ask. Such a slot stays <see cref="TexState.Failed"/> until its image is here. Game thread.</summary>
+    private static void LoadFailedAgain()
+    {
+        TexId* due = stackalloc TexId[AgainPerFrame];
+        int n = cxrs_slots_next_again(_clk.Clock.NowMs, due, AgainPerFrame);
+        if (n == 0 || !ResourcesReady(out _)) return;   // not taken, each is due again in a second
+        for (int k = 0; k < n; k++) Enqueue(due[k].Index, priority: false);
+    }
+
     // ---- the game thread's half ----
 
     /// <summary>The game thread's frame hop: file what the drain uploaded, offer what was waiting, and evict
@@ -1166,6 +1178,7 @@ internal static unsafe partial class TexRegistry
         }
         FileLanded();
         DrainBusyRetries();
+        LoadFailedAgain();
         // After draining arrivals so a mask landing on this tick moves CasterPass on this tick rather than a frame late.
         OverrideReset.Tick();
         while (true)
@@ -1175,7 +1188,7 @@ internal static unsafe partial class TexRegistry
             int i = next.Index;
             if (_pend[i] != PendWaiting) continue;   // released and re-acquired, or retired, while it waited
             cxrs_slots_set_pend(i, PendNone);
-            Enqueue(i);
+            Enqueue(i, priority: _state[i] != TexState.Failed);
         }
         EvictPastBudget();
         SayLostDependents();
@@ -1236,7 +1249,7 @@ internal static unsafe partial class TexRegistry
 
     /// <summary>The load failed. Loud once per resref, counted after that, and the slot keeps the white
     /// stand-in as an explicit state -- never a quiet hole. A <paramref name="retry"/> failure (the upload, not the
-    /// file) loads again when asked for after a wait: a second, and twice as long each time it fails again, up to a minute.
+    /// file) loads again by itself after a wait: a second, and twice as long each time it fails again, up to a minute.
     /// Game thread.</summary>
     internal static void Fail(int i, string why, bool retry = false)
     {
@@ -1245,7 +1258,7 @@ internal static unsafe partial class TexRegistry
         cxrs_slots_fail(i, retry ? 1 : 0, _clk.Clock.NowMs);
         if (_log is { } log && LoadFailedOnce(name))
             log.Always($"TexRegistry: \"{name}\" ({kind}) did not load -- {why}. "
-                + (retry ? "Until it loads when asked for again, a diffuse slot naming it draws the WHITE STAND-IN, a map slot draws unbound (stock)"
+                + (retry ? "It is tried again; until it loads, a diffuse slot naming it draws the WHITE STAND-IN, a map slot draws unbound (stock)"
                          : "For the rest of the session a diffuse slot naming it draws the WHITE STAND-IN, a map slot draws unbound (stock)"));
     }
 

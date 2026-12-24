@@ -428,9 +428,12 @@ internal static unsafe partial class TexRegistry
 
     /// <summary>Is this slot's answer FINAL -- will it stay what it is until something bumps
     /// <see cref="TableSerial"/>? True only for a slot that can never become resident on its own: a null id and a
-    /// FAILED load. A slot still LOADING is not final, since its arrival is what a memo keyed on the serial waits
-    /// for. Without the null and failed cases a texture-less part would re-resolve every frame for ever.</summary>
+    /// FAILED load, which moves <see cref="InvalidateSerial"/> should it land after all (<see cref="GaveUp"/>). A slot still
+    /// LOADING is not final, since its arrival is what a memo keyed on the serial waits for. Without the null and failed cases a texture-less part would re-resolve every frame for ever.</summary>
     internal static bool Final(TexId id) => id.IsNull || StateOf(id) == TexState.Failed;
+    /// <summary>Did this slot's load fail for good? False for one that failed for want of room or a locked store, which the
+    /// registry loads again by itself: it draws as a failed one, and its arrival moves <see cref="InvalidateSerial"/>.</summary>
+    internal static bool GaveUp(TexId id) => StateOf(id) == TexState.Failed && cxrs_slots_comes_back(id.Value) == 0;
     internal static TexState StateOf(TexId id) => Valid(id) ? _state[id.Index] : TexState.Free;
     /// <summary>Does this slot's sampler clamp rather than repeat? Staged into the PLT flag word.</summary>
     internal static bool Clamps(TexId id) => Valid(id) && _clamp[id.Index];

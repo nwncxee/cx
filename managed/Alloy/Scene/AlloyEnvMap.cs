@@ -34,6 +34,8 @@ internal static unsafe partial class AlloyEnvMap
     {
         public string Name = "";
         public TexId Tex;
+        /// <summary>The area's own map while the fallback stands in for it: its load failed, and is tried again.</summary>
+        public TexId Own;
     }
     private static readonly HeldMap _held = new();
     private static byte* _resref;      // ResRefBytes of native memory: the name in force
@@ -117,7 +119,24 @@ internal static unsafe partial class AlloyEnvMap
     private static void AdoptWanted()
     {
         Choose();
+        TexRegistry.Release(_held.Own);
+        _held.Own = default;
         Hold();
+    }
+
+    /// <summary>The area's own map takes its place back once it is here; one that is given up is let go.</summary>
+    private static void TakeOwnBack()
+    {
+        if (TexRegistry.Resident(_held.Own))
+        {
+            TexRegistry.Release(_held.Tex);
+            _held.Tex = _held.Own;
+            Copy(_wanted);
+            _onFallback = _missing = false;
+        }
+        else if (!TexRegistry.GaveUp(_held.Own)) return;
+        else TexRegistry.Release(_held.Own);
+        _held.Own = default;
     }
 
     /// <summary><see cref="AdoptWanted"/>'s bookkeeping half: the name and the latches, no texture touched.</summary>
@@ -135,17 +154,22 @@ internal static unsafe partial class AlloyEnvMap
     /// <summary>Once per world frame, before anything samples it: adopt a new area's name if one arrived, and
     /// fall back to <c>chrome1</c> when the tileset's name fails to load, as <c>Scene::Render</c> @0x4762d0
     /// does. Both failing is said once; the next area edge lifts the latch. A full texture table is no failure: the same
-    /// name is asked for again until it is given.</summary>
+    /// name is asked for again until it is given. A map that is only refused for now is held on to beside the fallback.</summary>
     private static void Step()
     {
         if (!_armed) return;
         if (_dirty) AdoptWanted();
-        else if (_held.Tex.IsNull) Hold();
+        else
+        {
+            if (!_held.Own.IsNull) TakeOwnBack();
+            if (_held.Tex.IsNull) Hold();
+        }
         if (_held.Tex.IsNull) return;
         RustSceneEnvMapStepOut st = RustHost.P19SceneEnvMapStepDecision(
-            _armed, dirty: false, _missing, _onFallback, TexRegistry.Final(_held.Tex), _wanted[0] == 0);
+            _armed, dirty: false, _missing, _onFallback, _onFallback ? TexRegistry.GaveUp(_held.Tex) : TexRegistry.Final(_held.Tex), _wanted[0] == 0);
         if (st.Action == 2)
         {
+            if (!TexRegistry.GaveUp(_held.Tex)) (_held.Own, _held.Tex) = (_held.Tex, default);
             Copy(_fallback);
             Hold();
             _onFallback = st.NextOnFallback != 0;

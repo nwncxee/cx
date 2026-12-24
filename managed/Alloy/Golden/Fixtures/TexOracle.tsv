@@ -18,6 +18,8 @@
 #   busy: a wait that ends late looks whose slot it is before it clears a flag, so the slot's next tenant keeps its panel's turn
 #   coverage: a worker that reads a .txi's words names the slot, so only that texture's recipes are looked at again
 #   recycled: a slot whose generations ran out is not given out again, so its oldest handles stay dead
+#   again: a held texture that was refused is loaded again by the registry once its wait is over, whoever holds it, so later uploads
+#         have later numbers; it reads as failed until its image is here, and only then do settled records look again
 #
 # Not here: the reading and decoding of files, what the upload does with a texture, ripples, real threads, how long a search of the
 # index takes, log lines, and what a draw makes of an answer. Other suites and the GPU goldens hold those.
@@ -409,22 +411,22 @@ books	refusals: staging refused	live 2 high 3 idle -1..-1 bytes 65536+0 peak 655
 answers	refusals: the queue refuses three	orc_c: 3 from 3.0 to 5.0, takes 3.0 4.0 5.0, stages 4 for 3.0 as t2, stages 5 for 4.0 as t3, stages 6 for 5.0 as t4, takes no transfer, drops t2, drops t3, drops t4
 slots	refusals: the queue refuses three	3.0 Failed "orc_c000" Auto>Plain refs 1 pend 0 rev 0 bytes 0 from 2:2033:1; 4.0 Failed "orc_c001" Auto>Plain refs 1 pend 0 rev 0 bytes 0 from 2:2033:1; 5.0 Failed "orc_c002" Auto>Plain refs 1 pend 0 rev 0 bytes 0 from 2:2033:1
 books	refusals: the queue refuses three	live 5 high 6 idle -1..-1 bytes 65536+0 peak 65536 over 0 evicted models 0; coverage 1; acquires 3; failed 3; table serial 9
-answers	refusals: the device changed under two	orc_c001=4.0, orc_b=2.0, takes fast 4.0 fast 2.0, stages 7 for 4.0 as t5, stages 8 for 2.0 as t6, takes nothing, seats 7 from t5 and cannot, seats 8 from t6 and cannot
-slots	refusals: the device changed under two	2.0 Failed "orc_b" Auto>Plain refs 2 pend 0 rev 0 bytes 0 from 2:2033:1; 4.0 Failed "orc_c001" Auto>Plain refs 2 pend 0 rev 0 bytes 0 from 2:2033:1
-books	refusals: the device changed under two	acquires 2; hits 2; failed 2; table serial 6; invalidate serial 2
-answers	refusals: it loads on the new one	orc_c001=4.0, takes fast 4.0, stages 9 for 4.0 as t7, takes nothing, seats 9 from t7
-slots	refusals: it loads on the new one	4.0 Resident "orc_c001" Auto>Plain refs 3 pend 0 rev 0 bytes 65536 name 9 h9 Opaque 0/0 mean 0.125 from 2:2033:1
-books	refusals: it loads on the new one	live 5 high 6 idle -1..-1 bytes 131072+0 peak 131072 over 0 evicted models 0; coverage 1 4; acquires 1; hits 1; uploads 1; mints 1; table serial 3; invalidate serial 1; coverage serial 1
-answers	refusals: a new device while one was in transfer	orc_b=2.0, takes fast 2.0, stages 10 for 2.0 as t8, takes nothing
-slots	refusals: a new device while one was in transfer	2.0 Loading "orc_b" Auto>Plain refs 3 pend 2 rev 0 bytes 0 from 2:2033:1
-books	refusals: a new device while one was in transfer	acquires 1; hits 1; table serial 2; invalidate serial 1
-answers	refusals: a device that mints no handle	orc_d=6.0, takes fast 6.0, uploads 11 for 6.0
-slots	refusals: a device that mints no handle	6.0 Resident "orc_d" Auto>Plain refs 1 pend 0 rev 0 bytes 65536 name 11 Opaque 0/0 mean 0.125 from 2:2033:1
+answers	refusals: the device changed under two	orc_c001=4.0, orc_b=2.0, takes fast 4.0 fast 2.0, stages 7 for 4.0 as t5, stages 8 for 2.0 as t6, takes 3.0 5.0, seats 7 from t5 and cannot, seats 8 from t6 and cannot, stages 9 for 3.0 as t7, stages 10 for 5.0 as t8
+slots	refusals: the device changed under two	2.0 Failed "orc_b" Auto>Plain refs 2 pend 0 rev 0 bytes 0 from 2:2033:1; 3.0 Failed "orc_c000" Auto>Plain refs 1 pend 2 rev 0 bytes 0 from 2:2033:1; 4.0 Failed "orc_c001" Auto>Plain refs 2 pend 0 rev 0 bytes 0 from 2:2033:1; 5.0 Failed "orc_c002" Auto>Plain refs 1 pend 2 rev 0 bytes 0 from 2:2033:1
+books	refusals: the device changed under two	live 5 high 6 idle -1..-1 bytes 65536+0 peak 65536 over 0 evicted models 0; moving t7=3.0r0 t8=5.0r0; coverage 1; acquires 2; hits 2; failed 2; table serial 8; invalidate serial 2
+answers	refusals: it loads on the new one	orc_c001=4.0, takes fast 4.0, stages 11 for 4.0 as t9, takes 2.0, seats 11 from t9, stages 12 for 2.0 as t10
+slots	refusals: it loads on the new one	2.0 Failed "orc_b" Auto>Plain refs 2 pend 2 rev 0 bytes 0 from 2:2033:1; 4.0 Resident "orc_c001" Auto>Plain refs 3 pend 0 rev 0 bytes 65536 name 11 h11 Opaque 0/0 mean 0.125 from 2:2033:1
+books	refusals: it loads on the new one	live 5 high 6 idle -1..-1 bytes 131072+0 peak 131072 over 0 evicted models 0; moving t10=2.0r0; coverage 1 4; acquires 1; hits 1; uploads 1; mints 1; table serial 4; invalidate serial 1; coverage serial 1
+answers	refusals: a new device while one was in transfer	orc_b=2.0, takes nothing, takes nothing
+slots	refusals: a new device while one was in transfer	2.0 Failed "orc_b" Auto>Plain refs 3 pend 2 rev 0 bytes 0 from 2:2033:1
+books	refusals: a new device while one was in transfer	live 5 high 6 idle -1..-1 bytes 131072+0 peak 131072 over 0 evicted models 0; coverage 1 4; acquires 1; hits 1
+answers	refusals: a device that mints no handle	orc_d=6.0, takes fast 6.0, uploads 13 for 6.0
+slots	refusals: a device that mints no handle	6.0 Resident "orc_d" Auto>Plain refs 1 pend 0 rev 0 bytes 65536 name 13 Opaque 0/0 mean 0.125 from 2:2033:1
 books	refusals: a device that mints no handle	live 6 high 7 idle -1..-1 bytes 196608+0 peak 196608 over 0 evicted models 0; coverage 1 4 6; acquires 1; uploads 1; table serial 3; coverage serial 1
-answers	refusals: let go and back	orc_d=6.0, takes nothing, copies 11 to 12
-slots	refusals: let go and back	6.0 Resident "orc_d" Auto>Plain refs 1 pend 0 rev 0 bytes 65536 name 12 Opaque 0/0 mean 0.125 from 2:2033:1
-books	refusals: let go and back	live 6 high 7 idle -1..-1 bytes 196608+0 peak 196608 over 0 evicted models 0; graves 11; coverage 1 4 6; acquires 1; hits 1; sampler done 1; table serial 2; invalidate serial 2
-answers	refusals: draws by name	6.0 valid Resident resident draws 12 0 Opaque Plain mean 0.125
+answers	refusals: let go and back	orc_d=6.0, takes nothing, copies 13 to 14
+slots	refusals: let go and back	6.0 Resident "orc_d" Auto>Plain refs 1 pend 0 rev 0 bytes 65536 name 14 Opaque 0/0 mean 0.125 from 2:2033:1
+books	refusals: let go and back	live 6 high 7 idle -1..-1 bytes 196608+0 peak 196608 over 0 evicted models 0; graves 13; coverage 1 4 6; acquires 1; hits 1; sampler done 1; table serial 2; invalidate serial 2
+answers	refusals: draws by name	6.0 valid Resident resident draws 14 0 Opaque Plain mean 0.125
 slots	refusals: draws by name	-
 books	refusals: draws by name	-
 answers	bad files: a broken file and a missing one	orc_a=1.0, orc_none=2.0, takes fast 1.0 failed
@@ -620,11 +622,11 @@ answers	urgent: refused by the device	orc_f=5.0, takes urgent 5.0 5.0, uploads 5
 slots	urgent: refused by the device	5.0 Failed "orc_f" Auto>Plain refs 1 pend 0 rev 0 bytes 0 from 2:2033:1
 books	urgent: refused by the device	live 5 high 6 idle -1..-1 bytes 262144+0 peak 262144 over 0 evicted models 0; coverage 4 1 2 3; acquires 1; failed 1; promotions 1; table serial 4
 answers	urgent: a second on	-
-slots	urgent: a second on	5.0 Loading "orc_f" Auto>Plain refs 1 pend 2 rev 0 bytes 0 from 2:2033:1 urgent
-books	urgent: a second on	live 5 high 6 idle -1..-1 bytes 262144+0 peak 262144 over 0 evicted models 0; urgent in 5.0r0; pending 0+0+1; coverage 4 1 2 3; promotions 1; table serial 2; invalidate serial 1
+slots	urgent: a second on	5.0 Failed "orc_f" Auto>Plain refs 1 pend 2 rev 0 bytes 0 from 2:2033:1 urgent
+books	urgent: a second on	live 5 high 6 idle -1..-1 bytes 262144+0 peak 262144 over 0 evicted models 0; urgent in 5.0r0; pending 0+0+1; coverage 4 1 2 3; promotions 1; table serial 1
 answers	urgent: and drawn	takes urgent 5.0, uploads 7 for 5.0
 slots	urgent: and drawn	5.0 Resident "orc_f" Auto>Plain refs 1 pend 0 rev 0 bytes 65536 name 7 h7 Opaque 0/0 mean 0.125 from 2:2033:1
-books	urgent: and drawn	live 5 high 6 idle -1..-1 bytes 327680+0 peak 327680 over 0 evicted models 0; coverage 4 1 2 3 5; uploads 1; mints 1; table serial 1; coverage serial 1
+books	urgent: and drawn	live 5 high 6 idle -1..-1 bytes 327680+0 peak 327680 over 0 evicted models 0; coverage 4 1 2 3 5; uploads 1; mints 1; table serial 1; invalidate serial 1; coverage serial 1
 answers	urgent: forty panels' worth	orc_g: 40 from 6.0 to 45.0, takes (80: urgent 6.0 urgent 7.0 urgent 8.0 .. 45.0 bd01be28), uploads 8 for 6.0, uploads 9 for 7.0, uploads 10 for 8.0, uploads 11 for 9.0, uploads 12 for 10.0, uploads 13 for 11.0, uploads 14 for 12.0, uploads 15 for 13.0, uploads 16 for 14.0, uploads 17 for 15.0, uploads 18 for 16.0, uploads 19 for 17.0, uploads 20 for 6.0, uploads 21 for 7.0, uploads 22 for 8.0, uploads 23 for 9.0
 slots	urgent: forty panels' worth	40 slots c17e761b: 6.0 Resident "orc_g000" Auto>Plain refs 1 pend 0 rev 0 bytes 1048576 name 8 h8 Opaque 0/0 mean 0.125 from 2:2033:1; .. 45.0 Loading "orc_g039" Auto>Plain refs 1 pend 2 rev 0 bytes 0 from 2:2033:1 urgent
 books	urgent: forty panels' worth	live 45 high 46 idle -1..-1 bytes 12910592+0 peak 12910592 over 0 evicted models 0; out (36: 10.0r0 11.0r0 12.0r0 .. 45.0r0 156dbc58); urgent out (28: 18.0r0 19.0r0 20.0r0 .. 45.0r0 3069f53a); pending 36+0+28; out bytes 37748736+0+29360128; graves 20 21 22 23; dying h20 h21 h22 h23; coverage (17: 4 1 2 .. 17 b40c88c8); acquires 40; uploads 12; mints 12; promotions 40; table serial 132; coverage serial 12
@@ -648,10 +650,10 @@ slots	at once: one that drew its preview	2.0 Resident "orc_b" Auto>Plain refs 1 
 books	at once: one that drew its preview	live 4 high 5 idle -1..-1 bytes 168+0 peak 168 over 0 evicted models 0; in 2.0r0 3.0r0; pending 2+0+0; graves 2; dying h2; coverage 1 2 3; uploads 1; mints 3; previews 2; sync loads 1; table serial 7; coverage serial 3
 answers	at once: the device refuses one	uploads 5 for 3.0 and refuses, False, at once again False, uploads 6 for 3.0, a second on True
 slots	at once: the device refuses one	3.0 Resident "orc_c" Auto>Plain refs 1 pend 0 rev 0 bytes 84 name 6 h6 Blended 0/255 mean 0.7843 from 2:2033:1
-books	at once: the device refuses one	live 4 high 5 idle -1..-1 bytes 252+0 peak 252 over 0 evicted models 0; in 2.0r0 3.0r0; pending 2+0+0; graves 2 3; dying h2 h3; coverage 1 2 3; uploads 1; failed 1; mints 1; sync loads 1; table serial 6; invalidate serial 1; coverage serial 1
+books	at once: the device refuses one	live 4 high 5 idle -1..-1 bytes 252+0 peak 252 over 0 evicted models 0; in 2.0r0 3.0r0; pending 2+0+0; graves 2 3; dying h2 h3; coverage 1 2 3; uploads 1; failed 1; mints 1; sync loads 1; table serial 5; coverage serial 1
 answers	at once: settled	takes 2.0 skipped 3.0 skipped, forgets 2, forgets 3, takes nothing, 1.0 valid Resident resident draws 1 h1 Blended Plain mean 0.7843, 2.0 valid Resident resident draws 4 h4 Blended Plain mean 0.7843, 3.0 valid Resident resident draws 6 h6 Blended Plain mean 0.7843, 4.0 valid Failed draws the stand-in Unknown Auto final
 slots	at once: settled	-
-books	at once: settled	live 4 high 5 idle -1..-1 bytes 252+0 peak 252 over 0 evicted models 0; coverage 1 2 3; handles dropped 2
+books	at once: settled	live 4 high 5 idle -1..-1 bytes 252+0 peak 252 over 0 evicted models 0; coverage 1 2 3; handles dropped 2; invalidate serial 1
 answers	masks: watched	orc_a=1.0, orc_b=2.0, orc_c=3.0, orc_d=4.0, orc_e=5.0
 slots	masks: watched	1.0 Loading "orc_a" Auto>Plain refs 1 pend 2 rev 0 bytes 0 stream 1 from 2:2033:1; 2.0 Loading "orc_b" Auto>Plain refs 1 pend 2 rev 0 bytes 0 stream 1 from 2:2033:1; 3.0 Loading "orc_c" Auto>Plain refs 1 pend 2 rev 0 bytes 0 stream 2 from 2:2033:1; 4.0 Loading "orc_d" Auto>Plain refs 1 pend 2 rev 0 bytes 0 stream 1 from 2:2033:1; 5.0 Loading "orc_e" Auto>Plain refs 1 pend 2 rev 0 bytes 0 watched from 2:2033:1
 books	masks: watched	live 5 high 6 idle -1..-1 bytes 0+0 peak 0 over 0 evicted models 0; fast in 1.0r0 2.0r0 3.0r0 4.0r0 5.0r0; pending 0+5+0; acquires 5; table serial 10

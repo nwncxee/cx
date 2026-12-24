@@ -1841,54 +1841,6 @@ impl TexTable {
         }
     }
 
-    /// Resurrect an already-held retry-eligible `Failed` slot back to `Loading` once `retry_at` has
-    /// elapsed, without changing `refs` (used by live GUI urgent promotion and sync loads so mounted
-    /// portraits/panels recover after transient load-burst failures instead of staying invisible).
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-            r == 0 || r == 1,
-            r == 1 ==> (
-                tex_id_valid(old(self), id)
-                && old(self).state@[(id & 0xFFFFFu32) as int] == 3
-                && final(self).state@[(id & 0xFFFFFu32) as int] == 1
-                && final(self).retry_at@[(id & 0xFFFFFu32) as int] == 0
-                && final(self).refs@[(id & 0xFFFFFu32) as int] == old(self).refs@[(id & 0xFFFFFu32) as int]
-            ),
-    ))]
-    pub fn retry_failed(&mut self, id: u32, now_ms: i64) -> u8 {
-        if !self.valid(id) {
-            return 0;
-        }
-        let slot = (id & 0xFFFFFu32) as usize;
-        if self.state[slot] != STATE_FAILED
-            || self.retry_at[slot] == 0
-            || now_ms < self.retry_at[slot]
-            || self.pend[slot] != PEND_NONE
-        {
-            return 0;
-        }
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            assert(self.bytes@.update(slot as int, self.bytes@[slot as int]) =~= self.bytes@);
-            lemma_sum_bytes_update(
-                self.state@,
-                self.bytes@,
-                self.high as int,
-                slot as int,
-                STATE_LOADING,
-                self.bytes@[slot as int],
-            );
-            lemma_count_live_update(self.state@, self.high as int, slot as int, STATE_LOADING);
-        }
-        self.state[slot] = STATE_LOADING;
-        self.retry_at[slot] = 0;
-        self.table_serial = self.table_serial.wrapping_add(1);
-        1
-    }
-
     /// Apply a runtime override reset to `slot`: retires if unreferenced, else bumps `image_revision`
     /// and returns slot to `Loading`/`PEND_WAITING` so obsolete in-flight uploads are fenced off.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
@@ -2336,36 +2288,6 @@ mod tests {
         assert!(t.rewind_to(1));
         assert_eq!(t.high, 1);
         assert!(t.free_list.is_empty());
-    }
-
-    #[test]
-    fn retry_failed_resurrects_held_slot_only_when_due() {
-        let mut t = TexTable::new();
-        let k = key_ascii("po_hu_m_01_m", 0);
-        let b = hash_bucket(k);
-        let a = t.acquire_new(k, 0, b);
-        assert_eq!(a.ok, 1);
-        let s = a.slot as usize;
-
-        // Non-retryable failure (retry_at == 0) never resurrects.
-        let f0 = t.fail(s, 0);
-        assert_eq!(f0.valid, 1);
-        assert_eq!(t.state[s], STATE_FAILED);
-        assert_eq!(t.retry_failed(a.tex_id, 10_000), 0);
-        assert_eq!(t.state[s], STATE_FAILED);
-
-        // Retryable failure resurrects only once now_ms >= retry_at, without bumping refs.
-        let _ = t.fail(s, 5_000);
-        assert_eq!(t.state[s], STATE_FAILED);
-        assert_eq!(t.retry_failed(a.tex_id, 4_999), 0);
-        assert_eq!(t.state[s], STATE_FAILED);
-        assert_eq!(t.retry_failed(a.tex_id, 5_000), 1);
-        assert_eq!(t.state[s], STATE_LOADING);
-        assert_eq!(t.retry_at[s], 0);
-        assert_eq!(t.refs[s], 1);
-
-        // Already Loading -> no-op.
-        assert_eq!(t.retry_failed(a.tex_id, 6_000), 0);
     }
 
     /// Every field but the serial, as one comparable value.

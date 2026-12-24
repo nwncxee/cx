@@ -49,6 +49,8 @@ struct Texture {
     tries: usize,
     /// Out of the index: goes with its last reference.
     detached: bool,
+    /// It failed and loads again since, though it reads as failed.
+    asked: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -90,6 +92,7 @@ struct Churn {
     last_image: u32,
     refused: usize,
     reloads: usize,
+    again: usize,
 }
 
 fn name(k: usize) -> Vec<u16> {
@@ -133,6 +136,7 @@ impl Churn {
             last_image: 0,
             refused: 0,
             reloads: 0,
+            again: 0,
         }
     }
 
@@ -205,7 +209,7 @@ impl Churn {
             let (slot, generation) = (slot_of(got.id), got.id >> 20);
             assert_eq!(self.open.remove(&slot), Some(generation), "slot {slot} was not to be had, or not under {generation}");
             assert!(!self.dead.contains(&got.id) && got.offer == 1, "{:x} was good before", got.id);
-            let x = Texture { name: k, refs: 1, revision: self.t.lent.revision[slot].get(), is: Is::Loading, bytes: 0, tries: 0, detached: false };
+            let x = Texture { name: k, refs: 1, revision: self.t.lent.revision[slot].get(), is: Is::Loading, bytes: 0, tries: 0, detached: false, asked: false };
             self.textures.insert(got.id, x);
         }
         if got.offer != 0 {
@@ -316,7 +320,7 @@ impl Churn {
     fn file(&mut self, l: Landed) {
         let i = slot_of(l.id);
         let had = self.textures.get(&l.id).copied();
-        let stale = had.is_none_or(|x| x.revision != l.revision || x.is == Is::Here || l.failed != 0 && matches!(x.is, Is::Failed(_)));
+        let stale = had.is_none_or(|x| x.revision != l.revision || x.is == Is::Here || l.failed != 0 && !x.asked && matches!(x.is, Is::Failed(_)));
         let what = self.t.arrive(l.id, l.revision, l.name, l.handle, l.failed != 0, l.preview != 0);
         assert_eq!(what == Arrival::Stale, stale, "{l:?} for {had:?}");
         if stale {
@@ -330,6 +334,7 @@ impl Churn {
             let x = self.textures.get_mut(&l.id).unwrap();
             x.is = Is::Failed((l.retry != 0).then_some(self.now + WAITS[x.tries.min(6)]));
             x.tries = if l.retry != 0 { x.tries + 1 } else { 0 };
+            x.asked = false;
             if x.refs == 0 {
                 self.goes(l.id);
             }
@@ -346,7 +351,7 @@ impl Churn {
         }
         self.t.land(l.id, &image, &mut nobody);
         let x = self.textures.get_mut(&l.id).unwrap();
-        (x.is, x.bytes, x.tries) = (Is::Here, l.bytes, 0);
+        (x.is, x.bytes, x.tries, x.asked) = (Is::Here, l.bytes, 0, false);
         if x.refs == 0 {
             self.idle.retain(|&id| id != l.id);
             self.idle.push_back(l.id);
@@ -361,21 +366,32 @@ impl Churn {
         while let Some(due) = self.t.next_busy(&mut at, self.now) {
             if due.urgent != 0 { self.promote(due.id) } else { self.enqueue(slot_of(due.id), false) }
         }
+        let mut again = [0; AGAIN_PER_FRAME];
+        let n = self.t.next_again(self.now, &mut again);
+        for &id in &again[..n] {
+            let x = self.textures.get_mut(&id).unwrap();
+            assert!(x.refs > 0 && matches!(x.is, Is::Failed(Some(at)) if self.now >= at), "{id:x} is not due, {x:?}");
+            assert_eq!(self.t.lent.pend[slot_of(id)].get(), PEND_NONE, "{id:x} is on its way already");
+            x.asked = true;
+            self.again += 1;
+            self.enqueue(slot_of(id), false);
+        }
         while let Some(id) = self.w.next_waiting() {
             let i = slot_of(id);
             if self.t.lent.pend[i].get() == PEND_WAITING {
                 self.t.set_pend(i, PEND_NONE);
-                self.enqueue(i, true);
+                self.enqueue(i, self.t.lent.state[i].get() != STATE_FAILED);
             }
         }
     }
 
     fn promote(&mut self, id: u32) {
+        let on_its_way = self.t.lent.pend[slot_of(id)].get() != PEND_NONE;
         if self.t.promote(id, self.now) {
             let x = self.textures.get_mut(&id).unwrap();
             if let Is::Failed(at) = x.is {
-                assert!(at.is_some_and(|at| self.now >= at), "asked again too early, {x:?}");
-                x.is = Is::Loading;
+                assert!(at.is_some_and(|at| on_its_way || self.now >= at), "asked again too early, {x:?}");
+                x.asked = true;
             }
             self.offer(slot_of(id), Lane::Urgent);
         }
@@ -391,7 +407,7 @@ impl Churn {
             self.goes(id);
             return;
         }
-        (x.is, x.bytes, x.tries, x.revision) = (Is::Loading, 0, 0, x.revision.wrapping_add(1));
+        (x.is, x.bytes, x.tries, x.asked, x.revision) = (Is::Loading, 0, 0, false, x.revision.wrapping_add(1));
         if did == Reset::Queue {
             self.wait(i);
         }
@@ -418,7 +434,7 @@ impl Churn {
             self.goes(id);
         }
         for x in self.textures.values_mut() {
-            (x.is, x.bytes, x.tries) = (Is::Loading, 0, 0);
+            (x.is, x.bytes, x.tries, x.asked) = (Is::Loading, 0, 0, false);
         }
         again.sort_unstable();
         let mut held: Vec<usize> = self.textures.keys().map(|&id| slot_of(id)).collect();
@@ -539,7 +555,7 @@ impl Churn {
         }
     }
 
-    /// Nothing new is asked: all that is on its way comes in, and every refusal is asked again.
+    /// Nobody asks for anything: all that is on its way comes in, and every refused texture comes back by itself.
     fn settle_down(&mut self) {
         for _ in 0..400 {
             self.now += WAITS[6];
@@ -561,12 +577,11 @@ impl Churn {
                 }
             }
             self.tick();
-            for id in self.textures.iter().filter(|(_, x)| matches!(x.is, Is::Failed(Some(_)))).map(|(&id, _)| id).collect::<Vec<_>>() {
-                self.promote(id);
-            }
             self.check();
             self.frame();
-            if self.w.in_flight() == 0 && self.w.fast_in_flight() == 0 && self.t.busy_waiting() == 0 && self.tags.is_empty() {
+            if self.w.in_flight() == 0 && self.w.fast_in_flight() == 0 && self.t.busy_waiting() == 0 && self.tags.is_empty()
+                && !self.textures.values().any(|x| matches!(x.is, Is::Failed(Some(_))))
+            {
                 break;
             }
         }
@@ -585,7 +600,7 @@ impl Churn {
 #[cfg_attr(miri, ignore = "Miri looks at all the lent memory at each read of it, for minutes; the small tests cover the unsafe part")]
 fn a_long_session_leaves_no_texture_image_or_slot_behind() {
     let (rounds, steps) = (200, 4000);
-    let (mut refused, mut reloads, mut worn) = (0, 0, 0);
+    let (mut refused, mut reloads, mut worn, mut again) = (0, 0, 0, 0);
     for seed in 1..=rounds {
         let mut c = Churn::new(0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(seed), if seed % 2 == 0 { 6 } else { 200 });
         for _ in 0..steps {
@@ -594,7 +609,8 @@ fn a_long_session_leaves_no_texture_image_or_slot_behind() {
         c.settle_down();
         refused += c.refused;
         reloads += c.reloads;
+        again += c.again;
         worn += c.t.lent.head.counts.worn.get();
     }
-    assert!(refused > 1000 && reloads > 1000 && worn > 1000, "{refused} refused, {reloads} reloads, {worn} worn");
+    assert!(refused > 1000 && reloads > 1000 && worn > 1000 && again > 500, "{refused} refused, {reloads} reloads, {worn} worn, {again} loaded again");
 }

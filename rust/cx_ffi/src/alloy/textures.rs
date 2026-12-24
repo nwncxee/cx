@@ -160,6 +160,9 @@ exports! {
     /// With `retry` the load is asked for again after a wait from `now_ms` on.
     fn cxrs_slots_fail(t, i: i32, retry: i32, now_ms: i64) { t.fail(i as usize, (retry != 0).then_some(now_ms), &mut mark_part); }
     fn cxrs_slots_refused_anew(t) { t.refused_anew(); }
+    /// Writes up to `len` ids of held textures to load again now.
+    fn cxrs_slots_next_again(t, now_ms: i64, out: *mut u32, len: i32) -> i32 { t.next_again(now_ms, room(out, len)) as i32 }
+    fn cxrs_slots_comes_back(t, id: u32) -> i32 { i32::from(t.comes_back(id)) }
     fn cxrs_slots_tell(t, i: i32) { t.tell(i as usize, &mut mark_part); }
     fn cxrs_slots_drop_handle(t, i: i32) { t.drop_handle(i as usize); }
 
