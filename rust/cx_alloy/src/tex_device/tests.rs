@@ -793,3 +793,157 @@ fn finished_work_that_asks_for_room_by_itself_frees_nothing() {
         forget(&dev, 1);
     });
 }
+
+/// A host whose finished work does something to the textures, once, at the `at`th point an eviction calls out.
+struct Meddles<'a> {
+    left: Cell<u32>,
+    what: &'a dyn Fn(),
+}
+
+impl Meddles<'_> {
+    fn point(&self) {
+        unlocked();
+        let left = self.left.get();
+        self.left.set(left.saturating_sub(1));
+        if left == 1 {
+            (self.what)();
+        }
+    }
+}
+
+impl Host for Meddles<'_> {
+    fn hold(&self) {
+        self.point();
+    }
+    fn seated(&self) {
+        self.point();
+    }
+    fn refused_for_room(&self, _: i64) {
+        self.point();
+    }
+    fn may_submit(&self, _: &str) -> bool {
+        self.point();
+        true
+    }
+    fn landed(&self) {
+        self.point();
+    }
+    fn say(&self, _: &str, _: bool) {}
+}
+
+/// Every image has a name and every name its own seat, nothing is destroyed twice (the device sees to that) or left behind.
+fn all_accounted_for(dev: &Fake, names: core::ops::Range<u32>, when: &str) {
+    let c = dev.c.borrow();
+    let on: Vec<_> = names.filter_map(table::vk_get_meta).filter(|m| m.image_id != 0).collect();
+    for m in &on {
+        assert_eq!(c.seats.get(&u64::from(m.handle)), Some(&m.image_id), "{when}: {}'s seat", m.gl);
+        assert!(c.images.contains_key(&m.image_id), "{when}: {} names an image that is gone", m.gl);
+    }
+    assert_eq!(c.seats.len(), on.len(), "{when}: seats");
+    let mut images: Vec<_> = on.iter().map(|m| m.image_id).collect();
+    images.sort_unstable();
+    images.dedup();
+    assert_eq!(c.images.len(), images.len(), "{when}: images");
+}
+
+/// Work that forgets a texture, takes its name again, copies it or puts another device in place, at every point an eviction
+/// in one piece and in many calls out: what that work touched is left to it, the rest keep their texels.
+#[test]
+fn an_eviction_leaves_what_changed_under_it() {
+    const NAMES: core::ops::Range<u32> = 1..12;
+    type Deed = fn(&Fake, u32);
+    let deeds: [(&str, Deed); 6] = [
+        ("forget", |dev, gl| forget(dev, gl)),
+        ("take again", |dev, gl| _ = make(dev, &ask(gl, Format::Rgba8, 8, 4))),
+        ("copy", |dev, gl| _ = clone_as(dev, gl, gl + 6, &SMOOTH)),
+        ("copy and forget", |dev, gl| {
+            clone_as(dev, gl, gl + 6, &SMOOTH);
+            forget(dev, gl);
+        }),
+        ("copy and take again", |dev, gl| {
+            clone_as(dev, gl, gl + 6, &SMOOTH);
+            make(dev, &ask(gl, Format::Rgba8, 8, 4));
+        }),
+        ("another device", |dev, _| attach(Some(dev), Some(dev))),
+    ];
+    // Where every byte is watched, the one deed that gives up what the pieces are read into, on a small texture.
+    let small = cfg!(miri);
+    let (sizes, victims, side, mips) = if small { (&[64][..], 2..3, 4, 1) } else { (&[i64::MAX, 300][..], 1..4, 8, 4) };
+    for (deed, act) in deeds.into_iter().filter(|&(deed, _)| !small || deed == "another device") {
+        for &most in sizes {
+            for gl in victims.clone() {
+                let done = Cell::new(false);
+                for at in 1.. {
+                    if done.get() {
+                        break;
+                    }
+                    let dev = Fake::new(41, 1 << 20);
+                    on(&dev, || {
+                        let made = [1, 2, 3].map(|gl| make(&dev, &ask(gl, Format::Rgba8, side, mips)));
+                        dev.c.borrow_mut().frame += 3;
+                        cap_readback_for_check(most);
+                        let host = Meddles { left: Cell::new(at), what: &|| act(&dev, gl) };
+                        evict(&dev, &host, i64::MAX);
+                        done.set(host.left.get() != 0); // no point is left
+                        let when = format!("{deed} {gl} at {at}, pieces of {most}");
+                        if deed == "another device" && host.left.get() == 0 {
+                            // The names went with the device, which outlives them here: what it still holds is its own to end.
+                            assert!(NAMES.into_iter().all(|gl| !table::vk_has(gl)), "{when}");
+                            assert_eq!(table::vk_kept_sums(), (0, 0), "{when}");
+                            return;
+                        }
+                        all_accounted_for(&dev, NAMES, &when);
+                        assert!(!MIRROR.lock().evicting, "{when}");
+                        NAMES.for_each(|gl| _ = table::vk_mark_drawn(gl, true, dev.frame()));
+                        dev.c.borrow_mut().frame += MOVE_BACK_PERIOD;
+                        frame_end(&dev, &Shim);
+                        all_accounted_for(&dev, NAMES, &when);
+                        for (name, t) in (1..).zip(&made).filter(|&(n, _)| table::vk_has(n)) {
+                            assert_eq!(dev.holds(name).as_ref(), Some(t), "{when}: {name}'s texels");
+                        }
+                        NAMES.for_each(|gl| forget(&dev, gl));
+                        all_accounted_for(&dev, NAMES, &when);
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Whoever watches the tables looks once for an eviction, in however many pieces it came.
+#[test]
+fn an_eviction_in_pieces_is_one_change() {
+    for most in [i64::MAX, 300] {
+        let dev = Fake::new(43, 1 << 20);
+        on(&dev, || {
+            (1..4).for_each(|gl| _ = make(&dev, &ask(gl, Format::Rgba8, 8, 4)));
+            dev.c.borrow_mut().frame += 3;
+            cap_readback_for_check(most);
+            let was = table::vk_stats_snap();
+            assert!(evict(&dev, &Shim, i64::MAX));
+            let now = table::vk_stats_snap();
+            assert_eq!((now.evictions - was.evictions, now.generation.wrapping_sub(was.generation)), (3, 1), "pieces of {most}");
+            (1..4).for_each(|gl| forget(&dev, gl));
+        });
+    }
+}
+
+/// The same work while a texture that waited comes back and room is made for it.
+#[test]
+fn a_texture_that_died_on_its_way_back_leaves_no_image() {
+    for at in 1..6 {
+        let dev = Fake::new(42, 2 * 340);
+        on(&dev, || {
+            (1..3).for_each(|gl| _ = make(&dev, &ask(gl, Format::Rgba8, 8, 4)));
+            dev.c.borrow_mut().frame += 3;
+            assert!(evict(&dev, &Shim, 1));
+            let gone = if table::vk_resident(1) { 2 } else { 1 };
+            make(&dev, &ask(3, Format::Rgba8, 8, 4));
+            dev.c.borrow_mut().frame += MOVE_BACK_PERIOD;
+            table::vk_mark_drawn(gone, true, dev.frame());
+            frame_end(&dev, &Meddles { left: Cell::new(at), what: &|| forget(&dev, gone) });
+            all_accounted_for(&dev, 1..4, &format!("at {at}"));
+            (1..4).for_each(|gl| forget(&dev, gl));
+        });
+    }
+}

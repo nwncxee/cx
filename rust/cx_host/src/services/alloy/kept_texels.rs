@@ -61,13 +61,17 @@ impl KeptTexels {
         to.as_deref_mut()
     }
 
-    /// The eviction is over: the victims it freed wait for room, and what was read of the others goes.
-    pub fn left(&mut self, freed: &[u32]) {
-        for name in freed {
+    /// These victims are freed and wait for room; the others are still being read.
+    pub fn freed(&mut self, names: &[u32]) {
+        for name in names {
             if let Some(k) = self.leaving.remove(name) {
                 self.waiting.insert(*name, k);
             }
         }
+    }
+
+    /// The eviction is over: what was read of victims it did not free goes.
+    pub fn left(&mut self) {
         self.leaving.clear();
     }
 
@@ -119,10 +123,13 @@ mod tests {
             assert!(k.leave(name, 2, 1, 1).is_some() && k.leave(name, 2, 2, 1).is_none());
         }
         assert!(k.of(1).is_none() && k.sums() == (10, 0));
-        k.left(&[1, 9]);
+        k.freed(&[9]);
+        assert_eq!(k.sums(), (10, 0), "the rest are still being read");
+        k.freed(&[1]);
+        k.left();
         assert_eq!((k.of(1).unwrap().1[0].as_deref(), k.of(2).is_none(), k.sums()), (Some(&[1; 4][..]), true, (5, 1)));
         k.leave(3, 1, 0, 8);
-        k.left(&[]);
+        k.left();
         assert_eq!(k.sums(), (5, 1), "a refused eviction keeps nothing");
         k.leave(3, 1, 0, 8);
         k.clear();
@@ -133,7 +140,7 @@ mod tests {
     fn no_memory_is_a_no() {
         let mut k = KeptTexels::new();
         assert!(k.leave(1, 1, 0, usize::MAX).is_none());
-        k.left(&[]);
+        k.left();
         assert_eq!(k.sums(), (0, 0));
     }
 }

@@ -442,7 +442,8 @@ impl Ask<'_> {
     }
 }
 
-/// Another device, or none: every name, every waiting texel and the old device's spare readback go.
+/// Another device, or none: every name, every waiting texel and the old device's spare readback go. An eviction it interrupts
+/// stops there, but still waits on the old device: end that one only once no call into this module is under way.
 pub fn attach(old: Option<&dyn TexDevice>, new: Option<&dyn TexDevice>) {
     let spare = MIRROR.lock().spare;
     if let Some(d) = old.filter(|_| !spare.is_null()) {
@@ -664,7 +665,7 @@ fn read_out(dev: &dyn TexDevice, host: &dyn Host, w: &mut Work) -> bool {
         dev.drop_buffer(rb);
     }
     w.pieces.clear();
-    table::vk_commit_evict(&w.freed, dev.frame());
+    table::vk_evicted(&w.freed);
     !w.freed.is_empty()
 }
 
@@ -714,10 +715,15 @@ fn copy_out(dev: &dyn TexDevice, host: &dyn Host, w: &mut Work, rb: BufferId, ro
 }
 
 /// Submits the pieces so far, waits, copies them out and frees the victims before `whole`, whose every piece has landed.
-/// False when the device refused: nothing more is freed.
+/// False when the device refused, or a victim is no longer what was chosen: nothing more is freed.
+///
+/// The host runs finished work whenever it is called, and that may forget a texture, copy it or take its name again. So
+/// after a call the victims are looked at before anything of theirs is used, and one that is freed is freed in the table
+/// too before the next call: whoever forgets it then finds no image to release again.
 fn land(dev: &dyn TexDevice, host: &dyn Host, w: &mut Work, rb: BufferId, whole: usize) -> bool {
     const LIST: &str = "evict textures";
-    if !host.may_submit(LIST) {
+    let begun = w.freed.len();
+    if !host.may_submit(LIST) || !table::vk_evict_intact(&w.victims[begun..]) {
         return false;
     }
     let sent = w.list.bytes().is_some_and(|b| dev.submit(b, LIST));
@@ -727,12 +733,13 @@ fn land(dev: &dyn TexDevice, host: &dyn Host, w: &mut Work, rb: BufferId, whole:
     }
     let done = dev.wait();
     host.landed();
-    if !done || MIRROR.lock().reads_fail {
+    if !done || MIRROR.lock().reads_fail || !table::vk_evict_intact(&w.victims[begun..]) {
         return false;
     }
     for p in &w.pieces {
         // SAFETY: a piece is inside one level's bytes, which the table keeps where they are until the eviction is
-        // committed; this is the thread that commits it, and nothing else looks at a leaving level.
+        // over or a victim changes hands, which none has; this is the thread that does either, and nothing else
+        // looks at a leaving level.
         let to = unsafe { core::slice::from_raw_parts_mut(p.to, p.bytes) };
         if !dev.read(rb, p.from, to) {
             return false;
@@ -740,11 +747,12 @@ fn land(dev: &dyn TexDevice, host: &dyn Host, w: &mut Work, rb: BufferId, whole:
     }
     w.pieces.clear();
     w.list.clear();
-    for i in w.freed.len()..whole {
+    for i in begun..whole {
         let c = w.victims[i];
         w.freed.push(c.gl);
         dev.drop_now(ImageId(c.image_id), BindlessHandle(c.handle.into()));
     }
+    table::vk_free_victims(&w.freed[begun..], dev.frame());
     true
 }
 
@@ -776,6 +784,11 @@ fn bring_back(dev: &dyn TexDevice, host: &dyn Host, m: &VkTexEntryMetaPod, frame
     let Some(label) = table::vk_kept_label(m.gl) else { return false };
     let d = desc_of(from_vk_fmt(m.fmt), m.w, m.h, m.mips, m.grey != 0);
     let Ok(image) = image_with_room(dev, host, &d, &label) else { return false };
+    if table::vk_get_meta(m.gl).is_none_or(|now| now.image_id != 0) {
+        // Work that ran while room was made for it forgot the name or put it back.
+        dev.drop_image(image);
+        return false;
+    }
     for l in 0..m.mips {
         let (texels, n) = table::vk_kept_level(m.gl, l as usize);
         if texels.is_null() || n == 0 {

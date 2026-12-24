@@ -1152,7 +1152,7 @@ impl VkTexHostState {
     }
 
     fn select_evict(&mut self, bytes_needed: i64, idle_before: i64) -> usize {
-        self.texels.left(&[]);
+        self.texels.left();
         self.evict_scratch.clear();
         self.evict_sort_scratch.clear();
         if bytes_needed <= 0 {
@@ -1200,14 +1200,19 @@ impl VkTexHostState {
         self.evict_scratch.len()
     }
 
-    fn commit_evict(&mut self, gls: &[u32], frame: i64) {
-        self.texels.left(gls);
-        let mut any_world = false;
+    /// Whether every victim still is what was chosen: under its name, on its own image, which no other name shares.
+    fn evict_intact(&self, victims: &[VkEvictCandidatePod]) -> bool {
+        victims.iter().all(|v| {
+            self.by_name.get(v.gl).is_some_and(|e| (e.image_id, e.handle) == (v.image_id, v.handle))
+                && self.refs.get(v.image_id).copied() == Some(1)
+        })
+    }
+
+    /// The change is told of once, by [`Self::evicted`], however many pieces the eviction came in.
+    fn free_victims(&mut self, gls: &[u32], frame: i64) {
+        self.texels.freed(gls);
         for &gl in gls {
             if let Some(e) = self.by_name.get_mut(gl) {
-                if vk_is_world_name(gl) {
-                    any_world = true;
-                }
                 if e.image_id != 0 {
                     self.refs.remove(e.image_id);
                 }
@@ -1221,10 +1226,14 @@ impl VkTexHostState {
                 self.evictions = self.evictions.saturating_add(1);
             }
         }
-        if !gls.is_empty() {
+    }
+
+    fn evicted(&mut self, freed: &[u32]) {
+        self.texels.left();
+        if !freed.is_empty() {
             self.generation = self.generation.wrapping_add(1);
             self.mutate_gen = self.mutate_gen.wrapping_add(1);
-            if any_world {
+            if freed.iter().any(|&gl| vk_is_world_name(gl)) {
                 self.world_mutate_gen = self.world_mutate_gen.wrapping_add(1);
             }
         }
@@ -2274,8 +2283,8 @@ pub fn vk_keep_level(gl: u32, level: usize, texels: &[u8]) -> bool {
     host_lock().lock().vk.texels.keep(gl, level, texels)
 }
 
-/// Where an eviction reads a victim's level into, null where there is no memory for it. Good until [`vk_commit_evict`],
-/// which every eviction ends with, freed or not.
+/// Where an eviction reads a victim's level into, null where there is no memory for it. Good until [`vk_evicted`],
+/// which every eviction ends with, freed or not, and while [`vk_evict_intact`] holds.
 pub fn vk_evict_level(gl: u32, mips: usize, level: usize, bytes: usize) -> *mut u8 {
     host_lock().lock().vk.texels.leave(gl, mips, level, bytes).map_or(core::ptr::null_mut(), <[u8]>::as_mut_ptr)
 }
@@ -2481,8 +2490,20 @@ pub fn vk_copy_evict_candidates(out: &mut [VkEvictCandidatePod]) -> usize {
     n
 }
 
-pub fn vk_commit_evict(gls: &[u32], frame: i64) {
-    host_lock().lock().vk.commit_evict(gls, frame);
+/// False once anything forgot, replaced or copied one of `victims`, or another device took the names: neither its image nor
+/// where its levels are read into is the eviction's any more.
+pub fn vk_evict_intact(victims: &[VkEvictCandidatePod]) -> bool {
+    host_lock().lock().vk.evict_intact(victims)
+}
+
+/// These victims' images are gone and their texels wait here, while the eviction goes on with the others.
+pub fn vk_free_victims(gls: &[u32], frame: i64) {
+    host_lock().lock().vk.free_victims(gls, frame);
+}
+
+/// The eviction is over: `freed` names all it freed, and what was read of the other victims goes.
+pub fn vk_evicted(freed: &[u32]) {
+    host_lock().lock().vk.evicted(freed);
 }
 
 pub fn vk_parked_len() -> usize {
@@ -2660,7 +2681,8 @@ mod tests {
         let mut cands = [VkEvictCandidatePod::default(); 2];
         assert_eq!(vk_copy_evict_candidates(&mut cands), 1);
         assert_eq!(cands[0].gl, n1);
-        vk_commit_evict(&[n1], 101);
+        vk_free_victims(&[n1], 101);
+        vk_evicted(&[n1]);
         assert!(!vk_resident(n1));
         assert_eq!(vk_parked_len(), 1);
 
@@ -2728,12 +2750,13 @@ mod tests {
                     for v in &c {
                         for (l, t) in want[&v.gl].1.iter().enumerate() {
                             let to = vk_evict_level(v.gl, MIPS, l, t.len());
-                            // SAFETY: room for `t.len()` bytes, good until the commit below.
+                            // SAFETY: room for `t.len()` bytes, good until the end of the eviction below.
                             unsafe { core::ptr::copy_nonoverlapping(t.as_ptr(), to, t.len()) };
                         }
                     }
                     let freed: Vec<u32> = c.iter().take(roll(n as u64 + 1) as usize).map(|v| v.gl).collect();
-                    vk_commit_evict(&freed, step);
+                    vk_free_victims(&freed, step);
+                    vk_evicted(&freed);
                     for gl in freed {
                         want.get_mut(&gl).unwrap().0 = false;
                         seen[6] += 1;
