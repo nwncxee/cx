@@ -102,6 +102,8 @@
     <EmbeddedResource Include="Alloy/Golden/Fixtures/SceneOracle.tsv" LogicalName="golden/SceneOracle" />
     <!-- What the texture registry decides over a fixed script of asks, results and losses, recorded once (TexOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/TexOracle.tsv" LogicalName="golden/TexOracle" />
+    <!-- What the texture decode makes of made files of every kind, byte for byte, recorded once (TexDecodeOracle). -->
+    <EmbeddedResource Include="Alloy/Golden/Fixtures/TexDecodeOracle.tsv" LogicalName="golden/TexDecodeOracle" />
   </ItemGroup>
 
   <!-- The client builds CX is measured against (ClientBuilds): a new client build is a new file here,
