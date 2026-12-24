@@ -509,6 +509,12 @@ fn a_long_session_leaves_nothing_behind() {
                 (on.drawn, on.asks) = (vec![], vec![]);
                 on.memory.clear();
             }
+            _ if rand(20) == 0 => {
+                // an area's edge, as often without word from the device: then nothing that waits comes back
+                let (waited, told) = (on.arena.parked(), rand(2) == 0);
+                assert!(on.arena.edge(told.then_some(on.passed)).is_some() == (told || waited == 0));
+                assert!(told || on.arena.parked() == waited);
+            }
             _ => {
                 on.refuses = rand(8) == 0;
                 on.pass(on.submits - i64::from(rand(3)));
