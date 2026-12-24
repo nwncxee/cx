@@ -80,13 +80,15 @@ struct On {
     /// What the device holds, by buffer.
     memory: BTreeMap<u32, Vec<u8>>,
     device: u32,
+    /// The device takes no ask.
+    refuses: bool,
 }
 
 impl On {
     fn new(caps: Caps) -> Self {
         let mut arena = Arena { caps, ..Arena::default() };
         arena.reset().unwrap();
-        Self { arena, submits: 0, passed: 0, asks: vec![], drawn: vec![], memory: BTreeMap::new(), device: 1 }
+        Self { arena, submits: 0, passed: 0, asks: vec![], drawn: vec![], memory: BTreeMap::new(), device: 1, refuses: false }
     }
     fn load(&mut self, m: &mut Made, later: bool) -> Filed {
         if let Some(r) = self.arena.again(&mut m.key, false) {
@@ -125,6 +127,10 @@ impl On {
     }
     fn drain(&mut self) {
         while let Some(ask) = self.arena.drain(self.stamp()) {
+            if self.refuses {
+                self.arena.passed(ask, false);
+                continue;
+            }
             self.asks.push((self.submits + 1, ask));
         }
     }
@@ -308,6 +314,29 @@ fn levels_for_a_range_that_went_are_dropped() {
 }
 
 #[test]
+fn an_ask_the_device_refused_gives_nothing_back_and_is_made_again() {
+    let mut on = On::new(Caps { verts: Some(20), ..Caps::default() });
+    let (a, b) = (on.load(&mut Made::new(1, 10, 1), false).unwrap(), on.load(&mut Made::new(2, 10, 1), false).unwrap());
+    on.pump();
+    on.submit(&[a, b]);
+    on.refuses = true;
+    on.arena.release(a);
+    on.pump();
+    on.pump();
+    assert_eq!((on.arena.parked(), on.asks.len()), (1, 0));
+    assert_eq!(on.load(&mut Made::new(3, 10, 1), false), Err(Refusal::Section), "submit 1 still draws it");
+    on.refuses = false;
+    on.pump();
+    assert_eq!(on.asks.len(), 1, "with no other range let go");
+    on.submit(&[b]);
+    on.pass(2);
+    assert_eq!(on.arena.parked(), 0);
+    on.load(&mut Made::new(3, 10, 1), false).unwrap();
+    on.pump();
+    assert_eq!(on.asks.len(), 0, "nothing waits");
+}
+
+#[test]
 fn a_lost_device_gives_back_what_waited_and_sends_all_again() {
     let mut on = On::new(Caps::default());
     let (a, b) = (on.load(&mut Made::new(1, 10, 1), false).unwrap(), on.load(&mut Made::new(2, 10, 1), false).unwrap());
@@ -400,7 +429,10 @@ fn a_long_session_leaves_nothing_behind() {
                 (on.drawn, on.asks) = (vec![], vec![]);
                 on.memory.clear();
             }
-            _ => on.pass(on.submits - i64::from(rand(3))),
+            _ => {
+                on.refuses = rand(8) == 0;
+                on.pass(on.submits - i64::from(rand(3)));
+            }
         }
         if step % 16 == 0 {
             for (k, (r, refs)) in &held {
@@ -422,6 +454,8 @@ fn a_long_session_leaves_nothing_behind() {
     for (r, refs) in held.into_values() {
         (0..refs).for_each(|_| assert!(on.arena.release(r)));
     }
+    on.refuses = false;
+    on.pump();
     on.pump();
     on.submit(&[]);
     on.pass(on.submits);

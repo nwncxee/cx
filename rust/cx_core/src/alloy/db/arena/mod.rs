@@ -157,6 +157,10 @@ pub struct Arena<S> {
     levels: levels::Levels,
     device: pump::Device,
     shared: Shared,
+    /// The device refused an ask. The next pump turns that into `ask_again`, and the drain after it asks again for all that
+    /// waits: once a frame, however often one drains.
+    ask_refused: bool,
+    ask_again: bool,
     live: Live,
     pub counts: Counts,
     pub caps: Caps,
@@ -189,6 +193,8 @@ impl<S: Space> Default for Arena<S> {
             levels: levels::Levels::default(),
             device: pump::Device::default(),
             shared: Shared::default(),
+            ask_refused: false,
+            ask_again: false,
             live: Live::default(),
             counts: Counts::default(),
             caps,
@@ -588,15 +594,28 @@ impl<S: Space> Arena<S> {
             }
         }
         self.shared.pending.store(0, Relaxed);
-        None
+        let again = core::mem::take(&mut self.ask_again) && stamp >= 0;
+        if again { self.book.flight.ask_again(stamp) } else { None }
     }
 
-    /// The device's answer to an ask: its submit has passed, or (`ran` false) it never will, as the device went first.
+    /// The device's answer to an ask: its submit has passed, or (`ran` false) it could not be asked. That says nothing of
+    /// the submit, so the places wait on, and the next frame asks again. A device that has gone gives them back through
+    /// [`Self::lost`].
     pub fn passed(&mut self, ask: i32, ran: bool) {
         let mut stamp = 0;
         if self.book.flight.resolve_ask(ask, ran, &mut stamp) {
-            self.give_back_up_to(stamp);
+            if ran {
+                self.give_back_up_to(stamp);
+            } else {
+                self.ask_refused = true;
+            }
         }
+    }
+    /// Nothing that was recorded is on its way.
+    fn give_back_all(&mut self) {
+        self.give_back_up_to(i64::MAX);
+        self.book.flight.clear_asks();
+        (self.ask_refused, self.ask_again) = (false, false);
     }
     fn give_back_up_to(&mut self, done: i64) {
         let mut some = [ParkedPlacement { stamp: 0, va: 0, ia0: 0, ia1: 0, ia2: 0, fmt: 0, _pad: [0; 7] }; 64];
@@ -629,8 +648,7 @@ impl<S: Space> Arena<S> {
     /// memory let go; `None` when places still wait, and the device is to be waited for first.
     pub fn edge(&mut self, waited: bool) -> Option<i64> {
         if waited {
-            self.give_back_up_to(i64::MAX);
-            self.book.flight.clear_asks();
+            self.give_back_all();
         } else if self.parked() > 0 {
             return None;
         }

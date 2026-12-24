@@ -547,6 +547,59 @@ impl FlightQueue {
         }
     }
 
+    /// Asks for all that is parked in one, when no ask is on its way: the last was refused. `stamp` is what something freed
+    /// now waits for, and so late enough for everything freed before. The new ask, 0 where there is none.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(g =>
+        requires
+            flight_wf(old(self)),
+        ensures
+            flight_wf(final(self)),
+            final(self).parked@.len() == old(self).parked@.len(),
+            forall|k: int| 0 <= k < final(self).parked@.len() ==> final(self).parked@[k].stamp <= stamp,
+            g != 0 ==> final(self).asks@.len() == 1 && final(self).asks@[0].stamp == stamp,
+    ))]
+    fn ask_all(&mut self, stamp: i64) -> i32 {
+        let len = self.parked.len();
+        let mut i: usize = 0;
+        while i < len {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([
+                    i <= len,
+                    len == self.parked@.len(),
+                    len == old(self).parked@.len(),
+                    self.asks@ == old(self).asks@,
+                    self.ask_gen == old(self).ask_gen,
+                    self.asked_stamp == old(self).asked_stamp,
+                    flight_wf(self),
+                    forall|k: int| 0 <= k < i as int ==> self.parked@[k].stamp <= stamp,
+                ]);
+                verus_builtin::decreases(len - i);
+            });
+            if self.parked[i].stamp > stamp {
+                let mut p = self.parked[i];
+                p.stamp = stamp;
+                self.parked[i] = p;
+            }
+            i += 1;
+        }
+        if len == 0 || !self.asks.is_empty() || self.ask_gen == i32::MAX {
+            return 0;
+        }
+        self.asked_stamp = stamp;
+        self.ask_gen = self.ask_gen + 1;
+        self.asks.push(FlightAsk { ask_gen: self.ask_gen, stamp });
+        self.ask_gen
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn ask_again(&mut self, stamp: i64) -> Option<i32> {
+        if self.by_hand || !self.asks.is_empty() {
+            return None;
+        }
+        Some(self.ask_all(stamp)).filter(|g| *g != 0)
+    }
+
     /// Resolve a backend `OnFlightPassed(gen, ran)` callback.
     /// Returns `true` and writes the resolved `done` stamp when `gen` matched a live ask;
     /// stale/reset asks return `false`.

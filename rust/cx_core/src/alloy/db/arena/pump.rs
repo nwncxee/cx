@@ -66,6 +66,11 @@ impl<S: Space> Arena<S> {
     /// wants a buffer or has something to send, and [`DYN`]. With work, [`Self::settle`] comes after it.
     pub fn pump(&mut self, device: u32) -> DirtyStores {
         self.drain_levels();
+        if core::mem::take(&mut self.ask_refused) {
+            // the next drain is called for it
+            self.ask_again = true;
+            self.shared.pending.store(self.book.pending_free_len().max(1) as i32, Release);
+        }
         if device == 0 {
             // what moved is in the mirror, and a new device is sent all of it
             self.book.drain_dyn_dirty(&mut self.device.moved);
@@ -73,6 +78,8 @@ impl<S: Space> Arena<S> {
             return 0;
         }
         if device != self.device.key {
+            // the lists on their way draw from the buffers of the device before, and nothing is sent to those any more
+            self.give_back_all();
             self.forget_device();
             self.device.key = device;
             self.shared.device.store(device, Release);
@@ -173,8 +180,7 @@ impl<S: Space> Arena<S> {
     /// The device is lost, and every list that drew went with it. What is placed stays, and goes up whole to the next.
     pub fn lost(&mut self) {
         self.forget_device();
-        self.give_back_up_to(i64::MAX);
-        self.book.flight.clear_asks();
+        self.give_back_all();
         self.shared.resident.iter().for_each(|r| r.store(0, Release));
         self.verts.iter_mut().for_each(Store::all_dirty);
         self.indices.all_dirty();

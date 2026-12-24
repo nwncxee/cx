@@ -18,6 +18,9 @@
 # - A range's id carries its seat's generation, so one kept past its mesh reaches nobody: `stale ids` said that it moved, held, marked and
 #   let go of the seat's next mesh. Such a call is refused and counted (`refused stale ids`), in `shared`, `moving` and `offers` as well,
 #   where the script always made one.
+# - An ask the device refuses gives nothing back. `asks refused` said that every place waiting went back at once, and the next mesh was
+#   written over what submit 1 still drew. The places wait on and the next frame asks again. In `loss` they so go back when the arena hears of
+#   the loss, or meets another device, whose buffers are its own.
 #
 # Not here: threads and locks, how long anything takes, log lines, a second device in use at once, and what a draw makes of an answer.
 # Other suites and the GPU goldens hold those.
@@ -126,16 +129,16 @@ ranges	in flight: all of it is one gap again	3.2 refs 1 Static at 180+300 runs 0
 books	in flight: all of it is one gap again	meshes 2 holders 2 seats 4 placed 18264 held 7340032 host 7340032 parked 0 live 12i 380* 0 0 0; epoch 1; acquired 1; welded 1; unshared 14400
 answers	asks refused: the device will not be asked	a=1.0, b=2.0, c=3.0, makes #1 arena Static vertices 6291456, writes #1 0+14400 7fcadd1f, makes #2 arena indices 1048576, writes #2 0+36 dfbce421, is asked for 2
 ranges	asks refused: the device will not be asked	3.0 refs 1 Static at 200+100 runs 12+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes 07f6193a sig 9b513f20f09ce716 device same
-books	asks refused: the device will not be asked	meshes 1 holders 1 seats 3 placed 9624 held 7340032 host 7340032 parked 1 live 6i 100* 0 0 0; epoch 6; reclaim epoch 1; acquired 3; freed 2; welded 3; unshared 4800
-answers	asks refused: a mesh after it	d=1.1, writes #1 4800+4800 d5817d80, WRITES OVER WHAT SUBMIT 1 DRAWS, writes #2 12+12 1e155979
-ranges	asks refused: a mesh after it	1.1 refs 1 Static at 100+100 runs 6+6 keys 1 box 4,0,0..53.5,4,2@28.75,2,1r24.851 bytes 937f443a sig 19ac1a43974f92c0 device same
-books	asks refused: a mesh after it	meshes 2 holders 2 seats 3 placed 14436 held 7340032 host 7340032 parked 1 live 12i 200* 0 0 0; epoch 1; acquired 1; welded 1; unshared 4800
+books	asks refused: the device will not be asked	meshes 1 holders 1 seats 3 placed 14436 held 7340032 host 7340032 parked 2 live 6i 100* 0 0 0; epoch 6; acquired 3; freed 2; welded 3; unshared 4800
+answers	asks refused: a mesh after it	d=1.1, is asked for 2, writes #1 14400+4800 d5817d80, writes #2 36+12 1e155979
+ranges	asks refused: a mesh after it	1.1 refs 1 Static at 300+100 runs 18+6 keys 1 box 4,0,0..53.5,4,2@28.75,2,1r24.851 bytes 937f443a sig 19ac1a43974f92c0 device same
+books	asks refused: a mesh after it	meshes 2 holders 2 seats 3 placed 19248 held 7340032 host 7340032 parked 2 live 12i 200* 0 0 0; epoch 1; acquired 1; welded 1; unshared 4800
 answers	asks refused: asked again	is asked for 3
 ranges	asks refused: asked again	3 free
-books	asks refused: asked again	meshes 1 holders 1 seats 3 placed 14436 held 7340032 host 7340032 parked 2 live 6i 100* 0 0 0; epoch 1; freed 1; unshared -4800
+books	asks refused: asked again	meshes 1 holders 1 seats 3 placed 19248 held 7340032 host 7340032 parked 3 live 6i 100* 0 0 0; epoch 1; freed 1; unshared -4800
 answers	asks refused: and answered	-
 ranges	asks refused: and answered	-
-books	asks refused: and answered	-
+books	asks refused: and answered	meshes 1 holders 1 seats 3 placed 9624 held 7340032 host 7340032 parked 1 live 6i 100* 0 0 0; reclaim epoch 2
 answers	stalled: an edge the GPU does not finish for	a=1.0, b=2.0, makes #1 arena Static vertices 6291456, writes #1 0+9600 b2482556, makes #2 arena indices 1048576, writes #2 0+24 efe7ce51, is asked for 2, waits in vain, c=1.1, writes #1 9600+4800 4dfa5b37, writes #2 24+12 1e155979
 ranges	stalled: an edge the GPU does not finish for	1.1 refs 1 Static at 200+100 runs 12+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes 07f6193a sig 9b503f20f09ce716 device same; 2.0 refs 1 Static at 100+100 runs 6+6 keys 1 box 2,0,0..51.5,4,2@26.75,2,1r24.851 bytes 0104288f sig 6160fe3dceea6acc device same
 books	stalled: an edge the GPU does not finish for	meshes 2 holders 2 seats 2 placed 14436 held 7340032 host 7340032 parked 1 live 12i 200* 0 0 0; epoch 5; acquired 3; freed 1; welded 3; unshared 9600
@@ -174,16 +177,16 @@ ranges	edge while a list is recorded: the list goes out and passes	-
 books	edge while a list is recorded: the list goes out and passes	-
 answers	loss: asks answered by the loss	a=1.0, b=2.0, c=3.0, makes #1 arena Static vertices 6291456, writes #1 0+9600 b2482556, makes #2 arena Skinned vertices 8912896, writes #2 0+6800 39f9096b, makes #3 arena indices 1048576, writes #3 0+36 dfbce421, is asked for 2
 ranges	loss: asks answered by the loss	2.0 refs 0 Static at 100+100 runs 6+6 keys 1 box 2,0,0..51.5,4,2@26.75,2,1r24.851 bytes 0104288f sig 6160fe3dceea6acc device same; 3.0 refs 1 Skinned at 0+100 runs 12+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes f326db53 sig de44cfbf7ea85e9a device same
-books	loss: asks answered by the loss	meshes 2 holders 1 seats 3 placed 11624 held 16252928 host 16252928 parked 0 live 6i 0* 100* 0 0; epoch 5; reclaim epoch 1; acquired 3; freed 1; welded 3; unshared 6800
+books	loss: asks answered by the loss	meshes 2 holders 1 seats 3 placed 16436 held 16252928 host 16252928 parked 1 live 6i 0* 100* 0 0; epoch 5; acquired 3; freed 1; welded 3; unshared 6800
 answers	loss: a pump on a dead device	-
 ranges	loss: a pump on a dead device	2 free
-books	loss: a pump on a dead device	meshes 1 holders 1 seats 3 placed 11624 held 16252928 host 16252928 parked 1 live 6i 0* 100* 0 0; epoch 1; freed 1
-answers	loss: an edge on a dead device	is not there to wait for
+books	loss: a pump on a dead device	meshes 1 holders 1 seats 3 placed 16436 held 16252928 host 16252928 parked 2 live 6i 0* 100* 0 0; epoch 1; freed 1
+answers	loss: an edge on a dead device	is asked for 2, is not there to wait for
 ranges	loss: an edge on a dead device	-
 books	loss: an edge on a dead device	-
 answers	loss: the arena hears of it	-
 ranges	loss: the arena hears of it	3.0 refs 1 Skinned at 0+100 runs 12+6 keys 1 box 3,0,0..52.5,4,2@27.75,2,1r24.79 bytes f326db53 sig de44cfbf7ea85e9a not drawn yet device none
-books	loss: the arena hears of it	meshes 1 holders 1 seats 3 placed 6812 held 16252928 host 16252928 parked 0 live 6i 0 dirty 1@0..9600 100 dirty 1@0..6800 0 0 indices dirty 1@0..36; epoch 1; reclaim epoch 1
+books	loss: the arena hears of it	meshes 1 holders 1 seats 3 placed 6812 held 16252928 host 16252928 parked 0 live 6i 0 dirty 1@0..9600 100 dirty 1@0..6800 0 0 indices dirty 1@0..36; epoch 1; reclaim epoch 2
 answers	loss: a pump without a device	d while there is none=2.1
 ranges	loss: a pump without a device	2.1 refs 1 Static at 0+100 runs 0+6 keys 1 box 4,0,0..53.5,4,2@28.75,2,1r24.851 bytes 937f443a sig 19ac1a43974f92c0 not drawn yet device none
 books	loss: a pump without a device	meshes 2 holders 2 seats 3 placed 11624 held 16252928 host 16252928 parked 0 live 12i 100 dirty 1@0..9600 100 dirty 1@0..6800 0 0 indices dirty 1@0..36; epoch 1; acquired 1; welded 1; unshared 4800
@@ -195,10 +198,10 @@ ranges	loss: and it counts from its own start	2 free
 books	loss: and it counts from its own start	meshes 1 holders 1 seats 3 placed 6812 held 16252928 host 16252928 parked 0 live 6i 0* 100* 0 0; epoch 1; reclaim epoch 1; freed 1; unshared -4800
 answers	loss: a device nobody said was lost	is asked for 3, makes #1 arena Static vertices 6291456, writes #1 0+9600 5e690418, makes #2 arena Skinned vertices 8912896, writes #2 0+6800 39f9096b, makes #3 arena indices 1048576, writes #3 0+36 dfbce421
 ranges	loss: a device nobody said was lost	3 free
-books	loss: a device nobody said was lost	meshes 0 holders 0 seats 3 placed 6812 held 16252928 host 16252928 parked 1 live 0i 0* 0* 0 0; epoch 1; freed 1; unshared -6800
+books	loss: a device nobody said was lost	meshes 0 holders 0 seats 3 placed 0 held 16252928 host 16252928 parked 0 live 0i 0* 0* 0 0; epoch 1; reclaim epoch 1; freed 1; unshared -6800
 answers	loss: said late	makes #4 arena Static vertices 6291456, writes #4 0+9600 5e690418, makes #5 arena Skinned vertices 8912896, writes #5 0+6800 39f9096b, makes #6 arena indices 1048576, writes #6 0+36 dfbce421
 ranges	loss: said late	-
-books	loss: said late	meshes 0 holders 0 seats 3 placed 0 held 16252928 host 16252928 parked 0 live 0i 0* 0* 0 0; epoch 2; reclaim epoch 1
+books	loss: said late	epoch 2
 answers	loss with levels waiting: a level done before the loss	a=1.0, b=2.0, makes #1 arena Static vertices 6291456, writes #1 0+7776 dded5c0c, makes #2 arena indices 1048576, writes #2 0+1536 882d0ed2, makes #1 arena Static vertices 6291456, writes #1 0+7776 dded5c0c, makes #2 arena indices 1048576, writes #2 0+1536 5e85aa4e
 ranges	loss with levels waiting: a level done before the loss	1.0 refs 1 Static at 0+81 runs 0+384 384+192 576+90 keys 1 box 0,0,1..8,8,1@4,4,1r5.6569 bytes 596117fd sig 4199051459dcef11 device same
 books	loss with levels waiting: a level done before the loss	meshes 1 holders 1 seats 2 placed 5220 held 7340032 host 7340032 parked 0 live 666i 81* 0 0 0; epoch 7; reclaim epoch 1; lod epoch 1; acquired 2; freed 1; no normals 2; unshared 3888
