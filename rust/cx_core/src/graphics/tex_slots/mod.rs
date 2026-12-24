@@ -2,8 +2,9 @@
 //! and handle, its image revision, what its `.txi` and its pixels said, the parts that wait for it, and the queues whose
 //! entries are slots. [`TexTable`] decides a slot's life; this is the one owner of the rest.
 //!
-//! One thread at a time is in here: whoever owns the slots locks them. Nothing here waits, calls out or touches the device; a caller drains what is to be deleted ([`TexSlots::next_grave`], [`TexSlots::take_dying`]). What
-//! other threads read without that lock is in [`shared`], which says why they may.
+//! One thread at a time is in here: whoever owns the slots locks them. Nothing here waits, calls out or touches the
+//! device; a caller drains what is to be deleted ([`TexSlots::next_grave`], [`TexSlots::take_dying`]). What other threads
+//! read without that lock is in [`shared`], which says why they may.
 
 pub mod deps;
 pub mod shared;

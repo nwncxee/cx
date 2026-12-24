@@ -226,7 +226,7 @@ pub unsafe extern "C" fn cxrs_plt_unrle_why(err: u8, a: i64, b: i64, out: *mut L
     unsafe { out.write(tex_decode::unrle_why(err, a, b)) }
 }
 
-/// The box-mean chain of `level0` into `dst`, which holds it exactly. 0 when it does not, or for a picture that takes none.
+/// For a check: the box-mean chain of `level0` into `dst`, which holds it exactly. 0 when it does not, or for a picture that takes none.
 ///
 /// # Safety
 /// `level0` must be readable for `len` bytes and `dst` writable for `dst_len`, apart from each other.

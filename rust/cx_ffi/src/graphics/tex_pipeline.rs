@@ -236,7 +236,7 @@ pub unsafe extern "C" fn cxrs_mip_build_levels(
     1
 }
 
-/// Copy `rgba` into `chain[0..w*h*4]` and build the full cutout mip chain.
+/// For a check: copy `rgba` into `chain[0..w*h*4]` and build the full cutout mip chain.
 /// Returns `1` if built, `0` if invalid or level 0 has no holes.
 ///
 /// # Safety

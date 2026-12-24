@@ -94,7 +94,7 @@ internal static unsafe partial class TexRegistry
         /// <summary>Urgent GUI texture: runs ahead of world streaming with foreground I/O, no preview tail, and
         /// synchronous GPU upload (no async transfer-queue frame lag).</summary>
         public bool Urgent;
-        /// <summary><see cref="Data"/> is a preview tail  rather than the full chain.</summary>
+        /// <summary><see cref="Data"/> is a preview tail rather than the full chain.</summary>
         public bool Tail;
         /// <summary><see cref="Data"/> holds blocks the decode made or cut, not the ones the file stores.</summary>
         public bool NativeCompressed;
