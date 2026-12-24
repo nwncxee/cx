@@ -96,12 +96,14 @@ const LAYERS: [(usize, Group); 5] = [
 
 type V3 = [f64; 3];
 
+#[derive(Clone)]
 struct Profile {
     id: String,
     vals: Vec<f32>,
 }
 
 /// `sky.blend`: which two profiles draw, and how far from the first to the second.
+#[derive(Clone)]
 struct Drawn {
     a: String,
     b: String,
@@ -369,6 +371,58 @@ impl SkyEngine {
             scene: Scene::default(),
             direct: Direct::default(),
             paces: Paces::default(),
+        }
+    }
+
+    /// An engine of its own that holds what this one's lines say and has come to: every ease, the server's clock, the
+    /// storm. Photo mode's animation and the ways the patterns have come stay with this one.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn twin(&self) -> Self {
+        Self {
+            driver: self.driver,
+            defaults: self.defaults.clone(),
+            looks: self.looks.clone(),
+            profiles: self.profiles.clone(),
+            drawn: self.drawn.clone(),
+            over: self.over.clone(),
+            wind: self.wind,
+            meteors: self.meteors,
+            ahead: self.ahead,
+            look: self.look.clone(),
+            clock: self.clock,
+            sun: self.sun,
+            moon: self.moon,
+            stars: self.stars,
+            weather: self.weather,
+            flash: self.flash,
+            live: self.live,
+            tears: self.tears,
+            comet: self.comet,
+            scene: self.scene,
+            direct: Direct::default(),
+            paces: Paces::default(),
+        }
+    }
+
+    /// Let go of what chooses the drawn profiles and of what lies over them.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn forget_drawn(&mut self) {
+        self.look = None;
+        self.drawn = None;
+        self.over.clear();
+    }
+
+    /// Let go of `key` (lowercased) alone. The server's seconds stay: they are not the hour a `sky.clock` line sets.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn forget(&mut self, key: &str) {
+        if let Some(id) = key.strip_prefix("sky.profile.") {
+            self.profiles.retain(|p| p.id != id);
+        } else if let Some(id) = key.strip_prefix("sky.over.") {
+            self.over.retain(|o| o.id != id);
+        } else if key == "sky.clock" {
+            self.clock = Clock::NOON;
+        } else {
+            self.release(key);
         }
     }
 
@@ -835,6 +889,23 @@ impl SkyEngine {
         true
     }
 
+    /// [`SkyEngine::pack`] with every fade of the profiles and overlays run to its end: what the lines ask for, not how
+    /// far it has got.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn pack_settled(&self, out: &mut [f32]) -> bool {
+        if out.len() < SKY_FLOATS {
+            return false;
+        }
+        let out = &mut out[..SKY_FLOATS];
+        out.copy_from_slice(&self.defaults);
+        self.mix(f64::MAX, out);
+        for o in self.over.iter() {
+            o.lay(f64::MAX, out);
+        }
+        self.pack_state(0.0, out);
+        true
+    }
+
     /// The two drawn profiles blended into `out`, which holds the defaults, and `sky.blend`'s fade from the sky before.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn mix(&self, now: f64, out: &mut [f32]) {
@@ -950,14 +1021,32 @@ impl SkyEngine {
             self.paces.reset();
             return true;
         }
+        let mut paces = core::mem::take(&mut self.paces);
+        self.carry(now, &mut paces, out);
+        self.paces = paces;
+        true
+    }
+
+    /// The sky as the frame at `now` shows it, drift and all, for whoever asks between frames.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn pack_shown(&self, now: f64, out: &mut [f32]) -> bool {
+        if !self.pack(now, out) {
+            return false;
+        }
+        if !self.direct.on() {
+            self.carry(now, &mut self.paces.clone(), out);
+        }
+        true
+    }
+
+    /// Bring `paces` on to `now` and write the way each pattern has come over the packed block's speeds.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn carry(&self, now: f64, paces: &mut Paces, out: &mut [f32]) {
         let now = if now.is_finite() { now } else { 0.0 };
         let rates = pace::Rates::of(out);
-        self.paces.take(out);
-        let t = self.seconds(now);
-        self.paces.run(out, t);
-        let at = self.sky_now(now);
-        self.put_drift(at, &rates, out);
-        true
+        paces.take(out);
+        paces.run(out, self.seconds(now));
+        self.put_drift(self.sky_now(now), &rates, out);
     }
 
     /// The sky's clock at `now`, s: the animation's while it runs one, else this machine's or the server's.
@@ -1254,14 +1343,16 @@ fn put_spans(out: &mut [f32]) {
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn blend_profiles(a: &[f32], b: &[f32], w: f32, out: &mut [f32]) {
     let same = core::ptr::eq(a, b);
-    // Each layer's weight: a layer both profiles have (or both lack) blends by the profile
-    // weight; a layer only one has takes the second profile's switch, so its values come whole from the one
-    // that has it while the switch itself fades by the weight.
+    // Each layer's weight: a layer both profiles have (or both lack) blends by the profile weight; a layer only one has
+    // comes whole from that one while the switch itself fades by the weight. Between two skies that hold some of it
+    // (either end of a fade may be a blend already), each side counts for as much of the layer as it brings.
     let mut layer = [w; 5];
     if !same {
         for (lw, (sw, _)) in layer.iter_mut().zip(LAYERS.iter()) {
             if a[*sw] != b[*sw] {
-                *lw = b[*sw];
+                let (from_a, from_b) = ((1.0 - w) * a[*sw], w * b[*sw]);
+                let whole = from_a + from_b;
+                *lw = if whole > 0.0 { from_b / whole } else { f32::from(b[*sw] > a[*sw]) };
             }
         }
     }

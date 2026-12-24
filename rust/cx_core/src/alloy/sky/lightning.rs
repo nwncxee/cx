@@ -699,7 +699,7 @@ pub fn storm_tick(s: &mut super::SkySession, inp: &StormIn, out: &mut StormOut) 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn place_now(s: &super::SkySession, now: f64, eye_km: [f32; 2], azimuth: f32, seed: u32, bolt: bool) -> Placement {
     let mut b = [0.0f32; super::SKY_FLOATS];
-    if !s.engine().pack(if now.is_finite() { now } else { 0.0 }, &mut b) {
+    if !s.engine().pack_shown(if now.is_finite() { now } else { 0.0 }, &mut b) {
         return Placement::default();
     }
     place(&b, eye_km, azimuth, seed, bolt)

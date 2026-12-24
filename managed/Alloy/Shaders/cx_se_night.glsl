@@ -321,6 +321,8 @@ vec3 Constellations(vec3 ds, SkyPixel px)
             continue;
         for (int i = int(SKY_CONST_SPAN(2 * fig)); i < int(SKY_CONST_SPAN(2 * fig + 1)); i++)
         {
+            if (int(SKY_CONST_STARS(3 * i + 2) + 0.5) != fig)
+                continue;       // another figure's, listed among these
             float mag = SKY_CONST_MAG(i), hue = SKY_CONST_HUE(i);
             float s = max(s0 * mix(1.0, sqrt(max(mag, 0.0)), 0.35), CONST_STAR_SIGMA_HDR.y * px.pix);
             vec3 dv = ds - SkyConstStarDir(i, f);
@@ -336,8 +338,11 @@ vec3 Constellations(vec3 ds, SkyPixel px)
         if (CONST_LINES <= 0.0)
             continue;
         for (int i = int(SKY_CONST_LINE_SPAN(2 * fig)); i < int(SKY_CONST_LINE_SPAN(2 * fig + 1)); i++)
-            lines = max(lines, ConstLine(ds, SkyConstStarDir(int(SKY_CONST_LINES(2 * i) + 0.5), f),
-                                         SkyConstStarDir(int(SKY_CONST_LINES(2 * i + 1) + 0.5), f), w));
+        {
+            int a = int(SKY_CONST_LINES(2 * i) + 0.5), b = int(SKY_CONST_LINES(2 * i + 1) + 0.5);
+            if (int(SKY_CONST_STARS(3 * a + 2) + 0.5) == fig)
+                lines = max(lines, ConstLine(ds, SkyConstStarDir(a, f), SkyConstStarDir(b, f), w));
+        }
     }
     return col * CONST_STAR_GAIN_HDR + ApplyColorSpace(CONST_LINES_COL) * (0.5 * CONST_LINES * lines);
 }

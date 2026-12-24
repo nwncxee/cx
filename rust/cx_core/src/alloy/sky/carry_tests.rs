@@ -423,3 +423,162 @@ fn a_constellation_reaches_past_its_outermost_star_and_never_less_than_the_profi
     assert!(out > 25.2 && out < 28.0, "{out}: the lower star is 25.2 degrees from the centre");
     assert_eq!(near[1], 0.93);
 }
+
+fn drawn_by(s: &mut SkySession, now: f64, name: &str) -> Vec<f32> {
+    let f = field(name).unwrap();
+    let mut out = vec![f32::NAN; SKY_FLOATS];
+    assert!(s.pack_frame(now, &mut out));
+    out[f.offset..f.offset + f.width].to_vec()
+}
+
+fn told(s: &mut SkySession, key: &str, value: &str, now: f64) {
+    if let Err(r) = s.server_apply(key, value, now) {
+        panic!("{key}={value} refused: {r}");
+    }
+}
+
+#[test]
+fn the_servers_values_are_what_its_fades_end_on() {
+    let mut s = SkySession::new();
+    told(&mut s, "sky.profile.dusk", r#"{"STAR_GAIN":3}"#, 100.0);
+    told(&mut s, "sky.blend", r#"{"a":"dusk","fade":60}"#, 100.0);
+    told(&mut s, "sky.over.x", r#"{"fields":{"NEBULA_SCALE":4},"fade":60}"#, 100.0);
+    let mut vals = Vec::new();
+    s.server_values(&mut vals);
+    assert_eq!(vals[field("STAR_GAIN").unwrap().offset], 3.0);
+    assert_eq!(vals[field("NEBULA_SCALE").unwrap().offset], 4.0);
+}
+
+#[test]
+fn the_players_own_look_put_away_shows_the_servers_sky_where_it_had_got_to() {
+    let mut s = SkySession::new();
+    let mut alone = SkySession::new();
+    for s in [&mut s, &mut alone] {
+        told(s, "sky.profile.day", r#"{"STAR_GAIN":1}"#, 0.0);
+        told(s, "sky.profile.dusk", r#"{"STAR_GAIN":3}"#, 0.0);
+        told(s, "sky.blend", r#"{"a":"day"}"#, 0.0);
+        told(s, "sky.over.x", r#"{"fields":{"NEBULA_SCALE":2}}"#, 0.0);
+        told(s, "sky.blend", r#"{"a":"dusk","fade":60}"#, 100.0);
+        told(s, "sky.over.x", r#"{"fields":{"NEBULA_SCALE":4},"fade":60,"ease":"linear"}"#, 100.0);
+    }
+    s.local_apply("sky.look", &shipped_id(), 110.0).unwrap();
+    s.local_apply("sky.look", "", 120.0).unwrap();
+    for name in ["STAR_GAIN", "NEBULA_SCALE"] {
+        assert_eq!(drawn_by(&mut s, 130.0, name), drawn_by(&mut alone, 130.0, name), "{name}");
+    }
+}
+
+fn shipped_id() -> String {
+    let looks = LookSet::shipped();
+    String::from(looks.ids().split(", ").next().unwrap().trim())
+}
+
+#[test]
+fn a_layer_two_blended_skies_share_never_jumps_through_a_fade() {
+    let mut e = SkyEngine::new();
+    ok(&mut e, "sky.profile.on", r#"{"CLOUDS":1,"CLOUD_HEAPS":1}"#, 0.0);
+    ok(&mut e, "sky.profile.off", r#"{"CLOUDS":0,"CLOUD_HEAPS":0.5}"#, 0.0);
+    ok(&mut e, "sky.profile.storm", r#"{"CLOUDS":1,"CLOUD_HEAPS":2}"#, 0.0);
+    ok(&mut e, "sky.blend", r#"{"a":"on"}"#, 0.0);
+    ok(&mut e, "sky.blend", r#"{"a":"off","b":"storm","w":0.25,"fade":60}"#, 0.0);
+    // then turned back half way, to a sky that has the layer whole
+    let mut was = get(&e, 0.0, "CLOUD_HEAPS")[0];
+    assert!((was - 1.0).abs() < 1e-3, "it starts where it was: {was}");
+    let mut step = |e: &SkyEngine, now: f64| {
+        let v = get(e, now, "CLOUD_HEAPS")[0];
+        assert!((v - was).abs() < 0.05, "{was} jumps to {v} at {now}");
+        was = v;
+    };
+    (0..60).for_each(|i| step(&e, i as f64 * 0.5));
+    ok(&mut e, "sky.blend", r#"{"a":"on","fade":60}"#, 30.0);
+    (0..=140).for_each(|i| step(&e, 30.0 + i as f64 * 0.5));
+    assert_eq!(get(&e, 100.0, "CLOUD_HEAPS"), [1.0]);
+}
+
+#[test]
+fn a_rebuild_keeps_the_servers_clock() {
+    let mut s = SkySession::new();
+    told(&mut s, "sky.clock", r#"{"hour":5,"seconds":5000}"#, 10.0);
+    told(&mut s, "sky.clock", r#"{"hour":6}"#, 20.0);
+    s.local_apply("sky.clock", r#"{"hour":20}"#, 30.0).unwrap();
+    s.local_apply("sky.look", &shipped_id(), 31.0).unwrap();
+    assert!(near(&drawn_by(&mut s, 40.0, "SKY_TIME"), &[5030.0], 0.01));
+    s.local_clear();
+    assert!(near(&drawn_by(&mut s, 50.0, "SKY_TIME"), &[5040.0], 0.01));
+}
+
+#[test]
+fn a_strike_finds_the_clouds_where_the_frame_drew_them() {
+    let mut s = SkySession::new();
+    told(&mut s, "sky.profile.slow", r#"{"CLOUD_WIND_KMS":0.008}"#, 0.0);
+    told(&mut s, "sky.profile.fast", r#"{"CLOUD_WIND_KMS":0.02}"#, 0.0);
+    told(&mut s, "sky.blend", r#"{"a":"slow"}"#, 0.0);
+    let at = 20_000.0;
+    drawn_by(&mut s, at, "SKY_TIME");
+    told(&mut s, "sky.blend", r#"{"a":"fast"}"#, at);
+    let drawn = drawn_by(&mut s, at + 1.0, "SKY_CLOUD_FIELD");
+    let mut b = vec![0.0f32; SKY_FLOATS];
+    assert!(s.engine().pack_shown(at + 1.0, &mut b));
+    let f = field("SKY_CLOUD_FIELD").unwrap();
+    assert!(near(&b[f.offset..f.offset + 4], &drawn, 1e-3), "{:?} is not {drawn:?}", &b[f.offset..f.offset + 4]);
+}
+
+#[test]
+fn a_clock_put_back_a_little_takes_the_clouds_back_a_little() {
+    let mut e = SkyEngine::new();
+    ok(&mut e, "sky.profile.slow", r#"{"CLOUD_WIND_KMS":0.008}"#, 0.0);
+    ok(&mut e, "sky.profile.fast", r#"{"CLOUD_WIND_KMS":0.02}"#, 0.0);
+    ok(&mut e, "sky.clock", r#"{"hour":5,"seconds":20000}"#, 0.0);
+    ok(&mut e, "sky.blend", r#"{"a":"slow"}"#, 0.0);
+    let field_at = |e: &mut SkyEngine, now: f64| {
+        let mut b = vec![0.0f32; SKY_FLOATS];
+        assert!(e.pack_frame(now, &mut b));
+        [b[off::SKY_CLOUD_FIELD + 2], b[off::SKY_CLOUD_FIELD + 3]]
+    };
+    field_at(&mut e, 0.0);
+    ok(&mut e, "sky.blend", r#"{"a":"fast"}"#, 0.0);
+    let before = field_at(&mut e, 1.0);
+    ok(&mut e, "sky.clock", r#"{"hour":5,"seconds":19999}"#, 1.0);
+    let after = field_at(&mut e, 1.0);
+    assert!(near(&before, &after, 0.1), "{before:?} jumps to {after:?}");
+}
+
+#[test]
+fn overlays_a_players_look_hides_still_count_against_the_most() {
+    let mut s = SkySession::new();
+    s.local_apply("sky.look", &shipped_id(), 0.0).unwrap();
+    for i in 0..16 {
+        told(&mut s, &format!("sky.over.o{i}"), r#"{"fields":{"STAR_GAIN":1}}"#, 0.0);
+    }
+    assert!(s.server_apply("sky.over.more", r#"{"fields":{"STAR_GAIN":1}}"#, 0.0).is_err());
+}
+
+#[test]
+fn an_overlay_that_had_faded_away_comes_back_where_it_is_put() {
+    let mut e = SkyEngine::new();
+    ok(&mut e, "sky.over.a", r#"{"fields":{"AURORA":1,"AURORA_TOWARD":[0,80]}}"#, 0.0);
+    ok(&mut e, "sky.over.a", r#"{"fields":{"AURORA":1,"AURORA_TOWARD":[0,80]},"weight":0,"fade":10}"#, 0.0);
+    ok(&mut e, "sky.over.a", r#"{"fields":{"AURORA":1,"AURORA_TOWARD":[120,80]},"fade":40}"#, 60.0);
+    assert!(near(&get(&e, 61.0, "AURORA_TOWARD"), &[120.0, 80.0], 1e-3));
+}
+
+#[test]
+fn a_rebuild_keeps_overlays_in_the_order_they_first_came() {
+    let mut s = SkySession::new();
+    told(&mut s, "sky.over.a", r#"{"fields":{"STAR_GAIN":2}}"#, 0.0);
+    told(&mut s, "sky.over.b", r#"{"fields":{"STAR_GAIN":3}}"#, 0.0);
+    told(&mut s, "sky.over.a", r#"{"fields":{"STAR_GAIN":4}}"#, 1.0);
+    assert_eq!(drawn_by(&mut s, 2.0, "STAR_GAIN"), [3.0]);
+    s.local_apply("sky.scene", r#"{"cover":0.5}"#, 3.0).unwrap();
+    s.local_clear();
+    assert_eq!(drawn_by(&mut s, 4.0, "STAR_GAIN"), [3.0], "b still lies over a");
+}
+
+#[test]
+fn the_next_server_answers_for_its_own_lines_only() {
+    let mut s = SkySession::new();
+    assert!(s.server_apply("sky.nonsense", "1", 0.0).is_err());
+    s.server_clear();
+    told(&mut s, "sky.report", "1", 1.0);
+    assert_eq!(s.report().unwrap().refused, 0);
+}

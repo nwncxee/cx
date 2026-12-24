@@ -240,13 +240,17 @@ vec3 SunSeenDir(vec3 S, float R, vec3 side, vec3 up, vec2 c)
 /// Whether the eclipse feature draws Selune's own crossing (ECLIPSE_BODY 1): her true place says what is covered.
 bool SkyEclipseSelune() { return ECLIPSE > 0.0 && ECLIPSE_BODY > 0.5 && MoonVisible(); }
 
+/// How much of Selune's own crossing the plain sky still draws: all of it, less what the eclipse feature has taken over.
+float SkyEclipsePlain() { return SkyEclipseSelune() ? 1.0 - SkySat(ECLIPSE) : 1.0; }
+
 /// The share of the sun's disc Selune covers right now (the discs' exact overlap): an eclipse dims
 /// the whole sky by it, not just the disc.
 float SkyEclipse()
 {
-    if (!MoonVisible() || SkyEclipseSelune())
+    float plain = SkyEclipsePlain();
+    if (!MoonVisible() || plain <= 0.0)
         return 0.0;
-    return SkyDiscOverlap(acos(clamp(dot(SkySunDir(), SkyMoonDir()), -1.0, 1.0)));
+    return plain * SkyDiscOverlap(acos(clamp(dot(SkySunDir(), SkyMoonDir()), -1.0, 1.0)));
 }
 
 // ---- The eclipse feature (ECLIPSE_*) --------------------------------------------------------------------------------

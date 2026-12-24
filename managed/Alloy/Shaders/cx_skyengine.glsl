@@ -185,7 +185,7 @@ vec3 SilhouetteLight(vec3 albedo, float ex, vec3 hue, vec3 air, float airShare)
 vec3 FogBank(vec3 col, SkyPixel px, vec3 S, vec3 sunEye, float night, out float a)
 {
     vec3 dir = px.dir;
-    vec2 wind = CloudFieldToWorld(SKY_CLOUD_LEAN.xy);
+    vec2 wind = -CloudFieldToWorld(SKY_CLOUD_LEAN.xy);     // the lean points where the wind comes from
     float along = dot(dir.xy, wind), across = dot(dir.xy, vec2(-wind.y, wind.x));
     float slow = SkyLoopCycles(px.time, 1.0 / 90.0), depth = SkyBankDepth(max(dir.z, 0.0));
     float n = textureLod(skyGas, vec3(0.55 * along - slow, 0.55 * across, 0.8 * dir.z + 0.3 * slow), 1.0).r;
@@ -196,7 +196,7 @@ vec3 FogBank(vec3 col, SkyPixel px, vec3 S, vec3 sunEye, float night, out float 
     if (FOGBANK_GRIT > 0.0)
     {
         // sheets of sand and dust go by on the wind, fast and nearly level
-        float gust = SkyLoopCycles(px.time, 0.45);
+        float gust = fract(SkyLoopCycles(px.time, 0.45));     // it goes in whole turns below, so the wrap never shows
         float s = textureLod(skyGas, vec3(0.35 * along - gust, 2.3 * across, 5.5 * dir.z + 0.7 * n), 0.0).g;
         float s2 = textureLod(skyGas, vec3(0.8 * along - 2.0 * gust, 4.1 * across, 11.0 * dir.z + 0.9 * n), 0.0).g;
         float streak = 0.6 * s + 0.4 * s2;

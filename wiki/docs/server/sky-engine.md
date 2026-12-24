@@ -11,6 +11,8 @@ The engine does no astronomy. With only a clock it draws a plain day: the sun ri
 
 A client that can draw the engine advertises `cx_cap_sky`: `1` for the first version of the engine, `2` for one that also takes the lines marked *(2)* on this page. A version 1 client refuses those lines and draws the rest. The property is live only while Alloy draws on Vulkan and the engine has not failed to build on that machine:
 
+Two things of the second version show under a first version server's lines as well: an aurora, a nebula or a planet in its profile lights the ground at night (`WONDER_LIGHT` 0 turns that off), and the area's own rain and snow hang in curtains under far clouds (`CLOUD_CURTAINS` 0 turns that off).
+
 ```c
 int CxDrawsSky(object oPC)
 {
@@ -289,7 +291,7 @@ sky.over.dust={"fields":{"FOGBANK":1,"FOGBANK_SEE":45,"FOGBANK_HEIGHT":400,"FOGB
 
 These are light bent by water and ice in the air. All are 0 by default and cost nothing there.
 
-- `RAINBOW` stands opposite the sun. It shows only while the sun is up and lower than 42 degrees, as a real one does. `RAINBOW_SECOND` is how bright its outer bow is beside it.
+- `RAINBOW` stands opposite the sun. It shows only while the sun is up and lower than 42 degrees, as a real one does; the outer bow lasts until about 53. `RAINBOW_SECOND` is how bright its outer bow is beside it.
 - `HALO` is the ring 22 degrees round the sun, or round a bright Selûne, that high ice cloud draws before the weather turns. `HALO_DOGS` sets a bright patch on each side of it, and `HALO_PILLAR` stands a pillar of light over a low sun.
 - `CORONA` draws small coloured rings close about Selûne, and faintly about the sun, as thin cloud does.
 
@@ -346,7 +348,7 @@ A profile can place stars of its own and join them into figures.
 
 - `SKY_CONST_STARS`: the stars, three numbers each: x and y, its place on a flat chart of the sky, and the number of the figure it belongs to, counted from 0. `SKY_CONST_COUNT` is how many there are (up to 128). `SKY_CONST_FIGURES` is how many figures they make (up to 32), and `SKY_CONST_CENTRES` the middle of each on the same chart, two numbers a figure. Keep a figure's stars together in the list.
 - `SKY_CONST_MAG` and `SKY_CONST_HUE`: how bright each star is beside the others, and whether it burns orange (-1) or blue (1).
-- `SKY_CONST_LINES` and `SKY_CONST_LINE_COUNT`: the lines between them (up to 160), two star numbers a line, counted from 0. Both ends belong to one figure.
+- `SKY_CONST_LINES` and `SKY_CONST_LINE_COUNT`: the lines between them (up to 160), two star numbers a line, counted from 0. Both ends belong to one figure. List the figures' lines in the order of the figures.
 - `CONST_LINES`: how plainly the lines show, 0..2. 0 is the default, so you can send the figures to everyone and let one player see the lines. `CONST_LINES_COL` and `CONST_LINES_WIDTH` style them.
 
 ```

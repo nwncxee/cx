@@ -290,8 +290,8 @@ vec3 MoonAt(SkyMoonDisc m, vec3 bg, SkyPixel px, vec3 S, vec3 sky, float show, f
     // by day: a pale disc the sky partly hides, faded near the sun's glare, dark against it in an eclipse
     float sep = acos(clamp(dot(M, S), -1.0, 1.0));
     float glareFade = smoothstep(MOON_GLARE_FADE.x, MOON_GLARE_FADE.y, sep);
-    // (the eclipse feature draws her crossing itself: here she stays the pale disc the glare hides)
-    float eclipse = m.first && !SkyEclipseSelune() ? 1.0 - smoothstep(0.0, 2.0 * R, sep) : 0.0;
+    // (what the eclipse feature draws of her crossing it draws itself: here she stays the pale disc the glare hides)
+    float eclipse = m.first ? SkyEclipsePlain() * (1.0 - smoothstep(0.0, 2.0 * R, sep)) : 0.0;
     vec3 dayCol = mix(sky, vec3(face.x) * m.tint * MOON_DAY_GAIN * K * ext, smoothstep(0.0, MOON_DAY_LIT, mu0));
     float dayAlpha = MOON_DAY_ALPHA * glareFade;
     dayCol = mix(dayCol, sky * MOON_ECLIPSE_DARK, eclipse);

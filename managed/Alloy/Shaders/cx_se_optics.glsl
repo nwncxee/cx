@@ -12,8 +12,8 @@
 //             the ring as it climbs; the pillar over a low one (HALO_PILLAR)
 //   CORONA    small coloured rings close about Selune, and faintly the sun
 //
-// The angles are the real ones, so the bow sinks as the sun climbs and is gone
-// when it stands 42 degrees high. Nothing at 0 costs more than its test.
+// The angles are the real ones, so the bows sink as the sun climbs: the first is
+// gone when it stands 42 degrees high, the second at about 53. Nothing at 0 costs more than its test.
 //=============================================================================
 
 #ifndef CX_SE_OPTICS

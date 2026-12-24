@@ -21,7 +21,7 @@ const RATES: [usize; 11] = [
     off::STAR_TWINKLE_RATES + 3,
     off::TEARS_GLITTER + 2,
 ];
-/// A step of the clock longer than this (s) is a wrap or a gap, not a frame.
+/// A step of the clock longer than this (s), either way, is a wrap or a gap, not a frame or a clock put right.
 const GAP: f64 = 300.0;
 
 /// The speeds a block says before the way come is written over them: the wind's direction and speed, the boil.
@@ -41,7 +41,7 @@ impl Rates {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Paces {
     /// The speeds as the animation has them now, the wind's direction and speed last.
     rate: [f32; RATES.len()],
@@ -86,7 +86,7 @@ impl Paces {
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn run(&mut self, vals: &mut [f32], t: f64) {
         self.wind_true = None;
-        let step = self.at.map(|a| t - a).filter(|s| (0.0..=GAP).contains(s));
+        let step = self.at.map(|a| t - a).filter(|s| (-GAP..=GAP).contains(s));
         self.at = Some(t);
         for ((way, &i), &r) in self.way.iter_mut().zip(&RATES).zip(&self.rate) {
             let rate = r as f64;

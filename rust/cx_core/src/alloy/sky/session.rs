@@ -60,9 +60,12 @@ struct Line {
     at: f64,
 }
 
-/// The session: one [`SkyEngine`] fed by both sets of lines.
+/// The session: the [`SkyEngine`] that draws, fed by both sets of lines, and one that hears the server alone.
 pub struct SkySession {
     engine: SkyEngine,
+    /// The server's lines and every ease they are in, whatever the player lays over them: what draws again the moment
+    /// the player's line goes, and what the server's lines are checked against.
+    theirs: SkyEngine,
     mode: u8,
     failed: bool,
     server: Vec<Line>,
@@ -140,6 +143,7 @@ impl SkySession {
     pub fn new() -> Self {
         Self {
             engine: SkyEngine::new(),
+            theirs: SkyEngine::new(),
             mode: MODE_AUTO,
             failed: false,
             server: Vec::new(),
@@ -167,7 +171,9 @@ impl SkySession {
     /// `sky.look` stays held by id, so it draws the new file's look of that id, or the defaults when the file lost it.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn set_looks(&mut self, looks: LookSet) {
-        self.engine.set_looks(Arc::new(looks));
+        let looks = Arc::new(looks);
+        self.theirs.set_looks(looks.clone());
+        self.engine.set_looks(looks);
     }
 
     /// Photo mode's animation draws `sky` in place of every line until `None`. See [`SkyEngine::set_direct`].
@@ -243,10 +249,12 @@ impl SkySession {
             self.asked = Some(asked.ok_or_else(|| format!("{REPORT}: not a whole number from 0"))?);
             return Ok(());
         }
-        if self.local.iter().any(|l| hides(&l.key, &key)) {
-            SkyEngine::with_looks(self.engine.looks().clone()).apply(&key, value, now)?;
-        } else {
-            self.engine.apply(&key, value, now)?;
+        // the area's weather is where an unsaid field eases from
+        self.theirs.live = self.engine.live;
+        self.theirs.apply(&key, value, now)?;
+        if !self.local.iter().any(|l| hides(&l.key, &key)) {
+            // the player's own profiles can fill the last place; the server's draws once theirs go
+            let _ = self.engine.apply(&key, value, now);
         }
         record(&mut self.server, key, value, now);
         self.server_gen = self.server_gen.wrapping_add(1);
@@ -295,9 +303,11 @@ impl SkySession {
     pub fn server_release(&mut self, prefix: &str) {
         self.server.retain(|l| !starts_ci(&l.key, prefix));
         self.server_gen = self.server_gen.wrapping_add(1);
-        self.engine.release(prefix);
-        for l in self.local.iter().filter(|l| starts_ci(&l.key, prefix)) {
-            let _ = self.engine.apply(&l.key, &l.value, l.at);
+        self.theirs.release(prefix);
+        if self.local.is_empty() {
+            self.engine.release(prefix);
+        } else {
+            self.rebuild();
         }
     }
 
@@ -306,6 +316,10 @@ impl SkySession {
     pub fn server_clear(&mut self) {
         self.server.clear();
         self.server_gen = self.server_gen.wrapping_add(1);
+        self.theirs = SkyEngine::with_looks(self.engine.looks().clone());
+        // the next server answers for its own lines
+        self.refused = 0;
+        self.asked = None;
         self.rebuild();
     }
 
@@ -315,18 +329,12 @@ impl SkySession {
         self.server_gen
     }
 
-    /// The profile values the server's lines alone draw (no local line over them), packed into `out` (resized to
-    /// [`SKY_FLOATS`]). Builds an engine of its own, so it is for an edit, not for every frame.
+    /// The profile values the server's lines alone draw (no local line over them) once their fades are over, packed into
+    /// `out` (resized to [`SKY_FLOATS`]).
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn server_values(&self, out: &mut Vec<f32>) {
-        let mut e = SkyEngine::with_looks(self.engine.looks().clone());
-        for l in self.server.iter() {
-            if e.apply(&l.key, &l.value, l.at).is_err() && l.key == LOOK {
-                e.hold_look(&l.value);
-            }
-        }
         out.resize(SKY_FLOATS, 0.0);
-        e.pack(0.0, out);
+        self.theirs.pack_settled(out);
     }
 
     /// The player's own line, through the same parse as the server's. An empty value drops the local line and lets
@@ -375,18 +383,23 @@ impl SkySession {
         self.local.iter().map(|l| l.key.as_str())
     }
 
-    /// The engine rebuilt from the lines kept: the server's that no local line hides, then the player's, each at the
-    /// second it arrived. A line that was taken once is taken again, so nothing here is refused, except a `sky.look`
-    /// whose look a reread file lost: that one stays held by id and draws the defaults, as it did before the rebuild.
+    /// The engine rebuilt: what the server's lines have come to, less what a local line hides, then the player's lines,
+    /// each at the second it arrived. A line that was taken once is taken again, so nothing here is refused, except a
+    /// `sky.look` whose look a reread file lost: that one stays held by id and draws the defaults, as it did before.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn rebuild(&mut self) {
-        let live = self.engine.live;
-        let mut fresh = SkyEngine::with_looks(self.engine.looks().clone());
+        let mut fresh = self.theirs.twin();
+        fresh.live = self.engine.live;
         fresh.keep_direct(&mut self.engine);
-        fresh.live = live;
+        for l in self.local.iter() {
+            if DRAW_KEYS.contains(&l.key.as_str()) {
+                fresh.forget_drawn();
+            } else {
+                fresh.forget(&l.key);
+            }
+        }
         let mut old = core::mem::replace(&mut self.engine, fresh);
-        let lines = self.server.iter().filter(|s| !self.local.iter().any(|l| hides(&l.key, &s.key))).chain(self.local.iter());
-        for l in lines {
+        for l in self.local.iter() {
             if self.engine.apply(&l.key, &l.value, l.at).is_err() && l.key == LOOK {
                 self.engine.hold_look(&l.value);
             }

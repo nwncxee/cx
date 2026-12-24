@@ -41,6 +41,7 @@ pub(super) struct Given {
     pub vals: Vec<f32>,
 }
 
+#[derive(Clone)]
 pub(super) struct Overlay {
     pub id: String,
     /// Overlays are laid from the lowest order up, those of one order as they first came.
@@ -64,8 +65,10 @@ impl Overlay {
         for g in &given {
             let at = o.to.len();
             o.to.extend_from_slice(&g.vals);
-            let before = was.and_then(|w| w.shows(g.field, now, &mut o.from));
+            let before = was.and_then(|w| w.shows(g.field, now, &mut o.from)).filter(|w| *w > 0.0);
             if before.is_none() {
+                // new, or faded away: it comes in where the line puts it, not from where it last was
+                o.from.truncate(at);
                 o.from.extend_from_slice(&g.vals);
             }
             o.laid.push(Laid { field: g.field, at, w: [before.unwrap_or(0.0), weight] });
@@ -145,6 +148,7 @@ fn is_amount(f: &Field) -> bool {
 }
 
 /// `sky.blend`'s fade: the sky that drew when the line came, and how far the new pair has taken over from it.
+#[derive(Clone)]
 pub(super) struct Fading {
     pub from: Vec<f32>,
     pub start: f64,
