@@ -13,7 +13,7 @@
 //! Where the OS gives no thread, the next job asks again. A panic in one ends the process, as anywhere in this library.
 
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering::*};
+use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering::*};
 
 use cx_core::alloy::db::arena::shared::Head;
 use cx_core::alloy::db::arena::store::Space;
@@ -93,7 +93,8 @@ pub struct Owner<S> {
     /// What `arena` lends: it never moves.
     head: *const Head,
     wake: Wake,
-    cut: AtomicUsize,
+    /// A [`CutLevels`], null before there is one.
+    cut: AtomicPtr<()>,
     /// Threads wanted, and those there are.
     workers: AtomicU32,
     started: AtomicU32,
@@ -113,7 +114,7 @@ impl<S: Space> Default for Owner<S> {
             head: &raw const **arena.shared(),
             arena: UnsafeCell::new(arena),
             wake,
-            cut: AtomicUsize::new(0),
+            cut: AtomicPtr::new(core::ptr::null_mut()),
             workers: AtomicU32::new(0),
             started: AtomicU32::new(0),
         }
@@ -137,13 +138,13 @@ impl<S: Space> Owner<S> {
 
     /// Cuts levels with `cut` on `workers` threads from the first job on; on none of its own while `workers` is 0.
     pub fn cut_with(&self, cut: CutLevels, workers: u32) {
-        self.cut.store(cut as usize, Release);
+        self.cut.store(cut as *mut (), Release);
         self.workers.store(workers.min(NAMES.len() as u32), Release);
     }
     fn cutter(&self) -> Option<CutLevels> {
         let f = self.cut.load(Acquire);
         // SAFETY: `cut_with` stored it, a function of this type.
-        (f != 0).then(|| unsafe { core::mem::transmute::<usize, CutLevels>(f) })
+        (!f.is_null()).then(|| unsafe { core::mem::transmute::<*mut (), CutLevels>(f) })
     }
 
     /// Jobs wait: wakes a worker, after starting those that are not there yet.

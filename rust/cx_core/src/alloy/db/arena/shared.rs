@@ -16,7 +16,6 @@
 //! yet there is [`Shared`]'s empty one, so a reader always finds a row and asks only whether it is the one it wants.
 
 use alloc::boxed::Box;
-use alloc::vec::Vec;
 use core::sync::atomic::{AtomicI32, AtomicPtr, AtomicU32, AtomicU64, Ordering::Relaxed, fence};
 use core::sync::atomic::Ordering::{Acquire, Release};
 
@@ -147,8 +146,9 @@ unsafe impl Send for Shared {}
 unsafe impl Sync for Shared {}
 
 fn page() -> *mut Row {
-    let page: Vec<Row> = (0..1 << PAGE_SHIFT).map(|_| Row::default()).collect();
-    Box::into_raw(page.into_boxed_slice()).cast()
+    // SAFETY: a row is integers that are atomics, for which all zeroes is a value: the default one.
+    let page: Box<[Row]> = unsafe { Box::new_zeroed_slice(1 << PAGE_SHIFT).assume_init() };
+    Box::into_raw(page).cast()
 }
 
 impl Default for Shared {

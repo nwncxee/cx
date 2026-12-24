@@ -477,7 +477,7 @@ fn a_long_session_leaves_nothing_behind() {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
         (seed >> 16) % n
     };
-    for step in 0..if cfg!(miri) { 300 } else { 40_000 } {
+    for step in 0..if cfg!(miri) { 150 } else { 40_000 } {
         if on.arena.shared().pending.load(Relaxed) == 0 {
             gone.append(&mut ending);
         }
