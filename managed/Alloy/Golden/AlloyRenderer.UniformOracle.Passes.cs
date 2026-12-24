@@ -102,6 +102,7 @@ public sealed unsafe partial class AlloyRenderer
                               "the cards' prepass writes depth ahead of the blades, and their fringe blends over it");
             g.Prepass = false;
             r.To.Check.Expect(Gather() && OracleBatches(blades, blades, new(g.Cards!, VkTargets.Forward, 0, writes)), "cards with no prepass write their own depth");
+            OracleGrassSitsOut(r, g, f);
 
             bool Gather()
             {

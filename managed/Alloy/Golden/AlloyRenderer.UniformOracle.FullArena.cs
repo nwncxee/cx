@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics.Rhi;
 using CX.Rhi;
@@ -74,5 +75,70 @@ public sealed unsafe partial class AlloyRenderer
             int* display = stackalloc int[4] { 0, 0, OracleW, OracleH };
             return VkGlowRecord(r.Vk, r.Cl, e.Glow, c, screen, VkTextures.Image(OracleTexA), OracleSampler(r.Vk, "full arena's glow"), false, 6, in view, in proj, display) == 0;
         });
+        OracleStagedSitOut(r, e, pins);
+    }
+
+    /// <summary>The passes that draw what the scene database staged, with one volume, element and group staged by hand: the
+    /// beams, the halos and the particles.</summary>
+    private static void OracleStagedSitOut(OracleRun r, OracleEffectState e, UniformPins pins)
+    {
+        VkColourState c = _vkc;
+        Matrix4x4 view = r.View, proj = r.Proj;
+        pins.Hold(_vkBeam, v => _vkBeam = v, e.Beam);
+        pins.Hold(_vkHalo, v => _vkHalo = v, e.Halo);
+        Halos.UniformOracleElement(pins);
+        Particles.UniformOracleGroup(pins, OracleTexA);
+        OracleSitsOut(r, "halos", VkSit.Halos, 0, () => VkHaloPass(r.Vk, r.Cl, c, view, proj, r.Viewport, r.Log));
+        bool full = false;
+        OracleSitsOut(r, "particles", VkSit.Particles, 0, () =>
+        {
+            Matrix4x4 v = view, p = proj;
+            return VkPartLayers(r.Cl, e.Part, c, &v, &p, _eyePos, false, false, r.Viewport, OracleNear, OracleFar, 1, out full);
+        });
+        r.To.Check.Expect(full, "particles: a pass that sat out leaves nothing for the velocity to draw");
+
+        if (!MeshArena.ResetForCheck()) { r.To.Check.Expect(false, "beams: precondition: the mesh arena is in use"); return; }
+        int range = MeshArena.AcquireRaw(BeamFixtureContent, MeshArena.Fmt.Static, 4, WorldFixtureQuad(), WorldFixtureIdx, 6, null, 0, null, 0,
+                                         Vector3.Zero, new Vector3(1f, 1f, 0f));
+        try
+        {
+            MeshArena.VkPumpForCheck(r.Vk);
+            MeshArena.FakeResidentForCheck(MeshArena.Fmt.Static);
+            Beams.UniformOracleVolume(pins, range);
+            r.To.Check.Expect(range > 0 && Beams.StageVk(out _, out _, out _) == 1, "beams: precondition: the volume is not staged");
+            OracleSitsOut(r, "beams", VkSit.Beams, 0, () => VkBeamPass(r.Vk, r.Cl, c, view, proj, r.Viewport, r.Log));
+        }
+        finally
+        {
+            if (range > 0) MeshArena.Release(range);
+            MeshArena.FrameEdgeForCheck();
+            MeshArena.VkForgetForCheck();
+            MeshArena.ResetForCheck();
+        }
+    }
+
+    /// <summary>The grass under a full arena: neither its scatter nor its draws are recorded.</summary>
+    private static void OracleGrassSitsOut(OracleRun r, VkGrassState g, GrassField.VkFrame f)
+    {
+        VkColourState c = _vkc;
+        Matrix4x4 vp = r.Vp;
+        OracleQuiet();
+        bool drew = true;
+        OracleSitsOut(r, "grass scatter", VkSit.Grass, 0, () =>
+        {
+            VkWorldBegin(WorldKindGrass);   // the scatter gathers no draw: this drops the last test's
+            drew = VkGrassScattered(r.Cl, c, g, in f, in vp);
+            return true;
+        });
+        r.To.Check.Expect(!drew, "grass scatter: records nobody wrote count as scattered");
+        OracleQuiet();
+        drew = true;
+        OracleSitsOut(r, "grass", VkSit.Grass, 0, () =>
+        {
+            Matrix4x4 m = vp;
+            drew = VkGrassDrawn(r.Cl, c, g, in f, &m, r.Viewport, OracleNear, OracleFar, true, false, default, default);
+            return true;
+        });
+        r.To.Check.Expect(!drew, "grass: blades nobody drew count as drawn");
     }
 }

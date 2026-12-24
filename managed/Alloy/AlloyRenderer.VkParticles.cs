@@ -102,6 +102,24 @@ public sealed unsafe partial class AlloyRenderer
             ReadOnlySpan<ImageId> read = [c.DepthRead];
             cl.ReadImages(read);
         }
+        if (!VkPartLayers(cl, s, c, &v, &p, eye, lit, soft, viewport, near, far, groups, out bool full)) return false;
+        if (full) return true;
+        s.DrewSeq = FrameSeq; s.DrewGroups = groups; s.DrewView = v; s.DrewProj = p; s.DrewEye = eye;
+        if (!s.Live)
+        {
+            s.Live = true;
+            log.Always($"AlloyRenderer: the Vulkan particle pass is LIVE -- {groups} group(s), {at} particle(s), blended groups "
+                     + "sorted back to front on the CPU" + (soft ? ", soft against the scene depth" : ""));
+        }
+        return true;
+    }
+
+    /// <summary>The staged <paramref name="groups"/> into <paramref name="cl"/>: the scene's layer, then the glow layer. False
+    /// when the device refused a pass; <paramref name="full"/> when the arena had no room and they sit the frame out.</summary>
+    private static bool VkPartLayers(CommandList cl, VkPartState s, VkColourState c, Matrix4x4* v, Matrix4x4* p, Vector3 eye, bool lit, bool soft,
+                                     int* viewport, float near, float far, int groups, out bool full)
+    {
+        full = false;
         ReadOnlySpan<ColorAttachment> scene = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
         // the additive meshes' pass opened the layer this frame when it ran
         LoadOp glowOpen = c.GlowSeq == FrameSeq ? LoadOp.Load : LoadOp.Clear;
@@ -111,19 +129,12 @@ public sealed unsafe partial class AlloyRenderer
             bool additive = layer == 1;
             VkWorldBegin(additive ? WorldKindParticlesGlow : WorldKindParticles);
             int arena0 = c.ArenaUsed;
-            int drew = VkPartGroups(s, c, &v, &p, eye, lit, soft, viewport, near, far, groups, additive, out bool punched);
-            if (drew < 0) return VkSitsOut(VkSit.Particles, arena0);
+            int drew = VkPartGroups(s, c, v, p, eye, lit, soft, viewport, near, far, groups, additive, out bool punched);
+            if (drew < 0) return full = VkSitsOut(VkSit.Particles, arena0);
             if (drew == 0) { VkWorldAbandon(arena0); continue; }
             if (additive) c.GlowSeq = FrameSeq;
             if (!VkWorldFlush(cl, c, arena0, additive ? glow : scene, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear),
                               viewport[2], viewport[3], indirect: false, phase: 0, writesDepth: punched)) return false;
-        }
-        s.DrewSeq = FrameSeq; s.DrewGroups = groups; s.DrewView = v; s.DrewProj = p; s.DrewEye = eye;
-        if (!s.Live)
-        {
-            s.Live = true;
-            log.Always($"AlloyRenderer: the Vulkan particle pass is LIVE -- {groups} group(s), {at} particle(s), blended groups "
-                     + "sorted back to front on the CPU" + (soft ? ", soft against the scene depth" : ""));
         }
         return true;
     }
