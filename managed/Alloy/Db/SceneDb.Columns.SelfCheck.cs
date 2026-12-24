@@ -22,8 +22,28 @@ public static partial class SceneDb
         check.Expect(Throws<IndexOutOfRangeException>(() => _ = PartSlot[MaxParts]) && Throws<IndexOutOfRangeException>(() => _ = PartSlot[-1]),
                      "a column was read past its end");
         check.Expect(Throws<ArgumentOutOfRangeException>(() => PartSlot.AsSpan(MaxParts - 1, 2).Clear()), "a span ran past its column");
+        // the audit: a live tile that names a scene which is gone, found once a pass and no longer once it lets go
+        (DbId scene, DbId tile) = (Scenes.Alloc(), Tiles.Alloc());
+        (DbId was, TileScene[tile.Index]) = (TileScene[tile.Index], scene);
+        string standing = Held();
+        Scenes.Free(scene);
+        string held = Held();
+        TileScene[tile.Index] = default;
+        check.Expect(held != standing && held.Contains(nameof(TileScene)) && Held() == standing,
+                     $"the audit said '{held}' of a tile whose scene is gone, and '{standing}' before");
+        TileScene[tile.Index] = was;
+        Tiles.Free(tile);
+        Tiles.Free(tile);
+        check.Expect(TableStats().Contains("tile FREES REFUSED"), "a tile freed twice is not counted");
         if (check.Ok) log.Info("SceneDb.ColumnsSelfCheck: passed");
         return check.Ok;
+    }
+
+    /// <summary>What two whole passes find: the first one may have been under way.</summary>
+    private static string Held()
+    {
+        for (long to = Audit() + 2; Audit() < to;) { }
+        return RustHost.SceneAudited();
     }
 
     private static bool Throws<T>(Action body) where T : Exception

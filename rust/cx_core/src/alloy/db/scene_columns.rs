@@ -76,6 +76,8 @@ pub struct Column {
     /// The 32-bit word every element is made with; 0 leaves the pages untouched.
     pub made: u32,
     pub fresh: Fresh,
+    /// The table whose records the column's ids name; `None` for a column of anything else.
+    pub names: Option<SceneTable>,
 }
 
 impl Column {
@@ -96,10 +98,14 @@ impl Column {
     const fn made(self, made: u32) -> Self {
         Self { made, ..self }
     }
+
+    const fn names(self, table: SceneTable) -> Self {
+        Self { names: Some(table), ..self }
+    }
 }
 
 const fn col(name: &'static str, table: SceneTable, bytes: usize, fresh: Fresh) -> Column {
-    Column { name, table, bytes, per_row: 1, made: 0, fresh }
+    Column { name, table, bytes, per_row: 1, made: 0, fresh, names: None }
 }
 
 /// "No slot", "no recipe", "no bone palette": row 0 of each of those is a real one.
@@ -129,33 +135,33 @@ pub const COLUMNS: &[Column] = &[
     col("SceneFocus", Scenes, 12, Maker),
     col("SceneAnimOn", Scenes, 1, Maker),
     col("SceneAnimating", Scenes, 1, Maker),
-    col("SceneSkyFade", Scenes, 4, Maker),
+    col("SceneSkyFade", Scenes, 4, Maker).names(Objects),
     col("SceneSkyOff", Scenes, 1, Maker),
-    col("SceneShadowGob", Scenes, 4, Maker),
+    col("SceneShadowGob", Scenes, 4, Maker).names(Objects),
     col("SceneRenderAabb", Scenes, 1, Maker),
-    col("SceneSky0", Scenes, 4, Maker),
-    col("SceneSky1", Scenes, 4, Maker),
-    col("SceneSky2", Scenes, 4, Maker),
-    col("SceneSky3", Scenes, 4, Maker),
+    col("SceneSky0", Scenes, 4, Maker).names(Objects),
+    col("SceneSky1", Scenes, 4, Maker).names(Objects),
+    col("SceneSky2", Scenes, 4, Maker).names(Objects),
+    col("SceneSky3", Scenes, 4, Maker).names(Objects),
     col("SceneSkyT", Scenes, 4, Maker),
     col("SceneSkyCur", Scenes, 4, Maker),
     col("SceneSkyDesired", Scenes, 4, Maker),
     // ---- objects ----
     col("ObjKindOf", Objects, 1, Maker),
-    col("ObjScene", Objects, 4, ZERO),
-    col("ObjCrossScene", Objects, 4, ZERO),
+    col("ObjScene", Objects, 4, ZERO).names(Scenes),
+    col("ObjCrossScene", Objects, 4, ZERO).names(Scenes),
     col("ObjSceneKinds", Objects, 1, ZERO),
     // an object whose model could not be read never gets a tree, and would pose and draw the last tenant's parts
     col("ObjPartFirst", Objects, 4, ZERO),
     col("ObjPartCount", Objects, 4, ZERO),
-    col("ObjAttachTo", Objects, 4, Maker),
+    col("ObjAttachTo", Objects, 4, Maker).names(Objects),
     col("ObjAttachPart", Objects, 4, Maker),
     col("_kidHead", Objects, 4, Maker),
     col("_kidTail", Objects, 4, Maker),
     col("_kidNext", Objects, 4, Maker),
     col("_kidPrev", Objects, 4, Maker),
     col("_kidOf", Objects, 4, Maker),
-    col("_kidParent", Objects, 4, Maker),
+    col("_kidParent", Objects, 4, Maker).names(Objects),
     // inherited, a translate attach answers the next tenant's SetPositionOffset with a yes
     col("ObjAttachMode", Objects, 1, ZERO),
     col("ObjPos", Objects, 12, Maker),
@@ -196,14 +202,14 @@ pub const COLUMNS: &[Column] = &[
     // inherited, it turns the next tile's textures through an angle its placement never asked for
     col("ObjTexRotate", Objects, 1, ZERO),
     // the last tenant's may be a creature it rode, whose OIT id the next one would share
-    col("ObjRunRoot", Objects, 4, OwnId),
+    col("ObjRunRoot", Objects, 4, OwnId).names(Objects),
     col("ObjLodShown", Objects, 1, ZERO),
     col("ObjSphere", Objects, 16, ZERO),
-    col("ObjSeamAppendHead", Objects, 4, ZERO),
-    col("ObjSeamAppendNext", Objects, 4, ZERO),
-    col("ObjSeamAppendOwner", Objects, 4, ZERO),
+    col("ObjSeamAppendHead", Objects, 4, ZERO).names(Objects),
+    col("ObjSeamAppendNext", Objects, 4, ZERO).names(Objects),
+    col("ObjSeamAppendOwner", Objects, 4, ZERO).names(Objects),
     // ---- parts ----
-    col("PartObj", Parts, 4, EMPTY),
+    col("PartObj", Parts, 4, EMPTY).names(Objects),
     col("PartNode", Parts, 4, EMPTY),
     col("PartParent", Parts, 4, Empty(Fill::Words(&[NONE]))),
     col("PartLit", Parts, 4, Maker),
@@ -216,7 +222,7 @@ pub const COLUMNS: &[Column] = &[
     col("PartAlpha", Parts, 4, ONES),
     col("PartSelfIllum", Parts, 12, EMPTY),
     col("PartMesh", Parts, 4, Empty(Fill::Words(&[NONE]))),
-    col("PartRefObj", Parts, 4, EMPTY),
+    col("PartRefObj", Parts, 4, EMPTY).names(Objects),
     col("PartDetonate", Parts, 1, ZERO),
     col("PartKindOf", Parts, 1, EMPTY),
     col("PartMtl", Parts, 60, EMPTY),
@@ -246,7 +252,7 @@ pub const COLUMNS: &[Column] = &[
     // a dead light's latch would hand its multiplier, 0 at the end of a fade, to the next light
     col("PartLitAnim", Parts, 1, ZERO),
     // ---- cameras ----
-    col("CamScene", Cameras, 4, Maker),
+    col("CamScene", Cameras, 4, Maker).names(Scenes),
     col("CamFacade", Cameras, 8, Maker),
     col("CamPos", Cameras, 12, Maker),
     col("CamPrevPos", Cameras, 12, Maker),
@@ -259,18 +265,18 @@ pub const COLUMNS: &[Column] = &[
     col("CamFar", Cameras, 4, Maker),
     col("CamViewAngle", Cameras, 4, Maker),
     col("CamRenderFar", Cameras, 4, Maker),
-    col("CamFollow", Cameras, 4, Maker),
-    col("CamAttachTo", Cameras, 4, Maker),
+    col("CamFollow", Cameras, 4, Maker).names(Objects),
+    col("CamAttachTo", Cameras, 4, Maker).names(Objects),
     col("CamAttachPart", Cameras, 4, Maker),
     col("CamBehavior", Cameras, 8, Maker),
     col("CamVolume", Cameras, 16, Maker).wide(6),
     col("CamVolumeSet", Cameras, 1, Maker),
     col("CamFadeA", Cameras, 16, Maker),
     col("CamFadeB", Cameras, 16, Maker),
-    col("CamObj", Cameras, 4, Maker),
+    col("CamObj", Cameras, 4, Maker).names(Objects),
     // ---- tiles ----
-    col("TileScene", Tiles, 4, Maker),
-    col("TileObj", Tiles, 4, Maker),
+    col("TileScene", Tiles, 4, Maker).names(Scenes),
+    col("TileObj", Tiles, 4, Maker).names(Objects),
     col("TileGridX", Tiles, 4, Maker),
     col("TileGridY", Tiles, 4, Maker),
     col("TileHeight", Tiles, 4, Maker),
@@ -291,12 +297,12 @@ pub const COLUMNS: &[Column] = &[
     col("TileFadeBoxLo", Tiles, 12, Inherited).wide(32),
     col("TileFadeBoxHi", Tiles, 12, Inherited).wide(32),
     col("TileFadeBoxN", Tiles, 1, Maker),
-    col("TileFlame1", Tiles, 4, Maker),
-    col("TileFlame2", Tiles, 4, Maker),
+    col("TileFlame1", Tiles, 4, Maker).names(Objects),
+    col("TileFlame2", Tiles, 4, Maker).names(Objects),
     // ---- lights ----
-    col("LitObj", Lights, 4, Maker),
+    col("LitObj", Lights, 4, Maker).names(Objects),
     col("LitPart", Lights, 4, Maker),
-    col("LitTile", Lights, 4, Maker),
+    col("LitTile", Lights, 4, Maker).names(Tiles),
     col("LitPos", Lights, 12, Maker),
     col("LitColour", Lights, 12, Maker),
     col("LitRange", Lights, 4, Maker),
@@ -331,6 +337,7 @@ mod tests {
                 OwnId => assert_eq!(c.bytes * c.per_row, 4, "{}", c.name),
                 _ => {}
             }
+            assert!(c.names.is_none() || c.bytes * c.per_row == 4, "{}: one id a row", c.name);
             // no slot, recipe or bone palette is what these are made with, so it is what they are seeded with
             if c.made != 0 && matches!(c.fresh, Seed(_)) {
                 assert!(matches!(c.fresh, Seed(Fill::Words(&[w])) if w == c.made), "{}", c.name);

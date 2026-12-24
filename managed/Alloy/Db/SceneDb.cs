@@ -126,8 +126,14 @@ public static partial class SceneDb
             if (t.RefusedFrees != 0) all += $", {t.RefusedFrees} {name} FREES REFUSED (not live)";
             if (t.RefusedMarks != 0) all += $", {t.RefusedMarks} {name} MARKS REFUSED (no such row)";
         }
-        return all;
+        string dead = RustHost.SceneAudited();
+        return dead.Length == 0 ? all : all + " | dead ids held:" + dead;
     }
+
+    /// <summary>Looks through a 64th of the live rows for ids whose record is gone, for <see cref="TableStats"/>. It changes
+    /// nothing: a reader asks <see cref="DbTable.Valid"/> anyway, and a count that keeps growing is somebody not letting go.
+    /// Answers the whole passes made so far.</summary>
+    internal static long Audit() => RustHost.cxrs_scene_audit();
 
     /// <summary>The column of this name, which Rust makes and shapes (<c>scene_columns.rs</c>): a new one is a line there
     /// and a field here. Columns of references stay arrays.</summary>

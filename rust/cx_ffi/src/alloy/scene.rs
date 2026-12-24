@@ -221,3 +221,27 @@ pub unsafe extern "C" fn cxrs_scene_piece_walk_cut(ring: i32) {
     let counts = unsafe { scene().links() }.counts;
     *(if ring != 0 { &mut counts.rings } else { &mut counts.capped }) += 1;
 }
+
+/// Looks through one share of the live rows for ids whose record is gone; returns the passes finished so far.
+///
+/// # Safety
+/// As [`cxrs_scene_piece_link`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_audit() -> i64 {
+    // SAFETY: the caller's.
+    unsafe { scene().audit() }
+}
+
+/// Dead ids the last finished pass found in the `k`th column that holds ids; `column` gets that column's place in
+/// [`cxrs_scene_columns`]' order. -1 past the last.
+///
+/// # Safety
+/// As [`cxrs_scene_piece_link`]; `column` has room for one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_audited(k: i32, column: *mut i32) -> i32 {
+    // SAFETY: the caller's. A negative place is past the last column.
+    let Some((at, found)) = (unsafe { scene().audited(k as usize) }) else { return -1 };
+    // SAFETY: the caller's.
+    unsafe { column.write(at as i32) };
+    found
+}

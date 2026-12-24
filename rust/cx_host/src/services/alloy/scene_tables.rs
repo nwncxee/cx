@@ -147,6 +147,15 @@ impl SceneRows {
         self.rec.valid(id)
     }
 
+    pub fn live_at(&self, i: usize) -> bool {
+        self.rec.live_at(i)
+    }
+
+    /// One past the highest row ever handed out.
+    pub fn high(&self) -> usize {
+        self.rec.head().high as usize
+    }
+
     pub fn alloc(&mut self) -> u32 {
         self.rec.alloc()
     }

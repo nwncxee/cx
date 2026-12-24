@@ -100,6 +100,22 @@ public static unsafe partial class RustHost
     [DllImport(Lib), SuppressGCTransition]
     internal static extern void cxrs_scene_piece_walk_cut(int ring);
 
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern long cxrs_scene_audit();
+    [DllImport(Lib)]
+    private static extern int cxrs_scene_audited(int k, int* column);
+
+    /// <summary>The dead ids the last whole audit found, by column; the columns that held none are left out.</summary>
+    internal static string SceneAudited()
+    {
+        var all = new StringBuilder();
+        RustSceneColumn[]? columns = null;
+        int at;
+        for (int k = 0, found; (found = cxrs_scene_audited(k, &at)) >= 0; k++)
+            if (found != 0) all.Append(' ').Append(SceneColumnBook.NameOf((columns ??= SceneColumns())[at])).Append(' ').Append(found);
+        return all.ToString();
+    }
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_scene_columns(RustSceneColumn* into, int cap);
 
@@ -119,7 +135,7 @@ internal static unsafe class SceneColumnBook
     private static readonly Dictionary<string, RustSceneColumn> _lent = RustHost.SceneColumns().ToDictionary(NameOf);
     private static readonly HashSet<string> _taken = new(StringComparer.Ordinal);
 
-    private static string NameOf(RustSceneColumn c)
+    internal static string NameOf(RustSceneColumn c)
     {
         ReadOnlySpan<byte> raw = c.Name;
         return Encoding.UTF8.GetString(raw.TrimEnd((byte)0));
