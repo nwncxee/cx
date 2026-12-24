@@ -498,7 +498,8 @@ pub struct FluidWaterArea {
     pub origin_cell_x: i32,
     pub origin_cell_y: i32,
     pub accum_us: u32,
-    pub sim_time_sec: f32,
+    /// f64: a frame's few milliseconds added to an f32 of hours round up, then to nothing, and the sea stops.
+    pub sim_time_sec: f64,
     pub pending_substeps: u32,
     pub shift_x: i32,
     pub shift_y: i32,
@@ -3317,7 +3318,7 @@ impl FluidWaterCore {
             }
             self.area.obs_dirty = obs_capture_needed(self.area.obs_dirty, clip.moved, clip_reset);
         }
-        self.area.sim_time_sec += dt_clamped;
+        self.area.sim_time_sec += f64::from(dt_clamped);
         self.frame_seed = self
             .frame_seed
             .wrapping_mul(1_664_525)
@@ -3452,7 +3453,7 @@ impl FluidWaterCore {
 
         FluidBlockRaw {
             origin: [sim_wx, sim_wy, span_f, 1.0 / span_f],
-            time: [FIXED_DT_SEC, self.area.sim_time_sec, cell_size, self.area.rain_rate],
+            time: [FIXED_DT_SEC, self.area.sim_time_sec as f32, cell_size, self.area.rain_rate],
             shift: [ctrl.shift_x as f32, ctrl.shift_y as f32, grid_f, 1.0 / grid_f],
             wind: [self.area.wind_dir[0], self.area.wind_dir[1], self.area.wind_speed, self.wave_scale],
             look: [
@@ -6072,6 +6073,12 @@ mod tests {
         assert_eq!(f3.needs_reset, 1);
         assert_eq!(f3.obs_dirty, 1);
         assert_eq!(f3.substeps, 2);
+
+        // Two days in one area at 500 fps: an f32 clock would have stopped long before.
+        core.area.sim_time_sec = 172_800.0;
+        let t0 = core.area.sim_time_sec;
+        core.area.sim_time_sec += f64::from(0.002f32);
+        assert!((core.area.sim_time_sec - t0 - 0.002).abs() < 1e-6);
 
         // Explicit reset replaces the entire FluidWaterArea whole, clearing every per-area field.
         core.reset();
