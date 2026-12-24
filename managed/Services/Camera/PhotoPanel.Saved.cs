@@ -7,7 +7,7 @@ using static CX.Ui.PanelChrome;
 
 namespace CX.Services.Camera;
 
-/// <summary>The toolset's saved skies: a name to save under and the list of what was saved, in the Sky tab's place while
+/// <summary>The toolset's saved skies: a name to save under and the list of what was saved, in the Sky and Camera tabs' place while
 /// "Saved" is on; the Color tab's list (<c>PhotoPanel.ColorSaved.cs</c>) shares the name box and the second press. The files, their format and every rule about them are Rust's
 /// (<c>cx_host::services::alloy::photo_saved</c>, <c>cx_core::alloy::sky::photo::saved</c>); this draws the list and sends
 /// one command per press.</summary>
@@ -42,9 +42,14 @@ internal static unsafe partial class PhotoPanel
     private static PhotoSavedState Saved => S.Tab == TabColor ? S.ColorSaved : S.SkySaved;
 
     /// <summary>The column that scrolls now: the shown tab's or its saved list's.</summary>
-    private static ScrollColumn Column => Saved.Open ? Saved.Scroll : S.Tab == TabColor ? S.Color.Scroll : S.Scroll;
+    private static ScrollColumn Column => Saved.Open ? Saved.Scroll : S.Tab switch
+    {
+        TabColor => S.Color.Scroll,
+        TabCamera => S.Film.Scroll,
+        _ => S.Scroll,
+    };
 
-    /// <summary>The Saved button in the toolset's header, right of Animate.</summary>
+    /// <summary>The Saved button in the toolset's header, right of the tabs.</summary>
     private static void SavedButton(VertexBatch b, Skin? skin, GlyphAtlas small, float x0, float cy, float x1)
     {
         float bx1 = MathF.Min(x0 + MathF.Round(UiText.Measure(small, "Saved") + 2f * S.Pad), x1);
@@ -54,7 +59,7 @@ internal static unsafe partial class PhotoPanel
         if (S.Tab == TabColor)
             Hover("photo:savedlooks", "Save this look to a file, or open one: yours, or any LUT in the game's override folder.", x0, cy, cy + S.RowH);
         else
-            Hover("photo:saved", "Save this sky to a file, or load one: the look, your changes, the scene and the animation.",
+            Hover("photo:saved", "Save this scene to a file, or load one: the look, your changes, the picture, and the animation with the camera's path.",
                   x0, cy, cy + S.RowH);
     }
 
@@ -104,7 +109,7 @@ internal static unsafe partial class PhotoPanel
         if (TextButton(b, UiChrome.FlatOnly, small, Sureness(SavedSave, t.Name.Text, "Save"), sx0, cy, x1, y1, false, scrolled: false))
             Do(SavedSave, t.Name.Text);
         if (Hot(sx0, cy, x1, y1))
-            Hover("photo:save", "Save the look, your changes, the scene and the animation under this name.", sx0, cy, y1);
+            Hover("photo:save", "Save the look, your changes, the scene, the picture, and the animation with the camera's path under this name.", sx0, cy, y1);
         cy = y1 + S.Gap;
         UiText.Draw(b, small, t.Names.Length == 0 ? "Nothing saved yet." : "Your saved skies", x0, Baseline(small, cy, S.RowH), Tx3, x1);
         if (Hot(x0, cy, x1, cy + S.RowH)) Hover(t.FolderTip, t.FolderTip, x0, cy, cy + S.RowH);

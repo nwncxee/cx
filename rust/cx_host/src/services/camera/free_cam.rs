@@ -7,7 +7,9 @@
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
 
+use cx_core::alloy::sky::photo::animate::{DO_CAM_LENS, DONE};
 use cx_core::camera::drive::key_axes;
+use cx_core::camera::film::{CamState, Glide};
 use cx_core::camera::solve::{
     DRIVE_ACTION_COUNT, FLIGHT_DOWN, FLIGHT_KEY_COUNT, FLIGHT_ROLL_L, FLIGHT_ROLL_R, FLIGHT_UP,
     FREE_FAST_MUL, FREE_PITCH_CEIL, FREE_PITCH_FLOOR, FREE_ROLL_RATE, GATE_ACTIVE, GATE_COUNT,
@@ -29,6 +31,8 @@ use crate::platform::sdl::{
     engine_gui_wants_press,
 };
 use crate::runtime::service::HostContext;
+use crate::services::alloy::sky_engine;
+use crate::services::camera::service::module;
 use crate::services::camera::service::{CamSink, gate_name, mode_invert, mode_sens};
 use crate::services::camera::bridge::{
     chat_wants_key, keyboard_free, notify_camera_cut, sync_free_cam_speed, ui_any_keyboard_owner, ui_hit_test,
@@ -74,6 +78,14 @@ static FREE_FOV: KnobRef = KnobRef::new(b"photo.fov");
 static FREE_SENS: KnobRef = KnobRef::new(b"photo.sens");
 static FREE_TURN: KnobRef = KnobRef::new(b"photo.turn");
 static FREE_ROLL: KnobRef = KnobRef::new(b"photo.roll");
+static FREE_SMOOTH: KnobRef = KnobRef::new(b"photo.smooth");
+static FREE_HIDE_POINTER: KnobRef = KnobRef::new(b"photo.hidepointer");
+static FREE_HIDE_HOVER: KnobRef = KnobRef::new(b"photo.hidehover");
+static FREE_WALK: KnobRef = KnobRef::new(b"photo.walk");
+static FREE_POINT_GAP: KnobRef = KnobRef::new(b"photo.pointgap");
+/// A path's step in one frame past which it is a cut, not a flight: metres, and degrees of yaw or pitch.
+const CUT_METRES: f32 = 3.0;
+const CUT_DEGREES: f32 = 30.0;
 
 pub type NoticeCb = unsafe extern "C" fn(why: u8, leash_r: f32, server_max: f32, gate: u8);
 /// The host's toggle: it calls [`toggle`] and shows the player the outcome.
@@ -112,8 +124,20 @@ struct FreeCamState {
     panel_code: i32,
     /// SDL keycode of `photo.playkey`, which plays and pauses the sky animation, toolset hidden or not; 0 = unbound.
     play_code: i32,
+    /// SDL keycode of `photo.pointkey`, which adds a point to the camera's path; 0 = unbound.
+    point_code: i32,
     /// The toolset is hidden (`photo.panelkey` or its own button): every entry starts it shown.
     panel_hidden: bool,
+    /// Flying by hand comes to speed and to rest by `photo.smooth`.
+    glide: Glide,
+    /// The yaw and pitch shown: `yaw` and `pitch` are where the look is wanted.
+    eye: [f32; 2],
+    /// Where the character stood last frame.
+    anchor: [f32; 3],
+    /// The mouse turned the camera since the last frame.
+    looked: bool,
+    /// The server holds `photo.fov`: no path or slider moves it.
+    fov_held: bool,
 }
 
 impl FreeCamState {
@@ -147,7 +171,13 @@ impl FreeCamState {
             flight_codes: [b' ' as i32, b'c' as i32, b'z' as i32, b'x' as i32],
             panel_code: b'\t' as i32,
             play_code: b'p' as i32,
+            point_code: b'k' as i32,
             panel_hidden: false,
+            glide: Glide::new(),
+            eye: [0.0; 2],
+            anchor: [0.0; 3],
+            looked: false,
+            fov_held: false,
         }
     }
 
@@ -241,6 +271,7 @@ fn apply_look_delta(dx: i32, dy: i32) {
     st.yaw = wrap_deg(st.yaw + (dx as f32) * TURN_PER_PX * kx);
     st.pitch = (st.pitch + (dy as f32) * TILT_PER_PX * kx * inv)
         .clamp(FREE_PITCH_FLOOR, FREE_PITCH_CEIL);
+    st.looked |= dx != 0 || dy != 0;
 }
 
 fn pump_raw() {
@@ -374,22 +405,49 @@ pub fn frame(cam: &CamSink, g: u8, dt: f32) {
     let anchor = [anchor_v.x, anchor_v.y, anchor_v.z];
 
     pump_raw();
-    let (pos, q_roll, fov) = {
+    // the timeline's lock and this module's are never held at once
+    let film = sky_engine::photo_camera(anchor);
+    let (pos, q_roll, fov, flown_off, cut) = {
         let mut st = STATE.lock();
         let v = bool_axis(st.up, st.down);
         let r = bool_axis(st.roll_r, st.roll_l);
-        st.yaw = wrap_deg(st.yaw + t * turn_spd * dt);
-        st.roll = wrap_deg(st.roll + r * FREE_ROLL_RATE * dt);
-        let flat = pose_roll_quat(st.yaw, st.pitch, 0.0);
-        let fwd = quat_forward(flat);
-        let right = quat_right(flat);
-        let step = speed * if st.fast { FREE_FAST_MUL } else { 1.0 } * dt;
-        let want = [
-            st.pos[0] + (-fwd[0] * f + right[0] * s_ax) * step,
-            st.pos[1] + (-fwd[1] * f + right[1] * s_ax) * step,
-            st.pos[2] + (-fwd[2] * f + right[2] * s_ax + v) * step,
-        ];
+        let looked = core::mem::replace(&mut st.looked, false);
+        let by_hand = looked || [f, s_ax, t, v, r].iter().any(|a| *a != 0.0);
+        let path = film.path.filter(|_| film.plays || !by_hand);
+        let mut cut = false;
+        let want = if let Some(c) = path {
+            let far = |a: f32, b: f32, most: f32| a - b > most || b - a > most;
+            cut = (0..3).any(|i| far(c.pos[i], st.pos[i], CUT_METRES))
+                || far(wrap_deg(c.yaw - st.eye[0]), 0.0, CUT_DEGREES)
+                || far(c.pitch, st.eye[1], CUT_DEGREES);
+            (st.yaw, st.pitch, st.roll) = (c.yaw, c.pitch, c.roll);
+            if !st.fov_held {
+                st.fov = c.fov;
+            }
+            st.eye = [c.yaw, c.pitch];
+            st.glide.stop();
+            c.pos
+        } else {
+            let smooth = FREE_SMOOTH.f32_or(0.0);
+            st.yaw = wrap_deg(st.yaw + t * turn_spd * dt);
+            st.roll = wrap_deg(st.roll + r * FREE_ROLL_RATE * dt);
+            let (yaw, pitch) = (st.yaw, st.pitch);
+            let (eye_yaw, eye_pitch) = st.glide.look(yaw, pitch, smooth, dt);
+            st.eye = [eye_yaw, eye_pitch];
+            let flat = pose_roll_quat(eye_yaw, eye_pitch, 0.0);
+            let fwd = quat_forward(flat);
+            let right = quat_right(flat);
+            let pace = speed * if st.fast { FREE_FAST_MUL } else { 1.0 };
+            let vel = [
+                (-fwd[0] * f + right[0] * s_ax) * pace,
+                (-fwd[1] * f + right[1] * s_ax) * pace,
+                (-fwd[2] * f + right[2] * s_ax + v) * pace,
+            ];
+            let step = st.glide.fly(vel, smooth, dt);
+            [st.pos[0] + step[0], st.pos[1] + step[1], st.pos[2] + step[2]]
+        };
         st.leash_r = leash_r;
+        st.anchor = anchor;
         let (clamped, hit) = leash_clamp(want, anchor, leash_r);
         if hit {
             if !st.leashed {
@@ -406,8 +464,15 @@ pub fn frame(cam: &CamSink, g: u8, dt: f32) {
             st.leashed = false;
         }
         st.pos = clamped;
-        (clamped, pose_roll_quat(st.yaw, st.pitch, st.roll), st.fov)
+        let shown = pose_roll_quat(st.eye[0] + film.shake[0], st.eye[1] + film.shake[1], st.roll + film.shake[2]);
+        (clamped, shown, st.fov, film.path.is_some() && path.is_none(), cut)
     };
+    if flown_off {
+        sky_engine::photo_camera_release();
+    }
+    if cut {
+        notify_camera_cut();
+    }
 
     cam.place(pos, q_roll);
     cam.set_view_angle(fov);
@@ -549,6 +614,12 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
                 && toggle_key_hit(STATE.lock().play_code, sym)
                 && crate::services::alloy::sky_engine::photo_anim_key_press(down && rep == 0)
             {
+                return 0;
+            }
+            if !chat_busy && toggle_key_hit(STATE.lock().point_code, sym) {
+                if down && rep == 0 {
+                    sky_engine::photo_path_point(point_gap());
+                }
                 return 0;
             }
             if (sc == SC_LSHIFT || sc == SC_RSHIFT) && (!chat_busy || !down) {
@@ -696,9 +767,108 @@ pub fn enabled_changed() {
 pub fn fov_changed() {
     if active() {
         let v = FREE_FOV.f32_or(0.0);
+        sky_engine::photo_camera_release();
         let mut st = STATE.lock();
         st.fov = if v > 0.0 { v } else { st.fov_entry };
     }
+}
+
+/// `photo.pointgap`: the seconds between two points `photo.pointkey` sets.
+fn point_gap() -> f64 {
+    FREE_POINT_GAP.f32_or(4.0) as f64
+}
+
+/// The server holds `photo.fov`, or lets go of it.
+pub fn set_fov_held(held: bool) {
+    STATE.lock().fov_held = held;
+}
+
+/// The toolset's field of view (`roll` false) or roll slider: into the selected camera key, else the camera as it flies.
+pub fn set_lens(roll: bool, deg: f32) {
+    if !deg.is_finite() || (!roll && STATE.lock().fov_held) {
+        return;
+    }
+    if sky_engine::photo_anim_do(DO_CAM_LENS, i32::from(roll), deg as f64) == DONE {
+        return;
+    }
+    sky_engine::photo_camera_release();
+    let mut st = STATE.lock();
+    if roll {
+        st.roll = wrap_deg(deg);
+    } else {
+        st.fov = deg.clamp(1.0, 170.0);
+    }
+}
+
+/// The camera as it stands now, for a key: its `from` is where the character stands.
+pub fn here() -> CamState {
+    let st = STATE.lock();
+    CamState { pos: st.pos, from: st.anchor, yaw: st.eye[0], pitch: st.eye[1], roll: st.roll, fov: st.fov, shake: 0.0 }
+}
+
+/// Where the character stood last frame.
+pub fn anchor() -> [f32; 3] {
+    STATE.lock().anchor
+}
+
+/// `places` as window pixels into `out`, NaN for one behind the camera.
+fn on_screen(places: &[[f32; 3]], out: &mut [[f32; 2]]) -> bool {
+    let m = module();
+    if m == 0 {
+        return false;
+    }
+    let cam = unsafe { CNWCModule::new(m).camera().ptr };
+    let Some((proj, _, _)) = crate::services::camera::service::read_camera_projector(cam) else {
+        return false;
+    };
+    for (p, o) in places.iter().zip(out.iter_mut()) {
+        *o = proj.screen(*p).map_or([f32::NAN; 2], |(at, _)| at);
+    }
+    true
+}
+
+/// The most places [`path_on_screen`] and [`keys_on_screen`] work out.
+const SCREEN_PLACES: usize = 256;
+
+/// The camera's path on the screen, `out` evenly timed places of it; false with no path or no camera to see it by.
+pub fn path_on_screen(out: &mut [[f32; 2]]) -> bool {
+    let n = out.len().min(SCREEN_PLACES);
+    let mut places = [[0.0f32; 3]; SCREEN_PLACES];
+    active() && sky_engine::photo_camera_path(anchor(), &mut places[..n]) && on_screen(&places[..n], &mut out[..n])
+}
+
+/// The camera keys on the screen, as many as fit; how many.
+pub fn keys_on_screen(out: &mut [[f32; 2]]) -> usize {
+    if !active() {
+        return 0;
+    }
+    let at = anchor();
+    let mut places = [[0.0f32; 3]; SCREEN_PLACES];
+    let mut n = 0;
+    while n < out.len().min(SCREEN_PLACES) {
+        let Some(p) = sky_engine::photo_camera_key(n, at) else { break };
+        places[n] = p;
+        n += 1;
+    }
+    if n > 0 && on_screen(&places[..n], out) { n } else { 0 }
+}
+
+/// The mouse finds nothing in the world: no glow and no name comes up under it (`photo.hidehover`).
+#[inline]
+pub fn hover_off() -> bool {
+    active() && FREE_HIDE_HOVER.bool_or(true)
+}
+
+/// The pointer goes with the toolset (`photo.hidepointer`).
+#[inline]
+pub fn pointer_off() -> bool {
+    active() && panel_hidden() && FREE_HIDE_POINTER.bool_or(true)
+}
+
+/// The path plays and the move keys walk the character meanwhile (`photo.walk`).
+#[inline]
+pub fn walks() -> bool {
+    active() && FREE_WALK.bool_or(false) && sky_engine::photo_camera_plays()
 }
 
 pub fn roll_changed() {
@@ -777,6 +947,7 @@ pub fn toggle() -> FreeCamToggleResult {
         };
     }
     let (pos, yaw, pitch, fov_entry) = crate::services::camera::service::rendered();
+    let stands = unsafe { CNWCObject::new(cre).position() };
     let fov_knob = FREE_FOV.f32_or(0.0);
     let roll_knob = FREE_ROLL.f32_or(0.0);
     let gui = gui_ptr();
@@ -795,6 +966,10 @@ pub fn toggle() -> FreeCamToggleResult {
         st.fov = if fov_knob > 0.0 { fov_knob } else { fov_entry };
         st.roll = roll_knob;
         st.leashed = false;
+        st.glide.stop();
+        st.eye = [st.yaw, st.pitch];
+        st.anchor = [stands.x, stands.y, stands.z];
+        st.looked = false;
         st.ate = 0;
         st.we_hid_ui = hid_ui;
         st.entries += 1;
@@ -869,6 +1044,11 @@ pub fn set_panel_key(code: i32) {
 /// Binds `photo.playkey` to SDL keycode `code`; 0 unbinds it (the strip's own button still plays).
 pub fn set_play_key(code: i32) {
     STATE.lock().play_code = code.max(0);
+}
+
+/// Binds `photo.pointkey` to SDL keycode `code`; 0 unbinds it (the Camera tab's button still adds a point).
+pub fn set_point_key(code: i32) {
+    STATE.lock().point_code = code.max(0);
 }
 
 /// Whether the toolset was hidden this photo mode session.
@@ -1021,6 +1201,41 @@ mod tests {
         assert_eq!(STATE.lock().play_code, b'p' as i32, "photo.playkey is P until it is bound");
         set_play_key(-1);
         assert_eq!(STATE.lock().play_code, 0, "a mouse button code binds nothing");
+        assert_eq!(STATE.lock().point_code, b'k' as i32, "photo.pointkey is K until it is bound");
+        set_point_key(-1);
+        assert_eq!(STATE.lock().point_code, 0, "a mouse button code binds nothing");
+        reset_for_test();
+    }
+
+    #[test]
+    fn a_clean_picture_is_photo_modes_alone_and_the_pointer_goes_with_the_toolset() {
+        let _guard = TEST_LOCK.lock();
+        reset_for_test();
+        assert!(!hover_off() && !pointer_off() && !walks(), "outside photo mode the game is as it was");
+        ACTIVE.store(true, Ordering::Release);
+        assert!(hover_off() && !pointer_off(), "the toolset needs its pointer");
+        set_panel_hidden(true);
+        assert!(hover_off() && pointer_off());
+        let _ = knobs::bind_bool(b"photo.hidehover", false, false);
+        let _ = knobs::bind_bool(b"photo.hidepointer", false, false);
+        assert!(!hover_off() && !pointer_off());
+        let _ = knobs::bind_bool(b"photo.hidehover", true, true);
+        let _ = knobs::bind_bool(b"photo.hidepointer", true, true);
+        reset_for_test();
+    }
+
+    #[test]
+    fn the_lens_sliders_move_the_flown_camera_and_a_held_field_of_view_stays() {
+        let _guard = TEST_LOCK.lock();
+        reset_for_test();
+        set_lens(false, 35.0);
+        set_lens(true, 200.0);
+        set_lens(true, f32::NAN);
+        let c = here();
+        assert_eq!((c.fov, c.roll), (35.0, -160.0));
+        set_fov_held(true);
+        set_lens(false, 90.0);
+        assert_eq!(here().fov, 35.0);
         reset_for_test();
     }
 

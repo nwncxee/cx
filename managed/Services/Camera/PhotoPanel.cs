@@ -8,8 +8,9 @@ using static CX.Ui.PanelChrome;
 
 namespace CX.Services.Camera;
 
-/// <summary>Photo mode's toolset: a panel docked bottom-right while photo mode is on, with a tab strip: Sky, and Color
-/// (<c>PhotoPanel.Color.cs</c>), where the player builds a LUT. The Sky tab turns the CX sky on for this player alone and tunes it: a look, the scene (the hour or
+/// <summary>Photo mode's toolset: a panel docked bottom-right while photo mode is on, with a tab strip: Sky, Camera
+/// (<c>PhotoPanel.Camera.cs</c>), with the lens, the camera's path and the picture, and Color (<c>PhotoPanel.Color.cs</c>),
+/// where the player builds a LUT. The Sky tab turns the CX sky on for this player alone and tunes it: a look, the scene (the hour or
 /// the sun, moon and stars by hand), the weather, the sky's events, and every field a look sets, in sections drawn
 /// from the schema's generated table (<c>cxrs_photo_ui_row</c>), so a new field shows up with no change here. The
 /// edits live in Rust (<c>cx_core::alloy::sky::photo</c>) and reach the sky through the local lines <c>/sky</c> uses.
@@ -32,7 +33,7 @@ internal static unsafe partial class PhotoPanel
     /// <summary>A field slider's id under its kind: the row, then this many bits for the element of it.</summary>
     private const int ElementBits = 12;
 
-    private const int TabSky = 0, TabColor = 1;
+    private const int TabSky = 0, TabColor = 1, TabCamera = 2;
 
     private sealed class PhotoPanelState
     {
@@ -44,7 +45,7 @@ internal static unsafe partial class PhotoPanel
         public readonly ScrollColumn Scroll = new() { BarWidthPx = 8f };
         public VertexBatch? Batch;
         public bool Ready, WasOn, TableRead;
-        /// <summary>The tab shown: <see cref="TabSky"/> or <see cref="TabColor"/>.</summary>
+        /// <summary>The tab shown: <see cref="TabSky"/>, <see cref="TabCamera"/> or <see cref="TabColor"/>.</summary>
         public int Tab;
 
         // The generated table, read once: its rows in drawing order, their labels and tooltips, and its sections.
@@ -108,6 +109,7 @@ internal static unsafe partial class PhotoPanel
         public readonly PhotoStripState Strip = new();
         public readonly PhotoSavedState SkySaved = new(40), ColorSaved = new(16);
         public readonly PhotoColorState Color = new();
+        public readonly PhotoFilmState Film = new();
         /// <summary>The rect last written to the log, so a move or resize is logged once.</summary>
         public float LogX = -1f, LogY, LogW, LogH;
     }
@@ -414,6 +416,7 @@ internal static unsafe partial class PhotoPanel
             S.Press = false;
             LetGo();
             S.Tip.Cut();
+            DrawPictureAlone();
             return;
         }
         if (!S.TableRead || S.Win == null || !S.Faces.Ensure(FontRegistry.DefaultName)) return;
@@ -429,13 +432,19 @@ internal static unsafe partial class PhotoPanel
         S.Gap = MathF.Round(6f * S.Sc);
         S.RowH = MathF.Round(text.LineHeight + 8f * S.Sc);
         S.TipKey = null;
-        bool color = S.Tab == TabColor;
+        bool color = S.Tab == TabColor, camera = S.Tab == TabCamera;
         if (color) RefreshColor();
         else Refresh();
+        // in a batch of their own: the toolset's skin is flushed ahead of the panel's
+        DrawPicture(b, vw, vh);
+        DrawGuides(b, vw, vh);
+        if (b.VertexCount > 0) TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
+        b.Reset(text.SolidU, text.SolidV);
 
-        bool on = color ? Lut.Enabled.V : RustHost.cxrs_photo_sky() != 0;
-        string? blocked = color ? ColorBlocked() : Blocked();
-        bool full = on && blocked == null;
+        // the Camera tab's switch is the timeline's: its lens and picture work with it off
+        bool on = color ? Lut.Enabled.V : camera ? S.Strip.V.On != 0 : RustHost.cxrs_photo_sky() != 0;
+        string? blocked = color ? ColorBlocked() : camera ? null : Blocked();
+        bool full = camera || on && blocked == null;
         Rect(vw, vh, S.Sc, S.RowH, full, out float x, out float y, out float w, out float h);
         S.Win.X = x;
         S.Win.Y = y;
@@ -453,15 +462,12 @@ internal static unsafe partial class PhotoPanel
 
         // The tab strip: the tabs, what the one shown adds, and the hide button.
         float tx = Tab(b, skin, text, "Sky", TabSky, full, x0, cy);
+        tx = Tab(b, skin, text, "Camera", TabCamera, full, tx + 2f * S.Sc, cy);
         tx = Tab(b, skin, text, "Color", TabColor, full, tx + 2f * S.Sc, cy);
         string hide = HideLabel();
         float hideW = MathF.Round(UiText.Measure(small, hide) + 2f * S.Pad);
         float hx0 = x1 - hideW;
-        if (full)
-        {
-            if (!color) tx = AnimateButton(b, skin, small, tx + S.Gap, cy, x1);
-            SavedButton(b, skin, small, tx + S.Gap, cy, hx0 - S.Gap);
-        }
+        if (full) SavedButton(b, skin, small, tx + S.Gap, cy, hx0 - S.Gap);
         bool hideHot = Hot(hx0, cy, x1, cy + S.RowH);
         UiChrome.Button(b, skin, hx0, cy, x1, cy + S.RowH, active: false, hideHot);
         UiText.Draw(b, small, hide, hx0 + S.Pad, Baseline(small, cy, S.RowH), hideHot ? Hi : Tx2, x1);
@@ -476,22 +482,26 @@ internal static unsafe partial class PhotoPanel
         cy += S.Gap;
 
         // The switch.
-        float sy1 = cy + S.RowH;
-        bool swHot = Hot(x0, cy, x1, sy1);
-        string title = color ? "Color grading" : "CX sky";
+        float sy1 = cy + S.RowH, swx0 = x1 - MathF.Round(44f * S.Sc);
+        bool animHot = false;
+        if (full && !color && !camera) animHot = AnimateButton(b, skin, small, swx0 - S.Gap * 2f, cy);
+        bool swHot = !animHot && Hot(x0, cy, x1, sy1);
+        string title = color ? "Color grading" : camera ? "Animate" : "CX sky";
         UiText.Draw(b, text, title, x0, Baseline(text, cy, S.RowH), Tx, x1);
-        UiText.Draw(b, small, on ? "on" : color ? "off" : "off, the server's sky",
+        UiText.Draw(b, small, on ? "on" : color || camera ? "off" : "off, the server's sky",
                     x0 + UiText.Measure(text, title) + S.Gap * 2f, Baseline(small, cy, S.RowH), Tx3, x1 - 60f * S.Sc);
-        Switch(b, x1 - MathF.Round(44f * S.Sc), cy + S.RowH * 0.18f, x1, sy1 - S.RowH * 0.18f, on, swHot);
+        Switch(b, swx0, cy + S.RowH * 0.18f, x1, sy1 - S.RowH * 0.18f, on, swHot);
         if (swHot && color)
             Hover("photo:grading", "Color grading, here and while you play: the same switch as Color grading (LUT) in the settings. " +
                   "What you change on this tab is kept until the game closes; Saved keeps it for good.", x0, cy, sy1);
+        else if (swHot && camera) Hover("photo:animate", AnimateTip, x0, cy, sy1);
         else if (swHot)
             Hover("photo:cxsky", "Draw the CX sky engine here, for you alone: your edits sit over the look you pick and " +
                   "are kept until the game closes (Saved keeps them for good). Off lets everything go back to the server's sky.", x0, cy, sy1);
         if (Clicked(x0, cy, x1, sy1))
         {
             if (color) SwitchGrading(!on);
+            else if (camera) Anim(DoOn, on ? 0 : 1);
             else RustHost.cxrs_photo_set_sky(on ? (byte)0 : (byte)1);
         }
         cy = sy1 + S.Gap * 0.5f;
@@ -506,12 +516,14 @@ internal static unsafe partial class PhotoPanel
         }
         else
         {
-            float footH = color ? StatusH() + S.RowH * 2f + S.Gap * 3f : S.RowH * 2f + S.Gap * 2f;
+            float footH = color ? StatusH() + S.RowH * 2f + S.Gap * 3f : camera ? StatusH() + S.Gap : S.RowH * 2f + S.Gap * 2f;
             float vy0 = cy, vy1 = y + h - S.Pad - footH;
             if (Saved.Open) SavedContent(b, small, x0, vy0, x1, vy1);
             else if (color) ColorContent(b, small, x0, vy0, x1, vy1);
+            else if (camera) CameraContent(b, small, x0, vy0, x1, vy1);
             else Content(b, text, small, x0, vy0, x1, vy1);
             if (color) ColorFooter(b, skin, small, x0, vy1 + S.Gap, x1);
+            else if (camera) CameraFooter(b, small, x0, vy1 + S.Gap, x1);
             else Footer(b, skin, small, x0, vy1 + S.Gap, x1);
         }
 
@@ -549,13 +561,20 @@ internal static unsafe partial class PhotoPanel
         S.Color.UseOnSave = false;
         S.Tab = tab;
         S.Status = "";
+        // the strip's controls act on the tab's own track; the picture's belongs to the Camera tab
+        if (tab == TabSky) Anim(DoLane, (int)LaneSky);
+        else if (tab == TabCamera && S.Strip.V.Lane == LaneSky) Anim(DoLane, (int)LaneCamera);
         if (tab == TabColor && RustHost.FreeCamActive) EnterColor();
     }
 
     /// <summary>Whatever a held button dragged is let go of.</summary>
     private static void LetGo()
     {
-        if (S.Drag != 0) ColorLetGo();
+        if (S.Drag != 0)
+        {
+            ColorLetGo();
+            CameraLetGo();
+        }
         S.Drag = 0;
     }
 
@@ -571,6 +590,7 @@ internal static unsafe partial class PhotoPanel
         fixed (byte* t = S.SceneTouched)
             RustHost.cxrs_photo_scene_view(v, t, SceneSlots);
         RefreshStrip();
+        RefreshFilm();
         byte hint = RustHost.cxrs_photo_moon_hint();
         S.Hint = hint < HintCodes ? hint : (byte)0;
         if (S.Hint != 0) S.Hints[S.Hint] ??= RustHost.PhotoMoonHintText(S.Hint);

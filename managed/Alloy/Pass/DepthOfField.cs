@@ -75,8 +75,9 @@ internal static unsafe partial class DepthOfField
         return b;
     }
 
-    /// <summary>Does the frame draw the effect? The setting is on and nothing refused it.</summary>
-    internal static bool Wanted => Dof.Enabled.V && _s.Refused == null;
+    /// <summary>Does the frame draw the effect? The setting is on, or photo mode's picture has a blur of its own that no
+    /// server's setting forbids, and nothing refused it.</summary>
+    internal static bool Wanted => (Dof.Enabled.V || !Dof.Enabled.Enforced && PhotoPicture.Blurs) && _s.Refused == null;
 
     /// <summary>Stand the effect down for the session: <paramref name="why"/> said once, on cx.log and on the panel.</summary>
     internal static void Refuse(string why, ExtenderLog log)

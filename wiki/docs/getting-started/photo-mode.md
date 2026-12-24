@@ -1,6 +1,6 @@
 # Photo Mode
 
-Photo mode detaches the camera from your character so you can fly it anywhere within reach and frame a screenshot. It used to be called the free camera; the old command and settings still work (see [Old names](#old-names)).
+Photo mode detaches the camera from your character so you can fly it anywhere within reach, frame a screenshot, or film a shot along a path you laid out. It used to be called the free camera; the old command and settings still work (see [Old names](#old-names)).
 
 ## Entering and leaving
 
@@ -11,15 +11,16 @@ While the camera is detached:
 - the move keys fly it, Space and C move it straight up and down, Z and X roll it, and Shift flies four times as fast;
 - the mouse wheel changes the fly speed, and holding the right mouse button looks around;
 - the camera stays within **Max distance from character** of your character (25 metres at most, or less if the server's camera limits are stricter);
-- entering combat takes you out of photo mode, unless you switch off **Exit on combat**.
+- entering combat takes you out of photo mode, unless you switch off **Exit on combat**;
+- nothing in the world lights up or shows its name under the mouse pointer, wherever the pointer is.
 
 All of these keys can be rebound in the same settings group.
 
 ## The toolset
 
-A small panel sits in the bottom-right corner while photo mode is on. Its tabs are along the top: **Sky** and [**Color**](#the-color-tab). The panel only takes the mouse while the pointer is over it, so clicks, the wheel and right-drag anywhere else still move the camera.
+A small panel sits in the bottom-right corner while photo mode is on. Its tabs are along the top: **Sky**, [**Camera**](#the-camera-tab) and [**Color**](#the-color-tab). The panel only takes the mouse while the pointer is over it, so clicks, the wheel and right-drag anywhere else still move the camera.
 
-Press Tab, or the **Hide** button on the panel, to hide it. A hidden panel is not drawn at all, so it is not in your screenshots. Press Tab again to bring it back. The key is **Hide toolset key** (`photo.panelkey`) in the photo mode settings.
+Press Tab, or the **Hide** button on the panel, to hide it. A hidden panel is not drawn at all, so it is not in your screenshots, and the mouse pointer is hidden with it. Press Tab again to bring it back. The key is **Hide toolset key** (`photo.panelkey`) in the photo mode settings.
 
 ## The Sky tab
 
@@ -43,9 +44,9 @@ Your changes last until the game closes. Leaving photo mode stops drawing them a
 
 ## Saving and loading skies
 
-**Saved**, beside **Animate**, shows the skies you have saved in place of the Sky tab's controls. Press **Sky** or **Saved** again to go back.
+**Saved**, beside the tabs, shows what you have saved in place of the Sky or Camera tab's controls. Press the tab or **Saved** again to go back.
 
-To save, click the box, type a name and press **Save** or Enter. While you type, no key moves the camera; Escape leaves the box. A saved sky holds the look, every field you changed, the scene (hour or placement, Selûne and her Tears, weather) and the whole animation with its keys. It does not hold the camera, a strike or a comet.
+To save, click the box, type a name and press **Save** or Enter. While you type, no key moves the camera; Escape leaves the box. A saved sky holds the look, every field you changed, the scene (hour or placement, Selûne and her Tears, weather), the picture, and the whole animation with its keys and the camera's path. It does not hold a strike or a comet. You can save a camera path with **CX sky** off, too; loading it leaves the sky alone.
 
 **Load** brings a sky back in place of what you have, stopped at the start of its animation if it has one. **Delete** removes it. A press that would lose something asks for a second one: saving over a sky, loading over changes you have not saved, and deleting. Clicking a sky's name puts the name in the box, to save over it.
 
@@ -53,31 +54,33 @@ Each sky is one file in the `cx-photo` folder of your Neverwinter Nights user fo
 
 ## Animate
 
-**Animate**, beside the Sky tab's name, turns the sky into something that moves. A strip appears along the bottom of the screen with a timeline on it. It needs **CX sky** switched on.
+**Animate**, the button beside the **CX sky** switch or the switch at the top of the Camera tab, sets the scene in motion. A strip appears along the bottom of the screen with a timeline on it. The timeline has three tracks that play together: **Sky**, **Camera** and **Picture**. Press a track to make the strip's buttons work on it. The Sky track needs **CX sky** switched on; the other two work without it, and indoors.
 
-The quickest way in is one of the starting points on the strip:
+This section is about the sky, and the strip works the same way for all three. For the camera, see [The Camera tab](#the-camera-tab).
+
+The quickest way in for a sky is one of the starting points on the strip:
 
 - **Day passes** goes once round the clock in a minute, starting from the hour you see, with Selûne and her Tears by night.
 - **Storm rolls in** clouds over a clear sky, storms, and clears again.
 - **Into look:** goes from the sky you see into the look named beside it, and back.
 
-Each one makes ordinary keys and starts playing. If you already have keys, press it twice: it drops them. On a small screen or with a large UI scale the strip shows its controls in two pages, and **More** switches between them.
+Each one makes ordinary keys and starts playing. If you already have sky keys, press it twice: it drops them. On a small screen or with a large UI scale the strip shows its controls in two pages, and **More** switches between them.
 
 ### Playing
 
-**Play** (or P) starts and pauses, and **Stop** goes back to the start. Paused, the whole sky stands still, the clouds and the stars too, which is what you want for a photograph. The button after the time says what happens at the end:
+**Play** (or P) starts and pauses, and **Stop** goes back to the start. Paused, the camera and the whole sky stand still, the clouds and the stars too, which is what you want for a photograph. The button after the time says what happens at the end:
 
 - **Loop** goes on from the last key round to the first, so a day that ends where it began has no seam.
 - **There and back** turns round and plays backwards.
 - **Once** stops there.
 
-**Length** is how long the timeline runs and **Speed** how fast it plays.
+**Length** is how long the timeline runs, **Fit** ends it at its last key, and **Speed** is how fast it plays.
 
-Press Tab to hide the toolset and the strip while the sky goes on playing, so you can record a clean shot. P still plays and pauses. The key is **Play sky animation key** (`photo.playkey`) in the photo mode settings.
+Press Tab to hide the toolset and the strip while the timeline goes on playing, so you can record a clean shot. P still plays and pauses. The key is **Play animation key** (`photo.playkey`) in the photo mode settings.
 
 ### Keys
 
-A key is a whole sky at a moment on the timeline: the look with your changes, the hour or the places you gave the sun, Selûne and the stars, her phase and her Tears, and the weather. **Set key** keeps the sky you see at the playhead. Press a marker to stand on its key, drag it to move the key in time, and drag anywhere else on the timeline to look at any moment. **Duplicate** and **Delete** work on the selected key.
+A sky key is a whole sky at a moment on the timeline: the look with your changes, the hour or the places you gave the sun, Selûne and the stars, her phase and her Tears, and the weather. **Set key** keeps the sky you see at the playhead. Press a marker to stand on its key, drag it to move the key in time, and drag anywhere else on the timeline to look at any moment. **Duplicate** and **Delete** work on the selected key.
 
 With keys on the timeline the toolset's controls show the moment under the playhead. Move one and the change is stored in the key you stand on. Between keys it makes a new key there, so nothing you change is lost and no other moment changes behind your back. If the sky is playing, it pauses first. Delete the last key, press **Clear**, or switch Animate off, and the toolset goes back to the sky you had before the first key.
 
@@ -86,6 +89,7 @@ For the selected key you can choose how the sky goes on to the next one:
 - **Smooth** runs through the keys on one curve, without stopping at each.
 - **Linear** keeps one speed.
 - **Hold** stands still until the next key, then cuts to it.
+- **Curve** is yours to draw. A graph opens over the strip: time runs to the right, and up is how far the change has come. Drag its two handles, flat for slow and steep for fast, or start from one of the four shapes under it. Drawn past the shaded part, the camera goes beyond the next key and settles back; the sky and the picture stop at the key's value.
 
 The hour only ever runs forward: from 22 to 4 is six hours through midnight. **Days** adds whole days on the way, for a sky that wheels round several times. Selûne's phase runs forward too. The sun, Selûne and the stars you placed by hand go the short way round. A feature only one of two keys has, such as an aurora or Selûne, fades in or out. A few values switch halfway instead of easing: how large the clouds' fine detail and their veins are, and how fast an aurora, a nebula or an eclipse's corona stirs.
 
@@ -95,11 +99,49 @@ With no keys on the timeline, Play simply runs the time of day. **Run time** say
 
 **Sky motion** is separate, and works with or without keys: how fast the clouds drift, the aurora moves and the stars twinkle, from still to 120 times. The starting points set it to 10. When a sped-up sky is let go of, because you left photo mode or switched Animate off, the clouds jump back to where they would have been.
 
-The timeline lasts until the game closes, like the rest of the toolset. It cannot be saved to a file yet.
+The timeline lasts until the game closes, like the rest of the toolset. To keep it for good, [save it](#saving-and-loading-skies).
 
 ### Copying a look for a server
 
 **Copy as 2DA row** puts a `cx_skylooks.2da` header and one row on the clipboard. The row holds every column that is off its default, the look's and yours, so it draws the same on its own. Paste the row into a server's file and give it a label and a description to make it a look (see [Sky Engine: Looks](../server/sky-engine.md#looks)). If no clipboard is available, the row is written to `cx.log` and to `cx_photosky.2da` in your CX folder, next to `cx.cfg`, and the panel says where it went.
+
+## The Camera tab
+
+The Camera tab films. It works indoors and outdoors, with or without the CX sky.
+
+### Flying a path
+
+Fly the camera to where the shot starts and press K, or **Add point**. Fly on and press K again, as often as you like, then press P. The camera flies through all the points on one smooth path, turning, rolling and zooming on the way. K is **Add camera point key** (`photo.pointkey`), and it works with the toolset hidden.
+
+Each point is a key on the timeline's Camera track, **Time between points** after the last one. Drag a key to change when the camera gets there. To change where, press the key, fly to a better spot and press **Set key**: flying never changes a key by itself. While the toolset is shown and nothing plays, the path and its points are drawn in the world.
+
+- **Even pace** moves the keys in time so that the camera flies the whole path at one speed.
+- **Bring here** moves the whole path to where your character stands now. Use it when you load a path you saved somewhere else.
+- **Look at me** keeps your character in the middle of the picture, wherever the keys look. **Follow me** takes the path along as your character walks.
+- **Closed loop** makes a looping path fly on from its last point to its first. Without it, the camera cuts back to the start.
+- **Orbit**, **Push in** and **Rise** are starting points: once round your character, slowly in to them, or up over them, from where the camera is. They make ordinary keys that you can change.
+
+The path has the camera while it plays. Pause or stop, and it is yours again as soon as you move it. The camera still stays within **Max distance from character**, so a path that leads further out runs along that limit.
+
+### The lens and your hand
+
+**Field of view** is the zoom, **Roll** the tilt, and **Handheld shake** adds the sway of a camera held by hand. With a camera key selected they are that key's, so you can zoom or tilt from one key to the next.
+
+**Smooth flying** (`photo.smooth`) is for flying by hand: the camera takes that long to pick up speed, come to rest and follow the mouse. At 0 it moves at once.
+
+### The picture
+
+- **Focus distance** and **Sharp depth** say how far away the picture is sharp and how deep the sharp part is. **Blur** is how much the rest is blurred; at 0 your own depth of field setting applies. **Focus on me** sets the distance to your character's eyes. Blur needs the Alloy renderer.
+- **Color grading** is how much of the [LUT](#the-color-tab) in play is mixed in.
+- **Black bars** closes the picture to the 2.39:1 of the cinema, and **Fade to black** does what it says. Both stay when the toolset is hidden.
+
+These have a track of their own. Press **Picture** on the timeline and **Set key**; from then on moving a slider stores it under the playhead, as it does for the sky. Two keys on **Focus distance** pull the focus from one thing to another, and two on **Fade to black** end the shot.
+
+### While recording
+
+- **Hide the pointer with the toolset** and **No highlight under the pointer** are on from the start and keep the mouse out of your shot. Switch the second off if you want to point at things.
+- **Walk while the camera's path plays** gives the move keys to your character during playback, so you can act in your own shot.
+- **Framing lines** draws the thirds and the middle over the picture, and **Show the camera's path** the path. Both are gone when the toolset is hidden.
 
 ## The Color tab
 
@@ -133,7 +175,7 @@ A module can give areas their own LUTs. Photo mode shows your look over them, bu
 
 ## When a server turns it off
 
-A server can turn photo mode off for your session (`photo.enabled=0`), and can hold its fly speed, distance and other feel settings. The sky tab draws only for you and changes nothing anyone else sees.
+A server can turn photo mode off for your session (`photo.enabled=0`), and can hold its fly speed, distance and other feel settings. The toolset draws only for you and changes nothing anyone else sees. A server that keeps depth of field off keeps **Blur** off too.
 
 ## Old names
 

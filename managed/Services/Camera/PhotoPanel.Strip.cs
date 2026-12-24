@@ -17,16 +17,26 @@ internal static unsafe partial class PhotoPanel
 {
     private const uint DoOn = 0, DoPlay = 1, DoStop = 2, DoScrub = 3, DoMode = 4, DoLength = 5, DoSpeed = 6, DoRun = 7, DoMotion = 8,
                        DoSelect = 9, DoMove = 10, DoSetKey = 11, DoDuplicate = 12, DoDelete = 13, DoEase = 14, DoDays = 15, DoClear = 16,
-                       DoDayPasses = 17, DoStorm = 18, DoLook = 19;
-    private const uint AnimStopped = 0, AnimPlaying = 1, AnimPaused = 2, EaseHold = 2;
+                       DoDayPasses = 17, DoStorm = 18, DoLook = 19, DoLane = 20, DoCamNext = 21, DoCamPace = 22, DoCamFlags = 23,
+                       DoCamHere = 24, DoCamShake = 25, DoPic = 27, DoOrbit = 28, DoPushIn = 29, DoRise = 30, DoFit = 31, DoFocusMe = 32;
+    private const uint AnimStopped = 0, AnimPlaying = 1, AnimPaused = 2, EaseHold = 2, EaseCurve = 3;
+    private const uint LaneSky = 0, LaneCamera = 1, LanePicture = 2;
+    private const int Lanes = 3;
     private const int MaxKeys = 64;
     private const int IdTrack = 3 << 24, IdKey = 4 << 24;
 
     private sealed class PhotoStripState
     {
         public RustHost.PhotoAnimView V;
-        public readonly double[] Times = new double[MaxKeys];
-        public readonly byte[] Eases = new byte[MaxKeys];
+        /// <summary>Each track's keys: <see cref="MaxKeys"/> places to a track, <see cref="Counts"/> of them used.</summary>
+        public readonly double[] Times = new double[Lanes * MaxKeys];
+        public readonly byte[] Eases = new byte[Lanes * MaxKeys];
+        public readonly int[] Counts = new int[Lanes];
+        public readonly string[] LaneNames = ["Sky", "Camera", "Picture"];
+        public readonly string[] LaneTips =
+            ["The sky's keys: the look, the hour, Selune and the weather.",
+             "The camera's keys: where it is, where it looks, its roll, field of view and shake.",
+             "The picture's keys: focus, blur, color grading, black bars and the fade."];
         public float X, Y, W, H;
         public bool Drawn;
         /// <summary>No room for every control at once: the keys and the starting points take turns.</summary>
@@ -52,7 +62,7 @@ internal static unsafe partial class PhotoPanel
         public readonly double[] Lengths = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600];
         public readonly double[] Ticks = [1, 2, 5, 10, 20, 30, 60, 120, 300];
         public readonly string[] ModeNames = ["Loop", "There and back", "Once"];
-        public readonly string[] EaseNames = ["Smooth", "Linear", "Hold"];
+        public readonly string[] EaseNames = ["Smooth", "Linear", "Hold", "Curve"];
         public readonly char[] Fmt = new char[64];
         public string PlayKey = "\0", PlayLabel = "", PauseLabel = "";
         public readonly StringBuilder Aim = new();
@@ -63,7 +73,7 @@ internal static unsafe partial class PhotoPanel
     private static bool InsideStrip(float px, float py)
     {
         PhotoStripState t = S.Strip;
-        return t.Drawn && px >= t.X && px < t.X + t.W && py >= t.Y && py < t.Y + t.H;
+        return t.Drawn && (px >= t.X && px < t.X + t.W && py >= t.Y && py < t.Y + t.H || S.Film.InsideCurve(px, py));
     }
 
     /// <summary>The strip's rect: along the bottom from the left margin to the toolset at <paramref name="panelX"/>,
@@ -102,17 +112,18 @@ internal static unsafe partial class PhotoPanel
 
     private static bool Anim(uint cmd, int arg = 0, double v = 0) => RustHost.cxrs_photo_anim_do(cmd, arg, v) == 1;
 
-    /// <summary>The Animate button in the toolset's header; where it ends.</summary>
-    private static float AnimateButton(VertexBatch b, Skin? skin, GlyphAtlas small, float x0, float cy, float x1)
+    private const string AnimateTip = "Set the scene in motion: a timeline along the bottom of the screen. Run the time of day, or set keys for " +
+                                      "the sky, the camera and the picture, and play from one to the next.";
+
+    /// <summary>The Animate button, ending at <paramref name="x1"/> beside the Sky tab's switch; whether the pointer is on it.</summary>
+    private static bool AnimateButton(VertexBatch b, Skin? skin, GlyphAtlas small, float x1, float cy)
     {
         bool on = S.Strip.V.On != 0;
-        float w = MathF.Round(UiText.Measure(small, "Animate") + 2f * S.Pad), bx1 = MathF.Min(x0 + w, x1);
-        bool hot = Hot(x0, cy, bx1, cy + S.RowH);
-        if (TextButton(b, skin, small, "Animate", x0, cy, bx1, cy + S.RowH, on, scrolled: false)) Anim(DoOn, on ? 0 : 1);
-        if (hot)
-            Hover("photo:animate", "Bring the sky to life: a timeline along the bottom of the screen. Run the time of day, or set keys " +
-                  "and play from one sky to the next.", x0, cy, cy + S.RowH);
-        return bx1;
+        float x0 = x1 - MathF.Round(UiText.Measure(small, "Animate") + 2f * S.Pad);
+        bool hot = Hot(x0, cy, x1, cy + S.RowH);
+        if (TextButton(b, skin, small, "Animate", x0, cy, x1, cy + S.RowH, on, scrolled: false)) Anim(DoOn, on ? 0 : 1);
+        if (hot) Hover("photo:animate", AnimateTip, x0, cy, cy + S.RowH);
+        return hot;
     }
 
     /// <summary>Rust's state of the animation, into the preallocated copy.</summary>
@@ -123,8 +134,9 @@ internal static unsafe partial class PhotoPanel
         // keys go from look to look by themselves, and letting them go brings the player's own back
         S.LookIdx = RustHost.cxrs_photo_base_index();
         if (t.V.On == 0) return;
-        fixed (double* p = t.Times)
-        fixed (byte* e = t.Eases) RustHost.cxrs_photo_anim_keys(p, e, MaxKeys);
+        for (int track = 0; track < Lanes; track++)
+            fixed (double* p = &t.Times[Slot(track, 0)])
+            fixed (byte* e = &t.Eases[Slot(track, 0)]) t.Counts[track] = (int)RustHost.cxrs_photo_anim_keys((uint)track, p, e, MaxKeys);
         string k = PhotoMode.PlayKey.V;
         if (ReferenceEquals(k, t.PlayKey)) return;
         t.PlayKey = k;
@@ -137,6 +149,7 @@ internal static unsafe partial class PhotoPanel
     {
         PhotoStripState t = S.Strip;
         t.Drawn = false;
+        S.Film.CurveShown = false;
         if (t.V.On == 0) return;
         StripRect(vh, S.Sc, panelX, 0f, out float x, out _, out float w, out _);
         if (w < 120f * S.Sc) return;
@@ -158,6 +171,7 @@ internal static unsafe partial class PhotoPanel
         UiChrome.Frame(b, skin, t.X, t.Y, t.X + t.W, t.Y + t.H, 0.94f);
         t.Paint = true;
         Strip(b, small, t.Y + S.Pad);
+        CurveBox(b, skin, small);
         if (!t.Aiming) return;
         t.LogY = t.Y;
         t.LogW = t.W;
@@ -171,17 +185,17 @@ internal static unsafe partial class PhotoPanel
         ref RustHost.PhotoAnimView v = ref t.V;
         t.Fx = t.Fx0;
         t.Fy = top;
-        bool keyed = v.Keys > 0, sel = v.Sel >= 0;
+        bool keyed = v.Keys > 0, sel = v.Sel >= 0, any = v.SkyKeys + v.CamKeys + v.PicKeys > 0, sky = S.Tab == TabSky;
 
         if (FlowButton(b, small, v.State == AnimPlaying ? t.PauseLabel : t.PlayLabel, MathF.Max(UiText.Measure(small, t.PauseLabel), UiText.Measure(small, t.PlayLabel)),
                        v.State == AnimPlaying, true, "photo:play",
-                       "Play the timeline, or with no keys run the time of day. Pause holds the whole sky still, clouds and stars too."))
+                       "Play the timeline, or with no keys run the time of day. Pause holds the camera and the whole sky still, clouds and stars too."))
             Play();
         if (FlowButton(b, small, "Stop", 0f, false, v.State != AnimStopped || v.Head > 0 || v.Running != 0, "photo:stop",
                        "Back to the start; run time gives the hour back."))
             Anim(DoStop);
         FlowTime(b, small);
-        if (t.Tight && FlowButton(b, small, t.Starts ? "Keys" : "More", MathF.Max(UiText.Measure(small, "Keys"), UiText.Measure(small, "More")), false, true, "photo:page",
+        if (t.Tight && sky && FlowButton(b, small, t.Starts ? "Keys" : "More", MathF.Max(UiText.Measure(small, "Keys"), UiText.Measure(small, "More")), false, true, "photo:page",
                                   "The strip is narrow here: the keys' controls, or run time, sky motion and the starting points."))
             t.Starts = !t.Starts;
         if (FlowButton(b, small, t.ModeNames[Math.Min(v.Mode, 2u)], UiText.Measure(small, t.ModeNames[1]), false, true, "photo:mode",
@@ -193,40 +207,57 @@ internal static unsafe partial class PhotoPanel
         {
             double was = v.Length;
             Anim(DoLength, 0, Step(t.Lengths, was, d));
-            if (d < 0 && v.Keys > 0 && t.Times[Math.Min(v.Keys, MaxKeys) - 1] >= was - 1e-6) Say("The last key is there: move it first.");
+            if (d < 0 && LastKey() >= was - 1e-6) Say("The last key is there: move it first.");
         }
+        if (FlowButton(b, small, "Fit", 0f, false, any && LastKey() < v.Length - 1e-6, "photo:fit", "End the timeline at its last key.")) Anim(DoFit);
         d = FlowSteps(b, small, "Speed", Named(t.Speeds, t.SpeedNames, v.Speed), 44f, true, "photo:speed", "How fast the timeline plays.");
         if (d != 0) Anim(DoSpeed, 0, Step(t.Speeds, v.Speed, d));
 
-        TimeTrack(b, small, keyed);
-        if (!t.Tight || !t.Starts) KeyControls(b, small, sel, keyed);
-        if (!t.Tight || t.Starts) StartControls(b, small, keyed);
+        TimeTrack(b, small, any);
+        if (!t.Tight || !t.Starts || !sky) KeyControls(b, small, sel, keyed);
+        if (sky && (!t.Tight || t.Starts)) StartControls(b, small, v.SkyKeys > 0);
         return t.Fy + S.RowH - top;
+    }
+
+    /// <summary>Where <see cref="PhotoStripState.Times"/> has key <paramref name="i"/> of <paramref name="track"/>.</summary>
+    private static int Slot(int track, int i) => track * MaxKeys + i;
+
+    /// <summary>The time of the last key on any track, 0 with none.</summary>
+    private static double LastKey()
+    {
+        PhotoStripState t = S.Strip;
+        double last = 0;
+        for (int track = 0; track < Lanes; track++)
+            if (t.Counts[track] > 0) last = Math.Max(last, t.Times[Slot(track, t.Counts[track] - 1)]);
+        return last;
     }
 
     private static void KeyControls(VertexBatch b, GlyphAtlas small, bool sel, bool keyed)
     {
         PhotoStripState t = S.Strip;
         ref RustHost.PhotoAnimView v = ref t.V;
-        if (FlowButton(b, small, "Set key", 0f, false, true, "photo:setkey",
-                       "Keep the sky you see at this moment. With keys on the timeline, moving any control does this by itself: on the key you " +
-                       "stand on, or as a new key where there is none."))
+        if (v.Lane == LaneCamera && FlowButton(b, small, "Add point", 0f, false, v.State != AnimPlaying, "photo:addpoint", AddPointTip)) AddPoint();
+        if (FlowButton(b, small, "Set key", 0f, false, v.Lane != LaneCamera || v.State != AnimPlaying, v.Lane == LaneCamera ? "photo:setcamera" : "photo:setkey",
+                       v.Lane == LaneCamera
+                           ? "Keep the camera as it is at this moment: in the key you stand on, or as a new key where there is none. Flying never changes a key by itself."
+                           : "Keep what you see at this moment. With keys on the track, moving any of its controls does this by itself: on the key you " +
+                             "stand on, or as a new key where there is none."))
         {
-            if (!Anim(DoSetKey)) Say("The timeline is full: delete a key first.");
+            if (!Anim(DoSetKey)) Say(v.Lane == LaneSky && RustHost.cxrs_photo_sky() == 0 ? "The CX sky is off: switch it on in the Sky tab first." : "The track is full: delete a key first.");
         }
         if (FlowButton(b, small, "Duplicate", 0f, false, sel, "photo:duplicate", "The selected key again, a little later.")) Anim(DoDuplicate);
         if (FlowButton(b, small, "Delete", 0f, false, sel, "photo:delete", "Remove the selected key.")) Anim(DoDelete);
         FlowKeyName(b, small);
-        for (int e = 0; e < 3; e++)
+        for (int e = 0; e <= EaseCurve; e++)
             if (FlowButton(b, small, t.EaseNames[e], 0f, sel && v.SelEase == e, sel, "photo:ease",
-                           "On to the next key. Smooth runs through the keys on one curve; Linear keeps one speed; Hold stands still, then cuts."))
+                           "On to the next key. Smooth runs through the keys on one curve; Linear keeps one speed; Hold stands still, then cuts; Curve is yours to draw."))
                 Anim(DoEase, e);
-        int d = FlowSteps(b, small, "Days", Number(v.SelDays, ""), 30f, sel, "photo:days",
+        int d = v.Lane != LaneSky ? 0 : FlowSteps(b, small, "Days", Number(v.SelDays, ""), 30f, sel, "photo:days",
                       "Whole days that pass on the way to the next key, besides the hours between them. The hour only ever runs forward.");
         if (d != 0) Anim(DoDays, (int)v.SelDays + d);
         if (FlowButton(b, small, Asking(DoClear, "Clear"), AskW(small, "Clear"), false, keyed, "photo:clear",
-                       "Every key off the timeline; the sky goes back to what it was before the first."))
-            Preset(DoClear, 0);
+                       "Every key off this track, and what it moved goes back to what it was before the first. The other tracks keep theirs."))
+            Preset(DoClear, 0, v.Keys);
     }
 
     private static void StartControls(VertexBatch b, GlyphAtlas small, bool keyed)
@@ -243,17 +274,17 @@ internal static unsafe partial class PhotoPanel
 
         if (FlowButton(b, small, Asking(DoDayPasses, "Day passes"), AskW(small, "Day passes"), false, true, "photo:day",
                        "A start: once round the clock in a minute, Selune and her Tears by night. It makes ordinary keys; change them as you like."))
-            Preset(DoDayPasses, 0);
+            Preset(DoDayPasses, 0, v.SkyKeys);
         if (FlowButton(b, small, Asking(DoStorm, "Storm rolls in"), AskW(small, "Storm rolls in"), false, true, "photo:storm",
                        "A start: a clear sky clouds over, storms and clears. It makes ordinary keys; change them as you like."))
-            Preset(DoStorm, 0);
+            Preset(DoStorm, 0, v.SkyKeys);
         int n = S.LookIds.Length;
         if (n > 0)
         {
             t.Look = Math.Clamp(t.Look, 0, n - 1);
             if (FlowButton(b, small, Asking(DoLook, "Into look:"), AskW(small, "Into look:"), false, true, "photo:into",
                            "A start: from the sky you see into the look beside this button, and back."))
-                Preset(DoLook, t.Look);
+                Preset(DoLook, t.Look, v.SkyKeys);
             d = FlowSteps(b, small, "", S.LookIds[t.Look], 88f, true, "photo:intolook", S.LookTips[t.Look]);
             if (d != 0) t.Look = (t.Look + d + n) % n;
         }
@@ -261,20 +292,23 @@ internal static unsafe partial class PhotoPanel
 
     private static void Play()
     {
-        if (RustHost.cxrs_photo_anim_do(DoPlay, 0, 0) == 2) Say("Free placement holds the sun still: pick By hour.");
+        byte r = RustHost.cxrs_photo_anim_do(DoPlay, 0, 0);
+        if (r == 2) Say("Free placement holds the sun still: pick By hour.");
+        else if (r == 0) Say("Nothing to play yet: add a camera point or set a key first.");
     }
 
-    /// <summary>A press that replaces the keys: at once when there are none, else on the second press.</summary>
-    private static void Preset(uint cmd, int arg)
+    /// <summary>A press that replaces <paramref name="keys"/> keys: at once when there are none, else on the second press.</summary>
+    private static void Preset(uint cmd, int arg, uint keys)
     {
         PhotoStripState t = S.Strip;
-        if (t.V.Keys > 0 && !(t.Ask == cmd && Environment.TickCount64 < t.AskUntil))
+        if (keys > 0 && !(t.Ask == cmd && Environment.TickCount64 < t.AskUntil))
         {
             t.Ask = cmd;
             t.AskUntil = Environment.TickCount64 + 4000;
             Say("That drops the keys you have: press it again.");
             return;
         }
+        if (t.Ask == cmd) S.StatusUntil = 0;
         t.Ask = 0;
         Anim(cmd, arg);
     }
@@ -403,47 +437,67 @@ internal static unsafe partial class PhotoPanel
 
     // ---- the track ----
 
-    /// <summary>The timeline: seconds along it, a marker per key (hollow where it holds), the playhead. A press on a marker
-    /// takes the key and drags it in time; anywhere else it drags the playhead, which settles on a key it comes near.</summary>
+    /// <summary>The timeline: a track each for the sky, the camera and the picture, seconds under them, a marker per key
+    /// (hollow where it holds), the playhead. A press on a marker takes the key and drags it in time; anywhere else it drags
+    /// the playhead, which settles on a key of that track it comes near. Either makes the track the controls' own.</summary>
     private static void TimeTrack(VertexBatch b, GlyphAtlas small, bool keyed)
     {
         PhotoStripState t = S.Strip;
         ref RustHost.PhotoAnimView v = ref t.V;
         NextLine();
-        float x0 = t.Fx0 + 8f * S.Sc, x1 = t.Fx1 - 8f * S.Sc, y = t.Fy, h = S.RowH, ty = y + h, numH = small.LineHeight;
+        float nameW = 0f;
+        foreach (string name in t.LaneNames) nameW = MathF.Max(nameW, UiText.Measure(small, name));
+        nameW = MathF.Round(nameW + 2f * S.Gap);
+        float x0 = t.Fx0 + nameW + 8f * S.Sc, x1 = t.Fx1 - 8f * S.Sc, y = t.Fy, lane = MathF.Round(S.RowH * 0.8f), h = lane * Lanes, ty = y + h, numH = small.LineHeight;
         t.Fy = ty + numH + S.Gap;
         if (!t.Paint) return;
-        if (t.Aiming) t.Aim.Append(CultureInfo.InvariantCulture, $" track {x0:0}..{x1:0},{y + h * 0.5f:0};");
+        if (t.Aiming) t.Aim.Append(CultureInfo.InvariantCulture, $" tracks {x0:0}..{x1:0},{y + lane * 0.5f:0}+{lane:0};");
         float px = (x1 - x0) / (float)Math.Max(v.Length, 1e-3);
-        Fill(b, x0, y + h * 0.5f - S.Sc, x1, y + h * 0.5f + S.Sc, Tx3, 0.5f);
+        for (int l = 0; l < Lanes; l++)
+        {
+            float ly = y + l * lane;
+            bool active = l == v.Lane, hot = Hot(t.Fx0, ly, x0, ly + lane);
+            if (active) Fill(b, t.Fx0, ly, t.Fx1, ly + lane, CatBg, 0.9f);
+            UiText.Draw(b, small, t.LaneNames[l], t.Fx0 + S.Gap, Baseline(small, ly, lane), active || hot ? Hi : Tx3, x0);
+            Fill(b, x0, ly + lane * 0.5f - S.Sc, x1, ly + lane * 0.5f + S.Sc, Tx3, active ? 0.6f : 0.35f);
+            if (hot) Hover(t.LaneNames[l], t.LaneTips[l], t.Fx0, ly, ly + lane);
+            if (Clicked(t.Fx0, ly, x0 - 8f * S.Sc, ly + lane)) Anim(DoLane, l);
+        }
         double tick = t.Ticks[^1];
         foreach (double s in t.Ticks)
             if (s * px >= 46f * S.Sc) { tick = s; break; }
         for (double s = 0; s <= v.Length + 1e-6; s += tick)
         {
             float x = MathF.Round(x0 + (float)s * px);
-            Fill(b, x, y + h * 0.3f, x + 1f, ty, Tx3, 0.6f);
+            Fill(b, x, y, x + 1f, ty, Tx3, 0.35f);
             ReadOnlySpan<char> num = Number(s, "");
             float nw = UiText.Measure(small, num);
             UiText.DrawTyped(b, small, num, MathF.Round(Math.Clamp(x - nw * 0.5f, t.Fx0, t.Fx1 - nw)), MathF.Round(ty + small.Ascent), Tx3, t.Fx1);
         }
         if (!keyed && v.State == AnimStopped)
         {
-            string hint = t.Tight ? "No keys yet: see More." : "No keys yet. Play runs the time of day; Set key keeps this sky here; or start from one of the buttons below.";
-            Fill(b, x0 + 10f * S.Sc, y + 1f, MathF.Min(x1, x0 + 22f * S.Sc + UiText.Measure(small, hint)), ty - 1f, CatBg, 0.95f);
-            UiText.Draw(b, small, hint, x0 + 16f * S.Sc, Baseline(small, y, h), Tx2, x1);
+            string hint = v.Lane != LaneSky ? "No keys yet. Fly somewhere and press Add point, fly on and press it again, then Play."
+                : t.Tight ? "No keys yet: see More." : "No keys yet. Play runs the time of day; Set key keeps this sky here; or start from one of the buttons below.";
+            float hy = y + v.Lane * lane;
+            Fill(b, x0 + 10f * S.Sc, hy + 1f, MathF.Min(x1, x0 + 22f * S.Sc + UiText.Measure(small, hint)), hy + lane - 1f, CatBg);
+            UiText.Draw(b, small, hint, x0 + 16f * S.Sc, Baseline(small, hy, lane), Tx2, x1);
         }
         float kw = MathF.Round(4f * S.Sc), grab = 7f * S.Sc;
-        int near = -1, n = (int)Math.Min(v.Keys, MaxKeys);
-        for (int i = 0; i < n; i++)
+        int near = -1, over = (int)Math.Clamp((S.My - y) / lane, 0f, Lanes - 1f);
+        for (int l = 0; l < Lanes; l++)
         {
-            float x = x0 + (float)t.Times[i] * px;
-            bool sel = i == v.Sel;
-            if (MathF.Abs(S.Mx - x) <= grab && S.My >= y && S.My < ty && (near < 0 || sel || MathF.Abs(S.Mx - x) < MathF.Abs(S.Mx - x0 - (float)t.Times[near] * px)))
-                near = i;
-            ChromeCol col = sel ? Accent : Tx;
-            if (t.Eases[i] == EaseHold) Outline(b, x - kw, y + h * 0.18f, x + kw, ty - h * 0.18f, col);
-            else Fill(b, x - kw, y + h * 0.18f, x + kw, ty - h * 0.18f, col);
+            float ly0 = y + l * lane + lane * 0.14f, ly1 = y + (l + 1) * lane - lane * 0.14f;
+            for (int i = 0; i < t.Counts[l]; i++)
+            {
+                float x = x0 + (float)t.Times[Slot(l, i)] * px;
+                bool sel = l == v.Lane && i == v.Sel;
+                if (l == over && MathF.Abs(S.Mx - x) <= grab && S.My >= y && S.My < ty
+                    && (near < 0 || sel || MathF.Abs(S.Mx - x) < MathF.Abs(S.Mx - x0 - (float)t.Times[Slot(l, near)] * px)))
+                    near = i;
+                ChromeCol col = sel ? Accent : l == v.Lane ? Tx : Tx2;
+                if (t.Eases[Slot(l, i)] == EaseHold) Outline(b, x - kw, ly0, x + kw, ly1, col);
+                else Fill(b, x - kw, ly0, x + kw, ly1, col);
+            }
         }
         float hx = x0 + (float)v.Head * px;
         Fill(b, hx - S.Sc, y, hx + S.Sc, ty, Hi);
@@ -451,8 +505,9 @@ internal static unsafe partial class PhotoPanel
 
         if (Hot(x0, y, x1, ty))
             Hover("photo:track", near >= 0 ? "A key: press to stand on it, drag it in time." : "Drag to look at any moment. Near a key you stand on it, and the controls edit it.", hx, y, ty);
-        if (Clicked(t.Fx0, y, t.Fx1, ty + numH))
+        if (Clicked(x0 - 8f * S.Sc, y, t.Fx1, ty + numH))
         {
+            if (S.PressY < ty) Anim(DoLane, over);
             if (near >= 0)
             {
                 Anim(DoSelect, near);
@@ -471,7 +526,8 @@ internal static unsafe partial class PhotoPanel
     /// managed per frame and leaves the session as it was.</summary>
     private static void CheckStrip(Checker check)
     {
-        check.Expect(sizeof(RustHost.PhotoAnimView) == 80, $"PhotoAnimView is Rust's AnimView, 80 bytes ({sizeof(RustHost.PhotoAnimView)})");
+        check.Expect(sizeof(RustHost.PhotoAnimView) == 152, $"PhotoAnimView is Rust's AnimView, 152 bytes ({sizeof(RustHost.PhotoAnimView)})");
+        CheckFilm(check);
         foreach ((int vw, int vh, float s) in new[] { (1280, 720, 1f), (1280, 720, 1.5f), (1280, 720, 2f), (1920, 1080, 1f), (3840, 2160, 2f) })
         {
             Rect(vw, vh, s, 26f * s, full: true, out float px, out _, out _, out _);

@@ -1,4 +1,4 @@
-//! Photo mode's animation: the timeline's transport, "run time" with no keys at all, the speed of the sky's own motion,
+//! Photo mode's animation of the sky, the camera and the picture (the last two in [`film`]): the timeline's transport, "run time" with no keys at all, the speed of the sky's own motion,
 //! and how the Sky tab edits a key. The keys and what lies between them are [`super::super::timeline`]'s.
 //!
 //! While it draws, the evaluated sky goes to the engine whole ([`DirectSky`]) and photo mode holds no line but the
@@ -14,12 +14,17 @@ use alloc::vec::Vec;
 
 use super::super::engine::DirectSky;
 use super::super::looks::writable;
-use super::super::timeline::{Ease, KEYS_MAX, SkyClock, SkyNow, SkyState, Timeline, wrap};
+use super::super::timeline::{CURVE_EASY, Curve, Ease, KEYS_MAX, Key, SkyClock, SkyNow, SkyState, Timeline, curve_of, wrap};
 use super::super::{FIELDS, SKY_FLOATS, SkySession, off};
 use super::{
     Photo, SCENE_COVER, SCENE_HOUR, SCENE_MOON_AZ, SCENE_MOON_EL, SCENE_PHASE, SCENE_RANGE, SCENE_SLOTS, SCENE_STARS,
     SCENE_STORM, SCENE_SUN_AZ, SCENE_SUN_EL, SCENE_TINT_R, clamp_to,
 };
+use crate::camera::film::{CamState, PIC_SLOTS, PicState};
+
+mod film;
+#[cfg(test)]
+mod film_tests;
 
 /// The transport.
 pub const STOPPED: u32 = 0;
@@ -53,6 +58,33 @@ pub const DO_CLEAR: u32 = 16;
 pub const DO_DAY_PASSES: u32 = 17;
 pub const DO_STORM: u32 = 18;
 pub const DO_LOOK: u32 = 19; // arg: the look's index
+pub const DO_LANE: u32 = 20; // arg: LANE_*, the track the key commands act on
+pub const DO_CAM_NEXT: u32 = 21; // v: seconds after the camera's last key, for a key where the camera is
+pub const DO_CAM_PACE: u32 = 22; // the camera's keys retimed to one speed along the path
+pub const DO_CAM_FLAGS: u32 = 23; // arg: CAM_* bits
+pub const DO_CAM_HERE: u32 = 24; // the whole path moved to where the character stands
+pub const DO_CAM_SHAKE: u32 = 25; // v: 0 to 1
+pub const DO_CAM_LENS: u32 = 26; // arg: 0 the field of view, 1 the roll; v: degrees, into the selected camera key
+pub const DO_PIC: u32 = 27; // arg: PIC_*; v: its value
+pub const DO_ORBIT: u32 = 28; // the camera once round the character
+pub const DO_PUSH_IN: u32 = 29; // and slowly in to them
+pub const DO_RISE: u32 = 30; // and up over them
+pub const DO_FIT: u32 = 31; // the timeline as long as its last key
+pub const DO_FOCUS_ME: u32 = 32; // the picture's focus on the character, with some blur if there is none
+
+/// The timeline's tracks.
+pub const LANE_SKY: u32 = 0;
+pub const LANE_CAM: u32 = 1;
+pub const LANE_PIC: u32 = 2;
+pub const LANES: u32 = 3;
+
+/// The path keeps its places from the character, wherever they walk.
+pub const CAM_FOLLOW: u32 = 1;
+/// The camera keeps facing the character.
+pub const CAM_FACE: u32 = 2;
+/// A looping path is a ring: from its last key the camera flies on to the first, where an open one stands, then cuts.
+pub const CAM_CLOSED: u32 = 4;
+const CAM_BITS: u32 = CAM_FOLLOW | CAM_FACE | CAM_CLOSED;
 
 /// [`Photo::anim_do`]'s answers.
 pub const REFUSED: u8 = 0;
@@ -95,6 +127,22 @@ pub struct AnimView {
     pub sel_days: u32,
     /// "Run time" holds the hour (playing or paused, with no keys).
     pub running: u32,
+    /// The track the key commands act on, `keys`, `sel` and what is said of the selected key with it.
+    pub lane: u32,
+    pub sky_keys: u32,
+    pub cam_keys: u32,
+    pub pic_keys: u32,
+    /// `CAM_*`
+    pub cam_flags: u32,
+    /// The path has the camera: the player has not flown off it.
+    pub cam_held: u32,
+    /// The selected key's curve.
+    pub sel_curve: Curve,
+    /// The picture under the playhead.
+    pub pic: [f32; PIC_SLOTS],
+    pub shake: f32,
+    /// The path's length in metres.
+    pub cam_metres: f32,
 }
 
 /// The tab's own edits: as they were before the timeline took the controls, and as a saved sky holds them.
@@ -118,7 +166,65 @@ pub(super) struct Kept {
     pub(super) speed: f64,
     pub(super) run: f64,
     pub(super) motion: f64,
-    pub(super) keys: Vec<(f64, Ease, SkyState)>,
+    pub(super) keys: Vec<Put<SkyState>>,
+    pub(super) cam: Vec<Put<CamState>>,
+    pub(super) pic: Vec<Put<PicState>>,
+    pub(super) cam_flags: u32,
+    pub(super) shake: f32,
+    /// The picture with no keys.
+    pub(super) still: PicState,
+}
+
+/// A key as a file holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Put<S> {
+    pub(super) time: f64,
+    pub(super) ease: Ease,
+    pub(super) curve: Curve,
+    pub(super) state: S,
+}
+
+impl<S: Clone> Put<S> {
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn of(k: &Key<S>) -> Self {
+        Self { time: k.time, ease: k.ease, curve: k.curve, state: k.state.clone() }
+    }
+}
+
+/// Runs `$e` on the timeline's track `$lane`, whatever its keys are.
+macro_rules! on_lane {
+    ($line:expr, $lane:expr, $t:ident => $e:expr) => {
+        match $lane {
+            LANE_CAM => {
+                let $t = &$line.cam;
+                $e
+            }
+            LANE_PIC => {
+                let $t = &$line.pic;
+                $e
+            }
+            _ => {
+                let $t = &$line.sky;
+                $e
+            }
+        }
+    };
+    (mut $line:expr, $lane:expr, $t:ident => $e:expr) => {
+        match $lane {
+            LANE_CAM => {
+                let $t = &mut $line.cam;
+                $e
+            }
+            LANE_PIC => {
+                let $t = &mut $line.pic;
+                $e
+            }
+            _ => {
+                let $t = &mut $line.sky;
+                $e
+            }
+        }
+    };
 }
 
 pub(super) struct Anim {
@@ -126,7 +232,9 @@ pub(super) struct Anim {
     state: u32,
     mode: u32,
     line: Timeline,
-    /// The selected key's id; the playhead stands on it.
+    /// The track the strip works on (`LANE_*`).
+    lane: u32,
+    /// The selected key's id, on that track; the playhead stands on it.
     sel: Option<u32>,
     head: f64,
     /// There-and-back's way back.
@@ -147,6 +255,15 @@ pub(super) struct Anim {
     drove: bool,
     now: SkyNow,
     direct: DirectSky,
+    cam_flags: u32,
+    /// The path has the camera while nothing plays too: it was scrubbed or a key was picked, and not flown off since.
+    cam_held: bool,
+    /// The hand's shake with no keys, and what a new key takes.
+    shake: f32,
+    /// Seconds played, for the shake: it goes on over a loop's seam.
+    played: f64,
+    /// The picture with no keys.
+    still: PicState,
 }
 
 impl Anim {
@@ -157,6 +274,7 @@ impl Anim {
             state: STOPPED,
             mode: MODE_LOOP,
             line: Timeline { length: 60.0, ..Timeline::default() },
+            lane: LANE_SKY,
             sel: None,
             head: 0.0,
             back: false,
@@ -173,6 +291,11 @@ impl Anim {
             drove: false,
             now: SkyNow::default(),
             direct: DirectSky::default(),
+            cam_flags: 0,
+            cam_held: false,
+            shake: 0.0,
+            played: 0.0,
+            still: PicState::default(),
         }
     }
 
@@ -181,9 +304,25 @@ impl Anim {
         self.on && !self.line.sky.keys().is_empty()
     }
 
+    /// The selected sky key.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn selected(&self) -> Option<usize> {
-        self.sel.and_then(|id| self.line.sky.index_of(id))
+        self.picked(LANE_SKY)
+    }
+
+    /// Track `lane`'s selected key.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn picked(&self, lane: u32) -> Option<usize> {
+        if self.lane != lane {
+            return None;
+        }
+        self.sel.and_then(|id| on_lane!(self.line, lane, t => t.index_of(id)))
+    }
+
+    /// The ring a closed camera path is.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn ring(&self) -> Option<f64> {
+        (self.mode == MODE_LOOP && self.cam_flags & CAM_CLOSED != 0).then_some(self.line.length)
     }
 
     /// Move the playhead by `dt` seconds of timeline.
@@ -230,42 +369,72 @@ impl Photo {
 
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn anim_on(&self) -> bool {
-        self.active && self.sky && self.anim.on
+        self.active && self.anim.on
     }
 
     /// The animation draws the sky, not photo mode's lines.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn driving(&self) -> bool {
-        self.anim_on() && (self.anim.keyed() || self.anim.hours.is_some())
+        self.anim_on() && self.sky && (self.anim.keyed() || self.anim.hours.is_some())
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn anim_view(&self) -> AnimView {
         let a = &self.anim;
-        let sel = a.selected();
-        let key = sel.map(|i| &a.line.sky.keys()[i]);
+        let sel = a.picked(a.lane);
+        let key = sel.map(|i| on_lane!(a.line, a.lane, t => (t.keys()[i].time, t.keys()[i].ease, t.keys()[i].curve)));
+        let days = a.selected().map_or(0, |i| a.line.sky.keys()[i].state.days);
+        let count = |lane: u32| on_lane!(a.line, lane, t => t.keys().len()) as u32;
         AnimView {
             head: a.head,
             length: a.line.length,
             speed: a.speed,
             run: a.run,
             motion: a.motion,
-            sel_time: key.map_or(0.0, |k| k.time),
+            sel_time: key.map_or(0.0, |k| k.0),
             on: a.on as u32,
             state: a.state,
             mode: a.mode,
-            keys: a.line.sky.keys().len() as u32,
+            keys: count(a.lane),
             sel: sel.map_or(-1, |i| i as i32),
-            sel_ease: key.map_or(0, |k| k.ease as u32),
-            sel_days: key.map_or(0, |k| k.state.days),
+            sel_ease: key.map_or(0, |k| k.1 as u32),
+            sel_days: days,
             running: a.hours.is_some() as u32,
+            lane: a.lane,
+            sky_keys: count(LANE_SKY),
+            cam_keys: count(LANE_CAM),
+            pic_keys: count(LANE_PIC),
+            cam_flags: a.cam_flags,
+            cam_held: self.cam_drives() as u32,
+            sel_curve: key.map_or(CURVE_EASY, |k| k.2),
+            pic: self.pic_shown().0,
+            shake: self.cam_shake(),
+            cam_metres: self.cam_metres(),
         }
     }
 
-    /// Key `i`'s time and easing.
+    /// Key `i` of the track the strip works on: its time and easing.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn anim_key(&self, i: usize) -> Option<(f64, Ease)> {
-        self.anim.line.sky.keys().get(i).map(|k| (k.time, k.ease))
+        self.anim_lane_key(self.anim.lane, i)
+    }
+
+    /// Key `i` of track `lane`: its time and easing.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn anim_lane_key(&self, lane: u32, i: usize) -> Option<(f64, Ease)> {
+        on_lane!(self.anim.line, lane, t => t.keys().get(i).map(|k| (k.time, k.ease)))
+    }
+
+    /// The selected key's curve, and with it the easing that follows it.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn anim_set_curve(&mut self, curve: Curve) -> bool {
+        let lane = self.anim.lane;
+        let Some(i) = self.anim.picked(lane) else { return false };
+        on_lane!(mut self.anim.line, lane, t => if let Some(k) = t.get_mut(i) {
+            (k.ease, k.curve) = (Ease::Curve, curve_of(curve));
+        });
+        self.anim.stale = true;
+        true
     }
 
     /// Key `i`'s whole sky.
@@ -274,12 +443,19 @@ impl Photo {
         self.anim.line.sky.keys().get(i).map(|k| &k.state)
     }
 
-    /// One command of the strip's: `DO_*`.
+    /// One command of the strip's that takes nothing from the camera: `DO_*`.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn anim_do(&mut self, s: &SkySession, cmd: u32, arg: i32, v: f64) -> u8 {
+        self.anim_do_at(s, cmd, arg, v, &CamState::default())
+    }
+
+    /// One command of the strip's: `DO_*`. `here`: the camera now, its `from` where the character stands.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn anim_do_at(&mut self, s: &SkySession, cmd: u32, arg: i32, v: f64, here: &CamState) -> u8 {
         if !v.is_finite() {
             return REFUSED;
         }
+        let lane = self.anim.lane;
         let ok = match cmd {
             DO_ON => {
                 if arg == 0 {
@@ -296,11 +472,15 @@ impl Photo {
                     true
                 } else {
                     let a = &mut self.anim;
-                    if a.keyed() {
+                    let keys = !a.line.cam.keys().is_empty() || !a.line.pic.keys().is_empty();
+                    if keys || (self.sky && a.keyed()) {
                         if a.mode == MODE_ONCE && a.head >= a.line.length {
                             a.head = 0.0;
                         }
                         a.sel = None;
+                        a.cam_held = true;
+                    } else if !self.sky {
+                        return REFUSED;
                     } else if self.place {
                         return PLACED;
                     } else if a.hours.is_none() {
@@ -317,15 +497,19 @@ impl Photo {
                 self.halt();
                 self.anim.head = 0.0;
                 self.anim.sel = None;
+                self.anim.cam_held = true;
                 true
             }
             DO_SCRUB => {
                 let t = v.clamp(0.0, self.anim.line.length);
                 let near = arg.max(0) as f64 / 1000.0;
                 let dist = |k: f64| if k < t { t - k } else { k - t };
-                let key = self.anim.line.sky.keys().iter().filter(|k| dist(k.time) <= near);
-                let key = key.min_by(|a, b| dist(a.time).total_cmp(&dist(b.time))).map(|k| (k.id, k.time));
+                let key = on_lane!(self.anim.line, lane, t => {
+                    let key = t.keys().iter().filter(|k| dist(k.time) <= near);
+                    key.min_by(|a, b| dist(a.time).total_cmp(&dist(b.time))).map(|k| (k.id, k.time))
+                });
                 self.hold_still();
+                self.anim.cam_held = true;
                 self.anim.sel = key.map(|(id, _)| id);
                 self.anim.head = key.map_or(t, |(_, at)| at);
                 true
@@ -337,7 +521,7 @@ impl Photo {
             }
             DO_LENGTH => {
                 // the keys keep their times: the speed is what stretches them
-                self.anim.line.length = v.clamp(LENGTH_MIN, LENGTH_MAX).max(self.anim.line.sky.end());
+                self.anim.line.length = v.clamp(LENGTH_MIN, LENGTH_MAX).max(self.anim.line.end());
                 self.anim.head = self.anim.head.min(self.anim.line.length);
                 true
             }
@@ -356,51 +540,73 @@ impl Photo {
             DO_SELECT => self.select(arg.max(0) as usize),
             DO_MOVE => {
                 let t = v.clamp(0.0, self.anim.line.length);
-                let moved = self.anim.sel.is_some_and(|id| self.anim.line.sky.move_to(id, t));
+                let sel = self.anim.sel;
+                let moved = sel.is_some_and(|id| on_lane!(mut self.anim.line, lane, k => k.move_to(id, t)));
                 if moved {
                     self.anim.head = t;
                 }
                 moved
             }
-            DO_SET_KEY => self.store(s),
+            DO_SET_KEY => match lane {
+                LANE_CAM => self.cam_store(here),
+                LANE_PIC => self.pic_store(self.pic_shown()),
+                // nothing shows the sky a key would keep
+                _ => self.sky && self.store(s),
+            },
             DO_DUPLICATE => {
                 let a = &mut self.anim;
-                let Some(i) = a.selected() else { return REFUSED };
-                let k = &a.line.sky.keys()[i];
-                let (state, ease, step) = (k.state.clone(), k.ease, a.line.length / 20.0);
-                let at = if k.time + step <= a.line.length { k.time + step } else { k.time - step };
-                self.add(at, ease, state)
+                let (Some(i), length) = (a.picked(lane), a.line.length) else { return REFUSED };
+                let made = on_lane!(mut a.line, lane, t => {
+                    let (time, ease, curve) = (t.keys()[i].time, t.keys()[i].ease, t.keys()[i].curve);
+                    let step = length / 20.0;
+                    let at = if time + step <= length { time + step } else { time - step };
+                    let state = t.keys()[i].state.clone();
+                    t.insert_curved(at, ease, curve, state).map(|id| (id, at.max(0.0)))
+                });
+                self.stand_on(lane, made)
             }
             DO_DELETE => {
-                let gone = self.anim.sel.take().is_some_and(|id| self.anim.line.sky.remove(id));
-                if gone && self.anim.line.sky.keys().is_empty() {
+                let sel = self.anim.sel.take();
+                let gone = sel.is_some_and(|id| on_lane!(mut self.anim.line, lane, t => t.remove(id)));
+                if gone && self.anim.line.is_empty() {
                     self.halt();
                     self.anim.head = 0.0;
                 }
                 gone
             }
-            DO_EASE | DO_DAYS => {
+            DO_EASE => {
+                let Some(i) = self.anim.picked(lane) else { return REFUSED };
+                on_lane!(mut self.anim.line, lane, t => if let Some(k) = t.get_mut(i) {
+                    k.ease = Ease::of(arg.max(0) as u32);
+                });
+                true
+            }
+            DO_DAYS => {
                 let Some(i) = self.anim.selected() else { return REFUSED };
                 if let Some(k) = self.anim.line.sky.get_mut(i) {
-                    if cmd == DO_EASE {
-                        k.ease = Ease::of(arg.max(0) as u32);
-                    } else {
-                        k.state.days = (arg.max(0) as u32).min(DAYS_MAX);
-                    }
+                    k.state.days = (arg.max(0) as u32).min(DAYS_MAX);
                 }
                 true
             }
             DO_CLEAR => {
                 self.halt();
-                self.anim.line.sky.clear();
+                on_lane!(mut self.anim.line, lane, t => t.clear());
                 self.anim.sel = None;
                 self.anim.head = 0.0;
                 true
             }
-            DO_DAY_PASSES => self.day_passes(s),
-            DO_STORM => self.storm_rolls_in(s),
-            DO_LOOK => self.into_look(s, arg.max(0) as usize),
-            _ => false,
+            // the sky's starts need the sky they are made from
+            DO_DAY_PASSES => self.sky && self.day_passes(s),
+            DO_STORM => self.sky && self.storm_rolls_in(s),
+            DO_LOOK => self.sky && self.into_look(s, arg.max(0) as usize),
+            DO_LANE => {
+                let to = (arg.max(0) as u32).min(LANES - 1);
+                if to != lane {
+                    (self.anim.lane, self.anim.sel) = (to, None);
+                }
+                true
+            }
+            _ => self.film_do(cmd, arg, v, here),
         };
         self.set_aside();
         self.anim.stale = true;
@@ -468,20 +674,25 @@ impl Photo {
 
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn select(&mut self, i: usize) -> bool {
-        let Some((id, t)) = self.anim.line.sky.keys().get(i).map(|k| (k.id, k.time)) else { return false };
+        let lane = self.anim.lane;
+        let key = on_lane!(self.anim.line, lane, t => t.keys().get(i).map(|k| (k.id, k.time)));
+        self.stand_on(lane, key)
+    }
+
+    /// Track `lane` and its key `key` (id and time) selected, the playhead on it; false for none.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn stand_on(&mut self, lane: u32, key: Option<(u32, f64)>) -> bool {
+        let Some((id, t)) = key else { return false };
         self.hold_still();
-        self.anim.sel = Some(id);
-        self.anim.head = t;
+        let a = &mut self.anim;
+        (a.lane, a.sel, a.head, a.cam_held) = (lane, Some(id), t, true);
         true
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn add(&mut self, t: f64, ease: Ease, state: SkyState) -> bool {
-        let Some(id) = self.anim.line.sky.insert(t, ease, state) else { return false };
-        self.hold_still();
-        self.anim.sel = Some(id);
-        self.anim.head = t;
-        true
+        let key = self.anim.line.sky.insert(t, ease, state).map(|id| (id, t));
+        self.stand_on(LANE_SKY, key)
     }
 
     /// What the tab shows into the selected key, else a key at the playhead, else a new one there.
@@ -504,7 +715,8 @@ impl Photo {
         let state = self.shown_sky(s);
         let Some(k) = self.anim.line.sky.get_mut(i) else { return false };
         k.state = SkyState { days: k.state.days, ..state };
-        self.select(i)
+        let key = Some((k.id, k.time));
+        self.stand_on(LANE_SKY, key)
     }
 
     /// The sky the tab shows, whole.
@@ -640,7 +852,12 @@ impl Photo {
             speed: a.speed,
             run: a.run,
             motion: a.motion,
-            keys: a.line.sky.keys().iter().map(|k| (k.time, k.ease, k.state.clone())).collect(),
+            keys: a.line.sky.keys().iter().map(Put::of).collect(),
+            cam: a.line.cam.keys().iter().map(Put::of).collect(),
+            pic: a.line.pic.keys().iter().map(Put::of).collect(),
+            cam_flags: a.cam_flags,
+            shake: a.shake,
+            still: a.still,
         }
     }
 
@@ -653,11 +870,20 @@ impl Photo {
         self.wear(own);
         let a = &mut self.anim;
         a.line.sky.clear();
-        for (t, ease, mut state) in kept.keys {
-            state.days = state.days.min(DAYS_MAX);
-            a.line.sky.insert(t.clamp(0.0, LENGTH_MAX), ease, state);
+        for mut k in kept.keys {
+            k.state.days = k.state.days.min(DAYS_MAX);
+            a.line.sky.insert_curved(k.time.clamp(0.0, LENGTH_MAX), k.ease, k.curve, k.state);
         }
-        a.line.length = kept.length.clamp(LENGTH_MIN, LENGTH_MAX).max(a.line.sky.end());
+        a.line.cam.clear();
+        for k in kept.cam {
+            a.line.cam.insert_curved(k.time.clamp(0.0, LENGTH_MAX), k.ease, k.curve, k.state);
+        }
+        a.line.pic.clear();
+        for k in kept.pic {
+            a.line.pic.insert_curved(k.time.clamp(0.0, LENGTH_MAX), k.ease, k.curve, k.state);
+        }
+        (a.cam_flags, a.shake, a.still) = (kept.cam_flags & CAM_BITS, kept.shake.clamp(0.0, 1.0), kept.still);
+        a.line.length = kept.length.clamp(LENGTH_MIN, LENGTH_MAX).max(a.line.end());
         (a.on, a.mode, a.sel, a.head) = (kept.on, kept.mode.min(MODE_ONCE), None, 0.0);
         a.speed = kept.speed.clamp(SPEED_MIN, SPEED_MAX);
         a.run = kept.run.clamp(-RUN_MAX, RUN_MAX);
@@ -671,7 +897,17 @@ impl Photo {
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn animate(&mut self, s: &mut SkySession, now: f64) {
         let last = self.anim.last.replace(now);
-        if !self.anim_on() {
+        let dt = last.map_or(0.0, |l| (now - l).clamp(0.0, FRAME_MAX));
+        let playing = self.anim.state == PLAYING;
+        // a hand shakes while the player flies too; a pause is a still
+        if self.active && self.anim.state != PAUSED {
+            self.anim.played += dt;
+        }
+        if self.anim_on() && playing && !self.anim.line.is_empty() {
+            let step = dt * self.anim.speed;
+            self.anim.advance(step);
+        }
+        if !self.anim_on() || !self.sky {
             if self.anim.fed {
                 s.photo_direct(None);
                 s.photo_clock(None, [0.0; 2]);
@@ -681,15 +917,9 @@ impl Photo {
             self.dirty |= core::mem::replace(&mut self.anim.drove, false);
             return;
         }
-        let dt = last.map_or(0.0, |l| (now - l).clamp(0.0, FRAME_MAX));
-        let playing = self.anim.state == PLAYING;
         self.anim.stale |= self.dirty;
         let hours_was = self.anim.now.hours;
         if self.anim.keyed() {
-            if playing {
-                let step = dt * self.anim.speed;
-                self.anim.advance(step);
-            }
             if playing || self.anim.stale {
                 self.keys_show(s);
             }
@@ -807,11 +1037,13 @@ impl Photo {
         self.halt();
         let a = &mut self.anim;
         a.line.sky.clear();
-        a.line.length = length;
+        // a camera path that runs longer keeps its keys
+        a.line.length = length.max(a.line.end());
         for (t, st) in keys {
             a.line.sky.insert(t, Ease::Smooth, st);
         }
-        (a.on, a.sel, a.head, a.mode, a.speed) = (true, None, 0.0, mode, 1.0);
+        (a.on, a.lane, a.sel, a.head, a.mode, a.speed) = (true, LANE_SKY, None, 0.0, mode, 1.0);
+        a.cam_held = true;
         a.motion = 10.0;
         a.state = PLAYING;
         true

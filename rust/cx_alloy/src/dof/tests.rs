@@ -63,7 +63,7 @@ fn frame(w: i32, h: i32) -> DofFrame {
 
 fn recorded(s: &mut DofState, dev: &FakeDevice, f: &DofFrame, k: &Knobs, amount: f32) -> DofOut {
     let mut o = DofOut::default();
-    s.record(dev, f, k, amount, &mut o);
+    s.record(dev, f, k, amount, None, &mut o);
     o
 }
 
@@ -112,6 +112,20 @@ fn records_one_labelled_dispatch_in_the_terms_the_csharp_command_gave() {
     assert_eq!(o.cmd, want);
     assert!(!o.cmd.output.is_null());
     assert_eq!(seen(o.bytes), vec![Seen::Label(String::from("depth of field")), Seen::Dof(want), Seen::End]);
+}
+
+#[test]
+fn a_band_photo_mode_holds_is_taken_whole_and_reaches_a_close_up() {
+    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dev = FakeDevice::new(1);
+    let mut s = DofState::fresh(0);
+    let f = frame(64, 64);
+    let _ = seen(recorded(&mut s, &dev, &f, &KNOBS, 1.0).bytes);
+    let mut o = DofOut::default();
+    s.record(&dev, &f, &KNOBS, 2.0, Some(held(2.0, 1.0)), &mut o);
+    let _ = seen(o.bytes);
+    assert_eq!((o.cmd.focus_near, o.cmd.focus_far, o.cmd.depth_min, o.cmd.depth_max), (1.5, 2.5, HELD_MIN, 45.0));
+    assert_eq!(o.cmd.coc_scale, 2.0 / 2.0 * BLUR_FRACTION * 64.0);
 }
 
 #[test]

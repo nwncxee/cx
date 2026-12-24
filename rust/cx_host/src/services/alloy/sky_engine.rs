@@ -7,10 +7,11 @@ use alloc::format;
 use alloc::string::String;
 
 use cx_core::alloy::sky::lightning::{self, Placement, StormIn, StormOut, StrikeFeed};
-use cx_core::alloy::sky::photo::animate::{AnimView, DO_PLAY};
+use cx_core::alloy::sky::photo::animate::{AnimView, DO_CAM_NEXT, DO_ON, DO_PLAY, LANE_CAM};
 use cx_core::alloy::sky::photo::saved::name_refusal;
 use cx_core::alloy::sky::photo::{Photo, SCENE_SLOTS};
 use cx_core::alloy::sky::{FIELDS, LookSet, LooksFrom, Report, SkySession, World};
+use cx_core::camera::film::{CamState, PicState};
 
 use super::photo_saved::{self, ASKS, DO_DELETE, DO_LOAD, DO_SAVE, DONE, REFUSED, SavedSkies};
 use crate::platform::sync::{LazyGlobal, SpinMutex};
@@ -286,14 +287,78 @@ pub fn photo_anim_view() -> AnimView {
     with_photo(|p, _| p.anim_view())
 }
 
-/// The keys' times and easings, as many as fit; how many there are.
-pub fn photo_anim_keys(times: &mut [f64], eases: &mut [u8]) -> usize {
+/// Track `lane`'s keys' times and easings, as many as fit; how many were written.
+pub fn photo_anim_keys(lane: u32, times: &mut [f64], eases: &mut [u8]) -> usize {
     with_photo(|p, _| {
+        let mut n = 0;
         for (i, (t, e)) in times.iter_mut().zip(eases.iter_mut()).enumerate() {
-            let Some((time, ease)) = p.anim_key(i) else { break };
+            let Some((time, ease)) = p.anim_lane_key(lane, i) else { break };
             (*t, *e) = (time, ease as u8);
+            n = i + 1;
         }
-        p.anim_view().keys as usize
+        n
+    })
+}
+
+/// The selected key's curve. See [`Photo::anim_set_curve`].
+pub fn photo_anim_set_curve(curve: [f32; 4]) -> bool {
+    with_photo(|p, _| p.anim_set_curve(curve))
+}
+
+/// Photo mode's camera this frame, as the timeline has it.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct PhotoCamera {
+    /// Where the path has the camera; `None` while the player flies it.
+    pub path: Option<CamState>,
+    /// The path plays: flying waits.
+    pub plays: bool,
+    /// The hand's shake over whichever of the two: degrees of yaw, pitch and roll.
+    pub shake: [f32; 3],
+}
+
+/// The timeline's say in the camera with the character at `anchor`. Allocates nothing.
+pub fn photo_camera(anchor: [f32; 3]) -> PhotoCamera {
+    with_photo(|p, _| {
+        let path = p.cam_now(anchor);
+        PhotoCamera { path, plays: p.cam_plays(), shake: p.cam_shaken(path.map_or(p.cam_steady(), |c| c.shake)) }
+    })
+}
+
+/// The player flew off the path. See [`Photo::cam_release`].
+pub fn photo_camera_release() {
+    with_photo(|p, _| p.cam_release());
+}
+
+pub fn photo_camera_plays() -> bool {
+    with_photo(|p, _| p.cam_plays())
+}
+
+/// The path in `out.len()` places. See [`Photo::cam_path`].
+pub fn photo_camera_path(anchor: [f32; 3], out: &mut [[f32; 3]]) -> bool {
+    with_photo(|p, _| p.cam_path(anchor, out))
+}
+
+/// Camera key `i`'s place. See [`Photo::cam_key_place`].
+pub fn photo_camera_key(i: usize, anchor: [f32; 3]) -> Option<[f32; 3]> {
+    with_photo(|p, _| p.cam_key_place(i, anchor))
+}
+
+/// The picture's values while photo mode is on, and whether its focus is in use. See [`Photo::pic_now`].
+pub fn photo_picture() -> Option<(PicState, bool)> {
+    crate::services::camera::free_cam::active().then(|| with_photo(|p, _| p.pic_now()))?
+}
+
+/// `photo.pointkey`: the camera as it is becomes the path's next point, `secs` after the last, with Animate switched on
+/// for it. False when the timeline is full or as long as it can be, or while it plays.
+pub fn photo_path_point(secs: f64) -> bool {
+    let here = crate::services::camera::free_cam::here();
+    with_photo(|p, s| {
+        if p.cam_plays() {
+            return false;
+        }
+        p.anim_do(s, DO_ON, 1, 0.0);
+        p.anim_do_at(s, DO_CAM_NEXT, 0, secs, &here) == cx_core::alloy::sky::photo::animate::DONE
+            && p.anim_view().lane == LANE_CAM
     })
 }
 
@@ -307,7 +372,9 @@ pub fn photo_base_index() -> i32 {
 
 /// One command of the strip's (`animate::DO_*`). See [`Photo::anim_do`].
 pub fn photo_anim_do(cmd: u32, arg: i32, v: f64) -> u8 {
-    with_photo(|p, s| p.anim_do(s, cmd, arg, v))
+    // read before the lock: the camera's own is never taken inside this one
+    let here = crate::services::camera::free_cam::here();
+    with_photo(|p, s| p.anim_do_at(s, cmd, arg, v, &here))
 }
 
 /// `photo.playkey`: play or pause. False (the key is the game's) while the animation is off.

@@ -29,7 +29,9 @@ pub unsafe extern "C" fn cxrs_alloy_dof_record(dev: *const Device, f: *const Dof
         return cx_alloy::status::FAILED;
     }
     let mut o = DofOut::default();
-    DOF.lock().record(d, f, &dof::knobs(), dof::amount(), &mut o);
+    let photo = dof::photo_focus();
+    let amount = photo.map_or_else(dof::amount, |(_, blur)| blur);
+    DOF.lock().record(d, f, &dof::knobs(), amount, photo.map(|(band, _)| band), &mut o);
     unsafe { out.write(o) };
     o.status
 }

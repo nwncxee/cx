@@ -292,7 +292,25 @@ pub extern "C" fn cxrs_free_cam_set_panel_key(code: i32) {
     free_cam::set_panel_key(code);
 }
 
-/// Binds `photo.playkey`, the key that plays and pauses the sky animation; 0 unbinds it.
+/// Binds `photo.pointkey`, the key that adds a point to the camera's path; 0 unbinds it.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_free_cam_set_point_key(code: i32) {
+    free_cam::set_point_key(code);
+}
+
+/// The toolset's field of view (`roll` 0) or roll (1) slider, in degrees.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_free_cam_set_lens(roll: u8, deg: f32) {
+    free_cam::set_lens(roll != 0, deg);
+}
+
+/// 1 while the server holds `photo.fov`: neither a path nor the slider moves the field of view.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_free_cam_set_fov_held(held: u8) {
+    free_cam::set_fov_held(held != 0);
+}
+
+/// Binds `photo.playkey`, the key that plays and pauses the animation; 0 unbinds it.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_free_cam_set_play_key(code: i32) {
     free_cam::set_play_key(code);
