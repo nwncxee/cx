@@ -3,6 +3,7 @@
 use alloc::boxed::Box;
 use core::ffi::c_void;
 
+use cx_core::alloy::db::piece_links::PieceCounts;
 use cx_core::alloy::db::record_table::{RecordTable, TableView};
 use cx_core::alloy::db::scene_columns::COLUMNS;
 use cx_host::services::alloy::scene::scene;
@@ -156,4 +157,55 @@ pub unsafe extern "C" fn cxrs_scene_set_aside(t: *mut SceneRows) -> *mut RecordT
 pub unsafe extern "C" fn cxrs_scene_put_back(t: *mut SceneRows, had: *mut RecordTable) {
     // SAFETY: the caller's.
     unsafe { (*t).put_back(&Box::from_raw(had)) };
+}
+
+/// Where the piece links count what they refused.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_scene_piece_counts() -> *mut PieceCounts {
+    scene().piece_counts()
+}
+
+/// Gives `piece` to `parent`: 0, or the reason it was refused (`LinkRefusal`).
+///
+/// # Safety
+/// Called from the game thread. The same holds for every call below.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_piece_link(parent: u32, piece: u32) -> i32 {
+    // SAFETY: the caller's.
+    unsafe { scene().links() }.link(parent, piece).err().map_or(0, |why| why as i32)
+}
+
+/// # Safety
+/// As [`cxrs_scene_piece_link`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_piece_unlink(parent: u32, piece: u32) -> i32 {
+    // SAFETY: the caller's.
+    i32::from(unsafe { scene().links() }.unlink(parent, piece))
+}
+
+/// # Safety
+/// As [`cxrs_scene_piece_link`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_piece_drop_all(parent: u32) {
+    // SAFETY: the caller's.
+    unsafe { scene().links() }.drop_all(parent);
+}
+
+/// # Safety
+/// As [`cxrs_scene_piece_link`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_piece_forget(i: i32) {
+    // SAFETY: the caller's. A negative row is past the table's end.
+    unsafe { scene().links() }.forget(i as usize);
+}
+
+/// Counts a walk C# ended early, at a ring's first lap or at the cap.
+///
+/// # Safety
+/// As [`cxrs_scene_piece_link`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_piece_walk_cut(ring: i32) {
+    // SAFETY: the caller's.
+    let counts = unsafe { scene().links() }.counts;
+    *(if ring != 0 { &mut counts.rings } else { &mut counts.capped }) += 1;
 }

@@ -10,6 +10,7 @@ pub mod owned_textures;
 pub mod photo_saved;
 pub mod renderer;
 pub mod scene;
+pub mod scene_links;
 pub mod scene_tables;
 pub mod scene_inputs;
 pub mod seam;

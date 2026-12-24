@@ -45,6 +45,16 @@ internal unsafe struct RustTableView
     public int* Ring;
 }
 
+/// <summary>What the piece links refused or survived (<c>PieceCounts</c> in <c>piece_links.rs</c>; 64 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustPieceCounts
+{
+    public long Capped, Rings, Dead, Itself, Owned, Cycle, Index, Unlink;
+}
+
+/// <summary>Why a piece was not linked (<c>LinkRefusal</c>).</summary>
+internal enum LinkRefusal { None, Dead, Itself, Owned, Cycle, Index }
+
 public static unsafe partial class RustHost
 {
     // The game thread makes every call on a table. None waits or calls back, and all but the check's two are short.
@@ -74,6 +84,19 @@ public static unsafe partial class RustHost
     internal static extern nint cxrs_scene_set_aside(nint t);
     [DllImport(Lib)]
     internal static extern void cxrs_scene_put_back(nint t, nint had);
+
+    [DllImport(Lib)]
+    internal static extern RustPieceCounts* cxrs_scene_piece_counts();
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern LinkRefusal cxrs_scene_piece_link(uint parent, uint piece);
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern int cxrs_scene_piece_unlink(uint parent, uint piece);
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern void cxrs_scene_piece_drop_all(uint parent);
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern void cxrs_scene_piece_forget(int index);
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern void cxrs_scene_piece_walk_cut(int ring);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_scene_columns(RustSceneColumn* into, int cap);

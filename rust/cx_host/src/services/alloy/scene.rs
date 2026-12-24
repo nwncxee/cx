@@ -15,9 +15,11 @@
 extern crate alloc;
 
 use alloc::alloc::{alloc_zeroed, handle_alloc_error};
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::alloc::Layout;
 
+use cx_core::alloy::db::piece_links::PieceCounts;
 use cx_core::alloy::db::scene_columns::{COLUMNS, Column, SceneTable, column_named};
 
 use super::scene_tables::{SceneRows, Statics};
@@ -29,10 +31,12 @@ const COLUMN_ALIGN: usize = 64;
 const OBJ_FLAGS: usize = column_named("ObjFlags", 2);
 const PART_OBJ: usize = column_named("PartObj", 4);
 
-/// Lifetime owner of the scene database: its columns, one per [`COLUMNS`] entry, and its six record tables.
+/// Lifetime owner of the scene database: its columns, one per [`COLUMNS`] entry, its six record tables, and what the
+/// piece links refused.
 pub struct SceneState {
-    columns: Vec<*mut u8>,
-    tables: [*mut SceneRows; 6],
+    pub(super) columns: Vec<*mut u8>,
+    pub(super) tables: [*mut SceneRows; 6],
+    pub(super) pieces: *mut PieceCounts,
 }
 
 // SAFETY: the pointers are to allocations nothing frees; who reads and writes through them when is the module's rule.
@@ -60,7 +64,7 @@ impl SceneState {
             rows(SceneTable::Tiles, Statics::None),
             rows(SceneTable::Lights, Statics::None),
         ];
-        Self { columns, tables }
+        Self { columns, tables, pieces: Box::into_raw(Box::default()) }
     }
 
     /// Record table `k`, as [`SceneTable`] numbers them. It lives as long as the process; the game thread calls it.

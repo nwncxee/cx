@@ -1,19 +1,20 @@
 using System;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
-public static partial class SceneDb
+public static unsafe partial class SceneDb
 {
     /// <summary>Hands a check its own count of what the piece links refused; disposing it puts the session's back.</summary>
-    internal static IDisposable OwnPieceCountsForCheck() => new PieceCounts(_pieces);
+    internal static IDisposable OwnPieceCountsForCheck() => new PieceCounts();
 
     private sealed class PieceCounts : IDisposable
     {
-        private readonly PieceState _had;
+        private readonly RustPieceCounts _had = *_pieces;
 
-        internal PieceCounts(PieceState had) { _had = had; _pieces = new PieceState(); }
+        internal PieceCounts() => *_pieces = default;
 
-        public void Dispose() => _pieces = _had;
+        public void Dispose() => *_pieces = _had;
     }
 }
 

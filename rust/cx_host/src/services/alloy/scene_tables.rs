@@ -78,6 +78,10 @@ impl SceneRows {
         unsafe { TableView { head: &raw const (*t).rec.head, ..(*t).rec.view() } }
     }
 
+    pub fn valid(&self, id: u32) -> bool {
+        self.rec.valid(id)
+    }
+
     pub fn alloc(&mut self) -> u32 {
         self.rec.alloc()
     }
