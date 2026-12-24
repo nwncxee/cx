@@ -25,6 +25,8 @@ public sealed unsafe partial class RasterReader : IExtenderService
     private static ImageDecodeFn _decode;
     private static OperatorNewArrayFn _znam;
     private static bool _armed, _own;
+    /// <summary>The TGA kinds the engine's reader gets wrong are Alloy's to read.</summary>
+    internal static bool Owns => _own;
     private static ExtenderLog? _log;
     private static long _tgaAgreed, _tgaMismatched, _tgaUnchecked, _pltAgreed, _pltMismatched, _pltUnchecked;
     private static long _tgaOurs, _tgaEngine, _pltOurs, _pltEngine;

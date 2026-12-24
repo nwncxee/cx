@@ -22,6 +22,9 @@ internal static unsafe class MipChain
     private static extern int cxrs_mip_build_inplace(byte* chain, nuint chainLen, uint w, uint h, byte forceCoverage);
 
     [DllImport("cxrs")]
+    private static extern int cxrs_mip_box_chain(byte* level0, nuint len, int w, int h, int channels, byte* dst, nuint dstLen);
+
+    [DllImport("cxrs")]
     private static extern int cxrs_mip_rewrite_bc3(byte* chain, nuint chainLen, uint w, uint h, uint levels, byte forceCoverage);
 
     /// <summary>The texel at column <paramref name="x"/>, row <paramref name="y"/> of a level <paramref name="w"/> wide.</summary>
@@ -49,98 +52,16 @@ internal static unsafe class MipChain
             return cxrs_mip_build_inplace(p, (nuint)chain.Length, (uint)w, (uint)h, forceCoverage ? (byte)1 : (byte)0) != 0;
     }
 
-    /// <summary><see cref="Raster"/> into a native allocation the caller frees; null for a sheet with no holes.</summary>
-    internal static byte* RasterNative(ReadOnlySpan<byte> rgba, int w, int h, out long bytes, bool forceCoverage = false)
+    /// <summary>The whole chain of a picture of one or four channels, each texel the mean of the four above it; null for one that
+    /// is not that.</summary>
+    internal static byte[]? Box(ReadOnlySpan<byte> level0, int w, int h, int channels)
     {
-        bytes = 0;
-        if (w <= 0 || h <= 0 || !HasHoles(rgba)) return null;
-        bytes = TexScan.ChainBytes(w, h, true);
-        if (bytes <= 0) return null;
-        var chain = new NativeBuffer<byte>();
-        chain.Take(checked((int)bytes));
-        int ok;
-        fixed (byte* src = rgba)
-            ok = cxrs_mip_build_copy(src, (nuint)rgba.Length, (uint)w, (uint)h, chain.Pointer, (nuint)bytes, forceCoverage ? (byte)1 : (byte)0);
-        if (ok == 0) { chain.Free(); bytes = 0; return null; }
-        return chain.Pointer;
-    }
-
-    /// <summary>Total bytes of a full geometric mip chain for a <paramref name="w"/>x<paramref name="h"/> raster with
-    /// <paramref name="channels"/> bytes per pixel.</summary>
-    internal static long BoxChainBytes(int w, int h, int channels)
-    {
-        if (w <= 0 || h <= 0 || channels <= 0) return 0;
+        if (w <= 0 || h <= 0 || channels <= 0) return null;
         long total = 0;
-        for (int cw = w, ch = h; ;)
-        {
-            total += (long)cw * ch * channels;
-            if (cw == 1 && ch == 1) break;
-            cw = Math.Max(1, cw >> 1);
-            ch = Math.Max(1, ch >> 1);
-        }
-        return total;
-    }
-
-    /// <summary>Build a 2x2 box-filtered mip chain in native memory (freed with <see cref="NativeMemory.Free"/>)
-    /// from level 0 of a 1-channel (R8) or 4-channel (RGBA8) raster on a worker thread, avoiding inline GPU blit
-    /// mip generation and allowing the texture to upload over the async transfer queue.</summary>
-    internal static byte* BoxChainNative(ReadOnlySpan<byte> level0, int w, int h, int channels, out long bytes)
-    {
-        bytes = 0;
-        if (w <= 0 || h <= 0 || channels is not (1 or 4)) return null;
-        int lvl0 = w * h * channels;
-        if (level0.Length < lvl0) return null;
-        bytes = BoxChainBytes(w, h, channels);
-        if (bytes <= 0 || bytes > int.MaxValue) { bytes = 0; return null; }
-        var chain = new NativeBuffer<byte>();
-        if (!chain.Take((int)bytes)) { bytes = 0; return null; }
-        Span<byte> buf = chain.Span;
-        level0.Slice(0, lvl0).CopyTo(buf);
-        int prevOff = 0, pw = w, ph = h, curOff = lvl0;
-        while (pw > 1 || ph > 1)
-        {
-            int nw = Math.Max(1, pw >> 1), nh = Math.Max(1, ph >> 1);
-            int prevLen = pw * ph * channels;
-            int curLen = nw * nh * channels;
-            ReadOnlySpan<byte> prev = buf.Slice(prevOff, prevLen);
-            Span<byte> cur = buf.Slice(curOff, curLen);
-            if (channels == 4)
-            {
-                int prevStride = pw * 4, curStride = nw * 4;
-                for (int y = 0; y < nh; y++)
-                {
-                    int sy0 = y * 2, sy1 = sy0 + 1 < ph ? sy0 + 1 : sy0;
-                    int r0 = sy0 * prevStride, r1 = sy1 * prevStride, dr = y * curStride;
-                    for (int x = 0; x < nw; x++)
-                    {
-                        int sx0 = x * 2, sx1 = sx0 + 1 < pw ? sx0 + 1 : sx0;
-                        int i0 = sx0 * 4, i1 = sx1 * 4, o = dr + x * 4;
-                        cur[o]     = (byte)((prev[r0 + i0]     + prev[r0 + i1]     + prev[r1 + i0]     + prev[r1 + i1]     + 2) >> 2);
-                        cur[o + 1] = (byte)((prev[r0 + i0 + 1] + prev[r0 + i1 + 1] + prev[r1 + i0 + 1] + prev[r1 + i1 + 1] + 2) >> 2);
-                        cur[o + 2] = (byte)((prev[r0 + i0 + 2] + prev[r0 + i1 + 2] + prev[r1 + i0 + 2] + prev[r1 + i1 + 2] + 2) >> 2);
-                        cur[o + 3] = (byte)((prev[r0 + i0 + 3] + prev[r0 + i1 + 3] + prev[r1 + i0 + 3] + prev[r1 + i1 + 3] + 2) >> 2);
-                    }
-                }
-            }
-            else
-            {
-                for (int y = 0; y < nh; y++)
-                {
-                    int sy0 = y * 2, sy1 = sy0 + 1 < ph ? sy0 + 1 : sy0;
-                    int r0 = sy0 * pw, r1 = sy1 * pw, dr = y * nw;
-                    for (int x = 0; x < nw; x++)
-                    {
-                        int sx0 = x * 2, sx1 = sx0 + 1 < pw ? sx0 + 1 : sx0;
-                        cur[dr + x] = (byte)((prev[r0 + sx0] + prev[r0 + sx1] + prev[r1 + sx0] + prev[r1 + sx1] + 2) >> 2);
-                    }
-                }
-            }
-            prevOff = curOff;
-            pw = nw;
-            ph = nh;
-            curOff += curLen;
-        }
-        return chain.Pointer;
+        for (int l = 0; l < TexRegistry.Levels(w, h); l++) total += (long)Math.Max(1, w >> l) * Math.Max(1, h >> l) * channels;
+        var chain = new byte[total];
+        fixed (byte* p = level0, d = chain)
+            return cxrs_mip_box_chain(p, (nuint)level0.Length, w, h, channels, d, (nuint)chain.Length) != 0 ? chain : null;
     }
 
     /// <summary>A stored BC3 chain with holes, its mips rewritten in place and its level 0 blocks kept; false when it
@@ -211,31 +132,23 @@ internal static unsafe class MipChain
         for (int y = 0; y < 4; y++)
             for (int x = 0; x < 4; x++)
                 cbp[Cell(4, x, y)] = ((x + y) & 1) == 0 ? new Rgba8(0, 40, 80, 255) : new Rgba8(200, 120, 40, 255);
-        byte* boxRgba = BoxChainNative(cb, 4, 4, 4, out long boxBytes);
-        try
+        byte[]? boxRgba = Box(cb, 4, 4, 4);
+        check.Expect(boxRgba is { Length: (16 + 4 + 1) * Bpp }, $"4x4 RGBA8 box chain is {boxRgba?.Length} bytes");
+        if (boxRgba != null)
         {
-            check.Expect(boxRgba != null && boxBytes == (16 + 4 + 1) * Bpp, $"4x4 RGBA8 box chain is {boxBytes} bytes");
-            if (boxRgba != null)
-            {
-                int l1 = 16 * Bpp, l2 = (16 + 4) * Bpp;
-                check.Expect(boxRgba[0] == 0 && boxRgba[1] == 40 && boxRgba[2] == 80 && boxRgba[3] == 255, "box chain altered level 0");
-                check.Expect(boxRgba[l1] == 100 && boxRgba[l1 + 1] == 80 && boxRgba[l1 + 2] == 60 && boxRgba[l1 + 3] == 255,
-                    $"4x4 RGBA8 box mip 1 read {boxRgba[l1]},{boxRgba[l1 + 1]},{boxRgba[l1 + 2]},{boxRgba[l1 + 3]}, expected 100,80,60,255");
-                check.Expect(boxRgba[l2] == 100 && boxRgba[l2 + 1] == 80 && boxRgba[l2 + 2] == 60 && boxRgba[l2 + 3] == 255,
-                    $"4x4 RGBA8 box mip 2 read {boxRgba[l2]},{boxRgba[l2 + 1]},{boxRgba[l2 + 2]},{boxRgba[l2 + 3]}, expected 100,80,60,255");
-            }
+            int l1 = 16 * Bpp, l2 = (16 + 4) * Bpp;
+            check.Expect(boxRgba[0] == 0 && boxRgba[1] == 40 && boxRgba[2] == 80 && boxRgba[3] == 255, "box chain altered level 0");
+            check.Expect(boxRgba[l1] == 100 && boxRgba[l1 + 1] == 80 && boxRgba[l1 + 2] == 60 && boxRgba[l1 + 3] == 255,
+                $"4x4 RGBA8 box mip 1 read {boxRgba[l1]},{boxRgba[l1 + 1]},{boxRgba[l1 + 2]},{boxRgba[l1 + 3]}, expected 100,80,60,255");
+            check.Expect(boxRgba[l2] == 100 && boxRgba[l2 + 1] == 80 && boxRgba[l2 + 2] == 60 && boxRgba[l2 + 3] == 255,
+                $"4x4 RGBA8 box mip 2 read {boxRgba[l2]},{boxRgba[l2 + 1]},{boxRgba[l2 + 2]},{boxRgba[l2 + 3]}, expected 100,80,60,255");
         }
-        finally { if (boxRgba != null) NativeMemory.Free(boxRgba); }
         byte[] grey4x2 = [10, 30, 50, 70, 90, 110, 130, 150];
-        byte* boxGrey = BoxChainNative(grey4x2, 4, 2, 1, out long greyBytes);
-        try
-        {
-            check.Expect(boxGrey != null && greyBytes == 8 + 2 + 1, $"4x2 R8 box chain is {greyBytes} bytes");
-            if (boxGrey != null)
-                check.Expect(boxGrey[8] == 60 && boxGrey[9] == 100 && boxGrey[10] == 80,
-                    $"4x2 R8 box mips read {boxGrey[8]},{boxGrey[9]} -> {boxGrey[10]}, expected 60,100 -> 80");
-        }
-        finally { if (boxGrey != null) NativeMemory.Free(boxGrey); }
+        byte[]? boxGrey = Box(grey4x2, 4, 2, 1);
+        check.Expect(boxGrey is { Length: 8 + 2 + 1 }, $"4x2 R8 box chain is {boxGrey?.Length} bytes");
+        if (boxGrey != null)
+            check.Expect(boxGrey[8] == 60 && boxGrey[9] == 100 && boxGrey[10] == 80,
+                $"4x2 R8 box mips read {boxGrey[8]},{boxGrey[9]} -> {boxGrey[10]}, expected 60,100 -> 80");
         log.Info(check.Ok ? "MipChain.SelfCheck: passed" : "MipChain.SelfCheck: FAILED");
         return check.Ok;
     }

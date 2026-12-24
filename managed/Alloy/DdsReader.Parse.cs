@@ -80,21 +80,16 @@ internal static unsafe partial class DdsReader
         public long ErrAvail;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativeCopyState
-    {
-        public int CopiedLevels, LastW, LastH;
-        public long LastOff, NextOff;
-    }
-
     [DllImport("cxrs")]
     private static extern int cxrs_dds_parse(byte* raw, nuint rawLen, NativeDdsInfo* info);
     [DllImport("cxrs")]
     private static extern int cxrs_dds_parse_header(byte* raw, nuint headerLen, nuint storedLen, NativeDdsInfo* info);
     [DllImport("cxrs")]
-    private static extern int cxrs_dds_copy_present(byte* raw, nuint rawLen, NativeDdsInfo* info, byte* dst, nuint dstLen, NativeCopyState* state);
+    private static extern int cxrs_dds_copy_chain(byte* raw, nuint rawLen, NativeDdsInfo* info, byte* dst, nuint dstLen);
     [DllImport("cxrs")]
-    private static extern int cxrs_dds_pad_repeat(NativeDdsInfo* info, NativeCopyState* state, byte* dst, nuint dstLen);
+    private static extern void cxrs_dds_why(NativeDdsInfo* info, Db.TexDecode.Line* why);
+    [DllImport("cxrs")]
+    private static extern int cxrs_tex_preview(byte* raw, nuint rawLen, NativeDdsInfo* info, ulong origin, Db.TexDecode.Picture* picture);
 
     /// <summary>BCn block bytes for an engine channel count: 8 for BC1/BC4, 16 for BC3/BC5.</summary>
     internal static int BlockBytes(int channels) => channels == 3 || channels == 1 ? 8 : 16;
@@ -163,24 +158,9 @@ internal static unsafe partial class DdsReader
         // what the parse found present. A file that already says so is unchanged.
         if (ok != 0 && info.Container == ContainerLegacy) info.Level0 = LevelSize(info.W, info.H, info.Channels);
         if (ok != 0) { why = null; return true; }
-        why = n.Err switch
-        {
-            1 => "shorter than any header",
-            2 => "truncated Microsoft header",
-            3 => "a volume texture",
-            4 => $"a cube map with only some faces (caps2 0x{n.ErrDetail:x})",
-            5 => "truncated DX10 header",
-            6 => $"DXGI format {n.ErrDetail} is not a BC1-BC7 UNORM/SNORM/SRGB/UF16/SF16 one",
-            7 => $"resource dimension {n.ErrDetail} (2D only)",
-            8 => $"an array of {n.ErrDetail}: nothing in Alloy or the engine samples a texture array",
-            9 => $"FourCC 0x{n.ErrDetail:x8} is not DXT1/DXT3/DXT5/ATI1/ATI2/BC4U/BC4S/BC5U/BC5S/DX10",
-            10 => $"legacy channel count {n.Channels} (3 or 4 only)",
-            11 => $"size {n.W}x{n.H}",
-            12 => $"a cube map with {n.W}x{n.H} faces",
-            13 => $"{n.ErrAvail} bytes after the header, level 0 needs {n.ErrDetail}",
-            14 => $"{n.ErrAvail} bytes after the header, six faces need {n.ErrDetail}",
-            _ => "invalid DDS header",
-        };
+        Db.TexDecode.Line said;
+        fixed (NativeDdsInfo* p = &n) cxrs_dds_why(p, &said);
+        why = said.ToString();
         return false;
     }
 }

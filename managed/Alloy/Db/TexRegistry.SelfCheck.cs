@@ -140,18 +140,19 @@ internal static unsafe partial class TexRegistry
         byte[] flat = Plt(2, 2, 10, false, 10, 0, 20, 1, 30, 0, 40, 0);
         Expect(PltImage.Parse(flat, out int w, out int h, out int layers, out bool rle, out _)
             && w == 2 && h == 2 && layers == 10 && !rle, "the 2x2 header does not parse");
-        byte* got = PltImage.Decode(flat, out w, out h, out int levels, out string? why);
-        Expect(got != null, $"a flat 2x2 PLT was refused: {why}");
-        if (got != null)
+        bool pairs = PltImage.Decode(flat, out TexDecode.Picture made, out string? why);
+        byte* got = made.Px;
+        Expect(pairs, $"a flat 2x2 PLT was refused: {why}");
+        if (pairs)
         {
-            Expect(levels == 2, $"a 2x2 chain has {levels} levels, not 2");
+            Expect(made.Levels == 2 && made.Bytes == (4 + 1) * 2, $"a 2x2 chain has {made.Levels} levels in {made.Bytes} bytes, not 2 in 10");
             Expect(got[0] == 10 && got[1] == 0 && got[2] == 20 && got[3] == 1
                 && got[4] == 30 && got[5] == 0 && got[6] == 40 && got[7] == 0,
                 "the pairs did not survive the decode in (intensity, layer) order");
             // level 1: three children on layer 0 (10, 30, 40) win the majority; mean 26.67 -> 27 with the
             // engine-free rounding this reduction declares (sum + cnt/2) / cnt = (80 + 1) / 3 = 27.
             Expect(got[8] == 27 && got[9] == 0, $"the 2x2 reduction gave ({got[8]}, {got[9]}), not (27, 0)");
-            NativeMemory.Free(got);
+            TexDecode.Free(got, made.PxLen);
         }
 
         // The same pairs, RLE: a control byte's low seven bits are COUNT-1, its top bit means "repeat the
@@ -183,7 +184,6 @@ internal static unsafe partial class TexRegistry
             $"a layer count past {PltImage.MaxFileLayers} was accepted");
         Expect(!PltImage.Parse(Plt(4, 4, 10, false, 1, 2, 3, 4), out _, out _, out _, out _, out _),
             "a 4x4 header with four bytes of pairs was accepted");
-        Expect(PltImage.ChainBytes(4, 4, 3) == (16 + 4 + 1) * 2, "ChainBytes does not sum the chain");
         return ok;
     }
 
@@ -503,11 +503,6 @@ internal static unsafe partial class TexRegistry
         SceneDb.Parts.Free(SceneDb.Parts.IdAt(pp));
         SceneDb.Parts.TakeDirty();
         Retire(pv.Index);
-        // ...and the tail starts at the first level within PreviewSide, past exactly the bytes above it.
-        Expect(TailLevel(256, 128, 4, out int tl, out int tw, out int th, out long tskip) && tl == 2 && tw == 64 && th == 32
-               && tskip == DdsReader.LevelSize(256, 128, 4) + DdsReader.LevelSize(128, 64, 4),
-            $"a 256x128 chain's preview starts at level {tl} ({tw}x{th}, {tskip} bytes in)");
-        Expect(!TailLevel(64, 64, 4, out _, out _, out _, out _), "a texture already within PreviewSide asked for a preview");
         // A single-mip DDS (an 8x4 DXT1, the DDS spec's header laid out by hand) uploads one level, not the padded chain.
         byte[] one = new byte[128 + 16];
         "DDS "u8.CopyTo(one);
@@ -517,7 +512,7 @@ internal static unsafe partial class TexRegistry
         var dj = new Job { Kind = TexKind.Plain };
         Decode(dj, one);
         Expect(dj.Compressed && dj.Levels == 1, $"a one-level DDS was given {dj.Levels} level(s) -- the padding is sampled");
-        DdsReader.FreePrepared(dj.Data);
+        FreeData(dj);
         // 4b: static mipped >=64px TGA transcodes to BC1 (opaque) / BC3 (alpha) on worker while keeping coverage exact.
         bool bcnBoot = Renderer.Bcn.Boot;
         try
@@ -531,7 +526,7 @@ internal static unsafe partial class TexRegistry
             Expect(jOpaque.Why == null && jOpaque.Compressed && jOpaque.NativeCompressed && jOpaque.GlFmt == DdsReader.GlFormat(DdsReader.Fmt.Bc1)
                    && jOpaque.Channels == 3 && jOpaque.Cov == TexCoverage.Opaque && jOpaque.Levels == 7,
                 $"opaque 64x64 mipped TGA did not transcode to BC1 (fmt=0x{jOpaque.GlFmt:x}, comp={jOpaque.Compressed}, cov={jOpaque.Cov})");
-            if (jOpaque.Data != null) NativeMemory.Free(jOpaque.Data);
+            FreeData(jOpaque);
 
             opaquePx[0] = new Rgba8(100, 140, 180, 0);
             byte[] tgaCut = Tga(opaquePx, 64, 64);
@@ -540,16 +535,9 @@ internal static unsafe partial class TexRegistry
             Expect(jCut.Why == null && jCut.Compressed && jCut.NativeCompressed && jCut.GlFmt == DdsReader.GlFormat(DdsReader.Fmt.Bc3)
                    && jCut.Channels == 4 && jCut.Cov == TexCoverage.Cutout && jCut.Levels == 7,
                 $"cutout 64x64 mipped TGA did not transcode to BC3 with Cutout coverage (fmt=0x{jCut.GlFmt:x}, comp={jCut.Compressed}, cov={jCut.Cov})");
-            if (jCut.Data != null) NativeMemory.Free(jCut.Data);
+            FreeData(jCut);
         }
         finally { Renderer.Bcn.Boot = bcnBoot; }
-
-        // 4c: >1024px PBR companion DDS slices to <=1024px while diffuse stays full-res.
-        Expect(SliceLevel(2048, 2048, 4, CompanionMaxSide, out int capLvl, out int capW, out int capH, out long capSkip)
-               && capLvl == 1 && capW == 1024 && capH == 1024 && capSkip == DdsReader.LevelSize(2048, 2048, 4),
-            $"2048x2048 companion slice math gave lvl={capLvl} {capW}x{capH} skip={capSkip}");
-        Expect(!SliceLevel(1024, 1024, 4, CompanionMaxSide, out _, out _, out _, out _),
-            "1024x1024 companion map should not be sliced");
 
         ok &= RuntimeOverrideCheck(log);
         ok &= DeviceLossCheck(log);

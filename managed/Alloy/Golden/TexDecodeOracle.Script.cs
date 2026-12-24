@@ -213,13 +213,7 @@ internal static unsafe partial class TexRegistry
             return s;
         }
 
-        internal static void Free(Job j)
-        {
-            if (j.Data == null) return;
-            if (j.Kind == TexKind.Plain && j.Compressed && !j.Tail && !j.NativeCompressed) DdsReader.FreePrepared(j.Data);
-            else NativeMemory.Free(j.Data);
-            j.Data = null;
-        }
+        internal static void Free(Job j) => FreeData(j);
 
         private static string Said(Job j)
         {
@@ -640,13 +634,7 @@ internal static unsafe partial class TexRegistry
 
         // ---- the steps by themselves ----
 
-        private static string Taken(byte* p, long n)
-        {
-            if (p == null) return $"none, {n}";
-            string s = $"{n} {Sum(Copied(p, n))}";
-            NativeMemory.Free(p);
-            return s;
-        }
+        private static string Taken(byte[]? chain) => chain == null ? "none, 0" : $"{chain.Length} {Sum(chain)}";
 
         private void Mips()
         {
@@ -655,11 +643,11 @@ internal static unsafe partial class TexRegistry
                 foreach (int alpha in (int[])[0, 1, 2, 3])
                 {
                     byte[] px = Picture(w, h, 4, alpha);
-                    Row("mips", $"box {w}x{h} alpha {alpha}", Taken(MipChain.BoxChainNative(px, w, h, 4, out long n), n));
-                    Row("mips", $"covered {w}x{h} alpha {alpha}", Taken(MipChain.RasterNative(px, w, h, out n), n));
-                    Row("mips", $"covered {w}x{h} alpha {alpha}, punchthrough", Taken(MipChain.RasterNative(px, w, h, out n, forceCoverage: true), n));
+                    Row("mips", $"box {w}x{h} alpha {alpha}", Taken(MipChain.Box(px, w, h, 4)));
+                    Row("mips", $"covered {w}x{h} alpha {alpha}", Taken(MipChain.Raster(px, w, h)));
+                    Row("mips", $"covered {w}x{h} alpha {alpha}, punchthrough", Taken(MipChain.Raster(px, w, h, forceCoverage: true)));
                     byte[] grey = Noise(w * h);
-                    if (alpha == 0) Row("mips", $"box {w}x{h} grey", Taken(MipChain.BoxChainNative(grey, w, h, 1, out n), n));
+                    if (alpha == 0) Row("mips", $"box {w}x{h} grey", Taken(MipChain.Box(grey, w, h, 1)));
                     byte[] whole = new byte[TexScan.ChainBytes(w, h, true)];
                     px.CopyTo(whole.AsSpan());
                     int* lw = stackalloc int[16], lh = stackalloc int[16];
@@ -668,7 +656,7 @@ internal static unsafe partial class TexRegistry
                     fixed (byte* p = whole) TexScan.BuildMips(p, levels, lw, lh, off);
                     Row("mips", $"weighed by alpha {w}x{h} alpha {alpha}", $"{levels} levels, {total} {Sum(whole)}");
                 }
-            Row("mips", "three channels, a short sheet, no side", $"{Taken(MipChain.BoxChainNative(Noise(48), 4, 4, 3, out long b), b)}; {Taken(MipChain.BoxChainNative(Noise(63), 4, 4, 4, out b), b)}; {Taken(MipChain.BoxChainNative(Noise(64), 0, 4, 4, out b), b)}");
+            Row("mips", "three channels, a short sheet, no side", $"{Taken(MipChain.Box(Noise(48), 4, 4, 3))}; {Taken(MipChain.Box(Noise(63), 4, 4, 4))}; {Taken(MipChain.Box(Noise(64), 0, 4, 4))}");
         }
 
         private void Encoder()

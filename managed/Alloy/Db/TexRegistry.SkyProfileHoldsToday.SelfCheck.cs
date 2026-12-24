@@ -38,7 +38,7 @@ internal static unsafe partial class TexRegistry
             ExpectFloat(check, "E1", top[MipChain.Cell(ProfileW, 0, 0)], 6360f);
             ExpectFloat(check, "E1", top[MipChain.Cell(ProfileW, 1, 0)], -0.105f);
         }
-        finally { FreeJob(j); }
+        finally { FreeData(j); }
     }
 
     // Given a cut-out leaf texture in the same area
@@ -46,7 +46,7 @@ internal static unsafe partial class TexRegistry
     // Then its edges still show no pale outline. (holds today)
     private static void Cx548E6(Checker check)
     {
-        FreeJob(SkyDecode(DataTxi, Tga(Profile(), ProfileW, ProfileH)));
+        FreeData(SkyDecode(DataTxi, Tga(Profile(), ProfileW, ProfileH)));
         const int Side = 64;
         Job leaf = SkyDecode(null, Tga(MemoryMarshal.Cast<byte, Rgba8>(MipChainApprovedExamples.Sheet().AsSpan()), Side, Side));
         try
@@ -60,7 +60,7 @@ internal static unsafe partial class TexRegistry
                 check.Expect(red <= LeafRedLimit, $"E6: a kept leaf texel at {w}x{w} is red {red}, past the leaf's {LeafRedLimit}");
             }
         }
-        finally { FreeJob(leaf); }
+        finally { FreeData(leaf); }
     }
 
     // Given one area before and after the change
@@ -78,7 +78,7 @@ internal static unsafe partial class TexRegistry
             check.Expect(Math.Abs(after - before) <= ProfileChainBytes,
                          $"E7: the area holds {after} texture bytes, {after - before} off the {before} it held, past the data texture's {ProfileChainBytes}");
         }
-        finally { FreeJob(data); FreeJob(leaf); }
+        finally { FreeData(data); FreeData(leaf); }
     }
 
     // Given a machine where the extender's renderer stands down

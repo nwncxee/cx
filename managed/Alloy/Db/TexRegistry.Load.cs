@@ -43,9 +43,11 @@ internal static unsafe partial class TexRegistry
         public TexLocation TxiLoc;
         /// <summary>Fallback TGA location when <see cref="TxiLoc"/> turns out to be procedural/grid and prefers TGA over DDS.</summary>
         public TexLocation RawLoc;
-        /// <summary>The decoded bytes, native and owned by the job until the upload or the recycle.</summary>
+        /// <summary>The decoded bytes, Rust's and owned by the job until the recycle.</summary>
         public byte* Data;
-        /// <summary><see cref="Data"/> is a whole RGBA8 chain from <see cref="MipChain"/>, not one level for the device to mip.</summary>
+        /// <summary>The bytes at <see cref="Data"/>, which <see cref="FreeData"/> gives back with it.</summary>
+        public long DataLen;
+        /// <summary><see cref="Data"/> is a whole chain of texels, not one level for the device to mip.</summary>
         public bool Chained;
         /// <summary>This texture cuts a surface: <see cref="TexRegistry.Acquire"/> says so.</summary>
         public bool Cuts;
@@ -92,10 +94,9 @@ internal static unsafe partial class TexRegistry
         /// <summary>Urgent GUI texture: runs ahead of world streaming with foreground I/O, no preview tail, and
         /// synchronous GPU upload (no async transfer-queue frame lag).</summary>
         public bool Urgent;
-        /// <summary><see cref="Data"/> is a preview tail (native, from <see cref="TryTail"/>) rather than the full chain.</summary>
+        /// <summary><see cref="Data"/> is a preview tail  rather than the full chain.</summary>
         public bool Tail;
-        /// <summary><see cref="Data"/> holds compressed BCn blocks allocated directly via <see cref="NativeMemory"/>
-        /// (worker-encoded TGA or mip-capped companion DDS) rather than <see cref="DdsReader.Prepare"/> headroom.</summary>
+        /// <summary><see cref="Data"/> holds blocks the decode made or cut, not the ones the file stores.</summary>
         public bool NativeCompressed;
         /// <summary>Short-circuited in <see cref="Work"/> because the slot already landed (e.g. via synchronous load
         /// or an urgent duplicate); <see cref="Finish"/> drops it without uploading or publishing.</summary>
@@ -217,10 +218,6 @@ internal static unsafe partial class TexRegistry
     private static bool _worker;
     /// <summary>Per worker: the file handles each one keeps open.</summary>
     [ThreadStatic] private static Handles? _handles;
-    /// <summary>The worker's one decode buffer for the coverage scan, grown to the largest level 0 it has
-    /// met. Worker-thread only, like <see cref="_handles"/>: a managed array per texture would put
-    /// large-object allocations on it, and NativeAOT's GC stops the main thread for those.</summary>
-    [ThreadStatic] private static byte[]? _covScratch;
 
     /// <summary>Offer slot <paramref name="i"/>'s load, or queue it for a later <see cref="Tick"/>. Game thread.</summary>
     private static void Enqueue(int i, bool priority = true)
@@ -476,7 +473,7 @@ internal static unsafe partial class TexRegistry
     {
         j.Slot = i; j.Gen = gen; j.Revision = rev; j.Resref = resref; j.Kind = kind;
         j.Loc = default; j.TxiLoc = default; j.RawLoc = default;
-        j.Data = null; j.Chained = false; j.Cuts = cuts; j.Why = null; j.Retry = false; j.AutoRetry = false;
+        j.Data = null; j.DataLen = 0; j.Chained = false; j.Cuts = cuts; j.Why = null; j.Retry = false; j.AutoRetry = false;
         j.W = j.H = j.Levels = 0; j.Bytes = 0; j.QueueBytes = 0; j.Channels = 0;
         j.Fast = fast; j.Urgent = urgent; j.Tail = false; j.NativeCompressed = false; j.Skipped = false;
         j.Pixels = null; j.FullW = 0; j.Ripple = null;
@@ -772,13 +769,7 @@ internal static unsafe partial class TexRegistry
         j.AutoRetry = false;
         j.Urgent = false;
         j.Skipped = false;
-        if (j.Data != null)
-        {
-            if (j.Tail || j.NativeCompressed) NativeMemory.Free(j.Data);
-            else if (j.Kind == TexKind.Plain && j.Compressed) DdsReader.FreePrepared(j.Data);
-            else NativeMemory.Free(j.Data);
-            j.Data = null;
-        }
+        FreeData(j);
         j.NativeCompressed = false;
         lock (_gate) _jobs.Free.Push(j);
     }
@@ -950,287 +941,60 @@ internal static unsafe partial class TexRegistry
         finally { NativeMemory.Free(data); }
     }
 
-    /// <summary>Decode the bytes the read produced, whichever container they came from.</summary>
+    /// <summary>WORKER: the bytes the read produced, decoded by Rust, whichever container they came from.</summary>
     private static void Decode(Job j, ReadOnlySpan<byte> raw)
     {
-        // Never slice a preview tail for NWSync: SQLite + zstd already read and decompressed the entire file,
-        // so discarding mip 0..N-1 forces a second SQLite fetch + zstd decompress after entering the area.
-        if (j.Fast && j.Kind != TexKind.Plt && j.Loc.ResType != TgaResType && j.Loc.Kind != KindNwSync && j.GridX * j.GridY <= 1 && TryTail(j, raw)) return;
-        if (j.Kind == TexKind.Plt)
-        {
-            byte* rg = PltImage.Decode(raw, out int w, out int h, out int levels, out int layerMask, out string? pw);
-            if (rg == null) { j.Why = pw ?? "not a PLT"; return; }
-            j.Data = rg; j.W = w; j.H = h; j.Levels = levels;
-            j.PltLayers = (ushort)layerMask;
-            j.GlFmt = EngineTokens.RG8;
-            j.Compressed = false; j.GenMips = false;
-            j.Bytes = PltImage.ChainBytes(w, h, levels);
-            // A PLT carries no alpha of its own: the composite's alpha is the PALETTE texel's (ImageDecode
-            // @0x4b6580 and fs_pltgen.shd copy the palette RGBA whole), and that channel is NOT coverage --
-            // it is the engine's REFLECTIVITY mask (#121: fEnvMapLevel = 1 - alpha). The shipped palettes say
-            // so outright: along pal_armor01's row 44 the alpha ramps DOWN from 219 to 40 as the intensity
-            // rises, and measured on the stock male body 33% of pmh0_chest004's texels and 62% of
-            // pmh0_legr015's resolve at or under the 0.2 discard -- Cutout punched a third of the armour away.
-            // Vanilla does not test it: every PLT-wearing appearance (MODELTYPE P, all 23 rows) names an
-            // ENVMAP, which gives its gob an env map, which makes Material::GetIsOpaque @0x4c6190 answer
-            // opaque without asking the texture -- so the part draws in the dynamic OPAQUE bucket, where
-            // Scene::RenderDynamicGeometry @0x46df80 leaves state 1 off and fAlphaDiscardValue is -1
-            // (GLRender::SetUniforms @0x4ccbf0). Turn creature env mapping off and the engine bakes the same
-            // reading in: ImageFillAlpha @0x4b8c30 writes rgb = mix(envGrey, rgb, a) and then a = 255.
-            // Opaque is that verdict. (The sheen itself still waits on an env map -- DrawRecipe's ponytail marker.)
-            // ...on an env-mapped gob. A gob the game gives NO env map (a cloakmodel.2da row whose ENVMAP is
-            // ****, CNWCCreatureAppearance::CreateCloak @0x736c90) is asked HasAlpha, which a PLT always answers
-            // yes, so there the palette alpha is coverage; that is per instance (and per colour: a graded row
-            // blends), so AlloyRenderer.DbClsOf says it.
-            j.Cov = TexCoverage.Opaque;
-            j.CovHoles = 0; j.CovGraded = 0;
-            j.CovWhy = "PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the "
-                     + "palette alpha where it is not, blended where it wears a graded colour";
-            return;
-        }
-        if (j.Loc.ResType == TgaResType)
-        {
-            byte* px = RasterReader.PrepareTga(raw, out RasterReader.Raster r, out string? tw);
-            if (px == null) { j.Why = tw ?? "the TGA was refused"; return; }
-            j.Data = px; j.W = r.W; j.H = r.H; j.Levels = Levels(r.W, r.H); j.Channels = r.Px;
-            j.GlFmt = r.Px switch { 1 => EngineTokens.R8, 3 => EngineTokens.RGB8, _ => EngineTokens.RGBA8 };
-            j.Compressed = false; j.GenMips = true;
-            j.Bytes = r.Bytes;
-            ReadOnlySpan<byte> sheet = new(px, r.Bytes);
-            if (j.DataTexture) DataVerdict(j, "TGA");
-            else
-            {
-                j.Cov = TexCoverageOf.OfRasterStats(sheet, r.W, r.H, r.Px, out j.CovHoles, out j.CovGraded);
-                j.CovWhy = TexCoverageOf.Why($"TGA, {r.Px} channel(s)", j.Cov);
-            }
-            j.MeanOk = TexScan.MeanOfRaster(px, r.W, r.H, r.Px, out j.Mean);
-            if (j.Cuts && !j.EnvMap && !j.DataTexture && r.Px == 4 && j.GridX * j.GridY <= 1 && MipChain.RasterNative(sheet, r.W, r.H, out long chainBytes, forceCoverage: j.Punchthrough) is var built && built != null)
-            {
-                NativeMemory.Free(px);
-                j.Data = px = built; j.Chained = true; j.Bytes = chainBytes;
-            }
-            CutGrid(j);
-            // Widen 3-channel non-grid TGAs to RGBA8 on the worker thread so the main thread uploads directly
-            // without a managed LOH allocation or scalar Pack() loop.
-            if (!j.Chained && j.FullW == 0 && j.Channels == 3)
-            {
-                int pixels = j.W * j.H;
-                int rgbaBytes = pixels * 4;
-                var rgba = new NativeBuffer<byte>();
-                if (rgba.Take(rgbaBytes))
-                {
-                    Span<byte> dst = rgba.Span;
-                    for (int p = 0; p < pixels; p++)
-                    {
-                        int si = p * 3, di = p * 4;
-                        dst[di] = sheet[si];
-                        dst[di + 1] = sheet[si + 1];
-                        dst[di + 2] = sheet[si + 2];
-                        dst[di + 3] = 255;
-                    }
-                    NativeMemory.Free(j.Data);
-                    j.Data = rgba.Pointer;
-                    j.Channels = 4;
-                    j.GlFmt = EngineTokens.RGBA8;
-                    j.Bytes = rgbaBytes;
-                    sheet = rgba.Span;
-                }
-            }
-            HoldRipple(j);
-            // Generate standard 2x2 box-filtered mip chains on the worker thread for static TGAs so the bracket
-            // uploads all levels directly over the async transfer queue without inline graphics BlitMips stalls.
-            if (!j.Chained && j.GenMips && j.Mip && j.Levels > 1 && j.FullW == 0 && j.Ripple == null && j.Channels is 1 or 4)
-            {
-                byte* boxChain = MipChain.BoxChainNative(sheet, j.W, j.H, j.Channels, out long boxBytes);
-                if (boxChain != null)
-                {
-                    NativeMemory.Free(j.Data);
-                    j.Data = boxChain;
-                    j.Chained = true;
-                    j.GenMips = false;
-                    j.Bytes = boxBytes;
-                }
-            }
-            TryEncodeTgaBcn(j);
-            return;
-        }
-        if (TryCapCompanionDds(j, raw)) return;
-        byte* chain = DdsReader.Prepare(raw, out DdsReader.Info info, out string? dw);
-        if (chain == null) { j.Why = dw ?? "the DDS was refused"; return; }
-        if (info.Faces != 1) { DdsReader.FreePrepared(chain); j.Why = $"{info.Faces} faces -- a cube map is not a registry texture"; return; }
-        uint fmt = DdsReader.GlFormat(info.Format);
-        if (fmt == 0) { DdsReader.FreePrepared(chain); j.Why = $"{info.Format} has no GL internal format"; return; }
-        // Present, not Levels: CopyChain pads mips it cannot rebuild with one corner block, which a minified quad samples.
-        j.Data = chain; j.W = info.W; j.H = info.H; j.Levels = info.Present;
-        j.Channels = info.Channels; j.GlFmt = fmt; j.Compressed = true; j.GenMips = false;
-        j.Bytes = info.ChainBytes;
-        Span<byte> stored = new(chain, checked((int)info.ChainBytes));
-        if (j.DataTexture) DataVerdict(j, $"DDS {info.Format}");
-        else
-        {
-            byte[] sc = _covScratch ?? Array.Empty<byte>();
-            j.Cov = TexCoverageOf.OfBcnStats(stored[..DdsReader.LevelSize(info.W, info.H, info.Channels)],
-                                             info.W, info.H, info.Format, ref sc, out j.CovHoles, out j.CovGraded);
-            j.CovWhy = TexCoverageOf.Why($"DDS {info.Format}, {info.Channels} channel(s)", j.Cov);
-            _covScratch = sc;
-        }
-        if (info.Format is DdsReader.Fmt.Bc1 or DdsReader.Fmt.Bc3)
-            j.MeanOk = TexScan.MeanOfDxt(chain, info.W, info.H, info.Format == DdsReader.Fmt.Bc3, out j.Mean);
-        if (j.Cuts && !j.EnvMap && !j.DataTexture) MipChain.Dds(stored, info.W, info.H, info.Present, info.Format, forceCoverage: j.Punchthrough);
+        TexDecode.Ask ask = TexDecode.Ask.None;
+        void If(bool on, TexDecode.Ask f) { if (on) ask |= f; }
+        If(j.Kind == TexKind.Plt, TexDecode.Ask.Plt);
+        If(j.Loc.ResType == TgaResType, TexDecode.Ask.Tga);
+        // Never a preview for NWSync: SQLite + zstd already read and decompressed the entire file, so discarding its
+        // top mips forces a second fetch and decompress after entering the area.
+        If(j.Fast && j.Loc.Kind != KindNwSync, TexDecode.Ask.Preview);
+        If(j.Cuts, TexDecode.Ask.Cuts);
+        If(j.EnvMap, TexDecode.Ask.EnvMap);
+        If(j.DataTexture, TexDecode.Ask.Data);
+        If(j.Punchthrough, TexDecode.Ask.Punchthrough);
+        If(j.Mip, TexDecode.Ask.Mip);
+        If(j.Nearest, TexDecode.Ask.Nearest);
+        If(j.Urgent, TexDecode.Ask.Urgent);
+        If(j.Arturo.On && j.Arturo.Distort != 0, TexDecode.Ask.Ripple);
+        If(j.Kind == TexKind.Plain, TexDecode.Ask.Cut);
+        If(Renderer.Bcn.Boot, TexDecode.Ask.Encode);
+        If(RasterReader.Owns, TexDecode.Ask.OwnTga);
+        bool made = TexDecode.Run(raw, j.Resref, ask, j.GridX, j.GridY, out TexDecode.Picture p);
+        PltImage.Count(in p);
+        if (!made) { j.Why = p.Why.ToString(); return; }
+        Take(j, in p);
+        if (j.FullW > 0) j.Pixels = KeepWholeImage(j);
+        HoldRipple(j);
     }
 
-    /// <summary>Minimum TGA dimension eligible for worker-thread BC1/BC3 transcode.</summary>
-    private const int TgaBcnMinSide = 64;
-
-    /// <summary>Maximum dimension for PBR companion DDS maps (<c>_n</c>/<c>_s</c>/<c>_r</c>/<c>_h</c>/<c>_ao</c>,
-    /// BC4/BC5, or <c>data 1</c>) when the file carries mips below level 0.</summary>
-    private const int CompanionMaxSide = 1024;
-
-    /// <summary>Encode a static, mipped RGBA8 TGA chain to BC1/BC3 on the worker thread using
-    /// <see cref="BcnEncode.EncodeLevel"/> so it uploads compressed over the async transfer lane.</summary>
-    private static void TryEncodeTgaBcn(Job j)
+    /// <summary>The job takes over a picture.</summary>
+    private static void Take(Job j, in TexDecode.Picture p)
     {
-        if (!Renderer.Bcn.Boot || j.DataTexture || !j.Chained || !j.Mip || j.Urgent || j.Nearest) return;
-        if (j.FullW != 0 || j.Ripple != null || j.Pixels != null || j.Channels != 4) return;
-        if (j.W < TgaBcnMinSide || j.H < TgaBcnMinSide || (j.W & 3) != 0 || (j.H & 3) != 0) return;
-        if (j.Resref.EndsWith("_n", StringComparison.OrdinalIgnoreCase)) return;
-        bool bc3 = j.Cov != TexCoverage.Opaque || j.EnvMap;
-        long total = 0;
-        for (int l = 0, w = j.W, h = j.H; l < j.Levels; l++, w = Math.Max(1, w >> 1), h = Math.Max(1, h >> 1))
-            total += BcnEncode.LevelSize(w, h, bc3);
-        if (total <= 0 || total > int.MaxValue) return;
-        var dst = new NativeBuffer<byte>();
-        if (!dst.Take(checked((int)total))) return;
-        long srcOff = 0, dstOff = 0;
-        Span<byte> dstSpan = dst.Span;
-        for (int l = 0, w = j.W, h = j.H; l < j.Levels; l++, w = Math.Max(1, w >> 1), h = Math.Max(1, h >> 1))
-        {
-            int srcSz = w * h * 4;
-            int dstSz = BcnEncode.LevelSize(w, h, bc3);
-            BcnEncode.EncodeLevel(Level(j, srcOff, srcSz), w, h, bc3, dstSpan.Slice((int)dstOff, dstSz));
-            srcOff += srcSz;
-            dstOff += dstSz;
-        }
-        NativeMemory.Free(j.Data);
-        j.Data = dst.Pointer;
-        j.NativeCompressed = true;
-        j.Compressed = true;
-        j.Chained = false;
-        j.GenMips = false;
-        j.Channels = bc3 ? 4 : 3;
-        j.GlFmt = DdsReader.GlFormat(bc3 ? DdsReader.Fmt.Bc3 : DdsReader.Fmt.Bc1);
-        j.Bytes = total;
+        j.Data = p.Px; j.DataLen = p.PxLen; j.Bytes = p.Bytes;
+        j.W = p.W; j.H = p.H; j.Levels = p.Levels; j.Channels = p.Channels; j.GlFmt = p.GlFmt; j.FullW = p.FullW;
+        j.Compressed = p.Has(TexDecode.Is.Compressed); j.GenMips = p.Has(TexDecode.Is.GenMips); j.Chained = p.Has(TexDecode.Is.Chained);
+        j.Tail = p.Has(TexDecode.Is.Tail); j.NativeCompressed = p.Has(TexDecode.Is.Own);
+        j.Cov = (TexCoverage)p.Cov; j.CovHoles = p.Holes; j.CovGraded = p.Graded; j.CovWhy = p.CovWhy.ToString(); j.PltLayers = p.PltLayers;
+        j.MeanOk = p.Has(TexDecode.Is.Mean); j.Mean = p.Mean;
     }
 
-    private static bool IsPbrCompanion(Job j, DdsReader.Fmt fmt)
+    /// <summary>The job's picture given back; nothing for a job without one.</summary>
+    private static void FreeData(Job j)
     {
-        if (j.DataTexture) return true;
-        if (fmt is DdsReader.Fmt.Bc4 or DdsReader.Fmt.Bc4S or DdsReader.Fmt.Bc5 or DdsReader.Fmt.Bc5S) return true;
-        string r = j.Resref;
-        if (string.IsNullOrEmpty(r)) return false;
-        return r.EndsWith("_n", StringComparison.OrdinalIgnoreCase)
-            || r.EndsWith("_s", StringComparison.OrdinalIgnoreCase)
-            || r.EndsWith("_r", StringComparison.OrdinalIgnoreCase)
-            || r.EndsWith("_h", StringComparison.OrdinalIgnoreCase)
-            || r.EndsWith("_ao", StringComparison.OrdinalIgnoreCase);
+        TexDecode.Free(j.Data, j.DataLen);
+        j.Data = null;
+        j.DataLen = 0;
     }
 
-    /// <summary>Slice oversized (&gt;1024px) PBR companion DDS maps down to their first mip &lt;= 1024px, reusing the
-    /// preview-tail mip math so 2048² normal/spec/rough maps drop 4x in VRAM.</summary>
-    private static bool TryCapCompanionDds(Job j, ReadOnlySpan<byte> raw)
-    {
-        if (!DdsReader.Parse(raw, out DdsReader.Info info, out _) || info.Faces != 1 || info.Present <= 1) return false;
-        if (Math.Max(info.W, info.H) <= CompanionMaxSide || !IsPbrCompanion(j, info.Format)) return false;
-        uint fmt = DdsReader.GlFormat(info.Format);
-        if (fmt == 0 || !SliceLevel(info.W, info.H, info.Channels, CompanionMaxSide, out int first, out int w0, out int h0, out long skip)) return false;
-        if (first <= 0 || first >= info.Present) return false;
-        int levels = info.Present - first;
-        long bytes = 0;
-        for (int l = 0, w = w0, h = h0; l < levels; l++, w = Math.Max(1, w >> 1), h = Math.Max(1, h >> 1))
-            bytes += DdsReader.LevelSize(w, h, info.Channels);
-        long start = info.DataOffset + skip;
-        if (start < 0 || bytes <= 0 || bytes > int.MaxValue || start > raw.Length - bytes) return false;
-        var dst = new NativeBuffer<byte>();
-        if (!dst.Take((int)bytes)) return false;
-        raw.Slice((int)start, (int)bytes).CopyTo(dst.Span);
-        j.Data = dst.Pointer;
-        j.NativeCompressed = true;
-        j.W = w0; j.H = h0; j.Levels = levels;
-        j.Channels = info.Channels; j.GlFmt = fmt; j.Compressed = true; j.GenMips = false;
-        j.Bytes = bytes;
-        if (j.DataTexture) DataVerdict(j, $"DDS {info.Format} capped {w0}x{h0}");
-        else
-        {
-            byte[] sc = _covScratch ?? Array.Empty<byte>();
-            j.Cov = TexCoverageOf.OfBcnStats(dst.Span[..DdsReader.LevelSize(w0, h0, info.Channels)],
-                                             w0, h0, info.Format, ref sc, out j.CovHoles, out j.CovGraded);
-            j.CovWhy = TexCoverageOf.Why($"DDS {info.Format} companion {w0}x{h0}", j.Cov);
-            _covScratch = sc;
-        }
-        if (info.Format is DdsReader.Fmt.Bc1 or DdsReader.Fmt.Bc3)
-            j.MeanOk = TexScan.MeanOfDxt(j.Data, w0, h0, info.Format == DdsReader.Fmt.Bc3, out j.Mean);
-        return true;
-    }
-
-    /// <summary>A data texture's coverage, answered without a scan: its alpha holds values, so nothing in it cuts.</summary>
-    private static void DataVerdict(Job j, string container)
-    {
-        j.Cov = TexCoverage.Opaque;
-        j.CovHoles = 0; j.CovGraded = 0;
-        j.CovWhy = $"{container} marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)";
-    }
-
-    /// <summary>The fast pass's preview: the DDS's own mips from the first one at or under <see cref="PreviewSide"/>
-    /// down, copied straight out of the file -- no full-chain copy, no full-size coverage scan, which are most of a
-    /// decode. False (the fast job then decodes the whole texture) for one that is already that small, one whose
-    /// tail the file does not carry, or anything the full decode would refuse and name.</summary>
-    private static bool TryTail(Job j, ReadOnlySpan<byte> raw)
-    {
-        if (!DdsReader.Parse(raw, out DdsReader.Info info, out _) || info.Faces != 1) return false;
-        return CopyTail(j, raw, info, 0);
-    }
-
-    /// <summary>Same alpha decision, levels and texture bytes for whole and partial reads.
-    /// <paramref name="origin"/> is a byte offset within the DDS, never within its containing archive.</summary>
+    /// <summary>The preview out of <paramref name="raw"/>, a window of the file that starts <paramref name="origin"/> bytes in.
+    /// False, and the file is to be decoded whole, when the window holds none.</summary>
     private static bool CopyTail(Job j, ReadOnlySpan<byte> raw, DdsReader.Info info, int origin)
     {
-        uint fmt = DdsReader.GlFormat(info.Format);
-        if (fmt == 0 || !TailLevel(info.W, info.H, info.Channels, out int first, out int w0, out int h0, out long skip)) return false;
-        if (first >= info.Present) return false;
-        int levels = info.Present - first;
-        long bytes = 0;
-        for (int l = 0, w = w0, h = h0; l < levels; l++, w = Math.Max(1, w >> 1), h = Math.Max(1, h >> 1))
-            bytes += DdsReader.LevelSize(w, h, info.Channels);
-        long start = info.DataOffset + skip - origin;
-        if (start < 0 || bytes <= 0 || start > raw.Length - bytes) return false;
-        byte* data = (byte*)NativeMemory.Alloc((nuint)bytes);
-        raw.Slice((int)start, (int)bytes).CopyTo(new Span<byte>(data, (int)bytes));
-        j.Data = data; j.Tail = true; j.W = w0; j.H = h0; j.Levels = levels;
-        j.Channels = info.Channels; j.GlFmt = fmt; j.Compressed = true; j.GenMips = false; j.Bytes = bytes;
-        byte[] sc = _covScratch ?? Array.Empty<byte>();
-        j.Cov = TexCoverageOf.OfBcnStats(new ReadOnlySpan<byte>(data, DdsReader.LevelSize(w0, h0, info.Channels)),
-                                         w0, h0, info.Format, ref sc, out j.CovHoles, out j.CovGraded);
-        j.CovWhy = TexCoverageOf.Why($"DDS {info.Format} preview mip {w0}x{h0}", j.Cov);
-        _covScratch = sc;
-        return true;
-    }
-
-    /// <summary>Where a <paramref name="w"/>x<paramref name="h"/> chain's preview starts: the level index, its size,
-    /// and the bytes of the levels above it. False when level 0 is already within <see cref="PreviewSide"/>.</summary>
-    internal static bool TailLevel(int w, int h, int channels, out int level, out int lw, out int lh, out long skip)
-        => SliceLevel(w, h, channels, PreviewSide, out level, out lw, out lh, out skip);
-
-    /// <summary>First mip level of a <paramref name="w"/>x<paramref name="h"/> chain whose largest side fits within
-    /// <paramref name="maxSide"/>, plus its dimensions and the byte offset of skipped higher mips.</summary>
-    internal static bool SliceLevel(int w, int h, int channels, int maxSide, out int level, out int lw, out int lh, out long skip)
-    {
-        level = 0; lw = w; lh = h; skip = 0;
-        if (Math.Max(w, h) <= maxSide) return false;
-        while (Math.Max(lw, lh) > maxSide)
-        {
-            skip += DdsReader.LevelSize(lw, lh, channels);
-            lw = Math.Max(1, lw >> 1); lh = Math.Max(1, lh >> 1); level++;
-        }
+        if (!DdsReader.Preview(raw, in info, origin, out TexDecode.Picture p)) return false;
+        Take(j, in p);
         return true;
     }
 

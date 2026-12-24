@@ -33,7 +33,6 @@ internal static unsafe partial class TexRegistry
     private static readonly Sheet?[] _sheets = new Sheet?[MaxSlots];
     private static long _cycleLast;
     private static long _cycleSteps;
-    private static int _gridCompressed;
 
     /// <summary>Does this texture's <c>.txi</c> say <c>blending additive</c>? The engine's material blends it
     /// (SRC_ALPHA, ONE), which is the additive class: no depth write, no shadow.</summary>
@@ -87,24 +86,11 @@ internal static unsafe partial class TexRegistry
         }
     }
 
-    /// <summary>WORKER: a decoded raster that is a grid keeps its whole image and becomes one cell's upload.
-    /// A BCn grid stays whole -- the engine decodes those uncompressed, which this path does not.</summary>
-    private static void CutGrid(Job j)
-    {
-        if (j.GridX * j.GridY <= 1 || j.Kind != TexKind.Plain) return;
-        if (j.Compressed) { System.Threading.Interlocked.Increment(ref _gridCompressed); return; }
-        int cw = j.W / Math.Max(j.GridX, 1), ch = j.H / Math.Max(j.GridY, 1);
-        if (cw < 1 || ch < 1) return;
-        j.Pixels = KeepWholeImage(j);
-        j.FullW = j.W; j.W = cw; j.H = ch; j.Levels = Levels(cw, ch);
-        j.Bytes = (long)cw * ch * j.Channels;
-    }
-
     /// <summary>WORKER: the job's decoded raster as a managed copy, which is what a texture the registry
-    /// re-uploads part of every frame is built out of. The length is the decode's own, not the caller's.</summary>
+    /// re-uploads part of every frame is built out of.</summary>
     private static byte[] KeepWholeImage(Job j)
     {
-        var px = new byte[(long)j.W * j.H * j.Channels];
+        var px = new byte[j.DataLen];
         new ReadOnlySpan<byte>(j.Data, px.Length).CopyTo(px);
         return px;
     }
@@ -175,8 +161,7 @@ internal static unsafe partial class TexRegistry
     {
         int live;
         lock (_lock) live = cxrs_slots_flipbooks_running();
-        return $"{live} flipbook(s) cycling ({_cycleSteps} steps)"
-             + (_gridCompressed > 0 ? $", {_gridCompressed} BCn GRID(S) DRAWN WHOLE" : "");
+        return $"{live} flipbook(s) cycling ({_cycleSteps} steps)";
     }
 
     /// <summary>Off-device: the <c>.txi</c> words read as the engine reads them -- a commented line is nothing, <c>fps</c>

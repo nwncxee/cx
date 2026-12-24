@@ -2,12 +2,6 @@ use cx_core::formats::plt::{self, PltErr, PltHeader};
 
 use crate::{bytes_from_raw, bytes_from_raw_mut};
 
-/// Compute byte size of a PLT RG8 mip chain.
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_plt_chain_bytes(w: i32, h: i32, levels: i32) -> i64 {
-    plt::chain_bytes(w, h, levels)
-}
-
 /// Parse PLT header into `*out`. Returns `1` on success, `0` on refusal.
 ///
 /// # Safety
@@ -66,22 +60,6 @@ pub unsafe extern "C" fn cxrs_plt_layer_mask(pairs: *const u8, len: usize, out_m
         unsafe { out_max.write(max_l) };
     }
     mask
-}
-
-/// Build PLT mip chain in place in caller-owned `chain`. Returns `1` on success, `0` on invalid bounds.
-///
-/// # Safety
-/// When `len > 0`, `chain` must be valid for reads and writes of `len` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_plt_build_mips(
-    chain: *mut u8,
-    len: usize,
-    w: i32,
-    h: i32,
-    levels: i32,
-) -> i32 {
-    let buf = unsafe { bytes_from_raw_mut(chain, len) };
-    i32::from(plt::build_mips(buf, w, h, levels))
 }
 
 /// Resolve one `(intensity, layer)` texel against the master palette.
