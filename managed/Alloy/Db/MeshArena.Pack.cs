@@ -52,37 +52,38 @@ public static unsafe partial class MeshArena
     /// or vertex.</summary>
     internal static bool StreamProbe(int range, int v, out uint tangent, out uint paint)
     {
-        tangent = 0; paint = 0;
-        lock (_gate)
-        {
-            if (!Alive(range)) return false;
-            ref Range r = ref _ranges[range];
-            if ((uint)v >= (uint)r.NV) return false;
-            Section s = _sect[(int)r.Format];
-            if ((long)(r.Base + v + 1) * StrideOf[(int)r.Format] > s.Mirror.Length) return false;
-            float[] page = s.Mirror.At(r.Base + v, out int o);
-            tangent = BitConverter.SingleToUInt32Bits(page[o + TanWord(r.Format)]);
-            paint = BitConverter.SingleToUInt32Bits(page[o + PaintWord(r.Format)]);
-            return true;
-        }
+        float* f = stackalloc float[MostFloats];
+        int fmt = cxrs_arena_vertex(range, v, f);
+        tangent = fmt < 0 ? 0 : BitConverter.SingleToUInt32Bits(f[TanWord((Fmt)fmt)]);
+        paint = fmt < 0 ? 0 : BitConverter.SingleToUInt32Bits(f[PaintWord((Fmt)fmt)]);
+        return fmt >= 0;
     }
 
     /// <summary>UV set <paramref name="set"/> (1..3) as this range uploaded it for vertex <paramref name="v"/>, off
     /// the host MIRROR; false = no such range or vertex, or a format that carries no UV sets.</summary>
-    internal static bool UvSetProbe(int range, int v, int set, out System.Numerics.Vector2 uv)
+    internal static bool UvSetProbe(int range, int v, int set, out Vector2 uv)
     {
         uv = default;
-        lock (_gate)
-        {
-            if (!Alive(range) || set is < 1 or > 3) return false;
-            ref Range r = ref _ranges[range];
-            if ((uint)v >= (uint)r.NV || !CarriesUvSets(r.Format)) return false;
-            Section s = _sect[(int)r.Format];
-            if ((long)(r.Base + v + 1) * StrideOf[(int)r.Format] > s.Mirror.Length) return false;
-            float[] page = s.Mirror.At(r.Base + v, out int o);
-            int w = o + UvSetWord(r.Format) + 2 * (set - 1);
-            uv = new System.Numerics.Vector2(page[w], page[w + 1]);
-            return true;
-        }
+        float* f = stackalloc float[MostFloats];
+        int fmt = cxrs_arena_vertex(range, v, f);
+        if (fmt < 0 || !CarriesUvSets((Fmt)fmt) || set is < 1 or > 3) return false;
+        f += UvSetWord((Fmt)fmt) + 2 * (set - 1);
+        uv = new Vector2(f[0], f[1]);
+        return true;
     }
+
+    /// <summary>The interleaved vertex this range uploaded, for a bring-up dump: position, normal and the UV
+    /// lane the lit stage samples, off the host MIRROR.</summary>
+    internal static bool VertexProbe(int range, int v, out Vector3 pos, out Vector3 nrm, out Vector2 uv, out Vector2 chart)
+    {
+        pos = nrm = default; uv = chart = default;
+        float* f = stackalloc float[MostFloats];
+        if (cxrs_arena_vertex(range, v, f) < 0) return false;
+        pos = new Vector3(f[0], f[1], f[2]); nrm = new Vector3(f[3], f[4], f[5]);
+        uv = new Vector2(f[6], f[7]); chart = new Vector2(f[8], f[9]);
+        return true;
+    }
+
+    /// <summary>Floats of a vertex in the longest format.</summary>
+    private const int MostFloats = 23;
 }

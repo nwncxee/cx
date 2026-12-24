@@ -27,6 +27,10 @@ public static unsafe class Native
     public static ReadOnlySpan<byte> Records<T>(T* p, int n) where T : unmanaged
         => System.Runtime.InteropServices.MemoryMarshal.AsBytes(new ReadOnlySpan<T>(p, n));
 
+    /// <summary>The <paramref name="n"/> values Rust lends at <paramref name="p"/> for as long as a call lasts: what a
+    /// callback of <c>cxrs</c> is handed, which owns the length as well as the memory.</summary>
+    internal static Span<T> Lent<T>(T* p, int n) where T : unmanaged => new(p, n);
+
     /// <summary>
     /// Build a CExoString on the native heap from a C# string, as <see cref="EngineBytes"/> encodes it.
     /// The layout is opaque: we zero an over-sized buffer and let the client's own InitFromCharArray

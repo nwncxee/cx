@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using CX.Graphics.Rhi;
 using CX.Rhi;
 
@@ -10,17 +11,20 @@ public static unsafe partial class MeshArena
     /// <see cref="DeviceForCheck"/>, with a clock it moves by hand.</summary>
     internal abstract class Device
     {
+        /// <summary>What the arena tells one device from another by.</summary>
+        internal readonly uint Key = Interlocked.Increment(ref _device.Made);
         internal abstract BufferId Create(long bytes, BufferUse use, string label);
         internal abstract void Destroy(BufferId b);
+        /// <summary>A copy into staging memory. Under the arena's lock: it calls nothing of the arena's.</summary>
         internal abstract bool Upload(BufferId b, long offset, ReadOnlySpan<byte> bytes);
         /// <summary>Frames so far: what a refused grow waits by.</summary>
         internal abstract long Frame { get; }
         /// <summary>The submit something freed now must outlive.</summary>
         internal abstract long FreeStamp { get; }
         /// <summary>Calls <paramref name="fn"/>(<paramref name="arg"/>, ran) once <paramref name="stamp"/> has passed, at
-        /// once with false when it cannot be asked. Under the arena's lock.</summary>
+        /// once with false when it cannot be asked.</summary>
         internal abstract void WhenPassed(long stamp, Action<int, bool> fn, int arg);
-        /// <summary>Waits out the frames in flight. Outside the arena's lock.</summary>
+        /// <summary>Waits out the frames in flight.</summary>
         internal abstract bool FinishInFlight();
     }
 
@@ -40,8 +44,12 @@ public static unsafe partial class MeshArena
 
     private sealed class DeviceState
     {
+        /// <summary>Devices so far.</summary>
+        internal uint Made;
         internal VkDevice? Session;
         internal Device? Check;
+        /// <summary>The one a pump is sending to.</summary>
+        internal Device? Pumped;
     }
 
     private static readonly DeviceState _device = new();
@@ -58,5 +66,5 @@ public static unsafe partial class MeshArena
     }
 
     /// <summary>The device a self-check plays; null hands the arena back to the session's.</summary>
-    internal static void DeviceForCheck(Device? d) { lock (_gate) _device.Check = d; }
+    internal static void DeviceForCheck(Device? d) => _device.Check = d;
 }

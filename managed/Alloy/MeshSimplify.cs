@@ -28,17 +28,17 @@ internal static unsafe class MeshSimplify
     /// <summary>Simplify <paramref name="idx"/> towards <paramref name="targetTris"/> triangles and write the
     /// survivors to <paramref name="outIdx"/>. 0 = no useful reduction.</summary>
     internal static int Run(ReadOnlySpan<ushort> idx, ReadOnlySpan<Vector3> pos,
-                            int targetTris, float errorLimit, ushort[] outIdx, double maxShift = MaxShift)
+                            int targetTris, float errorLimit, Span<ushort> outIdx, double maxShift = MaxShift)
         => Run(idx, pos, ReadOnlySpan<Vector2>.Empty, targetTris, errorLimit, outIdx, maxShift, MaxUvErr);
 
     /// <summary>UV-aware overload: when <paramref name="uv"/> is non-empty and matches <paramref name="pos"/>,
     /// rejects collapses that flip UV winding or exceed <paramref name="maxUvErr"/> on any surviving triangle.
     /// Meshes above <see cref="MaxCorners"/> (87,381 tris) bypass the legacy Rust cap via <see cref="MeshOpt"/>.</summary>
     internal static int Run(ReadOnlySpan<ushort> idx, ReadOnlySpan<Vector3> pos, ReadOnlySpan<Vector2> uv,
-                            int targetTris, float errorLimit, ushort[] outIdx,
+                            int targetTris, float errorLimit, Span<ushort> outIdx,
                             double maxShift = MaxShift, double maxUvErr = MaxUvErr)
     {
-        if (outIdx == null) return 0;
+        if (outIdx.IsEmpty) return 0;
         ReadOnlySpan<Vector2> uvSpan = uv.Length == pos.Length ? uv : ReadOnlySpan<Vector2>.Empty;
         if (idx.Length > MaxCorners)
         {
@@ -58,7 +58,7 @@ internal static unsafe class MeshSimplify
     /// for dense disconnected foliage (&gt;= <see cref="MeshOpt.FoliageFallbackMinTris"/> tris) and post-transform
     /// vertex-cache + overdraw optimization on every surviving run.</summary>
     internal static void CutLodPair(ReadOnlySpan<ushort> idx0, ReadOnlySpan<Vector3> pos, ReadOnlySpan<Vector2> uv,
-                                    ushort[] out1, out int n1, ushort[] out2, out int n2)
+                                    Span<ushort> out1, out int n1, Span<ushort> out2, out int n2)
     {
         n1 = 0; n2 = 0;
         int n0 = idx0.Length, tris = n0 / 3;
@@ -76,7 +76,7 @@ internal static unsafe class MeshSimplify
             optA = true;
         }
         if (ca > maxKeep) ca = 0;
-        if (ca > 0 && !optA) MeshOpt.OptimizeIndices(out1.AsSpan(0, ca), pos);
+        if (ca > 0 && !optA) MeshOpt.OptimizeIndices(out1[..ca], pos);
 
         int target2 = (int)(tris * MeshLod.Target2);
         int cb = Run(idx0, pos, uvSpan, target2, MeshLod.Error2, out2, MeshLod.MaxShift2, MeshLod.MaxUvErr2);
@@ -90,7 +90,7 @@ internal static unsafe class MeshSimplify
                 cb = MeshOpt.SimplifySloppy(idx0, pos, target2, 0.25f, out2);
         }
         if (cb > maxKeep || (ca > 0 && cb >= ca)) cb = 0;
-        if (cb > 0 && !optB) MeshOpt.OptimizeIndices(out2.AsSpan(0, cb), pos);
+        if (cb > 0 && !optB) MeshOpt.OptimizeIndices(out2[..cb], pos);
 
         n1 = ca;
         n2 = cb;
@@ -110,10 +110,10 @@ internal static unsafe class MeshSimplify
 
     /// <summary>A leaf-card mesh's two levels: half and three tenths of its WHOLE cards, spread evenly through the
     /// crown, the far level's cards among the near level's. 0/0 for a mesh that is not many small separate pieces.</summary>
-    internal static void LeafCut(ReadOnlySpan<ushort> idx0, ReadOnlySpan<Vector3> pos, ushort[] out1, out int n1, ushort[] out2, out int n2)
+    internal static void LeafCut(ReadOnlySpan<ushort> idx0, ReadOnlySpan<Vector3> pos, Span<ushort> out1, out int n1, Span<ushort> out2, out int n2)
     {
         n1 = 0; n2 = 0;
-        if (out1 == null || out2 == null || idx0.IsEmpty || pos.IsEmpty) return;
+        if (idx0.IsEmpty || pos.IsEmpty) return;
         int a, b;
         fixed (ushort* ip = idx0, o1 = out1, o2 = out2)
         fixed (Vector3* pp = pos)

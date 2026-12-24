@@ -44,8 +44,6 @@
 4 managed/Alloy/Db/HitTest.Fixture.cs
 2 managed/Alloy/Db/HitTest.SelfCheck.cs
 2 managed/Alloy/Db/HitTestService.cs
-13 managed/Alloy/Db/MeshArena.cs
-2 managed/Alloy/Db/MeshArena.Dyn.cs
 3 managed/Alloy/Db/MeshBvh.cs
 7 managed/Alloy/Db/ObjectBridge.cs
 3 managed/Alloy/Db/PartGate.cs

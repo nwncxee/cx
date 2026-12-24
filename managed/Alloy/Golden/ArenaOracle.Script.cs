@@ -117,11 +117,12 @@ internal static partial class ArenaOracle
             int n = side + 1;
             var m = new MeshDef { Positions = new Vector3[n * n], Indices = new uint[side * side * 6] };
             m.Uv[0] = new Vector2[n * n];
+            int at = 0;
             for (int y = 0; y < n; y++)
                 for (int x = 0; x < n; x++)
                 {
-                    m.Positions[y * n + x] = new Vector3(x, y, seed);
-                    m.Uv[0][y * n + x] = new Vector2(x, y);
+                    m.Positions[at] = new Vector3(x, y, seed);
+                    m.Uv[0][at++] = new Vector2(x, y);
                 }
             int k = 0;
             for (int y = 0; y < side; y++)

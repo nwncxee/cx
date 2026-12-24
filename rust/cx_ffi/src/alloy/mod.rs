@@ -1,3 +1,4 @@
+pub mod arena;
 pub mod assets;
 pub mod async_jobs;
 pub mod bake_cache;

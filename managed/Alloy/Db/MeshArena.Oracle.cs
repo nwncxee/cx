@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -31,7 +32,7 @@ public static unsafe partial class MeshArena
             VertCapOverrideForCheck = verts; IdxCapOverrideForCheck = indices; RangeCapOverrideForCheck = table;
             if (!ResetForCheck()) throw new InvalidOperationException("a scene, or a suite before this one, left a mesh held");
             _ = DynStats();   // a reset keeps its counts
-            lock (_gate) VkForget();
+            VkForgetForCheck();
             LodByHandForCheck(true);
             DeviceForCheck(Gpu = new OracleDevice(say));
             _counted = Counts();
@@ -45,7 +46,7 @@ public static unsafe partial class MeshArena
             FrameEdgeForCheck();
             VertCapOverrideForCheck = IdxCapOverrideForCheck = RangeCapOverrideForCheck = null;
             DeviceForCheck(null);
-            lock (_gate) VkForget();
+            VkForgetForCheck();
             LodByHandForCheck(false);
             ResetForCheck();
             Log = _wasLog;
@@ -178,52 +179,42 @@ public static unsafe partial class MeshArena
 
     internal static OracleWords WordsForCheck(int range)
     {
-        lock (_gate)
+        Words w;
+        if (cxrs_arena_words(range, &w) == 0) return default;
+        return new OracleWords
         {
-            ref Range r = ref _ranges[range];
-            return new OracleWords
-            {
-                Refs = cxrs_arena_book_refs(_book, range), Base = r.Base, Verts = r.NV,
-                First0 = (int)(r.Off0 / 2), Cnt0 = r.Cnt0, First1 = (int)(r.Off1 / 2), Cnt1 = r.Cnt1, First2 = (int)(r.Off2 / 2), Cnt2 = r.Cnt2,
-                Keys = r.Keys?.Count ?? 0, Gain1 = r.Gain1, Gain2 = r.Gain2,
-                Charted = r.Charted, Offered = r.Offered, Bake = r.Bake, Static = r.StaticUsed, Format = r.Format,
-                Min = r.BMin, Max = r.BMax, Center = r.Center, Radius = r.Radius,
-                Sig = Sig(cxrs_arena_book_content(_book, range), cxrs_arena_book_gen(_book, range)),
-            };
-        }
+            Refs = w.Refs, Base = w.Base, Verts = w.Verts,
+            First0 = w.First0, Cnt0 = w.Cnt0, First1 = w.First1, Cnt1 = w.Cnt1, First2 = w.First2, Cnt2 = w.Cnt2,
+            Keys = w.Keys, Gain1 = w.Gain1, Gain2 = w.Gain2,
+            Charted = w.Charted, Offered = w.Offered, Bake = w.Bake, Static = w.Static, Format = w.Format,
+            Min = w.Bound.Min, Max = w.Bound.Max, Center = w.Bound.Center, Radius = w.Bound.Radius, Sig = w.Sig,
+        };
     }
 
     /// <summary>One past the highest seat ever handed out, and the range in seat <paramref name="index"/>, -1 for none.</summary>
-    internal static int HighForCheck { get { lock (_gate) return Math.Max(cxrs_arena_book_high(_book), 1); } }
+    internal static int HighForCheck => Math.Max(Now.High, 1);
     /// <inheritdoc cref="HighForCheck"/>
-    internal static int AtForCheck(int index) { lock (_gate) return index > 0 && Alive(index) ? index : -1; }
+    internal static int AtForCheck(int index) => cxrs_arena_at_seat(index);
     /// <summary>Bytes the host's copies take.</summary>
-    internal static long HostBytesForCheck
-    {
-        get
-        {
-            lock (_gate)
-            {
-                long b = (long)_idx.Mirror.Length * 2;
-                foreach (Section s in _sect) b += (long)s.Mirror.Length * 4;
-                return b;
-            }
-        }
-    }
+    internal static long HostBytesForCheck => Now.Host;
     internal static int IndexForCheck(int range) => range;
-    internal static uint GenForCheck(int range) { lock (_gate) return cxrs_arena_book_gen(_book, range); }
-    internal static int ParkedForCheck { get { lock (_gate) return cxrs_arena_book_flight_parked_len(_book); } }
+    internal static uint GenForCheck(int range)
+    {
+        Words w;
+        return cxrs_arena_words(range, &w) != 0 ? w.Gen : 0;
+    }
+    internal static int ParkedForCheck => Now.Parked;
 
     private static long[] Counts()
     {
-        lock (_gate)
-            return
-            [
-                _epoch, _live.ReclaimEpoch, _lod.Epoch, _lod.StaticEpoch, _acquired, _freed,
-                cxrs_arena_book_over_released(_book), cxrs_arena_book_collisions(_book), _heldPastEviction, _weldedFromParse, _noNormals, _unsharedBytes,
-                _offer.UnofferedCount, _dynUploads, _dynBytes, cxrs_arena_book_dyn_overflow(_book), _dynLedger.Stale,
-                .. Array.ConvertAll(_refusedBy[1..], n => (long)n),
-            ];
+        Sums s = Now;
+        return
+        [
+            Epoch, ReclaimEpoch, LodEpoch, StaticLodEpoch, s.Acquired, s.Freed,
+            s.OverReleased, s.Collisions, s.HeldPastEviction, s.Welded, s.NoNormals, s.Unshared,
+            _head->Unoffered, s.DynUploads, s.DynBytes, s.DynDropped, s.Rebuilt,
+            .. Native.Lent(s.Refused + 1, Refusals - 1).ToArray().Select(n => (long)n),
+        ];
     }
 
     /// <summary>A device that keeps what it is sent. Its clock counts submits; the script says when one goes out and

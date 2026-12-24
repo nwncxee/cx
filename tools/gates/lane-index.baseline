@@ -12,8 +12,6 @@
 4 managed/Alloy/Db/DbSelfCheck.cs
 15 managed/Alloy/Db/DrawRecipe.cs
 1 managed/Alloy/Db/HitTest.Fixture.cs
-2 managed/Alloy/Db/MeshArena.Dyn.cs
-14 managed/Alloy/Db/MeshArena.Host.cs
 2 managed/Alloy/Db/PartTree.cs
 7 managed/Alloy/Db/PltColors.cs
 4 managed/Alloy/Db/PltVerify.cs

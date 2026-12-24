@@ -1,5 +1,8 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
+using CX.Framework;
 using CX.Graphics.Rhi;
 using CX.Rhi;
 
@@ -7,62 +10,17 @@ namespace CX.Alloy.Db;
 
 public static unsafe partial class MeshArena
 {
-    /// <summary>The arena on Vulkan: one vertex buffer per format and the shared index buffer, filled from the
-    /// CPU mirrors span by dirty span. Replaced whole when the device is.</summary>
-    private sealed class VkArenaState
-    {
-        public Device? Dev;
-        public readonly BufferId[] Vbo = new BufferId[Formats];
-        /// <summary>Vertices each buffer has room for, and whether it has been filled at least once -- which
-        /// is the section's residency gate.</summary>
-        public readonly int[] Capacity = new int[Formats];
-        /// <inheritdoc cref="Capacity"/>
-        public readonly bool[] Filled = new bool[Formats];
-        public BufferId Ebo;
-        public int ICapacity;
-        public bool IFilled;
-        /// <summary>A grow was refused: the frame it is tried again, the old buffer drawing until then, and whether the
-        /// refusal has been said.</summary>
-        public long GrowAt;
-        public bool GrowSaid;
-    }
-
     /// <summary>The marker of the line that names a refused grow with its MiB, once.</summary>
     internal const string GrowRefusedTag = "[vram] arena grow refused";
 
-    /// <summary>A buffer of <paramref name="bytes"/> to replace <paramref name="old"/>, or null with <paramref name="old"/>
-    /// kept drawing: a refused grow says its MiB once and waits a period, so the meshes past the old end read zeros.</summary>
-    private static BufferId Grow(Device vk, VkArenaState v, BufferId old, long bytes, BufferUse use, string label)
-    {
-        if (!old.IsNull && vk.Frame < v.GrowAt) return default;
-        BufferId made = vk.Create(bytes, use, label);
-        if (made.IsNull)
-        {
-            v.GrowAt = vk.Frame + VkBackend.MoveBackPeriod;
-            if (!v.GrowSaid) _log?.Always($"MeshArena: {GrowRefusedTag}: the device REFUSED the grow of {label} to {bytes >> 20} MiB -- the meshes it holds "
-                                        + "keep drawing, and the ones past its end wait for room");
-            v.GrowSaid = true;
-            return default;
-        }
-        vk.Destroy(old);
-        return made;
-    }
-
-    private static VkArenaState _vk = new();
-
     /// <summary>Vulkan's vertex buffer for <paramref name="f"/>, null before its first pump.</summary>
-    internal static BufferId VkVbo(Fmt f) => _vk.Vbo[(int)f];
+    internal static BufferId VkVbo(Fmt f) => new(Volatile.Read(ref _head->Buffers[(int)f]));
 
     /// <summary>Vulkan's index buffer, shared by every format; null before its first pump.</summary>
-    internal static BufferId VkEbo => _vk.Ebo;
+    internal static BufferId VkEbo => new(Volatile.Read(ref _head->Buffers[Formats]));
 
-    /// <summary>The layout range <paramref name="range"/> lives in, from the published box rather than the range
-    /// table, so a caller inside a frame reads it without the lock. <see cref="Fmt.Static"/> for no such range.</summary>
-    internal static Fmt PubFormat(int range)
-    {
-        Pub?[] pub = _pub;
-        return (uint)range < (uint)pub.Length && pub[range] is { } r ? r.Format : Fmt.Static;
-    }
+    /// <summary><see cref="FormatOf"/>, for a caller inside a frame.</summary>
+    internal static Fmt PubFormat(int range) => FormatOf(range);
 
     /// <summary>The vertex layout of format <paramref name="f"/> as the arena's VAOs bind it. Every location any
     /// arena stage declares is fed in every format, because Vulkan has no constant attribute: a format without
@@ -89,143 +47,108 @@ public static unsafe partial class MeshArena
         ], StrideBytes(f), $"arena {f}");
     }
 
-    /// <summary>Bring Vulkan's copies up to the mirrors: every span a placement, a reused gap or a lost
-    /// context marked dirty -- a high-water mark would not do, since a mesh placed in a freed gap changes
-    /// bytes BELOW it -- or the whole mirror into a new buffer when it outgrew the old (which dies after the
-    /// frames in flight). Inside <see cref="Pump"/>, under the lock.</summary>
-    private static void PumpVk()
+    // ---------------------------------------------------------------- the frame edge
+
+    /// <summary>Collect the frame's frees and bring the device's copies up to the mirrors. Inside Alloy's
+    /// frame, once a frame before the batches are built.</summary>
+    internal static void Pump()
     {
-        if (Drawing() is { } vk) PumpVk(vk);
+        Device? on = Drawing();
+        DrainFrees(on);
+        PumpOn(on);
     }
 
-    /// <summary>A golden's pump onto its own device <paramref name="vk"/>, under the lock as the frame's is.</summary>
-    internal static void VkPumpForCheck(VkBackend vk) { lock (_gate) PumpVk(DeviceOf(vk)); }
+    /// <summary>Everything a store holds that the device does not, store by store, then the ranges whose vertices moved.
+    /// A buffer is made and destroyed between two calls, with the arena's lock let go: making one may evict textures and
+    /// run work that comes back to the arena.</summary>
+    private static void PumpOn(Device? on)
+    {
+        uint key = on?.Key ?? 0, work = cxrs_arena_pump(key);
+        if (on == null || work == 0) return;
+        _device.Pumped = on;
+        for (int s = 0; s <= Formats; s++)
+        {
+            if ((work & 1u << s) == 0) continue;
+            long bytes = cxrs_arena_grow(s, key, on.Frame);
+            if (bytes > 0) Grow(on, s, bytes);
+            cxrs_arena_send(s, key, &Upload);
+        }
+        if ((work & Moved) != 0) cxrs_arena_send_moved(key, &Upload);
+        cxrs_arena_settle();
+        _device.Pumped = null;
+    }
+
+    /// <summary>The bit of a pump's work for ranges whose vertices moved.</summary>
+    private const uint Moved = 1u << (Formats + 1);
+
+    /// <summary>A buffer of <paramref name="bytes"/> for store <paramref name="s"/>. A refused one leaves the old drawing and
+    /// waits a period, so the meshes past its end wait too; it says its MiB once.</summary>
+    private static void Grow(Device on, int s, long bytes)
+    {
+        string label = s < Formats ? $"arena {(Fmt)s} vertices" : "arena indices";
+        BufferId made = on.Create(bytes, s < Formats ? BufferUse.Vertex : BufferUse.Index, label);
+        Grown g;
+        cxrs_arena_grew(s, on.Key, made.Value, bytes, on.Frame + VkBackend.MoveBackPeriod, &g);
+        if (g.Say != 0) Log?.Always($"MeshArena: {GrowRefusedTag}: the device REFUSED the grow of {label} to {bytes >> 20} MiB -- the meshes it holds "
+                                  + "keep drawing, and the ones past its end wait for room");
+        if (g.Gone != 0) on.Destroy(new BufferId(g.Gone));
+    }
+
+    /// <summary>One upload of <see cref="PumpOn"/>, under the arena's lock: a copy into the device's staging memory.</summary>
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Upload(uint buffer, long offset, byte* bytes, long n)
+    {
+        try { return _device.Pumped is { } on && on.Upload(new BufferId(buffer), offset, Native.Lent(bytes, checked((int)n))) ? 1 : 0; }
+        catch (Exception e)
+        {
+            Log?.Info($"MeshArena: an upload of {n} bytes failed and is sent again -- {e.Message}");
+            return 0;
+        }
+    }
+
+    /// <summary>A golden's pump onto its own device <paramref name="vk"/>.</summary>
+    internal static void VkPumpForCheck(VkBackend vk) => PumpOn(DeviceOf(vk));
 
     /// <summary>A golden is done with its device: the arena holds no buffer of it.</summary>
-    internal static void VkForgetForCheck() { lock (_gate) VkForget(); }
+    internal static void VkForgetForCheck() => cxrs_arena_forget_device();
 
-    /// <summary>Send complete records to the existing linear buffer, splitting only at host page boundaries.</summary>
-    private static bool UploadPages<T>(Device vk, BufferId buffer, MirrorPages<T> mirror, int first, int count, int stride)
-        where T : unmanaged
+    // ---------------------------------------------------------------- frees, and what they wait for
+
+    /// <summary>Frees what nobody holds. A place waits for the submit that may still draw it, on the backend's own free
+    /// stamp; it goes back at once (-1) when no device holds the arena's buffers, so nothing of it was recorded.</summary>
+    private static void DrainFrees(Device? on)
     {
-        int left = count * stride;
-        while (left > 0)
+        while (Volatile.Read(ref _head->Pending) != 0)
         {
-            ReadOnlySpan<T> src = mirror.Segment(first, left);
-            if (!vk.Upload(buffer, (long)first * stride * sizeof(T), MemoryMarshal.AsBytes(src))) return false;
-            first += src.Length / stride;
-            left -= src.Length;
+            long stamp = on != null && Volatile.Read(ref _head->Device) == on.Key ? on.FreeStamp : -1;
+            int ask = cxrs_arena_drain(stamp);
+            if (ask == 0) return;
+            on!.WhenPassed(stamp, FlightPassed, ask);
         }
-        return true;
     }
 
-    /// <summary><see cref="PumpVk()"/> onto <paramref name="vk"/>.</summary>
-    private static void PumpVk(Device vk)
+    /// <summary>The backend's answer to an ask, made once: an ask allocates no delegate. Told it never ran, the device went
+    /// first and took the command buffers with it. On the device's thread, after a submit.</summary>
+    private static readonly Action<int, bool> FlightPassed = static (ask, ran) => cxrs_arena_passed(ask, ran ? 1 : 0);
+
+    /// <summary>Area/module transition edge: free what is let go and, when places wait on a submit, finish the GPU's flight so
+    /// departed meshes return to their virtual blocks BEFORE the next area's tiles or main-menu panels begin acquiring
+    /// ranges.</summary>
+    internal static void ReclaimAtEdge()
     {
-        if (_vk.Dev != vk)
+        Device? on = Drawing();
+        DrainFrees(on);
+        long released = cxrs_arena_edge(0);
+        if (released < 0)
         {
-            _vk = new VkArenaState { Dev = vk };
-            for (int f = 0; f < Formats; f++) _sect[f].Dirty.All(_sect[f].High);
-            _idx.Dirty.All(_idx.High);
+            if (on == null || Volatile.Read(ref _head->Device) != on.Key || !on.FinishInFlight()) return;
+            DrainFrees(on);
+            released = cxrs_arena_edge(1);
         }
-        VkArenaState v = _vk;
-        for (int f = 0; f < Formats; f++)
-        {
-            Section s = _sect[f];
-            int stride = StrideOf[f];
-            if (s.High == 0) continue;
-            if (v.Vbo[f].IsNull || v.Capacity[f] < s.High)
-            {
-                BufferId made = Grow(vk, v, v.Vbo[f], (long)s.Mirror.Reserved * 4, BufferUse.Vertex, $"arena {(Fmt)f} vertices");
-                if (made.IsNull && v.Vbo[f].IsNull) continue;
-                if (!made.IsNull)
-                {
-                    v.Vbo[f] = made;
-                    v.Capacity[f] = s.Mirror.Reserved / stride;
-                    v.Filled[f] = false;
-                    s.Dirty.All(s.High);   // a new buffer holds nothing of the old one
-                }
-            }
-            int unsent = 0;
-            for (int k = 0; k < s.Dirty.Count; k++)
-            {
-                (int from, int to) = s.Dirty.At(k);
-                if (to > v.Capacity[f]) to = v.Capacity[f];
-                if (to <= from) continue;
-                if (UploadPages(vk, v.Vbo[f], s.Mirror, from, to - from, stride))
-                    v.Filled[f] = true;
-                else s.Dirty.Keep(unsent++, k);
-            }
-            s.Dirty.Cut(unsent);
-        }
-        if (_idx.High == 0) return;
-        if (v.Ebo.IsNull || v.ICapacity < _idx.High)
-        {
-            BufferId made = Grow(vk, v, v.Ebo, (long)_idx.Mirror.Reserved * 2, BufferUse.Index, "arena indices");
-            if (made.IsNull && v.Ebo.IsNull) return;
-            if (!made.IsNull)
-            {
-                v.Ebo = made;
-                v.ICapacity = _idx.Mirror.Reserved;
-                v.IFilled = false;
-                _idx.Dirty.All(_idx.High);
-            }
-        }
-        int unsentIdx = 0;
-        for (int k = 0; k < _idx.Dirty.Count; k++)
-        {
-            (int from, int to) = _idx.Dirty.At(k);
-            if (to > v.ICapacity) to = v.ICapacity;
-            if (to <= from) continue;
-            if (UploadPages(vk, v.Ebo, _idx.Mirror, from, to - from, 1))
-                v.IFilled = true;
-            else _idx.Dirty.Keep(unsentIdx++, k);
-        }
-        _idx.Dirty.Cut(unsentIdx);
+        if (released > 0) Log?.Info($"MeshArena: [mirror-trim] released_bytes={released}");
     }
 
-    /// <summary>A dynamic range's moved vertices into Vulkan's copy (<see cref="DynUpload"/>); false when the
-    /// range's section has not reached the device yet, whose own upload carries the bytes anyway.</summary>
-    private static bool DynUploadVk(in Range rr, int stride)
-    {
-        VkArenaState v = _vk;
-        int f = (int)rr.Format;
-        if (v.Dev == null || v.Vbo[f].IsNull || !v.Filled[f] || v.Capacity[f] < rr.Base + rr.NV) return false;
-        if (UploadPages(v.Dev, v.Vbo[f], _sect[f].Mirror, rr.Base, rr.NV, stride)) return true;
-        _sect[f].Dirty.Add(rr.Base, rr.Base + rr.NV);
-        return false;
-    }
-
-    /// <summary>What a freed place must outlive, on the backend's own free stamp -- the same one it defers its
-    /// object frees on. -1 when nothing can be drawing those bytes: no Vulkan device, or not the one the
-    /// arena's buffers live on, so nothing of the arena has been recorded against it.</summary>
-    private static long VkFlightStamp()
-        => Drawing() is { } vk && _vk.Dev == vk ? vk.FreeStamp : -1;
-
-    /// <summary><see cref="OnFlightPassed"/>, made once: an ask allocates no delegate.</summary>
-    private static readonly Action<int, bool> FlightPassed = OnFlightPassed;
-
-    /// <summary>Ask the arena's device to say when <paramref name="stamp"/> has passed, as ask <paramref name="gen"/>.
-    /// A stamp is only ever taken off that device (<see cref="VkFlightStamp"/>).</summary>
-    private static void VkAskPassed(long stamp, int gen)
-    {
-        if (_vk.Dev is { } vk) vk.WhenPassed(stamp, FlightPassed, gen);
-    }
-
-    /// <summary>Finish in-flight GPU work on the arena's device so parked virtual placements return immediately
-    /// at an area or module transition. Must be called outside <see cref="_gate"/>.</summary>
-    private static bool VkFinishInFlight()
-        => Drawing() is { } vk && _vk.Dev == vk && vk.FinishInFlight();
-
-    /// <summary>The device is gone: drop every buffer id with it, so no reader short-circuits on a name that
-    /// died and nothing is destroyed through a dead device. Under <see cref="_gate"/>.</summary>
-    private static void VkForget() => _vk = new VkArenaState();
-
-    /// <summary>Is a format's geometry on the device? True once its vertex buffer and the shared index buffer
-    /// both hold an upload, so every reader's "uploaded yet" gate reads the same.</summary>
-    private static bool VkResident(Fmt f)
-    {
-        VkArenaState v = _vk;
-        return !v.Vbo[(int)f].IsNull && v.Filled[(int)f] && !v.Ebo.IsNull && v.IFilled;
-    }
+    /// <summary>The device is gone: forget every buffer, never delete. What is placed stands and the mirrors still hold the
+    /// bytes, so everything goes back up at the next <see cref="Pump"/>.</summary>
+    internal static void ContextLost() => cxrs_arena_lost();
 }
