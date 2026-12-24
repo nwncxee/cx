@@ -199,6 +199,8 @@ internal static unsafe class SceneSlots
         public readonly int[] Next = new int[SceneDb.MaxCameras];
         public readonly DbId[] Id = new DbId[SceneDb.MaxCameras];
         public long DirtyMark = -1;
+        /// <summary>One past the highest scene a head was filed under since the last rebuild began.</summary>
+        public int Scenes;
         public int High = -1, Live = -1, Stamp, SeenStamp = -1;
     }
     private static readonly SceneCamIndexState _camIdx = new();
@@ -212,8 +214,10 @@ internal static unsafe class SceneSlots
         SceneCamIndexState st = _camIdx;
         if (st.SeenStamp == st.Stamp && st.DirtyMark == cams.DirtyMark && st.High == cams.High && st.Live == cams.Live)
             return;
-        Array.Clear(st.Head);
-        Array.Clear(st.Next);
+        // only what a scene can have been filed under, now or at the last rebuild: this runs every frame
+        int scenes = SceneDb.Scenes.High;
+        Array.Clear(st.Head, 0, Math.Max(scenes, st.Scenes));
+        st.Scenes = scenes;
         int high = Math.Min(cams.High, st.Next.Length);
         // Reverse insert yields ascending camera-index traversal so lastCam matches the full scan.
         for (int c = high - 1; c >= 1; c--)

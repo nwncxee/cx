@@ -287,9 +287,9 @@ public static unsafe class DbScene
 
     private static bool NameTaken(string n)
     {
-        for (int i = 0; i < SceneDb.MaxScenes; i++)
+        for (int i = 0; i < SceneDb.Scenes.High; i++)
             if (SceneDb.Scenes.LiveAt(i) && string.Equals(SceneDb.SceneName[i], n, StringComparison.OrdinalIgnoreCase)) return true;
-        for (int i = 0; i < SceneDb.MaxCameras; i++)
+        for (int i = 0; i < SceneDb.Cameras.High; i++)
             if (SceneDb.Cameras.LiveAt(i) && string.Equals(SceneDb.CamName[i], n, StringComparison.OrdinalIgnoreCase)) return true;
         return false;
     }
@@ -308,7 +308,7 @@ public static unsafe class DbScene
              && string.Equals(ObjectBridge.ObjectName(o), name, StringComparison.OrdinalIgnoreCase))
                 return o;
         }
-        for (int c = 0; c < SceneDb.MaxCameras; c++)
+        for (int c = 0; c < SceneDb.Cameras.High; c++)
             if (SceneDb.Cameras.LiveAt(c) && SceneDb.CamScene[c].Value == scene.Value
              && string.Equals(SceneDb.CamName[c], name, StringComparison.OrdinalIgnoreCase))
                 return SceneDb.CamObj[c];
@@ -339,7 +339,7 @@ public static unsafe class DbScene
         if (!SceneDb.Objects.Valid(obj)) return;
         Leave(SceneDb.ObjScene[obj.Index], obj);
         // A scene may highlight an object that is not its member, and that list is not the leave's.
-        for (int s = 0; s < SceneDb.MaxScenes; s++)
+        for (int s = 0; s < SceneDb.Scenes.High; s++)
             if (SceneDb.SceneHighlights[s]?.Remove(obj) == true) SceneDb.TouchScene(SceneDb.Scenes.IdAt(s), Dirty.Material);
     }
 

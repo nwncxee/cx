@@ -71,7 +71,7 @@ internal static unsafe partial class SceneFns
     {
         if (name == null) return 0;
         string n = Marshal.PtrToStringUTF8((IntPtr)name) ?? "";
-        for (int i = 0; i < SceneDb.MaxScenes; i++)
+        for (int i = 0; i < SceneDb.Scenes.High; i++)
         {
             if (!SceneDb.Scenes.LiveAt(i)) continue;
             if (!string.Equals(SceneDb.SceneName[i], n, StringComparison.OrdinalIgnoreCase)) continue;

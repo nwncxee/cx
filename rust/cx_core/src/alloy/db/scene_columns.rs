@@ -1,8 +1,9 @@
 //! The columns of the scene database: one declared list of every plain column its six tables have. A column is one
 //! allocation for all the rows its table can hold (`cx_host::services::alloy::scene` makes them), lent to C# by name.
 
-/// Rows a table holds, by [`SceneTable`].
-pub const SCENE_ROWS: [usize; 6] = [256, 1 << 16, 1 << 19, 512, 1 << 14, 1 << 14];
+/// Rows a table holds, by [`SceneTable`]. A row serves 4,096 tenants, one fewer in a run, so a table this many times as large is what a
+/// session can make of its record: 16 million scenes or cameras, 67 million tiles or lights, 268 million objects.
+pub const SCENE_ROWS: [usize; 6] = [1 << 12, 1 << 16, 1 << 19, 1 << 12, 1 << 14, 1 << 14];
 
 /// The six tables, in the order C# numbers them (`SceneTable` in `managed/Framework/RustHost.Scene.cs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

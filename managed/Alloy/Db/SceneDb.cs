@@ -103,8 +103,10 @@ public enum SeamFlag : uint
 public static partial class SceneDb
 {
     /// <summary>Records held at once. Objects: every creature, placeable, item, door, VFX, GUI control and text
-    /// across every live scene (the heaviest measured area ~3k gobs, GUI ~2k). Parts: the instance trees.</summary>
-    public const int MaxScenes = 256, MaxObjects = 1 << 16, MaxParts = 1 << 19, MaxCameras = 512;
+    /// across every live scene (the heaviest measured area ~3k gobs, GUI ~2k). Parts: the instance trees. Scenes and
+    /// cameras: a few hundred live at most, but a row is given up after its 4,096th tenant, so the room is what a session
+    /// can make: 16 million of each. Walk one to its <see cref="DbTable.High"/>, never to its capacity.</summary>
+    public const int MaxScenes = 1 << 12, MaxObjects = 1 << 16, MaxParts = 1 << 19, MaxCameras = 1 << 12;
 
     public static readonly DbTable Scenes = new(SceneTable.Scenes, MaxScenes);
     public static readonly DbTable Objects = new(SceneTable.Objects, MaxObjects);

@@ -10,7 +10,7 @@ use vstd::prelude::*;
 
 /// `SceneDb.MaxScenes`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const SCENE_MAX_SCENES: usize = 256;
+pub const SCENE_MAX_SCENES: usize = 4_096;
 
 /// `SceneDb.MaxObjects`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -22,7 +22,7 @@ pub const SCENE_MAX_PARTS: usize = 524_288;
 
 /// `SceneDb.MaxCameras`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const SCENE_MAX_CAMERAS: usize = 512;
+pub const SCENE_MAX_CAMERAS: usize = 4_096;
 
 /// `Dirty` bitflags (`managed/Alloy/Db/SceneDb.cs`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
