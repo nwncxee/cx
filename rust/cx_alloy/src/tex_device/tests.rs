@@ -315,6 +315,82 @@ fn a_device_that_is_gone_is_asked_nothing() {
     });
 }
 
+/// What was asked of C#, in order.
+#[derive(Default)]
+struct Heard(RefCell<Vec<String>>);
+
+impl Heard {
+    fn note(&self, what: &str) {
+        unlocked();
+        self.0.borrow_mut().push(what.into());
+    }
+    fn take(&self) -> Vec<String> {
+        core::mem::take(&mut self.0.borrow_mut())
+    }
+}
+
+impl Host for Heard {
+    fn hold(&self) {
+        self.note("hold");
+        table::vk_mark_held(1, i64::MAX);
+    }
+    fn seated(&self) {
+        self.note("seated");
+    }
+    fn refused_for_room(&self, bytes: i64) {
+        self.note(&format!("no room for {bytes}"));
+    }
+    fn may_submit(&self, list: &str) -> bool {
+        self.note(list);
+        true
+    }
+    fn landed(&self) {
+        self.note("landed");
+    }
+    fn say(&self, line: &str, refused: bool) {
+        self.note(&format!("{refused}: {}", line.split_once(':').unwrap().1));
+    }
+}
+
+#[test]
+fn what_only_c_sharp_knows_is_asked_there() {
+    let dev = Fake::new(6, 512);
+    let heard = Heard::default();
+    on(&dev, || {
+        make(&dev, &ask(1, Format::R8, 16, 1));
+        make(&dev, &ask(2, Format::R8, 16, 1));
+        assert_eq!(heard.take(), [""; 0]);
+        dev.c.borrow_mut().frame += 9;
+        create(&dev, &heard, &ask(3, Format::R8, 16, 1));
+        assert_eq!(heard.take(), ["hold", "evict textures", "landed", "landed"]);
+        assert!(table::vk_resident(1) && !table::vk_resident(2), "one a record holds stays, though drawn longer ago");
+        table::vk_mark_held(3, i64::MAX);
+        let line = "false:  [vram] texture waits for room: tex a needs 0 MiB of device memory and none is free \
+                    -- it draws as the stand-in until there is room";
+        create(&dev, &heard, &ask(4, Format::R8, 16, 1));
+        assert_eq!(heard.take(), ["hold", "no room for 256", line]);
+        create(&dev, &heard, &ask(5, Format::R8, 16, 1));
+        assert_eq!(heard.take(), ["hold", "no room for 256"], "one line a label");
+        frame_end(&dev, &heard);
+        forget(&dev, 3);
+        table::vk_mark_drawn(2, true, dev.frame());
+        frame_end(&dev, &heard);
+        frame_end(&dev, &heard);
+        assert_eq!(heard.take(), ["seated"]);
+        create(&dev, &heard, &ask(6, Format::R8, 0, 1));
+        assert_eq!(heard.take(), ["true:  REFUSED tex a: invalid dimensions 0x0 mips=1 -- the texture draws as the stand-in on Vulkan"]);
+        [1, 2, 4, 5].into_iter().for_each(|gl| forget(&dev, gl));
+    });
+}
+
+#[test]
+fn a_sampler_is_kept_in_the_tables_words() {
+    let clamp = SamplerDescFfi { wrap: 1, mag: 0, mip: 1, aniso: 4.0, ..SMOOTH };
+    let p = sampler_pod(&clamp);
+    assert_eq!((p.min, p.mag, p.mip, p.wrap_s, p.wrap_t, p.aniso), (1, 0, 1, 1, 0, 4.0));
+    assert_eq!(sampler_pod(&SamplerDescFfi { wrap_t: 1, ..clamp }).wrap_t, 1);
+}
+
 #[test]
 fn a_size_is_said_to_one_place() {
     let said = |b: i64| String::from(waits_line("x", b).split_once("needs ").unwrap().1.split_once(" MiB").unwrap().0);
