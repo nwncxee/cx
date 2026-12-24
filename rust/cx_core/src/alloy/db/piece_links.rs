@@ -344,7 +344,8 @@ mod tests {
             (seed >> 20) as u32 % n
         };
         let (mut made, mut refused) = (0, 0);
-        for _ in 0..if cfg!(miri) { 2_000 } else { 80_000 } {
+        let (steps, enough) = if cfg!(miri) { (100, 10) } else { (80_000, 10_000) };
+        for _ in 0..steps {
             let mut on = Links { rows: &mut r, counts: &mut counts };
             let mut some = || 1 + roll(n - 1);
             let (p, c) = (some(), some());
@@ -391,7 +392,7 @@ mod tests {
                 assert_eq!(on.owner_of(x), owner(&lists, x).unwrap_or(0));
             }
         }
-        assert!(made > 100 && refused > 100, "{made} made, {refused} refused");
+        assert!(made > enough && refused > enough, "{made} made, {refused} refused");
         assert_eq!((counts.capped, counts.rings), (0, 0));
     }
 }

@@ -245,3 +245,40 @@ pub unsafe extern "C" fn cxrs_scene_audited(k: i32, column: *mut i32) -> i32 {
     unsafe { column.write(at as i32) };
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_is_read_in_place_and_takes_any_index() {
+        // SAFETY: one thread, a table of its own, dropped last; the view is read between the calls.
+        unsafe {
+            let mut view = core::mem::MaybeUninit::<TableView>::uninit();
+            let t = cxrs_scene_table_loose(64, view.as_mut_ptr());
+            let v = view.assume_init();
+            let id = cxrs_scene_alloc(t);
+            assert_eq!((id, (*v.head).live, (*v.head).cap), (1, 1, 64));
+            assert_eq!(cxrs_scene_alloc_run(t, 3), 2);
+            assert_eq!([0, -1, 65].map(|n| cxrs_scene_alloc_run(t, n)), [0; 3]);
+            assert_eq!(((*v.head).held, (*v.head).dirty_n, *v.dirty_list.add(3)), (4, 4, 4));
+            cxrs_scene_mark(t, 2, 8);
+            cxrs_scene_mark(t, -1, 8);
+            cxrs_scene_mark(t, 64, 8);
+            cxrs_scene_seed(t, -1);
+            cxrs_scene_empty(t, 64);
+            assert_eq!((*v.dirty.add(2), (*v.head).refused_marks), (128 | 8, 2));
+            cxrs_scene_take_dirty(t);
+            let had = cxrs_scene_set_aside(t);
+            assert_eq!(((*v.head).live, *v.slot_gen.add(2)), (0, 0));
+            cxrs_scene_put_back(t, had);
+            assert_eq!([2, 2, -1, 1].map(|first| cxrs_scene_free_run(t, first)), [1, 0, 0, 0]);
+            assert_eq!([id, id, 0].map(|id| cxrs_scene_free(t, id)), [1, 0, 0]);
+            cxrs_scene_trim(t);
+            assert_eq!(((*v.head).live, (*v.head).high, (*v.head).refused_frees), (0, 2, 4));
+            cxrs_scene_table_drop(t);
+            // the six make every column, 240 MB that Miri would keep a shadow of
+            assert!(cfg!(miri) || [6, -1].iter().all(|&k| cxrs_scene_table(k, view.as_mut_ptr()).is_null()));
+        }
+    }
+}

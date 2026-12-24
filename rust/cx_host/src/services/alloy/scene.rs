@@ -111,6 +111,22 @@ mod tests {
     }
 
     #[test]
+    fn a_column_is_whole_and_starts_on_a_cache_line() {
+        for (bytes, per_row, made) in [(4, 8, u32::MAX), (60, 1, 0), (1, 1, 0)] {
+            let c = Column { bytes, per_row, made, table: SceneTable::Scenes, ..COLUMNS[0] };
+            let at = make(&c);
+            assert_eq!(at as usize % COLUMN_ALIGN, 0);
+            let size = 256 * bytes * per_row;
+            // SAFETY: the whole of a column just made.
+            let all = unsafe { core::slice::from_raw_parts(at, size) }.to_vec();
+            // SAFETY: nothing else holds it, and this is the layout it was made with.
+            unsafe { alloc::alloc::dealloc(at, Layout::from_size_align(size, COLUMN_ALIGN).unwrap()) };
+            assert!(all.iter().all(|b| *b == made as u8));
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "240 MB of columns, three million words written")]
     fn a_column_is_made_with_its_word_and_does_not_move() {
         let (slot, c) = at("PartSlot");
         // SAFETY: the last element of a column the test only reads.
