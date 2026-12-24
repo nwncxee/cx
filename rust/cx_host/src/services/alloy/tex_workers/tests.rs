@@ -23,11 +23,16 @@ struct SeenState {
 
 static SEEN: SeenState = SeenState { turn: Mutex::new(()), slow: AtomicBool::new(false), held: AtomicI32::new(0), roomy: AtomicU32::new(0), ran: NONE, let_go: NONE, late: NONE };
 
+std::thread_local! {
+    /// Set on a test's own thread, which no job holds up.
+    static GAME: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
 extern "C" fn run(ticket: *mut Ticket) {
     SEEN.held.fetch_add(1, Ordering::SeqCst);
     #[cfg(all(not(miri), target_os = "linux"))]
     SEEN.roomy.fetch_add(u32::from(std::thread::available_parallelism().unwrap().get() > 1), Ordering::SeqCst);
-    while SEEN.slow.load(Ordering::SeqCst) {
+    while SEEN.slow.load(Ordering::SeqCst) && !GAME.get() {
         std::thread::yield_now();
     }
     // SAFETY: the worker's own ticket.
@@ -123,12 +128,13 @@ fn no_job_is_lost_or_done_twice_whatever_happens_to_the_device() {
         });
         stop.store(true, Ordering::SeqCst);
     });
-    // What a worker held at the last look comes back a moment later.
+    // What a worker held at the last look comes back a moment later; of a lost device's nothing but that says it is out.
     until(|| {
         for j in drain() {
             SEEN.late[j as usize].fetch_add(1, Ordering::SeqCst);
         }
-        gate().work.in_flight() == 0
+        let seen = |(k, n): (usize, &u32)| n + SEEN.let_go[k].load(Ordering::SeqCst) + SEEN.late[k].load(Ordering::SeqCst) > 0;
+        gate().work.in_flight() == 0 && out.iter().enumerate().all(seen)
     });
     for (k, n) in out.iter().enumerate() {
         let once = n + SEEN.let_go[k].load(Ordering::SeqCst) + SEEN.late[k].swap(0, Ordering::SeqCst);
@@ -162,11 +168,12 @@ fn a_stuck_worker_holds_nobody_up() {
 #[test]
 fn the_game_helps_where_there_is_no_worker() {
     let _turn = fresh();
-    // Every real worker is asleep, and nothing below wakes one.
-    until(|| {
-        let g = gate();
-        g.asleep.count_ones() as usize == g.threads
-    });
+    // Every real worker is stuck in a job. One that only sleeps may have a wake of an earlier test left, and be first.
+    let real = gate().threads;
+    GAME.set(true);
+    SEEN.slow.store(true, Ordering::SeqCst);
+    (0..real).for_each(|k| offer(job(10 + k, Lane::Full), false));
+    until(|| SEEN.held.load(Ordering::SeqCst) == real as i32);
     by_hand(true);
     gate().work.offer(job(1, Lane::Fast));
     assert!(!step());
@@ -177,7 +184,8 @@ fn the_game_helps_where_there_is_no_worker() {
     assert_eq!(drain(), [1], "the drain that finds nobody at work does the job, and takes it");
     assert_eq!(SEEN.ran[1].load(Ordering::SeqCst), 1);
     gate().threads = threads;
-    by_hand(false);
+    SEEN.slow.store(false, Ordering::SeqCst);
+    until(|| drain().is_empty() && gate().work.in_flight() == 0);
 }
 
 /// A job queued between a worker's last job and its wait is not slept on: whoever offered it saw nobody waiting to wake.
@@ -207,9 +215,9 @@ fn an_offer_says_whether_a_loading_screen_is_up() {
     offer(job(2, Lane::Full), true);
     until(|| {
         step();
-        SEEN.ran[2].load(Ordering::SeqCst) == 1
+        // A worker may be at the first still when the second is done.
+        [1, 2].iter().all(|k: &usize| SEEN.ran[*k].load(Ordering::SeqCst) == 1)
     });
-    assert_eq!(SEEN.ran[1].load(Ordering::SeqCst), 1);
     until(|| drain().is_empty() && gate().work.in_flight() == 0);
 }
 
