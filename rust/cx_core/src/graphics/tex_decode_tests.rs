@@ -133,12 +133,13 @@ fn a_line_is_cut_at_the_end_of_a_character() {
 /// Whatever the bytes are, a decode ends in a picture whose parts agree or in a reason. `TEX_DECODE_CASES` runs more of them.
 #[test]
 fn no_file_is_read_or_written_past_its_end() {
-    let mut x = 0x9E37_79B9u32;
+    // Sixty-four bits: a long run draws more numbers than thirty-two have before they come round again.
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
     let mut next = |n: usize| {
         x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        (x >> 3) as usize % n
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 11) as usize % n
     };
     let asked = std::env::var("TEX_DECODE_CASES").ok().and_then(|n| n.parse::<u64>().ok());
     let cases = asked.unwrap_or(if cfg!(miri) { 24 } else { 6000 });
