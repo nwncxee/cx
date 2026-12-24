@@ -281,6 +281,7 @@ fn a_readback_shares_the_heap_when_no_cpu_visible_memory_is_elsewhere() {
     assert!(vk_host_shares_device(&[(GPU | CPU, 0)], &[LOCAL]), "one heap, all of it visible");
     assert!(vk_host_shares_device(&[(GPU, 0), (GPU | CPU, 0)], &[LOCAL]), "one heap with a type only the GPU sees");
     assert!(vk_host_shares_device(&[(GPU, 0), (CPU, 0)], &[LOCAL]), "the heap counts, not the type's own flag");
+    assert!(vk_host_shares_device(&[(GPU | CPU, 0), (0, 1)], &[LOCAL, 0]), "memory elsewhere that the CPU cannot see holds no readback");
     assert!(!vk_host_shares_device(&[(GPU, 0), (CPU, 1)], &[LOCAL, 0]), "a card with system RAM beside it");
     assert!(!vk_host_shares_device(&[(GPU | CPU, 0), (CPU, 1)], &[LOCAL, 0]), "a card whose own memory is all visible");
     assert!(!vk_host_shares_device(&[(CPU, 1)], &[LOCAL]), "a heap the device does not list is not its own");
