@@ -5,8 +5,9 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicI64, Ordering};
 
 use alloc::vec::Vec;
+use cx_core::formats::budget::Budget;
 use cx_core::formats::mdl::tangents::{tangents, Source};
-use cx_core::formats::mdl::{pack, parse, Host, Model, Stop, Tally};
+use cx_core::formats::mdl::{budget, pack, parse, Host, Model, Stop, Tally};
 use cx_core::formats::mdl_binary::engine_controller_id;
 
 use crate::bytes_from_raw;
@@ -30,13 +31,12 @@ fn go_on(answer: i32) -> Result<(), Stop> {
 }
 
 impl Host for Caller {
-    fn named(&mut self, model: &Model) -> Result<(), Stop> {
+    fn named(&mut self, model: &Model, b: &Budget) -> Result<(), Stop> {
         let Some(named) = self.named else { return Ok(()) };
         let mut names = Vec::new();
-        for name in model.materials() {
-            names.try_reserve(4 + name.len()).map_err(|_| Stop::NoRoom)?;
-            names.extend_from_slice(&(name.len() as u32).to_le_bytes());
-            names.extend_from_slice(name);
+        for name in model.materials(b)? {
+            b.append(&mut names, &(name.len() as u32).to_le_bytes())?;
+            b.append(&mut names, name)?;
         }
         go_on(unsafe { named(self.ctx, names.as_ptr(), names.len()) })
     }
@@ -74,8 +74,9 @@ pub unsafe extern "C" fn cxrs_mdl_parse(
     ctx: *mut c_void,
     out_len: *mut usize,
 ) -> *mut u8 {
-    let (model, tally) = parse(unsafe { bytes_from_raw(data, len) }, &mut Caller { ctx, named, hint });
-    unsafe { give(pack::pack(model, tally, len), out_len) }
+    let b = budget(len);
+    let (model, tally) = parse(unsafe { bytes_from_raw(data, len) }, &mut Caller { ctx, named, hint }, &b);
+    unsafe { give(pack::pack(model, tally, &b), out_len) }
 }
 
 /// The tangents of a mesh as a block, for one whose material came late.
@@ -104,9 +105,10 @@ pub unsafe extern "C" fn cxrs_mdl_tangents(
             one_side: one_side != 0,
         }
     };
-    let mut tally = Tally::default();
-    let answer = tangents(source, &mut tally);
-    unsafe { give(pack::pack_tangents(answer, tally), out_len) }
+    // a mesh of a model that was accepted, and one pass over it
+    let (mut tally, b) = (Tally::default(), Budget::endless());
+    let answer = tangents(source, &mut tally, &b);
+    unsafe { give(pack::pack_tangents(answer, tally, &b), out_len) }
 }
 
 unsafe fn many<'a, T>(at: *const T, n: usize) -> &'a [T] {

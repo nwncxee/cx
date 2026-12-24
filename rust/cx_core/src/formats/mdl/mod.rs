@@ -9,6 +9,7 @@ mod ascii_tree;
 mod binary;
 mod binary_payload;
 mod lex;
+mod list;
 pub mod pack;
 mod plain;
 mod post;
@@ -19,16 +20,19 @@ mod weld;
 
 use alloc::boxed::Box;
 use alloc::string::String;
-use alloc::vec::Vec;
+
+use super::budget::{Budget, Short};
+use list::List;
 
 /// The largest file accepted.
 pub const MAX_MODEL_BYTES: usize = 256 * 1024 * 1024;
 
-/// Decoded bytes one parse may build per input byte. A real model expands by a small factor; a hostile one, every node
-/// aiming at one shared vertex pool or thousands of frames over thousands of faces, by orders of magnitude.
+/// Bytes one parse may ask for per input byte, all it ever asks for taken together. A real model takes nine at most; a
+/// hostile one, every node aiming at one shared vertex pool or thousands of frames over thousands of faces, takes more
+/// by orders of magnitude.
 const DECODE_BYTES_PER_INPUT_BYTE: u64 = 32;
 
-/// The decode budget's floor, so a small model is never refused for being small.
+/// The floor of that, so a small model is never refused for being small.
 const DECODE_BYTES_FLOOR: u64 = 256 << 20;
 
 /// Steps the searches of one parse may take per input byte, and their floor. Each looks through the faces at a vertex,
@@ -115,23 +119,23 @@ pub struct Model {
     pub content_hash: u64,
     pub refusals: i32,
     pub refusal_note: String,
-    pub nodes: Vec<Node>,
-    pub anims: Vec<Anim>,
+    pub nodes: List<Node>,
+    pub anims: List<Anim>,
     /// The keys of every track, for a model has tens of thousands: a [`Track`] says which are its own.
-    pub floats: Vec<f32>,
+    pub floats: List<f32>,
 }
 
 impl Model {
     /// The material each node names, in node order: a mesh's `materialname` or first texture, an emitter's texture.
-    pub fn materials(&self) -> impl Iterator<Item = &[u8]> {
-        self.nodes
-            .iter()
+    pub fn materials(&self, b: &Budget) -> Result<impl Iterator<Item = &[u8]>, Stop> {
+        let named = self.nodes.all(b)?.iter()
             .filter_map(|n| match (&n.mesh, &n.emitter) {
                 (Some(m), _) => Some(m.material_or_texture()),
                 (None, Some(e)) => Some(&*e.texture),
                 (None, None) => None,
             })
-            .filter(|name| !name.is_empty())
+            .filter(|name| !name.is_empty());
+        Ok(named)
     }
 }
 
@@ -144,17 +148,17 @@ pub struct Node {
     pub file_index: i32,
     pub content_flags: u32,
     pub inherit_color: bool,
-    pub children: Vec<i32>,
+    pub children: List<i32>,
     pub position: Vec3,
     pub orientation: Vec4,
     pub scale: f32,
-    pub tracks: Vec<Track>,
+    pub tracks: List<Track>,
     pub mesh: Option<Box<Mesh>>,
     pub skin: Option<Box<Skin>>,
     pub dangly: Option<Box<Dangly>>,
     pub anim_mesh: Option<Box<AnimMesh>>,
     /// A walkmesh's tree, pre-order.
-    pub aabb: Option<Vec<AabbNode>>,
+    pub aabb: Option<List<AabbNode>>,
     pub light: Option<Box<Light>>,
     pub emitter: Option<Box<Emitter>>,
     pub reference: Option<Box<Reference>>,
@@ -170,11 +174,11 @@ impl Default for Node {
             file_index: 0,
             content_flags: 0,
             inherit_color: false,
-            children: Vec::new(),
+            children: List::default(),
             position: [0.0; 3],
             orientation: [0.0, 0.0, 0.0, 1.0],
             scale: 1.0,
-            tracks: Vec::new(),
+            tracks: List::default(),
             mesh: None,
             skin: None,
             dangly: None,
@@ -189,17 +193,26 @@ impl Default for Node {
 
 impl Node {
     /// The rest pose the scene reads: key 0 of the first position, orientation and scale track.
-    fn rest_pose(&mut self, floats: &[f32]) {
-        let first = |id: i32| self.tracks.iter().find(|t| t.id == id).map(|t| t.values(floats));
-        if let Some(&[x, y, z, ..]) = first(ctl::POSITION) {
+    fn rest_pose(&mut self, floats: &List<f32>, b: &Budget) -> Result<(), Stop> {
+        let (mut position, mut orientation, mut scale) = (None, None, None);
+        for t in self.tracks.all(b)? {
+            match t.id {
+                ctl::POSITION => _ = position.get_or_insert(t),
+                ctl::ORIENTATION => _ = orientation.get_or_insert(t),
+                ctl::SCALE => _ = scale.get_or_insert(t),
+                _ => {}
+            }
+        }
+        if let Some([x, y, z]) = position.and_then(|t| t.key0(floats)) {
             self.position = [x, y, z];
         }
-        if let Some(&[x, y, z, w, ..]) = first(ctl::ORIENTATION) {
+        if let Some([x, y, z, w]) = orientation.and_then(|t| t.key0(floats)) {
             self.orientation = [x, y, z, w];
         }
-        if let Some(&[s, ..]) = first(ctl::SCALE) {
+        if let Some([s]) = scale.and_then(|t| t.key0(floats)) {
             self.scale = s;
         }
+        Ok(())
     }
 }
 
@@ -217,24 +230,33 @@ pub struct Track {
 }
 
 impl Track {
-    pub fn times<'f>(&self, floats: &'f [f32]) -> &'f [f32] {
-        floats.get(self.at..).and_then(|f| f.get(..self.keys)).unwrap_or_default()
+    pub fn times<'f>(&self, floats: &'f List<f32>, b: &Budget) -> Result<&'f [f32], Stop> {
+        floats.run(self.at, self.keys, b)
     }
 
-    pub fn values<'f>(&self, floats: &'f [f32]) -> &'f [f32] {
-        floats.get(self.at + self.keys..).and_then(|f| f.get(..self.values)).unwrap_or_default()
+    pub fn values<'f>(&self, floats: &'f List<f32>, b: &Budget) -> Result<&'f [f32], Stop> {
+        floats.run(self.at + self.keys, self.values, b)
+    }
+
+    /// Its first `N` values, where it has as many.
+    fn key0<const N: usize>(&self, floats: &List<f32>) -> Option<[f32; N]> {
+        let mut key = [0.0; N];
+        for (i, v) in key.iter_mut().enumerate() {
+            *v = *floats.get(self.at + self.keys + i).filter(|_| i < self.values)?;
+        }
+        Some(key)
     }
 }
 
 #[derive(Debug)]
 pub struct Mesh {
-    pub positions: Vec<Vec3>,
-    pub normals: Vec<Vec3>,
-    pub tangents: Vec<Vec4>,
-    pub uv: [Vec<Vec2>; 4],
-    pub colors: Vec<u32>,
-    pub indices: Vec<u32>,
-    pub faces: Vec<Face>,
+    pub positions: List<Vec3>,
+    pub normals: List<Vec3>,
+    pub tangents: List<Vec4>,
+    pub uv: [List<Vec2>; 4],
+    pub colors: List<u32>,
+    pub indices: List<u32>,
+    pub faces: List<Face>,
     pub textures: [Name; 3],
     pub material: Name,
     pub render_hint: Name,
@@ -257,11 +279,11 @@ pub struct Mesh {
     pub radius: f32,
     pub surface_area: f32,
     pub uv_set_count: i32,
-    pub group_counts: Vec<i32>,
-    pub groups: Vec<Vec<u32>>,
+    pub group_counts: List<i32>,
+    pub groups: List<List<u32>>,
     /// The first group is the index list itself, one array and not two equal ones; `groups[0]` is empty then.
     pub indices_are_group0: bool,
-    pub leftover_faces: Vec<u32>,
+    pub leftover_faces: List<u32>,
     /// What a text file authored, which the post-process welds and keeps.
     pub raw: Option<Box<Raw>>,
 }
@@ -269,13 +291,13 @@ pub struct Mesh {
 impl Default for Mesh {
     fn default() -> Self {
         Mesh {
-            positions: Vec::new(),
-            normals: Vec::new(),
-            tangents: Vec::new(),
+            positions: List::default(),
+            normals: List::default(),
+            tangents: List::default(),
             uv: Default::default(),
-            colors: Vec::new(),
-            indices: Vec::new(),
-            faces: Vec::new(),
+            colors: List::default(),
+            indices: List::default(),
+            faces: List::default(),
             textures: Default::default(),
             material: Name::default(),
             render_hint: Name::default(),
@@ -298,10 +320,10 @@ impl Default for Mesh {
             radius: 0.0,
             surface_area: 0.0,
             uv_set_count: 0,
-            group_counts: Vec::new(),
-            groups: Vec::new(),
+            group_counts: List::default(),
+            groups: List::default(),
             indices_are_group0: false,
-            leftover_faces: Vec::new(),
+            leftover_faces: List::default(),
             raw: None,
         }
     }
@@ -337,35 +359,35 @@ pub struct RawFace {
 
 #[derive(Default, Debug)]
 pub struct Raw {
-    pub verts: Vec<Vec3>,
-    pub tverts: [Vec<Vec3>; 4],
-    pub tex_indices: [Vec<Vec3>; 3],
-    pub colors: Vec<Vec3>,
-    pub normals: Vec<Vec3>,
-    pub tangents: Vec<Vec4>,
-    pub faces: Vec<RawFace>,
-    pub mirror: Vec<i32>,
+    pub verts: List<Vec3>,
+    pub tverts: [List<Vec3>; 4],
+    pub tex_indices: [List<Vec3>; 3],
+    pub colors: List<Vec3>,
+    pub normals: List<Vec3>,
+    pub tangents: List<Vec4>,
+    pub faces: List<RawFace>,
+    pub mirror: List<i32>,
 }
 
 #[derive(Default, Debug)]
 pub struct Skin {
-    pub weights: Vec<Vec4>,
-    pub bones: Vec<u32>,
-    pub slots: Vec<[u16; 4]>,
-    pub influences: Vec<i32>,
-    pub bone_nodes: Vec<i32>,
+    pub weights: List<Vec4>,
+    pub bones: List<u32>,
+    pub slots: List<[u16; 4]>,
+    pub influences: List<i32>,
+    pub bone_nodes: List<i32>,
     pub bone_nodes_are_map: bool,
-    pub bone_names: Vec<Name>,
-    pub bone_constants: Vec<i32>,
-    pub bind_rotation: Vec<Vec4>,
-    pub bind_translation: Vec<Vec3>,
+    pub bone_names: List<Name>,
+    pub bone_constants: List<i32>,
+    pub bind_rotation: List<Vec4>,
+    pub bind_translation: List<Vec3>,
     /// A text file's `weights` block named the bones, and [`Self::bone_nodes`] waits for the tree.
     named: bool,
 }
 
 #[derive(Default, Debug)]
 pub struct Dangly {
-    pub constraints: Vec<f32>,
+    pub constraints: List<f32>,
     pub displacement: f32,
     pub tightness: f32,
     pub period: f32,
@@ -375,9 +397,9 @@ pub struct Dangly {
 #[derive(Default, Debug)]
 pub struct AnimMesh {
     pub sample_period: f32,
-    pub positions: Vec<Vec<Vec3>>,
-    pub uvs: Vec<Vec<Vec2>>,
-    pub normals: Vec<Vec<Vec3>>,
+    pub positions: List<List<Vec3>>,
+    pub uvs: List<List<Vec2>>,
+    pub normals: List<List<Vec3>>,
 }
 
 /// One node of a walkmesh's tree, in the field order of the C# struct.
@@ -402,10 +424,10 @@ pub struct Light {
     pub shadow: bool,
     pub generate_flare: bool,
     pub fading: bool,
-    pub flare_textures: Vec<Name>,
-    pub flare_sizes: Vec<f32>,
-    pub flare_positions: Vec<f32>,
-    pub flare_colors: Vec<Vec3>,
+    pub flare_textures: List<Name>,
+    pub flare_sizes: List<f32>,
+    pub flare_positions: List<f32>,
+    pub flare_colors: List<Vec3>,
 }
 
 impl Default for Light {
@@ -419,10 +441,10 @@ impl Default for Light {
             shadow: true,
             generate_flare: false,
             fading: true,
-            flare_textures: Vec::new(),
-            flare_sizes: Vec::new(),
-            flare_positions: Vec::new(),
-            flare_colors: Vec::new(),
+            flare_textures: List::default(),
+            flare_sizes: List::default(),
+            flare_positions: List::default(),
+            flare_colors: List::default(),
         }
     }
 }
@@ -459,8 +481,8 @@ pub struct Anim {
     pub trans_time: f32,
     pub root: Name,
     pub raw_node_count: i32,
-    pub events: Vec<Event>,
-    pub nodes: Vec<AnimNode>,
+    pub events: List<Event>,
+    pub nodes: List<AnimNode>,
 }
 
 #[derive(Default, Debug)]
@@ -476,7 +498,7 @@ pub struct AnimNode {
     pub declared_index: i32,
     pub part_number: i32,
     pub parent: i32,
-    pub tracks: Vec<Track>,
+    pub tracks: List<Track>,
     pub anim_mesh: Option<Box<AnimMesh>>,
 }
 
@@ -511,10 +533,20 @@ impl Stop {
     }
 }
 
+impl From<Short> for Stop {
+    fn from(short: Short) -> Stop {
+        match short {
+            Short::Bytes => Stop::Budget,
+            Short::Steps => Stop::Steps,
+            Short::Memory => Stop::NoRoom,
+        }
+    }
+}
+
 /// What a parse asks of whoever runs it. Either answer may end the parse.
 pub trait Host {
     /// The materials the parsed nodes name, one per node that names one and in node order, before the post-process.
-    fn named(&mut self, model: &Model) -> Result<(), Stop>;
+    fn named(&mut self, model: &Model, b: &Budget) -> Result<(), Stop>;
     /// The render hint `material` states, 0 for none or not known yet.
     fn hint(&mut self, material: &[u8]) -> Result<i32, Stop>;
 }
@@ -522,8 +554,7 @@ pub trait Host {
 /// One parse's budget, counters and host.
 pub(crate) struct Ctx<'h> {
     host: &'h mut dyn Host,
-    left: u64,
-    steps_left: u64,
+    budget: &'h Budget,
     pub tally: Tally,
 }
 
@@ -537,28 +568,9 @@ pub struct Tally {
 }
 
 impl Ctx<'_> {
-    /// Charges `count` elements the file sizes to the decode budget.
-    fn charge(&mut self, count: u64, bytes_each: u64) -> Result<(), Stop> {
-        match self.left.checked_sub(count.saturating_mul(bytes_each)) {
-            Some(left) => self.left = left,
-            None => {
-                self.left = 0;
-                return Err(Stop::Budget);
-            }
-        }
-        Ok(())
-    }
-
-    /// Counts `n` steps of a search whose length the file decides.
-    #[inline]
-    fn step(&mut self, n: usize) -> Result<(), Stop> {
-        self.steps_left = self.steps_left.checked_sub(n as u64).ok_or(Stop::Steps)?;
-        Ok(())
-    }
-
     /// The element `i`, or the default for an index the file made up, which is counted.
     #[inline]
-    fn at<T: Copy + Default>(&mut self, a: &[T], i: i32) -> T {
+    fn at<T: Copy + Default>(&mut self, a: &List<T>, i: i32) -> T {
         match usize::try_from(i).ok().and_then(|i| a.get(i)) {
             Some(v) => *v,
             None => {
@@ -569,45 +581,15 @@ impl Ctx<'_> {
     }
 }
 
-/// An empty list with room for `n`, or a refusal where memory is short: `n` comes from a file.
-fn room<T>(n: usize) -> Result<Vec<T>, Stop> {
-    let mut v = Vec::new();
-    v.try_reserve_exact(n).map_err(|_| Stop::NoRoom)?;
-    Ok(v)
-}
-
-/// `n` defaults, where memory allows.
-fn zeroed<T: Copy + Default>(n: usize) -> Result<Vec<T>, Stop> {
-    let mut v = room(n)?;
-    v.resize(n, T::default());
-    Ok(v)
-}
-
-/// Adds `x` to a list that grows with the file.
-#[inline]
-fn push<T>(v: &mut Vec<T>, x: T) -> Result<(), Stop> {
-    if v.len() == v.capacity() {
-        v.try_reserve(1).map_err(|_| Stop::NoRoom)?;
-    }
-    v.push(x);
-    Ok(())
-}
-
-/// A list of its own of `iter`'s items, where memory allows.
-fn gather<T>(iter: impl ExactSizeIterator<Item = T>) -> Result<Vec<T>, Stop> {
-    let mut v = room(iter.len())?;
-    v.extend(iter);
-    Ok(v)
+/// What a file of `bytes` bytes may take, from the first look at it to the block its model is written to.
+pub fn budget(bytes: usize) -> Budget {
+    let each = |floor: u64, each: u64| floor.max(each.saturating_mul(bytes as u64));
+    Budget::new(each(DECODE_BYTES_FLOOR, DECODE_BYTES_PER_INPUT_BYTE), each(STEPS_FLOOR, STEPS_PER_INPUT_BYTE))
 }
 
 /// Parses `data`, text or compiled: a compiled model opens with a zero word, a text one with its first keyword.
-pub fn parse(data: &[u8], host: &mut dyn Host) -> (Result<Model, Stop>, Tally) {
-    let mut ctx = Ctx {
-        host,
-        left: DECODE_BYTES_FLOOR.max(DECODE_BYTES_PER_INPUT_BYTE.saturating_mul(data.len() as u64)),
-        steps_left: STEPS_FLOOR.max(STEPS_PER_INPUT_BYTE.saturating_mul(data.len() as u64)),
-        tally: Tally::default(),
-    };
+pub fn parse(data: &[u8], host: &mut dyn Host, budget: &Budget) -> (Result<Model, Stop>, Tally) {
+    let mut ctx = Ctx { host, budget, tally: Tally::default() };
     let model = parse_in(data, &mut ctx);
     (model, ctx.tally)
 }
@@ -623,10 +605,10 @@ fn parse_in(data: &[u8], ctx: &mut Ctx) -> Result<Model, Stop> {
         )));
     }
     let compiled = data.starts_with(&[0; 4]);
-    let mut m = if compiled { binary::read(data, ctx)? } else { ascii::read(data, ctx)? };
+    let mut m = if compiled { binary::read(data, ctx.budget)? } else { ascii::read(data, ctx)? };
     m.from_ascii = !compiled;
     m.content_hash = content_hash(data);
-    ctx.host.named(&m)?;
+    ctx.host.named(&m, ctx.budget)?;
     post::run(&mut m, ctx)?;
     Ok(m)
 }

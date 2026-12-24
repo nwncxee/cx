@@ -5,6 +5,7 @@ use super::tangents::{tangents, Source};
 use super::*;
 use alloc::string::ToString;
 use alloc::vec;
+use alloc::vec::Vec;
 
 /// Answers every question with one hint and keeps what was asked.
 #[derive(Default)]
@@ -17,9 +18,9 @@ struct Asked {
 }
 
 impl Host for Asked {
-    fn named(&mut self, model: &Model) -> Result<(), Stop> {
+    fn named(&mut self, model: &Model, b: &Budget) -> Result<(), Stop> {
         assert!(self.asked.is_empty(), "the materials are named before any is asked for");
-        self.named.extend(model.materials().map(<[u8]>::to_vec));
+        self.named.extend(model.materials(b)?.map(<[u8]>::to_vec));
         if self.stop_at_named { Err(Stop::Host) } else { Ok(()) }
     }
 
@@ -29,8 +30,12 @@ impl Host for Asked {
     }
 }
 
+fn asked(file: &[u8], host: &mut Asked) -> (Result<Model, Stop>, Tally) {
+    parse(file, host, &budget(file.len()))
+}
+
 fn play(file: &[u8]) -> (Result<Model, Stop>, Tally) {
-    parse(file, &mut Asked::default())
+    asked(file, &mut Asked::default())
 }
 
 fn text(nodes: &str) -> Vec<u8> {
@@ -70,7 +75,7 @@ fn put(m: &mut [u8], at: usize, v: i32) {
 #[test]
 fn a_text_mesh_is_welded_and_its_materials_asked_for() {
     let mut host = Asked { hint: 2, ..Asked::default() };
-    let (model, tally) = parse(&quad(""), &mut host);
+    let (model, tally) = asked(&quad(""), &mut host);
     let model = model.unwrap();
     let mesh = model.nodes[1].mesh.as_ref().unwrap();
     // the two corners the triangles share disagree on handedness and are split
@@ -78,13 +83,13 @@ fn a_text_mesh_is_welded_and_its_materials_asked_for() {
     assert_eq!(mesh.indices.len(), 6);
     assert_eq!((host.named, host.asked), (vec![b"wall".to_vec()], vec![b"wall".to_vec()]));
     assert_eq!(tally, Tally::default());
-    assert_eq!(parse(&quad(""), &mut Asked::default()).1.hint_misses, 1, "a hint of 0 is a miss");
+    assert_eq!(play(&quad("")).1.hint_misses, 1, "a hint of 0 is a miss");
 }
 
 #[test]
 fn an_answer_that_fails_ends_the_parse() {
     for host in [&mut Asked { stop_at_named: true, ..Asked::default() }, &mut Asked { stop_at_hint: true, ..Asked::default() }] {
-        assert_eq!(parse(&quad(""), host).0.unwrap_err(), Stop::Host);
+        assert_eq!(asked(&quad(""), host).0.unwrap_err(), Stop::Host);
     }
 }
 
@@ -177,17 +182,17 @@ fn damaged_files_get_an_answer() {
                 break;
             }
         }
-        let bytes = file.len();
-        let (answer, tally) = parse(&file, &mut Asked { hint: next(4) as i32, ..Asked::default() });
+        let b = budget(file.len());
+        let (answer, tally) = parse(&file, &mut Asked { hint: next(4) as i32, ..Asked::default() }, &b);
         let accepted = answer.is_ok();
-        let block = pack::pack(answer, tally, bytes);
+        let block = pack::pack(answer, tally, &b);
         assert_eq!((block[0] != 0, block[1..5] == tally.out_of_range.to_le_bytes()), (accepted, true));
     }
 }
 
 #[test]
 fn a_block_says_a_refusal_in_words() {
-    let block = pack::pack(Err(Stop::Budget), Tally { out_of_range: 3, hint_misses: 4 }, 0);
+    let block = pack::pack(Err(Stop::Budget), Tally { out_of_range: 3, hint_misses: 4 }, &Budget::new(0, 0));
     let words = Stop::Budget.words();
     assert_eq!(block[..9], [0, 3, 0, 0, 0, 4, 0, 0, 0]);
     assert_eq!((&block[9..13], &block[13..]), (&(words.len() as u32).to_le_bytes()[..], words.as_bytes()));
@@ -195,11 +200,11 @@ fn a_block_says_a_refusal_in_words() {
 
 #[test]
 fn tangents_of_nothing_are_none_and_wrong_indices_are_counted() {
-    let mut tally = Tally::default();
+    let (mut tally, b) = (Tally::default(), Budget::endless());
     let empty = Source { positions: &[], normals: &[], uv: &[], indices: &[], one_side: false };
-    assert_eq!(tangents(empty, &mut tally).unwrap(), None);
+    assert!(tangents(empty, &mut tally, &b).unwrap().is_none());
     let wrong = Source { positions: &[[0.0; 3]], normals: &[[0.0; 3]], uv: &[[0.0; 2]], indices: &[0, u32::MAX, 9], one_side: false };
-    assert_eq!(tangents(wrong, &mut tally).unwrap().unwrap().tangents.len(), 1);
+    assert_eq!(tangents(wrong, &mut tally, &b).unwrap().unwrap().tangents.len(), 1);
     assert!(tally.out_of_range > 0);
 }
 
@@ -242,7 +247,7 @@ fn drawn(faces: &[[u16; 3]], lists: &[(i32, i32)]) -> Mesh {
     file.extend(CORNERS.iter().flat_map(|c| c.to_le_bytes()));
     let raw = 36 + 2 * CORNERS.len() as i32;
     file[8..12].copy_from_slice(&raw.to_le_bytes());
-    *play(&file).0.unwrap().nodes.remove(0).mesh.unwrap()
+    *play(&file).0.unwrap().nodes.pop().unwrap().mesh.unwrap()
 }
 
 #[test]
@@ -250,11 +255,11 @@ fn a_face_or_an_index_past_the_vertices_is_dropped() {
     let faces = [[0, 1, 2], [0, 1, 99]];
     let m = drawn(&faces, &[]);
     assert_eq!(m.faces.iter().map(|f| f.v).collect::<Vec<_>>(), [[0, 1, 2]]);
-    assert_eq!(drawn(&faces, &[(0, 3)]).indices, [2, 0, 1], "an order that is good stays, also where the faces have another");
-    assert_eq!(drawn(&faces, &[(0, 6)]).indices, [0, 1, 2], "the one list a mesh draws with falls back to its faces");
+    assert_eq!(drawn(&faces, &[(0, 3)]).indices[..], [2, 0, 1], "an order that is good stays, also where the faces have another");
+    assert_eq!(drawn(&faces, &[(0, 6)]).indices[..], [0, 1, 2], "the one list a mesh draws with falls back to its faces");
     let two = drawn(&faces, &[(0, 7), (0, 6)]);
     assert_eq!((&two.indices[..], &two.groups[1][..]), (&[2, 0, 1][..], &[2, 0, 1][..]), "one of several keeps its whole triangles");
-    assert_eq!(drawn(&[], &[(0, 6)]).indices, [2, 0, 1], "without faces only the broken triangle goes");
+    assert_eq!(drawn(&[], &[(0, 6)]).indices[..], [2, 0, 1], "without faces only the broken triangle goes");
     assert!(drawn(&[], &[(6, 3)]).indices.is_empty(), "nothing good and no faces is nothing to draw");
 }
 
@@ -269,10 +274,9 @@ fn a_number_reads_as_the_standard_library_reads_it() {
 
 /// The answer with `steps` to search with, and how many are left.
 fn with_steps(file: &[u8], steps: u64) -> (Result<Model, Stop>, u64) {
-    let mut host = Asked::default();
-    let mut ctx = Ctx { host: &mut host, left: DECODE_BYTES_FLOOR, steps_left: steps, tally: Tally::default() };
-    let answer = parse_in(file, &mut ctx);
-    (answer, ctx.steps_left)
+    let b = Budget::new(DECODE_BYTES_FLOOR, steps);
+    let (answer, _) = parse(file, &mut Asked::default(), &b);
+    (answer, b.left().1)
 }
 
 /// Each search that looks through all of something the file repeats: its steps are counted, the last one allowed is

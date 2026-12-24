@@ -1,33 +1,37 @@
 //! A parsed model as one block of bytes: every field in a fixed order, little-endian, a list behind its length. The
-//! model is let go of list by list as it is written, so a large one is not in memory twice for long. The reader on the C#
-//! side (`MdlBlock.cs`) reads the same order.
+//! block is sized before it is written and the model let go of list by list, so a large one is not in memory twice for
+//! long. The reader on the C# side (`MdlBlock.cs`) reads the same order.
 
+use super::list::List;
 use super::plain::{self, Plain};
 use super::tangents::Tangents;
 use super::{
-    Anim, AnimMesh, Dangly, Emitter, Light, Mesh, Model, Node, Raw, Reference, Skin, Stop, Tally, Track,
+    Anim, AnimMesh, Budget, Dangly, Emitter, Light, Mesh, Model, Node, Raw, Reference, Skin, Stop, Tally, Track,
 };
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-/// The block as it grows.
-#[derive(Default)]
-struct Out {
+/// The block. What writes it goes over the model twice: to count the bytes, and to write them where there is room.
+struct Out<'b> {
     to: Vec<u8>,
-    /// There was no memory for all of it.
-    short: bool,
+    /// The bytes the block takes; counted as long as `counting` says so, and nothing written.
+    size: usize,
+    counting: bool,
+    /// Why there is no block, if there is a reason.
+    stop: Option<Stop>,
     /// The floats of the model's tracks.
-    floats: Vec<f32>,
+    floats: List<f32>,
+    b: &'b Budget,
 }
 
-impl Out {
+impl Out<'_> {
     #[inline]
     fn put(&mut self, bytes: &[u8]) {
-        if self.to.capacity() - self.to.len() < bytes.len() && self.to.try_reserve(bytes.len()).is_err() {
-            self.short = true;
-            return;
+        if self.counting {
+            self.size = self.size.saturating_add(bytes.len());
+        } else if self.to.capacity() - self.to.len() >= bytes.len() {
+            self.to.extend_from_slice(bytes);
         }
-        self.to.extend_from_slice(bytes);
     }
 
     #[inline]
@@ -48,17 +52,30 @@ impl Out {
         self.put(v);
     }
 
-    /// A list, which is gone once it is written.
-    fn list<T: Plain>(&mut self, v: &mut Vec<T>) {
-        self.len(v.len());
-        self.put(plain::bytes(v));
-        *v = Vec::new();
+    /// What the budget gives, or nothing from then on.
+    fn granted<T: Default>(&mut self, v: Result<T, Stop>) -> T {
+        v.unwrap_or_else(|stop| {
+            self.stop.get_or_insert(stop);
+            T::default()
+        })
     }
 
-    fn each<T>(&mut self, v: &mut Vec<T>, mut one: impl FnMut(&mut Self, &mut T)) {
+    /// A list, which is gone once it is written.
+    fn list<T: Plain>(&mut self, v: &mut List<T>) {
+        self.each_of(v, |o, all| o.put(plain::bytes(all)));
+    }
+
+    fn each<T>(&mut self, v: &mut List<T>, mut one: impl FnMut(&mut Self, &mut T)) {
+        self.each_of(v, |o, all| all.iter_mut().for_each(|x| one(o, x)));
+    }
+
+    fn each_of<T>(&mut self, v: &mut List<T>, write: impl FnOnce(&mut Self, &mut [T])) {
         self.len(v.len());
-        v.iter_mut().for_each(|x| one(self, x));
-        *v = Vec::new();
+        let all = self.granted(v.all_mut(self.b));
+        write(self, all);
+        if !self.counting {
+            *v = List::default();
+        }
     }
 
     fn maybe<T>(&mut self, v: &mut Option<T>, one: impl FnOnce(&mut Self, &mut T)) {
@@ -85,6 +102,7 @@ impl Out {
         self.bytes(m.refusal_note.as_bytes());
         self.each(&mut m.nodes, Self::node);
         self.each(&mut m.anims, Self::anim);
+        m.floats = core::mem::take(&mut self.floats);
     }
 
     fn node(&mut self, n: &mut Node) {
@@ -117,7 +135,8 @@ impl Out {
         self.item(&[t.id, t.columns]);
         self.item(&[u8::from(t.bezier), u8::from(t.empty_single)]);
         let floats = core::mem::take(&mut self.floats);
-        for part in [t.times(&floats), t.values(&floats)] {
+        for part in [t.times(&floats, self.b), t.values(&floats, self.b)] {
+            let part = self.granted(part);
             self.len(part.len());
             self.put(plain::bytes(part));
         }
@@ -236,31 +255,40 @@ impl Out {
     }
 }
 
-/// Whether there is an answer, the two counters, then what `write` writes. `about` is a guess at the size.
-fn block(answered: bool, tally: Tally, about: usize, write: impl FnOnce(&mut Out)) -> Result<Vec<u8>, Stop> {
-    let mut out = Out { to: super::room(about)?, ..Out::default() };
-    out.flag(answered);
-    out.item(&[tally.out_of_range, tally.hint_misses]);
-    write(&mut out);
-    if out.short { Err(Stop::NoRoom) } else { Ok(out.to) }
+/// Whether there is an answer, the two counters, then what `write` writes.
+fn block(answered: bool, tally: Tally, b: &Budget, mut write: impl FnMut(&mut Out)) -> Result<Vec<u8>, Stop> {
+    let mut out = Out { to: Vec::new(), size: 0, counting: true, stop: None, floats: List::default(), b };
+    for counting in [true, false] {
+        out.counting = counting;
+        if !counting {
+            b.reserve(&mut out.to, out.size)?;
+        }
+        out.flag(answered);
+        out.item(&[tally.out_of_range, tally.hint_misses]);
+        write(&mut out);
+        if let Some(stop) = out.stop.take() {
+            return Err(stop);
+        }
+    }
+    Ok(out.to)
 }
 
 fn refusal(stop: &Stop, tally: Tally) -> Vec<u8> {
-    block(false, tally, 0, |out| out.bytes(stop.words().as_bytes())).unwrap_or_default()
+    // a budget that is used up still has the words to say so
+    block(false, tally, &Budget::endless(), |out| out.bytes(stop.words().as_bytes())).unwrap_or_default()
 }
 
-/// One parse's answer as a block: the counters, then the model or the words of the refusal. `file_bytes` is the file's
-/// size, which a compiled model's block comes near.
-pub fn pack(answer: Result<Model, Stop>, tally: Tally, file_bytes: usize) -> Vec<u8> {
-    let block = answer.and_then(|mut m| block(true, tally, file_bytes, |out| out.model(&mut m)));
+/// One parse's answer as a block out of the same budget: the counters, then the model or the words of the refusal.
+pub fn pack(answer: Result<Model, Stop>, tally: Tally, b: &Budget) -> Vec<u8> {
+    let block = answer.and_then(|mut m| block(true, tally, b, |out| out.model(&mut m)));
     block.unwrap_or_else(|stop| refusal(&stop, tally))
 }
 
 /// A tangent pass's answer as a block: the counters, then the three lists, empty for a mesh that takes no tangents, or
 /// the words of a refusal.
-pub fn pack_tangents(answer: Result<Option<Tangents>, Stop>, tally: Tally) -> Vec<u8> {
+pub fn pack_tangents(answer: Result<Option<Tangents>, Stop>, tally: Tally, b: &Budget) -> Vec<u8> {
     let block = answer.map(Option::unwrap_or_default).and_then(|mut t| {
-        block(true, tally, 0, |out| {
+        block(true, tally, b, |out| {
             out.list(&mut t.tangents);
             out.list(&mut t.copies);
             out.list(&mut t.moved);

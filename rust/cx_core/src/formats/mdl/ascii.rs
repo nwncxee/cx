@@ -3,16 +3,20 @@
 //! an angle where a line holds four numbers (five with a time), and a field that does not read keeps what it had.
 
 use super::lex::{self, first, is, skip, starts, Scan};
-use super::{push, Anim, Ctx, Event, Kind, Model, Name, Node, Stop, Track};
+use super::list::List;
+use super::{Anim, Budget, Ctx, Event, Kind, Model, Name, Node, Stop, Track};
 use crate::alloy::assets::{
     mdl_cap_elements, mdl_classify_model_type, mdl_classify_node_kind, mdl_classify_top_command, mdl_is_space,
     MDL_CMD_BEGINMODELGEOM, MDL_CMD_BEGINWALKMESHGEOM, MDL_CMD_CLASSIFICATION, MDL_CMD_IGNOREFOG, MDL_CMD_NEWANIM,
     MDL_CMD_NEWMODEL, MDL_CMD_SETANIMATIONSCALE, MDL_CMD_SETSUPERMODEL,
 };
-use alloc::vec::Vec;
 
 /// Nodes one file may declare. The heaviest real model has a few hundred.
 const MAX_NODES: usize = 1 << 16;
+
+/// Steps a line takes, whatever is on it, and each of its bytes. A line is read once, and by one reader.
+const LINE: u64 = 24;
+const BYTE: u64 = 8;
 
 /// What a node's `parent` lines said.
 pub(super) enum Parent {
@@ -25,18 +29,19 @@ pub(super) struct Reader<'a, 'c, 'h> {
     d: &'a [u8],
     at: usize,
     pub ctx: &'c mut Ctx<'h>,
+    pub b: &'h Budget,
     pub model: Model,
     /// The nodes in file order, and beside each what it said its parent is.
-    pub file: Vec<Node>,
-    pub parents: Vec<Parent>,
+    pub file: List<Node>,
+    pub parents: List<Parent>,
     pub root: Option<usize>,
     /// The file opened a walkmesh, which may hold nothing at all: a tileset's filler tiles are such files.
     pub walkmesh: bool,
     /// The engine's own node counter, one tree's at a time.
     pub counter: i32,
-    events: Vec<Event>,
+    events: List<Event>,
     /// The tracks of the node being read.
-    pub tracks: Vec<Track>,
+    pub tracks: List<Track>,
     /// Counts and depths the file states and cannot supply.
     pub clamped: i32,
     /// Nodes the walk from the root never reached, for their parent is no node of the file.
@@ -44,10 +49,14 @@ pub(super) struct Reader<'a, 'c, 'h> {
 }
 
 pub(super) fn read(data: &[u8], ctx: &mut Ctx) -> Result<Model, Stop> {
+    let b = ctx.budget;
+    let lines = data.iter().filter(|c| matches!(c, b'\n' | b'\r')).count();
+    b.steps(data.len() as u64 * BYTE + lines as u64 * LINE)?;
     let mut r = Reader {
         d: data,
         at: 0,
         ctx,
+        b,
         model: Model {
             bmin: [-5.0, -5.0, -1.0],
             bmax: [5.0, 5.0, 10.0],
@@ -56,13 +65,13 @@ pub(super) fn read(data: &[u8], ctx: &mut Ctx) -> Result<Model, Stop> {
             fog: true,
             ..Model::default()
         },
-        file: Vec::new(),
-        parents: Vec::new(),
+        file: List::default(),
+        parents: List::default(),
         root: None,
         walkmesh: false,
         counter: 0,
-        events: Vec::new(),
-        tracks: Vec::new(),
+        events: List::default(),
+        tracks: List::default(),
         clamped: 0,
         orphans: 0,
     };
@@ -130,14 +139,14 @@ impl<'a> Reader<'a, '_, '_> {
     }
 
     fn command(&mut self, cmd: &[u8], args: &[u8]) -> Result<(), Stop> {
-        let m = &mut self.model;
+        let (m, b) = (&mut self.model, self.b);
         match mdl_classify_top_command(cmd) {
-            MDL_CMD_NEWMODEL => m.stated_name = lex::verbatim(Scan::new(args).word())?,
+            MDL_CMD_NEWMODEL => m.stated_name = lex::verbatim(Scan::new(args).word(), b)?,
             MDL_CMD_SETSUPERMODEL => {
                 let mut sc = Scan::new(args);
                 sc.word();
                 let name = sc.word();
-                m.super_name = if lex::is_null(name) { Name::default() } else { lex::lower(name)? };
+                m.super_name = if lex::is_null(name) { Name::default() } else { lex::lower(name, b)? };
             }
             MDL_CMD_CLASSIFICATION => {
                 // the whole rest of the line is the word, so one more behind it is no class
@@ -154,7 +163,7 @@ impl<'a> Reader<'a, '_, '_> {
                 self.tree(None)?;
             }
             MDL_CMD_NEWANIM => {
-                let mut anim = Anim { name: lex::string(args)?, length: 1.0, trans_time: 0.25, ..Anim::default() };
+                let mut anim = Anim { name: lex::string(args, b)?, length: 1.0, trans_time: 0.25, ..Anim::default() };
                 let first_node = self.file.len();
                 // an animation is a tree of its own, with its own numbers and root
                 let outer = (core::mem::take(&mut self.counter), self.root.take());
@@ -208,26 +217,23 @@ impl<'a> Reader<'a, '_, '_> {
         } else if starts(line, "event") {
             let mut sc = Scan::new(lex::from(line, 5));
             let time = sc.float(0.0);
-            let name = lex::lower(sc.word())?;
+            let name = lex::lower(sc.word(), self.b)?;
             // in order of time, and before the events of an equal one
-            let at = self.events.iter().position(|e| !(e.time < time)).unwrap_or(self.events.len());
-            self.ctx.step(self.events.len())?;
-            push(&mut self.events, Event { time, name })?;
-            if let Some(later) = self.events.get_mut(at..) {
-                later.rotate_right(1);
-            }
+            self.b.steps(self.events.len() as u64)?;
+            let before = self.events.all(self.b)?.iter().position(|e| !(e.time < time));
+            self.events.insert(before.unwrap_or(self.events.len()), Event { time, name }, self.b)?;
         } else if is(w, "length") {
             a.length = lex::float(args, a.length);
         } else if is(w, "transtime") {
             a.trans_time = lex::float(args, a.trans_time);
         } else if is(w, "animroot") {
-            a.root = lex::verbatim(lex::word(args, 0))?;
+            a.root = lex::verbatim(lex::word(args, 0), self.b)?;
         }
         Ok(())
     }
 
     /// The events read so far, for the animation that closes.
-    pub fn take_events(&mut self) -> Vec<Event> {
+    pub fn take_events(&mut self) -> List<Event> {
         core::mem::take(&mut self.events)
     }
 
@@ -240,13 +246,13 @@ impl<'a> Reader<'a, '_, '_> {
         }
         let kind = KINDS.get(usize::from(mdl_classify_node_kind(lex::word(args, 0)))).copied().unwrap_or_default();
         let mut n = Node {
-            name: lex::verbatim(lex::word(args, 1))?,
+            name: lex::verbatim(lex::word(args, 1), self.b)?,
             kind,
             content_flags: kind.flags(),
             file_index: me as i32,
             ..Node::default()
         };
-        n.payload();
+        n.payload(self.b)?;
         let mut parent = Parent::Unsaid;
         while let Some(raw) = self.next_line() {
             let line = skip(raw);
@@ -258,8 +264,8 @@ impl<'a> Reader<'a, '_, '_> {
         n.tracks = core::mem::take(&mut self.tracks);
         n.part_number = self.counter;
         self.counter = self.counter.wrapping_add(1);
-        push(&mut self.file, n)?;
-        push(&mut self.parents, parent)
+        self.file.push(n, self.b)?;
+        self.parents.push(parent, self.b)
     }
 }
 

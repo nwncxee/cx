@@ -2,16 +2,15 @@
 //! faces with their neighbours and planes, which is what the post-process makes of a text one.
 
 use super::binary::{byte, float, half, int, letters, resref, uint, vec3, File};
+use super::list::List;
 use super::plain::{self, Plain};
 use super::{
-    gather, lex, room, AabbNode, AnimMesh, Dangly, Emitter, Face, Light, Mesh, Node, Reference, Skin, Stop, Vec3, Vec4,
+    lex, AabbNode, AnimMesh, Budget, Dangly, Emitter, Face, Light, Mesh, Node, Reference, Skin, Stop, Vec3, Vec4,
 };
 use crate::formats::mdl_binary::{
-    fits_span, fits_u32_span, walk_aabb_tree, AABB_BYTES, PAYLOAD_AABB, PAYLOAD_ANIMMESH, PAYLOAD_DANGLY,
+    fits_span, fits_u32_span, walk_aabb_tree, PAYLOAD_AABB, PAYLOAD_ANIMMESH, PAYLOAD_DANGLY,
     PAYLOAD_EMITTER, PAYLOAD_LIGHT, PAYLOAD_MESH, PAYLOAD_REFERENCE, PAYLOAD_SKIN,
 };
-use alloc::boxed::Box;
-use alloc::vec::Vec;
 
 /// The file's offset for an array that is not there.
 const NONE: u32 = 0xFFFF_FFFF;
@@ -20,6 +19,10 @@ const NONE: u32 = 0xFFFF_FFFF;
 const MAX_BONE_MAP: i32 = 65_536;
 
 const FACE_BYTES: usize = 0x20;
+
+/// Steps to look at one face of the file, and to gather one vertex of one frame of a pool.
+const FACE_STEPS: u64 = 4;
+const POOL_STEPS: u64 = 8;
 
 // Where a node block states what, from its start.
 mod mesh_at {
@@ -63,23 +66,24 @@ mod mesh_at {
 
 /// Reads the payloads whose bits `mask` has, which the walk found to lie inside the block.
 pub(super) fn read(f: &mut File, at: usize, mask: u32, n: &mut Node) -> Result<(), Stop> {
+    let b = f.b;
     if mask & PAYLOAD_MESH != 0 {
-        n.mesh = Some(Box::new(mesh(f, at)?));
+        n.mesh = Some(b.boxed(mesh(f, at)?)?);
     }
     let verts = n.mesh.as_ref().map_or(0, |m| m.positions.len());
     if mask & PAYLOAD_SKIN != 0 {
-        n.skin = Some(Box::new(skin(f, at, verts)?));
+        n.skin = Some(b.boxed(skin(f, at, verts)?)?);
     }
     if mask & PAYLOAD_ANIMMESH != 0 {
-        n.anim_mesh = Some(Box::new(anim_mesh(f, at, verts)?));
+        n.anim_mesh = Some(b.boxed(anim_mesh(f, at, verts)?)?);
     }
     if mask & PAYLOAD_DANGLY != 0 {
-        n.dangly = Some(Box::new(Dangly {
+        n.dangly = Some(b.boxed(Dangly {
             displacement: float(f.model, at + 0x27c),
             tightness: float(f.model, at + 0x280),
             period: float(f.model, at + 0x284),
             constraints: f.model_array(at + 0x270, at + 0x274)?,
-        }));
+        })?);
     }
     if mask & PAYLOAD_AABB != 0 {
         if let Some(m) = n.mesh.as_deref_mut() {
@@ -89,63 +93,56 @@ pub(super) fn read(f: &mut File, at: usize, mask: u32, n: &mut Node) -> Result<(
         n.aabb = Some(aabb(f, at)?);
     }
     if mask & PAYLOAD_LIGHT != 0 {
-        n.light = Some(Box::new(light(f, at)?));
+        n.light = Some(b.boxed(light(f, at)?)?);
     }
     if mask & PAYLOAD_EMITTER != 0 {
-        n.emitter = Some(Box::new(emitter(f.model, at)?));
+        n.emitter = Some(b.boxed(emitter(f.model, at, b)?)?);
     }
     if mask & PAYLOAD_REFERENCE != 0 {
-        n.reference = Some(Box::new(Reference {
-            model: resref(f.model, at + 0x70, 64)?,
+        n.reference = Some(b.boxed(Reference {
+            model: resref(f.model, at + 0x70, 64, b)?,
             reattachable: int(f.model, at + 0xb0) != 0,
-        }));
+        })?);
     }
     Ok(())
 }
 
-impl File<'_, '_, '_> {
+impl File<'_> {
     /// Whether `count` elements at `at` of the model block are there, counted where they are not. Being in the file is
-    /// not enough, for every node may aim at the same bytes: each read is charged again.
-    fn fits(&mut self, at: i32, count: i32, stride: usize) -> Result<bool, Stop> {
+    /// not enough, for every node may aim at the same bytes: what is made of them is charged.
+    fn fits(&mut self, at: i32, count: i32, stride: usize) -> bool {
         if count <= 0 {
-            return Ok(false);
+            return false;
         }
-        if !fits_span(i64::from(at), i64::from(count), stride as i64, self.model.len()) {
-            self.clamped = self.clamped.wrapping_add(1);
-            return Ok(false);
-        }
-        self.ctx.charge(count as u64, stride as u64)?;
-        Ok(true)
+        let fits = fits_span(i64::from(at), i64::from(count), stride as i64, self.model.len());
+        self.clamped = self.clamped.wrapping_add(i32::from(!fits));
+        fits
     }
 
     /// The same for `count` elements of the raw block, where one that is missing is not counted.
-    fn fits_raw(&mut self, at: u32, count: usize, stride: usize) -> Result<bool, Stop> {
-        let fits = i32::try_from(count).is_ok_and(|n| fits_u32_span(at, n, stride as i64, self.raw.len()));
-        if fits {
-            self.ctx.charge(count as u64, stride as u64)?;
-        }
-        Ok(fits)
+    fn fits_raw(&self, at: u32, count: usize, stride: usize) -> bool {
+        i32::try_from(count).is_ok_and(|n| fits_u32_span(at, n, stride as i64, self.raw.len()))
     }
 
     /// The array whose offset and count the block states at those two places; nothing where it is not there.
-    fn model_array<T: Plain>(&mut self, at: usize, count: usize) -> Result<Vec<T>, Stop> {
+    fn model_array<T: Plain>(&mut self, at: usize, count: usize) -> Result<List<T>, Stop> {
         let (at, count, stride) = (int(self.model, at), int(self.model, count), size_of::<T>());
-        if !self.fits(at, count, stride)? {
-            return Ok(Vec::new());
+        if !self.fits(at, count, stride) {
+            return Ok(List::default());
         }
-        plain::list(self.model, at as usize, count as usize)
+        plain::list(self.model, at as usize, count as usize, self.b)
     }
 
     /// One stream of the raw block, an element a vertex.
-    fn stream<T: Plain>(&mut self, at: u32, verts: usize) -> Result<Vec<T>, Stop> {
-        if !self.fits_raw(at, verts, size_of::<T>())? {
-            return Ok(Vec::new());
+    fn stream<T: Plain>(&mut self, at: u32, verts: usize) -> Result<List<T>, Stop> {
+        if !self.fits_raw(at, verts, size_of::<T>()) {
+            return Ok(List::default());
         }
-        plain::list(self.raw, at as usize, verts)
+        plain::list(self.raw, at as usize, verts, self.b)
     }
 
     /// A stream the file should have: one it states and cannot supply is counted.
-    fn stated_stream<T: Plain>(&mut self, at: u32, verts: usize) -> Result<Vec<T>, Stop> {
+    fn stated_stream<T: Plain>(&mut self, at: u32, verts: usize) -> Result<List<T>, Stop> {
         let v = self.stream(at, verts)?;
         if v.is_empty() && at != NONE && verts > 0 {
             self.clamped = self.clamped.wrapping_add(1);
@@ -156,36 +153,41 @@ impl File<'_, '_, '_> {
     /// `count` indices of the raw block. A compiled mesh can have good faces and stale indices, so each list is held
     /// to the mesh's own vertices. The one list a mesh draws with falls back to its faces; another keeps the triangles
     /// that are whole.
-    fn indices(&mut self, at: usize, count: usize, m: &Mesh, primary: bool) -> Result<Vec<u32>, Stop> {
+    fn indices(&mut self, at: usize, count: usize, m: &Mesh, primary: bool) -> Result<List<u32>, Stop> {
+        let b = self.b;
         let (shorts, _) = self.raw.get(at..).unwrap_or_default().as_chunks::<2>();
         let shorts = shorts.get(..count).unwrap_or_default();
-        let v = gather(shorts.iter().map(|i| u32::from(u16::from_le_bytes(*i))))?;
+        let v = List::of(shorts.iter().map(|i| u32::from(u16::from_le_bytes(*i))), b)?;
         let bad = |i: &u32| *i as usize >= m.positions.len();
-        let last = v.iter().fold(0, |last, i| last.max(*i));
+        let last = v.all(b)?.iter().fold(0, |last, i| last.max(*i));
         if count % 3 == 0 && (v.is_empty() || !bad(&last)) {
             return Ok(v);
         }
         if primary && !m.faces.is_empty() {
-            return corners(&m.faces);
+            return corners(&m.faces, b);
         }
-        let mut whole = room(v.len())?;
-        let (triangles, _) = v.as_chunks::<3>();
-        whole.extend(triangles.iter().filter(|t| !t.iter().any(bad)).flatten());
+        let mut whole = List::room(v.len(), b)?;
+        let (triangles, _) = v.all(b)?.as_chunks::<3>();
+        for t in triangles.iter().filter(|t| !t.iter().any(bad)) {
+            whole.extend(t.iter().copied(), b)?;
+        }
         Ok(whole)
     }
 }
 
 /// The three corners of every face, which is what a mesh without indices draws.
-pub(super) fn corners(faces: &[Face]) -> Result<Vec<u32>, Stop> {
-    let mut v = room(faces.len() * 3)?;
-    v.extend(faces.iter().flat_map(|f| f.v).map(|c| c as u32));
+pub(super) fn corners(faces: &List<Face>, b: &Budget) -> Result<List<u32>, Stop> {
+    let mut v = List::room(faces.len() * 3, b)?;
+    for f in faces.all(b)? {
+        v.extend(f.v.into_iter().map(|c| c as u32), b)?;
+    }
     Ok(v)
 }
 
 fn mesh(f: &mut File, at: usize) -> Result<Mesh, Stop> {
     use mesh_at as T;
-    let s = f.model;
-    let name = |o: usize| resref(s, at + o, 64);
+    let (s, b) = (f.model, f.b);
+    let name = |o: usize| resref(s, at + o, 64, b);
     let [t0, t1, t2] = T::TEXTURES;
     let mut m = Mesh {
         bmin: vec3(s, at + T::BMIN),
@@ -209,7 +211,7 @@ fn mesh(f: &mut File, at: usize) -> Result<Mesh, Stop> {
         ..Mesh::default()
     };
     let (faces, face_count) = (int(s, at + T::FACES), int(s, at + T::FACE_COUNT));
-    let has_faces = f.fits(faces, face_count, FACE_BYTES)?;
+    let has_faces = f.fits(faces, face_count, FACE_BYTES);
     let verts = usize::from(half(s, at + T::VERTEX_COUNT));
     if verts == 0 {
         return Ok(m);
@@ -220,16 +222,20 @@ fn mesh(f: &mut File, at: usize) -> Result<Mesh, Stop> {
         let inside = |f: &Face| f.v.iter().all(|c| (*c as usize) < m.positions.len());
         let block = s.get(faces as usize..).unwrap_or_default();
         let (all, _) = block.as_chunks::<FACE_BYTES>();
-        m.faces = room(face_count as usize)?;
-        m.faces.extend(all.iter().take(face_count as usize).map(face).filter(inside));
+        let count = face_count as usize;
+        // a node may state more faces than are good, and every node the same ones
+        b.steps(count as u64 * FACE_STEPS)?;
+        m.faces = List::room(count, b)?;
+        for f in all.iter().take(count).map(face).filter(inside) {
+            m.faces.push(f, b)?;
+        }
     }
     m.normals = f.stated_stream(uint(s, at + T::NORMALS), verts)?;
-    let tangents: Vec<Vec3> = f.stream(uint(s, at + T::TANGENTS), verts)?;
+    let tangents: List<Vec3> = f.stream(uint(s, at + T::TANGENTS), verts)?;
     if !tangents.is_empty() {
         let hand = f.stream(uint(s, at + T::HANDEDNESS), verts)?;
-        let hand = hand.into_iter().chain(core::iter::repeat(1.0));
-        m.tangents = room(verts)?;
-        m.tangents.extend(tangents.into_iter().zip(hand).map(|([x, y, z], h)| [x, y, z, h]));
+        let hand = |i| hand.get(i).copied().unwrap_or(1.0);
+        m.tangents = List::of(tangents.all(b)?.iter().enumerate().map(|(i, [x, y, z])| [*x, *y, *z, hand(i)]), b)?;
     }
     for (set, o) in m.uv.iter_mut().zip(T::UV) {
         *set = f.stated_stream(uint(s, at + o), verts)?;
@@ -239,35 +245,35 @@ fn mesh(f: &mut File, at: usize) -> Result<Mesh, Stop> {
     m.group_counts = f.model_array(at + T::GROUP_SIZES, at + T::GROUP_SIZES_COUNT)?;
     m.leftover_faces = f.model_array(at + T::LEFTOVER, at + T::LEFTOVER_COUNT)?;
     let (groups, group_count) = (int(s, at + T::GROUPS), int(s, at + T::GROUP_COUNT));
-    if f.fits(groups, group_count, 4)? && m.group_counts.len() >= group_count as usize {
+    if f.fits(groups, group_count, 4) && m.group_counts.len() >= group_count as usize {
         let n = group_count as usize;
-        let mut lists = room(n)?;
+        let mut lists = List::room(n, b)?;
         let mut sizes = core::mem::take(&mut m.group_counts);
-        for (g, size) in sizes.iter_mut().take(n).enumerate() {
+        for (g, size) in sizes.all_mut(b)?.iter_mut().take(n).enumerate() {
             let off = uint(s, groups as usize + g * 4);
             let count = (*size).max(0) as usize;
-            let list = if f.fits_raw(off, count, 2)? { f.indices(off as usize, count, &m, n == 1)? } else { Vec::new() };
+            let list = if f.fits_raw(off, count, 2) { f.indices(off as usize, count, &m, n == 1)? } else { List::default() };
             *size = list.len() as i32;
-            lists.push(list);
+            lists.push(list, b)?;
         }
         m.group_counts = sizes;
         m.groups = lists;
         // one array, held twice
-        m.indices = m.groups.first_mut().map(core::mem::take).unwrap_or_default();
+        m.indices = m.groups.get_mut(0).map(core::mem::take).unwrap_or_default();
         m.indices_are_group0 = !m.indices.is_empty();
     }
     if m.indices.is_empty() {
         let (off, count) = (uint(s, at + T::INDICES), int(s, at + T::INDEX_COUNT).max(0) as usize);
-        if f.fits_raw(off, count, 2)? {
+        if f.fits_raw(off, count, 2) {
             m.indices = f.indices(off as usize, count, &m, true)?;
         }
     }
     if m.indices.is_empty() {
-        m.indices = corners(&m.faces)?;
+        m.indices = corners(&m.faces, b)?;
     }
     if m.groups.len() == 1 && !m.indices_are_group0 {
         m.indices_are_group0 = !m.indices.is_empty();
-        if let Some(size) = m.group_counts.first_mut() {
+        if let Some(size) = m.group_counts.get_mut(0) {
             *size = m.indices.len() as i32;
         }
     }
@@ -288,23 +294,25 @@ fn face(s: &[u8; FACE_BYTES]) -> Face {
 }
 
 fn skin(f: &mut File, at: usize, verts: usize) -> Result<Skin, Stop> {
-    let s = f.model;
+    let (s, b) = (f.model, f.b);
     let mut k = Skin {
         weights: f.stream(uint(s, at + 0x27c), verts)?,
         slots: f.stream(uint(s, at + 0x280), verts)?,
         ..Skin::default()
     };
-    k.bones = gather(k.slots.iter().map(|b| u32::from_le_bytes(b.map(|slot| if slot < 64 { slot as u8 } else { 0 }))))?;
+    let packed = |v: &[u16; 4]| u32::from_le_bytes(v.map(|slot| if slot < 64 { slot as u8 } else { 0 }));
+    k.bones = List::of(k.slots.all(b)?.iter().map(packed), b)?;
     let (map, map_count) = (int(s, at + 0x284), int(s, at + 0x288));
     if map_count > MAX_BONE_MAP {
         f.clamped = f.clamped.wrapping_add(1);
-    } else if f.fits(map, map_count, 2)? {
+    } else if f.fits(map, map_count, 2) {
         k.bone_nodes_are_map = true;
-        k.bone_nodes = gather(plain::list::<i16>(s, map as usize, map_count as usize)?.into_iter().map(i32::from))?;
+        let map = plain::list::<i16>(s, map as usize, map_count as usize, b)?;
+        k.bone_nodes = List::of(map.all(b)?.iter().map(|n| i32::from(*n)), b)?;
     }
     // the engine's quaternion is w first
     k.bind_rotation = f.model_array::<Vec4>(at + 0x28c, at + 0x290)?;
-    k.bind_rotation.iter_mut().for_each(|q| q.rotate_left(1));
+    k.bind_rotation.all_mut(b)?.iter_mut().for_each(|q| q.rotate_left(1));
     k.bind_translation = f.model_array(at + 0x298, at + 0x29c)?;
     k.bone_constants = f.model_array(at + 0x2a4, at + 0x2a8)?;
     Ok(k)
@@ -313,39 +321,39 @@ fn skin(f: &mut File, at: usize, verts: usize) -> Result<Skin, Stop> {
 /// The two pools of morph frames the engine generated, not the lists the text file stated. They hold every frame of
 /// vertex 0, then of vertex 1.
 fn anim_mesh(f: &mut File, at: usize, verts: usize) -> Result<AnimMesh, Stop> {
-    let s = f.model;
-    let mut frames = |pool: usize, count: usize, stride: usize| -> Result<Option<(usize, usize)>, Stop> {
+    let (s, b) = (f.model, f.b);
+    let frames = |pool: usize, count: usize, stride: usize| {
         let (at, frames) = (int(s, at + pool), int(s, at + count));
         let all = verts as i64 * i64::from(frames);
-        if at <= 0 || !fits_span(i64::from(at), all, stride as i64, s.len()) {
-            return Ok(None);
-        }
-        f.ctx.charge(all as u64, stride as u64)?;
-        Ok(Some((at as usize, frames as usize)))
+        let fits = at > 0 && fits_span(i64::from(at), all, stride as i64, s.len());
+        fits.then_some((at as usize, frames as usize))
     };
-    let positions = frames(0x298, 0x2a0, size_of::<Vec3>())?;
+    let positions = frames(0x298, 0x2a0, size_of::<Vec3>());
     let mut a = AnimMesh { sample_period: float(s, at + 0x270), ..AnimMesh::default() };
-    a.positions = pool(s, positions, verts)?;
-    let uvs = frames(0x29c, 0x2a4, 8)?;
-    a.uvs = pool(s, uvs, verts)?;
+    a.positions = pool(s, positions, verts, b)?;
+    let uvs = frames(0x29c, 0x2a4, 8);
+    a.uvs = pool(s, uvs, verts, b)?;
     Ok(a)
 }
 
-fn pool<const N: usize>(s: &[u8], at: Option<(usize, usize)>, verts: usize) -> Result<Vec<Vec<[f32; N]>>, Stop> {
-    let Some((at, frames)) = at else { return Ok(Vec::new()) };
-    let mut all = room(frames)?;
+type Frames<const N: usize> = List<List<[f32; N]>>;
+
+fn pool<const N: usize>(s: &[u8], at: Option<(usize, usize)>, verts: usize, b: &Budget) -> Result<Frames<N>, Stop> {
+    let Some((at, frames)) = at else { return Ok(List::default()) };
+    let mut all = List::room(frames, b)?;
     for f in 0..frames {
         let one = |v: usize| core::array::from_fn(|i| float(s, at + ((v * frames + f) * N + i) * 4));
-        all.push(gather((0..verts).map(one))?);
+        // a frame's vertices lie far apart
+        b.steps(verts as u64 * POOL_STEPS)?;
+        all.push(List::of((0..verts).map(one), b)?, b)?;
     }
     Ok(all)
 }
 
-fn aabb(f: &mut File, at: usize) -> Result<Vec<AabbNode>, Stop> {
+fn aabb(f: &mut File, at: usize) -> Result<List<AabbNode>, Stop> {
     let s = f.model;
     let plan = walk_aabb_tree(s, int(s, at + 0x270));
-    f.ctx.charge(plan.len() as u64, AABB_BYTES as u64)?;
-    gather(plan.iter().map(|p| {
+    List::of(plan.iter().map(|p| {
         let at = p.at.max(0) as usize;
         AabbNode {
             bmin: vec3(s, at),
@@ -355,11 +363,11 @@ fn aabb(f: &mut File, at: usize) -> Result<Vec<AabbNode>, Stop> {
             face: int(s, at + 0x20),
             plane: int(s, at + 0x24),
         }
-    }))
+    }), f.b)
 }
 
 fn light(f: &mut File, at: usize) -> Result<Light, Stop> {
-    let s = f.model;
+    let (s, b) = (f.model, f.b);
     let on = |o: usize| int(s, at + o) != 0;
     let mut l = Light {
         flare_radius: float(s, at + 0x70),
@@ -373,20 +381,19 @@ fn light(f: &mut File, at: usize) -> Result<Light, Stop> {
         flare_sizes: f.model_array(at + 0x80, at + 0x84)?,
         flare_positions: f.model_array(at + 0x8c, at + 0x90)?,
         flare_colors: f.model_array(at + 0x98, at + 0x9c)?,
-        flare_textures: Vec::new(),
+        flare_textures: List::default(),
     };
-    let names: Vec<i32> = f.model_array(at + 0xa4, at + 0xa8)?;
-    l.flare_textures = room(names.len())?;
-    for o in names {
+    let names: List<i32> = f.model_array(at + 0xa4, at + 0xa8)?;
+    l.flare_textures = List::room(names.len(), b)?;
+    for &o in names.all(b)? {
         // a name runs to its NUL, however far that is, and all may aim at the same long one; an offset of 0 is none
         let name = if o > 0 { letters(s, o as usize, usize::MAX) } else { &[] };
-        f.ctx.charge(name.len() as u64, 1)?;
-        l.flare_textures.push(lex::lower(name)?);
+        l.flare_textures.push(lex::lower(name, b)?, b)?;
     }
     Ok(l)
 }
 
-fn emitter(s: &[u8], at: usize) -> Result<Emitter, Stop> {
+fn emitter(s: &[u8], at: usize, b: &Budget) -> Result<Emitter, Stop> {
     Ok(Emitter {
         dead_space: float(s, at + 0x70),
         blast_radius: float(s, at + 0x74),
@@ -394,11 +401,11 @@ fn emitter(s: &[u8], at: usize) -> Result<Emitter, Stop> {
         xgrid: int(s, at + 0x7c),
         ygrid: int(s, at + 0x80),
         spawn_type: int(s, at + 0x84),
-        update: resref(s, at + 0x88, 32)?,
-        render: resref(s, at + 0xa8, 32)?,
-        blend: resref(s, at + 0xc8, 32)?,
-        texture: resref(s, at + 0xe8, 64)?,
-        chunk: resref(s, at + 0x128, 16)?,
+        update: resref(s, at + 0x88, 32, b)?,
+        render: resref(s, at + 0xa8, 32, b)?,
+        blend: resref(s, at + 0xc8, 32, b)?,
+        texture: resref(s, at + 0xe8, 64, b)?,
+        chunk: resref(s, at + 0x128, 16, b)?,
         two_sided: int(s, at + 0x138) != 0,
         looping: int(s, at + 0x13c) != 0,
         render_order: i32::from(half(s, at + 0x140) as i16),

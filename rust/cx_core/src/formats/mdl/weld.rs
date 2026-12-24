@@ -1,8 +1,8 @@
 //! The weld: corners that agree in everything a vertex holds become one vertex. The engine compares floats, so 0 and -0
 //! are one and a NaN is like nothing, not even itself.
 
-use super::{push, room, zeroed, Ctx, Face, Raw, RawFace, Skin, Stop, Vec3};
-use alloc::vec::Vec;
+use super::list::List;
+use super::{Budget, Ctx, Face, Raw, RawFace, Skin, Stop, Vec3};
 
 /// Where a welded vertex comes from: what it holds is what the authored lists hold there.
 #[derive(Clone, Copy)]
@@ -14,18 +14,19 @@ pub(super) struct Key {
 }
 
 pub(super) struct Weld {
-    pub keys: Vec<Key>,
-    pub faces: Vec<Face>,
+    pub keys: List<Key>,
+    pub faces: List<Face>,
 }
 
 pub(super) struct Welder<'a, 'c, 'h> {
     pub raw: &'a Raw,
-    pub normals: &'a [Vec3],
-    pub constraints: Option<&'a [f32]>,
+    pub normals: &'a List<Vec3>,
+    pub constraints: Option<&'a List<f32>>,
     pub skin: Option<&'a Skin>,
     /// A morphing mesh, whose vertices must also agree in every frame: they do when they come from one place.
     pub frames: bool,
     pub ctx: &'c mut Ctx<'h>,
+    pub b: &'h Budget,
 }
 
 /// The most words a vertex holds.
@@ -69,24 +70,23 @@ impl Held {
 /// Numbers different vertices as they come: an open table of the numbers, and each one's hash and key. One that holds a
 /// NaN has no hash and no seat.
 struct Table {
-    seats: Vec<u32>,
-    held: Vec<(Option<u32>, Key)>,
+    seats: List<u32>,
+    held: List<(Option<u32>, Key)>,
 }
 
 const FREE: u32 = u32::MAX;
 
 impl Table {
-    fn new() -> Result<Table, Stop> {
-        let mut t = Table { seats: Vec::new(), held: Vec::new() };
-        t.resize(64)?;
+    fn new(b: &Budget) -> Result<Table, Stop> {
+        let mut t = Table { seats: List::default(), held: List::default() };
+        t.resize(64, b)?;
         Ok(t)
     }
 
     /// `size` is a power of two.
-    fn resize(&mut self, size: usize) -> Result<(), Stop> {
-        self.seats = zeroed(size)?;
-        self.seats.fill(FREE);
-        for (n, hash) in self.held.iter().enumerate().filter_map(|(n, (hash, _))| Some((n, (*hash)?))) {
+    fn resize(&mut self, size: usize, b: &Budget) -> Result<(), Stop> {
+        self.seats = List::filled(size, FREE, b)?;
+        for (n, hash) in self.held.all(b)?.iter().enumerate().filter_map(|(n, (hash, _))| Some((n, (*hash)?))) {
             let mut at = hash as usize & (size - 1);
             while self.seats.get(at).is_some_and(|s| *s != FREE) {
                 at = (at + 1) & (size - 1);
@@ -145,11 +145,11 @@ impl Welder<'_, '_, '_> {
         let next = t.held.len();
         if h.nan {
             // like none before it and none to come, so it takes no seat
-            push(&mut t.held, (None, k))?;
+            t.held.push((None, k), self.b)?;
             return Ok((next, true));
         }
         if t.held.len() * 2 >= t.seats.len() {
-            t.resize(t.seats.len() * 2)?;
+            t.resize(t.seats.len() * 2, self.b)?;
         }
         let (hash, mask) = (h.hash(), t.seats.len() - 1);
         let mut at = hash as usize & mask;
@@ -159,7 +159,7 @@ impl Welder<'_, '_, '_> {
             if let Some((theirs, key)) = t.held.get(n as usize).copied()
                 && theirs == Some(hash)
             {
-                self.ctx.step(1)?;
+                self.b.steps(1)?;
                 let other = self.hold(&key)?;
                 self.ctx.tally = counted;
                 if !other.nan && other.held() == h.held() {
@@ -171,7 +171,7 @@ impl Welder<'_, '_, '_> {
         if let Some(s) = t.seats.get_mut(at) {
             *s = next as u32;
         }
-        push(&mut t.held, (Some(hash), k))?;
+        t.held.push((Some(hash), k), self.b)?;
         Ok((next, true))
     }
 
@@ -180,36 +180,36 @@ impl Welder<'_, '_, '_> {
         core::array::from_fn(|c| Key { vert: f.v[c], tvert: f.t[c], normal: normals[c], mirror })
     }
 
-    pub fn weld(&mut self, normals: &[[i32; 3]], walkmesh: bool) -> Result<Weld, Stop> {
-        let faces = &self.raw.faces;
-        let mut table = Table::new()?;
-        let mut out = Weld { keys: Vec::new(), faces: room(faces.len())? };
+    pub fn weld(&mut self, normals: &List<[i32; 3]>, walkmesh: bool) -> Result<Weld, Stop> {
+        let (faces, b) = (&self.raw.faces, self.b);
+        let mut table = Table::new(b)?;
+        let mut out = Weld { keys: List::default(), faces: List::room(faces.len(), b)? };
         let mut near = walkmesh.then(Near::default);
-        for (i, (f, of)) in faces.iter().zip(normals).enumerate() {
+        for (i, (f, of)) in faces.all(b)?.iter().zip(normals.all(b)?).enumerate() {
             let keys = self.corners(i, f, of);
             let mut ids = [0; 3];
             for (id, k) in ids.iter_mut().zip(keys) {
                 let (n, new) = self.number(&mut table, k)?;
                 *id = n;
                 if let Some(near) = near.as_mut().filter(|_| new) {
-                    near.vertex()?;
+                    near.vertex(b)?;
                 }
             }
             let v = match near.as_mut() {
                 None => ids.map(|n| n as i32),
                 Some(near) => {
-                    let like = near.first_like(ids, self.ctx)?.and_then(|p| Some((near.ids.get(p)?, out.faces.get(p)?.v)));
+                    let like = near.first_like(ids, b)?.and_then(|p| Some((near.ids.get(p)?, out.faces.get(p)?.v)));
                     let mut v = [0; 3];
                     for ((v, id), k) in v.iter_mut().zip(ids).zip(keys) {
                         *v = match like.and_then(|(theirs, at)| Some(at[theirs.iter().position(|t| *t == id)?])) {
                             Some(at) => at,
                             None => {
-                                push(&mut out.keys, k)?;
+                                out.keys.push(k, b)?;
                                 (out.keys.len() - 1) as i32
                             }
                         };
                     }
-                    near.face(ids)?;
+                    near.face(ids, b)?;
                     v
                 }
             };
@@ -219,10 +219,10 @@ impl Welder<'_, '_, '_> {
                 surface: f.surface,
                 adjacent: [-1; 3],
                 ..Face::default()
-            });
+            }, b)?;
         }
         if !walkmesh {
-            out.keys = super::gather(table.held.into_iter().map(|(_, k)| k))?;
+            out.keys = List::of(table.held.all(b)?.iter().map(|(_, k)| *k), b)?;
         }
         Ok(out)
     }
@@ -233,23 +233,23 @@ impl Welder<'_, '_, '_> {
 #[derive(Default)]
 struct Near {
     /// Each face's three vertices, by number.
-    ids: Vec<[usize; 3]>,
+    ids: List<[usize; 3]>,
     /// The first and the last face at each vertex, one past it in number; 0 for none.
-    ends: Vec<(u32, u32)>,
+    ends: List<(u32, u32)>,
     /// For each corner of each face the next face at its vertex, likewise.
-    next: Vec<[u32; 3]>,
+    next: List<[u32; 3]>,
 }
 
 impl Near {
-    fn vertex(&mut self) -> Result<(), Stop> {
-        push(&mut self.ends, (0, 0))
+    fn vertex(&mut self, b: &Budget) -> Result<(), Stop> {
+        self.ends.push((0, 0), b)
     }
 
     /// Lists the face at each of its vertices, once at each.
-    fn face(&mut self, ids: [usize; 3]) -> Result<(), Stop> {
+    fn face(&mut self, ids: [usize; 3], b: &Budget) -> Result<(), Stop> {
         let me = self.ids.len() as u32 + 1;
-        push(&mut self.ids, ids)?;
-        push(&mut self.next, [0; 3])?;
+        self.ids.push(ids, b)?;
+        self.next.push([0; 3], b)?;
         for (c, id) in ids.iter().enumerate() {
             if ids.iter().take(c).any(|before| before == id) {
                 continue;
@@ -273,10 +273,10 @@ impl Near {
     }
 
     /// The first face at two of the three corners. The three lists ascend, so they are walked side by side.
-    fn first_like(&mut self, ids: [usize; 3], ctx: &mut Ctx) -> Result<Option<usize>, Stop> {
+    fn first_like(&mut self, ids: [usize; 3], b: &Budget) -> Result<Option<usize>, Stop> {
         let mut at = ids.map(|id| self.ends.get(id).map_or(0, |e| e.0));
         loop {
-            ctx.step(1)?;
+            b.steps(1)?;
             let Some(least) = at.iter().copied().filter(|f| *f != 0).min() else { return Ok(None) };
             if at.iter().filter(|f| **f == least).count() >= 2 {
                 return Ok(Some(least as usize - 1));

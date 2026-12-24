@@ -1,8 +1,8 @@
 //! Lists copied as the bytes they are, out of a file and into a block: both are little-endian, and so is every machine
 //! this runs on.
 
-use super::Stop;
-use alloc::vec::Vec;
+use super::list::List;
+use super::{Budget, Stop};
 
 const _: () = assert!(cfg!(target_endian = "little"));
 
@@ -33,16 +33,16 @@ pub(super) fn bytes<T: Plain>(v: &[T]) -> &[u8] {
 }
 
 /// The `n` elements at `at` of `s`; none where they are not all there.
-pub(super) fn list<T: Plain>(s: &[u8], at: usize, n: usize) -> Result<Vec<T>, Stop> {
-    let mut v = Vec::new();
-    append(&mut v, s, at, n)?;
+pub(super) fn list<T: Plain>(s: &[u8], at: usize, n: usize, b: &Budget) -> Result<List<T>, Stop> {
+    let mut v = List::default();
+    append(&mut v, s, at, n, b)?;
     Ok(v)
 }
 
 /// Adds them to `v`.
-pub(super) fn append<T: Plain>(v: &mut Vec<T>, s: &[u8], at: usize, n: usize) -> Result<(), Stop> {
+pub(super) fn append<T: Plain>(v: &mut List<T>, s: &[u8], at: usize, n: usize, b: &Budget) -> Result<(), Stop> {
     let Some(from) = n.checked_mul(size_of::<T>()).and_then(|len| s.get(at..)?.get(..len)) else { return Ok(()) };
-    v.try_reserve(n).map_err(|_| Stop::NoRoom)?;
+    let v = v.room_for(n, b)?;
     let len = v.len();
     // SAFETY: `from` is `n` elements long and there is room for them behind the others; any bytes are a value.
     unsafe {

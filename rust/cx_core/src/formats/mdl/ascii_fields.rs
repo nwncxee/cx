@@ -3,10 +3,9 @@
 
 use super::ascii::{Parent, Reader};
 use super::lex::{self, first, is, skip, starts, Scan};
-use super::{ctl, push, AabbNode, AnimMesh, Dangly, Emitter, Kind, Light, Mesh, Node, Raw, Reference, Skin, Stop};
+use super::list::List;
+use super::{ctl, AabbNode, AnimMesh, Budget, Dangly, Emitter, Kind, Light, Mesh, Node, Raw, Reference, Skin, Stop};
 use crate::alloy::assets::{mdl_classify_render_hint, mdl_derive_aabb_plane};
-use alloc::boxed::Box;
-use alloc::vec::Vec;
 
 /// A balanced tree over 65,536 faces is 17 deep, and no engine mesh holds more.
 const MAX_AABB_DEPTH: usize = 128;
@@ -38,29 +37,30 @@ const EMITTER_FLAGS: [(&str, u32); 10] = [
 
 impl Node {
     /// What a node of its kind holds before any field, as the engine's constructors leave it.
-    pub(super) fn payload(&mut self) {
+    pub(super) fn payload(&mut self, b: &Budget) -> Result<(), Stop> {
         if self.kind.is_mesh() {
             // a walkmesh is only ever drawn as a debug view
             let walk_mesh = self.kind == Kind::Aabb;
-            self.mesh = Some(Box::new(Mesh {
-                raw: Some(Box::new(Raw::default())),
+            self.mesh = Some(b.boxed(Mesh {
+                raw: Some(b.boxed(Raw::default())?),
                 shininess: 1.0,
                 render: !walk_mesh,
                 shadow: !walk_mesh,
                 walk_mesh,
                 ..Mesh::default()
-            }));
+            })?);
         }
         match self.kind {
-            Kind::Skin => self.skin = Some(Box::new(Skin::default())),
-            Kind::Dangly => self.dangly = Some(Box::new(Dangly::default())),
-            Kind::AnimMesh => self.anim_mesh = Some(Box::new(AnimMesh::default())),
-            Kind::Aabb => self.aabb = Some(Vec::new()),
-            Kind::Light => self.light = Some(Box::new(Light::default())),
-            Kind::Emitter => self.emitter = Some(Box::new(Emitter::default())),
-            Kind::Reference => self.reference = Some(Box::new(Reference::default())),
+            Kind::Skin => self.skin = Some(b.boxed(Skin::default())?),
+            Kind::Dangly => self.dangly = Some(b.boxed(Dangly::default())?),
+            Kind::AnimMesh => self.anim_mesh = Some(b.boxed(AnimMesh::default())?),
+            Kind::Aabb => self.aabb = Some(List::default()),
+            Kind::Light => self.light = Some(b.boxed(Light::default())?),
+            Kind::Emitter => self.emitter = Some(b.boxed(Emitter::default())?),
+            Kind::Reference => self.reference = Some(b.boxed(Reference::default())?),
             Kind::Dummy | Kind::Camera | Kind::TriMesh | Kind::Trigger => {}
         }
+        Ok(())
     }
 }
 
@@ -88,7 +88,7 @@ impl Reader<'_, '_, '_> {
         } else if let Some(e) = n.emitter.as_deref_mut() {
             self.emitter_field(e, f)?
         } else if let Some(r) = n.reference.as_deref_mut() {
-            reference_field(r, f)?
+            reference_field(r, f, self.b)?
         } else {
             false
         };
@@ -111,7 +111,7 @@ impl Reader<'_, '_, '_> {
             } else if name.is_empty() {
                 Parent::Unsaid
             } else {
-                Parent::Named(lex::lower(name)?)
+                Parent::Named(lex::lower(name, self.b)?)
             };
         }
         Ok(())
@@ -169,27 +169,27 @@ impl Reader<'_, '_, '_> {
         if is(w, "sampleperiod") {
             a.sample_period = lex::float(args, a.sample_period);
         } else if is(w, "animverts") {
-            a.positions = Vec::from([self.vec3s(args)?]);
+            a.positions = List::of([self.vec3s(args)?].into_iter(), self.b)?;
         } else if is(w, "animtverts") {
-            a.uvs = Vec::from([self.vec2s(args)?]);
+            a.uvs = List::of([self.vec2s(args)?].into_iter(), self.b)?;
         } else {
             return Ok(false);
         }
         Ok(true)
     }
 
-    fn aabb_field(&mut self, tree: &mut Vec<AabbNode>, f: Field) -> Result<bool, Stop> {
+    fn aabb_field(&mut self, tree: &mut List<AabbNode>, f: Field) -> Result<bool, Stop> {
         if !is(f.word, "aabb") {
             return Ok(false);
         }
-        tree.clear();
+        tree.truncate(0);
         self.aabb_line(f.args, tree, 0)?;
         Ok(true)
     }
 
     /// One node of the tree and, where its leaf index is -1, the two its next lines hold. Answers where it was put, or
     /// -1 past a bound: the engine follows such lines until its stack ends.
-    fn aabb_line(&mut self, args: &[u8], tree: &mut Vec<AabbNode>, depth: usize) -> Result<i32, Stop> {
+    fn aabb_line(&mut self, args: &[u8], tree: &mut List<AabbNode>, depth: usize) -> Result<i32, Stop> {
         let me = tree.len();
         if depth > MAX_AABB_DEPTH || me >= MAX_AABB_NODES {
             self.clamped += 1;
@@ -200,7 +200,7 @@ impl Reader<'_, '_, '_> {
         let [face, plane] = sc.ints();
         let stated = sc.matched >= 8;
         let mut n = AabbNode { bmin, bmax, left: -1, right: -1, face, plane: if stated { plane } else { 0 } };
-        push(tree, n)?;
+        tree.push(n, self.b)?;
         if face == -1 {
             for side in [&mut n.left, &mut n.right] {
                 if let Some(l) = self.array_line() {
@@ -228,13 +228,13 @@ impl Reader<'_, '_, '_> {
             return Ok(true);
         }
         if is(w, "texture0") {
-            m.textures[0] = lex::string(args)?;
+            m.textures[0] = lex::string(args, self.b)?;
         } else if is(w, "texture1") {
-            m.textures[1] = lex::string(args)?;
+            m.textures[1] = lex::string(args, self.b)?;
         } else if is(w, "texture2") {
-            m.textures[2] = lex::string(args)?;
+            m.textures[2] = lex::string(args, self.b)?;
         } else if is(w, "bitmap") {
-            let name = lex::string(args)?;
+            let name = lex::string(args, self.b)?;
             if !name.is_empty() {
                 m.textures[0] = name;
             }
@@ -256,7 +256,7 @@ impl Reader<'_, '_, '_> {
             m.transparency_hint = lex::int(args, m.transparency_hint);
         } else if is(w, "renderhint") {
             let hint = Scan::new(args).word();
-            m.render_hint = lex::lower(hint)?;
+            m.render_hint = lex::lower(hint, self.b)?;
             m.render_hint_id = mdl_classify_render_hint(hint);
         } else if is(w, "rotatetexture") {
             m.rotate_texture = lex::yes(args, m.rotate_texture);
@@ -273,7 +273,7 @@ impl Reader<'_, '_, '_> {
         } else if is(w, "vertexindices") {
             m.groups = self.nested(args)?;
         } else if is(w, "materialname") {
-            m.material = lex::string(args)?;
+            m.material = lex::string(args, self.b)?;
         } else {
             return self.track(&MESH_TRACKS, f);
         }
@@ -365,15 +365,15 @@ impl Reader<'_, '_, '_> {
         } else if is(w, "spawntype") {
             e.spawn_type = lex::int(args, e.spawn_type);
         } else if is(w, "update") {
-            e.update = lex::string(args)?;
+            e.update = lex::string(args, self.b)?;
         } else if is(w, "render") {
-            e.render = lex::string(args)?;
+            e.render = lex::string(args, self.b)?;
         } else if is(w, "blend") {
-            e.blend = lex::string(args)?;
+            e.blend = lex::string(args, self.b)?;
         } else if is(w, "texture") {
-            e.texture = lex::string(args)?;
+            e.texture = lex::string(args, self.b)?;
         } else if is(w, "chunkname") {
-            e.chunk = lex::string(args)?;
+            e.chunk = lex::string(args, self.b)?;
         } else if is(w, "xgrid") {
             e.xgrid = lex::int(args, e.xgrid);
         } else if is(w, "ygrid") {
@@ -395,9 +395,9 @@ impl Reader<'_, '_, '_> {
     }
 }
 
-fn reference_field(r: &mut Reference, Field { word: w, args }: Field) -> Result<bool, Stop> {
+fn reference_field(r: &mut Reference, Field { word: w, args }: Field, b: &Budget) -> Result<bool, Stop> {
     if is(w, "refmodel") {
-        r.model = lex::string(args)?;
+        r.model = lex::string(args, b)?;
     } else if is(w, "reattachable") {
         r.reattachable = lex::flag(args, false);
     } else {

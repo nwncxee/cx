@@ -1,13 +1,13 @@
 //! One line of a text model, read as the engine's `sscanf` calls read it. The scanning rules are the proved ones of
 //! [`crate::alloy::assets`]; here they are put together to values.
 
-use super::{room, Name, Stop, Vec3, Vec4};
+use super::list::List;
+use super::{Budget, Name, Stop, Vec3, Vec4};
 use crate::alloy::assets::{
     mdl_ascii_lower, mdl_cstr_len, mdl_eq_ascii_icase, mdl_first_word_end, mdl_float_prefix_end, mdl_is_space,
     mdl_parse_bool, mdl_parse_int_or_bool, mdl_scan_int, mdl_scan_word, mdl_skip_blanks, mdl_starts_with_exact,
     mdl_word_at,
 };
-use alloc::vec::Vec;
 
 /// `s` from `at` on, nothing past its end.
 #[inline]
@@ -168,32 +168,30 @@ pub fn vec4(s: &[u8], old: Vec4) -> Vec4 {
 }
 
 /// The first word in lower case, nothing when there is none.
-pub fn string(s: &[u8]) -> Result<Name, Stop> {
-    lower(Scan::new(s).word())
+pub fn string(s: &[u8], b: &Budget) -> Result<Name, Stop> {
+    lower(Scan::new(s).word(), b)
 }
 
 /// A word in ASCII lower case.
-pub fn lower(w: &[u8]) -> Result<Name, Stop> {
-    let mut n = verbatim(w)?;
+pub fn lower(w: &[u8], b: &Budget) -> Result<Name, Stop> {
+    let mut n = verbatim(w, b)?;
     n.iter_mut().for_each(|c| *c = mdl_ascii_lower(*c));
     Ok(n)
 }
 
 /// A word with its case kept.
-pub fn verbatim(w: &[u8]) -> Result<Name, Stop> {
-    let mut v = room(w.len())?;
-    v.extend_from_slice(w);
-    Ok(v.into_boxed_slice())
+pub fn verbatim(w: &[u8], b: &Budget) -> Result<Name, Stop> {
+    // no letters take no memory
+    if w.is_empty() { Ok(Name::default()) } else { Ok(List::of(w.iter().copied(), b)?.boxed()) }
 }
 
 /// The letters `w` is compared by: Latin-1 in upper case, as the host compares names without case.
-pub fn fold(w: &[u8]) -> Result<Vec<u8>, Stop> {
-    let mut v = room(w.len())?;
-    v.extend(w.iter().map(|&c| match c {
+pub fn fold(w: &[u8], b: &Budget) -> Result<Name, Stop> {
+    let upper = w.iter().map(|&c| match c {
         b'a'..=b'z' | 0xE0..=0xF6 | 0xF8..=0xFE => c - 32,
         _ => c,
-    }));
-    Ok(v)
+    });
+    Ok(List::of(upper, b)?.boxed())
 }
 
 /// The file's word for no name at all, in any case.

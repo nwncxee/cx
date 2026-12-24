@@ -4,7 +4,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use cx_core::formats::mdl::{Host, Model, Stop, pack::pack, parse};
+use cx_core::formats::budget::Budget;
+use cx_core::formats::mdl::{Host, Model, Stop, budget, pack::pack, parse};
 
 struct Counting;
 
@@ -14,7 +15,8 @@ thread_local! {
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        BYTES.with(|c| c.set(c.get() + l.size()));
+        // what an allocator keeps beside a small block is most of it
+        BYTES.with(|c| c.set(c.get() + (l.size() + 16).max(32)));
         unsafe { System.alloc(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
@@ -31,7 +33,7 @@ const MOST: usize = 192 << 20;
 struct Nobody;
 
 impl Host for Nobody {
-    fn named(&mut self, _: &Model) -> Result<(), Stop> {
+    fn named(&mut self, _: &Model, _: &Budget) -> Result<(), Stop> {
         Ok(())
     }
     fn hint(&mut self, _: &[u8]) -> Result<i32, Stop> {
@@ -96,12 +98,90 @@ fn a_hostile_file_costs_little() {
     ];
     for (what, file) in cases {
         let before = BYTES.with(Cell::get);
-        let (answer, tally) = parse(&file, &mut Nobody);
-        pack(answer, tally, file.len());
+        let b = budget(file.len());
+        let (answer, tally) = parse(&file, &mut Nobody, &b);
+        pack(answer, tally, &b);
         let took = BYTES.with(Cell::get) - before;
         assert!(took <= MOST, "{what}: {took} bytes for a file of {}", file.len());
     }
 }
+
+/// A compiled mesh node at `at`: no stream is there, and it has `verts` vertices.
+fn mesh_node(m: &mut [u8], at: usize, kind: i32, verts: u8) {
+    put(m, at + 0x6c, kind);
+    for o in [0x21c, 0x22c, 0x234, 0x238, 0x23c, 0x240, 0x244, 0x248, 0x258, 0x260] {
+        put(m, at + o, -1);
+    }
+    m[at + 0x230] = verts;
+}
+
+/// A compiled model of one node at [`ROOT`] and `more` behind it, `fields` set, and `raw` bytes of the other block.
+fn one_node(node: impl Fn(&mut [u8]), more: &[i32], fields: &[(usize, i32)], raw: usize) -> Vec<u8> {
+    let mut m = vec![0; MORE];
+    put(&mut m, 0x48, ROOT as i32);
+    m[0x6c] = 2;
+    node(&mut m);
+    fields.iter().for_each(|&(at, v)| put(&mut m, ROOT + at, v));
+    m.extend(more.iter().flat_map(|v| v.to_le_bytes()));
+    let mut file = vec![0; 12];
+    put(&mut file, 4, m.len() as i32);
+    put(&mut file, 8, raw as i32);
+    file.extend(m);
+    file.resize(file.len() + raw, 0);
+    file
+}
+
+const MORE: usize = ROOT + 0x2ac;
+
+/// The budget is what bounds a parse, so nothing may be taken beside it: each file here has more to it once it is read
+/// than in the file, or takes room of its own while it is read.
+#[test]
+fn whatever_a_parse_takes_is_charged() {
+    let part = |kind: &str, lines: &str| text(&format!("node dummy r\nparent NULL\nendnode\nnode {kind} m\nparent r\n{lines}\nendnode\n"));
+    let more = MORE as i32;
+    let faces = "0 1 2 1 0 1 2 1\n".repeat(300);
+    let verts = "verts 3\n0 0 0\n1 0 0\n0 1 0\ntverts 3\n0 0 0\n1 0 0\n0 1 0\n";
+    let twins: String = (0..300).map(|i| format!("node dummy n{}\nparent n{}\nendnode\n", i % 100, i / 2)).collect();
+    let cases = [
+        ("groups that are one list of shorts", {
+            let mut lists = vec![3000; 40];
+            lists.extend([36; 40]);
+            let at = [(0x22c, 0), (0x204, more), (0x208, 40), (0x210, more + 160), (0x214, 40)];
+            one_node(|m| mesh_node(m, ROOT, 0x21, 3), &lists, &at, 6036)
+        }),
+        ("flares of one letter", {
+            let mut names = vec![more; 3000];
+            names[0] = i32::from_le_bytes(*b"a\0\0\0");
+            one_node(|m| put(m, ROOT + 0x6c, 3), &names, &[(0xa4, more + 4), (0xa8, 2999)], 0)
+        }),
+        ("morph frames of one vertex", {
+            one_node(|m| mesh_node(m, ROOT, 0xa1, 1), &[0; 9000], &[(0x298, more), (0x2a0, 3000), (0x29c, more), (0x2a4, 3000)], 0)
+        }),
+        ("names of no letters", part("light", "texturenames 3000\n")),
+        ("lists of nothing", part("trimesh", &format!("vertexindices 3000\n{}", "0\n".repeat(3000)))),
+        ("a list that ends where it says", part("trimesh", &format!("tverts\n{}endlist", " \n".repeat(3000)))),
+        ("keys", part("dummy", &format!("positionkey\n0 0 0 0\n{}endlist", " \n".repeat(3000)))),
+        ("a mesh", part("trimesh", &format!("{verts}faces 300\n{faces}"))),
+        ("a morphing mesh", part("animmesh", &format!("{verts}faces 300\n{faces}animverts 300\n{}", "0 0 0\n".repeat(300)))),
+        ("nodes", text(&format!("{twins}{}", "node skin\nendnode\n".repeat(300)))),
+        ("an animation", {
+            let anim = format!("newanim a m\n{}animroot n7\n{twins}doneanim\n", "event 0 a\n".repeat(300));
+            [text("node dummy r\nparent NULL\nendnode\n"), anim.into_bytes()].concat()
+        }),
+    ];
+    for (what, file) in cases {
+        let b = budget(file.len());
+        let (all, before) = (b.left().0, BYTES.with(Cell::get));
+        let (answer, tally) = parse(&file, &mut Nobody, &b);
+        assert!(answer.is_ok(), "{what}: {answer:?}");
+        pack(answer, tally, &b);
+        let (took, charged) = (BYTES.with(Cell::get) - before, (all - b.left().0) as usize);
+        assert!(took <= charged + BESIDE, "{what}: {took} bytes, and {charged} charged");
+    }
+}
+
+/// The table of the nodes seen, which is the same for every compiled file.
+const BESIDE: usize = 700 << 10;
 
 #[test]
 fn a_thousand_flares_of_one_long_name_are_refused() {
@@ -114,7 +194,7 @@ fn a_thousand_flares_of_one_long_name_are_refused() {
     let size = file.len() as i32 - 12;
     put(&mut file, 4, size);
     let before = BYTES.with(Cell::get);
-    let (answer, _) = parse(&file, &mut Nobody);
+    let (answer, _) = parse(&file, &mut Nobody, &budget(file.len()));
     let took = BYTES.with(Cell::get) - before;
     assert_eq!(answer.err(), Some(Stop::Budget));
     assert!(took <= 300 << 20, "{took} bytes");

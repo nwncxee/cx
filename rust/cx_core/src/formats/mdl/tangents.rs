@@ -2,9 +2,9 @@
 //! texture coordinates run, summed up at each vertex, a vertex whose triangles disagree on handedness split in two, and
 //! the sum squared to the normal.
 
-use super::{room, zeroed, Mesh, Node, Skin, Stop, Tally, Vec2, Vec3, Vec4};
+use super::list::List;
+use super::{Budget, Mesh, Node, Skin, Stop, Tally, Vec2, Vec3, Vec4};
 use crate::alloy::assets::mdl_normalize_vec3;
-use alloc::vec::Vec;
 
 /// The engine multiplies by this and does not divide by three, which rounds otherwise.
 const THIRD: f32 = 0.333_333_34;
@@ -41,13 +41,13 @@ pub struct Source<'a> {
 }
 
 /// A tangent and a handedness for each vertex, those of the split ones behind the mesh's own.
-#[derive(Default, Debug, PartialEq)]
+#[derive(Default, Debug)]
 pub struct Tangents {
-    pub tangents: Vec<Vec4>,
+    pub tangents: List<Vec4>,
     /// For each new vertex the one it is a copy of.
-    pub copies: Vec<u32>,
+    pub copies: List<u32>,
     /// The places of the index list that name a new vertex now, and which.
-    pub moved: Vec<[u32; 2]>,
+    pub moved: List<[u32; 2]>,
 }
 
 /// An index a mesh states, and the counter for one it does not hold.
@@ -67,25 +67,25 @@ impl Reads<'_> {
 }
 
 /// The tangents of `s`, or none where it has no texture coordinates, normals or triangle.
-pub fn tangents(s: Source, tally: &mut Tally) -> Result<Option<Tangents>, Stop> {
+pub fn tangents(s: Source, tally: &mut Tally, b: &Budget) -> Result<Option<Tangents>, Stop> {
     let (tris, _) = s.indices.as_chunks::<3>();
     if s.uv.is_empty() || s.normals.is_empty() || tris.is_empty() {
         return Ok(None);
     }
     let mut r = Reads(tally);
     let nv = s.positions.len();
-    let mut hand: Vec<f32> = zeroed(nv)?;
-    let mut sum: Vec<Vec3> = zeroed(nv)?;
+    let mut hand: List<f32> = List::zeroed(nv, b)?;
+    let mut sum: List<Vec3> = List::zeroed(nv, b)?;
     // the copy a vertex has for its other handedness; it needs at most one, for there are two
-    let mut other: Vec<u32> = Vec::new();
+    let mut other: List<u32> = List::default();
     let mut out = Tangents::default();
 
     // the counter runs over the triangles before the vertices are looked at, so the two passes stay apart
-    let mut faces: Vec<(Vec3, f32)> = room(tris.len())?;
+    let mut faces: List<(Vec3, f32)> = List::room(tris.len(), b)?;
     for t in tris {
-        faces.push(face(&s, t.map(|i| i as usize), &mut r));
+        faces.push(face(&s, t.map(|i| i as usize), &mut r), b)?;
     }
-    for (t, (corners, (dir, sign))) in tris.iter().zip(&faces).enumerate() {
+    for (t, (corners, (dir, sign))) in tris.iter().zip(faces.all(b)?).enumerate() {
         for (c, v) in corners.iter().enumerate() {
             let v = *v as usize;
             let (Some(h), Some(own)) = (hand.get_mut(v), sum.get_mut(v)) else { continue };
@@ -95,30 +95,30 @@ pub fn tangents(s: Source, tally: &mut Tally) -> Result<Option<Tangents>, Stop> 
                 *own = add(*own, *dir);
             } else {
                 if other.is_empty() {
-                    other = zeroed(nv)?;
+                    other = List::zeroed(nv, b)?;
                 }
                 let Some(copy) = other.get_mut(v) else { continue };
                 if *copy == 0 {
-                    super::push(&mut out.copies, v as u32)?;
-                    super::push(&mut hand, *sign)?;
-                    super::push(&mut sum, *dir)?;
+                    out.copies.push(v as u32, b)?;
+                    hand.push(*sign, b)?;
+                    sum.push(*dir, b)?;
                     *copy = (hand.len() - 1) as u32;
                 } else if let Some(theirs) = sum.get_mut(*copy as usize) {
                     *theirs = add(*theirs, *dir);
                 }
-                super::push(&mut out.moved, [(t * 3 + c) as u32, *copy])?;
+                out.moved.push([(t * 3 + c) as u32, *copy], b)?;
             }
         }
     }
     drop(faces);
 
-    out.tangents = room(hand.len())?;
-    for (v, (t, h)) in sum.iter().zip(&hand).enumerate() {
+    out.tangents = List::room(hand.len(), b)?;
+    for (v, (t, h)) in sum.all(b)?.iter().zip(hand.all(b)?).enumerate() {
         // a copy has the normal of the vertex it was made of
         let of = v.checked_sub(nv).and_then(|k| out.copies.get(k)).map_or(v, |c| *c as usize);
         let n = r.at(s.normals, of);
         let [x, y, z] = mdl_normalize_vec3(sub(*t, scale(n, dot(*t, n))));
-        out.tangents.push([x, y, z, *h]);
+        out.tangents.push([x, y, z, *h], b)?;
     }
     Ok(Some(out))
 }
@@ -144,45 +144,47 @@ fn face(s: &Source, [i0, i1, i2]: [usize; 3], r: &mut Reads) -> (Vec3, f32) {
 }
 
 /// Appends to `v`, a list of one entry a vertex, those of the copies. A list of another length is not one of them.
-fn split<T: Copy>(v: &mut Vec<T>, verts: usize, copies: &[u32]) -> Result<(), Stop> {
+fn split<T: Copy>(v: &mut List<T>, verts: usize, copies: &List<u32>, b: &Budget) -> Result<(), Stop> {
     if v.len() == verts {
-        v.try_reserve_exact(copies.len()).map_err(|_| Stop::NoRoom)?;
-        for c in copies {
-            v.extend(v.get(*c as usize).copied());
+        v.reserve(copies.len(), b)?;
+        for c in copies.all(b)? {
+            if let Some(x) = v.get(*c as usize).copied() {
+                v.push(x, b)?;
+            }
         }
     }
     Ok(())
 }
 
 impl Skin {
-    fn split(&mut self, verts: usize, copies: &[u32]) -> Result<(), Stop> {
-        split(&mut self.weights, verts, copies)?;
-        split(&mut self.bones, verts, copies)?;
-        split(&mut self.slots, verts, copies)?;
-        split(&mut self.influences, verts, copies)
+    fn split(&mut self, verts: usize, copies: &List<u32>, b: &Budget) -> Result<(), Stop> {
+        split(&mut self.weights, verts, copies, b)?;
+        split(&mut self.bones, verts, copies, b)?;
+        split(&mut self.slots, verts, copies, b)?;
+        split(&mut self.influences, verts, copies, b)
     }
 }
 
 impl Node {
     /// Gives the mesh its tangents, and every list that has an entry a vertex those of the split ones.
-    pub(super) fn wear(&mut self, t: Tangents) -> Result<(), Stop> {
+    pub(super) fn wear(&mut self, t: Tangents, b: &Budget) -> Result<(), Stop> {
         let Some(m) = self.mesh.as_deref_mut() else { return Ok(()) };
         let nv = m.positions.len();
         if !t.copies.is_empty() {
             let Mesh { positions, normals, uv, colors, indices, .. } = m;
-            split(positions, nv, &t.copies)?;
-            split(normals, nv, &t.copies)?;
+            split(positions, nv, &t.copies, b)?;
+            split(normals, nv, &t.copies, b)?;
             for set in uv {
-                split(set, nv, &t.copies)?;
+                split(set, nv, &t.copies, b)?;
             }
-            split(colors, nv, &t.copies)?;
+            split(colors, nv, &t.copies, b)?;
             if let Some(d) = self.dangly.as_deref_mut() {
-                split(&mut d.constraints, nv, &t.copies)?;
+                split(&mut d.constraints, nv, &t.copies, b)?;
             }
             if let Some(s) = self.skin.as_deref_mut() {
-                s.split(nv, &t.copies)?;
+                s.split(nv, &t.copies, b)?;
             }
-            for [at, to] in &t.moved {
+            for [at, to] in t.moved.all(b)? {
                 if let Some(i) = indices.get_mut(*at as usize) {
                     *i = *to;
                 }

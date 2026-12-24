@@ -3,20 +3,20 @@
 //! order of summation and its slips are kept, for the compiled files carry them.
 
 use super::binary_payload::corners;
+use super::list::List;
 use super::tangents::{add, dot, scale, sub, tangents, Source};
 use super::weld::{Key, Weld, Welder};
-use super::{gather, lex, room, zeroed, AnimMesh, Ctx, Face, Kind, Mesh, Model, Node, Raw, RawFace, Skin, Stop, Vec3};
+use super::{lex, AnimMesh, Budget, Ctx, Face, Kind, Mesh, Model, Node, Raw, RawFace, Skin, Stop, Vec3};
 use crate::alloy::assets::{
     mdl_build_touch_counts, mdl_build_touch_fill, mdl_normalize_vec3, mdl_pack_color_rgb, mdl_purge_degenerate_faces,
 };
 use crate::alloy::db::arena::layout::sqrt;
 use crate::formats::mdl_skin::sanitize_skin_vertices;
-use alloc::vec::Vec;
 
 /// Runs over every node of a parsed model.
 pub(super) fn run(m: &mut Model, ctx: &mut Ctx) -> Result<(), Stop> {
     let mut emitter = false;
-    for n in &mut m.nodes {
+    for n in m.nodes.all_mut(ctx.budget)? {
         if let Some(md) = n.mesh.as_deref_mut() {
             // a lightmap is the second texture, named and not the file's word for none
             md.lightmapped = !md.textures[1].is_empty() && !lex::is_null(&md.textures[1]);
@@ -26,9 +26,9 @@ pub(super) fn run(m: &mut Model, ctx: &mut Ctx) -> Result<(), Stop> {
             } else if md.raw.is_some() {
                 mesh(n, ctx)?;
             }
-            sanitize_skin(n)?;
+            sanitize_skin(n, ctx.budget)?;
         }
-        n.rest_pose(&m.floats);
+        n.rest_pose(&m.floats, ctx.budget)?;
         emitter |= n.kind == Kind::Emitter;
     }
     // particles are not to be culled by the geometry they hang on
@@ -48,32 +48,31 @@ pub(super) fn anim_frames(n: &mut Node, ctx: &mut Ctx) -> Result<(), Stop> {
 }
 
 /// Weights that add up to one and bones that exist, for a compiled file can carry what was in memory behind them.
-fn sanitize_skin(n: &mut Node) -> Result<(), Stop> {
+fn sanitize_skin(n: &mut Node, b: &Budget) -> Result<(), Stop> {
     let (Some(m), Some(s)) = (n.mesh.as_deref(), n.skin.as_deref_mut()) else { return Ok(()) };
     let nv = m.positions.len();
     let Skin { weights, slots, bones, influences, bone_nodes, bone_nodes_are_map, .. } = s;
-    let (Some(weights), Some(slots)) = (weights.get_mut(..nv), slots.get_mut(..nv)) else { return Ok(()) };
-    if nv == 0 {
+    if nv == 0 || weights.len() < nv || slots.len() < nv {
         return Ok(());
     }
     if bones.len() < nv {
-        *bones = zeroed(nv)?;
+        *bones = List::zeroed(nv, b)?;
     }
     let from_faces;
     let triangles = if (m.groups.len() > 1 || m.indices.is_empty()) && !m.faces.is_empty() {
-        from_faces = corners(&m.faces)?;
+        from_faces = corners(&m.faces, b)?;
         &from_faces
     } else {
         &m.indices
     };
     sanitize_skin_vertices(
-        weights,
-        slots,
-        bones.get_mut(..nv).unwrap_or_default(),
-        Some(&m.positions),
-        triangles,
-        influences.get_mut(..nv),
-        bone_nodes,
+        weights.all_mut(b)?.get_mut(..nv).unwrap_or_default(),
+        slots.all_mut(b)?.get_mut(..nv).unwrap_or_default(),
+        bones.all_mut(b)?.get_mut(..nv).unwrap_or_default(),
+        Some(m.positions.all(b)?),
+        triangles.all(b)?,
+        influences.all_mut(b)?.get_mut(..nv),
+        bone_nodes.all(b)?,
         *bone_nodes_are_map,
     );
     Ok(())
@@ -97,15 +96,16 @@ fn wear_tangents(n: &mut Node, ctx: &mut Ctx) -> Result<(), Stop> {
     if !matches!(hint, 2 | 3) {
         return Ok(());
     }
+    let b = ctx.budget;
     let source = Source {
-        positions: &m.positions,
-        normals: &m.normals,
-        uv: &m.uv[0],
-        indices: &m.indices,
+        positions: m.positions.all(b)?,
+        normals: m.normals.all(b)?,
+        uv: m.uv[0].all(b)?,
+        indices: m.indices.all(b)?,
         one_side: n.kind == Kind::AnimMesh,
     };
-    match tangents(source, &mut ctx.tally)? {
-        Some(t) => n.wear(t),
+    match tangents(source, &mut ctx.tally, b)? {
+        Some(t) => n.wear(t, b),
         None => Ok(()),
     }
 }
@@ -139,38 +139,38 @@ fn enclose(min: &mut Vec3, max: &mut Vec3, v: Vec3) {
 
 /// Which faces touch each authored vertex, in ascending order. The engine looks through all faces instead.
 struct Touch {
-    at: Vec<i32>,
-    faces: Vec<i32>,
+    at: List<i32>,
+    faces: List<i32>,
 }
 
 impl Touch {
-    fn new(faces: &[RawFace], verts: usize) -> Result<Touch, Stop> {
-        let corner = |c: usize| gather(faces.iter().map(|f| f.v[c]));
-        let [a, b, c] = [corner(0)?, corner(1)?, corner(2)?];
-        let mut at = zeroed(verts + 1)?;
-        if let Some(total) = mdl_build_touch_counts(&a, &b, &c, verts, &mut at) {
-            let mut list = zeroed(total)?;
-            if mdl_build_touch_fill(&a, &b, &c, verts, &at, &mut list) {
+    fn new(faces: &List<RawFace>, verts: usize, b: &Budget) -> Result<Touch, Stop> {
+        let corner = |c: usize| List::of(faces.all(b)?.iter().map(|f| f.v[c]), b);
+        let [v0, v1, v2] = [corner(0)?, corner(1)?, corner(2)?];
+        let (v0, v1, v2) = (v0.all(b)?, v1.all(b)?, v2.all(b)?);
+        let mut at = List::zeroed(verts + 1, b)?;
+        if let Some(total) = mdl_build_touch_counts(v0, v1, v2, verts, at.all_mut(b)?) {
+            let mut list = List::zeroed(total, b)?;
+            if mdl_build_touch_fill(v0, v1, v2, verts, at.all(b)?, list.all_mut(b)?) {
                 return Ok(Touch { at, faces: list });
             }
         }
-        at.fill(0);
-        Ok(Touch { at, faces: Vec::new() })
+        Ok(Touch { at: List::zeroed(verts + 1, b)?, faces: List::default() })
     }
 
     /// The faces at `v`: none for a vertex that is not there, but the last number there is ends the parse.
-    fn of(&self, v: i32) -> Result<impl Iterator<Item = usize>, Stop> {
+    fn of(&self, v: i32, b: &Budget) -> Result<impl Iterator<Item = usize>, Stop> {
         if v == i32::MAX {
             return Err(Stop::Index);
         }
         let range = usize::try_from(v).ok().and_then(|v| Some(*self.at.get(v)? as usize..*self.at.get(v + 1)? as usize));
-        let run = range.and_then(|r| self.faces.get(r)).unwrap_or_default();
+        let run = range.map_or(Ok(&[][..]), |r| self.faces.run(r.start, r.len(), b))?;
         Ok(run.iter().filter_map(|f| usize::try_from(*f).ok()))
     }
 }
 
 /// The edges' cross product at a face, twice its area long.
-fn spread(ctx: &mut Ctx, verts: &[Vec3], [a, b, c]: [i32; 3]) -> Vec3 {
+fn spread(ctx: &mut Ctx, verts: &List<Vec3>, [a, b, c]: [i32; 3]) -> Vec3 {
     let (vb, va) = (ctx.at(verts, b), ctx.at(verts, a));
     let (vc, vb2) = (ctx.at(verts, c), ctx.at(verts, b));
     cross(sub(vb, va), sub(vc, vb2))
@@ -178,24 +178,27 @@ fn spread(ctx: &mut Ctx, verts: &[Vec3], [a, b, c]: [i32; 3]) -> Vec3 {
 
 /// A normal for each corner of each face: the file's own, one a vertex, or the engine's from smoothing groups.
 struct Normals {
-    list: Vec<Vec3>,
-    of: Vec<[i32; 3]>,
+    list: List<Vec3>,
+    of: List<[i32; 3]>,
 }
 
 fn normals(raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<Normals, Stop> {
+    let b = ctx.budget;
+    let faces = raw.faces.all(b)?;
     if !raw.normals.is_empty() {
-        return Ok(Normals { list: gather(raw.normals.iter().copied())?, of: gather(raw.faces.iter().map(|f| f.v))? });
+        let list = List::of(raw.normals.all(b)?.iter().copied(), b)?;
+        return Ok(Normals { list, of: List::of(faces.iter().map(|f| f.v), b)? });
     }
-    let mut n = Normals { list: Vec::new(), of: room(raw.faces.len())? };
-    for (i, f) in raw.faces.iter().enumerate() {
-        n.of.push([-1; 3]);
+    let mut n = Normals { list: List::default(), of: List::room(faces.len(), b)? };
+    for (i, f) in faces.iter().enumerate() {
+        n.of.push([-1; 3], b)?;
         for (c, v) in f.v.into_iter().enumerate() {
             let mut sum = spread(ctx, &raw.verts, f.v);
             let flat = mdl_normalize_vec3(sum);
             let mut shared = None;
             if f.smooth_group != 0 {
-                for j in touch.of(v)?.filter(|j| *j != i) {
-                    ctx.step(1)?;
+                for j in touch.of(v, b)?.filter(|j| *j != i) {
+                    b.steps(1)?;
                     let Some(g) = raw.faces.get(j).filter(|g| g.smooth_group & f.smooth_group != 0) else { continue };
                     // the engine tests the last corner first, which tells where a face names a vertex twice
                     let Some(k) = g.v.iter().rposition(|w| *w == v) else { continue };
@@ -216,7 +219,7 @@ fn normals(raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<Normals, Stop> {
             let own = match shared {
                 Some(s) => s,
                 None => {
-                    super::push(&mut n.list, if len2(sum) != 0.0 { mdl_normalize_vec3(sum) } else { flat })?;
+                    n.list.push(if len2(sum) != 0.0 { mdl_normalize_vec3(sum) } else { flat }, b)?;
                     (n.list.len() - 1) as i32
                 }
             };
@@ -230,20 +233,21 @@ fn normals(raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<Normals, Stop> {
 
 /// The whole post-process of one authored mesh.
 fn mesh(n: &mut Node, ctx: &mut Ctx) -> Result<(), Stop> {
+    let b = ctx.budget;
     let Some(md) = n.mesh.as_deref_mut() else { return Ok(()) };
     let Some(raw) = md.raw.take() else { return Ok(()) };
     let mut frames = n.anim_mesh.as_deref_mut().filter(|_| n.kind == Kind::AnimMesh);
     if let Some(a) = frames.as_deref_mut() {
-        a.positions = reshape(core::mem::take(&mut a.positions), raw.verts.len(), ctx)?;
-        a.uvs = reshape(core::mem::take(&mut a.uvs), raw.tverts[0].len(), ctx)?;
+        a.positions = reshape(core::mem::take(&mut a.positions), raw.verts.len(), b)?;
+        a.uvs = reshape(core::mem::take(&mut a.uvs), raw.tverts[0].len(), b)?;
     }
-    let touch = Touch::new(&raw.faces, raw.verts.len())?;
+    let touch = Touch::new(&raw.faces, raw.verts.len(), b)?;
     let normals = normals(&raw, &touch, ctx)?;
-    bounds(md, &raw.verts);
+    bounds(md, raw.verts.all(b)?);
     if let Some(a) = frames.as_deref_mut() {
         a.frame_normals(&raw.faces, &normals, &touch, ctx)?;
-        for v in a.positions.iter().flatten() {
-            enclose(&mut md.bmin, &mut md.bmax, *v);
+        for frame in a.positions.all(b)? {
+            frame.all(b)?.iter().for_each(|v| enclose(&mut md.bmin, &mut md.bmax, *v));
         }
     }
     if raw.faces.is_empty() {
@@ -254,58 +258,56 @@ fn mesh(n: &mut Node, ctx: &mut Ctx) -> Result<(), Stop> {
     let mut welder = Welder {
         raw: &raw,
         normals: &normals.list,
-        constraints: n.dangly.as_deref().map(|d| d.constraints.as_slice()),
+        constraints: n.dangly.as_deref().map(|d| &d.constraints),
         skin: n.skin.as_deref(),
         frames: n.kind == Kind::AnimMesh,
         ctx,
+        b,
     };
     let Weld { keys, mut faces } = welder.weld(&normals.of, n.kind == Kind::Aabb)?;
-    purge(&mut faces)?;
+    purge(&mut faces, b)?;
 
-    let nv = keys.len();
-    let of = |list: &[Vec3], i: i32| usize::try_from(i).ok().and_then(|i| list.get(i)).copied().unwrap_or_default();
-    md.positions = gather(keys.iter().map(|k| of(&raw.verts, k.vert)))?;
-    md.normals = gather(keys.iter().map(|k| of(&normals.list, k.normal)))?;
+    let each = keys.all(b)?;
+    let of = |list: &List<Vec3>, i: i32| usize::try_from(i).ok().and_then(|i| list.get(i)).copied().unwrap_or_default();
+    md.positions = List::of(each.iter().map(|k| of(&raw.verts, k.vert)), b)?;
+    md.normals = List::of(each.iter().map(|k| of(&normals.list, k.normal)), b)?;
     for (set, authored) in md.uv.iter_mut().zip(&raw.tverts) {
-        *set = Vec::new();
+        *set = List::default();
         if !authored.is_empty() {
             // all sets are named by the first one's corners
             let first = !raw.tverts[0].is_empty();
-            *set = gather(keys.iter().map(|k| {
+            *set = List::of(each.iter().map(|k| {
                 let [u, v, _] = of(authored, if first { k.tvert } else { 0 });
                 [u, v]
-            }))?;
+            }), b)?;
         }
     }
-    md.colors = Vec::new();
+    md.colors = List::default();
     if !raw.colors.is_empty() {
-        md.colors = gather(keys.iter().map(|k| mdl_pack_color_rgb(of(&raw.colors, k.vert))))?;
+        md.colors = List::of(each.iter().map(|k| mdl_pack_color_rgb(of(&raw.colors, k.vert))), b)?;
     }
     if !raw.tangents.is_empty() {
         let tangent = |k: &Key| usize::try_from(k.normal).ok().and_then(|i| raw.tangents.get(i)).copied();
-        md.tangents = gather(keys.iter().map(|k| tangent(k).unwrap_or_default()))?;
+        md.tangents = List::of(each.iter().map(|k| tangent(k).unwrap_or_default()), b)?;
     }
     let vert = |k: &Key| usize::try_from(k.vert).unwrap_or(usize::MAX);
     if let Some(d) = n.dangly.as_deref_mut() {
-        d.constraints = gather(keys.iter().map(|k| d.constraints.get(vert(k)).copied().unwrap_or(0.0)))?;
+        d.constraints = List::of(each.iter().map(|k| d.constraints.get(vert(k)).copied().unwrap_or(0.0)), b)?;
     }
     if let Some(s) = n.skin.as_deref_mut() {
-        s.weights = gather(keys.iter().map(|k| s.weights.get(vert(k)).copied().unwrap_or_default()))?;
-        s.bones = gather(keys.iter().map(|k| s.bones.get(vert(k)).copied().unwrap_or(0)))?;
-        s.slots = gather(keys.iter().map(|k| s.slots.get(vert(k)).copied().unwrap_or_default()))?;
-        s.influences = gather(keys.iter().map(|k| s.influences.get(vert(k)).copied().unwrap_or(0)))?;
+        s.weights = List::of(each.iter().map(|k| s.weights.get(vert(k)).copied().unwrap_or_default()), b)?;
+        s.bones = List::of(each.iter().map(|k| s.bones.get(vert(k)).copied().unwrap_or(0)), b)?;
+        s.slots = List::of(each.iter().map(|k| s.slots.get(vert(k)).copied().unwrap_or_default()), b)?;
+        s.influences = List::of(each.iter().map(|k| s.influences.get(vert(k)).copied().unwrap_or(0)), b)?;
     }
     if let Some(a) = frames_of(&mut n.anim_mesh, n.kind) {
-        // welded vertices can far outnumber authored ones, so every frame is charged again
-        ctx.charge((a.positions.len() + a.normals.len()) as u64 * nv as u64, size_of::<Vec3>() as u64)?;
-        ctx.charge(a.uvs.len() as u64 * nv as u64, 8)?;
         reseat(&mut a.positions, &keys, |k| k.vert, ctx)?;
         reseat(&mut a.uvs, &keys, |k| k.tvert, ctx)?;
         reseat(&mut a.normals, &keys, |k| k.normal, ctx)?;
     }
 
     neighbours(&mut faces, &raw, &touch, ctx)?;
-    md.indices = corners(&faces)?;
+    md.indices = corners(&faces, b)?;
     md.faces = faces;
     md.raw = Some(raw);
     wear_tangents(n, ctx)?;
@@ -313,7 +315,7 @@ fn mesh(n: &mut Node, ctx: &mut Ctx) -> Result<(), Stop> {
     // of the engine's kinds only the plain mesh and the walkmesh sum their area
     if let (Some(md), Kind::TriMesh | Kind::Aabb) = (n.mesh.as_deref_mut(), n.kind) {
         let mut area = 0.0;
-        for f in &md.faces {
+        for f in md.faces.all(b)? {
             let [a, b, c] = f.v.map(|v| ctx.at(&md.positions, v));
             let l = len2(cross(sub(c, a), sub(b, a)));
             area += 0.5 * if l > 0.0 { sqrt(l) } else { 0.0 };
@@ -346,32 +348,33 @@ fn bounds(md: &mut Mesh, verts: &[Vec3]) {
 
 /// Drops the faces with a corner twice. The authored list keeps its length, and the engine then reads the two side by
 /// side: [`neighbours`] keeps that slip.
-fn purge(faces: &mut Vec<Face>) -> Result<(), Stop> {
-    let corner = |c: usize| gather(faces.iter().map(|f| f.v[c]));
-    let [a, b, c] = [corner(0)?, corner(1)?, corner(2)?];
-    let mut keep = zeroed(faces.len())?;
-    let kept = mdl_purge_degenerate_faces(&a, &b, &c, &mut keep);
+fn purge(faces: &mut List<Face>, b: &Budget) -> Result<(), Stop> {
+    let corner = |c: usize| List::of(faces.all(b)?.iter().map(|f| f.v[c]), b);
+    let [v0, v1, v2] = [corner(0)?, corner(1)?, corner(2)?];
+    let mut keep = List::zeroed(faces.len(), b)?;
+    let kept = mdl_purge_degenerate_faces(v0.all(b)?, v1.all(b)?, v2.all(b)?, keep.all_mut(b)?);
     if kept < faces.len() {
-        *faces = gather(keep.iter().take(kept).map(|k| faces.get(*k as usize).copied().unwrap_or_default()))?;
+        *faces = List::of(keep.run(0, kept, b)?.iter().map(|k| faces.get(*k as usize).copied().unwrap_or_default()), b)?;
     }
     Ok(())
 }
 
 /// Each face's plane, and across each of its edges the first other face that has it, over the authored corners.
-fn neighbours(faces: &mut [Face], raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<(), Stop> {
+fn neighbours(faces: &mut List<Face>, raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<(), Stop> {
+    let b = ctx.budget;
     let count = faces.len();
-    for (i, (face, f)) in faces.iter_mut().zip(&raw.faces).enumerate() {
+    for (i, (face, f)) in faces.all_mut(b)?.iter_mut().zip(raw.faces.all(b)?).enumerate() {
         let p0 = ctx.at(&raw.verts, f.v[0]);
         let e0 = sub(ctx.at(&raw.verts, f.v[1]), p0);
         let e1 = sub(ctx.at(&raw.verts, f.v[2]), ctx.at(&raw.verts, f.v[1]));
         face.normal = mdl_normalize_vec3(cross(e0, e1));
         face.distance = -dot(face.normal, p0);
         for (e, adjacent) in face.adjacent.iter_mut().enumerate() {
-            let (a, b) = (f.v[e], f.v[(e + 1) % 3]);
-            let has_edge = |g: &RawFace| (0..3).any(|k| g.v[k] == a && (g.v[(k + 1) % 3] == b || g.v[(k + 2) % 3] == b));
+            let (from, to) = (f.v[e], f.v[(e + 1) % 3]);
+            let has_edge = |g: &RawFace| (0..3).any(|k| g.v[k] == from && (g.v[(k + 1) % 3] == to || g.v[(k + 2) % 3] == to));
             let across = |j: &usize| *j != i && *j < count && raw.faces.get(*j).is_some_and(has_edge);
-            for j in touch.of(a)? {
-                ctx.step(1)?;
+            for j in touch.of(from, b)? {
+                b.steps(1)?;
                 if across(&j) {
                     *adjacent = j as i32;
                     break;
@@ -384,24 +387,21 @@ fn neighbours(faces: &mut [Face], raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Re
 
 /// A morphing mesh states its frames as one flat list; how many it has is that list's length over the authored
 /// vertices, or texture corners.
-fn reshape<T: Copy>(mut stated: Vec<Vec<T>>, each: usize, ctx: &mut Ctx) -> Result<Vec<Vec<T>>, Stop> {
-    let [flat] = stated.as_mut_slice() else { return Ok(stated) };
-    if each == 0 {
-        return Ok(stated);
-    }
-    let frames = flat.chunks_exact(each.max(1));
-    ctx.charge((frames.len() * each) as u64, size_of::<T>() as u64)?;
-    let mut all = room(frames.len())?;
+fn reshape<T: Copy>(stated: List<List<T>>, each: usize, b: &Budget) -> Result<List<List<T>>, Stop> {
+    let (Some(flat), 1, 1..) = (stated.get(0), stated.len(), each) else { return Ok(stated) };
+    let frames = flat.all(b)?.chunks_exact(each.max(1));
+    let mut all = List::room(frames.len(), b)?;
     for f in frames {
-        all.push(gather(f.iter().copied())?);
+        all.push(List::of(f.iter().copied(), b)?, b)?;
     }
     Ok(all)
 }
 
 /// Puts each frame in the order of the welded vertices.
-fn reseat<T: Copy + Default>(frames: &mut [Vec<T>], keys: &[Key], of: fn(&Key) -> i32, ctx: &mut Ctx) -> Result<(), Stop> {
-    for f in frames {
-        *f = gather(keys.iter().map(|k| ctx.at(f, of(k))))?;
+fn reseat<T: Copy + Default>(frames: &mut List<List<T>>, keys: &List<Key>, of: fn(&Key) -> i32, ctx: &mut Ctx) -> Result<(), Stop> {
+    let b = ctx.budget;
+    for f in frames.all_mut(b)? {
+        *f = List::of(keys.all(b)?.iter().map(|k| ctx.at(f, of(k))), b)?;
     }
     Ok(())
 }
@@ -409,20 +409,19 @@ fn reseat<T: Copy + Default>(frames: &mut [Vec<T>], keys: &[Key], of: fn(&Key) -
 impl AnimMesh {
     /// A normal in each frame for each normal of the mesh: the plain sum over the faces at the vertex that share a
     /// group with the face, and the face itself.
-    fn frame_normals(&mut self, faces: &[RawFace], normals: &Normals, touch: &Touch, ctx: &mut Ctx) -> Result<(), Stop> {
-        let count = normals.list.len();
+    fn frame_normals(&mut self, faces: &List<RawFace>, normals: &Normals, touch: &Touch, ctx: &mut Ctx) -> Result<(), Stop> {
+        let (b, count) = (ctx.budget, normals.list.len());
         if self.positions.is_empty() || count == 0 {
             return Ok(());
         }
-        ctx.charge(self.positions.len() as u64 * count as u64, size_of::<Vec3>() as u64)?;
-        self.normals = room(self.positions.len())?;
-        for frame in &self.positions {
-            let mut out = zeroed(count)?;
-            for (i, (f, of)) in faces.iter().zip(&normals.of).enumerate() {
+        self.normals = List::room(self.positions.len(), b)?;
+        for frame in self.positions.all(b)? {
+            let mut out = List::zeroed(count, b)?;
+            for (i, (f, of)) in faces.all(b)?.iter().zip(normals.of.all(b)?).enumerate() {
                 for (v, normal) in f.v.into_iter().zip(of) {
                     let mut sum = [0.0; 3];
-                    for j in touch.of(v)? {
-                        ctx.step(1)?;
+                    for j in touch.of(v, b)? {
+                        b.steps(1)?;
                         let Some(g) = faces.get(j) else { continue };
                         if j == i || g.smooth_group & f.smooth_group != 0 {
                             sum = add(sum, spread(ctx, frame, g.v));
@@ -433,7 +432,7 @@ impl AnimMesh {
                     }
                 }
             }
-            self.normals.push(out);
+            self.normals.push(out, b)?;
         }
         Ok(())
     }

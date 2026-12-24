@@ -1,5 +1,6 @@
 #[cfg(not(verus_keep_ghost))]
 pub mod bcn;
+pub mod budget;
 pub mod dds;
 #[cfg(not(verus_keep_ghost))]
 pub mod erf_index;
