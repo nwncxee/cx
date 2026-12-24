@@ -80,14 +80,14 @@ internal static partial class MdlOracle
         return material.StartsWith("hint", StringComparison.Ordinal) && material.Length > 4 && char.IsAsciiDigit(material[4]) ? material[4] - '0' : 0;
     }
 
-    internal static Played Play(byte[] file, Parser parser, string name = "made")
+    internal static Played Play(byte[] file, Parser parser, string name = "made", Func<string, int>? hint = null)
     {
         Func<string, int>? hints = MdlParser.MaterialHint;
         (int misses, int outside) = (MdlParser.MaterialHintMisses, MdlPost.OutOfRange);
         List<string> asked = [], named = [];
         try
         {
-            MdlParser.MaterialHint = m => { asked.Add(m); return Hint(m); };
+            MdlParser.MaterialHint = m => { asked.Add(m); return (hint ?? Hint)(m); };
             ModelDef? model = parser(file, name, out string? error, named.AddRange);
             var said = new StringBuilder(model != null && error == null ? "accepted" : $"refused: {error}{(model != null ? " with a model" : "")}");
             Add(said, "materials", named);

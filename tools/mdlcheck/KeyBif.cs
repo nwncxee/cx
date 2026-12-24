@@ -49,6 +49,9 @@ internal sealed class KeyBif : IDisposable
         int fileTable = BinaryPrimitives.ReadInt32LittleEndian(key.AsSpan(16));
         int keyTable = BinaryPrimitives.ReadInt32LittleEndian(key.AsSpan(20));
 
+        if (bifCount < 0 || keyCount < 0 || fileTable < 0 || keyTable < 0 || fileTable + (long)bifCount * KeyFileEntryBytes > key.Length || keyTable + (long)keyCount * KeyEntryBytes > key.Length)
+            throw new InvalidDataException($"{keyPath}: its tables lie outside it");
+
         _bifNames = new string[bifCount];
         _bifs = new FileStream?[bifCount];
         for (int i = 0; i < bifCount; i++)
@@ -57,7 +60,7 @@ internal sealed class KeyBif : IDisposable
             int nameAt = BinaryPrimitives.ReadInt32LittleEndian(key.AsSpan(at + 4));
             int nameLen = BinaryPrimitives.ReadUInt16LittleEndian(key.AsSpan(at + 8));
             string name = System.Text.Encoding.ASCII.GetString(key, nameAt, nameLen).TrimEnd('\0');
-            _bifNames[i] = Path.Combine(installRoot, name.Replace('\\', '/'));
+            _bifNames[i] = Bif(installRoot, name.Replace('\\', '/'));
         }
 
         for (int i = 0; i < keyCount; i++)
@@ -71,6 +74,15 @@ internal sealed class KeyBif : IDisposable
             _byName[k] = new Entry((int)(resid >> 20), resid & 0xFFFFF, 0);
             _order.Add(k);
         }
+    }
+
+    /// <summary>Where a BIF is. Its name is relative to the install's root: one folder up from most keys, three from a
+    /// language's.</summary>
+    private static string Bif(string from, string name)
+    {
+        for (string? up = from; up != null; up = Path.GetDirectoryName(up))
+            if (File.Exists(Path.Combine(up, name))) return Path.Combine(up, name);
+        return Path.Combine(from, name);
     }
 
     private static string Cstr(ReadOnlySpan<byte> s)
@@ -92,7 +104,8 @@ internal sealed class KeyBif : IDisposable
         fs.ReadExactly(head);
         int varCount = BinaryPrimitives.ReadInt32LittleEndian(head[8..]);
         int varAt = BinaryPrimitives.ReadInt32LittleEndian(head[16..]);
-        byte[] tab = new byte[(long)varCount * BifEntryBytes <= int.MaxValue ? varCount * BifEntryBytes : 0];
+        if (varCount < 0 || varAt < 0 || varAt + (long)varCount * BifEntryBytes > fs.Length) throw new InvalidDataException($"{path}: its table lies outside it");
+        byte[] tab = new byte[varCount * BifEntryBytes];
         fs.Position = varAt;
         fs.ReadExactly(tab);
         t = new (long, int)[varCount];
@@ -110,6 +123,7 @@ internal sealed class KeyBif : IDisposable
     internal byte[]? Read(string name, ushort type)
     {
         if (!_byName.TryGetValue((name, type), out Entry e)) return null;
+        if (e.Bif >= _bifNames.Length) return null;
         var t = Table(e.Bif);
         if (e.Offset >= t.Length) return null;
         (long off, int size) = t[(int)e.Offset];
@@ -119,6 +133,7 @@ internal sealed class KeyBif : IDisposable
             if (!File.Exists(_bifNames[e.Bif])) return null;
             fs = _bifs[e.Bif] = File.OpenRead(_bifNames[e.Bif]);
         }
+        if (size < 0 || off + size > fs.Length) throw new InvalidDataException($"{_bifNames[e.Bif]}: a resource lies outside it");
         byte[] data = new byte[size];
         fs.Position = off;
         fs.ReadExactly(data, 0, size);

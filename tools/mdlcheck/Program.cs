@@ -20,8 +20,8 @@ internal static class Program
     private const ushort WokResType = 2016;
     private const int CxHeaderBytes = 48;
 
-    private static string Key = Path.Combine(RepoPath("NWN_DIR"), "data/nwn_base.key");
-    private static string Ascii = RepoPath("CONTENT_MODELS");
+    private static string Key { get => field ??= Path.Combine(RepoPath("NWN_DIR"), "data/nwn_base.key"); set; }
+    private static string Ascii { get => field ??= RepoPath("CONTENT_MODELS"); set; }
     /// <summary>A per-machine path from <c>tools/paths.py</c> (environment, <c>local.env</c>, then a stock default),
     /// found by walking up from the working directory; empty when unset.</summary>
     private static string RepoPath(string key)
@@ -38,7 +38,20 @@ internal static class Program
     }
     private static int _verbose;
     private static int _limit = int.MaxValue;
-    private static string? _only;
+    private static string? _only, _out;
+
+    /// <summary>The folders behind <c>compare</c>, with the options among them taken.</summary>
+    private static List<string> Folders(string[] args)
+    {
+        List<string> all = [];
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--out") _out = args[++i];
+            else if (args[i] == "--limit") _limit = int.Parse(args[++i]);
+            else all.Add(args[i]);
+        }
+        return all;
+    }
 
     private static int Main(string[] args)
     {
@@ -53,6 +66,10 @@ internal static class Program
                 case "--limit": _limit = int.Parse(args[++i]); break;
                 case "--only": _only = args[++i]; break;
                 case "--selfcheck": return SelfCheck();
+                case "--out": _out = args[++i]; break;
+                case "compare": return Compare.Installs(Folders(args[(i + 1)..]), _out, _limit);
+                case "damaged": return Compare.Damaged(ulong.Parse(args[++i]), int.Parse(args[++i]), _out);
+                case "clock": return Compare.Clock();
                 default: modes.Add(args[i]); break;
             }
         }
