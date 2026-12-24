@@ -21,11 +21,10 @@ internal static unsafe partial class PostStack
         public bool Ready;
         /// <summary>The taa stage's program composites the precipitation overlay (it declares <c>uWxOn</c>).</summary>
         public bool WxOn;
-        /// <summary>The hosted chain's native stage (-1 for none), that stage's images its program binds, and whether the
-        /// program reads the engine block; unused by every other stage.</summary>
+        /// <summary>The hosted chain's native stage (-1 for none) and that stage's images its program binds; unused by every
+        /// other stage.</summary>
         public int Native = -1;
         public StageResources.VkBind[] Binds = [];
-        public bool ReadsEngine, EngineSaid;
     }
 
     /// <summary>The stack on one device, replaced whole with the device: the stages, the ping-pong pair, the velocity
@@ -37,6 +36,12 @@ internal static unsafe partial class PostStack
         /// <summary>Fused sharpen+vibrance stage used when both are active and neither is overridden by content.</summary>
         public StageVk SharpVib = new();
         public bool SharpVibStock;
+        /// <summary>The stack slots whose program reads the engine block, a bit each, as this frame's <see cref="SlotReady"/>
+        /// found them.</summary>
+        public int ReadsEngine;
+        public bool EngineSaid;
+        /// <summary>Frames left without the taa stage, whose pipeline the device builds again: they draw unjittered.</summary>
+        public int TaaHeld;
         /// <summary>Cached stock-override flags for folding gamma/vibrance into the resolve without per-frame allocations.</summary>
         public bool FoldChecked, FoldChainUp, GammaStock, VibFsStock, VibStock;
         public ImageId A, B, Hist0, Hist1;
@@ -137,8 +142,10 @@ internal static unsafe partial class PostStack
     /// taa stage is one, so a frame without them draws unjittered.</summary>
     internal static bool StagesDraw => Post.Stack.V && _gspI != null;
 
-    /// <summary>Is the Vulkan taa stage refused on this device? The frame then draws unjittered.</summary>
-    internal static bool TaaVkFailed => (_vk.AuxRefused & 1 << RustHost.PostAuxTaa) != 0 || (_vk.Dev is VkBackend d && MotionVectors.FailedOn(d));
+    /// <summary>Is the Vulkan taa stage refused on this device, or out while its pipeline is built again? The frame then draws
+    /// unjittered.</summary>
+    internal static bool TaaVkFailed => _vk.TaaHeld > 0 || _stages[TaaAt].Failed || (_vk.AuxRefused & 1 << RustHost.PostAuxTaa) != 0
+                                         || (_vk.Dev is VkBackend d && MotionVectors.FailedOn(d));
 
     /// <summary>The post chain and the stack on Vulkan: the resolve into the stack's first image (or the screen
     /// when no stage is live), each live stage after it, the last into the screen with the dither. The taa stage
@@ -213,13 +220,15 @@ internal static unsafe partial class PostStack
             if (missing.Length > 0)
                 log.Always($"PostStack: NOT DRAWN on Vulkan, and switched on -- the {missing} stage(s); the frame resolves without them");
         }
+        // the last stage draws to the screen, so which stages can draw is settled before any does
+        if (s.TaaHeld > 0) s.TaaHeld--;
+        live = Drawable(vk, cl, s, live, out bool fuseSharpVib, log);
+        taa &= (live & 1 << TaaAt) != 0;
         Rect rect = new(display[0], display[1], dw, dh);
         // upsampling, as GL's Begin decides it: the pair and every stage but the last at render size
         s.Up = taa && PostChain.TaaUpsample && (viewport[2] != dw || viewport[3] != dh);
-        if (live != 0 && !Pair(vk, s, s.Up ? viewport[2] : dw, s.Up ? viewport[3] : dh, log)) { live = 0; taa = false; _targetBad = true; }
+        if (live != 0 && !Pair(vk, s, s.Up ? viewport[2] : dw, s.Up ? viewport[3] : dh, log)) { live = 0; taa = fuseSharpVib = false; _targetBad = true; }
         TaaLive = taa;
-        int sharpVibMask = (1 << SharpenAt) | (1 << VibranceAt);
-        bool fuseSharpVib = live != 0 && (live & sharpVibMask) == sharpVibMask && SharpVibReady(vk, s);
         s.VkRecorded = true;
         s.ExecutedMask = live;
         s.FoldedMask = folded;
@@ -348,6 +357,74 @@ internal static unsafe partial class PostStack
         return true;
     }
 
+    /// <summary>The frames the taa stage stays out once its pipeline waits: the device's own first wait before it builds a
+    /// refused pipeline again. Asking again draws a jittered frame, so it is not asked every frame.</summary>
+    private const int TaaHeldFrames = 30;
+
+    /// <summary>Of the stages in <paramref name="live"/>, those that can draw this frame, each asked from the last back for
+    /// the target it would write: the screen for the last that can, the pair for every other. A stage whose refusal stands
+    /// is dropped for the session, one the device builds again for this frame. <paramref name="fused"/>: sharpen and
+    /// vibrance draw as one.</summary>
+    private static int Drawable(VkBackend vk, CommandList cl, StackVkState s, int live, out bool fused, ExtenderLog log)
+    {
+        fused = false;
+        if (live == 0) return 0;
+        int both = 1 << SharpenAt | 1 << VibranceAt;
+        bool fuse = (live & both) == both && SharpVibReady(vk, s);
+        Format into = vk.ScreenFormat;
+        for (int i = _stages.Length - 1; i >= 0; i--)
+        {
+            if ((live & 1 << i) == 0 || (fused && i == SharpenAt)) continue;
+            if (fuse && i == VibranceAt && SlotReady(vk, cl, s, RustHost.StackSharpVib, into, log) == 0)
+            {
+                fused = true;
+                into = Format.Rgba8;
+                continue;
+            }
+            int why = SlotReady(vk, cl, s, (byte)i, into, log);
+            if (why == 0 && i == AaAt) why = SmaaStage.PassesReady(vk, cl, log);
+            if (why == 0)
+            {
+                into = Format.Rgba8;
+                continue;
+            }
+            live &= ~(1 << i);
+            if (why == RustHost.SkipStands)
+            {
+                _stages[i].Failed = true;
+                log.Always($"PostStack: the {_stages[i].Name} stage's pipeline was REFUSED (logged above) -- it sits out until a shader reload");
+            }
+            if (i == TaaAt)
+            {
+                s.HistValid = false;
+                if (why == RustHost.SkipWaits) s.TaaHeld = TaaHeldFrames;
+            }
+        }
+        vk.WakeLinkerIfQueued();   // a stage's first ask for a format makes its pipeline
+        return live;
+    }
+
+    /// <summary>Can stack slot <paramref name="slot"/> draw into a <paramref name="fmt"/> target this frame: 0,
+    /// <see cref="RustHost.SkipStands"/> or <see cref="RustHost.SkipWaits"/>? A program that reads the engine block has it
+    /// staged now; a full arena is this frame's alone.</summary>
+    internal static int SlotReady(VkBackend vk, CommandList cl, byte slot, Format fmt, ExtenderLog log) => SlotReady(vk, cl, _vk, slot, fmt, log);
+
+    private static int SlotReady(VkBackend vk, CommandList cl, StackVkState s, byte slot, Format fmt, ExtenderLog log)
+    {
+        int r = RustHost.cxrs_alloy_stack_ready(vk.Handle, slot, (byte)fmt), bit = 1 << slot;
+        if ((r & RustHost.StackReadsEngine) == 0)
+        {
+            s.ReadsEngine &= ~bit;
+            return r;
+        }
+        s.ReadsEngine |= bit;
+        r &= ~RustHost.StackReadsEngine;
+        if (r != 0 || AlloyRenderer.VkStageEngine(cl, out _, out _) >= 0) return r;
+        if (!s.EngineSaid) log.Always($"PostStack: the stage in slot {slot} NOT DRAWN -- the frame's uniform arena could not stage the engine block it reads");
+        s.EngineSaid = true;
+        return RustHost.SkipWaits;
+    }
+
     /// <summary>Human-readable stage list executed on the stack pair or folded into resolve on Vulkan.</summary>
     internal static string VkStatsNames(int executedMask, int foldedMask, bool fusedSharpVib, string sep)
     {
@@ -416,7 +493,6 @@ internal static unsafe partial class PostStack
             {
                 v.Native = native;
                 v.Binds = native >= 0 ? StageResources.VkBinds(declared, native, -1, draw: true) : [];
-                v.ReadsEngine = declared.Exists(static o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Engine);
             }
             return;
         }
@@ -482,8 +558,7 @@ internal static unsafe partial class PostStack
         => DrawStage(vk, cl, ref f, into, fmt, load, to, null, default, default, log);
 
     /// <summary>The hosted chain's draw: <see cref="DrawStage"/> with the engine's feature terms, the camera, the native
-    /// stage's frame terms and images, and the engine block, for a target sized as <paramref name="size"/>. Hot: allocates
-    /// nothing.</summary>
+    /// stage's frame terms and images, for a target sized as <paramref name="size"/>. Hot: allocates nothing.</summary>
     private static AuxDrawn DrawHosted(VkBackend vk, CommandList cl, StageVk v, ref RustAlloyStageFrame f, int* size, ImageId into,
                                        LoadOp load, Rect to, ExtenderLog log)
     {
@@ -495,19 +570,6 @@ internal static unsafe partial class PostStack
             StageResources.Use(v.Native);
             StageResources.VkFrameTerms(v.Native, -1, main: true, ref h);
         }
-        if (v.ReadsEngine)
-        {
-            // a full arena is this frame's, so the stage sits this frame out rather than the session
-            int e = AlloyRenderer.VkStageEngine(cl, out BufferId arena, out int len);
-            if (e < 0)
-            {
-                if (!v.EngineSaid) log.Always("PostStack: the hosted chain NOT DRAWN -- the frame's uniform arena could not stage the engine block it reads");
-                v.EngineSaid = true;
-                return AuxDrawn.Failed;
-            }
-            h.Engine = new BufferBinding(UboSlots.Engine, arena, e, len);
-        }
-        h.Impulses = AlloyRenderer.VkImpulsesBuf().Value;
         Span<ImageBinding> own = stackalloc ImageBinding[(int)VkBackend.SampledSlots];
         Span<ImageBinding> sto = stackalloc ImageBinding[(int)StageResources.DrawImgUnits];
         int no = 0, ns = 0;
@@ -530,6 +592,9 @@ internal static unsafe partial class PostStack
         f.Into = into.Value;
         f.Fmt = (byte)fmt;
         f.Load = (byte)load;
+        f.Impulses = AlloyRenderer.VkImpulsesBuf().Value;
+        if ((_vk.ReadsEngine & 1 << f.Slot) != 0 && AlloyRenderer.VkStageEngine(cl, out BufferId arena, out int len) is int e and >= 0)
+            f.Engine = new BufferBinding(UboSlots.Engine, arena, e, len);
         RustAlloyResolveOut o;
         int evictions = 0;
         bool lastTry = false;
@@ -551,7 +616,7 @@ internal static unsafe partial class PostStack
                             VkBindTally.Count(VkBindBy.Post, o.Binds);
                         }
                         vk.WakeLinkerIfQueued();   // the pipeline is made per target format as it records
-                        return o.Skipped != 0 ? AuxDrawn.Skipped : AuxDrawn.Drew;
+                        return DrawnOf(o.Skipped);
                     case RustHost.PassNeedPrograms:
                         if (!LoadSlot(vk, _vk, f.Slot, log)) return AuxDrawn.Failed;
                         break;
@@ -832,10 +897,13 @@ internal static unsafe partial class PostStack
             Images = PostChainVk.PostImages(new PostChainVk.Inputs(cur, default, depth, read, VkVelocity, HistLinear: true,
                                                                    React: AlloyRenderer.VkReactiveMask)),
         };
-        bool drew = Aux(vk, cl, s, RustHost.PostAuxTaa, ref f, write, Format.Rgba16F, LoadOp.DontCare, s.HistW, s.HistH, log) == AuxDrawn.Drew;
+        AuxDrawn d = Aux(vk, cl, s, RustHost.PostAuxTaa, ref f, write, Format.Rgba16F, LoadOp.DontCare, s.HistW, s.HistH, log);
         cl.EndLabel();
-        if (!drew)
+        if (d != AuxDrawn.Drew)
         {
+            // the frames after this one draw unjittered: until the pipeline is asked for again, or for the session
+            if (d == AuxDrawn.Waits) s.TaaHeld = TaaHeldFrames;
+            else if (d == AuxDrawn.Skipped) s.AuxRefused |= 1 << RustHost.PostAuxTaa;
             s.HistValid = false;
             return cur;
         }
@@ -845,7 +913,19 @@ internal static unsafe partial class PostStack
     }
 
     /// <summary>How one of the post chain's own draws went.</summary>
-    private enum AuxDrawn : byte { Drew, Skipped, Failed }
+    private enum AuxDrawn : byte
+    {
+        Drew,
+        /// <summary>It sat out, and its refusal stands.</summary>
+        Skipped,
+        /// <summary>It sat this frame out: the device builds its pipeline again.</summary>
+        Waits,
+        Failed,
+    }
+
+    /// <summary>What a recorded draw's <see cref="RustAlloyResolveOut.Skipped"/> says.</summary>
+    private static AuxDrawn DrawnOf(byte skipped)
+        => skipped switch { 0 => AuxDrawn.Drew, RustHost.SkipWaits => AuxDrawn.Waits, _ => AuxDrawn.Skipped };
 
     /// <summary>The rounds one draw takes at most: a program load and the evictions making room for the block.</summary>
     private const int AuxRounds = 72;
@@ -914,7 +994,7 @@ internal static unsafe partial class PostStack
                             VkBindTally.Count(VkBindBy.Post, o.Binds);
                         }
                         vk.WakeLinkerIfQueued();   // the pipeline is made per target format as it records
-                        return o.Skipped != 0 ? AuxDrawn.Skipped : AuxDrawn.Drew;
+                        return DrawnOf(o.Skipped);
                     case RustHost.PassNeedPrograms:
                         s.AuxTried &= ~(int)o.Need;
                         if (!AuxReady(vk, s, slot, log)) return AuxDrawn.Failed;

@@ -17,12 +17,12 @@ use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
 use cx_vk::execute::encode::{Bindings, Encoder};
 use cx_vk::types::{
-    Filter, ImageBinding, ImageDescFfi, ImageId, ImageKind, ImageUse, LoadOp, MipMode, PipelineId, Rect, SAMPLER_UNSET,
+    BufferBinding, BufferId, Filter, ImageBinding, ImageDescFfi, ImageId, ImageKind, ImageUse, LoadOp, MipMode, PipelineId, Rect, SAMPLER_UNSET,
     SamplerDescFfi, SamplerId, Wrap,
 };
 
 use crate::device::{Made, PassDevice, Program, ProgramKind};
-use crate::reflect::{Blend, Inputs, Loc, NO_ROLE, Reflected, Slot, Source, UniformArena};
+use crate::reflect::{Blend, ENGINE_SLOT, IMPULSES_SLOT, Inputs, Loc, NO_ROLE, Reflected, Slot, Source, UniformArena};
 use crate::{encoded, status};
 
 /// The program slots, each the bit it sets in [`BloomOut::need`]: the compute chain, and the fragment chain's
@@ -105,6 +105,11 @@ pub struct BloomFrame {
     pub seq: u32,
     /// What a fragment stage samples where it declares an image this pass does not supply: 2D and 3D.
     pub stand_in: [ImageId; 2],
+    /// The engine block staged this frame, for an override of a fragment stage that reads it; a null buffer for none.
+    pub engine: BufferBinding,
+    /// The frame's `CxImpulses` block; null for none.
+    pub impulses: BufferId,
+    pub _pad1: u32,
 }
 
 /// What [`BloomState::record`] answers (C# mirror `RustAlloyBloomOut`).
@@ -454,12 +459,19 @@ fn draw(
     blend: Blend,
     load: LoadOp,
     rect: Rect,
-    block: Option<cx_vk::types::BufferBinding>,
+    block: Option<BufferBinding>,
     src: ImageId,
     linear: SamplerId,
 ) -> i32 {
     let roles = [(src, linear)];
-    let t = Inputs { roles: &roles, stand_in: f.stand_in, fallback: linear, ..Inputs::default() };
+    let t = Inputs {
+        roles: &roles,
+        stand_in: f.stand_in,
+        fallback: linear,
+        engine: (!f.engine.buffer.is_null()).then_some(BufferBinding { slot: ENGINE_SLOT, ..f.engine }),
+        impulses: (!f.impulses.is_null()).then_some(BufferBinding { slot: IMPULSES_SLOT, buffer: f.impulses, offset: 0, bytes: 0 }),
+        ..Inputs::default()
+    };
     p.draw(dev, e, into, f.fmt, blend, load, rect, block, &t).unwrap_or(0)
 }
 

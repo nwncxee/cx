@@ -241,9 +241,10 @@ impl AuxState {
         };
         match drew {
             Ok(binds) => out.binds = binds,
-            Err(_) => {
-                out.skipped = 1;
-                if self.skip_said & (1 << f.slot) == 0 {
+            Err(why) => {
+                out.skipped = why.code();
+                // the device said it builds this one again
+                if why != Skip::NotYet && self.skip_said & (1 << f.slot) == 0 {
                     self.skip_said |= 1 << f.slot;
                     global_always(&format!("PostStack: the {} NOT DRAWN -- its pipeline or its uniform block was refused", NAMES[i]));
                 }

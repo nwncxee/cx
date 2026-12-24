@@ -225,7 +225,11 @@ internal static unsafe partial class PostChainVk
             Seq = Gen,
             StandIn2D = AlloyRenderer.VkStandIn2D.Value,
             StandIn3D = AlloyRenderer.VkStandIn3D.Value,
+            Impulses = AlloyRenderer.VkImpulsesBuf().Value,
         };
+        // the shipped stages read no engine block; an override may, so it is staged for one
+        if (!s.BloomStock && AlloyRenderer.VkStageEngine(cl, out BufferId engine, out int engineLen) is int e and >= 0)
+            f.Engine = new BufferBinding(UboSlots.Engine, engine, e, engineLen);
         RustAlloyBloomOut o;
         int evictions = 0;
         bool lastTry = false;

@@ -544,11 +544,16 @@ impl HighlightState {
         };
         out.status = status::RECORDED;
         out.bytes = bytes as i32;
-        let Ok(binds) = resolved else {
-            self.glow_seq = -1;
-            out.skipped = 1;
-            self.say(said::GLOW_SKIP, "AlloyRenderer: the Vulkan glow resolve NOT DRAWN -- its pipeline or its uniform block was refused");
-            return;
+        let binds = match resolved {
+            Ok(n) => n,
+            Err(why) => {
+                self.glow_seq = -1;
+                out.skipped = why.code();
+                if why != Skip::NotYet {
+                    self.say(said::GLOW_SKIP, "AlloyRenderer: the Vulkan glow resolve NOT DRAWN -- its pipeline or its uniform block was refused");
+                }
+                return;
+            }
         };
         out.binds = binds;
         out.image = into;
@@ -628,10 +633,15 @@ impl HighlightState {
         };
         out.status = status::RECORDED;
         out.bytes = n as i32;
-        let Ok(binds) = drew else {
-            out.skipped = 1;
-            self.say(said::TRIG_SKIP, "TriggerHighlight: the Vulkan area-transition highlight NOT DRAWN -- its pipeline or its uniform block was refused");
-            return;
+        let binds = match drew {
+            Ok(n) => n,
+            Err(why) => {
+                out.skipped = why.code();
+                if why != Skip::NotYet {
+                    self.say(said::TRIG_SKIP, "TriggerHighlight: the Vulkan area-transition highlight NOT DRAWN -- its pipeline or its uniform block was refused");
+                }
+                return;
+            }
         };
         out.binds = binds;
         if self.said & said::TRIG_LIVE == 0 {

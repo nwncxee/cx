@@ -11,11 +11,11 @@ use alloc::format;
 use bytemuck::{Pod, Zeroable};
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
-use cx_vk::types::{BufferBinding, ImageId, LoadOp, Rect};
+use cx_vk::types::{BufferBinding, BufferId, ImageId, LoadOp, Rect};
 
 use crate::device::{Made, PassDevice};
 use crate::post::{PostImages, role_of};
-use crate::reflect::{Blend, ENGINE_SLOT, IMPULSES_SLOT, Inputs, Loc, Reflected, Skip, Slot, Source, UniformArena};
+use crate::reflect::{Blend, ENGINE_SLOT, IMPULSES_SLOT, Inputs, Loc, Reflected, SKIP_STANDS, Skip, Slot, Source, UniformArena};
 use crate::resolve::ResolveOut;
 use crate::{encoded, status};
 
@@ -52,12 +52,14 @@ pub mod terms {
 /// The names [`StageFrame::param`] goes to, by [`StageFrame::param_at`] (0: none).
 const PARAMS: [&str; 3] = ["uGamma", "uVibrance", "uSharp"];
 
-/// One stage draw (C# mirror `RustAlloyStageFrame`, 272 bytes).
+/// One stage draw (C# mirror `RustAlloyStageFrame`, 304 bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub struct StageFrame {
     /// `uProj`: the frame's projection, raw engine bytes.
     pub proj: [f32; 16],
+    /// The engine block staged this frame; a null buffer for none (a program that reads it then sits out).
+    pub engine: BufferBinding,
     pub mode: i32,
     pub knee: f32,
     pub exposure: f32,
@@ -78,6 +80,8 @@ pub struct StageFrame {
     /// Where in `into` the draw goes: x, y, w, h.
     pub rect: [i32; 4],
     pub images: PostImages,
+    /// The frame's `CxImpulses` block; null for none.
+    pub impulses: BufferId,
     pub into: ImageId,
     pub slot: u8,
     /// `into`'s [`cx_vk::types::Format`].
@@ -88,8 +92,11 @@ pub struct StageFrame {
     pub param_at: u8,
     /// A [`terms`] mask.
     pub terms: u8,
-    pub _pad: [u8; 2],
+    pub _pad: [u8; 6],
 }
+
+/// [`StackState::ready`]: the program reads the engine block, so the frame must stage it.
+pub const READS_ENGINE: u8 = 4;
 
 #[derive(Clone, Copy)]
 struct Locs {
@@ -198,6 +205,23 @@ impl StackState {
         self.progs.get_mut(slot as usize).and_then(Slot::get).is_some_and(|p| p.loc(name) != Loc::NONE)
     }
 
+    /// Can the stage in `slot` draw into one `fmt` target now? 0, or the [`crate::reflect`] `SKIP_*` code its draw would
+    /// answer, plus [`READS_ENGINE`]. A slot never loaded is ready: its draw asks for the program. The shim asks before
+    /// it picks the stage that draws to the screen, since a stage that sits out there leaves the frame no way to it.
+    pub fn ready(&mut self, dev: &impl PassDevice, slot: u8, fmt: u8) -> u8 {
+        if self.key != dev.key() || fmt == 0 {
+            return 0;
+        }
+        match self.progs.get_mut(slot as usize) {
+            Some(Slot::Ready(p)) => {
+                let code = p.pipe(dev, fmt, Blend::None).map_or_else(Skip::code, |_| 0);
+                code | if p.reads_engine() { READS_ENGINE } else { 0 }
+            }
+            Some(s) if s.is_wanted() => 0,
+            _ => SKIP_STANDS,
+        }
+    }
+
     /// A shader reload or a new module: every stage is wanted again. The arena stays.
     pub fn drop_programs(&mut self, dev: &impl PassDevice) {
         if self.key != dev.key() {
@@ -295,14 +319,17 @@ impl StackState {
                 return;
             };
             let roles = f.images.roles();
-            let mut t = Inputs { roles: &roles, stand_in: f.images.stand_in, fallback: f.images.linear, ..Inputs::default() };
+            let mut t = Inputs {
+                roles: &roles,
+                stand_in: f.images.stand_in,
+                fallback: f.images.linear,
+                engine: (!f.engine.buffer.is_null()).then_some(BufferBinding { slot: ENGINE_SLOT, ..f.engine }),
+                impulses: (!f.impulses.is_null()).then_some(BufferBinding { slot: IMPULSES_SLOT, buffer: f.impulses, offset: 0, bytes: 0 }),
+                ..Inputs::default()
+            };
             if let Some(h) = host {
-                let ht = h.terms;
                 t.own = h.own;
                 t.storage_images = h.storage_images;
-                t.engine = (!ht.engine.buffer.is_null()).then_some(BufferBinding { slot: ENGINE_SLOT, ..ht.engine });
-                t.impulses = (!ht.impulses.is_null())
-                    .then_some(BufferBinding { slot: IMPULSES_SLOT, buffer: ht.impulses, offset: 0, bytes: 0 });
             }
             let rect = Rect { x: f.rect[0], y: f.rect[1], w: f.rect[2], h: f.rect[3] };
             drew = p.draw(dev, e, f.into, f.fmt, Blend::None, load, rect, block, &t);
@@ -314,8 +341,9 @@ impl StackState {
         match drew {
             Ok(binds) => out.binds = binds,
             Err(why) => {
-                out.skipped = 1;
-                if self.skip_said & (1 << f.slot) == 0 {
+                out.skipped = why.code();
+                // the device said it builds this one again
+                if why != Skip::NotYet && self.skip_said & (1 << f.slot) == 0 {
                     self.skip_said |= 1 << f.slot;
                     global_always(&match why {
                         Skip::NoEngine => format!(

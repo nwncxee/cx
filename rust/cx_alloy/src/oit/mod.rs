@@ -27,7 +27,7 @@ use cx_vk::types::{Access, Format, ImageBinding, ImageId, LoadOp, PipelineId, Re
 
 use crate::deferred::{DeferredState, DeferredView};
 use crate::device::{Made, PassDevice, Program, ProgramKind};
-use crate::reflect::{Beside, Blend, Inputs, Loc, NO_ROLE, Reflected, Slot, Source, UniformArena};
+use crate::reflect::{Beside, Blend, Inputs, Loc, NO_ROLE, Reflected, Skip, Slot, Source, UniformArena};
 use crate::{encoded, status};
 
 /// The reflected slots (the full-screen stages) and the compute ones, each an index into its own array.
@@ -239,8 +239,9 @@ impl OitState {
     }
 
     /// Can the blended class go through the pair this session? `READY` once the graphics composite and both its
-    /// pipelines are made; `NEED_PROGRAMS` for its text; `FAILED` (said once) when any was refused, and the class
-    /// draws in its route's order until a shader reload.
+    /// pipelines are made; `NEED_PROGRAMS` for its text; `IDLE` while the device builds a refused pipeline again (the
+    /// class draws in its route's order, and the next frame asks again); `FAILED` (said once) when any was refused for
+    /// good, and the class draws in its route's order until a shader reload.
     pub fn arm(&mut self, dev: &impl PassDevice, out: &mut OitOut) {
         *out = OitOut::default();
         self.adopt(dev.key());
@@ -251,14 +252,19 @@ impl OitState {
             return;
         }
         if !self.resolve_checked {
-            self.resolve_checked = true;
-            self.resolve_failed = match self.refl[i].get() {
+            let made = match self.refl[i].get() {
                 Some(p) => {
                     let (fmt, reveal, plain) = INTO_HDR;
-                    p.pipe_beside(dev, fmt, reveal, Some(MASK)).is_none() || p.pipe_beside(dev, fmt, plain, Some(MASK)).is_none()
+                    p.pipe_beside(dev, fmt, reveal, Some(MASK)).and_then(|_| p.pipe_beside(dev, fmt, plain, Some(MASK)))
                 }
-                None => true,
+                None => Err(Skip::NoPipeline),
             };
+            if made == Err(Skip::NotYet) {
+                out.status = status::IDLE;
+                return;
+            }
+            self.resolve_checked = true;
+            self.resolve_failed = made.is_err();
         }
         if self.resolve_failed {
             self.say(
@@ -273,16 +279,20 @@ impl OitState {
     }
 
     /// The fused composite's two stages, when both loaded: whether they and the mask's pipeline are made. A refusal
-    /// (said once) falls the frames back to the graphics composite until a shader reload.
+    /// (said once) falls the frames back to the graphics composite until a shader reload; a pipeline the device builds
+    /// again, this frame alone.
     fn fused_ready(&mut self, dev: &impl PassDevice) -> bool {
         if !self.fused_checked {
-            self.fused_checked = true;
             let cs = self.progs[0].id().is_some();
             let react = match self.refl[SLOT_REACT as usize].get() {
-                Some(p) => p.pipe(dev, MASK.0, MASK.1).is_some(),
-                None => false,
+                Some(p) => p.pipe(dev, MASK.0, MASK.1),
+                None => Err(Skip::NoPipeline),
             };
-            self.fused_failed = !(cs && react);
+            if cs && react == Err(Skip::NotYet) {
+                return false;
+            }
+            self.fused_checked = true;
+            self.fused_failed = !(cs && react.is_ok());
             if self.fused_failed {
                 self.say(
                     SAID_FUSED,
