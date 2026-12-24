@@ -346,16 +346,19 @@ unsafe fn direct_scene_view_owner(sv: isize, active_panels: &[isize]) -> isize {
 }
 
 /// Maps every active `CSceneView` in `g_pGuiMan->m_aSceneViews` to its owning active `CGuiPanel*`,
-/// checking: (1) direct panel/event-object/resizebar ownership, (2) multi-hop `CAurBehaviorSubwindow`
+/// checking: (1) direct panel/event-object/resizebar ownership, then (2) multi-hop `CAurBehaviorSubwindow`
 /// camera -> target Gob -> parent Scene chain (covers tab/page sub-viewports such as Character Sheet
-/// Skills/Feats/Spells, Journal quest trees, Store, Spellbook, Save/Load in both Alloy and Vanilla),
-/// and (3) `Gob::m_pExternalData` parent walk in Vanilla GL mode.
+/// Skills/Feats/Spells, Journal quest trees, Store, Spellbook, Save/Load in both Alloy and Vanilla).
+/// Answers 0 when neither finds one, which leaves the view where the engine drew it.
+///
+/// Never look for the owner through `Gob::m_pExternalData`: it is an untyped pointer that need not be a
+/// `CGuiObject`. On the level-up skill page some gobs hold a stack address there (external data type 0),
+/// and a virtual call on one crashed the client.
 unsafe fn map_scene_view_owner(
     sv: isize,
     all_svs: &[isize],
     active_panels: &[isize],
     subwindow_control_fn: isize,
-    alloy_active: bool,
 ) -> isize {
     if sv == 0 {
         return 0;
@@ -408,31 +411,6 @@ unsafe fn map_scene_view_owner(
                 return owner;
             }
             cur_sv = next_sv;
-        }
-    }
-    // Final fallback in Vanilla GL mode: walk Scene::gobs -> Gob::externalData -> root_panel_of.
-    if !alloy_active {
-        let scene_ptr = unsafe { CSceneView::new(sv).scene() };
-        if scene_ptr != 0 {
-            let scene = Scene::new(scene_ptr);
-            let gobs = unsafe { scene.gobs() };
-            let count = unsafe { scene.gob_count() };
-            if gobs != 0 && count > 0 && count <= 512 {
-                let ptr = gobs as *const isize;
-                for i in 0..(count as usize) {
-                    let gob_ptr = unsafe { core::ptr::read_unaligned(ptr.add(i)) };
-                    if gob_ptr == 0 {
-                        continue;
-                    }
-                    let ext = unsafe { Gob::new(gob_ptr).external_data() };
-                    if ext != 0 {
-                        let root = unsafe { root_panel_of(ext) };
-                        if root != 0 && active_panels.contains(&root) {
-                            return root;
-                        }
-                    }
-                }
-            }
         }
     }
     0
@@ -1001,7 +979,7 @@ fn refresh_panels(gm_ptr: isize) {
             let scene_ptr = unsafe { view.scene() };
             let cam_ptr = unsafe { view.camera() };
             let owner = unsafe {
-                map_scene_view_owner(sv, &all_svs[..lim], &panel_ptrs[..panel_count], subwin_ctrl, alloy_active)
+                map_scene_view_owner(sv, &all_svs[..lim], &panel_ptrs[..panel_count], subwin_ctrl)
             };
             if owner == 0 {
                 continue;

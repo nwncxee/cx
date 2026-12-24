@@ -134,6 +134,9 @@ the cleanup that earned it.
 - `compute-pipes.sh`: a `ShaderDesc(ShaderStage.Compute ...)` or a `CreateShader(ShaderStage.Compute ...)` anywhere
   under `managed/` fails; a compute pipeline, from GLSL or from SPIR-V, is `VkBackend.CreateCompute`, which hands
   Rust the SPIR-V to build the stage and the pipeline from and to free the module.
+- `gob-external-data.sh`: a read of `Gob::externalData` under `rust/` (`external_data()`, `external_data_ptr()` or the
+  `GobExternalData` row) outside `engine_gen.rs` and `services/anim/pose.rs` fails. The pointer is untyped, and on some
+  level-up page gobs it is an address on the engine's stack, so a virtual call on it crashes the client.
 - `piece-links.sh`: a raw `ObjSeamAppendHead`/`ObjSeamAppendNext`/`ObjSeamAppendOwner` read or write under
   `managed/` outside `SceneDb.Pieces.cs` and its self-check fails. The columns are keyed by record INDEX, so a
   second link of one index rings the list and every walk over it then runs forever on the game thread:
