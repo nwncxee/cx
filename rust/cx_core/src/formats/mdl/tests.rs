@@ -302,6 +302,12 @@ fn star(n: usize) -> String {
     alloc::format!(" verts {}\n{corners} normals 3\n0 0 1\n0 0 1\n0 0 1\n faces {n}\n{faces}", 2 * n + 1)
 }
 
+/// `n` faces that have an edge in common, behind `n` at either end of it that do not have it.
+fn edge(n: usize) -> String {
+    let faces = "0 2 3\n".repeat(n) + &"1 2 3\n".repeat(n) + &"0 1 2\n".repeat(n);
+    alloc::format!(" verts 4\n{FLAT}0 0 1\n normals 4\n0 0 1\n0 0 1\n0 0 1\n0 0 1\n faces {}\n{faces}", 3 * n)
+}
+
 /// A mesh of `n` vertices that all want one seat of the weld's table, also when it has grown for them.
 fn one_seat(n: usize) -> String {
     let hash = |x: u32| table::hash([0, (x as f32).to_bits(), 0, 0, 0, 0, 1f32.to_bits()].into_iter());
@@ -326,7 +332,10 @@ fn first_of_many(n: usize) -> Vec<u8> {
 fn a_large_model_costs_what_it_holds() {
     const N: usize = if cfg!(miri) { 6 } else { 96 };
     type Make = fn(usize) -> Vec<u8>;
-    let large: [(&str, Make); 1] = [("a parent that is the first of many children", first_of_many)];
+    let large: [(&str, Make); 2] = [
+        ("a parent that is the first of many children", first_of_many),
+        ("the neighbours of faces that all meet at one corner", |n| part("trimesh", &star(n))),
+    ];
     for (what, make) in large {
         let more = steps_of(what, &make(2 * N)) - 2 * steps_of(what, &make(N));
         assert!(more < (N * N).max(500) as i64, "{what}: {more} steps");
@@ -403,7 +412,7 @@ fn a_model_made_to_be_searched_is_refused() {
             let small = "0 1 2 1\n".repeat(n - 1);
             part("trimesh", &alloc::format!(" verts 5\n{FLAT}999 0 0\n0 999 0\n faces {n}\n{small}0 4 3 1\n"))
         }, 1),
-        ("a neighbour looked for behind faces that have no such edge", |n| part("trimesh", &star(n)), 1),
+        ("a neighbour looked for behind faces that have no such edge", |n| part("trimesh", &edge(n)), 1),
         ("the normals of each frame", |n| {
             let faces = "0 1 2 1\n".repeat(n);
             part("animmesh", &alloc::format!(" verts 3\n{FLAT} faces {n}\n{faces} sampleperiod 1\n animverts 6\n{FLAT}{FLAT}"))
@@ -414,7 +423,7 @@ fn a_model_made_to_be_searched_is_refused() {
             let normals = "normals 1\n0 0 1\n";
             part("animmesh", &alloc::format!(" verts 1\n0 0 0\n{normals} faces {n}\n{faces} animverts {n}\n{frames}"))
         }, 7),
-        ("a walkmesh whose faces touch at one corner", |n| part("aabb", &star(n)), 1),
+        ("a walkmesh whose faces touch at one corner", |n| part("aabb", &star(n)), 0),
         ("vertices that want one seat of the weld's table", |n| part("trimesh", &one_seat(n)), 2),
         ("a parent looked for among nodes of one name", |n| {
             let twins = "node dummy Twin\n parent Root\nendnode\n".repeat(n);

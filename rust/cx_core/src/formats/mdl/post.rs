@@ -159,6 +159,12 @@ impl Touch {
         Ok(Touch { at: List::zeroed(verts + 1, b)?, faces: List::default() })
     }
 
+    /// How many faces are at `v`, or nothing where no such vertex is.
+    fn count(&self, v: i32) -> Option<i32> {
+        let v = usize::try_from(v).ok()?;
+        Some(self.at.get(v + 1)? - self.at.get(v)?)
+    }
+
     /// The faces at `v`: none for a vertex that is not there, but the last number there is ends the parse.
     fn of(&self, v: i32, b: &Budget) -> Result<impl Iterator<Item = Result<usize, Stop>>, Stop> {
         if v == i32::MAX {
@@ -376,7 +382,9 @@ fn neighbours(faces: &mut List<Face>, raw: &Raw, touch: &Touch, ctx: &mut Ctx) -
             let (from, to) = (f.v[e], f.v[(e + 1) % 3]);
             let has_edge = |g: &RawFace| (0..3).any(|k| g.v[k] == from && (g.v[(k + 1) % 3] == to || g.v[(k + 2) % 3] == to));
             let across = |j: &usize| *j != i && *j < count && raw.faces.get(*j).is_some_and(has_edge);
-            for j in touch.of(from, b)? {
+            // a face with the edge is at both its ends, so the end with fewer faces has the same first one
+            let fewer = touch.count(from).zip(touch.count(to)).is_some_and(|(from, to)| to < from);
+            for j in touch.of(if fewer { to } else { from }, b)? {
                 let j = j?;
                 if across(&j) {
                     *adjacent = j as i32;
