@@ -1,0 +1,213 @@
+//! What the parser refuses, bounds and hands on. That it reads as it always has is the C# table's to say
+//! (`MdlOracle.SelfCheck`); here is what a table of answers does not see.
+
+use super::tangents::{tangents, Source};
+use super::*;
+use alloc::string::ToString;
+use alloc::vec;
+
+/// Answers every question with one hint and keeps what was asked.
+#[derive(Default)]
+struct Asked {
+    hint: i32,
+    named: Vec<Vec<u8>>,
+    asked: Vec<Vec<u8>>,
+    stop_at_named: bool,
+    stop_at_hint: bool,
+}
+
+impl Host for Asked {
+    fn named(&mut self, model: &Model) -> Result<(), Stop> {
+        assert!(self.asked.is_empty(), "the materials are named before any is asked for");
+        self.named.extend(model.materials().map(<[u8]>::to_vec));
+        if self.stop_at_named { Err(Stop::Host) } else { Ok(()) }
+    }
+
+    fn hint(&mut self, material: &[u8]) -> Result<i32, Stop> {
+        self.asked.push(material.to_vec());
+        if self.stop_at_hint { Err(Stop::Host) } else { Ok(self.hint) }
+    }
+}
+
+fn play(file: &[u8]) -> (Result<Model, Stop>, Tally) {
+    parse(file, &mut Asked::default())
+}
+
+fn text(nodes: &str) -> Vec<u8> {
+    alloc::format!("newmodel M\nbeginmodelgeom M\nnode dummy Root\nparent NULL\nendnode\n{nodes}endmodelgeom M\ndonemodel M\n")
+        .into_bytes()
+}
+
+const QUAD: &str = " bitmap Wall\n verts 4\n 0 0 0\n 1 0 0\n 1 1 0\n 0 1 0\n tverts 4\n 0 0 0\n 1 0 0\n 1 1 0\n 2 0 0\n \
+                    faces 2\n 0 1 2 1 0 1 2 5\n 0 2 3 1 0 2 3 6\n";
+
+fn quad(fields: &str) -> Vec<u8> {
+    text(&alloc::format!("node trimesh Part\n parent Root\n{QUAD}{fields}endnode\n"))
+}
+
+/// A compiled file of one node, with `poke` at its node block.
+fn compiled(kind: i32, poke: impl Fn(&mut Vec<u8>, usize)) -> Vec<u8> {
+    let node = 0xe8;
+    let mut m = vec![0u8; node + 0x2ac];
+    put(&mut m, 0x48, node as i32);
+    m[0x6c] = 2;
+    put(&mut m, node + 0x6c, kind);
+    for o in [0x21c, 0x22c, 0x234, 0x238, 0x23c, 0x240, 0x244, 0x248, 0x258, 0x260] {
+        put(&mut m, node + o, -1);
+    }
+    poke(&mut m, node);
+    let mut file = vec![0; 4];
+    file.extend((m.len() as i32).to_le_bytes());
+    file.extend(0i32.to_le_bytes());
+    file.extend(m);
+    file
+}
+
+fn put(m: &mut [u8], at: usize, v: i32) {
+    m[at..at + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+#[test]
+fn a_text_mesh_is_welded_and_its_materials_asked_for() {
+    let mut host = Asked { hint: 2, ..Asked::default() };
+    let (model, tally) = parse(&quad(""), &mut host);
+    let model = model.unwrap();
+    let mesh = model.nodes[1].mesh.as_ref().unwrap();
+    // the two corners the triangles share disagree on handedness and are split
+    assert_eq!((mesh.positions.len(), mesh.tangents.len(), mesh.uv[0].len()), (6, 6, 6));
+    assert_eq!(mesh.indices.len(), 6);
+    assert_eq!((host.named, host.asked), (vec![b"wall".to_vec()], vec![b"wall".to_vec()]));
+    assert_eq!(tally, Tally::default());
+    assert_eq!(parse(&quad(""), &mut Asked::default()).1.hint_misses, 1, "a hint of 0 is a miss");
+}
+
+#[test]
+fn an_answer_that_fails_ends_the_parse() {
+    for host in [&mut Asked { stop_at_named: true, ..Asked::default() }, &mut Asked { stop_at_hint: true, ..Asked::default() }] {
+        assert_eq!(parse(&quad(""), host).0.unwrap_err(), Stop::Host);
+    }
+}
+
+#[test]
+fn what_is_no_model_is_refused_in_words() {
+    assert_eq!(play(&[0; 11]).0.unwrap_err().words(), "shorter than a model header");
+    let mut cut = compiled(1, |_, _| {});
+    cut.truncate(200);
+    assert!(play(&cut).0.unwrap_err().words().starts_with("wrapper claims "));
+}
+
+#[test]
+fn an_index_no_array_has_ends_the_parse_and_a_wrong_one_is_counted() {
+    let far = |v: &str| {
+        let mesh = QUAD.replace("0 2 3 1 0", &alloc::format!("0 2 {v} 1 0"));
+        play(&text(&alloc::format!("node trimesh Part\n parent Root\n{mesh}endnode\n")))
+    };
+    assert_eq!(far("2147483647").0.unwrap_err(), Stop::Index);
+    let (model, tally) = far("77");
+    assert!(model.is_ok() && tally.out_of_range > 0);
+    assert!(far("-5").1.out_of_range > 0);
+}
+
+/// Every group of a mesh may be the same bytes: the file is small and what it decodes to is not.
+#[test]
+#[cfg_attr(miri, ignore = "a quarter of a gigabyte")]
+fn a_small_file_that_decodes_to_too_much_is_refused() {
+    const GROUPS: usize = 20_000;
+    let mut file = compiled(0x21, |m, n| {
+        m.extend(core::iter::repeat_n(60_000i32.to_le_bytes(), GROUPS).flatten());
+        m.extend(core::iter::repeat_n([0; 4], GROUPS).flatten());
+        let sizes = n as i32 + 0x2ac;
+        for (at, v) in [(0x204, sizes), (0x208, GROUPS as i32), (0x210, sizes + 4 * GROUPS as i32), (0x214, GROUPS as i32)] {
+            put(m, n + at, v);
+        }
+        m[n + 0x230] = 3;
+        put(m, n + 0x22c, 0);
+    });
+    file.extend(vec![0; 120_000]);
+    file[8..12].copy_from_slice(&120_000i32.to_le_bytes());
+    assert_eq!(play(&file).0.unwrap_err(), Stop::Budget);
+}
+
+#[test]
+fn a_long_chain_of_parents_needs_no_stack() {
+    let links = if cfg!(miri) { 60 } else { 20_000 };
+    let mut nodes = String::new();
+    for i in 0..links {
+        let parent = if i == 0 { "Root".to_string() } else { alloc::format!("n{}", i - 1) };
+        nodes += &alloc::format!("node dummy n{i}\nparent {parent}\nendnode\n");
+    }
+    let model = play(&text(&nodes)).0.unwrap();
+    assert!(model.nodes.len() > links.min(200) && model.nodes.len() <= links + 1);
+    let ring = "node dummy a\nparent b\nendnode\nnode dummy b\nparent a\nendnode\n";
+    assert!(play(&text(ring)).0.is_ok());
+}
+
+/// Any bytes get an answer: the damage of a generator, over text and compiled files, and nothing but noise.
+#[test]
+fn damaged_files_get_an_answer() {
+    let skin = QUAD.replace("faces", "weights 4\n Root 1\n Root 0.5 Part 0.5\n Part 1\n Root 1\n faces");
+    let anim = "newanim walk M\n length 1\n event 0.5 hit\nnode dummy Part\n positionkey 2\n 0 1 2 3\n 1 2 3 4\nendnode\ndoneanim walk M\n";
+    let seeds = [
+        quad(" renderhint NormalTangents\n"),
+        text(&alloc::format!("node skin Part\n parent Root\n{skin}endnode\n{anim}")),
+        text("node aabb Part\n parent Root\n aabb 0 0 0 1 1 1 -1\n 0 0 0 1 1 1 0\n 0 0 0 1 1 1 1\nendnode\n"),
+        compiled(0x21, |_, _| {}),
+        compiled(0x3e1, |m, n| (0x70..0x2ac).step_by(4).for_each(|o| put(m, n + o, 64 + o as i32))),
+        compiled(0x3e1, |m, n| (0x70..0x2ac).step_by(4).for_each(|o| put(m, n + o, 2))),
+    ];
+    let mut s = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = |below: usize| {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        ((s >> 11) % below as u64) as usize
+    };
+    let odd = [0, 1, 2, 3, 64, 255, 65_535, -1, -4, i32::MAX, i32::MIN, 0x4000_0000];
+    for _ in 0..if cfg!(miri) { 12 } else { 60_000 } {
+        let mut file = seeds[next(seeds.len())].clone();
+        for _ in 0..=next(6) {
+            let at = next(file.len() - 4);
+            match next(4) {
+                0 => file[at] = next(256) as u8,
+                1 => put(&mut file, at & !3, odd[next(odd.len())]),
+                2 => file[at] = b" \t\n\r0-.e9"[next(9)],
+                _ => file.truncate(16 + next(file.len() - 15)),
+            }
+            if file.len() < 24 {
+                break;
+            }
+        }
+        let bytes = file.len();
+        let (answer, tally) = parse(&file, &mut Asked { hint: next(4) as i32, ..Asked::default() });
+        let accepted = answer.is_ok();
+        let block = pack::pack(answer, tally, bytes);
+        assert_eq!((block[0] != 0, block[1..5] == tally.out_of_range.to_le_bytes()), (accepted, true));
+    }
+}
+
+#[test]
+fn a_block_says_a_refusal_in_words() {
+    let block = pack::pack(Err(Stop::Budget), Tally { out_of_range: 3, hint_misses: 4 }, 0);
+    let words = Stop::Budget.words();
+    assert_eq!(block[..9], [0, 3, 0, 0, 0, 4, 0, 0, 0]);
+    assert_eq!((&block[9..13], &block[13..]), (&(words.len() as u32).to_le_bytes()[..], words.as_bytes()));
+}
+
+#[test]
+fn tangents_of_nothing_are_none_and_wrong_indices_are_counted() {
+    let mut tally = Tally::default();
+    let empty = Source { positions: &[], normals: &[], uv: &[], indices: &[], one_side: false };
+    assert_eq!(tangents(empty, &mut tally).unwrap(), None);
+    let wrong = Source { positions: &[[0.0; 3]], normals: &[[0.0; 3]], uv: &[[0.0; 2]], indices: &[0, u32::MAX, 9], one_side: false };
+    assert_eq!(tangents(wrong, &mut tally).unwrap().unwrap().tangents.len(), 1);
+    assert!(tally.out_of_range > 0);
+}
+
+/// Numbers at the edges of a float, held to the standard library's reading of them.
+#[test]
+fn a_number_reads_as_the_standard_library_reads_it() {
+    let long = "123456789012345678901234567890";
+    for w in ["0", "-0", "1.5", "-.25", "16777217", "0.1", "3.4028236e38", "1e-45", "7e-46", "8388608.5", "1e39", long] {
+        assert_eq!(lex::float(w.as_bytes(), 7.0).to_bits(), w.parse::<f32>().unwrap().to_bits(), "{w}");
+    }
+}
