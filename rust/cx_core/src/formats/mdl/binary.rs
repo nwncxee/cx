@@ -3,7 +3,7 @@
 
 use super::list::List;
 use super::table::{hash, Table};
-use super::{binary_payload, lex, plain, Anim, AnimNode, Budget, Event, Kind, Model, Name, Node, Stop, Track, Vec3};
+use super::{binary_payload, lex, plain, Anim, AnimNode, Budget, Event, Kind, Model, Name, Node, Note, Stop, Track, Vec3, Why};
 use crate::alloy::assets::mdl_track_fits;
 use crate::formats::mdl_binary::{
     parse_mdl_wrapper, validate_anim, validate_controllers, walk_node_tree, MdlControllerPlan, MdlNodePlan, SeenOffsets,
@@ -56,10 +56,10 @@ pub(super) fn read(data: &[u8], b: &Budget) -> Result<Model, Stop> {
     let refused = |why| Err(Stop::Refused(why));
     match w.err {
         WRAP_BAD_SIZE => {
-            return refused(alloc::format!("wrapper claims {}+{} of {}", w.model_size, w.raw_size, data.len() - M_WRAPPER));
+            return refused(Why::Wrapper { model: w.model_size, raw: w.raw_size, of: data.len() - M_WRAPPER });
         }
-        WRAP_BAD_GEOM => return refused(alloc::format!("geometry type {} is not a model", w.geom_type)),
-        WRAP_BAD_ROOT => return refused(alloc::format!("root node offset {} outside the model block", w.root_off)),
+        WRAP_BAD_GEOM => return refused(Why::Geometry(w.geom_type)),
+        WRAP_BAD_ROOT => return refused(Why::Root(w.root_off)),
         _ => {}
     }
     let body = data.get(M_WRAPPER..).unwrap_or_default();
@@ -92,7 +92,7 @@ pub(super) fn read(data: &[u8], b: &Budget) -> Result<Model, Stop> {
     };
     m.nodes = f
         .tree(w.root_off, File::node)?
-        .map_err(|bad| Stop::Refused(alloc::format!("node offset {bad} outside the model block")))?;
+        .map_err(|bad| Stop::Refused(Why::Node(bad)))?;
     let (mut seen, mut read) = (Table::default(), List::default());
     for i in 0..w.anim_count.max(0) as usize {
         b.steps(ANIM_STEPS)?;
@@ -111,10 +111,7 @@ pub(super) fn read(data: &[u8], b: &Budget) -> Result<Model, Stop> {
     m.floats = f.floats;
     m.refusals = f.cycles.wrapping_add(f.clamped);
     if m.refusals != 0 {
-        m.refusal_note = alloc::format!(
-            "{} cyclic/out-of-range node link(s), {} count(s) the file cannot supply",
-            f.cycles, f.clamped
-        );
+        m.refusal_note = Note::Compiled { cycles: f.cycles, clamped: f.clamped };
     }
     Ok(m)
 }

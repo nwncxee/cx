@@ -20,7 +20,7 @@ mod tests;
 mod weld;
 
 use alloc::boxed::Box;
-use alloc::string::String;
+use core::fmt;
 
 use super::budget::{Budget, Short};
 use list::List;
@@ -119,7 +119,7 @@ pub struct Model {
     pub from_ascii: bool,
     pub content_hash: u64,
     pub refusals: i32,
-    pub refusal_note: String,
+    pub refusal_note: Note,
     pub nodes: List<Node>,
     pub anims: List<Anim>,
     /// The keys of every track, for a model has tens of thousands: a [`Track`] says which are its own.
@@ -503,11 +503,62 @@ pub struct AnimNode {
     pub anim_mesh: Option<Box<AnimMesh>>,
 }
 
+/// What [`Model::refusals`] counts, in words once they are written: they take no memory before.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Note {
+    #[default]
+    Nothing,
+    Text { clamped: i32, orphans: i32 },
+    Compiled { cycles: i32, clamped: i32 },
+}
+
+impl fmt::Display for Note {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Note::Nothing => Ok(()),
+            Note::Text { clamped, orphans } => write!(
+                f,
+                "{clamped} count(s)/depth(s) the file cannot supply, {orphans} node(s) with an unresolvable parent"
+            ),
+            Note::Compiled { cycles, clamped } => write!(
+                f,
+                "{cycles} cyclic/out-of-range node link(s), {clamped} count(s) the file cannot supply"
+            ),
+        }
+    }
+}
+
+/// Why a file is no model.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Why {
+    Short,
+    Large(usize),
+    Wrapper { model: i32, raw: i32, of: usize },
+    Geometry(u8),
+    Root(i32),
+    Node(i32),
+    NoNodes,
+}
+
+impl fmt::Display for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Why::Short => f.write_str("shorter than a model header"),
+            Why::Large(bytes) => write!(f, "model exceeds {MAX_MODEL_BYTES} byte ceiling ({bytes} bytes)"),
+            Why::Wrapper { model, raw, of } => write!(f, "wrapper claims {model}+{raw} of {of}"),
+            Why::Geometry(kind) => write!(f, "geometry type {kind} is not a model"),
+            Why::Root(at) => write!(f, "root node offset {at} outside the model block"),
+            Why::Node(at) => write!(f, "node offset {at} outside the model block"),
+            Why::NoNodes => f.write_str("no nodes"),
+        }
+    }
+}
+
 /// Why a parse ended without a model.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stop {
-    /// The file is no model this parser accepts, in words.
-    Refused(String),
+    /// The file is no model this parser accepts.
+    Refused(Why),
     /// The file decodes to more than its budget.
     Budget,
     /// The file's searches take more steps than any real model's.
@@ -520,17 +571,17 @@ pub enum Stop {
     Host,
 }
 
-impl Stop {
-    /// The words of the refusal, as the log has always had them.
-    pub fn words(&self) -> &str {
-        match self {
-            Stop::Refused(why) => why,
+/// The words of the refusal, as the log has always had them.
+impl fmt::Display for Stop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Stop::Refused(why) => return why.fmt(f),
             Stop::Budget => "InvalidDataException: decoded size passes the per-parse decode budget",
             Stop::Steps => "InvalidDataException: the model takes more work than the per-parse limit",
             Stop::Index => "IndexOutOfRangeException: Index was outside the bounds of the array.",
             Stop::NoRoom => "OutOfMemoryException: Insufficient memory to continue the execution of the program.",
             Stop::Host => "",
-        }
+        })
     }
 }
 
@@ -597,13 +648,10 @@ pub fn parse(data: &[u8], host: &mut dyn Host, budget: &Budget) -> (Result<Model
 
 fn parse_in(data: &[u8], ctx: &mut Ctx) -> Result<Model, Stop> {
     if data.len() < 12 {
-        return Err(Stop::Refused("shorter than a model header".into()));
+        return Err(Stop::Refused(Why::Short));
     }
     if data.len() > MAX_MODEL_BYTES {
-        return Err(Stop::Refused(alloc::format!(
-            "model exceeds {MAX_MODEL_BYTES} byte ceiling ({} bytes)",
-            data.len()
-        )));
+        return Err(Stop::Refused(Why::Large(data.len())));
     }
     let compiled = data.starts_with(&[0; 4]);
     let mut m = if compiled { binary::read(data, ctx.budget)? } else { ascii::read(data, ctx)? };

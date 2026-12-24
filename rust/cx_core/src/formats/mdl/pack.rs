@@ -10,6 +10,7 @@ use super::{
 };
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::fmt::{self, Write};
 
 /// The block. What writes it goes over the model twice: to count the bytes, and to write them where there is room.
 struct Out<'b> {
@@ -22,6 +23,23 @@ struct Out<'b> {
     /// The floats of the model's tracks.
     floats: List<f32>,
     b: &'b Budget,
+}
+
+/// How long a text is.
+struct Letters(usize);
+
+impl fmt::Write for Letters {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.0 += s.len();
+        Ok(())
+    }
+}
+
+impl fmt::Write for Out<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.put(s.as_bytes());
+        Ok(())
+    }
 }
 
 impl Out<'_> {
@@ -50,6 +68,15 @@ impl Out<'_> {
     fn bytes(&mut self, v: &[u8]) {
         self.len(v.len());
         self.put(v);
+    }
+
+    /// Text of our own, made where it is written.
+    fn words(&mut self, v: &dyn fmt::Display) {
+        let mut len = Letters(0);
+        // neither writer fails
+        _ = write!(len, "{v}");
+        self.len(len.0);
+        _ = write!(self, "{v}");
     }
 
     /// What the budget gives, or nothing from then on.
@@ -99,7 +126,7 @@ impl Out<'_> {
         self.item(&m.content_hash);
         self.item(&m.node_id_next);
         self.item(&m.refusals);
-        self.bytes(m.refusal_note.as_bytes());
+        self.words(&m.refusal_note);
         self.each(&mut m.nodes, Self::node);
         self.each(&mut m.anims, Self::anim);
         m.floats = core::mem::take(&mut self.floats);
@@ -274,8 +301,8 @@ fn block(answered: bool, tally: Tally, b: &Budget, mut write: impl FnMut(&mut Ou
 }
 
 fn refusal(stop: &Stop, tally: Tally) -> Vec<u8> {
-    // a budget that is used up still has the words to say so
-    block(false, tally, &Budget::endless(), |out| out.bytes(stop.words().as_bytes())).unwrap_or_default()
+    // a budget that is used up still has the words to say so; without memory even for them the block is empty
+    block(false, tally, &Budget::endless(), |out| out.words(stop)).unwrap_or_default()
 }
 
 /// One parse's answer as a block out of the same budget: the counters, then the model or the words of the refusal.

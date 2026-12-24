@@ -95,10 +95,10 @@ fn an_answer_that_fails_ends_the_parse() {
 
 #[test]
 fn what_is_no_model_is_refused_in_words() {
-    assert_eq!(play(&[0; 11]).0.unwrap_err().words(), "shorter than a model header");
+    assert_eq!(play(&[0; 11]).0.unwrap_err().to_string(), "shorter than a model header");
     let mut cut = compiled(1, |_, _| {});
     cut.truncate(200);
-    assert!(play(&cut).0.unwrap_err().words().starts_with("wrapper claims "));
+    assert!(play(&cut).0.unwrap_err().to_string().starts_with("wrapper claims "));
 }
 
 #[test]
@@ -193,7 +193,7 @@ fn damaged_files_get_an_answer() {
 #[test]
 fn a_block_says_a_refusal_in_words() {
     let block = pack::pack(Err(Stop::Budget), Tally { out_of_range: 3, hint_misses: 4 }, &Budget::new(0, 0));
-    let words = Stop::Budget.words();
+    let words = Stop::Budget.to_string();
     assert_eq!(block[..9], [0, 3, 0, 0, 0, 4, 0, 0, 0]);
     assert_eq!((&block[9..13], &block[13..]), (&(words.len() as u32).to_le_bytes()[..], words.as_bytes()));
 }

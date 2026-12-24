@@ -4,7 +4,7 @@
 use super::ascii::{Parent, Reader};
 use super::list::List;
 use super::table::{hash, Table};
-use super::{lex, post, Anim, AnimNode, Budget, Kind, Name, Node, Skin, Stop};
+use super::{lex, post, Anim, AnimNode, Budget, Kind, Name, Node, Note, Skin, Stop, Why};
 use crate::alloy::assets::{mdl_prune_to_anim_root, mdl_reorder_children};
 use crate::formats::mdl_binary::MAX_DEPTH;
 
@@ -172,7 +172,7 @@ impl Reader<'_, '_, '_> {
         let mut file = core::mem::take(&mut self.file);
         self.model.node_id_next = self.counter;
         if file.is_empty() {
-            return if self.walkmesh { Ok(()) } else { Err(Stop::Refused("no nodes".into())) };
+            return if self.walkmesh { Ok(()) } else { Err(Stop::Refused(Why::NoNodes)) };
         }
         let n = file.len();
         let names = List::of(file.all_mut(b)?.iter_mut().map(|n| core::mem::take(&mut n.name)), b)?;
@@ -216,10 +216,7 @@ impl Reader<'_, '_, '_> {
         }
         self.model.refusals = self.clamped.wrapping_add(self.orphans);
         if self.model.refusals != 0 {
-            self.model.refusal_note = alloc::format!(
-                "{} count(s)/depth(s) the file cannot supply, {} node(s) with an unresolvable parent",
-                self.clamped, self.orphans
-            );
+            self.model.refusal_note = Note::Text { clamped: self.clamped, orphans: self.orphans };
         }
         self.find_bones()
     }

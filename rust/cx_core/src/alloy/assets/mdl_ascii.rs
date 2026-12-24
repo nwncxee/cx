@@ -1,8 +1,3 @@
-extern crate alloc;
-
-use alloc::vec;
-use alloc::vec::Vec;
-
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -710,7 +705,7 @@ pub fn mdl_build_touch_counts(
 
 /// Pass 2 of the touch table: fill CSR face-index runs (deduplicating repeated corners per face)
 /// and pad unused tails with `-1`.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
         v0.len() == v1.len(),
         v1.len() == v2.len(),
@@ -724,13 +719,14 @@ pub fn mdl_build_touch_fill(
     verts: usize,
     at: &[i32],
     out_list: &mut [i32],
-) -> bool {
+    b: &Budget,
+) -> Result<bool, Short> {
     if verts > i32::MAX as usize || at.len() != verts + 1 {
-        return false;
+        return Ok(false);
     }
     let fcount = v0.len();
     if fcount > i32::MAX as usize {
-        return false;
+        return Ok(false);
     }
     let mut chk: usize = 0;
     while chk < verts {
@@ -745,12 +741,12 @@ pub fn mdl_build_touch_fill(
             verus_builtin::decreases(verts - chk);
         });
         if at[chk] < 0 || at[chk + 1] < at[chk] || (at[chk + 1] as usize) > out_list.len() {
-            return false;
+            return Ok(false);
         }
         chk += 1;
     }
 
-    let mut fill: Vec<usize> = vec![0usize; verts];
+    let mut fill = b.filled(verts, 0u32)?;
     let mut i: usize = 0;
     while i < fcount {
         #[cfg(verus_keep_ghost)]
@@ -767,7 +763,7 @@ pub fn mdl_build_touch_fill(
                 forall|k: int| 0 <= k < verts as int ==>
                     0 <= #[trigger] at@[k] && at@[k] <= at@[k + 1] && (at@[k + 1] as usize) <= out_list.len(),
                 forall|k: int| 0 <= k < verts as int ==>
-                    #[trigger] fill@[k] <= (at@[k + 1] - at@[k]) as usize,
+                    #[trigger] fill@[k] as int <= at@[k + 1] - at@[k],
             ]);
             verus_builtin::decreases(fcount - i);
         });
@@ -787,7 +783,7 @@ pub fn mdl_build_touch_fill(
                     forall|k: int| 0 <= k < verts as int ==>
                         0 <= #[trigger] at@[k] && at@[k] <= at@[k + 1] && (at@[k + 1] as usize) <= out_list.len(),
                     forall|k: int| 0 <= k < verts as int ==>
-                        #[trigger] fill@[k] <= (at@[k + 1] - at@[k]) as usize,
+                        #[trigger] fill@[k] as int <= at@[k + 1] - at@[k],
                 ]);
                 verus_builtin::decreases(3 - c);
             });
@@ -802,12 +798,12 @@ pub fn mdl_build_touch_fill(
                 let uv = v as usize;
                 let base = at[uv] as usize;
                 let end = at[uv + 1] as usize;
-                let used = fill[uv];
+                let used = fill[uv] as usize;
                 if used < end - base {
                     let slot = base + used;
                     if used == 0 || out_list[slot - 1] != (i as i32) {
                         out_list[slot] = i as i32;
-                        fill[uv] = used + 1;
+                        fill[uv] = (used + 1) as u32;
                     }
                 }
             }
@@ -828,13 +824,13 @@ pub fn mdl_build_touch_fill(
                 forall|k: int| 0 <= k < verts as int ==>
                     0 <= #[trigger] at@[k] && at@[k] <= at@[k + 1] && (at@[k + 1] as usize) <= out_list.len(),
                 forall|k: int| 0 <= k < verts as int ==>
-                    #[trigger] fill@[k] <= (at@[k + 1] - at@[k]) as usize,
+                    #[trigger] fill@[k] as int <= at@[k + 1] - at@[k],
             ]);
             verus_builtin::decreases(verts - v);
         });
         let base = at[v] as usize;
         let end = at[v + 1] as usize;
-        let mut k = base + fill[v];
+        let mut k = base + fill[v] as usize;
         while k < end {
             #[cfg(verus_keep_ghost)]
             verus_builtin_macros::verus_proof_expr!({
@@ -849,7 +845,7 @@ pub fn mdl_build_touch_fill(
         }
         v += 1;
     }
-    true
+    Ok(true)
 }
 
 /// O(F) compaction of non-degenerate faces (`v0 != v1 && v1 != v2 && v0 != v2`).

@@ -166,7 +166,7 @@ impl Budget {
     /// `n` times `x`.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
         ensures
-            r matches Ok(v) ==> v.len() == n,
+            r matches Ok(v) ==> v.len() == n && forall|k: int| 0 <= k < n ==> v@[k] == x,
     ), verifier::external_body)]
     pub fn filled<T: Copy>(&self, n: usize, x: T) -> Result<Vec<T>, Short> {
         let mut v = Vec::new();

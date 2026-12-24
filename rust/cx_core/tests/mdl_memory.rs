@@ -11,24 +11,12 @@ struct Counting;
 
 thread_local! {
     static BYTES: Cell<usize> = const { Cell::new(0) };
-    /// The blocks a file could have sized until there is no memory for one; every later one is refused as well.
-    static UNTIL_NONE: Cell<usize> = const { Cell::new(usize::MAX) };
 }
-
-/// Blocks smaller than this are a refusal's words and the like.
-const SIZED: usize = 256;
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         // what an allocator keeps beside a small block is most of it
         BYTES.with(|c| c.set(c.get() + (l.size() + 16).max(32)));
-        if l.size() >= SIZED {
-            let left = UNTIL_NONE.with(Cell::get);
-            if left == 0 {
-                return std::ptr::null_mut();
-            }
-            UNTIL_NONE.with(|c| c.set(left - 1));
-        }
         unsafe { System.alloc(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
@@ -183,7 +171,8 @@ fn files() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// The budget is what bounds a parse, so nothing may be taken beside it.
+/// The budget is what bounds a parse, so nothing may be taken beside it. What becomes of a parse there is no memory for is
+/// tested where the client asks for one (`cx_ffi`, `mdl_no_memory.rs`).
 #[test]
 fn whatever_a_parse_takes_is_charged() {
     for (what, file) in files() {
@@ -193,31 +182,7 @@ fn whatever_a_parse_takes_is_charged() {
         assert!(answer.is_ok(), "{what}: {answer:?}");
         pack(answer, tally, &b);
         let (took, charged) = (BYTES.with(Cell::get) - before, (all - b.left().0) as usize);
-        assert!(took <= charged + BESIDE, "{what}: {took} bytes, and {charged} charged");
-    }
-}
-
-/// Two or three small things no file sizes.
-const BESIDE: usize = 1 << 10;
-
-/// A list that finds no memory refuses the file. One that did not ask first would end the process, and this test with it.
-#[test]
-fn a_file_there_is_no_memory_for_is_refused() {
-    for (what, file) in files() {
-        let parse_with = |blocks: usize| {
-            UNTIL_NONE.with(|c| c.set(blocks));
-            let b = budget(file.len());
-            let (answer, tally) = parse(&file, &mut Nobody, &b);
-            let block = pack(answer, tally, &b);
-            let left = UNTIL_NONE.with(|c| c.replace(usize::MAX));
-            (block, blocks - left)
-        };
-        let (_, all) = parse_with(1 << 30);
-        for blocks in (0..all).step_by((all / 40).max(1)) {
-            let (block, _) = parse_with(blocks);
-            let words = String::from_utf8_lossy(block.get(13..).unwrap_or_default());
-            assert!(block.first() == Some(&0) && words.starts_with("OutOfMemory"), "{what}, {blocks} of {all}: {words}");
-        }
+        assert!(took <= charged, "{what}: {took} bytes, and {charged} charged");
     }
 }
 

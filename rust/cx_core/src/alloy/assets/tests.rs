@@ -129,7 +129,7 @@ fn mdl_post_touch_degenerate_and_math() {
     let mut at = [0i32; 5];
     let total = mdl_build_touch_counts(&v0, &v1, &v2, 4, &mut at).unwrap();
     let mut list = vec![0i32; total];
-    assert!(mdl_build_touch_fill(&v0, &v1, &v2, 4, &at, &mut list));
+    assert!(mdl_build_touch_fill(&v0, &v1, &v2, 4, &at, &mut list, &Budget::endless()).unwrap());
     assert_eq!(list[at[1] as usize], 0);
     assert_eq!(list[at[1] as usize + 1], 2);
     assert_eq!(list[at[1] as usize + 2], -1);

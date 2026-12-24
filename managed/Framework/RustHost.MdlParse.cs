@@ -80,7 +80,12 @@ public static unsafe partial class RustHost
 
     private static T MdlTake<T>(byte* block, nuint len, MdlReader<T> read)
     {
-        try { return read(new ReadOnlySpan<byte>(block, checked((int)len))); }
+        try
+        {
+            // nothing at all: there was no memory even to say so
+            if (len == 0) throw new OutOfMemoryException();
+            return read(new ReadOnlySpan<byte>(block, checked((int)len)));
+        }
         finally { cxrs_mdl_block_free(block, len); }
     }
 

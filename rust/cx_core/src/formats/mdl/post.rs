@@ -160,7 +160,7 @@ impl Touch {
         let mut at = List::zeroed(verts + 1, b)?;
         if let Some(total) = mdl_build_touch_counts(v0, v1, v2, verts, at.all_mut(b)?) {
             let mut list = List::zeroed(total, b)?;
-            if mdl_build_touch_fill(v0, v1, v2, verts, at.all(b)?, list.all_mut(b)?) {
+            if mdl_build_touch_fill(v0, v1, v2, verts, at.all(b)?, list.all_mut(b)?, b)? {
                 return Ok(Touch { at, faces: list });
             }
         }
