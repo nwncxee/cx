@@ -72,6 +72,8 @@ impl LogLayout {
 pub enum LogSplit {
     Session = 0,
     Daily = 1,
+    /// One file per server and day, whichever character is played.
+    DailyAll = 2,
 }
 
 impl LogSplit {
@@ -79,8 +81,15 @@ impl LogSplit {
     pub const fn from_u8(v: u8) -> Self {
         match v {
             1 => Self::Daily,
+            2 => Self::DailyAll,
             _ => Self::Session,
         }
+    }
+
+    /// Whether a same-day relog appends to the day's file instead of starting one.
+    #[inline]
+    pub const fn is_daily(self) -> bool {
+        matches!(self, Self::Daily | Self::DailyAll)
     }
 }
 
@@ -311,10 +320,12 @@ pub fn format_cx_header(s: &Stamp, server: &str, character: &str) -> String {
     )
 }
 
-/// Format a CX v1 session resume divider line.
-pub fn format_cx_resume(s: &Stamp) -> String {
+/// Format a CX v1 session resume divider line, naming the character when `character` is not empty.
+pub fn format_cx_resume(s: &Stamp, character: &str) -> String {
+    let chr = sanitize_header_val(character);
+    let who = if chr.is_empty() { String::new() } else { format!(" as {chr}") };
     format!(
-        "# --- Session resumed {:04}-{:02}-{:02} {:02}:{:02}:{:02} ---\n",
+        "# --- Session resumed {:04}-{:02}-{:02} {:02}:{:02}:{:02}{who} ---\n",
         s.year, s.month, s.day, s.hour, s.minute, s.second
     )
 }
@@ -594,7 +605,46 @@ pub fn build_session_rel_path(
             LogLayout::ServerChar => format!("{srv}/{chr}/{date}{suffix}.txt"),
             LogLayout::Flat => format!("{date}_{srv}_{chr}{suffix}.txt"),
         },
+        LogSplit::DailyAll => match layout {
+            LogLayout::Server | LogLayout::ServerChar => format!("{srv}/{date}{suffix}.txt"),
+            LogLayout::Flat => format!("{date}_{srv}{suffix}.txt"),
+        },
     }
+}
+
+/// The folder a player typed for their logs, cleaned: surrounding blanks and the quotes a file manager's
+/// "Copy as path" adds are dropped, and so are trailing separators. `None` unless it is an absolute path below
+/// the root (`C:\...`, a drive such as `D:\`, or `\\server\share` on Windows; `/...` elsewhere).
+pub fn normalize_log_dir(raw: &str, windows: bool) -> Option<String> {
+    let mut s = raw.trim();
+    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
+        s = s[1..s.len() - 1].trim();
+    }
+    if s.chars().any(is_disallowed_control) {
+        return None;
+    }
+    let is_sep = |c: char| c == '/' || (windows && c == '\\');
+    let trimmed = s.trim_end_matches(is_sep);
+    let b = trimmed.as_bytes();
+    let absolute = if windows {
+        let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+        // "D:" alone means the drive's current folder; only "D:\" names its root.
+        let rooted = s.as_bytes().get(2).is_some_and(|&c| is_sep(c as char));
+        let unc = s.starts_with("\\\\") && trimmed.len() > 2;
+        (drive && rooted) || unc
+    } else {
+        b.first() == Some(&b'/')
+    };
+    absolute.then(|| String::from(trimmed))
+}
+
+/// The `n`th name to try for a copied log: `rel` itself for 0, then `name_copy1.txt`, `name_copy2.txt`...
+pub fn copy_candidate_rel(rel: &str, n: u32) -> String {
+    if n == 0 {
+        return String::from(rel);
+    }
+    let stem = rel.strip_suffix(".txt").unwrap_or(rel);
+    format!("{stem}_copy{n}.txt")
 }
 
 // ============================================================================
@@ -1145,8 +1195,12 @@ mod tests {
             "# NWNCX:EE Chat Log\n# Session: 2026-12-05 16:07:09 -05:00\n# Server: TestRealm Evil\n# Character: Hero One\n# Format: v1\n---\n"
         );
         assert_eq!(
-            format_cx_resume(&s),
+            format_cx_resume(&s, ""),
             "# --- Session resumed 2026-12-05 16:07:09 ---\n"
+        );
+        assert_eq!(
+            format_cx_resume(&s, "Hero\nOne"),
+            "# --- Session resumed 2026-12-05 16:07:09 as Hero One ---\n"
         );
 
         assert_eq!(channel_tag(CH_AREA, "", "", false), "Area");
@@ -1219,6 +1273,21 @@ mod tests {
             "2026-12-05_My_Server_Hero_2_part2.txt"
         );
 
+        assert_eq!(
+            build_session_rel_path(LogLayout::Server, LogSplit::DailyAll, &s, "My Server", "Hero", 1, 0),
+            "My_Server/2026-12-05.txt"
+        );
+        assert_eq!(
+            build_session_rel_path(LogLayout::ServerChar, LogSplit::DailyAll, &s, "My Server", "Hero", 2, 0),
+            "My_Server/2026-12-05_part2.txt"
+        );
+        assert_eq!(
+            build_session_rel_path(LogLayout::Flat, LogSplit::DailyAll, &s, "My Server", "Hero", 1, 0),
+            "2026-12-05_My_Server.txt"
+        );
+        assert_eq!(LogSplit::from_u8(2), LogSplit::DailyAll);
+        assert!(LogSplit::DailyAll.is_daily() && LogSplit::Daily.is_daily() && !LogSplit::Session.is_daily());
+
         assert_eq!(LogLayout::from_u8(0), LogLayout::Server);
         assert_eq!(LogLayout::from_u8(1), LogLayout::ServerChar);
         assert_eq!(LogLayout::from_u8(2), LogLayout::Flat);
@@ -1226,6 +1295,30 @@ mod tests {
         assert_eq!(LogSplit::from_u8(0), LogSplit::Session);
         assert_eq!(LogSplit::from_u8(1), LogSplit::Daily);
         assert_eq!(LogSplit::from_u8(99), LogSplit::Session);
+    }
+
+    #[test]
+    fn log_dir_takes_absolute_paths_only() {
+        let win = |s| normalize_log_dir(s, true);
+        assert_eq!(win("D:\\NWN Logs\\").as_deref(), Some("D:\\NWN Logs"));
+        assert_eq!(win("  \"D:\\NWN Logs\" ").as_deref(), Some("D:\\NWN Logs"));
+        assert_eq!(win("D:/Logs").as_deref(), Some("D:/Logs"));
+        assert_eq!(win("D:\\").as_deref(), Some("D:"));
+        assert_eq!(win("\\\\nas\\logs").as_deref(), Some("\\\\nas\\logs"));
+        for bad in ["", "   ", "\"\"", "D:", "D:logs", "logs", "\\logs", "/logs", "\\\\", "D:\\a\u{7}b"] {
+            assert_eq!(win(bad), None, "{bad:?}");
+        }
+        let nix = |s| normalize_log_dir(s, false);
+        assert_eq!(nix("/srv/logs//").as_deref(), Some("/srv/logs"));
+        for bad in ["", "/", "~/logs", "logs", "D:\\logs"] {
+            assert_eq!(nix(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn copy_names_keep_the_folder_and_extension() {
+        assert_eq!(copy_candidate_rel("Srv/2026-12-05_Hero.txt", 0), "Srv/2026-12-05_Hero.txt");
+        assert_eq!(copy_candidate_rel("Srv/2026-12-05_Hero.txt", 2), "Srv/2026-12-05_Hero_copy2.txt");
     }
 
     #[test]
@@ -1257,7 +1350,7 @@ mod tests {
         let s = sample_stamp();
         let mut buf = Vec::from(b"\xEF\xBB\xBF".as_slice());
         buf.extend_from_slice(format_cx_header(&s, "TestRealm", "Valen").as_bytes());
-        buf.extend_from_slice(format_cx_resume(&s).as_bytes());
+        buf.extend_from_slice(format_cx_resume(&s, "").as_bytes());
         buf.extend_from_slice(
             format_cx_line(&s, CH_TALK, "Valen: Hello\nworld", "Valen", "", true, "po_el_m_02_t").as_bytes(),
         );

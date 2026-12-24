@@ -463,7 +463,7 @@ public static class ServerPolicy
         Send = savedSend;
 
         // Real UI knobs declared by UiCategory.Declare(): verify dangerous ones stay refused and safe ones opt in.
-        foreach (string denied in new[] { "chat.histsave", "chat.notify", "snippets.list", "ui.customname", "nui.cardfile", "nui.hitdebug", "chatlog.enabled", "chatlog.layout", "chatlog.split", "chatlog.combat", "chatlog.areas", "chatlog.maxmb", "chatlog.keepdays", "chatlog.maxtotalmb", "chatlog.key" })
+        foreach (string denied in new[] { "chat.histsave", "chat.notify", "snippets.list", "ui.customname", "nui.cardfile", "nui.hitdebug", "chatlog.enabled", "chatlog.layout", "chatlog.split", "chatlog.dir", "chatlog.combat", "chatlog.areas", "chatlog.maxmb", "chatlog.keepdays", "chatlog.maxtotalmb", "chatlog.key" })
             check.Expect(KnobGroup.Find(denied) is { } dk && !Holdable(dk), $"{denied} must not be server-holdable");
         if (KnobGroup.Find("snippets.enabled") is { } snipEn)
             check.Expect(Holdable(snipEn, "0", out _) && !Holdable(snipEn, "1", out _), "snippets.enabled is disable-only");

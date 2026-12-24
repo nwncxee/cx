@@ -3,7 +3,7 @@
 use alloc::borrow::Cow;
 
 use cx_host::services::hud::chatlog::{
-    self, ChatLogConfig, ChatLogSessionInfo, ChatLogStamp, ChatLogViewRow,
+    self, ChatLogConfig, ChatLogCopyResult, ChatLogSessionInfo, ChatLogStamp, ChatLogViewRow,
 };
 
 #[inline]
@@ -42,14 +42,43 @@ unsafe fn copy_bytes(src: &[u8], dst: *mut u8, cap: usize) -> usize {
 pub unsafe extern "C" fn cxrs_chatlog_configure(
     logs_dir: *const u8,
     logs_dir_len: usize,
+    custom_dir: *const u8,
+    custom_dir_len: usize,
     cfg: *const ChatLogConfig,
 ) {
     if cfg.is_null() {
         return;
     }
     let dir = unsafe { utf8_lossy(logs_dir, logs_dir_len) };
+    let custom = unsafe { utf8_lossy(custom_dir, custom_dir_len) };
     let cfg_val = unsafe { cfg.read_unaligned() };
-    chatlog::configure(&dir, cfg_val);
+    chatlog::configure(&dir, &custom, cfg_val);
+}
+
+/// The player's own logs folder: 0 not set, 1 in use, 2 not an absolute path, 3 cannot be written to.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_chatlog_custom_dir_state() -> u8 {
+    chatlog::custom_dir_state()
+}
+
+/// The UTF-8 length of the logs folder in use, written to `out` up to `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_chatlog_current_logs_dir(out: *mut u8, cap: usize) -> usize {
+    // SAFETY: the caller passes `out` writable for `cap` bytes, or null.
+    unsafe { copy_bytes(chatlog::current_logs_dir().as_bytes(), out, cap) }
+}
+
+/// Copy the game's logs folder into the player's own. 0 when there is no usable folder to copy to.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_chatlog_copy_existing(out: *mut ChatLogCopyResult) -> u8 {
+    let Some(done) = chatlog::copy_existing_logs() else {
+        return 0;
+    };
+    if !out.is_null() {
+        // SAFETY: the caller passes `out` writable for one record.
+        unsafe { out.write_unaligned(done) };
+    }
+    1
 }
 
 #[unsafe(no_mangle)]

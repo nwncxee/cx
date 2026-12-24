@@ -1259,7 +1259,7 @@ internal sealed partial class SpellbookWindow
             bool inView = InRect(_mx, _my, rx0, MathF.Max(ry0, listY), rx1, MathF.Min(ry1, listY + listH));
             bool hov = !HasOverlay && !Placing && !_dragActive && !_knownScroll.Dragging && !_memScroll.Dragging && inView;
 
-            bool excluded = exclusions.Contains(item.SpellId);
+            bool excluded = SpellbookStore.IsExcluded(exclusions, item.SpellId, _selectedMeta);
             byte relevance = ClassifyRelevance(snap, info);
 
             DrawSpellRow(
@@ -1420,7 +1420,7 @@ internal sealed partial class SpellbookWindow
                 metaTag: MetaMagicDef.ShortTag(slot.Meta),
                 isDomain: slot.IsDomain,
                 pendingRest: !slot.Readied,
-                excluded: exclusions.Contains(slot.SpellId),
+                excluded: SpellbookStore.IsExcluded(exclusions, slot.SpellId, slot.Meta),
                 recommended: slot.Readied && relevance == SpellRelevance.Recommended,
                 bg: bg,
                 fg: fg,

@@ -601,6 +601,13 @@ public static unsafe partial class RustHost
     private static extern nuint cxrs_sc_spell_encode_exclusions(
         uint* ids, nuint len, RustP15ByteBuf* outBuf);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_sc_spell_exclusion_form_key(uint spellId, byte meta);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_sc_spell_exclusion_toggle(
+        uint* ids, nuint len, uint spellId, byte meta, byte whole, uint* outIds, nuint outCap);
+
     internal static byte SpellSpontaneousUses(
         byte baseLevel, byte meta, byte ownedMask, byte allowedMask,
         ReadOnlySpan<sbyte> metaCosts7, ReadOnlySpan<bool> minAbilityMet, ReadOnlySpan<byte> perDayLeft)
@@ -681,6 +688,23 @@ public static unsafe partial class RustHost
         fixed (uint* p = ids)
             cxrs_sc_spell_encode_exclusions(p, (nuint)ids.Length, &buf);
         return TakeP15String(buf);
+    }
+
+    /// <summary>The exclusion entry that hides the <paramref name="meta"/> form of a spell alone; the bare spell ID
+    /// hides every form.</summary>
+    internal static uint SpellExclusionFormKey(uint spellId, byte meta) => cxrs_sc_spell_exclusion_form_key(spellId, meta);
+
+    /// <summary>The exclusion list after hiding or showing one form of a spell, or every form when
+    /// <paramref name="whole"/>.</summary>
+    internal static uint[] SpellExclusionToggle(ReadOnlySpan<uint> ids, uint spellId, byte meta, bool whole)
+    {
+        const int Forms = 7;
+        uint[] dst = new uint[ids.Length + Forms];
+        nuint n;
+        fixed (uint* p = ids)
+        fixed (uint* d = dst)
+            n = cxrs_sc_spell_exclusion_toggle(p, (nuint)ids.Length, spellId, meta, whole ? (byte)1 : (byte)0, d, (nuint)dst.Length);
+        return dst[..(int)n];
     }
 
     // ---- 5. FpsOverlay, StreamingBar, HeldImage & NuiItems ----

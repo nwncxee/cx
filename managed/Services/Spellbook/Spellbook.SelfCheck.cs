@@ -1320,6 +1320,32 @@ internal static class SpellbookSelfCheck
                 check.Expect(iconCountAll == 4 && qcAlloc == 0,
                     $"Quickcast Compact MetaAll emits all 4 valid variants (got {iconCountAll}) and allocates 0 bytes over 64 draws ({qcAlloc} bytes)");
 
+                // Hiding the extended Magic Missile leaves its plain and empowered forms; an entry from before there
+                // were forms (the bare spell ID) hides them all.
+                int IconsWith(HashSet<uint> hiddenSet)
+                {
+                    qBg.Clear(); qFg.Clear(); qIcons.Clear();
+                    qc.Draw(snap, hiddenSet, null, qBg, qFg, body, small, qIcons);
+                    return qIcons.Count;
+                }
+                var forms = new HashSet<uint>();
+                SpellbookStore.ToggleExclusion(forms, 107, MetaMagicDef.Extend, whole: false);
+                check.Expect(IconsWith(forms) == 3 && SpellbookStore.IsExcluded(forms, 107, MetaMagicDef.Extend)
+                          && !SpellbookStore.IsExcluded(forms, 107, 0) && !SpellbookStore.IsExcluded(forms, 107, MetaMagicDef.Empower),
+                    $"hiding one metamagic form leaves the spell's other forms in Quickcast (icons={qIcons.Count})");
+                var menu = new List<CascadeItem>();
+                SpellbookService.AddExclusionItems(menu, forms, 107, MetaMagicDef.Extend, snap.OwnedMetaMask);
+                SpellbookService.AddExclusionItems(menu, forms, 107, 0, snap.OwnedMetaMask);
+                SpellbookService.AddExclusionItems(menu, forms, 107, 0, 0);
+                check.Expect(menu.Count == 5 && menu[0].Label == "Show in Quickcast" && menu[1].Label == "Hide All Versions from Quickcast"
+                          && menu[2].Label == "Hide from Quickcast" && menu[4].Tag is "exclude_all",
+                    $"the spell menu names the clicked form, and offers every form only with metamagic ({menu.Count})");
+                SpellbookStore.ToggleExclusion(forms, 107, MetaMagicDef.Extend, whole: true);
+                check.Expect(IconsWith(forms) == 2 && forms.SetEquals(new uint[] { 107 }), $"hiding every version stores the bare spell ID (icons={qIcons.Count})");
+                SpellbookStore.ToggleExclusion(forms, 107, MetaMagicDef.Extend, whole: false);
+                check.Expect(IconsWith(forms) == 3 && !SpellbookStore.IsExcluded(forms, 107, MetaMagicDef.Extend) && SpellbookStore.IsExcluded(forms, 107, 0),
+                    $"showing one form of a wholly hidden spell keeps the others hidden (icons={qIcons.Count})");
+
                 // Prepared-only caster hides metamagic bar and resets ActiveMeta to 0
                 var wizSnap = new SpellbookSnapshot { OwnedMetaMask = MetaMagicDef.Empower };
                 var wiz = new CasterClassView { MultiClassIdx = 0, ClassId = 10, ClassName = "Wizard", MemorizesSpells = true };
@@ -2176,7 +2202,7 @@ internal static class SpellbookSelfCheck
                 uint castId = 0, ctxSpellId = 0;
                 int winCtxCount = 0;
                 qc.OnCast = (e, _) => castId = e.SpellId;
-                qc.OnSpellContextMenu = (_, _, e, _) => ctxSpellId = e.SpellId;
+                qc.OnSpellContextMenu = (_, _, e) => ctxSpellId = e.SpellId;
                 qc.OnWindowContextMenu = (_, _) => winCtxCount++;
                 qc.Layout(1280, 720, 1f);
 

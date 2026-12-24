@@ -17,6 +17,7 @@ use cx_core::framework::service_closure::{
     map_ping_evict_count, map_sanitize_resref, map_should_interact_minimap, map_should_show_full,
     map_should_show_minimap, map_should_show_tip, nui_items_route_press,
     spell_best_subspell_relevance, spell_decode_exclusions, spell_encode_exclusions,
+    spell_exclusion_form_key, spell_exclusion_toggle,
     spell_fnv1a_utf16, spell_is_hex8, spell_route_quickbar_drop, spell_safe_key,
     spell_spontaneous_uses, spell_uses_with_master_fallback, stock_tooltip_decide_draw,
     stock_tooltip_decide_show, stock_tooltip_trim_and_bound, streaming_bar_fill_f32,
@@ -722,6 +723,33 @@ pub unsafe extern "C" fn cxrs_sc_spell_encode_exclusions(
     let n = encoded.len();
     unsafe { *out_buf = vec_to_buf(encoded) };
     n
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_sc_spell_exclusion_form_key(spell_id: u32, meta: u8) -> u32 {
+    spell_exclusion_form_key(spell_id, meta)
+}
+
+/// Writes the toggled list to `out` and returns its length; 0 with `out` untouched when it does not fit.
+/// `len + 7` entries always fit.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_sc_spell_exclusion_toggle(
+    ids: *const u32,
+    len: usize,
+    spell_id: u32,
+    meta: u8,
+    whole: u8,
+    out: *mut u32,
+    out_cap: usize,
+) -> usize {
+    // SAFETY: the caller passes `ids` readable for `len` and `out` writable for `out_cap` entries.
+    let (src, dst) = unsafe { (slice_from_raw(ids, len).unwrap_or(&[]), slice_from_raw_mut(out, out_cap)) };
+    let toggled = spell_exclusion_toggle(src, spell_id, meta, whole != 0);
+    let Some(room) = dst.and_then(|d| d.get_mut(..toggled.len())) else {
+        return 0;
+    };
+    room.copy_from_slice(&toggled);
+    toggled.len()
 }
 
 // ===========================================================================

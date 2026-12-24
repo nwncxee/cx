@@ -45,6 +45,7 @@ You'll see three related terms across this wiki:
 | --- | --- |
 | `/settings` | Opens the CX settings panel. Works even when chat commands are disabled. |
 | `/mods` | Opens the [Mod & Asset Manager](../assets/mod-manager.md). Also works even when chat commands are disabled. |
+| `/logs` | Opens the [chat log browser](chat-logs.md) (also supports `close`, `folder` and `flush`). |
 | `/quickcast` (`/qc`) | Toggles the NWN2-style [Quickcast widget](spellbook.md#nwn2-style-quickcast-widget) when `spellbook.enabled` is on. |
 | `/spellradial` (`/srad`) | Opens the [Spell Radial](spellbook.md#configurable-spell-radial) (also supports `rename` and `renameprofile`). |
 | `/minimap` | Toggles or configures the persistent [Minimap](map.md#persistent-mmo-minimap) (`circle`, `square`, `clockonly`, `above`, `below`, `clock`, `rotate`, `lock`, `wave`). |

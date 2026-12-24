@@ -1106,7 +1106,6 @@ public sealed partial class SpellbookService : IExtenderService
 
     private static void OpenSpellbookContextMenu(float x, float y, SpellContextRequest req)
     {
-        bool excluded = _s.Exclusions.Contains(req.SpellId);
         SpellInfo? info = SpellbookNative.GetSpellInfo(req.SpellId);
         bool hasSubs = info is { HasSubSpells: true };
         byte usesLeft = _s.Snap.UsesLeftFor(req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta,
@@ -1124,7 +1123,7 @@ public sealed partial class SpellbookService : IExtenderService
         items.Add(new CascadeItem("Add to Spell Radial", hasChildren: true, tag: "add_radial"));
         if (info is not { Hostile: true })
             items.Add(new CascadeItem("Add to Buff Sequence", hasChildren: true, tag: "add_buff"));
-        items.Add(new CascadeItem(excluded ? "Show in Quickcast" : "Hide from Quickcast", tag: "exclude"));
+        AddExclusionItems(items, _s.Exclusions, req.SpellId, req.Meta, _s.Snap.OwnedMetaMask);
         if (req.IsMemSlot)
         {
             var forget = new CascadeItem(req.IsReadied ? "Forget Spell (readied!)" : "Forget Spell", tag: "forget") { RuleAbove = true };
@@ -1150,7 +1149,8 @@ public sealed partial class SpellbookService : IExtenderService
                         case "cast": SpellbookNative.CastSpell(_s.Snap, req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta, req.Spontaneous, forceSelf: false); break;
                         case "self": SpellbookNative.CastSpell(_s.Snap, req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta, req.Spontaneous, forceSelf: true); break;
                         case "examine": SpellbookNative.ExamineSpell(req.SpellId); break;
-                        case "exclude": ToggleExclusion(req.SpellId); break;
+                        case "exclude": ToggleExclusion(req.SpellId, req.Meta, whole: false); break;
+                        case "exclude_all": ToggleExclusion(req.SpellId, req.Meta, whole: true); break;
                         case "forget":
                             if (_s.Book.SelectedLevel >= 0 && SpellbookNative.SendUnmemorize(req.MultiClassIdx, (byte)_s.Book.SelectedLevel, req.MemSlotIdx))
                                 SpellbookNative.PlaySound(SpellSounds.SpellErase);
@@ -1191,7 +1191,7 @@ public sealed partial class SpellbookService : IExtenderService
             });
     }
 
-    private static void OpenQuickcastSpellMenu(float x, float y, ReadySpellEntry entry, bool excluded)
+    private static void OpenQuickcastSpellMenu(float x, float y, ReadySpellEntry entry)
     {
         bool hasSubs = entry.Info.HasSubSpells;
         bool hasSpontMeta = TryFindSpontaneousMetaBase(_s.Snap, SpellbookNative.GetSpellInfo, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, out _, out _, out _);
@@ -1206,7 +1206,7 @@ public sealed partial class SpellbookService : IExtenderService
         items.Add(new CascadeItem("Add to Spell Radial", hasChildren: true, tag: "add_radial"));
         if (!entry.Info.Hostile)
             items.Add(new CascadeItem("Add to Buff Sequence", hasChildren: true, tag: "add_buff"));
-        items.Add(new CascadeItem(excluded ? "Show in Quickcast" : "Hide from Quickcast", tag: "exclude"));
+        AddExclusionItems(items, _s.Exclusions, entry.SpellId, entry.Meta, _s.Snap.OwnedMetaMask);
         items.Add(new CascadeItem("Spellbook Settings...", tag: "settings") { RuleAbove = true });
 
         OpenCtxMenu(x, y, items.ToArray(),
@@ -1229,7 +1229,8 @@ public sealed partial class SpellbookService : IExtenderService
                         case "cast": SpellbookNative.CastSpell(_s.Snap, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, forceSelf: false); break;
                         case "self": SpellbookNative.CastSpell(_s.Snap, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, forceSelf: true); break;
                         case "examine": SpellbookNative.ExamineSpell(entry.SpellId); break;
-                        case "exclude": ToggleExclusion(entry.SpellId); break;
+                        case "exclude": ToggleExclusion(entry.SpellId, entry.Meta, whole: false); break;
+                        case "exclude_all": ToggleExclusion(entry.SpellId, entry.Meta, whole: true); break;
                         case "settings": SpellbookNative.PlaySound(SpellSounds.Button); KnobPanelService.Open(SpellbookKnobs.G); break;
                     }
                 }
@@ -1740,10 +1741,23 @@ public sealed partial class SpellbookService : IExtenderService
 
     private static void FireBuffKey() => BuffHotkey("");
 
-    private static void ToggleExclusion(uint spellId)
+    /// <summary>The Quickcast hide/show rows of a spell's menu: one for the form clicked and, for a character with
+    /// metamagic, one for every form. Without metamagic a spell has one form, and hiding it hides them all.</summary>
+    internal static void AddExclusionItems(List<CascadeItem> items, HashSet<uint> exclusions, uint spellId, byte meta, byte ownedMeta)
+    {
+        bool hidden = SpellbookStore.IsExcluded(exclusions, spellId, meta);
+        bool allHidden = exclusions.Contains(spellId);
+        bool hasForms = ownedMeta != 0 || meta != 0;
+        items.Add(new CascadeItem(hidden ? "Show in Quickcast" : "Hide from Quickcast",
+            tag: !hasForms && hidden == allHidden ? "exclude_all" : "exclude"));
+        if (hasForms)
+            items.Add(new CascadeItem(allHidden ? "Show All Versions in Quickcast" : "Hide All Versions from Quickcast", tag: "exclude_all"));
+    }
+
+    private static void ToggleExclusion(uint spellId, byte meta, bool whole)
     {
         EnsureCharLoaded();
-        if (!_s.Exclusions.Add(spellId)) _s.Exclusions.Remove(spellId);
+        SpellbookStore.ToggleExclusion(_s.Exclusions, spellId, meta, whole);
         SpellbookStore.SaveExclusions(_s.Snap.CharacterKey, _s.Exclusions);
     }
 
