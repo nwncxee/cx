@@ -18,6 +18,9 @@ internal static unsafe partial class TexRegistry
     [DllImport("cxrs")] private static extern nint cxrs_slots_ripple_at(int i);
     [DllImport("cxrs")] private static extern int cxrs_slots_flipbook_at(int i, int* frame, float* acc);
 
+    /// <summary>A stretch of a job's decoded bytes.</summary>
+    private static ReadOnlySpan<byte> Level(Job j, long off, int sz) => CX.Framework.Native.Bytes((nint)(j.Data + off), sz);
+
     /// <summary>Move <see cref="TableSerial"/> as a load that found its file would, through the table: slot 0 is no texture's.</summary>
     internal static void BumpTableSerialForCheck()
     {

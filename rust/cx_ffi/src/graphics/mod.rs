@@ -8,6 +8,7 @@ pub mod tex_budget;
 pub mod tex_decode;
 pub mod tex_motion;
 pub mod tex_txi;
+pub mod tex_upload;
 pub mod tex_pipeline;
 pub mod tex_table;
 pub mod vk_backend;

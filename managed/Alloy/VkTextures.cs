@@ -58,7 +58,8 @@ internal static class VkTextures
     /// <summary>Distinct refusals logged before they are only counted.</summary>
     private const int RefusalLines = 8;
 
-    private static Format FromVkFmt(byte code) => code switch
+    /// <summary>The seam's format behind Rust's <c>VK_FMT_*</c>.</summary>
+    internal static Format FromVkFmt(byte code) => code switch
     {
         RustHost.P19TexVkFmtR8 => Format.R8,
         RustHost.P19TexVkFmtRg8 => Format.Rg8,
