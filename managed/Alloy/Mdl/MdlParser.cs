@@ -39,7 +39,14 @@ public static class MdlParser
     /// file is not a model the parser accepts. <paramref name="named"/> takes the materials the nodes name, in node order, before
     /// any is asked for its hint. Never throws: what the host's answers throw is a refusal.</summary>
     public static ModelDef? Parse(ReadOnlySpan<byte> data, string name, out string? error, Action<List<string>>? named = null)
+        => Parse(data, name, out error, out _, named);
+
+    /// <inheritdoc cref="Parse(ReadOnlySpan{byte}, string, out string?, Action{List{string}}?)"/>
+    /// <param name="forGood">The parser read the file and will not have it. False where the host's answers or a lack of
+    /// memory ended the parse: the same bytes may be a model the next time.</param>
+    internal static ModelDef? Parse(ReadOnlySpan<byte> data, string name, out string? error, out bool forGood, Action<List<string>>? named = null)
     {
+        forGood = false;
         string? refused = null;
         try
         {
@@ -54,6 +61,7 @@ public static class MdlParser
                 return null;
             });
             error = refused;
+            forGood = refused != null && !refused.StartsWith(nameof(OutOfMemoryException), StringComparison.Ordinal);
             if (m != null) CX.Alloy.Physics.DanglyRig.BuildAll(m);
             return m;
         }

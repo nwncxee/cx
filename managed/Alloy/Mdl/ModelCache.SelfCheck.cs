@@ -21,7 +21,11 @@ public static partial class ModelCache
         internal readonly HashSet<string> Unreadable = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>What <see cref="Recover"/> hands back for a refused name, standing in for the engine's own read.</summary>
         internal readonly Dictionary<string, ModelDef> Recoverable = new(StringComparer.OrdinalIgnoreCase);
-        internal int Parses;
+        /// <summary>Names whose file <see cref="Parse"/> reads and refuses, until it is saved again as a model.</summary>
+        internal readonly HashSet<string> Broken = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Set, a parse waits as a very slow one does.</summary>
+        internal volatile bool Hold;
+        internal int Parses, Recovers;
 
         public object? Locate(string resref, out string? why)
         {
@@ -34,16 +38,21 @@ public static partial class ModelCache
         {
             why = null;
             Parses++;
+            while (Hold) BlockingWait.Sleep(1, "self-check: a parse that takes long");
+            if (Broken.Contains((string)token)) { why = "the fixture's file is no model"; return null; }
             if (Unreadable.Contains((string)token)) { why = "the fixture cannot reach the bytes"; return null; }
             return Models[(string)token];
         }
 
         public ModelDef? Recover(object token, out string? why)
         {
+            Recovers++;
             bool have = Recoverable.TryGetValue((string)token, out ModelDef? m);
             why = have ? null : "the fixture has no second path";
             return m;
         }
+
+        public bool StillRefused(object refused, object now) => (string)refused == (string)now && Broken.Contains((string)now);
 
         public bool StillValid(object token, out string? why)
         {
@@ -292,6 +301,43 @@ public static partial class ModelCache
         check.Expect(ReferenceEquals(recovered, viaEngine) && Recovered == 1 && _absent == absentBefore + 1,
                      "the recovered model was not filed, or the recovery was not counted");
         if (recovered != null) Release(recovered);
+
+        // ---- a refused file is parsed once, until it changes or is reloaded ----
+        Clear(); ResetCounters();
+        fx = new Fixture();
+        _source = fx;
+        fx.Models["broken"] = Fix("broken", "", 1f, []);
+        fx.Broken.Add("broken");
+        string? second = null;
+        check.Expect(Acquire("broken", out string? first) == null && first != null, "a file that is no model was filed");
+        for (int i = 0; i < 5; i++) { check.Expect(Acquire("broken", out second) == null, "a refused file was filed"); Prefetch("broken"); Pump(); }
+        check.Expect(fx.Parses == 1 && fx.Recovers == 1 && _refusals.Repeats == 10,
+                     $"a refused file was parsed {fx.Parses} times and read {fx.Recovers} times on this thread, and {_refusals.Repeats} of 10 requests found it remembered");
+        check.Expect(second == first, $"the remembered refusal gave another reason: {second}");
+        Invalidate("BROKEN");
+        check.Expect(Acquire("broken") == null && fx.Parses == 2, "a reload of a refused model did not read it again");
+        ModuleEdge();
+        check.Expect(Acquire("broken") == null && fx.Parses == 3, "a refusal outlived its module");
+        Clear();
+        check.Expect(Acquire("broken") == null && fx.Parses == 4, "a refusal outlived the source it came from");
+        fx.Broken.Clear();
+        ModelDef? mended = Acquire("broken");
+        check.Expect(mended != null && fx.Parses == 5, "a refused model did not come back when its file changed");
+
+        // ---- a parse that takes long is waited for once ----
+        Clear(); ResetCounters();
+        fx.Models["slow"] = Fix("slow", "", 1f, []);
+        fx.Hold = true;
+        _refusals.WaitMs = 20;
+        int before = fx.Parses;
+        try
+        {
+            check.Expect(Acquire("slow") == null && _timeouts == 1, "the wait for a slow parse has no end");
+            check.Expect(Acquire("slow", out string? late) == null && late != null && _timeouts == 1, "the game thread waited for the same slow parse twice");
+        }
+        finally { _refusals.WaitMs = null; fx.Hold = false; }
+        for (int i = 0; i < 1000 && Finished == 0; i++) BlockingWait.Sleep(1, "self-check: wait for the loader thread");
+        check.Expect(Acquire("slow") != null && fx.Parses == before + 1, "a slow parse was lost when it came");
 
         // ---- a parse in flight across a source change is dropped, not filed ----
         Clear(); ResetCounters();

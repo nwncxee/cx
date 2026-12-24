@@ -23,4 +23,9 @@ public interface IModelSource
     /// <summary>Game thread, after <see cref="Parse"/> refused: one more read of <paramref name="token"/> by a path
     /// only this thread may take, or null with <paramref name="why"/> set. The default has no second path.</summary>
     ModelDef? Recover(object token, out string? why) { why = null; return null; }
+
+    /// <summary>Game thread: was <paramref name="refused"/>, a token no model came of, refused for what its file
+    /// holds, and does <paramref name="now"/> name that same file? Then its answer is still a refusal. The default
+    /// never says so, and neither may a source whose read failed: the next one may not.</summary>
+    bool StillRefused(object refused, object now) => false;
 }
