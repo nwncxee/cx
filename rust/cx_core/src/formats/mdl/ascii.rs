@@ -219,7 +219,6 @@ impl<'a> Reader<'a, '_, '_> {
             let time = sc.float(0.0);
             let name = lex::lower(sc.word(), self.b)?;
             // in order of time, and before the events of an equal one
-            self.b.steps(self.events.len() as u64)?;
             let before = self.events.all(self.b)?.iter().position(|e| !(e.time < time));
             self.events.insert(before.unwrap_or(self.events.len()), Event { time, name }, self.b)?;
         } else if is(w, "length") {

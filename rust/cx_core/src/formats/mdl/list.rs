@@ -1,9 +1,13 @@
-//! The lists a model is made of. One grows only by its [`Budget`], so no list of the parser can be forgotten.
+//! The lists a model is made of. One grows only by its [`Budget`], and its elements are handed out as a whole only for the
+//! price of a pass over them: a loop in a loop is counted without anyone having to think of it.
 
 use super::Stop;
 use crate::formats::budget::Budget;
 use alloc::boxed::Box;
 use alloc::vec::{IntoIter, Vec};
+
+/// Steps a pass over a list takes for each element, with a little work on it.
+const PASS: u64 = 4;
 
 pub struct List<T>(Vec<T>);
 
@@ -116,24 +120,35 @@ impl<T> List<T> {
 
     /// All elements, for one pass over them.
     #[inline]
-    pub fn all(&self, _b: &Budget) -> Result<&[T], Stop> {
+    pub fn all(&self, b: &Budget) -> Result<&[T], Stop> {
+        b.steps(self.0.len() as u64 * PASS)?;
         Ok(&self.0)
     }
 
     /// The same, to change them.
     #[inline]
-    pub fn all_mut(&mut self, _b: &Budget) -> Result<&mut [T], Stop> {
+    pub fn all_mut(&mut self, b: &Budget) -> Result<&mut [T], Stop> {
+        b.steps(self.0.len() as u64 * PASS)?;
         Ok(&mut self.0)
     }
 
     /// The `n` elements from `at` on, for one pass; none where they are not all there.
     #[inline]
-    pub fn run(&self, at: usize, n: usize, _b: &Budget) -> Result<&[T], Stop> {
+    pub fn run(&self, at: usize, n: usize, b: &Budget) -> Result<&[T], Stop> {
+        b.steps(n as u64)?;
         Ok(self.0.get(at..).and_then(|v| v.get(..n)).unwrap_or_default())
     }
 
+    /// The same for a search, which pays for each element it looks at and may end before the last.
+    #[inline]
+    pub fn search(&self, at: usize, n: usize, b: &Budget) -> impl Iterator<Item = Result<&T, Stop>> {
+        let of = self.0.get(at..).and_then(|v| v.get(..n)).unwrap_or_default();
+        of.iter().map(|x| b.steps(1).map(|()| x).map_err(Stop::from))
+    }
+
     /// The elements themselves.
-    pub fn drain(self, _b: &Budget) -> Result<IntoIter<T>, Stop> {
+    pub fn drain(self, b: &Budget) -> Result<IntoIter<T>, Stop> {
+        b.steps(self.0.len() as u64 * PASS)?;
         Ok(self.0.into_iter())
     }
 

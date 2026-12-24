@@ -160,13 +160,15 @@ impl Touch {
     }
 
     /// The faces at `v`: none for a vertex that is not there, but the last number there is ends the parse.
-    fn of(&self, v: i32, b: &Budget) -> Result<impl Iterator<Item = usize>, Stop> {
+    fn of(&self, v: i32, b: &Budget) -> Result<impl Iterator<Item = Result<usize, Stop>>, Stop> {
         if v == i32::MAX {
             return Err(Stop::Index);
         }
+        // the look itself, also where no face is
+        b.steps(1)?;
         let range = usize::try_from(v).ok().and_then(|v| Some(*self.at.get(v)? as usize..*self.at.get(v + 1)? as usize));
-        let run = range.map_or(Ok(&[][..]), |r| self.faces.run(r.start, r.len(), b))?;
-        Ok(run.iter().filter_map(|f| usize::try_from(*f).ok()))
+        let r = range.unwrap_or_default();
+        Ok(self.faces.search(r.start, r.len(), b).map(|f| f.map(|f| *f as usize)))
     }
 }
 
@@ -198,9 +200,9 @@ fn normals(raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<Normals, Stop> {
             let flat = mdl_normalize_vec3(sum);
             let mut shared = None;
             if f.smooth_group != 0 {
-                for j in touch.of(v, b)?.filter(|j| *j != i) {
-                    b.steps(1)?;
-                    let Some(g) = raw.faces.get(j).filter(|g| g.smooth_group & f.smooth_group != 0) else { continue };
+                for j in touch.of(v, b)? {
+                    let j = j?;
+                    let Some(g) = raw.faces.get(j).filter(|g| j != i && g.smooth_group & f.smooth_group != 0) else { continue };
                     // the engine tests the last corner first, which tells where a face names a vertex twice
                     let Some(k) = g.v.iter().rposition(|w| *w == v) else { continue };
                     if j > i {
@@ -375,7 +377,7 @@ fn neighbours(faces: &mut List<Face>, raw: &Raw, touch: &Touch, ctx: &mut Ctx) -
             let has_edge = |g: &RawFace| (0..3).any(|k| g.v[k] == from && (g.v[(k + 1) % 3] == to || g.v[(k + 2) % 3] == to));
             let across = |j: &usize| *j != i && *j < count && raw.faces.get(*j).is_some_and(has_edge);
             for j in touch.of(from, b)? {
-                b.steps(1)?;
+                let j = j?;
                 if across(&j) {
                     *adjacent = j as i32;
                     break;
@@ -422,7 +424,7 @@ impl AnimMesh {
                 for (v, normal) in f.v.into_iter().zip(of) {
                     let mut sum = [0.0; 3];
                     for j in touch.of(v, b)? {
-                        b.steps(1)?;
+                        let j = j?;
                         let Some(g) = faces.get(j) else { continue };
                         if j == i || g.smooth_group & f.smooth_group != 0 {
                             sum = add(sum, spread(ctx, frame, g.v));
