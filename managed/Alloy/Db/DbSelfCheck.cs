@@ -39,6 +39,7 @@ internal static partial class DbSelfCheck
             check.Expect(InstanceTree(), "CreateInstanceTreeR: one part per node, pre-order, a parent before every child, the rest pose and kind off the node");
             check.Expect(References(), "ExpandReferenceParts: the referenced model instanced as the reference node's child subtree; the object path reports it instead");
             check.Expect(Collapsed(), "CollapsePartTree: every pose composed into the part's own, the links cut, and the one named subtree left under the root");
+            check.Expect(AnimatedNames(), "a node counts as animated when any model in its supermodel chain moves its name, and asking again walks no animation");
             check.Expect(Twins(), "#397: of two coincident sibling meshes only the later draws (vanilla's LEQUAL tie), while the door's two offset faces both do");
             check.Expect(Merge(), "CombineParts: compatible meshes merged into one new MeshDef, each absorbed part marked merged away and its arena range returned");
             check.Expect(MergeKeys(), "CreatePartBuckets: a different texture, render hint, tile fade, colour, shadow flag or vertex format is a different bucket");
@@ -289,6 +290,27 @@ internal static partial class DbSelfCheck
             MtrDef.Forget();
         }
         return true;
+    }
+
+    /// <summary>What moves a node: a controller for its name anywhere in the supermodel chain, in either case, and
+    /// nothing else. Asking again reads the same gathered names, so a creature's hidden twin costs no walk of its
+    /// animations each frame. Oracle: the names typed here.</summary>
+    private static bool AnimatedNames()
+    {
+        static AnimDef Anim(string node, int tracks) => new()
+        {
+            Name = "a", Length = 1f,
+            Nodes = new[] { new AnimNode { Name = node, Controllers = new ControllerTrack[tracks] } },
+        };
+        static NodeDef Node(string name) => new() { Name = name };
+        var deep = new ModelDef { Name = "deep", Anims = new[] { Anim("Torso_g", 1), Anim("rhand", 0) } };
+        var mid = new ModelDef { Name = "mid", Super = deep };
+        var body = new ModelDef { Name = "body", Super = mid, Anims = new[] { Anim("cape", 2), Anim("", 1) } };
+        if (!TileBuild.Animated(body, Node("cape")) || !TileBuild.Animated(body, Node("TORSO_G"))) return false;
+        if (TileBuild.Animated(body, Node("rhand")) || TileBuild.Animated(body, Node("")) || TileBuild.Animated(mid, Node("cape"))) return false;
+        if (!ReferenceEquals(deep.MovedNames(), deep.MovedNames())) return false;
+        deep.Anims = new[] { Anim("rhand", 1) };
+        return TileBuild.Animated(body, Node("rhand")) && !TileBuild.Animated(body, Node("torso_g"));
     }
 
     private static bool InstanceTree()
