@@ -29,17 +29,18 @@ use list::List;
 /// The largest file accepted.
 pub const MAX_MODEL_BYTES: usize = 256 * 1024 * 1024;
 
-/// Bytes one parse may ask for per input byte, all it ever asks for taken together. A real model takes nine at most; a
-/// hostile one, every node aiming at one shared vertex pool or thousands of frames over thousands of faces, takes more
-/// by orders of magnitude.
+/// Bytes one parse may ask for per input byte, all it ever asks for taken together. What an exporter writes takes up to
+/// twenty: a mesh of one-digit coordinates, thousands of frames of one. A file that means harm, every node aiming at one
+/// shared vertex pool or thousands of frames over thousands of faces, takes more by orders of magnitude.
 const DECODE_BYTES_PER_INPUT_BYTE: u64 = 32;
 
-/// The floor of that, so a small model is never refused for being small.
-const DECODE_BYTES_FLOOR: u64 = 256 << 20;
+/// The floor of that. A mesh of one triangle takes more than its few lines do, and a file may hold a node limit of them.
+const DECODE_BYTES_FLOOR: u64 = 512 << 20;
 
-/// Steps the searches of one parse may take per input byte, and their floor. Each looks through the faces at a vertex,
-/// the nodes of a name or the events before a time: a few in a real model, but all of them in one made for it.
-const STEPS_PER_INPUT_BYTE: u64 = 64;
+/// Steps the work of one parse may take per input byte, and their floor. Most searches are over at once in any file; what
+/// is left looks through the faces at a vertex or the events before a time: a few in a real model, but all of them in
+/// one made for it.
+const STEPS_PER_INPUT_BYTE: u64 = 96;
 const STEPS_FLOOR: u64 = 1 << 30;
 
 pub(crate) type Vec2 = [f32; 2];

@@ -483,6 +483,53 @@ fn things_of_one_hash_are_paid_for() {
     assert!(took >= 256 * (N * (N - 1) / 2) as u64, "{took} steps");
 }
 
+/// `w` times `w` vertices with the triangles between them, one digit a coordinate.
+fn grid(w: usize) -> String {
+    let verts: String = (0..w * w).map(|i| alloc::format!("{} {} 0\n", i % w % 10, i / w % 10)).collect();
+    let cell = |i: usize| alloc::format!("{i} {} {} 1 0 0 0 3\n{i} {} {} 1 0 0 0 3\n", i + 1, i + w + 1, i + w + 1, i + w);
+    let faces: String = (0..w * w).filter(|i| i % w + 1 < w && i / w + 1 < w).map(cell).collect();
+    alloc::format!(" verts {}\n{verts} faces {}\n{faces}", w * w, 2 * (w - 1) * (w - 1))
+}
+
+/// What an exporter writes has half as much room again as it takes, and so has the same at any size: the shapes that take
+/// the most for their bytes.
+#[test]
+#[cfg_attr(miri, ignore = "sizes, and nothing of the memory they lie in")]
+fn what_an_exporter_writes_has_room() {
+    let took = |what: &str, file: &[u8]| {
+        let b = Budget::endless();
+        let (m, t) = parse(file, &mut Asked { hint: 3, ..Asked::default() }, &b);
+        assert!(m.is_ok(), "{what}");
+        pack::pack(m, t, &b);
+        (u64::MAX - b.left().0, u64::MAX - b.left().1)
+    };
+    let plain = grid(30);
+    let frames = "1 2 3\n".repeat(900 * 20);
+    let mut moving = text("");
+    for i in 0..20 {
+        moving.extend(alloc::format!("newanim a{i} M\n length 1\n").bytes());
+        (0..50).for_each(|n| moving.extend(alloc::format!("node trimesh n{n}\n parent Root\nendnode\n").bytes()));
+        moving.extend(b"doneanim a M\n");
+    }
+    let shapes = [
+        ("a mesh", part("trimesh", &plain)),
+        ("a walkmesh", part("aabb", &plain)),
+        ("a morphing mesh", part("animmesh", &alloc::format!("{plain} animverts 18000\n{frames}"))),
+        ("animations that repeat every mesh", moving),
+    ];
+    for (what, file) in shapes {
+        let ((bytes, steps), size) = (took(what, &file), file.len() as u64);
+        assert!(bytes * 3 / 2 <= size * DECODE_BYTES_PER_INPUT_BYTE, "{what}: {} bytes a byte", bytes / size);
+        assert!(steps * 3 / 2 <= size * STEPS_PER_INPUT_BYTE, "{what}: {} steps a byte", steps / size);
+    }
+    // as many nodes as a file may have, each a small mesh, are short of the floor
+    const NODES: u64 = 512;
+    let small: String = (0..NODES).map(|i| alloc::format!("node trimesh p{i}\n parent Root\n{QUAD}endnode\n")).collect();
+    let (bytes, steps) = took("small meshes", &text(&small));
+    let all = (1 << 16) / NODES * 3 / 2;
+    assert!(bytes * all <= DECODE_BYTES_FLOOR && steps * all <= STEPS_FLOOR, "{} MB, {steps} steps", bytes * all >> 20);
+}
+
 /// The normals of all frames are refused for their size before the first is worked out.
 #[test]
 fn frames_that_will_not_fit_are_refused_before_the_work() {
