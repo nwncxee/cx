@@ -346,9 +346,9 @@ A Milky Way should stay faint: at `NEBULA` 0.2 it reads as a band of light, and 
 
 A profile can place stars of its own and join them into figures.
 
-- `SKY_CONST_STARS`: the stars, three numbers each: x and y, its place on a flat chart of the sky, and the number of the figure it belongs to, counted from 0. `SKY_CONST_COUNT` is how many there are (up to 128). `SKY_CONST_FIGURES` is how many figures they make (up to 32), and `SKY_CONST_CENTRES` the middle of each on the same chart, two numbers a figure. Keep a figure's stars together in the list.
+- `SKY_CONST_STARS`: the stars, three numbers each: x and y, its place on a flat chart of the sky, and the number of the figure it belongs to, counted from 0. `SKY_CONST_COUNT` is how many there are (up to 192). `SKY_CONST_FIGURES` is how many figures they make (up to 32), and `SKY_CONST_CENTRES` the middle of each on the same chart, two numbers a figure. Keep a figure's stars together in the list.
 - `SKY_CONST_MAG` and `SKY_CONST_HUE`: how bright each star is beside the others, and whether it burns orange (-1) or blue (1).
-- `SKY_CONST_LINES` and `SKY_CONST_LINE_COUNT`: the lines between them (up to 160), two star numbers a line, counted from 0. Both ends belong to one figure. List the figures' lines in the order of the figures.
+- `SKY_CONST_LINES` and `SKY_CONST_LINE_COUNT`: the lines between them (up to 240), two star numbers a line, counted from 0. Both ends belong to one figure. List the figures' lines in the order of the figures.
 - `CONST_LINES`: how plainly the lines show, 0..2. 0 is the default, so you can send the figures to everyone and let one player see the lines. `CONST_LINES_COL` and `CONST_LINES_WIDTH` style them.
 
 ```
@@ -356,6 +356,22 @@ sky.over.chart={"fields":{"CONST_LINES":0.8,"PLANETS_BOOST":1},"fade":1.5,"order
 ```
 
 `MOON_WASH` (0..1, default 0) lets a high, bright Selûne wash out the faint stars, the nebulae and the Milky Way, as moonlight does.
+
+### Strays
+
+`STRAYS` adds stars that do not keep their place. Each creeps about the spot it belongs to, too slowly for anyone to see it move: a player has to watch the same patch of sky for the better part of an hour to notice that one star no longer stands where it did beside its neighbours. The way goes by the sky's clock, so give your players a shared `sky.clock` `seconds` and they all see the same thing.
+
+- `STRAYS`: how plainly they show, 0..2. `STRAYS_COUNT`: how many there are (up to 16).
+- `STRAYS_PLACE`: where each belongs, x and y on the chart `SKY_CONST_STARS` uses.
+- `STRAYS_LIGHT` and `STRAYS_COL`: how bright each is, on the scale of `SKY_CONST_MAG`, and its colour.
+- `STRAYS_ROAM`: how far each gets from its place in degrees, and how many real minutes a round takes. Up to about 1.5 degrees over 90 minutes nobody sees it move; 5 degrees over 10 minutes is plain to see.
+- `STRAYS_DARK`: the dark a stray gathers round itself, its reach in degrees and how much starlight it takes, 0..1. With `STRAYS_LIGHT` 0 that is a hole in the stars.
+
+A red star that writhes about its place, and a dark one that hides the stars behind it:
+
+```
+sky.over.odd={"fields":{"STRAYS":1,"STRAYS_COUNT":2,"STRAYS_PLACE":[6,0.9,7.2,0.6],"STRAYS_LIGHT":[1,0],"STRAYS_COL":[1,0.5,0.4,1,1,1],"STRAYS_ROAM":[1.2,90,0.6,240],"STRAYS_DARK":[0,0,1,0.9]}}
+```
 
 ### The hairstar
 

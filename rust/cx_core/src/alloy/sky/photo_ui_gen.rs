@@ -7,7 +7,7 @@ use super::Group;
 use super::photo::{UiField, UiKind};
 
 /// Every row of the Sky tab, in the order it draws them.
-pub static UI: [UiField; 494] = [
+pub static UI: [UiField; 501] = [
     UiField { field: 130, name: "SKY_NIGHT_ELEV", group: Group::Atmosphere, kind: UiKind::Number, desc: "day-cycle maths; default: the reference profile" },
     UiField { field: 131, name: "SKY_DAY_ELEV", group: Group::Atmosphere, kind: UiKind::Number, desc: "day-cycle maths; default: the reference profile" },
     UiField { field: 132, name: "SKY_TWILIGHT_HALF", group: Group::Atmosphere, kind: UiKind::Number, desc: "day-cycle maths; default: the reference profile" },
@@ -389,6 +389,13 @@ pub static UI: [UiField; 494] = [
     UiField { field: 374, name: "LIGHTNING_REACH", group: Group::Lightning, kind: UiKind::Number, desc: "km over which a strike's light falls off through the cloud: small keeps it to a knot round the channel, large lights the whole deck" },
     UiField { field: 375, name: "LIGHTNING_DRY", group: Group::Lightning, kind: UiKind::Number, desc: "lightning with no storm needed (dry lightning, a restless plane): the chance it adds, 1 about as often as a heavy storm. It still needs cloud to show in; with none it flickers as heat lightning at the horizon" },
     UiField { field: 376, name: "LIGHTNING_THUNDER", group: Group::Lightning, kind: UiKind::Number, desc: "the share of strikes heard: 1 all, 0 silent sheets" },
+    UiField { field: 524, name: "STRAYS", group: Group::Strays, kind: UiKind::Amount, desc: "how plainly the strays show, 0 none and costs nothing: stars that do not keep their place among the others but creep about it, too slowly to see them move" },
+    UiField { field: 525, name: "STRAYS_COUNT", group: Group::Strays, kind: UiKind::Number, desc: "how many strays the arrays hold" },
+    UiField { field: 526, name: "STRAYS_PLACE", group: Group::Strays, kind: UiKind::Array, desc: "where each stray belongs, two numbers a star: x and y on the same flat chart of the sky as SKY_CONST_STARS" },
+    UiField { field: 527, name: "STRAYS_LIGHT", group: Group::Strays, kind: UiKind::Array, desc: "how bright each stray is, on the scale of SKY_CONST_MAG: 0 a stray that gives no light" },
+    UiField { field: 528, name: "STRAYS_COL", group: Group::Strays, kind: UiKind::Array, desc: "each stray's own colour, three numbers a star, display rgb" },
+    UiField { field: 529, name: "STRAYS_DARK", group: Group::Strays, kind: UiKind::Array, desc: "the dark each stray gathers round itself, two numbers a star: how far it reaches in degrees, and how much of the starlight behind it goes, 0 none to 1 all" },
+    UiField { field: 530, name: "STRAYS_ROAM", group: Group::Strays, kind: UiKind::Array, desc: "how each stray creeps, two numbers a star: how far from its place it gets, in degrees (up to 30), and how many real minutes one round takes, fitted to a whole number of rounds a day; 0 minutes and it stays" },
     UiField { field: 17, name: "CLOUD_SHAPE_KM", group: Group::Global, kind: UiKind::Number, desc: "look; default: the reference look" },
     UiField { field: 18, name: "CLOUD_DETAIL_KM", group: Group::Global, kind: UiKind::Number, desc: "look; default: the reference look" },
     UiField { field: 19, name: "CLOUD_WEATHER_KM", group: Group::Global, kind: UiKind::Number, desc: "look; default: the reference look" },

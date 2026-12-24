@@ -582,3 +582,82 @@ fn the_next_server_answers_for_its_own_lines_only() {
     told(&mut s, "sky.report", "1", 1.0);
     assert_eq!(s.report().unwrap().refused, 0);
 }
+
+/// A sky with three strays: one that creeps, one that stays, one on a round that does not divide the day evenly.
+fn straying() -> SkyEngine {
+    let mut e = SkyEngine::new();
+    ok(&mut e, "sky.clock", r#"{"hour":0,"rate":0,"seconds":0}"#, 0.0);
+    ok(&mut e, "sky.over.odd", r#"{"fields":{"STRAYS":1,"STRAYS_COUNT":3,"STRAYS_PLACE":[6,0.9,2,-0.4,8.1,1.7],
+        "STRAYS_ROAM":[1.5,90,0,0,3,100]}}"#, 0.0);
+    e
+}
+
+fn stray(e: &SkyEngine, now: f64, i: usize) -> [f64; 3] {
+    let all = get(e, now, "SKY_STRAYS");
+    core::array::from_fn(|k| all[4 * i + k] as f64)
+}
+
+fn apart_deg(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let d: f64 = a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum();
+    2.0 * (0.5 * d.sqrt()).asin().to_degrees()
+}
+
+/// The chart's own place, as SkyArtDir works it out.
+fn chart(x: f64, y: f64) -> [f64; 3] {
+    let (az, el) = ((x / 10.0 - 0.5) * core::f64::consts::TAU, y * core::f64::consts::PI / 5.0);
+    [el.cos() * az.cos(), el.cos() * az.sin(), el.sin()]
+}
+
+#[test]
+fn a_stray_creeps_about_its_place_too_slowly_to_be_seen_moving() {
+    let e = straying();
+    let (home, rest) = (chart(6.0, 0.9), chart(2.0, -0.4));
+    let (mut furthest, mut fastest) = (0.0f64, 0.0f64);
+    for minute in 0..180 {
+        let (a, b) = (stray(&e, 60.0 * minute as f64, 0), stray(&e, 60.0 * (minute + 1) as f64, 0));
+        furthest = furthest.max(apart_deg(a, home));
+        fastest = fastest.max(apart_deg(a, b));
+        assert!(apart_deg(stray(&e, 60.0 * minute as f64, 1), rest) < 0.01, "one with no round stays");
+    }
+    assert!(furthest > 0.75 && furthest <= 1.5, "as far as its reach and no further: {furthest}");
+    assert!(fastest > 0.02 && fastest < 0.25, "degrees a minute, well under the sky's own turn: {fastest}");
+}
+
+#[test]
+fn a_stray_does_not_jump_where_the_clock_starts_over() {
+    let e = straying();
+    for i in 0..3 {
+        let (before, after) = (stray(&e, 86399.0, i), stray(&e, 86401.0, i));
+        assert!(apart_deg(before, after) < 0.02, "stray {i}: {}", apart_deg(before, after));
+    }
+}
+
+#[test]
+fn a_stray_stands_where_the_server_clock_says_for_everyone() {
+    let early = straying();
+    let mut late = straying();
+    ok(&mut late, "sky.clock", r#"{"hour":0,"rate":0,"seconds":2700}"#, 10.0);
+    assert!(apart_deg(stray(&early, 2700.0, 0), stray(&late, 10.0, 0)) < 0.01);
+    assert!(apart_deg(stray(&early, 10.0, 0), stray(&late, 10.0, 0)) > 0.3, "and not where it stood before");
+}
+
+#[test]
+fn strays_fade_in_where_they_stand() {
+    let mut e = SkyEngine::new();
+    ok(&mut e, "sky.over.odd", r#"{"fields":{"STRAYS":1,"STRAYS_COUNT":1,"STRAYS_PLACE":[6,0.9]},"fade":100}"#, 0.0);
+    assert_eq!(get(&e, 10.0, "STRAYS_COUNT"), [1.0], "the first light already has its star");
+    assert!(get(&e, 10.0, "STRAYS")[0] < 0.1);
+    assert!(apart_deg(stray(&e, 10.0, 0), chart(6.0, 0.9)) < 0.01);
+}
+
+#[test]
+fn the_last_constellation_star_and_line_there_is_room_for_still_draw() {
+    let mut e = SkyEngine::new();
+    let list = |n: usize, f: &dyn Fn(usize) -> String| (0..n).map(f).collect::<Vec<_>>().join(",");
+    let stars = list(192, &|i| alloc::format!("5,0.5,{}", i / 6));
+    let lines = list(240, &|i| alloc::format!("{},{}", if i == 239 { 190 } else { 0 }, if i == 239 { 191 } else { 1 }));
+    let line = alloc::format!(r#"{{"fields":{{"SKY_CONST_COUNT":192,"SKY_CONST_FIGURES":32,"SKY_CONST_STARS":[{stars}],"SKY_CONST_LINE_COUNT":240,"SKY_CONST_LINES":[{lines}]}}}}"#);
+    ok(&mut e, "sky.over.full", &line, 0.0);
+    assert_eq!(get(&e, 0.0, "SKY_CONST_SPAN")[62..64], [186.0, 192.0]);
+    assert_eq!(get(&e, 0.0, "SKY_CONST_LINE_SPAN")[62..64], [239.0, 240.0]);
+}

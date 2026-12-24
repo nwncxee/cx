@@ -347,6 +347,30 @@ vec3 Constellations(vec3 ds, SkyPixel px)
     return col * CONST_STAR_GAIN_HDR + ApplyColorSpace(CONST_LINES_COL) * (0.5 * CONST_LINES * lines);
 }
 
+/// The strays (STRAYS): each where the engine has it now (SKY_STRAYS), drawn as a constellation's star is, so nothing but
+/// its place gives it away. `dim` is what is left of the starlight behind the dark they gather.
+vec3 Strays(vec3 ds, SkyPixel px, out float dim)
+{
+    float s0 = max(CONST_STAR_SIGMA_HDR.x, CONST_STAR_SIGMA_HDR.y * px.pix);
+    vec3 col = vec3(0.0);
+    dim = 1.0;
+    for (int i = 0; i < int(STRAYS_COUNT); i++)
+    {
+        vec3 dv = ds - vec3(SKY_STRAYS(4 * i), SKY_STRAYS(4 * i + 1), SKY_STRAYS(4 * i + 2));
+        float d2 = dot(dv, dv), reach = radians(STRAYS_DARK(2 * i));
+        if (reach > 0.0 && d2 < 9.0 * reach * reach)
+            dim *= 1.0 - SkySat(STRAYS_DARK(2 * i + 1) * STRAYS) * exp(-d2 / (reach * reach));
+        float mag = STRAYS_LIGHT(i);
+        float s = max(s0 * mix(1.0, sqrt(max(mag, 0.0)), 0.35), CONST_STAR_SIGMA_HDR.y * px.pix);
+        if (mag <= 0.0 || d2 > 25.0 * s * s)
+            continue;
+        float tw = 1.0 + CONST_TWINKLE_DEPTH_HDR * cos(CONST_TWINKLE_RATE * px.time + float(i) * 37.0);
+        col += ApplyColorSpace(vec3(STRAYS_COL(3 * i), STRAYS_COL(3 * i + 1), STRAYS_COL(3 * i + 2)))
+             * (mag * (1.0 - 0.5 * starWash / max(mag, 1.0)) * tw * exp(-0.5 * d2 / (s * s)));
+    }
+    return col * CONST_STAR_GAIN_HDR * STRAYS;
+}
+
 // A shower's meteors (sky.meteors). The engine counts them (SKY_METEORS.x), so meteor `n` is the same streak at the same
 // moment on every client: it starts somewhere over the viewer and flies away from the radiant, longer the further from it.
 const float METEOR_LIFE = 0.9;      // s the longest one flies

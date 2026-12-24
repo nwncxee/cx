@@ -436,10 +436,10 @@ fn nebula_aurora_and_eclipse_are_off_by_default_and_pack_what_a_profile_sends() 
 }
 
 /// The bodies and nebulae a sky may add, each a feature of its own in a group of several.
-const SEVERAL: [&str; 17] = [
+const SEVERAL: [&str; 18] = [
     "HAIRSTAR",
     "GALLEON", "COLORSPRAY", "SUN2", "SUN3", "SUN4", "MOON2", "MOON3", "MOON4", "ANADIA", "COLIAR", "TORIL", "KARPRI",
-    "CHANDOS", "GLYTH", "GARDEN", "HCATHA",
+    "CHANDOS", "GLYTH", "GARDEN", "HCATHA", "STRAYS",
 ];
 
 #[test]
@@ -452,7 +452,7 @@ fn every_extra_body_is_off_by_default_and_owns_its_fields() {
         let mut n = 0;
         for f in FIELDS.iter().filter(|f| f.name == name || f.name.starts_with(&mine)) {
             assert_eq!(f.amount, Some(own), "{} fades with {name}", f.name);
-            assert!(matches!(f.group, Group::Nebulae | Group::Suns | Group::Moons | Group::Planets), "{}", f.name);
+            assert!(matches!(f.group, Group::Nebulae | Group::Suns | Group::Moons | Group::Planets | Group::Strays), "{}", f.name);
             n += 1;
         }
         assert!(n >= 4, "{name} has a place, a size and colours: {n}");

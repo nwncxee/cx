@@ -12,7 +12,7 @@ use crate::alloy::sky::{Field, timeline};
 /// The most overlays held at once.
 pub const MAX_OVERLAYS: usize = 16;
 /// The widest field an overlay copies while it eases.
-const WIDEST: usize = 384;
+const WIDEST: usize = 576;
 
 /// How far an ease has come at `now`: 0 at `start`, 1 from `start + fade` on; smooth, or even for `linear`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]

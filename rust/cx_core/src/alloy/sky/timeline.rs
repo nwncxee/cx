@@ -432,7 +432,7 @@ const WHOLE: [usize; 6] = [
 pub(super) fn amount(f: &Field) -> Option<usize> {
     Some(match f.group {
         Group::State | Group::Global | Group::Atmosphere | Group::Optics => return None,
-        Group::Nebulae | Group::Suns | Group::Moons | Group::Planets => return f.amount,
+        Group::Nebulae | Group::Suns | Group::Moons | Group::Planets | Group::Strays => return f.amount,
         Group::Clouds => off::CLOUDS,
         Group::Sun => off::SUNDISC,
         Group::Moon => off::MOONDISC,

@@ -262,9 +262,9 @@ COMET_TWINKLE_RATE	vec2	stars	11,6	0..50	lerp	look (stars); default: the referen
 COMET_FADE	vec3	stars	0.06,0.4,0.6	0..5	lerp	look (stars); default: the reference profile
 COMET_TINT_A	vec3	stars	0.72,0.85,1	0..2	colour	look (stars); default: the reference profile
 COMET_TINT_B	vec3	stars	0.9,0.95,1	0..2	colour	look (stars); default: the reference profile
-SKY_CONST_COUNT	float	stars	0	0..128	pick	look (stars); default: the reference profile
+SKY_CONST_COUNT	float	stars	0	0..192	pick	look (stars); default: the reference profile
 SKY_CONST_FIGURES	float	stars	0	0..32	pick	look (stars); default: the reference profile
-SKY_CONST_STARS	float[384]	stars	0	-10..32	pick	look (stars); default: the reference profile
+SKY_CONST_STARS	float[576]	stars	0	-10..32	pick	look (stars); default: the reference profile
 STAR_TINT_WARM	vec3	stars	1,0.9628,0.9035	0..2	colour	look (stars); default: the reference profile
 STAR_TINT_COOL	vec3	stars	0.8503,0.9137,1	0..2	colour	look (stars); default: the reference profile
 CONST_STAR_COL	vec3	stars	1,0.9676,0.9137	0..2	colour	look (stars); default: the reference profile
@@ -275,13 +275,13 @@ COMET_CORE	vec2	stars	0.0035,0.001	0..0.02	lerp	look (stars); default: the refer
 COMET_TAIL_COL	vec3	stars	0.8047,1,0.9137	0..2	colour	look (stars); default: the reference profile
 STARS_HORIZON_FADE	float	stars	0.05	0..0.2	lerp	look (stars); default: the reference profile
 SKY_CONST_CENTRES	float[64]	stars	0	-10..10	pick	look (stars); default: the reference profile
-SKY_CONST_MAG	float[128]	stars	1	0..8	pick	how bright each constellation star is beside the others, in the order of SKY_CONST_STARS: 1 the common brightness
-SKY_CONST_HUE	float[128]	stars	0	-1..1	pick	each constellation star's own colour, in the order of SKY_CONST_STARS: -1 an orange star, 0 the common CONST_STAR_COL, 1 a blue one
+SKY_CONST_MAG	float[192]	stars	1	0..8	pick	how bright each constellation star is beside the others, in the order of SKY_CONST_STARS: 1 the common brightness
+SKY_CONST_HUE	float[192]	stars	0	-1..1	pick	each constellation star's own colour, in the order of SKY_CONST_STARS: -1 an orange star, 0 the common CONST_STAR_COL, 1 a blue one
 CONST_LINES	float	stars	0	0..2	lerp	how plainly thin lines join the constellations' stars into figures, as on a star chart: 0 none and costs nothing
 CONST_LINES_COL	vec3	stars	0.42,0.58,0.95	0..1	colour	the constellation lines' colour, display rgb
 CONST_LINES_WIDTH	float	stars	0.07	0.01..1	lerp	how wide the constellation lines are, in degrees; never thinner than a pixel
-SKY_CONST_LINE_COUNT	float	stars	0	0..160	pick	how many constellation lines SKY_CONST_LINES holds
-SKY_CONST_LINES	float[320]	stars	0	0..127	pick	the constellation lines: two star numbers a line, each a star's place in SKY_CONST_STARS counted from 0. Both ends belong to one figure
+SKY_CONST_LINE_COUNT	float	stars	0	0..240	pick	how many constellation lines SKY_CONST_LINES holds
+SKY_CONST_LINES	float[480]	stars	0	0..191	pick	the constellation lines: two star numbers a line, each a star's place in SKY_CONST_STARS counted from 0. Both ends belong to one figure
 METEOR_COL	vec3	stars	0.8,0.92,1	0..1	colour	the colour of a shower's meteors (sky.meteors), display rgb
 MOON_WASH	float	stars	0	0..1	lerp	how much a bright Selune washes out the faint night: with her full and high, 1 leaves only the brightest stars, and the nebulae and the Milky Way fade with them; 0 never
 BORDER_DAY	float	horizon	1	0..5	lerp	look (horizon); default: the reference profile
@@ -534,3 +534,11 @@ FOGBANK_HEIGHT	float	fogbank	60	1..2000^2	lerp	how high the bank reaches over th
 FOGBANK_CHURN	float	fogbank	0.4	0..1	lerp	how uneven the bank is: 0 an even veil, 1 rolling banks with thinner lanes between them
 FOGBANK_GRIT	float	fogbank	0	0..1	lerp	streaks of sand and dust driven along inside the bank: 0 none, a still fog; 1 a howling dust storm
 SKY_CONST_NEAR	float[32]	state	0	-	pick	engine-written: the cosine of how far from its centre each constellation still draws
+STRAYS	float	strays	0	0..2	lerp	how plainly the strays show, 0 none and costs nothing: stars that do not keep their place among the others but creep about it, too slowly to see them move
+STRAYS_COUNT	float	strays	0	0..16	pick	how many strays the arrays hold
+STRAYS_PLACE	float[32]	strays	0	-10..32	pick	where each stray belongs, two numbers a star: x and y on the same flat chart of the sky as SKY_CONST_STARS
+STRAYS_LIGHT	float[16]	strays	1	0..8	pick	how bright each stray is, on the scale of SKY_CONST_MAG: 0 a stray that gives no light
+STRAYS_COL	float[48]	strays	1	0..1	pick	each stray's own colour, three numbers a star, display rgb
+STRAYS_DARK	float[32]	strays	0	0..30	pick	the dark each stray gathers round itself, two numbers a star: how far it reaches in degrees, and how much of the starlight behind it goes, 0 none to 1 all
+STRAYS_ROAM	float[32]	strays	0	0..1440	pick	how each stray creeps, two numbers a star: how far from its place it gets, in degrees (up to 30), and how many real minutes one round takes, fitted to a whole number of rounds a day; 0 minutes and it stays
+SKY_STRAYS	float[64]	state	0	-	pick	engine-written: where each stray stands now, a unit direction in the star frame and an empty lane

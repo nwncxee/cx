@@ -57,7 +57,8 @@ pub enum Blend {
 
 /// Which weight blends a field: the engine writes `State`, `Global` and `Atmosphere` take the profile weight, a
 /// layer's values take that layer's weight, and a feature of its own (`Veins`, `Tears`, `Motes`, `Nebula`,
-/// `Nebulae`, `Aurora`, `Suns`, `Moons`, `Planets`, `Eclipse`, `Optics`, `Fogbank`, `Shafts`, `Lightning`) takes the profile weight.
+/// `Nebulae`, `Aurora`, `Suns`, `Moons`, `Planets`, `Eclipse`, `Optics`, `Fogbank`, `Shafts`, `Lightning`,
+/// `Strays`) takes the profile weight.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Group {
     State,
@@ -82,6 +83,7 @@ pub enum Group {
     Fogbank,
     Shafts,
     Lightning,
+    Strays,
 }
 
 /// One field of the block: `width` floats from float `offset`.

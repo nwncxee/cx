@@ -43,9 +43,9 @@ HOST_DOC = os.path.join(ROOT, "docs", "shader-overrides.md")
 
 COLUMNS = ["name", "type", "group", "default", "range", "blend", "description"]
 GROUPS = ["state", "global", "atmosphere", "clouds", "veins", "sun", "moon", "tears", "stars", "horizon", "motes", "nebula",
-          "nebulae", "aurora", "suns", "moons", "planets", "eclipse", "optics", "fogbank", "shafts", "lightning"]
+          "nebulae", "aurora", "suns", "moons", "planets", "eclipse", "optics", "fogbank", "shafts", "lightning", "strays"]
 # Groups of several features, each with an amount of its own: the field the others are named after (SUN2, SUN2_SIZE).
-SEVERAL = ("nebulae", "suns", "moons", "planets")
+SEVERAL = ("nebulae", "suns", "moons", "planets", "strays")
 BLENDS = ["lerp", "colour", "pick", "bearing"]
 NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 TYPE = re.compile(r"^(float|vec[234])$|^float\[([1-9][0-9]*)\]$")
@@ -341,6 +341,10 @@ GROUP_DOC = {
     "planets": ("The planets of Realmspace, each a feature of its own: every one is 0 and costs nothing until a profile "
                 "sets it. They stand in front of the stars and the nebulae and behind Selune and the clouds. Blended by "
                 "the blend weight between the two drawn profiles."),
+    "strays": ("Stars that keep no fixed place, a feature of their own: STRAYS is 0 and they cost nothing until a profile "
+               "sets it. Each creeps about the place it belongs, by the sky's clock and so alike for everyone, and may "
+               "gather a dark round itself that takes the light of the stars behind it. Blended by the blend weight "
+               "between the two drawn profiles."),
     "aurora": ("Curtains of light in the upper air (an aurora), a feature of their own: AURORA is 0 and they cost "
                "nothing until a profile sets it. They stand in the world, in front of the stars and behind the clouds, "
                "and their light reaches the air and the fog low in the sky. Blended by the blend weight between the two "

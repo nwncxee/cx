@@ -21,6 +21,7 @@ mod direct;
 mod drift;
 mod over;
 mod pace;
+mod strays;
 pub use direct::DirectSky;
 use direct::Direct;
 use drift::{Shower, Wind};
@@ -989,6 +990,7 @@ impl SkyEngine {
         let rates = pace::Rates { wind: self.direct.wind_true(), ..pace::Rates::of(out) };
         self.put_drift(at, &rates, out);
         put_spans(out);
+        strays::put(out);
     }
 
     /// Where the clouds lie: by `sky.wind`, else by the look's own wind as `rates` and the block's speeds say it.
@@ -1308,7 +1310,7 @@ fn put_spans(out: &mut [f32]) {
     };
     let (mut stars, mut lines) = ([0.0f32; 2 * FIGURES], [0.0f32; 2 * FIGURES]);
     let mut near = [0.0f32; FIGURES];
-    let n = (out[off::SKY_CONST_COUNT] as usize).min(128);
+    let n = (out[off::SKY_CONST_COUNT] as usize).min(192);
     for i in 0..n {
         let star = &out[off::SKY_CONST_STARS + 3 * i..off::SKY_CONST_STARS + 3 * i + 3];
         span(&mut stars, star[2], i);
@@ -1328,7 +1330,7 @@ fn put_spans(out: &mut [f32]) {
             near[f] = least.min((c * cos_f64(FIGURE_EDGE) - s * sin_f64(FIGURE_EDGE)) as f32);
         }
     }
-    for i in 0..(out[off::SKY_CONST_LINE_COUNT] as usize).min(160) {
+    for i in 0..(out[off::SKY_CONST_LINE_COUNT] as usize).min(240) {
         let a = (out[off::SKY_CONST_LINES + 2 * i] + 0.5) as usize;
         if a < n {
             span(&mut lines, out[off::SKY_CONST_STARS + 3 * a + 2], i);
@@ -1373,7 +1375,7 @@ fn blend_profiles(a: &[f32], b: &[f32], w: f32, out: &mut [f32]) {
             | Group::Shafts
             | Group::Lightning => w,
             // a body only one profile has keeps that one's place, size and colours while its amount fades
-            Group::Nebulae | Group::Suns | Group::Moons | Group::Planets => match f.amount {
+            Group::Nebulae | Group::Suns | Group::Moons | Group::Planets | Group::Strays => match f.amount {
                 Some(i) if i != f.offset && (a[i] > 0.0) != (b[i] > 0.0) => f32::from(b[i] > 0.0),
                 _ => w,
             },

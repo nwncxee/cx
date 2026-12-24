@@ -268,6 +268,7 @@ void main()
     if (NEBULA + GALLEON + COLORSPRAY > 0.0 && dir.z > 0.0)
         neb = cxMain == 1 ? textureLod(skyNebula, gl_FragCoord.xy / vec2(cxView), 0.0)
                           : SkyGas(dir, px.pix, px.time, starNight, NEBULA_PROBE_STEPS);
+    float dim = 1.0;    // the starlight a stray's dark leaves
     if (artNight > 0.0)
     {
         if (starNight <= 0.0)
@@ -279,6 +280,11 @@ void main()
         if (NEBULA_HEARTS > 0.0 && neb.b > 0.05)
             art += StarLayer(ds, px, 46.0, 0.7 * SkySat(1.8 * SkyLuma(neb.rgb) - 0.2), 7.0, twinkle, 53u) * (1.0 - neb.a);
         art += Constellations(ds, px);
+        if (STRAYS > 0.0)
+        {
+            vec3 strays = Strays(ds, px, dim);
+            art = art * dim + strays;
+        }
         art += Comet(ds, px);
         art += Meteors(ds, px);
         art *= extGrey * (above * artNight * STARS);
@@ -288,7 +294,7 @@ void main()
         if (tears > 0.0)
             art += TearsOfSelune(px, false) * extGrey * (above * artNight * tears);
     }
-    art += neb.rgb * (extGrey * above);
+    art += neb.rgb * (extGrey * (above * dim));
     // the comet with its tail among them (cx_se_wonders)
     if (HAIRSTAR > 0.0)
     {
