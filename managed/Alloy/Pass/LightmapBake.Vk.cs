@@ -69,6 +69,8 @@ internal static unsafe partial class LightmapBake
         /// copied out (draining).</summary>
         public int ReadGen;
         public bool ReadQueued, Draining;
+        /// <summary>Every readback is refused: a golden's stand-in for a device with no room for its buffer.</summary>
+        public bool ReadsRefused;
         /// <summary>The frames since anything last needed the scratch.</summary>
         public int ScratchIdle;
         /// <summary>The device bytes the last scratch made took, as the allocator counted them.</summary>
@@ -193,7 +195,8 @@ internal static unsafe partial class LightmapBake
     }
 
     /// <summary>Once a frame: nothing has needed the scratch for <see cref="ScratchIdleFrames"/>, or all that is left to
-    /// bake waits for a page, and the scratch is room the page pool could grow into.</summary>
+    /// bake waits for a page, and the scratch is room the page pool could grow into. Never in the frame that landed a
+    /// page: its list, not yet submitted, names the scratch.</summary>
     private static bool ScratchDone()
     {
         BakeVkState s = _vkb;
@@ -204,7 +207,7 @@ internal static unsafe partial class LightmapBake
             s.ScratchIdle = 0;
             return false;
         }
-        return ++s.ScratchIdle >= ScratchIdleFrames || waits && s.Scratched;
+        return ++s.ScratchIdle >= ScratchIdleFrames || waits && s.Scratched && s.ScratchIdle > 1;
     }
 
     /// <summary><see cref="VkLmReadyCheck"/>, made once: checking lightmap programs allocates no delegate.</summary>
@@ -559,7 +562,7 @@ internal static unsafe partial class LightmapBake
     private static void VkQueueReadback(int page, int x0, int y0, int w, int h)
     {
         BakeVkState s = _vkb;
-        if (s.Cl == null || s.Dev is not VkBackend vk) return;
+        if (s.ReadsRefused || s.Cl == null || s.Dev is not VkBackend vk) return;
         long bytes = Math.Max((long)w * h * TexelBytes, 16L << 20);
         var region = new RustAlloyLightmapCell { Page = page, X = x0, Y = y0, W = w, H = h };
         RustAlloyLightmapOut o;

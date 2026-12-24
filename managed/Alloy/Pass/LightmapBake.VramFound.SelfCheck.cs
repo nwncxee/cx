@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics.Rhi;
@@ -32,6 +33,7 @@ internal static unsafe partial class LightmapBake
         Guarded(vk, log, cube0, dyn0, () => TexturesEvict(check, cube0, dyn0));
         Guarded(vk, log, cube0, dyn0, () => WaitAsksOnce(check, log));
         Guarded(vk, log, cube0, dyn0, () => PoolWaitsThenGrows(check, log));
+        Guarded(vk, log, cube0, dyn0, () => RefusedReadKeepsTheFrame(vk, check, log));
     }
 
     /// <summary>Found: under load-hold, a half scratch held when the ladder takes the half back is remade whole on a
@@ -186,5 +188,25 @@ internal static unsafe partial class LightmapBake
             Lightmap.Vram.V = vram;
             capped.Dispose();
         }
+    }
+
+    // Given a page pool that waits for room, and a device that refuses the readback of the last page that has some
+    // When that page lands
+    // Then the frame that baked it is submitted with its scratch alive, and the scratch goes after it
+    /// <summary>Oracle: the device takes every frame's list with no fault, and no bake reached the disk cache. Both
+    /// refusals are forced, so the card's size does not matter.</summary>
+    private static void RefusedReadKeepsTheFrame(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        string dir = GoldDir();
+        try
+        {
+            int faults = vk.Faults;
+            byte[]? pages = FixtureBake(vk, log, dir, out _, out _, starved: true);
+            check.Expect(pages != null && vk.Faults == faults,
+                         $"found: a landing with its readback refused while the pool waits lost its frame or kept its scratch (baked {pages != null}, {vk.Faults - faults} faults: {vk.LastFault})");
+            int files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories).Length;
+            check.Expect(files == 0, $"found: precondition: {files} file(s) were cached though every readback was refused");
+        }
+        finally { Directory.Delete(dir, true); }
     }
 }

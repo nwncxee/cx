@@ -120,11 +120,16 @@ internal static unsafe partial class LightmapBake
     }
 
     // Given a bake with its scratch made and nothing left to bake but the rect that waits for a page
-    // When a frame ends
-    // Then the scratch goes at once, under the loading cover too, and not while a readback or a resident rect needs it
+    // When the frame that landed the last page ends, its readback refused, and then the next
+    // Then the scratch outlives the first, whose list names it, and goes with the second, under the loading cover too;
+    // and it stays while a readback or a resident rect needs it
     private static void WaitFreesTheScratch(Checker check)
     {
         _vkb.Cols = HalfCols;
+        _bakePage = 0;
+        check.Expect(!ScratchDone(), "the scratch goes with a page open on it");
+        _bakePage = -1;
+        check.Expect(!ScratchDone(), "the scratch goes in the frame that landed a page from it");
         check.Expect(ScratchDone(), "the scratch is kept while the pool waits for room");
         _vkb.ReadQueued = true;
         check.Expect(!ScratchDone(), "the scratch goes with a readback in flight");
