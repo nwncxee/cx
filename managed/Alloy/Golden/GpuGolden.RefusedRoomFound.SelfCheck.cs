@@ -40,8 +40,9 @@ internal static partial class GpuGolden
     }
 
     // Given a full device and a master palette it has not been sent
-    // When the palette is sent, sent again at once, and sent after the heap emptied and a period passed
-    // Then the refused send is not taken for a sent one, the second asks nothing, the third goes out, and the next one lands every colour
+    // When the palette is sent, sent again at once, changed, and sent after the heap emptied and a period passed
+    // Then the refused send is not taken for a sent one, the second asks nothing, the changed one is asked for at once, the
+    // one after the period goes out, and the next one lands every colour
     private static void PaletteSentAgain(VkBackend dev, Checker check, ExtenderLog log, Action room)
     {
         const long Send = 3;
@@ -53,6 +54,12 @@ internal static partial class GpuGolden
         int faults = dev.Faults;
         PltPalettes.SendVk(dev, ref copy, "golden palette", rgba, Send);
         check.Expect(dev.Faults == faults, "palette: a refused palette was asked for again in the same frame");
+        PltPalettes.VkCopy newer = copy;
+        PltPalettes.SendVk(dev, ref newer, "golden palette", rgba, Send + 1);
+        check.Expect(dev.Faults > faults, "palette: a newer palette waits out the delay of the refused one before it, so the old colours stay on screen");
+        faults = dev.Faults;
+        PltPalettes.SendVk(dev, ref newer, "golden palette", rgba, Send + 1);
+        check.Expect(dev.Faults == faults, "palette: the newer palette, refused too, was asked for again in the same frame");
         room();
         for (int f = 0; f < Period; f++) ResidencyFrame(dev, log);
         PltPalettes.SendVk(dev, ref copy, "golden palette", rgba, Send);

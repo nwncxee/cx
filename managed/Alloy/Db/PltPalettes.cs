@@ -127,12 +127,12 @@ internal static unsafe class PltPalettes
     /// <inheritdoc cref="Sent"/>
     internal static long Sends => _uploads;
 
-    /// <summary>A Vulkan copy of the master palette: its image, the send it holds (-1 none), and the device frame a
-    /// refused send is tried again at.</summary>
+    /// <summary>A Vulkan copy of the master palette: its image, the send it holds and the send refused last
+    /// (-1 none), and the device frame the refused one is tried again at.</summary>
     internal struct VkCopy()
     {
         internal ImageId Image;
-        internal long Sends = -1, RetryAt;
+        internal long Sends = -1, Refused = -1, RetryAt;
     }
 
     /// <summary>Bring <paramref name="copy"/> up to the master palette. Costs one compare while it is.</summary>
@@ -142,15 +142,16 @@ internal static unsafe class PltPalettes
     }
 
     /// <summary>Send <paramref name="rgba"/>, send number <paramref name="sends"/>, into <paramref name="copy"/>. Refused
-    /// (the device logged why), the copy keeps the colours it had and is tried again a move-back period on.</summary>
+    /// (the device logged why), the copy keeps the colours it had and the send is tried again a move-back period on; a
+    /// newer one waits for nothing.</summary>
     internal static void SendVk(VkBackend vk, ref VkCopy copy, string label, ReadOnlySpan<byte> rgba, long sends)
     {
-        if (vk.Frame < copy.RetryAt) return;
+        if (sends == copy.Refused && vk.Frame < copy.RetryAt) return;
         if (copy.Image.IsNull)
             copy.Image = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, Width, Height, 1, 1, 1, 1,
                                                       ImageUse.Sampled | ImageUse.CopyDst, label));
         if (!copy.Image.IsNull && vk.Upload(copy.Image, 0, 0, rgba)) copy.Sends = sends;
-        else copy.RetryAt = vk.Frame + VkBackend.MoveBackPeriod;
+        else (copy.Refused, copy.RetryAt) = (sends, vk.Frame + VkBackend.MoveBackPeriod);
     }
 
     /// <summary>Load the engine's seven defaults. Alloy mode calls this where the engine's own init does.
