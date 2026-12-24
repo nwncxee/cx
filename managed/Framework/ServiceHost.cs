@@ -121,6 +121,7 @@ public static class ServiceHost
         KnobFile.BootEnded(log);
         log.Info($"KnobFile: the debounce runs on {KnobFile.ClockName}");
         log.Info($"TexRegistry: the upload retry runs on {CX.Alloy.Db.TexRegistry.RetryClockName}");
+        if (SelfCheckGuard.Enabled && !EngineLink.InClient()) CX.Alloy.Db.TexRegistry.QuitMidDecode(log);   // the last: the host ends in the middle of it
         ExtenderLog.FlushNow();   // boot lines on disk before the host returns: the demo exits right after
     }
 
