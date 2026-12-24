@@ -629,6 +629,58 @@ fn a_long_session_leaves_nothing_behind() {
     on.arena.reset().unwrap();
 }
 
+/// Stores in pages of four records, so that a trim has something to let go of.
+fn small_pages() -> On {
+    let mut on = On::new(Caps::default());
+    let grow = Growth { first: 32, step: 32 };
+    on.arena.verts[0] = Store::new(Fmt::Static.stride(), 2, 32, grow);
+    on.arena.indices = Store::new(1, 2, 32, grow);
+    on
+}
+
+/// The mesh is at indices 0..3 and its level at 15..18, past one that goes: pages 0 to 4 are in use.
+#[test]
+fn an_edge_keeps_the_pages_of_a_level_that_lies_far_from_its_mesh() {
+    let mut on = small_pages();
+    let a = on.load(&mut Made::new(1, 3, 1), true).unwrap();
+    let b = on.load(&mut Made::new(2, 3, 4), false).unwrap();
+    let mut job = on.arena.next_job(0).unwrap();
+    job.levels[0] = vec![2, 1, 0];
+    on.arena.cut_done(job);
+    on.pump();
+    assert_eq!(on.row(a).first, [0, 15, 0]);
+    on.arena.release(b);
+    on.drain();
+    assert_eq!(on.arena.edge(Some(i64::MAX)), Some(0));
+    let (mut v, mut i) = ([0.0; 9], [9; 3]);
+    on.arena.read(a, true, true, &mut v, &mut i).unwrap();
+    assert_eq!(i, [2, 1, 0]);
+}
+
+/// A mesh that came and went before it was sent, past one that stays: 3 vertices and 3 indices, then 12 of each.
+#[test]
+fn an_edge_with_bytes_still_to_be_sent_keeps_their_pages() {
+    let mut on = small_pages();
+    let mut stays = Made::new(1, 3, 1);
+    let a = on.load(&mut stays, false).unwrap();
+    let b = on.load(&mut Made::new(2, 12, 4), false).unwrap();
+    on.pump();
+    on.arena.release(b);
+    on.drain();
+    assert_eq!(on.arena.edge(None), None);
+    on.submit(&[a]);
+    on.pass(1);
+    let c = on.load(&mut Made::new(3, 12, 4), false).unwrap();
+    on.arena.release(c);
+    on.drain();
+    assert_eq!(on.arena.edge(Some(i64::MAX)), Some(0), "3..15 of both is still to be sent");
+    on.pump();
+    // 16 of each are backed, 4 in use and 4 kept: 8 vertices of 48 bytes, 8 indices of 2
+    assert_eq!(on.arena.edge(Some(i64::MAX)), Some(8 * 48 + 8 * 2));
+    on.pump();
+    assert_eq!(on.on_device(a), stays.positions);
+}
+
 trait Threes {
     fn as_flattened_of(&self) -> Vec<[f32; 3]>;
 }
