@@ -119,6 +119,15 @@ fn a_run_stream_is_refused_where_it_ends() {
 }
 
 #[test]
+fn only_want_of_memory_is_worth_another_try() {
+    let mut d = Decoded::default();
+    d.refuse(room(usize::MAX).unwrap_err());
+    assert!(d.scarce && d.why.text().starts_with("OutOfMemoryException"));
+    let bad = decode(b"DDS ", &Ask::default());
+    assert!(bad.picture.is_none() && !bad.scarce && !bad.why.text().is_empty());
+}
+
+#[test]
 fn a_line_is_cut_at_the_end_of_a_character() {
     let mut l = Line::default();
     for _ in 0..200 {

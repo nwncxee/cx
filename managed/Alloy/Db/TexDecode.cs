@@ -23,6 +23,8 @@ internal static unsafe class TexDecode
     internal enum Is : uint
     {
         None = 0, Compressed = 1, GenMips = 1 << 1, Chained = 1 << 2, Tail = 1 << 3, Own = 1 << 4, Mean = 1 << 5, OverLayers = 1 << 6, StrayPixels = 1 << 7,
+        /// <summary>There was no memory for it, which another try may find.</summary>
+        Scarce = 1 << 8,
     }
 
     /// <summary>A line of text as Rust hands it over.</summary>

@@ -85,7 +85,7 @@ internal static unsafe partial class TexRegistry
         /// <summary>Retained CPU memory bytes (native + managed) charged against the output queue backpressure cap.</summary>
         public long QueueBytes;
         public string? Why;
-        /// <summary>Failure was transient (e.g. NWSync SQLITE_BUSY) and should retry rather than sticking on the white stand-in.</summary>
+        /// <summary>Failure was transient (NWSync SQLITE_BUSY, no memory) and should retry rather than sticking on the white stand-in.</summary>
         public bool Retry;
         /// <summary>Transient lock failure that <see cref="Tick"/> re-enqueues automatically for already-held slots.</summary>
         public bool AutoRetry;
@@ -659,7 +659,7 @@ internal static unsafe partial class TexRegistry
     private static void RunJob(Job j)
     {
         try { Work(j); }
-        catch (Exception e) { j.Why = $"{e.GetType().Name}: {e.Message}"; }
+        catch (Exception e) { j.Why = $"{e.GetType().Name}: {e.Message}"; j.Retry = e is OutOfMemoryException; }
         j.QueueBytes = QueueCharge(j);
     }
 
@@ -806,7 +806,7 @@ internal static unsafe partial class TexRegistry
         If(RasterReader.Owns, TexDecode.Ask.OwnTga);
         bool made = TexDecode.Run(raw, j.Resref, ask, j.GridX, j.GridY, out TexDecode.Picture p);
         PltImage.Count(in p);
-        if (!made) { j.Why = p.Why.ToString(); return; }
+        if (!made) { j.Why = p.Why.ToString(); j.Retry = p.Has(TexDecode.Is.Scarce); return; }
         Take(j, in p);
         if (j.FullW > 0) KeepSheet(j);
         HoldRipple(j);

@@ -29,6 +29,7 @@ const OWN: u32 = 1 << 4;
 const MEAN: u32 = 1 << 5;
 const OVER_LAYERS: u32 = 1 << 6;
 const STRAY_PIXELS: u32 = 1 << 7;
+const SCARCE: u32 = 1 << 8;
 
 /// [`Ask`] as C# lays it out.
 #[repr(C)]
@@ -75,7 +76,8 @@ impl TexPicturePod {
             | on(p.own, OWN)
             | on(p.mean.is_some(), MEAN)
             | on(d.over_layers, OVER_LAYERS)
-            | on(d.stray_pixels, STRAY_PIXELS);
+            | on(d.stray_pixels, STRAY_PIXELS)
+            | on(d.scarce, SCARCE);
         let px_len = p.px.len() as u64;
         Self {
             px: if px_len == 0 { core::ptr::null_mut() } else { Box::into_raw(p.px.into_boxed_slice()).cast() },

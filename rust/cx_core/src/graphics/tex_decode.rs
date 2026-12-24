@@ -163,6 +163,8 @@ pub struct Decoded {
     pub picture: Option<Picture>,
     /// Why there is none.
     pub why: Line,
+    /// ... for want of memory alone: the same file may do a while later.
+    pub scarce: bool,
     /// The PLT declares more layers than an instance carries.
     pub over_layers: bool,
     /// ... and a pixel names one.
@@ -172,8 +174,10 @@ pub struct Decoded {
 type Read<T> = Result<T, Line>;
 
 /// The runtime's words for memory that is not there, which the log has always used.
+const NO_MEMORY: &str = "OutOfMemoryException: Insufficient memory to continue the execution of the program.";
+
 fn no_memory() -> Line {
-    line!("OutOfMemoryException: Insufficient memory to continue the execution of the program.")
+    line!("{NO_MEMORY}")
 }
 
 /// Nothing yet, with room for `n` bytes.
@@ -369,9 +373,16 @@ pub fn decode(raw: &[u8], ask: &Ask) -> Decoded {
     let made = if ask.plt { plt_picture(raw, &mut out) } else if ask.tga { tga_picture(raw, ask) } else { dds_picture(raw, ask) };
     match made {
         Ok(p) => out.picture = Some(p),
-        Err(why) => out.why = why,
+        Err(why) => out.refuse(why),
     }
     out
+}
+
+impl Decoded {
+    fn refuse(&mut self, why: Line) {
+        self.scarce = why.text() == NO_MEMORY;
+        self.why = why;
+    }
 }
 
 // ---- PLT ----
