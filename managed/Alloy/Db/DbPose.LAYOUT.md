@@ -46,9 +46,8 @@ A dangly node whose rig the builder accepted draws as a skinned part (`docs/spec
 
 **The feed needs no code for this.** A part whose vertices move gets its OWN arena range and its OWN interned
 recipe, and `SceneDb.PartRecipe[part]` points at it — so the record feed draws the solved vertices through the
-path it already has. The plumbing is `MeshArena.AcquireDynamic` / `WriteDynamic` / `DynUpload`
-(`Db/MeshArena.Dyn.cs`, a new file in the parts stream's pattern; the only edits to `MeshArena.cs` itself are
-the `partial` keyword and one `DynUpload()` call inside `Pump`, and to `DrawRecipe.cs` the `partial` keyword).
+path it already has. The plumbing is `MeshArena.AcquireDynamic` / `WriteDynamic` / `Pump`
+(`Db/MeshArena.Dyn.cs` over `rust/cx_core/src/alloy/db/arena/pump.rs`).
 The patch reaches the GPU from `Pump`, on the render thread, inside the same bracket and under the same lock as
 every other arena upload. The range's bound moves with the vertices, so a flapping cloak is not culled against
 a pose it no longer holds.
