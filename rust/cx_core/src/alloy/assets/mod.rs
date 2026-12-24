@@ -22,6 +22,10 @@ pub mod mdl_ascii;
 pub mod mdl_tokens;
 pub mod model_cache;
 pub mod model_load;
+#[cfg(not(verus_keep_ghost))]
+pub mod model_jobs;
+#[cfg(not(verus_keep_ghost))]
+pub mod model_store;
 pub mod nwsync;
 #[cfg(not(verus_keep_ghost))]
 pub mod leafcut;

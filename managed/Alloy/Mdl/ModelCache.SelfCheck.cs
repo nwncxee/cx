@@ -23,6 +23,8 @@ public static partial class ModelCache
         internal readonly Dictionary<string, ModelDef> Recoverable = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>Names whose file <see cref="Parse"/> reads and refuses, until it is saved again as a model.</summary>
         internal readonly HashSet<string> Broken = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Set, a parse waits as a very slow one does.</summary>
+        internal volatile bool Hold;
         internal int Parses, Recovers;
 
         public object? Locate(string resref, out string? why)
@@ -36,6 +38,7 @@ public static partial class ModelCache
         {
             why = null;
             Parses++;
+            while (Hold) BlockingWait.Sleep(1, "self-check: a parse that takes long");
             if (Broken.Contains((string)token)) { why = "the fixture's file is no model"; return null; }
             if (Unreadable.Contains((string)token)) { why = "the fixture cannot reach the bytes"; return null; }
             return Models[(string)token];
@@ -138,20 +141,20 @@ public static partial class ModelCache
         check.Expect(string.Compare("a_b", "ab", StringComparison.OrdinalIgnoreCase) > 0,
                      ".NET's OrdinalIgnoreCase no longer disagrees, so this check proves nothing");
 
-        // ---- the sorted table: BinarySearchModel / InsertModel ----
+        // ---- the sorted table ----
         var fx = new Fixture();
         _source = fx;
         string[] names = ["c_wolf", "a_ba", "zzz", "c_badger", "a_fa", "m_mid"];
         foreach (string n in names) fx.Models[n] = Fix(n, "", 1f, []);
         foreach (string n in names) check.Expect(Acquire(n) != null, $"{n} did not load");
         bool sorted = true;
-        for (int i = 1; i < Resident; i++) if (Strcasecmp(SortedDef(i - 1).Name, SortedDef(i).Name) >= 0) sorted = false;
+        for (int i = 1; i < Resident; i++) if (Strcasecmp(Nth(i - 1).Name, Nth(i).Name) >= 0) sorted = false;
         check.Expect(sorted, "the model table is not sorted by the engine's key");
         check.Expect(Resident == names.Length, $"the table holds {Resident} of {names.Length} models");
         foreach (string n in names)
-            check.Expect(BinarySearchModel(n.ToUpperInvariant(), 0, Resident - 1) >= 0,
+            check.Expect(!Find(n.ToUpperInvariant()).IsNone,
                          $"{n} is not findable case-insensitively");
-        check.Expect(BinarySearchModel("no_such", 0, Resident - 1) < 0, "the search found a model that is not there");
+        check.Expect(Find("no_such").IsNone, "the search found a model that is not there");
         check.Expect(Parsed == names.Length && Misses == names.Length, "the cold loads were not all misses");
         long parsedCold = Parsed;
         foreach (string n in names) Release(Acquire(n)!);
@@ -174,7 +177,7 @@ public static partial class ModelCache
         ModelDef? again = Acquire("held");
         check.Expect(ReferenceEquals(again, serverHeld), "the next module's acquire did not read its own file");
         Release(held);
-        check.Expect(!_bySlot.ContainsKey(held), "a model held across the edge was not evicted at its last release");
+        check.Expect(!Holds(held), "a model held across the edge was not evicted at its last release");
         if (again != null) Release(again);
 
         // ---- the supermodel chain ----
@@ -308,8 +311,8 @@ public static partial class ModelCache
         string? second = null;
         check.Expect(Acquire("broken", out string? first) == null && first != null, "a file that is no model was filed");
         for (int i = 0; i < 5; i++) { check.Expect(Acquire("broken", out second) == null, "a refused file was filed"); Prefetch("broken"); Pump(); }
-        check.Expect(fx.Parses == 1 && fx.Recovers == 1 && _refusals.Repeats == 10,
-                     $"a refused file was parsed {fx.Parses} times and read {fx.Recovers} times on this thread, and {_refusals.Repeats} of 10 requests found it remembered");
+        check.Expect(fx.Parses == 1 && fx.Recovers == 1 && Counts.Repeats == 10,
+                     $"a refused file was parsed {fx.Parses} times and read {fx.Recovers} times on this thread, and {Counts.Repeats} of 10 requests found it remembered");
         check.Expect(second == first, $"the remembered refusal gave another reason: {second}");
         Invalidate("BROKEN");
         check.Expect(Acquire("broken") == null && fx.Parses == 2, "a reload of a refused model did not read it again");
@@ -328,9 +331,12 @@ public static partial class ModelCache
         fx = new Fixture();
         _source = fx;
         fx.Models["crossing"] = Fix("crossing", "", 1f, []);
+        fx.Hold = true;
         Prefetch("crossing");
+        for (int i = 0; i < 1000 && fx.Parses == 0; i++) BlockingWait.Sleep(1, "self-check: wait for the loader thread");
+        AbandonReads();                               // what a SetSource between the read and the pump does
+        fx.Hold = false;
         for (int i = 0; i < 1000 && Finished == 0; i++) BlockingWait.Sleep(1, "self-check: wait for the loader thread");
-        _sourceGen++;                                 // stand in for a SetSource between the parse and the pump
         Pump();
         check.Expect(FindModel("crossing") == null && StaleSources == 1,
                      "a parse from a replaced source was filed instead of dropped");

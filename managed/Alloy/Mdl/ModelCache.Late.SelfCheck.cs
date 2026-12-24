@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using CX.Framework;
 
 namespace CX.Alloy.Mdl;
@@ -102,7 +103,7 @@ public static partial class ModelCache
         // only a held parse outlasts the wait, however slow the machine is
         _syncWait.Enter = () =>
         {
-            lock (Gate) foreach (Job j in _flight.Values) files.WaitBegins(j.Token);
+            foreach (object token in _jobs.All.Select(j => j.Token).Distinct()) files.WaitBegins(token);
             Settle(files);
         };
         var held = new List<ModelDef>();
@@ -141,12 +142,7 @@ public static partial class ModelCache
     {
         for (int i = 0; i < 5000; i++)
         {
-            lock (Gate)
-            {
-                bool busy = false;
-                foreach (Job j in _flight.Values) busy |= !j.Finished && !files.Holds(j.Token);
-                if (!busy) return;
-            }
+            if (Finished >= _jobs.All.Count(j => !files.Holds(j.Token))) return;
             BlockingWait.Sleep(1, "self-check: wait for the loader thread");
         }
     }

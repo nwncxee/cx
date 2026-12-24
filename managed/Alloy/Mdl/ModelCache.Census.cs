@@ -13,8 +13,8 @@ public static partial class ModelCache
     /// <summary>Placements per distinct mesh. Reference identity: two meshes with the same vertices are still
     /// two meshes unless the parse handed back the same object, which is exactly what the share measures.</summary>
     private static readonly Dictionary<MeshDef, int> _placements = new(ReferenceEqualityComparer.Instance);
-    /// <summary>Resident models per distinct mesh: maintained by <see cref="InsertModel"/> and
-    /// <see cref="Evict"/>, so the count is a <c>Count</c> and not a walk.</summary>
+    /// <summary>Resident models per distinct mesh: maintained as a model is filed and by
+    /// <see cref="Left"/>, so the count is a <c>Count</c> and not a walk.</summary>
     private static readonly Dictionary<MeshDef, int> _residentMeshes = new(ReferenceEqualityComparer.Instance);
     private static long _placed;
 

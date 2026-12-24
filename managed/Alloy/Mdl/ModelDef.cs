@@ -6,6 +6,15 @@ using System.Runtime.InteropServices;
 
 namespace CX.Alloy.Mdl;
 
+/// <summary>A model the cache holds, as <c>cx_core</c>'s <c>ModelId</c> has it: a place in the low 16 bits, and how often the
+/// place was given out. The id of a model that left resolves to nothing, for ever. 0 is no model.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct ModelId(ulong Raw)
+{
+    public bool IsNone => Raw == 0;
+    public int Place => (int)(Raw & 0xFFFF);
+}
+
 /// <summary>One parsed, post-processed model -- CX's replacement for the engine's <c>Model</c> +
 /// <c>MdlNode*</c> tree. Immutable once the parser returns it, except for <see cref="Name"/> and
 /// <see cref="Super"/>, which the model cache writes on the game thread before handing it out; every instance
@@ -23,6 +32,8 @@ public sealed class ModelDef
     public string SuperName = "";
     /// <summary>Resolved by the model cache, never by the parser.</summary>
     public ModelDef? Super;
+    /// <summary>What the model cache filed it under last; nothing once it left.</summary>
+    internal ModelId StoreId;
     /// <summary>The file's classification byte (effect, tile, character, door, ...).</summary>
     public byte Classification;
     /// <summary>The model is affected by fog.</summary>

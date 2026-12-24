@@ -54,8 +54,8 @@ public static partial class ModelCache
     /// <summary>Every model the cache holds, those a lookup finds first and in their order: references, depth, supermodel.</summary>
     internal static List<(ModelDef Model, bool Found, int Refs, int Depth)> HeldForCheck()
     {
-        List<ModelDef> found = [.. Enumerable.Range(0, Resident).Select(SortedDef)];
-        IEnumerable<ModelDef> gone = _defs.OfType<ModelDef>().Where(m => !found.Contains(m));
+        List<ModelDef> found = [.. Residents()];
+        IEnumerable<ModelDef> gone = Enumerable.Range(0, cxrs_models_slots(Store)).Select(i => cxrs_models_in_slot(Store, i)).Where(id => !id.IsNone).Select(Model).Where(m => !found.Contains(m));
         return [.. found.Select(m => (m, true, RefsOf(m), DepthOf(m))), .. gone.Select(m => (m, false, RefsOf(m), DepthOf(m)))];
     }
 
@@ -64,6 +64,6 @@ public static partial class ModelCache
     {
         string clause = Regex.Replace(Stats(1), @" waitms \S+", "");
         return string.Create(CultureInfo.InvariantCulture,
-            $"{cxrs_model_table_bytes(_tbl)} bytes, {cxrs_model_table_idle_bytes(_tbl)} idle, {cxrs_model_table_loaders(_tbl)} unasked; done {Finished}; memos {_resolved.Count} {_animKids.Count} {_under.Count}; {clause}");
+            $"{cxrs_models_bytes(Store)} bytes, {cxrs_models_idle_bytes(Store)} idle, {cxrs_models_unasked(Store)} unasked; done {Finished}; memos {_resolved.Count} {_animKids.Count} {_under.Count}; {clause}");
     }
 }

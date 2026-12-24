@@ -1,0 +1,185 @@
+use super::*;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use cx_core::alloy::assets::model_jobs::Verdict;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+const JOBS: usize = 1500;
+
+struct SeenState {
+    /// One test at a time has the workers.
+    turn: Mutex<()>,
+    /// Jobs wait in a worker's hands while it is set.
+    slow: AtomicBool,
+    at_once: AtomicU32,
+    most: AtomicU32,
+    /// Jobs whose thread had more CPUs than the one that starts the workers was kept to.
+    roomy: AtomicU32,
+    ran: [AtomicU32; JOBS],
+}
+
+static SEEN: SeenState = SeenState {
+    turn: Mutex::new(()),
+    slow: AtomicBool::new(false),
+    at_once: AtomicU32::new(0),
+    most: AtomicU32::new(0),
+    roomy: AtomicU32::new(0),
+    ran: [const { AtomicU32::new(0) }; JOBS],
+};
+
+extern "C" fn run(seat: i32) {
+    let n = SEEN.at_once.fetch_add(1, Ordering::SeqCst) + 1;
+    SEEN.most.fetch_max(n, Ordering::SeqCst);
+    #[cfg(all(not(miri), target_os = "linux"))]
+    SEEN.roomy.fetch_add(u32::from(std::thread::available_parallelism().unwrap().get() > 1), Ordering::SeqCst);
+    while SEEN.slow.load(Ordering::SeqCst) {
+        std::thread::yield_now();
+    }
+    SEEN.ran[seat as usize].fetch_add(1, Ordering::SeqCst);
+    SEEN.at_once.fetch_sub(1, Ordering::SeqCst);
+}
+
+/// No job anywhere, every worker idle, nothing counted.
+fn fresh() -> MutexGuard<'static, ()> {
+    let turn = SEEN.turn.lock().unwrap_or_else(PoisonError::into_inner);
+    // Miri starts none
+    assert_eq!(start(4, run), if cfg!(miri) { 0 } else { 4 });
+    SEEN.slow.store(false, Ordering::SeqCst);
+    by_hand(false);
+    until(|| {
+        let g = gate();
+        g.busy == 0 && !g.jobs.waits()
+    });
+    gate().jobs = ModelJobs::new();
+    SEEN.most.store(0, Ordering::SeqCst);
+    SEEN.ran.iter().for_each(|r| r.store(0, Ordering::SeqCst));
+    turn
+}
+
+fn until(done: impl Fn() -> bool) {
+    while !done() {
+        std::thread::yield_now();
+    }
+}
+
+fn queue(i: usize, urgent: bool) -> i32 {
+    let name = std::format!("m{i}");
+    queued(|j| {
+        let seat = j.rent();
+        j.queue(seat, name.as_bytes(), urgent);
+        seat
+    })
+}
+
+fn ran(seat: i32) -> u32 {
+    SEEN.ran[seat as usize].load(Ordering::SeqCst)
+}
+
+#[test]
+fn every_job_is_read_once_and_comes_back() {
+    let _turn = fresh();
+    let n = if cfg!(miri) { 40 } else { JOBS };
+    let seats: Vec<i32> = (0..n).map(|i| queue(i, i % 7 == 0)).collect();
+    assert!(wait(seats[n - 1], 60_000));
+    for &seat in &seats {
+        assert!(wait(seat, 60_000) && ran(seat) == 1);
+    }
+    let mut back = 0;
+    while let Some(done) = gate().jobs.next_done() {
+        assert_eq!(done.verdict, Verdict::File);
+        back += 1;
+    }
+    let jobs = &gate().jobs;
+    assert_eq!((back, jobs.seats(), jobs.read()), (n, 0, n as i64));
+}
+
+#[test]
+fn each_wait_ends_with_its_own_job() {
+    let _turn = fresh();
+    for i in 0..if cfg!(miri) { 20 } else { 20_000 } {
+        let seat = queue(i, true);
+        assert!(wait(seat, 60_000));
+        let done = gate().jobs.next_done().unwrap();
+        assert_eq!((done.seat, gate().jobs.seats()), (seat, 0));
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "no worker threads there")]
+fn the_game_waits_no_longer_than_it_said_each_time_it_asks() {
+    let _turn = fresh();
+    SEEN.slow.store(true, Ordering::SeqCst);
+    let seat = queue(0, true);
+    for _ in 0..2 {
+        let from = clock::monotonic_ms();
+        assert!(!wait(seat, 30));
+        assert!((30..5000).contains(&(clock::monotonic_ms() - from)));
+        assert_eq!(gate().jobs.join(b"m0", true), Some(seat));
+    }
+    // A module edge meanwhile: the worker keeps its job, and it comes back stale
+    gate().jobs.abandon();
+    let next = queue(0, true);
+    assert_ne!(next, seat);
+    SEEN.slow.store(false, Ordering::SeqCst);
+    assert!(wait(next, 60_000));
+    until(|| gate().jobs.finished() == 2);
+    let first = gate().jobs.next_done().unwrap();
+    let second = gate().jobs.next_done().unwrap();
+    let verdict = |seat| if first.seat == seat { first.verdict } else { second.verdict };
+    assert_eq!((verdict(seat), verdict(next)), (Verdict::Stale, Verdict::File));
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "no worker threads there")]
+fn by_hand_the_workers_take_one_job_at_a_time_and_only_while_the_game_waits() {
+    let _turn = fresh();
+    by_hand(true);
+    let seats: Vec<i32> = (0..40).map(|i| queue(i, false)).collect();
+    std::thread::sleep(core::time::Duration::from_millis(30));
+    assert_eq!(gate().jobs.finished(), 0);
+    assert!(step() && ran(seats[0]) == 1);
+    assert!(wait(seats[20], 60_000));
+    until(|| gate().busy == 0);
+    std::thread::sleep(core::time::Duration::from_millis(30));
+    assert_eq!((gate().jobs.finished(), SEEN.most.load(Ordering::SeqCst)), (21, 1));
+    by_hand(false);
+    until(|| gate().jobs.finished() == 40);
+}
+
+#[test]
+fn a_seat_nobody_has_is_not_waited_for() {
+    let _turn = fresh();
+    assert!(wait(-1, 60_000) && wait(700, 60_000));
+}
+
+/// The workers get the CPUs the extender started with, though the thread that starts them has been pinned to one since. In a
+/// process of its own: the workers start once.
+#[cfg(all(not(miri), target_os = "linux"))]
+#[test]
+fn a_worker_does_not_share_the_pinned_threads_core() {
+    const ME: &str = "services::alloy::model_workers::tests::a_worker_does_not_share_the_pinned_threads_core";
+    unsafe extern "C" {
+        fn sched_setaffinity(pid: i32, size: usize, mask: *const [u64; 16]) -> i32;
+        fn sched_getcpu() -> i32;
+    }
+    if std::env::var_os("CX_MODEL_WORKERS_PIN").is_none() {
+        let mut me = std::process::Command::new(std::env::current_exe().unwrap());
+        let out = me.args(["--exact", ME]).env("CX_MODEL_WORKERS_PIN", "1").output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        return;
+    }
+    if std::thread::available_parallelism().unwrap().get() < 2 {
+        return;
+    }
+    tex_workers::attach();
+    let mut one = [0u64; 16];
+    // SAFETY: the calling thread's own mask, of the size given.
+    unsafe {
+        let cpu = sched_getcpu() as usize;
+        one[cpu / 64] = 1 << (cpu % 64);
+        assert_eq!(sched_setaffinity(0, size_of_val(&one), &one), 0);
+    }
+    let _turn = fresh();
+    let seat = queue(0, true);
+    assert!(wait(seat, 60_000));
+    assert_eq!(SEEN.roomy.load(Ordering::SeqCst), 1);
+}
