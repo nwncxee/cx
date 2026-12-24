@@ -279,45 +279,71 @@ fn with_steps(file: &[u8], steps: u64) -> (Result<Model, Stop>, u64) {
     (answer, b.left().1)
 }
 
-/// Each search that looks through all of something the file repeats: its steps are counted, the last one allowed is
-/// allowed, and one more ends the parse.
+/// The steps a file takes that is accepted: the last one allowed is allowed, and one less ends the parse.
+fn steps_of(what: &str, file: &[u8]) -> i64 {
+    let (answer, left) = with_steps(file, u64::MAX);
+    assert!(answer.is_ok(), "{what}: {answer:?}");
+    let took = u64::MAX - left;
+    assert!(with_steps(file, took).0.is_ok(), "{what}");
+    assert_eq!(with_steps(file, took - 1).0.err(), Some(Stop::Steps), "{what}");
+    took as i64
+}
+
+fn part(kind: &str, body: &str) -> Vec<u8> {
+    text(&alloc::format!("node {kind} Part\n parent Root\n{body}endnode\n"))
+}
+
+const FLAT: &str = "0 0 0\n1 0 0\n0 1 0\n";
+
+/// Corners 0, 2i+1 and 2i+2: no two faces have an edge in common.
+fn star(n: usize) -> String {
+    let faces: String = (0..n).map(|i| alloc::format!("0 {} {}\n", 2 * i + 1, 2 * i + 2)).collect();
+    let corners: String = (0..=2 * n).map(|i| alloc::format!("{i} {} 0\n", i * i)).collect();
+    alloc::format!(" verts {}\n{corners} normals 3\n0 0 1\n0 0 1\n0 0 1\n faces {n}\n{faces}", 2 * n + 1)
+}
+
+/// A mesh of `n` vertices that all want one seat of the weld's table, also when it has grown for them.
+fn one_seat(n: usize) -> String {
+    let hash = |x: u32| table::hash([0, (x as f32).to_bits(), 0, 0, 0, 0, 1f32.to_bits()].into_iter());
+    let of = (1u32..).filter(|x| hash(*x).is_multiple_of(4 * n as u32)).take(n / 3 * 3);
+    let verts: String = of.map(|x| alloc::format!("{x} 0 0\n")).collect();
+    let faces: String = (0..n / 3).map(|i| alloc::format!("{} {} {}\n", i * 3, i * 3 + 1, i * 3 + 2)).collect();
+    alloc::format!(" verts {n}\n{verts} normals {n}\n{} faces {}\n{faces}", "0 0 1\n".repeat(n), n / 3)
+}
+
+fn events(n: usize) -> Vec<u8> {
+    [&text("")[..], b"newanim a M\n", " event 1 a\n".repeat(n).as_bytes(), b"doneanim a M\n"].concat()
+}
+
+/// Each search that looks through all of something the file repeats: twice as much of it is four times the steps, for
+/// they are counted where they are taken. What only grows with the file falls out of the difference.
 #[test]
 fn a_model_made_to_be_searched_is_refused() {
-    const N: usize = if cfg!(miri) { 4 } else { 64 };
-    let part = |kind: &str, body: String| text(&alloc::format!("node {kind} Part\n parent Root\n{body}endnode\n"));
-    let flat = "0 0 0\n1 0 0\n0 1 0\n";
-    let normals = " normals 3\n0 0 1\n0 0 1\n0 0 1\n";
-    // corners 0, 2i+1 and 2i+2, no two faces with an edge in common
-    let star = {
-        let faces: String = (0..N).map(|i| alloc::format!("0 {} {}\n", 2 * i + 1, 2 * i + 2)).collect();
-        let corners: String = (0..=2 * N).map(|i| alloc::format!("{i} {} 0\n", i * i)).collect();
-        alloc::format!(" verts {}\n{corners}{normals} faces {N}\n{faces}", 2 * N + 1)
-    };
-    let twins: String = (0..N).map(|_| "node dummy Twin\n parent Root\nendnode\n").collect();
-    let late: String = (0..N).map(|_| "node dummy Late\n parent Twin2\nendnode\n").collect();
-    let events = " event 1 a\n".repeat(N);
-    let pairs = (N * N) as u64;
-    for (what, file, least) in [
-        ("faces that all turn away from the one large face that makes their normals", {
-            let small = "0 1 2 1\n".repeat(N - 1);
-            part("trimesh", alloc::format!(" verts 5\n{flat}999 0 0\n0 999 0\n faces {N}\n{small}0 4 3 1\n"))
-        }, pairs - N as u64),
-        ("a neighbour looked for behind faces that have no such edge", part("trimesh", star.clone()), pairs),
-        ("the normals of each frame", {
-            let faces = "0 1 2 1\n".repeat(N);
-            part("animmesh", alloc::format!(" verts 3\n{flat} faces {N}\n{faces} sampleperiod 1\n animverts 6\n{flat}{flat}"))
-        }, 6 * pairs),
-        ("a walkmesh whose faces touch at one corner", part("aabb", star), pairs + pairs / 3),
-        ("corners held against the vertex they are like", {
-            part("trimesh", alloc::format!(" verts 3\n{flat}{normals} faces {N}\n{}", "0 1 2 1\n".repeat(N)))
-        }, 6 * N as u64 - 6),
-        ("a parent looked for among nodes of one name", text(&(twins + "node dummy Twin2\n parent Root\nendnode\n" + &late)), pairs / 2),
-        ("events before one time", [&text("")[..], b"newanim a M\n", events.as_bytes(), b"doneanim a M\n"].concat(), pairs / 2 - N as u64),
-    ] {
-        let (answer, left) = with_steps(&file, u64::MAX);
-        let took = u64::MAX - left;
-        assert!(answer.is_ok() && took >= least, "{what}: {took} steps, expected {least}");
-        assert!(with_steps(&file, took).0.is_ok(), "{what}");
-        assert_eq!(with_steps(&file, took - 1).0.err(), Some(Stop::Steps), "{what}");
+    const N: usize = if cfg!(miri) { 6 } else { 96 };
+    type Make = fn(usize) -> Vec<u8>;
+    let searches: [(&str, Make, usize); 7] = [
+        ("faces that all turn away from the one large face that makes their normals", |n| {
+            let small = "0 1 2 1\n".repeat(n - 1);
+            part("trimesh", &alloc::format!(" verts 5\n{FLAT}999 0 0\n0 999 0\n faces {n}\n{small}0 4 3 1\n"))
+        }, 1),
+        ("a neighbour looked for behind faces that have no such edge", |n| part("trimesh", &star(n)), 1),
+        ("the normals of each frame", |n| {
+            let faces = "0 1 2 1\n".repeat(n);
+            part("animmesh", &alloc::format!(" verts 3\n{FLAT} faces {n}\n{faces} sampleperiod 1\n animverts 6\n{FLAT}{FLAT}"))
+        }, 6),
+        ("a walkmesh whose faces touch at one corner", |n| part("aabb", &star(n)), 1),
+        ("vertices that want one seat of the weld's table", |n| part("trimesh", &one_seat(n)), 2),
+        ("a parent looked for among nodes of one name", |n| {
+            let twins = "node dummy Twin\n parent Root\nendnode\n".repeat(n);
+            let late = "node dummy Late\n parent Twin2\nendnode\n".repeat(n);
+            text(&(twins + "node dummy Twin2\n parent Root\nendnode\n" + &late))
+        }, 1),
+        ("events before one time", events, 1),
+    ];
+    for (what, make, each) in searches {
+        let more = steps_of(what, &make(2 * N)) - 2 * steps_of(what, &make(N));
+        // `each` a pair, and some off for lists that grow by doubling
+        let least = (2 * each * N * N) as i64 * 3 / 4;
+        assert!(more >= least, "{what}: {more} steps, expected {least}");
     }
 }

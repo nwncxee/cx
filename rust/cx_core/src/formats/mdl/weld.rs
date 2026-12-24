@@ -2,6 +2,7 @@
 //! are one and a NaN is like nothing, not even itself.
 
 use super::list::List;
+use super::table::{hash, Table};
 use super::{Budget, Ctx, Face, Raw, RawFace, Skin, Stop, Vec3};
 
 /// Where a welded vertex comes from: what it holds is what the authored lists hold there.
@@ -59,50 +60,16 @@ impl Held {
     fn held(&self) -> &[u32] {
         self.words.get(..self.len).unwrap_or_default()
     }
-    fn hash(&self) -> u32 {
-        let h = self.held().iter().fold(0x9E37_79B9_7F4A_7C15u64, |h, w| {
-            (h ^ u64::from(*w)).wrapping_mul(0xFF51_AFD7_ED55_8CCD).rotate_left(31)
-        });
-        (h ^ (h >> 32)) as u32
-    }
 }
 
-/// Numbers different vertices as they come: an open table of the numbers, and each one's hash and key. One that holds a
-/// NaN has no hash and no seat.
-struct Table {
-    seats: List<u32>,
-    held: List<(Option<u32>, Key)>,
-}
-
-const FREE: u32 = u32::MAX;
-
-impl Table {
-    fn new(b: &Budget) -> Result<Table, Stop> {
-        let mut t = Table { seats: List::default(), held: List::default() };
-        t.resize(64, b)?;
-        Ok(t)
-    }
-
-    /// `size` is a power of two.
-    fn resize(&mut self, size: usize, b: &Budget) -> Result<(), Stop> {
-        self.seats = List::filled(size, FREE, b)?;
-        for (n, hash) in self.held.all(b)?.iter().enumerate().filter_map(|(n, (hash, _))| Some((n, (*hash)?))) {
-            let mut at = hash as usize & (size - 1);
-            while self.seats.get(at).is_some_and(|s| *s != FREE) {
-                at = (at + 1) & (size - 1);
-            }
-            if let Some(s) = self.seats.get_mut(at) {
-                *s = n as u32;
-            }
-        }
-        Ok(())
-    }
-}
+/// Steps it takes to gather what one vertex holds, each of it from a list of its own.
+const HOLD: u64 = 16;
 
 impl Welder<'_, '_, '_> {
     /// The vertex a corner makes. A list that has no such element gives a default, counted; a constraint or a bone
     /// count before the start of its list ends the parse.
     fn hold(&mut self, k: &Key) -> Result<Held, Stop> {
+        self.b.steps(HOLD)?;
         let raw = self.raw;
         let mut h = Held::new();
         let at = |i: i32| usize::try_from(i).ok();
@@ -139,40 +106,29 @@ impl Welder<'_, '_, '_> {
         Ok(h)
     }
 
-    /// The number of the vertex `k` makes, and whether it is a new one.
-    fn number(&mut self, t: &mut Table, k: Key) -> Result<(usize, bool), Stop> {
-        let h = self.hold(&k)?;
-        let next = t.held.len();
-        if h.nan {
-            // like none before it and none to come, so it takes no seat
-            t.held.push((None, k), self.b)?;
-            return Ok((next, true));
-        }
-        if t.held.len() * 2 >= t.seats.len() {
-            t.resize(t.seats.len() * 2, self.b)?;
-        }
-        let (hash, mask) = (h.hash(), t.seats.len() - 1);
-        let mut at = hash as usize & mask;
-        // the counter has counted this corner's reads; looking again must not count
-        let counted = self.ctx.tally;
-        while let Some(n) = t.seats.get(at).copied().filter(|s| *s != FREE) {
-            if let Some((theirs, key)) = t.held.get(n as usize).copied()
-                && theirs == Some(hash)
-            {
-                self.b.steps(1)?;
-                let other = self.hold(&key)?;
+    /// The number of the vertex `k` makes, and whether it is a new one. `of` holds each number's key.
+    fn number(&mut self, table: &mut Table, of: &mut List<Key>, k: Key) -> Result<(usize, bool), Stop> {
+        let (h, b) = (self.hold(&k)?, self.b);
+        let n = if h.nan {
+            // like none before it and none to come
+            table.add_unlike(b)?
+        } else {
+            let hash = hash(h.held().iter().copied());
+            // the counter has counted this corner's reads; looking again must not count
+            let counted = self.ctx.tally;
+            let found = table.find(hash, b, |n| {
+                let Some(key) = of.get(n) else { return Ok(false) };
+                let other = self.hold(key)?;
                 self.ctx.tally = counted;
-                if !other.nan && other.held() == h.held() {
-                    return Ok((n as usize, false));
-                }
+                Ok(!other.nan && other.held() == h.held())
+            })?;
+            match found {
+                Ok(n) => return Ok((n, false)),
+                Err(seat) => table.add(hash, seat, b)?,
             }
-            at = (at + 1) & mask;
-        }
-        if let Some(s) = t.seats.get_mut(at) {
-            *s = next as u32;
-        }
-        t.held.push((Some(hash), k), self.b)?;
-        Ok((next, true))
+        };
+        of.push(k, b)?;
+        Ok((n, true))
     }
 
     fn corners(&self, i: usize, f: &RawFace, normals: &[i32; 3]) -> [Key; 3] {
@@ -182,14 +138,14 @@ impl Welder<'_, '_, '_> {
 
     pub fn weld(&mut self, normals: &List<[i32; 3]>, walkmesh: bool) -> Result<Weld, Stop> {
         let (faces, b) = (&self.raw.faces, self.b);
-        let mut table = Table::new(b)?;
+        let (mut table, mut of) = (Table::default(), List::default());
         let mut out = Weld { keys: List::default(), faces: List::room(faces.len(), b)? };
         let mut near = walkmesh.then(Near::default);
-        for (i, (f, of)) in faces.all(b)?.iter().zip(normals.all(b)?).enumerate() {
-            let keys = self.corners(i, f, of);
+        for (i, (f, normal)) in faces.all(b)?.iter().zip(normals.all(b)?).enumerate() {
+            let keys = self.corners(i, f, normal);
             let mut ids = [0; 3];
             for (id, k) in ids.iter_mut().zip(keys) {
-                let (n, new) = self.number(&mut table, k)?;
+                let (n, new) = self.number(&mut table, &mut of, k)?;
                 *id = n;
                 if let Some(near) = near.as_mut().filter(|_| new) {
                     near.vertex(b)?;
@@ -222,7 +178,7 @@ impl Welder<'_, '_, '_> {
             }, b)?;
         }
         if !walkmesh {
-            out.keys = List::of(table.held.all(b)?.iter().map(|(_, k)| *k), b)?;
+            out.keys = of;
         }
         Ok(out)
     }
