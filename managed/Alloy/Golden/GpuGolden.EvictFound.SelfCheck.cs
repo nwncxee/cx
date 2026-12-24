@@ -205,7 +205,7 @@ internal static partial class GpuGolden
         }
     }
 
-    // Given two idle textures and a finished submit whose callback asks for room itself
+    // Given two idle textures and a list held for the next submit, whose callback asks for room itself
     // When an eviction runs, and its own wait hands that callback back
     // Then the callback's eviction is refused, and the textures come back with every byte
     private static void NestedEvictionRefused(VkBackend vk, Checker check, ExtenderLog log)
@@ -217,10 +217,15 @@ internal static partial class GpuGolden
             for (int f = 0; f < 3; f++) ResidencyFrame(vk, log);
             long bytes = VkTextures.Bytes(one) + VkTextures.Bytes(two);
             int faults = vk.Faults;
-            bool asked = false, nested = false;
+            bool evicting = false, asked = false, nested = false;
             var cl = new CommandList("golden nested eviction", 1 << 8, log);
-            cl.WhenDone((_, _) => { asked = true; nested = vk.Residents?.Evict(bytes) == true; }, 0);
-            bool evicted = vk.Submit(cl) && vk.Residents?.Evict(bytes) == true;
+            cl.WhenDone((_, _) => { asked = evicting; nested = vk.Residents?.Evict(bytes) == true; }, 0);
+            // Held, so that the eviction's own submit is what sends it: a list sent here may be done, and its callback run, before
+            // the eviction begins.
+            bool held = vk.HoldForPresent(cl);
+            evicting = true;
+            bool evicted = held && vk.Residents?.Evict(bytes) == true;
+            evicting = false;
             check.Expect(evicted && asked, $"nested eviction: precondition: the eviction ran ({evicted}) and the callback in it ({asked})");
             check.Expect(!nested && vk.Faults == faults, $"nested eviction: an eviction ran inside another (freed {nested}, {vk.Faults - faults} faults)");
             VkTextures.Index((int)one);

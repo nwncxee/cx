@@ -710,3 +710,86 @@ fn what_moves_is_shown_only_where_it_is_drawn() {
         assert_eq!((lent().head.cycling.load(Relaxed), lent().head.rippling.load(Relaxed)), (0, 0));
     });
 }
+
+/// A host whose finished work asks for room itself, whenever it is run.
+struct Asks<'a> {
+    dev: &'a Fake,
+    /// What each ask was told, and the submits the device was asked for by then.
+    told: RefCell<Vec<(bool, u32)>>,
+    submits: Cell<u32>,
+    /// Finished work runs now, which must not submit.
+    in_done: Cell<bool>,
+    refused: Cell<u32>,
+}
+
+impl<'a> Asks<'a> {
+    fn new(dev: &'a Fake) -> Self {
+        Self { dev, told: RefCell::default(), submits: Cell::new(0), in_done: Cell::new(false), refused: Cell::new(0) }
+    }
+    fn ask(&self) {
+        let was = self.in_done.replace(true);
+        let freed = evict(self.dev, self, 1);
+        self.in_done.set(was);
+        self.told.borrow_mut().push((freed, self.submits.get()));
+    }
+}
+
+impl Host for Asks<'_> {
+    fn hold(&self) {
+        if !self.in_done.get() {
+            self.ask();
+        }
+    }
+    fn seated(&self) {}
+    fn refused_for_room(&self, _: i64) {}
+    fn may_submit(&self, _: &str) -> bool {
+        if self.in_done.get() {
+            self.refused.set(self.refused.get() + 1);
+            return false;
+        }
+        self.submits.set(self.submits.get() + 1);
+        true
+    }
+    fn landed(&self) {
+        self.ask();
+    }
+    fn say(&self, _: &str, _: bool) {}
+}
+
+/// Work that finishes asks for room at every point an eviction calls out: each is turned away before it chooses a texture.
+#[test]
+fn an_eviction_never_runs_inside_another() {
+    let dev = Fake::new(8, 1 << 20);
+    on(&dev, || {
+        let made = [1, 2].map(|gl| make(&dev, &ask(gl, Format::Rgba8, 16, 2)));
+        dev.c.borrow_mut().frame += 3;
+        let host = Asks::new(&dev);
+        assert!(evict(&dev, &host, i64::MAX));
+        assert_eq!(*host.told.borrow(), [(false, 0), (false, 1), (false, 1)], "at the hold, after the submit and after the wait");
+        assert_eq!((host.refused.get(), dev.nested.get()), (0, Some(false)), "one came as far as to ask for a submit");
+        assert!(!table::vk_resident(1) && !table::vk_resident(2) && dev.c.borrow().used == 0);
+        (1..3).for_each(|gl| _ = table::vk_mark_drawn(gl, true, dev.frame()));
+        frame_end(&dev, &Shim);
+        for (gl, t) in (1..).zip(&made) {
+            assert_eq!(dev.holds(gl).as_ref(), Some(t), "{gl}");
+            forget(&dev, gl);
+        }
+    });
+}
+
+/// The same work run when no eviction is under way begins one of its own, which may not submit: it frees nothing, and the next
+/// one runs.
+#[test]
+fn finished_work_that_asks_for_room_by_itself_frees_nothing() {
+    let dev = Fake::new(9, 1 << 20);
+    on(&dev, || {
+        let made = make(&dev, &ask(1, Format::Rgba8, 16, 2));
+        dev.c.borrow_mut().frame += 3;
+        let host = Asks::new(&dev);
+        host.ask();
+        assert_eq!((host.told.borrow().as_slice(), host.refused.get()), (&[(false, 0)][..], 1));
+        assert_eq!((table::vk_resident(1), dev.holds(1), table::vk_kept_sums()), (true, Some(made), (0, 0)));
+        assert!(evict(&dev, &Shim, 1), "the refused one left the next no way in");
+        forget(&dev, 1);
+    });
+}
