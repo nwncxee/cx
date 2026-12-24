@@ -50,7 +50,7 @@ internal static unsafe partial class TexRegistry
     /// holds several areas' worth; 16k is past any module's whole texture set.</summary>
     internal const int MaxSlots = 1 << 14;
     /// <summary>The slots' lock: every <c>cxrs_slots_*</c> call is made under it, and what C# keeps beside a slot changes
-    /// under it. Taken before <see cref="_gate"/>, never after, and never held across a GL call or a resource read.</summary>
+    /// under it. Taken before the workers' gate (<c>tex_workers</c>), never after, and never held across a GL call or a resource read.</summary>
     private static readonly object _lock = new();
 
     private static ExtenderLog? _log;

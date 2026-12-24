@@ -5,8 +5,8 @@
 //! names the slot with its generation and the image revision it was made for, so whoever takes it can tell a former
 //! tenant's from the present one's.
 //!
-//! One thread at a time is in here: the gate the workers wait on is the caller's to hold, and waking them is the caller's
-//! too. Nothing here waits, calls out or touches the device.
+//! One thread at a time is in here: the gate the workers wait at is its owner's (`cx_host`'s `tex_workers`), and so is waking
+//! them. Nothing here waits, calls out or touches the device.
 
 #[cfg(test)]
 mod tests;
@@ -146,7 +146,6 @@ const fn decoded_cap(lane: Lane, hold: bool) -> i64 {
     }
 }
 
-#[derive(Default)]
 struct Queues {
     todo: VecDeque<Ticket>,
     done: VecDeque<Ticket>,
@@ -170,7 +169,6 @@ struct Drain {
     lanes: [(i32, i64); 3],
 }
 
-#[derive(Default)]
 pub struct TexWork {
     lanes: [Queues; 3],
     /// Slots that found no place in the full lane.
@@ -190,9 +188,33 @@ pub struct TexWork {
     drain: Drain,
 }
 
+impl Default for TexWork {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Queues {
+    const fn new() -> Self {
+        Self { todo: VecDeque::new(), done: VecDeque::new(), pending: 0, out_bytes: 0, yielded: false }
+    }
+}
+
 impl TexWork {
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        Self {
+            lanes: [const { Queues::new() }; 3],
+            waiting: VecDeque::new(),
+            landed: VecDeque::new(),
+            reminted: VecDeque::new(),
+            moving: Vec::new(),
+            moving_free: Vec::new(),
+            last_tag: 0,
+            device: 0,
+            dropped: Vec::new(),
+            dropped_jobs: Vec::new(),
+            drain: Drain { hold: false, transfers: false, start: 0, budget: 0, total: 0, taken: 0, lanes: [(0, 0); 3] },
+        }
     }
 
     // ---- the game thread's side ----
@@ -243,9 +265,14 @@ impl TexWork {
 
     /// The next job a worker may start. A world lane with enough decoded already is left alone.
     pub fn start(&mut self, hold: bool) -> Option<Ticket> {
-        let may = |l: &Queues, cap| !l.todo.is_empty() && l.out_bytes < cap;
-        let lane = LANES.into_iter().find(|&l| may(&self.lanes[l as usize], decoded_cap(l, hold)))?;
+        let lane = self.startable(hold)?;
         self.lanes[lane as usize].todo.pop_front()
+    }
+
+    /// The lane [`start`](Self::start) would take from.
+    pub fn startable(&self, hold: bool) -> Option<Lane> {
+        let may = |l: &Queues, cap| !l.todo.is_empty() && l.out_bytes < cap;
+        LANES.into_iter().find(|&l| may(&self.lanes[l as usize], decoded_cap(l, hold)))
     }
 
     /// The job is decoded, and waits for the drain. False when the device it was offered under is gone: its slot was
@@ -354,7 +381,7 @@ impl TexWork {
         self.device = self.device.wrapping_add(1);
         for lane in &mut self.lanes {
             self.dropped_jobs.extend(lane.todo.drain(..).chain(lane.done.drain(..)).map(|t| t.job));
-            *lane = Queues::default();
+            *lane = Queues::new();
         }
         self.waiting.clear();
         self.reminted.clear();

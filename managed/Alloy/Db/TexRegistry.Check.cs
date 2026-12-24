@@ -123,18 +123,15 @@ internal static unsafe partial class TexRegistry
 
     private static WorkSeen[] Queued(WorkList which)
     {
-        lock (_gate)
-        {
-            var all = new WorkSeen[cxrs_work_listed(which, null, 0)];
-            fixed (WorkSeen* p = all) _ = cxrs_work_listed(which, p, all.Length);
-            return all;
-        }
+        var all = new WorkSeen[cxrs_work_listed(which, null, 0)];
+        fixed (WorkSeen* p = all) _ = cxrs_work_listed(which, p, all.Length);
+        return all;
     }
 
     private static WorkFlow Flow()
     {
         WorkFlow f;
-        lock (_gate) cxrs_work_flow(&f);
+        cxrs_work_flow(&f);
         return f;
     }
 
@@ -142,7 +139,7 @@ internal static unsafe partial class TexRegistry
     private sealed class WorkAside : IDisposable
     {
         private readonly nint _had;
-        public WorkAside() { lock (_gate) _had = cxrs_work_set_aside(); }
-        public void Dispose() { lock (_gate) cxrs_work_put_back(_had); }
+        public WorkAside() { _had = cxrs_work_set_aside(); }
+        public void Dispose() { cxrs_work_put_back(_had); }
     }
 }

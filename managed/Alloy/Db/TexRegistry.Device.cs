@@ -129,7 +129,7 @@ internal static unsafe partial class TexRegistry
         public Func<long>? Ticks;
         /// <summary>Lets the least recently used model go; false when none is idle.</summary>
         public Func<bool>? EvictModel;
-        /// <summary>No worker thread starts or takes a job: the script does. Set under <see cref="_gate"/>.</summary>
+        /// <summary>No worker thread starts or takes a job: the script does.</summary>
         public bool ByHand;
     }
 

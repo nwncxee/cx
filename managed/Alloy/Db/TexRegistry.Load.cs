@@ -218,6 +218,8 @@ internal static unsafe partial class TexRegistry
     private static readonly SyncUploadState _sync = new();
 
     private static bool _worker;
+    /// <summary>There is no worker after all: the drain does a job of its own each frame.</summary>
+    private static bool _alone;
     /// <summary>Per worker: the file handles each one keeps open.</summary>
     [ThreadStatic] private static Handles? _handles;
 
@@ -230,9 +232,7 @@ internal static unsafe partial class TexRegistry
         bool fast = priority && !_preview[i] && Renderer.TexPreview.V;
         if (!fast)
         {
-            bool room;
-            lock (_gate) room = cxrs_work_room() != 0;
-            if (!room)
+            if (cxrs_work_room() == 0)
             {
                 lock (_lock)
                 {
@@ -545,9 +545,7 @@ internal static unsafe partial class TexRegistry
         {
             fast = false;
             j.Fast = false;
-            bool room;
-            lock (_gate) room = cxrs_work_room() != 0;
-            if (!room)
+            if (cxrs_work_room() == 0)
             {
                 Recycle(j);
                 lock (_lock)
@@ -772,7 +770,7 @@ internal static unsafe partial class TexRegistry
         j.Skipped = false;
         FreeData(j);
         j.NativeCompressed = false;
-        lock (_gate) _jobs.Free.Push(j);
+        cxrs_work_give_back(j.Seat);
     }
 
     /// <summary>Decode workers: half of the cores, 2..8. Each keeps its own file handles, scratch and NWSync
@@ -783,18 +781,8 @@ internal static unsafe partial class TexRegistry
     {
         if (_worker || _stand.ByHand) return;
         _worker = true;
-        for (int w = 0; w < Workers; w++)
-            new Thread(static () =>
-            {
-                while (true)
-                {
-                    Job? j;
-                    lock (_gate)
-                        while (_stand.ByHand || (j = TakeJob()) == null) Monitor.Wait(_gate);
-                    RunJob(j);
-                    HandBack(j);
-                }
-            }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = w == 0 ? "cx-tex" : $"cx-tex-{w}" }.Start();
+        _alone = cxrs_tex_workers_start(Workers, &DoJob, &DropJob) == 0;
+        if (_alone) _log?.Always("TexRegistry: the OS gave no thread to decode textures on -- the game's own does one a frame");
     }
 
     private static void RunJob(Job j)
@@ -1111,11 +1099,12 @@ internal static unsafe partial class TexRegistry
         PollAsyncUploads(dev);
         bool useAsync = !hold && dev.HasTransfer;
         long budget = (long)(UploadBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
-        lock (_gate) cxrs_work_begin_drain(hold ? 1 : 0, useAsync ? 1 : 0, drainStart, budget);
+        if (_alone) cxrs_tex_workers_help();
+        cxrs_work_begin_drain(hold ? 1 : 0, useAsync ? 1 : 0, drainStart, budget);
         bool woke = DrainLane(dev, Lane.Urgent, useAsync: false);
         woke |= DrainLane(dev, Lane.Fast, useAsync);
         woke |= DrainLane(dev, Lane.Full, useAsync);
-        if (woke) lock (_gate) Monitor.PulseAll(_gate);
+        if (woke) cxrs_tex_workers_wake();
         if (useAsync)
         {
             List<uint> refused = _done.Tags;
@@ -1140,8 +1129,7 @@ internal static unsafe partial class TexRegistry
     /// and publish their arrivals without stalling the graphics queue.</summary>
     private static void PollAsyncUploads(TexDevice dev)
     {
-        if (dev.Renewed())
-            lock (_gate) { cxrs_work_drop_moving(); SweepDropped(); }
+        if (dev.Renewed()) { cxrs_work_drop_moving(); SweepDropped(); }
         if (!dev.HasTransfer) return;
         List<uint> done = _done.Tags;
         done.Clear();
@@ -1199,7 +1187,7 @@ internal static unsafe partial class TexRegistry
             lock (_lock)
             {
                 if (!PublishClone(i, w.Name, target, fresh)) continue;
-                lock (_gate) cxrs_work_remint(TexId.Make(i, _gen[i]));
+                cxrs_work_remint(TexId.Make(i, _gen[i]));
             }
         }
     }
@@ -1235,8 +1223,7 @@ internal static unsafe partial class TexRegistry
         if (useAsync && AsyncTransferEligible(j))
         {
             uint dst = Device.NewName();
-            uint tag;
-            lock (_gate) tag = cxrs_work_next_tag();
+            uint tag = cxrs_work_next_tag();
             string? asyncWhy = Device.Begin(j, dst, tag, out bool parked, out bool noStaging);
             if (!noStaging)
             {
@@ -1328,8 +1315,7 @@ internal static unsafe partial class TexRegistry
         if (Renderer.On && !PltPalettes.Loaded && _stand.Locate == null) PltPalettes.LoadDefaults();
         while (true)
         {
-            TexId r;
-            lock (_gate) r = cxrs_work_next_reminted();
+            TexId r = cxrs_work_next_reminted();
             if (r.IsNull) break;
             lock (_lock) cxrs_slots_tell(r.Index);
         }
@@ -1339,8 +1325,7 @@ internal static unsafe partial class TexRegistry
         OverrideReset.Tick();
         while (true)
         {
-            TexId next;
-            lock (_gate) next = cxrs_work_next_waiting();
+            TexId next = cxrs_work_next_waiting();
             if (next.IsNull) break;
             int i = next.Index;
             lock (_lock)
@@ -1565,13 +1550,10 @@ internal static unsafe partial class TexRegistry
     {
         lock (_lock)
         {
-            lock (_gate)
-            {
-                // Every slot in use is queued again below, so a job on its way would only load it twice.
-                cxrs_work_device_lost();
-                SweepDropped();
-                Device.DropTransfers();
-            }
+            // Every slot in use is queued again below, so a job on its way would only load it twice.
+            cxrs_work_device_lost();
+            SweepDropped();
+            Device.DropTransfers();
             // Forgotten, not buried: a queued name or handle of the lost device must not meet one the next device makes.
             var again = new int[MaxSlots];
             int n;

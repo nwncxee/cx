@@ -5,7 +5,8 @@ using System.Runtime.InteropServices;
 namespace CX.Alloy.Db;
 
 /// <summary>The queues between the game thread, the decode workers and the drain (<c>cx_core::graphics::tex_work</c>), which
-/// name a job by its seat. C# keeps the jobs, whose buffers it decodes into, and the words a result comes with.</summary>
+/// name a job by its seat. Their lock and the workers that wait at it are Rust's (<c>tex_workers</c>). C# keeps the jobs, whose
+/// buffers it decodes into, and the words a result comes with.</summary>
 internal static unsafe partial class TexRegistry
 {
     /// <summary>Which lane a job goes through: a visible panel's, a new texture's first pass (<see cref="Job.Fast"/>), or a
@@ -50,46 +51,62 @@ internal static unsafe partial class TexRegistry
     [StructLayout(LayoutKind.Sequential)]
     private struct WorkReady { public long Bytes; public int AskRoom; }
 
-    // Every call below is made under _gate. None waits or calls back.
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_room();
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_work_wait(TexId id, uint revision);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern TexId cxrs_work_next_waiting();
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_work_offer(Ticket* ticket);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_next_landed(LandedRow* o);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern TexId cxrs_work_next_reminted();
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_in_flight();
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_fast_in_flight();
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_start(int hold, Ticket* o);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_hand_back(Ticket* ticket);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_work_begin_drain(int hold, int transfers, long start, long budget);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_ready(Lane lane, long now, WorkReady* o);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_take(Lane lane, long now, Ticket* o);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_work_publish(LandedRow* landed);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_work_remint(TexId id);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern uint cxrs_work_next_tag();
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_work_moves(uint tag, MovingRow* moving);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_moved(uint tag, MovingRow* o);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_work_drop_moving();
+    // Every call takes the workers' gate for itself, and none is made while a job is being done. A start and a step are the only
+    // ones that call back, with the gate let go of.
+    [DllImport("cxrs")] private static extern int cxrs_work_room();
+    [DllImport("cxrs")] private static extern void cxrs_work_wait(TexId id, uint revision);
+    [DllImport("cxrs")] private static extern TexId cxrs_work_next_waiting();
+    [DllImport("cxrs")] private static extern void cxrs_work_offer(Ticket* ticket, int hold);
+    [DllImport("cxrs")] private static extern int cxrs_work_next_landed(LandedRow* o);
+    [DllImport("cxrs")] private static extern TexId cxrs_work_next_reminted();
+    [DllImport("cxrs")] private static extern int cxrs_work_in_flight();
+    [DllImport("cxrs")] private static extern int cxrs_work_fast_in_flight();
+    [DllImport("cxrs")] private static extern int cxrs_work_start(int hold, Ticket* o);
+    [DllImport("cxrs")] private static extern int cxrs_work_hand_back(Ticket* ticket);
+    [DllImport("cxrs")] private static extern void cxrs_work_begin_drain(int hold, int transfers, long start, long budget);
+    [DllImport("cxrs")] private static extern int cxrs_work_ready(Lane lane, long now, WorkReady* o);
+    [DllImport("cxrs")] private static extern int cxrs_work_take(Lane lane, long now, Ticket* o);
+    [DllImport("cxrs")] private static extern void cxrs_work_publish(LandedRow* landed);
+    [DllImport("cxrs")] private static extern void cxrs_work_remint(TexId id);
+    [DllImport("cxrs")] private static extern uint cxrs_work_next_tag();
+    [DllImport("cxrs")] private static extern void cxrs_work_moves(uint tag, MovingRow* moving);
+    [DllImport("cxrs")] private static extern int cxrs_work_moved(uint tag, MovingRow* o);
+    [DllImport("cxrs")] private static extern void cxrs_work_drop_moving();
     [DllImport("cxrs")] private static extern void cxrs_work_device_lost();
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_next_dropped();
+    [DllImport("cxrs")] private static extern int cxrs_work_next_dropped();
+    [DllImport("cxrs")] private static extern int cxrs_work_next_dropped_job();
+    [DllImport("cxrs")] private static extern int cxrs_work_rent();
+    [DllImport("cxrs")] private static extern void cxrs_work_give_back(int seat);
+    [DllImport("cxrs")] private static extern int cxrs_tex_workers_start(int n, delegate* unmanaged<Ticket*, void> run, delegate* unmanaged<int, void> drop);
+    [DllImport("cxrs")] private static extern void cxrs_tex_workers_help();
+    [DllImport("cxrs")] private static extern void cxrs_tex_workers_by_hand(int on);
+    [DllImport("cxrs")] private static extern void cxrs_tex_workers_wake();
 
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_work_next_dropped_job();
-
-    /// <summary>What the workers wait on, and the lock of everything in this file. Taken after <see cref="_lock"/>, never
-    /// before, and never held over a call to the device, the resource tables or a decode.</summary>
-    private static readonly object _gate = new();
-
-    /// <summary>Every job there is, by its seat, and the ones nothing holds.</summary>
+    /// <summary>Every job there is, by its seat. Only the thread that rents adds one, and publishes a longer list whole, so a
+    /// worker finds the job it was given a seat of in whichever list it sees.</summary>
     private sealed class JobSeats
     {
-        public readonly List<Job> All = [];
-        public readonly Stack<Job> Free = new();
+        private Job?[] _all = new Job?[64];
+
+        public Job this[int seat] => System.Threading.Volatile.Read(ref _all)[seat]!;
+
+        public Job Take(int seat)
+        {
+            Job?[] all = _all;
+            if (seat >= all.Length)
+            {
+                Array.Resize(ref all, Math.Max(seat + 1, all.Length * 2));
+                System.Threading.Volatile.Write(ref _all, all);
+            }
+            return all[seat] ??= new Job { Seat = seat };
+        }
     }
     private static readonly JobSeats _jobs = new();
 
     /// <summary>The words that go with a queued result, and what the debug line says of an image in transfer.</summary>
     private readonly record struct Words(string? Why, string? CovWhy, string? BumpyShinyTarget, string? Resref = null, int W = 0, int H = 0, int Levels = 0);
 
+    /// <summary>Those words, by number. The game thread's.</summary>
     private sealed class NoteSeats
     {
         public readonly List<Words> All = [];
@@ -97,7 +114,6 @@ internal static unsafe partial class TexRegistry
     }
     private static readonly NoteSeats _notes = new();
 
-    /// <summary>Caller holds <see cref="_gate"/>.</summary>
     private static int SeatNote(in Words note)
     {
         if (note == default) return -1;
@@ -106,7 +122,7 @@ internal static unsafe partial class TexRegistry
         return at;
     }
 
-    /// <summary>The note back out of its seat. Caller holds <see cref="_gate"/>.</summary>
+    /// <summary>The note back out of its seat.</summary>
     private static Words TakeNote(int at)
     {
         if (at < 0) return default;
@@ -116,10 +132,10 @@ internal static unsafe partial class TexRegistry
         return note;
     }
 
-    /// <summary>Lets go of the notes of results and of the jobs the queues dropped. Caller holds <see cref="_gate"/>.</summary>
+    /// <summary>Lets go of the notes of results and of the jobs the queues dropped.</summary>
     private static void SweepDropped()
     {
-        for (int seat; (seat = cxrs_work_next_dropped_job()) >= 0;) Recycle(_jobs.All[seat]);
+        for (int seat; (seat = cxrs_work_next_dropped_job()) >= 0;) Recycle(_jobs[seat]);
         for (int at; (at = cxrs_work_next_dropped()) >= 0;) TakeNote(at);
     }
 
@@ -135,56 +151,44 @@ internal static unsafe partial class TexRegistry
 
     private static void Publish(in Landed l)
     {
-        lock (_gate)
-        {
-            LandedRow row = RowOf(l, SeatNote(new Words(l.Why, l.CovWhy, l.BumpyShinyTarget)));
-            cxrs_work_publish(&row);
-        }
+        LandedRow row = RowOf(l, SeatNote(new Words(l.Why, l.CovWhy, l.BumpyShinyTarget)));
+        cxrs_work_publish(&row);
     }
 
     private static bool NextLanded(out Landed l)
     {
-        lock (_gate)
-        {
-            LandedRow row;
-            bool any = cxrs_work_next_landed(&row) != 0;
-            l = any ? LandedOf(row, TakeNote(row.Note)) : default;
-            return any;
-        }
+        LandedRow row;
+        bool any = cxrs_work_next_landed(&row) != 0;
+        l = any ? LandedOf(row, TakeNote(row.Note)) : default;
+        return any;
     }
 
     /// <summary>An upload the device goes on moving under <paramref name="tag"/>, and what it will have come to.</summary>
     private static void Moves(uint tag, in Landed result, Job j)
     {
-        lock (_gate)
+        var row = new MovingRow
         {
-            var row = new MovingRow
-            {
-                Result = RowOf(result, SeatNote(new Words(null, result.CovWhy, result.BumpyShinyTarget, j.Resref, j.W, j.H, j.Levels))),
-                Mean = j.Mean, MeanOk = j.MeanOk ? 1 : 0,
-            };
-            cxrs_work_moves(tag, &row);
-        }
+            Result = RowOf(result, SeatNote(new Words(null, result.CovWhy, result.BumpyShinyTarget, j.Resref, j.W, j.H, j.Levels))),
+            Mean = j.Mean, MeanOk = j.MeanOk ? 1 : 0,
+        };
+        cxrs_work_moves(tag, &row);
     }
 
     /// <summary>The upload <paramref name="tag"/> names, out of the queue; false when it was dropped.</summary>
     private static bool Moved(uint tag, out Landed result, out Words note, out MovingRow row)
     {
-        lock (_gate)
-        {
-            MovingRow r;
-            bool any = cxrs_work_moved(tag, &r) != 0;
-            row = any ? r : default;
-            note = any ? TakeNote(r.Result.Note) : default;
-            result = any ? LandedOf(r.Result, note) : default;
-            return any;
-        }
+        MovingRow r;
+        bool any = cxrs_work_moved(tag, &r) != 0;
+        row = any ? r : default;
+        note = any ? TakeNote(r.Result.Note) : default;
+        result = any ? LandedOf(r.Result, note) : default;
+        return any;
     }
 
     /// <summary>Slot <paramref name="i"/> waits for a place among the whole images. Caller holds <see cref="_lock"/>.</summary>
     private static void Waits(int i)
     {
-        lock (_gate) cxrs_work_wait(TexId.Make(i, _gen[i]), _revision[i]);
+        cxrs_work_wait(TexId.Make(i, _gen[i]), _revision[i]);
     }
 
     private static Lane LaneOf(Job j) => j.Urgent ? Lane.Urgent : j.Fast ? Lane.Fast : Lane.Full;
@@ -193,52 +197,53 @@ internal static unsafe partial class TexRegistry
 
     /// <summary>Textures on their way in: being read and decoded, transferring asynchronously, or waiting for a place. The
     /// streaming bar's texture term; 0 once an area has settled.</summary>
-    internal static int InFlight { get { lock (_gate) return cxrs_work_in_flight(); } }
+    internal static int InFlight => cxrs_work_in_flight();
 
     /// <summary>Fast-queue textures still decoding/uploading or waiting to be filed.</summary>
-    internal static int FastInFlight { get { lock (_gate) return cxrs_work_fast_in_flight(); } }
+    internal static int FastInFlight => cxrs_work_fast_in_flight();
 
-    private static Job Rent()
-    {
-        lock (_gate)
-        {
-            if (_jobs.Free.TryPop(out Job? free)) return free;
-            var j = new Job { Seat = _jobs.All.Count };
-            _jobs.All.Add(j);
-            return j;
-        }
-    }
+    private static Job Rent() => _jobs.Take(cxrs_work_rent());
 
     private static void Offer(Job j)
     {
-        lock (_gate)
-        {
-            Ticket t = TicketOf(j);
-            cxrs_work_offer(&t);
-            System.Threading.Monitor.Pulse(_gate);
-        }
+        Ticket t = TicketOf(j);
+        cxrs_work_offer(&t, LightmapBake.Hold ? 1 : 0);
     }
 
-    /// <summary>The next job a worker may start, or null. Caller holds <see cref="_gate"/>.</summary>
+    /// <summary>The next job a worker may start, for a script that is one; null for none.</summary>
     private static Job? TakeJob()
     {
         Ticket t;
-        if (cxrs_work_start(LightmapBake.Hold ? 1 : 0, &t) == 0) return null;
-        Job j = _jobs.All[t.Job];
+        return cxrs_work_start(LightmapBake.Hold ? 1 : 0, &t) == 0 ? null : JobOf(t);
+    }
+
+    private static Job JobOf(in Ticket t)
+    {
+        Job j = _jobs[t.Job];
         j.Device = t.Device;
         return j;
     }
 
-    /// <summary>A worker is done with <paramref name="j"/>: it waits in its lane for the drain, or goes when the device it
-    /// was read for is lost.</summary>
+    /// <summary>A script is done with <paramref name="j"/>, as a worker is: it waits in its lane for the drain, or goes when the
+    /// device it was read for is lost.</summary>
     private static void HandBack(Job j)
     {
-        lock (_gate)
-        {
-            Ticket t = TicketOf(j);
-            if (cxrs_work_hand_back(&t) == 0) Recycle(j);
-        }
+        Ticket t = TicketOf(j);
+        if (cxrs_work_hand_back(&t) == 0) Recycle(j);
     }
+
+    /// <summary>WORKER: the job of <paramref name="t"/>, read and decoded, and what it came to. Nothing is thrown out of here.</summary>
+    [UnmanagedCallersOnly]
+    private static void DoJob(Ticket* t)
+    {
+        Job j = JobOf(*t);
+        RunJob(j);
+        *t = TicketOf(j);
+    }
+
+    /// <summary>WORKER: the job in <paramref name="seat"/> is nobody's any more.</summary>
+    [UnmanagedCallersOnly]
+    private static void DropJob(int seat) => Recycle(_jobs[seat]);
 
     /// <summary>What this drain may still take of <paramref name="lane"/>, uploaded and published; whether there was any.</summary>
     private static bool DrainLane(TexDevice dev, Lane lane, bool useAsync)
@@ -247,16 +252,12 @@ internal static unsafe partial class TexRegistry
         {
             WorkReady ready;
             long now = Ticks();
-            lock (_gate) if (cxrs_work_ready(lane, now, &ready) == 0) return any;
+            if (cxrs_work_ready(lane, now, &ready) == 0) return any;
             if (ready.AskRoom != 0 && !dev.HasRoom(ready.Bytes)) return any;
-            Job j;
             now = Ticks();
-            lock (_gate)
-            {
-                Ticket t;
-                if (cxrs_work_take(lane, now, &t) == 0) return any;
-                j = _jobs.All[t.Job];
-            }
+            Ticket t;
+            if (cxrs_work_take(lane, now, &t) == 0) return any;
+            Job j = _jobs[t.Job];
             try { Finish(j, useAsync); } finally { Recycle(j); }
         }
     }

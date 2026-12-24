@@ -1,15 +1,87 @@
-//! C ABI of the texture registry's work queues (`cx_core::graphics::tex_work`), C# side `managed/Alloy/Db/TexRegistry.Work.cs`.
+//! C ABI of the texture registry's work queues (`cx_core::graphics::tex_work`) and of the workers that decode
+//! (`cx_host`'s `tex_workers`), C# side `managed/Alloy/Db/TexRegistry.Work.cs`. Each call takes the workers' gate itself.
 //!
 //! # Safety, for every call here
-//! The caller holds the gate the decode workers wait on, a lane is one of the three, and a pointer has room for what its
-//! call writes.
+//! A lane is one of the three, and a pointer has room for what its call writes.
 
 use alloc::boxed::Box;
 
 use cx_core::graphics::tex_work::{Flow, Landed, Lane, Moving, Ready, Seen, TexWork, Ticket};
-use cx_host::services::alloy::textures::work;
+use cx_host::services::alloy::tex_workers::{self as workers, Gate, Hands, gate};
+
+use cx_host::platform::thread::OsMutexGuard;
 
 use super::textures::{exports, give, room};
+
+/// The queues behind the gate.
+struct Work(OsMutexGuard<'static, Gate>);
+
+impl core::ops::Deref for Work {
+    type Target = TexWork;
+    fn deref(&self) -> &TexWork {
+        &self.0.work
+    }
+}
+
+impl core::ops::DerefMut for Work {
+    fn deref_mut(&mut self) -> &mut TexWork {
+        &mut self.0.work
+    }
+}
+
+fn work() -> Work {
+    Work(gate())
+}
+
+/// Starts up to `n` workers, the first time: how many there are, 0 when the OS gives none.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tex_workers_start(n: i32, run: extern "C" fn(*mut Ticket), drop: extern "C" fn(i32)) -> i32 {
+    workers::start(n.max(0) as usize, Hands { run, drop }) as i32
+}
+
+/// Does a job on the calling thread where there is no worker.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tex_workers_help() {
+    workers::help();
+}
+
+/// A check's script does the workers' part while this is on.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tex_workers_by_hand(on: i32) {
+    workers::by_hand(on != 0);
+}
+
+/// Wakes every worker that waits.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tex_workers_wake() {
+    workers::wake_all();
+}
+
+/// A job's number, and the number back.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_work_rent() -> i32 {
+    workers::rent()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_work_give_back(seat: i32) {
+    workers::give_back(seat);
+}
+
+/// Queues a job, and wakes a worker for it.
+///
+/// # Safety
+/// The module's.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_work_offer(ticket: *const Ticket, hold: i32) {
+    // SAFETY: the caller's.
+    workers::offer(unsafe { *ticket }, hold != 0);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_work_begin_drain(hold: i32, transfers: i32, start: i64, budget: i64) {
+    workers::begin_drain(hold != 0, transfers != 0, start, budget);
+}
 
 exports! {
     work;
@@ -19,7 +91,6 @@ exports! {
     fn cxrs_work_wait(w, id: u32, revision: u32) { w.wait(id, revision); }
     /// The slot that waited longest, or 0 for none or no room.
     fn cxrs_work_next_waiting(w) -> u32 { w.next_waiting().unwrap_or(0) }
-    fn cxrs_work_offer(w, ticket: *const Ticket) { w.offer(*ticket); }
     fn cxrs_work_next_landed(w, out: *mut Landed) -> i32 { give(out, w.next_landed()) }
     /// 0 for none.
     fn cxrs_work_next_reminted(w) -> u32 { w.next_reminted().unwrap_or(0) }
@@ -30,9 +101,6 @@ exports! {
     /// 0 when the job is the caller's to let go of.
     fn cxrs_work_hand_back(w, ticket: *const Ticket) -> i32 { i32::from(w.hand_back(*ticket)) }
 
-    fn cxrs_work_begin_drain(w, hold: i32, transfers: i32, start: i64, budget: i64) {
-        w.begin_drain(hold != 0, transfers != 0, start, budget);
-    }
     fn cxrs_work_ready(w, lane: Lane, now: i64, out: *mut Ready) -> i32 { give(out, w.ready(lane, now)) }
     fn cxrs_work_take(w, lane: Lane, now: i64, out: *mut Ticket) -> i32 { give(out, w.take(lane, now)) }
     fn cxrs_work_publish(w, landed: *const Landed) { w.publish(*landed); }
@@ -79,7 +147,7 @@ mod tests {
         unsafe {
             let had = cxrs_work_set_aside();
             let mut t = Ticket { bytes: 5, queue_bytes: 6, id: 7, revision: 1, job: 3, device: 0, lane: Lane::Fast };
-            cxrs_work_offer(&t);
+            cxrs_work_offer(&t, 0);
             assert_eq!((cxrs_work_in_flight(), cxrs_work_fast_in_flight(), cxrs_work_room()), (1, 1, 1));
             assert_eq!(cxrs_work_start(0, &mut t), 1);
             assert_eq!(cxrs_work_hand_back(&t), 1);

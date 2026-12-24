@@ -1,0 +1,217 @@
+use super::*;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use cx_core::graphics::tex_work::{LANES, Lane};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+const JOBS: usize = 1500;
+type Counts = [AtomicU32; JOBS];
+const NONE: Counts = [const { AtomicU32::new(0) }; JOBS];
+
+struct SeenState {
+    /// One test at a time has the workers.
+    turn: Mutex<()>,
+    /// Jobs wait in a worker's hands while it is set, and how many do.
+    slow: AtomicBool,
+    held: AtomicI32,
+    /// How often each job ran, was let go of by a worker, and was taken by the last drains.
+    ran: Counts,
+    let_go: Counts,
+    late: Counts,
+}
+
+static SEEN: SeenState = SeenState { turn: Mutex::new(()), slow: AtomicBool::new(false), held: AtomicI32::new(0), ran: NONE, let_go: NONE, late: NONE };
+
+extern "C" fn run(ticket: *mut Ticket) {
+    SEEN.held.fetch_add(1, Ordering::SeqCst);
+    while SEEN.slow.load(Ordering::SeqCst) {
+        std::thread::yield_now();
+    }
+    // SAFETY: the worker's own ticket.
+    let t = unsafe { &mut *ticket };
+    t.bytes = 1000;
+    t.queue_bytes = 1000;
+    SEEN.ran[t.job as usize].fetch_add(1, Ordering::SeqCst);
+    SEEN.held.fetch_sub(1, Ordering::SeqCst);
+}
+
+extern "C" fn let_go(job: i32) {
+    SEEN.let_go[job as usize].fetch_add(1, Ordering::SeqCst);
+}
+
+const HANDS: Hands = Hands { run, drop: let_go };
+
+/// The queues empty, every worker idle, nothing counted.
+fn fresh() -> MutexGuard<'static, ()> {
+    let turn = SEEN.turn.lock().unwrap_or_else(PoisonError::into_inner);
+    // Miri starts none
+    let threads = start(4, HANDS);
+    assert_eq!(threads, if cfg!(miri) { 0 } else { 4 });
+    SEEN.slow.store(false, Ordering::SeqCst);
+    gate().work = TexWork::new();
+    until(|| SEEN.held.load(Ordering::SeqCst) == 0);
+    SEEN.ran.iter().chain(&SEEN.let_go).for_each(|c| c.store(0, Ordering::SeqCst));
+    turn
+}
+
+fn until(done: impl Fn() -> bool) {
+    let t0 = std::time::Instant::now();
+    while !done() {
+        assert!(t0.elapsed().as_secs() < 20, "it hangs");
+        std::thread::yield_now();
+    }
+}
+
+fn job(job: usize, lane: Lane) -> Ticket {
+    Ticket { bytes: 0, queue_bytes: 0, id: job as u32 + 1, revision: 0, job: job as i32, device: 0, lane }
+}
+
+/// Takes all a drain may: the jobs, in order.
+fn drain() -> Vec<i32> {
+    begin_drain(false, false, 0, i64::MAX);
+    let mut got = Vec::new();
+    for lane in LANES {
+        while gate().work.ready(lane, 0).is_some() {
+            let Some(t) = gate().work.take(lane, 0) else { break };
+            got.push(t.job);
+        }
+    }
+    wake_all();
+    got
+}
+
+/// Every job that goes in comes out once: uploaded, or let go of because its device was lost, whoever held it then. With
+/// the workers' own threads, and a few of the test's beside them.
+#[test]
+fn no_job_is_lost_or_done_twice_whatever_happens_to_the_device() {
+    let _turn = fresh();
+    let jobs = if cfg!(miri) { 60 } else { JOBS };
+    let stop = AtomicBool::new(false);
+    let mut out = vec![0u32; jobs];
+    std::thread::scope(|s| {
+        for _ in 0..2 {
+            s.spawn(|| {
+                while !stop.load(Ordering::SeqCst) {
+                    if !step() {
+                        std::thread::yield_now();
+                    }
+                }
+            });
+        }
+        let lost = |out: &mut Vec<u32>| {
+            gate().work.device_lost();
+            while let Some(j) = { gate().work.next_dropped_job() } {
+                out[j as usize] += 1;
+            }
+        };
+        for k in 0..jobs {
+            offer(job(k, LANES[k % 3]), k % 7 == 0);
+            if k % 5 == 0 {
+                drain().into_iter().for_each(|j| out[j as usize] += 1);
+            }
+            if k % 211 == 40 {
+                lost(&mut out);
+            }
+        }
+        until(|| {
+            let ran: u32 = SEEN.ran[..jobs].iter().map(|c| c.load(Ordering::SeqCst)).sum();
+            let left = gate().work.startable(false).is_some();
+            SEEN.held.load(Ordering::SeqCst) == 0 && !left && ran > 0
+        });
+        stop.store(true, Ordering::SeqCst);
+    });
+    // What a worker held at the last look comes back a moment later.
+    until(|| {
+        for j in drain() {
+            SEEN.late[j as usize].fetch_add(1, Ordering::SeqCst);
+        }
+        gate().work.in_flight() == 0
+    });
+    for (k, n) in out.iter().enumerate() {
+        let once = n + SEEN.let_go[k].load(Ordering::SeqCst) + SEEN.late[k].swap(0, Ordering::SeqCst);
+        assert_eq!(once, 1, "job {k}");
+        assert!(SEEN.ran[k].load(Ordering::SeqCst) <= 1);
+    }
+}
+
+/// Workers stuck in their jobs hold nobody else up: the game queues, drains and loses its device meanwhile, and what they
+/// held goes when it comes back.
+#[cfg(all(not(miri), target_os = "linux"))]
+#[test]
+fn a_stuck_worker_holds_nobody_up() {
+    let _turn = fresh();
+    SEEN.slow.store(true, Ordering::SeqCst);
+    (0..10).for_each(|k| offer(job(k, Lane::Full), false));
+    until(|| SEEN.held.load(Ordering::SeqCst) == 4);
+    assert_eq!((drain(), gate().work.in_flight()), (vec![], 10));
+    gate().work.device_lost();
+    let dropped = std::iter::from_fn(|| gate().work.next_dropped_job()).count();
+    assert_eq!((dropped, gate().work.in_flight()), (6, 0));
+    // The reload of the slot whose job is still out: the workers get to it when they are free.
+    offer(job(20, Lane::Urgent), false);
+    SEEN.slow.store(false, Ordering::SeqCst);
+    until(|| SEEN.ran[20].load(Ordering::SeqCst) == 1 && SEEN.held.load(Ordering::SeqCst) == 0);
+    until(|| SEEN.let_go.iter().map(|c| c.load(Ordering::SeqCst)).sum::<u32>() == 4);
+    until(|| drain() == [20]);
+}
+
+/// With no thread to do them, jobs are done where the game asks; and with a check at the wheel nobody does any.
+#[test]
+fn the_game_helps_where_there_is_no_worker() {
+    let _turn = fresh();
+    // Every real worker is asleep, and nothing below wakes one.
+    until(|| {
+        let g = gate();
+        g.asleep.count_ones() as usize == g.threads
+    });
+    by_hand(true);
+    gate().work.offer(job(1, Lane::Fast));
+    assert!(!step());
+    let threads = core::mem::take(&mut gate().threads);
+    help();
+    assert_eq!(SEEN.ran[1].load(Ordering::SeqCst), 0);
+    gate().by_hand = false;
+    help();
+    assert_eq!(SEEN.ran[1].load(Ordering::SeqCst), 1);
+    gate().threads = threads;
+    by_hand(false);
+    until(|| drain() == [1]);
+}
+
+#[test]
+fn a_number_given_back_is_the_next_one_out() {
+    let _turn = fresh();
+    let (a, b) = (rent(), rent());
+    assert_ne!(a, b);
+    give_back(a);
+    assert_eq!(rent(), a);
+    give_back(b);
+    give_back(a);
+}
+
+/// The process ends while every worker is in the middle of a job, and none of them can stop it.
+#[cfg(all(not(miri), target_os = "linux"))]
+#[test]
+fn the_process_ends_with_workers_mid_job() {
+    const ME: &str = "services::alloy::tex_workers::tests::the_process_ends_with_workers_mid_job";
+    if std::env::var_os("CX_TEX_WORKERS_EXIT").is_some() {
+        let _turn = fresh();
+        SEEN.slow.store(true, Ordering::SeqCst);
+        (0..10).for_each(|k| offer(job(k, Lane::Full), false));
+        until(|| SEEN.held.load(Ordering::SeqCst) == 4);
+        std::process::exit(7);
+    }
+    let mut me = std::process::Command::new(std::env::current_exe().unwrap());
+    let mut child = me.args(["--exact", ME]).env("CX_TEX_WORKERS_EXIT", "1").stdout(std::process::Stdio::null()).spawn().unwrap();
+    let t0 = std::time::Instant::now();
+    let code = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s.code();
+        }
+        if t0.elapsed().as_secs() > 20 {
+            child.kill().unwrap();
+            panic!("the process does not end");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    assert_eq!(code, Some(7));
+}

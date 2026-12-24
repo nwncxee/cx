@@ -41,7 +41,7 @@ pub(super) unsafe fn give<T>(out: *mut T, v: Option<T>) -> i32 {
     i32::from(some)
 }
 
-/// Each export is a call on one owner, `$on`; its lock is the caller's, which is the whole of its safety.
+/// Each export is a call on one owner, which `$on` answers.
 macro_rules! exports {
     ($on:path; $($(#[$doc:meta])* fn $name:ident($t:ident $(, $arg:ident: $ty:ty)*) $(-> $ret:ty)? $body:block)*) => {$(
         $(#[$doc])*
@@ -52,7 +52,8 @@ macro_rules! exports {
         pub unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? {
             // SAFETY: the caller's.
             unsafe {
-                let $t = $on();
+                let mut on = $on();
+                let $t = &mut *on;
                 $body
             }
         }

@@ -1,0 +1,206 @@
+//! The decode workers and the gate they wait at: the texture registry's work on its way ([`TexWork`]), the numbers of the
+//! jobs C# keeps, and up to [`MOST`] threads that take a job, have it read and decoded, and hand it back.
+//!
+//! **Threads:** the game's queues and drains; the workers, `cx-tex` and `cx-tex-1` on, start and hand back. They are
+//! detached and live as long as the process: nothing waits for one, so none can hold the game or its exit up. **Lock:** the
+//! gate is held for one step of the queues, never over a job, a wait, a call into C# or the device. A caller may hold the
+//! registry's own lock when it takes the gate, never the other way round.
+
+use alloc::vec::Vec;
+
+use cx_core::graphics::tex_work::{TexWork, Ticket};
+
+use crate::platform::thread::{self, OsMutex, OsMutexGuard, Wake};
+
+/// Threads there may be.
+pub const MOST: usize = 8;
+
+const NAMES: [&[u8]; MOST] = [
+    b"cx-tex\0", b"cx-tex-1\0", b"cx-tex-2\0", b"cx-tex-3\0", b"cx-tex-4\0", b"cx-tex-5\0", b"cx-tex-6\0", b"cx-tex-7\0",
+];
+
+/// What does a job, which only C# can: the game's resources are read there. Neither may unwind.
+#[derive(Clone, Copy)]
+pub struct Hands {
+    /// Reads and decodes the ticket's job, and writes what it came to into the ticket.
+    pub run: extern "C" fn(*mut Ticket),
+    /// Lets go of a job nobody will upload.
+    pub drop: extern "C" fn(i32),
+}
+
+/// What the gate guards.
+pub struct Gate {
+    pub work: TexWork,
+    /// Loading screen rules apply, as the game last said.
+    hold: bool,
+    /// A check plays the workers itself, and no thread starts a job.
+    by_hand: bool,
+    hands: Option<Hands>,
+    threads: usize,
+    /// Workers that have taken their number.
+    numbered: usize,
+    /// The workers that wait, a bit each.
+    asleep: u32,
+    /// Job numbers handed out so far, and the ones nothing holds.
+    seats: i32,
+    free: Vec<i32>,
+}
+
+static GATE: OsMutex<Gate> = OsMutex::new(Gate {
+    work: TexWork::new(),
+    hold: false,
+    by_hand: false,
+    hands: None,
+    threads: 0,
+    numbered: 0,
+    asleep: 0,
+    seats: 0,
+    free: Vec::new(),
+});
+static WAKES: [Wake; MOST] = [const { Wake::new() }; MOST];
+
+impl Gate {
+    /// The workers of `asleep` that are to wake, no longer counted as waiting.
+    fn rouse(&mut self, all: bool) -> u32 {
+        let who = if all { self.asleep } else { self.asleep & self.asleep.wrapping_neg() };
+        self.asleep &= !who;
+        who
+    }
+
+    fn startable(&self) -> bool {
+        !self.by_hand && self.work.startable(self.hold).is_some()
+    }
+
+    fn start(&mut self) -> Option<(Ticket, Hands)> {
+        let hands = self.hands.filter(|_| self.startable())?;
+        Some((self.work.start(self.hold)?, hands))
+    }
+}
+
+/// The gate, taken.
+pub fn gate() -> OsMutexGuard<'static, Gate> {
+    GATE.lock()
+}
+
+fn wake(mut who: u32) {
+    while who != 0 {
+        WAKES[who.trailing_zeros() as usize].post();
+        who &= who - 1;
+    }
+}
+
+/// Queues a job, and wakes a worker for it.
+pub fn offer(ticket: Ticket, hold: bool) {
+    let who = {
+        let mut g = gate();
+        g.hold = hold;
+        g.work.offer(ticket);
+        g.rouse(false)
+    };
+    wake(who);
+}
+
+/// A drain begins: the rules it goes by are the workers' too.
+pub fn begin_drain(hold: bool, transfers: bool, start: i64, budget: i64) {
+    let mut g = gate();
+    g.hold = hold;
+    g.work.begin_drain(hold, transfers, start, budget);
+}
+
+/// Wakes every worker that waits: there may be room again for what they decode.
+pub fn wake_all() {
+    let who = gate().rouse(true);
+    wake(who);
+}
+
+/// The script of a check takes the workers' place, or gives it back.
+pub fn by_hand(on: bool) {
+    gate().by_hand = on;
+    if !on {
+        wake_all();
+    }
+}
+
+/// A number for a job: one nothing holds, else the next.
+pub fn rent() -> i32 {
+    let mut g = gate();
+    let g = &mut *g;
+    g.free.pop().unwrap_or_else(|| {
+        g.seats += 1;
+        // Room for every number there is, so giving one back never allocates.
+        g.free.reserve(g.seats as usize);
+        g.seats - 1
+    })
+}
+
+pub fn give_back(seat: i32) {
+    gate().free.push(seat);
+}
+
+/// Starts up to `n` workers, once a process: how many there are now.
+pub fn start(n: usize, hands: Hands) -> usize {
+    {
+        let mut g = gate();
+        if g.hands.replace(hands).is_some() {
+            return g.threads;
+        }
+    }
+    let mut threads = 0;
+    for (name, wake) in NAMES.iter().zip(&WAKES).take(n) {
+        wake.init();
+        if !thread::spawn_detached(name, main) {
+            break;
+        }
+        threads += 1;
+    }
+    gate().threads = threads;
+    threads
+}
+
+/// Does the next job on the calling thread. False when there is none it may start.
+pub fn step() -> bool {
+    let Some((mut ticket, hands)) = gate().start() else { return false };
+    let job = ticket.job;
+    (hands.run)(&mut ticket);
+    if !gate().work.hand_back(ticket) {
+        (hands.drop)(job);
+    }
+    true
+}
+
+/// Where the OS gave no thread at all, does one job where the game asks, so that textures still come.
+pub fn help() {
+    let alone = {
+        let g = gate();
+        g.hands.is_some() && g.threads == 0
+    };
+    if alone {
+        step();
+    }
+}
+
+fn main() {
+    let me = {
+        let mut g = gate();
+        g.numbered += 1;
+        (g.numbered - 1) % MOST
+    };
+    thread::name_this(NAMES[me]);
+    thread::prio_lower();
+    loop {
+        while step() {}
+        {
+            let mut g = gate();
+            // Asked again with the gate held: a job queued since is one nobody was woken for.
+            if g.startable() {
+                continue;
+            }
+            g.asleep |= 1 << me;
+        }
+        WAKES[me].wait(60_000);
+        gate().asleep &= !(1 << me);
+    }
+}
+
+#[cfg(test)]
+mod tests;

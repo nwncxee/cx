@@ -54,6 +54,46 @@ impl Drop for OsLockGuard<'_> {
     }
 }
 
+/// A value that only the holder of its lock reaches. Not re-entrant, as [`OsLock`] is not.
+pub struct OsMutex<T> {
+    lock: OsLock,
+    value: UnsafeCell<T>,
+}
+
+// SAFETY: the lock lets one thread at a time at the value, which may move between threads.
+unsafe impl<T: Send> Sync for OsMutex<T> {}
+
+/// The value, until it is dropped.
+pub struct OsMutexGuard<'a, T> {
+    value: *mut T,
+    _held: OsLockGuard<'a>,
+}
+
+impl<T> OsMutex<T> {
+    pub const fn new(value: T) -> Self {
+        Self { lock: OsLock::new(), value: UnsafeCell::new(value) }
+    }
+
+    pub fn lock(&self) -> OsMutexGuard<'_, T> {
+        OsMutexGuard { _held: self.lock.lock(), value: self.value.get() }
+    }
+}
+
+impl<T> core::ops::Deref for OsMutexGuard<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        // SAFETY: this guard holds the value's lock.
+        unsafe { &*self.value }
+    }
+}
+
+impl<T> core::ops::DerefMut for OsMutexGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        // SAFETY: as in deref, and this borrow is the guard's only one.
+        unsafe { &mut *self.value }
+    }
+}
+
 /// A wake-up for one waiting thread: at most one pending, so a burst of posts cannot make the waiter spin.
 pub struct Wake {
     raw: UnsafeCell<imp::RawWake>,
@@ -165,6 +205,11 @@ impl Cpus {
     pub fn take(&self) -> bool {
         imp::set_cpus(&self.0)
     }
+}
+
+/// Names the calling thread, which on Linux its start has done already. `name` as [`spawn_detached`] takes it.
+pub fn name_this(name: &'static [u8]) {
+    imp::name_this(name);
 }
 
 /// Puts the calling thread behind the game's own, where a process may say so of one thread.
@@ -377,6 +422,7 @@ mod imp {
         // SAFETY: as in cpus.
         unsafe { sched_setaffinity(0, size_of::<RawCpus>(), m) == 0 }
     }
+    pub fn name_this(_: &'static [u8]) {}
     /// The process's niceness is the engine's own business, and a thread's cannot be raised again without privilege.
     pub fn prio_lower() {}
 
@@ -540,6 +586,7 @@ mod imp {
         fn GetCurrentThread() -> *mut c_void;
         fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32;
         fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
+        fn GetModuleHandleW(name: *const u16) -> isize;
         fn GetProcAddress(module: isize, name: *const u8) -> isize;
         fn FreeLibrary(module: *mut c_void) -> i32;
     }
@@ -630,6 +677,21 @@ mod imp {
     }
     pub fn set_cpus(_: &RawCpus) -> bool {
         true
+    }
+    pub fn name_this(name: &'static [u8]) {
+        type Describe = unsafe extern "system" fn(*mut c_void, *const u16) -> i32;
+        let mut wide = [0u16; 16];
+        for (to, b) in wide.iter_mut().zip(name).take(15) {
+            *to = u16::from(*b);
+        }
+        let library: [u16; 13] = core::array::from_fn(|i| u16::from(b"kernel32.dll\0"[i]));
+        // SAFETY: both names end in a NUL, and the export has this signature where there is one: Windows 10 1607 and on.
+        unsafe {
+            let at = GetProcAddress(GetModuleHandleW(library.as_ptr()), c"SetThreadDescription".as_ptr().cast());
+            if at != 0 {
+                core::mem::transmute::<isize, Describe>(at)(GetCurrentThread(), wide.as_ptr());
+            }
+        }
     }
     pub fn prio_lower() {
         // SAFETY: the calling thread's pseudo-handle.
@@ -762,6 +824,7 @@ mod imp {
     pub fn set_cpus(_: &RawCpus) -> bool {
         true
     }
+    pub fn name_this(_: &'static [u8]) {}
     pub fn prio_lower() {}
     pub unsafe fn lib_sym(_lib: *mut core::ffi::c_void, _name: &core::ffi::CStr) -> *mut core::ffi::c_void {
         core::ptr::null_mut()
@@ -803,6 +866,16 @@ mod tests {
         assert!(!std::thread::spawn(|| L.try_lock().is_some()).join().unwrap());
         drop(g);
         assert!(std::thread::spawn(|| L.try_lock().is_some()).join().unwrap());
+    }
+
+    /// Oracle: the sum of what every thread added, which a lost update would lower.
+    #[test]
+    fn a_value_is_one_threads_at_a_time() {
+        static V: OsMutex<u32> = OsMutex::new(0);
+        let n = if cfg!(miri) { 20 } else { 2000 };
+        let all: Vec<_> = (0..4).map(|_| std::thread::spawn(move || (0..n).for_each(|_| *V.lock() += 1))).collect();
+        all.into_iter().for_each(|t| t.join().unwrap());
+        assert_eq!(*V.lock(), 4 * n);
     }
 
     /// Oracle: the counter each side bumps, read as soon as the call returns; and that `own` ran on the calling thread.

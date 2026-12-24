@@ -51,8 +51,9 @@ internal static unsafe partial class TexRegistry
         {
             _say = say;
             Gpu = new OracleDevice(say);
-            lock (_gate) _stand.ByHand = true;
-            _back.Add(static () => { lock (_gate) { _stand.ByHand = false; System.Threading.Monitor.PulseAll(_gate); } });
+            _stand.ByHand = true;
+            cxrs_tex_workers_by_hand(1);
+            _back.Add(static () => { _stand.ByHand = false; cxrs_tex_workers_by_hand(0); });
             Quieted quiet = Quiet();
             _back.Add(quiet.Dispose);
             _stand.Device = Gpu;
@@ -169,8 +170,7 @@ internal static unsafe partial class TexRegistry
             var took = new List<string>();
             for (; n > 0; n--)
             {
-                Job? j;
-                lock (_gate) j = TakeJob();
+                Job? j = TakeJob();
                 if (j == null) break;
                 RunJob(j);
                 _held.Add(j);
