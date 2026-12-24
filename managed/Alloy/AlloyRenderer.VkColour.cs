@@ -420,8 +420,9 @@ public sealed unsafe partial class AlloyRenderer
     /// quiet one does.</summary>
     internal const int VkHandoverSeats = 8192;
 
-    /// <summary>The Vulkan frame's scene depth, which CX's windows test their world anchors against; null id before one.</summary>
-    internal static ImageId VkSceneDepth => _vkc.Depth;
+    /// <summary>The Vulkan frame's scene depth, which CX's windows test their world anchors against; null id before one,
+    /// and while the scene targets wait, when nothing was drawn into it.</summary>
+    internal static ImageId VkSceneDepth => VkSceneWaits ? default : _vkc.Depth;
 
     /// <summary>The frame clock latched once at the start of <see cref="VkRecordFrame"/>, eliminating mid-frame <c>uNow</c> cache invalidations.</summary>
     internal static float VkFrameNow => _vkc.FrameNow > 0f ? _vkc.FrameNow : TexStream.Clock;
