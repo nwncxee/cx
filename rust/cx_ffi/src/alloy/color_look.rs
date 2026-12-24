@@ -331,6 +331,7 @@ mod tests {
 
     #[test]
     fn the_table_reads_whole_and_stops_at_its_end() {
+        let _t = SKY_TEST_LOCK.lock();
         let n = cxrs_color_count();
         let mut r = ColorRow::default();
         for i in 0..n {
