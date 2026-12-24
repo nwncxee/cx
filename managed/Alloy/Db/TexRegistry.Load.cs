@@ -942,7 +942,7 @@ internal static unsafe partial class TexRegistry
                 {
                     Job? j;
                     lock (_gate)
-                        while ((j = TakeJob()) == null) Monitor.Wait(_gate);
+                        while (_stand.ByHand || (j = TakeJob()) == null) Monitor.Wait(_gate);
                     RunJob(j);
                     HandBack(j);
                 }
@@ -1923,7 +1923,7 @@ internal static unsafe partial class TexRegistry
         ApplyResets();
         // The seven palettes, read where a resource read belongs: needed the first time a PLT record draws.
         // PltVerify loads them itself when Alloy is off, which is why this does not force it.
-        if (Renderer.On && !PltPalettes.Loaded) PltPalettes.LoadDefaults();
+        if (Renderer.On && !PltPalettes.Loaded && _stand.Locate == null) PltPalettes.LoadDefaults();
         while (true)
         {
             int r;
