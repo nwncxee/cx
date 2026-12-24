@@ -133,12 +133,24 @@ pub unsafe extern "C" fn cxrs_scene_trim(t: *mut SceneRows) {
     unsafe { (*t).trim() };
 }
 
+/// Gives row `i` what a new tenant starts with (`Fresh::Seed`, `Fresh::OwnId`).
+///
 /// # Safety
 /// As [`cxrs_scene_alloc`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_scene_reset_pose(t: *mut SceneRows, i: i32) {
+pub unsafe extern "C" fn cxrs_scene_seed(t: *mut SceneRows, i: i32) {
     // SAFETY: the caller's. A negative row is past every table's end.
-    unsafe { (*t).reset_pose(i as usize) };
+    unsafe { (*t).seed(i as usize) };
+}
+
+/// Clears the rest of row `i` (`Fresh::Empty`).
+///
+/// # Safety
+/// As [`cxrs_scene_alloc`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_scene_empty(t: *mut SceneRows, i: i32) {
+    // SAFETY: as above.
+    unsafe { (*t).empty(i as usize) };
 }
 
 /// Empties the table for a self-check, and what it held for [`cxrs_scene_put_back`].

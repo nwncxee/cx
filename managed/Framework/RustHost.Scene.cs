@@ -79,7 +79,9 @@ public static unsafe partial class RustHost
     [DllImport(Lib), SuppressGCTransition]
     internal static extern void cxrs_scene_trim(nint t);
     [DllImport(Lib), SuppressGCTransition]
-    internal static extern void cxrs_scene_reset_pose(nint t, int i);
+    internal static extern void cxrs_scene_seed(nint t, int i);
+    [DllImport(Lib), SuppressGCTransition]
+    internal static extern void cxrs_scene_empty(nint t, int i);
     [DllImport(Lib)]
     internal static extern nint cxrs_scene_set_aside(nint t);
     [DllImport(Lib)]

@@ -122,8 +122,13 @@ public sealed unsafe class DbTable : IDisposable
     /// <summary>Per-slot stamp updated only on <c>Dirty.Anim | Dirty.Xform | Dirty.Tree</c>; empty on a table that keeps none.</summary>
     internal Lent<long> PoseClock => _pose;
 
-    /// <summary>Forget slot <paramref name="i"/>'s pose stamp: a new tenant starts with none.</summary>
-    internal void ResetPose(int i) => RustHost.cxrs_scene_reset_pose(_table, i);
+    /// <summary>Give slot <paramref name="i"/>'s columns what a new tenant starts with, its pose stamp included. Which
+    /// column gets what, and which are left to their writer, is declared beside the column (<c>scene_columns.rs</c>). Let go
+    /// of what the last tenant held through them first.</summary>
+    internal void Seed(int i) => RustHost.cxrs_scene_seed(_table, i);
+
+    /// <summary>Clear the rest of slot <paramref name="i"/>: what a builder writes itself, and a freed slot must not keep.</summary>
+    internal void Empty(int i) => RustHost.cxrs_scene_empty(_table, i);
 
     /// <summary>A monotonic stamp per mark on the game thread so readers can test change with one compare.</summary>
     public long MarkClock => _head->Mark;

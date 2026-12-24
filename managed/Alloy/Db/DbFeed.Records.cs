@@ -388,79 +388,18 @@ public static unsafe partial class DbFeed
         // calls stop mattering, which is the only way a contract between two streams stays true.
         if (SceneDb.PartSlot[p] >= 0) { AlloyRenderer.DbRelease(p); LeakedJoins++; }
         DbInputs.PartDestroyed(p);
-        SceneDb.PartSlot[p] = -1;
         DbAnim.UnskinPart(p);
         DbAnim.StitchDropPart(p);
-        SceneDb.Parts.ResetPose(p);
         DrawRecipe.Assign(p, -1);
-        SceneDb.PartMtrOverride[p] = false;
-        SceneDb.PartFade[p] = 1f;
-        SceneDb.PartDissolve[p] = 1f;
         DbAnim.DanglyPartRecycled(p);
-        SceneDb.PartBoneBase[p] = -1;
-        SceneDb.PartAlpha[p] = 1f;
-        // EXPLORED. The fog-of-war reveal belongs to a TILE and to nothing else -- vanilla fogs an unexplored
-        // interior tile toward the fog colour in RenderDrawBucket @0x46d060 and has no such term for a
-        // creature -- so every part that is not a tile part starts at 1 and only TileBuild lowers it. Left
-        // out of this reset, an interior area's unexplored tile parts handed their 0 on to whatever took
-        // their slots next: after the Inn-to-Ruins transition the player character drew as a flat
-        // fog-coloured silhouette inside its own hover outline, every piece reporting a recipe, a range, a
-        // seat and a non-zero index count.
-        SceneDb.PartReveal[p] = 1f;
-        // A dead light's latch would hand its animated multiplier (0 at the end of a fade) to the next light here.
-        SceneDb.PartLitAnim[p] = 0;
-        SceneDb.PartDetonate[p] = 0;
-        SceneDb.PartLodTree[p] = 0;
+        SceneDb.Parts.Seed(p);
     }
 
     /// <summary>Seed an object's feed columns. Same contract as <see cref="InitPart"/>.</summary>
     public static void InitObject(int o)
     {
-        // A recycled slot keeps the last tenant's shell word: a record freed by the complete-object destructor
-        // before the deleting one retired the shell never had it cleared, and a tile object inheriting it read a
-        // dead shell's behaviour word at its first compose (crash in DbAnim.Kind on an area change).
-        SceneDb.ObjFacade[o] = 0;
-        // The part RANGE is the same tenancy hazard: a record whose tree is never built (an object minted with
-        // no model, because CX could not read one) otherwise inherits the last tenant's first/count and poses,
-        // picks and draws parts that belong to another object. PartTree writes the real range right after this,
-        // so an empty one is the honest start.
-        SceneDb.ObjPartFirst[o] = 0;
-        SceneDb.ObjPartCount[o] = 0;
-        SceneDb.ObjFlags[o] = ObjFlag.None;
-        SceneDb.ObjMistPrev[o] = new Vector3(SceneDb.NoPrevPos);
-        // ...and the scene: a record whose join is skipped otherwise points at the last tenant's scene.
-        SceneDb.ObjScene[o] = default;
-        SceneDb.ObjCrossScene[o] = default;
-        SceneDb.ObjSceneKinds[o] = 0;
         SceneDb.ObjWorldJoinBy[o] = null;
-        // ...and the owned-children list: inherited, the next tenant's scene moves drag the last one's pieces along.
-        SceneDb.PieceForget(o);
-        // ...and the texture rotation, for the same reason: a recycled slot that kept a quarter turn would
-        // turn the next tenant's tile textures through an angle its own placement never asked for.
-        SceneDb.ObjTexRotate[o] = 0;
-        // ...and the run root: the last tenant's may be a creature it rode, whose OIT id the next one would share.
-        SceneDb.ObjRunRoot[o] = SceneDb.Objects.IdAt(o);
-        SceneDb.ObjLodShown[o] = 0;
-        SceneDb.ObjSphere[o] = default;
-        SceneDb.ObjTint[o] = Vector4.One;
-        SceneDb.ObjEmissive[o] = Vector3.Zero;
-        SceneDb.ObjUnseen[o] = default;
-        SceneDb.ObjVisible[o] = true;
-        // The attach VARIANT is the same kind of tenancy: a recycled slot that kept a translate attach would
-        // hand the next tenant's SetPositionOffset a yes the engine would have answered no to.
-        SceneDb.ObjAttachMode[o] = 0;
-        // ...and the hit columns, which outlive a tenancy the same way: a recycled slot kept the last
-        // tenant's two fade alphas (a door that died mid-fade then reads as unpickable -- HitTest.Admits)
-        // and its world box and sphere, which is a hit volume wherever the LAST object stood and a phantom
-        // static over a point whose real floor is somewhere else. Degenerate is the honest start:
-        // HitBounds.Refresh derives the real box off the Dirty.Created mark Alloc has just made.
-        SceneDb.HitObjAlpha[o] = 1f;
-        SceneDb.HitObjFadeAlpha[o] = 1f;
-        SceneDb.HitObjClass[o] = 0;
-        SceneDb.HitObjStatic[o] = false;
-        SceneDb.HitObjBMin[o] = new Vector3(1f);
-        SceneDb.HitObjBMax[o] = new Vector3(-1f);
-        SceneDb.HitObjSphereC[o] = Vector3.Zero;
-        SceneDb.HitObjSphereR[o] = 0f;
+        // the hit box starts degenerate: HitBounds.Refresh derives the real one off the Dirty.Created mark Alloc has just made
+        SceneDb.Objects.Seed(o);
     }
 }

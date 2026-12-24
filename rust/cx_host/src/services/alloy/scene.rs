@@ -55,7 +55,7 @@ impl SceneState {
     fn new() -> Self {
         let columns: Vec<*mut u8> = COLUMNS.iter().map(make).collect();
         let (flags, obj) = (columns[OBJ_FLAGS].cast_const().cast(), columns[PART_OBJ].cast_const().cast());
-        let rows = SceneRows::owned;
+        let rows = |t, statics| SceneRows::owned(t, &columns, statics);
         let tables = [
             rows(SceneTable::Scenes, Statics::None),
             rows(SceneTable::Objects, Statics::Objects { flags }),
