@@ -2,7 +2,8 @@
 //
 // cx_se_wonders.glsl
 //
-// The two great nebulae of Realmspace, each a feature of its own:
+// The two great nebulae of Realmspace, and a comet that hangs among them for
+// weeks (HAIRSTAR), each a feature of its own:
 //
 //   GALLEON     a cloud of many colours in the shape of a ship under full
 //               sail, running before a wind of its own over a sea of gas;
@@ -176,7 +177,9 @@ vec4 Galleon(vec2 p, float lod, float time)
 vec4 ColorSpray(vec2 p, float lod, float time)
 {
     float t = (p.x + 1.0) * 0.5;                                // 0 at the point it bursts from, 1 at its far end
-    if (t < -0.3 || t > 1.15 || abs(p.y) > 0.95)
+    // the ragged fan reaches past its length and wider than its rays: it thins out before the plane ends (WonderPlane)
+    float fade = (1.0 - smoothstep(0.9, 1.38, abs(p.y))) * (1.0 - smoothstep(0.95, 1.38, p.x));
+    if (t < -0.3 || fade <= 0.0)
         return vec4(0.0);
     vec3 c1 = ApplyColorSpace(COLORSPRAY_COL), c2 = ApplyColorSpace(COLORSPRAY_COL2), c3 = ApplyColorSpace(COLORSPRAY_COL3);
     vec3 L = vec3(0.0);
@@ -203,7 +206,17 @@ vec4 ColorSpray(vec2 p, float lod, float time)
     L /= float(WONDER_LAYERS);
     L += vec3(1.0, 0.95, 0.9) * (3.0 * WonderSpark(p, vec2(-1.0, 0.0), 0.018)
                                  + 0.3 * exp(-dot(p + vec2(1.0, 0.0), p + vec2(1.0, 0.0)) / 0.012));
-    return vec4(L, SkySat(hide / float(WONDER_LAYERS)));
+    return vec4(L, SkySat(hide / float(WONDER_LAYERS))) * fade;
+}
+
+/// How much of the nebula placed at `at` its height lets show (NEBULAE_RISE): none with its middle under the horizon.
+float WonderRisen(vec2 at)
+{
+    if (NEBULAE_RISE <= 0.0)
+        return 1.0;
+    // the zenith as the sky stands at midnight, for a place that is given there
+    vec3 top = NEBULAE_TURN > 0.5 ? SkyAtMidnight(vec3(0.0, 0.0, 1.0)) : vec3(0.0, 0.0, 1.0);
+    return smoothstep(0.0, sin(radians(NEBULAE_RISE)), dot(top, SkyPlace(at)));
 }
 
 /// `dir` on the plane of a thing `size` degrees long placed at `at` and rolled by `roll`: half its length to a unit, and
@@ -215,9 +228,62 @@ bool WonderPlane(vec3 dir, vec2 at, float size, float roll, out vec3 p)
     p = vec3(0.0, 0.0, unit);
     if (k <= 0.05)
         return false;
-    SkyFace(c, roll, right, up);
+    if (NEBULAE_TURN > 0.5 && NEBULAE_UPRIGHT > 0.5)
+    {
+        // as it stands at its highest: the zenith is then on the pole's side of it, or beyond it
+        vec3 pole = normalize(SKY_STAR_AXIS);
+        SkyFaceTo(c, dot(pole, c) < pole.z ? pole : -pole, roll, right, up);
+    }
+    else
+        SkyFace(c, roll, right, up);
     p.xy = vec2(dot(dir, right), dot(dir, up)) / (k * unit);
     return max(abs(p.x), abs(p.y)) < 1.4;
+}
+
+/// The hairstar toward `dir` (HAIRSTAR_*), display-linear: a burning head in a green-white glow, a straight thin tail of
+/// gas streaming directly away from the sun, and a broader one of dust that lags and curves as it spreads. `S` is the
+/// sun, `pix` a pixel, rad.
+vec3 Hairstar(vec3 dir, vec3 S, float pix, float time)
+{
+    vec3 c = SkyPlace(HAIRSTAR_PLACE);
+    if (NEBULAE_TURN > 0.5)
+    {
+        dir = SkyAtMidnight(dir);
+        S = SkyAtMidnight(S);
+    }
+    float len = radians(HAIRSTAR_TAIL), head = radians(0.5 * HAIRSTAR_HEAD), k = dot(dir, c);
+    if (k < cos(min(1.25 * len + 8.0 * head, 3.0)))
+        return vec3(0.0);
+    vec3 up = c * dot(S, c) - S, right;
+    up = dot(up, up) > 1e-4 ? normalize(up) : vec3(0.0, 0.0, 1.0);
+    SkyFaceTo(c, up, HAIRSTAR_ROLL, right, up);
+    // angles about the head: x across, y along the tail
+    vec2 p = vec2(dot(dir, right), dot(dir, up));
+    p *= acos(clamp(k, -1.0, 1.0)) / max(length(p), 1e-6);
+    float r = length(p), y = p.y / len;
+    vec3 dust = ApplyColorSpace(HAIRSTAR_COL), gas = ApplyColorSpace(HAIRSTAR_COL2), col = vec3(0.0);
+
+    float core = max(0.12 * head, 0.9 * pix);
+    col += mix(dust, vec3(1.0), 0.6) * (3.0 * exp(-r * r / (core * core)) + 0.55 * exp(-r / (0.35 * head)));
+    // the glow is blown back about the head like water about a stone
+    float bow = length(vec2(p.x, p.y > 0.0 ? 0.45 * p.y : 1.3 * p.y));
+    col += mix(dust, gas, 0.45) * (0.34 * exp(-bow / head));
+
+    if (y > -0.02 && y < 1.15)
+    {
+        float yy = max(y, 0.0), lift = smoothstep(-0.01, 0.03, y);
+        // the gas: rays that never leave the line from the sun, with knots running out along them
+        float wide = head * 0.35 + 0.05 * len * yy, u = p.x / wide;
+        float ray = textureLod(skyGas, vec3(u * 0.23, 0.31, 0.6), 0.0).g;
+        float knot = textureLod(skyGas, vec3(u * 0.1, 1.2 * yy - SkyLoopCycles(time, 1.0 / 240.0), 0.15), 0.0).r;
+        col += gas * (0.5 * lift * exp(-u * u) * (0.35 + 1.3 * ray * ray + 0.7 * (knot - 0.4)) * pow(max(1.0 - y / 1.1, 0.0), 1.4));
+        // the dust: it left the head earlier the further out it is, and falls behind
+        float bend = 0.3 * len * yy * yy, spread = head * 0.55 + 0.17 * len * yy, v = (p.x - bend) / spread;
+        float band = textureLod(skyGas, vec3(v * 0.35 + 0.4, 0.25 * yy, 0.83), 0.0).r;
+        float edge = v < 0.0 ? exp(-2.6 * v * v) : exp(-0.9 * v * v);       // sharp where it leads, frayed where it trails
+        col += dust * (0.42 * lift * edge * (0.55 + 0.8 * band) * pow(max(1.0 - y / 0.95, 0.0), 1.2));
+    }
+    return max(col, 0.0) * HAIRSTAR;
 }
 
 /// All that glows behind the stars toward `dir`: rgb its light (display-linear), a the share of the stars its dust
@@ -225,21 +291,25 @@ bool WonderPlane(vec3 dir, vec2 at, float size, float roll, out vec3 p)
 vec4 SkyGas(vec3 dir, float pix, float time, float night, int steps)
 {
     vec4 o = vec4(0.0);
-    float show = NEBULA > 0.0 ? SkyArtShow(night, NEBULA_DAY) : 0.0;
+    float wash = 1.0 - 0.92 * SkyMoonWash();
+    float show = NEBULA > 0.0 ? SkyArtShow(night, NEBULA_DAY) * wash : 0.0;
     if (show > 0.0)
         o = Nebula(SkyStarFrame(dir), pix, time, steps, 0.5) * vec4(vec3(show), 1.0);
-    show = GALLEON + COLORSPRAY > 0.0 ? SkyArtShow(night, NEBULAE_DAY) : 0.0;
+    show = GALLEON + COLORSPRAY > 0.0 ? SkyArtShow(night, NEBULAE_DAY) * wash : 0.0;
     if (show <= 0.0)
         return o;
     vec3 d = NEBULAE_TURN > 0.5 ? SkyAtMidnight(dir) : dir, p;
-    if (GALLEON > 0.0 && WonderPlane(d, GALLEON_PLACE, GALLEON_SIZE, GALLEON_ROLL, p))
+    float up;
+    up = GALLEON > 0.0 ? WonderRisen(GALLEON_PLACE) : 0.0;
+    if (up > 0.0 && WonderPlane(d, GALLEON_PLACE, GALLEON_SIZE, GALLEON_ROLL, p))
     {
-        vec4 g = Galleon(p.xy, max(log2(pix / p.z * 0.62 * 128.0), 0.0), time);
+        vec4 g = Galleon(p.xy, max(log2(pix / p.z * 0.62 * 128.0), 0.0), time) * up;
         o = vec4(o.rgb * (1.0 - g.a) + g.rgb * (GALLEON * WONDER_GAIN * show), 1.0 - (1.0 - o.a) * (1.0 - g.a));
     }
-    if (COLORSPRAY > 0.0 && WonderPlane(d, COLORSPRAY_PLACE, COLORSPRAY_SIZE, COLORSPRAY_ROLL, p))
+    up = COLORSPRAY > 0.0 ? WonderRisen(COLORSPRAY_PLACE) : 0.0;
+    if (up > 0.0 && WonderPlane(d, COLORSPRAY_PLACE, COLORSPRAY_SIZE, COLORSPRAY_ROLL, p))
     {
-        vec4 g = ColorSpray(p.xy, max(log2(pix / p.z * 0.55 * 128.0), 0.0), time);
+        vec4 g = ColorSpray(p.xy, max(log2(pix / p.z * 0.55 * 128.0), 0.0), time) * up;
         o = vec4(o.rgb * (1.0 - g.a) + g.rgb * (COLORSPRAY * WONDER_GAIN * show), 1.0 - (1.0 - o.a) * (1.0 - g.a));
     }
     return o;

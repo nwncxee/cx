@@ -56,6 +56,19 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_sky_pack(double nowSec, float* dst, nuint len);
 
+    /// <summary>What the last drawn sky does to the world (<c>cx_core::alloy::sky::world</c>); zeros while the engine
+    /// does not draw.</summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    internal static extern void cxrs_sky_world(RustSkyWorld* outp);
+
+    /// <summary>An area's fog -- start, end, amount -- closed in to a bank in which one sees <paramref name="see"/> metres.</summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    internal static extern void cxrs_sky_close_fog(float see, float* fog);
+
+    /// <summary>1, and the answer, when the server has asked with <c>sky.report</c> since the last call.</summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_sky_report(RustSkyReport* outp);
+
     /// <summary><c>/sky looks</c>: one <c>id: description</c> line per look. Its length in bytes, as much of it as fits
     /// written to <paramref name="buf"/>.</summary>
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -135,4 +148,21 @@ internal struct RustSkyStrikeFeed
     public float SpreadKm;
     public System.Numerics.Vector3 Col;
     public float Seed;
+}
+
+/// <summary>Mirror of <c>sky::World</c> (16 bytes): light to add to the area's ambient, linear, and how far one sees in
+/// the sky's bank of fog in metres (0: no bank).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustSkyWorld
+{
+    public System.Numerics.Vector3 Light;
+    public float See;
+}
+
+/// <summary>Mirror of <c>sky::Report</c> (16 bytes): the question's number, what the engine does (1 idle, 2 drawing, 3
+/// switched off, 4 failed), the lines refused since the last report, and the digest of the lines held.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustSkyReport
+{
+    public int Asked, State, Refused, Held;
 }

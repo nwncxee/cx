@@ -280,7 +280,7 @@ public sealed unsafe partial class AlloyRenderer
             DefaultAmbient = DefaultAmbient,
             StormAmbientTint = Weather.StormAmbientTint,
             StormSunDim = Weather.StormSunDim,
-            StormFlashAmbient = Weather.StormFlashAmbient,
+            StormFlashAmbient = Weather.StormFlashAmbient + FrameInputs.SkyLight,
             SunWorldBias = _sunWorldBias,
             StormFlashDiffuse = Weather.StormFlashDiffuse,
             LocalFloor = AlloyLights.ShadowFloor,

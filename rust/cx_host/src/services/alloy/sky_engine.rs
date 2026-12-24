@@ -10,7 +10,7 @@ use cx_core::alloy::sky::lightning::{self, Placement, StormIn, StormOut, StrikeF
 use cx_core::alloy::sky::photo::animate::{AnimView, DO_PLAY};
 use cx_core::alloy::sky::photo::saved::name_refusal;
 use cx_core::alloy::sky::photo::{Photo, SCENE_SLOTS};
-use cx_core::alloy::sky::{FIELDS, LookSet, LooksFrom, SkySession};
+use cx_core::alloy::sky::{FIELDS, LookSet, LooksFrom, Report, SkySession, World};
 
 use super::photo_saved::{self, ASKS, DO_DELETE, DO_LOAD, DO_SAVE, DONE, REFUSED, SavedSkies};
 use crate::platform::sync::{LazyGlobal, SpinMutex};
@@ -402,7 +402,17 @@ pub fn sky_engine_on() -> bool {
 /// Write the whole sky block for monotonic second `now`; false when `out` is shorter than the block. Allocates
 /// nothing once the owner exists.
 pub fn sky_pack(now: f64, out: &mut [f32]) -> bool {
-    with(|s| s.engine().pack(now, out))
+    with(|s| s.pack_frame(now, out))
+}
+
+/// What the last drawn sky does to the world. See [`SkySession::world`].
+pub fn sky_world() -> World {
+    with(|s| s.world())
+}
+
+/// The answer to the server's last `sky.report`, once. See [`SkySession::report`].
+pub fn sky_report() -> Option<Report> {
+    with(|s| s.report())
 }
 
 /// The looks, read again: `Some(bytes)`, the `cx_skylooks.2da` the game's resources hold (empty when it could not be

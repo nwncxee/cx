@@ -73,6 +73,8 @@ public static class FrameInputs
     public static Vector3 AreaAmbient { get => _cur.AreaAmbient; set => _cur.AreaAmbient = value; }
     public static Vector3 AreaDiffuse { get => _cur.AreaDiffuse; set => _cur.AreaDiffuse = value; }
     public static Vector3 AreaDiffuseDir { get => _cur.AreaDiffuseDir; set => _cur.AreaDiffuseDir = value; }
+    /// <summary>The light the CX sky's aurora and nebulae cast on an outdoor area, linear, over <see cref="AreaAmbient"/>.</summary>
+    public static Vector3 SkyLight { get => _cur.SkyLight; set => _cur.SkyLight = value; }
     /// <summary><c>Scene::SetBlindLights</c> is up (for every scene): one object's lights alone light the walk, so
     /// the baked pages (every static light) and the fog's sky term stand down with the area pair.</summary>
     public static bool Blind { get => _cur.Blind; set => _cur.Blind = value; }
@@ -269,6 +271,7 @@ public static class FrameInputs
         public Vector3 AreaAmbient;
         public Vector3 AreaDiffuse;
         public Vector3 AreaDiffuseDir;
+        public Vector3 SkyLight;
         public bool Blind;
         public int LocalLightCount;
         public IntPtr[] LocalLightId = new IntPtr[InitialLights];

@@ -237,21 +237,28 @@ vec3 SunSeenDir(vec3 S, float R, vec3 side, vec3 up, vec2 c)
     return normalize(S + (side * c.x + up * c.y) * tan(R));
 }
 
+/// Whether the eclipse feature draws Selune's own crossing (ECLIPSE_BODY 1): her true place says what is covered.
+bool SkyEclipseSelune() { return ECLIPSE > 0.0 && ECLIPSE_BODY > 0.5 && MoonVisible(); }
+
+/// How much of Selune's own crossing the plain sky still draws: all of it, less what the eclipse feature has taken over.
+float SkyEclipsePlain() { return SkyEclipseSelune() ? 1.0 - SkySat(ECLIPSE) : 1.0; }
+
 /// The share of the sun's disc Selune covers right now (the discs' exact overlap): an eclipse dims
 /// the whole sky by it, not just the disc.
 float SkyEclipse()
 {
-    if (!MoonVisible())
+    float plain = SkyEclipsePlain();
+    if (!MoonVisible() || plain <= 0.0)
         return 0.0;
-    return SkyDiscOverlap(acos(clamp(dot(SkySunDir(), SkyMoonDir()), -1.0, 1.0)));
+    return plain * SkyDiscOverlap(acos(clamp(dot(SkySunDir(), SkyMoonDir()), -1.0, 1.0)));
 }
 
 // ---- The eclipse feature (ECLIPSE_*) --------------------------------------------------------------------------------
-// A dark disc slides over the sun from its lower right as ECLIPSE rises and sits centred on it at 1. It is a little
-// larger than the sun, so a total eclipse hides all of it. The sky's light falls with the share it covers: the sun's
+// A dark disc slides over the sun from its lower right as ECLIPSE rises and sits centred on it at 1 -- or, with
+// ECLIPSE_BODY 1, stands wherever Selune does, and ECLIPSE says how strongly the rest comes out. It is ECLIPSE_SIZE of
+// the sun across, a little larger unless a look says otherwise, so a total eclipse hides all of it. The sky's light falls with the share it covers: the sun's
 // irradiance -- what lights the air (cx_se_view), the clouds and the ambient light (cx_se_const) -- loses up to
 // ECLIPSE_DIM_STOPS stops and most of its colour, so the clouds, the fog and the dome all follow from that one place.
-const float ECLIPSE_DISC = 1.03;        // the dark disc's radius over the sun's
 const float ECLIPSE_DIM_STOPS = 6.0;    // stops the sky's light loses at ECLIPSE_DIM 1, at totality
 const float ECLIPSE_GREY = 0.85;        // the share of its colour it loses then
 
@@ -269,15 +276,27 @@ float SkyDiscCover(float sep, float R, float r)
     return clamp((a + b - c) / (SUNM_PI * R * R), 0.0, 1.0);
 }
 
-/// How far the dark disc's centre sits from the sun's, in sun radii: touching at ECLIPSE 0, centred at 1.
-float SkyEclipseSep() { return (1.0 - SkySat(ECLIPSE)) * (1.0 + ECLIPSE_DISC); }
+/// Where the dark disc's centre sits from the sun's on SunAxes, in sun radii: touching at ECLIPSE 0 and centred at 1,
+/// or where Selune herself stands (far off when she is nowhere near).
+vec2 SkyEclipseAt()
+{
+    if (ECLIPSE_BODY < 0.5)
+        return vec2(0.8, -0.6) * ((1.0 - SkySat(ECLIPSE)) * (1.0 + ECLIPSE_SIZE));
+    vec3 S = SkySunDir(), M = SkyMoonDir(), side, up;
+    float c = dot(S, M);
+    if (!MoonVisible() || c < 0.5)
+        return vec2(99.0);
+    SunAxes(S, side, up);
+    return vec2(dot(M, side), dot(M, up)) / (c * tan(SUN_ANG_RADIUS));
+}
 
 /// The share of the sun's disc the dark disc covers.
 float SkySunCover()
 {
     if (ECLIPSE <= 0.0)
         return 0.0;
-    return SkyDiscCover(SkyEclipseSep(), 1.0, ECLIPSE_DISC);
+    float cover = SkyDiscCover(length(SkyEclipseAt()), 1.0, ECLIPSE_SIZE);
+    return ECLIPSE_BODY < 0.5 ? cover : cover * SkySat(ECLIPSE);
 }
 
 /// How dark the eclipse makes the sky, 0..1 of ECLIPSE_DIM_STOPS: the stops the covered share takes from the light, as a
@@ -373,6 +392,15 @@ vec3 SkyAuroraAir(float up, float night)
     return c * (AURORA * AURORA_AIR * share * SkyArtShow(night, AURORA_DAY) * exp(-max(up, 0.0) / 0.25));
 }
 
+/// How far a bright Selune washes the faint night out (MOON_WASH): with her full and well up, all of it.
+float SkyMoonWash()
+{
+    if (MOON_WASH <= 0.0 || !MoonVisible())
+        return 0.0;
+    float lit = SkyMoonLit();
+    return SkySat(MOON_WASH) * lit * lit * smoothstep(-0.03, 0.35, SkyMoonDir().z);
+}
+
 // ---- Things placed by hand (the planets, the great nebulae) ---------------------------------------------------------
 /// The direction at compass bearing `at.x` and height `at.y`, degrees.
 vec3 SkyPlace(vec2 at)
@@ -391,15 +419,18 @@ vec3 SkyAtMidnight(vec3 dir)
 }
 
 /// Two axes square to unit `c`, rolled clockwise by `roll` degrees as seen from inside the sky: `right` to the
-/// viewer's right, `up` toward the zenith.
-void SkyFace(vec3 c, float roll, out vec3 right, out vec3 up)
+/// viewer's right, `up` toward `top`.
+void SkyFaceTo(vec3 c, vec3 top, float roll, out vec3 right, out vec3 up)
 {
-    vec3 r = normalize(cross(c, abs(c.z) < 0.995 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0)));
+    vec3 r = normalize(cross(c, abs(dot(c, top)) < 0.995 ? top : abs(c.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
     vec3 u = cross(r, c);
     float cs = cos(radians(roll)), sn = sin(radians(roll));
     right = r * cs - u * sn;
     up = u * cs + r * sn;
 }
+
+/// The same with `up` toward the zenith.
+void SkyFace(vec3 c, float roll, out vec3 right, out vec3 up) { SkyFaceTo(c, vec3(0.0, 0.0, 1.0), roll, right, up); }
 
 /// The direction through `uv` of the main view: what a texel of an image that covers the view shows.
 vec3 SkyPassDir(vec2 uv)

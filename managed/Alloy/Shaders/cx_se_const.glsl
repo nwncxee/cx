@@ -6,6 +6,7 @@
 //=============================================================================
 #define CX_SE_WRITING_CONST
 #include "cx_se_luts.glsl"
+#include "cx_se_bank.glsl"
 
 layout(local_size_x = 8) in;
 layout(rgba16f) uniform writeonly image2D skyConst;
@@ -71,7 +72,14 @@ vec3 FogColour()
         air += SkyLitAir(FOG_HORIZON_ELEV) * CLOUDS;
     if (AURORA > 0.0)
         air += SkyAuroraAir(FOG_HORIZON_ELEV, SkyStarNight());
-    return Shoulder(air + ApplyColorSpace(NIGHT_GLOW * 0.5) * SkyStarNight());
+    air += ApplyColorSpace(NIGHT_GLOW * 0.5) * SkyStarNight();
+    if (FOGBANK > 0.0)
+    {
+        float r0 = SkyEyeR(), high = SkySunDir().z, k = 1.0 - exp(-SkyBankDepth(FOG_HORIZON_ELEV));
+        vec3 glow = ApplyColorSpace(NIGHT_GLOW * 0.35) * (SkyLuma(ApplyColorSpace(FOGBANK_COL)) * SkyStarNight());
+        air = mix(air, SkyBankLight(Ambient(), SkySunIllum() * SkyLightTrans(r0, high), high, SkyExposure()) + glow, k);
+    }
+    return Shoulder(air);
 }
 
 // A flare comes from the sun's core: a disc whose middle is hidden -- a figure narrower than it standing in front --

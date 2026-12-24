@@ -104,8 +104,9 @@ internal static unsafe class SkyStage
                 && string.Equals(fsRef, g.Progs[i].Fs, StringComparison.OrdinalIgnoreCase))
             {
                 ref Entry hit = ref g.Progs[i];
-                bool deadVs = hit.NatVsLive && !StageResources.Live(hit.NatVs);
-                bool deadFs = hit.NatFsLive && !StageResources.Live(hit.NatFs);
+                // a half put away while the CX sky engine drew comes back; one that failed is hosted plainly
+                bool deadVs = hit.NatVsLive && !StageResources.Revive(hit.NatVs);
+                bool deadFs = hit.NatFsLive && !StageResources.Revive(hit.NatFs);
                 if (deadVs || deadFs) Replant(ref hit, deadVs, deadFs);
                 if (hit.NatVsLive) StageResources.Use(hit.NatVs);
                 if (hit.NatFsLive) StageResources.Use(hit.NatFs);

@@ -12,15 +12,22 @@ use alloc::vec::Vec;
 use super::looks::{LookSet, count_fits, outside, packed_defaults, takes, to_f32, valid_id, writable};
 use super::schema_gen::{FIELDS, SKY_FLOATS, off};
 use super::lightning::{self, Live, REQUEST_FRESH_SECONDS, StrikeRequest, WANT_ANY, WANT_BOLT, WANT_SHEET};
-use super::{Blend, Group, field};
+use super::{Blend, Field, Group, field};
 use crate::alloy::pass::env::types::pow_f32;
 use crate::math::{asin_f32, atan2_f32, sin_f64, sqrt_f64};
 use crate::nui::cx_windows::{JsonKind, JsonNode, parse_json};
 
 mod direct;
+mod drift;
+mod over;
 mod pace;
+mod strays;
 pub use direct::DirectSky;
 use direct::Direct;
+use drift::{Shower, Wind};
+pub use over::MAX_OVERLAYS;
+use over::{Fading, Given, Overlay};
+use pace::Paces;
 
 /// The most profiles a session holds at once.
 pub const MAX_PROFILES: usize = 16;
@@ -33,8 +40,21 @@ const TAU: f64 = core::f64::consts::TAU;
 const FLASH_SECONDS: f64 = 0.5;
 /// The display gamma a colour blend decodes and re-encodes at, as the shader's `ApplyColorSpace` does.
 const GAMMA: f32 = 2.2;
-/// No cloud, no storm, a neutral tint: cover, storm, r, g, b.
-const CALM: [f32; 5] = [0.0, 0.0, 1.0, 1.0, 1.0];
+/// No cloud, no storm, nothing falling, a neutral tint: cover, storm, rain, snow, dust, r, g, b.
+const CALM: Wx = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+/// The weather at one moment: cover, storm, rain, snow, dust, then the tint.
+type Wx = [f32; 8];
+/// Where the tint stands in it.
+const TINT: core::ops::Range<usize> = 5..8;
+/// The first of it are what the area's own weather says while no line does: cover, storm, rain, snow.
+const FROM_AREA: usize = 4;
+/// Two clocks this near (s) are one: a line sent again does not nudge the sky's clock by its time on the wire.
+const SAME_CLOCK: f64 = 0.5;
+/// The fastest wind a line may give (m/s), the furthest way (km: past it a float loses the metres) and the most meteors
+/// a minute.
+const MAX_WIND: f64 = 120.0;
+const MAX_WAY: f64 = 4096.0;
+const MAX_METEORS: f64 = 240.0;
 /// The hour the built-in sky is at its noon, and the hour the engine's clock holds until `sky.clock` says otherwise.
 const NOON: f64 = 12.0;
 /// The built-in sky's turn: a full turn per 24 game hours.
@@ -77,16 +97,19 @@ const LAYERS: [(usize, Group); 5] = [
 
 type V3 = [f64; 3];
 
+#[derive(Clone)]
 struct Profile {
     id: String,
     vals: Vec<f32>,
 }
 
 /// `sky.blend`: which two profiles draw, and how far from the first to the second.
+#[derive(Clone)]
 struct Drawn {
     a: String,
     b: String,
     w: f32,
+    fading: Option<Fading>,
 }
 
 /// `sky.clock`, anchored to the monotonic second it arrived: hours(now) = hour + rate * (now - arrival).
@@ -170,22 +193,22 @@ struct Stars {
     spin: Spin,
 }
 
-/// `sky.weather`: cover, storm and tint eased from `from` to `to` over `fade` seconds from `start`.
+/// `sky.weather`: cover, storm, what falls and the tint, eased from `from` to `to` over `fade` seconds from `start`.
 #[derive(Copy, Clone)]
 struct Weather {
-    from: [f32; 5],
-    to: [f32; 5],
+    from: Wx,
+    to: Wx,
     start: f64,
     fade: f64,
-    /// Which of cover and storm a line named: the rest come from the area's weather.
-    set: [bool; 2],
+    /// Which of cover, storm, rain and snow a line named: the rest come from the area's weather.
+    set: [bool; FROM_AREA],
 }
 
 impl Weather {
-    const CALM: Weather = Weather { from: CALM, to: CALM, start: 0.0, fade: 0.0, set: [false; 2] };
+    const CALM: Weather = Weather { from: CALM, to: CALM, start: 0.0, fade: 0.0, set: [false; FROM_AREA] };
 
     #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn now(&self, now: f64) -> [f32; 5] {
+    fn now(&self, now: f64) -> Wx {
         if self.fade <= 0.0 || now >= self.start + self.fade {
             return self.to;
         }
@@ -194,7 +217,7 @@ impl Weather {
         }
         let t = ((now - self.start) / self.fade) as f32;
         let s = t * t * (3.0 - 2.0 * t);
-        let mut out = [0.0f32; 5];
+        let mut out = CALM;
         for (i, o) in out.iter_mut().enumerate() {
             *o = self.from[i] + (self.to[i] - self.from[i]) * s;
         }
@@ -239,6 +262,21 @@ struct Comet {
     seconds: f64,
 }
 
+/// `sky.tears`: whether they are out, their scatter, how far they trail Selune along her path (degrees; before her when
+/// negative), how far apart they lie and how brightly they shine, the last two over what the look says.
+#[derive(Copy, Clone)]
+struct Tears {
+    on: bool,
+    seed: f32,
+    trail: f64,
+    spread: f32,
+    light: f32,
+}
+
+impl Tears {
+    const OUT: Tears = Tears { on: true, seed: 0.0, trail: 0.0, spread: 1.0, light: 1.0 };
+}
+
 /// `sky.scene`: the simple key's fields, each overriding the fine line it names while the scene line is held. The
 /// degrees are kept for `/sky`; the bodies are resolved once, when the line arrives.
 #[derive(Copy, Clone, Default)]
@@ -265,6 +303,14 @@ pub struct SkyEngine {
     looks: Arc<LookSet>,
     profiles: Vec<Profile>,
     drawn: Option<Drawn>,
+    /// `sky.over.<id>`, in the order they are laid.
+    over: Vec<Overlay>,
+    /// `sky.wind`.
+    wind: Option<Wind>,
+    /// `sky.meteors`.
+    meteors: Option<Shower>,
+    /// What the server's clock (`sky.clock`'s `seconds`) is ahead of this machine's, s.
+    ahead: f64,
     /// `sky.look`: the look's id. While held it draws instead of `sky.blend`; an id the looks lost since (a reload
     /// of the file) draws the defaults.
     look: Option<String>,
@@ -276,12 +322,14 @@ pub struct SkyEngine {
     flash: Option<Flash>,
     /// The storm's state that is not a line (lightning.rs).
     pub(super) live: Live,
-    /// `sky.tears`: on, and the seed. None draws them, seed 0.
-    tears: Option<(bool, f32)>,
+    /// `sky.tears`. None draws them round Selune, seed 0.
+    tears: Option<Tears>,
     comet: Option<Comet>,
     scene: Scene,
     /// Photo mode's animation: what it draws in place of the lines, and the sky's clock while it runs it.
     direct: Direct,
+    /// How far each drifting pattern the lines draw has come, so a blend that changes its speed does not sweep it along.
+    paces: Paces,
 }
 
 impl Default for SkyEngine {
@@ -307,6 +355,10 @@ impl SkyEngine {
             looks,
             profiles: Vec::new(),
             drawn: None,
+            over: Vec::new(),
+            wind: None,
+            meteors: None,
+            ahead: 0.0,
             look: None,
             clock: Clock::NOON,
             sun: None,
@@ -319,6 +371,59 @@ impl SkyEngine {
             comet: None,
             scene: Scene::default(),
             direct: Direct::default(),
+            paces: Paces::default(),
+        }
+    }
+
+    /// An engine of its own that holds what this one's lines say and has come to: every ease, the server's clock, the
+    /// storm. Photo mode's animation and the ways the patterns have come stay with this one.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn twin(&self) -> Self {
+        Self {
+            driver: self.driver,
+            defaults: self.defaults.clone(),
+            looks: self.looks.clone(),
+            profiles: self.profiles.clone(),
+            drawn: self.drawn.clone(),
+            over: self.over.clone(),
+            wind: self.wind,
+            meteors: self.meteors,
+            ahead: self.ahead,
+            look: self.look.clone(),
+            clock: self.clock,
+            sun: self.sun,
+            moon: self.moon,
+            stars: self.stars,
+            weather: self.weather,
+            flash: self.flash,
+            live: self.live,
+            tears: self.tears,
+            comet: self.comet,
+            scene: self.scene,
+            direct: Direct::default(),
+            paces: Paces::default(),
+        }
+    }
+
+    /// Let go of what chooses the drawn profiles and of what lies over them.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn forget_drawn(&mut self) {
+        self.look = None;
+        self.drawn = None;
+        self.over.clear();
+    }
+
+    /// Let go of `key` (lowercased) alone. The server's seconds stay: they are not the hour a `sky.clock` line sets.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn forget(&mut self, key: &str) {
+        if let Some(id) = key.strip_prefix("sky.profile.") {
+            self.profiles.retain(|p| p.id != id);
+        } else if let Some(id) = key.strip_prefix("sky.over.") {
+            self.over.retain(|o| o.id != id);
+        } else if key == "sky.clock" {
+            self.clock = Clock::NOON;
+        } else {
+            self.release(key);
         }
     }
 
@@ -366,11 +471,19 @@ impl SkyEngine {
         if hit("sky.blend") {
             self.drawn = None;
         }
+        self.over.retain(|o| !key_starts(&["sky.over.", &o.id], prefix));
+        if hit("sky.wind") {
+            self.wind = None;
+        }
+        if hit("sky.meteors") {
+            self.meteors = None;
+        }
         if hit("sky.look") {
             self.look = None;
         }
         if hit("sky.clock") {
             self.clock = Clock::NOON;
+            self.ahead = 0.0;
         }
         if hit("sky.sun") {
             self.sun = None;
@@ -412,6 +525,9 @@ impl SkyEngine {
         if let Some(id) = rest.strip_prefix("profile.") {
             return self.apply_profile(key, id, value);
         }
+        if let Some(id) = rest.strip_prefix("over.") {
+            return self.apply_over(key, id, value, now);
+        }
         if !matches!(
             rest,
             "driver"
@@ -426,6 +542,8 @@ impl SkyEngine {
                 | "tears"
                 | "comet"
                 | "scene"
+                | "wind"
+                | "meteors"
         ) {
             return Err(format!("unknown key {key}"));
         }
@@ -459,14 +577,16 @@ impl SkyEngine {
         };
         let o = Obj { key, src: value, entries };
         o.check_fields(match rest {
-            "blend" => &["a", "b", "w"],
-            "clock" => &["hour", "rate"],
+            "blend" => &["a", "b", "w", "fade"],
+            "clock" => &["hour", "rate", "seconds"],
             "sun" => &["dir", "axis", "rate", "at"],
             "moon" => &["dir", "axis", "rate", "at", "phase"],
             "stars" => &["axis", "angle", "rate", "at"],
-            "weather" => &["cover", "storm", "tint", "fade"],
+            "weather" => &["cover", "storm", "rain", "snow", "dust", "tint", "fade"],
             "flash" => &["power", "azimuth", "seconds", "kind", "thunder", "hold", "seed"],
-            "tears" => &["on", "seed"],
+            "tears" => &["on", "seed", "trail", "spread", "light"],
+            "wind" => &["from", "speed", "way", "was", "fade"],
+            "meteors" => &["rate", "radiant", "light", "seed", "count", "fade"],
             "scene" => &["sun", "moon", "phase", "stars", "cover", "storm", "tint"],
             _ => &["seed", "brightness", "start", "seconds"],
         })?;
@@ -476,11 +596,24 @@ impl SkyEngine {
                 let a = o.id("a")?.ok_or_else(|| format!("{key}: a is missing"))?;
                 let b = o.id("b")?.unwrap_or_else(|| a.clone());
                 let w = o.num_in("w", 0.0, 1.0)?.unwrap_or(0.0) as f32;
-                self.drawn = Some(Drawn { a, b, w });
+                let fade = o.num_at_least("fade", 0.0)?.unwrap_or(0.0);
+                let fading = (fade > 0.0).then(|| {
+                    let mut from = self.defaults.clone();
+                    self.mix(now, &mut from);
+                    Fading { from, start: now, fade }
+                });
+                self.drawn = Some(Drawn { a, b, w, fading });
             }
             "clock" => {
                 let hour = o.num("hour")?.ok_or_else(|| format!("{key}: hour is missing"))?;
                 let rate = o.num("rate")?.unwrap_or(0.0);
+                if let Some(s) = o.num_at_least("seconds", 0.0)? {
+                    let ahead = wrap(s - now, DAY_SECONDS);
+                    let off = (ahead - self.ahead).abs();
+                    if off.min(DAY_SECONDS - off) > SAME_CLOCK {
+                        self.ahead = ahead;
+                    }
+                }
                 self.clock = Clock { hour, rate, arrival: now };
             }
             "sun" => self.sun = Some(o.body(hours, SUN_PATH)?),
@@ -503,8 +636,16 @@ impl SkyEngine {
                     to[1] = s as f32;
                     set[1] = true;
                 }
+                for (i, name) in [(2, "rain"), (3, "snow"), (4, "dust")] {
+                    if let Some(v) = o.num_in(name, 0.0, 1.0)? {
+                        to[i] = v as f32;
+                        if let Some(s) = set.get_mut(i) {
+                            *s = true;
+                        }
+                    }
+                }
                 if let Some(t) = o.tint()? {
-                    to[2..5].copy_from_slice(&t);
+                    to[TINT].copy_from_slice(&t);
                 }
                 let fade = o.num_at_least("fade", 0.0)?.unwrap_or(0.0);
                 let from = self.weather_now(now);
@@ -554,7 +695,47 @@ impl SkyEngine {
             "tears" => {
                 let on = o.flag("on")?.unwrap_or(true);
                 let seed = finite_f32(key, "seed", Some(o.num("seed")?.unwrap_or(0.0)))?;
-                self.tears = Some((on, seed));
+                let trail = o.num_in("trail", -180.0, 180.0)?.unwrap_or(0.0);
+                let spread = o.num_in("spread", 0.1, 12.0)?.unwrap_or(1.0) as f32;
+                let light = o.num_in("light", 0.0, 4.0)?.unwrap_or(1.0) as f32;
+                self.tears = Some(Tears { on, seed, trail, spread, light });
+            }
+            "wind" => {
+                let from = o.num("from")?.ok_or_else(|| format!("{key}: from is missing"))?;
+                let speed = o.num_in("speed", 0.0, MAX_WIND)?.ok_or_else(|| format!("{key}: speed is missing"))?;
+                let blow = |from: f64, speed: f64| [wrap(from + 180.0, 360.0), speed / 1000.0];
+                let was = match o.pair("was")? {
+                    Some([_, s]) if !(0.0..=MAX_WIND).contains(&s) => {
+                        return Err(format!("{key}: was speed {s} is outside 0..{MAX_WIND}"));
+                    }
+                    w => w.map(|[f, s]| blow(f, s)),
+                };
+                let way = o.num_in("way", -MAX_WAY, MAX_WAY)?;
+                let fade = o.num_at_least("fade", 0.0)?.unwrap_or(0.0);
+                let at = self.sky_now(now);
+                self.wind = Some(Wind::new(blow(from, speed), was, way, fade, self.wind.as_ref(), at));
+            }
+            "meteors" => {
+                let rate = o.num_in("rate", 0.0, MAX_METEORS)?.ok_or_else(|| format!("{key}: rate is missing"))? / 60.0;
+                let light = o.num_in("light", 0.0, 4.0)?.unwrap_or(1.0) as f32;
+                let seed = finite_f32(key, "seed", Some(o.num("seed")?.unwrap_or(0.0)))?;
+                let radiant = o.unit("radiant")?;
+                let count = o.num_at_least("count", 0.0)?;
+                let fade = o.num_at_least("fade", 0.0)?.unwrap_or(0.0);
+                let at = self.sky_now(now);
+                let old = self.meteors;
+                // a shower no line counted yet has fallen at this rate since the sky's clock began, on every client
+                let count = count.or(old.map(|m| m.count(at))).unwrap_or_else(|| rate * wrap(at + self.ahead, DAY_SECONDS));
+                self.meteors = Some(Shower {
+                    was: old.map_or(if fade > 0.0 { 0.0 } else { rate }, |m| m.rate(at)),
+                    to: rate,
+                    start: at,
+                    fade,
+                    count,
+                    light: [old.map_or(light, |m| m.light(at)), light],
+                    radiant,
+                    seed,
+                });
             }
             _ => {
                 let seed = o.num("seed")?.ok_or_else(|| format!("{key}: seed is missing"))?;
@@ -586,38 +767,72 @@ impl SkyEngine {
         let JsonKind::Obj(entries) = &root.kind else {
             return Err(format!("{key}: not a JSON object"));
         };
-        Obj { key, src: value, entries }.check_duplicates()?;
+        let o = Obj { key, src: value, entries };
+        o.check_duplicates()?;
         let mut vals = self.defaults.clone();
         for (name, node) in entries {
-            let Some(f) = field(name) else {
-                return Err(format!("{key}: unknown field {name}"));
-            };
-            if !writable(f) {
-                return Err(format!("{key}: {name} is the engine's to write"));
-            }
-            let slot = &mut vals[f.offset..f.offset + f.width];
-            // a scalar is a bare number, a vector or an array a JSON array; the count rule is a look cell's too
-            let set = match &node.kind {
-                JsonKind::Num if f.width == 1 && !f.array => {
-                    slot[0] = finite_f32(key, name, number(node, value))?;
-                    1
-                }
-                JsonKind::Arr(items) if (f.array || f.width > 1) && count_fits(f, items.len()) => {
-                    for (s, n) in slot.iter_mut().zip(items) {
-                        *s = finite_f32(key, name, number(n, value))?;
-                    }
-                    items.len()
-                }
-                _ => return Err(format!("{key}: {name} {}", takes(f))),
-            };
-            if let (Some(v), Some((lo, hi))) = (outside(f, &slot[..set]), f.range) {
-                return Err(format!("{key}: {name} {v} is outside {lo}..{hi}"));
-            }
+            let f = o.settable(name)?;
+            o.values(name, node, f, &mut vals[f.offset..f.offset + f.width])?;
         }
         match at {
             Some(i) => self.profiles[i].vals = vals,
             None => self.profiles.push(Profile { id: String::from(id), vals }),
         }
+        Ok(())
+    }
+
+    /// `sky.over.<id>`: `{"fields":{...},"weight":0..1,"fade":s,"order":n,"ease":"smooth"|"linear"}`.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn apply_over(&mut self, key: &str, id: &str, value: &str, now: f64) -> Result<(), String> {
+        if !valid_id(id) {
+            return Err(format!("{key}: overlay id must be 1..{MAX_PROFILE_ID} of a-z, 0-9 and _"));
+        }
+        if value.is_empty() {
+            self.over.retain(|o| o.id != id);
+            return Ok(());
+        }
+        let at = self.over.iter().position(|o| o.id == id);
+        if at.is_none() && self.over.len() >= MAX_OVERLAYS {
+            return Err(format!("{key}: {MAX_OVERLAYS} overlays are held already"));
+        }
+        let root = parse_json(value).map_err(|_| format!("{key}: not valid JSON"))?;
+        let JsonKind::Obj(entries) = &root.kind else {
+            return Err(format!("{key}: not a JSON object"));
+        };
+        let o = Obj { key, src: value, entries };
+        o.check_fields(&["fields", "weight", "fade", "order", "ease"])?;
+        let weight = o.num_in("weight", 0.0, 1.0)?.unwrap_or(1.0) as f32;
+        let fade = o.num_at_least("fade", 0.0)?.unwrap_or(0.0);
+        let order = o.num("order")?.unwrap_or(0.0);
+        let linear = match o.get("ease").map(|n| &n.kind) {
+            None => false,
+            Some(JsonKind::Str(s)) if s == "smooth" => false,
+            Some(JsonKind::Str(s)) if s == "linear" => true,
+            Some(_) => return Err(format!("{key}: ease is not smooth or linear")),
+        };
+        let mut given = Vec::new();
+        if let Some(n) = o.get("fields") {
+            let JsonKind::Obj(fields) = &n.kind else {
+                return Err(format!("{key}: fields is not a JSON object"));
+            };
+            let of = Obj { key, src: value, entries: fields };
+            of.check_duplicates()?;
+            for (name, node) in fields {
+                let f = of.settable(name)?;
+                let mut vals = f.defaults.to_vec();
+                of.values(name, node, f, &mut vals)?;
+                let Some(field) = FIELDS.iter().position(|x| core::ptr::eq(x, f)) else {
+                    continue;
+                };
+                given.push(Given { field, vals });
+            }
+        }
+        let was = at.map(|i| self.over.remove(i));
+        let next = Overlay::new(String::from(id), given, weight, order, fade, linear, was.as_ref(), now);
+        // where it stood, unless its order changed; a new one after the others of its order
+        let stays = was.as_ref().filter(|w| w.order == order).and(at);
+        let i = stays.unwrap_or_else(|| self.over.iter().position(|x| x.order > order).unwrap_or(self.over.len()));
+        self.over.insert(i, next);
         Ok(())
     }
 
@@ -665,46 +880,51 @@ impl SkyEngine {
         // the defaults first, so the padding lanes no field owns are written too
         out.copy_from_slice(&self.defaults);
         let now = if now.is_finite() { now } else { 0.0 };
-        let (pa, pb, w) = self.drawn();
-        let a: &[f32] = pa.unwrap_or(&self.defaults[..]);
-        let b: &[f32] = pb.unwrap_or(&self.defaults[..]);
-        let same = core::ptr::eq(a, b);
-        // Each layer's weight: a layer both profiles have (or both lack) blends by the profile
-        // weight; a layer only one has takes the second profile's switch, so its values come whole from the one
-        // that has it while the switch itself fades by the weight.
-        let mut layer = [w; 5];
-        if !same {
-            for (lw, (sw, _)) in layer.iter_mut().zip(LAYERS.iter()) {
-                if a[*sw] != b[*sw] {
-                    *lw = b[*sw];
-                }
+        self.mix(now, out);
+        if !self.direct.on() {
+            for o in self.over.iter() {
+                o.lay(now, out);
             }
-        }
-        for f in FIELDS.iter() {
-            let r = f.offset..f.offset + f.width;
-            let wt = match f.group {
-                Group::State => continue,
-                Group::Global
-                | Group::Atmosphere
-                | Group::Veins
-                | Group::Tears
-                | Group::Motes
-                | Group::Nebula
-                | Group::Aurora
-                | Group::Eclipse
-                | Group::Shafts
-                | Group::Lightning => w,
-                // a body only one profile has keeps that one's place, size and colours while its amount fades
-                Group::Nebulae | Group::Suns | Group::Moons | Group::Planets => match f.amount {
-                    Some(i) if i != f.offset && (a[i] > 0.0) != (b[i] > 0.0) => f32::from(b[i] > 0.0),
-                    _ => w,
-                },
-                g => LAYERS.iter().zip(layer.iter()).find(|((_, lg), _)| *lg == g).map_or(w, |(_, lw)| *lw),
-            };
-            blend_field(f.blend, same, wt, &a[r.clone()], &b[r.clone()], &mut out[r]);
         }
         self.pack_state(now, out);
         true
+    }
+
+    /// [`SkyEngine::pack`] with every fade of the profiles and overlays run to its end: what the lines ask for, not how
+    /// far it has got.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn pack_settled(&self, out: &mut [f32]) -> bool {
+        if out.len() < SKY_FLOATS {
+            return false;
+        }
+        let out = &mut out[..SKY_FLOATS];
+        out.copy_from_slice(&self.defaults);
+        self.mix(f64::MAX, out);
+        for o in self.over.iter() {
+            o.lay(f64::MAX, out);
+        }
+        self.pack_state(0.0, out);
+        true
+    }
+
+    /// The two drawn profiles blended into `out`, which holds the defaults, and `sky.blend`'s fade from the sky before.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn mix(&self, now: f64, out: &mut [f32]) {
+        let (pa, pb, w) = self.drawn();
+        let a: &[f32] = pa.unwrap_or(&self.defaults[..]);
+        let b: &[f32] = pb.unwrap_or(&self.defaults[..]);
+        blend_profiles(a, b, w, out);
+        if self.look.is_some() || self.direct.on() {
+            return;
+        }
+        if let Some(f) = self.drawn.as_ref().and_then(|d| d.fading.as_ref()) {
+            let k = over::eased(now, f.start, f.fade, false);
+            if k < 1.0 {
+                let mut new = [0.0f32; SKY_FLOATS];
+                new.copy_from_slice(out);
+                blend_profiles(&f.from, &new, k, out);
+            }
+        }
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -730,7 +950,7 @@ impl SkyEngine {
         let wx = self.weather_under(sc, now);
         out[off::SKY_COVER] = wx[0];
         out[off::SKY_STORM] = wx[1];
-        out[off::SKY_CLOUD_TINT..off::SKY_CLOUD_TINT + 3].copy_from_slice(&wx[2..5]);
+        out[off::SKY_CLOUD_TINT..off::SKY_CLOUD_TINT + 3].copy_from_slice(&wx[TINT]);
         // the storm system's live strike; else a sky.flash no storm system took, on its own envelope
         if let Some(f) = self.live.fed(now) {
             lightning::put_strike(out, &f);
@@ -751,11 +971,127 @@ impl SkyEngine {
                 c.brightness,
             ]);
         }
-        let (on, seed) = self.direct.tears().or(self.tears).unwrap_or((true, 0.0));
+        let tears = self.tears.unwrap_or(Tears::OUT);
+        let (on, seed) = self.direct.tears().unwrap_or((tears.on, tears.seed));
         out[off::SKY_TEARS..off::SKY_TEARS + 2].copy_from_slice(&[if on { 1.0 } else { 0.0 }, seed]);
-        out[off::SKY_TIME] = self.direct.time().unwrap_or_else(|| wrap(now, DAY_SECONDS)) as f32;
+        out[off::SKY_TEARS_LIGHT] = tears.light;
+        // they trail her on the path she takes across the sky: a turn back along it
+        let place = if tears.trail == 0.0 { [0.0; 3] } else { rotate(moon, line.body.spin.axis, -tears.trail * DEG) };
+        put3(out, off::SKY_TEARS_PLACE, place);
+        out[off::SKY_TEARS_PLACE + 3] = tears.spread;
+        let at = self.sky_now(now);
+        if let Some(m) = &self.meteors {
+            m.put(at, out);
+        }
+        out[off::SKY_TIME] = self.seconds(now) as f32;
         out[off::SKY_LAPSE..off::SKY_LAPSE + 2].copy_from_slice(&self.direct.lapse());
         out[off::SKY_CLOUD_QUALITY] = self.live.cloud_quality();
+        out[off::SKY_PRECIP..off::SKY_PRECIP + 3].copy_from_slice(&wx[2..5]);
+        let rates = pace::Rates { wind: self.direct.wind_true(), ..pace::Rates::of(out) };
+        self.put_drift(at, &rates, out);
+        put_spans(out);
+        strays::put(out);
+    }
+
+    /// Where the clouds lie: by `sky.wind`, else by the look's own wind as `rates` and the block's speeds say it.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn put_drift(&self, at: f64, rates: &pace::Rates, out: &mut [f32]) {
+        let t = out[off::SKY_TIME];
+        let lie = match &self.wind {
+            Some(w) => drift::laid(&w.at(at), rates.boil),
+            None => {
+                let gone = out[off::CLOUD_WIND_KMS] * t;
+                let field = [out[off::CLOUD_WIND_DIR] * gone, out[off::CLOUD_WIND_DIR + 1] * gone];
+                let [x, y, kms] = rates.wind.unwrap_or(rates.blow);
+                drift::still([x, y], kms, rates.boil, field)
+            }
+        };
+        drift::put(out, &lie, out[off::CLOUD_BOIL_KMS] * t);
+        if out[off::SKY_PRECIP..off::SKY_PRECIP + 3].iter().any(|v| *v > 0.0) {
+            out[off::SKY_PRECIP + 3] = drift::slant(out);
+        }
+    }
+
+    /// [`SkyEngine::pack`] for the frame drawn at `now`, the frame after the last: a drifting pattern whose speed the
+    /// lines change goes on from where it had got to.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn pack_frame(&mut self, now: f64, out: &mut [f32]) -> bool {
+        if !self.pack(now, out) {
+            return false;
+        }
+        if self.direct.on() {
+            self.paces.reset();
+            return true;
+        }
+        let mut paces = core::mem::take(&mut self.paces);
+        self.carry(now, &mut paces, out);
+        self.paces = paces;
+        true
+    }
+
+    /// The sky as the frame at `now` shows it, drift and all, for whoever asks between frames.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn pack_shown(&self, now: f64, out: &mut [f32]) -> bool {
+        if !self.pack(now, out) {
+            return false;
+        }
+        if !self.direct.on() {
+            self.carry(now, &mut self.paces.clone(), out);
+        }
+        true
+    }
+
+    /// Bring `paces` on to `now` and write the way each pattern has come over the packed block's speeds.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn carry(&self, now: f64, paces: &mut Paces, out: &mut [f32]) {
+        let now = if now.is_finite() { now } else { 0.0 };
+        let rates = pace::Rates::of(out);
+        paces.take(out);
+        paces.run(out, self.seconds(now));
+        self.put_drift(self.sky_now(now), &rates, out);
+    }
+
+    /// The sky's clock at `now`, s: the animation's while it runs one, else this machine's or the server's.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn seconds(&self, now: f64) -> f64 {
+        self.direct.time().unwrap_or_else(|| wrap(now + self.ahead, DAY_SECONDS))
+    }
+
+    /// `now` as the sky's own clock counts it: later or earlier than the machine's by what an animation has run on or
+    /// held back.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn sky_now(&self, now: f64) -> f64 {
+        match self.direct.time() {
+            Some(t) => now - (wrap(now + self.ahead - t + 0.5 * DAY_SECONDS, DAY_SECONDS) - 0.5 * DAY_SECONDS),
+            None => now,
+        }
+    }
+
+    /// Take over from the engine a rebuild replaces what its lines alone do not say: every ease the same line began
+    /// goes on from where it was.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn keep_eases(&mut self, old: &mut SkyEngine) {
+        for o in self.over.iter_mut() {
+            if let Some(i) = old.over.iter().position(|p| p.id == o.id && p.start == o.start) {
+                core::mem::swap(o, &mut old.over[i]);
+            }
+        }
+        if let (Some(d), Some(p)) = (&mut self.drawn, &mut old.drawn)
+            && let (Some(f), Some(g)) = (&mut d.fading, &mut p.fading)
+            && f.start == g.start
+        {
+            core::mem::swap(f, g);
+        }
+        if self.weather.start == old.weather.start {
+            self.weather = old.weather;
+        }
+        if self.wind.map(|w| w.start) == old.wind.map(|w| w.start) {
+            self.wind = old.wind;
+        }
+        if self.meteors.map(|m| m.start) == old.meteors.map(|m| m.start) {
+            self.meteors = old.meteors;
+        }
+        self.paces = core::mem::take(&mut old.paces);
     }
 
     /// One line for `/sky` and the logs: the driver, the profiles drawn, the clock and the live state at `now`.
@@ -795,9 +1131,23 @@ impl SkyEngine {
         };
         let tears = match self.tears {
             None => String::from("on seed 0 (default)"),
-            Some((true, seed)) => format!("on seed {seed}"),
-            Some((false, _)) => String::from("off"),
+            Some(t) if !t.on => String::from("off"),
+            Some(t) if t.trail != 0.0 => format!("on seed {} trailing {}", t.seed, t.trail),
+            Some(t) => format!("on seed {}", t.seed),
         };
+        let mut over = String::new();
+        for o in self.over.iter() {
+            over.push_str(&format!(" {} ({} fields, {:.2})", o.id, o.fields(), o.weight(now)));
+        }
+        if over.is_empty() {
+            over.push_str(" none");
+        }
+        let at = self.sky_now(now);
+        let wind = match self.wind.as_ref().map(|w| w.at(at)) {
+            None => String::from("the look's"),
+            Some(b) => format!("from {:.0} at {:.1} m/s, {:.1} km on", wrap(b.toward + 180.0, 360.0), b.kms * 1000.0, b.way),
+        };
+        let meteors = self.meteors.as_ref().map_or(String::from("none"), |m| format!("{:.1} a minute", m.rate(at) * 60.0));
         let sc = &self.scene;
         let mut scene = String::new();
         if let Some(([az, el], _)) = sc.sun {
@@ -832,7 +1182,7 @@ impl SkyEngine {
             Some(_) => "idle",
         };
         format!(
-            "driver {}; {} profile(s); drawn {drawn}; looks {}; clock {:.2}h x{}; sun {}; moon {moon}; stars {}; cover {:.2} storm {:.2}; tears {}; comet {comet}; scene{scene}",
+            "driver {}; {} profile(s); drawn {drawn}; looks {}; clock {:.2}h x{}; sun {}; moon {moon}; stars {}; cover {:.2} storm {:.2} rain {:.2} snow {:.2} dust {:.2}; wind {wind}; tears {}; comet {comet}; meteors {meteors}; over{over}; scene{scene}",
             if self.driver { "server" } else { "none" },
             self.profiles.len(),
             self.looks.summary(),
@@ -842,16 +1192,19 @@ impl SkyEngine {
             if self.stars.is_some() { "set" } else { "default" },
             wx[0],
             wx[1],
+            wx[2],
+            wx[3],
+            wx[4],
             tears,
         )
     }
 
     /// `sky.weather` now, the fields no line named taken from the area's weather.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn weather_now(&self, now: f64) -> [f32; 5] {
+    fn weather_now(&self, now: f64) -> Wx {
         let mut wx = self.weather.now(now);
         let area = self.live.area(now);
-        for i in 0..2 {
+        for i in 0..FROM_AREA {
             if !self.weather.set[i] {
                 wx[i] = area[i];
             }
@@ -861,7 +1214,7 @@ impl SkyEngine {
 
     /// Cover, storm and tint under scene `sc`: its field, else the `sky.weather` line's, else the area's weather.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn weather_under(&self, sc: &Scene, now: f64) -> [f32; 5] {
+    fn weather_under(&self, sc: &Scene, now: f64) -> Wx {
         let mut wx = self.weather_now(now);
         if let Some(c) = sc.cover {
             wx[0] = c;
@@ -870,7 +1223,7 @@ impl SkyEngine {
             wx[1] = s;
         }
         if let Some(t) = sc.tint {
-            wx[2..5].copy_from_slice(&t);
+            wx[TINT].copy_from_slice(&t);
         }
         wx
     }
@@ -922,7 +1275,7 @@ impl SkyEngine {
         let stars = self.stars.unwrap_or(STAR_PATH);
         let turn = sc.stars.unwrap_or((stars.angle + stars.spin.angle(hours)) / DEG);
         let wx = self.weather_under(sc, now);
-        let (tears, seed) = self.tears.unwrap_or((true, 0.0));
+        let Tears { on: tears, seed, .. } = self.tears.unwrap_or(Tears::OUT);
         SceneNow {
             hour: wrap(hours, 24.0) as f32,
             sun: place(sc.sun, self.sun.unwrap_or(SUN_PATH)),
@@ -931,17 +1284,125 @@ impl SkyEngine {
             stars: wrap(turn, 360.0) as f32,
             cover: wx[0],
             storm: wx[1],
-            tint: [wx[2], wx[3], wx[4]],
+            tint: [wx[5], wx[6], wx[7]],
             tears,
             seed,
         }
     }
 }
 
+/// How far past its outermost star a constellation still draws, rad: the star's own glow.
+const FIGURE_EDGE: f64 = 0.03;
+
+/// Where each constellation's stars and lines begin and end in the drawn profile's lists, and how far it reaches from
+/// its centre (never under `CONST_REACH`), so a pixel near one figure reads no other's.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn put_spans(out: &mut [f32]) {
+    const FIGURES: usize = 32;
+    let cos_f64 = |a: f64| sin_f64(a + core::f64::consts::FRAC_PI_2);
+    let span = |spans: &mut [f32; 2 * FIGURES], fig: f32, i: usize| {
+        let f = (fig + 0.5) as usize;
+        if f < FIGURES {
+            let s = &mut spans[2 * f..2 * f + 2];
+            s[0] = if s[1] == 0.0 { i as f32 } else { s[0] };
+            s[1] = (i + 1) as f32;
+        }
+    };
+    let (mut stars, mut lines) = ([0.0f32; 2 * FIGURES], [0.0f32; 2 * FIGURES]);
+    let mut near = [0.0f32; FIGURES];
+    let n = (out[off::SKY_CONST_COUNT] as usize).min(192);
+    for i in 0..n {
+        let star = &out[off::SKY_CONST_STARS + 3 * i..off::SKY_CONST_STARS + 3 * i + 3];
+        span(&mut stars, star[2], i);
+        let f = (star[2] + 0.5) as usize;
+        if f < FIGURES {
+            // the star as SkyConstStarDir lays it on the tangent plane at the figure's centre
+            let tan = |a: f32, c: f32| {
+                let t = ((a - c) as f64 * (core::f64::consts::PI / 5.0)).clamp(-1.4, 1.4);
+                sin_f64(t) / cos_f64(t)
+            };
+            let ctr = off::SKY_CONST_CENTRES + 2 * f;
+            let (x, y) = (tan(star[0], out[ctr]), tan(star[1], out[ctr + 1]));
+            // the cosine of the star's angle from the centre, and of a little more
+            let c = 1.0 / sqrt_f64(1.0 + x * x + y * y);
+            let s = sqrt_f64((1.0 - c * c).max(0.0));
+            let least = if near[f] == 0.0 { out[off::CONST_REACH] } else { near[f] };
+            near[f] = least.min((c * cos_f64(FIGURE_EDGE) - s * sin_f64(FIGURE_EDGE)) as f32);
+        }
+    }
+    for i in 0..(out[off::SKY_CONST_LINE_COUNT] as usize).min(240) {
+        let a = (out[off::SKY_CONST_LINES + 2 * i] + 0.5) as usize;
+        if a < n {
+            span(&mut lines, out[off::SKY_CONST_STARS + 3 * a + 2], i);
+        }
+    }
+    out[off::SKY_CONST_NEAR..off::SKY_CONST_NEAR + FIGURES].copy_from_slice(&near);
+    out[off::SKY_CONST_SPAN..off::SKY_CONST_SPAN + 2 * FIGURES].copy_from_slice(&stars);
+    out[off::SKY_CONST_LINE_SPAN..off::SKY_CONST_LINE_SPAN + 2 * FIGURES].copy_from_slice(&lines);
+}
+
+/// Profile `a` toward profile `b` by `w` into `out`, field by field.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn blend_profiles(a: &[f32], b: &[f32], w: f32, out: &mut [f32]) {
+    let same = core::ptr::eq(a, b);
+    // Each layer's weight: a layer both profiles have (or both lack) blends by the profile weight; a layer only one has
+    // comes whole from that one while the switch itself fades by the weight. Between two skies that hold some of it
+    // (either end of a fade may be a blend already), each side counts for as much of the layer as it brings.
+    let mut layer = [w; 5];
+    if !same {
+        for (lw, (sw, _)) in layer.iter_mut().zip(LAYERS.iter()) {
+            if a[*sw] != b[*sw] {
+                let (from_a, from_b) = ((1.0 - w) * a[*sw], w * b[*sw]);
+                let whole = from_a + from_b;
+                *lw = if whole > 0.0 { from_b / whole } else { f32::from(b[*sw] > a[*sw]) };
+            }
+        }
+    }
+    for f in FIELDS.iter() {
+        let r = f.offset..f.offset + f.width;
+        let wt = match f.group {
+            Group::State => continue,
+            Group::Global
+            | Group::Atmosphere
+            | Group::Veins
+            | Group::Tears
+            | Group::Motes
+            | Group::Nebula
+            | Group::Aurora
+            | Group::Eclipse
+            | Group::Optics
+            | Group::Fogbank
+            | Group::Shafts
+            | Group::Lightning => w,
+            // a body only one profile has keeps that one's place, size and colours while its amount fades
+            Group::Nebulae | Group::Suns | Group::Moons | Group::Planets | Group::Strays => match f.amount {
+                Some(i) if i != f.offset && (a[i] > 0.0) != (b[i] > 0.0) => f32::from(b[i] > 0.0),
+                _ => w,
+            },
+            g => LAYERS.iter().zip(layer.iter()).find(|((_, lg), _)| *lg == g).map_or(w, |(_, lw)| *lw),
+        };
+        blend_field(f, same, wt, &a[r.clone()], &b[r.clone()], &mut out[r]);
+    }
+}
+
 /// One field's blend (lerp, colour or pick, as its schema row says): `same` when both sides are one profile.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn blend_field(mode: Blend, same: bool, w: f32, a: &[f32], b: &[f32], out: &mut [f32]) {
-    match mode {
+pub(super) fn blend_field(f: &Field, same: bool, w: f32, a: &[f32], b: &[f32], out: &mut [f32]) {
+    match f.blend {
+        Blend::Bearing => {
+            let lo = f.range.map_or(0.0, |(lo, _)| lo);
+            for (i, ((o, x), y)) in out.iter_mut().zip(a).zip(b).enumerate() {
+                *o = if same || w <= 0.0 || x == y {
+                    *x
+                } else if w >= 1.0 {
+                    *y
+                } else if i == 0 {
+                    over::turned(*x, *y, w, lo)
+                } else {
+                    x + (y - x) * w
+                };
+            }
+        }
         Blend::Pick => out.copy_from_slice(if w < 0.5 { a } else { b }),
         Blend::Lerp => {
             for ((o, x), y) in out.iter_mut().zip(a).zip(b) {
@@ -1099,6 +1560,58 @@ impl Obj<'_> {
             Some((k, _)) => Err(format!("{}: unknown field {k}", self.key)),
             None => Ok(()),
         }
+    }
+
+    /// The field `name` names, if a line may set it.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn settable(&self, name: &str) -> Result<&'static Field, String> {
+        let Some(f) = field(name) else {
+            return Err(format!("{}: unknown field {name}", self.key));
+        };
+        if !writable(f) {
+            return Err(format!("{}: {name} is the engine's to write", self.key));
+        }
+        Ok(f)
+    }
+
+    /// Field `f`'s values off `node` into `slot`: a scalar is a bare number, a vector or an array a JSON array; the
+    /// count rule is a look cell's too, and a short array keeps the rest of `slot`.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn values(&self, name: &str, node: &JsonNode, f: &Field, slot: &mut [f32]) -> Result<(), String> {
+        let key = self.key;
+        let set = match &node.kind {
+            JsonKind::Num if f.width == 1 && !f.array => {
+                slot[0] = finite_f32(key, name, number(node, self.src))?;
+                1
+            }
+            JsonKind::Arr(items) if (f.array || f.width > 1) && count_fits(f, items.len()) => {
+                for (s, n) in slot.iter_mut().zip(items) {
+                    *s = finite_f32(key, name, number(n, self.src))?;
+                }
+                items.len()
+            }
+            _ => return Err(format!("{key}: {name} {}", takes(f))),
+        };
+        if let (Some(v), Some((lo, hi))) = (outside(f, &slot[..set]), f.range) {
+            return Err(format!("{key}: {name} {v} is outside {lo}..{hi}"));
+        }
+        Ok(())
+    }
+
+    /// Two finite numbers.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn pair(&self, name: &str) -> Result<Option<[f64; 2]>, String> {
+        let Some(n) = self.get(name) else {
+            return Ok(None);
+        };
+        let bad = || format!("{}: {name} takes an array of 2 finite numbers", self.key);
+        let JsonKind::Arr(items) = &n.kind else {
+            return Err(bad());
+        };
+        let [a, b] = items.as_slice() else {
+            return Err(bad());
+        };
+        Ok(Some([number(a, self.src).ok_or_else(bad)?, number(b, self.src).ok_or_else(bad)?]))
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::external)]

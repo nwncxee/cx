@@ -8,6 +8,8 @@ use alloc::vec::Vec;
 use super::*;
 
 const EPS: f32 = 1e-4;
+/// What the sky's clock carries along by itself, so what a still sky never repeats.
+pub(super) const CARRIED: [&str; 4] = ["SKY_TIME", "SKY_CLOUD_FIELD", "SKY_CLOUD_PACE", "SKY_CLOUD_LEAN"];
 
 fn packed(e: &SkyEngine, now: f64) -> Vec<f32> {
     let mut out = vec![f32::NAN; SKY_FLOATS];
@@ -92,7 +94,7 @@ fn nothing_sent_packs_the_defaults_a_clear_noon() {
     assert!(!e.driver_on());
     let b = packed(&e, 1234.5);
     assert!(b.iter().all(|v| v.is_finite()), "every lane is written, padding too");
-    for f in FIELDS.iter().filter(|f| f.name != "SKY_TIME") {
+    for f in FIELDS.iter().filter(|f| !CARRIED.contains(&f.name)) {
         assert_eq!(get(&b, f.name), f.defaults, "{}", f.name);
     }
     assert_eq!(get(&b, "SKY_TIME"), &[1234.5]);
@@ -434,9 +436,10 @@ fn nebula_aurora_and_eclipse_are_off_by_default_and_pack_what_a_profile_sends() 
 }
 
 /// The bodies and nebulae a sky may add, each a feature of its own in a group of several.
-const SEVERAL: [&str; 16] = [
+const SEVERAL: [&str; 18] = [
+    "HAIRSTAR",
     "GALLEON", "COLORSPRAY", "SUN2", "SUN3", "SUN4", "MOON2", "MOON3", "MOON4", "ANADIA", "COLIAR", "TORIL", "KARPRI",
-    "CHANDOS", "GLYTH", "GARDEN", "HCATHA",
+    "CHANDOS", "GLYTH", "GARDEN", "HCATHA", "STRAYS",
 ];
 
 #[test]
@@ -449,7 +452,7 @@ fn every_extra_body_is_off_by_default_and_owns_its_fields() {
         let mut n = 0;
         for f in FIELDS.iter().filter(|f| f.name == name || f.name.starts_with(&mine)) {
             assert_eq!(f.amount, Some(own), "{} fades with {name}", f.name);
-            assert!(matches!(f.group, Group::Nebulae | Group::Suns | Group::Moons | Group::Planets), "{}", f.name);
+            assert!(matches!(f.group, Group::Nebulae | Group::Suns | Group::Moons | Group::Planets | Group::Strays), "{}", f.name);
             n += 1;
         }
         assert!(n >= 4, "{name} has a place, a size and colours: {n}");
@@ -931,7 +934,7 @@ fn with_no_clock_line_the_clock_holds_at_noon_and_the_sky_is_the_defaults() {
     assert!(e.status(0.0).contains("clock 12.00h x0;"), "{}", e.status(0.0));
     for now in [0.0, 1234.5, 4.0e6] {
         let b = packed(&e, now);
-        for f in FIELDS.iter().filter(|f| f.name != "SKY_TIME") {
+        for f in FIELDS.iter().filter(|f| !CARRIED.contains(&f.name)) {
             assert_eq!(get(&b, f.name), f.defaults, "{} at {now}", f.name);
         }
     }

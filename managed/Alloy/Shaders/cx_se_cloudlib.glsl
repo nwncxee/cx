@@ -99,7 +99,6 @@ struct SkyClouds
     float ext;              // extinction per km at density 1
     float albedo;
     float absorb;           // what a wet deck swallows per unit of optical depth, on top of scattering
-    vec3 wind;              // the noise domain's offset this frame, km
     vec3 tint;
     float deck;             // km: how tall a common heap grows, and what a layer's thickness is a share of
     float low;              // km above the ground: where the lowest cloud hangs (scud, under the base)
@@ -140,8 +139,6 @@ SkyClouds SkyCloudsNow()
     c.ext = mix(CLOUD_EXTINCTION.x, CLOUD_EXTINCTION.y, c.storm);
     c.albedo = mix(CLOUD_ALBEDO.x, CLOUD_ALBEDO.y, c.storm);
     c.absorb = mix(CLOUD_ABSORB.x, CLOUD_ABSORB.y, smoothstep(CLOUD_ABSORB.z, CLOUD_ABSORB.w, c.storm));
-    float t = SKY_TIME;
-    c.wind = vec3(CLOUD_WIND_DIR * CLOUD_WIND_KMS * t, CLOUD_BOIL_KMS * t);
     c.tint = SkyCloudTint();
     return c;
 }
@@ -172,6 +169,21 @@ struct CloudSample
 /// The density `x` of the way from a cloud's surface to its body: heaps are crisp, the rest thickens gently.
 float CloudRamp(float x, float heap) { x = SkySat(x); return mix(x * x * (3.0 - 2.0 * x), x, heap); }
 
+/// Where `p` (km: over the ground, and above it) lies in the clouds' own field now: the wind has carried the field along
+/// and turned it to lie with its streets, and it boils (SKY_CLOUD_FIELD, SKY_CLOUD_LEAN).
+vec3 CloudField(vec3 p)
+{
+    vec4 f = SKY_CLOUD_FIELD;
+    return vec3(f.x * p.x - f.y * p.y + f.z, f.y * p.x + f.x * p.y + f.w, p.z + SKY_CLOUD_LEAN.z);
+}
+
+/// The way the clouds' field runs, a world direction over the ground: `v` is one in the field.
+vec2 CloudFieldToWorld(vec2 v)
+{
+    vec4 f = SKY_CLOUD_FIELD;
+    return vec2(f.x * v.x + f.y * v.y, f.x * v.y - f.y * v.x);
+}
+
 /// The base density at a point: x, y = km over the map, z = km above the ground. Every kind of cloud is a surface: a
 /// field of the weather map says how much cloud there is at that point of the map, and the kind's own height curve
 /// takes from it going up -- a heap's narrows to a dome over a flat base, a tower's spreads again into its anvil, a
@@ -192,8 +204,8 @@ CloudSample CloudBase(vec3 p, SkyClouds c, float lod)
     o.hf = h / thick;
     if (p.z <= c.low || o.hf >= 1.0 + c.lift / thick)
         return o;
-    vec3 q = p + c.wind;
-    q.xy += CLOUD_WIND_DIR * (o.hf * CLOUD_SHEAR);   // shear: the tops run ahead of the bases
+    vec3 q = CloudField(p);
+    q.xy += SKY_CLOUD_LEAN.xy * (o.hf * CLOUD_SHEAR);   // shear: the tops run ahead of the bases
     o.q = q;
     vec4 w = textureLod(skyWeather, q.xy / CLOUD_WEATHER_KM, 0.0);
     // this cloud's own base, somewhere above the layer's: the whole column rides up, top and all
@@ -490,6 +502,61 @@ vec3 CloudAt(float r0, float mu, vec3 dir, float t) { return vec3(cxEye.xy * 0.0
 /// `coarse` = levels more, for a caller that sees less.
 float CloudLod(float t, float coarse) { return clamp(log2(1.0 + t / CLOUD_LOD_KM) + coarse, 0.0, CLOUD_LOD_MAX); }
 
+const float CURTAIN_FROM_KM = 1.0;      // nearer than this the falling rain is the world's own
+const float CURTAIN_TO_KM = 45.0;
+
+/// The rain, snow and dust that hang under the clouds they fall from (SKY_PRECIP, CLOUD_CURTAINS), toward `dir`: rgb
+/// its light, exposed and premultiplied, a how much of what lies behind it hides, `km` about how far off it is (0 where
+/// there is none). It falls where the map's cloud stands thickest, from more of it the harder it falls, slanted back
+/// up the wind that carries the cloud on, and a light fall dries up before it reaches the ground.
+vec4 CloudCurtains(vec3 dir, float jitter, SkyClouds c, int steps, out float km)
+{
+    km = 0.0;
+    float falls = (SKY_PRECIP.x + SKY_PRECIP.y + SKY_PRECIP.z) * CLOUD_CURTAINS;
+    float r0 = SkyEyeR(), mu = dir.z;
+    if (falls <= 0.0 || mu < -0.03 || mu > 0.9)
+        return vec4(0.0);
+    float t1 = min(SkyRaySphere(r0, mu, SKY_RG + c.base), CURTAIN_TO_KM);
+    if (t1 <= CURTAIN_FROM_KM)
+        return vec4(0.0);
+    float heavy = SkySat(max(SKY_PRECIP.x, max(SKY_PRECIP.y, SKY_PRECIP.z)));
+    float grow = pow(t1 / CURTAIN_FROM_KM, 1.0 / float(steps)) - 1.0;
+    vec2 lean = CloudFieldToWorld(SKY_CLOUD_LEAN.xy) * SKY_PRECIP.w;
+    // rain is a grey veil; snow is whiter and closes in sooner; dust is the ground's own colour
+    vec3 kind = SKY_PRECIP.xyz / max(SKY_PRECIP.x + SKY_PRECIP.y + SKY_PRECIP.z, 1e-3);
+    float ext = dot(kind, vec3(0.42, 0.42, 0.3)) * falls;
+    vec3 body = vec3(0.3, 0.34, 0.4) * kind.x + vec3(0.95) * kind.y + vec3(0.86, 0.64, 0.42) * kind.z;
+    vec3 lit = body * SkyConst(SKYC_AMBIENT).rgb / SKY_PI * mix(1.0, 0.55, c.storm);
+    vec3 air = SkyUnderDeck(SkyViewRadiance(dir)), sum = vec3(0.0);
+    float T = 1.0, w = 0.0, hidden = 0.0, t = CURTAIN_FROM_KM * (1.0 + grow * jitter);
+    for (int i = 0; i < steps && T > 0.02; i++)
+    {
+        float dt = t * grow;
+        vec3 p = CloudAt(r0, mu, dir, t);
+        if (p.z >= c.base)
+            break;
+        vec2 q = CloudField(vec3(p.xy + lean * (c.base - p.z), 0.0)).xy / CLOUD_WEATHER_KM;
+        vec4 m = textureLod(skyWeather, q, clamp(log2(dt * 1024.0 / CLOUD_WEATHER_KM) - 1.0, 0.0, 5.0));
+        float thick = 0.55 * mix(m.g, m.r, CLOUD_FIELD_MIX) + 0.45 * m.a;
+        float d = smoothstep(0.72 - 0.55 * heavy, 0.95 - 0.35 * heavy, thick) * smoothstep(0.0, 0.25, CloudCoverage(mix(m.g, m.r, CLOUD_FIELD_MIX), c) + 0.1);
+        // shafts within it, each running down its own line of fall
+        d *= 0.12 + 1.9 * smoothstep(0.3, 0.75, textureLod(skyWeather, q * 5.3 + 0.37, clamp(log2(dt * 5.3 * 1024.0 / CLOUD_WEATHER_KM) - 1.0, 0.0, 3.0)).r);
+        d *= mix(smoothstep(0.0, 0.6, p.z / c.base), 1.0, smoothstep(0.1, 0.5, heavy)) * smoothstep(CURTAIN_FROM_KM, 2.5 * CURTAIN_FROM_KM, t);
+        if (d > 0.0)
+        {
+            float Tr = exp(-d * ext * dt), a = T * (1.0 - Tr), tap = exp(-t / (0.6 * CLOUD_AP_KM / SkyMieScale()));
+            sum += a * mix(air, lit, 0.35 + 0.65 * tap);
+            w += a * t;
+            hidden += a;
+            T *= Tr;
+        }
+        t += dt;
+    }
+    float ends = 1.0 - T;
+    km = hidden > 1e-3 ? w / hidden : 0.0;
+    return vec4(sum * SkyConst(SKYC_FRAME).x, ends);
+}
+
 // Whether the march can light the clouds with the extra suns. The view's march is built both ways (cx_se_cloud and
 // cx_se_cloudsun) and one of them runs: the code alone, on or off, would double what the clouds cost under one sun.
 #ifndef CLOUD_SUNS
@@ -500,7 +567,7 @@ float CloudLod(float t, float coarse) { return clamp(log2(1.0 + t / CLOUD_LOD_KM
 /// front and EXPOSED (display-linear, SKYC_FRAME's exposure): relative radiance at night is ~1e-6, under a half
 /// float's normal range, where it keeps a few dozen steps -- grain once the dome exposes it. a = transmittance.
 /// `far` = how far off the cloud it shows is, km (0 where it shows none).
-vec4 CloudMarchFar(vec3 dir, float jitter, int steps, int lightSteps, out float far)
+vec4 CloudMarchDeck(vec3 dir, float jitter, int steps, int lightSteps, out float far)
 {
     far = 0.0;
     SkyClouds c = SkyCloudsNow();
@@ -741,6 +808,20 @@ vec4 CloudMarchFar(vec3 dir, float jitter, int steps, int lightSteps, out float 
     vec3 scat = ScudGrade((Lsum * tap + air * (1.0 - tap) * (1.0 - T)) * frame.x, c.cover, c.storm, frame.z);
     vec3 own = Esum * tap + SkyLitAir(dir.z) * ((1.0 - tap) * (1.0 - T));
     return vec4(scat + own / max(mix(1.0, CloudNightKeep(dir), frame.z), 1e-3), T);
+}
+
+/// The same with what falls from the clouds hung in front of them.
+vec4 CloudMarchFar(vec3 dir, float jitter, int steps, int lightSteps, out float far)
+{
+    vec4 deck = CloudMarchDeck(dir, jitter, steps, lightSteps, far);
+    if (CLOUD_CURTAINS <= 0.0 || SKY_PRECIP.x + SKY_PRECIP.y + SKY_PRECIP.z <= 0.0 || SkyCover() <= 0.001)
+        return deck;
+    float km;
+    vec4 fall = CloudCurtains(dir, jitter, SkyCloudsNow(), steps <= CloudCostNow().panoSteps ? 8 : 14, km);
+    if (fall.a <= 0.0)
+        return deck;
+    far = far > 0.0 ? mix(far, km, fall.a) : km;
+    return vec4(deck.rgb * (1.0 - fall.a) + fall.rgb, deck.a * (1.0 - fall.a));
 }
 
 /// The same, for a caller that does not ask how far.

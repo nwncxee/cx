@@ -1,13 +1,14 @@
 //! C ABI for the sky engine's session owner (`rust/cx_host/src/services/alloy/sky_engine.rs`): the server's `sky.*`
 //! policy lines in, the packed sky block (`cx_se_block.glsl`'s `cxSkyV`) out.
 
-use cx_core::alloy::sky::SKY_FLOATS;
+use cx_core::alloy::sky::world::close_fog;
+use cx_core::alloy::sky::{Report, SKY_FLOATS, World};
 use cx_core::alloy::sky::lightning::{Placement, StormIn, StormOut, StrikeFeed};
 use cx_host::services::alloy::sky_engine::{
     sky_storm_tick, sky_strike_feed, sky_strike_place,
     sky_apply, sky_clear, sky_driver_on, sky_engine_on, sky_fail, sky_failed, sky_load_looks, sky_local,
     sky_local_clear, sky_local_scene, sky_looks, sky_looks_report, sky_pack, sky_release, sky_set_clouds, sky_set_mode, sky_status,
-    sky_unfail,
+    sky_report, sky_unfail, sky_world,
 };
 
 use crate::{bytes_from_raw, ranges_disjoint};
@@ -181,6 +182,49 @@ pub unsafe extern "C" fn cxrs_sky_pack(now_sec: f64, out: *mut f32, len: usize) 
     }
     let out = unsafe { core::slice::from_raw_parts_mut(out, len) };
     sky_pack(now_sec, out) as u8
+}
+
+/// What the last drawn sky does to the world: light to add to the area's ambient, and how far one sees in its bank of
+/// fog (0: no bank). Zeros while the engine does not draw. Allocates nothing.
+///
+/// # Safety
+/// `out` must be null or valid for the write of one [`World`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_sky_world(out: *mut World) {
+    if !out.is_null() && out.is_aligned() {
+        unsafe { out.write(sky_world()) };
+    }
+}
+
+/// An area's fog (`fog`: start, end, amount) closed in to a bank in which one sees `see` metres.
+///
+/// # Safety
+/// `fog` must be null or valid for reads and writes of three floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_sky_close_fog(see: f32, fog: *mut f32) {
+    if fog.is_null() || !fog.is_aligned() {
+        return;
+    }
+    let f = unsafe { core::slice::from_raw_parts_mut(fog, 3) };
+    (f[0], f[1], f[2]) = close_fog(see, f[0], f[1], f[2]);
+}
+
+/// 1 and the answer in `out` when the server has asked (`sky.report`) since the last call; 0 otherwise.
+///
+/// # Safety
+/// `out` must be null or valid for the write of one [`Report`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_sky_report(out: *mut Report) -> u8 {
+    if out.is_null() || !out.is_aligned() {
+        return 0;
+    }
+    match sky_report() {
+        Some(r) => {
+            unsafe { out.write(r) };
+            1
+        }
+        None => 0,
+    }
 }
 
 /// One status line for `/sky`: returns its length in bytes, with as much as fits written to `buf`.

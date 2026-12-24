@@ -273,6 +273,7 @@ public static class SceneFeed
         FrameInputs.AreaPtr = h.Area;
         FrameInputs.AreaExtent = h.Extent;
         FrameInputs.ChanceLightning = h.ChanceLightning;
+        FrameInputs.SkyLight = SceneDb.BlindLights.IsNull ? h.SkyLight : default;
     }
 
     private static IntPtr _areaPtr;

@@ -1,4 +1,4 @@
-//! What moves by the sky's clock while photo mode's animation changes how fast it moves. The shaders place a drifting
+//! What moves by the sky's clock while photo mode's animation, or a blend of the lines, changes how fast it moves. The shaders place a drifting
 //! pattern at its speed times SKY_TIME, which is right only for a speed that never changes: an hour in, easing the
 //! wind by a tenth would sweep the whole sky of clouds along by kilometres. So the way each pattern has come is added
 //! up here, a frame at a time at the speed of that frame, and what the block gets is that way over the clock: the
@@ -21,10 +21,27 @@ const RATES: [usize; 11] = [
     off::STAR_TWINKLE_RATES + 3,
     off::TEARS_GLITTER + 2,
 ];
-/// A step of the clock longer than this (s) is a wrap or a gap, not a frame.
+/// A step of the clock longer than this (s), either way, is a wrap or a gap, not a frame or a clock put right.
 const GAP: f64 = 300.0;
 
-#[derive(Default)]
+/// The speeds a block says before the way come is written over them: the wind's direction and speed, the boil.
+#[derive(Copy, Clone)]
+pub(super) struct Rates {
+    pub blow: [f32; 3],
+    pub boil: f32,
+    /// The wind that really blows, where the block's is a way come over the clock.
+    pub wind: Option<[f32; 3]>,
+}
+
+impl Rates {
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn of(b: &[f32]) -> Self {
+        let d = off::CLOUD_WIND_DIR;
+        Rates { blow: [b[d], b[d + 1], b[off::CLOUD_WIND_KMS]], boil: b[off::CLOUD_BOIL_KMS], wind: None }
+    }
+}
+
+#[derive(Clone, Default)]
 pub(super) struct Paces {
     /// The speeds as the animation has them now, the wind's direction and speed last.
     rate: [f32; RATES.len()],
@@ -33,8 +50,8 @@ pub(super) struct Paces {
     at: Option<f64>,
     way: [f64; RATES.len()],
     wind: [f64; 2],
-    /// This frame's wind speed over the one the block says.
-    pub(super) wind_true: Option<f32>,
+    /// This frame's wind, while the block says how far it has come instead.
+    pub(super) wind_true: Option<[f32; 3]>,
 }
 
 /// Whether `way` is what `rate` alone would have come by `t`, give or take the sum's rounding.
@@ -69,7 +86,7 @@ impl Paces {
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn run(&mut self, vals: &mut [f32], t: f64) {
         self.wind_true = None;
-        let step = self.at.map(|a| t - a).filter(|s| (0.0..=GAP).contains(s));
+        let step = self.at.map(|a| t - a).filter(|s| (-GAP..=GAP).contains(s));
         self.at = Some(t);
         for ((way, &i), &r) in self.way.iter_mut().zip(&RATES).zip(&self.rate) {
             let rate = r as f64;
@@ -88,7 +105,7 @@ impl Paces {
             vals[off::CLOUD_WIND_KMS] = said as f32;
             vals[off::CLOUD_WIND_DIR] = (self.wind[0] / len * reach) as f32;
             vals[off::CLOUD_WIND_DIR + 1] = (self.wind[1] / len * reach) as f32;
-            self.wind_true = Some((speed / said) as f32);
+            self.wind_true = Some(self.blow);
         } else {
             [vals[off::CLOUD_WIND_DIR], vals[off::CLOUD_WIND_DIR + 1], vals[off::CLOUD_WIND_KMS]] = self.blow;
         }

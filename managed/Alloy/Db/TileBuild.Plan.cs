@@ -304,11 +304,7 @@ public static partial class TileBuild
         foreach (ControllerTrack c in n.Controllers)
             if (c.Times.Length > 1) return true;
         for (ModelDef? m = def; m != null; m = m.Super)
-            foreach (AnimDef a in m.Anims)
-                foreach (AnimNode an in a.Nodes)
-                    if (n.Name.Length > 0 && string.Equals(an.Name, n.Name, StringComparison.OrdinalIgnoreCase)
-                        && an.Controllers.Length > 0)
-                        return true;
+            if (m.Moves(n.Name)) return true;
         return false;
     }
 

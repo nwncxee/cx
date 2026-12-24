@@ -687,7 +687,7 @@ two differences. Its text is embedded in the extender: `VanillaShader.Owned` ans
 and a content `.shd` of the same name still wins (ADR-0024). And its stage is declared with `embedded`: its
 name is one of Alloy's own embedded files, which `StageResources.Reserved` refuses for a content stage.
 
-Its values arrive in one std140 block, `CxSky` at binding 7 (`vec4 cxSkyV[261]`, 4176 bytes), packed each frame by
+Its values arrive in one std140 block, `CxSky` at binding 7 (`vec4 cxSkyV[716]`, 11456 bytes), packed each frame by
 Rust (`cx_core::alloy::sky`) and uploaded through the colour pass's buffer table. The block is declared through the
 `CX_SKY_DECL` macro in `cx_se_block.glsl`, not written out: the content translator rewrites a `uniform` declaration
 it sees, and a macro it does not expand is the one form that reaches the compiler as written. Which field is which

@@ -9,7 +9,9 @@ The engine does no astronomy. With only a clock it draws a plain day: the sun ri
 
 ## Checking client support
 
-A client that can draw the engine advertises `cx_cap_sky = 1`. It is live only while Alloy draws on Vulkan and the engine has not failed to build on that machine:
+A client that can draw the engine advertises `cx_cap_sky`: `1` for the first version of the engine, `2` for one that also takes the lines marked *(2)* on this page. A version 1 client refuses those lines and draws the rest. The property is live only while Alloy draws on Vulkan and the engine has not failed to build on that machine:
+
+Two things of the second version show under a first version server's lines as well: an aurora, a nebula or a planet in its profile lights the ground at night (`WONDER_LIGHT` 0 turns that off), and the area's own rain and snow hang in curtains under far clouds (`CLOUD_CURTAINS` 0 turns that off).
 
 ```c
 int CxDrawsSky(object oPC)
@@ -37,23 +39,85 @@ Every key except `sky.driver` and `sky.look` takes a JSON object. A field you le
 | --- | --- | --- |
 | `sky.driver` | `server` or `none` | whether the engine draws (with the player's knob at `auto`) |
 | `sky.profile.<id>` | any profile field | a named look; `<id>` is 1 to 32 of `a-z`, `0-9` and `_`, at most 16 profiles held |
-| `sky.blend` | `a`, `b` (default `a`), `w` 0..1 (default 0) | draw profile `a` blended toward `b` by `w`; an id with no profile draws the defaults |
+| `sky.blend` | `a`, `b` (default `a`), `w` 0..1 (default 0), `fade` seconds *(2)* | draw profile `a` blended toward `b` by `w`; an id with no profile draws the defaults. With `fade` the sky eases there from what is on screen, so one line is a whole change of look |
+| `sky.over.<id>` *(2)* | `fields`, `weight`, `fade`, `order`, `ease` | a few fields laid over whatever the blend draws: see [Overlays](#overlays) |
 | `sky.look` | a look's id | draw one of the looks: see [Looks](#looks) |
-| `sky.clock` | `hour`, `rate` (default 0) | the game hour now, advancing `rate` game hours per real second |
+| `sky.clock` | `hour`, `rate` (default 0), `seconds` *(2)* | the game hour now, advancing `rate` game hours per real second. `seconds` is a count of real seconds that all your players share, such as the server's uptime: with it every client's clouds, meteors and auroras stand in the same place |
 | `sky.sun` | `dir`, `axis` (default `[0, -0.866, -0.5]`), `rate`, `at` | the sun points at `dir` at game hour `at` and turns `rate` radians per game hour about `axis`. With `dir`, `rate` defaults to 0 and `at` to the clock's hour. Without `dir` the sun keeps the built-in arc (`[0, -0.5, 0.866]` at 12, `rate` 0.2618) and the fields you give change it |
 | `sky.moon` | as `sky.sun`, plus `phase` 0..1 | the moon. With no line she rides full on the built-in arc, 5 degrees nearer the pole than the point opposite the sun, so a full moon is not in Toril's shadow every night. With no `phase` she is full; a negative phase draws no moon and no Tears. Her face shows her phase wherever she stands, except that a line giving both `dir` and `phase` is lit by the sun where it really is, so your own calendar's eclipses show |
 | `sky.stars` | `axis` (default `[0, 0.866, 0.5]`), `angle`, `rate`, `at` | the star field's turn: `angle` at game hour `at`, then `rate` radians per game hour. With `angle`, `rate` defaults to 0 and `at` to the clock's hour. Without it the stars keep the built-in turn (0 at 12, a turn a day), moving with the sun |
 | `sky.scene` | `sun`, `moon`, `phase`, `stars`, `cover`, `storm`, `tint` | a still sky set by hand: see [The simple way](#the-simple-way) |
-| `sky.weather` | `cover` 0..1, `storm` 0..1, `tint` (RGB, 1,1,1 is neutral), `fade` seconds (default 0) | eases from what is on screen to these over `fade`; a field left out keeps its target |
+| `sky.weather` | `cover` 0..1, `storm` 0..1, `rain`, `snow` and `dust` 0..1 *(2)*, `tint` (RGB, 1,1,1 is neutral), `fade` seconds (default 0) | eases from what is on screen to these over `fade`; a field left out keeps its target. `rain`, `snow` and `dust` hang the distant curtains of [Weather in the distance](#weather-in-the-distance) |
+| `sky.wind` *(2)* | `from`, `speed`, `way`, `was`, `fade` | the wind that carries the clouds: see [Wind](#wind) |
+| `sky.meteors` *(2)* | `rate`, `radiant`, `light`, `seed`, `count`, `fade` | a meteor shower: see [Meteor showers](#meteor-showers) |
 | `sky.flash` | `power`, `azimuth` (degrees clockwise from north; default: anywhere in view), `kind` (`bolt`, `sheet` or `any`, the default), `thunder` (default true), `hold`, `seed`, `seconds` (default 0.5) | a lightning strike from the storm, now: see [Lightning](#lightning). `hold` true keeps the strike at its brightest, with no new thunder, until a line without it; a line with only `hold` holds without striking |
-| `sky.tears` | `on` (default true), `seed` (default 0) | the Tears of Selûne. They show by default wherever the moon does, by night; `{"on":false}` hides them and `seed` picks another layout. The layout holds until a line changes it |
+| `sky.tears` | `on` (default true), `seed` (default 0), `trail`, `spread` and `light` *(2)* | the Tears of Selûne. They show by default wherever the moon does, by night; `{"on":false}` hides them and `seed` picks another layout. The layout holds until a line changes it. `trail` (degrees, -180..180, default 0) parts them from her along her path: 60 sets them 60 degrees behind her, and 0 leaves them round her. `spread` (0.1..12, default 1) is how far apart they lie and `light` (0..4, default 1) how bright they are |
 | `sky.comet` | `seed`, `seconds`, `brightness` (default 1), `start` seconds from now (default 0) | one comet crossing over `seconds` |
+| `sky.report` *(2)* | a whole number, 0 or more | asks the client what it holds: see [Asking what a client holds](#asking-what-a-client-holds) |
 
 Both default axes are the sky's pole, 60 degrees up in the north. The star field's axis turns the sky behind the stars rather than the stars, so it is written from the other end; with the defaults a positive `rate` moves the sun, the moon and the stars alike, east to west.
 
 An empty value releases a key, `sky.profile.*=` releases every profile and `sky.*=` releases the lot. All of it is session state: a new login starts from nothing, so send the sky on every login.
 
 A line the client cannot read (an unknown key or field, bad JSON, a value out of range) changes nothing and shows in the player's `/policy` report under `refused:` with the reason. Sky lines are applied quietly: they write no line to the client's log when they apply, so a server can send them as often as its clock needs.
+
+## Overlays
+
+An overlay is a handful of profile fields laid over whatever `sky.blend` or `sky.look` draws, under a name of its own. Use one for anything that comes and goes on its own time: an eclipse, an aurora, the planets, something only one player can see. The profile under it stays as it is, so each of them can be moved by a small line. Overlays need `cx_cap_sky` 2.
+
+```
+sky.over.aurora={"fields":{"AURORA":1.2,"AURORA_TOWARD":[0,75]},"fade":40}
+sky.over.aurora={"weight":0,"fade":40}
+```
+
+- `fields`: the profile fields it lays, under the rules of a `sky.profile` line. A field that an earlier line gave and this one leaves out fades away.
+- `weight`: 0..1, default 1. How much of it shows over what lies under it.
+- `fade`: seconds to ease there from what is on screen, default 0.
+- `order`: overlays are laid from the lowest up, default 0. Overlays of the same order lie in the order they first came.
+- `ease`: `smooth` (the default) or `linear`. Use `linear` to carry something along by a line now and then, such as a planet given its next place with a `fade` as long as the wait until the line after.
+
+A client holds 16 overlays, with ids under the same rule as a profile's. An empty value takes one away at once, so send a `weight` of 0 with a `fade` first if it should fade out.
+
+## Wind
+
+`sky.wind` carries the clouds. Without it they slide along the look's own `CLOUD_WIND_DIR`.
+
+- `from`: the bearing the wind blows **from**, in degrees clockwise from north, as a weather vane says it.
+- `speed`: metres a second, 0..120. Rain slants with it too.
+- `fade`: seconds over which the wind turns and changes speed. What already hangs in the sky does not jump, however hard the wind turns.
+- `way`: how far the clouds have come so far, in kilometres. Send it to a player who joins late and their clouds stand where everyone else's do.
+- `was`: `[from, speed]` of the wind before this one, for the same late player when the change is still under way.
+
+```
+sky.wind={"from":292,"speed":14,"fade":60}
+```
+
+## Meteor showers
+
+`sky.meteors` lets meteors fall until you change or release it. They show by night, where no cloud hides them.
+
+- `rate`: meteors a minute over the whole sky, 0..240.
+- `radiant`: the point they all come from, a direction in the star field's own frame, so it rises and sets with its constellation. While it is under the horizon few are seen. Without one they fall every way.
+- `light`: 0..4, default 1. The look's `METEOR_COL` colours them.
+- `seed`: picks another set of meteors. `count`: how many have fallen already, for a player who joins late; a shared `sky.clock` `seconds` does the same for a shower whose rate has not changed.
+- `fade`: seconds for the shower to build up or die down.
+
+```
+sky.meteors={"rate":40,"radiant":[0.33,0.51,0.79],"light":1.4,"fade":120}
+```
+
+## Asking what a client holds
+
+Send `sky.report` with any whole number and the client answers in its device properties, which your server reads with `GetPlayerDeviceProperty`. The number comes back last, in `cx_sky_report`, so once you read it there the other three are this question's answer:
+
+| Property | Meaning |
+| --- | --- |
+| `cx_sky_state` | 1 nothing drives the engine, 2 it is drawing, 3 the player switched it off, 4 it would not build on that machine |
+| `cx_sky_refused` | how many of your lines were refused since the last question |
+| `cx_sky_held` | a digest of the lines it holds from you |
+| `cx_sky_report` | the number you asked with |
+
+The digest is 32-bit FNV-1a with its top bit dropped, over every line held, each as `key=value` and a newline, sorted by key in lower case, the value trimmed as you sent it. It leaves out `sky.flash`, `sky.comet` and `sky.report`. Work out the same number from what you sent: if the two differ, a line went missing or was refused, so send the sky again.
 
 ## Sending it from NWScript
 
@@ -205,6 +269,32 @@ CX's looks set them: the stormplane strikes often, violet, with many bolts and l
 
 `sky.flash` asks the storm for a strike now: it falls in the clouds in view (or at `azimuth`), as a bolt or a sheet as `kind` says, and plays its thunder. If your server plays its own thunder for the strike, send `"thunder":false` so the player does not hear it twice. If the player's thunderstorms are off, the engine draws the strike on its own, a sheet fading over `seconds`, with no bolt and no sound. The same line sent again while its strike still shows is the same strike; sent after, it strikes again.
 
+### Weather in the distance
+
+Rain, snow and blown dust show from afar as grey curtains hanging under the clouds they fall from, slanting with the wind. `sky.weather`'s `rain`, `snow` and `dust` say what is falling; where you leave rain and snow out, the area's own weather does. `CLOUD_CURTAINS` (0..2, default 1) is how plainly they show.
+
+### Fog banks and dust storms
+
+`FOGBANK` stands a bank of fog, smoke or blown dust about the player. It hides the horizon first and the sky overhead last, and the world's own fog closes in with it, so the ground and the sky go together.
+
+- `FOGBANK`: how thick, 0..1. 0 is the default and costs nothing.
+- `FOGBANK_SEE`: how far one can see inside it, in metres. `FOGBANK_HEIGHT`: how high it reaches; a low one leaves the sky overhead clear.
+- `FOGBANK_COL`: its colour in white light. The sky lights it, so it greys at dusk by itself.
+- `FOGBANK_CHURN`: from an even veil (0) to rolling banks (1). `FOGBANK_GRIT`: streaks of driven sand, from none (0) to a howling storm (1).
+
+```
+sky.over.fog={"fields":{"FOGBANK":0.9,"FOGBANK_SEE":60},"fade":90}
+sky.over.dust={"fields":{"FOGBANK":1,"FOGBANK_SEE":45,"FOGBANK_HEIGHT":400,"FOGBANK_COL":[0.76,0.58,0.36],"FOGBANK_CHURN":0.9,"FOGBANK_GRIT":0.8},"fade":60}
+```
+
+### Rainbows, halos and coronas
+
+These are light bent by water and ice in the air. All are 0 by default and cost nothing there.
+
+- `RAINBOW` stands opposite the sun. It shows only while the sun is up and lower than 42 degrees, as a real one does; the outer bow lasts until about 53. `RAINBOW_SECOND` is how bright its outer bow is beside it.
+- `HALO` is the ring 22 degrees round the sun, or round a bright Selûne, that high ice cloud draws before the weather turns. `HALO_DOGS` sets a bright patch on each side of it, and `HALO_PILLAR` stands a pillar of light over a low sun.
+- `CORONA` draws small coloured rings close about Selûne, and faintly about the sun, as thin cloud does.
+
 ### Embers and ash
 
 Motes are small things drifting in the air in front of the sky: embers rising from a burning plain, ash falling, sand blowing past, spores, sparks. They are drawn in three layers at different depths, so the near ones sweep past as the camera turns about the player and the far ones hang in the distance, and they crowd toward the horizon or toward a direction you give. They are part of the sky, so the world in front of them, the ground and everything on it, hides them. A mote either gives light of its own (`MOTES_GLOW` above 0), so it shines at night as an ember does, or is a dull flake that shows only by the light of the sky: dark against a bright sky, and close to gone at night, as ash is. `MOTES` is 0 by default, which draws none and costs nothing.
@@ -252,15 +342,50 @@ sky.profile.north={"NEBULA":0.2,"NEBULA_BAND":18,"NEBULA_COL":[0.7,0.76,0.9],"NE
 
 A Milky Way should stay faint: at `NEBULA` 0.2 it reads as a band of light, and above about 0.5 it looks like coloured cloud. The Astral Plane's sky (`astral`) is the other end, at 1.3 with `NEBULA_DAY` 1, so the gas fills the sky at every hour.
 
+### Constellations
+
+A profile can place stars of its own and join them into figures.
+
+- `SKY_CONST_STARS`: the stars, three numbers each: x and y, its place on a flat chart of the sky, and the number of the figure it belongs to, counted from 0. `SKY_CONST_COUNT` is how many there are (up to 192). `SKY_CONST_FIGURES` is how many figures they make (up to 32), and `SKY_CONST_CENTRES` the middle of each on the same chart, two numbers a figure. Keep a figure's stars together in the list.
+- `SKY_CONST_MAG` and `SKY_CONST_HUE`: how bright each star is beside the others, and whether it burns orange (-1) or blue (1).
+- `SKY_CONST_LINES` and `SKY_CONST_LINE_COUNT`: the lines between them (up to 240), two star numbers a line, counted from 0. Both ends belong to one figure. List the figures' lines in the order of the figures.
+- `CONST_LINES`: how plainly the lines show, 0..2. 0 is the default, so you can send the figures to everyone and let one player see the lines. `CONST_LINES_COL` and `CONST_LINES_WIDTH` style them.
+
+```
+sky.over.chart={"fields":{"CONST_LINES":0.8,"PLANETS_BOOST":1},"fade":1.5,"order":100}
+```
+
+`MOON_WASH` (0..1, default 0) lets a high, bright Selûne wash out the faint stars, the nebulae and the Milky Way, as moonlight does.
+
+### Strays
+
+`STRAYS` adds stars that do not keep their place. Each creeps about the spot it belongs to, too slowly for anyone to see it move: a player has to watch the same patch of sky for the better part of an hour to notice that one star no longer stands where it did beside its neighbours. The way goes by the sky's clock, so give your players a shared `sky.clock` `seconds` and they all see the same thing.
+
+- `STRAYS`: how plainly they show, 0..2. `STRAYS_COUNT`: how many there are (up to 16).
+- `STRAYS_PLACE`: where each belongs, x and y on the chart `SKY_CONST_STARS` uses.
+- `STRAYS_LIGHT` and `STRAYS_COL`: how bright each is, on the scale of `SKY_CONST_MAG`, and its colour.
+- `STRAYS_ROAM`: how far each gets from its place in degrees, and how many real minutes a round takes. Up to about 1.5 degrees over 90 minutes nobody sees it move; 5 degrees over 10 minutes is plain to see.
+- `STRAYS_DARK`: the dark a stray gathers round itself, its reach in degrees and how much starlight it takes, 0..1. With `STRAYS_LIGHT` 0 that is a hole in the stars.
+
+A red star that writhes about its place, and a dark one that hides the stars behind it:
+
+```
+sky.over.odd={"fields":{"STRAYS":1,"STRAYS_COUNT":2,"STRAYS_PLACE":[6,0.9,7.2,0.6],"STRAYS_LIGHT":[1,0],"STRAYS_COL":[1,0.5,0.4,1,1,1],"STRAYS_ROAM":[1.2,90,0.6,240],"STRAYS_DARK":[0,0,1,0.9]}}
+```
+
+### The hairstar
+
+`HAIRSTAR` is a comet that hangs in the sky for weeks, where `sky.comet` crosses it in seconds. `HAIRSTAR_PLACE` is where its head stands (compass bearing and height, in degrees), `HAIRSTAR_TAIL` how long its tail is and `HAIRSTAR_HEAD` how wide its glow. It has two tails, as real ones do: a broad curved one of dust in `HAIRSTAR_COL` and a thin straight one of gas in `HAIRSTAR_COL2`. They point away from the sun wherever it stands, unless `HAIRSTAR_ROLL` turns them.
+
 ### The great nebulae
 
 Two nebulae of Realmspace have a shape of their own. `GALLEON` is the Galleon Nebula, a ship of many-coloured gas under full sail; `COLORSPRAY` is the Color Spray Nebula, a fan of colour bursting from one bright point. Each is off (0) by default and has:
 
-- `_PLACE`: where it stands, x the compass bearing in degrees and y the height above the horizon.
+- `_PLACE`: where it stands, x the compass bearing in degrees and y the height above the horizon. A height under the horizon counts down from 360: 38 degrees below it is 322.
 - `_SIZE` and `_ROLL`: how many degrees it spans, and how it leans.
 - `_COL`, `_COL2`, `_COL3`: its three colours.
 
-`NEBULAE_TURN` 0, the default, keeps them where they are put; 1 makes each place the one at midnight and turns the nebula with the stars from there. `NEBULAE_DAY` is how much of them stays by day. In the lore the two stand opposite each other, so Toril never sees both at once, and the Galleon belongs to autumn and early winter. CX does not enforce that: a server that keeps a calendar can fade one out as the other comes in with `sky.blend`.
+`NEBULAE_TURN` 0, the default, keeps them where they are put; 1 makes each place the one at midnight and turns the nebula with the stars from there. `NEBULAE_DAY` is how much of them stays by day. With `NEBULAE_TURN` 1 the `_ROLL` is read as the nebula stands at midnight; `NEBULAE_UPRIGHT` 1 reads it at the highest point of its path instead, so 0 stands it upright there in every season. In the lore the two stand opposite each other, so Toril never sees both at once, and the Galleon belongs to autumn and early winter. Place them opposite (`[180,38]` and `[0,322]`) and set `NEBULAE_RISE`, how high in degrees a nebula's middle climbs before it shows whole. Nothing of it shows while its middle is under the horizon, so one is always gone before the other comes in. At 0, the default, the edge of one can still be up as the edge of the other rises.
 
 ### Planets
 
@@ -291,6 +416,8 @@ They share these:
 - `PLANETS_DARK`: how bright a night side stays. `PLANETS_AIR`: how strongly the air glows round their edges.
 - `PLANETS_DAY`: how much of them shows through a day sky.
 - `PLANETS_SPIN`: how fast they turn; 1 is a turn in forty minutes.
+- `<WORLD>_FAR`: how far that world is, the sun's distance being 1. It sets the phase: a world nearer than the sun wanes to a crescent as it draws close to the sun, and one beyond it stays full. 0, the default, lights it as if the sun were far beyond it.
+- `PLANETS_BOOST`: how much easier they are to pick out than they really are, 0..4. 1 swells a world that is only a point and makes it burn steadily brighter, as through a spyglass.
 
 They stand behind Selune and in front of the stars, the nebulae and the suns, so a planet can eclipse a sun's disc. It does not darken the day; `ECLIPSE` does that. Clouds hide them.
 
@@ -343,6 +470,8 @@ sky.profile.north={"AURORA":1.3,"AURORA_TOWARD":[0,75],"AURORA_HEIGHT":[8,55],"A
 sky.profile.fey={"AURORA":1,"AURORA_COL":[1,0.78,0.35],"AURORA_COL2":[1,0.38,0.7],"AURORA_HEIGHT":[10,50],"AURORA_FOLD":[8,7],"AURORA_SPEED":3}
 ```
 
+The aurora, the nebulae and the hairstar also light the ground by night, each in its own colour and by how much of the sky it fills. `WONDER_LIGHT` (0..4, default 1) scales that, and 0 leaves the world to the area's own light.
+
 The rays are fine, so a small window shows a curtain as a smooth glow; they read at 1280x720 and up.
 
 ### Shafts of light
@@ -374,6 +503,8 @@ The columns, all in the [field reference](sky-engine-fields.md#eclipse):
 - `ECLIPSE_CORONA_COL` and `ECLIPSE_CORONA`: the corona's colour, how far it reaches in sun radii (x) and how bright it is (y).
 - `ECLIPSE_STREAMERS`, `ECLIPSE_RAGGED` and `ECLIPSE_SHIMMER`: about how many streamers, how uneven they are, and how much they stir. The shimmer loops seamlessly over the day.
 - `ECLIPSE_BEAD`: the diamond ring's brightness.
+- `ECLIPSE_BODY`: what covers the sun. 0, the default, slides a disc over it as `ECLIPSE` rises. 1 is Selûne herself: the dark disc covers what she covers from wherever your `sky.moon` puts her, moment by moment, and `ECLIPSE` is only how strongly the corona and the darkness come out.
+- `ECLIPSE_SIZE`: how wide the disc is, the sun being 1. Under 1 a ring of sun always stays.
 - `ECLIPSE_DIM`: how much the sky darkens and greys: 1 turns noon nearly to night, 0.5 to a dull dusk, 0 leaves the light as it is.
 
 With only `ECLIPSE` set to 1, the rest at their defaults, it is a total eclipse with a bluish-white corona that turns noon to a deep dusk. A blood eclipse, the disc a deep red, a ragged orange corona, a bead of sun still showing and the day a dull red dusk:

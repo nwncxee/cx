@@ -19,6 +19,7 @@ internal static unsafe partial class StageResources
         Wrappers(check);
         Swaps(check);
         Overlay(check);
+        Handover(check);
         WriterUnits(check);
         // 129 texels over a group of 8 is 17 groups: the last one runs for a single column. Hand-written.
         check.Expect(Groups(129, 8) == 17 && Groups(128, 8) == 16 && Groups(1, 64) == 1 && Groups(32, 32) == 1,
@@ -194,6 +195,31 @@ internal static unsafe partial class StageResources
             Passes = [new Pass { Binds = [new ImageBind { Image = 0, Prev = true }] }],
         };
         check.Expect(!MarkSwaps(idle, out _), "a history image no frame pass writes as an image is refused");
+    }
+
+    /// <summary>The CX sky engine over a module whose own sky stage names a fog colour: the engine takes it, the module's
+    /// stage stops, and both go back when the engine does. Two module stages naming one is still refused. Oracle:
+    /// hand-built stages and the holders written out by hand.</summary>
+    private static void Handover(Checker check)
+    {
+        static Stage Sky(string name) => new() { Ref = name, FogImage = 0, FogRef = "cxFog", Images = [new Img { Name = "cxFog" }] };
+        ResourcesState saved = _gl;
+        try
+        {
+            var g = _gl = new ResourcesState();
+            Stage module = Sky("cx_fst_sky"), engine = Sky(SkyStage.ShdEngine), second = Sky("cx_cxdemo_sky");
+            (g.Stages[0], g.Stages[1], g.Stages[2], g.Count) = (module, engine, second, 3);
+            check.Expect(Claim(0, module, out _) && g.FogStage == 0, "a module's sky stage holds the fog colour it names");
+            check.Expect(!Claim(2, second, out string why) && why.Contains("cx_fst_sky", System.StringComparison.Ordinal),
+                "a second module stage naming a fog colour is refused, and told who holds it");
+            TakeOver(1, engine, null);
+            check.Expect(Claim(1, engine, out _) && g.FogStage == 1 && !Live(0) && Live(1),
+                "the CX sky engine takes the fog colour over, and the module's stage it stands in for stops");
+            check.Expect(!Revive(0) && !Live(0) && g.FogStage == 1, "the module's stage stays put away while the engine draws");
+            Retire(1);
+            check.Expect(Revive(0) && Live(0) && g.FogStage == 0, "the module's stage comes back with its fog colour once the engine stops");
+        }
+        finally { _gl = saved; }
     }
 
     /// <summary>An overlay has to be an image a FRAME pass writes. Oracle: hand-built stages -- one per way of touching

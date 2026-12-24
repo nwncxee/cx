@@ -39,6 +39,24 @@ public sealed class ModelDef
     internal sbyte GroundSheet;
     /// <summary>The model's own animations (not its supermodel's; the cache walks the chain).</summary>
     public AnimDef[] Anims = Array.Empty<AnimDef>();
+    private Tuple<AnimDef[], HashSet<string>>? _movedNames;
+    /// <summary>Does one of the model's own animations carry a controller for a node of this name? The names are
+    /// gathered once per <see cref="Anims"/> array: a creature's chain holds hundreds of animations, and a part that
+    /// draws nothing is asked about again on every frame its creature moves.</summary>
+    internal bool Moves(string node) => MovedNames().Contains(node);
+    /// <summary>The names <see cref="Moves"/> answers from.</summary>
+    internal HashSet<string> MovedNames()
+    {
+        AnimDef[] anims = Anims;
+        Tuple<AnimDef[], HashSet<string>>? have = _movedNames;
+        if (have != null && ReferenceEquals(have.Item1, anims)) return have.Item2;
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (AnimDef a in anims)
+            foreach (AnimNode an in a.Nodes)
+                if (an.Name.Length > 0 && an.Controllers.Length > 0) names.Add(an.Name);
+        _movedNames = Tuple.Create(anims, names);
+        return names;
+    }
     /// <summary>Node index by name, case-insensitive (animation binding, attach points, <c>GetPartByName</c>).</summary>
     public Dictionary<string, int> NodeByName = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>True when the source was ASCII (the post-process derived what a binary file stores).</summary>
