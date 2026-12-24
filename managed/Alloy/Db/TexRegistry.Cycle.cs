@@ -52,7 +52,7 @@ internal static unsafe partial class TexRegistry
     private static void KeepSheet(Job j)
     {
         j.Sheet = TexMotion.Sheet.Of(Native.Bytes((nint)j.Data, (int)j.DataLen), j.W, j.H, j.Channels, j.FullW, j.GridX, j.GenMips);
-        j.MotionBytes = j.DataLen;
+        j.MotionBytes = j.Sheet.Bytes;
     }
 
     /// <summary>BRACKET, after the upload: file the slot's cycle (a grid with no <c>cycle</c> shows cell 0, as the engine's does).</summary>

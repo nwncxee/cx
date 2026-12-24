@@ -667,7 +667,7 @@ internal static unsafe partial class TexRegistry
     /// retained buffers.</summary>
     private static long QueueCharge(Job j)
     {
-        long picture = j.Data == null ? 0 : j.FullW > 0 && !j.Sheet.IsNull ? j.MotionBytes : j.Bytes;
+        long picture = j.Data == null ? 0 : j.FullW > 0 && !j.Sheet.IsNull ? j.DataLen : j.Bytes;
         return Math.Max(j.Bytes, picture + j.MotionBytes);
     }
 

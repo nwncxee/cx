@@ -125,6 +125,11 @@ impl Sheet {
         &self.pixels
     }
 
+    /// Bytes the sheet and the cell it is cut into keep, which is what a queue is charged for it.
+    pub fn bytes(&self) -> usize {
+        self.pixels.len() + self.cell.len()
+    }
+
     /// Cell `frame`, counted along the rows, as the device takes it.
     pub fn cell(&mut self, frame: i32) -> &[u8] {
         let (x, y) = (frame % self.num_x, frame / self.num_x);
@@ -242,9 +247,9 @@ impl Ripple {
         Ok(Some(r))
     }
 
-    /// Bytes the picture and the level written keep, which is what a queue is charged for it.
+    /// Bytes the picture, the level written and the three grids of heights keep, which is what a queue is charged for it.
     pub fn bytes(&self) -> usize {
-        self.src.len() + self.out.len()
+        self.src.len() + self.out.len() + (self.cur.len() + self.prev.len() + self.next.len()) * size_of::<f32>()
     }
 
     /// The controller's own generator, standing in for the engine's `rand()`: xorshift32, seeded off the slot so two
@@ -529,5 +534,16 @@ mod tests {
         assert!(back.at() == at && alive() >= 1);
         // SAFETY: a null address is nobody's.
         assert!(unsafe { Held::<Sheet>::from_raw(core::ptr::null_mut()) }.is_none());
+    }
+
+    /// Oracle: 8x8 texels of three bytes and a 4x2 cell of four; 8x8 of four twice, and three grids of 5x3 floats.
+    #[test]
+    fn a_queue_is_charged_for_all_a_moving_texture_keeps() {
+        let px = [7u8; 256];
+        let sheet = Sheet::new(Texels { px: &px[..192], w: 4, h: 2, channels: 3 }, 8, 2, false).unwrap();
+        assert_eq!(sheet.bytes(), 192 + 32);
+        let words = RippleWords { grid_w: 5, grid_h: 3, angle: 0, amplitude: 1.0, speed: 1.0 };
+        let ripple = Ripple::new(Texels { px: &px, w: 8, h: 8, channels: 4 }, &words, 0, false, OWN).unwrap().unwrap();
+        assert_eq!(ripple.bytes(), 2 * 256 + 3 * 60);
     }
 }

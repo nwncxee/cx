@@ -1130,8 +1130,8 @@ internal static unsafe partial class TexRegistry
             Decode(grid, tga);
             check.Expect(grid.Why == null && grid.Bytes == 4 * 4 * 4,
                 $"a 4x4 grid of a 16x16 RGBA TGA uploads one 64 B cell (why={grid.Why}, bytes={grid.Bytes})");
-            check.Expect(QueueCharge(grid) == 2L * 16 * 16 * 4,
-                $"a 4x4 grid charges both full-sheet buffers (2048 B, got {QueueCharge(grid)})");
+            check.Expect(QueueCharge(grid) == 2L * 16 * 16 * 4 + 4 * 4 * 4,
+                $"a 4x4 grid charges both full-sheet buffers and the cell it is cut into (2112 B, got {QueueCharge(grid)})");
         }
         finally { Recycle(grid); }
 

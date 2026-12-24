@@ -40,7 +40,7 @@ internal static unsafe partial class TexRegistry
         ReadOnlySpan<byte> px = Native.Bytes((nint)j.Data, (int)Math.Min(j.DataLen, (long)j.W * j.H * j.Channels));
         j.Ripple = TexMotion.Ripple.Of(px, j.W, j.H, j.Channels, words, j.Slot, j.GenMips);
         if (j.Ripple.IsNull) return;
-        j.MotionBytes = 2L * j.Ripple.Seen.Bytes;
+        j.MotionBytes = j.Ripple.Bytes;
         if (words.GridW is < 1 or > ArturoGridMax || words.GridH is < 1 or > ArturoGridMax) System.Threading.Interlocked.Increment(ref _artState.Huge);
     }
 

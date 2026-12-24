@@ -64,6 +64,9 @@ internal static unsafe class TexMotion
             }
         }
 
+        /// <summary>Bytes it keeps.</summary>
+        public long Bytes => cxrs_sheet_bytes(At);
+
         public void Free() => cxrs_sheet_free(At);
     }
 
@@ -80,6 +83,9 @@ internal static unsafe class TexMotion
                 if (cxrs_ripple_new(p, (nuint)px.Length, w, h, channels, &words, slot, mip ? 1 : 0, &at) == 0) throw new OutOfMemoryException();
             return new Ripple(at);
         }
+
+        /// <summary>Bytes it keeps.</summary>
+        public long Bytes => cxrs_ripple_bytes(At);
 
         public void Wave() => cxrs_ripple_wave(At);
 
@@ -113,6 +119,8 @@ internal static unsafe class TexMotion
 
     [DllImport("cxrs")] private static extern int cxrs_sheet_new(byte* px, nuint len, int w, int h, int channels, int fullW, int numX, int mip, nint* o);
     [DllImport("cxrs")] private static extern void cxrs_sheet_free(nint sheet);
+    [DllImport("cxrs")] private static extern long cxrs_sheet_bytes(nint sheet);
+    [DllImport("cxrs")] private static extern long cxrs_ripple_bytes(nint ripple);
     [DllImport("cxrs")] private static extern byte* cxrs_sheet_pixels(nint sheet, int* len);
     [DllImport("cxrs")] private static extern byte* cxrs_sheet_cell(nint sheet, int frame, int* len, int* mip);
     [DllImport("cxrs")] private static extern int cxrs_ripple_new(byte* px, nuint len, int w, int h, int channels, Words* words, int slot, int mip, nint* o);

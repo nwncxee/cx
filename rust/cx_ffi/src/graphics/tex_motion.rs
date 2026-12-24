@@ -51,6 +51,26 @@ pub unsafe extern "C" fn cxrs_sheet_free(sheet: *mut Sheet) {
     drop(unsafe { Held::from_raw(sheet) });
 }
 
+/// Bytes the sheet keeps.
+///
+/// # Safety
+/// The module's.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_sheet_bytes(sheet: *const Sheet) -> i64 {
+    // SAFETY: the caller's.
+    unsafe { (*sheet).bytes() as i64 }
+}
+
+/// Bytes the ripple keeps.
+///
+/// # Safety
+/// The module's.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_ripple_bytes(ripple: *const Ripple) -> i64 {
+    // SAFETY: the caller's.
+    unsafe { (*ripple).bytes() as i64 }
+}
+
 /// The whole picture, `len` bytes of it.
 ///
 /// # Safety
