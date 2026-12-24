@@ -164,8 +164,12 @@ impl On {
         }
     }
     fn row(&self, r: i32) -> Seen {
-        self.arena.shared().row(r as usize).unwrap().read().unwrap()
+        self.arena.shared().row(seat_of(r)).unwrap().read().unwrap()
     }
+}
+
+fn seat_of(r: i32) -> usize {
+    (r & SEAT_MASK) as usize
 }
 
 #[test]
@@ -252,6 +256,30 @@ fn a_span_the_device_refuses_is_sent_again_and_the_others_not() {
 }
 
 #[test]
+fn an_id_that_outlived_its_range_reaches_nobody_and_a_worn_seat_is_given_up() {
+    let mut on = On::new(Caps::default());
+    on.arena.book.last_gen = 3;
+    let mut old = vec![];
+    for k in 0..6 {
+        let r = on.load(&mut Made::new(k, 6, 2), false).unwrap();
+        for o in &old {
+            assert!(on.arena.release(*o));
+            on.arena.add_ref(*o);
+            on.arena.mark_offered(*o);
+            assert!(!on.arena.write_moving(*o, &[[1.0; 3]; 6], None));
+        }
+        let w = on.arena.words(r).unwrap();
+        assert_eq!((w.refs, w.offered, w.bound.min[0]), (1, 0, k as f32));
+        on.arena.release(r);
+        on.drain();
+        old.push(r);
+    }
+    assert_eq!(old.iter().map(|r| (seat_of(*r), r >> SEAT_BITS)).collect::<Vec<_>>(), [(1, 0), (1, 1), (1, 2), (1, 3), (2, 0), (2, 1)]);
+    let s = on.arena.sums();
+    assert_eq!((s.retired, s.counts.stale, s.high), (1, 4 * 15, 3));
+}
+
+#[test]
 fn levels_for_a_range_that_went_are_dropped() {
     let mut on = On::new(Caps::default());
     let (mut a, mut b) = (Made::new(1, 6, 4), Made::new(2, 6, 4));
@@ -273,7 +301,7 @@ fn levels_for_a_range_that_went_are_dropped() {
     let late = on.arena.next_job(0).unwrap();
     assert!(!on.arena.wants(&late), "nobody need cut it");
     let new = on.load(&mut Made::new(3, 6, 4), false).unwrap();
-    assert!([ra, rc].contains(&new), "the seat went on");
+    assert!([ra, rc].iter().any(|r| seat_of(*r) == seat_of(new) && *r != new), "the seat went on");
     on.pump();
     assert_eq!((on.row(new).count, on.row(rb).count, on.row(rb).gain), ([12, 0, 0], [12, 3, 0], [7, 0]));
     assert_eq!(on.arena.shared().static_lod_epoch.load(Relaxed), 2, "one for the reset");
@@ -310,17 +338,33 @@ fn a_long_session_leaves_nothing_behind() {
     let mut meshes: Vec<Made> = (0..40).map(|k| Made::new(k, 5 + k as usize % 23, 1 + k as usize % 7)).collect();
     // by mesh: its range and the holders this side has
     let mut held: BTreeMap<usize, (i32, i32)> = BTreeMap::new();
+    // ids whose range has gone, and how often they were tried
+    let (mut gone, mut ending, mut tried): (Vec<i32>, Vec<i32>, i32) = (vec![], vec![], 0);
+    on.arena.book.last_gen = 6;
     let (mut seed, mut refused) = (7u32, 0);
     let mut rand = |n: u32| {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
         (seed >> 16) % n
     };
     for step in 0..if cfg!(miri) { 300 } else { 40_000 } {
+        if on.arena.shared().pending.load(Relaxed) == 0 {
+            gone.append(&mut ending);
+        }
+        if let Some(&old) = gone.get(rand(gone.len().max(1) as u32) as usize) {
+            on.arena.add_ref(old);
+            assert!(on.arena.release(old) && !on.arena.write_moving(old, &[[9.0; 3]], None));
+            on.arena.mark_static(old);
+            on.arena.want_bake(old);
+            assert!(on.arena.words(old).is_none());
+            tried += 5;
+        }
         match rand(10) {
             0..=3 => {
                 let k = rand(40) as usize;
                 match on.load(&mut meshes[k], rand(2) == 0) {
                     Ok(r) => {
+                        // let go and not collected yet, a range is taken up again
+                        ending.retain(|e| *e != r);
                         let h = held.entry(k).or_insert((r, 0));
                         assert_eq!(h.0, r);
                         h.1 += 1;
@@ -334,6 +378,7 @@ fn a_long_session_leaves_nothing_behind() {
                 on.arena.release(h.0);
                 h.1 -= 1;
                 if h.1 == 0 {
+                    ending.push(h.0);
                     held.remove(&k);
                     if rand(4) == 0 {
                         on.arena.forget(meshes[k].key);
@@ -371,6 +416,9 @@ fn a_long_session_leaves_nothing_behind() {
         }
     }
     assert!(refused > 0, "the arena was never full");
+    let s = on.arena.sums();
+    assert_eq!(s.counts.stale, tried);
+    assert!(cfg!(miri) || s.retired > 100, "{} seats given up", s.retired);
     for (r, refs) in held.into_values() {
         (0..refs).for_each(|_| assert!(on.arena.release(r)));
     }

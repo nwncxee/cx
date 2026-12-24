@@ -161,7 +161,7 @@ public static unsafe partial class MeshArena
         [
             "epoch", "reclaim epoch", "lod epoch", "static lod epoch", "acquired", "freed", "over-released", "collisions",
             "held past eviction", "welded", "no normals", "unshared", "offers waiting", "dynamic uploads", "dynamic bytes", "dynamic dropped", "dynamic rebuilt",
-            "refused empty", "refused verts", "refused section", "refused elements", "refused table", "refused again", "refused block",
+            "refused empty", "refused verts", "refused section", "refused elements", "refused table", "refused again", "refused block", "refused stale ids",
         ];
     }
 
@@ -197,7 +197,7 @@ public static unsafe partial class MeshArena
     internal static int AtForCheck(int index) => cxrs_arena_at_seat(index);
     /// <summary>Bytes the host's copies take.</summary>
     internal static long HostBytesForCheck => Now.Host;
-    internal static int IndexForCheck(int range) => range;
+    internal static int IndexForCheck(int range) => SeatOf(range);
     internal static uint GenForCheck(int range)
     {
         Words w;
@@ -213,7 +213,7 @@ public static unsafe partial class MeshArena
             Epoch, ReclaimEpoch, LodEpoch, StaticLodEpoch, s.Acquired, s.Freed,
             s.OverReleased, s.Collisions, s.HeldPastEviction, s.Welded, s.NoNormals, s.Unshared,
             _head->Unoffered, s.DynUploads, s.DynBytes, s.DynDropped, s.Rebuilt,
-            .. Native.Lent(s.Refused + 1, Refusals - 1).ToArray().Select(n => (long)n),
+            .. Native.Lent(s.Refused + 1, Refusals - 1).ToArray().Select(n => (long)n), s.Stale,
         ];
     }
 

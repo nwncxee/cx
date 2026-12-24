@@ -188,7 +188,7 @@ impl<S: Space> Arena<S> {
 
     /// Moves the first vertices of `range`, a range one instance owns, and with `uv` their UVs. False when it is not there or shorter.
     pub fn write_moving(&mut self, range: i32, positions: &[[f32; 3]], uv: Option<&[[f32; 2]]>) -> bool {
-        let Some(seat) = self.seat(range) else { return false };
+        let Some(seat) = self.seat_or_count(range) else { return false };
         let r = &mut self.ranges[seat];
         if positions.is_empty() || positions.len() > r.verts {
             return false;

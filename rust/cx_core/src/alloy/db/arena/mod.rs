@@ -10,12 +10,15 @@
 //!
 //! A freed range's places are parked with the submit that may still draw them ([`Arena::drain`]) and go back to their
 //! blocks once the device says that it has passed ([`Arena::passed`]).
+//!
+//! A range's id is its seat and the seat's generation. An id that outlived its range names nothing: what is asked with it
+//! is refused, and counted where it would have changed something. A seat that has had its last generation is given up.
 
 use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::Ordering::{Relaxed, Release};
 
-use super::mesh_arena::{ArenaBook, ParkedPlacement, RELEASE_NOT_LIVE, RELEASE_OVER, RELEASE_ZERO};
+use super::mesh_arena::{ArenaBook, LAST_GENERATION, ParkedPlacement, RELEASE_NOT_LIVE, RELEASE_OVER, RELEASE_ZERO};
 use layout::{Bound, FORMATS, Fmt, Mesh, dist2, sqrt};
 use shared::{Row, Seen, Shared};
 use shortcuts::{At, Key, Shortcuts};
@@ -54,6 +57,11 @@ const VERT_GROWTH: Growth = Growth { first: 1 << 17, step: 1 << 21 };
 const INDEX_GROWTH: Growth = Growth { first: 1 << 19, step: 16 << 20 };
 /// What a 16-bit index reaches. The engine counts a mesh's vertices in 16 bits, so no model file gets there.
 const MAX_MESH_VERTS: usize = 65536;
+/// Bits of an id that are the seat; those above are its generation.
+pub const SEAT_BITS: u32 = 20;
+const SEAT_MASK: i32 = (1 << SEAT_BITS) - 1;
+pub use super::mesh_arena::MAX_RANGES;
+const _: () = assert!(MAX_RANGES == 1 << SEAT_BITS && LAST_GENERATION < (1 << (31 - SEAT_BITS)) - 1);
 /// Keeps the charter's own content keys apart from those of meshes: the two are hashed differently.
 const CHARTED: u64 = 0x6368_6172_7465_6400;
 
@@ -198,11 +206,17 @@ impl<S: Space> Arena<S> {
 
     /// The seat of a range that is alive.
     fn seat(&self, range: i32) -> Option<usize> {
-        let i = usize::try_from(range).ok()?;
-        self.book.is_live(i).then_some(i)
+        let i = (range & SEAT_MASK) as usize;
+        (range > 0 && self.book.is_live(i) && self.id(i) == range).then_some(i)
+    }
+    /// The same for a call that changes something, which counts an id that outlived its range.
+    fn seat_or_count(&mut self, range: i32) -> Option<usize> {
+        let seat = self.seat(range);
+        self.counts.stale += i32::from(seat.is_none() && range > 0);
+        seat
     }
     fn id(&self, seat: usize) -> i32 {
-        seat as i32
+        seat as i32 | (self.book.gen_of(seat) << SEAT_BITS) as i32
     }
     fn where_is(&self, seat: usize) -> At {
         At { seat: seat as u32, generation: self.book.gen_of(seat) }
@@ -289,14 +303,14 @@ impl<S: Space> Arena<S> {
 
     /// One more holder of `range`.
     pub fn add_ref(&mut self, range: i32) {
-        if let Some(seat) = self.seat(range) {
+        if let Some(seat) = self.seat_or_count(range) {
             self.hold(seat);
         }
     }
 
     /// One fewer. The last one's range goes with the next [`Self::drain`]. False when it had none left to let go.
     pub fn release(&mut self, range: i32) -> bool {
-        let Some(seat) = self.seat(range) else { return true };
+        let Some(seat) = self.seat_or_count(range) else { return true };
         let was = self.book.release(seat);
         self.shared.pending.store(self.book.pending_free_len() as i32, Relaxed);
         if was == RELEASE_OVER || was == RELEASE_NOT_LIVE {

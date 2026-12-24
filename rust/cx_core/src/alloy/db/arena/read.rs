@@ -22,7 +22,8 @@ pub struct Counts {
     pub welded: i32,
     pub no_normals: i32,
     pub refused: [i32; REFUSALS],
-    _pad: i32,
+    /// Calls refused because their id had outlived its range.
+    pub stale: i32,
 }
 
 impl Counts {
@@ -54,6 +55,9 @@ pub struct Sums {
     pub collisions: i32,
     /// Moves dropped because too many ranges moved in one frame.
     pub dyn_dropped: i32,
+    /// Seats given up, each past its last generation, of [`super::MAX_RANGES`].
+    pub retired: i32,
+    _pad: i32,
 }
 
 /// The size of a read.
@@ -124,6 +128,8 @@ impl<S: Space> Arena<S> {
             over_released: self.book.over_released() as i32,
             collisions: self.book.collisions() as i32,
             dyn_dropped: self.book.dyn_overflow() as i32,
+            retired: self.book.retired() as i32,
+            _pad: 0,
         }
     }
     /// The counts of moving ranges start again: they are said by the period.

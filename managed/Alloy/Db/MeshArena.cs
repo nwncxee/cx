@@ -413,6 +413,8 @@ public static unsafe partial class MeshArena
                + $", normals {s.Welded} from the parse" + (s.NoNormals > 0 ? $" / {s.NoNormals} WITHOUT" : "")
                + (s.Freed > 0 ? $", {s.Freed} freed" : "")
                + (why.Length > 0 ? $", REFUSED{why}" : "")
+               + (s.Stale > 0 ? $", {s.Stale} call(s) with the id of a range long gone REFUSED" : "")
+               + (s.Retired > 0 ? $", {s.Retired} seat(s) given up" : "")
                + (s.OverReleased > 0 ? $", {s.OverReleased} OVER-RELEASED" : "")
                + (s.HeldPastEviction > 0 ? $", {s.HeldPastEviction} HELD PAST EVICTION" : "")
                + (s.Collisions > 0 ? $", {s.Collisions} content collisions" : "")

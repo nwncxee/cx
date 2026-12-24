@@ -7,7 +7,7 @@ use super::store::Space;
 
 impl<S: Space> Arena<S> {
     fn mark(&mut self, range: i32, mark: impl FnOnce(&mut super::Range)) {
-        let Some(seat) = self.seat(range) else { return };
+        let Some(seat) = self.seat_or_count(range) else { return };
         let r = &mut self.ranges[seat];
         let was = r.offerable();
         mark(r);
@@ -51,7 +51,7 @@ impl<S: Space> Arena<S> {
     }
     /// A static batch draws `range` from here on.
     pub fn mark_static(&mut self, range: i32) {
-        let Some(seat) = self.seat(range) else { return };
+        let Some(seat) = self.seat_or_count(range) else { return };
         if !core::mem::replace(&mut self.ranges[seat].fixed, true) {
             self.publish(seat);
         }

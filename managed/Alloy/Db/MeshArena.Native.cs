@@ -49,10 +49,11 @@ public static unsafe partial class MeshArena
         public long Unshared, DynUploads, DynBytes, Rebuilt;
         public int Acquired, Freed, HeldPastEviction, Welded, NoNormals;
         public fixed int Refused[Refusals];
-        private int _p0;
+        public int Stale;
         public long Holders, Placed, Held, Host, LiveIndices;
         public fixed long LiveVerts[Formats];
-        public int Meshes, High, Parked, OverReleased, Collisions, DynDropped;
+        public int Meshes, High, Parked, OverReleased, Collisions, DynDropped, Retired;
+        private int _p0;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -164,6 +165,13 @@ public static unsafe partial class MeshArena
 
     private static readonly Head* _head = View();
 
+    /// <summary>A range's id is its seat, then the seat's generation from bit 20 on.</summary>
+    private const uint SeatMask = (1u << 20) - 1;
+
+    /// <summary>The seat of <paramref name="range"/>, which the next mesh in it shares: for a table by seat, whose entries
+    /// know their tenant by <see cref="SigOf"/>. Below 0 for none.</summary>
+    internal static int SeatOf(int range) => range < 0 ? range : (int)((uint)range & SeatMask);
+
     private static Head* View()
     {
         int* sizes = stackalloc int[]
@@ -179,8 +187,7 @@ public static unsafe partial class MeshArena
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Row* RowOf(int range)
     {
-        uint seat = (uint)range;
-        if (seat >= 1u << 20) return null;
+        uint seat = (uint)range & SeatMask;
         Row* page = (Row*)Volatile.Read(ref _head->Pages[seat >> 10]);
         return page == null ? null : page + (seat & 1023);
     }

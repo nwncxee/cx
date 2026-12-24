@@ -14,7 +14,10 @@
 # not sent yet, the first of them those bytes. `writes #1 0+576 9307e4e6` is an upload to buffer 1: offset, bytes, digest.
 # `WRITES OVER WHAT SUBMIT 3 DRAWS` is a place handed on while a list on its way still reads it. A digest is the first 8 hex digits of a SHA-256.
 #
-# Changed on purpose since: nothing.
+# Changed on purpose since:
+# - A range's id carries its seat's generation, so one kept past its mesh reaches nobody: `stale ids` said that it moved, held, marked and
+#   let go of the seat's next mesh. Such a call is refused and counted (`refused stale ids`), in `shared`, `moving` and `offers` as well,
+#   where the script always made one.
 #
 # Not here: threads and locks, how long anything takes, log lines, a second device in use at once, and what a draw makes of an answer.
 # Other suites and the GPU goldens hold those.
@@ -30,7 +33,7 @@ ranges	shared: a frame	1.0 refs 3 Static at 0+6 runs 0+12 keys 2 box 1,0,0..3.5,
 books	shared: a frame	meshes 2 holders 4 seats 2 placed 624 held 7340032 host 7340032 parked 0 live 24i 12* 0 0 0; epoch 1
 answers	shared: one more holder, and holders of nothing	-
 ranges	shared: one more holder, and holders of nothing	2.0 refs 2 Static at 6+6 runs 12+12 keys 1 box 2,0,0..4.5,4,2@3.25,2,1r2.136 bytes 1900d883 sig e16ed735963b45bd device same
-books	shared: one more holder, and holders of nothing	meshes 2 holders 5 seats 2 placed 624 held 7340032 host 7340032 parked 0 live 24i 12* 0 0 0; unshared 288
+books	shared: one more holder, and holders of nothing	meshes 2 holders 5 seats 2 placed 624 held 7340032 host 7340032 parked 0 live 24i 12* 0 0 0; unshared 288; refused stale ids 1
 answers	shared: two of three holders gone	-
 ranges	shared: two of three holders gone	1.0 refs 1 Static at 0+6 runs 0+12 keys 2 box 1,0,0..3.5,4,2@2.25,2,1r2.25 bytes 1bd685b0 sig 222dead609058624 device same
 books	shared: two of three holders gone	meshes 2 holders 3 seats 2 placed 624 held 7340032 host 7340032 parked 0 live 24i 12* 0 0 0; unshared -576
@@ -45,11 +48,11 @@ ranges	shared: gone for good	1 free
 books	shared: gone for good	meshes 1 holders 2 seats 2 placed 624 held 7340032 host 7340032 parked 1 live 12i 6* 0 0 0; epoch 1; freed 1; unshared -288
 answers	shared: a range that is gone let go, and one let go too often	-
 ranges	shared: a range that is gone let go, and one let go too often	2.0 refs 0 Static at 6+6 runs 12+12 keys 1 box 2,0,0..4.5,4,2@3.25,2,1r2.136 bytes 1900d883 sig e16ed735963b45bd device same
-books	shared: a range that is gone let go, and one let go too often	meshes 1 holders 0 seats 2 placed 624 held 7340032 host 7340032 parked 1 live 0i 0* 0 0 0; over-released 1; unshared -576
+books	shared: a range that is gone let go, and one let go too often	meshes 1 holders 0 seats 2 placed 624 held 7340032 host 7340032 parked 1 live 0i 0* 0 0 0; over-released 1; unshared -576; refused stale ids 1
 answers	shared: the places and seats go round	a new one=1.1, a once more=3.0, new 0>0:12/48+6 1>0:12/48+6 2>0:12/48+6 drawn plain levels 0 0, fresh 0>0:16/60+12 1>0:16/60+12 2>0:16/60+12 drawn plain levels 0 0
 ranges	shared: the places and seats go round	1.1 refs 1 Static at 12+4 runs 24+6 keys 1 box 3,0,0..4.5,4,2@3.75,2,1r2.3585 bytes d16af15c sig 1cd6baacbfb00190 device other bytes; 3.0 refs 1 Static at 16+6 runs 30+12 keys 1 box 1,0,0..3.5,4,2@2.25,2,1r2.25 bytes 1bd685b0 sig 222dead609058624 device other bytes
 books	shared: the places and seats go round	meshes 3 holders 2 seats 3 placed 1140 held 7340032 host 7340032 parked 1 live 18i 10* dirty 1@576..1056 0 0 0 indices dirty 1@48..84; epoch 2; acquired 2; welded 2; unshared 480
-answers	shared: what is said of it	3 distinct meshes serving 2 holders, 1 KiB of 7 MiB held, arena 3 meshes / 2 holders (0.7x shared), placed 1 KiB of 7 MiB held, normals 4 from the parse, 1 freed, 1 OVER-RELEASED, 1 place(s) waiting on a submit, host mirror 7 MiB
+answers	shared: what is said of it	3 distinct meshes serving 2 holders, 1 KiB of 7 MiB held, arena 3 meshes / 2 holders (0.7x shared), placed 1 KiB of 7 MiB held, normals 4 from the parse, 1 freed, 2 call(s) with the id of a range long gone REFUSED, 1 OVER-RELEASED, 1 place(s) waiting on a submit, host mirror 7 MiB
 ranges	shared: what is said of it	-
 books	shared: what is said of it	-
 answers	formats: one of each	plain=1.0, skinned=2.0, uv sets=3.0, both=4.0
@@ -267,7 +270,7 @@ ranges	moving: moved before it was sent	1.0 refs 2 Static at 0+40 runs 0+18 keys
 books	moving: moved before it was sent	meshes 4 holders 5 seats 4 placed 7824 held 7340032 host 7340032 parked 0 live 72i 160* 0 0 0; epoch 1; dynamic uploads 1; dynamic bytes 1920
 answers	moving: moved twice, moved in part, and refused	True True True too many False none False null False nobody False False
 ranges	moving: moved twice, moved in part, and refused	1.0 refs 2 Static at 0+40 runs 0+18 keys 1 box 10,11,12..127,128,129@68.5,69.5,70.5r101.32 bytes e608a307 published box 5,6,7..122,123,124@63.5,64.5,65.5r101.32 sig 47 device other bytes; 2.0 refs 1 Static at 40+40 runs 18+18 keys 1 box 7,8,9..40,41,42@23.5,24.5,25.5r28.579 bytes 49ad96ce published box 1,0,0..20.5,4,2@10.75,2,1r10.003 sig 48 device other bytes
-books	moving: moved twice, moved in part, and refused	-
+books	moving: moved twice, moved in part, and refused	refused stale ids 1
 answers	moving: sent once	writes #1 0+1920 0efeba4e, writes #1 1920+1920 3c6c15a8
 ranges	moving: sent once	1.0 refs 2 Static at 0+40 runs 0+18 keys 1 box 10,11,12..127,128,129@68.5,69.5,70.5r101.32 bytes e608a307 published box 5,6,7..122,123,124@63.5,64.5,65.5r101.32 sig 47 device same; 2.0 refs 1 Static at 40+40 runs 18+18 keys 1 box 7,8,9..40,41,42@23.5,24.5,25.5r28.579 bytes 49ad96ce published box 1,0,0..20.5,4,2@10.75,2,1r10.003 sig 48 device same
 books	moving: sent once	dynamic uploads 2; dynamic bytes 3840
@@ -282,7 +285,7 @@ ranges	moving: let go with a move waiting	2 free
 books	moving: let go with a move waiting	meshes 3 holders 4 seats 4 placed 7824 held 7340032 host 7340032 parked 1 live 54i 120* 0 0 0; epoch 1; freed 1; unshared -1920
 answers	moving: its place goes to another	a dead one False, writes #1 1920+1920 6d0ca786, writes #2 36+36 7c2d492c, writes #1 1920+1920 6d0ca786, , dynamic: 4 upload(s) / 7 KiB, 1 cached range(s) held another mesh and were rebuilt, then ``
 ranges	moving: its place goes to another	2.1 refs 1 Static at 40+40 runs 18+18 keys 1 box 40,41,42..157,158,159@98.5,99.5,100.5r101.32 bytes 6ad89891 published box 2,0,0..21.5,4,2@11.75,2,1r10.003 sig 1000000000049 device same
-books	moving: its place goes to another	meshes 4 holders 5 seats 4 placed 7824 held 7340032 host 7340032 parked 0 live 72i 160* 0 0 0; epoch 1; reclaim epoch 1; acquired 1; welded 1; unshared 1920; dynamic uploads -3; dynamic bytes -5760; dynamic rebuilt -1
+books	moving: its place goes to another	meshes 4 holders 5 seats 4 placed 7824 held 7340032 host 7340032 parked 0 live 72i 160* 0 0 0; epoch 1; reclaim epoch 1; acquired 1; welded 1; unshared 1920; dynamic uploads -3; dynamic bytes -5760; dynamic rebuilt -1; refused stale ids 1
 answers	moving: a move over a loss	makes #1 arena Static vertices 6291456, writes #1 0+7680 b91a2503, makes #2 arena indices 1048576, writes #2 0+144 85469a2d, writes #1 0+1920 cdb14203
 ranges	moving: a move over a loss	1.0 refs 2 Static at 0+40 runs 0+18 keys 1 box 50,51,52..167,168,169@108.5,109.5,110.5r101.32 bytes 85566c20 sig 47 device same; 2.1 refs 1 Static at 40+40 runs 18+18 keys 1 box 40,41,42..157,158,159@98.5,99.5,100.5r101.32 bytes 6ad89891 sig 1000000000049 device same
 books	moving: a move over a loss	epoch 2; dynamic uploads 1; dynamic bytes 1920
@@ -315,7 +318,7 @@ ranges	charts: one with bones	15.0 refs 1 Skinned at 0+3 runs 135+3 charted offe
 books	charts: one with bones	meshes 15 holders 15 seats 15 placed 28082976 held 69730304 host 69730304 parked 1 live 117i 585032* dirty 1@1536..28081920 3 dirty 1@0..204 8* 0 indices dirty 1@174..276; epoch 1; acquired 1; unshared 204
 answers	offers: who may bake	a=1.0, b=2.0, skinned=3.0, sets=5.0, nobody bakes none@0
 ranges	offers: who may bake	1.0 refs 1 Static at 0+8 runs 0+12 keys 1 bakes box 1,0,0..4.5,4,2@2.75,2,1r2.6575 bytes 9a69aad4 sig 41a37546b5c80419 not drawn yet device none; 2.0 refs 1 Static at 8+8 runs 12+12 keys 1 bakes box 2,0,0..5.5,4,2@3.75,2,1r2.5617 bytes 99cad086 sig f295eda6c342e8b9 not drawn yet device none; 3.0 refs 1 Skinned at 0+8 runs 24+12 keys 1 bakes box 3,0,0..6.5,4,2@4.75,2,1r2.5617 bytes de3c8717 sig 596050832d286198 not drawn yet device none; 4.0 refs 1 Static at 16+8 runs 36+12 charted offered bakes box -1,-2,-3..1,2,3@0,0,0r3.7417 bytes 8a1df396 sig 6368617274656401 not drawn yet device none; 5.0 refs 1 StaticUv at 0+8 runs 48+12 keys 1 bakes box 4,0,0..7.5,4,2@5.75,2,1r2.8395 bytes d6574b9c sig b4e917d5b7167b3c not drawn yet device none
-books	offers: who may bake	meshes 5 holders 5 seats 5 placed 2392 held 25690112 host 25690112 parked 0 live 60i 24 dirty 1@0..1152 8 dirty 1@0..544 8 dirty 1@0..576 0 indices dirty 1@0..120; epoch 5; acquired 5; welded 4; unshared 2272; offers waiting 3
+books	offers: who may bake	meshes 5 holders 5 seats 5 placed 2392 held 25690112 host 25690112 parked 0 live 60i 24 dirty 1@0..1152 8 dirty 1@0..544 8 dirty 1@0..576 0 indices dirty 1@0..120; epoch 5; acquired 5; welded 4; unshared 2272; offers waiting 3; refused stale ids 1
 answers	offers: handed round	1.0@2, 2.0@3, 5.0@6, 1.0@2, 5.0@6
 ranges	offers: handed round	2.0 refs 1 Static at 8+8 runs 12+12 keys 1 offered bakes box 2,0,0..5.5,4,2@3.75,2,1r2.5617 bytes 99cad086 sig f295eda6c342e8b9 not drawn yet device none
 books	offers: handed round	offers waiting -1
@@ -324,7 +327,7 @@ ranges	offers: copied for the charter	-
 books	offers: copied for the charter	-
 answers	offers: all offered	none@0
 ranges	offers: all offered	1.0 refs 1 Static at 0+8 runs 0+12 keys 1 offered bakes box 1,0,0..4.5,4,2@2.75,2,1r2.6575 bytes 9a69aad4 sig 41a37546b5c80419 not drawn yet device none; 5.0 refs 1 StaticUv at 0+8 runs 48+12 keys 1 offered bakes box 4,0,0..7.5,4,2@5.75,2,1r2.8395 bytes d6574b9c sig b4e917d5b7167b3c not drawn yet device none
-books	offers: all offered	offers waiting -2
+books	offers: all offered	offers waiting -2; refused stale ids 1
 answers	offers: one handed back by a wrong name	none@0
 ranges	offers: one handed back by a wrong name	-
 books	offers: one handed back by a wrong name	-
@@ -430,18 +433,18 @@ books	read back: read from the host's copy	meshes 3 holders 3 seats 3 placed 121
 answers	stale ids: another mesh in the seat	a=1.0, makes #1 arena Static vertices 6291456, writes #1 0+384 92836eed, makes #2 arena indices 1048576, writes #2 0+24 3afcab5c, is asked for 2, b=1.1, writes #1 384+384 e487d5c3, writes #2 24+24 3afcab5c
 ranges	stale ids: another mesh in the seat	1.1 refs 1 Static at 8+8 runs 12+12 keys 1 box 2,0,0..5.5,4,2@3.75,2,1r2.5617 bytes 99cad086 sig f294eda6c342e8b9 device same
 books	stale ids: another mesh in the seat	meshes 1 holders 1 seats 1 placed 816 held 7340032 host 7340032 parked 1 live 12i 8* 0 0 0; epoch 4; acquired 2; freed 1; welded 2; unshared 384
-answers	stale ids: written and read by the old id	same seat True, moved True, sized True, drawn by the old id 0>0:8/24+12 1>0:8/24+12 2>0:8/24+12 drawn plain levels 0 0, writes #1 384+384 940ea137
-ranges	stale ids: written and read by the old id	1.1 refs 1 Static at 8+8 runs 12+12 keys 1 box 3,4,5..24,25,26@13.5,14.5,15.5r18.187 bytes 120c4306 published box 2,0,0..5.5,4,2@3.75,2,1r2.5617 sig f294eda6c342e8b9 device same
-books	stale ids: written and read by the old id	dynamic uploads 1; dynamic bytes 384
+answers	stale ids: written and read by the old id	same seat True, moved False, sized False, drawn by the old id 0>none 1>none 2>none not drawn no levels
+ranges	stale ids: written and read by the old id	-
+books	stale ids: written and read by the old id	refused stale ids 1
 answers	stale ids: held and marked by it	-
-ranges	stale ids: held and marked by it	1.1 refs 2 Static at 8+8 runs 12+12 keys 1 offered bakes static box 3,4,5..24,25,26@13.5,14.5,15.5r18.187 bytes 120c4306 sig f294eda6c342e8b9 device same
-books	stale ids: held and marked by it	meshes 1 holders 2 seats 1 placed 816 held 7340032 host 7340032 parked 1 live 12i 8* 0 0 0; epoch 1; unshared 384
+ranges	stale ids: held and marked by it	-
+books	stale ids: held and marked by it	refused stale ids 3
 answers	stale ids: let go by it, twice	-
-ranges	stale ids: let go by it, twice	1.1 refs 0 Static at 8+8 runs 12+12 keys 1 offered bakes static box 3,4,5..24,25,26@13.5,14.5,15.5r18.187 bytes 120c4306 sig f294eda6c342e8b9 device same
-books	stale ids: let go by it, twice	meshes 1 holders 0 seats 1 placed 816 held 7340032 host 7340032 parked 1 live 0i 0* 0 0 0; unshared -768
-answers	stale ids: and the frame after	is asked for 4
-ranges	stale ids: and the frame after	1 free
-books	stale ids: and the frame after	meshes 0 holders 0 seats 1 placed 816 held 7340032 host 7340032 parked 2 live 0i 0* 0 0 0; epoch 1; freed 1
+ranges	stale ids: let go by it, twice	-
+books	stale ids: let go by it, twice	refused stale ids 2
+answers	stale ids: and the frame after	-
+ranges	stale ids: and the frame after	-
+books	stale ids: and the frame after	-
 answers	recycled: fifteen hundred tenants	1.0 98d649af06a533d9, 1.1500, 1501 names
 ranges	recycled: fifteen hundred tenants	1.1500 refs 1 Static at 0+4 runs 0+6 keys 1 box 1,0,0..2.5,3,2@1.75,1.5,1r1.82 bytes 9b527c5b sig 9d0a49af06a533d9 not drawn yet device none
 books	recycled: fifteen hundred tenants	meshes 1 holders 1 seats 1 placed 204 held 7340032 host 7340032 parked 0 live 6i 4 dirty 1@0..192 0 0 0 indices dirty 1@0..12; epoch 3001; reclaim epoch 1500; acquired 1501; freed 1500; welded 1501; unshared 192

@@ -14,6 +14,11 @@ use vstd::prelude::*;
 pub const MAX_RANGES: usize = 1_048_576;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const DYN_DIRTY_CAP: usize = 4096;
+/// The last generation a slot is handed out with: an id is `slot | generation << 20` and stays a positive `i32`, also
+/// with one added. A slot that has had it is given up, so no id ever names a second tenant. At two billion loads that is
+/// out of reach.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LAST_GENERATION: u32 = 2046;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const RELEASE_NOT_LIVE: u8 = 0;
@@ -77,6 +82,8 @@ pub struct ArenaBook {
     pub in_pending_free: Vec<bool>,
     pub in_dyn_dirty: Vec<bool>,
     pub free_list: Vec<u32>,
+    /// [`LAST_GENERATION`], or less for a test.
+    pub last_gen: u32,
     pub pending_free: Vec<u32>,
     pub dyn_dirty: Vec<u32>,
     pub content_keys: Vec<u64>,
@@ -341,6 +348,8 @@ verus! {
         high: usize,
         live: Seq<bool>,
         free_list: Seq<u32>,
+        slot_gen: Seq<u32>,
+        last_gen: u32,
     ) -> bool {
         live.len() == high
             && 1 <= high <= MAX_RANGES
@@ -350,7 +359,7 @@ verus! {
                 1 <= r < high as int && !live[r]
             })
             && (forall|r: int| 1 <= r < high as int && !live[r] ==>
-                exists|i: int| 0 <= i < free_list.len() && free_list[i] as int == r)
+                slot_gen[r] >= last_gen || seq_has_u32(free_list, r as u32))
     }
 
     #[verifier::opaque]
@@ -411,7 +420,7 @@ verus! {
             b.in_pending_free@,
             b.in_dyn_dirty@,
         )
-            && free_list_wf(b.high, b.live@, b.free_list@)
+            && free_list_wf(b.high, b.live@, b.free_list@, b.slot_gen@, b.last_gen)
             && flag_list_wf(b.high, b.pending_free@, b.in_pending_free@)
             && flag_list_wf(b.high, b.dyn_dirty@, b.in_dyn_dirty@)
             && b.dyn_dirty@.len() <= DYN_DIRTY_CAP
@@ -798,6 +807,7 @@ pub fn new_arena_book() -> ArenaBook {
         in_pending_free: vec![false; 1],
         in_dyn_dirty: vec![false; 1],
         free_list: Vec::new(),
+        last_gen: LAST_GENERATION,
         pending_free: Vec::new(),
         dyn_dirty: Vec::new(),
         content_keys: Vec::new(),
@@ -838,11 +848,21 @@ impl ArenaBook {
             final(self).flight.parked@.len() == 0,
     ))]
     pub fn reset(&mut self) {
+        let last_gen = self.last_gen;
         *self = new_arena_book();
+        self.last_gen = last_gen;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            reveal(slots_wf);
+            reveal(free_list_wf);
+        }
     }
 
     pub fn high(&self) -> usize { self.high }
     pub fn live_count(&self) -> usize { self.live_count }
+    /// Slots given up, each past its last generation.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn retired(&self) -> usize { self.high - 1 - self.live_count - self.free_list.len() }
     pub fn total_refs(&self) -> u64 { self.total_refs }
     pub fn over_released(&self) -> u32 { self.over_released }
     pub fn collisions(&self) -> u32 { self.collisions }
@@ -1037,10 +1057,14 @@ impl ArenaBook {
                     assert(of[i] != of[of.len() - 1]);
                 };
                 assert forall|r: int| 1 <= r < self.high as int && !self.live@[r] implies
-                    exists|i: int| 0 <= i < self.free_list@.len() && self.free_list@[i] as int == r by {
+                    self.slot_gen@[r] >= self.last_gen || seq_has_u32(self.free_list@, r as u32) by {
                     assert(r != id as int);
-                    let i = choose|i: int| 0 <= i < of.len() && of[i] as int == r;
-                    assert(i < of.len() - 1 && self.free_list@[i] == of[i]);
+                    assert(self.slot_gen@[r] == old(self).slot_gen@[r]);
+                    if self.slot_gen@[r] < self.last_gen {
+                        assert(seq_has_u32(of, r as u32));
+                        let i = choose|i: int| 0 <= i < of.len() && of[i] == r as u32;
+                        assert(i < of.len() - 1 && self.free_list@[i] == of[i]);
+                    }
                 };
                 assert forall|i: int| 0 <= i < self.content_ids@.len() implies {
                     let r = (#[trigger] self.content_ids@[i]) as int;
@@ -1086,10 +1110,9 @@ impl ArenaBook {
                     self.live@, self.refs@, old(self).live@, old(self).refs@, old(self).high as int,
                 );
                 assert forall|r: int| 1 <= r < self.high as int && !self.live@[r] implies
-                    exists|i: int| 0 <= i < self.free_list@.len() && self.free_list@[i] as int == r by {
+                    self.slot_gen@[r] >= self.last_gen || seq_has_u32(self.free_list@, r as u32) by {
                     assert(r < old(self).high as int);
-                    let i = choose|i: int| 0 <= i < old(self).free_list@.len() && old(self).free_list@[i] as int == r;
-                    assert(self.free_list@[i] as int == r);
+                    assert(!old(self).live@[r] && self.slot_gen@[r] == old(self).slot_gen@[r]);
                 };
                 assert forall|r: int| 1 <= r < self.high as int && self.in_pending_free@[r] implies
                     exists|i: int| 0 <= i < self.pending_free@.len() && self.pending_free@[i] as int == r by {
@@ -1147,7 +1170,9 @@ impl ArenaBook {
         self.refs[id] = 0;
         self.live_count = self.live_count - 1;
         self.total_refs = self.total_refs - 1;
-        self.free_list.push(id as u32);
+        if self.slot_gen[id] < self.last_gen {
+            self.free_list.push(id as u32);
+        }
         #[cfg(verus_keep_ghost)]
         proof! {
             reveal(slots_wf);
@@ -1171,12 +1196,16 @@ impl ArenaBook {
                 };
             };
             assert forall|r: int| 1 <= r < self.high as int && !self.live@[r] implies
-                exists|i: int| 0 <= i < self.free_list@.len() && self.free_list@[i] as int == r by {
-                if r == id as int {
-                    assert(self.free_list@[of.len() as int] as int == id as int);
-                } else {
-                    let i = choose|i: int| 0 <= i < of.len() && of[i] as int == r;
-                    assert(self.free_list@[i] as int == r);
+                self.slot_gen@[r] >= self.last_gen || seq_has_u32(self.free_list@, r as u32) by {
+                assert(self.slot_gen@[r] == old(self).slot_gen@[r]);
+                if self.slot_gen@[r] < self.last_gen {
+                    if r == id as int {
+                        assert(self.free_list@[of.len() as int] == r as u32);
+                    } else {
+                        assert(seq_has_u32(of, r as u32));
+                        let i = choose|i: int| 0 <= i < of.len() && of[i] == r as u32;
+                        assert(self.free_list@[i] == r as u32);
+                    }
                 }
             };
             assert forall|i: int| 0 <= i < self.content_ids@.len() implies {
@@ -1384,6 +1413,8 @@ impl ArenaBook {
             final(self).dyn_dirty@ == old(self).dyn_dirty@,
             final(self).in_dyn_dirty@ == old(self).in_dyn_dirty@,
             final(self).free_list@ == old(self).free_list@,
+            final(self).slot_gen@ == old(self).slot_gen@,
+            final(self).last_gen == old(self).last_gen,
     ))]
     fn unmap_content(&mut self, id: usize) {
         #[cfg(verus_keep_ghost)]
@@ -1608,6 +1639,8 @@ impl ArenaBook {
             final(self).pending_free@ == old(self).pending_free@,
             final(self).in_pending_free@ == old(self).in_pending_free@,
             final(self).free_list@ == old(self).free_list@,
+            final(self).slot_gen@ == old(self).slot_gen@,
+            final(self).last_gen == old(self).last_gen,
     ))]
     fn dequeue_dyn_dirty(&mut self, id: usize) {
         #[cfg(verus_keep_ghost)]
@@ -1748,7 +1781,9 @@ impl ArenaBook {
         }
         self.live[id] = false;
         self.live_count = self.live_count - 1;
-        self.free_list.push(id as u32);
+        if self.slot_gen[id] < self.last_gen {
+            self.free_list.push(id as u32);
+        }
         #[cfg(verus_keep_ghost)]
         proof! {
             reveal(slots_wf);
@@ -1773,12 +1808,16 @@ impl ArenaBook {
                 };
             };
             assert forall|r: int| 1 <= r < self.high as int && !self.live@[r] implies
-                exists|i: int| 0 <= i < self.free_list@.len() && self.free_list@[i] as int == r by {
-                if r == id as int {
-                    assert(self.free_list@[of.len() as int] as int == id as int);
-                } else {
-                    let i = choose|i: int| 0 <= i < of.len() && of[i] as int == r;
-                    assert(self.free_list@[i] as int == r);
+                self.slot_gen@[r] >= self.last_gen || seq_has_u32(self.free_list@, r as u32) by {
+                assert(self.slot_gen@[r] == old(self).slot_gen@[r]);
+                if self.slot_gen@[r] < self.last_gen {
+                    if r == id as int {
+                        assert(self.free_list@[of.len() as int] == r as u32);
+                    } else {
+                        assert(seq_has_u32(of, r as u32));
+                        let i = choose|i: int| 0 <= i < of.len() && of[i] == r as u32;
+                        assert(self.free_list@[i] == r as u32);
+                    }
                 }
             };
             assert forall|i: int| 0 <= i < self.content_ids@.len() implies {
