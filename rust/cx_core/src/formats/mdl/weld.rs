@@ -159,6 +159,7 @@ impl Welder<'_, '_, '_> {
             if let Some((theirs, key)) = t.held.get(n as usize).copied()
                 && theirs == Some(hash)
             {
+                self.ctx.step(1)?;
                 let other = self.hold(&key)?;
                 self.ctx.tally = counted;
                 if !other.nan && other.held() == h.held() {
@@ -197,7 +198,7 @@ impl Welder<'_, '_, '_> {
             let v = match near.as_mut() {
                 None => ids.map(|n| n as i32),
                 Some(near) => {
-                    let like = near.first_like(ids).and_then(|p| Some((near.ids.get(p)?, out.faces.get(p)?.v)));
+                    let like = near.first_like(ids, self.ctx)?.and_then(|p| Some((near.ids.get(p)?, out.faces.get(p)?.v)));
                     let mut v = [0; 3];
                     for ((v, id), k) in v.iter_mut().zip(ids).zip(keys) {
                         *v = match like.and_then(|(theirs, at)| Some(at[theirs.iter().position(|t| *t == id)?])) {
@@ -272,12 +273,13 @@ impl Near {
     }
 
     /// The first face at two of the three corners. The three lists ascend, so they are walked side by side.
-    fn first_like(&mut self, ids: [usize; 3]) -> Option<usize> {
+    fn first_like(&mut self, ids: [usize; 3], ctx: &mut Ctx) -> Result<Option<usize>, Stop> {
         let mut at = ids.map(|id| self.ends.get(id).map_or(0, |e| e.0));
         loop {
-            let least = at.iter().copied().filter(|f| *f != 0).min()?;
+            ctx.step(1)?;
+            let Some(least) = at.iter().copied().filter(|f| *f != 0).min() else { return Ok(None) };
             if at.iter().filter(|f| **f == least).count() >= 2 {
-                return Some(least as usize - 1);
+                return Ok(Some(least as usize - 1));
             }
             for (f, id) in at.iter_mut().zip(ids).filter(|(f, _)| **f == least) {
                 *f = self.link(least, id).map_or(0, |n| *n);

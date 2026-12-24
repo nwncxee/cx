@@ -2,7 +2,7 @@
 //! order a compiled file stores them.
 
 use super::ascii::{Parent, Reader};
-use super::{gather, lex, post, room, zeroed, Anim, AnimNode, Kind, Name, Node, Skin, Stop};
+use super::{gather, lex, post, room, zeroed, Anim, AnimNode, Ctx, Kind, Name, Node, Skin, Stop};
 use crate::alloy::assets::{mdl_prune_to_anim_root, mdl_reorder_children};
 use crate::formats::mdl_binary::MAX_DEPTH;
 use alloc::collections::BTreeMap;
@@ -38,7 +38,7 @@ type Kids = Vec<Vec<i32>>;
 /// a name is looked for from the root down, first child first, among the nodes read so far. While no name has come
 /// twice and there is one root, that is the first node of the name. So a parent always comes before its children, and
 /// no loop can form.
-fn resolve(names: &[Name], parents: &[Parent]) -> Result<(Vec<i32>, Kids), Stop> {
+fn resolve(names: &[Name], parents: &[Parent], ctx: &mut Ctx) -> Result<(Vec<i32>, Kids), Stop> {
     let mut seen = Names::default();
     let mut id = room(names.len())?;
     // the first node of each name, by the name's number, while it is the answer
@@ -64,6 +64,7 @@ fn resolve(names: &[Name], parents: &[Parent]) -> Result<(Vec<i32>, Kids), Stop>
                     stack.clear();
                     super::push(&mut stack, r)?;
                     while let Some(at) = stack.pop() {
+                        ctx.step(1)?;
                         if id.get(at as usize) == Some(&w) {
                             found = at;
                             break;
@@ -100,7 +101,7 @@ impl Reader<'_, '_, '_> {
             post::anim_frames(n, self.ctx)?;
         }
         let names = gather(nodes.iter_mut().map(|n| core::mem::take(&mut n.name)))?;
-        let (of, _) = resolve(&names, &parents)?;
+        let (of, _) = resolve(&names, &parents, self.ctx)?;
         // the count is the one before the animation is cut down
         anim.raw_node_count = nodes.len() as i32;
         let cut = cut_to_root(&anim.root, &names, &of)?;
@@ -138,7 +139,7 @@ impl Reader<'_, '_, '_> {
         }
         let n = file.len();
         let names = gather(file.iter_mut().map(|n| core::mem::take(&mut n.name)))?;
-        let (of, mut kids) = resolve(&names, &self.parents)?;
+        let (of, mut kids) = resolve(&names, &self.parents, self.ctx)?;
 
         // the engine sorts each node's children once the block closes, and a compiled file stores that order
         let is_mesh = gather(file.iter().map(|n| u8::from(n.mesh.is_some())))?;

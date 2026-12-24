@@ -195,6 +195,7 @@ fn normals(raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<Normals, Stop> {
             let mut shared = None;
             if f.smooth_group != 0 {
                 for j in touch.of(v)?.filter(|j| *j != i) {
+                    ctx.step(1)?;
                     let Some(g) = raw.faces.get(j).filter(|g| g.smooth_group & f.smooth_group != 0) else { continue };
                     // the engine tests the last corner first, which tells where a face names a vertex twice
                     let Some(k) = g.v.iter().rposition(|w| *w == v) else { continue };
@@ -369,7 +370,13 @@ fn neighbours(faces: &mut [Face], raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Re
             let (a, b) = (f.v[e], f.v[(e + 1) % 3]);
             let has_edge = |g: &RawFace| (0..3).any(|k| g.v[k] == a && (g.v[(k + 1) % 3] == b || g.v[(k + 2) % 3] == b));
             let across = |j: &usize| *j != i && *j < count && raw.faces.get(*j).is_some_and(has_edge);
-            *adjacent = touch.of(a)?.find(across).map_or(-1, |j| j as i32);
+            for j in touch.of(a)? {
+                ctx.step(1)?;
+                if across(&j) {
+                    *adjacent = j as i32;
+                    break;
+                }
+            }
         }
     }
     Ok(())
@@ -415,6 +422,7 @@ impl AnimMesh {
                 for (v, normal) in f.v.into_iter().zip(of) {
                     let mut sum = [0.0; 3];
                     for j in touch.of(v)? {
+                        ctx.step(1)?;
                         let Some(g) = faces.get(j) else { continue };
                         if j == i || g.smooth_group & f.smooth_group != 0 {
                             sum = add(sum, spread(ctx, frame, g.v));

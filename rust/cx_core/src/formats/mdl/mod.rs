@@ -31,6 +31,11 @@ const DECODE_BYTES_PER_INPUT_BYTE: u64 = 32;
 /// The decode budget's floor, so a small model is never refused for being small.
 const DECODE_BYTES_FLOOR: u64 = 256 << 20;
 
+/// Steps the searches of one parse may take per input byte, and their floor. Each looks through the faces at a vertex,
+/// the nodes of a name or the events before a time: a few in a real model, but all of them in one made for it.
+const STEPS_PER_INPUT_BYTE: u64 = 64;
+const STEPS_FLOOR: u64 = 1 << 30;
+
 pub(crate) type Vec2 = [f32; 2];
 pub(crate) type Vec3 = [f32; 3];
 pub(crate) type Vec4 = [f32; 4];
@@ -482,6 +487,8 @@ pub enum Stop {
     Refused(String),
     /// The file decodes to more than its budget.
     Budget,
+    /// The file's searches take more steps than any real model's.
+    Steps,
     /// The file names an element no array can have.
     Index,
     /// There is no memory for what the file states.
@@ -496,6 +503,7 @@ impl Stop {
         match self {
             Stop::Refused(why) => why,
             Stop::Budget => "InvalidDataException: decoded size passes the per-parse decode budget",
+            Stop::Steps => "InvalidDataException: the model takes more work than the per-parse limit",
             Stop::Index => "IndexOutOfRangeException: Index was outside the bounds of the array.",
             Stop::NoRoom => "OutOfMemoryException: Insufficient memory to continue the execution of the program.",
             Stop::Host => "",
@@ -515,6 +523,7 @@ pub trait Host {
 pub(crate) struct Ctx<'h> {
     host: &'h mut dyn Host,
     left: u64,
+    steps_left: u64,
     pub tally: Tally,
 }
 
@@ -537,6 +546,13 @@ impl Ctx<'_> {
                 return Err(Stop::Budget);
             }
         }
+        Ok(())
+    }
+
+    /// Counts `n` steps of a search whose length the file decides.
+    #[inline]
+    fn step(&mut self, n: usize) -> Result<(), Stop> {
+        self.steps_left = self.steps_left.checked_sub(n as u64).ok_or(Stop::Steps)?;
         Ok(())
     }
 
@@ -589,6 +605,7 @@ pub fn parse(data: &[u8], host: &mut dyn Host) -> (Result<Model, Stop>, Tally) {
     let mut ctx = Ctx {
         host,
         left: DECODE_BYTES_FLOOR.max(DECODE_BYTES_PER_INPUT_BYTE.saturating_mul(data.len() as u64)),
+        steps_left: STEPS_FLOOR.max(STEPS_PER_INPUT_BYTE.saturating_mul(data.len() as u64)),
         tally: Tally::default(),
     };
     let model = parse_in(data, &mut ctx);

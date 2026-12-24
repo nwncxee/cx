@@ -211,6 +211,7 @@ impl<'a> Reader<'a, '_, '_> {
             let name = lex::lower(sc.word())?;
             // in order of time, and before the events of an equal one
             let at = self.events.iter().position(|e| !(e.time < time)).unwrap_or(self.events.len());
+            self.ctx.step(self.events.len())?;
             push(&mut self.events, Event { time, name })?;
             if let Some(later) = self.events.get_mut(at..) {
                 later.rotate_right(1);

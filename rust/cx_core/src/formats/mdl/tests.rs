@@ -266,3 +266,54 @@ fn a_number_reads_as_the_standard_library_reads_it() {
         assert_eq!(lex::float(w.as_bytes(), 7.0).to_bits(), w.parse::<f32>().unwrap().to_bits(), "{w}");
     }
 }
+
+/// The answer with `steps` to search with, and how many are left.
+fn with_steps(file: &[u8], steps: u64) -> (Result<Model, Stop>, u64) {
+    let mut host = Asked::default();
+    let mut ctx = Ctx { host: &mut host, left: DECODE_BYTES_FLOOR, steps_left: steps, tally: Tally::default() };
+    let answer = parse_in(file, &mut ctx);
+    (answer, ctx.steps_left)
+}
+
+/// Each search that looks through all of something the file repeats: its steps are counted, the last one allowed is
+/// allowed, and one more ends the parse.
+#[test]
+fn a_model_made_to_be_searched_is_refused() {
+    const N: usize = if cfg!(miri) { 4 } else { 64 };
+    let part = |kind: &str, body: String| text(&alloc::format!("node {kind} Part\n parent Root\n{body}endnode\n"));
+    let flat = "0 0 0\n1 0 0\n0 1 0\n";
+    let normals = " normals 3\n0 0 1\n0 0 1\n0 0 1\n";
+    // corners 0, 2i+1 and 2i+2, no two faces with an edge in common
+    let star = {
+        let faces: String = (0..N).map(|i| alloc::format!("0 {} {}\n", 2 * i + 1, 2 * i + 2)).collect();
+        let corners: String = (0..=2 * N).map(|i| alloc::format!("{i} {} 0\n", i * i)).collect();
+        alloc::format!(" verts {}\n{corners}{normals} faces {N}\n{faces}", 2 * N + 1)
+    };
+    let twins: String = (0..N).map(|_| "node dummy Twin\n parent Root\nendnode\n").collect();
+    let late: String = (0..N).map(|_| "node dummy Late\n parent Twin2\nendnode\n").collect();
+    let events = " event 1 a\n".repeat(N);
+    let pairs = (N * N) as u64;
+    for (what, file, least) in [
+        ("faces that all turn away from the one large face that makes their normals", {
+            let small = "0 1 2 1\n".repeat(N - 1);
+            part("trimesh", alloc::format!(" verts 5\n{flat}999 0 0\n0 999 0\n faces {N}\n{small}0 4 3 1\n"))
+        }, pairs - N as u64),
+        ("a neighbour looked for behind faces that have no such edge", part("trimesh", star.clone()), pairs),
+        ("the normals of each frame", {
+            let faces = "0 1 2 1\n".repeat(N);
+            part("animmesh", alloc::format!(" verts 3\n{flat} faces {N}\n{faces} sampleperiod 1\n animverts 6\n{flat}{flat}"))
+        }, 6 * pairs),
+        ("a walkmesh whose faces touch at one corner", part("aabb", star), pairs + pairs / 3),
+        ("corners held against the vertex they are like", {
+            part("trimesh", alloc::format!(" verts 3\n{flat}{normals} faces {N}\n{}", "0 1 2 1\n".repeat(N)))
+        }, 6 * N as u64 - 6),
+        ("a parent looked for among nodes of one name", text(&(twins + "node dummy Twin2\n parent Root\nendnode\n" + &late)), pairs / 2),
+        ("events before one time", [&text("")[..], b"newanim a M\n", events.as_bytes(), b"doneanim a M\n"].concat(), pairs / 2 - N as u64),
+    ] {
+        let (answer, left) = with_steps(&file, u64::MAX);
+        let took = u64::MAX - left;
+        assert!(answer.is_ok() && took >= least, "{what}: {took} steps, expected {least}");
+        assert!(with_steps(&file, took).0.is_ok(), "{what}");
+        assert_eq!(with_steps(&file, took - 1).0.err(), Some(Stop::Steps), "{what}");
+    }
+}
