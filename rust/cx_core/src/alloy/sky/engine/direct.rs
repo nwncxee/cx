@@ -73,8 +73,19 @@ impl Direct {
 
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn lapse(&self) -> [f32; 2] {
-        // the clouds' step is by the wind the block says: scale it to the wind that blows
-        [self.lapse[0] * self.paces.wind_true.unwrap_or(1.0), self.lapse[1]]
+        self.lapse
+    }
+
+    /// Whether the animation draws in place of the lines.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn on(&self) -> bool {
+        self.drives
+    }
+
+    /// The wind that blows (its direction and its speed) while the block's own says how far it has come.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn wind_true(&self) -> Option<[f32; 3]> {
+        if self.drives { self.paces.wind_true } else { None }
     }
 }
 
@@ -143,7 +154,9 @@ impl SkyEngine {
     /// SKY_TIME while the animation runs the sky's clock (`None`: the engine's own), and SKY_LAPSE.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn set_sky_clock(&mut self, time: Option<f64>, lapse: [f32; 2]) {
-        self.direct.time = time.filter(|t| t.is_finite());
+        // the animation counts on this machine's clock; the sky's may be the server's
+        let ahead = self.ahead;
+        self.direct.time = time.filter(|t| t.is_finite()).map(|t| t + ahead);
         self.direct.lapse = if lapse.iter().all(|v| v.is_finite()) { lapse } else { [0.0; 2] };
         let me = &mut self.direct;
         match me.time {

@@ -429,9 +429,9 @@ const WHOLE: [usize; 6] = [
 
 /// The amount that fades field `f`: its layer's switch or its feature's strength. `None` for what is always there.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn amount(f: &Field) -> Option<usize> {
+pub(super) fn amount(f: &Field) -> Option<usize> {
     Some(match f.group {
-        Group::State | Group::Global | Group::Atmosphere => return None,
+        Group::State | Group::Global | Group::Atmosphere | Group::Optics => return None,
         Group::Nebulae | Group::Suns | Group::Moons | Group::Planets => return f.amount,
         Group::Clouds => off::CLOUDS,
         Group::Sun => off::SUNDISC,
@@ -444,6 +444,7 @@ fn amount(f: &Field) -> Option<usize> {
         Group::Nebula => off::NEBULA,
         Group::Aurora => off::AURORA,
         Group::Eclipse => off::ECLIPSE,
+        Group::Fogbank => off::FOGBANK,
         Group::Shafts => off::SHAFTS,
         Group::Lightning => off::LIGHTNING,
     })
@@ -570,12 +571,18 @@ fn field(sp: &Span<'_, SkyState>, f: &Field, out: &mut [f32]) {
     let near = |k: &Option<(&Key<SkyState>, f64)>| k.is_some_and(|(k, _)| amt.is_none_or(|i| k.state.has(i)));
     let (has0, has2) = (near(&sp.before), near(&sp.after));
     let colour = f.blend == Blend::Colour;
+    let first = f.offset;
     for i in r {
         let val = |s: &SkyState| if colour { gamma(s.shown(i), GAMMA) } else { s.shown(i) };
         let (va, vb) = (val(a), val(b));
         let d0 = if has0 { sp.before.as_ref().map(|(k, _)| va - val(&k.state)) } else { None };
         let d2 = if has2 { sp.after.as_ref().map(|(k, _)| val(&k.state) - vb) } else { None };
         if va == vb {
+            continue;
+        }
+        if f.blend == Blend::Bearing && i == first {
+            let lo = f.range.map_or(0.0, |(lo, _)| lo as f64);
+            out[i] = (wrap(va + sp.turned(|s| s.shown(i), short_way) - lo, 360.0) + lo) as f32;
             continue;
         }
         let v = va + sp.come(d0, vb - va, d2);

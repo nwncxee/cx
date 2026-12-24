@@ -19,6 +19,8 @@ pub mod timeline;
 #[rustfmt::skip]
 pub mod schema_gen;
 #[cfg(test)]
+mod carry_tests;
+#[cfg(test)]
 mod lightning_tests;
 #[cfg(test)]
 mod looks_tests;
@@ -33,7 +35,7 @@ mod timeline_tests;
 #[cfg(test)]
 mod animate_tests;
 
-pub use engine::{DirectSky, MAX_PROFILE_ID, MAX_PROFILES, SceneNow, SkyEngine};
+pub use engine::{DirectSky, MAX_OVERLAYS, MAX_PROFILE_ID, MAX_PROFILES, SceneNow, SkyEngine};
 pub use session::{MODE_AUTO, MODE_OFF, MODE_ON, SkySession};
 pub use looks::{LookSet, LooksFrom};
 pub use schema_gen::{FIELDS, SKY_FLOATS, SKY_VEC4S, off};
@@ -47,11 +49,13 @@ pub enum Blend {
     Colour,
     /// The first profile's below weight 0.5, else the second's: named values and arrays.
     Pick,
+    /// `mix`, the first lane an angle in degrees that goes the short way round.
+    Bearing,
 }
 
 /// Which weight blends a field: the engine writes `State`, `Global` and `Atmosphere` take the profile weight, a
 /// layer's values take that layer's weight, and a feature of its own (`Veins`, `Tears`, `Motes`, `Nebula`,
-/// `Nebulae`, `Aurora`, `Suns`, `Moons`, `Planets`, `Eclipse`, `Shafts`, `Lightning`) takes the profile weight.
+/// `Nebulae`, `Aurora`, `Suns`, `Moons`, `Planets`, `Eclipse`, `Optics`, `Fogbank`, `Shafts`, `Lightning`) takes the profile weight.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Group {
     State,
@@ -72,6 +76,8 @@ pub enum Group {
     Moons,
     Planets,
     Eclipse,
+    Optics,
+    Fogbank,
     Shafts,
     Lightning,
 }

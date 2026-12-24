@@ -69,6 +69,8 @@
 #include "cx_se_motes.glsl"
 #include "cx_se_planets.glsl"
 #include "cx_se_aurora.glsl"
+#include "cx_se_optics.glsl"
+#include "cx_se_bank.glsl"
 
 layout(rgba32f) uniform writeonly image2D skySunSeen;   // what of the sun each grid cell shows (cx_se_bodies)
 
@@ -178,6 +180,37 @@ vec3 SilhouetteLight(vec3 albedo, float ex, vec3 hue, vec3 air, float airShare)
     return mix(sil, air, airShare);
 }
 
+/// The bank (cx_se_bank) over `col`, thick and thin as it churns by (FOGBANK_CHURN), driven grit streaking it
+/// (FOGBANK_GRIT), and the sun a pale glow in it. `a` is how much of what lies behind it hides.
+vec3 FogBank(vec3 col, SkyPixel px, vec3 S, vec3 sunEye, float night, out float a)
+{
+    vec3 dir = px.dir;
+    vec2 wind = CloudFieldToWorld(SKY_CLOUD_LEAN.xy);
+    float along = dot(dir.xy, wind), across = dot(dir.xy, vec2(-wind.y, wind.x));
+    float slow = SkyLoopCycles(px.time, 1.0 / 90.0), depth = SkyBankDepth(max(dir.z, 0.0));
+    float n = textureLod(skyGas, vec3(0.55 * along - slow, 0.55 * across, 0.8 * dir.z + 0.3 * slow), 1.0).r;
+    float n2 = textureLod(skyGas, vec3(1.7 * along - 2.0 * slow, 1.7 * across, 2.1 * dir.z + 0.41), 1.0).b;
+    float roll = 0.65 * n + 0.35 * n2;
+    depth *= mix(1.0, 0.25 + 2.2 * roll * roll + 0.4 * roll, SkySat(FOGBANK_CHURN));
+    float bright = mix(1.0, 0.72 + 0.56 * roll, SkySat(FOGBANK_CHURN));
+    if (FOGBANK_GRIT > 0.0)
+    {
+        // sheets of sand and dust go by on the wind, fast and nearly level
+        float gust = SkyLoopCycles(px.time, 0.45);
+        float s = textureLod(skyGas, vec3(0.35 * along - gust, 2.3 * across, 5.5 * dir.z + 0.7 * n), 0.0).g;
+        float s2 = textureLod(skyGas, vec3(0.8 * along - 2.0 * gust, 4.1 * across, 11.0 * dir.z + 0.9 * n), 0.0).g;
+        float streak = 0.6 * s + 0.4 * s2;
+        depth *= 1.0 + FOGBANK_GRIT * (1.8 * streak - 0.6);
+        bright *= 1.0 + 0.7 * FOGBANK_GRIT * (streak - 0.45);
+    }
+    a = 1.0 - exp(-max(depth, 0.0));
+    vec3 lit = SkyBankLight(SkyConst(SKYC_AMBIENT).rgb, sunEye, S.z, px.K) * bright;
+    lit += ApplyColorSpace(NIGHT_GLOW * 0.35) * (SkyLuma(ApplyColorSpace(FOGBANK_COL)) * night * bright);
+    if (SkySunSent())
+        lit += ApplyColorSpace(FOGBANK_COL) * sunEye * (px.K * 0.25 * SkyMiePhase(dot(dir, S), 0.72) * exp(-0.35 * min(depth, 6.0)));
+    return mix(col, Shoulder(lit), a);
+}
+
 /// The clouds toward `dir`: rgb = their light (exposed), a = what they let through.
 vec4 Clouds(vec3 dir)
 {
@@ -247,6 +280,7 @@ void main()
             art += StarLayer(ds, px, 46.0, 0.7 * SkySat(1.8 * SkyLuma(neb.rgb) - 0.2), 7.0, twinkle, 53u) * (1.0 - neb.a);
         art += Constellations(ds, px);
         art += Comet(ds, px);
+        art += Meteors(ds, px);
         art *= extGrey * (above * artNight * STARS);
         // the far-side Tears lie among the stars but are Selune's, a feature of their own (TEARS): a look with no
         // stars keeps them, and one with no moon disc has none
@@ -255,6 +289,13 @@ void main()
             art += TearsOfSelune(px, false) * extGrey * (above * artNight * tears);
     }
     art += neb.rgb * (extGrey * above);
+    // the comet with its tail among them (cx_se_wonders)
+    if (HAIRSTAR > 0.0)
+    {
+        float hairShow = SkyArtShow(starNight, NEBULAE_DAY) * (1.0 - 0.6 * SkyMoonWash());
+        if (hairShow > 0.0)
+            art += Hairstar(dir, SkySunSent() ? S : vec3(0.0, 0.0, -1.0), px.pix, px.time) * (extGrey * (above * hairShow));
+    }
     // the aurora's curtains in front of them, still behind the clouds (cx_se_aurora)
     if (AURORA > 0.0)
     {
@@ -291,6 +332,10 @@ void main()
     // the storm's strike lighting the clouds (cx_se_flash), or heat lightning on the horizon, under the shoulder
     vec3 col = Shoulder(Shafts(sky * cl.a + cloud, K) + StrikeLight(dir, cl.a)) + (sun + suns) * (cl.a * cl.a) + art * (show * (1.0 - sunHide));
 
+    // rings and mock lights in high ice and thin cloud (cx_se_optics)
+    if (HALO + HALO_DOGS + HALO_PILLAR + CORONA > 0.0)
+        col += SkyOptics(dir, S, SkyConst(SKYC_SUN_EYE).rgb, cl.a, starNight);
+
     float planetHide = 0.0;
     if (PlanetsAny())
         col = Planets(col, px, S, sky, show, 1.0 - starNight, sun + suns, planetHide);
@@ -311,12 +356,26 @@ void main()
     vec3 hue = sunEye / max(max(sunEye.r, max(sunEye.g, sunEye.b)), 1e-4);
     vec3 horizonAir = SkyUnderDeck(SkyConst(SKYC_HORIZON).rgb) * K;
     float horizonShare = HORIZON_MIST_HDR.x * SkySat(SkyMieScale() - 1.0) + HORIZON_MIST_HDR.y;
-    vec2 painted = SkyHorizonAt(dir, int(HORIZON_KIND + 0.5), HORIZON_HEIGHT, HORIZON_ROUGHNESS, HORIZON_HAZE);
-    float paintA = painted.x * BORDERTEXTURE;
-    if (paintA > 0.0)
+    float paintA = 0.0;
+    for (int i = HORIZON_ROWS - 1; i >= 0; i--)
     {
-        vec3 lit = SilhouetteLight(HORIZON_COLOUR, ex, hue, horizonAir, horizonShare);
-        col = mix(col, mix(lit, Shoulder(sky), painted.y), paintA);
+        SkyHorizonLook row = SkyHorizonRowAt(i);
+        if (row.kind == HORIZON_KIND_NONE)
+            continue;
+        vec2 painted = SkyHorizonRow(dir, row, i);
+        float a = painted.x * BORDERTEXTURE;
+        vec3 lit = SilhouetteLight(row.colour, ex, hue, horizonAir, horizonShare);
+        col = mix(col, mix(lit, Shoulder(sky), painted.y), a);
+        paintA = 1.0 - (1.0 - paintA) * (1.0 - a);
+    }
+    // the bow stands in the rain, nearer than any of it
+    col = SkyRainbow(col, dir, S, sunEye, dayness);
+    // and a bank of fog or dust nearer still
+    if (FOGBANK > 0.0)
+    {
+        float bankA;
+        col = FogBank(col, px, S, sunEye, starNight, bankA);
+        paintA = 1.0 - (1.0 - paintA) * (1.0 - bankA);
     }
     NoteSunSeen(px, S, SUN_ANG_RADIUS, 0, (1.0 - paintA) * cl.a * cl.a * (SkySunSent() ? SUNDISC : 0.0) * (1.0 - sunHide) * (1.0 - planetHide));
     if (SunMoreAny())

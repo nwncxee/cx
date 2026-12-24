@@ -3,8 +3,9 @@
 // cx_se_horiz.glsl
 //
 // The painted horizon: the silhouette a sky profile's horizon layer describes by its kind, height, roughness and
-// haze (HORIZON_KIND .. HORIZON_HAZE), each kind's look from its HORIZON_<KIND>* values. The dome (cx_skyengine)
-// asks SkyHorizonAt for it and lights the layer's colour (HORIZON_COLOUR) as it lights the land.
+// haze (HORIZON_KIND .. HORIZON_HAZE), each kind's look from its HORIZON_<KIND>* values. Up to three rows of it stand one
+// behind another (HORIZON2_*, HORIZON3_*), each on its own part of the compass (HORIZON_FACE). The dome (cx_skyengine)
+// asks SkyHorizonRow for each and lights the row's colour (HORIZON_COLOUR) as it lights the land.
 //=============================================================================
 
 #ifndef CX_SE_HORIZ
@@ -122,14 +123,43 @@ float SkyHorizonSea(float turn, float roughness)
     return shore * (look.z + (1.0 - look.z) * mix(land, SkyHorizonCrest(land), roughness));
 }
 
+/// A row of the painted horizon, its fields as the profile holds them.
+struct SkyHorizonLook
+{
+    int kind;
+    float height, roughness, haze;
+    vec3 colour;
+    vec2 face;      // the part of the compass it fills: its middle's bearing and how wide it is, degrees
+};
+
+const int HORIZON_ROWS = 3;
+
+/// Row `i`: 0 the nearest.
+SkyHorizonLook SkyHorizonRowAt(int i)
+{
+#define CX_ROW(N) SkyHorizonLook(int(N##_KIND + 0.5), N##_HEIGHT, N##_ROUGHNESS, N##_HAZE, N##_COLOUR, N##_FACE)
+    return i == 0 ? CX_ROW(HORIZON) : i == 1 ? CX_ROW(HORIZON2) : CX_ROW(HORIZON3);
+#undef CX_ROW
+}
+
 /// The painted horizon toward `dir` (world, z up). x: how much of the pixel the silhouette covers, everything below its
 /// line down to the nadir; y: the share of the air behind it its colour takes, a mist `haze` deep on the horizon line.
-/// Its line rises `height` degrees at most, so at 0 it is the flat horizon. Kind none covers nothing.
-vec2 SkyHorizonAt(vec3 dir, int kind, float height, float roughness, float haze)
+/// Its line rises `height` degrees at most, so at 0 it is the flat horizon. Kind none covers nothing, nor does a row
+/// outside its part of the compass, where it has sunk to the ground. `row` sets one row's shapes apart from another's.
+vec2 SkyHorizonRow(vec3 dir, SkyHorizonLook look, int row)
 {
+    int kind = look.kind;
+    float height = look.height, roughness = look.roughness, haze = look.haze;
     if (kind == HORIZON_KIND_NONE)
         return vec2(0.0);
-    float turn = length(dir.xy) > 1e-6 ? fract(atan(dir.y, dir.x) / SKY_HORIZON_TURN) : 0.0;
+    float turn = length(dir.xy) > 1e-6 ? fract(atan(dir.y, dir.x) / SKY_HORIZON_TURN + 0.381966 * float(row)) : 0.0;
+    float inside = 1.0;
+    if (look.face.y < 359.5)
+    {
+        float off = abs(mod(degrees(atan(dir.x, dir.y)) - look.face.x + 540.0, 360.0) - 180.0), left = 0.5 * look.face.y - off;
+        height *= smoothstep(0.0, min(12.0, 0.25 * look.face.y + 0.1), left);
+        inside = smoothstep(0.0, 0.5, left);
+    }
     float shape = 0.0;
     if (kind == HORIZON_KIND_RIDGES)
         shape = SkyHorizonRidges(turn, roughness);
@@ -148,7 +178,7 @@ vec2 SkyHorizonAt(vec3 dir, int kind, float height, float roughness, float haze)
     float cover = clamp(0.5 - above / max(fwidth(above), 1e-4), 0.0, 1.0);
     vec2 fall = HORIZON_MIST_FALL;
     float mist = haze * exp(-abs(elevation) / max(fall.x, fall.y * height));
-    return vec2(cover, mist);
+    return vec2(cover * inside, mist);
 }
 
 #endif // CX_SE_HORIZ

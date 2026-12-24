@@ -176,7 +176,7 @@ fn with_no_keys_run_time_turns_the_day_either_way_and_stop_gives_the_hour_back()
     assert_eq!(p.scene(&s, SCENE_HOUR), 23.0);
     assert!(!s.engine().direct_on());
     let back = packed(&s, 0.0);
-    for f in FIELDS.iter().filter(|f| f.name != "SKY_TIME") {
+    for f in FIELDS.iter().filter(|f| !super::tests::CARRIED.contains(&f.name)) {
         assert_eq!(back[f.offset..f.offset + f.width], was[f.offset..f.offset + f.width], "{}", f.name);
     }
     // placed by hand there is nothing for the hour to move

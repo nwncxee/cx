@@ -11,7 +11,8 @@ the whole line, and the refusal shows in the player's `/policy` report.
 
 **Blend** says how a field moves between the two drawn profiles (`sky.blend`): `lerp` mixes the numbers;
 `colour` mixes them as colours, in gamma-decoded space; `pick` switches whole at weight 0.5 (the first
-profile below it, the second from it on). Arrays always pick.
+profile below it, the second from it on), as arrays always do; `bearing` turns the first number, an angle in
+degrees, the short way round and mixes the rest.
 
 !!! note
     The defaults are the sky CX's sky stages were first built against, so a client with no profile draws
@@ -169,6 +170,7 @@ Blended by the blend weight between the two drawn profiles.
 | `NIGHT_GLOW` | array of 3 numbers | `[0.1, 0.2, 0.4]` | 0..5 | lerp | palette |
 | `SKY_HAZE_WEATHER` | array of 2 numbers | `[1.2, 3]` | 0..20 | lerp |  |
 | `SKY_OZONE_KM` | array of 2 numbers | `[25, 15]` | 0..100 | lerp |  |
+| `WONDER_LIGHT` | number | `1` | 0..4 | lerp | how strongly the night's wonders (the aurora, the nebulae, the hairstar) light the ground: each casts its colour on the world by its strength and how much of the sky it fills; 0 leaves the world to the area's own light |
 
 ## Clouds
 
@@ -201,6 +203,7 @@ Blended by the clouds layer's weight.
 | `CLOUD_SCUD` | number | `1` | 0..2 | lerp | how much torn cloud hangs under the base: 1 as the weather calls for it (a wet, stormy deck), 0 never, 2 in any weather that has cloud |
 | `CLOUD_ANVIL` | number | `0.8` | 0..1 | lerp | how far a storm tower spreads at its top: 0 a plain column, 1 a broad anvil |
 | `CLOUD_BILLOWS` | number | `1` | 0..2 | lerp | how strongly heaped cloud bulges into lumps: 0 smooth domes, 1 cauliflower, 2 ragged and broken |
+| `CLOUD_CURTAINS` | number | `1` | 0..2 | lerp | how plainly falling rain, snow and dust show in the distance: grey curtains hanging under the clouds they fall from. It draws only what sky.weather says is falling; 0 none |
 
 ## Veins
 
@@ -317,9 +320,9 @@ Blended by the stars layer's weight.
 | `COMET_FADE` | array of 3 numbers | `[0.06, 0.4, 0.6]` | 0..5 | lerp |  |
 | `COMET_TINT_A` | array of 3 numbers | `[0.72, 0.85, 1]` | 0..2 | colour |  |
 | `COMET_TINT_B` | array of 3 numbers | `[0.9, 0.95, 1]` | 0..2 | colour |  |
-| `SKY_CONST_COUNT` | number | `0` | 0..32 | pick |  |
+| `SKY_CONST_COUNT` | number | `0` | 0..128 | pick |  |
 | `SKY_CONST_FIGURES` | number | `0` | 0..32 | pick |  |
-| `SKY_CONST_STARS` | array of 1..96 numbers | `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` | -10..32 | pick |  |
+| `SKY_CONST_STARS` | array of 1..384 numbers | `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` | -10..32 | pick |  |
 | `STAR_TINT_WARM` | array of 3 numbers | `[1, 0.9628, 0.9035]` | 0..2 | colour |  |
 | `STAR_TINT_COOL` | array of 3 numbers | `[0.8503, 0.9137, 1]` | 0..2 | colour |  |
 | `CONST_STAR_COL` | array of 3 numbers | `[1, 0.9676, 0.9137]` | 0..2 | colour |  |
@@ -330,6 +333,15 @@ Blended by the stars layer's weight.
 | `COMET_TAIL_COL` | array of 3 numbers | `[0.8047, 1, 0.9137]` | 0..2 | colour |  |
 | `STARS_HORIZON_FADE` | number | `0.05` | 0..0.2 | lerp |  |
 | `SKY_CONST_CENTRES` | array of 1..64 numbers | `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` | -10..10 | pick |  |
+| `SKY_CONST_MAG` | array of 1..128 numbers | `[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]` | 0..8 | pick | how bright each constellation star is beside the others, in the order of SKY_CONST_STARS: 1 the common brightness |
+| `SKY_CONST_HUE` | array of 1..128 numbers | `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` | -1..1 | pick | each constellation star's own colour, in the order of SKY_CONST_STARS: -1 an orange star, 0 the common CONST_STAR_COL, 1 a blue one |
+| `CONST_LINES` | number | `0` | 0..2 | lerp | how plainly thin lines join the constellations' stars into figures, as on a star chart: 0 none and costs nothing |
+| `CONST_LINES_COL` | array of 3 numbers | `[0.42, 0.58, 0.95]` | 0..1 | colour | the constellation lines' colour, display rgb |
+| `CONST_LINES_WIDTH` | number | `0.07` | 0.01..1 | lerp | how wide the constellation lines are, in degrees; never thinner than a pixel |
+| `SKY_CONST_LINE_COUNT` | number | `0` | 0..160 | pick | how many constellation lines SKY_CONST_LINES holds |
+| `SKY_CONST_LINES` | array of 1..320 numbers | `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` | 0..127 | pick | the constellation lines: two star numbers a line, each a star's place in SKY_CONST_STARS counted from 0. Both ends belong to one figure |
+| `METEOR_COL` | array of 3 numbers | `[0.8, 0.92, 1]` | 0..1 | colour | the colour of a shower's meteors (sky.meteors), display rgb |
+| `MOON_WASH` | number | `0` | 0..1 | lerp | how much a bright Selune washes out the faint night: with her full and high, 1 leaves only the brightest stars, and the nebulae and the Milky Way fade with them; 0 never |
 
 ## Horizon
 
@@ -345,11 +357,26 @@ Blended by the horizon layer's weight.
 | `HORIZON_ROUGHNESS` | number | `0` | 0..1 | lerp | painted (horizon) |
 | `HORIZON_HAZE` | number | `0` | 0..1 | lerp | painted (horizon) |
 | `HORIZON_COLOUR` | array of 3 numbers | `[0, 0, 0]` | 0..1 | colour | painted (horizon) |
+| `HORIZON_FACE` | array of 2 numbers | `[0, 360]` | 0..360 | bearing | the part of the compass the horizon's first row fills: x the bearing of its middle (0 north, 90 east), y how wide it is, in degrees; 360 all round. It sinks to the ground at its ends |
+| `HORIZON2_KIND` | number | `0` | 0..6 | pick | what stands on the horizon in the second row, behind the ones before it: 0 nothing, else as HORIZON_KIND |
+| `HORIZON2_HEIGHT` | number | `0` | 0..45 | lerp | how high the second row reaches, in degrees |
+| `HORIZON2_ROUGHNESS` | number | `0` | 0..1 | lerp | how rough the second row's edge is |
+| `HORIZON2_HAZE` | number | `0` | 0..1 | lerp | how far the second row has gone into the haze |
+| `HORIZON2_COLOUR` | array of 3 numbers | `[0, 0, 0]` | 0..1 | colour | the second row's colour, display rgb |
+| `HORIZON2_FACE` | array of 2 numbers | `[0, 360]` | 0..360 | bearing | the part of the compass the second row fills: x the bearing of its middle (0 north, 90 east), y how wide it is, in degrees; 360 all round. It sinks to the ground at its ends |
+| `HORIZON3_KIND` | number | `0` | 0..6 | pick | what stands on the horizon in the third row, behind the ones before it: 0 nothing, else as HORIZON_KIND |
+| `HORIZON3_HEIGHT` | number | `0` | 0..45 | lerp | how high the third row reaches, in degrees |
+| `HORIZON3_ROUGHNESS` | number | `0` | 0..1 | lerp | how rough the third row's edge is |
+| `HORIZON3_HAZE` | number | `0` | 0..1 | lerp | how far the third row has gone into the haze |
+| `HORIZON3_COLOUR` | array of 3 numbers | `[0, 0, 0]` | 0..1 | colour | the third row's colour, display rgb |
+| `HORIZON3_FACE` | array of 2 numbers | `[0, 360]` | 0..360 | bearing | the part of the compass the third row fills: x the bearing of its middle (0 north, 90 east), y how wide it is, in degrees; 360 all round. It sinks to the ground at its ends |
+| `HORIZON_PAINTING` | number | `0` | 0..2 | lerp | how strongly the module's own horizon painting shows (sky.horizon names the texture): 0 none, 1 as painted. It stands behind the painted rows |
+| `HORIZON_PAINTING_SPAN` | array of 4 numbers | `[0, 360, -2, 12]` | -90..360 | lerp | where the horizon painting lies: x the compass bearing of its left edge, y how many degrees of the compass it spans, z and w the heights of its bottom and its top, in degrees |
 | `HORIZON_RIDGES_CELLS` | array of 3 numbers | `[7, 19, 61]` | 0..500 | lerp |  |
 | `HORIZON_RIDGES` | array of 4 numbers | `[0.1, 0.55, 0.2, 0.15]` | 0..5 | lerp |  |
 | `HORIZON_DUNES_CELLS` | array of 2 numbers | `[9, 97]` | 0..500 | lerp |  |
 | `HORIZON_DUNES` | array of 3 numbers | `[0.35, 0.55, 0.1]` | 0..5 | lerp |  |
-| `HORIZON_TREELINE_CELLS` | array of 2 numbers | `[110, 13]` | 0..500 | lerp |  |
+| `HORIZON_TREELINE_CELLS` | array of 2 numbers | `[110, 13]` | 0..2000 | lerp |  |
 | `HORIZON_TREELINE` | array of 3 numbers | `[0.55, 0.35, 0.15]` | 0..5 | lerp |  |
 | `HORIZON_SKYLINE_CELLS` | array of 2 numbers | `[41, 67]` | 0..500 | lerp |  |
 | `HORIZON_SKYLINE` | array of 4 numbers | `[0.3, 0.55, 0.15, 0.35]` | 0..5 | lerp |  |
@@ -402,26 +429,34 @@ Luminous gas behind the stars (a nebula, the Milky Way), a feature of its own: N
 
 ## Nebulae
 
-The two great nebulae of Realmspace, each a feature of its own: GALLEON and COLORSPRAY are 0 and cost nothing until a profile sets one. They stand among the stars, behind the planets, the clouds, the sun and Selune. Blended by the blend weight between the two drawn profiles.
+The two great nebulae of Realmspace and the hairstar, a comet with its tail, each a feature of its own: GALLEON, COLORSPRAY and HAIRSTAR are 0 and cost nothing until a profile sets one. They stand among the stars, behind the planets, the clouds, the sun and Selune. Blended by the blend weight between the two drawn profiles.
 
 | Field | JSON | Default | Range | Blend | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `NEBULAE_TURN` | number | `0` | 0..1 | pick | whether the Galleon and the Color Spray turn with the stars: 0 they hold still where they are placed; 1 they rise and set with the stars and stand at their place at midnight |
 | `NEBULAE_DAY` | number | `0` | 0..1 | lerp | how much of the Galleon and the Color Spray stays by day: 0 shows them only at night, as the stars come out; 1 keeps them at full strength at noon too |
+| `NEBULAE_UPRIGHT` | number | `0` | 0..1 | pick | with NEBULAE_TURN 1, where in its path a wonder's ROLL is read: 0 as it stands at midnight, 1 at its highest, so ROLL 0 stands upright there whatever the season |
 | `GALLEON` | number | `0` | 0..4 | lerp | the Galleon Nebula: how brightly it glows, 0 none and costs nothing. A cloud of many colours in the shape of a ship under full sail, seen from Toril in autumn and early winter |
-| `GALLEON_PLACE` | array of 2 numbers | `[180, 38]` | 0..360 | lerp | where the Galleon Nebula stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `GALLEON_PLACE` | array of 2 numbers | `[180, 38]` | 0..360 | bearing | where the Galleon Nebula stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
 | `GALLEON_SIZE` | number | `55` | 2..160 | lerp | how long the Galleon Nebula is, in degrees of sky; Selune is about 5 |
-| `GALLEON_ROLL` | number | `0` | -180..180 | lerp | how far the Galleon Nebula is rolled in the sky, in degrees, clockwise |
+| `GALLEON_ROLL` | number | `0` | -180..180 | bearing | how far the Galleon Nebula is rolled in the sky, in degrees, clockwise |
 | `GALLEON_COL` | array of 3 numbers | `[0.95, 0.45, 0.2]` | 0..1 | colour | the Galleon's hull, embers and gold, display rgb |
 | `GALLEON_COL2` | array of 3 numbers | `[0.3, 0.6, 0.95]` | 0..1 | colour | the Galleon's sails, display rgb |
 | `GALLEON_COL3` | array of 3 numbers | `[0.95, 0.35, 0.7]` | 0..1 | colour | the colour the sails blush to, and the sea of gas under the keel, display rgb |
 | `COLORSPRAY` | number | `0` | 0..4 | lerp | the Color Spray Nebula: how brightly it glows, 0 none and costs nothing. A fan of clashing colours bursting from a single bright point, like the spell; it stands opposite the Galleon, so Toril never sees the two at once |
-| `COLORSPRAY_PLACE` | array of 2 numbers | `[0, 42]` | 0..360 | lerp | where the Color Spray Nebula stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `COLORSPRAY_PLACE` | array of 2 numbers | `[0, 42]` | 0..360 | bearing | where the Color Spray Nebula stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
 | `COLORSPRAY_SIZE` | number | `60` | 2..160 | lerp | how long the Color Spray Nebula is, in degrees of sky; Selune is about 5 |
-| `COLORSPRAY_ROLL` | number | `0` | -180..180 | lerp | how far the Color Spray Nebula is rolled in the sky, in degrees, clockwise |
+| `COLORSPRAY_ROLL` | number | `0` | -180..180 | bearing | how far the Color Spray Nebula is rolled in the sky, in degrees, clockwise |
 | `COLORSPRAY_COL` | array of 3 numbers | `[1, 0.25, 0.55]` | 0..1 | colour | the first colour of the Color Spray's fan, display rgb |
 | `COLORSPRAY_COL2` | array of 3 numbers | `[1, 0.75, 0.2]` | 0..1 | colour | the colour through the middle of the fan, display rgb |
 | `COLORSPRAY_COL3` | array of 3 numbers | `[0.2, 0.6, 1]` | 0..1 | colour | the colour at the fan's other side, display rgb |
+| `HAIRSTAR` | number | `0` | 0..4 | lerp | a comet with its tail, a hairy star that hangs in the sky for weeks: how brightly it shows, 0 none and costs nothing. The King-Killer Star is one |
+| `HAIRSTAR_PLACE` | array of 2 numbers | `[90, 30]` | 0..360 | bearing | where the hairstar's head stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `HAIRSTAR_TAIL` | number | `25` | 1..120 | lerp | how long the hairstar's tail is, in degrees of sky; Selune is about 5 |
+| `HAIRSTAR_HEAD` | number | `0.6` | 0.05..6 | lerp | how wide the glow round the hairstar's head is, in degrees |
+| `HAIRSTAR_ROLL` | number | `0` | -180..180 | bearing | how far the hairstar's tail is turned from straight away from the sun, where a comet's tail points, in degrees, clockwise |
+| `HAIRSTAR_COL` | array of 3 numbers | `[1, 0.86, 0.62]` | 0..1 | colour | the hairstar's head and its broad curved tail of dust, display rgb |
+| `HAIRSTAR_COL2` | array of 3 numbers | `[0.4, 0.68, 1]` | 0..1 | colour | the hairstar's thin straight tail of glowing gas, display rgb |
 
 ## Aurora
 
@@ -432,7 +467,7 @@ Curtains of light in the upper air (an aurora), a feature of their own: AURORA i
 | `AURORA` | number | `0` | 0..4 | lerp | how brightly curtains of light hang in the upper air (an aurora, a fey shimmer, a ward), in display terms so they read the same by day and by night: at 1 a bright aurora against a night sky. They stand in the world, in front of the stars and behind the clouds; 0 is off and costs nothing |
 | `AURORA_COL` | array of 3 numbers | `[0.25, 1, 0.5]` | 0..1 | colour | the curtains' colour at their bright lower edge, display rgb |
 | `AURORA_COL2` | array of 3 numbers | `[0.55, 0.25, 0.95]` | 0..1 | colour | the colour they fade to toward their tops, display rgb; the same as AURORA_COL for one colour |
-| `AURORA_TOWARD` | array of 2 numbers | `[0, 180]` | 0..360 | lerp | where on the compass they hang: x the compass bearing in degrees (0 north, 90 east), y how far either side of it they reach, in degrees; 180 rings the whole sky |
+| `AURORA_TOWARD` | array of 2 numbers | `[0, 180]` | 0..360 | bearing | where on the compass they hang: x the compass bearing in degrees (0 north, 90 east), y how far either side of it they reach, in degrees; 180 rings the whole sky |
 | `AURORA_HEIGHT` | array of 2 numbers | `[12, 60]` | 0..89 | lerp | the band of the sky they fill, in degrees of elevation: x where the lowest curtains' lower edge sits, y how high the nearest curtains' tops reach. Nearer curtains stand higher and taller, as distant ones sink toward the horizon |
 | `AURORA_RAYS` | number | `1.5` | 0.2..8 | lerp | how fine the vertical rays of the curtains are: rays to a degree of compass on the nearest curtain. 0.5 a coarse comb, 3 fine threads |
 | `AURORA_FOLD` | array of 2 numbers | `[5, 6]` | 0..24 | lerp | x how many great folds the curtains bend into around the compass; y how deeply they bend, in degrees of elevation. Where a curtain folds you see it edge-on and it burns brighter |
@@ -492,59 +527,68 @@ The planets of Realmspace, each a feature of its own: every one is 0 and costs n
 | `PLANETS_DARK` | number | `0.006` | 0..1 | lerp | how much of a planet's night side can be seen: 0 black, 1 as bright as its day side |
 | `PLANETS_AIR` | number | `1` | 0..4 | lerp | how brightly the planets' own air glows round their edges; 0 none, bare rock against the sky |
 | `PLANETS_SPIN` | number | `1` | 0..8 | lerp | how fast the planets turn on their axes and their clouds go by: 1 a turn in forty minutes; 0 holds them still. It loops seamlessly over the day |
+| `PLANETS_BOOST` | number | `0` | 0..4 | lerp | how much easier the planets are to pick out than they really are: 1 swells a planet that is only a point and makes it burn steadily brighter, as through a spyglass; 0 as they are |
 | `ANADIA` | number | `0` | 0..2 | lerp | Anadia: how brightly it shows, 0 none and costs nothing. The first of the Dawn Heralds, small and amber: a scorched desert cut by enormous canyons, with green hills only round its poles |
-| `ANADIA_PLACE` | array of 2 numbers | `[236, 20]` | 0..360 | lerp | where Anadia stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `ANADIA_PLACE` | array of 2 numbers | `[236, 20]` | 0..360 | bearing | where Anadia stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
 | `ANADIA_SIZE` | number | `5` | 0.02..120 | lerp | how wide Anadia is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
 | `ANADIA_TILT` | array of 2 numbers | `[18, 24]` | -180..180 | lerp | how Anadia's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `ANADIA_FAR` | number | `0` | 0..40 | lerp | how far Anadia is, the sun's distance being 1, which sets its phase: beyond the sun it shows its full face, nearer it wanes to a crescent as it draws close to the sun; 0 lights it as if the sun were far beyond it |
 | `ANADIA_COL` | array of 3 numbers | `[0.88, 0.56, 0.2]` | 0..1 | colour | Anadia's deserts, display rgb |
 | `ANADIA_COL2` | array of 3 numbers | `[0.27, 0.46, 0.15]` | 0..1 | colour | Anadia's green poles, display rgb |
 | `ANADIA_COL3` | array of 3 numbers | `[0.4, 0.15, 0.05]` | 0..1 | colour | Anadia's canyons, display rgb |
 | `COLIAR` | number | `0` | 0..2 | lerp | Coliar: how brightly it shows, 0 none and costs nothing. The second Dawn Herald, a giant of air wrapped in grey and white cloud |
-| `COLIAR_PLACE` | array of 2 numbers | `[200, 32]` | 0..360 | lerp | where Coliar stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `COLIAR_PLACE` | array of 2 numbers | `[200, 32]` | 0..360 | bearing | where Coliar stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
 | `COLIAR_SIZE` | number | `18` | 0.02..120 | lerp | how wide Coliar is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
 | `COLIAR_TILT` | array of 2 numbers | `[-14, 10]` | -180..180 | lerp | how Coliar's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `COLIAR_FAR` | number | `0` | 0..40 | lerp | how far Coliar is, the sun's distance being 1, which sets its phase: beyond the sun it shows its full face, nearer it wanes to a crescent as it draws close to the sun; 0 lights it as if the sun were far beyond it |
 | `COLIAR_COL` | array of 3 numbers | `[0.6, 0.61, 0.65]` | 0..1 | colour | Coliar's grey bands, display rgb |
 | `COLIAR_COL2` | array of 3 numbers | `[0.97, 0.95, 0.91]` | 0..1 | colour | Coliar's white bands and storms, display rgb |
 | `COLIAR_COL3` | array of 3 numbers | `[0.33, 0.37, 0.46]` | 0..1 | colour | the depths that show between Coliar's clouds, display rgb |
 | `TORIL` | number | `0` | 0..2 | lerp | Toril: how brightly it shows, 0 none and costs nothing. The world itself, for a sky that is not its own: Selune, the Tears, the Sea of Night. Oceans, green lands, ice and turning weather |
-| `TORIL_PLACE` | array of 2 numbers | `[150, 40]` | 0..360 | lerp | where Toril stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `TORIL_PLACE` | array of 2 numbers | `[150, 40]` | 0..360 | bearing | where Toril stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
 | `TORIL_SIZE` | number | `16` | 0.02..120 | lerp | how wide Toril is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
 | `TORIL_TILT` | array of 2 numbers | `[23, 12]` | -180..180 | lerp | how Toril's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `TORIL_FAR` | number | `0` | 0..40 | lerp | how far Toril is, the sun's distance being 1, which sets its phase: beyond the sun it shows its full face, nearer it wanes to a crescent as it draws close to the sun; 0 lights it as if the sun were far beyond it |
 | `TORIL_COL` | array of 3 numbers | `[0.03, 0.14, 0.38]` | 0..1 | colour | Toril's oceans, display rgb |
 | `TORIL_COL2` | array of 3 numbers | `[0.2, 0.34, 0.12]` | 0..1 | colour | Toril's lands, display rgb |
 | `TORIL_COL3` | array of 3 numbers | `[1, 1, 1]` | 0..1 | colour | Toril's clouds and ice, display rgb |
 | `KARPRI` | number | `0` | 0..2 | lerp | Karpri: how brightly it shows, 0 none and costs nothing. The first of the Five Wanderers, an ocean with no land: a sapphire globe with great white polar caps and a belt of seaweed |
-| `KARPRI_PLACE` | array of 2 numbers | `[165, 24]` | 0..360 | lerp | where Karpri stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `KARPRI_PLACE` | array of 2 numbers | `[165, 24]` | 0..360 | bearing | where Karpri stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
 | `KARPRI_SIZE` | number | `9` | 0.02..120 | lerp | how wide Karpri is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
 | `KARPRI_TILT` | array of 2 numbers | `[-20, 22]` | -180..180 | lerp | how Karpri's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `KARPRI_FAR` | number | `0` | 0..40 | lerp | how far Karpri is, the sun's distance being 1, which sets its phase: beyond the sun it shows its full face, nearer it wanes to a crescent as it draws close to the sun; 0 lights it as if the sun were far beyond it |
 | `KARPRI_COL` | array of 3 numbers | `[0.03, 0.17, 0.68]` | 0..1 | colour | Karpri's ocean, display rgb |
 | `KARPRI_COL2` | array of 3 numbers | `[0.93, 0.97, 1]` | 0..1 | colour | Karpri's polar caps, display rgb |
 | `KARPRI_COL3` | array of 3 numbers | `[0.06, 0.36, 0.27]` | 0..1 | colour | the seaweed round Karpri's equator, display rgb |
 | `CHANDOS` | number | `0` | 0..2 | lerp | Chandos: how brightly it shows, 0 none and costs nothing. A water world where piles of rock rise and sink without end: hundreds of islands that never stay |
-| `CHANDOS_PLACE` | array of 2 numbers | `[120, 30]` | 0..360 | lerp | where Chandos stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `CHANDOS_PLACE` | array of 2 numbers | `[120, 30]` | 0..360 | bearing | where Chandos stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
 | `CHANDOS_SIZE` | number | `11` | 0.02..120 | lerp | how wide Chandos is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
 | `CHANDOS_TILT` | array of 2 numbers | `[12, -10]` | -180..180 | lerp | how Chandos's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `CHANDOS_FAR` | number | `0` | 0..40 | lerp | how far Chandos is, the sun's distance being 1, which sets its phase: beyond the sun it shows its full face, nearer it wanes to a crescent as it draws close to the sun; 0 lights it as if the sun were far beyond it |
 | `CHANDOS_COL` | array of 3 numbers | `[0.07, 0.27, 0.34]` | 0..1 | colour | Chandos's shallow seas, display rgb |
 | `CHANDOS_COL2` | array of 3 numbers | `[0.47, 0.36, 0.25]` | 0..1 | colour | Chandos's islands, display rgb |
 | `CHANDOS_COL3` | array of 3 numbers | `[0.86, 0.92, 0.94]` | 0..1 | colour | Chandos's surf and clouds, display rgb |
 | `GLYTH` | number | `0` | 0..2 | lerp | Glyth: how brightly it shows, 0 none and costs nothing. The mind flayers' world: a greenish-brown smudge of burnt land under dead ice caps, with four rings of ice and two small moons |
-| `GLYTH_PLACE` | array of 2 numbers | `[96, 36]` | 0..360 | lerp | where Glyth stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `GLYTH_PLACE` | array of 2 numbers | `[96, 36]` | 0..360 | bearing | where Glyth stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
 | `GLYTH_SIZE` | number | `9` | 0.02..120 | lerp | how wide Glyth is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
 | `GLYTH_TILT` | array of 2 numbers | `[-18, 16]` | -180..180 | lerp | how Glyth's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `GLYTH_FAR` | number | `0` | 0..40 | lerp | how far Glyth is, the sun's distance being 1, which sets its phase: beyond the sun it shows its full face, nearer it wanes to a crescent as it draws close to the sun; 0 lights it as if the sun were far beyond it |
 | `GLYTH_COL` | array of 3 numbers | `[0.33, 0.37, 0.16]` | 0..1 | colour | Glyth's sickly ground, display rgb |
 | `GLYTH_COL2` | array of 3 numbers | `[0.38, 0.23, 0.13]` | 0..1 | colour | Glyth's burnt scars, display rgb |
 | `GLYTH_COL3` | array of 3 numbers | `[0.8, 0.77, 0.72]` | 0..1 | colour | Glyth's rings, display rgb |
 | `GARDEN` | number | `0` | 0..2 | lerp | Garden: how brightly it shows, 0 none and costs nothing. No planet but a cluster of drifting earth bound together by one enormous plant, Yggdrasil's Child |
-| `GARDEN_PLACE` | array of 2 numbers | `[262, 34]` | 0..360 | lerp | where Garden stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `GARDEN_PLACE` | array of 2 numbers | `[262, 34]` | 0..360 | bearing | where Garden stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
 | `GARDEN_SIZE` | number | `9` | 0.02..120 | lerp | how wide Garden is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
 | `GARDEN_TILT` | array of 2 numbers | `[0, 0]` | -180..180 | lerp | how Garden's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `GARDEN_FAR` | number | `0` | 0..40 | lerp | how far Garden is, the sun's distance being 1, which sets its phase: beyond the sun it shows its full face, nearer it wanes to a crescent as it draws close to the sun; 0 lights it as if the sun were far beyond it |
 | `GARDEN_COL` | array of 3 numbers | `[0.44, 0.34, 0.26]` | 0..1 | colour | Garden's drifting earth, display rgb |
 | `GARDEN_COL2` | array of 3 numbers | `[0.18, 0.52, 0.14]` | 0..1 | colour | Garden's leaves, display rgb |
 | `GARDEN_COL3` | array of 3 numbers | `[0.34, 0.27, 0.12]` | 0..1 | colour | the great plant's stems, display rgb |
 | `HCATHA` | number | `0` | 0..2 | lerp | H'Catha: how brightly it shows, 0 none and costs nothing. The last of the Five Wanderers, the beholders' world: a flat disc of clear water like a wagon wheel, the mountain called the Spindle at its hub, fog falling from its rim |
-| `HCATHA_PLACE` | array of 2 numbers | `[312, 40]` | 0..360 | lerp | where H'Catha stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `HCATHA_PLACE` | array of 2 numbers | `[312, 40]` | 0..360 | bearing | where H'Catha stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
 | `HCATHA_SIZE` | number | `10` | 0.02..120 | lerp | how wide H'Catha is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
 | `HCATHA_TILT` | array of 2 numbers | `[14, 28]` | -180..180 | lerp | how H'Catha's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `HCATHA_FAR` | number | `0` | 0..40 | lerp | how far H'Catha is, the sun's distance being 1, which sets its phase: beyond the sun it shows its full face, nearer it wanes to a crescent as it draws close to the sun; 0 lights it as if the sun were far beyond it |
 | `HCATHA_COL` | array of 3 numbers | `[0.4, 0.78, 0.92]` | 0..1 | colour | H'Catha's water, display rgb |
 | `HCATHA_COL2` | array of 3 numbers | `[0.52, 0.47, 0.52]` | 0..1 | colour | the Spindle, display rgb |
 | `HCATHA_COL3` | array of 3 numbers | `[0.94, 1, 0.97]` | 0..1 | colour | the fog round H'Catha's rim, display rgb |
@@ -564,6 +608,34 @@ A dark disc over the sun with its corona, a feature of its own: ECLIPSE is 0 and
 | `ECLIPSE_SHIMMER` | number | `0.3` | 0..1 | lerp | how much the corona flickers and its streamers stir; 0 holds it still. It loops seamlessly over the day |
 | `ECLIPSE_BEAD` | number | `0` | 0..4 | lerp | a diamond ring: a bead of sunlight blazing on the disc's edge, this bright; 0 none. The flare does not take it |
 | `ECLIPSE_DIM` | number | `0.8` | 0..1 | lerp | how much the sky darkens and greys as the sun is covered: at 1 a total eclipse turns noon nearly to night, at 0.5 to a dull dusk; 0 leaves the light as it is. The clouds, the ambient light and the fog follow it |
+| `ECLIPSE_BODY` | number | `0` | 0..1 | pick | what covers the sun: 0 a disc that slides over it as ECLIPSE rises; 1 Selune herself, from wherever she stands: the dark disc covers what she covers, moment by moment, and ECLIPSE is only how strongly the corona and the darkness come out |
+| `ECLIPSE_SIZE` | number | `1.03` | 0.3..2 | lerp | how wide the dark disc is, the sun being 1: over 1 a total eclipse is possible, under 1 a ring of sun always stays |
+
+## Optics
+
+What light does in the air: rainbows, halos, sun dogs, light pillars and the rings round a hazy moon, each 0 and costing nothing until a profile sets it. Blended by the blend weight between the two drawn profiles.
+
+| Field | JSON | Default | Range | Blend | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `RAINBOW` | number | `0` | 0..4 | lerp | how brightly a rainbow stands opposite the sun: 0 none and costs nothing. It shows only while the sun is up and lower than 42 degrees, on whatever stands under the bow |
+| `RAINBOW_SECOND` | number | `0.35` | 0..1 | lerp | how bright the rainbow's second bow is beside the first: wider, fainter and with its colours the other way round |
+| `HALO` | number | `0` | 0..4 | lerp | a ring of light 22 degrees round the sun, or round a bright Selune by night, as high ice cloud draws it before the weather turns; 0 none and costs nothing |
+| `HALO_DOGS` | number | `0` | 0..4 | lerp | sun dogs (moon dogs by night): two bright patches on the halo's ring, level with the light, reddish toward it |
+| `HALO_PILLAR` | number | `0` | 0..4 | lerp | a pillar of light standing over a low sun or Selune, as falling ice crystals draw it |
+| `CORONA` | number | `0` | 0..4 | lerp | small coloured rings close about Selune, and faintly the sun, as thin cloud draws them: blue-white within, reddish at the edge |
+
+## Fogbank
+
+A bank of fog, smoke or blown dust the player stands in, a feature of its own: FOGBANK is 0 and it costs nothing until a profile sets it. It covers the sky from the horizon up, and the world's fog closes in with it. Blended by the blend weight between the two drawn profiles.
+
+| Field | JSON | Default | Range | Blend | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `FOGBANK` | number | `0` | 0..1 | lerp | how thick a bank of fog, smoke or blown dust stands about the player: 0 none and costs nothing, 1 the full weight of it. It hides the horizon first and the sky overhead last, and the world's own fog closes in with it |
+| `FOGBANK_COL` | array of 3 numbers | `[0.9, 0.92, 0.95]` | 0..1 | colour | the bank's colour in white light, display rgb: near white for fog, tan for dust, grey-brown for smoke. The sky lights it |
+| `FOGBANK_SEE` | number | `90` | 5..2000 | lerp | how far one can see inside the bank at FOGBANK 1, in metres |
+| `FOGBANK_HEIGHT` | number | `60` | 1..2000 | lerp | how high the bank reaches over the ground, in metres: a low one leaves the sky overhead clear |
+| `FOGBANK_CHURN` | number | `0.4` | 0..1 | lerp | how uneven the bank is: 0 an even veil, 1 rolling banks with thinner lanes between them |
+| `FOGBANK_GRIT` | number | `0` | 0..1 | lerp | streaks of sand and dust driven along inside the bank: 0 none, a still fog; 1 a howling dust storm |
 
 ## Shafts
 
@@ -616,5 +688,15 @@ profile that names one is refused.
 | `SKY_LENS` | 1 | lens flare enable (1 for now) |
 | `SKY_LAPSE` | 2 | how fast photo mode's animation runs the sky this frame, 0 while nothing does: x the seconds SKY_TIME moved since the last frame when its clock is sped up (the clouds' history is carried down the wind by it), y how little of the last frames' clouds to keep, 0 the usual share .. 1 hardly any |
 | `SKY_CLOUD_QUALITY` | 1 | how finely the clouds are drawn, the player's sky.clouds and at least 2 in photo mode: 0 low, 1 normal, 2 high, 3 photo. The clouds stand in the same places at every level; only the cost and the fineness of their light change |
+| `SKY_CLOUD_FIELD` | 4 | how the clouds lie on their map now: x and y the cosine and sine of the turn that lays the wind along the map's cloud streets (1,0 with no sky.wind), z and w how far they have drifted over it, km |
+| `SKY_CLOUD_PACE` | 4 | how fast that changes: x and y the drift over the map and z the boil, km a second; w the turn, radians a second |
+| `SKY_CLOUD_LEAN` | 3 | x and y the way the clouds' tops lean over their map, z how far their noise has boiled, km |
+| `SKY_PRECIP` | 4 | what falls from the deck now, eased toward sky.weather: x rain, y snow, z dust, each 0..1; w how far the wind slants it, the tangent of the angle |
+| `SKY_METEORS` | 4 | the meteor shower (sky.meteors): x how many have fallen, counted so every client sees the same ones, y how many fall a second, z their brightness, w the seed |
+| `SKY_RADIANT` | 4 | xyz the point among the stars the shower streams from (the stars' own frame), w 1 when it has one, 0 when meteors fall from anywhere |
+| `SKY_TEARS_PLACE` | 4 | xyz the middle of the Tears of Selune, unit (0,0,0: round Selune herself), w how far apart they lie, 1 as the look says |
+| `SKY_TEARS_LIGHT` | 1 | how brightly the Tears shine now, from sky.tears, over the look's TEARS |
+| `SKY_CONST_SPAN` | 64 | for each constellation, the first of its stars in SKY_CONST_STARS and the one after the last |
+| `SKY_CONST_LINE_SPAN` | 64 | for each constellation, the first of its lines in SKY_CONST_LINES and the one after the last |
 
-The block holds 458 fields in 261 vec4s (4176 bytes).
+The block holds 525 fields in 532 vec4s (8512 bytes).

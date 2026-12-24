@@ -481,13 +481,14 @@ struct SkyPlanet
     vec2 at;        // where it stands, SkyPlace's degrees
     float size;     // degrees across
     vec2 tilt;      // how its axis leans, degrees
+    float far;      // how far it is, the sun's distance being 1; 0 for a sun far beyond it
     vec3 c1, c2, c3;
 };
 
 /// Planet `i`: 0 Anadia .. 7 H'Catha.
 SkyPlanet PlanetAt(int i)
 {
-#define CX_PLANET(N) SkyPlanet(N, N##_PLACE, N##_SIZE, N##_TILT, N##_COL, N##_COL2, N##_COL3)
+#define CX_PLANET(N) SkyPlanet(N, N##_PLACE, N##_SIZE, N##_TILT, N##_FAR, N##_COL, N##_COL2, N##_COL3)
     return i == 0 ? CX_PLANET(ANADIA) : i == 1 ? CX_PLANET(COLIAR) : i == 2 ? CX_PLANET(TORIL) : i == 3 ? CX_PLANET(KARPRI)
          : i == 4 ? CX_PLANET(CHANDOS) : i == 5 ? CX_PLANET(GLYTH) : i == 6 ? CX_PLANET(GARDEN) : CX_PLANET(HCATHA);
 #undef CX_PLANET
@@ -500,7 +501,9 @@ vec4 Planet(int which, SkyPlanet w, vec3 dir, float pix, vec3 L)
     vec3 c = SkyPlace(w.at);
     float R = radians(0.5 * w.size), d = dot(dir, c);
     float reach = which == 5 ? 3.35 : which == 7 ? 2.25 : 1.6;
-    if (d <= 0.05 || d < cos(min(max(R * reach, 8.0 * pix), 1.5)))
+    // a point of light a boost makes easier to pick out: it swells and burns brighter (PLANETS_BOOST)
+    float boost = max(PLANETS_BOOST, 0.0);
+    if (d <= 0.05 || d < cos(min(max(R * reach, 8.0 * pix * (1.0 + 1.5 * boost)), 1.5)))
         return vec4(0.0);
     vec3 right, up, c1 = ApplyColorSpace(w.c1), c2 = ApplyColorSpace(w.c2), c3 = ApplyColorSpace(w.c3);
     SkyFace(c, 0.0, right, up);
@@ -512,15 +515,18 @@ vec4 Planet(int which, SkyPlanet w, vec3 dir, float pix, vec3 L)
     vec4 star = vec4(0.0);
     if (point > 0.0)
     {
-        float s = max(0.9 * pix, R), e = dot(on, on) / (s * s);
+        float s = max(0.9 * pix, R) * (1.0 + 0.7 * boost), e = dot(on, on) / (s * s);
         vec3 hue = mix(0.5 * (c1 + c2), vec3(1.0), 0.35);
-        star = vec4(hue / max(max(hue.r, max(hue.g, hue.b)), 1e-3) * (1.7 * exp(-e) + 0.06 * exp(-0.35 * sqrt(e))), 0.0) * point;
+        star = vec4(hue / max(max(hue.r, max(hue.g, hue.b)), 1e-3) * ((1.7 + 0.8 * boost) * exp(-e) + (0.06 + 0.16 * boost) * exp(-0.35 * sqrt(e))), 0.0) * point;
         if (point >= 1.0)
             return star;
     }
     k.p = on / unit;
     k.aa = max(pix / unit, 1e-4);
-    k.light = normalize(vec3(dot(L, right), dot(L, up), -dot(L, c)));
+    // from the planet to its sun: a near one between us and the sun shows its dark side, a far one its full face
+    L -= c * w.far;
+    k.light = vec3(dot(L, right), dot(L, up), -dot(L, c));
+    k.light /= max(length(k.light), 1e-4);
     vec2 a = radians(w.tilt);
     k.pole = vec3(sin(a.x) * cos(a.y), cos(a.x) * cos(a.y), sin(a.y));
     k.spin = PlanetTurn(1.0) + 1.3 * float(which);

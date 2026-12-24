@@ -43,10 +43,10 @@ HOST_DOC = os.path.join(ROOT, "docs", "shader-overrides.md")
 
 COLUMNS = ["name", "type", "group", "default", "range", "blend", "description"]
 GROUPS = ["state", "global", "atmosphere", "clouds", "veins", "sun", "moon", "tears", "stars", "horizon", "motes", "nebula",
-          "nebulae", "aurora", "suns", "moons", "planets", "eclipse", "shafts", "lightning"]
+          "nebulae", "aurora", "suns", "moons", "planets", "eclipse", "optics", "fogbank", "shafts", "lightning"]
 # Groups of several features, each with an amount of its own: the field the others are named after (SUN2, SUN2_SIZE).
 SEVERAL = ("nebulae", "suns", "moons", "planets")
-BLENDS = ["lerp", "colour", "pick"]
+BLENDS = ["lerp", "colour", "pick", "bearing"]
 NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 TYPE = re.compile(r"^(float|vec[234])$|^float\[([1-9][0-9]*)\]$")
 LANES = "xyzw"
@@ -331,8 +331,8 @@ GROUP_DOC = {
     "nebula": ("Luminous gas behind the stars (a nebula, the Milky Way), a feature of its own: NEBULA is 0 and it costs "
                "nothing until a profile sets it. It is fixed among the stars and turns with them, and the clouds, the "
                "sun and Selune hide it. Blended by the blend weight between the two drawn profiles."),
-    "nebulae": ("The two great nebulae of Realmspace, each a feature of its own: GALLEON and COLORSPRAY are 0 and cost "
-                "nothing until a profile sets one. They stand among the stars, behind the planets, the clouds, the sun "
+    "nebulae": ("The two great nebulae of Realmspace and the hairstar, a comet with its tail, each a feature of its own: "
+                "GALLEON, COLORSPRAY and HAIRSTAR are 0 and cost nothing until a profile sets one. They stand among the stars, behind the planets, the clouds, the sun "
                 "and Selune. Blended by the blend weight between the two drawn profiles."),
     "suns": ("More suns, each a feature of its own: SUN2, SUN3 and SUN4 are 0 and cost nothing until a profile sets one. "
              "Each lights the air and the clouds. Blended by the blend weight between the two drawn profiles."),
@@ -353,6 +353,12 @@ GROUP_DOC = {
     "shafts": ("Shafts of light in the air under the clouds, a feature of their own: SHAFTS is 1, so they show wherever "
                "broken cloud stands under the sun or Selune, and 0 turns them off and costs nothing. Blended by the "
                "blend weight between the two drawn profiles."),
+    "optics": ("What light does in the air: rainbows, halos, sun dogs, light pillars and the rings round a hazy moon, each "
+               "0 and costing nothing until a profile sets it. Blended by the blend weight between the two drawn "
+               "profiles."),
+    "fogbank": ("A bank of fog, smoke or blown dust the player stands in, a feature of its own: FOGBANK is 0 and it costs "
+                "nothing until a profile sets it. It covers the sky from the horizon up, and the world's fog closes in "
+                "with it. Blended by the blend weight between the two drawn profiles."),
     "eclipse": ("A dark disc over the sun with its corona, a feature of its own: ECLIPSE is 0 and it costs nothing until "
                 "a profile sets it. The sky's light dims and greys with it, the clouds' and the fog's too, and the "
                 "flare dies with the sun. Blended by the blend weight between the two drawn profiles."),
@@ -400,7 +406,8 @@ def doc(rows, vec4s):
         "",
         "**Blend** says how a field moves between the two drawn profiles (`sky.blend`): `lerp` mixes the numbers;",
         "`colour` mixes them as colours, in gamma-decoded space; `pick` switches whole at weight 0.5 (the first",
-        "profile below it, the second from it on). Arrays always pick.",
+        "profile below it, the second from it on), as arrays always do; `bearing` turns the first number, an angle in",
+        "degrees, the short way round and mixes the rest.",
         "",
         "!!! note",
         "    The defaults are the sky CX's sky stages were first built against, so a client with no profile draws",

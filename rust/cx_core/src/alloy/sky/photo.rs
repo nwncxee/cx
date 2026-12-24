@@ -71,6 +71,8 @@ pub fn group_title(g: Group) -> &'static str {
         Group::Planets => "Planets",
         Group::Aurora => "Aurora",
         Group::Eclipse => "Eclipse",
+        Group::Optics => "Rainbows and halos",
+        Group::Fogbank => "Fog bank",
         Group::Shafts => "Light shafts",
         Group::Lightning => "Lightning",
     }

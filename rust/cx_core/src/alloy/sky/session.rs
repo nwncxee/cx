@@ -21,6 +21,8 @@ const LOOK: &str = "sky.look";
 
 /// The keys that choose what draws: a local line for one hides the server's lines for all of them.
 const DRAW_KEYS: [&str; 2] = ["sky.look", "sky.blend"];
+/// The server's overlays lie over what those keys draw, so they are hidden with them.
+const OVER: &str = "sky.over.";
 
 /// `sky.engine=auto`: the engine draws when the server drives it (`sky.driver=server`).
 pub const MODE_AUTO: u8 = 0;
@@ -96,7 +98,7 @@ fn merge_scene(held: Option<&str>, fields: &str) -> Result<String, String> {
 /// draws. Both are lowercased already.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn hides(local: &str, server: &str) -> bool {
-    local == server || (DRAW_KEYS.contains(&local) && DRAW_KEYS.contains(&server))
+    local == server || (DRAW_KEYS.contains(&local) && (DRAW_KEYS.contains(&server) || server.starts_with(OVER)))
 }
 
 /// Keep `key`'s latest line: replace it, drop it for an empty value, else append it.
@@ -299,13 +301,14 @@ impl SkySession {
         let mut fresh = SkyEngine::with_looks(self.engine.looks().clone());
         fresh.keep_direct(&mut self.engine);
         fresh.live = live;
-        self.engine = fresh;
+        let mut old = core::mem::replace(&mut self.engine, fresh);
         let lines = self.server.iter().filter(|s| !self.local.iter().any(|l| hides(&l.key, &s.key))).chain(self.local.iter());
         for l in lines {
             if self.engine.apply(&l.key, &l.value, l.at).is_err() && l.key == LOOK {
                 self.engine.hold_look(&l.value);
             }
         }
+        self.engine.keep_eases(&mut old);
     }
 
     /// `/sky`'s line: the engine's status, the switch, and which keys are local.

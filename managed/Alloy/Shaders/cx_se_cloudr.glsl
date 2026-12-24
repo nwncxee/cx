@@ -79,8 +79,12 @@ void main()
     vec2 lapse = SKY_LAPSE;
     float ran = lapse.x != 0.0 ? lapse.x : clock.x - clock.y;
     bool jump = lapse.x == 0.0 && abs(ran) > CLOCK_JUMP;
-    vec3 blown = jump ? vec3(0.0) : vec3(CLOUD_WIND_DIR * CLOUD_WIND_KMS, CLOUD_BOIL_KMS) * ran;
-    vec4 prev = cxPrevVp * vec4(cxEye + (dir * km + blown) * 1000.0, 1.0);
+    // where the field's own point stood a step ago: the field has slid since, and turned about the ground's origin
+    vec4 pace = jump ? vec4(0.0) : SKY_CLOUD_PACE * ran;
+    vec3 at = cxEye * 0.001 + dir * km;
+    float cs = cos(pace.w), sn = sin(pace.w);
+    vec3 was = vec3(vec2(cs * at.x - sn * at.y, sn * at.x + cs * at.y) + CloudFieldToWorld(pace.xy), at.z + pace.z);
+    vec4 prev = cxPrevVp * vec4(was * 1000.0, 1.0);
     vec2 puv = prev.xy / prev.w * 0.5 + 0.5;
     bool valid = cxFresh == 0 && prev.w > 0.0 && all(greaterThan(puv, vec2(0.0))) && all(lessThan(puv, vec2(1.0)));
     vec4 res;

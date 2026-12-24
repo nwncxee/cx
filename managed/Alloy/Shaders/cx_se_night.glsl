@@ -35,12 +35,6 @@ vec2 SkyConstArt(int i)
     return vec2(SKY_CONST_STARS(3 * i), SKY_CONST_STARS(3 * i + 1));
 }
 
-/// The figure star `i` belongs to: its row's position among the constellation rows.
-int SkyConstFigure(int i)
-{
-    return int(SKY_CONST_STARS(3 * i + 2) + 0.5);
-}
-
 /// Art space at a point, as a star-frame direction.
 vec3 SkyArtDir(vec2 art)
 {
@@ -54,18 +48,32 @@ vec2 SkyConstFigureCentre(int fig)
     return vec2(SKY_CONST_CENTRES(2 * fig), SKY_CONST_CENTRES(2 * fig + 1));
 }
 
-/// Star `i` as a star-frame direction, its figure centred on `ctr`. Art space is only equal-angle near the star
+/// A constellation: where it stands, worked out once for all its stars.
+struct SkyFigure
+{
+    vec2 ctr;           // its middle in art space
+    vec3 c, ea, ee;     // the same as a direction, and the tangent plane's axes there
+};
+
+SkyFigure SkyConstFigureAt(int fig)
+{
+    SkyFigure f;
+    f.ctr = SkyConstFigureCentre(fig);
+    f.c = SkyArtDir(f.ctr);
+    float az = (f.ctr.x / 10.0 - 0.5) * (2.0 * SUNM_PI);
+    f.ea = vec3(-sin(az), cos(az), 0.0);
+    f.ee = cross(f.c, f.ea);
+    return f;
+}
+
+/// Star `i` as a star-frame direction, in its figure `f`. Art space is only equal-angle near the star
 /// frame's equator: up by Mystra's ring (some 80 degrees) a unit across is a sixth of a unit up, so a figure placed
 /// in it squashes into a sliver. Each star is its art-space offset from the figure's centre, laid on the sky's
 /// tangent plane there, so every figure keeps its authored shape.
-vec3 SkyConstStarDir(int i, vec2 ctr)
+vec3 SkyConstStarDir(int i, SkyFigure f)
 {
-    vec3 cd = SkyArtDir(ctr);
-    float az = (ctr.x / 10.0 - 0.5) * (2.0 * SUNM_PI);
-    vec3 ea = vec3(-sin(az), cos(az), 0.0);
-    vec3 ee = cross(cd, ea);
-    vec2 off = (SkyConstArt(i) - ctr) * (SUNM_PI / 5.0);
-    return normalize(cd + tan(off.x) * ea + tan(off.y) * ee);
+    vec2 off = (SkyConstArt(i) - f.ctr) * (SUNM_PI / 5.0);
+    return normalize(f.c + tan(off.x) * f.ea + tan(off.y) * f.ee);
 }
 
 /// The Tears' layout seed: a whole number the engine changes once a day (SKY_TEARS.y), which reshuffles the swarm.
@@ -188,9 +196,13 @@ float SkyNightArtShow(float occlusion)
 /// (blue) tints are the profile's display colours; the rest are linear.
 vec3 starTintWarm, starTintCool;
 
-/// The two shared tints in this sky's linear light, decoded once per pixel rather than once per star.
+/// How far a bright Selune drowns the faint stars (SkyMoonWash), 0..1.
+float starWash = 0.0;
+
+/// The two shared tints in this sky's linear light, and the wash, worked out once per pixel rather than once per star.
 void StarTintsLoad()
 {
+    starWash = SkyMoonWash();
     starTintWarm = ApplyColorSpace(STAR_TINT_WARM);
     starTintCool = ApplyColorSpace(STAR_TINT_COOL);
 }
@@ -246,6 +258,8 @@ vec3 StarLayer(vec3 d, SkyPixel px, float n, float dens, float bright, float twi
             continue;
         // most stars are faint: brightness falls as a steep power of the draw
         float b = bright * (STAR_BRIGHT_SPREAD.x + (1.0 - STAR_BRIGHT_SPREAD.x) * pow(r.y, STAR_BRIGHT_SPREAD.y));
+        // under a bright Selune only the bright ones are left
+        b *= 1.0 - starWash * (1.0 - 0.75 * smoothstep(0.55, 0.98, r.y));
         float tw = 1.0 + twinkle * sin(px.time * (STAR_TWINKLE_RATES.x + STAR_TWINKLE_RATES.y * r2.z) + r.z * 6283.0)
                                  * sin(px.time * (STAR_TWINKLE_RATES.z + STAR_TWINKLE_RATES.w * r.z) + r2.x * 917.0);
         col += StarTint(r2.z) * StarPsf(ang, px.pix, b * tw);
@@ -279,45 +293,150 @@ vec2 ArtLocal(vec3 ds, vec2 o)
     return o + vec2(dot(ds, ea), dot(ds, ee)) / k * (5.0 / SKY_PI);
 }
 
-/// The profile's figures, each on the sky's tangent plane at its centre (SkyConstStarDir).
+const vec3 CONST_ORANGE = vec3(1.0, 0.42, 0.16), CONST_BLUE = vec3(0.42, 0.62, 1.0);   // a star's own colour, linear
+const float CONST_LINE_CLEAR = 0.006;       // rad a line stops short of the stars it joins
+
+/// The light of the line from star `a` to star `b` at `d`, all unit: 0..1, `w` half wide.
+float ConstLine(vec3 d, vec3 a, vec3 b, float w)
+{
+    vec3 ab = b - a, ad = d - a;
+    float len = length(ab), at = dot(ad, ab) / max(len * len, 1e-8);
+    vec3 off = ad - ab * SkySat(at);
+    float ends = min(SkySat(at), 1.0 - SkySat(at)) * len;
+    return exp(-dot(off, off) / (w * w)) * smoothstep(0.35 * CONST_LINE_CLEAR, CONST_LINE_CLEAR, ends);
+}
+
+/// The profile's figures, each on the sky's tangent plane at its centre (SkyConstStarDir): every star as bright and of
+/// the colour its row gives it, and, where a look or a glass calls for them (CONST_LINES), the lines that join them.
 vec3 Constellations(vec3 ds, SkyPixel px)
 {
-    float s = max(CONST_STAR_SIGMA_HDR.x, CONST_STAR_SIGMA_HDR.y * px.pix);
-    float c = 0.0;
+    float s0 = max(CONST_STAR_SIGMA_HDR.x, CONST_STAR_SIGMA_HDR.y * px.pix);
+    float w = max(radians(0.5 * CONST_LINES_WIDTH), 0.75 * px.pix);
+    vec3 col = vec3(0.0), plain = ApplyColorSpace(CONST_STAR_COL);
+    float lines = 0.0;
     for (int fig = 0; fig < int(SKY_CONST_FIGURES); fig++)
     {
-        vec2 ctr = SkyConstFigureCentre(fig);
-        if (dot(ds, SkyArtDir(ctr)) < CONST_REACH)
+        SkyFigure f = SkyConstFigureAt(fig);
+        if (dot(ds, f.c) < CONST_REACH)
             continue;   // every figure lies within CONST_REACH of its centre
-        for (int i = 0; i < int(SKY_CONST_COUNT); i++)
+        for (int i = int(SKY_CONST_SPAN(2 * fig)); i < int(SKY_CONST_SPAN(2 * fig + 1)); i++)
         {
-            if (SkyConstFigure(i) != fig)
-                continue;
-            vec2 art = SkyConstArt(i);
-            vec3 dv = ds - SkyConstStarDir(i, ctr);
+            float mag = SKY_CONST_MAG(i), hue = SKY_CONST_HUE(i);
+            float s = max(s0 * mix(1.0, sqrt(max(mag, 0.0)), 0.35), CONST_STAR_SIGMA_HDR.y * px.pix);
+            vec3 dv = ds - SkyConstStarDir(i, f);
             float d2 = dot(dv, dv);
+            if (d2 > 25.0 * s * s)
+                continue;
             // the twinkle keys off the art position
+            vec2 art = SkyConstArt(i);
             float tw = 1.0 + CONST_TWINKLE_DEPTH_HDR * cos(CONST_TWINKLE_RATE * px.time + art.x * 37.0 + art.y * 61.0);
-            c += tw * exp(-0.5 * d2 / (s * s));
+            vec3 own = hue < 0.0 ? mix(plain, CONST_ORANGE, -hue) : mix(plain, CONST_BLUE, hue);
+            col += own * (mag * (1.0 - 0.5 * starWash / max(mag, 1.0)) * tw * exp(-0.5 * d2 / (s * s)));
+        }
+        if (CONST_LINES <= 0.0)
+            continue;
+        for (int i = int(SKY_CONST_LINE_SPAN(2 * fig)); i < int(SKY_CONST_LINE_SPAN(2 * fig + 1)); i++)
+            lines = max(lines, ConstLine(ds, SkyConstStarDir(int(SKY_CONST_LINES(2 * i) + 0.5), f),
+                                         SkyConstStarDir(int(SKY_CONST_LINES(2 * i + 1) + 0.5), f), w));
+    }
+    return col * CONST_STAR_GAIN_HDR + ApplyColorSpace(CONST_LINES_COL) * (0.5 * CONST_LINES * lines);
+}
+
+// A shower's meteors (sky.meteors). The engine counts them (SKY_METEORS.x), so meteor `n` is the same streak at the same
+// moment on every client: it starts somewhere over the viewer and flies away from the radiant, longer the further from it.
+const float METEOR_LIFE = 0.9;      // s the longest one flies
+const float METEOR_TRAIN = 1.4;     // s the train a bright one leaves takes to fade
+const int METEOR_MOST = 12;         // looked at in one pixel: the most that can be alive at the greatest rate
+const int METEOR_ROUND = 256;       // the count starts over here (the engine's COUNT_ROUND)
+
+vec3 Meteors(vec3 ds, SkyPixel px)
+{
+    float rate = SKY_METEORS.y;
+    if (rate <= 0.0 || SKY_METEORS.z <= 0.0)
+        return vec3(0.0);
+    vec3 zenith = SkyStarFrame(vec3(0.0, 0.0, 1.0)), east = SkyStarFrame(vec3(1.0, 0.0, 0.0)), north = cross(zenith, east);
+    bool given = SKY_RADIANT.w > 0.5;
+    vec3 radiant = given ? SKY_RADIANT.xyz : zenith;
+    // the lower the radiant stands the fewer come over the horizon
+    float share = given ? smoothstep(-0.12, 0.7, dot(radiant, zenith)) : 1.0;
+    int last = int(SKY_METEORS.x), n = min(int(ceil(rate * (METEOR_LIFE + METEOR_TRAIN))) + 2, METEOR_MOST);
+    vec3 col = vec3(0.0), tint = ApplyColorSpace(METEOR_COL);
+    for (int j = 0; j < n; j++)
+    {
+        int id = (last - j + METEOR_ROUND) % METEOR_ROUND;
+        vec3 h = SkyHash3(ivec3(id, int(SKY_METEORS.w), 71)), h2 = SkyHash3(ivec3(id, int(SKY_METEORS.w), 72));
+        float age = (SKY_METEORS.x - float(last - j) - 0.9 * h.x) / rate;
+        // a few are fireballs, most are faint
+        float power = 0.25 + 1.75 * pow(h2.x, 5.0), life = METEOR_LIFE * (0.4 + 0.6 * h2.y);
+        if (age < 0.0 || age > life + METEOR_TRAIN || h2.z > share)
+            continue;
+        // where it lights up: anywhere from 12 to 75 degrees high
+        float az = SKY_TAU * h.y, up = mix(0.2, 0.96, h.z), flat_ = sqrt(1.0 - up * up);
+        vec3 at = zenith * up + east * (sin(az) * flat_) + north * (cos(az) * flat_);
+        float from = dot(at, radiant);
+        vec3 way = given ? at * from - radiant : at * from - normalize(vec3(h2.yz - 0.5, h.x - 0.5) + 1e-3);
+        way -= at * dot(at, way);
+        float far = length(way);
+        if (far < 1e-3)
+            continue;
+        way /= far;
+        // foreshortened near the radiant, where it comes straight on
+        float reach = (0.08 + 0.3 * h2.y) * mix(0.25, 1.0, SkySat(far));
+        float a = dot(ds, at), across = dot(ds, cross(at, way));
+        float w = max(0.0011 * (0.7 + 0.5 * power), 0.7 * px.pix);
+        if (a < 0.7 || abs(across) > 6.0 * w)
+            continue;
+        float along = atan(dot(ds, way), a), u = age / life, head = reach * (1.0 - (1.0 - SkySat(u)) * (1.0 - 0.35 * SkySat(u)));
+        float side = exp(-across * across / (w * w)), fly = smoothstep(0.0, 0.12, u) * (1.0 - smoothstep(0.75, 1.0, u));
+        float tail = 0.45 * reach, back = (head - along) / tail;
+        float streak = step(0.0, back) * step(0.0, along) * pow(1.0 - SkySat(back), 1.7);
+        float spot = exp(-(dot(vec2(across, along - head), vec2(across, along - head))) / (3.2 * w * w));
+        col += mix(tint, vec3(1.0), 0.55) * (2.2 * power * fly * spot) + tint * (0.9 * power * fly * streak * side);
+        // the train of a bright one, green with glowing air, thinning and spreading after it has gone
+        float train = power > 0.9 ? smoothstep(0.0, 0.1, along) * (1.0 - smoothstep(0.8, 1.0, along / reach)) * step(along, head) : 0.0;
+        if (train > 0.0)
+        {
+            float gone = SkySat((age - 0.5 * life) / METEOR_TRAIN), wide = w * (1.0 + 3.0 * gone);
+            col += mix(tint, vec3(0.35, 1.0, 0.6), 0.5)
+                 * (0.28 * power * train * (1.0 - gone) * (1.0 - gone) * exp(-across * across / (wide * wide)) * w / wide);
         }
     }
-    return ApplyColorSpace(CONST_STAR_COL) * c * CONST_STAR_GAIN_HDR;
+    return col * SKY_METEORS.z;
 }
+
+const float TEARS_TRAIL_LONG = 2.2;     // Tears that keep their distance are strung along Selune's path: this much longer,
+const float TEARS_TRAIL_THIN = 0.75;    // and this much thinner across it
 
 /// The Tears of Selune around her disc, while the engine has them out (SKY_TEARS.x, on unless a sky.tears line
 /// says off) and she has a phase; the caller weighs them by the look's TEARS and MOONDISC. `foreground` picks the
 /// near-side shards, which cross in front of it. A cluster the pixel is nowhere near is skipped whole.
+/// Where the server sets them apart from her (SKY_TEARS_PLACE) they follow on her path, all of them behind it.
 vec3 TearsOfSelune(SkyPixel px, bool foreground)
 {
-    if (!MoonVisible() || SKY_TEARS.x == 0.0)
+    if (!MoonVisible() || SKY_TEARS.x == 0.0 || SKY_TEARS_LIGHT <= 0.0)
         return vec3(0.0);
-    vec3 M = SkyMoonDir();
-    if (M.z < -TEARS_SET_DEPTH || dot(px.dir, M) < cos(SkyTearsReach()))
+    bool apart = dot(SKY_TEARS_PLACE.xyz, SKY_TEARS_PLACE.xyz) > 0.25;
+    if (apart && foreground)
+        return vec3(0.0);
+    float spread = max(SKY_TEARS_PLACE.w, 0.05), inner = apart ? 0.8 * TEARS_CLUSTER_DIST.x : 0.0;
+    vec2 lay = apart ? spread * vec2(TEARS_TRAIL_LONG, TEARS_TRAIL_THIN) : vec2(spread);
+    vec3 M = apart ? SKY_TEARS_PLACE.xyz : SkyMoonDir();
+    float c = dot(px.dir, M);
+    if (M.z < -TEARS_SET_DEPTH * max(spread, 1.0) || c < cos(min(SkyTearsReach() * max(lay.x, lay.y), SKY_PI)))
         return vec3(0.0);
     vec3 right, up;
-    MoonBasis(M, right, up);
+    if (apart)
+    {
+        right = normalize(cross(SKY_STAR_AXIS, M) + vec3(1e-5, 0.0, 0.0));
+        up = cross(M, right);
+    }
+    else
+        MoonBasis(M, right, up);
     vec2 f = vec2(dot(px.dir, right), dot(px.dir, up));
-    float lf = length(f);
+    // a wide swarm reaches where the plane would bend it: go by the angle there
+    if (apart || spread != 1.0)
+        f *= acos(clamp(c, -1.0, 1.0)) / max(length(f), 1e-5);
+    float lf = length(f / lay);
     float seedDay = SkyTearsSeedDay();
     float shard = 0.0, mist = 0.0;
     int perCluster = max(int(TEARS_PER_CLUSTER), 1);
@@ -326,7 +445,8 @@ vec3 TearsOfSelune(SkyPixel px, bool foreground)
     {
         float bearing, dist;
         SkyTearsCluster(cl, seedDay, bearing, dist);
-        if (abs(lf - dist) > band)
+        if (apart ? length(f / lay - vec2(cos(bearing), sin(bearing)) * max(dist - inner, 0.0)) > band + 0.5 * TEARS_ARC * dist + inner
+                  : abs(lf - dist) > band)
             continue;
         for (int k = 0; k < perCluster; k++)
         {
@@ -334,20 +454,22 @@ vec3 TearsOfSelune(SkyPixel px, bool foreground)
             float size, fi;
             vec4 h;
             SkyTearsShard(cl * perCluster + k, seedDay, pos, size, h, fi);
-            if (SkyTearsNear(h) != foreground)
+            if (!apart && SkyTearsNear(h) != foreground)
                 continue;
+            // with no disc to keep clear of they close up about their own middle
+            pos *= lay * (apart ? max(1.0 - inner / max(length(pos), 1e-4), 0.0) : 1.0);
             vec2 q = f - pos;
             if (dot(q, q) > TEARS_MIST.x * TEARS_MIST.x * size * size)
                 continue;
             float core, aura, d;
             SkyTearsShape(q, size, h, core, aura, d);
             // each shard sets on its own elevation, so the swarm sinks past the skyline piece by piece
-            float shardFade = smoothstep(TEARS_SET_FADE.x, TEARS_SET_FADE.y, M.z + pos.y);
+            float shardFade = smoothstep(TEARS_SET_FADE.x, TEARS_SET_FADE.y, apart ? px.dir.z : M.z + pos.y);
             shard += (core + aura) * SkyTearsGlitter(px.time, fi) * shardFade;
             mist += (1.0 - smoothstep(0.0, TEARS_MIST.x * size, d)) * TEARS_MIST.y * shardFade;
         }
     }
-    return ApplyColorSpace(TEARS_SHARD_COL) * TEARS_SHARD_GAIN_HDR * shard + ApplyColorSpace(TEARS_MIST_COL) * mist;
+    return (ApplyColorSpace(TEARS_SHARD_COL) * TEARS_SHARD_GAIN_HDR * shard + ApplyColorSpace(TEARS_MIST_COL) * mist) * SKY_TEARS_LIGHT;
 }
 
 /// The comet (SKY_COMET: active, progress, seed, brightness) on its flight (SkyCometPath), drawn on the sky's

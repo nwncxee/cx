@@ -107,10 +107,12 @@ vec4 EclipseSun(SkyPixel px, vec3 S, vec3 face)
     vec3 d = px.dir / max(c, 1e-3);
     vec2 p = vec2(dot(d, side), dot(d, up)) / tr;             // sun radii from its centre
     float aa = max(px.pix / tr, 1e-4);                         // a pixel, sun radii
-    vec2 toward = normalize(vec2(0.8, -0.6));                  // the dark disc comes in from the lower right
-    vec2 q = p - toward * SkyEclipseSep();
+    vec2 at = SkyEclipseAt();                                  // the dark disc's middle
+    vec2 toward = dot(at, at) > 1e-6 ? normalize(at) : vec2(0.8, -0.6);
+    vec2 q = p - at;
     float rq = length(q), r = length(p);
-    float mask = 1.0 - smoothstep(ECLIPSE_DISC - aa, ECLIPSE_DISC + aa, rq);
+    float mask = (1.0 - smoothstep(ECLIPSE_SIZE - aa, ECLIPSE_SIZE + aa, rq))
+               * (ECLIPSE_BODY < 0.5 ? 1.0 : SkySat(ECLIPSE));
     float cover = SkySunCover();
     vec3 light = ApplyColorSpace(ECLIPSE_COL) * mask;
 
@@ -142,7 +144,7 @@ vec4 EclipseSun(SkyPixel px, vec3 S, vec3 face)
         // the fine rays thin out where a pixel spans them
         float cells = max(6.0 * n, 48.0) * aa / (SKY_TAU * max(r, 1.0));
         fine = mix(fine, 0.5, smoothstep(0.25, 0.6, cells));
-        float ring = exp(-pow(max(rq - ECLIPSE_DISC, 0.0) / max(ECLIPSE_RING, aa), 2.0));
+        float ring = exp(-pow(max(rq - ECLIPSE_SIZE, 0.0) / max(ECLIPSE_RING, aa), 2.0));
         float body = (0.3 * glow + 0.8 * streams) * (0.7 + 0.6 * fine) + 1.2 * ring;
         light += ApplyColorSpace(ECLIPSE_CORONA_COL) * (ECLIPSE_CORONA.y * show * body * (1.0 - mask));
     }
@@ -288,7 +290,8 @@ vec3 MoonAt(SkyMoonDisc m, vec3 bg, SkyPixel px, vec3 S, vec3 sky, float show, f
     // by day: a pale disc the sky partly hides, faded near the sun's glare, dark against it in an eclipse
     float sep = acos(clamp(dot(M, S), -1.0, 1.0));
     float glareFade = smoothstep(MOON_GLARE_FADE.x, MOON_GLARE_FADE.y, sep);
-    float eclipse = m.first ? 1.0 - smoothstep(0.0, 2.0 * R, sep) : 0.0;
+    // (the eclipse feature draws her crossing itself: here she stays the pale disc the glare hides)
+    float eclipse = m.first && !SkyEclipseSelune() ? 1.0 - smoothstep(0.0, 2.0 * R, sep) : 0.0;
     vec3 dayCol = mix(sky, vec3(face.x) * m.tint * MOON_DAY_GAIN * K * ext, smoothstep(0.0, MOON_DAY_LIT, mu0));
     float dayAlpha = MOON_DAY_ALPHA * glareFade;
     dayCol = mix(dayCol, sky * MOON_ECLIPSE_DARK, eclipse);

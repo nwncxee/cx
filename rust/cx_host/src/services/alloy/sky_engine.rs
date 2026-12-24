@@ -402,7 +402,7 @@ pub fn sky_engine_on() -> bool {
 /// Write the whole sky block for monotonic second `now`; false when `out` is shorter than the block. Allocates
 /// nothing once the owner exists.
 pub fn sky_pack(now: f64, out: &mut [f32]) -> bool {
-    with(|s| s.engine().pack(now, out))
+    with(|s| s.engine_mut().pack_frame(now, out))
 }
 
 /// The looks, read again: `Some(bytes)`, the `cx_skylooks.2da` the game's resources hold (empty when it could not be

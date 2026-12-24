@@ -393,18 +393,26 @@ pub fn column(b: &[f32], w: [f32; 4]) -> Column {
     Column { cloud: sat(v), base_km: foot, top_km: foot + km, tower }
 }
 
-/// Where the map is read for the ground point `at_km` now, km: the clouds' drift is CLOUD_WIND_KMS x SKY_TIME.
+/// Where the weather map is read for the ground point `at_km` now, km (`CloudField`, SKY_CLOUD_FIELD).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn blown(b: &[f32]) -> [f32; 2] {
-    let d = b[off::CLOUD_WIND_KMS] * b[off::SKY_TIME];
-    [b[off::CLOUD_WIND_DIR] * d, b[off::CLOUD_WIND_DIR + 1] * d]
+fn on_map(b: &[f32], at_km: [f32; 2]) -> [f32; 2] {
+    let f = &b[off::SKY_CLOUD_FIELD..off::SKY_CLOUD_FIELD + 4];
+    [f[0] * at_km[0] - f[1] * at_km[1] + f[2], f[1] * at_km[0] + f[0] * at_km[1] + f[3]]
+}
+
+/// The ground point the map's `q` lies over now, km.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn off_map(b: &[f32], q: [f32; 2]) -> [f32; 2] {
+    let f = &b[off::SKY_CLOUD_FIELD..off::SKY_CLOUD_FIELD + 4];
+    let (x, y) = (q[0] - f[2], q[1] - f[3]);
+    [f[0] * x + f[1] * y, f[0] * y - f[1] * x]
 }
 
 /// The cloud over the ground point `at_km` (the clouds' own km, `cxEye * 0.001` at the eye) now.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn column_at(b: &[f32], at_km: [f32; 2]) -> Column {
-    let (span, w) = (b[off::CLOUD_WEATHER_KM].max(1e-3), blown(b));
-    column(b, weather_field([(at_km[0] + w[0]) / span, (at_km[1] + w[1]) / span]))
+    let span = b[off::CLOUD_WEATHER_KM].max(1e-3);
+    column(b, weather_field(on_map(b, at_km).map(|x| x / span)))
 }
 
 /// The ground point under the middle of the storm tower nearest `at_km`, if one stands within about two of the map's
@@ -414,9 +422,9 @@ pub fn tower_near(b: &[f32], at_km: [f32; 2]) -> Option<[f32; 2]> {
     if towering(b) <= 0.0 {
         return None;
     }
-    let (span, w) = (b[off::CLOUD_WEATHER_KM].max(1e-3), blown(b));
+    let span = b[off::CLOUD_WEATHER_KM].max(1e-3);
     let n = TOWER_CELLS as f32;
-    let i = [(at_km[0] + w[0]) / span * n, (at_km[1] + w[1]) / span * n].map(|x| floor_f32(x) as i32);
+    let i = on_map(b, at_km).map(|x| floor_f32(x / span * n) as i32);
     let mut best: Option<([f32; 2], f32)> = None;
     for y in -2..=2 {
         for x in -2..=2 {
@@ -424,7 +432,7 @@ pub fn tower_near(b: &[f32], at_km: [f32; 2]) -> Option<[f32; 2]> {
             let h = hash3([c[0].rem_euclid(TOWER_CELLS), c[1].rem_euclid(TOWER_CELLS), 9 % TOWER_CELLS]);
             let mid = [(c[0] as f32 + h[0]) / n, (c[1] as f32 + h[1]) / n];
             let bend = bend_at(mid.map(fract));
-            let at = [(mid[0] - bend[0] * BEND) * span - w[0], (mid[1] - bend[1] * BEND) * span - w[1]];
+            let at = off_map(b, [(mid[0] - bend[0] * BEND) * span, (mid[1] - bend[1] * BEND) * span]);
             let d = (at[0] - at_km[0]) * (at[0] - at_km[0]) + (at[1] - at_km[1]) * (at[1] - at_km[1]);
             if best.is_none_or(|(_, far)| d < far) && column_at(b, at).tower {
                 best = Some((at, d));
@@ -507,8 +515,9 @@ pub fn azimuth_of(x: f32, y: f32) -> f32 {
 /// last, and when the last request was taken. A session carries it across a rebuild.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Live {
-    area_from: [f32; 2],
-    area_to: [f32; 2],
+    /// Cover, storm, rain and snow.
+    area_from: [f32; 4],
+    area_to: [f32; 4],
     area_start: f64,
     feed: Option<(StrikeFeed, f64)>,
     /// The arrival second of the last `sky.flash` taken as a request.
@@ -531,9 +540,9 @@ impl Live {
         (if self.photo { q.max(CLOUDS_PHOTO_LEAST) } else { q }) as f32
     }
 
-    /// The area's weather is now `v` (cover, storm): eased to over [`AREA_FADE_SECONDS`] from what it shows now.
+    /// The area's weather is now `v` (cover, storm, rain, snow): eased to over [`AREA_FADE_SECONDS`] from what it shows now.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn set_area(&mut self, v: [f32; 2], now: f64) {
+    pub fn set_area(&mut self, v: [f32; 4], now: f64) {
         let v = v.map(sat);
         if v != self.area_to && now.is_finite() {
             self.area_from = self.area(now);
@@ -542,16 +551,16 @@ impl Live {
         }
     }
 
-    /// The area's cover and storm at `now`.
+    /// The area's cover, storm, rain and snow at `now`.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn area(&self, now: f64) -> [f32; 2] {
+    pub fn area(&self, now: f64) -> [f32; 4] {
         let t = ((now - self.area_start) / AREA_FADE_SECONDS) as f32;
         if !(t < 1.0) {
             return self.area_to;
         }
         let t = sat(t);
         let s = t * t * (3.0 - 2.0 * t);
-        [mix(self.area_from[0], self.area_to[0], s), mix(self.area_from[1], self.area_to[1], s)]
+        [0, 1, 2, 3].map(|i| mix(self.area_from[i], self.area_to[i], s))
     }
 
     /// The storm system's live strike this frame.
@@ -653,7 +662,9 @@ fn is_default(b: &[f32], o: usize, n: usize) -> bool {
 pub fn storm_tick(s: &mut super::SkySession, inp: &StormIn, out: &mut StormOut) {
     *out = StormOut { chance: inp.chance.clamp(0, 100), req_azimuth: f32::NAN, amount: 1.0, bolts: 0.54, thunder: 1.0, ..StormOut::default() };
     let now = if inp.now.is_finite() { inp.now } else { 0.0 };
-    let area = area_cover_storm(inp.kind, inp.density, inp.chance as f32);
+    let [cover, storm] = area_cover_storm(inp.kind, inp.density, inp.chance as f32);
+    let falls = |kind: u8| if inp.kind == kind { sat(inp.density) } else { 0.0 };
+    let area = [cover, storm, falls(1), falls(2)];
     s.engine_mut().live_mut().set_area(area, now);
     out.on = s.engine_on() as u8;
     if let Some(r) = s.engine_mut().strike_request(now, inp.take != 0) {
