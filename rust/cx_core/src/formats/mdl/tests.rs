@@ -424,7 +424,7 @@ fn a_model_made_to_be_searched_is_refused() {
             part("animmesh", &alloc::format!(" verts 1\n0 0 0\n{normals} faces {n}\n{faces} animverts {n}\n{frames}"))
         }, 13),
         ("a walkmesh whose faces touch at one corner", |n| part("aabb", &star(n)), 5),
-        ("vertices that want one seat of the weld's table", |n| part("trimesh", &one_seat(n)), 2),
+        ("vertices that want one seat of the weld's table", |n| part("trimesh", &one_seat(2 * n)), 2),
         ("a parent looked for among nodes of one name", |n| {
             let twins = "node dummy Twin\n parent Root\nendnode\n".repeat(n);
             let late = "node dummy Late\n parent Twin2\nendnode\n".repeat(n);
@@ -441,6 +441,27 @@ fn a_model_made_to_be_searched_is_refused() {
         let least = (2 * each * N * N) as i64 * 3 / 4;
         assert!(more >= least, "{what}: {more} steps, expected {least}");
     }
+}
+
+/// A file can be made whose things all have one hash, too: each that turns out to be another one was looked up in vain.
+#[test]
+fn things_of_one_hash_are_paid_for() {
+    const N: usize = if cfg!(miri) { 8 } else { 100 };
+    let b = Budget::new(1 << 20, u64::MAX);
+    let mut t = table::Table::default();
+    for n in 0..N {
+        let mut looked = 0;
+        let seat = t.find(7, &b, |other| {
+            looked += 1;
+            assert!(other < n);
+            Ok(false)
+        });
+        assert_eq!(looked, n);
+        t.add(7, seat.unwrap().unwrap_err(), &b).unwrap();
+    }
+    assert_eq!(t.find(7, &b, |other| Ok(other == N / 2)).unwrap(), Ok(N / 2), "also after the table has grown");
+    let took = u64::MAX - b.left().1;
+    assert!(took >= 256 * (N * (N - 1) / 2) as u64, "{took} steps");
 }
 
 /// The normals of all frames are refused for their size before the first is worked out.

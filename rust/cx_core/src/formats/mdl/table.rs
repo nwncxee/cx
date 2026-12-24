@@ -9,10 +9,15 @@ use crate::formats::budget::Budget;
 const FREE: u32 = u32::MAX;
 
 /// The seats of the first table; twice as many whenever half are taken.
-const FIRST: usize = 64;
+const FIRST: usize = 16;
 
-/// Steps a look at one seat takes, with the hash behind it.
+/// Steps to go to a seat, and to look at the one after it.
 const SEAT: u64 = 4;
+const NEXT: u64 = 1;
+
+/// Steps it takes to find out that a thing is another one of the same hash. No list has it near: what it is made of is
+/// fetched from anywhere in memory, once for nearly nothing in a file nobody made for it.
+const OTHER: u64 = 256;
 
 /// The hash of a thing by its words.
 pub(super) fn hash(words: impl Iterator<Item = u32>) -> u32 {
@@ -24,17 +29,13 @@ pub(super) fn hash(words: impl Iterator<Item = u32>) -> u32 {
 
 #[derive(Default)]
 pub(super) struct Table {
-    seats: List<u32>,
-    /// The hash of each number; none for a thing like no other, which takes no seat.
-    hashes: List<Option<u32>>,
+    /// The number that sits there, and its hash beside it: the seats passed over are looked at in one go.
+    seats: List<(u32, u32)>,
+    /// How many things have a number.
+    len: usize,
 }
 
 impl Table {
-    /// How many things have a number.
-    pub fn len(&self) -> usize {
-        self.hashes.len()
-    }
-
     /// The number of the thing with this hash that `same` says is it, or where a new one would sit.
     pub fn find(
         &self,
@@ -44,47 +45,58 @@ impl Table {
     ) -> Result<Result<usize, usize>, Stop> {
         let mask = self.seats.len().wrapping_sub(1);
         let mut at = hash as usize & mask;
-        while let Some(n) = self.seats.get(at).copied().filter(|n| *n != FREE) {
-            b.steps(SEAT)?;
-            let n = n as usize;
-            if self.hashes.get(n) == Some(&Some(hash)) && same(n)? {
-                return Ok(Ok(n));
+        b.steps(SEAT)?;
+        while let Some((n, its)) = self.seats.get(at).copied().filter(|s| s.0 != FREE) {
+            if its == hash {
+                if same(n as usize)? {
+                    return Ok(Ok(n as usize));
+                }
+                b.steps(OTHER)?;
             }
+            b.steps(NEXT)?;
             at = (at + 1) & mask;
         }
         Ok(Err(at))
     }
 
     /// Gives a new thing the next number and the seat [`Self::find`] found for it.
-    pub fn add(&mut self, hash: u32, seat: usize, b: &Budget) -> Result<usize, Stop> {
-        let n = self.len();
-        self.hashes.push(Some(hash), b)?;
-        if (n + 1) * 2 > self.seats.len() {
+    pub fn add(&mut self, hash: u32, mut seat: usize, b: &Budget) -> Result<usize, Stop> {
+        let n = self.add_unlike();
+        if self.len * 2 > self.seats.len() {
             self.grow(b)?;
-        } else if let Some(s) = self.seats.get_mut(seat) {
-            *s = n as u32;
+            seat = self.free(hash, b)?;
+        }
+        if let Some(s) = self.seats.get_mut(seat) {
+            *s = (n as u32, hash);
         }
         Ok(n)
     }
 
     /// Gives a thing that is like none a number and no seat.
-    pub fn add_unlike(&mut self, b: &Budget) -> Result<usize, Stop> {
-        self.hashes.push(None, b)?;
-        Ok(self.len() - 1)
+    pub fn add_unlike(&mut self) -> usize {
+        self.len += 1;
+        self.len - 1
+    }
+
+    /// The first free seat for `hash`.
+    fn free(&self, hash: u32, b: &Budget) -> Result<usize, Stop> {
+        let mask = self.seats.len().wrapping_sub(1);
+        let mut at = hash as usize & mask;
+        b.steps(SEAT)?;
+        while self.seats.get(at).is_some_and(|s| s.0 != FREE) {
+            b.steps(NEXT)?;
+            at = (at + 1) & mask;
+        }
+        Ok(at)
     }
 
     fn grow(&mut self, b: &Budget) -> Result<(), Stop> {
         let size = (self.seats.len() * 2).max(FIRST);
-        self.seats = List::filled(size, FREE, b)?;
-        for (n, hash) in self.hashes.all(b)?.iter().enumerate() {
-            let Some(hash) = hash else { continue };
-            let mut at = *hash as usize & (size - 1);
-            while self.seats.get(at).is_some_and(|s| *s != FREE) {
-                b.steps(SEAT)?;
-                at = (at + 1) & (size - 1);
-            }
+        let old = core::mem::replace(&mut self.seats, List::filled(size, (FREE, 0), b)?);
+        for (n, hash) in old.drain(b)?.filter(|s| s.0 != FREE) {
+            let at = self.free(hash, b)?;
             if let Some(s) = self.seats.get_mut(at) {
-                *s = n as u32;
+                *s = (n, hash);
             }
         }
         Ok(())

@@ -6,7 +6,7 @@ use super::table::{hash, Table};
 use super::{Budget, Ctx, Face, Raw, RawFace, Skin, Stop, Vec3};
 
 /// Where a welded vertex comes from: what it holds is what the authored lists hold there.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Key {
     pub vert: i32,
     pub tvert: i32,
@@ -114,13 +114,16 @@ impl Welder<'_, '_, '_> {
         let (h, b) = (self.hold(&k)?, self.b);
         let n = if h.nan {
             // like none before it and none to come
-            table.add_unlike(b)?
+            table.add_unlike()
         } else {
             let hash = hash(h.held().iter().copied());
             // the counter has counted this corner's reads; looking again must not count
             let counted = self.ctx.tally;
             let found = table.find(hash, b, |n| {
                 let Some(key) = of.get(n) else { return Ok(false) };
+                if *key == k {
+                    return Ok(true);
+                }
                 let other = self.hold(key)?;
                 self.ctx.tally = counted;
                 Ok(!other.nan && other.held() == h.held())
