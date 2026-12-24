@@ -368,7 +368,10 @@ internal static unsafe partial class NwSyncReader
             return;
         }
         Source? cached = _lastSource;
+        // A reconnect that lands during the shard scan ends that scan, and a source starts one only once: reusing it
+        // would leave every fetch walking the shards for the rest of the session. A fresh one scans again.
         if (cached != null
+            && (cached.ShardIndex != null || Volatile.Read(ref cached.IndexStarted) == 0)
             && string.Equals(cached.Dir, dir, StringComparison.Ordinal)
             && string.Equals(cached.Manifest, _manifests[0], StringComparison.Ordinal))
         {
