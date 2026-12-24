@@ -12,7 +12,8 @@
 //! x86-64 gives all of that for plain loads and stores; ARM64 needs the fences, and C# has them (`Volatile.Read`,
 //! `Volatile.ReadBarrier`). Every word is an atomic here, so a read beside a write is defined.
 //!
-//! Rows live in pages that are made once and never move or go, so a pointer into one stays good.
+//! Rows live in pages that are made once and never move or go, so a pointer into one stays good. Where no page was made
+//! yet there is [`Shared`]'s empty one, so a reader always finds a row and asks only whether it is the one it wants.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -129,17 +130,32 @@ pub struct Head {
     pub device: AtomicU32,
     /// The device's vertex buffers by format, then its index buffer; 0 for none.
     pub buffers: [AtomicU32; FORMATS + 1],
+    /// Never null.
     pages: [AtomicPtr<Row>; PAGES],
 }
 
 /// The memory a reader is lent, for as long as the arena lives.
 pub struct Shared {
     head: Box<Head>,
+    /// The page of nobody, never written: a whole boxed slice, as every page.
+    empty: *mut Row,
+}
+
+// SAFETY: it owns its pages, which are atomics.
+unsafe impl Send for Shared {}
+// SAFETY: as above.
+unsafe impl Sync for Shared {}
+
+fn page() -> *mut Row {
+    let page: Vec<Row> = (0..1 << PAGE_SHIFT).map(|_| Row::default()).collect();
+    Box::into_raw(page.into_boxed_slice()).cast()
 }
 
 impl Default for Shared {
     fn default() -> Self {
+        let empty = page();
         Self {
+            empty,
             head: Box::new(Head {
                 epoch: AtomicI32::new(1),
                 reclaim_epoch: AtomicI32::new(1),
@@ -150,7 +166,7 @@ impl Default for Shared {
                 resident: Default::default(),
                 device: AtomicU32::new(0),
                 buffers: Default::default(),
-                pages: [const { AtomicPtr::new(core::ptr::null_mut()) }; PAGES],
+                pages: core::array::from_fn(|_| AtomicPtr::new(empty)),
             }),
         }
     }
@@ -164,37 +180,36 @@ impl core::ops::Deref for Shared {
 }
 
 impl Head {
-    /// Seat `i`'s row, if its page was ever wanted.
-    pub fn row(&self, i: usize) -> Option<&Row> {
-        let page = self.pages.get(i >> PAGE_SHIFT)?.load(Acquire);
-        // SAFETY: a page is a whole boxed slice of `1 << PAGE_SHIFT` rows, stored once and freed with the head's owner alone.
-        (!page.is_null()).then(|| unsafe { &*page.add(i & ((1 << PAGE_SHIFT) - 1)) })
-    }
-
-    /// The same, its page made if there is none. Under the arena's lock.
-    pub fn row_made(&self, i: usize) -> &Row {
-        let slot = &self.pages[i >> PAGE_SHIFT];
-        if slot.load(Relaxed).is_null() {
-            let page: Vec<Row> = (0..1 << PAGE_SHIFT).map(|_| Row::default()).collect();
-            slot.store(Box::into_raw(page.into_boxed_slice()).cast(), Release);
-        }
-        self.row(i).expect("made above")
+    /// Seat `i`'s row, which says nobody until somebody was seated near it.
+    pub fn row(&self, i: usize) -> &Row {
+        let page = self.pages[(i & (MAX_SEATS - 1)) >> PAGE_SHIFT].load(Acquire);
+        // SAFETY: a page is a whole boxed slice of `1 << PAGE_SHIFT` rows, and is freed with the head's owner alone.
+        unsafe { &*page.add(i & ((1 << PAGE_SHIFT) - 1)) }
     }
 
     /// Whether a mesh has the range `id` now. True while its row is being written: only a dead id is told for sure.
     pub fn names(&self, id: u32) -> bool {
-        id != 0 && self.row(id as usize & (MAX_SEATS - 1)).is_some_and(|row| row.read().is_none_or(|v| v.id == id))
+        id != 0 && self.row(id as usize).read().is_none_or(|v| v.id == id)
+    }
+}
+
+impl Shared {
+    /// Seat `i`'s row, in a page of its own from here on. Under the arena's lock.
+    pub fn row_made(&self, i: usize) -> &Row {
+        let slot = &self.pages[i >> PAGE_SHIFT];
+        if slot.load(Relaxed) == self.empty {
+            slot.store(page(), Release);
+        }
+        self.row(i)
     }
 }
 
 impl Drop for Shared {
     fn drop(&mut self) {
-        for p in &self.head.pages {
-            let page = p.load(Relaxed);
-            if !page.is_null() {
-                // SAFETY: `row_made` made it from a box of this length, and nobody can hold a row past the owner.
-                drop(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(page, 1 << PAGE_SHIFT)) });
-            }
+        let made = self.head.pages.iter().map(|p| p.load(Relaxed)).filter(|p| *p != self.empty);
+        for page in made.chain([self.empty]) {
+            // SAFETY: `page` made it from a box of this length, and nobody can hold a row past the owner.
+            drop(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(page, 1 << PAGE_SHIFT)) });
         }
     }
 }
@@ -245,12 +260,12 @@ mod tests {
     }
 
     #[test]
-    fn a_row_is_there_once_its_page_was_wanted() {
+    fn a_row_says_nobody_until_its_seat_is_taken() {
         let shared = Shared::default();
-        assert!(shared.row(3000).is_none() && shared.row(MAX_SEATS).is_none());
+        assert_eq!([3000, MAX_SEATS].map(|i| shared.row(i).read()), [Some(Seen::default()); 2]);
         shared.row_made(3000).write(&seen(9));
-        assert_eq!(shared.row(3000).unwrap().read(), Some(seen(9)));
-        assert!(shared.row(100).is_none());
+        assert_eq!(shared.row(3000).read(), Some(seen(9)));
+        assert_eq!(shared.row(100 + (1 << PAGE_SHIFT)).read(), Some(Seen::default()), "the empty page was written");
         assert_eq!([9, 3000, 0].map(|id| shared.names(id)), [false; 3]);
         let id = 3000 | 7 << 20;
         shared.row_made(3000).write(&Seen { id, ..seen(9) });

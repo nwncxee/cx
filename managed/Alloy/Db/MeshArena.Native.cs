@@ -186,42 +186,45 @@ public static unsafe partial class MeshArena
         return h != null ? h : throw new InvalidOperationException("the mesh arena is laid out otherwise in Rust");
     }
 
-    /// <summary>The row of <paramref name="range"/>'s seat, null when nobody was ever seated near it.</summary>
+    /// <summary>The row of <paramref name="range"/>'s seat; one that says nobody when none was ever seated near it.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Row* RowOf(int range)
     {
         uint seat = (uint)range & SeatMask;
-        Row* page = (Row*)Volatile.Read(ref _head->Pages[seat >> 10]);
-        return page == null ? null : page + (seat & 1023);
+        return (Row*)Volatile.Read(ref _head->Pages[seat >> 10]) + (seat & 1023);
     }
 
-    /// <summary>What a draw is told of <paramref name="range"/>, whole and of one tenant (<c>arena/shared.rs</c> says why).
-    /// False for one that is gone.</summary>
+    /// <summary>The number to read <paramref name="r"/> under, before its id and then whatever is asked. All of it counts
+    /// once <see cref="Whole"/> says so of the same number, and <c>arena/shared.rs</c> has the rule. Each reader takes
+    /// only the words it is asked for, into locals, and goes round again rather than call itself: a copy of the line, or
+    /// an <c>out</c> handed on, cost a draw twice as much.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool Read(int range, out Hot h)
+    private static uint Begin(Row* r) => Volatile.Read(ref r->Hot.Seq);
+
+    /// <summary>Whether all that was read since <see cref="Begin"/> gave <paramref name="seq"/> is of one write.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool Whole(Row* r, uint seq)
     {
-        Row* r = RowOf(range);
-        if (r == null) { h = default; return false; }
-        uint seq = Volatile.Read(ref r->Hot.Seq);
-        h = r->Hot;
         Volatile.ReadBarrier();
-        if ((seq & 1) != 0 || r->Hot.Seq != seq) ReadAgain(r, out h, out _);
-        return h.Id == (uint)range && range > 0;
+        return r->Hot.Seq == seq && (seq & 1) == 0;
+    }
+
+    /// <summary>Whether <paramref name="range"/> has no row any more, once no write is on: false says read it again.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool Gone(int range)
+    {
+        for (Row* r = RowOf(range); ; LetWrite())
+        {
+            uint seq = Begin(r), id = r->Hot.Id;
+            if (Whole(r, seq)) return id != (uint)range;
+        }
     }
 
     /// <summary>A write was on: it is a few stores long, unless its thread was taken off its core in it.</summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ReadAgain(Row* r, out Hot h, out Bound b)
+    private static void LetWrite()
     {
-        var wait = new SpinWait();
-        while (true)
-        {
-            uint seq = Volatile.Read(ref r->Hot.Seq);
-            h = r->Hot; b = r->Bound;
-            Volatile.ReadBarrier();
-            if ((seq & 1) == 0 && r->Hot.Seq == seq) return;
-            wait.SpinOnce();
-        }
+        Thread.SpinWait(16);
+        Thread.Yield();
     }
 
     private static Sums Now { get { Sums s; cxrs_arena_sums(&s); return s; } }

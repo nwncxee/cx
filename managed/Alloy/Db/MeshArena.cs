@@ -309,7 +309,9 @@ public static unsafe partial class MeshArena
     /// on it bump <see cref="StaticLodEpoch"/>. Lock-free once marked.</summary>
     internal static void MarkStaticRange(int range)
     {
-        if (Read(range, out Hot h) && h.Static == 0) cxrs_arena_mark_static(range);
+        Row* r = RowOf(range);
+        // whoever has the id got it after its row was written, and the mark stays for as long as the range: two plain reads do
+        if (r->Hot.Id == (uint)range && r->Hot.Static == 0) cxrs_arena_mark_static(range);
     }
 
     // ---------------------------------------------------------------- read (lock-free, off the lent rows)
@@ -319,35 +321,57 @@ public static unsafe partial class MeshArena
     internal static ulong Sig(ulong content, uint gen) => content ^ ((ulong)gen << 48);
 
     /// <summary>The published tenant signature of <paramref name="range"/>, 0 for none. Lock-free.</summary>
-    internal static ulong SigOf(int range) => Read(range, out Hot h) ? h.Sig : 0;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ulong SigOf(int range)
+    {
+        Row* r = RowOf(range);
+        while (true)
+        {
+            uint seq = Begin(r);
+            if (r->Hot.Id == (uint)range)
+            {
+                ulong sig = r->Hot.Sig;
+                if (Whole(r, seq)) return sig;
+            }
+            if (Gone(range)) return 0;
+        }
+    }
 
     /// <summary>What one draw needs: the range's base vertex, and the index BYTE offset and count at
     /// <paramref name="lod"/>, falling back to the finest level that exists. False means the range is gone,
     /// empty, or its section has not been uploaded to the device yet.</summary>
     internal static bool Draw(int range, int lod, out int baseVertex, out nint off, out int count, out int level)
     {
-        if (Read(range, out Hot h) && Resident(h.Format)) return Pick(in h, lod, out baseVertex, out off, out count, out level);
+        // a range keeps its format for as long as it is there
+        if (Resident(FormatOf(range))) return Runs(range, lod, out baseVertex, out off, out count, out level);
         baseVertex = 0; off = 0; count = 0; level = 0;
         return false;
     }
 
     /// <summary>The index runs alone, for a caller that has already bound its buffers. Same LOD fallback as
     /// <see cref="Draw"/>, and the same lock-free read.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool Runs(int range, int lod, out int baseVertex, out nint off, out int count, out int level)
     {
-        if (Read(range, out Hot h)) return Pick(in h, lod, out baseVertex, out off, out count, out level);
-        baseVertex = 0; off = 0; count = 0; level = 0;
-        return false;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool Pick(in Hot h, int lod, out int baseVertex, out nint off, out int count, out int level)
-    {
-        baseVertex = h.Base;
-        if (lod >= 2 && h.Cnt2 > 0 && h.Gain2 == 0) { off = (nint)h.First2 * 2; count = h.Cnt2; level = 2; return true; }
-        if (lod >= 1 && h.Cnt1 > 0 && h.Gain1 == 0) { off = (nint)h.First1 * 2; count = h.Cnt1; level = 1; return true; }
-        off = (nint)h.First0 * 2; count = h.Cnt0; level = 0;
-        return h.Cnt0 > 0;
+        Row* r = RowOf(range);
+        while (true)
+        {
+            uint seq = Begin(r);
+            if (r->Hot.Id == (uint)range)
+            {
+                int at = r->Hot.Base, first = r->Hot.First0, n = r->Hot.Cnt0, k = 0;
+                if (lod >= 2 && r->Hot.Cnt2 > 0 && r->Hot.Gain2 == 0) { first = r->Hot.First2; n = r->Hot.Cnt2; k = 2; }
+                else if (lod >= 1 && r->Hot.Cnt1 > 0 && r->Hot.Gain1 == 0) { first = r->Hot.First1; n = r->Hot.Cnt1; k = 1; }
+                if (Whole(r, seq))
+                {
+                    baseVertex = at; off = (nint)first * 2; count = n; level = k;
+                    return n > 0;
+                }
+            }
+            if (!Gone(range)) continue;
+            baseVertex = 0; off = 0; count = 0; level = 0;
+            return false;
+        }
     }
 
     /// <summary>The range's two GENERATED runs, raw and with no fallback: byte offset and count at level 1
@@ -355,46 +379,83 @@ public static unsafe partial class MeshArena
     /// needs -- it has to know which levels exist.</summary>
     internal static bool Levels(int range, out nint off1, out int cnt1, out nint off2, out int cnt2)
     {
-        off1 = 0; cnt1 = 0; off2 = 0; cnt2 = 0;
-        if (!Read(range, out Hot h)) return false;
-        if (h.Gain1 == 0) { off1 = (nint)h.First1 * 2; cnt1 = h.Cnt1; }
-        if (h.Gain2 == 0) { off2 = (nint)h.First2 * 2; cnt2 = h.Cnt2; }
-        return true;
+        bool there = LeafLevels(range, out off1, out cnt1, out byte gain1, out off2, out cnt2, out byte gain2);
+        if (gain1 != 0) { off1 = 0; cnt1 = 0; }
+        if (gain2 != 0) { off2 = 0; cnt2 = 0; }
+        return there;
     }
 
     /// <summary><see cref="Levels"/> with the leaf-card levels it leaves out, each with its gain: for the colour
     /// draw of a part whose shader pays the gain back in opacity, and for nothing else -- a caster, a CPU-picked
     /// level or an opaque part drawing a share of a mesh's cards just draws a thinner mesh.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool LeafLevels(int range, out nint off1, out int cnt1, out byte gain1, out nint off2, out int cnt2, out byte gain2)
     {
-        off1 = 0; cnt1 = 0; off2 = 0; cnt2 = 0; gain1 = 0; gain2 = 0;
-        if (!Read(range, out Hot h)) return false;
-        off1 = (nint)h.First1 * 2; cnt1 = h.Cnt1; gain1 = h.Gain1; off2 = (nint)h.First2 * 2; cnt2 = h.Cnt2; gain2 = h.Gain2;
-        return true;
+        Row* r = RowOf(range);
+        while (true)
+        {
+            uint seq = Begin(r);
+            if (r->Hot.Id == (uint)range)
+            {
+                int f1 = r->Hot.First1, n1 = r->Hot.Cnt1, f2 = r->Hot.First2, n2 = r->Hot.Cnt2;
+                byte g1 = r->Hot.Gain1, g2 = r->Hot.Gain2;
+                if (Whole(r, seq))
+                {
+                    off1 = (nint)f1 * 2; cnt1 = n1; gain1 = g1; off2 = (nint)f2 * 2; cnt2 = n2; gain2 = g2;
+                    return range != 0;
+                }
+            }
+            if (!Gone(range)) continue;
+            off1 = 0; cnt1 = 0; off2 = 0; cnt2 = 0; gain1 = 0; gain2 = 0;
+            return false;
+        }
     }
 
     /// <summary>The mesh's own-space box and bounding sphere. False = no such range.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool Bounds(int range, out Vector3 bmin, out Vector3 bmax, out Vector3 center, out float radius)
     {
-        bmin = bmax = center = default; radius = 0f;
         Row* r = RowOf(range);
-        if (r == null || range <= 0) return false;
-        uint seq = Volatile.Read(ref r->Hot.Seq), id = r->Hot.Id;
-        Bound b = r->Bound;
-        Volatile.ReadBarrier();
-        if ((seq & 1) != 0 || r->Hot.Seq != seq) { ReadAgain(r, out Hot h, out b); id = h.Id; }
-        if (id != (uint)range) return false;
-        bmin = b.Min; bmax = b.Max; center = b.Center; radius = b.Radius;
-        return true;
+        while (true)
+        {
+            uint seq = Begin(r);
+            if (r->Hot.Id == (uint)range)
+            {
+                Vector3 lo = r->Bound.Min, hi = r->Bound.Max, mid = r->Bound.Center;
+                float far = r->Bound.Radius;
+                if (Whole(r, seq))
+                {
+                    bmin = lo; bmax = hi; center = mid; radius = far;
+                    return range != 0;
+                }
+            }
+            if (!Gone(range)) continue;
+            bmin = bmax = center = default; radius = 0f;
+            return false;
+        }
     }
 
     /// <summary>Which vertex format <paramref name="range"/> lives in, for the draw that has to pick a VAO;
     /// <see cref="Fmt.Static"/> for no such range.</summary>
-    internal static Fmt FormatOf(int range) => Read(range, out Hot h) ? h.Format : Fmt.Static;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Fmt FormatOf(int range)
+    {
+        Row* r = RowOf(range);
+        while (true)
+        {
+            uint seq = Begin(r);
+            if (r->Hot.Id == (uint)range)
+            {
+                Fmt fmt = r->Hot.Format;
+                if (Whole(r, seq)) return fmt;
+            }
+            if (Gone(range)) return Fmt.Static;
+        }
+    }
 
     /// <summary>Does <paramref name="range"/> live in one of the skinned layouts -- the bone slots and weights
     /// a palette draw reads at locations 8 and 9? False for a range that is gone.</summary>
-    internal static bool SkinnedRange(int range) => Read(range, out Hot h) && IsSkinned(h.Format);
+    internal static bool SkinnedRange(int range) => IsSkinned(FormatOf(range));
 
     // ---------------------------------------------------------------- report
 

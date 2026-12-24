@@ -170,7 +170,7 @@ impl On {
         }
     }
     fn row(&self, r: i32) -> Seen {
-        self.arena.shared().row(seat_of(r)).unwrap().read().unwrap()
+        self.arena.shared().row(seat_of(r)).read().unwrap()
     }
 }
 

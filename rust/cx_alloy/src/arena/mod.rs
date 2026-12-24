@@ -83,6 +83,8 @@ fn cut_levels(f: CutLevels, job: &mut LodJob) {
     one.truncate(sizes.count[0].max(0) as usize);
     two.truncate(sizes.count[1].max(0) as usize);
     *gains = sizes.gain;
+    // the mesh has served, and is let go of here rather than in the pump that places the levels
+    (job.indices, job.positions, job.uv) = Default::default();
 }
 
 pub struct Owner<S> {
