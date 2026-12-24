@@ -415,8 +415,11 @@ pub enum LayoutId {
     PartyMemberHp,
     PartyMemberMaxHp,
     PartyMemberMasterId,
+    PartyMemberAssociateType,
     PartyMemberAreaId,
     PartyMemberPos,
+    PortraitCreatureId,
+    PortraitMemberPanel,
     SizeOfCreature,
     SizeOfGuiViewport,
     GuiViewportRecord,
@@ -1201,7 +1204,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1173] = [
+pub const LAYOUT_META: [LayoutMeta; 1176] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1591,8 +1594,11 @@ pub const LAYOUT_META: [LayoutMeta; 1173] = [
     LayoutMeta { row: "PartyMemberHp", class_name: "CPanelPartyMember", field_name: "hp", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "PartyMemberMaxHp", class_name: "CPanelPartyMember", field_name: "maxHp", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "PartyMemberMasterId", class_name: "CPanelPartyMember", field_name: "masterId", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "PartyMemberAssociateType", class_name: "CPanelPartyMember", field_name: "associateType", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "PartyMemberAreaId", class_name: "CPanelPartyMember", field_name: "areaId", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "PartyMemberPos", class_name: "CPanelPartyMember", field_name: "pos", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "PortraitCreatureId", class_name: "CCustomCreaturePortrait", field_name: "creatureId", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "PortraitMemberPanel", class_name: "CCustomCreaturePortrait", field_name: "memberPanel", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SizeOfCreature", class_name: "CNWCCreature", field_name: "sizeof", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SizeOfGuiViewport", class_name: "CGuiViewport", field_name: "sizeof", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiViewportRecord", class_name: "CGuiViewport", field_name: "record", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2378,7 +2384,7 @@ pub const LAYOUT_META: [LayoutMeta; 1173] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1173;
+    pub const COUNT: usize = 1176;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2774,8 +2780,11 @@ impl LayoutId {
             "PartyMemberHp" => Some(Self::PartyMemberHp),
             "PartyMemberMaxHp" => Some(Self::PartyMemberMaxHp),
             "PartyMemberMasterId" => Some(Self::PartyMemberMasterId),
+            "PartyMemberAssociateType" => Some(Self::PartyMemberAssociateType),
             "PartyMemberAreaId" => Some(Self::PartyMemberAreaId),
             "PartyMemberPos" => Some(Self::PartyMemberPos),
+            "PortraitCreatureId" => Some(Self::PortraitCreatureId),
+            "PortraitMemberPanel" => Some(Self::PortraitMemberPanel),
             "SizeOfCreature" => Some(Self::SizeOfCreature),
             "SizeOfGuiViewport" => Some(Self::SizeOfGuiViewport),
             "GuiViewportRecord" => Some(Self::GuiViewportRecord),
@@ -9283,6 +9292,39 @@ pub mod views {
         #[inline]
         pub fn resref3_ptr(&self) -> *mut u8 {
             (self.ptr + crate::engine::builds::offset(super::LayoutId::CompositeIconResRef3)) as *mut u8
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CCustomCreaturePortrait {
+        pub ptr: isize,
+    }
+    impl CCustomCreaturePortrait {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn creature_id(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::PortraitCreatureId)) as *const u32) }
+        }
+        #[inline]
+        pub fn creature_id_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::PortraitCreatureId)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_creature_id(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::PortraitCreatureId)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn member_panel(&self) -> CPanelPartyMember {
+            let p = unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::PortraitMemberPanel)) as *const isize) };
+            CPanelPartyMember::new(p)
+        }
+        #[inline]
+        pub unsafe fn set_member_panel(&self, val_ptr: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::PortraitMemberPanel)) as *mut isize, val_ptr) };
         }
     }
 
@@ -17097,6 +17139,18 @@ pub mod views {
         #[inline]
         pub unsafe fn set_master_id(&self, val: u32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::PartyMemberMasterId)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn associate_type(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::PartyMemberAssociateType)) as *const i32) }
+        }
+        #[inline]
+        pub fn associate_type_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::PartyMemberAssociateType)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_associate_type(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::PartyMemberAssociateType)) as *mut i32, val) };
         }
         #[inline]
         pub unsafe fn area_id(&self) -> u32 {

@@ -341,6 +341,10 @@ with no backdrop. `inventory_store_approved_examples.sh` presses the key at 15 s
 open through the store (IK3). `inventory_store_regression.sh` presses nothing, and the store must open the CX window
 and not the stock panel (IK4). Both run through `inventory_store_run` in `inventory_key_run.sh`, and both need the store's call to reach the hook (its `[inv] stock show call` line).
 
+`inventory_portrait_regression.sh` runs the showcase `invportrait`, which gives the player one healing potion and a hurt
+henchman, and drags the potion from the CX window onto the henchman's portrait on the party bar. The server must
+report the potion gone and the henchman healed.
+
 ## Deferred walk A/B (`tools/live/deferred_walk_*.sh`)
 
 The deferred lights walk's live examples, each against main 65203c28. `--base DIR` is a checkout of that commit

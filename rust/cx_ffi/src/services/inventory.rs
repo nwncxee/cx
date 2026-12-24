@@ -859,6 +859,12 @@ pub extern "C" fn cxrs_inv_send_sell(oid: u32) {
     inventory::send_sell(oid);
 }
 
+/// The creature item `oid` is used on when dropped on the engine GUI object `gui_obj`; `INVALID_OID` when it is on none.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_inv_portrait_target(gui_obj: isize, oid: u32) -> u32 {
+    inventory::portrait_target(gui_obj, oid)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_inv_send_drop_on(
     verb: u8,
@@ -1015,6 +1021,7 @@ mod tests {
             assert_eq!(cxrs_inv_drop_verb(1, 0, ptr::null()), 0);
             assert_eq!(cxrs_inv_quick_button_at(0, 0, ptr::null_mut()), 0);
             assert_eq!(cxrs_inv_gui_object_at(0, 0, ptr::null_mut()), 0);
+            assert_eq!(cxrs_inv_portrait_target(0, 1), INVALID_OID);
             cxrs_inv_store_drag(ptr::null_mut());
             cxrs_inv_barter_drag(ptr::null_mut());
             cxrs_inv_send_drop_on(VERB_DROP, 1, ptr::null());

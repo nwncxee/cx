@@ -1438,6 +1438,9 @@ offset	CPanelPartyMember	name	0x200	0x1f0	# PartyMemberName
 offset	CPanelPartyMember	hp	0x210	0x200	# PartyMemberHp
 offset	CPanelPartyMember	maxHp	0x214	0x204	# PartyMemberMaxHp
 offset	CPanelPartyMember	masterId	0x340	0x338	# PartyMemberMasterId
+offset	CPanelPartyMember	associateType	0x344	0x33c	# PartyMemberAssociateType
+offset	CCustomCreaturePortrait	creatureId	0x178	0x160	# PortraitCreatureId
+offset	CCustomCreaturePortrait	memberPanel	0x198	0x180	# PortraitMemberPanel
 offset	CPanelPartyMember	areaId	0x364	0x35c	# PartyMemberAreaId
 offset	CPanelPartyMember	pos	0x368	0x360	# PartyMemberPos
 rva	_ZN10CGuiInGame9ToggleMapEv	0x6fc5a0	# GuiInGameToggleMap

@@ -48,7 +48,7 @@ internal static class InventoryKnobs
                               help: "In Scroll mode, holding a dragged item near the top or bottom edge scrolls the inventory automatically.",
                               changed: InventoryService.Relayout).AllowServer();
         DragDrop = G.Toggle("dropground", "Drag out to world", true,
-                            help: "Dropping a dragged item into the world drops it on the ground, trades it, or uses potions on characters. Off ignores world drops.").AllowServer();
+                            help: "Dropping a dragged item into the world drops it on the ground, trades it, or uses potions on characters and party portraits. Off ignores world drops.").AllowServer();
         ClickGrab = G.Toggle("clickgrab", "One-click to grab items", true,
                              help: "Clicking an item once picks it up onto the cursor so you can move it and click again to place or drop it, matching vanilla inventory behaviour. Holding and dragging still works.",
                              changed: InventoryService.Relayout).AllowServer();

@@ -81,6 +81,10 @@ pub const BARTER_BOX_TAG: i32 = 0x4261_7274;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const STORE_BOX_TAG: i32 = 0x5374_6f72;
 
+/// `CCustomCreaturePortrait::GetGuiObjType`'s tag (`'CrPt'`): a creature portrait on the party bar.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const PORTRAIT_TAG: i32 = 0x4372_5074;
+
 /// `ITEM_PROPERTY_CAST_SPELL` (`itempropdef.2da` row 15).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CAST_SPELL_PROPERTY: u16 = 15;
@@ -1432,6 +1436,27 @@ pub const fn drop_verb_code(
     }
 }
 
+/// Classify an item dropped on a party-bar portrait: `VERB_USE` for a potion on the player's own portrait or on that of
+/// one of their associates, else `VERB_NONE` (a portrait never starts a trade).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(v =>
+    ensures
+        v != VERB_BARTER,
+        (v == VERB_USE) ==> (base_item == BASE_POTION || base_item == BASE_CRAFTED_POTION),
+        (v == VERB_USE) ==> (creature == player || (associate_type != 0 && master == player)),
+))]
+pub const fn portrait_verb_code(
+    creature: u32,
+    player: u32,
+    associate_type: i32,
+    master: u32,
+    base_item: i32,
+) -> u8 {
+    let is_self = creature == player;
+    let is_mine = is_self || (associate_type != 0 && master == player);
+    drop_verb_code(WORLD_OBJECT, HIT_CREATURE, is_mine, is_self, true, base_item)
+}
+
 /// Classify whether a world hit accepts a gold drop (`InventoryNative.GoldTarget`).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
@@ -1931,6 +1956,24 @@ mod tests {
         assert_eq!(gold_step_mods(0), 1);
         assert_eq!(gold_step_mods(SDL_KMOD_SHIFT), 10);
         assert_eq!(gold_step_mods(SDL_KMOD_CTRL), 100);
+    }
+
+    #[test]
+    fn portrait_takes_potions_for_the_player_and_their_associates() {
+        const ME: u32 = 0x100;
+        const PET: u32 = 0x200;
+        const OTHER: u32 = 0x300;
+        // The player's own portrait has no member panel, so no associate type or master.
+        assert_eq!(portrait_verb_code(ME, ME, 0, INVALID_OID, BASE_POTION), VERB_USE);
+        assert_eq!(portrait_verb_code(PET, ME, 1, ME, BASE_POTION), VERB_USE);
+        assert_eq!(portrait_verb_code(PET, ME, 1, ME, BASE_CRAFTED_POTION), VERB_USE);
+        // Another player, their associate, and a member whose associate type was cleared.
+        assert_eq!(portrait_verb_code(OTHER, ME, 0, INVALID_OID, BASE_POTION), VERB_NONE);
+        assert_eq!(portrait_verb_code(PET, ME, 1, OTHER, BASE_POTION), VERB_NONE);
+        assert_eq!(portrait_verb_code(PET, ME, 0, ME, BASE_POTION), VERB_NONE);
+        // Nothing but a potion, and never a trade.
+        assert_eq!(portrait_verb_code(PET, ME, 1, ME, 1), VERB_NONE);
+        assert_eq!(portrait_verb_code(OTHER, ME, 0, INVALID_OID, 1), VERB_NONE);
     }
 
     #[test]
