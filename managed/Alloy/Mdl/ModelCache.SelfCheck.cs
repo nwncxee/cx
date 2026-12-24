@@ -487,6 +487,8 @@ public static partial class ModelCache
         check.Expect(ReferenceEquals(Acquire("kid2"), k2) && Resynced == resynced,
                      "a model already synced was resynced again");
 
+        NameMatches(check);
+
         // ---- the node binding: hierarchical, parent-scoped, by name ----
         Clear(); ResetCounters(); ResetCensus();
         fx = new Fixture();

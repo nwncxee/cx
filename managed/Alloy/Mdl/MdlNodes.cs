@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using CX.Framework;
 
 namespace CX.Alloy.Mdl;
@@ -64,6 +65,7 @@ internal static class MdlNodes
         int seed = super.NodeIdNext + 1;
         foreach (NodeDef n in model.Nodes) n.PartNumber = seed + n.FileIndex;
         model.NodeIdNext = seed + model.Nodes.Length;
+        var children = new ChildNames(super.Nodes, StringComparer.OrdinalIgnoreCase);
         Walk(0, 0, 0);
         model.NodeIdsSynced = true;
 
@@ -77,13 +79,39 @@ internal static class MdlNodes
             if (depth >= MaxDepth) return;
             foreach (int c in model.Nodes[a].Children)
             {
-                int match = -1;
-                foreach (int d in super.Nodes[b].Children)
-                    if (string.Equals(model.Nodes[c].Name, super.Nodes[d].Name, StringComparison.OrdinalIgnoreCase))
-                    { match = d; break; }
+                int match = children.First(b, model.Nodes[c].Name);
                 if (match >= 0) Walk(c, match, depth + 1);
                 else model.Nodes[c].PartNumber = -1;
             }
+        }
+    }
+
+    /// <summary>The children of a model's nodes by name. Where a node has many, they are put in a table the first time one
+    /// is looked for: a file can give one node tens of thousands, and match as many against it.</summary>
+    internal readonly struct ChildNames(NodeDef[] nodes, IEqualityComparer<string> same)
+    {
+        /// <summary>Children looked through one by one, which for so few is as fast as the table.</summary>
+        private const int Few = 12;
+
+        private readonly Dictionary<int, Dictionary<string, int>> _tables = new();
+
+        /// <summary>The first child of node <paramref name="parent"/> with this name, or -1.</summary>
+        public int First(int parent, string name)
+        {
+            int[] kids = nodes[parent].Children;
+            if (kids.Length <= Few)
+            {
+                foreach (int k in kids)
+                    if (same.Equals(nodes[k].Name, name)) return k;
+                return -1;
+            }
+            if (!_tables.TryGetValue(parent, out Dictionary<string, int>? table))
+            {
+                table = new Dictionary<string, int>(kids.Length, same);
+                foreach (int k in kids) table.TryAdd(nodes[k].Name, k);
+                _tables[parent] = table;
+            }
+            return table.TryGetValue(name, out int first) ? first : -1;
         }
     }
 }

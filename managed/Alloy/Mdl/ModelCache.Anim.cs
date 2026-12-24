@@ -101,14 +101,10 @@ public static partial class ModelCache
         public bool Equals(string? a, string? b) => a != null && b != null && Strcasecmp(a, b) == 0;
         public int GetHashCode(string s)
         {
-            uint h = 2166136261;                       // not-an-offset: FNV-1a 32 basis
-            for (int i = 0; i < s.Length; i++)
-            {
-                int c = s[i];
-                if ((uint)(c - 'A') < 26u) c += 32;
-                h = (h ^ (uint)c) * 16777619;          // not-an-offset: FNV-1a 32 prime
-            }
-            return (int)h;
+            // the runtime's own hash, which no file can be made for
+            Span<char> folded = s.Length <= StackNameBytes ? stackalloc char[s.Length] : new char[s.Length];
+            for (int i = 0; i < s.Length; i++) folded[i] = (uint)(s[i] - 'A') < 26u ? (char)(s[i] + 32) : s[i];
+            return string.GetHashCode(folded);
         }
     }
 
@@ -194,7 +190,7 @@ public static partial class ModelCache
             if (HasHierarchy(anim))
             {
                 map[0] = 0;   // the two roots pair unconditionally, as SynchronizeTree does
-                bound = 1 + Match(model, anim, 0, 0, map);
+                bound = 1 + Match(model, anim, 0, 0, map, new(model.Nodes, NameEq.Instance));
             }
             else
             {
@@ -238,7 +234,7 @@ public static partial class ModelCache
         if ((uint)animRoot < (uint)map.Length && model.Nodes.Length != 0 && HasHierarchy(anim))
         {
             map[animRoot] = 0;
-            bound = 1 + Match(model, anim, animRoot, 0, map);
+            bound = 1 + Match(model, anim, animRoot, 0, map, new(model.Nodes, NameEq.Instance));
         }
         var b = new AnimBinding(model, anim, map, bound);
         _under[(model, anim, animRoot)] = b;
@@ -264,24 +260,19 @@ public static partial class ModelCache
     /// <summary>One level of <c>SynchronizeNodes</c>: each child of the bound animation node against the
     /// children of the bound model node, by name, then recurse. Scoped to the parent, so a name that exists
     /// elsewhere in the tree is NOT a match.</summary>
-    private static int Match(ModelDef model, AnimDef anim, int animIdx, int modelIdx, int[] map, int depth = 0)
+    private static int Match(ModelDef model, AnimDef anim, int animIdx, int modelIdx, int[] map,
+                             in MdlNodes.ChildNames children, int depth = 0)
     {
         int bound = 0;
         // Depth-capped like the parser's tree walk, so a hostile hierarchy cannot exhaust the stack.
         if (depth >= MdlNodes.MaxDepth) return bound;
         int[] animKids = Children(anim, animIdx);
-        int[] modelKids = model.Nodes[modelIdx].Children;
-        for (int a = 0; a < animKids.Length; a++)
+        foreach (int a in animKids)
         {
-            string name = anim.Nodes[animKids[a]].Name;
-            for (int k = 0; k < modelKids.Length; k++)
-            {
-                if (Strcasecmp(model.Nodes[modelKids[k]].Name, name) != 0) continue;
-                map[animKids[a]] = modelKids[k];
-                bound++;
-                bound += Match(model, anim, animKids[a], modelKids[k], map, depth + 1);
-                break;
-            }
+            int match = children.First(modelIdx, anim.Nodes[a].Name);
+            if (match < 0) continue;
+            map[a] = match;
+            bound += 1 + Match(model, anim, a, match, map, children, depth + 1);
         }
         return bound;
     }
