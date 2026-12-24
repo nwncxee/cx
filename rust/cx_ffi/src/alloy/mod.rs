@@ -67,6 +67,7 @@ pub mod pass_wx_surface;
 pub mod renderer_batches;
 pub mod renderer_host;
 pub mod renderer_scene;
+pub mod scene;
 pub mod scene_sim;
 pub mod seam;
 pub mod seam_assets;

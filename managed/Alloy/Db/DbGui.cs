@@ -427,7 +427,7 @@ internal static unsafe class DbGui
                 // CX-117's PLT, on a GUI control. An item's icon is a PAIR texture and its colour is the
                 // master-palette lookup the fragment stage does; handed over raw it draws as the pair data
                 // itself -- the solid red cloak the native Examine panel showed (user-shots/22.png).
-                PltRows = !plt ? null : SceneDb.PartPltOwn[p] ? SceneDb.PartPltRow : SceneDb.ObjPltRow,
+                PltRows = !plt ? default : SceneDb.PartPltOwn[p] ? SceneDb.PartPltRow : SceneDb.ObjPltRow,
                 PltAt = plt && SceneDb.PartPltOwn[p] ? p * SceneDb.PltLayers : o * SceneDb.PltLayers,
                 Arena = true, ArenaFmt = (int)MeshArena.PubFormat(range), Prim = EngineTokens.TRIANGLES, Count = idx, Offset = off, BaseVertex = baseVertex,
                 Tex = (int)tex, Bones = bones, Content = DrawRecipe.Content(recipe), ModelClass = (AlloyClass)cls,

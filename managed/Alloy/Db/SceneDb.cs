@@ -359,24 +359,28 @@ public static partial class SceneDb
     public static readonly DbTable Parts = new(MaxParts, PartPoseClock, DbTable.StaticTrackKind.Parts);
     public static readonly DbTable Cameras = new(MaxCameras);
 
+    /// <summary>The column of this name, which Rust makes and shapes (<c>scene_columns.rs</c>): a new one is a line there
+    /// and a field here. Columns of references stay arrays.</summary>
+    private static Col<T> Bind<T>(string name, int length) where T : unmanaged => SceneColumnBook.Bind<T>(name, length);
+
     // ---- objects (the CAurObject records) ----
-    public static readonly ObjKind[] ObjKindOf = new ObjKind[MaxObjects];
+    public static readonly Col<ObjKind> ObjKindOf = Bind<ObjKind>(nameof(ObjKindOf), MaxObjects);
     /// <summary>The model the object was created from (null for an empty/text object); its LOD siblings in <see cref="ObjLod"/>.</summary>
     public static readonly ModelDef?[] ObjModel = new ModelDef?[MaxObjects];
-    public static readonly DbId[] ObjScene = new DbId[MaxObjects];
+    public static readonly Col<DbId> ObjScene = Bind<DbId>(nameof(ObjScene), MaxObjects);
     /// <summary>The last scene the object joined: what <c>CAurBehaviorCrossSceneAttach::SetScene(old,new)</c>
     /// @0x68c250 keeps at +0x70, so a control the game moved into a viewport scene goes back there.</summary>
-    public static readonly DbId[] ObjCrossScene = new DbId[MaxObjects];
+    public static readonly Col<DbId> ObjCrossScene = Bind<DbId>(nameof(ObjCrossScene), MaxObjects);
     /// <summary>The kinds of scene the object has joined in its life (<c>SeamShell.InGui</c> | <c>InWorld</c>); its
     /// part shells are reused at death only when this is world alone.</summary>
-    public static readonly byte[] ObjSceneKinds = new byte[MaxObjects];
+    public static readonly Col<byte> ObjSceneKinds = Bind<byte>(nameof(ObjSceneKinds), MaxObjects);
     /// <summary>The game call chain that first put the object in a world scene (null: never, or a tile).</summary>
     public static readonly string?[] ObjWorldJoinBy = new string?[MaxObjects];
     /// <summary>The object's part range in <see cref="Parts"/>: first part index and count (pre-order, [0] the root).</summary>
-    public static readonly int[] ObjPartFirst = new int[MaxObjects], ObjPartCount = new int[MaxObjects];
+    public static readonly Col<int> ObjPartFirst = Bind<int>(nameof(ObjPartFirst), MaxObjects), ObjPartCount = Bind<int>(nameof(ObjPartCount), MaxObjects);
     /// <summary>Attachment: the object this one rides on and the part (index into <see cref="Parts"/>) it hangs from.</summary>
-    public static readonly DbId[] ObjAttachTo = new DbId[MaxObjects];
-    public static readonly int[] ObjAttachPart = new int[MaxObjects];
+    public static readonly Col<DbId> ObjAttachTo = Bind<DbId>(nameof(ObjAttachTo), MaxObjects);
+    public static readonly Col<int> ObjAttachPart = Bind<int>(nameof(ObjAttachPart), MaxObjects);
     /// <summary>The NODE NAME of the part <see cref="ObjAttachPart"/> names, so a ride survives its parent's
     /// part range being rebuilt. The index is absolute into one shared table: once the parent's range is
     /// freed and allocated again, that index is either another object's part -- the ride then stops, and the
@@ -387,10 +391,10 @@ public static partial class SceneDb
     /// (<see cref="ObjAttachTo"/>) or an attach BEHAVIOUR the game built itself. The shell's own attach list
     /// (+0x4a8) is NOT that set -- <c>Gob::AddAttachment</c> @0x5424a0 keeps 17 and overwrites past that. A
     /// reader keeps a rider only while <see cref="RiderParent"/> is the parent's live handle.</summary>
-    private static readonly int[] _kidHead = new int[MaxObjects], _kidTail = new int[MaxObjects],
-                                  _kidNext = new int[MaxObjects], _kidPrev = new int[MaxObjects],
-                                  _kidOf = new int[MaxObjects];
-    private static readonly DbId[] _kidParent = new DbId[MaxObjects];
+    private static readonly Col<int> _kidHead = Bind<int>(nameof(_kidHead), MaxObjects), _kidTail = Bind<int>(nameof(_kidTail), MaxObjects),
+                                  _kidNext = Bind<int>(nameof(_kidNext), MaxObjects), _kidPrev = Bind<int>(nameof(_kidPrev), MaxObjects),
+                                  _kidOf = Bind<int>(nameof(_kidOf), MaxObjects);
+    private static readonly Col<DbId> _kidParent = Bind<DbId>(nameof(_kidParent), MaxObjects);
 
     /// <summary>The one writer of <see cref="ObjAttachTo"/>; files the rider link with it and re-roots the rider
     /// and everything riding it (<see cref="ObjRunRoot"/>).</summary>
@@ -467,7 +471,7 @@ public static partial class SceneDb
     /// argument of <c>Gob::AttachToObject</c> @0x43e0e0 / <c>Gob::AttachToPart</c> @0x43e2a0, whose switch is
     /// 0 plain, 1 translate, 2 rotate, 3 no-orientation, 4 GUI-scale. CX constructs no behaviour object, so
     /// the variant lives here; <c>StringGob::SetPositionOffset</c> is the first reader.</summary>
-    public static readonly byte[] ObjAttachMode = new byte[MaxObjects];
+    public static readonly Col<byte> ObjAttachMode = Bind<byte>(nameof(ObjAttachMode), MaxObjects);
     /// <summary><see cref="ObjAttachMode"/>'s translate variant, the one a GUI label is attached with.</summary>
     public const byte AttachTranslate = 1;
     /// <summary><see cref="ObjAttachMode"/>'s no-orientation variant: the position rides the part, the
@@ -478,56 +482,56 @@ public static partial class SceneDb
     /// <summary><see cref="ObjAttachMode"/> for an attach the engine installed no behaviour for (its switch's
     /// default arm).</summary>
     public const byte AttachNone = 255;
-    public static readonly Vector3[] ObjPos = new Vector3[MaxObjects];
-    public static readonly Quaternion[] ObjRot = new Quaternion[MaxObjects];
-    public static readonly float[] ObjScale = new float[MaxObjects];
+    public static readonly Col<Vector3> ObjPos = Bind<Vector3>(nameof(ObjPos), MaxObjects);
+    public static readonly Col<Quaternion> ObjRot = Bind<Quaternion>(nameof(ObjRot), MaxObjects);
+    public static readonly Col<float> ObjScale = Bind<float>(nameof(ObjScale), MaxObjects);
     /// <summary>Composed object-to-world, written by the transform step from the columns above.</summary>
-    public static readonly Matrix4x4[] ObjWorld = new Matrix4x4[MaxObjects];
+    public static readonly Col<Matrix4x4> ObjWorld = Bind<Matrix4x4>(nameof(ObjWorld), MaxObjects);
     /// <summary>Gob colour folds: diffuse multiplier (rgb) + alpha (w), emissive add.</summary>
-    public static readonly Vector4[] ObjTint = new Vector4[MaxObjects];
-    public static readonly Vector3[] ObjEmissive = new Vector3[MaxObjects];
+    public static readonly Col<Vector4> ObjTint = Bind<Vector4>(nameof(ObjTint), MaxObjects);
+    public static readonly Col<Vector3> ObjEmissive = Bind<Vector3>(nameof(ObjEmissive), MaxObjects);
     /// <summary>How far a creature is into the silhouette of one heard but not seen, on its own record only; <see cref="Unseen.Amount"/> answers for its pieces and riders.</summary>
-    internal static readonly Unseen.Dim[] ObjUnseen = new Unseen.Dim[MaxObjects];
-    public static readonly bool[] ObjVisible = new bool[MaxObjects];
+    internal static readonly Col<Unseen.Dim> ObjUnseen = Bind<Unseen.Dim>(nameof(ObjUnseen), MaxObjects);
+    public static readonly Col<bool> ObjVisible = Bind<bool>(nameof(ObjVisible), MaxObjects);
     /// <summary>The native block the game layer holds for this object (its <c>CAurObject*</c>), 0 until the seam mints one.</summary>
-    public static readonly nint[] ObjFacade = new nint[MaxObjects];
+    public static readonly Col<nint> ObjFacade = Bind<nint>(nameof(ObjFacade), MaxObjects);
 
     // ---- parts (instance nodes) ----
-    public static readonly DbId[] PartObj = new DbId[MaxParts];
+    public static readonly Col<DbId> PartObj = Bind<DbId>(nameof(PartObj), MaxParts);
     public static readonly ModelDef?[] PartModel = new ModelDef?[MaxParts];
     /// <summary>The node this part instances, as an index into <see cref="PartModel"/>'s nodes.</summary>
-    public static readonly int[] PartNode = new int[MaxParts];
+    public static readonly Col<int> PartNode = Bind<int>(nameof(PartNode), MaxParts);
     /// <summary>Parent part index (absolute, into <see cref="Parts"/>), -1 for an object root.</summary>
-    public static readonly int[] PartParent = new int[MaxParts];
+    public static readonly Col<int> PartParent = Bind<int>(nameof(PartParent), MaxParts);
     /// <summary>The <see cref="Lights"/> record a tile light part reads. Keyed by part, so the link outlives the
     /// part being filed again; it holds only while that record's <see cref="LitPart"/> names the part back.</summary>
-    public static readonly int[] PartLit = new int[MaxParts];
+    public static readonly Col<int> PartLit = Bind<int>(nameof(PartLit), MaxParts);
     /// <summary>Animated local pose (parent-relative); the rest pose until an animation writes it.</summary>
-    public static readonly Vector3[] PartPos = new Vector3[MaxParts];
-    public static readonly Quaternion[] PartRot = new Quaternion[MaxParts];
-    public static readonly float[] PartScale = new float[MaxParts];
+    public static readonly Col<Vector3> PartPos = Bind<Vector3>(nameof(PartPos), MaxParts);
+    public static readonly Col<Quaternion> PartRot = Bind<Quaternion>(nameof(PartRot), MaxParts);
+    public static readonly Col<float> PartScale = Bind<float>(nameof(PartScale), MaxParts);
     /// <summary>Part-to-world, written by the transform step.</summary>
-    public static readonly Matrix4x4[] PartWorld = new Matrix4x4[MaxParts];
+    public static readonly Col<Matrix4x4> PartWorld = Bind<Matrix4x4>(nameof(PartWorld), MaxParts);
     /// <summary>The subtree draw gate (<c>SetSubtreeEnabled</c>) and the <c>CombineParts</c> merged-away marker.</summary>
-    public static readonly bool[] PartEnabled = new bool[MaxParts], PartMerged = new bool[MaxParts];
+    public static readonly Col<bool> PartEnabled = Bind<bool>(nameof(PartEnabled), MaxParts), PartMerged = Bind<bool>(nameof(PartMerged), MaxParts);
     /// <summary>Animated per-part alpha and self-illumination (controllers), 1 / 0 at rest.</summary>
-    public static readonly float[] PartAlpha = new float[MaxParts];
-    public static readonly Vector3[] PartSelfIllum = new Vector3[MaxParts];
+    public static readonly Col<float> PartAlpha = Bind<float>(nameof(PartAlpha), MaxParts);
+    public static readonly Col<Vector3> PartSelfIllum = Bind<Vector3>(nameof(PartSelfIllum), MaxParts);
     /// <summary>The mesh-arena range this part draws, -1 for a part with no geometry.</summary>
-    public static readonly int[] PartMesh = new int[MaxParts];
+    public static readonly Col<int> PartMesh = Bind<int>(nameof(PartMesh), MaxParts);
     /// <summary>A reference part's instanced object -- the engine's <c>PartReference+0x68</c>, which
     /// <c>CreateReferenceObjects</c> @0x4421e0 fills and <c>Gob::ReattachReference</c> @0x43fc50 re-points.
     /// Null for every other part kind. It is the p2p edge: <c>SetEmitterTarget</c> @0x4aa7d0 takes the first
     /// reference CHILD of an emitter part and makes its object that emitter's target.</summary>
-    public static readonly DbId[] PartRefObj = new DbId[MaxParts];
+    public static readonly Col<DbId> PartRefObj = Bind<DbId>(nameof(PartRefObj), MaxParts);
     /// <summary>An Explosion emitter's burst REQUEST, the byte <c>Detonate</c> @0x4aa770 sets on the emitter it
     /// was registered for: set by a "Detonate" event at its object, cleared by its next explosion step.</summary>
-    public static readonly byte[] PartDetonate = new byte[MaxParts];
+    public static readonly Col<byte> PartDetonate = Bind<byte>(nameof(PartDetonate), MaxParts);
 
     // ---- scenes ----
     /// <summary>A scene with a tile grid is a world scene; one without is a GUI panel's (the engine's <c>Scene+0x188</c> test).</summary>
-    public static readonly bool[] SceneIsWorld = new bool[MaxScenes];
-    public static readonly nint[] SceneFacade = new nint[MaxScenes];
+    public static readonly Col<bool> SceneIsWorld = Bind<bool>(nameof(SceneIsWorld), MaxScenes);
+    public static readonly Col<nint> SceneFacade = Bind<nint>(nameof(SceneFacade), MaxScenes);
     /// <summary>The scene's name as <c>NewCAurScene</c> was given it
     /// (<c>sceneGUI_&lt;panel&gt;</c>, <c>sceneArea</c>, ...). The GUI depth convention and the engine's two
     /// lit-GUI-scene tests are name rules, so the name has to survive the seam; seam-obj writes it.</summary>
@@ -546,8 +550,8 @@ public static partial class SceneDb
     }
 
     // ---- cameras ----
-    public static readonly DbId[] CamScene = new DbId[MaxCameras];
-    public static readonly nint[] CamFacade = new nint[MaxCameras];
+    public static readonly Col<DbId> CamScene = Bind<DbId>(nameof(CamScene), MaxCameras);
+    public static readonly Col<nint> CamFacade = Bind<nint>(nameof(CamFacade), MaxCameras);
     /// <summary>The camera's name after <see cref="DbScene.UniqueName"/>, the one its shell's Gob half carries.</summary>
     public static readonly string?[] CamName = new string?[MaxCameras];
 
@@ -557,29 +561,29 @@ public static partial class SceneDb
 
     /// <summary>The object's boolean state the engine kept as bits on the Gob. One word so a slot's setter is
     /// one OR and the renderer's read is one load.</summary>
-    public static readonly uint[] ObjSeamFlags = new uint[MaxObjects];
+    public static readonly Col<uint> ObjSeamFlags = Bind<uint>(nameof(ObjSeamFlags), MaxObjects);
     /// <summary><c>Gob::SetWind(bool, float)</c>'s strength; the flag says whether wind applies at all.</summary>
-    public static readonly float[] ObjSeamWind = new float[MaxObjects];
+    public static readonly Col<float> ObjSeamWind = Bind<float>(nameof(ObjSeamWind), MaxObjects);
     /// <summary><c>Gob::SetLightPriority(int)</c>.</summary>
-    public static readonly int[] ObjSeamLightPri = new int[MaxObjects];
+    public static readonly Col<int> ObjSeamLightPri = Bind<int>(nameof(ObjSeamLightPri), MaxObjects);
     /// <summary><c>Gob::ScaleObject</c>'s <c>AUR_OBJECTSCALE_TYPE</c>.</summary>
-    public static readonly byte[] ObjSeamScaleMode = new byte[MaxObjects];
+    public static readonly Col<byte> ObjSeamScaleMode = Bind<byte>(nameof(ObjSeamScaleMode), MaxObjects);
     /// <summary>The LOD block <c>NewCAurObject</c> fills: the level in use and the two switch distances
     /// (99999 when the object has no <c>.lod</c> resource), with the models the other two levels use.</summary>
-    public static readonly int[] ObjSeamLod = new int[MaxObjects];
-    public static readonly float[] ObjSeamLodDist1 = new float[MaxObjects], ObjSeamLodDist2 = new float[MaxObjects];
+    public static readonly Col<int> ObjSeamLod = Bind<int>(nameof(ObjSeamLod), MaxObjects);
+    public static readonly Col<float> ObjSeamLodDist1 = Bind<float>(nameof(ObjSeamLodDist1), MaxObjects), ObjSeamLodDist2 = Bind<float>(nameof(ObjSeamLodDist2), MaxObjects);
     public static readonly ModelDef?[] ObjSeamLodModel1 = new ModelDef?[MaxObjects], ObjSeamLodModel2 = new ModelDef?[MaxObjects];
     /// <summary>Last frame's position, for <c>Gob::GetPreviousPosition</c> and the motion vectors;
     /// <see cref="NoPrevPos"/> until the animate step has stamped one.</summary>
-    public static readonly Vector3[] ObjSeamPrevPos = new Vector3[MaxObjects];
+    public static readonly Col<Vector3> ObjSeamPrevPos = Bind<Vector3>(nameof(ObjSeamPrevPos), MaxObjects);
     /// <summary>Where a creature stood at its last animate step, for the ground mist it parts; <see cref="NoPrevPos"/> before one.</summary>
-    public static readonly Vector3[] ObjMistPrev = new Vector3[MaxObjects];
+    public static readonly Col<Vector3> ObjMistPrev = Bind<Vector3>(nameof(ObjMistPrev), MaxObjects);
     /// <summary>The "never stepped" value <c>Gob::Gob</c> seeds <c>Gob+0xc4</c> with and
     /// <c>Gob::Animate</c>'s gust test compares against.</summary>
     public const float NoPrevPos = -1e7f;
     /// <summary>Head of the object's intrusive list of Part shells (the <c>CAurPart*</c> values handed to the
     /// game), freed when the object retires.</summary>
-    public static readonly nint[] ObjSeamPartShells = new nint[MaxObjects];
+    public static readonly Col<nint> ObjSeamPartShells = Bind<nint>(nameof(ObjSeamPartShells), MaxObjects);
     /// <summary>The engine's model name is the MODEL's, not the object's (<c>Gob::GetModelName</c> is
     /// <c>model + 0x10</c>), so a text or empty object has none; this is the resref the object was asked for,
     /// which is what every caller actually wants.</summary>
@@ -591,12 +595,12 @@ public static partial class SceneDb
     /// @0x492420 writes it onto the installed behaviour, and only a <c>CAurBehaviorAttachTranslate</c> (type
     /// <c>0x3ea</c>), whose <c>Control</c> @0x4a2960 applies it after the base attach has snapped the object
     /// onto its parent part. Hence a column of its own: <see cref="ObjPos"/> is overwritten every compose.</summary>
-    public static readonly Vector3[] TextPosOffset = new Vector3[MaxObjects];
+    public static readonly Col<Vector3> TextPosOffset = Bind<Vector3>(nameof(TextPosOffset), MaxObjects);
 
     /// <summary>The behaviour <see cref="TextPosOffset"/> was set for, 0 for none. In the engine the offset
     /// lives ON the behaviour, so replacing the behaviour drops it; keeping the pointer reproduces that
     /// lifetime without a vtable call per compose.</summary>
-    public static readonly nint[] TextOffsetBehavior = new nint[MaxObjects];
+    public static readonly Col<nint> TextOffsetBehavior = Bind<nint>(nameof(TextOffsetBehavior), MaxObjects);
 
     /// <summary>Mark object <paramref name="o"/> dirty; the seam's setters call this and nothing else.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -610,30 +614,30 @@ public static partial class SceneDb
 
     /// <summary>Scene ambient (<c>CAurScene::SetAmbient</c>, engine <c>Scene+0x168</c>), mirrored into the
     /// facade shell at that offset because the game reads it there without a getter.</summary>
-    public static readonly Vector3[] SceneAmbient = new Vector3[MaxScenes];
+    public static readonly Col<Vector3> SceneAmbient = Bind<Vector3>(nameof(SceneAmbient), MaxScenes);
     /// <summary>Fog as the four fog slots hold it: range, colour, and whether it is on.</summary>
-    public static readonly float[] SceneFogNear = new float[MaxScenes], SceneFogFar = new float[MaxScenes];
-    public static readonly Vector3[] SceneFogColor = new Vector3[MaxScenes];
-    public static readonly bool[] SceneFogOn = new bool[MaxScenes];
+    public static readonly Col<float> SceneFogNear = Bind<float>(nameof(SceneFogNear), MaxScenes), SceneFogFar = Bind<float>(nameof(SceneFogFar), MaxScenes);
+    public static readonly Col<Vector3> SceneFogColor = Bind<Vector3>(nameof(SceneFogColor), MaxScenes);
+    public static readonly Col<bool> SceneFogOn = Bind<bool>(nameof(SceneFogOn), MaxScenes);
     /// <summary>The point the engine's static-lighting and tile-fade steps measure from
     /// (<c>Scene::SetSceneFocus</c>): the player's gob position, written once per frame by the game.</summary>
-    public static readonly Vector3[] SceneFocus = new Vector3[MaxScenes];
+    public static readonly Col<Vector3> SceneFocus = Bind<Vector3>(nameof(SceneFocus), MaxScenes);
     /// <summary><c>Scene::SetGeomFadeProperties</c>'s integer. GLOBAL, not per scene:
     /// <c>Scene::SetGeomFadeProperties</c> @0x55e1d0 writes the <c>geomFadeEnabled</c> global and
     /// <c>Scene::IsGeomFadeEnabled</c> @0x5778b0 is a STATIC that reads it back -- neither takes a
     /// <c>this</c> that matters. One int for the session, therefore.</summary>
     public static int GeomFade;
     /// <summary><c>Scene::EnableAnimations</c>/<c>DisableAnimations</c>: the <c>Animate</c> slot's gate.</summary>
-    public static readonly bool[] SceneAnimOn = new bool[MaxScenes];
+    public static readonly Col<bool> SceneAnimOn = Bind<bool>(nameof(SceneAnimOn), MaxScenes);
     /// <summary><c>Scene::IsAnimating</c>'s answer. The engine caches it in a byte at <c>Scene+0xb9</c> and
     /// the getter is one load; so is this. Written by the animation step, which is the only thing that knows.</summary>
-    public static readonly bool[] SceneAnimating = new bool[MaxScenes];
+    public static readonly Col<bool> SceneAnimating = Bind<bool>(nameof(SceneAnimating), MaxScenes);
     /// <summary>The fade object (<c>Scene::SetSkyFade</c>, engine <c>Scene+0x38</c>) -- separate from the four
     /// skybox objects, which live in <see cref="SceneSky0"/>..<see cref="SceneSky3"/>.</summary>
-    public static readonly DbId[] SceneSkyFade = new DbId[MaxScenes];
+    public static readonly Col<DbId> SceneSkyFade = Bind<DbId>(nameof(SceneSkyFade), MaxScenes);
     /// <summary><c>Scene::ClearSkyBox</c>'s off byte (engine <c>Scene+0x4c</c>). Note it is OFF, not on:
     /// <c>SetSkyBox</c> clears it and <c>ClearSkyBox</c> sets it, and neither forgets the objects.</summary>
-    public static readonly bool[] SceneSkyOff = new bool[MaxScenes];
+    public static readonly Col<bool> SceneSkyOff = Bind<bool>(nameof(SceneSkyOff), MaxScenes);
     /// <summary>Skybox objects a scene holds.</summary>
     public const int SkyBoxSlots = 4;
     /// <summary><c>LightManager::m_pOnlyGob</c>, which <c>Scene::SetBlindLights</c> writes: the one object whose lights
@@ -647,11 +651,11 @@ public static partial class SceneDb
     public static DbId BlindLights { get => _blind.Only; set => _blind.Only = value; }
     /// <summary><c>Scene::SetShadowGob</c>/<c>GetShadowGob</c>: the one object the engine's single-caster
     /// shadow path casts from.</summary>
-    public static readonly DbId[] SceneShadowGob = new DbId[MaxScenes];
+    public static readonly Col<DbId> SceneShadowGob = Bind<DbId>(nameof(SceneShadowGob), MaxScenes);
     /// <summary><c>Scene::SetHighlightGobTexture</c>: the scrolling texture the highlight pass modulates by.</summary>
     public static readonly string[] SceneHighlightTex = new string[MaxScenes];
     /// <summary><c>Scene::SetRenderAABB</c>: the engine's AABB-tree debug draw.</summary>
-    public static readonly bool[] SceneRenderAabb = new bool[MaxScenes];
+    public static readonly Col<bool> SceneRenderAabb = Bind<bool>(nameof(SceneRenderAabb), MaxScenes);
     /// <summary>The scene's member list, in DRAW ORDER: <c>AddObject</c>/<c>ChildAdd</c> append, the four
     /// <c>RenderGob*</c> slots move, and the facade shell's <c>+0x130</c>/<c>+0x138</c> mirror it so
     /// <c>GetAurSceneObjectCount</c>'s direct read answers. Null until the scene has a member.</summary>
@@ -662,41 +666,41 @@ public static partial class SceneDb
     /// per-strip point counts, exactly the three lists the slot is handed.</summary>
     public static readonly DbLines?[] SceneLines = new DbLines?[MaxScenes];
     // ---- cameras ----
-    public static readonly Vector3[] CamPos = new Vector3[MaxCameras], CamPrevPos = new Vector3[MaxCameras];
-    public static readonly Quaternion[] CamRot = new Quaternion[MaxCameras];
+    public static readonly Col<Vector3> CamPos = Bind<Vector3>(nameof(CamPos), MaxCameras), CamPrevPos = Bind<Vector3>(nameof(CamPrevPos), MaxCameras);
+    public static readonly Col<Quaternion> CamRot = Bind<Quaternion>(nameof(CamRot), MaxCameras);
     /// <summary>The camera's own viewport rect (<c>Camera+0x4d4..+0x4e0</c>). Both extents zero means "the
     /// whole GL viewport", which is how the WORLD camera is recognised -- <c>Camera::SetViewPort</c> clamps a
     /// non-positive extent to 1, so a camera that ever set one cannot read as the world camera.</summary>
-    public static readonly float[] CamViewX = new float[MaxCameras], CamViewY = new float[MaxCameras],
-                                   CamViewW = new float[MaxCameras], CamViewH = new float[MaxCameras];
+    public static readonly Col<float> CamViewX = Bind<float>(nameof(CamViewX), MaxCameras), CamViewY = Bind<float>(nameof(CamViewY), MaxCameras),
+                                   CamViewW = Bind<float>(nameof(CamViewW), MaxCameras), CamViewH = Bind<float>(nameof(CamViewH), MaxCameras);
     /// <summary>Near/far clip (<c>Camera+0x4cc/+0x4d0</c>) and the vertical view angle in DEGREES
     /// (<c>Camera+0x4c4</c>); an angle of 0 or less is the ORTHO branch, which is every GUI camera.</summary>
-    public static readonly float[] CamNear = new float[MaxCameras], CamFar = new float[MaxCameras],
-                                   CamViewAngle = new float[MaxCameras];
+    public static readonly Col<float> CamNear = Bind<float>(nameof(CamNear), MaxCameras), CamFar = Bind<float>(nameof(CamFar), MaxCameras),
+                                   CamViewAngle = Bind<float>(nameof(CamViewAngle), MaxCameras);
     /// <summary>Effective far clip the last published world view rendered with after
     /// <c>RenderSnapshot.ReachFog</c> pushed past <see cref="CamFar"/>; 0 when no world view has
     /// extended this camera. Kept separate from <see cref="CamFar"/> so <c>Camera::GetClipDist</c>
     /// still hands the engine back the clip it set while <c>DbCamera.PickSegment</c> reaches every
     /// object rendered on screen.</summary>
-    public static readonly float[] CamRenderFar = new float[MaxCameras];
+    public static readonly Col<float> CamRenderFar = Bind<float>(nameof(CamRenderFar), MaxCameras);
     /// <summary>The object the camera rides (<c>SetFollow</c>/<c>AttachToObject</c>/<c>AttachToPart</c>) and
     /// the part index it hangs from, -1 for the object's root.</summary>
-    public static readonly DbId[] CamFollow = new DbId[MaxCameras], CamAttachTo = new DbId[MaxCameras];
-    public static readonly int[] CamAttachPart = new int[MaxCameras];
+    public static readonly Col<DbId> CamFollow = Bind<DbId>(nameof(CamFollow), MaxCameras), CamAttachTo = Bind<DbId>(nameof(CamAttachTo), MaxCameras);
+    public static readonly Col<int> CamAttachPart = Bind<int>(nameof(CamAttachPart), MaxCameras);
     /// <summary>The game's own <c>CAurBehavior*</c> for this camera (<c>SetBehavior</c>). An engine-layout
     /// object the game constructs and subclasses, so CX holds the pointer and calls its vtable -- never a
     /// record of ours (ADR 0028 section 2).</summary>
-    public static readonly nint[] CamBehavior = new nint[MaxCameras];
+    public static readonly Col<nint> CamBehavior = Bind<nint>(nameof(CamBehavior), MaxCameras);
     /// <summary>The camera's world-space view volume, <see cref="ViewPlanes"/> per camera (camera-major), and
     /// whether this frame's view filled it (<c>Camera+0x4e4</c>).</summary>
-    public static readonly Plane[] CamVolume = new Plane[MaxCameras * ViewPlanes];
-    public static readonly bool[] CamVolumeSet = new bool[MaxCameras];
+    public static readonly Col<Plane> CamVolume = Bind<Plane>(nameof(CamVolume), MaxCameras * ViewPlanes);
+    public static readonly Col<bool> CamVolumeSet = Bind<bool>(nameof(CamVolumeSet), MaxCameras);
     /// <summary>The two geometry-fade planes <c>Camera::SetFadePlanes</c> hands the renderer.</summary>
-    public static readonly Plane[] CamFadeA = new Plane[MaxCameras], CamFadeB = new Plane[MaxCameras];
+    public static readonly Col<Plane> CamFadeA = Bind<Plane>(nameof(CamFadeA), MaxCameras), CamFadeB = Bind<Plane>(nameof(CamFadeB), MaxCameras);
     /// <summary>The <c>CAurObject</c> sub-object a <c>Camera</c> IS: the game reaches it as
     /// <c>(CAurObject*)(camera + 8)</c> by a literal offset (<c>GuiAttachViewport</c>), and every
     /// <c>CAurObject</c> slot reached through it works on THIS record. Minted with the camera.</summary>
-    public static readonly DbId[] CamObj = new DbId[MaxCameras];
+    public static readonly Col<DbId> CamObj = Bind<DbId>(nameof(CamObj), MaxCameras);
 
     /// <summary>Mark scene <paramref name="s"/> dirty.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -711,13 +715,13 @@ public static partial class SceneDb
     /// <summary>What the part instances, from its node's kind. The draw path's first discriminator: a mesh
     /// kind has an arena range, a light is the light registry's, an emitter the particle pass's, and a
     /// <see cref="PartKind.Dummy"/> exists only to carry a transform and a name.</summary>
-    public static readonly PartKind[] PartKindOf = new PartKind[MaxParts];
+    public static readonly Col<PartKind> PartKindOf = Bind<PartKind>(nameof(PartKindOf), MaxParts);
     /// <summary>The geometry this part draws -- the node's own <see cref="MeshDef"/>, or the NEW one
     /// <c>CombineParts</c> produced when the engine merged several tile meshes into this one. Null for a part
     /// with no geometry. <see cref="PartMesh"/> is this mesh's <see cref="MeshArena"/> range.</summary>
     public static readonly MeshDef?[] PartMeshDef = new MeshDef?[MaxParts];
     /// <summary>The part's material terms, as <c>PartInitMaterial</c> and the <c>.mtr</c> leave them.</summary>
-    public static readonly PartMaterial[] PartMtl = new PartMaterial[MaxParts];
+    public static readonly Col<PartMaterial> PartMtl = Bind<PartMaterial>(nameof(PartMtl), MaxParts);
     /// <summary>The resolved <c>.mtr</c> for this part, shared by every part whose mesh names the same
     /// material; null when the mesh names none or it could not be read. Its texture names win over the
     /// mesh's.</summary>
@@ -725,19 +729,19 @@ public static partial class SceneDb
     /// <summary>True when <see cref="PartMtr"/> carries a runtime override from <c>Gob::ReplaceTexture</c> or
     /// <c>Gob::RestoreTexture</c> rather than the mesh's own <see cref="MtrDef.Of"/> -- distinguishing an
     /// explicit null material (dropped separate-name <c>materialname</c>) from an un-overridden part.</summary>
-    public static readonly bool[] PartMtrOverride = new bool[MaxParts];
+    public static readonly Col<bool> PartMtrOverride = Bind<bool>(nameof(PartMtrOverride), MaxParts);
     /// <summary>Four texture ids per part (stride 4, slot 0 the diffuse one), for the texture registry
     /// to fill; 0 is "not resolved yet". The NAMES are not copied per part -- they live in the shared
     /// <see cref="PartMtr"/> or <see cref="PartMeshDef"/>, and <see cref="PartTexName"/> reads them.</summary>
-    public static readonly int[] PartTexId = new int[MaxParts * 4];
+    public static readonly Col<int> PartTexId = Bind<int>(nameof(PartTexId), MaxParts * 4);
     /// <summary>The part's bounds in its PARENT space (<see cref="PartPos"/>/<see cref="PartRot"/> already
     /// applied), from <c>ComputePartBBox</c> over the part's geometry. Do not transform these by
     /// <see cref="PartWorld"/> (which also applies <see cref="PartPos"/>/<see cref="PartRot"/> and would
     /// double-transform uncollapsed subtrees); for part-local bounds to transform by <see cref="PartWorld"/>,
     /// use <see cref="DrawRecipe.Centre"/> and <see cref="DrawRecipe.Radius"/>.</summary>
-    public static readonly Vector3[] PartBMin = new Vector3[MaxParts], PartBMax = new Vector3[MaxParts];
-    public static readonly Vector3[] PartCenter = new Vector3[MaxParts];
-    public static readonly float[] PartRadius = new float[MaxParts];
+    public static readonly Col<Vector3> PartBMin = Bind<Vector3>(nameof(PartBMin), MaxParts), PartBMax = Bind<Vector3>(nameof(PartBMax), MaxParts);
+    public static readonly Col<Vector3> PartCenter = Bind<Vector3>(nameof(PartCenter), MaxParts);
+    public static readonly Col<float> PartRadius = Bind<float>(nameof(PartRadius), MaxParts);
 
     /// <summary>Texture slot <paramref name="slot"/> of part <paramref name="part"/> as the draw resolves it:
     /// the part's OVERRIDE when it has one, else its recipe's own. The ONE selection the stage, the sampler
@@ -786,30 +790,30 @@ public static partial class SceneDb
     /// <see cref="HitBounds.Refresh"/> on the object's <see cref="Dirty.Xform"/> / <see cref="Dirty.Tree"/>
     /// mark; read by <see cref="AreaGrid"/> and the cast's broad phase. A degenerate box (min &gt; max) means
     /// "no geometry": never filed, never hit.</summary>
-    public static readonly Vector3[] HitObjBMin = new Vector3[MaxObjects], HitObjBMax = new Vector3[MaxObjects];
+    public static readonly Col<Vector3> HitObjBMin = Bind<Vector3>(nameof(HitObjBMin), MaxObjects), HitObjBMax = Bind<Vector3>(nameof(HitObjBMax), MaxObjects);
     /// <summary>The object's world bounding sphere -- vanilla's own first reject (<c>Gob::HitCheck</c>'s
     /// <c>SphereIntersect</c> against <c>Gob+0x17c</c> / <c>+0x178</c> scaled by <c>GetAdjustedScale</c>).</summary>
-    public static readonly Vector3[] HitObjSphereC = new Vector3[MaxObjects];
+    public static readonly Col<Vector3> HitObjSphereC = Bind<Vector3>(nameof(HitObjSphereC), MaxObjects);
     /// <inheritdoc cref="HitObjSphereC"/>
-    public static readonly float[] HitObjSphereR = new float[MaxObjects];
+    public static readonly Col<float> HitObjSphereR = Bind<float>(nameof(HitObjSphereR), MaxObjects);
     /// <summary>The object's own alpha (<c>Gob+0x108</c>): <c>Scene::HitCheckGob</c> skips an object at or
     /// below zero, so a fully transparent object is not pickable.</summary>
-    public static readonly float[] HitObjAlpha = new float[MaxObjects];
+    public static readonly Col<float> HitObjAlpha = Bind<float>(nameof(HitObjAlpha), MaxObjects);
     /// <summary>The door fade's output (<c>Gob+0x10c</c>) -- the DB column that replaces the engine field
     /// <c>DoorFade</c> writes when Alloy is off. A door at or below <c>mindooralpha</c> is not hit-tested.</summary>
-    public static readonly float[] HitObjFadeAlpha = new float[MaxObjects];
+    public static readonly Col<float> HitObjFadeAlpha = Bind<float>(nameof(HitObjFadeAlpha), MaxObjects);
     /// <summary>The model's classification byte (<c>Model+0x8e</c>), copied per object so the cast's gates
     /// cost no model deref: 1 effect, 2 tile, 4 character, 8 door, 0 anything else.</summary>
-    public static readonly byte[] HitObjClass = new byte[MaxObjects];
+    public static readonly Col<byte> HitObjClass = Bind<byte>(nameof(HitObjClass), MaxObjects);
     /// <summary>The object belongs to the area's static set (a tile's parts, a static placeable), which a cast
     /// tests only when it asks for statics -- the engine's <c>hitcheck_static_trimesh_parts</c> gate.</summary>
-    public static readonly bool[] HitObjStatic = new bool[MaxObjects];
+    public static readonly Col<bool> HitObjStatic = Bind<bool>(nameof(HitObjStatic), MaxObjects);
     /// <summary>Part-space bounds of the part's own geometry, from its <c>MeshDef</c> (degenerate for a part
     /// with none): the cast's per-part reject, and the whole test in box-only mode.</summary>
-    public static readonly Vector3[] HitPartBMin = new Vector3[MaxParts], HitPartBMax = new Vector3[MaxParts];
+    public static readonly Col<Vector3> HitPartBMin = Bind<Vector3>(nameof(HitPartBMin), MaxParts), HitPartBMax = Bind<Vector3>(nameof(HitPartBMax), MaxParts);
     /// <summary>The trigger payload <c>PartTrigger::HitCheckGeom</c> copies into <c>CHitInfo+0x70</c>
     /// (from <c>PartTrigger+0xd0</c>) -- an area transition's identity, for the parts that are triggers.</summary>
-    public static readonly long[] HitPartTrigger = new long[MaxParts];
+    public static readonly Col<long> HitPartTrigger = Bind<long>(nameof(HitPartTrigger), MaxParts);
 
 
     // ---- CX-116 tiles: one record per tile PLACEMENT, written by TileBuild ----
@@ -820,53 +824,52 @@ public static partial class SceneDb
     public const int MaxTiles = 1 << 14;
     public static readonly DbTable Tiles = new(MaxTiles);
 
-    public static readonly DbId[] TileScene = new DbId[MaxTiles];
+    public static readonly Col<DbId> TileScene = Bind<DbId>(nameof(TileScene), MaxTiles);
     /// <summary>The object record the tile's geometry hangs on (one object per placement).</summary>
-    public static readonly DbId[] TileObj = new DbId[MaxTiles];
+    public static readonly Col<DbId> TileObj = Bind<DbId>(nameof(TileObj), MaxTiles);
     /// <summary>The tile model, shared by every placement of this tile kind.</summary>
     public static readonly ModelDef?[] TileModel = new ModelDef?[MaxTiles];
     /// <summary>Grid cell and height step as the area message states them (<c>CNWTile::SetPosition</c>
     /// @0x732560 stores x at +0x1c, y at +0x20, the height index at +0x18).</summary>
-    public static readonly int[] TileGridX = new int[MaxTiles], TileGridY = new int[MaxTiles], TileHeight = new int[MaxTiles];
+    public static readonly Col<int> TileGridX = Bind<int>(nameof(TileGridX), MaxTiles), TileGridY = Bind<int>(nameof(TileGridY), MaxTiles), TileHeight = Bind<int>(nameof(TileHeight), MaxTiles);
     /// <summary>Quarter turns about +Z (<c>CNWCTile::SetOrientation</c> @0x90c9b0: <c>orient * 90</c> degrees).</summary>
-    public static readonly int[] TileOrient = new int[MaxTiles];
+    public static readonly Col<int> TileOrient = Bind<int>(nameof(TileOrient), MaxTiles);
     /// <summary>World placement: <c>(gx*10+5, gy*10+5, heightTransition*height)</c>.</summary>
-    public static readonly Vector3[] TilePos = new Vector3[MaxTiles];
+    public static readonly Col<Vector3> TilePos = Bind<Vector3>(nameof(TilePos), MaxTiles);
     /// <summary>World bounds of the placement, the model-space merged bounds placed by the transform --
     /// the engine's <c>TileData+0x58</c>/<c>+0x64</c> union over its trimesh parts' world boxes.</summary>
-    public static readonly Vector3[] TileBmin = new Vector3[MaxTiles], TileBmax = new Vector3[MaxTiles];
+    public static readonly Col<Vector3> TileBmin = Bind<Vector3>(nameof(TileBmin), MaxTiles), TileBmax = Bind<Vector3>(nameof(TileBmax), MaxTiles);
     /// <summary>The texture the swap put in place of <c>replace_tex</c>, or null.</summary>
     public static readonly string?[] TileReplaceTex = new string?[MaxTiles];
     /// <summary>A ring tile (the engine's <c>border</c> argument to <c>SpawnTile</c> was non-zero).</summary>
-    public static readonly bool[] TileIsBorder = new bool[MaxTiles];
+    public static readonly Col<bool> TileIsBorder = Bind<bool>(nameof(TileIsBorder), MaxTiles);
     /// <summary>Fog of war: set while the area calls the tile unexplored (<c>AuroraSetTileFoggedByWar</c>).</summary>
-    public static readonly bool[] TileFogged = new bool[MaxTiles];
+    public static readonly Col<bool> TileFogged = Bind<bool>(nameof(TileFogged), MaxTiles);
     /// <summary>The tile is solid filler (<c>TileBuild.Blank</c>): its walkmesh is nothing but solid faces.</summary>
-    public static readonly bool[] TileBlank = new bool[MaxTiles];
+    public static readonly Col<bool> TileBlank = Bind<bool>(nameof(TileBlank), MaxTiles);
     /// <summary>The two per-tile ramps <c>TileFadeRamp</c> drives, and the camera-fade hysteresis accumulator.</summary>
-    public static readonly float[] TileFade = new float[MaxTiles], TileFadeAcc = new float[MaxTiles], TileReveal = new float[MaxTiles];
+    public static readonly Col<float> TileFade = Bind<float>(nameof(TileFade), MaxTiles), TileFadeAcc = Bind<float>(nameof(TileFadeAcc), MaxTiles), TileReveal = Bind<float>(nameof(TileReveal), MaxTiles);
     /// <summary>The tile's lights in <see cref="Lights"/>: <see cref="TileLightStride"/> slots per tile,
     /// each a raw index or -1. NOT a contiguous run -- <see cref="DbTable"/>'s free list is LIFO, so after the
     /// first area change two lights allocated together land out of order.</summary>
     public const int TileLightStride = 8;
-    public static readonly int[] TileLightIds = NewTileLightIds();
-    public static readonly int[] TileLightCount = new int[MaxTiles];
-    private static int[] NewTileLightIds() { var a = new int[MaxTiles * TileLightStride]; Array.Fill(a, -1); return a; }
+    public static readonly Col<int> TileLightIds = Bind<int>(nameof(TileLightIds), MaxTiles * TileLightStride);
+    public static readonly Col<int> TileLightCount = Bind<int>(nameof(TileLightCount), MaxTiles);
     /// <summary>World bounds of the tile's <c>tilefade 1</c> geometry together: the UNION, used to ask
     /// whether any of it is in view. NOT the occlusion test -- see <see cref="TileFadeBoxLo"/>.</summary>
-    public static readonly Vector3[] TileFadeBmin = new Vector3[MaxTiles], TileFadeBmax = new Vector3[MaxTiles];
+    public static readonly Col<Vector3> TileFadeBmin = Bind<Vector3>(nameof(TileFadeBmin), MaxTiles), TileFadeBmax = Bind<Vector3>(nameof(TileFadeBmax), MaxTiles);
     /// <summary>World bounds of each <c>tilefade 1</c> PART of the tile, up to
     /// <see cref="TileFadeBoxStride"/>. <c>CheckFadePlane</c> @0x47bf30 tests the parts one at a time and
     /// fades the tile when ANY is not entirely beyond the plane -- not the union's question, whose empty
     /// corners straddle planes every real part is clear of (the stock inn: 3 roof tiles faded, not 1).</summary>
     public const int TileFadeBoxStride = 32;
-    public static readonly Vector3[] TileFadeBoxLo = new Vector3[MaxTiles * TileFadeBoxStride];
+    public static readonly Col<Vector3> TileFadeBoxLo = Bind<Vector3>(nameof(TileFadeBoxLo), MaxTiles * TileFadeBoxStride);
     /// <inheritdoc cref="TileFadeBoxLo"/>
-    public static readonly Vector3[] TileFadeBoxHi = new Vector3[MaxTiles * TileFadeBoxStride];
+    public static readonly Col<Vector3> TileFadeBoxHi = Bind<Vector3>(nameof(TileFadeBoxHi), MaxTiles * TileFadeBoxStride);
     /// <inheritdoc cref="TileFadeBoxLo"/>
-    public static readonly byte[] TileFadeBoxN = new byte[MaxTiles];
+    public static readonly Col<byte> TileFadeBoxN = Bind<byte>(nameof(TileFadeBoxN), MaxTiles);
     /// <summary>The two <c>fx_flame01</c> "sourcelight" objects the source-light rows asked for.</summary>
-    public static readonly DbId[] TileFlame1 = new DbId[MaxTiles], TileFlame2 = new DbId[MaxTiles];
+    public static readonly Col<DbId> TileFlame1 = Bind<DbId>(nameof(TileFlame1), MaxTiles), TileFlame2 = Bind<DbId>(nameof(TileFlame2), MaxTiles);
 
     // ---- CX-116 lights: the DB light set, opened for tile lights; gob lights join it the same way ----
 
@@ -877,22 +880,22 @@ public static partial class SceneDb
 
     /// <summary>The object the light belongs to (a tile light's object is its placement's) and the part that
     /// instances its node, -1 while the part tree is a stub.</summary>
-    public static readonly DbId[] LitObj = new DbId[MaxLights];
-    public static readonly int[] LitPart = new int[MaxLights];
+    public static readonly Col<DbId> LitObj = Bind<DbId>(nameof(LitObj), MaxLights);
+    public static readonly Col<int> LitPart = Bind<int>(nameof(LitPart), MaxLights);
     /// <summary>The tile placement a tile light was registered with, null for a gob light.</summary>
-    public static readonly DbId[] LitTile = new DbId[MaxLights];
+    public static readonly Col<DbId> LitTile = Bind<DbId>(nameof(LitTile), MaxLights);
     /// <summary>World position, written with the record and again whenever its part's world matrix moves.</summary>
-    public static readonly Vector3[] LitPos = new Vector3[MaxLights];
-    public static readonly Vector3[] LitColour = new Vector3[MaxLights];
+    public static readonly Col<Vector3> LitPos = Bind<Vector3>(nameof(LitPos), MaxLights);
+    public static readonly Col<Vector3> LitColour = Bind<Vector3>(nameof(LitColour), MaxLights);
     /// <summary>The engine's two radii (<c>PartLight</c> <c>range</c> +0x70 and <c>rangeAlt</c> +0x78).</summary>
-    public static readonly float[] LitRange = new float[MaxLights], LitRangeAlt = new float[MaxLights];
-    public static readonly float[] LitMultiplier = new float[MaxLights];
+    public static readonly Col<float> LitRange = Bind<float>(nameof(LitRange), MaxLights), LitRangeAlt = Bind<float>(nameof(LitRangeAlt), MaxLights);
+    public static readonly Col<float> LitMultiplier = Bind<float>(nameof(LitMultiplier), MaxLights);
     /// <summary><c>PartLight</c> <c>priority</c> (+0x8c): 4 for a tileset main light.</summary>
-    public static readonly int[] LitPriority = new int[MaxLights];
-    public static readonly bool[] LitShadow = new bool[MaxLights], LitAmbientOnly = new bool[MaxLights], LitDynamic = new bool[MaxLights];
+    public static readonly Col<int> LitPriority = Bind<int>(nameof(LitPriority), MaxLights);
+    public static readonly Col<bool> LitShadow = Bind<bool>(nameof(LitShadow), MaxLights), LitAmbientOnly = Bind<bool>(nameof(LitAmbientOnly), MaxLights), LitDynamic = Bind<bool>(nameof(LitDynamic), MaxLights);
     /// <summary>A tileset MAIN light: the one the area's palette rows re-colour through
     /// <c>Scene::SetTileLights</c>. Slot 0 is main light 1, slot 1 main light 2.</summary>
-    public static readonly int[] LitMainSlot = new int[MaxLights];
+    public static readonly Col<int> LitMainSlot = Bind<int>(nameof(LitMainSlot), MaxLights);
     /// <summary>The light node's own definition (flags, flares): a tile light that never became a part has no
     /// other way back to it.</summary>
     public static readonly LightDef?[] LitDef = new LightDef?[MaxLights];
@@ -905,7 +908,7 @@ public static partial class SceneDb
     /// layer-major). The value is the engine's own scheme integer -- a global row into the 256x1792 master
     /// palette, <c>paletteSlot*256 + colour</c>. Alloy resolves <c>colour = master[row[layer]][intensity]</c>
     /// in the shader, so a colour change is one entry here plus <see cref="Dirty.Material"/>.</summary>
-    public static readonly ushort[] ObjPltRow = new ushort[MaxObjects * PltLayers];
+    public static readonly Col<ushort> ObjPltRow = Bind<ushort>(nameof(ObjPltRow), MaxObjects * PltLayers);
     /// <summary>Per object, the environment map <c>Gob::SetEnvironmentMap</c> last named (null = none). The
     /// engine kept it on the gob (<c>gob+0x480</c>), so a body piece appended AFTER the call still drew
     /// env-mapped: <c>CNWCCreatureAppearance::CreateBodyParts</c> @0x834440 sets appearance.2da's ENVMAP before
@@ -915,9 +918,9 @@ public static partial class SceneDb
     /// layout as <see cref="ObjPltRow"/>). The engine's colour lives on the layered texture, so one creature
     /// wears a different scheme per body part; a part with <see cref="PartPltOwn"/> clear reads its object's
     /// rows instead. Written only through <c>PltColors</c>.</summary>
-    public static readonly ushort[] PartPltRow = new ushort[MaxParts * PltLayers];
+    public static readonly Col<ushort> PartPltRow = Bind<ushort>(nameof(PartPltRow), MaxParts * PltLayers);
     /// <summary>Does <see cref="PartPltRow"/> hold this part's rows? Cleared when the part record is reused.</summary>
-    public static readonly bool[] PartPltOwn = new bool[MaxParts];
+    public static readonly Col<bool> PartPltOwn = Bind<bool>(nameof(PartPltOwn), MaxParts);
 
     // ---- seam-feed (CX-120) ----
     // The columns the renderer's record feed reads in place of the per-frame engine dereferences
@@ -926,29 +929,29 @@ public static partial class SceneDb
     // pair and is interned once in <see cref="DrawRecipe"/>, which is why a part needs one int for all of it.
 
     /// <summary>What an object is, for the questions the draw used to answer by chasing <c>Gob</c> pointers.</summary>
-    public static readonly ObjFlag[] ObjFlags = new ObjFlag[MaxObjects];
+    public static readonly Col<ObjFlag> ObjFlags = Bind<ObjFlag>(nameof(ObjFlags), MaxObjects);
     /// <summary>Quarter turns of TEXTURE rotation this placement's parts carry, NWN's tile anti-repetition
     /// scheme: <c>SpawnPartsForTile</c> @0x563450 ends with <c>SetPartTextureRotate(parts, orient)</c>
     /// @0x561670, <c>orient * 90</c> degrees on every eligible mesh (<c>PartTriMesh+0xb0</c>). Per OBJECT, not
     /// per recipe: one <see cref="DrawRecipe"/> serves every placement; a static placeable gets orient 0.</summary>
-    public static readonly byte[] ObjTexRotate = new byte[MaxObjects];
+    public static readonly Col<byte> ObjTexRotate = Bind<byte>(nameof(ObjTexRotate), MaxObjects);
     /// <summary>The object a blended run composites WITH: the root of the attachment chain, the object itself
     /// when it rides nothing. Seeded at allocation and kept by <see cref="SetAttachTo"/>, never climbed per frame
     /// (the engine path climbed <c>Gob+0x68</c> up to eight hops per blended part, per pass).</summary>
-    public static readonly DbId[] ObjRunRoot = new DbId[MaxObjects];
+    public static readonly Col<DbId> ObjRunRoot = Bind<DbId>(nameof(ObjRunRoot), MaxObjects);
     /// <summary>Which part-tree alternate this object shows (the engine's <c>GobPartTree</c> pick). A part of
     /// another alternate is skipped; <see cref="PartLodTree"/> is the part's side of the same test.</summary>
-    public static readonly byte[] ObjLodShown = new byte[MaxObjects];
+    public static readonly Col<byte> ObjLodShown = Bind<byte>(nameof(ObjLodShown), MaxObjects);
     /// <summary>World cull sphere, centre + radius, written by the transform step beside <see cref="ObjWorld"/>.</summary>
-    public static readonly Vector4[] ObjSphere = new Vector4[MaxObjects];
+    public static readonly Col<Vector4> ObjSphere = Bind<Vector4>(nameof(ObjSphere), MaxObjects);
 
     /// <summary>The interned stable half of this part's draw (<see cref="DrawRecipe"/>), -1 for a part that
     /// draws nothing. Replaces the per-frame pointer chase: the part's material node and its ambient and
     /// diffuse, <c>Material::GetTexture</c> and the VDO index range.</summary>
-    public static readonly int[] PartRecipe = Fill(new int[MaxParts], -1);
+    public static readonly Col<int> PartRecipe = Bind<int>(nameof(PartRecipe), MaxParts);
     /// <summary>The part-tree alternate this part belongs to: 0 = in every alternate, else LOD level + 1 (the
     /// level-0 tree of an object that HAS alternates is 1, so it can hide). Read through <see cref="LodHidden"/>.</summary>
-    public static readonly byte[] PartLodTree = new byte[MaxParts];
+    public static readonly Col<byte> PartLodTree = Bind<byte>(nameof(PartLodTree), MaxParts);
     /// <summary>A part of tree <paramref name="tree"/> is skipped while its object shows LOD level <paramref name="shown"/>.
     /// Asked per routed slot per pass, so it is a compare here and no call into Rust.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -956,21 +959,21 @@ public static partial class SceneDb
     /// <summary>The fade multiplier the tile this part stands on, or the door it belongs to, currently applies
     /// (1 = no fade). Written by the tiles stream's tile-fade ramp and by the hit stream's door fade; the feed
     /// only multiplies it in, so neither costs the draw a tile dereference.</summary>
-    public static readonly float[] PartFade = Fill(new float[MaxParts], 1f);
+    public static readonly Col<float> PartFade = Bind<float>(nameof(PartFade), MaxParts);
     /// <summary>The fog-of-war REVEAL this part's tile is at (1 = fully revealed). The engine's fog of war is a
     /// FOG term, not an alpha: below 1 the draw enables fog, the colour being the scene's fog colour times
     /// <c>reveal^2</c>, the start <c>reveal * Scene+0x144</c> and the end <c>reveal * Scene+0x148 + 0.1</c>.
     /// Folding it into <see cref="PartFade"/> would make an unexplored tile transparent instead of fogged.</summary>
-    public static readonly float[] PartReveal = Fill(new float[MaxParts], 1f);
+    public static readonly Col<float> PartReveal = Bind<float>(nameof(PartReveal), MaxParts);
 
     /// <summary>The keyhole dissolve this part is under (1 = solid), written by the dissolve step.</summary>
-    public static readonly float[] PartDissolve = Fill(new float[MaxParts], 1f);
+    public static readonly Col<float> PartDissolve = Bind<float>(nameof(PartDissolve), MaxParts);
     /// <summary>The skin palette's base bone slot for this part this frame, -1 for a rigid part. Written by
     /// seam-anim's pose step; the feed uploads the palette it names.</summary>
-    public static readonly int[] PartBoneBase = Fill(new int[MaxParts], -1);
+    public static readonly Col<int> PartBoneBase = Bind<int>(nameof(PartBoneBase), MaxParts);
     /// <summary>The renderer's ownership slot holding this part's record, -1 for a part with none. The join the
     /// change-driven build needs, so a dirty part is rewritten without a table scan.</summary>
-    public static readonly int[] PartSlot = Fill(new int[MaxParts], -1);
+    public static readonly Col<int> PartSlot = Bind<int>(nameof(PartSlot), MaxParts);
 
     // ---- seam-anim (CX-120): the light terms an animation drives ----
 
@@ -978,39 +981,34 @@ public static partial class SceneDb
     /// <c>LightColor</c>/<c>LightRadius</c>/<c>LightMultiplier</c> controllers (file ids 76 / 88 / 140) and
     /// meaningless until <see cref="PartLitAnim"/> says so. A blend target, not a sample -- a controller writes
     /// <c>lerp(column, key, weight)</c> -- seeded from the node's rest keys on its first write.</summary>
-    public static readonly Vector3[] PartLitColour = new Vector3[MaxParts];
+    public static readonly Col<Vector3> PartLitColour = Bind<Vector3>(nameof(PartLitColour), MaxParts);
     /// <inheritdoc cref="PartLitColour"/>
-    public static readonly float[] PartLitRadius = new float[MaxParts];
+    public static readonly Col<float> PartLitRadius = Bind<float>(nameof(PartLitRadius), MaxParts);
     /// <inheritdoc cref="PartLitColour"/>
-    public static readonly float[] PartLitMul = new float[MaxParts];
+    public static readonly Col<float> PartLitMul = Bind<float>(nameof(PartLitMul), MaxParts);
     /// <summary>Which of <see cref="PartLitColour"/> / <see cref="PartLitRadius"/> / <see cref="PartLitMul"/>
     /// an animation has written: bit 0 colour, bit 1 radius, bit 2 multiplier. Zero means "read the node's
     /// rest keys", which is every light in a model that animates none of them.</summary>
-    public static readonly byte[] PartLitAnim = new byte[MaxParts];
-
-    /// <summary>A column whose empty value is not zero, seeded at type init: -1 means "no slot", "no recipe",
-    /// "no bone palette", and part 0 / recipe 0 / bone slot 0 are all real.</summary>
-    private static int[] Fill(int[] a, int v) { Array.Fill(a, v); return a; }
-    private static float[] Fill(float[] a, float v) { Array.Fill(a, v); return a; }
+    public static readonly Col<byte> PartLitAnim = Bind<byte>(nameof(PartLitAnim), MaxParts);
 
     /// <summary>The scene's three SKY objects, in the engine's own draw order (current,
     /// the one fading in over it, the cross-fade). They hang off the SCENE rather than off any part tree --
     /// the engine kept them at <c>Scene+0x18</c>/<c>+0x38</c> and only <c>RenderSkyBoxes</c> ever walked them.
     /// seam-scene's <c>SetSkyBox</c> slot writes them.</summary>
-    public static readonly DbId[] SceneSky0 = new DbId[MaxScenes],
-                                  SceneSky1 = new DbId[MaxScenes],
-                                  SceneSky2 = new DbId[MaxScenes],
-                                  SceneSky3 = new DbId[MaxScenes];
+    public static readonly Col<DbId> SceneSky0 = Bind<DbId>(nameof(SceneSky0), MaxScenes),
+                                  SceneSky1 = Bind<DbId>(nameof(SceneSky1), MaxScenes),
+                                  SceneSky2 = Bind<DbId>(nameof(SceneSky2), MaxScenes),
+                                  SceneSky3 = Bind<DbId>(nameof(SceneSky3), MaxScenes);
 
     /// <summary>The sky cross-fade, as the engine's own three fields hold it (<c>Scene+0x40/+0x44/+0x48</c>,
     /// read off <c>Scene::SetSkyAlpha</c> @0x55f100): <see cref="SceneSkyT"/> is the blend 0..1,
     /// <see cref="SceneSkyCur"/> the mode being shown and <see cref="SceneSkyDesired"/> the one being faded
     /// to. Written by seam-scene's sky slots, read by the sky pass.</summary>
-    public static readonly float[] SceneSkyT = new float[MaxScenes];
+    public static readonly Col<float> SceneSkyT = Bind<float>(nameof(SceneSkyT), MaxScenes);
     /// <inheritdoc cref="SceneSkyT"/>
-    public static readonly int[] SceneSkyCur = new int[MaxScenes];
+    public static readonly Col<int> SceneSkyCur = Bind<int>(nameof(SceneSkyCur), MaxScenes);
     /// <inheritdoc cref="SceneSkyT"/>
-    public static readonly int[] SceneSkyDesired = new int[MaxScenes];
+    public static readonly Col<int> SceneSkyDesired = Bind<int>(nameof(SceneSkyDesired), MaxScenes);
 
     /// <summary>Skybox object <paramref name="slot"/> of <paramref name="scene"/> (0..3).</summary>
     public static DbId SceneSky(DbId scene, int slot)

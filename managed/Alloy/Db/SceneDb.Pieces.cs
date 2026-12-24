@@ -1,3 +1,5 @@
+using CX.Framework;
+
 namespace CX.Alloy.Db;
 
 public static partial class SceneDb
@@ -6,13 +8,13 @@ public static partial class SceneDb
     /// in <see cref="ObjSeamAppendNext"/>. Two kinds, one lifetime rule -- they die with their parent: what
     /// <c>Gob::Append</c> composed onto it (CX composes child records where the engine grew one part tree),
     /// and what a reference node instanced (<c>CreateReferenceObjects</c> @0x5421e0).</summary>
-    internal static readonly DbId[] ObjSeamAppendHead = new DbId[MaxObjects], ObjSeamAppendNext = new DbId[MaxObjects];
+    internal static readonly Col<DbId> ObjSeamAppendHead = Bind<DbId>(nameof(ObjSeamAppendHead), MaxObjects), ObjSeamAppendNext = Bind<DbId>(nameof(ObjSeamAppendNext), MaxObjects);
 
     /// <summary>Which record owns each piece. One piece, one owner: the next column holds one link per index,
     /// so a second owner splices the first owner's tail onto its own list, and an owner chain that closes is a
     /// release with no bottom -- the release walks what a record owns and destroys it, with no depth of its
     /// own. A stale owner (its record recycled) reads as unowned, so nothing has to clean up after a leak.</summary>
-    internal static readonly DbId[] ObjSeamAppendOwner = new DbId[MaxObjects];
+    internal static readonly Col<DbId> ObjSeamAppendOwner = Bind<DbId>(nameof(ObjSeamAppendOwner), MaxObjects);
 
     /// <summary>How many pieces one walk visits before it gives up. A composition is a handful of body parts
     /// and reference instances; a list this long is corrupt, and a walk that stops is better than one that

@@ -138,7 +138,7 @@ internal static unsafe class PltColors
         if (!SceneDb.Objects.Valid(child) || !SceneDb.Objects.Valid(parent)) return;
         int c = child.Index * Layers, p = parent.Index * Layers;
         for (int l = 0; l < Layers; l++) if (SceneDb.ObjPltRow[c + l] != 0) return;
-        Array.Copy(SceneDb.ObjPltRow, p, SceneDb.ObjPltRow, c, Layers);
+        SceneDb.ObjPltRow.AsSpan(p, Layers).CopyTo(SceneDb.ObjPltRow.AsSpan(c, Layers));
         _colorWrites++;
         SceneDb.Objects.Mark(child.Index, Dirty.Material);
     }
@@ -165,7 +165,7 @@ internal static unsafe class PltColors
     internal static void Free(DbId obj)
     {
         if ((uint)obj.Index >= SceneDb.MaxObjects) return;
-        Array.Clear(SceneDb.ObjPltRow, obj.Index * Layers, Layers);
+        SceneDb.ObjPltRow.AsSpan(obj.Index * Layers, Layers).Clear();
     }
 
     internal static ushort Row(DbId obj, int layer)
@@ -211,7 +211,7 @@ internal static unsafe class PltColors
         }
         bool own = (uint)part < (uint)SceneDb.MaxParts && SceneDb.PartPltOwn[part];
         int at = own ? part * Layers : obj.Index * Layers, b = slot * WordsPerRecord;
-        ushort[] r = own ? SceneDb.PartPltRow : SceneDb.ObjPltRow;
+        Col<ushort> r = own ? SceneDb.PartPltRow : SceneDb.ObjPltRow;
         bool changed = false;
         fixed (ushort* pRows = &r[at])
         {
@@ -291,7 +291,7 @@ internal static unsafe class PltColors
         if ((uint)slot >= (uint)Records || _words.Length == 0 || !SceneDb.Objects.Valid(obj)) return null;
         bool own = (uint)part < (uint)SceneDb.MaxParts && SceneDb.PartPltOwn[part];
         int at = own ? part * Layers : obj.Index * Layers, b = slot * WordsPerRecord;
-        ushort[] r = own ? SceneDb.PartPltRow : SceneDb.ObjPltRow;
+        Col<ushort> r = own ? SceneDb.PartPltRow : SceneDb.ObjPltRow;
         for (int k = 0; k < RowWords; k++)
         {
             uint w = r[at + k * 2] | ((uint)r[at + k * 2 + 1] << 16);

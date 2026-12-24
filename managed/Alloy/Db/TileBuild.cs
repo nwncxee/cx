@@ -337,9 +337,9 @@ public static partial class TileBuild
 
                 if (!border)
                 {
-                    Array.Fill(SceneDb.TileLightIds, -1, baseL, SceneDb.TileLightStride);
+                    SceneDb.TileLightIds.AsSpan(baseL, SceneDb.TileLightStride).Fill(-1);
                     RegisterLights(id, obj, plan, place, _lightScratch);
-                    Array.Copy(_lightScratch, 0, SceneDb.TileLightIds, baseL, SceneDb.TileLightStride);
+                    _lightScratch.CopyTo(SceneDb.TileLightIds.AsSpan(baseL, SceneDb.TileLightStride));
                     if (hasM1 || hasM2)
                     {
                         for (int c = 0; c < SceneDb.TileLightCount[t]; c++)
@@ -698,9 +698,9 @@ public static partial class TileBuild
         // @0x570970 deletes every non-trimesh part when its `border` argument is non-zero.
         if (border == 0)
         {
-            Array.Fill(SceneDb.TileLightIds, -1, t * SceneDb.TileLightStride, SceneDb.TileLightStride);
+            SceneDb.TileLightIds.AsSpan(t * SceneDb.TileLightStride, SceneDb.TileLightStride).Fill(-1);
             RegisterLights(id, obj, plan, place, _lightScratch);
-            Array.Copy(_lightScratch, 0, SceneDb.TileLightIds, t * SceneDb.TileLightStride, SceneDb.TileLightStride);
+            _lightScratch.CopyTo(SceneDb.TileLightIds.AsSpan(t * SceneDb.TileLightStride, SceneDb.TileLightStride));
         }
         else SceneDb.TileLightCount[t] = 0;
         // Compose NOW, not at the next transform pass. A tile is static and the engine casts against it in

@@ -183,9 +183,9 @@ public static partial class TileBuild
             };
             RustTailsTileFadeBatchStats stats = RustHost.P19TailsTileFadeTickBatch(
                 in fp, valid.AsSpan(0, validCount),
-                SceneDb.TileBmin, SceneDb.TileBmax, SceneDb.TileFadeBoxN, SceneDb.TileFogged,
-                SceneDb.TileFade, SceneDb.TileFadeAcc, SceneDb.TileReveal,
-                SceneDb.TileFadeBoxLo, SceneDb.TileFadeBoxHi);
+                SceneDb.TileBmin.AsSpan(), SceneDb.TileBmax.AsSpan(), SceneDb.TileFadeBoxN.AsSpan(), SceneDb.TileFogged.AsSpan(),
+                SceneDb.TileFade.AsSpan(), SceneDb.TileFadeAcc.AsSpan(), SceneDb.TileReveal.AsSpan(),
+                SceneDb.TileFadeBoxLo.AsSpan(), SceneDb.TileFadeBoxHi.AsSpan());
             for (int k = 0; k < validCount; k++)
                 Publish(valid[k]);
             RefreshSpanning();

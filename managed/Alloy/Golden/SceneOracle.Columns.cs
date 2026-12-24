@@ -4,11 +4,11 @@ using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -35,8 +35,13 @@ internal sealed class SceneTables : IDisposable
         new("lights", SceneDb.Lights, ["Lit"]),
     ];
 
-    /// <summary>One column: <paramref name="Stride"/> elements a row, <paramref name="Size"/> bytes each (0: a reference).</summary>
-    private sealed record Column(string Name, Array Data, Table Of, int Stride, int Size);
+    /// <summary>One column: <paramref name="Stride"/> elements a row, <paramref name="Size"/> bytes each. A column of
+    /// references is an array and has no <paramref name="Lent"/> memory; its size is 0.</summary>
+    private sealed record Column(string Name, object?[]? Refs, ILentColumn? Lent, Table Of, int Stride, int Size)
+    {
+        internal int Length => Refs?.Length ?? Lent!.Length;
+        internal Type? Element => Lent?.Element;
+    }
 
     /// <summary>What a column held before the check, in its first rows.</summary>
     private readonly List<(Column Col, byte[]? Bytes, object?[]? Refs)> _aside = [];
@@ -58,18 +63,20 @@ internal sealed class SceneTables : IDisposable
     {
         foreach (FieldInfo f in typeof(SceneDb).GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).OrderBy(f => f.Name, StringComparer.Ordinal))
         {
-            if (!f.FieldType.IsArray || f.GetValue(null) is not Array data) continue;
-            if (ReferenceEquals(data, SceneDb.PartPoseClock)) continue;   // the part table's own clock
-            Table? of = Tables.FirstOrDefault(t => t.Prefixes.Any(p => f.Name.StartsWith(p, StringComparison.Ordinal)) && data.Length % t.T.Capacity == 0);
-            if (of == null) { Unclaimed.Add(f.Name); continue; }
-            Type e = f.FieldType.GetElementType()!;
-            _columns.Add(new Column(f.Name, data, of, data.Length / of.T.Capacity, e.IsValueType ? RuntimeHelpers.SizeOf(e.TypeHandle) : 0));
+            if (f.Name == nameof(SceneDb.PartPoseClock)) continue;   // the part table's own clock
+            object? held = f.GetValue(null);
+            (object?[]? refs, ILentColumn? lent) = (held as object?[], held as ILentColumn);
+            if (refs == null && lent == null) { if (held is Array) Unclaimed.Add(f.Name); continue; }
+            int length = refs?.Length ?? lent!.Length;
+            Table? of = Tables.FirstOrDefault(t => t.Prefixes.Any(p => f.Name.StartsWith(p, StringComparison.Ordinal)) && length % t.T.Capacity == 0);
+            if (of == null || length == 0) { Unclaimed.Add(f.Name); continue; }
+            _columns.Add(new Column(f.Name, refs, lent, of, length / of.T.Capacity, lent == null ? 0 : lent.Bytes.Length / length));
         }
         foreach (Column c in _columns)
         {
             if (c.Size == 0)
             {
-                object?[] all = (object?[])c.Data;
+                object?[] all = c.Refs!;
                 int n = Math.Min(all.Length, Window * c.Stride);
                 _aside.Add((c, null, all[..n]));
                 Array.Clear(all, 0, n);
@@ -78,7 +85,7 @@ internal sealed class SceneTables : IDisposable
             Span<byte> head = Head(c);
             _aside.Add((c, head.ToArray(), null));
             // the last row is one no session reaches: it holds what the column was made with
-            Span<byte> made = Bytes(c, c.Data.Length - c.Stride, c.Stride);
+            Span<byte> made = Bytes(c, c.Length - c.Stride, c.Stride);
             byte[] row = made.ToArray();
             for (int at = 0; at < head.Length; at += row.Length) row.CopyTo(head[at..]);
         }
@@ -94,13 +101,12 @@ internal sealed class SceneTables : IDisposable
         foreach (Table t in Tables) t.T.PutBackForCheck(_tables[t.T]);
         foreach ((Column c, byte[]? bytes, object?[]? refs) in _aside)
             if (bytes != null) bytes.CopyTo(Head(c));
-            else refs!.CopyTo((object?[])c.Data, 0);
+            else refs!.CopyTo(c.Refs!, 0);
     }
 
-    private static Span<byte> Head(Column c) => Bytes(c, 0, Math.Min(c.Data.Length, Window * c.Stride));
+    private static Span<byte> Head(Column c) => Bytes(c, 0, Math.Min(c.Length, Window * c.Stride));
 
-    private static Span<byte> Bytes(Column c, int first, int count)
-        => MemoryMarshal.CreateSpan(ref MemoryMarshal.GetArrayDataReference(c.Data), checked(c.Data.Length * c.Size)).Slice(first * c.Size, count * c.Size);
+    private static Span<byte> Bytes(Column c, int first, int count) => c.Lent!.Bytes.Slice(first * c.Size, count * c.Size);
 
     /// <summary>The tables' own books, for the tables that moved since the last call, and how much the input lists file.</summary>
     internal string Books()
@@ -182,12 +188,16 @@ internal sealed class SceneTables : IDisposable
     {
         foreach (Column c in _columns)
         {
-            if (c.Of.T != t || ReferenceEquals(c.Data, SceneDb.SceneIsWorld)) continue;
+            if (c.Of.T != t || c.Name == nameof(SceneDb.SceneIsWorld)) continue;
             Span<byte> raw = c.Size == 0 ? default : Bytes(c, row * c.Stride, c.Stride);
-            if (Floats(c.Data)) foreach (ref float f in MemoryMarshal.Cast<byte, float>(raw)) f = f * 0.5f + 3.25f;
-            else if (c.Data is bool[]) foreach (ref byte b in raw) b ^= 1;
-            else if (c.Data.GetType() == typeof(byte[])) foreach (ref byte b in raw) b++;
-            else if (c.Data is PartMaterial[] m) m[row] = m[row] with { Shininess = 99f, TileFade = 7, Beaming = !m[row].Beaming, RotateTexture = !m[row].RotateTexture };
+            if (Floats(c.Element)) foreach (ref float f in MemoryMarshal.Cast<byte, float>(raw)) f = f * 0.5f + 3.25f;
+            else if (c.Element == typeof(bool)) foreach (ref byte b in raw) b ^= 1;
+            else if (c.Element == typeof(byte)) foreach (ref byte b in raw) b++;
+            else if (c.Element == typeof(PartMaterial))
+            {
+                ref PartMaterial m = ref SceneDb.PartMtl[row];
+                m = m with { Shininess = 99f, TileFade = 7, Beaming = !m.Beaming, RotateTexture = !m.RotateTexture };
+            }
         }
     }
 
@@ -196,9 +206,9 @@ internal sealed class SceneTables : IDisposable
     internal string Holds()
     {
         int high = Math.Min(SceneDb.Parts.High, Window);
-        var held = new (string Name, int[] Column)[] { ("seats", SceneDb.PartSlot), ("recipes", SceneDb.PartRecipe), ("ranges", SceneDb.PartMesh), ("bones", SceneDb.PartBoneBase) };
+        var held = new (string Name, Col<int> Column)[] { ("seats", SceneDb.PartSlot), ("recipes", SceneDb.PartRecipe), ("ranges", SceneDb.PartMesh), ("bones", SceneDb.PartBoneBase) };
         var sb = new StringBuilder();
-        foreach ((string name, int[] col) in held)
+        foreach ((string name, Col<int> col) in held)
         {
             int live = 0, dead = 0;
             for (int p = 1; p < high; p++)
@@ -221,31 +231,35 @@ internal sealed class SceneTables : IDisposable
     private static void Value(Sink to, Column c, int row, int k)
     {
         int at = row * c.Stride + k;
-        switch (c.Data)
+        if (c.Refs != null) { Reference(to, c.Refs[at]); return; }
+        Span<byte> raw = Bytes(c, at, 1);
+        switch (c.Name)
         {
             // what another table owns is recorded by what it says, never by its number
-            case int[] a when ReferenceEquals(a, SceneDb.PartRecipe):
-                to.Text(a[at] < 0 ? "none" : $"{DrawRecipe.Model(a[at])?.Name}/{DrawRecipe.TexName(a[at], 0)}/{DrawRecipe.Cls(a[at])}/{(int)DrawRecipe.Flags(a[at])}");
+            case nameof(SceneDb.PartRecipe):
+                int recipe = SceneDb.PartRecipe[at];
+                to.Text(recipe < 0 ? "none" : $"{DrawRecipe.Model(recipe)?.Name}/{DrawRecipe.TexName(recipe, 0)}/{DrawRecipe.Cls(recipe)}/{(int)DrawRecipe.Flags(recipe)}");
                 break;
-            case int[] a when ReferenceEquals(a, SceneDb.PartMesh): to.Text(a[at] < 0 ? "none" : $"shared by {a.AsSpan(0, Math.Min(c.Of.T.High, Window)).Count(a[at])}"); break;
-            case int[] a when ReferenceEquals(a, SceneDb.PartSlot): to.Text(a[at] < 0 ? "none" : "seated"); break;
-            case int[] a when ReferenceEquals(a, SceneDb.PartBoneBase): to.Text(a[at] < 0 ? "none" : "posed"); break;
-            case int[] a when ReferenceEquals(a, SceneDb.PartTexId): to.Text(a[at] == 0 ? "none" : SceneDb.PartTexName(row, k)); break;
-            case long[] a when ReferenceEquals(a, SceneDb.HitPartTrigger): to.Int(a[at] == 0 ? 0 : 1); break;
-            case nint[] a: to.Int(a[at] == 0 ? 0 : 1); break;
-            case DbId[] a: to.Id(a[at]); break;
-            case PartMaterial[] a: Material(to, a[at]); break;
-            case Unseen.Dim[] a: to.Num(a[at].Amount); to.Int(a[at].In ? 1 : 0); break;
-            case Array when c.Size == 0: Reference(to, ((object?[])c.Data)[at]); break;
+            case nameof(SceneDb.PartMesh):
+                int range = SceneDb.PartMesh[at];
+                to.Text(range < 0 ? "none" : $"shared by {SceneDb.PartMesh.AsSpan(0, Math.Min(c.Of.T.High, Window)).Count(range)}");
+                break;
+            case nameof(SceneDb.PartSlot): to.Text(SceneDb.PartSlot[at] < 0 ? "none" : "seated"); break;
+            case nameof(SceneDb.PartBoneBase): to.Text(SceneDb.PartBoneBase[at] < 0 ? "none" : "posed"); break;
+            case nameof(SceneDb.PartTexId): to.Text(SceneDb.PartTexId[at] == 0 ? "none" : SceneDb.PartTexName(row, k)); break;
+            case nameof(SceneDb.PartMtl): Material(to, SceneDb.PartMtl[at]); break;
+            case nameof(SceneDb.ObjUnseen): to.Num(SceneDb.ObjUnseen[at].Amount); to.Int(SceneDb.ObjUnseen[at].In ? 1 : 0); break;
             default:
-                Span<byte> raw = Bytes(c, at, 1);
-                if (Floats(c.Data)) foreach (float f in MemoryMarshal.Cast<byte, float>(raw)) to.Num(f);
+                if (c.Element == typeof(DbId)) to.Id(MemoryMarshal.Read<DbId>(raw));
+                else if (c.Element == typeof(nint) || c.Name == nameof(SceneDb.HitPartTrigger)) to.Int(MemoryMarshal.Read<long>(raw) == 0 ? 0 : 1);
+                else if (Floats(c.Element)) foreach (float f in MemoryMarshal.Cast<byte, float>(raw)) to.Num(f);
                 else to.Int(raw.Length switch { 1 => raw[0], 2 => MemoryMarshal.Read<short>(raw), 4 => MemoryMarshal.Read<int>(raw), _ => MemoryMarshal.Read<long>(raw) });
                 break;
         }
     }
 
-    private static bool Floats(Array a) => a is float[] or Vector2[] or Vector3[] or Vector4[] or Quaternion[] or Matrix4x4[] or Plane[];
+    private static bool Floats(Type? e) => e == typeof(float) || e == typeof(Vector3) || e == typeof(Vector4)
+                                          || e == typeof(Quaternion) || e == typeof(Matrix4x4) || e == typeof(Plane);
 
     private static void Material(Sink to, in PartMaterial m)
     {

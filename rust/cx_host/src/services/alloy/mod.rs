@@ -9,6 +9,7 @@ pub mod model_compile;
 pub mod owned_textures;
 pub mod photo_saved;
 pub mod renderer;
+pub mod scene;
 pub mod scene_inputs;
 pub mod seam;
 pub mod sims;

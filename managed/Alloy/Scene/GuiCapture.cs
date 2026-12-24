@@ -254,7 +254,7 @@ internal static unsafe class GuiCapture
         public Vector3 LightDir;
         /// <summary>The object's master-palette row per PLT layer, or null when the texture is not a PLT.
         /// <c>Gob::ReplaceTexture</c> carries exactly these to <c>Material::ReplaceTexturePLT</c>.</summary>
-        public ushort[]? PltRows;
+        public Col<ushort> PltRows;
         /// <summary>Where this draw's ten rows start in <see cref="PltRows"/>.</summary>
         public int PltAt;
     }
@@ -290,7 +290,7 @@ internal static unsafe class GuiCapture
         int flags = (p.Tex != 0 ? FlagTex : 0) | (p.AlphaTest ? FlagAlphaTest : 0) | (p.Lit ? FlagLit : 0)
                     | (p.SolidTexel ? FlagSolidTexel : 0) | (p.Lit && p.ServerLight ? FlagServerLight : 0)
                     | (p.Lit && p.EnvMap ? FlagEnvMap : 0) | (p.Lit && p.EnvMap && p.EnvTex != 0 ? FlagEnvTex : 0);
-        if (p.Tex != 0 && p.PltRows != null)
+        if (p.Tex != 0 && p.PltRows.Length != 0)
         {
             for (int k = 0; k < 8; k++) rec.PltRows[k] = p.PltRows[p.PltAt + k];
             rec.PltRow8 = p.PltRows[p.PltAt + 8];
