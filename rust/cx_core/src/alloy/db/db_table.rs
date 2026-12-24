@@ -43,6 +43,8 @@ pub struct DbTable {
     pub mark_at: Vec<i64>,
     pub mark_clock: i64,
     pub takes: i32,
+    /// The last generation a slot is handed out under: [`GEN_MASK`], or less in a test that runs out of them.
+    pub gen_last: u32,
 }
 
 #[cfg(verus_keep_ghost)]
@@ -496,6 +498,7 @@ verus! {
         && t.dirty_list@.len() == t.cap as int
         && t.dirty_n <= t.cap
         && t.mark_at@.len() == t.cap as int
+        && 2 <= t.gen_last <= GEN_MASK
         && !spec_is_live(t.slot_gen@[0])
         && !t.in_free@[0]
         && t.chunk_owner@[0] == 0u32
@@ -625,6 +628,53 @@ verus! {
         && slots_wf(t.cap as int, t.high as int, t.slot_gen@, t.in_free@, t.chunk_owner@, t.range_cap@, t.range_in_use@, t.range_in_bin@)
         && t.live as int == count_live(t.slot_gen@, 1, t.high as int)
         && t.range_held as int == sum_range_held(t.range_cap@, t.range_in_use@, 1, t.high as int)
+    }
+
+    /// A run's slot may change its generation word, and live unless its run is in a bin.
+    pub proof fn lemma_slots_wf_set_gen(
+        cap: int,
+        high: int,
+        slot_gen: Seq<u32>,
+        in_free: Seq<bool>,
+        owner: Seq<u32>,
+        rcap: Seq<u32>,
+        in_use: Seq<bool>,
+        in_bin: Seq<bool>,
+        idx: int,
+        val: u32,
+    )
+        requires
+            slots_wf(cap, high, slot_gen, in_free, owner, rcap, in_use, in_bin),
+            1 <= idx < high,
+            owner[idx] != 0u32,
+            spec_is_live(val) ==> !in_bin[owner[idx] as int],
+        ensures
+            slots_wf(cap, high, slot_gen.update(idx, val), in_free, owner, rcap, in_use, in_bin),
+    {
+        reveal(slots_wf);
+        let new_gen = slot_gen.update(idx, val);
+        assert forall|i: int| high <= i < cap implies
+            !spec_is_live(#[trigger] new_gen[i])
+            && !in_free[i]
+            && owner[i] == 0u32
+            && rcap[i] == 0u32
+            && !in_use[i]
+            && !in_bin[i] by {
+            assert(new_gen[i] == slot_gen[i]);
+        }
+        assert forall|i: int| 1 <= i < high && (#[trigger] owner[i]) == 0u32 implies
+            rcap[i] == 0u32
+            && !in_use[i]
+            && !in_bin[i]
+            && (spec_is_live(new_gen[i]) <==> !in_free[i]) by {
+            assert(new_gen[i] == slot_gen[i]);
+        }
+        assert forall|i: int| 1 <= i < high && (#[trigger] owner[i]) != 0u32 && in_bin[owner[i] as int] implies
+            !spec_is_live(new_gen[i]) by {
+            if i != idx {
+                assert(new_gen[i] == slot_gen[i]);
+            }
+        }
     }
 
     /// Dropping a dead top chunk `[h, old_high)` preserves `slots_wf` for the prefix `1..h`.
@@ -841,29 +891,27 @@ pub fn set_live_nonzero_gen(g: u32) -> u32 {
     r
 }
 
-/// Clear the live bit and advance the 12-bit generation strictly (`1..=4095`, never equal to old).
+/// Clear the live bit and advance the 12-bit generation strictly (`1..=last`, never equal to old).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        2 <= last <= GEN_MASK,
     ensures
         !spec_is_live(r),
-        1u32 <= (r & GEN_MASK) && (r & GEN_MASK) <= 4095u32,
+        1u32 <= (r & GEN_MASK) && (r & GEN_MASK) <= last,
         (r & GEN_MASK) != (g & GEN_MASK),
 ))]
-pub fn bump_dead(g: u32) -> u32 {
+pub fn bump_dead(g: u32, last: u32) -> u32 {
     let low = g & 0xFFFu32;
     #[cfg(verus_keep_ghost)]
     proof! {
         assert(low <= 0xFFFu32) by (bit_vector)
             requires low == (g & 0xFFFu32);
     }
-    let n = (low + 1u32) & 0xFFFu32;
-    let r = if n == 0u32 { 1u32 } else { n };
+    let r = if low >= last { 1u32 } else { low + 1u32 };
     #[cfg(verus_keep_ghost)]
     proof! {
-        assert((r & 0x8000_0000u32) == 0u32
-            && 1u32 <= (r & 0xFFFu32)
-            && (r & 0xFFFu32) <= 4095u32
-            && (r & 0xFFFu32) != (g & 0xFFFu32)) by (bit_vector)
-            requires low == (g & 0xFFFu32), n == (add(low, 1u32) & 0xFFFu32), r == if n == 0u32 { 1u32 } else { n };
+        assert((r & 0x8000_0000u32) == 0u32 && (r & 0xFFFu32) == r) by (bit_vector)
+            requires r <= 0xFFFu32;
     }
     r
 }
@@ -915,6 +963,7 @@ pub fn new_db_table(cap: usize) -> DbTable {
         mark_at: vec![0i64; cap],
         mark_clock: 0,
         takes: 0,
+        gen_last: GEN_MASK,
     };
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -1278,7 +1327,7 @@ impl DbTable {
             lemma_count_live_singleton(self.slot_gen@, i as int);
             assert(self.live >= 1);
         }
-        let ng = bump_dead(self.slot_gen[i]);
+        let ng = bump_dead(self.slot_gen[i], self.gen_last);
         #[cfg(verus_keep_ghost)]
         proof! {
             lemma_count_live_update(self.slot_gen@, 1, self.high as int, i as int, ng);
@@ -1732,17 +1781,11 @@ impl DbTable {
             #[cfg(verus_keep_ghost)]
             proof! {
                 lemma_count_live_update(self.slot_gen@, 1, self.high as int, idx as int, ng);
+                assert(self.chunk_owner@[idx as int] as int == first as int);
+                lemma_slots_wf_set_gen(self.cap as int, self.high as int, self.slot_gen@, self.in_free@, self.chunk_owner@, self.range_cap@, self.range_in_use@, self.range_in_bin@, idx as int, ng);
             }
             self.slot_gen[idx] = ng;
             self.live += 1;
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                assert(slots_wf(self.cap as int, self.high as int, self.slot_gen@, self.in_free@, self.chunk_owner@, self.range_cap@, self.range_in_use@, self.range_in_bin@)) by {
-                    reveal(slots_wf);
-                    assert(self.chunk_owner@[idx as int] as int == first as int);
-                    assert(!self.range_in_bin@[first as int]);
-                }
-            }
             self.mark(idx, DIRTY_CREATED);
             idx += 1;
         }
@@ -1822,20 +1865,15 @@ impl DbTable {
                     assert(self.live >= 1);
                 }
                 self.mark(idx, DIRTY_DESTROYED);
-                let ng = bump_dead(self.slot_gen[idx]);
+                let ng = bump_dead(self.slot_gen[idx], self.gen_last);
                 #[cfg(verus_keep_ghost)]
                 proof! {
                     lemma_count_live_update(self.slot_gen@, 1, self.high as int, idx as int, ng);
+                    assert(self.chunk_owner@[idx as int] as int == first as int);
+                    lemma_slots_wf_set_gen(self.cap as int, self.high as int, self.slot_gen@, self.in_free@, self.chunk_owner@, self.range_cap@, self.range_in_use@, self.range_in_bin@, idx as int, ng);
                 }
                 self.slot_gen[idx] = ng;
                 self.live -= 1;
-                #[cfg(verus_keep_ghost)]
-                proof! {
-                    assert(slots_wf(self.cap as int, self.high as int, self.slot_gen@, self.in_free@, self.chunk_owner@, self.range_cap@, self.range_in_use@, self.range_in_bin@)) by {
-                        reveal(slots_wf);
-                        assert(self.chunk_owner@[idx as int] as int == first as int);
-                    }
-                }
             }
             idx += 1;
         }
@@ -1906,6 +1944,7 @@ impl DbTable {
                     self.dirty_list@ == old(self).dirty_list@,
                     self.dirty_n == old(self).dirty_n,
                     self.mark_at@ == old(self).mark_at@,
+                    self.gen_last == old(self).gen_last,
                     self.chunk_owner@.len() == self.cap as int,
                     forall|x: int| 0 <= x < h as int ==> self.chunk_owner@[x] == old(self).chunk_owner@[x],
                     forall|x: int| h as int <= x < j as int ==> self.chunk_owner@[x] == 0u32,
