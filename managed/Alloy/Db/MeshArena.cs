@@ -82,6 +82,11 @@ public static unsafe partial class MeshArena
     /// <summary>Smaller per-section vertex ceiling for self-checks only, applied on the next <see cref="ResetForCheck"/>.</summary>
     internal static int? VertCapOverrideForCheck { get => _live.VertCapOverride; set => _live.VertCapOverride = value; }
 
+    /// <summary>The same for the element store and for the range table.</summary>
+    internal static int? IdxCapOverrideForCheck { get => _live.IdxCapOverride; set => _live.IdxCapOverride = value; }
+    /// <inheritdoc cref="IdxCapOverrideForCheck"/>
+    internal static int? RangeCapOverrideForCheck { get => _live.RangeCapOverride; set => _live.RangeCapOverride = value; }
+
     private static ExtenderLog? _log;
     private static readonly object _gate = new();
 
@@ -101,7 +106,7 @@ public static unsafe partial class MeshArena
         /// <summary>Bumped ONLY when placements are returned to a virtual block (<see cref="GiveBack"/>) or the arena
         /// resets: retrying a space-refused mesh before this moves cannot fit and would only re-hash.</summary>
         public int ReclaimEpoch = 1;
-        public int? VertCapOverride;
+        public int? VertCapOverride, IdxCapOverride, RangeCapOverride;
     }
 
     private static readonly LiveUsageState _live = new();
@@ -475,7 +480,7 @@ public static unsafe partial class MeshArena
         MeshOpt.OptimizeIndices(i0, mesh.Positions);
         ushort[]? i1 = null, i2 = null;
         int n1 = 0, n2 = 0;
-        bool asyncLod = !SelfCheckGuard.Enabled && i0.Length / 3 >= MeshLod.MinTris && MeshLod.On;
+        bool asyncLod = (_lod.ByHand || !SelfCheckGuard.Enabled) && i0.Length / 3 >= MeshLod.MinTris && MeshLod.On;
         byte g1 = 0, g2 = 0;
         if (!asyncLod)
         {
@@ -786,6 +791,8 @@ public static unsafe partial class MeshArena
         public readonly Queue<LodJob> Pending = new();
         public readonly ConcurrentQueue<LodJob> Done = new();
         public bool Started;
+        /// <summary>A self-check cuts the queued jobs itself (<see cref="CutLodForCheck"/>): no thread starts.</summary>
+        public bool ByHand;
         public int Epoch;
         public int StaticEpoch;
     }
@@ -824,7 +831,7 @@ public static unsafe partial class MeshArena
         var job = new LodJob(id, gen, i0, pos, uv);
         lock (_lod.Gate)
         {
-            if (!_lod.Started)
+            if (!_lod.Started && !_lod.ByHand)
             {
                 _lod.Started = true;
                 int workers = Math.Clamp(Environment.ProcessorCount / 4, 2, 4);
@@ -840,9 +847,7 @@ public static unsafe partial class MeshArena
                                 while (_lod.Pending.Count == 0) Monitor.Wait(_lod.Gate);
                                 j = _lod.Pending.Dequeue();
                             }
-                            CutLods(j.I0, j.Pos, j.Uv, out j.I1, out j.N1, out j.I2, out j.N2);
-                            LeafGains(j.I0, j.Pos, j.I1, j.N1, j.I2, j.N2, out j.G1, out j.G2);
-                            if (j.N1 > 0 || j.N2 > 0) _lod.Done.Enqueue(j);
+                            Cut(j);
                         }
                     })
                     { Name = $"cx-lod-{w}", IsBackground = true }.Start();
@@ -851,6 +856,33 @@ public static unsafe partial class MeshArena
             _lod.Pending.Enqueue(job);
             Monitor.Pulse(_lod.Gate);
         }
+    }
+
+    private static void Cut(LodJob j)
+    {
+        CutLods(j.I0, j.Pos, j.Uv, out j.I1, out j.N1, out j.I2, out j.N2);
+        LeafGains(j.I0, j.Pos, j.I1, j.N1, j.I2, j.N2, out j.G1, out j.G2);
+        if (j.N1 > 0 || j.N2 > 0) _lod.Done.Enqueue(j);
+    }
+
+    /// <summary>From here a mesh's levels wait to be cut by hand, or, with false, are cut as in any self-check.</summary>
+    internal static void LodByHandForCheck(bool on) { lock (_lod.Gate) { _lod.ByHand = on; _lod.Pending.Clear(); } }
+
+    /// <summary>Cuts the <paramref name="at"/>th waiting job on this thread; false when there is none.</summary>
+    internal static bool CutLodForCheck(int at)
+    {
+        LodJob j;
+        lock (_lod.Gate)
+        {
+            var waiting = new List<LodJob>(_lod.Pending);
+            if ((uint)at >= (uint)waiting.Count) return false;
+            j = waiting[at];
+            waiting.RemoveAt(at);
+            _lod.Pending.Clear();
+            foreach (LodJob w in waiting) _lod.Pending.Enqueue(w);
+        }
+        Cut(j);
+        return true;
     }
 
     /// <summary>Installs finished off-thread LOD1/LOD2 index runs under <see cref="_gate"/>.</summary>
@@ -1323,6 +1355,8 @@ public static unsafe partial class MeshArena
     private static int NewRange()
     {
         uint gen;
+        if (_live.RangeCapOverride is int most && cxrs_arena_book_high(_book) > most
+            && cxrs_arena_book_live_count(_book) >= most) return -1;
         int id = cxrs_arena_book_alloc_slot(_book, &gen);
         if (id <= 0) return -1;
         if (id >= _ranges.Length)
@@ -1442,7 +1476,7 @@ public static unsafe partial class MeshArena
             System.Threading.Volatile.Write(ref _offer.UnofferedCount, 0);
             DestroyBlocks();
             _sect = NewSections();
-            _idx = new ElementState { Cap = MaxIndices };
+            _idx = new ElementState { Cap = _live.IdxCapOverride ?? MaxIndices };
             _live.Indices = 0;
             Array.Clear(_live.Verts);
             _acquired = _freed = _refused = _heldPastEviction = 0;

@@ -11,7 +11,7 @@ public static unsafe partial class MeshArena
     /// CPU mirrors span by dirty span. Replaced whole when the device is.</summary>
     private sealed class VkArenaState
     {
-        public VkBackend? Dev;
+        public Device? Dev;
         public readonly BufferId[] Vbo = new BufferId[Formats];
         /// <summary>Vertices each buffer has room for, and whether it has been filled at least once -- which
         /// is the section's residency gate.</summary>
@@ -32,10 +32,10 @@ public static unsafe partial class MeshArena
 
     /// <summary>A buffer of <paramref name="bytes"/> to replace <paramref name="old"/>, or null with <paramref name="old"/>
     /// kept drawing: a refused grow says its MiB once and waits a period, so the meshes past the old end read zeros.</summary>
-    private static BufferId Grow(VkBackend vk, VkArenaState v, BufferId old, long bytes, BufferUse use, string label)
+    private static BufferId Grow(Device vk, VkArenaState v, BufferId old, long bytes, BufferUse use, string label)
     {
         if (!old.IsNull && vk.Frame < v.GrowAt) return default;
-        BufferId made = vk.CreateBuffer(new BufferDesc(bytes, use, MemoryKind.Device, label));
+        BufferId made = vk.Create(bytes, use, label);
         if (made.IsNull)
         {
             v.GrowAt = vk.Frame + VkBackend.MoveBackPeriod;
@@ -95,19 +95,17 @@ public static unsafe partial class MeshArena
     /// frames in flight). Inside <see cref="Pump"/>, under the lock.</summary>
     private static void PumpVk()
     {
-        // never makes the device: a pump at boot runs before anything can name the GPU the device is picked by
-        if (!Renderer.OnVulkan || AlloyDevice.VulkanMade is not VkBackend vk) return;
-        PumpVk(vk);
+        if (Drawing() is { } vk) PumpVk(vk);
     }
 
     /// <summary>A golden's pump onto its own device <paramref name="vk"/>, under the lock as the frame's is.</summary>
-    internal static void VkPumpForCheck(VkBackend vk) { lock (_gate) PumpVk(vk); }
+    internal static void VkPumpForCheck(VkBackend vk) { lock (_gate) PumpVk(DeviceOf(vk)); }
 
     /// <summary>A golden is done with its device: the arena holds no buffer of it.</summary>
     internal static void VkForgetForCheck() { lock (_gate) VkForget(); }
 
     /// <summary>Send complete records to the existing linear buffer, splitting only at host page boundaries.</summary>
-    private static bool UploadPages<T>(VkBackend vk, BufferId buffer, MirrorPages<T> mirror, int first, int count, int stride)
+    private static bool UploadPages<T>(Device vk, BufferId buffer, MirrorPages<T> mirror, int first, int count, int stride)
         where T : unmanaged
     {
         int left = count * stride;
@@ -122,7 +120,7 @@ public static unsafe partial class MeshArena
     }
 
     /// <summary><see cref="PumpVk()"/> onto <paramref name="vk"/>.</summary>
-    private static void PumpVk(VkBackend vk)
+    private static void PumpVk(Device vk)
     {
         if (_vk.Dev != vk)
         {
@@ -202,7 +200,7 @@ public static unsafe partial class MeshArena
     /// object frees on. -1 when nothing can be drawing those bytes: no Vulkan device, or not the one the
     /// arena's buffers live on, so nothing of the arena has been recorded against it.</summary>
     private static long VkFlightStamp()
-        => Renderer.OnVulkan && AlloyDevice.VulkanMade is VkBackend vk && _vk.Dev == vk ? vk.FreeStamp : -1;
+        => Drawing() is { } vk && _vk.Dev == vk ? vk.FreeStamp : -1;
 
     /// <summary><see cref="OnFlightPassed"/>, made once: an ask allocates no delegate.</summary>
     private static readonly Action<int, bool> FlightPassed = OnFlightPassed;
@@ -211,13 +209,13 @@ public static unsafe partial class MeshArena
     /// A stamp is only ever taken off that device (<see cref="VkFlightStamp"/>).</summary>
     private static void VkAskPassed(long stamp, int gen)
     {
-        if (_vk.Dev is VkBackend vk) vk.WhenPassed(stamp, FlightPassed, gen);
+        if (_vk.Dev is { } vk) vk.WhenPassed(stamp, FlightPassed, gen);
     }
 
     /// <summary>Finish in-flight GPU work on the arena's device so parked virtual placements return immediately
     /// at an area or module transition. Must be called outside <see cref="_gate"/>.</summary>
     private static bool VkFinishInFlight()
-        => Renderer.OnVulkan && AlloyDevice.VulkanMade is VkBackend vk && _vk.Dev == vk && vk.FinishInFlight();
+        => Drawing() is { } vk && _vk.Dev == vk && vk.FinishInFlight();
 
     /// <summary>The device is gone: drop every buffer id with it, so no reader short-circuits on a name that
     /// died and nothing is destroyed through a dead device. Under <see cref="_gate"/>.</summary>
