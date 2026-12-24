@@ -603,6 +603,7 @@ internal static unsafe partial class LightmapBake
         Repack();
         if (_areaEdge && _vkb.Layers > 0) _vkb.AreaEdgeHeldMib = (long)_vkb.Layers * PageMiB;
         if (_vkb.Layers > 0) VkFreePages();
+        _vkb.PoolWaits = false;   // the next area asks for its own pages at once, whatever the last one was refused
         _landed = _landedHits = _refused = _pastCap = _bakeSkips = _uncached = 0; _pageMs = 0; _pageMsN = 0;
         _logLeft = LogCap; _knownLogged = false; _keyReported = false; _keyHave = false; _keyKey = 0;
         // CX-56: _loadArmed is deliberately untouched -- it says the CURRENT area's lights are all spawned,
