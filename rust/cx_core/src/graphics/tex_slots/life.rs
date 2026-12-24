@@ -187,6 +187,7 @@ impl TexSlots {
         self.lent.name[i].set(0);
         self.lent.urgent[i].set(0);
         self.end_busy(i);
+        self.take_inbox();
         self.book.deps.take(i, |_| {});
         self.book.names[i].clear();
         self.forget_content(i);

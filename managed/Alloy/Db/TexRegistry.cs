@@ -509,8 +509,8 @@ internal static unsafe partial class TexRegistry
         _h->Inbox = n + 1;
     }
 
-    /// <summary>Parts <see cref="AddDependent"/> leaves for Rust before it has to call: every other call takes them first, so
-    /// a part is listed under the state its slot had when it asked.</summary>
+    /// <summary>Parts <see cref="AddDependent"/> leaves for Rust before it has to call: whatever ends a slot's list takes them
+    /// first, so a part is listed under the tenant it asked for.</summary>
     private const int InboxParts = 1024;
 
     /// <summary>Says once that parts were lost to a full pool.</summary>

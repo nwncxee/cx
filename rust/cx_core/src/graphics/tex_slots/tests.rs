@@ -397,6 +397,60 @@ fn a_full_table_lets_a_second_idle_texture_go_when_the_first_was_worn() {
 }
 
 #[test]
+fn only_what_ends_a_list_takes_the_parts_left_for_it() {
+    let mut t = TexSlots::new();
+    let (a, b) = (take(&mut t, "a"), take(&mut t, "b"));
+    let leave = |t: &TexSlots, id: u32, part: u32| {
+        t.lent().inbox[0].set(id);
+        t.lent().inbox[1].set(part);
+        t.lent().head.inbox.set(1);
+    };
+    let left = |t: &TexSlots| t.lent().head.inbox.get();
+    leave(&t, a, 5);
+    // The short calls, the two of a decode worker's among them, which may not read the inbox.
+    let (i, plain, mut at) = (slot_of(a), Sampler(0), 1);
+    t.located(i, 0, false);
+    t.set_pend(i, PEND_NONE);
+    t.txi_words(i, 7, plain);
+    t.txi_material(i, 0, false);
+    t.wants(a, 0);
+    t.worker_txi(a, 0, WorkerTxi { which: 0, sampler: plain, blend: 0, decal: false }, None);
+    t.set_mean(a, 0, None);
+    t.retry_failed(a, 0);
+    t.promote(a, 0);
+    t.urgent_done(i);
+    t.wait_busy(a, 0, false, 0);
+    t.busy_waiting();
+    t.next_busy(&mut at, 0);
+    t.end_busy(i);
+    t.request_sampler(a, 1, plain);
+    t.wish_again(i, 0);
+    t.take_copy(i, 1, 2, 3, 4);
+    t.arrive(b, 0, 10, 11, false, false);
+    t.arrive_now(b, 0, 10, 11, plain);
+    t.drop_handle(slot_of(b));
+    t.detach(slot_of(b));
+    t.take_coverage(&mut [0; 4]);
+    t.take_stream(&mut [0; 4]);
+    t.take_dying(&mut [0; 4]);
+    t.next_grave();
+    assert_eq!(left(&t), 1, "a short call took the inbox");
+
+    let mut told = Vec::new();
+    t.land(a, &image(10), &mut |p| {
+        told.push(p);
+        true
+    });
+    assert_eq!((told, left(&t)), (alloc::vec![5], 0));
+    let c = take(&mut t, "c");
+    leave(&t, c, 6);
+    t.retire(slot_of(c));
+    assert_eq!(left(&t), 0);
+    let d = take(&mut t, "d");
+    assert_eq!((slot_of(d), t.waits_for(slot_of(d)).count()), (slot_of(c), 0), "the next tenant has the last one's parts");
+}
+
+#[test]
 fn a_casters_mask_is_told_of_each_time_it_changes() {
     let mut t = TexSlots::new();
     let a = take(&mut t, "a");

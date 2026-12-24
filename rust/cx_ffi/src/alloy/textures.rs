@@ -11,7 +11,7 @@ use cx_core::graphics::tex_slots::shared::{Head, SharedView};
 use cx_core::graphics::tex_slots::{
     Acquired, BusyDue, FlipbookGrid, FlipbookStep, Image, Place, RippleDue, Sampler, SamplerWish, SetAside, WorkerTxi,
 };
-use cx_host::services::alloy::textures::{mark_part, slots, slots_beside};
+use cx_host::services::alloy::textures::{mark_part, slots};
 
 /// `len` elements at `at`, or none.
 pub(super) unsafe fn of<'a, T>(at: *const T, len: i32) -> &'a [T] {
@@ -196,8 +196,8 @@ exports! {
     fn cxrs_slots_next_grave(t) -> u32 { t.next_grave().unwrap_or(0) }
     fn cxrs_slots_take_dying(t, out: *mut u64, cap: i32) -> i32 { t.take_dying(room(out, cap)) as i32 }
 
-    /// Takes the parts C# left in the inbox, as every call here does first.
-    fn cxrs_slots_take_inbox(_t) {}
+    /// Takes the parts C# left in the inbox, as whatever ends a slot's list does first.
+    fn cxrs_slots_take_inbox(t) { t.take_inbox(); }
 
     /// Retires idle textures until what is held fits.
     fn cxrs_slots_trim(t, bytes: i64) { t.trim(bytes); }
@@ -259,10 +259,8 @@ exports! {
             kind: p.kind,
         }))
     }
-}
 
-exports! {
-    slots_beside;
+    // ---- a decode worker's ----
 
     /// Does the slot still want this image?
     fn cxrs_slots_wants(t, id: u32, revision: u32) -> i32 { i32::from(t.wants(id, revision)) }

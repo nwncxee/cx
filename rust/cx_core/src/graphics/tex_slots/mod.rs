@@ -160,7 +160,8 @@ impl TexSlots {
         if t.state[i] == STATE_RESIDENT && t.refs[i] > 0 && !t.preview[i] { self.lent.name[i].get() } else { 0 }
     }
 
-    pub fn waits_for(&self, i: usize) -> impl Iterator<Item = u32> + '_ {
+    pub fn waits_for(&mut self, i: usize) -> impl Iterator<Item = u32> + '_ {
+        self.take_inbox();
         self.book.deps.of(i)
     }
 
@@ -223,8 +224,9 @@ impl TexSlots {
 
     // ---- the parts that wait ----
 
-    /// Takes the parts the game thread left since the last call. Each of that thread's calls comes through here first, so a
-    /// part is listed under the state its slot had when the part was left. No other thread's may: the inbox has no lock.
+    /// Takes the parts the game thread left. Whatever ends a list comes through here first, so a part is told of its own
+    /// slot's tenant. No other call does: a full inbox costs tens of microseconds and a set that grows milliseconds, and a
+    /// decode worker would wait that long for the slots. Only the game thread's calls may, since the inbox has no lock.
     pub fn take_inbox(&mut self) {
         let n = self.head().inbox.get().clamp(0, INBOX as i32) as usize;
         for k in 0..n {
@@ -241,6 +243,7 @@ impl TexSlots {
 
     /// Tells every part that waits for slot `i` and ends the list.
     pub fn tell(&mut self, i: usize, mark: MarkPart<'_>) {
+        self.take_inbox();
         let marks = &self.lent.head.counts.marks;
         self.book.deps.take(i, |p| {
             if mark(p) {

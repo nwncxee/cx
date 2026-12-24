@@ -48,15 +48,8 @@ pub fn lent() -> &'static Shared {
     unsafe { &*state().lent }
 }
 
-/// The registry's slots, for one call of the game thread's, which left the parts in the inbox.
+/// The registry's slots, for one call. A decode worker's may not end a slot's list: the inbox is the game thread's to read.
 pub fn slots() -> OsMutexGuard<'static, TexSlots> {
-    let mut slots = slots_beside();
-    slots.take_inbox();
-    slots
-}
-
-/// As [`slots`], for a decode worker: the inbox is not its to read.
-pub fn slots_beside() -> OsMutexGuard<'static, TexSlots> {
     state().slots.lock()
 }
 
@@ -105,8 +98,8 @@ mod tests {
                     let path = [id as u16; 5];
                     let file = Place { kind: 2, res_type: 3, table: id, offset: 0, stored: 1, plain: 1, path: &path, stamp: 0 };
                     let txi = WorkerTxi { which: 7, sampler: Sampler(3), blend: 2, decal: true };
-                    if slots_beside().wants(id, revision) {
-                        let got = slots_beside().worker_txi(id, revision, txi, Some(file));
+                    if slots().wants(id, revision) {
+                        let got = slots().worker_txi(id, revision, txi, Some(file));
                         assert!(matches!(got, None | Some(Sampler(3))));
                         taken += u32::from(got.is_some());
                     }

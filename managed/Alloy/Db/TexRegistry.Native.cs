@@ -108,8 +108,8 @@ internal static unsafe partial class TexRegistry
         public byte Kind;
     }
 
-    // Every call below locks the slots for itself and may wait for a decode worker's, so the GC runs beside it. None calls back.
-    // All are the game thread's but the two that say so.
+    // Every call below locks the slots for itself and may wait for a decode worker's, so none holds the GC off, however short it is.
+    // None calls back. All are the game thread's but the two that say so.
     [DllImport("cxrs")] private static extern int cxrs_slots_view(SlotsView* view, int viewBytes, int headBytes);
     [DllImport("cxrs")] private static extern void cxrs_slots_acquire(char* name, int len, int cell, TexKind kind, int cuts, long nowMs, SlotAcquired* o);
     [DllImport("cxrs")] private static extern int cxrs_slots_forget(char* name, int len, int cell);
