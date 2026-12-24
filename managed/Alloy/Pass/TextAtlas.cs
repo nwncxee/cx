@@ -41,8 +41,8 @@ internal static partial class TextAtlas
             TextFontBake.PendingAtlas p = pending[i];
             if (p.Resref != null)
             {
-                if (!_tex.TryGetValue(p.Resref, out TexId id))
-                    _tex[p.Resref] = id = TexRegistry.Acquire(p.Resref);
+                TexId id = TexRegistry.AcquireOnce(_tex, p.Resref);
+                if (id.IsNull) continue;   // the texture table is full: no load to give up on yet
                 if (!TexRegistry.Resident(id)) TexRegistry.EnsureResidentSync(id);
                 if (!TexRegistry.TryResident(id, out uint h, out _))
                 {

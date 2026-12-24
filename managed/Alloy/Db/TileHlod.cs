@@ -547,6 +547,8 @@ internal static partial class TileHlod
 
         if ((uint)part >= SceneDb.MaxParts || !SceneDb.Parts.LiveAt(part)) return false;
         if ((uint)recipe >= DrawRecipe.Max || !DrawRecipe.Held(recipe)) return false;
+        // two different maps the full table refused are one null id, and so would be one material
+        if (DrawRecipe.AwaitsTexture(recipe)) return false;
         // a proxy is a simplified copy, and simplified ground rises over the road sheet lying on it
         if (AlloyRenderer.DbDecalGround(slot)) return false;
 

@@ -88,14 +88,12 @@ internal static unsafe partial class FrameSnapshot
     internal static int OwnNoise()
     {
         if (HeldInputs.S.Noise != 0) return HeldInputs.S.Noise;
-        if (!_ownNoiseAsked) { _ownNoiseAsked = true; _ownNoise = Db.TexRegistry.Acquire(NoiseResref); }
+        Db.TexRegistry.AcquireOnce(ref _ownNoise, NoiseResref);
         return Db.TexRegistry.TryResident(_ownNoise, out uint name, out _) ? (int)name : 0;
     }
 
     /// <inheritdoc cref="OwnNoise"/>
     private static Db.TexId _ownNoise;
-    /// <inheritdoc cref="OwnNoise"/>
-    private static bool _ownNoiseAsked;
     internal static string Describe()
         => $"water {(On ? "on" : "off")} ({(FluidWater.Active ? "fluid" : "vanilla fswater")})  noise {NoiseStanding} on unit {NoiseUnit}";
 

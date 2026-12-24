@@ -271,7 +271,7 @@ internal static unsafe partial class Weather
         }
 
         // Priority 2: gui_lightning (or overridden pnl_lightning bitmap) mean color — honours per-area SetTextureOverride!
-        c.PanelTexPending = false;
+        c.PanelTexPending = c.PanelTexId.IsNull && c.PanelTexName.Length != 0;   // a full texture table: ask again
         if (!c.PanelTexId.IsNull)
         {
             if (TexRegistry.TryMean(c.PanelTexId, out Vector3 panelMean))
@@ -303,7 +303,7 @@ internal static unsafe partial class Weather
         }
 
         // Priority 5: ModelLightning emitter texture mean color (if custom emitter uses a colored texture)
-        c.EmitterTexPending = false;
+        c.EmitterTexPending = c.EmitterTexId.IsNull && c.EmitterTexName.Length != 0;
         if (!c.EmitterTexId.IsNull)
         {
             if (TexRegistry.TryMean(c.EmitterTexId, out Vector3 emMean))

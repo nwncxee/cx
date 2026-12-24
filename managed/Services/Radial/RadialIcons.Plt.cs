@@ -46,7 +46,7 @@ internal static partial class RadialIconsPlt
                 return 0;
             }
             id = TexRegistry.Acquire(resref, TexKind.Plt);
-            if (id.IsNull) { absent = true; return 0; }
+            if (id.IsNull) { absent = false; return 0; }   // the texture table is full: asked again next frame
             _byResref[resref] = id;
         }
         if (TexRegistry.TryResident(id, out uint name, out _)) { absent = false; return name; }

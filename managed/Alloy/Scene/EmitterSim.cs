@@ -1921,14 +1921,20 @@ internal static unsafe partial class EmitterSim
     private static uint TexOf(ref Slot slot, int part)
     {
         if (slot.Tex != 0) return slot.Tex;
-        if ((uint)part >= (uint)SceneDb.PartModel.Length) return 0;
-        ModelDef? m = SceneDb.PartModel[part];
-        int n = SceneDb.PartNode[part];
-        string? name = m != null && (uint)n < (uint)m.Nodes.Length ? m.Nodes[n].Emitter?.Texture : null;
+        string? name = TexNamed(part);
         if (string.IsNullOrEmpty(name)) return 0;
         TexId id = TexRegistry.Acquire(name);
         slot.Tex = id.Value;
         return slot.Tex;
+    }
+
+    /// <summary>The texture the emitter of <paramref name="part"/> names, or null.</summary>
+    private static string? TexNamed(int part)
+    {
+        if ((uint)part >= (uint)SceneDb.PartModel.Length) return null;
+        ModelDef? m = SceneDb.PartModel[part];
+        int n = SceneDb.PartNode[part];
+        return m != null && (uint)n < (uint)m.Nodes.Length ? m.Nodes[n].Emitter?.Texture : null;
     }
 
     /// <summary>The GL name this slot's emitter draws with, or 0 -- the pass declines an emitter whose texture

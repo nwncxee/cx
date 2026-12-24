@@ -256,25 +256,6 @@ internal static unsafe class TexScan
         ApplyStats(in stats, ref r);
     }
 
-    /// <summary>The mean colour alone of a decoded raster (1, 3 or 4 bytes per texel), 0..1 in the image's
-    /// own encoding -- the value <see cref="Result.Mean"/> carries, for a texture the registry decoded.</summary>
-    internal static bool MeanOfRaster(byte* px, int w, int h, int bpp, out Vector3 mean)
-    {
-        Result r = default;
-        ScanRaw(new ReadOnlySpan<byte>(px, w * h * bpp), (long)w * bpp, bpp, 0, 0, w, h, 0, ref r);
-        mean = r.Mean;
-        return r.MeanOk;
-    }
-
-    /// <summary>...and of a BC1/BC3 top level, from the block endpoints as <see cref="ScanDxt"/> takes it.</summary>
-    internal static bool MeanOfDxt(byte* data, int w, int h, bool dxt5, out Vector3 mean)
-    {
-        Result r = default;
-        ScanDxt(DxtTop(data, 0, w, h, dxt5), w, h, dxt5, 0, ref r);
-        mean = r.Mean;
-        return r.MeanOk;
-    }
-
     /// <summary>Box-filter mip chain in place, colour alpha-weighted: level i+1 written from level i.
     /// <paramref name="off"/> and the sizes are the chain the caller laid out with <see cref="Chain"/>.</summary>
     internal static void BuildMips(byte* px, int levels, int* lw, int* lh, long* off)

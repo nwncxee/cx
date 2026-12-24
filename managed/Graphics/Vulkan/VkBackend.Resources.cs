@@ -67,7 +67,8 @@ internal sealed unsafe partial class VkBackend
     internal BufferId CreateReadback(long want, long least, string label, out long bytes)
     {
         bytes = 0;
-        if (!OnThread("CreateReadback") || Fake != null) return default;
+        if (!OnThread("CreateReadback")) return default;
+        if (Fake != null) return default;
         byte[] l = Bytes(label);
         long got = 0;
         uint id;
@@ -75,10 +76,6 @@ internal sealed unsafe partial class VkBackend
         bytes = got;
         return new BufferId(id);
     }
-
-    /// <summary>Rows of <paramref name="rowBytes"/> the next piece of a readback takes of an image level's
-    /// <paramref name="rowsLeft"/>, with <paramref name="room"/> bytes left in the buffer.</summary>
-    internal static int ReadbackRows(long rowBytes, int rowsLeft, long room) => cxrs_vk_buf_readback_rows(rowBytes, rowsLeft, room);
 
     public ImageId CreateImage(in ImageDesc d)
     {
@@ -145,15 +142,17 @@ internal sealed unsafe partial class VkBackend
     {
         if (!OnThread("CreateSampler")) return default;
         if (Fake != null) return new SamplerId(Fake.Make(FakeName(in d)));
-        var f = new SamplerDescFfi
-        {
-            Min = (byte)d.Min, Mag = (byte)d.Mag, Mip = (byte)d.Mip, Wrap = (byte)d.Wrap,
-            Compare = d.Compare is CompareOp c ? (byte)c : SamplerUnset,
-            WrapT = d.WrapT is Wrap t ? (byte)t : SamplerUnset,
-            Aniso = d.Aniso, LodBias = d.LodBias,
-        };
+        SamplerDescFfi f = Ffi(in d);
         return new SamplerId(cxrs_vk_smp_create(_dev, &f));
     }
+
+    internal static SamplerDescFfi Ffi(in SamplerDesc d) => new()
+    {
+        Min = (byte)d.Min, Mag = (byte)d.Mag, Mip = (byte)d.Mip, Wrap = (byte)d.Wrap,
+        Compare = d.Compare is CompareOp c ? (byte)c : SamplerUnset,
+        WrapT = d.WrapT is Wrap t ? (byte)t : SamplerUnset,
+        Aniso = d.Aniso, LodBias = d.LodBias,
+    };
 
     /// <summary>A shader from GLSL: translated, compiled by shaderc (the cache first), and made a module.</summary>
     public ShaderId CreateShader(in ShaderDesc d)
@@ -293,14 +292,6 @@ internal sealed unsafe partial class VkBackend
     public void Destroy(ShaderId s) { if (!s.IsNull && Fake == null && OnThread("Destroy")) cxrs_vk_shd_destroy(_dev, s.Value); }
     public void Destroy(PipelineId p) { if (!p.IsNull && Fake == null && OnThread("Destroy")) cxrs_vk_pipe_destroy(_dev, p.Value); }
 
-    /// <summary>Free <paramref name="i"/> and its bindless seat <paramref name="h"/> now, not after the frames in
-    /// flight: for an image the GPU has never been handed.</summary>
-    internal void DestroyNow(ImageId i, BindlessHandle h)
-    {
-        if (i.IsNull || !OnThread("DestroyNow")) return;
-        cxrs_vk_img_destroy_now(_dev, i.Value, h.Value);
-    }
-
     /// <summary>Copy <paramref name="bytes"/> -- one mip of one layer, tightly packed -- into the image.</summary>
     internal bool Upload(ImageId i, int mip, int layer, ReadOnlySpan<byte> bytes)
     {
@@ -325,13 +316,19 @@ internal sealed unsafe partial class VkBackend
             return Ok(cxrs_vk_img_upload_region(_dev, i.Value, layer, x, y, w, h, rowTexels, p, (nuint)bytes.Length));
     }
 
-    internal void GenerateMips(ImageId i) { if (OnThread("GenerateMips")) cxrs_vk_img_generate_mips(_dev, i.Value); }
+    internal void GenerateMips(ImageId i)
+    {
+        if (OnThread("GenerateMips")) cxrs_vk_img_generate_mips(_dev, i.Value);
+    }
 
     /// <summary>A bindless seat for <paramref name="i"/> sampled through <paramref name="s"/>; null when refused.</summary>
     internal BindlessHandle Bindless(ImageId i, SamplerId s)
         => OnThread("Bindless") ? new BindlessHandle(cxrs_vk_img_bindless(_dev, i.Value, s.Value)) : default;
 
-    internal void Unbind(BindlessHandle h) { if (h.Value != 0 && OnThread("Unbind")) cxrs_vk_img_unbind(_dev, h.Value); }
+    internal void Unbind(BindlessHandle h)
+    {
+        if (h.Value != 0 && OnThread("Unbind")) cxrs_vk_img_unbind(_dev, h.Value);
+    }
 
     /// <summary>Bytes one mip of one layer holds tightly packed: block rows for a compressed format.</summary>
     internal static long LevelBytes(in ImageDesc d, int mip)

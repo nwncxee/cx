@@ -594,6 +594,8 @@ public sealed unsafe partial class AlloyRenderer
         if (tileStatic) StaticDbSetGen++;
     }
 
+    internal static int TexKeyOf(uint tex) => tex == 0 ? 0 : (int)((tex * 2654435761u >> 8) % (MaxMats - 1)) + 1;
+
     /// <summary>Everything about a draw that does not change while this part holds this slot.</summary>
     private static void DbWriteColumns(int i, int part, int recipe)
     {
@@ -616,7 +618,7 @@ public sealed unsafe partial class AlloyRenderer
         // R1-18: the batch sort's texture digit. The recipe's diffuse TexId folded into the key space, so
         // parts sharing a texture sort contiguous exactly as the engine path's interned CAurTexture* did.
         uint tex0 = DrawRecipe.Tex(recipe, 0).Value;
-        _oTexKey[i] = tex0 == 0 ? 0 : (int)((tex0 * 2654435761u >> 8) % (MaxMats - 1)) + 1;
+        _oTexKey[i] = TexKeyOf(tex0);
         DbWriteTexRot(i, o, recipe, rf);
         // Every DB part is matrix-class: its world matrix is composed, never baked into its vertices. The
         // arena holds MODEL-space geometry (that is what makes one range serve every instance), which is
@@ -840,6 +842,26 @@ public sealed unsafe partial class AlloyRenderer
         _dbReclassSlots += moved;
         if (moved > 0) DbSetGen++;   // order-only rebuild: slot membership and world boxes did not move
         if (castListDirty) { CasterGen++; CasterPass.ListChanged(); }
+    }
+
+    /// <summary>Recipe <paramref name="r"/> was given textures it had been refused (<see cref="DrawRecipe.AwaitsTexture"/>):
+    /// the parts seated on it, and no other, resolve theirs again in this frame's fold.</summary>
+    internal static void DbTexturesGiven(int r)
+    {
+        RecipeSlotListState rs = _recSlots;
+        for (int i = rs.Head[r]; i >= 0; i = rs.Next[i]) SceneDb.TouchPart(_oDbPart[i], Dirty.Texture);
+    }
+
+    /// <summary>...and <paramref name="diffuse"/> among them: those parts sort by it, and the shadows cut by its alpha are
+    /// baked again, now if it is here already and else when it lands.</summary>
+    internal static void DbDiffuseGiven(int r, TexId diffuse)
+    {
+        RecipeSlotListState rs = _recSlots;
+        if (rs.Head[r] < 0) return;
+        for (int i = rs.Head[r]; i >= 0; i = rs.Next[i]) _oTexKey[i] = TexKeyOf(diffuse.Value);
+        DbSetGen++;
+        if (TexRegistry.Resident(diffuse)) CasterPass.NotifyStreamMask(diffuse);
+        else TexRegistry.WatchStreamMask(diffuse, anyArrival: true);
     }
 
     /// <summary>Targeted <see cref="DbReclassified()"/> for PLT palette/colour writes: visits only seated slots

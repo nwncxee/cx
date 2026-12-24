@@ -132,51 +132,6 @@ internal struct RustSaLineRingSlotPlan
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustSaTxiCycleParse
-{
-    public int NumX;
-    public int NumY;
-    public float Fps;
-    public byte Blend;
-    public byte Decal;
-    public byte Cycle;
-    public byte Data;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSaCycleStepResult
-{
-    public float NextAcc;
-    public int NextFrame;
-    public byte Stepped;
-    private byte _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSaArturoTxiParse
-{
-    public int GridW;
-    public int GridH;
-    public int Distort;
-    public int Angle;
-    public float Amplitude;
-    public float Speed;
-    public byte On;
-    private byte _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSaArturoStepResult
-{
-    public float NextAcc;
-    public float NextPhase;
-    public int NextSub;
-    public byte DoWave;
-    public byte DoWarp;
-    private byte _p0, _p1;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustSaTexScanCellBounds
 {
     public int Cw;
@@ -449,28 +404,6 @@ public static unsafe partial class RustHost
         nuint next, nuint curCap, nuint srcLen, RustSaLineRingSlotPlan* outRes);
 
     // ---- 2. Assets Tables: TexRegistry / TexScan / TexStream / ResLocate / Feeds ----
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_seam_assets_arturo_clamp_grid(int n);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_arturo_is_pow2(int n);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_txi_cycle_step(
-        float acc, float dt, float fps, int frame, int numX, int numY, RustSaCycleStepResult* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_arturo_step_clock(
-        float acc, float dt, int sub, float phase, float speed, RustSaArturoStepResult* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_txi_parse_cycle(
-        byte* txi, nuint len, RustSaTxiCycleParse* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_txi_parse_arturo(
-        byte* txi, nuint len, RustSaArturoTxiParse* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_tex_scan_cell_bounds(
@@ -831,50 +764,6 @@ public static unsafe partial class RustHost
     }
 
     // ---- Assets Tables Wrappers ----
-
-    internal static int P18SaArturoClampGrid(int n) => cxrs_p18_seam_assets_arturo_clamp_grid(n);
-
-    internal static bool P18SaArturoIsPow2(int n) => cxrs_p18_seam_assets_arturo_is_pow2(n) != 0;
-
-    internal static bool P18SaTxiCycleStep(
-        float acc, float dt, float fps, int frame, int numX, int numY, out RustSaCycleStepResult res)
-    {
-        RustSaCycleStepResult local = default;
-        bool ok = cxrs_p18_seam_assets_txi_cycle_step(acc, dt, fps, frame, numX, numY, &local) != 0;
-        res = local;
-        return ok;
-    }
-
-    internal static bool P18SaArturoStepClock(
-        float acc, float dt, int sub, float phase, float speed, out RustSaArturoStepResult res)
-    {
-        RustSaArturoStepResult local = default;
-        bool ok = cxrs_p18_seam_assets_arturo_step_clock(acc, dt, sub, phase, speed, &local) != 0;
-        res = local;
-        return ok;
-    }
-
-    internal static bool P18SaTxiParseCycle(ReadOnlySpan<byte> txi, out RustSaTxiCycleParse res)
-    {
-        RustSaTxiCycleParse local = default;
-        fixed (byte* p = txi)
-        {
-            bool ok = cxrs_p18_seam_assets_txi_parse_cycle(p, (nuint)txi.Length, &local) != 0;
-            res = local;
-            return ok;
-        }
-    }
-
-    internal static bool P18SaTxiParseArturo(ReadOnlySpan<byte> txi, out RustSaArturoTxiParse res)
-    {
-        RustSaArturoTxiParse local = default;
-        fixed (byte* p = txi)
-        {
-            bool ok = cxrs_p18_seam_assets_txi_parse_arturo(p, (nuint)txi.Length, &local) != 0;
-            res = local;
-            return ok;
-        }
-    }
 
     internal static bool P18SaTexScanCellBounds(
         int w, int h, int bpp, int nx, int ny, int cell, out RustSaTexScanCellBounds res)

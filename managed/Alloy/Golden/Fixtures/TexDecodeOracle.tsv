@@ -1,0 +1,1097 @@
+# What the texture decode makes of files made in the script, before its steps move to Rust: TexDecodeOracle.SelfCheck makes the files
+# from a seeded generator, runs each through the registry's own decode, and compares.
+#
+# dds, tga, plt        a file and what the asking slot wants of it; the picture's size, levels, channels, GL format, bytes to upload of
+#                      bytes held, the charge against the queue, a digest of every byte, how it goes up; its coverage with holes/graded
+#                      and its layers and mean colour; the note the log prints. A file with no picture says why
+# .. refused           a header that lies in one known way
+# .. bent              many files in one row, cut short or with other bytes: how many still decode, and a digest of all they said
+# sheet, ripple        a grid and its kept image; a ripple's grids, offsets, picture and generator as laid, warped and fifty waves on
+# palette, txi, target the master palette after each slot; every word a .txi can say; whether a bumpy-shiny target is a cube map
+# mips, encoder, pack  the steps by themselves: box, coverage-keeping and alpha-weighed chains, BC1 and BC3 blocks, a cell's texels
+# preview              the levels under 64 texels, copied out of a window of the file
+#
+# A digest is the first 16 hex digits of a SHA-256. A ripple's heights go in to a hundredth.
+#
+# Rules changed on purpose since the first recording:
+#   sheet, ripple: the charge counts all the job keeps, so the buffer a cell is cut into and the three grids of heights too
+#
+# Not here: the reading of files, uploads, the order of jobs (TexOracle has that), ripples and flipbooks stepped by the clock, what
+# memory the steps take and give back, the counters of the log's notes, and colour-mapped TGAs as a registry texture where Alloy decodes
+# the engine's TGAs too.
+#
+# Recorded once, by hand, from the C# path. A change to where a step lives never re-records a row: a row that moves there is the fault
+# this table is for. A rule changed on purpose re-records the rows it moves in its own commit, and says why here. A failing run leaves
+# every row in the shader cache's `tex-decode-oracle` folder.
+dds	DXT1 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 3 format 33776 bytes 2744 of 2744 charge 2744 d45e010ce77fac21 blocks; Opaque 0/0 mean 0.48856464 0.49899662 0.50337774; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	DXT1 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 3 format 33776 bytes 2744 of 2744 charge 2744 77c48f5b79e94544 blocks; Opaque 0/0 mean 0.49995404 0.5044424 0.48361674; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	DXT1 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 3 format 33776 bytes 464 of 464 charge 464 98f4f142e457fe31 blocks; Opaque 0/0 mean 0.5074074 0.5130283 0.5395207; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	DXT1 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 3 format 33776 bytes 464 of 464 charge 464 f68d44fa0118498b blocks; Opaque 0/0 mean 0.4504575 0.45991287 0.49947712; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	DXT1 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 3 format 33776 bytes 8 of 8 charge 8 4b841e3456c73216 blocks; Opaque 0/0 mean 0.70980394 0.15882353 0.24117647; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	DXT1 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 3 format 33776 bytes 32 of 32 charge 32 7a2284ff233a5a97 blocks; Opaque 0/0 mean 0.39509803 0.29803923 0.6931372; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	DXT1 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 3 format 33776 bytes 520 of 520 charge 520 67aa5e3ed617b00b blocks; Opaque 0/0 mean 0.44252452 0.45490196 0.5140319; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	DXT1 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 3 format 33776 bytes 552 of 552 charge 552 bcecbb1dbb922915 blocks; Opaque 0/0 mean 0.4562963 0.515207 0.52605665; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	DXT1 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 3 format 33776 bytes 264 of 264 charge 264 a7a7af086bf7813e blocks; Opaque 0/0 mean 0.42843136 0.54656863 0.56556374; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	DXT3 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 4 format 33778 bytes 5488 of 5488 charge 5488 94f4b3a38d2d0aa9 blocks; Blended 63/176; DDS Bc2, 4 channel(s) -> Blended
+dds	DXT3 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 4 format 33778 bytes 5488 of 5488 charge 5488 2716eb25cf1416af blocks; Blended 65/172; DDS Bc2, 4 channel(s) -> Blended
+dds	DXT3 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 4 format 33778 bytes 928 of 928 charge 928 e66eb0065fdad7c9 blocks; Blended 65/171; DDS Bc2, 4 channel(s) -> Blended
+dds	DXT3 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 4 format 33778 bytes 928 of 928 charge 928 23ad4c61e9dda83e blocks; Blended 61/178; DDS Bc2, 4 channel(s) -> Blended
+dds	DXT3 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 4 format 33778 bytes 16 of 16 charge 16 2ac8f09c63679945 blocks; Blended 0/255; DDS Bc2, 4 channel(s) -> Blended
+dds	DXT3 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 4 format 33778 bytes 64 of 64 charge 64 aedd9d9b2e82c595 blocks; Blended 51/204; DDS Bc2, 4 channel(s) -> Blended
+dds	DXT3 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 4 format 33778 bytes 1040 of 1040 charge 1040 c56510963e760f90 blocks; Blended 62/176; DDS Bc2, 4 channel(s) -> Blended
+dds	DXT3 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 4 format 33778 bytes 1104 of 1104 charge 1104 4f311f280c0a6406 blocks; Blended 61/177; DDS Bc2, 4 channel(s) -> Blended
+dds	DXT3 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 4 format 33778 bytes 528 of 528 charge 528 f2a68b8a88b926c2 blocks; Blended 82/155; DDS Bc2, 4 channel(s) -> Blended
+dds	DXT5 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 5850606285cc74a9 blocks; Blended 49/186 mean 0.4863894 0.47824755 0.50919884; DDS Bc3, 4 channel(s) -> Blended
+dds	DXT5 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 4 format 33779 bytes 5488 of 5488 charge 5488 14f56fb45a6571a1 blocks; Blended 42/193 mean 0.48943782 0.5120175 0.51145065; DDS Bc3, 4 channel(s) -> Blended
+dds	DXT5 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 4 format 33779 bytes 928 of 928 charge 928 e9ae4f0101bd9e95 blocks; Blended 57/175 mean 0.46156862 0.49773422 0.5608715; DDS Bc3, 4 channel(s) -> Blended
+dds	DXT5 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 4 format 33779 bytes 928 of 928 charge 928 460c50577134093b blocks; Blended 31/209 mean 0.4783878 0.51760346 0.49298474; DDS Bc3, 4 channel(s) -> Blended
+dds	DXT5 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 4 format 33779 bytes 16 of 16 charge 16 08da9e1d102d770f blocks; Opaque 0/0 mean 0.27254903 0.19607843 0.70980394; DDS Bc3, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	DXT5 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 4 format 33779 bytes 64 of 64 charge 64 280a00f26cb60e21 blocks; Blended 102/136 mean 0.5245098 0.3529412 0.26568627; DDS Bc3, 4 channel(s) -> Blended
+dds	DXT5 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 4 format 33779 bytes 1040 of 1040 charge 1040 5df926b8c820c95a blocks; Blended 49/190 mean 0.5504902 0.49325982 0.41219363; DDS Bc3, 4 channel(s) -> Blended
+dds	DXT5 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 4 format 33779 bytes 1104 of 1104 charge 1104 bd1e3c645254aa13 blocks; Blended 62/177 mean 0.5555556 0.44875816 0.4780392; DDS Bc3, 4 channel(s) -> Blended
+dds	DXT5 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 4 format 33779 bytes 528 of 528 charge 528 28b132f6a370a63a blocks; Blended 26/215 mean 0.52732843 0.5183824 0.5061275; DDS Bc3, 4 channel(s) -> Blended
+dds	ATI1 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 1 format 36283 bytes 2744 of 2744 charge 2744 f71289d9d1b25bea blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI1 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 1 format 36283 bytes 2744 of 2744 charge 2744 4c2d789fed4c090b blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI1 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 1 format 36283 bytes 464 of 464 charge 464 1ff4a89846181848 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI1 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 1 format 36283 bytes 464 of 464 charge 464 08c8d4062c4155a9 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI1 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 1 format 36283 bytes 8 of 8 charge 8 21f3ed45d3e67cd8 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI1 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 1 format 36283 bytes 32 of 32 charge 32 d093bd548c4662b3 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI1 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 1 format 36283 bytes 520 of 520 charge 520 f98ca1191d3eacc6 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI1 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 1 format 36283 bytes 552 of 552 charge 552 147deeecc6cbe6e7 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI1 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 1 format 36283 bytes 264 of 264 charge 264 9cf8f6bd23cea0b6 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI2 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 2 format 36285 bytes 5488 of 5488 charge 5488 e639d6389b1f0ac8 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI2 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 2 format 36285 bytes 5488 of 5488 charge 5488 e2b6bb854a45362b blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI2 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 2 format 36285 bytes 928 of 928 charge 928 4688f44c5acb0bcc blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI2 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 2 format 36285 bytes 928 of 928 charge 928 9c58fa76fc9710b1 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI2 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 2 format 36285 bytes 16 of 16 charge 16 f88afbbf43686c9b blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI2 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 2 format 36285 bytes 64 of 64 charge 64 a667f683ec98d552 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI2 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 2 format 36285 bytes 1040 of 1040 charge 1040 4155ffd0e1189856 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI2 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 2 format 36285 bytes 1104 of 1104 charge 1104 133c3cd35c35ad9e blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	ATI2 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 2 format 36285 bytes 528 of 528 charge 528 f2cef5ae8236f090 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4U 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 1 format 36283 bytes 2744 of 2744 charge 2744 caadf64c6cee77e1 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4U 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 1 format 36283 bytes 2744 of 2744 charge 2744 86f4316e0bec3c92 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4U 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 1 format 36283 bytes 464 of 464 charge 464 4151d2dac09fcd88 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4U 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 1 format 36283 bytes 464 of 464 charge 464 9d1f4fab1c05f0a9 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4U 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 1 format 36283 bytes 8 of 8 charge 8 372d21fb156b3f9e blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4U 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 1 format 36283 bytes 32 of 32 charge 32 9cdac5896b981c76 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4U 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 1 format 36283 bytes 520 of 520 charge 520 86889bc9e28c3598 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4U 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 1 format 36283 bytes 552 of 552 charge 552 893257444cead596 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4U 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 1 format 36283 bytes 264 of 264 charge 264 739cc49929d467da blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4S 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 1 format 36284 bytes 2744 of 2744 charge 2744 0cef80a60e98e74d blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4S 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 1 format 36284 bytes 2744 of 2744 charge 2744 43470480e2263a74 blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4S 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 1 format 36284 bytes 464 of 464 charge 464 6829656d55411f7f blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4S 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 1 format 36284 bytes 464 of 464 charge 464 2f90fd7b0a505b09 blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4S 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 1 format 36284 bytes 8 of 8 charge 8 51cdbd6d805c9a74 blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4S 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 1 format 36284 bytes 32 of 32 charge 32 c0c64b56ab2d078e blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4S 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 1 format 36284 bytes 520 of 520 charge 520 88b75126b8c7a533 blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4S 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 1 format 36284 bytes 552 of 552 charge 552 99ae54df1f3b6f95 blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4S 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 1 format 36284 bytes 264 of 264 charge 264 bc3b52156ed1189f blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5U 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 2 format 36285 bytes 5488 of 5488 charge 5488 11ed425333c3028b blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5U 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 2 format 36285 bytes 5488 of 5488 charge 5488 0b9efd141a878286 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5U 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 2 format 36285 bytes 928 of 928 charge 928 ba65b61370a0eeba blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5U 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 2 format 36285 bytes 928 of 928 charge 928 0739c02398d72467 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5U 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 2 format 36285 bytes 16 of 16 charge 16 651df420d571497b blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5U 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 2 format 36285 bytes 64 of 64 charge 64 8343d47a4a5d2da8 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5U 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 2 format 36285 bytes 1040 of 1040 charge 1040 10b052c7d645a0ea blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5U 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 2 format 36285 bytes 1104 of 1104 charge 1104 ea02db3ddf26ea5c blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5U 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 2 format 36285 bytes 528 of 528 charge 528 876acebc0b23f81a blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5S 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 2 format 36286 bytes 5488 of 5488 charge 5488 bffce962eb967378 blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5S 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 2 format 36286 bytes 5488 of 5488 charge 5488 68f75dca55ab7011 blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5S 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 2 format 36286 bytes 928 of 928 charge 928 09cf115da369af9c blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5S 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 2 format 36286 bytes 928 of 928 charge 928 d2f478f1e2724aae blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5S 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 2 format 36286 bytes 16 of 16 charge 16 b34d2e7736eee2ee blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5S 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 2 format 36286 bytes 64 of 64 charge 64 d8907b8886c8c0e3 blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5S 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 2 format 36286 bytes 1040 of 1040 charge 1040 ac42850cc9410093 blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5S 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 2 format 36286 bytes 1104 of 1104 charge 1104 0f104a4501fa1d4f blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5S 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 2 format 36286 bytes 528 of 528 charge 528 57c09f582954c188 blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 3 format 33776 bytes 2744 of 2744 charge 2744 3a93fc43efbe5634 blocks; Opaque 0/0 mean 0.5194776 0.50307137 0.500337; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 3 format 33776 bytes 2744 of 2744 charge 2744 e40c90d49d128c0d blocks; Opaque 0/0 mean 0.5368872 0.5051164 0.4896829; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 3 format 33776 bytes 464 of 464 charge 464 0a46089f674ff67b blocks; Opaque 0/0 mean 0.5254902 0.45511982 0.47368193; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 3 format 33776 bytes 464 of 464 charge 464 97a9d47ef2c539cf blocks; Opaque 0/0 mean 0.4790414 0.5206972 0.50165576; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 3 format 33776 bytes 8 of 8 charge 8 08e9f18906e7e501 blocks; Opaque 0/0 mean 0.69411767 0.078431375 0.3372549; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 3 format 33776 bytes 32 of 32 charge 32 473e7b60f0f7fa6e blocks; Opaque 0/0 mean 0.19313726 0.6872549 0.60490197; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 3 format 33776 bytes 520 of 520 charge 520 f4b49b12abc67b4d blocks; Opaque 0/0 mean 0.52732843 0.49816176 0.46047795; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 3 format 33776 bytes 552 of 552 charge 552 6e05d8bc95deccbd blocks; Opaque 0/0 mean 0.5515468 0.4653159 0.4983442; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 3 format 33776 bytes 264 of 264 charge 264 530a2e3248164fdb blocks; Opaque 0/0 mean 0.6164216 0.4894608 0.56164217; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 sRGB 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 3 format 33776 bytes 2744 of 2744 charge 2744 7306314ecf90b2f1 blocks; Opaque 0/0 mean 0.50652575 0.49064797 0.4890242; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 sRGB 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 3 format 33776 bytes 2744 of 2744 charge 2744 98a717144c74e272 blocks; Opaque 0/0 mean 0.48555455 0.5011489 0.49545804; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 sRGB 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 3 format 33776 bytes 464 of 464 charge 464 0adb6250d7e9703a blocks; Opaque 0/0 mean 0.4827451 0.53237474 0.5199564; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 sRGB 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 3 format 33776 bytes 464 of 464 charge 464 a7b6d41061ad2df8 blocks; Opaque 0/0 mean 0.49960783 0.48169935 0.531634; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 sRGB 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 3 format 33776 bytes 8 of 8 charge 8 f2133c71963c1c1d blocks; Opaque 0/0 mean 0.5 0.73137254 0.4509804; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 sRGB 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 3 format 33776 bytes 32 of 32 charge 32 794ad40ee3678e05 blocks; Opaque 0/0 mean 0.49215686 0.44411764 0.64509803; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 sRGB 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 3 format 33776 bytes 520 of 520 charge 520 a5182654e2310fd2 blocks; Opaque 0/0 mean 0.47457108 0.4935049 0.48645833; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 sRGB 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 3 format 33776 bytes 552 of 552 charge 552 671c3e961a8e9753 blocks; Opaque 0/0 mean 0.48588234 0.49694988 0.4658388; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC1 sRGB 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 3 format 33776 bytes 264 of 264 charge 264 bbb685b2d5cd6093 blocks; Opaque 0/0 mean 0.5454657 0.52181375 0.41311276; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC2 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 4 format 33778 bytes 5488 of 5488 charge 5488 191167275263151d blocks; Blended 63/176; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 4 format 33778 bytes 5488 of 5488 charge 5488 b216f5beabc7c3b5 blocks; Blended 65/172; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 4 format 33778 bytes 928 of 928 charge 928 ba6438ce89a153a2 blocks; Blended 70/172; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 4 format 33778 bytes 928 of 928 charge 928 f3286e330f8d5e02 blocks; Blended 69/170; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 4 format 33778 bytes 16 of 16 charge 16 4bb0f339f2894901 blocks; Blended 255/0; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 4 format 33778 bytes 64 of 64 charge 64 b236d84e436b7797 blocks; Blended 51/187; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 4 format 33778 bytes 1040 of 1040 charge 1040 cc711a95901f060f blocks; Blended 70/170; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 4 format 33778 bytes 1104 of 1104 charge 1104 81c26c5ee7c3901a blocks; Blended 61/176; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 4 format 33778 bytes 528 of 528 charge 528 04b5a0a8d2774f86 blocks; Blended 66/181; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 sRGB 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 4 format 33778 bytes 5488 of 5488 charge 5488 0cc64a4c0b86229d blocks; Blended 62/177; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 sRGB 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 4 format 33778 bytes 5488 of 5488 charge 5488 8d2346830f7314b2 blocks; Blended 62/177; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 sRGB 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 4 format 33778 bytes 928 of 928 charge 928 ba3a658964720f98 blocks; Blended 56/184; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 sRGB 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 4 format 33778 bytes 928 of 928 charge 928 1a157ad104e42f24 blocks; Blended 67/171; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 sRGB 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 4 format 33778 bytes 16 of 16 charge 16 5d836e4409df2c8d blocks; Blended 255/0; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 sRGB 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 4 format 33778 bytes 64 of 64 charge 64 70e7509c98ce308f blocks; Blended 102/153; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 sRGB 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 4 format 33778 bytes 1040 of 1040 charge 1040 ef564475eb17b7fd blocks; Blended 57/183; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 sRGB 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 4 format 33778 bytes 1104 of 1104 charge 1104 b4ed646d6d3dbf3f blocks; Blended 63/178; DDS Bc2, 4 channel(s) -> Blended
+dds	BC2 sRGB 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 4 format 33778 bytes 528 of 528 charge 528 6116962be9726a84 blocks; Blended 74/159; DDS Bc2, 4 channel(s) -> Blended
+dds	BC3 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 0ec6f3d6793f3579 blocks; Blended 45/187 mean 0.47595742 0.4946308 0.48892462; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 4 format 33779 bytes 5488 of 5488 charge 5488 ee0d6ddc95974907 blocks; Blended 43/191 mean 0.49977022 0.4967218 0.4958793; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 4 format 33779 bytes 928 of 928 charge 928 0456c645b5ba3c0a blocks; Blended 33/205 mean 0.50509804 0.5206536 0.54283226; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 4 format 33779 bytes 928 of 928 charge 928 d22f16b6c3f9f1ab blocks; Blended 53/183 mean 0.54026145 0.5108061 0.5491068; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 4 format 33779 bytes 16 of 16 charge 16 2adc19faf865f10a blocks; Blended 0/255 mean 0.6784314 0.6901961 0.59607846; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 4 format 33779 bytes 64 of 64 charge 64 d579c0fe9641389e blocks; Blended 51/204 mean 0.2901961 0.53039217 0.4117647; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 4 format 33779 bytes 1040 of 1040 charge 1040 b06503b397fe30db blocks; Blended 45/187 mean 0.4910539 0.52101713 0.54699755; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 4 format 33779 bytes 1104 of 1104 charge 1104 6da4b080c4152f80 blocks; Blended 43/193 mean 0.5030065 0.527146 0.5160784; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 4 format 33779 bytes 528 of 528 charge 528 d63e7559384b699a blocks; Blended 24/207 mean 0.4627451 0.47365198 0.47132352; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 sRGB 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 e0a8a2270255a5ce blocks; Blended 47/187 mean 0.49144456 0.50364584 0.5082644; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 sRGB 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 4 format 33779 bytes 5488 of 5488 charge 5488 79704fc567978046 blocks; Blended 42/191 mean 0.5051547 0.49672946 0.5125; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 sRGB 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 4 format 33779 bytes 928 of 928 charge 928 ccc54d8889190c86 blocks; Blended 40/195 mean 0.44 0.46344227 0.5; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 sRGB 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 4 format 33779 bytes 928 of 928 charge 928 0bbea9cbac7b183b blocks; Blended 64/174 mean 0.5009586 0.5054466 0.5038344; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 sRGB 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 4 format 33779 bytes 16 of 16 charge 16 5232808dc717939c blocks; Blended 0/255 mean 0.2901961 0.827451 0.3392157; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 sRGB 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 4 format 33779 bytes 64 of 64 charge 64 cc51b2d6dd1ab42e blocks; Blended 34/221 mean 0.48333332 0.26568627 0.2882353; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 sRGB 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 4 format 33779 bytes 1040 of 1040 charge 1040 525cac6a340cdfbb blocks; Blended 52/178 mean 0.49191177 0.5255515 0.5337623; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 sRGB 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 4 format 33779 bytes 1104 of 1104 charge 1104 d057947aa977b95b blocks; Blended 45/193 mean 0.48845315 0.45882353 0.48636165; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 sRGB 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 4 format 33779 bytes 528 of 528 charge 528 de02c4682e2d112b blocks; Blended 46/189 mean 0.5394608 0.5464461 0.58455884; DDS Bc3, 4 channel(s) -> Blended
+dds	BC4 UNORM 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 1 format 36283 bytes 2744 of 2744 charge 2744 c1841ec7321fbe5d blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 UNORM 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 1 format 36283 bytes 2744 of 2744 charge 2744 abb817c700ae81eb blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 UNORM 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 1 format 36283 bytes 464 of 464 charge 464 da349326fee596ff blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 UNORM 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 1 format 36283 bytes 464 of 464 charge 464 b870545ef8c5f98f blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 UNORM 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 1 format 36283 bytes 8 of 8 charge 8 35186b3e4f7f7dfb blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 UNORM 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 1 format 36283 bytes 32 of 32 charge 32 da8dccacab2f3e2a blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 UNORM 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 1 format 36283 bytes 520 of 520 charge 520 449b87e527d47eee blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 UNORM 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 1 format 36283 bytes 552 of 552 charge 552 4a9623390654192b blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 UNORM 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 1 format 36283 bytes 264 of 264 charge 264 fa0e69db1327cfd0 blocks; Opaque 0/0; DDS Bc4, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 SNORM 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 1 format 36284 bytes 2744 of 2744 charge 2744 7c6296e28be082cc blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 SNORM 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 1 format 36284 bytes 2744 of 2744 charge 2744 28e0f27132299925 blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 SNORM 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 1 format 36284 bytes 464 of 464 charge 464 b4f92130716a2fd1 blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 SNORM 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 1 format 36284 bytes 464 of 464 charge 464 5f387ee6d43c06c6 blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 SNORM 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 1 format 36284 bytes 8 of 8 charge 8 7cabb988507f5de6 blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 SNORM 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 1 format 36284 bytes 32 of 32 charge 32 c0800c895e900b3f blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 SNORM 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 1 format 36284 bytes 520 of 520 charge 520 3aac32f1dade02cf blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 SNORM 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 1 format 36284 bytes 552 of 552 charge 552 5801591fda460882 blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC4 SNORM 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 1 format 36284 bytes 264 of 264 charge 264 ee5a848482c5d16b blocks; Opaque 0/0; DDS Bc4S, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 UNORM 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 2 format 36285 bytes 5488 of 5488 charge 5488 1e192b83049042ca blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 UNORM 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 2 format 36285 bytes 5488 of 5488 charge 5488 892162eb6c690a86 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 UNORM 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 2 format 36285 bytes 928 of 928 charge 928 ecb31a12506cfe95 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 UNORM 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 2 format 36285 bytes 928 of 928 charge 928 09d070512f9089b8 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 UNORM 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 2 format 36285 bytes 16 of 16 charge 16 3f9a688c47ebbafa blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 UNORM 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 2 format 36285 bytes 64 of 64 charge 64 82bdbccee3135514 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 UNORM 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 2 format 36285 bytes 1040 of 1040 charge 1040 e2932b80fea06808 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 UNORM 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 2 format 36285 bytes 1104 of 1104 charge 1104 dfb8fa5c69a711e6 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 UNORM 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 2 format 36285 bytes 528 of 528 charge 528 5b264ac96be9e6e8 blocks; Opaque 0/0; DDS Bc5, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 SNORM 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 2 format 36286 bytes 5488 of 5488 charge 5488 329de77299ffb6fd blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 SNORM 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 2 format 36286 bytes 5488 of 5488 charge 5488 9676c18f19d7281c blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 SNORM 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 2 format 36286 bytes 928 of 928 charge 928 217fb59c9d936910 blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 SNORM 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 2 format 36286 bytes 928 of 928 charge 928 cf8d63d7029195ee blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 SNORM 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 2 format 36286 bytes 16 of 16 charge 16 748b5ffb12077a9b blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 SNORM 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 2 format 36286 bytes 64 of 64 charge 64 e21a4e312cf3e7c8 blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 SNORM 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 2 format 36286 bytes 1040 of 1040 charge 1040 8313718c797136ef blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 SNORM 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 2 format 36286 bytes 1104 of 1104 charge 1104 e8df35665730ae27 blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC5 SNORM 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 2 format 36286 bytes 528 of 528 charge 528 8c51c52bcce85a69 blocks; Opaque 0/0; DDS Bc5S, 2 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H UF16 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 4 format 36495 bytes 5488 of 5488 charge 5488 a2cab4b939b72356 blocks; Opaque 0/0; DDS Bc6U, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H UF16 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 4 format 36495 bytes 5488 of 5488 charge 5488 3d324128212e3f75 blocks; Opaque 0/0; DDS Bc6U, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H UF16 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 4 format 36495 bytes 928 of 928 charge 928 1b06f1e0af7ef833 blocks; Opaque 0/0; DDS Bc6U, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H UF16 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 4 format 36495 bytes 928 of 928 charge 928 c429d7c172d96672 blocks; Opaque 0/0; DDS Bc6U, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H UF16 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 4 format 36495 bytes 16 of 16 charge 16 49f7c23bc4d54beb blocks; Opaque 0/0; DDS Bc6U, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H UF16 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 4 format 36495 bytes 64 of 64 charge 64 3bd471d0db838cfb blocks; Opaque 0/0; DDS Bc6U, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H UF16 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 4 format 36495 bytes 1040 of 1040 charge 1040 c5536b5b5dd7b551 blocks; Opaque 0/0; DDS Bc6U, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H UF16 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 4 format 36495 bytes 1104 of 1104 charge 1104 bfbc320c856ece5a blocks; Opaque 0/0; DDS Bc6U, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H UF16 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 4 format 36495 bytes 528 of 528 charge 528 2ff51e0700fd9ebd blocks; Opaque 0/0; DDS Bc6U, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H SF16 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 4 format 36494 bytes 5488 of 5488 charge 5488 ec0b0b967d0b2da5 blocks; Opaque 0/0; DDS Bc6S, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H SF16 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 4 format 36494 bytes 5488 of 5488 charge 5488 5c1fcb36ce444201 blocks; Opaque 0/0; DDS Bc6S, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H SF16 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 4 format 36494 bytes 928 of 928 charge 928 676b95d3fcfc3fd5 blocks; Opaque 0/0; DDS Bc6S, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H SF16 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 4 format 36494 bytes 928 of 928 charge 928 4fb9d98bbe7e03a1 blocks; Opaque 0/0; DDS Bc6S, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H SF16 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 4 format 36494 bytes 16 of 16 charge 16 abea0ec99294bc95 blocks; Opaque 0/0; DDS Bc6S, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H SF16 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 4 format 36494 bytes 64 of 64 charge 64 f878c92e5e500265 blocks; Opaque 0/0; DDS Bc6S, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H SF16 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 4 format 36494 bytes 1040 of 1040 charge 1040 d41b64795ab91f38 blocks; Opaque 0/0; DDS Bc6S, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H SF16 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 4 format 36494 bytes 1104 of 1104 charge 1104 e13adb8c9a5d5bc4 blocks; Opaque 0/0; DDS Bc6S, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC6H SF16 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 4 format 36494 bytes 528 of 528 charge 528 2d4c0f7f8d2200f2 blocks; Opaque 0/0; DDS Bc6S, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC7 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 4 format 36492 bytes 5488 of 5488 charge 5488 6ea89050d29bdc6f blocks; Blended 1/9; DDS Bc7, 4 channel(s) -> Blended
+dds	BC7 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 4 format 36492 bytes 5488 of 5488 charge 5488 a8d5a60950623a8b blocks; Blended 4/10; DDS Bc7, 4 channel(s) -> Blended
+dds	BC7 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 4 format 36492 bytes 928 of 928 charge 928 46499c8d592d8f16 blocks; Blended 0/15; DDS Bc7, 4 channel(s) -> Blended
+dds	BC7 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 4 format 36492 bytes 928 of 928 charge 928 7e03fe8f6ee74703 blocks; Blended 0/9; DDS Bc7, 4 channel(s) -> Blended
+dds	BC7 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 4 format 36492 bytes 16 of 16 charge 16 192cae5cbfcb8b66 blocks; Opaque 0/0; DDS Bc7, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC7 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 4 format 36492 bytes 64 of 64 charge 64 d7784c85e82210d1 blocks; Cutout 204/0; DDS Bc7, 4 channel(s) -> Cutout
+dds	BC7 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 4 format 36492 bytes 1040 of 1040 charge 1040 213c83a4fd677790 blocks; Blended 0/8; DDS Bc7, 4 channel(s) -> Blended
+dds	BC7 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 4 format 36492 bytes 1104 of 1104 charge 1104 a5c8c63d67d3c532 blocks; Blended 5/29; DDS Bc7, 4 channel(s) -> Blended
+dds	BC7 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 4 format 36492 bytes 528 of 528 charge 528 8793d0026c99d5d5 blocks; Blended 6/42; DDS Bc7, 4 channel(s) -> Blended
+dds	BC7 sRGB 64x64, 7 level(s) of a said 7	64x64 levels 7 channels 4 format 36492 bytes 5488 of 5488 charge 5488 7c7cedafe3c397c1 blocks; Blended 1/13; DDS Bc7, 4 channel(s) -> Blended
+dds	BC7 sRGB 64x64, 1 level(s) of a said 1	64x64 levels 1 channels 4 format 36492 bytes 5488 of 5488 charge 5488 02982e62e763ee0f blocks; Blended 2/10; DDS Bc7, 4 channel(s) -> Blended
+dds	BC7 sRGB 33x17, 6 level(s) of a said 6	33x17 levels 6 channels 4 format 36492 bytes 928 of 928 charge 928 b9c0c20c75df53b7 blocks; Blended 4/4; DDS Bc7, 4 channel(s) -> Blended
+dds	BC7 sRGB 33x17, 3 level(s) of a said 3	33x17 levels 3 channels 4 format 36492 bytes 928 of 928 charge 928 d52fb0fc3d832b25 blocks; Blended 5/2; DDS Bc7, 4 channel(s) -> Blended
+dds	BC7 sRGB 1x1, 1 level(s) of a said 0	1x1 levels 1 channels 4 format 36492 bytes 16 of 16 charge 16 f0e8ffc773447100 blocks; Opaque 0/0; DDS Bc7, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC7 sRGB 5x3, 3 level(s) of a said 3	5x3 levels 3 channels 4 format 36492 bytes 64 of 64 charge 64 615bb98b5062d24e blocks; Opaque 0/0; DDS Bc7, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC7 sRGB 128x4, 2 level(s) of a said 99	128x4 levels 2 channels 4 format 36492 bytes 1040 of 1040 charge 1040 19c9812352e829d8 blocks; Blended 0/15; DDS Bc7, 4 channel(s) -> Blended
+dds	BC7 sRGB 20x36, 6 level(s) of a said 1	20x36 levels 6 channels 4 format 36492 bytes 1104 of 1104 charge 1104 68911a7545c8ba93 blocks; Blended 6/6; DDS Bc7, 4 channel(s) -> Blended
+dds	BC7 sRGB 2x64, 7 level(s) of a said 0	2x64 levels 7 channels 4 format 36492 bytes 528 of 528 charge 528 c83986698e5f46a3 blocks; Blended 0/16; DDS Bc7, 4 channel(s) -> Blended
+dds	BC3 alpha 0 plain, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 ece72d1b829ab775 blocks; Opaque 0/0 mean 0.5110294 0.5058977 0.518076; DDS Bc3, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC3 alpha 0 plain, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 8c7f3c8963110178 blocks; Opaque 0/0 mean 0.48866013 0.486634 0.50267977; DDS Bc3, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC3 alpha 0 cuts, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 ece72d1b829ab775 blocks; Opaque 0/0 mean 0.5110294 0.5058977 0.518076; DDS Bc3, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC3 alpha 0 cuts, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 8c7f3c8963110178 blocks; Opaque 0/0 mean 0.48866013 0.486634 0.50267977; DDS Bc3, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC3 alpha 0 cuts, punchthrough, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 ece72d1b829ab775 blocks; Opaque 0/0 mean 0.5110294 0.5058977 0.518076; DDS Bc3, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC3 alpha 0 cuts, punchthrough, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 8c7f3c8963110178 blocks; Opaque 0/0 mean 0.48866013 0.486634 0.50267977; DDS Bc3, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC3 alpha 0 cuts, environment, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 ece72d1b829ab775 blocks; Opaque 0/0 mean 0.5110294 0.5058977 0.518076; DDS Bc3, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC3 alpha 0 cuts, environment, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 8c7f3c8963110178 blocks; Opaque 0/0 mean 0.48866013 0.486634 0.50267977; DDS Bc3, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BC3 alpha 0 cuts, data, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 ece72d1b829ab775 blocks; Opaque 0/0 mean 0.5110294 0.5058977 0.518076; DDS Bc3 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	BC3 alpha 0 cuts, data, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 8c7f3c8963110178 blocks; Opaque 0/0 mean 0.48866013 0.486634 0.50267977; DDS Bc3 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	BC3 alpha 1 plain, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 4ba19b6a5918cc74 blocks; Cutout 86/0 mean 0.5110294 0.5058977 0.518076; DDS Bc3, 4 channel(s) -> Cutout
+dds	BC3 alpha 1 plain, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 86f59d98583ff4af blocks; Cutout 85/0 mean 0.48866013 0.486634 0.50267977; DDS Bc3, 4 channel(s) -> Cutout
+dds	BC3 alpha 1 cuts, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 4c7ce592abcc144b blocks; Cutout 86/0 mean 0.5110294 0.5058977 0.518076; DDS Bc3, 4 channel(s) -> Cutout
+dds	BC3 alpha 1 cuts, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 a97fb826cfd5b59c blocks; Cutout 85/0 mean 0.48866013 0.486634 0.50267977; DDS Bc3, 4 channel(s) -> Cutout
+dds	BC3 alpha 1 cuts, punchthrough, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 4c7ce592abcc144b blocks; Cutout 86/0 mean 0.5110294 0.5058977 0.518076; DDS Bc3, 4 channel(s) -> Cutout
+dds	BC3 alpha 1 cuts, punchthrough, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 a97fb826cfd5b59c blocks; Cutout 85/0 mean 0.48866013 0.486634 0.50267977; DDS Bc3, 4 channel(s) -> Cutout
+dds	BC3 alpha 1 cuts, environment, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 4ba19b6a5918cc74 blocks; Cutout 86/0 mean 0.5110294 0.5058977 0.518076; DDS Bc3, 4 channel(s) -> Cutout
+dds	BC3 alpha 1 cuts, environment, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 86f59d98583ff4af blocks; Cutout 85/0 mean 0.48866013 0.486634 0.50267977; DDS Bc3, 4 channel(s) -> Cutout
+dds	BC3 alpha 1 cuts, data, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 4ba19b6a5918cc74 blocks; Opaque 0/0 mean 0.5110294 0.5058977 0.518076; DDS Bc3 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	BC3 alpha 1 cuts, data, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 86f59d98583ff4af blocks; Opaque 0/0 mean 0.48866013 0.486634 0.50267977; DDS Bc3 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	BC3 alpha 2 plain, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 181292290ba0b071 blocks; Blended 0/86 mean 0.5110294 0.5058977 0.518076; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 alpha 2 plain, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 ab1b1425fc32b8f8 blocks; Blended 0/85 mean 0.48866013 0.486634 0.50267977; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 alpha 2 cuts, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 181292290ba0b071 blocks; Blended 0/86 mean 0.5110294 0.5058977 0.518076; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 alpha 2 cuts, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 ab1b1425fc32b8f8 blocks; Blended 0/85 mean 0.48866013 0.486634 0.50267977; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 alpha 2 cuts, punchthrough, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 181292290ba0b071 blocks; Blended 0/86 mean 0.5110294 0.5058977 0.518076; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 alpha 2 cuts, punchthrough, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 ab1b1425fc32b8f8 blocks; Blended 0/85 mean 0.48866013 0.486634 0.50267977; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 alpha 2 cuts, environment, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 181292290ba0b071 blocks; Blended 0/86 mean 0.5110294 0.5058977 0.518076; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 alpha 2 cuts, environment, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 ab1b1425fc32b8f8 blocks; Blended 0/85 mean 0.48866013 0.486634 0.50267977; DDS Bc3, 4 channel(s) -> Blended
+dds	BC3 alpha 2 cuts, data, whole chain	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 181292290ba0b071 blocks; Opaque 0/0 mean 0.5110294 0.5058977 0.518076; DDS Bc3 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	BC3 alpha 2 cuts, data, three levels	40x24 levels 3 channels 4 format 33779 bytes 1360 of 1360 charge 1360 ab1b1425fc32b8f8 blocks; Opaque 0/0 mean 0.48866013 0.486634 0.50267977; DDS Bc3 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	BioWare 3 channels 64x64, 7 level(s), level 0 said to be 2048	64x64 levels 7 channels 3 format 33776 bytes 2744 of 2744 charge 2744 a69bae0b0e882e9a blocks; Opaque 0/0 mean 0.52248776 0.48589155 0.5087316; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BioWare 3 channels 32x8, 1 level(s), level 0 said to be 7	32x8 levels 1 channels 3 format 33776 bytes 200 of 200 charge 200 bafdf0aeb9913cdc blocks; Opaque 0/0 mean 0.4067402 0.5781863 0.45159313; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BioWare 3 channels 12x20, 2 level(s), level 0 said to be -1	12x20 levels 2 channels 3 format 33776 bytes 200 of 200 charge 200 ce3d48fca695226b blocks; Opaque 0/0 mean 0.45830065 0.47908497 0.5407843; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BioWare 3 channels 1x1, 1 level(s), level 0 said to be 0	1x1 levels 1 channels 3 format 33776 bytes 8 of 8 charge 8 092dae9c95d6d550 blocks; Opaque 0/0 mean 0.30588236 0.48431373 0.4019608; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	BioWare 4 channels 64x64, 7 level(s), level 0 said to be 2048	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 60f7234ef833b076 blocks; Blended 53/181 mean 0.4988511 0.5011029 0.49793965; DDS Bc3, 4 channel(s) -> Blended
+dds	BioWare 4 channels 32x8, 1 level(s), level 0 said to be 7	32x8 levels 1 channels 4 format 33779 bytes 400 of 400 charge 400 7fb51cd6c84736a0 blocks; Blended 66/174 mean 0.59914213 0.46286765 0.48602942; DDS Bc3, 4 channel(s) -> Blended
+dds	BioWare 4 channels 12x20, 2 level(s), level 0 said to be -1	12x20 levels 2 channels 4 format 33779 bytes 400 of 400 charge 400 3e0eba2aa15bd63e blocks; Blended 52/183 mean 0.5552941 0.52091503 0.4977778; DDS Bc3, 4 channel(s) -> Blended
+dds	BioWare 4 channels 1x1, 1 level(s), level 0 said to be 0	1x1 levels 1 channels 4 format 33779 bytes 16 of 16 charge 16 b29fa19baba05749 blocks; Blended 0/255 mean 0.5803922 0.5882353 0.46862745; DDS Bc3, 4 channel(s) -> Blended
+dds	companion orc, BC1 2048x512	2048x512 levels 12 channels 3 format 33776 bytes 699080 of 699080 charge 699080 f7cd5f250e419070 blocks; Opaque 0/0 mean 0.5001195 0.49906516 0.5001545; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	companion orc_n, BC1 2048x512	1024x256 levels 11 channels 3 format 33776 bytes 174792 of 174792 charge 174792 7dcf30cf1305c438 blocks own; Opaque 0/0 mean 0.5015904 0.49800462 0.49954775; DDS Bc1 companion 1024x256 -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	companion ORC_S, BC1 2048x512	1024x256 levels 11 channels 3 format 33776 bytes 174792 of 174792 charge 174792 a38c716187a29a14 blocks own; Opaque 0/0 mean 0.49819875 0.5011087 0.50155354; DDS Bc1 companion 1024x256 -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	companion orc_r, BC1 2048x512	1024x256 levels 11 channels 3 format 33776 bytes 174792 of 174792 charge 174792 dde0ecb0a0818994 blocks own; Opaque 0/0 mean 0.49943298 0.49923298 0.49892363; DDS Bc1 companion 1024x256 -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	companion orc_h, BC1 2048x512	1024x256 levels 11 channels 3 format 33776 bytes 174792 of 174792 charge 174792 eafb1418ab6898f8 blocks own; Opaque 0/0 mean 0.50168675 0.5003533 0.4991826; DDS Bc1 companion 1024x256 -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	companion orc_ao, BC1 2048x512	1024x256 levels 11 channels 3 format 33776 bytes 174792 of 174792 charge 174792 e246c210959a1c12 blocks own; Opaque 0/0 mean 0.5023843 0.49995655 0.5006057; DDS Bc1 companion 1024x256 -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	companion _n, BC1 2048x512	1024x256 levels 11 channels 3 format 33776 bytes 174792 of 174792 charge 174792 e928c8a20d0cb62d blocks own; Opaque 0/0 mean 0.5007462 0.5014088 0.4998808; DDS Bc1 companion 1024x256 -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	companion orc_nn, BC1 2048x512	2048x512 levels 12 channels 3 format 33776 bytes 699080 of 699080 charge 699080 a08498b92d7b19a1 blocks; Opaque 0/0 mean 0.49893448 0.49974334 0.50077677; DDS Bc1, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	companion DXT1 1100x1030, marked data	550x515 levels 2 channels 3 format 33776 bytes 178296 of 178296 charge 178296 3564a27c95f54f7f blocks own; Opaque 0/0 mean 0.49878258 0.5032566 0.499456; DDS Bc1 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion DXT3 1100x1030, marked data	550x515 levels 2 channels 4 format 33778 bytes 356592 of 356592 charge 356592 81fb32a3ecd27276 blocks own; Opaque 0/0; DDS Bc2 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion DXT5 1100x1030, marked data	550x515 levels 2 channels 4 format 33779 bytes 356592 of 356592 charge 356592 1b61d38967efb863 blocks own; Opaque 0/0 mean 0.50109947 0.5023429 0.5011782; DDS Bc3 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion ATI1 1100x1030, marked data	550x515 levels 2 channels 1 format 36283 bytes 178296 of 178296 charge 178296 7b05d13a0d5b1345 blocks own; Opaque 0/0; DDS Bc4 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion ATI2 1100x1030, marked data	550x515 levels 2 channels 2 format 36285 bytes 356592 of 356592 charge 356592 aa09806324318d7b blocks own; Opaque 0/0; DDS Bc5 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC4U 1100x1030, marked data	550x515 levels 2 channels 1 format 36283 bytes 178296 of 178296 charge 178296 007cd4bf71d91fb5 blocks own; Opaque 0/0; DDS Bc4 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC4S 1100x1030, marked data	550x515 levels 2 channels 1 format 36284 bytes 178296 of 178296 charge 178296 0d826d606f2ae553 blocks own; Opaque 0/0; DDS Bc4S capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC5U 1100x1030, marked data	550x515 levels 2 channels 2 format 36285 bytes 356592 of 356592 charge 356592 104d18cd4a0bb215 blocks own; Opaque 0/0; DDS Bc5 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC5S 1100x1030, marked data	550x515 levels 2 channels 2 format 36286 bytes 356592 of 356592 charge 356592 3332792aeeebe8a0 blocks own; Opaque 0/0; DDS Bc5S capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC1 1100x1030, marked data	550x515 levels 2 channels 3 format 33776 bytes 178296 of 178296 charge 178296 acf9d565cdace12d blocks own; Opaque 0/0 mean 0.49865976 0.4985203 0.50002587; DDS Bc1 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC1 sRGB 1100x1030, marked data	550x515 levels 2 channels 3 format 33776 bytes 178296 of 178296 charge 178296 2dbdc16d7051419d blocks own; Opaque 0/0 mean 0.5011227 0.5022703 0.4973148; DDS Bc1 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC2 1100x1030, marked data	550x515 levels 2 channels 4 format 33778 bytes 356592 of 356592 charge 356592 5c6de36a07a653da blocks own; Opaque 0/0; DDS Bc2 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC2 sRGB 1100x1030, marked data	550x515 levels 2 channels 4 format 33778 bytes 356592 of 356592 charge 356592 b9ddb7c0031f0b61 blocks own; Opaque 0/0; DDS Bc2 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC3 1100x1030, marked data	550x515 levels 2 channels 4 format 33779 bytes 356592 of 356592 charge 356592 0b400bc72c839184 blocks own; Opaque 0/0 mean 0.49927425 0.49849024 0.4965201; DDS Bc3 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC3 sRGB 1100x1030, marked data	550x515 levels 2 channels 4 format 33779 bytes 356592 of 356592 charge 356592 4bbe5da225d537c2 blocks own; Opaque 0/0 mean 0.50136745 0.5020839 0.49955514; DDS Bc3 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC4 UNORM 1100x1030, marked data	550x515 levels 2 channels 1 format 36283 bytes 178296 of 178296 charge 178296 6f2774061d107177 blocks own; Opaque 0/0; DDS Bc4 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC4 SNORM 1100x1030, marked data	550x515 levels 2 channels 1 format 36284 bytes 178296 of 178296 charge 178296 a4dfecd3509ab9a1 blocks own; Opaque 0/0; DDS Bc4S capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC5 UNORM 1100x1030, marked data	550x515 levels 2 channels 2 format 36285 bytes 356592 of 356592 charge 356592 5d67c46d5ece7e7d blocks own; Opaque 0/0; DDS Bc5 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC5 SNORM 1100x1030, marked data	550x515 levels 2 channels 2 format 36286 bytes 356592 of 356592 charge 356592 2fc932c37f806257 blocks own; Opaque 0/0; DDS Bc5S capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC6H UF16 1100x1030, marked data	550x515 levels 2 channels 4 format 36495 bytes 356592 of 356592 charge 356592 a356a9a2b2b6fdd0 blocks own; Opaque 0/0; DDS Bc6U capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC6H SF16 1100x1030, marked data	550x515 levels 2 channels 4 format 36494 bytes 356592 of 356592 charge 356592 77a0256c03df9e77 blocks own; Opaque 0/0; DDS Bc6S capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC7 1100x1030, marked data	550x515 levels 2 channels 4 format 36492 bytes 356592 of 356592 charge 356592 b8fe98bbe1bb3392 blocks own; Opaque 0/0; DDS Bc7 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion BC7 sRGB 1100x1030, marked data	550x515 levels 2 channels 4 format 36492 bytes 356592 of 356592 charge 356592 463356e2c5eb1004 blocks own; Opaque 0/0; DDS Bc7 capped 550x515 marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+dds	companion of one level stays whole	1028x64 levels 1 channels 4 format 33779 bytes 88016 of 88016 charge 88016 fac6b6cbb0d01e50 blocks; Blended 46/191 mean 0.49428263 0.50413424 0.50077677; DDS Bc3, 4 channel(s) -> Blended
+dds	companion with too few levels stays whole	4096x64 levels 2 channels 4 format 33779 bytes 350224 of 350224 charge 350224 bffdeebabb468604 blocks; Blended 46/190 mean 0.496375 0.5000254 0.49937972; DDS Bc3, 4 channel(s) -> Blended
+dds	companion BC4 needs no name	514x32 levels 3 channels 1 format 36283 bytes 10848 of 10848 charge 10848 d33d8e31d45a1c2f blocks own; Opaque 0/0; DDS Bc4 companion 514x32 -> Opaque: the cutout test is off for it, so nothing is discarded
+dds	fast DXT5 256x128 of 9	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 76b7db81b3503849 blocks preview; Blended 44/189; DDS Bc3 preview mip 64x32 -> Blended
+dds	fast DXT5 64x64 of 7	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 17f6885d9402d8c1 blocks; Blended 46/191 mean 0.5150965 0.4990809 0.5014399; DDS Bc3, 4 channel(s) -> Blended
+dds	fast DXT5 256x128 of 2	256x128 levels 2 channels 4 format 33779 bytes 43728 of 43728 charge 43728 34f1b73532c0dbee blocks; Blended 48/188 mean 0.5014936 0.4979272 0.5046741; DDS Bc3, 4 channel(s) -> Blended
+dds	fast DXT5 65x65 of 2	32x32 levels 1 channels 4 format 33779 bytes 1024 of 1024 charge 1024 5ef17889a14d77f7 blocks preview; Blended 58/180; DDS Bc3 preview mip 32x32 -> Blended
+dds	fast from the server's store DXT5 256x128 of 9	256x128 levels 9 channels 4 format 33779 bytes 43728 of 43728 charge 43728 c3df871a05af81d6 blocks; Blended 47/189 mean 0.4953355 0.49628714 0.49818474; DDS Bc3, 4 channel(s) -> Blended
+dds	fast from the server's store DXT5 64x64 of 7	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 9405a3fa9a69c1f9 blocks; Blended 41/194 mean 0.49300703 0.5078048 0.5065564; DDS Bc3, 4 channel(s) -> Blended
+dds	fast from the server's store DXT5 256x128 of 2	256x128 levels 2 channels 4 format 33779 bytes 43728 of 43728 charge 43728 a1dda1d2e707c010 blocks; Blended 47/188 mean 0.49559876 0.4979722 0.49809378; DDS Bc3, 4 channel(s) -> Blended
+dds	fast from the server's store DXT5 65x65 of 2	65x65 levels 2 channels 4 format 33779 bytes 6016 of 6016 charge 6016 f62c3f9c1f42cded blocks; Blended 46/189 mean 0.47935408 0.48750934 0.492815; DDS Bc3, 4 channel(s) -> Blended
+dds	fast, cuts DXT5 256x128 of 9	64x32 levels 7 channels 4 format 33779 bytes 2768 of 2768 charge 2768 b15cd42ad9926d4c blocks preview; Blended 45/189; DDS Bc3 preview mip 64x32 -> Blended
+dds	fast, cuts DXT5 64x64 of 7	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 eda338565d149ced blocks; Blended 51/186 mean 0.50036 0.5058977 0.5094746; DDS Bc3, 4 channel(s) -> Blended
+dds	fast, cuts DXT5 256x128 of 2	256x128 levels 2 channels 4 format 33779 bytes 43728 of 43728 charge 43728 d4edfb92ec2a3ee6 blocks; Blended 47/188 mean 0.5056669 0.49914408 0.50090957; DDS Bc3, 4 channel(s) -> Blended
+dds	fast, cuts DXT5 65x65 of 2	32x32 levels 1 channels 4 format 33779 bytes 1024 of 1024 charge 1024 5f09ceb078236617 blocks preview; Blended 50/190; DDS Bc3 preview mip 32x32 -> Blended
+dds	fast, a grid	256x128 levels 9 channels 4 format 33779 bytes 43728 of 43728 charge 43728 2a2cd98ebbc61052 blocks; Blended 48/187 mean 0.5025276 0.4987276 0.5037444; DDS Bc3, 4 channel(s) -> Blended
+dds refused	nothing	refused: shorter than any header
+dds refused	a volume	refused: a volume texture
+dds refused	a cube with some faces	refused: a cube map with only some faces (caps2 0x600)
+dds refused	a cube	refused: 6 faces -- a cube map is not a registry texture
+dds refused	a DX10 cube	refused: 6 faces -- a cube map is not a registry texture
+dds refused	a cube of oblong faces	refused: a cube map with 16x8 faces
+dds refused	a cube cut short	refused: 572 bytes after the header, six faces need 2096
+dds refused	an RGBA8 DXGI format	refused: DXGI format 28 is not a BC1-BC7 UNORM/SNORM/SRGB/UF16/SF16 one
+dds refused	a one-dimensional resource	refused: resource dimension 2 (2D only)
+dds refused	an array	refused: an array of 3: nothing in Alloy or the engine samples a texture array
+dds refused	FourCC DXT2	refused: FourCC 0x32545844 is not DXT1/DXT3/DXT5/ATI1/ATI2/BC4U/BC4S/BC5U/BC5S/DX10
+dds refused	no FourCC	refused: FourCC 0x00000000 is not DXT1/DXT3/DXT5/ATI1/ATI2/BC4U/BC4S/BC5U/BC5S/DX10
+dds refused	two channels	refused: legacy channel count 2 (3 or 4 only)
+dds refused	a width of 0	refused: size 0x16
+dds refused	a height of 0	refused: size 16x0
+dds refused	a width of 16384	refused: 368 bytes after the header, level 0 needs 262144
+dds refused	a height of 16384	refused: 368 bytes after the header, level 0 needs 262144
+dds refused	a width of 16385	refused: size 16385x16
+dds refused	a height of 16385	refused: size 16x16385
+dds refused	a width of 65536	refused: size 65536x16
+dds refused	a height of 65536	refused: size 16x65536
+dds refused	a width of 2147483647	refused: size 2147483647x16
+dds refused	a height of 2147483647	refused: size 16x2147483647
+dds refused	a width of 4294967295	refused: size -1x16
+dds refused	a height of 4294967295	refused: size 16x-1
+dds bent	Microsoft, cut at every length	496 files, 112 decode, 58f7d18ffe325223
+dds bent	Microsoft, a header with other bytes	1500 files, 1117 decode, 47de2709e7e9b4d2
+dds bent	DX10, cut at every length	516 files, 112 decode, 86e32ea2305dbae9
+dds bent	DX10, a header with other bytes	1500 files, 964 decode, d97b99e8d82f78e7
+dds bent	BioWare, cut at every length	388 files, 112 decode, 24a186406ab7fc7d
+dds bent	BioWare, a header with other bytes	1500 files, 320 decode, b46eded4e67b11a1
+dds bent	a preview, cut at every 89th byte	492 files, 122 decode, 1620869a50e72813
+dds bent	a preview, a header with other bytes	1500 files, 1133 decode, 0496a6c7c4efa111
+tga	64x128 RGBA alpha 0, plain	64x128 levels 8 channels 3 format 33776 bytes 5480 of 5480 charge 5480 74787a4bb63b0e96 blocks own; Opaque 0/0 mean 0.24705882 0.45784312 0.42340302; TGA, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x128 RGBA alpha 0, cuts	64x128 levels 8 channels 3 format 33776 bytes 5480 of 5480 charge 5480 74787a4bb63b0e96 blocks own; Opaque 0/0 mean 0.24705882 0.45784312 0.42340302; TGA, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x128 RGBA alpha 0, cuts, punchthrough	64x128 levels 8 channels 3 format 33776 bytes 5480 of 5480 charge 5480 74787a4bb63b0e96 blocks own; Opaque 0/0 mean 0.24705882 0.45784312 0.42340302; TGA, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x128 RGBA alpha 0, environment	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 36a393be969b21d4 blocks own; Opaque 0/0 mean 0.24705882 0.45784312 0.42340302; TGA, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x128 RGBA alpha 0, cuts, environment	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 36a393be969b21d4 blocks own; Opaque 0/0 mean 0.24705882 0.45784312 0.42340302; TGA, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x128 RGBA alpha 0, cuts, data	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 fc93bfd219b249ce chain; Opaque 0/0 mean 0.24705882 0.45784312 0.42340302; TGA marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+tga	64x128 RGBA alpha 0, no mips	64x128 levels 8 channels 4 format 32856 bytes 32768 of 32768 charge 32768 80c4ec8914c6203c genmips; Opaque 0/0 mean 0.24705882 0.45784312 0.42340302; TGA, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x128 RGBA alpha 0, cuts, no mips	64x128 levels 8 channels 4 format 32856 bytes 32768 of 32768 charge 32768 80c4ec8914c6203c genmips; Opaque 0/0 mean 0.24705882 0.45784312 0.42340302; TGA, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x128 RGBA alpha 0, nearest	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 fc93bfd219b249ce chain; Opaque 0/0 mean 0.24705882 0.45784312 0.42340302; TGA, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x128 RGBA alpha 0, urgent	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 fc93bfd219b249ce chain; Opaque 0/0 mean 0.24705882 0.45784312 0.42340302; TGA, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x128 RGBA alpha 0, a normal map	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 fc93bfd219b249ce chain; Opaque 0/0 mean 0.24705882 0.45784312 0.42340302; TGA, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x128 RGBA alpha 0, fast	64x128 levels 8 channels 3 format 33776 bytes 5480 of 5480 charge 5480 74787a4bb63b0e96 blocks own; Opaque 0/0 mean 0.24705882 0.45784312 0.42340302; TGA, 4 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x128 RGBA alpha 1, plain	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 18c55d09935af55e blocks own; Cutout 64/0 mean 0.24705882 0.45784312 0.42272136; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 1, cuts	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 c114a9ef79b2a2fb blocks own; Cutout 64/0 mean 0.24705882 0.45784312 0.42272136; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 1, cuts, punchthrough	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 c114a9ef79b2a2fb blocks own; Cutout 64/0 mean 0.24705882 0.45784312 0.42272136; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 1, environment	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 18c55d09935af55e blocks own; Cutout 64/0 mean 0.24705882 0.45784312 0.42272136; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 1, cuts, environment	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 18c55d09935af55e blocks own; Cutout 64/0 mean 0.24705882 0.45784312 0.42272136; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 1, cuts, data	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 874ad8a69fcef34d chain; Opaque 0/0 mean 0.24705882 0.45784312 0.42272136; TGA marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+tga	64x128 RGBA alpha 1, no mips	64x128 levels 8 channels 4 format 32856 bytes 32768 of 32768 charge 32768 b3bb442fca272f8e genmips; Cutout 64/0 mean 0.24705882 0.45784312 0.42272136; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 1, cuts, no mips	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 e12eae473944dfbd chain genmips; Cutout 64/0 mean 0.24705882 0.45784312 0.42272136; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 1, nearest	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 874ad8a69fcef34d chain; Cutout 64/0 mean 0.24705882 0.45784312 0.42272136; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 1, urgent	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 874ad8a69fcef34d chain; Cutout 64/0 mean 0.24705882 0.45784312 0.42272136; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 1, a normal map	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 874ad8a69fcef34d chain; Cutout 64/0 mean 0.24705882 0.45784312 0.42272136; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 1, fast	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 18c55d09935af55e blocks own; Cutout 64/0 mean 0.24705882 0.45784312 0.42272136; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 2, plain	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 6165424e963d0257 blocks own; Blended 53/190 mean 0.24705882 0.45784312 0.42341453; TGA, 4 channel(s) -> Blended
+tga	64x128 RGBA alpha 2, cuts	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 0107a8fb86a490ee blocks own; Blended 53/190 mean 0.24705882 0.45784312 0.42341453; TGA, 4 channel(s) -> Blended
+tga	64x128 RGBA alpha 2, cuts, punchthrough	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 6e74a3d941e7d217 blocks own; Blended 53/190 mean 0.24705882 0.45784312 0.42341453; TGA, 4 channel(s) -> Blended
+tga	64x128 RGBA alpha 2, environment	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 6165424e963d0257 blocks own; Blended 53/190 mean 0.24705882 0.45784312 0.42341453; TGA, 4 channel(s) -> Blended
+tga	64x128 RGBA alpha 2, cuts, environment	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 6165424e963d0257 blocks own; Blended 53/190 mean 0.24705882 0.45784312 0.42341453; TGA, 4 channel(s) -> Blended
+tga	64x128 RGBA alpha 2, cuts, data	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 8584590d5ec1f53e chain; Opaque 0/0 mean 0.24705882 0.45784312 0.42341453; TGA marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+tga	64x128 RGBA alpha 2, no mips	64x128 levels 8 channels 4 format 32856 bytes 32768 of 32768 charge 32768 3cbe1cf9dbeaf323 genmips; Blended 53/190 mean 0.24705882 0.45784312 0.42341453; TGA, 4 channel(s) -> Blended
+tga	64x128 RGBA alpha 2, cuts, no mips	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 9536e9ae03b8ae4c chain genmips; Blended 53/190 mean 0.24705882 0.45784312 0.42341453; TGA, 4 channel(s) -> Blended
+tga	64x128 RGBA alpha 2, nearest	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 8584590d5ec1f53e chain; Blended 53/190 mean 0.24705882 0.45784312 0.42341453; TGA, 4 channel(s) -> Blended
+tga	64x128 RGBA alpha 2, urgent	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 8584590d5ec1f53e chain; Blended 53/190 mean 0.24705882 0.45784312 0.42341453; TGA, 4 channel(s) -> Blended
+tga	64x128 RGBA alpha 2, a normal map	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 8584590d5ec1f53e chain; Blended 53/190 mean 0.24705882 0.45784312 0.42341453; TGA, 4 channel(s) -> Blended
+tga	64x128 RGBA alpha 2, fast	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 6165424e963d0257 blocks own; Blended 53/190 mean 0.24705882 0.45784312 0.42341453; TGA, 4 channel(s) -> Blended
+tga	64x128 RGBA alpha 3, plain	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 8af842820e9b1d6e blocks own; Cutout 64/1 mean 0.24705882 0.45784312 0.4218635; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 3, cuts	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 3d64525b8a3229c9 blocks own; Cutout 64/1 mean 0.24705882 0.45784312 0.4218635; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 3, cuts, punchthrough	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 3d64525b8a3229c9 blocks own; Cutout 64/1 mean 0.24705882 0.45784312 0.4218635; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 3, environment	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 8af842820e9b1d6e blocks own; Cutout 64/1 mean 0.24705882 0.45784312 0.4218635; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 3, cuts, environment	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 8af842820e9b1d6e blocks own; Cutout 64/1 mean 0.24705882 0.45784312 0.4218635; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 3, cuts, data	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 e1ff4104d789e932 chain; Opaque 0/0 mean 0.24705882 0.45784312 0.4218635; TGA marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+tga	64x128 RGBA alpha 3, no mips	64x128 levels 8 channels 4 format 32856 bytes 32768 of 32768 charge 32768 df5d5f40901cc2dd genmips; Cutout 64/1 mean 0.24705882 0.45784312 0.4218635; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 3, cuts, no mips	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 ada4649bee5d4aca chain genmips; Cutout 64/1 mean 0.24705882 0.45784312 0.4218635; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 3, nearest	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 e1ff4104d789e932 chain; Cutout 64/1 mean 0.24705882 0.45784312 0.4218635; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 3, urgent	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 e1ff4104d789e932 chain; Cutout 64/1 mean 0.24705882 0.45784312 0.4218635; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 3, a normal map	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 e1ff4104d789e932 chain; Cutout 64/1 mean 0.24705882 0.45784312 0.4218635; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 3, fast	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 8af842820e9b1d6e blocks own; Cutout 64/1 mean 0.24705882 0.45784312 0.4218635; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 4, plain	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 638e0428b4ffedce blocks own; Cutout 64/0 mean 0.45212737 0.6060087 0.58000153; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 4, cuts	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 a558b0094008282d blocks own; Cutout 64/0 mean 0.45212737 0.6060087 0.58000153; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 4, cuts, punchthrough	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 a558b0094008282d blocks own; Cutout 64/0 mean 0.45212737 0.6060087 0.58000153; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 4, environment	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 638e0428b4ffedce blocks own; Cutout 64/0 mean 0.45212737 0.6060087 0.58000153; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 4, cuts, environment	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 638e0428b4ffedce blocks own; Cutout 64/0 mean 0.45212737 0.6060087 0.58000153; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 4, cuts, data	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 88cfa686be952e6c chain; Opaque 0/0 mean 0.45212737 0.6060087 0.58000153; TGA marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)
+tga	64x128 RGBA alpha 4, no mips	64x128 levels 8 channels 4 format 32856 bytes 32768 of 32768 charge 32768 c1f988e6c8bf48d0 genmips; Cutout 64/0 mean 0.45212737 0.6060087 0.58000153; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 4, cuts, no mips	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 95b926031192137d chain genmips; Cutout 64/0 mean 0.45212737 0.6060087 0.58000153; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 4, nearest	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 88cfa686be952e6c chain; Cutout 64/0 mean 0.45212737 0.6060087 0.58000153; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 4, urgent	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 88cfa686be952e6c chain; Cutout 64/0 mean 0.45212737 0.6060087 0.58000153; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 4, a normal map	64x128 levels 8 channels 4 format 32856 bytes 43692 of 43692 charge 43692 88cfa686be952e6c chain; Cutout 64/0 mean 0.45212737 0.6060087 0.58000153; TGA, 4 channel(s) -> Cutout
+tga	64x128 RGBA alpha 4, fast	64x128 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 638e0428b4ffedce blocks own; Cutout 64/0 mean 0.45212737 0.6060087 0.58000153; TGA, 4 channel(s) -> Cutout
+tga	64x64 of 1	64x64 levels 7 channels 1 format 33321 bytes 5461 of 5461 charge 5461 377b2785b3d71ea4 chain; Opaque 0/0 mean 0.42946634 0.42946634 0.42946634; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x64 of 1, cuts	64x64 levels 7 channels 1 format 33321 bytes 5461 of 5461 charge 5461 4126662b3ce747ab chain; Opaque 0/0 mean 0.42973346 0.42973346 0.42973346; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x64 of 3	64x64 levels 7 channels 3 format 33776 bytes 2744 of 2744 charge 2744 044758fd02e7376a blocks own; Opaque 0/0 mean 0.12352941 0.46029413 0.42986462; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x64 of 3, cuts	64x64 levels 7 channels 3 format 33776 bytes 2744 of 2744 charge 2744 5999a222b4c2d993 blocks own; Opaque 0/0 mean 0.12352941 0.46029413 0.4297641; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x64 of 4	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 280bf5d8d8f681ef blocks own; Cutout 64/0 mean 0.12352941 0.46029413 0.42905656; TGA, 4 channel(s) -> Cutout
+tga	64x64 of 4, cuts	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 f2184b0de49ee4ad blocks own; Cutout 64/0 mean 0.12352941 0.46029413 0.42932752; TGA, 4 channel(s) -> Cutout
+tga	128x64 of 1	128x64 levels 8 channels 1 format 33321 bytes 10923 of 10923 charge 10923 16ef34f2de3b2630 chain; Opaque 0/0 mean 0.4292375 0.4292375 0.4292375; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	128x64 of 1, cuts	128x64 levels 8 channels 1 format 33321 bytes 10923 of 10923 charge 10923 34b5abef8050281f chain; Opaque 0/0 mean 0.43019494 0.43019494 0.43019494; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	128x64 of 3	128x64 levels 8 channels 3 format 33776 bytes 5480 of 5480 charge 5480 3f1cd204c2cb4aaa blocks own; Opaque 0/0 mean 0.24705882 0.45441177 0.4291858; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	128x64 of 3, cuts	128x64 levels 8 channels 3 format 33776 bytes 5480 of 5480 charge 5480 12e2df8fd27f8e3e blocks own; Opaque 0/0 mean 0.24705882 0.45441177 0.42955345; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	128x64 of 4	128x64 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 969c22d2618bf6ca blocks own; Cutout 64/0 mean 0.24705882 0.45441177 0.4299307; TGA, 4 channel(s) -> Cutout
+tga	128x64 of 4, cuts	128x64 levels 8 channels 4 format 33779 bytes 10960 of 10960 charge 10960 1b40ba82f8f53f8f blocks own; Cutout 64/0 mean 0.24705882 0.45441177 0.43025047; TGA, 4 channel(s) -> Cutout
+tga	66x64 of 1	66x64 levels 7 channels 1 format 33321 bytes 5621 of 5621 charge 5621 30974eb84d7fddd9 chain; Opaque 0/0 mean 0.43003008 0.43003008 0.43003008; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	66x64 of 1, cuts	66x64 levels 7 channels 1 format 33321 bytes 5621 of 5621 charge 5621 c1738894ebafad41 chain; Opaque 0/0 mean 0.42809436 0.42809436 0.42809436; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	66x64 of 3	66x64 levels 7 channels 4 format 32856 bytes 22484 of 22484 charge 22484 fa5eaa95b55cdbc1 chain; Opaque 0/0 mean 0.13113488 0.4603684 0.42907384; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	66x64 of 3, cuts	66x64 levels 7 channels 4 format 32856 bytes 22484 of 22484 charge 22484 7c799623f28c25a0 chain; Opaque 0/0 mean 0.13113488 0.4603684 0.42929107; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	66x64 of 4	66x64 levels 7 channels 4 format 32856 bytes 22484 of 22484 charge 22484 c3cd098b822d987b chain; Cutout 64/0 mean 0.13113488 0.4603684 0.42942753; TGA, 4 channel(s) -> Cutout
+tga	66x64 of 4, cuts	66x64 levels 7 channels 4 format 32856 bytes 22484 of 22484 charge 22484 bdbeea92da8e7533 chain genmips; Cutout 64/0 mean 0.13113488 0.4603684 0.43000686; TGA, 4 channel(s) -> Cutout
+tga	64x70 of 1	64x70 levels 7 channels 1 format 33321 bytes 5957 of 5957 charge 5957 32d9ade06e564ff4 chain; Opaque 0/0 mean 0.43005776 0.43005776 0.43005776; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x70 of 1, cuts	64x70 levels 7 channels 1 format 33321 bytes 5957 of 5957 charge 5957 5f62f724e0a16316 chain; Opaque 0/0 mean 0.42920431 0.42920431 0.42920431; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x70 of 3	64x70 levels 7 channels 4 format 32856 bytes 23828 of 23828 charge 23828 a38aa6d06cdb9139 chain; Opaque 0/0 mean 0.14504202 0.46085435 0.42916405; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x70 of 3, cuts	64x70 levels 7 channels 4 format 32856 bytes 23828 of 23828 charge 23828 a5cf7443e14755b5 chain; Opaque 0/0 mean 0.14504202 0.46085435 0.42943102; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x70 of 4	64x70 levels 7 channels 4 format 32856 bytes 23828 of 23828 charge 23828 aac6fa03116b7928 chain; Cutout 64/0 mean 0.14504202 0.46085435 0.4294599; TGA, 4 channel(s) -> Cutout
+tga	64x70 of 4, cuts	64x70 levels 7 channels 4 format 32856 bytes 23828 of 23828 charge 23828 585a3a5d942d3f6e chain genmips; Cutout 64/0 mean 0.14504202 0.46085435 0.4293251; TGA, 4 channel(s) -> Cutout
+tga	60x64 of 1	60x64 levels 7 channels 1 format 33321 bytes 5111 of 5111 charge 5111 1e38e63ddfbca47e chain; Opaque 0/0 mean 0.42902473 0.42902473 0.42902473; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	60x64 of 1, cuts	60x64 levels 7 channels 1 format 33321 bytes 5111 of 5111 charge 5111 4454d5b3b17defda chain; Opaque 0/0 mean 0.42954147 0.42954147 0.42954147; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	60x64 of 3	60x64 levels 7 channels 4 format 32856 bytes 20444 of 20444 charge 20444 97cb37db6b899217 chain; Opaque 0/0 mean 0.12352941 0.46013072 0.42916155; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	60x64 of 3, cuts	60x64 levels 7 channels 4 format 32856 bytes 20444 of 20444 charge 20444 6389a684a20931aa chain; Opaque 0/0 mean 0.12352941 0.46013072 0.42981413; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	60x64 of 4	60x64 levels 7 channels 4 format 32856 bytes 20444 of 20444 charge 20444 d904e3e872736ebd chain; Cutout 64/0 mean 0.12352941 0.46013072 0.42881024; TGA, 4 channel(s) -> Cutout
+tga	60x64 of 4, cuts	60x64 levels 7 channels 4 format 32856 bytes 20444 of 20444 charge 20444 70d8f1042d884a7d chain genmips; Cutout 64/0 mean 0.12352941 0.46013072 0.429615; TGA, 4 channel(s) -> Cutout
+tga	32x256 of 1	32x256 levels 9 channels 1 format 33321 bytes 10927 of 10927 charge 10927 808599c452d18f51 chain; Opaque 0/0 mean 0.38838083 0.38838083 0.38838083; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	32x256 of 1, cuts	32x256 levels 9 channels 1 format 33321 bytes 10927 of 10927 charge 10927 5513d884e09b323f chain; Opaque 0/0 mean 0.38822764 0.38822764 0.38822764; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	32x256 of 3	32x256 levels 9 channels 4 format 32856 bytes 43708 of 43708 charge 43708 829a9be857bf5716 chain; Opaque 0/0 mean 0.24313726 0.44313726 0.3884038; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	32x256 of 3, cuts	32x256 levels 9 channels 4 format 32856 bytes 43708 of 43708 charge 43708 f6cde7eeec4a2b0a chain; Opaque 0/0 mean 0.24313726 0.44313726 0.38766083; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	32x256 of 4	32x256 levels 9 channels 4 format 32856 bytes 43708 of 43708 charge 43708 accc5871a71c3dcf chain; Cutout 64/0 mean 0.24313726 0.44313726 0.38913143; TGA, 4 channel(s) -> Cutout
+tga	32x256 of 4, cuts	32x256 levels 9 channels 4 format 32856 bytes 43708 of 43708 charge 43708 a0753ce31479c1e7 chain genmips; Cutout 64/0 mean 0.24313726 0.44313726 0.38674173; TGA, 4 channel(s) -> Cutout
+tga	1x1 of 1	1x1 levels 1 channels 1 format 33321 bytes 1 of 1 charge 1 ca358758f6d27e6c genmips; Opaque 0/0 mean 0.02745098 0.02745098 0.02745098; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	1x1 of 1, cuts	1x1 levels 1 channels 1 format 33321 bytes 1 of 1 charge 1 f299791cddd3d666 genmips; Opaque 0/0 mean 0.07058824 0.07058824 0.07058824; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	1x1 of 3	1x1 levels 1 channels 4 format 32856 bytes 4 of 4 charge 4 c49c3b8de74455da genmips; Opaque 0/0 mean 0 0 0.003921569; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	1x1 of 3, cuts	1x1 levels 1 channels 4 format 32856 bytes 4 of 4 charge 4 c49c3b8de74455da genmips; Opaque 0/0 mean 0 0 0.003921569; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	1x1 of 4	1x1 levels 1 channels 4 format 32856 bytes 4 of 4 charge 4 3d216e7de4250e56 genmips; Cutout 255/0 mean 0 0 0.019607844; TGA, 4 channel(s) -> Cutout
+tga	1x1 of 4, cuts	1x1 levels 1 channels 4 format 32856 bytes 4 of 4 charge 4 ab6dd45f1c3a7f5f chain genmips; Cutout 255/0 mean 0 0 0.023529412; TGA, 4 channel(s) -> Cutout
+tga	5x3 of 1	5x3 levels 3 channels 1 format 33321 bytes 18 of 18 charge 18 de1f035128e89d81 chain; Opaque 0/0 mean 0.3503268 0.3503268 0.3503268; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	5x3 of 1, cuts	5x3 levels 3 channels 1 format 33321 bytes 18 of 18 charge 18 7426ca6a5adc3bc1 chain; Opaque 0/0 mean 0.35973856 0.35973856 0.35973856; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	5x3 of 3	5x3 levels 3 channels 4 format 32856 bytes 72 of 72 charge 72 e52af87311857ad6 chain; Opaque 0/0 mean 0.008627451 0.32287583 0.35424837; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	5x3 of 3, cuts	5x3 levels 3 channels 4 format 32856 bytes 72 of 72 charge 72 7a9d6057c647a33a chain; Opaque 0/0 mean 0.008627451 0.32287583 0.35816994; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	5x3 of 4	5x3 levels 3 channels 4 format 32856 bytes 72 of 72 charge 72 799113409f2f758b chain; Cutout 153/0 mean 0.008627451 0.32287583 0.35895425; TGA, 4 channel(s) -> Cutout
+tga	5x3 of 4, cuts	5x3 levels 3 channels 4 format 32856 bytes 72 of 72 charge 72 e93243b203e0a9a8 chain genmips; Cutout 153/0 mean 0.008627451 0.32287583 0.34928104; TGA, 4 channel(s) -> Cutout
+tga	1x64 of 1	1x64 levels 7 channels 1 format 33321 bytes 127 of 127 charge 127 3ae3f5dc55d92c57 chain; Opaque 0/0 mean 0.040563725 0.040563725 0.040563725; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	1x64 of 1, cuts	1x64 levels 7 channels 1 format 33321 bytes 127 of 127 charge 127 d11129aec75ae486 chain; Opaque 0/0 mean 0.043321077 0.043321077 0.043321077; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	1x64 of 3	1x64 levels 7 channels 4 format 32856 bytes 508 of 508 charge 508 4d54ed51fdc42d7a chain; Opaque 0/0 mean 0.12352941 0.38431373 0.044485293; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	1x64 of 3, cuts	1x64 levels 7 channels 4 format 32856 bytes 508 of 508 charge 508 bccf8f9dea1c1c44 chain; Opaque 0/0 mean 0.12352941 0.38431373 0.049264707; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	1x64 of 4	1x64 levels 7 channels 4 format 32856 bytes 508 of 508 charge 508 d1b04c798a40efc0 chain; Cutout 76/0 mean 0.12352941 0.38431373 0.045894608; TGA, 4 channel(s) -> Cutout
+tga	1x64 of 4, cuts	1x64 levels 7 channels 4 format 32856 bytes 508 of 508 charge 508 5cee343e62da810a chain genmips; Cutout 76/0 mean 0.12352941 0.38431373 0.040808823; TGA, 4 channel(s) -> Cutout
+tga	64x1 of 1	64x1 levels 7 channels 1 format 33321 bytes 127 of 127 charge 127 28810422bcc9a077 chain; Opaque 0/0 mean 0.43572304 0.43572304 0.43572304; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x1 of 1, cuts	64x1 levels 7 channels 1 format 33321 bytes 127 of 127 charge 127 3a54859ae096cb98 chain; Opaque 0/0 mean 0.43229166 0.43229166 0.43229166; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x1 of 3	64x1 levels 7 channels 4 format 32856 bytes 508 of 508 charge 508 2c435de8638b0f27 chain; Opaque 0/0 mean 0.12352941 0.075980395 0.4310662; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x1 of 3, cuts	64x1 levels 7 channels 4 format 32856 bytes 508 of 508 charge 508 c4e4181500164414 chain; Opaque 0/0 mean 0.12352941 0.075980395 0.4293505; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	64x1 of 4	64x1 levels 7 channels 4 format 32856 bytes 508 of 508 charge 508 1475aaee9a4b84f6 chain; Cutout 72/0 mean 0.12352941 0.075980395 0.42659312; TGA, 4 channel(s) -> Cutout
+tga	64x1 of 4, cuts	64x1 levels 7 channels 4 format 32856 bytes 508 of 508 charge 508 03a264acb521ca74 chain genmips; Cutout 72/0 mean 0.12352941 0.075980395 0.42340687; TGA, 4 channel(s) -> Cutout
+tga	100x68 of 1	100x68 levels 7 channels 1 format 33321 bytes 9052 of 9052 charge 9052 099ca5833642e5c7 chain; Opaque 0/0 mean 0.43283334 0.43283334 0.43283334; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	100x68 of 1, cuts	100x68 levels 7 channels 1 format 33321 bytes 9052 of 9052 charge 9052 b486c3f4b253d91a chain; Opaque 0/0 mean 0.43341464 0.43341464 0.43341464; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	100x68 of 3	100x68 levels 7 channels 3 format 33776 bytes 4696 of 4696 charge 4696 f9ba1bfc93fa9123 blocks own; Opaque 0/0 mean 0.21685351 0.46140715 0.43303344; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	100x68 of 3, cuts	100x68 levels 7 channels 3 format 33776 bytes 4696 of 4696 charge 4696 43a0e0738e18bf75 blocks own; Opaque 0/0 mean 0.21685351 0.46140715 0.43369493; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	100x68 of 4	100x68 levels 7 channels 4 format 33779 bytes 9392 of 9392 charge 9392 616e811bcfaa6387 blocks own; Cutout 64/0 mean 0.21685351 0.46140715 0.43306112; TGA, 4 channel(s) -> Cutout
+tga	100x68 of 4, cuts	100x68 levels 7 channels 4 format 33779 bytes 9392 of 9392 charge 9392 4688808b665d5d09 blocks own; Cutout 64/0 mean 0.21685351 0.46140715 0.43377048; TGA, 4 channel(s) -> Cutout
+tga	type 0 at 0 bits, 24x10	refused: image type 0
+tga	type 0 at 1 bits, 24x10	refused: image type 0
+tga	type 0 at 8 bits, 24x10	refused: image type 0
+tga	type 0 at 15 bits, 24x10	refused: image type 0
+tga	type 0 at 16 bits, 24x10	refused: image type 0
+tga	type 0 at 24 bits, 24x10	refused: image type 0
+tga	type 0 at 32 bits, 24x10	refused: image type 0
+tga	type 0 at 64 bits, 24x10	refused: image type 0
+tga	type 1 at 0 bits, 24x10	refused: colour map type 0, 0-bit entries, 0-bit indices
+tga	type 1 at 1 bits, 24x10	refused: colour map type 0, 0-bit entries, 1-bit indices
+tga	type 1 at 8 bits, 24x10	refused: colour map type 0, 0-bit entries, 8-bit indices
+tga	type 1 at 15 bits, 24x10	refused: colour map type 0, 0-bit entries, 15-bit indices
+tga	type 1 at 16 bits, 24x10	refused: colour map type 0, 0-bit entries, 16-bit indices
+tga	type 1 at 24 bits, 24x10	refused: colour map type 0, 0-bit entries, 24-bit indices
+tga	type 1 at 32 bits, 24x10	refused: colour map type 0, 0-bit entries, 32-bit indices
+tga	type 1 at 64 bits, 24x10	refused: colour map type 0, 0-bit entries, 64-bit indices
+tga	type 2 at 0 bits, 24x10	refused: type 2 at 0 byte(s)/pixel: the engine's R/B swap reaches past each pixel
+tga	type 2 at 1 bits, 24x10	refused: type 2 at 0 byte(s)/pixel: the engine's R/B swap reaches past each pixel
+tga	type 2 at 8 bits, 24x10	refused: type 2 at 1 byte(s)/pixel: the engine's R/B swap reaches past each pixel
+tga	type 2 at 15 bits, 24x10	refused: type 2 at 1 byte(s)/pixel: the engine's R/B swap reaches past each pixel
+tga	type 2 at 16 bits, 24x10	refused: type 2 at 2 byte(s)/pixel: the engine's R/B swap reaches past each pixel
+tga	type 2 at 24 bits, 24x10	24x10 levels 5 channels 4 format 32856 bytes 1264 of 1264 charge 1264 4aeba63bdeeb6f82 chain; Opaque 0/0 mean 0.5445915 0.4993464 0.526732; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	type 2 at 32 bits, 24x10	24x10 levels 5 channels 4 format 32856 bytes 1264 of 1264 charge 1264 2c045ef2f7be47c1 chain; Blended 54/191 mean 0.46472222 0.4904085 0.5261601; TGA, 4 channel(s) -> Blended
+tga	type 2 at 64 bits, 24x10	refused: 8 bytes/pixel
+tga	type 3 at 0 bits, 24x10	refused: 0 bytes/pixel
+tga	type 3 at 1 bits, 24x10	refused: 0 bytes/pixel
+tga	type 3 at 8 bits, 24x10	24x10 levels 5 channels 1 format 33321 bytes 316 of 316 charge 316 07e59c0a2e75d685 chain; Opaque 0/0 mean 0.49325162 0.49325162 0.49325162; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	type 3 at 15 bits, 24x10	24x10 levels 5 channels 1 format 33321 bytes 316 of 316 charge 316 08fc1ed8b001bf93 chain; Opaque 0/0 mean 0.4882353 0.4882353 0.4882353; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	type 3 at 16 bits, 24x10	refused: 2 bytes/pixel
+tga	type 3 at 24 bits, 24x10	24x10 levels 5 channels 4 format 32856 bytes 1264 of 1264 charge 1264 b42051e2b8db6c0d chain; Opaque 0/0 mean 0.52513075 0.49622548 0.5223203; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	type 3 at 32 bits, 24x10	24x10 levels 5 channels 4 format 32856 bytes 1264 of 1264 charge 1264 cdce07f9fc14a956 chain; Blended 44/204 mean 0.49504903 0.50660133 0.495817; TGA, 4 channel(s) -> Blended
+tga	type 3 at 64 bits, 24x10	refused: 8 bytes/pixel
+tga	type 4 at 0 bits, 24x10	refused: image type 4
+tga	type 4 at 1 bits, 24x10	refused: image type 4
+tga	type 4 at 8 bits, 24x10	refused: image type 4
+tga	type 4 at 15 bits, 24x10	refused: image type 4
+tga	type 4 at 16 bits, 24x10	refused: image type 4
+tga	type 4 at 24 bits, 24x10	refused: image type 4
+tga	type 4 at 32 bits, 24x10	refused: image type 4
+tga	type 4 at 64 bits, 24x10	refused: image type 4
+tga	type 9 at 0 bits, 24x10	refused: colour map type 0, 0-bit entries, 0-bit indices
+tga	type 9 at 1 bits, 24x10	refused: colour map type 0, 0-bit entries, 1-bit indices
+tga	type 9 at 8 bits, 24x10	refused: colour map type 0, 0-bit entries, 8-bit indices
+tga	type 9 at 15 bits, 24x10	refused: colour map type 0, 0-bit entries, 15-bit indices
+tga	type 9 at 16 bits, 24x10	refused: colour map type 0, 0-bit entries, 16-bit indices
+tga	type 9 at 24 bits, 24x10	refused: colour map type 0, 0-bit entries, 24-bit indices
+tga	type 9 at 32 bits, 24x10	refused: colour map type 0, 0-bit entries, 32-bit indices
+tga	type 9 at 64 bits, 24x10	refused: colour map type 0, 0-bit entries, 64-bit indices
+tga	type 10 at 0 bits, 24x10	refused: RLE at 0 byte(s)/pixel
+tga	type 10 at 1 bits, 24x10	refused: RLE at 0 byte(s)/pixel
+tga	type 10 at 8 bits, 24x10	refused: RLE at 1 byte(s)/pixel
+tga	type 10 at 15 bits, 24x10	refused: RLE at 1 byte(s)/pixel
+tga	type 10 at 16 bits, 24x10	refused: RLE at 2 byte(s)/pixel
+tga	type 10 at 24 bits, 24x10	24x10 levels 5 channels 4 format 32856 bytes 1264 of 1264 charge 1264 21e617bf22d2b41d chain; Opaque 0/0 mean 0.7502941 0.7187255 0.44895425; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+tga	type 10 at 32 bits, 24x10	24x10 levels 5 channels 4 format 32856 bytes 1264 of 1264 charge 1264 c3b698e77cf8658e chain; Blended 22/228 mean 0.69264704 0.6928268 0.32178104; TGA, 4 channel(s) -> Blended
+tga	type 10 at 64 bits, 24x10	refused: RLE at 8 byte(s)/pixel
+tga	type 11 at 0 bits, 24x10	refused: greyscale RLE at 0 byte(s)/pixel
+tga	type 11 at 1 bits, 24x10	refused: greyscale RLE at 0 byte(s)/pixel
+tga	type 11 at 8 bits, 24x10	refused: decoded differently by the engine while it owns TGA decoding
+tga	type 11 at 15 bits, 24x10	refused: decoded differently by the engine while it owns TGA decoding
+tga	type 11 at 16 bits, 24x10	refused: greyscale RLE at 2 byte(s)/pixel
+tga	type 11 at 24 bits, 24x10	refused: greyscale RLE at 3 byte(s)/pixel
+tga	type 11 at 32 bits, 24x10	refused: greyscale RLE at 4 byte(s)/pixel
+tga	type 11 at 64 bits, 24x10	refused: greyscale RLE at 8 byte(s)/pixel
+tga	type 32 at 0 bits, 24x10	refused: image type 32
+tga	type 32 at 1 bits, 24x10	refused: image type 32
+tga	type 32 at 8 bits, 24x10	refused: image type 32
+tga	type 32 at 15 bits, 24x10	refused: image type 32
+tga	type 32 at 16 bits, 24x10	refused: image type 32
+tga	type 32 at 24 bits, 24x10	refused: image type 32
+tga	type 32 at 32 bits, 24x10	refused: image type 32
+tga	type 32 at 64 bits, 24x10	refused: image type 32
+tga	an image id of 7 bytes, descriptor 0	9x7 levels 4 channels 4 format 32856 bytes 312 of 312 charge 312 2615542097d6c479 chain; Blended 61/182 mean 0.016993465 0.40417054 0.3835045; TGA, 4 channel(s) -> Blended
+tga	runs, descriptor 0	65x33 levels 7 channels 4 format 32856 bytes 11312 of 11312 charge 11312 4c76fa2f28b29f5e chain; Blended 69/172 mean 0.12863842 0.45247772 0.444194; TGA, 4 channel(s) -> Blended
+tga	an image id of 7 bytes, descriptor 8	9x7 levels 4 channels 4 format 32856 bytes 312 of 312 charge 312 2615542097d6c479 chain; Blended 61/182 mean 0.016993465 0.40417054 0.3835045; TGA, 4 channel(s) -> Blended
+tga	runs, descriptor 8	65x33 levels 7 channels 4 format 32856 bytes 11312 of 11312 charge 11312 4c76fa2f28b29f5e chain; Blended 69/172 mean 0.12863842 0.45247772 0.444194; TGA, 4 channel(s) -> Blended
+tga	an image id of 7 bytes, descriptor 16	9x7 levels 4 channels 4 format 32856 bytes 312 of 312 charge 312 2615542097d6c479 chain; Blended 61/182 mean 0.016993465 0.40417054 0.3835045; TGA, 4 channel(s) -> Blended
+tga	runs, descriptor 16	65x33 levels 7 channels 4 format 32856 bytes 11312 of 11312 charge 11312 4c76fa2f28b29f5e chain; Blended 69/172 mean 0.12863842 0.45247772 0.444194; TGA, 4 channel(s) -> Blended
+tga	an image id of 7 bytes, descriptor 32	9x7 levels 4 channels 4 format 32856 bytes 312 of 312 charge 312 2615542097d6c479 chain; Blended 61/182 mean 0.016993465 0.40417054 0.3835045; TGA, 4 channel(s) -> Blended
+tga	runs, descriptor 32	65x33 levels 7 channels 4 format 32856 bytes 11312 of 11312 charge 11312 4c76fa2f28b29f5e chain; Blended 69/172 mean 0.12863842 0.45247772 0.444194; TGA, 4 channel(s) -> Blended
+tga	an image id of 7 bytes, descriptor 40	9x7 levels 4 channels 4 format 32856 bytes 312 of 312 charge 312 2615542097d6c479 chain; Blended 61/182 mean 0.016993465 0.40417054 0.3835045; TGA, 4 channel(s) -> Blended
+tga	runs, descriptor 40	65x33 levels 7 channels 4 format 32856 bytes 11312 of 11312 charge 11312 4c76fa2f28b29f5e chain; Blended 69/172 mean 0.12863842 0.45247772 0.444194; TGA, 4 channel(s) -> Blended
+tga	an image id of 7 bytes, descriptor 48	9x7 levels 4 channels 4 format 32856 bytes 312 of 312 charge 312 2615542097d6c479 chain; Blended 61/182 mean 0.016993465 0.40417054 0.3835045; TGA, 4 channel(s) -> Blended
+tga	runs, descriptor 48	65x33 levels 7 channels 4 format 32856 bytes 11312 of 11312 charge 11312 4c76fa2f28b29f5e chain; Blended 69/172 mean 0.12863842 0.45247772 0.444194; TGA, 4 channel(s) -> Blended
+tga	colour map of 15 bits, type 1, as a registry texture	refused: colour map type 1, 15-bit entries, 8-bit indices
+tga	colour map of 15 bits, type 1, expanded	Unchecked: colour map type 1, 15-bit entries, 8-bit indices
+tga	colour map of 15 bits, type 1, an index past it	Unchecked: colour map type 1, 15-bit entries, 8-bit indices
+tga	colour map of 15 bits, type 9, as a registry texture	refused: colour map type 1, 15-bit entries, 8-bit indices
+tga	colour map of 15 bits, type 9, expanded	Unchecked: colour map type 1, 15-bit entries, 8-bit indices
+tga	colour map of 15 bits, type 9, an index past it	Unchecked: colour map type 1, 15-bit entries, 8-bit indices
+tga	colour map of 16 bits, type 1, as a registry texture	refused: colour map type 1, 16-bit entries, 8-bit indices
+tga	colour map of 16 bits, type 1, expanded	Unchecked: colour map type 1, 16-bit entries, 8-bit indices
+tga	colour map of 16 bits, type 1, an index past it	Unchecked: colour map type 1, 16-bit entries, 8-bit indices
+tga	colour map of 16 bits, type 9, as a registry texture	refused: colour map type 1, 16-bit entries, 8-bit indices
+tga	colour map of 16 bits, type 9, expanded	Unchecked: colour map type 1, 16-bit entries, 8-bit indices
+tga	colour map of 16 bits, type 9, an index past it	Unchecked: colour map type 1, 16-bit entries, 8-bit indices
+tga	colour map of 24 bits, type 1, as a registry texture	refused: decoded differently by the engine while it owns TGA decoding
+tga	colour map of 24 bits, type 1, expanded	Pixels 12x6 of 3 7a76b55fdd120b1d
+tga	colour map of 24 bits, type 1, an index past it	Unchecked: an index outside the colour map, or the stream ends before the pixels do
+tga	colour map of 24 bits, type 9, as a registry texture	refused: decoded differently by the engine while it owns TGA decoding
+tga	colour map of 24 bits, type 9, expanded	Pixels 12x6 of 3 dd0d279f2c6945f6
+tga	colour map of 24 bits, type 9, an index past it	Unchecked: an index outside the colour map, or the stream ends before the pixels do
+tga	colour map of 32 bits, type 1, as a registry texture	refused: decoded differently by the engine while it owns TGA decoding
+tga	colour map of 32 bits, type 1, expanded	Pixels 12x6 of 4 4c1e876bf46946c4
+tga	colour map of 32 bits, type 1, an index past it	Unchecked: an index outside the colour map, or the stream ends before the pixels do
+tga	colour map of 32 bits, type 9, as a registry texture	refused: decoded differently by the engine while it owns TGA decoding
+tga	colour map of 32 bits, type 9, expanded	Pixels 12x6 of 4 4a4a7b59996fa77f
+tga	colour map of 32 bits, type 9, an index past it	Unchecked: an index outside the colour map, or the stream ends before the pixels do
+tga	grey runs, expanded	Pixels 31x5 of 1 10c2c5b5cd9a8267
+tga bent	plain, cut at every length	274 files, 0 decode, f220f78bb098cfb5
+tga bent	plain, a header with other bytes	1500 files, 579 decode, 5b6f947797ee3d55
+tga bent	runs, cut at every length	487 files, 0 decode, e4d01b7981e15d21
+tga bent	runs, a header with other bytes	1500 files, 606 decode, d34b8fa430105b31
+tga bent	runs, a body with other bytes	600 files, 583 decode, 317d39a4f9e973e3
+tga bent	grey, cut at every length	99 files, 0 decode, c705e656277aa449
+tga bent	grey, a header with other bytes	1500 files, 601 decode, 17455584e091509e
+tga bent	mapped, cut at every length	178 files, 0 decode, 9bfce058a1084069
+tga bent	mapped, a header with other bytes	1500 files, 0 decode, e879ab2b2ce0f94b
+tga refused	a side of 0x0, plain	refused: 0x0: no pixels or size overflow
+tga refused	a side of 0x0, runs	refused: 0x0: no pixels or size overflow
+tga refused	a side of 0x8, plain	refused: 0x8: no pixels or size overflow
+tga refused	a side of 0x8, runs	refused: 0x8: no pixels or size overflow
+tga refused	a side of 8x0, plain	refused: 8x0: no pixels or size overflow
+tga refused	a side of 8x0, runs	refused: 8x0: no pixels or size overflow
+tga refused	a side of 65535x65535, plain	refused: 82 bytes, the pixels end at 17179344918
+tga refused	a side of 65535x65535, runs	refused: RLE size 17179344900 wraps the engine's 32-bit product
+tga refused	a side of 32768x32768, plain	refused: 82 bytes, the pixels end at 4294967314
+tga refused	a side of 32768x32768, runs	refused: RLE size 4294967296 wraps the engine's 32-bit product
+tga refused	a side of 65535x1, plain	refused: 82 bytes, the pixels end at 262158
+tga refused	a side of 65535x1, runs	refused: the RLE stream ends before the pixels do
+sheet	4x2 running, 64x64 of 1	16x32 levels 6 channels 1 format 33321 bytes 512 of 4096 charge 8704 2cf1efd7d6d788ef genmips; Opaque 0/0 mean 0.4294606 0.4294606 0.4294606 sheet 64 2cf1efd7d6d788ef; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	4x2 running, 64x64 of 1, kind not known	64x64 levels 7 channels 1 format 33321 bytes 5461 of 5461 charge 5461 c078d56787dab241 chain; Opaque 0/0 mean 0.42977366 0.42977366 0.42977366; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	4x2 running, 64x64 of 3	16x32 levels 6 channels 3 format 32849 bytes 1536 of 12288 charge 26624 852eb660a2b9b32d genmips; Opaque 0/0 mean 0.12352941 0.46029413 0.4294606 sheet 64 852eb660a2b9b32d; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	4x2 running, 64x64 of 3, kind not known	64x64 levels 7 channels 3 format 33776 bytes 2744 of 2744 charge 2744 f5201c21ee9081fc blocks own; Opaque 0/0 mean 0.12352941 0.46029413 0.42977366; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	4x2 running, 64x64 of 4	16x32 levels 6 channels 4 format 32856 bytes 2048 of 16384 charge 34816 c35c63ba6862009f genmips; Cutout 64/0 mean 0.12352941 0.46029413 0.4294606 sheet 64 c35c63ba6862009f; TGA, 4 channel(s) -> Cutout
+sheet	4x2 running, 64x64 of 4, kind not known	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 2aa3a1b5d104815f blocks own; Cutout 64/0 mean 0.12352941 0.46029413 0.42977366; TGA, 4 channel(s) -> Cutout
+sheet	3x5 standing, 64x64 of 1	21x12 levels 5 channels 1 format 33321 bytes 252 of 4096 charge 8444 2cf1efd7d6d788ef genmips; Opaque 0/0 mean 0.4294606 0.4294606 0.4294606 sheet 64 2cf1efd7d6d788ef; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	3x5 standing, 64x64 of 1, kind not known	64x64 levels 7 channels 1 format 33321 bytes 5461 of 5461 charge 5461 c078d56787dab241 chain; Opaque 0/0 mean 0.42977366 0.42977366 0.42977366; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	3x5 standing, 64x64 of 3	21x12 levels 5 channels 3 format 32849 bytes 756 of 12288 charge 25584 852eb660a2b9b32d genmips; Opaque 0/0 mean 0.12352941 0.46029413 0.4294606 sheet 64 852eb660a2b9b32d; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	3x5 standing, 64x64 of 3, kind not known	64x64 levels 7 channels 3 format 33776 bytes 2744 of 2744 charge 2744 f5201c21ee9081fc blocks own; Opaque 0/0 mean 0.12352941 0.46029413 0.42977366; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	3x5 standing, 64x64 of 4	21x12 levels 5 channels 4 format 32856 bytes 1008 of 16384 charge 33776 c35c63ba6862009f genmips; Cutout 64/0 mean 0.12352941 0.46029413 0.4294606 sheet 64 c35c63ba6862009f; TGA, 4 channel(s) -> Cutout
+sheet	3x5 standing, 64x64 of 4, kind not known	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 2aa3a1b5d104815f blocks own; Cutout 64/0 mean 0.12352941 0.46029413 0.42977366; TGA, 4 channel(s) -> Cutout
+sheet	past the sides, 64x64 of 1	64x64 levels 7 channels 1 format 33321 bytes 5461 of 5461 charge 5461 264a4638ea2c9c76 chain; Opaque 0/0 mean 0.4294606 0.4294606 0.4294606; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	past the sides, 64x64 of 1, kind not known	64x64 levels 7 channels 1 format 33321 bytes 5461 of 5461 charge 5461 c078d56787dab241 chain; Opaque 0/0 mean 0.42977366 0.42977366 0.42977366; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	past the sides, 64x64 of 3	64x64 levels 7 channels 3 format 33776 bytes 2744 of 2744 charge 2744 6c429f573d27848f blocks own; Opaque 0/0 mean 0.12352941 0.46029413 0.4294606; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	past the sides, 64x64 of 3, kind not known	64x64 levels 7 channels 3 format 33776 bytes 2744 of 2744 charge 2744 f5201c21ee9081fc blocks own; Opaque 0/0 mean 0.12352941 0.46029413 0.42977366; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	past the sides, 64x64 of 4	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 09e5b38dd1c7cf68 blocks own; Cutout 64/0 mean 0.12352941 0.46029413 0.4294606; TGA, 4 channel(s) -> Cutout
+sheet	past the sides, 64x64 of 4, kind not known	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 2aa3a1b5d104815f blocks own; Cutout 64/0 mean 0.12352941 0.46029413 0.42977366; TGA, 4 channel(s) -> Cutout
+sheet	one cell, 64x64 of 1	64x64 levels 7 channels 1 format 33321 bytes 5461 of 5461 charge 5461 264a4638ea2c9c76 chain; Opaque 0/0 mean 0.4294606 0.4294606 0.4294606; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	one cell, 64x64 of 1, kind not known	64x64 levels 7 channels 1 format 33321 bytes 5461 of 5461 charge 5461 c078d56787dab241 chain; Opaque 0/0 mean 0.42977366 0.42977366 0.42977366; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	one cell, 64x64 of 3	64x64 levels 7 channels 3 format 33776 bytes 2744 of 2744 charge 2744 6c429f573d27848f blocks own; Opaque 0/0 mean 0.12352941 0.46029413 0.4294606; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	one cell, 64x64 of 3, kind not known	64x64 levels 7 channels 3 format 33776 bytes 2744 of 2744 charge 2744 f5201c21ee9081fc blocks own; Opaque 0/0 mean 0.12352941 0.46029413 0.42977366; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+sheet	one cell, 64x64 of 4	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 bc59724d1b1a9052 blocks own; Cutout 64/0 mean 0.12352941 0.46029413 0.4294606; TGA, 4 channel(s) -> Cutout
+sheet	one cell, 64x64 of 4, kind not known	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 2aa3a1b5d104815f blocks own; Cutout 64/0 mean 0.12352941 0.46029413 0.42977366; TGA, 4 channel(s) -> Cutout
+sheet	4x2 of blocks	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 0084800f4ab83020 blocks; Blended 48/191 mean 0.46870404 0.49918047 0.48944548; DDS Bc3, 4 channel(s) -> Blended
+ripple	shipped water, 32x64 of 1	32x64 levels 7 channels 1 format 33321 bytes 2048 of 2048 charge 18432 81e2ab13d47e9e05 genmips; Opaque 0/0 mean 0.42354855 0.42354855 0.42354855; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+ripple	shipped water, 32x64 of 1, laid	32x64 of 1 grid 32x32 speed 20 sub 2 mip True rng 1195859428 heights f083b4386ee27402 before 0e841a317e36fe0a offsets f3757a25ff3b01aa 3eaf72606adb155d source 81e2ab13d47e9e05 out e5a00aa9991ac8a5
+ripple	shipped water, 32x64 of 1, warped at a quarter	32x64 of 1 grid 32x32 speed 20 sub 2 mip True rng 1195859428 heights f083b4386ee27402 before 0e841a317e36fe0a offsets f3757a25ff3b01aa 3eaf72606adb155d source 81e2ab13d47e9e05 out cfc99565a5353a97
+ripple	shipped water, 32x64 of 1, warped after fifty waves	32x64 of 1 grid 32x32 speed 20 sub 2 mip True rng 3379152837 heights 5444ce666e464c08 before 08b3178c32bc8c47 offsets f3757a25ff3b01aa 3eaf72606adb155d source 81e2ab13d47e9e05 out 4fbf54e36693611f
+ripple	shipped water, 32x64 of 3	32x64 levels 7 channels 4 format 32856 bytes 8192 of 8192 charge 36864 7027048da6613d96 genmips; Opaque 0/0 mean 0.12352941 0.45784312 0.42354855; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+ripple	shipped water, 32x64 of 3, laid	32x64 of 4 grid 32x32 speed 20 sub 2 mip True rng 1195859428 heights f083b4386ee27402 before 0e841a317e36fe0a offsets f3757a25ff3b01aa 3eaf72606adb155d source 7027048da6613d96 out 9f1dcbc35c350d60
+ripple	shipped water, 32x64 of 3, warped at a quarter	32x64 of 4 grid 32x32 speed 20 sub 2 mip True rng 1195859428 heights f083b4386ee27402 before 0e841a317e36fe0a offsets f3757a25ff3b01aa 3eaf72606adb155d source 7027048da6613d96 out a6c74b86d97bf75e
+ripple	shipped water, 32x64 of 3, warped after fifty waves	32x64 of 4 grid 32x32 speed 20 sub 2 mip True rng 3379152837 heights 5444ce666e464c08 before 08b3178c32bc8c47 offsets f3757a25ff3b01aa 3eaf72606adb155d source 7027048da6613d96 out 5e72acdea831e0b9
+ripple	shipped water, 64x64 of 4	64x64 levels 7 channels 4 format 32856 bytes 16384 of 16384 charge 61440 338e17e17fecef85 genmips; Blended 54/190 mean 0.12352941 0.46029413 0.4293438; TGA, 4 channel(s) -> Blended
+ripple	shipped water, 64x64 of 4, laid	64x64 of 4 grid 32x32 speed 20 sub 2 mip True rng 1195859428 heights f083b4386ee27402 before 0e841a317e36fe0a offsets f3757a25ff3b01aa 3eaf72606adb155d source 338e17e17fecef85 out 4fe7b59af6de3b66
+ripple	shipped water, 64x64 of 4, warped at a quarter	64x64 of 4 grid 32x32 speed 20 sub 2 mip True rng 1195859428 heights f083b4386ee27402 before 0e841a317e36fe0a offsets f3757a25ff3b01aa 3eaf72606adb155d source 338e17e17fecef85 out 6adab237a2774288
+ripple	shipped water, 64x64 of 4, warped after fifty waves	64x64 of 4 grid 32x32 speed 20 sub 2 mip True rng 3379152837 heights 5444ce666e464c08 before 08b3178c32bc8c47 offsets f3757a25ff3b01aa 3eaf72606adb155d source 338e17e17fecef85 out d3e550da92887eb0
+ripple	shipped water, 48x64 of 4	48x64 levels 7 channels 4 format 32856 bytes 16380 of 16380 charge 16380 a44cc930d6cf9278 chain; Blended 55/189 mean 0.12352941 0.45947713 0.42713183; TGA, 4 channel(s) -> Blended
+ripple	straight, 32x64 of 1	32x64 levels 7 channels 1 format 33321 bytes 2048 of 2048 charge 7824 81e2ab13d47e9e05 genmips; Opaque 0/0 mean 0.42354855 0.42354855 0.42354855; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+ripple	straight, 32x64 of 1, laid	32x64 of 1 grid 7x20 speed 1 sub 2 mip True rng 1195859428 heights 198475eff0579513 before a139dd3d5992a1a9 offsets 54f4cb87f193ab80 54f4cb87f193ab80 source 81e2ab13d47e9e05 out e5a00aa9991ac8a5
+ripple	straight, 32x64 of 1, warped at a quarter	32x64 of 1 grid 7x20 speed 1 sub 2 mip True rng 1195859428 heights 198475eff0579513 before a139dd3d5992a1a9 offsets 54f4cb87f193ab80 54f4cb87f193ab80 source 81e2ab13d47e9e05 out 9f1e2207eeaed779
+ripple	straight, 32x64 of 1, warped after fifty waves	32x64 of 1 grid 7x20 speed 1 sub 2 mip True rng 3379152837 heights 79f7f47042f743e7 before 7e0d2717769da824 offsets 54f4cb87f193ab80 54f4cb87f193ab80 source 81e2ab13d47e9e05 out 42f34cebf6428400
+ripple	straight, 32x64 of 3	32x64 levels 7 channels 4 format 32856 bytes 8192 of 8192 charge 26256 7027048da6613d96 genmips; Opaque 0/0 mean 0.12352941 0.45784312 0.42354855; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+ripple	straight, 32x64 of 3, laid	32x64 of 4 grid 7x20 speed 1 sub 2 mip True rng 1195859428 heights 198475eff0579513 before a139dd3d5992a1a9 offsets 54f4cb87f193ab80 54f4cb87f193ab80 source 7027048da6613d96 out 9f1dcbc35c350d60
+ripple	straight, 32x64 of 3, warped at a quarter	32x64 of 4 grid 7x20 speed 1 sub 2 mip True rng 1195859428 heights 198475eff0579513 before a139dd3d5992a1a9 offsets 54f4cb87f193ab80 54f4cb87f193ab80 source 7027048da6613d96 out efe910b3d6c8de23
+ripple	straight, 32x64 of 3, warped after fifty waves	32x64 of 4 grid 7x20 speed 1 sub 2 mip True rng 3379152837 heights 79f7f47042f743e7 before 7e0d2717769da824 offsets 54f4cb87f193ab80 54f4cb87f193ab80 source 7027048da6613d96 out c414f50a2f60f901
+ripple	straight, 64x64 of 4	64x64 levels 7 channels 4 format 32856 bytes 16384 of 16384 charge 50832 338e17e17fecef85 genmips; Blended 54/190 mean 0.12352941 0.46029413 0.4293438; TGA, 4 channel(s) -> Blended
+ripple	straight, 64x64 of 4, laid	64x64 of 4 grid 7x20 speed 1 sub 2 mip True rng 1195859428 heights 198475eff0579513 before a139dd3d5992a1a9 offsets 54f4cb87f193ab80 54f4cb87f193ab80 source 338e17e17fecef85 out 4fe7b59af6de3b66
+ripple	straight, 64x64 of 4, warped at a quarter	64x64 of 4 grid 7x20 speed 1 sub 2 mip True rng 1195859428 heights 198475eff0579513 before a139dd3d5992a1a9 offsets 54f4cb87f193ab80 54f4cb87f193ab80 source 338e17e17fecef85 out cd7524a69d9ca096
+ripple	straight, 64x64 of 4, warped after fifty waves	64x64 of 4 grid 7x20 speed 1 sub 2 mip True rng 3379152837 heights 79f7f47042f743e7 before 7e0d2717769da824 offsets 54f4cb87f193ab80 54f4cb87f193ab80 source 338e17e17fecef85 out 6690b70ee63bfcc7
+ripple	straight, 48x64 of 4	48x64 levels 7 channels 4 format 32856 bytes 16380 of 16380 charge 16380 a44cc930d6cf9278 chain; Blended 55/189 mean 0.12352941 0.45947713 0.42713183; TGA, 4 channel(s) -> Blended
+ripple	a huge grid, 32x64 of 1	32x64 levels 7 channels 1 format 33321 bytes 2048 of 2048 charge 12288 81e2ab13d47e9e05 genmips; Opaque 0/0 mean 0.42354855 0.42354855 0.42354855; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+ripple	a huge grid, 32x64 of 1, laid	32x64 of 1 grid 512x1 speed 1 sub 2 mip True rng 1195859428 heights 295826c1f0295037 before 00be048c0779cea7 offsets 3ec337f32d42b53e fde9b61348307d34 source 81e2ab13d47e9e05 out e5a00aa9991ac8a5
+ripple	a huge grid, 32x64 of 1, warped at a quarter	32x64 of 1 grid 512x1 speed 1 sub 2 mip True rng 1195859428 heights 295826c1f0295037 before 00be048c0779cea7 offsets 3ec337f32d42b53e fde9b61348307d34 source 81e2ab13d47e9e05 out 40bb0237beba94f3
+ripple	a huge grid, 32x64 of 1, warped after fifty waves	32x64 of 1 grid 512x1 speed 1 sub 2 mip True rng 3379152837 heights 9b1ab51e1729e504 before 7a6ba7fe7e3c05e6 offsets 3ec337f32d42b53e fde9b61348307d34 source 81e2ab13d47e9e05 out 79aa70e77bfd056f
+ripple	a huge grid, 32x64 of 3	32x64 levels 7 channels 4 format 32856 bytes 8192 of 8192 charge 30720 7027048da6613d96 genmips; Opaque 0/0 mean 0.12352941 0.45784312 0.42354855; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+ripple	a huge grid, 32x64 of 3, laid	32x64 of 4 grid 512x1 speed 1 sub 2 mip True rng 1195859428 heights 295826c1f0295037 before 00be048c0779cea7 offsets 3ec337f32d42b53e fde9b61348307d34 source 7027048da6613d96 out 9f1dcbc35c350d60
+ripple	a huge grid, 32x64 of 3, warped at a quarter	32x64 of 4 grid 512x1 speed 1 sub 2 mip True rng 1195859428 heights 295826c1f0295037 before 00be048c0779cea7 offsets 3ec337f32d42b53e fde9b61348307d34 source 7027048da6613d96 out 3d53a4a05b040008
+ripple	a huge grid, 32x64 of 3, warped after fifty waves	32x64 of 4 grid 512x1 speed 1 sub 2 mip True rng 3379152837 heights 9b1ab51e1729e504 before 7a6ba7fe7e3c05e6 offsets 3ec337f32d42b53e fde9b61348307d34 source 7027048da6613d96 out 1ea27ac84eb97c66
+ripple	a huge grid, 64x64 of 4	64x64 levels 7 channels 4 format 32856 bytes 16384 of 16384 charge 55296 338e17e17fecef85 genmips; Blended 54/190 mean 0.12352941 0.46029413 0.4293438; TGA, 4 channel(s) -> Blended
+ripple	a huge grid, 64x64 of 4, laid	64x64 of 4 grid 512x1 speed 1 sub 2 mip True rng 1195859428 heights 295826c1f0295037 before 00be048c0779cea7 offsets 3ec337f32d42b53e fde9b61348307d34 source 338e17e17fecef85 out 4fe7b59af6de3b66
+ripple	a huge grid, 64x64 of 4, warped at a quarter	64x64 of 4 grid 512x1 speed 1 sub 2 mip True rng 1195859428 heights 295826c1f0295037 before 00be048c0779cea7 offsets 3ec337f32d42b53e fde9b61348307d34 source 338e17e17fecef85 out 411c7bba4829f4b6
+ripple	a huge grid, 64x64 of 4, warped after fifty waves	64x64 of 4 grid 512x1 speed 1 sub 2 mip True rng 3379152837 heights 9b1ab51e1729e504 before 7a6ba7fe7e3c05e6 offsets 3ec337f32d42b53e fde9b61348307d34 source 338e17e17fecef85 out 226665495dc094ee
+ripple	a huge grid, 48x64 of 4	48x64 levels 7 channels 4 format 32856 bytes 16380 of 16380 charge 16380 a44cc930d6cf9278 chain; Blended 55/189 mean 0.12352941 0.45947713 0.42713183; TGA, 4 channel(s) -> Blended
+ripple	no distort, 32x64 of 1	32x64 levels 7 channels 1 format 33321 bytes 2731 of 2731 charge 2731 cc25ae9437e94ebb chain; Opaque 0/0 mean 0.42354855 0.42354855 0.42354855; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+ripple	no distort, 32x64 of 3	32x64 levels 7 channels 4 format 32856 bytes 10924 of 10924 charge 10924 5260ec0f6efef831 chain; Opaque 0/0 mean 0.12352941 0.45784312 0.42354855; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+ripple	no distort, 64x64 of 4	64x64 levels 7 channels 4 format 33779 bytes 5488 of 5488 charge 5488 97fa9e5c39168ab3 blocks own; Blended 54/190 mean 0.12352941 0.46029413 0.4293438; TGA, 4 channel(s) -> Blended
+ripple	no distort, 48x64 of 4	48x64 levels 7 channels 4 format 32856 bytes 16380 of 16380 charge 16380 a44cc930d6cf9278 chain; Blended 55/189 mean 0.12352941 0.45947713 0.42713183; TGA, 4 channel(s) -> Blended
+ripple	with a grid, 32x64 of 1	16x32 levels 6 channels 1 format 33321 bytes 512 of 2048 charge 4608 81e2ab13d47e9e05 genmips; Opaque 0/0 mean 0.42354855 0.42354855 0.42354855 sheet 32 81e2ab13d47e9e05; TGA, 1 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+ripple	with a grid, 32x64 of 3	16x32 levels 6 channels 3 format 32849 bytes 1536 of 6144 charge 14336 146a45696b426358 genmips; Opaque 0/0 mean 0.12352941 0.45784312 0.42354855 sheet 32 146a45696b426358; TGA, 3 channel(s) -> Opaque: the cutout test is off for it, so nothing is discarded
+ripple	with a grid, 64x64 of 4	32x32 levels 6 channels 4 format 32856 bytes 4096 of 16384 charge 36864 338e17e17fecef85 genmips; Blended 54/190 mean 0.12352941 0.46029413 0.4293438 sheet 64 338e17e17fecef85; TGA, 4 channel(s) -> Blended
+ripple	with a grid, 48x64 of 4	24x32 levels 6 channels 4 format 32856 bytes 3072 of 12288 charge 27648 007ea054e61831e3 genmips; Blended 55/189 mean 0.12352941 0.45947713 0.42713183 sheet 48 007ea054e61831e3; TGA, 4 channel(s) -> Blended
+plt	64x32, layer 0 alone	64x32 levels 7 channels 0 format 33323 bytes 5462 of 5462 charge 5462 204c39b166be2715; Opaque 0/0 layers 1; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	64x32, layer 1 alone	64x32 levels 7 channels 0 format 33323 bytes 5462 of 5462 charge 5462 6fe18426385860fb; Opaque 0/0 layers 2; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	64x32, layer 2 alone	64x32 levels 7 channels 0 format 33323 bytes 5462 of 5462 charge 5462 ce60037146cf92d1; Opaque 0/0 layers 4; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	64x32, layer 3 alone	64x32 levels 7 channels 0 format 33323 bytes 5462 of 5462 charge 5462 41397bd09a32ec2a; Opaque 0/0 layers 8; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	64x32, layer 4 alone	64x32 levels 7 channels 0 format 33323 bytes 5462 of 5462 charge 5462 c76c457df1ec4050; Opaque 0/0 layers 16; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	64x32, layer 5 alone	64x32 levels 7 channels 0 format 33323 bytes 5462 of 5462 charge 5462 362c3efe058ee479; Opaque 0/0 layers 32; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	64x32, layer 6 alone	64x32 levels 7 channels 0 format 33323 bytes 5462 of 5462 charge 5462 386ef15db7891632; Opaque 0/0 layers 64; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	64x32, layer 7 alone	64x32 levels 7 channels 0 format 33323 bytes 5462 of 5462 charge 5462 9815a658b8fae032; Opaque 0/0 layers 128; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	64x32, layer 8 alone	64x32 levels 7 channels 0 format 33323 bytes 5462 of 5462 charge 5462 153a8a1a63b727cf; Opaque 0/0 layers 256; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	64x32, layer 9 alone	64x32 levels 7 channels 0 format 33323 bytes 5462 of 5462 charge 5462 86b3775a9ff3a789; Opaque 0/0 layers 512; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	64x32, layer 10 alone	64x32 levels 7 channels 0 format 33323 bytes 5462 of 5462 charge 5462 90514725da52aa21; Opaque 0/0; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/1
+plt	64x32, layer 11 alone	64x32 levels 7 channels 0 format 33323 bytes 5462 of 5462 charge 5462 24fb343d6ecfcb08; Opaque 0/0; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/1
+plt	1x1, every layer	1x1 levels 1 channels 0 format 33323 bytes 2 of 2 charge 2 6cb2225c36f21f14; Opaque 0/0 layers 128; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	1x1, every layer, runs	1x1 levels 1 channels 0 format 33323 bytes 2 of 2 charge 2 6cb2225c36f21f14; Opaque 0/0 layers 128; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	5x3, every layer	5x3 levels 3 channels 0 format 33323 bytes 36 of 36 charge 36 6013ed5dc90489af; Opaque 0/0 layers 447; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	5x3, every layer, runs	5x3 levels 3 channels 0 format 33323 bytes 36 of 36 charge 36 d333428dc2d18b45; Opaque 0/0; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/1
+plt	128x256, every layer	128x256 levels 9 channels 0 format 33323 bytes 87382 of 87382 charge 87382 b10710e602284d93; Opaque 0/0 layers 1023; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	128x256, every layer, runs	128x256 levels 9 channels 0 format 33323 bytes 87382 of 87382 charge 87382 b1f998cb1f048efe; Opaque 0/0 layers 1023; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/1
+plt	7x64, every layer	7x64 levels 7 channels 0 format 33323 bytes 1150 of 1150 charge 1150 d70240833d16c53f; Opaque 0/0 layers 1023; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	7x64, every layer, runs	7x64 levels 7 channels 0 format 33323 bytes 1150 of 1150 charge 1150 4a26b8557cfcb7b9; Opaque 0/0 layers 1023; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/1
+plt	100x1, every layer	100x1 levels 7 channels 0 format 33323 bytes 394 of 394 charge 394 e8c816a30a20d8ae; Opaque 0/0 layers 1023; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	100x1, every layer, runs	100x1 levels 7 channels 0 format 33323 bytes 394 of 394 charge 394 ec4990bce7a86117; Opaque 0/0 layers 1023; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt	32 layers	16x16 levels 5 channels 0 format 33323 bytes 682 of 682 charge 682 d0d5c18fd2c7e1cd; Opaque 0/0 layers 1023; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 1/1
+plt	more bytes than pixels	4x4 levels 3 channels 0 format 33323 bytes 42 of 42 charge 42 3206163d9ba0c943; Opaque 0/0 layers 510; PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the palette alpha where it is not, blended where it wears a graded colour; over 0/0
+plt bent	plain, cut at every length	152 files, 0 decode, 91a132df4e84f8b2
+plt bent	plain, a header with other bytes	1500 files, 105 decode, 72ae70ff3613875c
+plt bent	plain, a body with other bytes	600 files, 461 decode, ec297983a154352d
+plt bent	runs, cut at every length	276 files, 0 decode, 0fab9421e60256e8
+plt bent	runs, a header with other bytes	1500 files, 277 decode, 7fa6031d645925dd
+plt bent	runs, a body with other bytes	600 files, 522 decode, b66e90022c2ae65f
+plt refused	0x8 of 10 layers	refused: 0x8 is outside the engine's 1..8192
+plt refused	0x8 of 10 layers, runs	refused: 0x8 is outside the engine's 1..8192
+plt refused	8x-1 of 10 layers	refused: 8x-1 is outside the engine's 1..8192
+plt refused	8x-1 of 10 layers, runs	refused: 8x-1 is outside the engine's 1..8192
+plt refused	8193x8 of 10 layers	refused: 8193x8 is outside the engine's 1..8192
+plt refused	8193x8 of 10 layers, runs	refused: 8193x8 is outside the engine's 1..8192
+plt refused	8192x8192 of 10 layers	refused: 16 bytes of pairs for a 8192x8192 image, which needs 134217728
+plt refused	8192x8192 of 10 layers, runs	refused: an RLE literal run of 41 overruns the stream
+plt refused	8x8 of 0 layers	refused: 0 layers, outside the engine's 1..32
+plt refused	8x8 of 0 layers, runs	refused: 0 layers, outside the engine's 1..32
+plt refused	8x8 of 33 layers	refused: 33 layers, outside the engine's 1..32
+plt refused	8x8 of 33 layers, runs	refused: 33 layers, outside the engine's 1..32
+plt refused	8x8 of -1 layers	refused: -1 layers, outside the engine's 1..32
+plt refused	8x8 of -1 layers, runs	refused: -1 layers, outside the engine's 1..32
+plt refused	another magic	refused: the first dword is not 'PLT '
+palette	256x176 into slot 0	fea28a56456529c6
+palette	256x256 into slot 1	516243b8833dd3c1
+palette	256x300 into slot 2	70620cb04aea5ef6
+palette	100x176 into slot 3	e557b326b79327b5
+palette	300x176 into slot 4	9f5740ff61476433
+palette	256x1 into slot 5	8c0c8b430c064ca0
+palette	256x176 into slot 6	505a6a840659cc71
+palette	256x176 into slot 7	505a6a840659cc71
+palette	256x176 into slot -1	505a6a840659cc71
+palette	0x0 into slot 2	505a6a840659cc71
+palette	bytes short of the size said	505a6a840659cc71
+palette	a row with one alpha of 0	not graded
+palette	a row with one alpha of 51	not graded
+palette	a row with one alpha of 52	graded
+palette	a row with one alpha of 128	graded
+palette	a row with one alpha of 252	graded
+palette	a row with one alpha of 253	not graded
+palette	a row with one alpha of 255	not graded
+palette	a short row	not graded
+palette	layer 0 resolved	cb5183c07f0f67c0
+palette	layer 1 resolved	7cb4fb240e86d569
+palette	layer 2 resolved	1ce5f8bacee12e9d
+palette	layer 3 resolved	655be772e531ddb5
+palette	layer 4 resolved	a085c77b11fa383c
+palette	layer 5 resolved	5f70bf18a0860070
+palette	layer 6 resolved	5f70bf18a0860070
+palette	layer 7 resolved	900f914143de81ca
+palette	layer 8 resolved	5f70bf18a0860070
+palette	layer 9 resolved	5f70bf18a0860070
+palette	layer 10 resolved	5f70bf18a0860070
+palette	layer 11 resolved	5f70bf18a0860070
+palette	the engine's composite over ten layers	45962b6367e6c024
+txi	none	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	""	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"\n"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"cube 1"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube True
+txi	"cube true"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube True
+txi	"cube TRUE "	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube True
+txi	"cube 01"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"cube 1\ncube 0"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"cube 1\ncube yes"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube True
+txi	"cube"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"Cube<9>1<9>extra"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube True
+txi	"bumpyshinytexture ttr01__env"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy ttr01__env env False cube False
+txi	"bumpyshinytexture NULL"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"bumpyshinytexture null"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"#bumpyshinytexture x"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"bumpyshinytexture a\nbumpyshinytexture b"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy b env False cube False
+txi	"bumpyshinytexture a\nbumpyshinytexture  "	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy a env False cube False
+txi	"  BUMPYSHINYTEXTURE <9> x y"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy x env False cube False
+txi	"envmaptexture tm_coinbase01"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env True cube False
+txi	"envmaptexture NULL"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"envmaptexture a\nenvmaptexture null"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"clamp 1"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler True False True over True True False; bumpy none env False cube False
+txi	"clamp 2"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler True False True over True True False; bumpy none env False cube False
+txi	"clamp 4"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over False True False; bumpy none env False cube False
+txi	"clamp -1"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler True False True over True True False; bumpy none env False cube False
+txi	"clamp 3 x"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"clamp +3"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler True False True over True True False; bumpy none env False cube False
+txi	"clamp 1.0"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"filter 0"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False True True over True True False; bumpy none env False cube False
+txi	"filter 1"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True False False; bumpy none env False cube False
+txi	"filter 0\nfilter x"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False True True over True True False; bumpy none env False cube False
+txi	"mipmap 0"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False False over True True False; bumpy none env False cube False
+txi	"mipmap 1"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True True; bumpy none env False cube False
+txi	"MipMap 0<13>\nFILTER 0<13>\nClamp 3<13>\n"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler True True False over True True False; bumpy none env False cube False
+txi	"data 1"	blend 0 decal False grid 1x1 cycle False fps 1 data True; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"data 1 0"	blend 0 decal False grid 1x1 cycle False fps 1 data True; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"data -1"	blend 0 decal False grid 1x1 cycle False fps 1 data True; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"decal 1"	blend 0 decal True grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"decal 2147483648"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"blending additive"	blend 1 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"blending ADDITIVE"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"blending punchthrough"	blend 2 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"blending additive\nblending default"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"numx 4\nnumy 4"	blend 0 decal False grid 4x4 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural True; sampler False False True over True True False; bumpy none env False cube False
+txi	"numx 0\nnumy 4"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"numx 64\nnumy 64"	blend 0 decal False grid 64x64 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural True; sampler False False True over True True False; bumpy none env False cube False
+txi	"numx 65536\nnumy 65536"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"numx +2\nnumy 2"	blend 0 decal False grid 2x2 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural True; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype cycle\nfps 8"	blend 0 decal False grid 1x1 cycle True fps 8 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype cycle\nfps -5"	blend 0 decal False grid 1x1 cycle True fps -5 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype cycle\nfps nan"	blend 0 decal False grid 1x1 cycle True fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype cycle\nfps 1e3"	blend 0 decal False grid 1x1 cycle True fps 1000 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype cycle\nfps ,5"	blend 0 decal False grid 1x1 cycle True fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype cycle\nfps inf"	blend 0 decal False grid 1x1 cycle True fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype cycle\nfps 1e99"	blend 0 decal False grid 1x1 cycle True fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype cycle\nfps .5"	blend 0 decal False grid 1x1 cycle True fps 0.5 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype cycle\nfps 5."	blend 0 decal False grid 1x1 cycle True fps 5 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype CYCLE\nfps 8"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"fps 3\nproceduretype cycle"	blend 0 decal False grid 1x1 cycle True fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype cycle\nproceduretype arturo\nfps 7"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo True 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural True; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype arturo\ndistort 1\ndistortionamplitude 6\nspeed 20\narturowidth 32\narturoheight 32"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo True 32x32 distort 1 angle 1 amplitude 6 speed 20 procedural True; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype arturo\ndistortangle 0\ndistort 2"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo True 15x15 distort 2 angle 0 amplitude 5 speed 1 procedural True; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype arturo\nproceduretype arturo\nspeed 2"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo True 15x15 distort 0 angle 1 amplitude 5 speed 2 procedural True; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype arturo\nspeed x\ndistortionamplitude"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo True 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural True; sampler False False True over True True False; bumpy none env False cube False
+txi	"proceduretype arturo\narturowidth 0\narturoheight -1"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo True 0x-1 distort 0 angle 1 amplitude 5 speed 1 procedural True; sampler False False True over True True False; bumpy none env False cube False
+txi	"<160>data 1"	blend 0 decal False grid 1x1 cycle False fps 1 data True; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"data<160>1"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"clamp<160>1"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"blending additive<8195>"	blend 1 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"data 1<133>clamp 1"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"data 1<13>clamp 1"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"<65279>data 1"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"clamp <1633>"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"data<11>1"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	"clamp 1<0>"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler True False True over True True False; bumpy none env False cube False
+txi	"data 1<0>"	blend 0 decal False grid 1x1 cycle False fps 1 data False; arturo False 15x15 distort 0 angle 1 amplitude 5 speed 1 procedural False; sampler False False True over True True False; bumpy none env False cube False
+txi	a thousand made texts, 0	1913e80f4f377098
+txi	a thousand made texts, 1	37b3992fe1845a83
+txi	a thousand made texts, 2	b58f9913066edd29
+txi	a thousand made texts, 3	d5992ab9b1fdbe71
+txi	a thousand made texts, 4	1bb5370083e4d88d
+txi	a thousand made texts, 5	3e46ff966accab89
+txi	a thousand made texts, 6	a79e6b0613950cfd
+txi	a thousand made texts, 7	2c09319cfb84c849
+target	no name	no cube, 0 read(s); no cube, 0 read(s)
+target	a cube, asked again, and in capitals	a cube, 1 read(s); a cube, 0 read(s); a cube, 0 read(s)
+target	a locked store is asked again	no cube, 1 read(s); no cube, 1 read(s)
+target	no such file is remembered	no cube, 1 read(s); no cube, 0 read(s)
+target	a flat map is remembered	no cube, 1 read(s); no cube, 0 read(s); a cube, 0 read(s)
+mips	box 1x1 alpha 0	4 1cb55b6dd76c2ad7
+mips	covered 1x1 alpha 0	none, 0
+mips	covered 1x1 alpha 0, punchthrough	none, 0
+mips	box 1x1 grey	1 6e340b9cffb37a98
+mips	weighed by alpha 1x1 alpha 0	1 levels, 4 1cb55b6dd76c2ad7
+mips	box 1x1 alpha 1	4 43c66c260828c983
+mips	covered 1x1 alpha 1	4 43c66c260828c983
+mips	covered 1x1 alpha 1, punchthrough	4 43c66c260828c983
+mips	weighed by alpha 1x1 alpha 1	1 levels, 4 43c66c260828c983
+mips	box 1x1 alpha 2	4 aeabb5ad3747fc4e
+mips	covered 1x1 alpha 2	none, 0
+mips	covered 1x1 alpha 2, punchthrough	none, 0
+mips	weighed by alpha 1x1 alpha 2	1 levels, 4 aeabb5ad3747fc4e
+mips	box 1x1 alpha 3	4 fb5e512425fc9449
+mips	covered 1x1 alpha 3	4 fb5e512425fc9449
+mips	covered 1x1 alpha 3, punchthrough	4 fb5e512425fc9449
+mips	weighed by alpha 1x1 alpha 3	1 levels, 4 fb5e512425fc9449
+mips	box 2x1 alpha 0	12 175c201a9f326e8a
+mips	covered 2x1 alpha 0	none, 0
+mips	covered 2x1 alpha 0, punchthrough	none, 0
+mips	box 2x1 grey	3 55aead1214c3a6a7
+mips	weighed by alpha 2x1 alpha 0	2 levels, 12 175c201a9f326e8a
+mips	box 2x1 alpha 1	12 24e688a5687436b3
+mips	covered 2x1 alpha 1	12 b133d5fb595a08d5
+mips	covered 2x1 alpha 1, punchthrough	12 b133d5fb595a08d5
+mips	weighed by alpha 2x1 alpha 1	2 levels, 12 24e688a5687436b3
+mips	box 2x1 alpha 2	12 495cf5d717c76f5a
+mips	covered 2x1 alpha 2	none, 0
+mips	covered 2x1 alpha 2, punchthrough	none, 0
+mips	weighed by alpha 2x1 alpha 2	2 levels, 12 be2221a478c012a0
+mips	box 2x1 alpha 3	12 4c989181e495917e
+mips	covered 2x1 alpha 3	12 20bb57d302400a49
+mips	covered 2x1 alpha 3, punchthrough	12 20bb57d302400a49
+mips	weighed by alpha 2x1 alpha 3	2 levels, 12 4c989181e495917e
+mips	box 3x3 alpha 0	40 03d2874785a38d3e
+mips	covered 3x3 alpha 0	none, 0
+mips	covered 3x3 alpha 0, punchthrough	none, 0
+mips	box 3x3 grey	10 dcb8f37321869c8a
+mips	weighed by alpha 3x3 alpha 0	2 levels, 40 03d2874785a38d3e
+mips	box 3x3 alpha 1	40 26571ff93b9439a0
+mips	covered 3x3 alpha 1	40 72c18e4a81933b15
+mips	covered 3x3 alpha 1, punchthrough	40 72c18e4a81933b15
+mips	weighed by alpha 3x3 alpha 1	2 levels, 40 26571ff93b9439a0
+mips	box 3x3 alpha 2	40 c4d74493d28d3979
+mips	covered 3x3 alpha 2	none, 0
+mips	covered 3x3 alpha 2, punchthrough	none, 0
+mips	weighed by alpha 3x3 alpha 2	2 levels, 40 0d248b3fa674b9cb
+mips	box 3x3 alpha 3	40 acbf5c84f4c137e4
+mips	covered 3x3 alpha 3	40 b98ce082363d7116
+mips	covered 3x3 alpha 3, punchthrough	40 b98ce082363d7116
+mips	weighed by alpha 3x3 alpha 3	2 levels, 40 acbf5c84f4c137e4
+mips	box 64x64 alpha 0	21844 682e401469b7870f
+mips	covered 64x64 alpha 0	none, 0
+mips	covered 64x64 alpha 0, punchthrough	none, 0
+mips	box 64x64 grey	5461 10ecbd1908f75ef4
+mips	weighed by alpha 64x64 alpha 0	7 levels, 21844 682e401469b7870f
+mips	box 64x64 alpha 1	21844 8d232dea3013625a
+mips	covered 64x64 alpha 1	21844 8c49a78c10e8eb5b
+mips	covered 64x64 alpha 1, punchthrough	21844 8c49a78c10e8eb5b
+mips	weighed by alpha 64x64 alpha 1	7 levels, 21844 154d2b1f100fa103
+mips	box 64x64 alpha 2	21844 987056d3161f0058
+mips	covered 64x64 alpha 2	21844 39a50a96c0789ae5
+mips	covered 64x64 alpha 2, punchthrough	21844 ec6445d5a27e9c18
+mips	weighed by alpha 64x64 alpha 2	7 levels, 21844 a721aa926c04e015
+mips	box 64x64 alpha 3	21844 f65ea720c6afe364
+mips	covered 64x64 alpha 3	21844 e40ddb577d0f5ec6
+mips	covered 64x64 alpha 3, punchthrough	21844 e40ddb577d0f5ec6
+mips	weighed by alpha 64x64 alpha 3	7 levels, 21844 cfc89f220855af9a
+mips	box 17x40 alpha 0	3572 79c6ffaceaac4e30
+mips	covered 17x40 alpha 0	none, 0
+mips	covered 17x40 alpha 0, punchthrough	none, 0
+mips	box 17x40 grey	893 a34de28343c2a6e1
+mips	weighed by alpha 17x40 alpha 0	6 levels, 3572 79c6ffaceaac4e30
+mips	box 17x40 alpha 1	3572 2c999cd696b684b4
+mips	covered 17x40 alpha 1	3572 4092304482ae0a4e
+mips	covered 17x40 alpha 1, punchthrough	3572 4092304482ae0a4e
+mips	weighed by alpha 17x40 alpha 1	6 levels, 3572 b5b3f959771bbfde
+mips	box 17x40 alpha 2	3572 592706cfb03628ca
+mips	covered 17x40 alpha 2	3572 0a101acb8c48da69
+mips	covered 17x40 alpha 2, punchthrough	3572 d1a86a1a0f6c12ef
+mips	weighed by alpha 17x40 alpha 2	6 levels, 3572 0ef0645caa2c3a32
+mips	box 17x40 alpha 3	3572 73cfeef8c8d9a9cc
+mips	covered 17x40 alpha 3	3572 bf420e5b8cb8f2b0
+mips	covered 17x40 alpha 3, punchthrough	3572 bf420e5b8cb8f2b0
+mips	weighed by alpha 17x40 alpha 3	6 levels, 3572 7d0538a7189918c0
+mips	box 1x33 alpha 0	256 a97ac8de28a7e243
+mips	covered 1x33 alpha 0	none, 0
+mips	covered 1x33 alpha 0, punchthrough	none, 0
+mips	box 1x33 grey	64 20bc9e403f8d5c2d
+mips	weighed by alpha 1x33 alpha 0	6 levels, 256 a97ac8de28a7e243
+mips	box 1x33 alpha 1	256 50d8753b5c7f2915
+mips	covered 1x33 alpha 1	256 7eb5fd15b6167db1
+mips	covered 1x33 alpha 1, punchthrough	256 7eb5fd15b6167db1
+mips	weighed by alpha 1x33 alpha 1	6 levels, 256 8a670bba7f2ea14a
+mips	box 1x33 alpha 2	256 ad92e7846dafd849
+mips	covered 1x33 alpha 2	256 c98833b6e54ab1fc
+mips	covered 1x33 alpha 2, punchthrough	256 ec98808d6d303290
+mips	weighed by alpha 1x33 alpha 2	6 levels, 256 4d8ac6af90caafd5
+mips	box 1x33 alpha 3	256 8cdf9ec21569f0f5
+mips	covered 1x33 alpha 3	256 20887895e78a8b07
+mips	covered 1x33 alpha 3, punchthrough	256 c46f10074233196d
+mips	weighed by alpha 1x33 alpha 3	6 levels, 256 c11c0d26a5bfb045
+mips	box 128x8 alpha 0	5500 b738178a27ed5f1b
+mips	covered 128x8 alpha 0	none, 0
+mips	covered 128x8 alpha 0, punchthrough	none, 0
+mips	box 128x8 grey	1375 eedb0f945ef7f307
+mips	weighed by alpha 128x8 alpha 0	8 levels, 5500 b738178a27ed5f1b
+mips	box 128x8 alpha 1	5500 11d73abdc617e392
+mips	covered 128x8 alpha 1	5500 254cfd169303a30f
+mips	covered 128x8 alpha 1, punchthrough	5500 254cfd169303a30f
+mips	weighed by alpha 128x8 alpha 1	8 levels, 5500 0d9877287a14acc0
+mips	box 128x8 alpha 2	5500 681e4d8aeb285331
+mips	covered 128x8 alpha 2	5500 cbfb1bb33021ec39
+mips	covered 128x8 alpha 2, punchthrough	5500 3716d9d8613bb04e
+mips	weighed by alpha 128x8 alpha 2	8 levels, 5500 a0e13082cc6e252a
+mips	box 128x8 alpha 3	5500 3e90a3e216028354
+mips	covered 128x8 alpha 3	5500 3de1ea3f6aa30335
+mips	covered 128x8 alpha 3, punchthrough	5500 3de1ea3f6aa30335
+mips	weighed by alpha 128x8 alpha 3	8 levels, 5500 53dac0e377d73a5e
+mips	three channels, a short sheet, no side	none, 0; none, 0; none, 0
+encoder	BC1 4x4 alpha 0	8 f3f702b4936323a1
+encoder	BC3 4x4 alpha 0	16 a342e72e3a9ae85e
+encoder	BC1 4x4 alpha 1	8 d5b2cb721059a222
+encoder	BC3 4x4 alpha 1	16 7025b046156624b4
+encoder	BC1 4x4 alpha 2	8 f7f09b7073bb4d57
+encoder	BC3 4x4 alpha 2	16 01dff4cf75ad1cd6
+encoder	BC1 4x4 alpha 3	8 d5b2cb721059a222
+encoder	BC3 4x4 alpha 3	16 a1a58e55d650ed2c
+encoder	BC1 4x4 alpha 4	8 162db20b78348479
+encoder	BC3 4x4 alpha 4	16 ee1ca5ee16c43a6f
+encoder	BC1 1x1 alpha 0	8 e77a9c7f8f0c002d
+encoder	BC3 1x1 alpha 0	16 c9473276fe8062bd
+encoder	BC1 1x1 alpha 1	8 e77a9c7f8f0c002d
+encoder	BC3 1x1 alpha 1	16 9a3ec94b91f15823
+encoder	BC1 1x1 alpha 2	8 961e2b74fe25d662
+encoder	BC3 1x1 alpha 2	16 828516dd6e20e0e8
+encoder	BC1 1x1 alpha 3	8 af5570f5a1810b7a
+encoder	BC3 1x1 alpha 3	16 ad38608d7505115b
+encoder	BC1 1x1 alpha 4	8 72a4fa3544e43a83
+encoder	BC3 1x1 alpha 4	16 11a9a2fb3cb66146
+encoder	BC1 5x5 alpha 0	32 92184a8f45bbcbcf
+encoder	BC3 5x5 alpha 0	64 ce62c9d39ecfddb3
+encoder	BC1 5x5 alpha 1	32 385a70f287f542a3
+encoder	BC3 5x5 alpha 1	64 de41860f7233c8cb
+encoder	BC1 5x5 alpha 2	32 584ffe3d10ab1b10
+encoder	BC3 5x5 alpha 2	64 efcd634e39ec8968
+encoder	BC1 5x5 alpha 3	32 171acc3d841987bb
+encoder	BC3 5x5 alpha 3	64 c4a3c18aea1be72b
+encoder	BC1 5x5 alpha 4	32 38ce398aa0f25b0c
+encoder	BC3 5x5 alpha 4	64 4d5cc64e309b62f8
+encoder	BC1 64x64 alpha 0	2048 76525a9736b01506
+encoder	BC3 64x64 alpha 0	4096 63b37c8aec7c375d
+encoder	BC1 64x64 alpha 1	2048 018ab536b349539c
+encoder	BC3 64x64 alpha 1	4096 8156af62ce1ee8c3
+encoder	BC1 64x64 alpha 2	2048 7e18272a56664482
+encoder	BC3 64x64 alpha 2	4096 43e1ba748010cbca
+encoder	BC1 64x64 alpha 3	2048 b8a5d62210067bc7
+encoder	BC3 64x64 alpha 3	4096 65704902c4a4f9dd
+encoder	BC1 64x64 alpha 4	2048 a2830275a2cccc1c
+encoder	BC3 64x64 alpha 4	4096 938955e2ef8ad5b6
+encoder	BC1 30x7 alpha 0	128 db257d2aefe9e8b4
+encoder	BC3 30x7 alpha 0	256 f76c49b70adb365c
+encoder	BC1 30x7 alpha 1	128 ee28d7b7bbacf4b4
+encoder	BC3 30x7 alpha 1	256 cad1b37ae80aef6d
+encoder	BC1 30x7 alpha 2	128 0cb0195f25499460
+encoder	BC3 30x7 alpha 2	256 ed9eb86b05509185
+encoder	BC1 30x7 alpha 3	128 b47ff9681ed82fa3
+encoder	BC3 30x7 alpha 3	256 7069fc1b0a327f0b
+encoder	BC1 30x7 alpha 4	128 03bc1555e09ea574
+encoder	BC3 30x7 alpha 4	256 867d5d63e924a0ea
+encoder	BC1 2x128 alpha 0	256 ce615acd0c89aa5f
+encoder	BC3 2x128 alpha 0	512 b40807653e723f13
+encoder	BC1 2x128 alpha 1	256 062d2ef48f67e1a8
+encoder	BC3 2x128 alpha 1	512 8deb78c4237568a8
+encoder	BC1 2x128 alpha 2	256 43037779d53f90f9
+encoder	BC3 2x128 alpha 2	512 105aa66b04b9943a
+encoder	BC1 2x128 alpha 3	256 766451950d7ed6b1
+encoder	BC3 2x128 alpha 3	512 15f4dc812ae77442
+encoder	BC1 2x128 alpha 4	256 5d106ad007d555a7
+encoder	BC3 2x128 alpha 4	512 ccc9babc838fcdc8
+encoder	BC1 of noise	60d18e39f0bb2b52
+encoder	BC3 of noise	a5f45ad8299ae73e
+pack	16x12 at 0,0 of 0	Rgba8 0 e3b0c44298fc1c14
+pack	7x4 at 5,3 of 0	Rgba8 0 e3b0c44298fc1c14
+pack	8x8 at 12,8 of 0	Rgba8 0 e3b0c44298fc1c14
+pack	0x0 at 0,0 of 0	Rgba8 0 e3b0c44298fc1c14
+pack	16x12 at 0,0 of 0 nibbles	Rgba8 0 e3b0c44298fc1c14
+pack	7x4 at 5,3 of 0 nibbles	Rgba8 0 e3b0c44298fc1c14
+pack	8x8 at 12,8 of 0 nibbles	Rgba8 0 e3b0c44298fc1c14
+pack	0x0 at 0,0 of 0 nibbles	Rgba8 0 e3b0c44298fc1c14
+pack	16x12 at 0,0 of 1	R8 192 f3b6c34f09331ead
+pack	7x4 at 5,3 of 1	R8 28 36b8f9018f303fd9
+pack	8x8 at 12,8 of 1	R8 0 e3b0c44298fc1c14
+pack	0x0 at 0,0 of 1	R8 0 e3b0c44298fc1c14
+pack	16x12 at 0,0 of 1 nibbles	R8 192 f3b6c34f09331ead
+pack	7x4 at 5,3 of 1 nibbles	R8 28 36b8f9018f303fd9
+pack	8x8 at 12,8 of 1 nibbles	R8 0 e3b0c44298fc1c14
+pack	0x0 at 0,0 of 1 nibbles	R8 0 e3b0c44298fc1c14
+pack	16x12 at 0,0 of 2	Rg8 384 a0199aee96b8051b
+pack	7x4 at 5,3 of 2	Rg8 56 e6439fdeb2c4ba6b
+pack	8x8 at 12,8 of 2	Rg8 0 e3b0c44298fc1c14
+pack	0x0 at 0,0 of 2	Rg8 0 e3b0c44298fc1c14
+pack	16x12 at 0,0 of 2 nibbles	Rgba8 768 eb19aecbdb6e827c
+pack	7x4 at 5,3 of 2 nibbles	Rgba8 112 35c4b220bda85611
+pack	8x8 at 12,8 of 2 nibbles	Rgba8 0 e3b0c44298fc1c14
+pack	0x0 at 0,0 of 2 nibbles	Rgba8 0 e3b0c44298fc1c14
+pack	16x12 at 0,0 of 3	Rgba8 768 743fb2235ad832f1
+pack	7x4 at 5,3 of 3	Rgba8 112 28ed68d74aadd562
+pack	8x8 at 12,8 of 3	Rgba8 0 e3b0c44298fc1c14
+pack	0x0 at 0,0 of 3	Rgba8 0 e3b0c44298fc1c14
+pack	16x12 at 0,0 of 3 nibbles	Rgba8 768 743fb2235ad832f1
+pack	7x4 at 5,3 of 3 nibbles	Rgba8 112 28ed68d74aadd562
+pack	8x8 at 12,8 of 3 nibbles	Rgba8 0 e3b0c44298fc1c14
+pack	0x0 at 0,0 of 3 nibbles	Rgba8 0 e3b0c44298fc1c14
+pack	16x12 at 0,0 of 4	Rgba8 768 1bf5e44c187cf6ba
+pack	7x4 at 5,3 of 4	Rgba8 112 378be253106d63f1
+pack	8x8 at 12,8 of 4	Rgba8 0 e3b0c44298fc1c14
+pack	0x0 at 0,0 of 4	Rgba8 0 e3b0c44298fc1c14
+pack	16x12 at 0,0 of 4 nibbles	Rgba8 768 1bf5e44c187cf6ba
+pack	7x4 at 5,3 of 4 nibbles	Rgba8 112 378be253106d63f1
+pack	8x8 at 12,8 of 4 nibbles	Rgba8 0 e3b0c44298fc1c14
+pack	0x0 at 0,0 of 4 nibbles	Rgba8 0 e3b0c44298fc1c14
+pack	16x12 at 0,0 of 5	Rgba8 0 e3b0c44298fc1c14
+pack	7x4 at 5,3 of 5	Rgba8 0 e3b0c44298fc1c14
+pack	8x8 at 12,8 of 5	Rgba8 0 e3b0c44298fc1c14
+pack	0x0 at 0,0 of 5	Rgba8 0 e3b0c44298fc1c14
+pack	16x12 at 0,0 of 5 nibbles	Rgba8 0 e3b0c44298fc1c14
+pack	7x4 at 5,3 of 5 nibbles	Rgba8 0 e3b0c44298fc1c14
+pack	8x8 at 12,8 of 5 nibbles	Rgba8 0 e3b0c44298fc1c14
+pack	0x0 at 0,0 of 5 nibbles	Rgba8 0 e3b0c44298fc1c14
+preview	DXT1 through a window	True at 32128 of 2264, True: 64x50 levels 7 channels 3 format 33776 bytes 2264 of 2264 charge 0 6f93d27ff522eb76 blocks preview; Opaque 0/0; DDS Bc1 preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	DXT3 through a window	True at 64128 of 4528, True: 64x50 levels 7 channels 4 format 33778 bytes 4528 of 4528 charge 0 b41fe1c8b73120fd blocks preview; Blended 61/177; DDS Bc2 preview mip 64x50 -> Blended
+preview	DXT5 through a window	True at 64128 of 4528, True: 64x50 levels 7 channels 4 format 33779 bytes 4528 of 4528 charge 0 cdd7a669c2a10a93 blocks preview; Blended 44/194; DDS Bc3 preview mip 64x50 -> Blended
+preview	ATI1 through a window	True at 32128 of 2264, True: 64x50 levels 7 channels 1 format 36283 bytes 2264 of 2264 charge 0 7dd0657a1e9feebc blocks preview; Opaque 0/0; DDS Bc4 preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	ATI2 through a window	True at 64128 of 4528, True: 64x50 levels 7 channels 2 format 36285 bytes 4528 of 4528 charge 0 9d45b199eaa54f3e blocks preview; Opaque 0/0; DDS Bc5 preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	BC4U through a window	True at 32128 of 2264, True: 64x50 levels 7 channels 1 format 36283 bytes 2264 of 2264 charge 0 d90aac40d51e5702 blocks preview; Opaque 0/0; DDS Bc4 preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	BC4S through a window	True at 32128 of 2264, True: 64x50 levels 7 channels 1 format 36284 bytes 2264 of 2264 charge 0 e903e55c2c23473a blocks preview; Opaque 0/0; DDS Bc4S preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	BC5U through a window	True at 64128 of 4528, True: 64x50 levels 7 channels 2 format 36285 bytes 4528 of 4528 charge 0 094b24e11193e90b blocks preview; Opaque 0/0; DDS Bc5 preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	BC5S through a window	True at 64128 of 4528, True: 64x50 levels 7 channels 2 format 36286 bytes 4528 of 4528 charge 0 53eda101a460ada1 blocks preview; Opaque 0/0; DDS Bc5S preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	BC1 through a window	True at 32148 of 2264, True: 64x50 levels 7 channels 3 format 33776 bytes 2264 of 2264 charge 0 2dac0eacd29af31a blocks preview; Opaque 0/0; DDS Bc1 preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	BC1 sRGB through a window	True at 32148 of 2264, True: 64x50 levels 7 channels 3 format 33776 bytes 2264 of 2264 charge 0 feef90a2534b43ff blocks preview; Opaque 0/0; DDS Bc1 preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	BC2 through a window	True at 64148 of 4528, True: 64x50 levels 7 channels 4 format 33778 bytes 4528 of 4528 charge 0 caab4a207c852d30 blocks preview; Blended 65/174; DDS Bc2 preview mip 64x50 -> Blended
+preview	BC2 sRGB through a window	True at 64148 of 4528, True: 64x50 levels 7 channels 4 format 33778 bytes 4528 of 4528 charge 0 8cc06b13637eb7e2 blocks preview; Blended 65/175; DDS Bc2 preview mip 64x50 -> Blended
+preview	BC3 through a window	True at 64148 of 4528, True: 64x50 levels 7 channels 4 format 33779 bytes 4528 of 4528 charge 0 87a445d3b79edbd8 blocks preview; Blended 51/184; DDS Bc3 preview mip 64x50 -> Blended
+preview	BC3 sRGB through a window	True at 64148 of 4528, True: 64x50 levels 7 channels 4 format 33779 bytes 4528 of 4528 charge 0 4c803eb58bb9fa3b blocks preview; Blended 48/189; DDS Bc3 preview mip 64x50 -> Blended
+preview	BC4 UNORM through a window	True at 32148 of 2264, True: 64x50 levels 7 channels 1 format 36283 bytes 2264 of 2264 charge 0 dfab2327bff9eea3 blocks preview; Opaque 0/0; DDS Bc4 preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	BC4 SNORM through a window	True at 32148 of 2264, True: 64x50 levels 7 channels 1 format 36284 bytes 2264 of 2264 charge 0 949beb2158d4b021 blocks preview; Opaque 0/0; DDS Bc4S preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	BC5 UNORM through a window	True at 64148 of 4528, True: 64x50 levels 7 channels 2 format 36285 bytes 4528 of 4528 charge 0 36f5c8ff27e07df5 blocks preview; Opaque 0/0; DDS Bc5 preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	BC5 SNORM through a window	True at 64148 of 4528, True: 64x50 levels 7 channels 2 format 36286 bytes 4528 of 4528 charge 0 8ce4ca619e31c433 blocks preview; Opaque 0/0; DDS Bc5S preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	BC6H UF16 through a window	True at 64148 of 4528, True: 64x50 levels 7 channels 4 format 36495 bytes 4528 of 4528 charge 0 d7b81161ec29c549 blocks preview; Opaque 0/0; DDS Bc6U preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	BC6H SF16 through a window	True at 64148 of 4528, True: 64x50 levels 7 channels 4 format 36494 bytes 4528 of 4528 charge 0 9d9a55237e9b96a4 blocks preview; Opaque 0/0; DDS Bc6S preview mip 64x50 -> Opaque: the cutout test is off for it, so nothing is discarded
+preview	BC7 through a window	True at 64148 of 4528, True: 64x50 levels 7 channels 4 format 36492 bytes 4528 of 4528 charge 0 9b2d4bc06529f639 blocks preview; Blended 4/15; DDS Bc7 preview mip 64x50 -> Blended
+preview	BC7 sRGB through a window	True at 64148 of 4528, True: 64x50 levels 7 channels 4 format 36492 bytes 4528 of 4528 charge 0 e0ee94c833ca2dd8 blocks preview; Blended 5/12; DDS Bc7 preview mip 64x50 -> Blended

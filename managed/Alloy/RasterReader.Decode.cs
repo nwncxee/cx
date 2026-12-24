@@ -50,6 +50,8 @@ public sealed unsafe partial class RasterReader
     [DllImport("cxrs")]
     private static extern byte cxrs_tga_parse(byte* raw, nuint rawLen, NativeTgaInfo* info);
     [DllImport("cxrs")]
+    private static extern void cxrs_tga_why(NativeTgaInfo* info, Db.TexDecode.Line* why);
+    [DllImport("cxrs")]
     private static extern int cxrs_tga_decode(byte* raw, nuint rawLen, NativeTgaInfo* info, byte* dst, nuint dstLen);
     [DllImport("cxrs")]
     private static extern int cxrs_tga_decode_inplace(byte* pixels, nuint pixelsLen, NativeTgaInfo* info);
@@ -82,24 +84,9 @@ public sealed unsafe partial class RasterReader
             Cmap = n.Cmap, CmapFirst = n.CmapFirst, CmapLen = n.CmapLen, CmapAt = n.CmapAt,
         };
         if (v == (byte)Verdict.Pixels) { why = null; return Verdict.Pixels; }
-        why = n.Err switch
-        {
-            1 => $"{n.ErrAvail} bytes, shorter than the header",
-            2 => $"colour map type {n.CmapType}, {n.CmapBits}-bit entries, {n.PixelBits}-bit indices",
-            3 => $"colour-mapped, decodes to {n.ErrDetail} bytes",
-            4 => "an index outside the colour map, or the stream ends before the pixels do",
-            5 => $"type {t.Type} at {t.Px} byte(s)/pixel: the engine's R/B swap reaches past each pixel",
-            6 => "0 bytes/pixel",
-            7 => $"{n.ErrAvail} bytes, the pixels end at {n.ErrDetail}",
-            8 => $"RLE at {t.Px} byte(s)/pixel",
-            9 => $"RLE size {n.ErrDetail} wraps the engine's 32-bit product",
-            10 => $"RLE decodes to {n.ErrDetail} bytes",
-            11 => "the RLE stream ends before the pixels do",
-            12 => $"greyscale RLE at {t.Px} byte(s)/pixel",
-            13 => $"greyscale RLE decodes to {n.ErrDetail} bytes",
-            14 => $"image type {t.Type}",
-            _ => "unrecognised TGA shape",
-        };
+        Db.TexDecode.Line said;
+        cxrs_tga_why(&n, &said);
+        why = said.ToString();
         return (Verdict)v;
     }
 

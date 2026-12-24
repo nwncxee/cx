@@ -18,7 +18,7 @@ internal struct GlowRec
 /// <summary>The vanilla "highlight gob" glow, a port of <c>Scene::DoHighlightGob</c> @0x470fc0 over the scene database:
 /// every highlight the outline does not cover. Per highlighted root and per propagating attachment, every enabled
 /// non-skin mesh part emits three textured quads through its node's box centre, scaled by the pulse.</summary>
-internal static unsafe class GobGlow
+internal static unsafe partial class GobGlow
 {
     /// <summary>ponytail: a fixed staging ceiling (1 MiB) -- a Tab-highlight-all in a crowded area is the worst case;
     /// past it the rest is NOT DRAWN and logged once. Grow it if the log ever says so.</summary>
@@ -75,11 +75,20 @@ internal static unsafe class GobGlow
         s.Pulse = Pulse(s.Phase, *s.Amp, *s.Size);
         s.AlphaScale = *s.Intensity;
         s.Eye = eye;
-        string name = SceneFeed.HighlightTexture(scene);
-        if (name == s.TexName) return;
-        if (!s.Tex.IsNull) TexRegistry.Release(s.Tex);
-        s.TexName = name;
-        s.Tex = name.Length == 0 ? default : TexRegistry.Acquire(name);
+        HoldTexture(s, SceneFeed.HighlightTexture(scene));
+    }
+
+    /// <summary>The glow's texture under <paramref name="name"/> in the place of the last one. A full texture table is
+    /// asked again the next frame.</summary>
+    private static void HoldTexture(GobGlowState s, string name)
+    {
+        if (name != s.TexName)
+        {
+            if (!s.Tex.IsNull) TexRegistry.Release(s.Tex);
+            s.TexName = name;
+            s.Tex = default;
+        }
+        if (name.Length != 0) TexRegistry.AcquireOnce(ref s.Tex, name);
     }
 
     /// <summary>The box scale about its centre: <c>((sin * 0.5 + 0.5) * (0.25 * amplitude) + 1) * size</c>,
@@ -198,14 +207,16 @@ internal static unsafe class GobGlow
     }
 
     /// <summary>The scene's glow texture's GL-side name once it can draw, 0 before; <paramref name="final"/> when it
-    /// never will (unset, or failed to load).</summary>
+    /// never will (unset, or failed to load; one the full texture table refused is still to come).</summary>
     internal static uint TexName(out bool final, out string resref)
     {
         GobGlowState s = _s;
         resref = s.TexName;
-        final = TexRegistry.Final(s.Tex);
+        final = NeverDraws(s);
         return TexRegistry.TryDrawable(s.Tex, out uint name, out _) ? name : 0u;
     }
+
+    private static bool NeverDraws(GobGlowState s) => s.TexName.Length == 0 || TexRegistry.GaveUp(s.Tex);
 
     /// <summary>Off-device: the pulse range and the quad geometry, which fail silently on screen (a glow in the wrong
     /// place, or none). Oracle: hand-worked boxes under known transforms.</summary>

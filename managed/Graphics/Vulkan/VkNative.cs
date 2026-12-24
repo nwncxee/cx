@@ -73,7 +73,6 @@ internal static unsafe class VkNative
     [DllImport(Lib)] internal static extern byte cxrs_vk_dev_end_alias_frame(IntPtr dev);
     [DllImport(Lib)] internal static extern uint cxrs_vk_buf_create(IntPtr dev, BufferDescFfi* desc, byte* label, nuint labelLen, byte lastTry);
     [DllImport(Lib)] internal static extern uint cxrs_vk_buf_create_readback(IntPtr dev, long want, long least, byte* label, nuint labelLen, long* outBytes);
-    [DllImport(Lib)] internal static extern int cxrs_vk_buf_readback_rows(long rowBytes, int rowsLeft, long room);
     [DllImport(Lib)] internal static extern byte cxrs_vk_buf_destroy(IntPtr dev, uint id);
     [DllImport(Lib)] internal static extern byte cxrs_vk_buf_upload(IntPtr dev, uint id, long offset, byte* bytes, nuint len);
     [DllImport(Lib)] internal static extern byte cxrs_vk_buf_read_mapped(IntPtr dev, uint id, long offset, byte* dst, nuint len);
@@ -82,7 +81,6 @@ internal static unsafe class VkNative
     [DllImport(Lib)] internal static extern byte cxrs_vk_buf_alive(IntPtr dev, ulong key);
     [DllImport(Lib)] internal static extern uint cxrs_vk_img_create(IntPtr dev, ImageDescFfi* desc, byte* label, nuint labelLen, byte* alias, nuint aliasLen, byte lastTry);
     [DllImport(Lib)] internal static extern byte cxrs_vk_img_destroy(IntPtr dev, uint id);
-    [DllImport(Lib)] internal static extern byte cxrs_vk_img_destroy_now(IntPtr dev, uint id, ulong handle);
     [DllImport(Lib)] internal static extern byte cxrs_vk_img_desc(IntPtr dev, uint id, ImageDescFfi* @out, byte* label, nuint labelCap, nuint* labelLen,
                                                                   byte* alias, nuint aliasCap, nuint* aliasLen, byte* outAliased);
     [DllImport(Lib)] internal static extern byte cxrs_vk_img_upload(IntPtr dev, uint id, int mip, int layer, byte* bytes, nuint len);
@@ -173,10 +171,8 @@ internal static unsafe class VkNative
     [DllImport(Lib)] internal static extern long cxrs_vk_res_move_back_checks(IntPtr dev);
     [DllImport(Lib)] internal static extern int cxrs_vk_res_move_back_tries(IntPtr dev);
     [DllImport(Lib)] internal static extern long cxrs_vk_res_evict_wanted(IntPtr dev);
-    [DllImport(Lib)] internal static extern byte cxrs_vk_xfer_has_room(IntPtr dev, long bytes);
     [DllImport(Lib)] internal static extern byte cxrs_vk_xfer_upload(IntPtr dev, uint id, int mip, int layer, byte* bytes, nuint len);
     [DllImport(Lib)] internal static extern byte cxrs_vk_xfer_tag(IntPtr dev, uint tag);
-    [DllImport(Lib)] internal static extern byte cxrs_vk_xfer_cancel_image(IntPtr dev, uint id);
     [DllImport(Lib)] internal static extern byte cxrs_vk_xfer_submit(IntPtr dev, uint* failed, nuint cap, nuint* outFailed);
     [DllImport(Lib)] internal static extern nuint cxrs_vk_xfer_poll(IntPtr dev, uint* done, nuint cap);
     [DllImport(Lib)] internal static extern long cxrs_vk_xfer_shipped(IntPtr dev);

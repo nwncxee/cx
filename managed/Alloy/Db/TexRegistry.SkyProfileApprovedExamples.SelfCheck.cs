@@ -46,7 +46,7 @@ internal static unsafe partial class TexRegistry
             ExpectFloat(check, "E2", top[MipChain.Cell(ProfileW, 2, 0)], 0f);
             ExpectFloat(check, "E2", top[MipChain.Cell(ProfileW, 3, 0)], 1e-8f);
         }
-        finally { FreeJob(j); }
+        finally { FreeData(j); }
     }
 
     // Given texels (12, 34, 56, 51) and (12, 34, 56, 52)
@@ -63,7 +63,7 @@ internal static unsafe partial class TexRegistry
             check.Expect(atCut == AtCut, $"E3: the texel written {AtCut} reads {atCut}");
             check.Expect(pastCut == PastCut, $"E3: the texel written {PastCut} reads {pastCut}");
         }
-        finally { FreeJob(j); }
+        finally { FreeData(j); }
     }
 
     // Given the data texture
@@ -89,7 +89,7 @@ internal static unsafe partial class TexRegistry
                 }
             check.Expect(wrong == 0, $"E4: {wrong} of {ProfileW * ProfileH} texels read differently through the filter, first {first}");
         }
-        finally { FreeJob(j); }
+        finally { FreeData(j); }
     }
 
     // Given the same area with the texture transcode on and off
@@ -153,7 +153,7 @@ internal static unsafe partial class TexRegistry
         byte blend = _txiBlend[0];
         bool decal = _txiDecal[0];
         try { TxiMaterial(0, txi, j); }
-        finally { _txiBlend[0] = blend; _txiDecal[0] = decal; }
+        finally { cxrs_slots_txi_material(0, blend, decal ? 1 : 0); }
         Decode(j, tga);
         return j;
     }
@@ -172,14 +172,7 @@ internal static unsafe partial class TexRegistry
     {
         Job j = SkyDecode(DataTxi, Tga(Profile(), ProfileW, ProfileH));
         try { return Decoded(check, example, j) ? Level(j, 0, j.W * j.H * 4).ToArray() : null; }
-        finally { FreeJob(j); }
-    }
-
-    private static void FreeJob(Job j)
-    {
-        if (j.Data == null) return;
-        NativeMemory.Free(j.Data);
-        j.Data = null;
+        finally { FreeData(j); }
     }
 
     private static void ExpectFloat(Checker check, string example, Rgba8 texel, float want)

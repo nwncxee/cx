@@ -44,7 +44,7 @@
 //! # No-room protocol
 //!
 //! `cxrs_vk_buf_create`/`cxrs_vk_img_create` refuse with `NoRoom` (status 8 via last refusal) and record the
-//! bytes wanted (`cxrs_vk_res_evict_wanted`). The shim evicts with `cxrs_vk_img_destroy_now` and retries;
+//! bytes wanted (`cxrs_vk_res_evict_wanted`). The textures evict (`cx_alloy::tex_device`), and the caller retries;
 //! when nothing more can be evicted it retries once with `last_try` 1, which may place the resource in
 //! system RAM. Rust never calls back to evict. Buffers the CPU reads or writes stay out of it: the shim creates them
 //! with `last_try` 1, and an eviction reads back through `cxrs_vk_buf_create_readback`.
@@ -101,7 +101,7 @@ unsafe fn slice_in<'a, T>(ptr: *const T, len: usize) -> Option<&'a [T]> {
 /// # Safety
 /// When accepted, `ptr` is valid for writes of `len` elements for `'a` and aliases nothing else passed.
 #[inline]
-unsafe fn slice_out<'a, T>(ptr: *mut T, len: usize) -> Option<&'a mut [T]> {
+pub(crate) unsafe fn slice_out<'a, T>(ptr: *mut T, len: usize) -> Option<&'a mut [T]> {
     if len == 0 {
         return Some(&mut []);
     }
@@ -682,13 +682,6 @@ pub unsafe extern "C" fn cxrs_vk_buf_create_readback(
     })
 }
 
-/// Rows of `row_bytes` the next readback piece takes of the `rows_left` of an image level, with `room` bytes left in
-/// the buffer.
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_vk_buf_readback_rows(row_bytes: i64, rows_left: i32, room: i64) -> i32 {
-    cx_core::graphics::vk::backend::vk_readback_rows(row_bytes, rows_left, room)
-}
-
 /// Destroys a buffer. **Thread:** game.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_vk_buf_destroy(dev: *const Device, id: u32) -> u8 {
@@ -766,13 +759,6 @@ pub unsafe extern "C" fn cxrs_vk_img_create(
 pub unsafe extern "C" fn cxrs_vk_img_destroy(dev: *const Device, id: u32) -> u8 {
     let d = dev_or!(dev, BAD);
     status(api::img_destroy(d, ImageId(id)))
-}
-
-/// Destroys an image and frees bindless slot `handle` now (eviction; waits for its last use). **Thread:** game.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_img_destroy_now(dev: *const Device, id: u32, handle: u64) -> u8 {
-    let d = dev_or!(dev, BAD);
-    status(api::img_destroy_now(d, ImageId(id), BindlessHandle(handle)))
 }
 
 /// The image's descriptor, its label into `(label, label_cap)` and its alias group's name into
@@ -1813,13 +1799,6 @@ pub unsafe extern "C" fn cxrs_vk_res_evict_wanted(dev: *const Device) -> i64 {
 // Async transfer
 // ====================================================================================================
 
-/// Is there staging room for `bytes`? **Thread:** game.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_xfer_has_room(dev: *const Device, bytes: i64) -> u8 {
-    let d = dev_or!(dev, 0);
-    api::xfer_has_room(d, bytes).unwrap_or(false) as u8
-}
-
 /// Records an async upload of one mip of one layer. **Thread:** game.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_vk_xfer_upload(
@@ -1840,13 +1819,6 @@ pub unsafe extern "C" fn cxrs_vk_xfer_upload(
 pub unsafe extern "C" fn cxrs_vk_xfer_tag(dev: *const Device, tag: u32) -> u8 {
     let d = dev_or!(dev, BAD);
     status(api::xfer_tag(d, tag))
-}
-
-/// Cancels an image's pending async uploads. **Thread:** game.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_xfer_cancel_image(dev: *const Device, id: u32) -> u8 {
-    let d = dev_or!(dev, BAD);
-    status(api::xfer_cancel_image(d, ImageId(id)))
 }
 
 /// Submits the recorded uploads; tags that failed go to `failed` (never past `cap`; the rest wait for the next

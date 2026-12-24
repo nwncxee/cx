@@ -63,6 +63,10 @@ public static unsafe class Native
     public static ReadOnlySpan<byte> Bytes(IntPtr at, int bytes)
         => at == IntPtr.Zero || bytes <= 0 ? default : new ReadOnlySpan<byte>((byte*)at, bytes);
 
+    /// <summary><see cref="Bytes"/>, to write into.</summary>
+    public static Span<byte> Room(IntPtr at, int bytes)
+        => at == IntPtr.Zero || bytes <= 0 ? default : new Span<byte>((byte*)at, bytes);
+
     /// <summary>Copy a native <paramref name="w"/> x <paramref name="h"/> byte image, rows packed, into a sheet
     /// <paramref name="stride"/> bytes wide at (<paramref name="x"/>, <paramref name="y"/>).</summary>
     public static void CopyRows(IntPtr src, int w, int h, Span<byte> dst, int stride, int x, int y)

@@ -259,6 +259,9 @@ internal sealed unsafe partial class VkBackend : IDevice
         return false;
     }
 
+    /// <summary>A call Rust made for another part of the shim was refused: its line is handed on as <see cref="Ok"/> does.</summary>
+    internal void SayRefusals() { if (_dev != IntPtr.Zero && OnOwnThread) DrainFault(); }
+
     /// <summary>Rust's newest refusal into <see cref="_log"/>, once per refusal: skipped when Rust's own line went to
     /// that log already, and past the ones Rust logs.</summary>
     private void DrainFault()
@@ -294,7 +297,7 @@ internal sealed unsafe partial class VkBackend : IDevice
     internal bool Fp16 => _feat.Fp16 != 0;
     internal bool MemoryBudget => _feat.MemoryBudget != 0;
     internal bool HasAsync => _feat.HasAsync != 0;
-    internal bool HasTransfer => _feat.HasTransfer != 0;
+    internal bool HasTransfer => Fake?.Heap is { } h ? h.HasTransfer : _feat.HasTransfer != 0;
     internal bool MeshShaders => _feat.MeshShaders != 0;
 
     /// <summary>Descriptors the bindless array holds: an index at or past it samples slot 0, the zero texel, rather than one

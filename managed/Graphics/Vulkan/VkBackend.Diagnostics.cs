@@ -182,7 +182,7 @@ internal sealed unsafe partial class VkBackend
     internal long MoveBackChecks => cxrs_vk_res_move_back_checks(_dev);
 
     /// <summary>Frames ended on this device: the move-back check counts one each, so it is the residency clock.</summary>
-    internal long Frame => MoveBackChecks;
+    internal long Frame => Fake?.Heap?.Frame ?? MoveBackChecks;
 
     /// <summary>Move-back tries this device has made.</summary>
     internal int MoveBackTries => cxrs_vk_res_move_back_tries(_dev);
@@ -334,9 +334,6 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Copies sent on the transfer queue so far.</summary>
     internal long Shipped => cxrs_vk_xfer_shipped(_dev);
 
-    /// <summary>True when the async transfer staging lane can accept <paramref name="bytes"/> without blocking.</summary>
-    internal bool HasAsyncStagingRoom(long bytes) => cxrs_vk_xfer_has_room(_dev, bytes) != 0;
-
     /// <summary>Stage one mip level into the asynchronous transfer lane without blocking. False when staging is full
     /// (the caller defers) or the call was refused.</summary>
     internal bool UploadAsync(ImageId i, int mip, int layer, ReadOnlySpan<byte> bytes)
@@ -350,12 +347,6 @@ internal sealed unsafe partial class VkBackend
     internal void TagAsyncUpload(uint tag)
     {
         if (OnThread("TagAsyncUpload")) cxrs_vk_xfer_tag(_dev, tag);
-    }
-
-    /// <summary>Drop any uncommitted async copies for <paramref name="i"/> when a multi-mip upload aborted mid-chain.</summary>
-    internal void CancelAsyncImage(ImageId i)
-    {
-        if (OnThread("CancelAsyncImage")) cxrs_vk_xfer_cancel_image(_dev, i.Value);
     }
 
     /// <summary>Tags one transfer submit or poll reads back.</summary>

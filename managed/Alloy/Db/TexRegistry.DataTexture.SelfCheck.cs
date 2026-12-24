@@ -35,7 +35,7 @@ internal static unsafe partial class TexRegistry
             check.Expect(data.Cov == TexCoverage.Opaque && !data.Chained,
                          $"TGA: a data texture read {data.Cov}, chained {data.Chained}; it should answer Opaque unscanned and keep its bytes");
         }
-        finally { FreeJob(colour); FreeJob(data); }
+        finally { FreeData(colour); FreeData(data); }
     }
 
     private static void DataDds(Checker check)
@@ -53,7 +53,7 @@ internal static unsafe partial class TexRegistry
             check.Expect(Level(data, 0, DdsChainBytes).SequenceEqual(stored),
                          $"DDS: a data texture's chain differs from the file at byte {FirstDiff(Level(data, 0, DdsChainBytes), stored)}");
         }
-        finally { FreeDds(colour); FreeDds(data); }
+        finally { FreeData(colour); FreeData(data); }
     }
 
     /// <summary>A legacy 8x8 BC3 file, laid out by hand: level 0's left blocks opaque blue, its right blocks all holes in
@@ -89,15 +89,8 @@ internal static unsafe partial class TexRegistry
         byte blend = _txiBlend[0];
         bool decal = _txiDecal[0];
         try { TxiMaterial(0, txi, j); }
-        finally { _txiBlend[0] = blend; _txiDecal[0] = decal; }
+        finally { cxrs_slots_txi_material(0, blend, decal ? 1 : 0); }
         Decode(j, dds);
         return j;
-    }
-
-    private static void FreeDds(Job j)
-    {
-        if (j.Data == null) return;
-        DdsReader.FreePrepared(j.Data);
-        j.Data = null;
     }
 }

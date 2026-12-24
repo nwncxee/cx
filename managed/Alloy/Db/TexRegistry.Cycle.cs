@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Text;
 using CX.Framework;
 using CX.Graphics;
@@ -19,26 +18,8 @@ internal static unsafe partial class TexRegistry
     /// <c>blendTranslationTable</c>; <c>default</c> and any other word leave the material's (SRC_ALPHA, ONE_MINUS_SRC_ALPHA).</summary>
     private const byte TxiBlendAdditive = 1, TxiBlendPunchthrough = 2;
 
-    /// <summary>One cycling grid: the whole decoded image kept on the CPU, its reusable packed cell buffer, and the
-    /// step state of the engine's controller.</summary>
-    private sealed class Cycle
-    {
-        public int NumX, NumY, CellW, CellH, FullW, Px, Frame;
-        public float Fps, Acc;
-        public bool Mip;
-        public byte[] Pixels = [];
-        public byte[] Cell = [];
-    }
-
-    private static readonly byte[] _txiBlend = new byte[MaxSlots];
-    private static readonly bool[] _txiDecal = new bool[MaxSlots];
-    /// <summary>The slot's cycle, set by the bracket at the upload; null for every texture that does not cycle.</summary>
-    private static readonly Cycle?[] _cycle = new Cycle?[MaxSlots];
-    /// <summary>Slots that may hold a cycle, walked by the bracket; a slot whose cycle is gone drops off at the walk.</summary>
-    private static readonly List<int> _cycling = new();
     private static long _cycleLast;
     private static long _cycleSteps;
-    private static int _gridCompressed;
 
     /// <summary>Does this texture's <c>.txi</c> say <c>blending additive</c>? The engine's material blends it
     /// (SRC_ALPHA, ONE), which is the additive class: no depth write, no shadow.</summary>
@@ -58,21 +39,7 @@ internal static unsafe partial class TexRegistry
     internal static bool TxiDecal(TexId id) => Valid(id) && _txiDecal[id.Index];
 
     /// <summary>Does this texture run a procedural <c>.txi</c> flipbook (<c>cycle</c>) or wave warp (<c>arturo</c>)?</summary>
-    internal static bool Animated(TexId id) => Valid(id) && (_cycle[id.Index] != null || _artState.Slots[id.Index] != null);
-
-    /// <summary>The <c>.txi</c> words this file owns, parsed line by line as <c>CAurTextureBasic::ParseField</c>
-    /// @0x5881e0 and <c>Material::ParseField</c> @0x5c5850 do: the first word is the key, so a <c>#</c> line is nothing. <c>fps</c>
-    /// reaches the cycle only once a <c>proceduretype cycle</c> line has created it, and a later <c>proceduretype</c> replaces
-    /// it. <c>data 1</c> is the extender's own word, which the engine skips: the texture holds values, not colour.</summary>
-    internal static void ParseTxi(string? txi, out byte blend, out bool decal, out int numX, out int numY, out bool cycle, out float fps, out bool data)
-    {
-        blend = 0; decal = false; numX = 1; numY = 1; cycle = false; fps = 1f; data = false;
-        if (string.IsNullOrEmpty(txi)) return;
-        byte[] utf8 = Encoding.UTF8.GetBytes(txi);
-        if (!RustHost.P18SaTxiParseCycle(utf8, out RustSaTxiCycleParse r)) return;
-        blend = r.Blend; decal = r.Decal != 0; numX = r.NumX; numY = r.NumY;
-        cycle = r.Cycle != 0; fps = r.Fps; data = r.Data != 0;
-    }
+    internal static bool Animated(TexId id) => Valid(id) && (_flipbook[id.Index] || _ripple[id.Index]);
 
     /// <summary>Off-device: file <paramref name="txi"/>'s material words on a landed stand-in, as its offer would.</summary>
     internal static void TxiForCheck(TexId id, string? txi)
@@ -80,119 +47,61 @@ internal static unsafe partial class TexRegistry
         if (Valid(id)) TxiMaterial(id.Index, txi, new Job());
     }
 
-    /// <summary>GAME thread, at the offer: file the material words on the slot and hand the grid to the job.</summary>
-    private static void TxiMaterial(int i, string? txi, Job j)
+    /// <summary>WORKER: the job's decoded picture kept, which is what a texture the registry re-uploads part of every frame is
+    /// built out of.</summary>
+    private static void KeepSheet(Job j)
     {
-        ParseTxi(txi, out byte blend, out bool decal, out j.GridX, out j.GridY, out j.Cycle, out j.Fps, out j.DataTexture);
-        j.Punchthrough = blend == TxiBlendPunchthrough;
-        ParseArturo(txi, out j.Arturo);
-        lock (_lock)
-        {
-            if (_txiBlend[i] == blend && _txiDecal[i] == decal) return;
-            _txiBlend[i] = blend; _txiDecal[i] = decal;
-            NoteCovChangedLocked(i);
-            BumpSerialLocked();
-            if (_state[i] is TexState.Resident or TexState.Failed) BumpInvalidateLocked();
-        }
-    }
-
-    /// <summary>WORKER: a decoded raster that is a grid keeps its whole image and becomes one cell's upload.
-    /// A BCn grid stays whole -- the engine decodes those uncompressed, which this path does not.</summary>
-    private static void CutGrid(Job j)
-    {
-        if (j.GridX * j.GridY <= 1 || j.Kind != TexKind.Plain) return;
-        if (j.Compressed) { System.Threading.Interlocked.Increment(ref _gridCompressed); return; }
-        int cw = j.W / Math.Max(j.GridX, 1), ch = j.H / Math.Max(j.GridY, 1);
-        if (cw < 1 || ch < 1) return;
-        j.Pixels = KeepWholeImage(j);
-        j.FullW = j.W; j.W = cw; j.H = ch; j.Levels = Levels(cw, ch);
-        j.Bytes = (long)cw * ch * j.Channels;
-    }
-
-    /// <summary>WORKER: the job's decoded raster as a managed copy, which is what a texture the registry
-    /// re-uploads part of every frame is built out of. The length is the decode's own, not the caller's.</summary>
-    private static byte[] KeepWholeImage(Job j)
-    {
-        var px = new byte[(long)j.W * j.H * j.Channels];
-        new ReadOnlySpan<byte>(j.Data, px.Length).CopyTo(px);
-        return px;
+        j.Sheet = TexMotion.Sheet.Of(Native.Bytes((nint)j.Data, (int)j.DataLen), j.W, j.H, j.Channels, j.FullW, j.GridX, j.GenMips);
+        j.MotionBytes = j.Sheet.Bytes;
     }
 
     /// <summary>BRACKET, after the upload: file the slot's cycle (a grid with no <c>cycle</c> shows cell 0, as the engine's does).</summary>
     private static void FileCycle(Job j)
     {
-        if (j.Pixels == null || !j.Cycle) return;
-        int outPx = VkTextures.PackStride(j.Channels, nibbles: false, out _);
-        var c = new Cycle
+        if (j.Sheet.IsNull || !j.Cycle) return;
+        FileSheet(j.Id, j.Revision, new FlipbookGrid { NumX = j.GridX, NumY = j.GridY, Fps = j.Fps }, j.Sheet);
+        j.Sheet = default;
+    }
+
+    /// <summary>The slot takes the sheet over; one whose image went meanwhile frees it.</summary>
+    private static void FileSheet(TexId id, uint revision, FlipbookGrid grid, TexMotion.Sheet sheet)
+    {
+        _ = cxrs_slots_file_flipbook(id.Value, revision, grid, sheet.At);
+    }
+
+    /// <summary>BRACKET, once a frame: every actively referenced resident texture that moves, on by the frame's time. A cycle
+    /// steps the way <c>CycleTIDTextureController::Control</c> does -- the time accumulates and, once past <c>1/fps</c>, resets
+    /// to 0 and the cell advances by one, wrapping at <c>numx*numy</c>. A ripple runs on its controller's own clock -- one
+    /// sub-step per 0.03 s, the phase advanced on the first of three and the warp on the third. Idle (zero-reference) slots
+    /// pause without touching <see cref="VkTextures"/> and resume if re-acquired.
+    /// ponytail: one clock for all cycles; the engine's steps only while the texture is bound, so an unseen flipbook pauses
+    /// there. A ripple takes at most one sub-step a frame, so under 33 fps it slows with the frame; the engine shares one
+    /// clock across all of them and steps it from every bind instead.</summary>
+    private static void StepMotion()
+    {
+        long now = Ticks();
+        static float Since(ref long last, long now)
         {
-            NumX = j.GridX, NumY = j.GridY, CellW = j.W, CellH = j.H, FullW = j.FullW, Px = j.Channels,
-            Fps = j.Fps, Mip = j.GenMips, Pixels = j.Pixels, Cell = new byte[j.W * j.H * outPx],
-        };
-        lock (_lock)
-        {
-            if (!CurrentImage(j.Id, j.Revision)) return;
-            _cycle[j.Slot] = c;
-            if (!_cycling.Contains(j.Slot)) _cycling.Add(j.Slot);
+            float dt = last == 0 ? 0f : (now - last) / (float)System.Diagnostics.Stopwatch.Frequency;
+            last = now;
+            return dt;
         }
+        StepMotion(Since(ref _cycleLast, now), Since(ref _artState.Last, now));
     }
 
-    /// <summary>BRACKET, once a frame: step every actively referenced resident cycle the way
-    /// <c>CycleTIDTextureController::Control</c> does -- the frame's time accumulates and, once past <c>1/fps</c>,
-    /// resets to 0 and the cell advances by one, wrapping at <c>numx*numy</c>. Idle (zero-reference) slots pause
-    /// without stepping or touching <see cref="VkTextures"/> and resume if re-acquired.
-    /// ponytail: one clock for all; the engine's steps only while the texture is bound, so an unseen flipbook pauses there.</summary>
-    private static void StepCycles()
+    private static void StepMotion(float cycles, float ripples)
     {
-        long now = System.Diagnostics.Stopwatch.GetTimestamp();
-        float dt = _cycleLast == 0 ? 0f : (now - _cycleLast) / (float)System.Diagnostics.Stopwatch.Frequency;
-        _cycleLast = now;
-        StepCycles(dt);
-    }
-
-    private static void StepCycles(float dt)
-    {
-        int count;
-        lock (_lock) count = _cycling.Count;
-        if (count == 0) return;
-        for (int k = count - 1; k >= 0; k--)
-        {
-            Cycle? c; uint name;
-            lock (_lock)
-            {
-                if (k >= _cycling.Count) continue;
-                int i = _cycling[k];
-                c = _cycle[i];
-                if (c == null) { _cycling.RemoveAt(k); continue; }
-                name = LiveResidentNameLocked(i);
-            }
-            if (name == 0) continue;
-            if (!RustHost.P18SaTxiCycleStep(c.Acc, dt, c.Fps, c.Frame, c.NumX, c.NumY, out RustSaCycleStepResult step))
-                continue;
-            c.Acc = step.NextAcc;
-            c.Frame = step.NextFrame;
-            if (step.Stepped != 0) UploadCell(name, c);
-        }
-    }
-
-    /// <summary>Cell <see cref="Cycle.Frame"/> out of the kept image into the slot's texture, mips regenerated.
-    /// Skips parked/evicted mirrors without marking them drawn or wanted.</summary>
-    private static void UploadCell(uint name, Cycle c)
-    {
-        ImageId img = VkTextures.ResidentImage(name);
-        if (img.IsNull || VkTextures.Device(_log) is not VkBackend vk) return;
-        int x = c.Frame % c.NumX * c.CellW, y = c.Frame / c.NumX * c.CellH;
-        VkTextures.PackInto(c.Pixels, c.FullW, x, y, c.CellW, c.CellH, c.Px, nibbles: false, c.Cell, out _);
-        if (vk.Upload(img, 0, 0, c.Cell) && c.Mip) vk.GenerateMips(img);
-        _cycleSteps++;
+        if (_h->Cycling == 0 && _h->Rippling == 0) return;
+        VkTextures.Moved m = VkTextures.StepMotion(VkTextures.Device(_log), cycles, ripples);
+        _cycleSteps += m.Cells;
+        _artState.Warps += m.Warps;
     }
 
     /// <summary>The cycle clause of the registry's note.</summary>
     private static string CycleNote()
     {
-        int live = 0;
-        lock (_lock) foreach (int i in _cycling) if (_cycle[i] != null && LiveResidentNameLocked(i) != 0) live++;
-        return $"{live} flipbook(s) cycling ({_cycleSteps} steps)"
-             + (_gridCompressed > 0 ? $", {_gridCompressed} BCn GRID(S) DRAWN WHOLE" : "");
+        int live = cxrs_slots_flipbooks_running();
+        return $"{live} flipbook(s) cycling ({_cycleSteps} steps)";
     }
 
     /// <summary>Off-device: the <c>.txi</c> words read as the engine reads them -- a commented line is nothing, <c>fps</c>

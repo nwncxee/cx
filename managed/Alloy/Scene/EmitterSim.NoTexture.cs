@@ -16,11 +16,12 @@ internal static unsafe partial class EmitterSim
     private static NoTexSaidState _noTexSaid = new();
 
     /// <summary>An in-view emitter the pass will decline for want of a texture: said once per texture when the registry
-    /// has given up on it (or the emitter names none), and nothing while it is still loading.</summary>
+    /// has given up on it (or the emitter names none), and nothing while it is still loading or waits for a slot in the full
+    /// texture table.</summary>
     private static void NoteNoTexture(ref Slot slot)
     {
         var id = new TexId(slot.Tex);
-        if (!TexRegistry.Final(id)) return;
+        if (id.IsNull ? !string.IsNullOrEmpty(TexNamed(slot.Part)) : !TexRegistry.GaveUp(id)) return;
         SayNoTexture(_log, _noTexSaid, id.IsNull ? "" : TexRegistry.ResrefOf(id), slot.Part);
     }
 

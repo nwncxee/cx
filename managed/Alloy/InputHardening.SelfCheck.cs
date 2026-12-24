@@ -162,8 +162,7 @@ internal static unsafe class InputHardeningSelfCheck
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(badPlt.AsSpan(PltImage.OffWidth, 4), 256);
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(badPlt.AsSpan(PltImage.OffHeight, 4), 256);
         badPlt[PltImage.HeaderBytes] = 0x7f; // not-an-offset: 128-byte literal run with only 1 byte available
-        byte* pltPtr = PltImage.Decode(badPlt, out _, out _, out _, out string? pltWhy);
-        check.Expect(pltPtr == null && pltWhy != null, $"PltImage.Decode refuses truncated RLE cleanly ({pltWhy})");
+        check.Expect(!PltImage.Decode(badPlt, out _, out string? pltWhy) && pltWhy != null, $"PltImage.Decode refuses truncated RLE cleanly ({pltWhy})");
 
         log.Info(check.Ok ? "InputHardening.SelfCheck: passed" : "InputHardening.SelfCheck: FAILED");
         return check.Ok;

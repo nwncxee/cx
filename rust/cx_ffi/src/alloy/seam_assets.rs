@@ -13,12 +13,12 @@
 use core::mem::size_of;
 
 use cx_core::alloy::assets::tables::{
-    ArturoStepResult, ArturoTxiParse, AtlasSizeResult, CycleStepResult, DebugCaptureOutcome,
+    AtlasSizeResult, DebugCaptureOutcome,
     DebugPlaceResult, DrawFunnelVerdict, EnhancePixelResult, GlyphCoordsResult, GlyphTrimResult,
     MarkupStepResult, ModelKeySplit, MovieDrawDecision, MoviePendingFrame, MoviePlateFit,
     PLT_LAYERS, PLT_WORDS_PER_RECORD, PltClampResult, PltRecordPack, PltWordIndexCheck,
     ResLoosePathResult, SnapOrthoResult, TexScanCellBounds, TextMarkupRing, TextQuadAllocPlan,
-    TxiCycleParse, arturo_clamp_grid, arturo_is_pow2, arturo_step_clock, debug_clamp_alpha,
+    debug_clamp_alpha,
     debug_face_px, debug_place, debug_sanitize_channel, model_feed_split_key, movie_plate_fit,
     mtr_clamp_emissive, mtr_clamp_ext_unit, mtr_extract_render_hint, mtr_feed_enqueue_decision,
     mtr_parse_flag, mtr_sanitize_int_param, plt_clamp_row, plt_compose_slot, plt_pack_record_words,
@@ -27,8 +27,8 @@ use cx_core::alloy::assets::tables::{
     tex_stream_budget_ms, tex_stream_can_hold, tex_stream_segment, text_crop_width,
     text_enhance_pixel, text_fit_atlas_size, text_glyph_coords, text_glyph_trim,
     text_markup_classify_token, text_markup_step, text_next_pow2, text_quads_alloc_plan,
-    text_quads_snap_ortho, text_remap_font_name, text_ttf_slot_source, txi_cycle_step,
-    txi_normalize_grid, txi_parse_arturo, txi_parse_cycle,
+    text_quads_snap_ortho, text_remap_font_name, text_ttf_slot_source,
+    txi_normalize_grid,
 };
 use cx_core::alloy::seam::slots::{
     AttachCapResult, CAMERA_VIEW_PLANES, CameraPickHit, CreaturePartChoice, CreaturePrefetchFlags,
@@ -367,16 +367,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_string_line_ring_plan(
 // ===========================================================================
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_arturo_clamp_grid(n: i32) -> i32 {
-    arturo_clamp_grid(n, n).0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_arturo_is_pow2(n: i32) -> u8 {
-    u8::from(arturo_is_pow2(n))
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_seam_assets_txi_normalize_grid(
     num_x: i32,
     num_y: i32,
@@ -394,71 +384,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_txi_normalize_grid(
         *out_x = nx;
         *out_y = ny;
     }
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_txi_cycle_step(
-    acc: f32,
-    dt: f32,
-    fps: f32,
-    frame: i32,
-    num_x: i32,
-    num_y: i32,
-    out: *mut CycleStepResult,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = txi_cycle_step(acc, dt, fps, frame, num_x, num_y) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_arturo_step_clock(
-    acc: f32,
-    dt: f32,
-    sub: i32,
-    phase: f32,
-    speed: f32,
-    out: *mut ArturoStepResult,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = arturo_step_clock(acc, dt, sub, phase, speed) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_txi_parse_cycle(
-    txi: *const u8,
-    len: usize,
-    out: *mut TxiCycleParse,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    let Some(s) = (unsafe { slice_from_raw(txi, len) }) else {
-        return 0;
-    };
-    unsafe { *out = txi_parse_cycle(s) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_txi_parse_arturo(
-    txi: *const u8,
-    len: usize,
-    out: *mut ArturoTxiParse,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    let Some(s) = (unsafe { slice_from_raw(txi, len) }) else {
-        return 0;
-    };
-    unsafe { *out = txi_parse_arturo(s) };
     1
 }
 

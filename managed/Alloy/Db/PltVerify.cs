@@ -85,8 +85,9 @@ internal static unsafe class PltVerify
 
         byte[]? file = ReadPlt(name, out string? why);
         if (file == null) { Skip(name, $"Alloy could not read the PLT: {why}"); return; }
-        byte* pairs = PltImage.Decode(file, out int pw, out int ph, out _, out string? dw);
-        if (pairs == null) { Skip(name, $"Alloy's decode refused it: {dw}"); return; }
+        if (!PltImage.Decode(file, out TexDecode.Picture made, out string? dw)) { Skip(name, $"Alloy's decode refused it: {dw}"); return; }
+        byte* pairs = made.Px;
+        int pw = made.W, ph = made.H;
         try
         {
             if (pw != w || ph != h)
@@ -119,7 +120,7 @@ internal static unsafe class PltVerify
                            + $"0x{wantFirst:x8} (rows {RowsText(rows, count)})");
             }
         }
-        finally { NativeMemory.Free(pairs); }
+        finally { TexDecode.Free(pairs, made.PxLen); }
     }
 
     /// <summary>Alloy's master palette against the engine's. One comparison per session: both are built once

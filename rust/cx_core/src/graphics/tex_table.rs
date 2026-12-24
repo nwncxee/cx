@@ -7,7 +7,11 @@ use alloc::vec::Vec;
 use vstd::prelude::*;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+#[cfg(not(miri))]
 pub const MAX_SLOTS: usize = 16384; // slot 0 reserved null
+/// Miri goes over all the lent memory at every read of it: at full size one test took minutes.
+#[cfg(miri)]
+pub const MAX_SLOTS: usize = 64;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const HASH_SIZE: usize = 65536;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -53,9 +57,6 @@ pub struct AcquireHitOutcome {
 pub struct AcquireNewOutcome {
     pub tex_id: u32,
     pub slot: i32,
-    pub evicted_slot: i32,
-    pub evicted_had_name: u8,
-    pub evicted_had_handle: u8,
     pub ok: u8,
 }
 
@@ -176,6 +177,10 @@ pub fn make_tex_id(slot: usize, gen_val: u32) -> u32 {
     r
 }
 
+/// The last generation a slot can have.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LAST_GEN: u32 = 4095;
+
 /// Next non-zero 12-bit generation (`1..=4095`), strictly different from `g & 0xFFF`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
@@ -242,6 +247,50 @@ pub fn hash_bucket(key: u64) -> usize {
         assert(((key ^ (key >> 32u64)) & 0xFFFFu64) < 65536u64) by (bit_vector);
     }
     b
+}
+
+/// Take a slot out of bucket `bucket`. It leaves a tombstone, since a search for another key may pass through; but where
+/// the next bucket is empty no search goes on, so the whole run of tombstones that ends here is empty again.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+    requires
+        old(hash)@.len() == 65536,
+        bucket < 65536,
+    ensures
+        final(hash)@.len() == 65536,
+        final(hash)@[bucket as int] == 0 || final(hash)@[bucket as int] == -1,
+        forall|k: int| 0 <= k < 65536 && k != bucket ==> (
+            #[trigger] final(hash)@[k] == old(hash)@[k]
+            || (old(hash)@[k] == -1 && final(hash)@[k] == 0)
+        ),
+))]
+fn clear_bucket(hash: &mut Vec<i32>, bucket: usize) {
+    let next = if bucket + 1 == HASH_SIZE { 0 } else { bucket + 1 };
+    if hash[next] != 0 {
+        hash[bucket] = -1;
+        return;
+    }
+    hash[bucket] = 0;
+    let mut b = if bucket == 0 { HASH_SIZE - 1 } else { bucket - 1 };
+    let mut left = HASH_SIZE;
+    while left > 0 && hash[b] == -1 {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                b < 65536,
+                bucket < 65536,
+                hash@.len() == 65536,
+                old(hash)@.len() == 65536,
+                hash@[bucket as int] == 0,
+                forall|k: int| 0 <= k < 65536 && k != bucket ==> (
+                    #[trigger] hash@[k] == old(hash)@[k] || (old(hash)@[k] == -1 && hash@[k] == 0)
+                ),
+            ]);
+            verus_builtin::decreases(left);
+        });
+        hash[b] = 0;
+        b = if b == 0 { HASH_SIZE - 1 } else { b - 1 };
+        left -= 1;
+    }
 }
 
 /// Doubly-linked O(1) Idle LRU over slot indices `1..MAX_SLOTS`.
@@ -406,7 +455,7 @@ verus! {
         &&& t.pend@[s] <= 2
         &&& (s == 0 ==> t.state@[0] == 0 && !t.in_free@[0] && !t.idle.in_list@[0] && t.slot_bucket@[0] == -1 && t.bytes@[0] == 0)
         &&& (s >= t.high as int ==> t.state@[s] == 0 && !t.in_free@[s])
-        &&& (1 <= s < t.high as int ==> (t.in_free@[s] <==> t.state@[s] == 0))
+        &&& (1 <= s < t.high as int ==> (t.in_free@[s] ==> t.state@[s] == 0))
         &&& (t.state@[s] == 0 ==> (
             t.refs@[s] == 0
             && !t.idle.in_list@[s]
@@ -1136,13 +1185,13 @@ impl TexTable {
             final(self).wf(),
             final(self).detached@[slot as int],
             final(self).slot_bucket@[slot as int] == -1,
-            final(self).hash@[old(self).slot_bucket@[slot as int] as int] == -1,
+            final(self).hash@[old(self).slot_bucket@[slot as int] as int] <= 0,
     ))]
     pub fn detach(&mut self, slot: usize) {
         let b = self.slot_bucket[slot];
         if b >= 0 {
-            self.hash[b as usize] = -1;
             self.slot_bucket[slot] = -1;
+            clear_bucket(&mut self.hash, b as usize);
         }
         self.detached[slot] = true;
     }
@@ -1230,7 +1279,8 @@ impl TexTable {
     }
 
     /// Retire slot `slot`: unlink if idle, remove from hash index, advance generation
-    /// (invalidating every outstanding `TexId`), return slot to `free_list`, bump `table_serial`.
+    /// (invalidating every outstanding `TexId`), return slot to `free_list`, bump `table_serial`. A slot whose generations
+    /// ran out stays off the list for good: its first ids would be good again.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
         requires
             old(self).wf(),
@@ -1246,7 +1296,7 @@ impl TexTable {
             !final(self).idle.in_list@[slot as int],
             final(self).slot_gen@[slot as int] != old(self).slot_gen@[slot as int],
             final(self).live == old(self).live - 1,
-            final(self).free_list@.len() == old(self).free_list@.len() + 1,
+            final(self).free_list@.len() == old(self).free_list@.len() + (if old(self).slot_gen@[slot as int] < 4095 { 1int } else { 0int }),
             final(self).table_serial != old(self).table_serial,
             forall|b: int| 0 <= b < SPEC_HASH_SIZE && old(self).hash@[b] <= 0 ==> final(self).hash@[b] <= 0,
             // Every previously valid TexId to `slot` is now invalid.
@@ -1276,8 +1326,8 @@ impl TexTable {
 
         let b = self.slot_bucket[slot];
         if b >= 0 {
-            self.hash[b as usize] = -1;
             self.slot_bucket[slot] = -1;
+            clear_bucket(&mut self.hash, b as usize);
         }
         self.detached[slot] = false;
 
@@ -1292,6 +1342,7 @@ impl TexTable {
             }
         }
 
+        let worn = self.slot_gen[slot] >= LAST_GEN;
         self.slot_gen[slot] = next_gen(self.slot_gen[slot]);
         self.state[slot] = STATE_FREE;
         self.bytes[slot] = 0;
@@ -1299,8 +1350,10 @@ impl TexTable {
         self.pend[slot] = PEND_NONE;
         self.retry_at[slot] = 0;
         self.live -= 1;
-        self.in_free[slot] = true;
-        self.free_list.push(slot);
+        if !worn {
+            self.in_free[slot] = true;
+            self.free_list.push(slot);
+        }
         self.table_serial = self.table_serial.wrapping_add(1);
 
         RetireOutcome {
@@ -1409,8 +1462,30 @@ impl TexTable {
         }
     }
 
-    /// Allocate a brand-new slot for `(key, cell)` into hash bucket `bucket` (evicting the oldest idle
-    /// slot first if the table is full and an idle slot exists).
+    /// Retire the oldest idle slot when no other is left, and answer it. A bucket found before is stale after: what goes
+    /// may empty buckets in front of it.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            out.is_some() ==> final(self).live == old(self).live - 1,
+            out.is_none() ==> final(self).high == old(self).high && final(self).live == old(self).live,
+    ))]
+    pub fn make_room(&mut self) -> Option<usize> {
+        if self.free_list.is_empty() && self.high >= MAX_SLOTS && self.idle.head >= 0 {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                lemma_lru_head_in_list(&self.idle);
+            }
+            let victim = self.idle.head as usize;
+            self.retire(victim);
+            return Some(victim);
+        }
+        None
+    }
+
+    /// Allocate a brand-new slot for `(key, cell)` into hash bucket `bucket`; none when every slot is in use.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
         requires
             old(self).wf(),
@@ -1428,22 +1503,6 @@ impl TexTable {
             ),
     ))]
     pub fn acquire_new(&mut self, key: u64, cell: i32, bucket: usize) -> AcquireNewOutcome {
-        let mut evicted_slot: i32 = -1;
-        let mut evicted_had_name: u8 = 0;
-        let mut evicted_had_handle: u8 = 0;
-
-        if self.free_list.is_empty() && self.high >= MAX_SLOTS && self.idle.head >= 0 {
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                lemma_lru_head_in_list(&self.idle);
-            }
-            let victim = self.idle.head as usize;
-            let r = self.retire(victim);
-            evicted_slot = victim as i32;
-            evicted_had_name = r.drop_name;
-            evicted_had_handle = r.drop_handle;
-        }
-
         let slot: usize;
         if let Some(s) = self.free_list.pop() {
             slot = s;
@@ -1468,9 +1527,6 @@ impl TexTable {
             return AcquireNewOutcome {
                 tex_id: 0,
                 slot: -1,
-                evicted_slot,
-                evicted_had_name,
-                evicted_had_handle,
                 ok: 0,
             };
         }
@@ -1495,9 +1551,6 @@ impl TexTable {
         AcquireNewOutcome {
             tex_id: make_tex_id(slot, self.slot_gen[slot]),
             slot: slot as i32,
-            evicted_slot,
-            evicted_had_name,
-            evicted_had_handle,
             ok: 1,
         }
     }
@@ -1788,54 +1841,6 @@ impl TexTable {
         }
     }
 
-    /// Resurrect an already-held retry-eligible `Failed` slot back to `Loading` once `retry_at` has
-    /// elapsed, without changing `refs` (used by live GUI urgent promotion and sync loads so mounted
-    /// portraits/panels recover after transient load-burst failures instead of staying invisible).
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-            r == 0 || r == 1,
-            r == 1 ==> (
-                tex_id_valid(old(self), id)
-                && old(self).state@[(id & 0xFFFFFu32) as int] == 3
-                && final(self).state@[(id & 0xFFFFFu32) as int] == 1
-                && final(self).retry_at@[(id & 0xFFFFFu32) as int] == 0
-                && final(self).refs@[(id & 0xFFFFFu32) as int] == old(self).refs@[(id & 0xFFFFFu32) as int]
-            ),
-    ))]
-    pub fn retry_failed(&mut self, id: u32, now_ms: i64) -> u8 {
-        if !self.valid(id) {
-            return 0;
-        }
-        let slot = (id & 0xFFFFFu32) as usize;
-        if self.state[slot] != STATE_FAILED
-            || self.retry_at[slot] == 0
-            || now_ms < self.retry_at[slot]
-            || self.pend[slot] != PEND_NONE
-        {
-            return 0;
-        }
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            assert(self.bytes@.update(slot as int, self.bytes@[slot as int]) =~= self.bytes@);
-            lemma_sum_bytes_update(
-                self.state@,
-                self.bytes@,
-                self.high as int,
-                slot as int,
-                STATE_LOADING,
-                self.bytes@[slot as int],
-            );
-            lemma_count_live_update(self.state@, self.high as int, slot as int, STATE_LOADING);
-        }
-        self.state[slot] = STATE_LOADING;
-        self.retry_at[slot] = 0;
-        self.table_serial = self.table_serial.wrapping_add(1);
-        1
-    }
-
     /// Apply a runtime override reset to `slot`: retires if unreferenced, else bumps `image_revision`
     /// and returns slot to `Loading`/`PEND_WAITING` so obsolete in-flight uploads are fenced off.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
@@ -1979,7 +1984,17 @@ impl TexTable {
         true
     }
 
-    /// Rewind `high` back to `mark` if every slot in `mark..high` is `Free`, purging `>= mark` entries from `free_list`.
+    /// Did slot `slot` run out of generations? It holds nothing and is not to be had.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+        requires
+            self.wf(),
+            slot < self.high,
+    ))]
+    pub fn worn(&self, slot: usize) -> bool {
+        self.state[slot] == STATE_FREE && !self.in_free[slot]
+    }
+
+    /// Rewind `high` back to `mark` if every slot in `mark..high` is `Free` and none worn, purging `>= mark` entries from `free_list`.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
         requires
             old(self).wf(),
@@ -2005,7 +2020,7 @@ impl TexTable {
                 ]);
                 verus_builtin::decreases(self.high - i);
             });
-            if self.state[i] != STATE_FREE {
+            if self.state[i] != STATE_FREE || !self.in_free[i] {
                 return false;
             }
             i += 1;
@@ -2132,7 +2147,7 @@ impl TexTable {
                 ]);
                 verus_builtin::decreases(self.high - i);
             });
-            if self.refs[i] == 0 {
+            if self.refs[i] == 0 && !self.worn(i) {
                 open += 1;
             }
             i += 1;
@@ -2273,36 +2288,6 @@ mod tests {
         assert!(t.rewind_to(1));
         assert_eq!(t.high, 1);
         assert!(t.free_list.is_empty());
-    }
-
-    #[test]
-    fn retry_failed_resurrects_held_slot_only_when_due() {
-        let mut t = TexTable::new();
-        let k = key_ascii("po_hu_m_01_m", 0);
-        let b = hash_bucket(k);
-        let a = t.acquire_new(k, 0, b);
-        assert_eq!(a.ok, 1);
-        let s = a.slot as usize;
-
-        // Non-retryable failure (retry_at == 0) never resurrects.
-        let f0 = t.fail(s, 0);
-        assert_eq!(f0.valid, 1);
-        assert_eq!(t.state[s], STATE_FAILED);
-        assert_eq!(t.retry_failed(a.tex_id, 10_000), 0);
-        assert_eq!(t.state[s], STATE_FAILED);
-
-        // Retryable failure resurrects only once now_ms >= retry_at, without bumping refs.
-        let _ = t.fail(s, 5_000);
-        assert_eq!(t.state[s], STATE_FAILED);
-        assert_eq!(t.retry_failed(a.tex_id, 4_999), 0);
-        assert_eq!(t.state[s], STATE_FAILED);
-        assert_eq!(t.retry_failed(a.tex_id, 5_000), 1);
-        assert_eq!(t.state[s], STATE_LOADING);
-        assert_eq!(t.retry_at[s], 0);
-        assert_eq!(t.refs[s], 1);
-
-        // Already Loading -> no-op.
-        assert_eq!(t.retry_failed(a.tex_id, 6_000), 0);
     }
 
     /// Every field but the serial, as one comparable value.

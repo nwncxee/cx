@@ -47,7 +47,7 @@ internal static unsafe partial class TexRegistry
     // Then cx.log says no device was there and why, and does not say Vulkan refused it
     private static void Cx569E2(Checker check)
     {
-        uint name = Upload(UploadJob(0, 0, "cx_e2"), out string? why);
+        uint name = Device.Upload(UploadJob(0, 0, "cx_e2"), out string? why);
         check.Expect(name == 0, "E2: an upload with no device made an image");
         string w = why ?? "";
         check.Expect(!w.Contains("Vulkan refused", StringComparison.Ordinal), $"E2: an upload Vulkan was never asked about says \"{w}\"");
@@ -62,7 +62,7 @@ internal static unsafe partial class TexRegistry
         ForgetNoDeviceLines();
         check.ExpectFlushed();
         check.Expect(!NoDeviceLineInLog(), "E3: cx.log held a no-device line before the upload, so this check cannot tell");
-        Upload(UploadJob(0, 0, "cx_e3"), out _);
+        Device.Upload(UploadJob(0, 0, "cx_e3"), out _);
         if (check.ExpectFlushed()) check.Expect(NoDeviceLineInLog(), "E3: cx.log holds no line naming the device condition an upload failed on");
     }
 
@@ -80,7 +80,7 @@ internal static unsafe partial class TexRegistry
     {
         ForgetNoDeviceLines();
         List<string> heard = Listen();
-        for (int k = 0; k < 1000; k++) Upload(UploadJob(0, 0, $"cx_e4_{k}"), out _);
+        for (int k = 0; k < 1000; k++) Device.Upload(UploadJob(0, 0, $"cx_e4_{k}"), out _);
         int lines = 0;
         foreach (string l in heard) if (l.StartsWith(NoDeviceLine, StringComparison.Ordinal)) lines++;
         check.Expect(lines == 1, $"E4: a thousand uploads with no device wrote the line {lines} times, not once");
@@ -110,10 +110,10 @@ internal static unsafe partial class TexRegistry
         List<string> heard = Listen();
         TexId id = FailUpload("cx_e7");
         int offers = 0;
-        for (int k = 0; k < 1000; k++) { Alloc("cx_e7", TexKind.Plain, 0, out bool o); if (o) { offers++; lock (_lock) cxrs_tex_set_pend(_tbl, id.Index, PendFlight); } }
+        for (int k = 0; k < 1000; k++) { Alloc("cx_e7", TexKind.Plain, 0, out bool o); if (o) { offers++; cxrs_slots_set_pend(id.Index, PendFlight); } }
         check.Expect(offers == 0, $"E7: a failed upload was offered again {offers} times inside its first second");
         _clk.Clock.Step(RetryWaitMs);
-        for (int k = 0; k < 1000; k++) { Alloc("cx_e7", TexKind.Plain, 0, out bool o); if (o) { offers++; lock (_lock) cxrs_tex_set_pend(_tbl, id.Index, PendFlight); } }
+        for (int k = 0; k < 1000; k++) { Alloc("cx_e7", TexKind.Plain, 0, out bool o); if (o) { offers++; cxrs_slots_set_pend(id.Index, PendFlight); } }
         check.Expect(offers == 1, $"E7: a second on, a thousand asks offered the failed upload {offers} times, not once");
         FinishFailed(id);
         check.Expect(Reports(heard, "cx_e7") == 1, $"E7: an upload failing twice was reported {Reports(heard, "cx_e7")} times, not once");
@@ -148,19 +148,17 @@ internal static unsafe partial class TexRegistry
     /// <summary>Upload <paramref name="id"/>'s job the way the drain does, and land the failure on the game thread.</summary>
     private static void FinishFailed(TexId id)
     {
-        lock (_lock) cxrs_tex_set_pend(_tbl, id.Index, PendFlight);
+        cxrs_slots_set_pend(id.Index, PendFlight);
         Finish(UploadJob(id.Index, id.Gen, ResrefOf(id)));
         Tick();
     }
 
-    /// <summary>A 16x16 five-level DXT1 job, the shape of the reporter's GUI textures.</summary>
-    private static Job UploadJob(int slot, uint gen, string resref)
+    /// <summary>A 16x16 five-level DXT1 job, the shape of the reporter's GUI textures; the check's own, so it takes no seat.</summary>
+    private static Job UploadJob(int slot, uint gen, string resref) => new()
     {
-        Job j = Rent();
-        j.Slot = slot; j.Gen = gen; j.Resref = resref; j.Kind = TexKind.Plain; j.Why = null; j.Tail = false;
-        j.W = j.H = 16; j.Levels = 5; j.GlFmt = 0x83F0; j.Compressed = true; j.Channels = 3;   // not-an-offset: COMPRESSED_RGB_S3TC_DXT1
-        return j;
-    }
+        Slot = slot, Gen = gen, Resref = resref, Kind = TexKind.Plain,
+        W = 16, H = 16, Levels = 5, GlFmt = 0x83F0, Compressed = true, Channels = 3,   // not-an-offset: COMPRESSED_RGB_S3TC_DXT1
+    };
 
     /// <summary>The lines <see cref="_log"/> writes from here on.</summary>
     private static List<string> Listen()

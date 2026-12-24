@@ -211,6 +211,17 @@ internal sealed unsafe partial class VkBackend
         return ok;
     }
 
+    /// <summary>May Rust submit <paramref name="list"/> for a caller here? Not from <see cref="CommandList.WhenDone"/> work.</summary>
+    internal bool MaySubmit(string list)
+        => _inWhenDone == 0 || Fault($"list {list} was submitted from WhenDone work, which must not submit");
+
+    /// <summary>A submit or a wait Rust made returned: run the WhenDone work it completed, and hand on what it refused.</summary>
+    internal void Landed()
+    {
+        SayRefusals();
+        DrainWhenDone();
+    }
+
     /// <summary>Graphics submits so far: the timeline value the last one signals, so a buffer held for the present
     /// signals one more once it goes out. Zero off the device's thread.</summary>
     internal long Submits => OnThread("Submits") ? (long)Math.Min(cxrs_vk_exec_submits(_dev), long.MaxValue) : 0;

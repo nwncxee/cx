@@ -27,7 +27,11 @@ public sealed unsafe class ClientExit : IExtenderService
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    private static void OnQuit()
+    private static void OnQuit() => Quit();
+
+    /// <summary>What must be done while the client still has its window. The threads of the extender go on until the process ends:
+    /// none is waited for.</summary>
+    internal static void Quit()
     {
         KnobFile.Flush();
         CX.Services.ChatLog.ChatLogService.Quit();

@@ -96,6 +96,7 @@ pub mod reflect;
 pub mod resolve;
 pub mod post_aux;
 pub mod stack;
+pub mod tex_device;
 pub mod sky;
 pub mod sky_view;
 pub mod ssao;

@@ -1,3 +1,7 @@
+//! The one texture budget the world's and the owned texture caches share, worked out at each period's start.
+
+use core::sync::atomic::{AtomicI32, AtomicI64, Ordering::Relaxed};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -82,6 +86,57 @@ pub fn clamp_over(bytes: i64) -> i64 {
     }
 }
 
+/// The current period: what its budget was worked out from, the budget, the models let go for it, and how far what has to
+/// stay runs past it. The game thread writes and reads it, in place from C#.
+#[repr(C)]
+pub struct Period {
+    pub heap_budget_bytes: AtomicI64,
+    pub other_bytes: AtomicI64,
+    pub bytes: AtomicI64,
+    /// 0 when all of it fits.
+    pub over_bytes: AtomicI64,
+    /// The player's own figure in MiB, or -1.
+    pub tex_cache_mib: AtomicI32,
+    pub models_evicted: AtomicI32,
+}
+
+impl Period {
+    /// No device has answered yet.
+    pub const fn new() -> Self {
+        Self {
+            heap_budget_bytes: AtomicI64::new(0),
+            other_bytes: AtomicI64::new(0),
+            bytes: AtomicI64::new(FALLBACK_BYTES),
+            over_bytes: AtomicI64::new(0),
+            tex_cache_mib: AtomicI32::new(-1),
+            models_evicted: AtomicI32::new(0),
+        }
+    }
+
+    /// Starts a period. How far the last one ran over stands until an eviction says otherwise.
+    pub fn begin(&self, tex_cache_mib: i32, heap_budget_bytes: i64, other_bytes: i64) {
+        self.tex_cache_mib.store(tex_cache_mib, Relaxed);
+        self.heap_budget_bytes.store(heap_budget_bytes, Relaxed);
+        self.other_bytes.store(other_bytes, Relaxed);
+        self.bytes.store(bytes_for(tex_cache_mib, heap_budget_bytes, other_bytes), Relaxed);
+        self.models_evicted.store(0, Relaxed);
+    }
+
+    pub fn count_evicted(&self) {
+        self.models_evicted.fetch_add(1, Relaxed);
+    }
+
+    pub fn note_over(&self, bytes: i64) {
+        self.over_bytes.store(clamp_over(bytes), Relaxed);
+    }
+}
+
+impl Default for Period {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,5 +156,17 @@ mod tests {
         assert_eq!(bytes_for(-1, i64::MAX, i64::MIN), i64::MAX);
         assert_eq!(clamp_over(-5), 0);
         assert_eq!(clamp_over(42), 42);
+    }
+
+    #[test]
+    fn a_period_starts_its_count_over_and_keeps_what_ran_past() {
+        let p = Period::new();
+        assert_eq!(p.bytes.load(Relaxed), FALLBACK_BYTES);
+        p.count_evicted();
+        p.note_over(-3);
+        assert_eq!((p.models_evicted.load(Relaxed), p.over_bytes.load(Relaxed)), (1, 0));
+        p.note_over(7);
+        p.begin(2, 9, 8);
+        assert_eq!((p.bytes.load(Relaxed), p.models_evicted.load(Relaxed), p.over_bytes.load(Relaxed)), (2 * MIB, 0, 7));
     }
 }

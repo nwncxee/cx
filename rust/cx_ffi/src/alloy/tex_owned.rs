@@ -11,7 +11,7 @@ use cx_core::alloy::tex_owned::{
     OwnedDropHandlesCountsOut, OwnedFilterRetireOut, OwnedIndexEntryPod, OwnedReplaceOut,
     OwnedResEntryPod, OwnedSamplerPod, OwnedStatsSnap, OwnedTexMetaPod, OwnedTexStatPod,
     OwnedTransSnap, PackCheckOut, RasterForcedCheckOut, TranscodeDripStepOut, UploadCellCheckOut,
-    VK_FMT_UNKNOWN, VkEvictCandidatePod, VkSamplerDescPod, VkTexEntryMetaPod, VkTexStatsSnap,
+    VK_FMT_UNKNOWN, VkSamplerDescPod, VkTexEntryMetaPod, VkTexStatsSnap,
     content_key_fnv1a, dds_beyond_copy_bytes, dds_chain_bytes_checked, dds_engine_format,
     dds_level_size_checked, dds_prepare_alloc_size, dds_uploadable, engine_levels, engine_sampler,
     raster_validate_forced_unpack, raster_validate_plt_decode, raster_validate_tga_decode,
@@ -19,7 +19,7 @@ use cx_core::alloy::tex_owned::{
     texload_map_reservation, texload_pick_format, texload_png_beats_winner,
     texload_preview_eligible, texload_publish_bytes, texload_raster_tag_offset,
     texload_should_sweep, texload_validate_read_window, transcode_drip_step, validate_grid_cell,
-    validate_raster_chain_bounds, validate_solid_bytes, validate_upload_raw_cell, vk_align_level,
+    validate_raster_chain_bounds, validate_solid_bytes, validate_upload_raw_cell,
     vk_compressed_format, vk_gl_of_handle, vk_handle_of, vk_pack_cell, vk_pack_stride,
     vk_translate_sampler, vk_validate_pack,
 };
@@ -52,11 +52,9 @@ use cx_host::services::alloy::owned_textures::{
     owned_stand_in_set_black, owned_stand_in_set_white, owned_trans_check_live, owned_trans_enqueue,
     owned_trans_note_done, owned_trans_note_fail, owned_trans_note_stale, owned_trans_release,
     owned_trans_snap, owned_try_stat, owned_warm_commit_cells, owned_warm_resolve_cells,
-    vk_alloc_name, vk_attach_device, vk_bytes, vk_clone_entry, vk_commit_evict, vk_commit_restore,
-    vk_copy_due_restores, vk_copy_evict_candidates, vk_defer_restore, vk_forget, vk_get_meta,
-    vk_has, vk_is_wanted, vk_mark_drawn, vk_mark_held, vk_note_refusal, vk_park, vk_park_synthetic,
-    vk_parked_len, vk_resident, vk_resident_image, vk_sampler_id_of, vk_seat, vk_seat_synthetic,
-    vk_select_evict, vk_set_gen_mips_parked, vk_stats_snap, vk_unpark_synthetic,
+    vk_alloc_name, vk_bytes, vk_get_meta, vk_has, vk_is_wanted, vk_kept_sums, vk_mark_drawn, vk_mark_held, vk_park_synthetic,
+    vk_parked_len, vk_resident, vk_resident_image, vk_sampler_id_of, vk_seat_synthetic,
+    vk_stats_snap, vk_unpark_synthetic,
 };
 
 use crate::{bytes_from_raw, bytes_from_raw_mut, ranges_disjoint};
@@ -1522,11 +1520,6 @@ pub unsafe extern "C" fn cxrs_p19_tex_dds_beyond_counts(
 // ===========================================================================
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_tex_vk_attach_device() {
-    vk_attach_device();
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_tex_vk_alloc_name() -> u32 {
     vk_alloc_name()
 }
@@ -1539,14 +1532,6 @@ pub extern "C" fn cxrs_p19_tex_vk_handle_of(gl: u32) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_tex_vk_gl_of_handle(handle: u64) -> u32 {
     vk_gl_of_handle(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_tex_vk_align_level(n: i64) -> i64 {
-    if n < 0 || n > cx_core::alloy::tex_owned::MAX_BUDGET_BYTES {
-        return 0;
-    }
-    vk_align_level(n)
 }
 
 #[unsafe(no_mangle)]
@@ -1649,29 +1634,16 @@ pub unsafe extern "C" fn cxrs_p19_tex_vk_pack_cell(
     vk_pack_cell(s, row_pixels, x0, y0, w, h, channels, nibbles != 0, d)
 }
 
+/// The bytes kept for all that wait; how many names they are kept under into `names`.
+///
+/// # Safety
+/// `names` has room for one number.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tex_vk_seat(
-    entry: *const VkTexEntryMetaPod,
-    mutated: u8,
-    count_mirrored: u8,
-) -> u8 {
-    if !const_ptr_ok(entry) {
-        return 0;
-    }
-    vk_seat(unsafe { *entry }, mutated != 0, count_mirrored != 0);
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tex_vk_park(
-    entry: *const VkTexEntryMetaPod,
-    count_refusal: u8,
-) -> u8 {
-    if !const_ptr_ok(entry) {
-        return 0;
-    }
-    vk_park(unsafe { *entry }, count_refusal != 0);
-    1
+pub unsafe extern "C" fn cxrs_p19_tex_vk_kept_sums(names: *mut i32) -> i64 {
+    let (bytes, n) = vk_kept_sums();
+    // SAFETY: the caller's.
+    unsafe { names.write(n as i32) };
+    bytes as i64
 }
 
 #[unsafe(no_mangle)]
@@ -1687,23 +1659,6 @@ pub extern "C" fn cxrs_p19_tex_vk_seat_synthetic(gl: u32, image_id: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_tex_vk_unpark_synthetic(gl: u32) {
     vk_unpark_synthetic(gl);
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tex_vk_forget(
-    gl: u32,
-    out_unbind_handle: *mut u32,
-    out_destroy_image: *mut u32,
-) -> u8 {
-    if !mut_ptr_ok(out_unbind_handle) || !mut_ptr_ok(out_destroy_image) {
-        return 0;
-    }
-    let (found, h, img) = vk_forget(gl);
-    unsafe {
-        *out_unbind_handle = h;
-        *out_destroy_image = img;
-    }
-    u8::from(found)
 }
 
 #[unsafe(no_mangle)]
@@ -1777,105 +1732,8 @@ pub extern "C" fn cxrs_p19_tex_vk_is_wanted(gl: u32) -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tex_vk_set_gen_mips_parked(
-    gl: u32,
-    out_image_id: *mut u32,
-) -> u8 {
-    if !mut_ptr_ok(out_image_id) {
-        return 0;
-    }
-    let (found, img) = vk_set_gen_mips_parked(gl);
-    unsafe {
-        *out_image_id = img;
-    }
-    u8::from(found)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tex_vk_clone_entry(
-    src_gl: u32,
-    dst_gl: u32,
-    handle: u32,
-    sampler_id: u32,
-    sampler: *const VkSamplerDescPod,
-    out_old_handle: *mut u32,
-    out_old_image: *mut u32,
-) -> u8 {
-    if !const_ptr_ok(sampler) || !mut_ptr_ok(out_old_handle) || !mut_ptr_ok(out_old_image) {
-        return 0;
-    }
-    let (ok, oh, oi) = vk_clone_entry(src_gl, dst_gl, handle, sampler_id, unsafe { *sampler });
-    unsafe {
-        *out_old_handle = oh;
-        *out_old_image = oi;
-    }
-    u8::from(ok)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_tex_vk_note_refusal() -> i64 {
-    vk_note_refusal()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_tex_vk_select_evict(bytes_needed: i64, idle_before: i64) -> usize {
-    vk_select_evict(bytes_needed, idle_before)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tex_vk_copy_evict_candidates(
-    out: *mut VkEvictCandidatePod,
-    cap: usize,
-) -> usize {
-    let Some(s) = (unsafe { slice_from_raw_mut(out, cap) }) else {
-        return 0;
-    };
-    vk_copy_evict_candidates(s)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tex_vk_commit_evict(
-    gls: *const u32,
-    n: usize,
-    frame: i64,
-) -> u8 {
-    let Some(s) = (unsafe { slice_from_raw(gls, n) }) else {
-        return 0;
-    };
-    vk_commit_evict(s, frame);
-    1
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_tex_vk_parked_len() -> usize {
     vk_parked_len()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tex_vk_copy_due_restores(
-    frame: i64,
-    out: *mut VkTexEntryMetaPod,
-    cap: usize,
-) -> usize {
-    let Some(s) = (unsafe { slice_from_raw_mut(out, cap) }) else {
-        return 0;
-    };
-    vk_copy_due_restores(frame, s)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_tex_vk_commit_restore(
-    gl: u32,
-    image_id: u32,
-    handle: u32,
-    frame: i64,
-) -> u8 {
-    u8::from(vk_commit_restore(gl, image_id, handle, frame))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_tex_vk_defer_restore(gl: u32, next_retry_at: i64) {
-    vk_defer_restore(gl, next_retry_at);
 }
 
 #[unsafe(no_mangle)]
