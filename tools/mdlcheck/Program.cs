@@ -38,20 +38,7 @@ internal static class Program
     }
     private static int _verbose;
     private static int _limit = int.MaxValue;
-    private static string? _only, _out;
-
-    /// <summary>The folders behind <c>compare</c>, with the options among them taken.</summary>
-    private static List<string> Folders(string[] args)
-    {
-        List<string> all = [];
-        for (int i = 0; i < args.Length; i++)
-        {
-            if (args[i] == "--out") _out = args[++i];
-            else if (args[i] == "--limit") _limit = int.Parse(args[++i]);
-            else all.Add(args[i]);
-        }
-        return all;
-    }
+    private static string? _only;
 
     private static int Main(string[] args)
     {
@@ -66,10 +53,7 @@ internal static class Program
                 case "--limit": _limit = int.Parse(args[++i]); break;
                 case "--only": _only = args[++i]; break;
                 case "--selfcheck": return SelfCheck();
-                case "--out": _out = args[++i]; break;
-                case "compare": return Compare.Installs(Folders(args[(i + 1)..]), _out, _limit);
-                case "damaged": return Compare.Damaged(ulong.Parse(args[++i]), int.Parse(args[++i]), _out);
-                case "clock": return Compare.Clock();
+                case "clock": return Clock.Run();
                 default: modes.Add(args[i]); break;
             }
         }
@@ -423,8 +407,8 @@ internal static class Program
         });
         sw.Stop();
         double mb = bytes / (1024.0 * 1024.0);
-        Console.WriteLine($"  refusals: {MdlPost.OutOfRange} out-of-range index/indices, "
-                          + $"{MdlParser.MaterialHintMisses} unanswered material hints");
+        Console.WriteLine($"  refusals: {MdlParser.Tally.OutOfRange} out-of-range index/indices, "
+                          + $"{MdlParser.Tally.HintMisses} unanswered material hints");
         Console.WriteLine($"  {withAabb} of {ok} carry an aabb node, {empty} are empty");
         Console.WriteLine($"{label}: {ok} parsed, {failed} failed, {nodes} nodes, {verts} vertices; "
                           + $"{mb:F1} MiB in {sw.Elapsed.TotalMilliseconds:F0} ms wall ({mb / Math.Max(0.001, sw.Elapsed.TotalSeconds):F0} MiB/s, read {readMs} ms)");
@@ -467,7 +451,7 @@ internal static class Program
         });
         sw.Stop();
         double mb = bytes / (1024.0 * 1024.0);
-        Console.WriteLine($"  refusals: {MdlPost.OutOfRange} out-of-range index/indices, "
+        Console.WriteLine($"  refusals: {MdlParser.Tally.OutOfRange} out-of-range index/indices, "
                           + $"{refusals} model(s) with a refusal, {clamped} clamped count(s)");
         Console.WriteLine($"ascii: {ok} parsed, {failed} failed ({binary} of them binary files in the corpus), {nodes} nodes, {verts} vertices; "
                           + $"{mb:F1} MiB in {sw.Elapsed.TotalMilliseconds:F0} ms wall ({mb / Math.Max(0.001, sw.Elapsed.TotalSeconds):F0} MiB/s)");

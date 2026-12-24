@@ -21,7 +21,7 @@ internal static partial class MdlOracle
     /// <summary>Failures said one by one; past these the count says enough, and the folder holds every row.</summary>
     private const int Said = 12;
 
-    /// <summary>The table against the parsers as they are now. Oracle: the recorded rows, which nothing here writes back.</summary>
+    /// <summary>The table against the parser as it is now. Oracle: the recorded rows, which nothing here writes back.</summary>
     [SelfCheckSuite(SuitePhase.BeforeServices)]
     internal static void SelfCheck(ExtenderLog log)
     {
@@ -30,9 +30,8 @@ internal static partial class MdlOracle
         List<Case> cases = Cases();
         EveryFieldIsSaid(check);
         ABlockIsFreedOnce(check);
-        List<string> rows = Rows(cases, Old);
-        Compare(check, "C#", rows);
-        Compare(check, "Rust", Rows(cases, New));
+        List<string> rows = Rows(cases);
+        Compare(check, rows);
         log.Info(check.Ok ? $"MdlOracle.SelfCheck: passed ({rows.Count} rows, {cases.Count} made models, {Batch * Batches} damaged ones)" : "MdlOracle.SelfCheck: FAILED");
     }
 
@@ -67,7 +66,7 @@ internal static partial class MdlOracle
         log.Info(live == 0 ? "MdlOracle.SelfCheck: no block of the model parser outlived the suites" : $"MdlOracle.SelfCheck FAIL: {live} block(s) of the model parser are left after the suites");
     }
 
-    private static void Compare(Checker check, string parser, List<string> got)
+    private static void Compare(Checker check, List<string> got)
     {
         using Stream? s = typeof(MdlOracle).Assembly.GetManifestResourceStream(Fixture);
         string recorded = s == null ? "" : new StreamReader(s).ReadToEnd();
@@ -76,15 +75,15 @@ internal static partial class MdlOracle
         if (want.SequenceEqual(got)) return;
         string dir = Path.Combine(ShaderCache.Dir, "mdl-oracle");
         Directory.CreateDirectory(dir);
-        File.WriteAllLines(Path.Combine(dir, $"{parser}.tsv"), got);
+        File.WriteAllLines(Path.Combine(dir, "MdlOracle.tsv"), got);
         static string Key(string row) => string.Join(' ', row.Split('\t', 3)[..2]);
         ILookup<string, string> wantBy = want.ToLookup(Key), gotBy = got.ToLookup(Key);
         check.Expect(wantBy.Count == want.Count && gotBy.Count == got.Count, "no two rows of the table name one thing");
         List<string> bad = [.. got.Where(r => wantBy[Key(r)].FirstOrDefault() != r).Select(r => $"{Key(r)}: {Differs(wantBy[Key(r)].FirstOrDefault(), r)}"),
                             .. wantBy.Where(w => !gotBy.Contains(w.Key)).Select(w => $"{w.Key} is recorded, and nothing produced it")];
         if (bad.Count == 0) bad.Add("the rows come in another order");
-        foreach (string b in bad.Take(Said)) check.Expect(false, $"{parser}: {b}");
-        check.Expect(false, $"{parser}: {bad.Count} of {want.Count} recorded rows differ -- {dir} holds every row as it is now");
+        foreach (string b in bad.Take(Said)) check.Expect(false, b);
+        check.Expect(false, $"{bad.Count} of {want.Count} recorded rows differ -- {dir} holds every row as it is now");
     }
 
     /// <summary>The words where two rows of one thing part.</summary>

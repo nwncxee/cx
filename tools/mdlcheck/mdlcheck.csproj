@@ -10,7 +10,6 @@
     <AssemblyName>mdlcheck</AssemblyName>
     <RootNamespace>CX.MdlCheck</RootNamespace>
     <NoWarn>$(NoWarn);CS0649</NoWarn>
-    <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="*.cs" />
@@ -25,7 +24,5 @@
     <None Include="fixtures/**" CopyToOutputDirectory="PreserveNewest" />
     <!-- The Rust half: ./build.sh leaves it there. -->
     <None Include="../../build/libcxrs.so" Link="libcxrs.so" CopyToOutputDirectory="PreserveNewest" Condition="Exists('../../build/libcxrs.so')" />
-    <!-- What a comparison over an install may hold, with room left for the Rust half. -->
-    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="1000000000" />
   </ItemGroup>
 </Project>

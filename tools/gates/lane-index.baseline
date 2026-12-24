@@ -38,9 +38,6 @@
 2 managed/Alloy/Golden/GpuGolden.ShadingParity.Fixture.cs
 6 managed/Alloy/Golden/GpuGolden.Ssr.SelfCheck.cs
 2 managed/Alloy/Golden/GpuGolden.WetApprovedExamples.SelfCheck.cs
-2 managed/Alloy/Mdl/MdlAscii.cs
-4 managed/Alloy/Mdl/MdlBinaryPayload.cs
-15 managed/Alloy/Mdl/MdlPost.cs
 7 managed/Alloy/MdlParseCheck.cs
 14 managed/Alloy/MeshChart.cs
 4 managed/Alloy/MeshChart.Ledger.cs

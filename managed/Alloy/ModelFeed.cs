@@ -272,7 +272,7 @@ internal static unsafe class ModelFeed
                 return MdlParser.Parse(raw, t.Name, out why);
             try
             {
-                return MdlParser.Parse(raw, t.Name, out why, m => SpeculativeReadMeshMtrs(t, m));
+                return MdlParser.Parse(raw, t.Name, out why, names => SpeculativeReadMtrs(t, names));
             }
             finally
             {
@@ -280,16 +280,13 @@ internal static unsafe class ModelFeed
             }
         }
 
-        private static void SpeculativeReadMeshMtrs(Token t, ModelDef model)
+        private static void SpeculativeReadMtrs(Token t, List<string> materials)
         {
             Dictionary<string, int>? hints = null;
             HashSet<string>? seen = null;
-            foreach (NodeDef n in model.Nodes)
+            foreach (string matName in materials)
             {
-                string matName = n.Mesh != null
-                    ? (n.Mesh.MaterialName.Length > 0 ? n.Mesh.MaterialName : n.Mesh.Textures[0])
-                    : (n.Emitter?.Texture ?? "");
-                if (matName.Length == 0 || matName.Length > ShaderResource.ResRefBytes) continue;
+                if (matName.Length > ShaderResource.ResRefBytes) continue;
                 if (MtrFeed.IsKnown(matName)) continue;
                 seen ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (!seen.Add(matName)) continue;

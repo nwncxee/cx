@@ -688,7 +688,7 @@ public static unsafe partial class ModelCache
         // returned a supermodel whose own chain is already resolved, so its numbers are already the chain's.
         if (!def.NodeIdsSynced)
         {
-            MdlPost.Resync(def, super);
+            MdlNodes.Resync(def, super);
             _resynced++;
         }
         ForgetResolution(def);   // a memo taken before the chain existed answered a shorter chain

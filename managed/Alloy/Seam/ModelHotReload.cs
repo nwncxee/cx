@@ -98,7 +98,7 @@ public static class ModelHotReload
                             int prevHint = md.RenderHintId;
                             int prevVerts = md.Positions.Length;
                             md.RenderHintId = hint;
-                            try { MdlPost.Tangents(md, n); }
+                            try { MdlParser.Tangents(md, n); }
                             finally { md.RenderHintId = prevHint; }
                             if (n.Kind == NodeKind.Dangly && n.Dangly != null && n.Rig != null && md.Positions.Length != prevVerts)
                                 danglyGrew = true;

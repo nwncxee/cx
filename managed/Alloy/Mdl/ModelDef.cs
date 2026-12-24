@@ -101,7 +101,7 @@ public sealed class NodeDef
     /// <summary>The file's part number (the engine's per-model part index).</summary>
     public int PartNumber;
     /// <summary>Where this node sat in the FILE: the index <c>ParseNode</c> counted it at, before any
-    /// supermodel re-key. <c>MdlPost.Resync</c> needs it, because the engine seeds its counter from the
+    /// supermodel re-key. <c>MdlNodes.Resync</c> needs it, because the engine seeds its counter from the
     /// supermodel and an unmatched node keeps <c>base + fileIndex</c>.</summary>
     public int FileIndex;
     public bool InheritColor;
@@ -167,7 +167,7 @@ public sealed class ControllerTrack
 {
     /// <summary>The controller id as the FILE numbers it -- position 8, orientation 20, scale 36, light
     /// colour 76, mesh alpha 128, ... See <see cref="Ctl"/>, which is the complete table, and
-    /// <c>MdlBinary.EngineControllerId</c> for the engine's own in-memory numbering.</summary>
+    /// <c>MdlNodes.EngineControllerId</c> for the engine's own in-memory numbering.</summary>
     public int Type;
     public int Columns;
     public bool Bezier;
@@ -759,7 +759,7 @@ public sealed class AnimNode
 
 /// <summary><see cref="ControllerTrack.Type"/> is a FILE id -- the canonical <c>.mdl</c> number both readers
 /// agree on, so <c>Position == 8</c>, <c>LightColor == 76</c>, <c>LightMultiplier == 140</c>. The engine
-/// renumbers them on load into <c>Part</c> byte offsets; <c>MdlBinary.EngineControllerId</c> is that map.
+/// renumbers them on load into <c>Part</c> byte offsets; <c>MdlNodes.EngineControllerId</c> is that map.
 /// <para>COMPLETE for this client: three geometry controllers, two mesh, five light, thirty-nine emitter.</para></summary>
 public static class Ctl
 {

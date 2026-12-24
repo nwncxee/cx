@@ -84,7 +84,7 @@ internal static unsafe class MtrFeed
     }
 
     /// <summary>Worker thread (<c>cx-model</c>): install a per-thread speculative render-hint map for the duration
-    /// of one model's <c>MdlPost.Run</c> so tangents build off-thread before main-thread container validation.</summary>
+    /// of one model's <c>MdlParser.Parse</c> so tangents build off-thread before main-thread container validation.</summary>
     internal static void SetWorkerHints(Dictionary<string, int>? hints) => _worker.Hints.Value = hints;
 
     /// <summary>Main thread (validated): cache a content shader text read off-thread on a <c>cx-model</c> worker.</summary>
@@ -316,7 +316,7 @@ internal static unsafe class MtrFeed
     /// <summary><c>GetMaterialName</c>: <c>materialname</c>, or <c>texture0</c> when it is empty.</summary>
     private static string MaterialOf(MeshDef m) => m.MaterialName.Length > 0 ? m.MaterialName : m.Textures[0];
 
-    /// <summary>The parse worker asked for a hint the cache could not answer, so <see cref="MdlPost.Tangents"/>
+    /// <summary>The parse worker asked for a hint the cache could not answer, so <see cref="MdlParser.Tangents"/>
     /// skipped the mesh; the read above has the answer now. Re-runs that one step -- never the whole
     /// post-process, which would re-weld an already welded model -- BEFORE the part tree takes the mesh's
     /// arena range, which is the order both callers of <see cref="Warm"/> hold.</summary>
@@ -336,7 +336,7 @@ internal static unsafe class MtrFeed
             int prevVerts = m.Positions.Length;
             // A handedness split DUPLICATES vertices, and the skin, dangly and animmesh per-vertex arrays
             // follow it inside Tangents -- the same extra-vertex path the parse takes.
-            MdlPost.Tangents(m, n);
+            MdlParser.Tangents(m, n);
             if (n.Kind == NodeKind.Dangly && n.Dangly != null && n.Rig != null && m.Positions.Length != prevVerts)
                 danglyGrew = true;
             if (m.Tangents.Length != 0) late++;

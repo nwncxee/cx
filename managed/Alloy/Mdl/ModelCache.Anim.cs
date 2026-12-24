@@ -268,7 +268,7 @@ public static partial class ModelCache
     {
         int bound = 0;
         // Depth-capped like the parser's tree walk, so a hostile hierarchy cannot exhaust the stack.
-        if (depth >= MdlBinary.MaxDepth) return bound;
+        if (depth >= MdlNodes.MaxDepth) return bound;
         int[] animKids = Children(anim, animIdx);
         int[] modelKids = model.Nodes[modelIdx].Children;
         for (int a = 0; a < animKids.Length; a++)

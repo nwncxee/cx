@@ -27,6 +27,12 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern long cxrs_mdl_blocks_live();
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_mdl_engine_controller_id(int file, byte kindClass);
+
+    /// <summary>The engine's number for a controller id of the file, by the class of its node: 1 light, 2 mesh, 3 emitter, 0 other.</summary>
+    internal static int MdlEngineControllerId(int file, byte kindClass) => cxrs_mdl_engine_controller_id(file, kindClass);
+
     /// <summary>Blocks the parser handed out that nobody freed yet, by every thread.</summary>
     internal static long MdlBlocksLive => cxrs_mdl_blocks_live();
 

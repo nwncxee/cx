@@ -344,7 +344,7 @@ public static partial class ModelCache
         check.Expect(_said["cause-a"] == LogCapPerCause && _said["cause-b"] == LogCapPerCause,
                      "one cause spent another cause's log budget");
 
-        // ---- the chain resolve re-keys node numbers off the supermodel (MdlPost.Resync) ----
+        // ---- the chain resolve re-keys node numbers off the supermodel (MdlNodes.Resync) ----
         Clear(); ResetCounters();
         fx = new Fixture();
         _source = fx;
