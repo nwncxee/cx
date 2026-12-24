@@ -18,7 +18,7 @@ use core::ops::Deref;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
-use crate::graphics::tex_table::MAX_SLOTS;
+use crate::graphics::tex_table::{MAX_SLOTS, STATE_FREE};
 
 /// Parts `add_dependent` may hand over before Rust has to take them ([`Head::inbox`]).
 pub const INBOX: usize = 1024;
@@ -136,6 +136,12 @@ macro_rules! columns {
         impl Shared {
             pub fn view(&self) -> SharedView {
                 SharedView { head: &raw const self.head, $($name: self.$name.as_ptr(),)* inbox: self.inbox.as_ptr() }
+            }
+
+            /// Does a slot still go by this id? Asked without the lock, the answer may be a moment old.
+            pub fn names(&self, id: u32) -> bool {
+                let i = super::slot_of(id);
+                i != 0 && i < MAX_SLOTS && self.state[i].get() != STATE_FREE && self.slot_gen[i].get() == id >> 20
             }
 
             /// Every column takes what `from` holds. The heads stay as they are.

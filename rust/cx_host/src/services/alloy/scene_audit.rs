@@ -13,10 +13,12 @@ use alloc::format;
 use alloc::vec::Vec;
 
 use cx_core::alloy::db::db_table::GEN_MASK;
-use cx_core::alloy::db::scene_columns::{COLUMNS, SceneTable};
+use cx_core::alloy::db::scene_columns::{COLUMNS, Names, SceneTable};
+use cx_core::graphics::tex_slots::shared::Shared;
 
 use super::scene::SceneState;
 use super::scene_tables::SceneRows;
+use super::textures;
 use crate::runtime::log::global_always;
 
 /// Calls one pass over the database takes.
@@ -28,7 +30,8 @@ const RECORDS: [&str; 6] = ["scene", "object", "part", "camera", "tile", "light"
 struct Named {
     at: *const u32,
     of: SceneTable,
-    names: SceneTable,
+    per_row: usize,
+    names: Names,
 }
 
 /// Dead ids by column, of the last finished pass and of the one under way, and the tables already named as half gone.
@@ -46,7 +49,7 @@ impl SceneAudit {
         let named: Vec<Named> = COLUMNS
             .iter()
             .zip(columns)
-            .filter_map(|(c, &at)| Some(Named { at: at.cast_const().cast(), of: c.table, names: c.names? }))
+            .filter_map(|(c, &at)| Some(Named { at: at.cast_const().cast(), of: c.table, per_row: c.per_row, names: c.names? }))
             .collect();
         let none = alloc::vec![0; named.len()];
         Self { turn: 0, found: none.clone(), last: none, passes: 0, said: [false; 6], named }
@@ -56,16 +59,23 @@ impl SceneAudit {
     ///
     /// # Safety
     /// On the game thread; `tables` are live.
-    unsafe fn step(&mut self, tables: &[*mut SceneRows; 6], say: impl FnMut(&str)) {
+    unsafe fn step(&mut self, tables: &[*mut SceneRows; 6], textures: &Shared, say: impl FnMut(&str)) {
         let share = |high: usize, k: usize| high * k / AUDIT_SHARE;
         for (c, found) in self.named.iter().zip(&mut self.found) {
             // SAFETY: the caller's; nothing below changes a table.
-            let (rows, names) = unsafe { (&*tables[c.of as usize], &*tables[c.names as usize]) };
+            let rows = unsafe { &*tables[c.of as usize] };
+            let good = |id| match c.names {
+                // SAFETY: as above.
+                Names::Records(t) => unsafe { &*tables[t as usize] }.valid(id),
+                Names::Textures => textures.names(id),
+            };
             for i in share(rows.high(), self.turn).max(1)..share(rows.high(), self.turn + 1) {
                 if rows.live_at(i) {
-                    // SAFETY: a column of one id a row, and `i` is a row.
-                    let id = unsafe { c.at.add(i).read() };
-                    *found += i32::from(id != 0 && !names.valid(id));
+                    for k in i * c.per_row..(i + 1) * c.per_row {
+                        // SAFETY: a column of `per_row` ids a row, and `i` is a row.
+                        let id = unsafe { c.at.add(k).read() };
+                        *found += i32::from(id != 0 && !good(id));
+                    }
                 }
             }
         }
@@ -108,7 +118,7 @@ impl SceneState {
         // SAFETY: the caller's; the audit lives as long as the process.
         let all = unsafe { &mut *self.audit };
         // SAFETY: the caller's.
-        unsafe { all.step(&self.tables, global_always) };
+        unsafe { all.step(&self.tables, textures::lent(), global_always) };
         all.passes
     }
 
@@ -127,12 +137,15 @@ impl SceneState {
 
 #[cfg(test)]
 mod tests {
+    use cx_core::graphics::tex_slots::TexSlots;
+
     use super::*;
 
     #[test]
     fn a_pass_finds_every_dead_id_of_a_live_row_once() {
         let tables: [*mut SceneRows; 6] = core::array::from_fn(|_| SceneRows::loose(300));
         let mut scene_of = alloc::vec![0u32; 300];
+        let textures = TexSlots::new();
         // SAFETY: the tables and the column live to the end of the test, which is one thread.
         unsafe {
             let (scenes, objects) = (tables[SceneTable::Scenes as usize], tables[SceneTable::Objects as usize]);
@@ -146,12 +159,12 @@ mod tests {
                 }
             }
             scene_of[250] = gone;
-            let named = alloc::vec![Named { at: scene_of.as_ptr(), of: SceneTable::Objects, names: SceneTable::Scenes }];
+            let named = alloc::vec![Named { at: scene_of.as_ptr(), of: SceneTable::Objects, per_row: 1, names: Names::Records(SceneTable::Scenes) }];
             let mut audit = SceneAudit { named, turn: 0, found: alloc::vec![0], last: alloc::vec![0], passes: 0, said: [false; 6] };
             for pass in 1..=2 {
                 for k in 0..AUDIT_SHARE {
                     assert_eq!(audit.passes, pass - 1, "closed early, at share {k}");
-                    audit.step(&tables, |line| panic!("{line}"));
+                    audit.step(&tables, textures.lent(), |line| panic!("{line}"));
                 }
                 // 66 rows hold it and every other one of those is dead itself; the one past the bound is not asked
                 assert_eq!((audit.passes, audit.last[0], audit.found[0]), (pass, 33, 0));
@@ -163,10 +176,45 @@ mod tests {
     }
 
     #[test]
+    fn a_part_that_keeps_a_texture_past_its_release_is_found_in_each_of_its_places() {
+        let tables: [*mut SceneRows; 6] = core::array::from_fn(|_| SceneRows::loose(8));
+        let mut textures = TexSlots::new();
+        let mut take = |name: &str| textures.acquire(&name.encode_utf16().collect::<Vec<_>>(), 0, 0, false, 0).id;
+        let (gone, stays) = (take("a"), take("b"));
+        // SAFETY: as in the other test.
+        unsafe {
+            let parts = tables[SceneTable::Parts as usize];
+            for _ in 1..=3 {
+                (*parts).alloc();
+            }
+            // rows 1 to 3 and four places each: the second tenant of a slot is not the first
+            let mut ids = [0u32; 32];
+            (ids[4], ids[7], ids[8], ids[14]) = (gone, gone, stays, gone);
+            let named = alloc::vec![Named { at: ids.as_ptr(), of: SceneTable::Parts, per_row: 4, names: Names::Textures }];
+            let mut audit = SceneAudit { named, turn: 0, found: alloc::vec![0], last: alloc::vec![0], passes: 0, said: [false; 6] };
+            let mut pass = |t: &TexSlots| {
+                for _ in 0..AUDIT_SHARE {
+                    audit.step(&tables, t.lent(), |line| panic!("{line}"));
+                }
+                audit.last[0]
+            };
+            assert_eq!(pass(&textures), 0);
+            textures.retire(1);
+            assert_eq!(pass(&textures), 3);
+            textures.acquire(&[u16::from(b'c')], 0, 0, false, 0);
+            assert_eq!(pass(&textures), 3);
+            for t in tables {
+                SceneRows::drop_loose(t);
+            }
+        }
+    }
+
+    #[test]
     #[cfg_attr(miri, ignore = "safe code: spending two rows' generations takes it half a minute")]
     fn a_table_that_lost_half_its_rows_is_named_once() {
         let rows = 4;
         let tables: [*mut SceneRows; 6] = core::array::from_fn(|_| SceneRows::loose(rows + 1));
+        let textures = TexSlots::new();
         let mut audit = SceneAudit { named: Vec::new(), turn: 0, found: Vec::new(), last: Vec::new(), passes: 0, said: [false; 6] };
         let mut lines = Vec::new();
         // SAFETY: the tables live to the end of the test, which is one thread.
@@ -174,7 +222,7 @@ mod tests {
             let mut pass = || {
                 let had = lines.len();
                 for _ in 0..AUDIT_SHARE {
-                    audit.step(&tables, |line| lines.push(alloc::string::String::from(line)));
+                    audit.step(&tables, textures.lent(), |line| lines.push(alloc::string::String::from(line)));
                 }
                 lines[had..].join("|")
             };

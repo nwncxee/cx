@@ -10,6 +10,7 @@ use core::cell::UnsafeCell;
 use cx_core::alloy::db::scene_columns::SceneTable;
 use cx_core::graphics::tex_budget::Period;
 use cx_core::graphics::tex_slots::TexSlots;
+use cx_core::graphics::tex_slots::shared::Shared;
 use cx_core::graphics::tex_work::TexWork;
 
 use super::scene::scene;
@@ -21,21 +22,35 @@ const DIRTY_TEXTURE: u32 = 1 << 5;
 /// Lifetime owner of the texture registry.
 pub struct TextureState {
     slots: UnsafeCell<TexSlots>,
+    /// What `slots` lends: it never moves, and is read without the lock.
+    lent: *const Shared,
     work: UnsafeCell<TexWork>,
     budget: Period,
 }
 
-// SAFETY: the slots are reached only through `slots` and the work only through `work`, whose callers hold the lock of each.
+// SAFETY: `lent` is memory of atomics alone; the slots are reached only through `slots` and the work only through `work`, whose callers hold the lock of each.
 unsafe impl Sync for TextureState {}
+// SAFETY: it owns all it points at, and nothing in it is a thread's own.
+unsafe impl Send for TextureState {}
 
 static TEXTURES: LazyGlobal<TextureState> = LazyGlobal::new();
 
 fn state() -> &'static TextureState {
-    TEXTURES.get_or_init(|| TextureState {
-        slots: UnsafeCell::new(TexSlots::new()),
-        work: UnsafeCell::new(TexWork::new()),
-        budget: Period::new(),
+    TEXTURES.get_or_init(|| {
+        let slots = TexSlots::new();
+        TextureState {
+            lent: slots.lent(),
+            slots: UnsafeCell::new(slots),
+            work: UnsafeCell::new(TexWork::new()),
+            budget: Period::new(),
+        }
     })
+}
+
+/// The registry's columns, from any thread and without its lock.
+pub fn lent() -> &'static Shared {
+    // SAFETY: the slots own it for as long as the process lives, and it is only ever reached by shared reference.
+    unsafe { &*state().lent }
 }
 
 /// The registry's slots, for one call.

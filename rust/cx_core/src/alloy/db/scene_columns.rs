@@ -67,6 +67,14 @@ pub enum Fresh {
     Inherited,
 }
 
+/// Whose generation says that an id is dead.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Names {
+    Records(SceneTable),
+    /// Slots of the texture registry.
+    Textures,
+}
+
 /// One plain column. `name` is the C# field's, `bytes` one element's size, `per_row` the elements a row has.
 #[derive(Clone, Copy, Debug)]
 pub struct Column {
@@ -77,8 +85,8 @@ pub struct Column {
     /// The 32-bit word every element is made with; 0 leaves the pages untouched.
     pub made: u32,
     pub fresh: Fresh,
-    /// The table whose records the column's ids name; `None` for a column of anything else.
-    pub names: Option<SceneTable>,
+    /// What the column's ids name; `None` for a column of anything else.
+    pub names: Option<Names>,
 }
 
 impl Column {
@@ -101,7 +109,11 @@ impl Column {
     }
 
     const fn names(self, table: SceneTable) -> Self {
-        Self { names: Some(table), ..self }
+        Self { names: Some(Names::Records(table)), ..self }
+    }
+
+    const fn names_textures(self) -> Self {
+        Self { names: Some(Names::Textures), ..self }
     }
 }
 
@@ -228,7 +240,7 @@ pub const COLUMNS: &[Column] = &[
     col("PartKindOf", Parts, 1, EMPTY),
     col("PartMtl", Parts, 60, EMPTY),
     col("PartMtrOverride", Parts, 1, ZERO),
-    col("PartTexId", Parts, 4, EMPTY).wide(4),
+    col("PartTexId", Parts, 4, EMPTY).wide(4).names_textures(),
     col("PartBMin", Parts, 12, EMPTY),
     col("PartBMax", Parts, 12, EMPTY),
     col("PartCenter", Parts, 12, EMPTY),
@@ -338,7 +350,7 @@ mod tests {
                 OwnId => assert_eq!(c.bytes * c.per_row, 4, "{}", c.name),
                 _ => {}
             }
-            assert!(c.names.is_none() || c.bytes * c.per_row == 4, "{}: one id a row", c.name);
+            assert!(c.names.is_none() || c.bytes == 4, "{}: ids", c.name);
             // no slot, recipe or bone palette is what these are made with, so it is what they are seeded with
             if c.made != 0 && matches!(c.fresh, Seed(_)) {
                 assert!(matches!(c.fresh, Seed(Fill::Words(&[w])) if w == c.made), "{}", c.name);
