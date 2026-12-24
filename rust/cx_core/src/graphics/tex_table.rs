@@ -53,9 +53,6 @@ pub struct AcquireHitOutcome {
 pub struct AcquireNewOutcome {
     pub tex_id: u32,
     pub slot: i32,
-    pub evicted_slot: i32,
-    pub evicted_had_name: u8,
-    pub evicted_had_handle: u8,
     pub ok: u8,
 }
 
@@ -242,6 +239,50 @@ pub fn hash_bucket(key: u64) -> usize {
         assert(((key ^ (key >> 32u64)) & 0xFFFFu64) < 65536u64) by (bit_vector);
     }
     b
+}
+
+/// Take a slot out of bucket `bucket`. It leaves a tombstone, since a search for another key may pass through; but where
+/// the next bucket is empty no search goes on, so the whole run of tombstones that ends here is empty again.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+    requires
+        old(hash)@.len() == 65536,
+        bucket < 65536,
+    ensures
+        final(hash)@.len() == 65536,
+        final(hash)@[bucket as int] == 0 || final(hash)@[bucket as int] == -1,
+        forall|k: int| 0 <= k < 65536 && k != bucket ==> (
+            #[trigger] final(hash)@[k] == old(hash)@[k]
+            || (old(hash)@[k] == -1 && final(hash)@[k] == 0)
+        ),
+))]
+fn clear_bucket(hash: &mut Vec<i32>, bucket: usize) {
+    let next = if bucket + 1 == HASH_SIZE { 0 } else { bucket + 1 };
+    if hash[next] != 0 {
+        hash[bucket] = -1;
+        return;
+    }
+    hash[bucket] = 0;
+    let mut b = if bucket == 0 { HASH_SIZE - 1 } else { bucket - 1 };
+    let mut left = HASH_SIZE;
+    while left > 0 && hash[b] == -1 {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                b < 65536,
+                bucket < 65536,
+                hash@.len() == 65536,
+                old(hash)@.len() == 65536,
+                hash@[bucket as int] == 0,
+                forall|k: int| 0 <= k < 65536 && k != bucket ==> (
+                    #[trigger] hash@[k] == old(hash)@[k] || (old(hash)@[k] == -1 && hash@[k] == 0)
+                ),
+            ]);
+            verus_builtin::decreases(left);
+        });
+        hash[b] = 0;
+        b = if b == 0 { HASH_SIZE - 1 } else { b - 1 };
+        left -= 1;
+    }
 }
 
 /// Doubly-linked O(1) Idle LRU over slot indices `1..MAX_SLOTS`.
@@ -1136,13 +1177,13 @@ impl TexTable {
             final(self).wf(),
             final(self).detached@[slot as int],
             final(self).slot_bucket@[slot as int] == -1,
-            final(self).hash@[old(self).slot_bucket@[slot as int] as int] == -1,
+            final(self).hash@[old(self).slot_bucket@[slot as int] as int] <= 0,
     ))]
     pub fn detach(&mut self, slot: usize) {
         let b = self.slot_bucket[slot];
         if b >= 0 {
-            self.hash[b as usize] = -1;
             self.slot_bucket[slot] = -1;
+            clear_bucket(&mut self.hash, b as usize);
         }
         self.detached[slot] = true;
     }
@@ -1276,8 +1317,8 @@ impl TexTable {
 
         let b = self.slot_bucket[slot];
         if b >= 0 {
-            self.hash[b as usize] = -1;
             self.slot_bucket[slot] = -1;
+            clear_bucket(&mut self.hash, b as usize);
         }
         self.detached[slot] = false;
 
@@ -1409,8 +1450,30 @@ impl TexTable {
         }
     }
 
-    /// Allocate a brand-new slot for `(key, cell)` into hash bucket `bucket` (evicting the oldest idle
-    /// slot first if the table is full and an idle slot exists).
+    /// Retire the oldest idle slot when no other is left, and answer it. A bucket found before is stale after: what goes
+    /// may empty buckets in front of it.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            out.is_some() ==> final(self).live == old(self).live - 1,
+            out.is_none() ==> final(self).high == old(self).high && final(self).live == old(self).live,
+    ))]
+    pub fn make_room(&mut self) -> Option<usize> {
+        if self.free_list.is_empty() && self.high >= MAX_SLOTS && self.idle.head >= 0 {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                lemma_lru_head_in_list(&self.idle);
+            }
+            let victim = self.idle.head as usize;
+            self.retire(victim);
+            return Some(victim);
+        }
+        None
+    }
+
+    /// Allocate a brand-new slot for `(key, cell)` into hash bucket `bucket`; none when every slot is in use.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
         requires
             old(self).wf(),
@@ -1428,22 +1491,6 @@ impl TexTable {
             ),
     ))]
     pub fn acquire_new(&mut self, key: u64, cell: i32, bucket: usize) -> AcquireNewOutcome {
-        let mut evicted_slot: i32 = -1;
-        let mut evicted_had_name: u8 = 0;
-        let mut evicted_had_handle: u8 = 0;
-
-        if self.free_list.is_empty() && self.high >= MAX_SLOTS && self.idle.head >= 0 {
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                lemma_lru_head_in_list(&self.idle);
-            }
-            let victim = self.idle.head as usize;
-            let r = self.retire(victim);
-            evicted_slot = victim as i32;
-            evicted_had_name = r.drop_name;
-            evicted_had_handle = r.drop_handle;
-        }
-
         let slot: usize;
         if let Some(s) = self.free_list.pop() {
             slot = s;
@@ -1468,9 +1515,6 @@ impl TexTable {
             return AcquireNewOutcome {
                 tex_id: 0,
                 slot: -1,
-                evicted_slot,
-                evicted_had_name,
-                evicted_had_handle,
                 ok: 0,
             };
         }
@@ -1495,9 +1539,6 @@ impl TexTable {
         AcquireNewOutcome {
             tex_id: make_tex_id(slot, self.slot_gen[slot]),
             slot: slot as i32,
-            evicted_slot,
-            evicted_had_name,
-            evicted_had_handle,
             ok: 1,
         }
     }

@@ -91,7 +91,11 @@ impl TexSlots {
             return Acquired { refused: 1, ..Acquired::default() };
         }
         let key = key_of_utf16(name, cell);
-        let got = match self.find(key, name, cell) {
+        let mut at = self.find(key, name, cell);
+        if at.is_err() && self.make_room() {
+            at = self.find(key, name, cell);
+        }
+        let got = match at {
             Ok(i) => self.acquire_held(i, now_ms),
             Err(bucket) => self.acquire_new(key, name, cell, kind, bucket),
         };
@@ -100,6 +104,16 @@ impl TexSlots {
         }
         self.settle();
         got
+    }
+
+    /// Idle textures go, the longest idle first, until a new one has a slot or none is idle. Did any?
+    fn make_room(&mut self) -> bool {
+        let mut any = false;
+        while let Some(gone) = self.book.table.make_room() {
+            self.empty(gone, true);
+            any = true;
+        }
+        any
     }
 
     fn acquire_held(&mut self, i: usize, now_ms: i64) -> Acquired {
@@ -119,11 +133,7 @@ impl TexSlots {
     }
 
     fn acquire_new(&mut self, key: u64, name: &[u16], cell: i32, kind: u8, bucket: Option<usize>) -> Acquired {
-        let o = bucket.map(|b| self.book.table.acquire_new(key, cell, b));
-        if let Some(gone) = o.as_ref().and_then(|o| usize::try_from(o.evicted_slot).ok()) {
-            self.empty(gone, true);
-        }
-        let Some(o) = o.filter(|o| o.ok != 0) else {
+        let Some(o) = bucket.map(|b| self.book.table.acquire_new(key, cell, b)).filter(|o| o.ok != 0) else {
             count(&self.lent.head.counts.full);
             return Acquired { refused: 2, ..Acquired::default() };
         };
