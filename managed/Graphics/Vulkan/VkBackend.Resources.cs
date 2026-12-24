@@ -6,7 +6,7 @@ using static CX.Graphics.Rhi.VkNative;
 namespace CX.Graphics.Rhi;
 
 /// <summary>Resources: buffers, images, samplers, shaders, vertex layouts and pipelines, each made by Rust and named
-/// here by its Rhi id. An image or device buffer Rust refuses for want of heap room asks <see cref="Residents"/> for
+/// here by its Rhi id. An image or buffer Rust refuses for want of heap room asks <see cref="Residents"/> for
 /// room and tries again (the no-room protocol), then once more with leave to spill to system RAM.</summary>
 internal sealed unsafe partial class VkBackend
 {
@@ -44,8 +44,8 @@ internal sealed unsafe partial class VkBackend
         return true;
     }
 
-    /// <summary>A buffer. One the CPU reads or writes never asks for an eviction: its room is system RAM's, and the
-    /// eviction itself reads back through one.</summary>
+    /// <summary>A buffer. One the CPU reads back never asks for an eviction, which itself reads back through one. One the
+    /// CPU writes is refused only where it shares its heap with the textures, and then the idle ones make room.</summary>
     public BufferId CreateBuffer(in BufferDesc d)
     {
         if (!OnThread("CreateBuffer")) return default;
@@ -54,7 +54,7 @@ internal sealed unsafe partial class VkBackend
         byte[] label = Bytes(d.Label);
         uint id;
         int evictions = 0;
-        bool lastTry = d.Memory != MemoryKind.Device;
+        bool lastTry = d.Memory == MemoryKind.Readback;
         fixed (byte* l = label)
             do id = cxrs_vk_buf_create(_dev, &f, l, (nuint)label.Length, B(lastTry));
             while (id == 0 && TryAgain(d.Bytes, ref evictions, ref lastTry));

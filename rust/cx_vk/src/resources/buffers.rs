@@ -123,7 +123,16 @@ pub(crate) fn create(sh: &Shared, b: &mut Backend, desc: &BufferDescFfi, label: 
             memory::place(sh, b, &mem, bytes, policy, last_try, |m| sh.gpu.vma.create_buffer(&bci, m))
         } else {
             match sh.gpu.vma.create_buffer(&bci, &mem) {
-                Ok((made, alloc, info)) => Placed::Done { made, alloc, info, spilled: false },
+                Ok((made, alloc, info)) => {
+                    b.res.residency.wanted = 0;
+                    Placed::Done { made, alloc, info, spilled: false }
+                }
+                // VMA has tried system RAM by now: this is a device whose one heap holds the textures too, and what
+                // is idle of them makes room
+                Err(r) if !last_try && vk_is_no_room_result(r.as_raw()) => {
+                    b.res.residency.wanted = bytes;
+                    Placed::NoRoom(r)
+                }
                 Err(r) => Placed::Refused(r),
             }
         };

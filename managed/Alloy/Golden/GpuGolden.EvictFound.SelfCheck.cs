@@ -41,7 +41,11 @@ internal static partial class GpuGolden
             VkTextures.Forget(loose);
             VkTextures.DeviceForCheck(null);
         }
-        if (vk.HostSharesDevice) FullHeapEvicts(check, log);
+        if (vk.HostSharesDevice)
+        {
+            FullHeapEvicts(check, log);
+            UploadMakesRoom(check, log);
+        }
         if (!check.Ok) suite.Ok = false;
         log.Info(check.Ok ? "GpuGolden.EvictFound: passed" : "GpuGolden.EvictFound: FAILED");
     }
@@ -229,6 +233,42 @@ internal static partial class GpuGolden
         }
         finally
         {
+            VkTextures.DeviceForCheck(null);
+            dev.Dispose();
+        }
+    }
+
+    /// <summary>Side of the idle texture an upload buffer takes the place of, 4 MiB by hand, and the buffer's bytes: past
+    /// any hole the MiB fillers leave.</summary>
+    private const int UploadIdleSide = 1024;
+    private const long UploadBytes = 2 << 20;
+
+    // Given a device whose one heap is full, with an idle texture on it
+    // When a buffer the CPU writes is asked for
+    // Then the texture leaves and the buffer has its room, as a device buffer would
+    private static void UploadMakesRoom(Checker check, ExtenderLog log)
+    {
+        VkBackend? dev = Capped(check, [], FullCapMiB, "evict for an upload");
+        if (dev == null) return;
+        VkTextures.DeviceForCheck(dev);
+        uint idle = VkTextures.NewName();
+        try
+        {
+            check.Expect(!OwnedTexture(dev, idle, UploadIdleSide, "golden evict for an upload").IsNull, "evict for an upload: the idle texture was refused");
+            for (int f = 0; f < 3; f++) ResidencyFrame(dev, log);
+            Filler(dev, 0, "golden upload filler");
+            HoleFillers(dev, "golden upload hole");
+            var want = new BufferDesc(UploadBytes, BufferUse.Uniform, MemoryKind.Upload, "golden upload");
+            VkBackend.IResidents? residents = dev.Residents;
+            dev.Residents = null;
+            check.Expect(dev.CreateBuffer(want).IsNull, "evict for an upload: precondition: the filled heap still seats the buffer");
+            dev.Residents = residents;
+            check.Expect(!dev.CreateBuffer(want).IsNull && !VkTextures.Resident(idle),
+                         "evict for an upload: a buffer the CPU writes was refused while an idle texture held its room");
+        }
+        finally
+        {
+            VkTextures.Forget(idle);
             VkTextures.DeviceForCheck(null);
             dev.Dispose();
         }
