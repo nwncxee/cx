@@ -368,6 +368,7 @@ internal static unsafe partial class StageResources
                 if (have.Retired && !have.Failed)
                 {
                     have.Retired = false;
+                    if (embedded) TakeOver(i, have, log);
                     if (!Claim(i, have, out string refused)) Fail(i, refused, log);
                 }
                 return i;
@@ -387,13 +388,46 @@ internal static unsafe partial class StageResources
         { Fail(id, $"{nativeRef} is one of Alloy's own resrefs, not a native stage", log); return id; }
         string? text = VanillaShader.ChainText(nativeRef);
         if (text == null) { Fail(id, "the resource chain has no such file (or alloy.vanillabridge=0)", log); return id; }
-        if (!ParseDecls(s, text, out string why) || !Claim(id, s, out why) || !Units(s, out why)) { Fail(id, why, log); return id; }
+        if (!ParseDecls(s, text, out string why)) { Fail(id, why, log); return id; }
+        if (embedded) TakeOver(id, s, log);
+        if (!Claim(id, s, out why) || !Units(s, out why)) { Fail(id, why, log); return id; }
         // The fixed-size images are a build-time fact and are budgeted as one; the view-sized ones join at the make.
         if (!Budget(s, 0, 0, out _, out why)) { Fail(id, why, log); return id; }
         // Vulkan builds the passes at its frame's head, where the device is (VkBuildPasses)
         if (s.Images.Length > 0 || s.Passes.Length > 0)
             log?.Info($"StageResources: {nativeRef}.shd declares {s.Images.Length} image(s) and {s.Passes.Length} pass(es)");
         return id;
+    }
+
+    /// <summary>Bring stage <paramref name="id"/> back after <see cref="Retire"/>, with its fog texel, overlay and cloud
+    /// shadow: a module's sky stage once the CX sky engine that stood in for it stops. False, and still put away, while
+    /// another live stage holds one of them.</summary>
+    internal static bool Revive(int id)
+    {
+        if (At(id) is not { Failed: false } s) return false;
+        if (!s.Retired) return true;
+        s.Retired = false;
+        if (Claim(id, s, out _)) return true;
+        s.Retired = true;
+        return false;
+    }
+
+    /// <summary>The CX sky engine draws in place of the module's own sky, so the stage it stands in for stops with it:
+    /// whichever live stage holds the fog colour, the overlay or the cloud shadow that <paramref name="s"/> names is put
+    /// away, and its host brings it back (<see cref="Revive"/>) once the engine is gone.</summary>
+    private static void TakeOver(int id, Stage s, ExtenderLog? log)
+    {
+        var g = _gl;
+        Yield(s.FogImage, g.FogStage);
+        Yield(s.OverlayImage, g.OverlayStage);
+        Yield(s.ShadeImage, g.ShadeStage);
+
+        void Yield(int wants, int holder)
+        {
+            if (wants < 0 || holder == id || At(holder) is not { Failed: false, Retired: false } other) return;
+            Retire(holder);
+            log?.Info($"StageResources: {other.Ref}.shd is put away while {s.Ref} draws the sky in its place");
+        }
     }
 
     /// <summary>A module has one fog colour and one overlay: a stage naming either while another live stage holds it is
