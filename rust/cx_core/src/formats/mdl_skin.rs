@@ -540,6 +540,31 @@ mod tests {
         assert_eq!(inf[4], 1);
     }
 
+    /// What compiled files carry behind their weights, each next to a good vertex on bone 0 and one of three bones.
+    #[test]
+    fn garbage_beside_good_vertices_takes_their_bone() {
+        const U: u16 = UNUSED_BONE_SLOT;
+        let x = |w: f32| [w, 0.0, 0.0, 0.0];
+        let mut w = [x(1.0), [0.3844, 0.1686, 0.0077, 0.0], x(1.98e29), x(4e-11), x(-0.979), x(0.0), x(1.0), x(0.43)];
+        let mut b = [[0, U, U, U], [0, 1, 2, U], [1, U, U, U], [1, U, U, U], [0, U, U, U], [U; 4], [U; 4], [1, U, U, U]];
+        let mut p = [0u32; 8];
+        let y = |y: f32| [0.1, y, 0.0];
+        let pos = [[0.0; 3], [1.0, 0.0, 0.0], y(0.0), y(0.1), y(0.2), y(0.3), y(0.4), y(0.5)];
+        let tris = [0, 2, 1, 0, 3, 1, 0, 4, 1, 0, 5, 1, 0, 6, 1, 0, 7, 1];
+        let stats = sanitize_skin_vertices(&mut w, &mut b, &mut p, Some(&pos), &tris, None, &[0, 1, 2], true);
+        assert_eq!((stats.repaired, stats.normalized, stats.fallback), (6, 1, 0));
+        for v in 2..8 {
+            assert_eq!((w[v], b[v][0], p[v]), (x(1.0), 0, 0), "vertex {v}");
+        }
+        assert!((w[1].iter().sum::<f32>() - 1.0).abs() < 1e-4 && w[1][0] > w[1][1] && w[1][1] > w[1][2]);
+        assert!(all_packed_bytes_in_range(&p));
+
+        let (mut w, mut b, mut p) = ([[0.0; 4]], [[U; 4]], [u32::MAX]);
+        let stats = sanitize_skin_vertices(&mut w, &mut b, &mut p, Some(&[[0.0; 3]]), &[], None, &[0, 1], true);
+        assert_eq!((stats.repaired, stats.fallback), (1, 1));
+        assert_eq!((w[0], b[0][0], p[0]), (x(1.0), 0, 0), "a vertex beside no good one hangs on the first bone");
+    }
+
     #[test]
     fn all_negative_bone_map_only_zeroes_packed_bones() {
         let mut w = [[0.0; 4]; 2];

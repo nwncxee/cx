@@ -203,6 +203,61 @@ fn tangents_of_nothing_are_none_and_wrong_indices_are_counted() {
     assert!(tally.out_of_range > 0);
 }
 
+/// A `sscanf` takes the longest prefix that is a number and ends at the first field that is none, and a NUL ends the
+/// line for every scan: the engine's buffers are C strings, and a scan that went on past one never came back.
+#[test]
+fn a_field_reads_as_sscanf_reads_it() {
+    let floats = [("x", 42.0, 42.0), ("1.5abc", 9.0, 1.5), ("1.#INF", 9.0, 1.0), ("1e", 9.0, 1.0), ("2e2", 9.0, 200.0)];
+    for (w, old, read) in floats {
+        assert_eq!(lex::float(w.as_bytes(), old), read, "{w}");
+    }
+    for (w, read) in [("3.7", 3), ("tRuE", 1), ("maybe", 9)] {
+        assert_eq!(lex::int(w.as_bytes(), 9), read, "{w}");
+    }
+    assert!(lex::yes(b"yes", true) && !lex::yes(b"yes", false), "no word for a flag leaves it as it was");
+    assert_eq!(lex::vec3(b"1 x 3", [7.0, 8.0, 9.0]), [1.0, 8.0, 9.0], "nothing is read past what does not convert");
+    assert_eq!((lex::word(b"a\0b", 0), lex::word(b"a\0b", 1)), (&b"a"[..], &b""[..]));
+}
+
+/// A compiled mesh of three vertices with these faces, and these index lists as (place, count) in `CORNERS`.
+fn drawn(faces: &[[u16; 3]], lists: &[(i32, i32)]) -> Mesh {
+    const CORNERS: [u16; 7] = [2, 0, 1, 0, 3, 2, 1];
+    let mut file = compiled(0x21, |m, n| {
+        let at = m.len() as i32;
+        for f in faces {
+            m.extend([0; 0x1a]);
+            m.extend(f.iter().flat_map(|c| c.to_le_bytes()));
+        }
+        let sizes = m.len() as i32;
+        m.extend(lists.iter().flat_map(|l| l.1.to_le_bytes()));
+        m.extend(lists.iter().flat_map(|l| (36 + l.0).to_le_bytes()));
+        let n_lists = lists.len() as i32;
+        for (o, v) in [(0x78, at), (0x7c, faces.len() as i32), (0x204, sizes), (0x208, n_lists), (0x210, sizes + 4 * n_lists), (0x214, n_lists)] {
+            put(m, n + o, v);
+        }
+        m[n + 0x230] = 3;
+        put(m, n + 0x22c, 0);
+    });
+    file.extend([0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0].iter().flat_map(|v| v.to_le_bytes()));
+    file.extend(CORNERS.iter().flat_map(|c| c.to_le_bytes()));
+    let raw = 36 + 2 * CORNERS.len() as i32;
+    file[8..12].copy_from_slice(&raw.to_le_bytes());
+    *play(&file).0.unwrap().nodes.remove(0).mesh.unwrap()
+}
+
+#[test]
+fn a_face_or_an_index_past_the_vertices_is_dropped() {
+    let faces = [[0, 1, 2], [0, 1, 99]];
+    let m = drawn(&faces, &[]);
+    assert_eq!(m.faces.iter().map(|f| f.v).collect::<Vec<_>>(), [[0, 1, 2]]);
+    assert_eq!(drawn(&faces, &[(0, 3)]).indices, [2, 0, 1], "an order that is good stays, also where the faces have another");
+    assert_eq!(drawn(&faces, &[(0, 6)]).indices, [0, 1, 2], "the one list a mesh draws with falls back to its faces");
+    let two = drawn(&faces, &[(0, 7), (0, 6)]);
+    assert_eq!((&two.indices[..], &two.groups[1][..]), (&[2, 0, 1][..], &[2, 0, 1][..]), "one of several keeps its whole triangles");
+    assert_eq!(drawn(&[], &[(0, 6)]).indices, [2, 0, 1], "without faces only the broken triangle goes");
+    assert!(drawn(&[], &[(6, 3)]).indices.is_empty(), "nothing good and no faces is nothing to draw");
+}
+
 /// Numbers at the edges of a float, held to the standard library's reading of them.
 #[test]
 fn a_number_reads_as_the_standard_library_reads_it() {
