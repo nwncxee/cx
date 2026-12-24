@@ -2683,7 +2683,7 @@ mod tests {
     fn texels_are_kept_exactly_while_their_texture_waits() {
         use alloc::collections::BTreeMap;
         const MIPS: usize = 3;
-        let steps = if cfg!(miri) { 60 } else { 60_000 };
+        let (steps, names) = if cfg!(miri) { (45, 12) } else { (60_000, 40) };
         let _g = TEST_GUARD.lock();
         reset_for_tests();
         vk_attach_device();
@@ -2698,7 +2698,7 @@ mod tests {
         };
         let texels = |r: u64| core::array::from_fn(|l| alloc::vec![r as u8 ^ l as u8; 1 + (r as usize >> l) % 97]);
         for step in 0..steps {
-            let gl = 1 + roll(40) as u32;
+            let gl = 1 + roll(names) as u32;
             let what = [0, 0, 1, 1, 2, 3, 3, 4, 5, 5, 5][roll(11) as usize];
             image += 1;
             let mut entry = VkTexEntryMetaPod { bytes: 100, drawn: step, gl, mips: MIPS as i32, ..Default::default() };

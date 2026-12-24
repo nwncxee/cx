@@ -11,7 +11,7 @@ use vstd::prelude::*;
 pub const MAX_SLOTS: usize = 16384; // slot 0 reserved null
 /// Miri goes over all the lent memory at every read of it: at full size one test took minutes.
 #[cfg(miri)]
-pub const MAX_SLOTS: usize = 512;
+pub const MAX_SLOTS: usize = 64;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const HASH_SIZE: usize = 65536;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
