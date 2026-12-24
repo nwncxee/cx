@@ -153,9 +153,10 @@ impl<S: Space> Owner<S> {
 
     /// Jobs wait: wakes a worker, after starting those that are not there yet.
     pub fn jobs_wait(&self, main: fn()) {
-        while self.workers.load(Acquire) > self.started.load(Acquire) {
-            let n = self.started.fetch_add(1, AcqRel);
-            if n as usize >= NAMES.len() || !thread::spawn_detached(NAMES[n as usize], main) {
+        // the place is taken before the thread is asked for: two that bring jobs at once start no more than are wanted
+        let one_more = |n| (n < self.workers.load(Acquire)).then_some(n + 1);
+        while let Ok(n) = self.started.fetch_update(AcqRel, Acquire, one_more) {
+            if !thread::spawn_detached(NAMES[n as usize], main) {
                 self.started.fetch_sub(1, AcqRel);
                 break;
             }

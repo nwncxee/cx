@@ -2,6 +2,8 @@
 
 use alloc::vec::Vec;
 use core::sync::atomic::AtomicBool;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::time::{Duration, Instant};
 
 use cx_core::alloy::db::arena::RunIn;
 use cx_core::alloy::db::arena::layout::{Mesh, content_key};
@@ -26,10 +28,13 @@ impl Space for Tape {
 }
 
 fn load(on: &Owner<Tape>, seed: u32) -> i32 {
+    on.with(|a| file(a, seed))
+}
+fn file(a: &mut Arena<Tape>, seed: u32) -> i32 {
     let positions = [[seed as f32; 3], [0.0; 3], [1.0; 3], [2.0; 3]];
     let mesh = Mesh { positions: &positions, indices: &[0, 1, 2, 1, 2, 3], ..Mesh::default() };
     let runs = [RunIn { indices: &[0, 1, 2, 1, 2, 3], gain: 0 }, RunIn::default(), RunIn::default()];
-    on.with(|a| a.file(&mesh, content_key(&mesh), runs, true, &mut Key(0))).unwrap()
+    a.file(&mesh, content_key(&mesh), runs, true, &mut Key(0)).unwrap()
 }
 
 /// A level that says whose it is: the seed the first position holds.
@@ -44,18 +49,45 @@ unsafe extern "C" fn stamp(
     }
 }
 
+/// Whether `done` came true before `LIMIT` ran out: no test here waits for ever on a worker that does not come.
+fn soon(done: impl Fn() -> bool) -> bool {
+    const LIMIT: Duration = Duration::from_secs(20);
+    let began = Instant::now();
+    while !done() {
+        if began.elapsed() > LIMIT {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    true
+}
+
+/// `f` beside three workers of `on`, which have ended when it returns, also where `f` panics.
+fn beside_three<R>(on: &Owner<Tape>, f: impl FnOnce() -> R) -> R {
+    let going = AtomicBool::new(true);
+    let out = std::thread::scope(|s| {
+        let all: [_; 3] = core::array::from_fn(|_| s.spawn(|| on.work(|| going.load(Acquire))));
+        let out = catch_unwind(AssertUnwindSafe(f));
+        going.store(false, Release);
+        while !all.iter().all(|t| t.is_finished()) {
+            // the wake-up holds one post, so two of them may share one
+            on.wake.post();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        out
+    });
+    out.unwrap_or_else(|e| resume_unwind(e))
+}
+
 /// Three workers on one wake-up, while ranges come and go under them: all jobs are done, each range that stayed has its
 /// own level, and no job is left when nobody posts again.
 #[test]
 fn a_burst_wakes_every_worker_and_each_level_reaches_its_own_range() {
     let on = Owner::<Tape>::default();
-    let (n, going) = (if cfg!(miri) { 12 } else { 400 }, AtomicBool::new(true));
-    std::thread::scope(|s| {
-        for _ in 0..3 {
-            s.spawn(|| on.work(|| going.load(Acquire)));
-        }
-        on.cut_with(stamp, 3);
-        on.started.store(3, Release);
+    let n = if cfg!(miri) { 12 } else { 400 };
+    on.cut_with(stamp, 3);
+    on.started.store(3, Release);
+    let ids = beside_three(&on, || {
         let ids: Vec<i32> = (1..=n)
             .map(|k| {
                 let r = load(&on, k);
@@ -67,25 +99,58 @@ fn a_burst_wakes_every_worker_and_each_level_reaches_its_own_range() {
             on.with(|a| a.release(*r));
         }
         on.with(|a| while a.drain(-1).is_some() {});
-        while on.with(|a| a.cuts_waiting()) > 0 {
-            std::thread::yield_now();
-        }
-        going.store(false, Release);
-        for _ in 0..3 {
-            // the wake-up holds one post, so each is waited for
-            on.wake.post();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        // a worker may still wait its minute for a post that two of them shared
-        let poke = s.spawn(|| (0..200).for_each(|_| { on.wake.post(); std::thread::sleep(std::time::Duration::from_millis(1)); }));
-        poke.join().unwrap();
-        on.with(|a| a.pump(0));
-        for (k, r) in ids.iter().enumerate().filter(|(k, _)| k % 3 != 0) {
-            let (mut v, mut i) = ([0.0; 12], [0; 6]);
-            let shape = on.with(|a| a.read(*r, true, true, &mut v, &mut i)).unwrap();
-            assert_eq!((shape.indices, i[0]), (3, k as u16 + 1));
-        }
+        assert!(soon(|| on.with(|a| a.cuts_waiting()) == 0), "jobs wait and nobody comes");
+        ids
     });
+    on.with(|a| a.pump(0));
+    for (k, r) in ids.iter().enumerate().filter(|(k, _)| k % 3 != 0) {
+        let (mut v, mut i) = ([0.0; 12], [0; 6]);
+        let shape = on.with(|a| a.read(*r, true, true, &mut v, &mut i)).unwrap();
+        assert_eq!((shape.indices, i[0]), (3, k as u16 + 1));
+    }
+}
+
+/// Three jobs and one post, as when three posts fall together: each worker that takes a job wakes the next.
+#[test]
+#[cfg_attr(miri, ignore = "its wake-up is a flag that lets every waiter through")]
+fn one_post_for_three_jobs_wakes_three_workers() {
+    static CUTTING: AtomicU32 = AtomicU32::new(0);
+
+    /// Comes back once three are in here at once, or none may come any more.
+    unsafe extern "C" fn cut_as_three(
+        _: *const u16, _: i32, _: *const [f32; 3], _: i32, _: *const [f32; 2], _: i32, _: *mut u16, _: *mut u16, _: *mut CutSizes,
+    ) {
+        CUTTING.fetch_add(1, AcqRel);
+        soon(|| CUTTING.load(Acquire) >= 3);
+    }
+
+    let on = Owner::<Tape>::default();
+    on.cut_with(cut_as_three, 3);
+    let three = beside_three(&on, || {
+        // they find nothing and go to wait
+        std::thread::sleep(Duration::from_millis(100));
+        on.with(|a| (1..=3).for_each(|k| _ = file(a, k)));
+        on.wake.post();
+        soon(|| CUTTING.load(Acquire) == 3)
+    });
+    assert!(three, "only {} of three cut at once", CUTTING.load(Acquire));
+}
+
+/// Threads of the OS, which end at once here. Miri has none, and then no place is taken for them.
+#[test]
+fn no_more_threads_start_than_are_wanted() {
+    static CAME: AtomicU32 = AtomicU32::new(0);
+    let on = Owner::<Tape>::default();
+    let mut all = 0;
+    for (wanted, are) in [(0, 0), (2, 2), (1, 2), (9, 4)] {
+        on.cut_with(stamp, wanted);
+        (0..3).for_each(|_| on.jobs_wait(|| _ = CAME.fetch_add(1, AcqRel)));
+        all = if cfg!(miri) { 0 } else { are };
+        assert_eq!(on.started.load(Acquire), all, "{wanted} wanted");
+    }
+    assert!(soon(|| CAME.load(Acquire) == all));
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(CAME.load(Acquire), all);
 }
 
 #[test]
