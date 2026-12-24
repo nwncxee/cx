@@ -79,6 +79,7 @@ pub mod sims;
 pub mod sky_engine;
 pub mod tails;
 pub mod tex_owned;
+pub mod textures;
 pub mod uniform_grid;
 pub mod warm;
 pub mod water_grid;

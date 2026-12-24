@@ -1,0 +1,191 @@
+use super::*;
+use crate::graphics::tex_table::{PEND_NONE, PEND_WAITING, STATE_IDLE, STATE_LOADING};
+use alloc::string::String;
+
+fn wide(name: &str) -> Vec<u16> {
+    name.encode_utf16().collect()
+}
+
+fn take(t: &mut TexSlots, name: &str) -> u32 {
+    t.acquire(&wide(name), 0, 0, false, 0).id
+}
+
+fn image(name: u32) -> Image {
+    Image { name, handle: u64::from(name) + 1000, bytes: 64, coverage: 1, ..Image::default() }
+}
+
+fn list(t: &TexSlots, which: usize) -> Vec<u64> {
+    let mut all = Vec::new();
+    t.listed(which, |v| all.push(v));
+    all
+}
+
+fn nobody(_: u32) -> bool {
+    false
+}
+
+#[test]
+fn a_name_is_one_slot_and_a_cell_another() {
+    let mut t = TexSlots::new();
+    let a = take(&mut t, "Floor01");
+    assert_eq!(take(&mut t, "fLOOR01"), a);
+    assert_eq!(t.lent().refs[1].get(), 2);
+    let cell = t.acquire(&wide("floor01"), 1, 0, true, 0);
+    assert_eq!((cell.id, cell.offer, t.lent().cuts[2].get()), (2, 1, 1));
+    assert_eq!(String::from_utf16_lossy(t.name_of(1)), "Floor01", "kept as it was asked for");
+    for (name, cell) in [("", 0), ("x", -1), ("x", MAX_CELLS)] {
+        assert_eq!(t.acquire(&wide(name), cell, 0, false, 0), Acquired { refused: 1, ..Acquired::default() });
+    }
+    assert_eq!((t.lent().head.counts.acquires.get(), t.lent().head.counts.hits.get()), (6, 1));
+}
+
+#[test]
+fn a_part_is_told_when_its_texture_comes_and_not_when_the_slot_goes() {
+    let mut t = TexSlots::new();
+    let (a, b) = (take(&mut t, "a"), take(&mut t, "b"));
+    for (k, (id, part)) in [(a, 5), (a, 6), (a, 5), (b, 7)].into_iter().enumerate() {
+        t.lent().inbox[2 * k].set(id);
+        t.lent().inbox[2 * k + 1].set(part);
+    }
+    t.lent().head.inbox.set(4);
+    t.take_inbox();
+    assert_eq!((t.waits_for(1).collect::<Vec<_>>(), t.lent().head.inbox.get()), (alloc::vec![6, 5], 0));
+    let mut told = Vec::new();
+    t.land(a, &image(10), &mut |p| {
+        told.push(p);
+        p == 5
+    });
+    t.retire(2);
+    assert_eq!((told, t.lent().head.counts.marks.get()), (alloc::vec![6, 5], 1));
+    assert_eq!((t.waits_for(1).count(), t.waits_for(2).count()), (0, 0));
+}
+
+#[test]
+fn what_a_slot_lets_go_of_is_buried_once() {
+    let mut t = TexSlots::new();
+    let a = take(&mut t, "a");
+    t.land_preview(a, &image(10), &mut nobody);
+    assert_eq!((t.lent().state[1].get(), t.lent().preview[1].get()), (STATE_LOADING, 1));
+    t.land(a, &image(11), &mut nobody);
+    t.land(a, &image(12), &mut nobody);
+    assert_eq!((list(&t, 0), list(&t, 1)), (alloc::vec![10, 12], alloc::vec![1010, 1012]));
+    t.release(a);
+    assert_eq!((t.lent().state[1].get(), t.lent().name[1].get(), t.lent().handle[1].get()), (STATE_IDLE, 11, 0));
+    assert_eq!(t.trim(0), 64);
+    let mut gone = [0; 8];
+    assert_eq!((t.take_dying(&mut gone), &gone[..3]), (3, &[1010, 1012, 1011][..]));
+    assert_eq!(core::iter::from_fn(|| t.next_grave()).collect::<Vec<_>>(), [10, 12, 11]);
+    assert!(!t.valid(a) && t.agrees(1));
+}
+
+#[test]
+fn a_reset_fences_off_what_was_read_before_it() {
+    let mut t = TexSlots::new();
+    let a = take(&mut t, "a");
+    t.land(a, &image(10), &mut nobody);
+    assert_eq!(t.reset(1, &mut nobody), Reset::Queue);
+    assert_eq!(t.reset(1, &mut nobody), Reset::Reloads);
+    assert_eq!((t.lent().pend[1].get(), t.lent().revision[1].get()), (PEND_WAITING, 2));
+    assert_eq!(t.arrive(a, 0, 20, 1020, false, false), Arrival::Stale);
+    assert_eq!(t.arrive(a, 2, 21, 1021, false, false), Arrival::File);
+    assert_eq!((list(&t, 0), t.lent().pend[1].get()), (alloc::vec![10, 20], PEND_NONE));
+    t.release(a);
+    assert_eq!(t.reset(1, &mut nobody), Reset::Retired);
+    assert_eq!(t.reset(1, &mut nobody), Reset::Untouched);
+}
+
+#[test]
+fn a_busy_store_is_tried_five_times_a_little_later_each_time() {
+    let mut t = TexSlots::new();
+    let a = take(&mut t, "a");
+    let mut now = 0;
+    for attempt in 1..=5 {
+        assert!(t.wait_busy(a, 0, false, now) && t.wait_busy(a, 0, attempt == 2, now));
+        assert!(!t.promote(a, now) || attempt == 0, "it goes when its wait is over");
+        assert!(t.next_busy(&mut t.busy_waiting(), now + 100 * attempt - 1).is_none());
+        now += 100 * attempt;
+        let due = t.next_busy(&mut t.busy_waiting(), now).unwrap();
+        assert_eq!((due.id, due.urgent, t.busy_waiting()), (a, 1, 0));
+    }
+    assert!(!t.wait_busy(a, 0, false, now));
+}
+
+#[test]
+fn a_wish_waits_for_a_referenced_image() {
+    let mut t = TexSlots::new();
+    let a = take(&mut t, "a");
+    assert!(t.request_sampler(a, 1, Sampler(1)) && !t.request_sampler(a, 1, Sampler(1)));
+    assert!(t.next_wish(&mut 9).is_none(), "nothing to copy yet");
+    t.land(a, &image(10), &mut nobody);
+    assert!(t.request_sampler(a, 2, Sampler(2)));
+    let w = t.next_wish(&mut 1).unwrap();
+    assert_eq!((w.slot, w.name, w.sampler), (1, 10, 1 | 2 | 4));
+    assert!(t.take_copy(1, 10, 11, 1011, 0) && !t.take_copy(1, 10, 12, 1012, 0));
+    assert_eq!((list(&t, 0), list(&t, 1)), (alloc::vec![10, 12], alloc::vec![1010, 1012]));
+    t.txi_words(1, Sampler(0));
+    assert_eq!(t.sampler_of(1), Sampler(1 | 2), "what was asked for outlives the file's own words");
+}
+
+#[test]
+fn a_flipbook_runs_while_its_slot_is_held() {
+    let mut t = TexSlots::new();
+    let a = take(&mut t, "a");
+    t.land(a, &image(10), &mut nobody);
+    let grid = FlipbookGrid { num_x: 2, num_y: 2, fps: 10.0 };
+    assert!(!t.file_flipbook(a, 1, grid) && t.file_flipbook(a, 0, grid) && t.file_flipbook(a, 0, grid));
+    let s = t.next_flipbook(&mut 1, 0.2).unwrap();
+    assert_eq!((s.slot, s.name, s.frame, t.flipbooks_running()), (1, 10, 1, 1));
+    t.release(a);
+    assert!(t.next_flipbook(&mut 1, 0.2).is_none());
+    assert_eq!((t.flipbook_at(1), t.lent().head.cycling.get()), (Some((1, 0.0)), 1));
+    t.retire(1);
+    assert!(t.next_flipbook(&mut 1, 0.2).is_none());
+    assert_eq!(t.lent().head.cycling.get(), 0);
+}
+
+#[test]
+fn a_lost_device_reloads_what_is_held() {
+    let mut t = TexSlots::new();
+    let (a, b) = (take(&mut t, "a"), take(&mut t, "b"));
+    t.land(a, &image(10), &mut nobody);
+    t.land(b, &image(11), &mut nobody);
+    t.release(b);
+    let mut again = Vec::new();
+    t.context_lost(|i| again.push(i));
+    assert_eq!((again, list(&t, 0).len() + list(&t, 1).len()), (alloc::vec![1], 0));
+    assert_eq!((t.valid(a), t.valid(b), t.lent().coverage[1].get(), t.lent().name[1].get()), (true, false, 1, 0));
+}
+
+#[test]
+fn a_change_list_that_is_full_says_all_of_them() {
+    let mut t = TexSlots::new();
+    for k in 0..300 {
+        take(&mut t, &alloc::format!("t{k}"));
+    }
+    let mut out = [0; 256];
+    for _ in 0..2 {
+        t.txi_material(3, 1, false);
+        t.txi_material(3, 2, false);
+        assert_eq!((t.take_coverage(&mut out), out[0], t.take_coverage(&mut out)), (1, 3, 0));
+        (1..=257).for_each(|i| t.txi_material(i, 2 - (i as u8 & 1), true));
+        assert_eq!((t.take_coverage(&mut out), t.take_coverage(&mut out)), (-1, 0));
+        (1..=257).for_each(|i| t.txi_material(i, 0, false));
+        t.take_coverage(&mut out);
+    }
+}
+
+#[test]
+fn what_is_set_aside_comes_back_and_the_serial_runs_on() {
+    let mut t = TexSlots::new();
+    let a = take(&mut t, "a");
+    t.land(a, &image(10), &mut nobody);
+    let serial = t.lent().head.table_serial.get();
+    let had = t.set_aside();
+    assert!(!t.valid(a) && t.lent().name[1].get() == 0);
+    let other = take(&mut t, "other");
+    t.retire(slot_of(other));
+    t.put_back(had);
+    assert!(t.valid(a) && t.agrees(1) && t.lent().name[1].get() == 10 && list(&t, 0).is_empty());
+    assert!(t.lent().head.table_serial.get() > serial);
+    assert_eq!(t.lent().head.counts.acquires.get(), 1);
+}

@@ -17,4 +17,5 @@ pub mod scene_inputs;
 pub mod seam;
 pub mod sims;
 pub mod sky_engine;
+pub mod textures;
 pub mod wave_async;
