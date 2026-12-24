@@ -293,10 +293,10 @@ internal static unsafe partial class TexRegistry
 
         private static readonly string[] CountNames =
             ["acquires", "hits", "uploads", "failed", "retired", "reloads", "marks", "refused", "mints", "previews", "sampler asks", "sampler done", "coverage unknown",
-             "bumpy seen", "env seen", "parts lost", "parts refused", "handles dropped", "promotions", "sync loads", "table serial", "invalidate serial", "coverage serial"];
+             "bumpy seen", "env seen", "parts lost", "parts refused", "handles dropped", "promotions", "sync loads", "slots worn out", "table serial", "invalidate serial", "coverage serial"];
 
         private static long[] Counts() => [_h->Acquires, _h->Hits, _h->Uploads, _h->Failed, _h->Retired, _h->Reloads, _h->Marks, _h->Full, _h->Mints, _h->Previews, _h->SamplerAsks, _h->SamplerDone,
-            _h->CovUnknown, _h->BumpySeen, _h->EnvSeen, _h->DepOverflow, _h->DepRefused, _h->HandlesDropped, _h->Promotions, _h->SyncLoads, TableSerial, InvalidateSerial, CoverageSerial];
+            _h->CovUnknown, _h->BumpySeen, _h->EnvSeen, _h->DepOverflow, _h->DepRefused, _h->HandlesDropped, _h->Promotions, _h->SyncLoads, _h->Worn, TableSerial, InvalidateSerial, CoverageSerial];
 
         internal static string List(List<string> all)
             => all.Count == 0 ? "nothing" : all.Count <= 16 ? string.Join(' ', all) : $"({all.Count}: {string.Join(' ', all.GetRange(0, 3))} .. {all[^1]} {Digest(string.Join(' ', all))})";

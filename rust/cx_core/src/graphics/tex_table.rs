@@ -173,6 +173,10 @@ pub fn make_tex_id(slot: usize, gen_val: u32) -> u32 {
     r
 }
 
+/// The last generation a slot can have.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LAST_GEN: u32 = 4095;
+
 /// Next non-zero 12-bit generation (`1..=4095`), strictly different from `g & 0xFFF`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
@@ -447,7 +451,7 @@ verus! {
         &&& t.pend@[s] <= 2
         &&& (s == 0 ==> t.state@[0] == 0 && !t.in_free@[0] && !t.idle.in_list@[0] && t.slot_bucket@[0] == -1 && t.bytes@[0] == 0)
         &&& (s >= t.high as int ==> t.state@[s] == 0 && !t.in_free@[s])
-        &&& (1 <= s < t.high as int ==> (t.in_free@[s] <==> t.state@[s] == 0))
+        &&& (1 <= s < t.high as int ==> (t.in_free@[s] ==> t.state@[s] == 0))
         &&& (t.state@[s] == 0 ==> (
             t.refs@[s] == 0
             && !t.idle.in_list@[s]
@@ -1271,7 +1275,8 @@ impl TexTable {
     }
 
     /// Retire slot `slot`: unlink if idle, remove from hash index, advance generation
-    /// (invalidating every outstanding `TexId`), return slot to `free_list`, bump `table_serial`.
+    /// (invalidating every outstanding `TexId`), return slot to `free_list`, bump `table_serial`. A slot whose generations
+    /// ran out stays off the list for good: its first ids would be good again.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
         requires
             old(self).wf(),
@@ -1287,7 +1292,7 @@ impl TexTable {
             !final(self).idle.in_list@[slot as int],
             final(self).slot_gen@[slot as int] != old(self).slot_gen@[slot as int],
             final(self).live == old(self).live - 1,
-            final(self).free_list@.len() == old(self).free_list@.len() + 1,
+            final(self).free_list@.len() == old(self).free_list@.len() + (if old(self).slot_gen@[slot as int] < 4095 { 1int } else { 0int }),
             final(self).table_serial != old(self).table_serial,
             forall|b: int| 0 <= b < SPEC_HASH_SIZE && old(self).hash@[b] <= 0 ==> final(self).hash@[b] <= 0,
             // Every previously valid TexId to `slot` is now invalid.
@@ -1333,6 +1338,7 @@ impl TexTable {
             }
         }
 
+        let worn = self.slot_gen[slot] >= LAST_GEN;
         self.slot_gen[slot] = next_gen(self.slot_gen[slot]);
         self.state[slot] = STATE_FREE;
         self.bytes[slot] = 0;
@@ -1340,8 +1346,10 @@ impl TexTable {
         self.pend[slot] = PEND_NONE;
         self.retry_at[slot] = 0;
         self.live -= 1;
-        self.in_free[slot] = true;
-        self.free_list.push(slot);
+        if !worn {
+            self.in_free[slot] = true;
+            self.free_list.push(slot);
+        }
         self.table_serial = self.table_serial.wrapping_add(1);
 
         RetireOutcome {
@@ -2020,7 +2028,17 @@ impl TexTable {
         true
     }
 
-    /// Rewind `high` back to `mark` if every slot in `mark..high` is `Free`, purging `>= mark` entries from `free_list`.
+    /// Did slot `slot` run out of generations? It holds nothing and is not to be had.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+        requires
+            self.wf(),
+            slot < self.high,
+    ))]
+    pub fn worn(&self, slot: usize) -> bool {
+        self.state[slot] == STATE_FREE && !self.in_free[slot]
+    }
+
+    /// Rewind `high` back to `mark` if every slot in `mark..high` is `Free` and none worn, purging `>= mark` entries from `free_list`.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
         requires
             old(self).wf(),
@@ -2046,7 +2064,7 @@ impl TexTable {
                 ]);
                 verus_builtin::decreases(self.high - i);
             });
-            if self.state[i] != STATE_FREE {
+            if self.state[i] != STATE_FREE || !self.in_free[i] {
                 return false;
             }
             i += 1;
@@ -2173,7 +2191,7 @@ impl TexTable {
                 ]);
                 verus_builtin::decreases(self.high - i);
             });
-            if self.refs[i] == 0 {
+            if self.refs[i] == 0 && !self.worn(i) {
                 open += 1;
             }
             i += 1;

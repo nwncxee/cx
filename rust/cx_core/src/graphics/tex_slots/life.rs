@@ -193,6 +193,9 @@ impl TexSlots {
         self.note_coverage(i);
         self.invalidate();
         count(&self.lent.head.counts.retired);
+        if self.book.table.worn(i) {
+            count(&self.lent.head.counts.worn);
+        }
     }
 
     /// Slot `i` leaves the table: its generation moves on, so every id of it is dead.

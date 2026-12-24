@@ -205,7 +205,7 @@ mod tests {
             let mut view = core::mem::MaybeUninit::<SharedView>::uninit();
             let (bytes, head) = (size_of::<SharedView>() as i32, size_of::<Head>() as i32);
             assert_eq!(cxrs_slots_view(view.as_mut_ptr(), bytes - 8, head), 0);
-            assert_eq!((cxrs_slots_view(view.as_mut_ptr(), bytes, head), head), (1, 248));
+            assert_eq!((cxrs_slots_view(view.as_mut_ptr(), bytes, head), head), (1, 256));
             let v = view.assume_init();
             let had = cxrs_slots_set_aside();
             let name: [u16; 3] = [97, 98, 99];

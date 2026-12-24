@@ -608,6 +608,7 @@ internal static unsafe partial class TexRegistry
              + (_h->SyncLoads == 0 && _h->Promotions == 0 ? "" : $", {_h->SyncLoads} sync, {_h->Promotions} urgent")
              + (_h->Failed == 0 ? "" : $", {_h->Failed} FAILED (white stand-in)")
              + (_h->Full == 0 ? "" : $", {_h->Full} REFUSED (table full)")
+             + (_h->Worn == 0 ? "" : $", {_h->Worn} slots worn out")
              + (_h->SamplerAsks == 0 ? "" : $", {_h->SamplerDone}/{_h->SamplerAsks} sampler change(s) applied")
              + (_h->CovUnknown == 0 ? "" : $", {_h->CovUnknown} landed with coverage UNDECIDED")
              + (_h->BumpySeen == 0 ? "" : $", {_h->BumpySeen} name a bumpyshiny map (water)")

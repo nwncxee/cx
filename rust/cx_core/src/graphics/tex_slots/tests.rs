@@ -1,5 +1,5 @@
 use super::*;
-use crate::graphics::tex_table::{PEND_NONE, PEND_WAITING, STATE_IDLE, STATE_LOADING};
+use crate::graphics::tex_table::{LAST_GEN, PEND_NONE, PEND_WAITING, STATE_IDLE, STATE_LOADING, make_tex_id};
 use alloc::string::String;
 
 fn wide(name: &str) -> Vec<u16> {
@@ -256,4 +256,57 @@ fn a_miss_stays_short_after_a_million_textures() {
     for (k, id) in ids {
         assert_eq!(take(&mut t, &alloc::format!("t{k}")), id, "still found past what went");
     }
+}
+
+/// Every slot but the null one is held, and slot 1 is on its last generation.
+fn full_table() -> TexSlots {
+    let mut t = TexSlots::new();
+    for k in 1..MAX_SLOTS {
+        assert_ne!(take(&mut t, &alloc::format!("t{k}")), 0);
+    }
+    t.book.table.slot_gen[1] = LAST_GEN;
+    t.lent().slot_gen[1].set(LAST_GEN);
+    t
+}
+
+#[test]
+fn a_slot_out_of_generations_is_not_given_out_again() {
+    let mut t = TexSlots::new();
+    take(&mut t, "t");
+    t.retire(1);
+    let early = take(&mut t, "t");
+    let mut last = early;
+    for _ in 1..LAST_GEN {
+        t.retire(1);
+        last = take(&mut t, "t");
+        assert!(t.valid(last) && !t.valid(early), "{last:x}");
+    }
+    assert_eq!((early, last), (make_tex_id(1, 1), make_tex_id(1, LAST_GEN)));
+    t.retire(1);
+    let next = take(&mut t, "t");
+    assert_eq!((next, t.valid(early), t.valid(last)), (make_tex_id(2, 0), false, false));
+    assert_eq!((t.lent().head.counts.worn.get(), t.lent().head.live.get()), (1, 1));
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "fills the table")]
+fn a_full_table_takes_textures_again_when_a_slot_comes_free() {
+    let mut t = full_table();
+    assert_eq!((take(&mut t, "late"), t.lent().head.counts.full.get()), (0, 1));
+    t.retire(1);
+    assert_eq!((take(&mut t, "late"), t.lent().head.counts.full.get()), (0, 2), "a worn slot is none");
+    t.retire(2);
+    let id = take(&mut t, "late");
+    assert_eq!((id, t.lent().head.counts.worn.get()), (make_tex_id(2, 1), 1));
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "fills the table")]
+fn a_full_table_lets_a_second_idle_texture_go_when_the_first_was_worn() {
+    let mut t = full_table();
+    for slot in [1, 2, 3] {
+        t.release(make_tex_id(slot, t.lent().slot_gen[slot].get()));
+    }
+    assert_eq!(take(&mut t, "late"), make_tex_id(2, 1));
+    assert_eq!((t.lent().state[1].get(), t.lent().state[3].get()), (STATE_FREE, STATE_IDLE));
 }

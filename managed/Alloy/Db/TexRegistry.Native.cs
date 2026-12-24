@@ -9,7 +9,7 @@ namespace CX.Alloy.Db;
 /// itself, and nothing else.</summary>
 internal static unsafe partial class TexRegistry
 {
-    /// <summary>The registry's numbers (<c>Head</c> in <c>tex_slots/shared.rs</c>; 248 bytes).</summary>
+    /// <summary>The registry's numbers (<c>Head</c> in <c>tex_slots/shared.rs</c>; 256 bytes).</summary>
     [StructLayout(LayoutKind.Sequential)]
     private struct SlotsHead
     {
@@ -17,7 +17,7 @@ internal static unsafe partial class TexRegistry
             CovChanged, StreamChanged, MaskLanded, Inbox;
         public long ResidentBytes, IdleBytes, PeakBytes;
         public long Acquires, Hits, Uploads, Failed, Retired, Reloads, Marks, Full, Mints, Previews, SamplerAsks, SamplerDone, CovUnknown, BumpySeen,
-            EnvSeen, DepOverflow, DepRefused, HandlesDropped, Promotions, SyncLoads;
+            EnvSeen, DepOverflow, DepRefused, HandlesDropped, Promotions, SyncLoads, Worn;
     }
 
     /// <summary>A part left for the slot's list of those that wait for it.</summary>

@@ -73,6 +73,8 @@ counts! {
     /// Dependent parts the full pool lost, and part numbers no part has.
     dep_overflow, dep_refused,
     handles_dropped, promotions, sync_loads,
+    /// Slots out of generations, and out of use for good.
+    worn,
 }
 
 /// Adds one. Only the lock's holder counts, so the read and the write need not be one step.
@@ -81,7 +83,7 @@ pub fn count(c: &AtomicI64) {
     c.set(c.get() + 1);
 }
 
-/// The registry's numbers, read in place. 248 bytes.
+/// The registry's numbers, read in place. 256 bytes.
 #[repr(C)]
 pub struct Head {
     /// Moves with every answer a record feed reads off a slot.
