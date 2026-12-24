@@ -30,9 +30,10 @@ internal static partial class MdlOracle
         List<Case> cases = Cases();
         EveryFieldIsSaid(check);
         ABlockIsFreedOnce(check);
-        List<string> rows = Rows(cases);
+        List<Case> more = MoreCases();
+        List<string> rows = Rows(cases, more);
         Compare(check, rows);
-        log.Info(check.Ok ? $"MdlOracle.SelfCheck: passed ({rows.Count} rows, {cases.Count} made models, {Batch * Batches} damaged ones)" : "MdlOracle.SelfCheck: FAILED");
+        log.Info(check.Ok ? $"MdlOracle.SelfCheck: passed ({rows.Count} rows, {cases.Count + more.Count} made models, {Batch * Batches} damaged ones)" : "MdlOracle.SelfCheck: FAILED");
     }
 
     /// <summary>The block a parse hands over is freed when it was read, refused, or what reads or answers throws.</summary>

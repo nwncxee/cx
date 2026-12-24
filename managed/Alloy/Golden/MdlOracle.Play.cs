@@ -18,18 +18,12 @@ internal static partial class MdlOracle
     private const int PartsSaid = 8;
 
     /// <summary>The table as the parser makes it now.</summary>
-    internal static List<string> Rows(List<Case> cases)
+    internal static List<string> Rows(List<Case> cases, List<Case> more)
     {
         List<string> rows = [];
         foreach (string n in Numbers) rows.Add($"number\t{MdlFields.Say(n)}\t{Number(n)}");
-        foreach (Case c in cases)
-        {
-            Played p = Play(c.File);
-            rows.Add($"answer\t{c.Name}\t{p.Answer}");
-            foreach (MdlFields.Part part in p.Parts.Take(PartsSaid)) rows.Add($"part\t{c.Name}: {part.Where}\t{Line(part)}");
-            if (p.Parts.Count > PartsSaid)
-                rows.Add($"part\t{c.Name}: the rest\t{p.Parts.Count - PartsSaid}:{MdlFields.Digest(string.Join('\n', p.Parts.Skip(PartsSaid).Select(Line)).AsSpan()):x8}");
-        }
+        foreach (Case c in cases) Say(c);
+
         var damaged = new Mutations(1, Mutations.Small(cases));
         for (int b = 0; b < Batches; b++)
         {
@@ -43,7 +37,17 @@ internal static partial class MdlOracle
             }
             rows.Add($"damaged\tbatch {b}\t{accepted} of {Batch} accepted, {MdlFields.Digest<uint>(all):x8}");
         }
+        foreach (Case c in more) Say(c);
         return rows;
+
+        void Say(Case c)
+        {
+            Played p = Play(c.File);
+            rows.Add($"answer\t{c.Name}\t{p.Answer}");
+            foreach (MdlFields.Part part in p.Parts.Take(PartsSaid)) rows.Add($"part\t{c.Name}: {part.Where}\t{Line(part)}");
+            if (p.Parts.Count > PartsSaid)
+                rows.Add($"part\t{c.Name}: the rest\t{p.Parts.Count - PartsSaid}:{MdlFields.Digest(string.Join('\n', p.Parts.Skip(PartsSaid).Select(Line)).AsSpan()):x8}");
+        }
     }
 
     private static string Line(MdlFields.Part p) => p.Fields.Count == 0 ? "-" : string.Join(' ', p.Fields.Select(f => $"{f.Name}={f.Value}"));
