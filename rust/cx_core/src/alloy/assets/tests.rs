@@ -77,6 +77,9 @@ fn mdl_ascii_prune_reorder_and_bounds() {
     assert_eq!(keep, [1, 1, 1, 1, 0]);
     assert_eq!(clear, [1, 1, 0, 0, 0]);
     assert_eq!(remap, [0, 1, 2, 3, -1]);
+    // each node is decided by one look at its parent, decided before it: a chain of any length costs its length
+    let kept = mdl_prune_to_anim_root(&[1, -1, 1], 1, &mut keep[..3], &mut clear[..3], &mut remap[..3]);
+    assert_eq!((kept, &keep[..3]), (2, &[0, 1, 1][..]), "a parent that comes later is none");
 
     let is_mesh = [0u8, 1, 0, 1, 1];
     let trans = [0, 2, 0, 0, 5];

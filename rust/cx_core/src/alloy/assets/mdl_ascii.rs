@@ -112,6 +112,7 @@ pub fn mdl_track_fits(
 }
 
 /// Scope an animation tree to `root_idx`.
+/// A parent comes before its children, and one that does not is none: so one look at each node is enough.
 /// Marks descendants of `root_idx` in `out_keep`, marks ancestors of `root_idx` in `out_keep` + `out_clear_ctl`,
 /// and populates `out_remap[i]` with `-1` or the compacted index `< kept_count`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(kept =>
@@ -194,26 +195,9 @@ pub fn mdl_prune_to_anim_root(
             ]);
             verus_builtin::decreases(n - i);
         });
-        let mut p: i32 = i as i32;
-        let mut hops: usize = 0;
-        while p >= 0 && (p as usize) < n && hops <= n {
-            #[cfg(verus_keep_ghost)]
-            verus_builtin_macros::verus_proof_expr!({
-                verus_builtin::invariant([
-                    i < n,
-                    hops <= n + 1,
-                    n == parents.len(),
-                    n <= i32::MAX as usize,
-                    out_keep.len() == n,
-                ]);
-                verus_builtin::decreases(n + 1 - hops);
-            });
-            if (p as usize) == r {
-                out_keep[i] = 1;
-                break;
-            }
-            p = parents[p as usize];
-            hops += 1;
+        let p = parents[i];
+        if i == r || (p >= 0 && (p as usize) < i && out_keep[p as usize] != 0) {
+            out_keep[i] = 1;
         }
         i += 1;
     }
