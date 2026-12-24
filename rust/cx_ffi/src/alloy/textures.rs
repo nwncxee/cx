@@ -11,7 +11,7 @@ use cx_core::graphics::tex_slots::{Acquired, BusyDue, FlipbookGrid, FlipbookStep
 use cx_host::services::alloy::textures::{mark_part, slots};
 
 /// `len` elements at `at`, or none.
-unsafe fn of<'a, T>(at: *const T, len: i32) -> &'a [T] {
+pub(super) unsafe fn of<'a, T>(at: *const T, len: i32) -> &'a [T] {
     if at.is_null() || len <= 0 {
         return &[];
     }
@@ -20,7 +20,7 @@ unsafe fn of<'a, T>(at: *const T, len: i32) -> &'a [T] {
 }
 
 /// As [`of`], to write.
-unsafe fn room<'a, T>(at: *mut T, len: i32) -> &'a mut [T] {
+pub(super) unsafe fn room<'a, T>(at: *mut T, len: i32) -> &'a mut [T] {
     if at.is_null() || len <= 0 {
         return &mut [];
     }
@@ -29,7 +29,7 @@ unsafe fn room<'a, T>(at: *mut T, len: i32) -> &'a mut [T] {
 }
 
 /// Writes `v` when there is one, and says whether.
-unsafe fn give<T>(out: *mut T, v: Option<T>) -> i32 {
+pub(super) unsafe fn give<T>(out: *mut T, v: Option<T>) -> i32 {
     let some = v.is_some();
     if let Some(v) = v {
         // SAFETY: the caller's.
@@ -38,9 +38,9 @@ unsafe fn give<T>(out: *mut T, v: Option<T>) -> i32 {
     i32::from(some)
 }
 
-/// Each export is a call on the slots; the lock is the caller's, which is the whole of its safety.
+/// Each export is a call on one owner, `$on`; its lock is the caller's, which is the whole of its safety.
 macro_rules! exports {
-    ($($(#[$doc:meta])* fn $name:ident($t:ident $(, $arg:ident: $ty:ty)*) $(-> $ret:ty)? $body:block)*) => {$(
+    ($on:path; $($(#[$doc:meta])* fn $name:ident($t:ident $(, $arg:ident: $ty:ty)*) $(-> $ret:ty)? $body:block)*) => {$(
         $(#[$doc])*
         ///
         /// # Safety
@@ -49,14 +49,17 @@ macro_rules! exports {
         pub unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? {
             // SAFETY: the caller's.
             unsafe {
-                let $t = slots();
+                let $t = $on();
                 $body
             }
         }
     )*};
 }
+pub(super) use exports;
 
 exports! {
+    slots;
+
     /// Where the columns are read. 0 when C# lays the head or the view out otherwise.
     fn cxrs_slots_view(t, view: *mut SharedView, view_bytes: i32, head_bytes: i32) -> i32 {
         let fits = view_bytes as usize == size_of::<SharedView>() && head_bytes as usize == size_of::<Head>();

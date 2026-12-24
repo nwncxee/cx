@@ -7,5 +7,6 @@ pub mod tex_budget;
 pub mod tex_coverage;
 pub mod tex_slots;
 pub mod tex_table;
+pub mod tex_work;
 pub mod vk;
 pub mod vram_ladder;

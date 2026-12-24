@@ -1,14 +1,15 @@
-//! The texture registry's owner: one [`TexSlots`] for the process, reached by C# through the calls of
-//! `cx_ffi::alloy::textures`.
+//! The texture registry's owner: one [`TexSlots`] and one [`TexWork`] for the process, reached by
+//! C# through the calls of `cx_ffi::alloy::textures` and `cx_ffi::alloy::tex_work`.
 //!
-//! The lock is the C#'s until the decode workers are Rust's: they wait on a monitor of its. Lock order, before and
-//! after this moved here: `_lock` (all of [`TexSlots`]), then `_gate` (the work queues), never the other way. Nothing in
-//! here takes a lock, waits, calls C# or touches the device, so no third one can come between them.
+//! The locks are the C#'s until the decode workers are Rust's: they wait on a monitor of its. Lock order, before and
+//! after this moved here: `_lock` (all of [`TexSlots`]), then `_gate` (all of [`TexWork`]), never the other way. Nothing
+//! in here takes a lock, waits, calls C# or touches the device, so no third one can come between them.
 
 use core::cell::UnsafeCell;
 
 use cx_core::alloy::db::scene_columns::SceneTable;
 use cx_core::graphics::tex_slots::TexSlots;
+use cx_core::graphics::tex_work::TexWork;
 
 use super::scene::scene;
 use crate::platform::sync::LazyGlobal;
@@ -19,12 +20,20 @@ const DIRTY_TEXTURE: u32 = 1 << 5;
 /// Lifetime owner of the texture registry.
 pub struct TextureState {
     slots: UnsafeCell<TexSlots>,
+    work: UnsafeCell<TexWork>,
 }
 
-// SAFETY: the slots are reached only through `slots`, whose caller holds the registry's lock.
+// SAFETY: the slots are reached only through `slots` and the work only through `work`, whose callers hold the lock of each.
 unsafe impl Sync for TextureState {}
 
 static TEXTURES: LazyGlobal<TextureState> = LazyGlobal::new();
+
+fn state() -> &'static TextureState {
+    TEXTURES.get_or_init(|| TextureState {
+        slots: UnsafeCell::new(TexSlots::new()),
+        work: UnsafeCell::new(TexWork::new()),
+    })
+}
 
 /// The registry's slots, for one call.
 ///
@@ -32,11 +41,20 @@ static TEXTURES: LazyGlobal<TextureState> = LazyGlobal::new();
 /// The caller holds the registry's lock (or is a test with one thread) and no other result of this is alive.
 #[allow(clippy::mut_from_ref)]
 pub unsafe fn slots() -> &'static mut TexSlots {
-    let state = TEXTURES.get_or_init(|| TextureState { slots: UnsafeCell::new(TexSlots::new()) });
     // SAFETY: the caller's.
-    let slots = unsafe { &mut *state.slots.get() };
+    let slots = unsafe { &mut *state().slots.get() };
     slots.take_inbox();
     slots
+}
+
+/// The work on its way, for one call.
+///
+/// # Safety
+/// The caller holds the gate (or is a test with one thread) and no other result of this is alive.
+#[allow(clippy::mut_from_ref)]
+pub unsafe fn work() -> &'static mut TexWork {
+    // SAFETY: the caller's.
+    unsafe { &mut *state().work.get() }
 }
 
 /// Marks a live part whose texture changed. Game thread, as every caller of what tells the parts is.
