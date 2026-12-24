@@ -12,7 +12,7 @@ namespace CX.Alloy;
 /// fallback @0x48e430. The <c>CNWTileSetManager::GetTileSet</c> hook only COPIES the 17-byte name, being deep
 /// in the area load; <see cref="Present"/> acquires the texture, holds it for the area, drops it at the next adopt.
 /// </summary>
-internal static unsafe class AlloyEnvMap
+internal static unsafe partial class AlloyEnvMap
 {
     /// <summary>A <c>CResRef</c> is 16 characters and a NUL: <c>GetEnvMapResRef</c> copies 16 bytes plus the
     /// terminator byte, and <c>Scene::Render</c>'s own <c>__strcpy_chk</c> bound is 0x11.</summary>
@@ -28,8 +28,14 @@ internal static unsafe class AlloyEnvMap
 
     private static ExtenderLog? _log;
     private static TileSetGetFn* _tileSetSlot;
-    /// <summary>The name in force, held in the texture registry until the next adopt releases it.</summary>
-    private static TexId _tex;
+    /// <summary>The name in force as text, and its texture, held in the registry until the next adopt releases it: null
+    /// while the full table refuses it.</summary>
+    private sealed class HeldMap
+    {
+        public string Name = "";
+        public TexId Tex;
+    }
+    private static readonly HeldMap _held = new();
     private static byte* _resref;      // ResRefBytes of native memory: the name in force
     private static byte* _wanted;      // ...and what the last area load asked for (empty = the fallback)
     private static byte* _fallback;    // ...and the engine's own fallback name, zero-filled once
@@ -128,14 +134,16 @@ internal static unsafe class AlloyEnvMap
 
     /// <summary>Once per world frame, before anything samples it: adopt a new area's name if one arrived, and
     /// fall back to <c>chrome1</c> when the tileset's name fails to load, as <c>Scene::Render</c> @0x4762d0
-    /// does. Both failing is said once; the next area edge lifts the latch.</summary>
+    /// does. Both failing is said once; the next area edge lifts the latch. A full texture table is no failure: the same
+    /// name is asked for again until it is given.</summary>
     private static void Step()
     {
         if (!_armed) return;
         if (_dirty) AdoptWanted();
-        else if (_tex.IsNull && _resref[0] != 0) Hold();   // the texture table was full
+        else if (_held.Tex.IsNull) Hold();
+        if (_held.Tex.IsNull) return;
         RustSceneEnvMapStepOut st = RustHost.P19SceneEnvMapStepDecision(
-            _armed, dirty: false, _missing, _onFallback, TexRegistry.Final(_tex), _wanted[0] == 0);
+            _armed, dirty: false, _missing, _onFallback, TexRegistry.Final(_held.Tex), _wanted[0] == 0);
         if (st.Action == 2)
         {
             Copy(_fallback);
@@ -154,18 +162,21 @@ internal static unsafe class AlloyEnvMap
     }
 
     private static void Copy(byte* name)
-        => RustHost.P19SceneEnvMapCopyResref(name, name != null ? ResRefBytes : 0, _resref);
+    {
+        RustHost.P19SceneEnvMapCopyResref(name, name != null ? ResRefBytes : 0, _resref);
+        _held.Name = System.Text.Encoding.ASCII.GetString(_resref, Len(_resref));
+    }
 
     /// <summary>Acquire the name in force from the registry and release the one it replaces.</summary>
     private static void Hold()
     {
-        TexId was = _tex;
-        _tex = _resref[0] == 0 ? default : TexRegistry.Acquire(System.Text.Encoding.ASCII.GetString(_resref, Len(_resref)));
+        TexId was = _held.Tex;
+        _held.Tex = _held.Name.Length == 0 ? default : TexRegistry.Acquire(_held.Name);
         if (!was.IsNull) TexRegistry.Release(was);
     }
 
     /// <summary>The GL texture for the environment map this frame, or 0 while it is loading or missing.</summary>
-    internal static int Tid() => HeldInputs.S.EnvMap != 0 ? HeldInputs.S.EnvMap : TexRegistry.TryDrawable(_tex, out uint name, out _) ? (int)name : 0;
+    internal static int Tid() => HeldInputs.S.EnvMap != 0 ? HeldInputs.S.EnvMap : TexRegistry.TryDrawable(_held.Tex, out uint name, out _) ? (int)name : 0;
 
     /// <summary>Is there an environment map at all this frame? The shader reads it as a switch, so a missing
     /// one must leave the surface shaded rather than multiplied by black. Steps the choice first: this is
@@ -188,8 +199,7 @@ internal static unsafe class AlloyEnvMap
     internal static string Describe()
     {
         if (!_armed) return "NONE (unarmed)";
-        string name = _resref != null && _resref[0] != 0
-            ? System.Text.Encoding.ASCII.GetString(_resref, Len(_resref)) : "(none)";
+        string name = _held.Name.Length != 0 ? _held.Name : "(none)";
         string s = $"on, {name}{(_onFallback ? " (fallback)" : "")}";
         if (_missing) s += " NOT RESOLVED";
         else if (Tid() == 0) s += " loading";

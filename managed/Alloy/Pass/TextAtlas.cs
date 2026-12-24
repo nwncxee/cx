@@ -42,6 +42,7 @@ internal static partial class TextAtlas
             if (p.Resref != null)
             {
                 TexId id = TexRegistry.AcquireOnce(_tex, p.Resref);
+                if (id.IsNull) continue;   // the texture table is full: no load to give up on yet
                 if (!TexRegistry.Resident(id)) TexRegistry.EnsureResidentSync(id);
                 if (!TexRegistry.TryResident(id, out uint h, out _))
                 {

@@ -9,7 +9,7 @@ namespace CX.Alloy.Db;
 /// panel's own scene (<c>CGuiPanel::CreateSceneView</c> gives each one a scene and a camera) and its text is
 /// <see cref="ObjKind.Text"/> objects whose glyph quads are built once per change. Depth goes through
 /// <c>GuiCapture.DepthOf</c>, the ONE implementation of the engine's scene-name table and its clear latch.</summary>
-internal static unsafe class DbGui
+internal static unsafe partial class DbGui
 {
     private static readonly int[] _sceneFirst = Minus1(new int[SceneDb.MaxScenes]);
     private static readonly int[] _sceneLast = Minus1(new int[SceneDb.MaxScenes]);
