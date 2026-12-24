@@ -1,5 +1,6 @@
 using System;
 using CX.Alloy.Mdl;
+using CX.Graphics.Rhi;
 
 namespace CX.Alloy.Db;
 
@@ -47,6 +48,14 @@ public static unsafe partial class MeshArena
         cxrs_arena_clear_cuts();
     }
 
+    /// <summary>From here a mesh's levels are cut on the arena's threads, as in a session. With false, none of those takes
+    /// another job; they stay for as long as the process.</summary>
+    internal static void LodOnThreadsForCheck(bool on)
+    {
+        LodByHandForCheck(false);
+        _side.AsInSession = on;
+    }
+
     /// <summary>Cuts the <paramref name="at"/>th waiting job on this thread; false when there is none.</summary>
     internal static bool CutLodForCheck(int at) => cxrs_arena_cut_one(at) != 0;
 
@@ -74,6 +83,14 @@ public static unsafe partial class MeshArena
 
     /// <summary>The frame edge, driven off-device: frees land and give their places back, with no device.</summary>
     internal static void FrameEdgeForCheck() => DrainFrees(Drawing());
+
+    /// <summary>The clock a session's arena reads off <paramref name="vk"/>: the submit something freed now must outlive, and,
+    /// after a wait, the last one that has passed.</summary>
+    internal static (long FreeStamp, long Finished) ClockForCheck(VkBackend vk)
+    {
+        Device on = DeviceOf(vk);
+        return (on.FreeStamp, on.Finished);
+    }
 
     /// <summary>Pretend a format's section is on the device, for an off-device check of a caller whose gate
     /// is residency. No device is involved and nothing draws.</summary>

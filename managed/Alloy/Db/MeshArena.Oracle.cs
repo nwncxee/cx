@@ -235,6 +235,8 @@ public static unsafe partial class MeshArena
         /// <summary>Uploads are counted and not listed.</summary>
         internal bool Quiet;
         internal int Uploads;
+        /// <summary>What else happens while the arena waits for the frames in flight.</summary>
+        internal Action? InWait;
 
         internal override long Frame => Frames;
         internal override long FreeStamp => Submitted + 1;
@@ -286,6 +288,7 @@ public static unsafe partial class MeshArena
             say(Stalled ? "waits in vain" : Lost ? "is not there to wait for" : "waits for all");
             if (Stalled || Lost) return false;
             Pass(Submitted);
+            InWait?.Invoke();
             return true;
         }
 

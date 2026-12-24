@@ -57,5 +57,25 @@ internal static partial class GpuGolden
             vk.Destroy(rb);
             vk.Destroy(img);
         }
+        ArenaClock(vk, check, log);
+    }
+
+    /// <summary>What the mesh arena waits by. A place freed while a frame is recorded may be drawn by that frame, whose
+    /// submit is the next: its stamp is past every submit there is, and a wait in the middle of the frame does not cover it.
+    /// Oracle: the number the frame's submit turns out to have.</summary>
+    private static void ArenaClock(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        check.Expect(vk.WaitSubmitted(), "arena clock: the wait was refused");
+        long before = vk.Submits;
+        var frame = new CommandList("golden arena clock", 256, log);
+        vk.BeginFrameRecording(frame);
+        (long stamp, long finished) = Db.MeshArena.ClockForCheck(vk);
+        bool sent = vk.Submit(frame);
+        long its = vk.Submits;
+        vk.EndFrameRecording(sent);
+        check.Expect(sent && its > before, $"arena clock: the frame's submit was refused, or not counted ({before} -> {its})");
+        check.Expect(stamp == its, $"arena clock: a place freed in the frame waits for submit {stamp}, and the frame went out as {its}");
+        check.Expect(finished == before, $"arena clock: a wait inside the frame covers submits through {finished}, not {before}");
+        check.Expect(Db.MeshArena.ClockForCheck(vk).Finished == long.MaxValue, "arena clock: with no frame recorded, a wait covers all that was drawn");
     }
 }

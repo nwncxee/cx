@@ -61,6 +61,8 @@ public static unsafe partial class MeshArena
         public bool PlacerLoaded, NoBlockSaid;
         /// <summary>Levels are cut: by a check itself, or on the arena's threads.</summary>
         public bool ByHand, Cutting;
+        /// <summary>A check has them cut as a session does. Any other finds its levels cut when a mesh is loaded.</summary>
+        public bool AsInSession;
         public int? Verts, Indices, Ranges;
     }
 
@@ -163,7 +165,7 @@ public static unsafe partial class MeshArena
             var i0 = new ushort[mesh.Indices.Length];
             for (int i = 0; i < i0.Length; i++) i0[i] = (ushort)mesh.Indices[i];
             MeshOpt.OptimizeIndices(i0, mesh.Positions);
-            bool later = (_side.ByHand || !SelfCheckGuard.Enabled) && i0.Length / 3 >= MeshLod.MinTris && MeshLod.On;
+            bool later = (_side.ByHand || _side.AsInSession || !SelfCheckGuard.Enabled) && i0.Length / 3 >= MeshLod.MinTris && MeshLod.On;
             ushort[] i1 = [], i2 = [];
             CutSizes cut = default;
             if (later) CutOnThreads();
