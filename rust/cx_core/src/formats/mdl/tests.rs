@@ -411,19 +411,19 @@ fn a_model_made_to_be_searched_is_refused() {
         ("faces that all turn away from the one large face that makes their normals", |n| {
             let small = "0 1 2 1\n".repeat(n - 1);
             part("trimesh", &alloc::format!(" verts 5\n{FLAT}999 0 0\n0 999 0\n faces {n}\n{small}0 4 3 1\n"))
-        }, 1),
+        }, 7),
         ("a neighbour looked for behind faces that have no such edge", |n| part("trimesh", &edge(n)), 1),
         ("the normals of each frame", |n| {
             let faces = "0 1 2 1\n".repeat(n);
             part("animmesh", &alloc::format!(" verts 3\n{FLAT} faces {n}\n{faces} sampleperiod 1\n animverts 6\n{FLAT}{FLAT}"))
-        }, 6),
+        }, 6 * 7),
         ("frames of a mesh whose faces name no vertex it has", |n| {
             let faces = "9 9 9 1\n".repeat(n);
             let frames = "0 0 0\n".repeat(n);
             let normals = "normals 1\n0 0 1\n";
             part("animmesh", &alloc::format!(" verts 1\n0 0 0\n{normals} faces {n}\n{faces} animverts {n}\n{frames}"))
         }, 7),
-        ("a walkmesh whose faces touch at one corner", |n| part("aabb", &star(n)), 0),
+        ("a walkmesh whose faces touch at one corner", |n| part("aabb", &star(n)), 4),
         ("vertices that want one seat of the weld's table", |n| part("trimesh", &one_seat(n)), 2),
         ("a parent looked for among nodes of one name", |n| {
             let twins = "node dummy Twin\n parent Root\nendnode\n".repeat(n);

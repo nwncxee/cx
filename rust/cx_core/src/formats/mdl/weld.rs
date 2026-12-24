@@ -62,6 +62,9 @@ impl Held {
     }
 }
 
+/// Steps from one face at three vertices to the next.
+const NEAR: u64 = 8;
+
 /// Steps it takes to gather what one vertex holds, each of it from a list of its own.
 const HOLD: u64 = 16;
 
@@ -232,7 +235,7 @@ impl Near {
     fn first_like(&mut self, ids: [usize; 3], b: &Budget) -> Result<Option<usize>, Stop> {
         let mut at = ids.map(|id| self.ends.get(id).map_or(0, |e| e.0));
         loop {
-            b.steps(1)?;
+            b.steps(NEAR)?;
             let Some(least) = at.iter().copied().filter(|f| *f != 0).min() else { return Ok(None) };
             if at.iter().filter(|f| **f == least).count() >= 2 {
                 return Ok(Some(least as usize - 1));

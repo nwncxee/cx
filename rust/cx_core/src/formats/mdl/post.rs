@@ -178,11 +178,15 @@ impl Touch {
     }
 }
 
+/// Steps to look up what a face found by a search has at its corners, beside the look at the face.
+const CORNERS: u64 = 6;
+
 /// The edges' cross product at a face, twice its area long.
-fn spread(ctx: &mut Ctx, verts: &List<Vec3>, [a, b, c]: [i32; 3]) -> Vec3 {
+fn spread(ctx: &mut Ctx, verts: &List<Vec3>, [a, b, c]: [i32; 3]) -> Result<Vec3, Stop> {
+    ctx.budget.steps(CORNERS)?;
     let (vb, va) = (ctx.at(verts, b), ctx.at(verts, a));
     let (vc, vb2) = (ctx.at(verts, c), ctx.at(verts, b));
-    cross(sub(vb, va), sub(vc, vb2))
+    Ok(cross(sub(vb, va), sub(vc, vb2)))
 }
 
 /// A normal for each corner of each face: the file's own, one a vertex, or the engine's from smoothing groups.
@@ -202,7 +206,7 @@ fn normals(raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<Normals, Stop> {
     for (i, f) in faces.iter().enumerate() {
         n.of.push([-1; 3], b)?;
         for (c, v) in f.v.into_iter().enumerate() {
-            let mut sum = spread(ctx, &raw.verts, f.v);
+            let mut sum = spread(ctx, &raw.verts, f.v)?;
             let flat = mdl_normalize_vec3(sum);
             let mut shared = None;
             if f.smooth_group != 0 {
@@ -212,9 +216,10 @@ fn normals(raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<Normals, Stop> {
                     // the engine tests the last corner first, which tells where a face names a vertex twice
                     let Some(k) = g.v.iter().rposition(|w| *w == v) else { continue };
                     if j > i {
-                        sum = add(sum, spread(ctx, &raw.verts, g.v));
+                        sum = add(sum, spread(ctx, &raw.verts, g.v)?);
                         continue;
                     }
+                    b.steps(CORNERS)?;
                     // only a nearly opposite normal is turned down, so the first face of an island makes the normal
                     // and the rest share it
                     let theirs = n.of.get(j).map_or(-1, |of| of[k]);
@@ -435,7 +440,7 @@ impl AnimMesh {
                         let j = j?;
                         let Some(g) = faces.get(j) else { continue };
                         if j == i || g.smooth_group & f.smooth_group != 0 {
-                            sum = add(sum, spread(ctx, frame, g.v));
+                            sum = add(sum, spread(ctx, frame, g.v)?);
                         }
                     }
                     if let Some(o) = usize::try_from(*normal).ok().and_then(|n| out.get_mut(n)) {
