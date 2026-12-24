@@ -184,14 +184,27 @@ internal static unsafe partial class LightmapBake
         try
         {
             RunInner(frame);
-            if (Hold || _bakePage >= 0 || _pending > 0 || _toPack.Count > 0 || _rekeyPending || _vkb.ReadQueued || _vkb.Draining)
-                _vkb.ScratchIdle = 0;
-            else if (++_vkb.ScratchIdle >= ScratchIdleFrames) VkFreeScratch();
+            if (ScratchDone()) VkFreeScratch();
             // the pages leave this slot readable: a lit bind inside the colour pass cannot place their barrier
             BakeVkState s = _vkb;
             if (s.Layers > 0) cl.ReadImages([s.View.PageA, s.View.PageB, s.View.PageC]);
         }
         finally { _vkb.Cl = null; _allocRun += AllocMark.TelemetryBytes() - a0; }
+    }
+
+    /// <summary>Once a frame: nothing has needed the scratch for <see cref="ScratchIdleFrames"/>, or all that is left to
+    /// bake waits for a page, and the scratch is room the page pool could grow into.</summary>
+    private static bool ScratchDone()
+    {
+        BakeVkState s = _vkb;
+        bool waits = WaitingRects > 0 && AllBaked && !_rekeyPending;
+        bool bakes = !waits && (Hold || _bakePage >= 0 || _pending > 0 || _toPack.Count > 0 || _rekeyPending);
+        if (bakes || s.ReadQueued || s.Draining)
+        {
+            s.ScratchIdle = 0;
+            return false;
+        }
+        return ++s.ScratchIdle >= ScratchIdleFrames || waits && s.Scratched;
     }
 
     /// <summary><see cref="VkLmReadyCheck"/>, made once: checking lightmap programs allocates no delegate.</summary>

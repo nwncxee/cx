@@ -25,6 +25,8 @@ internal static unsafe partial class LightmapBake
             Waiting(check, vk);
             PlanWithoutTheWaiting(check);
             Waiting(check, vk);
+            WaitFreesTheScratch(check);
+            Waiting(check, vk);
             RevokeEndsTheWait(check);
         }
         finally
@@ -115,6 +117,21 @@ internal static unsafe partial class LightmapBake
         check.Expect(!opened && _queue.Scans == before + 1, $"three frames of the wait scanned the rects {_queue.Scans - before} times, not once (a page opened: {opened})");
         Queue(0); _pending++;
         check.Expect(Queued().Lowest == 0, $"a rect queued on a resident page is not the next one baked: page {Queued().Lowest} is");
+    }
+
+    // Given a bake with its scratch made and nothing left to bake but the rect that waits for a page
+    // When a frame ends
+    // Then the scratch goes at once, under the loading cover too, and not while a readback or a resident rect needs it
+    private static void WaitFreesTheScratch(Checker check)
+    {
+        _vkb.Cols = HalfCols;
+        check.Expect(ScratchDone(), "the scratch is kept while the pool waits for room");
+        _vkb.ReadQueued = true;
+        check.Expect(!ScratchDone(), "the scratch goes with a readback in flight");
+        _vkb.ReadQueued = false;
+        Queue(0); _pending++;
+        check.Expect(!ScratchDone(), "the scratch goes with a rect queued on a resident page");
+        _vkb.Cols = 0;
     }
 
     // Given a pool that waits and never got a page
