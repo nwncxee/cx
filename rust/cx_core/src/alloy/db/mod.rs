@@ -16,6 +16,7 @@ pub mod draw_recipe;
 pub mod hit_grid;
 pub mod mesh_arena;
 pub mod mesh_bvh;
+pub mod record_table;
 pub mod scene_db;
 pub mod uniform_grid;
 
