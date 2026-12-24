@@ -92,6 +92,11 @@ pub struct Recorder {
     /// The held list was handed over on a timed frame. It is recorded at the present, after the frame's timing
     /// has ended, so the recording reads this and not the latch.
     pub(crate) held_timed: bool,
+    /// How many of the held bytes were handed over under the frame's per-command timing; what follows them (the
+    /// interface's list) was not.
+    held_ops_to: usize,
+    /// The list being recorded is timed per command up to this byte.
+    ops_to: usize,
     /// A held list was refused, and why. Whatever queued it may have gone on without it (a side submit, a
     /// destroy, a wait), so the present takes this and answers for the frame that was not drawn.
     pub(crate) held_dropped: Option<Refusal>,
@@ -169,6 +174,8 @@ impl Recorder {
             held: Vec::new(),
             held_tokens: Vec::new(),
             held_timed: false,
+            held_ops_to: 0,
+            ops_to: usize::MAX,
             held_dropped: None,
             retried: 0,
             refuse_once: None,
@@ -1947,7 +1954,7 @@ fn record_body(sh: &Shared, b: &mut Backend, cx: Ctx, bytes: &[u8], name: &str, 
         return Err(b.faults.count_only(kind));
     }
     let mut r = Reader::new(bytes)?;
-    let timed = timing::ops_timed(b);
+    let (ops_timed, ops_to) = (timing::ops_timed(b), b.exec.record.ops_to);
     let mut out = Ok(());
     loop {
         let at = r.offset();
@@ -1963,6 +1970,7 @@ fn record_body(sh: &Shared, b: &mut Backend, cx: Ctx, bytes: &[u8], name: &str, 
             update::end_run(b);
         }
         let op = op_index(&c);
+        let timed = ops_timed && at < ops_to;
         let t0 = if timed { monotonic_ticks() } else { 0 };
         let done = record_one(sh, b, cx, c);
         if timed {
@@ -2207,7 +2215,10 @@ fn submit_framed(
                 let t = monotonic_ticks();
                 crate::resources::copy::sealed(sh, b, stamp);
                 phases.trim = monotonic_ticks().saturating_sub(t);
-                sync::note_mid_frame_submit(b, name);
+                // a list meant for the async lane is beside the frame, wherever it ran
+                if !flags.contains(SubmitFlags::ASYNC) {
+                    sync::note_mid_frame_submit(b, name);
+                }
             }
             stamp_uses(b, lane, stamp);
         }
@@ -2267,11 +2278,17 @@ pub(crate) fn submit_held(sh: &Shared, b: &mut Backend, _swap: Option<u32>) -> O
     let mut tokens = core::mem::take(&mut b.exec.record.held_tokens);
     // the frame that handed the list over was timed or not; the frame is over by now and its latch is down
     let latch = timing::time_frame(b);
+    let ops_latch = timing::time_ops(b);
     if core::mem::take(&mut b.exec.record.held_timed) {
         timing::set_time_frame(b, true);
     }
+    // its commands were asked to be timed one by one or not, as far as the lists handed over under that ask reach
+    b.exec.record.ops_to = core::mem::take(&mut b.exec.record.held_ops_to);
+    timing::set_time_ops(b, b.exec.record.ops_to != 0);
     let r = submit(sh, b, &bytes, "held for present", &tokens, SubmitFlags::empty());
     timing::set_time_frame(b, latch);
+    timing::set_time_ops(b, ops_latch);
+    b.exec.record.ops_to = usize::MAX;
     if b.exec.record.held.is_empty() && b.exec.record.held_tokens.is_empty() {
         bytes.clear();
         tokens.clear();
@@ -2328,6 +2345,9 @@ fn append_held(b: &mut Backend, bytes: &[u8], tokens: &[u32]) -> Outcome<()> {
     rec.held.extend_from_slice(&bytes[..n]);
     rec.held_tokens.extend_from_slice(tokens);
     rec.held_timed |= b.dev.timing.time_frame;
+    if b.dev.timing.time_frame && b.dev.timing.time_ops {
+        rec.held_ops_to = rec.held.len();
+    }
     Ok(())
 }
 
@@ -2370,6 +2390,7 @@ pub(crate) fn close(sh: &Shared, b: &mut Backend) {
     }
     rec.held.clear();
     rec.held_timed = false;
+    rec.held_ops_to = 0;
     rec.held_dropped = None;
     rec.touched_bufs.clear();
     rec.touched_imgs.clear();
