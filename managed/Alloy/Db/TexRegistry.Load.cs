@@ -1787,6 +1787,17 @@ internal static unsafe partial class TexRegistry
 
     private static void Publish(in Landed l) { lock (_gate) _landed.Enqueue(l); }
 
+    /// <summary>Every result the drain published since the last <see cref="Tick"/>, in order.</summary>
+    private static void FileLanded()
+    {
+        while (true)
+        {
+            Landed l;
+            lock (_gate) { if (_landed.Count == 0) break; l = _landed.Dequeue(); }
+            FileArrival(l);
+        }
+    }
+
     /// <summary>One upload's result filed on the game thread; a result for an image the slot no longer wants
     /// frees what it made instead.</summary>
     private static void FileArrival(in Landed l)
@@ -1919,12 +1930,7 @@ internal static unsafe partial class TexRegistry
             lock (_gate) { if (_reminted.Count == 0) break; r = _reminted.Dequeue(); }
             lock (_lock) MarkDependents(r);
         }
-        while (true)
-        {
-            Landed l;
-            lock (_gate) { if (_landed.Count == 0) break; l = _landed.Dequeue(); }
-            FileArrival(l);
-        }
+        FileLanded();
         DrainBusyRetries();
         // After draining arrivals so a mask landing on this tick moves CasterPass on this tick rather than a frame late.
         OverrideReset.Tick();
@@ -2262,6 +2268,9 @@ internal static unsafe partial class TexRegistry
                 _async.DoneTags.Clear();
                 _async.Dev = null;
                 _async.Count = 0;
+                // A result not filed yet names an image of the device that went. Its slot keeps the revision, so
+                // Tick would take it and leave the slot Resident on a dead name, its reload called off.
+                _landed.Clear();
             }
             int high = cxrs_tex_high(_tbl);
             for (int i = 1; i < high; i++)

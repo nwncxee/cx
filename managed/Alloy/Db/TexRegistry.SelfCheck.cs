@@ -592,6 +592,7 @@ internal static unsafe partial class TexRegistry
             "1024x1024 companion map should not be sliced");
 
         ok &= RuntimeOverrideCheck(log);
+        ok &= DeviceLossCheck(log);
         ok &= SamplerOverrideCheck(log);
         ok &= DependentDedupAndRemintCheck(log);
         ok &= BusyRetryAndWorkerTxiCheck(log);
@@ -695,6 +696,38 @@ internal static unsafe partial class TexRegistry
         Retire(alias.Index);
         if (Valid(idleCell)) Retire(idleCell.Index);
         log.Info(check.Ok ? "TexRegistry.RuntimeOverride.SelfCheck: passed" : "TexRegistry.RuntimeOverride.SelfCheck: FAILED");
+        return check.Ok;
+    }
+
+    /// <summary>A device lost between an upload's result being published and <see cref="Tick"/> filing it: the result's
+    /// image went with the device, so the slot waits for its reload and draws that one. The names are the oracle.</summary>
+    private static bool DeviceLossCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "TexRegistry.DeviceLoss.SelfCheck");
+        int[] waiting = _waiting.ToArray();
+        Landed[] landed;
+        lock (_gate) landed = _landed.ToArray();
+        TexId full = Insert("cx_loss_full", TexKind.Plain), tail = Insert("cx_loss_tail", TexKind.Plain), missing = Insert("cx_loss_miss", TexKind.Plain);
+        uint revision = cxrs_tex_slot_revision(_tbl, full.Index);
+        var dead = new Landed(full, revision, 40, 41, 64, TexCoverage.Opaque, null, false, null);
+        Publish(dead);
+        Publish(dead with { Id = tail, Revision = cxrs_tex_slot_revision(_tbl, tail.Index), Name = 42, Handle = 43, Preview = true });
+        Publish(dead with { Id = missing, Revision = cxrs_tex_slot_revision(_tbl, missing.Index), Name = 0, Handle = 0, Why = "the device went" });
+        ContextLost();
+        FileLanded();
+        foreach (TexId id in (ReadOnlySpan<TexId>)[full, tail, missing])
+            check.Expect(StateOf(id) == TexState.Loading && !TryDrawable(id, out _, out _) && _name[id.Index] == 0
+                         && cxrs_tex_get_pend(_tbl, id.Index) == PendWaiting && _waiting.Contains(id.Index),
+                         $"\"{_resref[id.Index]}\" took a result of the lost device ({StateOf(id)}, name {_name[id.Index]}) or lost its reload");
+        Publish(dead with { Revision = cxrs_tex_slot_revision(_tbl, full.Index), Name = 50, Handle = 51 });
+        FileLanded();
+        check.Expect(TryResident(full, out uint name, out ulong handle) && name == 50 && handle == 51,
+                     $"the next device's upload did not land after the loss (name {name}, handle {handle})");
+        foreach (TexId id in (ReadOnlySpan<TexId>)[full, tail, missing]) if (Valid(id)) Retire(id.Index);
+        _waiting.Clear();
+        foreach (int slot in waiting) _waiting.Enqueue(slot);
+        lock (_gate) { _landed.Clear(); foreach (Landed l in landed) _landed.Enqueue(l); }
+        log.Info(check.Ok ? "TexRegistry.DeviceLoss.SelfCheck: passed" : "TexRegistry.DeviceLoss.SelfCheck: FAILED");
         return check.Ok;
     }
 
