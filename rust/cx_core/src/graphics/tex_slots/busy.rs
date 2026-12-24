@@ -71,11 +71,15 @@ impl TexSlots {
                 continue;
             }
             let e = self.book.busy.swap_remove(k);
+            // The slot was given to another, or reset: its flags are of that one's wait.
+            if !self.current(e.id, e.revision) {
+                continue;
+            }
             let i = slot_of(e.id);
             let urgent = self.lent.busy_urgent[i].get();
             self.lent.busy[i].set(0);
             self.lent.busy_urgent[i].set(0);
-            if self.current(e.id, e.revision) && self.book.table.state[i] == STATE_LOADING {
+            if self.book.table.state[i] == STATE_LOADING {
                 return Some(BusyDue { id: e.id, urgent });
             }
             self.lent.attempts[i].set(0);

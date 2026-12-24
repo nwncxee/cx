@@ -111,6 +111,21 @@ fn a_busy_store_is_tried_five_times_a_little_later_each_time() {
 }
 
 #[test]
+fn a_wait_that_ends_late_leaves_the_next_tenants_alone() {
+    let mut t = TexSlots::new();
+    let gone = take(&mut t, "a");
+    assert!(t.wait_busy(gone, 0, false, 0));
+    t.release(gone);
+    t.forget(&wide("a"), 0);
+    let heir = take(&mut t, "b");
+    assert!(slot_of(gone) == slot_of(heir) && t.wait_busy(heir, 0, true, 50));
+    assert!(t.next_busy(&mut t.busy_waiting(), 100).is_none());
+    assert_eq!((t.busy_waiting(), t.lent().busy[1].get(), t.lent().busy_urgent[1].get(), t.lent().attempts[1].get()), (1, 1, 1, 1));
+    let due = t.next_busy(&mut t.busy_waiting(), 150).unwrap();
+    assert_eq!((due.id, due.urgent), (heir, 1));
+}
+
+#[test]
 fn a_wish_waits_for_a_referenced_image() {
     let mut t = TexSlots::new();
     let a = take(&mut t, "a");

@@ -13,13 +13,13 @@
 # ms. Lists past 16 are cut to their first three, their last and a digest: the first 8 hex digits of a SHA-256. `-` is nothing.
 #
 # Recorded as it is today, right or not:
-#   busy: a retry that belonged to a slot's last tenant clears the flags of the new one, which then loses its panel's turn
 #   coverage: a worker that reads a .txi's words moves the coverage serial and names no slot
 #   recycled: after its 4095th generation a slot starts over, and the oldest handle to it is good again
 #
 # Changed on purpose since:
 #   loss: the queues go with the device. Every slot in use is queued again then, so a job on its way was read, decoded and uploaded
 #         twice; now it is dropped, wherever it is, and each slot loads once
+#   busy: a wait that ends late looks whose slot it is before it clears a flag, so the slot's next tenant keeps its panel's turn
 #
 # Not here: the reading and decoding of files, what the upload does with a texture, ripples, real threads, how long a search of the
 # index takes, log lines, and what a draw makes of an answer. Other suites and the GPU goldens hold those.
@@ -373,12 +373,12 @@ answers	busy: a waiting slot given to another that waits too	orc_heir=4.1, takes
 slots	busy: a waiting slot given to another that waits too	4.1 Loading "orc_heir" Auto>Plain refs 1 pend 0 rev 0 bytes 0 from 2:2033:1 tries 1 scheduled
 books	busy: a waiting slot given to another that waits too	live 4 high 5 idle -1..-1 bytes 131072+0 peak 131072 over 0 evicted models 0; busy 3.0r0@3200 4.0r0@3200 4.1r0@3250; coverage 1 2 4; acquires 1; table serial 2
 answers	busy: the first one's wait ends	-
-slots	busy: the first one's wait ends	3.0 Loading "orc_d" Auto>Plain refs 1 pend 2 rev 0 bytes 0 from 2:2033:1 urgent tries 1; 4.1 Loading "orc_heir" Auto>Plain refs 1 pend 0 rev 0 bytes 0 from 2:2033:1
+slots	busy: the first one's wait ends	3.0 Loading "orc_d" Auto>Plain refs 1 pend 2 rev 0 bytes 0 from 2:2033:1 urgent tries 1; 4.1 Loading "orc_heir" Auto>Plain refs 1 pend 0 rev 0 bytes 0 from 2:2033:1 tries 1 scheduled scheduled-urgent
 books	busy: the first one's wait ends	live 4 high 5 idle -1..-1 bytes 131072+0 peak 131072 over 0 evicted models 0; urgent in 3.0r0; pending 0+0+1; busy 4.1r0@3250; coverage 1 2 4; promotions 1; table serial 1
 answers	busy: the second one's	-
-slots	busy: the second one's	4.1 Loading "orc_heir" Auto>Plain refs 1 pend 2 rev 0 bytes 0 from 2:2033:1
-books	busy: the second one's	live 4 high 5 idle -1..-1 bytes 131072+0 peak 131072 over 0 evicted models 0; in 4.1r0; urgent in 3.0r0; pending 1+0+1; coverage 1 2 4; table serial 1
-answers	busy: both load	takes urgent 3.0 4.1, uploads 3 for 3.0, uploads 4 for 4.1
+slots	busy: the second one's	4.1 Loading "orc_heir" Auto>Plain refs 1 pend 2 rev 0 bytes 0 from 2:2033:1 urgent tries 1
+books	busy: the second one's	live 4 high 5 idle -1..-1 bytes 131072+0 peak 131072 over 0 evicted models 0; urgent in 3.0r0 4.1r0; pending 0+0+2; coverage 1 2 4; promotions 1; table serial 1
+answers	busy: both load	takes urgent 3.0 urgent 4.1, uploads 3 for 3.0, uploads 4 for 4.1
 slots	busy: both load	3.0 Resident "orc_d" Auto>Plain refs 1 pend 0 rev 0 bytes 65536 name 3 h3 Opaque 0/0 mean 0.125 from 2:2033:1; 4.1 Resident "orc_heir" Auto>Plain refs 1 pend 0 rev 0 bytes 65536 name 4 h4 Opaque 0/0 mean 0.125 from 2:2033:1
 books	busy: both load	live 4 high 5 idle -1..-1 bytes 262144+0 peak 262144 over 0 evicted models 0; coverage 1 2 4 3; uploads 2; mints 2; table serial 2; coverage serial 2
 answers	busy: settled	takes nothing
