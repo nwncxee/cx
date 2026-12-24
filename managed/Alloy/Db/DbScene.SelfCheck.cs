@@ -53,6 +53,8 @@ internal static unsafe class DbSceneSelfCheck
         var check = new Checker(log, "DbScene.SelfCheck");
         check.Expect(SceneDb.Scenes.Live == 0, $"no fixture scene outlives its suite ({SceneDb.Scenes.Live} live)");
         check.Expect(SceneDb.Objects.Live == 0, $"no fixture object outlives its suite ({SceneDb.Objects.Live} live)");
+        string rows = SceneDb.RowStats();
+        check.Expect(rows.Length == 0, $"no suite's refused or retired rows are on the session's /alloy line: \"{rows}\"");
         string feed = DbFeed.Stats(), skin = DbAnim.SkinPeriod();
         string? left = SuiteCount(feed, skin);
         check.Expect(left == null, $"no suite's {left} count is on the session's period lines: \"{feed}\", \"{skin}\"");
@@ -612,6 +614,10 @@ internal static unsafe class DbSceneSelfCheck
         // is timing: it can land in either measured block (live, 120 bytes once). A per-frame allocator
         // allocates in BOTH blocks; a one-off in at most one -- so the cleaner block is the marginal cost.
         int half = Frames / 2, threeQ = Frames * 3 / 4;
+        // A whole audit pass has just ended, so the publishes below are the first shares of the next ones: 200 frames
+        // of a 64th each end three.
+        long audited = SceneDb.Audit();
+        while (SceneDb.Audit() == audited) { }
         for (int i = 0; i < half; i++) RenderSnapshot.Publish();
         AllocMark m1 = AllocMark.Start();
         for (int i = half; i < threeQ; i++) RenderSnapshot.Publish();
@@ -620,6 +626,9 @@ internal static unsafe class DbSceneSelfCheck
         for (int i = threeQ; i < Frames; i++) RenderSnapshot.Publish();
         long block2 = m2.Delta();
         long perBlock = Math.Min(block1, block2);
+
+        long passes = SceneDb.Audit() - audited - 1;
+        check.Expect(passes == 3, $"{Frames} published frames audit the tables three times over, not {passes}");
 
         bool joined = consumer.Join(5000);
         check.Expect(joined, "the consumer thread drains every published frame and finishes");

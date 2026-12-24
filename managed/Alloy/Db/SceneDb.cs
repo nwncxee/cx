@@ -122,16 +122,20 @@ public static partial class SceneDb
     /// what it stands for is a caller that kept a handle, or an index, longer than its record.</summary>
     internal static string TableStats()
     {
-        string all = "";
-        foreach ((string name, DbTable t) in new[] { ("scene", Scenes), ("object", Objects), ("part", Parts), ("camera", Cameras), ("tile", Tiles), ("light", Lights) })
-        {
-            if (t.Retired != 0) all += $", {t.Retired} {name} rows retired";
-            if (t.RefusedFrees != 0) all += $", {t.RefusedFrees} {name} FREES REFUSED (not live)";
-            if (t.RefusedMarks != 0) all += $", {t.RefusedMarks} {name} MARKS REFUSED (no such row)";
-        }
-        string dead = RustHost.SceneAudited();
+        string all = RowStats(), dead = RustHost.SceneAudited();
         return dead.Length == 0 ? all : all + " | dead ids held:" + dead;
     }
+
+    /// <summary><see cref="TableStats"/> without the audit's part.</summary>
+    internal static string RowStats()
+        => RowStats("scene", Scenes) + RowStats("object", Objects) + RowStats("part", Parts)
+         + RowStats("camera", Cameras) + RowStats("tile", Tiles) + RowStats("light", Lights);
+
+    /// <summary>One table's share of the line, each clause with its own comma before it.</summary>
+    internal static string RowStats(string name, DbTable t)
+        => (t.Retired == 0 ? "" : $", {t.Retired} {name} rows retired")
+         + (t.RefusedFrees == 0 ? "" : $", {t.RefusedFrees} {name} FREES REFUSED (not live)")
+         + (t.RefusedMarks == 0 ? "" : $", {t.RefusedMarks} {name} MARKS REFUSED (no such row)");
 
     /// <summary>Looks through a 64th of the live rows for ids whose record is gone, for <see cref="TableStats"/>. It changes
     /// nothing: a reader asks <see cref="DbTable.Valid"/> anyway, and a count that keeps growing is somebody not letting go.

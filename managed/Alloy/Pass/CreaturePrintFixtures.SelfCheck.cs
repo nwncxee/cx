@@ -456,6 +456,7 @@ internal static unsafe partial class Weather
         DbId obj = SceneDb.Objects.Alloc();
         if (obj.IsNull) return obj;
         int o = obj.Index;
+        DbFeed.InitObject(o);
         SceneDb.ObjKindOf[o] = ObjKind.Model;
         SceneDb.ObjModel[o] = m;
         SceneDb.ObjPos[o] = at;

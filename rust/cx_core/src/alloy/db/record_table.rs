@@ -252,13 +252,15 @@ impl RecordTable {
         had
     }
 
-    /// Undoes [`Self::set_aside`], but for the clocks and the ring.
+    /// Undoes [`Self::set_aside`], but for the clocks and the ring. What was refused in between is forgotten: it stood
+    /// for a caller of the check's.
     pub fn put_back(&mut self, had: &Self) {
         let clock = self.slots.mark_clock;
         self.fill_from(&had.slots);
         self.pose.copy_from_slice(&had.pose);
         self.slots.mark_clock = clock;
         self.head.take_mark = had.head.take_mark;
+        (self.head.refused_frees, self.head.refused_marks) = (had.head.refused_frees, had.head.refused_marks);
         self.publish();
     }
 
@@ -548,7 +550,10 @@ mod tests {
         assert!(!t.valid(a) && t.head().live == 0 && t.head().high == 1 && t.head().mark == was.head.mark);
         assert_eq!(t.alloc(), 1);
         t.mark(1, 1, |_| false);
+        t.mark(64, 1, |_| false);
+        assert!(!t.free(run as u32, |_| false) && (t.head().refused_frees, t.head().refused_marks) == (1, 1));
         t.put_back(&had);
+        assert_eq!((t.head().refused_frees, t.head().refused_marks), (0, 0), "refused of a check's own rows");
         assert!(t.valid(a) && t.live_at(run + 4) && !t.live_at(run + 5));
         assert_eq!((t.head().live, t.head().dirty_n, t.head().take_mark), (6, 6, 0));
         assert_eq!((&t.slots.mark_at, &t.pose), (&was.slots.mark_at, &was.pose));

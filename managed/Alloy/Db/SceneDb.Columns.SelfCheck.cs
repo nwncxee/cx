@@ -34,8 +34,15 @@ public static partial class SceneDb
                      $"the audit said '{held}' of a tile whose scene is gone, and '{standing}' before");
         TileScene[tile.Index] = was;
         Tiles.Free(tile);
-        Tiles.Free(tile);
-        check.Expect(TableStats().Contains("tile FREES REFUSED"), "a tile freed twice is not counted");
+        // a table of its own: a refusal counted on the session's would stand on its /alloy line
+        using (var own = new DbTable(4))
+        {
+            DbId twice = own.Alloc();
+            own.Free(twice);
+            check.Expect(RowStats("own", own).Length == 0, $"a table that refused nothing says '{RowStats("own", own)}'");
+            own.Free(twice);
+            check.Expect(RowStats("own", own) == ", 1 own FREES REFUSED (not live)", $"a row freed twice reads '{RowStats("own", own)}'");
+        }
         if (check.Ok) log.Info("SceneDb.ColumnsSelfCheck: passed");
         return check.Ok;
     }
