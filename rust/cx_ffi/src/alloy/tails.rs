@@ -10,6 +10,7 @@
 
 use core::mem::size_of;
 
+use cx_core::alloy::core::world_impulses::WorldImpulsesCore;
 use cx_core::alloy::tails::*;
 
 use crate::{bytes_from_raw, bytes_from_raw_mut, ranges_disjoint};
@@ -1430,8 +1431,8 @@ pub unsafe extern "C" fn cxrs_p19_tails_air_step_drift(
     params: *const AirDriftStepParams,
     floor: *const f32,
     floor_len: usize,
-    gust_masks: *const f32,
-    gust_len: usize,
+    impulses: *const WorldImpulsesCore,
+    impulse_strength: f32,
     pos: *mut [f32; 3],
     vel: *mut [f32; 3],
     age: *mut f32,
@@ -1452,14 +1453,8 @@ pub unsafe extern "C" fn cxrs_p19_tails_air_step_drift(
     {
         return 0;
     }
-    let gm = if gust_masks.is_null() || gust_len == 0 {
-        None
-    } else {
-        let Some(s) = (unsafe { slice_from_raw(gust_masks, gust_len) }) else {
-            return 0;
-        };
-        Some(s)
-    };
+    let impulses = if const_ptr_ok(impulses) { Some(unsafe { &*impulses }) } else { None };
+    let gust_mask = |xy: [f32; 2]| impulses.map_or(1.0, |w| w.gust_mask_at(true, impulse_strength, xy));
     let (Some(fl), Some(sp), Some(sv), Some(sa), Some(sl), Some(ss), Some(slv)) = (
         unsafe { slice_from_raw(floor, floor_len) },
         unsafe { slice_from_raw_mut(pos, n) },
@@ -1472,7 +1467,7 @@ pub unsafe extern "C" fn cxrs_p19_tails_air_step_drift(
         return 0;
     };
     unsafe {
-        *out = air_step_drift(&*params, fl, gm, sp, sv, sa, sl, ss, slv);
+        *out = air_step_drift(&*params, fl, gust_mask, sp, sv, sa, sl, ss, slv);
     }
     1
 }

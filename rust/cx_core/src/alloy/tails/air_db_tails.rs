@@ -1647,11 +1647,13 @@ pub fn air_step_ambient(
 }
 
 /// Batched `AirScene.StepDrift` (spawn + integrate) in one FFI call, with Verus-bounded spawn cap (`<= 16`).
+/// `gust_mask` is how much of the wind reaches a world XY (`WorldImpulses.GustMaskAt`, 1 where no impulse plays): it
+/// is asked where a streak is about to be born as well as where the live ones are, so none starts in a blast's calm.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn air_step_drift(
     params: &AirDriftStepParams,
     floor: &[f32],
-    gust_masks: Option<&[f32]>,
+    gust_mask: impl Fn([f32; 2]) -> f32,
     pos: &mut [[f32; 3]],
     vel: &mut [[f32; 3]],
     age: &mut [f32],
@@ -1726,6 +1728,10 @@ pub fn air_step_drift(
                 if c < 0 {
                     break;
                 }
+                if gust_mask([wx, wy]) < 0.5 {
+                    tries += 1;
+                    continue;
+                }
                 let z_off = if low_skim {
                     0.15 + 3.2 * pow_f32(air_hash(key, 2), 1.6)
                 } else {
@@ -1750,10 +1756,7 @@ pub fn air_step_drift(
     while i < n {
         if live[i] != 0 {
             let p0 = pos[i];
-            let gm = match gust_masks {
-                Some(gm_s) if i < gm_s.len() => gm_s[i],
-                _ => 1.0,
-            };
+            let gm = gust_mask([p0[0], p0[1]]);
             let age_rate = if gm < 0.35 { 1.0 + 4.0 * (1.0 - gm) } else { 1.0 };
             let na = age[i] + dt * age_rate;
             if na >= life[i] {
