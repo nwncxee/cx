@@ -4,6 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use cx_core::graphics::vk::glsl::types::BIND_SAMPLED;
+use cx_vk::error::Refusal;
 use cx_vk::execute::stream::{Cmd, Reader};
 use cx_vk::types::{Format, ImageBinding, SamplerId};
 
@@ -184,4 +185,23 @@ fn a_malformed_frame_records_nothing() {
         assert_eq!(rec(&mut s, &dev, &f).status, status::FAILED);
     }
     assert_eq!(size_of::<AuxFrame>(), 272);
+}
+
+#[test]
+fn a_program_says_whether_it_can_draw_before_it_does() {
+    use crate::reflect::SKIP_WAITS;
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let fmt = Format::Rgba16F as u8;
+    let mut s = AuxState::fresh(0);
+    assert_eq!(s.ready(&dev, SLOT_TAA, fmt), 0, "never loaded: its draw asks for it");
+    assert_eq!(load(&mut s, &dev, SLOT_TAA), 0);
+    dev.refuse("post test", Refusal::NotYet);
+    assert_eq!(s.ready(&dev, SLOT_TAA, fmt), SKIP_WAITS);
+    dev.s.borrow_mut().refuse.clear();
+    assert_eq!(s.ready(&dev, SLOT_TAA, fmt), 0);
+    let made = dev.live("pipeline");
+    assert_eq!(rec(&mut s, &dev, &frame(SLOT_TAA)).status, status::RECORDED);
+    assert_eq!(dev.live("pipeline"), made, "the draw takes the pipeline the question made");
+    assert_eq!(s.ready(&dev, SLOTS as u8, fmt), SKIP_STANDS);
 }

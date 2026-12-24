@@ -36,6 +36,8 @@ internal static unsafe partial class PostChainVk
         public bool ResolveStock;
         /// <summary>The bloom has said how it runs on this device: as compute, stood down, or refused.</summary>
         public bool ComputeSaid;
+        /// <summary>The last resolve wrote nothing: its draw sat out.</summary>
+        public bool ResolveSat;
     }
 
     private static PostVkState _s = new();
@@ -52,6 +54,10 @@ internal static unsafe partial class PostChainVk
         _s.Said = false;
         _s.ComputeSaid = false;
     }
+
+    /// <summary>The last resolve drew nothing, so its target holds no picture of this frame. A refusal that may pass is one
+    /// such frame after another, not the end of Alloy: the world is left unpainted and the GUI clears the screen.</summary>
+    internal static bool ResolveSat => _s.ResolveSat;
 
     /// <summary>True when the resolve program built from embedded sources with no content override.</summary>
     internal static bool ResolveStock => _s.ResolveStock;
@@ -258,6 +264,7 @@ internal static unsafe partial class PostChainVk
                     if (!vk.MakeRoom((long)Math.Max(srcW, 1) * Math.Max(srcH, 1) * 2, ref evictions, ref lastTry)) return default;
                     break;
                 default:
+                    vk.WakeLinkerIfQueued();   // a stage whose pipeline waits may have asked for it
                     return default;
             }
         }
@@ -286,6 +293,7 @@ internal static unsafe partial class PostChainVk
                             VkBindTally.Count(VkBindBy.Post, o.Binds);
                         }
                         vk.WakeLinkerIfQueued();   // the resolve makes its pipeline per target format as it records
+                        s.ResolveSat = o.Skipped != 0;
                         return true;
                     case RustHost.PassNeedPrograms:
                         SlotPrograms.Load(vk, RustHost.PassResolve, 0);

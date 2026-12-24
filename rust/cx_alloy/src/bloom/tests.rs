@@ -157,6 +157,24 @@ fn a_refused_fragment_stage_resolves_the_frame_without_bloom() {
 }
 
 #[test]
+fn a_fragment_draw_that_waits_resolves_the_frame_without_bloom() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = BloomState::fresh(0);
+    let f = frame(64, 64, false);
+    assert_eq!(rec(&mut s, &dev, &f).status, status::NEED_PROGRAMS);
+    for slot in [SLOT_DOWN, SLOT_UP] {
+        assert_eq!(load_stage(&mut s, &dev, slot), 0);
+    }
+    dev.refuse("post test", Refusal::NotYet);
+    let out = rec(&mut s, &dev, &f);
+    assert_eq!((out.status, out.bytes), (status::FAILED, 0), "the resolve would add levels nothing wrote");
+    dev.s.borrow_mut().refuse.clear();
+    let out = rec(&mut s, &dev, &f);
+    assert_eq!((out.status, out.binds), (status::RECORDED, 5), "with no reload");
+}
+
+#[test]
 fn the_levels_alone_when_the_shim_draws_fragments() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);

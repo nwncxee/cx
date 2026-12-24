@@ -29,6 +29,17 @@ pub unsafe extern "C" fn cxrs_alloy_post_aux_record(dev: *const Device, frame: *
     o.status
 }
 
+/// Whether the program in `slot` can draw into one `fmt` target now (`cx_alloy::post_aux::AuxState::ready`): 0, 1 when
+/// its refusal stands, 2 when the device builds its pipeline again.
+///
+/// # Safety
+/// `dev` as [`dev_in`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_post_aux_ready(dev: *const Device, slot: u8, fmt: u8) -> u8 {
+    let Some(d) = (unsafe { dev_in(dev) }) else { return cx_alloy::reflect::SKIP_STANDS };
+    POST_AUX.lock().ready(d, slot, fmt)
+}
+
 /// The byte size of `AuxFrame`, for the shim's mirror check.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_alloy_post_aux_abi_size() -> usize {
@@ -45,6 +56,7 @@ mod tests {
         let mut o = ResolveOut::default();
         assert_eq!(unsafe { cxrs_alloy_post_aux_record(core::ptr::null(), &f, &mut o) }, cx_alloy::status::FAILED);
         assert_eq!(unsafe { cxrs_alloy_post_aux_record(core::ptr::null(), &f, core::ptr::null_mut()) }, cx_alloy::status::FAILED);
+        assert_eq!(unsafe { cxrs_alloy_post_aux_ready(core::ptr::null(), 0, 1) }, cx_alloy::reflect::SKIP_STANDS);
         assert_eq!(cxrs_alloy_post_aux_abi_size(), 272);
     }
 }

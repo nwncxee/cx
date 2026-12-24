@@ -40,8 +40,10 @@ internal static unsafe partial class PostStack
         /// found them.</summary>
         public int ReadsEngine;
         public bool EngineSaid;
-        /// <summary>Frames left without the taa stage, whose pipeline the device builds again: they draw unjittered.</summary>
-        public int TaaHeld;
+        /// <summary>The taa stage is out while the device builds a pipeline of it again: the frames draw unjittered.
+        /// <see cref="TaaInto"/>: the target format its own draw waits for, none when the accumulator's does.</summary>
+        public bool TaaHeld;
+        public Format TaaInto;
         /// <summary>Cached stock-override flags for folding gamma/vibrance into the resolve without per-frame allocations.</summary>
         public bool FoldChecked, FoldChainUp, GammaStock, VibFsStock, VibStock;
         public ImageId A, B, Hist0, Hist1;
@@ -144,7 +146,7 @@ internal static unsafe partial class PostStack
 
     /// <summary>Is the Vulkan taa stage refused on this device, or out while its pipeline is built again? The frame then draws
     /// unjittered.</summary>
-    internal static bool TaaVkFailed => _vk.TaaHeld > 0 || _stages[TaaAt].Failed || (_vk.AuxRefused & 1 << RustHost.PostAuxTaa) != 0
+    internal static bool TaaVkFailed => _vk.TaaHeld || _stages[TaaAt].Failed || (_vk.AuxRefused & 1 << RustHost.PostAuxTaa) != 0
                                          || (_vk.Dev is VkBackend d && MotionVectors.FailedOn(d));
 
     /// <summary>The post chain and the stack on Vulkan: the resolve into the stack's first image (or the screen
@@ -221,7 +223,7 @@ internal static unsafe partial class PostStack
                 log.Always($"PostStack: NOT DRAWN on Vulkan, and switched on -- the {missing} stage(s); the frame resolves without them");
         }
         // the last stage draws to the screen, so which stages can draw is settled before any does
-        if (s.TaaHeld > 0) s.TaaHeld--;
+        if (s.TaaHeld) s.TaaHeld = TaaWaits(vk, cl, s, log);
         live = Drawable(vk, cl, s, live, out bool fuseSharpVib, log);
         taa &= (live & 1 << TaaAt) != 0;
         Rect rect = new(display[0], display[1], dw, dh);
@@ -277,6 +279,13 @@ internal static unsafe partial class PostStack
         // the pair is exactly s.W x s.H and the resolve draws all of it, so nothing of the clear would survive
         if (!PostChainVk.Record(vk, cl, hdr, sky, glow, s.A, false, viewport, pair, vel, log, LoadOp.DontCare,
                                 gamma: resolveGamma, vibrance: resolveVibrance, upscaled: fsr)) return false;
+        if (PostChainVk.ResolveSat)
+        {
+            // the stages would draw what the pair held before this frame
+            s.HistValid = false;
+            if (taa || fsr) MotionVectors.RollHistory();
+            return true;
+        }
         ImageId read = s.A, write = s.B;
         int left = System.Numerics.BitOperations.PopCount((uint)live) - (fuseSharpVib ? 1 : 0);
         Vector2 sharpDepthLin = default;
@@ -357,9 +366,20 @@ internal static unsafe partial class PostStack
         return true;
     }
 
-    /// <summary>The frames the taa stage stays out once its pipeline waits: the device's own first wait before it builds a
-    /// refused pipeline again. Asking again draws a jittered frame, so it is not asked every frame.</summary>
-    private const int TaaHeldFrames = 30;
+    /// <summary>Does the held taa stage still wait for a pipeline? Asked here, ahead of any draw, so the frame that takes it
+    /// back is jittered and resolved. A refusal that stands ends the wait: the stage is out until a reload.</summary>
+    private static bool TaaWaits(VkBackend vk, CommandList cl, StackVkState s, ExtenderLog log)
+    {
+        // nobody asks for the stage now; the next frame that does finds out anew
+        if (Post.Aa.V != Post.AaFsr || Fsr.On) return false;
+        int stage = SlotReady(vk, cl, s, (byte)TaaAt, s.TaaInto, log);
+        int accum = AuxReady(vk, s, RustHost.PostAuxTaa, log)
+            ? RustHost.cxrs_alloy_post_aux_ready(vk.Handle, RustHost.PostAuxTaa, (byte)Format.Rgba16F) : RustHost.SkipStands;
+        vk.WakeLinkerIfQueued();
+        if (stage == RustHost.SkipStands) _stages[TaaAt].Failed = true;
+        if (accum == RustHost.SkipStands) s.AuxRefused |= 1 << RustHost.PostAuxTaa;
+        return stage == RustHost.SkipWaits || accum == RustHost.SkipWaits;
+    }
 
     /// <summary>Of the stages in <paramref name="live"/>, those that can draw this frame, each asked from the last back for
     /// the target it would write: the screen for the last that can, the pair for every other. A stage whose refusal stands
@@ -397,7 +417,7 @@ internal static unsafe partial class PostStack
             if (i == TaaAt)
             {
                 s.HistValid = false;
-                if (why == RustHost.SkipWaits) s.TaaHeld = TaaHeldFrames;
+                if (why == RustHost.SkipWaits) (s.TaaHeld, s.TaaInto) = (true, into);
             }
         }
         vk.WakeLinkerIfQueued();   // a stage's first ask for a format makes its pipeline
@@ -729,9 +749,11 @@ internal static unsafe partial class PostStack
             Blend = reset || !s.CoverValid ? 1f : SkyCoverBlend,
             Images = PostChainVk.PostImages(new PostChainVk.Inputs(default, default, depth, read, vel, HistLinear: true)),
         };
-        bool drew = Aux(vk, cl, s, RustHost.PostAuxCover, ref f, write, Format.R16F, LoadOp.DontCare, dw, dh, log) == AuxDrawn.Drew;
+        AuxDrawn d = Aux(vk, cl, s, RustHost.PostAuxCover, ref f, write, Format.R16F, LoadOp.DontCare, dw, dh, log);
         cl.EndLabel();
-        if (!drew) return SkyRefused(s, depth, "its pipeline was refused", log);
+        if (d != AuxDrawn.Drew) s.CoverValid = false;
+        if (d == AuxDrawn.Waits) return new(depth);
+        if (d != AuxDrawn.Drew) return SkyRefused(s, depth, "its pipeline was refused", log);
         s.CoverCur ^= 1;
         s.CoverValid = true;
         return new(write, Cover: true);
@@ -748,7 +770,7 @@ internal static unsafe partial class PostStack
         s.SkyFogged = false;
         if (dome || !FogVolume.Built) return false;
         PostChainVk.Ensure(vk, log);
-        bool drew = false;
+        AuxDrawn d = AuxDrawn.Failed;
         if (AuxReady(vk, s, RustHost.PostAuxSkyFog, log))
         {
             cl.BeginLabel("bare-sky fog"u8);
@@ -758,14 +780,15 @@ internal static unsafe partial class PostStack
                 Images = PostChainVk.PostImages(new PostChainVk.Inputs(default, default, depth)),
             };
             f.VFog = FogVolume.Terms(capture: false, out f.VFogVp);
-            drew = Aux(vk, cl, s, RustHost.PostAuxSkyFog, ref f, hdr, Format.Rgba16F, LoadOp.Load, rw, rh, log) == AuxDrawn.Drew;
+            d = Aux(vk, cl, s, RustHost.PostAuxSkyFog, ref f, hdr, Format.Rgba16F, LoadOp.Load, rw, rh, log);
             cl.EndLabel();
         }
-        if (!drew && !s.SkyFogSaid)
+        bool off = d is not (AuxDrawn.Drew or AuxDrawn.Waits);
+        if (off && !s.SkyFogSaid)
             log.Always("PostStack: the bare-sky fog is OFF -- its program or its pipeline was refused (logged above). The resolve "
                      + "fogs bare sky after the effects, so an effect in front of open fog is hidden");
-        s.SkyFogSaid |= !drew;
-        return s.SkyFogged = drew;
+        s.SkyFogSaid |= off;
+        return s.SkyFogged = d == AuxDrawn.Drew;
     }
 
     /// <summary>The sky coverage after FidelityFX Depth of Field, at <paramref name="w"/> x <paramref name="h"/> (the
@@ -784,7 +807,7 @@ internal static unsafe partial class PostStack
             s.DofSkyImg = PostChainVk.Target(vk, w, h, Format.R16F, "vk dof sky coverage", alias: AliasLanes.Narrow);
             s.DofSkyW = w; s.DofSkyH = h;
         }
-        bool drew = false;
+        AuxDrawn d = AuxDrawn.Failed;
         if (!s.DofSkyImg.IsNull && AuxReady(vk, s, RustHost.PostAuxDofSky, log))
         {
             cl.BeginLabel("dof sky coverage"u8);
@@ -797,10 +820,11 @@ internal static unsafe partial class PostStack
                 Coc = new Vector4(cmd.CocScale, 0.5f * DepthOfField.CocLimitFactor * h, sky.Cover ? 1f : 0f, 0f),
                 Images = PostChainVk.PostImages(new PostChainVk.Inputs(default, default, depth, sky.Cover ? sky.Image : default, HistLinear: true)),
             };
-            drew = Aux(vk, cl, s, RustHost.PostAuxDofSky, ref f, s.DofSkyImg, Format.R16F, LoadOp.DontCare, w, h, log) == AuxDrawn.Drew;
+            d = Aux(vk, cl, s, RustHost.PostAuxDofSky, ref f, s.DofSkyImg, Format.R16F, LoadOp.DontCare, w, h, log);
             cl.EndLabel();
         }
-        if (!drew)
+        if (d == AuxDrawn.Waits) return sky;
+        if (d != AuxDrawn.Drew)
         {
             if (!s.DofSkySaid)
                 log.Always("PostStack: the DoF sky coverage is OFF -- its program, target or pipeline was refused (logged above). "
@@ -902,7 +926,7 @@ internal static unsafe partial class PostStack
         if (d != AuxDrawn.Drew)
         {
             // the frames after this one draw unjittered: until the pipeline is asked for again, or for the session
-            if (d == AuxDrawn.Waits) s.TaaHeld = TaaHeldFrames;
+            if (d == AuxDrawn.Waits) (s.TaaHeld, s.TaaInto) = (true, default);
             else if (d == AuxDrawn.Skipped) s.AuxRefused |= 1 << RustHost.PostAuxTaa;
             s.HistValid = false;
             return cur;

@@ -234,7 +234,9 @@ fn a_stage_pipeline_the_device_builds_again_is_asked_for_again() {
         load_stage(&mut s, &dev, slot);
     }
     dev.refuse("post test", Refusal::NotYet);
+    s.track.valid = true;
     assert_eq!(arm(&mut s, &dev, &arm_frame()).status, status::IDLE);
+    assert!(!s.track.valid, "a frame that waits leaves the history behind");
     dev.s.borrow_mut().refuse.clear();
     let o = arm(&mut s, &dev, &arm_frame());
     assert_eq!((o.status, o.need), (status::READY, 0), "with no reload");

@@ -511,6 +511,8 @@ impl SsrState {
         }
         let last_try = f.last_try != 0;
         if let Err(s) = self.ensure(dev, last_try) {
+            // so does one whose pipeline waits
+            self.track.valid &= s != status::IDLE;
             return self.answer(out, s);
         }
         if f.w <= 0 || f.h <= 0 {
