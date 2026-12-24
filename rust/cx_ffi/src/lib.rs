@@ -21,6 +21,7 @@ mod runtime {
     #[cfg_attr(target_os = "linux", link(name = "c"))]
     unsafe extern "C" {
         fn malloc(size: usize) -> *mut u8;
+        fn calloc(count: usize, size: usize) -> *mut u8;
         fn free(ptr: *mut u8);
         fn abort() -> !;
     }
@@ -33,30 +34,41 @@ mod runtime {
     /// Over-aligns with a pointer header when `layout.align() > 16`.
     struct CAllocator;
 
+    /// `take` hands out memory of a size; the block returned is inside it, aligned as `layout` asks.
+    unsafe fn aligned(layout: Layout, take: impl FnOnce(usize) -> *mut u8) -> *mut u8 {
+        let align = layout.align();
+        let size = layout.size().max(1);
+        if align <= 16 {
+            return take(size);
+        }
+        let total = match size
+            .checked_add(align)
+            .and_then(|n| n.checked_add(core::mem::size_of::<usize>()))
+        {
+            Some(n) => n,
+            None => return core::ptr::null_mut(),
+        };
+        let raw = take(total);
+        if raw.is_null() {
+            return core::ptr::null_mut();
+        }
+        let start = (raw as usize) + core::mem::size_of::<usize>();
+        let aligned = (start + align - 1) & !(align - 1);
+        unsafe {
+            *((aligned - core::mem::size_of::<usize>()) as *mut *mut u8) = raw;
+        }
+        aligned as *mut u8
+    }
+
     unsafe impl GlobalAlloc for CAllocator {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            let align = layout.align();
-            let size = layout.size().max(1);
-            if align <= 16 {
-                return unsafe { malloc(size) };
-            }
-            let total = match size
-                .checked_add(align)
-                .and_then(|n| n.checked_add(core::mem::size_of::<usize>()))
-            {
-                Some(n) => n,
-                None => return core::ptr::null_mut(),
-            };
-            let raw = unsafe { malloc(total) };
-            if raw.is_null() {
-                return core::ptr::null_mut();
-            }
-            let start = (raw as usize) + core::mem::size_of::<usize>();
-            let aligned = (start + align - 1) & !(align - 1);
-            unsafe {
-                *((aligned - core::mem::size_of::<usize>()) as *mut *mut u8) = raw;
-            }
-            aligned as *mut u8
+            unsafe { aligned(layout, |n| malloc(n)) }
+        }
+
+        /// `calloc`, which hands out a big block as the system gave it: its pages cost nothing before their first
+        /// use, where the default fills all of them with zeros again.
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            unsafe { aligned(layout, |n| calloc(1, n)) }
         }
 
         unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
