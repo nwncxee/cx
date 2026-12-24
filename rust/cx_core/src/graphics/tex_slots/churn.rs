@@ -564,8 +564,9 @@ impl Churn {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri looks at all the lent memory at each read of it, for minutes; the small tests cover the unsafe part")]
 fn a_long_session_leaves_no_texture_image_or_slot_behind() {
-    let (rounds, steps) = if cfg!(miri) { (1, 400) } else { (200, 4000) };
+    let (rounds, steps) = (200, 4000);
     let (mut refused, mut reloads, mut worn) = (0, 0, 0);
     for seed in 1..=rounds {
         let mut c = Churn::new(0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(seed), if seed % 2 == 0 { 6 } else { 200 });
@@ -577,5 +578,5 @@ fn a_long_session_leaves_no_texture_image_or_slot_behind() {
         reloads += c.reloads;
         worn += c.t.lent.head.counts.worn.get();
     }
-    assert!(cfg!(miri) || refused > 1000 && reloads > 1000 && worn > 1000, "{refused} refused, {reloads} reloads, {worn} worn");
+    assert!(refused > 1000 && reloads > 1000 && worn > 1000, "{refused} refused, {reloads} reloads, {worn} worn");
 }

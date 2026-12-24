@@ -233,15 +233,15 @@ fn longest_search(t: &TexSlots) -> usize {
 /// Over eight million textures the longest search moved between 75 and 123 buckets, and at most 17,341 were in use,
 /// neither of them growing. Without the reclaim 59,704 are in use after the first 131,072 textures.
 #[test]
+#[cfg_attr(miri, ignore = "minutes, and no unsafe code of its own")]
 fn a_miss_stays_short_after_a_million_textures() {
     const HELD: usize = 8000;
     let mut t = TexSlots::new();
-    let rounds = if cfg!(miri) { 300 } else { 1_000_000 };
-    let held = HELD.min(rounds / 2);
+    let rounds = 1_000_000;
     let mut ids = alloc::collections::VecDeque::new();
     for k in 0..rounds {
         ids.push_back((k, take(&mut t, &alloc::format!("t{k}"))));
-        if ids.len() > held {
+        if ids.len() > HELD {
             let (was, id) = ids.pop_front().unwrap();
             t.release(id);
             assert!(t.forget(&wide(&alloc::format!("t{was}")), 0));
@@ -270,6 +270,7 @@ fn full_table() -> TexSlots {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "four thousand tenants")]
 fn a_slot_out_of_generations_is_not_given_out_again() {
     let mut t = TexSlots::new();
     take(&mut t, "t");
