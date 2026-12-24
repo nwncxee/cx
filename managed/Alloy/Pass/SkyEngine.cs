@@ -29,7 +29,7 @@ internal static unsafe class SkyEngine
 
     /// <summary>The CxSky block: <c>vec4 cxSkyV[539]</c> at <see cref="UboSlots.Sky"/>. The self-check holds Rust's
     /// count and the GLSL's to it.</summary>
-    internal const int BlockFloats = 2860, BlockBytes = BlockFloats * sizeof(float);
+    internal const int BlockFloats = 2864, BlockBytes = BlockFloats * sizeof(float);
 
     /// <summary>The <c>capability</c> name: <c>cx_cap_sky</c>.</summary>
     internal const string CapName = Group;

@@ -5,12 +5,12 @@
 use super::{Blend, Field, Group};
 
 /// The block's vec4 count (GLSL `CX_SKY_VEC4S`).
-pub const SKY_VEC4S: usize = 715;
+pub const SKY_VEC4S: usize = 716;
 /// The block's float count: what one pack writes.
 pub const SKY_FLOATS: usize = SKY_VEC4S * 4;
 
 /// Every field of the block, in schema order.
-pub static FIELDS: [Field; 532] = [
+pub static FIELDS: [Field; 533] = [
     Field { name: "SKY_SUN_DIR", offset: 0, width: 3, array: false, defaults: &[0.0, -0.5, 0.8660254], range: None, blend: Blend::Pick, group: Group::State, amount: None },
     Field { name: "SKY_MOON_DIR", offset: 4, width: 3, array: false, defaults: &[0.0, 0.5735764, -0.819152], range: None, blend: Blend::Pick, group: Group::State, amount: None },
     Field { name: "SKY_MOON_PHASE", offset: 3, width: 1, array: false, defaults: &[0.5], range: None, blend: Blend::Pick, group: Group::State, amount: None },
@@ -391,127 +391,128 @@ pub static FIELDS: [Field; 532] = [
     Field { name: "NEBULAE_TURN", offset: 2204, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 1.0)), blend: Blend::Pick, group: Group::Nebulae, amount: None },
     Field { name: "NEBULAE_DAY", offset: 2205, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Nebulae, amount: None },
     Field { name: "NEBULAE_UPRIGHT", offset: 2206, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 1.0)), blend: Blend::Pick, group: Group::Nebulae, amount: None },
-    Field { name: "GALLEON", offset: 2207, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Nebulae, amount: Some(2207) },
-    Field { name: "GALLEON_PLACE", offset: 2208, width: 2, array: false, defaults: &[1.8e2, 38.0], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Nebulae, amount: Some(2207) },
-    Field { name: "GALLEON_SIZE", offset: 2210, width: 1, array: false, defaults: &[55.0], range: Some((2.0, 1.6e2)), blend: Blend::Lerp, group: Group::Nebulae, amount: Some(2207) },
-    Field { name: "GALLEON_ROLL", offset: 2211, width: 1, array: false, defaults: &[0.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Bearing, group: Group::Nebulae, amount: Some(2207) },
-    Field { name: "GALLEON_COL", offset: 2212, width: 3, array: false, defaults: &[0.95, 0.45, 0.2], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2207) },
-    Field { name: "GALLEON_COL2", offset: 2216, width: 3, array: false, defaults: &[0.3, 0.6, 0.95], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2207) },
-    Field { name: "GALLEON_COL3", offset: 2220, width: 3, array: false, defaults: &[0.95, 0.35, 0.7], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2207) },
-    Field { name: "COLORSPRAY", offset: 2215, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Nebulae, amount: Some(2215) },
-    Field { name: "COLORSPRAY_PLACE", offset: 2224, width: 2, array: false, defaults: &[0.0, 42.0], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Nebulae, amount: Some(2215) },
-    Field { name: "COLORSPRAY_SIZE", offset: 2219, width: 1, array: false, defaults: &[6.0e1], range: Some((2.0, 1.6e2)), blend: Blend::Lerp, group: Group::Nebulae, amount: Some(2215) },
-    Field { name: "COLORSPRAY_ROLL", offset: 2223, width: 1, array: false, defaults: &[0.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Bearing, group: Group::Nebulae, amount: Some(2215) },
-    Field { name: "COLORSPRAY_COL", offset: 2228, width: 3, array: false, defaults: &[1.0, 0.25, 0.55], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2215) },
-    Field { name: "COLORSPRAY_COL2", offset: 2232, width: 3, array: false, defaults: &[1.0, 0.75, 0.2], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2215) },
-    Field { name: "COLORSPRAY_COL3", offset: 2236, width: 3, array: false, defaults: &[0.2, 0.6, 1.0], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2215) },
-    Field { name: "HAIRSTAR", offset: 2226, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Nebulae, amount: Some(2226) },
-    Field { name: "HAIRSTAR_PLACE", offset: 2240, width: 2, array: false, defaults: &[9.0e1, 3.0e1], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Nebulae, amount: Some(2226) },
-    Field { name: "HAIRSTAR_TAIL", offset: 2227, width: 1, array: false, defaults: &[25.0], range: Some((1.0, 1.2e2)), blend: Blend::Lerp, group: Group::Nebulae, amount: Some(2226) },
-    Field { name: "HAIRSTAR_HEAD", offset: 2231, width: 1, array: false, defaults: &[0.6], range: Some((0.05, 6.0)), blend: Blend::Lerp, group: Group::Nebulae, amount: Some(2226) },
-    Field { name: "HAIRSTAR_ROLL", offset: 2235, width: 1, array: false, defaults: &[0.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Bearing, group: Group::Nebulae, amount: Some(2226) },
-    Field { name: "HAIRSTAR_COL", offset: 2244, width: 3, array: false, defaults: &[1.0, 0.86, 0.62], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2226) },
-    Field { name: "HAIRSTAR_COL2", offset: 2248, width: 3, array: false, defaults: &[0.4, 0.68, 1.0], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2226) },
-    Field { name: "SUN2", offset: 2239, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2239) },
-    Field { name: "SUN2_SIZE", offset: 2242, width: 1, array: false, defaults: &[4.0], range: Some((0.2, 6.0e1)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2239) },
-    Field { name: "SUN2_COL", offset: 2252, width: 3, array: false, defaults: &[1.0, 0.6, 0.28], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Suns, amount: Some(2239) },
-    Field { name: "SUN2_APART", offset: 2256, width: 2, array: false, defaults: &[13.0, 7.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2239) },
-    Field { name: "SUN3", offset: 2243, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2243) },
-    Field { name: "SUN3_SIZE", offset: 2247, width: 1, array: false, defaults: &[2.0], range: Some((0.2, 6.0e1)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2243) },
-    Field { name: "SUN3_COL", offset: 2260, width: 3, array: false, defaults: &[0.6, 0.76, 1.0], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Suns, amount: Some(2243) },
-    Field { name: "SUN3_APART", offset: 2258, width: 2, array: false, defaults: &[-2.0e1, 9.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2243) },
-    Field { name: "SUN4", offset: 2251, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2251) },
-    Field { name: "SUN4_SIZE", offset: 2255, width: 1, array: false, defaults: &[16.0], range: Some((0.2, 6.0e1)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2251) },
-    Field { name: "SUN4_COL", offset: 2264, width: 3, array: false, defaults: &[1.0, 0.32, 0.16], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Suns, amount: Some(2251) },
-    Field { name: "SUN4_APART", offset: 2268, width: 2, array: false, defaults: &[48.0, -6.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2251) },
-    Field { name: "MOON2", offset: 2263, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2263) },
-    Field { name: "MOON2_SIZE", offset: 2267, width: 1, array: false, defaults: &[2.8], range: Some((0.2, 9.0e1)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2263) },
-    Field { name: "MOON2_COL", offset: 2272, width: 3, array: false, defaults: &[1.0, 0.86, 0.7], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Moons, amount: Some(2263) },
-    Field { name: "MOON2_PHASE", offset: 2270, width: 1, array: false, defaults: &[0.06], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2263) },
-    Field { name: "MOON2_APART", offset: 2276, width: 2, array: false, defaults: &[14.0, 9.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2263) },
-    Field { name: "MOON3", offset: 2271, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2271) },
-    Field { name: "MOON3_SIZE", offset: 2275, width: 1, array: false, defaults: &[1.6], range: Some((0.2, 9.0e1)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2271) },
-    Field { name: "MOON3_COL", offset: 2280, width: 3, array: false, defaults: &[0.72, 0.86, 1.0], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Moons, amount: Some(2271) },
-    Field { name: "MOON3_PHASE", offset: 2278, width: 1, array: false, defaults: &[0.9], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2271) },
-    Field { name: "MOON3_APART", offset: 2284, width: 2, array: false, defaults: &[-15.0, 5.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2271) },
-    Field { name: "MOON4", offset: 2279, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2279) },
-    Field { name: "MOON4_SIZE", offset: 2283, width: 1, array: false, defaults: &[9.0], range: Some((0.2, 9.0e1)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2279) },
-    Field { name: "MOON4_COL", offset: 2288, width: 3, array: false, defaults: &[1.0, 0.62, 0.55], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Moons, amount: Some(2279) },
-    Field { name: "MOON4_PHASE", offset: 2286, width: 1, array: false, defaults: &[0.2], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2279) },
-    Field { name: "MOON4_APART", offset: 2292, width: 2, array: false, defaults: &[36.0, -8.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2279) },
-    Field { name: "PLANETS_TURN", offset: 2287, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 1.0)), blend: Blend::Pick, group: Group::Planets, amount: None },
-    Field { name: "PLANETS_DAY", offset: 2291, width: 1, array: false, defaults: &[0.4], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Planets, amount: None },
+    Field { name: "NEBULAE_RISE", offset: 2207, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 9.0e1)), blend: Blend::Lerp, group: Group::Nebulae, amount: None },
+    Field { name: "GALLEON", offset: 2208, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Nebulae, amount: Some(2208) },
+    Field { name: "GALLEON_PLACE", offset: 2209, width: 2, array: false, defaults: &[1.8e2, 38.0], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Nebulae, amount: Some(2208) },
+    Field { name: "GALLEON_SIZE", offset: 2211, width: 1, array: false, defaults: &[55.0], range: Some((2.0, 1.6e2)), blend: Blend::Lerp, group: Group::Nebulae, amount: Some(2208) },
+    Field { name: "GALLEON_ROLL", offset: 2212, width: 1, array: false, defaults: &[0.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Bearing, group: Group::Nebulae, amount: Some(2208) },
+    Field { name: "GALLEON_COL", offset: 2213, width: 3, array: false, defaults: &[0.95, 0.45, 0.2], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2208) },
+    Field { name: "GALLEON_COL2", offset: 2216, width: 3, array: false, defaults: &[0.3, 0.6, 0.95], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2208) },
+    Field { name: "GALLEON_COL3", offset: 2220, width: 3, array: false, defaults: &[0.95, 0.35, 0.7], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2208) },
+    Field { name: "COLORSPRAY", offset: 2219, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Nebulae, amount: Some(2219) },
+    Field { name: "COLORSPRAY_PLACE", offset: 2224, width: 2, array: false, defaults: &[0.0, 42.0], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Nebulae, amount: Some(2219) },
+    Field { name: "COLORSPRAY_SIZE", offset: 2223, width: 1, array: false, defaults: &[6.0e1], range: Some((2.0, 1.6e2)), blend: Blend::Lerp, group: Group::Nebulae, amount: Some(2219) },
+    Field { name: "COLORSPRAY_ROLL", offset: 2226, width: 1, array: false, defaults: &[0.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Bearing, group: Group::Nebulae, amount: Some(2219) },
+    Field { name: "COLORSPRAY_COL", offset: 2228, width: 3, array: false, defaults: &[1.0, 0.25, 0.55], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2219) },
+    Field { name: "COLORSPRAY_COL2", offset: 2232, width: 3, array: false, defaults: &[1.0, 0.75, 0.2], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2219) },
+    Field { name: "COLORSPRAY_COL3", offset: 2236, width: 3, array: false, defaults: &[0.2, 0.6, 1.0], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2219) },
+    Field { name: "HAIRSTAR", offset: 2227, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Nebulae, amount: Some(2227) },
+    Field { name: "HAIRSTAR_PLACE", offset: 2240, width: 2, array: false, defaults: &[9.0e1, 3.0e1], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Nebulae, amount: Some(2227) },
+    Field { name: "HAIRSTAR_TAIL", offset: 2231, width: 1, array: false, defaults: &[25.0], range: Some((1.0, 1.2e2)), blend: Blend::Lerp, group: Group::Nebulae, amount: Some(2227) },
+    Field { name: "HAIRSTAR_HEAD", offset: 2235, width: 1, array: false, defaults: &[0.6], range: Some((0.05, 6.0)), blend: Blend::Lerp, group: Group::Nebulae, amount: Some(2227) },
+    Field { name: "HAIRSTAR_ROLL", offset: 2239, width: 1, array: false, defaults: &[0.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Bearing, group: Group::Nebulae, amount: Some(2227) },
+    Field { name: "HAIRSTAR_COL", offset: 2244, width: 3, array: false, defaults: &[1.0, 0.86, 0.62], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2227) },
+    Field { name: "HAIRSTAR_COL2", offset: 2248, width: 3, array: false, defaults: &[0.4, 0.68, 1.0], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Nebulae, amount: Some(2227) },
+    Field { name: "SUN2", offset: 2242, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2242) },
+    Field { name: "SUN2_SIZE", offset: 2243, width: 1, array: false, defaults: &[4.0], range: Some((0.2, 6.0e1)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2242) },
+    Field { name: "SUN2_COL", offset: 2252, width: 3, array: false, defaults: &[1.0, 0.6, 0.28], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Suns, amount: Some(2242) },
+    Field { name: "SUN2_APART", offset: 2256, width: 2, array: false, defaults: &[13.0, 7.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2242) },
+    Field { name: "SUN3", offset: 2247, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2247) },
+    Field { name: "SUN3_SIZE", offset: 2251, width: 1, array: false, defaults: &[2.0], range: Some((0.2, 6.0e1)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2247) },
+    Field { name: "SUN3_COL", offset: 2260, width: 3, array: false, defaults: &[0.6, 0.76, 1.0], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Suns, amount: Some(2247) },
+    Field { name: "SUN3_APART", offset: 2258, width: 2, array: false, defaults: &[-2.0e1, 9.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2247) },
+    Field { name: "SUN4", offset: 2255, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2255) },
+    Field { name: "SUN4_SIZE", offset: 2263, width: 1, array: false, defaults: &[16.0], range: Some((0.2, 6.0e1)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2255) },
+    Field { name: "SUN4_COL", offset: 2264, width: 3, array: false, defaults: &[1.0, 0.32, 0.16], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Suns, amount: Some(2255) },
+    Field { name: "SUN4_APART", offset: 2268, width: 2, array: false, defaults: &[48.0, -6.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Suns, amount: Some(2255) },
+    Field { name: "MOON2", offset: 2267, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2267) },
+    Field { name: "MOON2_SIZE", offset: 2270, width: 1, array: false, defaults: &[2.8], range: Some((0.2, 9.0e1)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2267) },
+    Field { name: "MOON2_COL", offset: 2272, width: 3, array: false, defaults: &[1.0, 0.86, 0.7], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Moons, amount: Some(2267) },
+    Field { name: "MOON2_PHASE", offset: 2271, width: 1, array: false, defaults: &[0.06], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2267) },
+    Field { name: "MOON2_APART", offset: 2276, width: 2, array: false, defaults: &[14.0, 9.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2267) },
+    Field { name: "MOON3", offset: 2275, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2275) },
+    Field { name: "MOON3_SIZE", offset: 2278, width: 1, array: false, defaults: &[1.6], range: Some((0.2, 9.0e1)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2275) },
+    Field { name: "MOON3_COL", offset: 2280, width: 3, array: false, defaults: &[0.72, 0.86, 1.0], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Moons, amount: Some(2275) },
+    Field { name: "MOON3_PHASE", offset: 2279, width: 1, array: false, defaults: &[0.9], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2275) },
+    Field { name: "MOON3_APART", offset: 2284, width: 2, array: false, defaults: &[-15.0, 5.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2275) },
+    Field { name: "MOON4", offset: 2283, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2283) },
+    Field { name: "MOON4_SIZE", offset: 2286, width: 1, array: false, defaults: &[9.0], range: Some((0.2, 9.0e1)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2283) },
+    Field { name: "MOON4_COL", offset: 2288, width: 3, array: false, defaults: &[1.0, 0.62, 0.55], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Moons, amount: Some(2283) },
+    Field { name: "MOON4_PHASE", offset: 2287, width: 1, array: false, defaults: &[0.2], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2283) },
+    Field { name: "MOON4_APART", offset: 2292, width: 2, array: false, defaults: &[36.0, -8.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Moons, amount: Some(2283) },
+    Field { name: "PLANETS_TURN", offset: 2291, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 1.0)), blend: Blend::Pick, group: Group::Planets, amount: None },
+    Field { name: "PLANETS_DAY", offset: 2294, width: 1, array: false, defaults: &[0.4], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Planets, amount: None },
     Field { name: "PLANETS_LIGHT", offset: 2296, width: 3, array: false, defaults: &[0.0, 0.0, 0.0], range: Some((-1.0, 1.0)), blend: Blend::Lerp, group: Group::Planets, amount: None },
-    Field { name: "PLANETS_DARK", offset: 2294, width: 1, array: false, defaults: &[0.006], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Planets, amount: None },
-    Field { name: "PLANETS_AIR", offset: 2295, width: 1, array: false, defaults: &[1.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Planets, amount: None },
-    Field { name: "PLANETS_SPIN", offset: 2299, width: 1, array: false, defaults: &[1.0], range: Some((0.0, 8.0)), blend: Blend::Lerp, group: Group::Planets, amount: None },
-    Field { name: "PLANETS_BOOST", offset: 2300, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Planets, amount: None },
-    Field { name: "ANADIA", offset: 2301, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2301) },
-    Field { name: "ANADIA_PLACE", offset: 2302, width: 2, array: false, defaults: &[236.0, 2.0e1], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2301) },
-    Field { name: "ANADIA_SIZE", offset: 2304, width: 1, array: false, defaults: &[5.0], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2301) },
-    Field { name: "ANADIA_TILT", offset: 2305, width: 2, array: false, defaults: &[18.0, 24.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2301) },
-    Field { name: "ANADIA_FAR", offset: 2307, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2301) },
-    Field { name: "ANADIA_COL", offset: 2308, width: 3, array: false, defaults: &[0.88, 0.56, 0.2], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2301) },
-    Field { name: "ANADIA_COL2", offset: 2312, width: 3, array: false, defaults: &[0.27, 0.46, 0.15], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2301) },
-    Field { name: "ANADIA_COL3", offset: 2316, width: 3, array: false, defaults: &[0.4, 0.15, 0.05], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2301) },
-    Field { name: "COLIAR", offset: 2311, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2311) },
-    Field { name: "COLIAR_PLACE", offset: 2320, width: 2, array: false, defaults: &[2.0e2, 32.0], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2311) },
-    Field { name: "COLIAR_SIZE", offset: 2315, width: 1, array: false, defaults: &[18.0], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2311) },
-    Field { name: "COLIAR_TILT", offset: 2322, width: 2, array: false, defaults: &[-14.0, 1.0e1], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2311) },
-    Field { name: "COLIAR_FAR", offset: 2319, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2311) },
-    Field { name: "COLIAR_COL", offset: 2324, width: 3, array: false, defaults: &[0.6, 0.61, 0.65], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2311) },
-    Field { name: "COLIAR_COL2", offset: 2328, width: 3, array: false, defaults: &[0.97, 0.95, 0.91], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2311) },
-    Field { name: "COLIAR_COL3", offset: 2332, width: 3, array: false, defaults: &[0.33, 0.37, 0.46], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2311) },
-    Field { name: "TORIL", offset: 2327, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2327) },
-    Field { name: "TORIL_PLACE", offset: 2336, width: 2, array: false, defaults: &[1.5e2, 4.0e1], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2327) },
-    Field { name: "TORIL_SIZE", offset: 2331, width: 1, array: false, defaults: &[16.0], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2327) },
-    Field { name: "TORIL_TILT", offset: 2338, width: 2, array: false, defaults: &[23.0, 12.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2327) },
-    Field { name: "TORIL_FAR", offset: 2335, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2327) },
-    Field { name: "TORIL_COL", offset: 2340, width: 3, array: false, defaults: &[0.03, 0.14, 0.38], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2327) },
-    Field { name: "TORIL_COL2", offset: 2344, width: 3, array: false, defaults: &[0.2, 0.34, 0.12], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2327) },
-    Field { name: "TORIL_COL3", offset: 2348, width: 3, array: false, defaults: &[1.0, 1.0, 1.0], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2327) },
-    Field { name: "KARPRI", offset: 2343, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2343) },
-    Field { name: "KARPRI_PLACE", offset: 2352, width: 2, array: false, defaults: &[165.0, 24.0], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2343) },
-    Field { name: "KARPRI_SIZE", offset: 2347, width: 1, array: false, defaults: &[9.0], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2343) },
-    Field { name: "KARPRI_TILT", offset: 2354, width: 2, array: false, defaults: &[-2.0e1, 22.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2343) },
-    Field { name: "KARPRI_FAR", offset: 2351, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2343) },
-    Field { name: "KARPRI_COL", offset: 2356, width: 3, array: false, defaults: &[0.03, 0.17, 0.68], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2343) },
-    Field { name: "KARPRI_COL2", offset: 2360, width: 3, array: false, defaults: &[0.93, 0.97, 1.0], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2343) },
-    Field { name: "KARPRI_COL3", offset: 2364, width: 3, array: false, defaults: &[0.06, 0.36, 0.27], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2343) },
-    Field { name: "CHANDOS", offset: 2359, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2359) },
-    Field { name: "CHANDOS_PLACE", offset: 2368, width: 2, array: false, defaults: &[1.2e2, 3.0e1], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2359) },
-    Field { name: "CHANDOS_SIZE", offset: 2363, width: 1, array: false, defaults: &[11.0], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2359) },
-    Field { name: "CHANDOS_TILT", offset: 2370, width: 2, array: false, defaults: &[12.0, -1.0e1], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2359) },
-    Field { name: "CHANDOS_FAR", offset: 2367, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2359) },
-    Field { name: "CHANDOS_COL", offset: 2372, width: 3, array: false, defaults: &[0.07, 0.27, 0.34], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2359) },
-    Field { name: "CHANDOS_COL2", offset: 2376, width: 3, array: false, defaults: &[0.47, 0.36, 0.25], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2359) },
-    Field { name: "CHANDOS_COL3", offset: 2380, width: 3, array: false, defaults: &[0.86, 0.92, 0.94], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2359) },
-    Field { name: "GLYTH", offset: 2375, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2375) },
-    Field { name: "GLYTH_PLACE", offset: 2384, width: 2, array: false, defaults: &[96.0, 36.0], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2375) },
-    Field { name: "GLYTH_SIZE", offset: 2379, width: 1, array: false, defaults: &[9.0], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2375) },
-    Field { name: "GLYTH_TILT", offset: 2386, width: 2, array: false, defaults: &[-18.0, 16.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2375) },
-    Field { name: "GLYTH_FAR", offset: 2383, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2375) },
-    Field { name: "GLYTH_COL", offset: 2388, width: 3, array: false, defaults: &[0.33, 0.37, 0.16], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2375) },
-    Field { name: "GLYTH_COL2", offset: 2392, width: 3, array: false, defaults: &[0.38, 0.23, 0.13], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2375) },
-    Field { name: "GLYTH_COL3", offset: 2396, width: 3, array: false, defaults: &[0.8, 0.77, 0.72], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2375) },
-    Field { name: "GARDEN", offset: 2391, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2391) },
-    Field { name: "GARDEN_PLACE", offset: 2400, width: 2, array: false, defaults: &[262.0, 34.0], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2391) },
-    Field { name: "GARDEN_SIZE", offset: 2395, width: 1, array: false, defaults: &[9.0], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2391) },
-    Field { name: "GARDEN_TILT", offset: 2402, width: 2, array: false, defaults: &[0.0, 0.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2391) },
-    Field { name: "GARDEN_FAR", offset: 2399, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2391) },
-    Field { name: "GARDEN_COL", offset: 2404, width: 3, array: false, defaults: &[0.44, 0.34, 0.26], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2391) },
-    Field { name: "GARDEN_COL2", offset: 2408, width: 3, array: false, defaults: &[0.18, 0.52, 0.14], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2391) },
-    Field { name: "GARDEN_COL3", offset: 2412, width: 3, array: false, defaults: &[0.34, 0.27, 0.12], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2391) },
-    Field { name: "HCATHA", offset: 2407, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2407) },
-    Field { name: "HCATHA_PLACE", offset: 2416, width: 2, array: false, defaults: &[312.0, 4.0e1], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2407) },
-    Field { name: "HCATHA_SIZE", offset: 2411, width: 1, array: false, defaults: &[1.0e1], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2407) },
-    Field { name: "HCATHA_TILT", offset: 2418, width: 2, array: false, defaults: &[14.0, 28.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2407) },
-    Field { name: "HCATHA_FAR", offset: 2415, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2407) },
-    Field { name: "HCATHA_COL", offset: 2420, width: 3, array: false, defaults: &[0.4, 0.78, 0.92], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2407) },
-    Field { name: "HCATHA_COL2", offset: 2424, width: 3, array: false, defaults: &[0.52, 0.47, 0.52], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2407) },
-    Field { name: "HCATHA_COL3", offset: 2428, width: 3, array: false, defaults: &[0.94, 1.0, 0.97], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2407) },
+    Field { name: "PLANETS_DARK", offset: 2295, width: 1, array: false, defaults: &[0.006], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Planets, amount: None },
+    Field { name: "PLANETS_AIR", offset: 2299, width: 1, array: false, defaults: &[1.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Planets, amount: None },
+    Field { name: "PLANETS_SPIN", offset: 2300, width: 1, array: false, defaults: &[1.0], range: Some((0.0, 8.0)), blend: Blend::Lerp, group: Group::Planets, amount: None },
+    Field { name: "PLANETS_BOOST", offset: 2301, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Planets, amount: None },
+    Field { name: "ANADIA", offset: 2302, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2302) },
+    Field { name: "ANADIA_PLACE", offset: 2304, width: 2, array: false, defaults: &[236.0, 2.0e1], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2302) },
+    Field { name: "ANADIA_SIZE", offset: 2303, width: 1, array: false, defaults: &[5.0], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2302) },
+    Field { name: "ANADIA_TILT", offset: 2306, width: 2, array: false, defaults: &[18.0, 24.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2302) },
+    Field { name: "ANADIA_FAR", offset: 2308, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2302) },
+    Field { name: "ANADIA_COL", offset: 2309, width: 3, array: false, defaults: &[0.88, 0.56, 0.2], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2302) },
+    Field { name: "ANADIA_COL2", offset: 2312, width: 3, array: false, defaults: &[0.27, 0.46, 0.15], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2302) },
+    Field { name: "ANADIA_COL3", offset: 2316, width: 3, array: false, defaults: &[0.4, 0.15, 0.05], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2302) },
+    Field { name: "COLIAR", offset: 2315, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2315) },
+    Field { name: "COLIAR_PLACE", offset: 2320, width: 2, array: false, defaults: &[2.0e2, 32.0], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2315) },
+    Field { name: "COLIAR_SIZE", offset: 2319, width: 1, array: false, defaults: &[18.0], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2315) },
+    Field { name: "COLIAR_TILT", offset: 2322, width: 2, array: false, defaults: &[-14.0, 1.0e1], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2315) },
+    Field { name: "COLIAR_FAR", offset: 2324, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2315) },
+    Field { name: "COLIAR_COL", offset: 2325, width: 3, array: false, defaults: &[0.6, 0.61, 0.65], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2315) },
+    Field { name: "COLIAR_COL2", offset: 2328, width: 3, array: false, defaults: &[0.97, 0.95, 0.91], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2315) },
+    Field { name: "COLIAR_COL3", offset: 2332, width: 3, array: false, defaults: &[0.33, 0.37, 0.46], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2315) },
+    Field { name: "TORIL", offset: 2331, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2331) },
+    Field { name: "TORIL_PLACE", offset: 2336, width: 2, array: false, defaults: &[1.5e2, 4.0e1], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2331) },
+    Field { name: "TORIL_SIZE", offset: 2335, width: 1, array: false, defaults: &[16.0], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2331) },
+    Field { name: "TORIL_TILT", offset: 2338, width: 2, array: false, defaults: &[23.0, 12.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2331) },
+    Field { name: "TORIL_FAR", offset: 2340, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2331) },
+    Field { name: "TORIL_COL", offset: 2341, width: 3, array: false, defaults: &[0.03, 0.14, 0.38], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2331) },
+    Field { name: "TORIL_COL2", offset: 2344, width: 3, array: false, defaults: &[0.2, 0.34, 0.12], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2331) },
+    Field { name: "TORIL_COL3", offset: 2348, width: 3, array: false, defaults: &[1.0, 1.0, 1.0], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2331) },
+    Field { name: "KARPRI", offset: 2347, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2347) },
+    Field { name: "KARPRI_PLACE", offset: 2352, width: 2, array: false, defaults: &[165.0, 24.0], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2347) },
+    Field { name: "KARPRI_SIZE", offset: 2351, width: 1, array: false, defaults: &[9.0], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2347) },
+    Field { name: "KARPRI_TILT", offset: 2354, width: 2, array: false, defaults: &[-2.0e1, 22.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2347) },
+    Field { name: "KARPRI_FAR", offset: 2356, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2347) },
+    Field { name: "KARPRI_COL", offset: 2357, width: 3, array: false, defaults: &[0.03, 0.17, 0.68], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2347) },
+    Field { name: "KARPRI_COL2", offset: 2360, width: 3, array: false, defaults: &[0.93, 0.97, 1.0], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2347) },
+    Field { name: "KARPRI_COL3", offset: 2364, width: 3, array: false, defaults: &[0.06, 0.36, 0.27], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2347) },
+    Field { name: "CHANDOS", offset: 2363, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2363) },
+    Field { name: "CHANDOS_PLACE", offset: 2368, width: 2, array: false, defaults: &[1.2e2, 3.0e1], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2363) },
+    Field { name: "CHANDOS_SIZE", offset: 2367, width: 1, array: false, defaults: &[11.0], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2363) },
+    Field { name: "CHANDOS_TILT", offset: 2370, width: 2, array: false, defaults: &[12.0, -1.0e1], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2363) },
+    Field { name: "CHANDOS_FAR", offset: 2372, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2363) },
+    Field { name: "CHANDOS_COL", offset: 2373, width: 3, array: false, defaults: &[0.07, 0.27, 0.34], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2363) },
+    Field { name: "CHANDOS_COL2", offset: 2376, width: 3, array: false, defaults: &[0.47, 0.36, 0.25], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2363) },
+    Field { name: "CHANDOS_COL3", offset: 2380, width: 3, array: false, defaults: &[0.86, 0.92, 0.94], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2363) },
+    Field { name: "GLYTH", offset: 2379, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2379) },
+    Field { name: "GLYTH_PLACE", offset: 2384, width: 2, array: false, defaults: &[96.0, 36.0], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2379) },
+    Field { name: "GLYTH_SIZE", offset: 2383, width: 1, array: false, defaults: &[9.0], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2379) },
+    Field { name: "GLYTH_TILT", offset: 2386, width: 2, array: false, defaults: &[-18.0, 16.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2379) },
+    Field { name: "GLYTH_FAR", offset: 2388, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2379) },
+    Field { name: "GLYTH_COL", offset: 2389, width: 3, array: false, defaults: &[0.33, 0.37, 0.16], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2379) },
+    Field { name: "GLYTH_COL2", offset: 2392, width: 3, array: false, defaults: &[0.38, 0.23, 0.13], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2379) },
+    Field { name: "GLYTH_COL3", offset: 2396, width: 3, array: false, defaults: &[0.8, 0.77, 0.72], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2379) },
+    Field { name: "GARDEN", offset: 2395, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2395) },
+    Field { name: "GARDEN_PLACE", offset: 2400, width: 2, array: false, defaults: &[262.0, 34.0], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2395) },
+    Field { name: "GARDEN_SIZE", offset: 2399, width: 1, array: false, defaults: &[9.0], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2395) },
+    Field { name: "GARDEN_TILT", offset: 2402, width: 2, array: false, defaults: &[0.0, 0.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2395) },
+    Field { name: "GARDEN_FAR", offset: 2404, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2395) },
+    Field { name: "GARDEN_COL", offset: 2405, width: 3, array: false, defaults: &[0.44, 0.34, 0.26], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2395) },
+    Field { name: "GARDEN_COL2", offset: 2408, width: 3, array: false, defaults: &[0.18, 0.52, 0.14], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2395) },
+    Field { name: "GARDEN_COL3", offset: 2412, width: 3, array: false, defaults: &[0.34, 0.27, 0.12], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2395) },
+    Field { name: "HCATHA", offset: 2411, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2411) },
+    Field { name: "HCATHA_PLACE", offset: 2416, width: 2, array: false, defaults: &[312.0, 4.0e1], range: Some((0.0, 3.6e2)), blend: Blend::Bearing, group: Group::Planets, amount: Some(2411) },
+    Field { name: "HCATHA_SIZE", offset: 2415, width: 1, array: false, defaults: &[1.0e1], range: Some((0.02, 1.2e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2411) },
+    Field { name: "HCATHA_TILT", offset: 2418, width: 2, array: false, defaults: &[14.0, 28.0], range: Some((-1.8e2, 1.8e2)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2411) },
+    Field { name: "HCATHA_FAR", offset: 2420, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0e1)), blend: Blend::Lerp, group: Group::Planets, amount: Some(2411) },
+    Field { name: "HCATHA_COL", offset: 2421, width: 3, array: false, defaults: &[0.4, 0.78, 0.92], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2411) },
+    Field { name: "HCATHA_COL2", offset: 2424, width: 3, array: false, defaults: &[0.52, 0.47, 0.52], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2411) },
+    Field { name: "HCATHA_COL3", offset: 2428, width: 3, array: false, defaults: &[0.94, 1.0, 0.97], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Planets, amount: Some(2411) },
     Field { name: "SKY_LAPSE", offset: 2432, width: 2, array: false, defaults: &[0.0, 0.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
-    Field { name: "SKY_CLOUD_QUALITY", offset: 2423, width: 1, array: false, defaults: &[1.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
+    Field { name: "SKY_CLOUD_QUALITY", offset: 2427, width: 1, array: false, defaults: &[1.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
     Field { name: "SKY_CLOUD_FIELD", offset: 2436, width: 4, array: false, defaults: &[1.0, 0.0, 0.0, 0.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
     Field { name: "SKY_CLOUD_PACE", offset: 2440, width: 4, array: false, defaults: &[0.0, 0.0, 0.0, 0.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
     Field { name: "SKY_CLOUD_LEAN", offset: 2444, width: 3, array: false, defaults: &[-0.3827, -0.9239, 0.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
@@ -519,30 +520,30 @@ pub static FIELDS: [Field; 532] = [
     Field { name: "SKY_METEORS", offset: 2452, width: 4, array: false, defaults: &[0.0, 0.0, 0.0, 0.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
     Field { name: "SKY_RADIANT", offset: 2456, width: 4, array: false, defaults: &[0.0, 0.0, 1.0, 0.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
     Field { name: "SKY_TEARS_PLACE", offset: 2460, width: 4, array: false, defaults: &[0.0, 0.0, 0.0, 1.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
-    Field { name: "SKY_TEARS_LIGHT", offset: 2427, width: 1, array: false, defaults: &[1.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
+    Field { name: "SKY_TEARS_LIGHT", offset: 2431, width: 1, array: false, defaults: &[1.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
     Field { name: "SKY_CONST_SPAN", offset: 2464, width: 64, array: true, defaults: &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
     Field { name: "SKY_CONST_LINE_SPAN", offset: 2528, width: 64, array: true, defaults: &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
-    Field { name: "RAINBOW", offset: 2431, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Optics, amount: None },
-    Field { name: "RAINBOW_SECOND", offset: 2434, width: 1, array: false, defaults: &[0.35], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Optics, amount: None },
-    Field { name: "HALO", offset: 2435, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Optics, amount: None },
-    Field { name: "HALO_DOGS", offset: 2447, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Optics, amount: None },
-    Field { name: "HALO_PILLAR", offset: 2592, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Optics, amount: None },
-    Field { name: "CORONA", offset: 2593, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Optics, amount: None },
-    Field { name: "FOGBANK", offset: 2594, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Fogbank, amount: None },
+    Field { name: "RAINBOW", offset: 2434, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Optics, amount: None },
+    Field { name: "RAINBOW_SECOND", offset: 2435, width: 1, array: false, defaults: &[0.35], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Optics, amount: None },
+    Field { name: "HALO", offset: 2447, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Optics, amount: None },
+    Field { name: "HALO_DOGS", offset: 2592, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Optics, amount: None },
+    Field { name: "HALO_PILLAR", offset: 2593, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Optics, amount: None },
+    Field { name: "CORONA", offset: 2594, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 4.0)), blend: Blend::Lerp, group: Group::Optics, amount: None },
+    Field { name: "FOGBANK", offset: 2595, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Fogbank, amount: None },
     Field { name: "FOGBANK_COL", offset: 2596, width: 3, array: false, defaults: &[0.9, 0.92, 0.95], range: Some((0.0, 1.0)), blend: Blend::Colour, group: Group::Fogbank, amount: None },
-    Field { name: "FOGBANK_SEE", offset: 2595, width: 1, array: false, defaults: &[9.0e1], range: Some((5.0, 2.0e3)), blend: Blend::Lerp, group: Group::Fogbank, amount: None },
-    Field { name: "FOGBANK_HEIGHT", offset: 2599, width: 1, array: false, defaults: &[6.0e1], range: Some((1.0, 2.0e3)), blend: Blend::Lerp, group: Group::Fogbank, amount: None },
-    Field { name: "FOGBANK_CHURN", offset: 2600, width: 1, array: false, defaults: &[0.4], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Fogbank, amount: None },
-    Field { name: "FOGBANK_GRIT", offset: 2601, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Fogbank, amount: None },
+    Field { name: "FOGBANK_SEE", offset: 2599, width: 1, array: false, defaults: &[9.0e1], range: Some((5.0, 2.0e3)), blend: Blend::Lerp, group: Group::Fogbank, amount: None },
+    Field { name: "FOGBANK_HEIGHT", offset: 2600, width: 1, array: false, defaults: &[6.0e1], range: Some((1.0, 2.0e3)), blend: Blend::Lerp, group: Group::Fogbank, amount: None },
+    Field { name: "FOGBANK_CHURN", offset: 2601, width: 1, array: false, defaults: &[0.4], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Fogbank, amount: None },
+    Field { name: "FOGBANK_GRIT", offset: 2602, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 1.0)), blend: Blend::Lerp, group: Group::Fogbank, amount: None },
     Field { name: "SKY_CONST_NEAR", offset: 2604, width: 32, array: true, defaults: &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
-    Field { name: "STRAYS", offset: 2602, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Strays, amount: Some(2602) },
-    Field { name: "STRAYS_COUNT", offset: 2603, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 16.0)), blend: Blend::Pick, group: Group::Strays, amount: Some(2602) },
-    Field { name: "STRAYS_PLACE", offset: 2636, width: 32, array: true, defaults: &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], range: Some((-1.0e1, 32.0)), blend: Blend::Pick, group: Group::Strays, amount: Some(2602) },
-    Field { name: "STRAYS_LIGHT", offset: 2668, width: 16, array: true, defaults: &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], range: Some((0.0, 8.0)), blend: Blend::Pick, group: Group::Strays, amount: Some(2602) },
-    Field { name: "STRAYS_COL", offset: 2684, width: 48, array: true, defaults: &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], range: Some((0.0, 1.0)), blend: Blend::Pick, group: Group::Strays, amount: Some(2602) },
-    Field { name: "STRAYS_DARK", offset: 2732, width: 32, array: true, defaults: &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], range: Some((0.0, 3.0e1)), blend: Blend::Pick, group: Group::Strays, amount: Some(2602) },
-    Field { name: "STRAYS_ROAM", offset: 2764, width: 32, array: true, defaults: &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], range: Some((0.0, 1.44e3)), blend: Blend::Pick, group: Group::Strays, amount: Some(2602) },
-    Field { name: "SKY_STRAYS", offset: 2796, width: 64, array: true, defaults: &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
+    Field { name: "STRAYS", offset: 2603, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 2.0)), blend: Blend::Lerp, group: Group::Strays, amount: Some(2603) },
+    Field { name: "STRAYS_COUNT", offset: 2636, width: 1, array: false, defaults: &[0.0], range: Some((0.0, 16.0)), blend: Blend::Pick, group: Group::Strays, amount: Some(2603) },
+    Field { name: "STRAYS_PLACE", offset: 2640, width: 32, array: true, defaults: &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], range: Some((-1.0e1, 32.0)), blend: Blend::Pick, group: Group::Strays, amount: Some(2603) },
+    Field { name: "STRAYS_LIGHT", offset: 2672, width: 16, array: true, defaults: &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], range: Some((0.0, 8.0)), blend: Blend::Pick, group: Group::Strays, amount: Some(2603) },
+    Field { name: "STRAYS_COL", offset: 2688, width: 48, array: true, defaults: &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], range: Some((0.0, 1.0)), blend: Blend::Pick, group: Group::Strays, amount: Some(2603) },
+    Field { name: "STRAYS_DARK", offset: 2736, width: 32, array: true, defaults: &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], range: Some((0.0, 3.0e1)), blend: Blend::Pick, group: Group::Strays, amount: Some(2603) },
+    Field { name: "STRAYS_ROAM", offset: 2768, width: 32, array: true, defaults: &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], range: Some((0.0, 1.44e3)), blend: Blend::Pick, group: Group::Strays, amount: Some(2603) },
+    Field { name: "SKY_STRAYS", offset: 2800, width: 64, array: true, defaults: &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], range: None, blend: Blend::Pick, group: Group::State, amount: None },
 ];
 
 /// Each field's first float in the block.
@@ -927,127 +928,128 @@ pub mod off {
     pub const NEBULAE_TURN: usize = 2204;
     pub const NEBULAE_DAY: usize = 2205;
     pub const NEBULAE_UPRIGHT: usize = 2206;
-    pub const GALLEON: usize = 2207;
-    pub const GALLEON_PLACE: usize = 2208;
-    pub const GALLEON_SIZE: usize = 2210;
-    pub const GALLEON_ROLL: usize = 2211;
-    pub const GALLEON_COL: usize = 2212;
+    pub const NEBULAE_RISE: usize = 2207;
+    pub const GALLEON: usize = 2208;
+    pub const GALLEON_PLACE: usize = 2209;
+    pub const GALLEON_SIZE: usize = 2211;
+    pub const GALLEON_ROLL: usize = 2212;
+    pub const GALLEON_COL: usize = 2213;
     pub const GALLEON_COL2: usize = 2216;
     pub const GALLEON_COL3: usize = 2220;
-    pub const COLORSPRAY: usize = 2215;
+    pub const COLORSPRAY: usize = 2219;
     pub const COLORSPRAY_PLACE: usize = 2224;
-    pub const COLORSPRAY_SIZE: usize = 2219;
-    pub const COLORSPRAY_ROLL: usize = 2223;
+    pub const COLORSPRAY_SIZE: usize = 2223;
+    pub const COLORSPRAY_ROLL: usize = 2226;
     pub const COLORSPRAY_COL: usize = 2228;
     pub const COLORSPRAY_COL2: usize = 2232;
     pub const COLORSPRAY_COL3: usize = 2236;
-    pub const HAIRSTAR: usize = 2226;
+    pub const HAIRSTAR: usize = 2227;
     pub const HAIRSTAR_PLACE: usize = 2240;
-    pub const HAIRSTAR_TAIL: usize = 2227;
-    pub const HAIRSTAR_HEAD: usize = 2231;
-    pub const HAIRSTAR_ROLL: usize = 2235;
+    pub const HAIRSTAR_TAIL: usize = 2231;
+    pub const HAIRSTAR_HEAD: usize = 2235;
+    pub const HAIRSTAR_ROLL: usize = 2239;
     pub const HAIRSTAR_COL: usize = 2244;
     pub const HAIRSTAR_COL2: usize = 2248;
-    pub const SUN2: usize = 2239;
-    pub const SUN2_SIZE: usize = 2242;
+    pub const SUN2: usize = 2242;
+    pub const SUN2_SIZE: usize = 2243;
     pub const SUN2_COL: usize = 2252;
     pub const SUN2_APART: usize = 2256;
-    pub const SUN3: usize = 2243;
-    pub const SUN3_SIZE: usize = 2247;
+    pub const SUN3: usize = 2247;
+    pub const SUN3_SIZE: usize = 2251;
     pub const SUN3_COL: usize = 2260;
     pub const SUN3_APART: usize = 2258;
-    pub const SUN4: usize = 2251;
-    pub const SUN4_SIZE: usize = 2255;
+    pub const SUN4: usize = 2255;
+    pub const SUN4_SIZE: usize = 2263;
     pub const SUN4_COL: usize = 2264;
     pub const SUN4_APART: usize = 2268;
-    pub const MOON2: usize = 2263;
-    pub const MOON2_SIZE: usize = 2267;
+    pub const MOON2: usize = 2267;
+    pub const MOON2_SIZE: usize = 2270;
     pub const MOON2_COL: usize = 2272;
-    pub const MOON2_PHASE: usize = 2270;
+    pub const MOON2_PHASE: usize = 2271;
     pub const MOON2_APART: usize = 2276;
-    pub const MOON3: usize = 2271;
-    pub const MOON3_SIZE: usize = 2275;
+    pub const MOON3: usize = 2275;
+    pub const MOON3_SIZE: usize = 2278;
     pub const MOON3_COL: usize = 2280;
-    pub const MOON3_PHASE: usize = 2278;
+    pub const MOON3_PHASE: usize = 2279;
     pub const MOON3_APART: usize = 2284;
-    pub const MOON4: usize = 2279;
-    pub const MOON4_SIZE: usize = 2283;
+    pub const MOON4: usize = 2283;
+    pub const MOON4_SIZE: usize = 2286;
     pub const MOON4_COL: usize = 2288;
-    pub const MOON4_PHASE: usize = 2286;
+    pub const MOON4_PHASE: usize = 2287;
     pub const MOON4_APART: usize = 2292;
-    pub const PLANETS_TURN: usize = 2287;
-    pub const PLANETS_DAY: usize = 2291;
+    pub const PLANETS_TURN: usize = 2291;
+    pub const PLANETS_DAY: usize = 2294;
     pub const PLANETS_LIGHT: usize = 2296;
-    pub const PLANETS_DARK: usize = 2294;
-    pub const PLANETS_AIR: usize = 2295;
-    pub const PLANETS_SPIN: usize = 2299;
-    pub const PLANETS_BOOST: usize = 2300;
-    pub const ANADIA: usize = 2301;
-    pub const ANADIA_PLACE: usize = 2302;
-    pub const ANADIA_SIZE: usize = 2304;
-    pub const ANADIA_TILT: usize = 2305;
-    pub const ANADIA_FAR: usize = 2307;
-    pub const ANADIA_COL: usize = 2308;
+    pub const PLANETS_DARK: usize = 2295;
+    pub const PLANETS_AIR: usize = 2299;
+    pub const PLANETS_SPIN: usize = 2300;
+    pub const PLANETS_BOOST: usize = 2301;
+    pub const ANADIA: usize = 2302;
+    pub const ANADIA_PLACE: usize = 2304;
+    pub const ANADIA_SIZE: usize = 2303;
+    pub const ANADIA_TILT: usize = 2306;
+    pub const ANADIA_FAR: usize = 2308;
+    pub const ANADIA_COL: usize = 2309;
     pub const ANADIA_COL2: usize = 2312;
     pub const ANADIA_COL3: usize = 2316;
-    pub const COLIAR: usize = 2311;
+    pub const COLIAR: usize = 2315;
     pub const COLIAR_PLACE: usize = 2320;
-    pub const COLIAR_SIZE: usize = 2315;
+    pub const COLIAR_SIZE: usize = 2319;
     pub const COLIAR_TILT: usize = 2322;
-    pub const COLIAR_FAR: usize = 2319;
-    pub const COLIAR_COL: usize = 2324;
+    pub const COLIAR_FAR: usize = 2324;
+    pub const COLIAR_COL: usize = 2325;
     pub const COLIAR_COL2: usize = 2328;
     pub const COLIAR_COL3: usize = 2332;
-    pub const TORIL: usize = 2327;
+    pub const TORIL: usize = 2331;
     pub const TORIL_PLACE: usize = 2336;
-    pub const TORIL_SIZE: usize = 2331;
+    pub const TORIL_SIZE: usize = 2335;
     pub const TORIL_TILT: usize = 2338;
-    pub const TORIL_FAR: usize = 2335;
-    pub const TORIL_COL: usize = 2340;
+    pub const TORIL_FAR: usize = 2340;
+    pub const TORIL_COL: usize = 2341;
     pub const TORIL_COL2: usize = 2344;
     pub const TORIL_COL3: usize = 2348;
-    pub const KARPRI: usize = 2343;
+    pub const KARPRI: usize = 2347;
     pub const KARPRI_PLACE: usize = 2352;
-    pub const KARPRI_SIZE: usize = 2347;
+    pub const KARPRI_SIZE: usize = 2351;
     pub const KARPRI_TILT: usize = 2354;
-    pub const KARPRI_FAR: usize = 2351;
-    pub const KARPRI_COL: usize = 2356;
+    pub const KARPRI_FAR: usize = 2356;
+    pub const KARPRI_COL: usize = 2357;
     pub const KARPRI_COL2: usize = 2360;
     pub const KARPRI_COL3: usize = 2364;
-    pub const CHANDOS: usize = 2359;
+    pub const CHANDOS: usize = 2363;
     pub const CHANDOS_PLACE: usize = 2368;
-    pub const CHANDOS_SIZE: usize = 2363;
+    pub const CHANDOS_SIZE: usize = 2367;
     pub const CHANDOS_TILT: usize = 2370;
-    pub const CHANDOS_FAR: usize = 2367;
-    pub const CHANDOS_COL: usize = 2372;
+    pub const CHANDOS_FAR: usize = 2372;
+    pub const CHANDOS_COL: usize = 2373;
     pub const CHANDOS_COL2: usize = 2376;
     pub const CHANDOS_COL3: usize = 2380;
-    pub const GLYTH: usize = 2375;
+    pub const GLYTH: usize = 2379;
     pub const GLYTH_PLACE: usize = 2384;
-    pub const GLYTH_SIZE: usize = 2379;
+    pub const GLYTH_SIZE: usize = 2383;
     pub const GLYTH_TILT: usize = 2386;
-    pub const GLYTH_FAR: usize = 2383;
-    pub const GLYTH_COL: usize = 2388;
+    pub const GLYTH_FAR: usize = 2388;
+    pub const GLYTH_COL: usize = 2389;
     pub const GLYTH_COL2: usize = 2392;
     pub const GLYTH_COL3: usize = 2396;
-    pub const GARDEN: usize = 2391;
+    pub const GARDEN: usize = 2395;
     pub const GARDEN_PLACE: usize = 2400;
-    pub const GARDEN_SIZE: usize = 2395;
+    pub const GARDEN_SIZE: usize = 2399;
     pub const GARDEN_TILT: usize = 2402;
-    pub const GARDEN_FAR: usize = 2399;
-    pub const GARDEN_COL: usize = 2404;
+    pub const GARDEN_FAR: usize = 2404;
+    pub const GARDEN_COL: usize = 2405;
     pub const GARDEN_COL2: usize = 2408;
     pub const GARDEN_COL3: usize = 2412;
-    pub const HCATHA: usize = 2407;
+    pub const HCATHA: usize = 2411;
     pub const HCATHA_PLACE: usize = 2416;
-    pub const HCATHA_SIZE: usize = 2411;
+    pub const HCATHA_SIZE: usize = 2415;
     pub const HCATHA_TILT: usize = 2418;
-    pub const HCATHA_FAR: usize = 2415;
-    pub const HCATHA_COL: usize = 2420;
+    pub const HCATHA_FAR: usize = 2420;
+    pub const HCATHA_COL: usize = 2421;
     pub const HCATHA_COL2: usize = 2424;
     pub const HCATHA_COL3: usize = 2428;
     pub const SKY_LAPSE: usize = 2432;
-    pub const SKY_CLOUD_QUALITY: usize = 2423;
+    pub const SKY_CLOUD_QUALITY: usize = 2427;
     pub const SKY_CLOUD_FIELD: usize = 2436;
     pub const SKY_CLOUD_PACE: usize = 2440;
     pub const SKY_CLOUD_LEAN: usize = 2444;
@@ -1055,28 +1057,28 @@ pub mod off {
     pub const SKY_METEORS: usize = 2452;
     pub const SKY_RADIANT: usize = 2456;
     pub const SKY_TEARS_PLACE: usize = 2460;
-    pub const SKY_TEARS_LIGHT: usize = 2427;
+    pub const SKY_TEARS_LIGHT: usize = 2431;
     pub const SKY_CONST_SPAN: usize = 2464;
     pub const SKY_CONST_LINE_SPAN: usize = 2528;
-    pub const RAINBOW: usize = 2431;
-    pub const RAINBOW_SECOND: usize = 2434;
-    pub const HALO: usize = 2435;
-    pub const HALO_DOGS: usize = 2447;
-    pub const HALO_PILLAR: usize = 2592;
-    pub const CORONA: usize = 2593;
-    pub const FOGBANK: usize = 2594;
+    pub const RAINBOW: usize = 2434;
+    pub const RAINBOW_SECOND: usize = 2435;
+    pub const HALO: usize = 2447;
+    pub const HALO_DOGS: usize = 2592;
+    pub const HALO_PILLAR: usize = 2593;
+    pub const CORONA: usize = 2594;
+    pub const FOGBANK: usize = 2595;
     pub const FOGBANK_COL: usize = 2596;
-    pub const FOGBANK_SEE: usize = 2595;
-    pub const FOGBANK_HEIGHT: usize = 2599;
-    pub const FOGBANK_CHURN: usize = 2600;
-    pub const FOGBANK_GRIT: usize = 2601;
+    pub const FOGBANK_SEE: usize = 2599;
+    pub const FOGBANK_HEIGHT: usize = 2600;
+    pub const FOGBANK_CHURN: usize = 2601;
+    pub const FOGBANK_GRIT: usize = 2602;
     pub const SKY_CONST_NEAR: usize = 2604;
-    pub const STRAYS: usize = 2602;
-    pub const STRAYS_COUNT: usize = 2603;
-    pub const STRAYS_PLACE: usize = 2636;
-    pub const STRAYS_LIGHT: usize = 2668;
-    pub const STRAYS_COL: usize = 2684;
-    pub const STRAYS_DARK: usize = 2732;
-    pub const STRAYS_ROAM: usize = 2764;
-    pub const SKY_STRAYS: usize = 2796;
+    pub const STRAYS: usize = 2603;
+    pub const STRAYS_COUNT: usize = 2636;
+    pub const STRAYS_PLACE: usize = 2640;
+    pub const STRAYS_LIGHT: usize = 2672;
+    pub const STRAYS_COL: usize = 2688;
+    pub const STRAYS_DARK: usize = 2736;
+    pub const STRAYS_ROAM: usize = 2768;
+    pub const SKY_STRAYS: usize = 2800;
 }

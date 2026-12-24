@@ -177,7 +177,9 @@ vec4 Galleon(vec2 p, float lod, float time)
 vec4 ColorSpray(vec2 p, float lod, float time)
 {
     float t = (p.x + 1.0) * 0.5;                                // 0 at the point it bursts from, 1 at its far end
-    if (t < -0.3 || t > 1.15 || abs(p.y) > 0.95)
+    // the ragged fan reaches past its length and wider than its rays: it thins out before the plane ends (WonderPlane)
+    float fade = (1.0 - smoothstep(0.9, 1.38, abs(p.y))) * (1.0 - smoothstep(0.95, 1.38, p.x));
+    if (t < -0.3 || fade <= 0.0)
         return vec4(0.0);
     vec3 c1 = ApplyColorSpace(COLORSPRAY_COL), c2 = ApplyColorSpace(COLORSPRAY_COL2), c3 = ApplyColorSpace(COLORSPRAY_COL3);
     vec3 L = vec3(0.0);
@@ -204,7 +206,17 @@ vec4 ColorSpray(vec2 p, float lod, float time)
     L /= float(WONDER_LAYERS);
     L += vec3(1.0, 0.95, 0.9) * (3.0 * WonderSpark(p, vec2(-1.0, 0.0), 0.018)
                                  + 0.3 * exp(-dot(p + vec2(1.0, 0.0), p + vec2(1.0, 0.0)) / 0.012));
-    return vec4(L, SkySat(hide / float(WONDER_LAYERS)));
+    return vec4(L, SkySat(hide / float(WONDER_LAYERS))) * fade;
+}
+
+/// How much of the nebula placed at `at` its height lets show (NEBULAE_RISE): none with its middle under the horizon.
+float WonderRisen(vec2 at)
+{
+    if (NEBULAE_RISE <= 0.0)
+        return 1.0;
+    // the zenith as the sky stands at midnight, for a place that is given there
+    vec3 top = NEBULAE_TURN > 0.5 ? SkyAtMidnight(vec3(0.0, 0.0, 1.0)) : vec3(0.0, 0.0, 1.0);
+    return smoothstep(0.0, sin(radians(NEBULAE_RISE)), dot(top, SkyPlace(at)));
 }
 
 /// `dir` on the plane of a thing `size` degrees long placed at `at` and rolled by `roll`: half its length to a unit, and
@@ -287,14 +299,17 @@ vec4 SkyGas(vec3 dir, float pix, float time, float night, int steps)
     if (show <= 0.0)
         return o;
     vec3 d = NEBULAE_TURN > 0.5 ? SkyAtMidnight(dir) : dir, p;
-    if (GALLEON > 0.0 && WonderPlane(d, GALLEON_PLACE, GALLEON_SIZE, GALLEON_ROLL, p))
+    float up;
+    up = GALLEON > 0.0 ? WonderRisen(GALLEON_PLACE) : 0.0;
+    if (up > 0.0 && WonderPlane(d, GALLEON_PLACE, GALLEON_SIZE, GALLEON_ROLL, p))
     {
-        vec4 g = Galleon(p.xy, max(log2(pix / p.z * 0.62 * 128.0), 0.0), time);
+        vec4 g = Galleon(p.xy, max(log2(pix / p.z * 0.62 * 128.0), 0.0), time) * up;
         o = vec4(o.rgb * (1.0 - g.a) + g.rgb * (GALLEON * WONDER_GAIN * show), 1.0 - (1.0 - o.a) * (1.0 - g.a));
     }
-    if (COLORSPRAY > 0.0 && WonderPlane(d, COLORSPRAY_PLACE, COLORSPRAY_SIZE, COLORSPRAY_ROLL, p))
+    up = COLORSPRAY > 0.0 ? WonderRisen(COLORSPRAY_PLACE) : 0.0;
+    if (up > 0.0 && WonderPlane(d, COLORSPRAY_PLACE, COLORSPRAY_SIZE, COLORSPRAY_ROLL, p))
     {
-        vec4 g = ColorSpray(p.xy, max(log2(pix / p.z * 0.55 * 128.0), 0.0), time);
+        vec4 g = ColorSpray(p.xy, max(log2(pix / p.z * 0.55 * 128.0), 0.0), time) * up;
         o = vec4(o.rgb * (1.0 - g.a) + g.rgb * (COLORSPRAY * WONDER_GAIN * show), 1.0 - (1.0 - o.a) * (1.0 - g.a));
     }
     return o;

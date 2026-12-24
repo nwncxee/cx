@@ -434,6 +434,7 @@ The two great nebulae of Realmspace and the hairstar, a comet with its tail, eac
 | `NEBULAE_TURN` | number | `0` | 0..1 | pick | whether the Galleon and the Color Spray turn with the stars: 0 they hold still where they are placed; 1 they rise and set with the stars and stand at their place at midnight |
 | `NEBULAE_DAY` | number | `0` | 0..1 | lerp | how much of the Galleon and the Color Spray stays by day: 0 shows them only at night, as the stars come out; 1 keeps them at full strength at noon too |
 | `NEBULAE_UPRIGHT` | number | `0` | 0..1 | pick | with NEBULAE_TURN 1, where in its path a wonder's ROLL is read: 0 as it stands at midnight, 1 at its highest, so ROLL 0 stands upright there whatever the season |
+| `NEBULAE_RISE` | number | `0` | 0..90 | lerp | how high the middle of the Galleon or the Color Spray climbs, in degrees, before it shows whole: under the horizon none of it shows, so two that stand opposite each other are never up together; 0 shows whatever part of it is up |
 | `GALLEON` | number | `0` | 0..4 | lerp | the Galleon Nebula: how brightly it glows, 0 none and costs nothing. A cloud of many colours in the shape of a ship under full sail, seen from Toril in autumn and early winter |
 | `GALLEON_PLACE` | array of 2 numbers | `[180, 38]` | 0..360 | bearing | where the Galleon Nebula stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
 | `GALLEON_SIZE` | number | `55` | 2..160 | lerp | how long the Galleon Nebula is, in degrees of sky; Selune is about 5 |
@@ -713,4 +714,4 @@ profile that names one is refused.
 | `SKY_CONST_NEAR` | 32 | the cosine of how far from its centre each constellation still draws |
 | `SKY_STRAYS` | 64 | where each stray stands now, a unit direction in the star frame and an empty lane |
 
-The block holds 532 fields in 715 vec4s (11440 bytes).
+The block holds 533 fields in 716 vec4s (11456 bytes).
