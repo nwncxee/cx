@@ -1,10 +1,10 @@
 //! What each kind of node adds in a compiled file. A compiled mesh is already post-processed: welded vertices, and
 //! faces with their neighbours and planes, which is what the post-process makes of a text one.
 
-use super::binary::{byte, float, half, int, resref, uint, vec3, File};
+use super::binary::{byte, float, half, int, letters, resref, uint, vec3, File};
 use super::plain::{self, Plain};
 use super::{
-    gather, room, AabbNode, AnimMesh, Dangly, Emitter, Face, Light, Mesh, Node, Reference, Skin, Stop, Vec3, Vec4,
+    gather, lex, room, AabbNode, AnimMesh, Dangly, Emitter, Face, Light, Mesh, Node, Reference, Skin, Stop, Vec3, Vec4,
 };
 use crate::formats::mdl_binary::{
     fits_span, fits_u32_span, walk_aabb_tree, AABB_BYTES, PAYLOAD_AABB, PAYLOAD_ANIMMESH, PAYLOAD_DANGLY,
@@ -378,8 +378,10 @@ fn light(f: &mut File, at: usize) -> Result<Light, Stop> {
     let names: Vec<i32> = f.model_array(at + 0xa4, at + 0xa8)?;
     l.flare_textures = room(names.len())?;
     for o in names {
-        // a name runs to its NUL, however far that is; an offset of 0 is none
-        l.flare_textures.push(if o > 0 { resref(s, o as usize, usize::MAX)? } else { Default::default() });
+        // a name runs to its NUL, however far that is, and all may aim at the same long one; an offset of 0 is none
+        let name = if o > 0 { letters(s, o as usize, usize::MAX) } else { &[] };
+        f.ctx.charge(name.len() as u64, 1)?;
+        l.flare_textures.push(lex::lower(name)?);
     }
     Ok(l)
 }

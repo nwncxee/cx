@@ -265,7 +265,7 @@ pub(super) fn vec3(s: &[u8], at: usize) -> Vec3 {
 }
 
 /// A field of `len` letters up to its first NUL.
-fn letters(s: &[u8], at: usize, len: usize) -> &[u8] {
+pub(super) fn letters(s: &[u8], at: usize, len: usize) -> &[u8] {
     let field = s.get(at..).unwrap_or_default();
     let field = field.get(..len).unwrap_or(field);
     field.split(|c| *c == 0).next().unwrap_or_default()
