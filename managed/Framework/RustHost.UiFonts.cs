@@ -519,12 +519,19 @@ public static unsafe partial class RustHost
         return r;
     }
 
-    internal static void UiTextFillCodepageTable(Span<ushort> cpTable)
+    /// <summary>The codepage's upper half, for reading the colour tags of <paramref name="s"/>: left alone when no tag
+    /// of it can need one, since filling it asks the engine for all 128 slots and every string drawn comes here.</summary>
+    internal static void UiTextFillCodepageTable(Span<ushort> cpTable, ReadOnlySpan<char> s)
     {
+        if (!UiTextNeedsCodepage(s)) return;
         int n = cpTable.Length < 128 ? cpTable.Length : 128;
         for (int x = 0; x < n; x++)
             cpTable[x] = (ushort)Native.Codepoint((byte)(0x80 + x));
     }
+
+    /// <summary>Whether a colour tag of <paramref name="s"/> could hold a character that is not its own byte.</summary>
+    internal static bool UiTextNeedsCodepage(ReadOnlySpan<char> s)
+        => s.Contains("<c", StringComparison.Ordinal) && s.ContainsAnyExceptInRange((char)0, (char)0xFF);
 
     private static void FillCodepageTable(ushort* cpTable)
     {
@@ -581,7 +588,7 @@ public static unsafe partial class RustHost
     {
         if (s.Length == 0) return 0f;
         ushort* cp = stackalloc ushort[128];
-        FillCodepageTable(cp);
+        if (UiTextNeedsCodepage(s)) FillCodepageTable(cp);
         fixed (char* ps = s)
         fixed (float* pda = denseAdv)
         fixed (byte* pdo = denseOk)

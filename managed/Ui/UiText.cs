@@ -72,7 +72,7 @@ public static class UiText
     {
         Span<uint> stack = stackalloc uint[ColorTokens.MaxDepth];
         Span<ushort> cpTable = stackalloc ushort[128];
-        RustHost.UiTextFillCodepageTable(cpTable);
+        RustHost.UiTextFillCodepageTable(cpTable, s);
         int depth = 0;
         uint activeRgb = rgb;
         float penX = startX, y = RustHost.UiSnapCoord(baseline, snap);
