@@ -116,7 +116,7 @@ if [ "$build" = 1 ]; then
         cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --release --offline --quiet -p cx_ffi "${CX_CARGO_SHIP[@]}" --lib --crate-type cdylib "${CX_CDYLIB_LINK[@]}" \
           || return 1
         if ! cmp -s build/rust-target/release/libcx_rs.so "$repo/build/libcxrs.so" 2>/dev/null; then
-          cp build/rust-target/release/libcx_rs.so "$repo/build/libcxrs.so"
+          cp build/rust-target/release/libcx_rs.so "$repo/build/libcxrs.so" || return 1
         fi
         echo "$rust_key" > "$repo/build/libcxrs.so.key"
       }

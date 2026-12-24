@@ -112,7 +112,12 @@ cx_cache_restore() {
   for p in "$@"; do
     mkdir -p "$(dirname "$p")"
     rm -rf -- "$p"
-    cp "${_CX_CP_FLAGS[@]}" "$entry/$p" "$p"
+    # A copy that fails is a miss. Callers ask inside an 'if', where set -e does not stop on it.
+    if ! cp "${_CX_CP_FLAGS[@]}" "$entry/$p" "$p"; then
+      rm -rf -- "$@"
+      echo "!! could not restore $slot from the local cache; building it" >&2
+      return 1
+    fi
   done
   echo ">> restored $slot from local cache"
   return 0
@@ -159,7 +164,11 @@ cx_cache_store() {
       return 0
     fi
     mkdir -p "$tmp/$(dirname "$p")"
-    cp "${_CX_CP_FLAGS[@]}" "$p" "$tmp/$p"
+    if ! cp "${_CX_CP_FLAGS[@]}" "$p" "$tmp/$p"; then
+      rm -rf -- "$tmp"
+      echo "!! could not copy $p into the local cache; $slot is not stored" >&2
+      return 0
+    fi
   done
   touch "$tmp/.complete"
   if [ -e "$entry" ]; then
@@ -170,7 +179,14 @@ cx_cache_store() {
   _cx_cache_prune "$slot_dir" "$key"
 }
 
+_cx_builder_ended() {
+  [ "$1" -eq 0 ] || echo "!! building $2 failed (exit $1); nothing stored in the local cache" >&2
+}
+
 # Restore <relpath>... from <slot>/<key>, or build once under a per-key lock and populate the cache.
+# A builder that fails fails this call with its own status and stores nothing: what lies at <relpath> is then an
+# older build's. A caller that tests the result ('|| ...') turns set -e off inside the builder, so such a builder
+# ends each step in '|| return 1'.
 # Usage: cx_cache_fetch_or_build <slot> <key> <builder-fn> <relpath>...
 cx_cache_fetch_or_build() {
   local slot=$1 key=$2 builder=$3; shift 3
@@ -186,7 +202,11 @@ cx_cache_fetch_or_build() {
     if cx_cache_restore "$slot" "$key" "$@"; then
       return 0
     fi
-    "$builder"
+    # Bare, in a subshell with an exit trap: a test around it would turn set -e off inside the builder.
+    # shellcheck disable=SC2064 # the slot's name now, not when the trap runs
+    ( trap "_cx_builder_ended \$? '$slot'" EXIT; "$builder" )
+    local rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
     cx_cache_store "$slot" "$key" "$@"
   }
   cx_with_lock "cache-${slot}-${key}" _cx_cache_locked_build "$@"
