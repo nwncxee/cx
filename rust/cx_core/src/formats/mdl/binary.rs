@@ -6,9 +6,10 @@ use super::table::{hash, Table};
 use super::{binary_payload, lex, plain, Anim, AnimNode, Budget, Event, Kind, Model, Name, Node, Stop, Track, Vec3};
 use crate::alloy::assets::mdl_track_fits;
 use crate::formats::mdl_binary::{
-    parse_mdl_wrapper, validate_anim, validate_controllers, walk_node_tree, MdlNodePlan, SeenOffsets, EVENT_BYTES, M_WRAPPER,
-    WRAP_BAD_GEOM, WRAP_BAD_ROOT, WRAP_BAD_SIZE,
+    parse_mdl_wrapper, validate_anim, validate_controllers, walk_node_tree, MdlControllerPlan, MdlNodePlan, SeenOffsets,
+    EVENT_BYTES, M_WRAPPER, WRAP_BAD_GEOM, WRAP_BAD_ROOT, WRAP_BAD_SIZE,
 };
+use alloc::vec::Vec;
 
 // Where the file states what, from the start of the model block, of an animation (which begins like one) or a node.
 const NAME: usize = 0x08;
@@ -45,6 +46,8 @@ pub(super) struct File<'a> {
     records_left: usize,
     events_left: usize,
     seen: SeenOffsets,
+    /// The room of the last node's controller plans.
+    plans: Vec<MdlControllerPlan>,
     floats: List<f32>,
 }
 
@@ -71,6 +74,7 @@ pub(super) fn read(data: &[u8], b: &Budget) -> Result<Model, Stop> {
         records_left: (model.len() / 3).max(4096),
         events_left: (model.len() / EVENT_BYTES).max(1024),
         seen: SeenOffsets::new(MAX_SEEN),
+        plans: Vec::new(),
         floats: List::default(),
     };
     let super_name = resref(model, SUPER, 64, b)?;
@@ -212,7 +216,7 @@ impl File<'_> {
             self.clamped += 1;
             return Ok(List::default());
         }
-        let plans = validate_controllers(self.model, at, &mut self.clamped, self.b)?;
+        let plans = validate_controllers(self.model, at, &mut self.clamped, core::mem::take(&mut self.plans), self.b)?;
         let take = plans.len().min(self.records_left);
         self.clamped += i32::from(take < plans.len());
         self.records_left -= take;
@@ -239,6 +243,7 @@ impl File<'_> {
                 self.clamped += 1;
             }
         }
+        self.plans = plans;
         Ok(tracks)
     }
 }

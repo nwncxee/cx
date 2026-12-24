@@ -181,8 +181,9 @@ pub fn lower(w: &[u8], b: &Budget) -> Result<Name, Stop> {
 
 /// A word with its case kept.
 pub fn verbatim(w: &[u8], b: &Budget) -> Result<Name, Stop> {
-    // no letters take no memory
-    if w.is_empty() { Ok(Name::default()) } else { Ok(List::of(w.iter().copied(), b)?.boxed()) }
+    let mut n = List::room(w.len(), b)?;
+    n.room_for(w.len(), b)?.extend_from_slice(w);
+    Ok(n.boxed())
 }
 
 /// The letter `c` is compared by: Latin-1 in upper case, as the host compares names without case.

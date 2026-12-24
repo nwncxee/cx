@@ -130,7 +130,7 @@ impl Budget {
     }
 
     /// Adds `x` to a list that grows with the file.
-    #[inline]
+    #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
         ensures
             r.is_ok() ==> final(v)@ == old(v)@.push(x),

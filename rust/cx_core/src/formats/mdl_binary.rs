@@ -924,7 +924,8 @@ pub fn walk_node_tree(
     Ok(MdlWalkOutput { bad_offset, has_error, nodes, children })
 }
 
-/// Validate and decode a node's controller headers and float-array bounds.
+/// Validate and decode a node's controller headers and float-array bounds. `room` is a list no longer needed, such as the
+/// last node's: a model has a node for each bone of each animation, and a list a node costs more than what it holds.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
         at + N_HEADER <= model.len(),
@@ -945,20 +946,23 @@ pub fn validate_controllers(
     model: &[u8],
     at: usize,
     clamped: &mut i32,
+    room: Vec<MdlControllerPlan>,
     b: &Budget,
 ) -> Result<Vec<MdlControllerPlan>, Short> {
+    let mut out = room;
+    out.clear();
     let cn = read_i32_le(model, at + N_CTL_COUNT);
     let co = read_i32_le(model, at + N_CTL_OFFSET);
     let mut dn = read_i32_le(model, at + N_CTL_DATA_COUNT);
     let dof = read_i32_le(model, at + N_CTL_DATA_OFFSET);
     if cn <= 0 || co <= 0 {
-        return Ok(Vec::new());
+        return Ok(out);
     }
     if !fits_span(co as i64, cn as i64, CTL_BYTES as i64, model.len()) {
         if *clamped < i32::MAX {
             *clamped = *clamped + 1;
         }
-        return Ok(Vec::new());
+        return Ok(out);
     }
     if dn < 0 || dof < 0 || (dn > 0 && !fits_span(dof as i64, dn as i64, 4, model.len())) {
         if *clamped < i32::MAX {
@@ -979,7 +983,7 @@ pub fn validate_controllers(
         4096
     };
     let mut float_used: usize = 0;
-    let mut out: Vec<MdlControllerPlan> = Vec::new();
+    b.steps((cn_u as u64).saturating_mul(CTL_STEPS))?;
     b.reserve(&mut out, cn_u)?;
     let mut i: usize = 0;
     while i < cn_u {
@@ -1004,7 +1008,6 @@ pub fn validate_controllers(
             ]);
             verus_builtin::decreases(cn_u - i);
         });
-        b.steps(CTL_STEPS)?;
         let r = co_u + i * CTL_BYTES;
         let ctl_type = read_i32_le(model, r);
         let keys = read_u16_le(model, r + 4) as usize;
@@ -1287,7 +1290,7 @@ mod tests {
             model[r + 10] = 3; // cols = 3 -> 400 floats each -> 100 * 400 = 40,000 floats if uncapped
         }
         let mut clamped = 0;
-        let plans = validate_controllers(&model, at, &mut clamped, &Budget::endless()).unwrap();
+        let plans = validate_controllers(&model, at, &mut clamped, Vec::new(), &Budget::endless()).unwrap();
         assert_eq!(plans.len(), ctl_cnt);
         let with_data = plans.iter().filter(|p| p.has_data != 0).count();
         assert_eq!(with_data, 10); // 10 * 400 = 4000 <= 4096

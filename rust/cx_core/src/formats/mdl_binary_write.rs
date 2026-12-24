@@ -1699,7 +1699,7 @@ mod tests {
         assert_eq!(walk.nodes[10].payload_mask, 0);
 
         // Verify root controllers.
-        let ctls = validate_controllers(mdata, walk.nodes[0].at as usize, &mut clamped, &b).unwrap();
+        let ctls = validate_controllers(mdata, walk.nodes[0].at as usize, &mut clamped, Vec::new(), &b).unwrap();
         assert_eq!(clamped, 0);
         assert_eq!(ctls.len(), 2);
         assert_eq!(ctls[0].ctl_type, 8);
@@ -1747,7 +1747,7 @@ mod tests {
         let awalk = walk_node_tree(mdata, aplan.root_at, &mut seen, &mut cycles, &mut clamped, &b).unwrap();
         assert!(!awalk.has_error);
         assert_eq!(awalk.nodes.len(), 1);
-        let actls = validate_controllers(mdata, awalk.nodes[0].at as usize, &mut clamped, &b).unwrap();
+        let actls = validate_controllers(mdata, awalk.nodes[0].at as usize, &mut clamped, Vec::new(), &b).unwrap();
         assert_eq!(actls.len(), 1);
         assert_eq!(actls[0].bezier, 1);
         assert_eq!(actls[0].keys, 2);
