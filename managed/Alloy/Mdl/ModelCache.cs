@@ -625,6 +625,8 @@ public static unsafe partial class ModelCache
         {
             lock (Gate)
             {
+                _hand.Awaited = j;
+                if (_hand.On) Monitor.PulseAll(Gate);
                 long deadline = Environment.TickCount64 + limit;
                 while (!j.Finished)
                 {
@@ -632,6 +634,7 @@ public static unsafe partial class ModelCache
                     if (left <= 0) break;
                     Monitor.Wait(Gate, left);
                 }
+                _hand.Awaited = null;
                 ok = j.Finished;
             }
         }
@@ -934,39 +937,78 @@ public static unsafe partial class ModelCache
         return j;
     }
 
+    /// <summary>A check plays the workers: they take jobs one at a time, and only while the game thread waits for one.
+    /// Guarded by <see cref="Gate"/>.</summary>
+    private sealed class HandState
+    {
+        public bool On, Busy;
+        /// <summary>The job the game thread waits for.</summary>
+        public Job? Awaited;
+        public bool Rest => On && (Busy || Awaited is not { Finished: false });
+    }
+    private static readonly HandState _hand = new();
+
+    /// <summary>For the self-checks: the workers take no job by themselves, or do again.</summary>
+    internal static void ByHand(bool on)
+    {
+        lock (Gate) { _hand.On = on; Monitor.PulseAll(Gate); }
+    }
+
+    /// <summary>For the self-checks: the next queued job, done on the calling thread. False when none is queued.</summary>
+    internal static bool StepWorker()
+    {
+        Job? j;
+        lock (Gate) j = TakeJob();
+        if (j != null) Work(j);
+        return j != null;
+    }
+
     /// <summary>The parse thread. Reads and parses through <see cref="IModelSource"/> and touches nothing
     /// else: no engine memory, no GL, no table.</summary>
     private static void WorkerLoop()
     {
         while (true)
         {
-            Job j;
+            Job? j;
             lock (Gate)
             {
-                while (true)
-                {
-                    while (_urgent.Urgent.Count == 0 && _queue.Count == 0) Monitor.Wait(Gate);
-                    j = _urgent.Urgent.Count > 0 ? _urgent.Urgent.Dequeue() : _queue.Dequeue();
-                    if (j.Claimed) continue;
-                    j.Claimed = true;
-                    break;
-                }
+                while (_hand.Rest || (j = TakeJob()) == null) Monitor.Wait(Gate);
+                _hand.Busy = true;
             }
-            IModelSource? src = _source;
-            try
-            {
-                if (j.Cancelled) j.Why = "cancelled";
-                else if (src == null) j.Why = "the model source was withdrawn";
-                else j.Def = src.Parse(j.Token, out j.Why);
-            }
-            catch (Exception e) { j.Def = null; j.Why = e.Message; }
-            Interlocked.Increment(ref _parsed);
-            lock (Gate)
-            {
-                _done.Enqueue(j);
-                j.Finished = true;
-                Monitor.PulseAll(Gate);
-            }
+            Work(j);
+        }
+    }
+
+    /// <summary>The next job no worker has, the urgent ones first. Under <see cref="Gate"/>.</summary>
+    private static Job? TakeJob()
+    {
+        while (_urgent.Urgent.Count > 0 || _queue.Count > 0)
+        {
+            Job j = _urgent.Urgent.Count > 0 ? _urgent.Urgent.Dequeue() : _queue.Dequeue();
+            if (j.Claimed) continue;
+            j.Claimed = true;
+            return j;
+        }
+        return null;
+    }
+
+    private static void Work(Job j)
+    {
+        IModelSource? src = _source;
+        try
+        {
+            if (j.Cancelled) j.Why = "cancelled";
+            else if (src == null) j.Why = "the model source was withdrawn";
+            else j.Def = src.Parse(j.Token, out j.Why);
+        }
+        catch (Exception e) { j.Def = null; j.Why = e.Message; }
+        Interlocked.Increment(ref _parsed);
+        lock (Gate)
+        {
+            _done.Enqueue(j);
+            j.Finished = true;
+            _hand.Busy = false;
+            Monitor.PulseAll(Gate);
         }
     }
 
