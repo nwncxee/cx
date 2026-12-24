@@ -55,7 +55,7 @@ pub fn scene() -> &'static SceneState {
 
 impl SceneState {
     fn new() -> Self {
-        let columns: Vec<*mut u8> = COLUMNS.iter().map(make).collect();
+        let columns: Vec<*mut u8> = COLUMNS.iter().enumerate().map(|(k, c)| make(k, c.len() * c.bytes, c.made)).collect();
         let (flags, obj) = (columns[OBJ_FLAGS].cast_const().cast(), columns[PART_OBJ].cast_const().cast());
         let rows = |t, statics| SceneRows::owned(t, &columns, statics);
         let tables = [
@@ -81,24 +81,49 @@ impl SceneState {
     }
 }
 
-/// One column at full size. Zeroed memory comes from the system untouched, so a page costs nothing before its first use.
-fn make(c: &Column) -> *mut u8 {
-    let bytes = c.len() * c.bytes;
-    let Ok(layout) = Layout::from_size_align(bytes, COLUMN_ALIGN) else {
+/// How far into its block column `k` starts. The system hands out big blocks at one and the same place in a page, so
+/// that row `i` of all columns of one width would lie in one cache set, and a walk that reads a dozen columns of a row
+/// has them push each other out. A line further for each column, they spread over all 64 sets a page covers.
+const fn stagger(k: usize) -> usize {
+    k % 64 * COLUMN_ALIGN
+}
+
+/// What column `k` of `bytes` bytes is allocated and freed as: its own bytes behind [`stagger`]'s.
+fn block(k: usize, bytes: usize) -> Layout {
+    let Ok(layout) = Layout::from_size_align(stagger(k) + bytes, COLUMN_ALIGN) else {
         unreachable!("a declared column has a size")
     };
+    layout
+}
+
+/// Column `k`, `bytes` long, each of its 32-bit words `made`. Zeroed memory comes from the system untouched, so a page
+/// costs nothing before its first use.
+fn make(k: usize, bytes: usize, made: u32) -> *mut u8 {
+    let layout = block(k, bytes);
     // SAFETY: no declared column is empty.
-    let at = unsafe { alloc_zeroed(layout) };
-    if at.is_null() {
+    let start = unsafe { alloc_zeroed(layout) };
+    if start.is_null() {
         handle_alloc_error(layout);
     }
-    if c.made != 0 {
-        for k in 0..bytes / 4 {
-            // SAFETY: `k` words from the start is inside the allocation just made, which is aligned for them.
-            unsafe { at.cast::<u32>().add(k).write(c.made) };
+    // SAFETY: the block was asked for with the stagger on top.
+    let at = unsafe { start.add(stagger(k)) };
+    if made != 0 {
+        for n in 0..bytes / 4 {
+            // SAFETY: `n` words into the column is inside the block, and its start is aligned for them.
+            unsafe { at.cast::<u32>().add(n).write(made) };
         }
     }
     at
+}
+
+/// Gives back what [`make`] made. The scene database's own columns live as long as the process.
+///
+/// # Safety
+/// `at` came from `make` with the same `k` and `bytes`, and nobody reads it again.
+#[cfg(test)]
+unsafe fn give_back(at: *mut u8, k: usize, bytes: usize) {
+    // SAFETY: the caller's: the block starts the stagger before the column, and this is the layout it was made with.
+    unsafe { alloc::alloc::dealloc(at.sub(stagger(k)), block(k, bytes)) };
 }
 
 #[cfg(test)]
@@ -110,19 +135,35 @@ mod tests {
         (scene().column(k).expect(name), &COLUMNS[k])
     }
 
+    /// Every declared column, at five rows instead of all: made, read whole, written whole and given back.
     #[test]
-    fn a_column_is_whole_and_starts_on_a_cache_line() {
-        for (bytes, per_row, made) in [(4, 8, u32::MAX), (60, 1, 0), (1, 1, 0)] {
-            let c = Column { bytes, per_row, made, table: SceneTable::Scenes, ..COLUMNS[0] };
-            let at = make(&c);
-            assert_eq!(at as usize % COLUMN_ALIGN, 0);
-            let size = 256 * bytes * per_row;
-            // SAFETY: the whole of a column just made.
-            let all = unsafe { core::slice::from_raw_parts(at, size) }.to_vec();
-            // SAFETY: nothing else holds it, and this is the layout it was made with.
-            unsafe { alloc::alloc::dealloc(at, Layout::from_size_align(size, COLUMN_ALIGN).unwrap()) };
-            assert!(all.iter().all(|b| *b == made as u8));
+    fn a_column_is_whole_and_starts_on_a_cache_line_of_its_own() {
+        const ROWS: usize = 5;
+        let mut held: Vec<(*mut u8, usize)> = Vec::new();
+        for (k, c) in COLUMNS.iter().enumerate() {
+            let bytes = c.bytes * c.per_row * ROWS;
+            let at = make(k, bytes, c.made);
+            assert_eq!(at as usize % 64, 0, "{}", c.name);
+            // SAFETY: the whole of a column just made, which nothing else holds.
+            let all = unsafe { core::slice::from_raw_parts_mut(at, bytes) };
+            let word = c.made.to_ne_bytes();
+            assert!(all.iter().enumerate().all(|(n, b)| *b == word[n % 4]), "{}", c.name);
+            all.fill(k as u8);
+            held.push((at, bytes));
         }
+        for (k, &(at, bytes)) in held.iter().enumerate() {
+            // SAFETY: as above; no column was given back yet.
+            let all = unsafe { core::slice::from_raw_parts(at, bytes) };
+            assert!(all.iter().all(|b| *b == k as u8), "{} shares memory with another", COLUMNS[k].name);
+        }
+        for (k, (at, bytes)) in held.into_iter().enumerate() {
+            // SAFETY: made above with this place and size, and read for the last time.
+            unsafe { give_back(at, k, bytes) };
+        }
+        // 64 columns in a row lie 64 lines apart, all within a page
+        let mut lines: Vec<usize> = (100..164).map(stagger).collect();
+        lines.sort_unstable();
+        assert!(lines.iter().enumerate().all(|(n, s)| *s == n * 64));
     }
 
     #[test]
