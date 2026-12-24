@@ -19,7 +19,7 @@ internal static unsafe partial class TexRegistry
         p.Hold<System.Numerics.Vector3?>(_state[i] == TexState.Free ? null : MeanAt(i), static v =>
         {
             System.Numerics.Vector3 m = v ?? default;
-            lock (_lock) cxrs_slots_show(i, v.HasValue ? &m : null);
+            cxrs_slots_show(i, v.HasValue ? &m : null);
         }, mean);
         return TexId.Make(i, _gen[i]);
     }
@@ -380,12 +380,12 @@ internal static unsafe partial class TexRegistry
         const ulong fakeIdle = 0xC0FFEE01u, fakeRetire = 0xC0FFEE02u;   // not-an-offset: stand-in handle values, never dereferenced
         int dyingBefore = _h->Dying;
         TexId h1 = Insert("cx_selfcheck_h1", TexKind.Plain);
-        lock (_lock) cxrs_slots_plant(h1.Index, _name[h1.Index], fakeIdle);
+        cxrs_slots_plant(h1.Index, _name[h1.Index], fakeIdle);
         Release(h1);
         Expect(_h->Dying == dyingBefore + 1 && _handle[h1.Index] == 0,
             "a last release did not queue its bindless handle -- every record still holding it samples a dead one");
         TexId h2 = Insert("cx_selfcheck_h2", TexKind.Plain);
-        lock (_lock) cxrs_slots_plant(h2.Index, _name[h2.Index], fakeRetire);
+        cxrs_slots_plant(h2.Index, _name[h2.Index], fakeRetire);
         Retire(h2.Index);
         Expect(_h->Dying == dyingBefore + 2, "a retire did not queue its bindless handle");
         Expect(Dying(fakeIdle) && Dying(fakeRetire),
@@ -419,8 +419,8 @@ internal static unsafe partial class TexRegistry
         Expect(!Final(t1), "a RESIDENT slot is final -- only a null id and a failed load are");
         serial0 = TableSerial;
         inv0 = InvalidateSerial;
-        lock (_lock) cxrs_slots_plant(t1.Index, _name[t1.Index], 0xC0FFEE03u);
-        lock (_lock) cxrs_slots_drop_handle(t1.Index);
+        cxrs_slots_plant(t1.Index, _name[t1.Index], 0xC0FFEE03u);
+        cxrs_slots_drop_handle(t1.Index);
         Expect(TableSerial != serial0, "a dropped handle did not move TableSerial");
         Expect(InvalidateSerial != inv0, "a dropped handle did not move InvalidateSerial");
         serial0 = TableSerial;
@@ -442,7 +442,7 @@ internal static unsafe partial class TexRegistry
         TxiForCheck(t2, "blending punchthrough\r\n");
         int afterTxi = TableSerial;
         Expect(afterTxi != stampTxi, "a .txi blend change did not move TableSerial");
-        lock (_lock) Expect(cxrs_slots_agrees(t2.Index) != 0, $"TableSerial reads {afterTxi} after a .txi change and the table holds another");
+        Expect(cxrs_slots_agrees(t2.Index) != 0, $"TableSerial reads {afterTxi} after a .txi change and the table holds another");
         Land(t2, 4243u, 16, cov: TexCoverage.Opaque);
         Expect(TableSerial != stampTxi && TableSerial != afterTxi,
             $"an arrival after a .txi change showed serial {TableSerial} again (shown since stamp {stampTxi}: {afterTxi})");
@@ -707,7 +707,7 @@ internal static unsafe partial class TexRegistry
         AddDependent(again, p);
         edges = WaitFor(again.Index).Length;
         check.Expect(edges == 1, $"remint-pending dependent did not record once (edges {edges})");
-        lock (_lock) cxrs_slots_tell(again.Index);
+        cxrs_slots_tell(again.Index);
         check.Expect(WaitFor(again.Index).Length == 0
                      && (SceneDb.Parts.DirtyAt(p) & Dirty.Texture) != 0,
             "remint completion did not mark its dependent part Dirty.Texture or free its edge");
@@ -757,7 +757,7 @@ internal static unsafe partial class TexRegistry
             const int MaxBusyRetries = 5;   // MAX_ATTEMPTS in tex_slots/busy.rs
             for (int attempt = 1; attempt <= MaxBusyRetries; attempt++)
             {
-                lock (_lock) cxrs_slots_set_pend(i, PendFlight);
+                cxrs_slots_set_pend(i, PendFlight);
                 FileArrival(new Landed(t, rev, 0, 0, 0, TexCoverage.Unknown, null, false,
                                        "NWSync store was locked (SQLITE_BUSY)", Retry: true, AutoRetry: true));
                 check.Expect(StateOf(t) == TexState.Loading && cxrs_slots_busy_waiting() == 1 && _busy[i],
@@ -779,10 +779,10 @@ internal static unsafe partial class TexRegistry
                 stepped.Step(100 * attempt);
                 SlotBusyDue due;
                 int at = 1;
-                lock (_lock) check.Expect(cxrs_slots_next_busy(&at, stepped.NowMs, &due) != 0 && due.Id == t && due.Urgent != 0,
+                check.Expect(cxrs_slots_next_busy(&at, stepped.NowMs, &due) != 0 && due.Id == t && due.Urgent != 0,
                     $"the wait of attempt {attempt} did not end in an urgent retry");
             }
-            lock (_lock) cxrs_slots_set_pend(i, PendFlight);
+            cxrs_slots_set_pend(i, PendFlight);
             FileArrival(new Landed(t, rev, 0, 0, 0, TexCoverage.Unknown, null, false,
                                    "NWSync store was locked (SQLITE_BUSY)", Retry: true, AutoRetry: true));
             check.Expect(StateOf(t) == TexState.Failed && _view.Attempts[i] == 0 && !_busy[i],
@@ -882,7 +882,7 @@ internal static unsafe partial class TexRegistry
 
             // 1. Full immediate residency on a >64px DDS with pre-requested sampler overrides (loadscreens.txi).
             syncSlot = Insert("cx_sync_dds", TexKind.Plain);
-            lock (_lock) cxrs_slots_set_pend(syncSlot.Index, PendWaiting);
+            cxrs_slots_set_pend(syncSlot.Index, PendWaiting);
             RequestSampler(syncSlot, clamp: true, nearest: null, mipmap: false);
             bool ok1 = EnsureResidentSync(syncSlot);
             check.Expect(ok1 && Resident(syncSlot) && !_preview[syncSlot.Index],
@@ -952,7 +952,7 @@ internal static unsafe partial class TexRegistry
             // 6. Preview arrival while an urgent full job is already queued must not trigger a third Enqueue.
             urgPrevSlot = Insert("cx_urg_prev", TexKind.Plain);
             uint urgRev = _revision[urgPrevSlot.Index];
-            lock (_lock) { cxrs_slots_promote(urgPrevSlot.Value, 0); cxrs_slots_set_pend(urgPrevSlot.Index, PendFlight); }
+            cxrs_slots_promote(urgPrevSlot.Value, 0); cxrs_slots_set_pend(urgPrevSlot.Index, PendFlight);
             FileArrival(new Landed(urgPrevSlot, urgRev, 0x7300u, 0xC0FF7300u, 0, TexCoverage.Opaque, null, false, null, Preview: true));
             check.Expect(_preview[urgPrevSlot.Index] && _urgentQueued[urgPrevSlot.Index]
                          && _pend[urgPrevSlot.Index] == PendNone,
@@ -990,7 +990,7 @@ internal static unsafe partial class TexRegistry
             Land(art, artName, 64, handle: 0xC0FF8002u);
             TexMotion.Ripple arturo = TexMotion.Ripple.Of(new byte[64], 4, 4, 4, new TexMotion.Words { GridW = 2, GridH = 2, Speed = 20f }, 0, mip: false);
             arturo.Pose(1, 0f);
-            lock (_lock) check.Expect(cxrs_slots_file_ripple(art.Value, 0, arturo.At) != 0, "the slot took no ripple");
+            check.Expect(cxrs_slots_file_ripple(art.Value, 0, arturo.At) != 0, "the slot took no ripple");
 
             VkTextures.ParkForCheck(cycName);
             VkTextures.ParkForCheck(artName);
@@ -1002,9 +1002,8 @@ internal static unsafe partial class TexRegistry
                 $"live flipbook stepped to frame {FlipbookAt(cyc.Index).Frame} (wanted={VkTextures.IsWantedForCheck(cycName)}), expected frame 1 and wanted=false");
             check.Expect(arturo.Seen.Sub == 2 && !VkTextures.IsWantedForCheck(artName),
                 $"live ripple stepped to sub {arturo.Seen.Sub} (wanted={VkTextures.IsWantedForCheck(artName)}), expected sub 2 and wanted=false");
-            lock (_lock)
-                check.Expect(LiveResidentNameLocked(cyc.Index) == cycName && LiveResidentNameLocked(art.Index) == artName,
-                    "resident animated slots did not report active names");
+            check.Expect(LiveResidentName(cyc.Index) == cycName && LiveResidentName(art.Index) == artName,
+                "resident animated slots did not report active names");
 
             // Released (Idle, zero-ref) slots keep their cached name and registration, pause completely,
             // allocate zero bytes, and never resurrect parked VRAM mirrors.
@@ -1014,9 +1013,8 @@ internal static unsafe partial class TexRegistry
                 "flipbook release did not leave slot idle with its cached name");
             check.Expect(StateOf(art) == TexState.Idle && _name[art.Index] == artName && _refs[art.Index] == 0,
                 "ripple release did not leave slot idle with its cached name");
-            lock (_lock)
-                check.Expect(LiveResidentNameLocked(cyc.Index) == 0 && LiveResidentNameLocked(art.Index) == 0,
-                    "idle animated slots still reported active names");
+            check.Expect(LiveResidentName(cyc.Index) == 0 && LiveResidentName(art.Index) == 0,
+                "idle animated slots still reported active names");
 
             (int cFrame, float cAcc) = FlipbookAt(cyc.Index);
             int aSub = arturo.Seen.Sub;
@@ -1034,9 +1032,8 @@ internal static unsafe partial class TexRegistry
             check.Expect(!VkTextures.IsWantedForCheck(cycName) && !VkTextures.IsWantedForCheck(artName),
                 "idle animated slots marked parked VRAM mirrors wanted for restore");
             check.Expect(idleAlloc == 0, $"stepping idle animated slots allocated {idleAlloc} bytes");
-            lock (_lock)
-                check.Expect((Array.IndexOf(Listed(SlotList.Cycling), (ulong)cyc.Index) >= 0) && Array.IndexOf(Listed(SlotList.Rippling), (ulong)art.Index) >= 0,
-                    "idle animated slots were dropped from their lists before retirement");
+            check.Expect((Array.IndexOf(Listed(SlotList.Cycling), (ulong)cyc.Index) >= 0) && Array.IndexOf(Listed(SlotList.Rippling), (ulong)art.Index) >= 0,
+                "idle animated slots were dropped from their lists before retirement");
 
             // Re-acquiring the cached idle slots resumes both animations cleanly.
             TexId cyc2 = Insert("cx_idle_cycle", TexKind.Plain);
@@ -1055,10 +1052,9 @@ internal static unsafe partial class TexRegistry
             Retire(art2.Index);
             StepCycles(0.2f);
             StepRipples(0.05f);
-            lock (_lock)
-                check.Expect(FlipbookAt(cyc2.Index).Frame == -1 && !(Array.IndexOf(Listed(SlotList.Cycling), (ulong)cyc2.Index) >= 0)
-                          && RippleAt(art2.Index).IsNull && !(Array.IndexOf(Listed(SlotList.Rippling), (ulong)art2.Index) >= 0),
-                    "retired animated slots were not cleared and pruned");
+            check.Expect(FlipbookAt(cyc2.Index).Frame == -1 && !(Array.IndexOf(Listed(SlotList.Cycling), (ulong)cyc2.Index) >= 0)
+                      && RippleAt(art2.Index).IsNull && !(Array.IndexOf(Listed(SlotList.Rippling), (ulong)art2.Index) >= 0),
+                "retired animated slots were not cleared and pruned");
 
             // ApplySamplerWishes defers idle slots without cloning or resurrecting parked mirrors, and re-acquire re-enqueues the wish.
             sw = Insert("cx_idle_sw", TexKind.Plain);
@@ -1068,12 +1064,12 @@ internal static unsafe partial class TexRegistry
             Release(sw);
             ApplySamplerWishes();
             bool deferredIdle;
-            lock (_lock) deferredIdle = _samplerWish[sw.Index] && _h->Sampler == 0;
+            deferredIdle = _samplerWish[sw.Index] && _h->Sampler == 0;
             check.Expect(deferredIdle && !VkTextures.IsWantedForCheck(swName),
                 "ApplySamplerWishes did not defer the idle slot's sampler wish without touching VkTextures");
             TexId sw2 = Insert("cx_idle_sw", TexKind.Plain);
             bool requeuedOnAcquire;
-            lock (_lock) requeuedOnAcquire = sw2.Index == sw.Index && _samplerWish[sw2.Index] && Array.IndexOf(Listed(SlotList.Sampler), (ulong)sw2.Index) >= 0;
+            requeuedOnAcquire = sw2.Index == sw.Index && _samplerWish[sw2.Index] && Array.IndexOf(Listed(SlotList.Sampler), (ulong)sw2.Index) >= 0;
             check.Expect(requeuedOnAcquire,
                 "re-acquiring an idle slot with a deferred sampler wish did not re-enqueue it");
         }

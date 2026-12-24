@@ -17,7 +17,7 @@ internal static unsafe partial class TexRegistry
     /// while any of those slots still holds a texture.</summary>
     internal static bool RewindTo(int high)
     {
-        lock (_lock) return cxrs_slots_rewind_to(high) != 0;
+        return cxrs_slots_rewind_to(high) != 0;
     }
 
     /// <summary>The registry's log off until disposed: a fixture of thousands of textures writes none of its lines

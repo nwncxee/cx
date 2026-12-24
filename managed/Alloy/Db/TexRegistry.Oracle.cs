@@ -239,7 +239,8 @@ internal static unsafe partial class TexRegistry
                 If(_txiBlend[i] != 0, $"blend {_txiBlend[i]}"); If(_txiDecal[i], "decal");
                 If(_resetSource[i], "reset"); If(_maskWatch[i], "watched"); If(_streamWatch[i] != 0, $"stream {_streamWatch[i]}");
                 If(_flipbook[i], $"cell {FlipbookAt(i).Frame}");
-                If(!_src.Loc[i].IsNull, $"from {_src.Loc[i].Kind}:{_src.Loc[i].ResType}:{_src.Loc[i].TableId}");
+                SlotPlace from;
+                if (cxrs_slots_source_at(i, &from) != 0) If(true, $"from {from.Kind}:{from.ResType}:{from.Table}");
             }
             If(_urgentQueued[i], "urgent");
             If(_view.Attempts[i] != 0, $"tries {_view.Attempts[i]}"); If(_busy[i], "scheduled"); If(_busyUrgent[i], "scheduled-urgent");

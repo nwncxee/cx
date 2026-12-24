@@ -2,8 +2,7 @@
 //! and handle, its image revision, what its `.txi` and its pixels said, the parts that wait for it, and the queues whose
 //! entries are slots. [`TexTable`] decides a slot's life; this is the one owner of the rest.
 //!
-//! One thread at a time is in here: the registry's lock is the caller's to hold. Nothing here waits, calls out or
-//! touches the device; a caller drains what is to be deleted ([`TexSlots::next_grave`], [`TexSlots::take_dying`]). What
+//! One thread at a time is in here: whoever owns the slots locks them. Nothing here waits, calls out or touches the device; a caller drains what is to be deleted ([`TexSlots::next_grave`], [`TexSlots::take_dying`]). What
 //! other threads read without that lock is in [`shared`], which says why they may.
 
 pub mod deps;
@@ -14,6 +13,7 @@ mod changes;
 mod flipbook;
 mod life;
 mod sampler;
+mod source;
 #[cfg(test)]
 mod churn;
 #[cfg(test)]
@@ -27,6 +27,7 @@ use self::busy::BusyRetry;
 use self::changes::CoverageChanges;
 use self::deps::Deps;
 use self::flipbook::Flipbook;
+use self::source::Source;
 use self::shared::{Cell, Head, INBOX, Lent, Shared, count};
 use super::tex_motion::{Held, Ripple};
 use super::tex_table::{
@@ -37,6 +38,7 @@ pub use self::busy::BusyDue;
 pub use self::flipbook::{FlipbookGrid, FlipbookStep, RippleDue};
 pub use self::life::{Acquired, Arrival, Image, Reset};
 pub use self::sampler::{Sampler, SamplerWish};
+pub use self::source::{Place, WorkerTxi};
 
 /// Marks a part whose texture changed; false when no live part has that number.
 pub type MarkPart<'a> = &'a mut dyn FnMut(u32) -> bool;
@@ -67,8 +69,8 @@ struct Book {
     ripples: Vec<Option<Held<Ripple>>>,
     /// As `cycling`, for the ripples.
     rippling: Vec<i32>,
-    /// Slots whose image or tenant went, for a holder of something the slot index alone names.
-    emptied: Vec<i32>,
+    /// Where each slot's image is read from.
+    sources: Vec<Option<Source>>,
     coverage: CoverageChanges,
     /// Ids whose arrival moved a caster's mask, and per slot the last one listed.
     stream: Vec<u32>,
@@ -89,7 +91,7 @@ impl Book {
             cycling: Vec::new(),
             ripples: (0..MAX_SLOTS).map(|_| None).collect(),
             rippling: Vec::new(),
-            emptied: Vec::new(),
+            sources: (0..MAX_SLOTS).map(|_| None).collect(),
             coverage: CoverageChanges::new(),
             stream: Vec::new(),
             stream_noted: alloc::vec![0; MAX_SLOTS],
@@ -206,7 +208,7 @@ impl TexSlots {
         h.dying.set(b.dying.len() as i32);
         h.sampler.set(b.sampler.len() as i32);
         h.cycling.set(b.cycling.len() as i32);
-        h.emptied.set(b.emptied.len() as i32);
+        h.rippling.set(b.rippling.len() as i32);
         h.cov_changed.set(b.coverage.pending());
         h.stream_changed.set(b.stream.len() as i32);
         h.table_serial.store(t.table_serial, Ordering::Release);
@@ -221,8 +223,8 @@ impl TexSlots {
 
     // ---- the parts that wait ----
 
-    /// Takes the parts the game thread left since the last call. Every call comes through here first, so a part is
-    /// listed under the state its slot had when the part was left.
+    /// Takes the parts the game thread left since the last call. Each of that thread's calls comes through here first, so a
+    /// part is listed under the state its slot had when the part was left. No other thread's may: the inbox has no lock.
     pub fn take_inbox(&mut self) {
         let n = self.head().inbox.get().clamp(0, INBOX as i32) as usize;
         for k in 0..n {
@@ -286,13 +288,6 @@ impl TexSlots {
         }
         self.settle();
         n
-    }
-
-    /// The next slot whose tenant or image went since the last ask.
-    pub fn next_emptied(&mut self) -> Option<i32> {
-        let i = self.book.emptied.pop();
-        self.settle();
-        i
     }
 
     // ---- for a check ----

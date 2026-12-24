@@ -13,7 +13,7 @@ internal static unsafe partial class TexRegistry
     [StructLayout(LayoutKind.Sequential)]
     private struct SlotsHead
     {
-        public int TableSerial, InvalidateSerial, CoverageSerial, High, Live, IdleHead, IdleTail, Graves, Dying, Sampler, Cycling, Emptied,
+        public int TableSerial, InvalidateSerial, CoverageSerial, High, Live, IdleHead, IdleTail, Graves, Dying, Sampler, Cycling, Rippling,
             CovChanged, StreamChanged, MaskLanded, Inbox;
         public long ResidentBytes, IdleBytes, PeakBytes;
         public long Acquires, Hits, Uploads, Failed, Retired, Reloads, Marks, Full, Mints, Previews, SamplerAsks, SamplerDone, CovUnknown, BumpySeen,
@@ -95,52 +95,71 @@ internal static unsafe partial class TexRegistry
     [DllImport("cxrs")] private static extern ulong cxrs_tex_key_of(char* chars, int len, int cell);
     [DllImport("cxrs")] private static extern void cxrs_tex_resref_fold(char* chars, int charLen, byte* dst, int dstLen, int maxBytes);
 
-    // Every call below is made under _lock. None waits or calls back; one that may walk the table lets the GC run beside it.
+    /// <summary>A <see cref="TexLoadRead.TexLocation"/> as Rust takes one, its path pinned by the caller.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SlotPlace
+    {
+        public long Offset, Stamp;
+        public char* Path;
+        public int PathLen;
+        public uint Table;
+        public int Stored, Plain;
+        public ushort ResType;
+        public byte Kind;
+    }
+
+    // Every call below locks the slots for itself and may wait for a decode worker's, so the GC runs beside it. None calls back.
+    // All are the game thread's but the two that say so.
     [DllImport("cxrs")] private static extern int cxrs_slots_view(SlotsView* view, int viewBytes, int headBytes);
     [DllImport("cxrs")] private static extern void cxrs_slots_acquire(char* name, int len, int cell, TexKind kind, int cuts, long nowMs, SlotAcquired* o);
     [DllImport("cxrs")] private static extern int cxrs_slots_forget(char* name, int len, int cell);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_release(uint id);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_retire(int i);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_detach(int i);
+    [DllImport("cxrs")] private static extern void cxrs_slots_release(uint id);
+    [DllImport("cxrs")] private static extern void cxrs_slots_retire(int i);
+    [DllImport("cxrs")] private static extern void cxrs_slots_detach(int i);
     [DllImport("cxrs")] private static extern int cxrs_slots_module_edge(int* detached);
     [DllImport("cxrs")] private static extern SlotReset cxrs_slots_reset(int i);
     [DllImport("cxrs")] private static extern int cxrs_slots_short(int want);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_located(int i, TexKind kind, int flight);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_set_pend(int i, byte pend);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_txi_words(int i, SamplerAxes sampler);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_txi_material(int i, byte blend, int decal);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_worker_txi(int i, SamplerAxes sampler, byte blend, int decal);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_set_mean(uint id, uint revision, System.Numerics.Vector3* mean);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_retry_failed(uint id, long nowMs);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_promote(uint id, long nowMs);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_urgent_done(int i);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern SlotArrival cxrs_slots_arrive(uint id, uint revision, uint name, ulong handle, int failed, int preview);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_arrive_now(uint id, uint revision, uint name, ulong handle, SamplerAxes sampler);
+    [DllImport("cxrs")] private static extern void cxrs_slots_located(int i, TexKind kind, int flight);
+    [DllImport("cxrs")] private static extern void cxrs_slots_set_pend(int i, byte pend);
+    [DllImport("cxrs")] private static extern void cxrs_slots_txi_words(int i, SamplerAxes which, SamplerAxes sampler);
+    [DllImport("cxrs")] private static extern void cxrs_slots_txi_material(int i, byte blend, int decal);
+    [DllImport("cxrs")] private static extern void cxrs_slots_set_source(int i, SlotPlace* from, int raw);
+    [DllImport("cxrs")] private static extern int cxrs_slots_source_raw(int i);
+    [DllImport("cxrs")] private static extern int cxrs_slots_same_source(int i, SlotPlace* now);
+    /// <summary>WORKER: does the slot still want this image?</summary>
+    [DllImport("cxrs")] private static extern int cxrs_slots_wants(uint id, uint revision);
+    /// <summary>WORKER: a <c>.txi</c>'s words, and with <paramref name="raw"/> the file to load instead. The sampler to load with, or
+    /// -1 for an image the slot no longer wants.</summary>
+    [DllImport("cxrs")] private static extern int cxrs_slots_worker_txi(uint id, uint revision, SamplerAxes which, SamplerAxes sampler, byte blend, int decal, SlotPlace* raw);
+    [DllImport("cxrs")] private static extern void cxrs_slots_set_mean(uint id, uint revision, System.Numerics.Vector3* mean);
+    [DllImport("cxrs")] private static extern int cxrs_slots_retry_failed(uint id, long nowMs);
+    [DllImport("cxrs")] private static extern int cxrs_slots_promote(uint id, long nowMs);
+    [DllImport("cxrs")] private static extern void cxrs_slots_urgent_done(int i);
+    [DllImport("cxrs")] private static extern SlotArrival cxrs_slots_arrive(uint id, uint revision, uint name, ulong handle, int failed, int preview);
+    [DllImport("cxrs")] private static extern int cxrs_slots_arrive_now(uint id, uint revision, uint name, ulong handle, SamplerAxes sampler);
     [DllImport("cxrs")] private static extern void cxrs_slots_land(uint id, SlotImage* image);
     [DllImport("cxrs")] private static extern void cxrs_slots_land_preview(uint id, SlotImage* image);
     [DllImport("cxrs")] private static extern void cxrs_slots_fail(int i, long retryAt);
     [DllImport("cxrs")] private static extern void cxrs_slots_tell(int i);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_drop_handle(int i);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_end_busy(int i);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_wait_busy(uint id, uint revision, int urgent, long nowMs);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_busy_waiting();
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_next_busy(int* at, long nowMs, SlotBusyDue* o);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_request_sampler(uint id, SamplerAxes which, SamplerAxes sampler);
+    [DllImport("cxrs")] private static extern void cxrs_slots_drop_handle(int i);
+    [DllImport("cxrs")] private static extern void cxrs_slots_end_busy(int i);
+    [DllImport("cxrs")] private static extern int cxrs_slots_wait_busy(uint id, uint revision, int urgent, long nowMs);
+    [DllImport("cxrs")] private static extern int cxrs_slots_busy_waiting();
+    [DllImport("cxrs")] private static extern int cxrs_slots_next_busy(int* at, long nowMs, SlotBusyDue* o);
+    [DllImport("cxrs")] private static extern int cxrs_slots_request_sampler(uint id, SamplerAxes which, SamplerAxes sampler);
     [DllImport("cxrs")] private static extern int cxrs_slots_next_wish(int* left, SlotWish* o);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_slots_wish_again(int i, uint name);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_take_copy(int i, uint name, uint copy, ulong handle, ulong old);
+    [DllImport("cxrs")] private static extern void cxrs_slots_wish_again(int i, uint name);
+    [DllImport("cxrs")] private static extern int cxrs_slots_take_copy(int i, uint name, uint copy, ulong handle, ulong old);
     [DllImport("cxrs")] private static extern int cxrs_slots_file_flipbook(uint id, uint revision, FlipbookGrid grid, nint sheet);
     [DllImport("cxrs")] private static extern int cxrs_slots_next_flipbook(int* at, float dt, FlipbookStep* o);
     [DllImport("cxrs")] private static extern int cxrs_slots_flipbooks_running();
     [DllImport("cxrs")] private static extern int cxrs_slots_file_ripple(uint id, uint revision, nint ripple);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_rippling();
     [DllImport("cxrs")] private static extern int cxrs_slots_next_ripple(int* at, float dt, RippleDue* o);
     [DllImport("cxrs")] private static extern int cxrs_slots_ripples_running();
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_take_coverage(int* o, int cap);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_take_stream(TexId* o, int cap);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern uint cxrs_slots_next_grave();
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_take_dying(ulong* o, int cap);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_slots_next_emptied();
+    [DllImport("cxrs")] private static extern int cxrs_slots_take_coverage(int* o, int cap);
+    [DllImport("cxrs")] private static extern int cxrs_slots_take_stream(TexId* o, int cap);
+    [DllImport("cxrs")] private static extern uint cxrs_slots_next_grave();
+    [DllImport("cxrs")] private static extern int cxrs_slots_take_dying(ulong* o, int cap);
     [DllImport("cxrs")] private static extern void cxrs_slots_take_inbox();
     [DllImport("cxrs")] private static extern void cxrs_slots_trim(long bytes);
     [DllImport("cxrs")] private static extern long cxrs_slots_trim_idle();
@@ -149,7 +168,7 @@ internal static unsafe partial class TexRegistry
 
     private static readonly SlotsView _view = View();
     /// <summary>The registry's numbers, in place. The serials move with a release after what they speak for, so they are read
-    /// with <see cref="System.Threading.Volatile"/>; everything else is read under <see cref="_lock"/> or on the game thread.</summary>
+    /// with <see cref="System.Threading.Volatile"/>; everything else is read on the game thread.</summary>
     private static readonly SlotsHead* _h = _view.Head;
     private static readonly Lent<uint> _gen = new(_view.Gen, MaxSlots), _revision = new(_view.Revision, MaxSlots);
     private static readonly Lent<int> _refs = new(_view.Refs, MaxSlots);
@@ -214,15 +233,4 @@ internal static unsafe partial class TexRegistry
         => (clamp ? SamplerAxes.Clamp : 0) | (nearest ? SamplerAxes.Nearest : 0) | (mipmap ? SamplerAxes.Mipmap : 0);
 
     private static System.Numerics.Vector3 MeanAt(int i) => new(_meanR[i], _meanG[i], _meanB[i]);
-
-    /// <summary>Lets go of what C# keeps by slot number for each slot whose tenant or image just went. Called before
-    /// <see cref="_lock"/> is let go by whoever made a call that may empty a slot.</summary>
-    private static void SweepLocked()
-    {
-        while (_h->Emptied != 0)
-        {
-            int i = cxrs_slots_next_emptied();
-            _src.Loc[i] = default; _src.LooseStamp[i] = 0;
-        }
-    }
 }

@@ -8,6 +8,7 @@ use crate::graphics::tex_table::{STATE_FREE, STATE_IDLE, STATE_RESIDENT};
 const CLAMP: u8 = 1;
 const NEAREST: u8 = 2;
 const MIPMAP: u8 = 4;
+pub(super) const ALL_AXES: u8 = CLAMP | NEAREST | MIPMAP;
 
 /// The three words, a bit each: clamp, nearest, mipmap.
 #[repr(transparent)]
@@ -46,9 +47,9 @@ impl TexSlots {
         moved
     }
 
-    /// What a texture's own `.txi` says: the axes an object set stay.
-    pub(super) fn txi_sampler(&self, i: usize, to: Sampler) {
-        self.write_axes(i, !self.lent.overrides[i].get(), to);
+    /// What a texture's own `.txi` says of the axes of `which`: those an object set stay.
+    pub fn txi_words(&self, i: usize, which: u8, to: Sampler) {
+        self.write_axes(i, which & !self.lent.overrides[i].get(), to);
     }
 
     /// An object asks for the axes of `which`. True when the image is owed another sampler for it.

@@ -199,7 +199,7 @@ fn a_number_given_back_is_the_next_one_out() {
 fn a_worker_does_not_share_the_pinned_threads_core() {
     const ME: &str = "services::alloy::tex_workers::tests::a_worker_does_not_share_the_pinned_threads_core";
     unsafe extern "C" {
-        fn sched_setaffinity(pid: i32, size: usize, mask: *const u8) -> i32;
+        fn sched_setaffinity(pid: i32, size: usize, mask: *const [u64; 16]) -> i32;
         fn sched_getcpu() -> i32;
     }
     if std::env::var_os("CX_TEX_WORKERS_PIN").is_none() {
@@ -212,12 +212,12 @@ fn a_worker_does_not_share_the_pinned_threads_core() {
         return;
     }
     attach();
-    let mut one = [0u8; 128];
+    let mut one = [0u64; 16];
     // SAFETY: the calling thread's own mask, of the size given.
     unsafe {
         let cpu = sched_getcpu() as usize;
-        one[cpu / 8] = 1 << (cpu % 8);
-        assert_eq!(sched_setaffinity(0, one.len(), one.as_ptr()), 0);
+        one[cpu / 64] = 1 << (cpu % 64);
+        assert_eq!(sched_setaffinity(0, size_of_val(&one), &one), 0);
     }
     let _turn = fresh();
     offer(job(0, Lane::Full), false);

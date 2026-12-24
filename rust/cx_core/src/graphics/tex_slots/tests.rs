@@ -134,10 +134,66 @@ fn a_workers_txi_names_the_slot_it_changed() {
     let mut out = [0; 4];
     t.take_coverage(&mut out);
     let serial = t.lent().head.coverage_serial.get();
-    t.worker_txi(1, Sampler(4), 1, false);
+    let txi = WorkerTxi { which: 1, sampler: Sampler(1), blend: 1, decal: false };
+    assert_eq!(t.worker_txi(1, 0, txi, None), Some(Sampler(1 | 4)), "a word the file does not say stays");
     assert_eq!((t.take_coverage(&mut out), out[0], t.lent().head.coverage_serial.get()), (1, 1, serial + 1));
-    t.worker_txi(1, Sampler(4), 1, false);
+    assert_eq!(t.worker_txi(1, 0, txi, None), Some(Sampler(1 | 4)));
     assert_eq!((t.take_coverage(&mut out), t.lent().head.coverage_serial.get()), (0, serial + 1), "the same words change nothing");
+}
+
+/// The worker read for an image a reset has since replaced, for a tenant that left, and for one already here.
+#[test]
+fn a_workers_txi_for_an_image_nobody_wants_changes_nothing() {
+    let mut t = TexSlots::new();
+    let a = take(&mut t, "a");
+    let txi = WorkerTxi { which: 7, sampler: Sampler(3), blend: 2, decal: true };
+    let file = Place { kind: 1, res_type: 3, table: 9, offset: 0, stored: 1, plain: 1, path: &[], stamp: 0 };
+    t.land(a, &image(10), &mut nobody);
+    assert!(!t.wants(a, 0) && t.worker_txi(a, 0, txi, Some(file)).is_none());
+    t.reset(1, &mut nobody);
+    assert!(t.wants(a, 1) && !t.wants(a, 0) && t.worker_txi(a, 0, txi, Some(file)).is_none());
+    t.release(a);
+    t.forget(&wide("a"), 0);
+    assert!(t.worker_txi(a, 1, txi, Some(file)).is_none());
+    let b = take(&mut t, "b");
+    assert!(slot_of(a) == slot_of(b) && t.worker_txi(a, 0, txi, Some(file)).is_none());
+    assert_eq!((t.sampler_of(1), t.lent().txi_blend[1].get(), t.source_at(1)), (Sampler(4), 0, None));
+    assert_eq!((t.worker_txi(b, 0, txi, Some(file)), t.source_at(1), t.source_raw(1)), (Some(Sampler(3)), Some(file), Some(true)));
+}
+
+#[test]
+fn a_slot_knows_its_file_again_until_it_loads_afresh() {
+    let mut t = TexSlots::new();
+    let a = take(&mut t, "a");
+    let (one, other) = (wide("one.hak"), wide("other.hak"));
+    let hak = Place { kind: 2, res_type: 3, table: 9, offset: 40, stored: 50, plain: 60, path: &one, stamp: 1 };
+    assert!(t.source_raw(1).is_none() && !t.same_source(1, &hak));
+    t.set_source(1, hak, false);
+    assert_eq!(t.source_raw(1), Some(false));
+    assert!(t.same_source(1, &hak) && t.same_source(1, &Place { stamp: 2, ..hak }), "only a loose file's stamp counts");
+    for moved in [
+        Place { kind: 1, ..hak },
+        Place { res_type: 6, ..hak },
+        Place { table: 8, ..hak },
+        Place { offset: 41, ..hak },
+        Place { stored: 51, ..hak },
+        Place { plain: 61, ..hak },
+        Place { path: &other, ..hak },
+        Place { path: &one[..6], ..hak },
+    ] {
+        assert!(!t.same_source(1, &moved), "{moved:?}");
+    }
+    let loose = Place { kind: 3, ..hak };
+    t.set_source(1, loose, true);
+    assert!(t.same_source(1, &loose) && !t.same_source(1, &Place { stamp: 2, ..loose }));
+    t.release(a);
+    assert!(t.same_source(1, &loose), "an idle slot is asked too");
+    take(&mut t, "a");
+    t.reset(1, &mut nobody);
+    assert!(t.source_at(1).is_none(), "a reset forgets it");
+    t.set_source(1, loose, true);
+    t.retire(1);
+    assert!(t.source_at(1).is_none());
 }
 
 #[test]
@@ -152,7 +208,7 @@ fn a_wish_waits_for_a_referenced_image() {
     assert_eq!((w.slot, w.name, w.sampler), (1, 10, 1 | 2 | 4));
     assert!(t.take_copy(1, 10, 11, 1011, 0) && !t.take_copy(1, 10, 12, 1012, 0));
     assert_eq!((list(&t, 0), list(&t, 1)), (alloc::vec![10, 12], alloc::vec![1010, 1012]));
-    t.txi_words(1, Sampler(0));
+    t.txi_words(1, 7, Sampler(0));
     assert_eq!(t.sampler_of(1), Sampler(1 | 2), "what was asked for outlives the file's own words");
 }
 
@@ -187,7 +243,7 @@ fn a_ripple_runs_while_its_slot_is_held() {
     // Slot 1 starts at sub-step 1: the first tick owes a warp and the second a wave.
     let ripple = || Held::new(Ripple::new(of, &words, 1, false, Trig { sin: sin_f32, cos: cos_f32 }).unwrap().unwrap()).unwrap();
     assert!(!t.file_ripple(a, 1, ripple()) && t.file_ripple(a, 0, ripple()) && t.file_ripple(a, 0, ripple()));
-    assert_eq!((t.rippling(), t.ripples_running(), t.lent().ripple[1].get()), (1, 1, 1));
+    assert_eq!((t.lent().head.rippling.get(), t.ripples_running(), t.lent().ripple[1].get()), (1, 1, 1));
     let due = |t: &mut TexSlots| t.next_ripple(&mut 1, 0.05).map(|d| (d.slot, d.name, d.wave, d.warp));
     assert_eq!((due(&mut t), due(&mut t), due(&mut t)), (Some((1, 10, 0, 1)), Some((1, 10, 1, 0)), None));
     t.release(a);
@@ -196,7 +252,7 @@ fn a_ripple_runs_while_its_slot_is_held() {
     assert_eq!(due(&mut t), Some((1, 10, 0, 1)), "it went on where it stood");
     t.retire(1);
     assert!(t.ripple_at(1).is_null() && t.lent().ripple[1].get() == 0);
-    assert_eq!((due(&mut t), t.rippling()), (None, 0));
+    assert_eq!((due(&mut t), t.lent().head.rippling.get()), (None, 0));
 }
 
 #[test]
@@ -273,7 +329,6 @@ fn a_miss_stays_short_after_a_million_textures() {
             let (was, id) = ids.pop_front().unwrap();
             t.release(id);
             assert!(t.forget(&wide(&alloc::format!("t{was}")), 0));
-            while t.next_emptied().is_some() {}
         }
         if k % 4096 == 0 {
             let steps = longest_search(&t);

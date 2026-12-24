@@ -12,6 +12,7 @@ internal static unsafe partial class TexRegistry
     [DllImport("cxrs")] private static extern void cxrs_slots_plant(int i, uint name, ulong handle);
     [DllImport("cxrs")] private static extern void cxrs_slots_show(int i, System.Numerics.Vector3* mean);
     [DllImport("cxrs")] private static extern int cxrs_slots_agrees(int i);
+    [DllImport("cxrs")] private static extern int cxrs_slots_source_at(int i, SlotPlace* o);
     [DllImport("cxrs")] private static extern int cxrs_slots_listed(SlotList which, ulong* o, int cap);
     [DllImport("cxrs")] private static extern int cxrs_slots_waits_for(int i, uint* o, int cap);
     [DllImport("cxrs")] private static extern nint cxrs_slots_ripple_at(int i);
@@ -20,7 +21,27 @@ internal static unsafe partial class TexRegistry
     /// <summary>Move <see cref="TableSerial"/> as a load that found its file would, through the table: slot 0 is no texture's.</summary>
     internal static void BumpTableSerialForCheck()
     {
-        lock (_lock) cxrs_slots_located(0, _kind[0], flight: 0);
+        cxrs_slots_located(0, _kind[0], flight: 0);
+    }
+
+    /// <summary>The sampler words of one <c>.txi</c> text over the state a slot already has.</summary>
+    private static void TxiSamplerWords(string? txi, ref bool clamp, ref bool nearest, ref bool mip)
+    {
+        SamplerAxes which = TxiSamplerWords(txi, out SamplerAxes to);
+        void Set(SamplerAxes axis, ref bool now) { if ((which & axis) != 0) now = (to & axis) != 0; }
+        Set(SamplerAxes.Clamp, ref clamp); Set(SamplerAxes.Nearest, ref nearest); Set(SamplerAxes.Mipmap, ref mip);
+    }
+
+    /// <summary>Would a slot that loaded <paramref name="a"/> load the same bytes from <paramref name="b"/>?</summary>
+    internal static bool SameSource(in TexLoadRead.TexLocation a, long aStamp, in TexLoadRead.TexLocation b, long bStamp)
+    {
+        using var aside = new SlotsAside();
+        fixed (char* was = a.Path, now = b.Path)
+        {
+            SlotPlace from = PlaceOf(in a, was, aStamp), then = PlaceOf(in b, now, bStamp);
+            cxrs_slots_set_source(1, &from, 0);
+            return cxrs_slots_same_source(1, &then) != 0;
+        }
     }
 
     /// <summary>The queues of slots, as <c>TexSlots::listed</c> numbers them.</summary>
@@ -28,12 +49,9 @@ internal static unsafe partial class TexRegistry
 
     private static ulong[] Listed(SlotList which)
     {
-        lock (_lock)
-        {
-            var all = new ulong[cxrs_slots_listed(which, null, 0)];
-            fixed (ulong* p = all) _ = cxrs_slots_listed(which, p, all.Length);
-            return all;
-        }
+        var all = new ulong[cxrs_slots_listed(which, null, 0)];
+        fixed (ulong* p = all) _ = cxrs_slots_listed(which, p, all.Length);
+        return all;
     }
 
     private static bool Buried(uint name) => Array.IndexOf(Listed(SlotList.Graves), name) >= 0;
@@ -42,26 +60,23 @@ internal static unsafe partial class TexRegistry
     /// <summary>The parts waiting for slot <paramref name="i"/>, the last one noted first.</summary>
     private static uint[] WaitFor(int i)
     {
-        lock (_lock)
-        {
-            var all = new uint[cxrs_slots_waits_for(i, null, 0)];
-            fixed (uint* p = all) _ = cxrs_slots_waits_for(i, p, all.Length);
-            return all;
-        }
+        var all = new uint[cxrs_slots_waits_for(i, null, 0)];
+        fixed (uint* p = all) _ = cxrs_slots_waits_for(i, p, all.Length);
+        return all;
     }
 
     /// <summary>The cell slot <paramref name="i"/>'s flipbook shows and the time since it did, (-1, 0) for none.</summary>
     private static (int Frame, float Acc) FlipbookAt(int i)
     {
         int frame = -1; float acc = 0;
-        lock (_lock) _ = cxrs_slots_flipbook_at(i, &frame, &acc);
+        _ = cxrs_slots_flipbook_at(i, &frame, &acc);
         return (frame, acc);
     }
 
     /// <summary>The ripple slot <paramref name="i"/> runs, null for none.</summary>
     private static TexMotion.Ripple RippleAt(int i)
     {
-        lock (_lock) return new TexMotion.Ripple(cxrs_slots_ripple_at(i));
+        return new TexMotion.Ripple(cxrs_slots_ripple_at(i));
     }
 
     /// <summary>The slots put aside and an empty registry in their place, until disposed. The serials run on.</summary>
@@ -72,11 +87,8 @@ internal static unsafe partial class TexRegistry
 
         public SlotsAside()
         {
-            lock (_lock)
-            {
-                _had = cxrs_slots_set_aside();
-                Hold(_called); Hold(_src.Loc); Hold(_src.LooseStamp); Hold(_src.Raw);
-            }
+            _had = cxrs_slots_set_aside();
+            Hold(_called);
             void Hold<T>(T[] column)
             {
                 var was = (T[])column.Clone();
@@ -87,11 +99,8 @@ internal static unsafe partial class TexRegistry
 
         public void Dispose()
         {
-            lock (_lock)
-            {
-                cxrs_slots_put_back(_had);
-                foreach (Action back in _back) back();
-            }
+            cxrs_slots_put_back(_had);
+            foreach (Action back in _back) back();
         }
     }
 

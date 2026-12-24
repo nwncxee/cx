@@ -456,7 +456,6 @@ impl Churn {
     }
 
     fn check(&mut self) {
-        while self.t.next_emptied().is_some() {}
         for (&id, x) in &self.textures {
             let (i, s) = (slot_of(id), self.t.lent());
             let state = match x.is {

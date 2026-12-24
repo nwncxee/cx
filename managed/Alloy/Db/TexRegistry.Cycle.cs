@@ -67,10 +67,7 @@ internal static unsafe partial class TexRegistry
         ParseTxi(txi, out byte blend, out bool decal, out j.GridX, out j.GridY, out j.Cycle, out j.Fps, out j.DataTexture);
         j.Punchthrough = blend == TxiBlendPunchthrough;
         ParseArturo(txi, out j.Arturo);
-        lock (_lock)
-        {
-            cxrs_slots_txi_material(i, blend, decal ? 1 : 0);
-        }
+        cxrs_slots_txi_material(i, blend, decal ? 1 : 0);
     }
 
     /// <summary>WORKER: the job's decoded picture kept, which is what a texture the registry re-uploads part of every frame is
@@ -92,7 +89,7 @@ internal static unsafe partial class TexRegistry
     /// <summary>The slot takes the sheet over; one whose image went meanwhile frees it.</summary>
     private static void FileSheet(TexId id, uint revision, FlipbookGrid grid, TexMotion.Sheet sheet)
     {
-        lock (_lock) _ = cxrs_slots_file_flipbook(id.Value, revision, grid, sheet.At);
+        _ = cxrs_slots_file_flipbook(id.Value, revision, grid, sheet.At);
     }
 
     /// <summary>BRACKET, once a frame: step every actively referenced resident cycle the way
@@ -110,12 +107,11 @@ internal static unsafe partial class TexRegistry
 
     private static void StepCycles(float dt)
     {
-        int at;
-        lock (_lock) at = _h->Cycling;
+        int at = _h->Cycling;
         while (at > 0)
         {
             FlipbookStep step;
-            lock (_lock) if (cxrs_slots_next_flipbook(&at, dt, &step) == 0) return;
+            if (cxrs_slots_next_flipbook(&at, dt, &step) == 0) return;
             UploadCell(step.Name, new TexMotion.Sheet(step.Sheet), step.Frame);
         }
     }
@@ -133,8 +129,7 @@ internal static unsafe partial class TexRegistry
     /// <summary>The cycle clause of the registry's note.</summary>
     private static string CycleNote()
     {
-        int live;
-        lock (_lock) live = cxrs_slots_flipbooks_running();
+        int live = cxrs_slots_flipbooks_running();
         return $"{live} flipbook(s) cycling ({_cycleSteps} steps)";
     }
 

@@ -1,5 +1,6 @@
 //! A slot from its acquire to its retirement, with everything that follows it: what is buried, who is told, what is reset.
 
+use super::sampler::ALL_AXES;
 use super::shared::{Cell, count};
 use super::*;
 use crate::graphics::tex_coverage::COV_UNKNOWN;
@@ -160,7 +161,7 @@ impl TexSlots {
         s.plt_layers[i].set(0);
         s.wish[i].set(0);
         self.forget_content(i);
-        self.txi_sampler(i, Sampler(4));
+        self.txi_words(i, ALL_AXES, Sampler(4));
     }
 
     /// What the pixels and the `.txi` said.
@@ -170,7 +171,7 @@ impl TexSlots {
             c[i].set(0);
         }
         self.end_motion(i);
-        self.book.emptied.push(i as i32);
+        self.book.sources[i] = None;
     }
 
     /// The table let go of slot `i`: so does everything else. With `bury` its image and handle go to the device's
@@ -315,27 +316,12 @@ impl TexSlots {
         self.settle();
     }
 
-    fn write_material(&self, i: usize, blend: u8, decal: bool) -> bool {
+    pub(super) fn write_material(&self, i: usize, blend: u8, decal: bool) -> bool {
         let (b, d) = (&self.lent.txi_blend[i], &self.lent.txi_decal[i]);
         let moved = (b.get(), d.get()) != (blend, u8::from(decal));
         b.set(blend);
         d.set(u8::from(decal));
         moved
-    }
-
-    /// The sampler words of slot `i`'s `.txi`.
-    pub fn txi_words(&mut self, i: usize, sampler: Sampler) {
-        self.txi_sampler(i, sampler);
-    }
-
-    /// All of slot `i`'s `.txi`, read by a decode worker.
-    pub fn worker_txi(&mut self, i: usize, sampler: Sampler, blend: u8, decal: bool) {
-        self.txi_sampler(i, sampler);
-        if self.write_material(i, blend, decal) {
-            self.note_coverage(i);
-            self.book.table.bump_serial();
-            self.settle();
-        }
     }
 
     pub fn set_mean(&self, id: u32, revision: u32, mean: Option<[f32; 3]>) {

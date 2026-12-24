@@ -49,10 +49,6 @@ internal static unsafe partial class TexRegistry
     /// <summary>Slots held at once. A heavy persistent-world area measured ~1,200 distinct textures and the resident cache
     /// holds several areas' worth; 16k is past any module's whole texture set.</summary>
     internal const int MaxSlots = 1 << 14;
-    /// <summary>The slots' lock: every <c>cxrs_slots_*</c> call is made under it, and what C# keeps beside a slot changes
-    /// under it. Taken before the workers' gate (<c>tex_workers</c>), never after, and never held across a GL call or a resource read.</summary>
-    private static readonly object _lock = new();
-
     private static ExtenderLog? _log;
     private static bool _attached;
 
@@ -76,10 +72,7 @@ internal static unsafe partial class TexRegistry
     /// with one (a TGA, a BC1/BC3 DDS).</summary>
     internal static bool TryMean(TexId id, out System.Numerics.Vector3 mean)
     {
-        lock (_lock)
-        {
-            if (Valid(id) && _meanOk[id.Index] && _name[id.Index] != 0) { mean = MeanAt(id.Index); return true; }
-        }
+        if (Valid(id) && _meanOk[id.Index] && _name[id.Index] != 0) { mean = MeanAt(id.Index); return true; }
         mean = default;
         return false;
     }
@@ -161,12 +154,8 @@ internal static unsafe partial class TexRegistry
     private static TexId Alloc(string resref, TexKind kind, int cell, out bool offer, bool cuts = false)
     {
         SlotAcquired a;
-        lock (_lock)
-        {
-            fixed (char* p = resref) cxrs_slots_acquire(p, resref?.Length ?? 0, cell, kind, cuts ? 1 : 0, _clk.Clock.NowMs, &a);
-            SweepLocked();
-            if (a.Fresh != 0) _called[a.Id.Index] = resref;
-        }
+        fixed (char* p = resref) cxrs_slots_acquire(p, resref?.Length ?? 0, cell, kind, cuts ? 1 : 0, _clk.Clock.NowMs, &a);
+        if (a.Fresh != 0) _called[a.Id.Index] = resref;
         offer = a.Offer != 0;
         if (a.Refused == 1 && LoudOnce($"resref:{resref}:{cell}"))
             _log?.Always($"TexRegistry: refuses \"{resref}\" cell {cell} -- "
@@ -183,13 +172,9 @@ internal static unsafe partial class TexRegistry
     /// underneath -- every save's preview is called <c>Screen</c> -- would serve the previous pixels. Game thread.</summary>
     internal static bool Forget(string resref, int cell = 0)
     {
-        lock (_lock)
-        {
-            bool went;
-            fixed (char* p = resref) went = cxrs_slots_forget(p, resref?.Length ?? 0, cell) != 0;
-            SweepLocked();
-            return went;
-        }
+        bool went;
+        fixed (char* p = resref) went = cxrs_slots_forget(p, resref?.Length ?? 0, cell) != 0;
+        return went;
     }
 
     /// <summary>The names the engine reset since the last tick, resolved together by <see cref="ApplyResets"/>.</summary>
@@ -199,28 +184,22 @@ internal static unsafe partial class TexRegistry
     /// resolve once against the final resource table, including resets for a texture's atlas cells. Game thread.</summary>
     internal static void QueueReset(string source)
     {
-        lock (_lock) _resetNames.Add(source);
+        _resetNames.Add(source);
     }
 
     /// <summary>Queue a batch of specific texture/material resrefs for live reload at the next tick. Game thread.</summary>
     internal static void QueueResetMany(IEnumerable<string> resrefs)
     {
-        lock (_lock)
-        {
-            foreach (string r in resrefs)
-                if (!string.IsNullOrEmpty(r)) _resetNames.Add(r);
-        }
+        foreach (string r in resrefs)
+            if (!string.IsNullOrEmpty(r)) _resetNames.Add(r);
     }
 
     /// <summary>Queue every non-detached texture currently held in the registry for live reload at the next tick. Game thread.</summary>
     internal static void QueueResetAllLive()
     {
-        lock (_lock)
-        {
-            for (int i = 1; i < _h->High; i++)
-                if (!_detached[i] && NameAt(i) is string name && name.Length > 0)
-                    _resetNames.Add(name);
-        }
+        for (int i = 1; i < _h->High; i++)
+            if (!_detached[i] && NameAt(i) is string name && name.Length > 0)
+                _resetNames.Add(name);
     }
 
     /// <summary>Synchronously apply queued texture and material resets right now. Game thread.</summary>
@@ -231,21 +210,17 @@ internal static unsafe partial class TexRegistry
     private static void ApplyResets()
     {
         bool reloaded = false;
-        lock (_lock)
+        if (_resetNames.Count == 0) return;
+        for (int i = 1; i < _h->High; i++)
         {
-            if (_resetNames.Count == 0) return;
-            for (int i = 1; i < _h->High; i++)
-            {
-                if (NameAt(i) is not string name || _detached[i] || !_resetNames.Contains(name)) continue;
-                SlotReset did = cxrs_slots_reset(i);
-                if (did == SlotReset.Queue) Waits(i);
-                reloaded |= did is SlotReset.Reloads or SlotReset.Queue;
-            }
-            SweepLocked();
-            _resetApplied.Clear();
-            _resetApplied.UnionWith(_resetNames);
-            _resetNames.Clear();
+            if (NameAt(i) is not string name || _detached[i] || !_resetNames.Contains(name)) continue;
+            SlotReset did = cxrs_slots_reset(i);
+            if (did == SlotReset.Queue) Waits(i);
+            reloaded |= did is SlotReset.Reloads or SlotReset.Queue;
         }
+        _resetApplied.Clear();
+        _resetApplied.UnionWith(_resetNames);
+        _resetNames.Clear();
         _cubeCache.ByName.Clear();
         OverrideReset.Apply(_resetApplied, reloaded);
     }
@@ -253,18 +228,15 @@ internal static unsafe partial class TexRegistry
     /// <summary>Watch <paramref name="id"/>'s next landing or failure (<see cref="_maskWatch"/>). Game thread.</summary>
     internal static void WatchMask(TexId id)
     {
-        lock (_lock) if (Valid(id)) _maskWatch[id.Index] = true;
+        if (Valid(id)) _maskWatch[id.Index] = true;
     }
 
     /// <summary>Has a watched slot landed or failed since the last ask? Consumed. Game thread.</summary>
     internal static bool TakeMaskLanded()
     {
-        lock (_lock)
-        {
-            bool landed = _h->MaskLanded != 0;
-            _h->MaskLanded = 0;
-            return landed;
-        }
+        bool landed = _h->MaskLanded != 0;
+        _h->MaskLanded = 0;
+        return landed;
     }
 
     /// <summary>Watch loading slot <paramref name="id"/> for normal streaming shadow mask arrival without forcing
@@ -273,28 +245,22 @@ internal static unsafe partial class TexRegistry
     {
         if (id.IsNull || Resident(id)) return;
         byte mode = anyArrival ? (byte)2 : (byte)1;
-        lock (_lock)
-        {
-            if (!Valid(id)) return;
-            int i = id.Index;
-            if (_name[i] != 0 && !_preview[i]) return;
-            if (_streamWatch[i] < mode) _streamWatch[i] = mode;
-        }
+        if (!Valid(id)) return;
+        int i = id.Index;
+        if (_name[i] != 0 && !_preview[i]) return;
+        if (_streamWatch[i] < mode) _streamWatch[i] = mode;
     }
 
     /// <summary>Drain streaming texture arrivals whose shadow mask routing changed into <paramref name="dst"/>.</summary>
     internal static bool TakeStreamMaskChanged(List<TexId> dst)
     {
         dst.Clear();
-        lock (_lock)
-        {
-            if (_h->StreamChanged == 0) return false;
-            const int Batch = 64;
-            Span<TexId> ids = stackalloc TexId[Batch];
-            fixed (TexId* p = ids)
-                for (int n; (n = cxrs_slots_take_stream(p, Batch)) > 0;) dst.AddRange(ids[..n]);
-            return true;
-        }
+        if (_h->StreamChanged == 0) return false;
+        const int Batch = 64;
+        Span<TexId> ids = stackalloc TexId[Batch];
+        fixed (TexId* p = ids)
+            for (int n; (n = cxrs_slots_take_stream(p, Batch)) > 0;) dst.AddRange(ids[..n]);
+        return true;
     }
 
     /// <summary>The changed slots listed before the answer is all of them.</summary>
@@ -306,17 +272,14 @@ internal static unsafe partial class TexRegistry
     internal static bool TakeCovChanged(List<int> dst, out bool full)
     {
         dst.Clear();
-        lock (_lock)
-        {
-            full = false;
-            if (_h->CovChanged == 0) return false;
-            Span<int> slots = stackalloc int[CovListed];
-            int n;
-            fixed (int* p = slots) n = cxrs_slots_take_coverage(p, CovListed);
-            full = n < 0;
-            if (!full) dst.AddRange(slots[..n]);
-            return true;
-        }
+        full = false;
+        if (_h->CovChanged == 0) return false;
+        Span<int> slots = stackalloc int[CovListed];
+        int n;
+        fixed (int* p = slots) n = cxrs_slots_take_coverage(p, CovListed);
+        full = n < 0;
+        if (!full) dst.AddRange(slots[..n]);
+        return true;
     }
 
     /// <summary>Bumped only when an already-settled (Resident/Failed) slot's handle or validity can change globally
@@ -333,10 +296,10 @@ internal static unsafe partial class TexRegistry
     internal static bool SlotsShort(int want)
     {
         if (NeverUsed >= want) return false;
-        lock (_lock) return cxrs_slots_short(want) != 0;
+        return cxrs_slots_short(want) != 0;
     }
 
-    /// <summary>The names <see cref="ApplyResets"/> took this tick, handed on once the registry's lock is let go.</summary>
+    /// <summary>The names <see cref="ApplyResets"/> took this tick, handed on once every slot is reset.</summary>
     private static readonly HashSet<string> _resetApplied = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Drop one reference. The last one leaves the slot <see cref="TexState.Idle"/> -- resident, GL
@@ -345,11 +308,7 @@ internal static unsafe partial class TexRegistry
     /// Game thread.</summary>
     internal static void Release(TexId id)
     {
-        lock (_lock)
-        {
-            cxrs_slots_release(id.Value);
-            SweepLocked();
-        }
+        cxrs_slots_release(id.Value);
     }
 
     /// <summary>A material's texture changed (the game's <c>ReplaceTexture</c>, a material slot write, or a
@@ -362,7 +321,7 @@ internal static unsafe partial class TexRegistry
         return now;
     }
 
-    /// <summary>Bumped (under the lock) wherever a slot's coverage or bumpy-shiny answer changes: acquire, land,
+    /// <summary>Bumped wherever a slot's coverage or bumpy-shiny answer changes: acquire, land,
     /// retire. <see cref="DrawRecipe.Reclassify"/> re-asks its classes only when this moved.</summary>
     internal static int CoverageSerial => System.Threading.Volatile.Read(ref _h->CoverageSerial);
 
@@ -375,11 +334,10 @@ internal static unsafe partial class TexRegistry
     /// <summary>Unlink a slot from the table: its index entry, its dependents, its generation and its free-list
     /// place. The name goes to the graveyard for the drain, since a delete belongs in the frame and this is the
     /// game thread. The generation moves on here, so every outstanding <see cref="TexId"/> for it is dead and
-    /// no holder needs a death notice. Caller holds <see cref="_lock"/>.</summary>
+    /// no holder needs a death notice.</summary>
     private static void Retire(int i)
     {
         cxrs_slots_retire(i);
-        SweepLocked();
     }
 
     /// <summary>The module edge (DB mode): the next module resolves every texture through its own haks and NWSync
@@ -389,16 +347,12 @@ internal static unsafe partial class TexRegistry
     internal static (int Retired, int Detached) ModuleEdge()
     {
         int retired, detached;
-        lock (_lock)
-        {
-            _resetNames.Clear();
-            retired = cxrs_slots_module_edge(&detached);
-            SweepLocked();
-        }
+        _resetNames.Clear();
+        retired = cxrs_slots_module_edge(&detached);
         return (retired, detached);
     }
 
-    /// <summary>One held slot out of the index: retired at its last release. Caller holds <see cref="_lock"/>.</summary>
+    /// <summary>One held slot out of the index: retired at its last release.</summary>
     private static void Detach(int i) => cxrs_slots_detach(i);
 
     /// <summary>Dying handle values the bracket has handed to <see cref="AlloyRenderer.ZeroHandle"/>. The
@@ -421,14 +375,11 @@ internal static unsafe partial class TexRegistry
     {
         List<ulong> batch = _dyingBatch.Batch;
         batch.Clear();
-        lock (_lock)
-        {
-            if (_h->Dying == 0) return;
-            const int Batch = 64;
-            Span<ulong> dead = stackalloc ulong[Batch];
-            fixed (ulong* p = dead)
-                for (int n; (n = cxrs_slots_take_dying(p, Batch)) > 0;) batch.AddRange(dead[..n]);
-        }
+        if (_h->Dying == 0) return;
+        const int Batch = 64;
+        Span<ulong> dead = stackalloc ulong[Batch];
+        fixed (ulong* p = dead)
+            for (int n; (n = cxrs_slots_take_dying(p, Batch)) > 0;) batch.AddRange(dead[..n]);
         AlloyRenderer.ZeroHandles(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(batch));
         _h->HandlesDropped += batch.Count;
         batch.Clear();
@@ -466,9 +417,9 @@ internal static unsafe partial class TexRegistry
     internal static bool Resident(TexId id) => Valid(id) && _name[id.Index] != 0 && !_preview[id.Index];
 
     /// <summary>The slot's uploaded name when it is actively referenced and full-resident (not idle, free, failed,
-    /// or preview); 0 otherwise. Caller holds <see cref="_lock"/>.</summary>
+    /// or preview); 0 otherwise.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static uint LiveResidentNameLocked(int i)
+    private static uint LiveResidentName(int i)
         => _state[i] == TexState.Resident && _refs[i] > 0 && !_preview[i] ? _name[i] : 0u;
 
     /// <summary>What the slot turned out to be. <see cref="TexKind.Plt"/> is what tells a record feed to stage
@@ -493,11 +444,8 @@ internal static unsafe partial class TexRegistry
     /// recorded and the BRACKET applies it, then drops and re-mints the handle. Game thread; cold.</summary>
     internal static bool RequestSampler(TexId id, bool? clamp, bool? nearest, bool? mipmap)
     {
-        lock (_lock)
-        {
-            SamplerAxes which = (clamp != null ? SamplerAxes.Clamp : 0) | (nearest != null ? SamplerAxes.Nearest : 0) | (mipmap != null ? SamplerAxes.Mipmap : 0);
-            return cxrs_slots_request_sampler(id.Value, which, Axes(clamp == true, nearest == true, mipmap == true)) != 0;
-        }
+        SamplerAxes which = (clamp != null ? SamplerAxes.Clamp : 0) | (nearest != null ? SamplerAxes.Nearest : 0) | (mipmap != null ? SamplerAxes.Mipmap : 0);
+        return cxrs_slots_request_sampler(id.Value, which, Axes(clamp == true, nearest == true, mipmap == true)) != 0;
     }
 
     /// <summary>What this texture's alpha MEANS, so a draw can be classified opaque, alpha-tested or blended
@@ -553,15 +501,12 @@ internal static unsafe partial class TexRegistry
                     + $"{SceneDb.MaxParts}. A caller is handing out indices that are not part records");
             return;
         }
-        lock (_lock)
-        {
-            int i = id.Index;
-            if (!Valid(id) || (_state[i] != TexState.Loading && !(_state[i] == TexState.Resident && _handle[i] == 0 && _samplerWish[i]))) return;
-            if (_h->Inbox == InboxParts) cxrs_slots_take_inbox();
-            int n = _h->Inbox;
-            _view.Inbox[n] = new WaitingPart(id, part);
-            _h->Inbox = n + 1;
-        }
+        int i = id.Index;
+        if (!Valid(id) || (_state[i] != TexState.Loading && !(_state[i] == TexState.Resident && _handle[i] == 0 && _samplerWish[i]))) return;
+        if (_h->Inbox == InboxParts) cxrs_slots_take_inbox();
+        int n = _h->Inbox;
+        _view.Inbox[n] = new WaitingPart(id, part);
+        _h->Inbox = n + 1;
     }
 
     /// <summary>Parts <see cref="AddDependent"/> leaves for Rust before it has to call: every other call takes them first, so
@@ -601,15 +546,8 @@ internal static unsafe partial class TexRegistry
     /// <summary>The <c>[alloy]</c> period line.</summary>
     internal static string Note()
     {
-        int live;
-        long residentBytes, idleBytes, peakBytes;
-        lock (_lock)
-        {
-            live = _h->Live;
-            residentBytes = _h->ResidentBytes;
-            idleBytes = _h->IdleBytes;
-            peakBytes = _h->PeakBytes;
-        }
+        int live = _h->Live;
+        long residentBytes = _h->ResidentBytes, idleBytes = _h->IdleBytes, peakBytes = _h->PeakBytes;
         return $"texreg: {live} textures ({residentBytes / (1 << 20)} MiB held, {idleBytes / (1 << 20)} MiB idle"
              + $", {peakBytes / (1 << 20)} MiB peak), {_h->Acquires} acquires ({_h->Hits} shared), {_h->Uploads} uploaded"
              + $", {_h->Mints} handles, {_h->Marks} arrival marks, {_h->Retired} evicted, {_h->Reloads} reloaded"

@@ -185,7 +185,7 @@ internal static unsafe partial class TexRegistry
         return any;
     }
 
-    /// <summary>Slot <paramref name="i"/> waits for a place among the whole images. Caller holds <see cref="_lock"/>.</summary>
+    /// <summary>Slot <paramref name="i"/> waits for a place among the whole images.</summary>
     private static void Waits(int i)
     {
         cxrs_work_wait(TexId.Make(i, _gen[i]), _revision[i]);

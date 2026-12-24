@@ -86,7 +86,7 @@ internal static unsafe partial class TexRegistry
         // `distort`, so vanilla has no ripple here either.
         if (j.Arturo.Distort == 0) { _artState.Flat++; return; }
         if (j.Ripple.IsNull) { _artState.Unbuilt++; return; }
-        lock (_lock) _ = cxrs_slots_file_ripple(j.Id.Value, j.Revision, j.Ripple.At);
+        _ = cxrs_slots_file_ripple(j.Id.Value, j.Revision, j.Ripple.At);
         j.Ripple = default;
     }
 
@@ -105,12 +105,11 @@ internal static unsafe partial class TexRegistry
 
     private static void StepRipples(float dt)
     {
-        int at;
-        lock (_lock) at = cxrs_slots_rippling();
+        int at = _h->Rippling;
         while (at > 0)
         {
             RippleDue due;
-            lock (_lock) if (cxrs_slots_next_ripple(&at, dt, &due) == 0) return;
+            if (cxrs_slots_next_ripple(&at, dt, &due) == 0) return;
             var ripple = new TexMotion.Ripple(due.Ripple);
             if (due.Wave != 0) ripple.Wave();
             if (due.Warp != 0) UploadWarp(due.Name, ripple);
@@ -160,8 +159,7 @@ internal static unsafe partial class TexRegistry
     /// <summary>The ripple clause of the registry's note.</summary>
     private static string ArturoNote()
     {
-        int live;
-        lock (_lock) live = cxrs_slots_ripples_running();
+        int live = cxrs_slots_ripples_running();
         return $", {live} rippling ({_artState.Warps} warps)"
              + (_artState.Unbuilt > 0 ? $", {_artState.Unbuilt} ARTURO TEXTURE(S) NOT ANIMATED (compressed, a grid, or not a power of two)" : "")
              + (_artState.Huge > 0 ? $", {_artState.Huge} ARTURO GRID(S) CLAMPED to {ArturoGridMax}" : "")

@@ -1,9 +1,9 @@
 //! What a texture slot says of itself where other threads read it: the lent columns and the head.
 //!
 //! Every field is an atomic, so a read beside a write is defined on both architectures. Who writes what:
-//! - The GAME thread writes all of it, under the registry's lock.
+//! - The GAME thread writes all of it, under the lock of the slots, but for the watches and the inbox, which it alone writes.
 //! - A DECODE worker (`cx-tex`) writes, under the same lock, the words of a texture's `.txi` (`clamp`, `nearest`,
-//!   `mipmap`, `txi_blend`, `txi_decal`) and the three serials, and nothing else.
+//!   `mipmap`, `txi_blend`, `txi_decal`), what those move in the head, and nothing else.
 //!
 //! Who reads without the lock, and why that is enough:
 //! - The GAME thread reads what it wrote itself. A worker's `.txi` word it may see late, never torn: each is one byte.
@@ -102,11 +102,11 @@ pub struct Head {
     pub dying: AtomicI32,
     pub sampler: AtomicI32,
     pub cycling: AtomicI32,
-    pub emptied: AtomicI32,
+    pub rippling: AtomicI32,
     pub cov_changed: AtomicI32,
     pub stream_changed: AtomicI32,
     pub mask_landed: AtomicI32,
-    /// Parts waiting in [`Shared::inbox`]. The game thread writes it from C#, under the lock.
+    /// Parts waiting in [`Shared::inbox`]. The game thread's alone.
     pub inbox: AtomicI32,
     pub resident_bytes: AtomicI64,
     pub idle_bytes: AtomicI64,

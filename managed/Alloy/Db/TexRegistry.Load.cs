@@ -226,7 +226,7 @@ internal static unsafe partial class TexRegistry
     /// <summary>Offer slot <paramref name="i"/>'s load, or queue it for a later <see cref="Tick"/>. Game thread.</summary>
     private static void Enqueue(int i, bool priority = true)
     {
-        lock (_lock) if (_pend[i] != PendNone) return;   // already queued or in flight: one offer per load, ever
+        if (_pend[i] != PendNone) return;   // already queued or in flight: one offer per load, ever
         if (!ResourcesReady(out string? why))
         { Fail(i, $"the resource manager is not attached ({why ?? "no reason given"})"); return; }
         bool fast = priority && !_preview[i] && Renderer.TexPreview.V;
@@ -234,11 +234,8 @@ internal static unsafe partial class TexRegistry
         {
             if (cxrs_work_room() == 0)
             {
-                lock (_lock)
-                {
-                    cxrs_slots_set_pend(i, PendWaiting);
-                    Waits(i);
-                }
+                cxrs_slots_set_pend(i, PendWaiting);
+                Waits(i);
                 return;
             }
         }
@@ -257,11 +254,10 @@ internal static unsafe partial class TexRegistry
         TexState st = _state[i];
         if (st != TexState.Loading && st != TexState.Failed) return;
         if (st == TexState.Loading && (_urgentQueued[i] || (_busy[i] && _busyUrgent[i]))) return;
-        lock (_lock)
-            if (cxrs_slots_promote(id.Value, _clk.Clock.NowMs) == 0) return;
+        if (cxrs_slots_promote(id.Value, _clk.Clock.NowMs) == 0) return;
         if (!ResourcesReady(out _))
         {
-            lock (_lock) cxrs_slots_urgent_done(i);
+            cxrs_slots_urgent_done(i);
             return;
         }
         _h->Promotions++;
@@ -285,21 +281,11 @@ internal static unsafe partial class TexRegistry
                 return false;
         }
 
-        string resref;
-        uint gen, rev;
-        TexKind reqKind;
-        bool cuts;
-        lock (_lock)
-        {
-            if (!Valid(id)) return false;
-            if (_name[i] != 0 && !_preview[i]) return true;
-            if (_state[i] == TexState.Failed && cxrs_slots_retry_failed(id.Value, _clk.Clock.NowMs) == 0) return false;
-            resref = _called[i] ?? "";
-            gen = _gen[i];
-            rev = _revision[i];
-            reqKind = _requestedKind[i];
-            cuts = _cuts[i];
-        }
+        if (_state[i] == TexState.Failed && cxrs_slots_retry_failed(id.Value, _clk.Clock.NowMs) == 0) return false;
+        string resref = _called[i] ?? "";
+        uint gen = _gen[i], rev = _revision[i];
+        TexKind reqKind = _requestedKind[i];
+        bool cuts = _cuts[i];
 
         bool standInRes = _resStandIn.Read != null;
         if (!standInRes && !ResLocate.Ready && !ResLocate.Attach(out _))
@@ -319,14 +305,11 @@ internal static unsafe partial class TexRegistry
                 j.EnvMap = TxiNamesEnvMap(txi);
                 isRaw = TxiIsProcedural(j.Arturo, j.GridX, j.GridY);
             }
-            lock (_lock)
-            {
-                if (!CurrentImage(id, rev)) return false;
-                if (_name[i] != 0 && !_preview[i]) return true;
-                j.Clamp = _clamp[i];
-                j.Nearest = _nearest[i];
-                j.Mip = _mipmap[i];
-            }
+            if (!CurrentImage(id, rev)) return false;
+            if (_name[i] != 0 && !_preview[i]) return true;
+            j.Clamp = _clamp[i];
+            j.Nearest = _nearest[i];
+            j.Mip = _mipmap[i];
 
             if (standInRes)
             {
@@ -347,16 +330,10 @@ internal static unsafe partial class TexRegistry
                     return false;
                 }
                 j.Kind = found;
-                long stamp = j.Loc.Kind == KindLoose ? LooseStamp(j.Loc.Path) : 0;
-                lock (_lock)
-                {
-                    if (!CurrentImage(id, rev)) return false;
-                    if (_name[i] != 0 && !_preview[i]) return true;
-                    _src.Loc[i] = j.Loc;
-                    _src.LooseStamp[i] = stamp;
-                    _src.Raw[i] = isRaw;
-                    cxrs_slots_located(i, found, flight: 0);
-                }
+                if (!CurrentImage(id, rev)) return false;
+                if (_name[i] != 0 && !_preview[i]) return true;
+                SetSource(i, in j.Loc, isRaw);
+                cxrs_slots_located(i, found, flight: 0);
 
                 if (j.Loc.Kind == KindNwSync)
                 {
@@ -383,11 +360,8 @@ internal static unsafe partial class TexRegistry
                 }
             }
 
-            lock (_lock)
-            {
-                if (!CurrentImage(id, rev)) return false;
-                if (_name[i] != 0 && !_preview[i]) return true;
-            }
+            if (!CurrentImage(id, rev)) return false;
+            if (_name[i] != 0 && !_preview[i]) return true;
 
             uint name;
             ulong handle;
@@ -407,11 +381,8 @@ internal static unsafe partial class TexRegistry
                 return false;
             }
 
-            lock (_lock)
-            {
-                if (cxrs_slots_arrive_now(id.Value, rev, name, handle, Axes(j.Clamp, j.Nearest, j.Mip)) == 0) return Resident(id);
-                SetMeanLocked(id, rev, j);
-            }
+            if (cxrs_slots_arrive_now(id.Value, rev, name, handle, Axes(j.Clamp, j.Nearest, j.Mip)) == 0) return Resident(id);
+            SetMean(id, rev, j);
             if (!standInUpload)
             {
                 FileCycle(j);
@@ -446,11 +417,8 @@ internal static unsafe partial class TexRegistry
                 TexKind found = rt == PltResType ? TexKind.Plt : TexKind.Plain;
                 j.Kind = found;
                 j.Loc = new TexLocation(0, 0, resref, 0, raw.Length, raw.Length, false, rt);
-                lock (_lock)
-                {
-                    if (!CurrentImage(j.Id, j.Revision)) return false;
-                    cxrs_slots_located(j.Slot, found, flight: 0);
-                }
+                if (!CurrentImage(j.Id, j.Revision)) return false;
+                cxrs_slots_located(j.Slot, found, flight: 0);
                 Decode(j, raw);
                 return j.Why == null;
             }
@@ -463,11 +431,8 @@ internal static unsafe partial class TexRegistry
     private static void FailSync(TexId id, uint rev, string why, bool retry)
     {
         int i = id.Index;
-        lock (_lock)
-        {
-            if (!CurrentImage(id, rev) || (_name[i] != 0 && !_preview[i]) || _state[i] == TexState.Failed)
-                return;
-        }
+        if (!CurrentImage(id, rev) || (_name[i] != 0 && !_preview[i]) || _state[i] == TexState.Failed)
+            return;
         Fail(i, why, retry);
     }
 
@@ -489,16 +454,9 @@ internal static unsafe partial class TexRegistry
     private static void Offer(int i, bool fast, bool urgent = false)
     {
         string resref = _called[i] ?? "";
-        uint gen, rev;
-        TexKind kind;
-        bool cuts;
-        lock (_lock)
-        {
-            gen = _gen[i];
-            rev = _revision[i];
-            kind = urgent ? _requestedKind[i] : _kind[i];
-            cuts = _cuts[i];
-        }
+        uint gen = _gen[i], rev = _revision[i];
+        TexKind kind = urgent ? _requestedKind[i] : _kind[i];
+        bool cuts = _cuts[i];
         Job j = Rent();
         ResetJob(j, i, gen, rev, resref, kind, cuts, fast, urgent);
         bool isRaw = false;
@@ -524,11 +482,8 @@ internal static unsafe partial class TexRegistry
         if (!located)
         {
             Recycle(j);
-            lock (_lock)
-            {
-                cxrs_slots_urgent_done(i);
-                if (!urgent) cxrs_slots_set_pend(i, PendNone);
-            }
+            cxrs_slots_urgent_done(i);
+            if (!urgent) cxrs_slots_set_pend(i, PendNone);
             FailSync(TexId.Make(i, gen), rev, why ?? "no resource", retry: false);
             return;
         }
@@ -548,11 +503,8 @@ internal static unsafe partial class TexRegistry
             if (cxrs_work_room() == 0)
             {
                 Recycle(j);
-                lock (_lock)
-                {
-                    cxrs_slots_set_pend(i, PendWaiting);
-                    Waits(i);
-                }
+                cxrs_slots_set_pend(i, PendWaiting);
+                Waits(i);
                 return;
             }
         }
@@ -560,14 +512,8 @@ internal static unsafe partial class TexRegistry
         // takes the pair decode and the shader resolve, anything else the ordinary one. The slot KEY does not
         // carry the kind, so this cannot split one file across two slots.
         j.Kind = found;
-        long stamp = j.Loc.Kind == KindLoose ? LooseStamp(j.Loc.Path) : 0;
-        lock (_lock)
-        {
-            _src.Loc[i] = j.Loc;
-            _src.LooseStamp[i] = stamp;
-            _src.Raw[i] = isRaw;
-            cxrs_slots_located(i, found, flight: 1);
-        }
+        SetSource(i, in j.Loc, isRaw);
+        cxrs_slots_located(i, found, flight: 1);
         StartWorker();
         Offer(j);
     }
@@ -578,19 +524,18 @@ internal static unsafe partial class TexRegistry
     private static void TxiSampler(int i, string? txi)
     {
         if (txi == null) return;
-        lock (_lock)
-        {
-            bool clamp = _clamp[i], nearest = _nearest[i], mip = _mipmap[i];
-            TxiSamplerWords(txi, ref clamp, ref nearest, ref mip);
-            cxrs_slots_txi_words(i, Axes(clamp, nearest, mip));
-        }
+        SamplerAxes which = TxiSamplerWords(txi, out SamplerAxes to);
+        cxrs_slots_txi_words(i, which, to);
     }
 
-    /// <summary>The sampler words of one <c>.txi</c> text, applied over the state the slot already has: a word
+    /// <summary>The sampler words one <c>.txi</c> text names, and what it sets each <paramref name="to"/>: a word
     /// the text does not name leaves its flag where it was, as the engine's ctor defaults do.</summary>
-    private static void TxiSamplerWords(string? txi, ref bool clamp, ref bool nearest, ref bool mip)
+    private static SamplerAxes TxiSamplerWords(string? txi, out SamplerAxes to)
     {
-        if (txi == null) return;
+        SamplerAxes which = 0, on = 0;
+        to = 0;
+        if (txi == null) return 0;
+        void Say(SamplerAxes axis, bool set) { which |= axis; on = set ? on | axis : on & ~axis; }
         foreach (string raw in txi.Split('\n'))
         {
             string line = raw.Trim();
@@ -598,10 +543,12 @@ internal static unsafe partial class TexRegistry
             if (sp < 0 || !int.TryParse(line.AsSpan(sp + 1).Trim(), out int v)) continue;
             ReadOnlySpan<char> key = line.AsSpan(0, sp);
             // ponytail: one bool for both axes, so a one-axis clamp (1 or 2) clamps both; per-axis = a bits column.
-            if (key.Equals("clamp", StringComparison.OrdinalIgnoreCase)) clamp = (v & 3) != 0;
-            else if (key.Equals("filter", StringComparison.OrdinalIgnoreCase)) nearest = v == 0;
-            else if (key.Equals("mipmap", StringComparison.OrdinalIgnoreCase)) mip = v != 0;
+            if (key.Equals("clamp", StringComparison.OrdinalIgnoreCase)) Say(SamplerAxes.Clamp, (v & 3) != 0);
+            else if (key.Equals("filter", StringComparison.OrdinalIgnoreCase)) Say(SamplerAxes.Nearest, v == 0);
+            else if (key.Equals("mipmap", StringComparison.OrdinalIgnoreCase)) Say(SamplerAxes.Mipmap, v != 0);
         }
+        to = on;
+        return which;
     }
 
     /// <summary>Is there a PLT named <paramref name="resref"/>? <c>Material::ReplaceTexturePLT</c> @0x5c7a10's
@@ -615,9 +562,6 @@ internal static unsafe partial class TexRegistry
 
     private sealed class TexSourceState
     {
-        public readonly TexLocation[] Loc = new TexLocation[MaxSlots];
-        public readonly long[] LooseStamp = new long[MaxSlots];
-        public readonly bool[] Raw = new bool[MaxSlots];
         public Func<TexId, string, TexKind, bool>? Override;
     }
     private static readonly TexSourceState _src = new();
@@ -641,16 +585,35 @@ internal static unsafe partial class TexRegistry
         catch (UnauthorizedAccessException) { return 0; }
     }
 
-    /// <summary>True when two resolved <see cref="TexLocation"/> records name the exact same resource and stamp.</summary>
-    internal static bool SameSource(in TexLocation a, long aStamp, in TexLocation b, long bStamp)
-        => a.Kind == b.Kind
-        && a.TableId == b.TableId
-        && a.Offset == b.Offset
-        && a.StoredSize == b.StoredSize
-        && a.PlainSize == b.PlainSize
-        && a.ResType == b.ResType
-        && string.Equals(a.Path, b.Path, StringComparison.Ordinal)
-        && (a.Kind != KindLoose || aStamp == bStamp);
+    /// <summary>The stamp of the file at <paramref name="at"/> as it is now; a file in a container has none.</summary>
+    private static long StampOf(in TexLocation at) => at.Kind == KindLoose ? LooseStamp(at.Path) : 0;
+
+    /// <summary><paramref name="at"/> for a call into Rust, with <paramref name="path"/> its pinned path.</summary>
+    private static SlotPlace PlaceOf(in TexLocation at, char* path, long stamp) => new()
+    {
+        Offset = at.Offset, Stamp = stamp, Path = path, PathLen = at.Path?.Length ?? 0, Table = at.TableId,
+        Stored = at.StoredSize, Plain = at.PlainSize, ResType = at.ResType, Kind = at.Kind,
+    };
+
+    /// <summary>Slot <paramref name="i"/> loads from <paramref name="from"/>.</summary>
+    private static void SetSource(int i, in TexLocation from, bool raw)
+    {
+        fixed (char* path = from.Path)
+        {
+            SlotPlace p = PlaceOf(in from, path, StampOf(in from));
+            cxrs_slots_set_source(i, &p, raw ? 1 : 0);
+        }
+    }
+
+    /// <summary>Whether slot <paramref name="i"/> would load the same bytes from <paramref name="now"/>.</summary>
+    private static bool SameSource(int i, in TexLocation now)
+    {
+        fixed (char* path = now.Path)
+        {
+            SlotPlace p = PlaceOf(in now, path, StampOf(in now));
+            return cxrs_slots_same_source(i, &p) != 0;
+        }
+    }
 
     /// <summary>True when <paramref name="resref"/> now resolves to a different backing resource than <paramref name="id"/> loaded.</summary>
     internal static bool SourceChanged(TexId id, string resref, TexKind kind)
@@ -658,26 +621,16 @@ internal static unsafe partial class TexRegistry
         if (_src.Override is { } fn) return fn(id, resref, kind);
         if (!Valid(id)) return true;
         if (!ResLocate.Ready) return false;
-        TexLocation prev;
-        long prevStamp;
-        bool prevRaw;
-        lock (_lock)
-        {
-            if (!Valid(id)) return true;
-            prev = _src.Loc[id.Index];
-            prevStamp = _src.LooseStamp[id.Index];
-            prevRaw = _src.Raw[id.Index];
-        }
-        if (prev.IsNull) return false;
+        int prevRaw = cxrs_slots_source_raw(id.Index);
+        if (prevRaw < 0) return false;
         string? txi = ReadResourceText(resref, TextFontLoad.ResTxi);
         ParseTxi(txi, out _, out _, out int gx, out int gy, out _, out _, out _);
         ParseArturo(txi, out ArturoTxi arturo);
         bool nowRaw = TxiIsProcedural(in arturo, gx, gy);
-        if (nowRaw != prevRaw) return true;
+        if (nowRaw != (prevRaw != 0)) return true;
         uint* resId = stackalloc uint[ResLocate.ResIdWords];
         if (!LocateFor(resref, kind, raw: nowRaw, resId, out TexLocation now, out _, out _)) return true;
-        long nowStamp = now.Kind == KindLoose ? LooseStamp(now.Path) : 0;
-        return !SameSource(in prev, prevStamp, in now, nowStamp);
+        return !SameSource(id.Index, in now);
     }
 
     /// <summary>Where this resref's bytes live, for the kind asked. A PLT slot takes the PLT restype alone --
@@ -726,11 +679,8 @@ internal static unsafe partial class TexRegistry
     /// part. Game thread.</summary>
     private static void ResetSourceNote(int i, string resref, bool located, in TexLocation loc, string? why)
     {
-        lock (_lock)
-        {
-            if (!_resetSource[i]) return;
-            _resetSource[i] = false;
-        }
+        if (!_resetSource[i]) return;
+        _resetSource[i] = false;
         if (_log == null) return;
         if (!located) { _log.Info($"texreset: \"{resref}\" now reads nothing -- {why ?? "no resource"}"); return; }
         string target = resref;
@@ -808,11 +758,7 @@ internal static unsafe partial class TexRegistry
     /// <see cref="NwSyncReader"/> and not through a file handle.</summary>
     private static void Work(Job j)
     {
-        lock (_lock)
-        {
-            if (!CurrentImage(j.Id, j.Revision) || (_name[j.Slot] != 0 && !_preview[j.Slot]))
-            { j.Skipped = true; return; }
-        }
+        if (cxrs_slots_wants(j.Id.Value, j.Revision) == 0) { j.Skipped = true; return; }
         if (_stand.Decode is { } stand)
         {
             if (stand(j) is { } text) ApplyWorkerTxiText(j, text);
@@ -879,24 +825,19 @@ internal static unsafe partial class TexRegistry
         j.BumpyShinyTarget = TxiBumpyShinyTarget(txi);
         j.EnvMap = TxiNamesEnvMap(txi);
         bool isRaw = TxiIsProcedural(j.Arturo, j.GridX, j.GridY);
-        int i = j.Slot;
-        lock (_lock)
+        SamplerAxes which = TxiSamplerWords(txi, out SamplerAxes to);
+        bool fromRaw = isRaw && !j.RawLoc.IsNull;
+        int sampler;
+        fixed (char* path = j.RawLoc.Path)
         {
-            if (!CurrentImage(j.Id, j.Revision) || (_name[i] != 0 && !_preview[i])) return;
-            bool clamp = _clamp[i], nearest = _nearest[i], mip = _mipmap[i];
-            TxiSamplerWords(txi, ref clamp, ref nearest, ref mip);
-            cxrs_slots_worker_txi(i, Axes(clamp, nearest, mip), blend, decal ? 1 : 0);
-            j.Clamp = _clamp[i];
-            j.Nearest = _nearest[i];
-            j.Mip = _mipmap[i];
-            if (isRaw && !j.RawLoc.IsNull)
-            {
-                j.Loc = j.RawLoc;
-                _src.Loc[i] = j.Loc;
-                _src.Raw[i] = true;
-                if (j.Loc.Kind == KindLoose) _src.LooseStamp[i] = LooseStamp(j.Loc.Path);
-            }
+            SlotPlace raw = fromRaw ? PlaceOf(in j.RawLoc, path, StampOf(in j.RawLoc)) : default;
+            sampler = cxrs_slots_worker_txi(j.Id.Value, j.Revision, which, to, blend, decal ? 1 : 0, fromRaw ? &raw : null);
         }
+        if (sampler < 0) return;
+        j.Clamp = ((SamplerAxes)sampler & SamplerAxes.Clamp) != 0;
+        j.Nearest = ((SamplerAxes)sampler & SamplerAxes.Nearest) != 0;
+        j.Mip = ((SamplerAxes)sampler & SamplerAxes.Mipmap) != 0;
+        if (fromRaw) j.Loc = j.RawLoc;
     }
 
     /// <summary>The NWSync read: <see cref="NwSyncReader"/> hands over a decompressed blob this thread owns,
@@ -1085,13 +1026,12 @@ internal static unsafe partial class TexRegistry
         // has gone non-resident before its delete.
         long drainStart = Ticks();
         TexDevice dev = Device;
-        int graves;
-        lock (_lock) graves = _h->Graves;
+        int graves = _h->Graves;
         ZeroDyingHandles();
         for (; graves > 0; graves--)
         {
-            uint dead;
-            lock (_lock) { if (_h->Graves == 0) break; dead = cxrs_slots_next_grave(); }
+            if (_h->Graves == 0) break;
+            uint dead = cxrs_slots_next_grave();
             // The handle went non-resident above, but the frames in flight were submitted holding it.
             dev.Forget(dead);
         }
@@ -1138,8 +1078,7 @@ internal static unsafe partial class TexRegistry
         {
             if (!Moved(tag, out Landed l, out Words note, out MovingRow row)) continue;
             int i = l.Id.Index;
-            bool current;
-            lock (_lock) current = CurrentImage(l.Id, l.Revision) && !(_name[i] != 0 && !_preview[i]);
+            bool current = CurrentImage(l.Id, l.Revision) && !(_name[i] != 0 && !_preview[i]);
             if (!current)
             {
                 dev.Abandon(tag);
@@ -1151,7 +1090,7 @@ internal static unsafe partial class TexRegistry
                 continue;
             }
             if (!l.Preview)
-                lock (_lock) SetMeanLocked(l.Id, l.Revision, row.Mean, row.MeanOk != 0);
+                SetMean(l.Id, l.Revision, row.Mean, row.MeanOk != 0);
             ulong handle = MintHandle(l.Name, note.Resref ?? "");
             if (FramePump.Debug)
                 _log?.Always($"TexRegistry: [gpudebug] minted async \"{note.Resref}\" tex {l.Name} {note.W}x{note.H} levels {note.Levels} handle 0x{handle:x}");
@@ -1164,12 +1103,11 @@ internal static unsafe partial class TexRegistry
     /// A slot that is not resident yet keeps its wish: the upload reads the same columns.</summary>
     private static void ApplySamplerWishes()
     {
-        int left;
-        lock (_lock) left = _h->Sampler;
+        int left = _h->Sampler;
         while (left > 0)
         {
             SlotWish w;
-            lock (_lock) if (cxrs_slots_next_wish(&left, &w) == 0) return;
+            if (cxrs_slots_next_wish(&left, &w) == 0) return;
             int i = w.Slot;
             uint target = Device.NewName();
             if (target == 0)
@@ -1180,25 +1118,22 @@ internal static unsafe partial class TexRegistry
             if (!Device.Clone(w.Name, target, (w.Sampler & SamplerAxes.Clamp) != 0, (w.Sampler & SamplerAxes.Nearest) != 0, (w.Sampler & SamplerAxes.Mipmap) != 0))
             {
                 if (Device.Has(w.Name))
-                    lock (_lock) cxrs_slots_wish_again(i, w.Name);
+                    cxrs_slots_wish_again(i, w.Name);
                 continue;
             }
             ulong fresh = MintHandle(target, NameAt(i) ?? "");
-            lock (_lock)
-            {
-                if (!PublishClone(i, w.Name, target, fresh)) continue;
-                cxrs_work_remint(TexId.Make(i, _gen[i]));
-            }
+            if (!PublishClone(i, w.Name, target, fresh)) continue;
+            cxrs_work_remint(TexId.Make(i, _gen[i]));
         }
     }
 
     /// <summary>Moves slot <paramref name="i"/> from <paramref name="name"/> to its sampler copy, unless a reset or
-    /// the last release reached the slot while the copy was made: then the copy is freed. Caller holds <see cref="_lock"/>.</summary>
+    /// the last release reached the slot while the copy was made: then the copy is freed.</summary>
     private static bool PublishClone(int i, uint name, uint target, ulong fresh)
         => cxrs_slots_take_copy(i, name, target, fresh, _handle[i] == 0 && _name[i] == name ? Device.HandleOf(name) : 0) != 0;
 
-    private static void SetMeanLocked(TexId id, uint revision, Job j) => SetMeanLocked(id, revision, j.Mean, j.MeanOk);
-    private static void SetMeanLocked(TexId id, uint revision, System.Numerics.Vector3 mean, bool ok)
+    private static void SetMean(TexId id, uint revision, Job j) => SetMean(id, revision, j.Mean, j.MeanOk);
+    private static void SetMean(TexId id, uint revision, System.Numerics.Vector3 mean, bool ok)
         => cxrs_slots_set_mean(id.Value, revision, ok ? &mean : null);
 
     /// <summary>The anisotropy every linear mipmapped texture gets: the player's <c>post.aniso</c> level, bound at
@@ -1206,7 +1141,7 @@ internal static unsafe partial class TexRegistry
     internal static int Aniso => Post.Aniso.Boot;
 
     /// <summary>Is this the image the slot still wants: the same tenant, and no reset since the job read it? A
-    /// <see cref="TexId"/> outlives several images when a server's texture override changes its file. Caller holds <see cref="_lock"/>.</summary>
+    /// <see cref="TexId"/> outlives several images when a server's texture override changes its file.</summary>
     private static bool CurrentImage(TexId id, uint revision)
         => Valid(id) && _revision[id.Index] == revision;
 
@@ -1218,7 +1153,7 @@ internal static unsafe partial class TexRegistry
         int i = j.Slot;
         if ((uint)i >= MaxSlots) return;
         TexId id = j.Id;
-        lock (_lock) if (!CurrentImage(id, j.Revision) || (_name[i] != 0 && !_preview[i])) return;
+        if (!CurrentImage(id, j.Revision) || (_name[i] != 0 && !_preview[i])) return;
         if (j.Why != null) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, j.Why, Retry: j.Retry, AutoRetry: j.AutoRetry)); return; }
         if (useAsync && AsyncTransferEligible(j))
         {
@@ -1234,7 +1169,7 @@ internal static unsafe partial class TexRegistry
                 }
                 if (parked)
                 {
-                    if (!j.Tail) lock (_lock) SetMeanLocked(id, j.Revision, j);
+                    if (!j.Tail) SetMean(id, j.Revision, j);
                     ulong parkedHandle = MintHandle(dst, j.Resref);
                     Publish(new Landed(id, j.Revision, dst, parkedHandle, j.Bytes, j.Cov, j.BumpyShinyTarget, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded));
                     return;
@@ -1245,7 +1180,7 @@ internal static unsafe partial class TexRegistry
         }
         uint name = Device.Upload(j, out string? why);
         if (name == 0) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, why ?? "the driver refused the upload", Retry: true)); return; }
-        if (!j.Tail) lock (_lock) SetMeanLocked(id, j.Revision, j);
+        if (!j.Tail) SetMean(id, j.Revision, j);
         FileCycle(j);
         FileArturo(j);
         ulong handle = MintHandle(name, j.Resref);
@@ -1266,18 +1201,17 @@ internal static unsafe partial class TexRegistry
     {
         TexId id = l.Id;
         if ((uint)id.Index >= MaxSlots) return;
-        SlotArrival what;
-        lock (_lock) what = cxrs_slots_arrive(id.Value, l.Revision, l.Name, l.Handle, l.Why != null ? 1 : 0, l.Preview ? 1 : 0);
+        SlotArrival what = cxrs_slots_arrive(id.Value, l.Revision, l.Name, l.Handle, l.Why != null ? 1 : 0, l.Preview ? 1 : 0);
         if (what == SlotArrival.Stale) return;
         if (l.Why != null)
         {
             // A store that was locked: the slot goes on loading, and is offered again in a while.
             if (l.AutoRetry)
-                lock (_lock) if (cxrs_slots_wait_busy(id.Value, l.Revision, what == SlotArrival.FileUrgent ? 1 : 0, _clk.Clock.NowMs) != 0) return;
+                if (cxrs_slots_wait_busy(id.Value, l.Revision, what == SlotArrival.FileUrgent ? 1 : 0, _clk.Clock.NowMs) != 0) return;
             Fail(id.Index, l.Why, l.Retry);
             return;
         }
-        lock (_lock) cxrs_slots_end_busy(id.Index);
+        cxrs_slots_end_busy(id.Index);
         if (l.Preview)
         {
             LandPreview(id, l.Name, l.Handle, l.Cov, l.Holes, l.Graded);
@@ -1289,14 +1223,13 @@ internal static unsafe partial class TexRegistry
     /// <summary>Re-enqueue any transient busy retries whose backoff has elapsed. Game thread.</summary>
     private static void DrainBusyRetries()
     {
-        int at;
-        lock (_lock) at = cxrs_slots_busy_waiting();
+        int at = cxrs_slots_busy_waiting();
         if (at == 0) return;
         long now = _clk.Clock.NowMs;
         while (at > 0)
         {
             SlotBusyDue due;
-            lock (_lock) if (cxrs_slots_next_busy(&at, now, &due) == 0) return;
+            if (cxrs_slots_next_busy(&at, now, &due) == 0) return;
             if (due.Urgent != 0) PromoteUrgent(due.Id);
             else Enqueue(due.Id.Index, priority: false);
         }
@@ -1317,7 +1250,7 @@ internal static unsafe partial class TexRegistry
         {
             TexId r = cxrs_work_next_reminted();
             if (r.IsNull) break;
-            lock (_lock) cxrs_slots_tell(r.Index);
+            cxrs_slots_tell(r.Index);
         }
         FileLanded();
         DrainBusyRetries();
@@ -1328,11 +1261,8 @@ internal static unsafe partial class TexRegistry
             TexId next = cxrs_work_next_waiting();
             if (next.IsNull) break;
             int i = next.Index;
-            lock (_lock)
-            {
-                if (_pend[i] != PendWaiting) continue;   // released and re-acquired, or retired, while it waited
-                cxrs_slots_set_pend(i, PendNone);
-            }
+            if (_pend[i] != PendWaiting) continue;   // released and re-acquired, or retired, while it waited
+            cxrs_slots_set_pend(i, PendNone);
             Enqueue(i);
         }
         EvictPastBudget();
@@ -1361,14 +1291,11 @@ internal static unsafe partial class TexRegistry
                               byte holes = 0, byte graded = 0)
     {
         TexNote(id, cov, envMap, covWhy);
-        lock (_lock)
+        var image = new SlotImage
         {
-            var image = new SlotImage
-            {
-                Name = name, Handle = handle, Bytes = bytes, Cov = cov, Bumpy = bumpyShiny, EnvMap = envMap, PltLayers = pltLayers, Holes = holes, Graded = graded,
-            };
-            cxrs_slots_land(id.Value, &image);
-        }
+            Name = name, Handle = handle, Bytes = bytes, Cov = cov, Bumpy = bumpyShiny, EnvMap = envMap, PltLayers = pltLayers, Holes = holes, Graded = graded,
+        };
+        cxrs_slots_land(id.Value, &image);
     }
 
     /// <summary>Queue a synthetic arrival so a self-check exercises <see cref="Tick"/>'s
@@ -1377,13 +1304,8 @@ internal static unsafe partial class TexRegistry
                                            TexCoverage cov = TexCoverage.Unknown, bool preview = false,
                                            byte holes = 0, byte graded = 0)
     {
-        uint rev;
-        lock (_lock)
-        {
-            if (!Valid(id)) return;
-            rev = _revision[id.Index];
-        }
-        Publish(new Landed(id, rev, name, handle, bytes, cov, null, false, null, Preview: preview, Holes: holes, Graded: graded));
+        if (!Valid(id)) return;
+        Publish(new Landed(id, _revision[id.Index], name, handle, bytes, cov, null, false, null, Preview: preview, Holes: holes, Graded: graded));
     }
 
     /// <summary>Allocate a loading slot through the real allocator without queuing a worker read, so an
@@ -1396,11 +1318,8 @@ internal static unsafe partial class TexRegistry
     /// them too. Game thread, GL-free.</summary>
     internal static void LandPreview(TexId id, uint name, ulong handle, TexCoverage cov, byte holes = 0, byte graded = 0)
     {
-        lock (_lock)
-        {
-            var image = new SlotImage { Name = name, Handle = handle, Cov = cov, Holes = holes, Graded = graded };
-            cxrs_slots_land_preview(id.Value, &image);
-        }
+        var image = new SlotImage { Name = name, Handle = handle, Cov = cov, Holes = holes, Graded = graded };
+        cxrs_slots_land_preview(id.Value, &image);
     }
 
     /// <summary>The load failed. Loud once per resref, counted after that, and the slot keeps the white
@@ -1409,12 +1328,8 @@ internal static unsafe partial class TexRegistry
     internal static void Fail(int i, string why, bool retry = false)
     {
         string name; TexKind kind;
-        lock (_lock)
-        {
-            name = NameAt(i) ?? "?"; kind = _kind[i];
-            cxrs_slots_fail(i, retry ? _clk.Clock.NowMs + RetryMs : 0);
-            SweepLocked();
-        }
+        name = NameAt(i) ?? "?"; kind = _kind[i];
+        cxrs_slots_fail(i, retry ? _clk.Clock.NowMs + RetryMs : 0);
         if (_log is { } log && LoadFailedOnce(name))
             log.Always($"TexRegistry: \"{name}\" ({kind}) did not load -- {why}. "
                 + (retry ? "Until it loads when asked for again, a diffuse slot naming it draws the WHITE STAND-IN, a map slot draws unbound (stock)"
@@ -1440,9 +1355,9 @@ internal static unsafe partial class TexRegistry
     internal static long BudgetBytes() => TexBudget.Bytes;
 
     /// <summary>The bytes the world textures hold on the device, resident and idle.</summary>
-    private static long HeldLocked() => _h->ResidentBytes + _h->IdleBytes;
-    /// <inheritdoc cref="HeldLocked"/>
-    internal static long HeldBytes { get { lock (_lock) return HeldLocked(); } }
+    private static long Held() => _h->ResidentBytes + _h->IdleBytes;
+    /// <inheritdoc cref="Held"/>
+    internal static long HeldBytes => Held();
 
     /// <summary>References counted by <see cref="Tally"/> since the last <see cref="TakeSoleBytes"/>, and the slots they name.</summary>
     private sealed class TallyState
@@ -1467,13 +1382,12 @@ internal static unsafe partial class TexRegistry
     internal static long TakeSoleBytes()
     {
         long sum = 0;
-        lock (_lock)
-            for (int k = 0; k < _tally.N; k++)
-            {
-                int i = _tally.Slots[k];
-                if (_refs[i] == _tally.Refs[i]) sum += _bytes[i];
-                _tally.Refs[i] = 0;
-            }
+        for (int k = 0; k < _tally.N; k++)
+        {
+            int i = _tally.Slots[k];
+            if (_refs[i] == _tally.Refs[i]) sum += _bytes[i];
+            _tally.Refs[i] = 0;
+        }
         _tally.N = 0;
         return sum;
     }
@@ -1500,28 +1414,19 @@ internal static unsafe partial class TexRegistry
     /// oldest first, until it fits the budget. Game thread, where every upload is seated.</summary>
     internal static void RefusedForRoom(long bytes)
     {
-        lock (_lock) TrimLocked(BudgetBytes() - bytes);
+        Trim(BudgetBytes() - bytes);
     }
 
     /// <summary>Retires idle textures, oldest first, until what is held fits <paramref name="bytes"/> or none is left.</summary>
-    private static void TrimLocked(long bytes)
+    private static void Trim(long bytes)
     {
-        if (_h->IdleHead < 0 || HeldLocked() <= bytes) return;
+        if (_h->IdleHead < 0 || Held() <= bytes) return;
         cxrs_slots_trim(bytes);
-        SweepLocked();
     }
 
     /// <summary>Every idle texture let go now, oldest first, whatever the budget: the bytes that freed. Game thread;
     /// the names go to the graveyard for the drain.</summary>
-    internal static long EvictIdle()
-    {
-        lock (_lock)
-        {
-            long freed = cxrs_slots_trim_idle();
-            SweepLocked();
-            return freed;
-        }
-    }
+    internal static long EvictIdle() => cxrs_slots_trim_idle();
 
     /// <summary>Trim back to the budget: idle textures oldest first off the LRU head, then, while still over,
     /// the least recently used idle model with the textures only it held. Game thread; the names go to the
@@ -1531,15 +1436,12 @@ internal static unsafe partial class TexRegistry
         long budget = BudgetBytes();
         while (true)
         {
-            lock (_lock)
-            {
-                TrimLocked(budget);
-                if (HeldLocked() <= budget) { TexBudget.NoteOver(0); return; }
-            }
+            Trim(budget);
+            if (Held() <= budget) { TexBudget.NoteOver(0); return; }
             if (!(_stand.EvictModel?.Invoke() ?? ModelCache.EvictLeastRecent())) break;
             TexBudget.CountEvicted();
         }
-        lock (_lock) TexBudget.NoteOver(HeldLocked() - budget);
+        TexBudget.NoteOver(Held() - budget);
     }
 
     /// <summary>Terminal per session (<c>docs/owned-resource-lifetimes.md</c>): every name and handle this
@@ -1548,18 +1450,14 @@ internal static unsafe partial class TexRegistry
     /// whole value having been the name it no longer has. The slots keep their resrefs.</summary>
     internal static void ContextLost()
     {
-        lock (_lock)
-        {
-            // Every slot in use is queued again below, so a job on its way would only load it twice.
-            cxrs_work_device_lost();
-            SweepDropped();
-            Device.DropTransfers();
-            // Forgotten, not buried: a queued name or handle of the lost device must not meet one the next device makes.
-            var again = new int[MaxSlots];
-            int n;
-            fixed (int* p = again) n = cxrs_slots_context_lost(p, again.Length);
-            SweepLocked();
-            for (int k = 0; k < n; k++) Waits(again[k]);
-        }
+        // Every slot in use is queued again below, so a job on its way would only load it twice.
+        cxrs_work_device_lost();
+        SweepDropped();
+        Device.DropTransfers();
+        // Forgotten, not buried: a queued name or handle of the lost device must not meet one the next device makes.
+        var again = new int[MaxSlots];
+        int n;
+        fixed (int* p = again) n = cxrs_slots_context_lost(p, again.Length);
+        for (int k = 0; k < n; k++) Waits(again[k]);
     }
 }

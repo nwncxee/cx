@@ -72,6 +72,7 @@ impl TexSlots {
         if !self.book.rippling.contains(&(i as i32)) {
             self.book.rippling.push(i as i32);
         }
+        self.settle();
         true
     }
 
@@ -107,13 +108,8 @@ impl TexSlots {
         None
     }
 
-    /// Slots that may ripple, where a walk of [`next_ripple`](Self::next_ripple) starts.
-    pub fn rippling(&self) -> i32 {
-        self.book.rippling.len() as i32
-    }
-
-    /// Moves the clocks of the ripples below place `*at` on by `dt` seconds until one owes something. A slot nobody
-    /// references stands still.
+    /// Moves the clocks of the ripples below place `*at` on by `dt` seconds until one owes something. A walk starts at
+    /// [`Head::rippling`](super::shared::Head::rippling) and goes down; a slot nobody references stands still.
     pub fn next_ripple(&mut self, at: &mut i32, dt: f32) -> Option<RippleDue> {
         while *at > 0 {
             *at -= 1;
@@ -121,6 +117,7 @@ impl TexSlots {
             let Some(&slot) = self.book.rippling.get(k) else { continue };
             let Some(held) = &self.book.ripples[slot as usize] else {
                 self.book.rippling.remove(k);
+                self.settle();
                 continue;
             };
             let ripple = held.at();

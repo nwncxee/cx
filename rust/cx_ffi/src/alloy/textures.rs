@@ -1,17 +1,17 @@
 //! C ABI of the texture registry's slots (`cx_core::graphics::tex_slots`), C# side `managed/Alloy/Db/TexRegistry.Native.cs`.
 //!
 //! # Safety, for every call here
-//! The caller holds the registry's lock; a call that marks parts is made on the game thread. A slot number is below the
-//! table's size, and a pointer has room for what its call writes.
+//! Every call locks the slots for itself, so none is made from inside another. All are the game thread's but the two at the
+//! end, which are a decode worker's. A slot number is below the table's size, and a pointer has room for what its call writes.
 
 use alloc::boxed::Box;
 
 use cx_core::graphics::tex_motion::{Held, Ripple, Sheet};
 use cx_core::graphics::tex_slots::shared::{Head, SharedView};
 use cx_core::graphics::tex_slots::{
-    Acquired, BusyDue, FlipbookGrid, FlipbookStep, Image, RippleDue, Sampler, SamplerWish, SetAside,
+    Acquired, BusyDue, FlipbookGrid, FlipbookStep, Image, Place, RippleDue, Sampler, SamplerWish, SetAside, WorkerTxi,
 };
-use cx_host::services::alloy::textures::{mark_part, slots};
+use cx_host::services::alloy::textures::{mark_part, slots, slots_beside};
 
 /// `len` elements at `at`, or none.
 pub(super) unsafe fn of<'a, T>(at: *const T, len: i32) -> &'a [T] {
@@ -41,6 +41,38 @@ pub(super) unsafe fn give<T>(out: *mut T, v: Option<T>) -> i32 {
     i32::from(some)
 }
 
+/// A located file as C# lays it out. No path is no place.
+#[repr(C)]
+pub struct SlotPlace {
+    offset: i64,
+    stamp: i64,
+    path: *const u16,
+    path_len: i32,
+    table: u32,
+    stored: i32,
+    plain: i32,
+    res_type: u16,
+    kind: u8,
+}
+
+/// The place at `at`, or none.
+unsafe fn place<'a>(at: *const SlotPlace) -> Option<Place<'a>> {
+    // SAFETY: the caller's: null, or a place whose path is as long as it says and outlives the call.
+    unsafe {
+        let p = at.as_ref().filter(|p| !p.path.is_null())?;
+        Some(Place {
+            kind: p.kind,
+            res_type: p.res_type,
+            table: p.table,
+            offset: p.offset,
+            stored: p.stored,
+            plain: p.plain,
+            path: of(p.path, p.path_len),
+            stamp: p.stamp,
+        })
+    }
+}
+
 /// Each export is a call on one owner, which `$on` answers.
 macro_rules! exports {
     ($on:path; $($(#[$doc:meta])* fn $name:ident($t:ident $(, $arg:ident: $ty:ty)*) $(-> $ret:ty)? $body:block)*) => {$(
@@ -50,6 +82,7 @@ macro_rules! exports {
         /// The module's.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? {
+            #[allow(unused_unsafe, reason = "not every body reads a pointer")]
             // SAFETY: the caller's.
             unsafe {
                 let mut on = $on();
@@ -91,10 +124,19 @@ exports! {
 
     fn cxrs_slots_located(t, i: i32, kind: u8, flight: i32) { t.located(i as usize, kind, flight != 0); }
     fn cxrs_slots_set_pend(t, i: i32, pend: u8) { t.set_pend(i as usize, pend); }
-    fn cxrs_slots_txi_words(t, i: i32, sampler: u8) { t.txi_words(i as usize, Sampler(sampler)); }
+    /// The sampler's axes of `which` as a `.txi` names them.
+    fn cxrs_slots_txi_words(t, i: i32, which: u8, sampler: u8) { t.txi_words(i as usize, which, Sampler(sampler)); }
     fn cxrs_slots_txi_material(t, i: i32, blend: u8, decal: i32) { t.txi_material(i as usize, blend, decal != 0); }
-    fn cxrs_slots_worker_txi(t, i: i32, sampler: u8, blend: u8, decal: i32) {
-        t.worker_txi(i as usize, Sampler(sampler), blend, decal != 0);
+    /// Slot `i` loads from `from`; with `raw` its `.txi` sent it down the uncompressed path.
+    fn cxrs_slots_set_source(t, i: i32, from: *const SlotPlace, raw: i32) {
+        if let Some(p) = place(from) {
+            t.set_source(i as usize, p, raw != 0);
+        }
+    }
+    /// Whether slot `i` went the uncompressed path, or -1 when it loaded nothing yet.
+    fn cxrs_slots_source_raw(t, i: i32) -> i32 { t.source_raw(i as usize).map_or(-1, i32::from) }
+    fn cxrs_slots_same_source(t, i: i32, now: *const SlotPlace) -> i32 {
+        i32::from(place(now).is_some_and(|p| t.same_source(i as usize, &p)))
     }
     /// The image's mean colour, three floats, or null for none.
     fn cxrs_slots_set_mean(t, id: u32, revision: u32, mean: *const f32) {
@@ -145,7 +187,6 @@ exports! {
     fn cxrs_slots_file_ripple(t, id: u32, revision: u32, ripple: *mut Ripple) -> i32 {
         i32::from(Held::from_raw(ripple).is_some_and(|r| t.file_ripple(id, revision, r)))
     }
-    fn cxrs_slots_rippling(t) -> i32 { t.rippling() }
     fn cxrs_slots_next_ripple(t, at: *mut i32, dt: f32, out: *mut RippleDue) -> i32 { give(out, t.next_ripple(&mut *at, dt)) }
     fn cxrs_slots_ripples_running(t) -> i32 { t.ripples_running() }
     fn cxrs_slots_ripple_at(t, i: i32) -> *mut Ripple { t.ripple_at(i as usize) }
@@ -154,7 +195,6 @@ exports! {
     fn cxrs_slots_take_stream(t, out: *mut u32, cap: i32) -> i32 { t.take_stream(room(out, cap)) as i32 }
     fn cxrs_slots_next_grave(t) -> u32 { t.next_grave().unwrap_or(0) }
     fn cxrs_slots_take_dying(t, out: *mut u64, cap: i32) -> i32 { t.take_dying(room(out, cap)) as i32 }
-    fn cxrs_slots_next_emptied(t) -> i32 { t.next_emptied().unwrap_or(0) }
 
     /// Takes the parts C# left in the inbox, as every call here does first.
     fn cxrs_slots_take_inbox(_t) {}
@@ -205,6 +245,33 @@ exports! {
             1
         })
     }
+    /// Where slot `i`'s image came from, but for its path; 0 when it loaded nothing.
+    fn cxrs_slots_source_at(t, i: i32, out: *mut SlotPlace) -> i32 {
+        give(out, t.source_at(i as usize).map(|p| SlotPlace {
+            offset: p.offset,
+            stamp: p.stamp,
+            path: core::ptr::null(),
+            path_len: p.path.len() as i32,
+            table: p.table,
+            stored: p.stored,
+            plain: p.plain,
+            res_type: p.res_type,
+            kind: p.kind,
+        }))
+    }
+}
+
+exports! {
+    slots_beside;
+
+    /// Does the slot still want this image?
+    fn cxrs_slots_wants(t, id: u32, revision: u32) -> i32 { i32::from(t.wants(id, revision)) }
+    /// A `.txi`'s words, and with `raw` the file to load instead: the sampler's axes to load with, or -1 for an image the slot
+    /// no longer wants.
+    fn cxrs_slots_worker_txi(t, id: u32, revision: u32, which: u8, sampler: u8, blend: u8, decal: i32, raw: *const SlotPlace) -> i32 {
+        let txi = WorkerTxi { which, sampler: Sampler(sampler), blend, decal: decal != 0 };
+        t.worker_txi(id, revision, txi, place(raw)).map_or(-1, |s| i32::from(s.0))
+    }
 }
 
 #[cfg(test)]
@@ -229,13 +296,22 @@ mod tests {
             assert_eq!((got.id, got.refused), (0, 1));
             cxrs_slots_land(1, &Image { name: 7, handle: 9, bytes: 4, ..Image::default() });
             cxrs_slots_set_mean(1, 0, [1.0f32, 0.5, 0.25].as_ptr());
+            let mut from = SlotPlace {
+                offset: 1, stamp: 2, path: name.as_ptr(), path_len: 3, table: 4, stored: 5, plain: 6, res_type: 7, kind: 3,
+            };
+            assert_eq!((cxrs_slots_source_raw(1), cxrs_slots_wants(1, 0)), (-1, 0));
+            cxrs_slots_set_source(1, &from, 1);
+            assert_eq!((cxrs_slots_source_raw(1), cxrs_slots_same_source(1, &from), cxrs_slots_same_source(1, core::ptr::null())), (1, 1, 0));
+            from.path_len = 2;
+            assert_eq!((cxrs_slots_same_source(1, &from), cxrs_slots_worker_txi(1, 0, 7, 1, 0, 0, &from)), (0, -1));
+            assert_eq!((cxrs_slots_source_at(1, &mut from), from.path_len, from.path.is_null()), (1, 3, true));
             let mut wish = SamplerWish::default();
             assert_eq!(cxrs_slots_next_wish(&mut 5, &mut wish), 0);
             cxrs_slots_release(1);
             assert_eq!((cxrs_slots_trim_idle(), cxrs_slots_next_grave(), cxrs_slots_next_grave()), (4, 7, 0));
             let mut gone = [0u64; 2];
             assert_eq!((cxrs_slots_listed(1, gone.as_mut_ptr(), 0), cxrs_slots_take_dying(gone.as_mut_ptr(), 2), gone[0]), (1, 1, 9));
-            assert_eq!((cxrs_slots_next_emptied(), cxrs_slots_forget(name.as_ptr(), 3, 0)), (1, 0));
+            assert_eq!(cxrs_slots_forget(name.as_ptr(), 3, 0), 0);
             cxrs_slots_put_back(had);
         }
     }

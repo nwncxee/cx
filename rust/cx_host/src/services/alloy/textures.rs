@@ -1,10 +1,8 @@
 //! The texture registry's owner: one [`TexSlots`] and one budget [`Period`] for the process, reached by C# through the calls
 //! of `cx_ffi::alloy::textures`. Its work on its way is [`tex_workers`](super::tex_workers)'.
 //!
-//! The slots' lock is the C#'s `_lock`; it comes before the workers' gate, never after. Nothing in here takes a lock, waits,
-//! calls C# or touches the device.
-
-use core::cell::UnsafeCell;
+//! The slots' lock is held for one call at a time, by the game thread or a decode worker, and nothing is asked of C#, the
+//! device or the workers' gate while it is.
 
 use cx_core::alloy::db::scene_columns::SceneTable;
 use cx_core::graphics::tex_budget::Period;
@@ -13,19 +11,20 @@ use cx_core::graphics::tex_slots::shared::Shared;
 
 use super::scene::scene;
 use crate::platform::sync::LazyGlobal;
+use crate::platform::thread::{OsMutex, OsMutexGuard};
 
 /// `Dirty.Texture` of the scene database.
 const DIRTY_TEXTURE: u32 = 1 << 5;
 
 /// Lifetime owner of the texture registry.
 pub struct TextureState {
-    slots: UnsafeCell<TexSlots>,
+    slots: OsMutex<TexSlots>,
     /// What `slots` lends: it never moves, and is read without the lock.
     lent: *const Shared,
     budget: Period,
 }
 
-// SAFETY: `lent` is memory of atomics alone; the slots are reached only through `slots`, whose callers hold their lock.
+// SAFETY: `lent` is memory of atomics alone, and the slots are behind their lock.
 unsafe impl Sync for TextureState {}
 // SAFETY: it owns all it points at, and nothing in it is a thread's own.
 unsafe impl Send for TextureState {}
@@ -37,7 +36,7 @@ fn state() -> &'static TextureState {
         let slots = TexSlots::new();
         TextureState {
             lent: slots.lent(),
-            slots: UnsafeCell::new(slots),
+            slots: OsMutex::new(slots),
             budget: Period::new(),
         }
     })
@@ -49,16 +48,16 @@ pub fn lent() -> &'static Shared {
     unsafe { &*state().lent }
 }
 
-/// The registry's slots, for one call.
-///
-/// # Safety
-/// The caller holds the registry's lock (or is a test with one thread) and no other result of this is alive.
-#[allow(clippy::mut_from_ref)]
-pub unsafe fn slots() -> &'static mut TexSlots {
-    // SAFETY: the caller's.
-    let slots = unsafe { &mut *state().slots.get() };
+/// The registry's slots, for one call of the game thread's, which left the parts in the inbox.
+pub fn slots() -> OsMutexGuard<'static, TexSlots> {
+    let mut slots = slots_beside();
     slots.take_inbox();
     slots
+}
+
+/// As [`slots`], for a decode worker: the inbox is not its to read.
+pub fn slots_beside() -> OsMutexGuard<'static, TexSlots> {
+    state().slots.lock()
 }
 
 /// The texture budget's current period.
@@ -76,5 +75,81 @@ pub fn mark_part(part: u32) -> bool {
             (*parts).mark(part as usize, DIRTY_TEXTURE);
         }
         live
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cx_core::graphics::tex_slots::shared::Cell;
+    use cx_core::graphics::tex_slots::{Image, Place, Sampler, WorkerTxi, slot_of};
+    use std::sync::mpsc;
+
+    const LAPS: u32 = if cfg!(miri) { 10 } else { 20_000 };
+    const NAMES: u32 = 7;
+    const PARTS: u32 = if cfg!(miri) { 3 } else { 16 };
+
+    /// The game thread acquires, leaves parts, lands, resets and lets go while two workers file what they read for images that may
+    /// be gone by then: the parts all arrive, the columns keep saying what the table does, and no worker's word outlives its image.
+    #[test]
+    fn workers_and_the_game_thread_share_the_slots() {
+        let had = slots().set_aside();
+        let (to, from) = mpsc::channel::<(u32, u32)>();
+        let from = std::sync::Mutex::new(from);
+        let mut told = 0;
+        let taken = std::thread::scope(|s| {
+            let worker = || {
+                let mut taken = 0;
+                loop {
+                    let Ok((id, revision)) = from.lock().unwrap().recv() else { return taken };
+                    let path = [id as u16; 5];
+                    let file = Place { kind: 2, res_type: 3, table: id, offset: 0, stored: 1, plain: 1, path: &path, stamp: 0 };
+                    let txi = WorkerTxi { which: 7, sampler: Sampler(3), blend: 2, decal: true };
+                    if slots_beside().wants(id, revision) {
+                        let got = slots_beside().worker_txi(id, revision, txi, Some(file));
+                        assert!(matches!(got, None | Some(Sampler(3))));
+                        taken += u32::from(got.is_some());
+                    }
+                }
+            };
+            let workers = [s.spawn(worker), s.spawn(worker)];
+            for lap in 0..LAPS {
+                let name = [u16::from(b'a') + (lap % NAMES) as u16];
+                let id = slots().acquire(&name, 0, 1, false, 0).id;
+                let (i, columns) = (slot_of(id), lent());
+                let revision = columns.revision[i].get();
+                to.send((id, revision)).unwrap();
+                for part in 1..=PARTS {
+                    let n = columns.head.inbox.get();
+                    columns.inbox[2 * n as usize].set(id);
+                    columns.inbox[2 * n as usize + 1].set(part);
+                    columns.head.inbox.set(n + 1);
+                }
+                let mut tell = |_| {
+                    told += 1;
+                    true
+                };
+                if lap % 3 == 0 {
+                    slots().reset(i, &mut tell);
+                    let t = slots();
+                    let words = (t.source_at(i).is_some(), t.sampler_of(i), columns.txi_blend[i].get());
+                    assert_eq!(words, (false, Sampler(4), 0), "a worker's word for the image that went");
+                }
+                let image = Image { name: 1 + lap, handle: 1, bytes: 4, ..Image::default() };
+                slots().land(id, &image, &mut tell);
+                assert!(slots().agrees(i));
+                slots().release(id);
+                assert!(slots().forget(&name, 0));
+                let mut t = slots();
+                assert!(t.source_at(i).is_none() && t.waits_for(i).next().is_none());
+                while t.next_grave().is_some() {}
+                t.take_dying(&mut [0; 4]);
+            }
+            drop(to);
+            workers.map(|w| w.join().unwrap()).iter().sum::<u32>()
+        });
+        assert_eq!(told, LAPS * PARTS, "a part is told once, at its image's reset or landing");
+        assert!(cfg!(miri) || taken > 0, "no worker was ever in time");
+        slots().put_back(had);
     }
 }
