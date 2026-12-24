@@ -226,7 +226,7 @@ internal static unsafe partial class TexRegistry
     /// frame; the engine shares one clock across all of them and steps it from every bind instead.</summary>
     private static void StepRipples()
     {
-        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        long now = Ticks();
         float dt = _artState.Last == 0 ? 0f : (now - _artState.Last) / (float)System.Diagnostics.Stopwatch.Frequency;
         _artState.Last = now;
         StepRipples(dt);

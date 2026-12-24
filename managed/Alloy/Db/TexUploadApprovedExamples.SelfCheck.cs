@@ -47,7 +47,7 @@ internal static unsafe partial class TexRegistry
     // Then cx.log says no device was there and why, and does not say Vulkan refused it
     private static void Cx569E2(Checker check)
     {
-        uint name = Upload(UploadJob(0, 0, "cx_e2"), out string? why);
+        uint name = Device.Upload(UploadJob(0, 0, "cx_e2"), out string? why);
         check.Expect(name == 0, "E2: an upload with no device made an image");
         string w = why ?? "";
         check.Expect(!w.Contains("Vulkan refused", StringComparison.Ordinal), $"E2: an upload Vulkan was never asked about says \"{w}\"");
@@ -62,7 +62,7 @@ internal static unsafe partial class TexRegistry
         ForgetNoDeviceLines();
         check.ExpectFlushed();
         check.Expect(!NoDeviceLineInLog(), "E3: cx.log held a no-device line before the upload, so this check cannot tell");
-        Upload(UploadJob(0, 0, "cx_e3"), out _);
+        Device.Upload(UploadJob(0, 0, "cx_e3"), out _);
         if (check.ExpectFlushed()) check.Expect(NoDeviceLineInLog(), "E3: cx.log holds no line naming the device condition an upload failed on");
     }
 
@@ -80,7 +80,7 @@ internal static unsafe partial class TexRegistry
     {
         ForgetNoDeviceLines();
         List<string> heard = Listen();
-        for (int k = 0; k < 1000; k++) Upload(UploadJob(0, 0, $"cx_e4_{k}"), out _);
+        for (int k = 0; k < 1000; k++) Device.Upload(UploadJob(0, 0, $"cx_e4_{k}"), out _);
         int lines = 0;
         foreach (string l in heard) if (l.StartsWith(NoDeviceLine, StringComparison.Ordinal)) lines++;
         check.Expect(lines == 1, $"E4: a thousand uploads with no device wrote the line {lines} times, not once");

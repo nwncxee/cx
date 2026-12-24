@@ -143,7 +143,7 @@ internal static unsafe partial class TexRegistry
     /// ponytail: one clock for all; the engine's steps only while the texture is bound, so an unseen flipbook pauses there.</summary>
     private static void StepCycles()
     {
-        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        long now = Ticks();
         float dt = _cycleLast == 0 ? 0f : (now - _cycleLast) / (float)System.Diagnostics.Stopwatch.Frequency;
         _cycleLast = now;
         StepCycles(dt);
