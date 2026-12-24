@@ -190,7 +190,7 @@ public sealed unsafe class HeadTrackService : IExtenderService
         finally
         {
             DbAnim.ObjectRetired(obj);
-            if (hasParts) SceneDb.Parts.FreeRange(first, 3);
+            if (hasParts) SceneDb.Parts.FreeRange(first);
             SceneDb.Objects.Free(obj);
             SceneDb.Scenes.Free(scene);
         }

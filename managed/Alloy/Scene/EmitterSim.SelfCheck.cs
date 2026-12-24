@@ -719,12 +719,12 @@ internal static unsafe partial class EmitterSim
                 SceneDb.SceneObjects[scene.Index]?.Clear();
                 SceneDb.Scenes.Free(scene);
             }
-            if (!pRate0H.IsNull) { DbInputs.PartDestroyed(pRate0H.Index); SceneDb.Parts.FreeRange(pRate0H.Index, 1); }
-            if (!pExplH.IsNull) { DbInputs.PartDestroyed(pExplH.Index); SceneDb.Parts.FreeRange(pExplH.Index, 1); }
-            if (!pTrailH.IsNull) { DbInputs.PartDestroyed(pTrailH.Index); SceneDb.Parts.FreeRange(pTrailH.Index, 1); }
-            if (!pSlowH.IsNull) { DbInputs.PartDestroyed(pSlowH.Index); SceneDb.Parts.FreeRange(pSlowH.Index, 1); }
-            if (!pBlastH.IsNull) { DbInputs.PartDestroyed(pBlastH.Index); SceneDb.Parts.FreeRange(pBlastH.Index, 1); }
-            if (!pCulledH.IsNull) { DbInputs.PartDestroyed(pCulledH.Index); SceneDb.Parts.FreeRange(pCulledH.Index, 1); }
+            if (!pRate0H.IsNull) { DbInputs.PartDestroyed(pRate0H.Index); SceneDb.Parts.FreeRange(pRate0H.Index); }
+            if (!pExplH.IsNull) { DbInputs.PartDestroyed(pExplH.Index); SceneDb.Parts.FreeRange(pExplH.Index); }
+            if (!pTrailH.IsNull) { DbInputs.PartDestroyed(pTrailH.Index); SceneDb.Parts.FreeRange(pTrailH.Index); }
+            if (!pSlowH.IsNull) { DbInputs.PartDestroyed(pSlowH.Index); SceneDb.Parts.FreeRange(pSlowH.Index); }
+            if (!pBlastH.IsNull) { DbInputs.PartDestroyed(pBlastH.Index); SceneDb.Parts.FreeRange(pBlastH.Index); }
+            if (!pCulledH.IsNull) { DbInputs.PartDestroyed(pCulledH.Index); SceneDb.Parts.FreeRange(pCulledH.Index); }
             if (!objRate0.IsNull) SceneDb.Objects.Free(objRate0);
             if (!objExpl.IsNull) SceneDb.Objects.Free(objExpl);
             if (!objTrail.IsNull) SceneDb.Objects.Free(objTrail);

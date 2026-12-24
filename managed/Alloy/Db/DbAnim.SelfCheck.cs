@@ -174,7 +174,7 @@ public static unsafe partial class DbAnim
         int o = obj.Index;
         int first = SceneDb.ObjPartFirst[o], n = SceneDb.ObjPartCount[o];
         ObjectRetired(obj);
-        if (n > 0) SceneDb.Parts.FreeRange(first, n);
+        if (n > 0) SceneDb.Parts.FreeRange(first);
         SceneDb.Objects.Free(obj);
     }
 

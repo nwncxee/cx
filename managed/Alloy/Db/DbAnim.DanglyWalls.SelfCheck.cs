@@ -142,7 +142,7 @@ public static unsafe partial class DbAnim
         SceneDb.PartModel[p] = null;
         SceneDb.PartMeshDef[p] = null;
         SceneDb.PartKindOf[p] = PartKind.Dummy;
-        SceneDb.Parts.FreeRange(p, 1);
+        SceneDb.Parts.FreeRange(p);
         SceneDb.Objects.Free(obj);
     }
 }

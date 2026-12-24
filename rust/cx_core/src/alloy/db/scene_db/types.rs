@@ -10,7 +10,7 @@ use vstd::prelude::*;
 
 /// `SceneDb.MaxScenes`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const SCENE_MAX_SCENES: usize = 256;
+pub const SCENE_MAX_SCENES: usize = 4_096;
 
 /// `SceneDb.MaxObjects`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -22,43 +22,7 @@ pub const SCENE_MAX_PARTS: usize = 524_288;
 
 /// `SceneDb.MaxCameras`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const SCENE_MAX_CAMERAS: usize = 512;
-
-/// `DbId` index bit width (20 bits) and mask (`0x000F_FFFF`).
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const DBID_INDEX_BITS: u32 = 20;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const DBID_INDEX_MASK: u32 = 0x000F_FFFF;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const DBID_GEN_MASK: u32 = 0x0FFF;
-
-/// `SceneDb.PieceWalkCap`: hard cap on one owned-piece list walk.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PIECE_WALK_CAP: usize = 256;
-
-/// `SceneDb.PieceDepthCap`: hard cap on recursive composition descent.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PIECE_DEPTH_CAP: usize = 8;
-
-/// Maximum object slots supported by `PieceLinkTable`.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PIECE_TABLE_MAX_CAP: usize = 65_536;
-
-/// `PieceLinkTable::link` status codes.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PIECE_LINK_OK: u8 = 0;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PIECE_LINK_DEAD: u8 = 1;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PIECE_LINK_SELF: u8 = 2;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PIECE_LINK_OWNER: u8 = 3;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PIECE_LINK_CYCLE: u8 = 4;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PIECE_LINK_DUP_INDEX: u8 = 5;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PIECE_LINK_OOB: u8 = 6;
+pub const SCENE_MAX_CAMERAS: usize = 4_096;
 
 /// `Dirty` bitflags (`managed/Alloy/Db/SceneDb.cs`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -227,21 +191,6 @@ pub struct PartRangeClamped {
     pub _pad0: u8,
     pub _pad1: u8,
     pub _pad2: u8,
-}
-
-/// Bounded piece-list walk summary (`SceneDb.Pieces`).
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
-pub struct PieceWalkOutcome {
-    pub count: usize,
-    pub capped: u8,
-    pub ringed: u8,
-    pub _pad0: u8,
-    pub _pad1: u8,
-    pub _pad2: u8,
-    pub _pad3: u8,
-    pub _pad4: u8,
-    pub _pad5: u8,
 }
 
 /// Validated mask & pool indices for one lane of a `ContentTable` row.
@@ -557,9 +506,6 @@ verus! {
     pub struct ExPartRangeClamped(PartRangeClamped);
 
     #[verifier::external_type_specification]
-    pub struct ExPieceWalkOutcome(PieceWalkOutcome);
-
-    #[verifier::external_type_specification]
     pub struct ExContentLaneAddr(ContentLaneAddr);
 
     #[verifier::external_type_specification]
@@ -595,10 +541,6 @@ verus! {
 
     pub open spec fn spec_max_int(a: int, b: int) -> int {
         if a >= b { a } else { b }
-    }
-
-    pub open spec fn spec_dbid_index(id: u32) -> int {
-        (id & DBID_INDEX_MASK) as int
     }
 
     pub open spec fn spec_ceil_div_pos(n: int, d: int) -> int {

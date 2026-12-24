@@ -5,14 +5,12 @@ namespace CX.Alloy.Db;
 
 /// <summary>What the owned-piece list promises: the writer refuses the shapes that ring it, and a walk over a
 /// list that is already ringed or impossibly long stops and says so instead of holding the game thread.</summary>
-public static partial class SceneDb
+public static unsafe partial class SceneDb
 {
     internal static bool PieceSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "SceneDb.Pieces.SelfCheck");
-        PieceState saved = _pieces;
-        _pieces = new PieceState();
-        try
+        using (OwnPieceCountsForCheck())
         {
             PieceOrder(check);
             PieceRefusals(check);
@@ -22,15 +20,15 @@ public static partial class SceneDb
             PieceLatchedNext(check);
             PieceDepth(check);
         }
-        finally
-        {
-            _pieces = saved;
-        }
         log.Info(check.Ok ? "SceneDb.Pieces.SelfCheck: passed"
                           : "SceneDb.Pieces.SelfCheck: FAILED -- a corrupt owned-piece list could hang the "
                           + "game thread, or a good one is being walked wrong");
         return check.Ok;
     }
+
+    /// <summary>Whether <paramref name="column"/> is one of the three links, which a new object has none of.</summary>
+    private static bool IsPieceLink(string column)
+        => column is nameof(ObjSeamAppendHead) or nameof(ObjSeamAppendNext) or nameof(ObjSeamAppendOwner);
 
     /// <summary>A record with both link columns clear, which is what a folded one starts as.</summary>
     private static DbId PieceSubject()
@@ -59,8 +57,7 @@ public static partial class SceneDb
         check.Expect(at == 2, $"a two-piece list walked {at} pieces");
         check.Expect(seen[0].Value == first.Value && seen[1].Value == second.Value,
                      "the walk did not yield the last-linked piece first");
-        check.Expect(_pieces is { Capped: 0, Rings: 0, IndexRefusals: 0, SelfRefusals: 0, DeadRefusals: 0,
-                                  OwnerRefusals: 0, CycleRefusals: 0, UnlinkRefusals: 0 },
+        check.Expect(*_pieces is { Capped: 0, Rings: 0, Index: 0, Itself: 0, Dead: 0, Owned: 0, Cycle: 0, Unlink: 0 },
                      "an ordinary list moved one of the refusal tallies");
         PieceDropAll(body);
         Objects.Free(second); Objects.Free(first); Objects.Free(body);
@@ -72,14 +69,14 @@ public static partial class SceneDb
     private static void PieceRefusals(Checker check)
     {
         DbId body = PieceSubject();
-        check.Expect(!PieceLink(body, body) && _pieces.SelfRefusals == 1,
+        check.Expect(!PieceLink(body, body) && _pieces->Itself == 1,
                      "an object was allowed to own itself");
         check.Expect(PieceLinksCleared(body.Index), "the refused self-link wrote a column anyway");
 
         // A live index under a generation nobody minted: the handle a list keeps after its piece died.
         DbId ghost = DbId.Make(body.Index, body.Gen + 7);
         check.Expect(!Objects.Valid(ghost), "the ghost handle is live, so it checks nothing");
-        check.Expect(!PieceLink(body, ghost) && _pieces.DeadRefusals == 1,
+        check.Expect(!PieceLink(body, ghost) && _pieces->Dead == 1,
                      "a link of a record that is not live was allowed");
 
         DbId stale = PieceSubject();
@@ -89,7 +86,7 @@ public static partial class SceneDb
         check.Expect(tenant.Index == stale.Index && tenant.Value != stale.Value,
                      "the test really does recycle the dead piece's index under a new generation");
         PieceForget(tenant.Index);
-        check.Expect(!PieceLink(body, tenant) && _pieces.IndexRefusals == 1,
+        check.Expect(!PieceLink(body, tenant) && _pieces->Index == 1,
                      "the new tenant of an index still on the list was linked -- that writes a ring");
         check.Expect(ObjSeamAppendHead[body.Index].Value == stale.Value && ObjSeamAppendNext[tenant.Index].IsNull,
                      "the refused link changed the list");
@@ -105,15 +102,15 @@ public static partial class SceneDb
         DbId body = PieceSubject(), a = PieceSubject(), b = PieceSubject();
         PieceRingForCheck(body, a);
         int n = PieceCount(body);
-        check.Expect(n == 1 && _pieces.Rings == 1,
-                     $"a piece whose next is itself walked {n} pieces and counted {_pieces.Rings} rings");
+        check.Expect(n == 1 && _pieces->Rings == 1,
+                     $"a piece whose next is itself walked {n} pieces and counted {_pieces->Rings} rings");
 
         ObjSeamAppendHead[body.Index] = a;
         ObjSeamAppendNext[a.Index] = b;
         ObjSeamAppendNext[b.Index] = a;
         n = PieceCount(body);
-        check.Expect(n <= PieceWalkCap && _pieces.Rings == 2,
-                     $"a two-piece ring walked {n} pieces and counted {_pieces.Rings} rings");
+        check.Expect(n <= PieceWalkCap && _pieces->Rings == 2,
+                     $"a two-piece ring walked {n} pieces and counted {_pieces->Rings} rings");
         check.Expect(PieceStats().Contains("RINGED"), "a ringed list is not named on the period line");
 
         PieceForget(a.Index); PieceForget(b.Index); PieceDropAll(body);
@@ -134,8 +131,8 @@ public static partial class SceneDb
         }
         check.Expect(linked, "the long list would not build");
         int n = PieceCount(body);
-        check.Expect(n == 256 && _pieces.Capped == 1,
-                     $"a list of {made.Length} pieces walked {n}, cap {PieceWalkCap}, counted {_pieces.Capped}");
+        check.Expect(n == 256 && _pieces->Capped == 1,
+                     $"a list of {made.Length} pieces walked {n}, cap {PieceWalkCap}, counted {_pieces->Capped}");
         check.Expect(PieceStats().Contains("CAPPED"), "a capped walk is not named on the period line");
         PieceDropAll(body);
         for (int i = made.Length - 1; i >= 0; i--)
@@ -155,19 +152,19 @@ public static partial class SceneDb
         DbId a = PieceSubject(), b = PieceSubject(), c = PieceSubject(), other = PieceSubject();
         check.Expect(PieceLink(a, b) && PieceLink(b, c), "the two-level composition would not link");
 
-        check.Expect(!PieceLink(b, a) && _pieces.CycleRefusals == 1,
+        check.Expect(!PieceLink(b, a) && _pieces->Cycle == 1,
                      "a piece was allowed to own the record that owns it -- a release of either never ends");
         check.Expect(PieceCount(b) == 1 && ObjSeamAppendNext[a.Index].IsNull,
                      "the refused cycle wrote a link anyway");
-        check.Expect(!PieceLink(c, a) && _pieces.CycleRefusals == 2,
+        check.Expect(!PieceLink(c, a) && _pieces->Cycle == 2,
                      "a cycle two levels up was allowed, so only the parent was checked");
 
-        check.Expect(!PieceLink(other, b) && _pieces.OwnerRefusals == 1,
+        check.Expect(!PieceLink(other, b) && _pieces->Owned == 1,
                      "a piece was allowed a second owner -- its one next link then splices one list onto the other");
         check.Expect(PieceCount(other) == 0 && PieceCount(a) == 1,
                      "the refused second link moved a list");
 
-        check.Expect(!PieceUnlink(a, other) && _pieces.UnlinkRefusals == 1,
+        check.Expect(!PieceUnlink(a, other) && _pieces->Unlink == 1,
                      "taking a piece off a list it is not on answered that it was there");
         check.Expect(PieceUnlink(a, b) && PieceLink(other, b),
                      "a piece taken off its owner's list could not be given to another owner");

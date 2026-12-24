@@ -263,7 +263,7 @@ public sealed unsafe partial class ObjectSlots
          + (_tree.UnmatchedAmputations == 0 ? "" : $", {_tree.UnmatchedAmputations} AMPUTATIONS MATCHED NOTHING")
          + (_tree.UnlinkRefusals == 0 ? "" : $", {_tree.UnlinkRefusals} AMPUTATIONS KEPT (the piece matched and would not unlink)")
          + (_tree.DoubledGrafts == 0 ? "" : $", {_tree.DoubledGrafts} DOUBLED GRAFTS (a piece appended over one still there)")
-         + SceneDb.PieceStats()
+         + SceneDb.PieceStats() + SceneDb.TableStats()
          + $" | subtree gates: {_tree.GatesOn} on, {_tree.GatesOff} off"
          + (_tree.GatesRefused == 0 ? "" : $", {_tree.GatesRefused} REFUSED (matched no part)");
 

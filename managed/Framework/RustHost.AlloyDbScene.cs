@@ -451,9 +451,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p18_db_scene_part_merge_can_add(int headVerts, int addVerts);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_scene_part_lod_hidden(byte tree, byte shown);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_scene_xform_rot_of(Matrix4x4* m, RustVec4F32* outQuat);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
@@ -471,9 +468,6 @@ public static unsafe partial class RustHost
 
     internal static bool P18DbScenePartMergeCanAdd(int headVerts, int addVerts)
         => cxrs_p18_db_scene_part_merge_can_add(headVerts, addVerts) != 0;
-
-    internal static bool P18DbScenePartLodHidden(byte tree, byte shown)
-        => cxrs_p18_db_scene_part_lod_hidden(tree, shown) != 0;
 
     internal static Quaternion P18DbSceneXformRotOf(in Matrix4x4 m)
     {

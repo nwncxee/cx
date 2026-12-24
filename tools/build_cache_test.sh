@@ -5,6 +5,7 @@
 # - cache hit skips builder and restores files + directories verbatim
 # - concurrent cold cache misses invoke the builder exactly once (second waits and restores)
 # - set -e aborts inside a builder are NOT swallowed and do NOT populate the cache
+# - a failing builder's status also reaches a caller that tests it, and a failed copy is a miss
 # - CI=true (without CX_BUILD_CACHE) and CX_BUILD_CACHE=0 disable the local cache
 # - pruning retains only CX_CACHE_KEEP newest keys per slot
 set -euo pipefail
@@ -132,6 +133,46 @@ bash -e -c '
 [ ! -f "$wt5/build/after_fail.a" ] || fail "set -e was suppressed inside builder!"
 [ ! -e "$cache/entries/bad-slot/keyBad" ] || fail "failed build populated cache!"
 
+# 4b. A caller that tests the result turns set -e off, so the builder's status has to come back through the store: the
+# older artifact on disk is neither reported as built nor stored under the new key.
+wt4b="$TMP/wt4b"
+mkdir -p "$wt4b/build"
+echo older > "$wt4b/build/lib.so"
+for lock in 0 1; do
+  rc=0
+  # shellcheck disable=SC2030,SC2031 # subshell-scoped env on purpose
+  out4b=$(
+    cd "$wt4b"
+    export CX_BUILD_CACHE="$cache" CX_NO_LOCK=$lock
+    unset CI
+    # shellcheck source=tools/build-cache.sh
+    . "$ROOT/tools/build-cache.sh"
+    # shellcheck disable=SC2329 # invoked indirectly via cx_cache_fetch_or_build
+    _refused() { return 7; }
+    cx_cache_fetch_or_build tested-slot keyTested _refused build/lib.so 2>&1 || exit $?
+  ) || rc=$?
+  [ "$rc" -eq 7 ] || fail "a failed builder came back as $rc in a tested call (CX_NO_LOCK=$lock)"
+  grep -q "building tested-slot failed (exit 7)" <<< "$out4b" || fail "a failed builder was not named: $out4b"
+  [ ! -e "$cache/entries/tested-slot/keyTested" ] || fail "an older artifact was stored for a failed build"
+done
+
+# 4c. An entry that cannot be copied back is a miss, not a restored artifact.
+wt4c="$TMP/wt4c"
+mkdir -p "$wt4c"
+out4c=$(
+  cd "$wt4c"
+  # shellcheck disable=SC2030,SC2031 # subshell-scoped env on purpose
+  export CX_BUILD_CACHE="$cache"
+  unset CI
+  # shellcheck source=tools/build-cache.sh
+  . "$ROOT/tools/build-cache.sh"
+  # shellcheck disable=SC2329 # invoked indirectly via cx_cache_restore
+  cp() { return 1; }
+  cx_cache_restore test-slot keyA build/artifact.a build/sub 2>&1 && echo hit || echo miss
+)
+[ "$(tail -n 1 <<< "$out4c")" = miss ] || fail "a copy that failed was reported as restored: $out4c"
+[ ! -e "$wt4c/build/artifact.a" ] || fail "a failed restore left an artifact"
+
 # 5. CI=true (without explicit CX_BUILD_CACHE) and CX_BUILD_CACHE=0 both disable cache.
 ci_enabled=$(
   unset CX_BUILD_CACHE
@@ -178,4 +219,4 @@ kept=$(find "$prune_cache/entries/prune-slot" -mindepth 1 -maxdepth 1 -type d | 
 [ -d "$prune_cache/entries/prune-slot/k3" ] && [ -d "$prune_cache/entries/prune-slot/k4" ] \
   || fail "pruning did not keep newest entries k3/k4"
 
-echo ">> build_cache_test.sh: all 6 checks passed"
+echo ">> build_cache_test.sh: all 8 checks passed"

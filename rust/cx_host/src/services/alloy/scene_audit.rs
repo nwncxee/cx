@@ -1,0 +1,201 @@
+//! Looks for ids that outlived their record: a share of the live rows a frame, over every column that holds ids
+//! ([`Column::names`]), so the whole database is walked about once a second. It counts and changes nothing. A dead id
+//! is no fault by itself, since whoever reads one asks first; a count that grows is somebody never letting go.
+//!
+//! Each finished pass also asks which tables have given up half their rows, and says so once in `cx.log`: a table that
+//! runs out refuses every new record, and by then it is too late to find out who used it up.
+//!
+//! [`Column::names`]: cx_core::alloy::db::scene_columns::Column::names
+
+extern crate alloc;
+
+use alloc::format;
+use alloc::vec::Vec;
+
+use cx_core::alloy::db::db_table::GEN_MASK;
+use cx_core::alloy::db::scene_columns::{COLUMNS, SceneTable};
+
+use super::scene::SceneState;
+use super::scene_tables::SceneRows;
+use crate::runtime::log::global_always;
+
+/// Calls one pass over the database takes.
+pub const AUDIT_SHARE: usize = 64;
+
+/// What a table holds, as [`SceneTable`] numbers them.
+const RECORDS: [&str; 6] = ["scene", "object", "part", "camera", "tile", "light"];
+
+struct Named {
+    at: *const u32,
+    of: SceneTable,
+    names: SceneTable,
+}
+
+/// Dead ids by column, of the last finished pass and of the one under way, and the tables already named as half gone.
+pub struct SceneAudit {
+    named: Vec<Named>,
+    turn: usize,
+    found: Vec<i32>,
+    last: Vec<i32>,
+    passes: i64,
+    said: [bool; 6],
+}
+
+impl SceneAudit {
+    pub(super) fn new(columns: &[*mut u8]) -> Self {
+        let named: Vec<Named> = COLUMNS
+            .iter()
+            .zip(columns)
+            .filter_map(|(c, &at)| Some(Named { at: at.cast_const().cast(), of: c.table, names: c.names? }))
+            .collect();
+        let none = alloc::vec![0; named.len()];
+        Self { turn: 0, found: none.clone(), last: none, passes: 0, said: [false; 6], named }
+    }
+
+    /// Walks one share of the rows, and closes the pass after the last. Nothing is allocated but for a line `say` gets.
+    ///
+    /// # Safety
+    /// On the game thread; `tables` are live.
+    unsafe fn step(&mut self, tables: &[*mut SceneRows; 6], say: impl FnMut(&str)) {
+        let share = |high: usize, k: usize| high * k / AUDIT_SHARE;
+        for (c, found) in self.named.iter().zip(&mut self.found) {
+            // SAFETY: the caller's; nothing below changes a table.
+            let (rows, names) = unsafe { (&*tables[c.of as usize], &*tables[c.names as usize]) };
+            for i in share(rows.high(), self.turn).max(1)..share(rows.high(), self.turn + 1) {
+                if rows.live_at(i) {
+                    // SAFETY: a column of one id a row, and `i` is a row.
+                    let id = unsafe { c.at.add(i).read() };
+                    *found += i32::from(id != 0 && !names.valid(id));
+                }
+            }
+        }
+        self.turn += 1;
+        if self.turn == AUDIT_SHARE {
+            self.turn = 0;
+            self.passes += 1;
+            core::mem::swap(&mut self.last, &mut self.found);
+            self.found.fill(0);
+            // SAFETY: the caller's.
+            unsafe { self.say_worn(tables, say) };
+        }
+    }
+
+    /// Names each table that has given up half its rows, once a session.
+    ///
+    /// # Safety
+    /// As [`Self::step`].
+    unsafe fn say_worn(&mut self, tables: &[*mut SceneRows; 6], mut say: impl FnMut(&str)) {
+        for ((&t, what), said) in tables.iter().zip(RECORDS).zip(&mut self.said) {
+            // SAFETY: the caller's.
+            let (rows, gone) = unsafe { (*t).worn() };
+            if !*said && gone >= rows - gone {
+                *said = true;
+                say(&format!(
+                    "scene database: {gone} of {rows} {what} rows are used up for good, each past its last \
+                     generation ({GEN_MASK}) -- when all are, no new {what} can be made until the game is started again"
+                ));
+            }
+        }
+    }
+}
+
+impl SceneState {
+    /// One share of the audit; returns the passes finished so far. It may write a line, which calls into C#.
+    ///
+    /// # Safety
+    /// On the game thread, in no other call on the scene.
+    pub unsafe fn audit(&self) -> i64 {
+        // SAFETY: the caller's; the audit lives as long as the process.
+        let all = unsafe { &mut *self.audit };
+        // SAFETY: the caller's.
+        unsafe { all.step(&self.tables, global_always) };
+        all.passes
+    }
+
+    /// Dead ids the last finished pass found in the `k`th column that holds ids, and that column's place in the list;
+    /// `None` past the last.
+    ///
+    /// # Safety
+    /// As [`Self::audit`].
+    pub unsafe fn audited(&self, k: usize) -> Option<(usize, i32)> {
+        // SAFETY: as in `audit`.
+        let found = *unsafe { &*self.audit }.last.get(k)?;
+        let at = COLUMNS.iter().enumerate().filter(|(_, c)| c.names.is_some()).nth(k)?.0;
+        Some((at, found))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pass_finds_every_dead_id_of_a_live_row_once() {
+        let tables: [*mut SceneRows; 6] = core::array::from_fn(|_| SceneRows::loose(300));
+        let mut scene_of = alloc::vec![0u32; 300];
+        // SAFETY: the tables and the column live to the end of the test, which is one thread.
+        unsafe {
+            let (scenes, objects) = (tables[SceneTable::Scenes as usize], tables[SceneTable::Objects as usize]);
+            let (gone, stays) = ((*scenes).alloc(), (*scenes).alloc());
+            (*scenes).free(gone);
+            let ids: Vec<u32> = (1..200).map(|_| (*objects).alloc()).collect();
+            for i in 1..200 {
+                scene_of[i] = [gone, stays, 0][i % 3];
+                if i % 6 == 0 {
+                    (*objects).free(ids[i - 1]);
+                }
+            }
+            scene_of[250] = gone;
+            let named = alloc::vec![Named { at: scene_of.as_ptr(), of: SceneTable::Objects, names: SceneTable::Scenes }];
+            let mut audit = SceneAudit { named, turn: 0, found: alloc::vec![0], last: alloc::vec![0], passes: 0, said: [false; 6] };
+            for pass in 1..=2 {
+                for k in 0..AUDIT_SHARE {
+                    assert_eq!(audit.passes, pass - 1, "closed early, at share {k}");
+                    audit.step(&tables, |line| panic!("{line}"));
+                }
+                // 66 rows hold it and every other one of those is dead itself; the one past the bound is not asked
+                assert_eq!((audit.passes, audit.last[0], audit.found[0]), (pass, 33, 0));
+            }
+            for t in tables {
+                SceneRows::drop_loose(t);
+            }
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "safe code: spending two rows' generations takes it half a minute")]
+    fn a_table_that_lost_half_its_rows_is_named_once() {
+        let rows = 4;
+        let tables: [*mut SceneRows; 6] = core::array::from_fn(|_| SceneRows::loose(rows + 1));
+        let mut audit = SceneAudit { named: Vec::new(), turn: 0, found: Vec::new(), last: Vec::new(), passes: 0, said: [false; 6] };
+        let mut lines = Vec::new();
+        // SAFETY: the tables live to the end of the test, which is one thread.
+        unsafe {
+            let mut pass = || {
+                let had = lines.len();
+                for _ in 0..AUDIT_SHARE {
+                    audit.step(&tables, |line| lines.push(alloc::string::String::from(line)));
+                }
+                lines[had..].join("|")
+            };
+            // the free list is last in, first out: one row serves until it is spent
+            let cameras = tables[SceneTable::Cameras as usize];
+            let spend_one = || {
+                for _ in 0..4096 {
+                    let id = (*cameras).alloc();
+                    assert!((*cameras).free(id));
+                }
+            };
+            spend_one();
+            assert_eq!((*cameras).worn(), (4, 1));
+            assert_eq!(pass(), "", "a quarter is not half");
+            spend_one();
+            let (line, half) = (pass(), rows / 2);
+            assert!(line.starts_with(&format!("scene database: {half} of {rows} camera rows are used up for good, each past its last generation (4095) --")), "{line}");
+            assert_eq!(pass(), "", "said twice");
+            for t in tables {
+                SceneRows::drop_loose(t);
+            }
+        }
+    }
+}

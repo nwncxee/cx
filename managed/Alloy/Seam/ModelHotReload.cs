@@ -598,7 +598,7 @@ public static class ModelHotReload
             if (SceneDb.PartPltOwn[p])
             {
                 plt = new ushort[SceneDb.PltLayers];
-                Array.Copy(SceneDb.PartPltRow, p * SceneDb.PltLayers, plt, 0, SceneDb.PltLayers);
+                SceneDb.PartPltRow.AsSpan(p * SceneDb.PltLayers, SceneDb.PltLayers).CopyTo(plt);
                 SceneDb.PartPltOwn[p] = false;
             }
             snaps[k] = new PartOverrideSnapshot

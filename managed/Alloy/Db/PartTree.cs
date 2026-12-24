@@ -143,7 +143,7 @@ public static partial class PartTree
             if (SceneDb.PartMeshDef[p] != null) ModelCache.DropPlacement(SceneDb.PartMeshDef[p]!);
             Clear(p);
         }
-        SceneDb.Parts.FreeRange(first, count);
+        SceneDb.Parts.FreeRange(first);
         SceneDb.ObjPartFirst[i] = 0;
         SceneDb.ObjPartCount[i] = 0;
         SceneDb.Touch(obj, Dirty.Tree);
@@ -357,29 +357,10 @@ public static partial class PartTree
     private static void Clear(int p)
     {
         DbFeed.InitPart(p);
-        SceneDb.PartLodTree[p] = 0;
-        SceneDb.PartObj[p] = default;
         SceneDb.PartModel[p] = null;
         SceneDb.PartMeshDef[p] = null;
         SceneDb.PartMtr[p] = null;
-        SceneDb.PartMtrOverride[p] = false;
-        SceneDb.PartMesh[p] = -1;
-        SceneDb.PartRefObj[p] = default;
-        SceneDb.PartNode[p] = 0;
-        SceneDb.PartParent[p] = -1;
-        SceneDb.PartKindOf[p] = PartKind.Dummy;
-        SceneDb.PartEnabled[p] = false;
-        SceneDb.PartMerged[p] = false;
-        SceneDb.PartMtl[p] = default;
-        SceneDb.PartWorld[p] = Matrix4x4.Identity;
-        SceneDb.PartPos[p] = Vector3.Zero;
-        SceneDb.PartRot[p] = Quaternion.Identity;
-        SceneDb.PartScale[p] = 1f;
-        SceneDb.PartSelfIllum[p] = Vector3.Zero;
-        SceneDb.PartBMin[p] = SceneDb.PartBMax[p] = SceneDb.PartCenter[p] = Vector3.Zero;
-        SceneDb.PartRadius[p] = 0f;
-        for (int t = 0; t < 4; t++) SceneDb.PartTexId[p * 4 + t] = 0;
-        SceneDb.PartPltOwn[p] = false;
+        SceneDb.Parts.Empty(p);
     }
 
     /// <summary>The part kind a node of this kind instances. The pose reads it to pick the controller table

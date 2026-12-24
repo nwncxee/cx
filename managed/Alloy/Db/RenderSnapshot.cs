@@ -156,6 +156,7 @@ public static class RenderSnapshot
         SceneDb.Parts.TakeDirty();
         SceneDb.Scenes.TakeDirty();
         SceneDb.Cameras.TakeDirty();
+        SceneDb.Audit();
 
         lock (_gate)
         {

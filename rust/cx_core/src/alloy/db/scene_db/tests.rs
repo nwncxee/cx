@@ -4,62 +4,6 @@ use super::*;
 use crate::math::{QUAT_ID_XYZW, q_from_axis_angle};
 
 #[test]
-fn piece_link_table_refuses_self_dead_owner_cycle_dup_and_survives_ring() {
-    let mut t = PieceLinkTable::new(32);
-    let a = dbid_make(1, 1);
-    let b = dbid_make(2, 1);
-    let c = dbid_make(3, 1);
-    let other = dbid_make(4, 1);
-    let dead = dbid_make(5, 1);
-
-    assert!(t.set_live(1, a));
-    assert!(t.set_live(2, b));
-    assert!(t.set_live(3, c));
-    assert!(t.set_live(4, other));
-
-    assert_eq!(t.link(a, dead), PIECE_LINK_DEAD);
-    assert_eq!(t.dead_refusals, 1);
-
-    assert_eq!(t.link(a, a), PIECE_LINK_SELF);
-    assert_eq!(t.self_refusals, 1);
-
-    assert_eq!(t.link(a, b), PIECE_LINK_OK);
-    assert_eq!(t.link(b, c), PIECE_LINK_OK);
-
-    // 1-hop and 2-hop cycles refused.
-    assert_eq!(t.link(b, a), PIECE_LINK_CYCLE);
-    assert_eq!(t.link(c, a), PIECE_LINK_CYCLE);
-    assert_eq!(t.cycle_refusals, 2);
-
-    // Second owner refused.
-    assert_eq!(t.link(other, b), PIECE_LINK_OWNER);
-    assert_eq!(t.owner_refusals, 1);
-
-    // Duplicate index on recycled tenant refused (prevents ringing the list).
-    let b_v2 = dbid_make(2, 2);
-    assert!(t.set_live(2, b_v2));
-    assert_eq!(t.link(a, b_v2), PIECE_LINK_DUP_INDEX);
-    assert_eq!(t.index_refusals, 1);
-
-    // Restore b and test unlink + re-link.
-    assert!(t.set_live(2, b));
-    assert!(!t.unlink(a, other));
-    assert_eq!(t.unlink_refusals, 1);
-    assert!(t.unlink(a, b));
-    assert_eq!(t.link(other, b), PIECE_LINK_OK);
-
-    // Plant a 2-piece ring directly and verify walk_bounded terminates via Floyd detection.
-    t.head[1] = b;
-    t.next[2] = c;
-    t.next[3] = b;
-    let mut out = [0u32; 16];
-    let res = t.walk_bounded(a, &mut out);
-    assert_eq!(res.ringed, 1);
-    assert!(res.count <= 4);
-    assert_eq!(t.rings, 1);
-}
-
-#[test]
 fn clamp_part_range_dblist_and_unique_name_edge_cases() {
     // Part range overflow & negative bounds.
     let r = clamp_part_range(i32::MAX, 10, SCENE_MAX_PARTS as i32);

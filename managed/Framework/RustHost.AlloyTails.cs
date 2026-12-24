@@ -1277,9 +1277,9 @@ public static unsafe partial class RustHost
 
     internal static RustTailsTileFadeBatchStats P19TailsTileFadeTickBatch(
         in RustTailsTileFadeBatchParams p, ReadOnlySpan<int> active,
-        Vector3[] tileBmin, Vector3[] tileBmax, byte[] tileBoxN, bool[] tileFogged,
-        float[] tileFade, float[] tileFadeAcc, float[] tileReveal,
-        Vector3[] boxLo, Vector3[] boxHi)
+        Span<Vector3> tileBmin, Span<Vector3> tileBmax, Span<byte> tileBoxN, Span<bool> tileFogged,
+        Span<float> tileFade, Span<float> tileFadeAcc, Span<float> tileReveal,
+        Span<Vector3> boxLo, Span<Vector3> boxHi)
     {
         RustTailsTileFadeBatchParams copy = p;
         RustTailsTileFadeBatchStats stats = default;

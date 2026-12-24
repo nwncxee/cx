@@ -517,7 +517,7 @@ internal static unsafe partial class GrassField
                     SceneDb.PartKindOf[pi] = default;
                     SceneDb.PartMeshDef[pi] = null;
                 }
-                SceneDb.Parts.FreeRange(first, count);
+                SceneDb.Parts.FreeRange(first);
             }
             foreach (DbId o in objs)
             {

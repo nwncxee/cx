@@ -20,8 +20,8 @@ use cx_core::alloy::db::scene_db::{
     hit_is_floor_probe, hit_layer_cell_fit, hit_layer_origin, hit_next_pool_cap, hit_poly_hit,
     hit_poly_hit_plane, hit_probe_bucket, hit_sphere_hit, hit_surface_bit, hit_sync_plan,
     hit_test_text_quad_local, hit_text_quad_bounds, hoist_fog_moved, hoist_select_fog_path,
-    keyhole_corridor_bounds, keyhole_pitch_deg, part_tree_is_under, part_tree_lod_hidden,
-    part_tree_merge_can_add, part_tree_subtree_enabled, scene_light_atten, scene_light_owner_slot,
+    keyhole_corridor_bounds, keyhole_pitch_deg, part_tree_is_under, part_tree_merge_can_add,
+    part_tree_subtree_enabled, scene_light_atten, scene_light_owner_slot,
     scene_unique_name_prefix_len, snap_reach_far_accept, xform_bound_radius, xform_build_trs,
     xform_near_matrix, xform_rot_of, xform_round_bbox_grid, xform_scale_of, xform_snap_pose_changed,
     xform_transform_aabb,
@@ -635,11 +635,6 @@ pub unsafe extern "C" fn cxrs_p18_db_scene_part_subtree_enabled(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_db_scene_part_merge_can_add(head_verts: i32, add_verts: i32) -> u8 {
     u8::from(part_tree_merge_can_add(head_verts, add_verts))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_part_lod_hidden(tree: u8, shown: u8) -> u8 {
-    u8::from(part_tree_lod_hidden(tree, shown))
 }
 
 #[unsafe(no_mangle)]

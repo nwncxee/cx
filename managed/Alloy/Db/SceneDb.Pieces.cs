@@ -1,18 +1,22 @@
+using CX.Framework;
+
 namespace CX.Alloy.Db;
 
-public static partial class SceneDb
+public static unsafe partial class SceneDb
 {
     /// <summary>The pieces an object OWNS, as an intrusive list: the head is here and each member's next is
     /// in <see cref="ObjSeamAppendNext"/>. Two kinds, one lifetime rule -- they die with their parent: what
     /// <c>Gob::Append</c> composed onto it (CX composes child records where the engine grew one part tree),
-    /// and what a reference node instanced (<c>CreateReferenceObjects</c> @0x5421e0).</summary>
-    internal static readonly DbId[] ObjSeamAppendHead = new DbId[MaxObjects], ObjSeamAppendNext = new DbId[MaxObjects];
+    /// and what a reference node instanced (<c>CreateReferenceObjects</c> @0x5421e0).
+    /// <para>Rust writes all three link columns (<c>cx_core::alloy::db::piece_links</c>) and refuses the links that would
+    /// ring a list; this file walks them and words what was refused. Only the self-checks plant a shape here.</para></summary>
+    internal static readonly Col<DbId> ObjSeamAppendHead = Bind<DbId>(nameof(ObjSeamAppendHead), MaxObjects), ObjSeamAppendNext = Bind<DbId>(nameof(ObjSeamAppendNext), MaxObjects);
 
     /// <summary>Which record owns each piece. One piece, one owner: the next column holds one link per index,
     /// so a second owner splices the first owner's tail onto its own list, and an owner chain that closes is a
     /// release with no bottom -- the release walks what a record owns and destroys it, with no depth of its
     /// own. A stale owner (its record recycled) reads as unowned, so nothing has to clean up after a leak.</summary>
-    internal static readonly DbId[] ObjSeamAppendOwner = new DbId[MaxObjects];
+    internal static readonly Col<DbId> ObjSeamAppendOwner = Bind<DbId>(nameof(ObjSeamAppendOwner), MaxObjects);
 
     /// <summary>How many pieces one walk visits before it gives up. A composition is a handful of body parts
     /// and reference instances; a list this long is corrupt, and a walk that stops is better than one that
@@ -24,14 +28,8 @@ public static partial class SceneDb
     /// budget -- and two bounds over one composition answer one question two ways.</summary>
     public const int PieceDepthCap = 8;
 
-    /// <summary>What the two link columns refused or survived, for <c>/alloy</c>.</summary>
-    private sealed class PieceState
-    {
-        public long Capped, Rings, IndexRefusals, SelfRefusals, DeadRefusals, OwnerRefusals, CycleRefusals, UnlinkRefusals;
-        public bool SaidCapped, SaidRing;
-    }
-
-    private static PieceState _pieces = new();
+    /// <summary>What the links refused or survived, for <c>/alloy</c>: counted by Rust, read in place.</summary>
+    private static readonly RustPieceCounts* _pieces = RustHost.cxrs_scene_piece_counts();
 
     /// <summary>The pieces <paramref name="parent"/> owns, head first. The walk latches each piece's next
     /// link before handing the piece over, so a body that destroys what it is given still reaches the rest;
@@ -61,31 +59,37 @@ public static partial class SceneDb
             _next = ObjSeamAppendNext[Current.Index];
             if (++_steps >= PieceWalkCap)
             {
-                _pieces.Capped++;
-                if (!_pieces.SaidCapped)
-                {
-                    _pieces.SaidCapped = true;
-                    Seam.Facade.Log?.Always($"seam: a walk over one object's owned pieces reached {PieceWalkCap} "
-                                            + "and STOPPED -- that list is corrupt, so pieces past the cap are "
-                                            + "neither drawn nor released. Counted on /alloy.");
-                }
+                CutWalk(ring: false);
                 _next = default;
                 return true;
             }
             if ((_steps & 1) == 0 && !_slow.IsNull && Objects.Valid(_slow)) _slow = ObjSeamAppendNext[_slow.Index];
             if (!_next.IsNull && _next.Value == _slow.Value)
             {
-                _pieces.Rings++;
-                if (!_pieces.SaidRing)
-                {
-                    _pieces.SaidRing = true;
-                    Seam.Facade.Log?.Always("seam: an object's owned-piece list is a RING -- the walk stopped at "
-                                            + "the first lap. Counted on /alloy.");
-                }
+                CutWalk(ring: true);
                 _next = default;
             }
             return true;
         }
+    }
+
+    private static void CutWalk(bool ring)
+    {
+        RustPieceCounts before = *_pieces;
+        RustHost.cxrs_scene_piece_walk_cut(ring ? 1 : 0);
+        SayCut(before);
+    }
+
+    /// <summary>Says the first walk ever cut short, whichever side walked it.</summary>
+    private static void SayCut(in RustPieceCounts before)
+    {
+        if (before.Capped == 0 && _pieces->Capped != 0)
+            Seam.Facade.Log?.Always($"seam: a walk over one object's owned pieces reached {PieceWalkCap} "
+                                    + "and STOPPED -- that list is corrupt, so pieces past the cap are "
+                                    + "neither drawn nor released. Counted on /alloy.");
+        if (before.Rings == 0 && _pieces->Rings != 0)
+            Seam.Facade.Log?.Always("seam: an object's owned-piece list is a RING -- the walk stopped at "
+                                    + "the first lap. Counted on /alloy.");
     }
 
     /// <summary>Links <paramref name="piece"/> onto the head of what <paramref name="parent"/> owns, or
@@ -94,76 +98,35 @@ public static partial class SceneDb
     /// above. Each is refused and named rather than written.</summary>
     public static bool PieceLink(DbId parent, DbId piece)
     {
-        if (!Objects.Valid(parent) || !Objects.Valid(piece))
+        RustPieceCounts before = *_pieces;
+        LinkRefusal why = RustHost.cxrs_scene_piece_link(parent.Value, piece.Value);
+        SayCut(before);
+        switch (why)
         {
-            _pieces.DeadRefusals++;
-            Say(_pieces.DeadRefusals, $"seam: a link of o={piece.Index} onto o={parent.Index} names a record that "
-                                    + "is not live -- refused. Counted on /alloy.");
-            return false;
+            case LinkRefusal.Dead:
+                Say(_pieces->Dead, $"seam: a link of o={piece.Index} onto o={parent.Index} names a record that "
+                                 + "is not live -- refused. Counted on /alloy.");
+                break;
+            case LinkRefusal.Itself:
+                Say(_pieces->Itself, $"seam: o={parent.Index} was asked to own ITSELF -- refused. Counted on /alloy.");
+                break;
+            case LinkRefusal.Owned:
+                Say(_pieces->Owned, $"seam: o={piece.Index} is already owned by o={ObjSeamAppendOwner[piece.Index].Index}, so o={parent.Index} "
+                                  + "cannot own it too -- refused. One next link per index means the second owner "
+                                  + "would splice the first one's list onto its own. Counted on /alloy.");
+                break;
+            case LinkRefusal.Cycle:
+                Say(_pieces->Cycle, $"seam: o={parent.Index} is owned, above itself, by o={piece.Index}, so owning "
+                                  + "it would make a CYCLE -- refused. A release of either record would then "
+                                  + "destroy the other and come back round. Counted on /alloy.");
+                break;
+            case LinkRefusal.Index:
+                Say(_pieces->Index, $"seam: o={parent.Index} already owns record index {piece.Index}, so "
+                                  + "linking it again would RING that list -- refused. The piece it names "
+                                  + "was never taken off the list when it died. Counted on /alloy.");
+                break;
         }
-        if (parent.Index == piece.Index)
-        {
-            _pieces.SelfRefusals++;
-            Say(_pieces.SelfRefusals, $"seam: o={parent.Index} was asked to own ITSELF -- refused. Counted on /alloy.");
-            return false;
-        }
-        DbId owner = PieceOwner(piece);
-        if (!owner.IsNull && owner.Value != parent.Value)
-        {
-            _pieces.OwnerRefusals++;
-            Say(_pieces.OwnerRefusals, $"seam: o={piece.Index} is already owned by o={owner.Index}, so o={parent.Index} "
-                                     + "cannot own it too -- refused. One next link per index means the second owner "
-                                     + "would splice the first one's list onto its own. Counted on /alloy.");
-            return false;
-        }
-        // Owners walk UP, one per piece: the chain is the whole cycle test, and a release that follows what a
-        // record owns has no depth of its own to stop at.
-        DbId up = PieceOwner(parent);
-        for (int n = 0; n <= PieceWalkCap; n++)
-        {
-            if (up.IsNull) break;
-            if (up.Index == piece.Index || n == PieceWalkCap)
-            {
-                _pieces.CycleRefusals++;
-                Say(_pieces.CycleRefusals, $"seam: o={parent.Index} is owned, above itself, by o={piece.Index}, so owning "
-                                         + "it would make a CYCLE -- refused. A release of either record would then "
-                                         + "destroy the other and come back round. Counted on /alloy.");
-                return false;
-            }
-            up = PieceOwner(up);
-        }
-        // Every LINK on the list, live or not: a dead handle whose index has been recycled is exactly the one
-        // that rings it, and the walk stops at a dead link rather than reading past it.
-        DbId at = ObjSeamAppendHead[parent.Index];
-        for (int n = 0; n < PieceWalkCap && !at.IsNull && (uint)at.Index < MaxObjects; n++)
-        {
-            if (at.Index == piece.Index)
-            {
-                _pieces.IndexRefusals++;
-                Say(_pieces.IndexRefusals, $"seam: o={parent.Index} already owns record index {piece.Index}, so "
-                                         + "linking it again would RING that list -- refused. The piece it names "
-                                         + "was never taken off the list when it died. Counted on /alloy.");
-                return false;
-            }
-            at = ObjSeamAppendNext[at.Index];
-        }
-        ObjSeamAppendNext[piece.Index] = ObjSeamAppendHead[parent.Index];
-        ObjSeamAppendHead[parent.Index] = piece;
-        ObjSeamAppendOwner[piece.Index] = parent;
-        return true;
-    }
-
-    /// <summary>Which record owns <paramref name="piece"/>, where both columns agree. The owner column is a
-    /// back link, so it answers only while that owner's own list still names the index: a freed owner, or one
-    /// whose list has moved on, owns nothing -- so a recycled index never inherits the last tenant's owner.</summary>
-    private static DbId PieceOwner(DbId piece)
-    {
-        if ((uint)piece.Index >= MaxObjects) return default;
-        DbId owner = ObjSeamAppendOwner[piece.Index];
-        if (!Objects.Valid(owner)) return default;
-        foreach (DbId c in Pieces(owner))
-            if (c.Index == piece.Index) return owner;
-        return default;
+        return why == LinkRefusal.None;
     }
 
     /// <summary>Splices <paramref name="piece"/> out of what <paramref name="parent"/> owns and answers
@@ -172,46 +135,27 @@ public static partial class SceneDb
     /// that destroys it anyway leaves a dead link the walk stops at, with the rest of the list behind it.</summary>
     public static bool PieceUnlink(DbId parent, DbId piece)
     {
-        if ((uint)parent.Index < MaxObjects && !piece.IsNull)
-        {
-            DbId prev = default;
-            foreach (DbId c in Pieces(parent))
-            {
-                if (c.Value == piece.Value)
-                {
-                    DbId next = ObjSeamAppendNext[piece.Index];
-                    if (prev.IsNull) ObjSeamAppendHead[parent.Index] = next;
-                    else ObjSeamAppendNext[prev.Index] = next;
-                    ObjSeamAppendOwner[piece.Index] = default;
-                    return true;
-                }
-                prev = c;
-            }
-        }
-        _pieces.UnlinkRefusals++;
-        Say(_pieces.UnlinkRefusals, $"seam: o={piece.Index} was asked off o={parent.Index}'s owned list and was not on "
-                                  + "it -- refused. Counted on /alloy.");
-        return false;
+        RustPieceCounts before = *_pieces;
+        bool there = RustHost.cxrs_scene_piece_unlink(parent.Value, piece.Value) != 0;
+        SayCut(before);
+        if (!there)
+            Say(_pieces->Unlink, $"seam: o={piece.Index} was asked off o={parent.Index}'s owned list and was not on "
+                               + "it -- refused. Counted on /alloy.");
+        return there;
     }
 
     /// <summary>Drops the whole list: the parent owns nothing after this, and nothing on it is owned. The
     /// pieces themselves are the caller's to destroy.</summary>
     public static void PieceDropAll(DbId parent)
     {
-        if ((uint)parent.Index >= MaxObjects) return;
-        foreach (DbId c in Pieces(parent)) ObjSeamAppendOwner[c.Index] = default;
-        ObjSeamAppendHead[parent.Index] = default;
+        RustPieceCounts before = *_pieces;
+        RustHost.cxrs_scene_piece_drop_all(parent.Value);
+        SayCut(before);
     }
 
     /// <summary>Clears every link column for a recycled record index: inherited, the next tenant's scene
     /// moves drag the last one's pieces along.</summary>
-    public static void PieceForget(int index)
-    {
-        if ((uint)index >= MaxObjects) return;
-        ObjSeamAppendHead[index] = default;
-        ObjSeamAppendNext[index] = default;
-        ObjSeamAppendOwner[index] = default;
-    }
+    public static void PieceForget(int index) => RustHost.cxrs_scene_piece_forget(index);
 
     /// <summary>True when object slot <paramref name="index"/> currently owns at least one appended or reference
     /// piece.</summary>
@@ -235,14 +179,14 @@ public static partial class SceneDb
     /// <summary>What the lists refused and survived, for the seam's <c>/alloy</c> line. Empty while nothing
     /// has gone wrong, which is the normal session.</summary>
     public static string PieceStats()
-        => (_pieces.Capped == 0 ? "" : $", {_pieces.Capped} WALKS CAPPED")
-         + (_pieces.Rings == 0 ? "" : $", {_pieces.Rings} RINGED LISTS")
-         + (_pieces.IndexRefusals == 0 ? "" : $", {_pieces.IndexRefusals} LINKS REFUSED (index already owned)")
-         + (_pieces.SelfRefusals == 0 ? "" : $", {_pieces.SelfRefusals} SELF-LINKS REFUSED")
-         + (_pieces.DeadRefusals == 0 ? "" : $", {_pieces.DeadRefusals} LINKS REFUSED (record not live)")
-         + (_pieces.OwnerRefusals == 0 ? "" : $", {_pieces.OwnerRefusals} LINKS REFUSED (piece already owned)")
-         + (_pieces.CycleRefusals == 0 ? "" : $", {_pieces.CycleRefusals} LINKS REFUSED (would make a cycle)")
-         + (_pieces.UnlinkRefusals == 0 ? "" : $", {_pieces.UnlinkRefusals} UNLINKS REFUSED (piece not on the list)");
+        => (_pieces->Capped == 0 ? "" : $", {_pieces->Capped} WALKS CAPPED")
+         + (_pieces->Rings == 0 ? "" : $", {_pieces->Rings} RINGED LISTS")
+         + (_pieces->Index == 0 ? "" : $", {_pieces->Index} LINKS REFUSED (index already owned)")
+         + (_pieces->Itself == 0 ? "" : $", {_pieces->Itself} SELF-LINKS REFUSED")
+         + (_pieces->Dead == 0 ? "" : $", {_pieces->Dead} LINKS REFUSED (record not live)")
+         + (_pieces->Owned == 0 ? "" : $", {_pieces->Owned} LINKS REFUSED (piece already owned)")
+         + (_pieces->Cycle == 0 ? "" : $", {_pieces->Cycle} LINKS REFUSED (would make a cycle)")
+         + (_pieces->Unlink == 0 ? "" : $", {_pieces->Unlink} UNLINKS REFUSED (piece not on the list)");
 
     /// <summary>Said the first time and at every power of two after it, so a storm costs a handful of lines.</summary>
     private static void Say(long n, string line)

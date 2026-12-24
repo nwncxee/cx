@@ -12,7 +12,7 @@ namespace CX.Alloy.Seam;
 /// two factories and <c>CAurScene::SetAmbient</c>, an out-of-line member the game links NON-virtually and so
 /// no facade slot can answer. The rest are left alone -- their bodies are pure vcalls or a read of a shell word
 /// CX keeps current (<c>GetAurSceneObjectCount</c>'s <c>scene+0x138</c>), so the engine's own body works.</summary>
-internal static unsafe class SceneFns
+internal static unsafe partial class SceneFns
 {
     /// <summary>Install the three hooks. False = one did not take, which is a seam that cannot be armed: the
     /// caller stands DB mode down rather than letting the engine's own factory build an object nothing owns.</summary>
@@ -71,7 +71,7 @@ internal static unsafe class SceneFns
     {
         if (name == null) return 0;
         string n = Marshal.PtrToStringUTF8((IntPtr)name) ?? "";
-        for (int i = 0; i < SceneDb.MaxScenes; i++)
+        for (int i = 0; i < SceneDb.Scenes.High; i++)
         {
             if (!SceneDb.Scenes.LiveAt(i)) continue;
             if (!string.Equals(SceneDb.SceneName[i], n, StringComparison.OrdinalIgnoreCase)) continue;

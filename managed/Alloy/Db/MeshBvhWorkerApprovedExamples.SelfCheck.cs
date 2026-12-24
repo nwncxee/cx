@@ -515,7 +515,7 @@ internal static partial class MeshBvhWorkerApprovedExamples
                 SceneDb.HitPartTrigger[p] = 0;
                 SceneDb.PartModel[p] = null;
             }
-            SceneDb.Parts.FreeRange(first, n);
+            SceneDb.Parts.FreeRange(first);
             SceneDb.ObjModel[o.Index] = null;
             SceneDb.ObjPartCount[o.Index] = 0;
             SceneDb.Objects.Free(o);
