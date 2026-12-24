@@ -20,6 +20,8 @@ internal static partial class GpuGolden
         VkTextures.DeviceForCheck(vk);
         SmallLevelsComeBack(vk, check, log);
         PiecesComeBack(vk, check, log);
+        NestedEvictionRefused(vk, check, log);
+        FailedReadKeepsTextures(vk, check, log);
         uint held = VkTextures.NewName(), loose = VkTextures.NewName();
         int slot = -1;
         try
@@ -127,9 +129,11 @@ internal static partial class GpuGolden
     }
 
     /// <summary>The pieces golden's textures: levels wider than tall and block rows that end short, with more bytes in
-    /// all (over 200 KiB by hand) than the 64 KiB readback they leave through.</summary>
+    /// all (over 600 KiB by hand) than the 64 KiB readback they leave through; the last has block-compressed levels of
+    /// 360000 and 90000 bytes, which leave in parts themselves.</summary>
     private static readonly (Format F, int W, int H, int Mips)[] PieceTextures =
-        [(Format.Rgba8, 200, 150, 3), (Format.Bc3, 200, 120, 3), (Format.Rg8, 90, 170, 2)];
+        [(Format.Rgba8, 200, 150, 3), (Format.Bc3, 200, 120, 3), (Format.Rg8, 90, 170, 2),
+         (Format.Bc3, 600, 600, 2)];
 
     // Given idle textures, plain and block-compressed, and a readback that holds 64 KiB at most
     // When room is asked for all of them
@@ -196,6 +200,61 @@ internal static partial class GpuGolden
             bool ran = !rb.IsNull && vk.Submit(cl) && vk.WaitSubmitted() && vk.ReadMapped(rb, 0, got);
             check.Expect(ran && got.AsSpan().SequenceEqual(want), $"evict pieces: {f} level {l} came back with other bytes than it left with");
             vk.Destroy(rb);
+        }
+    }
+
+    // Given two idle textures and a finished submit whose callback asks for room itself
+    // When an eviction runs, and its own wait hands that callback back
+    // Then the callback's eviction is refused, and the textures come back with every byte
+    private static void NestedEvictionRefused(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        uint one = VkTextures.NewName(), two = VkTextures.NewName();
+        try
+        {
+            check.Expect(TailTexture(vk, one, Format.R8, 1) & TailTexture(vk, two, Format.Rg8, 2), "nested eviction: a texture or its fill was refused");
+            for (int f = 0; f < 3; f++) ResidencyFrame(vk, log);
+            long bytes = VkTextures.Bytes(one) + VkTextures.Bytes(two);
+            int faults = vk.Faults;
+            bool asked = false, nested = false;
+            var cl = new CommandList("golden nested eviction", 1 << 8, log);
+            cl.WhenDone((_, _) => { asked = true; nested = vk.Residents?.Evict(bytes) == true; }, 0);
+            bool evicted = vk.Submit(cl) && vk.Residents?.Evict(bytes) == true;
+            check.Expect(evicted && asked, $"nested eviction: precondition: the eviction ran ({evicted}) and the callback in it ({asked})");
+            check.Expect(!nested && vk.Faults == faults, $"nested eviction: an eviction ran inside another (freed {nested}, {vk.Faults - faults} faults)");
+            VkTextures.Index((int)one);
+            VkTextures.Index((int)two);
+            ResidencyFrame(vk, log);
+            TailReads(vk, check, log, one, Format.R8, 1);
+            TailReads(vk, check, log, two, Format.Rg8, 2);
+        }
+        finally
+        {
+            VkTextures.Forget(one);
+            VkTextures.Forget(two);
+        }
+    }
+
+    // Given an idle texture and a device that refuses to be read back
+    // When room is asked for
+    // Then nothing is freed, and the texture keeps its place and its bytes
+    private static void FailedReadKeepsTextures(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        uint gl = VkTextures.NewName();
+        try
+        {
+            check.Expect(TailTexture(vk, gl, Format.R8, 1), "failed read: the texture or its fill was refused");
+            for (int f = 0; f < 3; f++) ResidencyFrame(vk, log);
+            VkTextures.FailReadsForCheck(true);
+            bool evicted = vk.Residents?.Evict(VkTextures.Bytes(gl)) == true;
+            VkTextures.FailReadsForCheck(false);
+            check.Expect(!evicted && VkTextures.Resident(gl), "failed read: a texture whose texels were never read was freed");
+            if (!VkTextures.Resident(gl)) { VkTextures.Index((int)gl); ResidencyFrame(vk, log); }
+            TailReads(vk, check, log, gl, Format.R8, 1);
+        }
+        finally
+        {
+            VkTextures.FailReadsForCheck(false);
+            VkTextures.Forget(gl);
         }
     }
 

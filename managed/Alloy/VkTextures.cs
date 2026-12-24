@@ -42,6 +42,8 @@ internal static class VkTextures
         public BufferId Spare;
         /// <summary>The most one readback asks for: no limit but in a golden.</summary>
         public long ReadbackMost = long.MaxValue;
+        /// <summary>Every piece read back is refused: a golden's stand-in for a device that went away.</summary>
+        public bool ReadsFail;
 
         public bool Evict(long bytes) => EvictIdle(this, bytes);
         public void FrameEnd() => Restore(this);
@@ -356,7 +358,7 @@ internal static class VkTextures
     {
         if (!vk.Submit(cl) || !vk.WaitSubmitted()) return false;
         foreach (EvictPiece p in t.Pieces)
-            if (!vk.ReadMapped(rb, p.From, p.Level.AsSpan((int)p.At, p.Bytes))) return false;
+            if (!Read(t, vk, rb, in p)) return false;
         t.Pieces.Clear();
         cl.Reset();
         for (; freed < whole; freed++)
@@ -370,6 +372,10 @@ internal static class VkTextures
         return true;
     }
 
+    /// <summary>One landed piece out of the readback into its level.</summary>
+    private static bool Read(VkTexState t, VkBackend vk, BufferId rb, in EvictPiece p)
+        => !t.ReadsFail && vk.ReadMapped(rb, p.From, p.Level.AsSpan((int)p.At, p.Bytes));
+
     /// <summary>Rows of texels level <paramref name="level"/> of <paramref name="d"/> holds, or of blocks for a compressed one.</summary>
     private static int BlockRows(in ImageDesc d, int level)
     {
@@ -379,6 +385,9 @@ internal static class VkTextures
 
     /// <summary>The golden's hold on the readback's size, so the pieces run on a card whose system RAM always has room.</summary>
     internal static void CapReadbackForCheck(long most) => _s.ReadbackMost = most;
+
+    /// <inheritdoc cref="VkTexState.ReadsFail"/>
+    internal static void FailReadsForCheck(bool fail) => _s.ReadsFail = fail;
 
     private static long Aligned(long n) => RustHost.P19TexVkAlignLevel(n);
 
