@@ -24,6 +24,7 @@ use cx_core::alloy::tex_owned::{
     vk_next_name,
 };
 
+use super::kept_texels::KeptTexels;
 use crate::platform::sync::{LazyGlobal, SpinMutex};
 
 // ===========================================================================
@@ -986,6 +987,7 @@ struct VkTexHostState {
     by_name: FlatMap<u32, VkTexEntryMetaPod>,
     refs: FlatMap<u32, i32>,
     parked: Vec<u32>,
+    texels: KeptTexels,
     mirrored: i64,
     refused: i64,
     evictions: i64,
@@ -1003,6 +1005,7 @@ impl VkTexHostState {
             by_name: FlatMap::with_capacity(2048),
             refs: FlatMap::with_capacity(2048),
             parked: Vec::with_capacity(128),
+            texels: KeptTexels::new(),
             mirrored: 0,
             refused: 0,
             evictions: 0,
@@ -1018,6 +1021,7 @@ impl VkTexHostState {
         self.by_name.clear();
         self.refs.clear();
         self.parked.clear();
+        self.texels.clear();
         self.mirrored = 0;
         self.refused = 0;
         self.evictions = 0;
@@ -1036,6 +1040,7 @@ impl VkTexHostState {
         let Some(e) = self.by_name.remove(gl) else {
             return (false, 0, 0);
         };
+        self.texels.drop_of(gl);
         self.generation = self.generation.wrapping_add(1);
         self.mutate_gen = self.mutate_gen.wrapping_add(1);
         if vk_is_world_name(gl) {
@@ -1075,7 +1080,8 @@ impl VkTexHostState {
         }
     }
 
-    fn park(&mut self, mut entry: VkTexEntryMetaPod, count_refusal: bool) {
+    fn park(&mut self, mut entry: VkTexEntryMetaPod, count_refusal: bool, label: &[u8]) {
+        self.texels.wait(entry.gl, entry.mips.max(0) as usize, label);
         entry.image_id = 0;
         entry.handle = 0;
         self.by_name.insert(entry.gl, entry);
@@ -1144,6 +1150,7 @@ impl VkTexHostState {
     }
 
     fn select_evict(&mut self, bytes_needed: i64, idle_before: i64) -> usize {
+        self.texels.left(&[]);
         self.evict_scratch.clear();
         self.evict_sort_scratch.clear();
         if bytes_needed <= 0 {
@@ -1192,6 +1199,7 @@ impl VkTexHostState {
     }
 
     fn commit_evict(&mut self, gls: &[u32], frame: i64) {
+        self.texels.left(gls);
         let mut any_world = false;
         for &gl in gls {
             if let Some(e) = self.by_name.get_mut(gl) {
@@ -2254,8 +2262,41 @@ pub fn vk_seat(entry: VkTexEntryMetaPod, mutated: bool, count_mirrored: bool) {
     host_lock().lock().vk.seat(entry, mutated, count_mirrored);
 }
 
-pub fn vk_park(entry: VkTexEntryMetaPod, count_refusal: bool) {
-    host_lock().lock().vk.park(entry, count_refusal);
+/// `entry` waits for room; its texels are to come through [`vk_keep_level`]. `label` is what the log calls it.
+pub fn vk_park(entry: VkTexEntryMetaPod, count_refusal: bool, label: &[u8]) {
+    host_lock().lock().vk.park(entry, count_refusal, label);
+}
+
+/// A level's texels, kept until `gl` has room. False when it does not wait or there is no memory.
+pub fn vk_keep_level(gl: u32, level: usize, texels: &[u8]) -> bool {
+    host_lock().lock().vk.texels.keep(gl, level, texels)
+}
+
+/// Where an eviction reads a victim's level into, null where there is no memory for it. Good until [`vk_commit_evict`],
+/// which every eviction ends with, freed or not.
+pub fn vk_evict_level(gl: u32, mips: usize, level: usize, bytes: usize) -> *mut u8 {
+    host_lock().lock().vk.texels.leave(gl, mips, level, bytes).map_or(core::ptr::null_mut(), <[u8]>::as_mut_ptr)
+}
+
+/// A level kept for `gl`, good until the texture goes back or its name dies: null for one that never came.
+pub fn vk_kept_level(gl: u32, level: usize) -> (*const u8, usize) {
+    let g = host_lock().lock();
+    let kept = g.vk.texels.of(gl).and_then(|(_, levels)| levels.get(level)?.as_deref());
+    kept.map_or((core::ptr::null(), 0), |b| (b.as_ptr(), b.len()))
+}
+
+/// What the log calls a texture that waits, into `out` as far as it fits: the length, or `None` when no texels are kept.
+pub fn vk_kept_label(gl: u32, out: &mut [u8]) -> Option<usize> {
+    let g = host_lock().lock();
+    let (label, _) = g.vk.texels.of(gl)?;
+    let n = label.len().min(out.len());
+    out[..n].copy_from_slice(&label[..n]);
+    Some(n)
+}
+
+/// The bytes kept for all that wait, and under how many names.
+pub fn vk_kept_sums() -> (usize, usize) {
+    host_lock().lock().vk.texels.sums()
 }
 
 pub fn vk_park_synthetic(gl: u32) {
@@ -2472,6 +2513,7 @@ pub fn vk_commit_restore(gl: u32, image_id: u32, handle: u32, frame: i64) -> boo
     let Some(mut e) = v.by_name.get(gl).copied() else {
         return false;
     };
+    v.texels.drop_of(gl);
     e.image_id = image_id;
     e.handle = handle;
     e.wanted = 0;
@@ -2632,5 +2674,107 @@ mod tests {
         assert!(vk_commit_restore(n1, 88, 22, 102));
         assert!(vk_resident(n1));
         assert_eq!(vk_parked_len(), 0);
+    }
+
+    /// Hours of loading, drawing, running out of room and losing the device, against a map of what each name should hold:
+    /// a texture has its texels here exactly while it waits, they are the ones it was given, and nothing else is kept.
+    #[test]
+    fn texels_are_kept_exactly_while_their_texture_waits() {
+        use alloc::collections::BTreeMap;
+        const MIPS: usize = 3;
+        let steps = if cfg!(miri) { 60 } else { 60_000 };
+        let _g = TEST_GUARD.lock();
+        reset_for_tests();
+        vk_attach_device();
+        // The oracle: a name's texels level by level, and whether it is on the device.
+        let mut want: BTreeMap<u32, (bool, [Vec<u8>; MIPS])> = BTreeMap::new();
+        let (mut x, mut image, mut seen) = (0x9E37_79B9_7F4A_7C15u64, 0u32, [0u32; 7]);
+        let mut roll = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        let texels = |r: u64| core::array::from_fn(|l| alloc::vec![r as u8 ^ l as u8; 1 + (r as usize >> l) % 97]);
+        for step in 0..steps {
+            let gl = 1 + roll(40) as u32;
+            let what = [0, 0, 1, 1, 2, 3, 3, 4, 5, 5, 5][roll(11) as usize];
+            image += 1;
+            let mut entry = VkTexEntryMetaPod { bytes: 100, drawn: step, gl, mips: MIPS as i32, ..Default::default() };
+            match what {
+                // A new texture has room, or waits for it with what it was given.
+                0 | 1 => {
+                    vk_forget(gl);
+                    let t: [Vec<u8>; MIPS] = texels(roll(1 << 20));
+                    if what == 0 {
+                        (entry.image_id, entry.handle) = (image, image);
+                        vk_seat(entry, false, true);
+                    } else {
+                        vk_park(entry, true, b"new");
+                        assert!((0..MIPS).all(|l| vk_keep_level(gl, l, &t[l])));
+                    }
+                    want.insert(gl, (what == 0, t));
+                }
+                2 => {
+                    vk_forget(gl);
+                    want.remove(&gl);
+                }
+                // An eviction reads all its victims and frees the first few, as one the device refuses half way does.
+                3 => {
+                    let n = vk_select_evict(100 * (1 + roll(5) as i64), step - 20);
+                    let mut c = alloc::vec![VkEvictCandidatePod::default(); n];
+                    assert_eq!(vk_copy_evict_candidates(&mut c), n);
+                    for v in &c {
+                        for (l, t) in want[&v.gl].1.iter().enumerate() {
+                            let to = vk_evict_level(v.gl, MIPS, l, t.len());
+                            // SAFETY: room for `t.len()` bytes, good until the commit below.
+                            unsafe { core::ptr::copy_nonoverlapping(t.as_ptr(), to, t.len()) };
+                        }
+                    }
+                    let freed: Vec<u32> = c.iter().take(roll(n as u64 + 1) as usize).map(|v| v.gl).collect();
+                    vk_commit_evict(&freed, step);
+                    for gl in freed {
+                        want.get_mut(&gl).unwrap().0 = false;
+                        seen[6] += 1;
+                    }
+                }
+                // Rarely, the device is lost, and every texture with it.
+                4 if roll(200) == 0 => {
+                    vk_attach_device();
+                    want.clear();
+                }
+                4 => {}
+                // Draws ask for what waits, and the frame's end puts back what is due unless the device refuses again.
+                _ => {
+                    vk_mark_drawn(gl, true, step);
+                    let mut due = [VkTexEntryMetaPod::default(); 40];
+                    let n = vk_copy_due_restores(step, &mut due);
+                    for e in &due[..n] {
+                        let (on, t) = want.get_mut(&e.gl).unwrap();
+                        assert!(!*on);
+                        for (l, t) in t.iter().enumerate() {
+                            let (at, len) = vk_kept_level(e.gl, l);
+                            // SAFETY: a level kept for a name that waits, read before anything is dropped.
+                            assert_eq!(unsafe { core::slice::from_raw_parts(at, len) }, &t[..]);
+                        }
+                        if roll(3) == 0 {
+                            vk_defer_restore(e.gl, step + 30);
+                        } else {
+                            image += 1;
+                            assert!(vk_commit_restore(e.gl, image, image, step));
+                            *on = true;
+                        }
+                    }
+                }
+            }
+            seen[what] += 1;
+            let waits = want.values().filter(|w| !w.0);
+            let bytes: usize = waits.clone().flat_map(|w| &w.1).map(Vec::len).sum();
+            assert_eq!((vk_kept_sums(), vk_parked_len()), ((bytes, waits.clone().count()), waits.count()), "step {step}, {what}");
+            assert!(want.iter().all(|(&gl, w)| vk_resident(gl) == w.0));
+        }
+        assert!(cfg!(miri) || seen.iter().all(|&n| n > 5), "{seen:?}");
+        vk_attach_device();
+        assert_eq!((vk_kept_sums(), vk_parked_len()), ((0, 0), 0), "the device takes them all with it");
     }
 }

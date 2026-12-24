@@ -3,6 +3,7 @@ pub mod caster_pass;
 pub mod color_look;
 pub mod db;
 pub mod hit_test;
+pub mod kept_texels;
 pub mod light_volume;
 pub mod misc_services;
 pub mod model_compile;

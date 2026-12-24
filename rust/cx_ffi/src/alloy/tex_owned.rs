@@ -53,8 +53,8 @@ use cx_host::services::alloy::owned_textures::{
     owned_trans_note_done, owned_trans_note_fail, owned_trans_note_stale, owned_trans_release,
     owned_trans_snap, owned_try_stat, owned_warm_commit_cells, owned_warm_resolve_cells,
     vk_alloc_name, vk_attach_device, vk_bytes, vk_clone_entry, vk_commit_evict, vk_commit_restore,
-    vk_copy_due_restores, vk_copy_evict_candidates, vk_defer_restore, vk_forget, vk_get_meta,
-    vk_has, vk_is_wanted, vk_mark_drawn, vk_mark_held, vk_note_refusal, vk_park, vk_park_synthetic,
+    vk_copy_due_restores, vk_copy_evict_candidates, vk_defer_restore, vk_evict_level, vk_forget, vk_get_meta,
+    vk_has, vk_is_wanted, vk_keep_level, vk_kept_label, vk_kept_level, vk_kept_sums, vk_mark_drawn, vk_mark_held, vk_note_refusal, vk_park, vk_park_synthetic,
     vk_parked_len, vk_resident, vk_resident_image, vk_sampler_id_of, vk_seat, vk_seat_synthetic,
     vk_select_evict, vk_set_gen_mips_parked, vk_stats_snap, vk_unpark_synthetic,
 };
@@ -1666,12 +1666,69 @@ pub unsafe extern "C" fn cxrs_p19_tex_vk_seat(
 pub unsafe extern "C" fn cxrs_p19_tex_vk_park(
     entry: *const VkTexEntryMetaPod,
     count_refusal: u8,
+    label: *const u8,
+    label_len: usize,
 ) -> u8 {
     if !const_ptr_ok(entry) {
         return 0;
     }
-    vk_park(unsafe { *entry }, count_refusal != 0);
+    vk_park(unsafe { *entry }, count_refusal != 0, unsafe { bytes_from_raw(label, label_len) });
     1
+}
+
+/// Keeps a level of a texture that waits for room. 0 when it does not wait, or there is no memory.
+///
+/// # Safety
+/// `texels` is readable for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p19_tex_vk_keep_level(gl: u32, level: i32, texels: *const u8, len: usize) -> u8 {
+    // SAFETY: the caller's.
+    let texels = unsafe { bytes_from_raw(texels, len) };
+    usize::try_from(level).is_ok_and(|l| vk_keep_level(gl, l, texels)).into()
+}
+
+/// Room for `bytes` of a victim's level, until the eviction is committed; null where there is no memory.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p19_tex_vk_evict_level(gl: u32, mips: i32, level: i32, bytes: i64) -> *mut u8 {
+    match (usize::try_from(mips), usize::try_from(level), usize::try_from(bytes)) {
+        (Ok(m), Ok(l), Ok(n)) => vk_evict_level(gl, m, l, n),
+        _ => core::ptr::null_mut(),
+    }
+}
+
+/// A level kept for `gl` and its length; null for one that never came.
+///
+/// # Safety
+/// `len` has room for one number.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p19_tex_vk_kept_level(gl: u32, level: i32, len: *mut usize) -> *const u8 {
+    let (at, n) = usize::try_from(level).map_or((core::ptr::null(), 0), |l| vk_kept_level(gl, l));
+    // SAFETY: the caller's.
+    unsafe { len.write(n) };
+    at
+}
+
+/// The label of a texture that waits, up to `cap` bytes of it: its length, or -1 when no texels are kept for `gl`.
+///
+/// # Safety
+/// `out` has room for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p19_tex_vk_kept_label(gl: u32, out: *mut u8, cap: usize) -> i32 {
+    // SAFETY: the caller's.
+    let out = unsafe { bytes_from_raw_mut(out, cap) };
+    vk_kept_label(gl, out).map_or(-1, |n| n as i32)
+}
+
+/// The bytes kept for all that wait; how many names they are kept under into `names`.
+///
+/// # Safety
+/// `names` has room for one number.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p19_tex_vk_kept_sums(names: *mut i32) -> i64 {
+    let (bytes, n) = vk_kept_sums();
+    // SAFETY: the caller's.
+    unsafe { names.write(n as i32) };
+    bytes as i64
 }
 
 #[unsafe(no_mangle)]

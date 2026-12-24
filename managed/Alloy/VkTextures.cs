@@ -25,16 +25,12 @@ internal static class VkTextures
         /// <summary>Labels already named in cx.log as refused for room: a repeat refusal adds no line.</summary>
         public readonly HashSet<string> Named = new();
         public readonly Dictionary<SamplerDesc, SamplerId> Samplers = new();
-        /// <summary>System-RAM texels held ONLY while an entry is parked waiting for room.</summary>
-        public readonly Dictionary<uint, byte[]?[]> ParkedTexels = new();
-        public readonly Dictionary<uint, string> ParkedLabels = new();
         /// <summary>Reusable scratch buffers for zero-allocation eviction &amp; restore sweeps.</summary>
         public RustVkEvictCandidatePod[] EvictBuf = new RustVkEvictCandidatePod[64];
         public uint[] EvictGls = new uint[64];
         public RustVkTexEntryMetaPod[] RestoreBuf = new RustVkTexEntryMetaPod[64];
-        /// <summary>An eviction's rows on their way through its readback, and each victim's levels as they fill.</summary>
+        /// <summary>An eviction's rows on their way through its readback.</summary>
         public readonly List<EvictPiece> Pieces = new();
-        public readonly List<byte[]?[]> EvictTexels = new();
         /// <summary>An eviction is running.</summary>
         public bool Evicting;
         /// <summary>A device whose readbacks share the textures' heap: a <see cref="SpareReadback"/> held since it had room,
@@ -52,7 +48,7 @@ internal static class VkTextures
     }
 
     /// <summary>Whole rows of one victim's level: their place in its bytes and in the readback.</summary>
-    private readonly record struct EvictPiece(byte[] Level, long At, long From, int Bytes);
+    private readonly record struct EvictPiece(nint Level, long At, long From, int Bytes);
 
     private static VkTexState _s = new();
 
@@ -167,13 +163,7 @@ internal static class VkTextures
     }
 
     /// <summary>Bytes of texels kept in system memory for textures that wait for room, and how many names they are kept under.</summary>
-    internal static (long Bytes, int Names) ParkedForCheck()
-    {
-        long bytes = 0;
-        foreach (byte[]?[] levels in _s.ParkedTexels.Values)
-            foreach (byte[]? l in levels) bytes += l?.LongLength ?? 0;
-        return (bytes, _s.ParkedTexels.Count);
-    }
+    internal static (long Bytes, int Names) ParkedForCheck() => RustHost.P19TexVkKeptSums();
 
     private static void Attach(VkBackend? vk)
     {
@@ -199,10 +189,8 @@ internal static class VkTextures
         if (img.IsNull && vk.LastRefusalWasRoom)
         {
             TexRegistry.RefusedForRoom(bytes);
-            t.ParkedTexels[gl] = new byte[mips][];
-            t.ParkedLabels[gl] = label;
             RustVkTexEntryMetaPod meta = MakeMeta(gl, 0, 0, samplerId.Value, bytes, long.MinValue, vk.Frame + VkBackend.MoveBackPeriod, f, w, h, mips, grey, in s);
-            RustHost.P19TexVkPark(in meta, countRefusal: true);
+            RustHost.P19TexVkPark(in meta, countRefusal: true, label);
             if (t.Named.Add(label))
                 vk.Log.Always($"VkTextures: {WaitsForRoomTag}: {label} needs {bytes / (1024.0 * 1024.0):0.#} MiB of device memory and none is free "
                                     + "-- it draws as the stand-in until there is room");
@@ -230,10 +218,8 @@ internal static class VkTextures
         if (img.IsNull && vk.LastRefusalWasRoom)
         {
             TexRegistry.RefusedForRoom(bytes);
-            t.ParkedTexels[gl] = new byte[mips][];
-            t.ParkedLabels[gl] = label;
             RustVkTexEntryMetaPod meta = MakeMeta(gl, 0, 0, samplerId.Value, bytes, long.MinValue, vk.Frame + VkBackend.MoveBackPeriod, f, w, h, mips, grey, in s);
-            RustHost.P19TexVkPark(in meta, countRefusal: true);
+            RustHost.P19TexVkPark(in meta, countRefusal: true, label);
             parked = true;
             if (t.Named.Add(label))
                 vk.Log.Always($"VkTextures: {WaitsForRoomTag}: {label} needs {bytes / (1024.0 * 1024.0):0.#} MiB of device memory and none is free "
@@ -261,12 +247,7 @@ internal static class VkTextures
     {
         if (!RustHost.P19TexVkGetMeta(gl, out RustVkTexEntryMetaPod m) || (uint)level >= (uint)m.Mips) return false;
         if (m.ImageId != 0) return vk.Upload(new ImageId(m.ImageId), level, 0, bytes);
-        if (_s.ParkedTexels.TryGetValue(gl, out byte[]?[]? texels) && (uint)level < (uint)texels.Length)
-        {
-            texels[level] = bytes.ToArray();
-            return true;
-        }
-        return false;
+        return RustHost.P19TexVkKeepLevel(gl, level, bytes);
     }
 
     /// <summary>Fill <paramref name="gl"/>'s levels below the first from it, now or once it has room.</summary>
@@ -328,7 +309,6 @@ internal static class VkTextures
         if (rb.IsNull) return false;
         var cl = new CommandList("evict textures", 1 << 12, vk.Log);
         t.Pieces.Clear();
-        t.EvictTexels.Clear();
         int freed = 0;
         long used = 0;
         bool ok = true;
@@ -336,15 +316,14 @@ internal static class VkTextures
         {
             RustVkEvictCandidatePod c = t.EvictBuf[i];
             ImageDesc d = DescOf(FromVkFmt(c.Fmt), c.W, c.H, c.Mips, c.Grey != 0, "");
-            var texels = new byte[c.Mips][];
-            t.EvictTexels.Add(texels);
             for (int l = 0; ok && l < c.Mips; l++)
             {
                 long level = VkBackend.LevelBytes(d, l);
                 int rows = BlockRows(d, l), w = Math.Max(1, c.W >> l), h = Math.Max(1, c.H >> l);
                 int tall = d.Fmt.IsCompressed() ? 4 : 1;
                 long pitch = level / rows;
-                texels[l] = new byte[level];
+                nint texels = RustHost.P19TexVkEvictLevel(c.Gl, c.Mips, l, level);
+                if (texels == 0) { ok = false; break; }
                 for (int y = 0; y < rows;)
                 {
                     int take = VkBackend.ReadbackRows(pitch, rows - y, room - used);
@@ -357,7 +336,7 @@ internal static class VkTextures
                     }
                     cl.CopyImageToBuffer(new CopyToBufferCmd(new ImageId(c.ImageId), new ImageRegion(l, 0, y * tall, 0),
                                                              w, Math.Min(take * tall, h - y * tall), rb, used));
-                    t.Pieces.Add(new EvictPiece(texels[l], y * pitch, used, (int)(take * pitch)));
+                    t.Pieces.Add(new EvictPiece(texels, y * pitch, used, (int)(take * pitch)));
                     used += Aligned(take * pitch);
                     y += take;
                 }
@@ -366,8 +345,7 @@ internal static class VkTextures
         if (ok) Land(t, vk, cl, rb, n, ref freed);
         if (!spare) vk.Destroy(rb);
         t.Pieces.Clear();
-        t.EvictTexels.Clear();
-        if (freed > 0) RustHost.P19TexVkCommitEvict(t.EvictGls.AsSpan(0, freed), vk.Frame);
+        RustHost.P19TexVkCommitEvict(t.EvictGls.AsSpan(0, freed), vk.Frame);
         return freed > 0;
     }
 
@@ -385,15 +363,13 @@ internal static class VkTextures
             ref readonly RustVkEvictCandidatePod c = ref t.EvictBuf[freed];
             t.EvictGls[freed] = c.Gl;
             vk.DestroyNow(new ImageId(c.ImageId), new BindlessHandle(c.Handle));
-            t.ParkedTexels[c.Gl] = t.EvictTexels[freed];
-            t.ParkedLabels[c.Gl] = $"owned {c.Gl}";
         }
         return true;
     }
 
     /// <summary>One landed piece out of the readback into its level.</summary>
     private static bool Read(VkTexState t, VkBackend vk, BufferId rb, in EvictPiece p)
-        => !t.ReadsFail && vk.ReadMapped(rb, p.From, p.Level.AsSpan((int)p.At, p.Bytes));
+        => !t.ReadsFail && vk.ReadMapped(rb, p.From, Native.Room(p.Level + (nint)p.At, p.Bytes));
 
     /// <summary>Rows of texels level <paramref name="level"/> of <paramref name="d"/> holds, or of blocks for a compressed one.</summary>
     private static int BlockRows(in ImageDesc d, int level)
@@ -424,14 +400,13 @@ internal static class VkTextures
         for (int i = 0; i < dueN; i++)
         {
             ref readonly RustVkTexEntryMetaPod m = ref t.RestoreBuf[i];
-            if (!t.ParkedTexels.TryGetValue(m.Gl, out byte[]?[]? texels) || texels == null)
+            if (RustHost.P19TexVkKeptLabel(m.Gl) is not string label)
             {
                 RustHost.P19TexVkDeferRestore(m.Gl, frame + VkBackend.MoveBackPeriod);
                 continue;
             }
-            string label = t.ParkedLabels.TryGetValue(m.Gl, out string? lbl) ? lbl : $"owned {m.Gl}";
             ImageId img = vk.CreateImage(DescOf(FromVkFmt(m.Fmt), m.W, m.H, m.Mips, m.Grey != 0, label));
-            if (img.IsNull || !UploadAll(vk, img, texels))
+            if (img.IsNull || !UploadAll(vk, img, m.Gl, m.Mips))
             {
                 if (!img.IsNull) vk.Destroy(img);
                 RustHost.P19TexVkDeferRestore(m.Gl, frame + VkBackend.MoveBackPeriod);
@@ -440,17 +415,18 @@ internal static class VkTextures
             BindlessHandle handle = vk.Bindless(img, new SamplerId(m.SamplerId));
             RustHost.P19TexVkCommitRestore(m.Gl, img.Value, (uint)handle.Value, frame);
             if (m.GenMips != 0) vk.GenerateMips(img);
-            t.ParkedTexels.Remove(m.Gl);
-            t.ParkedLabels.Remove(m.Gl);
             seated = true;
         }
         if (seated) AlloyRenderer.InvalidateRecords(RecordWhole.Handles);
     }
 
-    private static bool UploadAll(VkBackend vk, ImageId img, byte[]?[] texels)
+    private static bool UploadAll(VkBackend vk, ImageId img, uint gl, int mips)
     {
-        for (int l = 0; l < texels.Length; l++)
-            if (texels[l] is byte[] b && !vk.Upload(img, l, 0, b)) return false;
+        for (int l = 0; l < mips; l++)
+        {
+            ReadOnlySpan<byte> texels = RustHost.P19TexVkKeptLevel(gl, l);
+            if (!texels.IsEmpty && !vk.Upload(img, l, 0, texels)) return false;
+        }
         return true;
     }
 
@@ -472,8 +448,6 @@ internal static class VkTextures
             t.Dev.Unbind(handle);
             return false;
         }
-        t.ParkedTexels.Remove(gl);
-        t.ParkedLabels.Remove(gl);
         if (oldHandle != 0) t.Dev.Unbind(new BindlessHandle(oldHandle));
         if (oldImg != 0) t.Dev.Destroy(new ImageId(oldImg));
         return true;
@@ -594,8 +568,6 @@ internal static class VkTextures
         VkTexState s = _s;
         if (s.Dev == null) return;
         if (!RustHost.P19TexVkForget(gl, out uint unbindHandle, out uint destroyImg)) return;
-        s.ParkedTexels.Remove(gl);
-        s.ParkedLabels.Remove(gl);
         if (unbindHandle != 0) s.Dev.Unbind(new BindlessHandle(unbindHandle));
         if (destroyImg != 0) s.Dev.Destroy(new ImageId(destroyImg));
     }
