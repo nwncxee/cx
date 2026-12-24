@@ -41,7 +41,7 @@ model release    ModelCache.Release -> DelRef -> Trim -> ModelCache.Evict
                      -> MeshArena.Release queues; the free lands in MeshArena.Pump
 texture release  the same eviction, one hop further: DrawRecipe.Forget -> TexRegistry.Release
                      -> the slot goes idle on the LRU -> TexRegistry.Tick's EvictPastBudget -> Retire
-                     -> the name goes to _graveyard -> TexRegistry.Drain zeroes its bindless handle,
+                     -> the name goes to the slots' graves -> TexRegistry.Drain zeroes its bindless handle,
                        then VkTextures.Forget -> VkBackend.Destroy, deferred past the frames in flight
 world edge       AlloyRenderer.EndFrame: module unload / part table wiped / the render device gone
                      -> AlloyRenderer.RevokeAll -> PassRegistry.Global.Revoke()
@@ -55,7 +55,7 @@ context loss     AlloyRenderer.EndFrame -> PassRegistry.Global.ContextLost()
 **The fourth edge the ADR folds into "model release" is really its own.** A texture does not die when a model
 does; it dies six hops later, two of them on a different thread, and only if the byte budget says so. The
 chain is `ModelCache.Evicting` → `DrawRecipe.Forget` (`Db/DrawRecipe.cs`) → `TexRegistry.Release` →
-idle LRU → `TexRegistry.Tick`'s `EvictPastBudget` → `Retire` → `_graveyard` →
+idle LRU → `TexRegistry.Tick`'s `EvictPastBudget` → `Retire` → the graves (Rust's `tex_slots`) →
 `TexRegistry.Drain` → `VkTextures.Forget`. Any reader who expects a texture to go with
 its model will look in the wrong place; and the first hop of that chain is **not wired** (see the gaps).
 
@@ -72,7 +72,7 @@ then the recipe trim to a quarter of the table) and `PartTreeLive.Revoke`.
 `DbId` is a 20-bit index plus a 12-bit generation, 0 = null (`Db/SceneDb.cs`, `DbId`). `DbTable.Free` bumps
 the generation **at the free**, never at reuse, so every outstanding handle to that slot is dead the moment it
 happens; `DbTable.Valid` is the one test, and it also checks the `1u << 31` allocated bit that `Alloc` sets.
-Generations do not start over: a slot freed under its last one, 4095, is retired (`DbTable.Retired`, on `/alloy`).
+Generations do not start over: a slot freed under its last one, 4095, is retired (`DbTable.Retired`, on `/alloy`; texture slots alike).
 The words themselves are Rust's (`rust/cx_core/src/alloy/db/record_table.rs`) and C# reads them in place.
 That is the whole of ADR 0028's claim that "no table keyed on a `DbId` needs a death notice to stay correct",
 and it holds: `SceneDb.SceneHighlights`, `SceneObjects`, `TileObj`, `LitObj`, `ObjAttachTo`, `CamObj` and the
@@ -85,7 +85,7 @@ allocator with no generation beside them:
 | Table | Key | Guard that exists | What is left |
 |---|---|---|---|
 | `AlloyRenderer._oDbPart` ↔ `SceneDb.PartSlot` (the ownership table) | part index both ways | `DbSeat` is idempotent on `_oDbPart[held] == part`; `DbRelease` refuses unless `_oDbPart[i] == part` | told at the destroy edge, so closed |
-| `TexRegistry._depPart` (the dependents list) | bare `int part` | `MarkDependents` tests `part < MaxParts && Parts.LiveAt(part)` | a recycled index gets a spurious `Dirty.Texture` — one extra restage, benign |
+| the texture slots' waiting parts (`tex_slots/deps.rs`) | bare part number | `mark_part` tests that the part is live | a recycled index gets a spurious `Dirty.Texture` — one extra restage, benign |
 | `DbInputs._lightPart` / `_emitPart` | bare `int part` | `Light`/`Emitter` test `Parts.LiveAt(p)`; `PartDestroyed` is called from both folds | told, so closed (R1-11 fixed exactly this: "a reused part index revived a dead light") |
 | `PltColors._words` | ownership-slot number | `Stage` validates the **object** handle and `Clear`s the slot on a dead one | the flag word persists on a slot until something restages or clears it |
 | `MeshArena._ranges` range ids | recycled slot number, no generation | `Alive(r)` tests `Live`; `DrainFrees` only unmaps `_byContent` "when the key still names THIS range" | the holders (`SceneDb.PartMesh`, `DrawRecipe._range`) release before the free, so closed — but this is the recycled-address shape with no fingerprint |
@@ -110,8 +110,9 @@ this section is its checklist. The handlers as written:
 
 - `MeshArena.ContextLost` marks every section non-resident and zeroes the uploaded counts, destroys nothing,
   and **keeps both CPU mirrors** so a rebuilt device would re-upload from them rather than from engine memory.
-- `TexRegistry.ContextLost` clears `_graveyard` without issuing the destroys, forgets every name and handle,
-  and retires the unreferenced slots (`Db/TexRegistry.Load.cs`).
+- `TexRegistry.ContextLost` clears the graves without issuing the destroys, forgets every name and handle,
+  retires the unreferenced slots and drops everything that was queued: each held slot is queued again (`TexSlots::context_lost`,
+  `TexWork::device_lost`).
 - `PltPalettes.ContextLost` is `_tex = 0; _dirty = true` — correct for a dead context, and the reason
   `AurClearPalette` orphaning a live texture through it is a bug rather than a policy (see the gaps).
 - `DbFeed.ContextLost` resets `DbGrid` and `DbInputs` and re-marks every live part `Dirty.Created` so the next
@@ -138,7 +139,7 @@ coverage layer, the froxel grids, the weather ESM pair, the present image, the m
 Two holds sit above it, both because a bindless HANDLE outlives the image it names.
 `OwnedTextures.Retire` keeps a retired name for three drains (`DeferFrames`), because a driver that resolves
 bindless descriptors at batch completion (zink) faults on an image destroyed before then, and the handle drop
-goes with it. `TexRegistry`'s `_graveyard` is the same shape one layer up: `Drain` zeroes the dying handles
+goes with it. The texture slots' graves are the same shape one layer up: `Drain` zeroes the dying handles
 first, then hands each name to `VkTextures.Forget` and the backend's own deferral holds the image.
 
 Two things stay immediate, each for a reason:
@@ -288,10 +289,10 @@ GUI content programs: `GuiPassVk`'s `Content` table keeps one program id per pai
 
 | Resource | Created by | Killed by | Context loss |
 |---|---|---|---|
-| Texture registry slots (16384, SoA, open-address `_hash`) | `TexRegistry.Alloc` from `Acquire` or `Swap`. The key is **(lower-cased resref, atlas cell)** and nothing else — not the kind (asking for the same file as `Auto` and as `Plt` used to make two slots and two uploads) and **not the PLT scheme**, which lives per object and is resolved in the shader | `TexRegistry.Retire`, from exactly these places: `Release` dropping the last reference on a *failed* or detached slot, `Fail` on a slot released while it loaded, `Forget` for an unreferenced slot, `EvictPastBudget` off the idle LRU head, `RefusedForRoom` off the same head when the device refuses a texture for room, `Alloc` off the same head when every slot is taken, `ModuleEdge` for every idle slot (it detaches the held ones), `ApplyResets` for an unreferenced slot whose name a server's texture override reset (a held one reloads in place, under the same `TexId`), and `ContextLost` for an unreferenced slot. No object, scene, model or area edge touches it -- the `texreg` pass is registered with no `Revoke` on purpose | `TexRegistry.ContextLost` |
-| The registry's Vulkan images and bindless indices | `TexRegistry.Upload` mints a Vulkan-only name and `MirrorJob` makes its image (one image for the chain, one level at a time) from `Finish` from `Drain`; `MintHandle` wraps the name as the record tables' handle | the name goes to `_graveyard` from `Retire`, from `Land`'s second-upload case, and from `Tick`'s stale-landing case; `VkTextures.Forget` happens in `Drain`'s first loop. The handle goes in `DropHandle` | names and handles forgotten, graveyard cleared, nothing deleted |
-| The decode worker, its queues and job buffers | `TexRegistry.StartWorker` (one `cx-tex` background thread, lazily on the first `Offer`); `Job.Data` from `PltImage.Decode` / `RasterReader.PrepareTga` / `DdsReader.Prepare` | `Recycle` frees `Job.Data` with the right allocator per kind; `Drain` uses `try { Finish } finally { Recycle }` so an upload throw cannot leak the decode buffer. `Finish` and the game thread check the slot generation and image revision before publishing an upload. A texture reset advances the image revision while materials keep their slot references | the queues are left; nothing draws |
-| The dependents list (`_depPart`/`_depNext`, 65536 edges) | `TexRegistry.AddDependent`, from `DbStageHandles`, and only while the slot is `Loading` — that is what bounds it | `MarkDependents(i)` once per slot at arrival or failure; `FreeDeps(i)` at `Retire`. Overflow is counted and said once: the part keeps the white stand-in until something else dirties it | — |
+| Texture registry slots (16384, SoA, open-address hash; Rust's `TexSlots` in `rust/cx_core/src/graphics/tex_slots/`, whose columns C# reads in place) | `TexRegistry.Alloc` from `Acquire` or `Swap`. The key is **(lower-cased resref, atlas cell)** and nothing else — not the kind (asking for the same file as `Auto` and as `Plt` used to make two slots and two uploads) and **not the PLT scheme**, which lives per object and is resolved in the shader | `TexRegistry.Retire`, from exactly these places: `Release` dropping the last reference on a *failed* or detached slot, `Fail` on a slot released while it loaded, `Forget` for an unreferenced slot, `EvictPastBudget` off the idle LRU head, `RefusedForRoom` off the same head when the device refuses a texture for room, `Alloc` off the same head when every slot is taken, `ModuleEdge` for every idle slot (it detaches the held ones), `ApplyResets` for an unreferenced slot whose name a server's texture override reset (a held one reloads in place, under the same `TexId`), and `ContextLost` for an unreferenced slot. No object, scene, model or area edge touches it -- the `texreg` pass is registered with no `Revoke` on purpose | `TexRegistry.ContextLost` |
+| The registry's Vulkan images and bindless indices | `TexRegistry.Upload` mints a Vulkan-only name and `MirrorJob` makes its image (one image for the chain, one level at a time) from `Finish` from `Drain`; `MintHandle` wraps the name as the record tables' handle | the name goes to the graves from a retire, from a second upload of a slot, and from a result that came too late; `VkTextures.Forget` happens in `Drain`'s first loop. The handle goes with it, or at the last release | names and handles forgotten, graves cleared, nothing deleted |
+| The decode worker, its queues and job buffers | `TexRegistry.StartWorker` (one `cx-tex` background thread, lazily on the first `Offer`); `Job.Data` from `PltImage.Decode` / `RasterReader.PrepareTga` / `DdsReader.Prepare` | `Recycle` frees `Job.Data` with the right allocator per kind; `Drain` uses `try { Finish } finally { Recycle }` so an upload throw cannot leak the decode buffer. `Finish` and the game thread check the slot generation and image revision before publishing an upload. A texture reset advances the image revision while materials keep their slot references. The queues are Rust's (`TexWork`), the jobs C#'s | every queue is dropped, and a job in a worker's hands when it comes back |
+| The parts that wait for a texture (`tex_slots/deps.rs`, 65536 edges) | `TexRegistry.AddDependent`, from `DbStageHandles`, and only while the slot is `Loading` — that is what bounds it | told once per slot at arrival, failure or reset; let go of when the slot is retired. Overflow is counted and said once: the part keeps the white stand-in until something else dirties it | — |
 | The PLT master palette (1.75 MiB CPU) and its RGBA8 texture | `PltPalettes.SetPalette` → `ReadTga` → `Compose` fills the CPU side on the game thread; `PltPalettes.Create` makes the texture in the frame's deferred work | `Create` itself destroys the old image before making the new one. That is the only destroy | `PltPalettes.ContextLost` zeroes `_tex` and sets `_dirty`, deletes nothing |
 | Per-object PLT rows (`SceneDb.ObjPltRow`, 10 `ushort` per object) | `PltColors.SetRow` / `SetRows`, each marking `Dirty.Material` | **nothing** — see the gaps | — |
 | The PLT row GPU block (`PltColors._words` + SSBO at `SsboSlots.Plt`) | `PltColors.Stage(slot, obj)` from `StageDbPart`; the SSBO on first `Upload` | `Clear(slot)` for a record whose diffuse stops being a PLT; `Stage` validates the object handle and `Clear`s on a dead one, counting `_badObj` | `PltColors.ContextLost` drops the SSBO; the CPU words survive and go up whole |
