@@ -343,17 +343,18 @@ public static unsafe partial class MeshArena
     /// <paramref name="lod"/>, falling back to the finest level that exists. False means the range is gone,
     /// empty, or its section has not been uploaded to the device yet.</summary>
     internal static bool Draw(int range, int lod, out int baseVertex, out nint off, out int count, out int level)
-    {
-        // a range keeps its format for as long as it is there
-        if (Resident(FormatOf(range))) return Runs(range, lod, out baseVertex, out off, out count, out level);
-        baseVertex = 0; off = 0; count = 0; level = 0;
-        return false;
-    }
+        => Pick(range, lod, true, out baseVertex, out off, out count, out level);
 
     /// <summary>The index runs alone, for a caller that has already bound its buffers. Same LOD fallback as
     /// <see cref="Draw"/>, and the same lock-free read.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool Runs(int range, int lod, out int baseVertex, out nint off, out int count, out int level)
+        => Pick(range, lod, false, out baseVertex, out off, out count, out level);
+
+    /// <summary>One read of the row for both. <paramref name="resident"/> is a constant at each call, so
+    /// <see cref="Runs"/> pays nothing for it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool Pick(int range, int lod, bool resident, out int baseVertex, out nint off, out int count, out int level)
     {
         Row* r = RowOf(range);
         while (true)
@@ -362,18 +363,20 @@ public static unsafe partial class MeshArena
             if (r->Hot.Id == (uint)range)
             {
                 int at = r->Hot.Base, first = r->Hot.First0, n = r->Hot.Cnt0, k = 0;
+                Fmt fmt = r->Hot.Format;
                 if (lod >= 2 && r->Hot.Cnt2 > 0 && r->Hot.Gain2 == 0) { first = r->Hot.First2; n = r->Hot.Cnt2; k = 2; }
                 else if (lod >= 1 && r->Hot.Cnt1 > 0 && r->Hot.Gain1 == 0) { first = r->Hot.First1; n = r->Hot.Cnt1; k = 1; }
                 if (Whole(r, seq))
                 {
+                    if (resident && !Resident(fmt)) break;
                     baseVertex = at; off = (nint)first * 2; count = n; level = k;
                     return n > 0;
                 }
             }
-            if (!Gone(range)) continue;
-            baseVertex = 0; off = 0; count = 0; level = 0;
-            return false;
+            if (Gone(range)) break;
         }
+        baseVertex = 0; off = 0; count = 0; level = 0;
+        return false;
     }
 
     /// <summary>The range's two GENERATED runs, raw and with no fallback: byte offset and count at level 1
