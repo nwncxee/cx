@@ -180,6 +180,17 @@ public static partial class ModelCache
         check.Expect(!Holds(held), "a model held across the edge was not evicted at its last release");
         if (again != null) Release(again);
 
+        // ---- a source change tells the holders of every model, found by a lookup or not ----
+        ModelDef found = Acquire("held")!;
+        ModuleEdge();
+        Acquire("idle");
+        List<string> told = [];
+        Action<ModelDef>? hadTold = Evicting;
+        Evicting = m => told.Add(m.Name);
+        Clear();
+        Evicting = hadTold;
+        check.Expect(string.Join(" ", told) == "idle held" && !Holds(found), $"a source change told the holders of [{string.Join(" ", told)}], not of idle and held");
+
         // ---- the supermodel chain ----
         Clear(); ResetCounters();
         fx = new Fixture();

@@ -54,9 +54,7 @@ public static partial class ModelCache
     /// <summary>Every model the cache holds, those a lookup finds first and in their order: references, depth, supermodel.</summary>
     internal static List<(ModelDef Model, bool Found, int Refs, int Depth)> HeldForCheck()
     {
-        List<ModelDef> found = [.. Residents()];
-        IEnumerable<ModelDef> gone = Enumerable.Range(0, cxrs_models_slots(Store)).Select(i => cxrs_models_in_slot(Store, i)).Where(id => !id.IsNone).Select(Model).Where(m => !found.Contains(m));
-        return [.. found.Select(m => (m, true, RefsOf(m), DepthOf(m))), .. gone.Select(m => (m, false, RefsOf(m), DepthOf(m)))];
+        return [.. Residents().Select(m => (m, true, RefsOf(m), DepthOf(m))), .. Detached().Select(m => (m, false, RefsOf(m), DepthOf(m)))];
     }
 
     /// <summary>The cache's sums and counters, but for the time spent waiting.</summary>

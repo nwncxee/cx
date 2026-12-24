@@ -111,7 +111,8 @@ public static unsafe partial class ModelCache
     /// <see cref="Evicting"/> still fires.</summary>
     public static void Clear()
     {
-        ModelDef[] defs = Residents();
+        // Those a reload or a module edge left to their holders go last
+        ModelDef[] defs = [.. Detached(), .. Residents()];
         cxrs_models_clear(Store);
         Array.Clear(_store.Models);
         for (int i = defs.Length - 1; i >= 0; i--) Left(defs[i]);
@@ -251,6 +252,18 @@ public static unsafe partial class ModelCache
     {
         var all = new ModelDef[Resident];
         for (int i = 0; i < all.Length; i++) all[i] = Nth(i);
+        return all;
+    }
+
+    /// <summary>Models that no lookup finds any more and somebody still holds.</summary>
+    private static List<ModelDef> Detached()
+    {
+        var all = new List<ModelDef>();
+        for (int i = 0; i < cxrs_models_slots(Store); i++)
+        {
+            ModelId id = cxrs_models_in_slot(Store, i);
+            if (!id.IsNone && Find(Model(id).Name) != id) all.Add(Model(id));
+        }
         return all;
     }
 

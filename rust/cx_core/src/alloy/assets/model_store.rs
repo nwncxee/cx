@@ -358,7 +358,6 @@ impl ModelStore {
             self.supers.resize(slot + 1, ModelId::NONE);
         }
         self.ids[slot] = filed.id;
-        self.supers[slot] = ModelId::NONE;
         filed.filing = Filing::Filed;
         filed
     }
@@ -456,8 +455,8 @@ impl ModelStore {
 
     /// Everything goes at once, references and all; every id is dead.
     pub fn clear(&mut self) {
-        self.counts.evicted += self.table.sorted.len() as i64;
         for id in self.ids.drain(..).filter(|id| !id.is_none()) {
+            self.counts.evicted += 1;
             self.places.give_back(id);
         }
         self.supers.clear();

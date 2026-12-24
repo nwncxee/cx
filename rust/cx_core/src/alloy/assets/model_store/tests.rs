@@ -45,7 +45,9 @@ fn a_model_that_was_detached_goes_with_its_last_holder() {
     let id = hold(&mut s, "a");
     assert_eq!(s.reload(b"a"), Some(ModelId::NONE));
     assert!(s.find(b"a").is_none() && s.holds(id));
+    assert_eq!((s.ask(b"a"), s.counts().hits, s.counts().misses), (None, 0, 1));
     let next = hold(&mut s, "a");
+    assert_eq!((s.ask(b"a").map(|h| h.id), s.counts().hits, s.counts().misses), (Some(next), 1, 1));
     assert_eq!(s.release(id, NO_BUDGET), Released { victim: id, gave: Gave::Back });
     s.evict(id);
     assert_eq!((s.holds(id), s.find(b"a")), (false, next));

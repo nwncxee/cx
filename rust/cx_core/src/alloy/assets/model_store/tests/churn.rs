@@ -69,8 +69,6 @@ struct Churn {
     frame: i64,
     budget: i64,
     filed: i64,
-    /// Models that were out of the index at a clear, which counts no eviction for them.
-    uncounted: i64,
 }
 
 fn text(name: usize) -> [u8; 3] {
@@ -357,7 +355,6 @@ impl Churn {
     }
 
     fn clear(&mut self) {
-        self.uncounted += self.models.values().filter(|m| !m.found).count() as i64;
         self.s.clear();
         self.dead.extend(self.models.keys());
         while self.dead.len() > 32 {
@@ -466,7 +463,6 @@ fn a_million_requests_leave_nothing_behind() {
         frame: 0,
         budget: 500,
         filed: 0,
-        uncounted: 0,
     };
     for i in 0..STEPS {
         c.step();
@@ -491,7 +487,7 @@ fn a_million_requests_leave_nothing_behind() {
     c.module_edge();
     c.audit();
     assert_eq!((c.models.len(), c.s.bytes(), c.s.unasked(), c.s.refusals(), c.j.seats(), c.j.finished()), (0, 0, 0, 0, 0, 0));
-    assert_eq!(c.s.counts().evicted + c.uncounted, c.filed);
+    assert_eq!(c.s.counts().evicted, c.filed);
     if !cfg!(miri) {
         assert!(c.s.counts().worn > 100, "no place wore out: {:?}", c.s.counts());
     }
