@@ -30,6 +30,7 @@ use cx_vk::types::{
 };
 
 pub mod jobs;
+pub mod palette;
 #[cfg(test)]
 mod tests;
 

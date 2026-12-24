@@ -4,6 +4,7 @@
 //! when it does; a callback answers, it never throws.
 
 use cx_alloy::tex_device::jobs::{self, Job, Went};
+use cx_alloy::tex_device::palette::{self, PaletteCopy, PaletteTable};
 use cx_alloy::tex_device::{self as tex, Ask, Gone, Host, Made, TexDevice};
 use cx_vk::Device;
 use cx_vk::error::{Outcome, Refusal};
@@ -487,6 +488,62 @@ pub unsafe extern "C" fn cxrs_tex_device_poll(on: *const OnDevice, done: *mut u3
     }
 }
 
+/// The master palette, at one address for good.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tex_palette_table() -> *const PaletteTable {
+    palette::at()
+}
+
+/// A palette file's texels into `slot`.
+///
+/// # Safety
+/// `rgba` readable for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tex_palette_fill(slot: i32, rgba: *const u8, len: usize, w: i32, h: i32) {
+    // SAFETY: the caller's.
+    if let Some(rgba) = unsafe { bytes_in(rgba, len) } {
+        palette::fill(slot, rgba, w, h);
+    }
+}
+
+/// The palette is to be sent as it is now: 0 when no slot was ever filled.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tex_palette_make() -> u8 {
+    palette::make().into()
+}
+
+/// The device is gone, and the palette's name with it.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tex_palette_lost() {
+    palette::lost();
+}
+
+/// Brings `copy` up to the palette, or to `rgba` as send `sends` when there is one (a check's own).
+///
+/// # Safety
+/// `on` as [`OnDevice::with`]; `copy` one copy; `label` readable for `label_len` bytes of UTF-8, and `rgba` for `len` or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tex_palette_send(
+    on: *const OnDevice,
+    copy: *mut PaletteCopy,
+    label: *const u8,
+    label_len: usize,
+    rgba: *const u8,
+    len: usize,
+    sends: i64,
+) {
+    // SAFETY: the caller's.
+    unsafe {
+        let Some(copy) = copy.as_mut() else { return };
+        let label = bytes_in(label, label_len).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or_default();
+        let own = if rgba.is_null() { None } else { bytes_in(rgba, len) };
+        OnDevice::with(on, |d, h| match own {
+            Some(rgba) => palette::send_bytes(d, h, copy, label, rgba, sends),
+            None => palette::send(d, h, copy, label),
+        });
+    }
+}
+
 /// A check's hold on the size of an eviction's readback.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_tex_device_cap_readback(most: i64) {
@@ -500,7 +557,7 @@ pub extern "C" fn cxrs_tex_device_fail_reads(fail: u8) {
 }
 
 /// The byte size of a mirrored struct: 0 [`OnDevice`], 1 [`AskView`], 2 [`Made`], 3 [`HostCalls`], 4 [`LentCalls`],
-/// 5 [`JobView`]; 0 for another.
+/// 5 [`JobView`], 6 [`PaletteTable`], 7 [`PaletteCopy`]; 0 for another.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_tex_device_abi_size(which: u32) -> usize {
     match which {
@@ -510,6 +567,8 @@ pub extern "C" fn cxrs_tex_device_abi_size(which: u32) -> usize {
         3 => size_of::<HostCalls>(),
         4 => size_of::<LentCalls>(),
         5 => size_of::<JobView>(),
+        6 => size_of::<PaletteTable>(),
+        7 => size_of::<PaletteCopy>(),
         _ => 0,
     }
 }

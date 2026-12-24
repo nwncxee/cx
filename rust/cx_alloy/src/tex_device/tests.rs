@@ -561,6 +561,58 @@ fn a_cell_and_a_narrow_texel_are_packed_first() {
 }
 
 #[test]
+fn the_palette_reaches_each_copy_and_a_refused_one_later() {
+    use super::palette::{self, PaletteCopy};
+    use cx_core::alloy::assets::tables::{PLT_MASTER_BYTES, PLT_ROW_BYTES, PLT_ROWS_PER_SLOT};
+    let dev = Fake::new(13, i64::MAX);
+    // SAFETY: only this test uses the table, on one thread.
+    let t = || unsafe { &*palette::at() };
+    let sent = |c: &PaletteCopy| dev.c.borrow().images[&c.image.0].levels[0].clone();
+    on(&dev, || {
+        let fresh = PaletteCopy { image: ImageId(0), sends: -1, refused: -1, retry_at: 0 };
+        let mut copy = fresh;
+        assert!(!palette::make(), "nothing is loaded");
+        palette::send(&dev, &Shim, &mut copy, "p");
+        assert_eq!((copy, t().name, t().sends), (fresh, 0, 0));
+
+        let file: Vec<u8> = [[9u8, 9, 9, 255], [7, 7, 7, 128]].iter().flat_map(|p| p.repeat(256)).collect();
+        palette::fill(2, &file, 256, 2);
+        palette::fill(2, &file, 256, 2);
+        palette::fill(7, &file, 256, 2);
+        assert_eq!((t().loaded, t().loads, t().set), (1, 2, [0, 0, 1, 0, 0, 0, 0]));
+        let row = 2 * PLT_ROWS_PER_SLOT;
+        assert_eq!((t().graded[row], t().graded[row + 1], &t().master[row * PLT_ROW_BYTES..][..4]), (1, 0, &[7, 7, 7, 128][..]));
+
+        assert!(palette::make() && palette::make());
+        assert_eq!((t().sends, t().name != 0), (1, true));
+        dev.c.borrow_mut().refuse_upload = 1;
+        palette::send(&dev, &Shim, &mut copy, "p");
+        let retry_at = dev.frame() + MOVE_BACK_PERIOD;
+        assert_eq!((copy.sends, copy.refused, copy.retry_at), (-1, 1, retry_at));
+        palette::send(&dev, &Shim, &mut copy, "p");
+        assert_eq!(copy.sends, -1, "not again at once");
+        palette::fill(3, &file, 256, 2);
+        assert!(palette::make());
+        palette::send(&dev, &Shim, &mut copy, "p");
+        assert_eq!((copy.sends, sent(&copy) == t().master), (2, true), "a newer one waits for nothing");
+        assert_eq!((sent(&copy).len(), dev.c.borrow().images.len()), (PLT_MASTER_BYTES, 1));
+        palette::fill(3, &file, 256, 1);
+        assert!(palette::make());
+        dev.c.borrow_mut().refuse_upload = 1;
+        palette::send(&dev, &Shim, &mut copy, "p");
+        assert_eq!((copy.sends, copy.refused), (2, 3));
+        dev.c.borrow_mut().frame += MOVE_BACK_PERIOD;
+        palette::send(&dev, &Shim, &mut copy, "p");
+        assert_eq!((copy.sends, sent(&copy) == t().master), (3, true), "a refused one is asked again");
+
+        let was = t().name;
+        palette::lost();
+        assert_eq!(t().name, 0);
+        assert!(palette::make() && t().name != was && t().sends == 4);
+    });
+}
+
+#[test]
 fn a_sampler_is_kept_in_the_tables_words() {
     let clamp = SamplerDescFfi { wrap: 1, mag: 0, mip: 1, aniso: 4.0, ..SMOOTH };
     let p = sampler_pod(&clamp);

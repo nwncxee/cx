@@ -95,6 +95,7 @@ internal static unsafe partial class VkTextures
     [DllImport("cxrs")] private static extern byte cxrs_tex_device_has_staging(OnDevice* on, long bytes);
     [DllImport("cxrs")] private static extern nuint cxrs_tex_device_send(OnDevice* on, uint* refused, nuint cap);
     [DllImport("cxrs")] private static extern nuint cxrs_tex_device_poll(OnDevice* on, uint* done, nuint cap);
+    [DllImport("cxrs")] private static extern void cxrs_tex_palette_send(OnDevice* on, PltPalettes.VkCopy* copy, byte* label, nuint len, byte* rgba, nuint bytes, long sends);
     [DllImport("cxrs")] private static extern void cxrs_tex_device_cap_readback(long most);
     [DllImport("cxrs")] private static extern void cxrs_tex_device_fail_reads(byte fail);
     [DllImport("cxrs")] private static extern nuint cxrs_tex_device_abi_size(uint which);
@@ -364,6 +365,18 @@ internal static unsafe partial class VkTextures
         Rethrow();
     }
 
+    /// <summary>Bring <paramref name="copy"/> up to the master palette, or to <paramref name="rgba"/> when there is one.</summary>
+    internal static void SendPalette(VkBackend vk, ref PltPalettes.VkCopy copy, string label, ReadOnlySpan<byte> rgba, long sends)
+    {
+        OnDevice on = On(vk);
+        long was = copy.Sends;
+        byte[] l = Encoding.UTF8.GetBytes(label);
+        fixed (PltPalettes.VkCopy* c = &copy) fixed (byte* p = l) fixed (byte* px = rgba)
+            cxrs_tex_palette_send(&on, c, p, (nuint)l.Length, px, (nuint)rgba.Length, sends);
+        if (copy.Sends == was) vk.SayRefusals();
+        Rethrow();
+    }
+
     /// <summary>The golden's hold on the readback's size, so the pieces run on a card whose system RAM always has room.</summary>
     internal static void CapReadbackForCheck(long most) => cxrs_tex_device_cap_readback(most);
 
@@ -374,5 +387,6 @@ internal static unsafe partial class VkTextures
     private static bool LayoutsMatch()
         => cxrs_tex_device_abi_size(0) == (nuint)sizeof(OnDevice) && cxrs_tex_device_abi_size(1) == (nuint)sizeof(AskView)
         && cxrs_tex_device_abi_size(2) == (nuint)sizeof(Made) && cxrs_tex_device_abi_size(3) == (nuint)sizeof(HostCalls)
-        && cxrs_tex_device_abi_size(4) == (nuint)sizeof(VkBackend.LentCalls) && cxrs_tex_device_abi_size(5) == (nuint)sizeof(JobView);
+        && cxrs_tex_device_abi_size(4) == (nuint)sizeof(VkBackend.LentCalls) && cxrs_tex_device_abi_size(5) == (nuint)sizeof(JobView)
+        && cxrs_tex_device_abi_size(6) == (nuint)sizeof(PltPalettes.Table) && cxrs_tex_device_abi_size(7) == (nuint)sizeof(PltPalettes.VkCopy);
 }
