@@ -72,6 +72,8 @@ then the recipe trim to a quarter of the table) and `PartTreeLive.Revoke`.
 `DbId` is a 20-bit index plus a 12-bit generation, 0 = null (`Db/SceneDb.cs`, `DbId`). `DbTable.Free` bumps
 the generation **at the free**, never at reuse, so every outstanding handle to that slot is dead the moment it
 happens; `DbTable.Valid` is the one test, and it also checks the `1u << 31` allocated bit that `Alloc` sets.
+Generations do not start over: a slot freed under its last one, 4095, is retired (`DbTable.Retired`, on `/alloy`).
+The words themselves are Rust's (`rust/cx_core/src/alloy/db/record_table.rs`) and C# reads them in place.
 That is the whole of ADR 0028's claim that "no table keyed on a `DbId` needs a death notice to stay correct",
 and it holds: `SceneDb.SceneHighlights`, `SceneObjects`, `TileObj`, `LitObj`, `ObjAttachTo`, `CamObj` and the
 facade columns all store handles, and every reader resolves through `Valid` before it dereferences anything.
@@ -245,8 +247,8 @@ One priority inversion worth knowing about: `MeshArena.Acquire` (from the fold, 
 
 | Resource | Created by | Killed by | Context loss |
 |---|---|---|---|
-| The six `DbTable`s — `Scenes` 256, `Objects` 65536, `Parts` 524288, `Cameras` 512, `Tiles` 16384, `Lights` 16384 (`Db/SceneDb.cs`) | `DbTable.Alloc`, which also marks `Dirty.Created` | `DbTable.Free`, generation++ and `Dirty.Destroyed`. Objects: `ObjectSlots.ReleaseRecord` / `TileBuild.FreeObject` / `TextObjects.Destroy`. Scenes: `DbScene.Destroy`. Cameras: `DbCamera.Destroy`. Tiles: `TileBuild.Drop`. Lights: `TileBuild.FreeLights` | none — CPU only |
-| The dirty lists (`DbTable._dirty`/`_dirtyList`) | `DbTable.Mark`, appended once per slot per frame at the first bit | `DbTable.TakeDirty`, from `RenderSnapshot.Publish` after the fold | none |
+| The six `DbTable`s — `Scenes` 256, `Objects` 65536, `Parts` 524288, `Cameras` 512, `Tiles` 16384, `Lights` 16384 (`Db/DbTable.cs` over Rust's `record_table.rs`) | `DbTable.Alloc`, which also marks `Dirty.Created` | `DbTable.Free`, generation++ and `Dirty.Destroyed`. Objects: `ObjectSlots.ReleaseRecord` / `TileBuild.FreeObject` / `TextObjects.Destroy`. Scenes: `DbScene.Destroy`. Cameras: `DbCamera.Destroy`. Tiles: `TileBuild.Drop`. Lights: `TileBuild.FreeLights` | none — CPU only |
+| The dirty lists (Rust's, read through `DbTable.DirtyIndex`/`DirtyAt`) | `DbTable.Mark`, appended once per slot per frame at the first bit | `DbTable.TakeDirty`, from `RenderSnapshot.Publish` after the fold | none |
 | The ownership table's DB columns `_oDbPart`/`_oDbRecipe` and the back-reference `SceneDb.PartSlot` | `AlloyRenderer.DbSeat` (`Scene/AlloyRenderer.Db.cs`), from `DbFeed.FoldOnePart` on a dirty part | `AlloyRenderer.DbRelease`, from `ObjectDied`, `ReleaseRangeOutside` (a tree change) and the part fold's `Dirty.Destroyed` | the record epoch bump in `AlloyRenderer.ContextLost` |
 | The per-draw records in the Vulkan record and handle blocks (`VkColourState.Records`/`.TexH`) | `AlloyRenderer.DbStage` / `StageDbPart` writes them; `Issue.UploadDraws` hands the moved slots to the Vulkan frame | re-written when the part is marked dirty; the slot is unstamped by `UnstampRecord` at a reseat | the blocks go with the `VkColourState` the next device remakes; `AlloyRenderer.ContextLost` zeroes the GPU capacity `_recCapGpu` **and** bumps the record epoch (#242: the capacity so the next upload reallocates, the epoch so every record is rebuilt rather than assumed still on the GPU) |
 | DB bone slots in the renderer's bone stage | `DbAnim.SkinObject` → `AlloyRenderer.DbAllocBone` (owner `-2`, so the engine path's two reclaimers skip it by construction) | `DbAnim.Unskin` → `DbFreeBone`, from the part going disabled/merged, a refused palette, and `DbAnim.OnRetire` walking the object's range | nothing to undo: the stage `_boneStage` is native and survives the device, and the GPU block is the `VkColourState`'s, which the next colour pass grows and refills from the stage, so the slots stay claimed |
@@ -316,7 +318,7 @@ GUI content programs: `GuiPassVk`'s `Content` table keeps one program id per pai
 These are session-lifetime on purpose. Listed so they are not mistaken for leaks, and so the next person who
 adds one knows the shape:
 
-- **Every `SceneDb` column array**, the `DbTable` free lists, `DbGrid`'s six index arrays, `DbGui`'s four,
+- **Every `SceneDb` column** (plain ones are Rust's memory, `rust/cx_core/src/alloy/db/scene_columns.rs`), the `DbTable` free lists, `DbGrid`'s six index arrays, `DbGui`'s four,
   `DbFeed`'s view/visible/retry/seated arrays, `SceneFeed`'s per-scene stamps. Fixed size, type-init, cleared
   per record by `DbFeed.InitObject` / `DbScene.Create` / `DbCamera.Create` / `PartTree.Clear`.
 - **The two `RenderSnapshot.Frame`s.** Grown once, reused forever; `DbSceneSelfCheck` asserts that a warm
