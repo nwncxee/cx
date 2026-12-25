@@ -45,10 +45,6 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Frames a dangly slot stays a mover after its last measured displacement. Two covers either
     /// order of the Animate hook against the frame edge; the caster pass's own 8-frame hold sits on top.</summary>
     private const int DanglyMoveHold = 2;
-    /// <summary>The enrolment the table currently holds, which each slot's
-    /// <see cref="RouteGate.EnrollGen"/> is stamped from (that field says why tenancy is not the record epoch).
-    /// Starts at 1 so a record never built (stamp 0) disagrees with every real enrolment.</summary>
-    private static int _enrollGen = 1;
     /// <summary>Casters admitted with an unknown (degenerate) sphere this frame -- each is a PERMANENT MOVER
     /// with infinite reach, so a nonzero steady value here means the re-bake predicate is being defeated and
     /// says by how much. Read and cleared by the caster period line.</summary>

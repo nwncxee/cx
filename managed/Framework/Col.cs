@@ -64,6 +64,9 @@ public readonly unsafe struct Lent<T> where T : unmanaged
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public T Or0(int i) => (uint)i < (uint)_n ? _at[i] : default;
 
+    /// <summary>All of it.</summary>
+    public ReadOnlySpan<T> AsSpan() => new(_at, _n);
+
     /// <summary>The <paramref name="count"/> elements from <paramref name="first"/> on, checked as a span's are.</summary>
     public ReadOnlySpan<T> Slice(int first, int count) => new ReadOnlySpan<T>(_at, _n).Slice(first, count);
 }

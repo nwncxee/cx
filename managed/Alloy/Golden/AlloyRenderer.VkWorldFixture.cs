@@ -314,9 +314,9 @@ public sealed unsafe partial class AlloyRenderer
         Matrix4x4 prevVp = Matrix4x4.CreateLookAt(new Vector3(WorldFixtureCameraWas, 0f, 10f), new Vector3(WorldFixtureCameraWas, 0f, 0f),
                                                   Vector3.UnitY) * proj;
         // the sweep takes only the database's slots: the movers read as one for its recording
-        foreach (int m in WorldFixtureMovers) { _oDbPart[WorldFixtureSlot + m] = 0; _oDbRecipe[WorldFixtureSlot + m] = io.Recipe; }
+        foreach (int m in WorldFixtureMovers) SeatTable.NameForCheck(WorldFixtureSlot + m, 0, io.Recipe);
         VkMoverMotion(vk, cl, io.Vel, side, side, &vp, in prevVp, log);
-        foreach (int m in WorldFixtureMovers) { _oDbPart[WorldFixtureSlot + m] = -1; _oDbRecipe[WorldFixtureSlot + m] = -1; }
+        foreach (int m in WorldFixtureMovers) SeatTable.NameForCheck(WorldFixtureSlot + m, -1, -1);
         f.MoverDrawn = _mvDrawn - moved;
         long px = (long)side * side;
         cl.CopyImageToBuffer(new CopyToBufferCmd(io.Vel, new ImageRegion(0, 0, 0, 0), side, side, io.VelRb, 0));

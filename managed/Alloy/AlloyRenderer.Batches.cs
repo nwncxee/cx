@@ -1449,8 +1449,7 @@ public sealed unsafe partial class AlloyRenderer
         long wasCutTex = Counters._cutBy[7];
         try
         {
-            _oDbPart[0] = -1; _oDbPart[1] = -1;
-            _oDbRecipe[0] = -1; _oDbRecipe[1] = -1;
+            SeatTable.NameForCheck(0, -1, -1); SeatTable.NameForCheck(1, -1, -1);
             for (int s = 0; s < MapSlots; s++)
             {
                 _recTidS[s] = 10 + s;
@@ -1484,8 +1483,7 @@ public sealed unsafe partial class AlloyRenderer
             _stageDispatch.LastSrcSlot = null;
             Array.Copy(wasRecTid, 0, _recTidS, 0, wasRecTid.Length);
             Array.Copy(wasGTexN, 0, _gTexN, 0, wasGTexN.Length);
-            _oDbPart[0] = wasPart0; _oDbPart[1] = wasPart1;
-            _oDbRecipe[0] = wasRec0; _oDbRecipe[1] = wasRec1;
+            SeatTable.NameForCheck(0, wasPart0, wasRec0); SeatTable.NameForCheck(1, wasPart1, wasRec1);
             _oLodBit[0] = wasLod0; _oLodBit[1] = wasLod1;
             Counters._cutBy[7] = wasCutTex;
         }

@@ -45,7 +45,7 @@ public sealed unsafe partial class AlloyRenderer
         internal SeatsForCheck()
         {
             if (_ownLive != 0) throw new InvalidOperationException($"a suite before this one left {_ownLive} seats taken");
-            (_ownCount, _freeCount, _freeAvail) = (0, 0, 0);
+            SeatTable.CountForCheck(default);
             Declare();
             foreach (Column c in _columns)
             {
@@ -76,7 +76,7 @@ public sealed unsafe partial class AlloyRenderer
         /// seat is theirs, and is named here so that a column nobody thought of fails the check.</summary>
         private void Declare()
         {
-            Add(nameof(_oDbPart), _oDbPart, As.Int, blank: -1); Add(nameof(_oDbRecipe), _oDbRecipe, As.Int, blank: -1);
+            Add(nameof(_oDbPart), _oDbPart); Add(nameof(_oDbRecipe), _oDbRecipe);
             Add(nameof(_oEntry), _oEntry, As.Int); Add(nameof(_oTri), _oTri, As.Int); Add(nameof(_oNode), _oNode, As.Int);
             Add(nameof(_oItem), _oItem, As.Int); Add(nameof(_oPrim), _oPrim, As.Int); Add(nameof(_oVao), _oVao, As.Int);
             Add(nameof(_oLodBit), _oLodBit, As.Int); Add(nameof(_oRotBits), _oRotBits, As.Int);
@@ -101,6 +101,13 @@ public sealed unsafe partial class AlloyRenderer
                     && !others.Contains(f.Name) && !_columns.Exists(c => c.Name == f.Name)) Unclaimed.Add(f.Name);
         }
 
+        private void Add<T>(string name, Col<T> column, As how) where T : unmanaged
+            => _columns.Add(new(name, how, sizeof(T), sizeof(T), 0, (first, rows) => MemoryMarshal.AsBytes(column.AsSpan(first, rows))));
+
+        /// <summary>One that only Rust writes: a seat nobody has reads -1 there, and so it does when it is put aside.</summary>
+        private void Add(string name, Lent<int> column)
+            => _columns.Add(new(name, As.Int, sizeof(int), sizeof(int), -1, (first, rows) => MemoryMarshal.AsBytes(column.Slice(first, rows).ToArray().AsSpan())));
+
         private void Add<T>(string name, T[] column, As how, int perRow = 1, int blank = 0) where T : unmanaged
             => _columns.Add(new(name, how, perRow * sizeof(T), sizeof(T), blank, (first, rows) => MemoryMarshal.AsBytes(column.AsSpan(first * perRow, rows * perRow))));
 
@@ -112,7 +119,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             long[] now = Clocks();
             var s = new StringBuilder();
-            s.Append(CultureInfo.InvariantCulture, $"high {_ownCount} live {_ownLive} free {_freeCount}/{_freeAvail} {List(_freeSlots.AsSpan(0, _freeCount))}");
+            s.Append(CultureInfo.InvariantCulture, $"high {_ownCount} live {_ownLive} free {SeatTable.Now.Free}/{SeatTable.Now.Avail} {List(SeatTable.Free.Slice(0, SeatTable.Now.Free))}");
             for (int k = 0; k < now.Length; k++) if (now[k] != _from[k]) s.Append(' ').Append(ClockNames[k]).Append(' ').Append(now[k] - _from[k]);
             Set("palettes", _pltSlots.Slots.AsSpan(0, _pltSlots.Count));
             Set("footprints", _footprintSlots.Slots.AsSpan(0, _footprintSlots.Count));
@@ -127,8 +134,8 @@ public sealed unsafe partial class AlloyRenderer
              "seated", "released", "no range", "refused", "env", "reclassified", "cast on", "cast off", "static churn", "mover churn", "static fold", "static part"];
 
         private static long[] Clocks() =>
-            [DbSetGen, StaticDbSetGen, StaticTileSetGen, _gridOrder.GridGen, _gridOrder.DynGen, _orderSort.StaticKeyGen, CasterGen, CasterPass.ListVerForCheck, _enrollGen,
-             _dbSeated, _dbReleased, _dbNoRange, _capacitySpill, _dbEnv, _dbReclassSlots, _dbCastOn, _dbCastOff, _churn.Static, _churn.Mover, DbFeed.StaticFolds, DbFeed.StaticParts];
+            [DbSetGen, StaticDbSetGen, StaticTileSetGen, SeatTable.Clock.Still, SeatTable.Clock.Movers, _orderSort.StaticKeyGen, CasterGen, CasterPass.ListVerForCheck, _enrollGen,
+             SeatTable.Now.Seated, SeatTable.Now.Released, _dbNoRange, SeatTable.Now.Refused, _dbEnv, _dbReclassSlots, _dbCastOn, _dbCastOff, SeatTable.Now.Still, SeatTable.Now.Movers, DbFeed.StaticFolds, DbFeed.StaticParts];
 
         /// <summary>Each seat that changed hands or class, in words.</summary>
         internal string Seats()
@@ -210,9 +217,9 @@ public sealed unsafe partial class AlloyRenderer
             for (int r = 0; r < DrawRecipe.High; r++)
             {
                 var chain = new List<int>();
-                for (int i = _recSlots.Head[r]; i >= 0 && chain.Count <= Window; i = _recSlots.Next[i])
+                for (int i = SeatTable.First[r]; i >= 0 && chain.Count <= Window; i = SeatTable.Next[i])
                 {
-                    if (_recSlots.Recipe[i] != r || _recSlots.Prev[i] != (chain.Count == 0 ? -1 : chain[^1])) return $"recipe {r}: SEAT {i} IS NOT LINKED BOTH WAYS";
+                    if (_oDbRecipe[i] != r || chain.Contains(i)) return $"recipe {r}: SEAT {i} IS IN A CHAIN OF ANOTHER'S";
                     chain.Add(i);
                 }
                 string key = $"chain {r}", now = List(CollectionsMarshal.AsSpan(chain));
@@ -295,5 +302,19 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The next seat's place when every seat past <paramref name="live"/> is spoken for: the count alone, which is what the
     /// table refuses on. Returns what it was.</summary>
-    internal static int LiveForCheck(int live) { int was = _ownLive; _ownLive = live; return was; }
+    internal static int LiveForCheck(int live)
+    {
+        SeatTable.Counts n = SeatTable.CountsNow;
+        (int was, n.Live) = (n.Live, live);
+        SeatTable.CountForCheck(n);
+        return was;
+    }
+
+    /// <summary>The table's high-water mark as a check wants it.</summary>
+    private static void OwnCountForCheck(int high)
+    {
+        SeatTable.Counts n = SeatTable.CountsNow;
+        n.High = high;
+        SeatTable.CountForCheck(n);
+    }
 }

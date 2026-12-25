@@ -211,6 +211,13 @@ internal static partial class TileHlod
     /// <summary>True when scene-DB part index <paramref name="part"/> is a synthetic HLOD proxy part.</summary>
     internal static bool IsProxyPart(int part) => _s.ProxyPartSet.Count != 0 && _s.ProxyPartSet.Contains(part);
 
+    /// <summary>Names a part a proxy, or no longer: here, and to the seat table, whose clock of the tiles is not moved for one.</summary>
+    private static void StandIn(int part, bool does)
+    {
+        if (does) _s.ProxyPartSet.Add(part); else _s.ProxyPartSet.Remove(part);
+        SeatTable.StandIn(part, does);
+    }
+
     /// <summary>True while an area's HLOD proxies are committed.</summary>
     internal static bool Active => _s.Committed;
 
@@ -365,7 +372,7 @@ internal static partial class TileHlod
                 ProxyRec pr = st.Proxies[i];
                 if ((uint)pr.Slot < (uint)st.ProxySlots.Length) st.ProxySlots[pr.Slot] = false;
                 int pi = pr.PartId.Index;
-                st.ProxyPartSet.Remove(pi);
+                StandIn(pi, false);
                 if (!pr.PartId.IsNull && SceneDb.Parts.Valid(pr.PartId))
                 {
                     AlloyRenderer.DbRelease(pi);
@@ -377,7 +384,6 @@ internal static partial class TileHlod
             }
             st.Proxies.Clear();
             st.Chunks.Clear();
-            st.ProxyPartSet.Clear();
 
             if (!st.SynthObj.IsNull && SceneDb.Objects.Valid(st.SynthObj))
                 SceneDb.Objects.Free(st.SynthObj);
@@ -1048,11 +1054,11 @@ internal static partial class TileHlod
             SceneDb.PartTexId.AsSpan(pi * 4, 4).Clear();
             DrawRecipe.Assign(pi, hlodRecipe);
 
-            st.ProxyPartSet.Add(pi);
+            StandIn(pi, true);
             int proxySlot = AlloyRenderer.DbSeat(pi, hlodRecipe);
             if (proxySlot < 0)
             {
-                st.ProxyPartSet.Remove(pi);
+                StandIn(pi, false);
                 DrawRecipe.Assign(pi, -1);
                 DrawRecipe.RetireDynamic(hlodId);
                 SceneDb.Parts.Free(partId);

@@ -447,7 +447,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// <summary>Ownable parts the last enrollment turned away for want of a slot. Non-zero means the area is
     /// past <see cref="MaxOwned"/>, and there is no vanilla walk to spill to: a spilled part is INVISIBLE.
     /// The first number to read when geometry is missing.</summary>
-    private static int _capacitySpill;
+    private static int _capacitySpill => SeatTable.Now.Refused;
 
     /// <summary>The capacity clause of the [alloy] line -- silent when there is room, loud when there is not,
     /// because "4082/5631" only reads as a bug if you happen to know what MaxOwned is.</summary>

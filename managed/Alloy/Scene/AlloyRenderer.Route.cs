@@ -254,7 +254,7 @@ public sealed unsafe partial class AlloyRenderer
             RouteSlackUnits + VisDriftUnits,
             MemoryMarshal.AsBytes(_oBox.AsSpan()),
             MemoryMarshal.AsBytes(_dSph.AsSpan()),
-            _oMx, _oDbPart);
+            _oMx, _oDbPart.AsSpan());
         _visTrimmed += n - w;
         return w;
     }
@@ -276,8 +276,7 @@ public sealed unsafe partial class AlloyRenderer
         Array.Copy(_vis, visWas, count);
         var mxWas = new bool[count];
         Array.Copy(_oMx, mxWas, count);
-        var dbPartWas = new int[count];
-        Array.Copy(_oDbPart, dbPartWas, count);
+        int[] dbPartWas = _oDbPart.Slice(0, count).ToArray();
         var gobWas = new IntPtr[count];
         Array.Copy(_oGob, gobWas, count);
 
@@ -294,7 +293,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             _oGob[k] = IntPtr.Zero;
             _oMx[k] = false;
-            _oDbPart[k] = -1;
+            SeatTable.NameForCheck(k, -1, _oDbRecipe[k]);
             _dSph[k].Radius = 1f;
             _vis[k] = k;
         }
@@ -302,7 +301,7 @@ public sealed unsafe partial class AlloyRenderer
         // A legacy non-DB matrix slot with an ordinary, cullable sphere: kept by its unscaled box exemption.
         _oMx[mx] = true;
         // A DB slot with _oMx=true: its _oBox is already world-space scaled, so out-of-view trims normally.
-        _oMx[dbMx] = true; _oDbPart[dbMx] = 0;
+        _oMx[dbMx] = true; SeatTable.NameForCheck(dbMx, 0, _oDbRecipe[dbMx]);
 
         int n = TrimVisible(0, count);
         bool ok = n == 3 && _vis[0] == inView && _vis[1] == exempt && _vis[2] == mx;
@@ -321,7 +320,7 @@ public sealed unsafe partial class AlloyRenderer
         Array.Copy(planesWas, _passPlanes, planesWas.Length);
         Array.Copy(visWas, _vis, count);
         Array.Copy(mxWas, _oMx, count);
-        Array.Copy(dbPartWas, _oDbPart, count);
+        for (int k = 0; k < count; k++) SeatTable.NameForCheck(k, dbPartWas[k], _oDbRecipe[k]);
         Array.Copy(gobWas, _oGob, count);
         return ok;
     }
@@ -557,35 +556,8 @@ public sealed unsafe partial class AlloyRenderer
 
     // ================= BW7: the gate row =================
 
-    /// <summary>Every per-slot record stamp the route gate reads, in ONE row -- the gate IS what the walk
-    /// costs (the live median visits 23,063 candidates to route 5,650), and the whole question fits in one
-    /// cache line. Padded to a 32-byte STRIDE so a row spans at most two lines; not an alignment guarantee,
-    /// since a managed array is 8-byte aligned and only the stride is ours. Every writer keeps the row whole.</summary>
-    [StructLayout(LayoutKind.Sequential, Size = GateRowBytes)]
-    private struct RouteGate
-    {
-        /// <summary>The epoch this slot's record was built under, and the frame it was last verified on. A
-        /// slot whose epoch is stale rebuilds unconditionally; one already verified this frame is free for
-        /// every pass after the first. Epoch 0 is "never built", so the row needs no initialisation.</summary>
-        public int RecGen, RecFrame;
-        /// <summary>The slot TENANCY generation -- which enrollment owns this slot (<see cref="EnrollGen"/>)
-        /// and which one the record in it was built for (<see cref="RecEnroll"/>). NOT the record epoch: that
-        /// is bumped by every wholesale invalidation, some landing AFTER the frame's record build, while what a
-        /// bake must not trust is a record built for a DIFFERENT PART. <c>_enrollGen</c> starts at 1.</summary>
-        public int RecEnroll, EnrollGen;
-        /// <summary>The record's owned texture name RETIRED under it (the transcode drip swapping a raw upload
-        /// for its compressed copy): the engine pointer is unchanged, so a pointer compare alone would keep the
-        /// record sampling a dropped handle. Routed and re-resolved regardless of the frustum, then cleared
-        /// where the three memos it invalidates are rewritten -- <c>StageDbPart</c>'s tail. Per slot, not global.</summary>
-        public bool TexStale;
-    }
-    /// <summary>17 bytes of fields, padded to a 32-byte stride (2,34 MiB of padding over
-    /// <see cref="MaxOwned"/>). Declared as the struct's <c>Size</c>, so a field appended past it cannot load;
-    /// raise it with the field and <see cref="ChaseSelfCheck"/>'s loud line takes over.
-    /// not-an-offset: a size, not an engine layout.</summary>
-    private const int GateRowBytes = 32;
-    /// <summary>The gate row per ownership slot. Every field's default is zero, so nothing seeds it.</summary>
-    private static readonly RouteGate[] _gate = new RouteGate[MaxOwned];
+    /// <summary>The gate row per ownership slot (<see cref="RouteGate"/>). Every field's default is zero, so nothing seeds it.</summary>
+    private static readonly Col<RouteGate> _gate = SeatTable.Gate;
 
     /// <summary>Should this pass touch the slot at all? A record only needs rewriting when (a) there is none to
     /// serve (stale epoch, new tenant, a retired texture name), or (b) the part is in this pass's view, where
@@ -697,14 +669,12 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (_fullPoll) return check.Skip("the poll audit routes every slot, so the gate asks none of these questions");
         const int inView = 0, outView = 1, stale = 2, texStale = 3, mover = 4, slots = 5;
-        var gateWas = new RouteGate[slots];
-        Array.Copy(_gate, gateWas, gateWas.Length);
+        RouteGate[] gateWas = _gate.AsSpan(0, slots).ToArray();
         var sphWas = new Sphere[slots];
         Array.Copy(_dSph, sphWas, sphWas.Length);
         var gobWas = new IntPtr[slots];
         Array.Copy(_oGob, gobWas, gobWas.Length);
-        var dbPartWas = new int[slots];
-        Array.Copy(_oDbPart, dbPartWas, dbPartWas.Length);
+        int[] dbPartWas = _oDbPart.Slice(0, slots).ToArray();
         CullPlane[] planesWas = (CullPlane[])_passPlanes.Clone();
         bool frustumWas = _passFrustumOk;
         long inWas = _routeIn, outWas = _routeOut, staleWas = _routeStale;
@@ -718,7 +688,7 @@ public sealed unsafe partial class AlloyRenderer
             _gate[k] = new RouteGate { RecGen = _recEpoch, RecEnroll = 1, EnrollGen = 1 };
             _dSph[k] = new Sphere { Center = new Vector3(-500f, 0f, 0f), Radius = 1f };
             // the four gate cases are STATIC slots: no gob, no DB part, so IsMover answers no for them
-            _oGob[k] = IntPtr.Zero; _oDbPart[k] = -1;
+            _oGob[k] = IntPtr.Zero; SeatTable.NameForCheck(k, -1, _oDbRecipe[k]);
         }
         _dSph[inView].Center.X = 500f;
         _gate[stale].RecGen = _recEpoch + 1;
@@ -751,10 +721,10 @@ public sealed unsafe partial class AlloyRenderer
                    + $"drops it (got {gateMargin}): a reused set answers for a plane that has drifted since");
         ok &= margin && !gateMargin;
 
-        Array.Copy(gateWas, _gate, gateWas.Length);
+        gateWas.CopyTo(_gate.AsSpan(0, slots));
         Array.Copy(sphWas, _dSph, sphWas.Length);
         Array.Copy(gobWas, _oGob, gobWas.Length);
-        Array.Copy(dbPartWas, _oDbPart, dbPartWas.Length);
+        for (int k = 0; k < slots; k++) SeatTable.NameForCheck(k, dbPartWas[k], _oDbRecipe[k]);
         Array.Copy(planesWas, _passPlanes, planesWas.Length);
         _passFrustumOk = frustumWas;
         _routeIn = inWas; _routeOut = outWas; _routeStale = staleWas;
@@ -797,12 +767,6 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(TrimSelfCheck(check), "the visible-set trim would hide geometry from a pass");
         check.Expect(FullWantsSelfCheck(check), "the whole-order rebuild drops a slot the route gate wants");
 
-        // BW7: a row grown past its stride costs cache lines, not correctness, so it is SAID loudly and does
-        // NOT join this check's verdict -- a false verdict here stands the whole renderer down
-        // (AlloyRenderer.cs), which would be the wrong price for a field somebody appended.
-        if (sizeof(RouteGate) != GateRowBytes)
-            log.Always($"AlloyRenderer: the route gate row is {sizeof(RouteGate)} bytes, not {GateRowBytes} -- "
-                     + "the gate costs a second cache line per visited slot again (BW7)");
         // S1-6d: the rolling audit's whole claim is that a cycle of slices covers the table exactly as the
         // whole-table walk did. Checked on a count that is NOT a multiple of the slice count, which is where an
         // off-by-one leaves a tail of slots no frame ever audits -- the flicker hunt going quiet about them.

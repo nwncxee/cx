@@ -109,7 +109,7 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly int[] _clsCount = new int[AlloyClasses.Count],
                                   _clsStart = new int[AlloyClasses.Count],
                                   _clsEnd = new int[AlloyClasses.Count];
-    private static int _ownCount, _litCount;
+    private static int _litCount;
     /// <summary>Entries in <see cref="_order"/>: <see cref="_ownCount"/> minus whatever the all-owned-or-none
     /// sweep dropped. The draw walks this, never the slot count.</summary>
     private static int _orderCount;
@@ -218,7 +218,7 @@ public sealed unsafe partial class AlloyRenderer
     /// replaced re-staged the whole world per drip frame.</summary>
     internal static void SelfCheckNameRetired(ExtenderLog log)
     {
-        int sv = _ownCount; _ownCount = 4;
+        int sv = _ownCount; OwnCountForCheck(4);
         bool previousPending = _texStalePending;
         int checks = _retireStats.Checks, matches = _retireStats.Matches;
         var svTid = new int[4]; Array.Copy(_recTid, svTid, 4);
@@ -315,7 +315,7 @@ public sealed unsafe partial class AlloyRenderer
         ok &= _recTid[1] == 80 && _recTidS[3 * MapSlots + 2] == 80 && _recTid[2] == 78 && _swapN == 2
               && _recSwapped[1] && _recSwapped[3] && !_recSwapped[0];
         _recSwapped[1] = _recSwapped[3] = false; _swapN = svSwapN;
-        Array.Copy(svTid, _recTid, 4); Array.Copy(svS, _recTidS, 4 * MapSlots); _ownCount = sv;
+        Array.Copy(svTid, _recTid, 4); Array.Copy(svS, _recTidS, 4 * MapSlots); OwnCountForCheck(sv);
         for (int i = 0; i < 4; i++) _gate[i].TexStale = svStale[i];
         Array.Copy(svStamp, _recTexStamp, 4);
         log.Info(ok ? "AlloyRenderer.SelfCheckNameRetired: passed" : "AlloyRenderer.SelfCheckNameRetired: FAILED -- a retired name did not mark exactly its records, or marked one without resetting its texture memo");
