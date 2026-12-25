@@ -141,6 +141,8 @@ internal static unsafe partial class DrawRecipe
     private static extern void cxrs_recipes_reset_counts(IntPtr t);
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_recipes_find(IntPtr t, uint model, int nodeKey, char* text, int len);
+    [DllImport("cxrs"), SuppressGCTransition]
+    private static extern int cxrs_recipes_find_overridden(IntPtr t, uint model, int nodeKey);
     [DllImport("cxrs")]
     private static extern int cxrs_recipes_take(IntPtr t, uint model, int nodeKey, char* text, int len, int dynamic);
     [DllImport("cxrs")]
@@ -255,19 +257,28 @@ internal static unsafe partial class DrawRecipe
     /// another, so nothing left of the first is taken for the second's.</summary>
     private sealed class ModelNumbers
     {
-        private readonly Dictionary<ModelDef, uint> _of = new();
+        /// <summary>A model as itself: a key of value type, which a dictionary asks without a call through a comparer.</summary>
+        private readonly struct Key(ModelDef m) : IEquatable<Key>
+        {
+            private readonly ModelDef _m = m;
+            public bool Equals(Key other) => ReferenceEquals(_m, other._m);
+            public override bool Equals(object? obj) => obj is Key k && Equals(k);
+            public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_m);
+        }
+
+        private readonly Dictionary<Key, uint> _of = new();
         private uint _last;
 
         /// <summary>0 for a model no recipe was made of.</summary>
-        internal uint Find(ModelDef m) => _of.GetValueOrDefault(m);
+        internal uint Find(ModelDef m) => _of.TryGetValue(new Key(m), out uint n) ? n : 0;
 
         internal uint Of(ModelDef m)
         {
-            ref uint n = ref CollectionsMarshal.GetValueRefOrAddDefault(_of, m, out bool had);
+            ref uint n = ref CollectionsMarshal.GetValueRefOrAddDefault(_of, new Key(m), out bool had);
             return had ? n : n = ++_last;
         }
 
-        internal void Forget(ModelDef m) => _of.Remove(m);
+        internal void Forget(ModelDef m) => _of.Remove(new Key(m));
 
         internal int Count => _of.Count;
     }

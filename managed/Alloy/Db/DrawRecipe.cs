@@ -488,7 +488,10 @@ internal static unsafe partial class DrawRecipe
         if (number != 0)
         {
             string name = mtr?.Name ?? "";
-            fixed (char* text = name) r = cxrs_recipes_find(_table, number, plan ? ~node : node, text, name.Length);
+            int nodeKey = plan ? ~node : node;
+            r = cxrs_recipes_find_overridden(_table, number, nodeKey);
+            if (r >= 0 && !string.Equals(_refs[r].Override, name, StringComparison.OrdinalIgnoreCase))
+                fixed (char* text = name) r = cxrs_recipes_find(_table, number, nodeKey, text, name.Length);
         }
         return r >= 0 ? r : InternCore(model, node, plan, mtrOverride: true, overrideMtr: mtr);
     }

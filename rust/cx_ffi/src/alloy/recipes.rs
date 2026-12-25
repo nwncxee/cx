@@ -89,6 +89,13 @@ pub unsafe extern "C" fn cxrs_recipes_find(t: *const Recipes, model: u32, node_k
     unsafe { number((*t).find(Key { model, node_key }, name(text, len))) }
 }
 
+/// The last recipe made of a node with a material of the part's own, whichever; -1 for none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_recipes_find_overridden(t: *const Recipes, model: u32, node_key: i32) -> i32 {
+    // SAFETY: see the module's.
+    number(unsafe { &*t }.find_overridden(Key { model, node_key }))
+}
+
 /// A slot for a new recipe, -1 when the table is full.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_recipes_take(t: *mut Recipes, model: u32, node_key: i32, text: *const u16, len: i32, dynamic: i32) -> i32 {

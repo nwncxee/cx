@@ -496,15 +496,21 @@ impl Recipes {
 
     /// The recipe of a node, under the part's own material `name` where it has one (which may be none, the empty name).
     pub fn find(&self, key: Key, name: Option<&[u16]>) -> Option<usize> {
-        let mut of_node = self.by_node.walk(self.node_bucket(key)).filter(|&r| self.key[r] == key);
-        let Some(name) = name else { return of_node.find(|&r| self.asked[r] == NONE) };
-        // most nodes have been asked for with one material at most: its text is compared before the name is looked up
-        let first = of_node.find(|&r| self.asked[r] != NONE)?;
-        if same(&self.names.all[self.asked[first] as usize].text, name) {
-            return Some(first);
-        }
-        let name = self.names.find(name)?;
-        of_node.find(|&r| self.asked[r] == name)
+        let name = match name {
+            Some(n) => self.names.find(n)?,
+            None => NONE,
+        };
+        self.of_node(key).find(|&r| self.asked[r] == name)
+    }
+
+    fn of_node(&self, key: Key) -> impl Iterator<Item = usize> + '_ {
+        self.by_node.walk(self.node_bucket(key)).filter(move |&r| self.key[r] == key)
+    }
+
+    /// The last recipe that was made of a node with a material of the part's own, whatever that is: most nodes have one such at
+    /// most, and whoever asks sees at once whether it is the one meant.
+    pub fn find_overridden(&self, key: Key) -> Option<usize> {
+        self.of_node(key).find(|&r| self.asked[r] != NONE)
     }
 
     /// A slot for a new recipe, which nodes with this key are answered with unless it is `dynamic`. None when the table is full.
