@@ -218,6 +218,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri ends the run at a size it has no memory for")]
     fn memory_there_is_not_is_an_answer() {
         assert_eq!(Budget::endless().filled(isize::MAX as usize, 0u8).unwrap_err(), Short::Memory);
     }

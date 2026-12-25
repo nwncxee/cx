@@ -281,6 +281,7 @@ fn a_lost_device_reloads_what_is_held() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "more tenants than the small table there has")]
 fn a_change_list_that_is_full_says_all_of_them() {
     let mut t = TexSlots::new();
     for k in 0..300 {
@@ -672,6 +673,7 @@ fn a_late_failure_of_a_load_nobody_waits_for_lengthens_no_wait() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "more tenants than the small table there has")]
 fn many_refused_at_once_are_loaded_again_a_few_a_frame_and_none_is_passed_over() {
     let mut t = TexSlots::new();
     let ids: Vec<u32> = (0..100).map(|k| take(&mut t, &alloc::format!("t{k}"))).collect();

@@ -406,6 +406,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "half a minute of safe code around a square root, which the others take too")]
     fn the_gain_is_the_area_the_kept_cards_stand_for() {
         let (idx, pos) = crown(150);
         let mut o1 = vec![0u16; idx.len()];

@@ -349,8 +349,9 @@ fn chain_of_twins(n: usize) -> Vec<u8> {
 /// What is found at once costs no look at all that lies beside it: twice the file is twice the steps, and a little more
 /// where something is put in order.
 #[test]
+#[cfg_attr(miri, ignore = "counts the steps of safe code, which are the same there, and takes many to tell the shapes apart")]
 fn a_large_model_costs_what_it_holds() {
-    const N: usize = if cfg!(miri) { 6 } else { 96 };
+    const N: usize = 96;
     type Make = fn(usize) -> Vec<u8>;
     let large: [(&str, Make); 8] = [
         ("a parent that is the first of many children", first_of_many),
@@ -435,8 +436,9 @@ fn far_apart(n: usize) -> Vec<u8> {
 /// Each search that looks through all of something the file repeats: twice as much of it is four times the steps, for
 /// they are counted where they are taken. What only grows with the file falls out of the difference.
 #[test]
+#[cfg_attr(miri, ignore = "counts the steps of safe code, which are the same there, and takes many to tell the shapes apart")]
 fn a_model_made_to_be_searched_is_refused() {
-    const N: usize = if cfg!(miri) { 6 } else { 96 };
+    const N: usize = 96;
     type Make = fn(usize) -> Vec<u8>;
     let searches: [(&str, Make, usize); 7] = [
         ("faces that all turn away from the one large face that makes their normals", |n| {
@@ -532,6 +534,7 @@ fn what_an_exporter_writes_has_room() {
 
 /// The normals of all frames are refused for their size before the first is worked out.
 #[test]
+#[cfg_attr(miri, ignore = "eleven thousand lines of text to read, and no unsafe code of its own")]
 fn frames_that_will_not_fit_are_refused_before_the_work() {
     let faces = "0 0 0\n".repeat(5000);
     let frames = "1 2 3\n".repeat(6000);

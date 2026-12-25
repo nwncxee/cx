@@ -105,7 +105,7 @@ fn mdl_ascii_prune_reorder_and_bounds() {
 /// is a step, and the order of a real model takes next to none.
 #[test]
 fn children_in_an_order_made_for_the_sort_are_counted() {
-    const N: usize = if cfg!(miri) { 128 } else { 1024 };
+    const N: usize = if cfg!(miri) { 256 } else { 1024 };
     let half = N / 2;
     let mut made = vec![0; N];
     for i in 0..half {
