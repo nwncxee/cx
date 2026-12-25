@@ -484,13 +484,16 @@ public sealed unsafe partial class AlloyRenderer
     internal static void DbSeatDo(in SeatLine line)
     {
         int i = line.Slot;
-        // a line left from a frame that threw may come after its part has gone
+        // A line left from a frame that threw may come after its part has gone, or after somebody was seated here by hand. Of the one
+        // who left, the table no longer knows: that the columns are another's says it.
         if (line.What is SeatDo.Seat or SeatDo.Change && _oDbPart[i] != line.Row) return;
+        if (line.What == SeatDo.Vacate && _oTri[i] != IntPtr.Zero && _oTri[i] != DbTri(line.Row)) return;
         switch (line.What)
         {
             case SeatDo.Nothing: return;
             case SeatDo.Vacate: DbVacate(i); break;
             case SeatDo.Seat:
+                if (_oTri[i] != IntPtr.Zero) DbVacate(i);   // the last tenant's line was left behind
                 _oBone[i] = -1; _oDpAt[i] = -1;
                 _dBox[i] = default;
                 UnstampRecord(i);

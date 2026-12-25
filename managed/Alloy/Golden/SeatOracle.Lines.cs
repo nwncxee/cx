@@ -69,14 +69,30 @@ internal static partial class RecipeOracle
 
             // parts that come with a recipe are seated by the walk itself, so their lines are left when the first throws
             DbId Dressed(ModelDef m, Vector3 at) { DbId id = Thing(m, at); foreach (int p in PartsOf(id)) DrawRecipe.Assign(p, other); return id; }
-            _ = Dressed(torn, new Vector3(40, 10, 0));
-            DbId goes = Dressed(two, new Vector3(50, 10, 0));
+            DbId first = Dressed(torn, new Vector3(40, 10, 0)), goes = Dressed(two, new Vector3(50, 10, 0));
             Breaks(torn);
             int[] slots = [.. PartsOf(goes).Select(SlotOf)];
             _check.Expect(slots.All(static s => s >= 0 && AlloyRenderer.WrittenForCheck(s) < 0), "the table is ahead of the columns after a frame that threw");
             Gone(goes);
             Goes();
             _check.Expect(slots.All(static s => AlloyRenderer.WrittenForCheck(s) < 0), "a seat whose part has gone since is not written for it");
+
+            // One leaves its seat, the line of it is left, and somebody is seated there by hand, as the stand-ins of far tiles are.
+            Gone(first);
+            DbId leaves = Dressed(two, new Vector3(60, 10, 0));
+            Goes();
+            int[] freed = [.. PartsOf(leaves).Select(SlotOf)];
+            foreach (int s in freed) LightmapBake.RecordForCheck(s);
+            _ = Dressed(torn, new Vector3(40, 10, 0));
+            SceneDb.ObjScene[leaves.Index] = _panel; SceneDb.Touch(leaves, Dirty.Tree);
+            Breaks(torn);
+            int hand = SceneDb.ObjPartFirst[y.Index], slot = AlloyRenderer.DbSeat(hand, other);
+            _check.Expect(freed.Contains(slot), $"the seat {slot} that was given out is one of those left ({string.Join(' ', freed)})");
+            _check.Expect(!LightmapBake.HasRecordForSelfCheck(slot), "nothing of the last tenant stays when his line comes later");
+            Goes();
+            _check.Expect(AlloyRenderer.WrittenForCheck(slot) == hand, "the line of who left does not empty the seat of who came");
+            _check.Expect(freed.All(s => s == slot || AlloyRenderer.WrittenForCheck(s) < 0), "and the seat nobody took is emptied");
+            AlloyRenderer.DbRelease(hand);
             MaterialParams.Forget(y);
         }
     }
