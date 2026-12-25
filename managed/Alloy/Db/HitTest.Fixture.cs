@@ -74,7 +74,7 @@ public static unsafe partial class HitTestCheck
 
         private static AabbNode Leaf(MeshDef m, int f)
         {
-            ref FaceDef d = ref m.Faces[f];
+            ref readonly FaceDef d = ref m.Faces[f];
             Vector3 lo = Vector3.Min(m.Positions[d.V0], Vector3.Min(m.Positions[d.V1], m.Positions[d.V2]));
             Vector3 hi = Vector3.Max(m.Positions[d.V0], Vector3.Max(m.Positions[d.V1], m.Positions[d.V2]));
             return new AabbNode { BMin = lo, BMax = hi, Left = -1, Right = -1, Face = f };

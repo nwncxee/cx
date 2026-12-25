@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -74,14 +75,15 @@ public sealed unsafe partial class MeshBvh
     {
         Mesh = mesh;
         _builtBy = Environment.CurrentManagedThreadId;
-        int n = mesh.Faces.Length;
+        Kept<FaceDef> faces = mesh.Faces;
+        int n = faces.Length;
         if (n == 0) return;
         if (n > MaxFaces) { Interlocked.Increment(ref _w.Refused); return; }
 
         var faceVerts = new int[n * 3];
         for (int i = 0; i < n; i++)
         {
-            ref FaceDef f = ref mesh.Faces[i];
+            ref readonly FaceDef f = ref faces[i];
             int k = i * 3;
             faceVerts[k] = f.V0;
             faceVerts[k + 1] = f.V1;
@@ -93,7 +95,8 @@ public sealed unsafe partial class MeshBvh
         _order = new int[n];
         ulong degraded = 0;
         int nodes;
-        fixed (Vector3* posPtr = mesh.Positions)
+        Kept<Vector3> positions = mesh.Positions;
+        fixed (Vector3* posPtr = positions)
         fixed (int* fvPtr = faceVerts)
         fixed (Vector3* bminPtr = _bmin)
         fixed (Vector3* bmaxPtr = _bmax)
@@ -103,7 +106,7 @@ public sealed unsafe partial class MeshBvh
         fixed (int* orderPtr = _order)
         {
             nodes = cxrs_mesh_bvh_build(
-                posPtr, (nuint)mesh.Positions.Length, fvPtr, (nuint)n,
+                posPtr, (nuint)positions.Length, fvPtr, (nuint)n,
                 bminPtr, bmaxPtr, leftPtr, startPtr, countPtr, orderPtr,
                 (nuint)cap, &degraded);
         }
@@ -179,7 +182,7 @@ public sealed unsafe partial class MeshBvh
         full = false;
         for (int i = 0; i < mesh.Faces.Length; i++)
         {
-            ref FaceDef f = ref mesh.Faces[i];
+            ref readonly FaceDef f = ref mesh.Faces[i];
             if ((uint)f.V0 >= (uint)mesh.Positions.Length || (uint)f.V1 >= (uint)mesh.Positions.Length
                 || (uint)f.V2 >= (uint)mesh.Positions.Length) continue;
             Vector3 a = mesh.Positions[f.V0], b = mesh.Positions[f.V1], c = mesh.Positions[f.V2];
@@ -240,7 +243,7 @@ public sealed unsafe partial class MeshBvh
     private static bool Face(MeshDef mesh, int i, Vector3 from, ref Vector3 to, float scale, ulong surfaceMask, out Vector3 normal)
     {
         normal = default;
-        ref FaceDef f = ref mesh.Faces[i];
+        ref readonly FaceDef f = ref mesh.Faces[i];
         if ((surfaceMask >> (f.Surface & 63) & 1) == 0) return false;
         FacesTested++;
         Vector3 a = mesh.Positions[f.V0] * scale, b = mesh.Positions[f.V1] * scale, c = mesh.Positions[f.V2] * scale;
@@ -266,12 +269,12 @@ public sealed unsafe partial class MeshBvh
         while (sp > 0)
         {
             int ni = stack[--sp];
-            ref AabbNode nd = ref tree.Tree[ni];
+            ref readonly AabbNode nd = ref tree.Tree[ni];
             if (!HitTest.BoxHit(from, to, nd.BMin * scale, nd.BMax * scale)) continue;
             if (nd.Face >= 0)
             {
                 if (nd.Face >= mesh.Faces.Length) continue;
-                ref FaceDef f = ref mesh.Faces[nd.Face];
+                ref readonly FaceDef f = ref mesh.Faces[nd.Face];
                 if ((surfaceMask >> (f.Surface & 63) & 1) == 0) continue;
                 FacesTested++;
                 Vector3 a = mesh.Positions[f.V0] * scale, b = mesh.Positions[f.V1] * scale, c = mesh.Positions[f.V2] * scale;

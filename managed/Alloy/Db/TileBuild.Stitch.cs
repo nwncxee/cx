@@ -71,7 +71,7 @@ public static partial class TileBuild
         internal bool BoundsActive;
         internal int BoxCount;
         internal Vector4[] Boxes = Array.Empty<Vector4>();
-        internal readonly Dictionary<int, (Vector3[] Source, Matrix4x4 World, int First)> BoxStart = new();
+        internal readonly Dictionary<int, (Kept<Vector3> Source, Matrix4x4 World, int First)> BoxStart = new();
         internal readonly List<BoundaryEdge> NEdges = new();
         internal readonly List<BoundaryEdge> EdgeBounds = new();
         internal readonly Vector3[] TileAccum = new Vector3[9];
@@ -372,7 +372,7 @@ public static partial class TileBuild
         _stitch.BoxCount = 0;
     }
 
-    private static int StitchBounds(ref CandidatePart cp, Vector3[] source)
+    private static int StitchBounds(ref CandidatePart cp, Kept<Vector3> source)
     {
         StitchState s = _stitch;
         if (s.BoxStart.TryGetValue(cp.Part, out var item) &&
@@ -413,10 +413,10 @@ public static partial class TileBuild
 
     private static void PopulateBoundaryVerts(ref CandidatePart cp, float minX, float maxX, float minY, float maxY)
     {
-        Vector3[] positions = cp.Mesh.Positions;
+        ReadOnlySpan<Vector3> positions = cp.Mesh.Positions;
         int n = positions.Length;
         float cx = (minX + maxX) * 0.5f, cy = (minY + maxY) * 0.5f;
-        int first = n >= 2 * BoundRun && _stitch.BoundsActive ? StitchBounds(ref cp, positions) : -1;
+        int first = n >= 2 * BoundRun && _stitch.BoundsActive ? StitchBounds(ref cp, cp.Mesh.Positions) : -1;
         if (first < 0)
         {
             CollectPerimeterRun(ref cp, cx, cy, 0, n);
@@ -444,8 +444,8 @@ public static partial class TileBuild
 
     private static void CollectPerimeterRun(ref CandidatePart cp, float cx, float cy, int from, int end)
     {
-        Vector3[] positions = cp.Mesh.Positions;
-        Vector3[] normals = cp.Mesh.Normals;
+        ReadOnlySpan<Vector3> positions = cp.Mesh.Positions;
+        ReadOnlySpan<Vector3> normals = cp.Mesh.Normals;
         int n = positions.Length;
         Matrix4x4 world = cp.World;
         for (int v = from; v < end; v++)
@@ -605,7 +605,7 @@ public static partial class TileBuild
             CandidatePart np = _stitch.Parts[i];
             if (np.TileSlot == centerSlot) continue;
 
-            uint[] indices = np.Mesh.Indices;
+            ReadOnlySpan<uint> indices = np.Mesh.Indices;
             int[] bIdx = np.BoundaryVertIndex;
             if (bIdx.Length == 0) continue;
             int vertices = np.Mesh.Positions.Length; // the rental can be longer than the mesh
@@ -746,7 +746,7 @@ public static partial class TileBuild
             CandidatePart cp = _stitch.Parts[i];
             if (cp.TileSlot != centerSlot) continue;
 
-            Vector3[] origNormals = cp.Mesh.Normals;
+            ReadOnlySpan<Vector3> origNormals = cp.Mesh.Normals;
             int[] bIdx = cp.BoundaryVertIndex;
             if (bIdx.Length == 0) { RevertPartIfActive(cp); continue; }
             Vector3[]? newNormals = null;
@@ -761,7 +761,7 @@ public static partial class TileBuild
                 Vector3 localN = SafeNormalize(Vector3.TransformNormal(u.FinalWorldNrm, cp.WorldTranspose), origNormals[v]);
                 if (Vector3.DistanceSquared(localN, origNormals[v]) <= StitchNormalChangeEpsSq) continue;
 
-                newNormals ??= (Vector3[])origNormals.Clone();
+                newNormals ??= origNormals.ToArray();
                 newNormals[v] = localN;
                 if (u.MatchedPass1) weldedHere++;
                 else conformedHere++;
@@ -814,7 +814,7 @@ public static partial class TileBuild
         }
     }
 
-    private static bool NormalsMatch(Vector3[] a, Vector3[] b)
+    private static bool NormalsMatch(ReadOnlySpan<Vector3> a, ReadOnlySpan<Vector3> b)
     {
         if (a.Length != b.Length) return false;
         for (int i = 0; i < a.Length; i++)
@@ -831,10 +831,10 @@ public static partial class TileBuild
             SceneDb.TouchPart(part, Dirty.Material);
     }
 
-    private static Vector4[] OrthogonalizeChangedTangents(Vector4[] origTangents, Vector3[] origNormals,
-        Vector3[] newNormals, int[] bIdx)
+    private static Vector4[] OrthogonalizeChangedTangents(ReadOnlySpan<Vector4> origTangents, ReadOnlySpan<Vector3> origNormals,
+        ReadOnlySpan<Vector3> newNormals, int[] bIdx)
     {
-        var tangents = (Vector4[])origTangents.Clone();
+        Vector4[] tangents = origTangents.ToArray();
         for (int v = 0; v < origNormals.Length; v++)
         {
             if (bIdx[v] < 0 || newNormals[v] == origNormals[v]) continue;

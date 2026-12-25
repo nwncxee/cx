@@ -203,7 +203,7 @@ public static unsafe partial class DbAnim
         for (int i = 0; i < n; i++)
         {
             if (g.Full) { g.Dropped += n - i; break; }
-            ref FaceDef f = ref m.Faces[scratch[i]];
+            ref readonly FaceDef f = ref m.Faces[scratch[i]];
             if ((uint)f.V0 >= (uint)nv || (uint)f.V1 >= (uint)nv || (uint)f.V2 >= (uint)nv) continue;
             Vector3 a = Vector3.Transform(m.Positions[f.V0], w), b = Vector3.Transform(m.Positions[f.V1], w),
                     c = Vector3.Transform(m.Positions[f.V2], w);

@@ -325,7 +325,7 @@ public static partial class TileBuildCheck
     private static ModelDef MakeCornerTile(string name, int cornerVertIdx, Vector3 cornerNormal)
     {
         NodeDef q = Quad("floor", 1, 0, "cxtest_stitch_c", -5f, -5f, 5f, 5f, 0f);
-        q.Mesh!.Normals[cornerVertIdx] = cornerNormal;
+        q.Mesh!.Normals.Own[cornerVertIdx] = cornerNormal;
         return BuildStitchTile(name, q);
     }
 

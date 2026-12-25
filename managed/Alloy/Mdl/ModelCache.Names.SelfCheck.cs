@@ -50,7 +50,7 @@ public static partial class ModelCache
                 number[a] = 1000 + b;
                 foreach (int c in model.Nodes[a].Children)
                 {
-                    int match = Array.Find(super.Nodes[b].Children, d =>
+                    int match = Array.Find(super.Nodes[b].Children.ToArray(), d =>
                         string.Equals(model.Nodes[c].Name, super.Nodes[d].Name, StringComparison.OrdinalIgnoreCase));
                     if (match > 0) Number(c, match);
                     else number[c] = -1;
@@ -61,7 +61,7 @@ public static partial class ModelCache
             {
                 foreach (int c in model.Nodes[a].Children)
                 {
-                    int match = Array.Find(super.Nodes[b].Children, d => Strcasecmp(nodes[c], super.Nodes[d].Name) == 0);
+                    int match = Array.Find(super.Nodes[b].Children.ToArray(), d => Strcasecmp(nodes[c], super.Nodes[d].Name) == 0);
                     if (match == 0) continue;
                     map[c] = match;
                     Pair(c, match);

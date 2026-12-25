@@ -30,7 +30,7 @@ public sealed partial class DanglyRig
         MeshDef? mesh = n.Mesh;
         DanglyDef? dn = n.Dangly;
         if (mesh == null || dn == null) return null;
-        Vector3[] pos = mesh.Positions;
+        ReadOnlySpan<Vector3> pos = mesh.Positions;
         int nv = pos.Length;
         if (nv <= 0) return null;
 
@@ -132,7 +132,7 @@ public sealed partial class DanglyRig
 
     /// <summary>The anchor set's centroid and size: the pinned vertices, or the lowest-mobility tenth when a
     /// node pins none.</summary>
-    private static int Anchors(float[] mob, Vector3[] pos, ref Vector3 centroid)
+    private static int Anchors(float[] mob, ReadOnlySpan<Vector3> pos, ref Vector3 centroid)
     {
         int nv = mob.Length, n = 0;
         Vector3 sum = Vector3.Zero;
@@ -160,7 +160,7 @@ public sealed partial class DanglyRig
         public readonly Vector3 Lateral;
         public readonly float Width, Length, LateralMin;
 
-        public SwingGrid(DanglyClass cls, float[] mob, Vector3[] pos, Vector3 anchorAt, Vector3 hang)
+        public SwingGrid(DanglyClass cls, float[] mob, ReadOnlySpan<Vector3> pos, Vector3 anchorAt, Vector3 hang)
         {
             Columns = 1; Segments = 1;
             Lateral = Vector3.Zero; Width = 0f; Length = 0f; LateralMin = 0f;
@@ -190,7 +190,7 @@ public sealed partial class DanglyRig
     }
 
     /// <summary>The widest-spread direction across the hang axis, from the moving set's lateral covariance.</summary>
-    private static Vector3 Principal(float[] mob, Vector3[] pos, Vector3 anchorAt, Vector3 hang)
+    private static Vector3 Principal(float[] mob, ReadOnlySpan<Vector3> pos, Vector3 anchorAt, Vector3 hang)
     {
         Vector3 e1 = MathF.Abs(hang.Z) < 0.9f ? Vector3.Cross(hang, Vector3.UnitZ)
                                               : Vector3.Cross(hang, Vector3.UnitX);
@@ -265,7 +265,7 @@ public sealed partial class DanglyRig
     /// <summary>The skin weights that bind the mesh to the bones, and the per-joint excursion caps the owned
     /// vertices' mobility gives. Four influences a vertex, summing to 1, with the part's own bone taking
     /// whatever the hats leave.</summary>
-    private static void Weights(DanglyRig rig, in SwingGrid grid, float[] mob, Vector3[] pos,
+    private static void Weights(DanglyRig rig, in SwingGrid grid, float[] mob, ReadOnlySpan<Vector3> pos,
                                 Vector3 anchorAt, Vector3 hang, float disp, float meanMob)
     {
         int nv = mob.Length, nj = rig.JointRest.Length;
@@ -409,7 +409,7 @@ public sealed partial class DanglyRig
     /// <summary>Per joint, the area-weighted normal outer product of the faces whose centroid it owns: its
     /// eigenvalues say how broadside the joint is to a wind from each direction. A joint that owns no face
     /// takes the whole mesh's tensor, and a mesh with no face at all is isotropic.</summary>
-    private static void Drag(DanglyRig rig, MeshDef mesh, Vector3[] pos)
+    private static void Drag(DanglyRig rig, MeshDef mesh, ReadOnlySpan<Vector3> pos)
     {
         int nj = rig.JointRest.Length;
         var diag = new Vector3[nj];

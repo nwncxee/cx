@@ -389,6 +389,9 @@ public static partial class TileBuild
         int vAt = 0, iAt = 0;
         float area = 0f;
         var surfaces = new int[ni / 3];
+        Span<Vector3> positions = outMesh.Positions.Own, normals = outMesh.Normals.Own;
+        Span<Vector4> tans = outMesh.Tangents.Own;
+        Span<uint> cols = outMesh.Colors.Own, indices = outMesh.Indices.Own;
         foreach (int node in members)
         {
             MeshDef m = def.Nodes[node].Mesh!;
@@ -397,18 +400,18 @@ public static partial class TileBuild
             for (int v = 0; v < m.Positions.Length; v++)
             {
                 Vector3 p = Vector3.Transform(m.Positions[v], w);
-                outMesh.Positions[vAt + v] = p;
+                positions[vAt + v] = p;
                 bmin = Vector3.Min(bmin, p);
                 bmax = Vector3.Max(bmax, p);
                 if (v < m.Normals.Length)
                 {
                     Vector3 nr = Vector3.TransformNormal(m.Normals[v], rot);
                     float nLen = nr.Length();
-                    outMesh.Normals[vAt + v] = nLen > 1e-12f && float.IsFinite(nLen) ? nr / nLen : Vector3.UnitZ;
+                    normals[vAt + v] = nLen > 1e-12f && float.IsFinite(nLen) ? nr / nLen : Vector3.UnitZ;
                 }
                 else
                 {
-                    outMesh.Normals[vAt + v] = Vector3.UnitZ;
+                    normals[vAt + v] = Vector3.UnitZ;
                 }
                 if (tangents && v < m.Tangents.Length)
                 {
@@ -416,11 +419,11 @@ public static partial class TileBuild
                     Vector3 tr = Vector3.TransformNormal(new Vector3(tg.X, tg.Y, tg.Z), rot);
                     float tLen = tr.Length();
                     Vector3 td = tLen > 1e-12f && float.IsFinite(tLen) ? tr / tLen : Vector3.UnitX;
-                    outMesh.Tangents[vAt + v] = new Vector4(td, tg.W);
+                    tans[vAt + v] = new Vector4(td, tg.W);
                 }
-                if (colors && v < m.Colors.Length) outMesh.Colors[vAt + v] = m.Colors[v];
+                if (colors && v < m.Colors.Length) cols[vAt + v] = m.Colors[v];
                 for (int s = 0; s < 4; s++)
-                    if (outMesh.Uv[s].Length > 0 && v < m.Uv[s].Length) outMesh.Uv[s][vAt + v] = m.Uv[s][v];
+                    if (outMesh.Uv[s].Length > 0 && v < m.Uv[s].Length) outMesh.Uv[s].Own[vAt + v] = m.Uv[s][v];
             }
             // A MIRRORED node (negative determinant) reverses triangle orientation when its vertices are
             // baked into model space, so the merged mesh would wind backwards there: back-face culled away,
@@ -432,9 +435,9 @@ public static partial class TileBuild
             if (mirrored) _mirroredMembers++;
             for (int k = 0; k + 2 < m.Indices.Length; k += 3)
             {
-                outMesh.Indices[iAt + k] = m.Indices[k] + (uint)vAt;
-                outMesh.Indices[iAt + k + 1] = m.Indices[mirrored ? k + 2 : k + 1] + (uint)vAt;
-                outMesh.Indices[iAt + k + 2] = m.Indices[mirrored ? k + 1 : k + 2] + (uint)vAt;
+                indices[iAt + k] = m.Indices[k] + (uint)vAt;
+                indices[iAt + k + 1] = m.Indices[mirrored ? k + 2 : k + 1] + (uint)vAt;
+                indices[iAt + k + 2] = m.Indices[mirrored ? k + 1 : k + 2] + (uint)vAt;
             }
             // The member's per-face MATERIAL ids, carried across the merge: the grass source tests them
             // (AurGrassMaterialInUse, GrassField.Db) and a merged mesh that reported one id for every face
@@ -450,9 +453,10 @@ public static partial class TileBuild
             vAt += m.Positions.Length;
             iAt += m.Indices.Length;
         }
-        outMesh.Faces = Faces(outMesh);
-        for (int t = 0; t < outMesh.Faces.Length && t < surfaces.Length; t++)
-            outMesh.Faces[t].Surface = surfaces[t];
+        FaceDef[] faces = Faces(outMesh);
+        for (int t = 0; t < faces.Length && t < surfaces.Length; t++)
+            faces[t].Surface = surfaces[t];
+        outMesh.Faces = faces;
         outMesh.BMin = bmin;
         outMesh.BMax = bmax;
         outMesh.Average = (bmin + bmax) * 0.5f;

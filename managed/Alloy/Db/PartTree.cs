@@ -787,25 +787,28 @@ public static partial class PartTree
     {
         int n = src.Positions.Length;
         bool rot = q != Quaternion.Identity;
+        Span<Vector3> positions = into.Positions.Own, normals = into.Normals.Own;
+        Span<Vector4> tangents = into.Tangents.Own;
+        Span<uint> colors = into.Colors.Own, indices = into.Indices.Own;
         for (int i = 0; i < n; i++)
         {
-            into.Positions[vo + i] = rot ? t + Vector3.Transform(src.Positions[i], q) : t + src.Positions[i];
-            if (into.Normals.Length != 0)
-                into.Normals[vo + i] = i < src.Normals.Length
+            positions[vo + i] = rot ? t + Vector3.Transform(src.Positions[i], q) : t + src.Positions[i];
+            if (normals.Length != 0)
+                normals[vo + i] = i < src.Normals.Length
                     ? (rot ? Vector3.Transform(src.Normals[i], q) : src.Normals[i])
                     : Vector3.Zero;
             for (int s = 0; s < 4; s++)
                 if (into.Uv[s].Length != 0)
-                    into.Uv[s][vo + i] = i < src.Uv[s].Length ? src.Uv[s][i] : Vector2.Zero;
-            if (into.Colors.Length != 0) into.Colors[vo + i] = i < src.Colors.Length ? src.Colors[i] : MeshArena.PaintDefault;
-            if (into.Tangents.Length != 0)
+                    into.Uv[s].Own[vo + i] = i < src.Uv[s].Length ? src.Uv[s][i] : Vector2.Zero;
+            if (colors.Length != 0) colors[vo + i] = i < src.Colors.Length ? src.Colors[i] : MeshArena.PaintDefault;
+            if (tangents.Length != 0)
             {
                 Vector4 t4 = i < src.Tangents.Length ? src.Tangents[i] : default;
                 Vector3 t3 = rot ? Vector3.Transform(new Vector3(t4.X, t4.Y, t4.Z), q) : new Vector3(t4.X, t4.Y, t4.Z);
-                into.Tangents[vo + i] = new Vector4(t3, t4.W);
+                tangents[vo + i] = new Vector4(t3, t4.W);
             }
         }
-        for (int i = 0; i < src.Indices.Length; i++) into.Indices[io + i] = (uint)(src.Indices[i] + vo);
+        for (int i = 0; i < src.Indices.Length; i++) indices[io + i] = (uint)(src.Indices[i] + vo);
         vo += n;
         io += src.Indices.Length;
     }

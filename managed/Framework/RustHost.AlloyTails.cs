@@ -1266,7 +1266,7 @@ public static unsafe partial class RustHost
     internal static bool P19TailsTilePlanNodeParentValid(int parent, int nodeIdx)
         => cxrs_p19_tails_tile_plan_node_parent_valid(parent, nodeIdx) != 0;
 
-    internal static int P19TailsTilePlanBuildFaces(Vector3[] positions, uint[] indices, Span<RustTailsTileFaceOut> outFaces)
+    internal static int P19TailsTilePlanBuildFaces(ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices, Span<RustTailsTileFaceOut> outFaces)
     {
         fixed (Vector3* pp = positions)
         fixed (uint* pi = indices)

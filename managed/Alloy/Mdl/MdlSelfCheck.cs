@@ -579,7 +579,7 @@ donemodel cx_body
                 Bones = new[] { 10u, 11u, 12u, 13u },
                 BoneIndices = new ushort[16],
             };
-            for (int i = 0; i < 16; i++) skin.BoneIndices[i] = (ushort)(i / 4 * 10 + i % 4);
+            for (int i = 0; i < 16; i++) skin.BoneIndices.Own[i] = (ushort)(i / 4 * 10 + i % 4);
             var dangly = new DanglyDef { Constraints = new[] { 0.1f, 0.2f, 0.3f, 0.4f } };
             var node = new NodeDef { Kind = NodeKind.Skin, Mesh = md, Skin = skin, Dangly = dangly };
 

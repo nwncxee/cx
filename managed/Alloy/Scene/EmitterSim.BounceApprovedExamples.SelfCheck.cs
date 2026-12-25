@@ -416,7 +416,7 @@ internal static unsafe partial class EmitterSim
         AddFixtureObject(scene, mdl, mdl.Classification, pos, isStatic, objs, models);
     }
 
-    private static FaceDef[] BuildQuadFaces(Vector3[] p, Vector3 n, int surface)
+    private static FaceDef[] BuildQuadFaces(ReadOnlySpan<Vector3> p, Vector3 n, int surface)
     {
         float d = -Vector3.Dot(n, p[0]);
         return new[]

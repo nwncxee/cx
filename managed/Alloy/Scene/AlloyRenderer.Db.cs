@@ -2329,14 +2329,14 @@ public sealed unsafe partial class AlloyRenderer
         Vector3 ro = Vector3.Transform(new Vector3(x, y, zHi), inv);
         Vector3 re = Vector3.Transform(new Vector3(x, y, zLo), inv);
         Vector3 rd = re - ro;
-        Vector3[] pos = mesh.Positions;
-        uint[] idx = mesh.Indices;
+        ReadOnlySpan<Vector3> pos = mesh.Positions;
+        ReadOnlySpan<uint> idx = mesh.Indices;
         bool hit = false;
         for (int i = 0; i + 2 < idx.Length; i += 3)
         {
             uint i0 = idx[i], i1 = idx[i + 1], i2 = idx[i + 2];
             if (i0 >= (uint)pos.Length || i1 >= (uint)pos.Length || i2 >= (uint)pos.Length) continue;
-            Vector3 v0 = pos[i0], e1 = pos[i1] - v0, e2 = pos[i2] - v0;
+            Vector3 v0 = pos[(int)i0], e1 = pos[(int)i1] - v0, e2 = pos[(int)i2] - v0;
             Vector3 h = Vector3.Cross(rd, e2);
             float det = Vector3.Dot(e1, h);
             if (MathF.Abs(det) < 1e-7f) continue;

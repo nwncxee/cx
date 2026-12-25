@@ -386,8 +386,8 @@ public static unsafe partial class DbAnim
                     if (at < 0) return false;
                     slot[c] = at;
                 }
-                _newIdx[k] ??= (ushort[])skin.BoneIndices.Clone();
-                _newWeight[k] ??= (Vector4[])skin.Weights.Clone();
+                _newIdx[k] ??= skin.BoneIndices.ToArray();
+                _newWeight[k] ??= skin.Weights.ToArray();
                 ushort[] idx = _newIdx[k]!;
                 Vector4[] wgt = _newWeight[k]!;
                 Span<float> four = stackalloc float[4];
@@ -404,7 +404,7 @@ public static unsafe partial class DbAnim
                 Vector3 nLocal = Norm(Vector3.TransformNormal(nAvg, _restInv[k]));
                 if (nLocal != Vector3.Zero)
                 {
-                    _newNrm[k] ??= (Vector3[])mesh.Normals.Clone();
+                    _newNrm[k] ??= mesh.Normals.ToArray();
                     _newNrm[k]![i] = nLocal;
                     wroteN = true;
                     if (mesh.Tangents.Length >= nv && mesh.Tangents[i].W != 0f)
@@ -415,7 +415,7 @@ public static unsafe partial class DbAnim
                         Vector4 tOrtho = RustHost.P18DbAnimWeaveReorthoTangent(nLocal, mesh.Tangents[i]);
                         if (tOrtho.W != 0f)
                         {
-                            _newTan[k] ??= (Vector4[])mesh.Tangents.Clone();
+                            _newTan[k] ??= mesh.Tangents.ToArray();
                             _newTan[k]![i] = tOrtho;
                         }
                     }
@@ -467,8 +467,8 @@ public static unsafe partial class DbAnim
             if (_newTan[k] != null) mesh.Tangents = _newTan[k]!;
             SkinDef skin = _skin[k].Copy();
             skin.BoneNames = _names[k].ToArray();
-            skin.BoneNodes = new int[skin.BoneNames.Length];
-            for (int b = 0; b < skin.BoneNodes.Length; b++) skin.BoneNodes[b] = -1;
+            skin.BoneNodes = Kept.New(skin.BoneNames.Length, out Span<int> nodes);
+            nodes.Fill(-1);
             skin.BoneNodesAreMap = false;
             // The per-slot binds carry what the two per-NODE arrays stated, so a slot this part's other
             // vertices use keeps the matrix its file authored and only a stitch slot is derived.

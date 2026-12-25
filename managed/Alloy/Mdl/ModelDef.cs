@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using CX.Framework;
 
 namespace CX.Alloy.Mdl;
 
@@ -105,7 +106,7 @@ public sealed class NodeDef
     public string Name = "";
     /// <summary>This node's index in <see cref="ModelDef.Nodes"/>, and its parent's (-1 for the root).</summary>
     public int Index, Parent = -1;
-    public int[] Children = Array.Empty<int>();
+    public Kept<int> Children = Kept<int>.Empty;
     public NodeKind Kind;
     /// <summary>The file's node-type bit set, kept verbatim (the kind is derived from it).</summary>
     public uint ContentFlags;
@@ -185,8 +186,8 @@ public sealed class ControllerTrack
     /// <summary>True when parsed from an ASCII single-value controller line with zero float values
     /// (e.g. a bare <c>detonate</c> line on an emitter, which writes column byte <c>0xff</c> per MDL-CTRL-012).</summary>
     public bool EmptySingle;
-    public float[] Times = Array.Empty<float>();
-    public float[] Values = Array.Empty<float>();
+    public Kept<float> Times = Kept<float>.Empty;
+    public Kept<float> Values = Kept<float>.Empty;
     /// <summary>Lazy immutable cache of Hermite slopes (3-col) or SQUAD control quaternions (4-col), matching
     /// <c>cx_core::anim_curves</c>; published once constructed.</summary>
     internal PrecomputedCurve? Curves;
@@ -227,21 +228,21 @@ internal sealed class PrecomputedCurve
         PrecomputedCurve? c = track.Curves;
         if (c != null) return c;
         if (track.Bezier) return null;
-        float[] times = track.Times;
-        float[] values = track.Values;
+        ReadOnlySpan<float> times = track.Times;
+        ReadOnlySpan<float> values = track.Values;
         int n = times.Length;
         if (n < 3) return null;
         PrecomputedCurve? built = track.Columns switch
         {
-            3 when values.Length >= n * 3 => BuildPosition(times, MemoryMarshal.Cast<float, Vector3>(values.AsSpan(0, n * 3)), n),
-            4 when values.Length >= n * 4 => BuildTurn(times, MemoryMarshal.Cast<float, Quaternion>(values.AsSpan(0, n * 4)), n),
+            3 when values.Length >= n * 3 => BuildPosition(times, MemoryMarshal.Cast<float, Vector3>(values[..(n * 3)]), n),
+            4 when values.Length >= n * 4 => BuildTurn(times, MemoryMarshal.Cast<float, Quaternion>(values[..(n * 4)]), n),
             _ => null,
         };
         if (built != null) track.Curves = built;
         return built;
     }
 
-    private static PrecomputedCurve BuildPosition(float[] times, ReadOnlySpan<Vector3> src, int n)
+    private static PrecomputedCurve BuildPosition(ReadOnlySpan<float> times, ReadOnlySpan<Vector3> src, int n)
     {
         Vector3[] pts = src.ToArray();
         bool isLoop = pts[0] == pts[n - 1];
@@ -273,7 +274,7 @@ internal sealed class PrecomputedCurve
         return new PrecomputedCurve(pts, m0, m1);
     }
 
-    private static PrecomputedCurve BuildTurn(float[] times, ReadOnlySpan<Quaternion> src, int n)
+    private static PrecomputedCurve BuildTurn(ReadOnlySpan<float> times, ReadOnlySpan<Quaternion> src, int n)
     {
         bool isLoop = MathF.Abs(Quaternion.Dot(src[0], src[n - 1])) >= 1f - 1e-6f;
         var keys = new Quaternion[n];
@@ -322,7 +323,7 @@ internal sealed class PrecomputedCurve
 
     /// <summary>Evaluate precomputed monotone cubic Hermite position at <paramref name="t"/>; returns false
     /// when <paramref name="t"/> lies at or before key 0 or past the last key (matching <c>eval_position</c>).</summary>
-    internal bool EvalPosition(float[] times, float t, out Vector3 v)
+    internal bool EvalPosition(ReadOnlySpan<float> times, float t, out Vector3 v)
     {
         int n = times.Length;
         if (Points == null || M0 == null || M1 == null || n < 3 || !(t > times[0]) || t > times[n - 1])
@@ -344,7 +345,7 @@ internal sealed class PrecomputedCurve
 
     /// <summary>Evaluate precomputed SQUAD orientation at <paramref name="t"/>; returns false when
     /// <paramref name="t"/> lies at or before key 0 or past the last key (matching <c>eval_turn</c>).</summary>
-    internal bool EvalQuat(float[] times, float t, out Quaternion q)
+    internal bool EvalQuat(ReadOnlySpan<float> times, float t, out Quaternion q)
     {
         int n = times.Length;
         if (Keys == null || S0 == null || S1 == null || n < 3 || !(t > times[0]) || t > times[n - 1])
@@ -363,7 +364,7 @@ internal sealed class PrecomputedCurve
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int FindSegment(float[] times, int n, float t)
+    private static int FindSegment(ReadOnlySpan<float> times, int n, float t)
     {
         int lo = 1, hi = n - 1;
         while (lo < hi)
@@ -450,19 +451,19 @@ internal sealed class PrecomputedCurve
 /// triangle list over them, and the faces the walkmesh, hit test and shadow passes read.</summary>
 public sealed class MeshDef
 {
-    public Vector3[] Positions = Array.Empty<Vector3>();
+    public Kept<Vector3> Positions = Kept<Vector3>.Empty;
     /// <summary>Final (welded, smoothing-group) normals: the per-model source <c>MeshLod</c> reads.</summary>
-    public Vector3[] Normals = Array.Empty<Vector3>();
+    public Kept<Vector3> Normals = Kept<Vector3>.Empty;
     /// <summary>xyz tangent, w handedness; empty when the mesh has no UVs to derive them from.</summary>
-    public Vector4[] Tangents = Array.Empty<Vector4>();
+    public Kept<Vector4> Tangents = Kept<Vector4>.Empty;
     /// <summary>Up to four UV sets; an absent set is an empty array. Set 0 is the diffuse one; 1..3 are what a
     /// content shader reads at <c>vTcIn1..3</c>, uploaded only for a mesh that carries one.</summary>
-    public Vector2[][] Uv = { Array.Empty<Vector2>(), Array.Empty<Vector2>(), Array.Empty<Vector2>(), Array.Empty<Vector2>() };
+    public Kept<Vector2>[] Uv = [Kept<Vector2>.Empty, Kept<Vector2>.Empty, Kept<Vector2>.Empty, Kept<Vector2>.Empty];
     /// <summary>Per-vertex RGBA8, or empty.</summary>
-    public uint[] Colors = Array.Empty<uint>();
+    public Kept<uint> Colors = Kept<uint>.Empty;
     /// <summary>Triangle list into the vertex arrays, three per face, in face order.</summary>
-    public uint[] Indices = Array.Empty<uint>();
-    public FaceDef[] Faces = Array.Empty<FaceDef>();
+    public Kept<uint> Indices = Kept<uint>.Empty;
+    public Kept<FaceDef> Faces = Kept<FaceDef>.Empty;
 
     /// <summary>Texture names: <c>bitmap</c>/<c>texture0</c> then <c>texture1..3</c>; empty for none.</summary>
     public string[] Textures = { "", "", "", "" };
@@ -492,9 +493,9 @@ public sealed class MeshDef
     /// <summary>The engine's precomputed draw groups: <c>vertexindicescount</c> gives a count per group and
     /// <c>vertexindices</c> the group's indices; <c>leftoverfaces</c> the faces no group covers. CX rebuilds
     /// its own batches, so these are carried for fidelity and for the comparison, not consumed.</summary>
-    public int[] VertexIndexCounts = Array.Empty<int>();
-    public uint[][] VertexIndices = Array.Empty<uint[]>();
-    public uint[] LeftoverFaces = Array.Empty<uint>();
+    public Kept<int> VertexIndexCounts = Kept<int>.Empty;
+    public Kept<uint>[] VertexIndices = [];
+    public Kept<uint> LeftoverFaces = Kept<uint>.Empty;
     /// <summary>How many UV streams the compiled file says it uploaded (the engine's <c>uvSetCount</c>);
     /// zero for an ASCII mesh, where <see cref="Uv"/>'s own lengths are the answer.</summary>
     public int UvSetCount;
@@ -528,13 +529,13 @@ public struct FaceDef
 public sealed class SkinDef
 {
     /// <summary>Per vertex, four weights summing to 1.</summary>
-    public Vector4[] Weights = Array.Empty<Vector4>();
+    public Kept<Vector4> Weights = Kept<Vector4>.Empty;
     /// <summary>Per vertex, four bone SLOTS packed one per byte (slot -> <see cref="BoneNodes"/>).</summary>
-    public uint[] Bones = Array.Empty<uint>();
+    public Kept<uint> Bones = Kept<uint>.Empty;
     /// <summary>Slot -> node index in the owning model. <b>A compiled binary states a PART index instead</b>
     /// (the engine resolves bone names against the instantiated part tree in <c>PartSkin::PostProcess</c>, not
     /// against the file), so this member is the one place where the two readers legitimately disagree.</summary>
-    public int[] BoneNodes = Array.Empty<int>();
+    public Kept<int> BoneNodes = Kept<int>.Empty;
     /// <summary>Which of the two forms <see cref="BoneNodes"/> is in, stated by the reader that filled it
     /// rather than inferred from its length. False is the ASCII form (one entry per SLOT, holding that slot's
     /// node); true is the compiled binary's BONE MAP (one entry per model NODE, holding that node's slot, or
@@ -561,15 +562,15 @@ public sealed class SkinDef
     public string[] BoneNames = Array.Empty<string>();
     /// <summary>The faithful per-vertex bone slots, four per vertex: a slot can exceed 255, which
     /// <see cref="Bones"/>'s byte packing cannot carry.</summary>
-    public ushort[] BoneIndices = Array.Empty<ushort>();
+    public Kept<ushort> BoneIndices = Kept<ushort>.Empty;
     /// <summary><c>boneconstantindices</c>, as the file states it.</summary>
-    public int[] BoneConstantIndices = Array.Empty<int>();
+    public Kept<int> BoneConstantIndices = Kept<int>.Empty;
     /// <summary>Influences per vertex (the engine's <c>SkinVertexWeight::influenceCount</c>, which is half the
     /// field count its <c>sscanf</c> matched). Part of the weld key, so the parser keeps it.</summary>
-    public int[] Influences = Array.Empty<int>();
+    public Kept<int> Influences = Kept<int>.Empty;
     /// <summary>Per slot, the inverse bind pose (node space -> bone space).</summary>
-    public Quaternion[] BindRotation = Array.Empty<Quaternion>();
-    public Vector3[] BindTranslation = Array.Empty<Vector3>();
+    public Kept<Quaternion> BindRotation = Kept<Quaternion>.Empty;
+    public Kept<Vector3> BindTranslation = Kept<Vector3>.Empty;
     /// <summary>Per SLOT, the inverse bind pose already flattened out of whichever form stated it, for a
     /// consumer that rebuilt the bone table (the part-boundary stitch). A null entry, and any slot past the
     /// array, is derived from the assembled rest pose instead; an empty array is every slot derived.</summary>
@@ -583,7 +584,7 @@ public sealed class SkinDef
 /// <summary>Dangly mesh: per-vertex constraint weights and the three solver terms.</summary>
 public sealed class DanglyDef
 {
-    public float[] Constraints = Array.Empty<float>();
+    public Kept<float> Constraints = Kept<float>.Empty;
     public float Displacement, Tightness, Period;
 }
 
@@ -591,17 +592,17 @@ public sealed class DanglyDef
 public sealed class AnimMeshDef
 {
     public float SamplePeriod;
-    public Vector3[][] Positions = Array.Empty<Vector3[]>();
-    public Vector2[][] Uvs = Array.Empty<Vector2[]>();
+    public Kept<Vector3>[] Positions = [];
+    public Kept<Vector2>[] Uvs = [];
     /// <summary>The per-frame smooth normals the post-process derives (the engine's <c>animNormals</c> at
     /// <c>MdlNodeAnimMesh+0x2f0</c>); no keyword states them.</summary>
-    public Vector3[][] Normals = Array.Empty<Vector3[]>();
+    public Kept<Vector3>[] Normals = [];
 }
 
 /// <summary>AABB tree over a mesh's faces (walkmesh / hit test): a node is a leaf when <see cref="AabbNode.Face"/> >= 0.</summary>
 public sealed class AabbDef
 {
-    public AabbNode[] Tree = Array.Empty<AabbNode>();
+    public Kept<AabbNode> Tree = Kept<AabbNode>.Empty;
 }
 
 public struct AabbNode
@@ -622,8 +623,8 @@ public sealed class LightDef
     public bool AmbientOnly, Dynamic = true, AffectDynamic = true, Shadow = true, GenerateFlare,
                 Fading = true;
     public string[] FlareTextures = Array.Empty<string>();
-    public float[] FlareSizes = Array.Empty<float>(), FlarePositions = Array.Empty<float>();
-    public Vector3[] FlareColors = Array.Empty<Vector3>();
+    public Kept<float> FlareSizes = Kept<float>.Empty, FlarePositions = Kept<float>.Empty;
+    public Kept<Vector3> FlareColors = Kept<Vector3>.Empty;
 }
 
 /// <summary>Emitter node parameters the file states as fields (rates, sizes, colours are controllers).</summary>
@@ -803,24 +804,24 @@ public static class Ctl
 public sealed class MeshRaw
 {
     /// <summary>Authored positions, one per <c>verts</c> line.</summary>
-    public Vector3[] Verts = Array.Empty<Vector3>();
+    public Kept<Vector3> Verts = Kept<Vector3>.Empty;
     /// <summary>Authored UV sets, one per <c>tverts</c>/<c>tverts1..3</c> array, indexed by a face's
     /// <c>T</c> corners and not by vertex. THREE floats wide, because a <c>tverts</c> line states three and
     /// <c>NodeVertex::operator==</c> compares all three -- dropping the unused <c>w</c> before the weld would
     /// merge two corners the engine keeps apart. Only the upload drops it.</summary>
-    public Vector3[][] TVerts = { Array.Empty<Vector3>(), Array.Empty<Vector3>(), Array.Empty<Vector3>(), Array.Empty<Vector3>() };
+    public Kept<Vector3>[] TVerts = [Kept<Vector3>.Empty, Kept<Vector3>.Empty, Kept<Vector3>.Empty, Kept<Vector3>.Empty];
     /// <summary>Per-face UV corner triples for sets 1..3 (<c>texindices1..3</c>), set 0 being the face's own
     /// <see cref="RawFace.T"/>. The engine reads these as floats and rounds; an absent set is empty.</summary>
-    public Vector3[][] TexIndices = { Array.Empty<Vector3>(), Array.Empty<Vector3>(), Array.Empty<Vector3>() };
+    public Kept<Vector3>[] TexIndices = [Kept<Vector3>.Empty, Kept<Vector3>.Empty, Kept<Vector3>.Empty];
     /// <summary>Authored per-vertex colours (<c>colors</c>), RGB in 0..1.</summary>
-    public Vector3[] Colors = Array.Empty<Vector3>();
+    public Kept<Vector3> Colors = Kept<Vector3>.Empty;
     /// <summary>Authored per-vertex normals (<c>normals</c>), when the file states them.</summary>
-    public Vector3[] Normals = Array.Empty<Vector3>();
+    public Kept<Vector3> Normals = Kept<Vector3>.Empty;
     /// <summary>Authored tangent frames (<c>tangents</c>), when the file states them.</summary>
-    public Vector4[] Tangents = Array.Empty<Vector4>();
-    public RawFace[] Faces = Array.Empty<RawFace>();
+    public Kept<Vector4> Tangents = Kept<Vector4>.Empty;
+    public Kept<RawFace> Faces = Kept<RawFace>.Empty;
     /// <summary><c>mirrorlist</c>: the faces whose winding the skin post-process flips.</summary>
-    public int[] MirrorList = Array.Empty<int>();
+    public Kept<int> MirrorList = Kept<int>.Empty;
 }
 
 /// <summary>One authored face: three position corners, the smoothing group, three UV corners for set 0, and

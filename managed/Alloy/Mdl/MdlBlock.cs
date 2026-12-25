@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using CX.Framework;
 
 namespace CX.Alloy.Mdl;
 
@@ -46,21 +47,20 @@ internal ref struct MdlBlock
     private string Name() => Encoding.Latin1.GetString(Take(Count()));
     private string Utf8() => Encoding.UTF8.GetString(Take(Count()));
 
-    private T[] Many<T>() where T : unmanaged
+    private Kept<T> Many<T>() where T : unmanaged
     {
         int n = Count();
-        if (n == 0) return [];
         ReadOnlySpan<byte> from = Take(checked(n * Unsafe.SizeOf<T>()));
-        T[] all = GC.AllocateUninitializedArray<T>(n);
-        from.CopyTo(MemoryMarshal.AsBytes(all.AsSpan()));
+        Kept<T> all = Kept.New(n, out Span<T> room);
+        from.CopyTo(MemoryMarshal.AsBytes(room));
         return all;
     }
 
-    private T[][] Lists<T>() where T : unmanaged
+    private Kept<T>[] Lists<T>() where T : unmanaged
     {
         int n = Count();
         if (n == 0) return [];
-        var all = new T[n][];
+        var all = new Kept<T>[n];
         for (int i = 0; i < n; i++) all[i] = Many<T>();
         return all;
     }
@@ -193,9 +193,9 @@ internal ref struct MdlBlock
 
     /// <summary>A late tangent pass: the tangents, the vertex each new one copies, and the pairs of a place in the index list
     /// and the vertex it names now.</summary>
-    internal (Vector4[] Tangents, int[] Copies, int[] Moved) Tangents()
+    internal (Kept<Vector4> Tangents, int[] Copies, int[] Moved) Tangents()
     {
         Take(Head);
-        return (Many<Vector4>(), Many<int>(), MemoryMarshal.Cast<byte, int>(Take(checked(Count() * 2 * sizeof(int)))).ToArray());
+        return (Many<Vector4>(), Many<int>().ToArray(), MemoryMarshal.Cast<byte, int>(Take(checked(Count() * 2 * sizeof(int)))).ToArray());
     }
 }

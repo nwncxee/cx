@@ -298,7 +298,7 @@ public static unsafe partial class DbAnim
         SkinDef? skin = rig.Skin;
         if (at < 0 || js == null || !js.Seeded || skin == null) return false;
         Span<Matrix4x4> bones = AlloyRenderer.DbBoneCell(at, rig.BoneCount);
-        Vector3[] rest = mesh.Positions;
+        ReadOnlySpan<Vector3> rest = mesh.Positions;
         n = Math.Min(n, Math.Min(skin.Weights.Length, skin.Bones.Length));
         if (bones.IsEmpty || n <= 0) return false;
         DanglyFade? fade = _dangly.Fade[part];

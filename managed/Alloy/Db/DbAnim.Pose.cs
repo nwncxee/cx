@@ -511,62 +511,64 @@ public static unsafe partial class DbAnim
 
     /// <summary>The engine's key search as <see cref="CX.Alloy.AnimKeys"/> transcribes it: a binary
     /// search where the engine scans, which its own self-check proves identical.</summary>
-    private static void Key(ControllerTrack c, float t, out int idx, out float alpha)
+    private static void Key(ReadOnlySpan<float> times, float t, out int idx, out float alpha)
     {
-        fixed (float* times = c.Times) AnimKeys.Key(times, c.Times.Length, t, out idx, out alpha);
+        fixed (float* at = times) AnimKeys.Key(at, times.Length, t, out idx, out alpha);
     }
 
     /// <summary>A scalar track at <paramref name="t"/>: the engine's three branches
     /// (<c>GetFloatValue</c> @0x498480), or the cubic Bezier for a Bezier-authored track.</summary>
     private static float SampleFloat(ControllerTrack c, float t)
     {
-        int n = c.Times.Length;
-        if (n == 0 || c.Values.Length == 0) return 0f;
-        if (n == 1) return c.Values[0];
+        ReadOnlySpan<float> times = c.Times.Span, values = c.Values.Span;
+        int n = times.Length;
+        if (n == 0 || values.Length == 0) return 0f;
+        if (n == 1) return values[0];
         int st = Rows(c) * c.Columns;
-        if (!Holds(c, n, st, 1)) return 0f;
-        Key(c, t, out int idx, out float a);
-        if (idx == 0) return c.Values[0];
-        if (idx >= n) return c.Values[(n - 1) * st];
+        if (!Holds(c, n, values.Length, 1)) return 0f;
+        Key(times, t, out int idx, out float a);
+        if (idx == 0) return values[0];
+        if (idx >= n) return values[(n - 1) * st];
         int k = (idx - 1) * st;
-        if (c.Bezier) return Bezier(c.Values[k], c.Values[k + 2 * c.Columns],
-                                    c.Values[k + st], c.Values[k + st + c.Columns], a);
-        return (1f - a) * c.Values[k] + a * c.Values[k + st];
+        if (c.Bezier) return Bezier(values[k], values[k + 2 * c.Columns],
+                                    values[k + st], values[k + st + c.Columns], a);
+        return (1f - a) * values[k] + a * values[k + st];
     }
 
     /// <summary>A vector track at <paramref name="t"/> (<c>GetVectorValue</c> @0x498620). The position-scale
     /// multiply is the caller's, because only the POSITION controller takes it.</summary>
     private static Vector3 SampleVector(ControllerTrack c, float t)
     {
-        int n = c.Times.Length;
-        if (n == 0 || c.Values.Length < 3) return default;
-        if (n == 1) return V3(c.Values, 0);
+        ReadOnlySpan<float> times = c.Times.Span, values = c.Values.Span;
+        int n = times.Length;
+        if (n == 0 || values.Length < 3) return default;
+        if (n == 1) return V3(values, 0);
         int st = Rows(c) * c.Columns;
-        if (!Holds(c, n, st, 3)) return default;
+        if (!Holds(c, n, values.Length, 3)) return default;
         if (!c.Bezier && n >= 3 && st == 3 && AnimKnobs.Curves.V)
         {
             PrecomputedCurve? curve = PrecomputedCurve.For(c);
             if (curve != null)
             {
-                if (!(t > c.Times[0])) return curve.Points![0];
-                if (t > c.Times[n - 1]) return curve.Points![n - 1];
-                if (curve.EvalPosition(c.Times, t, out Vector3 cv)) return cv;
+                if (!(t > times[0])) return curve.Points![0];
+                if (t > times[n - 1]) return curve.Points![n - 1];
+                if (curve.EvalPosition(times, t, out Vector3 cv)) return cv;
             }
         }
-        Key(c, t, out int idx, out float a);
-        if (idx == 0) return V3(c.Values, 0);
-        if (idx >= n) return V3(c.Values, (n - 1) * st);
+        Key(times, t, out int idx, out float a);
+        if (idx == 0) return V3(values, 0);
+        if (idx >= n) return V3(values, (n - 1) * st);
         int k = (idx - 1) * st;
         if (c.Bezier)
         {
             // Rows are (value, in-tangent, out-tangent), each `Columns` wide: the near key's OUT row is two
             // columns on, and the far key's IN row one column past its value.
             int o = 2 * c.Columns, j = k + st, m = c.Columns;
-            return new Vector3(Bezier(c.Values[k], c.Values[k + o], c.Values[j], c.Values[j + m], a),
-                               Bezier(c.Values[k + 1], c.Values[k + o + 1], c.Values[j + 1], c.Values[j + m + 1], a),
-                               Bezier(c.Values[k + 2], c.Values[k + o + 2], c.Values[j + 2], c.Values[j + m + 2], a));
+            return new Vector3(Bezier(values[k], values[k + o], values[j], values[j + m], a),
+                               Bezier(values[k + 1], values[k + o + 1], values[j + 1], values[j + m + 1], a),
+                               Bezier(values[k + 2], values[k + o + 2], values[j + 2], values[j + m + 2], a));
         }
-        return V3(c.Values, k) * (1f - a) + V3(c.Values, k + st) * a;
+        return V3(values, k) * (1f - a) + V3(values, k + st) * a;
     }
 
     /// <summary>A rotation track at <paramref name="t"/> (<c>GetQuaternionValue</c> @0x498640). Keys are stored
@@ -574,41 +576,42 @@ public static unsafe partial class DbAnim
     /// Bezier form for rotations.</summary>
     private static Quaternion SampleQuat(ControllerTrack c, float t)
     {
-        int n = c.Times.Length;
-        if (n == 0 || c.Values.Length < 4) return Quaternion.Identity;
-        if (n == 1) return Q4(c.Values, 0);
+        ReadOnlySpan<float> times = c.Times.Span, values = c.Values.Span;
+        int n = times.Length;
+        if (n == 0 || values.Length < 4) return Quaternion.Identity;
+        if (n == 1) return Q4(values, 0);
         int st = Rows(c) * c.Columns;
-        if (!Holds(c, n, st, 4)) return Quaternion.Identity;
+        if (!Holds(c, n, values.Length, 4)) return Quaternion.Identity;
         if (!c.Bezier && n >= 3 && st == 4 && AnimKnobs.Curves.V)
         {
             PrecomputedCurve? curve = PrecomputedCurve.For(c);
             if (curve != null)
             {
-                if (!(t > c.Times[0])) return Q4(c.Values, 0);
-                if (t > c.Times[n - 1]) return MemoryMarshal.Cast<float, Quaternion>(c.Values.AsSpan(0, n * 4))[n - 1];
-                if (curve.EvalQuat(c.Times, t, out Quaternion cq)) return cq;
+                if (!(t > times[0])) return Q4(values, 0);
+                if (t > times[n - 1]) return MemoryMarshal.Cast<float, Quaternion>(values[..(n * 4)])[n - 1];
+                if (curve.EvalQuat(times, t, out Quaternion cq)) return cq;
             }
         }
-        Key(c, t, out int idx, out float a);
-        if (idx == 0) return Q4(c.Values, 0);
-        if (idx >= n) return Q4(c.Values, (n - 1) * st);
+        Key(times, t, out int idx, out float a);
+        if (idx == 0) return Q4(values, 0);
+        if (idx >= n) return Q4(values, (n - 1) * st);
         int k = (idx - 1) * st;
-        return Slerp(Q4(c.Values, k), Q4(c.Values, k + st), a);
+        return Slerp(Q4(values, k), Q4(values, k + st), a);
     }
 
-    /// <summary>Whether a multi-key track is as wide as its sampler reads (<paramref name="cols"/> columns) and holds
-    /// all <paramref name="n"/> rows of <paramref name="st"/> floats. The readers drop a track that does not, so
+    /// <summary>Whether a multi-key track is as wide as its sampler reads (<paramref name="cols"/> columns) and has
+    /// <paramref name="floats"/> floats enough for all <paramref name="n"/> rows. The readers drop a track that does not, so
     /// this only keeps a track built some other way from indexing past its own values.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool Holds(ControllerTrack c, int n, int st, int cols) =>
-        RustHost.P18DbAnimControllerHolds(n, c.Columns, c.Bezier, c.Values.Length, cols);
+    private static bool Holds(ControllerTrack c, int n, int floats, int cols) =>
+        RustHost.P18DbAnimControllerHolds(n, c.Columns, c.Bezier, floats, cols);
 
     /// <summary>Rows per key: three for a Bezier track (value, in-tangent, out-tangent), one otherwise.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int Rows(ControllerTrack c) => c.Bezier ? 3 : 1;
 
-    private static Vector3 V3(float[] v, int k) => new(v[k], v[k + 1], v[k + 2]);
-    private static Quaternion Q4(float[] v, int k) => new(v[k], v[k + 1], v[k + 2], v[k + 3]);
+    private static Vector3 V3(ReadOnlySpan<float> v, int k) => new(v[k], v[k + 1], v[k + 2]);
+    private static Quaternion Q4(ReadOnlySpan<float> v, int k) => new(v[k], v[k + 1], v[k + 2], v[k + 3]);
 
     /// <summary>
     /// A cubic Bezier segment between two keys, on <c>InterpolateBezier</c> @0x5b9140's polynomial

@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Alloy.Mdl;
 using CX.Alloy.Physics;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -38,11 +39,14 @@ internal sealed class MdlFields
     private void Vec(string name, Vector3 v, Vector3 usual = default) => Put(name, Say(v), Say(usual));
 
     /// <summary>An array's length and the digest of its words; every not-a-number is one, and -0 is not 0.</summary>
-    private void Many<T>(string name, T[]? a) where T : unmanaged
-        => Put(name, a == null ? "null" : a.Length == 0 ? "0" : $"{a.Length}:{Digest(a):x8}", "0");
+    private void Many<T>(string name, Kept<T>? a) where T : unmanaged
+        => Put(name, a == null ? "null" : a.Length == 0 ? "0" : $"{a.Length}:{Digest<T>(a):x8}", "0");
 
-    private void Floats<T>(string name, T[]? a) where T : unmanaged
-        => Put(name, a == null ? "null" : a.Length == 0 ? "0" : $"{a.Length}:{DigestFloats(MemoryMarshal.Cast<T, float>(a.AsSpan())):x8}", "0");
+    private void Many<T>(string name, T[] a) where T : unmanaged => Many(name, Kept.Of<T>(a));
+    private void Floats<T>(string name, T[] a) where T : unmanaged => Floats(name, Kept.Of<T>(a));
+
+    private void Floats<T>(string name, Kept<T>? a) where T : unmanaged
+        => Put(name, a == null ? "null" : a.Length == 0 ? "0" : $"{a.Length}:{DigestFloats(MemoryMarshal.Cast<T, float>(a.Span)):x8}", "0");
 
     private void Texts(string name, string[] a)
     {
@@ -119,7 +123,7 @@ internal sealed class MdlFields
         Vec("Mesh.BMin", m.BMin); Vec("Mesh.BMax", m.BMax); Vec("Mesh.Average", m.Average);
         Flt("Mesh.Radius", m.Radius); Flt("Mesh.SurfaceArea", m.SurfaceArea);
         Num("Mesh.RenderHintId", m.RenderHintId); Many("Mesh.VertexIndexCounts", m.VertexIndexCounts);
-        Jagged("Mesh.VertexIndices", m.VertexIndices, static a => Digest(a));
+        Jagged("Mesh.VertexIndices", m.VertexIndices, static a => Digest<uint>(a));
         // The first group and the draw list may be one array, which the late tangent pass then writes for both.
         Flag("Mesh.IndicesAreGroup0", m.VertexIndices.Length != 0 && m.Indices.Length != 0 && ReferenceEquals(m.VertexIndices[0], m.Indices));
         Many("Mesh.LeftoverFaces", m.LeftoverFaces); Num("Mesh.UvSetCount", m.UvSetCount); Flag("Mesh.WalkMesh", m.WalkMesh);
@@ -132,7 +136,7 @@ internal sealed class MdlFields
         Floats("Mesh.Raw.Tangents", r.Tangents); Many("Mesh.Raw.Faces", r.Faces); Many("Mesh.Raw.MirrorList", r.MirrorList);
     }
 
-    private void Faces(FaceDef[] faces)
+    private void Faces(Kept<FaceDef> faces)
     {
         if (faces.Length == 0) return;
         uint corners = Seed, group = Seed, surface = Seed, next = Seed, plane = Seed;
@@ -167,7 +171,7 @@ internal sealed class MdlFields
         Jagged("AnimMesh.Normals", a.Normals, static f => DigestFloats(MemoryMarshal.Cast<Vector3, float>(f)));
     }
 
-    private void Tree(AabbNode[] tree)
+    private void Tree(Kept<AabbNode> tree)
     {
         Flag("Aabb", true);
         if (tree.Length == 0) return;
@@ -231,12 +235,12 @@ internal sealed class MdlFields
         }
     }
 
-    private void Jagged<T>(string name, T[][] a, Func<T[], uint> digest)
+    private void Jagged<T>(string name, Kept<T>[] a, Func<Kept<T>, uint> digest) where T : unmanaged
     {
         if (a.Length == 0) return;
         uint all = Seed;
         long total = 0;
-        foreach (T[] one in a) { all = Step(Step(all, (uint)one.Length), digest(one)); total += one.Length; }
+        foreach (Kept<T> one in a) { all = Step(Step(all, (uint)one.Length), digest(one)); total += one.Length; }
         Put(name, $"{a.Length}/{total}:{all:x8}", "");
     }
 

@@ -99,7 +99,7 @@ internal static class Program
             {
                 Console.WriteLine($"  anim '{a.Name}' len={a.Length} root='{a.AnimRoot}' nodes={a.Nodes.Length}");
                 foreach (AnimNode an in a.Nodes)
-                    Console.WriteLine($"    {an.Name} parent={an.Parent} " + string.Join(" ", an.Controllers.Select(c => $"{c.Type}/{c.Columns}x{c.Times.Length}[{string.Join(",", c.Values.Take(Math.Min(c.Values.Length, 4)).Select(v => v.ToString("0.###")))}]")));
+                    Console.WriteLine($"    {an.Name} parent={an.Parent} " + string.Join(" ", an.Controllers.Select(c => $"{c.Type}/{c.Columns}x{c.Times.Length}[{string.Join(",", c.Values.ToArray().Take(4).Select(v => v.ToString("0.###")))}]")));
             }
         }
         return 0;

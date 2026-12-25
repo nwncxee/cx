@@ -610,7 +610,7 @@ internal static unsafe partial class DrawRecipe
         MeshDef? m = nd.Mesh;
         if (m == null || nd.Kind != NodeKind.TriMesh || nd.Skin != null || TileBuild.Animated(model, nd) || nd.Parent < 0)
             return false;
-        int[] kids = model.Nodes[nd.Parent].Children;
+        ReadOnlySpan<int> kids = model.Nodes[nd.Parent].Children;
         if (kids.Length > TwinMaxFanOut) return false;
         bool later = false;
         foreach (int k in kids)
@@ -623,7 +623,7 @@ internal static unsafe partial class DrawRecipe
                 || tm.Positions.Length == 0 || t.Skin != null || TileBuild.Animated(model, t)) continue;
             if (!OpaqueShadow(t, tm, m)) continue;
             if (t.Position != nd.Position || t.Orientation != nd.Orientation || t.Scale != nd.Scale) continue;
-            if (tm.Positions.AsSpan().SequenceEqual(m.Positions) && tm.Indices.AsSpan().SequenceEqual(m.Indices)) return true;
+            if (tm.Positions.Span.SequenceEqual(m.Positions) && tm.Indices.Span.SequenceEqual(m.Indices)) return true;
         }
         return false;
     }
@@ -1371,8 +1371,8 @@ internal static unsafe partial class DrawRecipe
     /// another at the same XY.</summary>
     internal static bool Layered(MeshDef mesh)
     {
-        uint[] ix = mesh.Indices;
-        Vector3[] p = mesh.Positions;
+        ReadOnlySpan<uint> ix = mesh.Indices;
+        ReadOnlySpan<Vector3> p = mesh.Positions;
         if (ix.Length < 6 || p.Length < 3) return false;
         float minZ = float.MaxValue, maxZ = float.MinValue;
         for (int i = 0; i < p.Length; i++)
@@ -1388,7 +1388,7 @@ internal static unsafe partial class DrawRecipe
         {
             uint i0 = ix[a], i1 = ix[a + 1], i2 = ix[a + 2];
             if (i0 >= p.Length || i1 >= p.Length || i2 >= p.Length) continue;
-            Vector3 p0 = p[i0], p1 = p[i1], p2 = p[i2];
+            Vector3 p0 = p[(int)i0], p1 = p[(int)i1], p2 = p[(int)i2];
             float cx = (p0.X + p1.X + p2.X) * (1f / 3f);
             float cy = (p0.Y + p1.Y + p2.Y) * (1f / 3f);
             float cz = (p0.Z + p1.Z + p2.Z) * (1f / 3f);
@@ -1397,7 +1397,7 @@ internal static unsafe partial class DrawRecipe
                 if (a == b) continue;
                 uint j0 = ix[b], j1 = ix[b + 1], j2 = ix[b + 2];
                 if (j0 >= p.Length || j1 >= p.Length || j2 >= p.Length) continue;
-                Vector3 q0 = p[j0], q1 = p[j1], q2 = p[j2];
+                Vector3 q0 = p[(int)j0], q1 = p[(int)j1], q2 = p[(int)j2];
                 float qzMin = MathF.Min(q0.Z, MathF.Min(q1.Z, q2.Z));
                 float qzMax = MathF.Max(q0.Z, MathF.Max(q1.Z, q2.Z));
                 if (cz >= qzMin - LayerGap && cz <= qzMax + LayerGap) continue;
@@ -1419,12 +1419,12 @@ internal static unsafe partial class DrawRecipe
     /// <summary>The unit normal of the mesh's first non-degenerate triangle, zero for none.</summary>
     private static Vector3 FirstAxis(MeshDef mesh)
     {
-        uint[] ix = mesh.Indices;
-        Vector3[] p = mesh.Positions;
+        ReadOnlySpan<uint> ix = mesh.Indices;
+        ReadOnlySpan<Vector3> p = mesh.Positions;
         for (int t = 0; t + 2 < ix.Length; t += 3)
         {
             if (ix[t] >= p.Length || ix[t + 1] >= p.Length || ix[t + 2] >= p.Length) return Vector3.Zero;
-            Vector3 n = Vector3.Cross(p[ix[t + 1]] - p[ix[t]], p[ix[t + 2]] - p[ix[t]]);
+            Vector3 n = Vector3.Cross(p[(int)ix[t + 1]] - p[(int)ix[t]], p[(int)ix[t + 2]] - p[(int)ix[t]]);
             if (n.Length() >= 1e-8f) return Vector3.Normalize(n);
         }
         return Vector3.Zero;
@@ -1433,13 +1433,13 @@ internal static unsafe partial class DrawRecipe
     /// <summary>Every triangle within <see cref="UpCos"/> of <paramref name="axis"/>, either side; false for none.</summary>
     private static bool Within(MeshDef mesh, Vector3 axis)
     {
-        uint[] ix = mesh.Indices;
-        Vector3[] p = mesh.Positions;
+        ReadOnlySpan<uint> ix = mesh.Indices;
+        ReadOnlySpan<Vector3> p = mesh.Positions;
         bool any = false;
         for (int t = 0; t + 2 < ix.Length; t += 3)
         {
             if (ix[t] >= p.Length || ix[t + 1] >= p.Length || ix[t + 2] >= p.Length) return false;
-            Vector3 n = Vector3.Cross(p[ix[t + 1]] - p[ix[t]], p[ix[t + 2]] - p[ix[t]]);
+            Vector3 n = Vector3.Cross(p[(int)ix[t + 1]] - p[(int)ix[t]], p[(int)ix[t + 2]] - p[(int)ix[t]]);
             float len = n.Length();
             if (len < 1e-8f) continue;
             if (MathF.Abs(Vector3.Dot(n, axis)) < UpCos * len) return false;

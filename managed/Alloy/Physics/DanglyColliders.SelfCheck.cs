@@ -143,7 +143,7 @@ internal static class DanglyCollidersCheck
     /// and highest world y (less <c>At.Y</c>) any drawn vertex reaches after the first half second.</summary>
     private static float Drawn(DanglyRig r, DanglyColliders? walls, Vector3 wind, out float highest)
     {
-        Vector3[] rest = DanglySelfCheck.Banner().Nodes[0].Mesh!.Positions;
+        ReadOnlySpan<Vector3> rest = DanglySelfCheck.Banner().Nodes[0].Mesh!.Positions;
         SkinDef skin = r.Skin!;
         var s = new DanglyJointsState(r.JointRest.Length);
         var bones = new Matrix4x4[r.BoneCount];

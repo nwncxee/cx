@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 using System.Text;
 using CX.Alloy.Mdl;
@@ -123,7 +124,7 @@ internal static partial class MdlOracle
                     string name = $"{type}.{f.Name}";
                     if (NotParsed.Contains(name) || (seen.Contains(name) && f.FieldType.Namespace == "System")) continue;
                     object? was = f.GetValue(o);
-                    if (was is Array { Length: > 0 } a && !a.GetType().GetElementType()!.IsValueType && a.GetType().GetElementType() != typeof(string) && !a.GetType().GetElementType()!.IsArray)
+                    if (was is Array { Length: > 0 } a && !a.GetType().GetElementType()!.IsValueType && a.GetType().GetElementType() != typeof(string) && !IsKept(a.GetType().GetElementType()!))
                         foreach (object one in a) Touch(one, one.GetType().Name);
                     if (was is MeshDef or SkinDef or DanglyDef or AnimMeshDef or AabbDef or LightDef or EmitterDef or ReferenceDef or DanglyRig or MeshRaw) { Touch(was, was.GetType().Name); continue; }
                     if (Other(was, f.FieldType) is not { } now) continue;
@@ -158,16 +159,40 @@ internal static partial class MdlOracle
             case ulong l: return l ^ 1;
             case byte y: return (byte)(y ^ 1);
             case Enum e: return Enum.ToObject(type, Convert.ToInt32(e) ^ 1);
-            case System.Numerics.Vector3 v: return v + System.Numerics.Vector3.UnitZ;
-            case System.Numerics.Quaternion q: return q + System.Numerics.Quaternion.Identity;
+            case Vector3 v: return v + Vector3.UnitZ;
+            case Quaternion q: return q + Quaternion.Identity;
             case IDictionary d when was is Dictionary<string, int> names: return new Dictionary<string, int>(names) { [$"another {d.Count}"] = 1 };
             case Array a:
                 Array longer = Array.CreateInstance(type.GetElementType()!, a.Length + 1);
                 a.CopyTo(longer, 0);
                 if (longer.GetValue(a.Length) == null)
-                    longer.SetValue(type.GetElementType() == typeof(string) ? "x" : type.GetElementType()!.IsArray ? Array.CreateInstance(type.GetElementType()!.GetElementType()!, 1) : null, a.Length);
+                    longer.SetValue(type.GetElementType() == typeof(string) ? "x" : IsKept(type.GetElementType()!) ? KeptZeros(type.GetElementType()!, 1) : null, a.Length);
                 return longer.GetValue(a.Length) == null ? null : longer;
-            default: return null;
+            default: return IsKept(type) ? KeptZeros(type, was == null ? 1 : KeptKinds[type].Length(was) + 1) : null;
         }
     }
+
+    private static bool IsKept(Type t) => t.IsGenericType && t.GetGenericTypeDefinition() == typeof(Kept<>);
+
+    /// <summary>Every kind of <see cref="Kept{T}"/> a model has, by name: the native image holds only the members that code names,
+    /// so reflection finds none of them there. A kind that is missing here throws.</summary>
+    private static readonly Dictionary<Type, (Func<object, int> Length, Func<int, object> Zeros)> KeptKinds = new()
+    {
+        [typeof(Kept<int>)] = Kind<int>(),
+        [typeof(Kept<uint>)] = Kind<uint>(),
+        [typeof(Kept<ushort>)] = Kind<ushort>(),
+        [typeof(Kept<float>)] = Kind<float>(),
+        [typeof(Kept<Vector2>)] = Kind<Vector2>(),
+        [typeof(Kept<Vector3>)] = Kind<Vector3>(),
+        [typeof(Kept<Vector4>)] = Kind<Vector4>(),
+        [typeof(Kept<Quaternion>)] = Kind<Quaternion>(),
+        [typeof(Kept<FaceDef>)] = Kind<FaceDef>(),
+        [typeof(Kept<RawFace>)] = Kind<RawFace>(),
+        [typeof(Kept<AabbNode>)] = Kind<AabbNode>(),
+    };
+
+    private static (Func<object, int>, Func<int, object>) Kind<T>() where T : unmanaged => (k => ((Kept<T>)k).Length, n => Kept.New<T>(n, out _));
+
+    /// <summary>A <see cref="Kept{T}"/> of <paramref name="n"/> zeros.</summary>
+    private static object KeptZeros(Type kept, int n) => KeptKinds[kept].Zeros(n);
 }

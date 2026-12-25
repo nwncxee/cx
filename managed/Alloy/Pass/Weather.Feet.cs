@@ -302,7 +302,7 @@ internal static unsafe partial class Weather
     {
         if (PartMesh(p) is not { } mesh) return;
         Matrix4x4 w = DbAnim.PartWorld(p);
-        Vector3[] pos = mesh.Positions;
+        ReadOnlySpan<Vector3> pos = mesh.Positions;
         if (DbAnim.PartSkin(p) is { } skin && pos.Length > 0)
         {
             BonePalette pal = default;
@@ -334,7 +334,7 @@ internal static unsafe partial class Weather
                                         Vector2 h, ref Span3 rSpan, ref Span3 lSpan)
     {
         if (PartMesh(p) is not { } mesh) return;
-        Vector3[] pos = mesh.Positions;
+        ReadOnlySpan<Vector3> pos = mesh.Positions;
         if (pos.Length == 0)
         {
             if (attachedSide == 1) AddBounds(p, h, ref rSpan);
@@ -489,7 +489,7 @@ internal static unsafe partial class Weather
     {
         if (PartMesh(p) is not { } mesh || mesh.Positions.Length == 0 || mesh.Indices.Length < 3) return;
         Matrix4x4 w = DbAnim.PartWorld(p);
-        Vector3[] pos = mesh.Positions;
+        ReadOnlySpan<Vector3> pos = mesh.Positions;
         if (DbAnim.PartSkin(p) is { } skin)
         {
             BonePalette pal = default;
@@ -518,7 +518,7 @@ internal static unsafe partial class Weather
     {
         if (PartMesh(p) is not { } mesh || mesh.Positions.Length == 0 || mesh.Indices.Length < 3) return;
         Matrix4x4 w = DbAnim.PartWorld(p);
-        Vector3[] pos = mesh.Positions;
+        ReadOnlySpan<Vector3> pos = mesh.Positions;
         if (DbAnim.PartSkin(p) is { } skin)
         {
             BonePalette pal = default;
@@ -547,7 +547,7 @@ internal static unsafe partial class Weather
     {
         if (PartMesh(p) is not { } mesh || mesh.Positions.Length == 0 || mesh.Indices.Length < 3) return;
         Matrix4x4 w = DbAnim.PartWorld(p);
-        Vector3[] pos = mesh.Positions;
+        ReadOnlySpan<Vector3> pos = mesh.Positions;
         if (DbAnim.PartSkin(p) is { } skin)
         {
             BonePalette pal = default;
@@ -582,8 +582,8 @@ internal static unsafe partial class Weather
                                           float lowZ, float ceilZ, int gx0, int gy0, int gw, int gh, Span<float> grid)
     {
         if (PartMesh(p) is not { } mesh || mesh.Positions.Length == 0 || mesh.Indices.Length < 3) return;
-        Vector3[] pos = mesh.Positions;
-        uint[] idx = mesh.Indices;
+        ReadOnlySpan<Vector3> pos = mesh.Positions;
+        ReadOnlySpan<uint> idx = mesh.Indices;
         Matrix4x4 w = DbAnim.PartWorld(p);
         if (DbAnim.PartSkin(p) is { } skin)
         {
@@ -618,9 +618,9 @@ internal static unsafe partial class Weather
         {
             uint i0 = idx[t], i1 = idx[t + 1], i2 = idx[t + 2];
             if (i0 >= (uint)nVerts || i1 >= (uint)nVerts || i2 >= (uint)nVerts) continue;
-            Vector3 a = LevelPoint(Vector3.Transform(pos[i0], w), pivot, untilt, hasTilt);
-            Vector3 b = LevelPoint(Vector3.Transform(pos[i1], w), pivot, untilt, hasTilt);
-            Vector3 c = LevelPoint(Vector3.Transform(pos[i2], w), pivot, untilt, hasTilt);
+            Vector3 a = LevelPoint(Vector3.Transform(pos[(int)i0], w), pivot, untilt, hasTilt);
+            Vector3 b = LevelPoint(Vector3.Transform(pos[(int)i1], w), pivot, untilt, hasTilt);
+            Vector3 c = LevelPoint(Vector3.Transform(pos[(int)i2], w), pivot, untilt, hasTilt);
             if (a.Z > ceilZ && b.Z > ceilZ && c.Z > ceilZ) continue;
             ClipAndRasterizeTri(a, b, c, lowZ, ceilZ, gx0, gy0, gw, gh, grid);
         }
