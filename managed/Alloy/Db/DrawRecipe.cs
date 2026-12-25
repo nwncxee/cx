@@ -454,7 +454,7 @@ internal static unsafe partial class DrawRecipe
     /// <summary>The material terms this recipe stages into its record.</summary>
     internal static ParamRow Params(int r) => _param[r];
 
-    internal static float FeatF(int r, int k) => _featF[r][k];
+    internal static float FeatF(int r, int k) => _featF[r * 4 + k];
     /// <summary>The resident bindless handle for one texture slot, or 0 -- which the draw submits the white
     /// stand-in for: an explicit, counted state, never a hole.</summary>
     internal static ulong TexHandle(int r, int s) => TexRegistry.Handle(Tex(r, s));

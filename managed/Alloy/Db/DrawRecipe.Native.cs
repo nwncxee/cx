@@ -50,7 +50,8 @@ internal static unsafe partial class DrawRecipe
         public RecipeFlag* Flags;
         public int* Node, Feat, Slots, Content, Row, Range;
         public float* Radius;
-        public Vector4* FeatF;
+        /// <summary>Four a recipe.</summary>
+        public float* FeatF;
         public TexId* Textures;
         public ParamRow* Params;
         public Vector4* Ambient, Diffuse;
@@ -232,7 +233,8 @@ internal static unsafe partial class DrawRecipe
     private static readonly Lent<int> _node = new(_view.Node, Max), _feat = new(_view.Feat, Max), _slots = new(_view.Slots, Max),
         _content = new(_view.Content, Max), _row = new(_view.Row, Max), _range = new(_view.Range, Max);
     private static readonly Lent<float> _radius = new(_view.Radius, Max);
-    private static readonly Lent<Vector4> _featF = new(_view.FeatF, Max), _amb = new(_view.Ambient, Max), _dif = new(_view.Diffuse, Max);
+    private static readonly Lent<float> _featF = new(_view.FeatF, Max * 4);
+    private static readonly Lent<Vector4> _amb = new(_view.Ambient, Max), _dif = new(_view.Diffuse, Max);
     private static readonly Lent<TexId> _texId = new(_view.Textures, Max * TexSlots);
     private static readonly Lent<ParamRow> _param = new(_view.Params, Max);
     private static readonly Lent<Vector3> _centre = new(_view.Centre, Max);
