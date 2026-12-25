@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using CX.Framework;
 using CX.Graphics;
@@ -21,6 +22,14 @@ internal static unsafe partial class DbGui
     private static bool _latch;
     private static long _textRuns, _refusedNoLayer, _controls;
     private static ExtenderLog? _log;
+
+    /// <summary>The objects listed in scene row <paramref name="scene"/>, in the order they paint.</summary>
+    internal static int[] ListedForCheck(int scene)
+    {
+        var all = new List<int>();
+        for (int o = _sceneFirst[scene]; o >= 0; o = _objNext[o]) all.Add(o);
+        return [.. all];
+    }
 
     /// <summary>Inject the log, so a GUI that does not draw says why. Called from <c>GuiPass.Install</c>.</summary>
     internal static void Install(ExtenderLog log)

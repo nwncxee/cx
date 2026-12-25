@@ -92,6 +92,7 @@ internal static partial class RecipeOracle
         {
             string key = $"{_scene}: {name}", answers = _answers.Count == 0 ? "-" : string.Join(", ", _answers);
             _answers.Clear();
+            if (_table != null) { SeatRow(key, answers); return; }
             if (answers.Length > 1600) answers = $"{answers[..600]} .. {answers[^300..]} ({answers.Length} characters, {TexRegistry.OracleHost.Digest(answers)})";
             _rows.Add($"answers\t{key}\t{answers}");
             Row("recipes", _on.Recipes()); Row("rows", _on.Rows()); Row("holds", _on.Holds());
