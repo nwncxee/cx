@@ -295,8 +295,9 @@ fn mesh(n: &mut Node, ctx: &mut Ctx) -> Result<(), Stop> {
         a.positions = reshape(core::mem::take(&mut a.positions), raw.verts.len(), b)?;
         a.uvs = reshape(core::mem::take(&mut a.uvs), raw.tverts[0].len(), b)?;
     }
-    // a mesh that states its normals and has no frames asks for no face by a vertex
-    let touch = match raw.normals.is_empty() || frames.is_some() {
+    // a mesh without frames asks for a face by its vertex only for the normals it does not state, and by a group
+    let asks = raw.normals.is_empty() && raw.faces.all(b)?.iter().any(|f| f.smooth_group != 0);
+    let touch = match asks || frames.is_some() {
         true => Touch::new(&raw.faces, raw.verts.len(), b)?,
         false => Touch::default(),
     };

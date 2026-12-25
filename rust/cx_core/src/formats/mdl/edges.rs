@@ -11,6 +11,9 @@ const EDGE: u64 = 16;
 /// The most edges of one corner that are held against each other one by one: more are put in order.
 const FEW: usize = 16;
 
+/// The most faces that are held against each other without any list.
+const SMALL: usize = 6;
+
 /// Tells `tell(face, edge, other)` for each edge that another face has as well, with the first such face: one that has the
 /// edge's two ends at two of its corners. Edge `e` lies between the corners `e` and `e + 1`. An edge with neither end
 /// among the `verts` vertices is nobody's.
@@ -33,6 +36,18 @@ pub(super) fn meet<F>(
     };
     let all = faces.all(b)?;
     b.steps(all.len() as u64 * 3 * EDGE)?;
+    if all.len() <= SMALL {
+        let mut of = [[None; 3]; SMALL];
+        of.iter_mut().zip(all).for_each(|(of, f)| *of = edges(f));
+        for (i, mine) in of.iter().enumerate() {
+            for (e, edge) in mine.iter().enumerate().filter(|(_, edge)| edge.is_some()) {
+                if let Some(j) = (0..SMALL).find(|j| *j != i && of[*j].contains(edge)) {
+                    tell(i, e, j);
+                }
+            }
+        }
+        return Ok(());
+    }
     // where the list of each corner starts, one further on while they are filled
     let mut at = List::filled(verts + 2, 0u32, b)?;
     let at = at.all_mut(b)?;
@@ -86,4 +101,39 @@ pub(super) fn meet<F>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::{vec, vec::Vec};
+
+    /// Meshes of a few faces, of some at each corner and of many are searched each in a way of their own.
+    #[test]
+    fn every_edge_is_told_the_first_other_face_that_has_it() {
+        const VERTS: i32 = 7;
+        let mut r = 1u32;
+        let mut next = |n: i32| {
+            r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (r >> 16) as i32 % n
+        };
+        for count in (1..12).chain([20, 60]) {
+            // a corner may be there twice, or not at all
+            let faces: Vec<[i32; 3]> = (0..count).map(|_| [(); 3].map(|()| next(VERTS + 2) - 1)).collect();
+            let has = |f: &[i32; 3], a: i32, b: i32| (0..3).any(|k| matches!((f[k], f[(k + 1) % 3]), x if x == (a, b) || x == (b, a)));
+            let there = |v: i32| (0..VERTS).contains(&v);
+            let mut right = vec![[None; 3]; count];
+            for (i, e) in (0..count).flat_map(|i| (0..3).map(move |e| (i, e))) {
+                let (a, b) = (faces[i][e], faces[i][(e + 1) % 3]);
+                right[i][e] = (0..count).find(|j| *j != i && (there(a) || there(b)) && has(&faces[*j], a, b));
+            }
+            let b = Budget::endless();
+            let mut told = vec![[None; 3]; count];
+            meet(&List::of(faces.iter().copied(), &b).unwrap(), |f| *f, VERTS as usize, &b, |i, e, j| {
+                assert_eq!(told[i][e].replace(j), None);
+            })
+            .unwrap();
+            assert_eq!(told, right, "{count} faces: {faces:?}");
+        }
+    }
 }

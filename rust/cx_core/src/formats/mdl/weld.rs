@@ -70,12 +70,12 @@ const LIKE: u64 = 24;
 const HOLD: u64 = 16;
 
 impl Welder<'_, '_, '_> {
-    /// The vertex a corner makes. A list that has no such element gives a default, counted; a constraint or a bone
-    /// count before the start of its list ends the parse.
-    fn hold(&mut self, k: &Key) -> Result<Held, Stop> {
+    /// Writes the vertex a corner makes to `h`. A list that has no such element gives a default, counted; a constraint or
+    /// a bone count before the start of its list ends the parse.
+    fn hold(&mut self, k: &Key, h: &mut Held) -> Result<(), Stop> {
         self.b.steps(HOLD)?;
         let raw = self.raw;
-        let mut h = Held::new();
+        (h.len, h.nan) = (0, false);
         let at = |i: i32| usize::try_from(i).ok();
         h.word(k.mirror as u32);
         let position: Vec3 = self.ctx.at(&raw.verts, k.vert);
@@ -107,12 +107,13 @@ impl Welder<'_, '_, '_> {
         if self.frames {
             [k.vert, tvert, k.normal].iter().for_each(|i| h.word(*i as u32));
         }
-        Ok(h)
+        Ok(())
     }
 
-    /// The number of the vertex `k` makes. `of` holds each number's key.
-    fn number(&mut self, table: &mut Table, of: &mut List<Key>, k: Key) -> Result<i32, Stop> {
-        let (h, b) = (self.hold(&k)?, self.b);
+    /// The number of the vertex `k` makes. `of` holds each number's key; `h` and `other` are room for what two hold.
+    fn number(&mut self, table: &mut Table, of: &mut List<Key>, k: Key, [h, other]: &mut [Held; 2]) -> Result<i32, Stop> {
+        self.hold(&k, h)?;
+        let b = self.b;
         let n = if h.nan {
             // like none before it and none to come
             table.add_unlike()
@@ -125,7 +126,7 @@ impl Welder<'_, '_, '_> {
                 if *key == k {
                     return Ok(true);
                 }
-                let other = self.hold(key)?;
+                self.hold(key, other)?;
                 self.ctx.tally = counted;
                 Ok(!other.nan && other.held() == h.held())
             })?;
@@ -146,11 +147,12 @@ impl Welder<'_, '_, '_> {
     pub fn weld(&mut self, normals: &List<[i32; 3]>, walkmesh: bool) -> Result<Weld, Stop> {
         let (from, b) = (&self.raw.faces, self.b);
         let (mut table, mut keys) = (Table::default(), List::default());
+        let mut held = [Held::new(), Held::new()];
         let mut faces = List::room(from.len(), b)?;
         for (i, (f, normal)) in from.all(b)?.iter().zip(normals.all(b)?).enumerate() {
             let mut v = [0; 3];
             for (v, k) in v.iter_mut().zip(self.corners(i, f, normal)) {
-                *v = self.number(&mut table, &mut keys, k)?;
+                *v = self.number(&mut table, &mut keys, k, &mut held)?;
             }
             faces.push(Face {
                 v,
