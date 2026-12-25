@@ -12,7 +12,7 @@ use cx_core::alloy::db::scene_db::{
     KeyholeCorridorOut, Mat4F32, PartRangeClamped, PartUnderResult, SceneLightAttenOut,
     SceneLightOwnerSlot, Vec3F32, Vec4F32, cam_clip_to_screen, cam_depth_class, cam_depth_range,
     cam_map_to_screen, cam_mouse_dir, cam_pick_far, cam_pick_segment_ortho, cam_rect,
-    cam_sanitize_extent, clamp_part_range, content_lane_addr, content_param_fits,
+    cam_sanitize_extent, clamp_part_range, content_lane_addr,
     content_short_pressure, content_snapshot_layout, db_inputs_quantise_mix, db_list_move_plan,
     db_list_remove_in_bounds, feed_object_pass_mask, flicker_eval, flicker_is_pulse, flicker_wave,
     gui_prefix_eq_ascii_ci, gui_server_lanes, gui_should_sync_textures, gui_texel_alpha_is_coverage,
@@ -541,15 +541,6 @@ pub extern "C" fn cxrs_p18_db_scene_content_short_pressure(
     share: i32,
 ) -> u8 {
     u8::from(content_short_pressure(used, limit, pool_top, max_pool, share))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_content_param_fits(
-    kind: u8,
-    is_int: u8,
-    count: i32,
-) -> u8 {
-    u8::from(content_param_fits(kind, is_int != 0, count))
 }
 
 #[unsafe(no_mangle)]

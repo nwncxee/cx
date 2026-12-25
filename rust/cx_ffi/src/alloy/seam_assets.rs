@@ -20,7 +20,7 @@ use cx_core::alloy::assets::tables::{
     ResLoosePathResult, SnapOrthoResult, TexScanCellBounds, TextMarkupRing, TextQuadAllocPlan,
     debug_clamp_alpha,
     debug_face_px, debug_place, debug_sanitize_channel, model_feed_split_key, movie_plate_fit,
-    mtr_clamp_emissive, mtr_clamp_ext_unit, mtr_extract_render_hint, mtr_feed_enqueue_decision,
+    mtr_extract_render_hint, mtr_feed_enqueue_decision,
     plt_clamp_row, plt_compose_slot, plt_pack_record_words,
     plt_row_is_graded, plt_unpack_row, plt_verify_pixel_bytes, plt_word_index,
     res_locate_fnv1a_lower, res_locate_loose_path_plan, tex_scan_cell_bounds, tex_scan_dxt_bytes,
@@ -645,16 +645,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_mtr_extract_render_hint(
         return 0;
     };
     mtr_extract_render_hint(s)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_mtr_clamp_ext_unit(v: f32) -> f32 {
-    mtr_clamp_ext_unit(v)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_mtr_clamp_emissive(v: f32) -> f32 {
-    mtr_clamp_emissive(v)
 }
 
 // ===========================================================================

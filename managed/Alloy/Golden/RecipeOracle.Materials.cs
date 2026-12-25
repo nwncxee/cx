@@ -106,7 +106,7 @@ internal static partial class RecipeOracle
             If(m.HasFluidFoam || m.FluidFoam != 1f, $"foam {F(m.FluidFoam)}"); If(m.HasFluidViscosity || m.FluidViscosity != 0f, $"viscosity {F(m.FluidViscosity)}"); If(m.HasFluidThickness || m.FluidThickness != 0f, $"thickness {F(m.FluidThickness)}");
             If(m.HasFluidClarity || m.FluidClarity != 1f, $"clarity {F(m.FluidClarity)}"); If(m.HasFluidTexture || m.FluidTexture != 0f, $"texture {F(m.FluidTexture)}"); If(m.FluidSurface, "surface"); If(m.FluidEnable, "enable");
             If(m.FluidFlowMap.Length > 0, $"map \"{Shown(m.FluidFlowMap)}\"");
-            var ps = m.Parameters.Select(p => $"{(p.Int ? "int" : "float")} \"{Shown(p.Name)}\"={(p.Values.Length == 0 ? "nothing" : p.Values.Length > 12 ? $"({p.Values.Length}: {TexRegistry.OracleHost.Digest(DrawRecipe.Floats(p.Values))})" : string.Join(',', p.Values.Select(F)))}").ToList();
+            var ps = m.Parameters().Select(p => $"{(p.Int ? "int" : "float")} \"{Shown(p.Name)}\"={(p.Values.Length == 0 ? "nothing" : p.Values.Length > 12 ? $"({p.Values.Length}: {TexRegistry.OracleHost.Digest(DrawRecipe.Floats(p.Values))})" : string.Join(',', p.Values.Select(F)))}").ToList();
             If(ps.Count > 0, ps.Count <= 16 ? string.Join(' ', ps) : $"{ps.Count} parameters {TexRegistry.OracleHost.Digest(string.Join(' ', ps))} {ps[0]} .. {ps[^1]}");
             return s.ToString();
         }

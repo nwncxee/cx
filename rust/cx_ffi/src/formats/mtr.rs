@@ -2,6 +2,7 @@
 
 use alloc::boxed::Box;
 
+use cx_core::alloy::renderer_batches::types::ParamRowPod;
 use cx_core::formats::budget::Budget;
 use cx_core::formats::mtr::{Facts, Material, Param};
 
@@ -50,5 +51,16 @@ pub unsafe extern "C" fn cxrs_mtr_parse(data: *const u8, len: usize, out: *mut M
 pub unsafe extern "C" fn cxrs_mtr_free(m: *mut Material) {
     if !m.is_null() {
         drop(unsafe { Box::from_raw(m) });
+    }
+}
+
+/// Puts what the material's `parameter` lines say of a draw into `row`.
+///
+/// # Safety
+/// `m` must be null or a material that is not given back while this runs, `row` null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_mtr_fold(m: *const Material, row: *mut ParamRowPod) {
+    if let (Some(m), Some(row)) = unsafe { (m.as_ref(), row.as_mut()) } {
+        m.fold(row);
     }
 }

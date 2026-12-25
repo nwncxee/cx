@@ -7,7 +7,11 @@
 
 use alloc::vec::Vec;
 
-use crate::alloy::assets::tables::plt_mtr::{mtr_extract_render_hint, mtr_parse_flag, mtr_sanitize_int_param};
+use crate::alloy::assets::tables::plt_mtr::{
+    mtr_clamp_emissive, mtr_clamp_ext_unit, mtr_extract_render_hint, mtr_parse_flag, mtr_sanitize_int_param,
+};
+use crate::alloy::renderer_batches::pack::{param_ext2_set_footprints, param_ext2_set_orm, param_parse_footprint_value};
+use crate::alloy::renderer_batches::types::{NO_SNOW_BIT, NO_WET_BIT, ParamRowPod};
 
 /// `texture0`..`texture15`: the engine's eleven, and CX's own past them.
 pub const TEXTURES: usize = 16;
@@ -83,6 +87,8 @@ pub struct Facts {
     pub thickness: f32,
     pub clarity: f32,
     pub texture: f32,
+    /// The last `parameter float fEmissive`: an emitter's.
+    pub emissive: f32,
 }
 
 impl Default for Facts {
@@ -103,6 +109,7 @@ impl Default for Facts {
             thickness: 0.0,
             clarity: 1.0,
             texture: 0.0,
+            emissive: 1.0,
         }
     }
 }
@@ -127,6 +134,9 @@ impl Material {
             m.line(file, &line[..line.len().min(LINE)]);
         }
         m.take_words(file)?;
+        if let Some(x) = m.float(b"femissive") {
+            m.facts.emissive = x;
+        }
         Some(m)
     }
 
@@ -136,6 +146,74 @@ impl Material {
 
     pub fn values_of(&self, p: &Param) -> &[f32] {
         self.values.get(p.first as usize..).and_then(|v| v.get(..p.count as usize)).unwrap_or(&[])
+    }
+
+    /// Whether the material names both halves of a shader pair.
+    pub fn paired(&self) -> bool {
+        self.facts.shaders[0].len != 0 && self.facts.shaders[1].len != 0
+    }
+
+    /// The last `float` line of that name, without regard to case.
+    fn float(&self, name: &[u8]) -> Option<f32> {
+        let of = |p: &&Param| p.int == 0 && p.count != 0 && self.word(p.name).eq_ignore_ascii_case(name);
+        self.params.iter().rfind(of).and_then(|p| self.values_of(p).first().copied())
+    }
+
+    /// What the `parameter` lines say of a draw, into its record's row: the stock PBR words and CX's extension words, in the
+    /// file's order, so a later line wins. A name nobody reads is left alone, and an `int` line counts only where the
+    /// engine's shader reads the word as one. The extension words are clamped here, so a slip of 50 reads as the most there is.
+    pub fn fold(&self, row: &mut ParamRowPod) {
+        // the engine uploads a parameter only to a named pair (SharedMaterial::Init @0x5c6ff0); no stock stage hears the
+        // displacement
+        let paired = self.paired();
+        for p in &self.params {
+            let v = self.values_of(p);
+            let Some(&x) = v.first() else { continue };
+            let name = self.word(p.name);
+            let is = |b: &[u8]| name.eq_ignore_ascii_case(b);
+            let unit = mtr_clamp_ext_unit;
+            if is(b"cxfootprints") {
+                row.ext2[1] = param_ext2_set_footprints(row.ext2[1], param_parse_footprint_value(x));
+            } else if is(b"cxorm") {
+                row.ext2[1] = param_ext2_set_orm(row.ext2[1], if p.int != 0 { x != 0.0 } else { x > 0.5 });
+            } else if is(b"cxsnowcover") || is(b"cxrainwetness") {
+                let bit = if name.len() == b"cxsnowcover".len() { NO_SNOW_BIT } else { NO_WET_BIT };
+                let on = if p.int != 0 { x != 0.0 } else { x >= 0.5 };
+                row.slot_flags = if on { row.slot_flags & !bit } else { row.slot_flags | bit };
+            } else if p.int != 0 {
+                continue;
+            } else if is(b"cxmetallic") {
+                row.ext0[0] = unit(x);
+            } else if is(b"cxroughness") {
+                row.ext0[1] = unit(x);
+            } else if is(b"cxclearcoat") {
+                row.ext0[2] = unit(x);
+            } else if is(b"cxclearcoatroughness") {
+                row.ext0[3] = unit(x);
+            } else if is(b"cxsheenroughness") {
+                row.ext1[3] = unit(x);
+            } else if is(b"cxemissivestrength") {
+                row.ext2[0] = mtr_clamp_emissive(x);
+            } else if is(b"specularity") {
+                row.specularity = x;
+            } else if is(b"roughness") {
+                row.roughness = x;
+            } else if is(b"metallicness") {
+                row.metallicness = x;
+            } else if paired && is(b"displacementoffset") {
+                row.displacement_offset = x;
+            } else if paired && is(b"displacementmultiplier") {
+                row.displacement_multiplier = x;
+            } else if let &[r, g, b, ..] = v {
+                if is(b"cxsheencolor") {
+                    (row.ext1[0], row.ext1[1], row.ext1[2]) = (unit(r), unit(g), unit(b));
+                } else if is(b"customspecularcolor") {
+                    (row.custom_r, row.custom_g, row.custom_b) = (r, g, b);
+                    // black is the engine's "no custom colour": inc_material.shd compares against it
+                    row.custom_declared = if r != 0.0 || g != 0.0 || b != 0.0 { 1.0 } else { 0.0 };
+                }
+            }
+        }
     }
 
     /// While a file is read its words are places in the file: a line that takes back another one leaves nothing behind.
@@ -344,24 +422,29 @@ fn digits(s: &[u8]) -> usize {
     s.iter().take_while(|b| b.is_ascii_digit()).count()
 }
 
-/// A whole number as `int.TryParse` reads it, else `TRUE` or `FALSE`, else what there was: `Parse(char const*, int&)` @0x446790.
-fn whole(word: &[u8], had: i32) -> i32 {
+/// A whole number as `int.TryParse` reads it.
+pub fn integer(word: &[u8]) -> Option<i32> {
     let (minus, s) = match word {
         [b'-', s @ ..] => (true, s),
         [b'+', s @ ..] => (false, s),
         s => (false, s),
     };
     let n = digits(s);
-    if n > 0 && ends(&s[n..]) {
-        let mut v = 0i64;
-        for d in &s[..n] {
-            v = (v * 10 + (d - b'0') as i64).min(1 << 40);
-        }
-        if let Ok(v) = i32::try_from(if minus { -v } else { v }) {
-            return v;
-        }
+    if n == 0 || !ends(&s[n..]) {
+        return None;
     }
-    if word.eq_ignore_ascii_case(b"true") {
+    let mut v = 0i64;
+    for d in &s[..n] {
+        v = (v * 10 + (d - b'0') as i64).min(1 << 40);
+    }
+    i32::try_from(if minus { -v } else { v }).ok()
+}
+
+/// `Parse(char const*, int&)` @0x446790: a whole number, else `TRUE` or `FALSE`, else what there was.
+fn whole(word: &[u8], had: i32) -> i32 {
+    if let Some(v) = integer(word) {
+        v
+    } else if word.eq_ignore_ascii_case(b"true") {
         1
     } else if word.eq_ignore_ascii_case(b"false") {
         0

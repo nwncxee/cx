@@ -26,10 +26,8 @@ public sealed class MtrDef
     /// 3 <c>normaltangents</c>.</summary>
     public int RenderHint;
     public string ShaderVs = "", ShaderFs = "", ShaderGs = "";
-    /// <summary><c>parameter float|int &lt;name&gt; &lt;value&gt;...</c>, in file order (the engine's own
-    /// <c>Parse(char*, MaterialParameter&amp;)</c> @0x5c5310 reads the type word first and drops any other).
-    /// <c>Int</c> is the <c>int</c> type word, which the engine binds as an integer uniform.</summary>
-    public readonly List<(string Name, float[] Values, bool Int)> Parameters = new();
+    /// <summary>The last <c>parameter float fEmissive</c>, 1 without one.</summary>
+    public float Emissive = 1f;
     /// <summary><c>parameter int NWN_ALPHA_MODE n</c>, 0 when absent. 2 asks for alpha-to-coverage.</summary>
     public int AlphaMode;
     public bool Transparency, TwoSided, Volumetric;
@@ -62,7 +60,15 @@ public sealed class MtrDef
     /// <summary>Optional <c>texture12</c> RG flowmap (<c>RG</c>=dir, <c>B</c>=speed, <c>A</c>=foam mask).</summary>
     public string FluidFlowMap => Textures[12].Equals("null", StringComparison.OrdinalIgnoreCase) ? "" : Textures[12];
 
+    /// <summary>The material in Rust, which keeps its <c>parameter</c> lines, and where its parts lie there. It goes when the
+    /// collector finds nobody holds this one: a call that hands it over says <see cref="GC.KeepAlive"/> behind it.</summary>
+    private IntPtr _rust;
+    internal IntPtr Rust => _rust;
+    private View _view;
+
     private MtrDef() { for (int i = 0; i < MaxTextures; i++) Textures[i] = ""; }
+
+    ~MtrDef() => cxrs_mtr_free(_rust);
 
     /// <summary>What the resource layer answers about a material: its bytes, and whether it has been asked
     /// for at all yet. One owner for the pair, because a null from the first means two different things and
@@ -190,7 +196,7 @@ public sealed class MtrDef
         public Word ShaderVs, ShaderFs, ShaderGs;
         public int RenderHint, AlphaMode, SampleFramebuffer, FlowSpace, FluidMode;
         public Said Said;
-        public float FlowX, FlowY, FlowSpeed, Turbulence, Foam, Viscosity, Thickness, Clarity, Texture;
+        public float FlowX, FlowY, FlowSpeed, Turbulence, Foam, Viscosity, Thickness, Clarity, Texture, Emissive;
     }
 
     [Flags]
@@ -215,25 +221,24 @@ public sealed class MtrDef
     private static extern unsafe IntPtr cxrs_mtr_parse(byte* data, nuint len, View* view);
     [DllImport("cxrs")]
     private static extern void cxrs_mtr_free(IntPtr material);
+    [DllImport("cxrs")]
+    private static extern unsafe void cxrs_mtr_fold(IntPtr material, ParamRow* row);
 
     /// <summary>Parse one <c>.mtr</c> text, in Rust (<c>cx_core::formats::mtr</c>). Never fails: an unknown line is skipped, as
     /// the engine's field walk skips it.</summary>
     public static unsafe MtrDef Parse(ReadOnlySpan<byte> data, string name)
     {
         var m = new MtrDef { Name = name };
-        View view;
-        IntPtr held;
-        fixed (byte* p = data) held = cxrs_mtr_parse(p, (nuint)data.Length, &view);
-        if (held == IntPtr.Zero) return m;
-        try { m.Take(in view); }
-        finally { cxrs_mtr_free(held); }
+        fixed (byte* p = data)
+        fixed (View* view = &m._view)
+            m._rust = cxrs_mtr_parse(p, (nuint)data.Length, view);
+        if (m._rust != IntPtr.Zero) m.Take(in m._view);
         return m;
     }
 
     private unsafe void Take(in View view)
     {
         var text = new Lent<byte>(view.Text, view.TextLen);
-        var values = new Lent<float>(view.Values, view.ValueCount);
         ref readonly Facts f = ref *view.Facts;
         for (int t = 0; t < MaxTextures; t++) Textures[t] = Read(text, f.Textures[t]);
         (ShaderVs, ShaderFs, ShaderGs) = (Read(text, f.ShaderVs), Read(text, f.ShaderFs), Read(text, f.ShaderGs));
@@ -247,14 +252,32 @@ public sealed class MtrDef
         (FluidSurface, FluidEnable) = (Has(Said.Surface), Has(Said.Enable));
         (FluidFlowX, FluidFlowY, FluidFlowSpeed, FluidTurbulence, FluidFoam) = (f.FlowX, f.FlowY, f.FlowSpeed, f.Turbulence, f.Foam);
         (FluidViscosity, FluidThickness, FluidClarity, FluidTexture) = (f.Viscosity, f.Thickness, f.Clarity, f.Texture);
+        Emissive = f.Emissive;
         CutShort = view.CutShort != 0;
-        Parameters.Capacity = view.ParamCount;
-        var lines = new Lent<ParamIn>(view.Params, view.ParamCount);
+    }
+
+    /// <summary>A copy of the <c>parameter float|int &lt;name&gt; &lt;value&gt;...</c> lines, in file order. <c>Int</c> is the <c>int</c>
+    /// type word, which the engine binds as an integer uniform.</summary>
+    internal unsafe List<(string Name, float[] Values, bool Int)> Parameters()
+    {
+        var all = new List<(string Name, float[] Values, bool Int)>(_view.ParamCount);
+        var text = new Lent<byte>(_view.Text, _view.TextLen);
+        var values = new Lent<float>(_view.Values, _view.ValueCount);
+        var lines = new Lent<ParamIn>(_view.Params, _view.ParamCount);
         for (int i = 0; i < lines.Length; i++)
         {
             ParamIn line = lines[i];
-            Parameters.Add((Read(text, line.Name), values.Slice((int)line.First, (int)line.Count).ToArray(), line.Int != 0));
+            all.Add((Read(text, line.Name), values.Slice((int)line.First, (int)line.Count).ToArray(), line.Int != 0));
         }
+        GC.KeepAlive(this);
+        return all;
+    }
+
+    /// <summary>Puts what the <c>parameter</c> lines say of a draw into <paramref name="row"/>, a later line over an earlier one.</summary>
+    internal unsafe void Fold(ref ParamRow row)
+    {
+        fixed (ParamRow* p = &row) cxrs_mtr_fold(_rust, p);
+        GC.KeepAlive(this);
     }
 
     /// <summary><c>SharedMaterial::ExtractRenderHint</c> @0x5c5410, exactly: an unrecognised hint is 0, and

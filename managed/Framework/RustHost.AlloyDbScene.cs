@@ -392,9 +392,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p18_db_scene_content_short_pressure(int used, int limit, int poolTop, int maxPool, int share);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_scene_content_param_fits(byte kind, byte isInt, int count);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_scene_light_atten(float dx, float dy, float dz, float range, RustSceneLightAttenOut* outAtten);
 
     internal static RustPartRangeClamped P18DbSceneClampPartRange(int first, int count, int maxParts)
@@ -429,9 +426,6 @@ public static unsafe partial class RustHost
 
     internal static bool P18DbSceneContentShortPressure(int used, int limit, int poolTop, int maxPool, int share)
         => cxrs_p18_db_scene_content_short_pressure(used, limit, poolTop, maxPool, share) != 0;
-
-    internal static bool P18DbSceneContentParamFits(byte kind, bool isInt, int count)
-        => cxrs_p18_db_scene_content_param_fits(kind, isInt ? (byte)1 : (byte)0, count) != 0;
 
     internal static bool P18DbSceneLightAtten(float dx, float dy, float dz, float range, out float atten)
     {

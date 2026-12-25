@@ -12,6 +12,8 @@
 
 pub mod anim;
 pub mod arena;
+#[cfg(not(verus_keep_ghost))]
+pub mod content_rows;
 pub mod db_table;
 pub mod draw_recipe;
 pub mod hit_grid;

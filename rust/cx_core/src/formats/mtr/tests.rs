@@ -107,3 +107,22 @@ fn any_bytes_are_a_file() {
         assert_eq!(m.params.iter().map(|p| m.values_of(p).len()).sum::<usize>(), m.values.len());
     }
 }
+
+#[test]
+fn the_last_line_of_a_word_is_what_a_draw_hears() {
+    let fold = |text: &str| {
+        let mut row = ParamRowPod { roughness: 0.25, displacement_offset: 9.0, ..Default::default() };
+        read(text).fold(&mut row);
+        row
+    };
+    let row = fold(
+        "parameter float Roughness 0.5\nparameter float roughness 0.75\nparameter int Roughness 3\nparameter float Metallicness\n\
+         parameter float CxMetallic 50\nparameter float CxSheenColor 1 2\nparameter float CustomSpecularColor 0 0 0.5\n\
+         parameter float DisplacementOffset 1\nparameter int CxSnowCover 0\nparameter float CxRainWetness 0.4\nparameter float CxOrm 0.5\n",
+    );
+    assert_eq!((row.roughness, row.metallicness, row.ext0[0], row.ext1), (0.75, 0.0, 1.0, [0.0; 4]));
+    assert_eq!((row.custom_b, row.custom_declared, row.displacement_offset, row.ext2[1]), (0.5, 1.0, 9.0, 0.0));
+    assert_eq!(row.slot_flags, NO_SNOW_BIT | NO_WET_BIT);
+    assert_eq!(fold("customshadervs a\ncustomshaderfs b\nparameter float DisplacementOffset 1\n").displacement_offset, 1.0);
+    assert_eq!(read("parameter float a 1\nparameter float A 2\nparameter int a 3\nparameter float a\n").float(b"a"), Some(2.0));
+}

@@ -47,74 +47,15 @@ internal static class MtrParams
         ext.Ext1.W = ext.Ext2.X = -1f;                // CxSheenRoughness, CxEmissiveStrength
     }
 
-    /// <summary>Fold <paramref name="mtr"/>'s parameters, in file order (a later line wins), into the record's
-    /// <paramref name="param"/> row; <paramref name="feat"/> is the record's feature vec4 (x = the feature). A name
-    /// nobody reads is left alone; an int-typed parameter counts only where the engine's shader reads it as one.</summary>
+    /// <summary>Fold <paramref name="mtr"/>'s parameters into the record's <paramref name="param"/> row, in Rust
+    /// (<c>cx_core::formats::mtr</c>); <paramref name="feat"/> is the record's feature vec4 (x = the feature).</summary>
     internal static void Fold(MtrDef? mtr, ref ParamRow param, Span<float> feat)
     {
-        int f = (int)feat[0];
-        // the engine uploads a parameter only to a named pair (SharedMaterial::Init @0x5c6ff0); no stock stage hears these two
-        bool paired = mtr != null && mtr.ShaderVs.Length != 0 && mtr.ShaderFs.Length != 0;
-        if (mtr != null)
-            foreach ((string name, float[] v, bool isInt) in mtr.Parameters)
-            {
-                if (v.Length == 0) continue;
-                if (isInt)
-                {
-                    if (Is(name, "CxOrm")) param.SetOrm(v[0] != 0f);
-                    else if (Is(name, "CxSnowCover")) SetSlotFlag(ref param, AlloyRenderer.NoSnowBit, v[0] != 0f);
-                    else if (Is(name, "CxRainWetness")) SetSlotFlag(ref param, AlloyRenderer.NoWetBit, v[0] != 0f);
-                    else if (Is(name, "CxFootprints")) param.SetFootprints(ParamRow.ParseFootprintValue(v[0]));
-                    continue;
-                }
-                if (Ext(name, v, ref param)) continue;
-                if (Is(name, "CxSnowCover")) { SetSlotFlag(ref param, AlloyRenderer.NoSnowBit, v[0] >= 0.5f); continue; }
-                if (Is(name, "CxRainWetness")) { SetSlotFlag(ref param, AlloyRenderer.NoWetBit, v[0] >= 0.5f); continue; }
-                if (Is(name, "CxFootprints")) { param.SetFootprints(ParamRow.ParseFootprintValue(v[0])); continue; }
-                if (Is(name, "Specularity")) param.Specularity = v[0];
-                else if (Is(name, "Roughness")) param.Roughness = v[0];
-                else if (Is(name, "Metallicness")) param.Metallicness = v[0];
-                else if (paired && Is(name, "DisplacementOffset")) param.DisplacementOffset = v[0];
-                else if (paired && Is(name, "DisplacementMultiplier")) param.DisplacementMultiplier = v[0];
-                else if (Is(name, "CustomSpecularColor") && v.Length >= 3)
-                {
-                    param.CustomR = v[0]; param.CustomG = v[1]; param.CustomB = v[2];
-                    // black IS the engine's "no custom colour" sentinel (inc_material.shd compares against it)
-                    param.CustomDeclared = v[0] != 0f || v[1] != 0f || v[2] != 0f ? 1f : 0f;
-                }
-            }
+        mtr?.Fold(ref param);
         // A content pair keeps its own id in feat.x while posed, so feat.y is the BONE BASE and -1 is the unposed
         // sentinel CxSkinned tests -- a 0 there would pose every unposed such part off bone 0.
-        if (ShaderFeatures.PosedToo(f)) feat[1] = -1f;
+        if (ShaderFeatures.PosedToo((int)feat[0])) feat[1] = -1f;
     }
-
-    /// <summary>ADR 0026's vocabulary into the three extension vec4s: (CxMetallic, CxRoughness, CxClearcoat,
-    /// CxClearcoatRoughness), (CxSheenColor.rgb, CxSheenRoughness), (CxEmissiveStrength, CxOrm|CxFootprints, _, _). Clamped
-    /// here, so a typo'd 50 reads as the maximum rather than an HDR blow-out.</summary>
-    private static bool Ext(string name, float[] p, ref ParamRow param)
-    {
-        ref MaterialExt x = ref param.Ext;
-        float v = RustHost.P18SaMtrClampExtUnit(p[0]);
-        if (Is(name, "CxMetallic")) x.Ext0.X = v;
-        else if (Is(name, "CxRoughness")) x.Ext0.Y = v;
-        else if (Is(name, "CxClearcoat")) x.Ext0.Z = v;
-        else if (Is(name, "CxClearcoatRoughness")) x.Ext0.W = v;
-        else if (Is(name, "CxSheenColor") && p.Length >= 3)
-        { x.Ext1.X = v; x.Ext1.Y = RustHost.P18SaMtrClampExtUnit(p[1]); x.Ext1.Z = RustHost.P18SaMtrClampExtUnit(p[2]); }
-        else if (Is(name, "CxSheenRoughness")) x.Ext1.W = v;
-        else if (Is(name, "CxEmissiveStrength")) x.Ext2.X = RustHost.P18SaMtrClampEmissive(p[0]);
-        else if (Is(name, "CxOrm")) param.SetOrm(p[0] > 0.5f);
-        else return false;
-        return true;
-    }
-
-    private static void SetSlotFlag(ref ParamRow param, int bit, bool clear)
-    {
-        if (clear) param.SlotFlags &= ~bit;
-        else param.SlotFlags |= bit;
-    }
-
-    private static bool Is(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A hand-written <c>.mtr</c> through <see cref="MtrDef.Parse"/>, <see cref="Fold"/> and the recipe's slot
     /// mapping and sourcing. Oracle: the literals in the text
