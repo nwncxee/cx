@@ -574,6 +574,53 @@ fn who_found_no_seat_gets_one_when_it_is_free() {
 }
 
 #[test]
+fn the_dead_in_line_use_up_no_seat() {
+    /// Frames until the last in line is drawn from the one seat there is, with `dead` parts before it that died in line.
+    fn frames(dead: &[usize]) -> usize {
+        let mut h = Host::sized(24, 1 << 16, 1, 8);
+        let sits = h.make(WORLD, 0, &[1]).unwrap();
+        let die: Vec<usize> = dead.iter().map(|n| h.make(WORLD, 0, &vec![1; *n]).unwrap()).collect();
+        let last = h.make(WORLD, 0, &[2]).unwrap();
+        h.frame();
+        assert_eq!(h.fold.unseated.len(), dead.iter().sum::<usize>() + 1);
+        for o in die.into_iter().chain([sits]) {
+            h.end(o);
+        }
+        let part = h.db.object[last].first as usize;
+        (1..).find(|_| {
+            h.frame();
+            h.db.seat[part] >= 0
+        })
+        .unwrap()
+    }
+    // the seat comes free in the first frame's fold
+    assert_eq!((frames(&[]), frames(&[100])), (2, 2));
+    // the bound on what one frame looks at: the first look ends one short of the live part, the second begins with it
+    assert_eq!((frames(&[LOOKED / 4; 4]), frames(&[LOOKED / 4 - 1; 4])), (3, 2));
+}
+
+#[test]
+fn who_went_to_a_panel_in_line_uses_up_no_seat() {
+    let mut h = Host::new(1, 8);
+    let a = h.make(WORLD, 0, &[1]).unwrap();
+    let b = h.make(WORLD, 0, &[2]).unwrap();
+    let c = h.make(WORLD, 0, &[3]).unwrap();
+    h.frame();
+    h.db.object[b].scene = PANEL;
+    h.db.mark(Of::Objects, b, DIRTY_ANIM);
+    h.end(a);
+    h.frame();
+    h.frame();
+    assert_eq!((h.drawn.values().map(|d| d.recipe).collect::<Vec<_>>(), h.fold.tally().owed), (vec![3], 0));
+    h.end(c);
+    h.db.object[b].scene = WORLD;
+    h.db.mark(Of::Objects, b, DIRTY_ANIM);
+    h.frame();
+    h.frame();
+    assert_eq!(h.drawn.values().map(|d| d.recipe).collect::<Vec<_>>(), [2], "and it is seated when it comes back");
+}
+
+#[test]
 fn a_range_past_the_table_is_counted_and_not_walked() {
     let mut h = Host::new(16, 8);
     let o = h.make(WORLD, 0, &[1]).unwrap();

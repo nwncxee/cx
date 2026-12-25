@@ -24,6 +24,10 @@ use super::seats::{Homes, OBJ_STATIC, Seated, Seats};
 /// Parts that may wait for their geometry at once. One past them is counted, and folded again with the next frame.
 pub const MAX_WAITING: usize = 1 << 14;
 
+/// Entries of the line for a seat that one frame looks at while seats are free. Each entry is looked at once, since it leaves the line
+/// with that, so a line of dead parts holds the live ones behind it up by a frame for every so many. An entry costs a few reads.
+const LOOKED: usize = 1 << 14;
+
 /// The two tables the fold walks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Of {
@@ -257,15 +261,7 @@ impl Fold {
                     t.db.mark_part(p as usize, DIRTY_MATERIAL);
                 }
             }
-            let room = t.seats.room().min(self.unseated.len());
-            for p in self.unseated.drain(..room) {
-                let p = p as usize;
-                self.stands[p] = false;
-                if t.db.lives(Of::Parts, p) && t.db.seat_of(p) < 0 && t.db.recipe_of(p) >= 0 {
-                    // a seat's columns and its textures are written as for a new one; its light was never gone
-                    t.db.mark_part(p, DIRTY_TREE);
-                }
-            }
+            self.call_in(t);
         }
         self.hear();
         self.lines.clear();
@@ -300,6 +296,23 @@ impl Fold {
             self.at = At::Part(k + 1);
         }
         self.ask_again(t)
+    }
+
+    /// Marks as many of those that stand in line as there are free seats. One that would take none -- it died, sits, lost its recipe or
+    /// went to a panel -- leaves the line and uses none up.
+    fn call_in(&mut self, t: &mut Tables<impl Scene>) {
+        let (mut room, mut seen) = (t.seats.room(), 0);
+        while room > 0 && seen < LOOKED.min(self.unseated.len()) {
+            let p = self.unseated[seen] as usize;
+            seen += 1;
+            self.stands[p] = false;
+            if t.db.lives(Of::Parts, p) && t.db.seat_of(p) < 0 && t.db.recipe_of(p) >= 0 && (self.check || drawn(t.db, p)) {
+                // a seat's columns and its textures are written as for a new one; its light was never gone
+                t.db.mark_part(p, DIRTY_TREE);
+                room -= 1;
+            }
+        }
+        self.unseated.drain(..seen);
     }
 
     /// A part with no recipe has been offered one: the rest of its fold, which is these lines.
