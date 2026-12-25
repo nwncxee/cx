@@ -114,7 +114,7 @@ internal static partial class MdlOracle
     /// <summary>What a parse never writes: the chain, and what readers keep beside a model.</summary>
     private static readonly HashSet<string> NotParsed =
     [
-        "ModelDef.Super", "ModelDef.GroundSheet", "ModelDef._movedNames", "ModelDef.NameBytes", "SkinDef.SlotBind", "NodeDef.EmRest", "NodeDef._litKeyed", "ControllerTrack.Curves", "MeshDef.ArenaRefused", "MeshDef.ArenaKey",
+        "ModelDef.Super", "ModelDef.GroundSheet", "ModelDef._movedNames", "ModelDef.NameBytes", "ModelDef.FileBytes", "SkinDef.SlotBind", "NodeDef.EmRest", "NodeDef._litKeyed", "ControllerTrack.Curves", "MeshDef.ArenaRefused", "MeshDef.ArenaKey",
         "EmitterDef._modeSrc", "EmitterDef._renderSrc", "EmitterDef._blendSrc", "EmitterDef._modeCache", "EmitterDef._renderCache", "EmitterDef._blendCache", "EmitterDef._ballisticRestSrc",
         "EmitterDef._ballisticRestCache", "EmitterDef._mistModel", "EmitterDef._mistNode", "EmitterDef._isMist",
     ];

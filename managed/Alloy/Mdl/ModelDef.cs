@@ -52,6 +52,8 @@ public sealed class ModelDef
     /// <summary>The model's own animations (not its supermodel's; the cache walks the chain).</summary>
     public AnimDef[] Anims = Array.Empty<AnimDef>();
     private Tuple<AnimDef[], HashSet<string>>? _movedNames;
+    /// <summary>The size of the file it was parsed from.</summary>
+    internal int FileBytes;
     /// <summary>What the model's names take in memory, about, one that many share counted once.</summary>
     internal long NameBytes;
     /// <summary>Does one of the model's own animations carry a controller for a node of this name? The names are

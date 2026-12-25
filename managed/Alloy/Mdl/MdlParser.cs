@@ -62,7 +62,13 @@ public static class MdlParser
             });
             error = refused;
             forGood = refused != null && !refused.StartsWith(nameof(OutOfMemoryException), StringComparison.Ordinal);
-            if (m != null) CX.Alloy.Physics.DanglyRig.BuildAll(m);
+            if (m == null) return null;
+            m.FileBytes = data.Length;
+            int still = CX.Alloy.Physics.DanglyRig.BuildAll(m);
+            if (still == 0) return m;
+            m.Refusals++;
+            string note = $"{still} dangly node(s) have more to move than the file may ask for, and are drawn at rest";
+            m.RefusalNote = m.RefusalNote.Length == 0 ? note : $"{m.RefusalNote}; {note}";
             return m;
         }
         catch (Exception e)

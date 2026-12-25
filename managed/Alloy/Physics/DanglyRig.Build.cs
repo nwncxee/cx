@@ -27,12 +27,25 @@ public sealed partial class DanglyRig
     /// <summary>The rig for one dangly node, or null when it has nothing the joints can move.</summary>
     public static DanglyRig? Build(ModelDef m, NodeDef n)
     {
+        DanglyRoom room = DanglyRoom.For(m.FileBytes);
+        return Build(m, n, ref room, out _);
+    }
+
+    /// <inheritdoc cref="Build(ModelDef, NodeDef)"/>
+    /// <param name="room">What the model's rigs may still take.</param>
+    /// <param name="fits">False when that is too little: the rig is a <see cref="DanglyClass.Static"/> one, of nothing.</param>
+    private static DanglyRig? Build(ModelDef m, NodeDef n, ref DanglyRoom room, out bool fits)
+    {
+        fits = true;
         MeshDef? mesh = n.Mesh;
         DanglyDef? dn = n.Dangly;
         if (mesh == null || dn == null) return null;
         ReadOnlySpan<Vector3> pos = mesh.Positions;
         int nv = pos.Length;
         if (nv <= 0) return null;
+
+        fits = room.Take(nv, mesh.Faces.Length);
+        if (!fits) return new DanglyRig();
 
         var rig = new DanglyRig { RestDown = AuthoredDown(m, n) };
         var mob = new float[nv];
