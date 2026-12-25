@@ -63,6 +63,30 @@ public struct CxMinimapMargins
     public float Bottom;
 }
 
+/// <summary>What <see cref="RustHost.MapMinimapAreaView"/> places: the player and the area in world metres, the
+/// viewport in screen pixels.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxMinimapViewInput
+{
+    public float PlayerWx, PlayerWy;
+    public float AreaW, AreaH;
+    public float HalfW, HalfH;
+    public float Inset;
+    public float PxPerMeter, MaxPxPerMeter;
+    public float RotRad;
+    public byte IsCircle;
+    public byte Rotates;
+    public byte Pad0, Pad1;
+}
+
+/// <summary>The world point at the middle of the minimap, and its zoom.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxMinimapView
+{
+    public float CenterWx, CenterWy;
+    public float PxPerMeter;
+}
+
 /// <summary>Computed horizontal text layout for the minimap info pill (area name + optional coords/clock).</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CxMinimapPillLayout
@@ -141,6 +165,9 @@ public static unsafe partial class RustHost
     private static extern void cxrs_map_minimap_pill_layout(
         float px0, float px1, float scale, byte gripInPill, byte gripLeft,
         float nameW, float rightW, CxMinimapPillLayout* outLayout);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_map_minimap_area_view(CxMinimapViewInput* input, CxMinimapView* outView);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_map_hooks_attach(nint hooks, nint frames, CxMapCallbacks cbs);
@@ -246,6 +273,14 @@ public static unsafe partial class RustHost
         CxMinimapPillLayout layout = default;
         cxrs_map_minimap_pill_layout(px0, px1, scale, gripInPill ? (byte)1 : (byte)0, gripLeft ? (byte)1 : (byte)0, nameW, rightW, &layout);
         return layout;
+    }
+
+    /// <summary>The minimap view that stays inside the area (<c>map.withinarea</c>).</summary>
+    internal static CxMinimapView MapMinimapAreaView(CxMinimapViewInput input)
+    {
+        CxMinimapView view = default;
+        cxrs_map_minimap_area_view(&input, &view);
+        return view;
     }
 
     internal static bool MapHooksAttach(HookService hooks, in CxMapCallbacks cbs)

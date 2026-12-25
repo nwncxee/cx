@@ -361,6 +361,107 @@ pub fn minimap_outer_margins(
     }
 }
 
+/// What [`minimap_area_view`] places: the player and the area in world metres, the viewport in screen pixels.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default)]
+pub struct MinimapViewInput {
+    pub player_wx: f32,
+    pub player_wy: f32,
+    pub area_w: f32,
+    pub area_h: f32,
+    pub half_w: f32,
+    pub half_h: f32,
+    /// Strip along the viewport's rim that the area's edge and the player's arrow stay clear of.
+    pub inset: f32,
+    /// The zoom the player chose, and the closest one that fitting a small area may use.
+    pub px_per_meter: f32,
+    pub max_px_per_meter: f32,
+    /// Map rotation as in [`MapTransform::new`]; read only when `rotates` is set.
+    pub rot_rad: f32,
+    pub is_circle: u8,
+    pub rotates: u8,
+    pub _pad: [u8; 2],
+}
+
+/// The world point at the middle of the minimap, and its zoom.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct MinimapView {
+    pub center_wx: f32,
+    pub center_wy: f32,
+    pub px_per_meter: f32,
+}
+
+const MINIMAP_VIEW_MIN_HALF: f32 = 4.0;
+
+/// The minimap view that stays inside the area: it follows the player until the area's edge meets the rim, and
+/// centers the area along an axis the whole of it fits on. The zoom never goes out past the whole area.
+///
+/// Where a round or turned viewport would lose a player standing in the area's corner, the view moves past the edge
+/// just far enough to keep them on it. Without a usable area the view is centered on the player.
+pub fn minimap_area_view(v: &MinimapViewInput) -> MinimapView {
+    let on_player = MinimapView {
+        center_wx: v.player_wx,
+        center_wy: v.player_wy,
+        px_per_meter: v.px_per_meter,
+    };
+    let finite = [
+        v.player_wx, v.player_wy, v.area_w, v.area_h, v.half_w, v.half_h, v.inset, v.px_per_meter,
+        v.max_px_per_meter, v.rot_rad,
+    ]
+    .iter()
+    .all(|x| x.is_finite());
+    if !finite || v.area_w <= 0.0 || v.area_h <= 0.0 || v.px_per_meter <= 0.0 {
+        return on_player;
+    }
+
+    let is_circle = v.is_circle != 0;
+    let rotates = v.rotates != 0;
+    let half_w = max_f32(v.half_w - v.inset, MINIMAP_VIEW_MIN_HALF);
+    let half_h = max_f32(v.half_h - v.inset, MINIMAP_VIEW_MIN_HALF);
+    let radius = if half_w < half_h { half_w } else { half_h };
+
+    // A view that turns fits the area's diagonal, so the zoom holds still while the camera orbits.
+    let fit = if is_circle || rotates {
+        2.0 * radius / sqrt_f32(v.area_w * v.area_w + v.area_h * v.area_h)
+    } else {
+        let fit_w = 2.0 * half_w / v.area_w;
+        let fit_h = 2.0 * half_h / v.area_h;
+        if fit_w < fit_h { fit_w } else { fit_h }
+    };
+    let fit = if fit < v.max_px_per_meter { fit } else { v.max_px_per_meter };
+    let ppm = max_f32(v.px_per_meter, fit);
+
+    let rot = if rotates { v.rot_rad } else { 0.0 };
+    let (cos, sin) = (cos_f32(rot), sin_f32(rot));
+    let (reach_x, reach_y) = if is_circle {
+        (radius / ppm, radius / ppm)
+    } else {
+        let (c, s) = (abs_f32(cos), abs_f32(sin));
+        ((half_w * c + half_h * s) / ppm, (half_w * s + half_h * c) / ppm)
+    };
+    let hold = |player: f32, reach: f32, area: f32| {
+        if reach * 2.0 >= area { area * 0.5 } else { clamp_f32(player, reach, area - reach) }
+    };
+    let mut center_wx = hold(v.player_wx, reach_x, v.area_w);
+    let mut center_wy = hold(v.player_wy, reach_y, v.area_h);
+
+    let dx = v.player_wx - center_wx;
+    let dy = v.player_wy - center_wy;
+    let sx = (dx * cos + dy * sin) * ppm;
+    let sy = (dx * sin - dy * cos) * ppm;
+    let past_rim = if is_circle {
+        sqrt_f32(sx * sx + sy * sy) / radius
+    } else {
+        max_f32(abs_f32(sx) / half_w, abs_f32(sy) / half_h)
+    };
+    if past_rim > 1.0 {
+        center_wx = v.player_wx - dx / past_rim;
+        center_wy = v.player_wy - dy / past_rim;
+    }
+    MinimapView { center_wx, center_wy, px_per_meter: ppm }
+}
+
 /// Computed horizontal text layout for the minimap info pill (area name + optional coords/clock).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -1218,6 +1319,105 @@ mod tests {
         assert_eq!(minimap_outer_margins(0.0, 1.0, true, false, false), MinimapMargins::default());
         assert_eq!(minimap_outer_margins(210.0, 0.0, true, false, false), MinimapMargins::default());
         assert_eq!(minimap_outer_margins(f32::NAN, 1.0, true, false, false), MinimapMargins::default());
+    }
+
+    /// A 200 px minimap at 2 px/m with a 10 px inset: 45 m from its middle to where the area may end.
+    fn view_input(player: (f32, f32), area: (f32, f32)) -> MinimapViewInput {
+        MinimapViewInput {
+            player_wx: player.0,
+            player_wy: player.1,
+            area_w: area.0,
+            area_h: area.1,
+            half_w: 100.0,
+            half_h: 100.0,
+            inset: 10.0,
+            px_per_meter: 2.0,
+            max_px_per_meter: 8.0,
+            ..MinimapViewInput::default()
+        }
+    }
+
+    fn assert_view(v: MinimapView, wx: f32, wy: f32, ppm: f32) {
+        assert!(
+            (v.center_wx - wx).abs() < 1e-2 && (v.center_wy - wy).abs() < 1e-2 && (v.px_per_meter - ppm).abs() < 1e-3,
+            "expected ({wx}, {wy}) at {ppm}, got {v:?}"
+        );
+    }
+
+    #[test]
+    fn minimap_area_view_follows_the_player_and_stops_at_each_edge() {
+        let area = (320.0, 160.0);
+        assert_view(minimap_area_view(&view_input((150.0, 80.0), area)), 150.0, 80.0, 2.0);
+        assert_view(minimap_area_view(&view_input((3.0, 80.0), area)), 45.0, 80.0, 2.0);
+        assert_view(minimap_area_view(&view_input((318.0, 158.0), area)), 275.0, 115.0, 2.0);
+    }
+
+    #[test]
+    fn minimap_area_view_centers_the_axis_that_fits() {
+        // 320 x 40 m: the short axis is centered wherever the player stands, the long one still scrolls.
+        assert_view(minimap_area_view(&view_input((150.0, 2.0), (320.0, 40.0))), 150.0, 20.0, 2.0);
+    }
+
+    #[test]
+    fn minimap_area_view_never_zooms_out_past_the_whole_area() {
+        // 40 m in 180 px is 4.5 px/m; a 10 m area stops at the closest zoom instead of 18 px/m.
+        assert_view(minimap_area_view(&view_input((1.0, 39.0), (40.0, 40.0))), 20.0, 20.0, 4.5);
+        assert_view(minimap_area_view(&view_input((1.0, 9.0), (10.0, 10.0))), 5.0, 5.0, 8.0);
+        // The largest area, zoomed all the way out: 320 m in 180 px.
+        let mut far = view_input((10.0, 300.0), (320.0, 320.0));
+        far.px_per_meter = 0.25;
+        assert_view(minimap_area_view(&far), 160.0, 160.0, 0.5625);
+        // A circle fits the 500 m diagonal of 300 x 400 m.
+        let mut round = view_input((1.0, 1.0), (300.0, 400.0));
+        round.px_per_meter = 0.25;
+        round.is_circle = 1;
+        assert_view(minimap_area_view(&round), 150.0, 200.0, 0.36);
+    }
+
+    #[test]
+    fn minimap_area_view_keeps_a_player_in_the_corner_on_the_map() {
+        // The view holds at 45 m from both edges, 63.6 m from the corner; a circle reaches 45 m.
+        let mut round = view_input((0.0, 0.0), (320.0, 320.0));
+        round.is_circle = 1;
+        assert_view(minimap_area_view(&round), 31.82, 31.82, 2.0);
+
+        for is_circle in [0u8, 1] {
+            for step in 0..24 {
+                let rot = step as f32 * core::f32::consts::PI / 12.0;
+                for player in [(0.0, 0.0), (320.0, 0.0), (0.0, 200.0), (320.0, 200.0), (160.0, 0.0), (90.0, 70.0)] {
+                    let mut turned = view_input(player, (320.0, 200.0));
+                    turned.is_circle = is_circle;
+                    turned.rotates = 1;
+                    turned.rot_rad = rot;
+                    let v = minimap_area_view(&turned);
+                    let xf = MapTransform::new(v.center_wx, v.center_wy, 0.0, 0.0, v.px_per_meter, rot);
+                    let (sx, sy) = xf.world_to_screen(player.0, player.1);
+                    let inside = if is_circle == 1 {
+                        sx * sx + sy * sy <= 90.1 * 90.1
+                    } else {
+                        sx.abs() <= 90.1 && sy.abs() <= 90.1
+                    };
+                    assert!(inside, "player {player:?} at ({sx}, {sy}), circle {is_circle}, rot {rot}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn minimap_area_view_holds_its_zoom_while_the_camera_turns() {
+        for step in 0..24 {
+            let mut turned = view_input((5.0, 5.0), (30.0, 40.0));
+            turned.rotates = 1;
+            turned.rot_rad = step as f32 * core::f32::consts::PI / 12.0;
+            // The 50 m diagonal in 180 px.
+            assert_view(minimap_area_view(&turned), 15.0, 20.0, 3.6);
+        }
+    }
+
+    #[test]
+    fn minimap_area_view_without_an_area_is_centered_on_the_player() {
+        assert_view(minimap_area_view(&view_input((12.0, 34.0), (0.0, 160.0))), 12.0, 34.0, 2.0);
+        assert_view(minimap_area_view(&view_input((12.0, 34.0), (f32::NAN, 160.0))), 12.0, 34.0, 2.0);
     }
 
     #[test]

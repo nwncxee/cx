@@ -27,6 +27,7 @@ With **Show persistent minimap** (`map.minimap`, on by default) enabled, a compa
 
 - **Circle or Square shape (`map.shape`):** Choose a circular compass bezel with smooth antialiased clipping and orbiting **N / E / S / W** badges, or a framed square minimap. **Clock only** leaves the map out (see [Just the clock](#just-the-clock)).
 - **North-Up or Camera-Rotate (`map.rotate`):** Keep north fixed at the top, or rotate the map smoothly with your camera heading.
+- **Centered on you or kept inside the area (`map.withinarea`):** By default your character is always in the middle. Turn on **Keep minimap inside the area** and the map stops at the area's edges instead of scrolling on into empty space, and an area that fits is centered. Zoom all the way out to see the whole area at once. Also in the right-click menu and as `/minimap area`.
 - **Movable label bar (`map.label`):** Place the area name, coordinates, and clock pill **below** (default) or **above** the minimap — configurable in `/settings`, the right-click menu, or `/minimap above` / `/minimap below`.
 - **Snapping & drag-to-resize:** When unlocked (`map.lock` off), drag the minimap anywhere on screen with automatic snapping to screen edges, grid, and other CX windows. Hover to reveal a chatbox-style diagonal resize grabber on the inner screen-facing corner (for example, top-left when docked bottom-right) and drag to resize smoothly between `140` and `360` px while keeping the docked corner pinned.
 - **Hover-reveal rim buttons:** Hover the minimap to reveal quick controls for **Expand full map (`M`)**, **Zoom in (`+`)**, **Zoom out (`-`)**, **Quick pin (`P`)**, and **Toggle rotation (`R`)**. Scroll the mouse wheel over the minimap to zoom.
@@ -86,6 +87,7 @@ Requires **Enable chat commands** (`general.commands`) to be turned on:
 | `/minimap above` / `below` | Moves the minimap area/coords/clock pill above or below the map. |
 | `/minimap clock <local\|server\|module\|off>` | Changes the minimap clock mode. |
 | `/minimap rotate` | Toggles camera-follow rotation vs. North-Up. |
+| `/minimap area` | Toggles keeping the minimap inside the area vs. always centered on you. |
 | `/minimap lock` | Locks or unlocks dragging and resizing the minimap. |
 | `/minimap wave` | Replays the tile discovery wavefront preview across explored tiles. |
 | `/mappin [text]` | Drops a map pin at your current position (with no text, opens the multiline pin editor). |
@@ -101,8 +103,9 @@ All settings live under **`/settings` → Interface → Map** and apply live:
 | `map.shape` | Minimap shape | `Circle` (`Circle` / `Square`) | Holdable | Circular compass bezel or framed square minimap. |
 | `map.label` | Minimap label position | `Below` (`Below` / `Above`) | Holdable | Places the area name, coordinates, and clock bar below or above the minimap. |
 | `map.rotate` | Rotate minimap with camera | `off` | Holdable | Rotates the minimap to match camera facing, with orbiting N/E/S/W badges. |
+| `map.withinarea` | Keep minimap inside the area | `off` | Holdable | Stops the minimap at the area's edges and centers an area that fits, instead of always centering on your character. |
 | `map.minimapsize` | Minimap size | `210 px` (`140`–`360`) | Holdable | Diameter (circle) or width (square) of the minimap in design pixels. |
-| `map.minimapzoom` | Minimap zoom | `3.0×` (`1.0`–`8.0`) | Holdable | Minimap scale in pixels per metre (also adjusted with the mouse wheel). |
+| `map.minimapzoom` | Minimap zoom | `3.0×` (`0.25`–`8.0`) | Holdable | Minimap scale in pixels per metre (also adjusted with the mouse wheel). |
 | `map.opacity` | Minimap opacity | `0.92` (`0.25`–`1.0`) | Holdable | Idle opacity of the persistent minimap. |
 | `map.movefade` | Opacity while moving | `0.85` (`0.25`–`1.0`) | Holdable | Opacity multiplier while moving; restores to full opacity on hover. |
 | `map.lock` | Lock minimap position | `off` | Player-only | Prevents dragging or resizing the persistent minimap. |

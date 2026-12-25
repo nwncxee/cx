@@ -386,4 +386,23 @@ internal sealed class MapModel
 
     public MapViewTransform BuildMinimapTransform(float cx, float cy, float pxPerMeter, bool rotate)
         => new(Snap.PlayerX, Snap.PlayerY, cx, cy, pxPerMeter, rotate ? Snap.CameraRotRad : 0f);
+
+    /// <summary>The minimap transform that stops at the area's edges and never zooms out past the whole area.</summary>
+    public MapViewTransform BuildMinimapAreaTransform(
+        float cx, float cy, float halfW, float halfH, float inset, bool isCircle,
+        float pxPerMeter, float maxPxPerMeter, bool rotate)
+    {
+        float rot = rotate ? Snap.CameraRotRad : 0f;
+        CxMinimapView view = RustHost.MapMinimapAreaView(new CxMinimapViewInput
+        {
+            PlayerWx = Snap.PlayerX, PlayerWy = Snap.PlayerY,
+            AreaW = Snap.AreaWidthM, AreaH = Snap.AreaHeightM,
+            HalfW = halfW, HalfH = halfH, Inset = inset,
+            PxPerMeter = pxPerMeter, MaxPxPerMeter = maxPxPerMeter,
+            RotRad = rot,
+            IsCircle = isCircle ? (byte)1 : (byte)0,
+            Rotates = rotate ? (byte)1 : (byte)0,
+        });
+        return new MapViewTransform(view.CenterWx, view.CenterWy, cx, cy, view.PxPerMeter, rot);
+    }
 }

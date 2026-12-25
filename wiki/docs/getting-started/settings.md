@@ -48,7 +48,7 @@ You'll see three related terms across this wiki:
 | `/logs` | Opens the [chat log browser](chat-logs.md) (also supports `close`, `folder` and `flush`). |
 | `/quickcast` (`/qc`) | Toggles the NWN2-style [Quickcast widget](spellbook.md#nwn2-style-quickcast-widget) when `spellbook.enabled` is on. |
 | `/spellradial` (`/srad`) | Opens the [Spell Radial](spellbook.md#configurable-spell-radial) (also supports `rename` and `renameprofile`). |
-| `/minimap` | Toggles or configures the persistent [Minimap](map.md#persistent-mmo-minimap) (`circle`, `square`, `clockonly`, `above`, `below`, `clock`, `rotate`, `lock`, `wave`). |
+| `/minimap` | Toggles or configures the persistent [Minimap](map.md#persistent-mmo-minimap) (`circle`, `square`, `clockonly`, `above`, `below`, `clock`, `rotate`, `area`, `lock`, `wave`). |
 | `/mappin [text]` | Drops a map pin at your current location (or opens the multiline [pin editor](map.md#multiline-map-pins-and-legacy-server-compatibility) with no text). |
 | `/policy` | Lists any settings currently held by the server or current area, plus any rejected lines. |
 | `/knobs` | Lists every available setting key, its allowed range, and whether it requires a restart. |

@@ -4,9 +4,9 @@ use alloc::boxed::Box;
 use core::mem::size_of;
 
 use cx_core::services::map::{
-    AnimStyle, EdgeIndicator, ExploreAnimator, MinimapMargins, MinimapPillLayout, TileUvs,
-    TileVisual, TrailPoint, TrailRing, WaveRing, minimap_outer_margins, minimap_pill_layout,
-    project_edge_indicator, tile_uvs,
+    AnimStyle, EdgeIndicator, ExploreAnimator, MinimapMargins, MinimapPillLayout, MinimapView,
+    MinimapViewInput, TileUvs, TileVisual, TrailPoint, TrailRing, WaveRing, minimap_area_view,
+    minimap_outer_margins, minimap_pill_layout, project_edge_indicator, tile_uvs,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
@@ -238,6 +238,17 @@ pub unsafe extern "C" fn cxrs_map_minimap_pill_layout(
     }
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_map_minimap_area_view(
+    input: *const MinimapViewInput,
+    out_view: *mut MinimapView,
+) {
+    if input.is_null() || !input.is_aligned() || out_view.is_null() || !out_view.is_aligned() {
+        return;
+    }
+    unsafe { *out_view = minimap_area_view(&*input) };
+}
+
 // ---- Host hooks & engine senders ----
 
 #[unsafe(no_mangle)]
@@ -387,5 +398,21 @@ mod tests {
         assert_eq!(pill.draw_name, 1);
         assert_eq!(pill.draw_right, 0);
         assert!((pill.name_x - 55.0).abs() < 1e-3);
+
+        let input = MinimapViewInput {
+            player_wx: 3.0,
+            player_wy: 80.0,
+            area_w: 320.0,
+            area_h: 160.0,
+            half_w: 100.0,
+            half_h: 100.0,
+            inset: 10.0,
+            px_per_meter: 2.0,
+            max_px_per_meter: 8.0,
+            ..MinimapViewInput::default()
+        };
+        let mut view = MinimapView::default();
+        unsafe { cxrs_map_minimap_area_view(&raw const input, &raw mut view) };
+        assert_eq!(view, MinimapView { center_wx: 45.0, center_wy: 80.0, px_per_meter: 2.0 });
     }
 }

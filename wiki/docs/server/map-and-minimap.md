@@ -155,7 +155,7 @@ CX distinguishes between **server map denial** and **optional gameplay assists**
    - CX reads the engine's own record of the disable, so it holds from the moment the client receives it: across load screens and area changes, and however early in the login you send it.
    - `PopUpGUIPanel(oPC, GUI_PANEL_MINIMAP)` still opens the full map over your own disable, as it does on a stock client.
 2. **Disable-only exploration knobs:** Servers may hold `map.minimap=0`, `map.coords=0`, `map.trail=0`, or `map.clickwalk=0` off (for example, in a maze, stealth zone, or hardcore dungeon) — and release them on area exit — without ever forcing them on against a player's preference.
-3. **Holdable look/UX knobs:** `map.enabled`, `map.shape`, `map.label`, `map.rotate`, `map.clock`, `map.anim`, `map.grid`, `map.edgeindicators`, `map.minimapsize`, `map.minimapzoom`, `map.opacity`, `map.movefade`, and `map.abovenui` are server-holdable for session theming or server defaults.
+3. **Holdable look/UX knobs:** `map.enabled`, `map.shape`, `map.label`, `map.rotate`, `map.withinarea`, `map.clock`, `map.anim`, `map.grid`, `map.edgeindicators`, `map.minimapsize`, `map.minimapzoom`, `map.opacity`, `map.movefade`, and `map.abovenui` are server-holdable for session theming or server defaults.
 4. **Player-only knobs:** `map.lock`, `map.clickthrough`, `map.minimapkey`, and saved window positions stay strictly the player's own.
 
 ## Vanilla & legacy map-pin compatibility
