@@ -218,6 +218,9 @@ internal static partial class TileHlod
         SeatTable.StandIn(part, does);
     }
 
+    /// <inheritdoc cref="StandIn"/>
+    internal static void StandInForCheck(int part, bool does) => StandIn(part, does);
+
     /// <summary>True while an area's HLOD proxies are committed.</summary>
     internal static bool Active => _s.Committed;
 

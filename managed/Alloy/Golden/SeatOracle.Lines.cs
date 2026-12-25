@@ -18,8 +18,13 @@ internal static partial class RecipeOracle
         internal static void SeatLines(Checker check, ExtenderLog log)
         {
             var s = new Script { _check = check, _log = log };
-            RunSeats(() => s.Seats("a frame that throws", FramesThatThrow));
-            void FramesThatThrow() => s.FramesThatThrow();
+            RunSeats(() =>
+            {
+                s.Seats("a frame that throws", s.FramesThatThrow);
+                s.Seats("what goes with a tenant", s.TenantsGo);
+                s.Seats("what is asked again", s.AskedAgain);
+                s.Seats("what the audit says", s.AuditSpeaks);
+            });
         }
 
         private static int SlotOf(int part) => SceneDb.PartSlot[part];
@@ -67,6 +72,15 @@ internal static partial class RecipeOracle
             _ = AlloyRenderer.DbHlodFacts(SlotOf(late), out _, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _, out ParamRow now, out _);
             _check.Expect(!was.Equals(now), "a line behind the one that threw is done with the next frame");
 
+            DbId brief = Thing(two, new Vector3(35, 10, 0));
+            Goes();
+            Wears(bad, -1); SceneDb.TouchPart(PartOf(brief), Dirty.Material);
+            Breaks(torn);
+            Gone(brief);
+            Goes();
+            _check.Expect(SeatTable.Now.Live == PartsOf(x).Concat(PartsOf(y)).Concat(PartsOf(t)).Count(static p => SlotOf(p) >= 0),
+                          "a part that has gone since is not staged in a seat it no longer has");
+
             // parts that come with a recipe are seated by the walk itself, so their lines are left when the first throws
             DbId Dressed(ModelDef m, Vector3 at) { DbId id = Thing(m, at); foreach (int p in PartsOf(id)) DrawRecipe.Assign(p, other); return id; }
             DbId first = Dressed(torn, new Vector3(40, 10, 0)), goes = Dressed(two, new Vector3(50, 10, 0));
@@ -94,6 +108,80 @@ internal static partial class RecipeOracle
             _check.Expect(freed.All(s => s == slot || AlloyRenderer.WrittenForCheck(s) < 0), "and the seat nobody took is emptied");
             AlloyRenderer.DbRelease(hand);
             MaterialParams.Forget(y);
+        }
+
+        private void TenantsGo()
+        {
+            Picture("orc_o");
+            ModelDef one = Model("orc_one", Quad("orc_o")), two = Model("orc_two", Quad("orc_o", 1f));
+            DbId x = Thing(one, new Vector3(10, 10, 0), Still), y = Thing(two, new Vector3(20, 10, 0));
+            Goes();
+            int part = PartOf(x), slot = SlotOf(part), root = SceneDb.ObjPartFirst[y.Index];
+            LightmapBake.RecordForCheck(slot);
+            AlloyRenderer.DrawnForCheck(slot);
+            Gone(x);
+            _check.Expect(!LightmapBake.HasRecordForSelfCheck(slot), "the light baked for a part goes with it");
+            int again = AlloyRenderer.DbSeat(root, SceneDb.PartRecipe[PartOf(y)]);
+            _check.Expect(again == slot, $"the next has its seat ({again}, not {slot})");
+            _check.Expect(AlloyRenderer.RecordForCheck(again) == (false, false, 0), $"and neither its record nor what it waited for ({AlloyRenderer.RecordForCheck(again)})");
+            AlloyRenderer.DbRelease(root);
+        }
+
+        private void AskedAgain()
+        {
+            Picture("orc_o");
+            ModelDef m = Model("orc_two", Quad("orc_o"), Quad("orc_o", 1f));
+            DbId x = Thing(m, new Vector3(10, 10, 0)), y = Thing(m, new Vector3(20, 10, 0), Still), z = Thing(m, new Vector3(30, 10, 0), TileOf);
+            Goes(); Goes();
+            bool Shadows(DbId id) { _ = CasterPass.TakeInvalidateForCheck(); AlloyRenderer.DbRecipeChanged(PartOf(id)); return CasterPass.TakeInvalidateForCheck(); }
+            _check.Expect(Shadows(y) && !Shadows(x), "a material that changes in place has the world's shadows baked again, under a still thing alone");
+
+            bool Tiles() { int was = AlloyRenderer.StaticTileSetGen; AlloyRenderer.DbRecipeChanged(PartOf(z)); return AlloyRenderer.StaticTileSetGen != was; }
+            _check.Expect(Tiles(), "a tile's part that changes moves the clock of the tiles");
+            TileHlod.StandInForCheck(PartOf(z), true);
+            _check.Expect(!Tiles(), "one that stands in for a block of them does not");
+            TileHlod.StandInForCheck(PartOf(z), false);
+            _check.Expect(Tiles(), "and does when it no longer stands in");
+
+            int o = x.Index, first = SceneDb.ObjPartFirst[o], bad = DbFeed.BadRange;
+            SceneDb.ObjPartFirst[o] = -5;
+            _ = DbFeed.Visible(_world, AlloyRenderer.SeatsForCheck.Six(), 0f);
+            SceneDb.ObjPartFirst[o] = first;
+            _check.Expect(DbFeed.BadRange == bad + 1, $"a view that meets a bad run counts it ({DbFeed.BadRange - bad})");
+        }
+
+        /// <summary>The publisher's frames walk the seats, and the <c>/alloy</c> line names what they found.</summary>
+        private void AuditSpeaks()
+        {
+            Picture("orc_o");
+            ModelDef m = Model("orc_two", Quad("orc_o"), Quad("orc_o", 1f));
+            DbId x = Thing(m, new Vector3(10, 10, 0));
+            Goes();
+            int part = PartOf(x), slot = SlotOf(part), recipe = SceneDb.PartRecipe[part];
+            string sound = Audited();
+            _check.Expect(sound.Length == 0, $"sound seats are not spoken of (`{sound}`)");
+            SeatTable.NameForCheck(slot, part, recipe + 1);
+            string named = Audited();
+            SeatTable.NameForCheck(slot, part, recipe);
+            _check.Expect(named == " | seats: seats out of order 1", $"a seat in another recipe's chain is named (`{named}`)");
+            sound = Audited();
+            _check.Expect(sound.Length == 0, $"and no more when it is right again (`{sound}`)");
+
+            static string Audited()
+            {
+                Action<RenderSnapshot.Frame>? fold = RenderSnapshot.Fold;
+                RenderSnapshot.Fold = null;
+                try
+                {
+                    // two passes of 64 frames: the first may have begun before
+                    for (int k = 0; k < 128; k++) { RenderSnapshot.Release(); RenderSnapshot.Publish(); }
+                    RenderSnapshot.Release();
+                }
+                finally { RenderSnapshot.Fold = fold; }
+                string all = SceneDb.TableStats();
+                int at = all.IndexOf(" | seats:", StringComparison.Ordinal);
+                return at < 0 ? "" : all[at..];
+            }
         }
     }
 }

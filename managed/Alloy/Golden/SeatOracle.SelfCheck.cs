@@ -25,8 +25,8 @@ internal static class SeatOracle
         log.Info(check.Ok ? $"SeatOracle.SelfCheck: passed ({rows.Count} rows)" : "SeatOracle.SelfCheck: FAILED");
     }
 
-    /// <summary>What no row of the table shows, on the same host: a frame that throws half way. Oracle: what is said of each
-    /// case beside it.</summary>
+    /// <summary>What no row of the table shows, on the same host: a frame that throws half way, what goes with a tenant
+    /// and what is asked again. Oracle: what is said of each case beside it.</summary>
     [SelfCheckSuite(SuitePhase.BeforeServices)]
     internal static void LinesSelfCheck(ExtenderLog log)
     {

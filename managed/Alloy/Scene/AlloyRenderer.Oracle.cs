@@ -301,6 +301,13 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The part a seat's columns were written for, -1 for none. The table may name another already.</summary>
     internal static int WrittenForCheck(int slot) => _oTri[slot] == IntPtr.Zero ? -1 : (int)(-2L - _oTri[slot]);
 
+    /// <summary>What a seat keeps of a record: that it was built, that its textures were found, and those a draw waits for.</summary>
+    internal static (bool Built, bool Textured, byte Waits) RecordForCheck(int slot)
+        => (_gate[slot].RecGen != 0, _recTexStamp[slot] != 0, _stageDep.RegMask[slot]);
+
+    /// <summary>Gives a seat a record that was drawn while one of its textures was late.</summary>
+    internal static void DrawnForCheck(int slot) => (_gate[slot].RecGen, _recTexStamp[slot], _stageDep.RegMask[slot]) = (1, 1, 2);
+
     /// <summary>Whether the seat's record was built for who sits there now.</summary>
     internal static bool StagedForCheck(int slot) => slot >= 0 && _gate[slot].RecEnroll == _gate[slot].EnrollGen;
 
