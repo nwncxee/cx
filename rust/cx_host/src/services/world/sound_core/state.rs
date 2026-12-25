@@ -653,6 +653,8 @@ pub(super) struct Shared {
     pub lpos: [f32; 3],
     pub lat: [f32; 3],
     pub lup: [f32; 3],
+    /// The player character's position (its feet); None while there is none.
+    pub character: Option<[f32; 3]>,
     pub stats: CxaStats,
     pub rng_main: u32,
     /// The speaker test was asked for.
@@ -711,6 +713,7 @@ impl Shared {
             lpos: [0.0; 3],
             lat: [0.0, 1.0, 0.0],
             lup: [0.0, 0.0, 1.0],
+            character: None,
             stats: STATS_ZERO,
             rng_main: 0x0123_4567,
             test_req: false,

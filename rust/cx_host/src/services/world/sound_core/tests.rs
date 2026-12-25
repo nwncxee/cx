@@ -25,6 +25,8 @@ mod cases {
     /// The reverb-time simulator and its source, as the stand-ins tell them from the main simulator's.
     const RT_SIM: usize = 0x51;
     const RT_ROOM: usize = 0x52;
+    /// The main simulator's listener-centred source.
+    const ROOM: usize = 0x53;
     /// What the stand-in reverb-time simulation answers (seconds; low, mid, high).
     const RT60: [f32; 3] = [1.8, 1.5, 0.9];
 
@@ -59,6 +61,9 @@ mod cases {
         send_slot: AtomicI32,
         slot_gain: AtomicU32,
         listener_default: AtomicBool,
+        /// Where the simulators last listened from, and where the room's source last stood (Steam Audio's axes).
+        ear: [AtomicU32; 3],
+        room_at: [AtomicU32; 3],
     }
 
     static FAKE: FakeIplState = FakeIplState {
@@ -88,6 +93,8 @@ mod cases {
         send_slot: AtomicI32::new(-1),
         slot_gain: AtomicU32::new(0),
         listener_default: AtomicBool::new(false),
+        ear: [const { AtomicU32::new(0) }; 3],
+        room_at: [const { AtomicU32::new(0) }; 3],
     };
 
     fn n(c: &AtomicI32) -> i32 {
@@ -146,6 +153,24 @@ mod cases {
     unsafe extern "C" fn fake_run_reflections(sim: Handle) {
         if sim as usize == RT_SIM {
             bump(&FAKE.rt_run);
+        }
+    }
+    fn put(at: &[AtomicU32; 3], v: ipl::IPLVector3) {
+        for (a, x) in at.iter().zip([v.x, v.y, v.z]) {
+            a.store(x.to_bits(), Ordering::SeqCst);
+        }
+    }
+    fn got(at: &[AtomicU32; 3]) -> [f32; 3] {
+        core::array::from_fn(|i| f32::from_bits(at[i].load(Ordering::SeqCst)))
+    }
+    unsafe extern "C" fn fake_shared_inputs(_: Handle, _: i32, p: *mut ipl::IPLSimulationSharedInputs) {
+        // SAFETY: the simulation passes its own inputs.
+        put(&FAKE.ear, unsafe { (*p).listener.origin });
+    }
+    unsafe extern "C" fn fake_source_inputs(source: Handle, _: i32, p: *mut ipl::IPLSimulationInputs) {
+        if source as usize == ROOM {
+            // SAFETY: as above.
+            put(&FAKE.room_at, unsafe { (*p).source.origin });
         }
     }
     unsafe extern "C" fn fake_scene_create(_: Handle, _: *mut ipl::IPLSceneSettings, out: *mut Handle) -> i32 {
@@ -891,6 +916,7 @@ mod cases {
             api.environment.unwrap()(42);
             api.music.unwrap()(1.0);
             api.underwater.unwrap()(0.9, 77, 88, 99, 0);
+            api.character.unwrap()([1.0f32, 2.0, 3.0].as_ptr());
             api.device.unwrap()(-1, 1, 0.0, 0);
             assert_eq!((api.al_live.unwrap()(), api.ready.unwrap()(), api.test_tone.unwrap()()), (0, 0, 0));
             assert_eq!(send_scene(&u, false, 1, 1), 0);
@@ -899,6 +925,7 @@ mod cases {
         {
             let g = CORE.lock();
             assert!(g.music == 0.37 && g.underwater == 0.0 && g.music_src[0] == 0 && !g.pend_set);
+            assert_eq!(g.character, None);
         }
         assert!(main().env_row == 7 && main().dev_master == 0.65);
         CORE.stop.store(false, Ordering::SeqCst);
@@ -1020,6 +1047,35 @@ mod cases {
         // SAFETY: a plain value.
         unsafe { u.api.rain.unwrap()(1.0) };
         assert_eq!(FAKE.send_slot.load(Ordering::SeqCst), al::AL_EFFECTSLOT_NULL, "another mode takes the send away");
+    }
+
+    /// Oracle: by hand -- a character at (10, 20, 1) hears from 1.8 m up, though the camera has pulled the engine's
+    /// listener 3 m into the wall beside it; Steam Audio's axes are (x, z, -y).
+    #[test]
+    fn walls_and_echoes_are_heard_from_the_character() {
+        let u = up();
+        // SAFETY: the test lock is held and no thread of the core runs.
+        unsafe {
+            CORE.sa_mut().room = ROOM as Handle;
+            CORE.ipl_mut().sim_shared_inputs = Some(fake_shared_inputs);
+            CORE.ipl_mut().source_inputs = Some(fake_source_inputs);
+        }
+        CORE.ready.store(true, Ordering::SeqCst);
+        let engine = [13.0f32, 20.0, 4.5];
+        CORE.lock().lpos = engine;
+        let feet = [10.0f32, 20.0, 1.0];
+        // SAFETY: 3 floats.
+        unsafe { u.api.character.unwrap()(feet.as_ptr()) };
+        tick();
+        assert_eq!((got(&FAKE.ear), got(&FAKE.room_at)), ([10.0, 2.8, -20.0], [10.0, 2.8, -20.0]));
+        start(4800, -1);
+        frame();
+        assert_eq!(r().view.lp, engine, "direction and distance stay the engine's listener's");
+
+        // SAFETY: null says there is no character.
+        unsafe { u.api.character.unwrap()(core::ptr::null()) };
+        tick();
+        assert_eq!(got(&FAKE.ear), [13.0, 4.5, -20.0], "without a character, the engine's listener");
     }
 
     /// Oracle: by hand -- a listener facing south (at = -y, up = +z) has east (+x) on its LEFT; facing north, the
