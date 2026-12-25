@@ -462,11 +462,14 @@ fn a_mark_asks_for_what_it_stands_for() {
     h.frame();
     assert_eq!((h.whats(), [h.log[0].slot, h.log[1].slot]), ([Vacate, Vacate, Stage].to_vec(), gone));
 
-    // it leaves for a panel and nothing else of it is marked
-    h.db.object[a].scene = PANEL;
-    h.db.mark(Of::Objects, a, DIRTY_ANIM);
-    h.frame();
-    assert_eq!(h.whats(), [Left, Joined, Recast]);
+    // it leaves for a panel, goes on to another and comes back, and nothing else of it is marked
+    let whats = [PANEL, PANEL + 1, WORLD].map(|scene| {
+        h.db.object[a].scene = scene;
+        h.db.mark(Of::Objects, a, DIRTY_ANIM);
+        h.frame();
+        h.whats()
+    });
+    assert_eq!(whats, [vec![Left, Joined, Vacate], vec![Left, Joined, Recast], vec![Left, Joined, Seat, Stage]]);
 
     // it dies and its row is another's before anyone looked: the seats of the first go, and not the second's
     let (id, was) = (h.id(a), slot(&h, 0));
@@ -478,20 +481,26 @@ fn a_mark_asks_for_what_it_stands_for() {
 }
 
 #[test]
-fn who_lost_a_seat_in_a_panel_gets_one_in_the_world() {
+fn a_panels_parts_have_no_seat_and_a_worlds_all() {
     let mut h = Host::new(16, 8);
     let o = h.make(WORLD, 0, &[1, 2]).unwrap();
     h.frame();
-    let to = |h: &mut Host, scene, marked: Option<usize>| {
+    let first = h.db.object[o].first as usize;
+    // `seated` is the one part with a seat as it goes, whatever brought that about
+    let mut to = |scene, seated: usize| {
+        let (_, t) = h.tables();
+        let other = first + 1 - seated;
+        let lines = [seat(t.seats, t.db, first + seated, 1 + seated as i32).unwrap().1, vacate(t.seats, t.db, other)];
+        for l in lines.into_iter().flatten() {
+            h.doing(l);
+        }
+        assert_eq!(h.drawn.len(), 1);
         h.db.object[o].scene = scene;
         h.db.mark(Of::Objects, o, DIRTY_VISIBLE);
-        if let Some(k) = marked {
-            h.db.mark(Of::Parts, h.db.object[o].first as usize + k, DIRTY_MATERIAL);
-        }
         h.frame();
         h.drawn.len()
     };
-    assert_eq!((to(&mut h, PANEL, Some(1)), to(&mut h, WORLD, None)), (1, 2), "the first kept its own, the second not");
+    assert_eq!([to(PANEL, 0), to(WORLD, 0), to(PANEL, 1), to(WORLD, 1)], [0, 2, 0, 2]);
 }
 
 #[test]
@@ -719,6 +728,7 @@ fn no_slot_keeps_what_its_last_part_left() {
                 let p = d.part as usize;
                 assert!(h.db.parts.live_at(p), "frame {f}: a dead part is drawn");
                 assert_eq!(d.recipe, h.db.recipe[p], "frame {f}");
+                assert_eq!(h.db.object(h.db.object_of(p).object).scene, WORLD, "frame {f}: a panel's part has a seat");
                 assert!(d.staged || h.fold.waits[p], "frame {f}: part {p} is not staged and nobody asks again");
             }
             assert!(h.fold.unseated.len() <= PARTS && (!ample || h.fold.unseated.is_empty()));
