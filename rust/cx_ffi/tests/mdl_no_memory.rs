@@ -237,3 +237,31 @@ fn a_parse_that_finds_no_memory_is_a_refusal_wherever_it_happens() {
     }
     assert_eq!(cxrs_mdl_blocks_live(), 0);
 }
+
+/// A material file: what there is no room for is left out, or there is no material.
+#[test]
+fn a_material_without_memory_is_a_short_one_or_none() {
+    use cx_rs::formats::mtr::{cxrs_mtr_free, cxrs_mtr_parse, MtrView};
+    let file = format!("texture0 wall\ncustomshadervs vs\n{}", "parameter float Roughness 0.5 1 2\n".repeat(40)).into_bytes();
+    let parse = |fail: usize, stays: bool| {
+        let mut out = std::mem::MaybeUninit::<MtrView>::uninit();
+        STAYS.set(stays);
+        UNTIL.set(fail);
+        let m = unsafe { cxrs_mtr_parse(file.as_ptr(), file.len(), out.as_mut_ptr()) };
+        let left = UNTIL.replace(usize::MAX);
+        let kept = (!m.is_null()).then(|| unsafe { ((*m).params.len(), (*m).cut_short) });
+        unsafe { cxrs_mtr_free(m) };
+        (kept, fail.wrapping_sub(left))
+    };
+    let (whole, asked) = parse(usize::MAX - 1, false);
+    assert_eq!(whole, Some((40, false)));
+    assert!(asked > 4, "{asked} allocations");
+    for fail in 0..asked {
+        for stays in [false, true] {
+            match parse(fail, stays).0 {
+                Some((params, short)) => assert!(short && params < 40, "allocation {fail}: {params} lines, short {short}"),
+                None => assert!(stays || fail >= asked - 2, "allocation {fail}"),
+            }
+        }
+    }
+}

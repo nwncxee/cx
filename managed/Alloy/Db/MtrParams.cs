@@ -18,6 +18,9 @@ internal static class MtrParams
     /// <c>mtr shader:</c> for the list, and <c>Alloy content pair</c> for what each translated one became.</summary>
     internal static void NoteCustomPair(MtrDef? mtr, int feat, ExtenderLog? log)
     {
+        if (mtr is { CutShort: true } && log != null)
+            lock (_pairSeen)
+                if (_pairSeen.Add(mtr.Name)) log.Always($"mtr \"{mtr.Name}\" has more parameters than a material can: the rest is not read");
         if (mtr == null || log == null || (mtr.ShaderVs.Length == 0 && mtr.ShaderFs.Length == 0)) return;
         string pair = mtr.ShaderVs + "/" + mtr.ShaderFs;
         lock (_pairSeen)

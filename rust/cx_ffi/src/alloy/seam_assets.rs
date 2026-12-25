@@ -21,7 +21,7 @@ use cx_core::alloy::assets::tables::{
     debug_clamp_alpha,
     debug_face_px, debug_place, debug_sanitize_channel, model_feed_split_key, movie_plate_fit,
     mtr_clamp_emissive, mtr_clamp_ext_unit, mtr_extract_render_hint, mtr_feed_enqueue_decision,
-    mtr_parse_flag, mtr_sanitize_int_param, plt_clamp_row, plt_compose_slot, plt_pack_record_words,
+    plt_clamp_row, plt_compose_slot, plt_pack_record_words,
     plt_row_is_graded, plt_unpack_row, plt_verify_pixel_bytes, plt_word_index,
     res_locate_fnv1a_lower, res_locate_loose_path_plan, tex_scan_cell_bounds, tex_scan_dxt_bytes,
     tex_stream_budget_ms, tex_stream_can_hold, tex_stream_segment, text_crop_width,
@@ -648,18 +648,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_mtr_extract_render_hint(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_mtr_parse_flag(
-    word: *const u8,
-    len: usize,
-    prev: u8,
-) -> u8 {
-    let Some(s) = (unsafe { slice_from_raw(word, len) }) else {
-        return u8::from(prev != 0);
-    };
-    u8::from(mtr_parse_flag(s, prev != 0))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_seam_assets_mtr_clamp_ext_unit(v: f32) -> f32 {
     mtr_clamp_ext_unit(v)
 }
@@ -667,15 +655,6 @@ pub extern "C" fn cxrs_p18_seam_assets_mtr_clamp_ext_unit(v: f32) -> f32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_seam_assets_mtr_clamp_emissive(v: f32) -> f32 {
     mtr_clamp_emissive(v)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_mtr_sanitize_int_param(
-    v: f32,
-    round: u8,
-    fallback: i32,
-) -> i32 {
-    mtr_sanitize_int_param(v, round != 0, fallback)
 }
 
 // ===========================================================================

@@ -458,144 +458,7 @@ fn eq_icase_key(buf: &[u8], start: usize, end: usize, lit: &[u8]) -> bool {
     true
 }
 
-/// Classify one `.mtr` line (`MtrDef.Line`, `MtrDef.cs:178-260`) without allocation.
-/// Formally guarantees `rest_start + rest_len <= line.len()` and `kind == MTR_LINE_TEXTURE ==> tex_slot < MTR_DEF_MAX_TEXTURES`.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
-    ensures
-        out.kind <= MTR_LINE_PARAMETER,
-        out.rest_start <= line.len(),
-        out.rest_len <= line.len() - out.rest_start,
-        out.kind == MTR_LINE_TEXTURE ==> (out.tex_slot as usize) < MTR_DEF_MAX_TEXTURES,
-))]
-pub fn mtr_classify_line(line: &[u8]) -> MtrLineClassification {
-    let skip = MtrLineClassification {
-        kind: MTR_LINE_SKIP,
-        tex_slot: 0,
-        _pad: [0; 6],
-        rest_start: 0,
-        rest_len: 0,
-    };
-    let limit = if line.len() > MTR_DEF_LINE_MAX {
-        MTR_DEF_LINE_MAX
-    } else {
-        line.len()
-    };
-    let mut s: usize = 0;
-    while s < limit && (line[s] == b' ' || line[s] == b'\t' || line[s] == b'\r' || line[s] == b'\n')
-    {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([s <= limit && limit <= line.len()]);
-            verus_builtin::decreases(limit - s);
-        });
-        s += 1;
-    }
-    let mut e: usize = limit;
-    while e > s && (line[e - 1] == b' ' || line[e - 1] == b'\t' || line[e - 1] == b'\r' || line[e - 1] == b'\n')
-    {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([s <= e && e <= limit && limit <= line.len()]);
-            verus_builtin::decreases(e - s);
-        });
-        e -= 1;
-    }
-    if s == e || line[s] == b'#' || line[s] == b'/' {
-        return skip;
-    }
-    let mut sp = s;
-    while sp < e && line[sp] != b' ' && line[sp] != b'\t' {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([s <= sp && sp <= e && e <= line.len()]);
-            verus_builtin::decreases(e - sp);
-        });
-        sp += 1;
-    }
-    let mut rs = sp;
-    while rs < e && (line[rs] == b' ' || line[rs] == b'\t') {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([sp <= rs && rs <= e && e <= line.len()]);
-            verus_builtin::decreases(e - rs);
-        });
-        rs += 1;
-    }
-    let rest_len = e - rs;
-
-    if eq_icase_key(line, s, sp, b"bitmap") || eq_icase_key(line, s, sp, b"texture0") {
-        return MtrLineClassification {
-            kind: MTR_LINE_TEXTURE,
-            tex_slot: 0,
-            _pad: [0; 6],
-            rest_start: rs,
-            rest_len,
-        };
-    }
-    // Match "texture" + 1 or 2 digits in 1..=15.
-    let key_len = sp - s;
-    if (key_len == 8 || key_len == 9) && eq_icase_key(line, s, s + 7, b"texture") {
-        let d0 = line[s + 7];
-        if d0 >= b'0' && d0 <= b'9' {
-            if key_len == 8 {
-                let slot = d0 - b'0';
-                if slot < MTR_DEF_MAX_TEXTURES as u8 {
-                    return MtrLineClassification {
-                        kind: MTR_LINE_TEXTURE,
-                        tex_slot: slot,
-                        _pad: [0; 6],
-                        rest_start: rs,
-                        rest_len,
-                    };
-                }
-            } else {
-                let d1 = line[s + 8];
-                if d1 >= b'0' && d1 <= b'9' {
-                    let slot = (d0 - b'0') * 10 + (d1 - b'0');
-                    if slot >= 10 && (slot as usize) < MTR_DEF_MAX_TEXTURES {
-                        return MtrLineClassification {
-                            kind: MTR_LINE_TEXTURE,
-                            tex_slot: slot,
-                            _pad: [0; 6],
-                            rest_start: rs,
-                            rest_len,
-                        };
-                    }
-                }
-            }
-        }
-    }
-    let kind = if eq_icase_key(line, s, sp, b"renderhint") {
-        MTR_LINE_RENDERHINT
-    } else if eq_icase_key(line, s, sp, b"customshadervs") {
-        MTR_LINE_SHADER_VS
-    } else if eq_icase_key(line, s, sp, b"customshaderfs") {
-        MTR_LINE_SHADER_FS
-    } else if eq_icase_key(line, s, sp, b"customshadergs") {
-        MTR_LINE_SHADER_GS
-    } else if eq_icase_key(line, s, sp, b"transparency") {
-        MTR_LINE_TRANSPARENCY
-    } else if eq_icase_key(line, s, sp, b"twosided") {
-        MTR_LINE_TWOSIDED
-    } else if eq_icase_key(line, s, sp, b"volumetric") {
-        MTR_LINE_VOLUMETRIC
-    } else if eq_icase_key(line, s, sp, b"sample_framebuffer") {
-        MTR_LINE_SAMPLE_FB
-    } else if eq_icase_key(line, s, sp, b"parameter") {
-        MTR_LINE_PARAMETER
-    } else {
-        MTR_LINE_SKIP
-    };
-    MtrLineClassification {
-        kind,
-        tex_slot: 0,
-        _pad: [0; 6],
-        rest_start: if kind == MTR_LINE_SKIP { 0 } else { rs },
-        rest_len: if kind == MTR_LINE_SKIP { 0 } else { rest_len },
-    }
-}
-
-/// `SharedMaterial::ExtractRenderHint` (`MtrDef.Hint`, `MtrDef.cs:294`):
+/// `SharedMaterial::ExtractRenderHint`:
 /// `0` unknown, `1` `"none"`, `2` `"normalandspecmapped"`, `3` `"normaltangents"`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
@@ -614,7 +477,7 @@ pub fn mtr_extract_render_hint(word: &[u8]) -> i32 {
     }
 }
 
-/// `MtrDef.Flag` (`MtrDef.cs:273`): `"true"`/`"1"` -> true, `"false"`/`"0"` -> false, else preserves `prev`.
+/// `Parse(char const*, bool&)` @0x446900: `"true"`/`"1"` -> true, `"false"`/`"0"` -> false, else preserves `prev`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         word.len() == 0 ==> r == prev,
@@ -680,7 +543,7 @@ pub fn mtr_sanitize_int_param(v: f32, round: bool, fallback: i32) -> i32 {
 #[cfg(verus_keep_ghost)]
 verus! {
     /// End-to-end proof verifying PLT row clamping, pack/unpack round-trip fidelity,
-    /// `PltWordIndex` bounds, `PltPalettes.Compose` overflow freedom, and `.mtr` classification.
+    /// `PltWordIndex` bounds, and `PltPalettes.Compose` overflow freedom.
     pub fn prove_plt_mtr_invariants() {
         let c_neg = plt_clamp_row(-5);
         assert(c_neg.row == 0 && c_neg.clamped == 1);

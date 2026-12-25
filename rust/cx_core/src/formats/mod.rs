@@ -12,6 +12,8 @@ pub mod mdl_binary;
 pub mod mdl_binary_write;
 #[cfg(not(verus_keep_ghost))]
 pub mod mdl_skin;
+#[cfg(not(verus_keep_ghost))]
+pub mod mtr;
 pub mod plt;
 pub mod tga;
 pub mod var_font;

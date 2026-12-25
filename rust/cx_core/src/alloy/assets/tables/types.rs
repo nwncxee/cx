@@ -107,34 +107,8 @@ pub const PLT_CUT_ALPHA: u8 = 51;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const PLT_SOLID_ALPHA: u8 = 253;
 
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MTR_DEF_MAX_TEXTURES: usize = 16;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MTR_DEF_LINE_MAX: usize = 512;
 pub const MTR_DEF_MAX_EMISSIVE: f32 = 100.0;
 
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MTR_LINE_SKIP: u8 = 0;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MTR_LINE_TEXTURE: u8 = 1;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MTR_LINE_RENDERHINT: u8 = 2;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MTR_LINE_SHADER_VS: u8 = 3;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MTR_LINE_SHADER_FS: u8 = 4;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MTR_LINE_SHADER_GS: u8 = 5;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MTR_LINE_TRANSPARENCY: u8 = 6;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MTR_LINE_TWOSIDED: u8 = 7;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MTR_LINE_VOLUMETRIC: u8 = 8;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MTR_LINE_SAMPLE_FB: u8 = 9;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MTR_LINE_PARAMETER: u8 = 10;
 
 // ===========================================================================
 // 3. TextFontBake / TextFontLoad / TextFonts / TextMarkup / TextQuads
@@ -353,17 +327,6 @@ pub struct PltComposePlan {
     pub row_src_bytes: usize,
     pub ok: u8,
     pub _pad: [u8; 7],
-}
-
-/// Classification of one `.mtr` line (`MtrDef.Line`).
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
-pub struct MtrLineClassification {
-    pub kind: u8,
-    pub tex_slot: u8,
-    pub _pad: [u8; 6],
-    pub rest_start: usize,
-    pub rest_len: usize,
 }
 
 /// Parsed font name (`TextFontLoad.ParseName`).
@@ -586,9 +549,6 @@ verus! {
 
     #[verifier::external_type_specification]
     pub struct ExPltComposePlan(PltComposePlan);
-
-    #[verifier::external_type_specification]
-    pub struct ExMtrLineClassification(MtrLineClassification);
 
     #[verifier::external_type_specification]
     pub struct ExFontNameParse(FontNameParse);
