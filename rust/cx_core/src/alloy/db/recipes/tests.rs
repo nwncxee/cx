@@ -354,6 +354,14 @@ fn a_name_is_one_whatever_its_case() {
     for (a, b) in [("aZ_1", "Az_1"), ("\u{e9}", "\u{c9}"), ("\u{ff}", "\u{178}"), ("\u{df}", "\u{df}")] {
         assert!(same(&text(a), &text(b)) && hash(&text(a)) == hash(&text(b)), "{a} {b}");
     }
+    // a long s and a dotless i are capitals of no letter of ASCII, though Unicode makes S and I of them
+    for (a, b) in [("\u{17f}", "s"), ("\u{17f}", "S"), ("\u{131}", "i"), ("\u{131}", "I")] {
+        assert!(!same(&text(a), &text(b)), "{a} {b}");
+        let mut t = Recipes::new();
+        let key = Key { model: 1, node_key: 1 };
+        let r = t.take(key, Some(&text(a)), false);
+        assert_eq!((t.find(key, Some(&text(b))), t.find(key, Some(&text(a)))), (None, r), "a node under {b} is answered with {a}'s recipe");
+    }
     assert!(!same(&text("\u{df}"), &text("SS")) && !same(&text("a"), &text("@")) && !same(&[0xd800], &[0xd801]));
 }
 

@@ -108,8 +108,9 @@ fn same_blind(a: &[u16], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| a == b as u16 || upper(a) == upper(b as u16))
 }
 
-/// The capital .NET compares by: one character for one, and no character past ASCII is a letter of ASCII.
-fn upper(c: u16) -> u16 {
+/// The capital .NET's `OrdinalIgnoreCase` compares by: one character for one, and no character past ASCII is a letter of ASCII.
+/// It is .NET's for every character a file's Latin-1 can spell; past those, 27 Greek capitals and three newer Latin ones differ.
+pub(super) fn upper(c: u16) -> u16 {
     if c < 128 {
         return (c as u8).to_ascii_uppercase() as u16;
     }

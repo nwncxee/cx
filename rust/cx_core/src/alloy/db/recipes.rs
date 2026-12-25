@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicI32, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use crate::alloy::db::chains::{Chains, bucket};
+use crate::alloy::db::content_rows::upper;
 use crate::alloy::db::draw_recipe::{MAX_RECIPES, RETIRE_NOW, RETIRE_ORPHANED, RecipeSlots};
 use crate::alloy::db::recipe_class::{BLENDED, Diffuse, LIT, Stated, covers, look};
 use crate::graphics::tex_slots::shared::Cell;
@@ -245,19 +246,6 @@ struct Names {
     all: Vec<Name>,
     heads: Vec<i32>,
     free: i32,
-}
-
-/// A unit in upper case as .NET's ordinal comparison has it: one unit for one.
-fn upper(c: u16) -> u16 {
-    if c < 0x80 {
-        return if (0x61..=0x7a).contains(&c) { c - 0x20 } else { c };
-    }
-    let Some(ch) = char::from_u32(c as u32) else { return c };
-    let mut to = ch.to_uppercase();
-    match (to.next().map(|u| u16::try_from(u as u32)), to.next()) {
-        (Some(Ok(u)), None) => u,
-        _ => c,
-    }
 }
 
 fn hash(text: &[u16]) -> u32 {
@@ -717,7 +705,7 @@ impl Recipes {
         Cell::set(&c.feat_f[r][2], (row as f32).to_bits());
     }
 
-    /// Takes the recipes that wait for a range into `out`; one it has no room for waits on.
+    /// Takes the recipes that wait for a range into `out`. It has room for all: one it has none for would wait no more.
     pub fn take_range_waits(&mut self, out: &mut [u32]) -> usize {
         let n = self.slots.drain_range_wait(out);
         self.told();
