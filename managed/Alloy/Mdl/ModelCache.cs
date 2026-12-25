@@ -15,49 +15,6 @@ namespace CX.Alloy.Mdl;
 /// byte-budgeted resident set (<see cref="ModelKnobs.Budget"/>), and a supermodel cycle is CUT, loudly.</summary>
 public static unsafe partial class ModelCache
 {
-    [StructLayout(LayoutKind.Sequential)]
-    private struct DelRefOutcome { public byte Valid, OverRelease, BecameIdle, ShouldEvict; }
-    [StructLayout(LayoutKind.Sequential)]
-    private struct EvictOutcome { public byte Evicted; public int SuperSlot; }
-    [StructLayout(LayoutKind.Sequential)]
-    private struct BeginChainOutcome { public byte Action; }
-    [StructLayout(LayoutKind.Sequential)]
-    private struct LinkSuperOutcome { public byte Linked, Cycle; public int Depth; }
-
-    [DllImport("cxrs")] private static extern int cxrs_model_strcasecmp(byte* a, nuint aLen, byte* b, nuint bLen);
-    [DllImport("cxrs")] private static extern IntPtr cxrs_model_table_new();
-    [DllImport("cxrs")] private static extern void cxrs_model_table_clear(IntPtr t);
-    [DllImport("cxrs")] private static extern int cxrs_model_table_resident(IntPtr t);
-    [DllImport("cxrs")] private static extern int cxrs_model_table_sorted_slot(IntPtr t, int idx);
-    [DllImport("cxrs")] private static extern long cxrs_model_table_bytes(IntPtr t);
-    [DllImport("cxrs")] private static extern long cxrs_model_table_idle_bytes(IntPtr t);
-    [DllImport("cxrs")] private static extern int cxrs_model_table_loaders(IntPtr t);
-    [DllImport("cxrs")] private static extern int cxrs_model_table_refs(IntPtr t, int slot);
-    [DllImport("cxrs")] private static extern int cxrs_model_table_depth(IntPtr t, int slot);
-    [DllImport("cxrs")] private static extern int cxrs_model_table_is_live(IntPtr t, int slot);
-    [DllImport("cxrs")] private static extern int cxrs_model_table_binary_search(IntPtr t, byte* name, nuint nameLen, int lo, int hi);
-    [DllImport("cxrs")] private static extern int cxrs_model_table_insert(IntPtr t, byte* name, nuint nameLen, long bytes, long drip);
-    [DllImport("cxrs")] private static extern void cxrs_model_table_acquire_ref(IntPtr t, int slot);
-    [DllImport("cxrs")] private static extern void cxrs_model_table_del_ref(IntPtr t, int slot, DelRefOutcome* outRes);
-    [DllImport("cxrs")] private static extern void cxrs_model_table_drop_loader_ref(IntPtr t, int slot, DelRefOutcome* outRes);
-    [DllImport("cxrs")] private static extern int cxrs_model_table_find_expired_loader(IntPtr t, long drip, long grace);
-    [DllImport("cxrs")] private static extern int cxrs_model_table_detach_at(IntPtr t, int sortedIdx);
-    [DllImport("cxrs")] private static extern void cxrs_model_table_evict_slot(IntPtr t, int slot, EvictOutcome* outRes);
-    [DllImport("cxrs")] private static extern int cxrs_model_table_lru_victim(IntPtr t);
-    [DllImport("cxrs")] private static extern void cxrs_model_table_begin_chain(IntPtr t, int slot, BeginChainOutcome* outRes);
-    [DllImport("cxrs")] private static extern void cxrs_model_table_end_chain_guard(IntPtr t, int slot);
-    [DllImport("cxrs")] private static extern void cxrs_model_table_mark_chain_root(IntPtr t, int slot);
-    [DllImport("cxrs")] private static extern int cxrs_model_table_record_chain_miss(IntPtr t, int slot);
-    [DllImport("cxrs")] private static extern void cxrs_model_table_link_super(IntPtr t, int slot, int supSlot, LinkSuperOutcome* outRes);
-
-    /// <summary>Verus-verified model index, refcount/loader/detach state, idle LRU, byte totals, and chain guard.</summary>
-    private static readonly IntPtr _tbl = cxrs_model_table_new();
-    /// <summary>Managed <see cref="ModelDef"/> per native slot index; null while the slot is free.</summary>
-    private static readonly List<ModelDef?> _defs = new();
-    /// <summary>Slot index by model identity, for <see cref="Release"/> and the binding cache.</summary>
-    private static readonly Dictionary<ModelDef, int> _bySlot = new(ReferenceEqualityComparer.Instance);
-    private const int StackNameBytes = 128;
-
     /// <summary>A model file's chain cannot be longer than this. The engine has no ceiling because it relies on
     /// insert-before-parse to terminate; CX resolves the chain after the parse, so it needs one.</summary>
     private const int MaxChain = 64;
@@ -76,12 +33,6 @@ public static unsafe partial class ModelCache
 
     private static ExtenderLog? _log;
     private static IModelSource? _source;
-    /// <summary>Bumped on every source change, stamped on every job: a parse that was in flight across the
-    /// change describes bytes from a world that is gone, and is dropped rather than filed.</summary>
-    private static int _sourceGen;
-    /// <summary><see cref="Pump"/> calls, i.e. frames with a drip: the loader-reference clock.</summary>
-    private static long _drip;
-
     /// <summary>Fired just before a model leaves the cache, so whoever holds arena or texture references on its
     /// behalf (<c>TileBuild.Forget</c>, <c>DrawRecipe.Forget</c>, <c>MeshBvh.Evict</c>) can release them first.
     /// Eviction, NOT refcount zero, is the edge (ADR 0028 section 3): a model at zero references is still resident
@@ -108,23 +59,10 @@ public static unsafe partial class ModelCache
         catch (Exception e) { Say("evict-hook", $"ModelCache: {def.Name}: the post-evict hook threw -- {e.Message}"); }
     }
 
-    private static long _hits, _misses, _parsed, _waitTicks, _evicted, _absent, _cycles, _missingSupers,
-                        _overRelease, _timeouts, _nosource, _prefetched, _prefetchHits, _renamed, _stale,
-                        _staleSource, _loaderDropped, _offerHits;
+    private static long _waitTicks, _absent, _timeouts, _nosource, _prefetched, _prefetchHits, _stale, _staleSource;
     /// <summary>Models a worker refused that the source's game-thread <see cref="IModelSource.Recover"/> read instead.</summary>
     private sealed class RecoveryState { public long Count; }
     private static RecoveryState _recovery = new();
-    /// <summary>What no model came of, by name: the source is asked whether the file is still the one refused, so a
-    /// scene that wants such a model on every frame has it read and parsed once. It lasts as long as what the cache
-    /// holds does: a reload of the name, a module edge and a new source each forget it.</summary>
-    private sealed class RefusalState
-    {
-        public readonly Dictionary<string, (object Token, string Why)> ByName = new(StringComparer.Ordinal);
-        /// <summary>Requests answered from <see cref="ByName"/>.</summary>
-        public long Repeats;
-    }
-    private static readonly RefusalState _refusals = new();
-
     /// <summary>Optional foreground I/O priority callbacks bracketed around synchronous <see cref="Load"/> waits
     /// so <c>Alloy/Mdl/</c> stays engine-free while signaling background texture streams to yield disk queue depth.</summary>
     private sealed class SyncWaitHooks
@@ -160,7 +98,7 @@ public static unsafe partial class ModelCache
         if (ReferenceEquals(_source, source)) return;
         if (_source != null) Clear();
         _source = source;
-        _sourceGen++;
+        AbandonReads();
         // A new source is a new set of causes, so the per-cause log budget starts over. Without this the
         // self-check fixtures (which install a source of their own at boot) spend the whole session's budget
         // on names from a fixture, and the live session's refusals -- the ones a crash report needs -- are
@@ -173,40 +111,22 @@ public static unsafe partial class ModelCache
     /// <see cref="Evicting"/> still fires.</summary>
     public static void Clear()
     {
-        int n = Resident;
-        ModelDef[]? defs = null;
-        if (n > 0)
-        {
-            defs = new ModelDef[n];
-            for (int i = 0; i < n; i++) defs[i] = SortedDef(i);
-        }
-        cxrs_model_table_clear(_tbl);
-        _defs.Clear();
-        _bySlot.Clear();
-        if (defs != null)
-        {
-            for (int i = defs.Length - 1; i >= 0; i--)
-            {
-                ModelDef d = defs[i];
-                NoteResidentMeshes(d, -1);
-                Forget(d);
-                NotifyEvicting(d);
-                d.Super = null;
-                _evicted++;
-            }
-        }
+        // Those a reload or a module edge left to their holders go last
+        ModelDef[] defs = [.. Detached(), .. Residents()];
+        cxrs_models_clear(Store);
+        Array.Clear(_store.Models);
+        for (int i = defs.Length - 1; i >= 0; i--) Left(defs[i]);
         ClearBindings();
         ClearResidentMeshes();
-        _refusals.ByName.Clear();
-        lock (Gate)
-        {
-            _urgent.Urgent.Clear();
-            _queue.Clear();
-            _flight.Clear();
-            _done.Clear();
-            _sourceGen++;   // anything the worker is mid-parse on publishes under the old generation
-            Monitor.PulseAll(Gate);
-        }
+        _refusals.ForgetAll();
+        AbandonReads();
+    }
+
+    /// <summary>What waits to be read or filed is dropped, and what a worker reads comes back stale.</summary>
+    private static void AbandonReads()
+    {
+        cxrs_model_jobs_abandon();
+        _jobs.Sweep();
     }
 
     /// <summary>The module edge: the next module resolves every resref through its own haks and NWSync
@@ -215,31 +135,16 @@ public static unsafe partial class ModelCache
     /// from under their objects. Parses in flight are abandoned. Returns (evicted, detached).</summary>
     public static (int Evicted, int Detached) ModuleEdge()
     {
-        while (cxrs_model_table_loaders(_tbl) > 0)
+        RetireReadAheads(0);
+        int evicted = 0, detached = 0, at = Resident;
+        ModelId victim;
+        for (Edge edge; (edge = cxrs_models_module_edge(Store, &at, &victim)) != Edge.Done;)
         {
-            int ls = cxrs_model_table_find_expired_loader(_tbl, _drip, 0);
-            if (ls < 0) break;
-            DropLoaderRef(ls);
+            if (edge == Edge.Detached) detached++;
+            else { Evict(victim); evicted++; }
         }
-        int evicted = 0, detached = 0;
-        for (int i = Resident - 1; i >= 0; i--)
-        {
-            if (i >= Resident) continue;   // an eviction's supermodel release may shrink the table under us
-            int slot = cxrs_model_table_sorted_slot(_tbl, i);
-            if (slot < 0) continue;
-            if (cxrs_model_table_refs(_tbl, slot) == 0) { EvictSlot(slot); evicted++; continue; }
-            if (cxrs_model_table_detach_at(_tbl, i) != 0) detached++;
-        }
-        _refusals.ByName.Clear();
-        lock (Gate)
-        {
-            _urgent.Urgent.Clear();
-            _queue.Clear();
-            _flight.Clear();
-            _done.Clear();
-            _sourceGen++;
-            Monitor.PulseAll(Gate);
-        }
+        _refusals.ForgetAll();
+        AbandonReads();
         return (evicted, detached);
     }
 
@@ -249,61 +154,18 @@ public static unsafe partial class ModelCache
     {
         string? n = Norm(resref);
         if (n == null) return false;
-        _refusals.ByName.Remove(n);
-        bool removedFlight = false;
-        lock (Gate)
+        _refusals.Forget(n);
+        NameBytes name = new(n, stackalloc byte[StackNameBytes]);
+        ModelId victim;
+        bool reading, resident;
+        fixed (byte* p = name)
         {
-            if (_flight.TryGetValue(n, out Job? fj))
-            {
-                fj.Cancelled = true;
-                _flight.Remove(n);
-                removedFlight = true;
-            }
-            if (_urgent.Urgent.Count > 0)
-            {
-                int uCount = _urgent.Urgent.Count;
-                for (int k = 0; k < uCount; k++)
-                {
-                    Job job = _urgent.Urgent.Dequeue();
-                    if (!string.Equals(job.Name, n, StringComparison.Ordinal)) _urgent.Urgent.Enqueue(job);
-                    else { job.Cancelled = true; removedFlight = true; }
-                }
-            }
-            if (_queue.Count > 0)
-            {
-                int qCount = _queue.Count;
-                for (int k = 0; k < qCount; k++)
-                {
-                    Job job = _queue.Dequeue();
-                    if (!string.Equals(job.Name, n, StringComparison.Ordinal)) _queue.Enqueue(job);
-                    else { job.Cancelled = true; removedFlight = true; }
-                }
-            }
-            if (_done.Count > 0)
-            {
-                int count = _done.Count;
-                for (int k = 0; k < count; k++)
-                {
-                    Job job = _done.Dequeue();
-                    if (!string.Equals(job.Name, n, StringComparison.Ordinal)) _done.Enqueue(job);
-                    else { job.Cancelled = true; removedFlight = true; }
-                }
-            }
+            reading = cxrs_model_jobs_cancel(p, name.Length) != 0;
+            resident = cxrs_models_reload(Store, p, name.Length, &victim) != 0;
         }
-        int i = BinarySearchModel(n, 0, Resident - 1);
-        if (i < 0) return removedFlight;
-        int slot = cxrs_model_table_sorted_slot(_tbl, i);
-        if (slot < 0) return removedFlight;
-        // Drop any prefetch/loader reference first so a loader-only slot evicts rather than detaching permanently.
-        DropLoaderRef(slot);
-        if (cxrs_model_table_is_live(_tbl, slot) == 0) return true;
-        i = BinarySearchModel(n, 0, Resident - 1);
-        if (i < 0) return true;
-        slot = cxrs_model_table_sorted_slot(_tbl, i);
-        if (slot < 0) return true;
-        if (cxrs_model_table_refs(_tbl, slot) == 0) EvictSlot(slot);
-        else cxrs_model_table_detach_at(_tbl, i);
-        return true;
+        if (reading) _jobs.Sweep();
+        if (resident && !victim.IsNone) Evict(victim);
+        return reading || resident;
     }
 
     /// <summary>Expand <paramref name="keys"/> to a fixed point with any resident model names whose <see cref="ModelDef.Super"/>
@@ -318,7 +180,7 @@ public static unsafe partial class ModelCache
             int count = Resident;
             for (int i = 0; i < count; i++)
             {
-                ModelDef d = SortedDef(i);
+                ModelDef d = Nth(i);
                 if (keys.Contains(d.Name)) continue;
                 for (ModelDef? cur = d; cur != null; cur = cur.Super)
                 {
@@ -336,26 +198,7 @@ public static unsafe partial class ModelCache
     /// <summary>Take an additional table reference on an already-live <see cref="ModelDef"/> instance without
     /// re-searching by name (false when the instance is outside the cache).</summary>
     internal static bool TryAddRef(ModelDef? model)
-    {
-        if (model == null || !_bySlot.TryGetValue(model, out int slot)) return false;
-        if (cxrs_model_table_is_live(_tbl, slot) == 0) return false;
-        cxrs_model_table_acquire_ref(_tbl, slot);
-        return true;
-    }
-
-    private static int EncodeName(string s, Span<byte> stack, out byte[]? rented)
-    {
-        int max = Encoding.UTF8.GetMaxByteCount(s.Length);
-        if (max <= stack.Length)
-        {
-            rented = null;
-            return Encoding.UTF8.GetBytes(s.AsSpan(), stack);
-        }
-        rented = Encoding.UTF8.GetBytes(s);
-        return rented.Length;
-    }
-
-    private static ModelDef SortedDef(int i) => _defs[cxrs_model_table_sorted_slot(_tbl, i)]!;
+        => model != null && cxrs_models_add_ref(Store, model.StoreId) != 0;
 
     // ---- the engine's three members ----
 
@@ -377,39 +220,10 @@ public static unsafe partial class ModelCache
     /// a consistent table either way, but this one is the engine's.</summary>
     internal static int Strcasecmp(string a, string b)
     {
-        Span<byte> sa = stackalloc byte[StackNameBytes];
-        Span<byte> sb = stackalloc byte[StackNameBytes];
-        int na = EncodeName(a, sa, out byte[]? ra);
-        int nb = EncodeName(b, sb, out byte[]? rb);
-        fixed (byte* pa = ra == null ? sa : ra.AsSpan())
-        fixed (byte* pb = rb == null ? sb : rb.AsSpan())
-            return cxrs_model_strcasecmp(pa, (nuint)na, pb, (nuint)nb);
-    }
-
-    /// <summary>The engine's <c>BinarySearchModel(name, lo, hi)</c>: the index of the slot whose name matches,
-    /// or -1. Inclusive bounds, as the engine's are.</summary>
-    internal static int BinarySearchModel(string name, int lo, int hi)
-    {
-        Span<byte> buf = stackalloc byte[StackNameBytes];
-        int len = EncodeName(name, buf, out byte[]? rented);
-        fixed (byte* p = rented == null ? buf : rented.AsSpan())
-            return cxrs_model_table_binary_search(_tbl, p, (nuint)len, lo, hi);
-    }
-
-    /// <summary>The engine's <c>BinaryInsertModel</c>: inserts <paramref name="m"/> in sorted order carrying a
-    /// loader reference so a read-ahead cannot be evicted before its caller arrives.</summary>
-    internal static void InsertModel(ModelDef m)
-    {
-        Span<byte> buf = stackalloc byte[StackNameBytes];
-        int len = EncodeName(m.Name, buf, out byte[]? rented);
-        int slot;
-        fixed (byte* p = rented == null ? buf : rented.AsSpan())
-            slot = cxrs_model_table_insert(_tbl, p, (nuint)len, Footprint(m), _drip);
-        if (slot < 0) return;
-        while (_defs.Count <= slot) _defs.Add(null);
-        _defs[slot] = m;
-        _bySlot[m] = slot;
-        NoteResidentMeshes(m, 1);
+        NameBytes na = new(a, stackalloc byte[StackNameBytes]), nb = new(b, stackalloc byte[StackNameBytes]);
+        fixed (byte* pa = na)
+        fixed (byte* pb = nb)
+            return cxrs_model_strcasecmp(pa, na.Length, pb, nb.Length);
     }
 
     /// <summary>The model named <paramref name="resref"/> if it is resident, WITHOUT taking a reference: the
@@ -419,40 +233,52 @@ public static unsafe partial class ModelCache
     {
         string? n = Norm(resref);
         if (n == null) return null;
-        int i = BinarySearchModel(n, 0, Resident - 1);
-        return i < 0 ? null : SortedDef(i);
+        ModelId id = Find(n);
+        return id.IsNone ? null : Model(id);
     }
 
     /// <summary>True while <paramref name="model"/> is still held in the table (including slots detached from
     /// lookup after <see cref="Invalidate"/>).</summary>
-    public static bool Holds(ModelDef? model) => model != null && _bySlot.ContainsKey(model);
+    public static bool Holds(ModelDef? model) => model != null && cxrs_models_holds(Store, model.StoreId) != 0;
 
     /// <summary>Snapshot every resident model currently in the sorted name index. Main thread.</summary>
     public static ModelDef[] SnapshotResident()
     {
         Drain();
-        int n = Resident;
-        if (n <= 0) return Array.Empty<ModelDef>();
-        var list = new ModelDef[n];
-        for (int i = 0; i < n; i++) list[i] = SortedDef(i);
-        return list;
+        return Residents();
+    }
+
+    private static ModelDef[] Residents()
+    {
+        var all = new ModelDef[Resident];
+        for (int i = 0; i < all.Length; i++) all[i] = Nth(i);
+        return all;
+    }
+
+    /// <summary>Models that no lookup finds any more and somebody still holds.</summary>
+    private static List<ModelDef> Detached()
+    {
+        var all = new List<ModelDef>();
+        for (int i = 0; i < cxrs_models_slots(Store); i++)
+        {
+            ModelId id = cxrs_models_in_slot(Store, i);
+            if (!id.IsNone && Find(Model(id).Name) != id) all.Add(Model(id));
+        }
+        return all;
     }
 
     // ---- refcounts ----
 
-    /// <summary>The engine's <c>Model::DelRef</c>, minus the delete: zero references means idle, not dead.</summary>
-    private static void DelRefSlot(int slot)
+    /// <summary>The engine's <c>Model::DelRef</c>, minus the delete: zero references means idle, not dead. What does not fit
+    /// <paramref name="budget"/> any more leaves. False when nothing has that id.</summary>
+    private static bool GiveBack(ModelId id, long budget)
     {
-        DelRefOutcome res;
-        cxrs_model_table_del_ref(_tbl, slot, &res);
-        if (res.OverRelease != 0)
-        {
-            string name = (uint)slot < (uint)_defs.Count && _defs[slot] != null ? _defs[slot]!.Name : "?";
-            _overRelease++;
-            Say("overrelease", $"ModelCache: {name} released with no reference held -- the release is dropped");
-            return;
-        }
-        if (res.ShouldEvict != 0) EvictSlot(slot);
+        ReleasedRow r;
+        cxrs_models_release(Store, id, budget, &r);
+        if (r.Gave == Gave.TooOften)
+            Say("overrelease", $"ModelCache: {Model(id).Name} released with no reference held -- the release is dropped");
+        if (!r.Victim.IsNone) { Evict(r.Victim); Trim(budget); }
+        return r.Gave != Gave.Nothing;
     }
 
     /// <summary>Drop one reference taken by <see cref="Acquire"/>. Trims the resident set afterwards, which is
@@ -460,14 +286,8 @@ public static unsafe partial class ModelCache
     public static void Release(ModelDef model)
     {
         if (model == null) return;
-        if (!_bySlot.TryGetValue(model, out int slot))
-        {
-            _overRelease++;
+        if (!GiveBack(model.StoreId, BudgetBytes))
             Say("orphan-release", $"ModelCache: {model.Name} released but is not in the table -- the release is dropped");
-            return;
-        }
-        DelRefSlot(slot);
-        Trim();
     }
 
     // ---- acquire ----
@@ -487,20 +307,20 @@ public static unsafe partial class ModelCache
         why = null;
         string? n = Norm(resref);
         if (n == null) { why = "the name is empty or the literal \"NULL\""; return null; }
-        Drain();
-        int i = BinarySearchModel(n, 0, Resident - 1);
-        if (i < 0)
+        HeldRow held;
+        NameBytes name = new(n, stackalloc byte[StackNameBytes]);
+        fixed (byte* p = name)
         {
-            _misses++;
-            if (!Load(n, out why)) return null;
-            i = BinarySearchModel(n, 0, Resident - 1);
-            if (i < 0) { why = "parsed, but the table does not hold it"; return null; }
+            Asked asked;
+            while ((asked = cxrs_models_ask(Store, p, name.Length, &held)) == Asked.FileFirst) Drain();
+            if (asked == Asked.Miss)
+            {
+                if (!Load(n, out why)) return null;
+                if (cxrs_models_take(Store, p, name.Length, &held) == 0) { why = "parsed, but the table does not hold it"; return null; }
+            }
         }
-        else _hits++;
-        int slot = cxrs_model_table_sorted_slot(_tbl, i);
-        ModelDef def = _defs[slot]!;
-        cxrs_model_table_acquire_ref(_tbl, slot);
-        Chain(slot);
+        ModelDef def = Model(held.Id);
+        if (held.Unchained != 0) Chain(def);
         return def;
     }
 
@@ -514,8 +334,9 @@ public static unsafe partial class ModelCache
         // Already resident: the second thing that wants this model does not re-read or re-parse it. Counted,
         // because that IS the cache's perf claim -- a tile grid offers the same model once per placement, and
         // a second area (or a re-entry) offers it again.
-        if (BinarySearchModel(n, 0, Resident - 1) >= 0) { _offerHits++; return; }
-        if (Start(n, out _, urgent: urgent) != null) _prefetched++;
+        NameBytes name = new(n, stackalloc byte[StackNameBytes]);
+        fixed (byte* p = name) if (cxrs_models_offer(Store, p, name.Length) != 0) return;
+        if (Start(n, urgent, out _, out _) != null) _prefetched++;
     }
 
     /// <summary>File every parse the worker finished, read ahead for the supermodels they named, retire the
@@ -523,40 +344,36 @@ public static unsafe partial class ModelCache
     /// from the frame drip and from every <see cref="Acquire"/>.</summary>
     public static void Pump()
     {
-        _drip++;
+        long budget = BudgetBytes;
+        if (cxrs_models_tick(Store, budget) == 0) return;
         Drain();
-        RetireLoaderRefs();
-        Trim();
+        RetireReadAheads(LoaderGraceDrips);
+        Trim(budget);
     }
+
+    /// <summary>GAME THREAD, once a frame, before anything of the frame reads a model and with nothing of ours further up the
+    /// stack: lets go of the memory of models nobody holds, which the workers then give back. Not while a stage worker is out: it
+    /// may be reading one.</summary>
+    internal static void FrameEdge() => KeptBlock.FrameEdge(CX.Alloy.StagePool.Quiet);
 
     /// <summary>Just the publish half of <see cref="Pump"/>: what an <see cref="Acquire"/> needs, without the
     /// drip clock or a trim that could evict the very read-ahead it is about to take.</summary>
     private static void Drain()
     {
-        while (true)
-        {
-            Job? j;
-            lock (Gate) j = _done.Count > 0 ? _done.Dequeue() : null;
-            if (j == null) return;
-            Publish(j);
-        }
+        DoneRow done;
+        while (cxrs_model_jobs_next_done(&done) != 0) Publish(_jobs.Take(done.Seat), done);
     }
 
     /// <summary>One finished job onto the table, then the read-ahead for its supermodel. The insert comes
     /// BEFORE the chain is resolved, as <c>Model::Model</c> has it, so a cycle finds the half-built model
     /// instead of recursing.</summary>
-    private static void Publish(Job j)
+    private static void Publish(Job j, DoneRow done)
     {
-        lock (Gate) if (_flight.TryGetValue(j.Name, out Job? f) && ReferenceEquals(f, j)) _flight.Remove(j.Name);
-        if (j.Published) return;
-        j.Published = true;
-        if (j.Cancelled || j.Gen != _sourceGen)
+        if (done.Verdict == Verdict.Cancelled) return;
+        if (done.Verdict == Verdict.Stale)
         {
-            if (!j.Cancelled)
-            {
-                _staleSource++;
-                Say("stale-source", $"ModelCache: {j.Name}: parsed against a source that has since been replaced -- dropped");
-            }
+            _staleSource++;
+            Say("stale-source", $"ModelCache: {j.Name}: parsed against a source that has since been replaced -- dropped");
             return;
         }
         if (j.Def == null && _source != null)
@@ -572,7 +389,7 @@ public static unsafe partial class ModelCache
         if (j.Def == null)
         {
             _absent++;
-            _refusals.ByName[j.Name] = (j.Token, j.Why ?? "no model");
+            _refusals.Add(j.Name, j.Token, j.Why ?? "no model");
             Say("parse-refused", $"ModelCache: {j.Name}: {j.Why ?? "no model"}");
             return;
         }
@@ -585,20 +402,17 @@ public static unsafe partial class ModelCache
             Say("stale-resource", $"ModelCache: {j.Name}: {why ?? "the resource moved while it was read"} -- dropped");
             return;
         }
-        if (BinarySearchModel(j.Name, 0, Resident - 1) >= 0) return;   // two jobs raced; the first one won
         // Filed under the resref that was ASKED for. A model file whose internal name disagrees is what the
         // engine logs as "Model Names Differ" (@0x44c5f0) and then keeps the FILE's name for, so every later
         // lookup of the requested resref misses and re-reads it. CX keys on the request and counts the gap.
-        string inner = j.Def.Name;
-        if (inner.Length != 0 && Strcasecmp(inner, j.Name) != 0)
-        {
-            _renamed++;
-            Say("name-differs", $"ModelCache: model names differ: the file says {inner}, it was asked for as "
+        FiledRow filed = FileModel(j.Def, j.Name);
+        if (filed.Filing == Filing.Already) return;   // two jobs raced; the first one won
+        if (filed.Renamed != 0)
+            Say("name-differs", $"ModelCache: model names differ: the file says {j.Def.Name}, it was asked for as "
                               + $"{j.Name} -- filed under {j.Name}");
-        }
         j.Def.Name = j.Name;
-        InsertModel(j.Def);
-        if (j.Def.SuperName.Length != 0) Prefetch(j.Def.SuperName, urgent: j.Urgent);
+        if (filed.Filing == Filing.Filed) NoteResidentMeshes(j.Def, 1);
+        if (j.Def.SuperName.Length != 0) Prefetch(j.Def.SuperName, urgent: done.Urgent != 0);
     }
 
     /// <summary>Parse <paramref name="name"/> now: queue it (or join the read-ahead already in flight) and
@@ -614,27 +428,14 @@ public static unsafe partial class ModelCache
             Say("nosource", "ModelCache: no model source installed -- nothing can be parsed");
             return false;
         }
-        Job? j = Start(name, out why, urgent: true);
+        Job? j = Start(name, urgent: true, out why, out bool joined);
         if (j == null) return false;
-        if (j.Queued) _prefetchHits++;
+        if (joined) _prefetchHits++;
         int limit = _syncWait.Ms ?? WaitMs;
         long t0 = Stopwatch.GetTimestamp();
         bool ok;
         _syncWait.Enter?.Invoke();
-        try
-        {
-            lock (Gate)
-            {
-                long deadline = Environment.TickCount64 + limit;
-                while (!j.Finished)
-                {
-                    int left = (int)(deadline - Environment.TickCount64);
-                    if (left <= 0) break;
-                    Monitor.Wait(Gate, left);
-                }
-                ok = j.Finished;
-            }
-        }
+        try { ok = cxrs_model_workers_wait(j.Seat, limit) != 0; }
         finally { _syncWait.Exit?.Invoke(); }
         _waitTicks += Stopwatch.GetTimestamp() - t0;
         if (!ok)
@@ -645,62 +446,33 @@ public static unsafe partial class ModelCache
             return false;
         }
         Drain();
-        Publish(j);
-        if (BinarySearchModel(name, 0, Resident - 1) >= 0) return true;
+        if (!Find(name).IsNone) return true;
         why = j.Why ?? "the parse produced no model";
         return false;
     }
 
     // ---- supermodel chains ----
 
-    /// <summary>Resolve <paramref name="slot"/>'s supermodel chain via the verified cycle/depth guard in
-    /// <see cref="_tbl"/>, latching only on a settled answer so transient misses retry.</summary>
-    private static void Chain(int slot)
+    /// <summary>Resolve <paramref name="def"/>'s supermodel chain under the store's cycle and depth guard, latching only on a
+    /// settled answer so transient misses retry.</summary>
+    private static void Chain(ModelDef def)
     {
-        if ((uint)slot >= (uint)_defs.Count || _defs[slot] is not ModelDef def) return;
         string sup = def.SuperName;
-        if (Norm(sup) == null)
-        {
-            cxrs_model_table_mark_chain_root(_tbl, slot);
-            return;
-        }
-        BeginChainOutcome beg;
-        cxrs_model_table_begin_chain(_tbl, slot, &beg);
-        if (beg.Action == 0) return;
-        if (beg.Action == 2)
-        {
-            _cycles++;
+        int slot;
+        ChainStep step = cxrs_models_chain_begin(Store, def.StoreId, Norm(sup) == null ? 0 : 1, &slot);
+        if (step == ChainStep.TooDeep)
             Say("chain-cap", $"ModelCache: {def.Name}: supermodel chain deeper than {MaxChain} -- cut at {sup}");
-            return;
-        }
+        if (step != ChainStep.Ask) return;
         ModelDef? super;
         try { super = Acquire(sup); }
-        finally { cxrs_model_table_end_chain_guard(_tbl, slot); }
-        if (cxrs_model_table_is_live(_tbl, slot) == 0 || (uint)slot >= (uint)_defs.Count || !ReferenceEquals(_defs[slot], def))
-            return;
-        if (super == null)
-        {
-            _missingSupers++;
-            bool latched = cxrs_model_table_record_chain_miss(_tbl, slot) != 0;
+        finally { cxrs_models_chain_end(Store, slot); }
+        Link link = cxrs_models_link(Store, def.StoreId, super?.StoreId ?? default);
+        if (link is Link.Missed or Link.GaveUp)
             Say("nosuper", $"ModelCache: {def.Name}: supermodel {sup} did not load -- its animations are "
-                         + (latched ? "unavailable" : "unavailable for now; the next acquire retries"));
-            return;
-        }
-        if (!_bySlot.TryGetValue(super, out int supSlot))
-        {
-            cxrs_model_table_mark_chain_root(_tbl, slot);
-            Release(super);
-            return;
-        }
-        LinkSuperOutcome lk;
-        cxrs_model_table_link_super(_tbl, slot, supSlot, &lk);
-        if (lk.Cycle != 0)
-        {
-            _cycles++;
-            Say("cycle", $"ModelCache: {def.Name}: supermodel {sup} closes a cycle -- the link is cut");
-            Release(super);
-            return;
-        }
+                         + (link == Link.GaveUp ? "unavailable" : "unavailable for now; the next acquire retries"));
+        if (link == Link.Cycle) Say("cycle", $"ModelCache: {def.Name}: supermodel {sup} closes a cycle -- the link is cut");
+        if (super == null) return;
+        if (link != Link.Linked) { Release(super); return; }
         def.Super = super;
         // The engine's beginmodelgeom @0x447f90 runs MaxTree::SynchronizeTree(model, supermodel) at PARSE
         // time, re-keying the model's node numbers off its supermodel's by name. CX's parser has no chain to
@@ -722,82 +494,66 @@ public static unsafe partial class ModelCache
     /// <see cref="FindModel"/> or read-ahead handle from memoising a chain-less animation set.</summary>
     private static void EnsureChained(ModelDef model)
     {
-        if (_bySlot.TryGetValue(model, out int slot)) Chain(slot);
+        if (cxrs_models_unchained(Store, model.StoreId) != 0) Chain(model);
     }
 
     // ---- the resident set ----
 
-    /// <summary>Drop the read-ahead reference of anything nothing has asked for in
-    /// <see cref="LoaderGraceDrips"/> drips so an unused area offer cannot pin memory past the budget.</summary>
-    private static void RetireLoaderRefs()
+    /// <summary>Drop the read-ahead reference of anything nothing has asked for in <paramref name="grace"/> drips so an unused
+    /// area offer cannot pin memory past the budget.</summary>
+    private static void RetireReadAheads(long grace)
     {
-        while (cxrs_model_table_loaders(_tbl) > 0)
-        {
-            int slot = cxrs_model_table_find_expired_loader(_tbl, _drip, LoaderGraceDrips);
-            if (slot < 0) break;
-            DropLoaderRef(slot);
-        }
-    }
-
-    /// <summary>Give up one read-ahead's own reference.</summary>
-    private static void DropLoaderRef(int slot)
-    {
-        DelRefOutcome res;
-        cxrs_model_table_drop_loader_ref(_tbl, slot, &res);
-        if (res.Valid == 0) return;
-        _loaderDropped++;
-        if (res.ShouldEvict != 0) EvictSlot(slot);
+        ModelId victim;
+        while (cxrs_models_retire(Store, grace, &victim) != 0)
+            if (!victim.IsNone) Evict(victim);
     }
 
     /// <summary>Evict idle models, least recently used first, until the zero-reference tail fits the budget.</summary>
-    private static void Trim()
+    private static void Trim() => Trim(BudgetBytes);
+
+    private static void Trim(long budget)
     {
-        long cap = BudgetBytes;
-        while (cxrs_model_table_idle_bytes(_tbl) > cap)
-        {
-            int victim = cxrs_model_table_lru_victim(_tbl);
-            if (victim < 0) break;
-            EvictSlot(victim);
-        }
+        for (ModelId victim; !(victim = cxrs_models_over(Store, budget)).IsNone;) Evict(victim);
     }
 
     /// <summary>Evict the least recently used idle model, for a budget or the recipe table; false when no model is idle.
-    /// Game thread, like <see cref="Trim"/>: its textures are released through <see cref="Evicting"/>.</summary>
+    /// Game thread, like <see cref="Trim()"/>: its textures are released through <see cref="Evicting"/>.</summary>
     internal static bool EvictLeastRecent()
     {
-        int victim = cxrs_model_table_lru_victim(_tbl);
-        if (victim < 0) return false;
-        EvictSlot(victim);
+        ModelId victim = cxrs_models_least_recent(Store);
+        if (victim.IsNone) return false;
+        Evict(victim);
         return true;
     }
 
-    /// <summary>Let one model go: remove from <see cref="_tbl"/>, notify <see cref="Evicting"/> and drop its
-    /// bindings, then release the reference it held on its supermodel.</summary>
-    private static void EvictSlot(int slot)
+    /// <summary>Let one model go: its id is dead from here on. Its holders are told, then it gives back the reference it held
+    /// on its supermodel.</summary>
+    private static void Evict(ModelId id)
     {
-        EvictOutcome ev;
-        cxrs_model_table_evict_slot(_tbl, slot, &ev);
-        if (ev.Evicted == 0) return;
-        ModelDef? def = (uint)slot < (uint)_defs.Count ? _defs[slot] : null;
-        if ((uint)slot < (uint)_defs.Count) _defs[slot] = null;
-        if (def != null)
-        {
-            _bySlot.Remove(def);
-            NoteResidentMeshes(def, -1);
-            Forget(def);
-            NotifyEvicting(def);
-            def.Super = null;
-        }
-        if (ev.SuperSlot >= 0) DelRefSlot(ev.SuperSlot);
-        _evicted++;
+        ModelId sup;
+        if (cxrs_models_evict(Store, id, &sup) == 0) return;
+        ModelDef def = Model(id);
+        _store.Models[id.Place] = null;
+        Left(def);
+        if (!sup.IsNone) GiveBack(sup, long.MaxValue);
+    }
+
+    /// <summary>The store let go of <paramref name="def"/>: everything here that is about it goes too.</summary>
+    private static void Left(ModelDef def)
+    {
+        NoteResidentMeshes(def, -1);
+        Forget(def);
+        NotifyEvicting(def);
+        def.Super = null;
     }
 
     /// <summary>An approximate CPU footprint: what the budget is spent on. Vertex, index and key data dominate
-    /// by orders of magnitude, so the arrays are measured and the per-object overhead is only estimated.
+    /// by orders of magnitude, so the arrays are measured and the per-object overhead is only estimated. The estimate has room for
+    /// the names of any ordinary model; what they take beyond it is added.
     /// Allocation-free: every loop is over an array.</summary>
     private static long Footprint(ModelDef m)
     {
-        long n = 512;
+        long n = 512, objects = 512 + 256L * m.Nodes.Length;
         foreach (NodeDef nd in m.Nodes)
         {
             n += 256;
@@ -821,78 +577,34 @@ public static unsafe partial class ModelCache
         foreach (AnimDef a in m.Anims)
         {
             n += 128 + (long)a.Events.Length * 32;
+            objects += 128 + (long)a.Events.Length * 32 + (long)a.Nodes.Length * 96;
             foreach (AnimNode an in a.Nodes)
             {
                 n += 96;
                 foreach (ControllerTrack c in an.Controllers) n += (long)c.Times.Length * 4 + (long)c.Values.Length * 4;
             }
         }
-        return n;
+        return n + Math.Max(0, m.NameBytes - objects);
     }
 
     // ---- the worker ----
 
-    private static readonly object Gate = new();
-    private sealed class UrgentQueueState { public readonly Queue<Job> Urgent = new(); }
-    private static readonly UrgentQueueState _urgent = new();
-    private static readonly Queue<Job> _queue = new();
-    private static readonly Queue<Job> _done = new();
-    private static readonly Dictionary<string, Job> _flight = new(StringComparer.Ordinal);
-    /// <summary>Background parse workers (2..4 threads, scaling with CPU cores) for the process's life. Blocked on
-    /// <see cref="Gate"/> when idle; each worker uses thread-static <see cref="Handles"/>.</summary>
+    /// <summary>Background parse workers (2..6 threads, scaling with CPU cores) for the process's life: the store's, which
+    /// wait in Rust and come here for each job. Each uses thread-static <see cref="Handles"/>.</summary>
     private static int WorkerCount => Math.Clamp(Environment.ProcessorCount / 2, 2, 6);
-    private static Thread[]? _workers;
-
-    /// <summary>One parse in flight. The token is whatever the source's main-thread half resolved: nothing in
-    /// it may point into engine memory, because the worker reads it.</summary>
-    private sealed class Job
-    {
-        public string Name = "";
-        public object Token = null!;
-        public ModelDef? Def;
-        public string? Why;
-        /// <summary>The source generation this job was queued under (see <see cref="_sourceGen"/>).</summary>
-        public int Gen;
-        /// <summary>True once a read-ahead queued it, so a later wait counts as a read-ahead HIT rather than a
-        /// cold miss.</summary>
-        public bool Queued;
-        /// <summary>Set by the one <see cref="Publish"/> that files it: the waiter and the pump race.</summary>
-        public bool Published;
-        /// <summary>The worker is done with it. Guarded by <see cref="Gate"/> and announced with a pulse, so a
-        /// waiter needs no per-job event to dispose (and none to leak).</summary>
-        public bool Finished;
-        /// <summary>Set under <see cref="Gate"/> once a worker dequeues the job so urgent promotion of an already
-        /// queued prefetch never parses the same job twice.</summary>
-        public bool Claimed;
-        /// <summary>Set by <see cref="Invalidate"/> so an in-flight parse cannot overwrite a fresh reload.</summary>
-        public volatile bool Cancelled;
-        /// <summary>True when queued on the urgent lane so its supermodel prefetch inherits urgency on publish.</summary>
-        public bool Urgent;
-    }
 
     /// <summary>Locate on this thread (the half that may touch the engine), then queue. Returns the job already
     /// in flight for the same name rather than queueing a second read of the same file. Synchronous acquires pass
     /// <paramref name="urgent"/> so they jump ahead of background prefetches.</summary>
-    private static Job? Start(string name, out string? why, bool urgent = false)
+    private static Job? Start(string name, bool urgent, out string? why, out bool joined)
     {
         why = null;
-        lock (Gate)
-        {
-            if (_flight.TryGetValue(name, out Job? already))
-            {
-                already.Queued = true;
-                if (urgent)
-                {
-                    already.Urgent = true;
-                    if (!already.Claimed && !already.Finished)
-                    {
-                        _urgent.Urgent.Enqueue(already);
-                        Monitor.PulseAll(Gate);
-                    }
-                }
-                return already;
-            }
-        }
+        int flying;
+        NameBytes bytes = new(name, stackalloc byte[StackNameBytes]);
+        fixed (byte* p = bytes)
+            flying = cxrs_model_jobs_join(p, bytes.Length, urgent ? 1 : 0);
+        joined = flying >= 0;
+        if (joined) return _jobs[flying];
         object? token;
         try { token = _source!.Locate(name, out why); }
         catch (Exception e) { token = null; why = e.Message; }
@@ -903,95 +615,67 @@ public static unsafe partial class ModelCache
             Say("not-located", $"ModelCache: {name}: {why}");
             return null;
         }
-        if (_refusals.ByName.TryGetValue(name, out (object Token, string Why) refused))
+        if (_refusals.Of(name) is (object Token, string Why) refused)
         {
             if (_source.StillRefused(refused.Token, token))
             {
-                _refusals.Repeats++;
+                cxrs_models_repeat(Store);
                 why = refused.Why;
                 return null;
             }
-            _refusals.ByName.Remove(name);
+            _refusals.Forget(name);
         }
-        var j = new Job { Name = name, Token = token, Gen = _sourceGen, Urgent = urgent };
-        lock (Gate)
-        {
-            _flight[name] = j;
-            if (urgent) _urgent.Urgent.Enqueue(j);
-            else _queue.Enqueue(j);
-            if (_workers == null)
-            {
-                int n = WorkerCount;
-                _workers = new Thread[n];
-                for (int i = 0; i < n; i++)
-                {
-                    _workers[i] = new Thread(WorkerLoop) { IsBackground = true, Name = $"cx-model-{i}" };
-                    _workers[i].Start();
-                }
-            }
-            Monitor.PulseAll(Gate);
-        }
+        var j = new Job { Name = name, Token = token, Seat = cxrs_model_jobs_rent() };
+        _jobs.Put(j);
+        cxrs_model_workers_start(WorkerCount, &ReadJob);
+        fixed (byte* p = bytes) cxrs_model_jobs_queue(j.Seat, p, bytes.Length, urgent ? 1 : 0);
         return j;
     }
 
-    /// <summary>The parse thread. Reads and parses through <see cref="IModelSource"/> and touches nothing
-    /// else: no engine memory, no GL, no table.</summary>
-    private static void WorkerLoop()
+    /// <summary>For the self-checks: the workers take no job by themselves but while the game thread waits for one, and then one
+    /// at a time; or they do as they did again.</summary>
+    internal static void ByHand(bool on) => cxrs_model_workers_by_hand(on ? 1 : 0);
+
+    /// <summary>For the self-checks: the next queued job, done on the calling thread. False when none is queued.</summary>
+    internal static bool StepWorker() => cxrs_model_workers_step() != 0;
+
+    /// <summary>WORKER: reads and parses the job in <paramref name="seat"/> through <see cref="IModelSource"/> and touches
+    /// nothing else: no engine memory, no GL, no store. Nothing is thrown out of here.</summary>
+    [UnmanagedCallersOnly]
+    private static void ReadJob(int seat)
     {
-        while (true)
+        Job j = _jobs[seat];
+        IModelSource? src = _source;
+        try
         {
-            Job j;
-            lock (Gate)
-            {
-                while (true)
-                {
-                    while (_urgent.Urgent.Count == 0 && _queue.Count == 0) Monitor.Wait(Gate);
-                    j = _urgent.Urgent.Count > 0 ? _urgent.Urgent.Dequeue() : _queue.Dequeue();
-                    if (j.Claimed) continue;
-                    j.Claimed = true;
-                    break;
-                }
-            }
-            IModelSource? src = _source;
-            try
-            {
-                if (j.Cancelled) j.Why = "cancelled";
-                else if (src == null) j.Why = "the model source was withdrawn";
-                else j.Def = src.Parse(j.Token, out j.Why);
-            }
-            catch (Exception e) { j.Def = null; j.Why = e.Message; }
-            Interlocked.Increment(ref _parsed);
-            lock (Gate)
-            {
-                _done.Enqueue(j);
-                j.Finished = true;
-                Monitor.PulseAll(Gate);
-            }
+            if (src == null) j.Why = "the model source was withdrawn";
+            else j.Def = src.Parse(j.Token, out j.Why);
         }
+        catch (Exception e) { j.Def = null; j.Why = e.Message; }
     }
 
     // ---- reporting ----
 
     /// <summary>Resident models, references held and bytes, for the census and the self-checks.</summary>
-    internal static int Resident => cxrs_model_table_resident(_tbl);
+    internal static int Resident => cxrs_models_resident(Store);
     /// <summary>Parses the worker has finished but nothing has filed yet. The self-checks wait on it;
     /// nothing else reads it.</summary>
-    internal static int Finished { get { lock (Gate) return _done.Count; } }
-    internal static int RefsOf(ModelDef m) => _bySlot.TryGetValue(m, out int slot) ? cxrs_model_table_refs(_tbl, slot) : 0;
+    internal static int Finished => cxrs_model_jobs_finished();
+    internal static int RefsOf(ModelDef m) => Math.Max(cxrs_models_refs(Store, m.StoreId), 0);
     /// <summary>The cache keeps <paramref name="m"/> and nothing holds a reference to it: no area uses it.</summary>
-    internal static bool Idle(ModelDef m) => _bySlot.TryGetValue(m, out int slot) && cxrs_model_table_refs(_tbl, slot) == 0;
-    internal static int DepthOf(ModelDef m) => _bySlot.TryGetValue(m, out int slot) ? cxrs_model_table_depth(_tbl, slot) : -1;
-    internal static long Hits => _hits;
-    internal static long Misses => _misses;
-    internal static long Parsed => _parsed;
-    internal static long Cycles => _cycles;
-    internal static long MissingSupers => _missingSupers;
-    internal static long OverReleases => _overRelease;
-    internal static long Evictions => _evicted;
-    internal static long Renamed => _renamed;
+    internal static bool Idle(ModelDef m) => cxrs_models_refs(Store, m.StoreId) == 0;
+    internal static int DepthOf(ModelDef m) => cxrs_models_depth(Store, m.StoreId);
+    internal static long Hits => Counts.Hits;
+    internal static long Misses => Counts.Misses;
+    internal static long Parsed => cxrs_model_jobs_read();
+    internal static long Cycles => Counts.Cycles;
+    internal static long MissingSupers => Counts.MissingSupers;
+    internal static long OverReleases => Counts.OverRelease;
+    internal static long Evictions => Counts.Evicted;
+    internal static long Renamed => Counts.Renamed;
     internal static long StaleResources => _stale;
     internal static long StaleSources => _staleSource;
-    internal static long LoaderDropped => _loaderDropped;
+    internal static long LoaderDropped => Counts.Unasked;
     internal static long Resynced => _resynced;
     internal static long Recovered => _recovery.Count;
     /// <summary>Log a named refusal, each CAUSE up to <see cref="LogCapPerCause"/> times: a quiet hole is never
@@ -1012,22 +696,23 @@ public static unsafe partial class ModelCache
     internal static string Stats(int frames)
     {
         double wait = _waitTicks * 1000.0 / Stopwatch.Frequency;
-        long bytes = cxrs_model_table_bytes(_tbl);
-        long idleBytes = cxrs_model_table_idle_bytes(_tbl);
-        string s = $"models resident {Resident} ({bytes >> 20} MiB, {idleBytes >> 20} idle) parsed {_parsed} "
-                 + $"hits {_hits} misses {_misses} waitms {wait.ToString("F1", CultureInfo.InvariantCulture)} evicted {_evicted}";
-        if (_prefetched + _offerHits != 0) s += $" offers {_prefetched + _offerHits} (parsed {_prefetched}, already cached {_offerHits}, waited-on {_prefetchHits})";
-        if (_loaderDropped != 0) s += $" unasked {_loaderDropped}";
+        CountsRow c = Counts;
+        long bytes = cxrs_models_bytes(Store);
+        long idleBytes = cxrs_models_idle_bytes(Store);
+        string s = $"models resident {Resident} ({bytes >> 20} MiB, {idleBytes >> 20} idle) parsed {Parsed} "
+                 + $"hits {c.Hits} misses {c.Misses} waitms {wait.ToString("F1", CultureInfo.InvariantCulture)} evicted {c.Evicted}";
+        if (_prefetched + c.OfferHits != 0) s += $" offers {_prefetched + c.OfferHits} (parsed {_prefetched}, already cached {c.OfferHits}, waited-on {_prefetchHits})";
+        if (c.Unasked != 0) s += $" unasked {c.Unasked}";
         if (_absent != 0) s += $" absent {_absent}";
-        if (_refusals.Repeats != 0) s += $" stillrefused {_refusals.Repeats}";
+        if (c.Repeats != 0) s += $" stillrefused {c.Repeats}";
         if (_recovery.Count != 0) s += $" recovered {_recovery.Count}";
-        if (_renamed != 0) s += $" namediffer {_renamed}";
+        if (c.Renamed != 0) s += $" namediffer {c.Renamed}";
         if (_stale != 0) s += $" stale {_stale}";
         if (_staleSource != 0) s += $" stalesource {_staleSource}";
         if (_resynced != 0) s += $" resynced {_resynced}";
-        if (_cycles != 0) s += $" cycles {_cycles}";
-        if (_missingSupers != 0) s += $" nosuper {_missingSupers}";
-        if (_overRelease != 0) s += $" overrelease {_overRelease}";
+        if (c.Cycles != 0) s += $" cycles {c.Cycles}";
+        if (c.MissingSupers != 0) s += $" nosuper {c.MissingSupers}";
+        if (c.OverRelease != 0) s += $" overrelease {c.OverRelease}";
         if (_timeouts != 0) s += $" timeouts {_timeouts}";
         if (_nosource != 0) s += $" nosource {_nosource}";
         s += " " + CensusClause();
@@ -1048,24 +733,14 @@ public static unsafe partial class ModelCache
     /// references ARE dropped: the area that offered them is over.</summary>
     internal static void AreaEdge()
     {
-        while (cxrs_model_table_loaders(_tbl) > 0)
-        {
-            int ls = cxrs_model_table_find_expired_loader(_tbl, _drip, 0);
-            if (ls < 0) break;
-            DropLoaderRef(ls);
-        }
-        int held = 0;
-        int n = Resident;
-        for (int i = 0; i < n; i++)
-        {
-            int slot = cxrs_model_table_sorted_slot(_tbl, i);
-            if (slot >= 0 && cxrs_model_table_refs(_tbl, slot) > 0) held++;
-        }
+        RetireReadAheads(0);
+        int held = cxrs_models_referenced(Store);
         Trim();
         RunVerify?.Invoke();
-        _log?.Info($"[models] resident={Resident} held={held} parsed={_parsed} hits={_hits} misses={_misses} "
+        CountsRow c = Counts;
+        _log?.Info($"[models] resident={Resident} held={held} parsed={Parsed} hits={c.Hits} misses={c.Misses} "
                  + $"waitms={(_waitTicks * 1000.0 / Stopwatch.Frequency).ToString("F1", CultureInfo.InvariantCulture)} "
-                 + $"evicted={_evicted} {CensusClause()}");
+                 + $"evicted={c.Evicted} {CensusClause()}");
     }
 
     /// <summary>The resident-set budget in bytes. <see cref="BudgetOverride"/> is for the self-checks ONLY:
@@ -1079,13 +754,11 @@ public static unsafe partial class ModelCache
     /// <summary>Reset every counter. The self-checks run against a clean slate; nothing else calls it.</summary>
     internal static void ResetCounters()
     {
-        _hits = _misses = _parsed = _waitTicks = _evicted = _absent = _cycles = _missingSupers = 0;
-        _overRelease = _timeouts = _nosource = _prefetched = _prefetchHits = _renamed = _stale = _offerHits = 0;
-        _staleSource = _loaderDropped = _resynced = 0;
+        cxrs_models_reset_counts(Store);
+        cxrs_model_jobs_reset_read();
+        _waitTicks = _absent = _timeouts = _nosource = _prefetched = _prefetchHits = _stale = _staleSource = _resynced = 0;
         _recovery = new();
-        _refusals.Repeats = 0;
         RestoreResolveCounters(0, 0);
         _said.Clear();
-        _drip = 0;
     }
 }

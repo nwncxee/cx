@@ -1086,8 +1086,8 @@ internal static partial class DbSelfCheck
             Indices = new uint[(n - 2) * 3],
         };
         m.Uv[0] = new Vector2[n];
-        for (int i = 0; i < n; i++) { m.Positions[i] = new Vector3(i, i * 0.5f, 0); m.Normals[i] = Vector3.UnitZ; }
-        for (int i = 0; i < n - 2; i++) { m.Indices[i * 3] = 0; m.Indices[i * 3 + 1] = (uint)(i + 1); m.Indices[i * 3 + 2] = (uint)(i + 2); }
+        for (int i = 0; i < n; i++) { m.Positions.Own[i] = new Vector3(i, i * 0.5f, 0); m.Normals.Own[i] = Vector3.UnitZ; }
+        for (int i = 0; i < n - 2; i++) { m.Indices.Own[i * 3] = 0; m.Indices.Own[i * 3 + 1] = (uint)(i + 1); m.Indices.Own[i * 3 + 2] = (uint)(i + 2); }
         m.Textures[0] = "fat";
         return m;
     }

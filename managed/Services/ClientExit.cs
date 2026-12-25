@@ -34,6 +34,7 @@ public sealed unsafe class ClientExit : IExtenderService
     internal static void Quit()
     {
         KnobFile.Flush();
+        KeptBlock.Quit();
         CX.Services.ChatLog.ChatLogService.Quit();
         CX.Services.Anim.LegRecorder.Quit();
         AlloyDevice.VulkanMade?.ReleaseWindow();

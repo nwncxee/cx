@@ -80,13 +80,13 @@ internal static partial class GroundMist
     internal static void TakeWater(MeshDef mesh, Matrix4x4 world)
     {
         GroundMistState s = _s;
-        uint[] ix = mesh.Indices;
+        ReadOnlySpan<uint> ix = mesh.Indices;
         int n = mesh.Positions.Length;
         for (int i = 0; i + 2 < ix.Length; i += 3)
         {
             if (ix[i] >= (uint)n || ix[i + 1] >= (uint)n || ix[i + 2] >= (uint)n) continue;
-            Vector3 a = Vector3.Transform(mesh.Positions[ix[i]], world), b = Vector3.Transform(mesh.Positions[ix[i + 1]], world);
-            Vector3 c = Vector3.Transform(mesh.Positions[ix[i + 2]], world);
+            Vector3 a = Vector3.Transform(mesh.Positions[(int)ix[i]], world), b = Vector3.Transform(mesh.Positions[(int)ix[i + 1]], world);
+            Vector3 c = Vector3.Transform(mesh.Positions[(int)ix[i + 2]], world);
             Vector3 up = Vector3.Cross(b - a, c - a);
             float len = up.Length();
             if (!float.IsFinite(len) || len < 1e-8f || MathF.Abs(up.Z) < Level * len) continue;
@@ -121,7 +121,7 @@ internal static partial class GroundMist
     /// lookups instead of re-transforming every visual mesh on each follow.</summary>
     internal static void TakeVisual(MeshDef mesh, Matrix4x4 world)
     {
-        Vector3[] pos = mesh.Positions;
+        ReadOnlySpan<Vector3> pos = mesh.Positions;
         if (pos.Length == 0 || (mesh.Indices.Length < 3 && mesh.Faces.Length == 0)) return;
         GroundMistState s = _s;
         if (s.VisScratch.Length < pos.Length) s.VisScratch = new Vector3[Math.Max(pos.Length, s.VisScratch.Length * 2)];
@@ -129,7 +129,7 @@ internal static partial class GroundMist
         for (int i = 0; i < pos.Length; i++)
             wpos[i] = Vector3.Transform(pos[i], world);
 
-        uint[] ix = mesh.Indices;
+        ReadOnlySpan<uint> ix = mesh.Indices;
         if (ix.Length >= 3)
         {
             for (int i = 0; i + 2 < ix.Length; i += 3)

@@ -6,6 +6,8 @@ pub mod hit_test;
 pub mod kept_texels;
 pub mod light_volume;
 pub mod misc_services;
+pub mod model_blocks;
+pub mod model_workers;
 pub mod model_compile;
 pub mod owned_textures;
 pub mod photo_saved;

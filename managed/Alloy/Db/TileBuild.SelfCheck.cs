@@ -865,8 +865,8 @@ public static partial class TileBuildCheck
         nodes.Add(Quad("floor_b", 2, 0, "tcn01_floor01", -5f, -5f, 0f, 0f, 0f));
         NodeDef wall = Quad("wall", 3, 0, "tcn01_wall01", -5f, 4.9f, 5f, 5f, 0f);
         // the wall's quad is vertical: lift its far edge to 4.0 so the model box has height
-        wall.Mesh!.Positions[2] = new Vector3(5f, 5f, 4f);
-        wall.Mesh.Positions[3] = new Vector3(-5f, 5f, 4f);
+        wall.Mesh!.Positions.Own[2] = new Vector3(5f, 5f, 4f);
+        wall.Mesh.Positions.Own[3] = new Vector3(-5f, 5f, 4f);
         Rebound(wall.Mesh);
         nodes.Add(wall);
         nodes.Add(Quad("animloop01", 4, 0, "tcn01_floor01", -1f, -1f, 1f, 1f, 0.1f));
@@ -1043,7 +1043,7 @@ public static partial class TileBuildCheck
             var m = new ModelDef { Name = name, Classification = 2 };
             var nodes = new NodeDef[children.Length + 1];
             var kids = new int[children.Length];
-            nodes[0] = new NodeDef { Name = name, Index = 0, Parent = -1, Kind = NodeKind.Dummy, Children = kids };
+            nodes[0] = new NodeDef { Name = name, Index = 0, Parent = -1, Kind = NodeKind.Dummy };
             var bmin = new Vector3(float.MaxValue);
             var bmax = new Vector3(float.MinValue);
             for (int i = 0; i < children.Length; i++)
@@ -1056,6 +1056,7 @@ public static partial class TileBuildCheck
                     bmax = Vector3.Max(bmax, cm.BMax + children[i].Position);
                 }
             }
+            nodes[0].Children = kids;
             m.Nodes = nodes;
             foreach (NodeDef nd in nodes) m.NodeByName[nd.Name] = nd.Index;
             m.BMin = bmin;
@@ -1201,7 +1202,7 @@ public static partial class TileBuildCheck
         var m = new ModelDef { Name = name, Classification = 2 };
         var nodes = new NodeDef[children.Length + 1];
         var kids = new int[children.Length];
-        nodes[0] = new NodeDef { Name = name, Index = 0, Parent = -1, Kind = NodeKind.Dummy, Children = kids };
+        nodes[0] = new NodeDef { Name = name, Index = 0, Parent = -1, Kind = NodeKind.Dummy };
         var bmin = new Vector3(float.MaxValue);
         var bmax = new Vector3(float.MinValue);
         for (int i = 0; i < children.Length; i++)
@@ -1214,6 +1215,7 @@ public static partial class TileBuildCheck
                 bmax = Vector3.Max(bmax, cm.BMax + children[i].Position);
             }
         }
+        nodes[0].Children = kids;
         m.Nodes = nodes;
         foreach (NodeDef nd in nodes) m.NodeByName[nd.Name] = nd.Index;
         m.BMin = bmin;

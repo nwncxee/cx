@@ -132,11 +132,11 @@ public static unsafe partial class DbAnim
     /// applied to the rest mesh on the rigged one, the rest mesh when it holds neither.</summary>
     private static void PoseRead(PoseSubject s)
     {
-        Vector3[] rest = s.Mesh.Positions;
+        ReadOnlySpan<Vector3> rest = s.Mesh.Positions;
         if (DynRange(s.Flap) >= 0) { _dyn[s.Flap].Span[..rest.Length].CopyTo(s.Drawn); return; }
         int at = SceneDb.PartBoneBase[s.Flap];
         SkinDef? skin = s.Rig.Skin;
-        if (at < 0 || skin == null) { rest.CopyTo(s.Drawn, 0); return; }
+        if (at < 0 || skin == null) { rest.CopyTo(s.Drawn); return; }
         Span<Matrix4x4> bones = AlloyRenderer.DbBoneCell(at, s.Rig.BoneCount);
         for (int i = 0; i < rest.Length; i++) s.Drawn[i] = skin.Skin(i, rest[i], bones);
     }

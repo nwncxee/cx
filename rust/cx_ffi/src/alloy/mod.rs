@@ -21,7 +21,7 @@ pub mod hit_grid;
 pub mod lightmap_pack;
 pub mod leafcut;
 pub mod mesh_bvh;
-pub mod model_cache;
+pub mod model_store;
 pub mod model_compile;
 pub mod pass;
 pub mod pass_caster;

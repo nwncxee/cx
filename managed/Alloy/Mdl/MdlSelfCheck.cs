@@ -572,6 +572,8 @@ donemodel cx_body
         try
         {
             MeshDef md = Wedge();
+            md.VertexIndices = [md.Indices];
+            md.Colors = new[] { 1u, 2u, 3u, 4u };
             var skin = new SkinDef
             {
                 Weights = new[] { new Vector4(1f, 0f, 0f, 0f), new Vector4(0.5f, 0.5f, 0f, 0f),
@@ -579,7 +581,7 @@ donemodel cx_body
                 Bones = new[] { 10u, 11u, 12u, 13u },
                 BoneIndices = new ushort[16],
             };
-            for (int i = 0; i < 16; i++) skin.BoneIndices[i] = (ushort)(i / 4 * 10 + i % 4);
+            for (int i = 0; i < 16; i++) skin.BoneIndices.Own[i] = (ushort)(i / 4 * 10 + i % 4);
             var dangly = new DanglyDef { Constraints = new[] { 0.1f, 0.2f, 0.3f, 0.4f } };
             var node = new NodeDef { Kind = NodeKind.Skin, Mesh = md, Skin = skin, Dangly = dangly };
 
@@ -591,7 +593,9 @@ donemodel cx_body
 
             // ...and the read lands: normalandspecmapped
             MdlParser.MaterialHint = _ => 2;
+            long blocks = RustHost.MdlBlocksLive;
             MdlParser.Tangents(md, node);
+            expect(RustHost.MdlBlocksLive <= blocks, "a late tangent pass left a block of memory for the workers to give back");
             expect(md.Tangents.Length == 6 && md.Positions.Length == 6,
                    $"the late pass produced {md.Positions.Length} vertices / {md.Tangents.Length} tangents, expected 6");
             if (md.Tangents.Length != 6) return;
@@ -603,11 +607,14 @@ donemodel cx_body
             expect(md.Indices.Length == 6 && md.Indices[0] == 0 && md.Indices[1] == 1 && md.Indices[2] == 2
                    && md.Indices[3] == 4 && md.Indices[4] == 5 && md.Indices[5] == 3,
                    "the second triangle was not re-indexed onto the split vertices");
+            expect(ReferenceEquals(md.VertexIndices[0], md.Indices), "the first draw group and the draw list were one list and are two after the late pass");
             bool flat = md.Normals.Length == 6;
             foreach (Vector3 nn in md.Normals) flat &= Near(nn, new Vector3(0f, 0f, 1f));
             expect(flat, "the normals did not survive the split as six +Z");
             expect(Near(md.Uv[0][4], Vector2.Zero) && Near(md.Uv[0][5], new Vector2(1f, 1f)),
                    "the split vertices did not inherit their source UVs");
+
+            expect(md.Colors.ToArray() is [1, 2, 3, 4, 1, 3], "the split vertices did not inherit their source colours");
 
             expect(skin.Weights.Length == 6 && Near(skin.Weights[0], new Vector4(1f, 0f, 0f, 0f))
                    && Near(skin.Weights[2], new Vector4(0.25f, 0.75f, 0f, 0f)),

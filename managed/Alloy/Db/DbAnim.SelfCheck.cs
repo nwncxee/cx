@@ -1485,7 +1485,7 @@ public static unsafe partial class DbAnim
         mesh.Indices = new uint[] { 0, 1, 2, 0, 2, 3 };
         mesh.Uv[0] = new Vector2[4];
         mesh.Faces = new[] { new FaceDef { V0 = 0, V1 = 1, V2 = 2 }, new FaceDef { V0 = 0, V1 = 2, V2 = 3 } };
-        var anim = new AnimMeshDef { SamplePeriod = 1f, Positions = new[] { rest, tall } };
+        var anim = new AnimMeshDef { SamplePeriod = 1f, Positions = [rest, tall] };
         m.Nodes[1].AnimMesh = anim;
         m.Anims[0].Nodes[1].AnimMesh = anim;
         DbId scene = SceneDb.Scenes.Alloc();
@@ -1520,11 +1520,11 @@ public static unsafe partial class DbAnim
         var anim = new AnimMeshDef
         {
             SamplePeriod = 1f,
-            Uvs = new[]
-            {
-                new[] { Vector2.Zero, Vector2.Zero, Vector2.Zero },
-                new[] { Vector2.UnitX, Vector2.UnitX, Vector2.UnitX },
-            },
+            Uvs =
+            [
+                [Vector2.Zero, Vector2.Zero, Vector2.Zero],
+                [Vector2.UnitX, Vector2.UnitX, Vector2.UnitX],
+            ],
         };
         m.Nodes = new[]
         {

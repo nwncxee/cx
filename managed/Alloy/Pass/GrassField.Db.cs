@@ -172,7 +172,7 @@ internal static unsafe partial class GrassField
             {
                 for (int f = 0; f < faces; f++)
                 {
-                    ref CX.Alloy.Mdl.FaceDef fd = ref m.Faces[f];
+                    ref readonly CX.Alloy.Mdl.FaceDef fd = ref m.Faces[f];
                     if (fd.Surface != mat) continue;
                     if ((uint)fd.V0 >= (uint)m.Positions.Length || (uint)fd.V1 >= (uint)m.Positions.Length
                         || (uint)fd.V2 >= (uint)m.Positions.Length) continue;

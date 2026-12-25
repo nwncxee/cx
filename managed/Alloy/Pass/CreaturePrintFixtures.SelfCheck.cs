@@ -131,11 +131,11 @@ internal static unsafe partial class Weather
         public SkinDef Skin(Vector3[] bind)
         {
             var s = new SkinDef { Weights = new Vector4[_pos.Count], Bones = _slot.ToArray() };
-            Array.Fill(s.Weights, new Vector4(1f, 0f, 0f, 0f));
+            s.Weights.Own.Fill(new Vector4(1f, 0f, 0f, 0f));
             s.BoneNodes = new int[bind.Length];
             s.BindRotation = new Quaternion[bind.Length];
             s.BindTranslation = new Vector3[bind.Length];
-            for (int i = 0; i < bind.Length; i++) { s.BoneNodes[i] = i; s.BindRotation[i] = Quaternion.Identity; s.BindTranslation[i] = -bind[i]; }
+            for (int i = 0; i < bind.Length; i++) { s.BoneNodes.Own[i] = i; s.BindRotation.Own[i] = Quaternion.Identity; s.BindTranslation.Own[i] = -bind[i]; }
             return s;
         }
 
@@ -155,7 +155,7 @@ internal static unsafe partial class Weather
                 BoneNames = boneNames,
                 SlotBind = slotBind,
             };
-            Array.Fill(s.Weights, new Vector4(1f, 0f, 0f, 0f));
+            s.Weights.Own.Fill(new Vector4(1f, 0f, 0f, 0f));
             return s;
         }
     }

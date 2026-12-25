@@ -133,7 +133,7 @@ public static partial class ModelCache
     {
         int n = Resident;
         var defs = new ModelDef[n];
-        for (int i = 0; i < n; i++) defs[i] = SortedDef(i);
+        for (int i = 0; i < n; i++) defs[i] = Nth(i);
         foreach (ModelDef d in defs) DrawRecipe.Forget(d);
         Clear();
         DrawRecipe.Pump();

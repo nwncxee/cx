@@ -151,7 +151,7 @@ public static unsafe partial class DbAnim
     /// </summary>
     private static bool Palette(int part, SkinDef skin, ref BonePalette dst, int slot = -1, bool freshSlot = true)
     {
-        int[] bones = skin.BoneNodes;
+        ReadOnlySpan<int> bones = skin.BoneNodes;
         // A compiled binary states a BONE MAP in BoneNodes -- one entry per model node, holding that node's slot
         // or -1 -- where the ASCII form states slot -> node outright (SkinDef says so). Its bind arrays are per
         // NODE, not per slot: ExecuteSkinGPU @0x582800 maps slot -> part through MdlNodeSkin+0x320 and indexes
@@ -290,14 +290,14 @@ public static unsafe partial class DbAnim
 
     /// <summary>How many slots a bone MAP addresses: its largest entry plus one. Meaningless for the ASCII
     /// slot LIST, whose entries are node indices -- <see cref="SkinDef.BoneNodesAreMap"/> is the gate.</summary>
-    private static int SlotCount(int[] map) => RustHost.P18DbAnimSkinSlotCount(map);
+    private static int SlotCount(ReadOnlySpan<int> map) => RustHost.P18DbAnimSkinSlotCount(map);
 
     /// <summary>
     /// The inverse bind pose a compiled binary does not carry, derived once per <see cref="SkinDef"/> from the
     /// model's REST pose: the matrix that takes a bone's rest world back into the skinmesh's rest space, so a
     /// creature in its rest pose gets the identity for every slot and deforms from there.
     /// </summary>
-    private static Matrix4x4[]? DerivedBind(ModelDef model, int meshNode, SkinDef skin, int[] map, int slots,
+    private static Matrix4x4[]? DerivedBind(ModelDef model, int meshNode, SkinDef skin, ReadOnlySpan<int> map, int slots,
                                             bool isMap)
     {
         if (_derivedBind.TryGetValue(skin, out Matrix4x4[]? have)) return have;
@@ -339,7 +339,7 @@ public static unsafe partial class DbAnim
     /// <summary>Every slot's <see cref="MapNode"/> answer at once (the FIRST node naming it, or -1), built in one
     /// pass and kept per <see cref="SkinDef"/>. Asking <see cref="MapNode"/> slot by slot is slots x nodes, and a
     /// hostile skin can state 32768 slots over a 65536-entry map.</summary>
-    private static int[] SlotNodes(SkinDef skin, int[] map, int slots)
+    private static int[] SlotNodes(SkinDef skin, ReadOnlySpan<int> map, int slots)
     {
         if (_slotNodes.TryGetValue(skin, out int[]? have) && have.Length == slots) return have;
         var r = new int[slots];
@@ -353,7 +353,7 @@ public static unsafe partial class DbAnim
     /// <summary>The model node whose bone-map entry is slot <paramref name="b"/>, or -1. Linear over the
     /// map, which is the model's node count; a skinmesh addresses a few dozen slots and only on the frames its
     /// bones move.</summary>
-    private static int MapNode(int[] map, int b) => RustHost.P18DbAnimSkinMapNode(map, b);
+    private static int MapNode(ReadOnlySpan<int> map, int b) => RustHost.P18DbAnimSkinMapNode(map, b);
 
     /// <summary>The part of this object instancing <paramref name="node"/> of <paramref name="model"/>. Linear
     /// over the range, which is the whole creature: a humanoid is a few dozen parts, and a map per object would

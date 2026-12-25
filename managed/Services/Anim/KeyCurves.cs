@@ -141,12 +141,12 @@ public sealed class KeyCurveService : IExtenderService
         PrecomputedCurve? c = PrecomputedCurve.For(track);
         if (c == null) return false;
         int n = times.Length;
-        if (c.EvalPosition(times, times[0], out _) || c.EvalPosition(times, times[n - 1] + 1f, out _)) return false;
+        if (c.EvalPosition(times[0], out _) || c.EvalPosition(times[n - 1] + 1f, out _)) return false;
         for (int k = 1; k < n; k++)
-            if (!Position(times, vals, n, times[k], out Vector3 r) || !c.EvalPosition(times, times[k], out Vector3 g)
+            if (!Position(times, vals, n, times[k], out Vector3 r) || !c.EvalPosition(times[k], out Vector3 g)
                 || Vector3.Distance(r, g) > 1e-4f) return false;
         for (float t = times[0] + step; t < times[n - 1]; t += step)
-            if (!Position(times, vals, n, t, out Vector3 r) || !c.EvalPosition(times, t, out Vector3 g)
+            if (!Position(times, vals, n, t, out Vector3 r) || !c.EvalPosition(t, out Vector3 g)
                 || Vector3.Distance(r, g) > 1e-4f) return false;
         return true;
     }
@@ -164,12 +164,12 @@ public sealed class KeyCurveService : IExtenderService
         var track = new ControllerTrack { Type = Ctl.Orientation, Columns = 4, Times = times, Values = vals };
         PrecomputedCurve? c = PrecomputedCurve.For(track);
         if (c == null) return false;
-        if (c.EvalQuat(times, times[0], out _) || c.EvalQuat(times, times[n - 1] + 1f, out _)) return false;
+        if (c.EvalQuat(times[0], out _) || c.EvalQuat(times[n - 1] + 1f, out _)) return false;
         for (int k = 1; k < n; k++)
-            if (!Turn(times, vals, n, times[k], out Quaternion r) || !c.EvalQuat(times, times[k], out Quaternion g)
+            if (!Turn(times, vals, n, times[k], out Quaternion r) || !c.EvalQuat(times[k], out Quaternion g)
                 || MathF.Min((r - g).Length(), (r + g).Length()) > 1e-4f) return false;
         for (float t = times[0] + 0.01f; t < times[n - 1]; t += 0.01f)
-            if (!Turn(times, vals, n, t, out Quaternion r) || !c.EvalQuat(times, t, out Quaternion g)
+            if (!Turn(times, vals, n, t, out Quaternion r) || !c.EvalQuat(t, out Quaternion g)
                 || MathF.Min((r - g).Length(), (r + g).Length()) > 1e-4f) return false;
         return true;
     }

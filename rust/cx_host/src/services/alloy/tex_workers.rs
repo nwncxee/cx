@@ -170,6 +170,11 @@ pub fn attach() {
     gate().cpus = here;
 }
 
+/// What [`attach`] kept, for the other threads the pinned one starts.
+pub fn cpus() -> Option<Cpus> {
+    gate().cpus
+}
+
 /// Starts up to `n` workers, once a process: how many there are now.
 pub fn start(n: usize, hands: Hands) -> usize {
     {

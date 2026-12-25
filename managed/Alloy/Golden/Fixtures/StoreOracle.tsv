@@ -1,0 +1,912 @@
+# What the model store decides over one fixed script: StoreOracle.SelfCheck plays the script through the store's own entry points
+# and compares. The files answer from memory and say what they are asked; the game thread's waits are answered by a worker of the
+# store's, and every other job runs when the script says so. The store starts empty for each scene.
+#
+# answers    scene: step; what the calls of the step answered, what the files were asked and what the store logged, in order
+# models     scene: step; every model the store holds, in the order of its names, then those no lookup finds any more (`unlisted`);
+#            past twelve, how many, a digest of all of them, the first and the last
+# books      scene: step; the store's sums, how many parses are done and not filed, the models with looked-up animations, the animations whose
+#            shape is kept and the bindings of grafted pieces, then its counters since the scene began
+#
+# `a#2` is the second model read as `a`. `find a` is a lookup, `parse a worker` a parse on the store's own thread and `parse a here` one the
+# script ran, `read again a here yes` the game thread's own read after a worker's failed, `still there a no` a file that moved under the read,
+# `same file a yes` a refused file asked about again. `waits` and `waited` stand round what the game thread waits for. `going a#1` and
+# `gone a#1` are the two calls an eviction makes. A model says its references, its depth in the chain and the supermodel it stands on; what
+# nobody asked for yet has one reference of the store's own (`unasked`). A line in quotes is a line of the log.
+# The scene `sizes` has the bytes the store charges for a model of the parser's own table.
+#
+# A rule changed on purpose changes the rows it moves in its own commit, with the reason here. A change to where the store lives
+# never does: a row that moves with it is a fault. To take the new rows, copy `actual.tsv` of the folder the failure names under this head.
+answers	names: no name	NULL = none (the name is empty or the literal "NULL"), null = none (the name is empty or the literal "NULL"), nUlL = none (the name is empty or the literal "NULL"),  = none (the name is empty or the literal "NULL"),  = none (the name is empty or the literal "NULL")
+models	names: no name	-
+books	names: no name	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 0 hits 0 misses 0 evicted 0 meshes=0
+answers	names: any case	find c_wolf, waits, parse c_wolf worker, waited, still there c_wolf yes, c_wolf = c_wolf#1, C_WOLF = c_wolf#1, find a_ba, waits, parse a_ba worker, waited, still there a_ba yes, a_ba = a_ba#1, find c_badger, waits, parse c_badger worker, waited, still there c_badger yes, C_BADGER = c_badger#1, find c_, waits, parse c_ worker, waited, still there c_ yes, c_ = c_#1, c_wolf#1, none
+models	names: any case	a_ba#1 refs 0 depth 0; c_#1 refs 0 depth 0; c_badger#1 refs 0 depth 0; c_wolf#1 refs 0 depth 0
+books	names: any case	3072 bytes, 3072 idle, 0 unasked; done 0; memos 0 0 0; models resident 4 (0 MiB, 0 idle) parsed 4 hits 1 misses 4 evicted 0 meshes=0
+answers	names: no file	find nosuch, "ModelCache: nosuch: no such file", nosuch = none (no such file), find nosuch, "ModelCache: nosuch: no such file", nosuch = none (no such file)
+models	names: no file	a_ba#1 refs 0 depth 0; c_#1 refs 0 depth 0; c_badger#1 refs 0 depth 0; c_wolf#1 refs 0 depth 0
+books	names: no file	3072 bytes, 3072 idle, 0 unasked; done 0; memos 0 0 0; models resident 4 (0 MiB, 0 idle) parsed 4 hits 1 misses 6 evicted 0 absent 2 meshes=0
+answers	names: the file states another name	find asked, waits, parse asked worker, waited, still there asked yes, "ModelCache: model names differ: the file says stated, it was asked for as asked -- filed under asked", asked = asked#1, called asked, asked = asked#1, find same, waits, parse same worker, waited, still there same yes, same = same#1
+models	names: the file states another name	a_ba#1 refs 0 depth 0; asked#1 refs 0 depth 0; c_#1 refs 0 depth 0; c_badger#1 refs 0 depth 0; c_wolf#1 refs 0 depth 0; same#1 refs 0 depth 0
+books	names: the file states another name	4608 bytes, 4608 idle, 0 unasked; done 0; memos 0 0 0; models resident 6 (0 MiB, 0 idle) parsed 6 hits 2 misses 8 evicted 0 absent 2 namediffer 1 meshes=0
+answers	names: four lines of a cause	find other0, waits, parse other0 worker, waited, still there other0 yes, "ModelCache: model names differ: the file says stated, it was asked for as other0 -- filed under other0", other0 = other0#1, find other1, waits, parse other1 worker, waited, still there other1 yes, "ModelCache: model names differ: the file says stated, it was asked for as other1 -- filed under other1", other1 = other1#1, find other2, waits, parse other2 worker, waited, still there other2 yes, "ModelCache: model names differ: the file says stated, it was asked for as other2 -- filed under other2", other2 = other2#1, find other3, waits, parse other3 worker, waited, still there other3 yes, other3 = other3#1, find other4, waits, parse other4 worker, waited, still there other4 yes, other4 = other4#1, find other5, waits, parse other5 worker, waited, still there other5 yes, other5 = other5#1
+models	names: four lines of a cause	a_ba#1 refs 0 depth 0; asked#1 refs 0 depth 0; c_#1 refs 0 depth 0; c_badger#1 refs 0 depth 0; c_wolf#1 refs 0 depth 0; other0#1 refs 0 depth 0; other1#1 refs 0 depth 0; other2#1 refs 0 depth 0; other3#1 refs 0 depth 0; other4#1 refs 0 depth 0; other5#1 refs 0 depth 0; same#1 refs 0 depth 0
+books	names: four lines of a cause	9216 bytes, 9216 idle, 0 unasked; done 0; memos 0 0 0; models resident 12 (0 MiB, 0 idle) parsed 12 hits 2 misses 14 evicted 0 absent 2 namediffer 7 meshes=0
+answers	names: odd names	find ünïcode, waits, parse ünïcode worker, waited, still there ünïcode yes, ünïcode = ünïcode#1, find xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx, waits, parse xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx worker, waited, still there xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yes, xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx = xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx#1, xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx = xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx#1
+models	names: odd names	14 models, 9f8491e9; a_ba#1 refs 0 depth 0; ünïcode#1 refs 0 depth 0
+books	names: odd names	10752 bytes, 10752 idle, 0 unasked; done 0; memos 0 0 0; models resident 14 (0 MiB, 0 idle) parsed 14 hits 3 misses 16 evicted 0 absent 2 namediffer 7 meshes=0
+answers	names: the idle, oldest first	going c_wolf#1, gone c_wolf#1, going a_ba#1, gone a_ba#1, going c_badger#1, gone c_badger#1, going c_#1, gone c_#1, going asked#1, gone asked#1, going same#1, gone same#1, going other0#1, gone other0#1, going other1#1, gone other1#1, going other2#1, gone other2#1, going other3#1, gone other3#1, going other4#1, gone other4#1, going other5#1, gone other5#1, going ünïcode#1, gone ünïcode#1, going xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx#1, gone xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx#1
+models	names: the idle, oldest first	-
+books	names: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 14 hits 3 misses 16 evicted 14 absent 2 namediffer 7 meshes=0
+answers	names: end	0 left
+answers	references: held	find a, waits, parse a worker, waited, still there a yes, a = a#1, a = a#1, find b, waits, parse b worker, waited, still there b yes, b = b#1
+models	references: held	a#1 refs 2 depth 0; b#1 refs 1 depth 0
+books	references: held	1536 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 1 misses 2 evicted 0 meshes=0
+answers	references: held once more	one more, refused
+models	references: held once more	a#1 refs 3 depth 0; b#1 refs 1 depth 0
+books	references: held once more	1536 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 1 misses 2 evicted 0 meshes=0
+answers	references: one left	False False
+models	references: one left	a#1 refs 1 depth 0; b#1 refs 1 depth 0
+books	references: one left	1536 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 1 misses 2 evicted 0 meshes=0
+answers	references: idle	True True
+models	references: idle	a#1 refs 0 depth 0; b#1 refs 1 depth 0
+books	references: idle	1536 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 1 misses 2 evicted 0 meshes=0
+answers	references: let go too often	"ModelCache: a released with no reference held -- the release is dropped", "ModelCache: a released with no reference held -- the release is dropped"
+models	references: let go too often	a#1 refs 0 depth 0; b#1 refs 1 depth 0
+books	references: let go too often	1536 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 1 misses 2 evicted 0 overrelease 2 meshes=0
+answers	references: idle and taken by hand	one more
+models	references: idle and taken by hand	a#1 refs 1 depth 0; b#1 refs 1 depth 0
+books	references: idle and taken by hand	1536 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 1 misses 2 evicted 0 overrelease 2 meshes=0
+answers	references: a stranger let go	"ModelCache: stranger released but is not in the table -- the release is dropped"
+models	references: a stranger let go	a#1 refs 0 depth 0; b#1 refs 0 depth 0
+books	references: a stranger let go	1536 bytes, 1536 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 1 misses 2 evicted 0 overrelease 3 meshes=0
+answers	references: back from idle	a = a#1, the same
+models	references: back from idle	a#1 refs 0 depth 0; b#1 refs 0 depth 0
+books	references: back from idle	1536 bytes, 1536 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 2 misses 2 evicted 0 overrelease 3 meshes=0
+answers	references: the idle, oldest first	going b#1, gone b#1, going a#1, gone a#1
+models	references: the idle, oldest first	-
+books	references: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 2 hits 2 misses 2 evicted 2 overrelease 3 meshes=0
+answers	references: end	0 left
+answers	reads ahead: queued	find a, find b, find nosuch, "ModelCache: nosuch: no such file"
+models	reads ahead: queued	-
+books	reads ahead: queued	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 0 hits 0 misses 0 evicted 0 offers 3 (parsed 3, already cached 0, waited-on 0) absent 1 meshes=0
+answers	reads ahead: a frame with nothing done	-
+models	reads ahead: a frame with nothing done	-
+books	reads ahead: a frame with nothing done	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 0 hits 0 misses 0 evicted 0 offers 3 (parsed 3, already cached 0, waited-on 0) absent 1 meshes=0
+answers	reads ahead: one parsed, not filed	parse a here
+models	reads ahead: one parsed, not filed	-
+books	reads ahead: one parsed, not filed	0 bytes, 0 idle, 0 unasked; done 1; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 1 hits 0 misses 0 evicted 0 offers 3 (parsed 3, already cached 0, waited-on 0) absent 1 meshes=0
+answers	reads ahead: filed	still there a yes
+models	reads ahead: filed	a#1 refs 1 depth 0
+books	reads ahead: filed	768 bytes, 0 idle, 1 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 1 hits 0 misses 0 evicted 0 offers 3 (parsed 3, already cached 0, waited-on 0) absent 1 meshes=0
+answers	reads ahead: offered again	parse b here, still there b yes
+models	reads ahead: offered again	a#1 refs 1 depth 0; b#1 refs 1 depth 0
+books	reads ahead: offered again	1536 bytes, 0 idle, 2 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 0 misses 0 evicted 0 offers 5 (parsed 4, already cached 1, waited-on 0) absent 1 meshes=0
+answers	reads ahead: asked for	a = a#1
+models	reads ahead: asked for	a#1 refs 1 depth 0; b#1 refs 1 depth 0
+books	reads ahead: asked for	1536 bytes, 0 idle, 1 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 1 misses 0 evicted 0 offers 5 (parsed 4, already cached 1, waited-on 0) absent 1 meshes=0
+answers	reads ahead: let go	b = b#1, b = b#1
+models	reads ahead: let go	a#1 refs 0 depth 0; b#1 refs 0 depth 0
+books	reads ahead: let go	1536 bytes, 1536 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 3 misses 0 evicted 0 offers 5 (parsed 4, already cached 1, waited-on 0) absent 1 meshes=0
+answers	reads ahead: the first of a chain	find kid, parse kid here, still there kid yes, find dad
+models	reads ahead: the first of a chain	a#1 refs 0 depth 0; b#1 refs 0 depth 0; kid#1 refs 1 depth 0
+books	reads ahead: the first of a chain	2304 bytes, 1536 idle, 1 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 3 hits 3 misses 0 evicted 0 offers 7 (parsed 6, already cached 1, waited-on 0) absent 1 meshes=0
+answers	reads ahead: the second	parse dad here, still there dad yes, find gran
+models	reads ahead: the second	a#1 refs 0 depth 0; b#1 refs 0 depth 0; dad#1 refs 1 depth 0; kid#1 refs 1 depth 0
+books	reads ahead: the second	3072 bytes, 1536 idle, 2 unasked; done 0; memos 0 0 0; models resident 4 (0 MiB, 0 idle) parsed 4 hits 3 misses 0 evicted 0 offers 8 (parsed 7, already cached 1, waited-on 0) absent 1 meshes=0
+answers	reads ahead: the third	parse gran here, still there gran yes
+models	reads ahead: the third	a#1 refs 0 depth 0; b#1 refs 0 depth 0; dad#1 refs 1 depth 0; gran#1 refs 1 depth 0; kid#1 refs 1 depth 0
+books	reads ahead: the third	3840 bytes, 1536 idle, 3 unasked; done 0; memos 0 0 0; models resident 5 (0 MiB, 0 idle) parsed 5 hits 3 misses 0 evicted 0 offers 8 (parsed 7, already cached 1, waited-on 0) absent 1 meshes=0
+answers	reads ahead: the chain asked for	kid = kid#1
+models	reads ahead: the chain asked for	a#1 refs 0 depth 0; b#1 refs 0 depth 0; dad#1 refs 1 depth 1 on gran#1; gran#1 refs 1 depth 0; kid#1 refs 0 depth 2 on dad#1
+books	reads ahead: the chain asked for	3840 bytes, 2304 idle, 0 unasked; done 0; memos 0 0 0; models resident 5 (0 MiB, 0 idle) parsed 5 hits 6 misses 0 evicted 0 offers 8 (parsed 7, already cached 1, waited-on 0) absent 1 resynced 2 meshes=0
+answers	reads ahead: the idle, oldest first	going a#1, gone a#1, going b#1, gone b#1, going kid#1, gone kid#1, going dad#1, gone dad#1, going gran#1, gone gran#1
+models	reads ahead: the idle, oldest first	-
+books	reads ahead: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 5 hits 6 misses 0 evicted 5 offers 8 (parsed 7, already cached 1, waited-on 0) absent 1 resynced 2 meshes=0
+answers	reads ahead: end	0 left
+answers	queue order: urgent ones first	find a, find b, find c, find d, find e, parse d here, parse e here, parse c here
+models	queue order: urgent ones first	-
+books	queue order: urgent ones first	0 bytes, 0 idle, 0 unasked; done 3; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 3 hits 0 misses 0 evicted 0 offers 6 (parsed 6, already cached 0, waited-on 0) meshes=0
+answers	queue order: one moved up is parsed once	find f, parse a here, parse b here, parse f here
+models	queue order: one moved up is parsed once	-
+books	queue order: one moved up is parsed once	0 bytes, 0 idle, 0 unasked; done 6; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 6 hits 0 misses 0 evicted 0 offers 9 (parsed 9, already cached 0, waited-on 0) meshes=0
+answers	queue order: filed	still there d yes, still there e yes, still there c yes, still there a yes, still there b yes, still there f yes
+models	queue order: filed	a#1 refs 1 depth 0; b#1 refs 1 depth 0; c#1 refs 1 depth 0; d#1 refs 1 depth 0; e#1 refs 1 depth 0; f#1 refs 1 depth 0
+books	queue order: filed	4608 bytes, 0 idle, 6 unasked; done 0; memos 0 0 0; models resident 6 (0 MiB, 0 idle) parsed 6 hits 0 misses 0 evicted 0 offers 9 (parsed 9, already cached 0, waited-on 0) meshes=0
+answers	queue order: a supermodel is as urgent as its model	find low, find up, parse up here, parse low here, still there up yes, find dad, still there low yes, find slow, find nosuch, "ModelCache: nosuch: no such file", parse dad here
+models	queue order: a supermodel is as urgent as its model	a#1 refs 1 depth 0; b#1 refs 1 depth 0; c#1 refs 1 depth 0; d#1 refs 1 depth 0; e#1 refs 1 depth 0; f#1 refs 1 depth 0; low#1 refs 1 depth 0; up#1 refs 1 depth 0
+books	queue order: a supermodel is as urgent as its model	6144 bytes, 0 idle, 8 unasked; done 1; memos 0 0 0; models resident 8 (0 MiB, 0 idle) parsed 9 hits 0 misses 0 evicted 0 offers 13 (parsed 13, already cached 0, waited-on 0) absent 1 meshes=0
+answers	queue order: all in	parse slow here, still there dad yes, find gran, still there slow yes, parse gran here, still there gran yes
+models	queue order: all in	a#1 refs 1 depth 0; b#1 refs 1 depth 0; c#1 refs 1 depth 0; d#1 refs 1 depth 0; dad#1 refs 1 depth 0; e#1 refs 1 depth 0; f#1 refs 1 depth 0; gran#1 refs 1 depth 0; low#1 refs 1 depth 0; slow#1 refs 1 depth 0; up#1 refs 1 depth 0
+books	queue order: all in	8448 bytes, 0 idle, 11 unasked; done 0; memos 0 0 0; models resident 11 (0 MiB, 0 idle) parsed 11 hits 0 misses 0 evicted 0 offers 14 (parsed 14, already cached 0, waited-on 0) absent 1 meshes=0
+answers	queue order: the idle, oldest first	-
+models	queue order: the idle, oldest first	a#1 refs 1 depth 0; b#1 refs 1 depth 0; c#1 refs 1 depth 0; d#1 refs 1 depth 0; dad#1 refs 1 depth 0; e#1 refs 1 depth 0; f#1 refs 1 depth 0; gran#1 refs 1 depth 0; low#1 refs 1 depth 0; slow#1 refs 1 depth 0; up#1 refs 1 depth 0
+books	queue order: the idle, oldest first	8448 bytes, 0 idle, 11 unasked; done 0; memos 0 0 0; models resident 11 (0 MiB, 0 idle) parsed 11 hits 0 misses 0 evicted 0 offers 14 (parsed 14, already cached 0, waited-on 0) absent 1 meshes=0
+answers	queue order: end	0 left
+answers	waits: a miss is waited for	find a, waits, parse a worker, waited, still there a yes, a = a#1
+models	waits: a miss is waited for	a#1 refs 0 depth 0
+books	waits: a miss is waited for	768 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 1 hits 0 misses 1 evicted 0 meshes=0
+answers	waits: a hit is not	a = a#1
+models	waits: a hit is not	a#1 refs 0 depth 0
+books	waits: a hit is not	768 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 1 hits 1 misses 1 evicted 0 meshes=0
+answers	waits: one of the queue is asked for	find b, find c, waits, parse c worker, waited, still there c yes, c = c#1
+models	waits: one of the queue is asked for	a#1 refs 0 depth 0; c#1 refs 0 depth 0
+books	waits: one of the queue is asked for	1536 bytes, 1536 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 1 misses 2 evicted 0 offers 2 (parsed 2, already cached 0, waited-on 1) meshes=0
+answers	waits: one done and not filed	parse b here, still there b yes, b = b#1
+models	waits: one done and not filed	a#1 refs 0 depth 0; b#1 refs 0 depth 0; c#1 refs 0 depth 0
+books	waits: one done and not filed	2304 bytes, 2304 idle, 0 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 3 hits 2 misses 2 evicted 0 offers 2 (parsed 2, already cached 0, waited-on 1) meshes=0
+answers	waits: a chain is waited for twice	find kid, waits, parse kid worker, waited, still there kid yes, find dad, waits, parse dad worker, waited, still there dad yes, kid = kid#1
+models	waits: a chain is waited for twice	a#1 refs 0 depth 0; b#1 refs 0 depth 0; c#1 refs 0 depth 0; dad#1 refs 1 depth 0; kid#1 refs 0 depth 1 on dad#1
+books	waits: a chain is waited for twice	3840 bytes, 3072 idle, 0 unasked; done 0; memos 0 0 0; models resident 5 (0 MiB, 0 idle) parsed 5 hits 2 misses 4 evicted 0 offers 3 (parsed 3, already cached 0, waited-on 2) resynced 1 meshes=0
+answers	waits: an urgent one is asked for	find d, waits, parse d worker, waited, still there d yes, d = d#1
+models	waits: an urgent one is asked for	a#1 refs 0 depth 0; b#1 refs 0 depth 0; c#1 refs 0 depth 0; d#1 refs 0 depth 0; dad#1 refs 1 depth 0; kid#1 refs 0 depth 1 on dad#1
+books	waits: an urgent one is asked for	4608 bytes, 3840 idle, 0 unasked; done 0; memos 0 0 0; models resident 6 (0 MiB, 0 idle) parsed 6 hits 2 misses 5 evicted 0 offers 4 (parsed 4, already cached 0, waited-on 3) resynced 1 meshes=0
+answers	waits: the idle, oldest first	going a#1, gone a#1, going c#1, gone c#1, going b#1, gone b#1, going kid#1, gone kid#1, going d#1, gone d#1, going dad#1, gone dad#1
+models	waits: the idle, oldest first	-
+books	waits: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 6 hits 2 misses 5 evicted 6 offers 4 (parsed 4, already cached 0, waited-on 3) resynced 1 meshes=0
+answers	waits: end	0 left
+answers	slow parse: given up on	find slow, waits, waited, "ModelCache: slow: the parse worker did not answer in 30 ms -- the model is refused", slow = none (the parse worker did not answer in 30 ms)
+models	slow parse: given up on	-
+books	slow parse: given up on	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 0 hits 0 misses 1 evicted 0 timeouts 1 meshes=0
+answers	slow parse: asked for while it runs	waits, waited, "ModelCache: slow: the parse worker did not answer in 30 ms -- the model is refused", slow = none (the parse worker did not answer in 30 ms), waits, waited, "ModelCache: slow: the parse worker did not answer in 30 ms -- the model is refused", SLOW = none (the parse worker did not answer in 30 ms)
+models	slow parse: asked for while it runs	-
+books	slow parse: asked for while it runs	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 0 hits 0 misses 3 evicted 0 offers 1 (parsed 1, already cached 0, waited-on 2) timeouts 3 meshes=0
+answers	slow parse: frames go by	-
+models	slow parse: frames go by	-
+books	slow parse: frames go by	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 0 hits 0 misses 3 evicted 0 offers 1 (parsed 1, already cached 0, waited-on 2) timeouts 3 meshes=0
+answers	slow parse: it ends	parse slow worker
+models	slow parse: it ends	-
+books	slow parse: it ends	0 bytes, 0 idle, 0 unasked; done 1; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 1 hits 0 misses 3 evicted 0 offers 1 (parsed 1, already cached 0, waited-on 2) timeouts 3 meshes=0
+answers	slow parse: filed late	still there slow yes
+models	slow parse: filed late	slow#1 refs 1 depth 0
+books	slow parse: filed late	768 bytes, 0 idle, 1 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 1 hits 0 misses 3 evicted 0 offers 1 (parsed 1, already cached 0, waited-on 2) timeouts 3 meshes=0
+answers	slow parse: asked for	slow = slow#1, find b, waits, parse b worker, waited, still there b yes, b = b#1
+models	slow parse: asked for	b#1 refs 0 depth 0; slow#1 refs 0 depth 0
+books	slow parse: asked for	1536 bytes, 1536 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 1 misses 4 evicted 0 offers 1 (parsed 1, already cached 0, waited-on 2) timeouts 3 meshes=0
+answers	slow parse: a module later	going slow#1, gone slow#1, find slow, waits, waited, "ModelCache: slow: the parse worker did not answer in 30 ms -- the model is refused", slow = none (the parse worker did not answer in 30 ms), going b#1, gone b#1, parse slow worker
+models	slow parse: a module later	-
+books	slow parse: a module later	0 bytes, 0 idle, 0 unasked; done 1; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 3 hits 1 misses 5 evicted 2 offers 1 (parsed 1, already cached 0, waited-on 2) timeouts 4 meshes=0
+answers	slow parse: not filed	"ModelCache: slow: parsed against a source that has since been replaced -- dropped"
+models	slow parse: not filed	-
+books	slow parse: not filed	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 3 hits 1 misses 5 evicted 2 offers 1 (parsed 1, already cached 0, waited-on 2) stalesource 1 timeouts 4 meshes=0
+answers	slow parse: read for the new module	find slow, waits, parse slow worker, waited, still there slow yes, slow = slow#3
+models	slow parse: read for the new module	slow#3 refs 0 depth 0
+books	slow parse: read for the new module	768 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 4 hits 1 misses 6 evicted 2 offers 1 (parsed 1, already cached 0, waited-on 2) stalesource 1 timeouts 4 meshes=0
+answers	slow parse: the idle, oldest first	going slow#3, gone slow#3
+models	slow parse: the idle, oldest first	-
+books	slow parse: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 4 hits 1 misses 6 evicted 3 offers 1 (parsed 1, already cached 0, waited-on 2) stalesource 1 timeouts 4 meshes=0
+answers	slow parse: end	0 left
+answers	unasked: held by the store	find a, parse a here, still there a yes, find b, parse b here, still there b yes
+models	unasked: held by the store	a#1 refs 1 depth 0; b#1 refs 1 depth 0
+books	unasked: held by the store	9720 bytes, 0 idle, 2 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 0 misses 0 evicted 0 offers 2 (parsed 2, already cached 0, waited-on 0) meshes=2
+answers	unasked: 599 frames	-
+models	unasked: 599 frames	a#1 refs 1 depth 0; b#1 refs 1 depth 0
+books	unasked: 599 frames	9720 bytes, 0 idle, 2 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 0 misses 0 evicted 0 offers 2 (parsed 2, already cached 0, waited-on 0) meshes=2
+answers	unasked: 600 frames	going a#1, gone a#1
+models	unasked: 600 frames	b#1 refs 1 depth 0
+books	unasked: 600 frames	4860 bytes, 0 idle, 1 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 2 hits 0 misses 0 evicted 1 offers 2 (parsed 2, already cached 0, waited-on 0) unasked 1 meshes=1
+answers	unasked: 601 frames	-
+models	unasked: 601 frames	b#1 refs 1 depth 0
+books	unasked: 601 frames	4860 bytes, 0 idle, 1 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 2 hits 0 misses 0 evicted 1 offers 2 (parsed 2, already cached 0, waited-on 0) unasked 1 meshes=1
+answers	unasked: asked for in time	b = b#1, going b#1, gone b#1
+models	unasked: asked for in time	-
+books	unasked: asked for in time	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 2 hits 1 misses 0 evicted 2 offers 2 (parsed 2, already cached 0, waited-on 0) unasked 1 meshes=0
+answers	unasked: a chain ahead	find kid, parse kid here, still there kid yes, find dad, parse dad here, still there dad yes
+models	unasked: a chain ahead	dad#1 refs 1 depth 0; kid#1 refs 1 depth 0
+books	unasked: a chain ahead	9720 bytes, 0 idle, 2 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 4 hits 1 misses 0 evicted 2 offers 4 (parsed 4, already cached 0, waited-on 0) unasked 1 meshes=2
+answers	unasked: the supermodel is held by its model	kid = kid#1
+models	unasked: the supermodel is held by its model	dad#1 refs 1 depth 0; kid#1 refs 1 depth 1 on dad#1
+books	unasked: the supermodel is held by its model	9720 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 4 hits 3 misses 0 evicted 2 offers 4 (parsed 4, already cached 0, waited-on 0) unasked 1 resynced 1 meshes=2
+answers	unasked: both go	going kid#1, gone kid#1, going dad#1, gone dad#1
+models	unasked: both go	-
+books	unasked: both go	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 4 hits 3 misses 0 evicted 4 offers 4 (parsed 4, already cached 0, waited-on 0) unasked 1 resynced 1 meshes=0
+answers	unasked: kept as idle with room	find a, parse a here, still there a yes
+models	unasked: kept as idle with room	a#2 refs 0 depth 0
+books	unasked: kept as idle with room	4860 bytes, 4860 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 5 hits 3 misses 0 evicted 4 offers 5 (parsed 5, already cached 0, waited-on 0) unasked 2 resynced 1 meshes=1
+answers	unasked: the idle, oldest first	going a#2, gone a#2
+models	unasked: the idle, oldest first	-
+books	unasked: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 5 hits 3 misses 0 evicted 5 offers 5 (parsed 5, already cached 0, waited-on 0) unasked 2 resynced 1 meshes=0
+answers	unasked: end	0 left
+answers	budget: the oldest goes	find m0, waits, parse m0 worker, waited, still there m0 yes, m0 = m0#1, find m1, waits, parse m1 worker, waited, still there m1 yes, m1 = m1#1, find m2, waits, parse m2 worker, waited, still there m2 yes, m2 = m2#1, find m3, waits, parse m3 worker, waited, still there m3 yes, m3 = m3#1, going m0#1, gone m0#1
+models	budget: the oldest goes	m1#1 refs 0 depth 0; m2#1 refs 0 depth 0; m3#1 refs 0 depth 0
+books	budget: the oldest goes	33012 bytes, 33012 idle, 0 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 4 hits 0 misses 4 evicted 1 meshes=3
+answers	budget: what was used stays	m1 = m1#1, find m4, waits, parse m4 worker, waited, still there m4 yes, m4 = m4#1, going m2#1, gone m2#1
+models	budget: what was used stays	m1#1 refs 0 depth 0; m3#1 refs 0 depth 0; m4#1 refs 0 depth 0
+books	budget: what was used stays	33012 bytes, 33012 idle, 0 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 5 hits 1 misses 5 evicted 2 meshes=3
+answers	budget: held ones do not count	m4 = m4#1, m1 = m1#1, m3 = m3#1, find m5, waits, parse m5 worker, waited, still there m5 yes, m5 = m5#1, find m0, waits, parse m0 worker, waited, still there m0 yes, m0 = m0#2, find m2, waits, parse m2 worker, waited, still there m2 yes, m2 = m2#2
+models	budget: held ones do not count	m0#2 refs 0 depth 0; m1#1 refs 1 depth 0; m2#2 refs 0 depth 0; m3#1 refs 1 depth 0; m4#1 refs 1 depth 0; m5#1 refs 0 depth 0
+books	budget: held ones do not count	66024 bytes, 33012 idle, 0 unasked; done 0; memos 0 0 0; models resident 6 (0 MiB, 0 idle) parsed 8 hits 4 misses 8 evicted 2 meshes=6
+answers	budget: let go	going m5#1, gone m5#1, going m0#2, gone m0#2, going m2#2, gone m2#2
+models	budget: let go	m1#1 refs 0 depth 0; m3#1 refs 0 depth 0; m4#1 refs 0 depth 0
+books	budget: let go	33012 bytes, 33012 idle, 0 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 8 hits 4 misses 8 evicted 5 meshes=3
+answers	budget: no budget	going m3#1, gone m3#1, going m4#1, gone m4#1, going m1#1, gone m1#1
+models	budget: no budget	-
+books	budget: no budget	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 8 hits 4 misses 8 evicted 8 meshes=0
+answers	budget: gone with its last reference	find m1, waits, parse m1 worker, waited, still there m1 yes, m1 = m1#2, going m1#2, gone m1#2
+models	budget: gone with its last reference	-
+books	budget: gone with its last reference	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 9 hits 4 misses 9 evicted 9 meshes=0
+answers	budget: one larger than the budget	False, find m1, waits, parse m1 worker, waited, still there m1 yes, m1 = m1#3, find huge, waits, parse huge worker, waited, still there huge yes, huge = huge#1, going m1#3, gone m1#3, going huge#1, gone huge#1
+models	budget: one larger than the budget	-
+books	budget: one larger than the budget	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 11 hits 4 misses 11 evicted 11 meshes=0
+answers	budget: the idle, oldest first	-
+models	budget: the idle, oldest first	-
+books	budget: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 11 hits 4 misses 11 evicted 11 meshes=0
+answers	budget: end	0 left
+answers	budget and chains: two on one supermodel	find kid, waits, parse kid worker, waited, still there kid yes, find dad, waits, parse dad worker, waited, still there dad yes, find gran, waits, parse gran worker, waited, still there gran yes, kid = kid#1, find sis, waits, parse sis worker, waited, still there sis yes, sis = sis#1, find x, waits, parse x worker, waited, still there x yes, x = x#1
+models	budget and chains: two on one supermodel	dad#1 refs 2 depth 1 on gran#1; gran#1 refs 1 depth 0; kid#1 refs 1 depth 2 on dad#1; sis#1 refs 1 depth 2 on dad#1; x#1 refs 1 depth 0
+books	budget and chains: two on one supermodel	55020 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 5 (0 MiB, 0 idle) parsed 5 hits 1 misses 5 evicted 0 offers 3 (parsed 2, already cached 1, waited-on 2) resynced 3 meshes=5
+answers	budget and chains: one idle	-
+models	budget and chains: one idle	dad#1 refs 2 depth 1 on gran#1; gran#1 refs 1 depth 0; kid#1 refs 0 depth 2 on dad#1; sis#1 refs 1 depth 2 on dad#1; x#1 refs 1 depth 0
+books	budget and chains: one idle	55020 bytes, 11004 idle, 0 unasked; done 0; memos 0 0 0; models resident 5 (0 MiB, 0 idle) parsed 5 hits 1 misses 5 evicted 0 offers 3 (parsed 2, already cached 1, waited-on 2) resynced 3 meshes=5
+answers	budget and chains: two idle	-
+models	budget and chains: two idle	dad#1 refs 2 depth 1 on gran#1; gran#1 refs 1 depth 0; kid#1 refs 0 depth 2 on dad#1; sis#1 refs 1 depth 2 on dad#1; x#1 refs 0 depth 0
+books	budget and chains: two idle	55020 bytes, 22008 idle, 0 unasked; done 0; memos 0 0 0; models resident 5 (0 MiB, 0 idle) parsed 5 hits 1 misses 5 evicted 0 offers 3 (parsed 2, already cached 1, waited-on 2) resynced 3 meshes=5
+answers	budget and chains: the supermodels are let go by those that go	going kid#1, gone kid#1
+models	budget and chains: the supermodels are let go by those that go	dad#1 refs 1 depth 1 on gran#1; gran#1 refs 1 depth 0; sis#1 refs 0 depth 2 on dad#1; x#1 refs 0 depth 0
+books	budget and chains: the supermodels are let go by those that go	44016 bytes, 22008 idle, 0 unasked; done 0; memos 0 0 0; models resident 4 (0 MiB, 0 idle) parsed 5 hits 1 misses 5 evicted 1 offers 3 (parsed 2, already cached 1, waited-on 2) resynced 3 meshes=4
+answers	budget and chains: the whole chain goes	going x#1, gone x#1, going sis#1, gone sis#1, going dad#1, gone dad#1, going gran#1, gone gran#1
+models	budget and chains: the whole chain goes	-
+books	budget and chains: the whole chain goes	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 5 hits 1 misses 5 evicted 5 offers 3 (parsed 2, already cached 1, waited-on 2) resynced 3 meshes=0
+answers	budget and chains: the idle, oldest first	-
+models	budget and chains: the idle, oldest first	-
+books	budget and chains: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 5 hits 1 misses 5 evicted 5 offers 3 (parsed 2, already cached 1, waited-on 2) resynced 3 meshes=0
+answers	budget and chains: end	0 left
+answers	room asked for: the oldest idle one	none idle, find a, waits, parse a worker, waited, still there a yes, a = a#1, find b, waits, parse b worker, waited, still there b yes, b = b#1, find c, waits, parse c worker, waited, still there c yes, c = c#1, none idle, going b#1, gone b#1, room
+models	room asked for: the oldest idle one	a#1 refs 0 depth 0; c#1 refs 1 depth 0
+books	room asked for: the oldest idle one	3576 bytes, 1788 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 3 hits 0 misses 3 evicted 1 meshes=2
+answers	room asked for: the idle, oldest first	going a#1, gone a#1, going c#1, gone c#1
+models	room asked for: the idle, oldest first	-
+books	room asked for: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 3 hits 0 misses 3 evicted 3 meshes=0
+answers	room asked for: end	0 left
+answers	chains: resolved with the model	find top, waits, parse top worker, waited, still there top yes, find mid, waits, parse mid worker, waited, still there mid yes, find base, waits, parse base worker, waited, still there base yes, top = top#1
+models	chains: resolved with the model	base#1 refs 1 depth 0; mid#1 refs 1 depth 1 on base#1; top#1 refs 1 depth 2 on mid#1
+books	chains: resolved with the model	3200 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 3 hits 0 misses 3 evicted 0 offers 2 (parsed 2, already cached 0, waited-on 2) resynced 2 meshes=0
+answers	chains: resolved once	mid = mid#1, top = top#1, find lone, waits, parse lone worker, waited, still there lone yes, lone = lone#1
+models	chains: resolved once	base#1 refs 1 depth 0; lone#1 refs 1 depth 0; mid#1 refs 2 depth 1 on base#1; top#1 refs 2 depth 2 on mid#1
+books	chains: resolved once	3968 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 4 (0 MiB, 0 idle) parsed 4 hits 2 misses 4 evicted 0 offers 2 (parsed 2, already cached 0, waited-on 2) resynced 2 meshes=0
+answers	chains: the child idle, its supermodel held	-
+models	chains: the child idle, its supermodel held	base#1 refs 1 depth 0; lone#1 refs 1 depth 0; mid#1 refs 2 depth 1 on base#1; top#1 refs 0 depth 2 on mid#1
+books	chains: the child idle, its supermodel held	3968 bytes, 992 idle, 0 unasked; done 0; memos 0 0 0; models resident 4 (0 MiB, 0 idle) parsed 4 hits 2 misses 4 evicted 0 offers 2 (parsed 2, already cached 0, waited-on 2) resynced 2 meshes=0
+answers	chains: held by the child alone	-
+models	chains: held by the child alone	base#1 refs 1 depth 0; lone#1 refs 0 depth 0; mid#1 refs 1 depth 1 on base#1; top#1 refs 0 depth 2 on mid#1
+books	chains: held by the child alone	3968 bytes, 1760 idle, 0 unasked; done 0; memos 0 0 0; models resident 4 (0 MiB, 0 idle) parsed 4 hits 2 misses 4 evicted 0 offers 2 (parsed 2, already cached 0, waited-on 2) resynced 2 meshes=0
+answers	chains: a second child	find base2, "ModelCache: base2: no such file", find other, waits, parse other worker, waited, still there other yes, other = other#1
+models	chains: a second child	base#1 refs 2 depth 0; lone#1 refs 0 depth 0; mid#1 refs 1 depth 1 on base#1; other#1 refs 0 depth 1 on base#1; top#1 refs 0 depth 2 on mid#1
+books	chains: a second child	4736 bytes, 2528 idle, 0 unasked; done 0; memos 0 0 0; models resident 5 (0 MiB, 0 idle) parsed 5 hits 3 misses 5 evicted 0 offers 3 (parsed 2, already cached 1, waited-on 2) absent 1 resynced 3 meshes=0
+answers	chains: the idle, oldest first	going top#1, gone top#1, going lone#1, gone lone#1, going other#1, gone other#1, going mid#1, gone mid#1, going base#1, gone base#1
+models	chains: the idle, oldest first	-
+books	chains: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 5 hits 3 misses 5 evicted 5 offers 3 (parsed 2, already cached 1, waited-on 2) absent 1 resynced 3 meshes=0
+answers	chains: end	0 left
+answers	cycles: its own supermodel	find self, waits, parse self worker, waited, still there self yes, "ModelCache: self: supermodel self closes a cycle -- the link is cut", self = self#1, self = self#1
+models	cycles: its own supermodel	self#1 refs 0 depth 0
+books	cycles: its own supermodel	992 bytes, 992 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 1 hits 2 misses 1 evicted 0 offers 1 (parsed 0, already cached 1, waited-on 0) cycles 1 meshes=0
+answers	cycles: two in a ring	find a, waits, parse a worker, waited, still there a yes, find b, waits, parse b worker, waited, still there b yes, "ModelCache: a: supermodel b closes a cycle -- the link is cut", a = a#1
+models	cycles: two in a ring	a#1 refs 2 depth 0; b#1 refs 0 depth 1 on a#1; self#1 refs 0 depth 0
+books	cycles: two in a ring	2528 bytes, 1760 idle, 0 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 3 hits 3 misses 3 evicted 0 offers 3 (parsed 1, already cached 2, waited-on 1) resynced 1 cycles 2 meshes=0
+answers	cycles: from the other end	b = b#1
+models	cycles: from the other end	a#1 refs 2 depth 0; b#1 refs 1 depth 1 on a#1; self#1 refs 0 depth 0
+books	cycles: from the other end	2528 bytes, 992 idle, 0 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 3 hits 4 misses 3 evicted 0 offers 3 (parsed 1, already cached 2, waited-on 1) resynced 1 cycles 2 meshes=0
+answers	cycles: both let go	-
+models	cycles: both let go	a#1 refs 1 depth 0; b#1 refs 0 depth 1 on a#1; self#1 refs 0 depth 0
+books	cycles: both let go	2528 bytes, 1760 idle, 0 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 3 hits 4 misses 3 evicted 0 offers 3 (parsed 1, already cached 2, waited-on 1) resynced 1 cycles 2 meshes=0
+answers	cycles: three in a ring	find y, waits, parse y worker, waited, still there y yes, find z, waits, parse z worker, waited, still there z yes, find x, waits, parse x worker, waited, still there x yes, "ModelCache: y: supermodel z closes a cycle -- the link is cut", y = y#1, x = x#1, z = z#1
+models	cycles: three in a ring	a#1 refs 1 depth 0; b#1 refs 0 depth 1 on a#1; self#1 refs 0 depth 0; x#1 refs 1 depth 1 on y#1; y#1 refs 1 depth 0; z#1 refs 0 depth 2 on x#1
+books	cycles: three in a ring	4832 bytes, 2528 idle, 0 unasked; done 0; memos 0 0 0; models resident 6 (0 MiB, 0 idle) parsed 6 hits 7 misses 6 evicted 0 offers 6 (parsed 3, already cached 3, waited-on 3) resynced 3 cycles 3 meshes=0
+answers	cycles: nothing holds itself	going self#1, gone self#1, going b#1, gone b#1, going z#1, gone z#1, going a#1, gone a#1, going x#1, gone x#1, going y#1, gone y#1
+models	cycles: nothing holds itself	-
+books	cycles: nothing holds itself	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 6 hits 7 misses 6 evicted 6 offers 6 (parsed 3, already cached 3, waited-on 3) resynced 3 cycles 3 meshes=0
+answers	cycles: the idle, oldest first	-
+models	cycles: the idle, oldest first	-
+books	cycles: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 6 hits 7 misses 6 evicted 6 offers 6 (parsed 3, already cached 3, waited-on 3) resynced 3 cycles 3 meshes=0
+answers	cycles: end	0 left
+answers	missing supermodel: ask 1	find kid, waits, parse kid worker, waited, still there kid yes, find dad, "ModelCache: dad: no such file", find dad, "ModelCache: dad: no such file", "ModelCache: kid: supermodel dad did not load -- its animations are unavailable for now; the next acquire retries", kid = kid#1
+models	missing supermodel: ask 1	kid#1 refs 0 depth 0
+books	missing supermodel: ask 1	992 bytes, 992 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 1 hits 0 misses 2 evicted 0 absent 2 nosuper 1 meshes=0
+answers	missing supermodel: ask 2	find dad, "ModelCache: dad: no such file", "ModelCache: kid: supermodel dad did not load -- its animations are unavailable for now; the next acquire retries", kid = kid#1
+models	missing supermodel: ask 2	kid#1 refs 0 depth 0
+books	missing supermodel: ask 2	992 bytes, 992 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 1 hits 1 misses 3 evicted 0 absent 3 nosuper 2 meshes=0
+answers	missing supermodel: ask 3	find dad, "ModelCache: dad: no such file", "ModelCache: kid: supermodel dad did not load -- its animations are unavailable", kid = kid#1
+models	missing supermodel: ask 3	kid#1 refs 0 depth 0
+books	missing supermodel: ask 3	992 bytes, 992 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 1 hits 2 misses 4 evicted 0 absent 4 nosuper 3 meshes=0
+answers	missing supermodel: ask 4	kid = kid#1
+models	missing supermodel: ask 4	kid#1 refs 0 depth 0
+books	missing supermodel: ask 4	992 bytes, 992 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 1 hits 3 misses 4 evicted 0 absent 4 nosuper 3 meshes=0
+answers	missing supermodel: ask 5	kid = kid#1
+models	missing supermodel: ask 5	kid#1 refs 0 depth 0
+books	missing supermodel: ask 5	992 bytes, 992 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 1 hits 4 misses 4 evicted 0 absent 4 nosuper 3 meshes=0
+answers	missing supermodel: too late	kid = kid#1
+models	missing supermodel: too late	kid#1 refs 0 depth 0
+books	missing supermodel: too late	992 bytes, 992 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 1 hits 5 misses 4 evicted 0 absent 4 nosuper 3 meshes=0
+answers	missing supermodel: in time	find bro, waits, parse bro worker, waited, still there bro yes, find pa, find pa, "ModelCache: bro: supermodel pa did not load -- its animations are unavailable for now; the next acquire retries", bro = bro#1, find pa, bro = bro#1, find pa, waits, parse pa worker, waited, still there pa yes, bro = bro#1
+models	missing supermodel: in time	bro#1 refs 0 depth 1 on pa#1; kid#1 refs 0 depth 0; pa#1 refs 1 depth 0
+books	missing supermodel: in time	2528 bytes, 1760 idle, 0 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 3 hits 7 misses 8 evicted 0 absent 7 resynced 1 nosuper 5 meshes=0
+answers	missing supermodel: the supermodel is refused	find sis, waits, parse sis worker, waited, still there sis yes, find mum, waits, parse mum worker, waited, read again mum here no, "ModelCache: mum: not a model; no second path", sis = sis#1, find mum, same file mum yes, sis = sis#1, find mum, same file mum yes, sis = sis#1, sis = sis#1
+models	missing supermodel: the supermodel is refused	bro#1 refs 0 depth 1 on pa#1; kid#1 refs 0 depth 0; pa#1 refs 1 depth 0; sis#1 refs 0 depth 0
+books	missing supermodel: the supermodel is refused	3296 bytes, 2528 idle, 0 unasked; done 0; memos 0 0 0; models resident 4 (0 MiB, 0 idle) parsed 5 hits 10 misses 12 evicted 0 offers 1 (parsed 1, already cached 0, waited-on 1) absent 8 stillrefused 2 resynced 1 nosuper 8 meshes=0
+answers	missing supermodel: the idle, oldest first	going kid#1, gone kid#1, going bro#1, gone bro#1, going sis#1, gone sis#1, going pa#1, gone pa#1
+models	missing supermodel: the idle, oldest first	-
+books	missing supermodel: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 5 hits 10 misses 12 evicted 4 offers 1 (parsed 1, already cached 0, waited-on 1) absent 8 stillrefused 2 resynced 1 nosuper 8 meshes=0
+answers	missing supermodel: end	0 left
+answers	long chain: cut	find n00, waits, parse n00 worker, waited, still there n00 yes, find n01, waits, parse n01 worker, waited, still there n01 yes, find n02, waits, parse n02 worker, waited, still there n02 yes, find n03, waits, parse n03 worker, waited, still there n03 yes, find n04, waits, parse n04 worker, waited, still there n04 yes, find n05, waits, parse n05 worker, waited, still there n05 yes, find n06, waits, parse n06 worker, waited, still there n06 yes, find n07, waits, parse n07 worker, waited, still there n07 yes, find n08, waits, parse n08 worker, waited, still there n08 yes, find n09, waits, parse n .. 61 yes, find n62, waits, parse n62 worker, waited, still there n62 yes, find n63, waits, parse n63 worker, waited, still there n63 yes, find n64, waits, parse n64 worker, waited, still there n64 yes, find n65, "ModelCache: n64: supermodel chain deeper than 64 -- cut at n65", n00 = n00#1, 64 above it (4260 characters, 6dad380a)
+models	long chain: cut	65 models, 2a610d71; n00#1 refs 1 depth 64 on n01#1; n64#1 refs 1 depth 0
+books	long chain: cut	49920 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 65 (0 MiB, 0 idle) parsed 65 hits 0 misses 65 evicted 0 offers 65 (parsed 65, already cached 0, waited-on 64) resynced 64 cycles 1 meshes=0
+answers	long chain: the middle of it	n30 = n30#1
+models	long chain: the middle of it	65 models, 2a610d71; n00#1 refs 1 depth 64 on n01#1; n64#1 refs 1 depth 0
+books	long chain: the middle of it	49920 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 65 (0 MiB, 0 idle) parsed 65 hits 1 misses 65 evicted 0 offers 65 (parsed 65, already cached 0, waited-on 64) resynced 64 cycles 1 meshes=0
+answers	long chain: all go	going n00#1, gone n00#1, going n01#1, gone n01#1, going n02#1, gone n02#1, going n03#1, gone n03#1, going n04#1, gone n04#1, going n05#1, gone n05#1, going n06#1, gone n06#1, going n07#1, gone n07#1, going n08#1, gone n08#1, going n09#1, gone n09#1, going n10#1, gone n10#1, going n11#1, gone n11#1, going n12#1, gone n12#1, going n13#1, gone n13#1, going n14#1, gone n14#1, going n15#1, gone n15#1, going n16#1, gone n16#1, going n17#1, gone n17#1, going n18#1, gone n18#1, going n19#1, gone n19#1, going n20#1, gone n20#1, going n21#1, gone n21#1, going n22#1, gone n22#1, going n23#1, gone n23#1,  .. , going n53#1, gone n53#1, going n54#1, gone n54#1, going n55#1, gone n55#1, going n56#1, gone n56#1, going n57#1, gone n57#1, going n58#1, gone n58#1, going n59#1, gone n59#1, going n60#1, gone n60#1, going n61#1, gone n61#1, going n62#1, gone n62#1, going n63#1, gone n63#1, going n64#1, gone n64#1 (1623 characters, 493408da)
+models	long chain: all go	-
+books	long chain: all go	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 65 hits 1 misses 65 evicted 65 offers 65 (parsed 65, already cached 0, waited-on 64) resynced 64 cycles 1 meshes=0
+answers	long chain: the idle, oldest first	-
+models	long chain: the idle, oldest first	-
+books	long chain: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 65 hits 1 misses 65 evicted 65 offers 65 (parsed 65, already cached 0, waited-on 64) resynced 64 cycles 1 meshes=0
+answers	long chain: end	0 left
+answers	numbers: taken from the supermodel	find kid, waits, parse kid worker, waited, still there kid yes, find dad, waits, parse dad worker, waited, still there dad yes, find gran, waits, parse gran worker, waited, still there gran yes, kid = kid#1, dad = dad#1, gran = gran#1, find compiled, waits, parse compiled worker, waited, still there compiled yes, compiled = compiled#1, kid#1 0 1 -1 11 12 next 13 True, dad#1 0 2 1 next 7 True, gran#1 0 1 2 next 3 False, compiled#1 0 1 next 2 False
+models	numbers: taken from the supermodel	compiled#1 refs 0 depth 2 on dad#1; dad#1 refs 2 depth 1 on gran#1; gran#1 refs 1 depth 0; kid#1 refs 0 depth 2 on dad#1
+books	numbers: taken from the supermodel	5376 bytes, 2816 idle, 0 unasked; done 0; memos 0 0 0; models resident 4 (0 MiB, 0 idle) parsed 4 hits 3 misses 4 evicted 0 offers 3 (parsed 2, already cached 1, waited-on 2) resynced 3 meshes=0
+answers	numbers: the idle, oldest first	going kid#1, gone kid#1, going compiled#1, gone compiled#1, going dad#1, gone dad#1, going gran#1, gone gran#1
+models	numbers: the idle, oldest first	-
+books	numbers: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 4 hits 3 misses 4 evicted 4 offers 3 (parsed 2, already cached 1, waited-on 2) resynced 3 meshes=0
+answers	numbers: end	0 left
+answers	animations: looked up without an acquire	find top, parse top here, still there top yes, find base, parse base here, still there base yes, RUN = run of top#1 x1, walk = walk of base#1 x5, sit = default of base#1 x5, Walk = walk of base#1 x5
+models	animations: looked up without an acquire	base#1 refs 1 depth 0; top#1 refs 1 depth 1 on base#1
+books	animations: looked up without an acquire	3808 bytes, 0 idle, 1 unasked; done 0; memos 1 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 1 misses 0 evicted 0 offers 2 (parsed 2, already cached 0, waited-on 0) resynced 1 meshes=0 animlookup=4 (3 walked)
+answers	animations: bound	"ModelCache: animation walk of top binds 2 of 3 nodes -- the 1 the model does not name stay still (vanilla would drive a sibling in their place)", [0 1 -1] 2 of 3, [0 1 -1] 2 of 3, [-1 0 -1] 1 of 3, [0 1 -1] 2 of 3, [0 1 2] 3 of 3, [0 1 2] 3 of 3
+models	animations: bound	base#1 refs 1 depth 0; top#1 refs 1 depth 1 on base#1
+books	animations: bound	3808 bytes, 0 idle, 1 unasked; done 0; memos 1 2 1; models resident 2 (0 MiB, 0 idle) parsed 2 hits 1 misses 0 evicted 0 offers 2 (parsed 2, already cached 0, waited-on 0) resynced 1 meshes=0 partialbind=1 bindings=3 animlookup=6 (3 walked)
+answers	animations: forgotten with the model	going top#1, gone top#1, going base#1, gone base#1
+models	animations: forgotten with the model	-
+books	animations: forgotten with the model	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 2 hits 1 misses 0 evicted 2 offers 2 (parsed 2, already cached 0, waited-on 0) unasked 1 resynced 1 meshes=0 partialbind=1 animlookup=6 (3 walked)
+answers	animations: an added set	find base, waits, parse base worker, waited, still there base yes, base#2, going base#2, gone base#2
+models	animations: an added set	-
+books	animations: an added set	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 3 hits 1 misses 1 evicted 3 offers 2 (parsed 2, already cached 0, waited-on 0) unasked 1 resynced 1 meshes=0 partialbind=1 animlookup=6 (3 walked)
+answers	animations: the supermodel comes later	find kid, waits, parse kid worker, waited, still there kid yes, find late, "ModelCache: late: no such file", find late, "ModelCache: late: no such file", "ModelCache: kid: supermodel late did not load -- its animations are unavailable for now; the next acquire retries", kid = kid#1, find late, "ModelCache: late: no such file", "ModelCache: kid: supermodel late did not load -- its animations are unavailable for now; the next acquire retries", walk = none x3, find late, waits, parse late worker, waited, still there late yes, walk = walk x3, run = run x1
+models	animations: the supermodel comes later	kid#1 refs 1 depth 1 on late#1; late#1 refs 1 depth 0
+books	animations: the supermodel comes later	1984 bytes, 0 idle, 0 unasked; done 0; memos 1 0 0; models resident 2 (0 MiB, 0 idle) parsed 5 hits 1 misses 5 evicted 3 offers 2 (parsed 2, already cached 0, waited-on 0) unasked 1 absent 3 resynced 2 nosuper 2 meshes=0 partialbind=1 animlookup=9 (6 walked)
+answers	animations: the model goes	[0] 1 of 1, going kid#1, gone kid#1, True stands on nothing
+models	animations: the model goes	late#1 refs 0 depth 0
+books	animations: the model goes	992 bytes, 992 idle, 0 unasked; done 0; memos 0 1 0; models resident 1 (0 MiB, 0 idle) parsed 5 hits 1 misses 5 evicted 4 offers 2 (parsed 2, already cached 0, waited-on 0) unasked 1 absent 3 resynced 2 nosuper 2 meshes=0 partialbind=1 animlookup=10 (6 walked)
+answers	animations: the idle, oldest first	going late#1, gone late#1
+models	animations: the idle, oldest first	-
+books	animations: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 5 hits 1 misses 5 evicted 5 offers 2 (parsed 2, already cached 0, waited-on 0) unasked 1 absent 3 resynced 2 nosuper 2 meshes=0 partialbind=1 animlookup=10 (6 walked)
+answers	animations: end	0 left
+answers	refusals: refused	find bad, waits, parse bad worker, waited, read again bad here no, "ModelCache: bad: not a model; no second path", bad = none (not a model; no second path)
+models	refusals: refused	-
+books	refusals: refused	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 1 hits 0 misses 1 evicted 0 absent 1 meshes=0
+answers	refusals: remembered	find bad, same file bad yes, bad = none (not a model; no second path), find bad, same file bad yes, BAD = none (not a model; no second path), find bad, same file bad yes
+models	refusals: remembered	-
+books	refusals: remembered	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 1 hits 0 misses 3 evicted 0 absent 1 stillrefused 3 meshes=0
+answers	refusals: saved again, no better	find bad, same file bad no, waits, parse bad worker, waited, read again bad here no, "ModelCache: bad: not a model; no second path", bad = none (not a model; no second path)
+models	refusals: saved again, no better	-
+books	refusals: saved again, no better	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 2 hits 0 misses 4 evicted 0 absent 2 stillrefused 3 meshes=0
+answers	refusals: saved again, and a model	find bad, same file bad yes, bad = none (not a model; no second path), find bad, same file bad no, waits, parse bad worker, waited, still there bad yes, bad = bad#1
+models	refusals: saved again, and a model	bad#1 refs 0 depth 0
+books	refusals: saved again, and a model	768 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 3 hits 0 misses 6 evicted 0 absent 2 stillrefused 4 meshes=0
+answers	refusals: forgotten by a reload	find bad2, waits, parse bad2 worker, waited, read again bad2 here no, "ModelCache: bad2: not a model; no second path", bad2 = none (not a model; no second path), find bad2, waits, parse bad2 worker, waited, read again bad2 here no, "ModelCache: bad2: not a model; no second path", bad2 = none (not a model; no second path)
+models	refusals: forgotten by a reload	bad#1 refs 0 depth 0
+books	refusals: forgotten by a reload	768 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 5 hits 0 misses 8 evicted 0 absent 4 stillrefused 4 meshes=0
+answers	refusals: forgotten by a module	going bad#1, gone bad#1, find bad2, waits, parse bad2 worker, waited, read again bad2 here no, bad2 = none (not a model; no second path)
+models	refusals: forgotten by a module	-
+books	refusals: forgotten by a module	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 6 hits 0 misses 9 evicted 1 absent 5 stillrefused 4 meshes=0
+answers	refusals: forgotten by a cleared store	find bad2, waits, parse bad2 worker, waited, read again bad2 here no, bad2 = none (not a model; no second path)
+models	refusals: forgotten by a cleared store	-
+books	refusals: forgotten by a cleared store	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 7 hits 0 misses 10 evicted 1 absent 6 stillrefused 4 meshes=0
+answers	refusals: the file is gone	find bad2, "ModelCache: bad2: no such file", bad2 = none (no such file)
+models	refusals: the file is gone	-
+books	refusals: the file is gone	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 7 hits 0 misses 11 evicted 1 absent 7 stillrefused 4 meshes=0
+answers	refusals: refused ahead	find bad2, same file bad2 yes
+models	refusals: refused ahead	-
+books	refusals: refused ahead	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 7 hits 0 misses 11 evicted 1 absent 7 stillrefused 5 meshes=0
+answers	refusals: and asked for	find bad2, same file bad2 yes, bad2 = none (not a model; no second path)
+models	refusals: and asked for	-
+books	refusals: and asked for	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 7 hits 0 misses 12 evicted 1 absent 7 stillrefused 6 meshes=0
+answers	refusals: many	find q0, waits, parse q0 worker, waited, read again q0 here no, q0 = none (not a model; no second path), find q1, waits, parse q1 worker, waited, read again q1 here no, q1 = none (not a model; no second path), find q2, waits, parse q2 worker, waited, read again q2 here no, q2 = none (not a model; no second path), find q3, waits, parse q3 worker, waited, read again q3 here no, q3 = none (not a model; no second path), find q4, waits, parse q4 worker, waited, read again q4 here no, q4 = none (not a model; no second path), find q5, waits, parse q5 worker, waited, read again q5 here no, q5 = none ( ..  no second path), find q36, same file q36 yes, q36 = none (not a model; no second path), find q37, same file q37 yes, q37 = none (not a model; no second path), find q38, same file q38 yes, q38 = none (not a model; no second path), find q39, same file q39 yes, q39 = none (not a model; no second path) (7128 characters, 56395047)
+models	refusals: many	-
+books	refusals: many	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 47 hits 0 misses 92 evicted 1 absent 47 stillrefused 46 meshes=0
+answers	refusals: the idle, oldest first	-
+models	refusals: the idle, oldest first	-
+books	refusals: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 47 hits 0 misses 92 evicted 1 absent 47 stillrefused 46 meshes=0
+answers	refusals: end	0 left
+answers	failed reads: each request reads again	find a, waits, parse a worker, waited, read again a here no, "ModelCache: a: the store is locked; no second path", a = none (the store is locked; no second path), find a, same file a no, waits, parse a worker, waited, read again a here no, "ModelCache: a: the store is locked; no second path", a = none (the store is locked; no second path), find a, same file a no, parse a here, read again a here no, "ModelCache: a: the store is locked; no second path"
+models	failed reads: each request reads again	-
+books	failed reads: each request reads again	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 3 hits 0 misses 2 evicted 0 offers 1 (parsed 1, already cached 0, waited-on 0) absent 3 meshes=0
+answers	failed reads: back	find a, same file a no, waits, parse a worker, waited, still there a yes, a = a#1
+models	failed reads: back	a#1 refs 0 depth 0
+books	failed reads: back	768 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 4 hits 0 misses 3 evicted 0 offers 1 (parsed 1, already cached 0, waited-on 0) absent 3 meshes=0
+answers	failed reads: the lookup throws	find b, "ModelCache: b: the lookup broke", b = none (the lookup broke), find b, "ModelCache: b: the lookup broke", b = none (the lookup broke)
+models	failed reads: the lookup throws	a#1 refs 0 depth 0
+books	failed reads: the lookup throws	768 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 4 hits 0 misses 5 evicted 0 offers 1 (parsed 1, already cached 0, waited-on 0) absent 5 meshes=0
+answers	failed reads: no more	find b, waits, parse b worker, waited, still there b yes, b = b#1
+models	failed reads: no more	a#1 refs 0 depth 0; b#1 refs 0 depth 0
+books	failed reads: no more	1536 bytes, 1536 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 5 hits 0 misses 6 evicted 0 offers 1 (parsed 1, already cached 0, waited-on 0) absent 5 meshes=0
+answers	failed reads: the read throws, once	find c, waits, parse c worker, waited, read again c here no, "ModelCache: c: the read broke; no second path", c = none (the read broke; no second path), find c, same file c no, waits, parse c worker, waited, read again c here no, c = none (the read broke; no second path), find c, same file c no, waits, parse c worker, waited, still there c yes, c = c#1
+models	failed reads: the read throws, once	a#1 refs 0 depth 0; b#1 refs 0 depth 0; c#1 refs 0 depth 0
+books	failed reads: the read throws, once	2304 bytes, 2304 idle, 0 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 8 hits 0 misses 9 evicted 0 offers 1 (parsed 1, already cached 0, waited-on 0) absent 7 meshes=0
+answers	failed reads: the idle, oldest first	going a#1, gone a#1, going b#1, gone b#1, going c#1, gone c#1
+models	failed reads: the idle, oldest first	-
+books	failed reads: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 8 hits 0 misses 9 evicted 3 offers 1 (parsed 1, already cached 0, waited-on 0) absent 7 meshes=0
+answers	failed reads: end	0 left
+answers	no memory: not a refusal for good	find a, waits, parse a worker, waited, read again a here no, "ModelCache: a: no memory for the model; no second path", a = none (no memory for the model; no second path), find a, same file a no, waits, parse a worker, waited, read again a here no, "ModelCache: a: no memory for the model; no second path", a = none (no memory for the model; no second path), find a, same file a no, waits, parse a worker, waited, read again a here no, "ModelCache: a: no memory for the model; no second path", a = none (no memory for the model; no second path)
+models	no memory: not a refusal for good	-
+books	no memory: not a refusal for good	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 3 hits 0 misses 3 evicted 0 absent 3 meshes=0
+answers	no memory: there is memory again	find a, same file a no, waits, parse a worker, waited, still there a yes, a = a#1
+models	no memory: there is memory again	a#1 refs 0 depth 0
+books	no memory: there is memory again	768 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 4 hits 0 misses 4 evicted 0 absent 3 meshes=0
+answers	no memory: the idle, oldest first	going a#1, gone a#1
+models	no memory: the idle, oldest first	-
+books	no memory: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 4 hits 0 misses 4 evicted 1 absent 3 meshes=0
+answers	no memory: end	0 left
+answers	second path: read by the game thread	find a, waits, parse a worker, waited, read again a here yes, "ModelCache: a: the worker's read failed (the reader is down) -- read through the engine instead", still there a yes, a = a#1
+models	second path: read by the game thread	a#1 refs 1 depth 0
+books	second path: read by the game thread	768 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 1 hits 0 misses 1 evicted 0 recovered 1 meshes=0
+answers	second path: filed like any other	a = a#1
+models	second path: filed like any other	a#1 refs 0 depth 0
+books	second path: filed like any other	768 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 1 hits 1 misses 1 evicted 0 recovered 1 meshes=0
+answers	second path: ahead, not yet	find b2, "ModelCache: b2: no such file", find b, parse b here
+models	second path: ahead, not yet	a#1 refs 0 depth 0
+books	second path: ahead, not yet	768 bytes, 768 idle, 0 unasked; done 1; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 2 hits 1 misses 1 evicted 0 offers 1 (parsed 1, already cached 0, waited-on 0) absent 1 recovered 1 meshes=0
+answers	second path: ahead, at the frame	read again b here yes, "ModelCache: b: the worker's read failed (the reader is down) -- read through the engine instead", still there b yes
+models	second path: ahead, at the frame	a#1 refs 0 depth 0; b#1 refs 1 depth 0
+books	second path: ahead, at the frame	1536 bytes, 768 idle, 1 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 1 misses 1 evicted 0 offers 1 (parsed 1, already cached 0, waited-on 0) absent 1 recovered 2 meshes=0
+answers	second path: not for a file the parser had	find c, waits, parse c worker, waited, read again c here no, "ModelCache: c: not a model; no second path", c = none (not a model; no second path)
+models	second path: not for a file the parser had	a#1 refs 0 depth 0; b#1 refs 1 depth 0
+books	second path: not for a file the parser had	1536 bytes, 768 idle, 1 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 3 hits 1 misses 2 evicted 0 offers 1 (parsed 1, already cached 0, waited-on 0) absent 2 recovered 2 meshes=0
+answers	second path: the idle, oldest first	going a#1, gone a#1
+models	second path: the idle, oldest first	b#1 refs 1 depth 0
+books	second path: the idle, oldest first	768 bytes, 0 idle, 1 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 3 hits 1 misses 2 evicted 1 offers 1 (parsed 1, already cached 0, waited-on 0) absent 2 recovered 2 meshes=0
+answers	second path: end	0 left
+answers	file replaced: the store does not look at files it has read	find a, waits, parse a worker, waited, still there a yes, a = a#1, a = a#1
+models	file replaced: the store does not look at files it has read	a#1 refs 2 depth 0
+books	file replaced: the store does not look at files it has read	1788 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 1 hits 1 misses 1 evicted 0 meshes=1
+answers	file replaced: after a reload both live	find a, waits, parse a worker, waited, still there a yes, a = a#2
+models	file replaced: after a reload both live	a#2 refs 1 depth 0; unlisted a#1 refs 2 depth 0
+books	file replaced: after a reload both live	4596 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 2 hits 1 misses 2 evicted 0 meshes=2
+answers	file replaced: the old one is let go but once	another, True True
+models	file replaced: the old one is let go but once	a#2 refs 1 depth 0; unlisted a#1 refs 1 depth 0
+books	file replaced: the old one is let go but once	4596 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 2 hits 1 misses 2 evicted 0 meshes=2
+answers	file replaced: the old one goes	going a#1, gone a#1
+models	file replaced: the old one goes	a#2 refs 1 depth 0
+books	file replaced: the old one goes	2808 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 2 hits 1 misses 2 evicted 1 meshes=1
+answers	file replaced: the new one stays	-
+models	file replaced: the new one stays	a#2 refs 0 depth 0
+books	file replaced: the new one stays	2808 bytes, 2808 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 2 hits 1 misses 2 evicted 1 meshes=1
+answers	file replaced: the idle, oldest first	going a#2, gone a#2
+models	file replaced: the idle, oldest first	-
+books	file replaced: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 2 hits 1 misses 2 evicted 2 meshes=0
+answers	file replaced: end	0 left
+answers	moved under the read: dropped, not refused	find a, waits, parse a worker, waited, still there a no, "ModelCache: a: it moved -- dropped", a = none (the parse produced no model), find a, waits, parse a worker, waited, still there a no, "ModelCache: a: it moved -- dropped", a = none (the parse produced no model)
+models	moved under the read: dropped, not refused	-
+books	moved under the read: dropped, not refused	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 2 hits 0 misses 2 evicted 0 stale 2 meshes=0
+answers	moved under the read: back	find a, waits, parse a worker, waited, still there a yes, a = a#3
+models	moved under the read: back	a#3 refs 0 depth 0
+books	moved under the read: back	768 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 3 hits 0 misses 3 evicted 0 stale 2 meshes=0
+answers	moved under the read: the idle, oldest first	going a#3, gone a#3
+models	moved under the read: the idle, oldest first	-
+books	moved under the read: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 3 hits 0 misses 3 evicted 1 stale 2 meshes=0
+answers	moved under the read: end	0 left
+answers	reload: nothing there	False False False
+models	reload: nothing there	-
+books	reload: nothing there	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 0 hits 0 misses 0 evicted 0 meshes=0
+answers	reload: held, idle, unasked	find a, waits, parse a worker, waited, still there a yes, a = a#1, find b, waits, parse b worker, waited, still there b yes, b = b#1, find c, parse c here, still there c yes, going b#1, gone b#1, going c#1, gone c#1, True True True
+models	reload: held, idle, unasked	unlisted a#1 refs 1 depth 0
+books	reload: held, idle, unasked	768 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 3 hits 0 misses 2 evicted 2 offers 1 (parsed 1, already cached 0, waited-on 0) unasked 1 meshes=0
+answers	reload: the held one goes at its last release	none found, False, going a#1, gone a#1
+models	reload: the held one goes at its last release	-
+books	reload: the held one goes at its last release	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 3 hits 0 misses 2 evicted 3 offers 1 (parsed 1, already cached 0, waited-on 0) unasked 1 meshes=0
+answers	reload: three of a name	find a, waits, parse a worker, waited, still there a yes, a = a#2, find a, waits, parse a worker, waited, still there a yes, a = a#3, find a, waits, parse a worker, waited, still there a yes, a = a#4
+models	reload: three of a name	a#4 refs 1 depth 0; unlisted a#2 refs 1 depth 0; unlisted a#3 refs 1 depth 0
+books	reload: three of a name	2304 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 6 hits 0 misses 5 evicted 3 offers 1 (parsed 1, already cached 0, waited-on 0) unasked 1 meshes=0
+answers	reload: let go	going a#3, gone a#3, going a#2, gone a#2
+models	reload: let go	a#4 refs 0 depth 0
+books	reload: let go	768 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 6 hits 0 misses 5 evicted 5 offers 1 (parsed 1, already cached 0, waited-on 0) unasked 1 meshes=0
+answers	reload: the idle, oldest first	going a#4, gone a#4
+models	reload: the idle, oldest first	-
+books	reload: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 6 hits 0 misses 5 evicted 6 offers 1 (parsed 1, already cached 0, waited-on 0) unasked 1 meshes=0
+answers	reload: end	0 left
+answers	reload on its way: queued, parsed, unknown	find a, find b, find c, parse c here, True True False
+models	reload on its way: queued, parsed, unknown	-
+books	reload on its way: queued, parsed, unknown	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 1 hits 0 misses 0 evicted 0 offers 3 (parsed 3, already cached 0, waited-on 0) meshes=0
+answers	reload on its way: only the other is filed	parse b here, still there b yes
+models	reload on its way: only the other is filed	b#1 refs 1 depth 0
+books	reload on its way: only the other is filed	768 bytes, 0 idle, 1 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 2 hits 0 misses 0 evicted 0 offers 3 (parsed 3, already cached 0, waited-on 0) meshes=0
+answers	reload on its way: read anew	find a, waits, parse a worker, waited, still there a yes, a = a#1, find c, waits, parse c worker, waited, still there c yes, c = c#2
+models	reload on its way: read anew	a#1 refs 0 depth 0; b#1 refs 1 depth 0; c#2 refs 0 depth 0
+books	reload on its way: read anew	2304 bytes, 1536 idle, 1 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 4 hits 0 misses 2 evicted 0 offers 3 (parsed 3, already cached 0, waited-on 0) meshes=0
+answers	reload on its way: asked for again right after	going a#1, gone a#1, find a, find a, parse a here, still there a yes
+models	reload on its way: asked for again right after	a#2 refs 1 depth 0; b#1 refs 1 depth 0; c#2 refs 0 depth 0
+books	reload on its way: asked for again right after	2304 bytes, 768 idle, 2 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 5 hits 0 misses 2 evicted 1 offers 5 (parsed 5, already cached 0, waited-on 0) meshes=0
+answers	reload on its way: in the middle of its parse	find d, waits, waited, "ModelCache: d: the parse worker did not answer in 30 ms -- the model is refused", d = none (the parse worker did not answer in 30 ms), True, find d, parse d worker
+models	reload on its way: in the middle of its parse	a#2 refs 1 depth 0; b#1 refs 1 depth 0; c#2 refs 0 depth 0
+books	reload on its way: in the middle of its parse	2304 bytes, 768 idle, 2 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 6 hits 0 misses 3 evicted 1 offers 6 (parsed 6, already cached 0, waited-on 0) timeouts 1 meshes=0
+answers	reload on its way: the parse after it	parse d here, still there d yes
+models	reload on its way: the parse after it	a#2 refs 1 depth 0; b#1 refs 1 depth 0; c#2 refs 0 depth 0; d#2 refs 1 depth 0
+books	reload on its way: the parse after it	3072 bytes, 768 idle, 3 unasked; done 0; memos 0 0 0; models resident 4 (0 MiB, 0 idle) parsed 7 hits 0 misses 3 evicted 1 offers 6 (parsed 6, already cached 0, waited-on 0) timeouts 1 meshes=0
+answers	reload on its way: the idle, oldest first	going c#2, gone c#2
+models	reload on its way: the idle, oldest first	a#2 refs 1 depth 0; b#1 refs 1 depth 0; d#2 refs 1 depth 0
+books	reload on its way: the idle, oldest first	2304 bytes, 0 idle, 3 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 7 hits 0 misses 3 evicted 2 offers 6 (parsed 6, already cached 0, waited-on 0) timeouts 1 meshes=0
+answers	reload on its way: end	0 left
+answers	reload of a chain: who stands on it	find top, waits, parse top worker, waited, still there top yes, find mid, waits, parse mid worker, waited, still there mid yes, find base, waits, parse base worker, waited, still there base yes, top = top#1, find other, waits, parse other worker, waited, still there other yes, other = other#1, find lost, waits, parse lost worker, waited, still there lost yes, find nosuch, "ModelCache: nosuch: no such file", find nosuch, "ModelCache: nosuch: no such file", "ModelCache: lost: supermodel nosuch did not load -- its animations are unavailable for now; the next acquire retries", lost = lost#1, base: base mid top, nosuch: lost nosuch, top: top, other: other
+models	reload of a chain: who stands on it	base#1 refs 1 depth 0; lost#1 refs 0 depth 0; mid#1 refs 1 depth 1 on base#1; other#1 refs 0 depth 0; top#1 refs 0 depth 2 on mid#1
+books	reload of a chain: who stands on it	3840 bytes, 2304 idle, 0 unasked; done 0; memos 0 0 0; models resident 5 (0 MiB, 0 idle) parsed 5 hits 0 misses 6 evicted 0 offers 2 (parsed 2, already cached 0, waited-on 2) absent 2 resynced 2 nosuper 1 meshes=0
+answers	reload of a chain: all of it reloaded	top = top#1
+models	reload of a chain: all of it reloaded	lost#1 refs 0 depth 0; other#1 refs 0 depth 0; unlisted top#1 refs 1 depth 2 on mid#1; unlisted mid#1 refs 1 depth 1 on base#1; unlisted base#1 refs 1 depth 0
+books	reload of a chain: all of it reloaded	3840 bytes, 1536 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 5 hits 1 misses 6 evicted 0 offers 2 (parsed 2, already cached 0, waited-on 2) absent 2 resynced 2 nosuper 1 meshes=0
+answers	reload of a chain: both chains	find top, waits, parse top worker, waited, still there top yes, find mid, waits, parse mid worker, waited, still there mid yes, find base, waits, parse base worker, waited, still there base yes, top = top#2
+models	reload of a chain: both chains	base#2 refs 1 depth 0; lost#1 refs 0 depth 0; mid#2 refs 1 depth 1 on base#2; other#1 refs 0 depth 0; top#2 refs 1 depth 2 on mid#2; unlisted top#1 refs 1 depth 2 on mid#1; unlisted mid#1 refs 1 depth 1 on base#1; unlisted base#1 refs 1 depth 0
+books	reload of a chain: both chains	6144 bytes, 1536 idle, 0 unasked; done 0; memos 0 0 0; models resident 5 (0 MiB, 0 idle) parsed 8 hits 1 misses 9 evicted 0 offers 4 (parsed 4, already cached 0, waited-on 4) absent 2 resynced 4 nosuper 1 meshes=0
+answers	reload of a chain: the old chain goes	going top#1, gone top#1, going mid#1, gone mid#1, going base#1, gone base#1
+models	reload of a chain: the old chain goes	base#2 refs 1 depth 0; lost#1 refs 0 depth 0; mid#2 refs 1 depth 1 on base#2; other#1 refs 0 depth 0; top#2 refs 1 depth 2 on mid#2
+books	reload of a chain: the old chain goes	3840 bytes, 1536 idle, 0 unasked; done 0; memos 0 0 0; models resident 5 (0 MiB, 0 idle) parsed 8 hits 1 misses 9 evicted 3 offers 4 (parsed 4, already cached 0, waited-on 4) absent 2 resynced 4 nosuper 1 meshes=0
+answers	reload of a chain: the idle, oldest first	going other#1, gone other#1, going lost#1, gone lost#1, going top#2, gone top#2, going mid#2, gone mid#2, going base#2, gone base#2
+models	reload of a chain: the idle, oldest first	-
+books	reload of a chain: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 8 hits 1 misses 9 evicted 8 offers 4 (parsed 4, already cached 0, waited-on 4) absent 2 resynced 4 nosuper 1 meshes=0
+answers	reload of a chain: end	0 left
+answers	module: the edge	find held, waits, parse held worker, waited, still there held yes, held = held#1, find kid, waits, parse kid worker, waited, still there kid yes, find dad, waits, parse dad worker, waited, still there dad yes, kid = kid#1, find idle, waits, parse idle worker, waited, still there idle yes, idle = idle#1, find ahead, parse ahead here, still there ahead yes, going idle#1, gone idle#1, going ahead#1, gone ahead#1, (2, 3)
+models	module: the edge	unlisted held#1 refs 1 depth 0; unlisted kid#1 refs 1 depth 1 on dad#1; unlisted dad#1 refs 1 depth 0
+books	module: the edge	2304 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 5 hits 0 misses 4 evicted 2 offers 2 (parsed 2, already cached 0, waited-on 1) unasked 1 resynced 1 meshes=0
+answers	module: read for the next module	find held, waits, parse held worker, waited, still there held yes, held = held#2, another
+models	module: read for the next module	held#2 refs 1 depth 0; unlisted held#1 refs 1 depth 0; unlisted kid#1 refs 1 depth 1 on dad#1; unlisted dad#1 refs 1 depth 0
+books	module: read for the next module	3072 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 6 hits 0 misses 5 evicted 2 offers 2 (parsed 2, already cached 0, waited-on 1) unasked 1 resynced 1 meshes=0
+answers	module: a second edge	(0, 1)
+models	module: a second edge	unlisted held#1 refs 1 depth 0; unlisted kid#1 refs 1 depth 1 on dad#1; unlisted dad#1 refs 1 depth 0; unlisted held#2 refs 1 depth 0
+books	module: a second edge	3072 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 6 hits 0 misses 5 evicted 2 offers 2 (parsed 2, already cached 0, waited-on 1) unasked 1 resynced 1 meshes=0
+answers	module: let go	going held#1, gone held#1, going kid#1, gone kid#1, going dad#1, gone dad#1, going held#2, gone held#2
+models	module: let go	-
+books	module: let go	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 6 hits 0 misses 5 evicted 6 offers 2 (parsed 2, already cached 0, waited-on 1) unasked 1 resynced 1 meshes=0
+answers	module: an empty edge	(0, 0)
+models	module: an empty edge	-
+books	module: an empty edge	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 6 hits 0 misses 5 evicted 6 offers 2 (parsed 2, already cached 0, waited-on 1) unasked 1 resynced 1 meshes=0
+answers	module: the idle, oldest first	-
+models	module: the idle, oldest first	-
+books	module: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 6 hits 0 misses 5 evicted 6 offers 2 (parsed 2, already cached 0, waited-on 1) unasked 1 resynced 1 meshes=0
+answers	module: end	0 left
+answers	module with work on its way: all dropped	find a, find b, find c, parse a here
+models	module with work on its way: all dropped	-
+books	module with work on its way: all dropped	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 1 hits 0 misses 0 evicted 0 offers 3 (parsed 3, already cached 0, waited-on 0) meshes=0
+answers	module with work on its way: nothing comes	-
+models	module with work on its way: nothing comes	-
+books	module with work on its way: nothing comes	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 1 hits 0 misses 0 evicted 0 offers 3 (parsed 3, already cached 0, waited-on 0) meshes=0
+answers	module with work on its way: asked for anew	find a, parse a here, still there a yes
+models	module with work on its way: asked for anew	a#2 refs 1 depth 0
+books	module with work on its way: asked for anew	768 bytes, 0 idle, 1 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 2 hits 0 misses 0 evicted 0 offers 4 (parsed 4, already cached 0, waited-on 0) meshes=0
+answers	module with work on its way: the idle, oldest first	-
+models	module with work on its way: the idle, oldest first	a#2 refs 1 depth 0
+books	module with work on its way: the idle, oldest first	768 bytes, 0 idle, 1 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 2 hits 0 misses 0 evicted 0 offers 4 (parsed 4, already cached 0, waited-on 0) meshes=0
+answers	module with work on its way: end	0 left
+answers	new source: the same source	find a, waits, parse a worker, waited, still there a yes, a = a#1, find b, find c, parse b here
+models	new source: the same source	a#? refs 1 depth 0
+books	new source: the same source	768 bytes, 0 idle, 0 unasked; done 1; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 2 hits 0 misses 1 evicted 0 offers 2 (parsed 2, already cached 0, waited-on 0) meshes=0
+answers	new source: another	going a#?, gone a#?
+models	new source: another	-
+books	new source: another	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 2 hits 0 misses 1 evicted 1 offers 2 (parsed 2, already cached 0, waited-on 0) meshes=0
+answers	new source: a model of the last source is let go	"ModelCache: a released but is not in the table -- the release is dropped"
+models	new source: a model of the last source is let go	-
+books	new source: a model of the last source is let go	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 2 hits 0 misses 1 evicted 1 offers 2 (parsed 2, already cached 0, waited-on 0) overrelease 1 meshes=0
+answers	new source: the new source answers	find b, waits, parse b worker, waited, still there b yes, b = b#1, find c, "ModelCache: c: no such file", c = none (no such file)
+models	new source: the new source answers	b#1 refs 0 depth 0
+books	new source: the new source answers	768 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 3 hits 0 misses 3 evicted 1 offers 2 (parsed 2, already cached 0, waited-on 0) absent 1 overrelease 1 meshes=0
+answers	new source: cleared in the middle of a parse	going b#1, gone b#1, find b, waits, waited, "ModelCache: b: the parse worker did not answer in 30 ms -- the model is refused", b = none (the parse worker did not answer in 30 ms), parse b worker, "ModelCache: b: parsed against a source that has since been replaced -- dropped"
+models	new source: cleared in the middle of a parse	-
+books	new source: cleared in the middle of a parse	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 4 hits 0 misses 4 evicted 2 offers 2 (parsed 2, already cached 0, waited-on 0) absent 1 stalesource 1 overrelease 1 timeouts 1 meshes=0
+answers	new source: no source	"ModelCache: no model source installed -- nothing can be parsed", b = none (no model source is installed)
+models	new source: no source	-
+books	new source: no source	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 4 hits 0 misses 5 evicted 2 offers 2 (parsed 2, already cached 0, waited-on 0) absent 1 stalesource 1 overrelease 1 timeouts 1 nosource 1 meshes=0
+answers	new source: the idle, oldest first	-
+models	new source: the idle, oldest first	-
+books	new source: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 4 hits 0 misses 5 evicted 2 offers 2 (parsed 2, already cached 0, waited-on 0) absent 1 stalesource 1 overrelease 1 timeouts 1 nosource 1 meshes=0
+answers	new source: end	0 left
+answers	area: the edge with room	find held, waits, parse held worker, waited, still there held yes, held = held#1, find idle, waits, parse idle worker, waited, still there idle yes, idle = idle#1, find ahead, parse ahead here, still there ahead yes, find late, "[models] resident=3 held=1 parsed=3 hits=0 misses=2 evicted=0 meshes=3"
+models	area: the edge with room	ahead#1 refs 0 depth 0; held#1 refs 1 depth 0; idle#1 refs 0 depth 0
+books	area: the edge with room	5364 bytes, 3576 idle, 0 unasked; done 0; memos 0 0 0; models resident 3 (0 MiB, 0 idle) parsed 3 hits 0 misses 2 evicted 0 offers 2 (parsed 2, already cached 0, waited-on 0) unasked 1 meshes=3
+answers	area: the edge without	parse late here, still there late yes, going idle#1, gone idle#1, going ahead#1, gone ahead#1, going late#1, gone late#1, "[models] resident=1 held=1 parsed=4 hits=0 misses=2 evicted=3 meshes=1"
+models	area: the edge without	held#1 refs 1 depth 0
+books	area: the edge without	1788 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 4 hits 0 misses 2 evicted 3 offers 2 (parsed 2, already cached 0, waited-on 0) unasked 2 meshes=1
+answers	area: the idle, oldest first	going held#1, gone held#1
+models	area: the idle, oldest first	-
+books	area: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 4 hits 0 misses 2 evicted 4 offers 2 (parsed 2, already cached 0, waited-on 0) unasked 2 meshes=0
+answers	area: end	0 left
+answers	eviction asks back: another eviction inside one	find b, waits, parse b worker, waited, still there b yes, b = b#1, find a, waits, parse a worker, waited, still there a yes, a = a#1, find c, waits, parse c worker, waited, still there c yes, c = c#1, going a#1, False False False, "ModelCache: a released but is not in the table -- the release is dropped", going c#1, gone c#1, another went, gone a#1, went
+models	eviction asks back: another eviction inside one	b#1 refs 0 depth 0
+books	eviction asks back: another eviction inside one	1788 bytes, 1788 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 3 hits 0 misses 3 evicted 2 overrelease 1 meshes=1
+answers	eviction asks back: asked for as it goes	find a, waits, parse a worker, waited, still there a yes, a = a#2, going b#1, gone b#1, going a#2, find a, waits, parse a worker, waited, still there a yes, a = a#3, going a#3, gone a#3, gone a#2
+models	eviction asks back: asked for as it goes	-
+books	eviction asks back: asked for as it goes	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 5 hits 0 misses 5 evicted 5 overrelease 1 meshes=0
+answers	eviction asks back: the supermodel is there as its model goes	find kid, waits, parse kid worker, waited, still there kid yes, find dad, waits, parse dad worker, waited, still there dad yes, kid = kid#1, going kid#1 on dad#1 which is there, gone kid#1, going dad#1 on none which is GONE, gone dad#1
+models	eviction asks back: the supermodel is there as its model goes	-
+books	eviction asks back: the supermodel is there as its model goes	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 7 hits 0 misses 7 evicted 7 offers 1 (parsed 1, already cached 0, waited-on 1) resynced 1 overrelease 1 meshes=0
+answers	eviction asks back: the idle, oldest first	-
+models	eviction asks back: the idle, oldest first	-
+books	eviction asks back: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 7 hits 0 misses 7 evicted 7 offers 1 (parsed 1, already cached 0, waited-on 1) resynced 1 overrelease 1 meshes=0
+answers	eviction asks back: end	0 left
+answers	eviction throws: both hooks throw	find a, waits, parse a worker, waited, still there a yes, a = a#1, find b, waits, parse b worker, waited, still there b yes, b = b#1, "ModelCache: a: the evict hook threw -- first", after a#1, "ModelCache: a: the post-evict hook threw -- second", "ModelCache: b: the evict hook threw -- first", after b#1, "ModelCache: b: the post-evict hook threw -- second"
+models	eviction throws: both hooks throw	-
+books	eviction throws: both hooks throw	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 2 hits 0 misses 2 evicted 2 meshes=0
+answers	eviction throws: the idle, oldest first	-
+models	eviction throws: the idle, oldest first	-
+books	eviction throws: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 2 hits 0 misses 2 evicted 2 meshes=0
+answers	eviction throws: end	0 left
+answers	still in use: what a user still has is as it was	find a, waits, parse a worker, waited, still there a yes, a = a#1, going a#1, gone a#1, <1, 2, 3> <4, 5, 6> 3
+models	still in use: what a user still has is as it was	-
+books	still in use: what a user still has is as it was	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 1 hits 0 misses 1 evicted 1 meshes=0
+answers	still in use: the idle, oldest first	find a, waits, parse a worker, waited, still there a yes, a = a#2, going a#2, gone a#2
+models	still in use: the idle, oldest first	-
+books	still in use: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 2 hits 0 misses 2 evicted 2 meshes=0
+answers	still in use: end	0 left
+answers	sizes: s01	1288 bytes, ascii plain
+models	sizes: s01	-
+books	sizes: s01	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 1 hits 0 misses 1 evicted 1 namediffer 1 meshes=0
+answers	sizes: s02	1288 bytes, ascii no newline at the end
+models	sizes: s02	-
+books	sizes: s02	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 2 hits 0 misses 2 evicted 2 namediffer 2 meshes=0
+answers	sizes: s03	1288 bytes, ascii carriage returns
+models	sizes: s03	-
+books	sizes: s03	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 3 hits 0 misses 3 evicted 3 namediffer 3 meshes=0
+answers	sizes: s04	1288 bytes, ascii carriage returns alone
+models	sizes: s04	-
+books	sizes: s04	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 4 hits 0 misses 4 evicted 4 namediffer 4 meshes=0
+answers	sizes: s05	1288 bytes, ascii doubled carriage returns
+models	sizes: s05	-
+books	sizes: s05	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 5 hits 0 misses 5 evicted 5 namediffer 5 meshes=0
+answers	sizes: s06	1288 bytes, ascii newline before return
+models	sizes: s06	-
+books	sizes: s06	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 6 hits 0 misses 6 evicted 6 namediffer 6 meshes=0
+answers	sizes: s07	1288 bytes, ascii tabs inside the block
+models	sizes: s07	-
+books	sizes: s07	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 7 hits 0 misses 7 evicted 7 namediffer 7 meshes=0
+answers	sizes: s08	1288 bytes, ascii form feeds
+models	sizes: s08	-
+books	sizes: s08	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 8 hits 0 misses 8 evicted 8 namediffer 8 meshes=0
+answers	sizes: s09	1288 bytes, ascii comments
+models	sizes: s09	-
+books	sizes: s09	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 9 hits 0 misses 9 evicted 9 namediffer 9 meshes=0
+answers	sizes: s10	1072 bytes, ascii comment inside an array
+models	sizes: s10	-
+books	sizes: s10	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 10 hits 0 misses 10 evicted 10 namediffer 10 meshes=0
+answers	sizes: s11	768 bytes, ascii equal signs
+models	sizes: s11	-
+books	sizes: s11	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 11 hits 0 misses 11 evicted 11 namediffer 11 meshes=0
+answers	sizes: s13	768 bytes, ascii node in capitals
+models	sizes: s13	-
+books	sizes: s13	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 12 hits 0 misses 12 evicted 12 namediffer 12 meshes=0
+answers	sizes: s14	1040 bytes, ascii end inside a word
+models	sizes: s14	-
+books	sizes: s14	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 13 hits 0 misses 13 evicted 13 namediffer 13 meshes=0
+answers	sizes: s15	768 bytes, ascii done inside a word
+models	sizes: s15	-
+books	sizes: s15	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 14 hits 0 misses 14 evicted 14 namediffer 14 meshes=0
+answers	sizes: s16	1024 bytes, ascii End in capitals
+models	sizes: s16	-
+books	sizes: s16	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 15 hits 0 misses 15 evicted 15 namediffer 15 meshes=0
+answers	sizes: s17	1024 bytes, ascii no end
+models	sizes: s17	-
+books	sizes: s17	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 16 hits 0 misses 16 evicted 16 namediffer 16 meshes=0
+answers	sizes: s18	1040 bytes, ascii no endnode
+models	sizes: s18	-
+books	sizes: s18	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 17 hits 0 misses 17 evicted 17 namediffer 17 meshes=0
+answers	sizes: s19	1280 bytes, ascii endnode with a tail
+models	sizes: s19	-
+books	sizes: s19	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 18 hits 0 misses 18 evicted 18 namediffer 18 meshes=0
+answers	sizes: s20	1536 bytes, ascii twice
+models	sizes: s20	-
+books	sizes: s20	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 19 hits 0 misses 19 evicted 19 namediffer 19 meshes=0
+answers	sizes: s21	768 bytes, ascii names
+models	sizes: s21	-
+books	sizes: s21	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 20 hits 0 misses 20 evicted 20 namediffer 20 meshes=0
+answers	sizes: s22	1536 bytes, ascii names of high bytes
+models	sizes: s22	-
+books	sizes: s22	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 21 hits 0 misses 21 evicted 21 namediffer 21 meshes=0
+answers	sizes: s23	1024 bytes, ascii a NUL
+models	sizes: s23	-
+books	sizes: s23	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 22 hits 0 misses 22 evicted 22 namediffer 22 meshes=0
+answers	sizes: s24	768 bytes, ascii a super of null
+models	sizes: s24	-
+books	sizes: s24	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 23 hits 0 misses 23 evicted 23 namediffer 23 meshes=0
+answers	sizes: s25	768 bytes, ascii a super left out
+models	sizes: s25	-
+books	sizes: s25	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 24 hits 0 misses 24 evicted 24 namediffer 24 meshes=0
+answers	sizes: s26	768 bytes, ascii a super twice
+models	sizes: s26	-
+books	sizes: s26	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 25 hits 0 misses 25 evicted 25 namediffer 25 meshes=0
+answers	sizes: s27	768 bytes, ascii classification tile
+models	sizes: s27	-
+books	sizes: s27	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 26 hits 0 misses 26 evicted 26 namediffer 26 meshes=0
+answers	sizes: s28	768 bytes, ascii classification CHARACTER
+models	sizes: s28	-
+books	sizes: s28	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 27 hits 0 misses 27 evicted 27 namediffer 27 meshes=0
+answers	sizes: s29	768 bytes, ascii classification effect
+models	sizes: s29	-
+books	sizes: s29	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 28 hits 0 misses 28 evicted 28 namediffer 28 meshes=0
+answers	sizes: s30	768 bytes, ascii classification Effects
+models	sizes: s30	-
+books	sizes: s30	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 29 hits 0 misses 29 evicted 29 namediffer 29 meshes=0
+answers	sizes: s31	768 bytes, ascii classification door
+models	sizes: s31	-
+books	sizes: s31	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 30 hits 0 misses 30 evicted 30 namediffer 30 meshes=0
+answers	sizes: s32	768 bytes, ascii classification item
+models	sizes: s32	-
+books	sizes: s32	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 31 hits 0 misses 31 evicted 31 namediffer 31 meshes=0
+answers	sizes: s33	768 bytes, ascii classification tile x
+models	sizes: s33	-
+books	sizes: s33	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 32 hits 0 misses 32 evicted 32 namediffer 32 meshes=0
+answers	sizes: s34	768 bytes, ascii classification of nothing
+models	sizes: s34	-
+books	sizes: s34	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 33 hits 0 misses 33 evicted 33 namediffer 33 meshes=0
+answers	sizes: s35	768 bytes, ascii classification characters
+models	sizes: s35	-
+books	sizes: s35	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 34 hits 0 misses 34 evicted 34 namediffer 34 meshes=0
+answers	sizes: s36	768 bytes, ascii classification doo
+models	sizes: s36	-
+books	sizes: s36	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 35 hits 0 misses 35 evicted 35 namediffer 35 meshes=0
+answers	sizes: s37	768 bytes, ascii classification effectx
+models	sizes: s37	-
+books	sizes: s37	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 36 hits 0 misses 36 evicted 36 namediffer 36 meshes=0
+answers	sizes: s38	768 bytes, ascii scales
+models	sizes: s38	-
+books	sizes: s38	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 37 hits 0 misses 37 evicted 37 namediffer 37 meshes=0
+answers	sizes: s39	768 bytes, ascii a scale of nan
+models	sizes: s39	-
+books	sizes: s39	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 38 hits 0 misses 38 evicted 38 namediffer 38 meshes=0
+answers	sizes: s40	768 bytes, ascii ignorefog 1
+models	sizes: s40	-
+books	sizes: s40	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 39 hits 0 misses 39 evicted 39 namediffer 39 meshes=0
+answers	sizes: s41	768 bytes, ascii ignorefog 0
+models	sizes: s41	-
+books	sizes: s41	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 40 hits 0 misses 40 evicted 40 namediffer 40 meshes=0
+answers	sizes: s42	768 bytes, ascii ignorefog 2
+models	sizes: s42	-
+books	sizes: s42	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 41 hits 0 misses 41 evicted 41 namediffer 41 meshes=0
+answers	sizes: s43	768 bytes, ascii ignorefog true
+models	sizes: s43	-
+books	sizes: s43	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 42 hits 0 misses 42 evicted 42 namediffer 42 meshes=0
+answers	sizes: s44	768 bytes, ascii ignorefog FALSE
+models	sizes: s44	-
+books	sizes: s44	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 43 hits 0 misses 43 evicted 43 namediffer 43 meshes=0
+answers	sizes: s45	768 bytes, ascii ignorefog x
+models	sizes: s45	-
+books	sizes: s45	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 44 hits 0 misses 44 evicted 44 namediffer 44 meshes=0
+answers	sizes: s46	768 bytes, ascii ignorefog of nothing
+models	sizes: s46	-
+books	sizes: s46	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 45 hits 0 misses 45 evicted 45 namediffer 45 meshes=0
+answers	sizes: s47	768 bytes, ascii bounds
+models	sizes: s47	-
+books	sizes: s47	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 46 hits 0 misses 46 evicted 46 namediffer 46 meshes=0
+answers	sizes: s48	768 bytes, ascii bounds of nothing
+models	sizes: s48	-
+books	sizes: s48	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 47 hits 0 misses 47 evicted 47 namediffer 47 meshes=0
+answers	sizes: s49	1164 bytes, ascii walkmesh
+models	sizes: s49	-
+books	sizes: s49	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 48 hits 0 misses 48 evicted 48 namediffer 48 meshes=0
+answers	sizes: s50	512 bytes, ascii walkmesh of nothing
+models	sizes: s50	-
+books	sizes: s50	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 49 hits 0 misses 49 evicted 49 namediffer 49 meshes=0
+answers	sizes: s51	736 bytes, ascii walkmesh of nothing with animations
+models	sizes: s51	-
+books	sizes: s51	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 50 hits 0 misses 50 evicted 50 namediffer 50 meshes=0
+answers	sizes: s52	1420 bytes, ascii every mesh field in a trimesh
+models	sizes: s52	-
+books	sizes: s52	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 51 hits 0 misses 51 evicted 51 namediffer 51 meshes=0
+answers	sizes: s53	1500 bytes, ascii every mesh field in a skin
+models	sizes: s53	-
+books	sizes: s53	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 52 hits 0 misses 52 evicted 52 namediffer 52 meshes=0
+answers	sizes: s54	1420 bytes, ascii every mesh field in a animmesh
+models	sizes: s54	-
+books	sizes: s54	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 53 hits 0 misses 53 evicted 53 namediffer 53 meshes=0
+answers	sizes: s55	1420 bytes, ascii every mesh field in a danglymesh
+models	sizes: s55	-
+books	sizes: s55	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 54 hits 0 misses 54 evicted 54 namediffer 54 meshes=0
+answers	sizes: s56	1420 bytes, ascii every mesh field in a aabb
+models	sizes: s56	-
+books	sizes: s56	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 55 hits 0 misses 55 evicted 55 namediffer 55 meshes=0
+answers	sizes: s57	1068 bytes, ascii every mesh field in a dummy
+models	sizes: s57	-
+books	sizes: s57	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 56 hits 0 misses 56 evicted 56 namediffer 56 meshes=0
+answers	sizes: s58	1068 bytes, ascii every mesh field in a light
+models	sizes: s58	-
+books	sizes: s58	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 57 hits 0 misses 57 evicted 57 namediffer 57 meshes=0
+answers	sizes: s59	1068 bytes, ascii every mesh field in a emitter
+models	sizes: s59	-
+books	sizes: s59	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 58 hits 0 misses 58 evicted 58 namediffer 58 meshes=0
+answers	sizes: s60	1068 bytes, ascii every mesh field in a reference
+models	sizes: s60	-
+books	sizes: s60	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 59 hits 0 misses 59 evicted 59 namediffer 59 meshes=0
+answers	sizes: s61	6492 bytes, binary rich
+models	sizes: s61	-
+books	sizes: s61	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 60 hits 0 misses 60 evicted 60 namediffer 60 meshes=0
+answers	sizes: the idle, oldest first	-
+models	sizes: the idle, oldest first	-
+books	sizes: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 60 hits 0 misses 60 evicted 60 namediffer 60 meshes=0
+answers	sizes: end	0 left
+answers	placements: meshes of the models	find a, waits, parse a worker, waited, still there a yes, a = a#1, find b, waits, parse b worker, waited, still there b yes, b = b#1
+models	placements: meshes of the models	a#1 refs 0 depth 0; b#1 refs 0 depth 0
+books	placements: meshes of the models	1792 bytes, 1792 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 0 misses 2 evicted 0 meshes=2
+answers	placements: placed	-
+models	placements: placed	a#1 refs 0 depth 0; b#1 refs 0 depth 0
+books	placements: placed	1792 bytes, 1792 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 0 misses 2 evicted 0 meshes=2 placed=2 placements=5 share=2.50x
+answers	placements: taken away, one too often	"ModelCache: a placement of a mesh that was never noted was dropped (1 meshes held)"
+models	placements: taken away, one too often	a#1 refs 0 depth 0; b#1 refs 0 depth 0
+books	placements: taken away, one too often	1792 bytes, 1792 idle, 0 unasked; done 0; memos 0 0 0; models resident 2 (0 MiB, 0 idle) parsed 2 hits 0 misses 2 evicted 0 meshes=2 placed=1 placements=3 share=3.00x straydrops=1
+answers	placements: the model goes, its placements stay	going a#1, gone a#1
+models	placements: the model goes, its placements stay	b#1 refs 0 depth 0
+books	placements: the model goes, its placements stay	768 bytes, 768 idle, 0 unasked; done 0; memos 0 0 0; models resident 1 (0 MiB, 0 idle) parsed 2 hits 0 misses 2 evicted 1 meshes=1 placed=1 placements=3 share=3.00x straydrops=1
+answers	placements: the idle, oldest first	going b#1, gone b#1
+models	placements: the idle, oldest first	-
+books	placements: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 2 hits 0 misses 2 evicted 2 meshes=0 placed=1 placements=3 share=3.00x straydrops=1
+answers	placements: end	0 left
+answers	long session: area 0	find m00, find m22, find m41, find m43, find m40, find m04, find m52, find m16, find m49, find m51, find m36, find m10, parse m40 here, parse m52 here, parse m00 here, still there m40 yes, still there m52 yes, still there m00 yes, parse m22 here, parse m41 here, still there m22 yes, find m37, still there m41 yes, find m50, parse m43 here, parse m04 here, still there m43 yes, still there m04 yes, waits, parse m37 worker, waited, still there m37 yes, "ModelCache: m37: supermodel m22 closes a cycle -- the link is cut", waits, parse m36 worker, waited, still there m36 yes, find bad6, waits, parse  .. ng m13#1, gone m13#1, going m14#1, gone m14#1, going m16#1, gone m16#1, going m25#1, gone m25#1, going m34#1, gone m34#1, going m40#1, gone m40#1, going m41#1, gone m41#1, "[models] resident=18 held=11 parsed=34 hits=7 misses=15 evicted=13 meshes=18", going m43#1, gone m43#1, going m46#1, gone m46#1 (2623 characters, 3b8881ba)
+models	long session: area 0	16 models, 5049975c; m00#1 refs 0 depth 0; m58#1 refs 0 depth 0
+books	long session: area 0	70584 bytes, 39384 idle, 0 unasked; done 0; memos 0 0 0; models resident 16 (0 MiB, 0 idle) parsed 34 hits 7 misses 15 evicted 15 offers 34 (parsed 28, already cached 6, waited-on 7) unasked 16 absent 3 stillrefused 1 resynced 7 cycles 2 meshes=16
+answers	long session: area 1	find m26, find m36, find m14, find m34, find m17, find m41, find m40, find m48, going m49#1, gone m49#1, going m50#1, gone m50#1, going m52#1, gone m52#1, find bad0, waits, parse m14 worker, parse m17 worker, parse m40 worker, parse bad0 worker, waited, still there m14 yes, still there m17 yes, find m02, still there m40 yes, read again bad0 here no, "ModelCache: bad0: not a model; no second path", parse m41 here, parse m02 here, parse m26 here, still there m41 yes, find m50, still there m02 yes, still there m26 yes, find m10, waits, parse m50 worker, parse m10 worker, waited, still there m50 y .. g m09#1, gone m09#1, going m52#2, gone m52#2, going m08#1, gone m08#1, going m12#1, gone m12#1, going m34#2, gone m34#2, going m02#1, gone m02#1, going m14#2, gone m14#2, going m17#1, gone m17#1, going m26#2, gone m26#2, "[models] resident=16 held=12 parsed=61 hits=14 misses=35 evicted=40 meshes=16" (2548 characters, e4b37071)
+models	long session: area 1	16 models, 8136bbc8; m01#2 refs 0 depth 1 on m10#2; m58#2 refs 0 depth 2 on m49#2
+books	long session: area 1	75696 bytes, 40656 idle, 0 unasked; done 0; memos 0 0 0; models resident 16 (0 MiB, 0 idle) parsed 61 hits 14 misses 35 evicted 40 offers 67 (parsed 50, already cached 17, waited-on 17) unasked 24 absent 5 stillrefused 3 resynced 18 cycles 6 meshes=16
+answers	long session: area 2	find m17, find m25, find m55, find m23, find m34, find m47, find m16, find m37, find m35, parse m17 here, still there m17 yes, find m02, parse m02 here, parse m25 here, still there m02 yes, still there m25 yes, waits, parse m23 worker, waited, still there m23 yes, find m44, waits, parse m44 worker, waited, still there m44 yes, parse m55 here, still there m55 yes, find m28, parse m34 here, still there m34 yes, parse m47 here, parse m16 here, parse m37 here, still there m47 yes, find m32, still there m16 yes, still there m37 yes, find m22, parse m35 here, parse m28 here, still there m35 yes, fin .. g m35#2, gone m35#2, going m02#2, gone m02#2, going m16#2, gone m16#2, going m17#2, gone m17#2, going m22#2, gone m22#2, going m25#3, gone m25#3, going m28#1, gone m28#1, going m32#2, gone m32#2, "[models] resident=21 held=18 parsed=86 hits=22 misses=48 evicted=58 meshes=21", going m37#2, gone m37#2 (1976 characters, 4deab5c6)
+models	long session: area 2	20 models, 621e9d71; m00#2 refs 1 depth 0; m55#1 refs 0 depth 0
+books	long session: area 2	102324 bytes, 37860 idle, 0 unasked; done 0; memos 0 0 0; models resident 20 (0 MiB, 0 idle) parsed 86 hits 22 misses 48 evicted 59 offers 95 (parsed 70, already cached 25, waited-on 23) unasked 34 absent 7 stillrefused 4 resynced 26 cycles 7 meshes=20
+answers	long session: area 3	find m27, find m17, find m15, find m52, find m24, find m09, find m29, parse m17 here, parse m27 here, parse m15 here, still there m17 yes, find m02, still there m27 yes, find m12, still there m15 yes, find m48, parse m02 here, parse m52 here, still there m02 yes, still there m52 yes, find m32, waits, parse m32 worker, waited, still there m32 yes, parse m24 here, still there m24 yes, find m39, waits, parse m39 worker, waited, still there m39 yes, find m36, waits, parse m36 worker, waited, still there m36 yes, find m16, waits, parse m16 worker, waited, still there m16 yes, parse m09 here, still  .. els] resident=28 held=25 parsed=110 hits=35 misses=64 evicted=74 meshes=28", going m24#1, gone m24#1, going m27#2, gone m27#2, going m52#3, gone m52#3, going m33#1, gone m33#1, going m04#2, gone m04#2, going m29#2, gone m29#2, going m44#1, gone m44#1, going m59#1, gone m59#1, going m40#2, gone m40#2 (2128 characters, 23a1f1ed)
+models	long session: area 3	19 models, fd52bb91; m01#2 refs 1 depth 1 on m10#2; m58#3 refs 1 depth 2 on m49#2
+books	long session: area 3	98472 bytes, 34284 idle, 0 unasked; done 0; memos 0 0 0; models resident 19 (0 MiB, 0 idle) parsed 110 hits 35 misses 64 evicted 83 offers 121 (parsed 88, already cached 33, waited-on 27) unasked 44 absent 8 stillrefused 7 resynced 34 cycles 8 meshes=19
+answers	long session: area 4	find m14, find m11, find m23, find m43, find m07, find m16, find m06, find m19, find m21, find m42, find m31, parse m23 here, still there m23 yes, find m44, find m51, waits, parse m44 worker, parse m51 worker, waited, still there m44 yes, still there m51 yes, find m00, waits, parse m00 worker, waited, still there m00 yes, parse m14 here, parse m11 here, still there m14 yes, find m41, still there m11 yes, find bad2, same file bad2 yes, parse m43 here, parse m07 here, parse m16 here, still there m43 yes, find m04, still there m07 yes, find m52, still there m16 yes, parse m06 here, still there m0 .. m52#4, gone m52#4, going m53#2, gone m53#2, "[models] resident=25 held=23 parsed=141 hits=48 misses=78 evicted=108 meshes=25", going m54#2, gone m54#2, going m57#2, gone m57#2, going m05#2, gone m05#2, going m00#3, gone m00#3, going m36#3, gone m36#3, going m49#2, gone m49#2, going m48#3, gone m48#3 (2648 characters, 831ce8e9)
+models	long session: area 4	18 models, fe5d3f27; m01#2 refs 1 depth 1 on m10#2; m56#1 refs 1 depth 0
+books	long session: area 4	93624 bytes, 37356 idle, 0 unasked; done 0; memos 0 0 0; models resident 18 (0 MiB, 0 idle) parsed 141 hits 48 misses 78 evicted 115 offers 156 (parsed 114, already cached 42, waited-on 30) unasked 61 absent 8 stillrefused 12 resynced 43 cycles 8 meshes=18
+answers	long session: area 5	find m52, find m51, find m07, find m21, find m17, find m24, find m16, parse m52 here, still there m52 yes, parse m51 here, parse m07 here, still there m51 yes, find m00, still there m07 yes, parse m00 here, parse m21 here, parse m17 here, still there m00 yes, still there m21 yes, find m30, still there m17 yes, find m02, find m50, waits, parse m50 worker, waited, still there m50 yes, find m53, waits, parse m53 worker, waited, still there m53 yes, find m14, waits, parse m14 worker, waited, still there m14 yes, find m41, waits, parse m41 worker, waited, still there m41 yes, going m12#3, gone m12# .. m19#2, gone m19#2, going m00#4, gone m00#4, going m07#2, gone m07#2, going m21#3, gone m21#3, going m24#2, gone m24#2, going m30#3, gone m30#3, going m33#3, gone m33#3, "[models] resident=21 held=18 parsed=163 hits=58 misses=91 evicted=134 meshes=21", going m51#3, gone m51#3, going m52#5, gone m52#5 (1903 characters, 4120d2bc)
+models	long session: area 5	19 models, bc77d782; m01#2 refs 0 depth 1 on m10#2; m54#3 refs 0 depth 0
+books	long session: area 5	99504 bytes, 40668 idle, 0 unasked; done 0; memos 0 0 0; models resident 19 (0 MiB, 0 idle) parsed 163 hits 58 misses 91 evicted 136 offers 183 (parsed 134, already cached 49, waited-on 34) unasked 70 absent 8 stillrefused 15 resynced 50 cycles 10 meshes=19
+answers	long session: area 6	find m12, find m38, find m39, find m24, find m09, find m22, find m52, parse m09 here, parse m12 here, parse m38 here, still there m09 yes, still there m12 yes, still there m38 yes, find m29, find m42, waits, parse m42 worker, waited, still there m42 yes, find m57, waits, parse m57 worker, waited, still there m57 yes, going m54#3, gone m54#3, parse m39 here, parse m24 here, parse m22 here, still there m39 yes, find m36, still there m24 yes, still there m22 yes, find m37, parse m52 here, parse m29 here, still there m52 yes, still there m29 yes, find m26, parse m36 here, parse m37 here, going m14 .. 05#3, gone m05#3, going m09#4, gone m09#4, going m12#4, gone m12#4, going m22#3, gone m22#3, going m24#3, gone m24#3, going m26#4, gone m26#4, "[models] resident=18 held=12 parsed=185 hits=66 misses=107 evicted=159 meshes=18", going m29#3, gone m29#3, going m36#4, gone m36#4, going m37#3, gone m37#3 (2122 characters, 0458625e)
+models	long session: area 6	15 models, f6f2efcf; m01#3 refs 1 depth 1 on m10#2; m58#4 refs 1 depth 1 on m49#3
+books	long session: area 6	68784 bytes, 38868 idle, 0 unasked; done 0; memos 0 0 0; models resident 15 (0 MiB, 0 idle) parsed 185 hits 66 misses 107 evicted 162 offers 212 (parsed 151, already cached 61, waited-on 39) unasked 82 absent 8 stillrefused 21 resynced 57 cycles 12 meshes=15
+answers	long session: area 7	find m53, find m26, find m05, find m06, find m40, find m56, find m43, find m07, find m28, find m36, parse m05 here, still there m05 yes, find m27, waits, parse m56 worker, parse m28 worker, parse m27 worker, waited, still there m56 yes, still there m28 yes, still there m27 yes, find m12, waits, parse m12 worker, waited, still there m12 yes, find m13, waits, parse m13 worker, waited, still there m13 yes, find m34, waits, parse m34 worker, waited, still there m34 yes, find bad3, same file bad3 yes, going m38#3, gone m38#3, parse m53 here, still there m53 yes, find m14, parse m26 here, parse m06  ..  m07#3, gone m07#3, going m04#5, gone m04#5, "[models] resident=0 held=0 parsed=217 hits=79 misses=131 evicted=197 meshes=12", going m06#5, gone m06#5, going m58#4, gone m58#4, going m29#4, gone m29#4, going m26#5, gone m26#5, going m05#4, gone m05#4, going m35#4, gone m35#4, going m08#3, gone m08#3 (3130 characters, f3421c5d)
+models	long session: area 7	unlisted m49#3 refs 1 depth 0; unlisted m48#4 refs 1 depth 0; unlisted m01#3 refs 1 depth 1 on m10#2; unlisted m38#4 refs 1 depth 0; unlisted m10#2 refs 1 depth 0
+books	long session: area 7	22248 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 217 hits 79 misses 131 evicted 204 offers 248 (parsed 175, already cached 73, waited-on 49) unasked 92 absent 8 stillrefused 27 resynced 72 cycles 16 meshes=5
+answers	long session: area 8	find m27, find m36, find m35, find m52, find m09, find m10, find m39, find m12, find m18, find m21, find m46, parse m09 here, parse m18 here, going m01#3, gone m01#3, going m10#2, gone m10#2, still there m09 yes, find m06, still there m18 yes, parse m06 here, parse m27 here, parse m36 here, going m48#4, gone m48#4, still there m06 yes, find m45, still there m27 yes, still there m36 yes, parse m45 here, parse m35 here, parse m52 here, still there m45 yes, still there m35 yes, find m08, still there m52 yes, find m44, waits, parse m44 worker, waited, still there m44 yes, find bad4, waits, parse b .. 10#3, gone m10#3, going m13#6, gone m13#6, going m18#3, gone m18#3, going m25#6, gone m25#6, going m34#5, gone m34#5, going m35#5, gone m35#5, going m36#6, gone m36#6, going m39#3, gone m39#3, "[models] resident=16 held=11 parsed=255 hits=89 misses=149 evicted=227 meshes=16", going m45#4, gone m45#4 (2840 characters, 46b17e25)
+models	long session: area 8	15 models, 08fe8328; m02#5 refs 1 depth 0; m58#5 refs 0 depth 0
+books	long session: area 8	66768 bytes, 36840 idle, 0 unasked; done 0; memos 0 0 0; models resident 15 (0 MiB, 0 idle) parsed 255 hits 89 misses 149 evicted 228 offers 285 (parsed 204, already cached 81, waited-on 53) unasked 109 absent 12 stillrefused 30 resynced 80 cycles 19 meshes=15
+answers	long session: area 9	find m08, find m32, find m41, find m35, find m40, find m34, find m05, find m36, find m47, parse m32 here, parse m05 here, parse m08 here, still there m32 yes, still there m05 yes, find m38, still there m08 yes, waits, parse m38 worker, parse m47 worker, waited, still there m38 yes, find m29, still there m47 yes, parse m29 here, still there m29 yes, find m26, parse m26 here, parse m41 here, parse m35 here, still there m26 yes, still there m41 yes, still there m35 yes, find m23, waits, parse m23 worker, waited, still there m23 yes, find m44, waits, parse m44 worker, waited, still there m44 yes,  .. 10#4, gone m10#4, going m13#7, gone m13#7, going m26#6, gone m26#6, going m29#5, gone m29#5, going m34#6, gone m34#6, going m35#6, gone m35#6, going m36#7, gone m36#7, "[models] resident=17 held=14 parsed=280 hits=96 misses=162 evicted=249 meshes=17", going m38#5, gone m38#5, going m40#6, gone m40#6 (2095 characters, b9d7d20a)
+models	long session: area 9	15 models, 225188b5; m00#5 refs 1 depth 0; m54#5 refs 1 depth 1 on m21#5
+books	long session: area 9	72924 bytes, 36084 idle, 0 unasked; done 0; memos 0 0 0; models resident 15 (0 MiB, 0 idle) parsed 280 hits 96 misses 162 evicted 251 offers 314 (parsed 221, already cached 93, waited-on 56) unasked 122 absent 14 stillrefused 32 resynced 86 cycles 20 meshes=15
+answers	long session: area 10	find m34, find m36, find m45, find m10, find m35, find m31, find m06, parse m45 here, still there m45 yes, find m18, parse m18 here, parse m34 here, parse m36 here, still there m18 yes, find m09, still there m34 yes, find m01, still there m36 yes, find m27, waits, parse m09 worker, parse m27 worker, waited, still there m09 yes, still there m27 yes, find m12, waits, parse m06 worker, parse m12 worker, waited, still there m06 yes, still there m12 yes, find bad5, waits, parse bad5 worker, waited, read again bad5 here no, parse m10 here, going m41#7, gone m41#7, still there m10 yes, find m13, pars .. 06#7, gone m06#7, going m09#7, gone m09#7, going m10#5, gone m10#5, going m13#8, gone m13#8, going m18#4, gone m18#4, going m31#3, gone m31#3, going m34#7, gone m34#7, going m36#8, gone m36#8, going m40#7, gone m40#7, "[models] resident=10 held=9 parsed=311 hits=105 misses=181 evicted=286 meshes=10" (2761 characters, 424960c9)
+models	long session: area 10	m04#6 refs 0 depth 0; m08#6 refs 0 depth 0; m20#3 refs 0 depth 0; m26#7 refs 1 depth 0; m29#6 refs 0 depth 1 on m26#7; m37#6 refs 0 depth 0; m41#8 refs 0 depth 2 on m50#6; m45#5 refs 0 depth 0; m50#6 refs 1 depth 1 on m53#6; m53#6 refs 2 depth 0
+books	long session: area 10	51660 bytes, 36060 idle, 0 unasked; done 0; memos 0 0 0; models resident 10 (0 MiB, 0 idle) parsed 311 hits 105 misses 181 evicted 286 offers 351 (parsed 246, already cached 105, waited-on 66) unasked 133 absent 15 stillrefused 33 resynced 98 cycles 24 meshes=10
+answers	long session: area 11	find m01, find m46, find m13, find m55, find m23, find m35, find m30, find m12, find m16, parse m13 here, parse m35 here, still there m13 yes, find m34, still there m35 yes, parse m30 here, parse m34 here, still there m30 yes, find m33, still there m34 yes, parse m33 here, parse m01 here, still there m33 yes, find m54, still there m01 yes, find m10, find m39, waits, parse m54 worker, parse m10 worker, parse m39 worker, waited, still there m54 yes, find m21, still there m10 yes, still there m39 yes, find m36, waits, parse m21 worker, parse m36 worker, waited, still there m21 yes, still there m3 .. 3#9, gone m13#9, going m23#4, gone m23#4, going m25#7, gone m25#7, going m28#3, gone m28#3, going m34#8, gone m34#8, going m35#8, gone m35#8, going m44#5, gone m44#5, "[models] resident=19 held=15 parsed=337 hits=117 misses=190 evicted=303 meshes=19", going m46#5, gone m46#5, going m49#5, gone m49#5 (1967 characters, 62f44aa6)
+models	long session: area 11	17 models, eb834749; m04#6 refs 1 depth 0; m58#6 refs 0 depth 0
+books	long session: area 11	85692 bytes, 40932 idle, 0 unasked; done 0; memos 0 0 0; models resident 17 (0 MiB, 0 idle) parsed 337 hits 117 misses 190 evicted 305 offers 384 (parsed 269, already cached 115, waited-on 68) unasked 148 absent 15 stillrefused 35 resynced 106 cycles 26 meshes=17
+answers	long session: area 12	find m42, find m07, find m05, find m24, find m41, find m12, find m22, find m32, parse m07 here, parse m41 here, parse m42 here, still there m07 yes, find m52, still there m41 yes, still there m42 yes, find m57, find m06, waits, parse m52 worker, parse m06 worker, waited, still there m52 yes, still there m06 yes, parse m05 here, still there m05 yes, find m38, find bad1, waits, parse bad1 worker, waited, read again bad1 here no, parse m24 here, still there m24 yes, find bad2, same file bad2 yes, parse m12 here, still there m12 yes, parse m22 here, still there m22 yes, find m37, parse m32 here, p .. 8#6, gone m58#6, going m22#7, gone m22#7, going m06#9, gone m06#9, going m05#7, gone m05#7, going m07#4, gone m07#4, going m12#9, gone m12#9, going m24#4, gone m24#4, going m32#6, gone m32#6, "[models] resident=21 held=17 parsed=358 hits=131 misses=202 evicted=321 meshes=21", going m41#9, gone m41#9 (1763 characters, 301b0ab8)
+models	long session: area 12	20 models, 30cc289e; m04#6 refs 1 depth 0; m57#5 refs 0 depth 0
+books	long session: area 12	93096 bytes, 36576 idle, 0 unasked; done 0; memos 0 0 0; models resident 20 (0 MiB, 0 idle) parsed 358 hits 131 misses 202 evicted 322 offers 411 (parsed 285, already cached 126, waited-on 70) unasked 156 absent 16 stillrefused 39 resynced 115 cycles 29 meshes=20
+answers	long session: area 13	find m32, find m36, find m17, find m22, find m19, find m14, find m39, parse m22 here, still there m22 yes, find bad6, same file bad6 yes, parse m32 here, parse m36 here, still there m32 yes, still there m36 yes, parse m17 here, still there m17 yes, find m02, parse m19 here, still there m19 yes, parse m14 here, parse m39 here, still there m14 yes, find m41, still there m39 yes, parse m02 here, parse m41 here, still there m02 yes, still there m41 yes, find m50, find bad4, same file bad4 yes, parse m50 here, still there m50 yes, find bad1, same file bad1 yes, find m01, waits, parse m01 worker, wa ..  gone m02#6, going m14#8, gone m14#8, going m17#6, gone m17#6, going m19#5, gone m19#5, going m22#8, gone m22#8, going m32#7, gone m32#7, "[models] resident=22 held=19 parsed=377 hits=138 misses=218 evicted=338 meshes=23", going m36#10, gone m36#10, going m39#5, gone m39#5, going m41#10, gone m41#10 (1825 characters, dd3533ef)
+models	long session: area 13	20 models, 0b21eded; m00#6 refs 0 depth 0; unlisted m01#8 refs 1 depth 0
+books	long session: area 13	95124 bytes, 33252 idle, 0 unasked; done 0; memos 0 0 0; models resident 19 (0 MiB, 0 idle) parsed 377 hits 138 misses 218 evicted 341 offers 437 (parsed 300, already cached 137, waited-on 75) unasked 165 absent 16 stillrefused 46 resynced 121 cycles 30 meshes=20
+answers	long session: area 14	find m59, find m54, find m56, find m02, find m44, find m21, find m07, find m52, find m19, parse m54 here, parse m56 here, still there m54 yes, still there m56 yes, find bad4, same file bad4 yes, parse m21 here, parse m59 here, still there m21 yes, find m30, still there m59 yes, waits, parse m30 worker, parse m02 worker, waited, still there m30 yes, find m33, still there m02 yes, find m17, waits, parse m33 worker, parse m17 worker, waited, still there m33 yes, still there m17 yes, parse m44 here, still there m44 yes, parse m07 here, parse m52 here, still there m07 yes, still there m52 yes, parse m19 here, still there m19 yes, find m16, parse m16 here, still there m16 yes, find bad1, same file bad1 yes, find bad3, same file bad3 yes, find m10, waits, parse m10 worker, waited, still there m10 yes, find m39, waits, parse m39 worker, waited, still there m39 yes, find m36, waits, parse m36 worker, waited, still there m36 yes, going m40#8, gone m40#8, going m55#3, gone m55#3, going m00#6, gone m00#6, going m43#6, gone m43#6, going m17#7, gone m17#7, going m50#7, gone m50#7, going m10#8, gone m10#8, going m59#2, gone m59#2, going m07#5, gone m07#5, going m16#9, gone m16#9, going m19#6, gone m19#6, going m21#7, gone m21#7, going m30#9, gone m30#9, "[models] resident=22 held=19 parsed=393 hits=148 misses=226 evicted=354 meshes=23", going m33#7, gone m33#7, going m44#6, gone m44#6, going m54#7, gone m54#7
+models	long session: area 14	20 models, 5ea37ba5; m02#7 refs 1 depth 0; unlisted m01#8 refs 1 depth 0
+books	long session: area 14	92052 bytes, 38868 idle, 0 unasked; done 0; memos 0 0 0; models resident 19 (0 MiB, 0 idle) parsed 393 hits 148 misses 226 evicted 357 offers 460 (parsed 316, already cached 144, waited-on 78) unasked 173 absent 16 stillrefused 49 resynced 125 cycles 31 meshes=20
+answers	long session: area 15	find m44, find m58, find m54, find m33, find m21, find m23, find m15, find m17, find m01, parse m01 here, still there m01 yes, find m10, parse m10 here, parse m44 here, parse m58 here, still there m10 yes, still there m44 yes, still there m58 yes, find m49, parse m54 here, parse m33 here, parse m21 here, still there m54 yes, still there m33 yes, still there m21 yes, find m30, parse m23 here, parse m15 here, still there m23 yes, still there m15 yes, find m48, find m47, waits, parse m47 worker, waited, still there m47 yes, find m32, waits, parse m32 worker, waited, still there m32 yes, going m28 .. 11, gone m41#11, going m08#7, gone m08#7, going m02#7, gone m02#7, going m01#9, gone m01#9, "[models] resident=0 held=0 parsed=414 hits=159 misses=237 evicted=388 meshes=10", going m10#9, gone m10#9, going m13#11, gone m13#11, going m34#9, gone m34#9, going m01#8, gone m01#8, going m50#8, gone m50#8 (2207 characters, 0bc40ae8)
+models	long session: area 15	unlisted m18#5 refs 1 depth 1 on m09#8; unlisted m47#4 refs 1 depth 1 on m32#8; unlisted m12#10 refs 1 depth 0; unlisted m09#8 refs 2 depth 0; unlisted m32#8 refs 1 depth 0
+books	long session: area 15	29424 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 414 hits 159 misses 237 evicted 393 offers 489 (parsed 334, already cached 155, waited-on 82) unasked 181 absent 16 stillrefused 52 resynced 134 cycles 33 meshes=5
+answers	long session: area 16	find m04, find m48, find m18, find m03, find m13, find m23, find m45, find m05, find m46, find m50, find m21, find m15, parse m48 here, still there m48 yes, find bad5, waits, parse m13 worker, parse m05 worker, parse m15 worker, parse bad5 worker, waited, still there m13 yes, find m34, still there m05 yes, find m38, still there m15 yes, read again bad5 here no, parse m34 here, parse m38 here, parse m04 here, going m18#5, gone m18#5, still there m34 yes, find m01, still there m38 yes, find m29, still there m04 yes, find m11, waits, parse m01 worker, parse m29 worker, parse m11 worker, waited, s .. ne m10#10, going m13#12, gone m13#12, going m15#5, gone m15#5, going m21#9, gone m21#9, going m23#6, gone m23#6, going m24#5, gone m24#5, going m30#11, gone m30#11, going m33#9, gone m33#9, going m34#10, gone m34#10, "[models] resident=19 held=16 parsed=455 hits=180 misses=250 evicted=417 meshes=19" (2875 characters, b434f3be)
+models	long session: area 16	19 models, ff82d032; m06#10 refs 0 depth 2 on m45#6; m54#9 refs 0 depth 0
+books	long session: area 16	96420 bytes, 37860 idle, 0 unasked; done 0; memos 0 0 0; models resident 19 (0 MiB, 0 idle) parsed 455 hits 180 misses 250 evicted 417 offers 533 (parsed 368, already cached 165, waited-on 88) unasked 196 absent 19 stillrefused 52 resynced 149 cycles 39 meshes=19
+answers	long session: area 17	find m15, find m57, find m13, find m19, find m07, find m56, find m33, find m53, parse m57 here, parse m15 here, parse m13 here, still there m57 yes, still there m15 yes, still there m13 yes, find m34, find bad4, waits, parse bad4 worker, waited, read again bad4 here no, parse m19 here, parse m07 here, parse m56 here, still there m19 yes, find m16, still there m07 yes, find m52, still there m56 yes, find bad3, waits, parse bad3 worker, waited, read again bad3 here no, parse m33 here, still there m33 yes, find m39, waits, parse m39 worker, waited, still there m39 yes, find m36, waits, parse m36  .. ne m16#10, going m19#7, gone m19#7, going m53#9, gone m53#9, "[models] resident=28 held=26 parsed=481 hits=199 misses=265 evicted=430 meshes=28", going m56#5, gone m56#5, going m57#7, gone m57#7, going m41#12, gone m41#12, going m29#8, gone m29#8, going m13#13, gone m13#13, going m36#12, gone m36#12 (2101 characters, d6e7d78e)
+models	long session: area 17	22 models, 8622b20e; m01#11 refs 1 depth 0; m54#9 refs 0 depth 2 on m21#10
+books	long session: area 17	107940 bytes, 38880 idle, 0 unasked; done 0; memos 0 0 0; models resident 22 (0 MiB, 0 idle) parsed 481 hits 199 misses 265 evicted 436 offers 562 (parsed 384, already cached 178, waited-on 90) unasked 202 absent 23 stillrefused 54 resynced 160 cycles 42 meshes=22
+answers	long session: area 18	find m43, find m08, find m14, find m15, find m38, find m41, find m57, parse m08 here, parse m41 here, parse m43 here, still there m08 yes, still there m41 yes, still there m43 yes, find m04, parse m14 here, parse m15 here, still there m14 yes, still there m15 yes, find m48, find m53, waits, parse m53 worker, waited, still there m53 yes, parse m38 here, still there m38 yes, find m29, find m51, waits, parse m51 worker, waited, still there m51 yes, find m00, waits, parse m00 worker, waited, still there m00 yes, find bad7, same file bad7 yes, parse m57 here, parse m04 here, still there m57 yes, st .. dent=30 held=26 parsed=499 hits=211 misses=277 evicted=445 meshes=31", going m15#7, gone m15#7, going m38#9, gone m38#9, going m48#7, gone m48#7, going m57#8, gone m57#8, going m25#9, gone m25#9, going m06#10, gone m06#10, going m52#10, gone m52#10, going m01#11, gone m01#11, going m27#7, gone m27#7 (1649 characters, 0a70e420)
+models	long session: area 18	22 models, d9d450f6; m00#8 refs 1 depth 0; unlisted m11#3 refs 1 depth 1 on m20#4
+books	long session: area 18	105888 bytes, 40932 idle, 0 unasked; done 0; memos 0 0 0; models resident 21 (0 MiB, 0 idle) parsed 499 hits 211 misses 277 evicted 454 offers 585 (parsed 398, already cached 187, waited-on 93) unasked 207 absent 23 stillrefused 58 resynced 168 cycles 42 meshes=22
+answers	long session: area 19	find m01, find m56, find m09, find m11, find m08, find m05, find m22, parse m56 here, parse m09 here, still there m56 yes, still there m09 yes, find m06, parse m11 here, still there m11 yes, parse m08 here, still there m08 yes, parse m22 here, parse m06 here, still there m22 yes, find m37, still there m06 yes, going m11#3, gone m11#3, going m43#7, gone m43#7, going m29#9, gone m29#9, going m54#9, gone m54#9, parse m37 here, parse m01 here, still there m37 yes, still there m01 yes, find m10, parse m05 here, parse m10 here, still there m05 yes, find m38, still there m10 yes, find m13, find m35,  .. 8#9, going m12#11, gone m12#11, going m17#10, gone m17#10, going m05#9, gone m05#9, "[models] resident=26 held=18 parsed=523 hits=226 misses=289 evicted=474 meshes=26", going m06#11, gone m06#11, going m09#11, gone m09#11, going m11#4, gone m11#4, going m22#10, gone m22#10, going m29#10, gone m29#10 (2090 characters, bf125cc1)
+models	long session: area 19	21 models, f0e868bc; m00#8 refs 1 depth 0; m56#7 refs 0 depth 0
+books	long session: area 19	85668 bytes, 39396 idle, 0 unasked; done 0; memos 0 0 0; models resident 21 (0 MiB, 0 idle) parsed 523 hits 226 misses 289 evicted 479 offers 617 (parsed 416, already cached 201, waited-on 97) unasked 216 absent 23 stillrefused 60 resynced 177 cycles 45 meshes=21
+answers	long session: area 20	find m04, find m28, find m44, find m43, find m15, find m03, find m23, find m11, find m32, parse m28 here, parse m43 here, parse m23 here, still there m28 yes, still there m43 yes, still there m23 yes, parse m32 here, parse m04 here, still there m32 yes, still there m04 yes, find bad5, same file bad5 yes, parse m44 here, parse m15 here, still there m44 yes, still there m15 yes, find m48, parse m03 here, still there m03 yes, find m22, waits, parse m22 worker, waited, still there m22 yes, parse m11 here, parse m48 here, still there m11 yes, find m20, still there m48 yes, find m57, waits, parse m5 .. 3, gone m03#3, going m04#9, gone m04#9, going m11#5, gone m11#5, going m15#8, gone m15#8, going m20#5, gone m20#5, "[models] resident=26 held=22 parsed=546 hits=240 misses=304 evicted=496 meshes=26", going m28#5, gone m28#5, going m32#10, gone m32#10, going m43#8, gone m43#8, going m48#8, gone m48#8 (2006 characters, 82c8883d)
+models	long session: area 20	22 models, 9b789d7e; m00#8 refs 0 depth 0; m50#9 refs 0 depth 0
+books	long session: area 20	103860 bytes, 34788 idle, 0 unasked; done 0; memos 0 0 0; models resident 22 (0 MiB, 0 idle) parsed 546 hits 240 misses 304 evicted 500 offers 643 (parsed 434, already cached 209, waited-on 101) unasked 225 absent 24 stillrefused 63 resynced 187 cycles 47 meshes=22
+answers	long session: area 21	find m49, find m56, find m34, find m07, find m55, find m27, find m35, find m04, parse m49 here, still there m49 yes, parse m56 here, parse m27 here, parse m35 here, still there m56 yes, still there m27 yes, find m12, still there m35 yes, find m52, waits, parse m12 worker, parse m52 worker, waited, still there m12 yes, still there m52 yes, parse m34 here, parse m07 here, still there m34 yes, still there m07 yes, parse m55 here, still there m55 yes, find m28, parse m04 here, parse m28 here, still there m04 yes, still there m28 yes, find m57, waits, parse m57 worker, waited, still there m57 yes,  .. m37#10, going m52#12, gone m52#12, going m57#11, gone m57#11, going m04#10, gone m04#10, going m07#7, gone m07#7, going m12#12, gone m12#12, going m27#8, gone m27#8, going m28#6, gone m28#6, going m34#13, gone m34#13, "[models] resident=10 held=6 parsed=565 hits=245 misses=316 evicted=531 meshes=10" (2038 characters, eeab8e01)
+models	long session: area 21	m13#14 refs 0 depth 0; m14#12 refs 1 depth 0; m18#6 refs 1 depth 0; m35#11 refs 0 depth 0; m42#6 refs 0 depth 0; m45#6 refs 0 depth 1 on m18#6; m49#10 refs 0 depth 0; m53#11 refs 0 depth 1 on m14#12; m55#4 refs 0 depth 0; m56#8 refs 0 depth 0
+books	long session: area 21	41424 bytes, 33756 idle, 0 unasked; done 0; memos 0 0 0; models resident 10 (0 MiB, 0 idle) parsed 565 hits 245 misses 316 evicted 531 offers 669 (parsed 450, already cached 219, waited-on 105) unasked 235 absent 24 stillrefused 66 resynced 193 cycles 49 meshes=10
+answers	long session: area 22	find m41, find m36, find m08, find m57, find m52, find m50, find m37, parse m36 here, parse m50 here, still there m36 yes, still there m50 yes, parse m41 here, parse m08 here, parse m57 here, still there m41 yes, still there m08 yes, still there m57 yes, find m17, waits, parse m17 worker, waited, still there m17 yes, find m02, waits, parse m02 worker, waited, still there m02 yes, parse m52 here, parse m37 here, still there m52 yes, still there m37 yes, find m22, parse m22 here, still there m22 yes, find m11, waits, parse m11 worker, waited, still there m11 yes, find m20, waits, parse m20 worker, waited, still there m20 yes, find bad3, same file bad3 yes, find m12, waits, parse m12 worker, waited, still there m12 yes, going m35#11, gone m35#11, going m49#10, gone m49#10, find m09, waits, parse m09 worker, waited, still there m09 yes, find m06, waits, parse m06 worker, waited, still there m06 yes, find m16, waits, parse m16 worker, waited, still there m16 yes, going m55#4, gone m55#4, find bad7, same file bad7 yes, find m51, waits, parse m51 worker, waited, still there m51 yes, find m00, waits, parse m00 worker, waited, still there m00 yes, find bad7, same file bad7 yes, going m56#8, gone m56#8, going m13#14, gone m13#14, going m53#11, gone m53#11, going m02#10, gone m02#10, going m12#13, gone m12#13, going m11#6, gone m11#6, going m57#12, gone m57#12, going m08#10, gone m08#10, going m22#13, gone m22#13, "[models] resident=16 held=11 parsed=583 hits=250 misses=329 evicted=543 meshes=16"
+models	long session: area 22	16 models, 0fa29e9c; m00#9 refs 1 depth 0; m52#13 refs 0 depth 0
+books	long session: area 22	70596 bytes, 38616 idle, 0 unasked; done 0; memos 0 0 0; models resident 16 (0 MiB, 0 idle) parsed 583 hits 250 misses 329 evicted 543 offers 692 (parsed 465, already cached 227, waited-on 109) unasked 242 absent 24 stillrefused 69 resynced 199 cycles 50 meshes=16
+answers	long session: area 23	find m07, find m58, find m59, find m04, find m01, find m47, find m05, parse m07 here, going m36#14, gone m36#14, still there m07 yes, parse m58 here, parse m59 here, still there m58 yes, find m49, still there m59 yes, find m56, find m54, waits, parse m54 worker, waited, still there m54 yes, find m21, waits, parse m21 worker, waited, still there m21 yes, find m30, waits, parse m30 worker, waited, still there m30 yes, find m33, waits, parse m33 worker, waited, still there m33 yes, going m37#11, gone m37#11, parse m04 here, parse m01 here, parse m47 here, still there m04 yes, still there m01 yes, .. one m09#13, going m07#8, gone m07#8, going m06#13, gone m06#13, going m45#6, gone m45#6, going m18#6, gone m18#6, going m05#11, gone m05#11, going m04#11, gone m04#11, going m01#13, gone m01#13, going m00#9, gone m00#9, "[models] resident=0 held=0 parsed=611 hits=259 misses=341 evicted=582 meshes=5" (2655 characters, 5cd0628d)
+models	long session: area 23	unlisted m16#12 refs 1 depth 0; unlisted m54#10 refs 1 depth 0; unlisted m48#9 refs 1 depth 0; unlisted m15#9 refs 1 depth 1 on m48#9; unlisted m22#14 refs 1 depth 0
+books	long session: area 23	24300 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 611 hits 259 misses 341 evicted 582 offers 727 (parsed 491, already cached 236, waited-on 115) unasked 255 absent 24 stillrefused 71 resynced 208 cycles 53 meshes=5
+answers	long session: all let go	going m16#12, gone m16#12, going m54#10, gone m54#10, going m15#9, gone m15#9, going m48#9, gone m48#9, going m22#14, gone m22#14
+models	long session: all let go	-
+books	long session: all let go	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 611 hits 259 misses 341 evicted 587 offers 727 (parsed 491, already cached 236, waited-on 115) unasked 255 absent 24 stillrefused 71 resynced 208 cycles 53 meshes=0
+answers	long session: the idle, oldest first	-
+models	long session: the idle, oldest first	-
+books	long session: the idle, oldest first	0 bytes, 0 idle, 0 unasked; done 0; memos 0 0 0; models resident 0 (0 MiB, 0 idle) parsed 611 hits 259 misses 341 evicted 587 offers 727 (parsed 491, already cached 236, waited-on 115) unasked 255 absent 24 stillrefused 71 resynced 208 cycles 53 meshes=0
+answers	long session: end	0 left

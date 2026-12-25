@@ -98,7 +98,7 @@ internal static class MdlNodes
         /// <summary>The first child of node <paramref name="parent"/> with this name, or -1.</summary>
         public int First(int parent, string name)
         {
-            int[] kids = nodes[parent].Children;
+            ReadOnlySpan<int> kids = nodes[parent].Children;
             if (kids.Length <= Few)
             {
                 foreach (int k in kids)

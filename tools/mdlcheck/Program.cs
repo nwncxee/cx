@@ -40,6 +40,14 @@ internal static class Program
     private static int _limit = int.MaxValue;
     private static string? _only;
 
+    /// <summary>Parses one file, once the memory of the models nobody reads any more is given back: what the client does at the
+    /// start of a frame. Who reads the arrays of one while other threads parse says <see cref="GC.KeepAlive"/> behind it.</summary>
+    internal static ModelDef? Parse(ReadOnlySpan<byte> file, string name, out string? error)
+    {
+        CX.Framework.KeptBlock.FrameEdge(quiet: true);
+        return MdlParser.Parse(file, name, out error);
+    }
+
     private static int Main(string[] args)
     {
         var modes = new List<string>();
@@ -85,12 +93,12 @@ internal static class Program
         if (!Directory.Exists(Ascii)) return Fail("no content corpus: set CONTENT_MODELS or pass --ascii <dir>");
         foreach (string f in Directory.EnumerateFiles(Ascii, "*.mdl").Where(p => Path.GetFileName(p).Contains(_only, StringComparison.OrdinalIgnoreCase)))
         {
-            ModelDef? m = MdlParser.Parse(File.ReadAllBytes(f), Path.GetFileNameWithoutExtension(f), out string? err);
+            ModelDef? m = Parse(File.ReadAllBytes(f), Path.GetFileNameWithoutExtension(f), out string? err);
             if (m == null) { Console.WriteLine($"{f}: {err}"); continue; }
             Console.WriteLine($"== {m.Name} super='{m.SuperName}' ascii={m.FromAscii} nodes={m.Nodes.Length} bounds={m.BMin}..{m.BMax} r={m.Radius} animscale={m.AnimScale} refusals={m.Refusals}");
             foreach (NodeDef n in m.Nodes)
             {
-                string ctl = string.Join(",", n.Controllers.Select(c => $"{c.Type}/{c.Columns}{(c.Bezier ? "b" : "")}x{c.Times?.Length ?? 0}"));
+                string ctl = string.Join(",", n.Controllers.Select(c => $"{c.Type}/{c.Columns}{(c.Bezier ? "b" : "")}x{c.Times.Length}"));
                 MeshDef? me = n.Mesh;
                 string mesh = me == null ? "" : $" mesh v={me.Positions.Length} box={me.BMin}..{me.BMax} tex0='{(me.Textures.Length > 0 ? me.Textures[0] : "")}'";
                 Console.WriteLine($"  [{n.Index}] {n.Name} {n.Kind} parent={n.Parent} pos={n.Position} rot={n.Orientation} s={n.Scale} ctl=[{ctl}]{mesh}");
@@ -99,7 +107,7 @@ internal static class Program
             {
                 Console.WriteLine($"  anim '{a.Name}' len={a.Length} root='{a.AnimRoot}' nodes={a.Nodes.Length}");
                 foreach (AnimNode an in a.Nodes)
-                    Console.WriteLine($"    {an.Name} parent={an.Parent} " + string.Join(" ", an.Controllers.Select(c => $"{c.Type}/{c.Columns}x{c.Times.Length}[{string.Join(",", c.Values.Take(Math.Min(c.Values.Length, 4)).Select(v => v.ToString("0.###")))}]")));
+                    Console.WriteLine($"    {an.Name} parent={an.Parent} " + string.Join(" ", an.Controllers.Select(c => $"{c.Type}/{c.Columns}x{c.Times.Length}[{string.Join(",", c.Values.ToArray().Take(4).Select(v => v.ToString("0.###")))}]")));
             }
         }
         return 0;
@@ -116,7 +124,7 @@ internal static class Program
         {
             if (_only != null && !Path.GetFileName(f).Contains(_only, StringComparison.OrdinalIgnoreCase)) continue;
             ModelDef? m;
-            try { m = MdlParser.Parse(File.ReadAllBytes(f), Path.GetFileNameWithoutExtension(f), out _); } catch { continue; }
+            try { m = Parse(File.ReadAllBytes(f), Path.GetFileNameWithoutExtension(f), out _); } catch { continue; }
             if (m == null) continue;
             models++;
             bool bez = false; float worst = 0f; string worstAt = "";
@@ -160,7 +168,7 @@ internal static class Program
         Head? h = Header(file, "pnl_chat_prompt");
         Want(h != null, "the header did not validate");
         if (h == null) { Console.WriteLine("golden: FAIL"); return 1; }
-        ModelDef? m = MdlParser.Parse(file.AsSpan(CxHeaderBytes, h.Value.Payload), "pnl_chat_prompt", out string? err);
+        ModelDef? m = Parse(file.AsSpan(CxHeaderBytes, h.Value.Payload), "pnl_chat_prompt", out string? err);
         Want(m != null, $"did not parse ({err})");
         if (m == null) { Console.WriteLine("golden: FAIL"); return 1; }
         Want(m.Refusals == 0, $"{m.Refusals} refusal(s): {m.RefusalNote}");
@@ -229,7 +237,7 @@ internal static class Program
                 long t0 = sw.ElapsedMilliseconds;
                 try
                 {
-                    if (MdlParser.Parse(m, "fuzz", out _) != null) parsed++; else refused++;
+                    if (Parse(m, "fuzz", out _) != null) parsed++; else refused++;
                 }
                 catch (Exception e)
                 {
@@ -344,14 +352,14 @@ internal static class Program
         foreach (string n in names)
         {
             byte[]? d = kb.Read(n, MdlResType);
-            ModelDef? m = d == null ? null : MdlParser.Parse(d, n, out _);
+            ModelDef? m = d == null ? null : Parse(d, n, out _);
             if (m == null) { notATile++; continue; }
             bool aabb = false;
             foreach (NodeDef nd in m.Nodes) aabb |= nd.Kind == NodeKind.Aabb;
             if (aabb) { model++; continue; }
             byte[]? w = kb.Read(n, WokResType);
             if (w == null) { noWok++; if (_verbose > 0) Console.WriteLine($"  {n}: no aabb and NO .wok"); continue; }
-            ModelDef? wm = MdlParser.Parse(w, n, out string? err);
+            ModelDef? wm = Parse(w, n, out string? err);
             if (wm == null) { badWok++; Console.WriteLine($"  {n}: .wok refused -- {err}"); continue; }
             bool wokAabb = false;
             foreach (NodeDef nd in wm.Nodes) wokAabb |= nd.Kind == NodeKind.Aabb && nd.Aabb != null && nd.Aabb.Tree.Length > 0;
@@ -388,7 +396,7 @@ internal static class Program
         object gate = new();
         Parallel.ForEach(blobs, b =>
         {
-            ModelDef? m = MdlParser.Parse(b.Data, b.Name, out string? err);
+            ModelDef? m = Parse(b.Data, b.Name, out string? err);
             lock (gate)
             {
                 bytes += b.Data.Length;
@@ -401,7 +409,7 @@ internal static class Program
                     if (aabb) withAabb++; else if (m.Nodes.Length == 0) empty++;
                     // -v -v on a narrowed sweep is the off-device answer to "what does this model actually
                     // ask the atlas for": the source form and, per mesh node, its texture and UV rectangle.
-                    if (_verbose > 1) DumpNodes(m);
+                    if (_verbose > 1) { DumpNodes(m); GC.KeepAlive(m); }
                 }
             }
         });
@@ -434,7 +442,7 @@ internal static class Program
             byte[] d;
             try { d = File.ReadAllBytes(f); } catch { return; }
             string name = Path.GetFileNameWithoutExtension(f).ToLowerInvariant();
-            ModelDef? m = MdlParser.Parse(d, name, out string? err);
+            ModelDef? m = Parse(d, name, out string? err);
             lock (gate)
             {
                 bytes += d.Length;

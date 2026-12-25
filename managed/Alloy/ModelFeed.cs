@@ -61,6 +61,7 @@ internal static unsafe partial class ModelFeed
         // The cache takes the log FIRST and unconditionally: a session where the feed cannot attach is exactly
         // the session whose refusals have to be readable, and the cache's own log would be null below.
         ModelCache.Attach(log);
+        FrameRegistry.Global.Register(FramePhase.Start, 21, ModelCache.FrameEdge, "ModelCache.frameEdge", log);
         if (!ResLocate.Attach(out string? why))
         {
             log.Always($"ModelFeed: stood down -- {why}; the model cache has no source this session, and every "

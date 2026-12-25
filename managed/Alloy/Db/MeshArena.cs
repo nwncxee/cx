@@ -140,7 +140,7 @@ public static unsafe partial class MeshArena
     private static int Load(MeshDef mesh, SkinDef? skin, ulong? unique, ulong* hashes = null)
     {
         if (!_side.PlacerLoaded) _side.PlacerLoaded = VulkanToolchain.Load(VulkanToolchain.VmaLibrary);
-        Vector2[][] uv = mesh.Uv;
+        Kept<Vector2>[] uv = mesh.Uv;
         fixed (Vector3* pos = mesh.Positions, nrm = mesh.Normals)
         fixed (Vector4* tan = mesh.Tangents, weights = skin?.Weights)
         fixed (Vector2* uv0 = uv[0], uv1 = uv[1], uv2 = uv[2], uv3 = uv[3])

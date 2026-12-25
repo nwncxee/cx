@@ -13,8 +13,8 @@ public static partial class ModelCache
     /// <summary>Placements per distinct mesh. Reference identity: two meshes with the same vertices are still
     /// two meshes unless the parse handed back the same object, which is exactly what the share measures.</summary>
     private static readonly Dictionary<MeshDef, int> _placements = new(ReferenceEqualityComparer.Instance);
-    /// <summary>Resident models per distinct mesh: maintained by <see cref="InsertModel"/> and
-    /// <see cref="Evict"/>, so the count is a <c>Count</c> and not a walk.</summary>
+    /// <summary>Resident models per distinct mesh: maintained as a model is filed and by
+    /// <see cref="Left"/>, so the count is a <c>Count</c> and not a walk.</summary>
     private static readonly Dictionary<MeshDef, int> _residentMeshes = new(ReferenceEqualityComparer.Instance);
     private static long _placed;
 
@@ -74,6 +74,7 @@ public static partial class ModelCache
             double share = meshes == 0 ? 0 : (double)_placed / meshes;
             s += $" placed={meshes} placements={_placed} share={share.ToString("F2", CultureInfo.InvariantCulture)}x";
         }
+        if (GoneInRows != 0) s += $" goneinrows={GoneInRows}";
         if (_strayDrops != 0) s += $" straydrops={_strayDrops}";
         if (_flatBinds != 0) s += $" flatbind={_flatBinds}";
         if (_partialBinds != 0) s += $" partialbind={_partialBinds}";

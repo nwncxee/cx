@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using CX.Alloy.Mdl;
 using CX.Framework;
 
@@ -29,6 +30,7 @@ internal static partial class MeshBvhWorkerApprovedExamples
         QueueFullTurnsAway(check);
         FaultFilesNothing(check);
         WalkAnswersNormal(check);
+        ReplacedArraysStay(check);
 
         if (check.Ok) log.Info("MeshBvhWorkerFound.SelfCheck: passed");
         return check.Ok;
@@ -234,6 +236,50 @@ internal static partial class MeshBvhWorkerApprovedExamples
                          $"F8 the walk hit face {face} after testing {tested} of {SideFaces} faces, with normal {n}, not +z");
         }
         finally { MeshBvh.ReleaseWorker(); Settle(); Tear(a); }
+    }
+
+    // Given the worker in the call that reads a mesh's faces and positions, which lie in a block of the parser's each
+    // When the mesh gets other ones, the collector runs and the game lets go of what nobody holds
+    // Then both blocks stay until the call is over, and go after it
+    /// <summary>What the worker reads stays though the mesh no longer has it.</summary>
+    private static void ReplacedArraysStay(Checker check)
+    {
+        Area a = NewArea();
+        KeptBlock.SettleForCheck();
+        long before = RustHost.MdlBlocksLive;
+        var mesh = new MeshDef();
+        Lend(mesh);
+        Model(a, "replaced", mesh);
+        try
+        {
+            KeptBlock.SettleForCheck();
+            check.Expect(RustHost.MdlBlocksLive == before + 2, $"F9 the faces and the positions hold a block each, {RustHost.MdlBlocksLive - before} are out");
+            long faults0 = MeshBvh.Faults;
+            MeshBvh.HoldWorker();
+            MeshBvh.Prewarm(mesh);
+            check.Expect(Parked(mesh), "F9 the held worker parks on the mesh");
+            (mesh.Faces, mesh.Positions) = (Kept<FaceDef>.Empty, Kept<Vector3>.Empty);
+            KeptBlock.SettleForCheck();
+            check.Expect(RustHost.MdlBlocksLive == before + 2, $"F9 {RustHost.MdlBlocksLive - before} of the 2 blocks the worker reads are left");
+            MeshBvh.ReleaseWorker();
+            check.Expect(Settle() && MeshBvh.Filed(mesh) && MeshBvh.Faults == faults0, "F9 the tree is built of what the mesh had");
+            KeptBlock.SettleForCheck();
+            check.Expect(RustHost.MdlBlocksLive == before, $"F9 {RustHost.MdlBlocksLive - before} blocks stay behind the build");
+        }
+        finally { MeshBvh.ReleaseWorker(); Settle(); Tear(a); }
+    }
+
+    /// <summary>Gives <paramref name="mesh"/> the faces of one parsed model and the positions of another.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Lend(MeshDef mesh)
+    {
+        (mesh.Faces, mesh.Positions) = (Parsed().Faces, Parsed().Positions);
+
+        static MeshDef Parsed()
+        {
+            byte[] file = [.. "beginmodelgeom m\nnode trimesh part\n parent NULL\n verts 3\n0 0 0\n1 0 0\n0 1 0\n faces 1\n0 1 2 0 0 0 0 0\nendnode\nendmodelgeom m\n"u8];
+            return System.Array.Find(MdlParser.Parse(file, "m", out _)!.Nodes, n => n.Mesh != null)!.Mesh!;
+        }
     }
 
     /// <summary>Wait for the worker to have nothing queued or in hand, filing nothing.</summary>

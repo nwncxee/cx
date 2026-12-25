@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using CX.Alloy.Mdl;
 using CX.Framework;
@@ -155,7 +156,7 @@ public sealed partial class MeshBvh
         get { lock (_w.Gate) return _w.Waiting == 0 && _w.InHand == null; }
     }
 
-    /// <summary>Self-check seam: the tree worker parks on the next job it takes, mid-build, until <see cref="ReleaseWorker"/>.</summary>
+    /// <summary>Self-check seam: the tree worker parks in the next build it starts, as Rust is about to read the mesh, until <see cref="ReleaseWorker"/>.</summary>
     internal static void HoldWorker() => _w.Held = true;
     /// <inheritdoc cref="HoldWorker"/>
     internal static void ReleaseWorker() => _w.Held = false;
@@ -180,12 +181,6 @@ public sealed partial class MeshBvh
         {
             MeshDef? m = Take(w);
             if (m == null) { w.Wake.WaitOne(); continue; }
-            if (w.Held)
-            {
-                w.Parked = m;
-                while (w.Held) BlockingWait.Sleep(1, "tree worker, self-check hold only: parked mid-build");
-                w.Parked = null;
-            }
             MeshBvh? b = new();
             try { b.Build(m); }
             catch (Exception) { b = null; Interlocked.Increment(ref w.Faults); }   // an escaped exception would abort the game
@@ -199,6 +194,15 @@ public sealed partial class MeshBvh
                 w.Done.Add(b);
             }
         }
+    }
+
+    /// <summary>Self-check seam: where a held worker waits, with nothing but the build's raw pointers in use.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Park(TreeWorkerState w)
+    {
+        w.Parked = w.InHand;
+        while (w.Held) BlockingWait.Sleep(1, "tree worker, self-check hold only: parked mid-build");
+        w.Parked = null;
     }
 
     /// <summary>The next mesh still queued, moved into the worker's hand; null when the queue holds none.</summary>

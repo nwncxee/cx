@@ -53,7 +53,7 @@ public static unsafe partial class DbAnim
 
     /// <summary>Give <paramref name="part"/> a dynamic buffer seeded from <paramref name="rest"/>, or an empty
     /// span when the table is full (said once, counted).</summary>
-    private static Span<Vector3> DynTake(int part, Vector3[] rest)
+    private static Span<Vector3> DynTake(int part, ReadOnlySpan<Vector3> rest)
     {
         // A buffer this part already holds is only its buffer while the VERTEX COUNT still matches: a tree
         // change re-tenants the part index, and a cloak replaced by a robe keeps the old, shorter allocation
@@ -87,13 +87,13 @@ public static unsafe partial class DbAnim
     /// <summary>The part's dynamic UV buffer, seeded from the mesh's rest set, or empty when the part holds no
     /// position buffer to hang it off (the caller has already taken one, so that is a refusal it counted).
     /// A vertex the rest set does not reach keeps 0,0, which is what the arena wrote for it.</summary>
-    private static Span<Vector2> DynTakeUv(int part, Vector2[] rest)
+    private static Span<Vector2> DynTakeUv(int part, ReadOnlySpan<Vector2> rest)
     {
         if (_dynUv[part].Length != 0) return _dynUv[part].Span;
         int n = _dyn[part].Length;
         if (n == 0 || !_dynUv[part].TakeExact(n)) return default;
         Span<Vector2> buf = _dynUv[part].Span;
-        rest.AsSpan(0, Math.Min(n, rest.Length)).CopyTo(buf);
+        rest[..Math.Min(n, rest.Length)].CopyTo(buf);
         return buf;
     }
 
@@ -201,8 +201,8 @@ public static unsafe partial class DbAnim
     /// </summary>
     private static void Morph(int part, AnimMeshDef mesh, float t, float w)
     {
-        Vector3[][] frames = mesh.Positions;
-        Vector2[][] uvFrames = mesh.Uvs;
+        Kept<Vector3>[] frames = mesh.Positions;
+        Kept<Vector2>[] uvFrames = mesh.Uvs;
         if (frames.Length == 0 && uvFrames.Length == 0) return;
         MeshDef? rest = SceneDb.PartModel[part]?.Nodes[SceneDb.PartNode[part]].Mesh;
         if (rest == null) return;
@@ -219,8 +219,8 @@ public static unsafe partial class DbAnim
             int f = plan.PosFrame;
             bool lerp = plan.LerpPos != 0;
             float a = plan.PosAlpha;
-            Vector3[] k0 = frames[f];
-            Vector3[] k1 = lerp ? frames[f + 1] : k0;
+            ReadOnlySpan<Vector3> k0 = frames[f];
+            ReadOnlySpan<Vector3> k1 = lerp ? frames[f + 1] : k0;
             // Both frames, not just the first: a model whose morph frames differ in length would index past
             // the shorter one. The engine's pools are rectangular, so this only bites on content that is not.
             int verts = Math.Min(n, Math.Min(k0.Length, k1.Length));
@@ -243,8 +243,8 @@ public static unsafe partial class DbAnim
                 int uf = plan.UvFrame;
                 bool lerp = plan.LerpUv != 0;
                 float a = plan.UvAlpha;
-                Vector2[] k0 = uvFrames[uf];
-                Vector2[] k1 = lerp ? uvFrames[uf + 1] : k0;
+                ReadOnlySpan<Vector2> k0 = uvFrames[uf];
+                ReadOnlySpan<Vector2> k1 = lerp ? uvFrames[uf + 1] : k0;
                 int verts = Math.Min(n, Math.Min(k0.Length, k1.Length));
                 for (int v = 0; v < verts; v++)
                 {

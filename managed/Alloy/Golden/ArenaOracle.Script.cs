@@ -103,11 +103,11 @@ internal static partial class ArenaOracle
             m.Uv[0] = new Vector2[nv];
             for (int i = 0; i < nv; i++)
             {
-                m.Positions[i] = new Vector3(seed + i * 0.5f, (i * 7 + seed) % 5, i % 3);
-                m.Normals[i] = new Vector3(0, i % 2, 1 - i % 2);
-                m.Uv[0][i] = new Vector2(i * 0.25f, seed * 0.125f);
+                m.Positions.Own[i] = new Vector3(seed + i * 0.5f, (i * 7 + seed) % 5, i % 3);
+                m.Normals.Own[i] = new Vector3(0, i % 2, 1 - i % 2);
+                m.Uv[0].Own[i] = new Vector2(i * 0.25f, seed * 0.125f);
             }
-            for (int t = 0; t < tris * 3; t++) m.Indices[t] = (uint)((t / 3 + t % 3) % nv);
+            for (int t = 0; t < tris * 3; t++) m.Indices.Own[t] = (uint)((t / 3 + t % 3) % nv);
             return m;
         }
 
@@ -121,15 +121,15 @@ internal static partial class ArenaOracle
             for (int y = 0; y < n; y++)
                 for (int x = 0; x < n; x++)
                 {
-                    m.Positions[at] = new Vector3(x, y, seed);
-                    m.Uv[0][at++] = new Vector2(x, y);
+                    m.Positions.Own[at] = new Vector3(x, y, seed);
+                    m.Uv[0].Own[at++] = new Vector2(x, y);
                 }
             int k = 0;
             for (int y = 0; y < side; y++)
                 for (int x = 0; x < side; x++)
                 {
                     int v = y * n + x;
-                    foreach (int c in (int[])[v, v + 1, v + n, v + 1, v + n + 1, v + n]) m.Indices[k++] = (uint)c;
+                    foreach (int c in (int[])[v, v + 1, v + n, v + 1, v + n + 1, v + n]) m.Indices.Own[k++] = (uint)c;
                 }
             return m;
         }
@@ -208,7 +208,7 @@ internal static partial class ArenaOracle
             Load("dressed", Dressed(Strip(1, 5, 3)));
             MeshDef bare = Strip(1, 5, 3); bare.Normals = []; bare.Uv[0] = [];
             Load("bare", bare);
-            MeshDef half = Dressed(Strip(1, 5, 3)); half.Normals = half.Normals[..2]; half.Uv[0] = half.Uv[0][..3]; half.Tangents = half.Tangents[..1]; half.Colors = half.Colors[..4];
+            MeshDef half = Dressed(Strip(1, 5, 3)); half.Normals = half.Normals.ToArray()[..2]; half.Uv[0] = half.Uv[0].ToArray()[..3]; half.Tangents = half.Tangents.ToArray()[..1]; half.Colors = half.Colors.ToArray()[..4];
             Load("half dressed", half);
             Load("too few bones", Strip(9, 5, 3), Skin(4));
             MeshDef m = Strip(4, 5, 3);

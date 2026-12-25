@@ -876,7 +876,7 @@ internal static unsafe class ModelCompile
         {
             int p = stack.Pop();
             int gp = geomMatch[p];
-            int[] gKids = gp >= 0 ? def.Nodes[gp].Children : Array.Empty<int>();
+            ReadOnlySpan<int> gKids = gp >= 0 ? def.Nodes[gp].Children : Array.Empty<int>();
             int[] aKids = animChildren[p];
             for (int k = 0; k < aKids.Length; k++)
             {
@@ -919,7 +919,7 @@ internal static unsafe class ModelCompile
     }
 
     private static int AddNode(IntPtr builder, int animIdx, string name, bool inheritColor, int partNumber,
-                               uint contentFlags, int[] children)
+                               uint contentFlags, ReadOnlySpan<int> children)
     {
         byte[] nb = EncodeMdl(name);
         fixed (byte* np = nb)
@@ -1025,7 +1025,7 @@ internal static unsafe class ModelCompile
 
         for (int s = 0; s < 4 && s < m.Uv.Length; s++)
         {
-            Vector2[] uv = m.Uv[s];
+            ReadOnlySpan<Vector2> uv = m.Uv[s];
             if (uv.Length == 0) continue;
             fixed (Vector2* pu = uv)
                 cxrs_mdlw_set_mesh_uv(builder, animIdx, nodeIdx, (uint)s, pu, (nuint)uv.Length);
@@ -1035,7 +1035,7 @@ internal static unsafe class ModelCompile
         {
             for (int g = 0; g < m.VertexIndices.Length; g++)
             {
-                uint[] grp = m.VertexIndices[g];
+                ReadOnlySpan<uint> grp = m.VertexIndices[g];
                 var u16 = new ushort[grp.Length];
                 for (int i = 0; i < grp.Length; i++) u16[i] = (ushort)grp[i];
                 fixed (ushort* pi = u16)
@@ -1100,8 +1100,8 @@ internal static unsafe class ModelCompile
     }
 
     private static void PushSkin(IntPtr builder, int nodeIdx,
-        Vector4[] weights, BoneIdx4[] boneIndices, short[] boneMap,
-        Quaternion[] qbone, Vector3[] tbone, int[] constIdx, short* slotToPart)
+        ReadOnlySpan<Vector4> weights, BoneIdx4[] boneIndices, short[] boneMap,
+        ReadOnlySpan<Quaternion> qbone, ReadOnlySpan<Vector3> tbone, ReadOnlySpan<int> constIdx, short* slotToPart)
     {
         fixed (Vector4* pw = weights)
         fixed (BoneIdx4* pbi = boneIndices)
@@ -1176,7 +1176,7 @@ internal static unsafe class ModelCompile
         Array.Fill(boneMap, (short)-1);
         qbone = new Quaternion[partCount];
         tbone = new Vector3[partCount];
-        constIdx = s.BoneConstantIndices.Length == partCount ? s.BoneConstantIndices : new int[partCount];
+        constIdx = s.BoneConstantIndices.Length == partCount ? s.BoneConstantIndices.ToArray() : new int[partCount];
 
         bool useStatedBind = s.BindRotation.Length >= partCount && s.BindTranslation.Length >= partCount;
         for (int i = 0; i < partCount; i++)

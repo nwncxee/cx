@@ -17,6 +17,9 @@ internal static class DanglyRigCheck
         Static(check);
         Census(check);
         Weights(check);
+        Ranks(check);
+        Room(check);
+        Honest(check);
     }
 
     /// <summary>Oracle: hand arithmetic on the card's authored numbers -- <c>m = 1 - 112/255</c>,
@@ -171,5 +174,103 @@ internal static class DanglyRigCheck
             check.Expect(inRange, "no vertex names a bone slot the rig does not have");
             check.Expect(anchored, "an anchor rides the part's own bone, at weight 1");
         }
+    }
+
+    /// <summary>Oracle: the whole list in order. Mobilities as files give them (steps of 1/255), any at all, all equal, and close
+    /// together, with anchors between them.</summary>
+    private static void Ranks(Checker check)
+    {
+        var rng = new Random(11);
+        int far = 0;
+        for (int round = 0; round < 200; round++)
+        {
+            var mob = new float[rng.Next(1, 300)];
+            for (int i = 0; i < mob.Length; i++)
+                mob[i] = i > 0 && rng.Next(4) == 0 ? 0f : (round % 4) switch
+                {
+                    0 => 1f - rng.Next(1, 255) / 255f,
+                    1 => 1f - rng.NextSingle(),
+                    2 => 1f,
+                    _ => 0.5f + rng.NextSingle() * 1e-4f,
+                };
+            float[] sorted = Array.FindAll(mob, m => m > 0f);
+            Array.Sort(sorted);
+            for (int rank = 0; rank < sorted.Length; rank++)
+                if (DanglyRig.Ranked(mob, rank) != sorted[rank]) far++;
+        }
+        check.Expect(far == 0, $"{far} mobilities are not the ones of their rank in the sorted list");
+    }
+
+    /// <summary>Many nodes over the same vertices, as a compiled file can have them. Oracle: the bytes a rig's arrays take, counted
+    /// here, and the size said of the file.</summary>
+    private static void Room(Checker check)
+    {
+        const int Verts = 65_000, Nodes = 40, File = 1 << 20;
+        var pos = new Vector3[Verts];
+        var cons = new float[Verts];
+        for (int i = 0; i < Verts; i++) (pos[i], cons[i]) = (new Vector3(i % 250 * 0.01f, 0f, i / 250 * -0.01f), i < 250 ? 0f : 112f);
+        ModelDef m = DanglySelfCheck.Node(pos, cons, [0, 1, 250], 0.3f, 0.1f, 0.2f), small = DanglySelfCheck.Card();
+        NodeDef one = m.Nodes[0], last = small.Nodes[0];
+        m.Nodes = new NodeDef[Nodes + 1];
+        for (int i = 0; i < Nodes; i++) m.Nodes[i] = new NodeDef { Index = i, Kind = NodeKind.Dangly, Mesh = one.Mesh, Dangly = one.Dangly };
+        (m.Nodes[Nodes], last.Index, m.FileBytes) = (last, Nodes, File);
+        int still = DanglyRig.BuildAll(m), rigged = 0, plain = 0;
+        long bytes = 0;
+        foreach (NodeDef n in m.Nodes)
+            if (n.Rig is { Class: DanglyClass.Swing or DanglyClass.Sway, Skin: { } skin } r)
+            {
+                rigged++;
+                bytes += 4L * r.Mobility.Length + 16L * skin.Weights.Length + 4L * skin.Bones.Length + 2L * skin.BoneIndices.Length + 4L * skin.Influences.Length;
+            }
+            else if (n.Rig is { Class: DanglyClass.Static, Skin: null, BoneCount: 0, Mobility.Length: 0 }) plain++;
+        check.Expect(rigged > 1 && bytes <= 40L * File, $"{rigged} rigs of one file of a megabyte keep {bytes} bytes");
+        check.Expect(plain == still && plain + rigged == Nodes + 1 && plain > 0, $"{plain} nodes of {Nodes + 1} are at rest beside {rigged}, and {still} were said to be");
+        check.Expect(last.Rig?.Skin != null, "a small one behind those there was no room for has its rig");
+    }
+
+    /// <summary>What an exporter writes has half as much room again as it takes, alone and as often as the largest file accepted holds
+    /// it: a cloak of 60,000 vertices, one of as many whose faces share few corners, and flags of 63 vertices.</summary>
+    private static void Honest(Checker check)
+    {
+        foreach ((string what, int nodes, int wide, int high, bool apart) in ((string, int, int, int, bool)[])
+                 [("a cloak of 60,000 vertices", 1, 200, 300, false), ("a cloak of 60,000 corners", 1, 125, 125, true), ("40 flags", 40, 9, 7, true)])
+        {
+            byte[] file = Cloth(nodes, wide, high, apart);
+            ModelDef m = MdlParser.Parse(file, "m", out string? why) ?? throw new InvalidOperationException(why);
+            DanglyRoom full = DanglyRoom.For(file.Length), room = full;
+            int still = DanglyRig.BuildAll(m, ref room), verts = 0, faces = 0;
+            foreach (NodeDef n in m.Nodes)
+                if (n.Mesh is { } mesh) { verts += mesh.Positions.Length; faces += mesh.Faces.Length; }
+            check.Expect(m.Refusals == 0 && still == 0 && verts >= nodes * wide * high * (apart ? 3 : 1),
+                $"{what}: {verts} vertices, {still} at rest, {m.RefusalNote}");
+            double alone = room.Times(full);
+            full = room = DanglyRoom.For(MdlParser.MaxModelBytes);
+            for (int i = MdlParser.MaxModelBytes / file.Length; i > 0; i--)
+                if (!room.Take(verts, faces)) { check.Expect(false, $"{what}: no room for as many as fit a file"); break; }
+            check.Expect(alone >= 1.5 && room.Times(full) >= 1.5, $"{what}: goes {alone:F1} times into its room, and {room.Times(full):F1} times in the largest file");
+        }
+    }
+
+    /// <summary>Hanging cloths as text, two decimals a number, with a smoothing group a face where they are to stand
+    /// <paramref name="apart"/>.</summary>
+    private static byte[] Cloth(int nodes, int wide, int high, bool apart)
+    {
+        var s = new System.Text.StringBuilder("newmodel m\nbeginmodelgeom m\nnode dummy m\nparent null\nendnode\n");
+        for (int k = 0; k < nodes; k++)
+        {
+            s.Append($"node danglymesh c{k}\nparent m\ndisplacement 0.3\ntightness 0.1\nperiod 0.2\nverts {wide * high}\n");
+            for (int i = 0; i < wide * high; i++) s.Append(System.Globalization.CultureInfo.InvariantCulture, $"{i % wide * 0.01:F2} {i % 2 * 0.01:F2} {i / wide * -0.01:F2}\n");
+            s.Append($"constraints {wide * high}\n");
+            for (int i = 0; i < wide * high; i++) s.Append(i < wide ? "0\n" : "112\n");
+            s.Append($"faces {(wide - 1) * (high - 1) * 2}\n");
+            for (int i = 0, group = 0; i < wide * (high - 1); i++)
+            {
+                if (i % wide == wide - 1) continue;
+                s.Append($"{i} {i + 1} {i + wide} {(apart ? 1 << group++ % 31 : 1)} 0 0 0 1\n");
+                s.Append($"{i + 1} {i + wide + 1} {i + wide} {(apart ? 1 << group++ % 31 : 1)} 0 0 0 1\n");
+            }
+            s.Append("endnode\n");
+        }
+        return System.Text.Encoding.Latin1.GetBytes(s.Append("endmodelgeom m\ndonemodel m\n").ToString());
     }
 }

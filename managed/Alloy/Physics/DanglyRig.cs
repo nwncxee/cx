@@ -58,11 +58,23 @@ public sealed partial class DanglyRig
 
     public int BoneCount => BoneJoint.Length;
 
-    /// <summary>Build every dangly node's rig after the post-process has settled its rest pose.</summary>
-    public static void BuildAll(ModelDef m)
+    /// <summary>Build every dangly node's rig after the post-process has settled its rest pose. Answers how many are left still, for
+    /// the model's rigs took all they may (<see cref="DanglyRoom"/>): those are drawn at rest, as a plain mesh is.</summary>
+    public static int BuildAll(ModelDef m)
     {
-        foreach (NodeDef n in m.Nodes)
-            if (n.Kind == NodeKind.Dangly && n.Mesh != null && n.Dangly != null) n.Rig = Build(m, n);
+        DanglyRoom room = DanglyRoom.For(m.FileBytes);
+        return BuildAll(m, ref room);
     }
 
+    internal static int BuildAll(ModelDef m, ref DanglyRoom room)
+    {
+        int still = 0;
+        foreach (NodeDef n in m.Nodes)
+            if (n.Kind == NodeKind.Dangly && n.Mesh != null && n.Dangly != null)
+            {
+                n.Rig = Build(m, n, ref room, out bool fits);
+                if (!fits) still++;
+            }
+        return still;
+    }
 }

@@ -116,7 +116,7 @@ public static class HitBounds
             foreach (AnimNode an in a.Nodes)
             {
                 if (an.AnimMesh == null || an.Name != node) continue;
-                foreach (Vector3[] frame in an.AnimMesh.Positions)
+                foreach (Kept<Vector3> frame in an.AnimMesh.Positions)
                     foreach (Vector3 v in frame) { lo = Vector3.Min(lo, v); hi = Vector3.Max(hi, v); }
             }
     }

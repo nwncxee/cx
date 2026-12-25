@@ -50,9 +50,9 @@ public static class MdlParser
         string? refused = null;
         try
         {
-            ModelDef? m = RustHost.MdlParse(data, named, MaterialHint, bytes =>
+            ModelDef? m = RustHost.MdlParse(data, named, MaterialHint, kept =>
             {
-                var block = new MdlBlock(bytes);
+                var block = new MdlBlock(kept);
                 (int outside, int misses) = block.Tally;
                 if (outside != 0) Interlocked.Add(ref Tally.OutOfRange, outside);
                 if (misses != 0) Interlocked.Add(ref Tally.HintMisses, misses);
@@ -62,7 +62,13 @@ public static class MdlParser
             });
             error = refused;
             forGood = refused != null && !refused.StartsWith(nameof(OutOfMemoryException), StringComparison.Ordinal);
-            if (m != null) CX.Alloy.Physics.DanglyRig.BuildAll(m);
+            if (m == null) return null;
+            m.FileBytes = data.Length;
+            int still = CX.Alloy.Physics.DanglyRig.BuildAll(m);
+            if (still == 0) return m;
+            m.Refusals++;
+            string note = $"{still} dangly node(s) have more to move than the file may ask for, and are drawn at rest";
+            m.RefusalNote = m.RefusalNote.Length == 0 ? note : $"{m.RefusalNote}; {note}";
             return m;
         }
         catch (Exception e)
@@ -87,9 +93,9 @@ public static class MdlParser
             if (hint == 0) Interlocked.Increment(ref Tally.HintMisses);
         }
         if (hint is not (2 or 3)) return;
-        (Vector4[] tangents, int[] copies, int[] moved) = RustHost.MdlTangents(md.Positions, md.Normals, md.Uv[0], md.Indices, n.Kind == NodeKind.AnimMesh, static bytes =>
+        (Kept<Vector4> tangents, int[] copies, int[] moved) = RustHost.MdlTangents(md.Positions, md.Normals, md.Uv[0], md.Indices, n.Kind == NodeKind.AnimMesh, static kept =>
         {
-            var block = new MdlBlock(bytes);
+            var block = new MdlBlock(kept);
             int outside = block.Tally.OutOfRange;
             if (outside != 0) Interlocked.Add(ref Tally.OutOfRange, outside);
             return block.Answered ? block.Tangents() : throw new InvalidOperationException(block.Refusal());
@@ -104,25 +110,37 @@ public static class MdlParser
             Split(ref md.Colors, verts, copies);
             if (n.Dangly != null) Split(ref n.Dangly.Constraints, verts, copies);
             if (n.Skin != null) Split(n.Skin, verts, copies);
-            if (n.Rig != null) Split(ref n.Rig.Mobility, verts, copies);
+            if (n.Rig != null)
+            {
+                Kept<float> mobility = n.Rig.Mobility;
+                Split(ref mobility, verts, copies);
+                n.Rig.Mobility = mobility.ToArray();
+            }
             if (n.Rig?.Skin != null) Split(n.Rig.Skin, verts, copies);
-            for (int k = 0; k + 1 < moved.Length; k += 2) md.Indices[moved[k]] = (uint)moved[k + 1];
+            uint[] indices = md.Indices.ToArray();
+            for (int k = 0; k + 1 < moved.Length; k += 2) indices[moved[k]] = (uint)moved[k + 1];
+            Kept<uint> now = indices;
+            // The first draw group and the draw list may be one list, and stay one.
+            if (md.VertexIndices.Length != 0 && ReferenceEquals(md.VertexIndices[0], md.Indices)) md.VertexIndices[0] = now;
+            md.Indices = now;
         }
         md.Tangents = tangents;
     }
 
     /// <summary>Appends the entries of the copied vertices to a list of <paramref name="each"/> a vertex; one of another length is
     /// not such a list.</summary>
-    private static void Split<T>(ref T[] a, int verts, int[] copies, int each = 1)
+    private static void Split<T>(ref Kept<T> a, int verts, int[] copies, int each = 1) where T : unmanaged
     {
         if (a.Length == 0 || a.Length != (long)verts * each) return;
         int at = a.Length;
-        Array.Resize(ref a, checked((verts + copies.Length) * each));
+        Kept<T> grown = Kept.New(checked((verts + copies.Length) * each), out Span<T> room);
+        a.Span.CopyTo(room);
         foreach (int from in copies)
         {
-            Array.Copy(a, from * each, a, at, each);
+            room.Slice(from * each, each).CopyTo(room[at..]);
             at += each;
         }
+        a = grown;
     }
 
     private static void Split(SkinDef s, int verts, int[] copies)

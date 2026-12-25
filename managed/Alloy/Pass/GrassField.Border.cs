@@ -154,7 +154,7 @@ internal static unsafe partial class GrassField
             List<GrassAabbTri>? list = null;
             for (int f = 0; f < m.Faces.Length; f++)
             {
-                ref FaceDef fd = ref m.Faces[f];
+                ref readonly FaceDef fd = ref m.Faces[f];
                 if (!matInUse(fd.Surface)) continue;
                 if ((uint)fd.V0 >= (uint)m.Positions.Length || (uint)fd.V1 >= (uint)m.Positions.Length
                     || (uint)fd.V2 >= (uint)m.Positions.Length) continue;
@@ -249,7 +249,7 @@ internal static unsafe partial class GrassField
     {
         if (useFaces)
         {
-            ref FaceDef fd = ref m.Faces[index];
+            ref readonly FaceDef fd = ref m.Faces[index];
             i0 = fd.V0; i1 = fd.V1; i2 = fd.V2;
         }
         else

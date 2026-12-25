@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 using System.Text;
 using CX.Alloy.Mdl;
@@ -39,6 +40,7 @@ internal static partial class MdlOracle
     /// <summary>The block a parse hands over is freed when it was read, refused, or what reads or answers throws.</summary>
     private static void ABlockIsFreedOnce(Checker check)
     {
+        KeptBlock.SettleForCheck();   // earlier suites' models
         long before = RustHost.MdlBlocksLive, during = 0;
         byte[] file = Bytes(Geo(Node("trimesh", " bitmap wall\n" + Quad)));
         RustHost.MdlParse(file, null, null, _ => during = RustHost.MdlBlocksLive - before);
@@ -47,6 +49,7 @@ internal static partial class MdlOracle
         (string What, Action Parse)[] throws =
         [
             ("the reader", () => RustHost.MdlParse<int>(file, null, null, static _ => throw new InvalidOperationException("made"))),
+            ("the reader of a part", () => RustHost.MdlParse<int>(file, null, null, static kept => throw new InvalidOperationException(kept.Part<int>(0, 2).Length == 2 ? "made" : "short"))),
             ("the list of materials", () => RustHost.MdlParse(file, static _ => throw new InvalidOperationException("made"), null, static _ => 0)),
             ("a hint", () => RustHost.MdlParse(file, null, static _ => throw new InvalidOperationException("made"), static _ => 0)),
         ];
@@ -58,12 +61,23 @@ internal static partial class MdlOracle
             check.Expect(said == "made", $"what {what} throws reaches the caller, got `{said}`");
         }
         check.Expect(RustHost.MdlBlocksLive == before, $"{RustHost.MdlBlocksLive - before} blocks are left after reads that threw");
+
+        // a model holds its block, and any one array of it does; the late tangents have one of their own
+        ModelDef m = MdlParser.Parse(file, "m", out _)!;
+        check.Expect(RustHost.MdlBlocksLive == before + 1, $"a model holds one block, not {RustHost.MdlBlocksLive - before}");
+        string was = Whole(m);
+        KeptBlock.SettleForCheck();
+        check.Expect(RustHost.MdlBlocksLive == before + 1 && Whole(m) == was, "a model reads the same after a collection");
+        GC.KeepAlive(m);
     }
 
     /// <summary>Said after the last suite, when no model was asked for yet: a block still out was leaked by one of them.</summary>
     internal static void NoBlockOutlived(ExtenderLog log)
     {
-        long live = RustHost.MdlBlocksLive;
+        // A model's block goes when nobody holds the model: once the collector has seen that, at the next frame's start.
+        for (int i = 0; i < 3 && RustHost.MdlBlocksLive != 0; i++) KeptBlock.SettleForCheck();
+        long live = RustHost.MdlBlocksLive, told = KeptBlock.ToldForCheck;
+        if (told != RustHost.MdlBlocksLiveBytes) log.Info($"MdlOracle.SelfCheck FAIL: the collector was told of {told} bytes of blocks, and {RustHost.MdlBlocksLiveBytes} are left after the suites");
         log.Info(live == 0 ? "MdlOracle.SelfCheck: no block of the model parser outlived the suites" : $"MdlOracle.SelfCheck FAIL: {live} block(s) of the model parser are left after the suites");
     }
 
@@ -100,7 +114,7 @@ internal static partial class MdlOracle
     /// <summary>What a parse never writes: the chain, and what readers keep beside a model.</summary>
     private static readonly HashSet<string> NotParsed =
     [
-        "ModelDef.Super", "ModelDef.GroundSheet", "ModelDef._movedNames", "SkinDef.SlotBind", "NodeDef.EmRest", "NodeDef._litKeyed", "ControllerTrack.Curves", "MeshDef.ArenaRefused", "MeshDef.ArenaKey",
+        "ModelDef.Super", "ModelDef.GroundSheet", "ModelDef._movedNames", "ModelDef.NameBytes", "ModelDef.FileBytes", "SkinDef.SlotBind", "NodeDef.EmRest", "NodeDef._litKeyed", "ControllerTrack.Curves", "MeshDef.ArenaRefused", "MeshDef.ArenaKey",
         "EmitterDef._modeSrc", "EmitterDef._renderSrc", "EmitterDef._blendSrc", "EmitterDef._modeCache", "EmitterDef._renderCache", "EmitterDef._blendCache", "EmitterDef._ballisticRestSrc",
         "EmitterDef._ballisticRestCache", "EmitterDef._mistModel", "EmitterDef._mistNode", "EmitterDef._isMist",
     ];
@@ -123,7 +137,7 @@ internal static partial class MdlOracle
                     string name = $"{type}.{f.Name}";
                     if (NotParsed.Contains(name) || (seen.Contains(name) && f.FieldType.Namespace == "System")) continue;
                     object? was = f.GetValue(o);
-                    if (was is Array { Length: > 0 } a && !a.GetType().GetElementType()!.IsValueType && a.GetType().GetElementType() != typeof(string) && !a.GetType().GetElementType()!.IsArray)
+                    if (was is Array { Length: > 0 } a && !a.GetType().GetElementType()!.IsValueType && a.GetType().GetElementType() != typeof(string) && !IsKept(a.GetType().GetElementType()!))
                         foreach (object one in a) Touch(one, one.GetType().Name);
                     if (was is MeshDef or SkinDef or DanglyDef or AnimMeshDef or AabbDef or LightDef or EmitterDef or ReferenceDef or DanglyRig or MeshRaw) { Touch(was, was.GetType().Name); continue; }
                     if (Other(was, f.FieldType) is not { } now) continue;
@@ -158,16 +172,41 @@ internal static partial class MdlOracle
             case ulong l: return l ^ 1;
             case byte y: return (byte)(y ^ 1);
             case Enum e: return Enum.ToObject(type, Convert.ToInt32(e) ^ 1);
-            case System.Numerics.Vector3 v: return v + System.Numerics.Vector3.UnitZ;
-            case System.Numerics.Quaternion q: return q + System.Numerics.Quaternion.Identity;
+            case Vector3 v: return v + Vector3.UnitZ;
+            case Quaternion q: return q + Quaternion.Identity;
             case IDictionary d when was is Dictionary<string, int> names: return new Dictionary<string, int>(names) { [$"another {d.Count}"] = 1 };
             case Array a:
                 Array longer = Array.CreateInstance(type.GetElementType()!, a.Length + 1);
                 a.CopyTo(longer, 0);
                 if (longer.GetValue(a.Length) == null)
-                    longer.SetValue(type.GetElementType() == typeof(string) ? "x" : type.GetElementType()!.IsArray ? Array.CreateInstance(type.GetElementType()!.GetElementType()!, 1) : null, a.Length);
+                    longer.SetValue(type.GetElementType() == typeof(string) ? "x" : IsKept(type.GetElementType()!) ? KeptZeros(type.GetElementType()!, 1) : null, a.Length);
                 return longer.GetValue(a.Length) == null ? null : longer;
-            default: return null;
+            default: return IsKept(type) ? KeptZeros(type, was == null ? 1 : KeptKinds[type].Length(was) + 1) : null;
         }
     }
+
+    private static bool IsKept(Type t) => t.IsGenericType && (t.GetGenericTypeDefinition() == typeof(Kept<>) || t.GetGenericTypeDefinition() == typeof(KeptTwo<>));
+
+    /// <summary>Every kind of <see cref="Kept{T}"/> and <see cref="KeptTwo{T}"/> a model has, by name: the native image holds only the members that code names,
+    /// so reflection finds none of them there. A kind that is missing here throws.</summary>
+    private static readonly Dictionary<Type, (Func<object, int> Length, Func<int, object> Zeros)> KeptKinds = new()
+    {
+        [typeof(Kept<int>)] = Kind<int>(),
+        [typeof(Kept<uint>)] = Kind<uint>(),
+        [typeof(Kept<ushort>)] = Kind<ushort>(),
+        [typeof(Kept<float>)] = Kind<float>(),
+        [typeof(KeptTwo<float>)] = (k => ((KeptTwo<float>)k).First.Length, n => new KeptTwo<float>(new float[n], default)),
+        [typeof(Kept<Vector2>)] = Kind<Vector2>(),
+        [typeof(Kept<Vector3>)] = Kind<Vector3>(),
+        [typeof(Kept<Vector4>)] = Kind<Vector4>(),
+        [typeof(Kept<Quaternion>)] = Kind<Quaternion>(),
+        [typeof(Kept<FaceDef>)] = Kind<FaceDef>(),
+        [typeof(Kept<RawFace>)] = Kind<RawFace>(),
+        [typeof(Kept<AabbNode>)] = Kind<AabbNode>(),
+    };
+
+    private static (Func<object, int>, Func<int, object>) Kind<T>() where T : unmanaged => (k => ((Kept<T>)k).Length, n => Kept.New<T>(n, out _));
+
+    /// <summary>A <see cref="Kept{T}"/> of <paramref name="n"/> zeros.</summary>
+    private static object KeptZeros(Type kept, int n) => KeptKinds[kept].Zeros(n);
 }

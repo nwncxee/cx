@@ -257,7 +257,11 @@ internal static unsafe class MdlParseCheck
             return;
         }
         try { CompareTree(job, m); }
-        finally { Interlocked.Add(ref _cmpTicks, Stopwatch.GetTimestamp() - p1); }
+        finally
+        {
+            Interlocked.Add(ref _cmpTicks, Stopwatch.GetTimestamp() - p1);
+            GC.KeepAlive(m);   // read beside the game, which frees what nobody holds
+        }
     }
 
     private static void CompareTree(Job job, ModelDef m)

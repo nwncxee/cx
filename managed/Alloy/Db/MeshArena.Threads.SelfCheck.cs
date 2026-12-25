@@ -125,11 +125,11 @@ public static unsafe partial class MeshArena
     private static MeshDef FlatSheet(int z)
     {
         var m = new MeshDef { Positions = new Vector3[81], Indices = new uint[384] };
-        for (int v = 0; v < 81; v++) m.Positions[v] = new Vector3(v % 9, v / 9, z);
+        for (int v = 0; v < 81; v++) m.Positions.Own[v] = new Vector3(v % 9, v / 9, z);
         for (int cell = 0; cell < 64; cell++)
         {
             uint v = (uint)(cell / 8 * 9 + cell % 8);
-            ((uint[])[v, v + 1, v + 9, v + 1, v + 10, v + 9]).CopyTo(m.Indices, cell * 6);
+            ((uint[])[v, v + 1, v + 9, v + 1, v + 10, v + 9]).CopyTo(m.Indices.Own[(cell * 6)..]);
         }
         return m;
     }

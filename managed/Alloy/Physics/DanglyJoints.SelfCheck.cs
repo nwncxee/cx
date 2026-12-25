@@ -64,7 +64,7 @@ internal static class DanglyJointsCheck
         for (int k = 0; k < 256; k++)
         {
             ModelDef rope = DanglySelfCheck.Rope();
-            Vector3[] pos = rope.Nodes[0].Mesh!.Positions;
+            Span<Vector3> pos = rope.Nodes[0].Mesh!.Positions.Own;
             Matrix4x4 lean = Matrix4x4.CreateRotationX(0.0029f * k) * Matrix4x4.CreateRotationY(0.0041f * k);
             for (int i = 0; i < pos.Length; i++) pos[i] = Vector3.Transform(pos[i], lean);
             DanglyRig? r = DanglySelfCheck.Rig(rope);

@@ -54,6 +54,10 @@ internal static unsafe partial class TexRegistry
         check.Expect(busy, $"precondition: {_exit.Held} of {going} workers stay in a job, and {_exit.Begun} jobs were begun");
         // what the client runs as its window goes, the workers still at it
         CX.Services.ClientExit.Quit();
+        long blocks = RustHost.MdlBlocksLive;
+        KeptSelfCheck.Drop();
+        KeptBlock.SettleForCheck();
+        check.Expect(RustHost.MdlBlocksLive == blocks + 1, "the memory of a model is not given back once the client quits");
         log.Info(check.Ok ? $"{Name}: passed so far -- the process ends with {going} of {Workers} workers in a job and {InFlight} textures on their way"
                           : $"{Name}: FAILED");
     }

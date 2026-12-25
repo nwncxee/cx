@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using CX.Framework;
 
 namespace CX.Alloy.Mdl;
 
@@ -11,10 +13,20 @@ namespace CX.Alloy.Mdl;
 /// throws; the names are Latin-1 and the numbers little-endian.</summary>
 internal ref struct MdlBlock
 {
+    private readonly KeptBlock _of;
     private readonly ReadOnlySpan<byte> _block;
     private int _at;
+    /// <summary>The names that came so far: one string for all who have the same.</summary>
+    private readonly List<string> _names;
+    /// <summary>What the strings and the lists of them take, and the letters in the block.</summary>
+    private long _nameBytes, _letters;
 
-    internal MdlBlock(ReadOnlySpan<byte> block) => _block = block;
+    internal MdlBlock(KeptBlock block) 
+    {
+        _of = block;
+        _block = block.Bytes;
+        _names = [];
+    }
 
     /// <summary>The block holds an answer and not a refusal.</summary>
     internal readonly bool Answered => _block[0] != 0;
@@ -23,6 +35,12 @@ internal ref struct MdlBlock
     internal readonly (int OutOfRange, int HintMisses) Tally => (MemoryMarshal.Read<int>(_block[1..]), MemoryMarshal.Read<int>(_block[5..]));
 
     private const int Head = 9;
+    /// <summary><c>pack::ALIGN</c>: the values of a list start at a multiple of this.</summary>
+    private const int Align = 4;
+    /// <summary><c>pack::AGAIN</c>: in place of a length, the name whose number is in the other bits.</summary>
+    private const uint Again = 1u << 31;
+    /// <summary>What a string or an array takes beside its letters or entries, about.</summary>
+    private const int Header = 24;
 
     /// <summary>The words of a refusal.</summary>
     internal string Refusal()
@@ -43,24 +61,55 @@ internal ref struct MdlBlock
     private T One<T>() where T : unmanaged => MemoryMarshal.Read<T>(Take(Unsafe.SizeOf<T>()));
     private bool Flag() => One<byte>() != 0;
     private int Count() => checked((int)One<uint>());
-    private string Name() => Encoding.Latin1.GetString(Take(Count()));
+
+    private string Name()
+    {
+        uint n = One<uint>();
+        if (n == 0) return "";
+        if ((n & Again) != 0) return _names[(int)(n & ~Again)];
+        string name = Encoding.Latin1.GetString(Take(checked((int)n)));
+        _names.Add(name);
+        _letters += name.Length;
+        _nameBytes += Header + 2L * name.Length;
+        return name;
+    }
+
     private string Utf8() => Encoding.UTF8.GetString(Take(Count()));
 
-    private T[] Many<T>() where T : unmanaged
+    /// <summary>Values that stay where Rust wrote them, <paramref name="each"/> to an entry.</summary>
+    private KeptIn<T> Here<T>(int each = 1) where T : unmanaged
     {
-        int n = Count();
-        if (n == 0) return [];
-        ReadOnlySpan<byte> from = Take(checked(n * Unsafe.SizeOf<T>()));
-        T[] all = GC.AllocateUninitializedArray<T>(n);
-        from.CopyTo(MemoryMarshal.AsBytes(all.AsSpan()));
+        int n = checked(Count() * each);
+        if (n == 0) return default;
+        _at = checked(_at + Align - 1) & -Align;
+        KeptIn<T> all = _of.Part<T>(_at, n);
+        _at += n * Unsafe.SizeOf<T>();
         return all;
     }
 
-    private T[][] Lists<T>() where T : unmanaged
+    /// <summary>The same as an array, which does not hold the block.</summary>
+    private T[] Copy<T>(int each = 1) where T : unmanaged
+    {
+        int n = checked(Count() * each);
+        if (n == 0) return [];
+        _at = checked(_at + Align - 1) & -Align;
+        var all = new T[n];
+        Take(n * Unsafe.SizeOf<T>()).CopyTo(MemoryMarshal.AsBytes(all.AsSpan()));
+        return all;
+    }
+
+    /// <inheritdoc cref="Here{T}(int)"/>
+    private Kept<T> Many<T>(int each = 1) where T : unmanaged
+    {
+        KeptIn<T> all = Here<T>(each);
+        return all.Length == 0 ? Kept<T>.Empty : new Kept<T>(all);
+    }
+
+    private Kept<T>[] Lists<T>() where T : unmanaged
     {
         int n = Count();
         if (n == 0) return [];
-        var all = new T[n][];
+        var all = new Kept<T>[n];
         for (int i = 0; i < n; i++) all[i] = Many<T>();
         return all;
     }
@@ -70,6 +119,7 @@ internal ref struct MdlBlock
         int n = Count();
         if (n == 0) return [];
         var all = new string[n];
+        _nameBytes += Header + 8L * n;
         for (int i = 0; i < n; i++) all[i] = Name();
         return all;
     }
@@ -92,6 +142,8 @@ internal ref struct MdlBlock
         }
         m.Anims = new AnimDef[Count()];
         for (int i = 0; i < m.Anims.Length; i++) m.Anims[i] = Anim();
+        // the letters in the block stay with it for as long as somebody has a part of it
+        m.NameBytes = _nameBytes + (_of.Lent ? _letters : 0);
         return _at == _block.Length ? m : throw new InvalidDataException("the model block has a tail");
     }
 
@@ -120,7 +172,7 @@ internal ref struct MdlBlock
         if (n == 0) return [];
         var all = new ControllerTrack[n];
         for (int i = 0; i < n; i++)
-            all[i] = new ControllerTrack { Type = One<int>(), Columns = One<int>(), Bezier = Flag(), EmptySingle = Flag(), Times = Many<float>(), Values = Many<float>() };
+            all[i] = new ControllerTrack { Type = One<int>(), Columns = One<int>(), Bezier = Flag(), EmptySingle = Flag(), Times = Here<float>(), Values = Here<float>() };
         return all;
     }
 
@@ -153,12 +205,9 @@ internal ref struct MdlBlock
 
     private SkinDef Skin() => new()
     {
-        Weights = Many<Vector4>(), Bones = Many<uint>(), BoneIndices = Shorts(), Influences = Many<int>(), BoneNodes = Many<int>(), BoneNodesAreMap = Flag(),
+        Weights = Many<Vector4>(), Bones = Many<uint>(), BoneIndices = Many<ushort>(4), Influences = Many<int>(), BoneNodes = Many<int>(), BoneNodesAreMap = Flag(),
         BoneNames = Names(), BoneConstantIndices = Many<int>(), BindRotation = Many<Quaternion>(), BindTranslation = Many<Vector3>(),
     };
-
-    /// <summary>Four slots a vertex, counted by the vertex.</summary>
-    private ushort[] Shorts() => MemoryMarshal.Cast<byte, ushort>(Take(checked(Count() * 4 * sizeof(ushort)))).ToArray();
 
     private AnimMeshDef? Frames()
         => Flag() ? new AnimMeshDef { SamplePeriod = One<float>(), Positions = Lists<Vector3>(), Uvs = Lists<Vector2>(), Normals = Lists<Vector3>() } : null;
@@ -192,10 +241,11 @@ internal ref struct MdlBlock
     }
 
     /// <summary>A late tangent pass: the tangents, the vertex each new one copies, and the pairs of a place in the index list
-    /// and the vertex it names now.</summary>
-    internal (Vector4[] Tangents, int[] Copies, int[] Moved) Tangents()
+    /// and the vertex it names now. All of it is C#'s: the pass runs on the game thread, and a large block made there makes that
+    /// thread wait for the allocator while a model worker gives it back.</summary>
+    internal (Kept<Vector4> Tangents, int[] Copies, int[] Moved) Tangents()
     {
         Take(Head);
-        return (Many<Vector4>(), Many<int>(), MemoryMarshal.Cast<byte, int>(Take(checked(Count() * 2 * sizeof(int)))).ToArray());
+        return (Copy<Vector4>(), Copy<int>(), Copy<int>(2));
     }
 }

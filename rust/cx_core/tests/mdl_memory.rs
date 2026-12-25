@@ -186,9 +186,8 @@ fn whatever_a_parse_takes_is_charged() {
     }
 }
 
-#[test]
-fn a_thousand_flares_of_one_long_name_are_refused() {
-    let (count, long) = (1000, 1 << 20);
+/// A light whose `count` flares all name the same `long` letters.
+fn flares(count: usize, long: usize) -> Vec<u8> {
     let (list, name) = (KIDS + 64, KIDS + 64 + count * 4);
     let mut file = compiled(&[(ROOT + 0x6c, 3), (ROOT + 0xa4, list as i32), (ROOT + 0xa8, count as i32)]);
     file.extend(std::iter::repeat_n((name as i32).to_le_bytes(), count).flatten());
@@ -196,6 +195,25 @@ fn a_thousand_flares_of_one_long_name_are_refused() {
     file.push(0);
     let size = file.len() as i32 - 12;
     put(&mut file, 4, size);
+    file
+}
+
+/// The client keeps the block for as long as the model, so a name many share is in it once.
+#[test]
+fn a_name_that_many_flares_share_is_kept_once() {
+    let (count, long) = (3000, 20_000);
+    let file = flares(count, long);
+    let b = budget(file.len());
+    let (answer, tally) = parse(&file, &mut Nobody, &b);
+    assert!(answer.is_ok(), "{answer:?}");
+    let block = pack(answer, tally, &b);
+    assert_eq!(block[0], 1);
+    assert!(block.len() < long + 4 * count + 1000, "{} bytes", block.len());
+}
+
+#[test]
+fn a_thousand_flares_of_one_long_name_are_refused() {
+    let file = flares(1000, 1 << 20);
     let (before, b) = (BYTES.with(Cell::get), budget(file.len()));
     let most = b.left().0;
     let (answer, _) = parse(&file, &mut Nobody, &b);

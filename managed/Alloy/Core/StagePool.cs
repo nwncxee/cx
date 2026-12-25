@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
+using CX.Alloy.Mdl;
 using CX.Framework;
 
 namespace CX.Alloy;
@@ -20,7 +21,7 @@ internal static class StagePool
     /// three busy cores on the client with the GPU at 30%), and the driver thread wants those cores.</summary>
     private const long SpinAfterJobUs = 100;
     /// <summary>A join that runs this long is a lost worker, not a slow one; the frame re-stages serially.</summary>
-    private const long JoinLimitMs = 500;
+    private const int JoinLimitMs = 500;
     private static readonly Thread?[] _threads = new Thread?[MaxChunks];
     private static readonly SemaphoreSlim[] _go = new SemaphoreSlim[MaxChunks];
     /// <summary>1 while the worker spins on the generation, 0 once it is committed to blocking. A release only
@@ -32,6 +33,10 @@ internal static class StagePool
     /// <summary>The generation <see cref="_pending"/> is counting down for, so a straggler from an abandoned run
     /// can tell that its completion is no longer wanted.</summary>
     private static int _pendingGen;
+    /// <summary>The generation whose chunk a worker may take, 0 once somebody has: the worker takes it as it enters the job, and
+    /// a run that gave up takes back what no worker entered. So a worker that never comes holds nothing up, and one that comes
+    /// too late finds nothing to do.</summary>
+    private static readonly int[] _offered = new int[MaxChunks];
     private static Exception? _fault;
     /// <summary>The first log handed to a run, kept for the paths that have no caller to borrow one from.</summary>
     private static ExtenderLog? _log;
@@ -53,7 +58,7 @@ internal static class StagePool
         // and zeroing the count lets its join finish early -- both while that thread goes on writing the
         // previous job's arrays. A pool in this state stays down, loudly, because that is the honest answer:
         // the worker is wedged, not slow.
-        if (Busy())
+        if (!Quiet)
         {
             if (!_rearmRefused)
             {
@@ -68,7 +73,6 @@ internal static class StagePool
         // The stage job again: the self-check swaps its own in, and nothing has published a generation since,
         // so no worker is inside a call.
         _job = AlloyRenderer.StageRange;
-        Volatile.Write(ref _pending, 0);
     }
 
     /// <summary>Is any worker still inside a job body? A chunk stamps <see cref="_tStart"/> before the call and
@@ -80,6 +84,10 @@ internal static class StagePool
             if (Volatile.Read(ref _tEnd[w]) < Volatile.Read(ref _tStart[w])) return true;
         return false;
     }
+
+    /// <summary>No worker is inside a job, nor will one enter one that was published. One that hangs inside a job for good keeps
+    /// this false for the session: it may read a model whenever it goes on, so no model's memory can be given back. The log says so.</summary>
+    internal static bool Quiet => Volatile.Read(ref _pending) == 0 && !Busy();
 
     /// <summary>Wake the workers ahead of the job so the routing walk hides their wake latency. Cheap when
     /// they are already spinning: the semaphore is capped at one and never over-released.</summary>
@@ -96,7 +104,7 @@ internal static class StagePool
 
     /// <summary>Run the job over <paramref name="chunks"/> chunks, chunk 0 on the caller. False after a
     /// worker fault: the caller must redo the work serially, and the pool stays down.</summary>
-    internal static bool Run(int chunks, ExtenderLog? log, int testGapMs = 0)
+    internal static bool Run(int chunks, ExtenderLog? log, int testGapMs = 0, int joinLimitMs = JoinLimitMs)
     {
         _log ??= log;
         if (_fault != null) return false;
@@ -111,6 +119,7 @@ internal static class StagePool
         // there already or that worker would decline to report and the join would sit out its whole deadline.
         Volatile.Write(ref _pendingGen, Volatile.Read(ref _gen) + 1);
         Volatile.Write(ref _pending, chunks - 1);
+        for (int w = 1; w < chunks; w++) Volatile.Write(ref _offered[w], _pendingGen);
         Interlocked.Increment(ref _gen);   // the job is published; spinning workers see it now
         // ...and a worker whose spin window ran out before this (a slow box, a long routing walk) is blocked
         // on its semaphore with nobody left to release it -- CI lost chunk 1 that way. Release past the
@@ -119,17 +128,21 @@ internal static class StagePool
         try { _job(0, chunks); }
         catch (Exception e) { _fault = e; }
         // no Sleep(1) in the join: SpinOnce() sleeps a millisecond after 20 iterations, which is the budget
-        long deadline = RustHost.P19TailsStagePoolDeadlineTicks(Stopwatch.GetTimestamp(), Stopwatch.Frequency, JoinLimitMs * 1000L);
+        long deadline = RustHost.P19TailsStagePoolDeadlineTicks(Stopwatch.GetTimestamp(), Stopwatch.Frequency, joinLimitMs * 1000L);
         for (int spins = 0; Volatile.Read(ref _pending) > 0; spins++)
         {
             // yield past the first few spins: on an oversubscribed box the straggler needs this core
             if (spins < 64) Thread.SpinWait(32); else Thread.Yield();
-            if (Stopwatch.GetTimestamp() > deadline) { _fault ??= new TimeoutException($"stage join past {JoinLimitMs}ms"); break; }
+            if (Stopwatch.GetTimestamp() > deadline) { _fault ??= new TimeoutException($"stage join past {joinLimitMs}ms"); break; }
         }
         if (_fault == null) return true;
+        for (int w = 1; w < chunks; w++) if (Take(w, _pendingGen)) Interlocked.Decrement(ref _pending);
         if (!_faultLogged) { _faultLogged = true; log?.Info($"StagePool: worker fault, threading stood down -- {_fault}"); }
         return false;
     }
+
+    /// <summary>True for the one that takes chunk <paramref name="w"/> of that generation.</summary>
+    private static bool Take(int w, int gen) => Interlocked.CompareExchange(ref _offered[w], 0, gen) == gen;
 
     private static void Ensure(int w)
     {
@@ -158,7 +171,7 @@ internal static class StagePool
                 if (g != seen)
                 {
                     seen = g;
-                    if (w < _chunks)
+                    if (Take(w, g))
                     {
                         Volatile.Write(ref _tStart[w], Stopwatch.GetTimestamp());
                         try { _job(w, _chunks); }
@@ -186,21 +199,56 @@ internal static class StagePool
     /// <summary>Four chunks sum disjoint ranges of 1..1000 into one array; the total is the serial sum.</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
+        string? lost = ALostWorker();
         long[] part = new long[MaxChunks];
+        bool early = false;
         var saved = _job;
         _job = (w, chunks) =>
         {
             RustHost.P19TailsStagePoolChunkRange(1000, w, chunks, out int from, out int to);
             long s = 0; for (int k = from; k < to; k++) s += k + 1;
             part[w] = s;
+            if (w != 0 && Quiet) Volatile.Write(ref early, true);
         };
         // three runs: the second finds the workers spinning; the third publishes 20ms after the pre-wake,
         // past the spin window, so every worker has blocked again and must be released past the publish
         bool ok = Run(4, log) && Run(4, log) && Run(4, log, testGapMs: 20);
         _job = saved;
         long total = 0; foreach (long v in part) total += v;
-        ok &= total == 500500;
-        log.Info(ok ? "StagePool.SelfCheck: passed (4 chunks, three runs)" : $"StagePool.SelfCheck: FAILED -- sum {total}, fault {_fault}");
+        ok &= total == 500500 && !early && Quiet && lost == null;   // the frame edge frees models only while no worker is out
+        log.Info(ok ? "StagePool.SelfCheck: passed (4 chunks, three runs)" : $"StagePool.SelfCheck: FAILED -- sum {total}, quiet {Quiet}, quiet inside a job {early}, fault {_fault}{lost}");
         return ok;
+    }
+
+    /// <summary>A worker that has not come for its chunk: no model's memory goes while it still may, and all of it does once the run
+    /// gave up, when the chunk is no longer to be had. Null when so.</summary>
+    private static string? ALostWorker()
+    {
+        if (_threads[1] != null || Environment.ProcessorCount < 2) return null;   // the pool is at work already
+        KeptBlock.SettleForCheck();
+        long before = RustHost.MdlBlocksLive, during = 0;
+        KeptSelfCheck.Drop();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        (_threads[1], _go[1]) = (Thread.CurrentThread, new SemaphoreSlim(0, 1));
+        bool quiet = false;
+        var saved = _job;
+        _job = (_, _) =>
+        {
+            quiet = Quiet;
+            ModelCache.FrameEdge();
+            KeptBlock.SettleHere();
+            during = RustHost.MdlBlocksLive - before;
+        };
+        bool gaveUp = !Run(2, null, joinLimitMs: 1);
+        _threads[1] = null;
+        bool toBeHad = Take(1, _pendingGen), after = Quiet;
+        ModelCache.FrameEdge();
+        KeptBlock.SettleHere();
+        long left = RustHost.MdlBlocksLive - before;
+        Rearm();
+        _job = saved;
+        return gaveUp && !quiet && during == 1 && !toBeHad && after && left == 0 && _fault == null ? null
+             : $"; with a worker that never comes: gave up {gaveUp}, quiet before {quiet} and after {after}, blocks {during} and {left}, its chunk to be had {toBeHad}, fault {_fault}";
     }
 }

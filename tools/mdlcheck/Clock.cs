@@ -24,7 +24,7 @@ internal static class Clock
             while (n < 5 || all.ElapsedMilliseconds < 1500)
             {
                 var one = Stopwatch.StartNew();
-                foreach (MdlOracle.Case c in files) MdlParser.Parse(c.File, "x", out _);
+                foreach (MdlOracle.Case c in files) Program.Parse(c.File, "x", out _);
                 best = Math.Min(best, one.Elapsed.TotalMilliseconds);
                 n++;
             }
