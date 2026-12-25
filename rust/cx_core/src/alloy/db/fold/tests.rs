@@ -167,6 +167,9 @@ impl Host {
     fn frame(&mut self) {
         self.log.clear();
         self.pieces = 0;
+        if self.fold.tally.owed == 0 && self.db.objects.head().dirty_n + self.db.parts.head().dirty_n == 0 {
+            return;
+        }
         let mut begin = Some(false);
         loop {
             let (fold, mut t) = self.tables();
@@ -263,14 +266,14 @@ use Do::*;
 fn a_frame_in_order() {
     let mut h = Host::new(16, 8);
     h.frame();
-    assert_eq!((h.log.len(), h.pieces), (0, 1), "a quiet frame is one call and says nothing");
+    assert_eq!((h.log.len(), h.pieces), (0, 0), "a quiet frame is no call");
 
     let o = h.make(WORLD, 0, &[2, -1, 3]).unwrap();
     h.frame();
     assert_eq!(h.whats(), [Joined, Born, Unmade, Born, Unmade, Born, Unmade]);
     assert_eq!((h.pieces, h.drawn.len(), h.fold.tally().seated), (1, 2, 2));
     h.frame();
-    assert_eq!((h.log.len(), h.pieces), (0, 1));
+    assert_eq!((h.log.len(), h.pieces), (0, 0));
 
     // every part, the dummy asked again: one call
     h.db.mark(Of::Objects, o, DIRTY_XFORM);
@@ -462,6 +465,7 @@ fn a_still_object_is_filed_where_it_is() {
     h.frame();
     let t = *h.fold.tally();
     assert_eq!((t.still_last, t.still_parts, t.still_objects, t.still_part_marks), (2, 2, 1, DIRTY_MATERIAL));
+    h.db.mark(Of::Objects, o, DIRTY_VISIBLE);
     h.frame();
     assert_eq!((h.fold.tally().still_last, h.fold.tally().still_parts), (0, 2));
 }

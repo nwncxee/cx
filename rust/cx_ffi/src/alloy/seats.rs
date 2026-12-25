@@ -15,13 +15,13 @@ use cx_host::services::alloy::seats::SeatDesk;
 use crate::{laid_out, layout};
 
 /// Every struct of this ABI, as `SeatTable.Open` measures it.
-const LAYOUT: [usize; 66] = layout! {
+const LAYOUT: [usize; 67] = layout! {
     SeatView { books clocks part recipe gate free first next slots recipes }
     Books { high live free avail tenancy seated released refused still movers }
     Clocks { set still movers scenery tiles }
     Gate { rec_gen rec_frame rec_enroll enroll tex_stale }
     Line { what how still waits slot row with }
-    Tally { seated released rewritten still_last recycled bad_ranges overflow waiting still_objects still_parts still_object_marks
+    Tally { seated released rewritten still_last recycled bad_ranges overflow waiting owed still_objects still_parts still_object_marks
         still_part_marks }
     Churn { object times }
     Counts { high live free avail }
@@ -260,7 +260,7 @@ mod tests {
 
             let mut other = ours;
             other[12] += 1;
-            for (theirs, n) in [(other.as_ptr(), 66), (ours.as_ptr(), 65), (core::ptr::null(), 66)] {
+            for (theirs, n) in [(other.as_ptr(), 67), (ours.as_ptr(), 66), (core::ptr::null(), 67)] {
                 assert!(cxrs_seats_new(null_mut(), theirs, n).is_null());
             }
             cxrs_seats_free(t);

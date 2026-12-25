@@ -1,4 +1,5 @@
 use super::*;
+use crate::math::floor_f32;
 use alloc::collections::BTreeMap;
 
 const ALL: Plane = Plane { normal: [0.0, 0.0, 1.0], offset: f32::INFINITY };
@@ -200,6 +201,12 @@ fn numbers_that_are_none() {
     assert_eq!(cell(f32::NAN, 15.0), 1 << 6);
     assert_eq!(cell(1e30, -1e30), 63);
     assert_eq!(cell(f32::INFINITY, f32::NEG_INFINITY), 63);
+    // against the floor by itself, over every size a number has
+    for k in 0..if cfg!(miri) { 500 } else { 400_000u32 } {
+        let v = f32::from_bits(k.wrapping_mul(0x9e37_79b9));
+        let floor = |v: f32| i64::from(floor_f32(v / CELL_SIZE) as i32) & 63;
+        assert_eq!(i64::from(cell(v, -v)), floor(-v) << 6 | floor(v), "{v}");
+    }
     let odd = Bounds { min: [f32::NAN; 3], max: [1.0; 3] };
     let planes = frustum(&[([-1.0, 0.0, 0.0], -100.0)]);
     assert!(reaches(&planes, &odd, 0.0) && !encloses(&planes, &odd, 0.0));

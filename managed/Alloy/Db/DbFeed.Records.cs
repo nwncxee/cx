@@ -46,8 +46,14 @@ public static unsafe partial class DbFeed
     internal static int TakeFrame()
     {
         FinishFold();
-        FoldPiece(_inSelfCheck ? 1 : 0);
-        FinishFold();
+        ref SeatTable.Tally did = ref _fold.Did;
+        if (did.Owed == 0 && SceneDb.Objects.DirtyCount == 0 && SceneDb.Parts.DirtyCount == 0)
+            did.Seated = did.Released = did.Rewritten = did.StillLast = 0;
+        else
+        {
+            FoldPiece(_inSelfCheck ? 1 : 0);
+            FinishFold();
+        }
         AlloyRenderer.DbRetrySpilledContent();
         return LastSeated + LastReleased + LastRewritten;
     }

@@ -98,6 +98,7 @@ public sealed unsafe partial class AlloyRenderer
         int featCount = Math.Max((int)ShaderFeature.Content0, ContentPrograms.FeatureCount);
         int featCeiling = featCount - 1;
         int featPrimKeys = featCount * PrimTypes;
+        int own = _ownCount;
         _litCount = 0; _skinCount = 0;
         Array.Clear(_clsCount); Array.Clear(_clsStart); Array.Clear(_clsEnd);
 
@@ -158,9 +159,9 @@ public sealed unsafe partial class AlloyRenderer
             Array.Clear(os.StaticClsCount);
             os.StaticLitCount = 0;
             os.StaticSkinCount = 0;
-            int maskWords = (_ownCount + 31) >> 5;
+            int maskWords = (own + 31) >> 5;
             if (maskWords > 0) Array.Clear(os.IsMoverMask, 0, maskWords);
-            for (int i = 0; i < _ownCount; i++)
+            for (int i = 0; i < own; i++)
             {
                 if (_oTri[i] == IntPtr.Zero) continue;
                 byte cls = _oCls[i];
@@ -232,7 +233,7 @@ public sealed unsafe partial class AlloyRenderer
         Array.Clear(_sortCount, 0, MaxVdos * 4);
         Array.Clear(_texSortCount, 0, MaxMats);
         Array.Clear(featPrimCount, 0, featPrimKeys);
-        for (int i = 0; i < _ownCount; i++)
+        for (int i = 0; i < own; i++)
         {
             if (_oTri[i] == IntPtr.Zero) continue;
             _sortCount[SortKey(i)]++;
@@ -246,7 +247,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         int at2 = 0;
         for (int k = 0; k < MaxMats; k++) { int n = _texSortCount[k]; _texSortCount[k] = at2; at2 += n; }
-        for (int i = 0; i < _ownCount; i++) if (_oTri[i] != IntPtr.Zero) _order[_texSortCount[_oTexKey[i]]++] = i;
+        for (int i = 0; i < own; i++) if (_oTri[i] != IntPtr.Zero) _order[_texSortCount[_oTexKey[i]]++] = i;
         int live2 = at2;
         at2 = 0;
         for (int k = 0; k < featPrimKeys; k++) { int n = featPrimCount[k]; featPrimCount[k] = at2; at2 += n; }

@@ -7,7 +7,6 @@ use alloc::vec::Vec;
 
 use super::uniform_grid::{GRID_CELLS, UniformGridState};
 use crate::alloy::scene::area_grid_cell_i64;
-use crate::math::floor_f32;
 
 /// One tile of an area a cell. The grid wraps, so any place has a cell.
 pub const CELL_SIZE: f32 = crate::alloy::scene::AREA_GRID_CELL_SIZE;
@@ -102,8 +101,12 @@ pub struct BoxGrid {
 
 /// The cell a place falls in.
 pub fn cell(x: f32, y: f32) -> i32 {
-    // as .NET makes an int of a float: no number is 0, and one past the end is the end
-    let tile = |v: f32| i64::from(floor_f32(v / CELL_SIZE) as i32);
+    // the floor, as .NET makes an int of it: no number is 0, and one past the end is the end
+    let tile = |v: f32| {
+        let at = v / CELL_SIZE;
+        let whole = at as i32;
+        i64::from(whole.saturating_sub((at < whole as f32).into()))
+    };
     area_grid_cell_i64(tile(x), tile(y))
 }
 

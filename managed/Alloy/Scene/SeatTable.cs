@@ -104,6 +104,8 @@ internal static unsafe class SeatTable
         public int Recycled, BadRanges, Overflow;
         /// <summary>Parts that wait for their geometry now.</summary>
         public int Waiting;
+        /// <summary>Parts the next frame folds though nobody marks them: those that wait, those too many to, those with no seat.</summary>
+        public int Owed;
         /// <summary>Static objects and their parts folded after their first frame, and the marks that did it.</summary>
         public long StillObjects, StillParts;
         public Dirty StillObjectMarks, StillPartMarks;
@@ -153,7 +155,7 @@ internal static unsafe class SeatTable
             sizeof(RouteGate), At(&g, &g.RecGen), At(&g, &g.RecFrame), At(&g, &g.RecEnroll), At(&g, &g.EnrollGen), At(&g, &g.TexStale),
             sizeof(SeatLine), At(&l, &l.What), At(&l, &l.How), At(&l, &l.Still), At(&l, &l.Waits), At(&l, &l.Slot), At(&l, &l.Row), At(&l, &l.With),
             sizeof(Tally), At(&y, &y.Seated), At(&y, &y.Released), At(&y, &y.Rewritten), At(&y, &y.StillLast), At(&y, &y.Recycled),
-            At(&y, &y.BadRanges), At(&y, &y.Overflow), At(&y, &y.Waiting), At(&y, &y.StillObjects), At(&y, &y.StillParts),
+            At(&y, &y.BadRanges), At(&y, &y.Overflow), At(&y, &y.Waiting), At(&y, &y.Owed), At(&y, &y.StillObjects), At(&y, &y.StillParts),
             At(&y, &y.StillObjectMarks), At(&y, &y.StillPartMarks),
             sizeof(Churn), At(&u, &u.Object), At(&u, &u.Times),
             sizeof(Counts), At(&n, &n.High), At(&n, &n.Live), At(&n, &n.Free), At(&n, &n.Avail),

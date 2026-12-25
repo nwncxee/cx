@@ -85,7 +85,7 @@ public sealed unsafe partial class AlloyRenderer
         _playerLod.PlayerRoot = cur;
         if (cur == prev) return;
         bool changed = false;
-        for (int i = 0; i < _ownCount; i++)
+        for (int i = 0, own = _ownCount; i < own; i++)
         {
             if (!DbSlot(i) || _dSph[i].Radius >= NeverCull) continue;
             float want = CullBoxFlags(i, _dSph[i].Radius);
@@ -787,7 +787,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         int moved = 0;
         bool castListDirty = false;
-        for (int i = 0; i < _ownCount; i++)
+        for (int i = 0, own = _ownCount; i < own; i++)
             if (DbReclassifySlot(i, ref castListDirty)) moved++;
         _dbReclassSlots += moved;
         if (moved > 0) DbSetGen++;   // order-only rebuild: slot membership and world boxes did not move

@@ -462,7 +462,7 @@ public sealed unsafe partial class AlloyRenderer
     /// indices only when it is staged, so the textures it draws are not idle however long ago that was. Cold: an eviction's.</summary>
     internal static void HoldRecordTextures()
     {
-        for (int j = 0; j < _ownCount; j++)
+        for (int j = 0, own = _ownCount; j < own; j++)
         {
             if (_oTri[j] == IntPtr.Zero) continue;
             for (int s = 0; s < TexHandles.MaterialSlots; s++)

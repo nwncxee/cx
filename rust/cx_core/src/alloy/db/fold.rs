@@ -114,6 +114,9 @@ pub struct Tally {
     pub overflow: i32,
     /// Parts that wait now.
     pub waiting: i32,
+    /// Parts that the next frame folds though nobody marks them: those that wait, those too many to, those with no seat. Without any,
+    /// and without a mark, there is nothing to call for.
+    pub owed: i32,
     /// Static objects and their parts folded after their first frame, and the marks that did it.
     pub still_objects: i64,
     pub still_parts: i64,
@@ -220,7 +223,7 @@ impl Fold {
 
     /// The tally starts again, but for who waits now.
     pub fn forget(&mut self) {
-        self.tally = Tally { waiting: self.tally.waiting, ..Tally::default() };
+        self.tally = Tally { waiting: self.tally.waiting, owed: self.tally.owed, ..Tally::default() };
     }
 
     /// What the last piece asks for. C# writes [`Line::waits`] in place before it takes the next.
@@ -231,6 +234,16 @@ impl Fold {
     /// Folds what was marked since the last frame, or goes on with it when it is not to `begin`. True when it has to be called again
     /// after the lines are done; without it, it is only when one of them [waits](Line::waits).
     pub fn step(&mut self, t: &mut Tables<impl Scene>, begin: Option<bool>) -> bool {
+        let more = self.walk(t, begin);
+        self.owe();
+        more
+    }
+
+    fn owe(&mut self) {
+        self.tally.owed = (self.waiting.len() + self.over.len() + self.unseated.len()) as i32;
+    }
+
+    fn walk(&mut self, t: &mut Tables<impl Scene>, begin: Option<bool>) -> bool {
         if let Some(check) = begin {
             (self.tally.seated, self.tally.released, self.tally.rewritten) = (0, 0, 0);
             (self.at, self.check, self.again, self.reads) = (At::Object(0), check, 0, false);
@@ -294,6 +307,7 @@ impl Fold {
                 said[n] = l;
                 n += 1;
             });
+            self.owe();
         }
         said
     }
