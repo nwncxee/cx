@@ -19,7 +19,7 @@ use super::scene_db::{
 };
 use super::seats::{Homes, OBJ_STATIC, Seated, Seats};
 
-/// Parts that may wait for their geometry at once. One past them is counted.
+/// Parts that may wait for their geometry at once. One past them is counted, and folded again with the next frame.
 pub const MAX_WAITING: usize = 1 << 14;
 
 /// The two tables the fold walks.
@@ -160,6 +160,8 @@ pub struct Fold {
     again: usize,
     waits: Vec<bool>,
     room: usize,
+    /// Those there was no room for. They are marked again when the next frame begins.
+    over: Vec<i32>,
 }
 
 /// The three things a fold moves, as one call has them.
@@ -203,6 +205,7 @@ impl Fold {
             again: 0,
             waits: vec![false; parts],
             room: waiting,
+            over: Vec::new(),
         }
     }
 
@@ -227,8 +230,13 @@ impl Fold {
             (self.tally.seated, self.tally.released, self.tally.rewritten) = (0, 0, 0);
             (self.at, self.check, self.again, self.reads) = (At::Object(0), check, 0, false);
             self.lines.clear();
+            for p in self.over.drain(..) {
+                if t.db.lives(Of::Parts, p as usize) {
+                    t.db.mark_part(p as usize, DIRTY_MATERIAL);
+                }
+            }
         }
-        self.hear(t.db);
+        self.hear();
         self.lines.clear();
         self.reads = false;
         while let At::Object(k) = self.at {
@@ -277,8 +285,7 @@ impl Fold {
     }
 
     /// Takes the answers of the last piece.
-    fn hear(&mut self, db: &mut impl Scene) {
-        let mut lost = false;
+    fn hear(&mut self) {
         for k in 0..self.lines.len() {
             let l = self.lines[k];
             let Some(p) = usize::try_from(l.row).ok().filter(|&p| p < self.waits.len()) else { continue };
@@ -290,15 +297,11 @@ impl Fold {
                         self.waiting.push(l.row);
                     } else {
                         self.tally.overflow = self.tally.overflow.wrapping_add(1);
-                        db.mark_part(p, DIRTY_MATERIAL);
-                        lost = true;
+                        self.over.push(l.row);
                     }
                 }
                 _ => {}
             }
-        }
-        if lost && self.at == At::Waiting {
-            db.take_dirty(Of::Parts);
         }
         let (mut k, mut kept) = (0, 0);
         self.waiting.retain(|&p| {

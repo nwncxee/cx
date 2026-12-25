@@ -359,13 +359,17 @@ fn who_waits_is_asked_until_it_lands() {
     h.frame();
     assert_eq!((h.fold.tally().waiting, h.fold.waits.iter().any(|w| *w)), (0, false));
 
-    // one too many: it is counted, and not asked again before something marks it
+    // one too many: it is counted, and folded again with every frame until it finds room or lands
     h.make(WORLD, 0, &[0, 0, 2, 2]).unwrap();
     h.frame();
     assert_eq!((h.fold.tally().waiting, h.fold.tally().overflow), (3, 1));
+    h.frame();
+    assert_eq!((h.fold.tally().waiting, h.fold.tally().overflow, h.log.len()), (3, 2, 4));
     h.resident = vec![true; RECIPES];
     h.frame();
-    assert_eq!((h.fold.tally().waiting, h.drawn.values().filter(|d| !d.staged).count()), (0, 1));
+    assert_eq!((h.fold.tally().waiting, h.drawn.values().filter(|d| !d.staged).count()), (0, 0));
+    h.frame();
+    assert_eq!(h.log, []);
 }
 
 #[test]
@@ -521,7 +525,7 @@ fn no_slot_keeps_what_its_last_part_left() {
                 let p = d.part as usize;
                 assert!(h.db.parts.live_at(p), "frame {f}: a dead part is drawn");
                 assert_eq!(d.recipe, h.db.recipe[p], "frame {f}");
-                assert!(!ample || d.staged || h.fold.waits[p], "frame {f}: part {p} is not staged and nobody asks again");
+                assert!(d.staged || h.fold.waits[p] || h.fold.over.contains(&d.part), "frame {f}: part {p} is not staged and nobody asks again");
             }
             for p in (0..PARTS).filter(|&p| ample && h.db.parts.live_at(p) && h.db.recipe[p] >= 0) {
                 let world = h.db.object(h.db.object_of(p).object).scene == WORLD;

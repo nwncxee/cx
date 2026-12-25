@@ -1210,38 +1210,36 @@ books	too many waiting: as many wait as can, and five more, frame 1	high 16391 l
 marked	too many waiting: as many wait as can, and five more, frame 1	cull all, casters all, touched -, shadows baked again
 order	too many waiting: as many wait as can, and five more, frame 1	16391: (16391 9755c7 0 1 .. 16390), runs 0-16391 16391-16391 16391-16391 16391-16391 16391-16391, movers 0 1 16386 16387 16388 16389 16390
 grids	too many waiting: as many wait as can, and five more, frame 1	objects 1 filed 2 movers 0 unboxed in 1 cells, seats 16384 filed 0 unboxed in 1; all: objects 1 3 2 seats (16384 e18474 16385 16384 .. 2); east: objects 1 3 seats -; east and a bit: objects 1 3 seats -; a slab: objects 1 3 2 seats -
-answers	too many waiting: as many wait as can, and five more, frame 2	wrote 0: seated 0 released 0 rewritten 0, waiting 16384
-books	too many waiting: as many wait as can, and five more, frame 2	high 16391 live 16391 free 0/0 - set 16392 static set 16384 grid gen 16384 mover gen 7 casters 2 tenancy 16391 seated 16391 no range 49157 reclassified 2 cast on 2 static churn 16384 mover churn 7, movers 0 1 16386 16387 16388 16389 16390
+answers	too many waiting: as many wait as can, and five more, frame 2	wrote 5: seated 0 released 0 rewritten 5, waiting 16384, too many to wait 5
+books	too many waiting: as many wait as can, and five more, frame 2	high 16391 live 16391 free 0/0 - set 16392 static set 16384 grid gen 16384 mover gen 7 casters 2 tenancy 16391 seated 16391 no range 49162 reclassified 2 cast on 2 static churn 16384 mover churn 7, movers 0 1 16386 16387 16388 16389 16390
 marked	too many waiting: as many wait as can, and five more, frame 2	cull all, casters -, touched -
-answers	too many waiting: the arena has room, frame 1	wrote 0: seated 0 released 0 rewritten 0, waiting 16384
+answers	too many waiting: the arena has room, frame 1	wrote 5: seated 0 released 0 rewritten 5, waiting 16384, too many to wait 5
 seats	too many waiting: the arena has room, frame 1	0 free; 1 free
 columns	too many waiting: the arena has room, frame 1	_oDbPart:54a4d4 _oDbRecipe:f8bb65 _oTri:3e9543 _castOk:34dd67 _dBox:4847dd
 chains	too many waiting: the arena has room, frame 1	0: -; 1: -
-books	too many waiting: the arena has room, frame 1	high 16391 live 16389 free 2/0 0 1 set 16394 static set 16384 grid gen 16384 mover gen 9 static keys 2 casters 2 tenancy 16391 seated 16391 released 2 no range 65541 reclassified 2 cast on 2 static churn 16384 mover churn 9, movers 16390 16389 16386 16387 16388
+books	too many waiting: the arena has room, frame 1	high 16391 live 16389 free 2/0 0 1 set 16394 static set 16384 grid gen 16384 mover gen 9 static keys 2 casters 2 tenancy 16391 seated 16391 released 2 no range 65551 reclassified 2 cast on 2 static churn 16384 mover churn 9, movers 16390 16389 16386 16387 16388
 marked	too many waiting: the arena has room, frame 1	cull - after -, casters -, touched -
 order	too many waiting: the arena has room, frame 1	16389: (16389 315f6f 2 3 .. 16390), runs 0-16389 16389-16389 16389-16389 16389-16389 16389-16389, movers 16386 16387 16388 16389 16390
 grids	too many waiting: the arena has room, frame 1	objects 1 filed 1 movers 0 unboxed in 1 cells, seats 16384 filed 0 unboxed in 1; all: objects 3 2 seats (16384 e18474 16385 16384 .. 2); east: objects 3 seats -; east and a bit: objects 3 seats -; a slab: objects 3 2 seats -
-answers	too many waiting: the arena has room, frame 2	wrote 0: seated 0 released 0 rewritten 0, waiting 16384
-books	too many waiting: the arena has room, frame 2	high 16391 live 16389 free 2/0 0 1 set 16394 static set 16384 grid gen 16384 mover gen 9 static keys 2 casters 2 tenancy 16391 seated 16391 released 2 no range 81925 reclassified 2 cast on 2 static churn 16384 mover churn 9, movers 16386 16387 16388 16389 16390
-answers	too many waiting: the arena has room, frame 3	wrote 0: seated 0 released 0 rewritten 0
+answers	too many waiting: the arena has room, frame 2	wrote 5: seated 0 released 0 rewritten 5, waiting 16384, too many to wait 5
+books	too many waiting: the arena has room, frame 2	high 16391 live 16389 free 2/0 0 1 set 16394 static set 16384 grid gen 16384 mover gen 9 static keys 2 casters 2 tenancy 16391 seated 16391 released 2 no range 81940 reclassified 2 cast on 2 static churn 16384 mover churn 9, movers 16386 16387 16388 16389 16390
+answers	too many waiting: the arena has room, frame 3	wrote 5: seated 0 released 0 rewritten 5
 seats	too many waiting: the arena has room, frame 3	4094 moved 9b6f7a28: 2 part 5 orc_waits:1 recipe 2 Opaque lit casts; .. 4095 part 4098 orc_waits:1 recipe 2 Opaque lit casts
 columns	too many waiting: the arena has room, frame 3	_castOk:876866 _gate:c1ee92 _dBox:994361 _dSph:9371c0 _dCastSph:9371c0 _dData:e634f2
-books	too many waiting: the arena has room, frame 3	high 16391 live 16389 free 2/0 0 1 set 16394 static set 16384 grid gen 16384 mover gen 9 static keys 2 casters 16386 tenancy 16391 seated 16391 released 2 no range 81925 reclassified 2 cast on 16386 static churn 16384 mover churn 9, movers 16386 16387 16388 16389 16390
-marked	too many waiting: the arena has room, frame 3	cull all, casters all, touched (16384 d4991f 2 3 .. 16385)
+books	too many waiting: the arena has room, frame 3	high 16391 live 16389 free 2/0 0 1 set 16394 static set 16384 grid gen 16384 mover gen 9 static keys 2 casters 16391 tenancy 16391 seated 16391 released 2 no range 81940 reclassified 2 cast on 16391 static churn 16384 mover churn 9, movers 16386 16387 16388 16389 16390
+marked	too many waiting: the arena has room, frame 3	cull all, casters all, touched (16389 dc5cdb 16386 16387 .. 16385)
 answers	too many waiting: the arena has room, frame 4	wrote 0: seated 0 released 0 rewritten 0
 marked	too many waiting: the arena has room, frame 4	cull all, casters -, touched -
 answers	too many waiting: the arena has room, frame 5	wrote 0: seated 0 released 0 rewritten 0
 marked	too many waiting: the arena has room, frame 5	cull - after -, casters -, touched -
-answers	too many waiting: who is drawn	of the many 0 were never staged, of the five 5, wrote 0: seated 0 released 0 rewritten 0
-answers	too many waiting: the five asked once more	5, wrote 5: seated 0 released 0 rewritten 5
-books	too many waiting: the five asked once more	high 16391 live 16389 free 2/0 0 1 set 16394 static set 16384 grid gen 16384 mover gen 9 static keys 2 casters 16391 tenancy 16391 seated 16391 released 2 no range 81925 reclassified 2 cast on 16391 static churn 16384 mover churn 9, movers 16386 16387 16388 16389 16390
-marked	too many waiting: the five asked once more	cull 16386 16387 16388 16389 16390 after -, casters 16386 16387 16388 16389 16390, touched 16386 16387 16388 16389 16390
+answers	too many waiting: who is drawn	of the many 0 were never staged, of the five 0, wrote 0: seated 0 released 0 rewritten 0
+answers	too many waiting: the five asked once more	0, wrote 5: seated 0 released 0 rewritten 5
 answers	too many waiting: all go	0, wrote 16389: seated 0 released 16389 rewritten 0
 seats	too many waiting: all go	4094 moved 2784cfec: 2 free; .. 4095 free
 columns	too many waiting: all go	_oDbPart:c02580 _oDbRecipe:c02580 _oTri:34dd67 _castOk:34dd67 _dBox:4c792a
 chains	too many waiting: all go	2: -
-books	too many waiting: all go	high 16391 live 0 free 16391/0 (16391 9755c7 0 1 .. 16390) set 32783 static set 32768 grid gen 32768 mover gen 14 static keys 16391 casters 16391 tenancy 16391 seated 16391 released 16391 no range 81925 reclassified 2 cast on 16391 static churn 32768 mover churn 14
-marked	too many waiting: all go	cull - after 16386 16387 16388 16389 16390, casters -, touched -, shadows baked again
+books	too many waiting: all go	high 16391 live 0 free 16391/0 (16391 9755c7 0 1 .. 16390) set 32783 static set 32768 grid gen 32768 mover gen 14 static keys 16391 casters 16391 tenancy 16391 seated 16391 released 16391 no range 81940 reclassified 2 cast on 16391 static churn 32768 mover churn 14
+marked	too many waiting: all go	cull - after -, casters -, touched -, shadows baked again
 order	too many waiting: all go	0: -, runs 0-0 0-0 0-0 0-0 0-0, movers -
 grids	too many waiting: all go	objects 0 filed 0 movers 0 unboxed in 0 cells, seats 0 filed 0 unboxed in 0; all: objects - seats -; east: objects - seats -; east and a bit: objects - seats -; a slab: objects - seats -
 answers	too many waiting: everything gone	wrote 0: seated 0 released 0 rewritten 0
