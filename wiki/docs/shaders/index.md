@@ -74,6 +74,10 @@ Shaders that run code after `ApplyStandardShader()`, or read per-light arrays (`
 
 A sky material's `customShaderFS` runs whole as written for stock NWN: standard engine inputs in, display-space color out through `gl_FragColor`.
 
+### Spell targeting and area markers
+
+A server's own `inc_target.shd` runs in Alloy's lit shaders, on the ground, creatures and grass, just like on the stock client. Area markers drawn from it with scriptable uniforms (such as the red danger zones of a boss attack) show up under Alloy too. The file may include `inc_framebuffer`, but it cannot call its functions: Alloy has no finished frame to read at that point. If the file doesn't compile, `cx.log` says `the server's inc_target.shd does not compile` and Alloy draws its own targeting shape instead.
+
 ### The post-processing chain
 
 A fork of `fsfbpostpr.shd` (or `inc_postpr.shd`) runs whole in display space, so post-process effects driven by scriptable uniforms (such as ground spell indicators) keep working under Alloy too.

@@ -12,6 +12,11 @@
 // tables (scriptableInt(n) = i[10+n], scriptableFloat(n) = f[23+n]), and a name the stage does not
 // use resolves to -1, which GL ignores.
 
+// inc_framebuffer is never followed either: a lit stage has no finished frame to read, and that file names the
+// engine's clip and pixel terms, which this environment does not have. Cormyr's inc_target draws its area markers out of a
+// file that includes it and calls none of it, so following it cost the whole copy (#892).
+// $VANILLA-SKIP inc_framebuffer
+
 // inc_common's colour-space pair, and its exact curve. ApplyColorSpace goes display -> WORKING
 // space and RevertColorSpace comes back. The Alloy frame is linear, which is what working space is
 // on a gamma-correcting client, so content that converts either way gets what it expects -- and

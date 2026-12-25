@@ -5,6 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::overrides::{Lookup, Source};
+use super::source::get;
 use super::splice::{
     Ask, Gates, MAX_STAGE_CHARS, Spliced, chain_text, content_stage, engine_text, main_text, owned, splice,
     target_adapter,
@@ -185,6 +186,19 @@ fn an_override_region_is_content_alone() {
     let other = OVER.replace("inc_target", "inc_other");
     let mut c = chain(&[("inc_other", STOCK)], &["inc_other"]);
     assert_eq!(text(&other, &mut c), other, "no other file has an adapter");
+}
+
+/// Cormyr's `inc_target` draws its area markers out of a file that includes the engine's `inc_framebuffer`, whose names no
+/// lit stage has: spliced, it cost the whole copy.
+#[test]
+fn the_lit_environment_stands_in_for_the_framebuffer_reads() {
+    let src = [get("cx_vanenv_f.glsl", &mut Lines::new()).as_str(), "\n", OVER].concat();
+    let target = ["#include \"inc_markers\"\n", STOCK].concat();
+    let markers = "#ifndef INC_FRAMEBUFFER\n#include \"inc_framebuffer\"\n#endif\nvoid Markers(inout vec4 c) { }\n";
+    let mut c = chain(&[("inc_target", &target), ("inc_markers", markers), ("inc_framebuffer", "uniform sampler2D texFBColor;\n")], &["inc_target"]);
+    let t = text(&src, &mut c);
+    assert!(t.contains("void Markers(") && t.contains(STOCK), "the copy and its own file are in");
+    assert!(!t.contains("texFBColor") && !c.asked.iter().any(|a| a.starts_with("inc_framebuffer")), "{:?}", c.asked);
 }
 
 const HALF: &str = "#include \"inc_standard\"\n#include \"s\"\nuniform float fGain;\nvoid main()\n{\n    ApplyStandardShader();\n    vPosView.x += fGain;\n}\n";

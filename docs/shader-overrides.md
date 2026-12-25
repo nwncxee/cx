@@ -209,7 +209,9 @@ entry can carry. `ShaderSource.SelfCheck` refuses a longer name.
   `inc_standard.shd` calls. When it calls the split pair `GetTargetGroundHighlightStrength()` and
   `ApplyTargetGroundHighlight(inout vec4, float)`, Alloy calls that pair on display colour. Otherwise it calls the
   engine's `ApplyTargetGroundHighlighting(inout vec4)` on linear colour, as the stock `inc_standard.shd` does.
-  Comments don't count, in either file. A copy that does not define what `inc_standard.shd` calls is ignored,
+  Comments don't count, in either file. The copy may include files of its own and read the scriptable uniforms, as a
+  server's area markers do. `inc_framebuffer` stands for nothing there: a lit stage has no finished frame to read, so a
+  copy may include it but not call it. A copy that does not define what `inc_standard.shd` calls is ignored,
   with a log line. A copy that does not compile in Alloy's stages (one that defines its entry point only for
   `POSITION_VIEW`, say) gets a log line, and Alloy's own shape draws until the module changes. Every uniform
   the engine sets for the shape is uploaded under the engine's name (`targetShape`,

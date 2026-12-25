@@ -1741,6 +1741,20 @@ TARGET_FIXTURE = {
                          "    FragmentColor.rgb = RevertColorSpace(FragmentColor.rgb);\n"
                          "    ApplyTargetGroundHighlight(FragmentColor, fTargetHighlight);\n}\n"),
     }, ("ApplyTargetGroundHighlight",)),
+    # a server's area markers: the copy draws them out of a file of its own, which includes the engine's framebuffer reads
+    "area markers over inc_framebuffer": ({
+        "inc_target": ('#include "inc_fixmarkers"\n' + TARGET_HEAD
+                       + "void ApplyTargetGroundHighlighting(inout vec4 FragmentColor)\n{\n    FixMarkers(FragmentColor);\n"
+                       "    FragmentColor.rgb = mix(FragmentColor.rgb, COLOR_WHITE.rgb, targetShapeColour.rgb * FixTargetWeight());\n"
+                       "}\n#endif\n#endif\n"),
+        "inc_fixmarkers": ('#ifndef INC_FRAMEBUFFER\n#include "inc_framebuffer"\n#endif\n'
+                           "void FixMarkers(inout vec4 c)\n{\n"
+                           "    if (length(vPosWorld.xy) < 5.0) c.rgb = mix(c.rgb, vec3(1.0, 0.0, 0.0), 0.6);\n}\n"),
+        "inc_framebuffer": ("#ifndef INC_FRAMEBUFFER\n#define INC_FRAMEBUFFER\nuniform sampler2D texFBDepth;\n"
+                            "float GetDepth(vec2 uv) { return nearClip / (1.0 - texture2D(texFBDepth, uv).x * fDepthToLinearModifier); }\n"
+                            "#endif\n"),
+        "inc_standard": "void ApplyStandardShader()\n{\n    ApplyTargetGroundHighlighting(FragmentColor);\n}\n",
+    }, ("ApplyColorSpace", "ApplyTargetGroundHighlighting", "RevertColorSpace")),
 }
 # Mirrors ContentStage.SelfCheck's AlloyBranch case: CX_ALLOY conditionals nested in a dead branch, an #else, an #elif
 # that opens a plain conditional, and the lines that survive.
