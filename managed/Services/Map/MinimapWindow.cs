@@ -18,6 +18,10 @@ internal sealed class MinimapWindow
     /// <summary>Design width of the clock-only shape, and the strip its default place leaves at the
     /// bottom: the stock compass, whose top edge is 130 px up, and a gap.</summary>
     private const float ClockDesignW = 104f, CompassClearH = 138f;
+    private const float ZoomStep = 0.5f;
+    /// <summary>Design pixels between the rim and the area's edge under <c>map.withinarea</c>: room for the player's
+    /// arrow and the compass badges.</summary>
+    private const float AreaInset = 10f;
 
     private readonly Tooltip _tip = new();
     private readonly object _tipKeyHit = new();
@@ -373,8 +377,7 @@ internal sealed class MinimapWindow
         }
         else
         {
-            float pxPerMeter = MapKnobs.MinimapZoom.V * s;
-            var xf = model.BuildMinimapTransform(circle ? _cx : _mapX + _mapW * 0.5f, circle ? _cy : _mapY + _mapH * 0.5f, pxPerMeter, rotate);
+            var xf = CurrentTransform(model);
             renderer.DrawMap(
                 model, in xf, bg, fg, small,
                 _mapX, _mapY, _mapW, _mapH,
@@ -661,7 +664,7 @@ internal sealed class MinimapWindow
             if (mb >= 0)
             {
                 _pressMicro = mb;
-                HandleMicroButton(mb);
+                HandleMicroButton(model, mb);
                 return true;
             }
         }
@@ -825,9 +828,18 @@ internal sealed class MinimapWindow
     public bool MouseWheel(MapModel model, int dy)
     {
         if (dy == 0 || !_hoveredWidget || ClockOnly || model.IsMapUnavailable) return false;
-        float step = dy > 0 ? 0.5f : -0.5f;
-        MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.Own + step);
+        StepZoom(model, zoomIn: dy > 0);
         return true;
+    }
+
+    /// <summary>One wheel notch or button press of zoom. Zooming in starts from the zoom on screen, which a small area
+    /// kept in view holds closer than the setting.</summary>
+    private void StepZoom(MapModel model, bool zoomIn)
+    {
+        float zoom = MapKnobs.MinimapZoom.Own;
+        if (zoomIn && MapKnobs.WithinArea.V && model.Snap.Valid)
+            zoom = MathF.Max(zoom, CurrentTransform(model).PxPerMeter / Metrics.Scale);
+        MapKnobs.MinimapZoom.Set(zoom + (zoomIn ? ZoomStep : -ZoomStep));
     }
 
     public void ClearHover(bool immediate = true)
@@ -855,11 +867,15 @@ internal sealed class MinimapWindow
     private MapViewTransform CurrentTransform(MapModel model)
     {
         bool circle = IsCircle;
-        float pxPerMeter = MapKnobs.MinimapZoom.V * Metrics.Scale;
-        return model.BuildMinimapTransform(
-            circle ? _cx : _mapX + _mapW * 0.5f,
-            circle ? _cy : _mapY + _mapH * 0.5f,
-            pxPerMeter, MapKnobs.Rotate.V);
+        float s = Metrics.Scale;
+        float pxPerMeter = MapKnobs.MinimapZoom.V * s;
+        float cx = circle ? _cx : _mapX + _mapW * 0.5f;
+        float cy = circle ? _cy : _mapY + _mapH * 0.5f;
+        if (!MapKnobs.WithinArea.V)
+            return model.BuildMinimapTransform(cx, cy, pxPerMeter, MapKnobs.Rotate.V);
+        return model.BuildMinimapAreaTransform(
+            cx, cy, _mapW * 0.5f, _mapH * 0.5f, AreaInset * s, circle,
+            pxPerMeter, MapKnobs.MinimapZoomMax * s, MapKnobs.Rotate.V);
     }
 
     private int HitMicroButton(float px, float py, int count)
@@ -875,18 +891,18 @@ internal sealed class MinimapWindow
         return -1;
     }
 
-    private void HandleMicroButton(int idx)
+    private void HandleMicroButton(MapModel model, int idx)
     {
         switch (idx)
         {
             case 0: OnOpenFullMap?.Invoke(); break;
             case 1:
                 UiSound.PlayButton();
-                MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.Own + 0.5f);
+                StepZoom(model, zoomIn: true);
                 break;
             case 2:
                 UiSound.PlayButton();
-                MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.Own - 0.5f);
+                StepZoom(model, zoomIn: false);
                 break;
             case 3:
                 UiSound.PlayButton();

@@ -12,8 +12,10 @@ internal static class MapKnobs
     internal const string ClockLocal = "local", ClockServer = "server", ClockModule = "module", ClockOff = "off";
     internal const string AnimWave = "wave", AnimFade = "fade", AnimOff = "off";
 
+    internal const float MinimapZoomMax = 8.0f;
+
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, Minimap, Rotate, Lock, ClickThrough;
+    internal static readonly Knob<bool> Enabled, Minimap, Rotate, WithinArea, Lock, ClickThrough;
     internal static readonly Knob<bool> Coords, Trail, Grid, CameraCone, EdgeIndicators, ClickWalk, AboveNui;
     internal static readonly Knob<string> Shape, LabelPos, Clock, Anim, MinimapKey, MinimapAnchor;
     internal static readonly Knob<float> MinimapSize, MinimapZoom, Opacity, MoveFade, Scale, FullOpacity;
@@ -47,10 +49,12 @@ internal static class MapKnobs
             changed: MapService.Relayout).AllowServer();
         Rotate = G.Toggle("rotate", "Rotate minimap with camera", false,
             help: "Rotates the minimap so the direction your camera faces is always up, with orbiting N/E/S/W compass markers.").AllowServer();
+        WithinArea = G.Toggle("withinarea", "Keep minimap inside the area", false,
+            help: "Stops the minimap at the area's edges instead of always centering on your character, and centers an area that fits. Zoom all the way out to see the whole area.").AllowServer();
         MinimapSize = G.Slider("minimapsize", "Minimap size", 140f, 360f, 10f, 210f, "px",
             help: "Diameter (circle) or width (square) of the persistent minimap, in design pixels.",
             changed: MapService.Relayout).AllowServer();
-        MinimapZoom = G.Slider("minimapzoom", "Minimap zoom", 1.0f, 8.0f, 0.25f, 3.0f, "x",
+        MinimapZoom = G.Slider("minimapzoom", "Minimap zoom", 0.25f, MinimapZoomMax, 0.25f, 3.0f, "x",
             help: "Scale of the persistent minimap in pixels per metre. Also adjustable with the mouse wheel over the minimap.").AllowServer();
         Opacity = G.Slider("opacity", "Minimap opacity", 0.25f, 1.0f, 0.05f, 0.92f, "", Tier.Advanced,
             help: "Overall opacity of the persistent minimap when idle.").AllowServer();
@@ -100,6 +104,7 @@ internal static class MapKnobs
         Shape.ShowIf = MinimapOn;
         LabelPos.ShowIf = MinimapOn;
         Rotate.ShowIf = MinimapOn;
+        WithinArea.ShowIf = MinimapOn;
         MinimapSize.ShowIf = MinimapOn;
         MinimapZoom.ShowIf = MinimapOn;
         Opacity.ShowIf = MinimapOn;

@@ -470,6 +470,8 @@ internal static class MapSelfCheck
             CX.Ui.WindowSnap.EndInject();
         }
 
+        CheckMinimapWithinArea(check, model);
+
         // 5c'. Approved example: the full map's move and resize are WindowFrame's. The header drag stays on screen and
         // shows the grid, a right-button release mid-drag leaves it alone, the corner resize stops at the floor and at
         // the screen edge without snapping, and each saves once on the left release.
@@ -899,5 +901,59 @@ internal static class MapSelfCheck
         }
 
         log.Info(check.Ok ? "MapSelfCheck: passed" : "MapSelfCheck: FAILED");
+    }
+
+    /// <summary>map.withinarea over a 60 x 60 m area with the player at (15, 15): where the middle of the minimap points
+    /// (a right click there reports it) and what one wheel notch does. Oracle: hand-computed positions.</summary>
+    private static void CheckMinimapWithinArea(Checker check, MapModel model)
+    {
+        check.Expect(KnobGroup.Find("map.withinarea") == MapKnobs.WithinArea && !MapKnobs.WithinArea.Default
+                     && MapKnobs.WithinArea.ServerHold == ServerHoldPolicy.Allow,
+                     "map.withinarea ships off and is server-holdable");
+
+        bool savedWithin = MapKnobs.WithinArea.V, savedRotate = MapKnobs.Rotate.V, savedPlaced = MapKnobs.MmPlaced.V;
+        string savedShape = MapKnobs.Shape.V;
+        float savedZoom = MapKnobs.MinimapZoom.V, savedSize = MapKnobs.MinimapSize.V;
+        try
+        {
+            MapKnobs.MmPlaced.V = false;
+            MapKnobs.Rotate.V = false;
+            MapKnobs.Shape.V = MapKnobs.ShapeSquare;
+            MapKnobs.MinimapSize.V = 210f;
+            var mm = new MinimapWindow();
+            mm.EnsurePlaced(1920, 1080);
+            int mx = (int)MathF.Round(mm.X + mm.Size * 0.5f);
+            int my = (int)MathF.Round(mm.OuterRect.Y + mm.OuterMargins(mm.Size).Top + mm.Size * 0.5f);
+            float wx = 0f, wy = 0f;
+            mm.OnContextMenu = (_, _, x, y, _) => { wx = x; wy = y; };
+            bool MiddleIs(float x, float y)
+            {
+                mm.MouseButton(model, true, 3, mx, my, 0, 1);
+                mm.MouseButton(model, false, 3, mx, my, 0, 1);
+                return MathF.Abs(wx - x) < 0.5f && MathF.Abs(wy - y) < 0.5f;
+            }
+
+            MapKnobs.WithinArea.V = false;
+            MapKnobs.MinimapZoom.V = 4f;
+            check.Expect(MiddleIs(15f, 15f), $"map.withinarea off centers the minimap on the player ({wx}, {wy})");
+
+            // 92 design px from the middle to the inset rim: 23 m at 4 px/m.
+            MapKnobs.WithinArea.V = true;
+            check.Expect(MiddleIs(23f, 23f), $"map.withinarea stops the minimap at the area's edges ({wx}, {wy})");
+
+            MapKnobs.MinimapZoom.V = 1f;
+            check.Expect(MiddleIs(30f, 30f), $"map.withinarea centers an area that fits ({wx}, {wy})");
+
+            // The whole area is on screen at 184 / 60 = 3.07 px/m, so a notch in goes to 3.57, not to 1.5.
+            mm.MouseMove(model, mx, my, 1920, 1080, 0, 10.0);
+            mm.MouseWheel(model, 1);
+            check.Expect(MathF.Abs(MapKnobs.MinimapZoom.V - 3.57f) < 0.13f,
+                         $"zooming in starts from the zoom on screen ({MapKnobs.MinimapZoom.V})");
+        }
+        finally
+        {
+            MapKnobs.WithinArea.V = savedWithin; MapKnobs.Rotate.V = savedRotate; MapKnobs.MmPlaced.V = savedPlaced;
+            MapKnobs.Shape.V = savedShape; MapKnobs.MinimapZoom.V = savedZoom; MapKnobs.MinimapSize.V = savedSize;
+        }
     }
 }

@@ -683,6 +683,9 @@ public sealed unsafe class MapService : IExtenderService
             if (!unavailable)
                 list.Add(new(MapKnobs.Rotate.V ? "North-Up Orientation" : "Rotate with Camera",
                              tag: new CtxAction("toggle_rotate", wx, wy, wz, hit)));
+            if (!unavailable && !MinimapWindow.ClockOnly)
+                list.Add(new(MapKnobs.WithinArea.V ? "Always Center on Me" : "Keep Inside the Area",
+                             tag: new CtxAction("toggle_withinarea", wx, wy, wz, hit)));
             list.Add(new(MapKnobs.Lock.V ? "Unlock Minimap Position" : "Lock Minimap Position",
                          tag: new CtxAction("toggle_lock", wx, wy, wz, hit)));
             list.Add(new("Hide Minimap", tag: new CtxAction("hide_minimap", wx, wy, wz, hit)));
@@ -770,6 +773,9 @@ public sealed unsafe class MapService : IExtenderService
             case "toggle_rotate":
                 MapKnobs.Rotate.Set(!MapKnobs.Rotate.Own);
                 break;
+            case "toggle_withinarea":
+                MapKnobs.WithinArea.Set(!MapKnobs.WithinArea.Own);
+                break;
             case "toggle_lock":
                 MapKnobs.Lock.Set(!MapKnobs.Lock.Own);
                 break;
@@ -800,7 +806,7 @@ public sealed unsafe class MapService : IExtenderService
 
     private static void RegisterCommands()
     {
-        CommandRegistry.Global.Register("/minimap", "Toggle the persistent HUD minimap, or /minimap circle | square | clockonly | above | below | clock <local|server|module|off> | rotate | lock | wave", args =>
+        CommandRegistry.Global.Register("/minimap", "Toggle the persistent HUD minimap, or /minimap circle | square | clockonly | above | below | clock <local|server|module|off> | rotate | area | lock | wave", args =>
         {
             if (!MapKnobs.Enabled.V) return "Enable map.enabled first (/map enabled on).";
             string t = args.Trim().ToLowerInvariant();
@@ -834,6 +840,9 @@ public sealed unsafe class MapService : IExtenderService
                 case "rotate":
                     MapKnobs.Rotate.Set(!MapKnobs.Rotate.Own);
                     return MapKnobs.Rotate.V ? "Minimap rotation: camera-follow." : "Minimap rotation: north-up.";
+                case "area":
+                    MapKnobs.WithinArea.Set(!MapKnobs.WithinArea.Own);
+                    return MapKnobs.WithinArea.V ? "Minimap: stays inside the area." : "Minimap: always centered on you.";
                 case "lock":
                     MapKnobs.Lock.Set(!MapKnobs.Lock.Own);
                     return MapKnobs.Lock.V ? "Minimap locked." : "Minimap unlocked.";
@@ -841,7 +850,7 @@ public sealed unsafe class MapService : IExtenderService
                     _s.Model.PreviewWave(NowSec());
                     return "Playing tile discovery wavefront preview.";
                 default:
-                    return "Usage: /minimap [circle | square | clockonly | above | below | clock <local|server|module|off> | rotate | lock | wave]";
+                    return "Usage: /minimap [circle | square | clockonly | above | below | clock <local|server|module|off> | rotate | area | lock | wave]";
             }
         });
 
