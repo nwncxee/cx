@@ -7,7 +7,7 @@ use core::ffi::c_void;
 use core::sync::atomic::Ordering;
 
 use cx_core::math::sqrt_f32;
-use cx_core::services::sound_mix::{AC_MATS, MAX_DURATION, MAX_PROBES, MAX_REFL, MAX_SLOTS, SIM_LIFT, ac_tune, ipl_of, listener_frame};
+use cx_core::services::sound_mix::{AC_MATS, MAX_DURATION, MAX_PROBES, MAX_REFL, MAX_SLOTS, SIM_LIFT, ac_tune, ipl_of, listener_frame, sim_ear};
 use cx_core::services::sound_reverb::REVERB_DESIGNED;
 
 use super::ipl::{self, Handle, IPLVector3};
@@ -258,7 +258,8 @@ pub(super) fn sim_tick(core: &SoundCoreState, sp: &mut SimPriv) {
         let mut g = core.lock();
         cfg = g.cfg;
         (cfg.duration, cfg.bounces) = ac_tune(cfg.duration, cfg.bounces, g.scene_mat);
-        (lp, lat, lup) = (g.lpos, g.lat, g.lup);
+        // walls and echoes are the character's; the render keeps the engine's listener for direction and distance
+        (lp, lat, lup) = (sim_ear(g.character, g.lpos), g.lat, g.lup);
         sp.snap = g.slots;
         set = g.pend_set;
         if set {

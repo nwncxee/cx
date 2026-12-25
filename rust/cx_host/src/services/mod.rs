@@ -3,8 +3,10 @@
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
+use cx_core::camera::solve::TYPE_CREATURE;
+
 use crate::engine::engine_gen::SymId;
-use crate::engine::engine_gen::views::{CClientExoApp, CClientExoAppInternal, CNWCModule};
+use crate::engine::engine_gen::views::{CClientExoApp, CClientExoAppInternal, CNWCModule, CNWCObject};
 use crate::runtime::service::HostContext;
 
 pub mod alloy;
@@ -128,6 +130,32 @@ pub(crate) unsafe fn live_module(app_mgr_sym: &AtomicPtr<c_void>) -> CNWCModule 
     } else {
         unsafe { CClientExoApp::new(app).get_module() }.unwrap_or(CNWCModule::new(0))
     }
+}
+
+/// The player's own creature, or null: no character in the world, or the game object is not a creature.
+///
+/// # Safety
+/// `app_mgr_sym` must hold null or the resolved `AppManager` global symbol address.
+pub(crate) unsafe fn live_player_creature(app_mgr_sym: &AtomicPtr<c_void>) -> CNWCObject {
+    const NONE: CNWCObject = CNWCObject::new(0);
+    let app = unsafe { live_exo_app(app_mgr_sym) };
+    if app == 0 {
+        return NONE;
+    }
+    let app = CClientExoApp::new(app);
+    let intern = unsafe { app.internal() };
+    if intern.is_null() {
+        return NONE;
+    }
+    let id = unsafe { intern.player_creature_id() };
+    let Some(go) = (unsafe { app.get_game_object(id) }) else {
+        return NONE;
+    };
+    if go.is_null() {
+        return NONE;
+    }
+    let obj = unsafe { go.as_nwc_object() };
+    if !obj.is_null() && unsafe { obj.r#type() == TYPE_CREATURE } { obj } else { NONE }
 }
 
 /// Resolve all required engine symbols for a service, logging once on stand-down.

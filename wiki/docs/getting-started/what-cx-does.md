@@ -32,7 +32,7 @@ Camera upgrades include smoothing, field-of-view and anchor controls for true th
 
 ## Sound
 
-CX integrates **Steam Audio** for 3D spatial sound with HRTF (making sound direction much clearer on headphones). Reverb is traced from each area's geometry so caves echo like caves, walls muffle sounds behind them, harsh soundscapes are tamed, and music and ambience crossfade smoothly.
+CX integrates **Steam Audio** for 3D spatial sound with HRTF (making sound direction much clearer on headphones). Reverb is traced from each area's geometry so caves echo like caves, walls muffle sounds behind them (as your character hears it, wherever the camera is), harsh soundscapes are tamed, and music and ambience crossfade smoothly.
 
 ## Server and module features
 

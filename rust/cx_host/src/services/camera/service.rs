@@ -392,27 +392,7 @@ pub fn module() -> isize {
 
 #[inline]
 pub fn player_creature() -> isize {
-    let a = app();
-    if a == 0 {
-        return 0;
-    }
-    let intern = unsafe { CClientExoApp::new(a).internal() };
-    if intern.is_null() {
-        return 0;
-    }
-    let id = unsafe { intern.player_creature_id() };
-    let Some(go) = (unsafe { CClientExoApp::new(a).get_game_object(id) }) else {
-        return 0;
-    };
-    if go.is_null() {
-        return 0;
-    }
-    let obj = unsafe { go.as_nwc_object() };
-    if !obj.is_null() && unsafe { obj.r#type() == TYPE_CREATURE } {
-        obj.ptr
-    } else {
-        0
-    }
+    unsafe { crate::services::live_player_creature(&APP_MGR_SYM).ptr }
 }
 
 pub fn area_creatures() -> i32 {

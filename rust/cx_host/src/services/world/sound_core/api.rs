@@ -41,6 +41,7 @@ pub fn table() -> CxAudioApi {
         begin3d: Some(begin3d),
         end3d: Some(end3d),
         move_src: Some(move_src),
+        character: Some(character),
         environment: Some(environment),
         preset_row: Some(preset_row_of),
         scene: Some(scene),
@@ -355,6 +356,18 @@ unsafe extern "C" fn move_src(src: u32, x: f32, y: f32, z: f32) {
     if let Some(i) = g.slot_of(src) {
         g.slots[i].pos = [x, y, z];
     }
+}
+
+/// The player character's position (3 floats, its feet), or null while there is none: where the simulation listens
+/// from. Per frame.
+unsafe extern "C" fn character(pos: *const f32) {
+    let core = &CORE;
+    if core.stopped() {
+        return;
+    }
+    // SAFETY: a non-null `pos` carries 3 floats.
+    let p = (!pos.is_null()).then(|| unsafe { [*pos, *pos.add(1), *pos.add(2)] });
+    core.lock().character = p;
 }
 
 /// soundeax.2da's row for the area (CExoSound::SetEnvironment); -1 clears.

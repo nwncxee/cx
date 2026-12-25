@@ -70,6 +70,9 @@ const REQUIRED_SOUND_CLASSES: [&str; 6] = [
     "CExoStreamingSoundSourceInternal",
 ];
 
+/// What `push_character` reads. Missing, sound plays on and its simulation listens from the engine's listener.
+const CHARACTER_CLASSES: [&str; 2] = ["CClientExoAppInternal", "CNWCObject"];
+
 const POST_PRESENT_PHASE: usize = PHASE_COUNT - 1;
 const STREAM_THREAD_CYCLE_MS: u32 = 20;
 const WIN_MSG_CHAIN_PRIORITY: i32 = 200;
@@ -102,6 +105,7 @@ pub struct CxAudioApi {
     pub begin3d: Option<unsafe extern "C" fn(meta: *const CxaMeta)>,
     pub end3d: Option<unsafe extern "C" fn()>,
     pub move_src: Option<unsafe extern "C" fn(src: u32, x: f32, y: f32, z: f32)>,
+    pub character: Option<unsafe extern "C" fn(pos: *const f32)>,
     pub environment: Option<unsafe extern "C" fn(row: i32)>,
     pub preset_row: Option<unsafe extern "C" fn(label: *const u8) -> i32>,
     pub scene: Option<
@@ -182,6 +186,8 @@ struct SoundRuntimeState {
     cbs: SoundHostCallbacks,
     pending_failure: Option<String>,
     resampler_cstr: Vec<u8>,
+    /// This build's layout can say where the player character stands.
+    character_known: bool,
     // SoundScene cold tracking:
     scene_area: isize,
     scene_area_id: u32,
@@ -221,6 +227,7 @@ impl SoundRuntimeState {
                 begin3d: None,
                 end3d: None,
                 move_src: None,
+                character: None,
                 environment: None,
                 preset_row: None,
                 scene: None,
@@ -239,6 +246,7 @@ impl SoundRuntimeState {
             },
             pending_failure: None,
             resampler_cstr: Vec::new(),
+            character_known: false,
             scene_area: 0,
             scene_area_id: 0,
             scene_frame: 0,
@@ -374,6 +382,7 @@ static SLOT_WIN_MSG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_BEGIN3D: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_END3D: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_MOVE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_CHARACTER: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_AL_LIVE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_ENV: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_MUSIC: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -392,6 +401,7 @@ fn cache_hot_api(api: &CxAudioApi) {
     crate::services::store_opt_fn(&CXA_BEGIN3D, api.begin3d);
     crate::services::store_opt_fn(&CXA_END3D, api.end3d);
     crate::services::store_opt_fn(&CXA_MOVE, api.move_src);
+    crate::services::store_opt_fn(&CXA_CHARACTER, api.character);
     crate::services::store_opt_fn(&CXA_AL_LIVE, api.al_live);
     crate::services::store_opt_fn(&CXA_ENV, api.environment);
     crate::services::store_opt_fn(&CXA_MUSIC, api.music);
@@ -1057,6 +1067,26 @@ fn stream_al_source(src: CExoStreamingSoundSource) -> u32 {
     unsafe { CExoStreamingSoundSourceInternal::new(internal).source() }
 }
 
+/// Tells the core where the player character stands: walls and echoes are worked out from there, not from the
+/// engine's listener, which the camera pulls off the character.
+fn push_character() {
+    if !STATE.lock().character_known {
+        return;
+    }
+    let Some(f) = (unsafe {
+        crate::services::read_trampoline::<unsafe extern "C" fn(*const f32)>(&CXA_CHARACTER)
+    }) else {
+        return;
+    };
+    let me = unsafe { crate::services::live_player_creature(&APP_MANAGER_SYM) };
+    if me.is_null() {
+        unsafe { f(core::ptr::null()) };
+        return;
+    }
+    let p = unsafe { me.position() };
+    unsafe { f([p.x, p.y, p.z].as_ptr()) };
+}
+
 fn push_underwater() {
     if cxa_al_live_now() == 0 {
         return;
@@ -1286,6 +1316,7 @@ pub unsafe extern "C" fn on_tick(_ctx: usize) {
     tick_streams();
     push_rain();
     push_underwater();
+    push_character();
 
     let now = clock::monotonic_ticks();
     let prev = STATS_AT_TICKS.load(Ordering::Acquire);
@@ -1657,6 +1688,9 @@ impl RustService for SoundBootService {
             );
             let _ = crate::services::store_trampoline(&SHUTDOWN_ORIG, orig);
         }
+
+        STATE.lock().character_known =
+            crate::services::require_classes(ctx, &CHARACTER_CLASSES, "sound from the character's ears");
 
         let _ = ctx
             .frames

@@ -40,6 +40,8 @@ pub const MAX_PROBES: i32 = 1500;
 /// The simulation traces from this far above a sound's position: the engine places a sound at its object's feet,
 /// on the floor, where the floor (and a chest's own box) occluded it -- 35 dB off a sound in the open.
 pub const SIM_LIFT: f32 = 1.0;
+/// The character's ears above its position, as the engine's own listener has them (`UpdateSoundEngine`).
+pub const EAR_HEIGHT: f32 = 1.8;
 /// prioritygroups.2da row 17, `Player_Footsteps`: `PlayFootstep`'s group for the local player only (others take 16/18).
 pub const GROUP_OWN_STEPS: i32 = 17;
 /// The player's own footsteps sit under the ears: straight below, HRTF's notches colour them and place them
@@ -160,6 +162,16 @@ pub fn rel_dir(src: [f32; 3], lp: [f32; 3], at: [f32; 3], up: [f32; 3]) -> [f32;
         return AHEAD;
     }
     [x / l, y / l, z / l]
+}
+
+/// Where the simulation listens from: the character's ears. The engine's listener stands a sixth of the way from
+/// them to the camera, which in a tunnel is inside the wall or over the ceiling -- every sound then came through
+/// masonry, by where the camera hung. Without a character (or a finite place for it) it is the engine's listener.
+pub fn sim_ear(character: Option<[f32; 3]>, engine: [f32; 3]) -> [f32; 3] {
+    match character {
+        Some([x, y, z]) if x.is_finite() && y.is_finite() && z.is_finite() => [x, y, z + EAR_HEIGHT],
+        _ => engine,
+    }
 }
 
 /// The listener as Steam Audio's coordinate space (every vector already in Steam Audio's axes), orthonormalised.
@@ -581,6 +593,15 @@ mod tests {
         assert_eq!(cs.origin, [10.0, 0.0, -10.0]);
         // a degenerate pair falls back to north with z up, the same basis
         assert_eq!(listener_frame(lp, [0.0, 0.0, 1.0], up), cs);
+    }
+
+    /// Oracle: by hand -- the engine's own 1.8 m over the character's feet, wherever the camera pulls its listener.
+    #[test]
+    fn the_simulation_listens_from_the_characters_head() {
+        let engine = [13.0, 20.0, 4.5];
+        assert_eq!(sim_ear(Some([10.0, 20.0, 1.0]), engine), [10.0, 20.0, 2.8]);
+        assert_eq!(sim_ear(None, engine), engine);
+        assert_eq!(sim_ear(Some([10.0, f32::NAN, 1.0]), engine), engine);
     }
 
     /// Oracle: a straight line, which a cubic through its samples reproduces exactly.

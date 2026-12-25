@@ -27,7 +27,8 @@ OpenAL mixer thread ── bus callback: copies from a ring, nothing else (no lo
    -> one ambisonic decode for the reflected field -> bus compressor -> one AL_SOFT_callback_buffer source
 "CX sound sim" thread ── Steam Audio simulator: occlusion/transmission every tick, reflections every 250 ms
                           (only while something plays), pathing every 500 ms, against the scene below; every trace
-                          starts 1 m above the sound's position, which the engine puts at its object's feet
+                          starts 1 m above the sound's position, which the engine puts at its object's feet, and
+                          ends at the player character's ears, not at the engine's listener
 "CX sound bake" thread ─ probes on a 4 m floor grid + path bake, per area, in the background
 render thread (frame) ── SoundScene: Alloy's static tiles + Static placeables -> the Steam Audio scene, once the
                           area's static set has held still for a second
@@ -65,6 +66,14 @@ mids) and the main thread glides OpenAL's EAX reverb on the bus's auxiliary slot
 toward it over 0.75 s: full density and diffusion, a 20 ms pre-delay, the late level falling with the square root
 of the decay, and fading out as the space opens up. The render convolves nothing in this mode. The main simulator
 cannot give the decay times itself: the mode that would (hybrid) cuts the tail off the IRs Room and Every sound play.
+
+**Two listeners.** The engine's listener (`CClientExoAppInternal::UpdateSoundEngine`, the same on both OSes) stands
+1.8 m above the character's feet and then a sixth of the way from there to the camera: 1.7 m off with the camera 10 m
+out, 3.3 m at 20. Vanilla has no walls to trace, so there it only shifts distance and direction. Traced against the
+area, that point is inside the wall or above the ceiling of a tunnel for part of a camera's orbit, and sounds were
+heard through masonry by where the camera hung. So the simulation -- occlusion, transmission, the room's echo, pathing
+-- listens from the character's ears (`sim_ear`, the position sent once a frame), and the render keeps the engine's
+listener for direction and distance. With no character in the world the simulation uses the engine's listener too.
 
 Under Room and Every sound the room send is taken after occlusion (a sound behind a wall excites the room at 0.3
 of its level, not all of it) and delayed 20 ms, and `sound.reverblevel` defaults to -6 dB.
@@ -157,7 +166,7 @@ silence.
 Headless (cargo tests in `cx_core`'s `sound_mix`/`sound_presets` and `cx_host`'s `sound_core`, the latter on
 counting stand-ins for Steam Audio): the distance curves, the engine's variance draw,
 the NWN -> Steam Audio axes and the listener frame, the resampler, the shelf, capture and loudness, the EnvAudio
-join by label, the designed reverb's mapping and glide, the listener seed, the render's tails and ring accounting, the scene-swap handoff with the render, the area-stamped
+join by label, the designed reverb's mapping and glide, the listener seed, the simulation's listener at the character, the render's tails and ring accounting, the scene-swap handoff with the render, the area-stamped
 pathing bake, and the exit latch (once it is set the entry points that would change state do nothing, and the
 same calls land once it is cleared). `SoundCore.SelfCheck` adds, managed, the reverb mode an authored
 `EnvAudio` picks.
