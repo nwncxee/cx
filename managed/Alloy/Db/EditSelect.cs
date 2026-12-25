@@ -84,6 +84,7 @@ internal static unsafe class EditSelect
         int oldCaret = -1, oldAnchor = -1;
         if (self == _edit && Active(out _, out TextDoc was)) { oldCaret = CaretAt(was); oldAnchor = was.SelAnchor; }
         if (_down != null && *_down != null) (*_down)(self);
+        if (ReadSelect.Down(self, GuiMan(), Mods())) { _dragging = false; return; }
         _edit = self;
         _vtbl = *(nint*)self;
         _dragging = false;
@@ -119,6 +120,7 @@ internal static unsafe class EditSelect
     private static void OnMove(nint gm, int x, int y)
     {
         if (_move != null && *_move != null) (*_move)(gm, x, y);
+        ReadSelect.Move(gm);
         if (!_dragging) return;
         if (!Active(out DbId id, out TextDoc d)) { _dragging = false; return; }
         var g = new CGuiMan(gm);
@@ -130,6 +132,7 @@ internal static unsafe class EditSelect
     /// <summary>The button came up: the drag is over, and a plain click's collapsed anchor clears. From the SDL pump.</summary>
     internal static void MouseUp()
     {
+        ReadSelect.Up();
         if (!_dragging) return;
         _dragging = false;
         if (Active(out _, out TextDoc d)) ClearCollapsedAnchor(d);
@@ -150,7 +153,7 @@ internal static unsafe class EditSelect
     /// <summary>A key the CX windows did not take, before the engine sees it. True when it was consumed here.</summary>
     internal static bool OnKey(uint key, int mods)
     {
-        if (!Active(out DbId id, out TextDoc d)) return false;
+        if (!Active(out DbId id, out TextDoc d)) return ReadSelect.OnKey(key, mods);
         bool shift = (mods & SdlKeymod.Shift) != 0, ctrl = (mods & SdlKeymod.Ctrl) != 0;
         int caret = CaretAt(d);
         int anchor = Math.Min(d.SelAnchor, Total(d));
@@ -221,7 +224,7 @@ internal static unsafe class EditSelect
         TextObjects.Stale(d);
     }
 
-    private static void SetCaret(DbId id, TextDoc d, int pos)
+    internal static void SetCaret(DbId id, TextDoc d, int pos)
     {
         var (line, col) = Locate(d, pos);
         TextSlots.SetCaretLinePos(id, line);
@@ -232,16 +235,19 @@ internal static unsafe class EditSelect
     /// mapping (locale and a module's <c>encoding.2da</c>).</summary>
     private static void Copy(TextDoc d, int from, int to)
     {
-        if (EngineFn.SdlSetClipboardText == null) return;
         ReadOnlySpan<byte> all = Joined(d);
-        var sb = new StringBuilder(to - from);
-        for (int i = from; i < to && i < all.Length; i++)
+        _ = SelectableText.Copy(Decode(all[Math.Min(from, all.Length)..Math.Min(to, all.Length)]));
+    }
+
+    internal static string Decode(ReadOnlySpan<byte> bytes)
+    {
+        var sb = new StringBuilder(bytes.Length);
+        foreach (byte b in bytes)
         {
-            int cp = CX.Framework.Native.Codepoint(all[i]);
+            int cp = CX.Framework.Native.Codepoint(b);
             sb.Append(cp is > 0 and < 0x110000 and not (>= 0xD800 and <= 0xDFFF) ? char.ConvertFromUtf32(cp) : "?");
         }
-        byte[] u = Encoding.UTF8.GetBytes(sb.Append('\0').ToString());
-        fixed (byte* p = u) EngineFn.SdlSetClipboardText(p);
+        return sb.ToString();
     }
 
     // ---- positions: a byte offset into the joined lines (CGuiEdit::GetText's concatenation) ----

@@ -228,6 +228,8 @@ public sealed class TextDoc
     /// <summary>The other end of a text selection as a byte offset into the joined lines, -1 for none. CX's own
     /// (<see cref="EditSelect"/>): the engine has no selection, so nothing it calls reads or clears this.</summary>
     public int SelAnchor = -1;
+    /// <summary>A selection in a read-only box (<see cref="ReadSelect"/>), drawn though no caret shows.</summary>
+    public bool Reading;
 
     /// <summary>The built list the ISSUER walks, taken in ONE reference read. <c>TextQuads.Build</c> runs on the
     /// game thread, <c>TextQuads.Issue</c> in the per-view draw with unchecked pointer arithmetic, so reading
@@ -424,6 +426,7 @@ public static class TextObjects
         d.CaretVisible = false;
         d.CaretR = 0.5f; d.CaretG = 1f; d.CaretB = 1f;
         d.SelAnchor = -1;
+        d.Reading = false;
         d.ResetQuads(); d.QuadEpoch = -1; d.QuadsStale = true;
         d.Layouts = 0; d.Builds = 0;
         d.ItemCount = 0;   // a recycled index must not read the previous tenant's sort array back

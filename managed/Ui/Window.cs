@@ -184,6 +184,9 @@ public sealed class Window
     public Func<int, int, bool>? OnMouseMotion;              // (x, y) -> consumed
     public Func<int, bool>? OnMouseWheel;                    // (dy) -> consumed
     public Func<uint, int, bool>? OnKey;                     // (sdlKey, sdlMods) -> consumed
+    /// <summary>A shortcut such as Ctrl+C, asked before the engine queues its own keybind for the key, which
+    /// <see cref="OnKey"/> comes too late to stop. Not asked while a window or a text field has the keyboard.</summary>
+    public Func<uint, int, bool>? OnShortcut;                // (sdlKey, sdlMods) -> consumed
     public Func<bool>? OnEscape;                             // () -> consumed/closed
     public Action<IntPtr>? OnText;                           // SDL_TEXTINPUT payload
     /// <summary>Called when the game window loses OS focus, minimizes, or hides so typing/edit surfaces close cleanly.</summary>

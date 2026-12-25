@@ -17,6 +17,7 @@ nav = [
     { "Install and Set Up" = "getting-started/install.md" },
     { "Settings and First Tour" = "getting-started/settings.md" },
     { "Spellbook, Quickcast & Spell Radial" = "getting-started/spellbook.md" },
+    { "Examine Windows" = "getting-started/examine.md" },
     { "Action Queue & Effects List" = "getting-started/hud-panels.md" },
     { "Area Map & Minimap" = "getting-started/map.md" },
     { "Chat Logs" = "getting-started/chat-logs.md" },

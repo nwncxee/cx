@@ -225,6 +225,15 @@ fn resolve_icon(icon_id: u32, out: &mut [u8; TEXT_BYTES]) -> usize {
     two_da_string(unsafe { t.effect_icons() }, icon_id as i32, b"Icon", out)
 }
 
+/// The icon resref of effecticons.2da row `icon_id`, NUL-padded; empty when the row has none.
+pub fn effect_icon(icon_id: u32) -> [u8; 16] {
+    let mut buf = [0u8; TEXT_BYTES];
+    let n = resolve_icon(icon_id, &mut buf).min(16);
+    let mut out = [0u8; 16];
+    out[..n].copy_from_slice(&buf[..n]);
+    out
+}
+
 /// Text px a layout falls back to when the caller passes none.
 const FALLBACK_TEXT_PX: f32 = 14.0;
 /// List and Bars rows are at least this many text lines tall, and this many text px wide.

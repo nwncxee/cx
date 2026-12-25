@@ -1,0 +1,1 @@
+sleep:6000;shot:@SHOTS@/1-one-item.png;sleep:5000;shot:@SHOTS@/2-two-items.png;sleep:13000;shot:@SHOTS@/3-creature.png;sleep:4000;shot:@SHOTS@/4-placeable.png;sleep:5000;shot:@SHOTS@/5-again.png;sleep:300;key:Escape;sleep:300;key:Escape;sleep:300;key:Escape;sleep:300;key:Escape

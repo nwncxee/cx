@@ -118,6 +118,7 @@ public static partial class TextSlots
         d.Caret = default;
         d.CaretVisible = false;
         d.SelAnchor = -1;
+        d.Reading = false;
         SceneDb.TextOffsetBehavior[id.Index] = 0;
         SceneDb.TextPosOffset[id.Index] = default;
         TextObjects.Stale(d);

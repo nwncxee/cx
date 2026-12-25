@@ -84,6 +84,10 @@ internal static unsafe class SymbolMap
     /// keyboard capture stays. CX hides the stock voice command panel with it.</summary>
     [Fn("void(CGuiPanel this)")]
     public const string GuiPanelHide = "_ZN9CGuiPanel4HideEv";
+    /// <summary>CGuiMan::FindInActivePanels(CGuiPanel*) -- whether the panel is active; it compares the pointer alone, so a
+    /// freed panel is a safe question.</summary>
+    [Fn("byte(IntPtr guiMan, IntPtr panel)")]
+    public const string GuiManFindInActivePanels = "_ZN7CGuiMan18FindInActivePanelsEP9CGuiPanel";
     /// <summary>CGuiPanel::UnHide() -- clears the hidden bit and puts the model back in its scene when the panel is
     /// active and was not already showing. CX restores the stock action queue and effect bar with it.</summary>
     [Fn("void(CGuiPanel this)")]
@@ -3310,6 +3314,31 @@ internal static unsafe class SymbolMap
     [Fn("void(IntPtr panel, int flags)")]
     public const string PanelAreaMapRefreshDisplay = "_ZN13CPanelAreaMap14RefreshDisplayEi";
 
+    // Examine panels
+    /// <summary><c>CGuiExaminePanel::s_pCurrentPanel</c>: the open examine panel, null when none.</summary>
+    public const string ExamineCurrentPanel = "_ZN16CGuiExaminePanel15s_pCurrentPanelE";
+    /// <summary><c>CNWCMessage::HandleServerToPlayerGuiInfoPopupMessage(byte minor)</c>: fills the open examine panel from
+    /// the server's answer (2 item, 3 creature, 4 placeable, 5 trap, 6 door).</summary>
+    [Fn("int(IntPtr msg, byte minor)")]
+    public const string ExaminePopupMessage = "_ZN11CNWCMessage39HandleServerToPlayerGuiInfoPopupMessageEh";
+    /// <summary><c>CGuiExamineGeneric::AddEffectList(ushort* icons, ushort count)</c>: adds one line and one icon per effect.</summary>
+    [Fn("void(IntPtr panel, ushort* icons, ushort count)")]
+    public const string ExamineAddEffects = "_ZN18CGuiExamineGeneric13AddEffectListEPtt";
+    /// <summary><c>CGuiExamineItem::SortProperties()</c>: adds the item's properties as lines, the last the
+    /// panel gets, and empties its list of them.</summary>
+    [Fn("void(IntPtr panel)")]
+    public const string ExamineSortProperties = "_ZN15CGuiExamineItem14SortPropertiesEv";
+    /// <summary><c>CNWCMessage::SendPlayerToServerInput_Examine(uint oid)</c>: what every examine in the client sends.</summary>
+    [Fn("void(IntPtr msg, uint oid)")]
+    public const string SendInputExamine = "_ZN11CNWCMessage31SendPlayerToServerInput_ExamineEj";
+    /// <summary><c>CNWCMessage::SendPlayerToServerStore_Identify(uint item)</c>: what the item panel's Identify button sends.</summary>
+    [Fn("void(IntPtr msg, uint item)")]
+    public const string SendStoreIdentify = "_ZN11CNWCMessage32SendPlayerToServerStore_IdentifyEj";
+    /// <summary>Vtables of the spell and feat panels, which tell them from the other modal panels.</summary>
+    public const string VtSpellInfoPanel = "_ZTV15CSpellInfoPanel";
+    /// <inheritdoc cref="VtSpellInfoPanel"/>
+    public const string VtFeatInfoPanel = "_ZTV14CFeatInfoPanel";
+
     // Net CRC / Uncompress / GUI bubbles / picking
     [Fn("uint(IntPtr net, byte* data, uint len)")]
     public const string NetCrcBlock = "_ZN17CNetLayerInternal8CRCBlockEPhj";
@@ -3537,6 +3566,7 @@ internal static unsafe class SymbolMap
         [RiBindBuffer]               = Nm("?BindBuffer@RenderInterface@@SAXII@Z"),
         [GuiPanelDeactivate]         = Nm("?Deactivate@CGuiPanel@@QEAAXH@Z"),
         [GuiPanelHide]               = Nm("?Hide@CGuiPanel@@QEAAXXZ"),
+        [GuiManFindInActivePanels]   = Nm("?FindInActivePanels@CGuiMan@@QEAA_NPEAVCGuiPanel@@@Z"),
         [GuiPanelUnHide]             = Nm("?UnHide@CGuiPanel@@QEAAXXZ"),
         [GuiModalPanelDeactivate]    = Nm("?Deactivate@CGuiModalPanel@@QEAAXH@Z"),
         [GuiPanelUnToggleOff]        = Nm("?UnToggleOff@CGuiPanel@@QEAAXXZ"),
@@ -4274,6 +4304,16 @@ internal static unsafe class SymbolMap
         [WalkMeshDtor]                      = Nm("??1CNWTileSurfaceMesh@@UEAA@XZ"),
         [PanelAreaMapLoadIcons]             = At(), // CPanelAreaMap::LoadIcons called from CNWCArea::LoadArea
         [PanelAreaMapRefreshDisplay]        = At(), // CPanelAreaMap::RefreshDisplay called from CGuiInGame::ToggleMap
+
+        // Examine panels
+        [ExamineCurrentPanel]               = At(), // written by CGuiExaminePanel's OnActivate / OnDeactivate
+        [ExaminePopupMessage]               = At(), // the five-way switch over the message minor (2..6)
+        [ExamineAddEffects]                 = At(), // called from the creature branch of ExaminePopupMessage
+        [ExamineSortProperties]             = At(), // called from the item branch of ExaminePopupMessage
+        [SendInputExamine]                  = At(),
+        [SendStoreIdentify]                 = At(), // called from CGuiExamineItem::HandleIdentifyButton
+        [VtSpellInfoPanel]                  = At(),
+        [VtFeatInfoPanel]                   = At(),
 
         // Net CRC / Uncompress / GUI bubbles / picking
         [NetCrcBlock]                       = Nm("?CRCBlock@CNetLayerInternal@@QEAAIPEAEI@Z"),

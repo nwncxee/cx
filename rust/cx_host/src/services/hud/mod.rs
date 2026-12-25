@@ -5,6 +5,7 @@ pub mod chatlog;
 pub mod combat_text;
 pub mod dialog;
 pub mod effects;
+pub mod examine;
 pub mod hud_panel;
 pub mod inventory;
 pub mod nameplate;
