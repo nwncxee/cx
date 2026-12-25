@@ -15,7 +15,7 @@ use cx_core::alloy::scene::{
     UnseenLookParsed, Vec3F, Vec4F, ViewportScaleOut, WIND_CELLS, WindClockOut, WindSourceRec,
     air_drift_tint, air_ground_params, air_ground_tint, air_leaf_advance_due, air_leaf_tint,
     air_mote_glow, air_profile, air_quality_budget, air_ribbon_advance_accum, air_ribbon_tint,
-    air_settle_keep, air_turn_wrap, area_grid_cell_f32, cam_after_nui, cam_depth_range, cam_ortho,
+    air_settle_keep, air_turn_wrap, cam_after_nui, cam_depth_range, cam_ortho,
     cam_perspective, cam_view_of, cam_viewport_scales, emit_basis_from_quat, emit_blur_lerp,
     emit_land_p2p, emit_land_standard, emit_radius_arm, emit_roll_step, emit_room,
     emit_select_mover, emit_should_defer_explosion_burst, emit_view_radius_of, emit_want_f32,
@@ -368,11 +368,6 @@ pub unsafe extern "C" fn cxrs_p18_scene_target_shape_classify(
         range,
         on_self != 0,
     )
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_scene_area_grid_cell(x: f32, y: f32) -> i32 {
-    area_grid_cell_f32(x, y)
 }
 
 // ===========================================================================
@@ -1053,7 +1048,6 @@ mod tests {
             assert_eq!(look.opacity_pct, 50);
 
             assert_eq!(cxrs_p18_scene_target_shape_classify(TARGET_SHAPE_SPHERE, &cpos, &cpos, &cpos, 5.0, 0.0, 100.0, 0), TARGET_WHERE_INTERIOR);
-            assert_eq!(cxrs_p18_scene_area_grid_cell(-1.0, -1.0), cxrs_p18_scene_area_grid_cell(639.0, 639.0));
 
             // 3. EmitterSim.
             let mut rm = EmitRoomOut::default();

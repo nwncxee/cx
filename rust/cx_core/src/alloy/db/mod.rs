@@ -13,6 +13,8 @@
 pub mod anim;
 pub mod arena;
 #[cfg(not(verus_keep_ghost))]
+pub mod box_grid;
+#[cfg(not(verus_keep_ghost))]
 pub mod chains;
 #[cfg(not(verus_keep_ghost))]
 pub mod content_rows;

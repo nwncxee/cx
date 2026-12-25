@@ -277,9 +277,6 @@ public static unsafe partial class RustHost
         int shape, Vector3* world, Vector3* caster, Vector3* cursor,
         float sizeX, float sizeY, float range, byte onSelf);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_scene_area_grid_cell(float x, float y);
-
     internal static float P18SceneFrameDelta(float dt, float floor)
         => cxrs_p18_scene_frame_delta(dt, floor);
 
@@ -355,8 +352,6 @@ public static unsafe partial class RustHost
         float sizeX, float sizeY, float range, bool onSelf)
         => cxrs_p18_scene_target_shape_classify(
             shape, &world, &caster, &cursor, sizeX, sizeY, range, onSelf ? (byte)1 : (byte)0);
-
-    internal static int P18SceneAreaGridCell(float x, float y) => cxrs_p18_scene_area_grid_cell(x, y);
 
     // ---- 3. EmitterSim ----
 

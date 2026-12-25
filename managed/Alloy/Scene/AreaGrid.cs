@@ -17,7 +17,6 @@ internal static unsafe class AreaGrid
     internal const int Dim = UniformGrid.Dim;
 
     private static readonly UniformGrid G = new("AreaGrid", AlloyRenderer.MaxOwned);
-    private static readonly UniformGrid.PackedCells Packed = new(AlloyRenderer.MaxOwned);
 
     internal static int Filed => G.Filed;
     internal static int Unboxed => G.Unboxed;
@@ -37,10 +36,10 @@ internal static unsafe class AreaGrid
 
     /// <summary>Append fully enclosed cells first, before the exact trim and rank sort.</summary>
     internal static int Candidates(ReadOnlySpan<CullPlane> planes, float slack, int[] into, ref int trimFrom)
-        => G.QueryPacked(Packed, planes, slack, into, ref trimFrom);
+        => G.QueryPacked(planes, slack, into, ref trimFrom);
 
     /// <inheritdoc cref="UniformGrid.Cell"/>
-    internal static int Cell(float x, float y) => RustHost.P18SceneAreaGridCell(x, y);
+    internal static int Cell(float x, float y) => UniformGrid.Cell(x, y);
 
     /// <inheritdoc cref="UniformGrid.Query"/>
     internal static int Query(ReadOnlySpan<CullPlane> planes, float slack, int[] into, int n)

@@ -7,7 +7,7 @@
 use vstd::prelude::*;
 
 use crate::math::{
-    abs_f32, clamp_f32, floor_f32, max_f32, min_f32, quat_transform, round_ties_even_f32,
+    abs_f32, clamp_f32, max_f32, min_f32, quat_transform, round_ties_even_f32,
     sqrt_f32, tan_f32,
 };
 
@@ -673,7 +673,7 @@ pub fn unseen_parse_look_pragmas(src: &[u8]) -> UnseenLookParsed {
 // 5. AreaGrid: Verified Wrapping Cell Arithmetic
 // ===========================================================================
 
-/// Verus-verified tile-aligned 64x64 wrapping cell index (`AreaGrid.Cell` / `UniformGrid.Cell`).
+/// Verus-verified tile-aligned 64x64 wrapping cell index (`alloy::db::box_grid::cell`).
 /// Maps any signed 64-bit tile coordinate `(tx, ty)` into `0..4096` with exact Euclidean wrap:
 /// `(-1, -1)` maps to `(63, 63)` and `(64, 0)` maps to `(0, 0)`.
 #[inline]
@@ -1402,26 +1402,6 @@ pub fn target_shape_classify(
     } else {
         TARGET_WHERE_INTERIOR
     }
-}
-
-/// NaN/Inf/huge-coord-safe `AreaGrid.Cell` (`UniformGrid.Cell`), delegating wrap math to
-/// Verus-verified `area_grid_cell_i64`.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn area_grid_cell_f32(x: f32, y: f32) -> i32 {
-    if !x.is_finite() || !y.is_finite() {
-        return 0;
-    }
-    let fx = floor_f32(x / AREA_GRID_CELL_SIZE);
-    let fy = floor_f32(y / AREA_GRID_CELL_SIZE);
-    if !fx.is_finite() || !fy.is_finite() {
-        return 0;
-    }
-    let lo = -1.0e15_f64;
-    let hi = 1.0e15_f64;
-    let dx = (fx as f64).clamp(lo, hi) as i64;
-    let dy = (fy as f64).clamp(lo, hi) as i64;
-    area_grid_cell_i64(dx, dy)
 }
 
 // ===========================================================================

@@ -200,10 +200,9 @@ fn target_override_target_shape_and_area_grid() {
     assert_eq!(target_shape_classify(TARGET_SHAPE_CONE, caster, caster, cursor, 0.0, 0.0, 1000.0, true), TARGET_WHERE_OUTSIDE);
     assert!(target_shape_distance(TARGET_SHAPE_NONE, cursor, caster, cursor, 5.0, 5.0, 1000.0, false).is_infinite());
 
-    // AreaGrid wrap & NaN/Inf safety.
-    assert_eq!(area_grid_cell_f32(0.0, 0.0), area_grid_cell_f32(640.0, 0.0));
-    assert_eq!(area_grid_cell_f32(-1.0, -1.0), area_grid_cell_f32(639.0, 639.0));
-    assert_eq!(area_grid_cell_f32(f32::NAN, f32::INFINITY), 0);
+    // AreaGrid wrap.
+    assert_eq!(area_grid_cell_i64(0, 0), area_grid_cell_i64(64, 0));
+    assert_eq!(area_grid_cell_i64(-1, -1), area_grid_cell_i64(63, 63));
 }
 
 // ===========================================================================

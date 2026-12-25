@@ -468,7 +468,6 @@ internal static partial class RecipeOracle
             finally { KnobGroup.Log = wasLog; }
             using (var g = new UniformGrid("the check's", 4096))
             {
-                var packed = new UniformGrid.PackedCells(4096);
                 int[] into = new int[4096];
                 var rng = new Lcg(77);
                 g.File(5, 5, 5, 0, 1, false);
@@ -478,7 +477,7 @@ internal static partial class RecipeOracle
                     int[] to = room == 4096 ? into : new int[room];
                     foreach ((string name, CullPlane[] planes, float slack) in AlloyRenderer.SeatsForCheck.Views)
                     {
-                        int from = 2, n = g.QueryPacked(packed, planes, slack, to, ref from);
+                        int from = 2, n = g.QueryPacked(planes, slack, to, ref from);
                         Say($"{name} {n} from {from}: {AlloyRenderer.SeatsForCheck.List(to.AsSpan(2, n - 2))}");
                     }
                     Step(what);
