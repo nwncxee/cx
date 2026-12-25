@@ -24,4 +24,15 @@ internal static class SeatOracle
         TexOracle.Compare(check, rows, "golden/SeatOracle", "seat-oracle", said => RecipeOracle.SeatRows(check, log, said));
         log.Info(check.Ok ? $"SeatOracle.SelfCheck: passed ({rows.Count} rows)" : "SeatOracle.SelfCheck: FAILED");
     }
+
+    /// <summary>What no row of the table shows, on the same host: a frame that throws half way. Oracle: what is said of each
+    /// case beside it.</summary>
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
+    internal static void LinesSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "SeatOracle.LinesSelfCheck");
+        if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the scenes would run through the session's own seats"); return; }
+        RecipeOracle.SeatLines(check, log);
+        log.Info(check.Ok ? "SeatOracle.LinesSelfCheck: passed" : "SeatOracle.LinesSelfCheck: FAILED");
+    }
 }

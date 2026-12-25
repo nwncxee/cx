@@ -203,7 +203,8 @@ internal static unsafe class SeatTable
     internal static void StandIn(int part, bool does) => cxrs_seats_stand_in(_table, part, does ? 1 : 0);
 
     /// <summary>Folds what was marked in the scene database since the last frame into the seats and <paramref name="grid"/>:
-    /// <paramref name="begin"/> 0 starts a frame, 1 one of a check's own scenes, less goes on with it. True when it goes on after
+    /// <paramref name="begin"/> 0 starts a frame, 1 one of a check's own scenes, -1 goes on with it,
+    /// -2 does in a later frame than the last call's, which broke off. True when it goes on after
     /// these lines; it has to as well when one of them <see cref="SeatLine.Waits"/>.</summary>
     internal static bool Fold(UniformGrid grid, int begin, out Lines lines, out Tally did)
     {

@@ -11,7 +11,7 @@ use cx_core::alloy::db::box_grid::BoxGrid;
 use cx_core::alloy::db::db_table::INDEX_MASK;
 use cx_core::alloy::db::draw_recipe::MAX_RECIPES;
 use cx_core::alloy::db::fold::audit::SeatAudit;
-use cx_core::alloy::db::fold::{Fold, Line, MAX_WAITING, Object, Of, Scene, Tables, seat, vacate};
+use cx_core::alloy::db::fold::{Fold, Go, Line, MAX_WAITING, Object, Of, Scene, Tables, seat, vacate};
 use cx_core::alloy::db::scene_columns::{SceneTable, column_named};
 use cx_core::alloy::db::seats::{Home, Homes, MAX_SEATS, Seats, Sizes};
 
@@ -122,8 +122,16 @@ impl Scene for World {
         self.table(of).high()
     }
 
-    fn mark_part(&mut self, part: usize, bits: u32) {
-        self.table_mut(Of::Parts).mark(part, bits);
+    fn mark(&mut self, of: Of, row: usize, bits: u32) {
+        self.table_mut(of).mark(row, bits);
+    }
+
+    fn marks(&self, of: Of) -> i64 {
+        self.table(of).marks()
+    }
+
+    fn marked_at(&self, of: Of, row: usize) -> i64 {
+        self.table(of).marked_at(row)
     }
 
     fn take_dirty(&mut self, of: Of) {
@@ -200,8 +208,8 @@ impl SeatDesk {
     }
 
     /// See [`Fold::step`].
-    pub fn step(&mut self, grid: &mut BoxGrid, begin: Option<bool>) -> bool {
-        self.fold.step(&mut Tables { seats: &mut self.seats, grid, db: &mut self.world }, begin)
+    pub fn step(&mut self, grid: &mut BoxGrid, go: Go) -> bool {
+        self.fold.step(&mut Tables { seats: &mut self.seats, grid, db: &mut self.world }, go)
     }
 
     /// See [`Fold::made`].

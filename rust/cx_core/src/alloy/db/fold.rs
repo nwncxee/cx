@@ -54,7 +54,10 @@ pub trait Scene: Homes {
     fn lives(&self, of: Of, row: usize) -> bool;
     /// One past the highest row ever used.
     fn high(&self, of: Of) -> usize;
-    fn mark_part(&mut self, part: usize, bits: u32);
+    fn mark(&mut self, of: Of, row: usize, bits: u32);
+    /// How many marks the table has had, and how many it had with the last one of `row`.
+    fn marks(&self, of: Of) -> i64;
+    fn marked_at(&self, of: Of, row: usize) -> i64;
     fn take_dirty(&mut self, of: Of);
     fn object(&self, row: usize) -> Object;
     fn recipe_of(&self, part: usize) -> i32;
@@ -138,6 +141,19 @@ pub struct Tally {
 /// Lines from which a piece is handed over. An object's own lines stay together, so a piece may run past it.
 const PIECE: usize = 4096;
 
+/// How a [`Fold::step`] goes on from the last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Go {
+    /// A frame begins.
+    Begin,
+    /// One of a check's own scenes does, where no object need be in a world.
+    Check,
+    /// The next piece.
+    On,
+    /// The next piece, of a frame that broke off in the last: the scene was written since, over marks that were walked by then.
+    Resume,
+}
+
 /// Where a frame's walk stands between two pieces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum At {
@@ -162,6 +178,10 @@ struct Filed {
 pub struct Fold {
     filed: Vec<Filed>,
     at: At,
+    /// The marks of the table that is walked, when the last piece was handed over.
+    seen: i64,
+    /// Its rows that were walked and then marked again before a [`Go::Resume`], for the next frame.
+    late: Vec<(usize, u32)>,
     lines: Vec<Line>,
     /// One of [`Self::lines`] reads seats when C# comes to it.
     reads: bool,
@@ -215,6 +235,8 @@ impl Fold {
         Self {
             filed: vec![Filed::default(); objects],
             at: At::Waiting,
+            seen: 0,
+            late: Vec::new(),
             lines: Vec::new(),
             reads: false,
             check: false,
@@ -244,10 +266,10 @@ impl Fold {
         &mut self.lines
     }
 
-    /// Folds what was marked since the last frame, or goes on with it when it is not to `begin`. True when it has to be called again
-    /// after the lines are done; without it, it is only when one of them [waits](Line::waits).
-    pub fn step(&mut self, t: &mut Tables<impl Scene>, begin: Option<bool>) -> bool {
-        let more = self.walk(t, begin);
+    /// Folds what was marked since the last frame, or goes on with it. True when it has to be called again after the lines are done;
+    /// without it, it is only when one of them [waits](Line::waits).
+    pub fn step(&mut self, t: &mut Tables<impl Scene>, go: Go) -> bool {
+        let more = self.walk(t, go);
         self.owe();
         more
     }
@@ -256,10 +278,14 @@ impl Fold {
         self.tally.owed = (self.waiting.len() + self.over.len() + self.unseated.len()) as i32;
     }
 
-    fn walk(&mut self, t: &mut Tables<impl Scene>, begin: Option<bool>) -> bool {
-        if let Some(check) = begin {
+    fn walk(&mut self, t: &mut Tables<impl Scene>, go: Go) -> bool {
+        if go == Go::Resume {
+            self.look_back(t);
+        }
+        if matches!(go, Go::Begin | Go::Check) {
             (self.tally.seated, self.tally.released, self.tally.rewritten) = (0, 0, 0);
-            (self.at, self.check, self.again, self.reads) = (At::Object(0), check, 0, false);
+            (self.at, self.check, self.again, self.reads) = (At::Object(0), go == Go::Check, 0, false);
+            self.late.clear();
             self.lines.clear();
             if !self.over.is_empty() {
                 self.take_turns(t);
@@ -271,11 +297,12 @@ impl Fold {
         self.reads = false;
         while let At::Object(k) = self.at {
             let Some((o, d)) = t.db.dirty(Of::Objects, k) else {
-                t.db.take_dirty(Of::Objects);
+                self.take(t, Of::Objects);
                 self.at = At::Part(0);
                 break;
             };
             if self.lines.len() >= PIECE || self.reads && d & (DIRTY_DESTROYED | DIRTY_TREE) != 0 {
+                self.seen = t.db.marks(Of::Objects);
                 return true;
             }
             self.object(t, o, d);
@@ -285,20 +312,45 @@ impl Fold {
             let Some((p, d)) = t.db.dirty(Of::Parts, k) else {
                 // who waits is asked by the seat that stands when all of this is done
                 if self.reads && !self.waiting.is_empty() {
+                    self.seen = t.db.marks(Of::Parts);
                     return true;
                 }
-                t.db.take_dirty(Of::Parts);
+                self.take(t, Of::Parts);
                 self.tally.still_last = core::mem::take(&mut self.still_now);
                 self.at = At::Waiting;
                 break;
             };
             if self.lines.len() >= PIECE || self.reads && self.moves_a_seat(t, p, d) {
+                self.seen = t.db.marks(Of::Parts);
                 return true;
             }
             self.part(t, p, d);
             self.at = At::Part(k + 1);
         }
         self.ask_again(t)
+    }
+
+    /// Finds the rows that were marked again after they were walked. The table forgets a mark with all others when the walk is over, so
+    /// they are marked once more then.
+    fn look_back(&mut self, t: &Tables<impl Scene>) {
+        let (of, walked) = match self.at {
+            At::Object(k) => (Of::Objects, k),
+            At::Part(k) => (Of::Parts, k),
+            At::Waiting => return,
+        };
+        for (row, d) in (0..walked).map_while(|k| t.db.dirty(of, k)) {
+            if t.db.marked_at(of, row) > self.seen {
+                // one that came to life before the break was filed as new by then
+                self.late.push((row, if d & DIRTY_DESTROYED != 0 { d } else { d & !DIRTY_CREATED | DIRTY_TREE }));
+            }
+        }
+    }
+
+    fn take(&mut self, t: &mut Tables<impl Scene>, of: Of) {
+        t.db.take_dirty(of);
+        for (row, d) in self.late.drain(..) {
+            t.db.mark(of, row, d);
+        }
     }
 
     /// Those who were asked for go behind those who were not, and the next so many are asked for in this frame. So a frame asks for no
@@ -330,7 +382,7 @@ impl Fold {
             self.stands[p] = false;
             if t.db.lives(Of::Parts, p) && t.db.seat_of(p) < 0 && t.db.recipe_of(p) >= 0 && (self.check || drawn(t.db, p)) {
                 // a seat's columns and its textures are written as for a new one; its light was never gone
-                t.db.mark_part(p, DIRTY_TREE);
+                t.db.mark(Of::Parts, p, DIRTY_TREE);
                 room -= 1;
             }
         }
@@ -496,7 +548,7 @@ impl Fold {
         }
         for p in parts {
             if t.db.lives(Of::Parts, p) {
-                t.db.mark_part(p, pass);
+                t.db.mark(Of::Parts, p, pass);
             }
         }
     }

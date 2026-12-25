@@ -18,7 +18,11 @@ internal static partial class RecipeOracle
     private sealed partial class Script
     {
         internal static List<string> SeatRows(Checker check, ExtenderLog log, StringBuilder? said)
-            => new Script { _check = check, _log = log, _said = said }.RunSeats();
+        {
+            var s = new Script { _check = check, _log = log, _said = said };
+            RunSeats(s.PlaySeats);
+            return s._rows;
+        }
 
         private Checker _check = null!;
         private ExtenderLog _log = null!;
@@ -29,14 +33,13 @@ internal static partial class RecipeOracle
         /// <summary>A scene threw: what it borrowed may be anywhere, so nothing runs after it.</summary>
         private bool _stopped;
 
-        private List<string> RunSeats()
+        private static void RunSeats(Action play)
         {
             // a row keeps what its last tenant was until another is made there, and a suite after this one counts by these two
             ObjFlag[] flags = SceneDb.ObjFlags.AsSpan().ToArray();
             DbId[] owners = SceneDb.PartObj.AsSpan().ToArray();
-            try { PlaySeats(); }
+            try { play(); }
             finally { flags.CopyTo(SceneDb.ObjFlags.AsSpan()); owners.CopyTo(SceneDb.PartObj.AsSpan()); }
-            return _rows;
         }
 
         private void PlaySeats()

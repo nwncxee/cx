@@ -298,6 +298,9 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>A bone row for a seat, as the pose hands one out.</summary>
     internal static int BoneForCheck(int slot) { int b = AllocBoneSlot(slot); _oBone[slot] = b; return b; }
 
+    /// <summary>The part a seat's columns were written for, -1 for none. The table may name another already.</summary>
+    internal static int WrittenForCheck(int slot) => _oTri[slot] == IntPtr.Zero ? -1 : (int)(-2L - _oTri[slot]);
+
     /// <summary>Whether the seat's record was built for who sits there now.</summary>
     internal static bool StagedForCheck(int slot) => slot >= 0 && _gate[slot].RecEnroll == _gate[slot].EnrollGen;
 

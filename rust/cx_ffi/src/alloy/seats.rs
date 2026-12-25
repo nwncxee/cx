@@ -8,7 +8,7 @@
 use alloc::boxed::Box;
 
 use cx_core::alloy::db::box_grid::BoxGrid;
-use cx_core::alloy::db::fold::{Line, Tally};
+use cx_core::alloy::db::fold::{Go, Line, Tally};
 use cx_core::alloy::db::seats::{Books, Churn, Clocks, Counts, Gate, SeatView};
 use cx_host::services::alloy::seats::SeatDesk;
 
@@ -115,14 +115,21 @@ pub unsafe extern "C" fn cxrs_seats_name(t: *const SeatDesk, slot: i32, part: i3
     }
 }
 
-/// Folds what was marked since the last frame when `begin` is 0, or 1 on a check's own scenes, and goes on with it when it is less.
+/// Folds what was marked since the last frame when `begin` is 0, or 1 on a check's own scenes. Less goes on with it: -1 after the last
+/// piece, -2 in a later frame than the last piece's, which broke off.
 /// 1 when it goes on after these lines, whatever they answer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_fold_step(t: *mut SeatDesk, grid: *mut BoxGrid, begin: i32, lines: *mut Lines, tally: *mut Tally) -> i32 {
     // SAFETY: see the module's.
     unsafe {
         let t = &mut *t;
-        let more = t.step(&mut *grid, (begin >= 0).then_some(begin > 0));
+        let go = match begin {
+            0 => Go::Begin,
+            1.. => Go::Check,
+            -1 => Go::On,
+            _ => Go::Resume,
+        };
+        let more = t.step(&mut *grid, go);
         tally.write(*t.fold.tally());
         let l = t.fold.lines();
         lines.write(Lines { at: l.as_mut_ptr(), n: l.len() as i32 });

@@ -45,7 +45,7 @@ public static unsafe partial class DbFeed
     /// -- 0 on a frame in which nothing changed, which is the property the whole scheme rests on.</summary>
     internal static int TakeFrame()
     {
-        FinishFold();
+        FinishFold(-2);   // what a frame that threw has left
         ref SeatTable.Tally did = ref _fold.Did;
         if (did.Owed == 0 && SceneDb.Objects.DirtyCount == 0 && SceneDb.Parts.DirtyCount == 0)
             did.Seated = did.Released = did.Rewritten = did.StillLast = 0;
@@ -65,8 +65,9 @@ public static unsafe partial class DbFeed
         f.More = SeatTable.Fold(DbGrid.Index, begin, out f.Lines, out f.Did);
     }
 
-    /// <summary>Does what is left of the list, and what follows it.</summary>
-    private static void FinishFold()
+    /// <summary>Does what is left of the list, and what follows it. <paramref name="next"/>: how the first piece after it is asked for
+    /// (<see cref="SeatTable.Fold"/>).</summary>
+    private static void FinishFold(int next = -1)
     {
         FoldState f = _fold;
         while (true)
@@ -79,7 +80,8 @@ public static unsafe partial class DbFeed
                 f.More = true;
             }
             if (!f.More) return;
-            FoldPiece(-1);
+            FoldPiece(next);
+            next = -1;
         }
     }
 

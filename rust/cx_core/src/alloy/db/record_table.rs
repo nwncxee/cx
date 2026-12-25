@@ -174,6 +174,11 @@ impl RecordTable {
         true
     }
 
+    /// How many marks there had been with the last one of row `i`.
+    pub fn marked_at(&self, i: usize) -> i64 {
+        self.slots.mark_at[i]
+    }
+
     /// ORs `d` into row `i`'s dirty bits, live or not; the first bit since the list was taken appends the row to it.
     /// No bits at all moves the clocks alone.
     pub fn mark(&mut self, i: usize, d: u32, is_static: impl FnOnce(usize) -> bool) {

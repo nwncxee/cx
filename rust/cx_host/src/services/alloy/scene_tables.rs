@@ -186,6 +186,15 @@ impl SceneRows {
         self.rec.dirty(k)
     }
 
+    /// How many marks there have been, and how many there had been with the last one of row `i`.
+    pub fn marks(&self) -> i64 {
+        self.rec.head().mark
+    }
+
+    pub fn marked_at(&self, i: usize) -> i64 {
+        self.rec.marked_at(i)
+    }
+
     pub fn take_dirty(&mut self) {
         self.rec.take_dirty();
     }

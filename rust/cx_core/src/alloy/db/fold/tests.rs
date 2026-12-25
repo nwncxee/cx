@@ -37,10 +37,6 @@ impl Db {
     fn of(&self, of: Of) -> &RecordTable {
         if of == Of::Objects { &self.objects } else { &self.parts }
     }
-
-    fn mark(&mut self, of: Of, row: usize, d: u32) {
-        (if of == Of::Objects { &mut self.objects } else { &mut self.parts }).mark(row, d, |_| false);
-    }
 }
 
 impl Scene for Db {
@@ -53,8 +49,14 @@ impl Scene for Db {
     fn high(&self, of: Of) -> usize {
         self.of(of).head().high as usize
     }
-    fn mark_part(&mut self, part: usize, bits: u32) {
-        self.mark(Of::Parts, part, bits);
+    fn mark(&mut self, of: Of, row: usize, bits: u32) {
+        (if of == Of::Objects { &mut self.objects } else { &mut self.parts }).mark(row, bits, |_| false);
+    }
+    fn marks(&self, of: Of) -> i64 {
+        self.of(of).head().mark
+    }
+    fn marked_at(&self, of: Of, row: usize) -> i64 {
+        self.of(of).marked_at(row)
     }
     fn take_dirty(&mut self, of: Of) {
         (if of == Of::Objects { &mut self.objects } else { &mut self.parts }).take_dirty();
@@ -90,6 +92,9 @@ struct Host {
     resident: Vec<bool>,
     log: Vec<Line>,
     pieces: usize,
+    /// The line of this kind that comes first throws, with the frame, and with it all that is behind it in its piece.
+    trips: Option<Do>,
+    go: Go,
 }
 
 const OBJECTS: usize = 12;
@@ -119,6 +124,8 @@ impl Host {
             resident: vec![true; RECIPES],
             log: Vec::new(),
             pieces: 0,
+            trips: None,
+            go: Go::Begin,
         }
     }
 
@@ -173,23 +180,34 @@ impl Host {
         if self.fold.tally.owed == 0 && self.db.objects.head().dirty_n + self.db.parts.head().dirty_n == 0 {
             return;
         }
-        let mut begin = Some(false);
+        // what a frame that broke off has left is done first, and then this one
+        let mut go = core::mem::replace(&mut self.go, Go::Begin);
+        let mut left = go == Go::Resume;
         loop {
             let (fold, mut t) = self.tables();
-            let more = fold.step(&mut t, begin.take());
+            let more = fold.step(&mut t, go);
             let n = fold.lines().len();
             self.pieces += 1;
             let mut waits = false;
             for k in 0..n {
                 let l = self.fold.lines()[k];
+                if self.trips == Some(l.what) {
+                    assert!(more, "nothing is left to walk");
+                    (self.trips, self.go) = (None, Go::Resume);
+                    return;
+                }
                 self.log.push(l);
                 let ok = self.doing(l);
                 self.fold.lines()[k].waits = (!ok).into();
                 waits |= !ok;
             }
-            if !more && !waits {
+            go = if more || waits {
+                Go::On
+            } else if core::mem::take(&mut left) {
+                Go::Begin
+            } else {
                 break;
-            }
+            };
         }
         assert_eq!((self.db.objects.head().dirty_n, self.db.parts.head().dirty_n), (0, 0));
         for (slot, d) in &self.drawn {
@@ -658,6 +676,45 @@ fn who_went_to_a_panel_in_line_uses_up_no_seat() {
     h.frame();
     h.frame();
     assert_eq!(h.drawn.values().map(|d| d.recipe).collect::<Vec<_>>(), [2], "and it is seated when it comes back");
+}
+
+#[test]
+fn a_mark_made_after_a_frame_broke_off_is_not_lost() {
+    // a part before the break: the third takes another recipe, so the walk stops there, and the dummy's line throws
+    let mut h = Host::new(16, 8);
+    let o = h.make(WORLD, 0, &[2, -1, 3]).unwrap();
+    h.frame();
+    let first = h.db.object[o].first as usize;
+    h.db.recipe[first + 2] = 4;
+    h.db.mark(Of::Objects, o, DIRTY_MATERIAL);
+    h.trips = Some(Unmade);
+    h.frame();
+    assert_eq!((h.whats(), h.db.parts.head().dirty_n), ([Stage].to_vec(), 3));
+    h.db.recipe[first] = 5;
+    h.db.mark(Of::Parts, first, DIRTY_MATERIAL);
+    h.frame();
+    assert_eq!(h.whats(), [Change, Stage, Change, Stage], "the rest, and the one that was marked again");
+    assert_eq!((h.log[0].with, h.log[2].with, h.drawn[&h.db.seat[first]].recipe), (3, 2, 5));
+    h.frame();
+    assert_eq!(h.pieces, 0, "and it is over");
+
+    // an object before it, one that came to life in that frame and one that did not
+    let new = h.make(WORLD, 0, &[1]).unwrap();
+    let other = h.make(WORLD, 0, &[1]).unwrap();
+    h.frame();
+    h.end(new);
+    h.db.mark(Of::Objects, o, DIRTY_VISIBLE);
+    let new = h.make(WORLD, 0, &[2]).unwrap();
+    h.db.mark(Of::Objects, other, DIRTY_TREE);
+    h.trips = Some(Recast);
+    h.frame();
+    assert_eq!((h.whats().contains(&Recast), h.db.objects.head().dirty_n), (false, 3));
+    for o in [o, new] {
+        h.db.object[o].scene = PANEL;
+        h.db.mark(Of::Objects, o, DIRTY_VISIBLE);
+    }
+    h.frame();
+    assert_eq!(h.drawn.values().map(|d| h.db.owner[d.part as usize]).collect::<Vec<_>>(), [h.id(other)], "the panel's have no seat");
 }
 
 #[test]
