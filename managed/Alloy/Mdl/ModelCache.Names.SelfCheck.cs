@@ -84,6 +84,29 @@ public static partial class ModelCache
         }
     }
 
+    /// <summary>What a light's flares are called, as the parser leaves it and the budget counts it. Oracle: the letters written here,
+    /// and the plain estimate of two nodes.</summary>
+    private static void NamesKept(Checker check)
+    {
+        const int Flares = 200, Letters = 3000, Estimate = 512 + 2 * 256;
+        ModelDef one = Flared(Flares, _ => new string('x', Letters)), each = Flared(Flares, i => i.ToString("d4").PadRight(Letters, 'x')), few = Flared(3, i => $"fx_flare{i}");
+        string[] names = one.Nodes[1].Light!.FlareTextures;
+        check.Expect(names.Length == Flares && names[0].Length == Letters && Array.TrueForAll(names, n => ReferenceEquals(n, names[0])), "a name that many have is one string");
+        long shared = Footprint(one), apart = Footprint(each);
+        check.Expect(shared < Estimate + 3 * Letters + 16 * Flares, $"{Flares} flares of one name count {shared} bytes");
+        check.Expect(apart >= 2L * Letters * Flares, $"{Flares} names of {Letters} letters count {apart} bytes, and take two a letter");
+        check.Expect(Footprint(few) == Estimate, $"names as models have them are in the estimate, which is {Estimate} and not {Footprint(few)}");
+    }
+
+    private static ModelDef Flared(int flares, Func<int, string> name)
+    {
+        var s = new System.Text.StringBuilder("newmodel m\nbeginmodelgeom m\nnode dummy m\nparent null\nendnode\nnode light l\nparent m\n");
+        s.Append("texturenames ").Append(flares).Append('\n');
+        for (int i = 0; i < flares; i++) s.Append(name(i)).Append('\n');
+        s.Append("endnode\nendmodelgeom m\ndonemodel m\n");
+        return MdlParser.Parse(System.Text.Encoding.Latin1.GetBytes(s.ToString()), "m", out string? why) ?? throw new InvalidOperationException(why);
+    }
+
     /// <summary>A tree of up to 60 nodes, some with many children, each node after its parent.</summary>
     private static (string[] Names, int[] Parents) Tree(Random rng, string[] of)
     {

@@ -548,11 +548,12 @@ public static unsafe partial class ModelCache
     }
 
     /// <summary>An approximate CPU footprint: what the budget is spent on. Vertex, index and key data dominate
-    /// by orders of magnitude, so the arrays are measured and the per-object overhead is only estimated.
+    /// by orders of magnitude, so the arrays are measured and the per-object overhead is only estimated. The estimate has room for
+    /// the names of any ordinary model; what they take beyond it is added.
     /// Allocation-free: every loop is over an array.</summary>
     private static long Footprint(ModelDef m)
     {
-        long n = 512;
+        long n = 512, objects = 512 + 256L * m.Nodes.Length;
         foreach (NodeDef nd in m.Nodes)
         {
             n += 256;
@@ -576,13 +577,14 @@ public static unsafe partial class ModelCache
         foreach (AnimDef a in m.Anims)
         {
             n += 128 + (long)a.Events.Length * 32;
+            objects += 128 + (long)a.Events.Length * 32 + (long)a.Nodes.Length * 96;
             foreach (AnimNode an in a.Nodes)
             {
                 n += 96;
                 foreach (ControllerTrack c in an.Controllers) n += (long)c.Times.Length * 4 + (long)c.Values.Length * 4;
             }
         }
-        return n;
+        return n + Math.Max(0, m.NameBytes - objects);
     }
 
     // ---- the worker ----

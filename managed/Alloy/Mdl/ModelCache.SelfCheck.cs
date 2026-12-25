@@ -431,6 +431,7 @@ public static partial class ModelCache
                      "a model already synced was resynced again");
 
         NameMatches(check);
+        NamesKept(check);
 
         // ---- the node binding: hierarchical, parent-scoped, by name ----
         Clear(); ResetCounters(); ResetCensus();

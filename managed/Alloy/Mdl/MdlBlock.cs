@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -15,11 +16,16 @@ internal ref struct MdlBlock
     private readonly KeptBlock _of;
     private readonly ReadOnlySpan<byte> _block;
     private int _at;
+    /// <summary>The names that came so far: one string for all who have the same.</summary>
+    private readonly List<string> _names;
+    /// <summary>What the strings and the lists of them take, and the letters in the block.</summary>
+    private long _nameBytes, _letters;
 
     internal MdlBlock(KeptBlock block) 
     {
         _of = block;
         _block = block.Bytes;
+        _names = [];
     }
 
     /// <summary>The block holds an answer and not a refusal.</summary>
@@ -31,6 +37,10 @@ internal ref struct MdlBlock
     private const int Head = 9;
     /// <summary><c>pack::ALIGN</c>: the values of a list start at a multiple of this.</summary>
     private const int Align = 4;
+    /// <summary><c>pack::AGAIN</c>: in place of a length, the name whose number is in the other bits.</summary>
+    private const uint Again = 1u << 31;
+    /// <summary>What a string or an array takes beside its letters or entries, about.</summary>
+    private const int Header = 24;
 
     /// <summary>The words of a refusal.</summary>
     internal string Refusal()
@@ -51,7 +61,19 @@ internal ref struct MdlBlock
     private T One<T>() where T : unmanaged => MemoryMarshal.Read<T>(Take(Unsafe.SizeOf<T>()));
     private bool Flag() => One<byte>() != 0;
     private int Count() => checked((int)One<uint>());
-    private string Name() => Encoding.Latin1.GetString(Take(Count()));
+
+    private string Name()
+    {
+        uint n = One<uint>();
+        if (n == 0) return "";
+        if ((n & Again) != 0) return _names[(int)(n & ~Again)];
+        string name = Encoding.Latin1.GetString(Take(checked((int)n)));
+        _names.Add(name);
+        _letters += name.Length;
+        _nameBytes += Header + 2L * name.Length;
+        return name;
+    }
+
     private string Utf8() => Encoding.UTF8.GetString(Take(Count()));
 
     /// <summary>Values that stay where Rust wrote them, <paramref name="each"/> to an entry.</summary>
@@ -86,6 +108,7 @@ internal ref struct MdlBlock
         int n = Count();
         if (n == 0) return [];
         var all = new string[n];
+        _nameBytes += Header + 8L * n;
         for (int i = 0; i < n; i++) all[i] = Name();
         return all;
     }
@@ -108,6 +131,8 @@ internal ref struct MdlBlock
         }
         m.Anims = new AnimDef[Count()];
         for (int i = 0; i < m.Anims.Length; i++) m.Anims[i] = Anim();
+        // the letters in the block stay with it for as long as somebody has a part of it
+        m.NameBytes = _nameBytes + (_of.Lent ? _letters : 0);
         return _at == _block.Length ? m : throw new InvalidDataException("the model block has a tail");
     }
 
