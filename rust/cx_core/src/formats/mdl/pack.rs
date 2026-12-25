@@ -1,6 +1,7 @@
 //! A parsed model as one block of bytes: every field in a fixed order, little-endian, a list behind its length. The
 //! block is sized before it is written and the model let go of list by list, so a large one is not in memory twice for
-//! long. The reader on the C# side (`MdlBlock.cs`) reads the same order.
+//! long. The values of a list start at a multiple of [`ALIGN`], so a reader can lend them out where they lie. The reader on
+//! the C# side (`MdlBlock.cs`) reads the same order.
 
 use super::list::List;
 use super::plain::{self, Plain};
@@ -11,6 +12,9 @@ use super::{
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
+
+/// Where the values of a list start, counted from the start of the block: enough for every number a list is made of.
+pub const ALIGN: usize = 4;
 
 /// The block. What writes it goes over the model twice: to count the bytes, and to write them where there is room.
 struct Out<'b> {
@@ -89,7 +93,17 @@ impl Out<'_> {
 
     /// A list, which is gone once it is written.
     fn list<T: Plain>(&mut self, v: &mut List<T>) {
-        self.each_of(v, |o, all| o.put(plain::bytes(all)));
+        self.each_of(v, |o, all| o.values(all));
+    }
+
+    /// The values of a list, behind its length and what brings them to a multiple of [`ALIGN`]; nothing for an empty one.
+    fn values<T: Plain>(&mut self, all: &[T]) {
+        if all.is_empty() {
+            return;
+        }
+        let at = if self.counting { self.size } else { self.to.len() };
+        self.put(&[0; ALIGN][..at.wrapping_neg() % ALIGN]);
+        self.put(plain::bytes(all));
     }
 
     fn each<T>(&mut self, v: &mut List<T>, mut one: impl FnMut(&mut Self, &mut T)) {
@@ -165,7 +179,7 @@ impl Out<'_> {
         for part in [t.times(&floats, self.b), t.values(&floats, self.b)] {
             let part = self.granted(part);
             self.len(part.len());
-            self.put(plain::bytes(part));
+            self.values(part);
         }
         self.floats = floats;
     }
@@ -322,4 +336,29 @@ pub fn pack_tangents(answer: Result<Option<Tangents>, Stop>, tally: Tally, b: &B
         })
     });
     block.unwrap_or_else(|stop| refusal(&stop, tally))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The size is counted before the block is written, so what brings a list to its place has to come out the same twice.
+    #[test]
+    fn the_values_of_a_list_start_where_they_can_be_lent() {
+        let b = Budget::endless();
+        for odd in 0..9usize {
+            let block = block(true, Tally::default(), &b, |out| {
+                out.bytes(&[7; 9][..odd]);
+                out.values::<u32>(&[]);
+                out.values(&[0x0403_0201u32, 5]);
+                out.flag(true);
+                out.values(&[0x0605u16]);
+            })
+            .unwrap();
+            let first = (13 + odd).next_multiple_of(ALIGN);
+            let second = (first + 9).next_multiple_of(ALIGN);
+            assert_eq!(block[first..first + 9], [1, 2, 3, 4, 5, 0, 0, 0, 1]);
+            assert_eq!((&block[second..], block.capacity()), (&[5, 6][..], block.len()));
+        }
+    }
 }

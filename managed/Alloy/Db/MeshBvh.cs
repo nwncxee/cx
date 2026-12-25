@@ -110,6 +110,8 @@ public sealed unsafe partial class MeshBvh
                 bminPtr, bmaxPtr, leftPtr, startPtr, countPtr, orderPtr,
                 (nuint)cap, &degraded);
         }
+        GC.KeepAlive(faces);       // the tree worker runs beside the game, which frees what nobody holds
+        GC.KeepAlive(positions);
         if (nodes < 0) throw new IndexOutOfRangeException("MeshBvh: face vertex index out of range");
         _nodes = nodes;
         if (degraded > 0) Interlocked.Add(ref Degraded, (long)degraded);

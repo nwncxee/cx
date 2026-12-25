@@ -50,9 +50,9 @@ public static class MdlParser
         string? refused = null;
         try
         {
-            ModelDef? m = RustHost.MdlParse(data, named, MaterialHint, bytes =>
+            ModelDef? m = RustHost.MdlParse(data, named, MaterialHint, kept =>
             {
-                var block = new MdlBlock(bytes);
+                var block = new MdlBlock(kept);
                 (int outside, int misses) = block.Tally;
                 if (outside != 0) Interlocked.Add(ref Tally.OutOfRange, outside);
                 if (misses != 0) Interlocked.Add(ref Tally.HintMisses, misses);
@@ -87,9 +87,9 @@ public static class MdlParser
             if (hint == 0) Interlocked.Increment(ref Tally.HintMisses);
         }
         if (hint is not (2 or 3)) return;
-        (Kept<Vector4> tangents, int[] copies, int[] moved) = RustHost.MdlTangents(md.Positions, md.Normals, md.Uv[0], md.Indices, n.Kind == NodeKind.AnimMesh, static bytes =>
+        (Kept<Vector4> tangents, int[] copies, int[] moved) = RustHost.MdlTangents(md.Positions, md.Normals, md.Uv[0], md.Indices, n.Kind == NodeKind.AnimMesh, static kept =>
         {
-            var block = new MdlBlock(bytes);
+            var block = new MdlBlock(kept);
             int outside = block.Tally.OutOfRange;
             if (outside != 0) Interlocked.Add(ref Tally.OutOfRange, outside);
             return block.Answered ? block.Tangents() : throw new InvalidOperationException(block.Refusal());

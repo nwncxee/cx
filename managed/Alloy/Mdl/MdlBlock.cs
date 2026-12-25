@@ -12,10 +12,15 @@ namespace CX.Alloy.Mdl;
 /// throws; the names are Latin-1 and the numbers little-endian.</summary>
 internal ref struct MdlBlock
 {
+    private readonly KeptBlock _of;
     private readonly ReadOnlySpan<byte> _block;
     private int _at;
 
-    internal MdlBlock(ReadOnlySpan<byte> block) => _block = block;
+    internal MdlBlock(KeptBlock block) 
+    {
+        _of = block;
+        _block = block.Bytes;
+    }
 
     /// <summary>The block holds an answer and not a refusal.</summary>
     internal readonly bool Answered => _block[0] != 0;
@@ -24,6 +29,8 @@ internal ref struct MdlBlock
     internal readonly (int OutOfRange, int HintMisses) Tally => (MemoryMarshal.Read<int>(_block[1..]), MemoryMarshal.Read<int>(_block[5..]));
 
     private const int Head = 9;
+    /// <summary><c>pack::ALIGN</c>: the values of a list start at a multiple of this.</summary>
+    private const int Align = 4;
 
     /// <summary>The words of a refusal.</summary>
     internal string Refusal()
@@ -47,12 +54,14 @@ internal ref struct MdlBlock
     private string Name() => Encoding.Latin1.GetString(Take(Count()));
     private string Utf8() => Encoding.UTF8.GetString(Take(Count()));
 
-    private Kept<T> Many<T>() where T : unmanaged
+    /// <summary>Values that stay where Rust wrote them, <paramref name="each"/> to an entry.</summary>
+    private Kept<T> Many<T>(int each = 1) where T : unmanaged
     {
-        int n = Count();
-        ReadOnlySpan<byte> from = Take(checked(n * Unsafe.SizeOf<T>()));
-        Kept<T> all = Kept.New(n, out Span<T> room);
-        from.CopyTo(MemoryMarshal.AsBytes(room));
+        int n = checked(Count() * each);
+        if (n == 0) return Kept<T>.Empty;
+        _at = checked(_at + Align - 1) & -Align;
+        Kept<T> all = _of.Part<T>(_at, n);
+        _at += n * Unsafe.SizeOf<T>();
         return all;
     }
 
@@ -153,12 +162,9 @@ internal ref struct MdlBlock
 
     private SkinDef Skin() => new()
     {
-        Weights = Many<Vector4>(), Bones = Many<uint>(), BoneIndices = Shorts(), Influences = Many<int>(), BoneNodes = Many<int>(), BoneNodesAreMap = Flag(),
+        Weights = Many<Vector4>(), Bones = Many<uint>(), BoneIndices = Many<ushort>(4), Influences = Many<int>(), BoneNodes = Many<int>(), BoneNodesAreMap = Flag(),
         BoneNames = Names(), BoneConstantIndices = Many<int>(), BindRotation = Many<Quaternion>(), BindTranslation = Many<Vector3>(),
     };
-
-    /// <summary>Four slots a vertex, counted by the vertex.</summary>
-    private ushort[] Shorts() => MemoryMarshal.Cast<byte, ushort>(Take(checked(Count() * 4 * sizeof(ushort)))).ToArray();
 
     private AnimMeshDef? Frames()
         => Flag() ? new AnimMeshDef { SamplePeriod = One<float>(), Positions = Lists<Vector3>(), Uvs = Lists<Vector2>(), Normals = Lists<Vector3>() } : null;
@@ -196,6 +202,6 @@ internal ref struct MdlBlock
     internal (Kept<Vector4> Tangents, int[] Copies, int[] Moved) Tangents()
     {
         Take(Head);
-        return (Many<Vector4>(), Many<int>().ToArray(), MemoryMarshal.Cast<byte, int>(Take(checked(Count() * 2 * sizeof(int)))).ToArray());
+        return (Many<Vector4>(), Many<int>().ToArray(), Many<int>(2).ToArray());
     }
 }

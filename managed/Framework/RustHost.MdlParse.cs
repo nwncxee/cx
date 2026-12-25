@@ -36,7 +36,9 @@ public static unsafe partial class RustHost
     /// <summary>Blocks the parser handed out that nobody freed yet, by every thread.</summary>
     internal static long MdlBlocksLive => cxrs_mdl_blocks_live();
 
-    internal delegate T MdlReader<T>(ReadOnlySpan<byte> block);
+    /// <summary>Reads a block. What it returns may keep parts of it (<see cref="KeptBlock.Part"/>), and then they hold the block; one that
+    /// throws keeps nothing.</summary>
+    internal delegate T MdlReader<T>(KeptBlock block);
 
     /// <summary>What a running parse asks, and what an answer threw: the parse ends there and the caller gets it.</summary>
     private sealed class MdlAsk(Action<List<string>>? named, Func<string, int>? hint)
@@ -80,13 +82,17 @@ public static unsafe partial class RustHost
 
     private static T MdlTake<T>(byte* block, nuint len, MdlReader<T> read)
     {
+        var kept = new KeptBlock(block, len, &cxrs_mdl_block_free);
+        bool done = false;
         try
         {
             // nothing at all: there was no memory even to say so
             if (len == 0) throw new OutOfMemoryException();
-            return read(new ReadOnlySpan<byte>(block, checked((int)len)));
+            T got = read(kept);
+            done = true;
+            return got;
         }
-        finally { cxrs_mdl_block_free(block, len); }
+        finally { if (!done || !kept.Lent) kept.FreeNow(); }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

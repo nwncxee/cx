@@ -351,6 +351,13 @@ public static unsafe partial class ModelCache
         Trim(budget);
     }
 
+    /// <summary>GAME THREAD, once a frame, before anything of the frame reads a model and with nothing of ours further up the
+    /// stack: gives Rust back the memory of models nobody holds. Not while a stage worker is out: it may be reading one.</summary>
+    internal static void FrameEdge()
+    {
+        if (CX.Alloy.StagePool.Quiet) KeptBlock.FreeDead();
+    }
+
     /// <summary>Just the publish half of <see cref="Pump"/>: what an <see cref="Acquire"/> needs, without the
     /// drip clock or a trim that could evict the very read-ahead it is about to take.</summary>
     private static void Drain()

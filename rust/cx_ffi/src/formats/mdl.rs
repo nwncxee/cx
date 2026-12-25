@@ -180,7 +180,7 @@ mod tests {
         let (p, i) = ([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], [0u32, 1, 2]);
         let uv = [[0.0f32, 0.0], [1.0, 0.0], [0.0, 1.0]];
         let block = unsafe { cxrs_mdl_tangents(p.as_ptr(), 3, p.as_ptr(), 3, uv.as_ptr(), 3, i.as_ptr(), 3, 0, &mut len) };
-        assert_eq!(take(block, len).len(), 9 + 4 + 3 * 16 + 4 + 4);
+        assert_eq!(take(block, len).len(), (9 + 4usize).next_multiple_of(pack::ALIGN) + 3 * 16 + 4 + 4);
         unsafe { cxrs_mdl_block_free(core::ptr::null_mut(), 0) };
         assert_eq!(cxrs_mdl_blocks_live(), before);
     }

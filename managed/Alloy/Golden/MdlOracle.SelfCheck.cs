@@ -40,6 +40,7 @@ internal static partial class MdlOracle
     /// <summary>The block a parse hands over is freed when it was read, refused, or what reads or answers throws.</summary>
     private static void ABlockIsFreedOnce(Checker check)
     {
+        FreeUnheld();   // earlier suites' models
         long before = RustHost.MdlBlocksLive, during = 0;
         byte[] file = Bytes(Geo(Node("trimesh", " bitmap wall\n" + Quad)));
         RustHost.MdlParse(file, null, null, _ => during = RustHost.MdlBlocksLive - before);
@@ -59,11 +60,28 @@ internal static partial class MdlOracle
             check.Expect(said == "made", $"what {what} throws reaches the caller, got `{said}`");
         }
         check.Expect(RustHost.MdlBlocksLive == before, $"{RustHost.MdlBlocksLive - before} blocks are left after reads that threw");
+
+        // a model holds its block, and any one array of it does; the late tangents have one of their own
+        ModelDef m = MdlParser.Parse(file, "m", out _)!;
+        check.Expect(RustHost.MdlBlocksLive == before + 1, $"a model holds one block, not {RustHost.MdlBlocksLive - before}");
+        string was = Whole(m);
+        FreeUnheld();
+        check.Expect(RustHost.MdlBlocksLive == before + 1 && Whole(m) == was, "a model reads the same after a collection");
+        GC.KeepAlive(m);
+    }
+
+    private static void FreeUnheld()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        KeptBlock.FreeDead();
     }
 
     /// <summary>Said after the last suite, when no model was asked for yet: a block still out was leaked by one of them.</summary>
     internal static void NoBlockOutlived(ExtenderLog log)
     {
+        // A model's block goes when nobody holds the model: once the collector has seen that, at the next frame's start.
+        for (int i = 0; i < 3 && RustHost.MdlBlocksLive != 0; i++) FreeUnheld();
         long live = RustHost.MdlBlocksLive;
         log.Info(live == 0 ? "MdlOracle.SelfCheck: no block of the model parser outlived the suites" : $"MdlOracle.SelfCheck FAIL: {live} block(s) of the model parser are left after the suites");
     }

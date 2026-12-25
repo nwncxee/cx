@@ -81,6 +81,9 @@ internal static class StagePool
         return false;
     }
 
+    /// <summary>No worker is inside a job, nor due to come back for one whose join timed out.</summary>
+    internal static bool Quiet => Volatile.Read(ref _pending) == 0 && !Busy();
+
     /// <summary>Wake the workers ahead of the job so the routing walk hides their wake latency. Cheap when
     /// they are already spinning: the semaphore is capped at one and never over-released.</summary>
     internal static void Prewake(int chunks)
@@ -187,20 +190,22 @@ internal static class StagePool
     internal static bool SelfCheck(ExtenderLog log)
     {
         long[] part = new long[MaxChunks];
+        bool early = false;
         var saved = _job;
         _job = (w, chunks) =>
         {
             RustHost.P19TailsStagePoolChunkRange(1000, w, chunks, out int from, out int to);
             long s = 0; for (int k = from; k < to; k++) s += k + 1;
             part[w] = s;
+            if (w != 0 && Quiet) Volatile.Write(ref early, true);
         };
         // three runs: the second finds the workers spinning; the third publishes 20ms after the pre-wake,
         // past the spin window, so every worker has blocked again and must be released past the publish
         bool ok = Run(4, log) && Run(4, log) && Run(4, log, testGapMs: 20);
         _job = saved;
         long total = 0; foreach (long v in part) total += v;
-        ok &= total == 500500;
-        log.Info(ok ? "StagePool.SelfCheck: passed (4 chunks, three runs)" : $"StagePool.SelfCheck: FAILED -- sum {total}, fault {_fault}");
+        ok &= total == 500500 && !early && Quiet;   // the frame edge frees models only while no worker is out
+        log.Info(ok ? "StagePool.SelfCheck: passed (4 chunks, three runs)" : $"StagePool.SelfCheck: FAILED -- sum {total}, quiet {Quiet}, quiet inside a job {early}, fault {_fault}");
         return ok;
     }
 }
