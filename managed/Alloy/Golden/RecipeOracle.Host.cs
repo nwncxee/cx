@@ -52,7 +52,7 @@ internal static partial class RecipeOracle
         public void Dispose()
         {
             for (int p = 1; p < SceneDb.Parts.High; p++) if (SceneDb.PartRecipe[p] >= 0) DrawRecipe.Assign(p, -1);
-            foreach (int r in Own) if (DrawRecipe.Held(r) && DrawRecipe.IsDynamic(r)) DrawRecipe.RetireDynamic(r, DrawRecipe.Gen(r));
+            foreach (int r in Own) if (DrawRecipe.Held(r) && DrawRecipe.IsDynamic(r)) DrawRecipe.RetireDynamic(DrawRecipe.IdOf(r));
             foreach (ModelDef m in Loose) DrawRecipe.Forget(m);
             while (ModelCache.EvictLeastRecent()) { }
             while (_back.Count > 0) _back.Pop()();

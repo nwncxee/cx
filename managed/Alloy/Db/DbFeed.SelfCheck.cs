@@ -684,13 +684,20 @@ public static unsafe partial class DbFeed
         ModelDef g = OneMeshModel("cx_selfcheck_rg"), k = OneMeshModel("cx_selfcheck_rk");
         int range = MeshArena.AcquireDynamic(g.Nodes[1].Mesh!, 0x5E1F_C4EC_0000_0001UL);
         int rg = DrawRecipe.InternDynamic(g, 1, range);
-        uint gen = DrawRecipe.Gen(rg);
+        RecipeId id = DrawRecipe.IdOf(rg);
         DrawRecipe.Forget(g);   // the model goes first, and its eviction retires the private recipe
         DrawRecipe.Pump(); DrawRecipe.Pump();
         int rk = DrawRecipe.Intern(k, 1, plan: false);
         check.Expect(rg >= 0 && rk == rg, $"the evicted private recipe's slot is reused (got {rk}, retired {rg})");
-        DrawRecipe.RetireDynamic(rg, gen);   // ...and then its part's drop arrives late
+        DrawRecipe.RetireDynamic(id);   // ...and then its part's drop arrives late
         check.Expect(DrawRecipe.Range(rk) >= 0, "a late dynamic drop leaves the slot's new tenant alone");
+        DbId heir = SceneDb.Parts.Alloc();
+        SceneDb.PartRecipe[heir.Index] = -1;
+        DrawRecipe.Assign(heir.Index, rk);
+        check.Expect(!DrawRecipe.Live(id) && !DrawRecipe.Draws(heir.Index, id) && DrawRecipe.Draws(heir.Index, DrawRecipe.IdOf(rk)),
+                     "a part on the new tenant is not taken for one on the recipe the slot held before");
+        DrawRecipe.Assign(heir.Index, -1);
+        SceneDb.Parts.Free(heir);
         DrawRecipe.Forget(k);
 
         // A part index re-tenanted by another model asks for the same per-instance key with a different mesh.

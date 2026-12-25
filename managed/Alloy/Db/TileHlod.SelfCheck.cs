@@ -190,7 +190,7 @@ internal static partial class TileHlod
             {
                 ProxyRec pr = _s.Proxies[i];
                 proxySlots.Add(pr.Slot);
-                TexId pt = DrawRecipe.Tex(pr.Recipe, 0);
+                TexId pt = DrawRecipe.Tex(pr.Recipe.Slot, 0);
                 if (pt.Value == texA.Value) sawTexA = true;
                 if (pt.Value == texB.Value) sawTexB = true;
                 CullPass.DecodeHlod(AlloyRenderer.GetSlotHlod(pr.Slot), out int pcx, out int pcy, out int pmode);

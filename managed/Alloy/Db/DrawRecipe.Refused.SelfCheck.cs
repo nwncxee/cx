@@ -223,7 +223,7 @@ namespace CX.Alloy.Db
             var table = new TexRegistry.FullTable();
             ModelDef a = Tile("a", shared, "cx_rrs_na"), b = Tile("b", shared, "cx_rrs_nb"), full = Tile("c", shared, ""), dark = Tile("d", late, ""), loading = Tile("e", "cx_rrs_e", "");
             int palette = -1;
-            uint paletteGen = 0;
+            RecipeId paletteId = default;
             TexId sharedId = default, lateId = default;
             try
             {
@@ -281,7 +281,7 @@ namespace CX.Alloy.Db
                 table.Fill();
                 MtrDef mtr = MtrDef.Parse(System.Text.Encoding.ASCII.GetBytes($"texture{AlloyRenderer.PalTexture0} {pal}\n"), "cx_rrs_mtr");
                 palette = DrawRecipe.InternDynamic(full, 1, MeshArena.Acquire(full.Nodes[1].Mesh!, null), mtrOverride: true, overrideMtr: mtr);
-                paletteGen = DrawRecipe.Gen(palette);
+                paletteId = DrawRecipe.IdOf(palette);
                 bool waited = DrawRecipe.AwaitsTexture(palette);
                 long epoch = ContentTable.DirtyEpochForCheck;
                 table.Open(1);
@@ -292,7 +292,7 @@ namespace CX.Alloy.Db
             catch (Exception e) { check.Expect(false, $"threw -- {e}"); }
             finally
             {
-                if (palette >= 0) DrawRecipe.RetireDynamic(palette, paletteGen);
+                DrawRecipe.RetireDynamic(paletteId);
                 foreach (DbId p in parts)
                 {
                     DrawRecipe.Assign(p.Index, -1);

@@ -34,7 +34,7 @@ internal static unsafe partial class GuiPassVk
     /// <summary>Everything the device owns, in one object: a new device replaces it whole.</summary>
     private sealed class GuiVkState
     {
-        public readonly HashSet<(uint Target, int Recipe, uint Gen, int Key, int Failed, AlloyClass Class, bool Alpha, ModelRoute Route, int Mode)> ModelRoutes = new();
+        public readonly HashSet<(uint Target, RecipeId Recipe, int Key, int Failed, AlloyClass Class, bool Alpha, ModelRoute Route, int Mode)> ModelRoutes = new();
         public VkBackend? Dev;
         public bool Failed, Live, OffThreadSaid, DropSaid, Made;
         public volatile bool ReloadWanted;

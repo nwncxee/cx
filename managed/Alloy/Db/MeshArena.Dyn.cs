@@ -33,13 +33,12 @@ public static unsafe partial class MeshArena
 /// its solved vertices with no change to the record feed -- the feed reads the part's recipe, and this is it.</summary>
 internal static unsafe partial class DrawRecipe
 {
-    /// <summary>Give back the private recipe <see cref="InternDynamic"/> handed out as (<paramref name="r"/>,
-    /// <paramref name="gen"/>), with its range. A slot its model's eviction already retired -- or retired and
+    /// <summary>Give back the private recipe <paramref name="id"/> that <see cref="InternDynamic"/> handed out, with its range. A slot its model's eviction already retired -- or retired and
     /// handed on -- took the range with it, so nothing is released twice; one a part still names waits for it.</summary>
-    internal static void RetireDynamic(int r, uint gen)
+    internal static void RetireDynamic(RecipeId id)
     {
         Gone gone;
-        if (cxrs_recipes_retire_dynamic(_table, r, gen, &gone) == Went.Now) GiveBack(r, gone);
+        if (cxrs_recipes_retire_dynamic(_table, id.Slot, id.Gen, &gone) == Went.Now) GiveBack(id.Slot, gone);
     }
 
     /// <summary>A private copy of node <paramref name="node"/>'s recipe pointing at <paramref name="range"/>;

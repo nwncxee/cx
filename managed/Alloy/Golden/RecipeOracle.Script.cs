@@ -539,13 +539,13 @@ internal static partial class RecipeOracle
             DrawRecipe.SetDynamicMaterial(a, true, null); Step("then no material");
             DrawRecipe.SetDynamicMaterial(a, false, null); DrawRecipe.SetDynamicMaterial(DrawRecipe.Intern(m, 1, false), true, red); DrawRecipe.SetDynamicMaterial(-1, true, red); DrawRecipe.SetDynamicMaterial(999, true, red);
             Step("then its own again; a shared one, and two that are not there, are left alone");
-            DrawRecipe.RetireDynamic(a, gen + 1); DrawRecipe.RetireDynamic(-1, 0); DrawRecipe.RetireDynamic(DrawRecipe.Max, 0);
+            DrawRecipe.RetireDynamic(new RecipeId(a, gen + 1)); DrawRecipe.RetireDynamic(default); DrawRecipe.RetireDynamic(new RecipeId(DrawRecipe.Max, 0));
             Step("given back under another generation, and no slot");
-            DrawRecipe.RetireDynamic(a, gen);
+            DrawRecipe.RetireDynamic(new RecipeId(a, gen));
             Step("given back while a part draws it");
             DrawRecipe.Assign(p, b);
             Step("the part goes to another");
-            DrawRecipe.RetireDynamic(a, gen); DrawRecipe.RetireDynamic(c, DrawRecipe.Gen(c));
+            DrawRecipe.RetireDynamic(new RecipeId(a, gen)); DrawRecipe.RetireDynamic(DrawRecipe.IdOf(c));
             Step("given back twice, and one nobody drew");
             Seat(b);
             DrawRecipe.Forget(m);

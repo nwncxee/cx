@@ -1615,7 +1615,7 @@ public sealed unsafe partial class AlloyRenderer
         int wasBoneSlots = _boneSlots;
         DbId obj = default, part = default;
         int dynRange = -1, dynRecipe = -1, badRecipe = -1;
-        uint dynGen = 0;
+        RecipeId dynId = default;
         Mdl.ModelDef? model = null;
         try
         {
@@ -1673,7 +1673,7 @@ public sealed unsafe partial class AlloyRenderer
 
             dynRange = MeshArena.AcquireDynamic(mesh, 0xB04E_50A9_0000_0001UL);
             dynRecipe = DrawRecipe.InternDynamic(model, 1, dynRange);
-            dynGen = dynRecipe >= 0 ? DrawRecipe.Gen(dynRecipe) : 0;
+            dynId = DrawRecipe.IdOf(dynRecipe);
             check.Expect(dynRecipe >= 0 && !MeshArena.SkinnedRange(DrawRecipe.Range(dynRecipe)),
                          "the stock dynamic dangly recipe uses an unskinned Fmt.Static arena range");
 
@@ -1727,7 +1727,7 @@ public sealed unsafe partial class AlloyRenderer
                 SceneDb.Parts.Free(part);
             }
             if (obj.Value != 0 && SceneDb.Objects.Valid(obj)) SceneDb.Objects.Free(obj);
-            if (dynRecipe >= 0) DrawRecipe.RetireDynamic(dynRecipe, dynGen);
+            DrawRecipe.RetireDynamic(dynId);
             if (model != null) DrawRecipe.Forget(model);
             DrawRecipe.Pump();
             DrawRecipe.Pump();

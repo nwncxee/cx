@@ -7,6 +7,18 @@ using CX.Framework;
 
 namespace CX.Alloy.Db;
 
+/// <summary>A recipe as whoever keeps one past the call names it: its slot and which hand-out of the slot. The default is none.
+/// A part's own recipe (<see cref="SceneDb.PartRecipe"/>) is the bare slot, because a slot a part names is never handed on.</summary>
+internal readonly record struct RecipeId
+{
+    private readonly int _at;
+    private readonly uint _gen;
+    internal RecipeId(int slot, uint gen) { _at = slot + 1; _gen = gen; }
+    internal int Slot => _at - 1;
+    internal uint Gen => _gen;
+    internal bool IsNull => _at <= 0;
+}
+
 /// <summary>The recipe table as Rust keeps it (<c>cx_core::alloy::db::recipes</c>): its columns, read in place, and the calls that
 /// move them. What is left here beside them are the objects a recipe refers to.</summary>
 internal static unsafe partial class DrawRecipe

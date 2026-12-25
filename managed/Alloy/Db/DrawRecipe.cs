@@ -175,6 +175,15 @@ internal static unsafe partial class DrawRecipe
     /// <summary>Slot <paramref name="r"/>'s current hand-out generation.</summary>
     internal static uint Gen(int r) => _gen.Or0(r);
 
+    /// <summary>What to keep of recipe <paramref name="r"/> past this call; none for -1.</summary>
+    internal static RecipeId IdOf(int r) => (uint)r < Max ? new(r, _gen[r]) : default;
+
+    /// <summary>Is <paramref name="id"/>'s slot still the recipe it named?</summary>
+    internal static bool Live(RecipeId id) => !id.IsNull && Held(id.Slot) && _gen.Or0(id.Slot) == id.Gen;
+
+    /// <summary>Does <paramref name="part"/> draw recipe <paramref name="id"/>, and not one that took its slot since?</summary>
+    internal static bool Draws(int part, RecipeId id) => Live(id) && SceneDb.PartRecipe[part] == id.Slot;
+
     /// <summary>Is slot <paramref name="r"/> handed out? A retired slot keeps its columns until a new tenant
     /// fills them, so a walk of the whole table asks this before reading one.</summary>
     internal static bool Held(int r) => _held.Or0(r);
