@@ -240,6 +240,7 @@ public sealed unsafe partial class AlloyRenderer
             Dev = vk, Clamp = OracleSampler(vk, "weather clamp"), NearClamp = OracleSampler(vk, "weather nearest"), Tile = OracleSampler(vk, "weather tile"), Print = OracleSampler(vk, "weather prints"),
             CoverDepth = OracleImage(vk, "cover depth"), Esm0 = OracleImage(vk, "snow field 0"), Esm1 = OracleImage(vk, "snow field 1"), Map = OracleImage(vk, "wetness map"),
             ShelTex = OracleImage(vk, "shelter cache"), NoiseTex = OracleImage(vk, "weather noise"), RipTex = OracleImage(vk, "ripples"), Track = OracleImage(vk, "footprints"),
+            EsmHolds = true, MapHolds = true, ShelHolds = true, RipHolds = true,
         });
         p.Hold(_vkWater, v => _vkWater = v, new VkWaterState
         {

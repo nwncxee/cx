@@ -31,6 +31,10 @@ public sealed unsafe partial class AlloyRenderer
         public int CoverSize, EsmSize, MapSize, ShelSize;
         /// <summary>The noise tile was written last frame and owes its mips, which an upload runs ahead of the next submit.</summary>
         public bool NoiseMips;
+        /// <summary>The snow field, the wetness map, the shelter cache and the ripple tile have been written since they were
+        /// made or last moved back. One that has not is offered to no stage: it has no layout a render pass can sample, and
+        /// the first bind of it inside a pass refuses the whole frame.</summary>
+        public bool EsmHolds, MapHolds, ShelHolds, RipHolds;
         /// <summary>The move-backs as last seen of the snow field pair, the wetness map, the shelter cache, the noise tile and the ripple tile.</summary>
         public int EsmMoves, MapMoves, ShelMoves, NoiseMoves, RipMoves;
         public SamplerId Clamp, NearClamp, Tile, Print;
@@ -74,9 +78,10 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkWxSurfState s = _vkWxs;
         if (s.Dev != vk) { _vkWxs = s = new VkWxSurfState { Dev = vk }; Weather.VkReset(); }
+        // ahead of the gates: the lit stages name the maps on frames that write none
+        VkWxFollow(vk, s);
         if (Weather.TracksActiveVk) VkWxTrack(vk, s);
         if (!Weather.SurfacesVk || !VkWxsEnsure(vk, s, log)) return;
-        VkWxFollow(vk, s);
         int bake = Weather.CoverToFilterVk(out int mapSize, out int layer);
         if (bake >= 0) VkWxFilter(vk, cl, s, bake, mapSize, layer, log);
         VkWxMap(vk, cl, s, bake >= 0, log);
@@ -104,10 +109,10 @@ public sealed unsafe partial class AlloyRenderer
     /// the shelter cache bakes again and the noise tile is made anew.</summary>
     private static void VkWxFollow(VkBackend vk, VkWxSurfState s)
     {
-        if (vk.MovedBack(ref s.EsmMoves, s.Esm0, s.Esm1)) Weather.CoverLostVk();
-        if (vk.MovedBack(ref s.MapMoves, s.Map)) Weather.MapLostVk();
-        if (vk.MovedBack(ref s.ShelMoves, s.ShelTex)) Weather.ShelterLostVk();
-        if (vk.MovedBack(ref s.RipMoves, s.RipTex)) RustHost.cxrs_alloy_wx_surface_ripple_reset();
+        if (vk.MovedBack(ref s.EsmMoves, s.Esm0, s.Esm1)) { s.EsmHolds = false; Weather.CoverLostVk(); }
+        if (vk.MovedBack(ref s.MapMoves, s.Map)) { s.MapHolds = false; Weather.MapLostVk(); }
+        if (vk.MovedBack(ref s.ShelMoves, s.ShelTex)) { s.ShelHolds = false; Weather.ShelterLostVk(); }
+        if (vk.MovedBack(ref s.RipMoves, s.RipTex)) { s.RipHolds = false; RustHost.cxrs_alloy_wx_surface_ripple_reset(); }
         if (vk.MovedBack(ref s.NoiseMoves, s.NoiseTex)) VkWxNoiseLost(vk, s);
     }
 
@@ -127,6 +132,57 @@ public sealed unsafe partial class AlloyRenderer
         var s = new VkWxSurfState { Dev = vk, Esm0 = esm0, Esm1 = esm1, Map = map, ShelTex = shel, NoiseTex = noise };
         (bool cover, bool map2, bool shelter, bool noise2) = Weather.LostForCheck(() => VkWxFollow(vk, s), () => { moved(); VkWxFollow(vk, s); });
         return (cover, map2, shelter, noise2 && s.NoiseTex.IsNull);
+    }
+
+    /// <summary>Whether a stage that names the snow field, the wetness map, the shelter cache or the ripple tile is offered each
+    /// of <paramref name="maps"/> (the snow field a pair, the rest one image each): as made, once a dispatch wrote them, and
+    /// after <paramref name="moved"/> ran.</summary>
+    internal static (string New, string Written, string Moved) VkWxOffersForCheck(VkBackend vk, ImageId[] maps, Action moved)
+    {
+        var s = new VkWxSurfState { Dev = vk, Esm0 = maps[0], Esm1 = maps[1], Map = maps[2], ShelTex = maps[3], RipTex = maps[4] };
+        VkWxSurfState keep = _vkWxs;
+        try
+        {
+            _vkWxs = s;
+            string made = Offered(), written = "", after = "";
+            Weather.LostForCheck(() => VkWxFollow(vk, s), () =>
+            {
+                foreach (ImageId i in maps) VkWxWrote(s, i);
+                written = Offered();
+                moved();
+                VkWxFollow(vk, s);
+                after = Offered();
+            });
+            return (made, written, after);
+        }
+        finally { _vkWxs = keep; }
+
+        static string Offered()
+        {
+            string got = "";
+            foreach (string name in (ReadOnlySpan<string>)["uCoverEsm", "uWxMap", "uWxShelter", "uWxRipple"])
+                got += VkWxSampled(name, out _, out _) ? '1' : '0';
+            return got;
+        }
+    }
+
+    /// <summary>Whether a frame that owes the shelter cache but has no cover view leaves a cache image behind, over
+    /// <paramref name="cover"/> as the plain cover depth.</summary>
+    internal static bool VkWxShelterMakesForCheck(VkBackend vk, ImageId cover, int size)
+    {
+        var s = new VkWxSurfState { Dev = vk, CoverDepth = cover, CoverSize = size };
+        Matrix4x4 keep = CasterPass.CoverVp;
+        try
+        {
+            CasterPass.CoverVp = default;
+            VkWxShelter(vk, null!, s, size);
+            return !s.ShelTex.IsNull;
+        }
+        finally
+        {
+            CasterPass.CoverVp = keep;
+            vk.Destroy(s.ShelTex);
+        }
     }
 
     /// <summary>The samplers, made once per device, and the stages Rust holds, asked after once a frame: each compiled
@@ -211,6 +267,7 @@ public sealed unsafe partial class AlloyRenderer
             s.Esm0 = VkWxImage(vk, Format.Rgba32F, es, ImageUse.Storage | extra, "vk weather snow field 0");
             s.Esm1 = VkWxImage(vk, Format.Rgba32F, es, ImageUse.Storage | extra, "vk weather snow field 1");
             s.EsmSize = es;
+            s.EsmHolds = false;
             log.Info($"AlloyRenderer: the Vulkan bimodal snow field is {es}x{es} RGBA32F");
         }
     }
@@ -238,6 +295,7 @@ public sealed unsafe partial class AlloyRenderer
             vk.Destroy(s.Map);
             s.Map = VkWxImage(vk, Format.Rgba32F, size, ImageUse.Storage, "vk weather wetness map");
             s.MapSize = size;
+            s.MapHolds = false;
             if (s.Map.IsNull) { Weather.MapRefusedVk(); return; }
         }
         if (s.Map.IsNull) return;
@@ -246,20 +304,20 @@ public sealed unsafe partial class AlloyRenderer
         VkWxStep(cl, s, RustHost.WxSlotScatter, s.Scat!, in t, s.Map, s.CoverDepth, w, h);
     }
 
-    /// <summary>The shelter disk and snow drift, baked once per cover bake (or knob move) from the plain cover depth.</summary>
+    /// <summary>The shelter disk and snow drift, baked once per cover bake (or knob move) from the plain cover depth. Nothing is
+    /// made without a cover view: rain's first tick is a density of 0, when no cover is wanted yet.</summary>
     private static void VkWxShelter(VkBackend vk, CommandList cl, VkWxSurfState s, int size)
     {
-        if (size <= 0 || s.CoverDepth.IsNull) return;
+        if (size <= 0 || s.CoverDepth.IsNull || !Weather.Shelter(size, out RustAlloyShelterTerms t)) return;
         if (s.ShelSize != size || s.ShelTex.IsNull)
         {
             vk.Destroy(s.ShelTex);
             s.ShelTex = VkWxImage(vk, Format.Rgba16F, size, ImageUse.Storage, "vk weather shelter cache");
             s.ShelSize = size;
+            s.ShelHolds = false;
             if (s.ShelTex.IsNull) return;
         }
-        if (Weather.Shelter(size, out RustAlloyShelterTerms t)
-            && VkWxStep(cl, s, RustHost.WxSlotShelter, s.Shel!, in t, s.ShelTex, s.CoverDepth, size, size))
-            Weather.ShelteredVk();
+        if (VkWxStep(cl, s, RustHost.WxSlotShelter, s.Shel!, in t, s.ShelTex, s.CoverDepth, size, size)) Weather.ShelteredVk();
     }
 
     /// <summary>The noise tile once per device (its mips the frame after), and this frame's ripple tile while it rains.</summary>
@@ -279,6 +337,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.RipTex.IsNull)
         {
             s.RipTex = VkWxImage(vk, Format.Rg16F, rs, ImageUse.Storage, "vk weather ripple tile");
+            s.RipHolds = false;
             RustHost.cxrs_alloy_wx_surface_ripple_reset();
         }
         // about 40 Hz at most: Rust paces the tile and marks it written once its dispatch records
@@ -398,7 +457,17 @@ public sealed unsafe partial class AlloyRenderer
         if (st != RustHost.PassRecorded) return false;
         cl.AppendRust(o.Bytes);
         VkBindTally.Count(VkBindBy.Effects, o.Binds);
+        for (int k = 0; k < n; k++) VkWxWrote(s, new ImageId(s.Steps[k].Target));
         return true;
+    }
+
+    /// <summary>A dispatch into <paramref name="target"/> was recorded: the map may be offered to the stages that name it.</summary>
+    private static void VkWxWrote(VkWxSurfState s, ImageId target)
+    {
+        if (target == s.Esm1) s.EsmHolds = true;
+        else if (target == s.Map) s.MapHolds = true;
+        else if (target == s.ShelTex) s.ShelHolds = true;
+        else if (target == s.RipTex) s.RipHolds = true;
     }
 
     /// <summary>A square map image, sampled and written as <paramref name="use"/> says.</summary>
@@ -412,11 +481,11 @@ public sealed unsafe partial class AlloyRenderer
         VkWxSurfState s = _vkWxs;
         (img, smp) = name switch
         {
-            "uCoverEsm" => (s.Esm1, s.NearClamp),
-            "uWxMap" => (s.Map, s.Clamp),
-            "uWxShelter" => (s.ShelTex, s.Clamp),
+            "uCoverEsm" => (s.EsmHolds ? s.Esm1 : default, s.NearClamp),
+            "uWxMap" => (s.MapHolds ? s.Map : default, s.Clamp),
+            "uWxShelter" => (s.ShelHolds ? s.ShelTex : default, s.Clamp),
             "uWxNoise" => (Weather.NoiseOwedVk ? default : s.NoiseTex, s.Tile),
-            "uWxRipple" => (s.RipTex, s.Tile),
+            "uWxRipple" => (s.RipHolds ? s.RipTex : default, s.Tile),
             "uWxTrack" => (s.Track, s.Print),
             "uCoverDepth" => (s.CoverDepth, s.Clamp),
             _ => (default, default),

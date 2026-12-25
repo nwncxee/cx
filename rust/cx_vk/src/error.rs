@@ -121,6 +121,11 @@ impl FaultLog {
         self.last_no_room = kind == Refusal::NoRoom;
     }
 
+    /// The last refusal came after the logged ones, so its reason is in [`FaultLog::last_text`] and not in the log.
+    pub fn last_unsaid(&self) -> bool {
+        self.count > LOGGED_FAULTS
+    }
+
     /// Refusals since open.
     pub fn count(&self) -> u64 {
         self.count
@@ -316,6 +321,16 @@ mod tests {
         assert_eq!(&buf[..4], b"abcd");
         assert_eq!(buf[4..], [0u8; 4], "nothing past the text is touched when it fits");
         assert_eq!(TextOut::put(&mut [], "abc"), 3);
+    }
+
+    #[test]
+    fn a_refusal_past_the_logged_ones_is_unsaid() {
+        let mut f = FaultLog::new();
+        f.count = 15;
+        f.count_only(Refusal::BadArg);
+        assert!(!f.last_unsaid(), "the 16th is still logged");
+        f.count_only(Refusal::BadArg);
+        assert!(f.last_unsaid(), "the 17th is only counted");
     }
 
     #[test]

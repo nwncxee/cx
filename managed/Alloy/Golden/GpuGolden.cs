@@ -197,6 +197,7 @@ internal static partial class GpuGolden
         EngineLayoutSelfCheck(vk, check, log);
         ResidencyApprovedSelfCheck(vk, check, log);
         MoveBackFoundSelfCheck(vk, check, log);
+        WeatherMapsFoundSelfCheck(vk, check, log);
         EvictFoundSelfCheck(vk, check, log);
         RefusedRoomFoundSelfCheck(check, log);
         ContentTintApprovedSelfCheck(vk, check, log);

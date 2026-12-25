@@ -2298,9 +2298,26 @@ pub(crate) fn submit_held(sh: &Shared, b: &mut Backend, _swap: Option<u32>) -> O
     sync::held_submitted(b, r.is_ok());
     if let Err(e) = r {
         // the first refusal is the cause; a later one is downstream of it
-        b.exec.record.held_dropped.get_or_insert(e);
+        if b.exec.record.held_dropped.is_none() {
+            b.exec.record.held_dropped = Some(e);
+            note_dropped(b, e);
+        }
     }
     r.map(|_| ())
+}
+
+/// Says why the frame's list was refused when the fault log no longer does: a refusal that will not pass ends the
+/// renderer, and its reason must not be one of those only counted. A lost device says so itself.
+fn note_dropped(b: &Backend, why: Refusal) {
+    if why.transient() || why == Refusal::DeviceLost || !b.faults.last_unsaid() {
+        return;
+    }
+    let mut l = crate::error::LineBuf::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut l,
+        format_args!("VkBackend: REFUSED {} -- it ended the list held for present (refusal {} since launch)", b.faults.last_text(), b.faults.count()),
+    );
+    cx_host::runtime::log::global_always(l.as_str());
 }
 
 /// Holds a list to run in the present's submit. A list already held is queued first, so the two reach the queue
