@@ -122,19 +122,17 @@ public static unsafe partial class ModelCache
         public readonly Dictionary<string, (object Token, string Why)> ByName = new(StringComparer.Ordinal);
         /// <summary>Requests answered from <see cref="ByName"/>.</summary>
         public long Repeats;
-        /// <summary>For the self-checks only: <see cref="WaitMs"/> in less time than a person would wait.</summary>
-        public int? WaitMs;
     }
     private static readonly RefusalState _refusals = new();
 
-    /// <summary>Resident models whose supermodel is still being parsed after a wait for it ran out. That is no miss:
-    /// the wait is not repeated, and <see cref="Publish"/> chains them when the supermodel is filed.</summary>
-    private sealed class LateChainState { public readonly HashSet<ModelDef> Waiting = new(ReferenceEqualityComparer.Instance); }
-    private static readonly LateChainState _lateChain = new();
-
     /// <summary>Optional foreground I/O priority callbacks bracketed around synchronous <see cref="Load"/> waits
     /// so <c>Alloy/Mdl/</c> stays engine-free while signaling background texture streams to yield disk queue depth.</summary>
-    private sealed class SyncWaitHooks { public Action? Enter, Exit; }
+    private sealed class SyncWaitHooks
+    {
+        public Action? Enter, Exit;
+        /// <summary>For the self-checks only: <see cref="WaitMs"/> in less time than a person would wait.</summary>
+        public int? Ms;
+    }
     private static readonly SyncWaitHooks _syncWait = new();
 
     /// <summary>Wire foreground I/O priority callbacks for synchronous <see cref="Acquire"/> misses.</summary>
@@ -200,7 +198,6 @@ public static unsafe partial class ModelCache
         ClearBindings();
         ClearResidentMeshes();
         _refusals.ByName.Clear();
-        _lateChain.Waiting.Clear();
         lock (Gate)
         {
             _urgent.Urgent.Clear();
@@ -234,7 +231,6 @@ public static unsafe partial class ModelCache
             if (cxrs_model_table_detach_at(_tbl, i) != 0) detached++;
         }
         _refusals.ByName.Clear();
-        _lateChain.Waiting.Clear();
         lock (Gate)
         {
             _urgent.Urgent.Clear();
@@ -603,7 +599,6 @@ public static unsafe partial class ModelCache
         j.Def.Name = j.Name;
         InsertModel(j.Def);
         if (j.Def.SuperName.Length != 0) Prefetch(j.Def.SuperName, urgent: j.Urgent);
-        ChainWaiting(j.Name);
     }
 
     /// <summary>Parse <paramref name="name"/> now: queue it (or join the read-ahead already in flight) and
@@ -621,14 +616,8 @@ public static unsafe partial class ModelCache
         }
         Job? j = Start(name, out why, urgent: true);
         if (j == null) return false;
-        int limit = _refusals.WaitMs ?? WaitMs;
-        lock (Gate)
-            if (j.Late && !j.Finished)
-            {
-                why = $"the parse worker has had it for more than {limit} ms";
-                return false;
-            }
         if (j.Queued) _prefetchHits++;
+        int limit = _syncWait.Ms ?? WaitMs;
         long t0 = Stopwatch.GetTimestamp();
         bool ok;
         _syncWait.Enter?.Invoke();
@@ -644,7 +633,6 @@ public static unsafe partial class ModelCache
                     Monitor.Wait(Gate, left);
                 }
                 ok = j.Finished;
-                j.Late = !ok;
             }
         }
         finally { _syncWait.Exit?.Invoke(); }
@@ -690,11 +678,6 @@ public static unsafe partial class ModelCache
         finally { cxrs_model_table_end_chain_guard(_tbl, slot); }
         if (cxrs_model_table_is_live(_tbl, slot) == 0 || (uint)slot >= (uint)_defs.Count || !ReferenceEquals(_defs[slot], def))
             return;
-        if (super == null && StillComing(sup))
-        {
-            _lateChain.Waiting.Add(def);
-            return;
-        }
         if (super == null)
         {
             _missingSupers++;
@@ -729,36 +712,6 @@ public static unsafe partial class ModelCache
             _resynced++;
         }
         ForgetResolution(def);   // a memo taken before the chain existed answered a shorter chain
-        if (_lateChain.Waiting.Remove(def)) RefreshBelow(slot, def);
-    }
-
-    /// <summary>A wait for the model ran out and its parse has not been filed yet: neither there nor refused.</summary>
-    private static bool StillComing(string name)
-    {
-        lock (Gate) return Norm(name) is string n && _flight.TryGetValue(n, out Job? j) && j.Late;
-    }
-
-    /// <summary>Chain the models that waited for <paramref name="super"/>, which has just been filed.</summary>
-    private static void ChainWaiting(string super)
-    {
-        if (_lateChain.Waiting.Count == 0) return;
-        foreach (ModelDef def in new List<ModelDef>(_lateChain.Waiting))
-            if (Norm(def.SuperName) == super) EnsureChained(def);
-    }
-
-    /// <summary>What the models chained to <paramref name="super"/> took from it before its own chain was there, taken
-    /// again: depth, node numbers and resolved animations, down to the last of them.</summary>
-    private static void RefreshBelow(int superSlot, ModelDef super)
-    {
-        for (int slot = 0; slot < _defs.Count; slot++)
-        {
-            if (_defs[slot] is not ModelDef def || !ReferenceEquals(def.Super, super)) continue;
-            LinkSuperOutcome lk;
-            cxrs_model_table_link_super(_tbl, slot, superSlot, &lk);
-            MdlNodes.Resync(def, super);
-            ForgetResolution(def);
-            RefreshBelow(slot, def);
-        }
     }
 
     /// <summary>Models whose node numbers were re-keyed off their supermodel. On the period line because a
@@ -830,7 +783,6 @@ public static unsafe partial class ModelCache
         if (def != null)
         {
             _bySlot.Remove(def);
-            _lateChain.Waiting.Remove(def);
             NoteResidentMeshes(def, -1);
             Forget(def);
             NotifyEvicting(def);
@@ -909,9 +861,6 @@ public static unsafe partial class ModelCache
         /// <summary>The worker is done with it. Guarded by <see cref="Gate"/> and announced with a pulse, so a
         /// waiter needs no per-job event to dispose (and none to leak).</summary>
         public bool Finished;
-        /// <summary>A waiter gave up on it, so no other waits: one slow parse holds the game thread once. The pump files
-        /// the model when it comes. Guarded by <see cref="Gate"/>.</summary>
-        public bool Late;
         /// <summary>Set under <see cref="Gate"/> once a worker dequeues the job so urgent promotion of an already
         /// queued prefetch never parses the same job twice.</summary>
         public bool Claimed;
@@ -932,7 +881,7 @@ public static unsafe partial class ModelCache
             if (_flight.TryGetValue(name, out Job? already))
             {
                 already.Queued = true;
-                if (urgent && !already.Urgent)
+                if (urgent)
                 {
                     already.Urgent = true;
                     if (!already.Claimed && !already.Finished)

@@ -23,10 +23,6 @@ public static partial class ModelCache
         internal readonly Dictionary<string, ModelDef> Recoverable = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>Names whose file <see cref="Parse"/> reads and refuses, until it is saved again as a model.</summary>
         internal readonly HashSet<string> Broken = new(StringComparer.OrdinalIgnoreCase);
-        /// <summary>Set, a parse waits as a very slow one does.</summary>
-        internal volatile bool Hold;
-        /// <summary>Set, only the parse of this name does.</summary>
-        internal volatile string? HoldOne;
         internal int Parses, Recovers;
 
         public object? Locate(string resref, out string? why)
@@ -40,7 +36,6 @@ public static partial class ModelCache
         {
             why = null;
             Parses++;
-            while (Hold || HoldOne == (string)token) BlockingWait.Sleep(1, "self-check: a parse that takes long");
             if (Broken.Contains((string)token)) { why = "the fixture's file is no model"; return null; }
             if (Unreadable.Contains((string)token)) { why = "the fixture cannot reach the bytes"; return null; }
             return Models[(string)token];
@@ -61,73 +56,6 @@ public static partial class ModelCache
             if (!Moved.Contains((string)token)) { why = null; return true; }
             why = "the fixture moved it under the read";
             return false;
-        }
-    }
-
-    /// <summary>A supermodel whose parse outlasts the wait for it is neither there nor missing: it is waited for once,
-    /// uses up no try, and brings its animations to every model below it when it comes.</summary>
-    private static void LateSupermodel(Checker check)
-    {
-        foreach (bool refused in new[] { false, true })
-        {
-            Clear(); ResetCounters();
-            var fx = new Fixture();
-            _source = fx;
-            fx.Models["late_kid"] = Fix("late_kid", "late_mid", 2f, ["k"], ["root", "a"], [-1, 0]);
-            fx.Models["late_mid"] = Fix("late_mid", "late_top", 3f, ["m"], ["root", "a"], [-1, 0]);
-            fx.Models["late_top"] = Fix("late_top", "", 5f, ["t"], ["root", "b", "a"], [-1, 0, 0]);
-            for (int i = 0; i < 3; i++) fx.Models["late_top"].Nodes[i].PartNumber = 10 + i;
-            int waits = 0;
-            Action? hadEnter = _syncWait.Enter, hadExit = _syncWait.Exit;
-            fx.HoldOne = "late_top";
-            _refusals.WaitMs = 20;
-            try
-            {
-                // the other two are there before the wait counts, however slow the machine is
-                Prefetch("late_kid");
-                Prefetch("late_mid");
-                for (int i = 0; i < 1000 && (FindModel("late_kid") == null || FindModel("late_mid") == null); i++)
-                {
-                    BlockingWait.Sleep(1, "self-check: wait for the loader thread");
-                    Pump();
-                }
-                SetSyncWaitHooks(() => waits++, null);
-                ModelDef? kid = Acquire("late_kid");
-                for (int i = 0; i < 3 * MaxChainTries && kid != null; i++)
-                {
-                    Release(kid);
-                    kid = Acquire("late_kid");
-                    if (Acquire("late_mid") is ModelDef mid) Release(mid);
-                    check.Expect(Resolve(kid!, "t").Anim == null, "an animation came before the supermodel that has it");
-                }
-                check.Expect(kid?.Super?.Name == "late_mid" && kid.Super.Super == null, "the chain below the late supermodel is not there");
-                check.Expect(waits == 1 && MissingSupers == 0,
-                             $"a late supermodel was waited for {waits} times and counted missing {MissingSupers} times");
-                if (refused) fx.Broken.Add("late_top");
-                fx.HoldOne = null;
-                for (int i = 0; i < 5000 && Finished == 0; i++) BlockingWait.Sleep(1, "self-check: wait for the loader thread");
-                Pump();
-                if (refused)
-                {
-                    for (int i = 0; i < 2 * MaxChainTries; i++)
-                        if (Acquire("late_mid") is ModelDef mid) Release(mid);
-                    check.Expect(MissingSupers == MaxChainTries && _lateChain.Waiting.Count == 1,
-                                 $"a late supermodel that is refused was tried {MissingSupers} times");
-                    continue;
-                }
-                AnimLookup got = Resolve(kid!, "t");
-                check.Expect(got.Anim != null && got.Owner?.Name == "late_top" && got.Scale == 6f,
-                             "the late supermodel's animations did not reach the model two below it");
-                check.Expect(kid!.Nodes[1].PartNumber == 12 && kid.Super!.Nodes[1].PartNumber == 12 && DepthOf(kid) == 2,
-                             $"the late supermodel's node numbers did not: {kid.Nodes[1].PartNumber}, depth {DepthOf(kid)}");
-                check.Expect(waits == 1 && _lateChain.Waiting.Count == 0, "the models that waited are still waiting");
-            }
-            finally
-            {
-                _refusals.WaitMs = null;
-                fx.HoldOne = null;
-                SetSyncWaitHooks(hadEnter, hadExit);
-            }
         }
     }
 
@@ -393,22 +321,7 @@ public static partial class ModelCache
         ModelDef? mended = Acquire("broken");
         check.Expect(mended != null && fx.Parses == 5, "a refused model did not come back when its file changed");
 
-        // ---- a parse that takes long is waited for once ----
-        Clear(); ResetCounters();
-        fx.Models["slow"] = Fix("slow", "", 1f, []);
-        fx.Hold = true;
-        _refusals.WaitMs = 20;
-        int before = fx.Parses;
-        try
-        {
-            check.Expect(Acquire("slow") == null && _timeouts == 1, "the wait for a slow parse has no end");
-            check.Expect(Acquire("slow", out string? late) == null && late != null && _timeouts == 1, "the game thread waited for the same slow parse twice");
-        }
-        finally { _refusals.WaitMs = null; fx.Hold = false; }
-        for (int i = 0; i < 1000 && Finished == 0; i++) BlockingWait.Sleep(1, "self-check: wait for the loader thread");
-        check.Expect(Acquire("slow") != null && fx.Parses == before + 1, "a slow parse was lost when it came");
-
-        LateSupermodel(check);
+        LateParses(check);
 
         // ---- a parse in flight across a source change is dropped, not filed ----
         Clear(); ResetCounters();
