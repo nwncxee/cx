@@ -423,6 +423,23 @@ fn a_mark_asks_for_what_it_stands_for() {
 }
 
 #[test]
+fn who_lost_a_seat_in_a_panel_gets_one_in_the_world() {
+    let mut h = Host::new(16, 8);
+    let o = h.make(WORLD, 0, &[1, 2]).unwrap();
+    h.frame();
+    let to = |h: &mut Host, scene, marked: Option<usize>| {
+        h.db.object[o].scene = scene;
+        h.db.mark(Of::Objects, o, DIRTY_VISIBLE);
+        if let Some(k) = marked {
+            h.db.mark(Of::Parts, h.db.object[o].first as usize + k, DIRTY_MATERIAL);
+        }
+        h.frame();
+        h.drawn.len()
+    };
+    assert_eq!((to(&mut h, PANEL, Some(1)), to(&mut h, WORLD, None)), (1, 2), "the first kept its own, the second not");
+}
+
+#[test]
 fn a_still_object_is_filed_where_it_is() {
     let mut h = Host::new(16, 8);
     let box_at = |x: f32| Bounds { min: [x - 1.0, 4.0, -1.0], max: [x + 1.0, 6.0, 1.0] };
@@ -521,9 +538,7 @@ fn no_slot_keeps_what_its_last_part_left() {
                     }
                     6 => {
                         h.db.object[some].scene ^= WORLD ^ PANEL;
-                        // one that brings a seat back from a panel is taken to have them all
-                        let bare = h.db.object[some].count > 0 && h.db.seat[h.db.object[some].first as usize] < 0;
-                        h.db.mark(Of::Objects, some, if bare && roll(2) == 0 { DIRTY_VISIBLE } else { DIRTY_MATERIAL });
+                        h.db.mark(Of::Objects, some, if roll(2) == 0 { DIRTY_VISIBLE } else { DIRTY_MATERIAL });
                     }
                     r @ (7 | 8) if h.db.object[some].count > 0 => {
                         let p = h.db.object[some].first as usize + roll(h.db.object[some].count as usize);

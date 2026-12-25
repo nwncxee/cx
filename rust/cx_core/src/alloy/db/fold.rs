@@ -424,7 +424,8 @@ impl Fold {
         }
         // What is shown and what is posed is not passed on: a view asks for the one, and a pose marks the parts it moved.
         let mut pass = feed_object_pass_mask(d, still);
-        if changed && !self.check && !parts.is_empty() && t.db.is_world(now.scene) && t.db.seat_of(parts.start) < 0 {
+        // a panel's parts have no seat; one may have lost its own there, whatever the others have
+        if changed && !self.check && t.db.is_world(now.scene) && parts.clone().any(|p| t.db.seat_of(p) < 0) {
             pass |= DIRTY_TREE;
         }
         if pass == DIRTY_NONE {
