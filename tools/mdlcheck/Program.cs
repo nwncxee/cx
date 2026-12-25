@@ -98,7 +98,7 @@ internal static class Program
             Console.WriteLine($"== {m.Name} super='{m.SuperName}' ascii={m.FromAscii} nodes={m.Nodes.Length} bounds={m.BMin}..{m.BMax} r={m.Radius} animscale={m.AnimScale} refusals={m.Refusals}");
             foreach (NodeDef n in m.Nodes)
             {
-                string ctl = string.Join(",", n.Controllers.Select(c => $"{c.Type}/{c.Columns}{(c.Bezier ? "b" : "")}x{c.Times?.Length ?? 0}"));
+                string ctl = string.Join(",", n.Controllers.Select(c => $"{c.Type}/{c.Columns}{(c.Bezier ? "b" : "")}x{c.Times.Length}"));
                 MeshDef? me = n.Mesh;
                 string mesh = me == null ? "" : $" mesh v={me.Positions.Length} box={me.BMin}..{me.BMax} tex0='{(me.Textures.Length > 0 ? me.Textures[0] : "")}'";
                 Console.WriteLine($"  [{n.Index}] {n.Name} {n.Kind} parent={n.Parent} pos={n.Position} rot={n.Orientation} s={n.Scale} ctl=[{ctl}]{mesh}");

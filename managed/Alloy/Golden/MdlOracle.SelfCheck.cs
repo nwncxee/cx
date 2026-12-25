@@ -185,9 +185,9 @@ internal static partial class MdlOracle
         }
     }
 
-    private static bool IsKept(Type t) => t.IsGenericType && t.GetGenericTypeDefinition() == typeof(Kept<>);
+    private static bool IsKept(Type t) => t.IsGenericType && (t.GetGenericTypeDefinition() == typeof(Kept<>) || t.GetGenericTypeDefinition() == typeof(KeptTwo<>));
 
-    /// <summary>Every kind of <see cref="Kept{T}"/> a model has, by name: the native image holds only the members that code names,
+    /// <summary>Every kind of <see cref="Kept{T}"/> and <see cref="KeptTwo{T}"/> a model has, by name: the native image holds only the members that code names,
     /// so reflection finds none of them there. A kind that is missing here throws.</summary>
     private static readonly Dictionary<Type, (Func<object, int> Length, Func<int, object> Zeros)> KeptKinds = new()
     {
@@ -195,6 +195,7 @@ internal static partial class MdlOracle
         [typeof(Kept<uint>)] = Kind<uint>(),
         [typeof(Kept<ushort>)] = Kind<ushort>(),
         [typeof(Kept<float>)] = Kind<float>(),
+        [typeof(KeptTwo<float>)] = (k => ((KeptTwo<float>)k).First.Length, n => new KeptTwo<float>(new float[n], default)),
         [typeof(Kept<Vector2>)] = Kind<Vector2>(),
         [typeof(Kept<Vector3>)] = Kind<Vector3>(),
         [typeof(Kept<Vector4>)] = Kind<Vector4>(),

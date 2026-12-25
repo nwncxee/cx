@@ -55,14 +55,21 @@ internal ref struct MdlBlock
     private string Utf8() => Encoding.UTF8.GetString(Take(Count()));
 
     /// <summary>Values that stay where Rust wrote them, <paramref name="each"/> to an entry.</summary>
-    private Kept<T> Many<T>(int each = 1) where T : unmanaged
+    private KeptIn<T> Here<T>(int each = 1) where T : unmanaged
     {
         int n = checked(Count() * each);
-        if (n == 0) return Kept<T>.Empty;
+        if (n == 0) return default;
         _at = checked(_at + Align - 1) & -Align;
-        Kept<T> all = _of.Part<T>(_at, n);
+        KeptIn<T> all = _of.Part<T>(_at, n);
         _at += n * Unsafe.SizeOf<T>();
         return all;
+    }
+
+    /// <inheritdoc cref="Here{T}(int)"/>
+    private Kept<T> Many<T>(int each = 1) where T : unmanaged
+    {
+        KeptIn<T> all = Here<T>(each);
+        return all.Length == 0 ? Kept<T>.Empty : new Kept<T>(all);
     }
 
     private Kept<T>[] Lists<T>() where T : unmanaged
@@ -129,7 +136,7 @@ internal ref struct MdlBlock
         if (n == 0) return [];
         var all = new ControllerTrack[n];
         for (int i = 0; i < n; i++)
-            all[i] = new ControllerTrack { Type = One<int>(), Columns = One<int>(), Bezier = Flag(), EmptySingle = Flag(), Times = Many<float>(), Values = Many<float>() };
+            all[i] = new ControllerTrack { Type = One<int>(), Columns = One<int>(), Bezier = Flag(), EmptySingle = Flag(), Times = Here<float>(), Values = Here<float>() };
         return all;
     }
 
@@ -202,6 +209,6 @@ internal ref struct MdlBlock
     internal (Kept<Vector4> Tangents, int[] Copies, int[] Moved) Tangents()
     {
         Take(Head);
-        return (Many<Vector4>(), Many<int>().ToArray(), Many<int>(2).ToArray());
+        return (Many<Vector4>(), Here<int>().ToArray(), Here<int>(2).ToArray());
     }
 }

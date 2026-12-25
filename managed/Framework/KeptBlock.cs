@@ -31,17 +31,17 @@ public sealed unsafe partial class KeptBlock
     internal ReadOnlySpan<byte> Bytes => new(_at, checked((int)_bytes));
 
     /// <summary><paramref name="n"/> values from byte <paramref name="at"/> on; a copy of them where they are not aligned.</summary>
-    internal Kept<T> Part<T>(int at, int n) where T : unmanaged
+    internal KeptIn<T> Part<T>(int at, int n) where T : unmanaged
     {
         ReadOnlySpan<byte> part = Bytes.Slice(at, checked(n * sizeof(T)));
-        if (n == 0) return Kept<T>.Empty;
+        if (n == 0) return default;
         if (((nint)(_at + at) & 3) == 0)
         {
             Lent = true;
-            return new Kept<T>((T*)(_at + at), n, this);
+            return new KeptIn<T>((T*)(_at + at), n, this);
         }
-        Kept<T> copy = Kept.New(n, out Span<T> room);
-        part.CopyTo(MemoryMarshal.AsBytes(room));
+        var copy = new T[n];
+        part.CopyTo(MemoryMarshal.AsBytes(copy.AsSpan()));
         return copy;
     }
 

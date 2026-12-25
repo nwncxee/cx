@@ -38,15 +38,15 @@ internal static unsafe class KeptSelfCheck
     private static void LentParts(Checker check)
     {
         long before = RustHost.MdlBlocksLive;
-        Kept<int>? held = null;
+        KeptIn<int> held = default;
         RustHost.MdlParse(Nothing, null, null, block =>
         {
             int size = block.Bytes.Length;
             int Word(int at) => MemoryMarshal.Read<int>(block.Bytes[at..]);
             check.Expect(!block.Lent && block.Part<int>(4, 0).Length == 0 && !block.Lent, "an empty part holds nothing");
-            Kept<int> apart = block.Part<int>(5, 2);
+            KeptIn<int> apart = block.Part<int>(5, 2);
             check.Expect(!block.Lent && apart[0] == Word(5) && apart[1] == Word(9), $"what is not aligned is copied, got {apart[0]:x8} {apart[1]:x8}");
-            Kept<int> lent = block.Part<int>(8, 2);
+            KeptIn<int> lent = block.Part<int>(8, 2);
             fixed (byte* at = block.Bytes)
             fixed (int* p = lent) check.Expect(block.Lent && (byte*)p == at + 8 && lent[1] == Word(12), "what is aligned stays where it is");
             check.Expect(Throws<InvalidOperationException>(() => lent.Own[0]), "nobody writes to memory that is not C#'s");
@@ -55,7 +55,7 @@ internal static unsafe class KeptSelfCheck
             held = lent;
             return 0;
         });
-        check.Expect(RustHost.MdlBlocksLive == before + 1 && held!.Length == 2, "a part that was lent holds its block");
+        check.Expect(RustHost.MdlBlocksLive == before + 1 && held.Length == 2, "a part that was lent holds its block");
         GC.KeepAlive(held);
         KeptBlock.SettleForCheck();
         before = RustHost.MdlBlocksLive;
@@ -71,6 +71,7 @@ internal static unsafe class KeptSelfCheck
         KeptBlock.SettleForCheck();
         long before = RustHost.MdlBlocksLive;
         Stays(check, before);
+        BothStay(check, before);
         KeptBlock.SettleForCheck();
         Drop();
         GC.Collect();
@@ -86,19 +87,33 @@ internal static unsafe class KeptSelfCheck
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void Stays(Checker check, long before)
     {
-        Kept<int> held = Lend();
+        KeptIn<int> held = Lend();
         int was = held[0];
         KeptBlock.SettleForCheck();
         check.Expect(RustHost.MdlBlocksLive == before + 1 && held[0] == was, "a block somebody holds a part of stays");
         GC.KeepAlive(held);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void BothStay(Checker check, long before)
+    {
+        KeptBlock.SettleForCheck();
+        KeptTwo<int>[] held = Pairs();
+        KeptBlock.SettleForCheck();
+        check.Expect(RustHost.MdlBlocksLive == before + 4 && held[3].First.ToArray() is [1, 2] && held[3].Second.ToArray() is [3],
+            $"two lists of different holders keep both, {RustHost.MdlBlocksLive - before} blocks of 4 are left");
+        GC.KeepAlive(held);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static KeptTwo<int>[] Pairs() => [new(Lend(), Lend()), new(Lend(), default), new(default, Lend()), new((int[])[1, 2], (int[])[3])];
+
     /// <summary>The collector hears of every block as it comes and as it goes, and collects for the blocks alone.</summary>
     private static void Told(Checker check)
     {
         KeptBlock.SettleForCheck();
         check.Expect(KeptBlock.ToldForCheck == RustHost.MdlBlocksLiveBytes, $"told of {KeptBlock.ToldForCheck} bytes, and {RustHost.MdlBlocksLiveBytes} are out");
-        Kept<int> held = Lend();
+        KeptIn<int> held = Lend();
         check.Expect(KeptBlock.ToldForCheck == RustHost.MdlBlocksLiveBytes, "a block that comes is told");
         GC.KeepAlive(held);
         KeptBlock.SettleForCheck();
@@ -125,7 +140,7 @@ internal static unsafe class KeptSelfCheck
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Kept<int> Lend() => RustHost.MdlParse(Nothing, null, null, static block => block.Part<int>(0, 4));
+    private static KeptIn<int> Lend() => RustHost.MdlParse(Nothing, null, null, static block => block.Part<int>(0, 4));
 
     /// <summary>A block that nobody holds and the collector did not see yet.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]

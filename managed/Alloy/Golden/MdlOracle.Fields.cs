@@ -44,6 +44,7 @@ internal sealed class MdlFields
 
     private void Many<T>(string name, T[] a) where T : unmanaged => Many(name, Kept.Of<T>(a));
     private void Floats<T>(string name, T[] a) where T : unmanaged => Floats(name, Kept.Of<T>(a));
+    private void Floats<T>(string name, KeptIn<T> a) where T : unmanaged => Floats(name, new Kept<T>(a));
 
     private void Floats<T>(string name, Kept<T>? a) where T : unmanaged
         => Put(name, a == null ? "null" : a.Length == 0 ? "0" : $"{a.Length}:{DigestFloats(MemoryMarshal.Cast<T, float>(a.Span)):x8}", "0");

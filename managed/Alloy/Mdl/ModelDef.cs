@@ -186,8 +186,9 @@ public sealed class ControllerTrack
     /// <summary>True when parsed from an ASCII single-value controller line with zero float values
     /// (e.g. a bare <c>detonate</c> line on an emitter, which writes column byte <c>0xff</c> per MDL-CTRL-012).</summary>
     public bool EmptySingle;
-    public Kept<float> Times = Kept<float>.Empty;
-    public Kept<float> Values = Kept<float>.Empty;
+    private readonly KeptTwo<float> _keys;
+    public KeptIn<float> Times { get => _keys.First; init => _keys = new(value, _keys.Second); }
+    public KeptIn<float> Values { get => _keys.Second; init => _keys = new(_keys.First, value); }
     /// <summary>Lazy immutable cache of Hermite slopes (3-col) or SQUAD control quaternions (4-col), matching
     /// <c>cx_core::anim_curves</c>; published once constructed.</summary>
     internal PrecomputedCurve? Curves;
