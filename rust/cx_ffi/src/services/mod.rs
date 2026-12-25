@@ -2,6 +2,7 @@ pub mod action_queue;
 pub mod chat;
 pub mod chatlog;
 pub mod effects;
+pub mod examine;
 pub mod inventory;
 pub mod map;
 pub mod overlays;

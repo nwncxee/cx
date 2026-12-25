@@ -24,6 +24,7 @@ CX faithfully keeps the stock interface working while adding quality-of-life imp
 - Conversation window
 - Inventory window (its search box also looks through every page of an open container)
 - [Spellbook replacer, NWN2-style Quickcast widget, and multi-page Spell Radial](spellbook.md)
+- [Examine windows](examine.md) that stay open, compare two items, and let you copy their text
 - [Area map replacer & persistent MMO-style minimap](map.md)
 - Overhead nameplates & chat bubbles
 - Radial menu & dedicated panels for CX settings and mod management

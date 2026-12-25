@@ -90,7 +90,7 @@ public static class TextQuads
         q.SelRun = -1;
         q.AttachedCount = 0;
         int selFrom = 0, selTo = 0, selN = 0, lineAt = 0;
-        if (d.CaretVisible && d.SelAnchor >= 0)
+        if ((d.CaretVisible || d.Reading) && d.SelAnchor >= 0)
         {
             int caret = EditSelect.CaretAt(d);
             selFrom = Math.Min(d.SelAnchor, caret);

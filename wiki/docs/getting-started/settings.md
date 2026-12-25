@@ -74,7 +74,7 @@ Change one visible option at a time in a familiar area so you can clearly see wh
 
 ## UI anchor points
 
-Movable CX windows (chat windows, the CX quickbar, minimap, Quickcast widget, FPS & ping overlay, tab-target frame, action queue, effects list, settings panel, inventory, dialog, spellbook, chat log browser, mod manager, voice menu, and movable native game panels) automatically anchor to the nearest screen corner, edge, or centre when you move or resize them. When the game window changes size or resolution, each window stays relative to that point instead of drifting with the top-left corner, and temporarily shrinking the window clamps it on screen without losing its saved size or position.
+Movable CX windows (chat windows, the CX quickbar, minimap, Quickcast widget, FPS & ping overlay, tab-target frame, action queue, effects list, settings panel, inventory, examine windows, dialog, spellbook, chat log browser, mod manager, voice menu, and movable native game panels) automatically anchor to the nearest screen corner, edge, or centre when you move or resize them. When the game window changes size or resolution, each window stays relative to that point instead of drifting with the top-left corner, and temporarily shrinking the window clamps it on screen without losing its saved size or position.
 
 To pin a window to a specific corner, edge, or centre instead of **Auto**:
 

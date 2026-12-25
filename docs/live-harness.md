@@ -560,6 +560,8 @@ a window, `cardstyle`, cards and `model.*` dolls, with stock textures only. Each
 
 `light-engine`, `light-warm`, `light-cold` and `light-torch` are one doll under the engine's light and three server light recipes (the wiki's Light section); each opens a single 300x420 window.
 
+`examine` opens the examine windows from the server: a sword at 4 s after the area, a second one at 8 s, a creature at 24 s, a chest at 28 s and the first sword again at 32 s. The swords lie on the ground, since the client fills an item panel only for an item it was sent. Its keys save `1-one-item.png` to `5-again.png` and close the windows with Escape. Run it with `--seconds 45`, and with `--cfg examine.enabled=0` for the game's own panels.
+
 `camjerk` is the camera-jerk capture: in the middle of the module's first outdoor area the PC shoots three goblins with a longbow,
 closes on them with a spear and casts at them, with nothing but its own gear, the goblins, their corpses, the arrows and the spell
 between it and the camera. Its keys then middle-drag the camera three times with a left click halfway through each drag

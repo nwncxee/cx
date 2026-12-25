@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using CX.Engine;
 using CX.Framework;
 
 namespace CX.Ui;
@@ -229,6 +230,15 @@ public static partial class UiHost
                 upper.OnMouseButton = (d, b, x, y) => { hits.Add("up.btn"); return false; };   // now passes through
                 check.Expect(!DispatchMouseButton(true, 1, 5, 5), "no window consumes -> falls through");
                 check.Expect(hits.Count == 2 && hits[0] == "up.btn" && hits[1] == "lo.btn", "unconsumed press walks top-down to the lower window");
+
+                // A shortcut is asked at the pump, so the engine never queues its own bind for the key.
+                lo.OnShortcut = (k, m) => k == 'c' && m == SdlKeymod.Ctrl;
+                check.Expect(DispatchKeyPumpSwallow('c', SdlKeymod.Ctrl) && !DispatchKeyPumpSwallow('c', 0) && !DispatchKeyPumpSwallow(SdlEscape, SdlKeymod.Ctrl),
+                  "a window's shortcut is taken ahead of the engine, and only that key");
+                upper.WantsKeyboard = true;
+                check.Expect(!UiInputService.PumpKeyDown('c', SdlKeymod.Ctrl), "while a window has the keyboard no other window's shortcut is asked");
+                upper.WantsKeyboard = false;
+                lo.OnShortcut = null;
 
                 // A modal (SuppressChords) window wins the press ahead of a higher-z non-modal one.
                 hits.Clear();

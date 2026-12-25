@@ -1,0 +1,46 @@
+# Examine Windows
+
+Examining something opens a CX window instead of the game's own panel. This covers items, creatures, placeables, doors, traps, spells and feats. The text is what the server sent, line for line, with its colours.
+
+The windows do not block the game. You can keep walking and fighting while they are open.
+
+## Several windows
+
+Each examine opens its own window, up to four for creatures, objects, spells and feats. One more replaces the oldest. Set the number under **`/settings` → Interface → Examine** (`examine.max`), or turn **Several windows at once** off (`examine.multiple`) to go back to one.
+
+Examining the same thing again updates the window that already shows it.
+
+**Pin** keeps a window. Escape skips it, and a new examine takes another window first.
+
+## Comparing two items
+
+Items open in at most two windows, side by side. While both are open, CX compares them:
+
+- **Statistics** such as weight and base damage are compared where both items have them.
+- **Properties** are compared as they are shown. An unidentified item compares by what you can see of it.
+
+A line that differs has a coloured strip and a short note at the right:
+
+| Note | Meaning |
+| --- | --- |
+| `+2`, `-5%` | This item's number minus the other's |
+| `vs 2d6` | What the other item has instead |
+| `only here` | The other item does not have this property |
+
+Green is better and red is worse. CX uses them only where the line itself has a plus or minus sign, and an accent colour everywhere else. Hover over a line to read the other item's line in full.
+
+A third item replaces the one you opened last, so the first stays open to compare with. Pin the second window to replace the first instead. Turn the comparison off with `examine.compare`.
+
+## Copying text
+
+- Drag over text to select it. Double-click takes a word, triple-click a line, and Shift+click extends the selection.
+- **Ctrl+C** copies the selection. With nothing selected it copies the whole text of the window under the pointer, as does the **Copy** button.
+- **Ctrl+A** selects everything in the window under the pointer.
+
+With CX's examine windows off, the game's own examine, spell and feat panels take the same selection and **Ctrl+C** (`ui.textedit`). Selecting there needs the Alloy renderer. Without it, **Ctrl+C** copies the whole panel.
+
+## Moving and resizing
+
+The windows snap, follow the look you chose, and remember their place like every other CX window. A window is as tall as its text until you resize it. Double-click its title bar to fit it to the text again. **Reset positions** under **Interface → Examine** puts them all back.
+
+To use the game's own panels, turn off **CX examine windows** (`examine.enabled`).

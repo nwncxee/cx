@@ -47,6 +47,18 @@ pub enum LayoutId {
     TwoDimWeatherTypes,
     ModuleTransitionElapsed,
     ModuleTransitionLength,
+    ModalPanelEscSlot,
+    AurStringSetTextWrappingSlot,
+    ExaminePanelName,
+    ExaminePanelDescription,
+    ExaminePanelObject,
+    ExamineItemCanIdentify,
+    SpellInfoSpell,
+    SpellInfoText,
+    SpellInfoTitle,
+    FeatInfoText,
+    FeatInfoTitle,
+    FeatInfoIcon,
     CallbackObj,
     CallbackFn,
     CallbackStride,
@@ -1204,7 +1216,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1176] = [
+pub const LAYOUT_META: [LayoutMeta; 1188] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1226,6 +1238,18 @@ pub const LAYOUT_META: [LayoutMeta; 1176] = [
     LayoutMeta { row: "TwoDimWeatherTypes", class_name: "CTwoDimArrays", field_name: "weatherTypes", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModuleTransitionElapsed", class_name: "CNWCModule", field_name: "transitionElapsed", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModuleTransitionLength", class_name: "CNWCModule", field_name: "transitionLength", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ModalPanelEscSlot", class_name: "CGuiModalPanel", field_name: "vtbl.HandleModalEscKey", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
+    LayoutMeta { row: "AurStringSetTextWrappingSlot", class_name: "CAurString", field_name: "vtbl.SetTextWrapping", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
+    LayoutMeta { row: "ExaminePanelName", class_name: "CGuiExaminePanel", field_name: "name", probe: ProbeKind::None, embedded: true, count: 0 },
+    LayoutMeta { row: "ExaminePanelDescription", class_name: "CGuiExaminePanel", field_name: "description", probe: ProbeKind::None, embedded: true, count: 0 },
+    LayoutMeta { row: "ExaminePanelObject", class_name: "CGuiExaminePanel", field_name: "objectId", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ExamineItemCanIdentify", class_name: "CGuiExamineItem", field_name: "canIdentify", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SpellInfoSpell", class_name: "CSpellInfoPanel", field_name: "spell", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SpellInfoText", class_name: "CSpellInfoPanel", field_name: "text", probe: ProbeKind::None, embedded: true, count: 0 },
+    LayoutMeta { row: "SpellInfoTitle", class_name: "CSpellInfoPanel", field_name: "title", probe: ProbeKind::None, embedded: true, count: 0 },
+    LayoutMeta { row: "FeatInfoText", class_name: "CFeatInfoPanel", field_name: "text", probe: ProbeKind::None, embedded: true, count: 0 },
+    LayoutMeta { row: "FeatInfoTitle", class_name: "CFeatInfoPanel", field_name: "title", probe: ProbeKind::None, embedded: true, count: 0 },
+    LayoutMeta { row: "FeatInfoIcon", class_name: "CFeatInfoPanel", field_name: "icon", probe: ProbeKind::None, embedded: false, count: 16 },
     LayoutMeta { row: "CallbackObj", class_name: "CGuiCallback", field_name: "obj", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CallbackFn", class_name: "CGuiCallback", field_name: "fn", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CallbackStride", class_name: "CGuiCallback", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2384,7 +2408,7 @@ pub const LAYOUT_META: [LayoutMeta; 1176] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1176;
+    pub const COUNT: usize = 1188;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2412,6 +2436,18 @@ impl LayoutId {
             "TwoDimWeatherTypes" => Some(Self::TwoDimWeatherTypes),
             "ModuleTransitionElapsed" => Some(Self::ModuleTransitionElapsed),
             "ModuleTransitionLength" => Some(Self::ModuleTransitionLength),
+            "ModalPanelEscSlot" => Some(Self::ModalPanelEscSlot),
+            "AurStringSetTextWrappingSlot" => Some(Self::AurStringSetTextWrappingSlot),
+            "ExaminePanelName" => Some(Self::ExaminePanelName),
+            "ExaminePanelDescription" => Some(Self::ExaminePanelDescription),
+            "ExaminePanelObject" => Some(Self::ExaminePanelObject),
+            "ExamineItemCanIdentify" => Some(Self::ExamineItemCanIdentify),
+            "SpellInfoSpell" => Some(Self::SpellInfoSpell),
+            "SpellInfoText" => Some(Self::SpellInfoText),
+            "SpellInfoTitle" => Some(Self::SpellInfoTitle),
+            "FeatInfoText" => Some(Self::FeatInfoText),
+            "FeatInfoTitle" => Some(Self::FeatInfoTitle),
+            "FeatInfoIcon" => Some(Self::FeatInfoIcon),
             "CallbackObj" => Some(Self::CallbackObj),
             "CallbackFn" => Some(Self::CallbackFn),
             "CallbackStride" => Some(Self::CallbackStride),
@@ -3614,6 +3650,7 @@ pub enum SymId {
     ChatWindowDoSplitScreen,
     GuiPanelDeactivate,
     GuiPanelHide,
+    GuiManFindInActivePanels,
     GuiPanelUnHide,
     QuickChatActivate,
     QuickChatUnHide,
@@ -4394,6 +4431,14 @@ pub enum SymId {
     WalkMeshDtor,
     PanelAreaMapLoadIcons,
     PanelAreaMapRefreshDisplay,
+    ExamineCurrentPanel,
+    ExaminePopupMessage,
+    ExamineAddEffects,
+    ExamineSortProperties,
+    SendInputExamine,
+    SendStoreIdentify,
+    VtSpellInfoPanel,
+    VtFeatInfoPanel,
     NetCrcBlock,
     NetUncompressMessage,
     BubbleBumpAll,
@@ -4407,7 +4452,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 813] = [
+pub const SYM_META: [SymMeta; 822] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4430,6 +4475,7 @@ pub const SYM_META: [SymMeta; 813] = [
     SymMeta { const_name: "ChatWindowDoSplitScreen", linux_name: "_ZN20CGuiInGameChatWindow13DoSplitScreenEi", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiPanelDeactivate", linux_name: "_ZN9CGuiPanel10DeactivateEi", win: WinSpec::Nm("?Deactivate@CGuiPanel@@QEAAXH@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiPanelHide", linux_name: "_ZN9CGuiPanel4HideEv", win: WinSpec::Nm("?Hide@CGuiPanel@@QEAAXXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GuiManFindInActivePanels", linux_name: "_ZN7CGuiMan18FindInActivePanelsEP9CGuiPanel", win: WinSpec::Nm("?FindInActivePanels@CGuiMan@@QEAA_NPEAVCGuiPanel@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiPanelUnHide", linux_name: "_ZN9CGuiPanel6UnHideEv", win: WinSpec::Nm("?UnHide@CGuiPanel@@QEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "QuickChatActivate", linux_name: "_ZN10CQuickChat8ActivateEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "QuickChatUnHide", linux_name: "_ZN10CQuickChat6UnHideEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -5210,6 +5256,14 @@ pub const SYM_META: [SymMeta; 813] = [
     SymMeta { const_name: "WalkMeshDtor", linux_name: "_ZN18CNWTileSurfaceMeshD1Ev", win: WinSpec::Nm("??1CNWTileSurfaceMesh@@UEAA@XZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "PanelAreaMapLoadIcons", linux_name: "_ZN13CPanelAreaMap9LoadIconsEiiRK7CResRef", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "PanelAreaMapRefreshDisplay", linux_name: "_ZN13CPanelAreaMap14RefreshDisplayEi", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ExamineCurrentPanel", linux_name: "_ZN16CGuiExaminePanel15s_pCurrentPanelE", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ExaminePopupMessage", linux_name: "_ZN11CNWCMessage39HandleServerToPlayerGuiInfoPopupMessageEh", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ExamineAddEffects", linux_name: "_ZN18CGuiExamineGeneric13AddEffectListEPtt", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ExamineSortProperties", linux_name: "_ZN15CGuiExamineItem14SortPropertiesEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "SendInputExamine", linux_name: "_ZN11CNWCMessage31SendPlayerToServerInput_ExamineEj", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "SendStoreIdentify", linux_name: "_ZN11CNWCMessage32SendPlayerToServerStore_IdentifyEj", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "VtSpellInfoPanel", linux_name: "_ZTV15CSpellInfoPanel", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "VtFeatInfoPanel", linux_name: "_ZTV14CFeatInfoPanel", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NetCrcBlock", linux_name: "_ZN17CNetLayerInternal8CRCBlockEPhj", win: WinSpec::Nm("?CRCBlock@CNetLayerInternal@@QEAAIPEAEI@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NetUncompressMessage", linux_name: "_ZN17CNetLayerInternal17UncompressMessageEjPhj", win: WinSpec::Nm("?UncompressMessage@CNetLayerInternal@@QEAAHIPEAEI@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "BubbleBumpAll", linux_name: "_ZN21CGuiInGamePopUpBubble14BumpAllBubblesEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -5224,7 +5278,7 @@ pub const SYM_META: [SymMeta; 813] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 813;
+    pub const COUNT: usize = 822;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5253,6 +5307,7 @@ impl SymId {
             "_ZN20CGuiInGameChatWindow13DoSplitScreenEi" => Some(Self::ChatWindowDoSplitScreen),
             "_ZN9CGuiPanel10DeactivateEi" => Some(Self::GuiPanelDeactivate),
             "_ZN9CGuiPanel4HideEv" => Some(Self::GuiPanelHide),
+            "_ZN7CGuiMan18FindInActivePanelsEP9CGuiPanel" => Some(Self::GuiManFindInActivePanels),
             "_ZN9CGuiPanel6UnHideEv" => Some(Self::GuiPanelUnHide),
             "_ZN10CQuickChat8ActivateEv" => Some(Self::QuickChatActivate),
             "_ZN10CQuickChat6UnHideEv" => Some(Self::QuickChatUnHide),
@@ -6031,6 +6086,14 @@ impl SymId {
             "_ZN18CNWTileSurfaceMeshD1Ev" => Some(Self::WalkMeshDtor),
             "_ZN13CPanelAreaMap9LoadIconsEiiRK7CResRef" => Some(Self::PanelAreaMapLoadIcons),
             "_ZN13CPanelAreaMap14RefreshDisplayEi" => Some(Self::PanelAreaMapRefreshDisplay),
+            "_ZN16CGuiExaminePanel15s_pCurrentPanelE" => Some(Self::ExamineCurrentPanel),
+            "_ZN11CNWCMessage39HandleServerToPlayerGuiInfoPopupMessageEh" => Some(Self::ExaminePopupMessage),
+            "_ZN18CGuiExamineGeneric13AddEffectListEPtt" => Some(Self::ExamineAddEffects),
+            "_ZN15CGuiExamineItem14SortPropertiesEv" => Some(Self::ExamineSortProperties),
+            "_ZN11CNWCMessage31SendPlayerToServerInput_ExamineEj" => Some(Self::SendInputExamine),
+            "_ZN11CNWCMessage32SendPlayerToServerStore_IdentifyEj" => Some(Self::SendStoreIdentify),
+            "_ZTV15CSpellInfoPanel" => Some(Self::VtSpellInfoPanel),
+            "_ZTV14CFeatInfoPanel" => Some(Self::VtFeatInfoPanel),
             "_ZN17CNetLayerInternal8CRCBlockEPhj" => Some(Self::NetCrcBlock),
             "_ZN17CNetLayerInternal17UncompressMessageEjPhj" => Some(Self::NetUncompressMessage),
             "_ZN21CGuiInGamePopUpBubble14BumpAllBubblesEv" => Some(Self::BubbleBumpAll),
@@ -6069,6 +6132,7 @@ impl SymId {
             "ChatWindowDoSplitScreen" => Some(Self::ChatWindowDoSplitScreen),
             "GuiPanelDeactivate" => Some(Self::GuiPanelDeactivate),
             "GuiPanelHide" => Some(Self::GuiPanelHide),
+            "GuiManFindInActivePanels" => Some(Self::GuiManFindInActivePanels),
             "GuiPanelUnHide" => Some(Self::GuiPanelUnHide),
             "QuickChatActivate" => Some(Self::QuickChatActivate),
             "QuickChatUnHide" => Some(Self::QuickChatUnHide),
@@ -6849,6 +6913,14 @@ impl SymId {
             "WalkMeshDtor" => Some(Self::WalkMeshDtor),
             "PanelAreaMapLoadIcons" => Some(Self::PanelAreaMapLoadIcons),
             "PanelAreaMapRefreshDisplay" => Some(Self::PanelAreaMapRefreshDisplay),
+            "ExamineCurrentPanel" => Some(Self::ExamineCurrentPanel),
+            "ExaminePopupMessage" => Some(Self::ExaminePopupMessage),
+            "ExamineAddEffects" => Some(Self::ExamineAddEffects),
+            "ExamineSortProperties" => Some(Self::ExamineSortProperties),
+            "SendInputExamine" => Some(Self::SendInputExamine),
+            "SendStoreIdentify" => Some(Self::SendStoreIdentify),
+            "VtSpellInfoPanel" => Some(Self::VtSpellInfoPanel),
+            "VtFeatInfoPanel" => Some(Self::VtFeatInfoPanel),
             "NetCrcBlock" => Some(Self::NetCrcBlock),
             "NetUncompressMessage" => Some(Self::NetUncompressMessage),
             "BubbleBumpAll" => Some(Self::BubbleBumpAll),
@@ -8061,6 +8133,12 @@ pub mod views {
         #[inline]
         pub const fn is_null(self) -> bool { self.ptr == 0 }
         #[inline]
+        pub unsafe fn set_text_wrapping_fn(&self) -> isize {
+            let off = crate::engine::builds::offset(super::LayoutId::AurStringSetTextWrappingSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            unsafe { *((vtbl + off) as *const isize) }
+        }
+        #[inline]
         pub unsafe fn set_text_fn(&self) -> isize {
             let off = crate::engine::builds::offset(super::LayoutId::AurStringSetTextSlot);
             let vtbl = unsafe { *(self.ptr as *const isize) };
@@ -8077,6 +8155,13 @@ pub mod views {
             let off = crate::engine::builds::offset(super::LayoutId::AurStringGetTextLineCountSlot);
             let vtbl = unsafe { *(self.ptr as *const isize) };
             unsafe { *((vtbl + off) as *const isize) }
+        }
+        pub unsafe fn set_text_wrapping(&self, on: u8) -> () {
+            let off = crate::engine::builds::offset(super::LayoutId::AurStringSetTextWrappingSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            let fp = unsafe { *((vtbl + off) as *const isize) };
+            let f: unsafe extern "C" fn(isize, u8) -> () = unsafe { core::mem::transmute(core::ptr::with_exposed_provenance::<()>(fp as usize)) };
+            unsafe { f(self.ptr, on) }
         }
         pub unsafe fn set_text(&self, text: isize) -> () {
             let off = crate::engine::builds::offset(super::LayoutId::AurStringSetTextSlot);
@@ -10468,6 +10553,31 @@ pub mod views {
 
     #[repr(transparent)]
     #[derive(Copy, Clone)]
+    pub struct CFeatInfoPanel {
+        pub ptr: isize,
+    }
+    impl CFeatInfoPanel {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub fn text(&self) -> CGuiEdit {
+            CGuiEdit::new(self.ptr + crate::engine::builds::offset(super::LayoutId::FeatInfoText))
+        }
+        #[inline]
+        pub fn title(&self) -> CGuiLabel {
+            CGuiLabel::new(self.ptr + crate::engine::builds::offset(super::LayoutId::FeatInfoTitle))
+        }
+        pub const ICON_COUNT: usize = 16;
+        #[inline]
+        pub fn icon_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::FeatInfoIcon)) as *mut u8
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
     pub struct CGameObject {
         pub ptr: isize,
     }
@@ -10913,6 +11023,62 @@ pub mod views {
         #[inline]
         pub unsafe fn gui_edit_get_text(&self, ret: *mut core::ffi::c_void) {
             unsafe { super::fns::gui_edit_get_text(ret, self.ptr) }
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CGuiExamineItem {
+        pub ptr: isize,
+    }
+    impl CGuiExamineItem {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn can_identify(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ExamineItemCanIdentify)) as *const i32) }
+        }
+        #[inline]
+        pub fn can_identify_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::ExamineItemCanIdentify)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_can_identify(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ExamineItemCanIdentify)) as *mut i32, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CGuiExaminePanel {
+        pub ptr: isize,
+    }
+    impl CGuiExaminePanel {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub fn name(&self) -> CGuiLabel {
+            CGuiLabel::new(self.ptr + crate::engine::builds::offset(super::LayoutId::ExaminePanelName))
+        }
+        #[inline]
+        pub fn description(&self) -> CGuiEdit {
+            CGuiEdit::new(self.ptr + crate::engine::builds::offset(super::LayoutId::ExaminePanelDescription))
+        }
+        #[inline]
+        pub unsafe fn object_id(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ExaminePanelObject)) as *const u32) }
+        }
+        #[inline]
+        pub fn object_id_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::ExaminePanelObject)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_object_id(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ExaminePanelObject)) as *mut u32, val) };
         }
     }
 
@@ -11696,6 +11862,31 @@ pub mod views {
         #[inline]
         pub unsafe fn gui_man_refresh_mouse_model(&self) {
             if let Some(f) = super::fns::gui_man_refresh_mouse_model() { unsafe { f(self.ptr) } }
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CGuiModalPanel {
+        pub ptr: isize,
+    }
+    impl CGuiModalPanel {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn handle_modal_esc_key_fn(&self) -> isize {
+            let off = crate::engine::builds::offset(super::LayoutId::ModalPanelEscSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            unsafe { *((vtbl + off) as *const isize) }
+        }
+        pub unsafe fn handle_modal_esc_key(&self) -> i32 {
+            let off = crate::engine::builds::offset(super::LayoutId::ModalPanelEscSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            let fp = unsafe { *((vtbl + off) as *const isize) };
+            let f: unsafe extern "C" fn(isize) -> i32 = unsafe { core::mem::transmute(core::ptr::with_exposed_provenance::<()>(fp as usize)) };
+            unsafe { f(self.ptr) }
         }
     }
 
@@ -17897,6 +18088,23 @@ pub mod views {
         pub const fn new(ptr: isize) -> Self { Self { ptr } }
         #[inline]
         pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn spell(&self) -> CNWSpell {
+            let p = unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SpellInfoSpell)) as *const isize) };
+            CNWSpell::new(p)
+        }
+        #[inline]
+        pub unsafe fn set_spell(&self, val_ptr: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SpellInfoSpell)) as *mut isize, val_ptr) };
+        }
+        #[inline]
+        pub fn text(&self) -> CGuiEdit {
+            CGuiEdit::new(self.ptr + crate::engine::builds::offset(super::LayoutId::SpellInfoText))
+        }
+        #[inline]
+        pub fn title(&self) -> CGuiLabel {
+            CGuiLabel::new(self.ptr + crate::engine::builds::offset(super::LayoutId::SpellInfoTitle))
+        }
     }
 
     #[repr(transparent)]
@@ -23193,6 +23401,12 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::GuiPanelHide);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiPanelHideFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type GuiManFindInActivePanelsFn = unsafe extern "C" fn(isize, isize) -> u8;
+    #[inline]
+    pub fn gui_man_find_in_active_panels() -> Option<GuiManFindInActivePanelsFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::GuiManFindInActivePanels);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiManFindInActivePanelsFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type GuiPanelUnHideFn = unsafe extern "C" fn(isize) -> ();
     #[inline]
     pub fn gui_panel_un_hide() -> Option<GuiPanelUnHideFn> {
@@ -26993,6 +27207,36 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::PanelAreaMapRefreshDisplay);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), PanelAreaMapRefreshDisplayFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type ExaminePopupMessageFn = unsafe extern "C" fn(isize, u8) -> i32;
+    #[inline]
+    pub fn examine_popup_message() -> Option<ExaminePopupMessageFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::ExaminePopupMessage);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ExaminePopupMessageFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ExamineAddEffectsFn = unsafe extern "C" fn(isize, *mut u16, u16) -> ();
+    #[inline]
+    pub fn examine_add_effects() -> Option<ExamineAddEffectsFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::ExamineAddEffects);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ExamineAddEffectsFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ExamineSortPropertiesFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn examine_sort_properties() -> Option<ExamineSortPropertiesFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::ExamineSortProperties);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ExamineSortPropertiesFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type SendInputExamineFn = unsafe extern "C" fn(isize, u32) -> ();
+    #[inline]
+    pub fn send_input_examine() -> Option<SendInputExamineFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::SendInputExamine);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SendInputExamineFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type SendStoreIdentifyFn = unsafe extern "C" fn(isize, u32) -> ();
+    #[inline]
+    pub fn send_store_identify() -> Option<SendStoreIdentifyFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::SendStoreIdentify);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SendStoreIdentifyFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type NetCrcBlockFn = unsafe extern "C" fn(isize, *mut u8, u32) -> u32;
     #[inline]
     pub fn net_crc_block() -> Option<NetCrcBlockFn> {
@@ -27176,6 +27420,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_gui_panel_hide(&mut self, handler: fns::GuiPanelHideFn, priority: i32) -> *mut fns::GuiPanelHideFn {
         self.chain_sym(SymId::GuiPanelHide, handler as *const () as usize as isize, priority) as *mut fns::GuiPanelHideFn
+    }
+    pub unsafe fn install_gui_man_find_in_active_panels(&mut self, handler: fns::GuiManFindInActivePanelsFn) -> Option<fns::GuiManFindInActivePanelsFn> {
+        let t = self.install_sym(SymId::GuiManFindInActivePanels, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManFindInActivePanelsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_gui_man_find_in_active_panels(&mut self, handler: fns::GuiManFindInActivePanelsFn, priority: i32) -> *mut fns::GuiManFindInActivePanelsFn {
+        self.chain_sym(SymId::GuiManFindInActivePanels, handler as *const () as usize as isize, priority) as *mut fns::GuiManFindInActivePanelsFn
     }
     pub unsafe fn install_gui_panel_un_hide(&mut self, handler: fns::GuiPanelUnHideFn) -> Option<fns::GuiPanelUnHideFn> {
         let t = self.install_sym(SymId::GuiPanelUnHide, handler as *const () as usize as isize);
@@ -31544,6 +31795,41 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_panel_area_map_refresh_display(&mut self, handler: fns::PanelAreaMapRefreshDisplayFn, priority: i32) -> *mut fns::PanelAreaMapRefreshDisplayFn {
         self.chain_sym(SymId::PanelAreaMapRefreshDisplay, handler as *const () as usize as isize, priority) as *mut fns::PanelAreaMapRefreshDisplayFn
+    }
+    pub unsafe fn install_examine_popup_message(&mut self, handler: fns::ExaminePopupMessageFn) -> Option<fns::ExaminePopupMessageFn> {
+        let t = self.install_sym(SymId::ExaminePopupMessage, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExaminePopupMessageFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_examine_popup_message(&mut self, handler: fns::ExaminePopupMessageFn, priority: i32) -> *mut fns::ExaminePopupMessageFn {
+        self.chain_sym(SymId::ExaminePopupMessage, handler as *const () as usize as isize, priority) as *mut fns::ExaminePopupMessageFn
+    }
+    pub unsafe fn install_examine_add_effects(&mut self, handler: fns::ExamineAddEffectsFn) -> Option<fns::ExamineAddEffectsFn> {
+        let t = self.install_sym(SymId::ExamineAddEffects, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExamineAddEffectsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_examine_add_effects(&mut self, handler: fns::ExamineAddEffectsFn, priority: i32) -> *mut fns::ExamineAddEffectsFn {
+        self.chain_sym(SymId::ExamineAddEffects, handler as *const () as usize as isize, priority) as *mut fns::ExamineAddEffectsFn
+    }
+    pub unsafe fn install_examine_sort_properties(&mut self, handler: fns::ExamineSortPropertiesFn) -> Option<fns::ExamineSortPropertiesFn> {
+        let t = self.install_sym(SymId::ExamineSortProperties, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExamineSortPropertiesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_examine_sort_properties(&mut self, handler: fns::ExamineSortPropertiesFn, priority: i32) -> *mut fns::ExamineSortPropertiesFn {
+        self.chain_sym(SymId::ExamineSortProperties, handler as *const () as usize as isize, priority) as *mut fns::ExamineSortPropertiesFn
+    }
+    pub unsafe fn install_send_input_examine(&mut self, handler: fns::SendInputExamineFn) -> Option<fns::SendInputExamineFn> {
+        let t = self.install_sym(SymId::SendInputExamine, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInputExamineFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_send_input_examine(&mut self, handler: fns::SendInputExamineFn, priority: i32) -> *mut fns::SendInputExamineFn {
+        self.chain_sym(SymId::SendInputExamine, handler as *const () as usize as isize, priority) as *mut fns::SendInputExamineFn
+    }
+    pub unsafe fn install_send_store_identify(&mut self, handler: fns::SendStoreIdentifyFn) -> Option<fns::SendStoreIdentifyFn> {
+        let t = self.install_sym(SymId::SendStoreIdentify, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendStoreIdentifyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_send_store_identify(&mut self, handler: fns::SendStoreIdentifyFn, priority: i32) -> *mut fns::SendStoreIdentifyFn {
+        self.chain_sym(SymId::SendStoreIdentify, handler as *const () as usize as isize, priority) as *mut fns::SendStoreIdentifyFn
     }
     pub unsafe fn install_net_crc_block(&mut self, handler: fns::NetCrcBlockFn) -> Option<fns::NetCrcBlockFn> {
         let t = self.install_sym(SymId::NetCrcBlock, handler as *const () as usize as isize);

@@ -327,8 +327,8 @@ public static partial class UiHost
         => (w.OnEscape != null && w.OnEscape()) || (w.OnKey != null && w.OnKey(SdlEscape, sdlMods));
 
     /// <summary>Pump-level swallow ahead of <c>CExoInput::AddEvent</c>: modal (<see cref="Window.SuppressChords"/>)
-    /// windows take any key they handle here, and on Escape any selective window takes Escape here too so the engine
-    /// does not also enqueue its Escape keybind. Topmost-first.</summary>
+    /// windows take any key they handle here, then any window its <see cref="Window.OnShortcut"/>. On Escape any
+    /// selective window takes it here too, so the engine does not also enqueue its Escape keybind. Topmost-first.</summary>
     public static bool DispatchKeyPumpSwallow(uint key, int sdlMods)
     {
         int n = _windows.Count;
@@ -343,6 +343,9 @@ public static partial class UiHost
             if (esc) { if (TryEscape(next, sdlMods)) return true; }
             else if (next.OnKey != null && next.OnKey(key, sdlMods)) return true;
         }
+        if (esc) return false;
+        foreach (Window next in Walk(rows, RustHost.UiPlanLive, UiLayer.UnderGui, order))
+            if (next.OnShortcut != null && next.OnShortcut(key, sdlMods)) return true;
         return false;
     }
 

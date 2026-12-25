@@ -351,6 +351,21 @@ pointer that precedes the vftable, the #134 recipe (`tools/abi/vtable-slots.py`)
 | `Nui::JSON::PushEvent` (no Linux symbol; Linux lva `0x86f680`) | rva `0x746130`; `(window*, name*, element*, index, json*) -> void` | the call `Update` makes for "unknown-bind". Copies the strings and the JSON into a 0x60-byte record on the event queue (rva `0x1423bc8`) and queues nothing for an empty element id. Linux takes the address of the window's id, Windows the window |
 | `DynamicBinding::SelfUpdate(json const&)` (rva `0x74be40`, no export) | | a widget writing its own bind: guarded by a re-entrancy flag at `+0x180`, assigns the value at array index `s_array_index` and notifies. Not hooked: a bind the player changes never reaches the server's queue of updates CX reads |
 
+## Examine panels -- build `0x68e408bc`
+
+None of these is exported. The anchor is the examine message handler, one switch over the message's minor byte (2 to 6) with a
+handler per kind: creature rva `0x799450`, door `0x799ea0`, item `0x79a1e0`, placeable `0x79a620`, trap `0x79a960`.
+
+| Linux symbol | Windows RVA | How anchored |
+|---|---|---|
+| `CNWCMessage::HandleServerToPlayerGuiInfoPopupMessage(uchar)` @0x7958b0 | `0x79d350` | the switch over the five handlers above |
+| `CGuiExaminePanel::s_pCurrentPanel` (data) @0x19fb5c8 | `0x1428390` | read by the five handlers, written by the panel's `OnActivate` `0x898dc0` and `OnDeactivate` `0x898df0` |
+| `CGuiExamineGeneric::AddEffectList(ushort*, ushort)` @0x688df0 | `0x8961d0` | called from the creature handler |
+| `CGuiExamineItem::SortProperties()` @0x68a540 | `0x89a410` | the item handler's last panel call |
+| `CNWCMessage::SendPlayerToServerInput_Examine(uint)` @0x6ffce0 | `0x7bfa80` | the second message `CGuiExamineItem::HandleIdentifyButton` `0x898d30` sends |
+| `CNWCMessage::SendPlayerToServerStore_Identify(uint)` @0x7046f0 | `0x7c3a70` | the first message the same button sends |
+| `CSpellInfoPanel` / `CFeatInfoPanel` vftables | `0xe7b828` / `0xe7b6d8` | their `HandleModalEscKey` slot (`+0x140`, Linux `+0x148`) is `0x9c86d0` / `0x9c86a0`, which deactivates and deletes the panel |
+
 ## NUI `@item:` icons -- build `0x68e408bc`
 
 `nk_loadimg(char const*, ushort)` is nuklear and unexported: rva `0xa95e30`, the only function citing both

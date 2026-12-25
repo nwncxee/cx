@@ -1556,3 +1556,25 @@ rva	_ZN15CGuiStoreInvBox26HandleInventorySingleClickEP8CNWCItem	0x97bb90	# Store
 rva	_ZN15CGuiMultiInvbox14HandleLMouseUpEv	0x881ec0	# MultiInvboxLMouseUp
 rva	_ZN12CGuiItemMenu17RadialMenuItemBuyEl	0x9a8240	# ItemMenuBuy
 rva	_ZN12CGuiItemMenu18RadialMenuItemSellEl	0x9a84a0	# ItemMenuSell
+
+# ---- Examine panels ----
+offset	CGuiModalPanel	vtbl.HandleModalEscKey	0x148	0x140	# ModalPanelEscSlot
+offset	CAurString	vtbl.SetTextWrapping	0x108	0x100	# AurStringSetTextWrappingSlot
+offset	CGuiExaminePanel	name	0xf8	0xf8	# ExaminePanelName
+offset	CGuiExaminePanel	description	0x298	0x278	# ExaminePanelDescription
+offset	CGuiExaminePanel	objectId	0x830	0x758	# ExaminePanelObject
+offset	CGuiExamineItem	canIdentify	0x944	0x84c	# ExamineItemCanIdentify
+offset	CSpellInfoPanel	spell	0xf8	0xf8	# SpellInfoSpell
+offset	CSpellInfoPanel	text	0x208	0x1e8	# SpellInfoText
+offset	CSpellInfoPanel	title	0x6a8	0x5f0	# SpellInfoTitle
+offset	CFeatInfoPanel	text	0x200	0x1e0	# FeatInfoText
+offset	CFeatInfoPanel	title	0x6a0	0x5e8	# FeatInfoTitle
+offset	CFeatInfoPanel	icon	0x820	0x758	# FeatInfoIcon
+rva	_ZN16CGuiExaminePanel15s_pCurrentPanelE	0x1428390	# ExamineCurrentPanel
+rva	_ZN11CNWCMessage39HandleServerToPlayerGuiInfoPopupMessageEh	0x79d350	# ExaminePopupMessage
+rva	_ZN18CGuiExamineGeneric13AddEffectListEPtt	0x8961d0	# ExamineAddEffects
+rva	_ZN15CGuiExamineItem14SortPropertiesEv	0x89a410	# ExamineSortProperties
+rva	_ZN11CNWCMessage31SendPlayerToServerInput_ExamineEj	0x7bfa80	# SendInputExamine
+rva	_ZN11CNWCMessage32SendPlayerToServerStore_IdentifyEj	0x7c3a70	# SendStoreIdentify
+rva	_ZTV15CSpellInfoPanel	0xe7b828	# VtSpellInfoPanel
+rva	_ZTV14CFeatInfoPanel	0xe7b6d8	# VtFeatInfoPanel

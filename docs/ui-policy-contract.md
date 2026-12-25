@@ -96,7 +96,8 @@ engine's own record of what you disabled.
 | `GUI_PANEL_INVENTORY` | the CX inventory window |
 | `GUI_PANEL_GOLD_INVENTORY` | the gold button in the CX inventory |
 | `GUI_PANEL_SPELLBOOK` | the CX spellbook window (not the quickcast bar or the spell radial, which cast as the quickbar does) |
-| `GUI_PANEL_EXAMINE_*`, `GUI_PANEL_RADIAL_*` | unchanged: CX draws these menus but the engine still decides whether one opens |
+| `GUI_PANEL_EXAMINE_*` | the CX examine window of that kind (item, creature, placeable, door; per object when `oTarget` is one). The engine still decides whether one opens |
+| `GUI_PANEL_RADIAL_*` | unchanged: CX draws these menus but the engine still decides whether one opens |
 
 The other panels (journal, character sheet, player list, compass, level up, barter gold) have no CX replacement.
 

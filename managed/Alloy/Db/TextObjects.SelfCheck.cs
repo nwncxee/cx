@@ -552,6 +552,12 @@ public static class TextObjectsSelfCheck
         h.QuadsStale = true;
         TextQuads.Build(h);
         c.Expect(h.SelRun == -1, "an unfocused box draws no selection");
+        h.Reading = true;
+        h.QuadsStale = true;
+        TextQuads.Build(h);
+        c.Expect(h.SelRun == 0 && h.CaretRun == -1, "a read-only box draws its selection and no caret");
+        c.Expect(ReadSelect.Selected(h).AsSpan().SequenceEqual("bc"u8), "a read-only selection copies the bytes between its ends");
+        h.Reading = false;
 
         c.Expect(EditSelect.BackspaceKey(false) == 0x87,
           "Linux CGuiEdit::HandleKeyPress expects 0x87 for Backspace");
