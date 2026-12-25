@@ -367,21 +367,14 @@ impl Places {
     }
 }
 
-/// What a recipe is asked for by: read as one, for it is what every search compares.
-#[derive(Clone, Copy)]
-struct Filed {
-    /// Whose it is, 0 for a proxy's and one that is to go. Nodes are answered with those that are not dynamic.
-    key: Key,
-    /// The part's own material it was asked for with, [`NONE`] for none.
-    asked: u32,
-}
-
 pub struct Recipes {
     slots: RecipeSlots,
     /// Raw and not a box: C# reads through its own copy of the address, which a box's unique claim would deny.
     lent: core::ptr::NonNull<Shared>,
-    filed: Vec<Filed>,
-    /// The material each is drawn under, [`NONE`] for none.
+    /// Whose each recipe is, 0 for a proxy's and one that is to go. Nodes are answered with those that are not dynamic.
+    key: Vec<Key>,
+    /// The part's own material a recipe was asked for with, and the material it is drawn under; [`NONE`] for none.
+    asked: Vec<u32>,
     under: Vec<u32>,
     names: Names,
     by_node: Chains,
@@ -437,7 +430,8 @@ impl Recipes {
         let r = Recipes {
             slots,
             lent,
-            filed: alloc::vec![Filed { key: Key::default(), asked: NONE }; n],
+            key: alloc::vec![Key::default(); n],
+            asked: alloc::vec![NONE; n],
             under: alloc::vec![NONE; n],
             names: Names { all: Vec::new(), heads: alloc::vec![-1; 4096], free: -1 },
             by_node: chains(n),
@@ -506,17 +500,18 @@ impl Recipes {
             Some(n) => self.names.find(n)?,
             None => NONE,
         };
-        self.of_node(key).find(|&r| self.filed[r].asked == name)
+        self.of_node(key).find(|&r| self.asked[r] == name)
     }
 
     fn of_node(&self, key: Key) -> impl Iterator<Item = usize> + '_ {
-        self.by_node.walk(self.node_bucket(key)).filter(move |&r| self.filed[r].key == key)
+        self.by_node.walk(self.node_bucket(key)).filter(move |&r| self.key[r] == key)
     }
 
     /// The last recipe that was made of a node with a material of the part's own, whatever that is: most nodes have one such at
     /// most, and whoever asks sees at once whether it is the one meant.
+    #[inline]
     pub fn find_overridden(&self, key: Key) -> Option<usize> {
-        self.of_node(key).find(|&r| self.filed[r].asked != NONE)
+        self.of_node(key).find(|&r| self.asked[r] != NONE)
     }
 
     /// A slot for a new recipe, which nodes with this key are answered with unless it is `dynamic`. None when the table is full.
@@ -533,8 +528,8 @@ impl Recipes {
             self.told();
             return None;
         };
-        self.filed[r].asked = asked;
-        self.filed[r].key = key;
+        self.asked[r] = asked;
+        self.key[r] = key;
         if !dynamic && key.model != 0 {
             self.by_node.link(self.node_bucket(key), r);
             self.nodes(asked).fetch_add(1, Ordering::Relaxed);
@@ -567,7 +562,7 @@ impl Recipes {
             },
             None => NONE,
         };
-        let had = core::mem::replace(&mut self.filed[r].asked, to);
+        let had = core::mem::replace(&mut self.asked[r], to);
         if had != NONE {
             self.names.let_go(had);
         }
@@ -578,10 +573,10 @@ impl Recipes {
 
     /// No node is answered with `r` any more.
     fn unfile(&mut self, r: usize) {
-        let key = core::mem::take(&mut self.filed[r].key);
+        let key = core::mem::take(&mut self.key[r]);
         if key.model != 0 && self.lent().said[r].get() & DYNAMIC == 0 {
             self.by_node.unlink(self.node_bucket(key), r);
-            self.nodes(self.filed[r].asked).fetch_sub(1, Ordering::Relaxed);
+            self.nodes(self.asked[r]).fetch_sub(1, Ordering::Relaxed);
         }
     }
 
@@ -950,7 +945,7 @@ impl Recipes {
     pub fn release(&mut self, r: usize) -> Gone {
         self.unfile(r);
         let gone = self.strip(r);
-        let asked = core::mem::replace(&mut self.filed[r].asked, NONE);
+        let asked = core::mem::replace(&mut self.asked[r], NONE);
         if asked != NONE {
             self.names.let_go(asked);
         }
@@ -986,6 +981,7 @@ impl Recipes {
 
     /// A part leaves `was` for `to`, -1 for none. The recipe that nobody draws any more and was to go, if there is one: the caller
     /// releases it.
+    #[inline]
     pub fn assign(&mut self, was: i32, to: i32) -> Option<usize> {
         let r = usize::try_from(self.slots.assign_delta(was, to)).ok()?;
         self.after_retire(r, RETIRE_NOW);
@@ -1024,7 +1020,7 @@ impl Recipes {
         if model == 0 || from >= high {
             return None;
         }
-        self.filed[from..high].iter().position(|f| f.key.model == model).map(|at| from + at)
+        self.key[from..high].iter().position(|k| k.model == model).map(|at| from + at)
     }
 }
 
