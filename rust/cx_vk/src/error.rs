@@ -58,10 +58,25 @@ pub const LOGGED_FAULTS: u64 = 16;
 /// Bytes of the last fault's text kept for `cxrs_vk_dev_last_fault`; longer text is cut at a char boundary.
 pub const FAULT_TEXT_CAP: usize = 480;
 
+/// How much of the last refusal was told.
+#[derive(Clone, Copy)]
+enum Told {
+    /// A line in the log, or no refusal yet.
+    Logged,
+    /// Its text is kept and the log has no line of it.
+    TextOnly,
+    /// Its kind alone.
+    Nothing,
+}
+
 /// The device's refusal record: a count, the last refusal's kind and text, and whether it was for want of room.
 /// Owned by [`crate::backend::Backend::faults`]; game thread only.
 pub struct FaultLog {
     count: u64,
+    /// Lines logged, at most [`LOGGED_FAULTS`]: a refusal only counted takes none of them.
+    said: u64,
+    /// What the log and [`FaultLog::last_text`] hold of the last refusal.
+    last_told: Told,
     last: String,
     last_kind: Option<Refusal>,
     last_no_room: bool,
@@ -70,7 +85,7 @@ pub struct FaultLog {
 impl FaultLog {
     /// An empty log; [`FaultLog::reserve`] gives it its text buffer once, at device open.
     pub const fn new() -> Self {
-        Self { count: 0, last: String::new(), last_kind: None, last_no_room: false }
+        Self { count: 0, said: 0, last_told: Told::Logged, last: String::new(), last_kind: None, last_no_room: false }
     }
 
     /// Allocates the last-fault buffer so a later [`FaultLog::note`] allocates nothing.
@@ -82,7 +97,7 @@ impl FaultLog {
     /// [`FaultLog::count_only`].
     #[inline]
     pub fn logging(&self) -> bool {
-        self.count < LOGGED_FAULTS
+        self.said < LOGGED_FAULTS
     }
 
     /// Records a refusal: counts it, keeps its text as the last fault, logs it while [`FaultLog::logging`]
@@ -93,10 +108,12 @@ impl FaultLog {
         self.last_no_room = kind == Refusal::NoRoom;
         self.last.clear();
         let _ = Bounded { s: &mut self.last, cap: FAULT_TEXT_CAP }.write_fmt(why);
-        if self.count <= LOGGED_FAULTS {
+        self.last_told = if self.logging() { Told::Logged } else { Told::TextOnly };
+        if self.logging() {
+            self.said += 1;
             let mut line = LineBuf::new();
             let _ = write!(line, "VkBackend: REFUSED {}", self.last);
-            if self.count == LOGGED_FAULTS {
+            if self.said == LOGGED_FAULTS {
                 let _ = line.write_str(" -- further refusals are only counted");
             }
             cx_host::runtime::log::global_always(line.as_str());
@@ -104,10 +121,11 @@ impl FaultLog {
         kind
     }
 
-    /// Counts a refusal with no text (a hot path past the logged ones).
+    /// Counts a refusal with no text (a hot path past the logged ones, or one its owner names).
     #[inline]
     pub fn count_only(&mut self, kind: Refusal) -> Refusal {
         self.count = self.count.saturating_add(1);
+        self.last_told = Told::Nothing;
         self.last_kind = Some(kind);
         self.last_no_room = kind == Refusal::NoRoom;
         kind
@@ -119,6 +137,15 @@ impl FaultLog {
     pub fn set_last(&mut self, kind: Refusal) {
         self.last_kind = Some(kind);
         self.last_no_room = kind == Refusal::NoRoom;
+    }
+
+    /// The last refusal's reason when the log does not hold it: its text, or that it gave none. `None` when logged.
+    pub fn last_unlogged(&self) -> Option<&str> {
+        match self.last_told {
+            Told::Logged => None,
+            Told::TextOnly => Some(&self.last),
+            Told::Nothing => Some("a refusal that was only counted"),
+        }
     }
 
     /// Refusals since open.
@@ -319,11 +346,34 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_past_the_logged_ones_still_gives_its_reason() {
+        let mut f = FaultLog::new();
+        for k in 0..16 {
+            f.note(Refusal::BadArg, format_args!("fault {k}"));
+            assert_eq!(f.last_unlogged(), None, "line {k} is logged");
+        }
+        f.note(Refusal::BadArg, format_args!("the one that counts"));
+        assert_eq!(f.last_unlogged(), Some("the one that counts"));
+        f.count_only(Refusal::Stale);
+        assert_eq!(f.last_unlogged(), Some("a refusal that was only counted"), "not the text of an older one");
+    }
+
+    #[test]
+    fn a_refusal_only_counted_leaves_the_lines_to_the_others() {
+        let mut f = FaultLog::new();
+        for _ in 0..100 {
+            f.count_only(Refusal::NoRoom);
+        }
+        assert!(f.logging());
+        f.note(Refusal::BadArg, format_args!("seen"));
+        assert_eq!((f.last_unlogged(), f.count()), (None, 101));
+    }
+
+    #[test]
     fn fault_count_saturates() {
         let mut f = FaultLog::new();
         f.count = u64::MAX;
         f.count_only(Refusal::Stale);
         assert_eq!(f.count(), u64::MAX);
-        assert!(!f.logging());
     }
 }

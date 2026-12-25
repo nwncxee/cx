@@ -37,6 +37,10 @@ extern "C" fn run(seat: i32) {
     while SEEN.slow.load(Ordering::SeqCst) {
         std::thread::yield_now();
     }
+    // Only the test's own thread gives seats back: while it is held up, a job waits rather than queue past `ran`.
+    while SEEN.endless.load(Ordering::SeqCst) && gate().jobs.seats() > JOBS / 2 {
+        std::thread::yield_now();
+    }
     if SEEN.endless.load(Ordering::SeqCst) {
         let next = gate().jobs.read() as usize * 4 + n as usize;
         queue(next, false);
