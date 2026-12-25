@@ -328,6 +328,18 @@ fn what_lands_reaches_the_recipes_filed_under_it() {
 }
 
 #[test]
+fn a_pair_wanted_in_two_ways_is_built_in_both() {
+    let mut t = Recipes::new();
+    let soft = Diffuse { coverage: 3, ..Diffuse::default() };
+    for (k, (feat, said)) in [(5, MESHED), (6, MESHED), (5, MESHED | COVERAGE), (5, MESHED)].into_iter().enumerate() {
+        let r = t.take(Key { model: 1, node_key: k as i32 }, None, false).unwrap();
+        t.fill(r, &Terms { said, feat, row: -1, ..Terms::default() }, &[], soft, false);
+    }
+    assert_eq!(t.lent().head.wants.get(), 2);
+    assert_eq!([t.take_want(), t.take_want(), t.take_want()], [Some((5, 3)), Some((6, 1)), None]);
+}
+
+#[test]
 fn moves_past_the_list_are_said_and_not_named() {
     let mut t = Recipes::new();
     (0..MOVED + 1).for_each(|r| t.note_moved(r));
