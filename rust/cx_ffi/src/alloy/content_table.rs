@@ -103,6 +103,32 @@ pub unsafe extern "C" fn cxrs_content_stir(t: *const Table) {
     unsafe { &*t }.stir();
 }
 
+/// A GPU reads the table from now on, or, `on` 0, none does any more: what waited for one goes back.
+///
+/// # Safety
+/// As [`cxrs_content_free`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_content_drawn(t: *const Table, on: i32) {
+    unsafe { &*t }.with(|r| r.drawn(on != 0));
+}
+
+/// What to ask the GPU about for the rows given back: a number for [`cxrs_content_passed`] once all that is recorded by now has
+/// run, 0 for nothing.
+///
+/// # Safety
+/// As [`cxrs_content_free`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_content_ask(t: *const Table) -> i32 {
+    unsafe { &*t }.with(|r| r.ask().unwrap_or(0))
+}
+
+/// # Safety
+/// As [`cxrs_content_free`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_content_passed(t: *const Table, ask: i32) {
+    unsafe { &*t }.with(|r| r.passed(ask));
+}
+
 /// # Safety
 /// As [`cxrs_content_free`].
 #[unsafe(no_mangle)]

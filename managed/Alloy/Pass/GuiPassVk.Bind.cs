@@ -43,6 +43,7 @@ internal static partial class GuiPassVk
         if (version == s.ConVersion && !s.ConRows.IsNull) return;
         int n = Db.ContentTable.Snapshot(ref s.ConStage);
         if (!Grow(vk, ref s.ConRows, ref s.ConCap, n, BufferUse.Storage, "vk gui content table", log)) return;
+        Db.ContentTable.DrawnOn(vk);
         cl.UpdateBuffer(s.ConRows, 0, s.ConStage.AsSpan(0, n));
         s.ConSentN = n;
         s.ConVersion = version;

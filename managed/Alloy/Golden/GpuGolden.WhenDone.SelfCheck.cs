@@ -47,6 +47,7 @@ internal static partial class GpuGolden
             check.Expect(vk.Submit(new CommandList("golden whendone stamped", 256, log)) && vk.WaitSubmitted()
                          && vk.Submit(new CommandList("golden whendone tick 3", 256, log)) && got.Count == 3 && got[2].Arg == 10 && got[2].Ran,
                 "whendone: work on the free stamp did not run once the submit it names had finished");
+            Db.ContentTable.ParkForCheck(vk, check, log);
             var dropped = new CommandList("golden whendone dropped", 256, log);
             dropped.WhenDone(landed, 9);
             dropped.Reset();

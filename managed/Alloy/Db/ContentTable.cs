@@ -6,6 +6,8 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Framework;
 using CX.Graphics;
+using CX.Graphics.Rhi;
+using CX.Rhi;
 
 namespace CX.Alloy.Db;
 
@@ -94,6 +96,12 @@ internal static unsafe partial class ContentTable
     [DllImport("cxrs")]
     private static extern void cxrs_content_stir(IntPtr t);
     [DllImport("cxrs")]
+    private static extern void cxrs_content_drawn(IntPtr t, int on);
+    [DllImport("cxrs")]
+    private static extern int cxrs_content_ask(IntPtr t);
+    [DllImport("cxrs")]
+    private static extern void cxrs_content_passed(IntPtr t, int ask);
+    [DllImport("cxrs")]
     private static extern int cxrs_content_short(IntPtr t, int share);
     [DllImport("cxrs")]
     private static extern int cxrs_content_live(IntPtr t, Live* rows, int n, long* version);
@@ -127,6 +135,8 @@ internal static unsafe partial class ContentTable
         public long DirtyEpoch;
         public long FreeSerial;
         public int Used, Cap;
+        /// <summary>Rows given back that a submit under way may still name.</summary>
+        public int Parked;
     }
 
     /// <summary>What a row is asked for: one that is there, else a new one, or a new one at once.</summary>
@@ -162,6 +172,8 @@ internal static unsafe partial class ContentTable
         public Live[] Rows = new Live[64];
         public ulong[] Handles = new ulong[64 * PalSlots];
         public long UploadWalks;
+        /// <summary>The device whose frames read the rows (<see cref="DrawnOn"/>).</summary>
+        public VkBackend? On;
         /// <summary>Cached inputs from the last <see cref="UploadLocked"/> pass, backing the O(1) dirty gate.</summary>
         public long StampVersion = -1, StampDirtyEpoch = -1, StampContentEpochs = -1;
         public int StampTexSerial = -1, StampContentSettled = -1, StampUsed = -1;
@@ -185,7 +197,8 @@ internal static unsafe partial class ContentTable
     internal static int Used => Volatile.Read(ref _st.Head->Used);
     internal static int Cap => Volatile.Read(ref _st.Head->Cap);
     internal static long FreeSerial => Volatile.Read(ref _st.Head->FreeSerial);
-    internal static bool HasRoom => Used < Cap;
+    internal static bool HasRoom => Used + Parked < Cap;
+    internal static int Parked => Volatile.Read(ref _st.Head->Parked);
     internal static long Version => Volatile.Read(ref _st.Head->Version);
 
     private static Books BooksOf(TableState s, bool objects = false)
@@ -324,6 +337,7 @@ internal static unsafe partial class ContentTable
     internal static void Upload()
     {
         TableState s = Volatile.Read(ref _st);
+        if (Volatile.Read(ref s.Head->Parked) != 0) AskPassed(s);
         long version = Volatile.Read(ref s.Head->Version);
         long dirtyEpoch = Volatile.Read(ref s.Head->DirtyEpoch);
         int used = Volatile.Read(ref s.Head->Used);
@@ -350,6 +364,29 @@ internal static unsafe partial class ContentTable
             return;
         lock (_lock) UploadLocked();
     }
+
+    /// <summary>A frame's list reads the rows: from now on one given back waits for the submit that may still name it.
+    /// The session's device alone: a golden's own is gone before its last rows are.</summary>
+    internal static void DrawnOn(VkBackend vk)
+    {
+        if (_st.On == null && vk == AlloyDevice.VulkanMade) ParkFor(vk);
+    }
+
+    private static void ParkFor(VkBackend vk)
+    {
+        _st.On = vk;
+        cxrs_content_drawn(_st.Table, 1);
+    }
+
+    /// <summary>Asks the device when what is recorded by now has run, for the rows given back since the last ask. On its thread.</summary>
+    private static void AskPassed(TableState s)
+    {
+        if (s.On is not { } vk) return;
+        int ask = cxrs_content_ask(s.Table);
+        if (ask != 0) vk.WhenPassed(vk.FreeStamp, Passed, ask);
+    }
+
+    private static readonly Action<int, bool> Passed = static (ask, _) => cxrs_content_passed(_st.Table, ask);
 
     /// <summary>The live rows as they are now, and the version they are of.</summary>
     private static Span<Live> LiveRows(TableState s, out long version)
@@ -483,7 +520,12 @@ internal static unsafe partial class ContentTable
 
     /// <summary>Terminal per session: the buffer belonged to the lost device. The rows themselves are CPU
     /// state, and go up whole on the next <see cref="Upload"/>.</summary>
-    internal static void ContextLost() => cxrs_content_stir(_st.Table);
+    internal static void ContextLost()
+    {
+        _st.On = null;
+        cxrs_content_drawn(_st.Table, 0);
+        cxrs_content_stir(_st.Table);
+    }
 
     /// <summary>Row <paramref name="row"/> as it stands, for the self-check and the live verifier.</summary>
     internal static Row RowAt(int row) { WhoseIs(row, out Row at); return at; }
@@ -677,6 +719,28 @@ internal static unsafe partial class ContentTable
     }
 
     /// <summary>Verifies <see cref="Upload"/> skips locking and walking when no table, texture, context, or program input moved.</summary>
+    /// <summary>On a golden's device: a row a submitted list may name is not handed on before that list has run.</summary>
+    internal static void ParkForCheck(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        bool Runs(string list) => vk.Submit(new CommandList(list, 256, log));
+        using (new SetAsideForCheck(null))
+        {
+            ParkFor(vk);
+            int row = Alloc(int.MaxValue);
+            SetHandle(row, 1, 5);
+            Free(row, int.MaxValue);
+            int next = Alloc(int.MaxValue - 1);
+            Upload();
+            check.Expect(row >= 0 && next != row && (Used, Parked) == (1, 1) && RowAt(row).Pal[1] == 5,
+                $"content rows: row {row} was given back, the next is {next}, {Used} are used and {Parked} wait for the GPU");
+            check.Expect(Runs("golden content rows") && vk.WaitSubmitted() && Runs("golden content rows landed") && Parked == 0 && Alloc(int.MaxValue) == row,
+                $"content rows: {Parked} still wait after the GPU finished, or row {row} was not the next to be had");
+            Free(row, int.MaxValue);
+            ContextLost();
+            check.Expect((Used, Parked) == (1, 0), $"content rows: {Parked} wait for a device that is gone");
+        }
+    }
+
     private static void DirtyGateSelfCheck(Checker check)
     {
         using (new SetAsideForCheck(null))

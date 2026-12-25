@@ -4,6 +4,10 @@
 //! Rows are found by their number, which a draw record carries, and lie one behind the other as the GPU reads them; their
 //! lanes lie in one pool behind them, whose spans [`ContentPool`] gives out. Nothing here ends the game where the machine has
 //! no memory: a row, or its lanes, are refused, as they are when the table is full.
+//!
+//! While a GPU reads the table a row given back is parked: its number and its bytes stay as they are until the submit whose
+//! records may still name it has passed ([`ContentTable::ask`], [`ContentTable::passed`]). Handed on at once it would show
+//! the next material's values on the last one's surface.
 
 use alloc::vec::Vec;
 
@@ -133,6 +137,14 @@ pub struct ContentTable {
     pool: Vec<[u32; 4]>,
     spans: ContentPool,
     used: i32,
+    /// Rows are parked when they go; else no record names them and they go back at once.
+    parking: bool,
+    /// Rows waiting for a submit, chained through `next` of [`By::Pair`]: those no submit was asked about, and those of the
+    /// last ask.
+    parked: i32,
+    fresh: i32,
+    asked: i32,
+    ask: i32,
     cap: i32,
     cap_override: Option<i32>,
     spilled_before: i64,
@@ -161,6 +173,11 @@ impl ContentTable {
             pool: Vec::new(),
             spans: ContentPool::new(),
             used: 0,
+            parking: false,
+            parked: 0,
+            fresh: -1,
+            asked: -1,
+            ask: 0,
             cap: MAX_ROWS as i32,
             cap_override: None,
             spilled_before: 0,
@@ -174,6 +191,11 @@ impl ContentTable {
 
     pub fn used(&self) -> i32 {
         self.used
+    }
+
+    /// Rows given back that a submit under way may still name.
+    pub fn parked(&self) -> i32 {
+        self.parked
     }
 
     pub fn cap(&self) -> i32 {
@@ -231,7 +253,9 @@ impl ContentTable {
     /// Whether fewer than one in `share` of the rows, or of the pool, are left.
     pub fn short(&self, share: i32) -> bool {
         let limit = self.cap_override.unwrap_or(SOFT_ROWS);
-        share > 0 && content_short_pressure(self.used, limit, self.spans.pool_top() as i32, MAX_POOL as i32, share)
+        // parked rows are on their way back with their lanes: nothing more is to go for them
+        let top = if self.parked != 0 { 0 } else { self.spans.pool_top() };
+        share > 0 && content_short_pressure(self.used, limit, top as i32, MAX_POOL as i32, share)
     }
 
     fn touch(&mut self) {
@@ -318,7 +342,7 @@ impl ContentTable {
     /// A row for recipe `recipe`, with `obj` for that object's own values over it. `Err` when the table is full, or there is no
     /// memory for a larger one; `true` for the first time in the table's life.
     pub fn alloc(&mut self, recipe: i32, obj: u32) -> Result<i32, bool> {
-        if recipe >= 0 && self.used < self.cap {
+        if recipe >= 0 && self.used + self.parked < self.cap {
             if let Some(r) = self.take_free(self.first_free_word, recipe, obj) {
                 return Ok(r);
             }
@@ -363,6 +387,16 @@ impl ContentTable {
         }
         (self.owner[r], self.obj[r]) = (-1, 0);
         self.used -= 1;
+        if self.parking {
+            self.by[By::Pair as usize].next[r] = self.fresh;
+            self.fresh = r as i32;
+            self.parked += 1;
+        } else {
+            self.give_back(r);
+        }
+    }
+
+    fn give_back(&mut self, r: usize) {
         let w = r >> 6;
         self.live[w] &= !(1 << (r & 63));
         self.first_free_word = self.first_free_word.min(w);
@@ -370,6 +404,43 @@ impl ContentTable {
         self.rows[r] = Row::default();
         self.freed += 1;
         self.touch();
+    }
+
+    fn give_back_all(&mut self, mut row: i32) {
+        while let Ok(r) = usize::try_from(row) {
+            row = core::mem::replace(&mut self.by[By::Pair as usize].next[r], -1);
+            self.parked -= 1;
+            self.give_back(r);
+        }
+    }
+
+    /// A GPU reads the table from now on, or none does any more and nothing waits.
+    pub fn drawn(&mut self, on: bool) {
+        self.parking = on;
+        if !on {
+            for list in [core::mem::replace(&mut self.fresh, -1), core::mem::replace(&mut self.asked, -1)] {
+                self.give_back_all(list);
+            }
+        }
+    }
+
+    /// Something to ask the GPU about: the number to answer [`Self::passed`] with once what is recorded by now has run. None
+    /// while the last is not answered, or when nothing waits.
+    pub fn ask(&mut self) -> Option<i32> {
+        if self.asked >= 0 || self.fresh < 0 {
+            return None;
+        }
+        self.asked = core::mem::replace(&mut self.fresh, -1);
+        self.ask = if self.ask == i32::MAX { 1 } else { self.ask + 1 };
+        Some(self.ask)
+    }
+
+    /// The submit of ask `ask` has passed, or never will run.
+    pub fn passed(&mut self, ask: i32) {
+        if ask == self.ask {
+            let list = core::mem::replace(&mut self.asked, -1);
+            self.give_back_all(list);
+        }
     }
 
     /// Recipe `recipe` is going: `row`, which it says is its own, goes back, and so does every object's row over it. A row
@@ -421,7 +492,7 @@ impl ContentTable {
                 let r = (w << 6) + b.trailing_zeros() as usize;
                 Live { row: r as i32, owner: self.owner[r], obj: self.obj[r], filled: self.filled[r] }
             })
-        })
+        }).filter(|l| l.owner >= 0)
     }
 
     /// Room for `len` pool entries for row `r`.
@@ -505,7 +576,7 @@ impl ContentTable {
         moved
     }
 
-    /// Rows up to the last live one: what the GPU's copy holds.
+    /// Rows up to the last one that is live or parked: what the GPU's copy holds.
     fn extent(&self) -> usize {
         let last = self.live.iter().rposition(|&w| w != 0);
         last.map_or(0, |w| (w << 6) + 64 - self.live[w].leading_zeros() as usize)

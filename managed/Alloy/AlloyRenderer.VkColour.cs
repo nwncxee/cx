@@ -888,6 +888,7 @@ public sealed unsafe partial class AlloyRenderer
             s.ContentRows = vk.CreateBuffer(new BufferDesc(s.ContentStage.Length, BufferUse.Storage, MemoryKind.Device, "vk content table"));
             if (s.ContentRows.IsNull) return false;
         }
+        Db.ContentTable.DrawnOn(vk);
         cl.UpdateBuffer(s.ContentRows, 0, rows);
         rows.CopyTo(s.ContentSent);
         s.ContentSentN = n;

@@ -21,6 +21,7 @@ pub struct Head {
     pub freed: AtomicI64,
     pub used: AtomicI32,
     pub cap: AtomicI32,
+    pub parked: AtomicI32,
 }
 
 pub struct Table {
@@ -43,6 +44,7 @@ impl Table {
             freed: AtomicI64::new(0),
             used: AtomicI32::new(0),
             cap: AtomicI32::new(rows.cap()),
+            parked: AtomicI32::new(0),
         };
         Table { rows: OsMutex::new(rows), head }
     }
@@ -54,6 +56,7 @@ impl Table {
         let h = &self.head;
         h.freed.store(rows.freed(), Ordering::Relaxed);
         h.cap.store(rows.cap(), Ordering::Relaxed);
+        h.parked.store(rows.parked(), Ordering::Relaxed);
         h.used.store(rows.used(), Ordering::Release);
         h.version.store(rows.version(), Ordering::Release);
         r
