@@ -57,8 +57,10 @@ fn join(parent: &mut [u32], a: u32, b: u32) {
 }
 
 fn pos_key(p: &Vec3) -> (u32, u32, u32) {
-    // +0.0 so the two zeros weld; a NaN keeps its own bits and welds with nothing useful, which is harmless
-    ((p.x + 0.0).to_bits(), (p.y + 0.0).to_bits(), (p.z + 0.0).to_bits())
+    // the two zeros weld; a NaN keeps its own bits and welds with nothing useful, which is harmless. No sum makes a 0
+    // of -0 here: one with a NaN may come out with other bits each time, and the sort must not see that
+    let bits = |x: f32| if x == 0.0 { 0 } else { x.to_bits() };
+    (bits(p.x), bits(p.y), bits(p.z))
 }
 
 fn pieces(idx: &[u16], pos: &[Vec3]) -> Option<Pieces> {
