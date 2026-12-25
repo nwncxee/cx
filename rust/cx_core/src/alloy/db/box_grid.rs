@@ -100,6 +100,7 @@ pub struct BoxGrid {
 }
 
 /// The cell a place falls in.
+#[inline]
 pub fn cell(x: f32, y: f32) -> i32 {
     // the floor, as .NET makes an int of it: no number is 0, and one past the end is the end
     let tile = |v: f32| {
@@ -172,8 +173,11 @@ impl BoxGrid {
         if self.chains.add_unboxed(id).status == 0 { Ok(()) } else { self.refuse(Refused::PastEnd) }
     }
 
+    // Inlined, so the place stays in registers: handed over in memory it is written as three numbers and read back as one wide one,
+    // which has to wait for the writes.
     /// Files `id` by its sphere, at the cell its centre falls in, or again where it was filed elsewhere. One that is not still is
     /// answered by every query, and so is one of no size.
+    #[inline]
     pub fn file(&mut self, id: i32, centre: [f32; 3], radius: f32, still: bool) -> Result<(), Refused> {
         if !still {
             self.packed.stands = false;
@@ -190,6 +194,7 @@ impl BoxGrid {
         self.link(id, cell(centre[0], centre[1]), &b)
     }
 
+    #[inline]
     fn link(&mut self, id: i32, cell: i32, b: &Bounds) -> Result<(), Refused> {
         self.packed.stands = false;
         match self.chains.link(id, cell).status {
