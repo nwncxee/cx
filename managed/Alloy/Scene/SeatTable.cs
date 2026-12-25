@@ -186,10 +186,7 @@ internal static unsafe class SeatTable
     /// written there.</summary>
     internal static int Seat(int part, int recipe, out SeatLine line)
     {
-        SeatLine l;
-        int slot = cxrs_seats_seat(_table, part, recipe, &l);
-        line = l;
-        return slot;
+        fixed (SeatLine* l = &line) return cxrs_seats_seat(_table, part, recipe, l);
     }
 
     /// <summary>Takes <paramref name="part"/> out of its slot, if it has one.</summary>

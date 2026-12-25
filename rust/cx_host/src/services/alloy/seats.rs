@@ -177,11 +177,13 @@ impl SeatDesk {
     }
 
     /// The slot `part` draws `recipe` in, -1 for none, and what C# writes there.
+    #[inline]
     pub fn seat(&mut self, part: i32, recipe: i32) -> (i32, Line) {
         let got = self.part(part).and_then(|p| seat(&mut self.seats, &mut self.world, p, recipe));
         got.map_or((-1, Line::default()), |(slot, line)| (slot, line.unwrap_or_default()))
     }
 
+    #[inline]
     pub fn release(&mut self, part: i32) -> Line {
         self.part(part).and_then(|p| vacate(&mut self.seats, &mut self.world, p)).unwrap_or_default()
     }
