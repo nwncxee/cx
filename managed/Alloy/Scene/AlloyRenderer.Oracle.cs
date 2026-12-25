@@ -206,7 +206,8 @@ public sealed unsafe partial class AlloyRenderer
             void Gate(in RouteGate g)
             {
                 Int(g.EnrollGen == 0 ? 0 : g.EnrollGen - _enrolled); Int(g.RecEnroll == 0 ? 0 : g.RecEnroll - _enrolled);
-                Int(g.RecGen == 0 ? 0 : g.RecGen == _recEpoch ? 1 : 2); Int(g.RecFrame == _frameSeq ? 1 : 0); Int(g.TexStale ? 1 : 0);
+                // of a record never built the frame says nothing: it is this one only while no suite has drawn any
+                Int(g.RecGen == 0 ? 0 : g.RecGen == _recEpoch ? 1 : 2); Int(g.RecGen == 0 || g.RecFrame == _frameSeq ? 1 : 0); Int(g.TexStale ? 1 : 0);
             }
         }
 
