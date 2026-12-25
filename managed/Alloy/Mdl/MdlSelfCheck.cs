@@ -572,6 +572,7 @@ donemodel cx_body
         try
         {
             MeshDef md = Wedge();
+            md.VertexIndices = [md.Indices];
             var skin = new SkinDef
             {
                 Weights = new[] { new Vector4(1f, 0f, 0f, 0f), new Vector4(0.5f, 0.5f, 0f, 0f),
@@ -603,6 +604,7 @@ donemodel cx_body
             expect(md.Indices.Length == 6 && md.Indices[0] == 0 && md.Indices[1] == 1 && md.Indices[2] == 2
                    && md.Indices[3] == 4 && md.Indices[4] == 5 && md.Indices[5] == 3,
                    "the second triangle was not re-indexed onto the split vertices");
+            expect(ReferenceEquals(md.VertexIndices[0], md.Indices), "the first draw group and the draw list were one list and are two after the late pass");
             bool flat = md.Normals.Length == 6;
             foreach (Vector3 nn in md.Normals) flat &= Near(nn, new Vector3(0f, 0f, 1f));
             expect(flat, "the normals did not survive the split as six +Z");

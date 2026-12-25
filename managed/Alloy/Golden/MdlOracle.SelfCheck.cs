@@ -49,6 +49,7 @@ internal static partial class MdlOracle
         (string What, Action Parse)[] throws =
         [
             ("the reader", () => RustHost.MdlParse<int>(file, null, null, static _ => throw new InvalidOperationException("made"))),
+            ("the reader of a part", () => RustHost.MdlParse<int>(file, null, null, static kept => throw new InvalidOperationException(kept.Part<int>(0, 2).Length == 2 ? "made" : "short"))),
             ("the list of materials", () => RustHost.MdlParse(file, static _ => throw new InvalidOperationException("made"), null, static _ => 0)),
             ("a hint", () => RustHost.MdlParse(file, null, static _ => throw new InvalidOperationException("made"), static _ => 0)),
         ];
@@ -74,7 +75,7 @@ internal static partial class MdlOracle
     {
         GC.Collect();
         GC.WaitForPendingFinalizers();
-        KeptBlock.FreeDead();
+        ModelCache.FrameEdge();
     }
 
     /// <summary>Said after the last suite, when no model was asked for yet: a block still out was leaked by one of them.</summary>
