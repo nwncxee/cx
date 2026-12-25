@@ -136,6 +136,7 @@ internal static unsafe partial class DrawRecipe
     private const byte RetireIgnored = 0, RetireNotHeld = 1, RetireOrphaned = 2, RetireNow = 3;
 
     [DllImport("cxrs")] private static extern IntPtr cxrs_recipe_slots_new();
+    [DllImport("cxrs")] private static extern void cxrs_recipe_slots_free(IntPtr s);
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_high(IntPtr s);
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_count(IntPtr s);
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_cap(IntPtr s);

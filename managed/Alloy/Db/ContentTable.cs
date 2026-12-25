@@ -13,7 +13,7 @@ namespace CX.Alloy.Db;
 /// else in the world reads -- its parameters (<see cref="ContentRows"/>) and its four palette maps as bindless handles. A
 /// row is per MATERIAL, or per OBJECT for a row carrying that object's own uniforms, so a record carries only its index,
 /// in <c>feat.z</c>.</summary>
-internal static unsafe class ContentTable
+internal static unsafe partial class ContentTable
 {
     /// <summary>SSBO binding of the table. A SHARED point (<see cref="SsboSlots.Shared"/> and up), rebound at
     /// every lit program bind: nothing else in the lit bracket claims it, and its other tenants rebind it.</summary>

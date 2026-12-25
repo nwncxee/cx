@@ -22,6 +22,18 @@ internal static unsafe class PartTable
     /// <c>Scene::AddPartsTreeToDrawBuckets</c> @0x460880 reads, so both scene paths classify water on one
     /// term; false where the symbol did not resolve, which leaves only <c>.mtr</c>-declared water.</summary>
     internal static bool BumpyWaterOn => _bumpyWater != null && *_bumpyWater != 0;
+
+    /// <summary>For a self-check: the global as <paramref name="on"/>, or null for the client's own again.</summary>
+    internal static void WaterForCheck(bool? on)
+    {
+        WaterStandIn w = _waterForCheck;
+        if (w.Own == null) { w.Own = (int*)System.Runtime.InteropServices.NativeMemory.AllocZeroed(sizeof(int)); w.Client = _bumpyWater; }
+        *w.Own = on == true ? 1 : 0;
+        _bumpyWater = on == null ? w.Client : w.Own;
+    }
+    private sealed class WaterStandIn { internal int* Own, Client; }
+    private static readonly WaterStandIn _waterForCheck = new();
+
     /// <summary>Resolve every engine read the three modules make off a part, a node or a material. One
     /// place, because all three call them and none may resolve a symbol of its own. False = a required one
     /// is missing (headless, or Windows), and nothing above may arm.</summary>

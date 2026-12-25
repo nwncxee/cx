@@ -31,6 +31,10 @@ internal static class MtrParams
         log.Info($"mtr shader: \"{pair}\" {what}");
     }
 
+    /// <summary>For a self-check: the pairs reported so far, which are then reported again, and back.</summary>
+    internal static string[] TakePairsForCheck() { lock (_pairSeen) { var had = new string[_pairSeen.Count]; _pairSeen.CopyTo(had); _pairSeen.Clear(); return had; } }
+    internal static void PutPairsForCheck(string[] had) { lock (_pairSeen) { _pairSeen.Clear(); _pairSeen.UnionWith(had); } }
+
     /// <summary>The extension floats before any material is read: -1 = "not declared" for every term a 0 is
     /// legal for (a dielectric, a mirror); the layer weights and the sheen colour are 0 = absent.</summary>
     internal static void ResetExt(ref MaterialExt ext)

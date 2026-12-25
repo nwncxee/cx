@@ -26,7 +26,7 @@ internal static unsafe partial class TexRegistry
     /// is 4 KB, so a whole area's previews upload in a few frames.</summary>
     internal const int PreviewSide = 64;
 
-    private sealed class Job
+    internal sealed class Job
     {
         /// <summary>Its number in the queues; a check's own job has none.</summary>
         public int Seat = -1;

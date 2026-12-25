@@ -37,6 +37,10 @@ internal static class OverrideReset
 
     private static ResetState _s = new();
 
+    /// <summary>For a self-check: a reset with nothing waiting, and the session's back again.</summary>
+    internal static object TakeForCheck() { ResetState had = _s; _s = new ResetState(); return had; }
+    internal static void PutBackForCheck(object had) => _s = (ResetState)had;
+
     /// <summary>Game thread, from the registry's reset edge once its own slots are reloading, outside its lock.
     /// <paramref name="reloaded"/>: the registry reloaded a live slot, whose image every caster's mask follows.</summary>
     internal static void Apply(HashSet<string> names, bool reloaded)
