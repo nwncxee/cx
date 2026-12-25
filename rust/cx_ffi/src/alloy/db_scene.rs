@@ -6,14 +6,12 @@
 use core::mem::size_of;
 
 use cx_core::alloy::db::scene_db::{
-    AabbF32, CamClipRect, CamDepthRangeF32, CamPickSegOut, CamRectF32, ContentLaneAddr,
-    ContentSnapLayout, DbListMovePlan, FlickerEvalOut, FlickerPulseOut, GuiServerLanesOut,
+    AabbF32, CamClipRect, CamDepthRangeF32, CamPickSegOut, CamRectF32, DbListMovePlan, FlickerEvalOut, FlickerPulseOut, GuiServerLanesOut,
     HitBoxFaceOut, HitCellFit, HitPointOut, HitSlabOut, HitSyncPlan, HoistFogSelect,
     KeyholeCorridorOut, Mat4F32, PartRangeClamped, PartUnderResult, SceneLightAttenOut,
     SceneLightOwnerSlot, Vec3F32, Vec4F32, cam_clip_to_screen, cam_depth_class, cam_depth_range,
     cam_map_to_screen, cam_mouse_dir, cam_pick_far, cam_pick_segment_ortho, cam_rect,
-    cam_sanitize_extent, clamp_part_range, content_lane_addr, content_param_fits,
-    content_short_pressure, content_snapshot_layout, db_inputs_quantise_mix, db_list_move_plan,
+    cam_sanitize_extent, clamp_part_range, db_inputs_quantise_mix, db_list_move_plan,
     db_list_remove_in_bounds, feed_object_pass_mask, flicker_eval, flicker_is_pulse, flicker_wave,
     gui_prefix_eq_ascii_ci, gui_server_lanes, gui_should_sync_textures, gui_texel_alpha_is_coverage,
     hit_box_face, hit_box_hit, hit_clip_slab, hit_ground_zero, hit_ignore_bit_test,
@@ -501,55 +499,6 @@ pub extern "C" fn cxrs_p18_db_scene_unique_name_prefix_len(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_db_scene_feed_pass_mask(dirty: u32, is_static: u8) -> u32 {
     feed_object_pass_mask(dirty, is_static != 0)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_scene_content_lane_addr(
-    lane: i32,
-    cp_n: u32,
-    cp_at: u32,
-    cp_lanes: u32,
-    pool_len: usize,
-    out: *mut ContentLaneAddr,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = content_lane_addr(lane, cp_n, cp_at, cp_lanes, pool_len) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_scene_content_snap_layout(
-    row_count: usize,
-    pool_top: usize,
-    out: *mut ContentSnapLayout,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = content_snapshot_layout(row_count, pool_top) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_content_short_pressure(
-    used: i32,
-    limit: i32,
-    pool_top: i32,
-    max_pool: i32,
-    share: i32,
-) -> u8 {
-    u8::from(content_short_pressure(used, limit, pool_top, max_pool, share))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_content_param_fits(
-    kind: u8,
-    is_int: u8,
-    count: i32,
-) -> u8 {
-    u8::from(content_param_fits(kind, is_int != 0, count))
 }
 
 #[unsafe(no_mangle)]
@@ -1196,8 +1145,6 @@ mod tests {
 
             assert_eq!(cxrs_p18_db_scene_clamp_part_range(0, 10, 100, a.mut_ptr::<PartRangeClamped>()), 0);
             assert_eq!(cxrs_p18_db_scene_dblist_move_plan(0, 1, 2, a.mut_ptr::<DbListMovePlan>()), 0);
-            assert_eq!(cxrs_p18_db_scene_content_lane_addr(0, 1, 0, 1, 2, a.mut_ptr::<ContentLaneAddr>()), 0);
-            assert_eq!(cxrs_p18_db_scene_content_snap_layout(1, 1, a.mut_ptr::<ContentSnapLayout>()), 0);
             assert_eq!(cxrs_p18_db_scene_light_owner_slot(1, 10, 10, a.mut_ptr::<SceneLightOwnerSlot>()), 0);
             assert_eq!(cxrs_p18_db_scene_light_atten(0.0, 0.0, 0.0, 5.0, a.mut_ptr::<SceneLightAttenOut>()), 0);
 

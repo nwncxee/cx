@@ -63,8 +63,7 @@ internal static unsafe partial class DrawRecipe
             matRow = allowAlloc ? ContentTable.Alloc(recipe) : -1;
             if (matRow >= 0)
             {
-                _own.ContentRow[recipe] = matRow;
-                MemoryMarshal.Cast<float, FeatRow>(_featF.AsSpan())[recipe].Row = matRow;
+                cxrs_recipes_row(_table, recipe, matRow);
             }
             else spilled = true;
         }
@@ -132,92 +131,20 @@ internal static unsafe partial class DrawRecipe
     internal static ulong PalHandle(int r, int k)
         => (uint)r < Max && (uint)k < AlloyRenderer.PalSlots ? TexHandle(r, PalRecipeSlot0 + k) : 0ul;
 
-
-    private const byte RetireIgnored = 0, RetireNotHeld = 1, RetireOrphaned = 2, RetireNow = 3;
-
-    [DllImport("cxrs")] private static extern IntPtr cxrs_recipe_slots_new();
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_high(IntPtr s);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_count(IntPtr s);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_cap(IntPtr s);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_recipe_slots_set_cap(IntPtr s, int cap);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_is_held(IntPtr s, int r);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_is_orphan(IntPtr s, int r);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern uint cxrs_recipe_slots_gen(IntPtr s, int r);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_users(IntPtr s, int r);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_spilled(IntPtr s);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_retired_total(IntPtr s);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_retired_in_use(IntPtr s);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_double_retire(IntPtr s);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_recipe_slots_reset_counts(IntPtr s);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_take(IntPtr s);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_assign(IntPtr s, int oldR, int newR);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_recipe_slots_request_retire(IntPtr s, int r);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_recipe_slots_retire_dynamic(IntPtr s, int r, uint expectedGen);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_recipe_slots_pump_quarantine(IntPtr s);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_range_wait_len(IntPtr s);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_enqueue_range_wait(IntPtr s, int r);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_drain_range_wait(IntPtr s, uint* dst, int cap);
-
-    private readonly struct NodeMtrKey : IEquatable<NodeMtrKey>
-    {
-        internal readonly ModelDef Model;
-        internal readonly int NodeKey;
-        internal readonly string MtrKey;
-
-        internal NodeMtrKey(ModelDef model, int nodeKey, string mtrKey)
-        {
-            Model = model;
-            NodeKey = nodeKey;
-            MtrKey = mtrKey;
-        }
-
-        public bool Equals(NodeMtrKey other)
-            => ReferenceEquals(Model, other.Model) && NodeKey == other.NodeKey
-               && string.Equals(MtrKey, other.MtrKey, StringComparison.OrdinalIgnoreCase);
-
-        public override bool Equals(object? obj) => obj is NodeMtrKey other && Equals(other);
-
-        public override int GetHashCode()
-            => HashCode.Combine(Model, NodeKey, StringComparer.OrdinalIgnoreCase.GetHashCode(MtrKey));
-    }
-
-    private static readonly Dictionary<(ModelDef, int), int> _byNode = new();
-    /// <summary>Slot lifecycle and quarantine state backed by Verus-verified <c>cxrs</c> handle, plus C# material columns.</summary>
+    /// <summary>What there is beside the table Rust keeps.</summary>
     private sealed class SlotState
     {
-        public readonly IntPtr Slots = cxrs_recipe_slots_new();
+        public readonly ModelNumbers Models = new();
         public uint[] RangeWaitBuf = Array.Empty<uint>();
-        /// <summary><see cref="MeshArena.ReclaimEpoch"/> on which a full sweep of <c>range_wait</c> last found no
-        /// newly fitting ranges: <see cref="Pump"/> skips draining <c>range_wait</c> until the arena actually frees space.</summary>
+        /// <summary><see cref="MeshArena.ReclaimEpoch"/> on which a full sweep of the waiting ranges last found no
+        /// newly fitting ones: <see cref="Pump"/> skips them until the arena actually frees space.</summary>
         public int RangeWaitEpoch = -1;
-        public readonly Dictionary<NodeMtrKey, int> ByNodeMtr = new();
-        public readonly bool[] MtrOverridden = new bool[Max];
-        public readonly string[] MtrOverrideName = new string[Max];
-        public readonly bool[] Dynamic = new bool[Max];
-        /// <summary>Each recipe's row in <see cref="ContentTable"/>, or -1 -- the value a content record carries in
-        /// <c>feat.z</c>. Seeded -1, because a zero-filled column would hand the plain majority row 0 and retire it
-        /// out from under whoever owns it.</summary>
-        public readonly int[] ContentRow = new int[Max];
-        /// <summary>Each recipe's parsed <c>.mtr</c>, or null: what a content pair's row is filled from
-        /// (<see cref="ContentRows"/>). Shared and immutable, so the column holds the reference.</summary>
-        public readonly MtrDef?[] Mtr = new MtrDef?[Max];
-        /// <summary>Each recipe's material face terms (<see cref="FacesOf"/>). Its own column because a late
-        /// <c>.mtr</c> moves these terms but not <see cref="Mtr"/>, which the content row was built from.</summary>
-        public readonly byte[] FaceTerms = new byte[Max];
-
-        public SlotState()
-        {
-            System.Array.Fill(ContentRow, -1);
-            System.Array.Fill(MtrOverrideName, "");
-        }
         /// <summary>The frame line's recipe counts.</summary>
         public Tally Counts = new() { BoxGrownFirst = "" };
         /// <summary>A self-check's smaller table (<see cref="CapOverride"/>), or null for <see cref="Max"/>.</summary>
         public int? CapOverride;
         /// <summary><c>.mtr</c> reads that landed, against what the last <see cref="Reclassify"/> saw.</summary>
         public int MtrSerial, MtrSeen;
-        /// <summary>Interns and reclassifications of a CONTENT recipe (<see cref="ContentSerial"/>).</summary>
-        public int ContentSerial;
         public CX.Framework.ExtenderLog? Log;
     }
     private static SlotState _own = new();
@@ -225,7 +152,7 @@ internal static unsafe partial class DrawRecipe
     /// <summary>The frame line's recipe counts, one value so the session edge zeroes them all at once.</summary>
     internal record struct Tally
     {
-        public int TwinRefused, BoxGrown, Reclassified;
+        public int TwinRefused, BoxGrown;
         /// <summary>Models evicted this period to make room in the table, beside the memory and texture budgets'.</summary>
         public int RoomEvicted;
         public string BoxGrownFirst;
@@ -236,188 +163,55 @@ internal static unsafe partial class DrawRecipe
     {
         _own.Counts = new() { BoxGrownFirst = "" };
         _own.RangeWaitEpoch = -1;
-        cxrs_recipe_slots_reset_counts(_own.Slots);
+        cxrs_recipes_reset_counts(_table);
     }
 
     /// <summary>The log the ownership refusals are said on. Set by the feed.</summary>
     internal static CX.Framework.ExtenderLog? Log { get => _own.Log; set => _own.Log = value; }
 
     /// <summary>Recipe <paramref name="r"/>'s parsed <c>.mtr</c>, or null.</summary>
-    internal static MtrDef? Mtr(int r) => (uint)r < Max ? _own.Mtr[r] : null;
+    internal static MtrDef? Mtr(int r) => (uint)r < Max ? _refs[r].Mtr : null;
 
     /// <summary>Slot <paramref name="r"/>'s current hand-out generation.</summary>
-    internal static uint Gen(int r) => cxrs_recipe_slots_gen(_own.Slots, r);
+    internal static uint Gen(int r) => _gen.Or0(r);
+
+    /// <summary>What to keep of recipe <paramref name="r"/> past this call; none for -1.</summary>
+    internal static RecipeId IdOf(int r) => (uint)r < Max ? new(r, _gen[r]) : default;
+
+    /// <summary>Is <paramref name="id"/>'s slot still the recipe it named?</summary>
+    internal static bool Live(RecipeId id) => !id.IsNull && Held(id.Slot) && _gen.Or0(id.Slot) == id.Gen;
+
+    /// <summary>Does <paramref name="part"/> draw recipe <paramref name="id"/>, and not one that took its slot since?</summary>
+    internal static bool Draws(int part, RecipeId id) => Live(id) && SceneDb.PartRecipe[part] == id.Slot;
 
     /// <summary>Is slot <paramref name="r"/> handed out? A retired slot keeps its columns until a new tenant
     /// fills them, so a walk of the whole table asks this before reading one.</summary>
-    internal static bool Held(int r) => cxrs_recipe_slots_is_held(_own.Slots, r) != 0;
+    internal static bool Held(int r) => _held.Or0(r);
 
-    // the interned columns, parallel arrays indexed by recipe
-    private static readonly ModelDef?[] _model = new ModelDef?[Max];
-    private static readonly int[] _node = new int[Max];
-    private static readonly MeshDef?[] _mesh = new MeshDef?[Max];
-    private static readonly byte[] _cls = new byte[Max];
-    private static readonly RecipeFlag[] _flags = new RecipeFlag[Max];
-    private static readonly byte[] _src = new byte[Max], _dst = new byte[Max], _prim = new byte[Max];
-    private static readonly int[] _feat = new int[Max];
-    private static readonly float[] _featF = new float[Max * 4];
-    private static readonly ParamRow[] _param = new ParamRow[Max];
-    private static readonly int[] _slots = new int[Max];
-    private static readonly string[] _tex = new string[Max * TexSlots];
-    /// <summary>The registry slot each texture slot names (<c>TexId.Value</c>; 0 = no texture). The bindless
-    /// handle behind it is 64 bits, so the recipe keeps the HANDLE rather than an int id.</summary>
-    private static readonly uint[] _texId = new uint[Max * TexSlots];
-    /// <summary>1 while this texture slot's registry entry has not settled (arrived or failed).</summary>
-    private static readonly byte[] _texWait = new byte[Max * TexSlots];
-    /// <summary>How many of <see cref="_texWait"/> are still set. <see cref="Pump"/> skips its whole texture
-    /// half while this is zero, so a settled area costs no re-ask at all.</summary>
-    private static int _texPending;
-
-    /// <summary>Compact pending texture-wait list and diffuse-slot / material-name -&gt; recipe reverse indices so
-    /// <see cref="Pump"/> and <see cref="Reclassify"/> touch only affected entries instead of scanning the full table.</summary>
-    private sealed class RecipeIndexState
+    /// <summary>What <see cref="Reclassify"/> gathers and goes through.</summary>
+    private sealed class LandedState
     {
-        public readonly List<int> TexWaitList = new(256);
-        public readonly int[] TexWaitPos = FillMinus1(new int[Max * TexSlots]);
-        public readonly int[] DiffHead = FillMinus1(new int[TexRegistry.MaxSlots]);
-        public readonly int[] DiffSlot = FillMinus1(new int[Max]);
-        public readonly int[] DiffPrev = FillMinus1(new int[Max]);
-        public readonly int[] DiffNext = FillMinus1(new int[Max]);
-        public readonly Dictionary<string, int> MatHead = new(StringComparer.OrdinalIgnoreCase);
-        public readonly string?[] MatKey = new string?[Max];
-        public readonly int[] MatPrev = FillMinus1(new int[Max]);
-        public readonly int[] MatNext = FillMinus1(new int[Max]);
         public readonly object MtrGate = new();
         public readonly HashSet<string> MtrLanded = new(StringComparer.OrdinalIgnoreCase);
         public readonly List<string> MtrDrain = new(32);
         public bool MtrFull;
-        public readonly bool[] HintAdditive = new bool[Max];
         public readonly List<int> CovSlots = new(64);
-        public readonly List<int> Moved = new(64);
-        public bool MovedFull;
-
-        private static int[] FillMinus1(int[] a) { Array.Fill(a, -1); return a; }
+        public int[] Under = new int[64];
     }
-    private static readonly RecipeIndexState _idx = new();
-
-    private static void AddTexWait(int o)
-    {
-        RecipeIndexState idx = _idx;
-        if (idx.TexWaitPos[o] >= 0) return;
-        idx.TexWaitPos[o] = idx.TexWaitList.Count;
-        idx.TexWaitList.Add(o);
-        _texWait[o] = 1;
-        _texPending++;
-    }
-
-    private static void RemoveTexWait(int o)
-    {
-        RecipeIndexState idx = _idx;
-        int pos = idx.TexWaitPos[o];
-        if (pos < 0) return;
-        int last = idx.TexWaitList.Count - 1;
-        if (pos != last)
-        {
-            int moved = idx.TexWaitList[last];
-            idx.TexWaitList[pos] = moved;
-            idx.TexWaitPos[moved] = pos;
-        }
-        idx.TexWaitList.RemoveAt(last);
-        idx.TexWaitPos[o] = -1;
-        _texWait[o] = 0;
-        _texPending--;
-    }
-
-    private static void UnlinkDiffuse(int r)
-    {
-        RecipeIndexState idx = _idx;
-        int slot = idx.DiffSlot[r];
-        if (slot < 0) return;
-        int prev = idx.DiffPrev[r], next = idx.DiffNext[r];
-        if (prev >= 0) idx.DiffNext[prev] = next;
-        else idx.DiffHead[slot] = next;
-        if (next >= 0) idx.DiffPrev[next] = prev;
-        idx.DiffSlot[r] = -1;
-        idx.DiffPrev[r] = -1;
-        idx.DiffNext[r] = -1;
-    }
-
-    private static void LinkDiffuse(int r, TexId diffuse)
-    {
-        UnlinkDiffuse(r);
-        UnlinkMat(r);
-        if (diffuse.IsNull) return;
-        int slot = diffuse.Index;
-        if ((uint)slot >= (uint)TexRegistry.MaxSlots) return;
-        RecipeIndexState idx = _idx;
-        int head = idx.DiffHead[slot];
-        idx.DiffSlot[r] = slot;
-        idx.DiffPrev[r] = -1;
-        idx.DiffNext[r] = head;
-        if (head >= 0) idx.DiffPrev[head] = r;
-        idx.DiffHead[slot] = r;
-    }
-
-    private static void UnlinkMat(int r)
-    {
-        RecipeIndexState idx = _idx;
-        string? key = idx.MatKey[r];
-        if (key == null) return;
-        int prev = idx.MatPrev[r], next = idx.MatNext[r];
-        if (prev >= 0) idx.MatNext[prev] = next;
-        else if (next >= 0) idx.MatHead[key] = next;
-        else idx.MatHead.Remove(key);
-        if (next >= 0) idx.MatPrev[next] = prev;
-        idx.MatKey[r] = null;
-        idx.MatPrev[r] = -1;
-        idx.MatNext[r] = -1;
-    }
-
-    private static void LinkMat(int r, string? name)
-    {
-        UnlinkMat(r);
-        if (string.IsNullOrEmpty(name)) return;
-        RecipeIndexState idx = _idx;
-        int head = idx.MatHead.TryGetValue(name, out int h) ? h : -1;
-        idx.MatKey[r] = name;
-        idx.MatPrev[r] = -1;
-        idx.MatNext[r] = head;
-        if (head >= 0) idx.MatPrev[head] = r;
-        idx.MatHead[name] = r;
-    }
+    private static readonly LandedState _landed = new();
 
     /// <summary>Recipes whose class/flags/blend moved in the last <see cref="Reclassify"/> call.</summary>
-    internal static ReadOnlySpan<int> LastMovedRecipes => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_idx.Moved);
+    internal static ReadOnlySpan<int> LastMovedRecipes => _moved.Slice(0, _head->MovedNamed);
 
     /// <summary>True when the last <see cref="Reclassify"/> affected too many recipes to pass individually.</summary>
-    internal static bool LastMovedFull => _idx.MovedFull;
-    private static readonly Vector4[] _amb = new Vector4[Max], _dif = new Vector4[Max];
-    private static readonly float[] _cos = new float[Max], _sin = new float[Max];
-    private static readonly Vector3[] _centre = new Vector3[Max];
-    private static readonly float[] _radius = new float[Max];
-    private static readonly Box[] _box = new Box[Max];
-    private static readonly int[] _range = new int[Max];
-    /// <summary>The recipe's material DECLARES water (<see cref="DeclaredWater"/>) -- the model-side half of
-    /// the engine's water test, kept per recipe because <see cref="Reclassify"/> re-asks the class of every
-    /// recipe every frame and resolving a <c>.mtr</c> there would be a dictionary lookup per recipe per
-    /// frame.</summary>
-    private static readonly bool[] _declWater = new bool[Max];
-    /// <summary>The material's <c>NWN_ALPHA_MODE 2</c> -- draw this part through alpha-to-coverage
-    /// (<see cref="RecipeFlag.Coverage"/>) instead of blending it. Kept per recipe for <see cref="Reclassify"/>.</summary>
-    private static readonly bool[] _coverage = new bool[Max];
-    /// <summary>The material declares <c>transparency</c> and its own fragment stage sets the fragment's alpha after
-    /// its lighting call (<see cref="StageBlends"/>): the engine blends that alpha, so the part is blended.</summary>
-    private static readonly bool[] _stageBlend = new bool[Max];
-    /// <summary>The material's content-program key (<see cref="GuiContent.Key"/>; 0 = none), which a GUI part draws
-    /// through. Re-read with the other late material terms.</summary>
-    private static readonly int[] _content = new int[Max];
+    internal static bool LastMovedFull => _head->MovedMore != 0;
 
     /// <summary>Recipes in use: the slots ever handed out, less the retired ones waiting or free.</summary>
-    internal static int Count => cxrs_recipe_slots_count(_own.Slots);
+    internal static int Count => _head->Count;
 
     /// <summary>Recipes the table holds at once: <see cref="Max"/>, or a self-check's smaller
     /// <see cref="CapOverride"/>.</summary>
-    internal static int Cap => cxrs_recipe_slots_cap(_own.Slots);
+    internal static int Cap => _head->Cap;
     /// <summary>A smaller table for the self-checks ONLY, so an example can fill it off-device.</summary>
     internal static int? CapOverride
     {
@@ -425,12 +219,21 @@ internal static unsafe partial class DrawRecipe
         set
         {
             _own.CapOverride = value;
-            cxrs_recipe_slots_set_cap(_own.Slots, value ?? 0);
+            cxrs_recipes_cap(_table, value ?? 0);
         }
     }
 
-    /// <summary>A slot for a new recipe: a retired one past its quarantine, else a fresh one; -1 when full.</summary>
-    private static int Take() => cxrs_recipe_slots_take(_own.Slots);
+    /// <summary>A slot for a new recipe: a retired one past its quarantine, else a fresh one; -1 when full. A node of
+    /// <paramref name="model"/> is answered with it from now on, unless it is <paramref name="dynamic"/>.</summary>
+    private static int Take(ModelDef? model, int nodeKey, MeshDef? mesh, string? over, bool dynamic)
+    {
+        int r;
+        fixed (char* text = over)
+            r = cxrs_recipes_take(_table, model == null ? 0 : _own.Models.Of(model), nodeKey, text, over?.Length ?? -1, dynamic ? 1 : 0);
+        if (r >= 0) _refs[r] = new Refs { Model = model, Mesh = mesh, Override = over ?? "" };
+        else if (model != null) ForgetGone(model);
+        return r;
+    }
 
     /// <summary>Point part <paramref name="p"/> at recipe <paramref name="r"/> (-1 = none). The one writer of
     /// <see cref="SceneDb.PartRecipe"/>: it keeps the per-slot user count the retire paths read.</summary>
@@ -439,53 +242,61 @@ internal static unsafe partial class DrawRecipe
         int was = SceneDb.PartRecipe[p];
         if (was == r) return;
         SceneDb.PartRecipe[p] = r;
-        int retired = cxrs_recipe_slots_assign(_own.Slots, was, r);
-        if (retired >= 0) ReleaseSlotResources(retired);
+        int retired = cxrs_recipes_assign(_table, was, r);
+        if (retired >= 0) LetGo(retired);
     }
 
-    /// <summary>Hand slot <paramref name="r"/> back: its range and texture references go, and it enters the
-    /// quarantine. Refused, and counted, for a slot that is not held.</summary>
-    private static void Retire(int r)
+    /// <summary>The last part has left recipe <paramref name="r"/>, whose model went before.</summary>
+    private static void LetGo(int r)
     {
-        if (cxrs_recipe_slots_request_retire(_own.Slots, r) == RetireNow)
-            ReleaseSlotResources(r);
+        Gone gone;
+        if (cxrs_recipes_let_go(_table, r, &gone) != 0) GiveBackLast(r, gone);
     }
 
-    /// <summary>Release C# resources owned by a slot that just transitioned to retiring.</summary>
-    private static void ReleaseSlotResources(int r)
+    /// <summary><see cref="GiveBack"/> for a recipe that may outlive its model's place in the cache.</summary>
+    private static void GiveBackLast(int r, in Gone gone)
     {
-        if (_range[r] >= 0) MeshArena.Release(_range[r]);
-        _range[r] = -1;
-        ReleaseMaterial(r);
-        _own.Dynamic[r] = false;
-        _own.MtrOverridden[r] = false;
-        _own.MtrOverrideName[r] = "";
-        _model[r] = null; _mesh[r] = null;
+        ModelDef? model = _refs[r].Model;
+        GiveBack(r, gone);
+        if (model != null) ForgetGone(model);
     }
 
-    /// <summary>Give back what recipe <paramref name="r"/>'s material holds: its content row, any object rows under
-    /// it (even if the material row itself spilled), and its texture references.</summary>
+    /// <summary>A model the cache let go of already is not told of again by <see cref="Forget"/>: a recipe made of it since numbered
+    /// it anew, and with the last such recipe its number goes, which would keep it in memory.</summary>
+    private static void ForgetGone(ModelDef model)
+    {
+        if (ModelCache.Holds(model)) return;
+        uint number = _own.Models.Find(model);
+        if (number != 0 && cxrs_recipes_of_model(_table, number, 0) < 0) _own.Models.Forget(model);
+    }
+
+    /// <summary>Recipe <paramref name="r"/> went, and with it what it held: its range, its content row with any object rows over
+    /// it (even if the material row itself spilled), and its textures.</summary>
+    private static void GiveBack(int r, in Gone gone)
+    {
+        if (gone.Range >= 0) MeshArena.Release(gone.Range);
+        GiveMaterialBack(r, gone);
+        _refs[r] = default;
+    }
+
+    private static void GiveMaterialBack(int r, in Gone gone)
+    {
+        ContentTable.Free(gone.Row, r);
+        _refs[r].Mtr = null;
+        foreach (TexId id in gone.Textures) TexRegistry.Release(id);
+        Array.Clear(_tex, r * TexSlots, TexSlots);
+    }
+
+    /// <summary>Give back what recipe <paramref name="r"/>'s material holds, ahead of filling it with another.</summary>
     private static void ReleaseMaterial(int r)
     {
-        ContentTable.Free(_own.ContentRow[r], r);
-        _own.ContentRow[r] = -1;
-        _own.Mtr[r] = null;
-        _own.FaceTerms[r] = 0;
-        UnlinkDiffuse(r);
-        UnlinkMat(r);
-        ForgetRefused(r);
-        for (int s = 0; s < TexSlots; s++)
-        {
-            int o = r * TexSlots + s;
-            TexRegistry.Release(new TexId(_texId[o]));
-            _texId[o] = 0; _tex[o] = "";
-            if (_texWait[o] != 0) RemoveTexWait(o);
-        }
+        Gone gone;
+        if (cxrs_recipes_strip(_table, r, &gone) != 0) GiveMaterialBack(r, gone);
     }
 
     /// <summary>The material override name held by recipe <paramref name="recipe"/> when overridden, else empty.</summary>
     internal static string OverrideNameOf(int recipe)
-        => (uint)recipe < Max && _own.MtrOverridden[recipe] ? _own.MtrOverrideName[recipe] : "";
+        => (_said.Or0(recipe) & Said.Overridden) != 0 ? _refs[recipe].Override ?? "" : "";
 
     /// <summary>A server's override changed the materials in <paramref name="names"/>: every held recipe drawing one
     /// of them works its material terms and texture slots out again, in place, so the parts on it keep their recipe.
@@ -496,26 +307,24 @@ internal static unsafe partial class DrawRecipe
         bool reclassified = false;
         for (int r = 0; r < high; r++)
         {
-            MeshDef? mesh = _mesh[r];
-            ModelDef? model = _model[r];
+            MeshDef? mesh = _refs[r].Mesh;
+            ModelDef? model = _refs[r].Model;
             if (!Held(r) || mesh == null || model == null || (uint)_node[r] >= (uint)model.Nodes.Length) continue;
-            bool overridden = _own.MtrOverridden[r];
-            string name = overridden ? _own.MtrOverrideName[r] : MtrDef.NameOf(mesh);
+            bool overridden = (_said[r] & Said.Overridden) != 0;
+            string name = overridden ? OverrideNameOf(r) : MtrDef.NameOf(mesh);
             if (name.Length == 0 || !names.Contains(name)) continue;
-            // a dynamic dangly recipe draws solved vertices and carries no palette, whatever the node's rig says
-            RecipeFlag skinned = _flags[r] & RecipeFlag.Skinned;
             byte wasCls = _cls[r], wasDst = _dst[r];
             int wasFeat = _feat[r];
             RecipeFlag wasFlags = _flags[r];
             ReleaseMaterial(r);
-            FillMaterial(r, model.Nodes[_node[r]], mesh, overridden, overridden ? MtrDef.Resolve(name) : null);
-            _flags[r] = (_flags[r] & ~RecipeFlag.Skinned) | skinned;
+            // a dynamic dangly recipe draws solved vertices and carries no palette, whatever the node's rig says
+            FillMaterial(r, model.Nodes[_node[r]], mesh, overridden, overridden ? MtrDef.Resolve(name) : null, wasFlags & RecipeFlag.Skinned);
             TexRegistry.WatchMask(Tex(r, 0));
             if (_cls[r] != wasCls || _flags[r] != wasFlags || _dst[r] != wasDst || _feat[r] != wasFeat)
             {
-                if (_cls[r] != wasCls) _own.Counts.Reclassified++;
+                if (_cls[r] != wasCls) _head->Reclassified++;
                 if (ShaderFeatures.IsContent(_feat[r]) || ShaderFeatures.IsContent(wasFeat))
-                    System.Threading.Interlocked.Increment(ref _own.ContentSerial);
+                    System.Threading.Interlocked.Increment(ref _head->ContentSerial);
                 reclassified = true;
             }
             n++;
@@ -529,45 +338,30 @@ internal static unsafe partial class DrawRecipe
     /// <see cref="ReleaseForCheck"/> hands it back.</summary>
     internal static int FlagsForCheck(RecipeFlag flags)
     {
-        int r = Take();
-        if (r < 0) return -1;
-        // Take() leaves the columns as the last tenant left them, and a fresh slot's _range reads 0 --
-        // a real range index, which Retire would hand back out from under its owner.
-        _range[r] = -1;
-        _own.Dynamic[r] = false;
-        _own.MtrOverridden[r] = false;
-        _own.MtrOverrideName[r] = "";
-        _flags[r] = flags;
+        int r = Take(null, 0, null, null, dynamic: false);
+        if (r >= 0) cxrs_recipes_put_for_check(_table, r, flags, 0, 0);
         return r;
     }
 
-    /// <summary>A recipe's four feature lanes, by what a content pair's record reads of them.</summary>
-    private struct FeatRow { public float Feat, Y, Row, W; }
-
     /// <summary>Off-device: recipe <paramref name="r"/> reads as a content pair's, on material row <paramref name="row"/>.</summary>
-    internal static void ContentForCheck(int r, int feat, int row)
-    {
-        ref FeatRow f = ref MemoryMarshal.Cast<float, FeatRow>(_featF.AsSpan())[r];
-        f.Feat = feat;
-        f.Row = row;
-    }
+    internal static void ContentForCheck(int r, int feat, int row) => cxrs_recipes_put_for_check(_table, r, _flags[r], feat, row);
 
     /// <summary>Off-device: recipe <paramref name="r"/> draws arena range <paramref name="range"/> WITHOUT holding a
     /// reference on it; set it back to -1 before <see cref="ReleaseForCheck"/>, which would release it.</summary>
-    internal static void RangeForCheck(int r, int range) => _range[r] = range;
+    internal static void RangeForCheck(int r, int range) => cxrs_recipes_range(_table, r, range, 0);
 
     /// <summary>Give back a slot <see cref="FlagsForCheck"/> handed out.</summary>
     internal static void ReleaseForCheck(int r)
     {
         if (r < 0) return;
-        _flags[r] = 0;
-        Retire(r);
+        Gone gone;
+        if (cxrs_recipes_retire(_table, r, &gone) == Went.Now) GiveBack(r, gone);
     }
 
     /// <summary>A retire refused because the slot was not held: it would have reached the free list twice.</summary>
-    internal static int DoubleRetire => cxrs_recipe_slots_double_retire(_own.Slots);
+    internal static int DoubleRetire => _head->DoubleRetire;
     /// <summary>Recipes whose model was evicted while a part still named them: kept until that part lets go.</summary>
-    internal static int RetiredInUse => cxrs_recipe_slots_retired_in_use(_own.Slots);
+    internal static int RetiredInUse => _head->RetiredInUse;
 
     /// <summary>How many recipes actually have a resolved diffuse, and how many are drawing the white stand-in.
     /// "Most surfaces are untextured" is a question about these two numbers and nothing else.</summary>
@@ -576,16 +370,16 @@ internal static unsafe partial class DrawRecipe
         int named = 0, resolved = 0, standIn = 0, high = High;
         for (int r = 0; r < high; r++)
         {
-            if (_mesh[r] == null) continue;
+            if (_refs[r].Mesh == null) continue;
             int o = r * TexSlots;
             if (string.IsNullOrEmpty(_tex[o])) continue;
             named++;
-            if (TexRegistry.Handle(new TexId(_texId[o])) != 0) resolved++; else standIn++;
+            if (TexRegistry.Handle(_texId[o]) != 0) resolved++; else standIn++;
         }
         return (named, resolved, standIn);
     }
     /// <summary>Recipes refused for want of a table slot. Loud, counted, never a quiet hole.</summary>
-    internal static int Spilled => cxrs_recipe_slots_spilled(_own.Slots);
+    internal static int Spilled => _head->Spilled;
     /// <summary>Nodes not drawn because a later coincident twin covers them (<see cref="TwinShadowed"/>).</summary>
     internal static int TwinRefused => _own.Counts.TwinRefused;
     /// <summary>Record a static node dropped during merge planning because a later opaque sibling covers it.</summary>
@@ -643,35 +437,34 @@ internal static unsafe partial class DrawRecipe
         return true;
     }
 
-    internal static MeshDef? Mesh(int r) => _mesh[r];
-    internal static ModelDef? Model(int r) => _model[r];
+    internal static MeshDef? Mesh(int r) => _refs[r].Mesh;
+    internal static ModelDef? Model(int r) => _refs[r].Model;
     internal static int Cls(int r) => _cls[r];
     /// <summary>Is recipe <paramref name="r"/> water by its content: a declared water mesh or a bumpy-shiny diffuse,
     /// whether or not <c>g_nEnableBumpyWater</c> has the renderer draw it as water?</summary>
-    internal static bool WaterContent(int r) => _declWater[r] || TexRegistry.BumpyShiny(Tex(r, 0));
+    internal static bool WaterContent(int r) => (_said[r] & Said.Water) != 0 || TexRegistry.BumpyShiny(Tex(r, 0));
     /// <summary>The diffuse's alpha blends (<see cref="TexRegistry.Graded"/>): a soft edge, not a punch-through.</summary>
-    internal static bool Graded(int r) => TexRegistry.Graded(new TexId(_texId[r * TexSlots]));
+    internal static bool Graded(int r) => TexRegistry.Graded(Tex(r, 0));
     /// <summary>The diffuse's coverage is measured, so <see cref="Cls"/> is no longer the conservative guess.</summary>
-    internal static bool Measured(int r) => TexRegistry.Coverage(new TexId(_texId[r * TexSlots])) != TexCoverage.Unknown;
+    internal static bool Measured(int r) => TexRegistry.Coverage(Tex(r, 0)) != TexCoverage.Unknown;
     internal static RecipeFlag Flags(int r) => _flags[r];
     internal static int Src(int r) => _src[r];
     internal static int Dst(int r) => _dst[r];
-    internal static int Prim(int r) => _prim[r];
     internal static int Feat(int r) => _feat[r];
     /// <summary>Slots ever handed out: the bound of a walk over the whole table, free and retired ones included
     /// (each reads as its last tenant until a new one fills it).</summary>
-    internal static int High => cxrs_recipe_slots_high(_own.Slots);
+    internal static int High => _head->High;
     /// <summary>Bumped whenever a <c>.mtr</c> resource lands in the cache, so readers keyed on material overrides can skip walking.</summary>
     internal static int MtrSerial => System.Threading.Volatile.Read(ref _own.MtrSerial);
     /// <summary>Bumped whenever a CONTENT recipe is interned or reclassified, so a reader keyed on the content
     /// set walks the table only when its answer can have moved.</summary>
-    internal static int ContentSerial => System.Threading.Volatile.Read(ref _own.ContentSerial);
+    internal static int ContentSerial => System.Threading.Volatile.Read(ref _head->ContentSerial);
     internal static int Content(int r) => _content[r];
     internal static int Slots(int r) => _slots[r];
     internal static Vector4 Ambient(int r) => _amb[r];
     internal static Vector4 Diffuse(int r) => _dif[r];
-    internal static float Cos(int r) => _cos[r];
-    internal static float Sin(int r) => _sin[r];
+    /// <summary>The turn of a recipe's own over its part's: none, as every mesh is in its model's space.</summary>
+    internal const float Cos = 1f, Sin = 0f;
     internal static Vector3 Centre(int r) => _centre[r];
     internal static float Radius(int r) => _radius[r];
     /// <summary>The mesh-arena range this recipe draws from, -1 when the arena could not hold it.</summary>
@@ -682,11 +475,11 @@ internal static unsafe partial class DrawRecipe
     internal static float FeatF(int r, int k) => _featF[r * 4 + k];
     /// <summary>The resident bindless handle for one texture slot, or 0 -- which the draw submits the white
     /// stand-in for: an explicit, counted state, never a hole.</summary>
-    internal static ulong TexHandle(int r, int s) => TexRegistry.Handle(new TexId(_texId[r * TexSlots + s]));
+    internal static ulong TexHandle(int r, int s) => TexRegistry.Handle(Tex(r, s));
     /// <summary>The registry slot one texture slot names, so a record feed can register the part it is
     /// writing as a dependent (<c>TexRegistry.AddDependent</c>) and be TOLD when the texture lands
     /// instead of re-resolving it every frame.</summary>
-    internal static TexId Tex(int r, int s) => new(_texId[r * TexSlots + s]);
+    internal static TexId Tex(int r, int s) => _texId[r * TexSlots + s];
     internal static string TexName(int r, int s) => _tex[r * TexSlots + s] ?? "";
 
     /// <summary>The recipe for node <paramref name="node"/> of <paramref name="model"/>, building it on first
@@ -696,8 +489,9 @@ internal static unsafe partial class DrawRecipe
     internal static int Intern(ModelDef model, int node, bool plan = true)
     {
         if ((uint)node >= (uint)model.Nodes.Length) return -1;
-        if (_byNode.TryGetValue((model, plan ? ~node : node), out int r)) return r;
-        return InternCore(model, node, plan, mtrOverride: false, overrideMtr: null);
+        uint number = _own.Models.Find(model);
+        int r = number == 0 ? -1 : cxrs_recipes_find(_table, number, plan ? ~node : node, null, -1);
+        return r >= 0 ? r : InternCore(model, node, plan, mtrOverride: false, overrideMtr: null);
     }
 
     /// <summary>The recipe for node <paramref name="node"/> of <paramref name="model"/> under a runtime material
@@ -707,10 +501,17 @@ internal static unsafe partial class DrawRecipe
     internal static int InternOverride(ModelDef model, int node, MtrDef? mtr, bool plan = true)
     {
         if ((uint)node >= (uint)model.Nodes.Length) return -1;
-        int nodeKey = plan ? ~node : node;
-        string mtrKey = mtr?.Name ?? "";
-        if (_own.ByNodeMtr.TryGetValue(new NodeMtrKey(model, nodeKey, mtrKey), out int r)) return r;
-        return InternCore(model, node, plan, mtrOverride: true, overrideMtr: mtr);
+        uint number = _own.Models.Find(model);
+        int r = -1;
+        if (number != 0)
+        {
+            string name = mtr?.Name ?? "";
+            int nodeKey = plan ? ~node : node;
+            r = cxrs_recipes_find_overridden(_table, number, nodeKey);
+            if (r >= 0 && !string.Equals(_refs[r].Override, name, StringComparison.OrdinalIgnoreCase))
+                fixed (char* text = name) r = cxrs_recipes_find(_table, number, nodeKey, text, name.Length);
+        }
+        return r >= 0 ? r : InternCore(model, node, plan, mtrOverride: true, overrideMtr: mtr);
     }
 
     private static int InternCore(ModelDef model, int node, bool plan, bool mtrOverride, MtrDef? overrideMtr)
@@ -732,16 +533,8 @@ internal static unsafe partial class DrawRecipe
         // Merge-plan bucket heads already excluded shadowed members in TileBuild.BuildPlan; re-testing raw
         // siblings on a bucket head drops the merged bucket (including its surviving twin and unrelated members).
         if (planned == null && TwinShadowed(model, node)) { _own.Counts.TwinRefused++; return -1; }
-        int r = Take();
+        int r = Take(model, plan ? ~node : node, mesh, mtrOverride ? overrideMtr?.Name ?? "" : null, dynamic: false);
         if (r < 0) return -1;
-        int nodeKey = plan ? ~node : node;
-        string mtrKey = mtrOverride ? (overrideMtr?.Name ?? "") : "";
-        if (mtrOverride) _own.ByNodeMtr[new NodeMtrKey(model, nodeKey, mtrKey)] = r;
-        else _byNode[(model, nodeKey)] = r;
-        _own.Dynamic[r] = false;
-        _own.MtrOverridden[r] = mtrOverride;
-        _own.MtrOverrideName[r] = mtrKey;
-        _model[r] = model; _node[r] = node; _mesh[r] = mesh;
         Fill(r, nd, mesh, mtrOverride, overrideMtr);
         return r;
     }
@@ -755,90 +548,52 @@ internal static unsafe partial class DrawRecipe
     /// frame rather than on the next area change. Allocation-free.</summary>
     internal static int Pump()
     {
-        cxrs_recipe_slots_pump_quarantine(_own.Slots);
+        cxrs_recipes_pump(_table);
         MakeRoom();
         AskRefusedAgain();
         int landed = 0;
         // R1-7: the ranges that were NOT resident, drained only when the arena has actually reclaimed space
         // since the last unsuccessful sweep, and paced per frame so recovery never hitches.
-        int waitLen = cxrs_recipe_slots_range_wait_len(_own.Slots);
+        int waitLen = _head->RangeWaits;
         int reclaimEpoch = MeshArena.ReclaimEpoch;
         if (waitLen > 0 && reclaimEpoch != _own.RangeWaitEpoch)
         {
             if (_own.RangeWaitBuf.Length < waitLen) _own.RangeWaitBuf = new uint[Math.Max(waitLen, 64)];
             int drained;
             fixed (uint* dst = _own.RangeWaitBuf)
-                drained = cxrs_recipe_slots_drain_range_wait(_own.Slots, dst, _own.RangeWaitBuf.Length);
+                drained = cxrs_recipes_range_waits(_table, dst, _own.RangeWaitBuf.Length);
             int tried = 0, stillWaiting = 0;
             bool capped = false;
             for (int k = 0; k < drained; k++)
             {
                 int r = (int)_own.RangeWaitBuf[k];
-                if (_mesh[r] == null) continue;
-                if (_range[r] < 0)
+                if (_refs[r].Mesh is not { } mesh) continue;
+                int range = _range[r];
+                if (range < 0)
                 {
                     if (tried >= RangeRetryPerFrame)
                     {
                         capped = true;
                         stillWaiting++;
-                        cxrs_recipe_slots_enqueue_range_wait(_own.Slots, r);
+                        cxrs_recipes_range(_table, r, -1, 1);
                         continue;
                     }
                     tried++;
-                    ModelDef? m = _model[r];
+                    ModelDef? m = _refs[r].Model;
                     int node = _node[r];
-                    SkinDef? skin = m != null && (uint)node < (uint)m.Nodes.Length && ReferenceEquals(_mesh[r], m.Nodes[node].Mesh)
+                    SkinDef? skin = m != null && (uint)node < (uint)m.Nodes.Length && ReferenceEquals(mesh, m.Nodes[node].Mesh)
                                   ? m.Nodes[node].Skin ?? m.Nodes[node].Rig?.Skin : null;
-                    _range[r] = MeshArena.Acquire(_mesh[r]!, skin);
+                    range = MeshArena.Acquire(mesh, skin);
+                    cxrs_recipes_range(_table, r, range, 1);
                 }
-                if (_range[r] >= 0) { landed++; continue; }
-                stillWaiting++;
-                cxrs_recipe_slots_enqueue_range_wait(_own.Slots, r);
+                if (range >= 0) landed++;
+                else stillWaiting++;
             }
             // Latch this reclaim epoch only after every waiting entry has been attempted on it without room.
             if (!capped && stillWaiting > 0) _own.RangeWaitEpoch = reclaimEpoch;
             else if (stillWaiting == 0) _own.RangeWaitEpoch = -1;
         }
-        if (_texPending == 0) return landed;
-        // Walk only the compact pending wait list instead of scanning High * TexSlots every frame.
-        List<int> list = _idx.TexWaitList;
-        for (int k = list.Count - 1; k >= 0; k--)
-        {
-            int o = list[k];
-            TexState st = TexRegistry.StateOf(new TexId(_texId[o]));
-            if (st == TexState.Loading) continue;
-            RemoveTexWait(o);
-            landed++;
-        }
-        return landed;
-    }
-
-    /// <summary>This recipe's class from its content and its diffuse's measured coverage. Split out because it
-    /// is re-asked: the first ask happens while the texture is still loading. Water is read here rather than taken
-    /// from the caller because half of the term is the DIFFUSE's (<see cref="TexRegistry.BumpyShiny"/>), unknown
-    /// until the texture lands -- the same deferral the coverage has, settled by the same <see cref="Reclassify"/>.</summary>
-    private static AlloyClass ClassOf(int r, bool additive, bool declared)
-    {
-        var diffuse = new TexId(_texId[r * TexSlots]);
-        TexCoverage cov = TexRegistry.Coverage(diffuse);
-        bool opaque = cov == TexCoverage.Opaque;
-        bool water = _declWater[r] || (PartTable.BumpyWaterOn && TexRegistry.BumpyShiny(diffuse));
-        // ADR-0065: a soft-alpha diffuse blends, as CAurTexture::HasAlpha @0x484630 (alpha mean below 1) has
-        // Material::GetIsOpaque @0x4c6190 answer. An env map's alpha is REFLECTIVITY (w_metal_tex.txi:
-        // envmaptexture TTR01__ref01), and GetIsOpaque answers opaque for an env-mapped material without asking
-        // the texture -- reading it as coverage once made every equipped weapon translucent. The instance's own
-        // env map is the slot's half: AlloyRenderer.DbClsOf. A .txi blending punchthrough draws unblended: a cutout,
-        // and that holds for the alpha a content stage writes too (a hair card under `transparency 1`).
-        bool soft = TexRegistry.Graded(diffuse) && !TexRegistry.EnvMapped(diffuse);
-        // CX-189: NWN_ALPHA_MODE 2 is the author saying "coverage, not blending" -- a declared transparency
-        // on the same material is the vanilla fallback for clients without it, so it does not make this
-        // blended. CX-224: nor does the measured diffuse make it opaque -- the classifier's own coverage term.
-        // A content pair that makes its own coverage needs no class of its own: its program runs its discard in
-        // whatever class the material lands in, and its depth twin makes the same one in the prepass.
-        return AlloyClasses.Of(water: water, additive: additive, opaque: opaque,
-                               declaredTransparent: declared,
-                               alphaBelowOne: soft, coverage: _coverage[r], stageBlends: _stageBlend[r],
-                               punchthrough: TexRegistry.TxiPunchthrough(diffuse));
+        return _head->TexWaits == 0 ? landed : landed + cxrs_recipes_textures_landed(_table);
     }
 
     /// <summary>Does this material blend an alpha its own stage writes? The <c>.mtr</c> declares <c>transparency</c>,
@@ -880,9 +635,8 @@ internal static unsafe partial class DrawRecipe
         if (!covMoved && !waterMoved && !material) return 0;
         _classSerial = serial; _classWater = PartTable.BumpyWaterOn;
         _own.MtrSeen = landed;
-        RecipeIndexState idx = _idx;
-        idx.Moved.Clear();
-        idx.MovedFull = false;
+        LandedState idx = _landed;
+        cxrs_recipes_moved_none(_table);
         bool hasCov = TexRegistry.TakeCovChanged(idx.CovSlots, out bool covFull);
         bool mtrFull = false;
         idx.MtrDrain.Clear();
@@ -904,72 +658,63 @@ internal static unsafe partial class DrawRecipe
         int moved = 0;
         if (!fullWalk)
         {
-            for (int c = 0; c < idx.CovSlots.Count; c++)
-            {
-                int texSlot = idx.CovSlots[c];
-                if ((uint)texSlot >= (uint)TexRegistry.MaxSlots) continue;
-                for (int r = idx.DiffHead[texSlot]; r >= 0; r = idx.DiffNext[r])
-                    if (ReclassifyOne(r, material: false))
-                    {
-                        if (idx.Moved.Count < 256) idx.Moved.Add(r);
-                        else idx.MovedFull = true;
-                        moved++;
-                    }
-            }
-            for (int m = 0; m < idx.MtrDrain.Count; m++)
-            {
-                if (!idx.MatHead.TryGetValue(idx.MtrDrain[m], out int head)) continue;
-                for (int r = head; r >= 0; r = idx.MatNext[r])
-                    if (ReclassifyOne(r, material: true))
-                    {
-                        if (idx.Moved.Count < 256) idx.Moved.Add(r);
-                        else idx.MovedFull = true;
-                        moved++;
-                    }
-            }
+            if (idx.CovSlots.Count != 0)
+                fixed (int* slots = CollectionsMarshal.AsSpan(idx.CovSlots))
+                    moved = cxrs_recipes_landed(_table, slots, idx.CovSlots.Count, _classWater ? 1 : 0);
+            foreach (string name in idx.MtrDrain)
+                foreach (int r in Under(name))
+                    if (LookAgain(r, material: true)) moved++;
+            BuildWanted();
             return moved;
         }
         int high = High;
         for (int r = 0; r < high; r++)
-        {
-            if (!ReclassifyOne(r, material)) continue;
-            if (idx.Moved.Count < 256) idx.Moved.Add(r);
-            else idx.MovedFull = true;
-            moved++;
-        }
+            if (LookAgain(r, material)) moved++;
+        BuildWanted();
         return moved;
     }
 
-    private static bool ReclassifyOne(int r, bool material)
+    /// <summary>The recipes drawn under material <paramref name="name"/>.</summary>
+    private static ReadOnlySpan<int> Under(string name)
     {
-        MeshDef? mesh = _mesh[r];
-        if (mesh == null) return false;
-        // A .mtr the resource layer read only after this recipe was interned carries the two terms
-        // Fill took from the material and nothing else re-asks -- so a mode-2 material discovered late
-        // would never reach the coverage layer, and a late sample_framebuffer never the water pass.
-        if (material)
+        while (true)
         {
-            MtrDef? late = _own.MtrOverridden[r]
-                ? MtrDef.Resolve(_own.MtrOverrideName[r])
-                : MtrDef.Of(mesh);
-            _coverage[r] = late is { AlphaMode: 2 };
-            _stageBlend[r] = StageBlends(late, _feat[r]);
-            _own.FaceTerms[r] = FacesOf(late);
-            _content[r] = GuiContent.Key(late);
-            _declWater[r] = DeclaredWater(mesh, late, _feat[r]);
-            if (late is { SampleFramebuffer: AlloyCensus.SampleFbWater, FluidSurface: false } && ShaderFeatures.IsContent(_feat[r]))
-                ContentPrograms.WantWater(_feat[r]);
+            int n;
+            fixed (char* text = name) fixed (int* to = _landed.Under)
+                n = cxrs_recipes_under(_table, text, name.Length, to, _landed.Under.Length);
+            if (n <= _landed.Under.Length) return _landed.Under.AsSpan(0, n);
+            _landed.Under = new int[2 * n];
         }
-        bool additive = _idx.HintAdditive[r];
-        byte wasCls = _cls[r], wasDst = _dst[r];
-        RecipeFlag wasFlags = _flags[r];
-        TxiWords(r, additive, mesh.TransparencyHint > 0);
-        if (TexRegistry.BumpyShiny(new TexId(_texId[r * TexSlots]))) _flags[r] |= RecipeFlag.RotateTexture;
-        if (_cls[r] == wasCls && _flags[r] == wasFlags && _dst[r] == wasDst) return false;
-        if (_cls[r] != wasCls) _own.Counts.Reclassified++;
-        // ...and a content recipe whose state moved names pipeline keys the prewarm has not seen
-        if (ShaderFeatures.IsContent(_feat[r])) System.Threading.Interlocked.Increment(ref _own.ContentSerial);
-        return true;
+    }
+
+    /// <summary>Asks recipe <paramref name="r"/>'s class, blend and flags again: is any of them another? With
+    /// <paramref name="material"/> also the terms its <c>.mtr</c> states, which nothing else asks once it was filled -- a mode-2
+    /// material read late would never reach the coverage layer, and a late sample_framebuffer never the water pass.</summary>
+    private static bool LookAgain(int r, bool material, bool noted = true)
+    {
+        if (_refs[r].Mesh is not { } mesh) return false;
+        if (!material) return cxrs_recipes_look(_table, r, null, PartTable.BumpyWaterOn ? 1 : 0, noted ? 1 : 0) != 0;
+        MtrDef? late = (_said[r] & Said.Overridden) != 0 ? MtrDef.Resolve(OverrideNameOf(r)) : MtrDef.Of(mesh);
+        int feat = _feat[r];
+        var terms = new Late { Content = GuiContent.Key(late), Said = SaidBy(mesh, late, feat), Faces = FacesOf(late) };
+        if (late is { SampleFramebuffer: AlloyCensus.SampleFbWater, FluidSurface: false } && ShaderFeatures.IsContent(feat))
+            ContentPrograms.WantWater(feat);
+        return cxrs_recipes_look(_table, r, &terms, PartTable.BumpyWaterOn ? 1 : 0, noted ? 1 : 0) != 0;
+    }
+
+    /// <summary>What the material alone says that the class is worked out from.</summary>
+    private static Said SaidBy(MeshDef mesh, MtrDef? mtr, int feat)
+        => (DeclaredWater(mesh, mtr, feat) ? Said.Water : 0) | (mtr is { AlphaMode: 2 } ? Said.Coverage : 0) | (StageBlends(mtr, feat) ? Said.StageBlends : 0);
+
+    /// <summary>Has the content pairs built that a class worked out since the last call draws blended or under alpha to coverage.</summary>
+    private static void BuildWanted()
+    {
+        while (_head->Wants != 0)
+        {
+            int feat, how = cxrs_recipes_want(_table, &feat);
+            if ((how & 1) != 0) ContentPrograms.WantBlended(feat);
+            if ((how & 2) != 0) ContentPrograms.WantCoverage(feat);
+        }
     }
 
     /// <summary>The <c>.mtr</c> face terms: <c>twosided</c>, <c>volumetric</c>, and any <c>sample_framebuffer</c>.</summary>
@@ -980,42 +725,6 @@ internal static unsafe partial class DrawRecipe
         (mtr.TwoSided ? FaceTwoSided : 0) | (mtr.Volumetric ? FaceVolumetric : 0)
         | (mtr.SampleFramebuffer != 0 ? FaceSamplesFb : 0));
 
-    /// <summary>Does the engine draw this part's back faces (<c>Scene::AddPartsToDrawBuckets</c> @0x4751d0)? A
-    /// <c>twosided</c> material, unless it is also volumetric; a volumetric one is drawn back faces then front, but
-    /// only off the blended route, not when additive, water or <c>sample_framebuffer</c> files it first.</summary>
-    private static bool DrawsBackFaces(byte faces, bool additive, AlloyClass cls)
-        => (faces & FaceVolumetric) == 0
-            ? (faces & FaceTwoSided) != 0
-            : (faces & FaceSamplesFb) == 0 && !additive && cls != AlloyClass.Water;
-
-    /// <summary>The diffuse <c>.txi</c>'s material words over the model's own (<c>Material::ParseField</c> @0x5c5850):
-    /// <c>blending additive</c> is the (SRC_ALPHA, ONE) pair and so the additive class -- no depth write, no shadow --
-    /// and <c>decal 1</c> is the fullbright flag. Known once the diffuse's acquire offered it, so <see cref="Fill"/>
-    /// asks after its texture loop and <see cref="Reclassify"/> again for an offer that waited.</summary>
-    private static void TxiWords(int r, bool hintAdditive, bool hinted)
-    {
-        var d = new TexId(_texId[r * TexSlots]);
-        bool additive = hintAdditive || TexRegistry.TxiAdditive(d);
-        _dst[r] = additive ? BlendOne : BlendInvSrcAlpha;
-        if (hintAdditive || TexRegistry.TxiDecal(d)) _flags[r] &= ~RecipeFlag.Lit;
-        else _flags[r] |= RecipeFlag.Lit;
-        _cls[r] = (byte)ClassOf(r, additive, false);
-        if ((_flags[r] & RecipeFlag.Lit) != 0 && ShaderFeatures.IsContent(_feat[r]))
-        {
-            if (_cls[r] == (byte)AlloyClass.Blended) ContentPrograms.WantBlended(_feat[r]);
-            if (AlloyClasses.Covers(_cls[r], _coverage[r])) ContentPrograms.WantCoverage(_feat[r]);
-        }
-        if (AlloyClasses.SoftAlphaOnly((AlloyClass)_cls[r], _stageBlend[r])) _flags[r] |= RecipeFlag.SoftAlpha;
-        else _flags[r] &= ~RecipeFlag.SoftAlpha;
-        if (hinted && ClassOf(r, additive, true) == AlloyClass.Blended) _flags[r] |= RecipeFlag.HintBlended;
-        else _flags[r] &= ~RecipeFlag.HintBlended;
-        if (AlloyClasses.Covers(_cls[r], _coverage[r])) _flags[r] |= RecipeFlag.Coverage;
-        else _flags[r] &= ~RecipeFlag.Coverage;
-        // ponytail: volumetric's back-then-front is drawn as cull-off, exact under weighted OIT; alloy.oit 0 needs a front-culled draw first
-        if (DrawsBackFaces(_own.FaceTerms[r], additive, (AlloyClass)_cls[r])) _flags[r] |= RecipeFlag.TwoSided;
-        else _flags[r] &= ~RecipeFlag.TwoSided;
-    }
-
     private static int _classSerial = -1;
     private static bool _classWater;
 
@@ -1025,7 +734,7 @@ internal static unsafe partial class DrawRecipe
     /// landed so the next <see cref="Reclassify"/> visits only the matching recipes (or all recipes when untargeted).</summary>
     internal static void MaterialLanded(string? name = null)
     {
-        RecipeIndexState idx = _idx;
+        LandedState idx = _landed;
         lock (idx.MtrGate)
         {
             if (string.IsNullOrEmpty(name)) idx.MtrFull = true;
@@ -1039,7 +748,7 @@ internal static unsafe partial class DrawRecipe
     }
 
     /// <summary>Recipes whose class moved once their diffuse's coverage was known.</summary>
-    internal static int Reclassified => _own.Counts.Reclassified;
+    internal static int Reclassified => _head->Reclassified;
 
     /// <summary>The water census: how many recipes are classified water, how many have a diffuse whose
     /// <c>.txi</c> names a bumpy-shiny map, and whether the engine's own gate on that route is live. "The
@@ -1049,10 +758,10 @@ internal static unsafe partial class DrawRecipe
         int water = 0, bumpy = 0, declared = 0, high = High;
         for (int r = 0; r < high; r++)
         {
-            if (_mesh[r] == null) continue;
+            if (_refs[r].Mesh == null) continue;
             if (_cls[r] == (byte)AlloyClass.Water) water++;
-            if (TexRegistry.BumpyShiny(new TexId(_texId[r * TexSlots]))) bumpy++;
-            if (_declWater[r]) declared++;
+            if (TexRegistry.BumpyShiny(Tex(r, 0))) bumpy++;
+            if ((_said[r] & Said.Water) != 0) declared++;
         }
         return $"water {water} recipe(s) ({bumpy} bumpy-shiny diffuse, {declared} declared, "
              + $"{AlloyRenderer.DbReclassSlots} slot(s) reclassified), "
@@ -1061,58 +770,50 @@ internal static unsafe partial class DrawRecipe
 
     private static void Fill(int r, NodeDef nd, MeshDef mesh, bool mtrOverride = false, MtrDef? overrideMtr = null, int existingRange = -1)
     {
-        FillMaterial(r, nd, mesh, mtrOverride, overrideMtr);
-        _cos[r] = 1f; _sin[r] = 0f;
+        // A dangly part on a range of its own is the one drawing SOLVED vertices, which is the stock path: it
+        // has no palette, whatever its node's rig would have given the shared recipe.
+        FillMaterial(r, nd, mesh, mtrOverride, overrideMtr, existingRange >= 0 && nd.Kind == NodeKind.Dangly ? RecipeFlag.None : null);
         // A compiled mesh's bmin/bmax is the compiler's word, and community compilers get it wrong; the draw
         // culls on this box, so it is grown over the vertices the arena actually draws.
         Vector3 lo = mesh.BMin, hi = mesh.BMax, flo = lo, fhi = hi;
         foreach (Vector3 v in mesh.Positions) { lo = Vector3.Min(lo, v); hi = Vector3.Max(hi, v); }
         if (lo != flo || hi != fhi)
         {
-            if (_own.Counts.BoxGrown++ == 0) _own.Counts.BoxGrownFirst = $"{_model[r]?.Name}:{nd.Name} {flo}..{fhi} -> {lo}..{hi}";
+            if (_own.Counts.BoxGrown++ == 0) _own.Counts.BoxGrownFirst = $"{_refs[r].Model?.Name}:{nd.Name} {flo}..{fhi} -> {lo}..{hi}";
         }
-        _centre[r] = (lo + hi) * 0.5f;
-        Vector3 ex = hi - lo;
-        _radius[r] = 0.5f * ex.Length();
-        _box[r] = new Box { Min = lo, Max = hi };
-        if (existingRange >= 0)
-        {
-            _range[r] = existingRange;
-        }
-        else
+        if (existingRange < 0)
         {
             SkinDef? skin = ReferenceEquals(mesh, nd.Mesh) ? nd.Skin ?? nd.Rig?.Skin : null;
-            _range[r] = MeshArena.Acquire(mesh, skin);
-            if (_range[r] < 0) cxrs_recipe_slots_enqueue_range_wait(_own.Slots, r);
+            existingRange = MeshArena.Acquire(mesh, skin);
         }
+        PlaceAt(r, lo, hi, existingRange);
+    }
+
+    private static void PlaceAt(int r, Vector3 lo, Vector3 hi, int range)
+    {
+        var at = new Place { Centre = (lo + hi) * 0.5f, Radius = 0.5f * (hi - lo).Length(), Box = new Box { Min = lo, Max = hi } };
+        cxrs_recipes_place(_table, r, &at, range);
     }
 
     /// <summary>Every term of recipe <paramref name="r"/> that comes from its material, and the texture slots it
     /// names: what <see cref="Refresh"/> works out again when a server's override changes the material.</summary>
-    private static void FillMaterial(int r, NodeDef nd, MeshDef mesh, bool mtrOverride = false, MtrDef? overrideMtr = null)
+    private static void FillMaterial(int r, NodeDef nd, MeshDef mesh, bool mtrOverride = false, MtrDef? overrideMtr = null, RecipeFlag? skinned = null)
     {
-        _amb[r] = new Vector4(mesh.Ambient, 1f);
-        _dif[r] = new Vector4(mesh.Diffuse, 1f);
         // #126's blend pair as the engine states it: an .mdl declares none, so the default pair is the
         // engine's own (SRC_ALPHA, ONE_MINUS_SRC_ALPHA) and a renderhint is what moves it.
         bool additive = nd.ContentFlags != 0 && mesh.RenderHint.Equals("additive", StringComparison.OrdinalIgnoreCase);
-        _src[r] = BlendSrcAlpha; _dst[r] = additive ? BlendOne : BlendInvSrcAlpha;
         // Material::GetTexture @0x5c5810: the .mtr's texture wins wherever it states one.
         MtrDef? mtr = mtrOverride ? overrideMtr : MtrDef.Of(mesh);
         // any pair the material names runs translated, unless both its halves add nothing to stock
         int feat = ContentPrograms.Register(mtr);
-        _declWater[r] = DeclaredWater(mesh, mtr, feat);
         // sample_framebuffer 2 VFX shaders (refraction/volume spells) are often short-lived: queue their pair
         // build at material intern time instead of waiting for their first drawn frame. Regular water planes
         // (renderhint water / bumpyshinytexture) stay on stock water and never run custom shaders forward.
         if (mtr is { SampleFramebuffer: AlloyCensus.SampleFbWater, FluidSurface: false } && ShaderFeatures.IsContent(feat))
             ContentPrograms.WantWater(feat);
-        _coverage[r] = mtr is { AlphaMode: 2 };
-        _stageBlend[r] = StageBlends(mtr, feat);
-        _own.FaceTerms[r] = FacesOf(mtr);
         // TransparencyHint is the engine's child-order sort key and never a blend (MdlNode::ReorderChildren
         // @0x558120 is its one reader); a flat sheet still keeps it, through RecipeFlag.HintBlended.
-        bool hinted = mesh.TransparencyHint > 0;
+        Said said = SaidBy(mesh, mtr, feat) | Said.Meshed | (additive ? Said.Additive : 0) | (mesh.TransparencyHint > 0 ? Said.Hinted : 0);
         // R1-8. The engine's own test is Material::GetIsOpaque @0x5c6190, and its terms are: the SharedMaterial's
         // `transparency` keyword, an env map, a non-default destination blend, and -- last -- whether the DIFFUSE
         // actually carries alpha coverage, which it asks the texture's own vtable -- CAurTexture::HasAlpha
@@ -1125,13 +826,11 @@ internal static unsafe partial class DrawRecipe
         // convenient: a cutout is alpha-tested AND depth-writing, so a diffuse that turns out to be fully
         // opaque passes the 0.2 discard on every texel and draws identically. Guessing OPAQUE the other way
         // would punch the alpha out of every graded leaf and fringe in the game.
-        _cls[r] = (byte)ClassOf(r, additive, false);
-        RecipeFlag f = RecipeFlag.None;
         // R1-9. The engine reads the Material's blend flag (mat+0x98): set means it sends flat white
         // and the part is fullbright. `!Lightmapped` was plainly wrong -- a lightmapped tile is still SHADED
         // in vanilla (lightmap x diffuse), so that unlit every tile in the game. The model-side equivalent of
         // the blend flag is the additive renderhint, which is what the materials carrying it declare.
-        if (!additive) f |= RecipeFlag.Lit;
+        RecipeFlag f = RecipeFlag.None;
         // no env-map term: Material::HasEnvMap is per instance, asked per part by AlloyRenderer.DbEnvMapped
         if (mesh.RotateTexture) f |= RecipeFlag.RotateTexture;
         if (nd.Kind == NodeKind.Dangly) f |= RecipeFlag.Dangly;
@@ -1145,58 +844,46 @@ internal static unsafe partial class DrawRecipe
         if (mesh.TileFade != 0) f |= RecipeFlag.Fades;
         if (FacesUp(mesh)) f |= RecipeFlag.FacesUp;
         if (IsSheet(mesh)) f |= RecipeFlag.Wash;
-        _flags[r] = f;
-        _prim[r] = 0;
-        _feat[r] = feat;
-        // CX-317: the prewarm's edge -- interning runs on the feed's workers, so the bump is atomic
-        if (ShaderFeatures.IsContent(feat)) System.Threading.Interlocked.Increment(ref _own.ContentSerial);
-        // ...and the GUI pass interns the same pair of its own; its build asks the same stock verdict, so a part
-        // of this material draws Alloy's own GUI program there exactly as it draws Alloy's own lit stage here.
-        _content[r] = GuiContent.Key(mtr);
-        _own.Mtr[r] = mtr;
+        if (skinned is { } kept) f = (f & ~RecipeFlag.Skinned) | kept;
+        _refs[r].Mtr = mtr;
         MtrParams.NoteCustomPair(mtr, feat, Log);
-        Span<float> featF = _featF.AsSpan(r * 4, 4);
-        featF.Clear();
-        featF[0] = feat;
+        // The GUI pass interns the same pair of its own; its build asks the same stock verdict, so a part
+        // of this material draws Alloy's own GUI program there exactly as it draws Alloy's own lit stage here.
+        var t = new Terms
+        {
+            Ambient = new Vector4(mesh.Ambient, 1f), Diffuse = new Vector4(mesh.Diffuse, 1f), Feat = feat, Content = GuiContent.Key(mtr),
+            Row = -1, Flags = f, Said = said, Faces = FacesOf(mtr), Src = BlendSrcAlpha,
+        };
         // The stock PBR vec4s: 0 means "not declared" and the shader synthesises it. NOT the MDL's shininess:
         // the engine never turns it into a roughness, and 1 - shininess/128 read PLT armour as rough metal.
-        ref ParamRow param = ref _param[r];
-        param = default;
-        MtrParams.ResetExt(ref param.Ext);
-        MtrParams.Fold(mtr, ref param, featF);
+        MtrParams.ResetExt(ref t.Params.Ext);
+        t.FeatF.X = feat;
+        Span<float> featF = MemoryMarshal.CreateSpan(ref t.FeatF.X, 4);
+        MtrParams.Fold(mtr, ref t.Params, featF);
         // ...and its row carries its material's own uniforms and palette maps, the record its INDEX in feat.z; -1 (the
         // table full) leaves the pair reading every uniform's default, which CxContentRow makes a defined read
-        _own.ContentRow[r] = -1;
-        if (ShaderFeatures.IsContent(feat))
-        {
-            _own.ContentRow[r] = ContentTable.Alloc(r);
-            featF[2] = _own.ContentRow[r];
-        }
-        _idx.HintAdditive[r] = additive;
-        int mask = 0;
+        if (ShaderFeatures.IsContent(feat)) t.FeatF.Z = t.Row = ContentTable.Alloc(r);
         for (int s = 0; s < TexSlots; s++)
         {
             string name = SlotName(s, mtr, mesh, swapped: mtrOverride);
             int o = r * TexSlots + s;
             _tex[o] = name;
-            TexId id = string.IsNullOrEmpty(name) ? default : TexRegistry.Acquire(name, cuts: s == 0 && !additive, priority: s == 0);
-            _texId[o] = id.Value;
-            bool wait = !id.IsNull && !TexRegistry.Resident(id);
-            if (wait) AddTexWait(o);
-            else if (_texWait[o] != 0) RemoveTexWait(o);
-            if (string.IsNullOrEmpty(name)) continue;
-            mask |= MaskBitOf(s, feat);
-            if (id.IsNull) NoteRefused(r);
+            Name(ref t, s, name, cuts: s == 0 && !additive);
+            if (!string.IsNullOrEmpty(name)) t.Slots |= MaskBitOf(s, feat);
         }
-        LinkDiffuse(r, new TexId(_texId[r * TexSlots]));
-        LinkMat(r, mtrOverride ? _own.MtrOverrideName[r] : MtrDef.NameOf(mesh));
-        _slots[r] = mask;
-        // The engine's second route into the tile texture rotation, and it LATCHES: SetPartTextureRotate
-        // @0x561670 writes `mdlnode+0x2b9 = 1` on a material with a bumpy-shiny map, i.e. it turns the mesh's
-        // own `rotatetexture` on for good. Re-asked in Reclassify because the diffuse's .txi is not read
-        // until the texture lands, which is after the recipe is interned.
-        if (TexRegistry.BumpyShiny(new TexId(_texId[r * TexSlots]))) _flags[r] |= RecipeFlag.RotateTexture;
-        TxiWords(r, additive, hinted);
+        string under = mtrOverride ? OverrideNameOf(r) : MtrDef.NameOf(mesh);
+        fixed (char* text = under) cxrs_recipes_fill(_table, r, &t, text, under.Length, PartTable.BumpyWaterOn ? 1 : 0);
+        BuildWanted();
+    }
+
+    /// <summary>Asks the registry for what texture slot <paramref name="s"/> names, "" for nothing.</summary>
+    private static void Name(ref Terms t, int s, string name, bool cuts)
+    {
+        if (string.IsNullOrEmpty(name)) return;
+        TexId id = TexRegistry.Acquire(name, cuts: cuts, priority: s == 0);
+        t.Textures[s] = id;
+        if (id.IsNull) t.Refused = true;
+        else if (!TexRegistry.Resident(id)) t.Waits |= (ushort)(1 << s);
     }
 
     /// <summary>R1-15 + tex-3: retire every recipe of <paramref name="model"/>. Subscribed to
@@ -1205,36 +892,41 @@ internal static unsafe partial class DrawRecipe
     /// model cache could never actually free a model and <c>texcache_mb</c> could never evict a texture.</summary>
     internal static void Forget(ModelDef model)
     {
-        int high = High;
-        for (int r = 0; r < high; r++)
+        uint number = _own.Models.Find(model);
+        if (number == 0) return;
+        for (int r = -1; (r = cxrs_recipes_of_model(_table, number, r + 1)) >= 0;)
         {
-            if (!ReferenceEquals(_model[r], model) || cxrs_recipe_slots_is_orphan(_own.Slots, r) != 0) continue;
-            if (!_own.Dynamic[r])
-            {
-                if (_own.MtrOverridden[r])
-                {
-                    string mk = _own.MtrOverrideName[r];
-                    var k0 = new NodeMtrKey(model, _node[r], mk);
-                    if (_own.ByNodeMtr.TryGetValue(k0, out int a) && a == r) _own.ByNodeMtr.Remove(k0);
-                    var k1 = new NodeMtrKey(model, ~_node[r], mk);
-                    if (_own.ByNodeMtr.TryGetValue(k1, out int b) && b == r) _own.ByNodeMtr.Remove(k1);
-                }
-                else
-                {
-                    if (_byNode.TryGetValue((model, _node[r]), out int a) && a == r) _byNode.Remove((model, _node[r]));
-                    if (_byNode.TryGetValue((model, ~_node[r]), out int b) && b == r) _byNode.Remove((model, ~_node[r]));
-                }
-            }
-            byte res = cxrs_recipe_slots_request_retire(_own.Slots, r);
-            if (res == RetireOrphaned)
-            {
-                if (cxrs_recipe_slots_retired_in_use(_own.Slots) <= 8)
-                    Log?.Always($"DrawRecipe: model '{model.Name}' was evicted while {cxrs_recipe_slots_users(_own.Slots, r)} part(s) still draw "
-                              + $"node {_node[r]} -- the recipe is kept until they let go (a model reference was dropped too early)");
-                continue;
-            }
-            if (res == RetireNow) ReleaseSlotResources(r);
+            Gone gone;
+            Went how = cxrs_recipes_retire(_table, r, &gone);
+            if (how == Went.Now) GiveBack(r, gone);
+            else if (how == Went.Orphaned && _head->RetiredInUse <= 8)
+                Log?.Always($"DrawRecipe: model '{model.Name}' was evicted while {cxrs_recipes_users(_table, r)} part(s) still draw "
+                          + $"node {_node[r]} -- the recipe is kept until they let go (a model reference was dropped too early)");
         }
+        _own.Models.Forget(model);
+    }
+
+    /// <summary>Looks through a 64th of the recipes, the content rows, the parts and the draw seats for what names something that is
+    /// gone, or what nothing names any more, for <see cref="Audited"/>. It changes nothing, as <see cref="SceneDb.Audit"/>, which goes
+    /// with it. A seat is a part, a recipe and four floats of <paramref name="feat"/>. Answers the whole passes made so far.</summary>
+    internal static long Audit(ReadOnlySpan<int> partOf, ReadOnlySpan<int> recipeOf, ReadOnlySpan<float> feat)
+    {
+        fixed (int* parts = partOf, recipes = recipeOf) fixed (float* feats = feat)
+        {
+            var seats = new Seats { PartOf = parts, RecipeOf = recipes, Feat = feats, Count = Math.Min(Math.Min(partOf.Length, recipeOf.Length), feat.Length / 4) };
+            return cxrs_recipes_audit(_table, ContentTable.TableForAudit, &seats);
+        }
+    }
+
+    /// <summary>What the last whole pass found, by kind; the kinds it found none of are left out.</summary>
+    internal static string Audited()
+    {
+        var all = new System.Text.StringBuilder();
+        byte* name;
+        int len;
+        for (int k = 0, found; (found = cxrs_recipes_audited(k, &name, &len)) >= 0; k++)
+            if (found != 0) all.Append(all.Length == 0 ? " " : ", ").Append(System.Text.Encoding.UTF8.GetString(name, len)).Append(' ').Append(found);
+        return all.ToString();
     }
 
     /// <summary>The share of the table <see cref="MakeRoom"/> keeps free, and of the texture slots: a sixteenth.</summary>
@@ -1299,7 +991,7 @@ internal static unsafe partial class DrawRecipe
     internal static void ResetPeriod() => _own.Counts.RoomEvicted = 0;
 
     /// <summary>Recipes retired with their model.</summary>
-    internal static int Retired => cxrs_recipe_slots_retired_total(_own.Slots);
+    internal static int Retired => _head->Retired;
 
     /// <summary>Bytes of the textures that only recipes of idle cached models hold: a texture a held model also draws,
     /// and one no recipe holds, count nothing. A retired recipe has no model, and an orphan's model has left the cache.</summary>
@@ -1308,7 +1000,7 @@ internal static unsafe partial class DrawRecipe
         int high = High;
         for (int r = 0; r < high; r++)
         {
-            if (_model[r] is not ModelDef m || !ModelCache.Idle(m)) continue;
+            if (_refs[r].Model is not ModelDef m || !ModelCache.Idle(m)) continue;
             for (int s = 0; s < TexSlots; s++) TexRegistry.Tally(Tex(r, s));
         }
         return TexRegistry.TakeSoleBytes();
@@ -1458,58 +1150,13 @@ internal static unsafe partial class DrawRecipe
     internal static int InternHlod(int templateRecipe, int range, Vector3 bmin, Vector3 bmax, bool isBorder = false)
     {
         if ((uint)templateRecipe >= Max || !Held(templateRecipe) || range < 0) return -1;
-        int r = Take();
+        int r = Take(null, -1, null, null, dynamic: true);
         if (r < 0) return -1;
-        _own.Dynamic[r] = true;
-        _own.MtrOverridden[r] = false;
-        _own.MtrOverrideName[r] = "";
-        _own.ContentRow[r] = -1;
-        _own.Mtr[r] = null;
-        _own.FaceTerms[r] = 0;
-        _model[r] = null;
-        _node[r] = -1;
-        _mesh[r] = null;
-        _cls[r] = (byte)AlloyClass.Opaque;
-        _flags[r] = RecipeFlag.Lit | RecipeFlag.NoShadow;
-        _src[r] = BlendSrcAlpha;
-        _dst[r] = BlendInvSrcAlpha;
-        _prim[r] = 0;
-        _feat[r] = 0;
-        _featF.AsSpan(r * 4, 4).Clear();
-        _param[r] = _param[templateRecipe];
-        _slots[r] = _slots[templateRecipe] | (isBorder ? AlloyRenderer.BorderBit : 0);
-        _amb[r] = _amb[templateRecipe];
-        _dif[r] = _dif[templateRecipe];
-        _cos[r] = 1f;
-        _sin[r] = 0f;
-        _box[r] = new Box { Min = bmin, Max = bmax };
-        _centre[r] = (bmin + bmax) * 0.5f;
-        _radius[r] = 0.5f * (bmax - bmin).Length();
-        _range[r] = range;
-        _declWater[r] = false;
-        _coverage[r] = false;
-        _stageBlend[r] = false;
-        _content[r] = 0;
-        _idx.HintAdditive[r] = false;
-
-        ReadOnlySpan<string> srcTex = _tex.AsSpan(templateRecipe * TexSlots, TexSlots);
-        Span<string> dstTex = _tex.AsSpan(r * TexSlots, TexSlots);
-        Span<uint> dstTexId = _texId.AsSpan(r * TexSlots, TexSlots);
-        Span<byte> dstWait = _texWait.AsSpan(r * TexSlots, TexSlots);
-        int dstBase = r * TexSlots;
+        var t = new Terms { Slots = isBorder ? AlloyRenderer.BorderBit : 0, Flags = RecipeFlag.Lit | RecipeFlag.NoShadow, Src = BlendSrcAlpha };
         for (int s = 0; s < TexSlots; s++)
-        {
-            string name = srcTex[s] ?? "";
-            dstTex[s] = name;
-            TexId id = string.IsNullOrEmpty(name) ? default : TexRegistry.Acquire(name, cuts: s == 0, priority: s == 0);
-            dstTexId[s] = id.Value;
-            bool wait = !id.IsNull && !TexRegistry.Resident(id);
-            if (wait) AddTexWait(dstBase + s);
-            else if (dstWait[s] != 0) RemoveTexWait(dstBase + s);
-            if (id.IsNull && name.Length != 0) NoteRefused(r);
-        }
-        LinkDiffuse(r, new TexId(dstTexId[0]));
-        LinkMat(r, _idx.MatKey[templateRecipe]);
+            Name(ref t, s, _tex[r * TexSlots + s] = TexName(templateRecipe, s), cuts: s == 0);
+        cxrs_recipes_fill_like(_table, r, templateRecipe, &t);
+        PlaceAt(r, bmin, bmax, range);
         return r;
     }
 

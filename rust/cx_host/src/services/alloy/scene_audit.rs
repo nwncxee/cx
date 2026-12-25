@@ -16,9 +16,12 @@ use core::sync::atomic::{AtomicPtr, Ordering::{Acquire, Release}};
 
 use cx_core::alloy::db::arena::shared::Head;
 use cx_core::alloy::db::db_table::GEN_MASK;
-use cx_core::alloy::db::scene_columns::{COLUMNS, Names, SceneTable};
+use cx_core::alloy::db::recipes::Recipes;
+use cx_core::alloy::db::scene_columns::{COLUMNS, Names, SceneTable, column_named};
 use cx_core::graphics::tex_slots::shared::Shared;
 
+use super::content_table::Table;
+use super::recipe_audit::{Homes as RecipeHomes, NAMES, RecipeAudit, Seat};
 use super::scene::SceneState;
 use super::scene_tables::SceneRows;
 use super::textures;
@@ -26,6 +29,36 @@ use crate::runtime::log::global_always;
 
 /// Calls one pass over the database takes.
 pub const AUDIT_SHARE: usize = 64;
+
+const PART_RECIPE: usize = column_named("PartRecipe", 4);
+const PART_OBJ: usize = column_named("PartObj", 4);
+
+/// The draw seats as C# keeps them, a column each.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Seats {
+    pub part: *const i32,
+    pub recipe: *const i32,
+    /// `uFeat`, four a seat: the feature, and in the third place the content row of one that has a pair.
+    pub feat: *const f32,
+    pub count: usize,
+}
+
+/// `ShaderFeature.Content0`, as `uFeat` has it.
+const CONTENT: f32 = 2.0;
+
+impl Seats {
+    /// # Safety
+    /// `i` is below `count`, the columns are that long, and `object_of` is the parts' column.
+    unsafe fn at(&self, i: usize, object_of: *const u32) -> Seat {
+        // SAFETY: the caller's; a part's number is a row of the parts' column.
+        unsafe {
+            let (part, feat) = (self.part.add(i).read(), self.feat.add(4 * i));
+            let row = if feat.read() >= CONTENT { feat.add(2).read() as i32 } else { -1 };
+            Seat { part, recipe: self.recipe.add(i).read(), row, object: usize::try_from(part).map_or(0, |p| object_of.add(p).read()) }
+        }
+    }
+}
 
 /// What a table holds, as [`SceneTable`] numbers them.
 const RECORDS: [&str; 6] = ["scene", "object", "part", "camera", "tile", "light"];
@@ -67,6 +100,7 @@ pub struct SceneAudit {
     last: Vec<i32>,
     passes: i64,
     said: [bool; 6],
+    recipes: RecipeAudit,
 }
 
 impl SceneAudit {
@@ -77,7 +111,7 @@ impl SceneAudit {
             .filter_map(|(c, &at)| Some(Named { at: at.cast_const().cast(), of: c.table, per_row: c.per_row, names: c.names? }))
             .collect();
         let none = alloc::vec![0; named.len()];
-        Self { turn: 0, found: none.clone(), last: none, passes: 0, said: [false; 6], named }
+        Self { turn: 0, found: none.clone(), last: none, passes: 0, said: [false; 6], recipes: RecipeAudit::default(), named }
     }
 
     /// Walks one share of the rows, and closes the pass after the last. Nothing is allocated but for a line `say` gets.
@@ -149,6 +183,43 @@ impl SceneState {
         all.passes
     }
 
+    /// One share of the recipes' part of the audit, over `recipes`, `rows` and the draw `seats`; returns the passes finished
+    /// so far.
+    ///
+    /// # Safety
+    /// As [`Self::audit`]; each column of `seats` is as long as it says, and a seat's part is -1 or a row of the parts.
+    pub unsafe fn audit_recipes(&self, recipes: &Recipes, rows: &Table, seats: Seats) -> i64 {
+        // SAFETY: the caller's; the audit, the tables and the columns live as long as the process, and nothing below changes them.
+        let (all, parts, objects) = unsafe {
+            (&mut *self.audit, &*self.tables[SceneTable::Parts as usize], &*self.tables[SceneTable::Objects as usize])
+        };
+        let (textures, ranges) = (textures::lent(), arena());
+        let recipe_of_part = self.columns[PART_RECIPE].cast_const().cast::<i32>();
+        let object_of_part = self.columns[PART_OBJ].cast_const().cast::<u32>();
+        let homes = RecipeHomes {
+            texture: &|id| textures.names(id),
+            range: &|id| ranges.is_none_or(|r| r.names(id)),
+            object: &|id| objects.valid(id),
+            // SAFETY: a live part is a row of the column.
+            part: &|p| parts.live_at(p).then(|| unsafe { recipe_of_part.add(p).read() }),
+            parts: parts.high(),
+            // SAFETY: the caller's.
+            seat: &|i| unsafe { seats.at(i, object_of_part) },
+            seats: seats.count,
+        };
+        rows.glance(|rows| all.recipes.step(recipes, rows, &homes))
+    }
+
+    /// What the last finished pass of [`Self::audit_recipes`] found of the `k`th kind, and what that is called; `None` past the last.
+    ///
+    /// # Safety
+    /// As [`Self::audit`].
+    pub unsafe fn audited_recipes(&self, k: usize) -> Option<(&'static str, i32)> {
+        // SAFETY: as in `audit`.
+        let found = unsafe { &*self.audit }.recipes.found(k)?;
+        Some((NAMES[k], found))
+    }
+
     /// Dead ids the last finished pass found in the `k`th column that holds ids, and that column's place in the list;
     /// `None` past the last.
     ///
@@ -188,7 +259,7 @@ mod tests {
             }
             scene_of[250] = gone;
             let named = alloc::vec![Named { at: scene_of.as_ptr(), of: SceneTable::Objects, per_row: 1, names: Names::Records(SceneTable::Scenes) }];
-            let mut audit = SceneAudit { named, turn: 0, found: alloc::vec![0], last: alloc::vec![0], passes: 0, said: [false; 6] };
+            let mut audit = SceneAudit { named, turn: 0, found: alloc::vec![0], last: alloc::vec![0], passes: 0, said: [false; 6], recipes: RecipeAudit::default() };
             for pass in 1..=2 {
                 for k in 0..AUDIT_SHARE {
                     assert_eq!(audit.passes, pass - 1, "closed early, at share {k}");
@@ -219,7 +290,7 @@ mod tests {
             let mut ids = [0u32; 32];
             (ids[4], ids[7], ids[8], ids[14]) = (gone, gone, stays, gone);
             let named = alloc::vec![Named { at: ids.as_ptr(), of: SceneTable::Parts, per_row: 4, names: Names::Textures }];
-            let mut audit = SceneAudit { named, turn: 0, found: alloc::vec![0], last: alloc::vec![0], passes: 0, said: [false; 6] };
+            let mut audit = SceneAudit { named, turn: 0, found: alloc::vec![0], last: alloc::vec![0], passes: 0, said: [false; 6], recipes: RecipeAudit::default() };
             let mut pass = |t: &TexSlots| {
                 for _ in 0..AUDIT_SHARE {
                     audit.step(Homes { tables: &tables, textures: t.lent(), ranges: None }, |line| panic!("{line}"));
@@ -256,7 +327,7 @@ mod tests {
             // one with no mesh, one never written, two that draw the first tenant
             let ids = [0, u32::MAX, 0, first, first, 0, 0, 0];
             let named = alloc::vec![Named { at: ids.as_ptr(), of: SceneTable::Parts, per_row: 1, names: Names::Ranges }];
-            let mut audit = SceneAudit { named, turn: 0, found: alloc::vec![0], last: alloc::vec![0], passes: 0, said: [false; 6] };
+            let mut audit = SceneAudit { named, turn: 0, found: alloc::vec![0], last: alloc::vec![0], passes: 0, said: [false; 6], recipes: RecipeAudit::default() };
             let mut pass = |ranges| {
                 for _ in 0..AUDIT_SHARE {
                     audit.step(Homes { tables: &tables, textures: textures.lent(), ranges }, |line| panic!("{line}"));
@@ -278,7 +349,7 @@ mod tests {
         let rows = 4;
         let tables: [*mut SceneRows; 6] = core::array::from_fn(|_| SceneRows::loose(rows + 1));
         let textures = TexSlots::new();
-        let mut audit = SceneAudit { named: Vec::new(), turn: 0, found: Vec::new(), last: Vec::new(), passes: 0, said: [false; 6] };
+        let mut audit = SceneAudit { named: Vec::new(), turn: 0, found: Vec::new(), last: Vec::new(), passes: 0, said: [false; 6], recipes: RecipeAudit::default() };
         let mut lines = Vec::new();
         // SAFETY: the tables live to the end of the test, which is one thread.
         unsafe {

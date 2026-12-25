@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Text;
 using CX.Alloy.Mdl;
 using CX.Framework;
+using static CX.Framework.StructPlace;
 
 namespace CX.Alloy.Db;
 
@@ -25,13 +27,13 @@ public sealed class MtrDef
     /// 3 <c>normaltangents</c>.</summary>
     public int RenderHint;
     public string ShaderVs = "", ShaderFs = "", ShaderGs = "";
-    /// <summary><c>parameter float|int &lt;name&gt; &lt;value&gt;...</c>, in file order (the engine's own
-    /// <c>Parse(char*, MaterialParameter&amp;)</c> @0x5c5310 reads the type word first and drops any other).
-    /// <c>Int</c> is the <c>int</c> type word, which the engine binds as an integer uniform.</summary>
-    public readonly List<(string Name, float[] Values, bool Int)> Parameters = new();
+    /// <summary>The last <c>parameter float fEmissive</c>, 1 without one.</summary>
+    public float Emissive = 1f;
     /// <summary><c>parameter int NWN_ALPHA_MODE n</c>, 0 when absent. 2 asks for alpha-to-coverage.</summary>
     public int AlphaMode;
     public bool Transparency, TwoSided, Volumetric;
+    /// <summary>The file has more <c>parameter</c> lines than are kept, which no honest one comes near.</summary>
+    public bool CutShort;
     /// <summary><c>sample_framebuffer</c>: the engine parses it as an INT, not a flag.</summary>
     public int SampleFramebuffer;
     /// <summary>Opt-in Alloy river/fluid flow parameters (<c>cx_fluid_*</c> and optional <c>texture12</c> flowmap),
@@ -59,7 +61,15 @@ public sealed class MtrDef
     /// <summary>Optional <c>texture12</c> RG flowmap (<c>RG</c>=dir, <c>B</c>=speed, <c>A</c>=foam mask).</summary>
     public string FluidFlowMap => Textures[12].Equals("null", StringComparison.OrdinalIgnoreCase) ? "" : Textures[12];
 
+    /// <summary>The material in Rust, which keeps its <c>parameter</c> lines, and where its parts lie there. It goes when the
+    /// collector finds nobody holds this one: a call that hands it over says <see cref="GC.KeepAlive"/> behind it.</summary>
+    private IntPtr _rust;
+    internal IntPtr Rust => _rust;
+    private View _view;
+
     private MtrDef() { for (int i = 0; i < MaxTextures; i++) Textures[i] = ""; }
+
+    ~MtrDef() => cxrs_mtr_free(_rust);
 
     /// <summary>What the resource layer answers about a material: its bytes, and whether it has been asked
     /// for at all yet. One owner for the pair, because a null from the first means two different things and
@@ -169,141 +179,130 @@ public sealed class MtrDef
     /// <summary>Forget every parsed material (the self-check, and a content reload).</summary>
     public static void Forget() { lock (_cache) _cache.Clear(); }
 
-    /// <summary>Parse one <c>.mtr</c> text. Never fails: an unknown line is skipped, as the engine's
-    /// field walk skips it.</summary>
-    public static MtrDef Parse(ReadOnlySpan<byte> data, string name)
+    /// <summary>A word of the file in Rust's text, <see cref="View"/>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Word { public uint At, Len; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ParamIn { public Word Name; public uint First, Count, Int; }
+
+    [System.Runtime.CompilerServices.InlineArray(MaxTextures)]
+    private struct Words { private Word _0; }
+
+    /// <summary><c>cx_core::formats::mtr::Facts</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Facts
     {
+        public Words Textures;
+        public Word ShaderVs, ShaderFs, ShaderGs;
+        public int RenderHint, AlphaMode, SampleFramebuffer, FlowSpace, FluidMode;
+        public Said Said;
+        public float FlowX, FlowY, FlowSpeed, Turbulence, Foam, Viscosity, Thickness, Clarity, Texture, Emissive;
+    }
+
+    [Flags]
+    private enum Said : uint
+    {
+        Transparency = 1, TwoSided = 1 << 1, Volumetric = 1 << 2, Fluid = 1 << 3, Flow = 1 << 4, FlowSpeed = 1 << 5, Turbulence = 1 << 6,
+        Foam = 1 << 7, Viscosity = 1 << 8, Thickness = 1 << 9, Clarity = 1 << 10, Texture = 1 << 11, Surface = 1 << 12, Enable = 1 << 13,
+    }
+
+    /// <summary>Where a material Rust parsed lies.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct View
+    {
+        public Facts* Facts;
+        public byte* Text;
+        public ParamIn* Params;
+        public float* Values;
+        public int TextLen, ParamCount, ValueCount, CutShort;
+    }
+
+    [DllImport("cxrs")]
+    private static extern unsafe int cxrs_mtr_laid_out(int* layout, int n);
+    [DllImport("cxrs")]
+    private static extern unsafe IntPtr cxrs_mtr_parse(byte* data, nuint len, View* view);
+    [DllImport("cxrs")]
+    private static extern void cxrs_mtr_free(IntPtr material);
+    [DllImport("cxrs")]
+    private static extern unsafe void cxrs_mtr_fold(IntPtr material, ParamRow* row);
+
+    private static readonly bool _laidOut = LaidOut();
+
+    /// <summary>Does Rust lay the structs of a material out as they are here?</summary>
+    private static unsafe bool LaidOut()
+    {
+        View v; Facts f; Word w; ParamIn p; ParamRow r;
+        ReadOnlySpan<int> layout =
+        [
+            sizeof(View), At(&v, &v.Text), At(&v, &v.Params), At(&v, &v.Values), At(&v, &v.TextLen), At(&v, &v.ParamCount), At(&v, &v.ValueCount),
+            At(&v, &v.CutShort),
+            sizeof(Facts), At(&f, &f.ShaderVs), At(&f, &f.RenderHint), At(&f, &f.AlphaMode), At(&f, &f.SampleFramebuffer), At(&f, &f.FlowSpace),
+            At(&f, &f.FluidMode), At(&f, &f.Said), At(&f, &f.FlowX), At(&f, &f.Turbulence), At(&f, &f.Foam), At(&f, &f.Viscosity),
+            At(&f, &f.Thickness), At(&f, &f.Clarity), At(&f, &f.Texture), At(&f, &f.Emissive),
+            sizeof(Word), At(&w, &w.Len),
+            sizeof(ParamIn), At(&p, &p.First), At(&p, &p.Count), At(&p, &p.Int),
+            sizeof(ParamRow), At(&r, &r.Roughness), At(&r, &r.Metallicness), At(&r, &r.SlotFlags), At(&r, &r.CustomR), At(&r, &r.CustomDeclared),
+            At(&r, &r.Ext), At(&r, &r.DisplacementOffset),
+        ];
+        fixed (int* at = layout) return cxrs_mtr_laid_out(at, layout.Length) != 0;
+    }
+
+    /// <summary>Parse one <c>.mtr</c> text, in Rust (<c>cx_core::formats::mtr</c>). Never fails: an unknown line is skipped, as
+    /// the engine's field walk skips it.</summary>
+    public static unsafe MtrDef Parse(ReadOnlySpan<byte> data, string name)
+    {
+        if (!_laidOut) throw new InvalidOperationException("the structs of a material are not Rust's");
         var m = new MtrDef { Name = name };
-        int i = 0;
-        Span<char> buf = stackalloc char[512];
-        while (i < data.Length)
-        {
-            int end = i;
-            while (end < data.Length && data[end] != (byte)'\n' && data[end] != (byte)'\r') end++;
-            int n = Math.Min(end - i, buf.Length);
-            for (int k = 0; k < n; k++) buf[k] = (char)data[i + k];
-            Line(m, buf[..n]);
-            i = end;
-            while (i < data.Length && (data[i] == (byte)'\n' || data[i] == (byte)'\r')) i++;
-        }
+        fixed (byte* p = data)
+        fixed (View* view = &m._view)
+            m._rust = cxrs_mtr_parse(p, (nuint)data.Length, view);
+        if (m._rust != IntPtr.Zero) m.Take(in m._view);
         return m;
     }
 
-    /// <summary>The <c>parameter</c> names CX itself reads off a material, matched without regard to case: how many
-    /// values the line must carry before it counts, whether the name is one of the <c>cx_fluid_*</c> opt-ins (any of
-    /// which makes <see cref="HasFluidParams"/> true), and what it sets. A name not listed is kept in
-    /// <see cref="Parameters"/> and nothing more; a new parameter is one row here.</summary>
-    private static readonly Dictionary<string, (int MinValues, bool Fluid, Action<MtrDef, List<float>> Apply)> KnownParams =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["NWN_ALPHA_MODE"] = (1, false, static (m, v) => m.AlphaMode = RustHost.P18SaMtrSanitizeIntParam(v[0], false, m.AlphaMode)),
-            ["cx_fluid_flow"] = (2, true, static (m, v) =>
-            {
-                m.HasFluidFlow = true;
-                m.FluidFlowX = v[0];
-                m.FluidFlowY = v[1];
-                m.HasFluidFlowSpeed = v.Count >= 3;
-                m.FluidFlowSpeed = v.Count >= 3 ? v[2] : 0f;
-            }),
-            ["cx_fluid_flow_space"] = (1, true, static (m, v) => m.FluidFlowSpace = RustHost.P18SaMtrSanitizeIntParam(v[0], true, m.FluidFlowSpace)),
-            ["cx_fluid_mode"] = (1, true, static (m, v) => m.FluidMode = RustHost.P18SaMtrSanitizeIntParam(v[0], true, m.FluidMode)),
-            ["cx_fluid_surface"] = (1, true, static (m, v) => m.FluidSurface = RustHost.P18SaMtrSanitizeIntParam(v[0], true, 0) > 0),
-            ["cx_fluid_enable"] = (1, true, static (m, v) => m.FluidEnable = RustHost.P18SaMtrSanitizeIntParam(v[0], true, 0) > 0),
-            ["cx_fluid_turbulence"] = (1, true, static (m, v) => { m.HasFluidTurbulence = true; m.FluidTurbulence = v[0]; }),
-            ["cx_fluid_foam"] = (1, true, static (m, v) => { m.HasFluidFoam = true; m.FluidFoam = v[0]; }),
-            ["cx_fluid_viscosity"] = (1, true, static (m, v) => { m.HasFluidViscosity = true; m.FluidViscosity = v[0]; }),
-            ["cx_fluid_thickness"] = (1, true, static (m, v) => { m.HasFluidThickness = true; m.FluidThickness = v[0]; }),
-            ["cx_fluid_clarity"] = (1, true, static (m, v) => { m.HasFluidClarity = true; m.FluidClarity = v[0]; }),
-            ["cx_fluid_texture"] = (1, true, static (m, v) => { m.HasFluidTexture = true; m.FluidTexture = v[0]; }),
-        };
-
-    private static void Line(MtrDef m, ReadOnlySpan<char> line)
+    private unsafe void Take(in View view)
     {
-        line = line.Trim();
-        if (line.Length == 0 || line[0] == '#' || line[0] == '/') return;
-        int sp = line.IndexOfAny(' ', '\t');
-        ReadOnlySpan<char> key = sp < 0 ? line : line[..sp];
-        ReadOnlySpan<char> rest = sp < 0 ? default : line[(sp + 1)..].Trim();
+        var text = new Lent<byte>(view.Text, view.TextLen);
+        ref readonly Facts f = ref *view.Facts;
+        for (int t = 0; t < MaxTextures; t++) Textures[t] = Read(text, f.Textures[t]);
+        (ShaderVs, ShaderFs, ShaderGs) = (Read(text, f.ShaderVs), Read(text, f.ShaderFs), Read(text, f.ShaderGs));
+        (RenderHint, AlphaMode, SampleFramebuffer, FluidFlowSpace, FluidMode) = (f.RenderHint, f.AlphaMode, f.SampleFramebuffer, f.FlowSpace, f.FluidMode);
+        Said said = f.Said;
+        bool Has(Said what) => (said & what) != 0;
+        (Transparency, TwoSided, Volumetric) = (Has(Said.Transparency), Has(Said.TwoSided), Has(Said.Volumetric));
+        (HasFluidParams, HasFluidFlow, HasFluidFlowSpeed) = (Has(Said.Fluid), Has(Said.Flow), Has(Said.FlowSpeed));
+        (HasFluidTurbulence, HasFluidFoam, HasFluidViscosity) = (Has(Said.Turbulence), Has(Said.Foam), Has(Said.Viscosity));
+        (HasFluidThickness, HasFluidClarity, HasFluidTexture) = (Has(Said.Thickness), Has(Said.Clarity), Has(Said.Texture));
+        (FluidSurface, FluidEnable) = (Has(Said.Surface), Has(Said.Enable));
+        (FluidFlowX, FluidFlowY, FluidFlowSpeed, FluidTurbulence, FluidFoam) = (f.FlowX, f.FlowY, f.FlowSpeed, f.Turbulence, f.Foam);
+        (FluidViscosity, FluidThickness, FluidClarity, FluidTexture) = (f.Viscosity, f.Thickness, f.Clarity, f.Texture);
+        Emissive = f.Emissive;
+        CutShort = view.CutShort != 0;
+    }
 
-        if (Is(key, "bitmap") || Is(key, "texture0")) { m.Textures[0] = Word(rest); return; }
-        for (int t = 1; t < MaxTextures; t++)
-            if (Is(key, "texture" + t.ToString()))
-            {
-                string texWord = Word(rest);
-                m.Textures[t] = texWord;
-                if (t == 12 && texWord.Length > 0 && !texWord.Equals("null", StringComparison.OrdinalIgnoreCase))
-                    m.HasFluidParams = true;
-                return;
-            }
-        if (Is(key, "renderhint")) { m.RenderHint = Hint(Word(rest)); return; }
-        if (Is(key, "customShaderVS")) { m.ShaderVs = Word(rest); return; }
-        if (Is(key, "customShaderFS")) { m.ShaderFs = Word(rest); return; }
-        if (Is(key, "customShaderGS")) { m.ShaderGs = Word(rest); return; }
-        if (Is(key, "transparency")) { Flag(rest, ref m.Transparency); return; }
-        if (Is(key, "twosided")) { Flag(rest, ref m.TwoSided); return; }
-        if (Is(key, "volumetric")) { Flag(rest, ref m.Volumetric); return; }
-        if (Is(key, "sample_framebuffer")) { m.SampleFramebuffer = Int(rest, m.SampleFramebuffer); return; }
-        if (Is(key, "parameter"))
+    /// <summary>A copy of the <c>parameter float|int &lt;name&gt; &lt;value&gt;...</c> lines, in file order. <c>Int</c> is the <c>int</c>
+    /// type word, which the engine binds as an integer uniform.</summary>
+    internal unsafe List<(string Name, float[] Values, bool Int)> Parameters()
+    {
+        var all = new List<(string Name, float[] Values, bool Int)>(_view.ParamCount);
+        var text = new Lent<byte>(_view.Text, _view.TextLen);
+        var values = new Lent<float>(_view.Values, _view.ValueCount);
+        var lines = new Lent<ParamIn>(_view.Params, _view.ParamCount);
+        for (int i = 0; i < lines.Length; i++)
         {
-            int s1 = rest.IndexOfAny(' ', '\t');
-            if (s1 < 0) return;
-            ReadOnlySpan<char> type = rest[..s1];
-            if (!Is(type, "float") && !Is(type, "int")) return;
-            rest = rest[(s1 + 1)..].TrimStart();
-            int s2 = rest.IndexOfAny(' ', '\t');
-            if (s2 < 0) return;
-            string pn = new(rest[..s2]);
-            var vals = new List<float>(4);
-            ReadOnlySpan<char> tail = rest[(s2 + 1)..];
-            while (tail.Length > 0)
-            {
-                tail = tail.TrimStart();
-                if (tail.Length == 0) break;
-                int e = tail.IndexOfAny(' ', '\t');
-                ReadOnlySpan<char> tok = e < 0 ? tail : tail[..e];
-                if (float.TryParse(tok, System.Globalization.NumberStyles.Float,
-                                   System.Globalization.CultureInfo.InvariantCulture, out float v)) vals.Add(v);
-                tail = e < 0 ? default : tail[(e + 1)..];
-            }
-            m.Parameters.Add((pn, vals.ToArray(), Is(type, "int")));
-            if (KnownParams.TryGetValue(pn, out var known) && vals.Count >= known.MinValues)
-            {
-                if (known.Fluid) m.HasFluidParams = true;
-                known.Apply(m, vals);
-            }
+            ParamIn line = lines[i];
+            all.Add((Read(text, line.Name), values.Slice((int)line.First, (int)line.Count).ToArray(), line.Int != 0));
         }
+        GC.KeepAlive(this);
+        return all;
     }
 
-    private static bool Is(ReadOnlySpan<char> a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
-
-    private static string Word(ReadOnlySpan<char> s)
+    /// <summary>Puts what the <c>parameter</c> lines say of a draw into <paramref name="row"/>, a later line over an earlier one.</summary>
+    internal unsafe void Fold(ref ParamRow row)
     {
-        s = s.Trim();
-        int e = s.IndexOfAny(' ', '\t');
-        return new string(e < 0 ? s : s[..e]);
-    }
-
-    /// <summary><c>Parse(char const*, bool&amp;)</c> @0x446900: <c>true</c>/<c>1</c> set it, <c>false</c>/<c>0</c>
-    /// clear it, and ANYTHING ELSE leaves the value alone -- an unknown word is not a yes.</summary>
-    private static void Flag(ReadOnlySpan<char> s, ref bool v)
-    {
-        string w = Word(s);
-        if (w.Length == 0 || w.Length > 32) return;
-        Span<byte> buf = stackalloc byte[128];
-        int n = Encoding.UTF8.GetBytes(w, buf);
-        v = RustHost.P18SaMtrParseFlag(buf[..n], v);
-    }
-
-    /// <summary><c>Parse(char const*, int&amp;)</c> @0x446790: <c>%d</c> first, then <c>TRUE</c>/<c>FALSE</c>
-    /// as 1/0; an unparsable word leaves the value alone.</summary>
-    private static int Int(ReadOnlySpan<char> s, int had)
-    {
-        string w = Word(s);
-        if (int.TryParse(w, System.Globalization.NumberStyles.Integer,
-                         System.Globalization.CultureInfo.InvariantCulture, out int v)) return v;
-        if (w.Equals("true", StringComparison.OrdinalIgnoreCase)) return 1;
-        if (w.Equals("false", StringComparison.OrdinalIgnoreCase)) return 0;
-        return had;
+        fixed (ParamRow* p = &row) cxrs_mtr_fold(_rust, p);
+        GC.KeepAlive(this);
     }
 
     /// <summary><c>SharedMaterial::ExtractRenderHint</c> @0x5c5410, exactly: an unrecognised hint is 0, and
@@ -315,4 +314,7 @@ public sealed class MtrDef
         int n = Encoding.UTF8.GetBytes(s, buf);
         return RustHost.P18SaMtrExtractRenderHint(buf[..n]);
     }
+
+    /// <summary>A word as characters: each byte of the file is one.</summary>
+    private static string Read(Lent<byte> text, Word w) => w.Len == 0 ? "" : Encoding.Latin1.GetString(text.Slice((int)w.At, (int)w.Len));
 }

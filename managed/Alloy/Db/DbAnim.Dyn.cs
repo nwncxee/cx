@@ -37,14 +37,9 @@ public static unsafe partial class DbAnim
     /// <summary>Per part: its PRIVATE mesh-arena range, so the solved vertices are what the draw reads. -1
     /// until the first solve asks for one.</summary>
     private static readonly int[] _dynRange = new int[SceneDb.MaxParts];
-    /// <summary>Per part: the private recipe it took (plus one) and that slot's hand-out generation, so the drop
-    /// retires THAT recipe -- the part's current one may already be a new tenant's.</summary>
-    private sealed class DynRecipeState
-    {
-        public readonly int[] Recipe = new int[SceneDb.MaxParts];
-        public readonly uint[] Gen = new uint[SceneDb.MaxParts];
-    }
-    private static DynRecipeState _dynRecipe = new();
+    /// <summary>Per part: the private recipe it took, which its drop retires -- the part's current one may already
+    /// be a new tenant's.</summary>
+    private static readonly RecipeId[] _dynRecipe = new RecipeId[SceneDb.MaxParts];
     private static int _dynNoRange;
 
     /// <summary>The private arena range holding <paramref name="part"/>'s solved vertices, or -1.</summary>
@@ -127,8 +122,7 @@ public static unsafe partial class DbAnim
             return;
         }
         _dynRange[part] = range + 1;
-        _dynRecipe.Recipe[part] = recipe + 1;
-        _dynRecipe.Gen[part] = DrawRecipe.Gen(recipe);
+        _dynRecipe[part] = DrawRecipe.IdOf(recipe);
         _dynRangeTaken = true;
         DrawRecipe.Assign(part, recipe);
         SceneDb.TouchPart(part, Dirty.Anim);
@@ -180,13 +174,13 @@ public static unsafe partial class DbAnim
         bool named = false;
         _dyn[part].Free();
         _dynUv[part].Free();
-        if (_dynRecipe.Recipe[part] > 0)
+        RecipeId had = _dynRecipe[part];
+        if (!had.IsNull)
         {
-            int r = _dynRecipe.Recipe[part] - 1;
-            if (SceneDb.PartRecipe[part] == r) { DrawRecipe.Assign(part, -1); named = true; }
-            DrawRecipe.RetireDynamic(r, _dynRecipe.Gen[part]);
+            if (DrawRecipe.Draws(part, had)) { DrawRecipe.Assign(part, -1); named = true; }
+            DrawRecipe.RetireDynamic(had);
         }
-        _dynRecipe.Recipe[part] = 0;
+        _dynRecipe[part] = default;
         _dynRange[part] = 0;
         SceneDb.PartLitAnim[part] = 0;
         _dynList.Parts[k] = _dynList.Parts[--_dynList.Count];

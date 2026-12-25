@@ -38,7 +38,7 @@ public static unsafe partial class DbAnim
         public readonly SkinDef?[] Skin = new SkinDef?[SceneDb.MaxParts];
         /// <summary>Per stitched part, the private recipe and its hand-out generation (the arena range is the
         /// recipe's own, released with it).</summary>
-        public readonly Dictionary<int, (int Recipe, uint Gen)> Held = new();
+        public readonly Dictionary<int, RecipeId> Held = new();
         public long Creatures, Vertices, Refused, Deferred;
         public int Said;
         public bool BudgetActive;
@@ -118,9 +118,9 @@ public static unsafe partial class DbAnim
     {
         if ((uint)part >= (uint)SceneDb.MaxParts) return;
         _stitch.Skin[part] = null;
-        if (!_stitch.Held.Remove(part, out (int Recipe, uint Gen) had)) return;
-        if (SceneDb.PartRecipe[part] == had.Recipe) DrawRecipe.Assign(part, -1);
-        DrawRecipe.RetireDynamic(had.Recipe, had.Gen);
+        if (!_stitch.Held.Remove(part, out RecipeId had)) return;
+        if (DrawRecipe.Draws(part, had)) DrawRecipe.Assign(part, -1);
+        DrawRecipe.RetireDynamic(had);
     }
 
     /// <summary>One creature's boundaries, start to finish: collect its skinned parts, put every vertex in the

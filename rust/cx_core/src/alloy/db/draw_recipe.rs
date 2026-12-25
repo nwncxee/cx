@@ -9,8 +9,12 @@ use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[cfg(not(miri))]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_RECIPES: usize = 65536;
+/// Under Miri a table of the real size takes gigabytes and minutes before a test's first line.
+#[cfg(miri)]
+pub const MAX_RECIPES: usize = 256;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const STATE_UNALLOC: u8 = 0;

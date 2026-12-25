@@ -110,6 +110,24 @@ mod runtime {
     }
 }
 
+/// How structs that C# reads or writes in place are laid out here: the size of each, then the offset of each field named.
+macro_rules! layout {
+    ($($t:ty { $($f:ident)* })*) => { [$(size_of::<$t>(), $(core::mem::offset_of!($t, $f),)*)*] };
+}
+pub(crate) use layout;
+
+/// Are the `n` numbers at `theirs`, which C# measured, the same as `ours`?
+///
+/// # Safety
+/// `theirs` must be null or valid for `n` elements.
+pub(crate) unsafe fn laid_out(theirs: *const i32, n: i32, ours: &[usize]) -> bool {
+    if theirs.is_null() || usize::try_from(n) != Ok(ours.len()) {
+        return false;
+    }
+    let theirs = unsafe { core::slice::from_raw_parts(theirs, ours.len()) };
+    theirs.iter().zip(ours).all(|(&a, &b)| usize::try_from(a) == Ok(b))
+}
+
 /// Convert a C `(ptr, len)` pair into a byte slice, mapping `len == 0` to `&[]` even if `ptr` is null
 /// (C# `fixed (byte* p = ReadOnlySpan<byte>.Empty)` passes a null pointer).
 ///

@@ -361,7 +361,7 @@ internal static unsafe partial class GuiPassVk
             var route = (ModelRoute)bit;
             var seen = _s.ModelRoutes;
             if (seen.Count >= 4096) seen.Clear();
-            if (!seen.Add((target, c.Recipe, DrawRecipe.Gen(c.Recipe), d.Content, c.FailedUnits, d.ModelClass, alpha, route, OitPass.Mode))) continue;
+            if (!seen.Add((target, DrawRecipe.IdOf(c.Recipe), d.Content, c.FailedUnits, d.ModelClass, alpha, route, OitPass.Mode))) continue;
             string world = !blended ? d.ModelClass.ToString() : OitPass.Mode == 0 ? "sorted"
                 : Issue.SitsOitOut(alpha, DrawRecipe.Src(c.Recipe), DrawRecipe.Dst(c.Recipe)) ? "hosted" : "weighted eligible";
             string material = DrawRecipe.Mtr(c.Recipe)?.Name ?? "unnamed";

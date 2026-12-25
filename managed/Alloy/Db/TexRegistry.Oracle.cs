@@ -10,7 +10,7 @@ namespace CX.Alloy.Db;
 internal static unsafe partial class TexRegistry
 {
     /// <summary>One file of <see cref="OracleHost"/>'s: what a locate answers for its name and what a worker makes of it.</summary>
-    private sealed class OracleFile
+    internal sealed class OracleFile
     {
         public byte Source = KindErf;
         public ushort Type = DdsResType;
@@ -32,7 +32,7 @@ internal static unsafe partial class TexRegistry
     /// <summary>The registry as <see cref="TexOracle"/> drives and reads it: a table of its own from empty, files and a
     /// device that answer from memory, a clock the script steps, and no worker but the script. Everything it borrows goes
     /// back at <see cref="Dispose"/>.</summary>
-    private sealed class OracleHost : IDisposable
+    internal sealed class OracleHost : IDisposable
     {
         internal readonly Dictionary<string, OracleFile> Files = new(StringComparer.OrdinalIgnoreCase);
         internal readonly OracleDevice Gpu;
@@ -312,8 +312,12 @@ internal static unsafe partial class TexRegistry
         }
     }
 
+    /// <summary>Slot <paramref name="i"/>'s name, state and references, null for a free one.</summary>
+    internal static string? HeldForCheck(int i)
+        => i == 0 || _state[i] == TexState.Free ? null : $"{i}.{_gen[i] & 0xFFF} \"{NameAt(i)}\" {_state[i]} refs {_refs[i]}{(_cuts[i] ? " cuts" : "")}";
+
     /// <summary>A device that answers from memory and says what it was asked.</summary>
-    private sealed class OracleDevice(Action<string> say) : TexDevice
+    internal sealed class OracleDevice(Action<string> say) : TexDevice
     {
         /// <summary>Handle values no real device mints, so the renderer's records hold none of them.</summary>
         internal const ulong HandleBase = 0x7E57_0000_0000UL;   // not-an-offset: a stand-in handle's base

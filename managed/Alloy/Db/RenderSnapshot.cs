@@ -157,6 +157,7 @@ public static class RenderSnapshot
         SceneDb.Scenes.TakeDirty();
         SceneDb.Cameras.TakeDirty();
         SceneDb.Audit();
+        AlloyRenderer.AuditRecipes();
         CX.Alloy.Mdl.ModelCache.Audit();
 
         lock (_gate)

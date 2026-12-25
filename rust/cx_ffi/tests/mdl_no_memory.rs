@@ -237,3 +237,67 @@ fn a_parse_that_finds_no_memory_is_a_refusal_wherever_it_happens() {
     }
     assert_eq!(cxrs_mdl_blocks_live(), 0);
 }
+
+/// A material file: what there is no room for is left out, or there is no material.
+#[test]
+fn a_material_without_memory_is_a_short_one_or_none() {
+    use cx_rs::formats::mtr::{cxrs_mtr_free, cxrs_mtr_parse, MtrView};
+    let file = format!("texture0 wall\ncustomshadervs vs\n{}", "parameter float Roughness 0.5 1 2\n".repeat(40)).into_bytes();
+    let parse = |fail: usize, stays: bool| {
+        let mut out = std::mem::MaybeUninit::<MtrView>::uninit();
+        STAYS.set(stays);
+        UNTIL.set(fail);
+        let m = unsafe { cxrs_mtr_parse(file.as_ptr(), file.len(), out.as_mut_ptr()) };
+        let left = UNTIL.replace(usize::MAX);
+        let kept = (!m.is_null()).then(|| unsafe { ((*m).params.len(), (*m).cut_short) });
+        unsafe { cxrs_mtr_free(m) };
+        (kept, fail.wrapping_sub(left))
+    };
+    let (whole, asked) = parse(usize::MAX - 1, false);
+    assert_eq!(whole, Some((40, false)));
+    assert!(asked > 4, "{asked} allocations");
+    for fail in 0..asked {
+        for stays in [false, true] {
+            match parse(fail, stays).0 {
+                Some((params, short)) => assert!(short && params < 40, "allocation {fail}: {params} lines, short {short}"),
+                None => assert!(stays || fail >= asked - 2, "allocation {fail}"),
+            }
+        }
+    }
+}
+
+/// The content rows, at every place a larger table or pool finds no memory: the row or its lanes are refused, what was there
+/// stays, and with memory again there is room.
+#[test]
+fn a_row_without_memory_is_refused_and_asked_for_again() {
+    use cx_core::alloy::db::content_rows::{Override, Uniform};
+    use cx_host::services::alloy::content_table::Table;
+    let lanes = |n: i32| (0..n).map(|lane| Uniform { name: &[], kind: 0, lane });
+    let refused = |fail: usize, f: &mut dyn FnMut() -> bool| {
+        STAYS.set(false);
+        UNTIL.set(fail);
+        let took = f();
+        let failed = UNTIL.replace(usize::MAX) == usize::MAX;
+        (took, failed)
+    };
+    let mut failures = 0;
+    for fail in 0.. {
+        let t = Table::new();
+        (0..256).for_each(|r| assert_eq!(t.with(|t| t.alloc(1, r + 1)), Ok(r as i32)));
+        let (took, failed) = refused(fail, &mut || t.with(|t| t.alloc(1, 900)).is_ok());
+        assert_eq!(took, !failed, "allocation {fail}");
+        assert_eq!((t.with(|t| t.find(1, 7)), t.with(|t| t.used())), (Some(6), 256 + took as i32));
+        if !failed {
+            break;
+        }
+        failures += 1;
+        assert_eq!(t.with(|t| t.alloc(1, 900)), Ok(256));
+    }
+    assert!(failures > 10, "{failures} places");
+    let t = Table::new();
+    t.with(|t| t.alloc(1, 0)).unwrap();
+    let mut fill = || t.with(|t| t.fill(0, None, None, None, lanes(900), core::iter::empty::<Override>())) == cx_core::alloy::db::content_table::Fill::Filled;
+    assert_eq!(refused(0, &mut fill), (false, true));
+    assert_eq!((t.with(|t| t.row(0).unwrap().lanes), t.with(|t| t.spans().pool_top())), (0, 0));
+    assert!(fill());
+}

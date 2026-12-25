@@ -21,9 +21,6 @@ internal static unsafe partial class Particles
     // (PartEmitter, Particle, MdlNodeEmitter, Material); the RE provenance lives on the EngineLayout rows
     // those are generated from, and PartEmitter::RenderEmitter @0x4ad4c0 is the function they all came off.
 
-    /// <summary>The .mtr parameter an effect declares to say how bright it really is. Named the way
-    /// a content repo already names its own (<c>noirExempt</c> on <c>fsparticle</c>); absent means 1.0.</summary>
-    private const string EmissiveParam = "fEmissive";
     /// <summary>Refuse an absurd declaration rather than hand the bloom a value that blows the whole frame
     /// out. Ten is already four stops over white.</summary>
     private const float MaxEmissive = 10f;
@@ -825,11 +822,7 @@ internal static unsafe partial class Particles
     /// none above zero, or there is no material; capped at <see cref="MaxEmissive"/>.</summary>
     internal static float EmissiveOf(MtrDef? mtr)
     {
-        float v = 1f;
-        if (mtr != null)
-            foreach ((string name, float[] values, bool isInt) in mtr.Parameters)
-                if (!isInt && values.Length > 0 && name.Equals(EmissiveParam, StringComparison.OrdinalIgnoreCase)) v = values[0];
-        return RustHost.P18EnvPartEmissiveClamp(v);
+        return RustHost.P18EnvPartEmissiveClamp(mtr?.Emissive ?? 1f);
     }
 
     private static float Sat(float x) => x < 0f ? 0f : x > 1f ? 1f : x;

@@ -123,7 +123,9 @@ public static partial class SceneDb
     internal static string TableStats()
     {
         string all = RowStats(), dead = RustHost.SceneAudited();
-        return dead.Length == 0 ? all : all + " | dead ids held:" + dead;
+        string recipes = DrawRecipe.Audited();
+        if (dead.Length != 0) all += " | dead ids held:" + dead;
+        return recipes.Length == 0 ? all : all + " | recipes, dead or let go of by nobody:" + recipes;
     }
 
     /// <summary><see cref="TableStats"/> without the audit's part.</summary>

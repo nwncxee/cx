@@ -1130,8 +1130,8 @@ internal static partial class DbSelfCheck
         if (m.Textures[0] != "stone_d" || m.Textures[1] != "stone_n" || m.Textures[10] != "stone_x") return false;
         if (m.Textures[2].Length != 0) return false;
         if (m.RenderHint != 2 || m.ShaderVs != "cx_my_v" || !m.TwoSided || m.Transparency) return false;
-        if (m.Parameters.Count != 2 || m.Parameters[0].Name != "roughness"
-            || m.Parameters[0].Values.Length != 2 || MathF.Abs(m.Parameters[0].Values[1] - 0.5f) > 1e-6f) return false;
+        List<(string Name, float[] Values, bool Int)> said = m.Parameters();
+        if (said.Count != 2 || said[0].Name != "roughness" || said[0].Values.Length != 2 || MathF.Abs(said[0].Values[1] - 0.5f) > 1e-6f) return false;
         if (m.AlphaMode != 2) return false;
         if (MtrDef.Hint("none") != 1 || MtrDef.Hint("normaltangents") != 3 || MtrDef.Hint("whatever") != 0) return false;
 

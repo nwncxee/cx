@@ -10,7 +10,7 @@ internal static unsafe partial class TexRegistry
 {
     /// <summary>The device as the registry sees it: names, uploads at once, and the transfer lane that finishes later.
     /// Asked at the frame's own point, under no lock of the registry's.</summary>
-    private abstract class TexDevice
+    internal abstract class TexDevice
     {
         public abstract uint NewName();
         /// <summary>The handle records hold for <paramref name="name"/>, 0 when the device made none.</summary>

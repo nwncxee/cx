@@ -16,7 +16,7 @@ namespace CX.Alloy.Db
         [SelfCheckSuite(SuitePhase.AfterServices)]
         internal static void RefusedRecipesSelfCheck(ExtenderLog log)
         {
-            if (EvictionSuite(log, "DbSelfCheck.RefusedRecipes.SelfCheck", RefusedBurst, RefusedWhileFull, RefusedThenReused, RefusedHoldsNoOldId))
+            if (EvictionSuite(log, "DbSelfCheck.RefusedRecipes.SelfCheck", RefusedBurst, RefusedWhileFull, RefusedThenReused, RefusedHoldsNoOldId, GoneModelIsLetGo))
                 log.Info($"DbSelfCheck.RefusedRecipes: {RefusedNote}");
         }
 
@@ -173,6 +173,54 @@ namespace CX.Alloy.Db
             finally { DrawRecipe.ReleaseForCheck(r); TexRegistry.Forget("cx_rfo_t"); }
         }
 
+        // Given a model the cache evicted while a part of it still stands
+        // When the part takes a recipe of its own and gives it back, or is refused one by a full table
+        // Then the table names the model no more, and names one that is still in the cache on
+        private static void GoneModelIsLetGo(Checker check)
+        {
+            var src = new ResidencySource();
+            string[] names = Models(src, "cx_rgm_m", 1, 1);
+            ModelCache.SetSource(src);
+            var log = DrawRecipe.Log;
+            DbId part = SceneDb.Parts.Alloc();
+            SceneDb.PartRecipe[part.Index] = -1;
+            try
+            {
+                ModelDef m = ModelCache.Acquire(names[0])!;
+                ulong key = 0x5E1F_C4EC_0000_0010UL;   // not-an-offset: a fixture key
+                RecipeId Own() => DrawRecipe.IdOf(DrawRecipe.InternDynamic(m, 1, MeshArena.AcquireDynamic(m.Nodes[1].Mesh!, key++)));
+                RecipeId id = Own();
+                DrawRecipe.RetireDynamic(id);
+                check.Expect(!id.IsNull && DrawRecipe.NumbersForCheck(m), "gone model: precondition: one in the cache keeps its number past a recipe");
+                DrawRecipe.Log = null;   // the eviction in use is on purpose
+                DrawRecipe.Assign(part.Index, Own().Slot);
+                ModelCache.Release(m);
+                ModelCache.EvictLeastRecent();
+                check.Expect(!ModelCache.Holds(m) && !DrawRecipe.NumbersForCheck(m), "gone model: precondition: the eviction did not take the number");
+                RecipeId a = Own(), b = Own();
+                DrawRecipe.Assign(part.Index, b.Slot);   // the one its eviction left goes
+                check.Expect(!a.IsNull && !b.IsNull && DrawRecipe.NumbersForCheck(m), "gone model: its recipes cannot be found by it");
+                DrawRecipe.RetireDynamic(a);
+                check.Expect(DrawRecipe.NumbersForCheck(m), "gone model: let go of while a recipe of it is left");
+                DrawRecipe.RetireDynamic(b);
+                DrawRecipe.Assign(part.Index, -1);
+                check.Expect(!DrawRecipe.NumbersForCheck(m), "gone model: kept in memory once its last recipe went");
+                DrawRecipe.CapOverride = 1;
+                int full = DrawRecipe.FlagsForCheck(0), range = MeshArena.AcquireDynamic(m.Nodes[1].Mesh!, key);
+                check.Expect(DrawRecipe.InternDynamic(m, 1, range) < 0 && !DrawRecipe.NumbersForCheck(m), "gone model: kept in memory by a recipe a full table refused");
+                MeshArena.Release(range);
+                DrawRecipe.ReleaseForCheck(full);
+            }
+            finally
+            {
+                DrawRecipe.CapOverride = null;
+                DrawRecipe.Log = log;
+                SceneDb.Parts.Free(part);
+                ModelCache.SetSource(null);
+                EndEviction(TexturesOf(names, 1));
+            }
+        }
+
         /// <summary>What the burst measured, for the suite's line.</summary>
         private static string RefusedNote
         {
@@ -191,9 +239,7 @@ namespace CX.Alloy.Db
         /// <summary>Does the arrival of material <paramref name="name"/> reach recipe <paramref name="r"/>?</summary>
         internal static bool MaterialFindsForCheck(string name, int r)
         {
-            int at = _idx.MatHead.TryGetValue(name, out int head) ? head : -1;
-            while (at >= 0 && at != r) at = _idx.MatNext[at];
-            return at == r;
+            return Under(name).Contains(r);
         }
 
         /// <summary>Files <paramref name="r"/> as refused under <paramref name="gen"/>, naming <paramref name="tex"/>.</summary>
@@ -201,8 +247,7 @@ namespace CX.Alloy.Db
         {
             int diffuse = r * TexSlots;
             _tex[diffuse] = tex;
-            _refused.At[r] = _refused.List.Count;
-            _refused.List.Add((r, gen));
+            cxrs_recipes_refuse_for_check(_table, r, gen);
         }
     }
 
@@ -226,7 +271,7 @@ namespace CX.Alloy.Db
             var table = new TexRegistry.FullTable();
             ModelDef a = Tile("a", shared, "cx_rrs_na"), b = Tile("b", shared, "cx_rrs_nb"), full = Tile("c", shared, ""), dark = Tile("d", late, ""), loading = Tile("e", "cx_rrs_e", "");
             int palette = -1;
-            uint paletteGen = 0;
+            RecipeId paletteId = default;
             TexId sharedId = default, lateId = default;
             try
             {
@@ -284,7 +329,7 @@ namespace CX.Alloy.Db
                 table.Fill();
                 MtrDef mtr = MtrDef.Parse(System.Text.Encoding.ASCII.GetBytes($"texture{AlloyRenderer.PalTexture0} {pal}\n"), "cx_rrs_mtr");
                 palette = DrawRecipe.InternDynamic(full, 1, MeshArena.Acquire(full.Nodes[1].Mesh!, null), mtrOverride: true, overrideMtr: mtr);
-                paletteGen = DrawRecipe.Gen(palette);
+                paletteId = DrawRecipe.IdOf(palette);
                 bool waited = DrawRecipe.AwaitsTexture(palette);
                 long epoch = ContentTable.DirtyEpochForCheck;
                 table.Open(1);
@@ -295,7 +340,7 @@ namespace CX.Alloy.Db
             catch (Exception e) { check.Expect(false, $"threw -- {e}"); }
             finally
             {
-                if (palette >= 0) DrawRecipe.RetireDynamic(palette, paletteGen);
+                DrawRecipe.RetireDynamic(paletteId);
                 foreach (DbId p in parts)
                 {
                     DrawRecipe.Assign(p.Index, -1);

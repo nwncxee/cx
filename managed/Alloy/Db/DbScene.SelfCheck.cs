@@ -629,6 +629,9 @@ internal static unsafe class DbSceneSelfCheck
 
         long passes = SceneDb.Audit() - audited - 1;
         check.Expect(passes == 3, $"{Frames} published frames audit the tables three times over, not {passes}");
+        long recipes = AlloyRenderer.AuditRecipes();
+        while (AlloyRenderer.AuditRecipes() == recipes) { }
+        check.Expect(recipes >= 3, $"the recipes and the content rows are audited with them, not {recipes} times");
 
         bool joined = consumer.Join(5000);
         check.Expect(joined, "the consumer thread drains every published frame and finishes");

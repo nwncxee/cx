@@ -18,12 +18,6 @@ public static partial class TileBuild
     private const float StitchNormalChangeEpsSq = 1e-5f;
     private const float StitchBucketCellSize = 0.025f;
 
-    private struct StitchedPart
-    {
-        internal int Recipe;
-        internal uint Gen;
-    }
-
     private struct BoundaryVert
     {
         internal int TileSlot;
@@ -59,7 +53,7 @@ public static partial class TileBuild
     {
         internal readonly Dictionary<(DbId Scene, int Gx, int Gy), byte> DirtyCells = new();
         internal readonly List<(DbId Scene, int Gx, int Gy)> DirtyQueue = new();
-        internal readonly Dictionary<int, StitchedPart> Active = new();
+        internal readonly Dictionary<int, RecipeId> Active = new();
 
         // Reusable per-StitchCell scratch storage (cleared after every cell so no ModelDef/MeshDef stays pinned).
         internal readonly List<CandidatePart> Parts = new();
@@ -106,9 +100,9 @@ public static partial class TileBuild
             int first = SceneDb.ObjPartFirst[obj.Index], count = SceneDb.ObjPartCount[obj.Index];
             for (int p = first; p < first + count; p++)
             {
-                if (!_stitch.Active.Remove(p, out StitchedPart had)) continue;
-                if (SceneDb.PartRecipe[p] == had.Recipe) DrawRecipe.Assign(p, -1);
-                DrawRecipe.RetireDynamic(had.Recipe, had.Gen);
+                if (!_stitch.Active.Remove(p, out RecipeId had)) continue;
+                if (DrawRecipe.Draws(p, had)) DrawRecipe.Assign(p, -1);
+                DrawRecipe.RetireDynamic(had);
             }
         }
 
@@ -773,9 +767,9 @@ public static partial class TileBuild
                 continue;
             }
 
-            bool hadActive = _stitch.Active.TryGetValue(cp.Part, out StitchedPart had);
-            if (hadActive && SceneDb.PartRecipe[cp.Part] == had.Recipe
-                && DrawRecipe.Mesh(had.Recipe) is MeshDef prevMesh && NormalsMatch(prevMesh.Normals, newNormals))
+            bool hadActive = _stitch.Active.TryGetValue(cp.Part, out RecipeId had);
+            if (hadActive && DrawRecipe.Draws(cp.Part, had)
+                && DrawRecipe.Mesh(had.Slot) is MeshDef prevMesh && NormalsMatch(prevMesh.Normals, newNormals))
                 continue;
 
             MeshDef stitched = cp.Mesh.Copy();
@@ -787,8 +781,8 @@ public static partial class TileBuild
             if (range < 0) continue;
 
             if (hadActive
-                && SceneDb.PartRecipe[cp.Part] == had.Recipe
-                && DrawRecipe.Range(had.Recipe) == range)
+                && DrawRecipe.Draws(cp.Part, had)
+                && DrawRecipe.Range(had.Slot) == range)
             {
                 // Identical stitched mesh to what this part already draws: drop extra ref and skip churn.
                 MeshArena.Release(range);
@@ -804,9 +798,9 @@ public static partial class TileBuild
             }
 
             DrawRecipe.Assign(cp.Part, dyn);
-            if (hadActive) DrawRecipe.RetireDynamic(had.Recipe, had.Gen);
+            if (hadActive) DrawRecipe.RetireDynamic(had);
 
-            _stitch.Active[cp.Part] = new StitchedPart { Recipe = dyn, Gen = DrawRecipe.Gen(dyn) };
+            _stitch.Active[cp.Part] = DrawRecipe.IdOf(dyn);
             MarkPartRecipeChanged(cp.Part);
             _stitch.PartsStitched++;
             _stitch.VertsWelded += weldedHere;
@@ -865,14 +859,14 @@ public static partial class TileBuild
 
     private static void RevertPartIfActive(CandidatePart cp)
     {
-        if (!_stitch.Active.Remove(cp.Part, out StitchedPart had)) return;
+        if (!_stitch.Active.Remove(cp.Part, out RecipeId had)) return;
         bool plan = SceneDb.PartMerged[cp.Part]
             || ((uint)cp.Node < (uint)cp.Model.Nodes.Length && !ReferenceEquals(cp.Mesh, cp.Model.Nodes[cp.Node].Mesh));
         int shared = SceneDb.PartMtrOverride[cp.Part]
             ? DrawRecipe.InternOverride(cp.Model, cp.Node, SceneDb.PartMtr[cp.Part], plan)
             : DrawRecipe.Intern(cp.Model, cp.Node, plan);
         DrawRecipe.Assign(cp.Part, shared);
-        DrawRecipe.RetireDynamic(had.Recipe, had.Gen);
+        DrawRecipe.RetireDynamic(had);
         MarkPartRecipeChanged(cp.Part);
         _stitch.PartsReverted++;
     }

@@ -491,7 +491,7 @@ public static unsafe partial class DbAnim
                 return;
             }
             _stitch.Skin[part] = skin;
-            _stitch.Held[part] = (recipe, DrawRecipe.Gen(recipe));
+            _stitch.Held[part] = DrawRecipe.IdOf(recipe);
             DrawRecipe.Assign(part, recipe);
             // the palette is solved against the skin, and this part's is now the stitched one
             _named.Bind[part] = null;

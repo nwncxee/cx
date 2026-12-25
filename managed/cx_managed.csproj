@@ -112,6 +112,8 @@
     <EmbeddedResource Include="Alloy/Golden/Fixtures/MdlOracle.tsv" LogicalName="golden/MdlOracle" />
     <!-- What the model store decides over a fixed script of requests, parses, evictions and reloads, recorded once (StoreOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/StoreOracle.tsv" LogicalName="golden/StoreOracle" />
+    <!-- What the recipe table, the content rows and the material parser make of a fixed script, recorded once (RecipeOracle). -->
+    <EmbeddedResource Include="Alloy/Golden/Fixtures/RecipeOracle.tsv" LogicalName="golden/RecipeOracle" />
   </ItemGroup>
 
   <!-- The client builds CX is measured against (ClientBuilds): a new client build is a new file here,

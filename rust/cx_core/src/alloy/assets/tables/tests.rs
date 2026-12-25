@@ -241,21 +241,6 @@ fn plt_compose_slot_vertical_flip_and_bounds() {
 
 #[test]
 fn mtr_line_render_hint_flag_and_nan_safe_clamp() {
-    assert_eq!(mtr_classify_line(b"  # comment").kind, MTR_LINE_SKIP);
-    assert_eq!(mtr_classify_line(b"// comment").kind, MTR_LINE_SKIP);
-    assert_eq!(mtr_classify_line(b"   \t\r").kind, MTR_LINE_SKIP);
-
-    let rh = mtr_classify_line(b"  renderhint   NormalAndSpecMapped");
-    assert_eq!(rh.kind, MTR_LINE_RENDERHINT);
-    assert_eq!(
-        &b"  renderhint   NormalAndSpecMapped"[rh.rest_start..rh.rest_start + rh.rest_len],
-        b"NormalAndSpecMapped"
-    );
-
-    let t12 = mtr_classify_line(b"texture12  snow_mask");
-    assert_eq!(t12.kind, MTR_LINE_TEXTURE);
-    assert_eq!(t12.tex_slot, 12);
-
     assert_eq!(mtr_extract_render_hint(b"NormalAndSpecMapped"), 2);
     assert_eq!(mtr_extract_render_hint(b"NormalTangents"), 3);
     assert_eq!(mtr_extract_render_hint(b"None"), 1);

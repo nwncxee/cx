@@ -407,6 +407,13 @@ internal static unsafe class ContentPrograms
         if (wasSetsAlpha != setsAlpha) Db.DrawRecipe.MaterialLanded();
     }
 
+    /// <summary>Off-device only: the lanes of pair <paramref name="feat"/>, which its next settling makes a layout of.</summary>
+    internal static void ParamsForCheck(int feat, ContentStage.Param[] lanes) { if (Of(feat) is { } s) s.Params = lanes; }
+
+    /// <summary>Off-device only: a registry with no pair in it, and the session's back again.</summary>
+    internal static object TakeForCheck() { RegistryState had = _reg; _reg = new RegistryState(); return had; }
+    internal static void PutBackForCheck(object had) => _reg = (RegistryState)had;
+
     /// <summary>Is the depth this pair's parts write its OWN -- its vertex half places them, or its fragment half cuts
     /// them or writes <c>gl_FragDepth</c> -- so the plain prepass and casters cannot stand in for it?</summary>
     internal static bool OwnDepth(int feat) => VerdictOf(feat).OwnDepth != 0;

@@ -465,17 +465,7 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p18_seam_assets_mtr_extract_render_hint(byte* word, nuint len);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_mtr_parse_flag(byte* word, nuint len, byte prev);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_seam_assets_mtr_clamp_ext_unit(float v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_seam_assets_mtr_clamp_emissive(float v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_seam_assets_mtr_sanitize_int_param(float v, byte round, int fallback);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p18_seam_assets_text_ttf_slot_source(int slot);
@@ -885,19 +875,6 @@ public static unsafe partial class RustHost
         fixed (byte* p = word)
             return cxrs_p18_seam_assets_mtr_extract_render_hint(p, (nuint)word.Length);
     }
-
-    internal static bool P18SaMtrParseFlag(ReadOnlySpan<byte> word, bool prev)
-    {
-        fixed (byte* p = word)
-            return cxrs_p18_seam_assets_mtr_parse_flag(p, (nuint)word.Length, prev ? (byte)1 : (byte)0) != 0;
-    }
-
-    internal static float P18SaMtrClampExtUnit(float v) => cxrs_p18_seam_assets_mtr_clamp_ext_unit(v);
-
-    internal static float P18SaMtrClampEmissive(float v) => cxrs_p18_seam_assets_mtr_clamp_emissive(v);
-
-    internal static int P18SaMtrSanitizeIntParam(float v, bool round, int fallback)
-        => cxrs_p18_seam_assets_mtr_sanitize_int_param(v, round ? (byte)1 : (byte)0, fallback);
 
     internal static int P18SaTextTtfSlotSource(int slot) => cxrs_p18_seam_assets_text_ttf_slot_source(slot);
 

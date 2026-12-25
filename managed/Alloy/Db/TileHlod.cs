@@ -96,7 +96,8 @@ internal static partial class TileHlod
 
     private readonly struct MemberCand
     {
-        public readonly int Slot, Part, Recipe, VertCount, TriCount;
+        public readonly int Slot, Part, VertCount, TriCount;
+        public readonly RecipeId Recipe;
         public readonly float Cos, Sin;
         public readonly bool IsBorder;
         public readonly MaterialKey Mat;
@@ -104,7 +105,7 @@ internal static partial class TileHlod
         public MemberCand(int slot, int part, int recipe, int vertCount, int triCount,
                           float cos, float sin, bool isBorder, MaterialKey mat)
         {
-            Slot = slot; Part = part; Recipe = recipe;
+            Slot = slot; Part = part; Recipe = DrawRecipe.IdOf(recipe);
             VertCount = vertCount; TriCount = triCount;
             Cos = cos; Sin = sin; IsBorder = isBorder; Mat = mat;
         }
@@ -112,20 +113,23 @@ internal static partial class TileHlod
 
     private readonly struct MemberRef
     {
-        public readonly int Slot, Part, Recipe;
-        public MemberRef(int slot, int part, int recipe) { Slot = slot; Part = part; Recipe = recipe; }
+        public readonly int Slot, Part;
+        public readonly RecipeId Recipe;
+        public MemberRef(int slot, int part, RecipeId recipe) { Slot = slot; Part = part; Recipe = recipe; }
     }
 
     private sealed class PendingBucket
     {
-        public int Cx, Cy, TemplateRecipe, TotalVerts, TotalTris;
+        public int Cx, Cy, TotalVerts, TotalTris;
+        public RecipeId TemplateRecipe;
         public bool IsBorder;
         public readonly List<MemberCand> Members = new(8);
     }
 
     private sealed class BuiltBucket
     {
-        public int Cx, Cy, TemplateRecipe, Range, TrisBefore, TrisAfter;
+        public int Cx, Cy, Range, TrisBefore, TrisAfter;
+        public RecipeId TemplateRecipe;
         public bool IsBorder;
         public Vector3 BMin, BMax;
         public readonly List<MemberRef> Members = new(8);
@@ -134,12 +138,12 @@ internal static partial class TileHlod
     private readonly struct ProxyRec
     {
         public readonly DbId PartId;
-        public readonly int Slot, Recipe;
-        public readonly uint RecipeGen;
+        public readonly int Slot;
+        public readonly RecipeId Recipe;
 
-        public ProxyRec(DbId partId, int slot, int recipe, uint recipeGen)
+        public ProxyRec(DbId partId, int slot, RecipeId recipe)
         {
-            PartId = partId; Slot = slot; Recipe = recipe; RecipeGen = recipeGen;
+            PartId = partId; Slot = slot; Recipe = recipe;
         }
     }
 
@@ -369,8 +373,7 @@ internal static partial class TileHlod
                     DrawRecipe.Assign(pi, -1);
                     SceneDb.Parts.Free(pr.PartId);
                 }
-                if (pr.Recipe >= 0)
-                    DrawRecipe.RetireDynamic(pr.Recipe, pr.RecipeGen);
+                DrawRecipe.RetireDynamic(pr.Recipe);
             }
             st.Proxies.Clear();
             st.Chunks.Clear();
@@ -499,7 +502,7 @@ internal static partial class TileHlod
 
             bool ok = AlloyRenderer.DbSlot(m.Slot)
                       && AlloyRenderer._oDbPart[m.Slot] == m.Part
-                      && AlloyRenderer._oDbRecipe[m.Slot] == m.Recipe
+                      && AlloyRenderer._oDbRecipe[m.Slot] == m.Recipe.Slot   // a slot that moves on lets the chunk go (OnSlotReleased)
                       && AlloyRenderer.DbSlotCls(m.Slot) == (byte)AlloyClass.Opaque
                       && SceneDb.Parts.LiveAt(m.Part)
                       && SceneDb.PartEnabled[m.Part]
@@ -743,16 +746,16 @@ internal static partial class TileHlod
             MemberCand mc = bucket.Members[m];
             if (!AlloyRenderer.DbSlot(mc.Slot)
                 || AlloyRenderer._oDbPart[mc.Slot] != mc.Part
-                || AlloyRenderer._oDbRecipe[mc.Slot] != mc.Recipe
+                || AlloyRenderer._oDbRecipe[mc.Slot] != mc.Recipe.Slot
                 || !SceneDb.Parts.LiveAt(mc.Part)
-                || !DrawRecipe.Held(mc.Recipe))
+                || !DrawRecipe.Live(mc.Recipe))
                 continue;
 
-            int srcRange = DrawRecipe.Range(mc.Recipe);
+            int srcRange = DrawRecipe.Range(mc.Recipe.Slot);
             if (srcRange < 0 || MeshArena.FormatOf(srcRange) != MeshArena.Fmt.Static) continue;
             if (!MeshArena.Runs(srcRange, 0, out _, out _, out int ni, out _) || ni < 3) continue;
 
-            MeshDef? mesh = DrawRecipe.Mesh(mc.Recipe);
+            MeshDef? mesh = DrawRecipe.Mesh(mc.Recipe.Slot);
             int nv = mesh != null ? mesh.Positions.Length : 0;
             if (nv <= 0 || mergedV + nv > MaxBucketVerts) continue;
 
@@ -990,7 +993,8 @@ internal static partial class TileHlod
                            && !IsProxySlot(mr.Slot)
                            && st.MemberChunk[mr.Slot] < 0
                            && AlloyRenderer._oDbPart[mr.Slot] == mr.Part
-                           && AlloyRenderer._oDbRecipe[mr.Slot] == mr.Recipe
+                           && AlloyRenderer._oDbRecipe[mr.Slot] == mr.Recipe.Slot
+                           && DrawRecipe.Live(mr.Recipe)
                            && SceneDb.Parts.LiveAt(mr.Part)
                            && SceneDb.PartEnabled[mr.Part]
                            && !SceneDb.PartMerged[mr.Part]
@@ -1005,7 +1009,7 @@ internal static partial class TileHlod
                 continue;
             }
 
-            int hlodRecipe = DrawRecipe.InternHlod(b.TemplateRecipe, b.Range, b.BMin, b.BMax, b.IsBorder);
+            int hlodRecipe = DrawRecipe.InternHlod(DrawRecipe.Live(b.TemplateRecipe) ? b.TemplateRecipe.Slot : -1, b.Range, b.BMin, b.BMax, b.IsBorder);
             if (hlodRecipe < 0)
             {
                 MeshArena.Release(b.Range);
@@ -1014,12 +1018,12 @@ internal static partial class TileHlod
             }
             // Ownership of b.Range transferred to hlodRecipe.
             b.Range = -1;
-            uint hlodGen = DrawRecipe.Gen(hlodRecipe);
+            RecipeId hlodId = DrawRecipe.IdOf(hlodRecipe);
 
             DbId partId = SceneDb.Parts.Alloc();
             if (partId.IsNull)
             {
-                DrawRecipe.RetireDynamic(hlodRecipe, hlodGen);
+                DrawRecipe.RetireDynamic(hlodId);
                 continue;
             }
 
@@ -1050,7 +1054,7 @@ internal static partial class TileHlod
             {
                 st.ProxyPartSet.Remove(pi);
                 DrawRecipe.Assign(pi, -1);
-                DrawRecipe.RetireDynamic(hlodRecipe, hlodGen);
+                DrawRecipe.RetireDynamic(hlodId);
                 SceneDb.Parts.Free(partId);
                 continue;
             }
@@ -1069,7 +1073,7 @@ internal static partial class TileHlod
             }
 
             CommittedChunk chunk = st.Chunks[chunkIdx];
-            var pr = new ProxyRec(partId, proxySlot, hlodRecipe, hlodGen);
+            var pr = new ProxyRec(partId, proxySlot, hlodId);
             chunk.Proxies.Add(pr);
             st.Proxies.Add(pr);
 

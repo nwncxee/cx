@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod caster_pass;
+pub mod content_table;
 pub mod color_look;
 pub mod db;
 pub mod hit_test;
@@ -11,6 +12,7 @@ pub mod model_workers;
 pub mod model_compile;
 pub mod owned_textures;
 pub mod photo_saved;
+pub mod recipe_audit;
 pub mod renderer;
 pub mod scene;
 pub mod scene_audit;

@@ -527,7 +527,7 @@ internal static partial class DbSelfCheck
 
             // Retire the dynamic recipe before freeing the model
             DrawRecipe.Assign(p, -1);
-            DrawRecipe.RetireDynamic(dyn, DrawRecipe.Gen(dyn));
+            DrawRecipe.RetireDynamic(DrawRecipe.IdOf(dyn));
             CleanupDbObjects(model);
         }
         finally

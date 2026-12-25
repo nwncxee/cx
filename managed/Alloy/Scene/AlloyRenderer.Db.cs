@@ -176,6 +176,13 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>High-water mark of the ownership table, for <see cref="TileHlod"/>'s static tile scan.</summary>
     internal static int DbOwnCount => _ownCount;
 
+    /// <summary>A share of <see cref="DrawRecipe.Audit"/>, over the seats there are; answers the whole passes so far.</summary>
+    internal static long AuditRecipes()
+    {
+        int seats = Math.Min(_ownCount, _oDbPart.Length);
+        return DrawRecipe.Audit(_oDbPart.AsSpan(0, seats), _oDbRecipe.AsSpan(0, seats), _oFeat.AsSpan(0, seats * 4));
+    }
+
     /// <summary>Current draw class of seated slot <paramref name="slot"/> (255 when out of range), for
     /// <see cref="TileHlod"/>'s live invalidation check.</summary>
     internal static byte DbSlotCls(int slot) => (uint)slot < (uint)_oCls.Length ? _oCls[slot] : (byte)255;
@@ -610,7 +617,7 @@ public sealed unsafe partial class AlloyRenderer
         _oEntry[i] = -1;
         _oTri[i] = DbTri(part);
         _oNode[i] = IntPtr.Zero;
-        _oItem[i] = -1; _oPrim[i] = (int)DrawRecipe.Prim(recipe);
+        _oItem[i] = -1; _oPrim[i] = 0;
         // Every DB draw comes out of the one mesh arena, so there is no per-VDO VAO to name and no harvest
         // to wait for: the slot's VAO term is the arena's bit and the range is the part's.
         _oVao[i] = 0; _oLodBit[i] = DbArenaVaoBit;
@@ -740,7 +747,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         int qt = (rf & RecipeFlag.RotateTexture) != 0 && (uint)o < SceneDb.MaxObjects
                ? SceneDb.ObjTexRotate[o] & 3 : 0;
-        if (qt == 0) { _oCos[i] = DrawRecipe.Cos(recipe); _oSin[i] = DrawRecipe.Sin(recipe); return; }
+        if (qt == 0) { _oCos[i] = DrawRecipe.Cos; _oSin[i] = DrawRecipe.Sin; return; }
         _oCos[i] = TexRotCos[qt]; _oSin[i] = TexRotSin[qt];
     }
 
@@ -1615,7 +1622,7 @@ public sealed unsafe partial class AlloyRenderer
         int wasBoneSlots = _boneSlots;
         DbId obj = default, part = default;
         int dynRange = -1, dynRecipe = -1, badRecipe = -1;
-        uint dynGen = 0;
+        RecipeId dynId = default;
         Mdl.ModelDef? model = null;
         try
         {
@@ -1673,7 +1680,7 @@ public sealed unsafe partial class AlloyRenderer
 
             dynRange = MeshArena.AcquireDynamic(mesh, 0xB04E_50A9_0000_0001UL);
             dynRecipe = DrawRecipe.InternDynamic(model, 1, dynRange);
-            dynGen = dynRecipe >= 0 ? DrawRecipe.Gen(dynRecipe) : 0;
+            dynId = DrawRecipe.IdOf(dynRecipe);
             check.Expect(dynRecipe >= 0 && !MeshArena.SkinnedRange(DrawRecipe.Range(dynRecipe)),
                          "the stock dynamic dangly recipe uses an unskinned Fmt.Static arena range");
 
@@ -1727,7 +1734,7 @@ public sealed unsafe partial class AlloyRenderer
                 SceneDb.Parts.Free(part);
             }
             if (obj.Value != 0 && SceneDb.Objects.Valid(obj)) SceneDb.Objects.Free(obj);
-            if (dynRecipe >= 0) DrawRecipe.RetireDynamic(dynRecipe, dynGen);
+            DrawRecipe.RetireDynamic(dynId);
             if (model != null) DrawRecipe.Forget(model);
             DrawRecipe.Pump();
             DrawRecipe.Pump();

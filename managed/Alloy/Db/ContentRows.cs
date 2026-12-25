@@ -1,7 +1,8 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using CX.Framework;
 
 namespace CX.Alloy.Db;
@@ -11,65 +12,62 @@ namespace CX.Alloy.Db;
 /// values, under the engine's own upload rules. Engine-free, so the self-check drives it on hand-written materials.</summary>
 internal static class ContentRows
 {
-    /// <summary>The <c>MaterialParameter</c> name field the engine matches an object's override against
-    /// (<c>Material::SetMaterialParam</c> @0x4c5d70: <c>strncasecmp</c> over 0x40).</summary>
-    private const int NameChars = 64;
-
-    /// <summary>Fill <paramref name="lanes"/> and their on-masks <paramref name="on"/> for a stage
-    /// laid out as <paramref name="ps"/>. A lane the material does not state -- or states in a shape its uniform cannot
-    /// take -- stays off, and the stage reads the uniform's own GLSL default there, as the engine's program would with
-    /// no upload behind it.</summary>
-    internal static void Fill(Span<ContentTable.PoolEntry> on, Span<Vector4> lanes, MtrDef? mtr, ReadOnlySpan<ContentStage.Param> ps,
-                              IReadOnlyList<Seam.MaterialParams.ContentOverride>? overs)
+    /// <summary>What a fill reads beside the material, in two arrays of the pool's, which <see cref="Dispose"/> gives back: four ints
+    /// for each uniform (its name's place and length in <see cref="Text"/>, kind, lane), then four for each value an object set (its
+    /// name's place and length, its text's), and the characters of them all.</summary>
+    internal ref struct Words
     {
-        on.Clear();
-        lanes.Clear();
-        if (mtr == null) return;
-        foreach (ContentStage.Param p in ps)
+        private const int Each = 4;
+        public readonly int[] Head;
+        public readonly char[] Text;
+        public readonly int Uniforms;
+        public int Overs, TextLen;
+
+        /// <summary>Of <paramref name="overs"/>, those that reach the material named <paramref name="mtr"/>.</summary>
+        public Words(string mtr, ReadOnlySpan<ContentStage.Param> ps, IReadOnlyList<Seam.MaterialParams.ContentOverride>? overs)
         {
-            if ((uint)p.Lane >= (uint)lanes.Length) continue;
-            // the engine binds a parameter to the uniform its .mtr name spells, case for case (glGetUniformLocation);
-            // the LAST such line wins, as each one re-uploads over the one before
-            int at = -1;
-            for (int i = 0; i < mtr.Parameters.Count; i++)
-                if (mtr.Parameters[i].Name == p.Name) at = i;
-            if (at < 0) continue;
-            (string name, float[] values, bool isInt) = mtr.Parameters[at];
-            if (overs != null)
-                foreach (Seam.MaterialParams.ContentOverride o in overs)
-                    if (o.Applies(mtr.Name) && string.Compare(o.Name, 0, name, 0, NameChars, StringComparison.OrdinalIgnoreCase) == 0)
-                        values = Reparse(o.Value, isInt, values.Length) ?? values;
-            if (!Fits(p.Kind, isInt, values.Length)) continue;
-            lanes[p.Lane] = new Vector4(values[0], values.Length > 1 ? values[1] : 0f,
-                                        values.Length > 2 ? values[2] : 0f, values.Length > 3 ? values[3] : 0f);
-            ContentTable.MaskWord(on, p.Lane) |= ContentTable.MaskBit(p.Lane);
+            Uniforms = ps.Length;
+            int chars = 1, set = overs?.Count ?? 0;
+            foreach (ContentStage.Param p in ps) chars += p.Name.Length;
+            for (int i = 0; i < set; i++) chars += overs![i].Name.Length + overs[i].Value.Length;
+            Head = ArrayPool<int>.Shared.Rent((ps.Length + set + 1) * Each);
+            Text = ArrayPool<char>.Shared.Rent(chars);
+            Span<int> to = Head;
+            foreach (ContentStage.Param p in ps) { Add(p.Name, to); to[2] = (int)p.Kind; to[3] = p.Lane; to = to[Each..]; }
+            for (int i = 0; i < set; i++)
+            {
+                if (!overs![i].Applies(mtr)) continue;
+                Add(overs[i].Name, to);
+                Add(overs[i].Value, to[2..]);
+                to = to[Each..];
+                Overs++;
+            }
         }
+
+        private void Add(string word, Span<int> at)
+        {
+            word.CopyTo(Text.AsSpan(TextLen));
+            (at[0], at[1]) = (TextLen, word.Length);
+            TextLen += word.Length;
+        }
+
+        public readonly void Dispose() { ArrayPool<int>.Shared.Return(Head); ArrayPool<char>.Shared.Return(Text); }
     }
 
-    /// <summary>Does the engine's upload of a <c>parameter</c> line reach a uniform of this kind? An <c>int</c>
-    /// line takes an <c>int</c>, a one-value <c>float</c> line a <c>float</c>, any longer one a <c>vec4</c>
-    /// (<c>GLRender::SetUniforms</c> @0x4ccbf0); the engine refuses an upload that does not fit the type.</summary>
-    internal static bool Fits(ContentStage.ParamKind kind, bool isInt, int count)
-        => RustHost.P18DbSceneContentParamFits((byte)kind, isInt, count);
+    [DllImport("cxrs")]
+    private static extern unsafe void cxrs_content_fill(ContentTable.PoolEntry* on, int onCount, Vector4* lanes, int laneCount, IntPtr mtr,
+                                                        int* head, int uniforms, int overs, char* text, int textLen);
 
-    /// <summary>An object's override string, read under the entry's own type, as the engine's synthetic re-parse
-    /// does: an int takes its first token, a one-value float its first token, any other float as many as scan
-    /// (the count moves with them). Null when nothing scans.</summary>
-    internal static float[]? Reparse(string value, bool isInt, int count)
+    /// <summary>Fill <paramref name="lanes"/> and their on-masks <paramref name="on"/> for a stage laid out as
+    /// <paramref name="ps"/>, in Rust (<c>cx_core::alloy::db::content_rows</c>). A lane the material does not state -- or
+    /// states in a shape its uniform cannot take -- stays off, and the stage reads the uniform's own GLSL default there.</summary>
+    internal static unsafe void Fill(Span<ContentTable.PoolEntry> on, Span<Vector4> lanes, MtrDef? mtr, ReadOnlySpan<ContentStage.Param> ps,
+                                     IReadOnlyList<Seam.MaterialParams.ContentOverride>? overs)
     {
-        string[] tok = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (tok.Length == 0) return null;
-        if (isInt)
-            return int.TryParse(tok[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int i) ? [i] : null;
-        if (count == 1)
-            return float.TryParse(tok[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float f) && float.IsFinite(f) ? [f] : null;
-        var vals = new List<float>(4);
-        foreach (string t in tok)
-        {
-            if (vals.Count == 4 || !float.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) || !float.IsFinite(v)) break;
-            vals.Add(v);
-        }
-        return vals.Count == 0 ? null : vals.ToArray();
+        using var w = new Words(mtr?.Name ?? "", ps, overs);
+        fixed (ContentTable.PoolEntry* o = on) fixed (Vector4* l = lanes) fixed (int* head = w.Head) fixed (char* text = w.Text)
+            cxrs_content_fill(o, on.Length, l, lanes.Length, mtr?.Rust ?? IntPtr.Zero, head, w.Uniforms, w.Overs, text, w.TextLen);
+        GC.KeepAlive(mtr);
     }
 
     /// <summary>Off-device. Oracle: a hand-written <c>.mtr</c>, hand-written overrides as the engine's NWScript path
@@ -107,7 +105,8 @@ internal static class ContentRows
         check.Expect(cp[0].X == 26f, "an override filtered to another material reached this one");
         check.Expect(cp[2].X == 0f, "an override filtered to this material, in another case, did not reach it");
         check.Expect((on[0][0] & (1u << 4)) == 0, "an override added a parameter the .mtr never declares");
-        check.Expect(Reparse("7 8", isInt: false, count: 1) is [7f] && Reparse("x", isInt: true, count: 1) == null,
+        Fill(on, cp, mtr, ps, [new("", "fScale", "7 8"), new("", "iMode", "x")]);
+        check.Expect(cp[0].X == 7f && cp[2].X == 1f,
                      "a one-value float does not keep only its first token, or a non-number scanned");
         log.Info(check.Ok ? "ContentRows.SelfCheck: passed" : "ContentRows.SelfCheck: FAILED");
         return check.Ok;

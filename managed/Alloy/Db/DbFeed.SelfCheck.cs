@@ -280,6 +280,16 @@ public static unsafe partial class DbFeed
         }
     }
 
+    /// <summary>The seats on a row that is not theirs, as a whole pass of the audit counts them now.</summary>
+    private static int SeatRowsStale()
+    {
+        long begun = AlloyRenderer.AuditRecipes();
+        while (AlloyRenderer.AuditRecipes() <= begun + 1) { }
+        string found = DrawRecipe.Audited();
+        int at = found.IndexOf("seat rows ", StringComparison.Ordinal);
+        return at < 0 ? 0 : int.Parse(found.AsSpan(at + 10), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     /// <summary>A part keeps its slot while its object's material values change, and a replay opens with a reset that
     /// frees the object's row for anyone to take. The seated part must follow, or it reads another row's lanes.</summary>
     private static void ObjectValues(Checker check)
@@ -311,6 +321,7 @@ public static unsafe partial class DbFeed
 
             Seam.MaterialParams.Set(o, "", "", "", null);
             int stolen = Db.ContentTable.ObjectRow(recipe, Other);
+            check.Expect(SeatRowsStale() == 1, "the audit finds the seat left on a row that went to another object");
             Seam.MaterialParams.Set(o, "rgbC0", "2.0", "", null);
             TakeFrame();
             int again = AlloyRenderer.DbRowForSelfCheck(slot);
@@ -318,6 +329,7 @@ public static unsafe partial class DbFeed
                          $"after a replay the seated part reads row {again}, which its row {own} went to another object as {stolen}");
             check.Expect(AlloyRenderer.DbRecordRowCurrentForSelfCheck(slot),
                          "the seated part's record kept the row it held before the replay");
+            check.Expect(SeatRowsStale() == 0, "and finds none once the part has followed");
             check.Expect(DbGui.ContentRowForSelfCheck(h.Index, recipe) == again, "a GUI draw kept the row its object held before the replay");
 
             Seam.MaterialParams.Set(o, "", "", "", null);
@@ -684,13 +696,20 @@ public static unsafe partial class DbFeed
         ModelDef g = OneMeshModel("cx_selfcheck_rg"), k = OneMeshModel("cx_selfcheck_rk");
         int range = MeshArena.AcquireDynamic(g.Nodes[1].Mesh!, 0x5E1F_C4EC_0000_0001UL);
         int rg = DrawRecipe.InternDynamic(g, 1, range);
-        uint gen = DrawRecipe.Gen(rg);
+        RecipeId id = DrawRecipe.IdOf(rg);
         DrawRecipe.Forget(g);   // the model goes first, and its eviction retires the private recipe
         DrawRecipe.Pump(); DrawRecipe.Pump();
         int rk = DrawRecipe.Intern(k, 1, plan: false);
         check.Expect(rg >= 0 && rk == rg, $"the evicted private recipe's slot is reused (got {rk}, retired {rg})");
-        DrawRecipe.RetireDynamic(rg, gen);   // ...and then its part's drop arrives late
+        DrawRecipe.RetireDynamic(id);   // ...and then its part's drop arrives late
         check.Expect(DrawRecipe.Range(rk) >= 0, "a late dynamic drop leaves the slot's new tenant alone");
+        DbId heir = SceneDb.Parts.Alloc();
+        SceneDb.PartRecipe[heir.Index] = -1;
+        DrawRecipe.Assign(heir.Index, rk);
+        check.Expect(!DrawRecipe.Live(id) && !DrawRecipe.Draws(heir.Index, id) && DrawRecipe.Draws(heir.Index, DrawRecipe.IdOf(rk)),
+                     "a part on the new tenant is not taken for one on the recipe the slot held before");
+        DrawRecipe.Assign(heir.Index, -1);
+        SceneDb.Parts.Free(heir);
         DrawRecipe.Forget(k);
 
         // A part index re-tenanted by another model asks for the same per-instance key with a different mesh.
