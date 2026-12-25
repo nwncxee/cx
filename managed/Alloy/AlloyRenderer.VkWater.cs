@@ -156,7 +156,7 @@ public sealed unsafe partial class AlloyRenderer
             if (VkWaterIsHostedContent(_gFeat[g])) anyHosted = true;
             else anyStock = true;
         }
-        if (!anyStock && FluidWater.Active && _vkFluid.Area.Current.WaterfallRunCount > 0)
+        if (!anyStock && FluidWater.Active && _vkFluid.FallInView)
             anyStock = true;
         bool fluidReady = anyStock && FluidWater.Active && VkFluidWaterProgramEnsure(vk, log) && VkWaterSamplers(vk, s);
         if (anyStock && !fluidReady && !s.Failed) VkWaterProgramEnsure(vk, s, log);

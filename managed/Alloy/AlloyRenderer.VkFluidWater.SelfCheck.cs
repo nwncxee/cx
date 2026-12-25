@@ -381,6 +381,18 @@ public sealed unsafe partial class AlloyRenderer
                 "unstaged RecEnroll defers draw without invalidating SubdivVbo");
             _gate[slotA].RecEnroll = _gate[slotA].EnrollGen;
 
+            // A captured fall asks for the water step while it or its spray is in view, never from behind the camera.
+            st.SubdivRuns = [new SubdivRun { Slot = slotA, VertCount = 6, IsWaterfall = true }];
+            ref VkFluidArea fallArea = ref st.Area.Current;
+            (fallArea.SubdivRunCount, fallArea.WaterfallRunCount) = (1, 1);
+            bool FallFrom(float x, int face) => VkFluidFallInView(st, WorldDepth.Fold(EnvProbe.FaceVpAt(new Vector3(x, 0f, 0f), face, 200f)));
+            check.Expect(FallFrom(-60f, 0) && !FallFrom(-60f, 1), "a waterfall 60 m ahead is in view, and behind the camera it is not");
+            check.Expect(FallFrom(-FluidFallSprayMargin, 1), "a waterfall just behind the camera still counts: its spray reaches the view");
+            SceneDb.ObjVisible[objA.Index] = false;
+            check.Expect(!FallFrom(-60f, 0), "a hidden waterfall is not in view");
+            SceneDb.ObjVisible[objA.Index] = true;
+            (fallArea.SubdivRunCount, fallArea.WaterfallRunCount) = (0, 0);
+
             // Permuting _order must keep geomSig identical.
             _order[0] = slotB;
             _order[1] = slotA;

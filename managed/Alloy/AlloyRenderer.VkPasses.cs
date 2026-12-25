@@ -365,7 +365,8 @@ public sealed unsafe partial class AlloyRenderer
         if (!_capturing && FluidWater.Active)
         {
             VkFluidEnsureWaterBoxes(vk, cl, s, log);
-            if (!water && _vkFluid.Area.Current.WaterfallRunCount > 0) water = true;
+            _vkFluid.FallInView = VkFluidFallInView(_vkFluid, in vp);
+            water |= _vkFluid.FallInView;
             float fovY = proj.M22 != 0f ? 2f * MathF.Atan(1f / MathF.Abs(proj.M22)) : 1.0f;
             FluidWater.UpdateCamera(EyePos, near, fovY);
         }
