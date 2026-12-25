@@ -1163,35 +1163,32 @@ books	no seat left: as many parts as there are seats, and two more	high 163840 l
 marked	no seat left: as many parts as there are seats, and two more	cull all, casters all, touched (163840 5dce81 0 1 .. 163839), shadows baked again
 order	no seat left: as many parts as there are seats, and two more	163840: (163840 5dce81 0 1 .. 163839), runs 0-163840 163840-163840 163840-163840 163840-163840 163840-163840, movers (81920 aa6b15 16384 16385 .. 163839)
 grids	no seat left: as many parts as there are seats, and two more	objects 6 filed 6 movers 0 unboxed in 2 cells, seats 81920 filed 0 unboxed in 1; all: objects 2 4 6 8 10 11 9 7 5 3 1 12 seats (81920 89fc2f 147455 147454 .. 0); east: objects 2 4 6 8 10 11 12 seats -; east and a bit: objects 2 4 6 8 10 11 12 seats -; a slab: objects 2 4 6 8 10 11 9 7 5 3 1 12 seats -
-answers	no seat left: some go, nobody is asked again	the late ones sit at -1 and -1, wrote 0: seated 0 released 0 rewritten 0
-chains	no seat left: some go, nobody is asked again	0: (4097 184f0d 147455 147454 .. 143359)
-books	no seat left: some go, nobody is asked again	high 163840 live 147456 free 16384/0 (16384 3e1a23 147456 147457 .. 163839) set 180224 static set 81920 grid gen 81920 mover gen 98304 static keys 16384 casters 163840 tenancy 163840 seated 163840 released 16384 refused 2 cast on 163840 static churn 81920 mover churn 98304 static fold 1 static part 2, movers (65536 0c39bd 16384 16385 .. 131071)
-marked	no seat left: some go, nobody is asked again	cull all, casters -, touched -
-order	no seat left: some go, nobody is asked again	147456: (147456 4697db 0 1 .. 147455), runs 0-147456 147456-147456 147456-147456 147456-147456 147456-147456, movers (65536 0c39bd 16384 16385 .. 131071)
-grids	no seat left: some go, nobody is asked again	objects 6 filed 5 movers 0 unboxed in 2 cells, seats 81920 filed 0 unboxed in 1; all: objects 2 4 6 8 11 9 7 5 3 1 12 seats (81920 89fc2f 147455 147454 .. 0); east: objects 2 4 6 8 11 12 seats -; east and a bit: objects 2 4 6 8 11 12 seats -; a slab: objects 2 4 6 8 11 9 7 5 3 1 12 seats -
-answers	no seat left: one of the two asks	wrote 1: seated 1 released 0 rewritten 0
-chains	no seat left: one of the two asks	0: (4097 a4a235 163839 147455 .. 143360)
-books	no seat left: one of the two asks	high 163840 live 147457 free 16383/16383 (16383 d88f56 147456 147457 .. 163838) set 180225 static set 81920 grid gen 81920 mover gen 98305 static keys 16384 casters 163841 tenancy 163841 seated 163841 released 16384 refused 2 cast on 163841 static churn 81920 mover churn 98305 static fold 1 static part 2, movers (65537 04f687 16384 16385 .. 163839)
-marked	no seat left: one of the two asks	cull 163839 163839 after -, casters 163839 163839, touched 163839
-order	no seat left: one of the two asks	147457: (147457 dd0dd3 0 1 .. 163839), runs 0-147457 147457-147457 147457-147457 147457-147457 147457-147457, movers (65537 04f687 16384 16385 .. 163839)
-answers	no seat left: the crowd goes	True False, wrote 147456: seated 0 released 147456 rewritten 0
+answers	no seat left: some go	the late ones sit at -1 and -1, wrote 2: seated 2 released 0 rewritten 0, static parts 1
+chains	no seat left: some go	0: (4097 e463ea 163838 163839 .. 143361)
+books	no seat left: some go	high 163840 live 147458 free 16382/16382 (16382 07feff 147456 147457 .. 163837) set 180226 static set 81921 grid gen 81921 mover gen 98305 static keys 16384 casters 163842 tenancy 163842 seated 163842 released 16384 refused 2 cast on 163842 static churn 81921 mover churn 98305 static fold 1 static part 3, movers (65537 04f687 16384 16385 .. 163839)
+marked	no seat left: some go	cull all, casters 163839 163839 163838 163838, touched 163839 163838, shadows baked again
+order	no seat left: some go	147458: (147458 6c44ba 0 1 .. 163839), runs 0-147458 147458-147458 147458-147458 147458-147458 147458-147458, movers (65537 04f687 16384 16385 .. 163839)
+grids	no seat left: some go	objects 6 filed 5 movers 0 unboxed in 2 cells, seats 81921 filed 0 unboxed in 2; all: objects 2 4 6 8 11 9 7 5 3 1 12 seats (81921 73ee72 147455 147454 .. 163838); east: objects 2 4 6 8 11 12 seats 163838; east and a bit: objects 2 4 6 8 11 12 seats 163838; a slab: objects 2 4 6 8 11 9 7 5 3 1 12 seats -
+answers	no seat left: one of the two is touched	wrote 1: seated 0 released 0 rewritten 1
+marked	no seat left: one of the two is touched	cull - after 163839 163839 163838 163838, casters -, touched -
+answers	no seat left: the crowd goes	True True, wrote 147456: seated 0 released 147456 rewritten 0
 seats	no seat left: the crowd goes	4096 moved 6ada9a4c: 0 free; .. 4095 free
 columns	no seat left: the crowd goes	_oDbPart:c02580 _oDbRecipe:c02580 _oTri:34dd67 _castOk:34dd67 _dBox:4c792a
-chains	no seat left: the crowd goes	0: 163839
-books	no seat left: the crowd goes	high 163840 live 1 free 163839/16383 (163839 6add89 147456 147457 .. 147455) set 327681 static set 163840 grid gen 163840 mover gen 163841 static keys 163840 casters 163841 tenancy 163841 seated 163841 released 163840 refused 2 cast on 163841 static churn 163840 mover churn 163841 static fold 1 static part 2, movers 163839
-marked	no seat left: the crowd goes	cull - after 163839 163839, casters -, touched -, shadows baked again
-order	no seat left: the crowd goes	1: 163839, runs 0-1 1-1 1-1 1-1 1-1, movers 163839
-grids	no seat left: the crowd goes	objects 1 filed 1 movers 0 unboxed in 1 cells, seats 0 filed 0 unboxed in 0; all: objects 11 12 seats -; east: objects 11 12 seats -; east and a bit: objects 11 12 seats -; a slab: objects 11 12 seats -
+chains	no seat left: the crowd goes	0: 163838 163839
+books	no seat left: the crowd goes	high 163840 live 2 free 163838/16382 (163838 391b2a 147456 147457 .. 147455) set 327682 static set 163841 grid gen 163841 mover gen 163841 static keys 163840 casters 163842 tenancy 163842 seated 163842 released 163840 refused 2 cast on 163842 static churn 163841 mover churn 163841 static fold 1 static part 3, movers 163839
+marked	no seat left: the crowd goes	cull - after -, casters -, touched -, shadows baked again
+order	no seat left: the crowd goes	2: 163838 163839, runs 0-2 2-2 2-2 2-2 2-2, movers 163839
+grids	no seat left: the crowd goes	objects 1 filed 1 movers 0 unboxed in 1 cells, seats 1 filed 0 unboxed in 1; all: objects 11 12 seats 163838; east: objects 11 12 seats 163838; east and a bit: objects 11 12 seats 163838; a slab: objects 11 12 seats -
 answers	no seat left: and one comes	wrote 1: seated 1 released 0 rewritten 0
-chains	no seat left: and one comes	0: 147455 163839
-books	no seat left: and one comes	high 163840 live 2 free 163838/163838 (163838 8ac3d2 147456 147457 .. 147454) set 327682 static set 163840 grid gen 163840 mover gen 163842 static keys 163840 casters 163842 tenancy 163842 seated 163842 released 163840 refused 2 cast on 163842 static churn 163840 mover churn 163842 static fold 1 static part 2, movers 163839 147455
+chains	no seat left: and one comes	0: 147455 163838 163839
+books	no seat left: and one comes	high 163840 live 3 free 163837/163837 (163837 cab28e 147456 147457 .. 147454) set 327683 static set 163841 grid gen 163841 mover gen 163842 static keys 163840 casters 163843 tenancy 163843 seated 163843 released 163840 refused 2 cast on 163843 static churn 163841 mover churn 163842 static fold 1 static part 3, movers 163839 147455
 marked	no seat left: and one comes	cull 147455 147455 after -, casters 147455 147455, touched 147455
-order	no seat left: and one comes	2: 147455 163839, runs 0-2 2-2 2-2 2-2 2-2, movers 147455 163839
-grids	no seat left: and one comes	objects 1 filed 2 movers 0 unboxed in 1 cells, seats 0 filed 0 unboxed in 0; all: objects 11 9 12 seats -; east: objects 11 9 12 seats -; east and a bit: objects 11 9 12 seats -; a slab: objects 11 9 12 seats -
+order	no seat left: and one comes	3: 147455 163838 163839, runs 0-3 3-3 3-3 3-3 3-3, movers 147455 163839
+grids	no seat left: and one comes	objects 1 filed 2 movers 0 unboxed in 1 cells, seats 1 filed 0 unboxed in 1; all: objects 11 9 12 seats 163838; east: objects 11 9 12 seats 163838; east and a bit: objects 11 9 12 seats 163838; a slab: objects 11 9 12 seats -
 answers	no seat left: everything gone	wrote 0: seated 0 released 0 rewritten 0
 chains	no seat left: everything gone	0: -
-books	no seat left: everything gone	high 163840 live 0 free 163840/163838 (163840 99c52f 147456 147457 .. 163839) set 327684 static set 163840 grid gen 163840 mover gen 163844 static keys 163842 casters 163842 tenancy 163842 seated 163842 released 163842 refused 2 cast on 163842 static churn 163840 mover churn 163844 static fold 1 static part 2
-marked	no seat left: everything gone	cull - after 147455 147455, casters -, touched -
+books	no seat left: everything gone	high 163840 live 0 free 163840/163837 (163840 05b70c 147456 147457 .. 163838) set 327686 static set 163842 grid gen 163842 mover gen 163844 static keys 163843 casters 163843 tenancy 163843 seated 163843 released 163843 refused 2 cast on 163843 static churn 163842 mover churn 163844 static fold 1 static part 3
+marked	no seat left: everything gone	cull - after 147455 147455, casters -, touched -, shadows baked again
 order	no seat left: everything gone	0: -, runs 0-0 0-0 0-0 0-0 0-0, movers -
 grids	no seat left: everything gone	objects 0 filed 0 movers 0 unboxed in 0 cells, seats 0 filed 0 unboxed in 0; all: objects - seats -; east: objects - seats -; east and a bit: objects - seats -; a slab: objects - seats -
 answers	too many waiting: a model that fills the arena	wrote 2: seated 2 released 0 rewritten 0

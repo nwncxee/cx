@@ -459,6 +459,26 @@ fn a_long_list_comes_in_pieces() {
 }
 
 #[test]
+fn who_found_no_seat_gets_one_when_it_is_free() {
+    let mut h = Host::new(3, 8);
+    let a = h.make(WORLD, 0, &[1, 1]).unwrap();
+    let b = h.make(WORLD, 0, &[2, 2, 2]).unwrap();
+    h.frame();
+    let late = h.db.object[b].first + 1;
+    assert_eq!((h.drawn.len(), &h.fold.unseated[..]), (3, &[late, late + 1][..]));
+    // marked while it stands there, it stands there once
+    h.db.mark(Of::Parts, late as usize, DIRTY_XFORM);
+    h.frame();
+    assert_eq!((h.log.len(), h.fold.unseated.len()), (0, 2));
+    h.end(a);
+    h.frame();
+    assert_eq!((h.drawn.len(), h.fold.unseated.len()), (1, 2), "the seats came free in this frame's fold");
+    h.frame();
+    assert_eq!((h.whats(), h.drawn.len(), h.fold.unseated.len()), ([Seat, Stage, Seat, Stage].to_vec(), 3, 0));
+    assert!(h.log.iter().all(|l| l.what != Stage || l.how == TEXTURES));
+}
+
+#[test]
 fn a_range_past_the_table_is_counted_and_not_walked() {
     let mut h = Host::new(16, 8);
     let o = h.make(WORLD, 0, &[1]).unwrap();
@@ -527,9 +547,10 @@ fn no_slot_keeps_what_its_last_part_left() {
                 assert_eq!(d.recipe, h.db.recipe[p], "frame {f}");
                 assert!(d.staged || h.fold.waits[p] || h.fold.over.contains(&d.part), "frame {f}: part {p} is not staged and nobody asks again");
             }
-            for p in (0..PARTS).filter(|&p| ample && h.db.parts.live_at(p) && h.db.recipe[p] >= 0) {
+            assert!(h.fold.unseated.len() <= PARTS && (!ample || h.fold.unseated.is_empty()));
+            for p in (0..PARTS).filter(|&p| h.db.parts.live_at(p) && h.db.recipe[p] >= 0) {
                 let world = h.db.object(h.db.object_of(p).object).scene == WORLD;
-                assert!(!world || h.db.seat[p] >= 0 || h.fold.filed[h.db.object_of(p).object].scene != WORLD, "frame {f}: part {p} has no seat");
+                assert!(!world || h.fold.stands[p] || h.db.seat[p] >= 0 || h.fold.filed[h.db.object_of(p).object].scene != WORLD, "frame {f}: part {p} has no seat");
             }
         }
         for o in h.live() {

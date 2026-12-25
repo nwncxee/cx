@@ -265,6 +265,11 @@ impl Seats {
         self.books.high.get() as usize
     }
 
+    /// Seats that nobody has.
+    pub fn room(&self) -> usize {
+        self.part.len().saturating_sub(self.books.live.get() as usize)
+    }
+
     /// The part and the recipe of a slot, -1 each for a free one.
     pub fn tenant(&self, slot: usize) -> (i32, i32) {
         (self.part[slot].get(), self.recipe[slot].get())

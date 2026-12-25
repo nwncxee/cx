@@ -162,6 +162,9 @@ pub struct Fold {
     room: usize,
     /// Those there was no room for. They are marked again when the next frame begins.
     over: Vec<i32>,
+    /// Parts that found the table full, in that order, each once. They are marked again as seats come free.
+    unseated: Vec<i32>,
+    stands: Vec<bool>,
 }
 
 /// The three things a fold moves, as one call has them.
@@ -206,6 +209,8 @@ impl Fold {
             waits: vec![false; parts],
             room: waiting,
             over: Vec::new(),
+            unseated: Vec::new(),
+            stands: vec![false; parts],
         }
     }
 
@@ -233,6 +238,15 @@ impl Fold {
             for p in self.over.drain(..) {
                 if t.db.lives(Of::Parts, p as usize) {
                     t.db.mark_part(p as usize, DIRTY_MATERIAL);
+                }
+            }
+            let room = t.seats.room().min(self.unseated.len());
+            for p in self.unseated.drain(..room) {
+                let p = p as usize;
+                self.stands[p] = false;
+                if t.db.lives(Of::Parts, p) && t.db.seat_of(p) < 0 && t.db.recipe_of(p) >= 0 {
+                    // a seat's columns and its textures are written as for a new one; its light was never gone
+                    t.db.mark_part(p, DIRTY_TREE);
                 }
             }
         }
@@ -491,7 +505,12 @@ impl Fold {
             return;
         }
         let fresh = t.db.seat_of(p) < 0;
-        let Some((slot, line)) = seat(t.seats, t.db, p, recipe) else { return };
+        let Some((slot, line)) = seat(t.seats, t.db, p, recipe) else {
+            if !core::mem::replace(&mut self.stands[p], true) {
+                self.unseated.push(p as i32);
+            }
+            return;
+        };
         if let Some(l) = line {
             say(l);
         }

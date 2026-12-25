@@ -408,8 +408,8 @@ internal static partial class RecipeOracle
             DbId late = Thing(m, new Vector3(10, 10, 0)), later = Thing(m, new Vector3(20, 10, 0), Still);
             Fold("as many parts as there are seats, and two more");
             Say($"the late ones sit at {SceneDb.PartSlot[PartOf(late)]} and {SceneDb.PartSlot[PartOf(later)]}");
-            Gone(held[^1]); held.RemoveAt(held.Count - 1); Fold("some go, nobody is asked again");
-            SceneDb.Touch(late, Dirty.Material); Fold("one of the two asks");
+            Gone(held[^1]); held.RemoveAt(held.Count - 1); Fold("some go");
+            SceneDb.Touch(late, Dirty.Material); Fold("one of the two is touched");
             foreach (DbId id in held) Dropped(id);
             Say($"{SceneDb.PartSlot[PartOf(late)] >= 0} {SceneDb.PartSlot[PartOf(later)] >= 0}"); Fold("the crowd goes");
             Thing(m, new Vector3(30, 10, 0)); Fold("and one comes");
