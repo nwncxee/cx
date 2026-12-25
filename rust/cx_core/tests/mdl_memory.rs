@@ -188,7 +188,7 @@ fn whatever_a_parse_takes_is_charged() {
 
 #[test]
 fn a_thousand_flares_of_one_long_name_are_refused() {
-    let (count, long) = (1000, 512 << 10);
+    let (count, long) = (1000, 1 << 20);
     let (list, name) = (KIDS + 64, KIDS + 64 + count * 4);
     let mut file = compiled(&[(ROOT + 0x6c, 3), (ROOT + 0xa4, list as i32), (ROOT + 0xa8, count as i32)]);
     file.extend(std::iter::repeat_n((name as i32).to_le_bytes(), count).flatten());
@@ -196,9 +196,10 @@ fn a_thousand_flares_of_one_long_name_are_refused() {
     file.push(0);
     let size = file.len() as i32 - 12;
     put(&mut file, 4, size);
-    let before = BYTES.with(Cell::get);
-    let (answer, _) = parse(&file, &mut Nobody, &budget(file.len()));
-    let took = BYTES.with(Cell::get) - before;
+    let (before, b) = (BYTES.with(Cell::get), budget(file.len()));
+    let most = b.left().0;
+    let (answer, _) = parse(&file, &mut Nobody, &b);
+    let took = (BYTES.with(Cell::get) - before) as u64;
     assert_eq!(answer.err(), Some(Stop::Budget));
-    assert!(took <= 300 << 20, "{took} bytes");
+    assert!(took <= most, "{took} bytes");
 }
