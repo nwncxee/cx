@@ -496,14 +496,9 @@ public sealed unsafe partial class AlloyRenderer
                 if (_oTri[i] != IntPtr.Zero) DbVacate(i);   // the last tenant's line was left behind
                 _oBone[i] = -1; _oDpAt[i] = -1;
                 _dBox[i] = default;
-                UnstampRecord(i);
-                SetCastOk(i, false);
-                DbInvalidatePltRecipe(line.With);
                 DbWriteColumns(i, line.Row, line.With);
                 break;
             case SeatDo.Change:
-                DbInvalidatePltRecipe(line.With);
-                DbInvalidatePltRecipe(_oDbRecipe[i]);
                 // A recipe swap (e.g. rigged dangly -> stock dynamic) can drop RecipeFlag.Skinned before PoseSkinned
                 // runs, stranding _oBone on a Fmt.Static draw; clear it and rebuild order/casters.
                 int b = _oBone[i];
@@ -528,7 +523,6 @@ public sealed unsafe partial class AlloyRenderer
         int recipe = SceneDb.PartRecipe[part];
         if (held < 0 || recipe < 0 || (uint)held >= (uint)_oDbPart.Length || _oDbPart[held] != part) return;
         bool world = SeatTable.Retold(part, recipe);
-        DbInvalidatePltRecipe(recipe);
         DbWriteColumns(held, part, recipe);
         DbTexDirty(held);
         CasterGen++;
@@ -558,7 +552,6 @@ public sealed unsafe partial class AlloyRenderer
         _moverSlots.Set(i, false);
         _pltSlots.Set(i, false);
         _footprintSlots.Set(i, false);
-        ClearStageDepMask(i);
         _oTri[i] = IntPtr.Zero;
         // PoseSkinned only walks the skinned list, which drops this slot at the next rebuild
         int b = _oBone[i];
