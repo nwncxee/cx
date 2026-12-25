@@ -33,8 +33,8 @@ internal static unsafe partial class GrassField
     /// <summary>Workgroups one patch may be split across, and the blades each is sized for.</summary>
     private const int MaxSplit = 64, SplitBlades = 2048;
     /// <summary>Records the scatter may append per frame: 96MB of stream. Each draw takes a region sized on the
-    /// CPU to its exact upper bound this frame, so a region never overflows; only the sum can pass this, and
-    /// the period line says when it did.</summary>
+    /// CPU to what the ladder and the snow leave of it (<see cref="Regions"/>); a view that asks for more pulls the
+    /// full-density radius in until it fits, and the period line says when it did.</summary>
     private const int RecordCap = 1 << 21;
     /// <summary>Card materials drawn per frame, one indirect draw each (a card draws with its atlas bound).
     /// The tileset's own plus a server's overrides: a handful in practice.</summary>
@@ -109,13 +109,23 @@ internal static unsafe partial class GrassField
     /// <summary>CPU-side face stream. Allocated once, cold: the draw path never allocates.</summary>
     private static GrassFace[]? _faces;
 
-    /// <summary>The frame's visible patch table, two uvec4 each (<c>cx_gblade_c.glsl</c>'s <c>uPatch</c>).</summary>
-    private static readonly uint[] _visTable = new uint[MaxPatches * 8];
+    /// <summary>One visible patch as the scatter reads it: two uvec4 (<c>cx_grass_c.glsl</c>'s <c>uPatch</c>).</summary>
+    [StructLayout(LayoutKind.Sequential, Size = 32)]
+    private struct VisPatch
+    {
+        public int First, Count, Blades;
+        /// <summary>The ladder's keep at the patch's nearest point.</summary>
+        public float Keep;
+        public int Mat;
+    }
+
+    /// <summary>The frame's visible patches.</summary>
+    private static readonly VisPatch[] _visTable = new VisPatch[MaxPatches];
     private static readonly float[] _matTable = new float[MaxGrassMaterials * MatVec4 * 4];
     /// <summary>Draw slot -> the material drawn in it; <see cref="_slotCount"/> are live this frame.</summary>
     private static readonly int[] _slotMat = new int[Slots];
     private static readonly int[] _slotBase = new int[Slots];
-    private static int _slotCount, _slotsOver, _clipped;
+    private static int _slotCount, _slotsOver, _fitted;
 
     private static int _drawnGen = -1, _frame;
     /// <summary>Set from the chat thread by a <see cref="Grass.Density"/> set; consumed by the render thread
@@ -126,7 +136,7 @@ internal static unsafe partial class GrassField
     // period counters
     private static int _frames, _visible, _culled, _baked, _refused, _disabled;
     private static int _bladeNear, _bladeFar;
-    private static long _candidates;
+    private static long _reserved;
     /// <summary>Cap latches, cleared with the tables in <see cref="Forget"/> rather than per period: they
     /// describe the resident field, not the frame, and a cap that stops being reported reads as headroom
     /// that is not there.</summary>
@@ -190,11 +200,13 @@ internal static unsafe partial class GrassField
     private static readonly ScatterState _scatter = new();
 
     /// <summary>Per-frame candidate scratch for <see cref="Plan"/>'s soft horizon patch budget: indices and
-    /// camera distances of frustum-visible patches before trimming the far tail. Allocated once.</summary>
+    /// camera distances of frustum-visible patches before trimming the far tail, then the drawn ones as the
+    /// region plan reads them. Allocated once.</summary>
     private sealed class PlanState
     {
         public readonly int[] Idx = new int[MaxPatches];
         public readonly float[] Dist = new float[MaxPatches];
+        public readonly RustP18GrassPatchSpan[] Spans = new RustP18GrassPatchSpan[MaxPatches];
     }
     private static readonly PlanState _plan = new();
 
@@ -213,16 +225,16 @@ internal static unsafe partial class GrassField
     /// <summary>Current Vulkan scatter key for <paramref name="f"/> and <paramref name="bladesBuilt"/>.</summary>
     internal static VkScatterKey VkScatterState(in VkFrame f, bool bladesBuilt)
         => new(_scatter.Epoch, f, bladesBuilt, Grass.Style.V, NearSegments, FarSegments,
-               Grass.Density.V, Grass.BladeDensity.V, Grass.BladeLod.V, Grass.Lod.V, Grass.LodMin.V,
+               Grass.Density.V, Grass.BladeDensity.V, Grass.BladeLod.V, _vkg.Plan.Lod, Grass.LodMin.V,
                Grass.LodWidth.V, Grass.LodHeight.V, Grass.Clump.V, _vkg.Plan.Far > 0f ? _vkg.Plan.Far : FarDist(),
-               SnowThinShare(Weather.Snow, Weather.CurrentKind == Weather.Kind.Snow ? Weather.Density : 0f),
+               SnowThinNow(),
                new Vector3(_pushOriginX, _pushOriginY, _pushPerUnit / PushRes));
 
     /// <summary>Content hash of this frame's staged patch descriptors and material table for scatter reuse.</summary>
     internal static uint VkScatterDataHash(in VkFrame f)
     {
         uint h = 2166136261u;
-        foreach (uint u in _visTable.AsSpan(0, f.Patches * 8)) h = (h ^ u) * 16777619u;
+        foreach (uint u in VkPatches(f.Patches)) h = (h ^ u) * 16777619u;
         foreach (uint u in MemoryMarshal.Cast<float, uint>(_matTable.AsSpan(0, f.Mats * MatVec4 * 4))) h = (h ^ u) * 16777619u;
         return h;
     }
@@ -367,15 +379,9 @@ internal static unsafe partial class GrassField
         // engine's DoBinBucket simply refuses to draw them. Ignoring it renders grass a server just removed.
         ResolveTextures(tids, live);
         int* bits = stackalloc int[MaxGrassMaterials];
-        bool* cards = stackalloc bool[MaxGrassMaterials];
-        ClassifyAll(tids, live, bits, cards, bladeProg);
+        ClassifyAll(tids, live, bits, bladeProg);
 
-        // each draw's upper bound this frame: the blades its visible patches can keep at their nearest point.
-        // A patch straddling the blade detail radius counts toward both blade draws.
-        long* bound = stackalloc long[MaxGrassMaterials];
-        for (int m = 0; m < MaxGrassMaterials; m++) bound[m] = 0;
-        long nearB = 0, farB = 0, most = 0;
-        float bladeLod = Grass.BladeLod.V;
+        long most = 0;
         float floorFar = MathF.Min(MathF.Max(Grass.Lod.V, HorizonMinFar), farDist);
         float span = farDist - floorFar;
         float invSpan = span > 0f ? HorizonBuckets / span : 0f;
@@ -416,59 +422,59 @@ internal static unsafe partial class GrassField
             float d = ps.Dist[i];
             if (d > farDist) { _culled++; continue; }
             ref Patch q = ref _patches[ps.Idx[i]];
-            // keep(NEAREST point of the patch), so it is never smaller than the keep any blade of the patch
-            // computes for itself: the scatter rejects on it before the blade's own test closes the gap
-            float keep = Keep(d);
-            int o = n * 8;
-            _visTable[o] = (uint)q.First; _visTable[o + 1] = (uint)q.Count; _visTable[o + 2] = (uint)q.Blades;
-            _visTable[o + 3] = BitConverter.SingleToUInt32Bits(keep); _visTable[o + 4] = (uint)q.Mat;
-            _visTable[o + 5] = 0; _visTable[o + 6] = 0; _visTable[o + 7] = 0;
-            long upto = (long)MathF.Ceiling(q.Blades * MathF.Min(keep * 1.2f, 1f));
-            if (bits[q.Mat] != 0)
-            {
-                if (d < bladeLod) nearB += upto;
-                if (BoxFar(q.Min, q.Max, eye) >= bladeLod) farB += upto;
-            }
-            if (cards[q.Mat]) bound[q.Mat] += upto;
-            _candidates += upto;
+            ps.Dist[n] = d;
+            _visTable[n] = new VisPatch { First = q.First, Count = q.Count, Blades = q.Blades, Mat = q.Mat };
+            ps.Spans[n] = new RustP18GrassPatchSpan { Blades = q.Blades, Mat = q.Mat, Near = d, Far = BoxFar(q.Min, q.Max, eye) };
             most = Math.Max(most, q.Blades);
             n++;
         }
         if (n == 0) return 0;
         _visible += n;
+        Span<int> cards = stackalloc int[MaxGrassMaterials];
+        float lod = Regions(ps.Spans.AsSpan(0, n), live, bits, cards);
+        // keep(NEAREST point of the patch), so it is never smaller than the keep any blade of the patch
+        // computes for itself: the scatter rejects on it before the blade's own test closes the gap
+        for (int i = 0; i < n; i++) _visTable[i].Keep = Keep(ps.Dist[i], lod);
         f = new FramePlan(eye, nearDist, farDist, (int)Math.Clamp((most + SplitBlades - 1) / SplitBlades, 1, MaxSplit),
-                          WriteMaterials(live, bound, bits, nearB, farB));
+                          WriteMaterials(live, cards, bits), lod);
         return n;
     }
 
-    /// <summary>What <see cref="Plan"/> decided for the frame's draws: the eye, the fade band, the scatter's split and
-    /// one past the highest material written.</summary>
-    private readonly record struct FramePlan(Vector3 Eye, float Near, float Far, int Split, int Mats);
+    /// <summary>What <see cref="Plan"/> decided for the frame's draws: the eye, the fade band, the scatter's split, one
+    /// past the highest material written, and the full-density radius the records fit under.</summary>
+    private readonly record struct FramePlan(Vector3 Eye, float Near, float Far, int Split, int Mats, float Lod);
+
+    /// <summary>Size the blade regions and each material's card region (<paramref name="cards"/>) for the visible
+    /// <paramref name="spans"/>; the full-density radius they were sized for, at most <see cref="Grass.Lod"/>.</summary>
+    private static float Regions(ReadOnlySpan<RustP18GrassPatchSpan> spans, bool* live, int* bits, Span<int> cards)
+    {
+        Span<RustP18GrassCells> cells = stackalloc RustP18GrassCells[MaxGrassMaterials];
+        for (int m = 0; m < MaxGrassMaterials; m++)
+        {
+            CAurGrassInfo info = live[m] ? GrassInfo(m) : default;
+            Span<float> prob = info.IsNull ? default : info.Prob;
+            cells[m] = info.IsNull ? default : new RustP18GrassCells { Prob = new Vector4(prob[0], prob[1], prob[2], prob[3]), BladeBits = (uint)bits[m] };
+        }
+        var t = new RustP18GrassPlanTerms { Lod = Grass.Lod.V, LodMin = Grass.LodMin.V, BladeLod = Grass.BladeLod.V, SnowThin = SnowThinNow(), CardKeep = CardKeep };
+        RustP18GrassRegions r = RustHost.P18EnvGrassPlanRegions(spans, cells, in t, cards);
+        (_bladeNear, _bladeFar) = (r.Near, r.Far);
+        _reserved += (long)r.Near + r.Far + r.Cards;
+        if (r.Fitted != 0) _fitted++;
+        return r.Lod;
+    }
 
     /// <summary>The procedural blade multiplier the bake applies: 1 under the texture style.</summary>
     private static float BladeMul => Grass.Style.V == Grass.StyleBlades ? Grass.BladeDensity.V : 1f;
 
-    /// <summary>Does this material draw any card? Any drawn cell (cell 0 is the engine's fallback) that is not
-    /// a BLADE cell. Asked once per material per frame, from <see cref="ClassifyAll"/>.</summary>
-    private static bool CardCells(CAurGrassInfo info, int bits)
-    {
-        if (info.IsNull) return false;
-        Span<float> prob = info.Prob;
-        int used = 1;
-        for (int k = 0; k < 4; k++) if (prob[k] > 0f) used |= 1 << k;
-        return (used & ~bits) != 0;
-    }
+    /// <summary>The share of card-cell blades the scatter keeps: the blade multiplier, thinned back out.</summary>
+    private static float CardKeep => 1f / MathF.Max(BladeMul, 1f);
 
-    /// <summary>Lay the frame's regions out -- near blades, far blades, then a card slot per material with card
-    /// cells and visible blades, each sized to its upper bound -- and fill the material table. Returns one
-    /// past the highest material written.</summary>
-    private static int WriteMaterials(bool* live, long* bound, int* bits, long nearB, long farB)
+    /// <summary>Lay the frame's regions out -- near blades, far blades, then a card slot per material with
+    /// <paramref name="cards"/> records to draw -- and fill the material table. Returns one past the highest
+    /// material written.</summary>
+    private static int WriteMaterials(bool* live, ReadOnlySpan<int> cards, int* bits)
     {
-        long used = 0;
-        bool clipped = false;
-        long Take(long want) { long c = Math.Min(want, RecordCap - used); clipped |= c < want; used += c; return c; }
-        _bladeNear = (int)Take(nearB);
-        _bladeFar = (int)Take(farB);
+        int used = _bladeNear + _bladeFar;
         _slotCount = 0;
         int top = 0;
         for (int m = 0; m < MaxGrassMaterials; m++)
@@ -492,17 +498,15 @@ internal static unsafe partial class GrassField
                 _matTable[q] = c.X; _matTable[q + 1] = c.Y; _matTable[q + 2] = c.Z;
                 if (r % 3 == 0) _matTable[q + 3] = _bladeLen[m * 4 + r / 3];
             }
-            if (bound[m] <= 0) continue;
+            if (cards[m] <= 0) continue;
             if (_slotCount >= Slots) { _slotsOver++; continue; }
-            long cap = Take(bound[m]);
-            if (cap <= 0) continue;
             int slot = _slotCount++;
             _slotMat[slot] = m;
-            _slotBase[slot] = (int)(used - cap);
+            _slotBase[slot] = used;
+            used += cards[m];
             _matTable[o + 5] = slot;
-            _matTable[o + 6] = cap;
+            _matTable[o + 6] = cards[m];
         }
-        if (clipped) _clipped++;
         return top;
     }
 
@@ -525,10 +529,9 @@ internal static unsafe partial class GrassField
         FramePlan p = _vkg.Plan;
         var t = new RustAlloyGrassScatterTerms
         {
-            Lod = new Vector4(Grass.Lod.V, Grass.LodMin.V, Grass.LodWidth.V, Grass.LodHeight.V), Eye = p.Eye, PushWindow = PushWindow,
+            Lod = new Vector4(p.Lod, Grass.LodMin.V, Grass.LodWidth.V, Grass.LodHeight.V), Eye = p.Eye, PushWindow = PushWindow,
             Fade = new Vector2(p.Near, p.Far), Clump = new Vector2(ClumpCell, Grass.Clump.V), BladeCap = new Int2(_bladeNear, _bladeFar),
-            SnowThin = SnowThinShare(Weather.Snow, Weather.CurrentKind == Weather.Kind.Snow ? Weather.Density : 0f),
-            Near = Grass.BladeLod.V, CardKeep = 1f / MathF.Max(BladeMul, 1f),
+            SnowThin = SnowThinNow(), Near = Grass.BladeLod.V, CardKeep = CardKeep,
         };
         Frustum(in vp, t.Planes);
         return t;
@@ -588,6 +591,9 @@ internal static unsafe partial class GrassField
     internal static float SnowThinShare(float cover, float falling)
         => RustHost.P18EnvGrassSnowThinShare(cover, falling, Grass.SnowThin.V, Grass.SnowFall.V);
 
+    /// <summary><see cref="SnowThinShare"/> under this frame's weather.</summary>
+    private static float SnowThinNow() => SnowThinShare(Weather.Snow, Weather.CurrentKind == Weather.Kind.Snow ? Weather.Density : 0f);
+
     /// <summary>What every grass program reads: camera, ladder, fade, wind, push map. The dither moves with the frame while the
     /// temporal pass reconstructs from it, unless <paramref name="still"/>.</summary>
     private static RustAlloyGrassTerms SharedTerms(in Matrix4x4 vp, bool vlit, bool ground, bool still)
@@ -597,9 +603,9 @@ internal static unsafe partial class GrassField
         {
             Vp = vp, Tuft = Grass.Tuft.V, Width = Grass.Width.V, CastWidth = Grass.CastWidth.V, VertexLit = vlit ? 1 : 0,
             // the snow on the ground (Weather's integrator) thins the field by rank and winters the survivors
-            Snow = new Vector2(SnowThinShare(Weather.Snow, Weather.CurrentKind == Weather.Kind.Snow ? Weather.Density : 0f), Weather.Snow * Grass.SnowLook.V),
+            Snow = new Vector2(SnowThinNow(), Weather.Snow * Grass.SnowLook.V),
             Fade = new Vector2(p.Near, p.Far), Frame = !still && PostChain.TaaOn ? AlloyRenderer.FrameSeq & 63 : 0,
-            Lod = new Vector4(Grass.Lod.V, Grass.LodMin.V, Grass.LodWidth.V, Grass.LodHeight.V),
+            Lod = new Vector4(p.Lod, Grass.LodMin.V, Grass.LodWidth.V, Grass.LodHeight.V),
             WindGain = Grass.Wind.V, WindSpeed = Grass.WindSpeed.V, Gust = AirScene.GustUniform, Edge = MathF.Max(Grass.Edge.V, 0.01f),
             PushGain = Grass.Push.V, PushWindow = PushWindow, GroundOn = ground ? 1 : 0,
         };
@@ -625,8 +631,10 @@ internal static unsafe partial class GrassField
     /// <see cref="Grass.Lod"/>, then <c>(lod/d)^2</c> -- the screen area a patch covers falls with the square
     /// of its distance, so this holds the blades PER PIXEL constant -- floored at <see cref="Grass.LodMin"/>.
     /// The vertex stage's <c>CxGrassKeep</c> is this function character for character.</summary>
-    internal static float Keep(float d)
-        => RustHost.P18EnvGrassKeep(d, Grass.Lod.V, Grass.LodMin.V);
+    internal static float Keep(float d) => Keep(d, Grass.Lod.V);
+
+    /// <summary><see cref="Keep(float)"/> under the full-density radius <paramref name="lod"/> a frame was planned with.</summary>
+    private static float Keep(float d, float lod) => RustHost.P18EnvGrassKeep(d, lod, Grass.LodMin.V);
 
     // ---- culling maths -----------------------------------------------------------------------
 
@@ -668,7 +676,7 @@ internal static unsafe partial class GrassField
     // ---- diagnostics -------------------------------------------------------------------------
 
     internal static void ResetPeriod()
-    { _slotsOver = 0; _clipped = 0; _frames = 0; _visible = 0; _culled = 0; _baked = 0; _disabled = 0; _candidates = 0; _pushWalked = 0; _pushSkips = 0; _pushTexels = 0; _pushOver = 0; _pushFrames = 0; }
+    { _slotsOver = 0; _fitted = 0; _frames = 0; _visible = 0; _culled = 0; _baked = 0; _disabled = 0; _reserved = 0; _pushWalked = 0; _pushSkips = 0; _pushTexels = 0; _pushOver = 0; _pushFrames = 0; }
 
     internal static string Stats()
     {
@@ -678,10 +686,10 @@ internal static unsafe partial class GrassField
         if (_frames == 0) return "grass idle";
         return $"grass {_patchCount} patches / {_faceCount} faces / {_bladesResident} blades resident, " +
                $"{(float)_visible / _frames:F0} patches drawn + {(float)_culled / _frames:F0} culled per frame, " +
-               $"{(float)_candidates / _frames:F0} blades past the ladder, {_baked} baked" + DbNote() +
+               $"{(float)_reserved / _frames:F0} records reserved, {_baked} baked" + DbNote() +
                (_thinned == 0 ? "" : $", {_thinned} patches thinned to {MaxPatchBlades} blades") +
                (_slotsOver == 0 ? "" : $", {_slotsOver} MATERIAL-FRAMES PAST THE {Slots} DRAW SLOTS (not drawn)") +
-               (_clipped == 0 ? "" : $", {_clipped} FRAMES OVER THE {RecordCap} RECORD CAP (far grass clipped) -- lower /grass density or far") +
+               (_fitted == 0 ? "" : $", {_fitted} FRAMES THINNED TO THE {RecordCap} RECORD CAP (full density to {_vkg.Plan.Lod:F0} of {Grass.Lod.V:F0}u) -- lower /grass density or bladedensity") +
                // A refusal is invisible in every other number here -- the patch is present and empty, so
                // "0 blades" and "the area has no grass" read identically without it.
                (_refused == 0 ? "" : $", {_refused} LISTS REFUSED (no faces, no height, or a material index " +

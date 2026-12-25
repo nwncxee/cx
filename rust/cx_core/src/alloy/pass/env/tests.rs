@@ -371,6 +371,102 @@ fn particles_allocator_grouping_tint_and_billboard_math() {
     assert_eq!(part_tint_clamp_cell(f32::NAN, 0.0, 0.1), 0);
 }
 
+/// A square field of `side` x `side` ten-metre patches ahead of an eye `up` metres over its near edge.
+fn grass_field_spans(side: i32, blades: i32, up: f32) -> vec::Vec<GrassPatchSpan> {
+    let mut out = vec![];
+    for y in 0..side {
+        for x in 0..side {
+            let (dx, dy) = (((x - side / 2) * 10).abs() as f32, (y * 10) as f32);
+            let (near, far) = (dx * dx + dy * dy, (dx + 10.0) * (dx + 10.0) + (dy + 10.0) * (dy + 10.0));
+            out.push(GrassPatchSpan { blades, mat: 0, near: (near + up * up).sqrt(), far: (far + up * up).sqrt() });
+        }
+    }
+    out
+}
+
+/// Grass blades in three cells and a card tuft in the fourth, as the ultra preset scatters them.
+const GRASS_MIXED: GrassCells = GrassCells { prob: [0.3, 0.3, 0.3, 0.1], blade_bits: 0b0111 };
+const GRASS_ULTRA: GrassPlanTerms =
+    GrassPlanTerms { lod: 60.0, lod_min: 0.02, blade_lod: 28.0, snow_thin: 0.0, card_keep: 1.0 / 12.0 };
+
+#[test]
+fn grass_cards_keep_their_region_however_many_blades_are_in_view() {
+    let mut cards = [0i32; 1];
+    let mut last = f32::INFINITY;
+    for side in 1..=16 {
+        let field = grass_field_spans(side, 28_000, 12.0);
+        let r = grass_plan_regions(&field, &[GRASS_MIXED], &GRASS_ULTRA, &mut cards);
+        assert!(cards[0] > 0, "{side}: the tufts lost their draw");
+        assert_eq!(r.cards, cards[0]);
+        assert!(i64::from(r.near) + i64::from(r.far) + i64::from(r.cards) <= GRASS_RECORD_CAP);
+        assert_eq!(r.fitted != 0, r.lod < GRASS_ULTRA.lod);
+        assert!(r.lod >= 10.0 && r.lod <= last, "{side}: a wider view never pushes the radius back out");
+        last = r.lod;
+    }
+    assert!(last < GRASS_ULTRA.lod, "the widest view is past the budget");
+
+    // snow leaves a tenth of the blades standing: the same view fits whole
+    let snow = GrassPlanTerms { snow_thin: 0.9, ..GRASS_ULTRA };
+    let r = grass_plan_regions(&grass_field_spans(16, 28_000, 12.0), &[GRASS_MIXED], &snow, &mut cards);
+    assert_eq!((r.fitted, r.lod), (0, 60.0));
+    assert!(cards[0] > 0);
+}
+
+#[test]
+fn grass_regions_hold_what_the_scatter_appends() {
+    let shares = grass_cell_shares(&GRASS_MIXED);
+    for (snow_thin, near) in [(0.0f32, 5.0f32), (0.9, 5.0), (0.0, 100.0), (0.85, 100.0)] {
+        let t = GrassPlanTerms { snow_thin, ..GRASS_ULTRA };
+        let field = [GrassPatchSpan { blades: 200_000, mat: 0, near, far: near }];
+        let mut cards = [0i32; 1];
+        let r = grass_plan_regions(&field, &[GRASS_MIXED], &t, &mut cards);
+        // the scatter's own draws, blade by blade: a hashed rank, then a cell, then the card thinning
+        let keep = grass_keep(near, t.lod, t.lod_min) * 1.2;
+        let (mut blades, mut tufts, mut st) = (0, 0, 7u32);
+        for j in 0..200_000u32 {
+            let rank = ((grass_hash(j.wrapping_mul(0x9e37_79b1)) >> 8) as f32) * (1.0 / 16_777_216.0);
+            if rank > keep || rank > 1.0 - snow_thin {
+                continue;
+            }
+            if grass_rnd(&mut st) < shares.0 {
+                blades += 1;
+            } else if grass_rnd(&mut st) < t.card_keep {
+                tufts += 1;
+            }
+        }
+        let region = r.near + r.far;
+        assert!(blades <= region && tufts <= cards[0], "{blades} of {region}, {tufts} of {}", cards[0]);
+        assert!(region < blades + blades / 10 + 200, "{region} reserved for {blades}");
+        assert!(cards[0] < tufts * 2 + 200, "{} reserved for {tufts}", cards[0]);
+    }
+}
+
+#[test]
+fn grass_regions_survive_a_view_no_radius_fits_and_bad_input() {
+    // forty full patches underfoot, one of another material: every draw is scaled, none is dropped
+    let mut field = vec![GrassPatchSpan { blades: 262_144, mat: 0, near: 0.0, far: 40.0 }; 40];
+    field[39] = GrassPatchSpan { blades: 50, mat: 1, near: 0.0, far: 40.0 };
+    let mut cards = [0i32; 2];
+    let r = grass_plan_regions(&field, &[GRASS_MIXED; 2], &GRASS_ULTRA, &mut cards);
+    assert!(r.fitted != 0 && r.near > 0 && r.far > 0 && cards[0] > 0 && cards[1] > 0);
+    assert!(i64::from(r.near) + i64::from(r.far) + i64::from(r.cards) <= GRASS_RECORD_CAP);
+
+    let bad = [
+        GrassPatchSpan { blades: -5, mat: 0, near: 1.0, far: 2.0 },
+        GrassPatchSpan { blades: 100, mat: -1, near: 1.0, far: 2.0 },
+        GrassPatchSpan { blades: 100, mat: 9, near: 1.0, far: 2.0 },
+    ];
+    let r = grass_plan_regions(&bad, &[GRASS_MIXED; 2], &GRASS_ULTRA, &mut cards);
+    assert_eq!((r.near, r.far, r.cards, cards), (0, 0, 0, [0, 0]));
+    let nan = GrassPlanTerms { lod: f32::NAN, lod_min: f32::NAN, blade_lod: f32::NAN, snow_thin: f32::NAN, card_keep: f32::NAN };
+    let r = grass_plan_regions(&grass_field_spans(4, 100, 2.0), &[GRASS_MIXED], &nan, &mut cards);
+    assert!(r.lod == 0.0 && r.fitted == 0);
+
+    // a table that adds up to nothing falls back to cell 0, one past 1 is cut where the draw ends
+    assert_eq!(grass_cell_shares(&GrassCells { prob: [0.0; 4], blade_bits: 1 }), (1.0, 0.0));
+    assert_eq!(grass_cell_shares(&GrassCells { prob: [1.0, 1.0, 0.0, 0.0], blade_bits: 1 }), (1.0, 0.0));
+}
+
 #[test]
 fn grass_field_budgets_push_border_and_atlas() {
     let mut s1 = 12345u32;

@@ -25,6 +25,40 @@ internal struct RustP18PushBounds
     public int X0, Y0, X1, Y1;
 }
 
+/// <summary><c>GrassPatchSpan</c>: a visible grass patch's blades and material, and the eye's distances to its nearest
+/// and farthest points.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustP18GrassPatchSpan
+{
+    public int Blades, Mat;
+    public float Near, Far;
+}
+
+/// <summary><c>GrassCells</c>: the odds of a material's four atlas cells, and the bits of those drawn as blades.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustP18GrassCells
+{
+    public Vector4 Prob;
+    public uint BladeBits;
+}
+
+/// <summary><c>GrassPlanTerms</c>: the ladder, the detailed-blade radius, and the shares gone under snow and kept of cards.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustP18GrassPlanTerms
+{
+    public float Lod, LodMin, BladeLod, SnowThin, CardKeep;
+}
+
+/// <summary><c>GrassRegions</c>: the full-density radius the regions fit under, the two blade regions, the cards' sum, and
+/// whether the radius was pulled in.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustP18GrassRegions
+{
+    public float Lod;
+    public int Near, Far, Cards;
+    public uint Fitted;
+}
+
 /// <summary><c>GroundFoot</c>: the world XY box of the vertices an object stands on; <c>Count</c> 0 is empty.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustP18GroundFoot
@@ -994,6 +1028,11 @@ public static unsafe partial class RustHost
         float farDist, float lod, int budget, int totalVisible, int nearCount, int* histPtr, nuint histLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_p18_pass_env_grass_plan_regions(
+        RustP18GrassPatchSpan* patches, nuint patchesLen, RustP18GrassCells* cells, RustP18GrassPlanTerms* terms,
+        int* outCards, nuint mats, RustP18GrassRegions* outRegions);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern byte cxrs_p18_pass_env_grass_frustum_planes(Matrix4x4* vp, Vector4* outPlanes);
 
@@ -1069,6 +1108,21 @@ public static unsafe partial class RustHost
         fixed (int* hp = hist)
             return cxrs_p18_pass_env_grass_horizon_far_dist(
                 farDist, lod, budget, totalVisible, nearCount, hp, (nuint)hist.Length);
+    }
+
+    /// <summary>Size the frame's record regions for the visible <paramref name="patches"/>; <paramref name="cards"/> takes
+    /// one card region a material of <paramref name="cells"/>.</summary>
+    internal static RustP18GrassRegions P18EnvGrassPlanRegions(ReadOnlySpan<RustP18GrassPatchSpan> patches, ReadOnlySpan<RustP18GrassCells> cells,
+                                                              in RustP18GrassPlanTerms terms, Span<int> cards)
+    {
+        RustP18GrassRegions r = default;
+        cards.Clear();
+        fixed (RustP18GrassPatchSpan* pp = patches)
+        fixed (RustP18GrassCells* cp = cells)
+        fixed (RustP18GrassPlanTerms* tp = &terms)
+        fixed (int* op = cards)
+            cxrs_p18_pass_env_grass_plan_regions(pp, (nuint)patches.Length, cp, tp, op, (nuint)Math.Min(cells.Length, cards.Length), &r);
+        return r;
     }
 
     internal static void P18EnvGrassFrustumPlanes(in Matrix4x4 vp, Span<Vector4> outPlanes)

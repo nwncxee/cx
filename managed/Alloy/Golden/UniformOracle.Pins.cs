@@ -263,7 +263,7 @@ internal static unsafe partial class GrassField
 {
     internal static void UniformOraclePins(UniformPins p)
     {
-        p.Hold(_vkg.Plan, v => _vkg.Plan = v, new FramePlan(new Vector3(33f, 21f, 9f), 24f, 88f, 5, 3));
+        p.Hold(_vkg.Plan, v => _vkg.Plan = v, new FramePlan(new Vector3(33f, 21f, 9f), 24f, 88f, 5, 3, Grass.Lod.V));
         p.Hold((_pushOriginX, _pushOriginY, _pushPerUnit), v => (_pushOriginX, _pushOriginY, _pushPerUnit) = v, (8.5f, -3.25f, 5.5f));
         p.Hold((_bladeNear, _bladeFar), v => (_bladeNear, _bladeFar) = v, (4000, 9000));
     }
