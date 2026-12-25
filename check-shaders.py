@@ -413,7 +413,7 @@ def splice(src, seen, g, done=None, read=None, content=None):
             done.add(resref)
             if own is None:
                 return m.group(0)
-            body = "\n".join(expand(own, done, g, read=read_shd))
+            body = "\n".join(expand(own, done, g, read=read_shd if content is None else lambda n: content(n) or read_shd(n)))
             standard = (content or content_shd)(SUBSTITUTED) or read_shd(SUBSTITUTED)
             adapter = target_adapter(body, standard) if resref == "inc_target" else None
             if adapter is None:
