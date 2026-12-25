@@ -25,7 +25,7 @@ Many settings change something in the middle of the screen, right where the pane
 
 Under **Camera**, each camera mode has a **Sideways offset** (`chase.offsetx`) and a **Height offset** (`chase.offsety`), for a view over the shoulder. Top-down and Driving have their own (`topdown.*`, `driving.*`).
 
-**Fit offset to character height** (`chase.offsetfit`, on by default) keeps that view the same on every character. CX measures how high your character's head stands, including any resizing the server applies, and raises or lowers the camera to match. When you switch from a dwarf to a minotaur, the camera moves up with the head, and nothing needs setting again. The height offset means what it says on a human: if you tuned it on a much shorter or taller character before this setting existed, you may want to adjust it once. Turn the setting off to add the same offset to everyone.
+**Fit offset to character height** (`chase.offsetfit`, off by default) keeps that view the same on every character. CX measures how high your character's head stands, including any resizing the server applies, and raises or lowers the camera to match. When you switch from a dwarf to a minotaur, the camera moves up with the head, and nothing needs setting again. With it on, the height offset means what it says on a human: if you tuned yours on a much shorter or taller character, you may want to adjust it once. With it off, every character gets the same offset.
 
 With both offsets at 0 the camera sits where the game puts it, and this setting does nothing.
 

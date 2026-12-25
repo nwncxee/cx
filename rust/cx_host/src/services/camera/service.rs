@@ -963,7 +963,7 @@ fn adjust(self_ptr: isize, dt: f32) {
     let off_x = mk.offset_x.f32_or(0.0);
     let off_y = mk.offset_y.f32_or(0.0);
     let offset_on = off_x != 0.0 || off_y != 0.0;
-    let stature = if offset_on && mk.offset_fit.bool_or(true) {
+    let stature = if offset_on && mk.offset_fit.bool_or(false) {
         unsafe { crate::services::camera::stature::of(player_creature()) }
     } else {
         None

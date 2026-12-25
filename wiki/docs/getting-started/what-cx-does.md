@@ -28,7 +28,7 @@ CX faithfully keeps the stock interface working while adding quality-of-life imp
 - Overhead nameplates & chat bubbles
 - Radial menu & dedicated panels for CX settings and mod management
 
-Camera upgrades include smoothing, field-of-view and anchor controls for true third-person play (sized to each character, so one offset suits a dwarf and a minotaur), an Action Camera mode, and a [Photo Mode](photo-mode.md) for screenshots, with a toolset to set the sky and grade the colors.
+Camera upgrades include smoothing, field-of-view and anchor controls for true third-person play (which can fit themselves to each character's height), an Action Camera mode, and a [Photo Mode](photo-mode.md) for screenshots, with a toolset to set the sky and grade the colors.
 
 ## Sound
 
