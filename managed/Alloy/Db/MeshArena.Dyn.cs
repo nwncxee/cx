@@ -38,7 +38,7 @@ internal static unsafe partial class DrawRecipe
     internal static void RetireDynamic(RecipeId id)
     {
         Gone gone;
-        if (cxrs_recipes_retire_dynamic(_table, id.Slot, id.Gen, &gone) == Went.Now) GiveBack(id.Slot, gone);
+        if (cxrs_recipes_retire_dynamic(_table, id.Slot, id.Gen, &gone) == Went.Now) GiveBackLast(id.Slot, gone);
     }
 
     /// <summary>A private copy of node <paramref name="node"/>'s recipe pointing at <paramref name="range"/>;

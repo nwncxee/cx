@@ -137,6 +137,9 @@ internal static unsafe partial class DrawRecipe
         return Audited();
     }
 
+    /// <summary>Does the table keep <paramref name="model"/> in memory by its number?</summary>
+    internal static bool NumbersForCheck(CX.Alloy.Mdl.ModelDef model) => _own.Models.Find(model) != 0;
+
     /// <summary>What a table all of whose models, parts and private recipes are gone still counts: "" when that is nothing.</summary>
     internal static string LeftForCheck()
     {

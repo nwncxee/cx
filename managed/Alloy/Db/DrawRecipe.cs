@@ -231,6 +231,7 @@ internal static unsafe partial class DrawRecipe
         fixed (char* text = over)
             r = cxrs_recipes_take(_table, model == null ? 0 : _own.Models.Of(model), nodeKey, text, over?.Length ?? -1, dynamic ? 1 : 0);
         if (r >= 0) _refs[r] = new Refs { Model = model, Mesh = mesh, Override = over ?? "" };
+        else if (model != null) ForgetGone(model);
         return r;
     }
 
@@ -249,7 +250,24 @@ internal static unsafe partial class DrawRecipe
     private static void LetGo(int r)
     {
         Gone gone;
-        if (cxrs_recipes_let_go(_table, r, &gone) != 0) GiveBack(r, gone);
+        if (cxrs_recipes_let_go(_table, r, &gone) != 0) GiveBackLast(r, gone);
+    }
+
+    /// <summary><see cref="GiveBack"/> for a recipe that may outlive its model's place in the cache.</summary>
+    private static void GiveBackLast(int r, in Gone gone)
+    {
+        ModelDef? model = _refs[r].Model;
+        GiveBack(r, gone);
+        if (model != null) ForgetGone(model);
+    }
+
+    /// <summary>A model the cache let go of already is not told of again by <see cref="Forget"/>: a recipe made of it since numbered
+    /// it anew, and with the last such recipe its number goes, which would keep it in memory.</summary>
+    private static void ForgetGone(ModelDef model)
+    {
+        if (ModelCache.Holds(model)) return;
+        uint number = _own.Models.Find(model);
+        if (number != 0 && cxrs_recipes_of_model(_table, number, 0) < 0) _own.Models.Forget(model);
     }
 
     /// <summary>Recipe <paramref name="r"/> went, and with it what it held: its range, its content row with any object rows over
