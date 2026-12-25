@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Alloy.Mdl;
@@ -71,6 +72,9 @@ public sealed unsafe partial class MeshBvh
     /// (the BVH's leaves, the untreed linear walk and the MDL's own AABB tree alike).</summary>
     public static long FacesTested;
 
+    /// <summary>Optimised from its first call on, as in the game: there a local ends with its last use, so a check sees what keeps
+    /// the mesh's arrays.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Build(MeshDef mesh)
     {
         Mesh = mesh;
@@ -97,6 +101,7 @@ public sealed unsafe partial class MeshBvh
         ulong degraded = 0;
         int nodes;
         Kept<Vector3> positionsOf = mesh.Positions;
+        int vertices = positionsOf.Length;
         fixed (Vector3* posPtr = positionsOf)
         fixed (int* fvPtr = faceVerts)
         fixed (Vector3* bminPtr = _bmin)
@@ -106,8 +111,9 @@ public sealed unsafe partial class MeshBvh
         fixed (int* countPtr = _count)
         fixed (int* orderPtr = _order)
         {
+            if (_w.Held && _builtBy == _w.WorkerId) Park(_w);
             nodes = cxrs_mesh_bvh_build(
-                posPtr, (nuint)positionsOf.Length, fvPtr, (nuint)n,
+                posPtr, (nuint)vertices, fvPtr, (nuint)n,
                 bminPtr, bmaxPtr, leftPtr, startPtr, countPtr, orderPtr,
                 (nuint)cap, &degraded);
         }
