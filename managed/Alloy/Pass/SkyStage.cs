@@ -360,6 +360,7 @@ internal static unsafe class SkyStage
         string? engineText = VanillaShader.ChainText(ShdEngine);
         check.Expect(engineText != null && VanillaShader.InChain(ShdEngine)
                   && engineText.Contains("#pragma cx_pass", StringComparison.Ordinal)
+                  && engineText.Contains("#pragma cx_pass probe cx_se_pano", StringComparison.Ordinal)
                   && engineText.Contains("#pragma cx_image", StringComparison.Ordinal)
                   && !engineText.Contains("#include", StringComparison.Ordinal),
                      "cx_skyengine reads as a native stage from its embedded text, its passes and images declared and every include expanded");

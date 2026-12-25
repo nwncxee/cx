@@ -365,7 +365,8 @@ public sealed unsafe partial class AlloyRenderer
         if (!_capturing && FluidWater.Active)
         {
             VkFluidEnsureWaterBoxes(vk, cl, s, log);
-            if (!water && _vkFluid.Area.Current.WaterfallRunCount > 0) water = true;
+            _vkFluid.FallInView = VkFluidFallInView(_vkFluid, in vp);
+            water |= _vkFluid.FallInView;
             float fovY = proj.M22 != 0f ? 2f * MathF.Atan(1f / MathF.Abs(proj.M22)) : 1.0f;
             FluidWater.UpdateCamera(EyePos, near, fovY);
         }
@@ -478,7 +479,7 @@ public sealed unsafe partial class AlloyRenderer
         rec.Post = tProbe0 - tPost0;
         // the probe last: this frame's lit stages read the cube as it stood, and its faces reuse the frame's side list
         cl.BeginLabel("probe"u8);
-        VkProbeCapture(vk, cl, s, far, lightingOn && perspective, log);
+        VkProbeCapture(vk, cl, s, viewport, far, lightingOn && perspective, log);
         cl.EndLabel();
         rec.Probe = System.Diagnostics.Stopwatch.GetTimestamp() - tProbe0;
         if (s.Snapshot.TookMoreThanEver())

@@ -481,7 +481,7 @@ light, so the stage converts its display colour under `#ifdef CX_NATIVE`, `pow(c
 #pragma cx_image   <name> tex2d <W> <H> <format> [flag ...]
 #pragma cx_image   <name> tex3d <W> <H> <D> <format> [flag ...]
 #pragma cx_image   <name> view <N> <format> [flag ...]
-#pragma cx_pass    <once|frame> <resref> <image>
+#pragma cx_pass    <once|frame|probe> <resref> <image>
 #pragma cx_fog     <image> <x> <y>
 #pragma cx_overlay <image>
 #pragma cx_shade   <image>
@@ -509,6 +509,9 @@ the stage.
 - A pass's `<resref>` is a content compute stage in the chain, hosted in `cx_pass_cs`. It is dispatched
   over the named image's extent divided by the pass's **own** `local_size` (each axis rounded up), so the
   work-group size is declared once, in the GLSL, and read back off the program.
+- A `probe` pass runs just before an environment-probe capture's first face, and not at all on other frames: for an
+  image only the capture's faces read, such as a panorama standing in for a screen-space image. The view's own draw
+  must not read it. A `probe` pass counts as no `frame` pass, so it cannot keep a `history` image or an overlay.
 - `cx_fog` names the texel that holds **the colour the area's fog converges to**, linear: one texel of a
   `tex2d` image, inside it. See "The fog colour" below.
 - `cx_shade` names the **clouds' shadow on the ground**: a `tex2d 32 33 r32f` image a `frame` pass writes. See "The

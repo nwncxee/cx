@@ -77,7 +77,7 @@ public sealed unsafe partial class AlloyRenderer
     /// passes, which have read the previous cube. Under a load hold (<see cref="VkBackend.UnderHold"/>) all six faces and
     /// filter run in one frame; during live play the capture is time-sliced across seven frames (one face per frame into
     /// <see cref="VkProbeState.Cap"/>, filter + publish on frame 6) while keeping the previous published cube live.</summary>
-    private static void VkProbeCapture(VkBackend vk, CommandList cl, VkColourState c, float far, bool lightingOn, ExtenderLog log)
+    private static void VkProbeCapture(VkBackend vk, CommandList cl, VkColourState c, int* viewport, float far, bool lightingOn, ExtenderLog log)
     {
         VkProbeState s = VkProbeOwner(vk);
         VkProbeFollow(vk, s);
@@ -96,7 +96,7 @@ public sealed unsafe partial class AlloyRenderer
             if (vk.UnderHold)
             {
                 if (c.ArenaHead->Cap - c.ArenaUsed < VkProbeArenaNeed) return;
-                VkProbeCaptureAll(vk, cl, c, s, far, log);
+                VkProbeCaptureAll(vk, cl, c, s, viewport, far, log);
                 return;
             }
             s.SliceFace = 0;
@@ -111,7 +111,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             if (c.ArenaHead->Cap - c.ArenaUsed < VkProbeFaceArenaNeed) return;
             int f = s.SliceFace;
-            if (!VkProbeCaptureFace(vk, cl, c, s, f, s.SliceOrigin, s.SliceFar, log))
+            if (!VkProbeCaptureFace(vk, cl, c, s, viewport, f, s.SliceOrigin, s.SliceFar, log))
             {
                 s.SliceFace = -1;
                 return;
@@ -131,13 +131,13 @@ public sealed unsafe partial class AlloyRenderer
         _probeDome = sliceDome;
     }
 
-    private static void VkProbeCaptureAll(VkBackend vk, CommandList cl, VkColourState c, VkProbeState s, float far, ExtenderLog log)
+    private static void VkProbeCaptureAll(VkBackend vk, CommandList cl, VkColourState c, VkProbeState s, int* viewport, float far, ExtenderLog log)
     {
         EnvProbe.BeginVk(_eyePos, _frameSeq, far);
         (float fnear, float ffar) = EnvProbe.FacePlanes;
         bool ok = true;
         for (int f = 0; f < VkProbeFaceCount && ok; f++)
-            ok = VkProbeCaptureFace(vk, cl, c, s, f, EnvProbe.Origin, ffar, log);
+            ok = VkProbeCaptureFace(vk, cl, c, s, viewport, f, EnvProbe.Origin, ffar, log);
         if (ok) ok = VkProbeFilter(vk, cl, s, EnvProbe.Origin);
         if (!ok) return;
         EnvProbe.EndVk();
@@ -145,8 +145,10 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     private static bool VkProbeCaptureFace(VkBackend vk, CommandList cl, VkColourState c, VkProbeState s,
-                                           int face, Vector3 origin, float ffar, ExtenderLog log)
+                                           int* viewport, int face, Vector3 origin, float ffar, ExtenderLog log)
     {
+        // while the eye is still the main view's, as the stages' frame passes ran with it
+        StageResources.VkRunProbe(cl, viewport, face);
         long draws = Counters._draws, batches = Counters._batches;
         Vector3 eye = _eyePos;
         _capturing = true;

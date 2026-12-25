@@ -135,7 +135,7 @@ internal static unsafe partial class StageResources
         var s = new Stage { Ref = "cx_oracle" };
         if (!ParseDecls(s, pragmas, out string why)) return "refused: " + why;
         return string.Join(' ', s.Images.Select(i => $"{i.Name}:{i.Shape}:{i.W}x{i.H}x{i.D}/{i.Div}:{i.Format:x}{(i.Mips ? "m" : "")}{(i.History ? "h" : "")}{(i.Clamp ? "c" : "")}"))
-             + " | " + string.Join(' ', s.Passes.Select(p => $"{(p.Once ? "once" : "frame")}:{p.Ref}:{p.Image}"))
+             + " | " + string.Join(' ', s.Passes.Select(p => $"{(p.Once ? "once" : p.Probe ? "probe" : "frame")}:{p.Ref}:{p.Image}"))
              + $" | fog {s.FogImage} {s.FogX},{s.FogY} overlay {s.OverlayImage} shade {s.ShadeImage}";
     }
 }

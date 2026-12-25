@@ -1,5 +1,5 @@
 //=============================================================================
-// cx_se_pano -- sky pass, every frame: the clouds as a small panorama
+// cx_se_pano -- sky pass, ahead of a probe capture: the clouds as a small panorama
 // (skyPano: compass azimuth across, elevation -6..90 degrees up): what the
 // environment-probe faces see. Fewer steps, no history.
 //=============================================================================

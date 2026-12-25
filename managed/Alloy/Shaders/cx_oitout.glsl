@@ -14,6 +14,9 @@ float oReveal;
 layout(location = 1) out float oReveal;
 #endif
 uniform int uOit;
+#ifdef CX_DEFERRED
+#define uOit 0           // the deferred twin never accumulates
+#endif
 uniform sampler2D uOitDepth;
 uniform ivec2 uOitDim;   // (head-table stride in pixels, node capacity)
 uniform int uOitGob;     // the batch's object id (1..255, 0 = none): one object composites as ONE layer

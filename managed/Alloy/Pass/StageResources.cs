@@ -68,11 +68,12 @@ internal static unsafe partial class StageResources
     }
 
     /// <summary>One declared pass: a content compute stage hosted in <see cref="ShdPassCs"/>, dispatched over
-    /// one image's extent. <see cref="Once"/> runs when the images are (re)made, the rest once per presented
-    /// frame its stage is drawn.</summary>
+    /// one image's extent. <see cref="Once"/> runs when the images are (re)made, <see cref="Probe"/> ahead of an
+    /// environment-probe capture, and <see cref="Frame"/> once per presented frame its stage is drawn.</summary>
     private sealed class Pass
     {
-        public bool Once;
+        public bool Once, Probe;
+        public bool Frame => !Once && !Probe;
         public string Ref = "";
         /// <summary>The image name the declaration gave, and its index once the names are resolved.</summary>
         public string ImageRef = "";
@@ -104,6 +105,8 @@ internal static unsafe partial class StageResources
         public string Reason = "";
         public bool Said;
         public bool Made;
+        /// <summary>The <c>probe</c> passes have not run for this capture, or the images were made again since they did.</summary>
+        public bool ProbeOwed;
         /// <summary>The main-view extent the view-sized images were made at: a change remakes them.</summary>
         public int MadeW, MadeH;
         public long Bytes;
@@ -629,13 +632,13 @@ internal static unsafe partial class StageResources
     {
         why = "";
         if (tok.Length != 5)
-        { why = $"cx_pass needs once|frame, a resref and an image: `{string.Join(' ', tok)}`"; return false; }
-        bool once = tok[2] == "once";
-        if (!once && tok[2] != "frame") { why = $"`{tok[2]}` is neither once nor frame"; return false; }
+        { why = $"cx_pass needs once|frame|probe, a resref and an image: `{string.Join(' ', tok)}`"; return false; }
+        bool once = tok[2] == "once", probe = tok[2] == "probe";
+        if (!once && !probe && tok[2] != "frame") { why = $"`{tok[2]}` is not one of once, frame, probe"; return false; }
         if (tok[3].Length == 0 || tok[3].Length > ShaderResource.ResRefBytes)
         { why = $"`{tok[3]}` is not a resref of at most {ShaderResource.ResRefBytes} characters"; return false; }
         if (!Identifier(tok[4])) { why = $"`{tok[4]}` is not an image name"; return false; }
-        passes.Add(new Pass { Once = once, Ref = tok[3], ImageRef = tok[4] });
+        passes.Add(new Pass { Once = once, Probe = probe, Ref = tok[3], ImageRef = tok[4] });
         return true;
     }
 

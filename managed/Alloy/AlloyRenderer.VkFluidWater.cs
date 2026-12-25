@@ -107,6 +107,8 @@ public sealed unsafe partial class AlloyRenderer
     {
         public VkBackend? Dev;
         public readonly AreaSlot<VkFluidArea> Area = new();
+        /// <summary>This frame's view holds a captured waterfall, by <see cref="VkFluidFallInView"/>.</summary>
+        public bool FallInView;
         public VkProg? WaterProg;
         public readonly Dictionary<string, TexId> FlowMapCache = new(StringComparer.OrdinalIgnoreCase);
 

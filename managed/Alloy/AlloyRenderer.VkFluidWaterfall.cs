@@ -552,6 +552,29 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
+    /// <summary>How far past a fall's own sphere its spray and mist carry (metres), waves included.</summary>
+    private const float FluidFallSprayMargin = 8f;
+
+    /// <summary>Is a captured waterfall, spray and all, in the view <paramref name="vp"/>? Off screen it asks for no scene
+    /// copy and no water step, as a pool there does not.</summary>
+    private static bool VkFluidFallInView(VkFluidWaterState s, in Matrix4x4 vp)
+    {
+        ref VkFluidArea a = ref s.Area.Current;
+        if (a.WaterfallRunCount <= 0) return false;
+        Span<Vector4> planes = stackalloc Vector4[6];
+        FluidPlanes(in vp, planes);
+        for (int r = 0; r < a.SubdivRunCount; r++)
+        {
+            ref SubdivRun run = ref s.SubdivRuns[r];
+            if (!run.IsWaterfall || run.VertCount <= 0) continue;
+            if (!VkFluidRunVisible(run.Slot, out int part, out int recipe)) continue;
+            if (!VkFluidTryPartWorldSphere(recipe, in SceneDb.PartWorld[part], out Vector3 c, out float radius)
+                || FluidSphereInFrustum(planes, c, radius + FluidFallSprayMargin))
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>Draw frustum-visible waterfall runs right after horizontal fluid water, capturing a
     /// conditional HDR color + depth snapshot first so crests, curtains, and plunge bases refract and
     /// depth-feather seamlessly against both terrain and the live horizontal fluid pools.</summary>

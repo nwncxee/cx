@@ -226,7 +226,7 @@ Rules for shims:
 #pragma cx_image   <name> tex2d <width> <height> <format> [flags]
 #pragma cx_image   <name> tex3d <width> <height> <depth> <format> [flags]
 #pragma cx_image   <name> view <divisor> <format> [flags]
-#pragma cx_pass    once|frame <pass resref> <image>
+#pragma cx_pass    once|frame|probe <pass resref> <image>
 #pragma cx_fog     <image> <x> <y>
 #pragma cx_overlay <image>
 #pragma cx_shade   <image>
@@ -237,7 +237,7 @@ Rules for shims:
 - `<name>`: uniform name up to 31 characters, must not start with `gl_`.
 - `view <divisor>`: scales with the viewport (`divisor` `1`–`8`, rounded up).
 - **Formats:** `rgba8`, `rgba16f`, `rgba32f`, `rg16f`, `rg8`, `r16f`, `r32f`, `r8`, `r11f_g11f_b10f`.
-- **Pass timing:** `once` runs whenever images are created (including window resizes, module changes, or device resets). `frame` runs at the start of every frame the shader is active, in declaration order.
+- **Pass timing:** `once` runs whenever images are created (including window resizes, module changes, or device resets). `frame` runs at the start of every frame the shader is active, in declaration order. `probe` runs only just before the area's reflections are captured, for an image that only the capture reads.
 
 | Image flag | Behavior |
 | --- | --- |
