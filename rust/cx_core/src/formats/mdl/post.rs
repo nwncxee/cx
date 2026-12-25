@@ -176,24 +176,30 @@ impl Touch {
         Ok(Touch { at: List::zeroed(verts + 1, b)?, faces: List::default(), groups: List::default() })
     }
 
-    /// Hands `with` the faces at `v` that share one of `groups`, until it says to stop. None are at a vertex that is not
-    /// there, but the last number there is ends the parse.
+    /// Where in [`Self::faces`] those at `v` lie; nowhere for a vertex that is not there.
     #[inline]
-    fn sharing(&self, v: i32, groups: i32, b: &Budget, mut with: impl FnMut(usize) -> bool) -> Result<(), Stop> {
+    fn range(&self, v: i32) -> core::ops::Range<usize> {
+        let range = usize::try_from(v).ok().and_then(|v| Some(*self.at.get(v)? as usize..*self.at.get(v + 1)? as usize));
+        range.unwrap_or_default()
+    }
+
+    /// Hands `with` the faces at `v` that share one of `groups`, and where in [`Self::faces`] each lies, until it says to
+    /// stop. None are at a vertex that is not there, but the last number there is ends the parse.
+    #[inline]
+    fn sharing(&self, v: i32, groups: i32, b: &Budget, mut with: impl FnMut(usize, usize) -> bool) -> Result<(), Stop> {
         const AT_ONCE: usize = 16;
         if v == i32::MAX {
             return Err(Stop::Index);
         }
         // the look itself, also where no face is
         b.steps(FACE)?;
-        let range = usize::try_from(v).ok().and_then(|v| Some(*self.at.get(v)? as usize..*self.at.get(v + 1)? as usize));
-        let r = range.unwrap_or_default();
-        let (faces, of) = (self.faces.part(r.clone()), self.groups.part(r));
-        for (faces, of) in faces.chunks(AT_ONCE).zip(of.chunks(AT_ONCE)) {
+        let r = self.range(v);
+        let (faces, of) = (self.faces.part(r.clone()), self.groups.part(r.clone()));
+        for (first, (faces, of)) in r.step_by(AT_ONCE).zip(faces.chunks(AT_ONCE).zip(of.chunks(AT_ONCE))) {
             b.steps(of.len() as u64 * GROUP)?;
-            for (face, _) in faces.iter().zip(of).filter(|(_, of)| **of & groups != 0) {
+            for (at, (face, _)) in (first..).zip(faces.iter().zip(of)).filter(|(_, (_, of))| **of & groups != 0) {
                 b.steps(FACE)?;
-                if !with(*face as usize) {
+                if !with(*face as usize, at) {
                     return Ok(());
                 }
             }
@@ -241,6 +247,9 @@ fn normals(raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<Normals, Stop> {
     let astray = |f: &RawFace| misses(f, verts);
     let any_astray = faces.iter().any(|f| astray(f) != 0);
     let mut n = Normals { list: List::default(), of: List::room(faces.len(), b)? };
+    // the normal each face got at a vertex, side by side as the faces there are, and how many of them have theirs
+    let mut got = List::filled(touch.faces.len(), -1, b)?;
+    let mut have = List::filled(if touch.faces.is_empty() { 0 } else { verts }, 0u32, b)?;
     for (i, (f, own)) in faces.iter().zip(spreads.all(b)?).enumerate() {
         n.of.push([-1; 3], b)?;
         let flat = mdl_normalize_vec3(*own);
@@ -250,16 +259,14 @@ fn normals(raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<Normals, Stop> {
             let mut sum = *own;
             let mut shared = None;
             if f.smooth_group != 0 {
-                touch.sharing(v, f.smooth_group, b, |j| {
+                touch.sharing(v, f.smooth_group, b, |j, at| {
                     if j > i {
                         sum = add(sum, spreads.get(j).copied().unwrap_or_default());
                         if any_astray {
                             ctx.tally.count(raw.faces.get(j).map_or(0, astray));
                         }
                     } else if j < i {
-                        // the engine tests the last corner first, which tells where a face names a vertex twice
-                        let corner = raw.faces.get(j).and_then(|g| g.v.iter().rposition(|w| *w == v));
-                        let theirs = corner.and_then(|k| n.of.get(j)?.get(k)).copied().unwrap_or(-1);
+                        let theirs = got.get(at).copied().unwrap_or(-1);
                         // only a nearly opposite normal is turned down, so the first face of an island makes the normal
                         // and the rest share it
                         let normal = usize::try_from(theirs).ok().and_then(|t| n.list.get(t));
@@ -279,6 +286,16 @@ fn normals(raw: &Raw, touch: &Touch, ctx: &mut Ctx) -> Result<Normals, Stop> {
             };
             if let Some(of) = n.of.last_mut() {
                 of[c] = normal;
+            }
+        }
+        // the engine tests the last corner first, which tells where a face names a vertex twice
+        let of = n.of.last_mut().copied().unwrap_or_default();
+        for (c, v) in f.v.into_iter().enumerate().filter(|(c, v)| !f.v[c + 1..].contains(v)) {
+            if let Some(have) = usize::try_from(v).ok().and_then(|v| have.get_mut(v)) {
+                if let Some(got) = got.get_mut(touch.range(v).start + *have as usize) {
+                    *got = of[c];
+                }
+                *have += 1;
             }
         }
     }
@@ -486,7 +503,7 @@ impl Sum {
     #[inline]
     fn faces(&self, touch: &Touch, b: &Budget, mut with: impl FnMut(usize)) -> Result<(), Stop> {
         if self.groups != 0 {
-            return touch.sharing(self.at, self.groups, b, |j| {
+            return touch.sharing(self.at, self.groups, b, |j, _| {
                 with(j);
                 true
             });
