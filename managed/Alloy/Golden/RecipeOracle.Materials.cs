@@ -49,6 +49,8 @@ internal static partial class RecipeOracle
             yield return ("a flow map taken back", "texture12 a\ntexture12\n");
             yield return ("characters past 127", "texture0 \u00e9t\u00e9\nparameter float \u00fcber 1\ntexture1\u00a0a\ntexture2 \u00a0b\u0085\n\u00a0texture3 c\n");
             yield return ("control characters", "texture0 a\0b\ntexture1 \0\n\0texture2 c\ntexture3 d\v\f\ntexture4\ve\n\x1ctexture5 f\n\x1ftexture6 g\n");
+            foreach (string v in (string[])["1\v\f", "1\0\0", "1\v\0", "1\0\v", "1\u0085", "1\u00a0", "nan\v", "+nan", "+Infinity", "+\vnan", "nan\0", "-\v1", ".e5", "1.e2", "1.5e+3"])
+                yield return ($"a number and `{string.Concat(v.Select(static c => c < ' ' || c > '~' ? $"\\x{(int)c:x2}" : $"{c}"))}`", $"parameter float p {v} 7\nsample_framebuffer {v} 7\n");
             yield return ("a line of 512", "texture0 " + new string('a', 503) + "\n");
             yield return ("a line of 600", "texture0 " + new string('b', 591) + " \ntexture1 c\n");
             yield return ("values past the 512th character", "parameter float p" + new string(' ', 480) + "1 2 3 4 5 6 7 8 9 10 11 12\n");

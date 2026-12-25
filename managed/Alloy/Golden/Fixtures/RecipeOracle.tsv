@@ -261,6 +261,36 @@ material	characters past 127	"orc_mtr" t0="\xe9t\xe9" t2="b" t3="c" float "\xfcb
 fold	characters past 127	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
 material	control characters	"orc_mtr" t0="a\x00b" t1="\x00" t3="d"
 fold	control characters	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `1\x0b\x0c`	"orc_mtr" fb 1 float "p"=1:3f800000,7:40e00000
+fold	a number and `1\x0b\x0c`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `1\x00\x00`	"orc_mtr" fb 1 float "p"=1:3f800000,7:40e00000
+fold	a number and `1\x00\x00`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `1\x0b\x00`	"orc_mtr" fb 1 float "p"=1:3f800000,7:40e00000
+fold	a number and `1\x0b\x00`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `1\x00\x0b`	"orc_mtr" float "p"=7:40e00000
+fold	a number and `1\x00\x0b`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `1\x85`	"orc_mtr" float "p"=7:40e00000
+fold	a number and `1\x85`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `1\xa0`	"orc_mtr" float "p"=7:40e00000
+fold	a number and `1\xa0`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `nan\x0b`	"orc_mtr" float "p"=NaN:ffc00000,7:40e00000
+fold	a number and `nan\x0b`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `+nan`	"orc_mtr" float "p"=NaN:ffc00000,7:40e00000
+fold	a number and `+nan`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `+Infinity`	"orc_mtr" float "p"=Infinity:7f800000,7:40e00000
+fold	a number and `+Infinity`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `+\x0bnan`	"orc_mtr" float "p"=7:40e00000
+fold	a number and `+\x0bnan`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `nan\x00`	"orc_mtr" float "p"=7:40e00000
+fold	a number and `nan\x00`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `-\x0b1`	"orc_mtr" float "p"=7:40e00000
+fold	a number and `-\x0b1`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `.e5`	"orc_mtr" float "p"=7:40e00000
+fold	a number and `.e5`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `1.e2`	"orc_mtr" float "p"=100:42c80000,7:40e00000
+fold	a number and `1.e2`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
+material	a number and `1.5e+3`	"orc_mtr" float "p"=1500:44bb8000,7:40e00000
+fold	a number and `1.5e+3`	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
 material	a line of 512	"orc_mtr" t0="(503: 1197f2af)"
 fold	a line of 512	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
 material	a line of 600	"orc_mtr" t0="(503: dfecaf07)" t1="c"
