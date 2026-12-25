@@ -74,6 +74,7 @@ public static partial class ModelCache
             double share = meshes == 0 ? 0 : (double)_placed / meshes;
             s += $" placed={meshes} placements={_placed} share={share.ToString("F2", CultureInfo.InvariantCulture)}x";
         }
+        if (GoneInRows != 0) s += $" goneinrows={GoneInRows}";
         if (_strayDrops != 0) s += $" straydrops={_strayDrops}";
         if (_flatBinds != 0) s += $" flatbind={_flatBinds}";
         if (_partialBinds != 0) s += $" partialbind={_partialBinds}";
