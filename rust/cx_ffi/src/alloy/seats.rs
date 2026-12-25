@@ -141,6 +141,26 @@ pub unsafe extern "C" fn cxrs_fold_made(t: *mut SeatDesk, grid: *mut BoxGrid, pa
     }
 }
 
+/// Looks through a 64th of the seats, the parts and the objects for what the others do not know of; the whole passes so far. After a
+/// fold, before anything is marked again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_seats_audit(t: *mut SeatDesk, grid: *const BoxGrid) -> i64 {
+    // SAFETY: see the module's.
+    unsafe { (*t).audit(&*grid) }
+}
+
+/// What the last whole pass found of the `k`th kind, -1 past the last; `name` gets what it is called and `len` how long that is.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_seats_audited(t: *const SeatDesk, k: i32, name: *mut *const u8, len: *mut i32) -> i32 {
+    // SAFETY: see the module's.
+    unsafe {
+        let Some((called, found)) = usize::try_from(k).ok().and_then(|k| (*t).audit.found(k)) else { return -1 };
+        name.write(called.as_ptr());
+        len.write(called.len() as i32);
+        found
+    }
+}
+
 /// What the session's folds met starts from zero.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_fold_forget(t: *mut SeatDesk, tally: *mut Tally) {
@@ -233,6 +253,13 @@ mod tests {
 
             cxrs_fold_forget(t, &mut now);
             assert_eq!((now.seated, now.still_parts, now.waiting), (0, 0, 1), "who waits is no count of the session's");
+
+            // the third has no seat because the table is full, and is in line for one: nothing is wrong
+            while cxrs_seats_audit(t, grid) < 1 {}
+            let (mut called, mut len) = (core::ptr::null(), 0);
+            let mut audited = |k| (cxrs_seats_audited(t, k, &mut called, &mut len), len);
+            assert_eq!((0..8).map(|k| audited(k).0).collect::<Vec<_>>(), [0; 8]);
+            assert_eq!((audited(0).1, audited(8).0, audited(-1).0), ("seats out of order".len() as i32, -1, -1));
 
             // by hand, as the proxies are seated
             let mut l = Line::default();

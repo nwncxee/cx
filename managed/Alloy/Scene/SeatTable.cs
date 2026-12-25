@@ -139,6 +139,9 @@ internal static unsafe class SeatTable
     [DllImport("cxrs")] private static extern void cxrs_fold_made(IntPtr t, IntPtr grid, int part, uint marks, SeatLine* two, Tally* did);
     [DllImport("cxrs")] private static extern void cxrs_fold_forget(IntPtr t, Tally* did);
 
+    [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_seats_audit(IntPtr t, IntPtr grid);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_seats_audited(IntPtr t, int k, byte** name, int* len);
+
     private static readonly IntPtr _table = Open(out _view);
     private static readonly View _view;
 
@@ -224,6 +227,22 @@ internal static unsafe class SeatTable
     /// <summary>Who came and went most since the last call; that count and <see cref="Books.Still"/> and
     /// <see cref="Books.Movers"/> start again.</summary>
     internal static Churn TakeChurn() { Churn c; cxrs_seats_churn(_table, &c); return c; }
+
+    /// <summary>Looks through a 64th of the seats, the parts and the objects of <paramref name="grid"/> for what the others do not
+    /// know of, for <see cref="Audited"/>. It changes nothing, and comes after the fold, as <see cref="SceneDb.Audit"/>. Answers the
+    /// whole passes made so far.</summary>
+    internal static long Audit(UniformGrid grid) => cxrs_seats_audit(_table, grid.Handle);
+
+    /// <summary>What the last whole pass found, by kind; the kinds it found none of are left out.</summary>
+    internal static string Audited()
+    {
+        var all = new System.Text.StringBuilder();
+        byte* name;
+        int len;
+        for (int k = 0, found; (found = cxrs_seats_audited(_table, k, &name, &len)) >= 0; k++)
+            if (found != 0) all.Append(all.Length == 0 ? " " : ", ").Append(System.Text.Encoding.UTF8.GetString(name, len)).Append(' ').Append(found);
+        return all.ToString();
+    }
 
     // ---- for checks, on a table nobody else is in ----
 

@@ -50,6 +50,9 @@ impl Scene for Db {
     fn lives(&self, of: Of, row: usize) -> bool {
         self.of(of).live_at(row)
     }
+    fn high(&self, of: Of) -> usize {
+        self.of(of).head().high as usize
+    }
     fn mark_part(&mut self, part: usize, bits: u32) {
         self.mark(Of::Parts, part, bits);
     }
@@ -194,6 +197,18 @@ impl Host {
         }
         assert_eq!(self.seats.books().live.get_i32(), self.drawn.len() as i32, "a seat nobody was told of");
         assert_eq!((self.seats.wrong(&self.db, 0, usize::MAX), self.seats.lost()), (None, 0));
+    }
+
+    /// What a whole pass of the audit finds, by name.
+    fn audited(&self) -> Vec<(&'static str, i32)> {
+        let mut a = audit::SeatAudit::default();
+        let mut pass = |n| {
+            while a.step(&self.seats, &self.fold, &self.grid, &self.db) < n {}
+            (0..).map_while(|k| a.found(k)).filter(|f| f.1 != 0).collect::<Vec<_>>()
+        };
+        let first = pass(1);
+        assert_eq!(pass(2), first, "a pass counts for itself");
+        first
     }
 
     fn whats(&self) -> Vec<Do> {
@@ -366,6 +381,12 @@ fn who_waits_is_asked_until_it_lands() {
     h.make(WORLD, 0, &[0, 0, 2, 2]).unwrap();
     h.frame();
     assert_eq!((h.fold.tally().waiting, h.fold.tally().overflow), (3, 1));
+    let owed = |h: &Host| (h.fold.tally().owed, h.fold.tally().overflow);
+    assert_eq!(owed(&h), (4, 1), "the next frame has work though nobody marks a thing");
+    let counted = h.fold.tally;
+    h.fold.forget();
+    assert_eq!(owed(&h), (4, 0));
+    h.fold.tally = counted;
     h.frame();
     assert_eq!((h.fold.tally().waiting, h.fold.tally().overflow, h.log.len()), (3, 2, 4));
     h.resident = vec![true; RECIPES];
@@ -471,6 +492,42 @@ fn a_still_object_is_filed_where_it_is() {
 }
 
 #[test]
+fn each_fault_is_found_as_itself() {
+    fn found(spoil: impl Fn(&mut Host, usize)) -> Vec<(&'static str, i32)> {
+        let mut h = Host::new(16, 8);
+        let a = h.make(WORLD, 0, &[1, 1]).unwrap();
+        let b = h.make(WORLD, OBJ_STATIC, &[2]).unwrap();
+        let c = h.make(PANEL, 0, &[3]).unwrap();
+        h.frame();
+        h.end(b);
+        h.frame();
+        assert_eq!((h.audited(), h.db.recipe[h.db.object[c].first as usize]), (vec![], 3), "a sound one, with a panel's part in no seat");
+        let first = h.db.object[a].first as usize;
+        spoil(&mut h, first);
+        h.audited()
+    }
+    let one = |what| vec![(what, 1)];
+    let counts = |h: &Host| {
+        let b = h.seats.books();
+        crate::alloy::db::seats::Counts { high: b.high.get_i32(), live: b.live.get_i32(), free: b.free.get_i32(), avail: 0 }
+    };
+    assert_eq!(found(|h, p| h.seats.name(h.db.seat[p] as usize, p as i32, 5)), one("seats out of order"));
+    // freed and nobody folds it: its seat stays, and still draws it
+    assert_eq!(found(|h, p| assert!(h.db.parts.free(h.db.parts.gen_word(p) << 20 | p as u32, |_| false))), one("seats of dead parts"));
+    assert_eq!(found(|h, p| h.db.seat[p] = 2), [("seats out of order", 1), ("parts in a seat not theirs", 1)]);
+    assert_eq!(
+        found(|h, p| {
+            vacate(&mut h.seats, &mut h.db, p);
+        }),
+        one("parts nobody seats")
+    );
+    assert_eq!(found(|h, _| h.seats.count(crate::alloy::db::seats::Counts { free: 0, ..counts(h) })), one("seats neither free nor taken"));
+    assert_eq!(found(|h, _| h.seats.name(2, 9, -1)), [("seats out of order", 1), ("seats of dead parts", 1), ("free seats taken", 1)]);
+    assert_eq!(found(|h, p| h.grid.remove(h.db.object_of(p).object as i32)), one("objects in no grid"));
+    assert_eq!(found(|h, p| h.grid.add_unboxed(h.db.object_of(p).object as i32 + 1).unwrap()), one("dead objects in the grid"));
+}
+
+#[test]
 fn a_long_list_comes_in_pieces() {
     let mut h = Host::sized(4, 2 * PIECE, PIECE, 8);
     h.make(WORLD, 0, &vec![1; PIECE - 1]).unwrap();
@@ -497,6 +554,23 @@ fn who_found_no_seat_gets_one_when_it_is_free() {
     h.frame();
     assert_eq!((h.whats(), h.drawn.len(), h.fold.unseated.len()), ([Seat, Stage, Seat, Stage].to_vec(), 3, 0));
     assert!(h.log.iter().all(|l| l.what != Stage || l.how == TEXTURES));
+
+    // the same two are turned away a second time, and stand there again
+    h.db.object[b].scene = PANEL;
+    h.db.mark(Of::Objects, b, DIRTY_VISIBLE);
+    h.db.mark(Of::Parts, late as usize, DIRTY_MATERIAL);
+    h.db.mark(Of::Parts, late as usize + 1, DIRTY_MATERIAL);
+    h.frame();
+    let c = h.make(WORLD, 0, &[1, 1]).unwrap();
+    h.frame();
+    h.db.object[b].scene = WORLD;
+    h.db.mark(Of::Objects, b, DIRTY_VISIBLE);
+    h.frame();
+    assert_eq!((h.drawn.len(), &h.fold.unseated[..], h.fold.tally().owed), (3, &[late, late + 1][..], 2));
+    h.end(c);
+    h.frame();
+    h.frame();
+    assert_eq!((h.drawn.len(), h.fold.tally().owed), (3, 0));
 }
 
 #[test]
@@ -558,6 +632,9 @@ fn no_slot_keeps_what_its_last_part_left() {
             }
             h.frame();
             most = most.max(h.drawn.len());
+            if f % 64 == 0 {
+                assert_eq!(h.audited(), [], "frame {f}");
+            }
             let waits = h.fold.waiting.len();
             assert!(h.fold.waits.iter().filter(|w| **w).count() == waits && waits <= waiting);
             for d in h.drawn.values() {
@@ -576,6 +653,7 @@ fn no_slot_keeps_what_its_last_part_left() {
             h.end(o);
         }
         h.frame();
+        assert_eq!(h.audited(), []);
         let left = (h.drawn.len(), h.fold.waiting.len(), h.seats.lost(), h.grid.counts());
         assert_eq!((left.0, left.1, left.2, left.3.filed + left.3.movers + left.3.unboxed), (0, 0, 0, 0));
         assert!(ample || most == slots || cfg!(miri), "the small table never ran full: {most}");

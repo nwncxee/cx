@@ -540,6 +540,11 @@ impl Seats {
         })
     }
 
+    /// Whether the `k`th of the free slots is one: in the table, and nobody's.
+    pub fn is_free(&self, k: usize) -> bool {
+        self.free.get(k).is_some_and(|s| (0..self.books.high.get()).contains(&s.get()) && self.part[s.get() as usize].get() < 0)
+    }
+
     /// Slots neither taken nor free: each is one that nobody can ever have again.
     pub fn lost(&self) -> i32 {
         let b = &self.books;

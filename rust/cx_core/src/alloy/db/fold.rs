@@ -9,6 +9,8 @@
 //!
 //! Every other line names its slot, and between two seatings of one slot stands the line of its release.
 
+pub mod audit;
+
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -44,6 +46,8 @@ pub trait Scene: Homes {
     /// The `k`th dirty row and its marks, None past the last.
     fn dirty(&self, of: Of, k: usize) -> Option<(usize, u32)>;
     fn lives(&self, of: Of, row: usize) -> bool;
+    /// One past the highest row ever used.
+    fn high(&self, of: Of) -> usize;
     fn mark_part(&mut self, part: usize, bits: u32);
     fn take_dirty(&mut self, of: Of);
     fn object(&self, row: usize) -> Object;

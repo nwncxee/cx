@@ -5,7 +5,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::uniform_grid::{GRID_CELLS, UniformGridState};
+use super::uniform_grid::{CELL_NONE, GRID_CELLS, UniformGridState};
 use crate::alloy::scene::area_grid_cell_i64;
 
 /// One tile of an area a cell. The grid wraps, so any place has a cell.
@@ -218,6 +218,11 @@ impl BoxGrid {
     pub fn remove(&mut self, id: i32) {
         self.packed.stands = false;
         self.chains.remove(id);
+    }
+
+    /// Whether `id` is filed at all, in a cell or among those every query answers.
+    pub fn has(&self, id: i32) -> bool {
+        self.chains.cell_of(id) != CELL_NONE
     }
 
     pub fn filing(&self, id: i32, b: &Bounds) -> Filing {

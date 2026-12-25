@@ -10,6 +10,7 @@ use alloc::boxed::Box;
 use cx_core::alloy::db::box_grid::BoxGrid;
 use cx_core::alloy::db::db_table::INDEX_MASK;
 use cx_core::alloy::db::draw_recipe::MAX_RECIPES;
+use cx_core::alloy::db::fold::audit::SeatAudit;
 use cx_core::alloy::db::fold::{Fold, Line, MAX_WAITING, Object, Of, Scene, Tables, seat, vacate};
 use cx_core::alloy::db::scene_columns::{SceneTable, column_named};
 use cx_core::alloy::db::seats::{Home, Homes, MAX_SEATS, Seats, Sizes};
@@ -117,6 +118,10 @@ impl Scene for World {
         self.table(of).live_at(row)
     }
 
+    fn high(&self, of: Of) -> usize {
+        self.table(of).high()
+    }
+
     fn mark_part(&mut self, part: usize, bits: u32) {
         self.table_mut(Of::Parts).mark(part, bits);
     }
@@ -154,6 +159,7 @@ pub struct SeatDesk {
     world: World,
     pub seats: Seats,
     pub fold: Fold,
+    pub audit: SeatAudit,
 }
 
 impl SeatDesk {
@@ -169,7 +175,7 @@ impl SeatDesk {
     /// What `world` points to is there for as long as the desk, and nobody else is in it during a call.
     pub unsafe fn over(world: World, waiting: usize) -> Box<Self> {
         let n = world.sizes;
-        Box::new(Self { world, seats: Seats::new(n), fold: Fold::new(n.objects, n.parts, waiting) })
+        Box::new(Self { world, seats: Seats::new(n), fold: Fold::new(n.objects, n.parts, waiting), audit: SeatAudit::default() })
     }
 
     fn part(&self, part: i32) -> Option<usize> {
@@ -204,8 +210,8 @@ impl SeatDesk {
         self.fold.made(&mut Tables { seats: &mut self.seats, grid, db: &mut self.world }, p, d)
     }
 
-    /// The first thing wrong with slots `from..to`.
-    pub fn wrong(&self, from: usize, to: usize) -> Option<(usize, &'static str)> {
-        self.seats.wrong(&self.world, from, to)
+    /// See [`SeatAudit::step`].
+    pub fn audit(&mut self, grid: &BoxGrid) -> i64 {
+        self.audit.step(&self.seats, &self.fold, grid, &self.world)
     }
 }
