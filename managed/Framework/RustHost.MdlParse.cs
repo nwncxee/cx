@@ -25,6 +25,18 @@ public static unsafe partial class RustHost
     private static extern void cxrs_mdl_block_free(byte* block, nuint len);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdl_block_dead(byte* block, nuint len);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern long cxrs_mdl_blocks_edge(byte quiet);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_mdl_blocks_settle();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern long cxrs_mdl_blocks_live_bytes();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern long cxrs_mdl_blocks_live();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -33,8 +45,19 @@ public static unsafe partial class RustHost
     /// <summary>The engine's number for a controller id of the file, by the class of its node: 1 light, 2 mesh, 3 emitter, 0 other.</summary>
     internal static int MdlEngineControllerId(int file, byte kindClass) => cxrs_mdl_engine_controller_id(file, kindClass);
 
-    /// <summary>Blocks the parser handed out that nobody freed yet, by every thread.</summary>
+    /// <summary>Blocks the parser handed out that nobody gave back yet, by every thread.</summary>
     internal static long MdlBlocksLive => cxrs_mdl_blocks_live();
+    /// <summary>Their bytes.</summary>
+    internal static long MdlBlocksLiveBytes => cxrs_mdl_blocks_live_bytes();
+
+    /// <summary>Gives a block back at once: nobody else has a part of it.</summary>
+    internal static void MdlBlockFree(byte* block, nuint len) => cxrs_mdl_block_free(block, len);
+    /// <summary>Nobody holds the block any more. Any thread.</summary>
+    internal static void MdlBlockDead(byte* block, nuint len) => cxrs_mdl_block_dead(block, len);
+    /// <summary>The start of a frame: lets go of the dead blocks when it is quiet. The bytes given back since the last call.</summary>
+    internal static long MdlBlocksEdge(bool quiet) => cxrs_mdl_blocks_edge(quiet ? (byte)1 : (byte)0);
+    /// <summary>Gives back what was let go of; false when a worker has a block in hand still.</summary>
+    internal static bool MdlBlocksSettle() => cxrs_mdl_blocks_settle() != 0;
 
     /// <summary>Reads a block. What it returns may keep parts of it (<see cref="KeptBlock.Part"/>), and then they hold the block; one that
     /// throws keeps nothing.</summary>
@@ -82,7 +105,7 @@ public static unsafe partial class RustHost
 
     private static T MdlTake<T>(byte* block, nuint len, MdlReader<T> read)
     {
-        var kept = new KeptBlock(block, len, &cxrs_mdl_block_free);
+        var kept = new KeptBlock(block, len);
         bool done = false;
         try
         {

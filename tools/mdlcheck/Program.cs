@@ -44,7 +44,7 @@ internal static class Program
     /// start of a frame. Who reads the arrays of one while other threads parse says <see cref="GC.KeepAlive"/> behind it.</summary>
     internal static ModelDef? Parse(ReadOnlySpan<byte> file, string name, out string? error)
     {
-        CX.Framework.KeptBlock.FreeDead();
+        CX.Framework.KeptBlock.FrameEdge(quiet: true);
         return MdlParser.Parse(file, name, out error);
     }
 

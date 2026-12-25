@@ -10,6 +10,8 @@ struct SeenState {
     turn: Mutex<()>,
     /// Jobs wait in a worker's hands while it is set.
     slow: AtomicBool,
+    /// Every job queues one more before it ends.
+    endless: AtomicBool,
     at_once: AtomicU32,
     most: AtomicU32,
     /// Jobs whose thread had more CPUs than the one that starts the workers was kept to.
@@ -20,6 +22,7 @@ struct SeenState {
 static SEEN: SeenState = SeenState {
     turn: Mutex::new(()),
     slow: AtomicBool::new(false),
+    endless: AtomicBool::new(false),
     at_once: AtomicU32::new(0),
     most: AtomicU32::new(0),
     roomy: AtomicU32::new(0),
@@ -34,6 +37,10 @@ extern "C" fn run(seat: i32) {
     while SEEN.slow.load(Ordering::SeqCst) {
         std::thread::yield_now();
     }
+    if SEEN.endless.load(Ordering::SeqCst) {
+        let next = gate().jobs.read() as usize * 4 + n as usize;
+        queue(next, false);
+    }
     SEEN.ran[seat as usize].fetch_add(1, Ordering::SeqCst);
     SEEN.at_once.fetch_sub(1, Ordering::SeqCst);
 }
@@ -44,18 +51,22 @@ fn fresh() -> MutexGuard<'static, ()> {
     // Miri starts none
     assert_eq!(start(4, run), if cfg!(miri) { 0 } else { 4 });
     SEEN.slow.store(false, Ordering::SeqCst);
+    SEEN.endless.store(false, Ordering::SeqCst);
     by_hand(false);
     until(|| {
         let g = gate();
         g.busy == 0 && !g.jobs.waits()
     });
     gate().jobs = ModelJobs::new();
+    frame_edge(true);
+    until(settle);
+    frame_edge(true);
     SEEN.most.store(0, Ordering::SeqCst);
     SEEN.ran.iter().for_each(|r| r.store(0, Ordering::SeqCst));
     turn
 }
 
-fn until(done: impl Fn() -> bool) {
+fn until(mut done: impl FnMut() -> bool) {
     while !done() {
         std::thread::yield_now();
     }
@@ -161,7 +172,7 @@ fn a_job_nobody_waits_for_wakes_a_worker_that_sleeps() {
 #[test]
 fn a_worker_sleeps_over_no_job_and_by_hand_a_second_one_gets_none() {
     let jobs = ModelJobs::new();
-    let mut g = Gate { jobs, by_hand: false, awaited: None, run: Some(run), threads: 0, numbered: 0, busy: 0, asleep: 0 };
+    let mut g = Gate { jobs, blocks: Blocks::new(), by_hand: false, awaited: None, run: Some(run), threads: 0, numbered: 0, busy: 0, asleep: 0 };
     let seats = [b"a", b"b"].map(|name| {
         let seat = g.jobs.rent();
         g.jobs.queue(seat, name, false);
@@ -173,6 +184,102 @@ fn a_worker_sleeps_over_no_job_and_by_hand_a_second_one_gets_none() {
     g.awaited = Some(seats[1]);
     assert_eq!((g.start().map(|j| j.0), g.start().map(|j| j.0)), (Some(seats[0]), None));
     assert!(g.lie_down(0) && g.rouse(false) == 0b001 && g.rouse(true) == 0b100 && g.asleep == 0);
+    let (at, len) = Block::hand_out(vec![7; 10]);
+    // SAFETY: what was just handed out.
+    g.blocks.dead(unsafe { Block::back(at, len) });
+    assert!(g.lie_down(1) && g.rouse(true) == 0b10, "one the game did not let go of is no work");
+    g.blocks.let_go();
+    assert!(!g.lie_down(1) && g.asleep == 0);
+}
+
+/// `n` blocks that died, of `bytes` each.
+fn die(n: usize, bytes: usize) {
+    for _ in 0..n {
+        let (at, len) = Block::hand_out(vec![7; bytes]);
+        // SAFETY: what was just handed out.
+        dead(unsafe { Block::back(at, len) });
+    }
+}
+
+/// A block may be read for as long as a thread the game waits for is at work, so none goes before the game says it may, and
+/// the bytes are said to be gone once they are, and once.
+#[test]
+fn a_dead_block_goes_behind_a_quiet_frame_edge_and_its_bytes_are_told_once() {
+    let _turn = fresh();
+    die(3, 100);
+    assert_eq!((frame_edge(false), settle(), gate().blocks.dead_ones()), (0, true, 3));
+    let mut gone = frame_edge(true);
+    die(2, 10);
+    until(settle);
+    assert_eq!(gate().blocks.dead_ones(), 2, "those that died since the edge wait for the next one");
+    gone += frame_edge(false);
+    assert_eq!((gone, frame_edge(false)), (300, 0));
+    frame_edge(true);
+    until(settle);
+    assert_eq!((frame_edge(true), gate().blocks.dead_ones()), (20, 0));
+}
+
+/// The game's thread wakes a worker for them and gives none back itself.
+#[test]
+#[cfg_attr(miri, ignore = "no worker threads there")]
+fn a_worker_that_sleeps_gives_the_blocks_back() {
+    let _turn = fresh();
+    for _ in 0..50 {
+        until(|| gate().asleep == 0b1111);
+        die(4, 1000);
+        let (mut gone, from) = (frame_edge(true), clock::monotonic_ms());
+        until(|| {
+            gone += frame_edge(false);
+            gone == 4000 || clock::monotonic_ms() - from > 20_000
+        });
+        assert_eq!(gone, 4000);
+    }
+}
+
+/// Jobs that never end leave no more than the backlog and what a job makes.
+#[test]
+#[cfg_attr(miri, ignore = "no worker threads there")]
+fn blocks_do_not_pile_up_behind_jobs_that_never_end() {
+    let _turn = fresh();
+    let (mut most, mut made) = (0, 0);
+    SEEN.endless.store(true, Ordering::SeqCst);
+    for i in 0..8 {
+        queue(1_000_000 + i, false);
+    }
+    while made < 6 * BACKLOG {
+        die(2, 1 << 20);
+        made += 2 << 20;
+        let ended = gate().jobs.read();
+        frame_edge(true);
+        most = most.max(gate().blocks.waiting());
+        until(|| {
+            while gate().jobs.next_done().is_some() {}
+            gate().jobs.read() >= ended + 4
+        });
+    }
+    SEEN.endless.store(false, Ordering::SeqCst);
+    assert!(most > BACKLOG && most < 2 * BACKLOG, "{most} bytes waited of {made}");
+}
+
+#[test]
+fn a_block_in_hand_is_not_given_back_yet() {
+    let mut g = Blocks::new();
+    for _ in 0..3 {
+        let (at, len) = Block::hand_out(vec![7; 10]);
+        // SAFETY: what was just handed out.
+        g.dead(unsafe { Block::back(at, len) });
+    }
+    assert!(!g.waits() && g.take().is_none());
+    g.let_go();
+    let one = g.take().unwrap();
+    assert_eq!((g.waiting(), g.settled(), one.bytes()), (20, false, 10));
+    drop(one);
+    g.given(10);
+    drop((g.take(), g.take()));
+    assert!(!g.waits() && !g.settled() && g.take().is_none());
+    g.given(10);
+    g.given(10);
+    assert_eq!((g.settled(), g.gone(), g.gone()), (true, 30, 0));
 }
 
 #[test]

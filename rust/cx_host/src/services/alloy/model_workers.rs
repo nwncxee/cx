@@ -1,12 +1,15 @@
 //! The threads that read models and the gate they wait at: the reads on their way ([`ModelJobs`]) and up to [`MOST`] threads
-//! that take a job, have C# read and parse it, and hand it back.
+//! that take a job, have C# read and parse it, and hand it back. They also give back the memory of the models nobody holds any
+//! more ([`Blocks`]), which costs more than a frame has: when no job waits, and a few blocks behind each job while many do.
 //!
 //! **Threads:** the game's queues, files and, for a model it needs now, waits, for so long and no longer; the workers,
-//! `cx-model-0` on, start and hand back. They are detached and live as long as the process. **Lock:** the gate is held for one
-//! step of the queues, never over a job, a wait or a call into C#.
+//! `cx-model-0` on, start and hand back; any thread says that a block died. They are detached and live as
+//! long as the process. **Lock:** the gate is held for one step of the queues, never over a job, a wait, a call into C# or the
+//! end of a block.
 
 use cx_core::alloy::assets::model_jobs::ModelJobs;
 
+use super::model_blocks::{Block, Blocks};
 use crate::platform::clock;
 use crate::platform::thread::{self, OsMutex, OsMutexGuard, Wake};
 use crate::runtime::log;
@@ -14,6 +17,10 @@ use crate::services::alloy::tex_workers;
 
 /// Threads there may be.
 pub const MOST: usize = 6;
+/// Bytes of dead blocks that may wait for as long as jobs do.
+const BACKLOG: usize = 32 << 20;
+/// Blocks a worker gives back behind a job while more than [`BACKLOG`] waits: more than a job makes.
+const BEHIND: usize = 8;
 
 const NAMES: [&[u8]; MOST] = [b"cx-model-0\0", b"cx-model-1\0", b"cx-model-2\0", b"cx-model-3\0", b"cx-model-4\0", b"cx-model-5\0"];
 
@@ -23,6 +30,7 @@ pub type Run = extern "C" fn(i32);
 /// What the gate guards.
 pub struct Gate {
     pub jobs: ModelJobs,
+    pub blocks: Blocks,
     /// A check plays the workers: they take a job only while the game waits for one, and one at a time.
     by_hand: bool,
     /// The seat the game waits for.
@@ -39,6 +47,7 @@ pub struct Gate {
 
 static GATE: OsMutex<Gate> = OsMutex::new(Gate {
     jobs: ModelJobs::new(),
+    blocks: Blocks::new(),
     by_hand: false,
     awaited: None,
     run: None,
@@ -72,9 +81,9 @@ impl Gate {
     }
 
     /// Worker `me` is about to wait, and is to be woken from here on. False when it has no need to: a job queued since it last
-    /// looked is one nobody was woken for.
+    /// looked, or a block let go of, is one nobody was woken for.
     fn lie_down(&mut self, me: usize) -> bool {
-        let idle = self.resting() || !self.jobs.waits();
+        let idle = (self.resting() || !self.jobs.waits()) && !self.blocks.waits();
         self.asleep |= u32::from(idle) << me;
         idle
     }
@@ -169,6 +178,54 @@ pub fn wait(seat: i32, limit_ms: u32) -> bool {
     }
 }
 
+// ---- the memory of models nobody holds any more ----
+
+/// THE GAME'S THREAD, once a frame before it reads a model. `quiet`: no thread it waits for is at work, so nobody reads the
+/// blocks that are dead by now, and the workers may give them back. Returns the bytes given back since the last call. Where no
+/// worker runs, this thread, which reads the models there too, gives them back itself.
+pub fn frame_edge(quiet: bool) -> i64 {
+    let (gone, alone, who) = {
+        let mut g = gate();
+        if quiet {
+            g.blocks.let_go();
+        }
+        let who = if g.blocks.waits() { g.rouse(false) } else { 0 };
+        (g.blocks.gone(), g.threads == 0, who)
+    };
+    wake(who);
+    while alone && give_back() {}
+    gone
+}
+
+/// Gives one block back on the calling thread. False when none waits.
+fn give_back() -> bool {
+    let Some(block) = gate().blocks.take() else { return false };
+    let bytes = block.bytes();
+    drop(block);
+    gate().blocks.given(bytes);
+    true
+}
+
+/// Gives back what waits, on the calling thread. False when a worker has a block in hand still.
+pub fn settle() -> bool {
+    while give_back() {}
+    gate().blocks.settled()
+}
+
+/// Behind a job: the backlog stays bounded though the jobs never end.
+fn catch_up() {
+    for _ in 0..BEHIND {
+        if gate().blocks.waiting() <= BACKLOG || !give_back() {
+            return;
+        }
+    }
+}
+
+/// Nobody holds this block any more.
+pub fn dead(block: Block) {
+    gate().blocks.dead(block);
+}
+
 /// A worker's next job, if it may have one.
 fn work() -> bool {
     let Some((seat, run)) = gate().start() else { return false };
@@ -197,7 +254,12 @@ fn main() {
     }
     thread::name_this(NAMES[me]);
     loop {
-        while work() {}
+        while work() {
+            catch_up();
+        }
+        if give_back() {
+            continue;
+        }
         if !gate().lie_down(me) {
             continue;
         }

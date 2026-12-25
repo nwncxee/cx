@@ -1,26 +1,23 @@
 using System;
-using System.Collections.Generic;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace CX.Framework;
 
 /// <summary><see cref="Kept{T}"/> and <see cref="KeptBlock"/>: who holds what, and that a block goes once, on the caller's word and
-/// not on the collector's.</summary>
+/// not on the collector's. Oracle: the bytes of the block itself, and Rust's count of the blocks that are out.</summary>
 internal static unsafe class KeptSelfCheck
 {
-    /// <summary>The made blocks freed so far, by address.</summary>
-    private sealed class FreedState { public readonly List<nint> At = []; }
-    private static readonly FreedState _freed = new();
-
     [SelfCheckSuite(SuitePhase.BeforeServices)]
     private static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "KeptBlock.SelfCheck");
+        KeptBlock.SettleForCheck();
         MadeHere(check);
         LentParts(check);
         FreedOnce(check);
-        _freed.At.Clear();
+        Told(check);
         if (check.Ok) log.Info("KeptBlock.SelfCheck: passed");
     }
 
@@ -40,68 +37,99 @@ internal static unsafe class KeptSelfCheck
 
     private static void LentParts(Checker check)
     {
-        KeptBlock block = Made(out byte* at);
-        check.Expect(!block.Lent && block.Part<int>(4, 0).Length == 0 && !block.Lent, "an empty part holds nothing");
-        Kept<int> apart = block.Part<int>(5, 2);
-        check.Expect(!block.Lent && apart[0] == 0x08070605 && apart[1] == 0x0C0B0A09, $"what is not aligned is copied, got {apart[0]:x8} {apart[1]:x8}");
-        Kept<int> lent = block.Part<int>(8, 2);
-        fixed (int* p = lent) check.Expect(block.Lent && (byte*)p == at + 8 && lent[1] == 0x0F0E0D0C, "what is aligned stays where it is");
-        check.Expect(Throws<InvalidOperationException>(() => lent.Own[0]), "nobody writes to memory that is not C#'s");
-        check.Expect(Throws<ArgumentOutOfRangeException>(() => block.Part<int>(60, 2).Length) && Throws<ArgumentOutOfRangeException>(() => block.Part<int>(-4, 1).Length)
-                     && Throws<OverflowException>(() => block.Part<int>(0, int.MaxValue).Length), "a part outside the block is refused");
-        block.FreeNow();
-        check.Expect(Freed(at) == 1, "the maker frees a block at once");
+        long before = RustHost.MdlBlocksLive;
+        Kept<int>? held = null;
+        RustHost.MdlParse(Nothing, null, null, block =>
+        {
+            int size = block.Bytes.Length;
+            int Word(int at) => MemoryMarshal.Read<int>(block.Bytes[at..]);
+            check.Expect(!block.Lent && block.Part<int>(4, 0).Length == 0 && !block.Lent, "an empty part holds nothing");
+            Kept<int> apart = block.Part<int>(5, 2);
+            check.Expect(!block.Lent && apart[0] == Word(5) && apart[1] == Word(9), $"what is not aligned is copied, got {apart[0]:x8} {apart[1]:x8}");
+            Kept<int> lent = block.Part<int>(8, 2);
+            fixed (byte* at = block.Bytes)
+            fixed (int* p = lent) check.Expect(block.Lent && (byte*)p == at + 8 && lent[1] == Word(12), "what is aligned stays where it is");
+            check.Expect(Throws<InvalidOperationException>(() => lent.Own[0]), "nobody writes to memory that is not C#'s");
+            check.Expect(Throws<ArgumentOutOfRangeException>(() => block.Part<int>(size - 4, 2).Length) && Throws<ArgumentOutOfRangeException>(() => block.Part<int>(-4, 1).Length)
+                         && Throws<OverflowException>(() => block.Part<int>(0, int.MaxValue).Length), "a part outside the block is refused");
+            held = lent;
+            return 0;
+        });
+        check.Expect(RustHost.MdlBlocksLive == before + 1 && held!.Length == 2, "a part that was lent holds its block");
+        GC.KeepAlive(held);
+        KeptBlock.SettleForCheck();
+        before = RustHost.MdlBlocksLive;
+        RustHost.MdlParse(Nothing, null, null, static block => block.Part<int>(5, 2));
+        check.Expect(RustHost.MdlBlocksLive == before, "a block nobody has a part of goes at once");
     }
+
+    /// <summary>No model: the block holds the words that say so.</summary>
+    private static ReadOnlySpan<byte> Nothing => "no model at all"u8;
 
     private static void FreedOnce(Checker check)
     {
-        Kept<int> held = Lend(out byte* at);
-        Collect();
-        KeptBlock.FreeDead();
-        check.Expect(Freed(at) == 0 && held[0] == 0x03020100, "a block somebody holds a part of stays");
-        GC.KeepAlive(held);
-        byte* gone = Drop();
-        Collect();
-        check.Expect(Freed(gone) == 0, "the collector frees nothing itself");
-        int n = KeptBlock.FreeDead();
-        check.Expect(n >= 1 && Freed(gone) == 1, $"the game frees what nobody holds, {n} blocks, this one {Freed(gone)} times");
-        Collect();
-        KeptBlock.FreeDead();
-        check.Expect(Freed(gone) == 1, $"and once, not {Freed(gone)} times");
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Kept<int> Lend(out byte* at) => Made(out at).Part<int>(0, 4);
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static byte* Drop()
-    {
-        Lend(out byte* at);
-        return at;
-    }
-
-    /// <summary>64 bytes that count up from 0. They are not given back to the system, so no two of them have one address.</summary>
-    private static KeptBlock Made(out byte* at)
-    {
-        at = (byte*)NativeMemory.AlignedAlloc(64, 16);
-        for (int i = 0; i < 64; i++) at[i] = (byte)i;
-        return new KeptBlock(at, 64, &Free);
-    }
-
-    private static void Free(byte* at, nuint bytes) => _freed.At.Add((nint)at);
-
-    private static int Freed(byte* at)
-    {
-        int n = 0;
-        foreach (nint one in _freed.At) if (one == (nint)at) n++;
-        return n;
-    }
-
-    private static void Collect()
-    {
+        KeptBlock.SettleForCheck();
+        long before = RustHost.MdlBlocksLive;
+        Stays(check, before);
+        KeptBlock.SettleForCheck();
+        Drop();
         GC.Collect();
         GC.WaitForPendingFinalizers();
+        check.Expect(RustHost.MdlBlocksLive == before + 1, "the collector frees nothing itself");
+        KeptBlock.FrameEdge(quiet: false);
+        check.Expect(KeptBlock.Settle() && RustHost.MdlBlocksLive == before + 1, "nor does the game while a thread it waits for is at work");
+        KeptBlock.SettleForCheck();
+        KeptBlock.SettleForCheck();
+        check.Expect(RustHost.MdlBlocksLive == before, $"what nobody holds goes once the game lets go of it, {RustHost.MdlBlocksLive - before} are left");
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Stays(Checker check, long before)
+    {
+        Kept<int> held = Lend();
+        int was = held[0];
+        KeptBlock.SettleForCheck();
+        check.Expect(RustHost.MdlBlocksLive == before + 1 && held[0] == was, "a block somebody holds a part of stays");
+        GC.KeepAlive(held);
+    }
+
+    /// <summary>The collector hears of every block as it comes and as it goes, and collects for the blocks alone.</summary>
+    private static void Told(Checker check)
+    {
+        KeptBlock.SettleForCheck();
+        check.Expect(KeptBlock.ToldForCheck == RustHost.MdlBlocksLiveBytes, $"told of {KeptBlock.ToldForCheck} bytes, and {RustHost.MdlBlocksLiveBytes} are out");
+        Kept<int> held = Lend();
+        check.Expect(KeptBlock.ToldForCheck == RustHost.MdlBlocksLiveBytes, "a block that comes is told");
+        GC.KeepAlive(held);
+        KeptBlock.SettleForCheck();
+        check.Expect(KeptBlock.ToldForCheck == RustHost.MdlBlocksLiveBytes, "a block that goes is told, once it is gone");
+        // Blocks of a third of a megabyte and next to no garbage: only the blocks' bytes can make the collector look.
+        const int Corners = 20_000, Most = 1000;
+        var at = new Vector3[Corners];
+        var uv = new Vector2[Corners];
+        var corners = new uint[Corners / 3 * 3];
+        for (int i = 0; i < corners.Length; i++)
+        {
+            (at[i], uv[i]) = (new Vector3(i % 3 == 1 ? 1 : 0, i % 3 == 2 ? 1 : 0, i / 3), new Vector2(i % 3 == 1 ? 1 : 0, i % 3 == 2 ? 1 : 0));
+            corners[i] = (uint)i;
+        }
+        int collected = GC.CollectionCount(0), n = 0;
+        for (; n < Most && GC.CollectionCount(0) == collected; n++)
+        {
+            RustHost.MdlTangents(at, at, uv, corners, false, static block => block.Part<int>(12, 4));
+            // It does not look again so soon after a long pause, however much there is.
+            if (n > 50) BlockingWait.Sleep(5, "self-check only: the collector's own delay");
+        }
+        check.Expect(n < Most, $"{n} blocks nobody holds, {(RustHost.MdlBlocksLiveBytes >> 20)} MiB, and the collector did not look once");
+        KeptBlock.SettleForCheck();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Kept<int> Lend() => RustHost.MdlParse(Nothing, null, null, static block => block.Part<int>(0, 4));
+
+    /// <summary>A block that nobody holds and the collector did not see yet.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static void Drop() => Lend();
 
     private static bool Throws<TE>(Func<int> act) where TE : Exception
     {

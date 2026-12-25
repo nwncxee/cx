@@ -2,7 +2,6 @@
 //! calling thread and asks its questions there.
 
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicI64, Ordering};
 
 use alloc::vec::Vec;
 use cx_core::formats::budget::Budget;
@@ -10,10 +9,9 @@ use cx_core::formats::mdl::tangents::{tangents, Source};
 use cx_core::formats::mdl::{budget, pack, parse, Host, Model, Stop, Tally};
 use cx_core::formats::mdl_binary::engine_controller_id;
 
-use crate::bytes_from_raw;
+use cx_host::services::alloy::{model_blocks::{self as blocks, Block}, model_workers as workers};
 
-/// Blocks handed out and not freed yet.
-static LIVE: AtomicI64 = AtomicI64::new(0);
+use crate::bytes_from_raw;
 
 /// Takes the materials the nodes name: `len` bytes, each name behind its length as a `u32`. 0 to go on.
 pub type NamedFn = unsafe extern "C" fn(ctx: *mut c_void, names: *const u8, len: usize) -> i32;
@@ -55,9 +53,9 @@ impl Host for Caller {
 /// # Safety
 /// `out_len` must be writable.
 unsafe fn give(block: Vec<u8>, out_len: *mut usize) -> *mut u8 {
-    unsafe { out_len.write(block.len()) };
-    LIVE.fetch_add(1, Ordering::Relaxed);
-    alloc::boxed::Box::into_raw(block.into_boxed_slice()).cast()
+    let (at, len) = Block::hand_out(block);
+    unsafe { out_len.write(len) };
+    at
 }
 
 /// Parses the `len` bytes of a model file at `data` into a block of `*out_len` bytes (`cx_core::formats::mdl::pack`), the
@@ -115,22 +113,51 @@ unsafe fn many<'a, T>(at: *const T, n: usize) -> &'a [T] {
     if at.is_null() || n == 0 { &[] } else { unsafe { core::slice::from_raw_parts(at, n) } }
 }
 
-/// Frees a block of [`cxrs_mdl_parse`] or [`cxrs_mdl_tangents`]; null does nothing.
+/// Gives a block of [`cxrs_mdl_parse`] or [`cxrs_mdl_tangents`] back at once, for a caller that knows nobody else has a part
+/// of it; null does nothing.
 ///
 /// # Safety
-/// `block` and `len` must be what one of those calls gave, and not freed yet.
+/// `block` and `len` must be what one of those calls gave, and not given back or dead yet.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_mdl_block_free(block: *mut u8, len: usize) {
     if !block.is_null() {
-        LIVE.fetch_sub(1, Ordering::Relaxed);
-        drop(unsafe { alloc::boxed::Box::from_raw(core::ptr::slice_from_raw_parts_mut(block, len)) });
+        drop(unsafe { Block::back(block, len) });
     }
 }
 
-/// Blocks handed out and not freed yet, by every thread.
+/// Nobody holds this block any more; somebody may still be reading it. It goes behind the next [`cxrs_mdl_blocks_edge`] that is
+/// quiet. Any thread.
+///
+/// # Safety
+/// As for [`cxrs_mdl_block_free`], but for null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_mdl_block_dead(block: *mut u8, len: usize) {
+    workers::dead(unsafe { Block::back(block, len) });
+}
+
+/// The start of a frame, on the game's thread. `quiet`: no thread it waits for is at work, so nobody reads the blocks that are
+/// dead by now. Returns the bytes given back since the last call.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_mdl_blocks_edge(quiet: u8) -> i64 {
+    workers::frame_edge(quiet != 0)
+}
+
+/// Gives back every block the game let go of that no worker has in hand. 0 when one has.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_mdl_blocks_settle() -> i32 {
+    i32::from(workers::settle())
+}
+
+/// Blocks handed out and not given back yet, by every thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_mdl_blocks_live() -> i64 {
-    LIVE.load(Ordering::Relaxed)
+    blocks::live().0
+}
+
+/// Their bytes.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_mdl_blocks_live_bytes() -> i64 {
+    blocks::live().1
 }
 
 /// The engine's number for a file's controller id, by the class of its node.
@@ -165,14 +192,14 @@ mod tests {
 
     /// One test and no more, for the count is the whole library's.
     #[test]
-    fn a_block_is_counted_until_it_is_freed() {
-        let before = cxrs_mdl_blocks_live();
+    fn a_block_is_counted_until_it_is_given_back() {
+        let before = (cxrs_mdl_blocks_live(), cxrs_mdl_blocks_live_bytes());
         let mut len = 0;
         for answer in [0, 1] {
             let mut answer = answer;
             let ctx = (&raw mut answer).cast();
             let block = unsafe { cxrs_mdl_parse(FILE.as_ptr(), FILE.len(), Some(named), Some(hint), ctx, &mut len) };
-            assert_eq!(cxrs_mdl_blocks_live(), before + 1);
+            assert_eq!((cxrs_mdl_blocks_live(), cxrs_mdl_blocks_live_bytes()), (before.0 + 1, before.1 + len as i64));
             assert_eq!(take(block, len)[0] == 0, answer != 0, "an answer that says stop is a refusal");
         }
         let block = unsafe { cxrs_mdl_parse(core::ptr::null(), 0, None, None, core::ptr::null_mut(), &mut len) };
@@ -182,6 +209,13 @@ mod tests {
         let block = unsafe { cxrs_mdl_tangents(p.as_ptr(), 3, p.as_ptr(), 3, uv.as_ptr(), 3, i.as_ptr(), 3, 0, &mut len) };
         assert_eq!(take(block, len).len(), (9 + 4usize).next_multiple_of(pack::ALIGN) + 3 * 16 + 4 + 4);
         unsafe { cxrs_mdl_block_free(core::ptr::null_mut(), 0) };
-        assert_eq!(cxrs_mdl_blocks_live(), before);
+        assert_eq!((cxrs_mdl_blocks_live(), cxrs_mdl_blocks_live_bytes()), before);
+
+        // one that died goes behind the next quiet start of a frame: no worker runs here, so this thread gives it back
+        let block = unsafe { cxrs_mdl_parse(core::ptr::null(), 0, None, None, core::ptr::null_mut(), &mut len) };
+        unsafe { cxrs_mdl_block_dead(block, len) };
+        assert_eq!((cxrs_mdl_blocks_edge(0), cxrs_mdl_blocks_settle(), cxrs_mdl_blocks_live()), (0, 1, before.0 + 1));
+        assert_eq!((cxrs_mdl_blocks_edge(1), cxrs_mdl_blocks_live()), (0, before.0));
+        assert_eq!((cxrs_mdl_blocks_edge(0), cxrs_mdl_blocks_edge(0)), (len as i64, 0));
     }
 }

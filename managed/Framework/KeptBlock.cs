@@ -1,35 +1,31 @@
 using System;
-using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace CX.Framework;
 
-/// <summary>Memory of Rust's that <see cref="Kept{T}"/>s read. When nobody holds one of them any more it waits for the game
-/// thread, which frees it between two frames.</summary>
-public sealed unsafe class KeptBlock
+/// <summary>A block of the model parser's that <see cref="Kept{T}"/>s read. When nobody holds one of them any more it waits for
+/// the game thread, which lets go of it between two frames; the model workers then give its memory back.</summary>
+public sealed unsafe partial class KeptBlock
 {
-    private readonly record struct Dead(nint At, nuint Bytes, nint Free);
-
-    /// <summary>What nobody holds any more, for <see cref="FreeDead"/>.</summary>
-    private sealed class DeadState { public readonly ConcurrentQueue<Dead> Queue = new(); }
-    private static readonly DeadState _dead = new();
+    /// <summary>The bytes of blocks the collector was told of.</summary>
+    private sealed class ToldState { public long Bytes; }
+    private static readonly ToldState _told = new();
 
     private readonly byte* _at;
     private readonly nuint _bytes;
-    private readonly delegate*<byte*, nuint, void> _free;
 
-    internal KeptBlock(byte* at, nuint bytes, delegate*<byte*, nuint, void> free)
+    internal KeptBlock(byte* at, nuint bytes)
     {
         _at = at;
         _bytes = bytes;
-        _free = free;
-        if (bytes > 0) GC.AddMemoryPressure((long)bytes);
+        Tell((long)bytes);
     }
 
     /// <summary>Somebody was given a part of it.</summary>
     internal bool Lent { get; private set; }
 
-    ~KeptBlock() => _dead.Queue.Enqueue(new Dead((nint)_at, _bytes, (nint)_free));
+    ~KeptBlock() => RustHost.MdlBlockDead(_at, _bytes);
 
     /// <summary>The block, for as long as somebody holds it.</summary>
     internal ReadOnlySpan<byte> Bytes => new(_at, checked((int)_bytes));
@@ -53,21 +49,28 @@ public sealed unsafe class KeptBlock
     internal void FreeNow()
     {
         GC.SuppressFinalize(this);
-        Free(new Dead((nint)_at, _bytes, (nint)_free));
+        RustHost.MdlBlockFree(_at, _bytes);
+        Tell(-(long)_bytes);
     }
 
-    private static void Free(Dead b)
+    /// <summary>The collector counts <paramref name="bytes"/> more, or fewer, that a collection may bring back: without it a long
+    /// session's blocks pile up behind a heap too small to be collected.</summary>
+    private static void Tell(long bytes)
     {
-        ((delegate*<byte*, nuint, void>)b.Free)((byte*)b.At, b.Bytes);
-        if (b.Bytes > 0) GC.RemoveMemoryPressure((long)b.Bytes);
+        Interlocked.Add(ref _told.Bytes, bytes);
+        if (bytes > 0) GC.AddMemoryPressure(bytes);
+        else if (bytes < 0) GC.RemoveMemoryPressure(-bytes);
     }
 
-    /// <summary>GAME THREAD, between two frames and with no thread it waits for at work: frees what nobody holds any more. How
-    /// many blocks that were.</summary>
-    internal static int FreeDead()
+    /// <summary>GAME THREAD, between two frames: nobody will read what nobody holds by now, where <paramref name="quiet"/> says that
+    /// no thread it waits for is at work. The model workers give the memory back; the collector hears of it at the next edge.</summary>
+    internal static void FrameEdge(bool quiet) => Tell(-RustHost.MdlBlocksEdge(quiet));
+
+    /// <summary>Gives back here what the game let go of and no worker has in hand. False when one has a block still.</summary>
+    internal static bool Settle()
     {
-        int n = 0;
-        for (; _dead.Queue.TryDequeue(out Dead b); n++) Free(b);
-        return n;
+        bool all = RustHost.MdlBlocksSettle();
+        FrameEdge(quiet: false);
+        return all;
     }
 }

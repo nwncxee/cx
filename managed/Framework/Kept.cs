@@ -8,7 +8,7 @@ namespace CX.Framework;
 /// <summary>Values nobody here may write, in memory that does not move: a part of a <see cref="KeptBlock"/> that Rust made, or
 /// a copy of what C# made. Unlike a <see cref="Lent{T}"/>, whoever holds one keeps its memory.
 /// <para><b>Lifetime:</b> a span or a pointer does not keep the memory, the <see cref="Kept{T}"/> it came from does. What nobody
-/// holds any more the game thread alone frees, between two frames (<see cref="KeptBlock.FreeDead"/>), so a span is good for as
+/// holds any more goes on the game thread's word alone, between two frames (<see cref="KeptBlock.FrameEdge"/>), so a span is good for as
 /// long as the game thread, or a thread it waits for, runs on. A thread that runs beside the game says
 /// <see cref="GC.KeepAlive"/> of what it reads, behind its last read.</para></summary>
 [CollectionBuilder(typeof(Kept), nameof(Kept.Of))]
