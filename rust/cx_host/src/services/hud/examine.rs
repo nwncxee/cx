@@ -10,18 +10,15 @@ use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
-use cx_core::camera::tab_target::{TYPE_CREATURE, TYPE_DOOR, TYPE_ITEM, TYPE_PLACEABLE};
 use cx_core::services::examine::{
-    KIND_CREATURE, KIND_DOOR, KIND_FEAT, KIND_ITEM, KIND_PLACEABLE, KIND_SPELL, KIND_TRAP, SECTION_BODY,
-    SECTION_EFFECT, copy_text, item_section, kind_of_minor,
+    KIND_FEAT, KIND_ITEM, KIND_SPELL, SECTION_BODY, SECTION_EFFECT, copy_text, item_section, kind_of_minor,
 };
 
 use crate::engine::engine_gen::fns::{
     self, ExamineAddEffectsFn, ExaminePopupMessageFn, ExamineSortPropertiesFn, ModalPanelActivateFn,
 };
 use crate::engine::engine_gen::views::{
-    CAurString, CClientExoApp, CFeatInfoPanel, CGuiExamineItem, CGuiExaminePanel, CGuiModalPanel, CNWCObject,
-    CSpellInfoPanel,
+    CAurString, CFeatInfoPanel, CGuiExamineItem, CGuiExaminePanel, CGuiModalPanel, CSpellInfoPanel,
 };
 use crate::engine::engine_gen::SymId;
 use crate::platform::native::{c_chars, fixed_text_bytes};
@@ -32,13 +29,6 @@ use crate::services::hud::effects::effect_icon;
 use crate::services::{
     live_exo_app, read_trampoline, require_classes, require_syms, store_opt_fn, store_trampoline,
 };
-
-/// The panel's text and everything read with it.
-pub const SNAP_FULL: u8 = 0;
-/// The player asked and the server has not answered: a name and nothing else.
-pub const SNAP_WAITING: u8 = 1;
-/// The server refused the examine.
-pub const SNAP_REFUSED: u8 = 2;
 
 /// Longest line read, in bytes.
 const MAX_LINE: usize = 1 << 16;
@@ -66,9 +56,8 @@ pub struct ExamineRow {
 #[repr(C)]
 pub struct ExamineSnap {
     pub kind: u8,
-    pub state: u8,
     pub can_identify: u8,
-    pub _pad: u8,
+    pub _pad: [u8; 2],
     /// The examined object; 0 for a spell or a feat.
     pub oid: u32,
     pub text: *const u8,
@@ -86,16 +75,9 @@ pub struct ExamineSnap {
 pub type CanTakeCb = unsafe extern "C" fn() -> u8;
 pub type SnapCb = unsafe extern "C" fn(snap: *const ExamineSnap);
 
-/// A panel hidden and not yet closed.
-#[derive(Copy, Clone, Eq, PartialEq)]
-struct Pending {
-    panel: isize,
-    /// The examine panel's text is still to come; a spell's or feat's was read as it opened.
-    unread: bool,
-}
-
 struct ExamineState {
-    pending: Vec<Pending>,
+    /// Panels hidden and not yet closed.
+    pending: Vec<isize>,
     /// The last stock panel left on screen, to copy from; it may be gone.
     stock: isize,
     /// The line the item's properties start at, while its message is handled.
@@ -252,8 +234,8 @@ unsafe extern "C" fn on_activate(panel: isize) {
         hide(panel);
     }
     let mut st = state().lock();
-    st.pending.retain(|p| p.panel != panel);
-    st.pending.push(Pending { panel, unread: examine });
+    st.pending.retain(|&p| p != panel);
+    st.pending.push(panel);
 }
 
 unsafe extern "C" fn on_popup_message(msg: isize, minor: u8) -> i32 {
@@ -271,20 +253,13 @@ unsafe extern "C" fn on_popup_message(msg: isize, minor: u8) -> i32 {
         return handled;
     };
     let panel = current_panel();
-    if panel == 0 {
-        // The client closes the panel itself when the server says there is nothing to examine.
-        if K_ENABLED.bool_or(true) {
-            send(kind, SNAP_REFUSED, 0, &[], &Text::default(), [0; 16], false);
-        }
-        return handled;
-    }
-    // A panel this service did not hide is the stock panel's own.
-    if !take_pending(panel) {
+    // No panel: the server says there is nothing to examine. One this service did not hide is the stock panel's own.
+    if panel == 0 || !take_pending(panel) {
         return handled;
     }
     // SAFETY: the client's current panel, alive until the close below.
     unsafe {
-        read_examine(CGuiExaminePanel::new(panel), kind, SNAP_FULL);
+        read_examine(CGuiExaminePanel::new(panel), kind);
         close(panel);
     }
     handled
@@ -332,42 +307,16 @@ unsafe extern "C" fn on_frame(_ctx: usize) {
     let Some(mut st) = state().try_lock() else {
         return;
     };
-    let Some(p) = st.pending.pop() else {
+    if st.pending.is_empty() {
         return;
-    };
-    let rest = core::mem::take(&mut st.pending);
+    }
+    let pending = core::mem::take(&mut st.pending);
     drop(st);
-    for p in rest.into_iter().chain(core::iter::once(p)) {
-        if !is_active(p.panel) {
-            continue;
+    for panel in pending {
+        if is_active(panel) {
+            // SAFETY: active panels are alive.
+            unsafe { close(panel) };
         }
-        // SAFETY: active panels are alive.
-        unsafe {
-            if p.unread && p.panel == current_panel() {
-                let panel = CGuiExaminePanel::new(p.panel);
-                read_examine(panel, kind_of_object(panel.object_id()), SNAP_WAITING);
-            }
-            close(p.panel);
-        }
-    }
-}
-
-/// The kind of examine an object gets, before the server's answer says.
-fn kind_of_object(oid: u32) -> u8 {
-    // SAFETY: the client looks the id up and answers null for one it does not have.
-    let object = unsafe { live_exo_app(&APP_MANAGER_SYM) };
-    if object == 0 {
-        return KIND_TRAP;
-    }
-    match unsafe { CClientExoApp::new(object).get_game_object(oid) } {
-        Some(o) if !o.is_null() => match unsafe { CNWCObject::new(o.ptr).r#type() } {
-            TYPE_ITEM => KIND_ITEM,
-            TYPE_CREATURE => KIND_CREATURE,
-            TYPE_PLACEABLE => KIND_PLACEABLE,
-            TYPE_DOOR => KIND_DOOR,
-            _ => KIND_TRAP,
-        },
-        _ => KIND_TRAP,
     }
 }
 
@@ -415,13 +364,13 @@ unsafe fn copy_all(text: CAurString) -> Vec<u8> {
 }
 
 fn is_pending(panel: isize) -> bool {
-    state().lock().pending.iter().any(|p| p.panel == panel)
+    state().lock().pending.contains(&panel)
 }
 
 fn take_pending(panel: isize) -> bool {
     let mut st = state().lock();
     let before = st.pending.len();
-    st.pending.retain(|p| p.panel != panel);
+    st.pending.retain(|&p| p != panel);
     st.pending.len() != before
 }
 
@@ -482,14 +431,14 @@ impl Text {
     }
 }
 
-unsafe fn read_examine(panel: CGuiExaminePanel, kind: u8, state_of: u8) {
+unsafe fn read_examine(panel: CGuiExaminePanel, kind: u8) {
     let (properties_at, effects) = {
         let mut st = state().lock();
         (st.properties_at, core::mem::take(&mut st.effects))
     };
     let mut text = Text::default();
     let lines = unsafe { panel.description().string() };
-    if state_of == SNAP_FULL && !lines.is_null() {
+    if !lines.is_null() {
         for i in 0..unsafe { lines.get_text_line_count() }.min(MAX_LINES) {
             let at = i as usize;
             let effect = effects.iter().find(|e| e.0 == at);
@@ -503,10 +452,8 @@ unsafe fn read_examine(panel: CGuiExaminePanel, kind: u8, state_of: u8) {
         }
     }
     let name = unsafe { joined(panel.name().string()) };
-    let can_identify = kind == KIND_ITEM
-        && state_of == SNAP_FULL
-        && unsafe { CGuiExamineItem::new(panel.ptr).can_identify() } != 0;
-    send(kind, state_of, unsafe { panel.object_id() }, &name, &text, [0; 16], can_identify);
+    let can_identify = kind == KIND_ITEM && unsafe { CGuiExamineItem::new(panel.ptr).can_identify() } != 0;
+    send(kind, unsafe { panel.object_id() }, &name, &text, [0; 16], can_identify);
 }
 
 unsafe fn read_spell(panel: CSpellInfoPanel) {
@@ -514,22 +461,21 @@ unsafe fn read_spell(panel: CSpellInfoPanel) {
     text.add(&unsafe { joined(panel.text().string()) }, SECTION_BODY, [0; 16]);
     let spell = unsafe { panel.spell() };
     let icon = if spell.is_null() { [0; 16] } else { unsafe { *spell.icon_res_ref_ptr().cast::<[u8; 16]>() } };
-    send(KIND_SPELL, SNAP_FULL, 0, &unsafe { joined(panel.title().string()) }, &text, icon, false);
+    send(KIND_SPELL, 0, &unsafe { joined(panel.title().string()) }, &text, icon, false);
 }
 
 unsafe fn read_feat(panel: CFeatInfoPanel) {
     let mut text = Text::default();
     text.add(&unsafe { joined(panel.text().string()) }, SECTION_BODY, [0; 16]);
     let icon = unsafe { *panel.icon_ptr().cast::<[u8; 16]>() };
-    send(KIND_FEAT, SNAP_FULL, 0, &unsafe { joined(panel.title().string()) }, &text, icon, false);
+    send(KIND_FEAT, 0, &unsafe { joined(panel.title().string()) }, &text, icon, false);
 }
 
-fn send(kind: u8, state_of: u8, oid: u32, name: &[u8], text: &Text, icon: [u8; 16], can_identify: bool) {
+fn send(kind: u8, oid: u32, name: &[u8], text: &Text, icon: [u8; 16], can_identify: bool) {
     let snap = ExamineSnap {
         kind,
-        state: state_of,
         can_identify: u8::from(can_identify),
-        _pad: 0,
+        _pad: [0; 2],
         oid,
         text: text.bytes.as_ptr(),
         text_len: text.bytes.len() as u32,

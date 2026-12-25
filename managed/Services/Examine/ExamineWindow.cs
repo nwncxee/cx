@@ -14,7 +14,7 @@ internal sealed class ExamineWindow
     private const uint KeyA = 'a', KeyC = 'c';
     private const float OpenFadeSec = 0.14f, MaxShareOfScreen = 0.8f;
 
-    private enum Hot { None, Pin, Copy, Close, Identify }
+    private enum Hot { None, Pin, Close, Identify }
 
     internal readonly int Index;
     internal readonly Window Win;
@@ -35,11 +35,14 @@ internal sealed class ExamineWindow
     private readonly Tooltip _tip = new();
     private readonly List<float> _edges = new();
     private readonly VertexBatch _batch = new(0f, 0f), _over = new(0f, 0f);
-    private GlyphAtlas? _atlas;
+    private GlyphAtlas? _atlas, _nameFace;
     private ExamineDoc? _laid;
-    private (float W, int Epoch, bool Marked) _key;
+    private (float W, float H, int Epoch, bool Marked, float Lh, float NameLh) _key;
+    /// <summary>How wide the text is laid out: the window without its margins, less the scrollbar when there is one.</summary>
+    private float _room;
     private string _title = "", _portrait = "";
-    private float _u = 1f, _picW, _picH, _mouseX, _mouseY;
+    // The picture, and the slot around it.
+    private float _u = 1f, _picW, _picH, _slotW, _slotH, _mouseX, _mouseY;
     private int _cellsW, _cellsH, _wordFrom, _wordTo;
     private bool _selecting, _byWord;
     private Hot _hot, _pressed;
@@ -161,36 +164,64 @@ internal sealed class ExamineWindow
     internal (float W, float H) MinSize() => (MathF.Round(260f * _u), MathF.Round(TitleH + FootH + 90f * _u));
     internal float DefaultW => MathF.Round(400f * _u);
 
-    /// <summary>Take the face the text draws in; sizes in the window follow it. False when there is none yet.</summary>
-    internal bool Fit(GlyphAtlas? atlas)
+    /// <summary>Take the faces the text draws in; every size in the window follows the body's. An open window grows or
+    /// shrinks with them about <paramref name="pivot"/>, so windows side by side stay side by side.</summary>
+    internal bool Fit(GlyphAtlas body, GlyphAtlas name, (float X, float Y) pivot)
     {
-        if (atlas == null) return false;
-        _atlas = atlas;
-        _u = MathF.Max(0.5f, atlas.LineHeight / 18f);
+        float was = _atlas == null ? 0f : _u;
+        _atlas = body;
+        _nameFace = name;
+        _u = MathF.Max(0.5f, body.LineHeight / 18f);
         Frame.TitlePx = TitleH / _u;
+        if (was <= 0f || was == _u || !Open || Frame.Active) return true;
+        float k = _u / was;
+        Win.X = MathF.Round(pivot.X + (Win.X - pivot.X) * k);
+        Win.Y = MathF.Round(pivot.Y + (Win.Y - pivot.Y) * k);
+        Win.W = MathF.Round(Win.W * k);
+        Win.H = MathF.Round(Win.H * k);
+        if (Sized) Placed?.Invoke(this, true);
         return true;
     }
 
     /// <summary>Lay the text out for the window's width, and the window for its text unless the player sized it.</summary>
     internal void Relayout(float viewH, int epoch)
     {
-        if (Doc is not { } doc || _atlas is not { } atlas) return;
+        if (Doc is not { } doc || _atlas is not { } atlas || _nameFace is not { } name) return;
         _scroll.Scale = _u;
-        float bar = _scroll.Width + 4f * _u, room = MathF.Max(40f, Win.W - 2f * Pad - bar);
-        var key = (room, epoch, doc.Marked);
+        float most = MathF.Max(MinSize().H, viewH * MaxShareOfScreen), chrome = TitleH + FootH + 2f * Pad;
+        float view = (Sized || Frame.Active ? Win.H : most) - chrome;
+        var key = (Win.W, view, epoch, doc.Marked, atlas.LineHeight, name.LineHeight);
         if (!ReferenceEquals(_laid, doc) || key != _key)
         {
-            float lh = atlas.LineHeight;
-            _picW = _picH = 0f;
-            if (_portrait.Length > 0) { _picH = lh * 6f; _picW = _picH * TextRig.PortraitAspect; }
-            else if (_cellsW > 0) { float cell = MathF.Min(lh * 1.8f, lh * 5f / _cellsH); _picW = cell * _cellsW; _picH = cell * _cellsH; }
-            else if (doc.Icon.Length > 0) _picW = _picH = lh * 2f;
-            doc.Layout(atlas, room, _picW, _picH, _u);
+            float lh = atlas.LineHeight, rim = MathF.Round(2f * _u);
+            _picW = _picH = _slotW = _slotH = 0f;
+            if (_portrait.Length > 0) { _picH = MathF.Round(lh * 6f); _picW = MathF.Round(_picH * TextRig.PortraitAspect); }
+            else if (_cellsW > 0)
+            {
+                float cell = MathF.Min(lh * 1.8f, lh * 5f / _cellsH);
+                _picW = MathF.Round(cell * _cellsW);
+                _picH = MathF.Round(cell * _cellsH);
+                rim = MathF.Round(5f * _u);
+            }
+            else if (doc.Icon.Length > 0) _picW = _picH = MathF.Round(lh * 2.2f);
+            if (_picW > 0f)
+            {
+                // A long, thin item still gets a slot, not a sliver.
+                _slotW = MathF.Max(_picW, _cellsW > 0 ? MathF.Round(lh * 2.4f) : 0f) + 2f * rim;
+                _slotH = _picH + 2f * rim;
+            }
+            _room = MathF.Max(40f, Win.W - 2f * Pad);
+            doc.Layout(atlas, name, _room, _slotW, _slotH, _u);
+            if (doc.ContentH > view)
+            {
+                _room = MathF.Max(40f, _room - _scroll.Width - 2f * _u);
+                doc.Layout(atlas, name, _room, _slotW, _slotH, _u);
+            }
             _laid = doc;
             _key = key;
         }
         if (!Sized && !Frame.Active)
-            Win.H = MathF.Ceiling(Math.Clamp(TitleH + FootH + 2f * Pad + doc.ContentH + 1f, MinSize().H, MathF.Max(MinSize().H, viewH * MaxShareOfScreen)));
+            Win.H = MathF.Ceiling(Math.Clamp(chrome + doc.ContentH + 1f, MinSize().H, most));
         _scroll.ContentH = doc.ContentH;
         _scroll.SetRect(Win.X + Pad, BodyTop, Win.W - Pad - 3f * _u, MathF.Max(0f, Win.Y + Win.H - FootH - Pad - BodyTop));
     }
@@ -202,10 +233,7 @@ internal sealed class ExamineWindow
         float h = TitleH - 6f * _u, y = Win.Y + 3f * _u, x1 = Win.X + Win.W - 4f * _u, gap = 3f * _u;
         if (what == Hot.Close) return (x1 - h, y, x1, y + h);
         x1 -= h + gap;
-        float copy = TextW("Copy") + 12f * _u;
-        if (what == Hot.Copy) return (x1 - copy, y, x1, y + h);
-        x1 -= copy + gap;
-        if (what == Hot.Pin) return (x1 - TextW("Pin") - 12f * _u, y, x1, y + h);
+        if (what == Hot.Pin) return (x1 - h, y, x1, y + h);
         if (what == Hot.Identify && FootH > 0f)
         {
             float w = TextW("Identify") + 28f * _u, fy = Win.Y + Win.H - FootH + 4f * _u, fx = Win.X + (Win.W - w) * 0.5f;
@@ -231,11 +259,17 @@ internal sealed class ExamineWindow
     private bool OverText(float x, float y) => _scroll.Contains(x, y) && !_scroll.OverBar(x, y);
 
     private int IndexAt(float x, float y)
-        => _atlas == null || Doc == null ? 0 : Doc.IndexAt(_atlas, x - _scroll.X, _scroll.ToContent(y), _edges);
+        => _atlas == null || _nameFace == null || Doc == null ? 0 : Doc.IndexAt(_atlas, _nameFace, x - _scroll.X, _scroll.ToContent(y), _edges);
 
     internal bool Down(int button, float x, float y, int clicks, int mods)
     {
+        // Every window is offered every press: one outside this window is the world's, or another window's.
         if (Doc is not { } doc) return false;
+        if (!Win.Contains(x, y))
+        {
+            if (button == 1) Sel.Clear();
+            return false;
+        }
         _mouseX = x; _mouseY = y;
         _tip.Cut();
         if (button != 1) return true;
@@ -274,7 +308,6 @@ internal sealed class ExamineWindow
         if (was == Hot.None || HotAt(x, y) != was) return ours;
         UiSound.PlayButton();
         if (was == Hot.Pin) Pinned = !Pinned;
-        else if (was == Hot.Copy) Copy();
         close = was == Hot.Close;
         identify = was == Hot.Identify;
         return true;
@@ -302,12 +335,10 @@ internal sealed class ExamineWindow
     private void Hover(float x, float y)
     {
         _hot = Win.Contains(x, y) ? HotAt(x, y) : Hot.None;
-        if (_hot is Hot.Pin or Hot.Copy)
+        if (_hot == Hot.Pin)
         {
             var b = Box(_hot);
-            _ = _hot == Hot.Pin
-                ? _tip.Hover("pin", "Keep this window: Escape and new examines leave it open", b.X0, b.Y0, b.Y1)
-                : _tip.Hover("copy", "Copy the selected text, or all of it (Ctrl+C)", b.X0, b.Y0, b.Y1);
+            _ = _tip.Hover("pin", Pinned ? "Unpin" : "Pin: Escape and new examines leave this window open", b.X0, b.Y0, b.Y1);
             return;
         }
         if (_hot == Hot.None && OverText(x, y) && Doc?.RowAt(_scroll.ToContent(y)) is { Tip.Length: > 0 } row)
@@ -319,8 +350,10 @@ internal sealed class ExamineWindow
         _ = _tip.Leave();
     }
 
-    internal bool Wheel(int dy)
+    /// <summary>A wheel notch: scrolls the text with the pointer over this window, and is not ours anywhere else.</summary>
+    internal bool Wheel(int dy, float x, float y)
     {
+        if (!Open || !Win.Contains(x, y)) return false;
         _ = _scroll.MouseWheel(dy, Lh * 3f);
         return true;
     }
@@ -362,7 +395,7 @@ internal sealed class ExamineWindow
 
     private void Emit(Skin? skin, float opacity, float alpha)
     {
-        if (Doc is not { } doc || _atlas is not { } atlas) return;
+        if (Doc is not { } doc || _atlas is not { } atlas || _nameFace is not { } nameFace) return;
         // A drag held past the edge scrolls the text under it.
         if (_selecting && (_mouseY < _scroll.Y || _mouseY > _scroll.Y + _scroll.H))
         {
@@ -375,11 +408,14 @@ internal sealed class ExamineWindow
         float x0 = Win.X, y0 = Win.Y, x1 = x0 + Win.W, y1 = y0 + Win.H, th = TitleH;
         UiChrome.Frame(b, skin, x0, y0, x1, y1, opacity);
         UiChrome.Header(b, skin, x0, y0, x1, y0 + th);
-        b.Outline = ExamineKnobs.Text.HaloPx;
+        b.Outline = TextStyle.HaloOf(ExamineKnobs.Text.Outline.V, ExamineFaces.BodyPx);
         float titleRoom = Box(Hot.Pin).X0 - 6f * _u;
         _ = UiText.Draw(b, atlas, _title, x0 + Pad, MathF.Round(y0 + (th - atlas.LineHeight) * 0.5f + atlas.Ascent), Theme.Rgb(Role.Tx2), titleRoom);
-        Button(b, skin, atlas, Hot.Pin, "Pin", Pinned);
-        Button(b, skin, atlas, Hot.Copy, "Copy", false);
+        var pb = Box(Hot.Pin);
+        if (Pinned || _hot == Hot.Pin) UiChrome.Button(b, skin, pb.X0, pb.Y0, pb.X1, pb.Y1, Pinned, _hot == Hot.Pin, pressed: _pressed == Hot.Pin);
+        float po = UiChrome.PressOffset(_pressed == Hot.Pin);
+        PinIcon(b, (pb.X0 + pb.X1) * 0.5f + po, (pb.Y0 + pb.Y1) * 0.5f + po, (pb.Y1 - pb.Y0) * 0.72f, Pinned,
+                Theme.Rgb(Pinned || _hot == Hot.Pin ? Role.Hi : Role.Tx2));
         var cb = Box(Hot.Close);
         UiChrome.Close(b, skin, atlas, cb.X0, cb.Y0, cb.X1, cb.Y1, _hot == Hot.Close, pressed: _pressed == Hot.Close);
         if (FootH > 0f) Button(b, skin, atlas, Hot.Identify, "Identify", false);
@@ -387,7 +423,7 @@ internal sealed class ExamineWindow
         _scroll.Native = skin != null;
         b.ClipX(_scroll.X, x1);
         b.ClipY(_scroll.Y, _scroll.Y + _scroll.H);
-        EmitText(b, atlas, doc);
+        EmitText(b, atlas, nameFace, doc);
         b.ClearClip();
         if (_scroll.Overflows) _scroll.Draw(b, C(PanelChrome.Grip, 0.9f), skin, _scroll.OverBar(_mouseX, _mouseY));
         UiChrome.ResizeGrip(b, x1, y1, Frame.EdgesAt(_mouseX, _mouseY) != 0);
@@ -402,50 +438,86 @@ internal sealed class ExamineWindow
         _ = UiText.Draw(b, atlas, label, MathF.Round((r.X0 + r.X1 - TextW(label)) * 0.5f), y, Theme.Rgb(active ? Role.Hi : Role.Tx), float.MaxValue);
     }
 
-    private void EmitText(VertexBatch b, GlyphAtlas atlas, ExamineDoc doc)
+    /// <summary>A pushpin <paramref name="size"/> tall: upright in the board while pinned, lying at a slant otherwise.</summary>
+    private static void PinIcon(VertexBatch b, float cx, float cy, float size, bool pinned, uint rgb)
     {
-        float lh = atlas.LineHeight, top = _scroll.Y, bottom = top + _scroll.H, right = _scroll.X + _key.W;
-        uint text = Theme.Rgb(Role.Tx), name = Theme.Rgb(Role.Hi);
+        (float sin, float cos) = pinned ? (0f, 1f) : MathF.SinCos(MathF.PI / 4f);
+        var c = C(rgb);
+        void Part(float x0, float y0, float x1, float y1, float narrow = 0f)
+        {
+            (float X, float Y) At(float x, float y) => (cx + size * (x * cos - y * sin), cy + size * (x * sin + y * cos));
+            var (p, q, r, s) = (At(x0 + narrow, y0), At(x1 - narrow, y0), At(x1, y1), At(x0, y1));
+            b.QuadSolid(p.X, p.Y, q.X, q.Y, r.X, r.Y, s.X, s.Y, c.r, c.g, c.b, c.a);
+        }
+        Part(-0.24f, -0.5f, 0.24f, -0.38f);
+        Part(-0.15f, -0.38f, 0.15f, -0.08f);
+        Part(-0.32f, -0.08f, 0.32f, 0.08f, narrow: 0.12f);
+        Part(-0.05f, 0.08f, 0.05f, 0.5f);
+    }
+
+    private void EmitText(VertexBatch b, GlyphAtlas atlas, GlyphAtlas nameFace, ExamineDoc doc)
+    {
+        float top = _scroll.Y, bottom = top + _scroll.H, left = _scroll.X, right = left + _room;
+        uint text = Theme.Rgb(Role.Tx), label = Theme.Rgb(Role.Tx2), name = Theme.Rgb(Role.Hi), heading = Theme.Rgb(Role.Accent);
         bool sel = Sel.Range(doc.Runes.Count, out int sa, out int sb);
         var sc = C(PanelChrome.Selected, 0.7f);
 
-        if (doc.Rows.Count > 1)
+        if (_slotW > 0f)
         {
-            float y = MathF.Round(_scroll.ToScreen(doc.HeadH - 5f * _u));
-            Fill(b, _scroll.X, y, right, y + 1f, PanelChrome.ColBorder);
+            float y = _scroll.ToScreen(0f);
+            Fill(b, left, y, left + _slotW, y + _slotH, PanelChrome.Input, 0.8f);
+            Outline(b, left, y, left + _slotW, y + _slotH, PanelChrome.Frame2);
         }
-        if (doc.Marked)
-            foreach (ExamineDoc.Row r in doc.Rows)
+        foreach (ExamineDoc.Card card in doc.Cards)
+        {
+            float y = _scroll.ToScreen(card.Y);
+            if (y + card.H < top || y > bottom) continue;
+            Fill(b, left, y, right, y + card.H, PanelChrome.SubBg, 0.55f);
+            for (int i = card.From; i < card.To; i++)
             {
-                float y = _scroll.ToScreen(r.Y);
-                if (r.Note.Length == 0 || y + r.H < top || y > bottom) continue;
+                ExamineDoc.Row r = doc.Rows[i];
+                float ry = _scroll.ToScreen(r.Y);
+                if (i > card.From) Fill(b, left + 1f, ry, right - 1f, ry + 1f, PanelChrome.ColBorder, 0.45f);
+                if (r.Note.Length == 0) continue;
                 uint tone = Tone(r.Mark);
-                Fill(b, _scroll.X, y + 1f, _scroll.X + 3f * _u, y + r.H - 1f, tone, 0.9f);
-                float w = MathF.Min(TextW(r.Note), doc.NoteW);
-                _ = UiText.Draw(b, atlas, r.Note, right - w, MathF.Round(y + atlas.Ascent), tone, right + 1f);
+                Fill(b, left + 1f, ry, right - 1f, ry + r.H, tone, 0.10f);
+                Fill(b, left, ry, left + 3f * _u, ry + r.H, tone, 0.9f);
+                _ = UiText.Draw(b, atlas, r.Note, right - 8f * _u - r.NoteW, MathF.Round(ry + 3f * _u + atlas.Ascent), tone, right);
             }
+            Outline(b, left, y, right, y + card.H, PanelChrome.ColBorder);
+        }
         foreach (ExamineDoc.Line l in doc.Lines)
         {
-            float y = _scroll.ToScreen(l.Y);
+            ExamineDoc.Row row = doc.Rows[l.Row];
+            GlyphAtlas face = l.Row == 0 ? nameFace : atlas;
+            float y = _scroll.ToScreen(l.Y), lh = face.LineHeight;
             if (y + lh < top || y > bottom) continue;
-            float baseline = MathF.Round(y + atlas.Ascent);
+            uint own = l.Row == 0 ? name : row.Shape == RustHost.ExamineShapeHeading ? heading : text;
+            float baseline = MathF.Round(y + face.Ascent);
             // The highlight goes under the whole line first, so no glyph's edge is cut by its neighbour's box.
             for (int pass = sel && l.End > sa && l.Start < sb ? 0 : 1; pass < 2; pass++)
             {
-                float pen = _scroll.X + l.X;
+                float pen = left + l.X;
                 for (int k = l.Start; k < l.End; k++)
                 {
-                    bool has = atlas.TryGet(doc.Runes[k].Value, out Glyph g);
-                    float adv = has ? g.Advance : atlas.AdvanceOf(doc.Runes[k]);
+                    bool has = face.TryGet(doc.Runes[k].Value, out Glyph g);
+                    float adv = has ? g.Advance : face.AdvanceOf(doc.Runes[k]);
                     if (pass == 0) { if (k >= sa && k < sb) b.Rect(pen, y, pen + adv, y + lh, sc.r, sc.g, sc.b, sc.a); }
                     else if (has)
                     {
+                        // The server's own colour wins over the window's.
                         uint c = doc.Colours[k];
-                        if (c == ExamineDoc.ThemeColour) c = l.Row == 0 ? name : text;
+                        if (c == ExamineDoc.ThemeColour) c = k < row.LabelEnd ? label : own;
                         b.Glyph(g, pen, baseline, ((c >> 16) & 0xFF) / 255f, ((c >> 8) & 0xFF) / 255f, (c & 0xFF) / 255f, 1f);
                     }
                     pen += adv;
                 }
+            }
+            if (row.Shape == RustHost.ExamineShapeHeading && l.End == row.End)
+            {
+                float x = left + l.X + 8f * _u, mid = MathF.Round(y + lh * 0.55f);
+                for (int k = l.Start; k < l.End; k++) x += face.AdvanceOf(doc.Runes[k]);
+                if (x < right) Fill(b, x, mid, right, mid + 1f, PanelChrome.ColBorder);
             }
         }
     }
@@ -475,15 +547,15 @@ internal sealed class ExamineWindow
         TextRig.DrawBatch(_batch.AsSpan(), _batch.VertexCount, alpha);
 
         int cx = (int)_scroll.X, cy = (int)_scroll.Y, cw = (int)_scroll.W, ch = (int)_scroll.H;
-        float py = _scroll.ToScreen(0f), lh = atlas.LineHeight;
-        if (_portrait.Length > 0) TextRig.DrawPortrait(_portrait, _scroll.X, py, _picW, _picH, alpha, true, cx, cy, cw, ch);
-        else if (_cellsW > 0) RadialIcons.Draw((IntPtr)doc.Oid, _scroll.X, py, _picW, _picH, alpha, _cellsW, _cellsH, true, cx, cy, cw, ch);
-        else if (doc.Icon.Length > 0) TextRig.DrawIconClipped(doc.Icon, _scroll.X, py, _picW, _picH, alpha, cx, cy, cw, ch);
+        float lh = atlas.LineHeight, px = _scroll.X + MathF.Round((_slotW - _picW) * 0.5f), py = _scroll.ToScreen(MathF.Round((_slotH - _picH) * 0.5f));
+        if (_portrait.Length > 0) TextRig.DrawPortrait(_portrait, px, py, _picW, _picH, alpha, true, cx, cy, cw, ch);
+        else if (_cellsW > 0) RadialIcons.Draw((IntPtr)doc.Oid, px, py, _picW, _picH, alpha, _cellsW, _cellsH, true, cx, cy, cw, ch);
+        else if (doc.Icon.Length > 0) TextRig.DrawIconClipped(doc.Icon, px, py, _picW, _picH, alpha, cx, cy, cw, ch);
         foreach (ExamineDoc.Row r in doc.Rows)
         {
-            float y = _scroll.ToScreen(r.Y);
+            float y = _scroll.ToScreen(r.Y + 3f * _u);
             if (r.Icon.Length > 0 && y + lh >= _scroll.Y && y <= _scroll.Y + _scroll.H)
-                TextRig.DrawIconClipped(r.Icon, _scroll.X + (doc.Marked ? 8f * _u : 0f), y, lh, lh, alpha, cx, cy, cw, ch);
+                TextRig.DrawIconClipped(r.Icon, _scroll.X + 8f * _u, y, lh, lh, alpha, cx, cy, cw, ch);
         }
 
         _ = _tip.Tick();

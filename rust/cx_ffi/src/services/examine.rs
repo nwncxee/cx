@@ -3,7 +3,9 @@
 use alloc::vec::Vec;
 use core::mem::size_of;
 
-use cx_core::services::examine::{ExamineMark, ExamineSlot, WINDOWS, compare, copy_text, difference, place};
+use cx_core::services::examine::{
+    ExamineMark, ExamineShape, ExamineSlot, WINDOWS, compare, copy_text, difference, place, shapes,
+};
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::hud::examine::{self as host_examine, CanTakeCb, SnapCb};
@@ -162,6 +164,22 @@ pub unsafe extern "C" fn cxrs_examine_compare(
     compare(&mine, &other, unsafe { core::slice::from_raw_parts_mut(out, my_count) });
 }
 
+/// How each of the `count` lines is laid out.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_examine_shapes(
+    text: *const u16,
+    len: usize,
+    rows: *const ExamineLine,
+    count: usize,
+    out: *mut ExamineShape,
+) {
+    if out.is_null() || rows.is_null() || count == 0 {
+        return;
+    }
+    let lines = unsafe { lines(text, len, rows, count) };
+    shapes(&lines, unsafe { core::slice::from_raw_parts_mut(out, count) });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,13 +193,17 @@ mod tests {
             ExamineLine { start: u32::MAX, len: u32::MAX, section: 2 },
         ];
         let mut out = [ExamineMark::default(); 3];
+        let mut shape = [ExamineShape::default(); 3];
         unsafe {
+            cxrs_examine_shapes(text.as_ptr(), 4, rows.as_ptr(), 3, shape.as_mut_ptr());
+            cxrs_examine_shapes(core::ptr::null(), 0, core::ptr::null(), 0, core::ptr::null_mut());
             cxrs_examine_compare(text.as_ptr(), 4, rows.as_ptr(), 3, text.as_ptr(), 4, rows.as_ptr(), 1, out.as_mut_ptr());
             cxrs_examine_compare(core::ptr::null(), 0, core::ptr::null(), 0, core::ptr::null(), 0, core::ptr::null(), 0, core::ptr::null_mut());
             assert_eq!(cxrs_examine_place(core::ptr::null(), 0, 1, 1, 1, 1), -1);
             assert_eq!(cxrs_examine_init(core::ptr::null_mut(), core::ptr::null_mut(), 0, 0), 0);
         }
         assert_eq!((out[0].state, out[1].state, out[2].state), (1, 0, 0));
+        assert_eq!(shape.map(|s| s.shape), [3, 1, 1]);
         // A length past the bytes is cut to them, and a short buffer is told the length it needs.
         let mut got = [0u8; 8];
         let n = unsafe {

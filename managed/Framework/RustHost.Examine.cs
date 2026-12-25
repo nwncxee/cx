@@ -16,8 +16,8 @@ internal unsafe struct RustExamineRow
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct RustExamineSnap
 {
-    public byte Kind, State, CanIdentify;
-    private byte _pad;
+    public byte Kind, CanIdentify;
+    private fixed byte _pad[2];
     public uint Oid;
     public byte* Text;
     public uint TextLen, RowCount;
@@ -45,6 +45,15 @@ internal unsafe struct RustExamineMark
     public int Delta, Other;
 }
 
+/// <summary>How a row is laid out: its shape, where its name ends (0 for none) and where its value starts.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct RustExamineShape
+{
+    public byte Shape;
+    private fixed byte _pad[3];
+    public uint Label, Value;
+}
+
 /// <summary>One examine window as the placement rule sees it.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct RustExamineSlot
@@ -58,7 +67,7 @@ public static unsafe partial class RustHost
 {
     internal const byte ExamineItem = 0, ExamineCreature = 1, ExaminePlaceable = 2, ExamineTrap = 3, ExamineDoor = 4,
                         ExamineSpell = 5, ExamineFeat = 6;
-    internal const byte ExamineFull = 0, ExamineWaiting = 1, ExamineRefused = 2;
+    internal const byte ExamineShapeText = 0, ExamineShapeBlank = 1, ExamineShapeHeading = 2, ExamineShapeEntry = 3;
     internal const byte ExamineBody = 0, ExamineStat = 1, ExamineProperty = 2, ExamineEffect = 3;
     internal const byte ExamineMarkNone = 0, ExamineMarkSame = 1, ExamineMarkOnly = 2, ExamineMarkChanged = 3;
     internal const int ExamineItemWindows = 2, ExamineWindows = 8;
@@ -109,6 +118,19 @@ public static unsafe partial class RustHost
         fixed (RustExamineLine* ra = mine, rb = other)
         fixed (RustExamineMark* m = marks)
             cxrs_examine_compare(a, (nuint)myText.Length, ra, (nuint)mine.Length, b, (nuint)otherText.Length, rb, (nuint)other.Length, m);
+    }
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_examine_shapes(char* text, nuint len, RustExamineLine* rows, nuint count, RustExamineShape* shapes);
+
+    /// <summary>How each of <paramref name="rows"/> is laid out.</summary>
+    internal static void ExamineShapes(string text, ReadOnlySpan<RustExamineLine> rows, Span<RustExamineShape> shapes)
+    {
+        if (shapes.Length < rows.Length) throw new ArgumentException("one shape a row", nameof(shapes));
+        fixed (char* t = text)
+        fixed (RustExamineLine* r = rows)
+        fixed (RustExamineShape* s = shapes)
+            cxrs_examine_shapes(t, (nuint)text.Length, r, (nuint)rows.Length, s);
     }
 
     /// <summary>What a changed line held on the other item.</summary>

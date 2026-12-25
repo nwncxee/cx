@@ -17,8 +17,6 @@ namespace CX.Services.Examine;
 /// </summary>
 public sealed unsafe class ExamineService : IExtenderService
 {
-    /// <summary>How long the server may take to answer before a window says that it is waiting.</summary>
-    private const long WaitMs = 300;
     private const int FramePriority = 60;   // after the host's own sweep
 
     private sealed class ServiceState
@@ -29,8 +27,9 @@ public sealed unsafe class ExamineService : IExtenderService
         public readonly ExamineWindow[] Wins = new ExamineWindow[RustHost.ExamineWindows];
         public readonly ThemedSkin Skin = new();
         /// <summary>Read by the host's callback, applied by the next <see cref="Tick"/>.</summary>
-        public readonly Queue<(byte State, ExamineDoc Doc)> Inbox = new();
-        public readonly List<(ExamineDoc Doc, long Due)> Waiting = new();
+        public readonly Queue<ExamineDoc> Inbox = new();
+        /// <summary>What a change of scale keeps in place: the pointer after a wheel notch, else the screen's middle.</summary>
+        public (float X, float Y)? Pivot;
         public ulong Stamp;
         public bool Live, WasInModule;
         public int ViewW, ViewH;
@@ -72,7 +71,7 @@ public sealed unsafe class ExamineService : IExtenderService
             }
         };
         w.OnShortcut = (key, mods) => { lock (_s.Gate) return Visible && ex.Key(key, mods); };
-        w.OnMouseWheel = dy => { lock (_s.Gate) return ex.Open && Visible && ex.Wheel(dy); };
+        w.OnMouseWheel = dy => { lock (_s.Gate) return Visible && Wheel(ex, dy); };
         w.OnMouseMotion = (x, y) => { lock (_s.Gate) return ex.Open && Visible && ex.Move(x, y); };
         w.OnFocusLost = () => { lock (_s.Gate) ex.PointerLost(); };
         w.OnMouseButton = (down, button, x, y) =>
@@ -81,7 +80,7 @@ public sealed unsafe class ExamineService : IExtenderService
             {
                 if (!ex.Open || !Visible) return false;
                 if (down) return ex.Down(button, x, y, UiHost.Clicks, EngineFn.SdlGetModState != null ? EngineFn.SdlGetModState() : 0);
-                if (button != 1) return true;
+                if (button != 1) return w.Contains(x, y);
                 uint oid = ex.Doc!.Oid;
                 bool ours = ex.Up(x, y, out bool close, out bool identify);
                 if (close) CloseLocked(ex);
@@ -92,6 +91,29 @@ public sealed unsafe class ExamineService : IExtenderService
         w.DrawContent = () => Draw(ex);
         return ex;
     }
+
+    /// <summary>The wheel scrolls the window under the pointer, and with Ctrl scales all of them.</summary>
+    private static bool Wheel(ExamineWindow w, int dy)
+    {
+        if (!RustHost.UiMouseState(out int x, out int y)) return false;
+        int mods = EngineFn.SdlGetModState != null ? EngineFn.SdlGetModState() : 0;
+        if ((mods & SdlKeymod.Ctrl) == 0) return w.Wheel(dy, x, y);
+        if (!w.Open || !w.Win.Contains(x, y)) return false;
+        float size = ExamineKnobs.Size.V + Math.Sign(dy) * ExamineKnobs.SizeStep;
+        ExamineKnobs.Size.Set(Math.Clamp(MathF.Round(size, 2), ExamineKnobs.MinSize, ExamineKnobs.MaxSize));
+        _s.Pivot = (x, y);
+        return true;
+    }
+
+    /// <summary>The scale was set, not wheeled: the windows grow about the middle of the screen.</summary>
+    internal static void Rescaled()
+    {
+        lock (_s.Gate) _s.Pivot = null;
+    }
+
+    private static bool Fit(ExamineWindow w)
+        => ExamineFaces.Now(out GlyphAtlas body, out GlyphAtlas name)
+           && w.Fit(body, name, _s.Pivot ?? (TextRig.ViewportW * 0.5f, TextRig.ViewportH * 0.5f));
 
     // ---- from the host ----
 
@@ -108,7 +130,7 @@ public sealed unsafe class ExamineService : IExtenderService
         try
         {
             ExamineDoc doc = Read(snap);
-            lock (_s.Gate) _s.Inbox.Enqueue((snap->State, doc));
+            lock (_s.Gate) _s.Inbox.Enqueue(doc);
         }
         catch (Exception ex)
         {
@@ -127,8 +149,7 @@ public sealed unsafe class ExamineService : IExtenderService
             if ((ulong)r->Start + r->Len > s->TextLen) continue;
             rows.Add(new ExamineDoc.Source(Decode(&s->Text[r->Start], r->Len), r->Section, Resref(r->Icon)));
         }
-        return new ExamineDoc(s->Kind, s->Oid, Decode(s->Name, s->NameLen), Resref(s->Icon), rows, s->CanIdentify != 0,
-                              s->State == RustHost.ExamineWaiting);
+        return new ExamineDoc(s->Kind, s->Oid, Decode(s->Name, s->NameLen), Resref(s->Icon), rows, s->CanIdentify != 0);
     }
 
     private static string Decode(byte* p, uint len) => p == null || len == 0 ? "" : ColorTokens.DecodeEngineText(RustHost.ReadLatin1Bytes(p, len));
@@ -154,39 +175,15 @@ public sealed unsafe class ExamineService : IExtenderService
                 return;
             }
             _s.WasInModule = true;
-            long now = Environment.TickCount64;
-            while (_s.Inbox.TryDequeue(out var got)) Take(got.State, got.Doc, now);
-            for (int i = _s.Waiting.Count - 1; i >= 0; i--)
-                if (now >= _s.Waiting[i].Due)
-                {
-                    ExamineDoc doc = _s.Waiting[i].Doc;
-                    _s.Waiting.RemoveAt(i);
-                    if (!IsOpen(Subject(doc))) Open(doc);
-                }
+            while (_s.Inbox.TryDequeue(out ExamineDoc? doc)) Open(doc);
         }
     }
 
     private static void Clear()
     {
         _s.Inbox.Clear();
-        _s.Waiting.Clear();
         foreach (ExamineWindow w in _s.Wins) w.Close(sound: false);
     }
-
-    private static void Take(byte state, ExamineDoc doc, long now)
-    {
-        for (int i = _s.Waiting.Count - 1; i >= 0; i--)
-            if (_s.Waiting[i].Doc.Oid == doc.Oid) _s.Waiting.RemoveAt(i);
-        if (state == RustHost.ExamineWaiting) { _s.Waiting.Add((Placeholder(doc), now + WaitMs)); return; }
-        // A refusal takes the placeholder away, and so does an answer of another kind than the placeholder guessed.
-        foreach (ExamineWindow w in _s.Wins)
-            if (w.Doc is { Waiting: true } held && held.Oid == doc.Oid
-                && (state == RustHost.ExamineRefused || Subject(held) != Subject(doc))) w.Close(sound: false);
-        if (state == RustHost.ExamineFull) Open(doc);
-    }
-
-    private static ExamineDoc Placeholder(ExamineDoc doc)
-        => new(doc.Kind, doc.Oid, doc.Name, doc.Icon, [new("Waiting for the server...", RustHost.ExamineBody, "")], false, true);
 
     /// <summary>What a window is about: an object by its id, and a spell, a feat or an item the client was never sent (the
     /// panel then has no id) by its text.</summary>
@@ -197,13 +194,6 @@ public sealed unsafe class ExamineService : IExtenderService
         uint h = 2166136261;   // not-an-offset: FNV-1a
         foreach (char c in doc.AllText()) h = (h ^ c) * 16777619;   // not-an-offset: FNV-1a
         return (8ul + doc.Kind) << 32 | h;
-    }
-
-    private static bool IsOpen(ulong subject)
-    {
-        foreach (ExamineWindow w in _s.Wins)
-            if (w.Open && w.Subject == subject) return true;
-        return false;
     }
 
     private static void Open(ExamineDoc doc)
@@ -243,7 +233,7 @@ public sealed unsafe class ExamineService : IExtenderService
         lock (_s.Gate)
         {
             if (_s.Wins[0] is not { } a || _s.Wins[1] is not { } b) return;   // the settings load before the windows exist
-            bool both = ExamineKnobs.Compare.V && a.Doc is { Waiting: false } && b.Doc is { Waiting: false };
+            bool both = ExamineKnobs.Compare.V && a.Open && b.Open;
             Mark(a, both ? b.Doc : null);
             Mark(b, both ? a.Doc : null);
         }
@@ -274,7 +264,7 @@ public sealed unsafe class ExamineService : IExtenderService
     private static void Place(ExamineWindow w)
     {
         int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
-        if (vw <= 0 || vh <= 0 || !w.Fit(ExamineKnobs.Text.Face(TextRig.Atlas))) return;
+        if (vw <= 0 || vh <= 0 || !Fit(w)) return;
         WindowPlacement p = PlacementOf(w);
         Window r = w.Win;
         w.Sized = SizedOf(w).V;
@@ -336,7 +326,7 @@ public sealed unsafe class ExamineService : IExtenderService
         if (!w.Open || _s.Log == null || !(NullGl.Active || Gl.Init(_s.Log)) || !TextRig.Ready || !Visible) return;
         lock (_s.Gate)
         {
-            if (!w.Open || !w.Fit(ExamineKnobs.Text.Face(TextRig.Atlas))) return;
+            if (!w.Open || !Fit(w)) return;
             int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
             if (vw != _s.ViewW || vh != _s.ViewH)
             {
@@ -349,6 +339,7 @@ public sealed unsafe class ExamineService : IExtenderService
             w.Relayout(vh, TextRig.AtlasEpoch);
             if (!w.Frame.Active)
             {
+                w.Win.W = MathF.Min(w.Win.W, vw);
                 w.Win.X = Window.ClampAxis(w.Win.X, w.Win.W, vw);
                 w.Win.Y = Window.ClampAxis(w.Win.Y, w.Win.H, vh);
                 w.Relayout(vh, TextRig.AtlasEpoch);

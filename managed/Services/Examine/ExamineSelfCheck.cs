@@ -24,16 +24,28 @@ internal static class ExamineSelfCheck
             "a token colours its own text and nothing after it");
         check.Expect(doc.Text(red, red + 3) == "red" && doc.Text(5, 2) == "" && doc.Text(-4, 4) == "Long", "a range copies its runes, clamped");
 
-        doc.Layout(atlas, 200f, 40f, 60f, 1f);
-        int nameLines = LinesOfRow(doc, 0);
-        check.Expect(doc.Lines[0].X == 48f && doc.HeadH == 68f, "the name stands beside the picture and the text starts under both");
-        bool inside = true;
-        foreach (ExamineDoc.Line l in doc.Lines) inside &= l.X + (l.End - l.Start) * 10f <= 200f;
-        check.Expect(inside && doc.ContentH == 68f + 20f * (doc.Lines.Count - nameLines), "lines wrap inside the width and the height counts them");
+        // Beside a 40 x 60 picture, with an 8 px gap: the text starts at 52 and the table has the whole 400.
+        doc.Layout(atlas, atlas, 400f, 40f, 60f, 1f);
+        bool inside = true, beside = true;
+        foreach (ExamineDoc.Line l in doc.Lines)
+        {
+            inside &= l.X + (l.End - l.Start) * 10f <= 400f;
+            if (l.Row <= 1) beside &= l.X == 52f;
+        }
+        check.Expect(inside && beside, "the name and the text stand beside the picture, and every line ends inside the width");
+        ExamineDoc.Line fire = LineOf(doc, "Damage Bonus:"), attack = LineOf(doc, "Attack Bonus:"), one = LineOf(doc, "+1");
+        check.Expect(fire.X == 8f && attack.X == 8f && one.X == LineOf(doc, "Fire 1d6").X && one.Y == attack.Y && one.X == 8f + 130f + 12f,
+            "a table has the names in one column and the values in the next");
+        check.Expect(doc.Cards.Count == 2 && doc.Cards[0].Y >= 60f && doc.Cards[1].H == 2 * 26f && doc.ContentH == doc.Cards[1].Y + doc.Cards[1].H,
+            "statistics and properties are a table each, under the picture");
         var edges = new List<float>();
-        check.Expect(doc.IndexAt(atlas, 0f, -1f, edges) == 0 && doc.IndexAt(atlas, 999f, 9999f, edges) == doc.Runes.Count, "past the text is its start or its end");
-        ExamineDoc.Line first = doc.Lines[nameLines];
-        check.Expect(doc.IndexAt(atlas, 21f, first.Y + 1f, edges) == first.Start + 2, "a point picks the nearest gap in its line");
+        check.Expect(doc.IndexAt(atlas, atlas, 0f, -1f, edges) == 0 && doc.IndexAt(atlas, atlas, 999f, 9999f, edges) == doc.Runes.Count,
+            "past the text is its start or its end");
+        check.Expect(doc.IndexAt(atlas, atlas, attack.X + 21f, attack.Y + 1f, edges) == attack.Start + 2
+                     && doc.IndexAt(atlas, atlas, one.X + 11f, one.Y + 1f, edges) == one.Start + 1, "a point picks the nearest gap in its column");
+        check.Expect(doc.Text(attack.Start, one.End) == "Attack Bonus: +1", "a selection over both columns copies the line as sent");
+        doc.Layout(atlas, atlas, 120f, 0f, 0f, 1f);
+        check.Expect(LineOf(doc, "Damage Bonus:").End == 0, "a name wider than half the table runs into its value");
         check.Expect(doc.WordAt(red + 1) == (red, red + 3) && doc.RowRange(red) == (doc.Rows[1].Start, doc.Rows[1].End), "a double-click takes the word, a triple the line");
 
         ExamineDoc other = Item("Long Sword +3", 8, ["A better blade.", "Weight: 4.0 lbs"], ["Damage Bonus: Fire 2d6", "Attack Bonus: +3", "Keen"]);
@@ -47,11 +59,25 @@ internal static class ExamineSelfCheck
         check.Expect(!doc.Marked && Note(doc, "Attack Bonus: +1") == "", "closing the other window takes the marks off");
         check.Expect(ExamineDoc.Delta(new RustExamineMark { Delta = -15, Decimals = 1, Percent = 1 }) == "-1.5%", "a delta keeps its decimals and percent");
 
-        ExamineDoc spell = new(RustHost.ExamineSpell, 0, "Bless", "", [], false, false), feat = new(RustHost.ExamineFeat, 0, "Bless", "", [], false, false);
+        ExamineDoc spell = new(RustHost.ExamineSpell, 0, "Bless", "", [], false), feat = new(RustHost.ExamineFeat, 0, "Bless", "", [], false);
         check.Expect(ExamineService.Subject(spell) != ExamineService.Subject(feat) && ExamineService.Subject(doc) != ExamineService.Subject(other),
             "a spell, a feat and each object are subjects of their own");
         check.Expect(ExamineService.Subject(Item("", GuiPanels.AnyTarget, [], ["Keen"])) != ExamineService.Subject(Item("", GuiPanels.AnyTarget, [], ["Haste"])),
             "two items the client was never sent are two subjects");
+
+        // Every window is offered every press and wheel notch, wherever they are.
+        var win = new ExamineWindow(0, static () => true);
+        win.Show(doc, 1, 1);
+        (win.Win.X, win.Win.Y, win.Win.W, win.Win.H) = (100f, 100f, 200f, 200f);
+        bool outside = false, over = true;
+        foreach (int button in stackalloc[] { 1, 2, 3 })
+        {
+            outside |= win.Down(button, 50f, 150f, 1, 0) || win.Down(button, 150f, 350f, 1, 0);
+            if (button != 1) over &= win.Down(button, 150f, 150f, 1, 0);
+        }
+        check.Expect(!outside && !win.Wheel(1, 50f, 150f), "a press or a wheel notch outside the window is left to the world");
+        check.Expect(over && win.Wheel(1, 150f, 150f), "one over the window is the window's");
+        win.Close(sound: false);
         log.Info(check.Ok ? "Examine.SelfCheck: passed" : "Examine.SelfCheck: FAILED");
     }
 
@@ -60,15 +86,11 @@ internal static class ExamineSelfCheck
         var rows = new List<ExamineDoc.Source>();
         foreach (string s in text) rows.Add(new(s, s.StartsWith("Weight", StringComparison.Ordinal) ? RustHost.ExamineStat : RustHost.ExamineBody, ""));
         foreach (string s in properties) rows.Add(new(s, RustHost.ExamineProperty, ""));
-        return new ExamineDoc(RustHost.ExamineItem, oid, name, "", rows, false, false);
+        return new ExamineDoc(RustHost.ExamineItem, oid, name, "", rows, false);
     }
 
-    private static int LinesOfRow(ExamineDoc d, int row)
-    {
-        int n = 0;
-        foreach (ExamineDoc.Line l in d.Lines) if (l.Row == row) n++;
-        return n;
-    }
+    /// <summary>The laid-out line that reads exactly <paramref name="text"/>, or an empty one.</summary>
+    private static ExamineDoc.Line LineOf(ExamineDoc d, string text) => d.Lines.Find(l => d.Text(l.Start, l.End) == text);
 
     private static string Note(ExamineDoc d, string line) => d.Rows.Find(r => r.Plain == line)?.Note ?? "(no such line)";
 }

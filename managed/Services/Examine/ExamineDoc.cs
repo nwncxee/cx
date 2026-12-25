@@ -25,28 +25,60 @@ internal sealed class ExamineDoc
         public RustExamineMark Mark;
         /// <summary>What the right-hand column says about the other item, and the tooltip behind it.</summary>
         public string Note = "", Tip = "";
-        public float Y, H;
+        /// <summary>How it is laid out, and where its name ends and its value starts (runes; both <see cref="Start"/> without a name).</summary>
+        public byte Shape;
+        public int LabelEnd, ValueAt;
+        public float Y, H, NoteW;
+        internal bool Entry => Shape == RustHost.ExamineShapeEntry;
     }
 
+    /// <summary>One run of text on one line. A table row has two on its first, the name's and the value's.</summary>
     internal readonly record struct Line(int Start, int End, float X, float Y, int Row);
 
+    /// <summary>The ground behind the rows <c>[From, To)</c> of a table.</summary>
+    internal readonly record struct Card(int From, int To, float Y, float H);
+
     internal readonly byte Kind;
-    internal readonly bool Waiting, CanIdentify;
+    internal readonly bool CanIdentify;
     internal readonly uint Oid;
     internal readonly string Name, Icon;
     internal readonly List<Rune> Runes = new();
     internal readonly List<uint> Colours = new();
     internal readonly List<Row> Rows = new();
     internal readonly List<Line> Lines = new();
+    internal readonly List<Card> Cards = new();
     internal bool Marked;
-    internal float ContentH, NoteW, HeadH;
+    internal float ContentH;
 
-    internal ExamineDoc(byte kind, uint oid, string name, string icon, IReadOnlyList<Source> rows, bool canIdentify, bool waiting)
+    internal ExamineDoc(byte kind, uint oid, string name, string icon, IReadOnlyList<Source> rows, bool canIdentify)
     {
-        Kind = kind; Oid = oid; Icon = icon; CanIdentify = canIdentify; Waiting = waiting;
+        Kind = kind; Oid = oid; Icon = icon; CanIdentify = canIdentify;
         Add(new Source(name, RustHost.ExamineBody, ""));
         Name = Rows[0].Plain;
         foreach (Source r in rows) Add(r);
+        Shape();
+    }
+
+    private void Shape()
+    {
+        string text = Lay(out RustExamineLine[] lines);
+        var shapes = new RustExamineShape[lines.Length];
+        RustHost.ExamineShapes(text, lines, shapes);
+        Rows[0].LabelEnd = Rows[0].ValueAt = Rows[0].Start;
+        for (int i = 0; i < shapes.Length; i++)
+        {
+            Row r = Rows[i + 1];
+            r.Shape = shapes[i].Shape;
+            r.LabelEnd = r.Start + RuneCount(r.Plain, (int)shapes[i].Label);
+            r.ValueAt = r.Start + RuneCount(r.Plain, (int)shapes[i].Value);
+        }
+    }
+
+    private static int RuneCount(string s, int units)
+    {
+        int n = 0;
+        foreach (Rune _ in s.AsSpan(0, Math.Min(units, s.Length)).EnumerateRunes()) n++;
+        return n;
     }
 
     private void Add(Source src)
@@ -139,50 +171,138 @@ internal sealed class ExamineDoc
 
     // ---- layout ----
 
-    /// <summary>Lay the text out <paramref name="width"/> wide beside a picture of the given size, the name next to the
-    /// picture and the rest under both. Content coordinates: y is 0 at the top.</summary>
-    internal void Layout(GlyphAtlas atlas, float width, float picW, float picH, float unit)
+    /// <summary>Lay the text out <paramref name="width"/> wide. The name, in <paramref name="title"/>, and the text after it
+    /// stand beside the picture for as long as it lasts; a table takes the whole width, names in one column and values in
+    /// the next. Content coordinates: y is 0 at the top.</summary>
+    internal void Layout(GlyphAtlas body, GlyphAtlas title, float width, float picW, float picH, float unit)
     {
         Lines.Clear();
-        float lh = atlas.LineHeight, gap = 8f * unit;
-        NoteW = 0f;
-        if (Marked)
-            foreach (Row r in Rows)
-                if (r.Note.Length > 0) NoteW = MathF.Max(NoteW, UiText.Measure(atlas, r.Note));
-        NoteW = MathF.Min(NoteW, width * 0.4f);
-        float gutter = Marked ? gap : 0f, y = 0f;
-        for (int i = 0; i < Rows.Count; i++)
+        Cards.Clear();
+        float lh = body.LineHeight, gap = 8f * unit;
+        float side = picW > 0f ? picW + 1.5f * gap : 0f, y = 0f;
+        Wrap(title, 0, Rows[0].Start, Rows[0].End, side, width - side, ref y);
+        Rows[0].H = y;
+        float nameEnd = y;
+        bool beside = picW > 0f;
+        int i = 1;
+        while (i < Rows.Count)
         {
             Row r = Rows[i];
-            float x = i == 0 ? (picW > 0f ? picW + gap : 0f) : gutter + (r.Icon.Length > 0 ? lh + gap * 0.5f : 0f);
-            float room = width - x - (i > 0 && r.Note.Length > 0 ? NoteW + gap : 0f);
-            List<TextWrapper.LineSpan> spans = TextWrapper.WrapRunes(Runes.GetRange(r.Start, r.End - r.Start), MathF.Max(room, lh), atlas.AdvanceOfCached);
             r.Y = y;
-            if (spans.Count == 0) Lines.Add(new Line(r.Start, r.Start, x, y, i));
-            for (int k = 0; k < spans.Count; k++)
-                Lines.Add(new Line(r.Start + spans[k].Start, r.Start + spans[k].End, x, y + k * lh, i));
-            r.H = Math.Max(1, spans.Count) * lh;
-            y += r.H;
-            if (i == 0) { y = MathF.Max(y, picH) + gap; HeadH = y; }
+            r.H = 0f;
+            if (r.Shape == RustHost.ExamineShapeBlank)
+            {
+                // A space between two paragraphs; beside a table the table's own margin is the space.
+                Lines.Add(new Line(r.Start, r.Start, beside ? side : 0f, y, i));
+                if (Beyond(i, -1) == RustHost.ExamineShapeText && Beyond(i, 1) == RustHost.ExamineShapeText) y += r.H = MathF.Round(lh * 0.6f);
+                i++;
+                continue;
+            }
+            bool text = r.Shape == RustHost.ExamineShapeText;
+            if (beside && (!text || y > picH - lh))
+            {
+                beside = false;
+                Centre(nameEnd, y, picH);
+                y = MathF.Max(y, picH);
+            }
+            if (text)
+            {
+                if (y == nameEnd) y += MathF.Round(gap * 0.5f);
+                else if (Beyond(i, -1) == RustHost.ExamineShapeEntry) y += gap;
+                r.Y = y;
+                Wrap(body, i, r.Start, r.End, beside ? side : 0f, width - (beside ? side : 0f), ref y);
+                r.H = y - r.Y;
+                i++;
+            }
+            else if (r.Shape == RustHost.ExamineShapeHeading)
+            {
+                r.Y = y += MathF.Round(1.5f * gap);
+                Wrap(body, i, r.Start, r.End, 0f, width, ref y);
+                r.H = y - r.Y;
+                i++;
+            }
+            else i = Table(body, i, width, gap, unit, Rows[i - 1].Shape == RustHost.ExamineShapeHeading ? 0.5f * gap : gap, ref y);
         }
+        if (beside) { Centre(nameEnd, y, picH); y = MathF.Max(y, picH); }
         ContentH = y;
     }
 
-    /// <summary>The rune gap nearest a content point: the start above the text, the end below it.</summary>
-    internal int IndexAt(GlyphAtlas atlas, float x, float y, List<float> edges)
+    /// <summary>The shape of the nearest row with something in it, or blank past either end.</summary>
+    private byte Beyond(int i, int step)
     {
-        if (Lines.Count == 0 || y < 0f) return 0;
-        int at = LineAt(atlas, y);
-        Line l = Lines[at];
-        SelectableText.RowEdges(atlas, Runes, l.Start, l.End, l.X, 0f, edges);
-        return y >= ContentH ? Runes.Count : SelectableText.RowHitIndex(edges, l.Start, l.End - l.Start, x);
+        for (i += step; i > 0 && i < Rows.Count; i += step)
+            if (Rows[i].Shape != RustHost.ExamineShapeBlank) return Rows[i].Shape;
+        return RustHost.ExamineShapeBlank;
     }
 
-    private int LineAt(GlyphAtlas atlas, float y)
+    /// <summary>A name with nothing beside the picture but itself stands at the picture's middle.</summary>
+    private void Centre(float nameEnd, float y, float picH)
     {
+        float down = MathF.Round((picH - nameEnd) * 0.5f);
+        if (y > nameEnd || down <= 0f) return;
+        for (int i = 0; i < Lines.Count; i++) Lines[i] = Lines[i] with { Y = Lines[i].Y + down };
+        Rows[0].Y = down;
+    }
+
+    /// <summary>The table that starts at row <paramref name="from"/>; returns the row after it.</summary>
+    private int Table(GlyphAtlas atlas, int from, float width, float gap, float unit, float margin, ref float y)
+    {
+        int to = from;
+        float names = 0f;
+        for (; to < Rows.Count && Rows[to].Entry && Rows[to].Section == Rows[from].Section; to++)
+            if (Rows[to].LabelEnd > Rows[to].Start) names = MathF.Max(names, Width(atlas, Rows[to].Start, Rows[to].LabelEnd));
+        names = MathF.Min(names, width * 0.5f);
+        y += margin;
+        float top = y, pad = MathF.Round(3f * unit), lh = atlas.LineHeight;
+        for (int i = from; i < to; i++)
+        {
+            Row r = Rows[i];
+            r.Y = y;
+            float x = gap + (r.Icon.Length > 0 ? lh + gap : 0f), end = width - gap;
+            if (r.Note.Length > 0) end -= gap + (r.NoteW = MathF.Min(UiText.Measure(atlas, r.Note), width * 0.4f));
+            float at = y + pad, value = x + names + 1.5f * gap;
+            if (r.LabelEnd > r.Start && Width(atlas, r.Start, r.LabelEnd) <= names)
+            {
+                Lines.Add(new Line(r.Start, r.LabelEnd, x, at, i));
+                if (r.ValueAt < r.End) Wrap(atlas, i, r.ValueAt, r.End, value, end - value, ref at);
+                else at += lh;
+            }
+            else Wrap(atlas, i, r.Start, r.End, x, end - x, ref at);
+            y = at + pad;
+            r.H = y - r.Y;
+        }
+        Cards.Add(new Card(from, to, top, y - top));
+        return to;
+    }
+
+    private float Width(GlyphAtlas atlas, int from, int to)
+    {
+        float w = 0f;
+        for (int k = from; k < to; k++) w += atlas.AdvanceOf(Runes[k]);
+        return w;
+    }
+
+    private void Wrap(GlyphAtlas atlas, int row, int from, int to, float x, float room, ref float y)
+    {
+        List<TextWrapper.LineSpan> spans = TextWrapper.WrapRunes(Runes.GetRange(from, to - from), MathF.Max(room, atlas.LineHeight), atlas.AdvanceOfCached);
+        if (spans.Count == 0) Lines.Add(new Line(from, from, x, y, row));
+        for (int k = 0; k < spans.Count; k++)
+            Lines.Add(new Line(from + spans[k].Start, from + spans[k].End, x, y + k * atlas.LineHeight, row));
+        y += Math.Max(1, spans.Count) * atlas.LineHeight;
+    }
+
+    /// <summary>The rune gap nearest a content point: the start above the text, the end below it.</summary>
+    internal int IndexAt(GlyphAtlas body, GlyphAtlas title, float x, float y, List<float> edges)
+    {
+        if (Lines.Count == 0 || y < 0f) return 0;
+        if (y >= ContentH) return Runes.Count;
         int at = 0;
         for (int i = 1; i < Lines.Count && Lines[i].Y <= y; i++) at = i;
-        return at;
+        // On a table row's first line the name stands left of the value.
+        if (at > 0 && x < Lines[at].X && Lines[at - 1].Row == Lines[at].Row && Lines[at - 1].Y == Lines[at].Y) at--;
+        Line l = Lines[at];
+        SelectableText.RowEdges(l.Row == 0 ? title : body, Runes, l.Start, l.End, l.X, 0f, edges);
+        return SelectableText.RowHitIndex(edges, l.Start, l.End - l.Start, x);
     }
 
     /// <summary>The row at content height <paramref name="y"/>, or null.</summary>

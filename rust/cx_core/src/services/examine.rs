@@ -211,6 +211,71 @@ fn key_value(text: &[u16]) -> Option<(&[u16], &[u16])> {
     (at > 0 && !value.is_empty()).then_some((&text[..at], value))
 }
 
+/// Running text.
+pub const SHAPE_TEXT: u8 = 0;
+/// A line with nothing in it.
+pub const SHAPE_BLANK: u8 = 1;
+/// A line that names what follows it.
+pub const SHAPE_HEADING: u8 = 2;
+/// One line of a table: a name and its value, or a single text.
+pub const SHAPE_ENTRY: u8 = 3;
+
+/// How a window lays one line out. The line itself is shown as it is; this only says where its parts stand.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub struct ExamineShape {
+    pub shape: u8,
+    pub _pad: [u8; 3],
+    /// Where the name ends, its colon included; 0 for a line without one.
+    pub label: u32,
+    /// Where the value starts.
+    pub value: u32,
+}
+
+/// Longest name a `name: value` line starts with, in characters and in words.
+const LABEL_CHARS: usize = 40;
+const LABEL_WORDS: usize = 6;
+
+/// Where the name of a `name: value` line ends and its value starts, or `None` for a sentence, a time or an address.
+fn label(line: &[u16]) -> Option<(usize, usize)> {
+    let start = line.iter().position(|&c| !is_space(c))?;
+    let at = line.iter().position(|&c| c == b':' as u16)?;
+    let name = line.get(start..at)?;
+    let sentence = |c: &u16| b".,;!?\"<>".iter().any(|&p| u16::from(p) == *c);
+    if name.is_empty() || name.len() > LABEL_CHARS || words(name).count() > LABEL_WORDS || name.iter().any(sentence) {
+        return None;
+    }
+    let next = line.get(at + 1).copied().unwrap_or(0);
+    if next == b'/' as u16 || (is_digit(next) && name.iter().all(|&c| is_digit(c))) {
+        return None;
+    }
+    let value = line[at + 1..].iter().position(|&c| !is_space(c)).map_or(line.len(), |n| at + 1 + n);
+    Some((at + 1, value))
+}
+
+/// How each line, its section and its text without colour tokens, is laid out. Statistics, properties and effects are
+/// tables. The server's own text is one only where two or more `name: value` lines follow each other.
+pub fn shapes(lines: &[(u8, &[u16])], out: &mut [ExamineShape]) {
+    let blank = |i: usize| lines[i].1.iter().all(|&c| is_space(c));
+    let split = |i: usize| label(lines[i].1);
+    for i in 0..lines.len().min(out.len()) {
+        let (section, text) = lines[i];
+        let named = split(i);
+        let body = section == SECTION_BODY;
+        let near = |j: usize| j < lines.len() && lines[j].0 == section && split(j).is_some();
+        let next_is_text = i + 1 < lines.len() && !blank(i + 1) && (split(i + 1).is_none() || lines[i + 1].0 != section);
+        let shape = match (section, named) {
+            _ if blank(i) => SHAPE_BLANK,
+            (SECTION_PROPERTY | SECTION_EFFECT, _) => SHAPE_ENTRY,
+            (_, Some((_, value))) if value == text.len() && next_is_text => SHAPE_HEADING,
+            (_, Some(_)) if !body || near(i + 1) || (i > 0 && near(i - 1)) => SHAPE_ENTRY,
+            _ => SHAPE_TEXT,
+        };
+        let (label, value) = named.filter(|_| shape == SHAPE_ENTRY).unwrap_or((0, 0));
+        out[i] = ExamineShape { shape, _pad: [0; 3], label: label as u32, value: value as u32 };
+    }
+}
+
 /// Compare the lines of one item with another's. Each line is its section and its text; `out[i]` answers `mine[i]`.
 /// A line of the other item answers at most one of these. The description is never compared, and a statistic only
 /// where both items have it.
@@ -497,6 +562,66 @@ mod tests {
         assert_eq!(copy_text(&lines, story + 1, story + 7), b"tory\nWe");
         assert_eq!(copy_text(&lines, 3, 3), b"");
         assert_eq!(copy_text(&[b"<c", b"<c12"], 0, 99), b"<c\n<c12\n", "a token cut short is text");
+    }
+
+    fn shaped(lines: &[(u8, &str)]) -> Vec<(u8, u32, u32)> {
+        let wide: Vec<(u8, Vec<u16>)> = lines.iter().map(|&(s, t)| (s, wide(t))).collect();
+        let refs: Vec<(u8, &[u16])> = wide.iter().map(|(s, t)| (*s, t.as_slice())).collect();
+        let mut out = alloc::vec![ExamineShape::default(); refs.len()];
+        shapes(&refs, &mut out);
+        out.iter().map(|s| (s.shape, s.label, s.value)).collect()
+    }
+
+    #[test]
+    fn an_item_is_text_then_a_table_a_heading_and_a_table() {
+        let got = shaped(&[
+            (SECTION_BODY, "Note: a plain blade."),
+            (SECTION_STAT, ""),
+            (SECTION_STAT, "Base Damage: 1d8"),
+            (SECTION_STAT, "Base Critical Threat:19-20/x2"),
+            (SECTION_STAT, "Special Properties:"),
+            (SECTION_PROPERTY, "Attack Bonus: +1"),
+            (SECTION_PROPERTY, "Keen"),
+        ]);
+        let want = [
+            (SHAPE_TEXT, 0, 0),
+            (SHAPE_BLANK, 0, 0),
+            (SHAPE_ENTRY, 12, 13),
+            (SHAPE_ENTRY, 21, 21),
+            (SHAPE_HEADING, 0, 0),
+            (SHAPE_ENTRY, 13, 14),
+            (SHAPE_ENTRY, 0, 0),
+        ];
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_spell_is_a_table_and_then_text() {
+        let body = |t| (SECTION_BODY, t);
+        let got = shaped(&[
+            body("Innate Level: 1"),
+            body("Descriptor(s):"),
+            body("Area of Effect / Target: Point"),
+            body(""),
+            body("The caster summons a badger: a loyal one."),
+        ]);
+        let shapes: Vec<u8> = got.iter().map(|g| g.0).collect();
+        assert_eq!(shapes, [SHAPE_ENTRY, SHAPE_ENTRY, SHAPE_ENTRY, SHAPE_BLANK, SHAPE_TEXT]);
+        assert_eq!(got[1], (SHAPE_ENTRY, 14, 14), "a name without a value keeps its row");
+        assert_eq!(shaped(&[body("History:"), body("Long ago.")])[0].0, SHAPE_HEADING);
+        assert_eq!(shaped(&[body("History:")])[0].0, SHAPE_TEXT, "nothing follows it");
+    }
+
+    #[test]
+    fn a_sentence_a_time_and_an_address_have_no_name() {
+        for t in ["Take care, friend: run", "12:30", "https://example.com", ": x", "one two three four five six seven: x", ""] {
+            assert_eq!(label(&wide(t)), None, "{t}");
+        }
+        assert_eq!(label(&wide("  Cost: 5")), Some((7, 8)));
+        for odd in [&[0xD800u16, 0x3A][..], &[0x3A], &[0x20, 0x3A], &[0x3A, 0x20]] {
+            let mut out = [ExamineShape::default(); 1];
+            shapes(&[(SECTION_BODY, odd), (9, odd)], &mut out);
+        }
     }
 
     fn slots(open: &[(usize, u64, u64, bool)]) -> [ExamineSlot; WINDOWS] {
