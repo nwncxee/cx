@@ -22,7 +22,7 @@ CX faithfully keeps the stock interface working while adding quality-of-life imp
 - Chatbox (including voice commands)
 - Quickbar (multi-row layouts: stacked, side by side, or loose independent bars, each horizontal or vertical, with hover keybinding)
 - Conversation window
-- Inventory window
+- Inventory window (its search box also looks through every page of an open container)
 - [Spellbook replacer, NWN2-style Quickcast widget, and multi-page Spell Radial](spellbook.md)
 - [Area map replacer & persistent MMO-style minimap](map.md)
 - Overhead nameplates & chat bubbles

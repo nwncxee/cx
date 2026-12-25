@@ -345,6 +345,10 @@ and not the stock panel (IK4). Both run through `inventory_store_run` in `invent
 henchman, and drags the potion from the CX window onto the henchman's portrait on the party bar. The server must
 report the potion gone and the henchman healed.
 
+`inventory_search_regression.sh` runs the showcase `invsearch`, a chest of seven pages with one named item on the last,
+and types that name in the search box. The server must send every page; `found.png` shows the item scrolled into view, and
+`cleared.png` the box after a click on its clear button.
+
 ## Deferred walk A/B (`tools/live/deferred_walk_*.sh`)
 
 The deferred lights walk's live examples, each against main 65203c28. `--base DIR` is a checkout of that commit

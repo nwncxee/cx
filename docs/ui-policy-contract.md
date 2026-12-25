@@ -822,7 +822,7 @@ one backpack cell is 33):
 | `title` | title bar and its text |
 | `close` | the close button |
 | `refresh` | the refresh button left of the close button: every backpack and container page in view, and the worn slots when no container is open, are asked of the server again (one press a second) |
-| `search` | the search box |
+| `search` | the search box and the clear button in it; a search asks for every page of an open container, one at a time |
 | `equip` | the whole equipment area (hiding it hides every slot) |
 | `slot.<id>` | one equip slot: `head chest boots arms righthand lefthand cloak leftring rightring neck belt arrows bullets bolts` |
 | `backpack` | the item grid |

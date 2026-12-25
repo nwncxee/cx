@@ -47,6 +47,9 @@ internal sealed partial class InventoryWindow
         Suite(log, "InventoryWindow.PageRetrySelfCheck.LootRetry", LootRetry);
         Suite(log, "InventoryWindow.PageRetrySelfCheck.UnusableAndLayout", UnusableAndLayout);
         Suite(log, "InventoryWindow.ClickGrabSelfCheck", ClickGrabCheck);
+        Suite(log, "InventoryWindow.SearchSelfCheck.Clear", SearchClears);
+        Suite(log, "InventoryWindow.SearchSelfCheck.ContainerPages", SearchLoadsPages);
+        Suite(log, "InventoryWindow.SearchSelfCheck.FirstMatch", SearchFindsMatch);
     }
 
     private static void Suite(ExtenderLog log, string name, Action<Checker, Bench> run)

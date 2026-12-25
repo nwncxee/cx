@@ -103,7 +103,17 @@ internal sealed partial class InventoryWindow
 
     /// <summary>The loot scrollbar's thumb follows the pointer, centred on it, without the glide.</summary>
     private void LootScrollTo(float py)
-        => _lootTop = _lootTarget = ScrollAt(py, Ly(LootGridY), Ly(LootGridY + LootViewRows * Cell), LootViewRows, LootRows);
+    {
+        _lootSeek = false;
+        _lootTop = _lootTarget = ScrollAt(py, Ly(LootGridY), Ly(LootGridY + LootViewRows * Cell), LootViewRows, LootRows);
+    }
+
+    /// <summary>The wheel or a scrollbar arrow moves the loot view by <paramref name="rows"/>.</summary>
+    private void LootNudge(float rows)
+    {
+        _lootSeek = false;
+        _lootTarget = Math.Clamp(_lootTarget + rows, 0f, LootMaxTop);
+    }
 
     /// <summary>From <see cref="Tick"/>: the loot view glides toward its target, runs while a drag hovers the grid's top or
     /// bottom edge, and stays inside the pages when their count drops.</summary>

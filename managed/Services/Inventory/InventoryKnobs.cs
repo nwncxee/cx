@@ -39,7 +39,7 @@ internal static class InventoryKnobs
 
         G.Section("Convenience");
         Search = G.Toggle("search", "Search box", true,
-                          help: "Adds a filter box in the title bar that dims items whose names don't match.",
+                          help: "Adds a filter box in the title bar that dims items whose names don't match, in your backpack and in an open container.",
                           changed: InventoryService.Relayout).AllowServer();
         TakeAll = G.Toggle("takeall", "Take all button", true,
                            help: "Adds a Take all button to open containers that transfers items into your backpack one at a time.",
