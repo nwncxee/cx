@@ -1,5 +1,7 @@
 use super::*;
+use crate::alloy::db::box_grid::Bounds;
 use crate::alloy::db::record_table::RecordTable;
+use crate::alloy::db::scene_db::{DIRTY_ANIM, DIRTY_DEFORM};
 use crate::alloy::db::seats::{Home, OBJ_TILE, Sizes};
 use alloc::collections::BTreeMap;
 
@@ -93,7 +95,10 @@ const RECIPES: usize = 6;
 
 impl Host {
     fn new(slots: usize, waiting: usize) -> Self {
-        let (objects, parts) = (OBJECTS, PARTS);
+        Self::sized(OBJECTS, PARTS, slots, waiting)
+    }
+
+    fn sized(objects: usize, parts: usize, slots: usize, waiting: usize) -> Self {
         Self {
             db: Db {
                 objects: RecordTable::new(objects, false, false),
@@ -361,6 +366,92 @@ fn who_waits_is_asked_until_it_lands() {
     h.resident = vec![true; RECIPES];
     h.frame();
     assert_eq!((h.fold.tally().waiting, h.drawn.values().filter(|d| !d.staged).count()), (0, 1));
+}
+
+#[test]
+fn a_mark_asks_for_what_it_stands_for() {
+    let mut h = Host::new(16, 8);
+    let a = h.make(WORLD, 0, &[1, 1, 1]).unwrap();
+    h.frame();
+    let first = h.db.object[a].first as usize;
+    let slot = |h: &Host, k: usize| h.db.seat[first + k];
+    h.db.mark(Of::Parts, first, DIRTY_TEXTURE);
+    h.frame();
+    assert_eq!((h.whats(), h.log[0].how), ([Stage].to_vec(), TEXTURES));
+
+    // a palette that moved is no news for a record, but for one that still waits for its mesh
+    h.db.mark(Of::Parts, first, DIRTY_DEFORM);
+    h.frame();
+    assert_eq!(h.log, []);
+    h.resident[1] = false;
+    h.db.mark(Of::Parts, first, DIRTY_XFORM);
+    h.frame();
+    h.db.mark(Of::Parts, first, DIRTY_DEFORM);
+    h.frame();
+    assert_eq!(h.log.iter().map(|l| (l.what, l.how)).collect::<Vec<_>>(), [(Stage, 0), (Stage, WAITED)]);
+    h.resident[1] = true;
+
+    // freed and made again in one frame, and nobody cut its seat
+    h.db.mark(Of::Parts, first + 1, DIRTY_DESTROYED | DIRTY_CREATED);
+    h.frame();
+    assert_eq!(h.whats(), [Vacate, Died, Born, Seat, Stage, Stage]);
+
+    // a tree with fewer parts gives up the seats of the others
+    let gone = [slot(&h, 1), slot(&h, 2)];
+    h.db.object[a].count = 1;
+    h.db.mark(Of::Objects, a, DIRTY_TREE);
+    h.frame();
+    assert_eq!((h.whats(), [h.log[0].slot, h.log[1].slot]), ([Vacate, Vacate, Stage].to_vec(), gone));
+
+    // it leaves for a panel and nothing else of it is marked
+    h.db.object[a].scene = PANEL;
+    h.db.mark(Of::Objects, a, DIRTY_ANIM);
+    h.frame();
+    assert_eq!(h.whats(), [Left, Joined, Recast]);
+
+    // it dies and its row is another's before anyone looked: the seats of the first go, and not the second's
+    let (id, was) = (h.id(a), slot(&h, 0));
+    assert!(h.db.objects.free(id, |_| false));
+    let b = h.make(WORLD, 0, &[2]).unwrap();
+    assert!(a == b && h.db.object[b].first != first as i32);
+    h.frame();
+    assert_eq!((h.whats(), h.log[1].slot), ([Left, Vacate, Died, Joined, Born, Unmade].to_vec(), was));
+}
+
+#[test]
+fn a_still_object_is_filed_where_it_is() {
+    let mut h = Host::new(16, 8);
+    let box_at = |x: f32| Bounds { min: [x - 1.0, 4.0, -1.0], max: [x + 1.0, 6.0, 1.0] };
+    let o = h.make(WORLD, OBJ_STATIC, &[1, 2]).unwrap();
+    h.db.object[o].sphere[3] = 0.0;
+    h.frame();
+    assert_eq!((h.grid.counts().unboxed, h.fold.tally().still_parts), (1, 0), "it is not placed yet");
+    h.db.object[o].sphere = [25.0, 5.0, 0.0, 1.0];
+    h.db.mark(Of::Objects, o, DIRTY_ANIM);
+    h.frame();
+    let f = h.grid.filing(o as i32, &box_at(25.0));
+    assert_eq!((h.grid.counts().unboxed, f.filed), (0, f.now), "any mark has it filed once it is");
+    h.db.object[o].sphere[0] = 75.0;
+    h.db.mark(Of::Objects, o, DIRTY_XFORM);
+    h.frame();
+    let f = h.grid.filing(o as i32, &box_at(75.0));
+    assert_eq!(f.filed, f.now, "and again when it moved");
+    // its parts are written again after their first frame, which a settled area never does
+    h.db.mark(Of::Objects, o, DIRTY_MATERIAL);
+    h.frame();
+    let t = *h.fold.tally();
+    assert_eq!((t.still_last, t.still_parts, t.still_objects, t.still_part_marks), (2, 2, 1, DIRTY_MATERIAL));
+    h.frame();
+    assert_eq!((h.fold.tally().still_last, h.fold.tally().still_parts), (0, 2));
+}
+
+#[test]
+fn a_long_list_comes_in_pieces() {
+    let mut h = Host::sized(4, 2 * PIECE, PIECE, 8);
+    h.make(WORLD, 0, &vec![1; PIECE - 1]).unwrap();
+    h.frame();
+    assert_eq!((h.log.len(), h.pieces), (2 * PIECE - 1, 2));
+    assert_eq!((h.drawn.len(), h.fold.tally().seated), (PIECE - 1, PIECE as i32 - 1));
 }
 
 #[test]

@@ -301,8 +301,8 @@ public static partial class DbFeed
     internal static void SessionBegins()
     {
         ResetForSelfCheck();
-        NoRecipe = 0; RetryOverflow = 0; Recycled = 0; BadRange = 0; LeakedJoins = 0;
-        StaticFolds = 0; StaticFoldBits = Dirty.None; StaticParts = 0; StaticPartBits = Dirty.None;
+        NoRecipe = 0; LeakedJoins = 0; _badSeen = 0;
+        SeatTable.ForgetTally(out _fold.Did);
         DrawRecipe.SessionBegins();
         DbAnim.SessionBegins();
         TexRegistry.SessionBegins();

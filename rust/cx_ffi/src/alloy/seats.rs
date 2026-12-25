@@ -28,7 +28,7 @@ const LAYOUT: [usize; 66] = layout! {
     Lines { at n }
 };
 
-/// The lines of a piece, good until the next call that takes the table.
+/// The lines of a piece, good until the next piece.
 #[repr(C)]
 pub struct Lines {
     at: *mut Line,
@@ -141,6 +141,16 @@ pub unsafe extern "C" fn cxrs_fold_made(t: *mut SeatDesk, grid: *mut BoxGrid, pa
     }
 }
 
+/// What the session's folds met starts from zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fold_forget(t: *mut SeatDesk, tally: *mut Tally) {
+    // SAFETY: see the module's.
+    unsafe {
+        (*t).fold.forget();
+        tally.write(*(*t).fold.tally());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,6 +230,9 @@ mod tests {
             let (more, said, _, mut now) = step(-1);
             assert_eq!((more, said.len(), now.waiting), (0, 0, 1));
             assert_eq!(step(0).1.len(), 1, "who waits is asked every frame");
+
+            cxrs_fold_forget(t, &mut now);
+            assert_eq!((now.seated, now.still_parts, now.waiting), (0, 0, 1), "who waits is no count of the session's");
 
             // by hand, as the proxies are seated
             let mut l = Line::default();

@@ -6,9 +6,9 @@ using CX.Framework;
 namespace CX.Alloy.Db;
 
 /// <summary><b>The change-driven record build:</b> one fold of the two dirty lists per frame, and the
-/// visible-set query per view. Nothing here scans a table (ADR 0028 section 4). Order matters -- objects fold
-/// FIRST, because an object's edge is what marks its parts; parts fold second and see every mark the object fold
-/// just made, because <c>DbTable.Mark</c> appends to the list the fold is walking.</summary>
+/// visible-set query per view. Nothing here scans a table (ADR 0028 section 4). The walk is Rust's
+/// (<c>cx_core::alloy::db::fold</c>): it moves the seats and the object grid and answers with a list of what is left to do
+/// here, in order.</summary>
 public static unsafe partial class DbFeed
 {
     /// <summary>The ownership slots a view's query yielded, and the objects it yielded them from. Sized for
@@ -20,11 +20,23 @@ public static unsafe partial class DbFeed
     /// <summary>Slots the last visible-set query yielded.</summary>
     internal static int LastVisible => _visSlotN;
 
+    /// <summary>Where a frame's list stands. A line that throws is not tried again, but those behind it are done with the next
+    /// frame: until a slot's line is done, it holds what its last tenant left.</summary>
+    private sealed class FoldState
+    {
+        public SeatTable.Tally Did;
+        public SeatTable.Lines Lines;
+        public int At;
+        /// <summary>Another piece follows this one, or has to because a line of it could not be done yet.</summary>
+        public bool More;
+    }
+    private static readonly FoldState _fold = new();
+
     /// <summary>Parts seated, released and rewritten by the last fold -- the numbers the self-check asserts
     /// and the period line reports.</summary>
-    internal static int LastSeated { get; private set; }
-    internal static int LastReleased { get; private set; }
-    internal static int LastRewritten { get; private set; }
+    internal static int LastSeated => _fold.Did.Seated;
+    internal static int LastReleased => _fold.Did.Released;
+    internal static int LastRewritten => _fold.Did.Rewritten;
     /// <summary>Parts whose model could not be reached, so they have no recipe and draw nothing. Counted, not
     /// swallowed: a part that never gets a recipe is a permanent hole and this is the number that says so.</summary>
     internal static int NoRecipe { get; private set; }
@@ -33,237 +45,108 @@ public static unsafe partial class DbFeed
     /// -- 0 on a frame in which nothing changed, which is the property the whole scheme rests on.</summary>
     internal static int TakeFrame()
     {
-        LastSeated = 0; LastReleased = 0; LastRewritten = 0;
-        FoldObjects();
-        FoldParts();
+        FinishFold();
+        FoldPiece(_inSelfCheck ? 1 : 0);
+        FinishFold();
         AlloyRenderer.DbRetrySpilledContent();
         return LastSeated + LastReleased + LastRewritten;
     }
 
-    private static void FoldObjects()
+    private static void FoldPiece(int begin)
     {
-        DbTable t = SceneDb.Objects;
-        int n = t.DirtyCount;
-        for (int k = 0; k < n; k++)
+        FoldState f = _fold;
+        f.At = 0;
+        f.More = SeatTable.Fold(DbGrid.Index, begin, out f.Lines, out f.Did);
+    }
+
+    /// <summary>Does what is left of the list, and what follows it.</summary>
+    private static void FinishFold()
+    {
+        FoldState f = _fold;
+        while (true)
         {
-            int o = t.DirtyIndex(k);
-            Dirty d = t.DirtyAt(o);
-            // R1-2: Destroyed and Created can BOTH be set -- a slot freed and re-allocated inside one frame
-            // ORs its two marks into one dirty entry, and the table's dirty list holds one entry per slot.
-            // The old tenant has to go FIRST, against the range it was seated over (_seatedFirst/Count, not
-            // the new tenant's ObjPartFirst/Count), and then the new one is filed like any newcomer. Taking
-            // the destroy and skipping the rest lost the new object entirely and left the stale range behind
-            // for a later Dirty.Tree to walk across other objects' parts.
-            if ((d & Dirty.Destroyed) != 0)
+            while (f.At < f.Lines.N)
             {
-                DbGui.Left(o, _seatedScene[o]);
-                ObjectDied(o);
-                if ((d & Dirty.Created) == 0) continue;
-                Recycled++;
+                ref SeatLine l = ref f.Lines.At[f.At++];
+                if (DoLine(in l)) continue;
+                l.Waits = true;
+                f.More = true;
             }
-            if (!t.LiveAt(o)) continue;
-            int first = SceneDb.ObjPartFirst[o], count = ClampRange(o, first, SceneDb.ObjPartCount[o]);
-            if ((d & Dirty.Created) != 0)
-            {
-                _seatedFirst[o] = first; _seatedCount[o] = count;
-                _seatedScene[o] = SceneDb.ObjScene[o];
-                _filed[o] = false;
-                DbGui.Joined(o, SceneDb.ObjScene[o]);
-            }
-            // R1-13: a re-parented object leaves its old panel's list and joins the new one. Nothing else
-            // notices a scene change, and a control left in the old list paints in the wrong panel.
-            bool sceneChanged = false;
-            if ((d & Dirty.Created) == 0 && _seatedScene[o].Value != SceneDb.ObjScene[o].Value)
-            {
-                DbGui.Left(o, _seatedScene[o]);
-                _seatedScene[o] = SceneDb.ObjScene[o];
-                DbGui.Joined(o, SceneDb.ObjScene[o]);
-                sceneChanged = true;
-            }
-            // R1-16: an object created before its transform step has run has a ZERO sphere, which files it
-            // unbounded -- and a static never moves again, so it would stay unbounded for the session. The
-            // filing is retried until the sphere is real.
-            if ((d & (Dirty.Created | Dirty.Xform)) != 0 || !_filed[o]) FileObject(o);
-            // A tree change replaces the part range wholesale, so every slot the OLD range held has to go
-            // before the new one is seated -- a part index that left the range would otherwise keep drawing.
-            if ((d & Dirty.Tree) != 0) ReleaseRangeOutside(o, first, count);
-            // R1-37: Visible is NOT passed down. The visible-set query reads ObjVisible directly, so a
-            // visibility flip changes which records are DRAWN and none of what any record SAYS; marking the
-            // parts would rewrite a creature's forty records to change nothing in them.
-            // Anim is NOT passed down either: PoseTree/PoseComposition/LookAtStep already mark the exact parts
-            // whose poses changed, so fanning Dirty.Anim from PlayAnimation/LookAt/Advance would force every
-            // part of an animated creature or object through FoldOnePart even when only one node moved.
-            // Static objects also omit Xform because compose marks only parts whose world matrix moved.
-            Dirty pass = (Dirty)RustHost.P18DbSceneFeedPassMask((uint)d, (SceneDb.ObjFlags[o] & ObjFlag.Static) != 0);
-            if (sceneChanged && !_inSelfCheck && count > 0
-                && SceneDb.Scenes.Valid(_seatedScene[o]) && SceneDb.SceneIsWorld[_seatedScene[o].Index]
-                && SceneDb.PartSlot[first] < 0)
-                pass |= Dirty.Tree;
-            if ((sceneChanged || (d & Dirty.Visible) != 0) && pass == Dirty.None)
-                AlloyRenderer.DbRefreshObjectCast(o, first, count);
-            if (pass == Dirty.None) continue;
-            // CX-116: a STATIC object never moves once placed, so after its first frame it has no business
-            // being folded again. Anything that does is a per-frame mark on something change-driven, and the
-            // cause is named rather than measured by its cost -- a settled area must read 0 here.
-            if ((SceneDb.ObjFlags[o] & ObjFlag.Static) != 0 && (pass & ~Dirty.Created) != Dirty.None)
-            {
-                StaticFolds++;
-                StaticFoldBits |= pass & ~Dirty.Created;
-            }
-            for (int p = first; p < first + count; p++)
-                if (SceneDb.Parts.LiveAt(p)) SceneDb.Parts.Mark(p, pass);
+            if (!f.More) return;
+            FoldPiece(-1);
         }
-        t.TakeDirty();
+    }
+
+    /// <summary>False when the part could not be staged yet.</summary>
+    private static bool DoLine(in SeatLine l)
+    {
+        switch (l.What)
+        {
+            case SeatDo.Stage: return StagePart(in l);
+            case SeatDo.Unmade: return MakeRecipe(l.Row, (Dirty)(uint)l.With);
+            // A light, an emitter or any other non-mesh node has no record and no slot; it files itself with its own
+            // consumer instead, on the same edge, so the two cannot drift apart.
+            case SeatDo.Died: DbInputs.PartDestroyed(l.Row); return true;
+            case SeatDo.Born: DbInputs.PartCreated(l.Row); return true;
+            case SeatDo.Left: DbGui.Left(l.Row, new DbId((uint)l.With)); return true;
+            case SeatDo.Joined: DbGui.Joined(l.Row, new DbId((uint)l.With)); return true;
+            case SeatDo.Recast: AlloyRenderer.DbRefreshObjectCast(l.Row, l.With); return true;
+            default: AlloyRenderer.DbSeatDo(in l); return true;
+        }
+    }
+
+    /// <summary>The slot's texture memo is asked again on its own edge: the draw-side resolve is skipped while the registry's
+    /// serial holds still, which cannot see this part's override (<see cref="SceneDb.PartTexId"/>), its object's env map
+    /// (<see cref="SceneDb.ObjEnvMap"/>) or a recipe that names other textures.</summary>
+    private static bool StagePart(in SeatLine l)
+    {
+        if (SeatTable.Part[l.Slot] != l.Row) return true;   // a line left from a frame that threw, and the part has gone since
+        if ((l.How & SeatLine.Textures) != 0) AlloyRenderer.DbTexDirty(l.Slot);
+        if ((l.How & SeatLine.Values) != 0) AlloyRenderer.DbObjectValuesChanged(l.Slot);
+        return AlloyRenderer.DbStage(l.Slot);
+    }
+
+    /// <summary>Offers a recipe to a part that has none, and folds the part with it; one that keeps none gives its seat up.</summary>
+    private static bool MakeRecipe(int p, Dirty marks)
+    {
+        if (RecipeOf(p) < 0 && SceneDb.PartSlot[p] < 0) return true;
+        bool staged = true;
+        SeatTable.Two two = SeatTable.Made(DbGrid.Index, p, (uint)marks, out _fold.Did);
+        foreach (ref readonly SeatLine l in (ReadOnlySpan<SeatLine>)two) staged &= DoLine(in l);
+        return staged;
     }
 
     /// <summary>Static objects folded since boot and the bits they carried. A settled area restages no
     /// static record, so the bits name the cause when one is.</summary>
-    internal static long StaticFolds { get; private set; }
+    internal static long StaticFolds => _fold.Did.StillObjects;
     /// <inheritdoc cref="StaticFolds"/>
-    internal static Dirty StaticFoldBits { get; private set; }
-
+    internal static Dirty StaticFoldBits => _fold.Did.StillObjectMarks;
     /// <inheritdoc cref="StaticFolds"/>
-    internal static long StaticParts { get; private set; }
+    internal static long StaticParts => _fold.Did.StillParts;
     /// <inheritdoc cref="StaticFolds"/>
-    internal static Dirty StaticPartBits { get; private set; }
+    internal static Dirty StaticPartBits => _fold.Did.StillPartMarks;
     /// <inheritdoc cref="StaticFolds"/>
-    internal static int StaticPartsLastFrame { get; private set; }
-    private static int _staticPartFrame;
+    internal static int StaticPartsLastFrame => _fold.Did.StillLast;
 
-    /// <summary>Close the frame's static-PART tally (after the part pass).</summary>
-    private static void CloseStaticParts() { StaticPartsLastFrame = _staticPartFrame; _staticPartFrame = 0; }
-
-    private static void FoldParts()
-    {
-        DbTable t = SceneDb.Parts;
-        int n = t.DirtyCount;
-        {
-            for (int k = 0; k < n; k++)
-            {
-                int p = t.DirtyIndex(k);
-                Dirty d = t.DirtyAt(p);
-                // R1-1: the same recycle the object fold handles, one level down.
-                if ((d & Dirty.Destroyed) != 0)
-                {
-                    // R1-28: counted once. An object destroy already released this part's slot in the object
-                    // fold, so the count is of slots actually given up, not of marks seen.
-                    bool held = SceneDb.PartSlot[p] >= 0;
-                    AlloyRenderer.DbRelease(p);
-                    DbInputs.PartDestroyed(p);
-                    if (held) LastReleased++;
-                    if ((d & Dirty.Created) == 0) continue;
-                    Recycled++;
-                }
-                if (!t.LiveAt(p)) continue;
-                // GPU dynamic-vertex / bone-palette deform alone changes no local TRS, PartWorld, world box, or
-                // recipe; already-seated non-retrying parts need no DbStage restage or DbWriteWorldBox.
-                if ((d & ~Dirty.Deform) == Dirty.None && SceneDb.PartRecipe[p] >= 0 && SceneDb.PartSlot[p] >= 0 && !_retrying[p])
-                    continue;
-                // CX-116: a part of a STATIC object, rewritten after its first frame. The object fold's
-                // tally cannot see a part marked directly (TouchPart), which is how a per-frame mark on a
-                // tile reaches a record without its object ever being dirty.
-                if ((d & ~Dirty.Created) != Dirty.None)
-                {
-                    DbId po = SceneDb.PartObj[p];
-                    if (SceneDb.Objects.Valid(po) && (SceneDb.ObjFlags[po.Index] & ObjFlag.Static) != 0)
-                    {
-                        StaticParts++;
-                        StaticPartBits |= d & ~Dirty.Created;
-                        _staticPartFrame++;
-                    }
-                }
-                FoldOnePart(p, d);
-            }
-            // R1-10: the parts whose geometry was not resident when they were staged. DbStage's refusal is a
-            // DEFERRAL, not a drop, so they are re-asked here every frame until they take -- which is what
-            // the doc always claimed and the code did not do.
-            DrainRetry();
-        }
-        t.TakeDirty();
-        CloseStaticParts();
-    }
-
-    private static void FoldOnePart(int p, Dirty d)
-    {
-        // A light, an emitter or any other non-mesh node has no record and no slot; it files itself with its
-        // own consumer instead, on the same edge, so the two cannot drift apart.
-        if ((d & Dirty.Created) != 0) DbInputs.PartCreated(p);
-        int recipe = RecipeOf(p);
-        if (recipe < 0) { AlloyRenderer.DbRelease(p); return; }
-        // GUI panel parts are drawn directly by DbGui from SceneDb columns and PartRecipe; keep them out of
-        // world render slots so panel updates do not populate world buckets or bump StaticBoxGen/casters.
-        if (!_inSelfCheck && IsNonWorldPart(p)) { AlloyRenderer.DbRelease(p); return; }
-        bool fresh = SceneDb.PartSlot[p] < 0;
-        int slot = AlloyRenderer.DbSeat(p, recipe);
-        if (slot < 0) return;
-        // CX-188: the slot's texture memo's own edge. The draw-side resolve is skipped while the registry
-        // serial holds still, and what that serial cannot see is this part's OVERRIDE column
-        // (SceneDb.PartTexId, written by Gob::ReplaceTexture, RestoreTexture and the PLT swaps) and its
-        // object's env map (SceneDb.ObjEnvMap, from Gob::SetEnvironmentMap) -- each of
-        // which ends in SceneDb.Touch(obj, Dirty.Texture). Material and Tree are in because either can
-        // re-point the recipe the resolve reads its slots from; Created is covered by the seat's unstamp and
-        // listed for the same reason.
-        if ((d & (Dirty.Created | Dirty.Tree | Dirty.Texture | Dirty.Material)) != Dirty.None)
-            AlloyRenderer.DbTexDirty(slot);
-        if (!fresh && (d & Dirty.Material) != 0) AlloyRenderer.DbObjectValuesChanged(slot);
-        if (fresh) LastSeated++; else LastRewritten++;
-        if (!AlloyRenderer.DbStage(slot)) Retry(p);
-    }
-
-    private static bool IsNonWorldPart(int p)
-    {
-        DbId po = SceneDb.PartObj[p];
-        if (!SceneDb.Objects.Valid(po)) return true;
-        DbId sc = SceneDb.ObjScene[po.Index];
-        return !SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index];
-    }
-
-    /// <summary>R1-10: parts whose last stage could not resolve geometry or a texture. A bounded set, drained
-    /// every frame; a part that lands leaves it, a part that is destroyed leaves it at its release.</summary>
-    private static readonly int[] _retry = new int[MaxRetry];
-    private static readonly bool[] _retrying = new bool[SceneDb.MaxParts];
-    private static int _retryN;
-    /// <summary>Parts deferred at once. Past this the overflow is COUNTED and the part is re-marked dirty
-    /// instead, which is slower and never a silent hole.</summary>
+    /// <summary>Parts that may wait for their geometry or a texture at once: each is staged again every frame until it takes.</summary>
     internal const int MaxRetry = 1 << 14;
-    /// <summary>Deferrals the retry list could not hold, and records recycled inside one frame.</summary>
-    internal static int RetryOverflow { get; private set; }
-    internal static int Recycled { get; private set; }
-    internal static int Retrying => _retryN;
-
-    private static void Retry(int p)
-    {
-        if (_retrying[p]) return;
-        if (_retryN >= _retry.Length) { RetryOverflow++; SceneDb.Parts.Mark(p, Dirty.Material); return; }
-        _retry[_retryN++] = p;
-        _retrying[p] = true;
-    }
-
-    private static void DrainRetry()
-    {
-        int w = 0;
-        for (int k = 0; k < _retryN; k++)
-        {
-            int p = _retry[k];
-            int slot = SceneDb.Parts.LiveAt(p) ? SceneDb.PartSlot[p] : -1;
-            if (slot < 0) { _retrying[p] = false; continue; }
-            if (AlloyRenderer.DbStage(slot)) { _retrying[p] = false; continue; }
-            _retry[w++] = p;
-        }
-        _retryN = w;
-    }
+    /// <summary>Parts past that number, and records recycled inside one frame.</summary>
+    internal static int RetryOverflow => _fold.Did.Overflow;
+    internal static int Recycled => _fold.Did.Recycled;
+    internal static int Retrying => _fold.Did.Waiting;
 
     /// <summary>R1-36: an object's part range as far as the part table actually goes. A range that runs past
     /// <see cref="SceneDb.MaxParts"/> is a caller's bug; it is clamped and counted rather than walked.</summary>
-    private static int ClampRange(int o, int first, int count)
+    private static int ClampRange(int first, int count)
     {
         RustPartRangeClamped r = RustHost.P18DbSceneClampPartRange(first, count, SceneDb.MaxParts);
-        if (r.Bad != 0) BadRange++;
+        if (r.Bad != 0) _badSeen++;
         return r.Count;
     }
 
-    /// <summary>Part ranges that ran off the table.</summary>
-    internal static int BadRange { get; private set; }
+    /// <summary>Part ranges that ran off the table, as the fold met them and as a view did.</summary>
+    internal static int BadRange => _fold.Did.BadRanges + _badSeen;
+    private static int _badSeen;
 
     /// <summary>Seated parts whose join was cut by a re-init rather than by a destroy. Not an error -- the
     /// release above makes it correct -- but it is the number that says a tree is being rebuilt under
@@ -289,57 +172,6 @@ public static unsafe partial class DbFeed
         return r;
     }
 
-    /// <summary>The object died: release every slot its part range held and take it out of the index. The one
-    /// destruction edge -- told by the game, never inferred, so there is no sweep and no tombstone.</summary>
-    private static void ObjectDied(int o)
-    {
-        // R1-2: the range the object's slots were SEATED over, not the columns -- on a recycle those already
-        // describe the new tenant. R1-11: every part of the range is told it died, so the light and emitter
-        // tables drop their entries too; without it a reused part index revived a dead light.
-        int first = _seatedFirst[o], count = ClampRange(o, first, _seatedCount[o]);
-        for (int p = first; p < first + count; p++)
-        {
-            if (SceneDb.PartSlot[p] >= 0) { AlloyRenderer.DbRelease(p); LastReleased++; }
-            DbInputs.PartDestroyed(p);
-        }
-        _seatedFirst[o] = 0; _seatedCount[o] = 0; _filed[o] = false;
-        DbGrid.Remove(o);
-    }
-
-    /// <summary>The range each object's slots were last seated over. Feed-private: it exists so a tree change
-    /// is bounded by the range it REPLACES rather than by a scan of the part table.</summary>
-    private static readonly int[] _seatedFirst = new int[SceneDb.MaxObjects];
-    private static readonly int[] _seatedCount = new int[SceneDb.MaxObjects];
-    /// <summary>The scene each object was last listed under, so a re-parent is an edge the GUI list sees.</summary>
-    private static readonly DbId[] _seatedScene = new DbId[SceneDb.MaxObjects];
-    /// <summary>Has this object been filed in the visible-set index with a REAL sphere yet? (R1-16.)</summary>
-    private static readonly bool[] _filed = new bool[SceneDb.MaxObjects];
-
-    private static void ReleaseRangeOutside(int o, int first, int count)
-    {
-        int wasFirst = _seatedFirst[o], wasCount = ClampRange(o, wasFirst, _seatedCount[o]);
-        for (int p = wasFirst; p < wasFirst + wasCount; p++)
-        {
-            if (p >= first && p < first + count) continue;
-            if (SceneDb.PartSlot[p] < 0) continue;
-            AlloyRenderer.DbRelease(p);
-            LastReleased++;
-        }
-        _seatedFirst[o] = first; _seatedCount[o] = count;
-    }
-
-    /// <summary>File (or re-file) object <paramref name="o"/> in the visible-set index from its world sphere.
-    /// A static object is filed in a cell; everything else joins the mover list.</summary>
-    private static void FileObject(int o)
-    {
-        Vector4 s = SceneDb.ObjSphere[o];
-        bool stat = (SceneDb.ObjFlags[o] & ObjFlag.Static) != 0;
-        DbGrid.File(o, s.X, s.Y, s.Z, s.W, stat);
-        // Only a real sphere counts as filed: a zero one is the window between the record's creation and the
-        // transform step that places it, and a static filed in that window never moves again (R1-16).
-        _filed[o] = s.W > 0f;
-    }
-
     /// <summary>The visible set for one view: every ownership slot the index yields for <paramref name="planes"/>
     /// with an enabled part and a visible object in <paramref name="scene"/>. <see cref="VisibleSlot"/>(0..count);
     /// allocation-free, O(visible).</summary><remarks>Workers stage from these columns unlocked, sound only because
@@ -356,7 +188,7 @@ public static unsafe partial class DbFeed
             if (!SceneDb.ObjVisible[o]) continue;
             if (SceneDb.ObjScene[o].Value != scene.Value) continue;
             byte shown = SceneDb.ObjLodShown[o];
-            int first = SceneDb.ObjPartFirst[o], count = ClampRange(o, first, SceneDb.ObjPartCount[o]);
+            int first = SceneDb.ObjPartFirst[o], count = ClampRange(first, SceneDb.ObjPartCount[o]);
             for (int p = first; p < first + count && _visSlotN < _visSlot.Length; p++)
             {
                 if (!SceneDb.Parts.LiveAt(p)) continue;

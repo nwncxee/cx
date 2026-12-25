@@ -374,9 +374,6 @@ public static unsafe partial class RustHost
     private static extern nuint cxrs_p18_db_scene_unique_name_prefix_len(nuint baseLen, nuint suffixLen, nuint maxLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern uint cxrs_p18_db_scene_feed_pass_mask(uint dirty, byte isStatic);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_scene_light_atten(float dx, float dy, float dz, float range, RustSceneLightAttenOut* outAtten);
 
     internal static RustPartRangeClamped P18DbSceneClampPartRange(int first, int count, int maxParts)
@@ -398,9 +395,6 @@ public static unsafe partial class RustHost
 
     internal static int P18DbSceneUniqueNamePrefixLen(int baseLen, int suffixLen, int maxLen)
         => baseLen <= 0 || maxLen <= 0 ? 0 : (int)cxrs_p18_db_scene_unique_name_prefix_len((nuint)baseLen, (nuint)Math.Max(0, suffixLen), (nuint)maxLen);
-
-    internal static uint P18DbSceneFeedPassMask(uint dirty, bool isStatic)
-        => cxrs_p18_db_scene_feed_pass_mask(dirty, isStatic ? (byte)1 : (byte)0);
 
     internal static bool P18DbSceneLightAtten(float dx, float dy, float dz, float range, out float atten)
     {

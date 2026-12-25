@@ -28,7 +28,8 @@ internal struct RouteGate
     public bool TexStale;
 }
 
-/// <summary>What a line of the seat table asks the renderer to do.</summary>
+/// <summary>What a line of the seat table or of the frame's fold asks for. The first four are the renderer's
+/// (<see cref="AlloyRenderer.DbSeatDo"/>), the others the feed's.</summary>
 internal enum SeatDo : byte
 {
     Nothing,
@@ -38,6 +39,16 @@ internal enum SeatDo : byte
     Seat,
     /// <summary>The same for a part that sat there and drew recipe <see cref="SeatLine.With"/>.</summary>
     Change,
+    /// <summary>Stage the slot's record, after what <see cref="SeatLine.How"/> says is asked again.</summary>
+    Stage,
+    /// <summary>Part <see cref="SeatLine.Row"/> died, or came to life.</summary>
+    Died, Born,
+    /// <summary>Part <see cref="SeatLine.Row"/>, marked <see cref="SeatLine.With"/>, has no recipe: offer it one.</summary>
+    Unmade,
+    /// <summary>Object <see cref="SeatLine.Row"/> left scene <see cref="SeatLine.With"/>, or joined it.</summary>
+    Left, Joined,
+    /// <summary>The <see cref="SeatLine.With"/> parts from <see cref="SeatLine.Row"/> on cast otherwise now.</summary>
+    Recast,
 }
 
 /// <summary>One line of the seat table's. It names its slot and its part, because the table may be ahead of it: only between
@@ -52,6 +63,9 @@ internal struct SeatLine
     /// <summary>The answer: the part could not be staged yet.</summary>
     public bool Waits;
     public int Slot, Row, With;
+
+    /// <summary>Of <see cref="How"/>: the slot's textures are resolved again; its object's material values are asked again.</summary>
+    internal const byte Textures = 1, Values = 2;
 }
 
 /// <summary><b>The draw seats</b>: which part of the scene database sits in which slot, under which tenancy, the recipe each
@@ -95,9 +109,9 @@ internal static unsafe class SeatTable
         public Dirty StillObjectMarks, StillPartMarks;
     }
 
-    /// <summary>The lines of one piece of a fold, good until the next call that takes the table.</summary>
+    /// <summary>The lines of one piece of a fold, good until the next piece.</summary>
     [StructLayout(LayoutKind.Sequential)]
-    private struct Lines { public SeatLine* At; public int N; }
+    internal struct Lines { public SeatLine* At; public int N; }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct View
@@ -118,6 +132,10 @@ internal static unsafe class SeatTable
     [DllImport("cxrs")] private static extern void cxrs_seats_churn(IntPtr t, Churn* into);
     [DllImport("cxrs")] private static extern void cxrs_seats_count(IntPtr t, Counts n, int back);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_seats_name(IntPtr t, int slot, int part, int recipe);
+
+    [DllImport("cxrs")] private static extern int cxrs_fold_step(IntPtr t, IntPtr grid, int begin, Lines* lines, Tally* did);
+    [DllImport("cxrs")] private static extern void cxrs_fold_made(IntPtr t, IntPtr grid, int part, uint marks, SeatLine* two, Tally* did);
+    [DllImport("cxrs")] private static extern void cxrs_fold_forget(IntPtr t, Tally* did);
 
     private static readonly IntPtr _table = Open(out _view);
     private static readonly View _view;
@@ -181,6 +199,28 @@ internal static unsafe class SeatTable
 
     /// <summary><paramref name="part"/> stands in for a chunk of tiles, or no longer: <see cref="Clocks.Tiles"/> does not move for it.</summary>
     internal static void StandIn(int part, bool does) => cxrs_seats_stand_in(_table, part, does ? 1 : 0);
+
+    /// <summary>Folds what was marked in the scene database since the last frame into the seats and <paramref name="grid"/>:
+    /// <paramref name="begin"/> 0 starts a frame, 1 one of a check's own scenes, less goes on with it. True when it goes on after
+    /// these lines; it has to as well when one of them <see cref="SeatLine.Waits"/>.</summary>
+    internal static bool Fold(UniformGrid grid, int begin, out Lines lines, out Tally did)
+    {
+        fixed (Lines* l = &lines) fixed (Tally* d = &did) return cxrs_fold_step(_table, grid.Handle, begin, l, d) != 0;
+    }
+
+    /// <summary>What is left to do for a part that a fold said is <see cref="SeatDo.Unmade"/>, now that a recipe was asked for.</summary>
+    internal static Two Made(UniformGrid grid, int part, uint marks, out Tally did)
+    {
+        Two two;
+        fixed (Tally* d = &did) cxrs_fold_made(_table, grid.Handle, part, marks, (SeatLine*)&two, d);
+        return two;
+    }
+
+    /// <summary>What the session's folds met starts from zero.</summary>
+    internal static void ForgetTally(out Tally did) { fixed (Tally* d = &did) cxrs_fold_forget(_table, d); }
+
+    [System.Runtime.CompilerServices.InlineArray(2)]
+    internal struct Two { private SeatLine _first; }
 
     /// <summary>Who came and went most since the last call; that count and <see cref="Books.Still"/> and
     /// <see cref="Books.Movers"/> start again.</summary>

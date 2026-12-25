@@ -210,6 +210,11 @@ impl Fold {
         &self.tally
     }
 
+    /// The tally starts again, but for who waits now.
+    pub fn forget(&mut self) {
+        self.tally = Tally { waiting: self.tally.waiting, ..Tally::default() };
+    }
+
     /// What the last piece asks for. C# writes [`Line::waits`] in place before it takes the next.
     pub fn lines(&mut self) -> &mut [Line] {
         &mut self.lines

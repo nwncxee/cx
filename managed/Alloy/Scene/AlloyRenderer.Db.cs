@@ -484,6 +484,8 @@ public sealed unsafe partial class AlloyRenderer
     internal static void DbSeatDo(in SeatLine line)
     {
         int i = line.Slot;
+        // a line left from a frame that threw may come after its part has gone
+        if (line.What is SeatDo.Seat or SeatDo.Change && _oDbPart[i] != line.Row) return;
         switch (line.What)
         {
             case SeatDo.Nothing: return;
@@ -1296,7 +1298,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Re-evaluate cast admission for all seated parts of object <paramref name="o"/> on visibility or scene changes.</summary>
-    internal static void DbRefreshObjectCast(int o, int first, int count)
+    internal static void DbRefreshObjectCast(int first, int count)
     {
         for (int p = first; p < first + count; p++)
         {
@@ -1796,10 +1798,10 @@ public sealed unsafe partial class AlloyRenderer
                          "restoring PartReveal == 1 clears fog-of-war hidden lane in DbStage");
 
             SceneDb.ObjVisible[oi] = false;
-            DbRefreshObjectCast(oi, pi, 1);
+            DbRefreshObjectCast(pi, 1);
             check.Expect(!CastOk(slot), "hiding the object revokes cast admission without requiring frustum staging");
             SceneDb.ObjVisible[oi] = true;
-            DbRefreshObjectCast(oi, pi, 1);
+            DbRefreshObjectCast(pi, 1);
             check.Expect(CastOk(slot), "showing the object restores cast admission");
 
             SceneDb.ObjFlags[oi] = ObjFlag.Static | ObjFlag.NoShadow;
@@ -1810,10 +1812,10 @@ public sealed unsafe partial class AlloyRenderer
             check.Expect(DbStage(slot) && CastOk(slot), "clearing NoShadow/Sky restores cast admission");
 
             SceneDb.ObjScene[oi] = guiScene;
-            DbRefreshObjectCast(oi, pi, 1);
+            DbRefreshObjectCast(pi, 1);
             check.Expect(!CastOk(slot), "moving into a non-world scene revokes cast admission");
             SceneDb.ObjScene[oi] = worldScene;
-            DbRefreshObjectCast(oi, pi, 1);
+            DbRefreshObjectCast(pi, 1);
             check.Expect(CastOk(slot), "moving back into a world scene restores cast admission");
 
             SceneDb.PartEnabled[pi] = false;

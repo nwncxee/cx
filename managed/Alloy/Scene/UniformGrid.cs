@@ -60,6 +60,9 @@ internal sealed unsafe class UniformGrid : IDisposable
         if (_rs == IntPtr.Zero) throw new InvalidOperationException("a grid is laid out otherwise in Rust");
     }
 
+    /// <summary>The grid as Rust has it, for another call that takes it.</summary>
+    internal IntPtr Handle => _rs;
+
     ~UniformGrid() => ReleaseNative();
 
     public void Dispose()

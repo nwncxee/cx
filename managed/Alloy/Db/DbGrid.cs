@@ -17,6 +17,9 @@ internal static unsafe class DbGrid
 
     private static readonly UniformGrid G = new("DbGrid", SceneDb.MaxObjects, movers: true);
 
+    /// <summary>The index itself, for the frame's fold, which files in it.</summary>
+    internal static UniformGrid Index => G;
+
     internal static int Filed => G.Filed;
     internal static int Unboxed => G.Unboxed;
     internal static int Movers => G.Movers;
