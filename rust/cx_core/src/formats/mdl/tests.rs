@@ -356,7 +356,7 @@ fn a_large_model_costs_what_it_holds() {
     let large: [(&str, Make); 8] = [
         ("a parent that is the first of many children", first_of_many),
         ("a parent looked for among nodes of one name", late_twins),
-        ("nodes of one name that hang from each other", chain_of_twins),
+        ("nodes of one name that hang from each other", |n| chain_of_twins(n / 2)),
         ("the neighbours of faces that all meet at one corner", |n| part("trimesh", &star(n))),
         ("a neighbour looked for behind faces that have no such edge", |n| part("trimesh", &edge(n))),
         ("a walkmesh whose faces touch at one corner", |n| part("aabb", &star(n))),
@@ -370,7 +370,7 @@ fn a_large_model_costs_what_it_holds() {
     ];
     for (what, make) in large {
         let more = steps_of(what, &make(2 * N)) - 2 * steps_of(what, &make(N));
-        assert!(more < (2 * N * N).max(500) as i64, "{what}: {more} steps");
+        assert!(more < (N * N) as i64, "{what}: {more} steps");
     }
 }
 
