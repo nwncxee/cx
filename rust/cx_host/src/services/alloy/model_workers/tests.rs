@@ -145,6 +145,36 @@ fn by_hand_the_workers_take_one_job_at_a_time_and_only_while_the_game_waits() {
     until(|| gate().jobs.finished() == 40);
 }
 
+/// What is read ahead is waited for by nobody, so queueing it has to wake a worker.
+#[test]
+#[cfg_attr(miri, ignore = "no worker threads there")]
+fn a_job_nobody_waits_for_wakes_a_worker_that_sleeps() {
+    let _turn = fresh();
+    for i in 0..50 {
+        until(|| gate().asleep == 0b1111);
+        let (seat, from) = (queue(i, false), clock::monotonic_ms());
+        until(|| gate().jobs.finished() == i + 1 || clock::monotonic_ms() - from > 20_000);
+        assert_eq!(ran(seat), 1, "job {i}");
+    }
+}
+
+#[test]
+fn a_worker_sleeps_over_no_job_and_by_hand_a_second_one_gets_none() {
+    let jobs = ModelJobs::new();
+    let mut g = Gate { jobs, by_hand: false, awaited: None, run: Some(run), threads: 0, numbered: 0, busy: 0, asleep: 0 };
+    let seats = [b"a", b"b"].map(|name| {
+        let seat = g.jobs.rent();
+        g.jobs.queue(seat, name, false);
+        seat
+    });
+    assert!(!g.lie_down(2) && g.asleep == 0);
+    g.by_hand = true;
+    assert!(g.lie_down(2) && g.asleep == 0b100 && g.start().is_none());
+    g.awaited = Some(seats[1]);
+    assert_eq!((g.start().map(|j| j.0), g.start().map(|j| j.0)), (Some(seats[0]), None));
+    assert!(g.lie_down(0) && g.rouse(false) == 0b001 && g.rouse(true) == 0b100 && g.asleep == 0);
+}
+
 #[test]
 fn a_seat_nobody_has_is_not_waited_for() {
     let _turn = fresh();
