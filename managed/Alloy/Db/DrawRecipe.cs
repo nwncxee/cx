@@ -241,9 +241,15 @@ internal static unsafe partial class DrawRecipe
         int was = SceneDb.PartRecipe[p];
         if (was == r) return;
         SceneDb.PartRecipe[p] = r;
+        int retired = cxrs_recipes_assign(_table, was, r);
+        if (retired >= 0) LetGo(retired);
+    }
+
+    /// <summary>The last part has left recipe <paramref name="r"/>, whose model went before.</summary>
+    private static void LetGo(int r)
+    {
         Gone gone;
-        int retired = cxrs_recipes_assign(_table, was, r, &gone);
-        if (retired >= 0) GiveBack(retired, gone);
+        if (cxrs_recipes_let_go(_table, r, &gone) != 0) GiveBack(r, gone);
     }
 
     /// <summary>Recipe <paramref name="r"/> went, and with it what it held: its range, its content row with any object rows over

@@ -182,7 +182,9 @@ internal static unsafe partial class DrawRecipe
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern Went cxrs_recipes_retire_dynamic(IntPtr t, int r, uint gen, Gone* gone);
     [DllImport("cxrs"), SuppressGCTransition]
-    private static extern int cxrs_recipes_assign(IntPtr t, int was, int to, Gone* gone);
+    private static extern int cxrs_recipes_assign(IntPtr t, int was, int to);
+    [DllImport("cxrs"), SuppressGCTransition]
+    private static extern int cxrs_recipes_let_go(IntPtr t, int r, Gone* gone);
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_recipes_of_model(IntPtr t, uint model, int from);
     [DllImport("cxrs"), SuppressGCTransition]

@@ -27,13 +27,28 @@ pub const MOVED: usize = 256;
 /// `ShaderFeature.Content0`.
 const CONTENT: i32 = 2;
 
+/// A column, and a line behind it. Every column is a power of two long, so without that line row `r` of all columns of one width
+/// would lie in one cache set, and a walk that reads a dozen columns of a row has them push each other out.
+#[repr(C)]
+pub struct Column<T> {
+    rows: [T; MAX_RECIPES],
+    _line: [AtomicU32; 16],
+}
+
+impl<T> core::ops::Deref for Column<T> {
+    type Target = [T; MAX_RECIPES];
+    fn deref(&self) -> &Self::Target {
+        &self.rows
+    }
+}
+
 macro_rules! columns {
     ($($(#[$doc:meta])* $name:ident: $cell:ty,)*) => {
         /// The memory C# reads: a column per field. Zeroed when made, and never moved.
         #[repr(C)]
         pub struct Shared {
             pub head: Head,
-            $($(#[$doc])* pub $name: [$cell; MAX_RECIPES],)*
+            $($(#[$doc])* pub $name: Column<$cell>,)*
         }
 
         /// Where C# finds each column.
@@ -250,7 +265,7 @@ fn hash(text: &[u16]) -> u32 {
 }
 
 fn same(a: &[u16], b: &[u16]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| a == b || upper(a) == upper(b))
+    a == b || a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| a == b || upper(a) == upper(b))
 }
 
 impl Names {
@@ -481,11 +496,15 @@ impl Recipes {
 
     /// The recipe of a node, under the part's own material `name` where it has one (which may be none, the empty name).
     pub fn find(&self, key: Key, name: Option<&[u16]>) -> Option<usize> {
-        let name = match name {
-            Some(n) => self.names.find(n)?,
-            None => NONE,
-        };
-        self.by_node.walk(self.node_bucket(key)).find(|&r| self.key[r] == key && self.asked[r] == name)
+        let mut of_node = self.by_node.walk(self.node_bucket(key)).filter(|&r| self.key[r] == key);
+        let Some(name) = name else { return of_node.find(|&r| self.asked[r] == NONE) };
+        // most nodes have been asked for with one material at most: its text is compared before the name is looked up
+        let first = of_node.find(|&r| self.asked[r] != NONE)?;
+        if same(&self.names.all[self.asked[first] as usize].text, name) {
+            return Some(first);
+        }
+        let name = self.names.find(name)?;
+        of_node.find(|&r| self.asked[r] == name)
     }
 
     /// A slot for a new recipe, which nodes with this key are answered with unless it is `dynamic`. None when the table is full.
@@ -953,7 +972,8 @@ impl Recipes {
         self.after_retire(r, how)
     }
 
-    /// A part leaves `was` for `to`, -1 for none. The recipe that is to be released now that nobody draws it, if there is one.
+    /// A part leaves `was` for `to`, -1 for none. The recipe that nobody draws any more and was to go, if there is one: the caller
+    /// releases it.
     pub fn assign(&mut self, was: i32, to: i32) -> Option<usize> {
         let r = usize::try_from(self.slots.assign_delta(was, to)).ok()?;
         self.after_retire(r, RETIRE_NOW);

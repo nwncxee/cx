@@ -293,15 +293,22 @@ pub unsafe extern "C" fn cxrs_recipes_retire_dynamic(t: *mut Recipes, r: i32, ge
     unsafe { went(t, r, how, gone) }
 }
 
-/// A part leaves recipe `was` for `to`. The recipe that goes with it, -1 for none, and in `gone` what it held.
+/// A part leaves recipe `was` for `to`. The recipe that goes with it, -1 for none: [`cxrs_recipes_let_go`] is the next call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_recipes_assign(t: *mut Recipes, was: i32, to: i32, gone: *mut Gone) -> i32 {
+pub unsafe extern "C" fn cxrs_recipes_assign(t: *mut Recipes, was: i32, to: i32) -> i32 {
+    // SAFETY: see the module's.
+    number(unsafe { &mut *t }.assign(was, to))
+}
+
+/// What recipe `r` held, which [`cxrs_recipes_assign`] has just answered; 0, and nothing written, for one that is still held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_recipes_let_go(t: *mut Recipes, r: i32, gone: *mut Gone) -> i32 {
     // SAFETY: see the module's.
     let t = unsafe { &mut *t };
-    let Some(r) = t.assign(was, to) else { return -1 };
+    let Some(r) = usize::try_from(r).ok().filter(|&r| r < t.slots().high() && t.held(r as i32).is_none()) else { return 0 };
     // SAFETY: see the module's.
     unsafe { gone.write(t.release(r)) };
-    r as i32
+    1
 }
 
 /// The first recipe of `model` from `from` on, -1 for no more.
