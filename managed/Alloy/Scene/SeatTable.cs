@@ -100,11 +100,11 @@ internal static unsafe class SeatTable
     {
         /// <summary>Of the last frame: parts seated, released and written again, and those of static objects among them.</summary>
         public int Seated, Released, Rewritten, StillLast;
-        /// <summary>Of the session: rows freed and made again within a frame, part ranges past the table, parts too many to wait.</summary>
+        /// <summary>Of the session: rows freed and made again within a frame, part ranges past the table, parts that came to wait past <see cref="DbFeed.MaxRetry"/>.</summary>
         public int Recycled, BadRanges, Overflow;
         /// <summary>Parts that wait for their geometry now.</summary>
         public int Waiting;
-        /// <summary>Parts the next frame folds though nobody marks them: those that wait, those too many to, those with no seat.</summary>
+        /// <summary>Parts a frame to come asks for though nobody marks them: those that wait and those with no seat.</summary>
         public int Owed;
         /// <summary>Static objects and their parts folded after their first frame, and the marks that did it.</summary>
         public long StillObjects, StillParts;

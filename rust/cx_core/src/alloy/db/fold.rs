@@ -11,6 +11,7 @@
 
 pub mod audit;
 
+use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -21,11 +22,12 @@ use super::scene_db::{
 };
 use super::seats::{Homes, OBJ_STATIC, Seated, Seats};
 
-/// Parts that may wait for their geometry at once. One past them is counted, and folded again with the next frame.
+/// Parts waiting for their geometry that one frame asks for. Of more, each frame asks for the next so many, in turn.
 pub const MAX_WAITING: usize = 1 << 14;
 
-/// Entries of the line for a seat that one frame looks at while seats are free. Each entry is looked at once, since it leaves the line
-/// with that, so a line of dead parts holds the live ones behind it up by a frame for every so many. An entry costs a few reads.
+/// Entries that one frame looks at of the line for a seat, while seats are free, and of those who wait past the most that are asked for.
+/// A dead one is looked at once, since it leaves with that, so dead ones hold the live ones behind them up by a frame for every so many.
+/// An entry costs a few reads.
 const LOOKED: usize = 1 << 14;
 
 /// The two tables the fold walks.
@@ -116,14 +118,15 @@ pub struct Tally {
     pub released: i32,
     pub rewritten: i32,
     pub still_last: i32,
-    /// Of the session: rows freed and made again within a frame, part ranges past the table, parts too many to wait.
+    /// Of the session: rows freed and made again within a frame, part ranges past the table, parts that came to wait past
+    /// [`MAX_WAITING`].
     pub recycled: i32,
     pub bad_ranges: i32,
     pub overflow: i32,
     /// Parts that wait now.
     pub waiting: i32,
-    /// Parts that the next frame folds though nobody marks them: those that wait, those too many to, those with no seat. Without any,
-    /// and without a mark, there is nothing to call for.
+    /// Parts that a frame to come asks for though nobody marks them: those that wait and those with no seat. Without any, and without
+    /// a mark, there is nothing to call for.
     pub owed: i32,
     /// Static objects and their parts folded after their first frame, and the marks that did it.
     pub still_objects: i64,
@@ -166,13 +169,15 @@ pub struct Fold {
     check: bool,
     tally: Tally,
     still_now: i32,
-    /// Parts that C# could not stage, in the order they were first refused; the first `again` of them were asked again this frame.
+    /// Parts that C# could not stage and that this frame asks for, `room` at most, in the order they came here; the first `again` of
+    /// them were asked again already.
     waiting: Vec<i32>,
     again: usize,
+    /// Those behind them. Nothing is done for one until its turn, and [`Self::take_turns`] says when that is.
+    over: VecDeque<i32>,
+    /// Is the part in one of the two?
     waits: Vec<bool>,
     room: usize,
-    /// Those there was no room for. They are marked again when the next frame begins.
-    over: Vec<i32>,
     /// Parts that found the table full, in that order, each once. They are marked again as seats come free.
     unseated: Vec<i32>,
     stands: Vec<bool>,
@@ -219,7 +224,7 @@ impl Fold {
             again: 0,
             waits: vec![false; parts],
             room: waiting,
-            over: Vec::new(),
+            over: VecDeque::new(),
             unseated: Vec::new(),
             stands: vec![false; parts],
         }
@@ -256,10 +261,8 @@ impl Fold {
             (self.tally.seated, self.tally.released, self.tally.rewritten) = (0, 0, 0);
             (self.at, self.check, self.again, self.reads) = (At::Object(0), check, 0, false);
             self.lines.clear();
-            for p in self.over.drain(..) {
-                if t.db.lives(Of::Parts, p as usize) {
-                    t.db.mark_part(p as usize, DIRTY_MATERIAL);
-                }
+            if !self.over.is_empty() {
+                self.take_turns(t);
             }
             self.call_in(t);
         }
@@ -296,6 +299,25 @@ impl Fold {
             self.at = At::Part(k + 1);
         }
         self.ask_again(t)
+    }
+
+    /// Those who were asked for go behind those who were not, and the next so many are asked for in this frame. So a frame asks for no
+    /// more of them than when none are too many, and each is asked for once in as many frames as they are times too many. One that has
+    /// died leaves without a turn, [`LOOKED`] of them a frame.
+    fn take_turns(&mut self, t: &Tables<impl Scene>) {
+        self.over.extend(self.waiting.drain(..));
+        for _ in 0..self.over.len().min(LOOKED) {
+            if self.waiting.len() == self.room {
+                break;
+            }
+            let Some(p) = self.over.pop_front() else { break };
+            let part = p as usize;
+            if t.db.lives(Of::Parts, part) && t.db.seat_of(part) >= 0 {
+                self.waiting.push(p);
+            } else {
+                self.waits[part] = false;
+            }
+        }
     }
 
     /// Marks as many of those that stand in line as there are free seats. One that would take none -- it died, sits, lost its recipe or
@@ -337,12 +359,12 @@ impl Fold {
             match l.what {
                 Do::Stage if l.how & WAITED != 0 => self.waits[p] = l.waits != 0,
                 Do::Stage | Do::Unmade if l.waits != 0 && !self.waits[p] => {
+                    self.waits[p] = true;
                     if self.waiting.len() < self.room {
-                        self.waits[p] = true;
                         self.waiting.push(l.row);
                     } else {
                         self.tally.overflow = self.tally.overflow.wrapping_add(1);
-                        self.over.push(l.row);
+                        self.over.push_back(l.row);
                     }
                 }
                 _ => {}
@@ -357,7 +379,7 @@ impl Fold {
             stays
         });
         self.again = kept;
-        self.tally.waiting = self.waiting.len() as i32;
+        self.tally.waiting = (self.waiting.len() + self.over.len()) as i32;
     }
 
     /// Asks for everyone who waits and was not asked again this frame, those refused in it too. True when somebody was.
@@ -380,7 +402,7 @@ impl Fold {
             slot >= 0
         });
         self.again = self.waiting.len();
-        self.tally.waiting = self.waiting.len() as i32;
+        self.tally.waiting = (self.waiting.len() + self.over.len()) as i32;
         self.lines.len() > had
     }
 

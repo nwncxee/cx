@@ -377,23 +377,54 @@ fn who_waits_is_asked_until_it_lands() {
     h.frame();
     assert_eq!((h.fold.tally().waiting, h.fold.waits.iter().any(|w| *w)), (0, false));
 
-    // one too many: it is counted, and folded again with every frame until it finds room or lands
+    // one too many: it is counted once, and the four take turns
     h.make(WORLD, 0, &[0, 0, 2, 2]).unwrap();
     h.frame();
-    assert_eq!((h.fold.tally().waiting, h.fold.tally().overflow), (3, 1));
-    let owed = |h: &Host| (h.fold.tally().owed, h.fold.tally().overflow);
-    assert_eq!(owed(&h), (4, 1), "the next frame has work though nobody marks a thing");
-    let counted = h.fold.tally;
+    let books = |h: &Host| (h.fold.tally().waiting, h.fold.tally().owed, h.fold.tally().overflow);
+    assert_eq!(books(&h), (4, 4, 1), "the next frame has work though nobody marks a thing");
     h.fold.forget();
-    assert_eq!(owed(&h), (4, 0));
-    h.fold.tally = counted;
+    assert_eq!(books(&h), (4, 4, 0));
     h.frame();
-    assert_eq!((h.fold.tally().waiting, h.fold.tally().overflow, h.log.len()), (3, 2, 4));
+    assert_eq!((books(&h), h.whats()), ((4, 4, 0), [Stage; 3].to_vec()));
     h.resident = vec![true; RECIPES];
     h.frame();
-    assert_eq!((h.fold.tally().waiting, h.drawn.values().filter(|d| !d.staged).count()), (0, 0));
+    h.frame();
+    assert_eq!((books(&h), h.drawn.values().filter(|d| !d.staged).count()), ((0, 0, 0), 0));
     h.frame();
     assert_eq!(h.log, []);
+}
+
+#[test]
+fn who_waits_past_the_most_costs_a_settled_scene_nothing() {
+    const ROOM: usize = 100;
+    let mut h = Host::sized(8, 1024, 400, ROOM);
+    h.resident[1] = false;
+    let waits = h.make(WORLD, OBJ_STATIC, &[1; 300]).unwrap();
+    h.make(WORLD, OBJ_STATIC, &[1, 1]).unwrap();
+    h.frame();
+    let settled = *h.fold.tally();
+    assert_eq!((settled.waiting, settled.overflow), (302, 202));
+    let mut asked = BTreeMap::new();
+    for _ in 0..302 {
+        h.frame();
+        // as many are asked for as when none is too many, none of them as if its material had changed, and nothing else is done
+        assert!(h.log.len() == ROOM && h.log.iter().all(|l| (l.what, l.how) == (Stage, WAITED)));
+        for l in &h.log {
+            *asked.entry(l.row).or_insert(0) += 1;
+        }
+        let t = *h.fold.tally();
+        assert_eq!(t, Tally { seated: 0, released: 0, rewritten: 0, still_last: 0, ..settled });
+    }
+    assert!(asked.len() == 302 && asked.values().all(|&n| n == ROOM), "and each as often as the next");
+
+    // the dead leave without a turn, and what lands is drawn when each has had one
+    h.end(waits);
+    h.frame();
+    h.frame();
+    assert_eq!((h.log.len(), h.fold.tally().waiting), (2, 2));
+    h.resident[1] = true;
+    h.frame();
+    assert_eq!((h.drawn.len(), h.drawn.values().all(|d| d.staged), h.fold.tally().owed), (2, true, 0));
 }
 
 #[test]
@@ -682,13 +713,13 @@ fn no_slot_keeps_what_its_last_part_left() {
             if f % 64 == 0 {
                 assert_eq!(h.audited(), [], "frame {f}");
             }
-            let waits = h.fold.waiting.len();
-            assert!(h.fold.waits.iter().filter(|w| **w).count() == waits && waits <= waiting);
+            assert!(h.fold.waits.iter().filter(|w| **w).count() == h.fold.waiting.len() + h.fold.over.len());
+            assert!(h.fold.waiting.len() <= waiting && h.fold.over.len() <= PARTS);
             for d in h.drawn.values() {
                 let p = d.part as usize;
                 assert!(h.db.parts.live_at(p), "frame {f}: a dead part is drawn");
                 assert_eq!(d.recipe, h.db.recipe[p], "frame {f}");
-                assert!(d.staged || h.fold.waits[p] || h.fold.over.contains(&d.part), "frame {f}: part {p} is not staged and nobody asks again");
+                assert!(d.staged || h.fold.waits[p], "frame {f}: part {p} is not staged and nobody asks again");
             }
             assert!(h.fold.unseated.len() <= PARTS && (!ample || h.fold.unseated.is_empty()));
             for p in (0..PARTS).filter(|&p| h.db.parts.live_at(p) && h.db.recipe[p] >= 0) {
@@ -701,7 +732,7 @@ fn no_slot_keeps_what_its_last_part_left() {
         }
         h.frame();
         assert_eq!(h.audited(), []);
-        let left = (h.drawn.len(), h.fold.waiting.len(), h.seats.lost(), h.grid.counts());
+        let left = (h.drawn.len(), h.fold.waiting.len() + h.fold.over.len(), h.seats.lost(), h.grid.counts());
         assert_eq!((left.0, left.1, left.2, left.3.filed + left.3.movers + left.3.unboxed), (0, 0, 0, 0));
         assert!(ample || most == slots || cfg!(miri), "the small table never ran full: {most}");
     }

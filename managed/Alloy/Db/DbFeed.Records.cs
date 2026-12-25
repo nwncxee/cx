@@ -134,9 +134,9 @@ public static unsafe partial class DbFeed
     /// <inheritdoc cref="StaticFolds"/>
     internal static int StaticPartsLastFrame => _fold.Did.StillLast;
 
-    /// <summary>Parts that may wait for their geometry or a texture at once: each is staged again every frame until it takes.</summary>
+    /// <summary>Parts waiting for their geometry that one frame stages again. Of more, each frame takes the next so many in turn.</summary>
     internal const int MaxRetry = 1 << 14;
-    /// <summary>Parts past that number, and records recycled inside one frame.</summary>
+    /// <summary>Parts that came to wait past that number, and records recycled inside one frame.</summary>
     internal static int RetryOverflow => _fold.Did.Overflow;
     internal static int Recycled => _fold.Did.Recycled;
     internal static int Retrying => _fold.Did.Waiting;
