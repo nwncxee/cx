@@ -21,6 +21,8 @@ pub const MOST: usize = 6;
 const BACKLOG: usize = 32 << 20;
 /// Blocks a worker gives back behind a job while more than [`BACKLOG`] waits: more than a job makes.
 const BEHIND: usize = 8;
+/// A frame's worker that is out for this long has hung.
+const HUNG_MS: u64 = 5_000;
 
 const NAMES: [&[u8]; MOST] = [b"cx-model-0\0", b"cx-model-1\0", b"cx-model-2\0", b"cx-model-3\0", b"cx-model-4\0", b"cx-model-5\0"];
 
@@ -43,6 +45,53 @@ pub struct Gate {
     busy: usize,
     /// The workers that wait, a bit each.
     asleep: u32,
+    hung: Hung,
+}
+
+/// A thread the game waits for that does not come back: nothing is given back until it does, which the log says once.
+struct Hung {
+    /// The first of the edges since the last quiet one, in ms.
+    since: Option<u64>,
+    told: bool,
+}
+
+/// What there is to say of it, with the bytes that wait.
+#[derive(Debug, PartialEq)]
+enum Say {
+    Hangs(usize),
+    GoesOn(usize),
+}
+
+impl Hung {
+    const NOT: Self = Self { since: None, told: false };
+
+    fn edge(&mut self, quiet: bool, blocks: &Blocks, now: u64) -> Option<Say> {
+        if quiet {
+            self.since = None;
+            return core::mem::take(&mut self.told).then(|| Say::GoesOn(blocks.held()));
+        }
+        let since = *self.since.get_or_insert(now);
+        if self.told || now.saturating_sub(since) < HUNG_MS || blocks.held() == 0 {
+            return None;
+        }
+        self.told = true;
+        Some(Say::Hangs(blocks.held()))
+    }
+}
+
+impl Say {
+    fn log(&self) {
+        let mb = |bytes: usize| bytes as f64 / 1e6;
+        log::global_always(&match *self {
+            Self::Hangs(bytes) => alloc::format!(
+                "ModelCache: a stage worker hangs -- the memory of models nobody needs any more is not given back until it goes on, {:.1} MB so far",
+                mb(bytes)
+            ),
+            Self::GoesOn(bytes) => {
+                alloc::format!("ModelCache: the stage worker goes on -- the memory of models nobody needs any more is given back again, {:.1} MB of it now", mb(bytes))
+            }
+        });
+    }
 }
 
 static GATE: OsMutex<Gate> = OsMutex::new(Gate {
@@ -55,6 +104,7 @@ static GATE: OsMutex<Gate> = OsMutex::new(Gate {
     numbered: 0,
     busy: 0,
     asleep: 0,
+    hung: Hung::NOT,
 });
 static WAKES: [Wake; MOST] = [const { Wake::new() }; MOST];
 /// Wakes the game's thread when the job it waits for is read.
@@ -184,15 +234,24 @@ pub fn wait(seat: i32, limit_ms: u32) -> bool {
 /// blocks that are dead by now, and the workers may give them back. Returns the bytes given back since the last call. Where no
 /// worker runs, this thread, which reads the models there too, gives them back itself.
 pub fn frame_edge(quiet: bool) -> i64 {
-    let (gone, alone, who) = {
-        let mut g = gate();
+    edge(quiet, clock::monotonic_ms())
+}
+
+fn edge(quiet: bool, now: u64) -> i64 {
+    let (gone, alone, who, say) = {
+        let mut guard = gate();
+        let g = &mut *guard;
+        let say = g.hung.edge(quiet, &g.blocks, now);
         if quiet {
             g.blocks.let_go();
         }
         let who = if g.blocks.waits() { g.rouse(false) } else { 0 };
-        (g.blocks.gone(), g.threads == 0, who)
+        (g.blocks.gone(), g.threads == 0, who, say)
     };
     wake(who);
+    if let Some(say) = say {
+        say.log();
+    }
     while alone && give_back() {}
     gone
 }

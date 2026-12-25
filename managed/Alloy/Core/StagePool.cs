@@ -86,7 +86,7 @@ internal static class StagePool
     }
 
     /// <summary>No worker is inside a job, nor will one enter one that was published. One that hangs inside a job for good keeps
-    /// this false for the session: it may read a model whenever it goes on, so no model's memory can be given back.</summary>
+    /// this false for the session: it may read a model whenever it goes on, so no model's memory can be given back. The log says so.</summary>
     internal static bool Quiet => Volatile.Read(ref _pending) == 0 && !Busy();
 
     /// <summary>Wake the workers ahead of the job so the routing walk hides their wake latency. Cheap when

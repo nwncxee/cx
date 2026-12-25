@@ -172,7 +172,7 @@ fn a_job_nobody_waits_for_wakes_a_worker_that_sleeps() {
 #[test]
 fn a_worker_sleeps_over_no_job_and_by_hand_a_second_one_gets_none() {
     let jobs = ModelJobs::new();
-    let mut g = Gate { jobs, blocks: Blocks::new(), by_hand: false, awaited: None, run: Some(run), threads: 0, numbered: 0, busy: 0, asleep: 0 };
+    let mut g = Gate { jobs, blocks: Blocks::new(), by_hand: false, awaited: None, run: Some(run), threads: 0, numbered: 0, busy: 0, asleep: 0, hung: Hung::NOT };
     let seats = [b"a", b"b"].map(|name| {
         let seat = g.jobs.rent();
         g.jobs.queue(seat, name, false);
@@ -217,6 +217,46 @@ fn a_dead_block_goes_behind_a_quiet_frame_edge_and_its_bytes_are_told_once() {
     frame_edge(true);
     until(settle);
     assert_eq!((frame_edge(true), gate().blocks.dead_ones()), (20, 0));
+}
+
+/// A thread the game waits for that never comes back would let memory grow for the session without a word.
+#[test]
+fn a_hang_that_keeps_the_dead_is_said_once_and_so_is_its_end() {
+    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    unsafe extern "C" fn say(_: usize, always: u8, msg: *const u8, len: usize) {
+        // SAFETY: the log hands out a string's bytes.
+        let msg = String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(msg, len) });
+        if always == 1 && msg.contains("stage worker") {
+            SAID.lock().unwrap().push(msg.into_owned());
+        }
+    }
+    let said = || core::mem::take(&mut *SAID.lock().unwrap());
+    let _turn = fresh();
+    log::set_global_log(Some(say), 0);
+    for from in [1_000_000, 2_000_000] {
+        edge(false, from);
+        edge(false, from + HUNG_MS);
+        assert!(said().is_empty(), "nothing waits");
+        die(3, 500_000);
+        edge(false, from + HUNG_MS + 1);
+        let hangs = said();
+        assert!(hangs.len() == 1 && hangs[0].contains(" 1.5 MB"), "{hangs:?}");
+        die(1, 500_000);
+        edge(false, from + 10 * HUNG_MS);
+        assert!(said().is_empty(), "once");
+        edge(true, from + 11 * HUNG_MS);
+        let goes_on = said();
+        assert!(goes_on.len() == 1 && goes_on[0].contains(" 2.0 MB"), "{goes_on:?}");
+        edge(true, from + 12 * HUNG_MS);
+    }
+    // One that is late, again and again, does not hang
+    die(1, 10);
+    for ms in (0..4 * HUNG_MS).step_by(100) {
+        edge(ms % 500 == 0, 3_000_000 + ms);
+    }
+    log::set_global_log(None, 0);
+    assert!(said().is_empty());
+    until(settle);
 }
 
 /// The game's thread wakes a worker for them and gives none back itself.

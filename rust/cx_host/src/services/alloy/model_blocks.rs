@@ -82,8 +82,13 @@ impl Blocks {
 
     /// THE GAME'S THREAD, between two frames and with no thread it waits for at work: nobody reads what is dead by now.
     pub fn let_go(&mut self) {
-        self.bytes += self.dead.iter().skip(self.free).map(Block::bytes).sum::<usize>();
+        self.bytes += self.held();
         self.free = self.dead.len();
+    }
+
+    /// Bytes nobody holds that the game did not let go of.
+    pub fn held(&self) -> usize {
+        self.dead.iter().skip(self.free).map(Block::bytes).sum()
     }
 
     /// Is there one to give back?
