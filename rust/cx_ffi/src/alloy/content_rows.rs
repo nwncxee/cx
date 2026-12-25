@@ -17,7 +17,7 @@ pub(crate) struct Words {
 impl Words {
     /// # Safety
     /// `head` must be null or valid for `uniforms + overs` elements for `'a`, `text` null or valid for `text_len`.
-    pub unsafe fn read<'a>(self) -> (impl Iterator<Item = Uniform<'a>> + use<'a>, impl Iterator<Item = Override<'a>> + Clone + use<'a>) {
+    pub unsafe fn read<'a>(self) -> (impl Iterator<Item = Uniform<'a>> + Clone + use<'a>, impl Iterator<Item = Override<'a>> + Clone + use<'a>) {
         unsafe fn list<'a, T>(at: *const T, n: usize) -> &'a [T] {
             if at.is_null() || n == 0 { &[] } else { unsafe { core::slice::from_raw_parts(at, n) } }
         }
@@ -42,7 +42,7 @@ impl Words {
 pub unsafe extern "C" fn cxrs_content_fill(
     on: *mut [u32; 4],
     on_count: u32,
-    lanes: *mut [f32; 4],
+    lanes: *mut [u32; 4],
     lane_count: u32,
     mtr: *const Material,
     head: *const [u32; 4],

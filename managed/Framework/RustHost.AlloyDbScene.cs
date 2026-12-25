@@ -21,15 +21,6 @@ internal struct RustDbListMovePlan
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustContentLaneAddr
-{
-    public nuint MaskEntry, MaskWord, LaneEntry;
-    public uint MaskBit;
-    public byte Valid;
-    private byte _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustHitSyncPlan
 {
     public int Start;
@@ -386,12 +377,6 @@ public static unsafe partial class RustHost
     private static extern uint cxrs_p18_db_scene_feed_pass_mask(uint dirty, byte isStatic);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_scene_content_lane_addr(int lane, uint cpN, uint cpAt, uint cpLanes, nuint poolLen, RustContentLaneAddr* outAddr);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_scene_content_short_pressure(int used, int limit, int poolTop, int maxPool, int share);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_scene_light_atten(float dx, float dy, float dz, float range, RustSceneLightAttenOut* outAtten);
 
     internal static RustPartRangeClamped P18DbSceneClampPartRange(int first, int count, int maxParts)
@@ -416,16 +401,6 @@ public static unsafe partial class RustHost
 
     internal static uint P18DbSceneFeedPassMask(uint dirty, bool isStatic)
         => cxrs_p18_db_scene_feed_pass_mask(dirty, isStatic ? (byte)1 : (byte)0);
-
-    internal static RustContentLaneAddr P18DbSceneContentLaneAddr(int lane, uint cpN, uint cpAt, uint cpLanes, int poolLen)
-    {
-        RustContentLaneAddr a = default;
-        if (poolLen > 0) cxrs_p18_db_scene_content_lane_addr(lane, cpN, cpAt, cpLanes, (nuint)poolLen, &a);
-        return a;
-    }
-
-    internal static bool P18DbSceneContentShortPressure(int used, int limit, int poolTop, int maxPool, int share)
-        => cxrs_p18_db_scene_content_short_pressure(used, limit, poolTop, maxPool, share) != 0;
 
     internal static bool P18DbSceneLightAtten(float dx, float dy, float dz, float range, out float atten)
     {

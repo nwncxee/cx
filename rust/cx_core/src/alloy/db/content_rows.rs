@@ -27,17 +27,17 @@ pub struct Override<'a> {
     pub value: &'a [u16],
 }
 
-/// Fills `lanes` and their on-masks `on`. A lane the material does not state, or states in a shape its uniform cannot take,
+/// Fills `lanes`, four floats each as their bits, and their on-masks `on`. A lane the material does not state, or states in a shape its uniform cannot take,
 /// stays off, and the stage reads the uniform's own GLSL default there, as the engine's program would with no upload behind it.
 pub fn fill<'a>(
     on: &mut [[u32; 4]],
-    lanes: &mut [[f32; 4]],
+    lanes: &mut [[u32; 4]],
     mtr: Option<&Material>,
     uniforms: impl Iterator<Item = Uniform<'a>>,
     overs: impl Iterator<Item = Override<'a>> + Clone,
 ) {
     on.fill([0; 4]);
-    lanes.fill([0.0; 4]);
+    lanes.fill([0; 4]);
     let Some(mtr) = mtr else { return };
     for u in uniforms {
         let Ok(lane) = usize::try_from(u.lane) else { continue };
@@ -58,7 +58,7 @@ pub fn fill<'a>(
             }
         }
         if content_param_fits(u.kind, int, count as i32) {
-            *to = v;
+            *to = v.map(f32::to_bits);
             mask[(lane / 32) & 3] |= 1 << (lane & 31);
         }
     }
@@ -136,10 +136,10 @@ mod tests {
         let mtr = Material::parse(text.as_bytes()).unwrap();
         let names: Vec<_> = uniforms.iter().map(|u| wide(u.0)).collect();
         let overs: Vec<_> = overs.iter().map(|o| (wide(o.0), wide(o.1))).collect();
-        let (mut on, mut to) = ([[9; 4]; 1], alloc::vec![[9.0; 4]; uniforms.len()]);
+        let (mut on, mut to) = ([[9; 4]; 1], alloc::vec![[9; 4]; uniforms.len()]);
         let us = names.iter().zip(uniforms).enumerate().map(|(i, (name, u))| Uniform { name, kind: u.1, lane: i as i32 });
         fill(&mut on, &mut to, Some(&mtr), us, overs.iter().map(|(name, value)| Override { name, value }));
-        to.iter().enumerate().map(|(i, v)| (on[0][0] >> i & 1 != 0).then_some(*v)).collect()
+        to.iter().enumerate().map(|(i, v)| (on[0][0] >> i & 1 != 0).then_some(v.map(f32::from_bits))).collect()
     }
 
     const FILE: &str = "parameter float fScale 26\nparameter float vBase 0.5 0.6 0.7\nparameter int iMode 1\n\

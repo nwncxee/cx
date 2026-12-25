@@ -15,32 +15,29 @@ internal static unsafe partial class ContentTable
     {
         private readonly TableState _had = _st;
 
-        internal SetAsideForCheck(ExtenderLog log) { lock (_lock) _st = new TableState { Log = log }; }
+        internal SetAsideForCheck(ExtenderLog? log) { lock (_lock) _st = new TableState { Log = log }; }
 
         public void Dispose() { lock (_lock) { _st.Dispose(); _st = _had; } }
     }
 
     /// <summary>Rows the table has memory for: the bound of a walk over it.</summary>
-    internal static int RowsForCheck => _st.Rows.Length;
+    internal static int RowsForCheck => BooksOf(_st).Room;
 
     /// <summary>Every word of row <paramref name="row"/> and the lanes behind it, null for a free one. A free row that is not
     /// all zero says so.</summary>
     internal static string? RowForCheck(int row, ulong standIn)
     {
-        TableState s = _st;
-        Row r = s.Rows[row];
-        bool live = (s.LiveBits[row >> 6] >> (row & 63) & 1) != 0;
-        var b = new StringBuilder();
-        b.Append(CultureInfo.InvariantCulture, $"{row}");
-        if (!live)
+        Live whose = WhoseIs(row, out Row r, out int span);
+        if (whose.Owner == -1)
         {
-            bool clear = s.Owner[row] == -1 && s.Obj[row] == 0 && r is { CpAt: 0, CpN: 0, CpLanes: 0, CpPadW: 0 } && s.SpanLen(row) == 0;
+            bool clear = whose.Obj == 0 && span == 0 && r is { CpAt: 0, CpN: 0, CpLanes: 0, CpPadW: 0 };
             for (int k = 0; k < PalSlots; k++) clear &= r.Pal[k] == 0;
             return clear ? null : $"{row} FREE AND NOT CLEAR";
         }
-        b.Append(CultureInfo.InvariantCulture, $" of {s.Owner[row]}");
-        if (s.Obj[row] != 0) b.Append(CultureInfo.InvariantCulture, $" object {s.Obj[row]:x}");
-        b.Append(CultureInfo.InvariantCulture, $" filled {s.Filled[row]} cp {r.CpAt},{r.CpN},{r.CpLanes},{r.CpPadW} span {s.SpanLen(row)} pal");
+        var b = new StringBuilder();
+        b.Append(CultureInfo.InvariantCulture, $"{row} of {whose.Owner}");
+        if (whose.Obj != 0) b.Append(CultureInfo.InvariantCulture, $" object {whose.Obj:x}");
+        b.Append(CultureInfo.InvariantCulture, $" filled {whose.Filled} cp {r.CpAt},{r.CpN},{r.CpLanes},{r.CpPadW} span {span} pal");
         for (int k = 0; k < PalSlots; k++)
             b.Append(' ').Append(r.Pal[k] == 0 ? "0" : r.Pal[k] == standIn ? "null" : $"h{r.Pal[k] - TexRegistry.OracleDevice.HandleBase}");
         int n = Math.Min((int)r.CpN, 1024), on = 0;
@@ -58,9 +55,10 @@ internal static unsafe partial class ContentTable
     internal static string BooksForCheck()
     {
         TableState s = _st;
+        Books b = BooksOf(s, objects: true);
         return string.Create(CultureInfo.InvariantCulture,
-            $"rows {s.Used}/{s.Rows.Length} cap {s.Cap} free-word {s.FirstFreeWord} pool {s.PoolTop} free-spans {s.FreeSpanCount} version {s.Version} epoch {s.DirtyEpoch}"
-            + $" walks {s.UploadWalks} fills {s.ContentFills} handles {s.HandleWrites} freed {s.FreeSerial} spilled {s.Spilled}+{s.PoolSpilled}"
-            + $" by-object {s.ByObjRow.Count},{s.ObjHead.Count},{s.RecObjHead.Count}");
+            $"rows {Used}/{b.Room} cap {Cap} free-word {b.FirstFreeWord} pool {b.PoolTop} free-spans {b.FreeSpans} version {Version} epoch {DirtyEpochForCheck}"
+            + $" walks {s.UploadWalks} fills {b.ContentFills} handles {b.HandleWrites} freed {FreeSerial} spilled {b.Spilled}+{b.PoolSpilled}"
+            + $" by-object {b.ObjectRows},{b.Objects},{b.Recipes}");
     }
 }

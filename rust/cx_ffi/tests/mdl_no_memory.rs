@@ -265,3 +265,39 @@ fn a_material_without_memory_is_a_short_one_or_none() {
         }
     }
 }
+
+/// The content rows, at every place a larger table or pool finds no memory: the row or its lanes are refused, what was there
+/// stays, and with memory again there is room.
+#[test]
+fn a_row_without_memory_is_refused_and_asked_for_again() {
+    use cx_core::alloy::db::content_rows::{Override, Uniform};
+    use cx_host::services::alloy::content_table::Table;
+    let lanes = |n: i32| (0..n).map(|lane| Uniform { name: &[], kind: 0, lane });
+    let refused = |fail: usize, f: &mut dyn FnMut() -> bool| {
+        STAYS.set(false);
+        UNTIL.set(fail);
+        let took = f();
+        let failed = UNTIL.replace(usize::MAX) == usize::MAX;
+        (took, failed)
+    };
+    let mut failures = 0;
+    for fail in 0.. {
+        let t = Table::new();
+        (0..256).for_each(|r| assert_eq!(t.with(|t| t.alloc(1, r + 1)), Ok(r as i32)));
+        let (took, failed) = refused(fail, &mut || t.with(|t| t.alloc(1, 900)).is_ok());
+        assert_eq!(took, !failed, "allocation {fail}");
+        assert_eq!((t.with(|t| t.find(1, 7)), t.with(|t| t.used())), (Some(6), 256 + took as i32));
+        if !failed {
+            break;
+        }
+        failures += 1;
+        assert_eq!(t.with(|t| t.alloc(1, 900)), Ok(256));
+    }
+    assert!(failures > 10, "{failures} places");
+    let t = Table::new();
+    t.with(|t| t.alloc(1, 0)).unwrap();
+    let mut fill = || t.with(|t| t.fill(0, None, None, None, lanes(900), core::iter::empty::<Override>())) == cx_core::alloy::db::content_table::Fill::Filled;
+    assert_eq!(refused(0, &mut fill), (false, true));
+    assert_eq!((t.with(|t| t.row(0).unwrap().lanes), t.with(|t| t.spans().pool_top())), (0, 0));
+    assert!(fill());
+}

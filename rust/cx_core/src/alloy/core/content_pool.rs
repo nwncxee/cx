@@ -841,6 +841,17 @@ impl ContentPool {
         }
     }
 
+    /// Memory for the books of `rows` rows, asked for so that giving a span out or taking one back needs none: between two
+    /// free spans lies a row's, so there are never more of them than rows. False when the machine has none.
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn reserve_rows(&mut self, rows: usize) -> bool {
+        fn room<T>(v: &mut Vec<T>, to: usize) -> bool {
+            v.try_reserve_exact(to.saturating_sub(v.len())).is_ok()
+        }
+        let to = rows.next_power_of_two().min(MAX_ROWS); // what `ensure_rows` grows to
+        rows <= MAX_ROWS && room(&mut self.row_at, to) && room(&mut self.row_len, to) && room(&mut self.free, to + 1)
+    }
+
     /// Cap the pool at its current `pool_top` (for spill self-checks without breaking pool invariants).
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
         requires
