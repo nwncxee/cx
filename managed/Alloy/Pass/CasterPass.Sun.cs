@@ -106,7 +106,7 @@ public sealed unsafe partial class CasterPass
     /// moves, and a dyn face with no event in it HOLDS -- so the planes are built from the EPOCH's camera
     /// pose, pushed out by its worst-case drift, and the frame the live camera moves past that step or turns
     /// past that angle opens a new epoch and forces every dyn view until a frame's scans reach them all.</summary>
-    private const float RxPosStep = 4f, RxAngle = 5f * MathF.PI / 180f;
+    private const float RxPosStep = 4f, RxAngle = 5f * MathF.PI / 180f, RxFarStep = 8f;
     private static Vector3 _rxPos, _rxFwd;
     private static float _rxFar, _rxFov, _rxAspect;
     private static bool _rxValid, _rxForce, _rxPending;
@@ -122,11 +122,26 @@ public sealed unsafe partial class CasterPass
         if (!FrameInputs.HasSceneCam || !FrameInputs.HasPerspective || fwd.LengthSquared() < 1e-8f) fwd = Vector3.Zero;
         else fwd = Vector3.Normalize(fwd);
         bool moved = !_rxValid || (pos - _rxPos).LengthSquared() > RxPosStep * RxPosStep
-                     || Vector3.Dot(fwd, _rxFwd) < MathF.Cos(RxAngle) || far != _rxFar || fov != _rxFov || aspect != _rxAspect;
-        if (moved) { _rxPos = pos; _rxFwd = fwd; _rxFar = far; _rxFov = fov; _rxAspect = aspect; _rxValid = true; _rxEpochs++; _rxPending = true; }
+                     || Vector3.Dot(fwd, _rxFwd) < MathF.Cos(RxAngle) || RxFarLeft(far, _rxFar) || fov != _rxFov || aspect != _rxAspect;
+        if (moved) { _rxPos = pos; _rxFwd = fwd; _rxFar = far + RxFarStep; _rxFov = fov; _rxAspect = aspect; _rxValid = true; _rxEpochs++; _rxPending = true; }
         _rxForce = _rxPending;
         // a degenerate (no-camera) forward writes planes that keep everything
         ShadowMath.ReceiverPlanes(_rxPos, _rxFwd, _rxFov, _rxAspect, FrameInputs.CamNear, _rxFar, RxPosStep + _rxFar * RxAngle, CasterGather.Planes);
+    }
+
+    /// <summary>Has the live far plane left the band around an epoch's? The epoch keeps its plane <see cref="RxFarStep"/>
+    /// past the camera's, which moves with the eye-to-player distance: a longer live plane would leave receivers
+    /// outside the epoch's cull, and one two steps nearer makes that cull needlessly wide.</summary>
+    private static bool RxFarLeft(float far, float epochFar) => !(far <= epochFar && far >= epochFar - 2f * RxFarStep);
+
+    /// <summary>Every pass that ran reached all of its views, so the epoch is spent. A pass that slept through it
+    /// drops its dynamic stamps instead, and bakes whole when it next wakes: an interior has no sun pass to wait for.</summary>
+    private static void ReceiverSpent()
+    {
+        if (!_rxPending) return;
+        if (!_sunRan) Array.Clear(_sunDynValid);
+        if (!_cubeRan) { Array.Clear(_dynPageValid); Array.Clear(_dynHeldRun); }
+        _rxPending = false;
     }
 
     /// <summary>May the colour pass sample the cascades right now? Only when the array was rendered on the

@@ -369,7 +369,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
                 if (!skyRan) _sky.Baked = false;
             }
             _invalidate = false;
-            if (_sunRan && _sunScanned) _rxPending = false;
+            ReceiverSpent();
         }
         // #303: the culled-vs-drawn sample -- a latent copy of the last view's survivor counts, read back
         // frames later, so the figure reaches the period line without a readback on the draw path.

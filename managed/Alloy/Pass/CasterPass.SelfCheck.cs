@@ -42,12 +42,39 @@ public sealed unsafe partial class CasterPass
         }
     }
 
+    /// <summary>An epoch's far plane holds while the camera's moves inside its band, and a frame whose cubes ran spends the
+    /// epoch with no sun pass beside them: an interior's pages kept every face forced for good otherwise.</summary>
+    private static bool ReceiverEpochHolds()
+    {
+        const float epoch = 45f + RxFarStep;
+        if (RxFarLeft(45f, epoch) || RxFarLeft(epoch, epoch) || RxFarLeft(45f - RxFarStep, epoch)
+            || !RxFarLeft(epoch + 0.1f, epoch) || !RxFarLeft(44.9f - RxFarStep, epoch) || !RxFarLeft(float.NaN, epoch)) return false;
+        (bool sun, bool cube, bool pending, bool[] pages, bool layer) was = (_sunRan, _cubeRan, _rxPending, _dynPageValid, _sunDynValid[0]);
+        try
+        {
+            _dynPageValid = [true];
+            _sunDynValid[0] = true;
+            (_sunRan, _cubeRan, _rxPending) = (false, true, true);
+            ReceiverSpent();
+            if (_rxPending || !_dynPageValid[0] || _sunDynValid[0]) return false;
+            (_sunRan, _cubeRan, _rxPending) = (true, false, true);
+            ReceiverSpent();
+            return !_rxPending && !_dynPageValid[0];
+        }
+        finally { (_sunRan, _cubeRan, _rxPending, _dynPageValid, _sunDynValid[0]) = was; }
+    }
+
     /// <summary>Headless check of the contracts that fail SILENTLY -- a wrong SSBO binding or record stride
     /// reads a neighbour's matrix and misplaces geometry rather than erroring, and swapping
     /// <c>gl_BaseInstance</c> for <c>gl_DrawID</c> would look correct today and break the moment M4's culling
     /// compacts the command buffer. False = do not arm, per the house rule.</summary>
     private static bool SelfCheck(ExtenderLog log)
     {
+        if (!ReceiverEpochHolds())
+        {
+            log.Always("CasterPass.SelfCheck: FAILED -- a spent camera epoch keeps forcing the moving casters' shadows");
+            return false;
+        }
         foreach (int side in (ReadOnlySpan<int>)[256, 512, 1024])
             for (int limit = 1; limit <= MaxCubes; limit++)
             {
