@@ -431,6 +431,54 @@ pub struct EnvMat4 {
     pub m: [f32; 16],
 }
 
+/// One visible grass patch as `grass_plan_regions` sizes it: its blades, its material, and the distances from the
+/// eye to its nearest and farthest points.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct GrassPatchSpan {
+    pub blades: i32,
+    pub mat: i32,
+    pub near: f32,
+    pub far: f32,
+}
+
+/// One grass material's four atlas cells: the odds a blade takes each, and the bits of those drawn as procedural
+/// blades (the rest are cards).
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct GrassCells {
+    pub prob: [f32; 4],
+    pub blade_bits: u32,
+}
+
+/// What thins the scatter: the distance ladder, the detailed-blade radius, the share gone under snow, and the
+/// share of card blades kept.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct GrassPlanTerms {
+    pub lod: f32,
+    pub lod_min: f32,
+    pub blade_lod: f32,
+    pub snow_thin: f32,
+    pub card_keep: f32,
+}
+
+/// The frame's record regions: the full-density radius they were sized for, the near and far blade regions, the
+/// cards' sum, and whether the radius was pulled in to fit.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct GrassRegions {
+    pub lod: f32,
+    pub near: i32,
+    pub far: i32,
+    pub cards: i32,
+    pub fitted: u32,
+}
+
 /// World XY box of the vertices an object stands on (`GrassField.GroundFoot`); `count == 0` is empty.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[repr(C)]

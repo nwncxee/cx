@@ -16,7 +16,7 @@ use core::mem::size_of;
 
 use cx_core::alloy::pass::env::{
     BeamDirOut, ClosestTriOut, CoverDirStatePod, EnvMat4, EnvVec2, EnvVec3, EnvVec4, FootPod,
-    GRASS_MASK_CELLS, GRASS_PUSH_BYTES, GrassAtlasCellPod, GroundFoot, MapFitOut, PartBasisOut,
+    GRASS_MASK_CELLS, GRASS_PUSH_BYTES, GrassAtlasCellPod, GrassCells, GrassPatchSpan, GrassPlanTerms, GrassRegions, GroundFoot, MapFitOut, PartBasisOut,
     PartFrameOut, PartGroupDesc, PartTintModeOut, PrintShapePod, PushBounds, RecSpan,
     SplashVelState, StormColorParsed, StormEvalIn, StormEvalOut, StormPaletteOut, StormSegRec,
     StormStrokeDef, SurfaceIntegrators, TRACK_CELLS, TrackRowSpanOut, TrackTagUnpacked,
@@ -26,7 +26,7 @@ use cx_core::alloy::pass::env::{
     foot_side_bucket, grass_atlas_classify, grass_blades_for_face, grass_border_point_in_tri_2d,
     grass_box_distance, grass_box_visible, grass_cull_bounds, grass_cull_rect_field,
     grass_frustum_planes, grass_ground_foot, grass_hash, grass_horizon_far_dist, grass_keep,
-    grass_on_grass, grass_rnd, grass_snow_thin_share, grass_sphere_visible, grass_splat_bounds,
+    grass_on_grass, grass_plan_regions, grass_rnd, grass_snow_thin_share, grass_sphere_visible, grass_splat_bounds,
     grass_splat_field, grass_take_record_budget, halo_batch_sort_indices, halo_elements_count,
     halo_fade_step, halo_flares, halo_reaches, halo_reserve_cap, halo_tint, map_fit,
     map_soak_factor, part_axis_x, part_axis_z, part_basis, part_blend_class, part_effective_count,
@@ -1255,6 +1255,41 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_grass_horizon_far_dist(
     grass_horizon_far_dist(far_dist, lod, budget, total_visible, near_count, hist)
 }
 
+/// Size the frame's grass record regions: `out_cards` takes one card region a material. 0 (nothing written) on a
+/// bad pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p18_pass_env_grass_plan_regions(
+    patches_ptr: *const GrassPatchSpan,
+    patches_len: usize,
+    cells_ptr: *const GrassCells,
+    terms: *const GrassPlanTerms,
+    out_cards: *mut i32,
+    mats: usize,
+    out: *mut GrassRegions,
+) -> u8 {
+    if !ptr_ok(terms)
+        || !mut_ptr_ok(out)
+        || !ranges_disjoint(out, 1, out_cards, mats)
+        || !ranges_disjoint(patches_ptr, patches_len, out_cards, mats)
+        || !ranges_disjoint(cells_ptr, mats, out_cards, mats)
+        || !ranges_disjoint(terms, 1, out_cards, mats)
+    {
+        return 0;
+    }
+    let (Some(patches), Some(cells), Some(cards)) = (unsafe {
+        (
+            slice_from_raw(patches_ptr, patches_len),
+            slice_from_raw(cells_ptr, mats),
+            slice_from_raw_mut(out_cards, mats),
+        )
+    }) else {
+        return 0;
+    };
+    let t = unsafe { *terms };
+    unsafe { *out = grass_plan_regions(patches, cells, &t, cards) };
+    1
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_pass_env_grass_frustum_planes(
     vp: *const EnvMat4,
@@ -1902,6 +1937,16 @@ mod tests {
             assert_eq!((used, taken, clipped), (100, 100, 0));
             let up = ptr::addr_of_mut!(used);
             assert_eq!(cxrs_p18_pass_env_grass_take_record_budget(up, 100, up, &mut clipped), 0);
+
+            let spans = [GrassPatchSpan { blades: 1000, mat: 0, near: 5.0, far: 15.0 }];
+            let cells = [GrassCells { prob: [0.5, 0.0, 0.0, 0.5], blade_bits: 1 }];
+            let terms = GrassPlanTerms { lod: 60.0, lod_min: 0.02, blade_lod: 28.0, snow_thin: 0.0, card_keep: 0.5 };
+            let mut cards = [0i32; 1];
+            let mut regions = GrassRegions::default();
+            assert_eq!(cxrs_p18_pass_env_grass_plan_regions(spans.as_ptr(), 1, cells.as_ptr(), &terms, cards.as_mut_ptr(), 1, &mut regions), 1);
+            assert!(regions.near >= 500 && regions.far == 0 && cards[0] >= 250 && regions.fitted == 0);
+            assert_eq!(cxrs_p18_pass_env_grass_plan_regions(ptr::null(), 1, cells.as_ptr(), &terms, cards.as_mut_ptr(), 1, &mut regions), 0);
+            assert_eq!(cxrs_p18_pass_env_grass_plan_regions(spans.as_ptr(), 1, cells.as_ptr(), ptr::null(), cards.as_mut_ptr(), 1, &mut regions), 0);
 
             let vp = EnvMat4 { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] };
             let mut planes = [EnvVec4::default(); 6];

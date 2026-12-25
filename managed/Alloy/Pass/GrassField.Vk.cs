@@ -108,7 +108,7 @@ internal static unsafe partial class GrassField
         => i < Grass.Shadow.V && _vkg.Drawn.Patches > 0 && VkOn && AlloyRenderer.VkGrassCasts;
 
     /// <summary>This frame's visible-patch table, two uvec4 a patch.</summary>
-    internal static ReadOnlySpan<uint> VkPatches(int n) => new(_visTable, 0, n * 8);
+    internal static ReadOnlySpan<uint> VkPatches(int n) => MemoryMarshal.Cast<VisPatch, uint>(_visTable.AsSpan(0, n));
 
     /// <summary>This frame's material table, <paramref name="mats"/> materials.</summary>
     internal static ReadOnlySpan<float> VkMats(int mats) => new(_matTable, 0, mats * MatVec4 * 4);

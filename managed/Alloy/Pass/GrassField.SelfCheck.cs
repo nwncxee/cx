@@ -62,6 +62,20 @@ internal static unsafe partial class GrassField
         check.Expect(HorizonFarDist(160f, 40f, 128, 300, 150, hist) == 40f, "dense foreground never clips inside grass.lod");
         check.Expect(HorizonFarDist(160f, 20f, 128, 300, 150, hist) == 35f, "dense foreground respects the 35m floor even with small grass.lod");
         check.Expect(HorizonFarDist(25f, 40f, 16, 40, 40, hist) == 25f, "a user farDist below the floor is never extended");
+        // The record regions: a view past the cap pulls the full-density radius in and still leaves the tufts their
+        // draw; the same view under falling snow asks for a tenth and fits whole.
+        var field = new RustP18GrassPatchSpan[150];
+        for (int i = 0; i < field.Length; i++) field[i] = new RustP18GrassPatchSpan { Blades = 28_000, Near = i, Far = i + 14f };
+        ReadOnlySpan<RustP18GrassCells> cells = [new RustP18GrassCells { Prob = new Vector4(0.3f, 0.3f, 0.3f, 0.1f), BladeBits = 0b0111 }];
+        Span<int> cards = stackalloc int[1];
+        var terms = new RustP18GrassPlanTerms { Lod = 60f, LodMin = 0.02f, BladeLod = 28f, CardKeep = 1f / 12f };
+        RustP18GrassRegions regions = RustHost.P18EnvGrassPlanRegions(field, cells, in terms, cards);
+        check.Expect(regions.Fitted != 0 && regions.Lod < 60f && regions.Lod >= 10f && cards[0] > 0 && regions.Near > 0 && regions.Far > 0
+                     && regions.Near + regions.Far + cards[0] <= RecordCap,
+          $"a view past the record cap thins with distance and keeps its tufts (lod {regions.Lod:F1}, {regions.Near}+{regions.Far}+{cards[0]})");
+        terms.SnowThin = 0.9f;
+        regions = RustHost.P18EnvGrassPlanRegions(field, cells, in terms, cards);
+        check.Expect(regions.Fitted == 0 && regions.Lod == 60f && cards[0] > 0, "and under falling snow the same view fits at full density");
         // CX-24: the scatter's record and material strides are C# layouts copied into its GLSL; a drift reads
         // every card out of its neighbour's record, silently
         check.Expect(ShaderSource.Get("cx_gbladebuf.glsl").Contains($"const int CX_GRASS_MATV = {MatVec4};") && ScatterCs.Contains($"const uint CX_GRASS_RECV = {InstFloats / 4}u;"),

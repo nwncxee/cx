@@ -440,6 +440,151 @@ pub fn grass_horizon_far_dist(
     far_dist
 }
 
+/// The least full-density radius the record budget pulls the ladder in to, in metres.
+const GRASS_FIT_MIN_LOD: f32 = 10.0;
+/// How far past a blade's keep its rank may lie before it is gone: the scatter's fade ramp.
+const GRASS_KEEP_RAMP: f32 = 1.2;
+/// Halvings of the radius search: a 200 m ladder settles to about a centimetre.
+const GRASS_FIT_STEPS: u32 = 14;
+
+/// The shares of a material's blades that its procedural-blade cells and its card cells take, as the scatter picks
+/// a cell: the first whose running sum passes the draw, cell 0 when none does.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn grass_cell_shares(cells: &GrassCells) -> (f32, f32) {
+    let mut share = [0.0f32; 4];
+    let mut acc = 0.0f32;
+    for (s, &p) in share.iter_mut().zip(&cells.prob) {
+        let next = min_f32(acc + if p.is_finite() { max_f32(p, 0.0) } else { 0.0 }, 1.0);
+        *s = next - acc;
+        acc = next;
+    }
+    share[0] += 1.0 - acc;
+    let mut out = (0.0, 0.0);
+    for (k, &s) in share.iter().enumerate() {
+        if (cells.blade_bits >> k) & 1 != 0 { out.0 += s } else { out.1 += s }
+    }
+    out
+}
+
+/// Records one draw may take: how many the ladder is expected to leave it, and the most there are.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[derive(Copy, Clone, Default)]
+struct RegionWant {
+    expect: f64,
+    most: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+impl RegionWant {
+    fn add(&mut self, blades: i32, share: f32) {
+        if share > 0.0 {
+            self.expect += f64::from(blades) * f64::from(share);
+            self.most += i64::from(blades);
+        }
+    }
+
+    /// The region's size: six deviations over what is expected, since each blade survives by its own hash.
+    fn records(self) -> i64 {
+        if self.expect <= 0.0 {
+            return 0;
+        }
+        let slack = 6.0 * f64::from(sqrt_f32(self.expect as f32)) + 16.0;
+        ((self.expect + slack) as i64).min(self.most)
+    }
+}
+
+/// Every draw's want at one full-density radius.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+struct RegionWants {
+    near: RegionWant,
+    far: RegionWant,
+    cards: [RegionWant; GRASS_MAX_MATERIALS],
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+impl RegionWants {
+    fn at(lod: f32, patches: &[GrassPatchSpan], shares: &[(f32, f32)], t: &GrassPlanTerms) -> Self {
+        let zero = RegionWant::default();
+        let mut w = Self { near: zero, far: zero, cards: [zero; GRASS_MAX_MATERIALS] };
+        let standing = 1.0 - clamp01_finite(t.snow_thin);
+        for p in patches {
+            let Some(&(blade, card)) = usize::try_from(p.mat).ok().and_then(|m| shares.get(m)) else {
+                continue;
+            };
+            let blades = p.blades.max(0);
+            let kept = min_f32(grass_keep(p.near, lod, t.lod_min) * GRASS_KEEP_RAMP, standing);
+            // a patch across the detail radius may give either draw all it keeps
+            if p.near < t.blade_lod {
+                w.near.add(blades, kept * blade);
+            }
+            if p.far >= t.blade_lod {
+                w.far.add(blades, kept * blade);
+            }
+            w.cards[p.mat as usize].add(blades, kept * card);
+        }
+        w
+    }
+
+    fn records(&self) -> i64 {
+        self.near.records() + self.far.records() + self.cards.iter().map(|c| c.records()).sum::<i64>()
+    }
+}
+
+/// Size the frame's record regions to what the scatter leaves standing (`GrassField.Plan`). Past
+/// `GRASS_RECORD_CAP` the full-density radius comes in until they fit, so distant grass thins by rank; a view
+/// that still does not fit scales every region alike. No draw with blades to show is ever left without a region.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn grass_plan_regions(
+    patches: &[GrassPatchSpan],
+    cells: &[GrassCells],
+    t: &GrassPlanTerms,
+    cards: &mut [i32],
+) -> GrassRegions {
+    cards.fill(0);
+    let mats = cells.len().min(cards.len()).min(GRASS_MAX_MATERIALS);
+    let card_keep = clamp01_finite(t.card_keep);
+    let mut shares = [(0.0f32, 0.0f32); GRASS_MAX_MATERIALS];
+    for (s, c) in shares.iter_mut().zip(&cells[..mats]) {
+        let (blade, card) = grass_cell_shares(c);
+        *s = (blade, card * card_keep);
+    }
+    let shares = &shares[..mats];
+    let mut lod = if t.lod.is_finite() { max_f32(t.lod, 0.0) } else { 0.0 };
+    let mut wants = RegionWants::at(lod, patches, shares, t);
+    let fitted = wants.records() > GRASS_RECORD_CAP;
+    if fitted {
+        let mut hi = lod;
+        lod = min_f32(lod, GRASS_FIT_MIN_LOD);
+        wants = RegionWants::at(lod, patches, shares, t);
+        if wants.records() <= GRASS_RECORD_CAP {
+            for _ in 0..GRASS_FIT_STEPS {
+                let mid = 0.5 * (lod + hi);
+                let w = RegionWants::at(mid, patches, shares, t);
+                if w.records() <= GRASS_RECORD_CAP {
+                    lod = mid;
+                    wants = w;
+                } else {
+                    hi = mid;
+                }
+            }
+        }
+    }
+    let total = wants.records();
+    // room for the one record each scaled region is owed
+    let room = GRASS_RECORD_CAP - (GRASS_MAX_MATERIALS as i64 + 2);
+    let mut used = 0i64;
+    let mut take = |w: RegionWant| {
+        let n = w.records();
+        let n = if total <= GRASS_RECORD_CAP || n == 0 { n } else { (n * room / total).max(1) };
+        grass_take_record_budget(&mut used, n).0 as i32
+    };
+    let (near, far) = (take(wants.near), take(wants.far));
+    for (out, &w) in cards.iter_mut().zip(&wants.cards[..mats]) {
+        *out = take(w);
+    }
+    GrassRegions { lod, near, far, cards: used as i32 - near - far, fitted: u32::from(fitted) }
+}
+
 /// Extract 6 inward-facing frustum planes from row-major `VP` (`GrassField.Frustum`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn grass_frustum_planes(vp: &EnvMat4, out_planes: &mut [EnvVec4; 6]) {
