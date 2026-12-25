@@ -191,9 +191,7 @@ namespace CX.Alloy.Db
         /// <summary>Does the arrival of material <paramref name="name"/> reach recipe <paramref name="r"/>?</summary>
         internal static bool MaterialFindsForCheck(string name, int r)
         {
-            int at = _idx.MatHead.TryGetValue(name, out int head) ? head : -1;
-            while (at >= 0 && at != r) at = _idx.MatNext[at];
-            return at == r;
+            return Under(name).Contains(r);
         }
 
         /// <summary>Files <paramref name="r"/> as refused under <paramref name="gen"/>, naming <paramref name="tex"/>.</summary>
@@ -201,8 +199,7 @@ namespace CX.Alloy.Db
         {
             int diffuse = r * TexSlots;
             _tex[diffuse] = tex;
-            _refused.At[r] = _refused.List.Count;
-            _refused.List.Add((r, gen));
+            cxrs_recipes_refuse_for_check(_table, r, gen);
         }
     }
 

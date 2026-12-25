@@ -11,7 +11,7 @@ pub mod core;
 pub mod db;
 pub mod db_anim;
 pub mod db_scene;
-pub mod draw_recipe;
+
 pub mod emitter_pool;
 pub mod fluid_hull;
 pub mod fluid_water;
@@ -54,6 +54,7 @@ pub mod pass_sky_view;
 pub mod pass_ssao;
 pub mod pass_ssr;
 pub mod post;
+pub mod recipes;
 pub mod pass_resolve;
 pub mod pass_post_aux;
 pub mod pass_stack;

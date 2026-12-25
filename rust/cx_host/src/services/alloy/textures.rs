@@ -4,10 +4,12 @@
 //! The slots' lock is held for one call at a time, by the game thread or a decode worker, and nothing is asked of C#, the
 //! device or the workers' gate while it is.
 
+use cx_core::alloy::db::recipe_class::Diffuse;
 use cx_core::alloy::db::scene_columns::SceneTable;
 use cx_core::graphics::tex_budget::Period;
-use cx_core::graphics::tex_slots::TexSlots;
-use cx_core::graphics::tex_slots::shared::Shared;
+use cx_core::graphics::tex_slots::shared::{Cell, Shared};
+use cx_core::graphics::tex_slots::{TexSlots, slot_of};
+use cx_core::graphics::tex_table::STATE_LOADING;
 
 use super::scene::scene;
 use crate::platform::sync::LazyGlobal;
@@ -51,6 +53,26 @@ pub fn lent() -> &'static Shared {
 /// The registry's slots, for one call. A decode worker's may not end a slot's list: the inbox is the game thread's to read.
 pub fn slots() -> OsMutexGuard<'static, TexSlots> {
     state().slots.lock()
+}
+
+/// What the registry knows of a diffuse, without its lock; nothing of an id whose texture went.
+pub fn diffuse(id: u32) -> Diffuse {
+    let (c, i) = (lent(), slot_of(id));
+    if !c.names(id) {
+        return Diffuse::default();
+    }
+    Diffuse {
+        coverage: c.coverage[i].get(),
+        blend: c.txi_blend[i].get(),
+        decal: c.txi_decal[i].get() != 0,
+        bumpy: c.bumpy[i].get() != 0,
+        env_map: c.env_map[i].get() != 0,
+    }
+}
+
+/// Is this texture's image still on its way?
+pub fn loading(id: u32) -> bool {
+    lent().names(id) && lent().state[slot_of(id)].get() == STATE_LOADING
 }
 
 /// The texture budget's current period.

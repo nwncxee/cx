@@ -12,6 +12,7 @@
 use alloc::vec::Vec;
 
 use crate::alloy::core::content_pool::{CONTENT_LANES, ContentPool, INITIAL_ROWS, MAX_POOL, MAX_ROWS, span_of};
+use crate::alloy::db::chains::{Chains, bucket};
 use crate::alloy::db::content_rows::{Override, Uniform, fill};
 use crate::alloy::db::scene_db::{content_grow_rows_cap, content_lane_addr, content_short_pressure};
 use crate::formats::mtr::Material;
@@ -74,49 +75,6 @@ pub enum Fill {
     NoRoom { first: bool },
 }
 
-/// Rows found by a key: chains through the rows themselves, so linking one needs no memory.
-#[derive(Default)]
-struct Chains {
-    heads: Vec<i32>,
-    next: Vec<i32>,
-    prev: Vec<i32>,
-}
-
-/// Spreads keys that count up.
-fn bucket(key: u64, buckets: usize) -> usize {
-    (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as usize & (buckets - 1)
-}
-
-impl Chains {
-    fn link(&mut self, b: usize, row: usize) {
-        let head = self.heads[b];
-        (self.prev[row], self.next[row]) = (-1, head);
-        if head >= 0 {
-            self.prev[head as usize] = row as i32;
-        }
-        self.heads[b] = row as i32;
-    }
-
-    fn unlink(&mut self, b: usize, row: usize) {
-        let (p, n) = (self.prev[row], self.next[row]);
-        if p >= 0 {
-            self.next[p as usize] = n;
-        } else {
-            self.heads[b] = n;
-        }
-        if n >= 0 {
-            self.prev[n as usize] = p;
-        }
-        (self.prev[row], self.next[row]) = (-1, -1);
-    }
-
-    /// The rows of bucket `b`, the last linked first.
-    fn walk(&self, b: usize) -> impl Iterator<Item = usize> + '_ {
-        let from = |r: i32| usize::try_from(r).ok();
-        core::iter::successors(from(self.heads[b]), move |&r| from(self.next[r]))
-    }
-}
-
 /// What the object rows are found by.
 #[derive(Clone, Copy)]
 enum By {
@@ -139,7 +97,7 @@ pub struct ContentTable {
     used: i32,
     /// Rows are parked when they go; else no record names them and they go back at once.
     parking: bool,
-    /// Rows waiting for a submit, chained through `next` of [`By::Pair`]: those no submit was asked about, and those of the
+    /// Rows waiting for a submit, listed through the links of [`By::Pair`]: those no submit was asked about, and those of the
     /// last ask.
     parked: i32,
     fresh: i32,
@@ -269,7 +227,7 @@ impl ContentTable {
             By::Object => obj,
             By::Recipe => recipe,
         };
-        bucket(key, self.by[by as usize].heads.len())
+        bucket(key, self.by[by as usize].buckets())
     }
 
     fn link(&mut self, row: usize, on: bool) {
@@ -295,7 +253,7 @@ impl ContentTable {
             && self.spans.reserve_rows(to);
         let buckets = to.next_power_of_two();
         for c in &mut self.by {
-            fits = fits && room(&mut c.next, to) && room(&mut c.prev, to) && room(&mut c.heads, buckets);
+            fits = fits && c.reserve(buckets, to);
         }
         if !fits {
             return false;
@@ -306,10 +264,7 @@ impl ContentTable {
         self.filled.resize(to, 0);
         self.live.resize(to.div_ceil(64), 0);
         for c in &mut self.by {
-            c.next.resize(to, -1);
-            c.prev.resize(to, -1);
-            c.heads.clear();
-            c.heads.resize(buckets, -1);
+            c.resize(buckets, to);
         }
         for row in 0..had {
             if self.owner[row] >= 0 && self.obj[row] != 0 {
@@ -388,7 +343,7 @@ impl ContentTable {
         (self.owner[r], self.obj[r]) = (-1, 0);
         self.used -= 1;
         if self.parking {
-            self.by[By::Pair as usize].next[r] = self.fresh;
+            self.by[By::Pair as usize].swap_next(r, self.fresh);
             self.fresh = r as i32;
             self.parked += 1;
         } else {
@@ -408,7 +363,7 @@ impl ContentTable {
 
     fn give_back_all(&mut self, mut row: i32) {
         while let Ok(r) = usize::try_from(row) {
-            row = core::mem::replace(&mut self.by[By::Pair as usize].next[r], -1);
+            row = self.by[By::Pair as usize].swap_next(r, -1);
             self.parked -= 1;
             self.give_back(r);
         }

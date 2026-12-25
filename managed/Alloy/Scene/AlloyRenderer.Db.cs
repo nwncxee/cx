@@ -610,7 +610,7 @@ public sealed unsafe partial class AlloyRenderer
         _oEntry[i] = -1;
         _oTri[i] = DbTri(part);
         _oNode[i] = IntPtr.Zero;
-        _oItem[i] = -1; _oPrim[i] = (int)DrawRecipe.Prim(recipe);
+        _oItem[i] = -1; _oPrim[i] = 0;
         // Every DB draw comes out of the one mesh arena, so there is no per-VDO VAO to name and no harvest
         // to wait for: the slot's VAO term is the arena's bit and the range is the part's.
         _oVao[i] = 0; _oLodBit[i] = DbArenaVaoBit;
@@ -740,7 +740,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         int qt = (rf & RecipeFlag.RotateTexture) != 0 && (uint)o < SceneDb.MaxObjects
                ? SceneDb.ObjTexRotate[o] & 3 : 0;
-        if (qt == 0) { _oCos[i] = DrawRecipe.Cos(recipe); _oSin[i] = DrawRecipe.Sin(recipe); return; }
+        if (qt == 0) { _oCos[i] = DrawRecipe.Cos; _oSin[i] = DrawRecipe.Sin; return; }
         _oCos[i] = TexRotCos[qt]; _oSin[i] = TexRotSin[qt];
     }
 
