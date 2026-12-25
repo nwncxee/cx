@@ -201,6 +201,9 @@ internal sealed class PrecomputedCurve
 {
     private const float SameTime = 1e-5f;
 
+    /// <summary>The track's times again, beside the curve: a sample then reads nothing of the model's block, which is a miss
+    /// of its own when the track is out of the cache.</summary>
+    internal readonly float[] Times;
     internal readonly Vector3[]? Points;
     internal readonly Vector3[]? M0;
     internal readonly Vector3[]? M1;
@@ -208,15 +211,17 @@ internal sealed class PrecomputedCurve
     internal readonly Quaternion[]? S0;
     internal readonly Quaternion[]? S1;
 
-    private PrecomputedCurve(Vector3[] points, Vector3[] m0, Vector3[] m1)
+    private PrecomputedCurve(float[] times, Vector3[] points, Vector3[] m0, Vector3[] m1)
     {
+        Times = times;
         Points = points;
         M0 = m0;
         M1 = m1;
     }
 
-    private PrecomputedCurve(Quaternion[] keys, Quaternion[] s0, Quaternion[] s1)
+    private PrecomputedCurve(float[] times, Quaternion[] keys, Quaternion[] s0, Quaternion[] s1)
     {
+        Times = times;
         Keys = keys;
         S0 = s0;
         S1 = s1;
@@ -235,15 +240,15 @@ internal sealed class PrecomputedCurve
         if (n < 3) return null;
         PrecomputedCurve? built = track.Columns switch
         {
-            3 when values.Length >= n * 3 => BuildPosition(times, MemoryMarshal.Cast<float, Vector3>(values[..(n * 3)]), n),
-            4 when values.Length >= n * 4 => BuildTurn(times, MemoryMarshal.Cast<float, Quaternion>(values[..(n * 4)]), n),
+            3 when values.Length >= n * 3 => BuildPosition(times.ToArray(), MemoryMarshal.Cast<float, Vector3>(values[..(n * 3)]), n),
+            4 when values.Length >= n * 4 => BuildTurn(times.ToArray(), MemoryMarshal.Cast<float, Quaternion>(values[..(n * 4)]), n),
             _ => null,
         };
         if (built != null) track.Curves = built;
         return built;
     }
 
-    private static PrecomputedCurve BuildPosition(ReadOnlySpan<float> times, ReadOnlySpan<Vector3> src, int n)
+    private static PrecomputedCurve BuildPosition(float[] times, ReadOnlySpan<Vector3> src, int n)
     {
         Vector3[] pts = src.ToArray();
         bool isLoop = pts[0] == pts[n - 1];
@@ -272,10 +277,10 @@ internal sealed class PrecomputedCurve
             }
             else m1[a] = d;
         }
-        return new PrecomputedCurve(pts, m0, m1);
+        return new PrecomputedCurve(times, pts, m0, m1);
     }
 
-    private static PrecomputedCurve BuildTurn(ReadOnlySpan<float> times, ReadOnlySpan<Quaternion> src, int n)
+    private static PrecomputedCurve BuildTurn(float[] times, ReadOnlySpan<Quaternion> src, int n)
     {
         bool isLoop = MathF.Abs(Quaternion.Dot(src[0], src[n - 1])) >= 1f - 1e-6f;
         var keys = new Quaternion[n];
@@ -319,13 +324,14 @@ internal sealed class PrecomputedCurve
             s0[a] = q0 * QuatExp((w0 * h - l) * 0.5f);
             s1[a] = q1 * QuatExp((l - w1 * h) * 0.5f);
         }
-        return new PrecomputedCurve(keys, s0, s1);
+        return new PrecomputedCurve(times, keys, s0, s1);
     }
 
     /// <summary>Evaluate precomputed monotone cubic Hermite position at <paramref name="t"/>; returns false
     /// when <paramref name="t"/> lies at or before key 0 or past the last key (matching <c>eval_position</c>).</summary>
-    internal bool EvalPosition(ReadOnlySpan<float> times, float t, out Vector3 v)
+    internal bool EvalPosition(float t, out Vector3 v)
     {
+        ReadOnlySpan<float> times = Times;
         int n = times.Length;
         if (Points == null || M0 == null || M1 == null || n < 3 || !(t > times[0]) || t > times[n - 1])
         {
@@ -346,8 +352,9 @@ internal sealed class PrecomputedCurve
 
     /// <summary>Evaluate precomputed SQUAD orientation at <paramref name="t"/>; returns false when
     /// <paramref name="t"/> lies at or before key 0 or past the last key (matching <c>eval_turn</c>).</summary>
-    internal bool EvalQuat(ReadOnlySpan<float> times, float t, out Quaternion q)
+    internal bool EvalQuat(float t, out Quaternion q)
     {
+        ReadOnlySpan<float> times = Times;
         int n = times.Length;
         if (Keys == null || S0 == null || S1 == null || n < 3 || !(t > times[0]) || t > times[n - 1])
         {

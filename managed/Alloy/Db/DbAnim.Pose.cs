@@ -550,9 +550,9 @@ public static unsafe partial class DbAnim
             PrecomputedCurve? curve = PrecomputedCurve.For(c);
             if (curve != null)
             {
+                if (curve.EvalPosition(t, out Vector3 cv)) return cv;
                 if (!(t > times[0])) return curve.Points![0];
                 if (t > times[n - 1]) return curve.Points![n - 1];
-                if (curve.EvalPosition(times, t, out Vector3 cv)) return cv;
             }
         }
         Key(times, t, out int idx, out float a);
@@ -587,9 +587,9 @@ public static unsafe partial class DbAnim
             PrecomputedCurve? curve = PrecomputedCurve.For(c);
             if (curve != null)
             {
+                if (curve.EvalQuat(t, out Quaternion cq)) return cq;
                 if (!(t > times[0])) return Q4(values, 0);
                 if (t > times[n - 1]) return MemoryMarshal.Cast<float, Quaternion>(values[..(n * 4)])[n - 1];
-                if (curve.EvalQuat(times, t, out Quaternion cq)) return cq;
             }
         }
         Key(times, t, out int idx, out float a);
