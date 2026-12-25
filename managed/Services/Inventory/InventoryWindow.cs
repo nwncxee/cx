@@ -24,7 +24,7 @@ internal readonly record struct InvAction(InvActKind Kind, uint Oid = 0, uint Ma
 internal readonly record struct InvIcon(uint Oid, float X, float Y, float W, float H, float Alpha, int CellsW, int CellsH, int Clip);
 
 /// <summary>What a point in the window is. The <c>Loot*</c> kinds are the loot pane's.</summary>
-internal enum InvHitKind { None, Title, Close, Search, Tab, Scroll, Cell, Slot, Gold, Chrome, Loot, LootTitle, LootClose, LootTakeAll, LootCell, LootScroll, Refresh }
+internal enum InvHitKind { None, Title, Close, Search, SearchClear, Tab, Scroll, Cell, Slot, Gold, Chrome, Loot, LootTitle, LootClose, LootTakeAll, LootCell, LootScroll, Refresh }
 
 internal readonly record struct InvHit(InvHitKind Kind, int Index = -1, int X = -1, int Y = -1);
 
@@ -368,7 +368,7 @@ internal sealed partial class InventoryWindow
         if (!Open || px < X || py < Y || px >= X + W || py >= Y + H) return default;
         if (In(_close, px, py)) return new(InvHitKind.Close);
         if (In(_refresh, px, py)) return new(InvHitKind.Refresh);
-        if (SearchOn && In(_search, px, py)) return new(InvHitKind.Search);
+        if (SearchOn && In(_search, px, py)) return new(OnSearchClear(px, py) ? InvHitKind.SearchClear : InvHitKind.Search);
         if (In(_title, px, py)) return new(InvHitKind.Title);
         if (In(_goldButton, px, py)) return new(InvHitKind.Gold);
         for (int i = 0; i < _slots.Length; i++) if (In(_slots[i], px, py)) return new(InvHitKind.Slot, i);
@@ -465,6 +465,7 @@ internal sealed partial class InventoryWindow
         }
         else _lootEpoch = -1;
         TakeAllTick(now);
+        SearchPagesTick();
         LootTick(dt);
         TabDwellTick(now);
         if (!Scrolled) return;
@@ -569,7 +570,7 @@ internal sealed partial class InventoryWindow
         if (!Contains(px, py)) { if (SearchFocused) SearchFocused = false; return false; }
         _tip.Cut();
         InvHit h = HitTest(px, py);
-        if (h.Kind != InvHitKind.Search) SearchFocused = false;
+        if (h.Kind is not (InvHitKind.Search or InvHitKind.SearchClear)) SearchFocused = false;
         if (h.Kind != InvHitKind.LootTakeAll) _takeFrom = InventoryModel.Invalid;
         uint oid = ItemUnder(h);
 
@@ -618,6 +619,7 @@ internal sealed partial class InventoryWindow
             case InvHitKind.LootTakeAll: StartTakeAll(); return true;
             case InvHitKind.Refresh: PressRefresh(); return true;
             case InvHitKind.Search: SearchFocused = true; return true;
+            case InvHitKind.SearchClear: PressSearchClear(); return true;
             case InvHitKind.Tab: if (h.Index != Page) UiSound.PlaySelect(); SetPage(h.Index); return true;
             case InvHitKind.Scroll:
                 if (ArrowAt(py, Sy(_scroll.Y0), Sy(_scroll.Y1)) is int step and not 0)
@@ -626,7 +628,7 @@ internal sealed partial class InventoryWindow
                 return true;
             case InvHitKind.LootScroll:
                 if (ArrowAt(py, Ly(LootGridY), Ly(LootGridY + LootViewRows * Cell)) is int lstep and not 0)
-                    _lootTarget = Math.Clamp(_lootTarget + lstep, 0f, LootMaxTop);
+                    LootNudge(lstep);
                 else { _lootScrolling = true; LootScrollTo(py); }
                 return true;
             case InvHitKind.Gold: if (!ReadOnly) { UiSound.PlayButton(); Act?.Invoke(new InvAction(InvActKind.Gold)); } return true;
@@ -721,7 +723,7 @@ internal sealed partial class InventoryWindow
         if (!Open || !Contains(_mx, _my)) return false;
         InvHit h = HitTest(_mx, _my);
         if (h.Kind is InvHitKind.LootCell or InvHitKind.LootScroll && dy != 0)
-            _lootTarget = Math.Clamp(_lootTarget + (dy > 0 ? -WheelRows : WheelRows), 0f, LootMaxTop);
+            LootNudge(dy > 0 ? -WheelRows : WheelRows);
         else if (h.Kind is InvHitKind.Cell or InvHitKind.Tab or InvHitKind.Scroll && dy != 0)
         {
             if (!Scrolled) SetPage(Page + (dy > 0 ? -1 : 1));
@@ -730,8 +732,8 @@ internal sealed partial class InventoryWindow
         return true;
     }
 
-    /// <summary>Keys: typing into a focused search box; Ctrl+F focuses it; Esc closes (or leaves the box / a drag /
-    /// the open container, as its X does);
+    /// <summary>Keys: typing into a focused search box; Ctrl+F focuses it; Esc closes (or clears and leaves the box,
+    /// or ends a drag, or closes the open container, as its X does);
     /// PageUp/PageDown turn a page. <paramref name="mods"/> is the SDL modifier state. Returns consumed.</summary>
     public bool Key(uint key, int mods = 0)
     {
@@ -740,7 +742,7 @@ internal sealed partial class InventoryWindow
         if (key == KeyEscape)
         {
             if (CancelGrab()) return true;
-            if (SearchFocused) { SearchFocused = false; return true; }
+            if (SearchFocused) { Search = ""; SearchFocused = false; return true; }
             if (LootShown && InventoryKnobs.EscClosesContainerFirst.V) { Act?.Invoke(new InvAction(InvActKind.CloseLoot, Other: Loot.Oid)); return true; }
             Act?.Invoke(new InvAction(InvActKind.Close));
             return true;
@@ -1187,12 +1189,13 @@ internal sealed partial class InventoryWindow
 
     // ---- search ----
 
-    /// <summary>Recompute which items the search dims -- the loot's too -- when the text or an item set moved. Cold (names
-    /// are an engine call); the draw only asks the set.</summary>
+    /// <summary>Recompute which items the search dims -- the loot's too -- when the text or an item set moved, and bring the
+    /// loot's first match into view. Cold (names are an engine call); the draw only asks the set.</summary>
     public void RefreshSearch()
     {
         if (_dimEpoch == Model.Epoch && _dimLootEpoch == Loot.Epoch && _dimFor == Search) return;
-        _dimEpoch = Model.Epoch; _dimLootEpoch = Loot.Epoch; _dimFor = Search;
+        if (_dimFor != Search || _searchedOpening != Loot.OpenedAt) _lootSeek = Search.Length > 0;
+        _dimEpoch = Model.Epoch; _dimLootEpoch = Loot.Epoch; _dimFor = Search; _searchedOpening = Loot.OpenedAt;
         _dim.Clear();
         if (Search.Length == 0 || NameOf == null) return;
         for (int i = 0; i < Model.Count; i++)
@@ -1201,6 +1204,7 @@ internal sealed partial class InventoryWindow
             if (Model.Equipped[i].Oid != InventoryModel.Invalid && !Matches(Model.Equipped[i].Oid)) _dim.Add(Model.Equipped[i].Oid);
         for (int i = 0; i < Loot.Count; i++)
             if (!Matches(Loot.Items[i].Oid)) _dim.Add(Loot.Items[i].Oid);
+        SeekLootMatch();
     }
 
     private bool Matches(uint oid) => PlainName(oid).Contains(Search, StringComparison.OrdinalIgnoreCase);

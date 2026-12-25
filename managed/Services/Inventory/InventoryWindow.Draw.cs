@@ -160,11 +160,17 @@ internal sealed partial class InventoryWindow
                 Bevel(under, sx0, sy0, sx1, sy1, raised: false);
             }
             float base_ = sy0 + (sy1 - sy0 - slh) / 2f + small.Ascent;
-            float end = Search.Length > 0 ? UiText.DrawTyped(under, small, Search, 0, sx0 + 4f * s, base_, Tx, sx1 - 4f * s)
-                                          : UiText.Draw(under, small, _search.Label, sx0 + 4f * s, base_, Tx3, sx1 - 4f * s);
+            float tx0 = sx0 + 4f * s, end;
+            if (Search.Length > 0)
+            {
+                float clear = Sx(SearchClearX0), fit = clear - 2f * s;
+                end = UiText.DrawTyped(under, small, Search, UiText.TailFrom(small, Search, fit - tx0), tx0, base_, Tx, fit);
+                UiText.Draw(under, small, "×", (clear + sx1 - UiText.Measure(small, "×")) / 2f, base_, OnSearchClear(_mx, _my) ? Hi : Tx2, sx1);
+            }
+            else end = UiText.Draw(under, small, _search.Label, tx0, base_, Tx3, sx1 - 4f * s);
             if (SearchFocused)
             {
-                float cx = Search.Length > 0 ? end + 1f : sx0 + 4f * s;
+                float cx = Search.Length > 0 ? end + 1f : tx0;
                 Fill(under, cx, sy0 + 3f * s, cx + Math.Max(1f, s), sy1 - 3f * s, Hi);
             }
         }
