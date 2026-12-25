@@ -24,19 +24,20 @@ internal static class ExamineSelfCheck
             "a token colours its own text and nothing after it");
         check.Expect(doc.Text(red, red + 3) == "red" && doc.Text(5, 2) == "" && doc.Text(-4, 4) == "Long", "a range copies its runes, clamped");
 
-        // Beside a 40 x 60 picture, with an 8 px gap: the text starts at 52 and the table has the whole 400.
-        doc.Layout(atlas, atlas, 400f, 40f, 60f, 1f);
+        // Around a 40 x 40 picture, with an 8 px gap: lines that start above 44 are at 52, those under it have the whole 400.
+        doc.Layout(atlas, atlas, 400f, 40f, 40f, 1f);
         bool inside = true, beside = true;
         foreach (ExamineDoc.Line l in doc.Lines)
         {
             inside &= l.X + (l.End - l.Start) * 10f <= 400f;
-            if (l.Row <= 1) beside &= l.X == 52f;
+            if (l.Row <= 1) beside &= l.X == (l.Y < 44f ? 52f : 0f);
         }
-        check.Expect(inside && beside, "the name and the text stand beside the picture, and every line ends inside the width");
+        check.Expect(inside && beside && doc.Lines[1].Row == 1 && doc.Lines[2] is { Row: 1, X: 0f, Y: 44f },
+            "the name and the first paragraph wrap around the picture, and every line ends inside the width");
         ExamineDoc.Line fire = LineOf(doc, "Damage Bonus:"), attack = LineOf(doc, "Attack Bonus:"), one = LineOf(doc, "+1");
         check.Expect(fire.X == 8f && attack.X == 8f && one.X == LineOf(doc, "Fire 1d6").X && one.Y == attack.Y && one.X == 8f + 130f + 12f,
             "a table has the names in one column and the values in the next");
-        check.Expect(doc.Cards.Count == 2 && doc.Cards[0].Y >= 60f && doc.Cards[1].H == 2 * 26f && doc.ContentH == doc.Cards[1].Y + doc.Cards[1].H,
+        check.Expect(doc.Cards.Count == 2 && doc.Cards[0].Y >= 64f && doc.Cards[1].H == 2 * 26f && doc.ContentH == doc.Cards[1].Y + doc.Cards[1].H,
             "statistics and properties are a table each, under the picture");
         var edges = new List<float>();
         check.Expect(doc.IndexAt(atlas, atlas, 0f, -1f, edges) == 0 && doc.IndexAt(atlas, atlas, 999f, 9999f, edges) == doc.Runes.Count,

@@ -58,7 +58,7 @@ public sealed unsafe class ExamineService : IExtenderService
 
     private static ExamineWindow Create(int index)
     {
-        var ex = new ExamineWindow(index, static () => Visible) { Placed = Save, Fitted = static w => SizedOf(w).Set(false) };
+        var ex = new ExamineWindow(index, static () => Visible) { Placed = Save };
         Window w = ex.Win;
         w.OnPanelDisabled = () => { lock (_s.Gate) CloseLocked(ex); };
         w.OnEscape = () =>
@@ -112,8 +112,12 @@ public sealed unsafe class ExamineService : IExtenderService
     }
 
     private static bool Fit(ExamineWindow w)
-        => ExamineFaces.Now(out GlyphAtlas body, out GlyphAtlas name)
-           && w.Fit(body, name, _s.Pivot ?? (TextRig.ViewportW * 0.5f, TextRig.ViewportH * 0.5f));
+    {
+        if (!ExamineFaces.Now(out GlyphAtlas body, out GlyphAtlas name, out float scale)) return false;
+        float vw = TextRig.ViewportW, vh = TextRig.ViewportH;
+        w.Fit(body, name, scale, _s.Pivot ?? (vw * 0.5f, vh * 0.5f), vw, vh);
+        return true;
+    }
 
     // ---- from the host ----
 
@@ -257,7 +261,6 @@ public sealed unsafe class ExamineService : IExtenderService
 
     private static bool IsItem(ExamineWindow w) => w.Index < RustHost.ExamineItemWindows;
     private static WindowPlacement PlacementOf(ExamineWindow w) => IsItem(w) ? ExamineKnobs.Items[w.Index] : ExamineKnobs.Other;
-    private static Knob<bool> SizedOf(ExamineWindow w) => IsItem(w) ? ExamineKnobs.ItemSized[w.Index] : ExamineKnobs.OtherSized;
 
     /// <summary>Where a window opens: where the player last left it, else the first item left of the middle and the
     /// second beside it, everything else in the middle, each further window a title bar down and right.</summary>
@@ -267,16 +270,7 @@ public sealed unsafe class ExamineService : IExtenderService
         if (vw <= 0 || vh <= 0 || !Fit(w)) return;
         WindowPlacement p = PlacementOf(w);
         Window r = w.Win;
-        w.Sized = SizedOf(w).V;
-        r.W = MathF.Min(w.DefaultW, vw);
-        if (w.Sized)
-        {
-            (float minW, float minH) = w.MinSize();
-            p.ResolveSize(vw, vh, minW, minH, 16f, out float sw, out float sh);
-            r.W = sw; r.H = sh;
-        }
-        w.Relayout(vh, TextRig.AtlasEpoch);
-        float dx = MathF.Round((vw - r.W) * 0.5f), dy = MathF.Round((vh - r.H) * 0.3f), step = 0f;
+        float dx = MathF.Round((vw - r.W) * 0.5f), dy = MathF.Round((vh - r.H) * 0.5f), step = 0f;
         if (IsItem(w))
         {
             const float gap = 6f;
@@ -297,14 +291,8 @@ public sealed unsafe class ExamineService : IExtenderService
         r.Y = Window.ClampAxis(y + step, r.H, vh);
     }
 
-    private static void Save(ExamineWindow w, bool resized)
-    {
-        WindowPlacement p = PlacementOf(w);
-        Window r = w.Win;
-        if (!resized) { p.SavePosition(r.X, r.Y, r.W, r.H, TextRig.ViewportW, TextRig.ViewportH); return; }
-        SizedOf(w).Set(true);
-        p.SaveBounds(r.X, r.Y, r.W, r.H, TextRig.ViewportW, TextRig.ViewportH);
-    }
+    private static void Save(ExamineWindow w)
+        => PlacementOf(w).SavePosition(w.Win.X, w.Win.Y, w.Win.W, w.Win.H, TextRig.ViewportW, TextRig.ViewportH);
 
     internal static void ResetPositions()
     {
@@ -312,8 +300,6 @@ public sealed unsafe class ExamineService : IExtenderService
         {
             foreach (WindowPlacement p in ExamineKnobs.Items) p.Reset();
             ExamineKnobs.Other.Reset();
-            foreach (Knob<bool> k in ExamineKnobs.ItemSized) k.Set(false);
-            ExamineKnobs.OtherSized.Set(false);
             foreach (ExamineWindow w in _s.Wins)
                 if (w is { Open: true }) Place(w);
         }
@@ -336,14 +322,12 @@ public sealed unsafe class ExamineService : IExtenderService
             }
             w.Win.Layer = ExamineKnobs.AboveNui.V ? UiLayer.AboveNui : UiLayer.BelowNui;
             if (RustHost.UiMouseState(out int mx, out int my)) w.NotePointer(mx, my);
-            w.Relayout(vh, TextRig.AtlasEpoch);
             if (!w.Frame.Active)
             {
-                w.Win.W = MathF.Min(w.Win.W, vw);
                 w.Win.X = Window.ClampAxis(w.Win.X, w.Win.W, vw);
                 w.Win.Y = Window.ClampAxis(w.Win.Y, w.Win.H, vh);
-                w.Relayout(vh, TextRig.AtlasEpoch);
             }
+            w.Relayout(TextRig.AtlasEpoch);
             w.Draw(_s.Skin, _s.Log, Stopwatch.GetTimestamp(), vw, vh);
         }
     }

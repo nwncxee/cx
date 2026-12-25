@@ -45,6 +45,6 @@ With CX's examine windows off, the game's own examine, spell and feat panels tak
 
 **Window scale** under **`/settings` → Interface → Examine** (`examine.size`, 0.75 to 3) makes the windows and everything in them larger or smaller. **Ctrl+mouse wheel** over a window does the same. The text size, typeface and outline are set on the same page.
 
-The windows snap, follow the look you chose, and remember their place like every other CX window. A window is as tall as its text until you resize it. Double-click its title bar to fit it to the text again. **Reset positions** under **Interface → Examine** puts them all back.
+At a scale of 1 a window has the size of the game's own examine panel, and longer text scrolls. The windows snap, follow the look you chose, and remember their place like every other CX window. **Reset positions** under **Interface → Examine** puts them all back.
 
 To use the game's own panels, turn off **CX examine windows** (`examine.enabled`).

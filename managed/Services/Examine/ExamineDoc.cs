@@ -172,7 +172,7 @@ internal sealed class ExamineDoc
     // ---- layout ----
 
     /// <summary>Lay the text out <paramref name="width"/> wide. The name, in <paramref name="title"/>, and the text after it
-    /// stand beside the picture for as long as it lasts; a table takes the whole width, names in one column and values in
+    /// flow around the picture: beside it for as long as it lasts, and over the whole width under it. A table takes the whole width, names in one column and values in
     /// the next. Content coordinates: y is 0 at the top.</summary>
     internal void Layout(GlyphAtlas body, GlyphAtlas title, float width, float picW, float picH, float unit)
     {
@@ -180,7 +180,8 @@ internal sealed class ExamineDoc
         Cards.Clear();
         float lh = body.LineHeight, gap = 8f * unit;
         float side = picW > 0f ? picW + 1.5f * gap : 0f, y = 0f;
-        Wrap(title, 0, Rows[0].Start, Rows[0].End, side, width - side, ref y);
+        float under = picW > 0f ? picH + MathF.Round(gap * 0.5f) : 0f;
+        Flow(title, 0, side, under, width, ref y);
         Rows[0].H = y;
         float nameEnd = y;
         bool beside = picW > 0f;
@@ -193,13 +194,13 @@ internal sealed class ExamineDoc
             if (r.Shape == RustHost.ExamineShapeBlank)
             {
                 // A space between two paragraphs; beside a table the table's own margin is the space.
-                Lines.Add(new Line(r.Start, r.Start, beside ? side : 0f, y, i));
+                Lines.Add(new Line(r.Start, r.Start, y < under ? side : 0f, y, i));
                 if (Beyond(i, -1) == RustHost.ExamineShapeText && Beyond(i, 1) == RustHost.ExamineShapeText) y += r.H = MathF.Round(lh * 0.6f);
                 i++;
                 continue;
             }
             bool text = r.Shape == RustHost.ExamineShapeText;
-            if (beside && (!text || y > picH - lh))
+            if (beside && !text)
             {
                 beside = false;
                 Centre(nameEnd, y, picH);
@@ -210,7 +211,7 @@ internal sealed class ExamineDoc
                 if (y == nameEnd) y += MathF.Round(gap * 0.5f);
                 else if (Beyond(i, -1) == RustHost.ExamineShapeEntry) y += gap;
                 r.Y = y;
-                Wrap(body, i, r.Start, r.End, beside ? side : 0f, width - (beside ? side : 0f), ref y);
+                Flow(body, i, side, under, width, ref y);
                 r.H = y - r.Y;
                 i++;
             }
@@ -280,6 +281,23 @@ internal sealed class ExamineDoc
         float w = 0f;
         for (int k = from; k < to; k++) w += atlas.AdvanceOf(Runes[k]);
         return w;
+    }
+
+    /// <summary>Wrap a whole row, its lines that start above <paramref name="under"/> indented by <paramref name="side"/>.</summary>
+    private void Flow(GlyphAtlas atlas, int row, float side, float under, float width, ref float y)
+    {
+        int from = Rows[row].Start, to = Rows[row].End;
+        if (y < under)
+        {
+            foreach (TextWrapper.LineSpan s in TextWrapper.WrapRunes(Runes.GetRange(from, to - from), MathF.Max(width - side, atlas.LineHeight), atlas.AdvanceOfCached))
+            {
+                if (y >= under) { Wrap(atlas, row, from + s.Start, to, 0f, width, ref y); return; }
+                Lines.Add(new Line(from + s.Start, from + s.End, side, y, row));
+                y += atlas.LineHeight;
+            }
+            if (to > from) return;
+        }
+        Wrap(atlas, row, from, to, y < under ? side : 0f, y < under ? width - side : width, ref y);
     }
 
     private void Wrap(GlyphAtlas atlas, int row, int from, int to, float x, float room, ref float y)

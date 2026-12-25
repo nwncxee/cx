@@ -12,7 +12,9 @@ namespace CX.Services.Examine;
 internal sealed class ExamineWindow
 {
     private const uint KeyA = 'a', KeyC = 'c';
-    private const float OpenFadeSec = 0.14f, MaxShareOfScreen = 0.8f;
+    private const float OpenFadeSec = 0.14f;
+    /// <summary>The game's own examine panel at a UI scale of 1: one size, whatever it shows.</summary>
+    private const float StockW = 428f, StockH = 446f;
 
     private enum Hot { None, Pin, Close, Identify }
 
@@ -22,13 +24,11 @@ internal sealed class ExamineWindow
     internal readonly SelectableText Sel = new();
     internal ExamineDoc? Doc;
     internal ulong Subject, Stamp;
-    internal bool Pinned, Sized, ServerOpened;
+    internal bool Pinned, ServerOpened;
     /// <summary>The name of the item this one is compared with, or empty.</summary>
     internal string Against = "";
-    /// <summary>A move (false) or a resize (true) ended.</summary>
-    internal Action<ExamineWindow, bool>? Placed;
-    /// <summary>The player asked for the window to be as tall as its text again.</summary>
-    internal Action<ExamineWindow>? Fitted;
+    /// <summary>The player moved the window.</summary>
+    internal Action<ExamineWindow>? Placed;
 
     private readonly ScrollColumn _scroll = new();
     private readonly WindowOpenFade _fade = new();
@@ -37,12 +37,12 @@ internal sealed class ExamineWindow
     private readonly VertexBatch _batch = new(0f, 0f), _over = new(0f, 0f);
     private GlyphAtlas? _atlas, _nameFace;
     private ExamineDoc? _laid;
-    private (float W, float H, int Epoch, bool Marked, float Lh, float NameLh) _key;
+    private (float W, float H, float Bar, int Epoch, bool Marked, float Lh, float NameLh) _key;
     /// <summary>How wide the text is laid out: the window without its margins, less the scrollbar when there is one.</summary>
     private float _room;
     private string _title = "", _portrait = "";
-    // The picture, and the slot around it.
-    private float _u = 1f, _picW, _picH, _slotW, _slotH, _mouseX, _mouseY;
+    // The scale of the window, the unit its text sets, the picture and the slot around it.
+    private float _scale = 1f, _u = 1f, _picW, _picH, _slotW, _slotH, _mouseX, _mouseY;
     private int _cellsW, _cellsH, _wordFrom, _wordTo;
     private bool _selecting, _byWord;
     private Hot _hot, _pressed;
@@ -67,20 +67,11 @@ internal sealed class ExamineWindow
         };
         Frame = new WindowFrame(Win)
         {
-            ResizeEdges = RustHost.FrameEdgeLeft | RustHost.FrameEdgeTop | RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom,
-            GripCorners = RustHost.FrameGripBottomRight | RustHost.FrameGripBottomLeft | RustHost.FrameGripTopRight | RustHost.FrameGripTopLeft,
-            EdgePx = 5f,
-            GripPx = 12f,
+            ResizeEdges = 0,
             ZoneScale = () => _u,
             TitlePx = 26f,
-            MinSize = MinSize,
-            ResizeSnap = FrameResizeSnap.Grid,
             CursorVeto = (x, y) => HotAt(x, y) != Hot.None,
-            OnPlaced = resized =>
-            {
-                if (resized) Sized = true;
-                Placed?.Invoke(this, resized);
-            },
+            OnPlaced = _ => Placed?.Invoke(this),
         };
         Frame.RegisterSnapTarget(WindowSnap.Order.Examine + index, () => Open && visible());
     }
@@ -161,36 +152,36 @@ internal sealed class ExamineWindow
     private float TitleH => MathF.Round(Lh + 8f * _u);
     private float FootH => Doc is { CanIdentify: true } ? MathF.Round(Lh + 14f * _u) : 0f;
     private float Pad => 10f * _u;
-    internal (float W, float H) MinSize() => (MathF.Round(260f * _u), MathF.Round(TitleH + FootH + 90f * _u));
-    internal float DefaultW => MathF.Round(400f * _u);
 
-    /// <summary>Take the faces the text draws in; every size in the window follows the body's. An open window grows or
-    /// shrinks with them about <paramref name="pivot"/>, so windows side by side stay side by side.</summary>
-    internal bool Fit(GlyphAtlas body, GlyphAtlas name, (float X, float Y) pivot)
+    /// <summary>Take the faces the text draws in, and the stock panel's size at the scale they were made for. An open window
+    /// grows or shrinks about <paramref name="pivot"/>, so windows side by side stay side by side.</summary>
+    internal void Fit(GlyphAtlas body, GlyphAtlas name, float scale, (float X, float Y) pivot, float viewW, float viewH)
     {
-        float was = _atlas == null ? 0f : _u;
         _atlas = body;
         _nameFace = name;
         _u = MathF.Max(0.5f, body.LineHeight / 18f);
         Frame.TitlePx = TitleH / _u;
-        if (was <= 0f || was == _u || !Open || Frame.Active) return true;
-        float k = _u / was;
-        Win.X = MathF.Round(pivot.X + (Win.X - pivot.X) * k);
-        Win.Y = MathF.Round(pivot.Y + (Win.Y - pivot.Y) * k);
-        Win.W = MathF.Round(Win.W * k);
-        Win.H = MathF.Round(Win.H * k);
-        if (Sized) Placed?.Invoke(this, true);
-        return true;
+        if (Frame.Active) return;
+        float w = MathF.Round(MathF.Min(StockW * scale, viewW)), h = MathF.Round(MathF.Min(StockH * scale, viewH));
+        if (w == Win.W && h == Win.H) return;
+        if (Open && Win.W > 0f)
+        {
+            float k = scale / _scale;
+            Win.X = MathF.Round(pivot.X + (Win.X - pivot.X) * k);
+            Win.Y = MathF.Round(pivot.Y + (Win.Y - pivot.Y) * k);
+        }
+        _scale = scale;
+        Win.W = w;
+        Win.H = h;
     }
 
-    /// <summary>Lay the text out for the window's width, and the window for its text unless the player sized it.</summary>
-    internal void Relayout(float viewH, int epoch)
+    /// <summary>Lay the text out for the window.</summary>
+    internal void Relayout(int epoch)
     {
         if (Doc is not { } doc || _atlas is not { } atlas || _nameFace is not { } name) return;
         _scroll.Scale = _u;
-        float most = MathF.Max(MinSize().H, viewH * MaxShareOfScreen), chrome = TitleH + FootH + 2f * Pad;
-        float view = (Sized || Frame.Active ? Win.H : most) - chrome;
-        var key = (Win.W, view, epoch, doc.Marked, atlas.LineHeight, name.LineHeight);
+        float view = Win.H - TitleH - FootH - 2f * Pad;
+        var key = (Win.W, view, _scroll.Width, epoch, doc.Marked, atlas.LineHeight, name.LineHeight);
         if (!ReferenceEquals(_laid, doc) || key != _key)
         {
             float lh = atlas.LineHeight, rim = MathF.Round(2f * _u);
@@ -220,8 +211,6 @@ internal sealed class ExamineWindow
             _laid = doc;
             _key = key;
         }
-        if (!Sized && !Frame.Active)
-            Win.H = MathF.Ceiling(Math.Clamp(chrome + doc.ContentH + 1f, MinSize().H, most));
         _scroll.ContentH = doc.ContentH;
         _scroll.SetRect(Win.X + Pad, BodyTop, Win.W - Pad - 3f * _u, MathF.Max(0f, Win.Y + Win.H - FootH - Pad - BodyTop));
     }
@@ -274,12 +263,6 @@ internal sealed class ExamineWindow
         _tip.Cut();
         if (button != 1) return true;
         if ((_pressed = HotAt(x, y)) != Hot.None) return true;
-        if (clicks == 2 && y < Win.Y + TitleH && Frame.EdgesAt(x, y) == 0)
-        {
-            Sized = false;
-            Fitted?.Invoke(this);
-            return true;
-        }
         if (Frame.Press(x, y)) return true;
         if (_scroll.OverBar(x, y) && _scroll.MouseDown(x, y)) return true;
         if (!OverText(x, y)) { Sel.Clear(); return true; }
@@ -426,7 +409,6 @@ internal sealed class ExamineWindow
         EmitText(b, atlas, nameFace, doc);
         b.ClearClip();
         if (_scroll.Overflows) _scroll.Draw(b, C(PanelChrome.Grip, 0.9f), skin, _scroll.OverBar(_mouseX, _mouseY));
-        UiChrome.ResizeGrip(b, x1, y1, Frame.EdgesAt(_mouseX, _mouseY) != 0);
         SyncRegions();
     }
 
