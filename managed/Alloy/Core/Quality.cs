@@ -4,7 +4,8 @@ namespace CX.Alloy;
 
 /// <summary>
 /// The graphics quality presets (ADR 0030): one preset, a dropdown per area laddered on it, and every real knob
-/// of an area laddered on that area (<see cref="Knob{T}.Ladder"/>). A ladder member's default IS its rung, so
+/// of an area laddered on that area (<see cref="Knob{T}.Ladder"/>). <c>post.scale</c> belongs to no area, so it
+/// ladders on the preset itself. A ladder member's default IS its rung, so
 /// <c>cx.cfg</c> keeps only what the player changed from the preset, and a later release's retune reaches every
 /// knob nobody touched. High is the shipped defaults.
 /// </summary>
@@ -23,7 +24,7 @@ internal static class Quality
             alloyOnly: true);
         G.PanelStatus = Status;
         Preset = G.Dropdown("preset", "Graphics preset", Levels, "high", LevelNames,
-            help: "Sets all quality areas at once. Low favors older GPUs; "
+            help: "Sets all quality areas and the render scale at once. Low favors older GPUs; "
                 + "Ultra maximizes shadows and reflections. Some changes need a restart.");
         G.Section("Areas");
         Shadows = Area("shadows", "Shadows", "Shadow sharpness, draw distance, softness, and how many lights cast shadows.");
@@ -62,7 +63,11 @@ internal static class Quality
         check.Expect(Preset.ChoiceCount == Levels.Length && !Preset.TryParse("classic", out _) && Preset.Default == "high",
           "quality.preset offers Low/Medium/High/Ultra (no Classic) and defaults to High");
         var areas = new[] { Shadows, Lighting, Reflections, Ao, Detail, Grass, Weather, Effects };
-        check.Expect(Preset.Members?.Count == areas.Length, "quality.preset ladders only the eight area dropdowns");
+        check.Expect(Preset.Members?.Count == areas.Length + 1 && Preset.Members.Contains(Post.Scale),
+          "quality.preset ladders only the eight area dropdowns and post.scale");
+        check.Expect(Post.Scale.RungValue(0) == 0.65f && Post.Scale.RungValue(1) == 0.75f
+          && Post.Scale.RungValue(2) == 0.9f && Post.Scale.RungValue(3) == 0.9f,
+          "post.scale: 0.65 at Low, 0.75 at Medium, the shipped 0.9 at High and Ultra");
         foreach (Knob<string> area in areas)
         {
             bool aligned = true;

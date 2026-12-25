@@ -31,7 +31,8 @@ internal static class Post
                         changed: OnAa)
              .AllowServer();
         Scale = G.Slider("scale", "Render scale", 0.25f, 2f, 0.05f, 0.9f,
-                         help: "3D resolution relative to your screen. Below 1 boosts frame rate using FSR 3.1 upscaling; above 1 sharpens the image. Menus stay full resolution.").AllowServer();
+                         help: "3D resolution relative to your screen. Below 1 boosts frame rate using FSR 3.1 upscaling; above 1 sharpens the image. Menus stay full resolution.")
+                 .Ladder(Quality.Preset, 0.65f, 0.75f, 0.9f, 0.9f).AllowServer();
         Scale.ShowIf = static () => Aa.V == AaFsr;
         Smaa = G.Dropdown("smaa", "SMAA quality", new[] { 1, 2, 3 }, 2, new[] { "medium", "high", "ultra" },
                           help: "How carefully SMAA smooths jagged edges. Higher looks cleaner on long edges at a small GPU cost.").AllowServer();
