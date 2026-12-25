@@ -593,7 +593,9 @@ donemodel cx_body
 
             // ...and the read lands: normalandspecmapped
             MdlParser.MaterialHint = _ => 2;
+            long blocks = RustHost.MdlBlocksLive;
             MdlParser.Tangents(md, node);
+            expect(RustHost.MdlBlocksLive <= blocks, "a late tangent pass left a block of memory for the workers to give back");
             expect(md.Tangents.Length == 6 && md.Positions.Length == 6,
                    $"the late pass produced {md.Positions.Length} vertices / {md.Tangents.Length} tangents, expected 6");
             if (md.Tangents.Length != 6) return;

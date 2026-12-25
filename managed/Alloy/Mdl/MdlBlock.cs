@@ -87,6 +87,17 @@ internal ref struct MdlBlock
         return all;
     }
 
+    /// <summary>The same as an array, which does not hold the block.</summary>
+    private T[] Copy<T>(int each = 1) where T : unmanaged
+    {
+        int n = checked(Count() * each);
+        if (n == 0) return [];
+        _at = checked(_at + Align - 1) & -Align;
+        var all = new T[n];
+        Take(n * Unsafe.SizeOf<T>()).CopyTo(MemoryMarshal.AsBytes(all.AsSpan()));
+        return all;
+    }
+
     /// <inheritdoc cref="Here{T}(int)"/>
     private Kept<T> Many<T>(int each = 1) where T : unmanaged
     {
@@ -230,10 +241,11 @@ internal ref struct MdlBlock
     }
 
     /// <summary>A late tangent pass: the tangents, the vertex each new one copies, and the pairs of a place in the index list
-    /// and the vertex it names now.</summary>
+    /// and the vertex it names now. All of it is C#'s: the pass runs on the game thread, and a large block made there makes that
+    /// thread wait for the allocator while a model worker gives it back.</summary>
     internal (Kept<Vector4> Tangents, int[] Copies, int[] Moved) Tangents()
     {
         Take(Head);
-        return (Many<Vector4>(), Here<int>().ToArray(), Here<int>(2).ToArray());
+        return (Copy<Vector4>(), Copy<int>(), Copy<int>(2));
     }
 }
