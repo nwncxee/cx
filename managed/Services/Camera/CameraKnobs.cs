@@ -114,6 +114,9 @@ internal static class CameraKnobs
           && CameraModes.Chase.LagRot.Tier == Tier.ChatOnly
           && CameraModes.Chase.LagZoom.Tier == Tier.ChatOnly && CameraModes.Chase.LagZoom.Default == 0.02f,
           "Smoothing is lagpos, the one row; rotation and zoom lag are cfg-only and the zoom keeps its stock step");
+        foreach (CameraModeKnobs m in CameraModes.ByMode)
+            check.Expect(KnobGroup.Find(m.G.Name + ".offsetfit") == m.OffsetFit && !m.OffsetFit.Default && m.OffsetFit.Tier == Tier.User,
+              m.G.Name + ".offsetfit is a User toggle, off by default");
         check.Expect(CameraModes.Chase.G.PanelStatus != null, "the live-mode line is the panel's");
         check.Expect(KnobGroup.Find("actioncam.hidehudcursor") == ActionCam.HideHudCursor && ActionCam.HideHudCursor.Default
           && ActionCam.HideHudCursor.Tier == Tier.User && ActionCam.HideHudCursor.Changed == MouseLookService.SyncAction,
@@ -130,7 +133,7 @@ internal static class CameraKnobs
 public sealed class CameraModeKnobs
 {
     public readonly KnobGroup G;
-    public readonly Knob<bool> Enabled, Drive, Face, SideRun, Recenter;
+    public readonly Knob<bool> Enabled, OffsetFit, Drive, Face, SideRun, Recenter;
     /// <summary><see cref="Smooth"/> is <see cref="LagPos"/>, the one panel row for the feel; a set carries the rotation
     /// and zoom lag along.</summary>
     public readonly Knob<float> PinYaw, PinPitch, PinDist, Fov, Smooth, LagPos, LagRot, LagZoom, PitchCurve, PitchRef, OffsetX, OffsetY;
@@ -169,6 +172,9 @@ public sealed class CameraModeKnobs
                            help: "Shifts the camera sideways for an over-the-shoulder view. Positive values place your character on the left; 0 centers them.").AllowServer();
         OffsetY = G.Slider("offsety", "Height offset", -10f, 10f, 0.25f, 0f, "m",
                            help: "Raises or lowers the camera's focus point on your character. Higher values look higher; 0 uses the default height.").AllowServer();
+        OffsetFit = G.Toggle("offsetfit", "Fit offset to character height", false,
+                             help: "Keeps your camera offset framing every character the same way, so a dwarf and a minotaur need no separate settings. Set the offsets as they should look on a human. Off (the default) adds the same offset for everyone.").AllowServer();
+        OffsetFit.Note = () => OffsetX.V == 0f && OffsetY.V == 0f ? "Set an offset above to use this." : null;
         PitchCurve = G.Slider("pitchcurve", "Tilt down when zoomed out", -10f, 10f, 0.5f, 0f, "deg/m", Tier.Advanced,
                               help: "Extra downward tilt per meter as you zoom out. Negative values flatten the angle instead; 0 keeps your manual tilt.").AllowServer();
         PitchRef = G.Slider("pitchref", "Tilt reference distance", 1f, 60f, 1f, 10f, "m", Tier.ChatOnly).AllowServer();

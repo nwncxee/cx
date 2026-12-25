@@ -6,5 +6,6 @@ pub mod head_track;
 pub mod mouse_look;
 pub mod scene_ray;
 pub mod service;
+pub mod stature;
 pub mod step_guard;
 pub mod tab_target;

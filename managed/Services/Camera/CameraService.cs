@@ -86,6 +86,7 @@ internal static unsafe class CameraBridge
             DbPlaceCb = (nuint)(delegate* unmanaged[Cdecl]<uint, float*, float*, void>)&DbPlace,
             DbSetFovCb = (nuint)(delegate* unmanaged[Cdecl]<uint, float, void>)&DbSetFov,
             FreeSpeedSyncCb = (nuint)(delegate* unmanaged[Cdecl]<float, void>)&FreeSpeedSync,
+            DbStandingHeadCb = (nuint)(delegate* unmanaged[Cdecl]<nint, int, float>)&StandingHead.Of,
             AlloyOn = Renderer.On ? (byte)1 : (byte)0,
         };
         RustHost.CameraBridgeConfigure(in cfg);
@@ -112,6 +113,7 @@ public sealed unsafe class CameraService : IExtenderService
     {
         CameraKnobs.Declare();
         CameraBridge.Configure();
+        StandingHead.Init(log);
         SelfCheckGuard.Run("CameraService", log, () =>
         {
             CameraKnobs.SelfCheck(log);
@@ -193,7 +195,8 @@ public sealed unsafe class CameraService : IExtenderService
         CameraModeKnobs? m = mode is >= 0 and < 3 ? CameraModes.ByMode[mode] : null;
         string knobs = m == null ? "" :
             Inv($"; {m.G.Name}: fov {m.Fov.V:0.#} lag {m.LagPos.V:0.##}/{m.LagRot.V:0.##}/{m.LagZoom.V:0.##} pitchcurve {m.PitchCurve.V:0.##}@{m.PitchRef.V:0.#}")
-          + Inv($" offset {m.OffsetX.V:0.##} {m.OffsetY.V:0.##}");
+          + Inv($" offset {m.OffsetX.V:0.##} {m.OffsetY.V:0.##}")
+          + (r.Head > 0f ? Inv($" ({r.Lift:+0.##;-0.##;+0} for a head at {r.Head:0.##} m)") : "");
         int holdIdx = Math.Clamp(r.Hold, 0, HoldNames.Length - 1);
         string recenter = m == null ? "" : !m.Recenter.V ? "; recenter off" :
             Inv($"; recenter {HoldNames[holdIdx]}{(r.Hold == 0 ? Inv($" {r.RecenterVel:+0;-0} deg/s") : "")} (rate {m.Rate.V:0} deadzone {m.DeadZone.V:0} grace {m.Grace.V:0.#} idle {m.Idle.V:0.#}@{m.IdleRate.V:0})");

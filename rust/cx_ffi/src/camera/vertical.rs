@@ -5,6 +5,7 @@ use cx_core::camera::solve::{
     pose_quat, pose_roll_quat, quat_forward, quat_right, quat_y_axis, rig_pos, rotation_arc,
     settle_collision_flag, wrap_deg, yaw_of_quat,
 };
+use cx_core::camera::stature::HeadPick;
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::camera::service as camera;
@@ -237,6 +238,30 @@ pub unsafe extern "C" fn cxrs_camera_rig(
     if !out_on.is_null() {
         unsafe { *out_on = u8::from(on) };
     }
+}
+
+/// Take one node of a scene-database body into `pick` ([`HeadPick::note`]).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_camera_head_note(
+    pick: *mut HeadPick,
+    name: *const u8,
+    name_len: usize,
+    mesh: u8,
+    z: f32,
+    head: *const u8,
+    head_len: usize,
+) {
+    if pick.is_null() || name.is_null() || head.is_null() {
+        return;
+    }
+    let (name, head) =
+        unsafe { (core::slice::from_raw_parts(name, name_len), core::slice::from_raw_parts(head, head_len)) };
+    unsafe { (*pick).note(name, mesh != 0, z, head) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_camera_head_height(pick: *const HeadPick) -> f32 {
+    if pick.is_null() { 0.0 } else { unsafe { (*pick).height() } }
 }
 
 #[unsafe(no_mangle)]
