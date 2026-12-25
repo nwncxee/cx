@@ -182,6 +182,24 @@ public sealed unsafe class HeadTrackService : IExtenderService
                 check.Expect(okWithNul, "MeasureDb handles boneLen including trailing NUL");
                 bool okFallback = MeasureDb(obj, null, 0, 70f, 30f, 0.25f, 1e9f, out _, out _);
                 check.Expect(okFallback, "MeasureDb falls back to stock head_g when bone is null");
+                // the rest pose stands the head at 1.5; the standing animation drops the neck to 0.8
+                check.Expect(Near(StandingHead.Measure(obj, model, "head_g"u8), 1.5f), "a body with no standing animation is measured at rest");
+                model.Anims =
+                [
+                    new AnimDef
+                    {
+                        Name = "PAUSE1",
+                        Length = 1f,
+                        Nodes =
+                        [
+                            new AnimNode { Name = "root" },
+                            new AnimNode { Name = "neck_g", Parent = 0, Controllers = [new ControllerTrack { Type = Ctl.Position, Columns = 3, Times = [0f, 1f], Values = [0f, 0f, 0.8f, 0f, 0f, 0f] }] },
+                        ],
+                    },
+                ];
+                ModelCache.ForgetResolution(model);
+                check.Expect(Near(StandingHead.Measure(obj, model, "head_g"u8), 1.3f), "a body is measured on the first frame of its standing animation");
+                check.Expect(Near(StandingHead.Measure(obj, model, "wolf_head"u8), 1.3f), "a body without the bone its row names is measured all the same");
                 bool okEast = DbAnim.LookAtMeasure(obj, Vector3.UnitX, out float eastYaw, out float eastPitch);
                 check.Expect(okEast && Near(eastYaw, -90f) && Near(eastPitch, 0f),
                     "DbAnim.LookAtMeasure reports -90 yaw and 0 pitch for due east");

@@ -18,6 +18,7 @@ internal struct RustCameraUiBridgeConfig
     public nuint DbPlaceCb;
     public nuint DbSetFovCb;
     public nuint FreeSpeedSyncCb;
+    public nuint DbStandingHeadCb;
     public byte AlloyOn;
 }
 
@@ -42,9 +43,18 @@ internal struct RustCameraReportStats
 {
     public float PosX, PosY, PosZ;
     public float Yaw, Pitch, OutPitch, Dist, SDist, FovRead, RecenterVel;
+    /// <summary>What the character's height adds to the player's height offset, and the head height it came from.</summary>
+    public float Lift, Head;
     public byte Gate, Hold;
     public int Mode;
     public byte OffsetOn, Live, ProbeOk;
+}
+
+/// <summary>The heights <c>cx_core::camera::stature::HeadPick</c> has seen on a body so far.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustHeadPick
+{
+    public float Named, Mesh, Node;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -179,6 +189,12 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_camera_rig(float* pos3, float* xyzw4, float offX, float offY, float* outPos3, byte* outOn);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_camera_head_note(RustHeadPick* pick, byte* name, nuint nameLen, byte mesh, float z, byte* head, nuint headLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_camera_head_height(RustHeadPick* pick);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_camera_report(RustCameraReportStats* @out);
@@ -484,6 +500,19 @@ public static unsafe partial class RustHost
         cxrs_camera_rig(inp, inq, offX, offY, outp, &on);
         offsetOn = on != 0;
         return new Vector3(outp[0], outp[1], outp[2]);
+    }
+
+    /// <summary>Take one node of a body into <paramref name="pick"/>: its name, whether it is a rigid mesh, and how high it stands.</summary>
+    internal static void CameraHeadNote(ref RustHeadPick pick, ReadOnlySpan<byte> name, bool mesh, float z, ReadOnlySpan<byte> head)
+    {
+        fixed (RustHeadPick* p = &pick)
+        fixed (byte* n = name, h = head)
+            cxrs_camera_head_note(p, n, (nuint)name.Length, mesh ? (byte)1 : (byte)0, z, h, (nuint)head.Length);
+    }
+
+    internal static float CameraHeadHeight(in RustHeadPick pick)
+    {
+        fixed (RustHeadPick* p = &pick) return cxrs_camera_head_height(p);
     }
 
     internal static RustCameraReportStats CameraReport()

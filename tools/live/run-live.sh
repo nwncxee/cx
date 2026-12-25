@@ -501,7 +501,7 @@ AREA_MARK='LightmapBake: hold released|LightmapBake: AreaLoaded send passed thro
 AREA_MARK_NOHOLD='\[areaedge\] AreaLoaded send|PartTable: AreaLoaded send'
 # Alloy off (alloy.enabled=0, or a seam stand-down: both log "AlloyRenderer: stood down") runs no shadow bake and no part
 # table, so neither mark exists: the session gate seeing a module is the edge left.
-AREA_MARK_ENGINE='\[uigate\] win=0x[1-9a-f][0-9a-f]* .*inModule=True'
+AREA_MARK_ENGINE='\[uigate\] win=0x[1-9a-f][0-9a-f]* .*inModule=true'
 FRAME_MARK='first frame presented -- hook is LIVE'
 if [ "$STOCK" = 1 ]; then
     CX_LOG="$USER_DIR/logs/nwclientLog1.txt"

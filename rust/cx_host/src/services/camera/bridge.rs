@@ -13,6 +13,8 @@ pub type DbCamReadCb = unsafe extern "C" fn(db: u32, out_pos3: *mut f32, out_fov
 pub type DbCamPlaceCb = unsafe extern "C" fn(db: u32, pos3: *const f32, rot_xyzw4: *const f32);
 pub type DbCamSetFovCb = unsafe extern "C" fn(db: u32, fov: f32);
 pub type FreeCamSpeedSyncCb = unsafe extern "C" fn(speed: f32);
+/// The standing head height of a scene-database body, its scale included; 0 when it has none.
+pub type DbStandingHeadCb = unsafe extern "C" fn(gob: isize, appearance: i32) -> f32;
 
 static HIT_TEST_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ANY_KB_OWNER_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -26,6 +28,7 @@ static DB_READ_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static DB_PLACE_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static DB_SET_FOV_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static FREE_SPEED_SYNC_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static DB_STANDING_HEAD_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
@@ -41,6 +44,7 @@ pub struct CameraUiBridgeConfig {
     pub db_place_cb: usize,
     pub db_set_fov_cb: usize,
     pub free_speed_sync_cb: usize,
+    pub db_standing_head_cb: usize,
     pub alloy_on: u8,
 }
 
@@ -71,6 +75,10 @@ pub unsafe fn configure(cfg: &CameraUiBridgeConfig) {
     crate::services::store_opt_fn(
         &FREE_SPEED_SYNC_CB,
         unsafe { opt_fn::<FreeCamSpeedSyncCb>(cfg.free_speed_sync_cb) },
+    );
+    crate::services::store_opt_fn(
+        &DB_STANDING_HEAD_CB,
+        unsafe { opt_fn::<DbStandingHeadCb>(cfg.db_standing_head_cb) },
     );
     ALLOY_ON.store(cfg.alloy_on != 0, Ordering::Release);
 }
@@ -138,6 +146,12 @@ pub fn sync_free_cam_speed(speed: f32) {
 }
 
 #[inline]
+pub fn db_standing_head(gob: isize, appearance: i32) -> f32 {
+    unsafe { crate::services::read_trampoline::<DbStandingHeadCb>(&DB_STANDING_HEAD_CB) }
+        .map_or(0.0, |f| unsafe { f(gob, appearance) })
+}
+
+#[inline]
 pub fn db_cam_resolve(cam_ptr: isize) -> Option<u32> {
     let mut id = 0u32;
     let f = unsafe { crate::services::read_trampoline::<DbCamFacadeCb>(&DB_FACADE_CB) }?;
@@ -185,5 +199,6 @@ pub fn clear_for_test() {
     DB_PLACE_CB.store(core::ptr::null_mut(), Ordering::Release);
     DB_SET_FOV_CB.store(core::ptr::null_mut(), Ordering::Release);
     FREE_SPEED_SYNC_CB.store(core::ptr::null_mut(), Ordering::Release);
+    DB_STANDING_HEAD_CB.store(core::ptr::null_mut(), Ordering::Release);
     ALLOY_ON.store(false, Ordering::Release);
 }

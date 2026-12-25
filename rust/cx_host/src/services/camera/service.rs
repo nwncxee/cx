@@ -19,6 +19,7 @@ use cx_core::camera::solve::{
     pose_quat, quat_forward, rig_pos, settle_collision_flag, smooth_damp, smooth_damp_vec3,
     sqrt_f32, wrap_deg,
 };
+use cx_core::camera::stature::fit_rise;
 
 use crate::engine::abi::{Quat, Vec3};
 use crate::engine::builds;
@@ -43,6 +44,9 @@ const REQUIRED_CLASSES: [&str; 7] = [
 ];
 
 const MODE_COUNT: usize = 3;
+const MODE_TOP_DOWN: i32 = 1;
+/// Seconds the camera takes to rise or sink to another body's height.
+const LIFT_EASE: f32 = 0.2;
 const PHASE_POST_PRESENT: usize = 2;
 
 pub struct ModeKnobs {
@@ -58,6 +62,7 @@ pub struct ModeKnobs {
     pub lag_zoom: KnobRef,
     pub offset_x: KnobRef,
     pub offset_y: KnobRef,
+    pub offset_fit: KnobRef,
     pub drive: KnobRef,
     pub face: KnobRef,
     pub side_run: KnobRef,
@@ -101,6 +106,7 @@ macro_rules! mode_knobs {
             lag_zoom: KnobRef::new(concat!($prefix, ".lagzoom").as_bytes()),
             offset_x: KnobRef::new(concat!($prefix, ".offsetx").as_bytes()),
             offset_y: KnobRef::new(concat!($prefix, ".offsety").as_bytes()),
+            offset_fit: KnobRef::new(concat!($prefix, ".offsetfit").as_bytes()),
             drive: KnobRef::new(concat!($prefix, ".drive").as_bytes()),
             face: KnobRef::new(concat!($prefix, ".face").as_bytes()),
             side_run: KnobRef::new(concat!($prefix, ".siderun").as_bytes()),
@@ -149,6 +155,10 @@ struct CameraState {
     out_pitch: f32,
     pos: [f32; 3],
     offset_on: bool,
+    /// What the character's height adds to the player's own height offset, and how fast it is changing.
+    lift: f32,
+    v_lift: f32,
+    head: f32,
     want_no_collision: bool,
     we_set_flag: bool,
 
@@ -198,6 +208,9 @@ impl CameraState {
             out_pitch: 0.0,
             pos: [0.0; 3],
             offset_on: false,
+            lift: 0.0,
+            v_lift: 0.0,
+            head: 0.0,
             want_no_collision: false,
             we_set_flag: false,
 
@@ -258,6 +271,8 @@ pub struct CameraReportStats {
     pub s_dist: f32,
     pub fov_read: f32,
     pub recenter_vel: f32,
+    pub lift: f32,
+    pub head: f32,
     pub gate: u8,
     pub hold: u8,
     pub mode: i32,
@@ -947,6 +962,15 @@ fn adjust(self_ptr: isize, dt: f32) {
     let pitch_ref = mk.pitch_ref.f32_or(10.0);
     let off_x = mk.offset_x.f32_or(0.0);
     let off_y = mk.offset_y.f32_or(0.0);
+    let offset_on = off_x != 0.0 || off_y != 0.0;
+    let stature = if offset_on && mk.offset_fit.bool_or(true) {
+        unsafe { crate::services::camera::stature::of(player_creature()) }
+    } else {
+        None
+    };
+    let want_lift = stature.map_or(0.0, |t| {
+        fit_rise(off_y, unsafe { b.offset().z }, t.height, mode == MODE_TOP_DOWN, t.head) - off_y
+    });
     let target_fov = mk.fov.f32_or(45.0);
     let focus_v = unsafe { b.focus() };
     let focus = [focus_v.x, focus_v.y, focus_v.z];
@@ -1025,7 +1049,16 @@ fn adjust(self_ptr: isize, dt: f32) {
             s.s_focus[1] + s.s_dist * fwd[1],
             s.s_focus[2] + s.s_dist * fwd[2],
         ];
-        let (pos, offset_on) = rig_pos(raw_pos, q, off_x, off_y);
+        if did_snap || !offset_on {
+            s.lift = want_lift;
+            s.v_lift = 0.0;
+        } else {
+            let mut vl = s.v_lift;
+            s.lift = smooth_damp(s.lift, want_lift, &mut vl, LIFT_EASE, dt);
+            s.v_lift = vl;
+        }
+        s.head = stature.map_or(0.0, |t| t.head);
+        let (pos, _) = rig_pos(raw_pos, q, off_x, off_y + s.lift);
         s.offset_on = offset_on;
         s.want_no_collision = offset_on;
         s.pos = pos;
@@ -1204,7 +1237,7 @@ unsafe extern "C" fn on_frame_end(_ctx: usize) {
 
 fn tick_period_line() -> Option<String> {
     let c = CALLS_IN_FRAME.swap(0, Ordering::Relaxed);
-    let (stats, off_on) = {
+    let (stats, off_on, lift, head) = {
         let mut s = STATE.lock();
         if c < s.calls_min {
             s.calls_min = c;
@@ -1218,12 +1251,12 @@ fn tick_period_line() -> Option<String> {
         }
         let off_on = s.offset_on;
         let ps = extract_period_locked(&mut s, off_on);
-        (ps, off_on)
+        (ps, off_on, s.lift, s.head)
     };
     let _ = off_on;
     let g_idx = (stats.gate as usize).min(GATE_COUNT - 1);
     Some(format!(
-        "[camera] Control {}..{} call(s)/present over {} presents; view angle first read {:.2}, {} rewrite(s) between ours; gate: {}, mode {}, yaw {:.1} pitch {:.1} dist {:.1}, offset {}; engine pull-ins {} (offset off) / {} (offset on); yaw jumps {} (largest step {:.1} deg)",
+        "[camera] Control {}..{} call(s)/present over {} presents; view angle first read {:.2}, {} rewrite(s) between ours; gate: {}, mode {}, yaw {:.1} pitch {:.1} dist {:.1}, offset {}; engine pull-ins {} (offset off) / {} (offset on); yaw jumps {} (largest step {:.1} deg); offset fit {:+.2} m for a head at {:.2} m",
         stats.calls_min,
         stats.calls_max,
         stats.frames,
@@ -1239,6 +1272,8 @@ fn tick_period_line() -> Option<String> {
         stats.pull_ins_offset,
         stats.yaw_jumps,
         stats.yaw_max_step,
+        lift,
+        head,
     ))
 }
 
@@ -1285,6 +1320,8 @@ pub fn report_stats() -> CameraReportStats {
         s_dist: s.s_dist,
         fov_read: s.fov_read,
         recenter_vel: s.recenter_vel,
+        lift: s.lift,
+        head: s.head,
         gate: s.gate,
         hold: s.hold,
         mode: s.mode,
@@ -1323,6 +1360,7 @@ pub fn init(ctx: &mut HostContext<'_>) -> u8 {
     let sym = ctx.symbols.resolve(ctx.builds, SymId::AppManager);
     APP_MGR_SYM.store(core::ptr::with_exposed_provenance_mut(sym as usize), Ordering::Release);
 
+    crate::services::camera::stature::init(ctx);
     let alloy = crate::services::camera::bridge::alloy_on();
     if alloy {
         ctx.log
@@ -1367,6 +1405,7 @@ pub fn init(ctx: &mut HostContext<'_>) -> u8 {
 
 pub fn reset_for_test() {
     *STATE.lock() = CameraState::new();
+    crate::services::camera::stature::reset_for_test();
     CALLS_IN_FRAME.store(0, Ordering::Release);
     LIVE_ATOMIC.store(false, Ordering::Release);
     PROBE_OK_ATOMIC.store(false, Ordering::Release);

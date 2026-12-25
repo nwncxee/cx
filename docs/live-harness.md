@@ -563,6 +563,13 @@ between it and the camera. Its keys then middle-drag the camera three times with
 `--showcase camjerk --camera-mode 0 --cfg chase.offsetx=1.5` (camera mode 0 is chase) and read the `[camera]` lines: `engine pull-ins` counts the engine's own camera
 pull-ins, and `yaw jumps` counts frames that turned the camera more than 30 degrees.
 
+`camheight` is the camera-height capture: in the same place the PC turns from a human into a dwarf, a half-orc, a wolf and a
+minotaur, eight seconds each, then into a human scaled to 1.6 and to 0.5 by its visual transform. Its keys save one shot of each
+(`1-human.png` to `7-human-0.5.png`), and the head must stand at the same height on the screen in all of them. Run it as
+`--showcase camheight --camera-mode 0 --seconds 75 --cfg chat.enabled=0 --cfg chase.offsetx=0.5 --cfg chase.offsety=-0.25`, with
+Alloy on and with `--cfg alloy.enabled=0`: the two measure the body by different code, and the `offset fit` at the end of the
+`[camera]` lines must agree. With `--cfg chase.offsetfit=0` the heads stand at different heights.
+
 `airdust` is the floor dust and night mist capture. Its policy holds `air.enabled=1`. The PC jumps to the module's first crypt, dungeon or cave area (tileset `tdc01`, `tde01` or `tdm01`; the default module's is a crypt) at noon. The camera looks across the floor, then down at it, and the PC walks 8 m. Then the PC jumps to the module's first outdoor area at 23:00. Its keys save `1-across.png` through `7-night.png`. A City Interior area such as the default module's starting inn takes no air look, so the dust never shows there. Run it with `--cfg chat.enabled=0`.
 
 `airsky` is the meadow's sky view: its pollen by day and the open sky over it. Its policy holds `air.enabled=1` and `air.place=meadow`, so the module's first outdoor area takes the meadow look whatever its tileset. The PC jumps there at noon; the camera looks across the ground and then up as far as the camera pitches, and at 23:00 it takes the same two views. Its keys save `1-day-across.png` through `4-night-up.png`. Run it with `--cfg chat.enabled=0`.

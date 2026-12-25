@@ -1,0 +1,1 @@
+sleep:10500;shot:@SHOTS@/1-human.png;sleep:7900;shot:@SHOTS@/2-dwarf.png;sleep:7900;shot:@SHOTS@/3-halforc.png;sleep:7900;shot:@SHOTS@/4-wolf.png;sleep:7900;shot:@SHOTS@/5-minotaur.png;sleep:7900;shot:@SHOTS@/6-human-1.6.png;sleep:7900;shot:@SHOTS@/7-human-0.5.png

@@ -21,6 +21,14 @@ Many settings change something in the middle of the screen, right where the pane
 - **Collapse it.** The ▾ button in the title bar folds the panel down to its title. Folded, the panel takes no keys at all, Esc included, so you can play behind it and unfold it when you're done.
 - **Move it once.** Drag the panel by its title bar and it opens there from then on. When the game window changes size it keeps its distance to the nearest corner, edge middle or centre, as other CX windows do ([UI anchor points](#ui-anchor-points)). **Reset settings panel position** (`ui.settingsrecentre`) puts it back in the middle.
 
+## Moving the camera's anchor point
+
+Under **Camera**, each camera mode has a **Sideways offset** (`chase.offsetx`) and a **Height offset** (`chase.offsety`), for a view over the shoulder. Top-down and Driving have their own (`topdown.*`, `driving.*`).
+
+**Fit offset to character height** (`chase.offsetfit`, on by default) keeps that view the same on every character. CX measures how high your character's head stands, including any resizing the server applies, and raises or lowers the camera to match. When you switch from a dwarf to a minotaur, the camera moves up with the head, and nothing needs setting again. The height offset means what it says on a human: if you tuned it on a much shorter or taller character before this setting existed, you may want to adjust it once. Turn the setting off to add the same offset to everyone.
+
+With both offsets at 0 the camera sits where the game puts it, and this setting does nothing.
+
 ## Choosing a font
 
 **Interface → Theme & fonts → Typeface** (`ui.typeface`) sets the font of every CX window, and most windows have a Typeface row of their own. The list starts with `default`, then the game's own fonts, then the fonts installed on your computer. A server's hak can add more while you play there.
