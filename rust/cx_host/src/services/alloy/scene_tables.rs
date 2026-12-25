@@ -181,6 +181,11 @@ impl SceneRows {
         self.rec.mark(i, d, |i| self.statics.holds(i));
     }
 
+    /// The `k`th row marked since the marks were last taken, and all its marks.
+    pub fn dirty(&self, k: usize) -> Option<(usize, u32)> {
+        self.rec.dirty(k)
+    }
+
     pub fn take_dirty(&mut self) {
         self.rec.take_dirty();
     }

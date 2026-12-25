@@ -110,6 +110,13 @@ impl RecordTable {
         i < self.slots.cap && self.slots.live_at(i)
     }
 
+    /// The `k`th row marked since the marks were last taken, and all its marks.
+    pub fn dirty(&self, k: usize) -> Option<(usize, u32)> {
+        let marked = self.slots.dirty_list.get(..self.head.dirty_n as usize)?;
+        let row = *marked.get(k)?;
+        Some((row, *self.slots.dirty.get(row)?))
+    }
+
     /// Row `i`'s generation word, 0 past the end.
     pub fn gen_word(&self, i: usize) -> u32 {
         self.slots.slot_gen.get(i).copied().unwrap_or(0)

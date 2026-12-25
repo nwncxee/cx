@@ -1,0 +1,509 @@
+//! The frame's fold: what was marked in the scene database, objects first and then parts, becomes who sits in which draw seat,
+//! what the object grid holds, and a list of what C# is to do about it, in order.
+//!
+//! An object's edge is what marks its parts, so the parts are walked after every object and see those marks. The list is handed over
+//! in pieces ([`Fold::step`]); a quiet frame's is empty, and most frames' is one piece. What a line asks of C# reads the seat it names
+//! as this walk left it, so the walk stops before it moves a seat that a line not yet done would read:
+//! - [`Do::Unmade`] has C# make a recipe and come back with [`Fold::made`], which may take a seat;
+//! - [`Do::Recast`] has it read which seats an object's parts are in.
+//!
+//! Every other line names its slot, and between two seatings of one slot stands the line of its release.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::box_grid::BoxGrid;
+use super::scene_db::{
+    DIRTY_CREATED, DIRTY_DESTROYED, DIRTY_MATERIAL, DIRTY_NONE, DIRTY_TEXTURE, DIRTY_TREE, DIRTY_VISIBLE, DIRTY_XFORM,
+    clamp_part_range, feed_object_pass_mask, feed_part_deform_skip,
+};
+use super::seats::{Homes, OBJ_STATIC, Seated, Seats};
+
+/// Parts that may wait for their geometry at once. One past them is counted.
+pub const MAX_WAITING: usize = 1 << 14;
+
+/// The two tables the fold walks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Of {
+    Objects,
+    Parts,
+}
+
+/// An object's columns the fold reads.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Object {
+    pub scene: u32,
+    pub first: i32,
+    pub count: i32,
+    pub flags: u16,
+    pub sphere: [f32; 4],
+}
+
+/// The scene database, as the fold reads it. A row it asks about is one the table has.
+pub trait Scene: Homes {
+    /// The `k`th dirty row and its marks, None past the last.
+    fn dirty(&self, of: Of, k: usize) -> Option<(usize, u32)>;
+    fn lives(&self, of: Of, row: usize) -> bool;
+    fn mark_part(&mut self, part: usize, bits: u32);
+    fn take_dirty(&mut self, of: Of);
+    fn object(&self, row: usize) -> Object;
+    fn recipe_of(&self, part: usize) -> i32;
+    /// Whether `id` names a live scene that is the world and no panel.
+    fn is_world(&self, id: u32) -> bool;
+}
+
+/// What a line of the list asks for.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Do {
+    #[default]
+    Nothing = 0,
+    /// Forget what stands in `slot`, which `row` left.
+    Vacate = 1,
+    /// Write what `slot` draws for `row`, by recipe `with`: a part that just sat down.
+    Seat = 2,
+    /// The same for a part that sat there and drew recipe `with`.
+    Change = 3,
+    /// Stage the record of `slot`; [`Line::how`] says what else is asked again first.
+    Stage = 4,
+    /// Part `row` died, or came to life: its light and emitter do too.
+    Died = 5,
+    Born = 6,
+    /// Part `row` has no recipe. Make one and hand it back with the marks in `with`.
+    Unmade = 7,
+    /// Object `row` left scene `with`, or joined it.
+    Left = 8,
+    Joined = 9,
+    /// The parts of an object from `row` on, `with` of them, cast otherwise now.
+    Recast = 10,
+}
+
+/// [`Do::Stage`]: the slot's textures are resolved again; its object's material values are asked again.
+pub const TEXTURES: u8 = 1;
+pub const VALUES: u8 = 2;
+/// [`Do::Stage`] of a part that waited, not of one that was marked.
+const WAITED: u8 = 4;
+
+/// One thing for C# to do.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Line {
+    pub what: Do,
+    pub how: u8,
+    /// Of a still object: the shadows of the world are stale.
+    pub still: u8,
+    /// Written by C#: the part could not be staged yet.
+    pub waits: u8,
+    pub slot: i32,
+    pub row: i32,
+    pub with: i32,
+}
+
+/// What the last fold did and what the session's folds have met.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    /// Of the last frame.
+    pub seated: i32,
+    pub released: i32,
+    pub rewritten: i32,
+    pub still_last: i32,
+    /// Of the session: rows freed and made again within a frame, part ranges past the table, parts too many to wait.
+    pub recycled: i32,
+    pub bad_ranges: i32,
+    pub overflow: i32,
+    /// Parts that wait now.
+    pub waiting: i32,
+    /// Static objects and their parts folded after their first frame, and the marks that did it.
+    pub still_objects: i64,
+    pub still_parts: i64,
+    pub still_object_marks: u32,
+    pub still_part_marks: u32,
+}
+
+/// Lines from which a piece is handed over. An object's own lines stay together, so a piece may run past it.
+const PIECE: usize = 4096;
+
+/// Where a frame's walk stands between two pieces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum At {
+    Object(usize),
+    Part(usize),
+    /// Every mark is seen and taken; who waits is asked once more.
+    Waiting,
+}
+
+/// Where an object's parts sat when they were last folded.
+#[derive(Clone, Copy, Debug, Default)]
+struct Filed {
+    first: i32,
+    count: i32,
+    scene: u32,
+    /// Is it in the grid by a sphere that has a size? One without is filed again each time it is marked: a still object that was
+    /// filed before it was placed would else be in every query for good.
+    placed: bool,
+}
+
+/// The session's state of the fold.
+pub struct Fold {
+    filed: Vec<Filed>,
+    at: At,
+    lines: Vec<Line>,
+    /// One of [`Self::lines`] reads seats when C# comes to it.
+    reads: bool,
+    /// The scene database is a check's own, and none of its objects need be in a world.
+    check: bool,
+    tally: Tally,
+    still_now: i32,
+    /// Parts that C# could not stage, in the order they were first refused; the first `again` of them were asked again this frame.
+    waiting: Vec<i32>,
+    again: usize,
+    waits: Vec<bool>,
+    room: usize,
+}
+
+/// The three things a fold moves, as one call has them.
+pub struct Tables<'a, S> {
+    pub seats: &'a mut Seats,
+    pub grid: &'a mut BoxGrid,
+    pub db: &'a mut S,
+}
+
+/// The line that has C# forget what a part left, where it left something.
+pub fn vacate(seats: &mut Seats, db: &mut impl Homes, part: usize) -> Option<Line> {
+    let gone = seats.release(db, part)?;
+    Some(Line { what: Do::Vacate, still: gone.still.into(), slot: gone.slot.number(), row: part as i32, ..Line::default() })
+}
+
+/// The slot `part` draws `recipe` in, and the line that has C# write it, where something is to be written. None when the table is full.
+pub fn seat(seats: &mut Seats, db: &mut impl Homes, part: usize, recipe: i32) -> Option<(i32, Option<Line>)> {
+    let line = |what, slot: super::seats::Slot, still: bool, with| {
+        let l = Line { what, still: still.into(), slot: slot.number(), row: part as i32, with, ..Line::default() };
+        Some((slot.number(), Some(l)))
+    };
+    match seats.seat(db, part, recipe) {
+        Seated::Refused => None,
+        Seated::Kept(slot) => Some((slot.number(), None)),
+        Seated::Changed { slot, was, still } => line(Do::Change, slot, still, was),
+        Seated::New { slot, still } => line(Do::Seat, slot, still, recipe),
+    }
+}
+
+impl Fold {
+    pub fn new(objects: usize, parts: usize, waiting: usize) -> Self {
+        Self {
+            filed: vec![Filed::default(); objects],
+            at: At::Waiting,
+            lines: Vec::new(),
+            reads: false,
+            check: false,
+            tally: Tally::default(),
+            still_now: 0,
+            waiting: Vec::with_capacity(waiting),
+            again: 0,
+            waits: vec![false; parts],
+            room: waiting,
+        }
+    }
+
+    pub fn tally(&self) -> &Tally {
+        &self.tally
+    }
+
+    /// What the last piece asks for. C# writes [`Line::waits`] in place before it takes the next.
+    pub fn lines(&mut self) -> &mut [Line] {
+        &mut self.lines
+    }
+
+    /// Folds what was marked since the last frame, or goes on with it when it is not to `begin`. True when it has to be called again
+    /// after the lines are done; without it, it is only when one of them [waits](Line::waits).
+    pub fn step(&mut self, t: &mut Tables<impl Scene>, begin: Option<bool>) -> bool {
+        if let Some(check) = begin {
+            (self.tally.seated, self.tally.released, self.tally.rewritten) = (0, 0, 0);
+            (self.at, self.check, self.again, self.reads) = (At::Object(0), check, 0, false);
+            self.lines.clear();
+        }
+        self.hear(t.db);
+        self.lines.clear();
+        self.reads = false;
+        while let At::Object(k) = self.at {
+            let Some((o, d)) = t.db.dirty(Of::Objects, k) else {
+                t.db.take_dirty(Of::Objects);
+                self.at = At::Part(0);
+                break;
+            };
+            if self.lines.len() >= PIECE || self.reads && d & (DIRTY_DESTROYED | DIRTY_TREE) != 0 {
+                return true;
+            }
+            self.object(t, o, d);
+            self.at = At::Object(k + 1);
+        }
+        while let At::Part(k) = self.at {
+            let Some((p, d)) = t.db.dirty(Of::Parts, k) else {
+                // who waits is asked by the seat that stands when all of this is done
+                if self.reads && !self.waiting.is_empty() {
+                    return true;
+                }
+                t.db.take_dirty(Of::Parts);
+                self.tally.still_last = core::mem::take(&mut self.still_now);
+                self.at = At::Waiting;
+                break;
+            };
+            if self.lines.len() >= PIECE || self.reads && self.moves_a_seat(t, p, d) {
+                return true;
+            }
+            self.part(t, p, d);
+            self.at = At::Part(k + 1);
+        }
+        self.ask_again(t)
+    }
+
+    /// A part with no recipe has been offered one: the rest of its fold, which is these lines.
+    pub fn made(&mut self, t: &mut Tables<impl Scene>, part: usize, d: u32) -> [Line; 2] {
+        let mut said = [Line::default(); 2];
+        if part < self.waits.len() {
+            let mut n = 0;
+            self.draw(t, part, d, &mut |l| {
+                said[n] = l;
+                n += 1;
+            });
+        }
+        said
+    }
+
+    /// Takes the answers of the last piece.
+    fn hear(&mut self, db: &mut impl Scene) {
+        let mut lost = false;
+        for k in 0..self.lines.len() {
+            let l = self.lines[k];
+            let Some(p) = usize::try_from(l.row).ok().filter(|&p| p < self.waits.len()) else { continue };
+            match l.what {
+                Do::Stage if l.how & WAITED != 0 => self.waits[p] = l.waits != 0,
+                Do::Stage | Do::Unmade if l.waits != 0 && !self.waits[p] => {
+                    if self.waiting.len() < self.room {
+                        self.waits[p] = true;
+                        self.waiting.push(l.row);
+                    } else {
+                        self.tally.overflow = self.tally.overflow.wrapping_add(1);
+                        db.mark_part(p, DIRTY_MATERIAL);
+                        lost = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if lost && self.at == At::Waiting {
+            db.take_dirty(Of::Parts);
+        }
+        let (mut k, mut kept) = (0, 0);
+        self.waiting.retain(|&p| {
+            let asked = k < self.again;
+            k += 1;
+            let stays = !asked || self.waits[p as usize];
+            kept += usize::from(asked && stays);
+            stays
+        });
+        self.again = kept;
+        self.tally.waiting = self.waiting.len() as i32;
+    }
+
+    /// Asks for everyone who waits and was not asked again this frame, those refused in it too. True when somebody was.
+    fn ask_again(&mut self, t: &mut Tables<impl Scene>) -> bool {
+        let (from, had) = (self.again, self.lines.len());
+        let (lines, waits) = (&mut self.lines, &mut self.waits);
+        let mut k = 0;
+        self.waiting.retain(|&p| {
+            k += 1;
+            if k <= from {
+                return true;
+            }
+            let part = p as usize;
+            let slot = if t.db.lives(Of::Parts, part) { t.db.seat_of(part) } else { -1 };
+            if slot >= 0 {
+                lines.push(Line { what: Do::Stage, how: WAITED, slot, row: p, ..Line::default() });
+            } else {
+                waits[part] = false;
+            }
+            slot >= 0
+        });
+        self.again = self.waiting.len();
+        self.tally.waiting = self.waiting.len() as i32;
+        self.lines.len() > had
+    }
+
+    /// How many of a range of parts the table has.
+    fn within(&mut self, first: i32, count: i32) -> core::ops::Range<usize> {
+        let r = clamp_part_range(first, count, self.waits.len() as i32);
+        self.tally.bad_ranges = self.tally.bad_ranges.wrapping_add(i32::from(r.bad != 0));
+        if r.count > 0 { first as usize..(first + r.count) as usize } else { 0..0 }
+    }
+
+    fn give_up(&mut self, t: &mut Tables<impl Scene>, part: usize) {
+        if t.db.seat_of(part) >= 0 {
+            self.lines.extend(vacate(t.seats, t.db, part));
+            self.tally.released += 1;
+        }
+    }
+
+    fn say(&mut self, what: Do, row: usize, with: i32) {
+        self.reads |= matches!(what, Do::Unmade | Do::Recast);
+        self.lines.push(Line { what, row: row as i32, with, ..Line::default() });
+    }
+
+    fn object(&mut self, t: &mut Tables<impl Scene>, o: usize, d: u32) {
+        // A row freed and given out again within the frame has both marks in one entry. The old tenant goes first, over the parts it
+        // was seated with: the columns are the new one's by now.
+        if d & DIRTY_DESTROYED != 0 {
+            let was = core::mem::take(&mut self.filed[o]);
+            self.say(Do::Left, o, was.scene as i32);
+            for p in self.within(was.first, was.count) {
+                self.give_up(t, p);
+                self.say(Do::Died, p, 0);
+            }
+            t.grid.remove(o as i32);
+            // its scene is asked for once more when the row is used again without a mark of its making
+            self.filed[o].scene = was.scene;
+            if d & DIRTY_CREATED == 0 {
+                return;
+            }
+            self.tally.recycled = self.tally.recycled.wrapping_add(1);
+        }
+        if !t.db.lives(Of::Objects, o) {
+            return;
+        }
+        let now = t.db.object(o);
+        let parts = self.within(now.first, now.count);
+        let count = parts.len() as i32;
+        let created = d & DIRTY_CREATED != 0;
+        let was = self.filed[o];
+        let changed = !created && was.scene != now.scene;
+        if created {
+            self.filed[o] = Filed { first: now.first, count, scene: now.scene, placed: false };
+        } else if changed {
+            self.say(Do::Left, o, was.scene as i32);
+            self.filed[o].scene = now.scene;
+        }
+        if created || changed {
+            self.say(Do::Joined, o, now.scene as i32);
+        }
+        let still = now.flags & OBJ_STATIC != 0;
+        if d & (DIRTY_CREATED | DIRTY_XFORM) != 0 || !self.filed[o].placed {
+            let [x, y, z, radius] = now.sphere;
+            // a grid refuses only what is past its end, and counts it
+            let _ = t.grid.file(o as i32, [x, y, z], radius, still);
+            self.filed[o].placed = radius > 0.0;
+        }
+        if d & DIRTY_TREE != 0 {
+            let old = self.filed[o];
+            for p in self.within(old.first, old.count).filter(|p| !parts.contains(p)) {
+                self.give_up(t, p);
+            }
+            (self.filed[o].first, self.filed[o].count) = (now.first, count);
+        }
+        // What is shown and what is posed is not passed on: a view asks for the one, and a pose marks the parts it moved.
+        let mut pass = feed_object_pass_mask(d, still);
+        if changed && !self.check && !parts.is_empty() && t.db.is_world(now.scene) && t.db.seat_of(parts.start) < 0 {
+            pass |= DIRTY_TREE;
+        }
+        if pass == DIRTY_NONE {
+            if changed || d & DIRTY_VISIBLE != 0 {
+                self.say(Do::Recast, now.first as usize, count);
+            }
+            return;
+        }
+        if still && pass & !DIRTY_CREATED != 0 {
+            self.tally.still_objects += 1;
+            self.tally.still_object_marks |= pass & !DIRTY_CREATED;
+        }
+        for p in parts {
+            if t.db.lives(Of::Parts, p) {
+                t.db.mark_part(p, pass);
+            }
+        }
+    }
+
+    /// Would the fold of `p` give a slot up or take one?
+    fn moves_a_seat(&self, t: &Tables<impl Scene>, p: usize, d: u32) -> bool {
+        let slot = t.db.seat_of(p);
+        if d & DIRTY_DESTROYED != 0 && slot >= 0 {
+            return true;
+        }
+        let recipe = t.db.recipe_of(p);
+        if !t.db.lives(Of::Parts, p) || recipe < 0 {
+            return false;
+        }
+        if !self.check && !drawn(t.db, p) {
+            return slot >= 0;
+        }
+        t.seats.held(t.db, p).is_none_or(|s| t.seats.recipe_at(s) != recipe)
+    }
+
+    fn part(&mut self, t: &mut Tables<impl Scene>, p: usize, d: u32) {
+        if d & DIRTY_DESTROYED != 0 {
+            self.give_up(t, p);
+            self.say(Do::Died, p, 0);
+            if d & DIRTY_CREATED == 0 {
+                return;
+            }
+            self.tally.recycled = self.tally.recycled.wrapping_add(1);
+        }
+        if !t.db.lives(Of::Parts, p) {
+            return;
+        }
+        let recipe = t.db.recipe_of(p);
+        // a palette or a cloth's vertices alone move nothing that the record holds
+        if feed_part_deform_skip(d, recipe, t.db.seat_of(p), self.waits[p]) {
+            return;
+        }
+        let home = t.db.object_of(p);
+        if d & !DIRTY_CREATED != 0 && home.lives && home.flags & OBJ_STATIC != 0 {
+            self.tally.still_parts += 1;
+            self.tally.still_part_marks |= d & !DIRTY_CREATED;
+            self.still_now += 1;
+        }
+        if d & DIRTY_CREATED != 0 {
+            self.say(Do::Born, p, 0);
+        }
+        if recipe < 0 {
+            self.say(Do::Unmade, p, d as i32);
+            return;
+        }
+        let mut lines = core::mem::take(&mut self.lines);
+        self.draw(t, p, d, &mut |l| lines.push(l));
+        self.lines = lines;
+    }
+
+    /// Seats `p` with the recipe it has and says that it is to be staged; without one, or in a panel, it is not drawn from a seat.
+    fn draw(&mut self, t: &mut Tables<impl Scene>, p: usize, d: u32, say: &mut impl FnMut(Line)) {
+        let recipe = t.db.recipe_of(p);
+        if recipe < 0 || !self.check && !drawn(t.db, p) {
+            if let Some(l) = vacate(t.seats, t.db, p) {
+                say(l);
+            }
+            return;
+        }
+        let fresh = t.db.seat_of(p) < 0;
+        let Some((slot, line)) = seat(t.seats, t.db, p, recipe) else { return };
+        if let Some(l) = line {
+            say(l);
+        }
+        let mut how = 0;
+        if d & (DIRTY_CREATED | DIRTY_TREE | DIRTY_TEXTURE | DIRTY_MATERIAL) != 0 {
+            how |= TEXTURES;
+        }
+        if !fresh && d & DIRTY_MATERIAL != 0 {
+            how |= VALUES;
+        }
+        *(if fresh { &mut self.tally.seated } else { &mut self.tally.rewritten }) += 1;
+        say(Line { what: Do::Stage, how, slot, row: p as i32, ..Line::default() });
+    }
+}
+
+/// Is the part one of a world's? A panel's is drawn by the panel, from the scene database itself.
+fn drawn(db: &impl Scene, p: usize) -> bool {
+    let home = db.object_of(p);
+    home.lives && db.is_world(db.object(home.object).scene)
+}
+
+#[cfg(test)]
+mod tests;
