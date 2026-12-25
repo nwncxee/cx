@@ -141,9 +141,7 @@ public sealed partial class DanglyRig
         if (n == 0)
         {
             int quota = Math.Max(1, nv / 10);
-            float[] sorted = (float[])mob.Clone();
-            Array.Sort(sorted);
-            float limit = sorted[Math.Min(quota - 1, nv - 1)];
+            float limit = Ranked(mob, Math.Min(quota - 1, nv - 1));
             for (int i = 0; i < nv && n < quota; i++)
                 if (mob[i] <= limit) { sum += pos[i]; n++; }
         }
@@ -271,14 +269,16 @@ public sealed partial class DanglyRig
         int nv = mob.Length, nj = rig.JointRest.Length;
         int k = grid.Columns, j = grid.Segments;
         float m90 = Percentile90(mob);
-        var weights = new Vector4[nv];
-        var packed = new uint[nv];
-        var wide = new ushort[nv * 4];
-        var influences = new int[nv];
+        var skin = new SkinDef
+        {
+            Weights = Kept.New(nv, out Span<Vector4> weights), Bones = Kept.New(nv, out Span<uint> packed),
+            BoneIndices = Kept.New(checked(nv * 4), out Span<ushort> wide), Influences = Kept.New(nv, out Span<int> influences),
+        };
         var capSum = new double[nj];
         var capN = new int[nj];
         Span<int> slot = stackalloc int[5];
         Span<float> wgt = stackalloc float[5];
+        float tall = grid.Length / j, broad = grid.Width / k;
 
         for (int i = 0; i < nv; i++)
         {
@@ -287,7 +287,7 @@ public sealed partial class DanglyRig
             if (rig.Class == DanglyClass.Swing)
             {
                 float f = Smoothstep(m, m90);
-                float s = Math.Clamp(Vector3.Dot(pos[i] - anchorAt, hang) / (grid.Length / j), 0f, j);
+                float s = Math.Clamp(Vector3.Dot(pos[i] - anchorAt, hang) / tall, 0f, j);
                 int s0 = Math.Clamp((int)MathF.Floor(s - 0.5f), 0, j - 1);
                 int s1 = Math.Min(s0 + 1, j - 1);
                 float h0 = MathF.Max(0f, 1f - MathF.Abs(s - (s0 + 0.5f)));
@@ -301,7 +301,7 @@ public sealed partial class DanglyRig
                 if (k > 1 && grid.Width > Tiny)
                 {
                     float cs = Math.Clamp((Vector3.Dot(pos[i] - anchorAt, grid.Lateral) - grid.LateralMin)
-                                          / (grid.Width / k) - 0.5f, 0f, k - 1f);
+                                          / broad - 0.5f, 0f, k - 1f);
                     k0 = Math.Clamp((int)MathF.Floor(cs), 0, k - 2);
                     k1 = k0 + 1;
                     c1 = cs - k0;
@@ -351,10 +351,7 @@ public sealed partial class DanglyRig
 
         for (int at = 0; at < nj; at++)
             rig.JointCap[at] = capN[at] > 0 ? disp * (float)(capSum[at] / capN[at]) : disp * meanMob;
-        rig.Skin = new SkinDef
-        {
-            Weights = weights, Bones = packed, BoneIndices = wide, Influences = influences,
-        };
+        rig.Skin = skin;
     }
 
     /// <summary>Fold one bone's weight into the candidate list, merging a bone already named.</summary>
@@ -392,12 +389,24 @@ public sealed partial class DanglyRig
     {
         int n = 0;
         foreach (float m in mob) if (m > 0f) n++;
-        if (n == 0) return 0f;
-        var vals = new float[n];
-        n = 0;
-        foreach (float m in mob) if (m > 0f) vals[n++] = m;
+        return n == 0 ? 0f : Ranked(mob, Math.Clamp((int)MathF.Ceiling(0.9f * n) - 1, 0, n - 1));
+    }
+
+    /// <summary>The mobility above 0 with <paramref name="rank"/> others before it once they are in order. They are counted into
+    /// shelves by size, and only the shelf it lies on is sorted.</summary>
+    internal static float Ranked(float[] mob, int rank)
+    {
+        const int Shelves = 1024;
+        Span<int> on = stackalloc int[Shelves];
+        on.Clear();
+        foreach (float m in mob) if (m > 0f) on[(int)(m * (Shelves - 1))]++;
+        int shelf = 0;
+        while (rank >= on[shelf]) rank -= on[shelf++];
+        var vals = new float[on[shelf]];
+        int n = 0;
+        foreach (float m in mob) if (m > 0f && (int)(m * (Shelves - 1)) == shelf) vals[n++] = m;
         Array.Sort(vals);
-        return vals[Math.Clamp((int)MathF.Ceiling(0.9f * n) - 1, 0, n - 1)];
+        return vals[rank];
     }
 
     private static float Smoothstep(float m, float m90)
@@ -415,6 +424,12 @@ public sealed partial class DanglyRig
         var diag = new Vector3[nj];
         var off = new Vector3[nj];
         var area = new float[nj];
+        Span<Vector3> places = stackalloc Vector3[MaxJoints];
+        Span<int> joint = stackalloc int[MaxJoints];
+        int moving = 0;
+        for (int j = 0; j < nj; j++)
+            if (rig.JointParent[j] >= 0) { places[moving] = rig.JointRest[j]; joint[moving++] = j; }
+        ReadOnlySpan<Vector3> rest = places[..moving];
         Vector3 allDiag = Vector3.Zero, allOff = Vector3.Zero;
         float allArea = 0f;
         foreach (FaceDef f in mesh.Faces)
@@ -430,8 +445,9 @@ public sealed partial class DanglyRig
             var d = new Vector3(nrm.X * nrm.X, nrm.Y * nrm.Y, nrm.Z * nrm.Z) * wa;
             var o = new Vector3(nrm.X * nrm.Y, nrm.X * nrm.Z, nrm.Y * nrm.Z) * wa;
             allDiag += d; allOff += o; allArea += wa;
-            int owner = Nearest(rig, (a + b + c) / 3f);
-            if (owner < 0) continue;
+            int near = Nearest(rest, (a + b + c) / 3f);
+            if (near < 0) continue;
+            int owner = joint[near];
             diag[owner] += d; off[owner] += o; area[owner] += wa;
         }
         for (int at = 0; at < nj; at++)
@@ -442,15 +458,14 @@ public sealed partial class DanglyRig
         rig.DragOff = off;
     }
 
-    /// <summary>The moving joint nearest <paramref name="at"/>, or -1 when the rig has none.</summary>
-    private static int Nearest(DanglyRig rig, Vector3 at)
+    /// <summary>Which of <paramref name="rest"/> is nearest <paramref name="at"/>, or -1 for none.</summary>
+    private static int Nearest(ReadOnlySpan<Vector3> rest, Vector3 at)
     {
         int best = -1;
         float bestSq = float.MaxValue;
-        for (int j = 0; j < rig.JointRest.Length; j++)
+        for (int j = 0; j < rest.Length; j++)
         {
-            if (rig.JointParent[j] < 0) continue;
-            float d = (rig.JointRest[j] - at).LengthSquared();
+            float d = (rest[j] - at).LengthSquared();
             if (d < bestSq) { bestSq = d; best = j; }
         }
         return best;

@@ -17,6 +17,7 @@ internal static class DanglyRigCheck
         Static(check);
         Census(check);
         Weights(check);
+        Ranks(check);
     }
 
     /// <summary>Oracle: hand arithmetic on the card's authored numbers -- <c>m = 1 - 112/255</c>,
@@ -171,5 +172,30 @@ internal static class DanglyRigCheck
             check.Expect(inRange, "no vertex names a bone slot the rig does not have");
             check.Expect(anchored, "an anchor rides the part's own bone, at weight 1");
         }
+    }
+
+    /// <summary>Oracle: the whole list in order. Mobilities as files give them (steps of 1/255), any at all, all equal, and close
+    /// together, with anchors between them.</summary>
+    private static void Ranks(Checker check)
+    {
+        var rng = new Random(11);
+        int far = 0;
+        for (int round = 0; round < 200; round++)
+        {
+            var mob = new float[rng.Next(1, 300)];
+            for (int i = 0; i < mob.Length; i++)
+                mob[i] = i > 0 && rng.Next(4) == 0 ? 0f : (round % 4) switch
+                {
+                    0 => 1f - rng.Next(1, 255) / 255f,
+                    1 => 1f - rng.NextSingle(),
+                    2 => 1f,
+                    _ => 0.5f + rng.NextSingle() * 1e-4f,
+                };
+            float[] sorted = Array.FindAll(mob, m => m > 0f);
+            Array.Sort(sorted);
+            for (int rank = 0; rank < sorted.Length; rank++)
+                if (DanglyRig.Ranked(mob, rank) != sorted[rank]) far++;
+        }
+        check.Expect(far == 0, $"{far} mobilities are not the ones of their rank in the sorted list");
     }
 }
