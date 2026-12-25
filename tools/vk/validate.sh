@@ -47,6 +47,17 @@ done
 # and its HOME under --out, so the session's own cx.log is never touched.
 pgrep -x nwmain-linux >/dev/null 2>&1 && echo ">> note: a client session is running and shares the GPU; the run will be slower"
 
+gpu_lock="${CX_GPU_LOCK:-${CX_LIVE_LOCK:-${XDG_CACHE_HOME:-$HOME/.cache}/cx-build-slots/live.lock}}"
+if [ "${CX_LIVE_LOCK_HELD:-0}" != 1 ] && [ "${CX_NO_LOCK:-0}" != 1 ] && command -v flock >/dev/null 2>&1; then
+  mkdir -p "$(dirname "$gpu_lock")"
+  exec 9>"$gpu_lock"
+  if ! flock -n 9; then
+    echo ">> waiting for live lock $gpu_lock..."
+    flock -w 2400 9 || { echo ">> timed out waiting for $gpu_lock" >&2; exit 2; }
+  fi
+  export CX_LIVE_LOCK_HELD=1
+fi
+
 [ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/cx-vk-validate.XXXXXX")
 mkdir -p "$out"
 echo ">> work dir: $out"

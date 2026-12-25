@@ -20,6 +20,17 @@ proton_pick || exit 1
 # proton" tested a stale DLL and cost a whole diagnosis. ~20s when nothing changed; CX_NO_BUILD=1 to
 # run exactly what is staged (bisecting, or a zip someone sent you).
 [ -n "$CX_NO_BUILD" ] || ./build-win.sh
+# Serialize with live/Proton runs so two sessions never overwrite $GAME/*.dll or share the GPU.
+live_lock="${CX_LIVE_LOCK:-${XDG_CACHE_HOME:-$HOME/.cache}/cx-build-slots/live.lock}"
+if [ "${CX_LIVE_LOCK_HELD:-0}" != 1 ] && [ "${CX_NO_LOCK:-0}" != 1 ] && command -v flock >/dev/null 2>&1; then
+  mkdir -p "$(dirname "$live_lock")"
+  exec 9>>"$live_lock"
+  if ! flock -n 9; then
+    echo ">> waiting for live lock $live_lock..." >&2
+    flock -w 2400 9 || { echo ">> timed out waiting for $live_lock" >&2; exit 2; }
+  fi
+  export CX_LIVE_LOCK_HELD=1
+fi
 # Every DLL the build staged, not a hand-kept list: the install shape is "unpack the zip here", and a
 # runtime library the proxy loads that this script forgot is the same stale-DLL diagnosis all over again.
 cp cx-windows-x64/*.dll "$GAME/"
