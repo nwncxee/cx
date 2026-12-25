@@ -75,7 +75,8 @@ public sealed unsafe partial class MeshBvh
     {
         Mesh = mesh;
         _builtBy = Environment.CurrentManagedThreadId;
-        Kept<FaceDef> faces = mesh.Faces;
+        Kept<FaceDef> facesOf = mesh.Faces;
+        ReadOnlySpan<FaceDef> faces = facesOf;
         int n = faces.Length;
         if (n == 0) return;
         if (n > MaxFaces) { Interlocked.Increment(ref _w.Refused); return; }
@@ -95,8 +96,8 @@ public sealed unsafe partial class MeshBvh
         _order = new int[n];
         ulong degraded = 0;
         int nodes;
-        Kept<Vector3> positions = mesh.Positions;
-        fixed (Vector3* posPtr = positions)
+        Kept<Vector3> positionsOf = mesh.Positions;
+        fixed (Vector3* posPtr = positionsOf)
         fixed (int* fvPtr = faceVerts)
         fixed (Vector3* bminPtr = _bmin)
         fixed (Vector3* bmaxPtr = _bmax)
@@ -106,12 +107,12 @@ public sealed unsafe partial class MeshBvh
         fixed (int* orderPtr = _order)
         {
             nodes = cxrs_mesh_bvh_build(
-                posPtr, (nuint)positions.Length, fvPtr, (nuint)n,
+                posPtr, (nuint)positionsOf.Length, fvPtr, (nuint)n,
                 bminPtr, bmaxPtr, leftPtr, startPtr, countPtr, orderPtr,
                 (nuint)cap, &degraded);
         }
-        GC.KeepAlive(faces);       // the tree worker runs beside the game, which frees what nobody holds
-        GC.KeepAlive(positions);
+        GC.KeepAlive(facesOf);         // the tree worker runs beside the game, which frees what nobody holds
+        GC.KeepAlive(positionsOf);
         if (nodes < 0) throw new IndexOutOfRangeException("MeshBvh: face vertex index out of range");
         _nodes = nodes;
         if (degraded > 0) Interlocked.Add(ref Degraded, (long)degraded);
@@ -125,8 +126,10 @@ public sealed unsafe partial class MeshBvh
     {
         normal = default;
         int best = -1;
-        if (Mesh.Faces.Length == 0) return -1;
         if (!Usable) return Walk(Mesh, from, ref to, scale, surfaceMask, out normal);
+        (Kept<FaceDef> facesOf, Kept<Vector3> positionsOf) = (Mesh.Faces, Mesh.Positions);
+        ReadOnlySpan<FaceDef> faces = facesOf;
+        ReadOnlySpan<Vector3> positions = positionsOf;
         Span<int> stack = stackalloc int[MaxDepth];
         int sp = 0;
         stack[sp++] = 0;
@@ -138,7 +141,7 @@ public sealed unsafe partial class MeshBvh
             if (_left[node] < 0)
             {
                 for (int k = _start[node]; k < _start[node] + _count[node]; k++)
-                    if (Face(Mesh, _order[k], from, ref to, scale, surfaceMask, out Vector3 nn)) { best = _order[k]; normal = nn; }
+                    if (Face(faces, positions, _order[k], from, ref to, scale, surfaceMask, out Vector3 nn)) { best = _order[k]; normal = nn; }
             }
             else if (sp + 2 <= stack.Length)
             {
@@ -149,6 +152,8 @@ public sealed unsafe partial class MeshBvh
             }
             else StackFull++;
         }
+        GC.KeepAlive(facesOf);
+        GC.KeepAlive(positionsOf);
         return best;
     }
 
@@ -167,8 +172,13 @@ public sealed unsafe partial class MeshBvh
     {
         normal = default;
         int best = -1;
-        for (int i = 0; i < mesh.Faces.Length; i++)
-            if (Face(mesh, i, from, ref to, scale, surfaceMask, out Vector3 nn)) { best = i; normal = nn; }
+        (Kept<FaceDef> facesOf, Kept<Vector3> positionsOf) = (mesh.Faces, mesh.Positions);
+        ReadOnlySpan<FaceDef> faces = facesOf;
+        ReadOnlySpan<Vector3> positions = positionsOf;
+        for (int i = 0; i < faces.Length; i++)
+            if (Face(faces, positions, i, from, ref to, scale, surfaceMask, out Vector3 nn)) { best = i; normal = nn; }
+        GC.KeepAlive(facesOf);
+        GC.KeepAlive(positionsOf);
         return best;
     }
 
@@ -182,16 +192,21 @@ public sealed unsafe partial class MeshBvh
         if (tree != null && tree.Usable) return tree.Overlap(lo, hi, faces, out full);
         int n = 0;
         full = false;
-        for (int i = 0; i < mesh.Faces.Length; i++)
+        (Kept<FaceDef> facesOf, Kept<Vector3> positionsOf) = (mesh.Faces, mesh.Positions);
+        ReadOnlySpan<FaceDef> all = facesOf;
+        ReadOnlySpan<Vector3> positions = positionsOf;
+        for (int i = 0; i < all.Length; i++)
         {
-            ref readonly FaceDef f = ref mesh.Faces[i];
-            if ((uint)f.V0 >= (uint)mesh.Positions.Length || (uint)f.V1 >= (uint)mesh.Positions.Length
-                || (uint)f.V2 >= (uint)mesh.Positions.Length) continue;
-            Vector3 a = mesh.Positions[f.V0], b = mesh.Positions[f.V1], c = mesh.Positions[f.V2];
+            ref readonly FaceDef f = ref all[i];
+            if ((uint)f.V0 >= (uint)positions.Length || (uint)f.V1 >= (uint)positions.Length
+                || (uint)f.V2 >= (uint)positions.Length) continue;
+            Vector3 a = positions[f.V0], b = positions[f.V1], c = positions[f.V2];
             if (!Touch(Vector3.Min(a, Vector3.Min(b, c)), Vector3.Max(a, Vector3.Max(b, c)), lo, hi)) continue;
             if (n == faces.Length) { full = true; break; }
             faces[n++] = i;
         }
+        GC.KeepAlive(facesOf);
+        GC.KeepAlive(positionsOf);
         return n;
     }
 
@@ -242,13 +257,13 @@ public sealed unsafe partial class MeshBvh
 
     private static float Dist2(in AabbNode n, Vector3 p) => Dist2(n.BMin, n.BMax, p);
 
-    private static bool Face(MeshDef mesh, int i, Vector3 from, ref Vector3 to, float scale, ulong surfaceMask, out Vector3 normal)
+    private static bool Face(ReadOnlySpan<FaceDef> faces, ReadOnlySpan<Vector3> positions, int i, Vector3 from, ref Vector3 to, float scale, ulong surfaceMask, out Vector3 normal)
     {
         normal = default;
-        ref readonly FaceDef f = ref mesh.Faces[i];
+        ref readonly FaceDef f = ref faces[i];
         if ((surfaceMask >> (f.Surface & 63) & 1) == 0) return false;
         FacesTested++;
-        Vector3 a = mesh.Positions[f.V0] * scale, b = mesh.Positions[f.V1] * scale, c = mesh.Positions[f.V2] * scale;
+        Vector3 a = positions[f.V0] * scale, b = positions[f.V1] * scale, c = positions[f.V2] * scale;
         // The face's STORED plane, which is what the 7-argument polyhit takes (face+0 and face+0xc); scaling
         // the vertices scales the plane distance with them and leaves the normal alone.
         if (!HitTest.PolyHit(a, b, c, f.PlaneNormal, f.PlaneDistance * scale, from, ref to)) return false;
@@ -264,22 +279,26 @@ public sealed unsafe partial class MeshBvh
     {
         normal = default;
         int best = -1;
-        if (tree.Tree.Length == 0) return -1;
+        (Kept<AabbNode> nodesOf, Kept<FaceDef> facesOf, Kept<Vector3> positionsOf) = (tree.Tree, mesh.Faces, mesh.Positions);
+        ReadOnlySpan<AabbNode> nodes = nodesOf;
+        ReadOnlySpan<FaceDef> faces = facesOf;
+        ReadOnlySpan<Vector3> positions = positionsOf;
+        if (nodes.Length == 0) return -1;
         Span<int> stack = stackalloc int[64];
         int sp = 0;
         stack[sp++] = 0;
         while (sp > 0)
         {
             int ni = stack[--sp];
-            ref readonly AabbNode nd = ref tree.Tree[ni];
+            ref readonly AabbNode nd = ref nodes[ni];
             if (!HitTest.BoxHit(from, to, nd.BMin * scale, nd.BMax * scale)) continue;
             if (nd.Face >= 0)
             {
-                if (nd.Face >= mesh.Faces.Length) continue;
-                ref readonly FaceDef f = ref mesh.Faces[nd.Face];
+                if (nd.Face >= faces.Length) continue;
+                ref readonly FaceDef f = ref faces[nd.Face];
                 if ((surfaceMask >> (f.Surface & 63) & 1) == 0) continue;
                 FacesTested++;
-                Vector3 a = mesh.Positions[f.V0] * scale, b = mesh.Positions[f.V1] * scale, c = mesh.Positions[f.V2] * scale;
+                Vector3 a = positions[f.V0] * scale, b = positions[f.V1] * scale, c = positions[f.V2] * scale;
                 if (HitTest.PolyHit(a, b, c, f.PlaneNormal, f.PlaneDistance * scale, from, ref to))
                 { best = nd.Face; normal = f.PlaneNormal; }
             }
@@ -291,7 +310,7 @@ public sealed unsafe partial class MeshBvh
                 int l = nd.Left, rr = nd.Right;
                 if (l >= 0 && rr >= 0)
                 {
-                    bool lNear = Dist2(tree.Tree[l], from) <= Dist2(tree.Tree[rr], from);
+                    bool lNear = Dist2(nodes[l], from) <= Dist2(nodes[rr], from);
                     stack[sp++] = lNear ? rr : l;
                     stack[sp++] = lNear ? l : rr;
                 }
@@ -300,6 +319,9 @@ public sealed unsafe partial class MeshBvh
             }
             else StackFull++;
         }
+        GC.KeepAlive(nodesOf);
+        GC.KeepAlive(facesOf);
+        GC.KeepAlive(positionsOf);
         return best;
     }
 }

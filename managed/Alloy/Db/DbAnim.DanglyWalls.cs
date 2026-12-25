@@ -199,17 +199,22 @@ public static unsafe partial class DbAnim
         int n = MeshBvh.Overlap(m, lo, hi, scratch, out bool full);
         if (full) _dangly.WallTruncated++;
         bool mirrored = w.GetDeterminant() < 0f;
-        int nv = m.Positions.Length;
+        (Kept<FaceDef> facesOf, Kept<Vector3> positionsOf) = (m.Faces, m.Positions);
+        ReadOnlySpan<FaceDef> faces = facesOf;
+        ReadOnlySpan<Vector3> positions = positionsOf;
+        int nv = positions.Length;
         for (int i = 0; i < n; i++)
         {
             if (g.Full) { g.Dropped += n - i; break; }
-            ref readonly FaceDef f = ref m.Faces[scratch[i]];
+            ref readonly FaceDef f = ref faces[scratch[i]];
             if ((uint)f.V0 >= (uint)nv || (uint)f.V1 >= (uint)nv || (uint)f.V2 >= (uint)nv) continue;
-            Vector3 a = Vector3.Transform(m.Positions[f.V0], w), b = Vector3.Transform(m.Positions[f.V1], w),
-                    c = Vector3.Transform(m.Positions[f.V2], w);
+            Vector3 a = Vector3.Transform(positions[f.V0], w), b = Vector3.Transform(positions[f.V1], w),
+                    c = Vector3.Transform(positions[f.V2], w);
             if (mirrored) g.Offer(a, c, b);
             else g.Offer(a, b, c);
         }
+        GC.KeepAlive(facesOf);
+        GC.KeepAlive(positionsOf);
     }
 
     /// <summary>The period's collision clause, empty when no part gathered or kept faces.</summary>
