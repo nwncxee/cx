@@ -28,10 +28,10 @@ object destroy   CAurObject vtable slot 0/1 -> Seam/ObjectSlots.Destroy (-> Rele
                      -> SceneDb.Objects.Free   generation++ and Dirty.Destroyed
                      -> CallbackList.FreeAll, ObjectSlots.FreeEngineList
                      -> Facade.Retire          null the SafePointers, null ObjFacade, quarantine the shell
-                   consumed next fold by DbFeed.Records.ObjectDied: DbRelease per seated slot,
-                   DbInputs.PartDestroyed per part, DbGrid.Remove, DbGui.Left
+                   consumed next fold (cx_core::alloy::db::fold): the seat of each of its parts given up, the object
+                   out of the grid; then, from its lines, DbInputs.PartDestroyed per part, DbGui.Left
 scene destroy    CAurScene dtor slot -> Seam/SceneSlots.Die -> Db/DbScene.Destroy
-                     -> one object destroy per member (backwards; ObjectDied unlinks as it goes)
+                     -> one object destroy per member (backwards; the fold unlinks as it goes)
                      -> SceneShell.Release (null +0x130/+0x138 FIRST, then free the mirror)
                      -> SceneDb.Scenes.Free
 model release    ModelCache.Release -> DelRef -> Trim -> ModelCache.Evict
@@ -84,7 +84,7 @@ beside them. An arena range id was a fifth; it is an `int` still, but carries it
 
 | Table | Key | Guard that exists | What is left |
 |---|---|---|---|
-| `AlloyRenderer._oDbPart` ↔ `SceneDb.PartSlot` (the ownership table) | part index both ways | `DbSeat` is idempotent on `_oDbPart[held] == part`; `DbRelease` refuses unless `_oDbPart[i] == part` | told at the destroy edge, so closed |
+| the draw seats (`cx_core::alloy::db::seats`, read through `SeatTable`) ↔ `SceneDb.PartSlot` | part index both ways | a part holds a seat only while the seat names that part; giving up another's seat is refused. The seat's tenancy (`RouteGate.EnrollGen`) says for whom what stands in the slot was built | told at the destroy edge, so closed; the seat audit counts what the two disagree on |
 | the texture slots' waiting parts (`tex_slots/deps.rs`) | bare part number | `mark_part` tests that the part is live | a recycled index gets a spurious `Dirty.Texture` — one extra restage, benign |
 | `DbInputs._lightPart` / `_emitPart` | bare `int part` | `Light`/`Emitter` test `Parts.LiveAt(p)`; `PartDestroyed` is called from both folds | told, so closed (R1-11 fixed exactly this: "a reused part index revived a dead light") |
 | `PltColors._words` | ownership-slot number | `Stage` validates the **object** handle and `Clear`s the slot on a dead one | the flag word persists on a slot until something restages or clears it |
@@ -115,8 +115,8 @@ this section is its checklist. The handlers as written:
   `TexWork::device_lost`).
 - `PltPalettes.ContextLost` forgets the palette's name and marks it to be sent again (`palette::lost`) — correct for a dead context, and the reason
   `AurClearPalette` orphaning a live texture through it is a bug rather than a policy (see the gaps).
-- `DbFeed.ContextLost` resets `DbGrid` and `DbInputs` and re-marks every live part `Dirty.Created` so the next
-  fold rebuilds the side tables. The records themselves survive: they are CPU state and the game still owns
+- `DbFeed.ContextLost` resets `DbGrid` and `DbInputs` re-marks every live part `Dirty.Created` and every live object `Dirty.Xform`, so the next
+  fold rebuilds the side tables and files each object again. The records themselves survive: they are CPU state and the game still owns
   the objects.
 
 If context recreation ever lands, this part is the checklist, and the first thing to re-check is that
@@ -250,7 +250,7 @@ One priority inversion worth knowing about: `MeshArena.Acquire` (from the fold, 
 |---|---|---|---|
 | The six `DbTable`s — `Scenes` 4096, `Objects` 65536, `Parts` 524288, `Cameras` 4096, `Tiles` 16384, `Lights` 16384 (`Db/DbTable.cs` over Rust's `record_table.rs`) | `DbTable.Alloc`, which also marks `Dirty.Created` | `DbTable.Free`, generation++ and `Dirty.Destroyed`. Objects: `ObjectSlots.ReleaseRecord` / `TileBuild.FreeObject` / `TextObjects.Destroy`. Scenes: `DbScene.Destroy`. Cameras: `DbCamera.Destroy`. Tiles: `TileBuild.Drop`. Lights: `TileBuild.FreeLights` | none — CPU only |
 | The dirty lists (Rust's, read through `DbTable.DirtyIndex`/`DirtyAt`) | `DbTable.Mark`, appended once per slot per frame at the first bit | `DbTable.TakeDirty`, from `RenderSnapshot.Publish` after the fold | none |
-| The ownership table's DB columns `_oDbPart`/`_oDbRecipe` and the back-reference `SceneDb.PartSlot` | `AlloyRenderer.DbSeat` (`Scene/AlloyRenderer.Db.cs`), from `DbFeed.FoldOnePart` on a dirty part | `AlloyRenderer.DbRelease`, from `ObjectDied`, `ReleaseRangeOutside` (a tree change) and the part fold's `Dirty.Destroyed` | the record epoch bump in `AlloyRenderer.ContextLost` |
+| The draw seats (163840; Rust's `Seats` in `rust/cx_core/src/alloy/db/seats.rs`, whose columns C# reads in place through `SeatTable`) and the back-reference `SceneDb.PartSlot` | the frame's fold (`cx_core::alloy::db::fold`) on a dirty part that has a recipe and is not a panel's. A part that finds the table full stands in line and is asked again as seats come free | the fold: a part or its object destroyed, a tree that no longer has the part, an object that went to a panel. The seat is free at once and its tenancy never comes again | the record epoch bump in `AlloyRenderer.ContextLost`; the seats stay |
 | The per-draw records in the Vulkan record and handle blocks (`VkColourState.Records`/`.TexH`) | `AlloyRenderer.DbStage` / `StageDbPart` writes them; `Issue.UploadDraws` hands the moved slots to the Vulkan frame | re-written when the part is marked dirty; the slot is unstamped by `UnstampRecord` at a reseat | the blocks go with the `VkColourState` the next device remakes; `AlloyRenderer.ContextLost` zeroes the GPU capacity `_recCapGpu` **and** bumps the record epoch (#242: the capacity so the next upload reallocates, the epoch so every record is rebuilt rather than assumed still on the GPU) |
 | DB bone slots in the renderer's bone stage | `DbAnim.SkinObject` → `AlloyRenderer.DbAllocBone` (owner `-2`, so the engine path's two reclaimers skip it by construction) | `DbAnim.Unskin` → `DbFreeBone`, from the part going disabled/merged, a refused palette, and `DbAnim.OnRetire` walking the object's range | nothing to undo: the stage `_boneStage` is native and survives the device, and the GPU block is the `VkColourState`'s, which the next colour pass grows and refills from the stage, so the slots stay claimed |
 | Bone CELLS inside those slots, for rigged dangly parts (`DbAnim.DanglyBones.cs`) | `DanglyBoneAlloc` from the dangly dispatch: a power-of-two run of 2..64 bones, cut from a slot `DbAllocBone` claimed; the part's `PartBoneBase` is the run's ABSOLUTE first bone | `DanglyBoneFree`, from the part switching to stock motion, its node turning out Static, and `DanglyBonesForget` over the whole part range on retire / tree change / LOD swap. The SLOT stays claimed — a DB bone slot is sticky by design, and the next rig of that size takes the cell | `DanglyBonesContextLost` asks for every one of them back; the GAME thread acts on it at the end of its next dangly walk, because that is where they are owned |
@@ -310,7 +310,7 @@ GUI content programs: `GuiPassVk`'s `Content` table keeps one program id per pai
 
 | Resource | Created by | Killed by | Context loss |
 |---|---|---|---|
-| The visible-set index (`DbGrid`: 64×64 wrapping cells of one NWN tile, a static list per cell, one mover list, one unbounded list) | `DbGrid.File` from `DbFeed.FileObject`, on `Dirty.Created`/`Xform` and retried until the sphere is real (a static filed with a zero sphere would be unbounded for the session) | `DbGrid.Remove(o)` from `ObjectDied`; `DbGrid.Reset` from `DbFeed.ContextLost`. A cell's box only ever grows, which costs a candidate and never a miss | via `DbFeed.ContextLost` |
+| The visible-set index (`DbGrid`: 64×64 wrapping cells of one NWN tile, a static list per cell, one mover list, one unbounded list) | the fold (`cx_core::alloy::db::box_grid`), on `Dirty.Created`/`Xform` and retried until the sphere is real (a static filed with a zero sphere would be unbounded for the session) | the fold, as the object dies; `DbGrid.Reset` from `DbFeed.ContextLost`. A cell's box only ever grows, which costs a candidate and never a miss | via `DbFeed.ContextLost`, which marks every live object to be filed again |
 | The hit index (`HitGrid`) and the per-object hit columns | `HitFeed.NoteObject` seeds the columns; `HitFeed.Fold` files the grid once per frame, from `DbAnim` after the world matrices are written and before `TakeDirty` | `HitGrid.Remove(o)` inside `HitFeed.Fold`, off the `Dirty.Destroyed` mark the table already carries — "nothing on destroy", deliberately | none — CPU only |
 | Per-`MeshDef` triangle BVHs (`MeshBvh`) | queued when `HitFeed.NotePart` notes a mesh, built on the tree worker and filed by the game thread in `HitFeed.Fold`; a pick on a mesh still queued builds it on the spot | `MeshBvh.Evict`, subscribed to `ModelCache.Evicting` from `HitFeed.HookEviction` — lazily on first real use rather than at `Initialize`, because `ModelCache.SelfCheck` assigns `Evicting = null` partway through its own run and would drop an earlier subscription | none |
 | The tile table and its cell map (`TileBuild._byCell`, `_statics`, `SceneDb.Tile*`) | `TileBuild.SpawnTile` / `PlaceStatic`, after `SetTileset` | `TileBuild.Drop(t)` from `DeleteTile`, from `Revoke` (the registry world walk) and from `Forget(ModelDef)` (a model eviction pulls every placement standing on it). `Drop` frees the tile's statics, its lights, its object and the record | none |
@@ -323,8 +323,8 @@ GUI content programs: `GuiPassVk`'s `Content` table keeps one program id per pai
 These are session-lifetime on purpose. Listed so they are not mistaken for leaks, and so the next person who
 adds one knows the shape:
 
-- **Every `SceneDb` column** (plain ones are Rust's memory, `rust/cx_core/src/alloy/db/scene_columns.rs`), the `DbTable` free lists, `DbGrid`'s six index arrays, `DbGui`'s four,
-  `DbFeed`'s view/visible/retry/seated arrays, `SceneFeed`'s per-scene stamps. Fixed size, type-init, cleared
+- **Every `SceneDb` column** (plain ones are Rust's memory, `rust/cx_core/src/alloy/db/scene_columns.rs`), the `DbTable` free lists, the draw seats' columns, `DbGrid`'s cells and links, `DbGui`'s four index arrays,
+  the fold's lists of who waits and who has no seat (each part once in each), `DbFeed`'s view/visible arrays, `SceneFeed`'s per-scene stamps. Fixed size, type-init, cleared
   per record by `DbFeed.InitObject` / `DbScene.Create` / `DbCamera.Create` / `PartTree.Clear`.
 - **The two `RenderSnapshot.Frame`s.** Grown once, reused forever; `DbSceneSelfCheck` asserts that a warm
   `Publish` allocates **zero** bytes, which is the NativeAOT rule for a hook (a collection on the game thread

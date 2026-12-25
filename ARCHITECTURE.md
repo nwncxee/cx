@@ -40,6 +40,21 @@ are the exception: AMD's GLSL, compiled when `build.sh` runs (`tools/ffx/`) and 
 `check-shaders.py`, the SSBO and UBO slot gates and the `cx_*.shd` contract never see them; they change through
 `native/ffx/sdk-1.1.4.patch`.
 
+**The frame's fold.** What the scene database had marked since the last frame becomes draws in one place, `cx_core::alloy::db::fold`: it
+seats and unseats parts, files objects in the grid, and hands C# a list of the rest (`SeatTable.Fold`, done line by line in
+`DbFeed.Records.cs`). A frame with nothing marked and nobody waiting makes no call; any other makes one, and one more per 4,096 lines, for
+parts that wait for a mesh, and where a line C# has yet to do reads a seat the fold is about to move. The seats
+(`cx_core::alloy::db::seats`) and both grids (`cx_core::alloy::db::box_grid`) are Rust's, read by C# in place. Who may write when:
+
+| What | Written by | Read by |
+|---|---|---|
+| a seat's part, recipe, tenancy, the free list, the chains, the counts | Rust, in a call of the game thread's | anyone between two calls (`Lent<T>`: C# cannot write them) |
+| the rest of a slot's `RouteGate` | C#: the game thread, or the one route worker whose range has the slot while the game thread waits | the same |
+| the clocks | Rust in a call, and C#'s game thread for what it changes itself | anyone between two calls |
+| the grid | Rust, in a call of the game thread's | a query, which is such a call |
+
+A line names its slot and its part, since the table may be ahead of it: do a slot's columns between its `Seat` line and its next `Vacate`.
+
 ## Adding a service
 
 
