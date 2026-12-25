@@ -129,6 +129,25 @@ internal static unsafe partial class DrawRecipe
         return s.ToString();
     }
 
+    /// <summary>What a whole pass of <see cref="Audit"/> finds now, without the draw seats: "" for nothing.</summary>
+    internal static string AuditedNow()
+    {
+        long begun = Audit([], []);   // the pass under way may have begun with other tables
+        while (Audit([], []) == begun) { }
+        return Audited();
+    }
+
+    /// <summary>What a table all of whose models, parts and private recipes are gone still counts: "" when that is nothing.</summary>
+    internal static string LeftForCheck()
+    {
+        (string What, int N)[] all =
+        [
+            ("recipes", Count), ("nodes", _head->Nodes + _head->NodesWithMaterial), ("texture waits", _head->TexWaits), ("mesh waits", _head->RangeWaits),
+            ("refusals", _head->Refused), ("wanted pairs", _head->Wants), ("models", _own.Models.Count), ("content rows", ContentTable.Used + ContentTable.Parked),
+        ];
+        return string.Join(", ", all.Where(static a => a.N != 0).Select(static a => $"{a.N} {a.What}"));
+    }
+
     /// <summary>The table's sums and every list in its order.</summary>
     internal static string BooksForCheck()
     {

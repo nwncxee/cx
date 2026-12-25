@@ -77,6 +77,11 @@ impl<T> OsMutex<T> {
     pub fn lock(&self) -> OsMutexGuard<'_, T> {
         OsMutexGuard { _held: self.lock.lock(), value: self.value.get() }
     }
+
+    /// `None` when another thread holds it, as [`OsLock::try_lock`].
+    pub fn try_lock(&self) -> Option<OsMutexGuard<'_, T>> {
+        Some(OsMutexGuard { _held: self.lock.try_lock()?, value: self.value.get() })
+    }
 }
 
 impl<T> core::ops::Deref for OsMutexGuard<'_, T> {

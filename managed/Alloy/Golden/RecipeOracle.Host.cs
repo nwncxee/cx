@@ -25,6 +25,7 @@ internal static partial class RecipeOracle
         private readonly Stack<Action> _back = new();
         private readonly Dictionary<string, string> _was = [];
         private int _parts = 1;
+        internal Action<string> Left { get; init; } = static _ => { };
 
         internal Host(Action<string> say, int? verts)
         {
@@ -55,6 +56,7 @@ internal static partial class RecipeOracle
             foreach (int r in Own) if (DrawRecipe.Held(r) && DrawRecipe.IsDynamic(r)) DrawRecipe.RetireDynamic(DrawRecipe.IdOf(r));
             foreach (ModelDef m in Loose) DrawRecipe.Forget(m);
             while (ModelCache.EvictLeastRecent()) { }
+            Left(DrawRecipe.LeftForCheck());
             while (_back.Count > 0) _back.Pop()();
         }
 

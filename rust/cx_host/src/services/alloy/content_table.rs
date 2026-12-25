@@ -62,6 +62,11 @@ impl Table {
         r
     }
 
+    /// Runs `f` on the rows unless another thread is at them, when it gets `None`: it never waits.
+    pub fn glance<R>(&self, f: impl FnOnce(Option<&ContentTable>) -> R) -> R {
+        f(self.rows.try_lock().as_deref())
+    }
+
     /// The rows are to be looked over again.
     pub fn stir(&self) {
         self.head.epoch.fetch_add(1, Ordering::AcqRel);

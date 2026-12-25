@@ -15,7 +15,10 @@ internal static partial class RecipeOracle
     /// <summary>The fixed script: each scene starts from empty tables, and each step of it is up to five rows.</summary>
     private sealed partial class Script
     {
-        internal static List<string> Rows() => new Script().Run();
+        internal static List<string> Rows(List<string> left) => new Script { _left = left }.Run();
+
+        /// <summary>What the audit found at the end of a scene, and what a scene that was put away left in the tables.</summary>
+        private List<string> _left = [];
 
         private readonly List<string> _rows = [];
         private readonly List<string> _answers = [];
@@ -73,7 +76,12 @@ internal static partial class RecipeOracle
         {
             _scene = name;
             _answers.Clear();
-            using (_on = new Host(Say, verts)) { play(); Step("the end"); }
+            using (_on = new Host(Say, verts) { Left = what => _left.Add($"{name}: {what}") })
+            {
+                play();
+                Step("the end");
+                _on.Left(DrawRecipe.AuditedNow());
+            }
             string left = _answers.Count == 0 ? "-" : string.Join(", ", _answers);
             _rows.Add($"answers\t{_scene}: put away\t{left}");
         }

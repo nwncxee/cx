@@ -187,6 +187,10 @@ internal static unsafe partial class DrawRecipe
     private static extern int cxrs_recipes_of_model(IntPtr t, uint model, int from);
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern void cxrs_recipes_pump(IntPtr t);
+    [DllImport("cxrs")]
+    private static extern long cxrs_recipes_audit(IntPtr t, IntPtr rows, int* partOf, int* recipeOf, int seats);
+    [DllImport("cxrs")]
+    private static extern int cxrs_recipes_audited(int k, byte** name, int* len);
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_recipes_users(IntPtr t, int r);
     [DllImport("cxrs")]

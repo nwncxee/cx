@@ -9,6 +9,8 @@ use alloc::boxed::Box;
 
 use cx_core::alloy::db::draw_recipe::{RETIRE_NOT_HELD, RETIRE_NOW};
 use cx_core::alloy::db::recipes::{Gone, Head, Key, Late, Place, Recipes, SharedView, TEXTURES, Terms};
+use cx_host::services::alloy::content_table::Table;
+use cx_host::services::alloy::scene::scene;
 use cx_host::services::alloy::textures::{diffuse, loading};
 
 use super::textures::{of, room};
@@ -307,6 +309,27 @@ pub unsafe extern "C" fn cxrs_recipes_assign(t: *mut Recipes, was: i32, to: i32,
 pub unsafe extern "C" fn cxrs_recipes_of_model(t: *const Recipes, model: u32, from: i32) -> i32 {
     // SAFETY: see the module's.
     number(unsafe { &*t }.of_model(model, from.max(0) as usize))
+}
+
+/// Looks through one share of the recipes, the content rows of `rows`, the parts and the `seats` draw seats for what names something
+/// that is gone; returns the passes finished so far. On the game thread, in no other call on the scene.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_recipes_audit(t: *const Recipes, rows: *const Table, part_of: *const i32, recipe_of: *const i32, seats: i32) -> i64 {
+    // SAFETY: see the module's; `rows` is a live table, and both lists hold `seats` numbers.
+    unsafe { scene().audit_recipes(&*t, &*rows, part_of, recipe_of, seats.max(0) as usize) }
+}
+
+/// What the last finished pass found of the `k`th kind, -1 past the last; `name` gets what it is called and `len` how long that is.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_recipes_audited(k: i32, name: *mut *const u8, len: *mut i32) -> i32 {
+    // SAFETY: on the game thread; a negative kind is past the last.
+    let Some((called, found)) = (unsafe { scene().audited_recipes(k as usize) }) else { return -1 };
+    // SAFETY: see the module's.
+    unsafe {
+        name.write(called.as_ptr());
+        len.write(called.len() as i32);
+    }
+    found
 }
 
 /// A frame has passed.

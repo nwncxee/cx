@@ -194,6 +194,9 @@ internal static unsafe partial class ContentTable
 
     internal static void Attach(ExtenderLog log) => _st.Log = log;
 
+    /// <summary>The table, for <see cref="DrawRecipe.Audit"/> alone.</summary>
+    internal static IntPtr TableForAudit => _st.Table;
+
     internal static int Used => Volatile.Read(ref _st.Head->Used);
     internal static int Cap => Volatile.Read(ref _st.Head->Cap);
     internal static long FreeSerial => Volatile.Read(ref _st.Head->FreeSerial);

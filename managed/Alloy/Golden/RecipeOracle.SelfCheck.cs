@@ -17,10 +17,14 @@ internal static partial class RecipeOracle
     {
         var check = new Checker(log, "RecipeOracle.SelfCheck");
         if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the script would run through the session's own recipes"); return; }
-        List<string> rows = Script.Rows(), again = Script.Rows();
+        List<string> left = [], rows = Script.Rows(left), again = Script.Rows([]);
         int at = rows.Zip(again).TakeWhile(r => r.First == r.Second).Count();
         check.Expect(rows.Count == again.Count && at == rows.Count,
             $"a second run records what the first did, not `{again.ElementAtOrDefault(at)}` for `{rows.ElementAtOrDefault(at)}`");
+        left.RemoveAll(static l => l.EndsWith(": ", StringComparison.Ordinal));
+        // two scenes make what the audit is there to find: proxies no part draws, and rows of objects that never were
+        check.Expect(left is ["proxies:  private recipes undrawn 2", "rows grow:  rows without an object 400"],
+            $"no other scene ends with a dead id, and none leaves a count behind: {string.Join("; ", left)}");
         TexOracle.Compare(check, rows, "golden/RecipeOracle", "recipe-oracle", null);
         log.Info(check.Ok ? $"RecipeOracle.SelfCheck: passed ({rows.Count} rows)" : "RecipeOracle.SelfCheck: FAILED");
     }

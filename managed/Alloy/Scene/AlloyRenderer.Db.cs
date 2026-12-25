@@ -176,6 +176,13 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>High-water mark of the ownership table, for <see cref="TileHlod"/>'s static tile scan.</summary>
     internal static int DbOwnCount => _ownCount;
 
+    /// <summary>A share of <see cref="DrawRecipe.Audit"/>, over the seats there are; answers the whole passes so far.</summary>
+    internal static long AuditRecipes()
+    {
+        int seats = Math.Min(_ownCount, _oDbPart.Length);
+        return DrawRecipe.Audit(_oDbPart.AsSpan(0, seats), _oDbRecipe.AsSpan(0, seats));
+    }
+
     /// <summary>Current draw class of seated slot <paramref name="slot"/> (255 when out of range), for
     /// <see cref="TileHlod"/>'s live invalidation check.</summary>
     internal static byte DbSlotCls(int slot) => (uint)slot < (uint)_oCls.Length ? _oCls[slot] : (byte)255;

@@ -879,6 +879,26 @@ internal static unsafe partial class DrawRecipe
         _own.Models.Forget(model);
     }
 
+    /// <summary>Looks through a 64th of the recipes, the content rows, the parts and the draw seats for what names something that is
+    /// gone, or what nothing names any more, for <see cref="Audited"/>. It changes nothing, as <see cref="SceneDb.Audit"/>, which goes
+    /// with it. Answers the whole passes made so far.</summary>
+    internal static long Audit(ReadOnlySpan<int> partOf, ReadOnlySpan<int> recipeOf)
+    {
+        fixed (int* parts = partOf, recipes = recipeOf)
+            return cxrs_recipes_audit(_table, ContentTable.TableForAudit, parts, recipes, Math.Min(partOf.Length, recipeOf.Length));
+    }
+
+    /// <summary>What the last whole pass found, by kind; the kinds it found none of are left out.</summary>
+    internal static string Audited()
+    {
+        var all = new System.Text.StringBuilder();
+        byte* name;
+        int len;
+        for (int k = 0, found; (found = cxrs_recipes_audited(k, &name, &len)) >= 0; k++)
+            if (found != 0) all.Append(all.Length == 0 ? " " : ", ").Append(System.Text.Encoding.UTF8.GetString(name, len)).Append(' ').Append(found);
+        return all.ToString();
+    }
+
     /// <summary>The share of the table <see cref="MakeRoom"/> keeps free, and of the texture slots: a sixteenth.</summary>
     internal const int RoomShare = 16;
     /// <summary>Idle models one frame evicts at most to make room: each eviction walks the table in <see cref="Forget"/>.</summary>
