@@ -298,7 +298,7 @@ internal static unsafe class MdlParseCheck
             for (int c = 0; c < have; c++)
             {
                 ControllerTrack k = n.Controllers[c];
-                int id = MdlBinary.EngineControllerId(k.Type, n.Kind);
+                int id = MdlNodes.EngineControllerId(k.Type, n.Kind);
                 if (id != t.Ctl[at + c * 4] || k.Times.Length != t.Ctl[at + c * 4 + 1]
                     || k.Columns != t.Ctl[at + c * 4 + 2] || (k.Bezier ? 1 : 0) != t.Ctl[at + c * 4 + 3])
                 {
@@ -360,17 +360,17 @@ internal static unsafe class MdlParseCheck
                      + $"cx PARSE {cx:F1} ms on cx-mdlcheck vs engine {eng:F1} ms on the main thread "
                      + $"(outermost ReadSync only; compare {cmp:F1} ms worker, snapshot {snap:F1} ms main, "
                      + $"{_failedParse} unparsed, {_refusals} with refusals, {_refused} refused, {_dropped} dropped, "
-                     + $"{queued} still queued, {MdlPost.OutOfRange} out-of-range index/indices"
-                     + (MdlParser.MaterialHintMisses != 0
-                        ? $", {MdlParser.MaterialHintMisses} mesh(es) asked for a .mtr hint before it was read"
+                     + $"{queued} still queued, {MdlParser.Tally.OutOfRange} out-of-range index/indices"
+                     + (MdlParser.Tally.HintMisses != 0
+                        ? $", {MdlParser.Tally.HintMisses} mesh(es) asked for a .mtr hint before it was read"
                         : "") + (MtrFeed.Stats() is { Length: > 0 } ms ? ", " + ms : "") + ")");
         Interlocked.Exchange(ref _engineTicks, 0);
         Interlocked.Exchange(ref _parseTicks, 0);
         Interlocked.Exchange(ref _cmpTicks, 0);
         Interlocked.Exchange(ref _snapTicks, 0);
         _seen = _compared = _dropped = _refused = _failedParse = _fromAscii = _fromBinary = _refusals = 0;
-        MdlParser.MaterialHintMisses = 0;
-        MdlPost.OutOfRange = 0;
+        MdlParser.Tally.HintMisses = 0;
+        MdlParser.Tally.OutOfRange = 0;
         Array.Clear(_bad);
     }
 

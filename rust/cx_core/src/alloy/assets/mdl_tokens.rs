@@ -4,7 +4,7 @@ use vstd::prelude::*;
 use super::types::*;
 
 // ===========================================================================
-// 1. MdlTokens (`managed/Alloy/Mdl/MdlTokens.cs`) -- Verus-verified
+// 1. Model text tokens -- Verus-verified
 // ===========================================================================
 
 #[inline]
@@ -86,7 +86,7 @@ pub const fn mdl_ascii_lower(c: u8) -> u8 {
     }
 }
 
-/// Length up to the first NUL byte, or `s.len()` when no NUL is present (`MdlTok.Cstr`).
+/// Length up to the first NUL byte, or `s.len()` when no NUL is present.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r <= s.len(),
@@ -114,98 +114,7 @@ pub fn mdl_cstr_len(s: &[u8]) -> usize {
     n
 }
 
-/// Next line of `data` from `at`, trimmed as `dofile` trims it (`MdlTok.NextLine`).
-/// Safe for arbitrary `at` (clamped at `data.len()`). Strictly advances `next_at` whenever `at < data.len()`.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-    ensures
-        r.next_at <= data.len(),
-        at < data.len() ==> r.next_at > at,
-        r.start <= r.end && r.end <= data.len(),
-        r.dropped == 0 ==> (r.start < r.end && data@[r.start as int] != b'#'),
-))]
-pub fn mdl_next_line(data: &[u8], at: usize) -> MdlLineSpan {
-    let n = data.len();
-    if at >= n {
-        return MdlLineSpan {
-            start: n,
-            end: n,
-            next_at: n,
-            dropped: 1,
-            _pad: [0; 7],
-        };
-    }
-    let mut start = at;
-    let mut end = start;
-    while end < n && data[end] != b'\n' && data[end] != b'\r' {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                at <= end && end <= n,
-                n == data.len(),
-                start == at,
-            ]);
-            verus_builtin::decreases(n - end);
-        });
-        end += 1;
-    }
-    let mut after = end;
-    while after < n && data[after] == b'\r' {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                end <= after && after <= n,
-                n == data.len(),
-                after > end || after == end,
-            ]);
-            verus_builtin::decreases(n - after);
-        });
-        after += 1;
-    }
-    if after < n && data[after] == b'\n' {
-        after += 1;
-    }
-    while start < end && (data[start] == b' ' || data[start] == b'\t') {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                at <= start && start <= end && end <= n,
-                n == data.len(),
-            ]);
-            verus_builtin::decreases(end - start);
-        });
-        start += 1;
-    }
-    while end > start && mdl_is_space(data[end - 1]) {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                start <= end && end <= n,
-                n == data.len(),
-            ]);
-            verus_builtin::decreases(end - start);
-        });
-        end -= 1;
-    }
-    if start >= end || data[start] == b'#' {
-        MdlLineSpan {
-            start: end,
-            end,
-            next_at: after,
-            dropped: 1,
-            _pad: [0; 7],
-        }
-    } else {
-        MdlLineSpan {
-            start,
-            end,
-            next_at: after,
-            dropped: 0,
-            _pad: [0; 7],
-        }
-    }
-}
-
-/// End index of the line's first word (`MdlTok.First`).
+/// End index of the line's first word.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r <= line.len(),
@@ -229,7 +138,7 @@ pub fn mdl_first_word_end(line: &[u8]) -> usize {
     i
 }
 
-/// Leading spaces and tabs skipped (`MdlAscii.Skip` / `MaterialExtraSlots.SkipBlanks`).
+/// Leading spaces and tabs skipped (`MaterialExtraSlots.SkipBlanks`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r <= s.len(),
@@ -251,7 +160,7 @@ pub fn mdl_skip_blanks(s: &[u8]) -> usize {
     i
 }
 
-/// Case-insensitive ASCII equality (`MdlTok.Is` / `strcasecmp`).
+/// Case-insensitive ASCII equality (`strcasecmp`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(eq =>
     ensures
         eq <==> (a.len() == b.len()
@@ -282,7 +191,7 @@ pub fn mdl_eq_ascii_icase(a: &[u8], b: &[u8]) -> bool {
     true
 }
 
-/// Exact case-sensitive prefix match (`MdlAscii.Starts`).
+/// Exact case-sensitive prefix match.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
     ensures
         ok ==> prefix.len() <= s.len(),
@@ -312,15 +221,6 @@ pub fn mdl_starts_with_exact(s: &[u8], prefix: &[u8]) -> bool {
         i += 1;
     }
     true
-}
-
-/// Exact case-sensitive equality (`MdlAscii.Eq`).
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
-    ensures
-        ok <==> (a.len() == b.len() && forall|k: int| 0 <= k < a.len() as int ==> a@[k] == b@[k]),
-))]
-pub fn mdl_eq_exact(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && mdl_starts_with_exact(a, b)
 }
 
 /// Scan one `%s` whitespace-delimited word from `s` starting at `at` (stopping at NUL).
@@ -452,59 +352,6 @@ pub fn mdl_word_at(s: &[u8], idx: i32) -> MdlWordSpan {
     }
 }
 
-/// Count whitespace-separated words before the first NUL (`MdlTok.Words`).
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(count =>
-    ensures
-        count <= s.len(),
-))]
-pub fn mdl_count_words(s: &[u8]) -> usize {
-    let limit = mdl_cstr_len(s);
-    let mut at: usize = 0;
-    let mut count: usize = 0;
-    while at < limit {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                at <= limit && limit <= s.len(),
-                count <= at,
-            ]);
-            verus_builtin::decreases(limit - at);
-        });
-        #[cfg(verus_keep_ghost)]
-        let start_at = at;
-        while at < limit && mdl_is_space(s[at]) {
-            #[cfg(verus_keep_ghost)]
-            verus_builtin_macros::verus_proof_expr!({
-                verus_builtin::invariant([
-                    start_at <= at && at <= limit && limit <= s.len(),
-                    count <= at,
-                ]);
-                verus_builtin::decreases(limit - at);
-            });
-            at += 1;
-        }
-        if at >= limit {
-            break;
-        }
-        #[cfg(verus_keep_ghost)]
-        let start = at;
-        at += 1;
-        while at < limit && !mdl_is_space(s[at]) {
-            #[cfg(verus_keep_ghost)]
-            verus_builtin_macros::verus_proof_expr!({
-                verus_builtin::invariant([
-                    start_at <= start && start < at && at <= limit && limit <= s.len(),
-                    count <= start,
-                ]);
-                verus_builtin::decreases(limit - at);
-            });
-            at += 1;
-        }
-        count += 1;
-    }
-    count
-}
-
 /// Scan one `%d` signed 32-bit integer at `at` (NUL-bounded, saturating on overflow to `i32::MIN`/`i32::MAX`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
@@ -583,7 +430,7 @@ pub fn mdl_scan_int(s: &[u8], at: usize, old_val: i32) -> MdlIntScan {
     }
 }
 
-/// `MdlTok.Int(s, old)`: `%d`, else case-insensitive `"true"` -> `1` / `"false"` -> `0`, else `old`.
+/// `%d`, else case-insensitive `"true"` -> `1` / `"false"` -> `0`, else `old`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         s.len() == 0 ==> r == old_val,
@@ -607,7 +454,7 @@ pub fn mdl_parse_int_or_bool(s: &[u8], old_val: i32) -> i32 {
     }
 }
 
-/// `MdlTok.Bool(s, old)`: strictly `"true"`, `"1"`, `"false"`, `"0"` (case-insensitive whole word).
+/// Strictly `"true"`, `"1"`, `"false"`, `"0"` (case-insensitive whole word).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         s.len() == 0 ==> r == old_val,
@@ -631,7 +478,7 @@ pub fn mdl_parse_bool(s: &[u8], old_val: bool) -> bool {
     }
 }
 
-/// Longest `strtof`-compatible float prefix end from `at` (NUL-bounded, overflow-free `MdlTok.FloatEnd`).
+/// Longest `strtof`-compatible float prefix end from `at` (NUL-bounded, overflow-free).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(end =>
     ensures
         end <= s.len(),
@@ -720,7 +567,7 @@ pub fn mdl_float_prefix_end(s: &[u8], at: usize) -> usize {
     mantissa
 }
 
-/// Classify a node-type keyword (`MdlAscii.TypeOf`), returning a `NodeKind` ordinal (`0..=9`).
+/// Classify a node-type keyword, returning a `NodeKind` ordinal (`0..=9`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(k =>
     ensures
         k <= MDL_NODE_AABB,
@@ -778,7 +625,7 @@ pub fn mdl_classify_node_kind(w: &[u8]) -> u8 {
     }
 }
 
-/// Classify a `classification` argument (`MdlAscii.Command`: tile=2, character=4, effect(s)=1, door=8).
+/// Classify a `classification` argument (tile=2, character=4, effect(s)=1, door=8).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(c =>
     ensures
         c == 0 || c == 1 || c == 2 || c == 4 || c == 8,
@@ -831,7 +678,7 @@ pub fn mdl_classify_render_hint(w: &[u8]) -> i32 {
     }
 }
 
-/// Classify a case-sensitive top-level `.mdl` command (`MdlAscii.Command`).
+/// Classify a case-sensitive top-level `.mdl` command.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(cmd_id =>
     ensures
         cmd_id <= MDL_CMD_NEWANIM,

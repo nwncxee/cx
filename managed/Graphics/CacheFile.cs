@@ -199,7 +199,7 @@ internal static class CacheFile
 
 /// <summary>Content-addressed (160-bit SHA-1), two-slot append-only pack cache for contiguous random-access reads of
 /// small immutable blobs (such as foreground NWSync <c>.mdl</c>/<c>.mtr</c> payloads). Lives alongside
-/// <see cref="CacheFile"/> so every record carries magic, key, length, and <see cref="MdlParser.ContentHash"/>
+/// <see cref="CacheFile"/> so every record carries magic, key, length, and <see cref="RustHost.P16CfContentHash"/>
 /// verification; any read error or corruption drops the entry and returns a miss.</summary>
 internal sealed class CachePack : IDisposable
 {
@@ -307,7 +307,7 @@ internal sealed class CachePack : IDisposable
         }
         ulong storedHash = BinaryPrimitives.ReadUInt64LittleEndian(hdr[32..]);
         ReadOnlySpan<byte> payload = scratch.AsSpan(RecHeaderBytes, e.Length);
-        if (storedHash != e.Hash || MdlParser.ContentHash(payload) != storedHash)
+        if (storedHash != e.Hash || RustHost.P16CfContentHash(payload) != storedHash)
         {
             DropCorrupt(key, e);
             return false;
@@ -523,7 +523,7 @@ internal sealed class CachePack : IDisposable
         long need = RecHeaderBytes;
         if (payload.Length > _slotMaxBytes - _writePos - need) return;
 
-        ulong hash = MdlParser.ContentHash(payload);
+        ulong hash = RustHost.P16CfContentHash(payload);
         Span<byte> rhdr = stackalloc byte[RecHeaderBytes];
         BinaryPrimitives.WriteUInt32LittleEndian(rhdr, RecMagic);
         BinaryPrimitives.WriteInt32LittleEndian(rhdr[4..], payload.Length);

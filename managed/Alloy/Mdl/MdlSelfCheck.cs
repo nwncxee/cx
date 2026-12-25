@@ -24,7 +24,6 @@ public static class MdlSelfCheck
         Wok(Expect);
         Binary(Expect);
         LateTangents(Expect);
-        Tokens(Expect);
         Fuzz(Expect);
         Hostile(Expect);
         if (bad == 0) report(true, $"MdlParser.SelfCheck: passed ({FuzzCases} hostile-input cases)");
@@ -557,48 +556,10 @@ donemodel cx_body
         expect(mesh.Indices.Length == 3 && mesh.Indices[2] == 2, "the index list is wrong");
         expect(Near(mesh.SurfaceArea, 0.5f), $"surface area {mesh.SurfaceArea}");
         expect(mesh.Textures[0] == "cx_t", $"texture0 '{mesh.Textures[0]}'");
-        expect(MdlBinary.EngineControllerId(Ctl.Position, NodeKind.Dummy) == 0x10, "the controller remap is wrong for position");
-        expect(MdlBinary.EngineControllerId(Ctl.Alpha, NodeKind.TriMesh) == 0xa0, "the controller remap is wrong for alpha");
-        expect(MdlBinary.EngineControllerId(Ctl.LightColor, NodeKind.Light) == 0x64, "the controller remap is wrong for light colour");
-        expect(MdlBinary.EngineControllerId(Ctl.EmSizeMid, NodeKind.Emitter) == 0x230, "the controller remap is wrong for sizeMid");
-    }
-
-    /// <summary>The lexer's own contracts: the engine's separator set, the comment rule, sscanf's
-    /// longest-prefix and stop-at-first-failure semantics, and the leave-the-target-alone behaviour.</summary>
-    private static void Tokens(Action<bool, string> expect)
-    {
-        byte[] d = Encoding.ASCII.GetBytes("  hello 1 2\n# dropped\n\n\tworld\r\n");
-        int at = 0;
-        expect(MdlTok.Text(MdlTok.First(MdlTok.NextLine(d, ref at))) == "hello", "the first line's first word is wrong");
-        expect(MdlTok.NextLine(d, ref at).Length == 0, "a # comment line was not dropped");
-        expect(MdlTok.NextLine(d, ref at).Length == 0, "a blank line was not dropped");
-        expect(MdlTok.Text(MdlTok.NextLine(d, ref at)) == "world", "a tab-indented line did not trim");
-        expect(at == d.Length, "the cursor did not reach the end");
-
-        expect(Near(MdlTok.Flt("x"u8, 42f), 42f), "a malformed float did not keep the old value");
-        expect(Near(MdlTok.Flt("1.5abc"u8, 9f), 1.5f), "sscanf did not take the longest valid float prefix");
-        expect(Near(MdlTok.Flt("1.#INF"u8, 9f), 1f), "1.#INF did not read as 1 and stop at the '#'");
-        expect(Near(MdlTok.Flt("1e"u8, 9f), 1f), "an incomplete exponent was consumed");
-        expect(Near(MdlTok.Flt("2e2"u8, 9f), 200f), "a complete exponent was not consumed");
-        expect(MdlTok.Int("3.7"u8, 9) == 3, "%d did not stop at the point");
-        expect(MdlTok.Int("tRuE"u8, 9) == 1, "Parse(int&) did not accept TRUE");
-        expect(MdlTok.Int("maybe"u8, 9) == 9, "Parse(int&) accepted a word it should not");
-        expect(MdlTok.Bool("yes"u8, true) && !MdlTok.Bool("yes"u8, false),
-               "Parse(bool&) accepted a word the engine does not");
-        expect(MdlTok.Words(" a  b\tc "u8) == 3, "the word count is wrong");
-
-        // sscanf stops dead at the first failure, so a later well-formed field is NOT read.
-        Vector3 v = MdlTok.Vec3("1 x 3"u8, new Vector3(7f, 8f, 9f));
-        expect(Near(v, new Vector3(1f, 8f, 9f)), $"a stopped sscanf read past its failure: {v}");
-        // A NUL ends the line for every scan: the engine's buffers are C strings, and a scanner that did not
-        // stop there spun forever on a hostile file.
-        expect(MdlTok.Words("a\0 b c"u8) == 1, "a NUL did not end the line for the word count");
-        expect(MdlTok.Word("a\0b"u8, 1).Length == 0, "a NUL did not end the line for the word scan");
-
-        expect(Near(MdlPost.Normalize(new Vector3(1.000001f, 0f, 0f)).X, 1.000001f),
-               "Normalize touched a length already within its tolerance");
-        expect(Near(MdlPost.Normalize(Vector3.Zero), new Vector3(1f, 0f, 0f)),
-               "Normalize did not turn the zero vector into (1,0,0)");
+        expect(MdlNodes.EngineControllerId(Ctl.Position, NodeKind.Dummy) == 0x10, "the controller remap is wrong for position");
+        expect(MdlNodes.EngineControllerId(Ctl.Alpha, NodeKind.TriMesh) == 0xa0, "the controller remap is wrong for alpha");
+        expect(MdlNodes.EngineControllerId(Ctl.LightColor, NodeKind.Light) == 0x64, "the controller remap is wrong for light colour");
+        expect(MdlNodes.EngineControllerId(Ctl.EmSizeMid, NodeKind.Emitter) == 0x230, "the controller remap is wrong for sizeMid");
     }
 
     /// <summary>A mesh whose tangent frame only becomes derivable once its <c>.mtr</c> is read: no hint means
@@ -624,13 +585,13 @@ donemodel cx_body
 
             // the parse worker's state: the .mtr is not cached, so the hint is 0 and the pass must decline
             MdlParser.MaterialHint = null;
-            MdlPost.Tangents(md, node);
+            MdlParser.Tangents(md, node);
             expect(md.Tangents.Length == 0, $"a mesh with no material hint got {md.Tangents.Length} tangents");
             expect(md.Positions.Length == 4, "the declining pass changed the vertex count");
 
             // ...and the read lands: normalandspecmapped
             MdlParser.MaterialHint = _ => 2;
-            MdlPost.Tangents(md, node);
+            MdlParser.Tangents(md, node);
             expect(md.Tangents.Length == 6 && md.Positions.Length == 6,
                    $"the late pass produced {md.Positions.Length} vertices / {md.Tangents.Length} tangents, expected 6");
             if (md.Tangents.Length != 6) return;
@@ -666,7 +627,7 @@ donemodel cx_body
             // per-frame arrays stay indexed by the vertices the weld produced.
             MeshDef am = Wedge();
             var amNode = new NodeDef { Kind = NodeKind.AnimMesh, Mesh = am, AnimMesh = new AnimMeshDef() };
-            MdlPost.Tangents(am, amNode);
+            MdlParser.Tangents(am, amNode);
             expect(am.Positions.Length == 4 && am.Tangents.Length == 4,
                    $"an animmesh split into {am.Positions.Length} vertices -- its per-frame arrays would be stale");
         }
@@ -721,8 +682,8 @@ donemodel cx_body
         }
     }
 
-    /// <summary>Bytes a hostile file may not cost us: one parse must stay inside this much allocation, or it is a
-    /// denial of service however correct its answer. Time is not bounded here: a slow runner is not a hostile file.</summary>
+    /// <summary>Managed bytes a hostile file may not cost us: one parse must stay inside this much allocation, or it is a
+    /// denial of service however correct its answer (<c>cx_core</c>'s <c>mdl_memory</c> test holds the parser's own to it). Time is not bounded here: a slow runner is not a hostile file.</summary>
     private const long MaxBytes = 192L << 20;
 
     /// <summary>Hostile cases run, so a suite that silently stopped exercising them is visible.</summary>

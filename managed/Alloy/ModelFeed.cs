@@ -14,7 +14,7 @@ namespace CX.Alloy;
 /// <c>Alloy/Mdl/</c> stays buildable with no client. <see cref="ResLocate"/> turns the engine's own
 /// <c>GetKeyEntry</c> lookup into a value record on the MAIN thread (its precedence IS the engine's) and a worker
 /// reads the bytes. A RESIDENT entry is the one refusal: its pointer is not one a worker may keep.</summary>
-internal static unsafe class ModelFeed
+internal static unsafe partial class ModelFeed
 {
     /// <summary>The model restype, as <c>CResHelper&lt;CResMDL, 2002&gt;</c> declares it.</summary>
     private const ushort MdlResType = 2002;
@@ -96,6 +96,11 @@ internal static unsafe class ModelFeed
         public uint R0, R1, R2, R3;
         /// <summary>The resref in the engine's 17-byte shape, for the re-prove.</summary>
         public ResRef Ref;
+        /// <summary><see cref="TexRegistry.LooseStamp"/> of a loose file, taken before the read: a file saved since is
+        /// another file.</summary>
+        public long Stamp;
+        /// <summary>The parser had the file's bytes and refused them.</summary>
+        public bool Refused;
         /// <summary>No worker can read it (an NWSync entry with the reader down): the parse refuses at once and
         /// <see cref="Source.Recover"/> reads it through the engine.</summary>
         public bool EngineOnly;
@@ -141,6 +146,7 @@ internal static unsafe class ModelFeed
                 }
             }
             return new Token { Name = resref, Ref = name, Type = type, Loc = loc, MtrLoc = mtrLoc, MtrGen = mtrGen,
+                               Stamp = loc.Kind == KindLoose ? TexRegistry.LooseStamp(loc.Path) : 0,
                                R0 = resId[0], R1 = resId[1], R2 = resId[2], R3 = resId[3] };
         }
 
@@ -246,10 +252,12 @@ internal static unsafe class ModelFeed
         }
 
         /// <summary>Game thread: the engine's own model read, for a model the worker could not read -- an NWSync
-        /// store CX cannot open, or a row its reader does not find. Walkmeshes stay refused.</summary>
+        /// store CX cannot open, or a row its reader does not find. Walkmeshes stay refused, and so does a file whose
+        /// bytes the parser had and refused: this thread does not read and parse them again.</summary>
         public ModelDef? Recover(object token, out string? why)
         {
             var t = (Token)token;
+            if (t.Refused) { why = "the worker had its bytes"; return null; }
             if (t.Type != MdlResType) { why = "a walkmesh has no engine read to fall back on"; return null; }
             byte[]? bytes = ResLocate.EngineRead(t.Name, MdlExt);
             if (bytes == null) { _recovery.Misses++; why = "the engine's own read found nothing either"; return null; }
@@ -257,11 +265,35 @@ internal static unsafe class ModelFeed
             return Build(t, bytes, out why);
         }
 
-        private ModelDef? Build(Token t, ReadOnlySpan<byte> raw, out string? why)
+        /// <summary>A file the parser refused is refused for as long as the lookup lands on it and nobody saved it.</summary>
+        public bool StillRefused(object refused, object now)
+        {
+            Token a = (Token)refused, b = (Token)now;
+            return a.Refused && a.Type == b.Type && (a.R0, a.R1, a.R2, a.R3) == (b.R0, b.R1, b.R2, b.R3)
+                && TexRegistry.SameSource(in a.Loc, a.Stamp, in b.Loc, b.Stamp);
+        }
+
+        private static ModelDef? Build(Token t, ReadOnlySpan<byte> raw, out string? why)
+        {
+            ModelDef? m = Build(t, raw, out why, out bool forGood);
+            if (m != null) return m;
+            t.Refused = forGood;
+            // the cache keeps the token of a refusal, which needs none of what the worker read beside the model
+            (t.WorkerMtrs, t.WorkerShds, t.WorkerAbsentMtrs) = (null, null, null);
+            return null;
+        }
+
+        private static ModelDef? Build(Token t, ReadOnlySpan<byte> raw, out string? why, out bool forGood)
         {
             why = null;
+            forGood = false;
             if (raw.Length == 0) { why = "no bytes"; return null; }
-            if (raw.Length > MdlParser.MaxModelBytes) { why = $"model exceeds {MdlParser.MaxModelBytes} byte ceiling ({raw.Length} bytes)"; return null; }
+            if (raw.Length > MdlParser.MaxModelBytes)
+            {
+                forGood = true;
+                why = $"model exceeds {MdlParser.MaxModelBytes} byte ceiling ({raw.Length} bytes)";
+                return null;
+            }
             System.Threading.Interlocked.Add(ref _bytes, raw.Length);
             if (Ascii(raw)) System.Threading.Interlocked.Increment(ref _ascii);
             // The name is NOT set here: the cache files the model under the resref it was asked for and
@@ -269,10 +301,10 @@ internal static unsafe class ModelFeed
             // exactly the case the engine logs as "Model Names Differ".
             bool specMtr = t.Type == MdlResType && MtrFeed.Armed && NwSyncReader.Armed;
             if (!specMtr)
-                return MdlParser.Parse(raw, t.Name, out why);
+                return MdlParser.Parse(raw, t.Name, out why, out forGood);
             try
             {
-                return MdlParser.Parse(raw, t.Name, out why, m => SpeculativeReadMeshMtrs(t, m));
+                return MdlParser.Parse(raw, t.Name, out why, out forGood, names => SpeculativeReadMtrs(t, names));
             }
             finally
             {
@@ -280,16 +312,13 @@ internal static unsafe class ModelFeed
             }
         }
 
-        private static void SpeculativeReadMeshMtrs(Token t, ModelDef model)
+        private static void SpeculativeReadMtrs(Token t, List<string> materials)
         {
             Dictionary<string, int>? hints = null;
             HashSet<string>? seen = null;
-            foreach (NodeDef n in model.Nodes)
+            foreach (string matName in materials)
             {
-                string matName = n.Mesh != null
-                    ? (n.Mesh.MaterialName.Length > 0 ? n.Mesh.MaterialName : n.Mesh.Textures[0])
-                    : (n.Emitter?.Texture ?? "");
-                if (matName.Length == 0 || matName.Length > ShaderResource.ResRefBytes) continue;
+                if (matName.Length > ShaderResource.ResRefBytes) continue;
                 if (MtrFeed.IsKnown(matName)) continue;
                 seen ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (!seen.Add(matName)) continue;

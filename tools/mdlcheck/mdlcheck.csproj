@@ -9,23 +9,20 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <AssemblyName>mdlcheck</AssemblyName>
     <RootNamespace>CX.MdlCheck</RootNamespace>
-    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <NoWarn>$(NoWarn);CS0649</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Program.cs" />
-    <Compile Include="KeyBif.cs" />
-    <Compile Include="../../managed/Alloy/Mdl/ModelDef.cs" />
-    <Compile Include="../../managed/Alloy/Mdl/MdlParser.cs" />
-    <Compile Include="../../managed/Alloy/Mdl/MdlBinary.cs" />
-    <Compile Include="../../managed/Alloy/Mdl/MdlAscii.cs" />
-    <Compile Include="../../managed/Alloy/Mdl/MdlTokens.cs" />
-    <Compile Include="../../managed/Alloy/Mdl/MdlPost.cs" />
-    <Compile Include="../../managed/Alloy/Mdl/MdlSelfCheck.cs" />
+    <Compile Include="*.cs" />
+    <Compile Include="../../managed/Alloy/Mdl/ModelDef.cs;../../managed/Alloy/Mdl/Mdl*.cs" Exclude="../../managed/Alloy/Mdl/MdlParseCheck.cs" />
+    <Compile Include="../../managed/Alloy/Golden/MdlOracle.*.cs" Exclude="../../managed/Alloy/Golden/MdlOracle.SelfCheck.cs" />
     <Compile Include="../../managed/Framework/AllocMark.cs" />
-    <Compile Include="../../managed/Alloy/Mdl/MdlBinaryPayload.cs" />
+    <Compile Include="../../managed/Framework/RustHost.AlloySims.cs" />
+    <Compile Include="../../managed/Framework/RustHost.MdlParse.cs" />
     <Compile Include="../../managed/Alloy/Physics/*.cs" Exclude="../../managed/Alloy/Physics/*SelfCheck*.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="fixtures/**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Rust half: ./build.sh leaves it there. -->
+    <None Include="../../build/libcxrs.so" Link="libcxrs.so" CopyToOutputDirectory="PreserveNewest" Condition="Exists('../../build/libcxrs.so')" />
   </ItemGroup>
 </Project>

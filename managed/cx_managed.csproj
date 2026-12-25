@@ -108,6 +108,8 @@
     <EmbeddedResource Include="Alloy/Golden/Fixtures/TexHeapOracle.tsv" LogicalName="golden/TexHeapOracle" />
     <!-- What the mesh arena decides over a fixed script of loads, frees, submits and losses, recorded once (ArenaOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/ArenaOracle.tsv" LogicalName="golden/ArenaOracle" />
+    <!-- What the model parser makes of made and damaged models, recorded once (MdlOracle). -->
+    <EmbeddedResource Include="Alloy/Golden/Fixtures/MdlOracle.tsv" LogicalName="golden/MdlOracle" />
   </ItemGroup>
 
   <!-- The client builds CX is measured against (ClientBuilds): a new client build is a new file here,

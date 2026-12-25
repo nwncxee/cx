@@ -3,7 +3,8 @@
 
 Miri finds undefined behaviour, which only `unsafe` can cause, at several hundred times a test's native cost. So it
 runs the tests of each module whose source holds `unsafe`, read from rust/ on every run: a module that gains its
-first `unsafe` joins by itself. `cargo test` runs every test, these and the rest.
+first `unsafe` joins by itself. One without tests of its own is tested by those of the module it belongs to.
+`cargo test` runs every test, these and the rest.
 
 A test's cost is read off Miri's own clock, which counts the work interpreted and not the time it took: the same on
 every machine. One that costs more than CAP_SECS fails the run. Give it a smaller fixture, or, when the costly part is
@@ -26,7 +27,7 @@ import sys
 import time
 
 TOOLCHAIN = "nightly-2026-04-14"  # ffx-cache.yml seeds this one's sysroot and ci.yml installs it: bump the three together
-CRATES = ["cx_ffi", "cx_host", "cx_vk", "cx_alloy"]  # cx_core is the safe one: Verus and Kani cover it
+CRATES = ["cx_core", "cx_ffi", "cx_host", "cx_vk", "cx_alloy"]
 CAP_SECS = 15.0
 BATCH = 48  # tests to a process: a start costs 4 to 8 seconds, and a long batch leaves the other cores idle at the end
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -51,6 +52,17 @@ def unsafe_modules(crate):
             if parts[-1] in ("mod", "lib"):
                 parts.pop()
             found.add(tuple(owner(parts)))
+    return found
+
+
+def tested(modules, names):
+    """The modules whose tests reach `modules`: each itself, or the nearest one above it that has any test."""
+    have = {tuple(owner(n.split("::")[:-1])) for n in names}
+    found = set()
+    for m in modules:
+        while m and m not in have:
+            m = m[:-1]
+        found.add(m)
     return found
 
 
@@ -91,7 +103,7 @@ def main():
         listed = dict(zip(CRATES, pool.map(tests_of, CRATES)))
         batches = []
         for crate, names in listed.items():
-            mods = unsafe_modules(crate)
+            mods = tested(unsafe_modules(crate), names)
             take = [n for n in names if a.all or tuple(owner(n.split("::")[:-1])) in mods]
             print(f">> {crate}: {len(take)} of {len(names)} tests are in modules with unsafe", flush=True)
             if not take:

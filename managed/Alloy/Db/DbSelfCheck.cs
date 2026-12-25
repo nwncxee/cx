@@ -1378,7 +1378,7 @@ internal static partial class DbSelfCheck
         var model = Model(name, new[] { -1, 0 }, new[] { NodeKind.Dummy, NodeKind.TriMesh },
                           new MeshDef?[] { null, mesh });
         // the render hint is read only off a node that carries a parsed node's content flags
-        model.Nodes[1].ContentFlags = MdlBinary.FlagsOf(NodeKind.TriMesh);
+        model.Nodes[1].ContentFlags = MdlNodes.FlagsOf(NodeKind.TriMesh);
         return (model, DrawRecipe.Intern(model, 1, plan: false));
     }
 

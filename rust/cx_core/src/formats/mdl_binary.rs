@@ -1,6 +1,5 @@
 //! Verus-verified binary `.mdl` wrapper, node-tree walker, controller validator,
-//! AABB tree walker, and overflow-free stream span checks
-//! (`managed/Alloy/Mdl/MdlBinary.cs`, `MdlBinaryPayload.cs`).
+//! AABB tree walker, and overflow-free stream span checks.
 //!
 //! Guarantees termination on cyclic or exponential node/AABB offset graphs,
 //! bounds-checked node/animation/controller/stream spans, and zero panics on
@@ -8,8 +7,9 @@
 
 extern crate alloc;
 
-use alloc::vec;
 use alloc::vec::Vec;
+
+use crate::formats::budget::{Budget, Short};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -182,11 +182,13 @@ pub struct MdlAabbPlan {
     pub right: i32,
 }
 
-/// Fixed-capacity open-addressed set of visited node offsets (shared across model + anim walks).
+/// Open-addressed set of visited node offsets (shared across model + anim walks). It grows with what it holds, and is full
+/// with one less than `most`. Every seat looked at is charged: which offsets want the same one is the file's to choose.
 pub struct SeenOffsets {
     pub keys: Vec<i32>,
     pub used: Vec<bool>,
     pub count: usize,
+    pub most: usize,
 }
 
 /// Result of one iterative DFS tree walk.
@@ -242,10 +244,26 @@ verus! {
     #[verifier::external_type_specification]
     struct ExAabbFrame(AabbFrame);
 
+    /// Nodes that lie in the file, each with its children among them.
+    pub open spec fn walk_wf(out: &MdlWalkOutput, len: usize) -> bool {
+        out.nodes.len() <= MAX_NODES
+            && (forall|k: int| 0 <= k < out.nodes.len() as int ==> (
+                0 <= #[trigger] out.nodes[k].at
+                && (out.nodes[k].at as usize) + N_HEADER <= len
+                && 0 <= out.nodes[k].child_start
+                && 0 <= out.nodes[k].child_count
+                && (out.nodes[k].child_start as usize) + (out.nodes[k].child_count as usize) <= out.children.len()
+            ))
+            && (forall|k: int| 0 <= k < out.children.len() as int ==> (
+                0 <= #[trigger] out.children[k] && (out.children[k] as usize) < out.nodes.len()
+            ))
+    }
+
     pub open spec fn seen_wf(s: &SeenOffsets) -> bool {
         s.keys.len() == s.used.len()
-            && s.keys.len() > 0
-            && s.count < s.keys.len()
+            && s.keys.len() <= 524_288
+            && s.most <= 131_072
+            && (s.count == 0 || s.count < s.keys.len())
     }
 }
 
@@ -285,7 +303,7 @@ fn read_u16_le(b: &[u8], off: usize) -> u16 {
     (b[off] as u16) | ((b[off + 1] as u16) << 8)
 }
 
-/// Overflow-free span check matching `MdlBinaryPayload.Fits(at, count, stride, len)`.
+/// Overflow-free span check.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
@@ -520,25 +538,74 @@ pub fn node_payload_mask(at: usize, node_type: u32, model_len: usize) -> (u32, i
     (mask, clamped)
 }
 
+/// Steps a look at one seat takes.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+const SEAT_STEPS: u64 = 2;
+
+/// Steps to follow one offset of a tree: what it names lies anywhere in the file.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+const LINK_STEPS: u64 = 16;
+
+/// Steps to check one controller.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+const CTL_STEPS: u64 = 8;
+
+/// Puts `key` on the first free seat from its own on; `false` where it sits already, or no seat is free.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        old(keys).len() == old(used).len(),
+        old(keys).len() > 0,
+    ensures
+        final(keys).len() == old(keys).len(),
+        final(used).len() == old(used).len(),
+))]
+fn take_seat(keys: &mut Vec<i32>, used: &mut Vec<bool>, key: i32, b: &Budget) -> Result<bool, Short> {
+    let cap = keys.len();
+    let h = ((key as u32).wrapping_mul(0x9E37_79B9u32) as usize) % cap;
+    let mut step: usize = 0;
+    while step < cap {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                step <= cap,
+                cap == keys.len(),
+                cap == used.len(),
+                cap == old(keys).len(),
+                cap == old(used).len(),
+                h < cap,
+            ]);
+            verus_builtin::decreases(cap - step);
+        });
+        b.steps(SEAT_STEPS)?;
+        let idx = if step < cap - h { h + step } else { step - (cap - h) };
+        if !used[idx] {
+            used[idx] = true;
+            keys[idx] = key;
+            return Ok(true);
+        }
+        if keys[idx] == key {
+            return Ok(false);
+        }
+        step = step + 1;
+    }
+    Ok(false)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(s =>
     requires
-        1 <= cap && cap <= 131_072,
+        1 <= most && most <= 131_072,
     ensures
         seen_wf(&s),
         s.count == 0,
 ))]
-pub fn new_seen_offsets(cap: usize) -> SeenOffsets {
-    SeenOffsets {
-        keys: vec![0i32; cap],
-        used: vec![false; cap],
-        count: 0,
-    }
+pub fn new_seen_offsets(most: usize) -> SeenOffsets {
+    SeenOffsets { keys: Vec::new(), used: Vec::new(), count: 0, most }
 }
 
 impl SeenOffsets {
     #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn new(cap: usize) -> Self {
-        new_seen_offsets(cap)
+    pub fn new(most: usize) -> Self {
+        new_seen_offsets(most)
     }
 
     /// Insert `key`; returns `true` if newly inserted, `false` if already present or table full.
@@ -547,64 +614,79 @@ impl SeenOffsets {
             seen_wf(old(self)),
         ensures
             seen_wf(final(self)),
-            r ==> final(self).count == old(self).count + 1,
-            !r ==> final(self).count == old(self).count,
+            r == Ok::<bool, Short>(true) ==> final(self).count == old(self).count + 1,
+            r != Ok::<bool, Short>(true) ==> final(self).count == old(self).count,
     ))]
-    pub fn insert(&mut self, key: i32) -> bool {
-        let cap = self.keys.len();
-        if self.count + 1 >= cap {
-            return false;
+    pub fn insert(&mut self, key: i32, b: &Budget) -> Result<bool, Short> {
+        if self.count + 1 >= self.most {
+            return Ok(false);
         }
-        let h = ((key as u32).wrapping_mul(0x9E37_79B9u32) as usize) % cap;
-        let mut step: usize = 0;
-        while step < cap {
+        if self.count >= self.keys.len() / 2 {
+            self.grow(b)?;
+        }
+        let new = take_seat(&mut self.keys, &mut self.used, key, b)?;
+        if new {
+            self.count = self.count + 1;
+        }
+        Ok(new)
+    }
+
+    /// Twice the seats, and everyone seated anew.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        requires
+            seen_wf(old(self)),
+            old(self).count + 1 < old(self).most,
+            old(self).count >= old(self).keys.len() / 2,
+        ensures
+            seen_wf(final(self)),
+            final(self).count == old(self).count,
+            final(self).most == old(self).most,
+            r.is_ok() ==> final(self).count + 1 < final(self).keys.len(),
+    ))]
+    fn grow(&mut self, b: &Budget) -> Result<(), Short> {
+        let old_cap = self.keys.len();
+        let cap = if old_cap < 32 { 64 } else { old_cap * 2 };
+        let mut keys = b.filled(cap, 0i32)?;
+        let mut used = b.filled(cap, false)?;
+        let mut i: usize = 0;
+        while i < old_cap {
             #[cfg(verus_keep_ghost)]
             verus_builtin_macros::verus_proof_expr!({
                 verus_builtin::invariant([
-                    step <= cap,
-                    cap == self.keys.len(),
-                    cap == self.used.len(),
-                    h < cap,
+                    i <= old_cap,
+                    old_cap == self.keys.len(),
+                    old_cap == self.used.len(),
+                    cap > 0,
+                    cap == keys.len(),
+                    cap == used.len(),
                     self.count == old(self).count,
+                    self.most == old(self).most,
+                    seen_wf(self),
+                    cap <= 524_288,
                     self.count + 1 < cap,
                 ]);
-                verus_builtin::decreases(cap - step);
+                verus_builtin::decreases(old_cap - i);
             });
-            let idx = if step < cap - h { h + step } else { step - (cap - h) };
-            if !self.used[idx] {
-                self.used[idx] = true;
-                self.keys[idx] = key;
-                self.count = self.count + 1;
-                return true;
+            if self.used[i] {
+                take_seat(&mut keys, &mut used, self.keys[i], b)?;
             }
-            if self.keys[idx] == key {
-                return false;
-            }
-            step = step + 1;
+            i = i + 1;
         }
-        false
+        self.keys = keys;
+        self.used = used;
+        Ok(())
     }
 }
 
 /// Iterative pre-order DFS walk of a binary MDL node tree rooted at `root_at`.
 /// Shares `seen` and `(cycles, clamped)` counters across the model and animation trees.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
         seen_wf(old(seen)),
         model.len() <= i32::MAX as usize,
     ensures
         seen_wf(final(seen)),
-        out.nodes.len() <= MAX_NODES,
-        forall|k: int| 0 <= k < out.nodes.len() as int ==> (
-            0 <= out.nodes[k].at
-            && (out.nodes[k].at as usize) + N_HEADER <= model.len()
-            && 0 <= out.nodes[k].child_start
-            && 0 <= out.nodes[k].child_count
-            && (out.nodes[k].child_start as usize) + (out.nodes[k].child_count as usize) <= out.children.len()
-        ),
-        forall|k: int| 0 <= k < out.children.len() as int ==> (
-            0 <= out.children[k] && (out.children[k] as usize) < out.nodes.len()
-        ),
+        r matches Ok(out) ==> walk_wf(&out, model.len()),
 ))]
 pub fn walk_node_tree(
     model: &[u8],
@@ -612,30 +694,31 @@ pub fn walk_node_tree(
     seen: &mut SeenOffsets,
     cycles: &mut i32,
     clamped: &mut i32,
-) -> MdlWalkOutput {
+    b: &Budget,
+) -> Result<MdlWalkOutput, Short> {
     let mut nodes: Vec<MdlNodePlan> = Vec::new();
     let mut child_lists: Vec<Vec<i32>> = Vec::new();
     let mut stack: Vec<WalkFrame> = Vec::new();
 
     if root_at < 0 || model.len() < N_HEADER || (root_at as usize) > model.len() - N_HEADER {
-        return MdlWalkOutput {
+        return Ok(MdlWalkOutput {
             bad_offset: root_at,
             has_error: true,
             nodes,
             children: Vec::new(),
-        };
+        });
     }
 
-    if !seen.insert(root_at) {
+    if !seen.insert(root_at, b)? {
         if *cycles < i32::MAX {
             *cycles = *cycles + 1;
         }
-        return MdlWalkOutput {
+        return Ok(MdlWalkOutput {
             bad_offset: 0,
             has_error: false,
             nodes,
             children: Vec::new(),
-        };
+        });
     }
 
     let root_u = root_at as usize;
@@ -655,22 +738,22 @@ pub fn walk_node_tree(
     let root_cc_u = if root_cc > 0 { root_cc as usize } else { 0usize };
     let root_co_u = if root_cc > 0 { root_co as usize } else { 0usize };
 
-    nodes.push(MdlNodePlan {
+    b.push(&mut nodes, MdlNodePlan {
         at: root_at,
         parent: -1,
         node_type: root_type,
         payload_mask: root_mask,
         child_start: 0,
         child_count: 0,
-    });
-    child_lists.push(Vec::new());
-    stack.push(WalkFrame {
+    })?;
+    b.push(&mut child_lists, Vec::new())?;
+    b.push(&mut stack, WalkFrame {
         node_idx: 0,
         child_off: root_co_u,
         child_count: root_cc_u,
         child_cursor: 0,
         depth: 0,
-    });
+    })?;
 
     // Bound total loop steps explicitly: at most MAX_NODES pushes + child array visits bounded by model.len().
     // Every accepted node adds at most model.len()/4 child edges, and each edge is visited once.
@@ -706,6 +789,7 @@ pub fn walk_node_tree(
             verus_builtin::decreases(max_steps - step);
         });
         step = step + 1;
+        b.steps(LINK_STEPS)?;
         let top = stack.len() - 1;
         if stack[top].child_cursor >= stack[top].child_count {
             let _ = stack.pop();
@@ -718,7 +802,7 @@ pub fn walk_node_tree(
 
         let mut frame = stack.pop().unwrap();
         frame.child_cursor = cur + 1;
-        stack.push(frame);
+        b.push(&mut stack, frame)?;
 
         let kid_at = read_i32_le(model, child_off + cur * 4);
         if kid_at < 0 || model.len() < N_HEADER || (kid_at as usize) > model.len() - N_HEADER {
@@ -727,7 +811,7 @@ pub fn walk_node_tree(
             break;
         }
         let next_depth = depth + 1;
-        if next_depth > MAX_DEPTH || nodes.len() >= MAX_NODES || !seen.insert(kid_at) {
+        if next_depth > MAX_DEPTH || nodes.len() >= MAX_NODES || !seen.insert(kid_at, b)? {
             if *cycles < i32::MAX {
                 *cycles = *cycles + 1;
             }
@@ -752,23 +836,23 @@ pub fn walk_node_tree(
         let kid_cc_u = if kid_cc > 0 { kid_cc as usize } else { 0usize };
         let kid_co_u = if kid_cc > 0 { kid_co as usize } else { 0usize };
 
-        nodes.push(MdlNodePlan {
+        b.push(&mut nodes, MdlNodePlan {
             at: kid_at,
             parent: parent_idx as i32,
             node_type: kid_type,
             payload_mask: kid_mask,
             child_start: 0,
             child_count: 0,
-        });
-        child_lists.push(Vec::new());
-        child_lists[parent_idx].push(kid_idx as i32);
-        stack.push(WalkFrame {
+        })?;
+        b.push(&mut child_lists, Vec::new())?;
+        b.push(&mut child_lists[parent_idx], kid_idx as i32)?;
+        b.push(&mut stack, WalkFrame {
             node_idx: kid_idx,
             child_off: kid_co_u,
             child_count: kid_cc_u,
             child_cursor: 0,
             depth: next_depth,
-        });
+        })?;
     }
 
     // Flatten child_lists into `children` and stamp `(child_start, child_count)` onto each node.
@@ -778,6 +862,7 @@ pub fn walk_node_tree(
         #[cfg(verus_keep_ghost)]
         verus_builtin_macros::verus_proof_expr!({
             verus_builtin::invariant([
+                seen_wf(seen),
                 ni <= nodes.len(),
                 nodes.len() <= MAX_NODES,
                 child_lists.len() == nodes.len(),
@@ -808,6 +893,7 @@ pub fn walk_node_tree(
             #[cfg(verus_keep_ghost)]
             verus_builtin_macros::verus_proof_expr!({
                 verus_builtin::invariant([
+                    seen_wf(seen),
                     j <= list_len,
                     ni < nodes.len(),
                     nodes.len() <= MAX_NODES,
@@ -824,7 +910,7 @@ pub fn walk_node_tree(
                 ]);
                 verus_builtin::decreases(list_len - j);
             });
-            children.push(child_lists[ni][j]);
+            b.push(&mut children, child_lists[ni][j])?;
             added = added + 1;
             j = j + 1;
         }
@@ -835,22 +921,18 @@ pub fn walk_node_tree(
         ni = ni + 1;
     }
 
-    MdlWalkOutput {
-        bad_offset,
-        has_error,
-        nodes,
-        children,
-    }
+    Ok(MdlWalkOutput { bad_offset, has_error, nodes, children })
 }
 
-/// Validate and decode a node's controller headers and float-array bounds.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
+/// Validate and decode a node's controller headers and float-array bounds. `room` is a list no longer needed, such as the
+/// last node's: a model has a node for each bone of each animation, and a list a node costs more than what it holds.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
         at + N_HEADER <= model.len(),
         model.len() <= i32::MAX as usize,
     ensures
-        forall|k: int| 0 <= k < out.len() as int ==> (
-            out[k].has_data == 1u8 ==> (
+        r matches Ok(out) ==> forall|k: int| 0 <= k < out.len() as int ==> (
+            (#[trigger] out[k]).has_data == 1u8 ==> (
                 out[k].keys > 0
                 && out[k].per > 0
                 && 0 <= out[k].time_byte_off
@@ -860,19 +942,27 @@ pub fn walk_node_tree(
             )
         ),
 ))]
-pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<MdlControllerPlan> {
+pub fn validate_controllers(
+    model: &[u8],
+    at: usize,
+    clamped: &mut i32,
+    room: Vec<MdlControllerPlan>,
+    b: &Budget,
+) -> Result<Vec<MdlControllerPlan>, Short> {
+    let mut out = room;
+    out.clear();
     let cn = read_i32_le(model, at + N_CTL_COUNT);
     let co = read_i32_le(model, at + N_CTL_OFFSET);
     let mut dn = read_i32_le(model, at + N_CTL_DATA_COUNT);
     let dof = read_i32_le(model, at + N_CTL_DATA_OFFSET);
     if cn <= 0 || co <= 0 {
-        return Vec::new();
+        return Ok(out);
     }
     if !fits_span(co as i64, cn as i64, CTL_BYTES as i64, model.len()) {
         if *clamped < i32::MAX {
             *clamped = *clamped + 1;
         }
-        return Vec::new();
+        return Ok(out);
     }
     if dn < 0 || dof < 0 || (dn > 0 && !fits_span(dof as i64, dn as i64, 4, model.len())) {
         if *clamped < i32::MAX {
@@ -893,7 +983,8 @@ pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<M
         4096
     };
     let mut float_used: usize = 0;
-    let mut out: Vec<MdlControllerPlan> = Vec::new();
+    b.steps((cn_u as u64).saturating_mul(CTL_STEPS))?;
+    b.reserve(&mut out, cn_u)?;
     let mut i: usize = 0;
     while i < cn_u {
         #[cfg(verus_keep_ghost)]
@@ -946,7 +1037,7 @@ pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<M
             float_used = float_used + need_floats;
             let time_off = dof_u + tk * 4;
             let val_off = dof_u + vk * 4;
-            out.push(MdlControllerPlan {
+            b.push(&mut out, MdlControllerPlan {
                 ctl_type,
                 columns: cols as i32,
                 bezier: if bez { 1 } else { 0 },
@@ -957,12 +1048,12 @@ pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<M
                 per: per as i32,
                 time_byte_off: time_off as i32,
                 val_byte_off: val_off as i32,
-            });
+            })?;
         } else {
             if has_data && *clamped < i32::MAX {
                 *clamped = *clamped + 1;
             }
-            out.push(MdlControllerPlan {
+            b.push(&mut out, MdlControllerPlan {
                 ctl_type,
                 columns: cols as i32,
                 bezier: if bez { 1 } else { 0 },
@@ -973,41 +1064,41 @@ pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<M
                 per: per as i32,
                 time_byte_off: 0,
                 val_byte_off: 0,
-            });
+            })?;
         }
         i = i + 1;
     }
-    out
+    Ok(out)
 }
 
 /// Iterative pre-order walk of an AABB walkmesh binary tree with depth cap `<= 128`,
 /// node cap `<= 1 << 20`, and cycle/DAG protection via a visited-offset table.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
         model.len() <= i32::MAX as usize,
     ensures
-        forall|k: int| 0 <= k < out.len() as int ==> (
-            0 < out[k].at
+        r matches Ok(out) ==> forall|k: int| 0 <= k < out.len() as int ==> (
+            0 < #[trigger] out[k].at
             && (out[k].at as usize) + AABB_BYTES <= model.len()
             && (-1 <= out[k].left && out[k].left < out.len() as i32)
             && (-1 <= out[k].right && out[k].right < out.len() as i32)
         ),
 ))]
-pub fn walk_aabb_tree(model: &[u8], root_at: i32) -> Vec<MdlAabbPlan> {
+pub fn walk_aabb_tree(model: &[u8], root_at: i32, b: &Budget) -> Result<Vec<MdlAabbPlan>, Short> {
     let mut out: Vec<MdlAabbPlan> = Vec::new();
     if root_at <= 0 || model.len() < AABB_BYTES || (root_at as usize) > model.len() - AABB_BYTES {
-        return out;
+        return Ok(out);
     }
     let mut seen = new_seen_offsets(65_536);
-    if !seen.insert(root_at) {
-        return out;
+    if !seen.insert(root_at, b)? {
+        return Ok(out);
     }
     let root_u = root_at as usize;
     let l0 = read_i32_le(model, root_u + AB_LEFT);
     let r0 = read_i32_le(model, root_u + AB_RIGHT);
-    out.push(MdlAabbPlan { at: root_at, left: -1, right: -1 });
+    b.push(&mut out, MdlAabbPlan { at: root_at, left: -1, right: -1 })?;
     let mut stack: Vec<AabbFrame> = Vec::new();
-    stack.push(AabbFrame { node_idx: 0, left_off: l0, right_off: r0, state: 0, depth: 0 });
+    b.push(&mut stack, AabbFrame { node_idx: 0, left_off: l0, right_off: r0, state: 0, depth: 0 })?;
 
     let max_steps: usize = 262_144;
     let mut step: usize = 0;
@@ -1034,6 +1125,7 @@ pub fn walk_aabb_tree(model: &[u8], root_at: i32) -> Vec<MdlAabbPlan> {
             verus_builtin::decreases(max_steps - step);
         });
         step = step + 1;
+        b.steps(LINK_STEPS)?;
         let mut frame = stack.pop().unwrap();
         if frame.state >= 2 {
             continue;
@@ -1043,13 +1135,13 @@ pub fn walk_aabb_tree(model: &[u8], root_at: i32) -> Vec<MdlAabbPlan> {
         let parent_idx = frame.node_idx;
         let next_depth = frame.depth + 1;
         frame.state = frame.state + 1;
-        stack.push(frame);
+        b.push(&mut stack, frame)?;
 
         if child_at <= 0
             || (child_at as usize) > model.len() - AABB_BYTES
             || next_depth > MAX_AABB_DEPTH
             || out.len() >= MAX_AABB_NODES
-            || !seen.insert(child_at)
+            || !seen.insert(child_at, b)?
         {
             continue;
         }
@@ -1057,7 +1149,7 @@ pub fn walk_aabb_tree(model: &[u8], root_at: i32) -> Vec<MdlAabbPlan> {
         let cu = child_at as usize;
         let cl = read_i32_le(model, cu + AB_LEFT);
         let cr = read_i32_le(model, cu + AB_RIGHT);
-        out.push(MdlAabbPlan { at: child_at, left: -1, right: -1 });
+        b.push(&mut out, MdlAabbPlan { at: child_at, left: -1, right: -1 })?;
         let mut parent = out[parent_idx];
         if is_left {
             parent.left = child_idx as i32;
@@ -1065,18 +1157,18 @@ pub fn walk_aabb_tree(model: &[u8], root_at: i32) -> Vec<MdlAabbPlan> {
             parent.right = child_idx as i32;
         }
         out[parent_idx] = parent;
-        stack.push(AabbFrame {
+        b.push(&mut stack, AabbFrame {
             node_idx: child_idx,
             left_off: cl,
             right_off: cr,
             state: 0,
             depth: next_depth,
-        });
+        })?;
     }
-    out
+    Ok(out)
 }
 
-/// Engine controller ID piecewise remap (`MdlBinary.EngineControllerId`).
+/// Engine controller ID piecewise remap.
 /// `kind_class`: 0 = generic/dummy, 1 = light, 2 = mesh family (incl. trigger), 3 = emitter.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
@@ -1112,6 +1204,7 @@ pub fn engine_controller_id(file: i32, kind_class: u8) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
 
     fn w32(b: &mut [u8], at: usize, v: u32) {
         b[at..at + 4].copy_from_slice(&v.to_le_bytes());
@@ -1146,7 +1239,7 @@ mod tests {
         let mut seen = SeenOffsets::new(64);
         let mut cycles = 0;
         let mut clamped = 0;
-        let walk = walk_node_tree(model, w.root_off, &mut seen, &mut cycles, &mut clamped);
+        let walk = walk_node_tree(model, w.root_off, &mut seen, &mut cycles, &mut clamped, &Budget::endless()).unwrap();
         assert!(!walk.has_error);
         assert_eq!(walk.nodes.len(), 2);
         assert_eq!(cycles, 1);
@@ -1169,7 +1262,7 @@ mod tests {
         let mut seen = SeenOffsets::new(64);
         let mut cycles = 0;
         let mut clamped = 0;
-        let walk = walk_node_tree(model, w.root_off, &mut seen, &mut cycles, &mut clamped);
+        let walk = walk_node_tree(model, w.root_off, &mut seen, &mut cycles, &mut clamped, &Budget::endless()).unwrap();
         assert!(!walk.has_error);
         assert_eq!(walk.nodes.len(), 1);
         assert_eq!(walk.nodes[0].payload_mask & PAYLOAD_MESH, 0);
@@ -1197,7 +1290,7 @@ mod tests {
             model[r + 10] = 3; // cols = 3 -> 400 floats each -> 100 * 400 = 40,000 floats if uncapped
         }
         let mut clamped = 0;
-        let plans = validate_controllers(&model, at, &mut clamped);
+        let plans = validate_controllers(&model, at, &mut clamped, Vec::new(), &Budget::endless()).unwrap();
         assert_eq!(plans.len(), ctl_cnt);
         let with_data = plans.iter().filter(|p| p.has_data != 0).count();
         assert_eq!(with_data, 10); // 10 * 400 = 4000 <= 4096

@@ -505,7 +505,8 @@ internal static unsafe partial class TexRegistry
         set => _src.Override = value;
     }
 
-    private static long LooseStamp(string? path)
+    /// <summary>When a loose file was last written, and how long it is: 0 where there is none to read.</summary>
+    internal static long LooseStamp(string? path)
     {
         if (string.IsNullOrEmpty(path)) return 0;
         try

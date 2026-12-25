@@ -4,33 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::*;
-
-#[test]
-fn mdl_tokens_next_line_and_words_match_selfcheck() {
-    let d = b"  hello 1 2\n# dropped\n\n\tworld\r\n";
-    let l0 = mdl_next_line(d, 0);
-    assert_eq!(l0.dropped, 0);
-    let s0 = &d[l0.start..l0.end];
-    assert_eq!(&s0[..mdl_first_word_end(s0)], b"hello");
-
-    let l1 = mdl_next_line(d, l0.next_at);
-    assert_eq!(l1.dropped, 1);
-    let l2 = mdl_next_line(d, l1.next_at);
-    assert_eq!(l2.dropped, 1);
-    let l3 = mdl_next_line(d, l2.next_at);
-    assert_eq!(l3.dropped, 0);
-    assert_eq!(&d[l3.start..l3.end], b"world");
-    assert_eq!(l3.next_at, d.len());
-
-    let l4 = mdl_next_line(d, d.len() + 10);
-    assert_eq!(l4.dropped, 1);
-    assert_eq!(l4.next_at, d.len());
-
-    assert_eq!(mdl_count_words(b" a  b\tc "), 3);
-    assert_eq!(mdl_count_words(b"a\0 b c"), 1);
-    assert_eq!(mdl_word_at(b"a\0b", 1).found, 0);
-    assert_eq!(mdl_word_at(b"a b", -1).found, 0);
-}
+use crate::formats::budget::Budget;
 
 #[test]
 fn mdl_tokens_int_bool_float_prefix_and_classifiers() {
@@ -85,11 +59,7 @@ fn mdl_tokens_int_bool_float_prefix_and_classifiers() {
 }
 
 #[test]
-fn mdl_ascii_graph_cycle_prune_reorder_and_bounds() {
-    assert_eq!(mdl_blob_slice_fits(10, 100, i32::MAX, 16), None);
-    assert_eq!(mdl_blob_slice_fits(10, 100, 5, 16), Some(80));
-    assert_eq!(mdl_blob_slice_fits(21, 100, 5, 16), None);
-
+fn mdl_ascii_prune_reorder_and_bounds() {
     let c = mdl_cap_elements(2_000_000_000, 100, 12, false);
     assert_eq!(c.clamped, 1);
     assert_eq!(c.count, 50);
@@ -98,21 +68,6 @@ fn mdl_ascii_graph_cycle_prune_reorder_and_bounds() {
     assert!(mdl_track_fits(MDL_CTL_POSITION, 3, false, 2, 6));
     assert!(!mdl_track_fits(MDL_CTL_ORIENTATION, 3, false, 1, 3));
     assert!(mdl_track_fits(MDL_CTL_ORIENTATION, 4, true, 1, 12));
-
-    let mut parents = [-1, 2, 1, 99];
-    let cuts = mdl_break_parent_cycles(&mut parents);
-    assert!(cuts >= 2);
-    assert_eq!(parents[0], -1);
-    assert_eq!(parents[3], -1);
-    for i in 0..parents.len() {
-        let mut cur = i as i32;
-        let mut hops = 0;
-        while cur >= 0 && hops <= parents.len() {
-            cur = parents[cur as usize];
-            hops += 1;
-        }
-        assert!(cur < 0);
-    }
 
     let ap = [-1, 0, 1, 2, 0];
     let mut keep = [0u8; 5];
@@ -123,11 +78,14 @@ fn mdl_ascii_graph_cycle_prune_reorder_and_bounds() {
     assert_eq!(keep, [1, 1, 1, 1, 0]);
     assert_eq!(clear, [1, 1, 0, 0, 0]);
     assert_eq!(remap, [0, 1, 2, 3, -1]);
+    // each node is decided by one look at its parent, decided before it: a chain of any length costs its length
+    let kept = mdl_prune_to_anim_root(&[1, -1, 1], 1, &mut keep[..3], &mut clear[..3], &mut remap[..3]);
+    assert_eq!((kept, &keep[..3]), (2, &[0, 1, 1][..]), "a parent that comes later is none");
 
     let is_mesh = [0u8, 1, 0, 1, 1];
     let trans = [0, 2, 0, 0, 5];
     let mut kids = [1, 2, 4, 3, 0];
-    assert!(mdl_reorder_children(&mut kids, &is_mesh, &trans));
+    assert!(mdl_reorder_children(&mut kids, &is_mesh, &trans, &Budget::endless()).unwrap());
     assert_eq!(is_mesh[kids[0] as usize], 0);
     assert_eq!(is_mesh[kids[1] as usize], 0);
     assert_eq!(kids[2], 3);
@@ -139,19 +97,39 @@ fn mdl_ascii_graph_cycle_prune_reorder_and_bounds() {
     let mut big_trans: Vec<i32> = (0..64).rev().collect();
     big_trans[0] = 100;
     let mut big_kids: Vec<i32> = (0..64).collect();
-    assert!(mdl_reorder_children(&mut big_kids, &big_mesh, &big_trans));
+    assert!(mdl_reorder_children(&mut big_kids, &big_mesh, &big_trans, &Budget::endless()).unwrap());
     assert_eq!(big_kids[0], 63);
 }
 
+/// An order whose every median is the least but one leaves almost all of it to insertion: each place an element is moved
+/// is a step, and the order of a real model takes next to none.
 #[test]
-fn mdl_post_touch_degenerate_bone_and_math() {
+fn children_in_an_order_made_for_the_sort_are_counted() {
+    const N: usize = if cfg!(miri) { 256 } else { 1024 };
+    let half = N / 2;
+    let mut made = vec![0; N];
+    for i in 0..half {
+        made[i] = if i % 2 == 0 { i + 1 } else { half + i + 1 - half % 2 } as i32;
+        made[half + i] = 2 * (i as i32 + 1);
+    }
+    let steps = |hint: &[i32]| {
+        let b = Budget::endless();
+        mdl_reorder_children(&mut (0..N as i32).collect::<Vec<_>>(), &vec![1; N], hint, &b).unwrap();
+        u64::MAX - b.left().1
+    };
+    let (made, plain) = (steps(&made), steps(&(1..=N as i32).collect::<Vec<_>>()));
+    assert!(made > plain + (N * N / 32) as u64, "{made} steps, and {plain} for children in order");
+}
+
+#[test]
+fn mdl_post_touch_degenerate_and_math() {
     let v0 = [0, 0, 1];
     let v1 = [1, 2, 1];
     let v2 = [2, 3, 2];
     let mut at = [0i32; 5];
     let total = mdl_build_touch_counts(&v0, &v1, &v2, 4, &mut at).unwrap();
     let mut list = vec![0i32; total];
-    assert!(mdl_build_touch_fill(&v0, &v1, &v2, 4, &at, &mut list));
+    assert!(mdl_build_touch_fill(&v0, &v1, &v2, 4, &at, &mut list, &Budget::endless()).unwrap());
     assert_eq!(list[at[1] as usize], 0);
     assert_eq!(list[at[1] as usize + 1], 2);
     assert_eq!(list[at[1] as usize + 2], -1);
@@ -160,12 +138,6 @@ fn mdl_post_touch_degenerate_bone_and_math() {
     let kept = mdl_purge_degenerate_faces(&v0, &v1, &v2, &mut keep);
     assert_eq!(kept, 2);
     assert_eq!(&keep[..kept], &[0, 1]);
-
-    assert_eq!(mdl_skin_bone_slot_index(0x4000_0000, 0, 16), None);
-    assert_eq!(mdl_skin_bone_slot_index(0x2000_0000, 0, 16), None);
-    assert_eq!(mdl_skin_bone_slot_index(-1, 0, 16), None);
-    assert_eq!(mdl_skin_bone_slot_index(2, 3, 16), Some(11));
-    assert_eq!(mdl_skin_bone_slot_index(4, 0, 16), None);
 
     let near_unit = mdl_normalize_vec3([1.000001, 0.0, 0.0]);
     assert!((near_unit[0] - 1.000001).abs() < 1e-7);
@@ -343,29 +315,7 @@ fn raster_obj_and_tiles_validators() {
 }
 
 #[test]
-fn mdl_break_cycles_all_topologies_nwsync_all_errors_and_raster_tga_helpers() {
-    // Parent cycle topologies: empty, self-loop, 3-cycle, lasso, i32::MIN.
-    let mut empty: [i32; 0] = [];
-    assert_eq!(mdl_break_parent_cycles(&mut empty), 0);
-
-    let mut self_loop = [0i32];
-    assert_eq!(mdl_break_parent_cycles(&mut self_loop), 1);
-    assert_eq!(self_loop, [-1]);
-
-    let mut tri_cycle = [1i32, 2, 0];
-    assert_eq!(mdl_break_parent_cycles(&mut tri_cycle), 1);
-    assert!(tri_cycle.contains(&-1));
-
-    let mut lasso = [1i32, 2, 1];
-    assert_eq!(mdl_break_parent_cycles(&mut lasso), 1);
-    for i in 0..lasso.len() {
-        assert_ne!(lasso[i], i as i32);
-    }
-
-    let mut extreme = [i32::MIN, i32::MAX, 2];
-    assert_eq!(mdl_break_parent_cycles(&mut extreme), 3);
-    assert_eq!(extreme, [-1, -1, -1]);
-
+fn nwsync_all_errors_and_raster_tga_helpers() {
     // Path traversal mixed separators, tails, Windows relative drive letter.
     assert!(!nwsync_is_safe_rel_path(b""));
     assert!(!nwsync_is_safe_rel_path(b".."));

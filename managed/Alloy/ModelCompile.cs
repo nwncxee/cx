@@ -636,7 +636,7 @@ internal static unsafe class ModelCompile
         if (sup != null)
         {
             def.Super = sup;
-            if (!def.NodeIdsSynced) MdlPost.Resync(def, sup);
+            if (!def.NodeIdsSynced) MdlNodes.Resync(def, sup);
         }
     }
 
@@ -723,7 +723,7 @@ internal static unsafe class ModelCompile
             for (int i = 0; i < def.Nodes.Length; i++)
             {
                 NodeDef n = def.Nodes[i];
-                uint flags = n.ContentFlags != 0 ? n.ContentFlags : MdlBinary.FlagsOf(n.Kind);
+                uint flags = n.ContentFlags != 0 ? n.ContentFlags : MdlNodes.FlagsOf(n.Kind);
                 int idx = AddNode(builder, -1, n.Name, n.InheritColor, n.PartNumber, flags, n.Children);
                 if (idx < 0) { error = $"could not add node {n.Name}."; return false; }
 
@@ -782,7 +782,7 @@ internal static unsafe class ModelCompile
                         NodeKind anKind = isAnimMesh ? NodeKind.AnimMesh
                                         : geomMatch[ni] >= 0 ? def.Nodes[geomMatch[ni]].Kind
                                         : an.Kind;
-                        uint flags = MdlBinary.FlagsOf(anKind);
+                        uint flags = MdlNodes.FlagsOf(anKind);
                         int partNum = !def.FromAscii && an.PartNumber != int.MinValue ? an.PartNumber : animPartNums[ni];
                         int idx = AddNode(builder, animIdx, an.Name, false, partNum, flags, animChildren[ni]);
                         if (idx < 0) { error = $"could not add animation node {an.Name}."; return false; }
@@ -1537,7 +1537,7 @@ internal static unsafe class ModelCompile
     }
 
     /// <summary>Encode an MDL string to its 1-to-1 single-byte representation (Latin-1/CP1252, MDL-BIN-007),
-    /// matching <see cref="MdlTok.TextRaw"/> without UTF-8 expansion.</summary>
+    /// as <see cref="MdlBlock"/> reads one, without UTF-8 expansion.</summary>
     private static byte[] EncodeMdl(string? s) =>
         string.IsNullOrEmpty(s) ? Array.Empty<byte>() : Encoding.Latin1.GetBytes(s);
 

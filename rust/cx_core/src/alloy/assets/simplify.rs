@@ -1845,6 +1845,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "half a minute of safe code around a square root, which the others take too")]
     fn dome_and_border_and_edges() {
         let (pos, idx) = dome_grid(12);
         let tris = idx.len() / 3;
@@ -1879,6 +1880,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "half a minute of safe code around a square root, which the others take too")]
     fn wall_recess_respects_max_shift() {
         let n = 12usize;
         let (_, idx) = dome_grid(n);
@@ -1992,6 +1994,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes of safe code around a square root, which the others take too")]
     fn multi_chart_dome_simplifies_crack_free() {
         let (pos, idx, chart) = four_chart_dome(10);
         let tris = idx.len() / 3;
@@ -2018,6 +2021,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "half a minute of safe code around a square root, which the others take too")]
     fn open_grid_locks_borders_and_simplifies_interior() {
         let n = 10usize;
         let mut pos = Vec::with_capacity(n * n);
@@ -2065,6 +2069,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "half a minute of safe code around a square root, which the others take too")]
     fn curved_tile_border_stays_locked_and_crack_free() {
         // Mirrors a 10m x 10m terrain tile (like trm02_a32_05 / trm02_j02_01) whose outer
         // boundary undulates in Z along y = +/-5.0. Adjacent tiles at LOD 0 rely on every open
@@ -2116,6 +2121,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes of safe code around a square root, which the others take too")]
     fn high_valence_collinear_star_fan_completes_linearly() {
         // Mirrors DbSelfCheck.Big(40000): hub vertex 0 shared by 39,998 collinear fan triangles.
         // Previously O(D^2) per pass (~77B loop iterations across 2 LODs).
@@ -2141,6 +2147,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes of safe code around a square root, which the others take too")]
     fn high_valence_planar_fan_keeps_open_rim_and_completes_linearly() {
         // Non-degenerate triangle fan with hub vertex 0 (degree 8,000) and an open rim y=1.
         // Every vertex sits on the open boundary, so simplification must stay O(N) and leave the rim intact.

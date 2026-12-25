@@ -114,10 +114,25 @@ public static unsafe partial class ModelCache
     /// <summary>Models a worker refused that the source's game-thread <see cref="IModelSource.Recover"/> read instead.</summary>
     private sealed class RecoveryState { public long Count; }
     private static RecoveryState _recovery = new();
+    /// <summary>What no model came of, by name: the source is asked whether the file is still the one refused, so a
+    /// scene that wants such a model on every frame has it read and parsed once. It lasts as long as what the cache
+    /// holds does: a reload of the name, a module edge and a new source each forget it.</summary>
+    private sealed class RefusalState
+    {
+        public readonly Dictionary<string, (object Token, string Why)> ByName = new(StringComparer.Ordinal);
+        /// <summary>Requests answered from <see cref="ByName"/>.</summary>
+        public long Repeats;
+    }
+    private static readonly RefusalState _refusals = new();
 
     /// <summary>Optional foreground I/O priority callbacks bracketed around synchronous <see cref="Load"/> waits
     /// so <c>Alloy/Mdl/</c> stays engine-free while signaling background texture streams to yield disk queue depth.</summary>
-    private sealed class SyncWaitHooks { public Action? Enter, Exit; }
+    private sealed class SyncWaitHooks
+    {
+        public Action? Enter, Exit;
+        /// <summary>For the self-checks only: <see cref="WaitMs"/> in less time than a person would wait.</summary>
+        public int? Ms;
+    }
     private static readonly SyncWaitHooks _syncWait = new();
 
     /// <summary>Wire foreground I/O priority callbacks for synchronous <see cref="Acquire"/> misses.</summary>
@@ -182,6 +197,7 @@ public static unsafe partial class ModelCache
         }
         ClearBindings();
         ClearResidentMeshes();
+        _refusals.ByName.Clear();
         lock (Gate)
         {
             _urgent.Urgent.Clear();
@@ -214,6 +230,7 @@ public static unsafe partial class ModelCache
             if (cxrs_model_table_refs(_tbl, slot) == 0) { EvictSlot(slot); evicted++; continue; }
             if (cxrs_model_table_detach_at(_tbl, i) != 0) detached++;
         }
+        _refusals.ByName.Clear();
         lock (Gate)
         {
             _urgent.Urgent.Clear();
@@ -232,6 +249,7 @@ public static unsafe partial class ModelCache
     {
         string? n = Norm(resref);
         if (n == null) return false;
+        _refusals.ByName.Remove(n);
         bool removedFlight = false;
         lock (Gate)
         {
@@ -554,6 +572,7 @@ public static unsafe partial class ModelCache
         if (j.Def == null)
         {
             _absent++;
+            _refusals.ByName[j.Name] = (j.Token, j.Why ?? "no model");
             Say("parse-refused", $"ModelCache: {j.Name}: {j.Why ?? "no model"}");
             return;
         }
@@ -598,6 +617,7 @@ public static unsafe partial class ModelCache
         Job? j = Start(name, out why, urgent: true);
         if (j == null) return false;
         if (j.Queued) _prefetchHits++;
+        int limit = _syncWait.Ms ?? WaitMs;
         long t0 = Stopwatch.GetTimestamp();
         bool ok;
         _syncWait.Enter?.Invoke();
@@ -605,7 +625,7 @@ public static unsafe partial class ModelCache
         {
             lock (Gate)
             {
-                long deadline = Environment.TickCount64 + WaitMs;
+                long deadline = Environment.TickCount64 + limit;
                 while (!j.Finished)
                 {
                     int left = (int)(deadline - Environment.TickCount64);
@@ -620,8 +640,8 @@ public static unsafe partial class ModelCache
         if (!ok)
         {
             _timeouts++;
-            why = $"the parse worker did not answer in {WaitMs} ms";
-            Say("timeout", $"ModelCache: {name}: the parse worker did not answer in {WaitMs} ms -- the model is refused");
+            why = $"the parse worker did not answer in {limit} ms";
+            Say("timeout", $"ModelCache: {name}: the parse worker did not answer in {limit} ms -- the model is refused");
             return false;
         }
         Drain();
@@ -688,7 +708,7 @@ public static unsafe partial class ModelCache
         // returned a supermodel whose own chain is already resolved, so its numbers are already the chain's.
         if (!def.NodeIdsSynced)
         {
-            MdlPost.Resync(def, super);
+            MdlNodes.Resync(def, super);
             _resynced++;
         }
         ForgetResolution(def);   // a memo taken before the chain existed answered a shorter chain
@@ -883,6 +903,16 @@ public static unsafe partial class ModelCache
             Say("not-located", $"ModelCache: {name}: {why}");
             return null;
         }
+        if (_refusals.ByName.TryGetValue(name, out (object Token, string Why) refused))
+        {
+            if (_source.StillRefused(refused.Token, token))
+            {
+                _refusals.Repeats++;
+                why = refused.Why;
+                return null;
+            }
+            _refusals.ByName.Remove(name);
+        }
         var j = new Job { Name = name, Token = token, Gen = _sourceGen, Urgent = urgent };
         lock (Gate)
         {
@@ -989,6 +1019,7 @@ public static unsafe partial class ModelCache
         if (_prefetched + _offerHits != 0) s += $" offers {_prefetched + _offerHits} (parsed {_prefetched}, already cached {_offerHits}, waited-on {_prefetchHits})";
         if (_loaderDropped != 0) s += $" unasked {_loaderDropped}";
         if (_absent != 0) s += $" absent {_absent}";
+        if (_refusals.Repeats != 0) s += $" stillrefused {_refusals.Repeats}";
         if (_recovery.Count != 0) s += $" recovered {_recovery.Count}";
         if (_renamed != 0) s += $" namediffer {_renamed}";
         if (_stale != 0) s += $" stale {_stale}";
@@ -1052,6 +1083,7 @@ public static unsafe partial class ModelCache
         _overRelease = _timeouts = _nosource = _prefetched = _prefetchHits = _renamed = _stale = _offerHits = 0;
         _staleSource = _loaderDropped = _resynced = 0;
         _recovery = new();
+        _refusals.Repeats = 0;
         RestoreResolveCounters(0, 0);
         _said.Clear();
         _drip = 0;

@@ -201,7 +201,7 @@ public static partial class PartTree
         into.Add(new Node(model, node, parent));
         NodeDef n = model.Nodes[node];
         // The parser caps tree depth; this cap keeps a hostile tree from exhausting the stack if one slips past.
-        if (level < MdlBinary.MaxDepth)
+        if (level < MdlNodes.MaxDepth)
             foreach (int c in n.Children) Instance(into, model, c, me, expandRefs, depth, level + 1);
         // ExpandReferenceParts: the referenced model's tree becomes a further CHILD of the reference node
         if (!expandRefs || n.Kind != NodeKind.Reference || depth >= MaxRefDepth) return;

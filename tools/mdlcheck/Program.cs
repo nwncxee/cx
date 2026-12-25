@@ -20,8 +20,8 @@ internal static class Program
     private const ushort WokResType = 2016;
     private const int CxHeaderBytes = 48;
 
-    private static string Key = Path.Combine(RepoPath("NWN_DIR"), "data/nwn_base.key");
-    private static string Ascii = RepoPath("CONTENT_MODELS");
+    private static string Key { get => field ??= Path.Combine(RepoPath("NWN_DIR"), "data/nwn_base.key"); set; }
+    private static string Ascii { get => field ??= RepoPath("CONTENT_MODELS"); set; }
     /// <summary>A per-machine path from <c>tools/paths.py</c> (environment, <c>local.env</c>, then a stock default),
     /// found by walking up from the working directory; empty when unset.</summary>
     private static string RepoPath(string key)
@@ -53,6 +53,7 @@ internal static class Program
                 case "--limit": _limit = int.Parse(args[++i]); break;
                 case "--only": _only = args[++i]; break;
                 case "--selfcheck": return SelfCheck();
+                case "clock": return Clock.Run();
                 default: modes.Add(args[i]); break;
             }
         }
@@ -406,8 +407,8 @@ internal static class Program
         });
         sw.Stop();
         double mb = bytes / (1024.0 * 1024.0);
-        Console.WriteLine($"  refusals: {MdlPost.OutOfRange} out-of-range index/indices, "
-                          + $"{MdlParser.MaterialHintMisses} unanswered material hints");
+        Console.WriteLine($"  refusals: {MdlParser.Tally.OutOfRange} out-of-range index/indices, "
+                          + $"{MdlParser.Tally.HintMisses} unanswered material hints");
         Console.WriteLine($"  {withAabb} of {ok} carry an aabb node, {empty} are empty");
         Console.WriteLine($"{label}: {ok} parsed, {failed} failed, {nodes} nodes, {verts} vertices; "
                           + $"{mb:F1} MiB in {sw.Elapsed.TotalMilliseconds:F0} ms wall ({mb / Math.Max(0.001, sw.Elapsed.TotalSeconds):F0} MiB/s, read {readMs} ms)");
@@ -450,7 +451,7 @@ internal static class Program
         });
         sw.Stop();
         double mb = bytes / (1024.0 * 1024.0);
-        Console.WriteLine($"  refusals: {MdlPost.OutOfRange} out-of-range index/indices, "
+        Console.WriteLine($"  refusals: {MdlParser.Tally.OutOfRange} out-of-range index/indices, "
                           + $"{refusals} model(s) with a refusal, {clamped} clamped count(s)");
         Console.WriteLine($"ascii: {ok} parsed, {failed} failed ({binary} of them binary files in the corpus), {nodes} nodes, {verts} vertices; "
                           + $"{mb:F1} MiB in {sw.Elapsed.TotalMilliseconds:F0} ms wall ({mb / Math.Max(0.001, sw.Elapsed.TotalSeconds):F0} MiB/s)");
