@@ -8,6 +8,7 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
+using static CX.Framework.StructPlace;
 
 namespace CX.Alloy.Db;
 
@@ -82,7 +83,7 @@ internal static unsafe partial class ContentTable
     [DllImport("cxrs")]
     private static extern int cxrs_content_span_of(int lanes);
     [DllImport("cxrs")]
-    private static extern IntPtr cxrs_content_new();
+    private static extern IntPtr cxrs_content_new(int* layout, int n);
     [DllImport("cxrs")]
     private static extern void cxrs_content_free(IntPtr t);
     [DllImport("cxrs")]
@@ -164,7 +165,7 @@ internal static unsafe partial class ContentTable
     /// C# reads of it, what the last walk saw and what has been said.</summary>
     private sealed class TableState : IDisposable
     {
-        public readonly IntPtr Table = cxrs_content_new();
+        public readonly IntPtr Table = Open();
         public readonly Head* Head;
         /// <summary>The materials whose first filled object row has been logged, by lane and by palette map.</summary>
         public readonly HashSet<string> Said = new(StringComparer.Ordinal), SaidPal = new(StringComparer.Ordinal);
@@ -185,6 +186,24 @@ internal static unsafe partial class ContentTable
         public TableState() => Head = cxrs_content_head(Table);
 
         public void Dispose() => cxrs_content_free(Table);
+    }
+
+    /// <summary>An empty table of Rust's.</summary>
+    private static IntPtr Open()
+    {
+        Head h; Row r; Live l; Due d; Books b;
+        ReadOnlySpan<int> layout =
+        [
+            sizeof(Head), At(&h, &h.DirtyEpoch), At(&h, &h.FreeSerial), At(&h, &h.Used), At(&h, &h.Cap), At(&h, &h.Parked),
+            sizeof(Row), At(&r, &r.CpAt), At(&r, &r.CpN), At(&r, &r.CpLanes),
+            sizeof(Live), At(&l, &l.Owner), At(&l, &l.Obj), At(&l, &l.Filled),
+            sizeof(Due), At(&d, &d.Owner), At(&d, &d.Obj), At(&d, &d.Epoch),
+            sizeof(Books), At(&b, &b.Spilled), At(&b, &b.Room), At(&b, &b.FirstFreeWord), At(&b, &b.PoolTop), At(&b, &b.FreeSpans),
+            At(&b, &b.ObjectRows),
+        ];
+        IntPtr t;
+        fixed (int* at = layout) t = cxrs_content_new(at, layout.Length);
+        return t != IntPtr.Zero ? t : throw new InvalidOperationException("the content table's structs are not Rust's");
     }
 
     private static TableState _st = new();

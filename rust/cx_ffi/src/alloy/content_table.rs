@@ -9,7 +9,7 @@ use cx_core::formats::mtr::Material;
 use cx_host::services::alloy::content_table::{Head, Table};
 
 use super::content_rows::Words;
-use crate::bytes_from_raw_mut;
+use crate::{bytes_from_raw_mut, laid_out, layout};
 
 /// No row, and no room was found for one before.
 const NONE: i32 = -1;
@@ -32,8 +32,24 @@ pub extern "C" fn cxrs_content_span_of(lanes: i32) -> i32 {
     span_of((lanes.max(0) as u32).min(CONTENT_LANES)) as i32
 }
 
+/// Every struct of this ABI, as `ContentTable.Open` measures it.
+const LAYOUT: [usize; 25] = layout! {
+    Head { epoch freed used cap parked }
+    Row { at lanes lanes_at }
+    Live { owner obj filled }
+    Due { owner obj epoch }
+    Books { counts room first_free_word pool_top free_spans object_rows }
+};
+
+/// An empty table; null when C# lays one of the structs out in another way: `theirs` are its numbers for [`LAYOUT`].
+///
+/// # Safety
+/// `theirs` must be null or valid for `n` elements.
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_content_new() -> *mut Table {
+pub unsafe extern "C" fn cxrs_content_new(theirs: *const i32, n: i32) -> *mut Table {
+    if !unsafe { laid_out(theirs, n, &LAYOUT) } {
+        return core::ptr::null_mut();
+    }
     Box::into_raw(Box::new(Table::new()))
 }
 

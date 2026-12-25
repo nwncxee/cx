@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Alloy.Mdl;
 using CX.Framework;
+using static CX.Framework.StructPlace;
 
 namespace CX.Alloy.Db;
 
@@ -218,16 +219,40 @@ public sealed class MtrDef
     }
 
     [DllImport("cxrs")]
+    private static extern unsafe int cxrs_mtr_laid_out(int* layout, int n);
+    [DllImport("cxrs")]
     private static extern unsafe IntPtr cxrs_mtr_parse(byte* data, nuint len, View* view);
     [DllImport("cxrs")]
     private static extern void cxrs_mtr_free(IntPtr material);
     [DllImport("cxrs")]
     private static extern unsafe void cxrs_mtr_fold(IntPtr material, ParamRow* row);
 
+    private static readonly bool _laidOut = LaidOut();
+
+    /// <summary>Does Rust lay the structs of a material out as they are here?</summary>
+    private static unsafe bool LaidOut()
+    {
+        View v; Facts f; Word w; ParamIn p; ParamRow r;
+        ReadOnlySpan<int> layout =
+        [
+            sizeof(View), At(&v, &v.Text), At(&v, &v.Params), At(&v, &v.Values), At(&v, &v.TextLen), At(&v, &v.ParamCount), At(&v, &v.ValueCount),
+            At(&v, &v.CutShort),
+            sizeof(Facts), At(&f, &f.ShaderVs), At(&f, &f.RenderHint), At(&f, &f.AlphaMode), At(&f, &f.SampleFramebuffer), At(&f, &f.FlowSpace),
+            At(&f, &f.FluidMode), At(&f, &f.Said), At(&f, &f.FlowX), At(&f, &f.Turbulence), At(&f, &f.Foam), At(&f, &f.Viscosity),
+            At(&f, &f.Thickness), At(&f, &f.Clarity), At(&f, &f.Texture), At(&f, &f.Emissive),
+            sizeof(Word), At(&w, &w.Len),
+            sizeof(ParamIn), At(&p, &p.First), At(&p, &p.Count), At(&p, &p.Int),
+            sizeof(ParamRow), At(&r, &r.Roughness), At(&r, &r.Metallicness), At(&r, &r.SlotFlags), At(&r, &r.CustomR), At(&r, &r.CustomDeclared),
+            At(&r, &r.Ext), At(&r, &r.DisplacementOffset),
+        ];
+        fixed (int* at = layout) return cxrs_mtr_laid_out(at, layout.Length) != 0;
+    }
+
     /// <summary>Parse one <c>.mtr</c> text, in Rust (<c>cx_core::formats::mtr</c>). Never fails: an unknown line is skipped, as
     /// the engine's field walk skips it.</summary>
     public static unsafe MtrDef Parse(ReadOnlySpan<byte> data, string name)
     {
+        if (!_laidOut) throw new InvalidOperationException("the structs of a material are not Rust's");
         var m = new MtrDef { Name = name };
         fixed (byte* p = data)
         fixed (View* view = &m._view)

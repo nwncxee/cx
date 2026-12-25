@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Mdl;
 using CX.Framework;
+using static CX.Framework.StructPlace;
 
 namespace CX.Alloy.Db;
 
@@ -144,7 +145,7 @@ internal static unsafe partial class DrawRecipe
     private enum Went { Ignored, NotHeld, Orphaned, Now }
 
     [DllImport("cxrs")]
-    private static extern IntPtr cxrs_recipes_new(View* view, int* sizes);
+    private static extern IntPtr cxrs_recipes_new(View* view, int* layout, int n);
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern void cxrs_recipes_cap(IntPtr t, int cap);
     [DllImport("cxrs"), SuppressGCTransition]
@@ -227,9 +228,27 @@ internal static unsafe partial class DrawRecipe
 
     private static IntPtr Open(out View view)
     {
-        int* sizes = stackalloc int[] { sizeof(View), sizeof(Head) + (MovedMost - 1) * sizeof(int), sizeof(Terms), sizeof(Gone) };
+        View w; Head h; Terms m; Late l; Place p; Gone g; Seats s;
+        ReadOnlySpan<int> layout =
+        [
+            sizeof(View), At(&w, &w.Gen), At(&w, &w.Held), At(&w, &w.Awaits), At(&w, &w.Class), At(&w, &w.Src), At(&w, &w.Dst), At(&w, &w.Said),
+            At(&w, &w.Faces), At(&w, &w.Flags), At(&w, &w.Node), At(&w, &w.Feat), At(&w, &w.Slots), At(&w, &w.Content), At(&w, &w.Row),
+            At(&w, &w.Range), At(&w, &w.Radius), At(&w, &w.FeatF), At(&w, &w.Textures), At(&w, &w.Params), At(&w, &w.Ambient), At(&w, &w.Diffuse),
+            At(&w, &w.Centre), At(&w, &w.Bounds),
+            sizeof(Head) + (MovedMost - 1) * sizeof(int), At(&h, &h.High), At(&h, &h.Cap), At(&h, &h.Spilled), At(&h, &h.Retired),
+            At(&h, &h.RetiredInUse), At(&h, &h.DoubleRetire), At(&h, &h.Reclassified), At(&h, &h.ContentSerial), At(&h, &h.TexWaits),
+            At(&h, &h.RangeWaits), At(&h, &h.Refused), At(&h, &h.Wants), At(&h, &h.Nodes), At(&h, &h.NodesWithMaterial), At(&h, &h.MovedNamed),
+            At(&h, &h.MovedMore), At(&h, &h.Moved),
+            sizeof(Terms), At(&m, &m.Diffuse), At(&m, &m.FeatF), At(&m, &m.Params), At(&m, &m.Feat), At(&m, &m.Content), At(&m, &m.Row),
+            At(&m, &m.Slots), At(&m, &m.Textures), At(&m, &m.Waits), At(&m, &m.Flags), At(&m, &m.Said), At(&m, &m.Faces), At(&m, &m.Refused),
+            At(&m, &m.Src),
+            sizeof(Late), At(&l, &l.Said), At(&l, &l.Faces),
+            sizeof(Place), At(&p, &p.Radius), At(&p, &p.Box),
+            sizeof(Gone), At(&g, &g.Range), At(&g, &g.Textures),
+            sizeof(Seats), At(&s, &s.RecipeOf), At(&s, &s.Feat), At(&s, &s.Count),
+        ];
         IntPtr t;
-        fixed (View* v = &view) t = cxrs_recipes_new(v, sizes);
+        fixed (View* v = &view) fixed (int* at = layout) t = cxrs_recipes_new(v, at, layout.Length);
         return t != IntPtr.Zero ? t : throw new InvalidOperationException("the recipe table's structs are not Rust's");
     }
 

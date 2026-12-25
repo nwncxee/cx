@@ -4,9 +4,9 @@ use alloc::boxed::Box;
 
 use cx_core::alloy::renderer_batches::types::ParamRowPod;
 use cx_core::formats::budget::Budget;
-use cx_core::formats::mtr::{Facts, Material, Param};
+use cx_core::formats::mtr::{Facts, Material, Param, Word};
 
-use crate::bytes_from_raw;
+use crate::{bytes_from_raw, laid_out, layout};
 
 /// Where the parts of a [`Material`] lie, good for as long as it is.
 #[repr(C)]
@@ -19,6 +19,25 @@ pub struct MtrView {
     param_count: u32,
     value_count: u32,
     cut_short: u32,
+}
+
+/// Every struct of this ABI, as `MtrDef.LaidOut` measures it.
+const LAYOUT: [usize; 38] = layout! {
+    MtrView { text params values text_len param_count value_count cut_short }
+    Facts { shaders render_hint alpha_mode sample_framebuffer flow_space fluid_mode bits flow turbulence foam viscosity thickness clarity
+        texture emissive }
+    Word { len }
+    Param { first count int }
+    ParamRowPod { roughness metallicness slot_flags custom_r custom_declared ext0 displacement_offset }
+};
+
+/// Whether C# lays the structs out as they are here: `theirs` are its numbers for [`LAYOUT`]. Asked before the first parse.
+///
+/// # Safety
+/// `theirs` must be null or valid for `n` elements.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_mtr_laid_out(theirs: *const i32, n: i32) -> i32 {
+    i32::from(unsafe { laid_out(theirs, n, &LAYOUT) })
 }
 
 /// Parses the `len` bytes of a material file at `data`; null, and nothing written, where the machine has no memory for it.

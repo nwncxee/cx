@@ -15,6 +15,7 @@ use cx_host::services::alloy::scene_audit::Seats;
 use cx_host::services::alloy::textures::{diffuse, loading};
 
 use super::textures::{of, room};
+use crate::{laid_out, layout};
 
 /// A name, or none for a length below 0.
 unsafe fn name<'a>(at: *const u16, len: i32) -> Option<&'a [u16]> {
@@ -46,13 +47,25 @@ unsafe fn list(from: impl Iterator<Item = usize>, out: *mut i32, len: i32) -> i3
     n as i32
 }
 
+/// Every struct of this ABI, as `DrawRecipe.Open` measures it.
+const LAYOUT: [usize; 70] = layout! {
+    SharedView { slot_gen held awaits class src dst said faces flags node feat slots content row range radius feat_f textures params
+        ambient diffuse centre bounds }
+    Head { high cap spilled retired retired_in_use double_retire reclassified content_serial tex_waits range_waits refused wants nodes
+        nodes_with_material moved_named moved_more moved }
+    Terms { diffuse feat_f params feat content row slots textures waits flags said faces refused src }
+    Late { said faces }
+    Place { radius bounds }
+    Gone { range textures }
+    Seats { recipe feat count }
+};
+
 /// A table with no recipes, and where its columns are for as long as it lives. Null when C# lays one of the structs out in
-/// another size: the view, its head, a recipe's terms and what it held.
+/// another way: `theirs` are its numbers for [`LAYOUT`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_recipes_new(view: *mut SharedView, sizes: *const [i32; 4]) -> *mut Recipes {
-    let ours = [size_of::<SharedView>(), size_of::<Head>(), size_of::<Terms>(), size_of::<Gone>()].map(|n| n as i32);
+pub unsafe extern "C" fn cxrs_recipes_new(view: *mut SharedView, theirs: *const i32, n: i32) -> *mut Recipes {
     // SAFETY: see the module's.
-    if unsafe { *sizes } != ours {
+    if !unsafe { laid_out(theirs, n, &LAYOUT) } {
         return core::ptr::null_mut();
     }
     let t = Box::new(Recipes::new());
@@ -164,7 +177,7 @@ pub unsafe extern "C" fn cxrs_recipes_row(t: *mut Recipes, r: i32, row: i32) {
     }
 }
 
-/// Takes the recipes that wait for a range.
+/// Takes the recipes that wait for a range: `len` is at least the head's `range_waits`, or the others wait no more.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_recipes_range_waits(t: *mut Recipes, out: *mut u32, len: i32) -> i32 {
     // SAFETY: see the module's.
