@@ -180,7 +180,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static long AuditRecipes()
     {
         int seats = Math.Min(_ownCount, _oDbPart.Length);
-        return DrawRecipe.Audit(_oDbPart.AsSpan(0, seats), _oDbRecipe.AsSpan(0, seats));
+        return DrawRecipe.Audit(_oDbPart.AsSpan(0, seats), _oDbRecipe.AsSpan(0, seats), _oFeat.AsSpan(0, seats * 4));
     }
 
     /// <summary>Current draw class of seated slot <paramref name="slot"/> (255 when out of range), for

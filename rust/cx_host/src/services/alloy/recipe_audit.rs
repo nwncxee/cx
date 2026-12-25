@@ -24,9 +24,10 @@ enum Kind {
     RowObject,
     Part,
     Seat,
+    SeatRow,
 }
 
-pub const KINDS: usize = 8;
+pub const KINDS: usize = 9;
 
 /// What a report calls each count.
 pub const NAMES: [&str; KINDS] = [
@@ -38,7 +39,20 @@ pub const NAMES: [&str; KINDS] = [
     "rows without an object",
     "part recipes",
     "seat recipes",
+    "seat rows",
 ];
+
+/// What a draw seat was given, and stands in its record until it is given it again.
+#[derive(Clone, Copy, Debug)]
+pub struct Seat {
+    /// The part and its recipe, -1 for none.
+    pub part: i32,
+    pub recipe: i32,
+    /// The content row it reads, -1 for none.
+    pub row: i32,
+    /// The object of the part, whose own row that may be.
+    pub object: u32,
+}
 
 /// Whoever a recipe or a row may name, for one share.
 pub struct Homes<'a> {
@@ -48,8 +62,7 @@ pub struct Homes<'a> {
     /// The recipe of each live part up to the highest, `None` for a part that is not there.
     pub part: &'a dyn Fn(usize) -> Option<i32>,
     pub parts: usize,
-    /// The part and the recipe of each draw seat.
-    pub seat: &'a dyn Fn(usize) -> (i32, i32),
+    pub seat: &'a dyn Fn(usize) -> Seat,
     pub seats: usize,
 }
 
@@ -98,9 +111,15 @@ impl RecipeAudit {
             dead(Kind::Part, r >= 0 && !held(slots, r));
         }
         for i in share(homes.seats) {
-            let (part, r) = (homes.seat)(i);
+            let Seat { part, recipe: r, row, object } = (homes.seat)(i);
+            if part < 0 || r < 0 {
+                continue;
+            }
             let drawn = usize::try_from(part).ok().filter(|&p| p < homes.parts).and_then(homes.part);
-            dead(Kind::Seat, part >= 0 && r >= 0 && (!held(slots, r) || drawn.is_some_and(|d| d != r)));
+            dead(Kind::Seat, !held(slots, r) || drawn.is_some_and(|d| d != r));
+            if let (Some(rows), 0..) = (rows, row) {
+                dead(Kind::SeatRow, rows.whose(row).is_none_or(|l| l.owner != r || l.obj != 0 && l.obj != object));
+            }
         }
 
         self.turn += 1;
@@ -129,7 +148,7 @@ mod tests {
         rows: ContentTable,
         audit: RecipeAudit,
         parts: Vec<Option<i32>>,
-        seats: Vec<(i32, i32)>,
+        seats: Vec<Seat>,
         /// The textures, ranges and objects that are gone.
         gone: Vec<u32>,
     }
@@ -141,7 +160,7 @@ mod tests {
                 rows: ContentTable::new(),
                 audit: RecipeAudit::default(),
                 parts: vec![None; 200],
-                seats: vec![(-1, -1); 200],
+                seats: vec![Seat { part: -1, recipe: -1, row: -1, object: 0 }; 200],
                 gone: Vec::new(),
             }
         }
@@ -159,7 +178,7 @@ mod tests {
         fn draw(&mut self, part: usize, r: usize) {
             self.recipes.assign(-1, r as i32);
             self.parts[part] = Some(r as i32);
-            self.seats[part + 7] = (part as i32, r as i32);
+            self.seats[part + 7] = Seat { part: part as i32, recipe: r as i32, row: self.recipes.lent().row[r].load(Relaxed), object: 41 };
         }
 
         /// One whole pass, by kind.
@@ -229,12 +248,30 @@ mod tests {
         assert_eq!(w.recipes.retire(b), RETIRE_NOW);
         let gone = w.recipes.release(b);
         w.rows.free(gone.row, b as i32);
-        assert_eq!(w.pass(), World::alone(Kind::Seat, 1));
+        want = World::alone(Kind::Seat, 1);
+        want[Kind::SeatRow as usize] = 1;
+        assert_eq!(w.pass(), want);
         // and a part that names it itself
         w.parts[9] = Some(b as i32);
-        want = World::alone(Kind::Seat, 1);
         want[Kind::Part as usize] = 1;
         assert_eq!(w.pass(), want);
+    }
+
+    #[test]
+    fn a_seat_left_on_a_row_that_went_is_found() {
+        let mut w = World::new();
+        let (a, b) = (w.recipe(1, [11, 0], 31, false), w.recipe(2, [13, 0], 32, false));
+        w.draw(3, a);
+        let own = w.rows.alloc(a as i32, 41).unwrap();
+        w.seats[10].row = own;
+        assert_eq!(w.pass(), [0; KINDS], "its object's own row");
+        w.seats[10].object = 42;
+        assert_eq!(w.pass(), World::alone(Kind::SeatRow, 1), "another object's");
+        w.seats[10].object = 41;
+        w.rows.free_object(41);
+        assert_eq!(w.pass(), World::alone(Kind::SeatRow, 1), "a free one");
+        assert_eq!(w.rows.alloc(b as i32, 41), Ok(own));
+        assert_eq!(w.pass(), World::alone(Kind::SeatRow, 1), "another material's");
     }
 
     #[test]
@@ -243,7 +280,7 @@ mod tests {
         let a = w.recipe(1, [11, 0], 31, false);
         w.rows.free(w.recipes.lent().row[a].load(Relaxed), a as i32);
         let no = |_| false;
-        let homes = Homes { texture: &no, range: &no, object: &no, part: &|_| None, parts: 0, seat: &|_| (0, 0), seats: 0 };
+        let homes = Homes { texture: &no, range: &no, object: &no, part: &|_| None, parts: 0, seat: &|_| unreachable!(), seats: 0 };
         while w.audit.step(&w.recipes, None, &homes) == 0 {}
         assert_eq!(w.audit.last[Kind::Row as usize], 0);
         assert_eq!((w.audit.last[Kind::Texture as usize], w.audit.last[Kind::Range as usize]), (1, 1));

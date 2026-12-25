@@ -890,11 +890,14 @@ internal static unsafe partial class DrawRecipe
 
     /// <summary>Looks through a 64th of the recipes, the content rows, the parts and the draw seats for what names something that is
     /// gone, or what nothing names any more, for <see cref="Audited"/>. It changes nothing, as <see cref="SceneDb.Audit"/>, which goes
-    /// with it. Answers the whole passes made so far.</summary>
-    internal static long Audit(ReadOnlySpan<int> partOf, ReadOnlySpan<int> recipeOf)
+    /// with it. A seat is a part, a recipe and four floats of <paramref name="feat"/>. Answers the whole passes made so far.</summary>
+    internal static long Audit(ReadOnlySpan<int> partOf, ReadOnlySpan<int> recipeOf, ReadOnlySpan<float> feat)
     {
-        fixed (int* parts = partOf, recipes = recipeOf)
-            return cxrs_recipes_audit(_table, ContentTable.TableForAudit, parts, recipes, Math.Min(partOf.Length, recipeOf.Length));
+        fixed (int* parts = partOf, recipes = recipeOf) fixed (float* feats = feat)
+        {
+            var seats = new Seats { PartOf = parts, RecipeOf = recipes, Feat = feats, Count = Math.Min(Math.Min(partOf.Length, recipeOf.Length), feat.Length / 4) };
+            return cxrs_recipes_audit(_table, ContentTable.TableForAudit, &seats);
+        }
     }
 
     /// <summary>What the last whole pass found, by kind; the kinds it found none of are left out.</summary>

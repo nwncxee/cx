@@ -132,8 +132,8 @@ internal static unsafe partial class DrawRecipe
     /// <summary>What a whole pass of <see cref="Audit"/> finds now, without the draw seats: "" for nothing.</summary>
     internal static string AuditedNow()
     {
-        long begun = Audit([], []);   // the pass under way may have begun with other tables
-        while (Audit([], []) == begun) { }
+        long begun = Audit([], [], []);   // the pass under way may have begun with other tables
+        while (Audit([], [], []) == begun) { }
         return Audited();
     }
 

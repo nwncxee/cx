@@ -21,7 +21,7 @@ use cx_core::alloy::db::scene_columns::{COLUMNS, Names, SceneTable, column_named
 use cx_core::graphics::tex_slots::shared::Shared;
 
 use super::content_table::Table;
-use super::recipe_audit::{Homes as RecipeHomes, NAMES, RecipeAudit};
+use super::recipe_audit::{Homes as RecipeHomes, NAMES, RecipeAudit, Seat};
 use super::scene::SceneState;
 use super::scene_tables::SceneRows;
 use super::textures;
@@ -31,6 +31,34 @@ use crate::runtime::log::global_always;
 pub const AUDIT_SHARE: usize = 64;
 
 const PART_RECIPE: usize = column_named("PartRecipe", 4);
+const PART_OBJ: usize = column_named("PartObj", 4);
+
+/// The draw seats as C# keeps them, a column each.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Seats {
+    pub part: *const i32,
+    pub recipe: *const i32,
+    /// `uFeat`, four a seat: the feature, and in the third place the content row of one that has a pair.
+    pub feat: *const f32,
+    pub count: usize,
+}
+
+/// `ShaderFeature.Content0`, as `uFeat` has it.
+const CONTENT: f32 = 2.0;
+
+impl Seats {
+    /// # Safety
+    /// `i` is below `count`, the columns are that long, and `object_of` is the parts' column.
+    unsafe fn at(&self, i: usize, object_of: *const u32) -> Seat {
+        // SAFETY: the caller's; a part's number is a row of the parts' column.
+        unsafe {
+            let (part, feat) = (self.part.add(i).read(), self.feat.add(4 * i));
+            let row = if feat.read() >= CONTENT { feat.add(2).read() as i32 } else { -1 };
+            Seat { part, recipe: self.recipe.add(i).read(), row, object: usize::try_from(part).map_or(0, |p| object_of.add(p).read()) }
+        }
+    }
+}
 
 /// What a table holds, as [`SceneTable`] numbers them.
 const RECORDS: [&str; 6] = ["scene", "object", "part", "camera", "tile", "light"];
@@ -155,18 +183,19 @@ impl SceneState {
         all.passes
     }
 
-    /// One share of the recipes' part of the audit, over `recipes`, `rows` and the draw seats, each a part and its recipe; returns the
-    /// passes finished so far.
+    /// One share of the recipes' part of the audit, over `recipes`, `rows` and the draw `seats`; returns the passes finished
+    /// so far.
     ///
     /// # Safety
-    /// As [`Self::audit`]; `seats` numbers are behind each of the two pointers.
-    pub unsafe fn audit_recipes(&self, recipes: &Recipes, rows: &Table, part_of: *const i32, recipe_of: *const i32, seats: usize) -> i64 {
+    /// As [`Self::audit`]; each column of `seats` is as long as it says, and a seat's part is -1 or a row of the parts.
+    pub unsafe fn audit_recipes(&self, recipes: &Recipes, rows: &Table, seats: Seats) -> i64 {
         // SAFETY: the caller's; the audit, the tables and the columns live as long as the process, and nothing below changes them.
         let (all, parts, objects) = unsafe {
             (&mut *self.audit, &*self.tables[SceneTable::Parts as usize], &*self.tables[SceneTable::Objects as usize])
         };
         let (textures, ranges) = (textures::lent(), arena());
         let recipe_of_part = self.columns[PART_RECIPE].cast_const().cast::<i32>();
+        let object_of_part = self.columns[PART_OBJ].cast_const().cast::<u32>();
         let homes = RecipeHomes {
             texture: &|id| textures.names(id),
             range: &|id| ranges.is_none_or(|r| r.names(id)),
@@ -175,8 +204,8 @@ impl SceneState {
             part: &|p| parts.live_at(p).then(|| unsafe { recipe_of_part.add(p).read() }),
             parts: parts.high(),
             // SAFETY: the caller's.
-            seat: &|i| unsafe { (part_of.add(i).read(), recipe_of.add(i).read()) },
-            seats,
+            seat: &|i| unsafe { seats.at(i, object_of_part) },
+            seats: seats.count,
         };
         rows.glance(|rows| all.recipes.step(recipes, rows, &homes))
     }

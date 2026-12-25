@@ -131,6 +131,15 @@ internal static unsafe partial class DrawRecipe
         public Textures Textures;
     }
 
+    /// <summary>The draw seats' columns, for <see cref="Audit"/>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Seats
+    {
+        public int* PartOf, RecipeOf;
+        public float* Feat;
+        public nint Count;
+    }
+
     /// <summary>What a request to go came to.</summary>
     private enum Went { Ignored, NotHeld, Orphaned, Now }
 
@@ -193,7 +202,7 @@ internal static unsafe partial class DrawRecipe
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern void cxrs_recipes_pump(IntPtr t);
     [DllImport("cxrs")]
-    private static extern long cxrs_recipes_audit(IntPtr t, IntPtr rows, int* partOf, int* recipeOf, int seats);
+    private static extern long cxrs_recipes_audit(IntPtr t, IntPtr rows, Seats* seats);
     [DllImport("cxrs")]
     private static extern int cxrs_recipes_audited(int k, byte** name, int* len);
     [DllImport("cxrs"), SuppressGCTransition]

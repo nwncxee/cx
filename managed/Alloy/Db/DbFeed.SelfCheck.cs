@@ -280,6 +280,16 @@ public static unsafe partial class DbFeed
         }
     }
 
+    /// <summary>The seats on a row that is not theirs, as a whole pass of the audit counts them now.</summary>
+    private static int SeatRowsStale()
+    {
+        long begun = AlloyRenderer.AuditRecipes();
+        while (AlloyRenderer.AuditRecipes() <= begun + 1) { }
+        string found = DrawRecipe.Audited();
+        int at = found.IndexOf("seat rows ", StringComparison.Ordinal);
+        return at < 0 ? 0 : int.Parse(found.AsSpan(at + 10), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     /// <summary>A part keeps its slot while its object's material values change, and a replay opens with a reset that
     /// frees the object's row for anyone to take. The seated part must follow, or it reads another row's lanes.</summary>
     private static void ObjectValues(Checker check)
@@ -311,6 +321,7 @@ public static unsafe partial class DbFeed
 
             Seam.MaterialParams.Set(o, "", "", "", null);
             int stolen = Db.ContentTable.ObjectRow(recipe, Other);
+            check.Expect(SeatRowsStale() == 1, "the audit finds the seat left on a row that went to another object");
             Seam.MaterialParams.Set(o, "rgbC0", "2.0", "", null);
             TakeFrame();
             int again = AlloyRenderer.DbRowForSelfCheck(slot);
@@ -318,6 +329,7 @@ public static unsafe partial class DbFeed
                          $"after a replay the seated part reads row {again}, which its row {own} went to another object as {stolen}");
             check.Expect(AlloyRenderer.DbRecordRowCurrentForSelfCheck(slot),
                          "the seated part's record kept the row it held before the replay");
+            check.Expect(SeatRowsStale() == 0, "and finds none once the part has followed");
             check.Expect(DbGui.ContentRowForSelfCheck(h.Index, recipe) == again, "a GUI draw kept the row its object held before the replay");
 
             Seam.MaterialParams.Set(o, "", "", "", null);
