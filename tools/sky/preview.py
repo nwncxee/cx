@@ -66,7 +66,7 @@ KINDS = {"tex2d": "2d", "tex3d": "3d", "view": "view"}
 
 def sky_decls(cs, text):
     """({name: {kind, size, fmt, flags}}, [(once|frame, resref, image)], overlay image or None) for a native
-    stage's declarations."""
+    stage's declarations. A probe pass runs with the frame's here: --coverage reads the panorama one fills."""
     images, passes, _, overlay = cs.native_decls(text)
     out = {}
     for i in images:
@@ -74,7 +74,7 @@ def sky_decls(cs, text):
         size = [i["div"]] if kind == "view" else ([i["w"], i["h"], i["d"]] if kind == "3d" else [i["w"], i["h"]])
         out[i["name"]] = dict(kind=kind, size=size, fmt=i["format"],
                               flags={f for f in ("history", "mips", "clamp") if i[f]})
-    return out, [("once" if p["once"] else "frame", p["ref"], p["image"]) for p in passes], overlay
+    return out, [("frame" if p["when"] == "probe" else p["when"], p["ref"], p["image"]) for p in passes], overlay
 
 
 # --- GL through a headless EGL context ------------------------------------------------------------------------------

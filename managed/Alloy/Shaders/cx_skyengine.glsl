@@ -48,7 +48,7 @@
 #pragma cx_pass frame cx_se_multi   skyMulti
 #pragma cx_pass frame cx_se_view    skyView
 #pragma cx_pass frame cx_se_const   skyConst
-#pragma cx_pass frame cx_se_pano    skyPano
+#pragma cx_pass probe cx_se_pano    skyPano
 #pragma cx_pass frame cx_se_cloud   skyCloudFresh
 #pragma cx_pass frame cx_se_cloudsun skyCloudFresh
 #pragma cx_pass frame cx_se_cloudr  skyCloud

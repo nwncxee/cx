@@ -284,7 +284,7 @@ internal static unsafe partial class StageResources
             if (s.FreshFrame == f) s.FreshRuns++;
             for (int k = 0; k < s.Images.Length; k++)
                 if (s.Images[k].Swap) (r.Tex[k], r.Prev[k]) = (r.Prev[k], r.Tex[k]);
-            VkPasses(cl, i, s, r, viewport, once: false);
+            VkPasses(cl, i, s, r, viewport, static p => p.Frame);
             if (g.FogStage == i) VkReadFog(vk, cl, s, r, log);
             if (g.ShadeStage == i) VkReadShade(vk, cl, s, r);
             ran++;
@@ -296,6 +296,25 @@ internal static unsafe partial class StageResources
             log?.Always($"StageResources: the Vulkan native stages are LIVE -- {ran} stage(s) ran their passes this frame "
                       + "into Vulkan images, read by their hosts' Vulkan programs");
         }
+    }
+
+    /// <summary>Ahead of probe face <paramref name="face"/>, outside any render pass: the <c>probe</c> passes of every stage
+    /// drawn this frame, at the capture's first face and again when a remake has emptied their images since. The faces of
+    /// one capture so read one picture, and a frame with no capture pays nothing for it.</summary>
+    internal static void VkRunProbe(CommandList cl, int* viewport, int face)
+    {
+        var g = _gl;
+        bool ran = false;
+        for (int i = 0; i < g.Count; i++)
+        {
+            if (g.Stages[i] is not { } s || !Array.Exists(s.Passes, static p => p.Probe)) continue;
+            if (face == 0) s.ProbeOwed = true;
+            if (!s.ProbeOwed || s.Failed || s.Retired || s.RanFrame != AlloyRenderer.FrameSeq || Res(i) is not { Made: true } r) continue;
+            s.ProbeOwed = false;
+            VkPasses(cl, i, s, r, viewport, static p => p.Probe);
+            ran = true;
+        }
+        if (ran) VkHandOver(cl);
     }
 
     /// <summary>Every made image into the layout its readers bind it in: writable where a draw program stores into it,
@@ -351,7 +370,8 @@ internal static unsafe partial class StageResources
         if (s.Images.Length > 0)
             log?.Info($"StageResources: {s.Ref} made {s.Images.Length} Vulkan image(s), {s.Bytes / (1024.0 * 1024.0):F1} MiB "
                     + $"(main view {vw}x{vh})");
-        VkPasses(cl, id, s, r, viewport, once: true);
+        s.ProbeOwed = true;
+        VkPasses(cl, id, s, r, viewport, static p => p.Once);
         return true;
     }
 
@@ -386,13 +406,13 @@ internal static unsafe partial class StageResources
     }
 
     /// <summary>Every pass of one kind in declaration order, each image a pass wrote as an image re-mipped after it.</summary>
-    private static void VkPasses(CommandList cl, int id, Stage s, VkStageRes r, int* viewport, bool once)
+    private static void VkPasses(CommandList cl, int id, Stage s, VkStageRes r, int* viewport, Func<Pass, bool> due)
     {
         if (r.Passes == null) return;
         for (int i = 0; i < s.Passes.Length; i++)
         {
             Pass p = s.Passes[i];
-            if (p.Once != once || r.Passes[i] is not { } q) continue;
+            if (!due(p) || r.Passes[i] is not { } q) continue;
             if (!VkDispatch(cl, id, s, r, p, q, viewport)) return;
         }
     }

@@ -479,7 +479,7 @@ public sealed unsafe partial class AlloyRenderer
         rec.Post = tProbe0 - tPost0;
         // the probe last: this frame's lit stages read the cube as it stood, and its faces reuse the frame's side list
         cl.BeginLabel("probe"u8);
-        VkProbeCapture(vk, cl, s, far, lightingOn && perspective, log);
+        VkProbeCapture(vk, cl, s, viewport, far, lightingOn && perspective, log);
         cl.EndLabel();
         rec.Probe = System.Diagnostics.Stopwatch.GetTimestamp() - tProbe0;
         if (s.Snapshot.TookMoreThanEver())

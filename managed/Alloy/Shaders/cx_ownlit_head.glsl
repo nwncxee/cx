@@ -55,6 +55,9 @@ uniform samplerCube uProbe;
 #endif
 // uProbeMips / uProbeGain / uSceneEnv ride the pass block (cx_pass).
 uniform int uCapture;          // 1 = this draw IS the probe capture: stay linear, never sample uProbe; 2 = the planar reflection's mirrored draw
+#ifdef CX_DEFERRED
+#define uCapture 0             // the deferred twin draws the screen alone: read from the block, the capture's branches cost it registers
+#endif
 uniform float uMirrorZ;        // uCapture 2: the mirror plane's world z -- what lies under it would mirror up over the reflection
 #if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
 uniform sampler2D uSsao;       // #379: this frame's screen-space visibility (SsaoPass), at gl_FragCoord

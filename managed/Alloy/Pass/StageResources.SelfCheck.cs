@@ -145,7 +145,11 @@ internal static unsafe partial class StageResources
         Bad(check, "#pragma cx_volume cxA tex2d 64 32 rgba8", "an unknown cx_ verb");
         Bad(check, "#pragma cx_sky_image cxA tex2d 64 32 rgba8", "a verb of the old sky-only grammar");
         Bad(check, "#pragma cx_image cxA tex2d 64 32 rgba8\n#pragma cx_pass sometime cxdemo_vol cxA",
-            "a pass that is neither once nor frame");
+            "a pass that is none of once, frame and probe");
+        var probed = new Stage { Ref = "cx_cxdemo_sky" };
+        check.Expect(ParseDecls(probed, "#pragma cx_image cxA tex2d 64 32 rgba8\n#pragma cx_pass probe cxdemo_vol cxA", out string probeWhy)
+                  && probed.Passes[0] is { Probe: true, Once: false, Frame: false },
+          $"a probe pass is neither a once pass nor a frame pass -- {probeWhy}");
         Bad(check, "#pragma cx_image cxA tex2d 64 32 rgba8\n#pragma cx_pass once cxdemo_vol cxB",
             "a pass over an image nothing declares");
         Bad(check, "#pragma cx_image cxA tex2d 64 32 rgba8\n#pragma cx_pass once cxdemo_vol", "a pass with no image");

@@ -18,7 +18,7 @@ internal static unsafe partial class StageResources
         why = "";
         if (s.OverlayImage < 0) return true;
         foreach (Pass p in s.Passes)
-            if (!p.Once)
+            if (p.Frame)
                 foreach (ImageBind b in p.Binds)
                     if (!b.Prev && b.Image == s.OverlayImage) return true;
         why = $"the overlay image `{s.OverlayRef}` is not written as an image by any frame pass";
@@ -32,7 +32,7 @@ internal static unsafe partial class StageResources
     {
         why = "";
         foreach (Pass p in s.Passes)
-            if (!p.Once)
+            if (p.Frame)
                 foreach (ImageBind b in p.Binds)
                     if (!b.Prev && s.Images[b.Image].History) s.Images[b.Image].Swap = true;
         foreach (Img im in s.Images)

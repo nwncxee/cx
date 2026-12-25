@@ -57,7 +57,7 @@ RESREF = re.compile(r'"(cx_\w+)"')
 # A file is reached when C# or Rust names it, whether it hands the name straight to ShaderSource.Get or to a helper
 # that does (GuiPassVk.Text, say), so reachability reads the quoted file name itself.
 NAMED = re.compile(r'"(cx_\w+\.glsl)"')
-AUDIT_PASS = re.compile(r"^\s*#pragma\s+cx_pass\s+(?:once|frame)\s+(cx_\w+)\s")
+AUDIT_PASS = re.compile(r"^\s*#pragma\s+cx_pass\s+(?:once|frame|probe)\s+(cx_\w+)\s")
 
 # --- the SPIR-V compile -------------------------------------------------------------------------------------
 # The runtime hands each stage to shaderc for one Vulkan environment, after the translator has rewritten the text; the
@@ -1286,12 +1286,12 @@ def native_image(tok, images):
 
 def native_pass(tok):
     if len(tok) != 5:
-        raise ValueError(f"cx_pass needs once|frame, a resref and an image: `{' '.join(tok)}`")
-    if tok[2] not in ("once", "frame"):
-        raise ValueError(f"`{tok[2]}` is neither once nor frame")
+        raise ValueError(f"cx_pass needs once|frame|probe, a resref and an image: `{' '.join(tok)}`")
+    if tok[2] not in ("once", "frame", "probe"):
+        raise ValueError(f"`{tok[2]}` is not one of once, frame, probe")
     if not 0 < len(tok[3]) <= 16:
         raise ValueError(f"`{tok[3]}` is not a resref of at most 16 characters")
-    return {"once": tok[2] == "once", "ref": tok[3], "image": tok[4]}
+    return {"when": tok[2], "ref": tok[3], "image": tok[4]}
 
 
 def native_fog(tok, images):
@@ -1593,7 +1593,7 @@ def native_programs(raw, g):
             cs = splice(raw["cx_pass_cs"].replace("$PASSCS$", p["ref"]), {}, raw, read=chain)
             texts[f"pass {p['ref']} ({native}, {where})"] = (cs,)
             errs, wrote = native_check_bindings(images, chain(p["ref"]) or "")
-            if not p["once"]:
+            if p["when"] == "frame":
                 written |= wrote
             for e in errs:
                 print(f"pass: {p['ref']}.shd ({where}): FAILED -- {e}")
@@ -1717,7 +1717,7 @@ def engine_programs(raw, g):
             fail(f"pass {p['ref']} was not spliced into cx_pass_cs -- the stub would compile in its place")
         texts[f"sky engine pass {p['ref']}"] = (cs,)
         errs, wrote = native_check_bindings(images, chain(p["ref"]))
-        if not p["once"]:
+        if p["when"] == "frame":
             written |= wrote
         for e in errs:
             fail(f"pass {p['ref']}: {e}")
