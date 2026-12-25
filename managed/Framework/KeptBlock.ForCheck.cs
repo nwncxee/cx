@@ -15,6 +15,14 @@ public sealed unsafe partial class KeptBlock
         SettleHere();
     }
 
+    /// <summary>Gives back here what the game let go of and no worker has in hand. False when one has a block still.</summary>
+    internal static bool Settle()
+    {
+        bool all = RustHost.MdlBlocksSettle();
+        FrameEdge(quiet: false);
+        return all;
+    }
+
     /// <summary>Returns when all the game let go of is given back.</summary>
     internal static void SettleHere()
     {

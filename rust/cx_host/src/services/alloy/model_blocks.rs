@@ -68,11 +68,13 @@ pub struct Blocks {
     in_hand: usize,
     /// Bytes given back since the game asked.
     gone: i64,
+    /// The process ends, and drops them all at once.
+    ending: bool,
 }
 
 impl Blocks {
     pub const fn new() -> Self {
-        Self { dead: VecDeque::new(), free: 0, bytes: 0, in_hand: 0, gone: 0 }
+        Self { dead: VecDeque::new(), free: 0, bytes: 0, in_hand: 0, gone: 0, ending: false }
     }
 
     /// Nobody holds this one any more.
@@ -91,9 +93,14 @@ impl Blocks {
         self.dead.iter().skip(self.free).map(Block::bytes).sum()
     }
 
+    /// The process ends: from here on there is none to give back.
+    pub fn end(&mut self) {
+        self.ending = true;
+    }
+
     /// Is there one to give back?
     pub fn waits(&self) -> bool {
-        self.free > 0
+        self.free > 0 && !self.ending
     }
 
     /// Bytes that wait to be given back.
@@ -103,8 +110,11 @@ impl Blocks {
 
     /// One to give back, which the caller drops without the gate and then says so ([`Self::given`]).
     pub fn take(&mut self) -> Option<Block> {
-        self.free = self.free.checked_sub(1)?;
+        if !self.waits() {
+            return None;
+        }
         let block = self.dead.pop_front()?;
+        self.free -= 1;
         self.bytes -= block.bytes();
         self.in_hand += 1;
         Some(block)
@@ -118,7 +128,7 @@ impl Blocks {
 
     /// Does nothing wait, and has no thread one in hand?
     pub fn settled(&self) -> bool {
-        self.free == 0 && self.in_hand == 0
+        !self.waits() && self.in_hand == 0
     }
 
     /// Those nobody holds, let go of or not.

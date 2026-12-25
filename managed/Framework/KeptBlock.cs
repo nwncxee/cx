@@ -66,11 +66,6 @@ public sealed unsafe partial class KeptBlock
     /// no thread it waits for is at work. The model workers give the memory back; the collector hears of it at the next edge.</summary>
     internal static void FrameEdge(bool quiet) => Tell(-RustHost.MdlBlocksEdge(quiet));
 
-    /// <summary>Gives back here what the game let go of and no worker has in hand. False when one has a block still.</summary>
-    internal static bool Settle()
-    {
-        bool all = RustHost.MdlBlocksSettle();
-        FrameEdge(quiet: false);
-        return all;
-    }
+    /// <summary>GAME THREAD, as the client quits: nothing is given back any more that the process is about to drop.</summary>
+    internal static void Quit() => RustHost.MdlBlocksEnd();
 }

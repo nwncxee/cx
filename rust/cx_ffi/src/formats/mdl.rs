@@ -148,6 +148,12 @@ pub extern "C" fn cxrs_mdl_blocks_settle() -> i32 {
     i32::from(workers::settle())
 }
 
+/// The process ends: nothing is given back from here on, for it drops all of it at once.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_mdl_blocks_end() {
+    workers::end();
+}
+
 /// Blocks handed out and not given back yet, by every thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_mdl_blocks_live() -> i64 {

@@ -271,6 +271,11 @@ pub fn settle() -> bool {
     gate().blocks.settled()
 }
 
+/// The process ends: no thread gives a block back from here on but the one it has in hand.
+pub fn end() {
+    gate().blocks.end();
+}
+
 /// Behind a job: the backlog stays bounded though the jobs never end.
 fn catch_up() {
     for _ in 0..BEHIND {

@@ -34,6 +34,9 @@ public static unsafe partial class RustHost
     private static extern int cxrs_mdl_blocks_settle();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdl_blocks_end();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern long cxrs_mdl_blocks_live_bytes();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -58,6 +61,8 @@ public static unsafe partial class RustHost
     internal static long MdlBlocksEdge(bool quiet) => cxrs_mdl_blocks_edge(quiet ? (byte)1 : (byte)0);
     /// <summary>Gives back what was let go of; false when a worker has a block in hand still.</summary>
     internal static bool MdlBlocksSettle() => cxrs_mdl_blocks_settle() != 0;
+    /// <summary>The process ends: nothing is given back from here on.</summary>
+    internal static void MdlBlocksEnd() => cxrs_mdl_blocks_end();
 
     /// <summary>Reads a block. What it returns may keep parts of it (<see cref="KeptBlock.Part"/>), and then they hold the block; one that
     /// throws keeps nothing.</summary>

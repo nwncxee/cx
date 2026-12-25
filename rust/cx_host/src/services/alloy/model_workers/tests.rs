@@ -322,6 +322,27 @@ fn a_block_in_hand_is_not_given_back_yet() {
     assert_eq!((g.settled(), g.gone(), g.gone()), (true, 30, 0));
 }
 
+/// Giving back what the process is about to drop only makes the player wait for its end.
+#[test]
+fn nothing_is_given_back_once_the_process_ends() {
+    let mut g = Blocks::new();
+    let die = |g: &mut Blocks| {
+        let (at, len) = Block::hand_out(vec![7; 10]);
+        // SAFETY: what was just handed out.
+        g.dead(unsafe { Block::back(at, len) });
+        g.let_go();
+    };
+    die(&mut g);
+    die(&mut g);
+    let in_hand = g.take().unwrap();
+    g.end();
+    assert!(!g.waits() && g.take().is_none() && !g.settled());
+    g.given(in_hand.bytes());
+    die(&mut g);
+    assert!(!g.waits() && g.take().is_none() && g.settled());
+    assert_eq!((g.dead_ones(), g.gone()), (2, 10));
+}
+
 #[test]
 fn a_seat_nobody_has_is_not_waited_for() {
     let _turn = fresh();
