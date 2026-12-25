@@ -279,7 +279,7 @@ public static unsafe partial class TextRig
     private static string FragmentSource(UiDrawKind k) => k switch
     {
         UiDrawKind.Text => FSrc,
-        UiDrawKind.Portrait => FSrcRgb,
+        UiDrawKind.Portrait => FSrcPortrait,
         UiDrawKind.Icon => FSrcIcon,
         UiDrawKind.Skin => FSrcSkin,
         _ => FSrcIconPlt,
@@ -449,9 +449,11 @@ public static unsafe partial class TextRig
     private static readonly string FSrc =
         FsHead + SdfLib +
         "void main(){ float a = CxText(texture(uTex, vUV).rg, vUV, vec2(textureSize(uTex, 0))) * vA * uCircleClip.w * vFade * CxCircle(); o = vec4(vCol, a); }\n";
-    private const string FSrcRgb =
-        FsHead + "void main(){ o = vec4(texture(uTex, vUV).rgb, vA * vFade * CxCircle()); }\n";
-    /// <summary>The portrait program discards texture alpha and icons carry theirs.</summary>
+    /// <summary>A portrait is black where its texture is transparent, as on the game's own panels: the colours stored under
+    /// the transparent part are leftovers.</summary>
+    private const string FSrcPortrait =
+        FsHead + "void main(){ vec4 t = texture(uTex, vUV); o = vec4(t.rgb * t.a, vA * vFade * CxCircle()); }\n";
+    /// <summary>An icon carries its texture's alpha.</summary>
     private const string FSrcIcon =
         FsHead + "void main(){ o = texture(uTex, vUV) * vec4(1.0, 1.0, 1.0, vA * vFade * CxCircle()); }\n";
     /// <summary>The icon program drops the vertex colour, so it cannot tint; this one multiplies both, and the batch alpha.</summary>

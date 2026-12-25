@@ -31,6 +31,8 @@ void Show(object oPC)
     AddItemProperty(DURATION_TYPE_PERMANENT, ItemPropertyKeen(), oB);
     object oMan = CreateObject(OBJECT_TYPE_CREATURE, "nw_innkeeper", Location(oArea, v + Vector(2.0, 1.0, 0.0), 180.0));
     object oChest = CreateObject(OBJECT_TYPE_PLACEABLE, "plc_chest1", Location(oArea, v + Vector(2.0, -1.0, 0.0), 180.0));
+    // A cut-out picture, white under its transparent part.
+    SetPortraitResRef(oChest, "po_plc_dschest_");
     DelayCommand(4.0, Look(oPC, oA, "sword a"));
     DelayCommand(8.0, Look(oPC, oB, "sword b"));
     DelayCommand(24.0, Look(oPC, oMan, "creature"));

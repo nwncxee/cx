@@ -833,7 +833,7 @@ stage	gui window Text	Vertex	438d47b723c88b42	vk-cfda2461524370413cf6a629548bdaf
 stage	gui window Text	Fragment	82cf8b5ac65c381c	vk-8016bcb112b46c1d75f1375b6ca3dde94693c5684089e5313b09b3eb5e371898.spv	4444	0ffecfaeafbf02ac
 interface	gui window Text	loose=224,mat4 uProj@0+64/0,vec2 uOffset@64+8/0,vec4 uOccl@80+16/0,vec2 uAnchor@96+8/0,mat4 uVp@112+64/0,vec2 uDepthK@176+8/0,vec2 uView@184+8/0,int uScene@192+4/0i,vec4 uCircleClip@208+16/0; opaque=sampler2D uDepth@0.15t,CxLoose CxLoose@0.4u,sampler2D uTex@0.0t; push.Vertex=32; push.Fragment=32; Vertex=15 52 writes 0; Fragment=0 52 writes 0
 stage	gui window Portrait	Vertex	438d47b723c88b42	vk-cfda2461524370413cf6a629548bdaf2f02a9737e7336fc8df978b7f75c707ef.spv	6036	b220e1863086fd6a
-stage	gui window Portrait	Fragment	eb5952067daa5fc5	vk-b0aa7d291a5e53e9691bd57fc660af64e1847588f7b56bbc688ae2561057aa99.spv	2756	8be4400d45506c10
+stage	gui window Portrait	Fragment	eb9685efb18a9edc	vk-59b278116444bc87eb759542d5ff8812f8c3d9981489cb01fc30a64de23b3b01.spv	2916	d0bf5c58f49a039b
 interface	gui window Portrait	as gui window Text
 stage	gui window Icon	Vertex	438d47b723c88b42	vk-cfda2461524370413cf6a629548bdaf2f02a9737e7336fc8df978b7f75c707ef.spv	6036	b220e1863086fd6a
 stage	gui window Icon	Fragment	3c1c86444a9f0f0d	vk-1d4e87b3072f901154e7435a7d821afc949a2dd1203afaf9ff4cca89b4f2a975.spv	2684	b5a25a07ed81e3ce
