@@ -334,6 +334,19 @@ public static partial class ModelCache
         fx.Broken.Clear();
         ModelDef? mended = Acquire("broken");
         check.Expect(mended != null && fx.Parses == 5, "a refused model did not come back when its file changed");
+        check.Expect(_refusals.Of("broken") == null, "the refusal of a file that is read again is still remembered");
+
+        // ---- a reload gives the seat of a read nobody began back at once ----
+        Clear(); ResetCounters();
+        ByHand(true);
+        try
+        {
+            fx.Models["queued"] = Fix("queued", "", 1f, []);
+            int seats = _jobs.Count;
+            Prefetch("queued");
+            check.Expect(_jobs.Count == seats + 1 && Invalidate("queued") && _jobs.Count == seats, $"{_jobs.Count - seats} seats are taken after the reload of a queued read");
+        }
+        finally { ByHand(false); }
 
         LateParses(check);
 

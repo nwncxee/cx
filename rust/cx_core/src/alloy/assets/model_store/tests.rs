@@ -39,6 +39,22 @@ fn a_dead_id_never_names_the_next_model_of_its_place() {
     assert_ne!(hold(&mut s, "b"), held);
 }
 
+/// Every place gave out its last id: a model finds none, and what it had in the table by then goes again.
+#[test]
+fn a_store_out_of_ids_files_nothing_and_keeps_nothing_of_it() {
+    let mut s = ModelStore::with_last_gen(1);
+    for _ in 0..MAX_MODELS {
+        let id = file(&mut s, "a");
+        s.evict(id);
+    }
+    assert_eq!(s.counts().worn, MAX_MODELS as i64);
+    for _ in 0..2 {
+        let filed = s.file(b"a", b"", 100);
+        assert_eq!((filed.filing, filed.id), (Filing::Full, ModelId::NONE));
+        assert_eq!((s.resident(), s.find(b"a"), s.least_recent()), (0, ModelId::NONE, ModelId::NONE));
+    }
+}
+
 #[test]
 fn a_model_that_was_detached_goes_with_its_last_holder() {
     let mut s = ModelStore::new();

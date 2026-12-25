@@ -573,6 +573,7 @@ donemodel cx_body
         {
             MeshDef md = Wedge();
             md.VertexIndices = [md.Indices];
+            md.Colors = new[] { 1u, 2u, 3u, 4u };
             var skin = new SkinDef
             {
                 Weights = new[] { new Vector4(1f, 0f, 0f, 0f), new Vector4(0.5f, 0.5f, 0f, 0f),
@@ -610,6 +611,8 @@ donemodel cx_body
             expect(flat, "the normals did not survive the split as six +Z");
             expect(Near(md.Uv[0][4], Vector2.Zero) && Near(md.Uv[0][5], new Vector2(1f, 1f)),
                    "the split vertices did not inherit their source UVs");
+
+            expect(md.Colors.ToArray() is [1, 2, 3, 4, 1, 3], "the split vertices did not inherit their source colours");
 
             expect(skin.Weights.Length == 6 && Near(skin.Weights[0], new Vector4(1f, 0f, 0f, 0f))
                    && Near(skin.Weights[2], new Vector4(0.25f, 0.75f, 0f, 0f)),
