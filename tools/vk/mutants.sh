@@ -100,7 +100,7 @@ ids() { python3 -I tools/vk/report.py --ids "$1" 2>/dev/null | sort -u; }
 # file one GPU job at a time is taken under, CX_BUILD_WRAP a command each build is run through (the box's build-slot
 # limiter, since a NativeAOT build takes GBs). The two are separate because a build wants the CPU while the card is
 # idle, and holding the card through six builds would starve everything else of it.
-gpu=(); [ -n "${CX_GPU_LOCK:-}" ] && gpu=(flock "$CX_GPU_LOCK")
+gpu=(); [ -n "${CX_GPU_LOCK:-}" ] && gpu=(flock "$CX_GPU_LOCK" env CX_LIVE_LOCK_HELD=1)
 wrap=(); read -r -a wrap <<<"${CX_BUILD_WRAP:-}"
 build() { "${wrap[@]}" nix develop -f shell.nix -c ./build.sh > "$1" 2>&1; }
 validate() { "${gpu[@]}" tools/vk/validate.sh "$@"; }

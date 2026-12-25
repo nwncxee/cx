@@ -98,7 +98,7 @@ live_take_turn() {
     local out=$3
     shift 3
     LIVE_SCRUB=("$@")
-    LIVE_LOCK="${XDG_CACHE_HOME:-$HOME/.cache}/cx-build-slots/live.lock"
+    LIVE_LOCK="${CX_LIVE_LOCK:-${XDG_CACHE_HOME:-$HOME/.cache}/cx-build-slots/live.lock}"
     LIVE_HOLDER="${LIVE_LOCK%.lock}.holder"
     mkdir -p "$(dirname "$LIVE_LOCK")"
     trap live_release EXIT

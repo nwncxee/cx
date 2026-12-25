@@ -15,7 +15,11 @@ mkdir -p build
 # shellcheck source=tools/cargo-src.sh
 . tools/cargo-src.sh
 # Bare `-j` is unbounded under make: OpenAL Soft then forks every TU at once and OOMs the host.
-JOBS=${JOBS:-$(nproc)}
+if [ -z "${JOBS:-}" ]; then
+  JOBS=$(awk -v cpus="$(nproc)" '/^MemAvailable:/ {
+    n = int($2 / 1572864); if (n < 1) n = 1; if (n > cpus) n = cpus; print n; found = 1
+  } END { if (!found) print cpus }' /proc/meminfo 2>/dev/null || nproc)
+fi
 
 # A fresh clone or a git worktree starts with the submodule and its nested diStorm empty.
 # packaging/licenses.sh and tools/codehash.py still read the submodule tree even on a cache hit.

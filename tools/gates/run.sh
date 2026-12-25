@@ -33,8 +33,23 @@ for g in tools/gates/*.sh; do
 done
 [ "$list" = 0 ] || { printf '%s\n' "${gates[@]}"; exit 0; }
 out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
+max_jobs="${CX_GATE_JOBS:-}"
+if [[ ! "$max_jobs" =~ ^[1-9][0-9]*$ ]]; then
+  cpus=$(nproc 2>/dev/null || echo 2)
+  max_jobs=$(( cpus < 4 ? cpus : 4 ))
+  [ "$max_jobs" -lt 1 ] && max_jobs=1
+fi
 pids=()
-for g in "${gates[@]}"; do timeout "$secs" bash "$g" > "$out/${g##*/}.log" 2>&1 & pids+=($!); done
+running=0
+for g in "${gates[@]}"; do
+  timeout "$secs" bash "$g" > "$out/${g##*/}.log" 2>&1 &
+  pids+=($!)
+  running=$((running + 1))
+  if [ "$running" -ge "$max_jobs" ]; then
+    wait -n 2>/dev/null || true
+    running=$((running - 1))
+  fi
+done
 rc=0
 for i in "${!gates[@]}"; do
   g=${gates[$i]}
