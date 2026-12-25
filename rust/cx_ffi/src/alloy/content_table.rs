@@ -319,3 +319,6 @@ pub unsafe extern "C" fn cxrs_content_books(t: *const Table, objects: i32, out: 
 pub unsafe extern "C" fn cxrs_content_limit(t: *const Table, cap: i32, freeze: i32) {
     unsafe { &*t }.with(|r| if freeze != 0 { r.freeze_pool() } else { r.set_cap((cap >= 0).then_some(cap)) });
 }
+
+#[cfg(test)]
+pub(super) mod tests;

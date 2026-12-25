@@ -450,3 +450,6 @@ pub unsafe extern "C" fn cxrs_recipes_refuse_for_check(t: *mut Recipes, r: i32, 
         t.refuse_under(r, generation);
     }
 }
+
+#[cfg(test)]
+mod tests;

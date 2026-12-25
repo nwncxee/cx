@@ -86,3 +86,51 @@ pub unsafe extern "C" fn cxrs_mtr_fold(m: *const Material, row: *mut ParamRowPod
         m.fold(row);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::mem::MaybeUninit;
+    use core::ptr::{null, null_mut};
+
+    #[test]
+    fn the_structs_of_a_material_are_told_apart_by_every_number() {
+        let laid = || LAYOUT.iter().map(|&n| n as i32).collect::<alloc::vec::Vec<_>>();
+        // SAFETY: as many numbers as are said.
+        let same = |at: &[i32]| unsafe { cxrs_mtr_laid_out(at.as_ptr(), at.len() as i32) };
+        assert_eq!((same(&laid()), same(&laid()[1..]), unsafe { cxrs_mtr_laid_out(null(), LAYOUT.len() as i32) }), (1, 0, 0));
+        for k in 0..LAYOUT.len() {
+            let mut other = laid();
+            other[k] ^= 4;
+            assert_eq!(same(&other), 0, "number {k}");
+        }
+    }
+
+    #[test]
+    fn a_material_lies_where_its_view_says_until_it_is_given_back() {
+        let file = b"texture0 wood\nparameter float fA 1 2\nparameter float Specularity 0.5\n".to_vec().into_boxed_slice();
+        let mut view = MaybeUninit::<MtrView>::uninit();
+        // SAFETY: a file as long as it says; the view is read while its material is there.
+        unsafe {
+            let m = cxrs_mtr_parse(file.as_ptr(), file.len(), view.as_mut_ptr());
+            let v = view.assume_init_ref();
+            let text = core::slice::from_raw_parts(v.text, v.text_len as usize);
+            let (params, values) = (core::slice::from_raw_parts(v.params, v.param_count as usize), core::slice::from_raw_parts(v.values, v.value_count as usize));
+            let word = |w: Word| &text[w.at as usize..][..w.len as usize];
+            assert_eq!((word((*v.facts).textures[0]), word(params[0].name), &values[params[0].first as usize..][..2], v.cut_short), (&b"wood"[..], &b"fA"[..], &[1.0, 2.0][..], 0));
+
+            let mut row = ParamRowPod::default();
+            cxrs_mtr_fold(null(), &mut row);
+            assert_eq!(row, ParamRowPod::default());
+            cxrs_mtr_fold(m, null_mut());
+            cxrs_mtr_fold(m, &mut row);
+            assert_eq!(row.specularity, 0.5);
+            cxrs_mtr_free(m);
+
+            let none = cxrs_mtr_parse(null(), 0, view.as_mut_ptr());
+            assert_eq!((view.assume_init_ref().param_count, none.is_null()), (0, false));
+            cxrs_mtr_free(none);
+            cxrs_mtr_free(null_mut());
+        }
+    }
+}
