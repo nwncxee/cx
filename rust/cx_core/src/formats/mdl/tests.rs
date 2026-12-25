@@ -297,9 +297,22 @@ const FLAT: &str = "0 0 0\n1 0 0\n0 1 0\n";
 
 /// Corners 0, 2i+1 and 2i+2: no two faces have an edge in common.
 fn star(n: usize) -> String {
-    let faces: String = (0..n).map(|i| alloc::format!("0 {} {}\n", 2 * i + 1, 2 * i + 2)).collect();
+    fan(n, " normals 3\n0 0 1\n0 0 1\n0 0 1\n", 0, "")
+}
+
+/// The same with its faces in `group`, and `last` one more face.
+fn fan(n: usize, normals: &str, group: i32, last: &str) -> String {
+    let faces: String = (0..n).map(|i| alloc::format!("0 {} {} {group}\n", 2 * i + 1, 2 * i + 2)).collect();
     let corners: String = (0..=2 * n).map(|i| alloc::format!("{i} {} 0\n", i * i)).collect();
-    alloc::format!(" verts {}\n{corners} normals 3\n0 0 1\n0 0 1\n0 0 1\n faces {n}\n{faces}", 2 * n + 1)
+    alloc::format!(" verts {}\n{corners}{normals} faces {}\n{faces}{last}", 2 * n + 1, n + last.lines().count())
+}
+
+/// `n` faces of one group that all turn away from the one large face that makes their normals, so that each has a normal
+/// of its own and all of these are one sum. It has `frames`.
+fn one_sum(n: usize, frames: usize) -> Vec<u8> {
+    let verts = alloc::format!("{FLAT}999 0 0\n0 999 0\n");
+    let small = "0 1 2 1\n".repeat(n - 1);
+    part("animmesh", &alloc::format!(" verts 5\n{verts} faces {n}\n{small}0 4 3 1\n animverts {}\n{}", 5 * frames, verts.repeat(frames)))
 }
 
 /// `n` faces that have an edge in common, behind `n` at either end of it that do not have it.
@@ -363,15 +376,21 @@ fn a_large_model_costs_what_it_holds() {
         ("a walkmesh of faces with a corner twice", |n| {
             part("aabb", &alloc::format!(" verts 3\n{FLAT} faces {n}\n{}", "0 0 1\n".repeat(n)))
         }),
-        ("the normals of the frames of a fan in one group", |n| {
-            part("animmesh", &alloc::format!("{} animverts {}\n{}", star(n).replace("normals 3\n0 0 1\n0 0 1\n0 0 1\n", ""),
-                2 * (2 * n + 1), "1 2 3\n".repeat(2 * (2 * n + 1))))
+        ("the frames of a fan in one group, a face of which has a corner that is not there", |n| {
+            let frames = "1 2 3\n".repeat(2 * (2 * n + 1));
+            part("animmesh", &alloc::format!("{} animverts {}\n{frames}", fan(n, "", 1, "0 1 9999 1\n"), 2 * (2 * n + 1)))
         }),
     ];
-    for (what, make) in large {
-        let more = steps_of(what, &make(2 * N)) - 2 * steps_of(what, &make(N));
+    let hold = |what: &str, steps: &dyn Fn(usize) -> i64| {
+        let more = steps(2 * N) - 2 * steps(N);
         assert!(more < (N * N) as i64, "{what}: {more} steps");
+    };
+    for (what, make) in large {
+        hold(what, &|n| steps_of(what, &make(n)));
     }
+    // to find these normals takes the square of the faces, but to work them out in one frame more does not
+    let what = "the normals of a frame of a fan in one group";
+    hold(what, &|n| steps_of(what, &one_sum(n, 2)) - steps_of(what, &one_sum(n, 1)));
 }
 
 /// A compiled file: a plain root with these children, and behind it what `build` makes of the block.
@@ -541,6 +560,9 @@ fn frames_that_will_not_fit_are_refused_before_the_work() {
     let file = part("animmesh", &alloc::format!(" verts 1\n0 0 0\n animverts 6000\n{frames} faces 5000\n{faces}"));
     let b = budget(file.len());
     assert_eq!(parse(&file, &mut Asked::default(), &b).0.err(), Some(Stop::Budget));
+    // a normal for each corner of each face: there was room for those of a frame, and of many more
+    let frame = (3 * 5000 * size_of::<Vec3>()) as u64;
+    assert!(b.left().0 > 1000 * frame, "{} bytes left", b.left().0);
 }
 
 /// The host looks a material up by its name in tables of its own, which no list of the model pays for.
