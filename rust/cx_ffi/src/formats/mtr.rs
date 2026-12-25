@@ -30,7 +30,10 @@ pub struct MtrView {
 pub unsafe extern "C" fn cxrs_mtr_parse(data: *const u8, len: usize, out: *mut MtrView) -> *mut Material {
     let file = unsafe { bytes_from_raw(data, len) };
     let made = Material::parse(file).and_then(|m| Budget::endless().boxed(m).ok());
-    let Some(m) = made else { return core::ptr::null_mut() };
+    let Some(made) = made else { return core::ptr::null_mut() };
+    // the box is let go of first: what was borrowed through it before is no longer to be read after
+    let at = Box::into_raw(made);
+    let m = unsafe { &*at };
     let view = MtrView {
         facts: &m.facts,
         text: m.text.as_ptr(),
@@ -42,7 +45,7 @@ pub unsafe extern "C" fn cxrs_mtr_parse(data: *const u8, len: usize, out: *mut M
         cut_short: m.cut_short as u32,
     };
     unsafe { out.write(view) };
-    Box::into_raw(m)
+    at
 }
 
 /// # Safety
