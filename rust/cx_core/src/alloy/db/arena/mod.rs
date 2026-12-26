@@ -107,6 +107,8 @@ struct Range {
     place: Place,
     runs: [Run; 3],
     bound: Bound,
+    /// [`Mesh::room`] of a mesh the charter may ask for, whose levels it cuts anew; empty for one on its own.
+    room: Vec<f32>,
     /// The charter's own output.
     charted: bool,
     offered: bool,
@@ -431,6 +433,7 @@ impl<S: Space> Arena<S> {
             verts,
             place,
             bound: Bound::of_points(mesh.positions),
+            room: if fmt.skinned() { vec![] } else { mesh.whole_room().to_vec() },
             ..Range::default()
         };
         self.finish(seat, content, runs, mesh.indices.len())?;

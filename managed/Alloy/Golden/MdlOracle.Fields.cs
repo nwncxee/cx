@@ -115,7 +115,7 @@ internal sealed class MdlFields
         Floats("Mesh.Positions", m.Positions); Floats("Mesh.Normals", m.Normals); Floats("Mesh.Tangents", m.Tangents);
         for (int s = 0; s < m.Uv.Length; s++) Floats($"Mesh.Uv[{s}]", m.Uv[s]);
         Num("Mesh.Uv", m.Uv.Length, 4);
-        Many("Mesh.Colors", m.Colors); Many("Mesh.Indices", m.Indices); Faces(m.Faces);
+        Many("Mesh.Colors", m.Colors); Floats("Mesh.Room", m.Room); Many("Mesh.Indices", m.Indices); Faces(m.Faces);
         Texts("Mesh.Textures", m.Textures); Text("Mesh.MaterialName", m.MaterialName); Text("Mesh.RenderHint", m.RenderHint);
         Vec("Mesh.Diffuse", m.Diffuse, Vector3.One); Vec("Mesh.Ambient", m.Ambient, Vector3.One); Vec("Mesh.Specular", m.Specular);
         Flt("Mesh.Shininess", m.Shininess, 1f); Num("Mesh.TransparencyHint", m.TransparencyHint); Num("Mesh.TileFade", m.TileFade);

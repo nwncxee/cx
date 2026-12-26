@@ -72,19 +72,19 @@ public static unsafe partial class MeshArena
     /// <summary>Copy that run's attributes out, densely: the arena's vertices are already range-local, so the
     /// indices come back as they are and the caller needs no remap. Spans must be at least the sizes
     /// <see cref="HostMeshSize"/> gave (<paramref name="uvSets"/> six floats a vertex, for a format that carries
-    /// UV sets 1..3); a range that died between the calls answers false. Cold.</summary>
+    /// UV sets 1..3). <paramref name="room"/> takes how far each vertex may move, infinite where nothing is near, for who asks. A range that died between the calls answers false. Cold.</summary>
     internal static bool HostMeshCopy(int range, Span<float> pos, Span<float> nrm, Span<float> uv,
-                                      Span<uint> tangent, Span<uint> paint, Span<ushort> idx, Span<float> uvSets)
+                                      Span<uint> tangent, Span<uint> paint, Span<ushort> idx, Span<float> uvSets, Span<float> room = default)
     {
         int verts = Math.Min(Math.Min(Math.Min(pos.Length, nrm.Length) / 3, uv.Length / 2), Math.Min(tangent.Length, paint.Length));
-        fixed (float* p = pos, n = nrm, t = uv, sets = uvSets)
+        fixed (float* p = pos, n = nrm, t = uv, sets = uvSets, far = room)
         fixed (uint* tan = tangent, col = paint)
         fixed (ushort* i = idx)
         {
             var to = new PartsOut
             {
-                Positions = p, Normals = n, Uv = t, Tangents = tan, Paint = col, Sets = sets, Indices = i,
-                Verts = verts, SetVerts = uvSets.Length / 6, IndexCount = idx.Length,
+                Positions = p, Normals = n, Uv = t, Tangents = tan, Paint = col, Sets = sets, Room = far, Indices = i,
+                Verts = verts, SetVerts = uvSets.Length / 6, RoomVerts = room.Length, IndexCount = idx.Length,
             };
             return cxrs_arena_take_apart(range, &to) != 0;
         }

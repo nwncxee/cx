@@ -1,4 +1,38 @@
+use cx_core::alloy::assets::levels::LEVELS;
 use cx_core::alloy::assets::simplify::{self, Vec2, Vec3};
+
+use super::textures::{of, room as space};
+
+/// Cuts generated level `level`, 0 or 1, of a mesh into `out`, which has room for `idx_len` indices. `uv` and `room`, how
+/// far each vertex may move, are as many as the positions, or none. The indices written, or 0.
+///
+/// # Safety
+/// Each pointer has as many elements as is said, and `out` is none of the others.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_mesh_level(
+    level: i32, idx: *const u16, idx_len: i32, pos: *const Vec3, verts: i32, uv: *const Vec2, uv_len: i32, room: *const f32, room_len: i32,
+    out: *mut u16,
+) -> i32 {
+    let Some(level) = LEVELS.get(level as usize) else { return 0 };
+    // SAFETY: the caller's.
+    let (idx, pos, uv, room, out) = unsafe { (of(idx, idx_len), of(pos, verts), of(uv, uv_len), of(room, room_len), space(out, idx_len)) };
+    level.cut(idx, pos, (uv_len > 0).then_some(uv), room, out) as i32
+}
+
+/// What that level aims at, in triangles, and in `shift` how far it may move the surface, for a mesh that is too large
+/// for [`cxrs_mesh_level`].
+///
+/// # Safety
+/// Each pointer has as many elements as is said, and `shift` has room for one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_mesh_level_bounds(
+    level: i32, idx_len: i32, pos: *const Vec3, verts: i32, room: *const f32, room_len: i32, shift: *mut f32,
+) -> i32 {
+    let Some(level) = LEVELS.get(level as usize) else { return 0 };
+    // SAFETY: the caller's.
+    unsafe { shift.write(level.shift_of(of(pos, verts), of(room, room_len))) };
+    level.target(idx_len.max(0) as usize / 3) as i32
+}
 
 /// Run QEM edge-collapse mesh simplification over caller-owned slices with optional diffuse UVs.
 /// Returns the number of surviving indices written to `out_idx`, or `0`.

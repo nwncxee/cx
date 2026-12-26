@@ -431,8 +431,10 @@ public static partial class TileBuild
             // meets this because it draws each node under its own matrix and lets the rasteriser's own
             // front-face rule follow the matrix; a concatenation has one matrix for all of them, so the
             // winding has to be corrected here instead. Flipped per member, and counted.
-            bool mirrored = w.GetDeterminant() < 0f;
+            float det = w.GetDeterminant();
+            bool mirrored = det < 0f;
             if (mirrored) _mirroredMembers++;
+            outMesh.TakeRoom(m, vAt, MathF.Cbrt(MathF.Abs(det)));
             for (int k = 0; k + 2 < m.Indices.Length; k += 3)
             {
                 indices[iAt + k] = m.Indices[k] + (uint)vAt;

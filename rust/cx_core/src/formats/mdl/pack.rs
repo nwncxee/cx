@@ -296,6 +296,7 @@ impl Out<'_> {
         self.list(&mut m.tangents);
         m.uv.iter_mut().for_each(|s| self.list(s));
         self.list(&mut m.colors);
+        self.list(m.room.as_deref_mut().unwrap_or(&mut List::default()));
         self.list(&mut m.indices);
         self.list(&mut m.faces);
         m.textures.iter_mut().for_each(|t| self.name(t));

@@ -15,6 +15,7 @@ pub mod pack;
 mod plain;
 mod post;
 mod table;
+mod room;
 pub mod tangents;
 #[cfg(test)]
 mod tests;
@@ -258,6 +259,8 @@ pub struct Mesh {
     pub tangents: List<Vec4>,
     pub uv: [List<Vec2>; 4],
     pub colors: List<u32>,
+    /// How far the surface may move at each vertex before it meets another of the model ([`room`]), or none.
+    pub room: Option<Box<List<f32>>>,
     pub indices: List<u32>,
     pub faces: List<Face>,
     pub textures: [Name; 3],
@@ -299,6 +302,7 @@ impl Default for Mesh {
             tangents: List::default(),
             uv: Default::default(),
             colors: List::default(),
+            room: None,
             indices: List::default(),
             faces: List::default(),
             textures: Default::default(),
@@ -668,6 +672,7 @@ fn parse_in(data: &[u8], ctx: &mut Ctx) -> Result<Model, Stop> {
     m.content_hash = content_hash(data);
     ctx.host.named(&m, ctx.budget)?;
     post::run(&mut m, ctx)?;
+    room::run(&mut m, ctx.budget)?;
     Ok(m)
 }
 

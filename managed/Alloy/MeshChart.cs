@@ -160,6 +160,9 @@ internal static unsafe partial class MeshChart
         internal ushort[] Idx = Array.Empty<ushort>();
         internal float[] Pos = Array.Empty<float>(), Nrm = Array.Empty<float>(), Uv = Array.Empty<float>();
         internal uint[] Tan = Array.Empty<uint>(), Paint = Array.Empty<uint>();
+        /// <summary>How far each vertex may move in a coarser level, infinite where nothing is near.</summary>
+        internal float[] Room = Array.Empty<float>();
+        internal bool HasRoom;
         // the charted result
         internal int OutVerts, Out0N, Out1N, Out2N, Charts, Loose;
         /// <summary>The two levels' opacity gains (<see cref="MeshSimplify.LeafGain"/>), read off the runs whether cut or cached.</summary>
@@ -170,6 +173,7 @@ internal static unsafe partial class MeshChart
         internal ushort[] Out0 = Array.Empty<ushort>(), Out1 = Array.Empty<ushort>(), Out2 = Array.Empty<ushort>();
         internal Vector3[] OutPos = Array.Empty<Vector3>();
         internal Vector2[] OutUv = Array.Empty<Vector2>();
+        internal float[] OutRoom = Array.Empty<float>();
         /// <summary>Positions rebased to the mesh's min corner and quantised to <see cref="Grid"/> -- what the
         /// content key and xatlas see. Tile geometry arrives in WORLD space, so without the rebase every placement
         /// of one tile model is its own content; a chart is translation-invariant, so the rebased mesh's chart is
@@ -275,10 +279,12 @@ internal static unsafe partial class MeshChart
         if (j.Uv.Length < nv * 2) j.Uv = new float[nv * 2];
         if (j.Tan.Length < nv) j.Tan = new uint[nv];
         if (j.Paint.Length < nv) j.Paint = new uint[nv];
+        if (j.Room.Length < nv) j.Room = new float[nv];
         if (CX.Alloy.Db.MeshArena.CarriesUvSets(fmt) && j.UvSets.Length < nv * 6) j.UvSets = new float[nv * 6];
-        if (!CX.Alloy.Db.MeshArena.HostMeshCopy(range, j.Pos, j.Nrm, j.Uv, j.Tan, j.Paint, j.Idx, j.UvSets))
+        if (!CX.Alloy.Db.MeshArena.HostMeshCopy(range, j.Pos, j.Nrm, j.Uv, j.Tan, j.Paint, j.Idx, j.UvSets, j.Room))
         { _jobs.Recycle(j); Skip(Refusal.Input); return false; }
         j.VertCount = nv;
+        j.HasRoom = j.Room.AsSpan(0, nv).ContainsAnyExcept(float.PositiveInfinity);
         _offered++;
         CX.Alloy.Db.MeshArena.MarkOffered(range);
         _jobs.Offer(j, j.Key, sig);
@@ -420,7 +426,8 @@ internal static unsafe partial class MeshChart
         return area2 * 0.5 * AtlasTexelsPerUnit * AtlasTexelsPerUnit > MaxSurfaceTexels ? Refusal.Size : Refusal.None;
     }
 
-    /// <summary>SHA-256 truncated to 64 bits over the dense mesh: counts, rebased positions, normals, UVs, indices. The disk identity.</summary>
+    /// <summary>SHA-256 truncated to 64 bits over the dense mesh: counts, rebased positions, normals, UVs, indices, and the
+    /// room of a mesh that has a neighbour. The disk identity.</summary>
     internal static ulong ContentKey(Job j)
     {
         Rebase(j);
@@ -433,6 +440,8 @@ internal static unsafe partial class MeshChart
         if (j.HasUv) hasher.Append(MemoryMarshal.AsBytes(j.Uv.AsSpan(0, j.VertCount * 2)));
         if (hasUvSets) hasher.Append(MemoryMarshal.AsBytes(j.UvSets.AsSpan(0, j.VertCount * 6)));
         hasher.Append(MemoryMarshal.AsBytes(j.Idx.AsSpan(0, j.IdxCount)));
+        // the levels in the file are cut by it
+        if (j.HasRoom) hasher.Append(MemoryMarshal.AsBytes(j.Room.AsSpan(0, j.VertCount)));
         Span<byte> digest = stackalloc byte[32];
         hasher.Finish(digest);
         return BinaryPrimitives.ReadUInt64LittleEndian(digest);
@@ -496,7 +505,7 @@ internal static unsafe partial class MeshChart
         finally { cx_chart_free(&r); }
     }
 
-    /// <summary>The charted vertices' rebased positions (and diffuse UVs when present), gathered through the chart's
+    /// <summary>The charted vertices' rebased positions (and diffuse UVs and room when present), gathered through the chart's
     /// cross-reference, for the simplifier. Using <see cref="Job.Local"/> keeps generated LOD runs
     /// translation-invariant across placements.</summary>
     private static void Expand(Job j)
@@ -510,6 +519,11 @@ internal static unsafe partial class MeshChart
             ReadOnlySpan<Vector2> srcUv = MemoryMarshal.Cast<float, Vector2>(j.Uv.AsSpan(0, j.VertCount * 2));
             for (int i = 0; i < j.OutVerts; i++) j.OutUv[i] = srcUv[j.Xref[i]];
         }
+        if (j.HasRoom)
+        {
+            Grow(ref j.OutRoom, j.OutVerts);
+            for (int i = 0; i < j.OutVerts; i++) j.OutRoom[i] = j.Room[j.Xref[i]];
+        }
     }
 
     /// <summary>MeshLod's two levels over the CHARTED mesh -- simplify runs after the chart, so every level carries
@@ -522,7 +536,8 @@ internal static unsafe partial class MeshChart
         if (tris < MeshLod.MinTris) return;
         Grow(ref j.Out1, j.Out0N); Grow(ref j.Out2, j.Out0N);
         ReadOnlySpan<Vector2> uv = j.HasUv ? j.OutUv.AsSpan(0, j.OutVerts) : ReadOnlySpan<Vector2>.Empty;
-        MeshSimplify.CutLodPair(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts), uv,
+        ReadOnlySpan<float> room = j.HasRoom ? j.OutRoom.AsSpan(0, j.OutVerts) : ReadOnlySpan<float>.Empty;
+        MeshSimplify.CutLodPair(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts), uv, room,
                                 j.Out1, out j.Out1N, j.Out2, out j.Out2N);
     }
 

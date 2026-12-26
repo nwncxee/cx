@@ -473,6 +473,9 @@ public sealed class MeshDef
     public Kept<Vector2>[] Uv = [Kept<Vector2>.Empty, Kept<Vector2>.Empty, Kept<Vector2>.Empty, Kept<Vector2>.Empty];
     /// <summary>Per-vertex RGBA8, or empty.</summary>
     public Kept<uint> Colors = Kept<uint>.Empty;
+    /// <summary>How far the surface may move at each vertex before it meets another surface of the model, in the mesh's
+    /// own units; empty for a mesh on its own. What its coarser levels are cut by (<see cref="MeshSimplify.CutLodPair"/>).</summary>
+    public Kept<float> Room = Kept<float>.Empty;
     /// <summary>Triangle list into the vertex arrays, three per face, in face order.</summary>
     public Kept<uint> Indices = Kept<uint>.Empty;
     public Kept<FaceDef> Faces = Kept<FaceDef>.Empty;
@@ -523,6 +526,20 @@ public sealed class MeshDef
         var m = (MeshDef)MemberwiseClone();
         m.ArenaKey = 0;   // the copy may change, and must not find the original's range
         return m;
+    }
+
+    /// <summary>Takes over the <see cref="Room"/> of a mesh whose vertices are put into this one from
+    /// <paramref name="at"/> on, <paramref name="scale"/> times as large. The first that has any makes the list.</summary>
+    internal void TakeRoom(MeshDef from, int at, float scale)
+    {
+        if (from.Room.Length != from.Positions.Length) return;
+        if (Room.Length == 0)
+        {
+            Room = new float[Positions.Length];
+            Room.Own.Fill(float.PositiveInfinity);
+        }
+        Span<float> own = Room.Own[at..];
+        for (int v = 0; v < from.Room.Length; v++) own[v] = from.Room[v] * scale;
     }
 }
 

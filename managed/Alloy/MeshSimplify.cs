@@ -32,20 +32,13 @@ internal static unsafe class MeshSimplify
         => Run(idx, pos, ReadOnlySpan<Vector2>.Empty, targetTris, errorLimit, outIdx, maxShift, MaxUvErr);
 
     /// <summary>UV-aware overload: when <paramref name="uv"/> is non-empty and matches <paramref name="pos"/>,
-    /// rejects collapses that flip UV winding or exceed <paramref name="maxUvErr"/> on any surviving triangle.
-    /// Meshes above <see cref="MaxCorners"/> (87,381 tris) bypass the legacy Rust cap via <see cref="MeshOpt"/>.</summary>
+    /// rejects collapses that flip UV winding or exceed <paramref name="maxUvErr"/> on any surviving triangle.</summary>
     internal static int Run(ReadOnlySpan<ushort> idx, ReadOnlySpan<Vector3> pos, ReadOnlySpan<Vector2> uv,
                             int targetTris, float errorLimit, Span<ushort> outIdx,
                             double maxShift = MaxShift, double maxUvErr = MaxUvErr)
     {
         if (outIdx.IsEmpty) return 0;
         ReadOnlySpan<Vector2> uvSpan = uv.Length == pos.Length ? uv : ReadOnlySpan<Vector2>.Empty;
-        if (idx.Length > MaxCorners)
-        {
-            if (errorLimit <= 0f) return 0;
-            return MeshOpt.Simplify(idx, pos, uvSpan, targetTris, Math.Max(errorLimit, 0.01f), outIdx,
-                                    MeshOpt.SimplifyOptions.LockBorder | MeshOpt.SimplifyOptions.ErrorClamped);
-        }
         fixed (ushort* ip = idx, op = outIdx)
         fixed (Vector3* pp = pos)
         fixed (Vector2* up = uvSpan)
@@ -54,49 +47,57 @@ internal static unsafe class MeshSimplify
                                       targetTris, errorLimit, op, (nuint)outIdx.Length, maxShift, maxUvErr);
     }
 
-    /// <summary>Cut <see cref="MeshLod"/>'s LOD1 and LOD2 runs for one mesh, with <see cref="MeshOpt"/> fallback
-    /// for dense disconnected foliage (&gt;= <see cref="MeshOpt.FoliageFallbackMinTris"/> tris) and post-transform
-    /// vertex-cache + overdraw optimization on every surviving run.</summary>
-    internal static void CutLodPair(ReadOnlySpan<ushort> idx0, ReadOnlySpan<Vector3> pos, ReadOnlySpan<Vector2> uv,
+    [DllImport("cxrs")]
+    private static extern int cxrs_mesh_level(int level, ushort* idx, int idxLen, Vector3* pos, int verts,
+                                              Vector2* uv, int uvLen, float* room, int roomLen, ushort* outIdx);
+    [DllImport("cxrs")]
+    private static extern int cxrs_mesh_level_bounds(int level, int idxLen, Vector3* pos, int verts, float* room, int roomLen, float* shift);
+
+    /// <summary>One of <see cref="MeshLod"/>'s two generated levels, 1 or 2, of a mesh whose vertices may move as far as
+    /// <paramref name="room"/> says, if it is given (<see cref="CX.Alloy.Mdl.MeshDef.Room"/>). What a level aims at and how far it may be
+    /// off is Rust's (<c>cx_core::alloy::assets::levels</c>). A mesh above <see cref="MaxCorners"/> goes to
+    /// <see cref="MeshOpt"/>, which knows no room: all of it may move as far as its closest vertex.</summary>
+    internal static int CutLevel(int level, ReadOnlySpan<ushort> idx, ReadOnlySpan<Vector3> pos, ReadOnlySpan<Vector2> uv,
+                                 ReadOnlySpan<float> room, Span<ushort> outIdx)
+    {
+        if (outIdx.Length < idx.Length) return 0;
+        if (uv.Length != pos.Length) uv = default;
+        if (room.Length != pos.Length) room = default;
+        int got;
+        fixed (ushort* ip = idx, op = outIdx)
+        fixed (Vector3* pp = pos)
+        fixed (Vector2* up = uv)
+        fixed (float* rp = room)
+        {
+            if (idx.Length > MaxCorners)
+            {
+                float shift;
+                int target = cxrs_mesh_level_bounds(level - 1, idx.Length, pp, pos.Length, rp, room.Length, &shift);
+                return MeshOpt.Simplify(idx, pos, uv, target, shift, outIdx,
+                                        MeshOpt.SimplifyOptions.LockBorder | MeshOpt.SimplifyOptions.ErrorAbsolute);
+            }
+            got = cxrs_mesh_level(level - 1, ip, idx.Length, pp, pos.Length, up, uv.Length, rp, room.Length, op);
+        }
+        if (got > 0) MeshOpt.OptimizeIndices(outIdx[..got], pos);
+        return got;
+    }
+
+    /// <summary>Cut <see cref="MeshLod"/>'s LOD1 and LOD2 runs for one mesh, each ordered for the vertex cache and overdraw;
+    /// 0 for a level that would not save enough.</summary>
+    internal static void CutLodPair(ReadOnlySpan<ushort> idx0, ReadOnlySpan<Vector3> pos, ReadOnlySpan<Vector2> uv, ReadOnlySpan<float> room,
                                     Span<ushort> out1, out int n1, Span<ushort> out2, out int n2)
     {
         n1 = 0; n2 = 0;
-        int n0 = idx0.Length, tris = n0 / 3;
+        int tris = idx0.Length / 3;
         if (tris < MeshLod.MinTris) return;
         int maxKeep = (int)(tris * 3 * (1f - MeshLod.MinSaving));
-        ReadOnlySpan<Vector2> uvSpan = uv.Length == pos.Length ? uv : ReadOnlySpan<Vector2>.Empty;
-
-        int target1 = (int)(tris * MeshLod.Target1);
-        int ca = Run(idx0, pos, uvSpan, target1, MeshLod.Error1, out1, MeshLod.MaxShift1, MeshLod.MaxUvErr1);
-        bool optA = idx0.Length > MaxCorners;
-        if ((ca <= 0 || ca > maxKeep) && tris >= MeshOpt.FoliageFallbackMinTris)
-        {
-            ca = MeshOpt.Simplify(idx0, pos, uvSpan, target1, 0.05f, out1,
-                                  MeshOpt.SimplifyOptions.Prune | MeshOpt.SimplifyOptions.ErrorClamped);
-            optA = true;
-        }
-        if (ca > maxKeep) ca = 0;
-        if (ca > 0 && !optA) MeshOpt.OptimizeIndices(out1[..ca], pos);
-
-        int target2 = (int)(tris * MeshLod.Target2);
-        int cb = Run(idx0, pos, uvSpan, target2, MeshLod.Error2, out2, MeshLod.MaxShift2, MeshLod.MaxUvErr2);
-        bool optB = idx0.Length > MaxCorners;
-        if ((cb <= 0 || cb > maxKeep || (ca > 0 && cb >= ca)) && tris >= MeshOpt.FoliageFallbackMinTris)
-        {
-            cb = MeshOpt.Simplify(idx0, pos, uvSpan, target2, 0.12f, out2,
-                                  MeshOpt.SimplifyOptions.Prune | MeshOpt.SimplifyOptions.ErrorClamped);
-            optB = true;
-            if (cb <= 0 || cb > maxKeep || (ca > 0 && cb >= ca))
-                cb = MeshOpt.SimplifySloppy(idx0, pos, target2, 0.25f, out2);
-        }
-        if (cb > maxKeep || (ca > 0 && cb >= ca)) cb = 0;
-        if (cb > 0 && !optB) MeshOpt.OptimizeIndices(out2[..cb], pos);
-
-        n1 = ca;
-        n2 = cb;
+        n1 = CutLevel(1, idx0, pos, uv, room, out1);
+        if (n1 > maxKeep) n1 = 0;
+        n2 = CutLevel(2, idx0, pos, uv, room, out2);
+        if (n2 > maxKeep || (n1 > 0 && n2 >= n1)) n2 = 0;
         // Leaf cards have no interior edge to collapse, so a crown of them comes out of every pass above whole:
         // its levels are a share of its cards instead, and LeafGain says what opacity the kept ones owe.
-        if (ca <= 0 && cb <= 0) LeafCut(idx0, pos, out1, out n1, out2, out n2);
+        if (n1 == 0 && n2 == 0) LeafCut(idx0, pos, out1, out n1, out2, out n2);
     }
 
     [DllImport("cxrs")]
@@ -227,12 +228,12 @@ internal static unsafe class MeshSimplify
         }
         // Target 4 tris (well below the locked-border floor) so the uncapped run flattens the 0.3-unit
         // recess while MaxShift keeps it.
-        int wn = Run(idx.AsSpan(0, n), wall, 4, MeshLod.Error2, outIdx);
+        int wn = Run(idx.AsSpan(0, n), wall, 4, 0.004f, outIdx);
         bool recess = false;
         for (int i = 0; i < wn; i++) if (wall[outIdx[i]].Z < -0.29f) recess = true;
         check.Expect(wn > 0 && wn < n, $"the flat part of a large wall still thins ({wn} of {n})");
         check.Expect(recess, "a large mesh keeps a 0.3-unit recess at level 2: no collapse moves a surface past MaxShift");
-        int un = Run(idx.AsSpan(0, n), wall, 4, MeshLod.Error2, outIdx, double.MaxValue);
+        int un = Run(idx.AsSpan(0, n), wall, 4, 0.004f, outIdx, double.MaxValue);
         bool kept = false;
         for (int i = 0; i < un; i++) if (wall[outIdx[i]].Z < -0.29f) kept = true;
         check.Expect(un > 0 && !kept, "fixture: with no cap the same budget DOES flatten the recess (else the check above proves nothing)");
@@ -269,7 +270,7 @@ internal static unsafe class MeshSimplify
                     }
             }
         var dOut = new ushort[dIdx.Length];
-        int l1 = Run(dIdx, dPos, (int)(dTris * MeshLod.Target1), MeshLod.Error1, dOut, MeshLod.MaxShift1);
+        int l1 = CutLevel(1, dIdx, dPos, default, default, dOut);
         check.Expect(l1 > 0 && l1 % 3 == 0 && l1 / 3 <= dTris * 55 / 100,
                      $"seamed dome LOD1 did not simplify enough ({l1 / 3} of {dTris} tris)");
         bool cross1 = false;
@@ -279,7 +280,7 @@ internal static unsafe class MeshSimplify
                 cross1 = true;
         check.Expect(!cross1, "seamed dome LOD1 crossed a chart seam or emitted an invalid triangle");
 
-        int l2 = Run(dIdx, dPos, (int)(dTris * MeshLod.Target2), MeshLod.Error2, dOut, MeshLod.MaxShift2);
+        int l2 = CutLevel(2, dIdx, dPos, default, default, dOut);
         check.Expect(l2 > 0 && l2 % 3 == 0 && l2 / 3 <= dTris * 25 / 100,
                      $"seamed dome LOD2 did not simplify enough ({l2 / 3} of {dTris} tris)");
         bool cross2 = false;
@@ -288,6 +289,15 @@ internal static unsafe class MeshSimplify
                 || dChart[tc.A] != dChart[tc.B] || dChart[tc.B] != dChart[tc.C])
                 cross2 = true;
         check.Expect(!cross2, "seamed dome LOD2 crossed a chart seam or emitted an invalid triangle");
+
+        // Given the same dome a tenth of a millimetre above another surface
+        // When its far level is cut
+        // Then it stays as it is, for no collapse of a curved surface fits in there
+        var dRoom = new float[dVerts];
+        Array.Fill(dRoom, 1e-4f);
+        var dNear = new ushort[dIdx.Length];
+        int held = CutLevel(2, dIdx, dPos, default, dRoom, dNear);
+        check.Expect(held == 0 || held > dIdx.Length * 9 / 10, $"a dome with no room to move lost its triangles all the same ({held / 3} of {dTris} left)");
 
         // Given a tile tree's crown: 150 separate leaf quads, which no edge collapse can thin
         // When its two levels are cut
@@ -308,7 +318,7 @@ internal static unsafe class MeshSimplify
         }
         var l1Out = new ushort[lIdx.Length];
         var l2Out = new ushort[lIdx.Length];
-        CutLodPair(lIdx, lPos, ReadOnlySpan<Vector2>.Empty, l1Out, out int lN1, l2Out, out int lN2);
+        CutLodPair(lIdx, lPos, ReadOnlySpan<Vector2>.Empty, default, l1Out, out int lN1, l2Out, out int lN2);
         check.Expect(lN1 > 0 && lN1 % 6 == 0 && Math.Abs(lN1 - lIdx.Length / 2) <= lIdx.Length / 20,
                      $"a leaf-card crown's near level kept {lN1 / 6} of {Leaves} cards, not about half");
         check.Expect(lN2 > 0 && lN2 % 6 == 0 && lN2 < lN1 && Math.Abs(lN2 - lIdx.Length * 3 / 10) <= lIdx.Length / 20,

@@ -8,7 +8,8 @@ first `unsafe` joins by itself. One without tests of its own is tested by those 
 
 A test's cost is read off Miri's own clock, which counts the work interpreted and not the time it took: the same on
 every machine. One that costs more than CAP_SECS fails the run. Give it a smaller fixture, or, when the costly part is
-safe code, `#[cfg_attr(miri, ignore = "why")]`.
+safe code, `#[cfg_attr(miri, ignore = "why")]`. One that is still at it after STUCK_SECS is stopped and named, or CI's job
+would run out of time and say nothing.
 
   tools/miri.py [--jobs N] [--list] [--all] [FILTER...]
   --list   print what would run, and run nothing
@@ -22,13 +23,16 @@ import concurrent.futures
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 TOOLCHAIN = "nightly-2026-04-14"  # ffx-cache.yml seeds this one's sysroot and ci.yml installs it: bump the three together
 CRATES = ["cx_core", "cx_ffi", "cx_host", "cx_vk", "cx_alloy"]
 CAP_SECS = 15.0
+STUCK_SECS = 150.0  # of the machine's time, not Miri's: ten times the cap, for a slow machine
 BATCH = 48  # tests to a process: a start costs 4 to 8 seconds, and a long batch leaves the other cores idle at the end
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TARGET = os.environ.get("CARGO_TARGET_DIR", str(ROOT / "build/rust-target"))
@@ -66,10 +70,44 @@ def tested(modules, names):
     return found
 
 
-def miri(crate, *args):
+def open_test(said):
+    """The test that has begun and not ended, or None."""
+    last = None
+    for last in TEST.finditer(said):
+        pass
+    return last[1] if last and not re.search(r"(?:^|\.\.\. )(?:ok|FAILED|ignored)\b", said[last.end() - 4:], re.M) else None
+
+
+def watched(cmd, patience):
+    """Runs it, and ends it with all it started once one test has gone on for `patience` seconds."""
+    with tempfile.TemporaryFile() as out:
+        p = subprocess.Popen(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        size, since = 0, time.monotonic()
+
+        def said():
+            return os.pread(out.fileno(), size, 0).decode("utf-8", "replace")
+
+        while True:
+            try:
+                p.wait(1)
+                break
+            except subprocess.TimeoutExpired:
+                now = os.fstat(out.fileno()).st_size
+                if now != size:
+                    size, since = now, time.monotonic()
+                # the harness picks a batch out of all tests before the first one, which takes up to a minute and says nothing
+                elif time.monotonic() - since > patience and open_test(said()):
+                    os.killpg(p.pid, signal.SIGKILL)
+                    p.wait()
+                    break
+        size = os.fstat(out.fileno()).st_size
+        return subprocess.CompletedProcess(cmd, p.returncode, said())
+
+
+def miri(crate, *args, patience=float("inf")):
     cmd = ["cargo", f"+{TOOLCHAIN}", "miri", "test", "--manifest-path", "rust/Cargo.toml", "--target-dir", TARGET,
            "--locked", "-p", crate, "--lib", *args]
-    return subprocess.run(cmd, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    return watched(cmd, patience)
 
 
 def tests_of(crate):
@@ -80,9 +118,9 @@ def tests_of(crate):
     return names
 
 
-def run(batch):
+def run(batch, patience):
     crate, names = batch
-    r = miri(crate, "--", "--exact", "--test-threads=1", "-Zunstable-options", "--report-time", *names)
+    r = miri(crate, "--", "--exact", "--test-threads=1", "-Zunstable-options", "--report-time", *names, patience=patience)
     return crate, names, r
 
 
@@ -120,12 +158,14 @@ def main():
         print(f">> built and listed in {time.monotonic() - began:.0f}s; {len(batches)} batches, {a.jobs} at a time", flush=True)
 
         failed, cost = [], []
-        for crate, names, r in pool.map(run, batches):
+        for crate, names, r in pool.map(lambda b: run(b, float("inf") if a.all else STUCK_SECS), batches):
             starts, timed = list(TEST.finditer(r.stdout)), len(cost)
             for m, after in zip(starts, starts[1:] + [None]):
                 took = VERDICT.search(r.stdout, m.end() - 4, after.start() if after else len(r.stdout))
                 if took:
                     cost.append((float(took[1]), crate, m[1]))
+            if r.returncode == -signal.SIGKILL and (stuck := open_test(r.stdout)):
+                failed.append(f"{crate} {stuck} was stopped after {STUCK_SECS:.0f}s, over the {CAP_SECS:.0f}s cap (this file says what to do)")
             done = RESULT.search(r.stdout)
             ran = int(done[1]) + int(done[2]) if done else 0
             if r.returncode or ran != len(names) or len(cost) - timed != int(done[1]):

@@ -18,6 +18,8 @@ pub struct LodJob {
     pub positions: Vec<[f32; 3]>,
     /// Empty for a mesh without UVs.
     pub uv: Vec<[f32; 2]>,
+    /// How far each vertex may move ([`Mesh::room`]); empty for a mesh on its own.
+    pub room: Vec<f32>,
     /// The two levels; empty where a level would save too little.
     pub levels: [Vec<u16>; 2],
     pub gains: [u8; 2],
@@ -26,7 +28,8 @@ pub struct LodJob {
 impl LodJob {
     pub(super) fn new(at: At, mesh: &Mesh<'_>, indices: &[u16]) -> Self {
         let uv = if mesh.uv[0].len() == mesh.positions.len() { mesh.uv[0].to_vec() } else { Vec::new() };
-        Self { at, indices: indices.to_vec(), positions: mesh.positions.to_vec(), uv, levels: Default::default(), gains: [0; 2] }
+        let (positions, room) = (mesh.positions.to_vec(), mesh.whole_room().to_vec());
+        Self { at, indices: indices.to_vec(), positions, uv, room, levels: Default::default(), gains: [0; 2] }
     }
 }
 
@@ -124,7 +127,7 @@ impl<S: Space> Arena<S> {
     fn keep_unplaced(&mut self, job: LodJob) {
         if job.levels.iter().any(|l| !l.is_empty()) {
             // the mesh itself is not needed for that
-            self.levels.no_room.push_back(LodJob { indices: Vec::new(), positions: Vec::new(), uv: Vec::new(), ..job });
+            self.levels.no_room.push_back(LodJob { indices: Vec::new(), positions: Vec::new(), uv: Vec::new(), room: Vec::new(), ..job });
         }
     }
     /// The same of levels that came with their mesh.

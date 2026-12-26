@@ -182,7 +182,7 @@ internal ref struct MdlBlock
         {
             Positions = Many<Vector3>(), Normals = Many<Vector3>(), Tangents = Many<Vector4>(),
             Uv = [Many<Vector2>(), Many<Vector2>(), Many<Vector2>(), Many<Vector2>()],
-            Colors = Many<uint>(), Indices = Many<uint>(), Faces = Many<FaceDef>(),
+            Colors = Many<uint>(), Room = Many<float>(), Indices = Many<uint>(), Faces = Many<FaceDef>(),
             Textures = [Name(), Name(), Name(), ""], MaterialName = Name(), RenderHint = Name(), RenderHintId = One<int>(),
             Diffuse = One<Vector3>(), Ambient = One<Vector3>(), Specular = One<Vector3>(), Shininess = One<float>(),
             TransparencyHint = One<int>(), TileFade = One<int>(),

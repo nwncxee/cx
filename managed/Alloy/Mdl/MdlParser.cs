@@ -108,6 +108,7 @@ public static class MdlParser
             Split(ref md.Normals, verts, copies);
             for (int s = 0; s < md.Uv.Length; s++) Split(ref md.Uv[s], verts, copies);
             Split(ref md.Colors, verts, copies);
+            Split(ref md.Room, verts, copies);
             if (n.Dangly != null) Split(ref n.Dangly.Constraints, verts, copies);
             if (n.Skin != null) Split(n.Skin, verts, copies);
             if (n.Rig != null)

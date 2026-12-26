@@ -145,6 +145,12 @@ impl<T> List<T> {
         self.0.get(range).unwrap_or_default()
     }
 
+    /// The same, to change them.
+    #[inline]
+    pub fn part_mut(&mut self, range: core::ops::Range<usize>) -> &mut [T] {
+        self.0.get_mut(range).unwrap_or_default()
+    }
+
     /// The elements themselves.
     pub fn drain(self, b: &Budget) -> Result<IntoIter<T>, Stop> {
         b.steps(self.0.len() as u64 * PASS)?;

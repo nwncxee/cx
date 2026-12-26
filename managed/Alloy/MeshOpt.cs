@@ -7,16 +7,13 @@ namespace CX.Alloy;
 
 /// <summary>
 /// P/Invoke surface over vendored <c>meshoptimizer</c> (<c>native/cxmeshopt.cpp</c>, MIT):
-/// post-transform vertex cache, pixel overdraw and vertex-fetch optimization, plus fast QEM and
-/// spatial-grid sloppy LOD simplification with no 87k-triangle corner cap.
+/// post-transform vertex cache, pixel overdraw and vertex-fetch optimization, plus fast QEM
+/// LOD simplification with no 87k-triangle corner cap.
 /// </summary>
 internal static unsafe class MeshOpt
 {
     /// <summary>Default overdraw optimizer threshold (5% max vertex-cache trade-off for better early-Z ordering).</summary>
     internal const float DefaultOverdrawThreshold = 1.05f;
-
-    /// <summary>Minimum triangle count before LOD fallback tries topology-pruning / sloppy decimation.</summary>
-    internal const int FoliageFallbackMinTris = 2000;
 
     /// <summary>Options bitmask matching <c>meshopt_Simplify*</c> in <c>meshoptimizer.h</c>.</summary>
     [Flags]
@@ -52,13 +49,6 @@ internal static unsafe class MeshOpt
         float* pos, uint vertCount,
         float* uv,
         uint targetIdxCount, float targetError, uint options,
-        ushort* outIdx, uint outCap, float* outError);
-
-    [DllImport("cxmeshopt")]
-    private static extern uint cx_meshopt_simplify_sloppy(
-        ushort* idx, uint idxCount,
-        float* pos, uint vertCount,
-        uint targetIdxCount, float targetError,
         ushort* outIdx, uint outCap, float* outError);
 
     /// <summary>Optimize a 16-bit triangle index run in place for vertex cache and (when <paramref name="pos"/> is
@@ -119,27 +109,8 @@ internal static unsafe class MeshOpt
         }
     }
 
-    /// <summary>Spatial-grid sloppy simplifier for disconnected leaf-card foliage soup at far LOD2 / shadow distance,
-    /// followed by vertex-cache + overdraw optimization. Returns surviving index count (0 = failed or no reduction).</summary>
-    internal static int SimplifySloppy(ReadOnlySpan<ushort> idx, ReadOnlySpan<Vector3> pos,
-                                       int targetTris, float targetError, Span<ushort> outIdx)
-    {
-        if (idx.Length < 6 || (idx.Length % 3) != 0 || pos.IsEmpty || pos.Length > 65536 || outIdx.Length < idx.Length)
-            return 0;
-        uint targetIdx = (uint)Math.Max(targetTris, 1) * 3u;
-        float err = 0f;
-        fixed (ushort* ip = idx, op = outIdx)
-        fixed (Vector3* pp = pos)
-        {
-            uint got = cx_meshopt_simplify_sloppy(ip, (uint)idx.Length, (float*)pp, (uint)pos.Length,
-                                                  targetIdx, targetError,
-                                                  op, (uint)outIdx.Length, &err);
-            return got >= 3 && got < (uint)idx.Length && (got % 3u) == 0 ? (int)got : 0;
-        }
-    }
-
     /// <summary>Off-device self-check: index/fetch optimization preserves triangle geometry across LODs,
-    /// &gt;87,381-tri meshes simplify cleanly (no corner cap), and disconnected leaf-card soup reduces.</summary>
+    /// and &gt;87,381-tri meshes simplify cleanly (no corner cap).</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);
@@ -207,35 +178,10 @@ internal static unsafe class MeshOpt
                 bIdx[bi++] = (ushort)(v + 1); bIdx[bi++] = (ushort)(v + BigN + 1); bIdx[bi++] = (ushort)(v + BigN);
             }
         var bOut = new ushort[bIdx.Length];
-        int bGot = MeshSimplify.Run(bIdx, bPos, bt / 2, MeshLod.Error1, bOut, MeshLod.MaxShift1);
+        int bGot = MeshSimplify.CutLevel(1, bIdx, bPos, default, default, bOut);
         check.Expect(bIdx.Length > MeshSimplify.MaxCorners, "fixture must exceed legacy 87,381-tri MaxCorners ceiling");
         check.Expect(bGot > 0 && bGot <= bIdx.Length * 3 / 4,
                      $"92k-tri mesh was not simplified past legacy MaxCorners ceiling ({bGot / 3} of {bt} tris)");
-
-        // 3. Disconnected leaf-card foliage soup: 1,500 isolated 2-tri quads (3,000 tris, every vertex an open corner).
-        const int Cards = 1500;
-        var cPos = new Vector3[Cards * 4];
-        var cIdx = new ushort[Cards * 6];
-        for (int c = 0; c < Cards; c++)
-        {
-            float cx = (c % 25) * 0.18f;
-            float cy = ((c / 25) % 25) * 0.18f;
-            float cz = (c / 625) * 0.25f;
-            int v = c * 4;
-            cPos[v] = new Vector3(cx, cy, cz);
-            cPos[v + 1] = new Vector3(cx + 0.14f, cy, cz + 0.03f);
-            cPos[v + 2] = new Vector3(cx, cy + 0.14f, cz + 0.05f);
-            cPos[v + 3] = new Vector3(cx + 0.14f, cy + 0.14f, cz + 0.08f);
-            int k = c * 6;
-            cIdx[k] = (ushort)v; cIdx[k + 1] = (ushort)(v + 1); cIdx[k + 2] = (ushort)(v + 2);
-            cIdx[k + 3] = (ushort)(v + 1); cIdx[k + 4] = (ushort)(v + 3); cIdx[k + 5] = (ushort)(v + 2);
-        }
-        var cOut = new ushort[cIdx.Length];
-        int cPrune = Simplify(cIdx, cPos, ReadOnlySpan<Vector2>.Empty, Cards, 0.2f, cOut,
-                              SimplifyOptions.Prune | SimplifyOptions.ErrorClamped);
-        int cSloppy = SimplifySloppy(cIdx, cPos, Cards / 2, 0.3f, cOut);
-        check.Expect((cPrune > 0 && cPrune < cIdx.Length) || (cSloppy > 0 && cSloppy < cIdx.Length),
-                     $"disconnected leaf cards failed both Prune ({cPrune / 3}) and Sloppy ({cSloppy / 3})");
 
         log.Info(check.Ok ? "MeshOpt.SelfCheck: passed" : "MeshOpt.SelfCheck: FAILED");
         return check.Ok;

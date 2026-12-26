@@ -57,6 +57,9 @@ pub struct Mesh<'a> {
     pub tangents: &'a [[f32; 4]],
     pub uv: [&'a [[f32; 2]]; 4],
     pub colors: &'a [u32],
+    /// How far the surface may move at each vertex before it meets a neighbour's, for its coarser levels alone; as many
+    /// as the positions, or none.
+    pub room: &'a [f32],
     pub indices: &'a [u32],
     pub skin: Option<Skin<'a>>,
 }
@@ -71,6 +74,10 @@ pub struct Skin<'a> {
 impl Mesh<'_> {
     pub fn has_uv_sets(&self) -> bool {
         self.uv[1..].iter().any(|s| !s.is_empty())
+    }
+    /// The room, where there is one for each vertex.
+    pub fn whole_room(&self) -> &[f32] {
+        if self.room.len() == self.positions.len() { self.room } else { &[] }
     }
     pub fn fmt(&self) -> Fmt {
         Fmt::new(self.skin.is_some(), self.has_uv_sets())
@@ -162,7 +169,8 @@ impl Mix {
     }
 }
 
-/// FNV-1a over all of a mesh the GPU gets, and a second hash over the same bytes that a hit is checked with.
+/// FNV-1a over all of a mesh the GPU gets and what its levels are cut by, and a second hash over the same bytes that a
+/// hit is checked with.
 pub fn content_key(m: &Mesh<'_>) -> (u64, u64) {
     let mut x = Mix { h: 14_695_981_039_346_656_037, g: 1_469_598_103_934_665_603 };
     x.word(m.positions.len() as u32);
@@ -193,6 +201,10 @@ pub fn content_key(m: &Mesh<'_>) -> (u64, u64) {
             x.word(*bones);
             x.floats(&[*weights]);
         }
+    }
+    // the same bark on another log has levels of its own
+    for r in m.whole_room() {
+        x.word(r.to_bits());
     }
     (x.h, x.g)
 }
@@ -270,6 +282,15 @@ mod tests {
     #[test]
     fn a_lane_rounds_half_to_even() {
         assert_eq!([0.5, 1.5, 2.5, -0.5, -1.5].map(|x: f32| lane(x / 511.0) as i32), [0, 2, 2, 0, 0x3FE]);
+    }
+
+    #[test]
+    fn a_mesh_closer_to_its_neighbour_is_another_mesh() {
+        let alone = Mesh { positions: &[[0.0; 3]; 3], indices: &[0, 1, 2], ..Mesh::default() };
+        let near = Mesh { room: &[0.002; 3], ..alone };
+        assert_ne!(content_key(&alone), content_key(&near));
+        assert_ne!(content_key(&near), content_key(&Mesh { room: &[0.003; 3], ..alone }));
+        assert_eq!(content_key(&alone), content_key(&Mesh { room: &[0.002; 2], ..alone }), "a list too short is no room");
     }
 
     /// Worked out by hand: FNV-1a over the bytes 1 to 4.

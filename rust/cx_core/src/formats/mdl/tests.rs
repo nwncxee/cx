@@ -576,3 +576,63 @@ fn a_question_to_the_host_is_paid_for() {
     let more = steps_of("meshes with a material", &meshes(" bitmap skin\n")) - steps_of("meshes with none", &meshes(""));
     assert!(more >= 500 * N as i64, "{more} steps for {N} questions");
 }
+
+/// A square in the plane `z`, tilted by `tilt` along x, one unit on a side.
+fn sheet(name: &str, bitmap: &str, fields: &str, z: f32, tilt: f32) -> String {
+    let far = z + tilt;
+    let verts = alloc::format!("0 0 {z}\n1 0 {far}\n0 1 {z}\n1 1 {far}\n");
+    let faces = "0 1 2 1 0 0 0 0\n1 3 2 1 0 0 0 0\n";
+    alloc::format!("node trimesh {name}\n parent Root\n bitmap {bitmap}\n{fields} verts 4\n{verts} faces 2\n{faces}endnode\n")
+}
+
+/// The least room of the vertices of each mesh, infinite for one that has none.
+fn rooms(nodes: &str) -> Vec<f32> {
+    let model = play(&text(nodes)).0.unwrap();
+    let least = |m: &Mesh| m.room.as_ref().map_or(f32::INFINITY, |r| {
+        assert_eq!(r.len(), m.positions.len());
+        r.iter().copied().fold(f32::INFINITY, f32::min)
+    });
+    model.nodes.iter().filter_map(|n| n.mesh.as_deref()).map(least).collect()
+}
+
+fn near(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a == b || (a - b).abs() < 1e-5)
+}
+
+#[test]
+fn a_surface_has_half_the_way_to_the_one_it_lies_on() {
+    let wood = sheet("Wood", "wood", "", 0.0, 0.0);
+    let found = rooms(&(wood.clone() + &sheet("Bark", "bark", "", 0.006, 0.0)));
+    assert!(near(&found, &[0.003, 0.003]), "{found:?}");
+    let found = rooms(&(wood.clone() + &sheet("Bark", "bark", "", 0.0005, 0.0)));
+    assert!(near(&found, &[0.001, 0.001]), "nearer than what a vertex may always move: {found:?}");
+    // the bark's own units are half the model's: 0.003 up and 0.003 there
+    let found = rooms(&(wood.clone() + &sheet("Bark", "bark", " scale 2\n", 0.003, 0.0)));
+    assert!(near(&found, &[0.003, 0.0015]), "{found:?}");
+    let found = rooms(&(wood + &sheet("Bark", "bark", " position 0 0 0.006\n", 0.0, 0.0)));
+    assert!(near(&found, &[0.003, 0.003]), "it is moved there by its node: {found:?}");
+}
+
+#[test]
+fn a_surface_has_room_where_nothing_shows_through() {
+    const FREE: [f32; 2] = [f32::INFINITY; 2];
+    let wood = sheet("Wood", "wood", "", 0.0, 0.0);
+    let beside = |other: String| rooms(&(wood.clone() + &other));
+    assert_eq!(beside(sheet("Same", "WOOD", "", 0.006, 0.0)), FREE, "one material shows through itself unseen");
+    assert_eq!(beside(sheet("Far", "bark", "", 0.5, 0.0)), FREE, "no level moves a surface that far");
+    assert_eq!(beside(sheet("Back", "bark", " orientation 1 0 0 3.1415927\n position 0 1 0.006\n", 0.0, 0.0)), FREE, "back to back");
+    assert_eq!(beside(sheet("Steep", "bark", "", -0.5, 3.0)), FREE, "one that crosses it");
+    assert_eq!(beside(sheet("Hidden", "bark", " render 0\n", 0.006, 0.0)), FREE, "one that is not drawn");
+}
+
+/// Ten thousand sheets in one place: each look meets them all.
+#[test]
+#[cfg_attr(miri, ignore = "minutes of arithmetic, and no unsafe code of its own")]
+fn a_model_made_to_be_looked_through_goes_without_room() {
+    let one = |i: usize| alloc::format!(
+        "node trimesh n{i}\n parent Root\n bitmap m{}\n verts 3\n{FLAT} faces 1\n0 1 2 1 0 0 0 0\nendnode\n", i % 2,
+    );
+    let found = rooms(&(0..10_000).map(one).collect::<String>());
+    assert!(found.len() == 10_000 && found.iter().all(|r| r.is_infinite()));
+    assert!(rooms(&(0..100).map(one).collect::<String>()).iter().all(|r| *r == 0.001), "a hundred are no trouble");
+}

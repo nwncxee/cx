@@ -202,7 +202,7 @@ pub const CHART_LEDGER_MAGIC: u32 = 0x4843_5843;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CHART_LEDGER_MIN_VERSION: i32 = 2;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const CHART_LEDGER_VERSION: i32 = 8;
+pub const CHART_LEDGER_VERSION: i32 = 9;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CHART_HEADER_BYTES_V2: usize = 36;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
