@@ -308,7 +308,8 @@ internal static partial class RecipeOracle
                     foreach (DbId id in dead) SceneDb.PartObj[PartOf(id)] = id;
                     int[] all = [.. Everything().Except(dead).SelectMany(PartsOf).Select(SlotOf).Where(static s => s >= 0)];
                     string[] stands = AlloyRenderer.StageForCheck.Standing(all);
-                    _stage.Rearmed();
+                    _check.Expect(Renderer.Threads.V > 0, $"{what}: the player's own setting is as it was");
+                    _stage.Whole();
                     _stage.Anew();
                     string[] anew = AlloyRenderer.StageForCheck.Standing(all);
                     _check.Expect(stands.SequenceEqual(anew), $"{what}: what is left is not what a pass from nothing leaves: {stands.Zip(anew).FirstOrDefault(static p => p.First != p.Second)}");

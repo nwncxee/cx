@@ -155,8 +155,8 @@ public sealed unsafe partial class AlloyRenderer
             return false;
         };
 
-        /// <summary>Workers again, as a player asks for them after a fault.</summary>
-        internal void Rearmed() { Renderer.Threads.SetTransient(Chunks - 1); _stageDispatch.Turns = TakeTurns; }
+        /// <summary>No worker throws any more.</summary>
+        internal void Whole() => _stageDispatch.Turns = TakeTurns;
 
         /// <summary>The generations that whoever keeps something made of the staged parts goes by.</summary>
         internal static int[] KeptBy() => [_recEpoch, CasterGen, _staticBox.Gen, _staticBox.BatchGen, BoxGen];

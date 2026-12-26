@@ -38,8 +38,13 @@ internal static class StagePool
     /// <summary>The generation whose chunk a worker may take, 0 once somebody has: the worker as it enters the job, or the game thread
     /// when nobody came. So a worker that never comes holds nothing up, and one that comes late finds nothing to do.</summary>
     private static readonly int[] _offered = new int[MaxChunks];
+    /// <summary>What a chunk threw. The game thread stages alone from then on, until the pool is <see cref="Back"/>.</summary>
     private static Exception? _fault;
-    private static bool _faultLogged;
+    /// <summary>How long the pool rests after a fault, and how often a session it comes back by itself. What throws again and again
+    /// costs a pass staged twice each time.</summary>
+    private const int RestMs = 10_000, MostReturns = 3;
+    private static long _restsUntil;
+    private static int _returns;
     /// <summary>Waits past <see cref="SlowMs"/> this session. The first is told, the second, the fourth and so on.</summary>
     private static int _slow;
     private static Action<int, int> _job = AlloyRenderer.StageRange;
@@ -47,8 +52,23 @@ internal static class StagePool
     /// it itself can come up after Run has already published the next job and mistake it for seen.</summary>
     private static readonly int[] _seenAtStart = new int[MaxChunks];
 
-    /// <summary>Clear a fault so the knob can bring the pool back; the next Run starts fresh.</summary>
-    internal static void Rearm() { _fault = null; _faultLogged = false; }
+    /// <summary>The player asks for the pool again: as in a new session.</summary>
+    internal static void Rearm() { _fault = null; _returns = 0; }
+
+    /// <summary>GAME THREAD, before a pass: the chunks it is cut into with that many workers, which is one while the pool rests.</summary>
+    internal static int Chunks(int workers, ExtenderLog? log)
+        => _fault != null && !Back(Stopwatch.GetTimestamp(), log) ? 1 : Math.Min(workers, MaxChunks - 1) + 1;
+
+    /// <summary>The pool has rested long enough, and not too often: it works again. No worker is inside a job then, for none is when
+    /// <see cref="Run"/> returns.</summary>
+    private static bool Back(long now, ExtenderLog? log)
+    {
+        if (_returns == MostReturns || now < _restsUntil) return false;
+        _fault = null;
+        _returns++;
+        log?.Info($"StagePool: the workers are back ({_returns} of {MostReturns} times this session)");
+        return true;
+    }
 
     /// <summary>No worker is inside a job: true whenever the game thread is not in <see cref="Run"/>.</summary>
     internal static bool Quiet => Volatile.Read(ref _pending) == 0;
@@ -67,13 +87,13 @@ internal static class StagePool
     }
 
     /// <summary>Run the job over <paramref name="chunks"/> chunks, chunk 0 on the caller. Every worker is out when it
-    /// returns. False when a chunk threw: the caller must redo the work serially, and the pool stays down.</summary>
+    /// returns. False when a chunk threw: the caller must redo the work serially, and the pool rests.</summary>
     internal static bool Run(int chunks, ExtenderLog? log, int testGapMs = 0, int slowMs = SlowMs)
     {
         if (_fault != null) return false;
         // never more chunks than cores or MaxChunks: on a one-core box spinners starve each other, and >MaxChunks would OOB
         chunks = RustHost.P19TailsStagePoolClampChunks(chunks, Environment.ProcessorCount);
-        if (chunks == 1) { try { _job(0, 1); } catch (Exception e) { _fault = e; } return _fault == null; }
+        if (chunks == 1) { try { _job(0, 1); } catch (Exception e) { _fault = e; } return _fault == null || Rests(log); }
         Prewake(chunks);
         if (testGapMs > 0) BlockingWait.Sleep(testGapMs, "self-check only: outlive the workers' spin window");
         _chunks = chunks;
@@ -100,11 +120,19 @@ internal static class StagePool
             if (!told && Stopwatch.GetTimestamp() > slow)
             {
                 told = true;
-                if (int.IsPow2(++_slow)) log?.Info($"StagePool: a worker is not done after {slowMs} ms, and the frame waits for it (time {_slow} this session)");
+                _slow++;
+                if (int.IsPow2(_slow)) log?.Info($"StagePool: a worker is not done after {slowMs} ms, and the frame waits for it (time {_slow} this session)");
             }
         }
-        if (_fault == null) return true;
-        if (!_faultLogged) { _faultLogged = true; log?.Info($"StagePool: worker fault, threading stood down -- {_fault}"); }
+        return _fault == null || Rests(log);
+    }
+
+    /// <summary>A chunk threw: says so, and that is no pass.</summary>
+    private static bool Rests(ExtenderLog? log)
+    {
+        _restsUntil = Stopwatch.GetTimestamp() + RestMs * Stopwatch.Frequency / 1000;
+        string until = _returns == MostReturns ? "for the rest of the session (set /alloy threads for the workers again)" : $"for {RestMs / 1000} s";
+        log?.Info($"StagePool: a share of the stage threw; the pass is staged again, and the game thread stages alone {until} -- {_fault}");
         return false;
     }
 
@@ -164,7 +192,7 @@ internal static class StagePool
     /// <summary>Four chunks sum disjoint ranges of 1..1000 into one array; the total is the serial sum.</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
-        string? lost = ALostWorker() ?? AHeldWorker();
+        string? lost = ALostWorker() ?? AHeldWorker() ?? AFault();
         long[] part = new long[MaxChunks];
         bool early = false;
         var saved = _job;
@@ -216,6 +244,31 @@ internal static class StagePool
         _job = saved;
         return whole && did == "01" && !quiet && during == 1 && !toBeHad && after && left == 0 ? null
              : $"; with a worker that never comes: whole {whole}, chunks done '{did}', quiet before {quiet} and after {after}, blocks {during} and {left}, its chunk to be had {toBeHad}, fault {_fault}";
+    }
+
+    /// <summary>After a chunk threw the pool rests, and comes back when its time is over; after so many times it does not, until it is
+    /// asked for. Null when so.</summary>
+    private static string? AFault()
+    {
+        if (Environment.ProcessorCount < 2) return null;
+        var saved = _job;
+        string did = "";
+        bool throws = true;
+        _job = (w, _) => { if (w == 1 && Volatile.Read(ref throws)) throw new InvalidOperationException("the self-check's own"); };
+        for (int k = 0; k <= MostReturns; k++)
+        {
+            Volatile.Write(ref throws, true);
+            did += Run(2, null) ? "ran " : "threw ";
+            did += $"{Chunks(3, null)} {(Run(2, null) ? "ran" : "rests")} ";
+            did += $"{(Back(_restsUntil - 1, null) ? "early" : "not yet")} {(Back(_restsUntil, null) ? "back" : "gone")}, ";
+            Volatile.Write(ref throws, false);
+            if (_fault == null) did += $"{Chunks(3, null)} {(Run(2, null) ? "ran" : "threw")}; ";
+        }
+        Rearm();
+        did += $"asked for: {Chunks(3, null)} {(Run(2, null) ? "ran" : "threw")}, back {_returns}";
+        _job = saved;
+        const string Once = "threw 1 rests not yet back, 4 ran; ", Want = Once + Once + Once + "threw 1 rests not yet gone, asked for: 4 ran, back 0";
+        return did == Want ? null : $"; after a fault: {did}";
     }
 
     /// <summary>A worker that is held inside its chunk for far longer than any wait is meant to be, as when the PC sleeps: the caller is

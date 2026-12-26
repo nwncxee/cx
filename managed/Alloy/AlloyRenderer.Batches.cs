@@ -1972,7 +1972,7 @@ public sealed unsafe partial class AlloyRenderer
 
     private static void StageSelectedRange(int routed, bool lightingOn)
     {
-        int chunks = Math.Min(_stageThreads, StagePool.MaxChunks - 1) + 1;
+        int chunks = StagePool.Chunks(_stageThreads, _log);
         _stageDispatch.Routed = routed; _stageDispatch.Lighting = lightingOn;
         _stageDispatch.AnyDeferred = false;
         _stageTexSerial = TexRegistry.InvalidateSerial;
@@ -1994,7 +1994,7 @@ public sealed unsafe partial class AlloyRenderer
             }
             else
             {
-                if (parallel) { StageBroke(routed, lightingOn); Renderer.Threads.SetTransient(0); _log?.Info("AlloyRenderer: /alloy threads stood down by a StagePool fault; the frame re-staged serially (set /alloy threads again to re-arm)"); }
+                if (parallel) StageBroke(routed, lightingOn);
                 StageShare(0, 1, main: true, again: false);
                 TakeWritten(1);
             }

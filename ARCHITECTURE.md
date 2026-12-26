@@ -79,7 +79,7 @@ the pose tables may move and models may be freed there. A wait of half a second 
 
 A share that throws breaks the pass (`StageBroke`). Nobody knows then which of its parts were written and which were only resolved, so none
 of the lists count: the records' epoch moves, the game thread stages the pass alone and from nothing, which marks every record, bound and
-caster, and whoever keeps something made of them (shadows, boxes, who waits for a texture) is told that it moved.
+caster, and whoever keeps something made of them (shadows, boxes, who waits for a texture) is told that it moved. The workers then rest for ten seconds, and come back three times a session at most.
 
 
 ## Adding a service
