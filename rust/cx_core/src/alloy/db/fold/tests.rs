@@ -658,6 +658,114 @@ fn the_dead_in_line_use_up_no_seat() {
 }
 
 #[test]
+fn who_stands_in_line_is_seated_before_who_came_later() {
+    /// Frames until a part is drawn that found all of `seats` taken, while each frame `turnover` parts die and as many are born. Born
+    /// `after`, they take the rows of the dead, and the seam cuts the seats of those itself; born before, the fold does it.
+    fn frames(seats: usize, turnover: usize, after: bool) -> usize {
+        let mut h = Host::new(seats, 8);
+        let mut old: VecDeque<usize> = (0..seats).map(|_| h.make(WORLD, 0, &[1]).unwrap()).collect();
+        let waits = h.make(WORLD, 0, &[2]).unwrap();
+        h.frame();
+        let part = h.db.object[waits].first as usize;
+        assert!(h.db.seat[part] < 0);
+        let seated = |_: &usize| {
+            let dead: Vec<usize> = old.drain(..turnover).collect();
+            if after {
+                dead.iter().for_each(|&o| h.end(o));
+            }
+            old.extend((0..turnover).map(|_| h.make(WORLD, 0, &[3]).unwrap()));
+            if !after {
+                dead.iter().for_each(|&o| h.end(o));
+            }
+            h.frame();
+            assert_eq!((h.fold.kept, h.fold.turn.iter().any(|t| *t)), (0, false));
+            h.db.seat[part] >= 0
+        };
+        (1..100).find(seated).expect("it waits for ever")
+    }
+    assert_eq!([frames(1, 1, true), frames(3, 1, true), frames(3, 2, true)], [1, 1, 1]);
+    // the fold frees the seat after it called who stands in line, so that is the next frame's
+    assert_eq!([frames(1, 1, false), frames(3, 1, false), frames(3, 2, false)], [2, 2, 2]);
+}
+
+#[test]
+fn a_kept_seat_is_given_back_whatever_becomes_of_who_it_was_kept_for() {
+    // `a` leaves the seat, `b` is called, and a newborn behind it finds the seat kept; then something happens to `b`
+    fn after(then: impl Fn(&mut Host, usize, usize)) -> (Host, usize, usize) {
+        let mut h = Host::new(1, 8);
+        let a = h.make(WORLD, 0, &[1]).unwrap();
+        let b = h.make(WORLD, 0, &[2]).unwrap();
+        h.frame();
+        h.end(a);
+        h.frame();
+        assert_eq!((h.drawn.len(), h.fold.unseated.len()), (0, 1));
+        let new = h.make(WORLD, 0, &[3]).unwrap();
+        let p = h.db.object[b].first as usize;
+        then(&mut h, b, p);
+        (h, b, new)
+    }
+    let drawn = |h: &Host| h.drawn.values().map(|d| d.recipe).collect::<Vec<_>>();
+    let sound = |h: &Host| assert_eq!((h.fold.kept, h.fold.turn.iter().any(|t| *t), h.fold.tally().owed), (0, false, 0));
+
+    let (h, ..) = after(|h, _, _| h.frame());
+    assert_eq!((drawn(&h), h.fold.unseated.len()), (vec![2], 1));
+    assert_eq!(h.seats.books().refused.get_i32(), 2, "who found it kept was turned away as from a full table");
+    // it dies, goes to a panel or is offered no recipe in the frame that calls it: the newborn has the seat a frame later
+    for k in 0..3 {
+        let (mut h, b, _) = after(|h, b, p| match k {
+            0 => h.end(b),
+            1 => {
+                h.db.object[b].scene = PANEL;
+                h.db.mark(Of::Objects, b, DIRTY_VISIBLE);
+            }
+            _ => (h.db.recipe[p], h.model[p]) = (-1, -1),
+        });
+        h.frame();
+        h.frame();
+        assert_eq!((drawn(&h), h.db.objects.live_at(b)), (vec![3], k != 0), "{k}");
+        sound(&h);
+    }
+    // the frame that called it breaks off before its turn, and it dies, or does not, before the next goes on
+    for dies in [false, true] {
+        let (mut h, b, new) = after(|h, _, _| {
+            h.trips = Some(Unmade);
+            // a line that reads seats, so that the walk stops there with the call open
+            h.make(WORLD, 0, &[-1]).unwrap();
+        });
+        let q = h.db.object[new].first as usize;
+        h.db.recipe[q] = 3;
+        h.frame();
+        assert_eq!((h.fold.kept, h.go), (1, Go::Resume), "it is still to come");
+        if dies {
+            h.end(b);
+        }
+        h.frame();
+        h.frame();
+        assert_eq!(drawn(&h), [if dies { 3 } else { 2 }]);
+        assert_eq!((h.fold.kept, h.fold.turn.iter().any(|t| *t)), (0, false));
+        // and when it is given up for good
+        let (mut h, ..) = after(|h, _, _| h.trips = Some(Born));
+        h.make(WORLD, 0, &[-1]).unwrap();
+        h.frame();
+        h.go = Go::Begin;
+        h.frame();
+        h.frame();
+        assert_eq!((h.fold.kept, h.fold.turn.iter().any(|t| *t), h.drawn.len()), (0, false, 1));
+    }
+    // somebody was seated by hand in what was kept: it stands in line again, and nothing is counted below none
+    let (mut h, ..) = after(|h, _, _| {
+        let hand = h.make(WORLD, 0, &[4]).unwrap();
+        let p = h.db.object[hand].first as usize;
+        h.db.recipe[p] = 4;
+        let (_, t) = h.tables();
+        let l = seat(t.seats, t.db, p, 4).unwrap().1.unwrap();
+        h.doing(l);
+    });
+    h.frame();
+    assert_eq!((drawn(&h), h.fold.kept, h.fold.unseated.len()), (vec![4], 0, 2));
+}
+
+#[test]
 fn who_went_to_a_panel_in_line_uses_up_no_seat() {
     let mut h = Host::new(1, 8);
     let a = h.make(WORLD, 0, &[1]).unwrap();
@@ -753,6 +861,8 @@ fn no_slot_keeps_what_its_last_part_left() {
             (rng >> 33) as usize % n
         };
         let mut most = 0;
+        // who stood in line before the frame, in order
+        let mut line: Vec<(i32, u32)> = Vec::new();
         for f in 0..FRAMES {
             for _ in 0..roll(6) {
                 let live = h.live();
@@ -786,8 +896,20 @@ fn no_slot_keeps_what_its_last_part_left() {
                     _ => h.db.mark(Of::Objects, some, 1 << roll(7)),
                 }
             }
+            // one whose row is another's by now, or that lost its recipe, stands there anew
+            let rows = h.fold.unseated.clone();
+            line.retain(|&(p, id)| h.db.parts.gen_word(p as usize) == id && h.db.recipe[p as usize] >= 0);
             h.frame();
             most = most.max(h.drawn.len());
+            assert_eq!((h.fold.kept, h.fold.turn.iter().any(|t| *t)), (0, false), "frame {f}: a seat is kept for nobody");
+            // whoever still stands there does so in the same order and before everyone who came in this frame
+            let before: Vec<i32> = line.iter().map(|l| l.0).filter(|p| h.fold.unseated.contains(p)).collect();
+            let anew = |l: &&Line| l.what == Seat && !rows.contains(&l.row);
+            assert!(before.is_empty() || h.log.iter().find(anew).is_none(), "frame {f}: one that came later was seated before {before:?}");
+            // (a row used again keeps the place its last tenant had)
+            let stood: Vec<i32> = h.fold.unseated.iter().filter(|p| line.iter().any(|l| l.0 == **p)).copied().collect();
+            assert_eq!(stood, before, "frame {f}: the line changed its order");
+            line = h.fold.unseated.iter().map(|&p| (p, h.db.parts.gen_word(p as usize))).collect();
             if f % 64 == 0 {
                 assert_eq!(h.audited(), [], "frame {f}");
             }

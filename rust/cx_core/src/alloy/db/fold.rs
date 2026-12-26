@@ -201,6 +201,13 @@ pub struct Fold {
     /// Parts that found the table full, in that order, each once. They are marked again as seats come free.
     unseated: Vec<i32>,
     stands: Vec<bool>,
+    /// Those of them that this frame called, and whether a part is one whose turn is still to come. For each such a seat is kept from
+    /// whoever came later.
+    called: Vec<i32>,
+    turn: Vec<bool>,
+    kept: usize,
+    /// Somebody stands in line since an earlier frame, whom no seat was free for: what comes free in this one is theirs in the next.
+    behind: bool,
 }
 
 /// The three things a fold moves, as one call has them.
@@ -249,6 +256,10 @@ impl Fold {
             over: VecDeque::new(),
             unseated: Vec::new(),
             stands: vec![false; parts],
+            called: Vec::new(),
+            turn: vec![false; parts],
+            kept: 0,
+            behind: false,
         }
     }
 
@@ -373,8 +384,14 @@ impl Fold {
     }
 
     /// Marks as many of those that stand in line as there are free seats. One that would take none -- it died, sits, lost its recipe or
-    /// went to a panel -- leaves the line and uses none up.
+    /// went to a panel -- leaves the line and uses none up. The seats are kept for them until their turn in the walk, which comes after
+    /// that of the frame's own parts: those would else take them, and who was called would stand at the end of the line again.
     fn call_in(&mut self, t: &mut Tables<impl Scene>) {
+        // a frame that was given up left turns that never came
+        for p in self.called.drain(..) {
+            self.turn[p as usize] = false;
+        }
+        self.kept = 0;
         let (mut room, mut seen) = (t.seats.room(), 0);
         while room > 0 && seen < LOOKED.min(self.unseated.len()) {
             let p = self.unseated[seen] as usize;
@@ -383,10 +400,14 @@ impl Fold {
             if t.db.lives(Of::Parts, p) && t.db.seat_of(p) < 0 && t.db.recipe_of(p) >= 0 && (self.check || drawn(t.db, p)) {
                 // a seat's columns and its textures are written as for a new one; its light was never gone
                 t.db.mark(Of::Parts, p, DIRTY_TREE);
+                self.called.push(p as i32);
+                self.turn[p] = true;
+                self.kept += 1;
                 room -= 1;
             }
         }
         self.unseated.drain(..seen);
+        self.behind = !self.unseated.is_empty();
     }
 
     /// A part with no recipe has been offered one: the rest of its fold, which is these lines.
@@ -394,7 +415,7 @@ impl Fold {
         let mut said = [Line::default(); 2];
         if part < self.waits.len() {
             let mut n = 0;
-            self.draw(t, part, d, &mut |l| {
+            self.draw(t, part, d, false, &mut |l| {
                 said[n] = l;
                 n += 1;
             });
@@ -570,6 +591,9 @@ impl Fold {
     }
 
     fn part(&mut self, t: &mut Tables<impl Scene>, p: usize, d: u32) {
+        // whatever becomes of it now, its turn is over and its seat no longer kept
+        let called = self.kept != 0 && core::mem::take(&mut self.turn[p]);
+        self.kept -= usize::from(called);
         if d & DIRTY_DESTROYED != 0 {
             self.give_up(t, p);
             self.say(Do::Died, p, 0);
@@ -600,12 +624,13 @@ impl Fold {
             return;
         }
         let mut lines = core::mem::take(&mut self.lines);
-        self.draw(t, p, d, &mut |l| lines.push(l));
+        self.draw(t, p, d, called, &mut |l| lines.push(l));
         self.lines = lines;
     }
 
-    /// Seats `p` with the recipe it has and says that it is to be staged; without one, or in a panel, it is not drawn from a seat.
-    fn draw(&mut self, t: &mut Tables<impl Scene>, p: usize, d: u32, say: &mut impl FnMut(Line)) {
+    /// Seats `p` with the recipe it has and says that it is to be staged; without one, or in a panel, it is not drawn from a seat. Who
+    /// was not `called` takes none that is kept for another.
+    fn draw(&mut self, t: &mut Tables<impl Scene>, p: usize, d: u32, called: bool, say: &mut impl FnMut(Line)) {
         let recipe = t.db.recipe_of(p);
         if recipe < 0 || !self.check && !drawn(t.db, p) {
             if let Some(l) = vacate(t.seats, t.db, p) {
@@ -614,7 +639,11 @@ impl Fold {
             return;
         }
         let fresh = t.db.seat_of(p) < 0;
-        let Some((slot, line)) = seat(t.seats, t.db, p, recipe) else {
+        let last = fresh && !called && (self.behind || self.kept != 0 && t.seats.room() <= self.kept);
+        if last {
+            t.seats.turn_away();
+        }
+        let Some((slot, line)) = (if last { None } else { seat(t.seats, t.db, p, recipe) }) else {
             if !core::mem::replace(&mut self.stands[p], true) {
                 self.unseated.push(p as i32);
             }

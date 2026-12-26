@@ -74,7 +74,7 @@ pub struct Books {
     pub tenancy: AtomicI32,
     pub seated: AtomicI32,
     pub released: AtomicI32,
-    /// Parts that got no slot because the table was full.
+    /// Parts that got no slot because the table was full, or what was free of it was kept for those before them.
     pub refused: AtomicI32,
     /// Seatings and releases since [`Seats::take_churn`], of still parts and of those that move.
     pub still: AtomicI32,
@@ -326,6 +326,11 @@ impl Seats {
         tick(if k.still { &self.books.still } else { &self.books.movers });
     }
 
+    /// Counts a part that gets no slot, though one may be free: it is another's.
+    pub fn turn_away(&self) {
+        tick(&self.books.refused);
+    }
+
     /// Gives `part` a slot to draw `recipe` in, the one it has if it has one.
     pub fn seat(&mut self, db: &mut impl Homes, part: usize, recipe: i32) -> Seated {
         if part >= self.proxy.len() {
@@ -343,7 +348,7 @@ impl Seats {
             return Seated::Changed { slot, was, still };
         }
         let Some(slot) = self.take() else {
-            tick(&self.books.refused);
+            self.turn_away();
             return Seated::Refused;
         };
         let i = slot.row();
