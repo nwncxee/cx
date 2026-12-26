@@ -7,6 +7,8 @@ use super::super::tests::{N, World, at};
 use super::*;
 use crate::alloy::db::arena::layout::Fmt;
 
+mod churn;
+
 const LIT: [f32; 3] = [0.5, 0.25, 0.125];
 
 /// A world whose slot 2 (part 3, object 3) is to be staged in full: a crate on a tile's edge, of range 5.
