@@ -51,18 +51,23 @@ impl World {
     /// The scene database there is.
     fn live() -> Self {
         let s = scene();
-        let at = |k: usize| s.columns[k];
-        let table = |t: SceneTable| s.tables[t as usize];
+        let sizes = Sizes {
+            slots: MAX_SEATS,
+            recipes: MAX_RECIPES,
+            parts: SceneTable::Parts.rows(),
+            objects: SceneTable::Objects.rows(),
+        };
+        Self::of(&s.columns, |t| s.tables[t as usize], sizes)
+    }
+
+    /// One of these columns, in the order of [`COLUMNS`](cx_core::alloy::db::scene_columns::COLUMNS), and tables.
+    pub fn of(columns: &[*mut u8], table: impl Fn(SceneTable) -> *mut SceneRows, sizes: Sizes) -> Self {
+        let at = |k: usize| columns[k];
         Self {
             objects: table(SceneTable::Objects),
             parts: table(SceneTable::Parts),
             scenes: table(SceneTable::Scenes),
-            sizes: Sizes {
-                slots: MAX_SEATS,
-                recipes: MAX_RECIPES,
-                parts: SceneTable::Parts.rows(),
-                objects: SceneTable::Objects.rows(),
-            },
+            sizes,
             part_obj: at(PART_OBJ).cast(),
             part_slot: at(PART_SLOT).cast(),
             part_recipe: at(PART_RECIPE).cast(),

@@ -40,10 +40,17 @@ pub struct Lines {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_seats_new(view: *mut SeatView, theirs: *const i32, n: i32) -> *mut SeatDesk {
     // SAFETY: see the module's.
+    unsafe { open(view, theirs, n, SeatDesk::live) }
+}
+
+/// # Safety
+/// As [`cxrs_seats_new`], and `desk` is over a scene database that outlives it.
+unsafe fn open(view: *mut SeatView, theirs: *const i32, n: i32, desk: impl FnOnce() -> Box<SeatDesk>) -> *mut SeatDesk {
+    // SAFETY: see the module's.
     if !unsafe { laid_out(theirs, n, &LAYOUT) } {
         return core::ptr::null_mut();
     }
-    let t = SeatDesk::live();
+    let t = desk();
     // SAFETY: see the module's.
     unsafe { view.write(t.seats.view()) };
     Box::into_raw(t)
@@ -184,6 +191,7 @@ mod tests {
     use alloc::{vec, vec::Vec};
     use core::ptr::null_mut;
     use cx_core::alloy::db::fold::Do;
+    use cx_core::alloy::db::scene_columns::{COLUMNS, SceneTable, column_named};
     use cx_core::alloy::db::seats::Sizes;
     use cx_core::graphics::tex_slots::shared::Cell;
     use cx_host::services::alloy::scene_tables::SceneRows;
@@ -191,6 +199,8 @@ mod tests {
 
     const PARTS: usize = 6;
 
+    /// Every call over a table that [`cxrs_seats_new`] makes by the same steps, but for how many rows it and the scene's columns have:
+    /// those of the game's size are too many to make here.
     #[test]
     fn the_calls_as_csharp_makes_them() {
         let ours = LAYOUT.map(|n| n as i32);
@@ -200,34 +210,34 @@ mod tests {
         unsafe {
             let (scene, object) = ((*scenes).alloc(), (*objects).alloc());
             let first = (*parts).alloc_run(4).unwrap();
-            let mut obj = vec![object; PARTS];
-            let mut slot = vec![-1; PARTS];
-            let mut recipe = vec![1; PARTS];
-            recipe[first + 1] = -1;
-            let (mut run, mut count, flags) = (vec![0; 4], vec![0; 4], vec![4u16; 4]);
             let row = object as usize & 0xF_FFFF;
-            (run[row], count[row]) = (first as i32, 4);
-            let (of, sphere, world) = (vec![scene; 4], vec![[1.0f32; 4]; 4], vec![1u8; 3]);
-            let recipes = recipe.as_mut_ptr();
-            let t = Box::into_raw(SeatDesk::over(
-                World {
-                    objects,
-                    parts,
-                    scenes,
-                    sizes,
-                    part_obj: obj.as_mut_ptr(),
-                    part_slot: slot.as_mut_ptr(),
-                    part_recipe: recipes,
-                    obj_scene: of.as_ptr(),
-                    obj_first: run.as_ptr(),
-                    obj_count: count.as_ptr(),
-                    obj_flags: flags.as_ptr(),
-                    obj_sphere: sphere.as_ptr(),
-                    scene_world: world.as_ptr(),
+            // each column its own memory, of as many rows as the largest table here has
+            let mut columns: Vec<Vec<u128>> = COLUMNS.iter().map(|c| vec![0; (c.bytes * PARTS).div_ceil(16)]).collect();
+            let at: Vec<*mut u8> = columns.iter_mut().map(|c| c.as_mut_ptr().cast()).collect();
+            let recipes: *mut i32 = at[column_named("PartRecipe", 4)].cast();
+            for p in 0..PARTS {
+                at[column_named("PartObj", 4)].cast::<u32>().add(p).write(object);
+                at[column_named("PartSlot", 4)].cast::<i32>().add(p).write(-1);
+                recipes.add(p).write(if p == first + 1 { -1 } else { 1 });
+            }
+            for (name, v) in [("ObjPartFirst", first as i32), ("ObjPartCount", 4), ("ObjScene", scene as i32)] {
+                at[column_named(name, 4)].cast::<i32>().add(row).write(v);
+            }
+            at[column_named("ObjFlags", 2)].cast::<u16>().add(row).write(4);
+            at[column_named("ObjSphere", 16)].cast::<[f32; 4]>().add(row).write([1.0; 4]);
+            at[column_named("SceneIsWorld", 1)].add(scene as usize & 0xF_FFFF).write(1);
+            let world = World::of(
+                &at,
+                |t| match t {
+                    SceneTable::Objects => objects,
+                    SceneTable::Parts => parts,
+                    _ => scenes,
                 },
-                4,
-            ));
-            let v = (*t).seats.view();
+                sizes,
+            );
+            let mut view = core::mem::MaybeUninit::uninit();
+            let t = open(view.as_mut_ptr(), ours.as_ptr(), 67, || SeatDesk::over(world, 4));
+            let v = view.assume_init();
             let mut grid = BoxGrid::new(4, true);
             let grid = &raw mut grid;
 
