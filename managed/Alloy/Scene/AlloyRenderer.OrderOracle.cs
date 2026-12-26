@@ -61,7 +61,8 @@ public sealed unsafe partial class AlloyRenderer
             Keep(_mirrorZ, static v => _mirrorZ = v); Keep(_sceneEnv, static v => _sceneEnv = v); Keep(_passFrustumOk, static v => _passFrustumOk = v);
             Keep(_recOwnCap, static v => _recOwnCap = v); Keep(_drawN, static v => _drawN = v);
             Keep((_gCutoutStart, _gOpaqueEnd, _gBlendEnd, _gWaterEnd, _gA2cStart), static v => (_gCutoutStart, _gOpaqueEnd, _gBlendEnd, _gWaterEnd, _gA2cStart) = v);
-            Keep((_routedAvg, _visSliceAt, _visLogged, _visCollapses, _visMisses), static v => (_routedAvg, _visSliceAt, _visLogged, _visCollapses, _visMisses) = v);
+            Keep(_visLogged, static v => _visLogged = v);
+            Keep((Set.Mean, Set.AuditAt, Set.Collapses, Set.Misses), static v => (Set.Mean, Set.AuditAt, Set.Collapses, Set.Misses) = v);
             Keep((CullPass.SpreadX, CullPass.SpreadY, CullPass.SpreadZ, CullPass.SpreadMaxR), static v => CullPass.SetSpread(v.SpreadX, v.SpreadY, v.SpreadZ, v.SpreadMaxR));
             Keep(Renderer.Oit.V, static v => Renderer.Oit.SetTransient(v)); Keep(Renderer.Cull.V, static v => Renderer.Cull.SetTransient(v));
             Keep(Renderer.Poll.V, static v => Renderer.Poll.V = v); Keep(Renderer.VisList.V, static v => Renderer.VisList.V = v);
@@ -69,14 +70,14 @@ public sealed unsafe partial class AlloyRenderer
             Keep(_vkc.Progs[(int)ProgId.Fullbright], static v => _vkc.Progs[(int)ProgId.Fullbright] = v);
             Fresh();
             _stage.AtEnd(Fresh);
-            (_recOwnCap, _routedAvg, _visSliceAt, _visLogged) = (0, 0, 0, VisLogCap);
+            (_recOwnCap, Set.Mean, Set.AuditAt, _visLogged) = (0, 0, 0, VisLogCap);
             for (int i = 0; i < Window; i++) (_castWas[i], _fadeWas[i]) = (_castOk[i] ? (byte)1 : (byte)0, _oFading[i] ? (byte)1 : (byte)0);
         }
 
         /// <summary>No pass is kept from before, neither the visible set nor a static bucket, and no seat is out of the cache.</summary>
         private static void Fresh()
         {
-            (_visEnrollGen, _visEpoch, _visIndexSeen) = (-1, -1, -1);
+            RouteTable.Forget();
             BatchCacheState b = _batchCache;
             (b.PassFrameSeq, b.PassInFrame, b.MainScene, b.MainAreaEpoch, b.LastPart, b.LastOwner, b.TrackMain) = (-1, 0, 0, 0, 0, 0, false);
             Array.Clear(b.SkipStaticUntil); Array.Clear(b.SkipStaticStrikes); Array.Clear(b.SkipStaticEnroll);
@@ -87,6 +88,9 @@ public sealed unsafe partial class AlloyRenderer
             }
             (_stageDispatch.LastSrcSlot, _stageDispatch.LastSrcBuildId, _stageDispatch.LastSrcCount, _stageDispatch.LastRouted) = (null, 0, 0, 0);
         }
+
+        /// <summary>The visible set's numbers.</summary>
+        private static ref RouteTable.Books Set => ref RouteTable.Now;
 
         private void Keep<T>(T was, Action<T> put) => _stage.AtEnd(() => put(was));
 
@@ -120,11 +124,11 @@ public sealed unsafe partial class AlloyRenderer
             Matrix4x4 view = Matrix4x4.CreateLookAt(v.Eye, v.At, Vector3.UnitZ);
             SetPassFrustum(view * Lens(v.Far), !v.Flat);
             int built = _stageDispatch.NextSrcBuildId, src = _dSrcVersion;
-            long sets = _visRebuilds;
+            long sets = Set.Builds;
             int groups = BuildBatches(!v.Unlit);
             BatchCacheSlot? kept = _stageDispatch.LastSrcSlot;
             string path = kept == null ? "whole" : _stageDispatch.NextSrcBuildId != built ? "kept anew" : "replayed";
-            rows.Add(("visible", Visible(_visRebuilds != sets)));
+            rows.Add(("visible", Visible(Set.Builds != sets)));
             rows.Add(("route", Route(path)));
             rows.Add(("left out", LeftOut(groups)));
             rows.Add(("batches", Batches(groups)));
@@ -179,9 +183,9 @@ public sealed unsafe partial class AlloyRenderer
 
         private string Visible(bool built)
         {
-            if (_visFull) return "every seat";
-            string why = !built ? "" : _visWhy == VisWhyIndexed ? "built from the grid: " : "built from the order: ";
-            return why + string.Join(" | ", Enumerable.Range(0, AlloyClasses.Count).Select(c => Ints(_vis.AsSpan(_visStart[c], _visEnd[c] - _visStart[c]))));
+            if (Set.Whole) return "every seat";
+            string why = !built ? "" : Set.Why == VisWhyIndexed ? "built from the grid: " : "built from the order: ";
+            return why + string.Join(" | ", Enumerable.Range(0, AlloyClasses.Count).Select(c => Ints(RouteTable.Slots.Slice(Set.From[c], Set.To[c] - Set.From[c]))));
         }
 
         private static char Letter(int cls) => (AlloyClass)cls switch { AlloyClass.Opaque => 'o', AlloyClass.Cutout => 'c', AlloyClass.Blended => 'b', AlloyClass.Water => 'w', _ => 'a' };
@@ -216,7 +220,7 @@ public sealed unsafe partial class AlloyRenderer
             float alpha = SceneDb.PartAlpha[part] * SceneDb.PartFade[part] * Unseen.Alpha(o, SceneDb.ObjTint[o].W, _oLit[i]);
             if (alpha <= 0f && (_oCls[i] <= (int)AlloyClass.Cutout || _oTile[i] != IntPtr.Zero)) return "seen through";
             if (refused.Contains(i)) return "refused by the stage";
-            return !_passFrustumOk ? null : !SphereInPass(i) ? "out of view" : !_visFull && !IsMover(i) && HasBox(in _oBox[i]) && !AreaGrid.BoxInFrustum(_passPlanes, in _oBox[i], RouteSlackUnits) ? "in a box out of view" : null;
+            return !_passFrustumOk ? null : !SphereInPass(i) ? "out of view" : !Set.Whole && !IsMover(i) && HasBox(in _oBox[i]) && !AreaGrid.BoxInFrustum(_passPlanes, in _oBox[i], RouteSlackUnits) ? "in a box out of view" : null;
         }
 
         private static HashSet<int> Drawn(int groups)
@@ -285,7 +289,7 @@ public sealed unsafe partial class AlloyRenderer
 
         private static long[] Counts() =>
             [_routeIn, _routeOut, _routeStale, Counters._skipForeignScene, Counters._skipLod, Counters._skipFogTile, Counters._ownFade, _disAsked, _disNoFeat, _disNoLit, Counters._twoSidedDraws, Counters._drawsGob, Counters._cullCuts,
-             .. Counters._cutBy, .. Counters._cutByBlend, _visTrimmed, _gridOrder.Enclosed, _visIndexed, _visCollapses, _visMisses, _visBoxOnly];
+             .. Counters._cutBy, .. Counters._cutByBlend, Set.Trimmed, Set.Enclosed, Set.Indexed, Set.Collapses, Set.Misses, Set.BoxOnly];
 
         private string Counted()
         {

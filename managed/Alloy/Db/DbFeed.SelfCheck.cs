@@ -611,7 +611,7 @@ public static unsafe partial class DbFeed
     }
 
     /// <summary>Reclassifying movers for their class alone (texture arrivals, PLT writes) must keep
-    /// <c>_dynList</c> ordered by <c>_orderRank</c> so <c>RoutePartsFromCache</c>'s <c>UseDynFastRoute</c> never
+    /// <c>_dynList</c> ordered by <c>_orderRank</c> so the route of <c>UseDynFastRoute</c> never
     /// breaks early and drops or misroutes <c>Opaque</c>/<c>Cutout</c> movers.</summary>
     private static void ReclassedMoversRoute(Checker check, ExtenderLog log)
     {
@@ -642,7 +642,7 @@ public static unsafe partial class DbFeed
             }
             check.Expect(seated == 6, $"four mover and two static parts seated ({seated})");
             check.Expect(AlloyRenderer.DbReclassedRouteSelfCheck(log, moverSlots, staticSlots),
-                         "orders built for a class alone keep _dynList ordered and RoutePartsFromCache routes every Opaque/Cutout mover");
+                         "orders built for a class alone keep _dynList ordered and the route of a kept pass has every Opaque/Cutout mover");
             for (int k = 0; k < 6; k++)
             {
                 SceneDb.Parts.Free(parts[k]);

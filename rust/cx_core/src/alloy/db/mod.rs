@@ -41,6 +41,8 @@ pub mod recipe_class;
 #[cfg(not(verus_keep_ghost))]
 pub mod recipes;
 pub mod record_table;
+#[cfg(not(verus_keep_ghost))]
+pub mod route;
 pub mod scene_columns;
 pub mod scene_db;
 #[cfg(not(verus_keep_ghost))]

@@ -48,6 +48,8 @@ internal static unsafe class OrderTable
         public int Boxless;
         /// <summary>Orders for which only the movers were sorted.</summary>
         public int Merged;
+        /// <summary>How often it was built for each of <see cref="OrderBuilt"/>, but for none.</summary>
+        public int Whole, Movers, Classes;
         public Runs From, To;
     }
 
@@ -70,6 +72,8 @@ internal static unsafe class OrderTable
 
     private static readonly IntPtr _table = Open(out _view);
     private static readonly View _view;
+    /// <summary>For the calls of Rust's that read the order.</summary>
+    internal static IntPtr Table => _table;
 
     private static IntPtr Open(out View view)
     {
@@ -79,7 +83,7 @@ internal static unsafe class OrderTable
             sizeof(Slots), At(&s, &s.Held), At(&s, &s.Cls), At(&s, &s.Wash), At(&s, &s.TwoSided), At(&s, &s.Lit), At(&s, &s.Texture),
             At(&s, &s.Feat), At(&s, &s.Bone), At(&s, &s.Bounds),
             sizeof(Books), At(&b, &b.StillKeys), At(&b, &b.Count), At(&b, &b.Moving), At(&b, &b.Skinned), At(&b, &b.Lit), At(&b, &b.Boxless),
-            At(&b, &b.Merged), At(&b, &b.From), At(&b, &b.To),
+            At(&b, &b.Merged), At(&b, &b.Whole), At(&b, &b.Movers), At(&b, &b.Classes), At(&b, &b.From), At(&b, &b.To),
             sizeof(View), At(&v, &v.Books), At(&v, &v.Order), At(&v, &v.Rank), At(&v, &v.Moving), At(&v, &v.Skinned), At(&v, &v.Seated),
             At(&v, &v.SeatedCount), At(&v, &v.Slots),
         ];

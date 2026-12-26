@@ -14,7 +14,7 @@ use crate::alloy::db::arena::shared::Seen;
 use crate::alloy::db::db_table::INDEX_MASK;
 use crate::alloy::renderer_batches::encode_feat_w;
 use crate::alloy::renderer_scene::{SceneBox, move_levels, world_box_transform_and_diff};
-use crate::alloy::scene::{unseen_alpha, unseen_slot_mask};
+use crate::alloy::scene::unseen_slot_mask;
 
 const OPAQUE: u8 = 0;
 const CUTOUT: u8 = 1;
@@ -446,8 +446,7 @@ impl Stage {
     /// The alpha an object draws with, from the game's.
     unsafe fn object_alpha(&self, p: &Pass, o: usize, alpha: f32, lit: bool) -> f32 {
         // SAFETY: as said.
-        let d = unsafe { self.dim(o) };
-        if d.amount <= 0.0 { alpha } else { unseen_alpha(d.amount, d.on != 0, alpha, lit, p.unseen_opacity, p.unseen_glow != 0) }
+        unsafe { self.scene.object_alpha(o, alpha, lit, p.unseen_opacity, p.unseen_glow != 0) }
     }
 
     /// The word of a record of object `o` that says how wet it is.

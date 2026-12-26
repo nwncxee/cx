@@ -60,7 +60,7 @@ public sealed unsafe partial class AlloyRenderer
     /// every refusal. Every FLIP bumps <see cref="CasterGen"/>. One frame late like the record it rides
     /// with.</summary>
     private static readonly bool[] _castOk = StageTable.Pinned<bool>(MaxOwned);
-    /// <summary>The slot's tile is mid-fade this frame, written by <c>RouteParts</c> where the fade is
+    /// <summary>The slot's tile is mid-fade this frame, written by the route where the fade is
     /// chased for the colour route anyway. Read on the record write edge into <see cref="_castOk"/>.</summary>
     private static readonly bool[] _oFading = StageTable.Pinned<bool>(MaxOwned);
     /// <summary>A depth-writing slot whose object the game has faded under 1 (invisibility, a fade in or out): it casts

@@ -222,20 +222,6 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>Which of the seats' clocks the draw order was last built at. They separate static slot-membership/box edges
-    /// (<see cref="SeatTable.Clocks.Still"/>, requiring <see cref="AreaGrid"/> rebuild), mover seat/release edges
-    /// (<see cref="SeatTable.Clocks.Movers"/>, refreshing only <see cref="_dynList"/> and order ranks), and class-only
-    /// reclassifications (refreshing only radix order and visible-set class ranges).</summary>
-    private sealed class GridOrderState
-    {
-        public long Enclosed;
-        public int VisOrderGen;
-        public int VisOrderSeen;
-        public int VisDynGen;
-        public int VisDynSeen;
-    }
-    private static readonly GridOrderState _gridOrder = new();
-
     private static int[] Minus1(int[] a) { Array.Fill(a, -1); return a; }
 
     /// <summary>Is slot <paramref name="i"/> the database's?</summary>
@@ -1933,7 +1919,6 @@ public sealed unsafe partial class AlloyRenderer
         long t0 = FrameZones.Now;
         OrderBuilt built = OrderTable.Step(AreaGrid.Grid, OrderSlots(), Math.Max((int)ShaderFeature.Content0, ContentPrograms.FeatureCount));
         if (built == OrderBuilt.Stands) return _orderCount;
-        OrderMoved(built);
         _churn.Rebuilds++; _churn.Ticks += FrameZones.Now - t0;
         return _orderCount;
     }
@@ -2000,9 +1985,9 @@ public sealed unsafe partial class AlloyRenderer
         _clsEnd.AsSpan().CopyTo(fullEnd);
 
         // A mover-only edge (SetChangedForCheck(world: false)) must hit the cached-static merge path and refresh order
-        // ranks and _dynList without triggering an AreaGrid rebuild (_visIndexGen stays put).
-        int idxGenBefore = _visIndexGen;
-        int dynVisBefore = _gridOrder.VisDynGen;
+        // ranks and _dynList without triggering an AreaGrid rebuild (OrderTable.Books.Whole stays put).
+        int wholeBefore = OrderTable.Now.Whole;
+        int moversBefore = OrderTable.Now.Movers;
         int fastBefore = OrderTable.Now.Merged;
         SetChangedForCheck(world: false);
         int liveMover = DbOrder();
@@ -2011,7 +1996,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int s = 0; orderParity && s < slots.Length; s++) orderParity &= _orderRank[slots[s]] == fullRank[s];
         for (int c = 0; orderParity && c < AlloyClasses.Count; c++)
             orderParity &= _clsStart[c] == fullStart[c] && _clsEnd[c] == fullEnd[c];
-        check.Expect(liveMover == slots.Length && _visIndexGen == idxGenBefore && _gridOrder.VisDynGen == dynVisBefore + 1
+        check.Expect(liveMover == slots.Length && OrderTable.Now.Whole == wholeBefore && OrderTable.Now.Movers == moversBefore + 1
                      && OrderTable.Now.Merged == fastBefore + 1 && orderParity,
                      "a mover-only order rebuild uses the cached-static linear merge with exact parity and skips AreaGrid rebuild");
 
@@ -2027,7 +2012,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Off-device: orders built for a class alone (<see cref="OrderBuilt.Classes"/>), movers merged into what is kept of
     /// the still ones or every slot sorted, keep
-    /// <see cref="_dynList"/> strictly ordered by <see cref="_orderRank"/> so <see cref="RoutePartsFromCache"/>'s
+    /// <see cref="_dynList"/> strictly ordered by <see cref="_orderRank"/> so <see cref="Route"/>'s
     /// <c>UseDynFastRoute</c> never drops or misroutes <c>Opaque</c>/<c>Cutout</c> movers.</summary>
     internal static bool DbReclassedRouteSelfCheck(ExtenderLog log, int[] moverSlots, int[] staticSlots)
     {
@@ -2073,9 +2058,8 @@ public sealed unsafe partial class AlloyRenderer
         {
             cacheSlot.UncachedStaticOcCount = uncachedStaticSlot >= 0 ? 1 : 0;
             if (uncachedStaticSlot >= 0) cacheSlot.UncachedStaticOc[0] = uncachedStaticSlot;
-            Span<int> dynFrom = stackalloc int[StaticCacheBuckets];
-            Span<int> dynTo = stackalloc int[StaticCacheBuckets];
-            RoutePartsFromCache(cacheSlot, dynFrom, dynTo, out int dynOcCount);
+            Route(RouteTable.Ask.Kept, stale: false, cacheSlot, out RouteTable.Routed did);
+            int dynOcCount = did.Solid;
 
             int expectedOc = 0;
             for (int k = 0; k < movers.Length; k++)
@@ -2136,19 +2120,19 @@ public sealed unsafe partial class AlloyRenderer
             _oCls[secondOpaque] = (byte)AlloyClass.Cutout;
             _oCls[blendedMover] = (byte)AlloyClass.Opaque;
             int fastBefore = OrderTable.Now.Merged;
-            int visOrderBefore = _gridOrder.VisOrderGen;
-            int visDynBefore = _gridOrder.VisDynGen;
+            int classesBefore = OrderTable.Now.Classes;
+            int moversBefore = OrderTable.Now.Movers;
             DbSetGen++;
             DbOrder();
             check.Expect(OrderTable.Now.Merged == fastBefore + 1
-                         && _gridOrder.VisOrderGen == visOrderBefore + 1
-                         && _gridOrder.VisDynGen == visDynBefore
+                         && OrderTable.Now.Classes == classesBefore + 1
+                         && OrderTable.Now.Movers == moversBefore
                          && DynListMatchesOrder(moverSlots.Length),
                          "mover-only reclassification reuses cached static keys, avoids AreaGrid re-query, and keeps _dynList sorted by _orderRank");
             bool r1a = VerifyFastRoute(moverSlots, staticSlots, -1, out string w1a);
             bool r1b = VerifyFastRoute(moverSlots, staticSlots, staticSlots[0], out string w1b);
             check.Expect(r1a && r1b,
-                         $"RoutePartsFromCache (ucN==0 and ucN>0) routes all remaining Opaque/Cutout movers with exact classes after mover-only reclassification ({w1a}; {w1b})");
+                         $"Route (ucN==0 and ucN>0) routes all remaining Opaque/Cutout movers with exact classes after mover-only reclassification ({w1a}; {w1b})");
 
             // Case 2: every slot sorted (static + mover reclassification, e.g. streaming textures landing).
             int nextOpaque = _dynList[0];
@@ -2164,7 +2148,7 @@ public sealed unsafe partial class AlloyRenderer
             bool r2a = VerifyFastRoute(moverSlots, staticSlots, -1, out string w2a);
             bool r2b = VerifyFastRoute(moverSlots, staticSlots, staticSlots[0], out string w2b);
             check.Expect(r2a && r2b,
-                         $"RoutePartsFromCache routes every Opaque/Cutout mover after static+mover reclassification ({w2a}; {w2b})");
+                         $"Route routes every Opaque/Cutout mover after static+mover reclassification ({w2a}; {w2b})");
         }
         finally
         {

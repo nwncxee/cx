@@ -2,6 +2,7 @@
 //! seat, by the frame before or by a change nobody marked would stay on the screen.
 
 use super::*;
+use crate::alloy::scene::unseen_alpha;
 
 const STEPS: usize = if cfg!(miri) { 150 } else { 1_000_000 };
 /// Rows of the object table have so many generations: a session that used them up would end among the dead.

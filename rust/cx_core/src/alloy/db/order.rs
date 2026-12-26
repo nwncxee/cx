@@ -78,6 +78,10 @@ pub struct Books {
     pub boxless: i32,
     /// Orders for which only the movers were sorted.
     pub merged: i32,
+    /// Orders built for each reason: a still part, a mover, a class alone ([`Built`]).
+    pub whole: i32,
+    pub movers: i32,
+    pub classes: i32,
     /// Where each class starts and ends.
     pub from: [i32; CLASSES],
     pub to: [i32; CLASSES],
@@ -211,8 +215,33 @@ impl Order {
         &self.order[..self.books.count as usize]
     }
 
+    /// The slots of a class. None where a check says one that ends before it starts.
+    pub fn class(&self, cls: usize) -> &[i32] {
+        self.order.get(self.books.from[cls] as usize..self.books.to[cls] as usize).unwrap_or(&[])
+    }
+
+    /// Where each slot stands in it.
+    pub fn rank(&self) -> &[i32] {
+        &self.rank
+    }
+
+    /// Who moves, as they stand in it.
+    pub fn moving(&self) -> &[i32] {
+        &self.moving[..self.books.moving as usize]
+    }
+
+    /// The vertex format recipe `r`, one there can be, is laid out in.
+    #[inline]
+    pub(super) fn format_of(&self, r: usize) -> i32 {
+        // SAFETY: the recipes have a row for it, and a range names its row by its own low bits.
+        unsafe {
+            let range = (*self.recipes.range.add(r)).get();
+            (*self.arena).row(range as u32 as usize).format(range as u32) as i32
+        }
+    }
+
     /// Does the part in slot `i` move? One of no object that can be named does.
-    fn mover(&self, part: i32) -> bool {
+    pub(super) fn mover(&self, part: i32) -> bool {
         let Some(p) = usize::try_from(part).ok().filter(|&p| p < self.scene.parts) else { return false };
         // SAFETY: a part the scene database has, and the object is compared with how many there are.
         unsafe {
@@ -236,8 +265,7 @@ impl Order {
             let (part, recipe) = seats.tenant(i);
             let (mut format, mut skinned) = (0, false);
             if let Some(r) = usize::try_from(recipe).ok().filter(|&r| part >= 0 && r < MAX_RECIPES) {
-                let range = (*self.recipes.range.add(r)).get();
-                format = (*self.arena).row(range as u32 as usize).format(range as u32) as i32;
+                format = self.format_of(r);
                 skinned = (*self.recipes.flags.add(r)).get() & SKINNED != 0;
             }
             let lit = s.lit.add(i).read() != 0;
@@ -283,6 +311,13 @@ impl Order {
         if built == Built::Whole {
             self.file(grid, slots.bounds);
         }
+        let b = &mut *self.books;
+        let times = match built {
+            Built::Whole => &mut b.whole,
+            Built::Movers => &mut b.movers,
+            _ => &mut b.classes,
+        };
+        *times = times.wrapping_add(1);
         built
     }
 
@@ -452,4 +487,4 @@ pub fn has_box(b: &Bounds) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

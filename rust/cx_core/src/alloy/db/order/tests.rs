@@ -6,8 +6,8 @@ use crate::alloy::db::seats::{Home, Homes, Sizes};
 use alloc::vec::Vec;
 
 /// Slots, parts and objects; every fourth object moves, the others are still.
-const N: usize = 24;
-const RECIPES: usize = 6;
+pub const N: usize = 24;
+pub const RECIPES: usize = 6;
 
 /// Every table the order reads, a part an object.
 pub struct World {
@@ -21,7 +21,7 @@ pub struct World {
 }
 
 pub struct Db {
-    seat: Vec<i32>,
+    pub seat: Vec<i32>,
     part_obj: Kept<[u32]>,
     pub flags: Kept<[u16]>,
 }
@@ -40,7 +40,7 @@ impl Homes for Db {
 
 /// C#'s columns.
 pub struct Tables {
-    held: Kept<[isize]>,
+    pub held: Kept<[isize]>,
     pub cls: Kept<[u8]>,
     pub wash: Kept<[u8]>,
     pub two_sided: Kept<[u8]>,

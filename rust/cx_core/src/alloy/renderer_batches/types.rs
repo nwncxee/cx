@@ -80,9 +80,6 @@ pub const STATIC_DENY_COOLDOWN1: i32 = 120;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const STATIC_DENY_PERMANENT: i32 = i32::MAX;
 
-/// Small-run threshold for insertion sort in `SortBlended` (`InsertionMax`).
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const INSERTION_MAX: usize = 32;
 
 // ===========================================================================
 // 2. Sort-Key Bitfield Multipliers & Masks (Verus-visible)

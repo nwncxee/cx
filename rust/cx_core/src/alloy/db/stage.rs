@@ -21,6 +21,7 @@ use crate::alloy::db::record_table::RecordTable;
 use crate::alloy::db::seats::SeatView;
 use crate::alloy::renderer_batches::stage_chunk_bounds;
 use crate::alloy::renderer_scene::SceneBox;
+use crate::alloy::scene::unseen_alpha;
 
 pub mod audit;
 pub mod write;
@@ -322,6 +323,30 @@ pub struct Scene {
     pub scene_is_world: *const u8,
 }
 
+impl Scene {
+    /// Whom object `o` rides, itself for one that rides nobody.
+    ///
+    /// # Safety
+    /// An object of the scene.
+    pub(super) unsafe fn root(&self, o: usize) -> usize {
+        // SAFETY: as said; an id the table calls valid names a row of it.
+        unsafe {
+            let id = self.obj_root.add(o).read();
+            if (*self.objects).valid(id) { (id & INDEX_MASK) as usize } else { o }
+        }
+    }
+
+    /// The alpha object `o` draws with, from the game's `alpha`: that of the silhouette it is part of, if it is part of one.
+    ///
+    /// # Safety
+    /// An object of the scene.
+    pub(super) unsafe fn object_alpha(&self, o: usize, alpha: f32, lit: bool, opacity: f32, glows: bool) -> f32 {
+        // SAFETY: as said.
+        let d = unsafe { self.obj_unseen.add(self.root(o)).read() };
+        if d.amount <= 0.0 { alpha } else { unseen_alpha(d.amount, d.on != 0, alpha, lit, opacity, glows) }
+    }
+}
+
 /// How much an object is dimmed for not being seen.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -485,11 +510,8 @@ impl Stage {
     /// # Safety
     /// An object of the scene.
     unsafe fn root(&self, o: usize) -> usize {
-        // SAFETY: as said; an id the table calls valid names a row of it.
-        unsafe {
-            let id = self.scene.obj_root.add(o).read();
-            if (*self.scene.objects).valid(id) { (id & INDEX_MASK) as usize } else { o }
-        }
+        // SAFETY: as said.
+        unsafe { self.scene.root(o) }
     }
 
     /// The row slot `i` settled with, at `rank`, with only what the camera moves done anew.

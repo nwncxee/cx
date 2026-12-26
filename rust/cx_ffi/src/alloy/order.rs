@@ -17,9 +17,9 @@ use cx_host::services::alloy::seats::SeatDesk;
 use crate::{laid_out, layout};
 
 /// Every struct of this ABI, as `OrderTable.Open` measures it.
-const LAYOUT: [usize; 29] = layout! {
+const LAYOUT: [usize; 32] = layout! {
     Slots { held cls wash two_sided lit texture feat bone bounds }
-    Books { still_keys count moving skinned lit boxless merged from to }
+    Books { still_keys count moving skinned lit boxless merged whole movers classes from to }
     View { books order rank moving skinned seated seated_count slots }
 };
 

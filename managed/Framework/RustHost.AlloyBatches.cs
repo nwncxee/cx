@@ -38,17 +38,6 @@ internal struct RustDemoteOut
     private byte _p0, _p1, _p2;
 }
 
-/// <summary>Static-slot cooling transition matching `cx_core::alloy::renderer_batches::CoolingOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustCoolingOut
-{
-    public int Enroll;
-    public int Until;
-    public byte Cooling;
-    public byte Strikes;
-    private byte _p0, _p1;
-}
-
 /// <summary>Draw upload decision matching `cx_core::alloy::renderer_batches::UploadPlanOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustUploadPlanOut
@@ -161,21 +150,7 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_cooling_static_step(int curEnroll, int curUntil, byte curStrikes, int slotEnroll, int frameSeq, byte changed, RustCoolingOut* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_batches_compute_boundaries(byte* gCls, byte* gA2c, byte* gDecal, byte* gSitsOitOut, nuint len, byte orderFree, RustBatchBoundariesOut* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_sort_blended_bulk(
-        int* idx, float* key, float* alpha, uint* tie, nuint len,
-        ulong* scratchComp, int* scratchIdx, float* scratchKey, float* scratchAlpha, uint* scratchTie);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_sort_u64_keys(ulong* data, ulong* work, nuint len);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -297,13 +272,6 @@ public static unsafe partial class RustHost
         return o;
     }
 
-    internal static RustCoolingOut P19BatchesCoolingStaticStep(int curEnroll, int curUntil, byte curStrikes, int slotEnroll, int frameSeq, bool changed)
-    {
-        RustCoolingOut o = default;
-        cxrs_p19_batches_cooling_static_step(curEnroll, curUntil, curStrikes, slotEnroll, frameSeq, changed ? (byte)1 : (byte)0, &o);
-        return o;
-    }
-
     internal static RustBatchBoundariesOut P19BatchesComputeBoundaries(
         ReadOnlySpan<byte> gCls, ReadOnlySpan<byte> gA2c, ReadOnlySpan<byte> gDecal, ReadOnlySpan<byte> gSitsOitOut, bool orderFree)
     {
@@ -311,27 +279,6 @@ public static unsafe partial class RustHost
         fixed (byte* pCls = gCls, pA2c = gA2c, pDec = gDecal, pSits = gSitsOitOut)
             cxrs_p19_batches_compute_boundaries(pCls, pA2c, pDec, pSits, (nuint)gCls.Length, orderFree ? (byte)1 : (byte)0, &o);
         return o;
-    }
-
-    internal static void P19BatchesSortBlendedBulk(
-        Span<int> idx, Span<float> key, Span<float> alpha, Span<uint> tie, bool hasTie,
-        Span<ulong> scratchComp, Span<int> scratchIdx, Span<float> scratchKey, Span<float> scratchAlpha, Span<uint> scratchTie)
-    {
-        fixed (int* pIdx = idx, pSi = scratchIdx)
-        fixed (float* pKey = key, pAl = alpha, pSk = scratchKey, pSa = scratchAlpha)
-        fixed (ulong* pSc = scratchComp)
-        fixed (uint* pTie = tie, pSt = scratchTie)
-        {
-            cxrs_p19_batches_sort_blended_bulk(
-                pIdx, pKey, pAl, hasTie ? pTie : null, (nuint)idx.Length,
-                pSc, pSi, pSk, pSa, hasTie ? pSt : null);
-        }
-    }
-
-    internal static void P19BatchesSortU64Keys(Span<ulong> data, Span<ulong> work)
-    {
-        fixed (ulong* pData = data, pWork = work)
-            cxrs_p19_batches_sort_u64_keys(pData, work.Length >= data.Length ? pWork : null, (nuint)data.Length);
     }
 
     internal static void P19BatchesOrderWatchRadix(void* src, void* dst, Span<ulong> work, int count)

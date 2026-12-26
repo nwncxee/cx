@@ -75,6 +75,7 @@ pub mod scene;
 pub mod scene_sim;
 pub mod seam;
 pub mod seats;
+pub mod route;
 pub mod seam_assets;
 pub mod program;
 pub mod program_abi;

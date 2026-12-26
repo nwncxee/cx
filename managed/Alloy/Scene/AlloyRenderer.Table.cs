@@ -63,7 +63,7 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly byte[] _oCls = StageTable.Pinned<byte>(MaxOwned);
     /// <summary>A cutout part whose material asks for alpha-to-coverage. Routed to the tail of the
     /// cutout run so <see cref="CoverageLayer"/> can take it as one batch range.</summary>
-    private static readonly bool[] _oA2c = new bool[MaxOwned];
+    private static readonly bool[] _oA2c = StageTable.Pinned<bool>(MaxOwned);
     /// <summary>The bucket this part was captured in, for the one-owner audit alone: an UNMATCHED part is
     /// one we drew that the engine's iterator never walked, and "which bucket did it come from" is the only
     /// question that separates a suppression gap from geometry the engine simply culled this frame.</summary>
@@ -101,8 +101,6 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Every live slot in the draw order (<see cref="OrderTable"/>), and how many there are. The draw walks this, never the slot count.</summary>
     private static readonly Lent<int> _order = OrderTable.Order;
     private static int _orderCount => OrderTable.Now.Count;
-    /// <summary>Scratch of the route's: dissolving parts, and decals.</summary>
-    private static readonly int[] _orderTmp = new int[MaxOwned];
     /// <summary>Every live skinned slot, rebuilt with <see cref="_order"/> -- skin-ness is
     /// enrollment-static, so <c>PoseSkinned</c> walks this instead of the whole table.</summary>
     private static readonly Lent<int> _skinOrder = OrderTable.Skinned;
@@ -343,7 +341,7 @@ public sealed unsafe partial class AlloyRenderer
         _swapN = 0; _swapOverflow = false;
     }
 
-    /// <summary>Raise the next visible-set rebuild to a FULL walk. <c>RouteWanted</c> re-resolves a slot
+    /// <summary>Raise the next visible-set rebuild to a FULL walk. the route re-resolves a slot
     /// marked <see cref="RouteGate.TexStale"/> only once the visible set VISITS it, and the index-driven set
     /// holds just the gob slots and the grid's frustum hits -- so an off-frustum static slot would keep a
     /// zeroed handle block the caster bake then samples as fully opaque. Only a hit needs that walk.</summary>
@@ -482,13 +480,10 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>...and each entry's class + alpha multiplier for this pass, since neither is
     /// <c>_oCls[i]</c> alone once the fade overlay applies.</summary>
     private static readonly byte[] _passCls = StageTable.Pinned<byte>(MaxOwned);
-    private static readonly float[] _passAlpha = new float[MaxOwned];
+    private static readonly float[] _passAlpha = StageTable.Pinned<float>(MaxOwned);
     /// <summary>...and, for the opaque classes only, whether the keyhole dissolves the entry this
-    /// frame -- chased at route so the class run can be partitioned on it (see <see cref="RouteParts"/>).</summary>
+    /// frame -- chased at route so the class run can be partitioned on it (see <see cref="Route"/>).</summary>
     private static readonly bool[] _passDis = StageTable.Pinned<bool>(MaxOwned);
-    /// <summary>The route's alpha-to-coverage cutouts and their dissolve bit, held until the cutout run is out.</summary>
-    private static readonly int[] _a2cTmp = new int[MaxOwned];
-    private static readonly bool[] _a2cDis = new bool[MaxOwned];
     /// <summary>The draw-arg cache -- index count, byte offset and base vertex as read off the arena the
     /// last time this slot staged. Valid while stamped with the live epoch AND the stamp survives
     /// <c>UnstampRecord</c>, which fires on every re-tenant and drifted keep -- the only edges that
@@ -496,13 +491,6 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly int[] _cIdx = StageTable.Pinned<int>(MaxOwned);
     private static readonly nint[] _cOff = StageTable.Pinned<nint>(MaxOwned);
     private static readonly int[] _cBase = StageTable.Pinned<int>(MaxOwned);
-    /// <summary>Blended candidates of this pass and their squared distance from the eye, before the sort.</summary>
-    private static readonly int[] _blend = new int[MaxOwned];
-    private static readonly float[] _blendKey = new float[MaxOwned];
-    private static readonly float[] _blendAlpha = new float[MaxOwned];
-    /// <summary>Equal-distance tie-breaker per blended candidate: <c>(TransparencyHint, part)</c> ascending, so
-    /// layered child meshes (e.g. face + stacked hair cards) keep model order even across free-list slot reuse.</summary>
-    private static readonly uint[] _blendTie = new uint[MaxOwned];
     internal static readonly int[] _gStart = new int[MaxOwned];
     internal static readonly int[] _gLen = new int[MaxOwned];
     internal static readonly int[] _gVao = new int[MaxOwned];

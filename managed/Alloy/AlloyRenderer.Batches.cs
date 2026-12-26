@@ -15,239 +15,93 @@ namespace CX.Alloy;
 /// commands the issue phase submits. Hot: nothing on this path allocates.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>This pass's draw ORDER, ahead of the staging walk: a tile that started fading leaves the
-    /// opaque set for the blended one, the blended run is sorted back-to-front from THIS pass's eye, each
-    /// entry carries its alpha, and each opaque class is PARTITIONED on the keyhole dissolve bit -- camera
-    /// state the enrollment radix cannot sort. ponytail: insertion sort, O(n^2) in the small blended count.</summary>
-    private static int RouteParts(bool prepare = true)
+    /// <summary>What a pass has for the route. <paramref name="kept"/> is the cached one whose still parts are not routed again.</summary>
+    private static RouteTable.Pass RoutePass(RouteTable.Ask ask, bool stale, BatchCacheSlot? kept = null)
     {
-        int n = 0, nb = 0, na = 0;
-        bool free = OitPass.OrderFree;
-        if (prepare) PrepareVisible();
-        bool skipCapturedFall = !_capturing && FluidWater.Active && FluidWater.HasCapturedWaterfalls;
-        for (int c = (int)AlloyClass.Opaque; c <= (int)AlloyClass.Cutout; c++)
+        FluidWaterState water = FluidWater.State;
+        Unseen.Look dress = Unseen.Dress;
+        void Is(bool so, RouteTable.Ask what) { if (so) ask |= what; }
+        Is(_passFrustumOk, RouteTable.Ask.Perspective);
+        Is(_fullPoll, RouteTable.Ask.Poll);
+        Is(_visList, RouteTable.Ask.Listed);
+        Is(stale, RouteTable.Ask.Stale);
+        Is(OitPass.OrderFree, RouteTable.Ask.Free);
+        Is(OitPass.Dedupes, RouteTable.Ask.Dedupes);
+        Is(UnlitSamplesByHandle, RouteTable.Ask.ByHandle);
+        Is(CullPass.Mode != CullPass.ModeOff && !_capturing, RouteTable.Ask.GpuCull);
+        Is(FluidWater.HasAnyWet, RouteTable.Ask.AnyWet);
+        Is(FluidWater.HasAnyBob, RouteTable.Ask.AnyBobs);
+        Is(dress.Glow, RouteTable.Ask.UnseenGlows);
+        Is(_batchCache.TrackMain, RouteTable.Ask.Tracked);
+        var pass = new RouteTable.Pass
         {
-            int nd = 0;   // _orderTmp is scratch
-            ReadOnlySpan<int> list = RouteRange(c, out int from, out int to);
-            for (int k = from; k < to; k++)
+            Slot = StageTable.Place(_pass), Cls = StageTable.Place(_passCls), Alpha = StageTable.Place(_passAlpha), Dissolves = StageTable.Place(_passDis),
+            Columns = PlacedColumns(), Held = StageTable.Place(_oTri), Lit = StageTable.Place(_oLit), Bone = StageTable.Place(_oBone),
+            Coverage = StageTable.Place(_oA2c), Sphere = StageTable.Place(_dSph), Record = StageTable.Place(_dData),
+            Wet = StageTable.Place(water.WetUpperByObj), Bobs = StageTable.Place(water.BuoyKindByObj),
+            Traits = ContentPrograms.PairTraits(out int features), Features = features,
+            Cooling = new()
             {
-                if (!RouteLive(list[k], k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
-                if (skipCapturedFall && FluidWater.IsCapturedWaterfallSlot(i)) continue;
-                bool samp = (k & (ChaseEvery - 1)) == 0;
-                long tFade = samp ? FrameZones.Now : 0;
-                if (!EvalSolidRoute(i, part, objIdx, free, ref nb, out bool dis, out float _, out float _))
-                {
-                    if (samp) FrameZones.AddSampled(FrameZones.Zone.Fade, tFade, ChaseEvery);
-                    continue;
-                }
-                if (samp) FrameZones.AddSampled(FrameZones.Zone.Fade, tFade, ChaseEvery);
-                if (_oA2c[i] && c == (int)AlloyClass.Cutout) { _a2cTmp[na] = i; _a2cDis[na] = dis; na++; continue; }
-                if (dis) { _orderTmp[nd++] = i; continue; }
-                _pass[n] = i; _passCls[n] = _oCls[i]; _passAlpha[n] = 1f; _passDis[n] = false; n++;
-            }
-            for (int d = 0; d < nd; d++)
-            { int i = _orderTmp[d]; _pass[n] = i; _passCls[n] = _oCls[i]; _passAlpha[n] = 1f; _passDis[n] = true; n++; }
+                Enroll = StageTable.Place(_batchCache.SkipStaticEnroll), Strikes = StageTable.Place(_batchCache.SkipStaticStrikes),
+                Until = StageTable.Place(_batchCache.SkipStaticUntil),
+            },
+            PartClock = _batchCache.LastPart, ObjectClock = _batchCache.LastOwner, Scene = _dbPassScene.Value,
+            Frame = _frameSeq, Epoch = _recEpoch, Enroll = _enrollGen, DanglyFrame = _dpSeq, UnseenOpacity = dress.Opacity, Eye = _eyePos,
+        };
+        _passPlanes.CopyTo(pass.Planes);
+        if (kept != null)
+        {
+            Is(kept.FullAreaStatic, RouteTable.Ask.Area);
+            Is(kept.FullAreaStatic && kept.UseDynFastRoute, RouteTable.Ask.Named);
+            Is(kept.HasStaticBlend, RouteTable.Ask.KeptBlended);
+            Is(kept.HasStaticBlend && kept.UseBlendFastRoute, RouteTable.Ask.NamedBlended);
+            pass.Kept = StageTable.Place(kept.StaticMask); pass.KeptCount = kept.StaticOcCount;
+            pass.Waiting = StageTable.Place(kept.UncachedStaticOc); pass.WaitingCount = kept.UncachedStaticOcCount;
+            pass.WaitingBlended = StageTable.Place(kept.UncachedStaticBlend); pass.WaitingBlendedCount = kept.UncachedStaticBlendCount;
         }
-        // CX-189: the alpha-to-coverage cutouts close the cutout run, after its keyhole tail
-        for (int a = 0; a < na; a++)
-        { int i = _a2cTmp[a]; _pass[n] = i; _passCls[n] = (byte)AlloyClass.Cutout; _passAlpha[n] = 1f; _passDis[n] = _a2cDis[a]; n++; }
-        AuditVisible(n);
-        return RouteBlendedAndTail(n, nb, free);
+        pass.Flags = ask;
+        return pass;
     }
 
-    /// <summary>Evaluates fade, unseen alpha, part alpha, and dissolve state for an opaque/cutout slot,
-    /// routing partial-alpha parts into the blended queue. Returns false if culled or moved to blended.</summary>
-    private static bool EvalSolidRoute(int i, int part, int objIdx, bool free, ref int nb,
-                                       out bool dis, out float fade, out float objAlpha)
+    /// <summary>This pass's draw ORDER, ahead of the staging walk: which seats it draws, a fading tile among the blended for as long as it
+    /// fades, those from the farthest of THIS pass's eye on, each with its alpha and, for the solid, whether the keyhole cuts it.</summary>
+    private static void Route(RouteTable.Ask ask, bool stale, BatchCacheSlot? kept, out RouteTable.Routed did)
     {
-        // The fade overlay, and the part's own animated alpha with it: while its tile fades, an opaque
-        // or cutout part IS a bucket-8 part -- the engine folds the tile's factor into the part's own
-        // alpha for the length of the draw (RenderDrawBucket @0x46d060, bucket 8 only) and draws it
-        // blended. So does this pass. Reading the part alpha live here (rather than trusting the class
-        // from the last enrollment) is also what keeps a part whose alpha animated below 1 from standing
-        // solid for up to an EnrollEvery cadence.
-        // #328: the tile term is kept apart -- it is the one alpha term the shadow side refuses on (a
-        // part fading by its OWN alpha still casts), and this is the frame's one chase of it.
-        fade = SceneDb.PartFade[part];
-        // #546: an unexplored tile (fog-of-war ramp at 0) is not drawn at all, as vanilla skips a
-        // tile whose fade reached 0 (ProcessTriMeshParts @0x480d40 draws only a positive fade).
-        if (fade <= 0f)
+        RouteTable.Pass pass = RoutePass(ask, stale, kept);
+        ulong[] falls = !_capturing && FluidWater.Active && FluidWater.HasCapturedWaterfalls ? FluidWater.State.CapturedWaterfallMask : [];
+        long t0 = FrameZones.Now;
+        fixed (ulong* at = falls)
         {
-            Counters._skipFogTile++;
-            _oFading[i] = true;
-            objAlpha = 0f; dis = false;
-            return false;
+            pass.Falls = at; pass.FallWords = falls.Length;
+            RouteTable.Route(AreaGrid.Grid, in pass, out did);
         }
-        _oFading[i] = fade < 1f;
-        // The object's own fade (CNWCObject::FadeObject through SetColorShifting): a creature or
-        // placeable the server adds or drops in perception range fades over 2 s, as vanilla's does
-        objAlpha = Unseen.Alpha(objIdx, SceneDb.ObjTint[objIdx].W, _oLit[i]);
-        if (objAlpha <= 0f) { dis = false; return false; }
-        float alpha = SceneDb.PartAlpha[part] * fade * objAlpha;
-        dis = alpha >= 1f && DissolvesPart(i, part, ref _stageCounters[0]);
-        if (alpha < 1f)
-        {
-            Counters._ownFade++;
-            _blend[nb] = i; _blendAlpha[nb] = alpha;
-            _blendKey[nb] = (!free || _oDecal[i] != 0 || SlotSitsOitOut(i)) ? BlendKeyFor(i, part, objIdx) : -1f;
-            _blendTie[nb] = BlendTieFor(part);
-            nb++;
-            return false;
-        }
+        FrameZones.Add(FrameZones.Zone.Route, t0);
+        _routeIn += did.InView; _routeOut += did.Out; _routeStale += did.Stale;
+        Counters._skipForeignScene += did.Foreign; Counters._skipLod += did.Level; Counters._skipFogTile += did.Unexplored; Counters._ownFade += did.Fading;
+        ref StageCounters c = ref _stageCounters[0];
+        c.DisAsked += did.Keyhole; c.DisNoFeat += did.Whole; c.DisNoLit += did.Unlit;
+        for (int k = 0; k < did.UncastCount; k++) SetCastOk(did.Uncast[k], false);
+        for (int k = 0; k < did.AskedCount; k++) ContentPrograms.AskReady(did.Asked[k]);
+        if (did.Built) FrameZones.Count(FrameZones.Ev.VisRebuild);
+        if (did.Audit.Missed > 0 && _visLogged < VisLogCap) LogVisMiss(in did.Audit);
+    }
+
+    /// <summary>A texture retired under a slot and no pass has looked since: said once, to the next set that is brought up to date.</summary>
+    private static bool TakeTexStale()
+    {
+        if (!_texStalePending) return false;
+        _texStalePending = false;
         return true;
     }
 
-    private static ReadOnlySpan<int> OrderRange(int c, out int from, out int to)
-    {
-        from = _clsStart[c]; to = _clsEnd[c]; return _order.AsSpan();
-    }
-
-    /// <summary>Routes Blended (sorted back-to-front / state-ranked under OIT), Water, and Additive classes
-    /// starting at <paramref name="n"/> in <c>_pass</c>.</summary>
-    private static int RouteBlendedAndTail(int n, int nb, bool free, bool useOrderTail = false)
-        => RouteBlendedAndTail(n, nb, free, out _, useOrderTail);
-
-    private static int RouteBlendedAndTail(int n, int nb, bool free, out int dynDecalEnd,
-                                           bool useOrderTail = false, bool skipBlendedScan = false,
-                                           ulong[]? skipBlendMask = null)
-    {
-        if (!skipBlendedScan)
-        {
-            bool skipCapturedFall = !_capturing && FluidWater.Active && FluidWater.HasCapturedWaterfalls;
-            int from, to;
-            ReadOnlySpan<int> list = useOrderTail ? OrderRange((int)AlloyClass.Blended, out from, out to)
-                                      : RouteRange((int)AlloyClass.Blended, out from, out to);
-            for (int k = from; k < to; k++)
-            {
-                int slot = list[k];
-                if (skipBlendMask != null && (skipBlendMask[slot >> 6] & (1UL << (slot & 63))) != 0) continue;
-                if (skipCapturedFall && FluidWater.IsCapturedWaterfallSlot(slot)) continue;
-                if (!RouteLive(slot, k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
-                float alpha = LiveAlphaFor(i, part, objIdx);
-                if (alpha <= 0f && _oTile[i] != IntPtr.Zero) continue;   // #546
-                _blend[nb] = i;
-                _blendAlpha[nb] = alpha;
-                _blendKey[nb] = (!free || _oDecal[i] != 0 || SlotSitsOitOut(i)) ? BlendKeyFor(i, part, objIdx) : -1f;
-                _blendTie[nb] = BlendTieFor(part);
-                nb++;
-            }
-        }
-        dynDecalEnd = n;
-        if (nb == 1)
-        {
-            int i = _blend[0];
-            _pass[n] = i; _passCls[n] = (byte)AlloyClass.Blended; _passAlpha[n] = _blendAlpha[0];
-            _passDis[n] = Dissolves(i, _oTri[i], ref _stageCounters[0]); n++;
-            if (_oDecal[i] != 0) dynDecalEnd = n;
-        }
-        else if (nb > 1)
-        {
-            if (!free)
-            {
-                SortBlended(_blend, _blendKey, _blendAlpha, nb, _blendTie);
-            }
-            else
-            {
-                // Under order-free OIT, only ground decals and OIT sit-outs need back-to-front sorting;
-                // OIT-eligible entries skip BlendKey/SortBlended and order by state rank below.
-                int ns = 0, no = 0;
-                for (int a = 0; a < nb; a++)
-                {
-                    if (!float.IsNegative(_blendKey[a]))
-                    {
-                        _blend[ns] = _blend[a]; _blendKey[ns] = _blendKey[a]; _blendAlpha[ns] = _blendAlpha[a]; _blendTie[ns] = _blendTie[a];
-                        ns++;
-                    }
-                    else
-                    {
-                        _orderTmp[no] = _blend[a]; _passAlpha[n + no] = _blendAlpha[a];
-                        no++;
-                    }
-                }
-                if (ns > 1) SortBlended(_blend, _blendKey, _blendAlpha, ns, _blendTie);
-                for (int a = 0; a < no; a++)
-                {
-                    _blend[ns + a] = _orderTmp[a];
-                    _blendAlpha[ns + a] = _passAlpha[n + a];
-                }
-            }
-            // CX-273: the ground decals open the run, back to front among themselves, so the layer's writer draws one
-            // contiguous range. CX-190: under OIT the rest is ordered by state, so it batches like the opaque range.
-            for (int a = 0; a < nb; a++)
-            {
-                int i = _blend[a];
-                bool dis = Dissolves(i, _oTri[i], ref _stageCounters[0]);
-                _sortComp[a] = BlendComp(BlendRank(i, dis, free), a, dis);
-            }
-            RustHost.P19BatchesSortU64Keys(_sortComp.AsSpan(0, nb), _sortCompWork);
-            for (int a = 0; a < nb; a++)
-            {
-                int from = CompPos(_sortComp[a]);
-                int slot = _blend[from];
-                _pass[n] = slot; _passCls[n] = (byte)AlloyClass.Blended; _passAlpha[n] = _blendAlpha[from];
-                _passDis[n] = CompDis(_sortComp[a]); n++;
-                if (_oDecal[slot] != 0) dynDecalEnd = n;
-            }
-        }
-        // #129: water, unsorted. ponytail: a per-part back-to-front sort is skipped because water planes are
-        // per-tile, coplanar and depth-writing -- they cannot overlap each other in a way a sort would fix.
-        // Add one if a map ever stacks a waterfall sheet in front of a pool.
-        {
-        int from, to;
-        ReadOnlySpan<int> list = useOrderTail ? OrderRange((int)AlloyClass.Water, out from, out to)
-                                  : RouteRange((int)AlloyClass.Water, out from, out to);
-        for (int k = from; k < to; k++)
-        {
-            if (!RouteLive(list[k], k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
-            float alpha = LiveAlphaFor(i, part, objIdx);
-            if (alpha <= 0f && _oTile[i] != IntPtr.Zero) continue;   // #546
-            _pass[n] = i; _passCls[n] = (byte)AlloyClass.Water;
-            _passAlpha[n] = alpha;
-            n++;
-        }
-        }
-        {
-        int from, to;
-        ReadOnlySpan<int> list = useOrderTail ? OrderRange((int)AlloyClass.Additive, out from, out to)
-                                  : RouteRange((int)AlloyClass.Additive, out from, out to);
-        for (int k = from; k < to; k++)
-        {
-            if (!RouteLive(list[k], k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
-            // Additive fades too: the engine routes an additive part on a fading tile into bucket 8 like any
-            // other, and IterSight suppresses it there, so a glow left at full brightness through a fade
-            // would be ours to explain.
-            float alpha = LiveAlphaFor(i, part, objIdx);
-            if (alpha <= 0f && _oTile[i] != IntPtr.Zero) continue;   // #546
-            _pass[n] = i; _passCls[n] = (byte)AlloyClass.Additive;
-            _passAlpha[n] = alpha;
-            n++;
-        }
-        }
-        return n;
-    }
 
     private const int StaticOcBuckets = 5;
     private const int StaticBlendBucket = 5;
     private const int StaticCacheBuckets = 6;
-    private const int MaxFastUncachedStatic = 2048;
+    private const int MaxFastUncachedStatic = RouteTable.Waits;
     private const int MaxKeyholePermanentDemotes = 1024;
-    private const int MaxGpuCullDynCount = 2048;
     private const int StaticDenyCooldown1 = 120;
     private const int StaticDenyPermanent = int.MaxValue;
-
-    private static bool IsStaticCacheCandidate(int i, int objIdx, float fade, float objAlpha)
-        => _oDbPart[i] >= 0
-        && (SceneDb.ObjFlags[objIdx] & ObjFlag.Static) != 0
-        && (SceneDb.ObjFlags[objIdx] & (ObjFlag.Sky | ObjFlag.Creature)) == 0
-        && _oBone[i] < 0
-        && fade == 1f
-        && objAlpha >= 1f
-        && !DanglyPrevNow(i)
-        && !SlotMoverNow(i, false, false)
-        && !CoolingStatic(i, objIdx)
-        && (!FluidWater.HasAnyWet || !FluidWater.IsObjectWet(WetRootObj(objIdx)))
-        && (!FluidWater.HasAnyBob || !FluidWater.IsObjectBobbing(WetRootObj(objIdx)))
-        && ((int)_dData[i].Ext.Ext2.Y >> 4) == 0;
 
     /// <summary>Escalate a volatile static slot's cache-exclusion backoff (<c>120 -> area-permanent</c>)
     /// so chronically dirty static parts stay on the dynamic route instead of repeatedly nuking the static cache.</summary>
@@ -270,574 +124,6 @@ public sealed unsafe partial class AlloyRenderer
         _batchCache.SkipStaticUntil[slot] = StaticDenyPermanent;
     }
 
-    // When the deny period expires during a recapture, don't admit a still
-    // changing part only to invalidate the whole area on its next edit.
-    private static bool CoolingStatic(int slot, int owner)
-    {
-        int eg = _gate[slot].EnrollGen;
-        int curEnroll = _batchCache.SkipStaticEnroll[slot];
-        int curUntil = _batchCache.SkipStaticUntil[slot];
-        if (curEnroll == eg)
-        {
-            if (curUntil == 0) return false;
-            if (curUntil == StaticDenyPermanent || curUntil > _frameSeq) return true;
-        }
-        bool needsExpiryCheck = curEnroll == eg && curUntil != 0 && curUntil != StaticDenyPermanent && curUntil <= _frameSeq;
-        bool changed = needsExpiryCheck && _batchCache.TrackMain
-            && (SceneDb.Parts.MarkAt(_oDbPart[slot]) > _batchCache.LastPart
-                || SceneDb.Objects.MarkAt(owner) > _batchCache.LastOwner);
-        RustCoolingOut r = RustHost.P19BatchesCoolingStaticStep(
-            curEnroll, curUntil, _batchCache.SkipStaticStrikes[slot], eg, _frameSeq, changed);
-        _batchCache.SkipStaticEnroll[slot] = r.Enroll;
-        _batchCache.SkipStaticUntil[slot] = r.Until;
-        _batchCache.SkipStaticStrikes[slot] = r.Strikes;
-        return r.Cooling != 0;
-    }
-
-    private static void NoteUncachedStatic(int slot, ref int count)
-    {
-        if (count <= MaxFastUncachedStatic)
-        {
-            if (count < MaxFastUncachedStatic)
-            {
-                if (count >= _batchCache.UncachedStaticScratch.Length)
-                    Array.Resize(ref _batchCache.UncachedStaticScratch,
-                                 Math.Min(MaxFastUncachedStatic, Math.Max(256, _batchCache.UncachedStaticScratch.Length * 2)));
-                _batchCache.UncachedStaticScratch[count] = slot;
-            }
-            count++;
-        }
-    }
-
-    private static void NoteUncachedStaticBlend(int slot, ref int count)
-    {
-        if (count <= MaxFastUncachedStatic)
-        {
-            if (count < MaxFastUncachedStatic)
-            {
-                if (count >= _batchCache.UncachedStaticBlendScratch.Length)
-                    Array.Resize(ref _batchCache.UncachedStaticBlendScratch,
-                                 Math.Min(MaxFastUncachedStatic, Math.Max(256, _batchCache.UncachedStaticBlendScratch.Length * 2)));
-                _batchCache.UncachedStaticBlendScratch[count] = slot;
-            }
-            count++;
-        }
-    }
-
-    /// <summary>Routes Opaque..Cutout slots into 5 sub-buckets (0: Opaque !dis, 1: Opaque dis,
-    /// 2: Cutout !dis !a2c, 3: Cutout dis !a2c, 4: Cutout a2c) and, under <see cref="OitPass.OrderFree"/>,
-    /// static OIT-eligible Blended slots (including permanent <c>PartAlpha &lt; 1f</c> static parts) into bucket 5,
-    /// separating static-settled candidates from dynamic/unstable slots so static buckets can be snapshotted and reused.
-    /// When <paramref name="fullAreaStatic"/> is true (GPU culling active), static candidates are walked across the
-    /// entire area order rather than the CPU frustum so the cached static buckets stay camera-decoupled while panning.</summary>
-    private static int RoutePartsForStaticCache(Span<int> staticFrom, Span<int> staticTo,
-                                                Span<int> dynFrom, Span<int> dynTo,
-                                                out int uncachedStaticCount,
-                                                out int uncachedStaticBlendCount,
-                                                out int dynDecalEnd,
-                                                out long staticBlendOwnFade,
-                                                bool fullAreaStatic = false,
-                                                bool gpuCull = false)
-    {
-        int nb = 0;
-        uncachedStaticCount = 0;
-        uncachedStaticBlendCount = 0;
-        staticBlendOwnFade = 0;
-        bool free = OitPass.OrderFree;
-        bool skipDynFrustum = gpuCull && fullAreaStatic && _dynN <= MaxGpuCullDynCount;
-        bool skipCapturedFall = !_capturing && FluidWater.Active && FluidWater.HasCapturedWaterfalls;
-        Span<int> sc = stackalloc int[StaticCacheBuckets];
-        Span<int> dc = stackalloc int[StaticOcBuckets];
-        for (int c = (int)AlloyClass.Opaque; c <= (int)AlloyClass.Cutout; c++)
-        {
-            if (fullAreaStatic)
-            {
-                int from = _clsStart[c], to = _clsEnd[c];
-                for (int k = from; k < to; k++)
-                {
-                    int i = _order[k];
-                    if (_oTri[i] == IntPtr.Zero) continue;
-                    if (skipCapturedFall && FluidWater.IsCapturedWaterfallSlot(i)) continue;
-                    int part = _oDbPart[i];
-                    if (part < 0) continue;
-                    DbId obj = SceneDb.PartObj[part];
-                    int objIdx = obj.Index;
-                    bool validObj = SceneDb.Objects.Valid(obj);
-                    bool nonMover = validObj && (SceneDb.ObjFlags[objIdx] & ObjFlag.Static) != 0;
-                    if (!validObj || SceneDb.ObjScene[objIdx].Value != _dbPassScene.Value)
-                    {
-                        if (nonMover) NoteUncachedStatic(i, ref uncachedStaticCount);
-                        Counters._skipForeignScene++; SetCastOk(i, false); continue;
-                    }
-                    if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[objIdx]))
-                    {
-                        if (nonMover) NoteUncachedStatic(i, ref uncachedStaticCount);
-                        Counters._skipLod++; SetCastOk(i, false); continue;
-                    }
-                    bool isStaticObj = nonMover && (SceneDb.ObjFlags[objIdx] & ObjFlag.Sky) == 0;
-                    if (!isStaticObj)
-                    {
-                        if (nonMover) NoteUncachedStatic(i, ref uncachedStaticCount);
-                        if (!skipDynFrustum && !RouteWanted(i)) continue;
-                        if (!EvalSolidRoute(i, part, objIdx, free, ref nb, out bool dynDis, out _, out _)) continue;
-                        bool dynA2c = c == (int)AlloyClass.Cutout && _oA2c[i];
-                        int db = c == (int)AlloyClass.Opaque ? (dynDis ? 1 : 0) : dynA2c ? 4 : (dynDis ? 3 : 2);
-                        int didx = dc[db]++;
-                        _batchCache.DynRanks[db][didx] = i;
-                        if (dynA2c) _batchCache.DynA2cDis[didx] = dynDis;
-                        continue;
-                    }
-                    float fade = SceneDb.PartFade[part];
-                    if (fade <= 0f) { NoteUncachedStatic(i, ref uncachedStaticCount); Counters._skipFogTile++; _oFading[i] = true; continue; }
-                    _oFading[i] = fade < 1f;
-                    float objAlpha = Unseen.Alpha(objIdx, SceneDb.ObjTint[objIdx].W, _oLit[i]);
-                    if (objAlpha <= 0f) { NoteUncachedStatic(i, ref uncachedStaticCount); continue; }
-                    float partAlpha = SceneDb.PartAlpha[part];
-                    float alpha = partAlpha * fade * objAlpha;
-                    if (alpha < 1f)
-                    {
-                        if (free && _oDecal[i] == 0 && !SlotSitsOitOut(i) && partAlpha > 0f
-                            && IsStaticCacheCandidate(i, objIdx, fade, objAlpha))
-                        {
-                            bool bDis = DissolvesPart(i, part, ref _stageCounters[0]);
-                            if (!bDis || uncachedStaticCount >= MaxKeyholePermanentDemotes)
-                            {
-                                Counters._ownFade++;
-                                staticBlendOwnFade++;
-                                int bIdx = sc[StaticBlendBucket]++;
-                                _batchCache.StaticRanks[StaticBlendBucket][bIdx] = i;
-                                _batchCache.StaticBlendAlpha[bIdx] = alpha;
-                                _batchCache.StaticBlendDis[bIdx] = bDis;
-                                continue;
-                            }
-                        }
-                        NoteUncachedStatic(i, ref uncachedStaticCount);
-                        if (!RouteWanted(i)) continue;
-                        Counters._ownFade++;
-                        _blend[nb] = i; _blendAlpha[nb] = alpha;
-                        _blendKey[nb] = (!free || _oDecal[i] != 0 || SlotSitsOitOut(i)) ? BlendKeyFor(i, part, objIdx) : -1f;
-                        _blendTie[nb] = BlendTieFor(part);
-                        nb++;
-                        continue;
-                    }
-                    bool dis = DissolvesPart(i, part, ref _stageCounters[0]);
-                    bool a2c = c == (int)AlloyClass.Cutout && _oA2c[i];
-                    int b = c == (int)AlloyClass.Opaque ? (dis ? 1 : 0) : a2c ? 4 : (dis ? 3 : 2);
-                    if (IsStaticCacheCandidate(i, objIdx, fade, objAlpha)
-                        && (!dis || uncachedStaticCount >= MaxKeyholePermanentDemotes))
-                    {
-                        int idx = sc[b]++;
-                        _batchCache.StaticRanks[b][idx] = i;
-                        if (a2c) _batchCache.StaticA2cDis[idx] = dis;
-                    }
-                    else
-                    {
-                        NoteUncachedStatic(i, ref uncachedStaticCount);
-                        if ((skipDynFrustum && (_dynN + uncachedStaticCount) <= MaxGpuCullDynCount) || RouteWanted(i))
-                        {
-                            int idx = dc[b]++;
-                            _batchCache.DynRanks[b][idx] = i;
-                            if (a2c) _batchCache.DynA2cDis[idx] = dis;
-                        }
-                    }
-                }
-                continue;
-            }
-            ReadOnlySpan<int> list = RouteRange(c, out int rfrom, out int rto);
-            for (int k = rfrom; k < rto; k++)
-            {
-                if (!RouteLive(list[k], k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
-                if (skipCapturedFall && FluidWater.IsCapturedWaterfallSlot(i)) continue;
-                bool samp = (k & (ChaseEvery - 1)) == 0;
-                long tFade = samp ? FrameZones.Now : 0;
-                if (!EvalSolidRoute(i, part, objIdx, free, ref nb, out bool dis, out float fade, out float objAlpha))
-                {
-                    if (samp) FrameZones.AddSampled(FrameZones.Zone.Fade, tFade, ChaseEvery);
-                    continue;
-                }
-                if (samp) FrameZones.AddSampled(FrameZones.Zone.Fade, tFade, ChaseEvery);
-                bool a2c = c == (int)AlloyClass.Cutout && _oA2c[i];
-                int b = c == (int)AlloyClass.Opaque ? (dis ? 1 : 0) : a2c ? 4 : (dis ? 3 : 2);
-                if (IsStaticCacheCandidate(i, objIdx, fade, objAlpha))
-                {
-                    int idx = sc[b]++;
-                    _batchCache.StaticRanks[b][idx] = i;
-                    if (a2c) _batchCache.StaticA2cDis[idx] = dis;
-                }
-                else
-                {
-                    int idx = dc[b]++;
-                    _batchCache.DynRanks[b][idx] = i;
-                    if (a2c) _batchCache.DynA2cDis[idx] = dis;
-                }
-            }
-        }
-        if (free)
-        {
-            if (fullAreaStatic)
-            {
-                int from = _clsStart[(int)AlloyClass.Blended], to = _clsEnd[(int)AlloyClass.Blended];
-                for (int k = from; k < to; k++)
-                {
-                    int i = _order[k];
-                    if (_oTri[i] == IntPtr.Zero) continue;
-                    if (skipCapturedFall && FluidWater.IsCapturedWaterfallSlot(i)) continue;
-                    int part = _oDbPart[i];
-                    if (part < 0) continue;
-                    DbId obj = SceneDb.PartObj[part];
-                    int objIdx = obj.Index;
-                    bool validObj = SceneDb.Objects.Valid(obj);
-                    bool nonMover = validObj && (SceneDb.ObjFlags[objIdx] & ObjFlag.Static) != 0;
-                    if (!validObj || SceneDb.ObjScene[objIdx].Value != _dbPassScene.Value)
-                    {
-                        if (nonMover) NoteUncachedStaticBlend(i, ref uncachedStaticBlendCount);
-                        Counters._skipForeignScene++; SetCastOk(i, false); continue;
-                    }
-                    if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[objIdx]))
-                    {
-                        if (nonMover) NoteUncachedStaticBlend(i, ref uncachedStaticBlendCount);
-                        Counters._skipLod++; SetCastOk(i, false); continue;
-                    }
-                    bool isStaticObj = nonMover && (SceneDb.ObjFlags[objIdx] & ObjFlag.Sky) == 0;
-                    if (!isStaticObj)
-                    {
-                        if (nonMover) NoteUncachedStaticBlend(i, ref uncachedStaticBlendCount);
-                        if (!RouteWanted(i)) continue;
-                        float alpha = LiveAlphaFor(i, part, objIdx);
-                        if (alpha <= 0f && _oTile[i] != IntPtr.Zero) continue;
-                        _blend[nb] = i; _blendAlpha[nb] = alpha;
-                        _blendKey[nb] = (_oDecal[i] != 0 || SlotSitsOitOut(i)) ? BlendKeyFor(i, part, objIdx) : -1f;
-                        _blendTie[nb] = BlendTieFor(part);
-                        nb++;
-                        continue;
-                    }
-                    float fade = SceneDb.PartFade[part];
-                    float objAlpha = Unseen.Alpha(objIdx, SceneDb.ObjTint[objIdx].W, _oLit[i]);
-                    float partAlpha = SceneDb.PartAlpha[part];
-                    float bAlpha = partAlpha * fade * objAlpha;
-                    if (bAlpha <= 0f && _oTile[i] != IntPtr.Zero)
-                    {
-                        NoteUncachedStaticBlend(i, ref uncachedStaticBlendCount);
-                        continue;
-                    }
-                    if (_oDecal[i] == 0 && !SlotSitsOitOut(i) && partAlpha > 0f
-                        && IsStaticCacheCandidate(i, objIdx, fade, objAlpha))
-                    {
-                        bool bDis = DissolvesPart(i, part, ref _stageCounters[0]);
-                        if (!bDis || uncachedStaticBlendCount >= MaxKeyholePermanentDemotes)
-                        {
-                            int bIdx = sc[StaticBlendBucket]++;
-                            _batchCache.StaticRanks[StaticBlendBucket][bIdx] = i;
-                            _batchCache.StaticBlendAlpha[bIdx] = bAlpha;
-                            _batchCache.StaticBlendDis[bIdx] = bDis;
-                            continue;
-                        }
-                    }
-                    NoteUncachedStaticBlend(i, ref uncachedStaticBlendCount);
-                    if (!RouteWanted(i)) continue;
-                    _blend[nb] = i; _blendAlpha[nb] = bAlpha;
-                    _blendKey[nb] = (_oDecal[i] != 0 || SlotSitsOitOut(i)) ? BlendKeyFor(i, part, objIdx) : -1f;
-                    _blendTie[nb] = BlendTieFor(part);
-                    nb++;
-                }
-            }
-            else
-            {
-                ReadOnlySpan<int> list = RouteRange((int)AlloyClass.Blended, out int bfrom, out int bto);
-                for (int k = bfrom; k < bto; k++)
-                {
-                    if (!RouteLive(list[k], k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
-                    if (skipCapturedFall && FluidWater.IsCapturedWaterfallSlot(i)) continue;
-                    float fade = SceneDb.PartFade[part];
-                    float objAlpha = Unseen.Alpha(objIdx, SceneDb.ObjTint[objIdx].W, _oLit[i]);
-                    float partAlpha = SceneDb.PartAlpha[part];
-                    float bAlpha = partAlpha * fade * objAlpha;
-                    if (bAlpha <= 0f && _oTile[i] != IntPtr.Zero) continue;
-                    if (_oDecal[i] == 0 && !SlotSitsOitOut(i) && partAlpha > 0f
-                        && IsStaticCacheCandidate(i, objIdx, fade, objAlpha))
-                    {
-                        bool bDis = DissolvesPart(i, part, ref _stageCounters[0]);
-                        int bIdx = sc[StaticBlendBucket]++;
-                        _batchCache.StaticRanks[StaticBlendBucket][bIdx] = i;
-                        _batchCache.StaticBlendAlpha[bIdx] = bAlpha;
-                        _batchCache.StaticBlendDis[bIdx] = bDis;
-                        continue;
-                    }
-                    _blend[nb] = i; _blendAlpha[nb] = bAlpha;
-                    _blendKey[nb] = (_oDecal[i] != 0 || SlotSitsOitOut(i)) ? BlendKeyFor(i, part, objIdx) : -1f;
-                    _blendTie[nb] = BlendTieFor(part);
-                    nb++;
-                }
-            }
-        }
-        int p = 0;
-        for (int b = 0; b < StaticOcBuckets; b++)
-        {
-            byte cls = b < 2 ? (byte)AlloyClass.Opaque : (byte)AlloyClass.Cutout;
-            bool fixedDis = (b & 1) != 0;
-            staticFrom[b] = p;
-            int sn = sc[b];
-            if (sn > 0)
-            {
-                Array.Copy(_batchCache.StaticRanks[b], 0, _pass, p, sn);
-                for (int j = 0; j < sn; j++)
-                {
-                    _passCls[p + j] = cls;
-                    _passAlpha[p + j] = 1f;
-                    _passDis[p + j] = b == 4 ? _batchCache.StaticA2cDis[j] : fixedDis;
-                }
-                p += sn;
-            }
-            staticTo[b] = p;
-            dynFrom[b] = p;
-            int dn = dc[b];
-            if (dn > 0)
-            {
-                Array.Copy(_batchCache.DynRanks[b], 0, _pass, p, dn);
-                for (int j = 0; j < dn; j++)
-                {
-                    _passCls[p + j] = cls;
-                    _passAlpha[p + j] = 1f;
-                    _passDis[p + j] = b == 4 ? _batchCache.DynA2cDis[j] : fixedDis;
-                }
-                p += dn;
-            }
-            dynTo[b] = p;
-        }
-        if (!fullAreaStatic) AuditVisible(p);
-        staticFrom[StaticBlendBucket] = p;
-        int sbn = sc[StaticBlendBucket];
-        if (sbn == 1)
-        {
-            _pass[p] = _batchCache.StaticRanks[StaticBlendBucket][0];
-            _passCls[p] = (byte)AlloyClass.Blended;
-            _passAlpha[p] = _batchCache.StaticBlendAlpha[0];
-            _passDis[p] = _batchCache.StaticBlendDis[0];
-            p++;
-        }
-        else if (sbn > 1)
-        {
-            int[] sbr = _batchCache.StaticRanks[StaticBlendBucket];
-            float[] sba = _batchCache.StaticBlendAlpha;
-            bool[] sbd = _batchCache.StaticBlendDis;
-            for (int j = 0; j < sbn; j++)
-                _sortComp[j] = BlendComp(BlendRank(sbr[j], sbd[j], free: true), j, sbd[j]);
-            RustHost.P19BatchesSortU64Keys(_sortComp.AsSpan(0, sbn), _sortCompWork);
-            for (int j = 0; j < sbn; j++)
-            {
-                int src = CompPos(_sortComp[j]);
-                _pass[p] = sbr[src];
-                _passCls[p] = (byte)AlloyClass.Blended;
-                _passAlpha[p] = sba[src];
-                _passDis[p] = CompDis(_sortComp[j]);
-                p++;
-            }
-        }
-        staticTo[StaticBlendBucket] = p;
-        return RouteBlendedAndTail(p, nb, free, out dynDecalEnd, useOrderTail: false, skipBlendedScan: free);
-    }
-
-    /// <summary>Still-camera / GPU-cull fast route: skips slots present in <paramref name="c"/>'s verified static
-    /// buckets, walking only movers and the tiny set of uncached static slots when <see cref="BatchCacheSlot.UseDynFastRoute"/>
-    /// holds, and routing dynamic/unstable slots into <c>_pass[0..dynRouted)</c>.</summary>
-    private static int RoutePartsFromCache(BatchCacheSlot c, Span<int> dynFrom, Span<int> dynTo,
-                                           out int dynOcCount, bool skipVis = false, bool gpuCull = false)
-        => RoutePartsFromCache(c, dynFrom, dynTo, out dynOcCount, out _, skipVis, gpuCull);
-
-    private static int RoutePartsFromCache(BatchCacheSlot c, Span<int> dynFrom, Span<int> dynTo,
-                                           out int dynOcCount, out int dynDecalEnd,
-                                           bool skipVis = false, bool gpuCull = false)
-    {
-        int nb = 0;
-        bool free = OitPass.OrderFree;
-        bool skipBlendedScan = false;
-        Span<int> dc = stackalloc int[StaticOcBuckets];
-        if (c.FullAreaStatic && c.UseDynFastRoute)
-        {
-            ReadOnlySpan<int> dyn = _dynList.AsSpan();
-            int dynN = _dynN;
-            int[] uc = c.UncachedStaticOc;
-            int ucN = c.UncachedStaticOcCount;
-            // When GPU culling is active and Dyn[0..4] is bounded, skip CPU frustum-culling of Dyn[0..4]
-            // so camera pans never shift Static[1..4] offsets or trigger 150-265 KB cull-source re-uploads.
-            bool skipDynFrustum = gpuCull && (dynN + ucN) <= MaxGpuCullDynCount;
-            int di = 0, ui = 0, seq = 0;
-            for (int cl = (int)AlloyClass.Opaque; cl <= (int)AlloyClass.Cutout; cl++)
-            {
-                int clsEnd = _clsEnd[cl];
-                if (ucN == 0)
-                {
-                    for (; di < dynN; di++)
-                    {
-                        int slot = dyn[di];
-                        if (_orderRank[slot] >= clsEnd) break;
-                        int k = seq++;
-                        if (!RouteLive(slot, k, out int i, out IntPtr _, out int part, out int objIdx, skipFrustum: skipDynFrustum)) continue;
-                        bool samp = (k & (ChaseEvery - 1)) == 0;
-                        long tFade = samp ? FrameZones.Now : 0;
-                        if (!EvalSolidRoute(i, part, objIdx, free, ref nb, out bool dis, out float _, out float _))
-                        {
-                            if (samp) FrameZones.AddSampled(FrameZones.Zone.Fade, tFade, ChaseEvery);
-                            continue;
-                        }
-                        if (samp) FrameZones.AddSampled(FrameZones.Zone.Fade, tFade, ChaseEvery);
-                        bool a2c = cl == (int)AlloyClass.Cutout && _oA2c[i];
-                        int b = cl == (int)AlloyClass.Opaque ? (dis ? 1 : 0) : a2c ? 4 : (dis ? 3 : 2);
-                        int idx = dc[b]++;
-                        _batchCache.DynRanks[b][idx] = i;
-                        if (a2c) _batchCache.DynA2cDis[idx] = dis;
-                    }
-                }
-                else
-                {
-                    while (true)
-                    {
-                        int dRank = di < dynN ? _orderRank[dyn[di]] : int.MaxValue;
-                        int uRank = ui < ucN ? _orderRank[uc[ui]] : int.MaxValue;
-                        int slot;
-                        if (dRank < clsEnd && dRank <= uRank) slot = dyn[di++];
-                        else if (uRank < clsEnd) slot = uc[ui++];
-                        else break;
-                        int k = seq++;
-                        if (!RouteLive(slot, k, out int i, out IntPtr _, out int part, out int objIdx, skipFrustum: skipDynFrustum)) continue;
-                        bool samp = (k & (ChaseEvery - 1)) == 0;
-                        long tFade = samp ? FrameZones.Now : 0;
-                        if (!EvalSolidRoute(i, part, objIdx, free, ref nb, out bool dis, out float _, out float _))
-                        {
-                            if (samp) FrameZones.AddSampled(FrameZones.Zone.Fade, tFade, ChaseEvery);
-                            continue;
-                        }
-                        if (samp) FrameZones.AddSampled(FrameZones.Zone.Fade, tFade, ChaseEvery);
-                        bool a2c = cl == (int)AlloyClass.Cutout && _oA2c[i];
-                        int b = cl == (int)AlloyClass.Opaque ? (dis ? 1 : 0) : a2c ? 4 : (dis ? 3 : 2);
-                        int idx = dc[b]++;
-                        _batchCache.DynRanks[b][idx] = i;
-                        if (a2c) _batchCache.DynA2cDis[idx] = dis;
-                    }
-                }
-            }
-            if (c.HasStaticBlend && c.UseBlendFastRoute)
-            {
-                skipBlendedScan = true;
-                int blendEnd = _clsEnd[(int)AlloyClass.Blended];
-                int[] ucb = c.UncachedStaticBlend;
-                int ucbN = c.UncachedStaticBlendCount;
-                int ubi = 0;
-                while (true)
-                {
-                    int dRank = di < dynN ? _orderRank[dyn[di]] : int.MaxValue;
-                    int uRank = ubi < ucbN ? _orderRank[ucb[ubi]] : int.MaxValue;
-                    int slot;
-                    if (dRank < blendEnd && dRank <= uRank) slot = dyn[di++];
-                    else if (uRank < blendEnd) slot = ucb[ubi++];
-                    else break;
-                    if (!RouteLive(slot, seq++, out int i, out IntPtr _, out int part, out int objIdx)) continue;
-                    float alpha = LiveAlphaFor(i, part, objIdx);
-                    if (alpha <= 0f && _oTile[i] != IntPtr.Zero) continue;
-                    _blend[nb] = i; _blendAlpha[nb] = alpha;
-                    _blendKey[nb] = (!free || _oDecal[i] != 0 || SlotSitsOitOut(i)) ? BlendKeyFor(i, part, objIdx) : -1f;
-                    _blendTie[nb] = BlendTieFor(part);
-                    nb++;
-                }
-            }
-        }
-        else
-        {
-            ulong[] mask = c.StaticMask;
-            for (int cl = (int)AlloyClass.Opaque; cl <= (int)AlloyClass.Cutout; cl++)
-            {
-                ReadOnlySpan<int> list = RouteRange(cl, out int from, out int to);
-                for (int k = from; k < to; k++)
-                {
-                    int slot = list[k];
-                    if ((mask[slot >> 6] & (1UL << (slot & 63))) != 0) continue;
-                    if (!RouteLive(slot, k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
-                    bool samp = (k & (ChaseEvery - 1)) == 0;
-                    long tFade = samp ? FrameZones.Now : 0;
-                    if (!EvalSolidRoute(i, part, objIdx, free, ref nb, out bool dis, out float _, out float _))
-                    {
-                        if (samp) FrameZones.AddSampled(FrameZones.Zone.Fade, tFade, ChaseEvery);
-                        continue;
-                    }
-                    if (samp) FrameZones.AddSampled(FrameZones.Zone.Fade, tFade, ChaseEvery);
-                    bool a2c = cl == (int)AlloyClass.Cutout && _oA2c[i];
-                    int b = cl == (int)AlloyClass.Opaque ? (dis ? 1 : 0) : a2c ? 4 : (dis ? 3 : 2);
-                    int idx = dc[b]++;
-                    _batchCache.DynRanks[b][idx] = i;
-                    if (a2c) _batchCache.DynA2cDis[idx] = dis;
-                }
-            }
-        }
-        int p = 0;
-        for (int b = 0; b < StaticOcBuckets; b++)
-        {
-            byte cls = b < 2 ? (byte)AlloyClass.Opaque : (byte)AlloyClass.Cutout;
-            bool fixedDis = (b & 1) != 0;
-            dynFrom[b] = p;
-            int dn = dc[b];
-            if (dn > 0)
-            {
-                Array.Copy(_batchCache.DynRanks[b], 0, _pass, p, dn);
-                for (int j = 0; j < dn; j++)
-                {
-                    _passCls[p + j] = cls;
-                    _passAlpha[p + j] = 1f;
-                    _passDis[p + j] = b == 4 ? _batchCache.DynA2cDis[j] : fixedDis;
-                }
-                p += dn;
-            }
-            dynTo[b] = p;
-        }
-        dynOcCount = p;
-        if (!c.FullAreaStatic)
-        {
-            if (c.StaticOcCount > 0)
-                Array.Copy(c.StaticOcSlots, 0, _pass, p, c.StaticOcCount);
-            AuditVisible(p + c.StaticOcCount);
-        }
-        return RouteBlendedAndTail(p, nb, free, out dynDecalEnd, useOrderTail: skipVis,
-                                   skipBlendedScan: skipBlendedScan,
-                                   skipBlendMask: c.HasStaticBlend && !skipBlendedScan ? c.StaticMask : null);
-    }
-
-    /// <summary>The route-time validation contract, shared by all four class runs -- resolve the ordered slot,
-    /// skip a vacated one, and REVOKE a failed identity, so every dereference the frame makes from here on
-    /// sits behind one verdict and the staging walk does not re-check. Behind the FRUSTUM GATE too: a slot
-    /// this pass cannot see keeps last frame's record untouched (see <see cref="RouteWanted"/>).</summary>
-    private static bool RouteLive(int slot, int k, out int i, out IntPtr tri, out int part, out int objIdx,
-                                  bool skipFrustum = false)
-    {
-        // The Route sample -- taken on the slots the gate rejects, which is the walk's O(world) half
-        bool samp = (k & (ChaseEvery - 1)) == 0;
-        long t0 = samp ? FrameZones.Now : 0;
-        i = slot;
-        tri = _oTri[i];
-        if (tri == IntPtr.Zero || (!skipFrustum && !RouteWanted(i)))
-        {
-            if (samp) FrameZones.AddSampled(FrameZones.Zone.Route, t0, ChaseEvery);
-            part = -1; objIdx = -1;
-            return false;
-        }
-        // The draw order is one table over every slot, so a world pass would otherwise walk every GUI panel's
-        // controls too (measured: 405 of 1830). They all fail the frustum, so this costs work rather than
-        // correctness -- but it is work every frame, and the scene is the cheapest possible test. Read live
-        // rather than cached at seat time: an object can be re-parented between scenes.
-        // CX-188: both verdicts off ONE object chase. They were a function each, and each re-read
-        // _oDbPart[i], re-loaded SceneDb.PartObj[part] and re-asked DbTable.Valid for the same object: six
-        // dependent loads at a scattered index per routed candidate where four answer the pair.
-        part = _oDbPart[i];
-        DbId obj = SceneDb.PartObj[part];
-        objIdx = obj.Index;
-        if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjScene[objIdx].Value != _dbPassScene.Value)
-        { Counters._skipForeignScene++; SetCastOk(i, false); return false; }
-        // CX-120: ...and the part's LOD ALTERNATE, 0 meaning "in every alternate".
-        byte tree = SceneDb.PartLodTree[part];
-        if (SceneDb.LodHidden(tree, SceneDb.ObjLodShown[objIdx]))
-        { Counters._skipLod++; SetCastOk(i, false); return false; }
-        if (samp) FrameZones.AddSampled(FrameZones.Zone.Ident, t0, ChaseEvery);
-        return true;
-    }
-
     /// <summary>The cull's source list, one <see cref="CullPass.SrcUints"/>-uint record per DRAW of this pass,
     /// staged beside <c>_dCount/_dOff/_dBase/_dSlot</c> by the walk that already writes them: the draw's batch
     /// and that batch's output base are both known at this store, because the cut has just placed the draw.
@@ -854,49 +140,6 @@ public sealed unsafe partial class AlloyRenderer
         && a.Slot == b.Slot && a.Batch == b.Batch && a.OutBase == b.OutBase
         && a.IndexCount1 == b.IndexCount1 && a.FirstIndex1 == b.FirstIndex1
         && a.IndexCount2 == b.IndexCount2 && a.FirstIndex2 == b.FirstIndex2;
-
-    /// <summary>Off-device: the sort really is back-to-front, really is stable, and really carries each
-    /// entry's alpha with its index -- a permutation that lost the alpha pairing would draw every blended
-    /// part at its neighbour's transparency, which reads as "the sort is wrong" and is not.</summary>
-    private static bool SortSelfCheck(ExtenderLog log)
-    {
-        int[] idx = { 10, 11, 12, 13 };
-        float[] key = { 1f, 9f, 5f, 9f }, alpha = { 0.1f, 0.2f, 0.3f, 0.4f };
-        SortBlended(idx, key, alpha, 4);
-        bool ok = idx[0] == 11 && idx[1] == 13 && idx[2] == 12 && idx[3] == 10   // stable within the 9f tie
-                  && key[0] == 9f && key[1] == 9f && key[2] == 5f && key[3] == 1f
-                  && alpha[0] == 0.2f && alpha[1] == 0.4f && alpha[2] == 0.3f && alpha[3] == 0.1f;
-        // ...and past InsertionMax, the keyed path: 40 entries keyed a % 5, so the expected order is key 4's
-        // entries 4, 9, .. 39, then key 3's 3, 8, .. 38, and so on -- each tie in its original order.
-        const int N = 40;
-        int[] bi = new int[N]; float[] bk = new float[N], ba = new float[N];
-        for (int a = 0; a < N; a++) { bi[a] = 100 + a; bk[a] = a % 5; ba[a] = a * 0.01f; }
-        SortBlended(bi, bk, ba, N);
-        for (int r = 0; r < N; r++)
-        {
-            int want = (4 - r / 8) + 5 * (r % 8);
-            ok &= bi[r] == 100 + want && bk[r] == want % 5 && ba[r] == want * 0.01f;
-        }
-        // Equal-distance sibling parts (e.g. face th=0 + hair layers th=1..9 on one head) order by ascending
-        // (TransparencyHint, part) even when free-list slot recycling hands them to the sort scrambled.
-        int[] ti = { 42, 103, 512, 200 };
-        float[] tk = { 9f, 9f, 9f, 9f }, ta = { 0.9f, 0.2f, 1.0f, 0.5f };
-        uint[] tt = { BlendTieOf(9, 19), BlendTieOf(1, 11), BlendTieOf(0, 10), BlendTieOf(1, 12) };
-        SortBlended(ti, tk, ta, 4, tt);
-        ok &= ti[0] == 512 && ti[1] == 103 && ti[2] == 200 && ti[3] == 42
-              && ta[0] == 1.0f && ta[1] == 0.2f && ta[2] == 0.5f && ta[3] == 0.9f;
-        uint[] bt = new uint[N];
-        for (int a = 0; a < N; a++)
-        {
-            bi[a] = 200 + a; bk[a] = a % 4; ba[a] = a * 0.01f;
-            bt[a] = BlendTieOf(9 - (a / 4), 100 - a);
-        }
-        SortBlended(bi, bk, ba, N, bt);
-        for (int r = 1; r < N; r++)
-            ok &= bk[r - 1] > bk[r] || (bk[r - 1] == bk[r] && bt[r - 1] <= bt[r]);
-        if (!ok) log.Info("AlloyRenderer.SortSelfCheck: FAILED -- the blended order is not back-to-front");
-        return ok;
-    }
 
     /// <summary>Off-device: which blended draws carry an OIT object id, the run's order above distance in both modes,
     /// and the ghost curve. Oracle: hand-written rows, and the expected permutation of a run spelled out by hand.</summary>
@@ -916,127 +159,12 @@ public sealed unsafe partial class AlloyRenderer
                      "a ghost draws as n layers of itself: half at two layers is three quarters, one layer is unchanged");
         check.Expect(GhostCurve(0f, 1.5f) == 0f && GhostCurve(1f, 1.5f) == 1f,
                      "fully invisible stays invisible and opaque stays opaque, so a fade has no step");
-
-        // Positions are the back-to-front order; gob is an object index + 1. Entry 9 holds the widest terms.
-        (bool decal, bool oitOut, int gob, bool dis, int rank)[] run =
-        {
-            (false, false, 0, false, 50), (true, false, 0, false, 900), (false, true, 0, false, 10),
-            (false, false, 0, false, 20), (false, false, 7, false, 5), (true, false, 0, false, 3),
-            (false, false, 0, true, 1), (false, true, 0, false, 400), (false, false, 7, false, 2),
-            (false, false, SceneDb.MaxObjects, true, MaxOwned - 1),
-        };
-        string Order(bool free)
-        {
-            var comp = new ulong[run.Length];
-            for (int a = 0; a < run.Length; a++)
-                comp[a] = BlendComp(BlendRankOf(run[a].decal, free, run[a].oitOut, run[a].gob, run[a].dis, run[a].rank),
-                                    a, run[a].dis);
-            Array.Sort(comp);
-            var s = new System.Text.StringBuilder();
-            foreach (ulong c in comp) s.Append(CompPos(c)).Append(CompDis(c) ? "d " : " ");
-            return s.ToString().TrimEnd();
-        }
-        string oit = Order(free: true), sorted = Order(free: false);
-        check.Expect(oit == "1 5 3 0 6d 8 4 9d 2 7",
-                     $"order-free: decals back to front, then object, keyhole bit and rank, then OIT's sit-outs back to front (got {oit})");
-        check.Expect(sorted == "1 5 0 2 3 4 6d 7 8 9d", $"sorted: decals back to front, then the rest back to front (got {sorted})");
-        ulong last = BlendComp(BlendRankOf(false, true, false, 0, false, 5), MaxOwned - 1, true);
-        check.Expect(CompPos(last) == MaxOwned - 1 && CompDis(last)
-                     && last < BlendComp(BlendRankOf(false, true, false, 0, false, 6), 0, false),
-                     "the last run position and its keyhole bit fit under the rank");
-        int maxState = OitStateRankOf(7, lit: true, noCull: true, vao: 3, feat: 2047);
-        check.Expect(maxState == (1 << SlotBits) - 1
-                     && OitStateRankOf(0, lit: false, noCull: false, vao: 0, feat: 0) == 0
-                     && OitStateRankOf(0, lit: true, noCull: false, vao: 3, feat: 100)
-                        < OitStateRankOf(0, lit: true, noCull: true, vao: 0, feat: 0)
-                     && OitStateRankOf(4, lit: true, noCull: false, vao: 3, feat: 10)
-                        < OitStateRankOf(0, lit: true, noCull: false, vao: 0, feat: 11)
-                     && OitStateRankOf(WashBody, lit: true, noCull: false, vao: 0, feat: 0)
-                        < OitStateRankOf(WashFoliage, lit: true, noCull: false, vao: 0, feat: 0),
-                     "OIT state rank fits in SlotBits and orders lit > noCull > feat > vao > wash");
         return check.Ok;
-    }
-
-    /// <summary>Order the blended run back to front -- the farthest key first, so nearer surfaces composite
-    /// over what is already behind them. When <paramref name="tie"/> is supplied, equal-distance entries (such
-    /// as sibling meshes of one head sharing a run root) order by ascending <c>(TransparencyHint, part)</c> to
-    /// match <c>MdlNode::ReorderChildren</c> regardless of owned-slot free-list order; ties stay stable.</summary>
-    private static void SortBlended(int[] idx, float[] key, float[] alpha, int n, uint[]? tie = null)
-    {
-        if (n <= 1) return;
-        RustHost.P19BatchesSortBlendedBulk(
-            idx.AsSpan(0, n), key.AsSpan(0, n), alpha.AsSpan(0, n),
-            tie != null ? tie.AsSpan(0, n) : Span<uint>.Empty, tie != null,
-            _sortComp.AsSpan(0, n), _sortIdx.AsSpan(0, n), _sortKey.AsSpan(0, n), _sortAlpha.AsSpan(0, n),
-            tie != null ? _sortTie.AsSpan(0, n) : Span<uint>.Empty);
-    }
-
-    /// <summary>Equal-distance blended tie-breaker: <c>TransparencyHint</c> ascending in the top 10 bits,
-    /// <c>PartTree</c> slot index ascending in the low 22 bits (<see cref="SceneDb.MaxParts"/> is <c>2^19</c>).</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static uint BlendTieOf(int transparencyHint, int part)
-        => ((uint)Math.Clamp(transparencyHint, 0, 1023) << 22) | ((uint)part & 0x3FFFFFu);
-
-    private static uint BlendTieFor(int part)
-        => (uint)part < (uint)SceneDb.MaxParts ? BlendTieOf(SceneDb.PartMtl[part].TransparencyHint, part) : 0u;
-
-    /// <summary>Bits of an enrollment rank or a run position, both below <see cref="MaxOwned"/>; an object id
-    /// (index + 1) takes 17 more, for <see cref="SceneDb.MaxObjects"/>.</summary>
-    private const int SlotBits = 18, GobBits = 17;
-    private const int GroupShift = SlotBits + 1 + GobBits;
-    private const ulong SlotMask = (1ul << SlotBits) - 1;
-
-    /// <summary>The blended run's order above its back-to-front one. The ground decals open it. While OIT is
-    /// order-free (<paramref name="free"/>) the rest goes by state -- object, keyhole bit, enrollment rank, the
-    /// terms the batch cut keys on -- and what sits OIT out closes it, back to front for the sweep after the resolve.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ulong BlendRankOf(bool decal, bool free, bool oitOut, int gob, bool dis, int rank)
-        => decal ? 0ul
-         : !free ? 1ul << GroupShift
-         : oitOut ? 2ul << GroupShift
-         : 1ul << GroupShift | ((ulong)(uint)gob << (SlotBits + 1)) | (dis ? 1ul << SlotBits : 0ul) | ((ulong)(uint)rank & SlotMask);
-
-    /// <summary>18-bit OIT state key ordering <c>lit &gt; noCull &gt; feat &gt; vao &gt; wash</c> so order-free
-    /// blended draws coalesce across enrolled classes (<c>Opaque</c>-faded, <c>Cutout</c>-faded, <c>Blended</c>)
-    /// and texture noise instead of fragmenting on cull mode and feature switches.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int OitStateRankOf(int wash, bool lit, bool noCull, int vao, int feat)
-        => ((lit ? 1 : 0) << 17) | ((noCull ? 1 : 0) << 16)
-         | (Math.Clamp(feat, 0, 2047) << 5) | ((vao & 3) << 3) | Math.Clamp(wash, 0, 7);
-
-    private static int OitStateRank(int i)
-        => _oDbPart[i] >= 0 && (_oLit[i] || UnlitSamplesByHandle)
-         ? OitStateRankOf(_oWash[i], _oLit[i], _oNoCull[i], DbVaoKey(i), (int)_oFeat[i * 4])
-         : _orderRank[i];
-
-    /// <summary><see cref="BlendRankOf"/> off slot <paramref name="i"/>'s columns.</summary>
-    private static ulong BlendRank(int i, bool dis, bool free)
-    {
-        bool decal = _oDecal[i] != 0;
-        bool oitOut = free && !decal && SlotSitsOitOut(i);
-        int gob = 0;
-        if (free && !decal && !oitOut && OitPass.Dedupes)
-        {
-            DbId root = RunRoot(i);
-            if (SceneDb.Objects.Valid(root) && OitGrouped(DbObjAlpha(i), false, _oWash[i]))
-                gob = root.Index + 1;
-        }
-        int rank = free && !decal && !oitOut ? OitStateRank(i) : _orderRank[i];
-        return BlendRankOf(decal, free, oitOut, gob, dis, rank);
     }
 
     /// <summary><see cref="Issue.SitsOitOut"/> off slot <paramref name="i"/>'s columns.</summary>
     private static bool SlotSitsOitOut(int i)
         => Issue.SitsOitOut(Issue.BlendedAlphaHost(_oLit[i], (int)_oFeat[i * 4]), _oSrc[i], _oDst[i]);
-
-    /// <summary>One sort word: the rank, then the back-to-front position (unique, so the sort is stable), then the
-    /// keyhole bit, which rides below the position and so never orders anything.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ulong BlendComp(ulong rank, int pos, bool dis) => (rank << (SlotBits + 1)) | ((ulong)(uint)pos << 1) | (dis ? 1ul : 0ul);
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int CompPos(ulong comp) => (int)((comp >> 1) & SlotMask);
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool CompDis(ulong comp) => (comp & 1) != 0;
 
     /// <summary>Does a blended draw carry its run root as its OIT object id? When its object is faded as a whole --
     /// ghosting, the one case where an object must not show its own interior -- and for a ground decal or a split
@@ -1057,14 +185,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static float GhostCurve(float a, float layers)
         => float.IsFinite(a) && float.IsFinite(layers) ? 1f - MathF.Pow(Math.Clamp(1f - a, 0f, 1f), MathF.Max(layers, 0f)) : a;
 
-    /// <summary>Up to this many blended entries the insertion sort is cheaper than the keyed one; past it the
-    /// insertion sort's quadratic walk over an unsorted route order cost milliseconds a frame.</summary>
-    private const int InsertionMax = 32;
     private static readonly ulong[] _sortComp = new ulong[MaxOwned];
-    private static readonly ulong[] _sortCompWork = new ulong[4096];
-    private static readonly int[] _sortIdx = new int[MaxOwned];
-    private static readonly float[] _sortKey = new float[MaxOwned], _sortAlpha = new float[MaxOwned];
-    private static readonly uint[] _sortTie = new uint[MaxOwned];
     private static readonly byte[] _gSitsOitScratch = new byte[MaxOwned];
 
     /// <summary>The scene this pass is drawing. Set by the world pass before the route walk; a slot of any
@@ -1077,20 +198,6 @@ public sealed unsafe partial class AlloyRenderer
     {
         int o = SceneDb.PartObj[_oDbPart[i]].Index;
         return Unseen.Alpha(o, SceneDb.ObjTint[o].W, _oLit[i]);
-    }
-
-    private static float LiveAlphaFor(int i, int part, int objIdx)
-        => SceneDb.PartAlpha[part] * SceneDb.PartFade[part] * Unseen.Alpha(objIdx, SceneDb.ObjTint[objIdx].W, _oLit[i]);
-
-    private static float BlendKeyFor(int i, int part, int objIdx)
-    {
-        // CX-120: a part sorts by its RUN ROOT's world position -- the object a fade and a blended run apply to,
-        // resolved when attachment changed rather than climbed per part per pass.
-        DbId root = SceneDb.ObjRunRoot[objIdx];
-        if (!SceneDb.Objects.Valid(root)) return EyeDist2For(i, part);
-        Matrix4x4 w = SceneDb.ObjWorld[root.Index];
-        float dx = w.M41 - _eyePos.X, dy = w.M42 - _eyePos.Y, dz = w.M43 - _eyePos.Z;
-        return dx * dx + dy * dy + dz * dz;
     }
 
     /// <summary>The blended batch key's run identity -- the run root as an opaque value, compared and never
@@ -1117,15 +224,6 @@ public sealed unsafe partial class AlloyRenderer
             o = SceneDb.ObjAttachTo[o.Index];
         }
         return -1;
-    }
-
-    private static float EyeDist2For(int i, int part)
-    {
-        // The recipe's centre is MODEL space (it comes off the mesh's own bounds), so it goes through the part's
-        // world matrix -- the composed column, never a node read.
-        Vector3 wc = Vector3.Transform(new Vector3(_oCx[i], _oCy[i], _oCz[i]), SceneDb.PartWorld[part]);
-        float dx = wc.X - _eyePos.X, dy = wc.Y - _eyePos.Y, dz = wc.Z - _eyePos.Z;
-        return dx * dx + dy * dy + dz * dz;
     }
 
     /// <summary>Store <paramref name="v"/> and say whether that changed anything. The whole persistent-record
@@ -1540,9 +638,9 @@ public sealed unsafe partial class AlloyRenderer
         public StaticWatch[] Watch = Array.Empty<StaticWatch>();
         public ObjWatch[] ObjWatch = Array.Empty<ObjWatch>();
         public int[] StaticOcSlots = Array.Empty<int>();
-        public int[] UncachedStaticOc = new int[256];
-        public int[] UncachedStaticBlend = new int[256];
-        public readonly ulong[] StaticMask = new ulong[(MaxOwned + 63) >> 6];
+        public readonly int[] UncachedStaticOc = StageTable.Pinned<int>(MaxFastUncachedStatic);
+        public readonly int[] UncachedStaticBlend = StageTable.Pinned<int>(MaxFastUncachedStatic);
+        public readonly ulong[] StaticMask = StageTable.Pinned<ulong>((MaxOwned + 63) >> 6);
         public readonly ulong[] StaticDisMask = new ulong[(MaxOwned + 63) >> 6];
         public readonly ulong[] StaticObjMask = new ulong[(SceneDb.MaxObjects + 63) >> 6];
         public readonly StaticBucketCache[] Buckets =
@@ -1560,20 +658,9 @@ public sealed unsafe partial class AlloyRenderer
         public bool TrackMain;
         public int[] Retrying = new int[256];
         public readonly BatchCacheSlot[] Slots = { new(), new() };
-        public readonly int[][] StaticRanks =
-        {
-            new int[MaxOwned], new int[MaxOwned], new int[MaxOwned], new int[MaxOwned], new int[MaxOwned], new int[MaxOwned]
-        };
-        public readonly int[][] DynRanks =
-        {
-            new int[MaxOwned], new int[MaxOwned], new int[MaxOwned], new int[MaxOwned], new int[MaxOwned]
-        };
-        public readonly bool[] StaticA2cDis = new bool[MaxOwned], DynA2cDis = new bool[MaxOwned];
-        public readonly float[] StaticBlendAlpha = new float[MaxOwned];
-        public readonly bool[] StaticBlendDis = new bool[MaxOwned];
-        public readonly int[] SkipStaticUntil = new int[MaxOwned];
-        public readonly byte[] SkipStaticStrikes = new byte[MaxOwned];
-        public readonly int[] SkipStaticEnroll = new int[MaxOwned];
+        public readonly int[] SkipStaticUntil = StageTable.Pinned<int>(MaxOwned);
+        public readonly byte[] SkipStaticStrikes = StageTable.Pinned<byte>(MaxOwned);
+        public readonly int[] SkipStaticEnroll = StageTable.Pinned<int>(MaxOwned);
         public readonly StaticWatch[] WatchScratch = new StaticWatch[MaxOwned];
         public ObjWatch[] ObjWatchScratch = new ObjWatch[512];
         public readonly int[] ObjSeenTick = new int[SceneDb.MaxObjects];
@@ -1588,8 +675,6 @@ public sealed unsafe partial class AlloyRenderer
             }
             return ObjBuildTick;
         }
-        public int[] UncachedStaticScratch = new int[256];
-        public int[] UncachedStaticBlendScratch = new int[256];
         public readonly int[] OcSlotScratch = new int[MaxOwned];
         public readonly byte[] DLvlScratch = new byte[MaxOwned];
         public readonly CachedEnrol[] EnrolScratch = new CachedEnrol[MaxOwned];
@@ -1667,10 +752,10 @@ public sealed unsafe partial class AlloyRenderer
             || _recDirtyAll || _ownCount > _recOwnCap
             || c.RecEpoch != _recEpoch || c.StaticBatchGen != StaticBatchGen
             || c.WaterfallClock != FluidWater.WaterfallClock || c.WaterOwnClock != FluidWater.WaterOwnClock
-            || c.VisIndexGen != _visIndexGen
+            || c.VisIndexGen != OrderTable.Now.Whole
             || (c.FullAreaStatic
                 ? (c.StaticDbSetGen != StaticDbSetGen || c.StaticKeyGen != OrderTable.StillKeys)
-                : (c.DbSetGen != DbSetGen || c.EnrollGen != _enrollGen || c.VisBuiltAt != _visBuiltAt))
+                : (c.DbSetGen != DbSetGen || c.EnrollGen != _enrollGen || c.VisBuiltAt != RouteTable.Now.Built))
             || c.TexSerial != TexRegistry.InvalidateSerial
             || _texStalePending
             || c.HandlesZeroed != HandlesZeroed || c.VkTexGen != VkTextures.WorldMutateGen
@@ -2400,7 +1485,7 @@ public sealed unsafe partial class AlloyRenderer
         return n;
     }
 
-    /// <summary>Phase A of the Alloy block: walk this pass's order (<see cref="RouteParts"/>), revalidate every
+    /// <summary>Phase A of the Alloy block: walk this pass's order (<see cref="Route"/>), revalidate every
     /// part, and stage the survivors into the multidraw argument arrays plus one per-draw SSBO record each,
     /// cutting a batch whenever the (class, program, VDO, texture, primitive, blend) key changes. Primitive
     /// mode is in the key because one multidraw carries a single mode. Returns the batch count.</summary>
@@ -2430,13 +1515,20 @@ public sealed unsafe partial class AlloyRenderer
         long tScan = FrameZones.Now;
         bool wantFullArea = CullPass.Mode > CullPass.ModeOff && !_capturing && !_planar && _ownCount > 0;
         bool tryFastCache = !fullAudit && !dumping && cacheSlot != null && wantFullArea && cacheSlot.FullAreaStatic && cacheSlot.UseDynFastRoute;
-        if (!tryFastCache) PrepareVisible();
+        bool stale = !tryFastCache && TakeTexStale();
+        // whether a cache that was culled here still holds hangs on when the set was built
+        bool prepared = cacheSlot is { Valid: true } && !tryFastCache && !wantFullArea && !cacheSlot.FullAreaStatic;
+        if (prepared)
+        {
+            RouteTable.Pass pass = RoutePass(0, stale);
+            if (RouteTable.Prepare(AreaGrid.Grid, in pass)) FrameZones.Count(FrameZones.Ev.VisRebuild);
+        }
+        RouteTable.Ask prepare = prepared ? 0 : RouteTable.Ask.Prepare;
         if (!fullAudit && !dumping && cacheSlot != null && ValidateBatchCache(cacheSlot, lightingOn, unlitByHandle, wantFullArea))
         {
-            Span<int> dynFrom = stackalloc int[StaticOcBuckets];
-            Span<int> dynTo = stackalloc int[StaticOcBuckets];
-            int dynRouted = RoutePartsFromCache(cacheSlot, dynFrom, dynTo, out int dynOcCount, out int dynDecalEnd,
-                                                skipVis: tryFastCache, gpuCull: gpuCull);
+            Route(RouteTable.Ask.Kept | (tryFastCache ? 0 : prepare), stale, cacheSlot, out RouteTable.Routed kept);
+            ReadOnlySpan<int> dynFrom = kept.From, dynTo = kept.To;
+            int dynRouted = kept.Count, dynOcCount = kept.Solid, dynDecalEnd = kept.Decals;
             if (_stageThreads > 0 && dynRouted >= MinStageParallel)
                 StagePool.Prewake(Math.Min(_stageThreads, StagePool.MaxChunks - 1) + 1);
             _stageDispatch.LastRouted = dynRouted;
@@ -2571,7 +1663,7 @@ public sealed unsafe partial class AlloyRenderer
             return FinishBatches(ref cur, dumping, tCachedRestage);
         }
 
-        if (tryFastCache) PrepareVisible();
+        stale |= TakeTexStale();
         if (_stageThreads > 0 && _stageDispatch.LastRouted >= MinStageParallel)
             StagePool.Prewake(Math.Min(_stageThreads, StagePool.MaxChunks - 1) + 1);
 
@@ -2603,18 +1695,10 @@ public sealed unsafe partial class AlloyRenderer
             if (!capturing && !fullAudit && !dumping) cacheSlot.Valid = false;
         }
 
-        Span<int> stFrom = stackalloc int[StaticCacheBuckets];
-        Span<int> stTo = stackalloc int[StaticCacheBuckets];
-        Span<int> dyFrom = stackalloc int[StaticOcBuckets];
-        Span<int> dyTo = stackalloc int[StaticOcBuckets];
-        int uncachedStaticCount = 0;
-        int uncachedStaticBlendCount = 0;
-        int capDynDecalEnd = 0;
-        long staticBlendOwnFade = 0;
-        int routed = capturing
-            ? RoutePartsForStaticCache(stFrom, stTo, dyFrom, dyTo, out uncachedStaticCount, out uncachedStaticBlendCount,
-                                       out capDynDecalEnd, out staticBlendOwnFade, captureFullArea, gpuCull)
-            : RouteParts(prepare: false);
+        Route(prepare | (capturing ? RouteTable.Ask.Take : 0) | (captureFullArea ? RouteTable.Ask.Area : 0), stale, null, out RouteTable.Routed did);
+        ReadOnlySpan<int> stFrom = did.StillFrom, stTo = did.StillTo, dyFrom = did.From, dyTo = did.To;
+        int uncachedStaticCount = did.WaitingCount, uncachedStaticBlendCount = did.WaitingBlendedCount;
+        int capDynDecalEnd = did.Decals, routed = did.Count;
         _stageDispatch.LastRouted = routed;
         FrameZones.Add(FrameZones.Zone.Scan, tScan);
 
@@ -2882,7 +1966,7 @@ public sealed unsafe partial class AlloyRenderer
                     cacheSlot.BucketG0[StaticBlendBucket] = g0;
                     SnapshotStaticBucket(cacheSlot.Buckets[StaticBlendBucket], g0, fullCur.Groups - g0, d0, fullCur.N - d0,
                                          cutBy0, cull0, two0, gob0, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
-                                         hasBounds: false, enrolN, isBlend: true, ownFade: staticBlendOwnFade);
+                                         hasBounds: false, enrolN, isBlend: true, ownFade: did.FadingStill);
                 }
                 else
                 {
@@ -2933,10 +2017,7 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.StaticOcCount = ocSlotN;
             if (captureFullArea && uncachedStaticCount <= MaxFastUncachedStatic)
             {
-                if (uncachedStaticCount > cacheSlot.UncachedStaticOc.Length)
-                    cacheSlot.UncachedStaticOc = new int[Math.Min(MaxFastUncachedStatic, Math.Max(256, Math.Max(uncachedStaticCount, cacheSlot.UncachedStaticOc.Length * 2)))];
-                if (uncachedStaticCount > 0)
-                    Array.Copy(_batchCache.UncachedStaticScratch, 0, cacheSlot.UncachedStaticOc, 0, uncachedStaticCount);
+                new Lent<int>(did.Waiting, uncachedStaticCount).AsSpan().CopyTo(cacheSlot.UncachedStaticOc);
                 cacheSlot.UncachedStaticOcCount = uncachedStaticCount;
                 cacheSlot.UseDynFastRoute = true;
             }
@@ -2948,10 +2029,7 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.HasStaticBlend = OitPass.OrderFree;
             if (captureFullArea && OitPass.OrderFree && uncachedStaticBlendCount <= MaxFastUncachedStatic)
             {
-                if (uncachedStaticBlendCount > cacheSlot.UncachedStaticBlend.Length)
-                    cacheSlot.UncachedStaticBlend = new int[Math.Min(MaxFastUncachedStatic, Math.Max(256, Math.Max(uncachedStaticBlendCount, cacheSlot.UncachedStaticBlend.Length * 2)))];
-                if (uncachedStaticBlendCount > 0)
-                    Array.Copy(_batchCache.UncachedStaticBlendScratch, 0, cacheSlot.UncachedStaticBlend, 0, uncachedStaticBlendCount);
+                new Lent<int>(did.WaitingBlended, uncachedStaticBlendCount).AsSpan().CopyTo(cacheSlot.UncachedStaticBlend);
                 cacheSlot.UncachedStaticBlendCount = uncachedStaticBlendCount;
                 cacheSlot.UseBlendFastRoute = true;
             }
@@ -2987,8 +2065,8 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.StaticDbSetGen = StaticDbSetGen;
             cacheSlot.StaticKeyGen = OrderTable.StillKeys;
             cacheSlot.StaticBatchGen = StaticBatchGen;
-            cacheSlot.VisBuiltAt = _visBuiltAt;
-            cacheSlot.VisIndexGen = _visIndexGen;
+            cacheSlot.VisBuiltAt = RouteTable.Now.Built;
+            cacheSlot.VisIndexGen = OrderTable.Now.Whole;
             cacheSlot.EnrollGen = _enrollGen;
             cacheSlot.TexSerial = _stageTexSerial;
             cacheSlot.HandlesZeroed = HandlesZeroed;
@@ -3248,7 +2326,6 @@ public sealed unsafe partial class AlloyRenderer
     private static void NoteStagePass(int routed, bool lightingOn)
     {
         FluidWaterState water = FluidWater.State;
-        if (_stageDispatch.Columns[0].Cls == null) _stageDispatch.Columns[0] = StageColumns();
         Array.Clear(_stageDispatch.Written);   // a run that broke may have left some
         _stageDispatch.Pass[0] = new StageTable.Pass
         {
@@ -3260,7 +2337,7 @@ public sealed unsafe partial class AlloyRenderer
             Composed = StageTable.Place(DbAnim.ComposeCount), Wet = StageTable.Place(water.WetUpperByObj), Bobs = StageTable.Place(water.BuoyKindByObj),
             BobUp = StageTable.Place(water.BuoyZByObj), BobBy = StageTable.Place(water.BuoyMatByObj),
             Authored = (nint*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(SceneDb.ObjSeamLodModel1)),
-            Columns = StageTable.Place(_stageDispatch.Columns), Todo = StageTable.Place(_todo),
+            Columns = PlacedColumns(), Todo = StageTable.Place(_todo),
             Dirty = StageTable.Place(_dirtyOf), Touched = StageTable.Place(_touchedOf), Bounds = StageTable.Place(_boundsOf),
             PoseNow = PoseTable.NowAt, PoseBefore = PoseTable.BeforeAt, Poses = Math.Min(_boneSlots, PoseTable.Slots), DanglyFrame = _dpSeq,
             PartClock = SceneDb.Parts.MarkClock, ObjClock = SceneDb.Objects.MarkClock,
@@ -3313,6 +2390,13 @@ public sealed unsafe partial class AlloyRenderer
     /// (<see cref="StageTable.Pass.Dirty"/>).</summary>
     private static readonly int[] _dirtyOf = StageTable.Pinned<int>(2 * MaxOwned), _touchedOf = StageTable.Pinned<int>(2 * MaxOwned),
                                   _boundsOf = StageTable.Pinned<int>(2 * MaxOwned);
+
+    /// <summary>Where the slots' columns are.</summary>
+    private static StageTable.Columns* PlacedColumns()
+    {
+        if (_stageDispatch.Columns[0].Cls == null) _stageDispatch.Columns[0] = StageColumns();
+        return StageTable.Place(_stageDispatch.Columns);
+    }
 
     private static StageTable.Columns StageColumns() => new()
     {
