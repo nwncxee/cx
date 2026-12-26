@@ -39,6 +39,7 @@ internal static partial class RecipeOracle
                 shared.Stages("no room to wait", shared.NoRoomToWait);
                 shared.Stages("no handle", shared.NoHandle);
                 shared.Stages("a worker throws", shared.WorkerThrows);
+                shared.Stages("a worker that hung is out", shared.LateWorker);
             });
         }
 
@@ -343,6 +344,32 @@ internal static partial class RecipeOracle
             foreach (DbId id in poses) foreach (int p in PartsOf(id)) Stands(p, -1);
             foreach (int b in bones) AlloyRenderer.DbFreeBone(b);
             Fold("the poses are given back");
+        }
+
+        /// <summary>A worker that hung went on, and wrote another's word over that of a part at rest before it was out. The next pass is
+        /// staged from nothing, and the one after it is like any other. Oracle: the word before, and that nothing puts it back when no
+        /// worker hung.</summary>
+        private void LateWorker()
+        {
+            Picture("orc_o");
+            DbId x = Thing(Model("orc_one", Quad("orc_o")), new Vector3(10, 10, 0), Still);
+            Folds("one", 4);
+            int slot = SlotOf(PartOf(x));
+            foreach (bool hung in (bool[])[false, true])
+            {
+                uint was = AlloyRenderer.StageForCheck.Spoil(slot);
+                int[] kept = AlloyRenderer.StageForCheck.KeptBy();
+                if (hung) StagePool.LeftForCheck();
+                _stage!.Pass();
+                uint now = AlloyRenderer.StageForCheck.HandleOf(slot, 0);
+                int told = AlloyRenderer.StageForCheck.KeptBy().Zip(kept).Count(static g => g.First != g.Second);
+                _check.Expect((now == was, told) == (hung, hung ? kept.Length : 0), $"a worker hung: {hung}, and the part has its own picture back: {now == was}, with {told} of {kept.Length} told");
+                if (hung) Step("the worker is out");
+                else AlloyRenderer.StageForCheck.Spoiled(slot, was);
+            }
+            int[] after = AlloyRenderer.StageForCheck.KeptBy();
+            _stage!.Pass();
+            _check.Expect(AlloyRenderer.StageForCheck.KeptBy().SequenceEqual(after), "the pass after it is staged as ever");
         }
 
         /// <summary>What a part draws in place of its picture has no handle: a worker leaves the part to the main thread, which finds

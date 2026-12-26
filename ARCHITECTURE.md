@@ -72,10 +72,15 @@ changes then is a write nobody marked: it is logged. Who may write when:
 | a slot's palette rows, its class and its wash; anything that logs, allocates or makes a GL name | the game thread. A worker that meets one leaves the part to it, its handles as they were | anyone in a pass |
 | the pose palettes (`cx_core::alloy::db::poses`) | the game thread: solved into a table of their own, and one call a pass puts what moved into the pair | anyone in a pass |
 
-The game thread does not leave a pass while a worker is in it, however long that takes. A worker the system held (the PC slept, its core went
+The game thread does not leave a pass while a worker is in it. A worker the system held (the PC slept, its core went
 to somebody else) goes on at whatever it was about to write, and no check in front of a write tells that word from a good one. So a late
 worker is waited for, a share nobody began is the game thread's, and between two passes every column is the game thread's alone: that is why
 the pose tables may move and models may be freed there. A wait of half a second is logged.
+
+A worker that hangs must not hang the game: after five seconds, in which the time the PC slept does not count, the frame goes on without
+it as after a share that throws. Until it is out (`StagePool.Quiet`) the game thread stages alone, no model is freed and no pose slot is
+given away, for it may read either whenever it goes on. What it writes then may show for a frame: the first pass after it is out is staged
+from nothing (`StagePool.LateOut`).
 
 A share that throws breaks the pass (`StageBroke`). Nobody knows then which of its parts were written and which were only resolved, so none
 of the lists count: the records' epoch moves, the game thread stages the pass alone and from nothing, which marks every record, bound and

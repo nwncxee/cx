@@ -1978,6 +1978,7 @@ public sealed unsafe partial class AlloyRenderer
         _stageTexSerial = TexRegistry.InvalidateSerial;
         if (_stageTexSerial != _texSerialWas) { _texSerialMoves++; _texSerialWas = _stageTexSerial; }
         NoteStagePass(routed, lightingOn);
+        if (StagePool.LateOut()) StageBroke(routed, lightingOn);
         long tStage = FrameZones.Now;
         bool parallel = chunks > 1 && routed >= _stageDispatch.MinParallel;
         if (routed > 0)
@@ -2005,13 +2006,14 @@ public sealed unsafe partial class AlloyRenderer
         if (parallel) FrameZones.Add(FrameZones.Zone.Chase, tStage);
     }
 
-    /// <summary>A share threw, and nobody is at the pass any more. What became of its parts nobody said: some may be resolved and not
-    /// written, some written and on no list. So the pass is staged again as from nothing, which marks every record, bound and caster it
+    /// <summary>A share threw, or a worker hangs in one; or that worker is out, and had written until then. What became of its parts nobody
+    /// said: some may be resolved and not written, some written and on no list. So the pass is staged again as from nothing, which marks every record, bound and caster it
     /// has, and whoever keeps something made of them is told that it moved.</summary>
     private static void StageBroke(int routed, bool lightingOn)
     {
         InvalidateRecords(RecordWhole.Marks);
         _recDirtyAll = true;       // a part this pass does not draw may have another texture's handle
+        Array.Clear(_recTexStamp, 0, _ownCount);   // ...and so may any a worker went on with, stamped as sound
         CasterGen++; BoxGen++;     // with the epoch the casters are collected, not only those who began to cast admitted
         StaticSetChanged();
         // who was to wait for a texture waits again

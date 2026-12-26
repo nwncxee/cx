@@ -13,8 +13,9 @@ public sealed unsafe partial class AlloyRenderer
     private const int DbBoneOwner = -2;
 
     /// <summary>Claim a bone slot for a database part, or -1 when the table cannot grow (the caller counts it
-    /// and the part draws rigid, which is its rest pose).</summary>
-    internal static int DbAllocBone() => PoseTable.Take(DbBoneOwner);
+    /// and the part draws rigid, which is its rest pose). It cannot while a stage worker hangs, which may read the table
+    /// whenever it goes on.</summary>
+    internal static int DbAllocBone() => StagePool.Quiet ? PoseTable.Take(DbBoneOwner) : -1;
 
     /// <summary>Where slot <paramref name="slot"/>'s 64 matrices are solved, on the game thread at the end of the animate
     /// step. <c>PoseSkinned</c> puts them into the frame's pair after that.</summary>

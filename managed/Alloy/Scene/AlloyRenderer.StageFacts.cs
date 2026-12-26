@@ -132,6 +132,9 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The handle a seat's record samples its picture by is another's, and nobody says so.</summary>
         internal static uint Spoil(int slot) { uint was = _dTexH[slot][0]; _dTexH[slot][0] = was + 1; return was; }
 
+        /// <summary>...and it is its own again, as <see cref="Spoil"/> found it.</summary>
+        internal static void Spoiled(int slot, uint was) => _dTexH[slot][0] = was;
+
         /// <summary>Nothing outlives the scene: no pose slot is held, and nobody casts.</summary>
         internal void Over()
         {
