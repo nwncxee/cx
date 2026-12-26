@@ -35,7 +35,7 @@ internal static partial class RecipeOracle
             Stages("what a part is", StagedKinds);
             Stages("each way a part changes", Changes);
             Stages("two ways at once", ChangesInPairs);
-            Stages(StageOracle.Glows, BodyThatGlows);
+            Stages("a body that glows", BodyThatGlows);
             Stages("textures come and go", TexturesStaged);
             Stages("awaited", Awaited);
             Stages("meshes, recipes and rows come late", LateStaged, verts: 60);

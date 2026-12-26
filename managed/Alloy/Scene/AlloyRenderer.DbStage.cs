@@ -235,8 +235,9 @@ public sealed unsafe partial class AlloyRenderer
         StageTable.Fact facts = wasSettled ? StageTable.Fact.Settled : 0;
         if (_recTexStamp[i] != _stageTexSerial)
         {
-            // a worker may not move the class, so a slot whose class moved (an env map named since the seat) waits for main
-            if (!main && DbClsOf(part, recipe, WashPulls(_oWash[i]), _oDecal[i] != 0) != _oCls[i]) { c = snap; return Deferred; }
+            // a worker may not move the class or the wash, so a slot that has another now (an env map named since the seat, a glow) waits for main
+            bool pulls = WashPulls(_oWash[i]), decal = _oDecal[i] != 0;
+            if (!main && (DbClsOf(part, recipe, pulls, decal) != _oCls[i] || DbWashOf(part, recipe, pulls, _oCls[i], decal) != _oWash[i])) { c = snap; return Deferred; }
             bool env = DbEnvMapped(part, diffuse);
             if (env != ((slots & EnvSlot) != 0))
             {

@@ -21,10 +21,6 @@ internal static class StageOracle
         log.Info(check.Ok ? $"StageOracle.SelfCheck: passed ({rows.Count} rows)" : "StageOracle.SelfCheck: FAILED");
     }
 
-    /// <summary>The one scene that is not the same for a worker: it keeps a see-through body on the path its glow should take it off
-    /// (<c>_oWash</c>) until something else changes, where the main thread asks again with the textures.</summary>
-    internal const string Glows = "a body that glows";
-
     /// <summary>Whoever stages a pass leaves the same words: four chunks one after the other, the other way about, and the pool.
     /// Oracle: the rows of the main thread alone, but for the order in which records were marked.</summary>
     [SelfCheckSuite(SuitePhase.BeforeServices)]
@@ -32,11 +28,10 @@ internal static class StageOracle
     {
         var check = new Checker(log, "StageOracle.WorkersSelfCheck");
         if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the script would run through the session's own seats"); return; }
-        List<string> alone = [.. RecipeOracle.StageRows(check, log, null).Where(static r => !r.StartsWith("order\t", StringComparison.Ordinal) && !r.Contains($"\t{Glows}: "))];
+        List<string> alone = [.. RecipeOracle.StageRows(check, log, null).Where(static r => !r.StartsWith("order\t", StringComparison.Ordinal))];
         foreach (AlloyRenderer.StagedBy by in (AlloyRenderer.StagedBy[])[AlloyRenderer.StagedBy.Chunks, AlloyRenderer.StagedBy.ChunksBackwards, AlloyRenderer.StagedBy.Pool])
         {
             List<string> rows = RecipeOracle.StageRows(check, log, null, by);
-            check.Expect(rows.RemoveAll(static r => r.Contains($"\t{Glows}: ")) > 0, $"{by}: the scene `{Glows}` was played");
             Dictionary<string, string> now = rows.ToDictionary(Key, static r => r);
             string[] apart = [.. alone.Where(r => now.GetValueOrDefault(Key(r)) != r)];
             check.Expect(rows.Count == alone.Count && apart.Length == 0, $"{by} leaves the {alone.Count} rows the main thread alone does; it left {rows.Count}, and {apart.Length} of the main thread's are other or none");
