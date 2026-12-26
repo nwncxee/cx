@@ -223,7 +223,8 @@ model.p7.still=1
 model.p7.parts=head=32
 model.p7.target=player
 drag.nuigrid!die_*=1
-held.pick.nuigrid!die_*=iit_belt
+held.pick.nuigrid!die_0=iit_belt
+held.pick.nuigrid!die_1=cxdie
 held.size=40
 capture.cap=1
 wrap.txt=1

@@ -79,6 +79,9 @@ internal static unsafe partial class NuiModelView
         /// <summary>Is the doll framed from its bounds where the server fixes no <c>dist</c> or <c>height</c> (unless <c>fit</c> is 0), and the framing found.</summary>
         public bool Fit = true, HasBox, Measured;
         public float FitPad = 1f, ZoneLo, ZoneHi;
+        /// <summary>The server asks for the face, it is still to be looked for on this doll, and the box it was found in.</summary>
+        public bool FitFace, FaceDue, HasFace;
+        public System.Numerics.Vector3 FaceMin, FaceMax;
         /// <summary>The union of the model's bounds over every frame since it was built, which an animation can only widen.</summary>
         public System.Numerics.Vector3 BoxMin, BoxMax;
         public float FitDist = DefaultDist;
@@ -124,6 +127,8 @@ internal static unsafe partial class NuiModelView
         public bool StillsUsed, StillCapSaid;
         public int PictureGeneration = -1, PictureSession = -1;
         public uint Painted;
+        /// <summary>The texture name <see cref="ShowPng"/> shows its PNG under, and the picture there now.</summary>
+        public uint PngTex, PngPicture;
 
         public ViewState() { for (int i = 0; i < StillDolls.Length; i++) StillDolls[i] = new StillDoll(); }
     }
@@ -739,21 +744,50 @@ internal static unsafe partial class NuiModelView
     /// <summary>The engine's slot for a body-part creature's head model, a separate object attached to the body.</summary>
     private const byte HeadPart = 0xfe;   // not-an-offset: CNWCAnimBase model slot of the head
 
+    /// <summary>The head a body built from parts wears as an object of its own, or zero.</summary>
+    private static IntPtr HeadObject(ViewData v)
+        => v.Slot.Doll.Creature == IntPtr.Zero || v.Slot.Doll.Model == IntPtr.Zero ? IntPtr.Zero : new CNWCCreature(v.Slot.Doll.Creature).GetModel(HeadPart, 1);
+
+    /// <summary>Find the face the server asked for. A body built from parts wears its head as an object, which is followed; any other is measured once, when
+    /// its body is in the scene.</summary>
+    private static void FindFace(ViewState s, ViewData v)
+    {
+        IntPtr head = HeadObject(v);
+        if (head != IntPtr.Zero)
+        {
+            System.Numerics.Vector3 mid = HeadMiddle(v, new Gob(head), out System.Numerics.Vector3 size);
+            v.HasFace = NuiModelFace.Around(mid, size, out v.FaceMin, out v.FaceMax);
+            return;
+        }
+        if (!v.FaceDue) return;
+        if (v.Slot.Doll.Creature == IntPtr.Zero) { v.FaceDue = false; return; }
+        CPathfindInformation pf = new CNWCCreature(v.Slot.Doll.Creature).Pathfind;
+        if (NuiModelFace.Of(v.Slot.Doll.Model, pf.IsNull ? -1 : pf.Appearance, out v.FaceMin, out v.FaceMax) is not { } found) return;
+        v.FaceDue = false;
+        v.HasFace = found;
+        s.Log?.Info($"NuiModelView: '{v.Key}' {(found ? $"has its face in {v.FaceMin}..{v.FaceMax}" : "has no head to frame")}");
+    }
+
     /// <summary>A head and shoulders view looks along the head's own axis, which is not the body's: the head's middle, from its object's place and bounds,
     /// replaces the sideways part of <paramref name="centre"/>. Nothing changes for a creature with no separate head.</summary>
     private static void HeadAxis(ViewData v, ref System.Numerics.Vector3 centre)
     {
-        if (v.Slot.Doll.Creature == IntPtr.Zero || v.Slot.Doll.Model == IntPtr.Zero) return;
-        IntPtr head = new CNWCCreature(v.Slot.Doll.Creature).GetModel(HeadPart, 1);
+        IntPtr head = HeadObject(v);
         if (head == IntPtr.Zero) return;
-        var h = new Gob(head);
-        var body = new Gob(v.Slot.Doll.Model);
-        System.Numerics.Vector3 mid = (h.BoundsMin + h.BoundsMax) * 0.5f;
-        if (h.BoundsMin.X > h.BoundsMax.X) mid = default;
-        System.Numerics.Vector3 local = System.Numerics.Vector3.Transform(h.Position - body.Position, System.Numerics.Quaternion.Inverse(body.Rot)) + mid;
+        System.Numerics.Vector3 local = HeadMiddle(v, new Gob(head), out _);
         if (!float.IsFinite(local.X) || !float.IsFinite(local.Y)) return;
         centre.X = local.X;
         centre.Y = local.Y;
+    }
+
+    /// <summary>The middle of the head object <paramref name="h"/> in the doll's own space, and its size, 0 while the engine has no bounds for it.</summary>
+    private static System.Numerics.Vector3 HeadMiddle(ViewData v, Gob h, out System.Numerics.Vector3 size)
+    {
+        var body = new Gob(v.Slot.Doll.Model);
+        bool sized = h.BoundsMin.X <= h.BoundsMax.X;
+        size = sized ? h.BoundsMax - h.BoundsMin : default;
+        System.Numerics.Vector3 mid = sized ? (h.BoundsMin + h.BoundsMax) * 0.5f : default;
+        return System.Numerics.Vector3.Transform(h.Position - body.Position, System.Numerics.Quaternion.Inverse(body.Rot)) + mid;
     }
 
     /// <summary>Frame the doll from the size of what it draws, unless the server fixed the camera or turned fitting off. The camera looks at the middle of
@@ -777,10 +811,12 @@ internal static unsafe partial class NuiModelView
         }
         v.HasBox = true;
         if (!v.Fit || (v.Dist != null && v.Height != null)) return;
-        System.Numerics.Vector3 min = v.BoxMin, max = v.BoxMax;
-        if (creature && !v.Measured) { max.Z -= min.Z; min.Z = 0f; }
-        if (!NuiModelFrame.Frame(min, max, creature, v.ZoneLo, v.ZoneHi, ModelTurn(v), v.Angle, v.W, v.H, v.Yaw, v.Drag > 0f, v.FitPad, out System.Numerics.Vector3 centre, out float dist)) return;
-        if (creature && v.ZoneLo < v.ZoneHi) HeadAxis(v, ref centre);
+        if (first) { v.HasFace = false; v.FaceDue = creature && v.FitFace; }
+        if (creature && v.FitFace) FindFace(s, v);
+        System.Numerics.Vector3 min = v.HasFace ? v.FaceMin : v.BoxMin, max = v.HasFace ? v.FaceMax : v.BoxMax;
+        if (creature && !v.Measured && !v.HasFace) { max.Z -= min.Z; min.Z = 0f; }
+        if (!NuiModelFrame.Frame(min, max, creature && !v.HasFace, v.ZoneLo, v.ZoneHi, ModelTurn(v), v.Angle, v.W, v.H, v.Yaw, v.Drag > 0f && !v.HasFace, v.FitPad, out System.Numerics.Vector3 centre, out float dist)) return;
+        if (creature && !v.HasFace && v.ZoneLo < v.ZoneHi) HeadAxis(v, ref centre);
         v.FitDist = dist;
         v.FitCentre = centre;
         if (first) s.Log?.Info($"NuiModelView: '{v.Key}' framed {(v.Measured ? "from the model" : "from the engine's bounds")}: box {min}..{max}, zone {v.ZoneLo}..{v.ZoneHi}, looks at {centre} from {dist:0.##} m, image {v.W}x{v.H}");
@@ -795,6 +831,7 @@ internal static unsafe partial class NuiModelView
         float fit = F(v.Key, "fit", 1f);
         v.Fit = fit != 0f;
         Zone(v.Key, out v.ZoneLo, out v.ZoneHi);
+        v.FitFace = F(v.Key, "fitface", 0f) != 0f;
         v.FitPad = fit > 0f ? Math.Clamp(fit, MinFitPad, MaxFitPad) : 1f;
         v.HasBox = false;
         v.FitDist = DefaultDist;

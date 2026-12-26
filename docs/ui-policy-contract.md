@@ -139,7 +139,7 @@ as device properties (`GetPlayerDeviceProperty`, names lowercase):
 | `cx_cap_palette` | `1`: the client reads `cxpal_<id>.txt` palette files from your content and offers them as `ui.palette` choices (see [Palettes](#palettes)) |
 | `cx_cap_nuirender` | `1`: the `nui.<id>.*` render keys below apply. Live only while Alloy draws NUI, so a client with Alloy off never advertises it |
 | `cx_cap_modelview` | `11`: `@model:<key>` NUI images, cards and the held image draw a live model, or a picture of one with `still` (see [Model views](#model-views)), live only while Alloy draws and the knobs `nui.enabled` and `nui.modelview` are on, so a client with Alloy off never advertises it. Older values are listed below |
-| `cx_cap_heldimage` | `3`: the `held.image` policy key shows an image under the pointer (`nui.enabled`, `nui.heldimage`), with `held.opacity`, `held.dx` and `held.dy`, and takes `@model:<key>`. `2` held a `@model:` name and drew nothing. `1` drew it at a fixed 0.9 opacity, centred on the pointer |
+| `cx_cap_heldimage` | `4`: the `held.image` policy key shows an image under the pointer (`nui.enabled`, `nui.heldimage`), with `held.opacity`, `held.dx` and `held.dy`, and takes `@model:<key>` and the resref of a PNG. `3` held a PNG and drew nothing. `2` held a `@model:` name and drew nothing. `1` drew it at a fixed 0.9 opacity, centred on the pointer |
 | `cx_cap_heldpick` | `3`: the `held.pick.<id>` and `held.confirm` keys show a pick at once (needs the NUI element hit test as well), with `held.pickopacity` and keys for one window (`held.pick.<window id>!<id>`). `2` had no keys for one window. `1` showed a pick at a fixed 0.55 opacity |
 | `cx_cap_menu` | `2`: the client draws the rows of `menu.open` and `menu.row.<n>` at the point you name and answers with `menu;<row id>` (see [Item menu](#item-menu)), and shows a `card.@menu:<row id>` card beside the hovered row. `1` showed no cards on rows. Live while `nui.enabled` is on |
 | `cx_cap_drag` | `2`: the client drags the elements declared in `drag.<id>` lines and answers a release with `drop;<pressed id>;<id under the pointer>;<pressed window id>;<window id under the pointer>`, also over no element or on Escape (see [Drag and drop](#drag-and-drop)), and takes keys for one window (`drag.<window id>!<id>`). `1` sent the two element ids alone and had no keys for one window. Needs the NUI element hit test, and the knobs `nui.enabled` and `nui.drag` |
@@ -182,7 +182,7 @@ A client that sends an older value reads less. Each line says what that value la
 
 `cx_cap_modelview`:
 
-- `10` had no `still`: it draws such a view live, and only eight at once.
+- `10` had no `still`: it draws such a view live, and only eight at once. It had no `fitface` either.
 - `9` had no `parts` and no `colors`, so a doll could show another head or hair colour only once the creature itself wore it.
 - `8` had no `vfx=all`, so it had to be sent the effect rows again each time the target's effects changed.
 - `7` took `bg`, `lightcolor` and `lightambient` as numbers only, not as `#RRGGBB` or `#RRGGBBAA`.
@@ -242,6 +242,7 @@ NUI window underneath.
 
 `<image>` is a texture resref, `@item:<hex>`, `@look:<hex>` or `@model:<key>`, spelled as in a NUI image. Any other name (a malformed
 resref, a `@model:` with no key, a resref over 16 characters) holds the cursor and draws nothing, and `/policy` lists the value under `held.image`. The image is `held.size` px (32 unless set) for each inventory cell its art fills, at the GUI scale.
+A resref may be a TGA, DDS, KTX or PNG. A PNG is drawn `held.size` px on its longer side in its own proportions; one that is interlaced or over 1024 px draws nothing, and the log says so.
 A `@model:<key>` is the model view of that key (see [Model views](#model-views)), `held.size` px on its longer side and in the view's own proportions.
 It counts toward the 8 live views, and its doll is built when the hold starts and taken down 1.5 s after it ends.
 
@@ -983,6 +984,7 @@ stand-in until they do.
 | `fit` | `0` stops the framing: a `dist` or `height` that is not set is `4` and `0.9`. A positive number, 0.1-10, frames the model and scales the room left round it, so `1.5` stands the camera further back than `1` | `1` |
 | `fitzone` | `lo,hi`: frame only this slice of a creature's height, as fractions with 0 the floor and 1 the top, so `0.75,1` is head and shoulders. The slice is no wider than it is tall, and no wider than the image's shape leaves room for, so a head slice fills a portrait image. A body made of parts is looked at along its head's own axis. `lo` must be below `hi`. Needs a creature target (`player`, an id or `app:`); anything else frames the whole model | the whole model |
 | `rot` | `x,y,z`: the model's own turn in degrees, each -360 to 360, about the x axis, then the y, then the z of the view (x right, y toward the viewer, z up). It turns the model, not the camera: `yaw` and `pitch` still move the camera round the turned model, and the doll is framed as it is shown. An item is stood up first (see below); `rot` turns it from there. Anything that is not three numbers is no turn | `0,0,0` |
+| `fitface` | `1`: frame a creature's face: its head, wherever on the body it is, with half as much again round it. A body made of parts wears its head as a model of its own, and that is framed. In a creature that is one model (a dragon, a cow, most monsters) the head is the node the `HEAD_NAME` column of their `appearance.2da` row names, else a node with `head` in its name, measured in the standing pose. One with no head, such as an ooze, is framed as if this were not set, so leave `fitzone` out to see it whole | `0` |
 | `yaw` | degrees round the creature. `0` sees its right side, `90` its back, `180` its left, `270` its front. Past a full turn it wraps | `0` |
 | `drag` | degrees the doll turns for each pixel a left drag that began on the image travels sideways, up to `10`. `0` turns drag off. The turn adds to `yaw` and lasts until the window closes | `0` |
 | `bg` | `r,g,b,a`, each 0-1 (a missing one is 0), or a colour: `#RRGGBB` (opaque) or `#RRGGBBAA`. A malformed value is the default | `0,0,0,0` |

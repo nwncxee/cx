@@ -42,6 +42,9 @@ public sealed unsafe class HeldImageService : IExtenderService
         public long SeenDrawn;
         public readonly long Born = Environment.TickCount64;
         public int Notices, LookEpoch = -1, CursorId = DefaultCursorId;
+        /// <summary>The held resref as a texture of ours when it is a PNG, else 0; ours until the hold ends.</summary>
+        public uint Png;
+        public int PngW, PngH;
         /// <summary>The hold's item drew nothing, and the log says why once.</summary>
         public bool MissTold;
         public float SizePx = DefaultSizePx, Opacity = DefaultOpacity, PickOpacity = DefaultPickOpacity, Dx, Dy;
@@ -78,7 +81,7 @@ public sealed unsafe class HeldImageService : IExtenderService
         new Window(0, 0, 0, 0) { Focusable = false, Layer = UiLayer.AboveNui, AboveScreenFade = true, DrawContent = Frame };
         _s.Ready = true;
         Capabilities.Register("heldpick", 3, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.HeldImage.V && NuiHitTest.Armed);
-        Capabilities.Register("heldimage", 3, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.HeldImage.V);
+        Capabilities.Register("heldimage", 4, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.HeldImage.V);
         NuiKnobs.Enabled.Changed += Capabilities.Refresh;
         NuiKnobs.HeldImage.Changed += Capabilities.Refresh;
     }
@@ -125,6 +128,9 @@ public sealed unsafe class HeldImageService : IExtenderService
         mx += (int)(s.Dx * Metrics.Scale); my += (int)(s.Dy * Metrics.Scale);
         switch (s.Model.Kind)
         {
+            case HeldKind.Resref when s.Png != 0:
+                DrawFitted(s.Png, s.PngW, s.PngH, mx, my, px, alpha, topFirst: false);
+                break;
             case HeldKind.Resref:
                 TextRig.DrawIcon(s.Model.Name, mx - px / 2, my - px / 2, px, px, alpha);
                 break;
@@ -203,6 +209,7 @@ public sealed unsafe class HeldImageService : IExtenderService
     {
         s.MissTold = false;
         if (s.Minted != IntPtr.Zero) { NuiItemIcons.Destroy(s.Minted); s.Minted = IntPtr.Zero; }
+        if (s.Png != 0) { NuiModelView.DropPng(); s.Png = 0; }
         HeldImageModel m = s.Model;
         if (m.Active) NuiHitTest.WatchTopWindow(); else NuiHitTest.StopWatching();
         s.Log?.Info($"HeldImage: {(m.Active ? "holding " + m.Kind + " " + m.Name : "released")}");
@@ -210,6 +217,11 @@ public sealed unsafe class HeldImageService : IExtenderService
         {
             s.Minted = NuiItemIcons.MintLook(m.Name);
             if (s.Minted == IntPtr.Zero) Notice(s, "an @look: image made no item -- nothing follows the pointer");
+        }
+        else if (m.Kind == HeldKind.Resref)
+        {
+            s.Png = NuiModelView.ShowPng(m.Name, (int)(s.SizePx * Metrics.Scale), out s.PngW, out s.PngH, out string? why);
+            if (why != null) Notice(s, $"{m.Name}.png was not read -- {why}; nothing follows the pointer");
         }
         else if (m.Kind == HeldKind.Other)
         {
@@ -254,9 +266,15 @@ public sealed unsafe class HeldImageService : IExtenderService
     private static void DrawModel(string key, int mx, int my, float px, float alpha)
     {
         uint tex = NuiModelView.Show(key, out int tw, out int th);
+        DrawFitted(tex, tw, th, mx, my, px, alpha, topFirst: true);
+    }
+
+    /// <summary>A texture centred on the pointer, as large as fits a square of <paramref name="px"/> at its own proportions.</summary>
+    private static void DrawFitted(uint tex, int tw, int th, int mx, int my, float px, float alpha, bool topFirst)
+    {
         if (tex == 0 || tw <= 0 || th <= 0) return;
         float w = tw >= th ? px : px * tw / th, h = tw >= th ? px * th / tw : px;
-        TextRig.DrawIconTid((int)tex, mx - w / 2, my - h / 2, w, h, alpha, flipV: true);
+        TextRig.DrawIconTid((int)tex, mx - w / 2, my - h / 2, w, h, alpha, flipV: topFirst);
     }
 
     /// <summary>The item's icon centred on the pointer, as many cells as its art's own frame fills, or its base item's cells

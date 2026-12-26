@@ -4,5 +4,6 @@ pub mod mdl;
 pub mod mdl_binary_write;
 pub mod mtr;
 pub mod plt;
+pub mod png;
 pub mod tga;
 pub mod var_font;

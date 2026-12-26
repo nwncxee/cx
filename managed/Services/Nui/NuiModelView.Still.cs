@@ -26,7 +26,7 @@ internal static unsafe partial class NuiModelView
     /// <summary>The settings a picture depends on. The others (<c>drag</c>, <c>zoom</c>, <c>vfx</c> and theirs) do nothing on a still, or are the stand-in's.</summary>
     private static readonly string[] StillSettings =
     [
-        "target", "wear", "parts", "colors", "anim", "animspeed", "animloop", "bg", "fit", "fitzone", "rot", "angle", "dist", "height",
+        "target", "wear", "parts", "colors", "anim", "animspeed", "animloop", "bg", "fit", "fitzone", "fitface", "rot", "angle", "dist", "height",
         "yaw", "pitch", "clip", "light", "lightcolor", "lightdir", "lightambient",
     ];
 
