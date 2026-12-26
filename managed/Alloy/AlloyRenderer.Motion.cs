@@ -35,7 +35,7 @@ public sealed unsafe partial class AlloyRenderer
     private static int _dpUsed, _dpSeq = -1;
     /// <summary>Per ownership slot: the frame its snapshot is from, and where in <see cref="_dpStage"/> and
     /// how many vertices.</summary>
-    private static readonly int[] _oDpAt = new int[MaxOwned], _oDpBase = new int[MaxOwned], _oDpN = new int[MaxOwned];
+    private static readonly int[] _oDpAt = StageTable.Pinned<int>(MaxOwned), _oDpBase = new int[MaxOwned], _oDpN = new int[MaxOwned];
     /// <summary>Last frame's dangly vertices, read by the mover sweep alone.</summary>
     internal const uint BindDanglyPrev = SsboSlots.DanglyPrev;
 

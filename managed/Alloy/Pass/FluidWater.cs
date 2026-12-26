@@ -176,8 +176,8 @@ internal sealed class FluidWaterState
     public readonly BuoyancyEntry[] BuoyEntries = new BuoyancyEntry[FluidWater.MaxBuoyancyObjects];
     public readonly short[] BuoySlotByObj = FluidWater.NewWetSlotMap();
     public readonly byte[] BuoyKindByObj = StageTable.Pinned<byte>(SceneDb.MaxObjects);
-    public readonly float[] BuoyZByObj = new float[SceneDb.MaxObjects];
-    public readonly Matrix4x4[] BuoyMatByObj = new Matrix4x4[SceneDb.MaxObjects];
+    public readonly float[] BuoyZByObj = StageTable.Pinned<float>(SceneDb.MaxObjects);
+    public readonly Matrix4x4[] BuoyMatByObj = StageTable.Pinned<Matrix4x4>(SceneDb.MaxObjects);
     public int BuoyCount;
     public int BuoyActiveCount;
     public int BuoyProbeCount;

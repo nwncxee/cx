@@ -72,6 +72,10 @@ internal static unsafe class PoseTable
     internal static int Slots => _view->Slots;
     internal static int Top => _view->Top;
 
+    /// <summary>Where the palettes of this frame and of the last are until the table grows.</summary>
+    internal static BonePalette* NowAt => _view->Now;
+    internal static BonePalette* BeforeAt => _view->Before;
+
     /// <summary>This frame's palettes, and the last frame's.</summary>
     internal static Span<BonePalette> Now => new(_view->Now, _view->Slots);
     internal static Span<BonePalette> Before => new(_view->Before, _view->Slots);

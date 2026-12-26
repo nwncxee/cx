@@ -2,60 +2,257 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::*;
+use crate::alloy::db::arena::shared::Shared as Arena;
+use crate::alloy::db::recipes::Recipes;
 use crate::alloy::db::seats::{Gate, Seats, Sizes};
 
-const N: usize = 4;
+pub(super) const N: usize = 4;
+
+/// The terms of a material with 5 for the word that says how wet it is.
+const WET: [[f32; 4]; 3] = [[0.0; 4], [0.0; 4], [0.0, 5.0, 0.0, 0.0]];
 
 /// Four slots of a pass, all of them settled: slot `i` has part `i + 1` of object `i + 1`.
-struct World {
-    seats: Seats,
-    parts: RecordTable,
-    objects: RecordTable,
-    part_obj: Vec<u32>,
-    unseen: Vec<Unseen>,
-    root: Vec<u32>,
-    attach: Vec<u32>,
-    flags: Vec<u16>,
-    seam: Vec<u32>,
-    slot: Vec<i32>,
-    cls: Vec<u8>,
-    dissolves: Vec<u8>,
-    verdict: Vec<u8>,
-    drawn: Vec<u8>,
-    row: Vec<Row>,
-    left: Vec<i32>,
-    bone: Vec<i32>,
-    lit: Vec<u8>,
-    textures: Vec<i32>,
-    record: Vec<Record>,
-    params: Vec<Params>,
-    sphere: Vec<[f32; 4]>,
-    entered: Vec<i64>,
-    composed: Vec<i32>,
-    wet: Vec<u32>,
-    bobs: Vec<u8>,
-    authored: Vec<AtomicUsize>,
-    ground: Vec<u8>,
+pub(super) struct World {
+    pub(super) seats: Seats,
+    pub(super) parts: RecordTable,
+    pub(super) objects: RecordTable,
+    pub(super) part_obj: Vec<u32>,
+    pub(super) unseen: Vec<Unseen>,
+    pub(super) root: Vec<u32>,
+    pub(super) attach: Vec<u32>,
+    pub(super) flags: Vec<u16>,
+    pub(super) seam: Vec<u32>,
+    pub(super) slot: Vec<i32>,
+    pub(super) cls: Vec<u8>,
+    pub(super) dissolves: Vec<u8>,
+    pub(super) verdict: Vec<u8>,
+    pub(super) drawn: Vec<u8>,
+    pub(super) row: Vec<Row>,
+    pub(super) left: Vec<i32>,
+    pub(super) bone: Vec<i32>,
+    pub(super) lit: Vec<u8>,
+    pub(super) textures: Vec<i32>,
+    pub(super) record: Vec<Record>,
+    pub(super) params: Vec<Params>,
+    pub(super) sphere: Vec<[f32; 4]>,
+    pub(super) entered: Vec<i64>,
+    pub(super) composed: Vec<i32>,
+    pub(super) wet: Vec<u32>,
+    pub(super) bobs: Vec<u8>,
+    pub(super) authored: Vec<AtomicUsize>,
+    pub(super) ground: Vec<u8>,
     /// What slot 2 has otherwise than the others, with its gate.
-    odd: fn(&mut Settled, &Gate),
-    rest: Rest,
+    pub(super) odd: fn(&mut Settled, &Gate),
+    pub(super) rest: Rest,
+    pub(super) full: Full,
+}
+
+/// What the full stage alone reads and writes.
+pub(super) struct Full {
+    pub(super) recipes: Recipes,
+    pub(super) arena: Arena,
+    pub(super) scenes: RecordTable,
+    /// By object, by part, by scene.
+    pub(super) tint: Vec<[f32; 4]>,
+    pub(super) emissive: Vec<[f32; 3]>,
+    pub(super) scene: Vec<u32>,
+    pub(super) visible: Vec<u8>,
+    pub(super) reach: Vec<[f32; 4]>,
+    pub(super) lod_shown: Vec<u8>,
+    pub(super) world: Vec<[f32; 16]>,
+    pub(super) alpha: Vec<f32>,
+    pub(super) fade: Vec<f32>,
+    pub(super) self_illum: Vec<[f32; 3]>,
+    pub(super) reveal: Vec<f32>,
+    pub(super) enabled: Vec<u8>,
+    pub(super) merged: Vec<u8>,
+    pub(super) lod_tree: Vec<u8>,
+    pub(super) is_world: Vec<u8>,
+    /// By object.
+    pub(super) bob_up: Vec<f32>,
+    pub(super) bob_by: Vec<[f32; 16]>,
+    /// By slot.
+    pub(super) cls: Vec<u8>,
+    pub(super) src: Vec<u8>,
+    pub(super) dst: Vec<u8>,
+    pub(super) wash: Vec<u8>,
+    pub(super) decal: Vec<u8>,
+    pub(super) no_cull: Vec<u8>,
+    pub(super) moves: Vec<u8>,
+    pub(super) entry: Vec<i32>,
+    pub(super) feat: Vec<[f32; 4]>,
+    pub(super) cos: Vec<f32>,
+    pub(super) sin: Vec<f32>,
+    pub(super) tid: Vec<i32>,
+    pub(super) slots: Vec<i32>,
+    pub(super) index_at: Vec<isize>,
+    pub(super) index_count: Vec<i32>,
+    pub(super) base_vertex: Vec<i32>,
+    pub(super) centre: [Vec<f32>; 3],
+    pub(super) radius: Vec<f32>,
+    pub(super) middle: [Vec<f32>; 3],
+    pub(super) box_radius: Vec<f32>,
+    pub(super) world_box: Vec<SceneBox>,
+    pub(super) cull_box: Vec<[f32; 8]>,
+    pub(super) cast_sphere: Vec<[f32; 4]>,
+    pub(super) cast_slack: Vec<f32>,
+    pub(super) cast_model: Vec<[f32; 16]>,
+    pub(super) cast_moved_at: Vec<i32>,
+    pub(super) cast_ok: Vec<u8>,
+    pub(super) cast_faded: Vec<u8>,
+    pub(super) fading: Vec<u8>,
+    pub(super) cast_key: Vec<u32>,
+    pub(super) moved_at: Vec<i32>,
+    pub(super) dangly_at: Vec<i32>,
+    pub(super) columns: Option<Columns>,
+    /// By rank.
+    pub(super) todo: Vec<Todo>,
+    pub(super) dirty: Vec<i32>,
+    pub(super) touched: Vec<i32>,
+    pub(super) bounds: Vec<i32>,
+    pub(super) poses: [Vec<Pose>; 2],
+    pub(super) dangly_frame: i32,
+    pub(super) unseen: (f32, u8),
+    pub(super) outline_only: u8,
+    pub(super) leaves: u8,
+    pub(super) track: u8,
+}
+
+/// A place `x` along the first axis, unturned.
+pub(super) fn at(x: f32) -> [f32; 16] {
+    let mut m = [0.0; 16];
+    (m[0], m[5], m[10], m[15], m[12]) = (1.0, 1.0, 1.0, 1.0, x);
+    m
+}
+
+impl Full {
+    fn new() -> Self {
+        let mut scenes = RecordTable::new(4, false, false);
+        let scene = scenes.alloc();
+        Self {
+            recipes: Recipes::new(),
+            arena: Arena::default(),
+            scenes,
+            tint: vec![[1.0; 4]; 8],
+            emissive: vec![[0.0; 3]; 8],
+            scene: vec![scene; 8],
+            visible: vec![1; 8],
+            reach: vec![[0.0; 4]; 8],
+            lod_shown: vec![0; 8],
+            world: (0..8).map(|k| at(k as f32)).collect(),
+            alpha: vec![1.0; 8],
+            fade: vec![1.0; 8],
+            self_illum: vec![[0.0; 3]; 8],
+            reveal: vec![1.0; 8],
+            enabled: vec![1; 8],
+            merged: vec![0; 8],
+            lod_tree: vec![0; 8],
+            is_world: vec![1; 4],
+            bob_up: vec![0.0; 8],
+            bob_by: vec![at(0.0); 8],
+            cls: vec![1; N],
+            src: vec![4; N],
+            dst: vec![5; N],
+            wash: vec![0; N],
+            decal: vec![0; N],
+            no_cull: vec![0; N],
+            moves: vec![1; N],
+            entry: vec![40, 41, 42, 43],
+            feat: vec![[0.0, -1.0, 3.0, 0.0]; N],
+            cos: vec![0.5; N],
+            sin: vec![0.25; N],
+            tid: vec![70, 71, 72, 73],
+            slots: vec![6; N],
+            index_at: vec![24; N],
+            index_count: vec![36; N],
+            base_vertex: vec![100; N],
+            centre: [vec![0.0; N], vec![1.0; N], vec![0.0; N]],
+            radius: vec![2.0; N],
+            middle: [vec![0.0; N], vec![0.0; N], vec![1.0; N]],
+            box_radius: vec![3.0; N],
+            world_box: vec![SceneBox::default(); N],
+            cull_box: vec![[1.0, 0.0, 0.0, 9.0, -1.0, 0.0, 0.0, 0.0]; N],
+            cast_sphere: vec![[0.0; 4]; N],
+            cast_slack: vec![0.0; N],
+            cast_model: vec![[0.0; 16]; N],
+            cast_moved_at: vec![0; N],
+            cast_ok: vec![0; N],
+            cast_faded: vec![0; N],
+            fading: vec![0; N],
+            cast_key: vec![7; N],
+            moved_at: vec![0; N],
+            dangly_at: vec![0; N],
+            columns: None,
+            todo: vec![Todo::default(); N],
+            dirty: vec![-1; 2 * N],
+            touched: vec![-1; 2 * N],
+            bounds: vec![-1; 2 * N],
+            poses: [vec![[0; 1024]; 2], vec![[0; 1024]; 2]],
+            dangly_frame: 0,
+            unseen: (0.5, 0),
+            outline_only: 0,
+            leaves: 0,
+            track: 0,
+        }
+    }
+
+    fn columns(&mut self) -> *const Columns {
+        self.columns.insert(Columns {
+            cls: self.cls.as_ptr(),
+            src: self.src.as_ptr(),
+            dst: self.dst.as_ptr(),
+            wash: self.wash.as_ptr(),
+            decal: self.decal.as_ptr(),
+            no_cull: self.no_cull.as_ptr(),
+            moves: self.moves.as_ptr(),
+            entry: self.entry.as_ptr(),
+            feat: self.feat.as_ptr(),
+            cos: self.cos.as_ptr(),
+            sin: self.sin.as_ptr(),
+            tid: self.tid.as_ptr(),
+            slots: self.slots.as_ptr(),
+            index_at: self.index_at.as_ptr(),
+            index_count: self.index_count.as_ptr(),
+            base_vertex: self.base_vertex.as_ptr(),
+            centre_x: self.centre[0].as_ptr(),
+            centre_y: self.centre[1].as_ptr(),
+            centre_z: self.centre[2].as_ptr(),
+            radius: self.radius.as_ptr(),
+            box_x: self.middle[0].as_ptr(),
+            box_y: self.middle[1].as_ptr(),
+            box_z: self.middle[2].as_ptr(),
+            box_radius: self.box_radius.as_ptr(),
+            world_box: self.world_box.as_mut_ptr(),
+            cull_box: self.cull_box.as_mut_ptr(),
+            cast_sphere: self.cast_sphere.as_mut_ptr(),
+            cast_slack: self.cast_slack.as_mut_ptr(),
+            cast_model: self.cast_model.as_mut_ptr(),
+            cast_moved_at: self.cast_moved_at.as_mut_ptr(),
+            cast_ok: self.cast_ok.as_mut_ptr(),
+            cast_faded: self.cast_faded.as_mut_ptr(),
+            fading: self.fading.as_mut_ptr(),
+            cast_key: self.cast_key.as_mut_ptr(),
+            moved_at: self.moved_at.as_mut_ptr(),
+            dangly_at: self.dangly_at.as_ptr(),
+        })
+    }
 }
 
 /// The pass's own numbers.
 #[derive(Clone, Copy)]
-struct Rest {
-    epoch: i32,
-    frame: i32,
-    serial: i32,
-    level_epoch: i32,
-    any_wet: u8,
-    any_bobs: u8,
-    lighting: u8,
-    levels: Levels,
+pub(super) struct Rest {
+    pub(super) epoch: i32,
+    pub(super) frame: i32,
+    pub(super) serial: i32,
+    pub(super) level_epoch: i32,
+    pub(super) any_wet: u8,
+    pub(super) any_bobs: u8,
+    pub(super) lighting: u8,
+    pub(super) levels: Levels,
 }
 
 impl World {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut objects = RecordTable::new(8, false, false);
         let mut parts = RecordTable::new(8, false, false);
         let ids: Vec<u32> = (0..N).map(|_| objects.alloc()).collect();
@@ -68,8 +265,8 @@ impl World {
         for i in 0..N {
             seats.name(i, i as i32 + 1, 1);
         }
-        let record = vec![Record { before: [0.0; 69], wet: 5.0, after: [0.0; 2] }; N];
-        let params = vec![Params { before: [0.0; 17], wet: 5.0, after: [0.0; 4] }; N];
+        let record = vec![Record { ext: WET, ..Record::default() }; N];
+        let params = vec![Params { ext: WET, ..Params::default() }; N];
         Self {
             seats,
             parts,
@@ -122,10 +319,11 @@ impl World {
                     player_full: 1,
                 },
             },
+            full: Full::new(),
         }
     }
 
-    fn pass(&mut self) -> Pass {
+    pub(super) fn pass(&mut self) -> Pass {
         let r = self.rest;
         Pass {
             slot: self.slot.as_ptr(),
@@ -138,14 +336,32 @@ impl World {
             bone: self.bone.as_ptr(),
             lit: self.lit.as_ptr(),
             textures: self.textures.as_ptr(),
-            record: self.record.as_ptr(),
+            record: self.record.as_mut_ptr(),
             params: self.params.as_ptr(),
-            sphere: self.sphere.as_ptr(),
+            sphere: self.sphere.as_mut_ptr(),
             entered: self.entered.as_mut_ptr(),
             composed: self.composed.as_ptr(),
             wet: self.wet.as_ptr(),
             bobs: self.bobs.as_ptr(),
+            bob_up: self.full.bob_up.as_ptr(),
+            bob_by: self.full.bob_by.as_ptr(),
             authored: self.authored.as_ptr(),
+            columns: self.full.columns(),
+            todo: self.full.todo.as_mut_ptr(),
+            dirty: self.full.dirty.as_mut_ptr(),
+            touched: self.full.touched.as_mut_ptr(),
+            bounds: self.full.bounds.as_mut_ptr(),
+            pose_now: self.full.poses[0].as_ptr(),
+            pose_before: self.full.poses[1].as_ptr(),
+            part_clock: 50,
+            object_clock: 60,
+            poses: 2,
+            dangly_frame: self.full.dangly_frame,
+            unseen_opacity: self.full.unseen.0,
+            unseen_glow: self.full.unseen.1,
+            outline_only: self.full.outline_only,
+            leaves: self.full.leaves,
+            track: self.full.track,
             routed: self.slot.len() as i32,
             slots: N as i32,
             objects: 8,
@@ -160,7 +376,7 @@ impl World {
         }
     }
 
-    fn stage(&self) -> Stage {
+    pub(super) fn stage(&self) -> Stage {
         let scene = Scene {
             parts: &self.parts,
             objects: &self.objects,
@@ -172,9 +388,25 @@ impl World {
             obj_attach: self.attach.as_ptr(),
             obj_flags: self.flags.as_ptr(),
             obj_seam: self.seam.as_ptr(),
+            obj_tint: self.full.tint.as_ptr(),
+            obj_emissive: self.full.emissive.as_ptr(),
+            obj_scene: self.full.scene.as_ptr(),
+            obj_visible: self.full.visible.as_ptr(),
+            obj_sphere: self.full.reach.as_ptr(),
+            obj_lod_shown: self.full.lod_shown.as_ptr(),
+            part_world: self.full.world.as_ptr(),
+            part_alpha: self.full.alpha.as_ptr(),
+            part_fade: self.full.fade.as_ptr(),
+            part_self_illum: self.full.self_illum.as_ptr(),
+            part_reveal: self.full.reveal.as_ptr(),
+            part_enabled: self.full.enabled.as_ptr(),
+            part_merged: self.full.merged.as_ptr(),
+            part_lod_tree: self.full.lod_tree.as_ptr(),
+            scenes: &self.full.scenes,
+            scene_is_world: self.full.is_world.as_ptr(),
         };
         // SAFETY: the world outlives the stage of one test's step.
-        let stage = unsafe { Stage::over(self.seats.view(), scene) };
+        let stage = unsafe { Stage::over(self.seats.view(), scene, self.full.recipes.lent().view(), &raw const *self.full.arena) };
         for i in 0..N {
             let row = Row { slot: i as i32, item: i as i32 + 1, cls: 1, tid: 70 + i as i32, level: 9, ..Row::default() };
             let mut s = Settled {
@@ -252,7 +484,7 @@ fn every_change_calls_for_the_full_stage() {
         ("dimmed", |w| w.unseen[3].amount = 0.5),
         ("heard, not seen", |w| w.unseen[3].on = 1),
         ("composed anew", |w| w.composed[3] = 7),
-        ("still wet when the water is gone", |w| w.record[2].wet = 21.0),
+        ("still wet when the water is gone", |w| w.record[2].ext[2][1] = 21.0),
         ("in the water", |w| (w.rest.any_wet, w.wet[3]) = (1, 64)),
         ("bobs", |w| (w.rest.any_bobs, w.bobs[3]) = (1, 2)),
         ("rides on what bobs", |w| {
@@ -325,9 +557,9 @@ fn every_change_calls_for_the_full_stage() {
 fn what_does_not_call_for_it() {
     let same: [fn(&mut World); 5] = [
         |w| (w.lit, w.rest.lighting) = (vec![0; N], 0),
-        |w| (w.lit[2], w.record[2].wet) = (0, 21.0),
-        |w| (w.rest.any_wet, w.wet[3], w.record[2].wet) = (1, 64, 69.0),
-        |w| (w.rest.any_wet, w.record[2].wet, w.params[2].wet) = (1, 21.0, 21.0),
+        |w| (w.lit[2], w.record[2].ext[2][1]) = (0, 21.0),
+        |w| (w.rest.any_wet, w.wet[3], w.record[2].ext[2][1]) = (1, 64, 69.0),
+        |w| (w.rest.any_wet, w.record[2].ext[2][1], w.params[2].ext[2][1]) = (1, 21.0, 21.0),
         |w| (w.bobs[3], w.wet[3]) = (1, 64),
     ];
     for (k, change) in same.into_iter().enumerate() {

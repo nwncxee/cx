@@ -1,0 +1,180 @@
+using System;
+using System.Linq;
+using System.Numerics;
+using CX.Alloy.Db;
+using CX.Alloy.Mdl;
+using CX.Alloy.Seam;
+using CX.Framework;
+using Fact = CX.Alloy.StageTable.Fact;
+
+namespace CX.Alloy;
+
+/// <summary>The scenes of <see cref="StageOracle.FactsSelfCheck"/>: nothing of them is recorded.</summary>
+internal static partial class RecipeOracle
+{
+    internal static void StageFacts(Checker check, ExtenderLog log) => Script.StageFacts(check, log);
+
+    private sealed partial class Script
+    {
+        internal static void StageFacts(Checker check, ExtenderLog log)
+        {
+            var s = new Script { _check = check, _log = log, _by = AlloyRenderer.StagedBy.Main };
+            RunSeats(() =>
+            {
+                s.Stages("what is said of a part", s.PartsSpokenOf);
+                s.Stages("what is said of a pair", s.PairsSpokenOf);
+                s.Stages("what is said of a pass", s.PassesSpokenOf);
+                s.Stages("what a pass leaves", s.PassesLeave);
+                s.Stages("a name of the dead", s.DeadRenamed);
+            });
+        }
+
+        /// <summary>The facts that say what a part is, not what became of its record.</summary>
+        private const Fact OfThePart = Fact.Dissolves | Fact.Effect | Fact.Ground | Fact.Bare | Fact.Proxy | Fact.Deforms | Fact.Joins | Fact.Cuts | Fact.Casts;
+
+        private void Says(string what, int part, Fact want, float slack = 0f)
+        {
+            StageTable.Todo t = _stage!.SaidOf(SlotOf(part));
+            _check.Expect((t.Facts & OfThePart) == want && t.Slack == slack, $"{what}: {want} and a slack of {slack}, and C# says {t.Facts & OfThePart} and {t.Slack}");
+        }
+
+        private void PartsSpokenOf()
+        {
+            Picture("orc_o"); Picture("orc_b", TexCoverage.Blended);
+            ModelDef m = Model("orc_plain", Quad("orc_o"), Quad("orc_b", 1f)), effect = Model("orc_effect", Quad("orc_o")), swings = Skinned("orc_swings");
+            effect.Classification = HitTest.ClassEffect;
+            (swings.Nodes[1].Kind, swings.Nodes[1].Rig, swings.Nodes[2].Kind) = (NodeKind.Dangly, new Physics.DanglyRig { Skin = Skin() }, NodeKind.TriMesh);
+            DbId x = Thing(m, new Vector3(10, 10, 0)), y = Thing(m, new Vector3(20, 10, 0)), e = Thing(effect, new Vector3(30, 10, 0)), d = Thing(swings, new Vector3(40, 10, 0));
+            Folds("four", 2);
+            _stage!.Anew();
+            Says("a plain part", PartOf(x), Fact.Joins); Says("a blended one", PartOf(x, 2), Fact.Joins); Says("an effect's", PartOf(e), Fact.Joins | Fact.Effect);
+            TileHlod.ProxySlotForCheck(SlotOf(PartOf(x)), true);
+            _stage.Anew();
+            Says("one that stands for a block", PartOf(x), Fact.Joins | Fact.Proxy); Says("one that does not", PartOf(y), Fact.Joins);
+            TileHlod.ProxySlotForCheck(SlotOf(PartOf(x)), false);
+            _stage.Classed(SlotOf(PartOf(x)), AlloyClass.Water); _stage.Classed(SlotOf(PartOf(y)), AlloyClass.Water);
+            SceneDb.PartDissolve[PartOf(x)] = 0.5f;
+            _stage.Anew();
+            Says("water the camera looks through", PartOf(x), Fact.Dissolves); Says("water it does not", PartOf(y), 0);
+            SceneDb.PartDissolve[PartOf(x)] = 1f;
+            // two that a rig poses, and one of them hangs
+            int s = AlloyRenderer.DbAllocBone();
+            Pose(s * AlloyRenderer.BoneCount, 1f, 64);
+            foreach (int k in (int[])[1, 3]) { Stands(PartOf(d, k), s * AlloyRenderer.BoneCount); DbAnim.DanglyReachForCheck(PartOf(d, k), 16, 0.375f); }
+            Fold("posed");
+            _stage.Anew();
+            Says("a rig that hangs", PartOf(d), Fact.Joins, slack: 0.375f); Says("one that does not", PartOf(d, 3), Fact.Joins); Says("one nobody poses", PartOf(d, 2), Fact.Joins);
+            foreach (int k in (int[])[1, 3]) DbAnim.DanglyReachForCheck(PartOf(d, k), 0, 0f);
+            _stage.Swings(SlotOf(PartOf(d, 2)));
+            _check.Expect(AlloyRenderer.StageForCheck.RowOf(SlotOf(PartOf(d, 2))) is { Dangly: true, Moved: true }, "a mesh that swung this frame is a mover");
+            _check.Expect(AlloyRenderer.StageForCheck.RowOf(SlotOf(PartOf(e))) is { Dangly: false, Moved: false }, "and one that did not is none");
+            AlloyRenderer.DbFreeBone(s);
+        }
+
+        /// <summary>Parts of one class and light beside each other, each with a pair of its own.</summary>
+        private void PairsSpokenOf()
+        {
+            Picture("orc_o"); Picture("orc_b", TexCoverage.Blended);
+            string[] names = ["one", "two", "three"];
+            foreach (string n in names) Pair($"orc_{n}", n);
+            MeshDef[] all = [Quad("orc_o"), Quad("orc_o", 1f), Quad("orc_o", 2f), Quad("orc_o", 3f), Quad("orc_b", 4f), Quad("orc_b", 5f)];
+            for (int k = 0; k < 3; k++) all[k + 1].MaterialName = $"orc_{names[k]}";
+            (all[4].MaterialName, all[5].MaterialName) = ("orc_one", "orc_three");
+            ModelDef m = Model("orc_pairs", all);
+            foreach (int k in (int[])[5, 6]) (m.Nodes[k].Kind, m.Nodes[k].Skin) = (NodeKind.Skin, Skin());
+            DbId x = Thing(m, new Vector3(10, 10, 0));
+            Folds("a body with three pairs", 2);
+            int[] feats = [.. Enumerable.Range(2, 3).Select(k => DrawRecipe.Feat(DrawRecipe.Intern(m, k, false)))];
+            _check.Expect(feats.Distinct().Count() == 3 && feats.All(static f => f > 1), $"three pairs have a feature each: {string.Join(' ', feats)}");
+            ContentPrograms.SelfCheckSettle(feats[0], vsStock: true, cuts: true, setsAlpha: false);
+            ContentPrograms.SelfCheckSettle(feats[1], vsStock: false, cuts: false, setsAlpha: false);
+            ContentPrograms.SelfCheckSettle(feats[2], vsStock: true, cuts: false, setsAlpha: false);
+            Folds("the pairs are built", 2);
+            _stage!.Anew();
+            Says("no pair", PartOf(x), Fact.Joins); Says("a pair that cuts", PartOf(x, 2), Fact.Joins | Fact.Cuts);
+            Says("one that moves its mesh", PartOf(x, 3), Fact.Deforms); Says("one that does neither", PartOf(x, 4), Fact.Joins);
+            int s = AlloyRenderer.DbAllocBone();
+            Pose(s * AlloyRenderer.BoneCount, 1f, 64);
+            foreach (int k in (int[])[5, 6]) Stands(PartOf(x, k), s * AlloyRenderer.BoneCount);
+            Fold("and is posed");
+            _stage.Anew();
+            Says("blended, posed, and its pair cuts", PartOf(x, 5), Fact.Joins | Fact.Cuts | Fact.Casts); Says("and one whose pair does not", PartOf(x, 6), Fact.Joins);
+            AlloyRenderer.DbFreeBone(s);
+        }
+
+        private void PassesSpokenOf()
+        {
+            Picture("orc_o");
+            Thing(Model("orc_one", Quad("orc_o")), new Vector3(10, 10, 0));
+            Folds("one", 2);
+            foreach (bool on in (bool[])[true, false])
+            {
+                _stage!.Turn(Lod.Leaves, on); _stage.Dressed(new Unseen.Look(on ? 0.25f : 1f, on));
+                _stage.Pass();
+                ref readonly StageTable.Pass told = ref AlloyRenderer.StageForCheck.Told;
+                _check.Expect(told.Leaves == on && told.UnseenGlow == on && told.UnseenOpacity == (on ? 0.25f : 1f),
+                              $"leaves thin and silhouettes glow: {on}, and the pass is told {told.Leaves} and {told.UnseenGlow}, {told.UnseenOpacity}");
+            }
+        }
+
+        private void PassesLeave()
+        {
+            Picture("orc_o");
+            ModelDef m = Model("orc_two", Quad("orc_o"), Quad("orc_o", 1f));
+            DbId tile = Thing(m, new Vector3(10, 10, 0), TileOf), still = Thing(m, new Vector3(20, 10, 0), Still), body = Thing(Model("orc_body", Quad("orc_o")), new Vector3(30, 10, 0), ObjFlag.Creature);
+            Is("who stands", () => { }, []);
+            Is("every record is asked again", AlloyRenderer.RecordsForgottenForCheck, [tile, still, body], tiles: 2, objects: 2, creatures: 1);
+            Is("still scenery is pushed", () => Push(still, 1f), [still], boxes: 2);
+            int[] batched = [SlotOf(PartOf(still)), SlotOf(PartOf(tile, 2))];
+            foreach (int slot in batched) AlloyRenderer.StageForCheck.Batched(slot, true);
+            Is("and again, of a batch", () => Push(still, 2f), [still], boxes: 2, ofBatches: 1);
+            foreach (int slot in batched) AlloyRenderer.StageForCheck.Batched(slot, false);
+            Is("a creature is", () => Push(body, 1f), [body]);
+            Is("a tile throws no shadow", () => Shades(tile, false), []);
+            Is("and does again", () => Shades(tile, true), [], admitted: [tile]);
+
+            // told to nobody but the pass, for the fold would do the same first
+            static void Push(DbId id, float by)
+            {
+                foreach (int p in PartsOf(id)) { SceneDb.PartWorld[p] = Matrix4x4.CreateTranslation(SceneDb.ObjPos[id.Index] + new Vector3(by, 0, 0)); SceneDb.Parts.Mark(p, Dirty.Xform); }
+            }
+            static void Shades(DbId id, bool does)
+            {
+                SceneDb.ObjFlags[id.Index] = does ? TileOf : TileOf | ObjFlag.NoShadow;
+                SceneDb.Touch(id, Dirty.Material);
+            }
+            void Is(string what, Action change, DbId[] bounds, DbId[]? admitted = null, long boxes = 0, long ofBatches = 0, int tiles = 0, int objects = 0, int creatures = 0)
+            {
+                Folds($"before {what}", 3);
+                FoldOnly();
+                change();
+                AlloyRenderer.StageForCheck.Left left = _stage!.Leaves();
+                Step(what); FrameGoes();
+                int[] moved = Slots(bounds);
+                _check.Expect(left.Bounds.SequenceEqual(moved) && left.CastBounds.SequenceEqual(moved),
+                              $"{what}: the bounds of {string.Join(' ', moved)} are sent, and it is {string.Join(' ', left.Bounds)}, for the casters {string.Join(' ', left.CastBounds)}");
+                _check.Expect(left.Admitted.Order().SequenceEqual(Slots(admitted ?? [])), $"{what}: {string.Join(' ', Slots(admitted ?? []))} begin to cast, and it is {string.Join(' ', left.Admitted)}");
+                _check.Expect((left.Still, left.StillBatched) == (boxes, ofBatches), $"{what}: {boxes} still boxes, {ofBatches} of a batch, and it is {left.Still} and {left.StillBatched}");
+                _check.Expect((left.Tiles, left.Objects, left.Creatures) == (tiles, objects, creatures), $"{what}: {tiles} tile, {objects} object, {creatures} creature records anew, and it is {left.Tiles}, {left.Objects}, {left.Creatures}");
+            }
+
+            static int[] Slots(DbId[] of) => [.. of.SelectMany(PartsOf).Select(SlotOf).Where(static s => s >= 0).Order()];
+        }
+
+        /// <summary>A part whose object is gone draws nothing, but the name its record was given is sent like any other's.</summary>
+        private void DeadRenamed()
+        {
+            Picture("orc_o"); Picture("orc_other");
+            DbId x = Thing(Model("orc_one", Quad("orc_o")), new Vector3(10, 10, 0));
+            Folds("one", 2);
+            int part = PartOf(x);
+            uint name = AlloyRenderer.DiffuseForCheck(SlotOf(part));
+            ObjectTex.Replace(x, "orc_o", "orc_other"); FoldOnly();
+            SceneDb.PartObj[part] = DbId.Make(x.Index, x.Gen + 1);
+            _stage!.Pass();
+            Step("its picture changes as its object goes");
+            _check.Expect(AlloyRenderer.DiffuseForCheck(SlotOf(part)) != name, "the record was given another picture");
+            SceneDb.PartObj[part] = x;
+        }
+    }
+}

@@ -19,7 +19,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>What a colour pass stages for the seats, as <see cref="StageOracle"/> reads it: every word a record, a batch row,
     /// a palette lane or a colour row has, what each pass marks for the GPU, and what the GPU would hold after it. The first
     /// <see cref="Window"/> seats are put aside and blank while it is held, and go back at <see cref="Dispose"/>.</summary>
-    internal sealed class StageForCheck : IDisposable
+    internal sealed partial class StageForCheck : IDisposable
     {
         private const int Window = 4096, Chunks = 4, FirstFrame = 4096;
         private const float Steps = 4096f;

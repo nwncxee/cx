@@ -161,7 +161,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <see cref="_dSph"/>: <c>Min.xyz..Max.xyz</c> is the tight world box, <c>Min.W</c> is the encoded HLOD
     /// chunk-switch tag (<see cref="CullPass.EncodeHlod"/>), and <c>Max.W</c> carries cull tag bits
     /// (<see cref="CullPass.BoxFlagSmallProp"/>, <see cref="CullPass.BoxFlagCharacter"/>, <see cref="CullPass.BoxFlagPlayer"/>).</summary>
-    private static readonly CullBox[] _dBox = new CullBox[MaxRecords];
+    private static readonly CullBox[] _dBox = StageTable.Pinned<CullBox>(MaxRecords);
 
     /// <summary>Stamp slot <paramref name="slot"/>'s HLOD chunk-switch tag (<see cref="CullPass.EncodeHlod"/>)
     /// into <see cref="_dBox"/> and mark bounds dirty for <see cref="CullPassVk"/>.</summary>
@@ -1420,7 +1420,7 @@ public sealed unsafe partial class AlloyRenderer
         public readonly int[] Cast = new int[Cap];
         public int CastN;
         public bool CastFull = true;
-        public readonly uint[] CastKey = new uint[MaxOwned];
+        public readonly uint[] CastKey = StageTable.Pinned<uint>(MaxOwned);
     }
 
     private static readonly SphereDirtyState _sphDirty = new();

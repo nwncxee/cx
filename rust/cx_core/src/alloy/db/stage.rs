@@ -14,10 +14,16 @@ use core::sync::atomic::Ordering::Relaxed;
 
 use crate::alloy::async_jobs::{mesh_lod_character_level, mesh_lod_level};
 use crate::alloy::db::arena::layout::sqrt;
+use crate::alloy::db::arena::shared::Head;
 use crate::alloy::db::db_table::INDEX_MASK;
+use crate::alloy::db::recipes::SharedView;
 use crate::alloy::db::record_table::RecordTable;
 use crate::alloy::db::seats::SeatView;
 use crate::alloy::renderer_batches::stage_chunk_bounds;
+use crate::alloy::renderer_scene::SceneBox;
+
+pub mod write;
+pub use write::{Glimpse, Todo, Wrote};
 
 /// Classes up to this one settle: opaque, cutout and blended.
 const LAST_SETTLING: u8 = 2;
@@ -30,22 +36,43 @@ const HOPS: usize = 8;
 const FLAG_CREATURE: u16 = 1;
 const SEAM_CHARACTER: u32 = 1 << 3;
 
-/// A draw record, of which this reads the one word that says how wet it is: `Ext2.Y`.
+/// A part's draw record, as the shaders read it (`cx_drawrec.glsl`).
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Record {
-    pub before: [f32; 69],
-    pub wet: f32,
-    pub after: [f32; 2],
+    pub model: [f32; 16],
+    pub cos: f32,
+    pub sin: f32,
+    pub dissolve: f32,
+    pub alpha: f32,
+    /// The colour, then how far the height map's march starts off the surface.
+    pub ambient: [f32; 4],
+    /// The colour, then how deep that march goes.
+    pub diffuse: [f32; 4],
+    /// The light it gives off, then what kind of receiver it is.
+    pub emissive: [f32; 4],
+    pub pbr: [f32; 3],
+    pub slots: f32,
+    pub custom: [f32; 4],
+    pub feat: [f32; 4],
+    /// Where it stood in the last frame.
+    pub prev: [f32; 16],
+    /// The material's further terms; the second word of the last says how wet the part is, the fourth how hidden.
+    pub ext: [[f32; 4]; 3],
 }
 
-/// A slot's material row, and the same word of it.
+/// A slot's material row.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Params {
-    pub before: [f32; 17],
-    pub wet: f32,
-    pub after: [f32; 4],
+    pub specularity: f32,
+    pub roughness: f32,
+    pub metallicness: f32,
+    /// Bits the material sets in the record's slot mask.
+    pub slot_flags: i32,
+    pub custom: [f32; 4],
+    pub ext: [[f32; 4]; 3],
+    pub displacement: [f32; 2],
 }
 
 /// What the batch cut needs of one staged draw, at its rank.
@@ -155,18 +182,48 @@ pub struct Pass {
     pub lit: *const u8,
     /// The texture serial each slot's names were resolved at, 0 when they were not final.
     pub textures: *const i32,
-    pub record: *const Record,
+    pub record: *mut Record,
     pub params: *const Params,
-    pub sphere: *const [f32; 4],
+    pub sphere: *mut [f32; 4],
     /// The frame each slot was last staged in, for the audit of stale records. Null unless that is armed.
     pub entered: *mut i64,
     /// By object: how often it was composed, its wetness, how it bobs on the water.
     pub composed: *const i32,
     pub wet: *const u32,
     pub bobs: *const u8,
+    /// How high it has risen, or the matrix it rocks by.
+    pub bob_up: *const f32,
+    pub bob_by: *const [f32; 16],
     /// By object: the first of the detail models it ships, as C# refers to it. Only whether there is one is read here: the collector
     /// may move what it names at any time.
     pub authored: *const AtomicUsize,
+    /// What the full stage reads and writes besides.
+    pub columns: *const Columns,
+    /// The parts C# resolved, from the start of a share on.
+    pub todo: *mut Todo,
+    /// Lists of the whole pass, two entries a rank: slots whose record is sent, casters that changed ([`touch`](write::touch)),
+    /// slots whose bounds are sent.
+    pub dirty: *mut i32,
+    pub touched: *mut i32,
+    pub bounds: *mut i32,
+    /// The bone palettes of this frame and of the last.
+    pub pose_now: *const Pose,
+    pub pose_before: *const Pose,
+    /// The scene database's mark clocks when the pass began.
+    pub part_clock: i64,
+    pub object_clock: i64,
+    pub poses: i32,
+    /// The frame that last had dangly parts.
+    pub dangly_frame: i32,
+    /// How the silhouette of somebody unseen looks.
+    pub unseen_opacity: f32,
+    pub unseen_glow: u8,
+    /// A highlight is an outline alone.
+    pub outline_only: u8,
+    /// A mesh level may draw a share of its cards.
+    pub leaves: u8,
+    /// Somebody wants to know why records are written.
+    pub track: u8,
     pub routed: i32,
     pub slots: i32,
     pub objects: i32,
@@ -179,6 +236,58 @@ pub struct Pass {
     /// The pass has lights; without them a lit part is not drawn.
     pub lighting: u8,
     pub levels: Levels,
+}
+
+/// A bone palette, whose words are only compared.
+pub type Pose = [u32; 1024];
+
+/// The columns of the slots that the full stage has to itself, which stay where they are for good.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Columns {
+    pub cls: *const u8,
+    pub src: *const u8,
+    pub dst: *const u8,
+    pub wash: *const u8,
+    pub decal: *const u8,
+    pub no_cull: *const u8,
+    /// It moves with its matrix.
+    pub moves: *const u8,
+    pub entry: *const i32,
+    pub feat: *const [f32; 4],
+    pub cos: *const f32,
+    pub sin: *const f32,
+    /// What C# resolved: the texture, the mask of the maps that are bound, and the draw's place in the arena.
+    pub tid: *const i32,
+    pub slots: *const i32,
+    pub index_at: *const isize,
+    pub index_count: *const i32,
+    pub base_vertex: *const i32,
+    /// The mesh's own sphere, for the cull and for a shadow.
+    pub centre_x: *const f32,
+    pub centre_y: *const f32,
+    pub centre_z: *const f32,
+    pub radius: *const f32,
+    pub box_x: *const f32,
+    pub box_y: *const f32,
+    pub box_z: *const f32,
+    pub box_radius: *const f32,
+    pub world_box: *mut SceneBox,
+    /// The box the cull reads, with a tag behind either corner.
+    pub cull_box: *mut [f32; 8],
+    pub cast_sphere: *mut [f32; 4],
+    pub cast_slack: *mut f32,
+    /// Where the slot stood when its shadow was last to be baked, and the frame that was in.
+    pub cast_model: *mut [f32; 16],
+    pub cast_moved_at: *mut i32,
+    pub cast_ok: *mut u8,
+    pub cast_faded: *mut u8,
+    pub fading: *mut u8,
+    /// What the fold last asked whether the slot casts with; 0 asks anew.
+    pub cast_key: *mut u32,
+    pub moved_at: *mut i32,
+    /// The frame a dangly part's last pose is of.
+    pub dangly_at: *const i32,
 }
 
 /// The scene database as the stage reads it. The columns have a row for every part or object there can be.
@@ -194,6 +303,22 @@ pub struct Scene {
     pub obj_attach: *const u32,
     pub obj_flags: *const u16,
     pub obj_seam: *const u32,
+    pub obj_tint: *const [f32; 4],
+    pub obj_emissive: *const [f32; 3],
+    pub obj_scene: *const u32,
+    pub obj_visible: *const u8,
+    pub obj_sphere: *const [f32; 4],
+    pub obj_lod_shown: *const u8,
+    pub part_world: *const [f32; 16],
+    pub part_alpha: *const f32,
+    pub part_fade: *const f32,
+    pub part_self_illum: *const [f32; 3],
+    pub part_reveal: *const f32,
+    pub part_enabled: *const u8,
+    pub part_merged: *const u8,
+    pub part_lod_tree: *const u8,
+    pub scenes: *const RecordTable,
+    pub scene_is_world: *const u8,
 }
 
 /// How much an object is dimmed for not being seen.
@@ -220,6 +345,8 @@ pub struct Stage {
     settled: Box<[UnsafeCell<Settled>]>,
     seats: SeatView,
     scene: Scene,
+    recipes: SharedView,
+    arena: *const Head,
 }
 
 // SAFETY: see the module's text for who writes what.
@@ -227,12 +354,12 @@ unsafe impl Sync for Stage {}
 
 impl Stage {
     /// # Safety
-    /// What `seats` and `scene` point to is there for as long as the stage, and nobody writes it while a share is under way but
-    /// for a gate's frame stamp.
-    pub unsafe fn over(seats: SeatView, scene: Scene) -> Self {
+    /// What `seats`, `scene`, `recipes` and `arena` point to is there for as long as the stage, and nobody writes it while a share is
+    /// under way but for a gate's frame stamp.
+    pub unsafe fn over(seats: SeatView, scene: Scene, recipes: SharedView, arena: *const Head) -> Self {
         let n = usize::try_from(seats.slots).unwrap_or(0);
         // SAFETY: all zeros is a slot that settled at nothing.
-        Self { settled: unsafe { Box::new_zeroed_slice(n).assume_init() }, seats, scene }
+        Self { settled: unsafe { Box::new_zeroed_slice(n).assume_init() }, seats, scene, recipes, arena }
     }
 
     pub fn settled(&self) -> *mut Settled {
@@ -317,18 +444,29 @@ impl Stage {
     unsafe fn dry(&self, p: &Pass, i: usize, o: usize, lit: bool) -> bool {
         // SAFETY: as above; the root is an object of the table when it is valid.
         unsafe {
-            let has = (*p.record.add(i)).wet;
+            let has = (*p.record.add(i)).ext[2][1];
             if p.any_wet == 0 && p.any_bobs == 0 && (!lit || (has as i32) >> 4 == 0) {
                 return true;
             }
-            let id = self.scene.obj_root.add(o).read();
-            let root = if (*self.scene.objects).valid(id) { (id & INDEX_MASK) as usize } else { o };
+            let root = self.root(o);
             let known = root < p.objects as usize;
             if p.any_bobs != 0 && known && p.bobs.add(root).read() != 0 {
                 return false;
             }
             let wet = if p.any_wet != 0 && known { p.wet.add(root).read() } else { 0 };
-            !lit || p.any_wet == 0 && (has as i32) >> 4 == 0 || has == wetted((*p.params.add(i)).wet, wet)
+            !lit || p.any_wet == 0 && (has as i32) >> 4 == 0 || has == wetted((*p.params.add(i)).ext[2][1], wet)
+        }
+    }
+
+    /// Whom object `o` rides, itself for one that rides nobody.
+    ///
+    /// # Safety
+    /// An object of the scene.
+    unsafe fn root(&self, o: usize) -> usize {
+        // SAFETY: as said; an id the table calls valid names a row of it.
+        unsafe {
+            let id = self.scene.obj_root.add(o).read();
+            if (*self.scene.objects).valid(id) { (id & INDEX_MASK) as usize } else { o }
         }
     }
 

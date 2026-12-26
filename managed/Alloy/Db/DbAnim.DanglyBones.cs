@@ -175,6 +175,9 @@ public static unsafe partial class DbAnim
         => (uint)part < (uint)SceneDb.MaxParts && _danglyBones.Cell[part] != 0
          ? _danglyBones.Reach[part] : 0f;
 
+    /// <summary>Off-device only: <paramref name="part"/> holds a cell of <paramref name="bones"/> bones and swings <paramref name="reach"/> far.</summary>
+    internal static void DanglyReachForCheck(int part, int bones, float reach) => (_danglyBones.Cell[part], _danglyBones.Reach[part]) = (bones, reach);
+
     /// <summary>The renderer's context-loss slot: ask for every range back. Nothing is freed here -- this runs
     /// on the render thread and the ranges are the game thread's.</summary>
     internal static void DanglyBonesContextLost() => _danglyBones.Drop = true;

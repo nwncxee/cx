@@ -225,6 +225,8 @@ internal static unsafe partial class DrawRecipe
     /// <summary>The table, there for as long as the process is.</summary>
     private static readonly IntPtr _table = Open(out _view);
     private static readonly View _view;
+    /// <summary>The table, for another of Rust's that reads its columns.</summary>
+    internal static IntPtr Table => _table;
 
     private static IntPtr Open(out View view)
     {

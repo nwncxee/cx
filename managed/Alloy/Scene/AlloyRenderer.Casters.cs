@@ -18,19 +18,19 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The frame this slot's record last CHANGED, stamped beside <see cref="RouteGate.RecFrame"/> (which is stamped
     /// every build, changed or not). The two being equal is the mover signal: the slot's most recent build
     /// was also a build that moved something.</summary>
-    private static readonly int[] _recMovedAt = new int[MaxOwned];
+    private static readonly int[] _recMovedAt = StageTable.Pinned<int>(MaxOwned);
     /// <summary>The model the slot's record held at its last <see cref="_recMovedAt"/> stamp: the pose the
     /// shadow bake last saw. The caster step is measured against THIS, not last frame's record, so a wheel
     /// turning under the step each frame still re-bakes once it has turned past it. Pages are touched only
     /// for slots that were ever stamped.</summary>
-    private static readonly Matrix4x4[] _recCastModel = new Matrix4x4[MaxOwned];
+    private static readonly Matrix4x4[] _recCastModel = StageTable.Pinned<Matrix4x4>(MaxOwned);
     /// <summary>The caster's world sphere, written on the same edge as <c>_dSph</c> but always GEOMETRIC:
     /// centred on the part's own vertex box (<c>_oB*</c>), never <see cref="NeverCull"/>. A re-bake predicate
     /// needs bounds that name the views they dirty, which "somewhere" cannot.</summary>
-    private static readonly Sphere[] _dCastSph = new Sphere[MaxRecords];
+    private static readonly Sphere[] _dCastSph = StageTable.Pinned<Sphere>(MaxRecords);
     /// <summary>The pose slack <c>_dCastSph</c>'s radius carries for a skinned part (0 otherwise): what a cull
     /// needs and a shadow FRAMING must not take, or a body's tile frames a 6 m ball round a 2 m creature.</summary>
-    private static readonly float[] _dCastSlack = new float[MaxRecords];
+    private static readonly float[] _dCastSlack = StageTable.Pinned<float>(MaxRecords);
     /// <summary>A <c>PartDanglyMesh</c>: its vertices move while its node matrix does not, so no record
     /// compare can infer motion for it. Captured at enrollment, as the caster pass captured it before.</summary>
     private static readonly bool[] _oDangly = new bool[MaxOwned];
@@ -59,13 +59,13 @@ public sealed unsafe partial class AlloyRenderer
     /// record landed for the slot's current tenant on a non-fading tile in a depth-writing class, false on
     /// every refusal. Every FLIP bumps <see cref="CasterGen"/>. One frame late like the record it rides
     /// with.</summary>
-    private static readonly bool[] _castOk = new bool[MaxOwned];
+    private static readonly bool[] _castOk = StageTable.Pinned<bool>(MaxOwned);
     /// <summary>The slot's tile is mid-fade this frame, written by <c>RouteParts</c> where the fade is
     /// chased for the colour route anyway. Read on the record write edge into <see cref="_castOk"/>.</summary>
-    private static readonly bool[] _oFading = new bool[MaxOwned];
+    private static readonly bool[] _oFading = StageTable.Pinned<bool>(MaxOwned);
     /// <summary>A depth-writing slot whose object the game has faded under 1 (invisibility, a fade in or out): it casts
     /// through the masked stage at its record alpha, so its shadow fades with it. Written on the record write edge.</summary>
-    private static readonly bool[] _castFaded = new bool[MaxOwned];
+    private static readonly bool[] _castFaded = StageTable.Pinned<bool>(MaxOwned);
 
     /// <summary>The caster WORLD generation -- bumped whenever the set of castable slots, or a fact the bake
     /// caches about one (its class, material slots, VDO item, tenant), changes. <see cref="CasterPass"/> keeps
@@ -131,20 +131,15 @@ public sealed unsafe partial class AlloyRenderer
         }
         else AppendCasterTouched(i);
     }
-    /// <summary>Turns a slot's cast permission on or off. The generation bump is deferred to the fold, one per
-    /// frame, so workers never touch the shared counter; consumers compare generations.
+    /// <summary>The stage turned a slot's cast permission on or off. The generation bump is deferred to the fold, one per
+    /// frame; consumers compare generations.
     /// <para>A flip is NOT a membership change while the caster list already holds this tenant -- its refresh
     /// turns the entry off or on. Only a slot turning on that the list never collected needs a re-collect.</para></summary>
-    private static void SetCastOk(int i, bool ok, ref StageCounters c)
+    private static void NoteCastFlip(int i, bool ok, ref StageCounters c)
     {
-        if (_castOk[i] == ok) return;
-        _castOk[i] = ok;
-        NoteCasterTouched(i);
-        if (CasterPass.FlipCollect || (ok && !CasterPass.InList(i)))
-        {
-            if (ok) CasterPass.NoteSlotAdmit(i);
-            c.CastChanged = true;
-        }
+        if (!CasterPass.FlipCollect && (!ok || CasterPass.InList(i))) return;
+        if (ok) CasterPass.NoteSlotAdmit(i);
+        c.CastChanged = true;
     }
     internal static bool CastOk(int slot) => _castOk[slot];
 

@@ -9,14 +9,13 @@ using CX.Graphics;
 
 namespace CX.Alloy;
 
-/// <summary><b>The full stage of a database slot</b>, for whoever the settled share left to it: resolve this part's textures and draw arguments,
-/// write its persistent record, its two spheres and its batch row, with every term a column or an interned
-/// recipe read instead of a pointer chase. No part, material or VDO pointer is walked and no texture is
-/// polled -- a texture is a <see cref="TexId"/> and geometry an arena range of three draw integers.</summary>
+/// <summary><b>The full stage of a database slot</b>, for whoever the settled share left to it: resolve this part's textures and draw arguments
+/// here, and say what only C# knows of it; <see cref="StageTable.Write"/> then writes its persistent record, its two spheres and its
+/// batch row. No part, material or VDO pointer is walked and no texture is polled -- a texture is a <see cref="TexId"/> and geometry an arena range of three draw integers.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    private const int RecWhyModel = 0, RecWhyPrev = 1, RecWhyDissolve = 2, RecWhyAlpha = 3, RecWhyAmb = 4, RecWhyDif = 5,
-                      RecWhyEmi = 6, RecWhySlots = 7, RecWhyFeat = 8, RecWhyStale = 9, RecWhyReveal = 10, RecWhyWet = 11, RecWhyCount = 12;
+    private const int RecWhyCount = 12;
+    /// <summary>The bits of <see cref="StageTable.Todo.Why"/>, in order.</summary>
     private static readonly string[] RecWhyName = { "model", "prev", "dissolve", "alpha", "amb", "dif", "emi", "slots", "feat", "stale", "reveal", "wet" };
     /// <summary>Per-period counts of the record fields that differed when a DB record was rewritten (one record
     /// can count under several), and one sample of a non-moving rewrite. Diagnostic for the per-frame churn.</summary>
@@ -26,33 +25,17 @@ public sealed unsafe partial class AlloyRenderer
     private static long _dbCastOn, _dbCastOff;
     private static string _recWhySample = "";
 
-    /// <summary>Which of <see cref="WritePerFrame"/>'s inputs differ from what record <paramref name="r"/> holds.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int RecWhy(in DrawRecordBlock r, in RecordFrameState f, bool modelMoved)
+    /// <summary>Counts why Rust wrote the parts of one share, and keeps the period's first sample.</summary>
+    private static void NoteRecWhy(ReadOnlySpan<StageTable.Todo> done, in StageTable.Wrote did)
     {
-        int m = modelMoved ? 1 << RecWhyModel : 0;
-        if (!modelMoved && r.Prev != r.Model) m |= 1 << RecWhyPrev;
-        if (r.Dissolve != f.Dissolve) m |= 1 << RecWhyDissolve;
-        if (r.Alpha != f.Alpha) m |= 1 << RecWhyAlpha;
-        if (f.Lit)
-        {
-            if (r.AmbR != f.AmbR || r.AmbG != f.AmbG || r.AmbB != f.AmbB) m |= 1 << RecWhyAmb;
-            if (r.DifR != f.DifR || r.DifG != f.DifG || r.DifB != f.DifB) m |= 1 << RecWhyDif;
-            if (r.EmiR != f.EmiR || r.EmiG != f.EmiG || r.EmiB != f.EmiB) m |= 1 << RecWhyEmi;
-            if (r.Slots != f.Slots) m |= 1 << RecWhySlots;
-        }
-        if (r.FeatX != f.FeatX || r.FeatY != f.FeatY) m |= 1 << RecWhyFeat;
-        return m;
-    }
-
-    private static void NoteRecWhy(int why, int part, in DrawRecordBlock r, in RecordFrameState f)
-    {
-        for (int b = 0; b < RecWhyCount; b++) if ((why & (1 << b)) != 0) System.Threading.Interlocked.Increment(ref _recWhy[b]);
-        if ((why & ((1 << RecWhyModel) | (1 << RecWhyStale))) != 0 || System.Threading.Interlocked.Exchange(ref _recWhySampled, 1) != 0) return;
-        DbId o = SceneDb.PartObj[part];
-        _recWhySample = $" sample part={part} obj={o.Index} flags={SceneDb.ObjFlags[o.Index]} why=0x{why:x}"
-                      + $" alpha {r.Alpha:G6}->{f.Alpha:G6} amb ({r.AmbR:G6},{r.AmbG:G6},{r.AmbB:G6})->({f.AmbR:G6},{f.AmbG:G6},{f.AmbB:G6})"
-                      + $" dif ({r.DifR:G6})->({f.DifR:G6}) emi ({r.EmiR:G6})->({f.EmiR:G6}) slots {r.Slots}->{f.Slots}";
+        foreach (ref readonly StageTable.Todo t in done)
+            for (int b = 0; b < RecWhyCount; b++) if ((t.Why & (1u << b)) != 0) System.Threading.Interlocked.Increment(ref _recWhy[b]);
+        if (did.SampleWhy == 0 || System.Threading.Interlocked.Exchange(ref _recWhySampled, 1) != 0) return;
+        DbId o = SceneDb.PartObj[did.Sample];
+        ref readonly StageTable.Glimpse r = ref did.Before, f = ref did.After;
+        _recWhySample = $" sample part={did.Sample} obj={o.Index} flags={SceneDb.ObjFlags[o.Index]} why=0x{did.SampleWhy:x}"
+                      + $" alpha {r.Alpha:G6}->{f.Alpha:G6} amb ({r.Ambient.X:G6},{r.Ambient.Y:G6},{r.Ambient.Z:G6})->({f.Ambient.X:G6},{f.Ambient.Y:G6},{f.Ambient.Z:G6})"
+                      + $" dif ({r.Diffuse:G6})->({f.Diffuse:G6}) emi ({r.Emissive:G6})->({f.Emissive:G6}) slots {r.Slots}->{f.Slots}";
     }
 
     /// <summary>The period's rewrite reasons and sample, then reset.</summary>
@@ -109,11 +92,11 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The part's eight material handles onto its record, the only way a lit stage reaches its textures: an
     /// empty diffuse draws the white stand-in. <paramref name="slots"/> loses each map with no handle, which draws
-    /// unbound. False when a worker met what only the main thread may do: register an arrival on overflow, or mint the stand-in.</summary>
-    private static bool DbStageHandles(int i, int part, int recipe, int tid, bool main, ref int slots, ref bool settled, ref StageCounters c, bool registerDeps = true)
+    /// unbound. <paramref name="moved"/> says that the record has to be sent. False when a worker met what only the main thread may do: register an arrival on overflow, or mint the stand-in.</summary>
+    private static bool DbStageHandles(int i, int part, int recipe, int tid, bool main, ref int slots, ref bool settled, out bool moved, bool registerDeps = true)
     {
         ref TexHandles hh = ref _dTexH[i];
-        bool moved = false;
+        moved = false;
         byte regMask = _stageDep.RegMask[i];
         for (int s = 0; s < TexHandles.MaterialSlots; s++)
         {
@@ -161,7 +144,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (registerDeps) _stageDep.RegMask[i] = regMask;
         // only a moved handle dirties the table, and its slot goes on the list: a static part is on no other
-        if (moved) { _texHDirty = true; MarkRecordDirty(i, ref c); }
+        if (moved) _texHDirty = true;
         if (main)   // diagnostics: shared statics, main only
         {
             TileTexProbe(part, recipe, hh[0]);
@@ -176,25 +159,24 @@ public sealed unsafe partial class AlloyRenderer
     {
         const int Slot = 0;
         TexHandles saved = _dTexH[Slot];
-        int dirtyN = _recDirtyN;
         bool texDirty = _texHDirty;
         _dTexH[Slot] = default;
         int slots = 0;
         bool settled = true;
-        var c = default(StageCounters);
-        uint h = DbStageHandles(Slot, part, SceneDb.PartRecipe[part], 0, false, ref slots, ref settled, ref c, registerDeps: false) ? _dTexH[Slot][0] : 0;
+        uint h = DbStageHandles(Slot, part, SceneDb.PartRecipe[part], 0, false, ref slots, ref settled, out _, registerDeps: false) ? _dTexH[Slot][0] : 0;
         _dTexH[Slot] = saved;
-        _recDirtyN = dirtyN;
         _texHDirty = texDirty;
         return h;
     }
 
-    /// <summary>One database part staged: everything that touches only this slot's arrays, so it is order-free where
-    /// the batch walk is not. <c>Staged</c>, <c>Skipped</c> (this pass draws nothing for it) or <c>Deferred</c>: off the main
-    /// thread, a path that mints a GL object, logs, allocates or touches a shared collection leaves the part to that
+    /// <summary>One database part resolved: everything that touches only this slot's arrays, so it is order-free where
+    /// the batch walk is not. <c>Staged</c> for one that Rust is to write with <paramref name="todo"/>,
+    /// <c>Skipped</c> (this pass draws nothing for it) or <c>Deferred</c>: off the main thread, a path that mints a GL object, logs, allocates or touches a shared collection leaves the part to that
     /// thread, which runs it again (ADR 0022). A settled slot (<paramref name="wasSettled"/>) comes here to be audited.</summary>
-    private static byte StageDbPart(int k, int i, bool lightingOn, bool wasSettled, ref StageCounters c, bool main)
+    private static byte StageDbPart(int k, int i, bool lightingOn, bool wasSettled, ref StageCounters c, bool main, ref LookFacts look,
+                                    out StageTable.Todo todo)
     {
+        todo = default;
         int part = _oDbPart[i], recipe = _oDbRecipe[i];
         if (StaleAuditArmed(i)) _saEnter[i] = _frameSeq;
         if (part < 0 || recipe < 0) return Skipped;
@@ -247,8 +229,7 @@ public sealed unsafe partial class AlloyRenderer
         // under a Dirty.Texture fold (DbTexDirty). A slot stamped with the current serial therefore holds
         // exactly what the block would recompute, so it is served from _recTid/_dTexH instead. Measured
         // before: 8 DbTexOf + 8 Handle + 8 TryResident per part per frame, 12,7k parts, nothing changing.
-        int tid = _recTid[i];
-        bool attrRewrote = false;
+        StageTable.Fact facts = wasSettled ? StageTable.Fact.Settled : 0;
         if (_recTexStamp[i] != _stageTexSerial)
         {
             // a worker may not move the class, so a slot whose class moved (an env map named since the seat) waits for main
@@ -257,23 +238,23 @@ public sealed unsafe partial class AlloyRenderer
             if (env != ((slots & EnvSlot) != 0))
             {
                 // #328: the bit rides _oSlots, which the caster pass reads as EnvAlpha -- its record rewrite is
-                // tracked in attrRewrote (without clearing RecGen so static slots do not re-stamp motion) and the
+                // tracked in Restated (without clearing RecGen so static slots do not re-stamp motion) and the
                 // casters re-bake, as the engine path does. A recycled slot is why the clearing half exists.
                 slots = env ? (slots | EnvSlot) : (slots & ~EnvSlot);
                 _oSlots[i] = slots;
-                attrRewrote = true;
+                facts |= StageTable.Fact.Restated;
                 CasterGen++;
                 if (env) _dbEnv++;
             }
             // main only: the route is shared, and a slot that is or was a PLT never stages on a worker (refused above)
             byte slotCls = main ? DbClsOf(part, recipe, WashPulls(_oWash[i]), _oDecal[i] != 0) : _oCls[i];
-            if (slotCls != _oCls[i]) { _oCls[i] = slotCls; attrRewrote = true; if (!IsMover(i)) InvalidateStaticOrder(); DbSetGen++; }
+            if (slotCls != _oCls[i]) { _oCls[i] = slotCls; facts |= StageTable.Fact.Restated; if (!IsMover(i)) InvalidateStaticOrder(); DbSetGen++; }
             // ...and the split mode with it, both for a palette body and a flat wash whose diffuse reclassified to blended
             byte slotWash = main ? DbWashOf(part, recipe, WashPulls(_oWash[i]), _oCls[i], _oDecal[i] != 0) : _oWash[i];
-            if (slotWash != _oWash[i]) { _oWash[i] = slotWash; attrRewrote = true; if (!IsMover(i)) InvalidateStaticOrder(); DbSetGen++; }
+            if (slotWash != _oWash[i]) { _oWash[i] = slotWash; facts |= StageTable.Fact.Restated; if (!IsMover(i)) InvalidateStaticOrder(); DbSetGen++; }
             // the owned name, not the registry id: `tid` is the batch sort key AND what the bind path binds
             TexRegistry.TryDrawable(diffuse, out uint diffuseName, out _);
-            tid = (int)diffuseName;
+            int tid = (int)diffuseName;
             // CX-188: is this resolve FINAL -- can its answer change without a TableSerial bump? Only a
             // final resolve is memoised; one still waiting on an arrival is re-asked next frame, which keeps
             // the arrival window live and leaves the skip to the steady state.
@@ -291,7 +272,8 @@ public sealed unsafe partial class AlloyRenderer
                 if (!main && OwnedTextures.WhiteName == 0) { c = snap; return Deferred; }
                 tid = main ? OwnedTextures.WhiteTid() : OwnedTextures.WhiteName;
             }
-            if (!DbStageHandles(i, part, recipe, tid, main, ref slots, ref settled, ref c)) { c = snap; return Deferred; }
+            if (!DbStageHandles(i, part, recipe, tid, main, ref slots, ref settled, out bool renamed)) { c = snap; return Deferred; }
+            if (renamed) facts |= StageTable.Fact.Renamed;
             // CX-188: the record's own texture memos, written beside the resolve that produced them (they used to
             // sit at the tail of the function, which is the same point in the frame -- nothing between reads them).
             // The batch audit compares row.Tid against _recTid[i], and leaving it unwritten made every DB draw
@@ -311,7 +293,6 @@ public sealed unsafe partial class AlloyRenderer
             // settle stamps 0, i.e. "ask again".
             _recTexStamp[i] = settled ? _stageTexSerial : 0;
         }
-        else slots = _recSlotMask[i];   // the memo holds the mask with its unbound maps dropped; _oSlots names them
         // The PLT resolve is per INSTANCE: the atlas is one RG8 upload shared by every creature wearing it,
         // and the ten palette rows that colour it live on the part (a per-part scheme) or its object's record. Staged per draw slot here;
         // cleared when this slot's diffuse is not a PLT, so a slot that stops being one stops resolving.
@@ -328,79 +309,24 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (StaleAuditArmed(i)) _saPltAt[i] = _frameSeq;
 
-        // ---- the record ----
+        // ---- what Rust cannot see of it ----
         DbId obj = SceneDb.PartObj[part];
-        if (!SceneDb.Objects.Valid(obj)) { _dbOrphan++; return Skipped; }
-        int o = obj.Index;
-        bool dis = cls <= (int)AlloyClass.Blended ? _passDis[k] : Dissolves(i, _oTri[i], ref c);
-        if (dis) c.OwnDissolve++;
-
-        var f = default(RecordFrameState);
-        f.HasModel = true;
-        f.Model = SceneDb.PartWorld[part];
-        if (FluidWater.HasAnyBob) FluidWater.ApplyBuoyancyModel(WetRootObj(o), ref f.Model);
-        f.Dissolve = dis ? 1f : 0f;
-        Vector4 tint = Highlight.DrawTint(o);
-        f.Alpha = SceneDb.PartAlpha[part] * SceneDb.PartFade[part] * GhostAlpha(i, cls, Unseen.Alpha(o, tint.W, lit));
-        f.Lit = lit;
-        if (lit)
+        if (!SceneDb.Objects.Valid(obj))
         {
-            Vector4 amb = DrawRecipe.Ambient(recipe), dif = DrawRecipe.Diffuse(recipe);
-            f.AmbR = amb.X * tint.X; f.AmbG = amb.Y * tint.Y; f.AmbB = amb.Z * tint.Z;
-            f.DifR = dif.X * tint.X; f.DifG = dif.Y * tint.Y; f.DifB = dif.Z * tint.Z;
-            Vector3 emi = SceneDb.PartSelfIllum[part] + Highlight.DrawEmissive(o);
-            f.EmiR = emi.X; f.EmiG = emi.Y; f.EmiB = emi.Z;
-            int slotMask = Unseen.Slots(o, (cls == (int)AlloyClass.Blended && DbUntextured(i) ? slots | NoShadowBit : slots) | _oParam[i].SlotFlags);
-            f.Slots = slotMask & 0x00FF_FFFF;
+            _dbOrphan++;
+            todo = new() { Rank = k, Facts = facts | StageTable.Fact.NotDrawn };
+            return Skipped;
         }
+        if (cls > (int)AlloyClass.Blended && Dissolves(i, _oTri[i], ref c)) facts |= StageTable.Fact.Dissolves;
+        if (cls == (int)AlloyClass.Blended && lit && DbUntextured(i)) facts |= StageTable.Fact.Bare;
+        if (DbDecalGround(i)) facts |= StageTable.Fact.Ground;
+        if (TileHlod.IsProxySlot(i)) facts |= StageTable.Fact.Proxy;
+        // the half of the record that stays is written from nothing, and says what kind of receiver the part is
+        if ((_gate[i].RecGen != _recEpoch || _gate[i].RecEnroll != _gate[i].EnrollGen)
+            && ((SceneDb.PartModel[part]?.Classification ?? 0) & HitTest.ClassEffect) != 0)
+            facts |= StageTable.Fact.Effect;
         int feat = (int)_oFeat[i * 4];
-        f.FeatX = ShaderFeatures.WithPose(feat, _oBone[i] >= 0);
-        f.FeatY = _oBone[i] >= 0 ? _oBone[i] : _oFeat[i * 4 + 1];
-
-        // CX-120 (integration 4): the tile's fog-of-war REVEAL, in the record's one spare lane. Vanilla fogs
-        // an unexplored interior tile toward black (RenderDrawBucket @0x46d060: fog colour x f^2, fog end x f)
-        // rather than fading its alpha, which is why this is a fog term and PartFade stays plain alpha.
-        ref DrawRecordBlock r = ref _dData[i];
-        float prevExt2Y = r.Ext.Ext2.Y;
-        float prevExt2W = r.Ext.Ext2.W;
-        bool stale = _gate[i].RecGen != _recEpoch || _gate[i].RecEnroll != _gate[i].EnrollGen;
-        if (stale) DbWriteStable(ref r, i);
-        // Write AFTER DbWriteStable (which copies p.Ext and would otherwise zero Ext2.W on stale lit records).
-        // HIDDEN, not reveal -- see RevealFloat: an unwritten lane is 0 and 0 must mean explored.
-        float hidden = 1f - SceneDb.PartReveal[part];
-        bool revealMoved = prevExt2W != hidden;
-        r.Ext.Ext2.W = hidden;
-        bool wetMoved = false;
-        if (lit)
-        {
-            float wantExt2Y = FluidWater.PackExt2Y(_oParam[i].Ext.Ext2.Y, WetRootObj(o));
-            wetMoved = prevExt2Y != wantExt2Y;
-            r.Ext.Ext2.Y = wantExt2Y;
-        }
-        // #302, as the engine path: the mover level wants GEOMETRY motion compared before the write consumes it,
-        // not "the record was re-sent" -- alpha, ambient and reveal rewrites charged as movers re-bake shadows.
-        EvalMoveLevels(in r.Model, in f.Model, out bool casterMoved, out bool moverMoved, out bool teleported);
-        bool roll = _gate[i].RecFrame != _frameSeq;
-        bool trackWhy = StaleAuditOn;
-        int why = (trackWhy || wasSettled)
-            ? RecWhy(in r, in f, moverMoved) | (stale ? 1 << RecWhyStale : 0) | (revealMoved ? 1 << RecWhyReveal : 0) | (wetMoved ? 1 << RecWhyWet : 0)
-            : 0;
-        if (trackWhy && why != 0 && (roll || (why & ~(1 << RecWhyPrev)) != 0))
-            NoteRecWhy(why, part, in r, in f);
-        bool rec = WritePerFrameCore(ref r, in f, roll: roll, fresh: stale || teleported, modelMoved: moverMoved);
-        rec |= stale | revealMoved | wetMoved | attrRewrote;
-        if (rec)
-        {
-            DbWriteWorldBox(i, recipe, in f.Model);
-            DbWriteSphere(i, in f);
-            NoteCasterTouched(i);
-            MarkRecordDirty(i, ref c);
-            StampCasterMove(i, in f.Model, casterMoved, moverMoved, _gate[i].RecEnroll != _gate[i].EnrollGen);
-            if (moverMoved) _mvMovedAt[i] = _frameSeq;
-            System.Threading.Interlocked.Increment(ref moverMoved ? ref _dbRecModel : ref _dbRecOther);
-        }
-        else c.RecStable++;
-        _gate[i].RecGen = _recEpoch; _gate[i].RecFrame = _frameSeq; _gate[i].RecEnroll = _gate[i].EnrollGen;
+        bool posed = _oBone[i] >= 0;
         // R1-19: a DB part CASTS. The admission is the engine path's own rule -- a part that writes depth, or
         // a blended one that is not posed (it casts at its record alpha through the masked stage's dither).
         // R1-33 honoured ObjFlag.NoShadow (AurDisableShadowing) AND the mesh's own `shadow 0`. CX-120
@@ -417,46 +343,95 @@ public sealed unsafe partial class AlloyRenderer
         // included.
         // The OBJECT flag stays: AurDisableShadowing is an explicit per-object opt-out, not a statement
         // about which shadow system is running.
-        bool castOk = DbCastAdmission(i, part, o, lit, out bool fading, out bool faded);
-        if (fading != _oFading[i] || faded != _castFaded[i] || castOk != _castOk[i])
-            _sphDirty.CastKey[i] = 0;
-        _oFading[i] = fading;
-        if (faded != _castFaded[i]) { _castFaded[i] = faded; c.CastChanged = true; }
-        if (castOk != _castOk[i]) System.Threading.Interlocked.Increment(ref castOk ? ref _dbCastOn : ref _dbCastOff);
-        SetCastOk(i, castOk, ref c);
-
-        // CX-120: one TILE record and one OBJECT record, in full, once each. Tiles render near-black while
-        // objects light normally through the same shader, so the answer is whichever record lane differs --
-        // and no counter carries a lane.
-        if (_dbRecDump < 2)
+        if (posed && _oCls[i] == (byte)AlloyClass.Blended && CasterContentFeature(i, blended: true) != 0) facts |= StageTable.Fact.Casts;
+        todo = new()
         {
-            bool isTile = (SceneDb.ObjFlags[o] & ObjFlag.Tile) != 0;
-            if (isTile != _dbDumpedTile || _dbRecDump == 0)
-            {
-                _dbDumpedTile = isTile;
-                _dbRecDump++;
-                _log?.Info($"AlloyRenderer: [db] {(isTile ? "TILE" : "OBJ ")} part={part} lit={lit} "
-                           + $"amb=({r.AmbR:F3},{r.AmbG:F3},{r.AmbB:F3},{r.AmbW:F3}) "
-                           + $"dif=({r.DifR:F3},{r.DifG:F3},{r.DifB:F3},{r.DifW:F3}) "
-                           + $"emi=({r.EmiR:F3},{r.EmiG:F3},{r.EmiB:F3},w={r.EmiW:F1}) "
-                           + $"slots={slots} feat=({r.FeatX:F1},{r.FeatY:F1},{r.FeatZ:F1},{r.FeatW:F1}) "
-                           + $"alpha={f.Alpha:F3} dissolve={f.Dissolve:F3} hidden={r.Ext.Ext2.W:F3} "
-                           + $"pbr=({r.PbrR:F2},{r.PbrG:F2},{r.PbrB:F2}) texH0={DrawRecipe.TexHandle(recipe, 0) != 0} "
-                           + $"lmrect={LightmapBake.HasRecordForSelfCheck(i)}");
-            }
-        }
-        _pkDis[k] = dis ? (byte)1 : (byte)0;
-        WriteBatchRow(k, i, cls, lit, dis, tid, slots, idxCount, feat);
-        if (wasSettled && rec) NoteSettledMiss(i, part, why);
-        NoteSettled(k, i, o, rec);
+            Rank = k, Facts = facts | look.Of(cls, lit, feat), Feat = ShaderFeatures.WithPose(feat, posed),
+            Slack = posed && (DrawRecipe.Flags(recipe) & RecipeFlag.Dangly) != 0 ? DbAnim.DanglyCasterSlack(part) : 0f,
+        };
         return Staged;
+    }
+
+    /// <summary>What the content programs say of a class, light and feature, kept for the next part with the same: a share meets few.</summary>
+    private struct LookFacts
+    {
+        private int _cls, _feat;
+        private bool _lit, _known;
+        private StageTable.Fact _facts;
+
+        internal StageTable.Fact Of(int cls, bool lit, int feat)
+        {
+            if (_known && _cls == cls && _lit == lit && _feat == feat) return _facts;
+            (_cls, _lit, _feat, _known) = (cls, lit, feat, true);
+            bool blendedHost = Issue.BlendedAlphaHost(lit, feat), ownDepth = ContentPrograms.OwnDepth(feat), moves = ContentPrograms.MayMove(feat);
+            bool joins = MoverJoins(cls, ShaderFeatures.OutOfPrepass(feat) || (blendedHost && ownDepth), moves,
+                                    Issue.HostedBody(lit, feat) || Issue.ForwardOnlyHost(lit, feat) || blendedHost,
+                                    _blendDepth && _prepassFeat && !ownDepth);
+            return _facts = (moves ? StageTable.Fact.Deforms : 0) | (joins ? StageTable.Fact.Joins : 0)
+                          | (ContentPrograms.Cuts(feat) ? StageTable.Fact.Cuts : 0);
+        }
+    }
+
+    /// <summary>Takes what a share wrote off its pieces of the pass's lists, on the game thread and in the order of the shares: records
+    /// and bounds to send, casters that changed. The counts go to the period.</summary>
+    private static void TakeWritten(int w, ref StageCounters c)
+    {
+        ref StageTable.Wrote did = ref _stageDispatch.Wrote[w];
+        int from = _stageDispatch.Shares[w].From, at = 2 * from, n = _stageDispatch.Written[w];
+        if (n == 0) return;
+        _stageDispatch.Written[w] = 0;
+        foreach (int slot in _dirtyOf.AsSpan(at, did.Dirty)) MarkRecordDirty(slot, ref c);
+        foreach (int one in _touchedOf.AsSpan(at, did.Touched))
+        {
+            int slot = one >> StageTable.Touch.Shift;
+            NoteCasterTouched(slot);
+            if ((one & StageTable.Touch.StillBox) != 0)
+            {
+                _staticBox.Gen++;
+                if (InStaticBatch(slot)) _staticBox.BatchGen++;
+            }
+            if ((one & StageTable.Touch.Flipped) != 0) NoteCastFlip(slot, (one & StageTable.Touch.Casts) != 0, ref c);
+        }
+        foreach (int slot in _boundsOf.AsSpan(at, did.Bounds)) MarkSphereDirty(slot);
+        c.RecStable += did.Stable; c.OwnDissolve += did.Dissolve; c.CastChanged |= did.Fades;
+        BoxGen += did.Boxes;
+        _dbCastOn += did.CastsOn; _dbCastOff += did.CastsOff; _dbRecModel += did.Moved; _dbRecOther += did.Other;
+        RecTile += did.Tiles; RecObject += did.Objects; RecCreature += did.Creatures;
+        ReadOnlySpan<StageTable.Todo> done = _todo.AsSpan(from, n);
+        if (StaleAuditOn) NoteRecWhy(done, in did);
+        if (did.Misses > 0)
+            foreach (ref readonly StageTable.Todo t in done)
+                if ((t.Why & StageTable.Missed) != 0) NoteSettledMiss(_pass[t.Rank], _bRow[t.Rank].Item, (int)(t.Why & ~StageTable.Missed));
+        for (int d = 0; d < n && _dbRecDump < 2; d++) DumpRecord(done[d].Rank);
+    }
+
+    /// <summary>One TILE record and one OBJECT record, in full, once each. Tiles render near-black while
+    /// objects light normally through the same shader, so the answer is whichever record lane differs --
+    /// and no counter carries a lane.</summary>
+    private static void DumpRecord(int k)
+    {
+        if (_pkVerdict[k] != Staged) return;
+        int i = _pass[k], part = _oDbPart[i];
+        bool isTile = !_bRow[k].HasGob;
+        if (isTile == _dbDumpedTile && _dbRecDump != 0) return;
+        _dbDumpedTile = isTile;
+        _dbRecDump++;
+        ref DrawRecordBlock r = ref _dData[i];
+        _log?.Info($"AlloyRenderer: [db] {(isTile ? "TILE" : "OBJ ")} part={part} lit={_oLit[i]} "
+                   + $"amb=({r.AmbR:F3},{r.AmbG:F3},{r.AmbB:F3},{r.AmbW:F3}) "
+                   + $"dif=({r.DifR:F3},{r.DifG:F3},{r.DifB:F3},{r.DifW:F3}) "
+                   + $"emi=({r.EmiR:F3},{r.EmiG:F3},{r.EmiB:F3},w={r.EmiW:F1}) "
+                   + $"slots={_recSlotMask[i]} feat=({r.FeatX:F1},{r.FeatY:F1},{r.FeatZ:F1},{r.FeatW:F1}) "
+                   + $"alpha={r.Alpha:F3} dissolve={r.Dissolve:F3} hidden={r.Ext.Ext2.W:F3} "
+                   + $"pbr=({r.PbrR:F2},{r.PbrG:F2},{r.PbrB:F2}) texH0={DrawRecipe.TexHandle(_oDbRecipe[i], 0) != 0} "
+                   + $"lmrect={LightmapBake.HasRecordForSelfCheck(i)}");
     }
 
     private const int SettledMissLines = 8;
 
-    /// <summary>The mark clocks of this stage phase, and the settled audit's lifetime count of writers it caught.</summary>
-    private sealed class SettledClocks { public long Part, Obj, Misses; }
-    private static readonly SettledClocks _settledAt = new();
+    /// <summary>The settled audit's lifetime count of writers it caught.</summary>
+    private sealed class SettledMisses { public long Misses; }
+    private static readonly SettledMisses _settledAt = new();
 
     /// <summary>Root object carrying shared submersion wetness for <paramref name="o"/> (creature body for
     /// attached armour/head/cloak/weapon riders, or <paramref name="o"/> itself for standalone objects).</summary>
@@ -465,25 +440,6 @@ public sealed unsafe partial class AlloyRenderer
     {
         DbId root = SceneDb.ObjRunRoot[o];
         return SceneDb.Objects.Valid(root) ? root.Index : o;
-    }
-
-    /// <summary>Keep a settled part's row once a stage rewrote nothing for it (static, non-posed dynamic, or PLT already
-    /// staged into <see cref="PltColors"/>). A mover, a posed/dangly part, an unseen fade, or an active rewrite stays out,
-    /// so a settled row always follows a frame whose previous matrix rolled.</summary>
-    private static void NoteSettled(int k, int i, int o, bool rec)
-    {
-        ref BatchRow row = ref _bRow[k];
-        ref SettledStage s = ref StageTable.Settled[i];
-        ref RouteGate g = ref _gate[i];
-        if (rec || row.Moved || row.Posed || row.Dangly
-            || SceneDb.ObjUnseen[o].Amount != 0f || SceneDb.ObjUnseen[o].In
-            || _recTexStamp[i] != _stageTexSerial) { s.Valid = false; return; }
-        s.Row = row;
-        s.PartClock = _settledAt.Part; s.ObjClock = _settledAt.Obj;
-        s.RecGen = g.RecGen; s.Enroll = g.RecEnroll; s.Part = row.Item; s.ComposeGen = DbAnim.ComposeCount[o];
-        s.LodEpoch = _stageDispatch.Pass[0].LodEpoch;
-        s.Cls = row.Cls; s.Dis = row.Dis; s.Ground = row.BaseRunOnly && DbDecalGround(i);
-        s.Valid = true;
     }
 
     /// <summary>A settled slot's audit rewrote its record, so a writer skipped its mark: named, because the
@@ -584,39 +540,6 @@ public sealed unsafe partial class AlloyRenderer
     /// (<c>envmaptexture</c>, <c>Material::ParseField</c> @0x5c5850).</summary>
     internal static bool DbEnvMapped(int part, TexId diffuse)
         => SceneDb.PartEnvMapped(part) || TexRegistry.EnvMapped(diffuse);
-
-    /// <summary>Single-pass 16-float matrix motion classifier matching <c>cx_core::alloy::renderer_scene::move_levels</c>:
-    /// computes caster/mover steps, guards non-finite entries, and detects >50m teleports so <c>prev</c> snaps cleanly.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void EvalMoveLevels(in Matrix4x4 was, in Matrix4x4 now,
-                                       out bool casterMoved, out bool moverMoved, out bool teleported)
-    {
-        const float TeleportDistSq = 2500f;
-        float maxDiff = 0f;
-        bool nonFinite = false, wasNonFinite = false;
-        fixed (Matrix4x4* pWas = &was, pNow = &now)
-        {
-            float* a = (float*)pWas, b = (float*)pNow;
-            for (int k = 0; k < 16; k++)
-            {
-                float x = a[k], y = b[k];
-                if (!float.IsFinite(x)) { wasNonFinite = true; nonFinite = true; }
-                if (!float.IsFinite(y)) nonFinite = true;
-                float d = MathF.Abs(x - y);
-                if (d > maxDiff) maxDiff = d;
-            }
-            if (nonFinite)
-            {
-                casterMoved = true; moverMoved = true; teleported = wasNonFinite;
-                return;
-            }
-            float dx = b[12] - a[12], dy = b[13] - a[13], dz = b[14] - a[14];
-            float distSq = dx * dx + dy * dy + dz * dz;
-            casterMoved = maxDiff > CasterStep;
-            moverMoved = maxDiff > MoveStep;
-            teleported = !float.IsFinite(distSq) || distSq > TeleportDistSq;
-        }
-    }
 
     /// <summary>The slot's WORLD box, which is what the area index files on. The recipe's box is model space
     /// (that is what lets one range serve every instance), so it goes through the part's matrix here -- the

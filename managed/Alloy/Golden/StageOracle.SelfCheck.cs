@@ -45,6 +45,17 @@ internal static class StageOracle
         log.Info(check.Ok ? "StageOracle.WorkersSelfCheck: passed" : "StageOracle.WorkersSelfCheck: FAILED");
     }
 
+    /// <summary>What C# says to Rust of a part and of a pass, and what it takes off the lists a pass leaves: things the rows do not
+    /// show, or not for every part they can happen to. Oracle: how each part was made.</summary>
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
+    internal static void FactsSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "StageOracle.FactsSelfCheck");
+        if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the script would run through the session's own seats"); return; }
+        RecipeOracle.StageFacts(check, log);
+        log.Info(check.Ok ? "StageOracle.FactsSelfCheck: passed" : "StageOracle.FactsSelfCheck: FAILED");
+    }
+
     private const int Shown = 60;
 
     /// <summary>The kind and the step of a row, which no two rows share.</summary>
