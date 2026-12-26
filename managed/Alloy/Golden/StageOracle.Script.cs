@@ -74,7 +74,7 @@ internal static partial class RecipeOracle
         {
             int from = _rows.Count;
             play();
-            string all = string.Join('\n', _rows.Skip(from).Where(static r => !r.StartsWith("order\t", StringComparison.Ordinal)));
+            string all = string.Join('\n', _rows.Skip(from).Where(r => _draws != null || !r.StartsWith("order\t", StringComparison.Ordinal)));
             _rows.RemoveRange(from, _rows.Count - from);
             _rows.Add($"digest\t{_scene}: {name}\t{TexRegistry.OracleHost.Digest(all)}");
         }

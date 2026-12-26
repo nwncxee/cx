@@ -197,6 +197,9 @@ internal static unsafe class DbKeyhole
         }
     }
 
+    /// <summary>Off-device only: the part dissolves by <paramref name="value"/>, as a frame of the camera's leaves it.</summary>
+    internal static void DissolveForCheck(int part, float value) => SetPartDissolve(_cache, part, value);
+
     private static void MarkDissolved(KeyholeCacheState st, int part)
     {
         if ((uint)part >= (uint)SceneDb.MaxParts) return;
