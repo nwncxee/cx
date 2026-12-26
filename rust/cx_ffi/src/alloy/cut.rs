@@ -1,14 +1,14 @@
 //! C ABI of the batch cut (`cx_core::alloy::db::cut`), C# side `managed/Alloy/Scene/CutTable.cs`.
 
-use cx_core::alloy::db::cut::{Pass, Stretch, cut};
+use cx_core::alloy::db::cut::{Pass, Stretch, cut, word};
 use cx_core::alloy::db::stage::{MAPS, Row};
 
 use crate::{laid_out, layout};
 
 /// Every struct of this ABI, as `CutTable.LaidOut` measures it.
-const LAYOUT: [usize; 23] = layout! {
+const LAYOUT: [usize; 25] = layout! {
     Stretch { from to staged batches cull_cuts by fresh }
-    Pass { verdict row opens coverage maps fluid stretches stretch_count ranks slots fluid_words by_handle }
+    Pass { verdict slot word row opens coverage maps fluid stretches stretch_count ranks slots fluid_words by_handle }
     Row { }
     [i32; MAPS] { }
 };
@@ -34,6 +34,16 @@ pub unsafe extern "C" fn cxrs_cut_pass(p: *const Pass) {
     unsafe { cut(&*p) }
 }
 
+/// What the stage writes beside a row for the cut, for a check that writes rows of its own.
+///
+/// # Safety
+/// `row` is one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_cut_word(row: *const Row) -> u64 {
+    // SAFETY: as said.
+    word::of(unsafe { &*row })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,12 +61,16 @@ mod tests {
             assert_eq!(cxrs_cut_laid_out(ours.as_ptr(), n - 1), 0);
             // drawn with bound textures: the third has others, and the last is of a slot there is not
             let rows = [0, 0, 1, 7].map(|slot| Row { slot, tid: 5, ..Row::default() });
+            let words = rows.map(|r| cxrs_cut_word(&r));
+            let slots = rows.map(|r| r.slot);
             let (verdict, coverage, maps) = ([1u8, 1, 1, 0], [0u8; 2], [[3; MAPS], [4; MAPS]]);
             let mut opens = [9u8; 4];
             let mut all = [Stretch { from: -1, to: 9, ..Stretch::default() }; 2];
             all[1].from = 2;
             let mut p = Pass {
                 verdict: verdict.as_ptr(),
+                slot: slots.as_ptr(),
+                word: words.as_ptr(),
                 row: rows.as_ptr(),
                 opens: opens.as_mut_ptr(),
                 coverage: coverage.as_ptr(),

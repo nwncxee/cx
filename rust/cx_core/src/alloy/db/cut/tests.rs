@@ -29,8 +29,11 @@ impl Sheet {
 
     fn cut(&mut self, stretches: &mut [Stretch]) -> Vec<u8> {
         self.opens.fill(9);
+        let (slots, words): (Vec<i32>, Vec<u64>) = self.rows.iter().map(|r| (r.slot, word::of(r))).unzip();
         let p = Pass {
             verdict: self.verdict.as_ptr(),
+            slot: slots.as_ptr(),
+            word: words.as_ptr(),
             row: self.rows.as_ptr(),
             opens: self.opens.as_mut_ptr(),
             coverage: self.coverage.as_ptr(),
@@ -141,16 +144,16 @@ fn a_stretch_goes_on_with_the_batch_before_it_unless_it_is_fresh() {
 
 #[test]
 fn ranks_and_slots_there_are_not_are_left_alone() {
-    let mut s = Sheet::of([0, N, usize::MAX, 1].map(|i| Row { slot: i as i32, ..row(0, WATER) }).to_vec());
+    let mut s = Sheet::of([0, N, usize::MAX, i32::MAX as usize, 1].map(|i| Row { slot: i as i32, ..row(0, WATER) }).to_vec());
     s.fluid[0] = 1;
     assert_eq!(s.whole().0[0], opens::BOUND);
     s.rows.iter_mut().for_each(|r| r.cls = CUTOUT);
     s.coverage.push(1);
     let all = s.whole().1;
-    assert_eq!((all.staged, all.batches), (4, 1), "nobody asks what is behind the columns");
+    assert_eq!((all.staged, all.batches), (5, 1), "nobody asks what is behind the columns");
     let mut all = [Stretch { from: -5, to: 99, ..Stretch::default() }, Stretch { from: 3, to: 1, ..Stretch::default() }, Stretch { from: i32::MAX, to: i32::MIN, ..Stretch::default() }];
     s.cut(&mut all);
-    assert_eq!(all.map(|a| a.staged), [4, 0, 0]);
+    assert_eq!(all.map(|a| a.staged), [5, 0, 0]);
     // a slot past the fluid's last word is not the fluid's
     let mut s = Sheet::of(vec![row(1, WATER), row(69, WATER)]);
     s.fluid = vec![0b10, 0b10_0000];
@@ -159,6 +162,46 @@ fn ranks_and_slots_there_are_not_are_left_alone() {
     assert_eq!(s.whole().1.batches, 2);
     s.fluid_words = 2;
     assert_eq!(s.whole().1.batches, 1);
+}
+
+/// Two words that are not wide are the same where the rows are, in all that a draw with its own textures is cut on.
+#[test]
+fn a_word_is_all_of_a_row_or_wide() {
+    type Turn = fn(&mut Row);
+    let fits: [Turn; 13] = [
+        |_| {}, |r| r.feat = 1, |r| r.feat = (1 << 24) - 1, |r| r.blend = 1, |r| r.blend = (1 << 24) - 1, |r| r.vao = 1, |r| r.vao = 15,
+        |r| r.cls = 7, |r| r.cls = CUTOUT, |r| r.lit = 0, |r| r.dissolves = 1, |r| r.no_cull = 1, |r| r.decal = 1,
+    ];
+    let words = fits.map(|f| {
+        let mut r = row(3, OPAQUE);
+        f(&mut r);
+        word::of(&r)
+    });
+    for (i, a) in words.iter().enumerate() {
+        assert_eq!(a & (word::WIDE | word::COVERAGE), 0, "{i}");
+        assert!(words[..i].iter().all(|b| a != b), "{i}");
+    }
+    // no two of them share a bit, however large
+    let most: [Turn; 8] = [
+        |r| r.feat = (1 << 24) - 1, |r| r.blend = (1 << 24) - 1, |r| r.cls = 7, |r| r.vao = 15, |r| r.lit = 1, |r| r.dissolves = 1,
+        |r| r.no_cull = 1, |r| r.decal = 1,
+    ];
+    let taken = most.iter().fold(0, |taken, f| {
+        let mut r = Row { lit: 0, ..row(3, 0) };
+        f(&mut r);
+        assert_eq!(taken & word::of(&r), 0);
+        taken | word::of(&r)
+    });
+    assert_eq!(taken.count_ones(), 24 + 24 + 3 + 4 + 4);
+    let wide: [Turn; 13] = [
+        |r| r.feat = -1, |r| r.feat = 1 << 24, |r| r.blend = -1, |r| r.blend = 1 << 24, |r| r.vao = 16, |r| r.vao = -1, |r| r.cls = 8,
+        |r| r.mode = 5, |r| r.gob = 1, |r| r.lit = 2, |r| r.dissolves = 2, |r| r.no_cull = 2, |r| r.decal = 2,
+    ];
+    for (i, f) in wide.iter().enumerate() {
+        let mut r = row(3, OPAQUE);
+        f(&mut r);
+        assert_eq!(word::of(&r), word::WIDE, "{i}");
+    }
 }
 
 /// Every batch is one key from end to end, two that touch differ in it unless something is drawn between them, and the count of each
@@ -186,7 +229,20 @@ fn any_pass_is_cut_where_two_neighbours_differ() {
             let mut one = |n: u32| u8::from(roll(n) == 0);
             let (lit, dissolves, no_cull, decal, far) = (1 - one(4), one(6), one(5), one(7), one(6));
             let (class, slot, tid, feat) = (roll(5) as u8 / 2 + 1, roll(N as u32) as i32, 10 + roll(6) as i32 / 5, roll(6) as i32 / 5);
-            s.rows.push(Row { slot, cls: class, lit, dissolves, no_cull, decal, tid, feat, blend: far.into(), ..row(0, 0) });
+            let mut r = Row { slot, cls: class, lit, dissolves, no_cull, decal, tid, feat, blend: far.into(), ..row(0, 0) };
+            // now and then what no word has room for
+            match roll(40) {
+                0 => r.feat = -1,
+                1 => r.feat = 1 << 24,
+                2 => r.blend = 1 << 24,
+                3 => r.vao = 16,
+                4 => r.vao = -1,
+                5 => r.mode = 5,
+                6 => r.gob = 1 << 32,
+                7 => r.vao = 15,
+                _ => {}
+            }
+            s.rows.push(r);
             s.verdict.push((roll(5) != 0).into());
         }
         s.opens = vec![9; n];
@@ -194,7 +250,7 @@ fn any_pass_is_cut_where_two_neighbours_differ() {
         let fresh = roll(2) != 0;
         let mut two = [over(0, mid, false), over(mid, n, fresh)];
         let opens = s.cut(&mut two);
-        type Key = ([i32; 6], [u8; 6], [i32; MAPS]);
+        type Key = ([i32; 6], [u8; 6], [i32; MAPS], isize);
         let key = |k: usize| -> Key {
             let (r, i) = (s.rows[k], s.rows[k].slot as usize);
             let own = r.cls == WATER || r.lit == 0 && !s.by_handle;
@@ -202,6 +258,7 @@ fn any_pass_is_cut_where_two_neighbours_differ() {
                 [r.vao, r.feat, r.blend, r.cls.into(), if own { r.tid } else { -2 }, r.mode as i32],
                 [r.lit, r.dissolves, r.no_cull, r.decal, u8::from(r.cls == CUTOUT && s.coverage[i] != 0), u8::from(r.cls == WATER && s.fluid[0] >> i & 1 != 0)],
                 if own { s.maps[i] } else { [0; MAPS] },
+                r.gob,
             )
         };
         let mut before: Option<usize> = None;
@@ -222,7 +279,7 @@ fn any_pass_is_cut_where_two_neighbours_differ() {
             if let Some(was) = was.filter(|w| w.0[3] == now.0[3] && *w != now && now.0[3] <= i32::from(BLENDED)) {
                 let differ = [
                     was.0[0] != now.0[0], was.0[1] != now.0[1], was.1[1] != now.1[1], was.0[2] != now.0[2], was.1[2] != now.1[2],
-                    was.0[5] != now.0[5], was.1[0] != now.1[0], was.0[4] != now.0[4] || was.2 != now.2, false, was.1[4] != now.1[4],
+                    was.0[5] != now.0[5], was.1[0] != now.1[0], was.0[4] != now.0[4] || was.2 != now.2, was.3 != now.3, was.1[4] != now.1[4],
                     was.1[3] != now.1[3],
                 ];
                 differ.iter().zip(&mut by[part]).for_each(|(&d, n)| *n += i64::from(d));

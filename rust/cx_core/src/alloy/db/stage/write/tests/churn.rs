@@ -376,7 +376,7 @@ impl Session {
             self.w.lend(stage);
             // SAFETY: a part of this pass, and nobody writes.
             let row = unsafe { stage.row(p, &*p.columns, at, &Todo { facts, ..Todo::default() }, self.w.cls[rank], self.w.dissolves[rank] != 0) };
-            assert_eq!(self.w.row[rank], row, "{why:?}");
+            assert_eq!((self.w.row[rank], self.w.word[rank]), (row, word::of(&row)), "{why:?}");
             for (is, what) in [(row.moved != 0, Met::Moved), (row.posed != 0, Met::Posed), (self.dim(o) > 0.0, Met::Dimmed)] {
                 if is {
                     self.met(what);

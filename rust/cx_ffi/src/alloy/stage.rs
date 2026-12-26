@@ -20,8 +20,8 @@ use cx_host::services::alloy::stage::live;
 use crate::{laid_out, layout};
 
 /// Every struct of this ABI, as `StageTable.Open` measures it.
-const LAYOUT: [usize; 217] = layout! {
-    Pass { slot cls dissolves verdict drawn_dissolving row left bone lit textures record params sphere entered composed wet bobs
+const LAYOUT: [usize; 218] = layout! {
+    Pass { slot cls dissolves verdict drawn_dissolving row word left bone lit textures record params sphere entered composed wet bobs
         bob_up bob_by authored columns todo dirty touched bounds pose_now pose_before part_clock object_clock poses dangly_frame unseen_opacity unseen_glow
         outline_only leaves track routed slots objects epoch frame texture_serial level_epoch any_wet any_bobs lighting levels }
     Levels { eye scale px1 px2 char_px1 char_px2 bias player on chars player_full }
@@ -187,6 +187,7 @@ mod tests {
         let (mut verdict, mut drawn, mut row, mut left) = ([9u8; 3], [9u8; 3], [Row::default(); 3], [-1; 3]);
         let (mut record, params, mut sphere, zero) = ([Record::default(); 2], [Params::default(); 2], [[0f32; 4]; 2], [0i32; 3]);
         let whole = [const { AtomicUsize::new(0) }; 3];
+        let mut word = [0u64; 3];
         let mut settled = null_mut();
         let mut did = Shared::default();
         // SAFETY: every pointer is to a local with room; the stage is freed once, before what it reads.
@@ -201,6 +202,7 @@ mod tests {
                 verdict: verdict.as_mut_ptr(),
                 drawn_dissolving: drawn.as_mut_ptr(),
                 row: row.as_mut_ptr(),
+                word: word.as_mut_ptr(),
                 left: left.as_mut_ptr(),
                 bone: bone.as_ptr(),
                 lit: no.as_ptr(),

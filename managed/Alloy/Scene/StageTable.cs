@@ -72,6 +72,8 @@ internal static unsafe class StageTable
         public bool* Dis;
         public byte* Verdict, Dissolving;
         public BatchRow* Row;
+        /// <summary>What each row is cut into batches on, for <see cref="CutTable"/>.</summary>
+        public ulong* Word;
         /// <summary>From the start of a share on, its ranks left to the full stage: twice the rank, one more for a settled slot
         /// whose turn it is to be audited.</summary>
         public int* Left;
@@ -216,7 +218,7 @@ internal static unsafe class StageTable
         Pass p; Levels v; BatchRow r; SettledStage s; Shared d; Unseen.Dim u; DrawRecordBlock b; ParamRow m; Columns c; Todo o; Glimpse g; Wrote w; Seated f;
         ReadOnlySpan<int> layout =
         [
-            sizeof(Pass), At(&p, &p.Slot), At(&p, &p.Cls), At(&p, &p.Dis), At(&p, &p.Verdict), At(&p, &p.Dissolving), At(&p, &p.Row),
+            sizeof(Pass), At(&p, &p.Slot), At(&p, &p.Cls), At(&p, &p.Dis), At(&p, &p.Verdict), At(&p, &p.Dissolving), At(&p, &p.Row), At(&p, &p.Word),
             At(&p, &p.Left), At(&p, &p.Bone), At(&p, &p.Lit), At(&p, &p.TexStamp), At(&p, &p.Record), At(&p, &p.Params), At(&p, &p.Sphere),
             At(&p, &p.Entered), At(&p, &p.Composed), At(&p, &p.Wet), At(&p, &p.Bobs), At(&p, &p.BobUp), At(&p, &p.BobBy), At(&p, &p.Authored),
             At(&p, &p.Columns), At(&p, &p.Todo), At(&p, &p.Dirty), At(&p, &p.Touched), At(&p, &p.Bounds), At(&p, &p.PoseNow), At(&p, &p.PoseBefore),

@@ -11,6 +11,47 @@ use crate::alloy::renderer_batches::{apply_cut_census, classify_batch_cut};
 /// The texture of a batch whose draws bring their own.
 const ANY_TEXTURE: i32 = -2;
 
+/// All that a draw is cut on in one word, for the draws that bring their own textures: the feature, the blend, the class, the
+/// format and the flags. What does not fit makes it [`word::WIDE`], and is asked of the row.
+pub mod word {
+    use super::{Row, cls};
+
+    const TRIANGLES: u32 = 4;
+    const CLASS: u32 = 48;
+    const LIT: u64 = 1 << 55;
+    /// A cut-out that is drawn to coverage, which is added as it is cut.
+    pub const COVERAGE: u64 = 1 << 59;
+    /// Two of them say nothing of each other.
+    pub const WIDE: u64 = 1 << 63;
+
+    #[inline]
+    pub fn of(r: &Row) -> u64 {
+        let flags = r.lit | r.dissolves | r.no_cull | r.decal;
+        if (r.feat | r.blend) as u32 >> 24 != 0 || r.cls > 7 || r.vao as u32 > 15 || r.mode != TRIANGLES || r.gob != 0 || flags > 1 {
+            return WIDE;
+        }
+        r.feat as u64
+            | (r.blend as u64) << 24
+            | u64::from(r.cls) << CLASS
+            | (r.vao as u64) << 51
+            | u64::from(r.lit) << 55
+            | u64::from(r.dissolves) << 56
+            | u64::from(r.no_cull) << 57
+            | u64::from(r.decal) << 58
+    }
+
+    /// Is the draw cut on its word and its coverage alone? Not where it is drawn with bound textures.
+    #[inline]
+    pub(super) const fn whole(w: u64, by_handle: bool) -> bool {
+        w & WIDE == 0 && !is(w, cls::WATER) && (w & LIT != 0 || by_handle)
+    }
+
+    #[inline]
+    pub(super) const fn is(w: u64, class: u8) -> bool {
+        w >> CLASS & 7 == class as u64
+    }
+}
+
 /// What [`Pass::opens`] says of a draw.
 pub mod opens {
     /// It joins the batch before it.
@@ -41,6 +82,9 @@ pub struct Stretch {
 #[repr(C)]
 pub struct Pass {
     pub verdict: *const u8,
+    pub slot: *const i32,
+    /// The [`word`] of each row, and the row for whoever is not cut on that alone.
+    pub word: *const u64,
     pub row: *const Row,
     /// Written for every rank that is drawn: one of [`opens`].
     pub opens: *mut u8,
@@ -59,7 +103,7 @@ pub struct Pass {
     pub by_handle: u8,
 }
 
-/// The batch that is open.
+/// Everything the first draw of the batch that is open is cut on.
 struct Open {
     key: [u64; KEY_WORDS],
     /// Its first draw's textures, null where they are not looked at.
@@ -82,6 +126,24 @@ impl Pass {
     /// Does a draw leave its textures out of what it is cut on? Water is drawn with bound ones however it samples.
     fn merges(&self, row: &Row) -> bool {
         row.cls != cls::WATER && (row.lit != 0 || self.by_handle != 0)
+    }
+
+    /// The word of the draw at `rank` with its coverage, wide where that is not all it is cut on.
+    ///
+    /// # Safety
+    /// As [`cut`], of a rank of the lists.
+    #[inline]
+    unsafe fn narrow(&self, rank: usize) -> u64 {
+        // SAFETY: as said, and the slot is one of the column's.
+        unsafe {
+            let w = self.word.add(rank).read();
+            if !word::whole(w, self.by_handle != 0) {
+                return word::WIDE;
+            }
+            let covers = word::is(w, cls::CUTOUT)
+                && usize::try_from(self.slot.add(rank).read()).is_ok_and(|i| i < self.slots.max(0) as usize && self.coverage.add(i).read() != 0);
+            if covers { w | word::COVERAGE } else { w }
+        }
     }
 
     /// Its key, and its textures where those are a part of it.
@@ -143,7 +205,8 @@ unsafe fn same_maps(a: *const [i32; MAPS], b: *const [i32; MAPS]) -> bool {
 /// # Safety
 /// The lists of `p` have `ranks` rows and its columns `slots`; nobody else writes them meanwhile, and the rows are the stage's.
 pub unsafe fn cut(p: &Pass) {
-    let mut open: Option<Open> = None;
+    // with the word of its first draw
+    let mut open: Option<(u64, Open)> = None;
     for at in 0..p.stretch_count.max(0) as usize {
         // SAFETY: there are as many.
         let s = unsafe { &mut *p.stretches.add(at) };
@@ -159,8 +222,13 @@ pub unsafe fn cut(p: &Pass) {
                     continue;
                 }
                 s.staged += 1;
+                let narrow = p.narrow(k);
+                if narrow != word::WIDE && open.as_ref().is_some_and(|was| was.0 == narrow) {
+                    p.opens.add(k).write(opens::NONE);
+                    continue;
+                }
                 let next = p.key(&*p.row.add(k));
-                let says = match &open {
+                let says = match open.as_ref().map(|was| &was.1) {
                     Some(was) if was.key == next.key && same_maps(was.maps, next.maps) => opens::NONE,
                     was => {
                         if let Some(was) = was {
@@ -177,7 +245,7 @@ pub unsafe fn cut(p: &Pass) {
                 };
                 p.opens.add(k).write(says);
                 if says != opens::NONE {
-                    open = Some(next);
+                    open = Some((narrow, next));
                 }
             }
         }

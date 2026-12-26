@@ -11,6 +11,7 @@ use super::{Columns, FLAG_CREATURE, HOPS, NEVER_CULL, Pass, Record, Row, STAGED,
 use crate::alloy::async_jobs::mesh_lod_box_flags;
 use crate::alloy::db::arena::layout::sqrt;
 use crate::alloy::db::arena::shared::Seen;
+use crate::alloy::db::cut::word;
 use crate::alloy::db::db_table::INDEX_MASK;
 use crate::alloy::renderer_batches::encode_feat_w;
 use crate::alloy::renderer_scene::{SceneBox, move_levels, world_box_transform_and_diff};
@@ -352,6 +353,7 @@ impl Stage {
             p.drawn_dissolving.add(at.rank).write(dissolves.into());
             let row = self.row(p, c, at, todo, cls, dissolves);
             p.row.add(at.rank).write(row);
+            p.word.add(at.rank).write(word::of(&row));
             p.verdict.add(at.rank).write(STAGED);
             let named = has(facts::RENAMED) || has(facts::RESTATED);
             if was_settled && (written || named) {

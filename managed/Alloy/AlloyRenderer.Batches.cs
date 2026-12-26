@@ -313,7 +313,7 @@ public sealed unsafe partial class AlloyRenderer
 
             static CutCursor Drawn(bool unlitByHandle, params ReadOnlySpan<BatchRow> rows)
             {
-                for (int k = 0; k < rows.Length; k++) (_bRow[k], _pkVerdict[k]) = (rows[k], Staged);
+                for (int k = 0; k < rows.Length; k++) (_bRow[k], _bWord[k], _pass[k], _pkVerdict[k]) = (rows[k], CutTable.WordOf(rows[k]), rows[k].Slot, Staged);
                 Span<CutTable.Stretch> all = [new() { To = rows.Length }];
                 Cut(all, 1, rows.Length, unlitByHandle);
                 var cur = CutCursor.Start();
@@ -1231,7 +1231,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             var pass = new CutTable.Pass
             {
-                Verdict = StageTable.Place(_pkVerdict), Row = StageTable.Place(_bRow), Opens = StageTable.Place(_bOpens),
+                Verdict = StageTable.Place(_pkVerdict), Slot = StageTable.Place(_pass), Word = StageTable.Place(_bWord), Row = StageTable.Place(_bRow), Opens = StageTable.Place(_bOpens),
                 Coverage = StageTable.Place(_oA2c), Maps = StageTable.Place(_recTidS), Fluid = owned, FluidWords = fluid.Length,
                 Ranks = routed, Slots = MaxOwned, ByHandle = unlitByHandle,
             };
@@ -1904,6 +1904,8 @@ public sealed unsafe partial class AlloyRenderer
     /// block beside it already holds (<c>_dData</c> is 72 floats per slot, 47 MB) and is the same trade every
     /// other per-slot column here makes: the walk must not allocate, so its worst case is resident.</summary>
     private static readonly BatchRow[] _bRow = StageTable.Pinned<BatchRow>(MaxOwned);
+    /// <summary>By rank, what the row is cut into batches on.</summary>
+    private static readonly ulong[] _bWord = StageTable.Pinned<ulong>(MaxOwned);
 
     /// <summary>The mesh LOD level a row draws at this frame, off the cull's own sphere and the pass's eye; 0 for a
     /// model that ships its own <c>.lod</c> and for ground a decal sheet lies on (<see cref="DbBaseRunOnly"/>).</summary>
@@ -2116,7 +2118,7 @@ public sealed unsafe partial class AlloyRenderer
         return new()
         {
             Slot = StageTable.Place(_pass), Cls = StageTable.Place(_passCls), Dis = StageTable.Place(_passDis),
-            Verdict = StageTable.Place(_pkVerdict), Dissolving = StageTable.Place(_pkDis), Row = StageTable.Place(_bRow), Left = StageTable.Place(_left),
+            Verdict = StageTable.Place(_pkVerdict), Dissolving = StageTable.Place(_pkDis), Row = StageTable.Place(_bRow), Word = StageTable.Place(_bWord), Left = StageTable.Place(_left),
             Bone = StageTable.Place(_oBone), Lit = StageTable.Place(_oLit), TexStamp = StageTable.Place(_recTexStamp),
             Record = StageTable.Place(_dData), Params = StageTable.Place(_oParam), Sphere = StageTable.Place(_dSph),
             Entered = StaleAuditOn && _saEnter.Length >= MaxOwned ? StageTable.Place(_saEnter) : null,

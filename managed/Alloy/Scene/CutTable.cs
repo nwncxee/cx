@@ -40,6 +40,9 @@ internal static unsafe class CutTable
     internal struct Pass
     {
         public byte* Verdict;
+        public int* Slot;
+        /// <summary>What the stage wrote beside each row: most draws are cut on that alone.</summary>
+        public ulong* Word;
         public BatchRow* Row;
         /// <summary>Written for every rank that is drawn.</summary>
         public Opens* Opens;
@@ -55,6 +58,7 @@ internal static unsafe class CutTable
     }
 
     [DllImport("cxrs")] private static extern void cxrs_cut_pass(Pass* pass);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern ulong cxrs_cut_word(BatchRow* row);
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_cut_laid_out(int* layout, int n);
 
     private static readonly bool _laidOut = LaidOut();
@@ -65,7 +69,7 @@ internal static unsafe class CutTable
         ReadOnlySpan<int> layout =
         [
             sizeof(Stretch), At(&s, &s.From), At(&s, &s.To), At(&s, &s.Staged), At(&s, &s.Batches), At(&s, &s.CullCuts), At(&s, &s.By), At(&s, &s.Fresh),
-            sizeof(Pass), At(&p, &p.Verdict), At(&p, &p.Row), At(&p, &p.Opens), At(&p, &p.Coverage), At(&p, &p.Maps), At(&p, &p.Fluid),
+            sizeof(Pass), At(&p, &p.Verdict), At(&p, &p.Slot), At(&p, &p.Word), At(&p, &p.Row), At(&p, &p.Opens), At(&p, &p.Coverage), At(&p, &p.Maps), At(&p, &p.Fluid),
             At(&p, &p.Stretches), At(&p, &p.StretchCount), At(&p, &p.Ranks), At(&p, &p.Slots), At(&p, &p.FluidWords), At(&p, &p.ByHandle),
             sizeof(BatchRow), sizeof(int) * AlloyRenderer.MapSlots,
         ];
@@ -73,6 +77,9 @@ internal static unsafe class CutTable
             if (cxrs_cut_laid_out(at, layout.Length) == 0) throw new InvalidOperationException("the cut's structs are not Rust's");
         return true;
     }
+
+    /// <summary>What the stage would write beside <paramref name="row"/>, for a check that makes its own.</summary>
+    internal static ulong WordOf(BatchRow row) => cxrs_cut_word(&row);
 
     /// <summary>Cuts a pass's stretches, in the order they are drawn in.</summary>
     internal static void Cut(ref Pass pass, Span<Stretch> stretches)
