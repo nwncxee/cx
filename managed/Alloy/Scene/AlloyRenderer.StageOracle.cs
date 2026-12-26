@@ -65,7 +65,7 @@ public sealed unsafe partial class AlloyRenderer
             (_by, _expect) = (by, expect);
             Aside(_dData, 1); Aside(_dTexH, 1); Aside(_recTid, 1); Aside(_recTidS, MapSlots); Aside(_oDbLevel, 1);
             Aside(_cIdx, 1); Aside(_cOff, 1); Aside(_cBase, 1); Aside(_recMovedAt, 1); Aside(_recCastModel, 1); Aside(_mvMovedAt, 1);
-            Aside(_settled, 1); Aside(_bRow, 1); Aside(_stageDep.RegMask, 1); Aside(_oDpAt, 1); Aside(_sphDirty.CastKey, 1);
+            Aside(StageTable.Settled); Aside(_bRow, 1); Aside(_stageDep.RegMask, 1); Aside(_oDpAt, 1); Aside(_sphDirty.CastKey, 1);
             // the scenes before may have left these at a seat that is blank here
             Aside(_recSwapped, 1);
             Keep(_frameSeq, static v => _frameSeq = v); Keep(_eyePos, static v => _eyePos = v); Keep(_lodScale, static v => _lodScale = v);
@@ -113,6 +113,13 @@ public sealed unsafe partial class AlloyRenderer
             _back.Push(() => was.CopyTo(column, 0));
         }
 
+        private void Aside<T>(Col<T> column) where T : unmanaged
+        {
+            T[] was = column.AsSpan(0, Window).ToArray();
+            column.AsSpan(0, Window).Clear();
+            _back.Push(() => was.CopyTo(column.AsSpan(0, Window)));
+        }
+
         private bool TakeTurns(int chunks)
         {
             for (int k = 0; k < chunks; k++) StageRange(_by == StagedBy.Chunks ? k : chunks - 1 - k, chunks);
@@ -140,11 +147,21 @@ public sealed unsafe partial class AlloyRenderer
                 _passDis[k] = cls <= (int)AlloyClass.Blended && Dissolves(i, _oTri[i], ref unused);
             }
             BeginCasterTouched();
-            int* tids = stackalloc int[MapSlots];
             (long Settled, long Stable, long Dissolve) was = (Counters._recSettled, Counters._recStable, Counters._ownDissolve);
-            StageSelectedRange(n, tids, Lit);
+            StageSelectedRange(n, Lit);
             _did = (Counters._recSettled - was.Settled, Counters._recStable - was.Stable, Counters._ownDissolve - was.Dissolve);
             PltColors.Upload();
+        }
+
+        /// <summary>Another pass of the frame, from <paramref name="eye"/> and not recorded: a settled row has the level the full stage would give it.</summary>
+        internal void LevelsFollow(Vector3 eye, float scale)
+        {
+            Keep(_lodScale, static v => _lodScale = v);
+            (_eyePos, _lodScale) = (eye, scale);
+            Pass(again: true);
+            _expect(_did.Settled > 0, $"nothing is settled when the eye goes to {eye}");
+            for (int k = 0; k < _routed; k++)
+                _expect(_pkVerdict[k] != AlloyRenderer.Staged || _bRow[k].Lvl == RowLevel(_pass[k]), $"seat {_pass[k]} draws level {_bRow[k].Lvl} from {eye} and earns {RowLevel(_pass[k])}");
         }
 
         private static bool Faded(int part)

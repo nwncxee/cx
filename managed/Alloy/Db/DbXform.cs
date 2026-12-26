@@ -81,7 +81,7 @@ public static unsafe partial class DbAnim
     private static int _composed, _composedParts;
     /// <summary>Per object: how many times it has been composed. <see cref="HitFeed"/> refreshes a hit box only
     /// when this moved since its last fold.</summary>
-    internal static readonly int[] ComposeCount = new int[SceneDb.MaxObjects];
+    internal static readonly int[] ComposeCount = StageTable.Pinned<int>(SceneDb.MaxObjects);
 
     /// <summary>True when neither objects nor part pose/tree clocks moved since the last completed compose.</summary>
     private static bool ComposeIsSettled()

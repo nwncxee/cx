@@ -76,14 +76,6 @@ internal struct RustRecordUploadTracker
     private byte _p0, _p1, _p2, _p3, _p4, _p5, _p6;
 }
 
-/// <summary>Chunk bounds matching `cx_core::alloy::renderer_batches::ChunkRangeOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustChunkRangeOut
-{
-    public int From;
-    public int To;
-}
-
 /// <summary>3D float vector matching `cx_core::alloy::renderer_batches::Vec3Pod`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustBatchesVec3
@@ -174,10 +166,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern byte cxrs_p19_batches_compute_boundaries(byte* gCls, byte* gA2c, byte* gDecal, byte* gSitsOitOut, nuint len, byte orderFree, RustBatchBoundariesOut* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_stage_chunk_bounds(int routed, int worker, int chunks, RustChunkRangeOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -322,13 +310,6 @@ public static unsafe partial class RustHost
         RustBatchBoundariesOut o = default;
         fixed (byte* pCls = gCls, pA2c = gA2c, pDec = gDecal, pSits = gSitsOitOut)
             cxrs_p19_batches_compute_boundaries(pCls, pA2c, pDec, pSits, (nuint)gCls.Length, orderFree ? (byte)1 : (byte)0, &o);
-        return o;
-    }
-
-    internal static RustChunkRangeOut P19BatchesStageChunkBounds(int routed, int worker, int chunks)
-    {
-        RustChunkRangeOut o = default;
-        cxrs_p19_batches_stage_chunk_bounds(routed, worker, chunks, &o);
         return o;
     }
 

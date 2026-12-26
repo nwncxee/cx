@@ -82,6 +82,7 @@ pub mod shader;
 pub mod simplify;
 pub mod sims;
 pub mod sky_engine;
+pub mod stage;
 pub mod tails;
 pub mod tex_device;
 pub mod tex_owned;

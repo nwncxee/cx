@@ -9,7 +9,7 @@ using CX.Graphics;
 
 namespace CX.Alloy;
 
-/// <summary><b><c>StagePart</c> for a database slot:</b> resolve this part's textures and draw arguments,
+/// <summary><b>The full stage of a database slot</b>, for whoever the settled share left to it: resolve this part's textures and draw arguments,
 /// write its persistent record, its two spheres and its batch row, with every term a column or an interned
 /// recipe read instead of a pointer chase. No part, material or VDO pointer is walked and no texture is
 /// polled -- a texture is a <see cref="TexId"/> and geometry an arena range of three draw integers.</summary>
@@ -189,9 +189,11 @@ public sealed unsafe partial class AlloyRenderer
         return h;
     }
 
-    /// <summary>One database part staged. Verdicts are <c>StagePart</c>'s: <c>Staged</c>, <c>Skipped</c> (this
-    /// pass draws nothing for it) or <c>Deferred</c> (a worker could not take it; the main thread re-runs it).</summary>
-    private static byte StageDbPart(int k, int i, bool lightingOn, ref StageCounters c, bool main)
+    /// <summary>One database part staged: everything that touches only this slot's arrays, so it is order-free where
+    /// the batch walk is not. <c>Staged</c>, <c>Skipped</c> (this pass draws nothing for it) or <c>Deferred</c>: off the main
+    /// thread, a path that mints a GL object, logs, allocates or touches a shared collection leaves the part to that
+    /// thread, which runs it again (ADR 0022). A settled slot (<paramref name="wasSettled"/>) comes here to be audited.</summary>
+    private static byte StageDbPart(int k, int i, bool lightingOn, bool wasSettled, ref StageCounters c, bool main)
     {
         int part = _oDbPart[i], recipe = _oDbRecipe[i];
         if (StaleAuditArmed(i)) _saEnter[i] = _frameSeq;
@@ -200,12 +202,6 @@ public sealed unsafe partial class AlloyRenderer
         if (cls == (int)AlloyClass.Water && !_waterArmed) return Skipped;
         bool lit = _oLit[i];
         if (lit && !lightingOn) { Inc(ref Counters._skipNoLight); return Skipped; }
-        bool wasSettled = StageSettled(i, part, cls, k);
-        if (wasSettled && ((i + _frameSeq) & (SettledAuditEvery - 1)) != 0)
-        {
-            StageFromSettled(k, i, ref c);
-            return Staged;
-        }
         // PltColors' dirty range is unsynchronised, so mutating or clearing a slot's PLT rows stays on the main
         // thread. When a worker verifies the slot already carries the exact target rows and flags (the steady state
         // for moving/animating creatures), it stages the whole part in parallel without deferring.
@@ -456,45 +452,11 @@ public sealed unsafe partial class AlloyRenderer
         return Staged;
     }
 
-    /// <summary>One frame in this many, a settled slot takes the full stage anyway, and a record it then rewrites
-    /// is a writer that changed a column without a mark. Power of two.</summary>
-    private const int SettledAuditEvery = 64;
     private const int SettledMissLines = 8;
 
-    /// <summary>What a static part's last stable stage produced: the row it wrote and the mark clocks it read at.
-    /// A slot whose marks, record epoch and texture memo still agree would write this row again.</summary>
-    private struct SettledStage
-    {
-        public BatchRow Row;
-        public long PartClock, ObjClock;
-        public int RecGen, Enroll, Part, ComposeGen, LodEpoch;
-        public bool Valid;
-    }
-    /// <summary>One per ownership slot, so the worst case is resident rather than allocated in the walk.</summary>
-    private static readonly SettledStage[] _settled = new SettledStage[MaxOwned];
     /// <summary>The mark clocks of this stage phase, and the settled audit's lifetime count of writers it caught.</summary>
     private sealed class SettledClocks { public long Part, Obj, Misses; }
     private static readonly SettledClocks _settledAt = new();
-
-    /// <summary>Would a full stage rewrite nothing for slot <paramref name="i"/>? Every column the stage reads for a
-    /// part is written beside a part or object mark (except unseen dimming), and the rest sit behind the epoch and the texture stamp.</summary>
-    private static bool StageSettled(int i, int part, int cls, int k)
-    {
-        ref SettledStage s = ref _settled[i];
-        ref RouteGate g = ref _gate[i];
-        int o = SceneDb.PartObj[part].Index;
-        return s.Valid && s.Part == part && cls <= (int)AlloyClass.Blended && s.Row.Cls == cls && s.Row.Dis == _passDis[k]
-            && s.RecGen == _recEpoch && g.RecGen == _recEpoch && s.Enroll == g.EnrollGen && g.RecEnroll == g.EnrollGen
-            && _recTexStamp[i] == _stageTexSerial && _recTexStamp[i] != 0
-            && (uint)o < (uint)SceneDb.MaxObjects && SceneDb.ObjUnseen[o].Amount == 0f && !SceneDb.ObjUnseen[o].In
-            && _oBone[i] < 0 && DbAnim.ComposeCount[o] == s.ComposeGen && s.LodEpoch == MeshArena.LodEpoch
-            && SceneDb.Parts.MarkAt(part) <= s.PartClock
-            && SceneDb.Objects.MarkAt(o) <= s.ObjClock
-            && ((!FluidWater.HasAnyWet && ((int)_dData[i].Ext.Ext2.Y >> 4) == 0)
-                || !_oLit[i]
-                || _dData[i].Ext.Ext2.Y == FluidWater.PackExt2Y(_oParam[i].Ext.Ext2.Y, WetRootObj(o)))
-            && (!FluidWater.HasAnyBob || !FluidWater.IsObjectBobbing(WetRootObj(o)));
-    }
 
     /// <summary>Root object carrying shared submersion wetness for <paramref name="o"/> (creature body for
     /// attached armour/head/cloak/weapon riders, or <paramref name="o"/> itself for standalone objects).</summary>
@@ -505,24 +467,13 @@ public sealed unsafe partial class AlloyRenderer
         return SceneDb.Objects.Valid(root) ? root.Index : o;
     }
 
-    /// <summary>The stage's outputs for a settled slot: its row, with only the camera-dependent level redone.</summary>
-    private static void StageFromSettled(int k, int i, ref StageCounters c)
-    {
-        ref BatchRow row = ref _bRow[k];
-        row = _settled[i].Row;
-        row.Lvl = RowLevel(i);
-        _pkDis[k] = row.Dis ? (byte)1 : (byte)0;
-        _gate[i].RecFrame = _frameSeq;
-        c.RecStable++; c.RecSettled++;
-    }
-
     /// <summary>Keep a settled part's row once a stage rewrote nothing for it (static, non-posed dynamic, or PLT already
     /// staged into <see cref="PltColors"/>). A mover, a posed/dangly part, an unseen fade, or an active rewrite stays out,
     /// so a settled row always follows a frame whose previous matrix rolled.</summary>
     private static void NoteSettled(int k, int i, int o, bool rec)
     {
         ref BatchRow row = ref _bRow[k];
-        ref SettledStage s = ref _settled[i];
+        ref SettledStage s = ref StageTable.Settled[i];
         ref RouteGate g = ref _gate[i];
         if (rec || row.Moved || row.Posed || row.Dangly
             || SceneDb.ObjUnseen[o].Amount != 0f || SceneDb.ObjUnseen[o].In
@@ -530,7 +481,8 @@ public sealed unsafe partial class AlloyRenderer
         s.Row = row;
         s.PartClock = _settledAt.Part; s.ObjClock = _settledAt.Obj;
         s.RecGen = g.RecGen; s.Enroll = g.RecEnroll; s.Part = row.Item; s.ComposeGen = DbAnim.ComposeCount[o];
-        s.LodEpoch = MeshArena.LodEpoch;
+        s.LodEpoch = _stageDispatch.Pass[0].LodEpoch;
+        s.Cls = row.Cls; s.Dis = row.Dis; s.Ground = row.BaseRunOnly && DbDecalGround(i);
         s.Valid = true;
     }
 

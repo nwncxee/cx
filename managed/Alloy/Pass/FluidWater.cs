@@ -168,14 +168,14 @@ internal sealed class FluidWaterState
     public readonly FluidWater.WaterGridState Grid = new();
     public readonly WetObjectEntry[] WetEntries = new WetObjectEntry[FluidWater.MaxWetObjects];
     public readonly short[] WetSlotByObj = FluidWater.NewWetSlotMap();
-    public readonly uint[] WetUpperByObj = new uint[SceneDb.MaxObjects];
+    public readonly uint[] WetUpperByObj = StageTable.Pinned<uint>(SceneDb.MaxObjects);
     public int WetCount;
     public int WetDripCount;
     public int WetClock;
 
     public readonly BuoyancyEntry[] BuoyEntries = new BuoyancyEntry[FluidWater.MaxBuoyancyObjects];
     public readonly short[] BuoySlotByObj = FluidWater.NewWetSlotMap();
-    public readonly byte[] BuoyKindByObj = new byte[SceneDb.MaxObjects];
+    public readonly byte[] BuoyKindByObj = StageTable.Pinned<byte>(SceneDb.MaxObjects);
     public readonly float[] BuoyZByObj = new float[SceneDb.MaxObjects];
     public readonly Matrix4x4[] BuoyMatByObj = new Matrix4x4[SceneDb.MaxObjects];
     public int BuoyCount;
@@ -304,6 +304,8 @@ internal static partial class FluidWater
     private const float PlayerDedupDistSq = 0.65f * 0.65f;
 
     private static FluidWaterState _s = new();
+    /// <summary>The columns by object, for the stage of a pass.</summary>
+    internal static FluidWaterState State => _s;
 
     /// <summary>Frames the simulation outlives the last water surface that asked for it, so an area's rebuild of its
     /// draw order does not release and remake every fluid target.</summary>

@@ -143,6 +143,11 @@ impl SceneRows {
         unsafe { TableView { head: &raw const (*t).rec.head, ..(*t).rec.view() } }
     }
 
+    /// The record itself, for a reader on another thread while no call changes it.
+    pub fn record(&self) -> *const RecordTable {
+        &self.rec
+    }
+
     pub fn valid(&self, id: u32) -> bool {
         self.rec.valid(id)
     }

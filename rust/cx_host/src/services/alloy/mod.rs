@@ -21,6 +21,7 @@ pub mod scene_tables;
 pub mod scene_inputs;
 pub mod seam;
 pub mod seats;
+pub mod stage;
 pub mod sims;
 pub mod sky_engine;
 pub mod tex_workers;

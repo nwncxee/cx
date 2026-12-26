@@ -1130,7 +1130,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Write slot <paramref name="i"/>'s per-draw record from the database columns -- the DB-mode
-    /// counterpart of <c>StagePart</c>'s record half, with every term a column read instead of a pointer
+    /// counterpart of <see cref="StageDbPart"/>'s record half, with every term a column read instead of a pointer
     /// chase. Returns false when the part has no resident geometry yet (counted, re-asked next frame).</summary>
     internal static bool DbStage(int i)
     {

@@ -32,7 +32,7 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly float[] _oCos = new float[MaxOwned];
     private static readonly float[] _oSin = new float[MaxOwned];
     private static readonly bool[] _oMx = new bool[MaxOwned];       // matrix-class: needs uMVP = model*view*proj
-    private static readonly bool[] _oLit = new bool[MaxOwned];      // #83: shade it, don't paint it fullbright
+    private static readonly bool[] _oLit = StageTable.Pinned<bool>(MaxOwned);      // #83: shade it, don't paint it fullbright
     private static readonly int[] _oTexKey = new int[MaxOwned];     // #84: interned diffuse-texture sort key
     /// <summary>The Gob this part instances off, zero for static geometry. The key the all-owned-or-none
     /// sweep groups by -- never dereferenced here, only compared.</summary>
@@ -42,12 +42,12 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly bool[] _oTileGob = new bool[MaxOwned];
     /// <summary>This enrolled part's bone slot for THIS pass, or -1 for a rigid one. Rewritten every
     /// frame in <c>PoseSkinned</c>, never carried across one -- a pose is per-frame by definition.</summary>
-    private static readonly int[] _oBone = new int[MaxOwned];
+    private static readonly int[] _oBone = StageTable.Pinned<int>(MaxOwned);
     /// <summary>The two PBR vec4s of this part's draw record, staged verbatim -- (Specularity, Roughness,
     /// Metallicness, _) then (CustomSpecularColor.rgb, declared?). Read once at enrollment off the material's
     /// parsed .mtr list; 0 means "not declared" and the shader synthesises it, as the stock shaders do. The
     /// spare w carries the live slot mask per frame, so index 3 of each pair is never written here.</summary>
-    private static readonly ParamRow[] _oParam = new ParamRow[MaxOwned];
+    private static readonly ParamRow[] _oParam = StageTable.Pinned<ParamRow>(MaxOwned);
     /// <summary>Which of slots 1..5 this material had a texture in at enrollment (bit s-1), plus slot 6, the
     /// flow map, at bit 5 -- above the five, below <see cref="EnvSlot"/>. The live tid is still re-fetched
     /// per frame like slot 0's; this only says which slots are worth asking for.</summary>
@@ -155,12 +155,12 @@ public sealed unsafe partial class AlloyRenderer
     internal static readonly int[] _dCount = new int[MaxOwned];
     internal static readonly nint[] _dOff = new nint[MaxOwned];
     internal static readonly int[] _dBase = new int[MaxOwned];
-    internal static readonly DrawRecordBlock[] _dData = new DrawRecordBlock[MaxRecords];
+    internal static readonly DrawRecordBlock[] _dData = StageTable.Pinned<DrawRecordBlock>(MaxRecords);
     /// <summary>The world bounding sphere of each RECORD, parallel to <see cref="_dData"/> -- centre in xyz,
     /// radius in w, written on the same edges the record is because it is a function of the same model matrix.
     /// A radius of <see cref="NeverCull"/> means "do not cull me": the vertices move under a matrix that does
     /// not (skinned, dangly, a displacing feature), or the bbox is degenerate. Unknown bounds mean VISIBLE.</summary>
-    private static readonly Sphere[] _dSph = new Sphere[MaxRecords];
+    private static readonly Sphere[] _dSph = StageTable.Pinned<Sphere>(MaxRecords);
     /// <summary>The radius that exempts a record from the cull. Large enough to fail every plane test and
     /// finite, so it survives a matrix multiply without becoming a NaN.</summary>
     internal const float NeverCull = 1e30f;
@@ -189,7 +189,7 @@ public sealed unsafe partial class AlloyRenderer
     /// "never, or ask again", which an unsettled resolve (a white stand-in, a slot still loading) stamps. While
     /// it matches, <c>StageDbPart</c> serves the slot's eight handles and its tids from the memos. The registry
     /// bumps the serial to bust every slot; this slot's own override column busts it via <see cref="DbTexDirty"/>.</summary>
-    private static readonly int[] _recTexStamp = new int[MaxOwned];
+    private static readonly int[] _recTexStamp = StageTable.Pinned<int>(MaxOwned);
     /// <summary>The registry serial the whole stage phase resolves against, read ONCE per phase --
     /// the registry is quiet while the walk runs (its writers are the game thread and the bracket's Drain,
     /// and the pool's workers run with the game thread parked in <c>StagePool.Run</c>), so a per-part read
@@ -495,14 +495,14 @@ public sealed unsafe partial class AlloyRenderer
     /// first, then the blended members sorted back-to-front, then additive. It is a separate array from
     /// _order because the membership is per FRAME (a fading tile joins the blended run for the frames it
     /// fades) and the blended order is per PASS (it depends on the camera).</summary>
-    private static readonly int[] _pass = new int[MaxOwned];
+    private static readonly int[] _pass = StageTable.Pinned<int>(MaxOwned);
     /// <summary>...and each entry's class + alpha multiplier for this pass, since neither is
     /// <c>_oCls[i]</c> alone once the fade overlay applies.</summary>
-    private static readonly byte[] _passCls = new byte[MaxOwned];
+    private static readonly byte[] _passCls = StageTable.Pinned<byte>(MaxOwned);
     private static readonly float[] _passAlpha = new float[MaxOwned];
     /// <summary>...and, for the opaque classes only, whether the keyhole dissolves the entry this
     /// frame -- chased at route so the class run can be partitioned on it (see <see cref="RouteParts"/>).</summary>
-    private static readonly bool[] _passDis = new bool[MaxOwned];
+    private static readonly bool[] _passDis = StageTable.Pinned<bool>(MaxOwned);
     /// <summary>The route's alpha-to-coverage cutouts and their dissolve bit, held until the cutout run is out.</summary>
     private static readonly int[] _a2cTmp = new int[MaxOwned];
     private static readonly bool[] _a2cDis = new bool[MaxOwned];

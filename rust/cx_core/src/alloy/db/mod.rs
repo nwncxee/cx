@@ -41,6 +41,8 @@ pub mod scene_columns;
 pub mod scene_db;
 #[cfg(not(verus_keep_ghost))]
 pub mod seats;
+#[cfg(not(verus_keep_ghost))]
+pub mod stage;
 pub mod uniform_grid;
 
 pub mod door_fade;

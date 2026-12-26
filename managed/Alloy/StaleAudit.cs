@@ -35,7 +35,7 @@ public sealed unsafe partial class AlloyRenderer
         if (_saRec.Length == 0) _saRec = new DrawRecordBlock[cap];
         if (_saTexH.Length == 0) _saTexH = new TexHandles[cap];
         if (_saSaid.Length == 0) _saSaid = new bool[cap];
-        if (_saEnter.Length == 0) { _saEnter = new long[cap]; _saPltAt = new long[cap]; }
+        if (_saEnter.Length == 0) { _saEnter = StageTable.Pinned<long>(cap); _saPltAt = new long[cap]; }
     }
 
     /// <summary>Mirror the record floats a record upload just pushed. <paramref name="whole"/> is the

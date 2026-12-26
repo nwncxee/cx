@@ -12,7 +12,7 @@
 use core::mem::size_of;
 
 use cx_core::alloy::renderer_batches::{
-    BatchBoundariesOut, BatchCutDecision, BatchCutKeyPod, CUT_TERM_COUNT, ChunkRangeOut, CoolingOut,
+    BatchBoundariesOut, BatchCutDecision, BatchCutKeyPod, CUT_TERM_COUNT, CoolingOut,
     CullSrcRecPod, DemoteOut, DirtySpanPod, DrawRecordPod, GpuLodEstOut, LodTrisOut, MAX_OWNED,
     PASS_BYTES, ParamRowPod, PassBlockFillIn, RecordFrameStatePod, RecordUploadTrackerPod,
     StaticWatchPod, UploadPlanOut, Vec3Pod, Vec4Pod, add_cut_census_slices, apply_cut_census,
@@ -24,7 +24,7 @@ use cx_core::alloy::renderer_batches::{
     param_row_set, plan_draw_upload, rebase_cull_src_and_tris, record_upload_claim,
     record_upload_note_delta, record_upload_note_marks, record_upload_note_whole,
     record_upload_reset_period, relocate_cull_src, should_split_draws, sort_blended_bulk,
-    sort_key_of, sort_u64_keys, stage_chunk_bounds, vanilla_border_color, write_per_frame,
+    sort_key_of, sort_u64_keys, vanilla_border_color, write_per_frame,
 };
 
 use crate::{bytes_from_raw_mut, ranges_disjoint};
@@ -226,22 +226,6 @@ pub unsafe extern "C" fn cxrs_p19_batches_compute_boundaries(
     };
     unsafe {
         *out = compute_batch_boundaries(cls, a2c, decal, sits, order_free != 0);
-    }
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_batches_stage_chunk_bounds(
-    routed: i32,
-    worker: i32,
-    chunks: i32,
-    out: *mut ChunkRangeOut,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe {
-        *out = stage_chunk_bounds(routed, worker, chunks);
     }
     1
 }

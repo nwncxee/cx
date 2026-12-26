@@ -466,6 +466,7 @@ internal static partial class RecipeOracle
             SceneDb.ObjSeamLodModel1[x.Index] = m; SceneDb.Touch(x, Dirty.Xform); Folds("one has levels of its own", 2); SceneDb.ObjSeamLodModel1[x.Index] = null;
             foreach (int p in PartsOf(z)) SceneDb.PartObj[p] = DbId.Make(z.Index, z.Gen + 1);
             _stage!.Pass(); Step("parts that name a dead object"); AlloyRenderer.RecordsForgottenForCheck(); _stage.Pass(); Step("and are staged from the start"); foreach (int p in PartsOf(z)) SceneDb.PartObj[p] = z; Folds("and their own again", 2);
+            foreach (float near in (float[])[1f, 4f, 9f, 40f]) _stage.LevelsFollow(new Vector3(0, -near, 10), 600f);
         }
 
         private void AreaEnds()
