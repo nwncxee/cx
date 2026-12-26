@@ -233,10 +233,6 @@ impl Stage {
             Out { dirty: p.dirty.add(2 * from), touched: p.touched.add(2 * from), bounds: p.bounds.add(2 * from), did: Wrote::default() }
         };
         for k in from..from + n {
-            // SAFETY: the pass has it for as long as a share is under way.
-            if unsafe { (*p.over).load(Relaxed) } != 0 {
-                break;
-            }
             // SAFETY: a part of this share.
             unsafe { self.write_one(p, &mut *p.todo.add(k), &mut out) };
         }

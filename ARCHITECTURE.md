@@ -72,10 +72,14 @@ changes then is a write nobody marked: it is logged. Who may write when:
 | a slot's palette rows, its class and its wash; anything that logs, allocates or makes a GL name | the game thread. A worker that meets one leaves the part to it, its handles as they were | anyone in a pass |
 | the pose palettes (`cx_core::alloy::db::poses`) | the game thread: solved into a table of their own, and one call a pass puts what moved into the pair | anyone in a pass |
 
-A worker that throws, or has not come back when the game thread stops waiting, ends the run (`StageBroke`). Nobody knows then which of its
-parts were written and which were only resolved, so no list of that run counts: the records' epoch moves, the game thread stages the pass
-alone and from nothing, which marks every record, bound and caster, and whoever keeps something made of them (shadows, boxes, who waits for
-a texture) is told that it moved. The run's lists stay the late worker's own, and it stops at its next part.
+The game thread does not leave a pass while a worker is in it, however long that takes. A worker the system held (the PC slept, its core went
+to somebody else) goes on at whatever it was about to write, and no check in front of a write tells that word from a good one. So a late
+worker is waited for, a share nobody began is the game thread's, and between two passes every column is the game thread's alone: that is why
+the pose tables may move and models may be freed there. A wait of half a second is logged.
+
+A share that throws breaks the pass (`StageBroke`). Nobody knows then which of its parts were written and which were only resolved, so none
+of the lists count: the records' epoch moves, the game thread stages the pass alone and from nothing, which marks every record, bound and
+caster, and whoever keeps something made of them (shadows, boxes, who waits for a texture) is told that it moved.
 
 
 ## Adding a service

@@ -1982,7 +1982,6 @@ public sealed unsafe partial class AlloyRenderer
         bool parallel = chunks > 1 && routed >= _stageDispatch.MinParallel;
         if (routed > 0)
         {
-            if (parallel) _stageDispatch.ForWorkers = _stageDispatch.Lists;
             if (parallel && (_stageDispatch.Turns?.Invoke(chunks) ?? StagePool.Run(chunks, _log)))
             {
                 DrainStageDeps();
@@ -1999,21 +1998,18 @@ public sealed unsafe partial class AlloyRenderer
                 StageShare(0, 1, main: true, again: false);
                 TakeWritten(1);
             }
-            StageTable.Audit(StageTable.Place(_stageDispatch.Lists.Pass));
+            StageTable.Audit(StageTable.Place(_stageDispatch.Pass));
         }
         int countersToFold = parallel ? _stageCounters.Length : 1;
         for (int w = 0; w < countersToFold; w++) FoldCounters(ref _stageCounters[w]);
         if (parallel) FrameZones.Add(FrameZones.Zone.Chase, tStage);
     }
 
-    /// <summary>A worker threw, or has not come back. What became of its parts nobody said: some may be resolved and not written, some
-    /// written and on no list. So the pass is staged again as from nothing, which marks every record, bound and caster it has, and
-    /// whoever keeps something made of them is told that it moved. A worker still at it keeps the lists it has and stops at its next
-    /// part. The one it is at it may yet write, by the old epoch, for which that part is staged anew.</summary>
+    /// <summary>A share threw, and nobody is at the pass any more. What became of its parts nobody said: some may be resolved and not
+    /// written, some written and on no list. So the pass is staged again as from nothing, which marks every record, bound and caster it
+    /// has, and whoever keeps something made of them is told that it moved.</summary>
     private static void StageBroke(int routed, bool lightingOn)
     {
-        System.Threading.Volatile.Write(ref _stageDispatch.Lists.Over[0], 1);
-        _stageDispatch.Lists = new();
         InvalidateRecords(RecordWhole.Marks);
         _recDirtyAll = true;       // a part this pass does not draw may have another texture's handle
         CasterGen++; BoxGen++;     // with the epoch the casters are collected, not only those who began to cast admitted
@@ -3267,36 +3263,30 @@ public sealed unsafe partial class AlloyRenderer
     private static void Inc(ref long x) => System.Threading.Interlocked.Increment(ref x);
     private static ulong Handle(int tid, bool main) => main ? HandleFor(tid) : HandleLookup(tid);
     /// <summary>One chunk of the parallel stage: a static partition of the routed range. Chunk 0 is the main
-    /// thread's own share; every chunk runs as a worker (<c>main: false</c>) so the path is one path. A worker that comes to it after
-    /// its run was given up still finds the lists of that run, for there is no other before it is done.</summary>
+    /// thread's own share; every chunk runs as a worker (<c>main: false</c>) so the path is one path.</summary>
     internal static void StageRange(int w, int chunks)
     {
-        StageLists lists = System.Threading.Volatile.Read(ref _stageDispatch.ForWorkers);
-        if (StageShare(lists, w, chunks, main: false, again: false)) _stageDispatch.AnyDeferred = true;
-        GC.KeepAlive(lists);   // Rust has only addresses, and a run that was given up has let go of them
+        if (StageShare(w, chunks, main: false, again: false)) _stageDispatch.AnyDeferred = true;
     }
 
     /// <summary>Settles what it can of share <paramref name="w"/> and stages the rest of it in full; <paramref name="again"/>, only
     /// what a worker deferred of a share that was staged. Whether a part was deferred.</summary>
-    private static bool StageShare(int w, int chunks, bool main, bool again) => StageShare(_stageDispatch.Lists, w, chunks, main, again);
-
-    private static bool StageShare(StageLists lists, int w, int chunks, bool main, bool again)
+    private static bool StageShare(int w, int chunks, bool main, bool again)
     {
         ref StageCounters c = ref _stageCounters[main ? 0 : w];
-        ref StageTable.Shared share = ref lists.Shares[w];
+        ref StageTable.Shared share = ref _stageDispatch.Shares[w];
         if (!again)
         {
-            share = StageTable.Share(StageTable.Place(lists.Pass), w, chunks);
+            share = StageTable.Share(StageTable.Place(_stageDispatch.Pass), w, chunks);
             c.RecStable += share.Settled; c.RecSettled += share.Settled;
         }
         bool lightingOn = _stageDispatch.Lighting, deferred = false;
-        ReadOnlySpan<int> left = lists.Left.AsSpan(share.From, share.Left);
-        Span<StageTable.Todo> todo = lists.Todo.AsSpan(share.From, share.Left);
+        ReadOnlySpan<int> left = _left.AsSpan(share.From, share.Left);
+        Span<StageTable.Todo> todo = _todo.AsSpan(share.From, share.Left);
         LookFacts look = default;
         int n = 0;
         foreach (int one in left)
         {
-            if (System.Threading.Volatile.Read(ref lists.Over[0]) != 0) return false;
             int k = one >> 1;
             if (again)
             {
@@ -3311,8 +3301,8 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (n > 0)
         {
-            lists.Wrote[w] = StageTable.Write(StageTable.Place(lists.Pass), share.From, n);
-            lists.Written[w] = n;
+            _stageDispatch.Wrote[w] = StageTable.Write(StageTable.Place(_stageDispatch.Pass), share.From, n);
+            _stageDispatch.Written[w] = n;
         }
         return deferred;
     }
@@ -3322,20 +3312,19 @@ public sealed unsafe partial class AlloyRenderer
     {
         FluidWaterState water = FluidWater.State;
         if (_stageDispatch.Columns[0].Cls == null) _stageDispatch.Columns[0] = StageColumns();
-        StageLists lists = _stageDispatch.Lists;
-        Array.Clear(lists.Written);
-        lists.Pass[0] = new StageTable.Pass
+        Array.Clear(_stageDispatch.Written);   // a run that broke may have left some
+        _stageDispatch.Pass[0] = new StageTable.Pass
         {
             Slot = StageTable.Place(_pass), Cls = StageTable.Place(_passCls), Dis = StageTable.Place(_passDis),
-            Verdict = StageTable.Place(_pkVerdict), Dissolving = StageTable.Place(_pkDis), Row = StageTable.Place(_bRow), Left = StageTable.Place(lists.Left),
+            Verdict = StageTable.Place(_pkVerdict), Dissolving = StageTable.Place(_pkDis), Row = StageTable.Place(_bRow), Left = StageTable.Place(_left),
             Bone = StageTable.Place(_oBone), Lit = StageTable.Place(_oLit), TexStamp = StageTable.Place(_recTexStamp),
             Record = StageTable.Place(_dData), Params = StageTable.Place(_oParam), Sphere = StageTable.Place(_dSph),
             Entered = StaleAuditOn && _saEnter.Length >= MaxOwned ? StageTable.Place(_saEnter) : null,
             Composed = StageTable.Place(DbAnim.ComposeCount), Wet = StageTable.Place(water.WetUpperByObj), Bobs = StageTable.Place(water.BuoyKindByObj),
             BobUp = StageTable.Place(water.BuoyZByObj), BobBy = StageTable.Place(water.BuoyMatByObj),
             Authored = (nint*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(SceneDb.ObjSeamLodModel1)),
-            Columns = StageTable.Place(_stageDispatch.Columns), Todo = StageTable.Place(lists.Todo),
-            Dirty = StageTable.Place(lists.Dirty), Touched = StageTable.Place(lists.Touched), Bounds = StageTable.Place(lists.Bounds), Over = StageTable.Place(lists.Over),
+            Columns = StageTable.Place(_stageDispatch.Columns), Todo = StageTable.Place(_todo),
+            Dirty = StageTable.Place(_dirtyOf), Touched = StageTable.Place(_touchedOf), Bounds = StageTable.Place(_boundsOf),
             PoseNow = PoseTable.NowAt, PoseBefore = PoseTable.BeforeAt, Poses = Math.Min(_boneSlots, PoseTable.Slots), DanglyFrame = _dpSeq,
             PartClock = SceneDb.Parts.MarkClock, ObjClock = SceneDb.Objects.MarkClock,
             UnseenOpacity = Unseen.Dress.Opacity, UnseenGlow = Unseen.Dress.Glow, OutlineOnly = Renderer.Highlight.V == Renderer.HighlightOutlineOnly,
@@ -3351,25 +3340,6 @@ public sealed unsafe partial class AlloyRenderer
         };
     }
 
-    /// <summary>What a pass has and what its shares write that is not a part's own.</summary>
-    private sealed class StageLists
-    {
-        /// <summary>What the pass has, in a row of its own, and what each share of it left.</summary>
-        public readonly StageTable.Pass[] Pass = StageTable.Pinned<StageTable.Pass>(1);
-        public readonly StageTable.Shared[] Shares = new StageTable.Shared[StagePool.MaxChunks];
-        /// <summary>What each share wrote and of how many parts, until the game thread took it (<see cref="TakeWritten(int, ref StageCounters)"/>).</summary>
-        public readonly StageTable.Wrote[] Wrote = new StageTable.Wrote[StagePool.MaxChunks];
-        public readonly int[] Written = new int[StagePool.MaxChunks];
-        /// <summary>Of each share, from its first rank on, what the full stage has to do (<see cref="StageTable.Pass.Left"/>).</summary>
-        public readonly int[] Left = StageTable.Pinned<int>(MaxOwned);
-        public readonly StageTable.Todo[] Todo = StageTable.Pinned<StageTable.Todo>(MaxOwned);
-        /// <summary>Of each share, from twice its first rank on, what it leaves for the lists of the whole pass
-        /// (<see cref="StageTable.Pass.Dirty"/>).</summary>
-        public readonly int[] Dirty = StageTable.Pinned<int>(2 * MaxOwned), Touched = StageTable.Pinned<int>(2 * MaxOwned), Bounds = StageTable.Pinned<int>(2 * MaxOwned);
-        /// <summary>Not 0 once the run was given up: whoever still works at it stops.</summary>
-        public readonly int[] Over = StageTable.Pinned<int>(1);
-    }
-
     private const int MinStageParallel = 512;
     private sealed class StageDispatchState
     {
@@ -3377,9 +3347,12 @@ public sealed unsafe partial class AlloyRenderer
         public int Routed;
         public bool Lighting;
         public bool AnyDeferred;
-        /// <summary>The lists of the pass, others once a run was given up; and those of the last run the pool had.</summary>
-        public StageLists Lists, ForWorkers;
-        public StageDispatchState() => Lists = ForWorkers = new();
+        /// <summary>What the pass has, in a row of its own, and what each share of it left.</summary>
+        public readonly StageTable.Pass[] Pass = StageTable.Pinned<StageTable.Pass>(1);
+        public readonly StageTable.Shared[] Shares = new StageTable.Shared[StagePool.MaxChunks];
+        /// <summary>What each share wrote and of how many parts, until the game thread took it (<see cref="TakeWritten(int, ref StageCounters)"/>).</summary>
+        public readonly StageTable.Wrote[] Wrote = new StageTable.Wrote[StagePool.MaxChunks];
+        public readonly int[] Written = new int[StagePool.MaxChunks];
         /// <summary>Where the slots' columns are, from the first pass on.</summary>
         public readonly StageTable.Columns[] Columns = StageTable.Pinned<StageTable.Columns>(1);
         /// <summary>The routed parts from which the pool takes a share, which a check lowers.</summary>
@@ -3396,6 +3369,13 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary><c>/alloy threads N</c>: worker threads beside the main thread for the stage. 0 = serial.</summary>
     private static int _stageThreads => Renderer.Threads.V;
     private static readonly byte[] _pkVerdict = StageTable.Pinned<byte>(MaxOwned), _pkDis = StageTable.Pinned<byte>(MaxOwned);
+    /// <summary>Of each share, from its first rank on, what the full stage has to do (<see cref="StageTable.Pass.Left"/>).</summary>
+    private static readonly int[] _left = StageTable.Pinned<int>(MaxOwned);
+    private static readonly StageTable.Todo[] _todo = StageTable.Pinned<StageTable.Todo>(MaxOwned);
+    /// <summary>Of each share, from twice its first rank on, what it leaves for the lists of the whole pass
+    /// (<see cref="StageTable.Pass.Dirty"/>).</summary>
+    private static readonly int[] _dirtyOf = StageTable.Pinned<int>(2 * MaxOwned), _touchedOf = StageTable.Pinned<int>(2 * MaxOwned),
+                                  _boundsOf = StageTable.Pinned<int>(2 * MaxOwned);
 
     private static StageTable.Columns StageColumns() => new()
     {

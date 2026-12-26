@@ -95,8 +95,6 @@ internal static unsafe class StageTable
         /// <summary>Lists of the whole pass, two entries a rank, of which a share has those of its own: slots whose record is to be
         /// sent, casters that changed (<see cref="Touch"/>), slots whose bounds are to be sent.</summary>
         public int* Dirty, Touched, Bounds;
-        /// <summary>Not 0 once the run was given up: a share stops at its next part.</summary>
-        public int* Over;
         public BonePalette* PoseNow, PoseBefore;
         public long PartClock, ObjClock;
         public int Poses, DanglyFrame;
@@ -213,7 +211,7 @@ internal static unsafe class StageTable
             sizeof(Pass), At(&p, &p.Slot), At(&p, &p.Cls), At(&p, &p.Dis), At(&p, &p.Verdict), At(&p, &p.Dissolving), At(&p, &p.Row),
             At(&p, &p.Left), At(&p, &p.Bone), At(&p, &p.Lit), At(&p, &p.TexStamp), At(&p, &p.Record), At(&p, &p.Params), At(&p, &p.Sphere),
             At(&p, &p.Entered), At(&p, &p.Composed), At(&p, &p.Wet), At(&p, &p.Bobs), At(&p, &p.BobUp), At(&p, &p.BobBy), At(&p, &p.Authored),
-            At(&p, &p.Columns), At(&p, &p.Todo), At(&p, &p.Dirty), At(&p, &p.Touched), At(&p, &p.Bounds), At(&p, &p.Over), At(&p, &p.PoseNow), At(&p, &p.PoseBefore),
+            At(&p, &p.Columns), At(&p, &p.Todo), At(&p, &p.Dirty), At(&p, &p.Touched), At(&p, &p.Bounds), At(&p, &p.PoseNow), At(&p, &p.PoseBefore),
             At(&p, &p.PartClock), At(&p, &p.ObjClock), At(&p, &p.Poses), At(&p, &p.DanglyFrame), At(&p, &p.UnseenOpacity), At(&p, &p.UnseenGlow),
             At(&p, &p.OutlineOnly), At(&p, &p.Leaves), At(&p, &p.Track), At(&p, &p.Routed), At(&p, &p.Slots),
             At(&p, &p.Objects), At(&p, &p.Epoch), At(&p, &p.Frame), At(&p, &p.TexSerial), At(&p, &p.LodEpoch),

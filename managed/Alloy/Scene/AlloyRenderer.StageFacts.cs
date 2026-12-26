@@ -15,20 +15,20 @@ public sealed unsafe partial class AlloyRenderer
         internal void Anew()
         {
             InvalidateRecords();
-            _stageDispatch.Lists.Todo.AsSpan(0, Window).Fill(new() { Rank = -1 });
+            _todo.AsSpan(0, Window).Fill(new() { Rank = -1 });
             Pass();
         }
 
         /// <summary>What C# said of the part at <paramref name="slot"/> in the last <see cref="Anew"/>.</summary>
         internal StageTable.Todo SaidOf(int slot)
         {
-            foreach (ref readonly StageTable.Todo t in _stageDispatch.Lists.Todo.AsSpan(0, Window)) if (t.Rank >= 0 && _pass[t.Rank] == slot) return t;
+            foreach (ref readonly StageTable.Todo t in _todo.AsSpan(0, Window)) if (t.Rank >= 0 && _pass[t.Rank] == slot) return t;
             _expect(false, $"nobody spoke of seat {slot}");
             return default;
         }
 
         /// <summary>What the last pass was told that Rust alone reads.</summary>
-        internal static ref readonly StageTable.Pass Told => ref _stageDispatch.Lists.Pass[0];
+        internal static ref readonly StageTable.Pass Told => ref _stageDispatch.Pass[0];
 
         internal static BatchRow RowOf(int slot) => _bRow[Array.IndexOf(_pass, slot)];
 
@@ -114,7 +114,7 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>What a whole walk of the audit finds, as of the last pass.</summary>
         internal static string Audited()
         {
-            StageTable.Pass pass = _stageDispatch.Lists.Pass[0];
+            StageTable.Pass pass = _stageDispatch.Pass[0];
             pass.Frame = int.MinValue;
             // the walk that is under way began in another state
             for (long walks = StageTable.Audit(&pass), until = walks + 2; walks < until; walks = StageTable.Audit(&pass)) pass.Frame++;
@@ -139,29 +139,21 @@ public sealed unsafe partial class AlloyRenderer
             _expect((PoseTable.Top, casts) == (0, 0), $"with everything gone, pose slots up to {PoseTable.Top} are held and {casts} seats cast");
         }
 
-        /// <summary>What becomes of a worker's share when the run is given up: nobody came for it; it was resolved, and its worker threw
-        /// before it was written; or it is done, and nobody waited to hear of it.</summary>
-        internal enum Lost { NeverCame, Threw, CameLate }
+        /// <summary>How far a worker was with its share when it threw: nowhere; everything was resolved and nothing written; or all of it
+        /// was written, and nobody hears of it.</summary>
+        internal enum Threw { AtOnce, Resolved, Written }
 
-        /// <summary>The next pass is given up over the share of worker <paramref name="who"/>. Answers what that worker does when it
-        /// goes on at last.</summary>
-        internal Action Loses(int who, Lost how)
+        /// <summary>The next pass breaks over the share of worker <paramref name="who"/>. The others are done with theirs.</summary>
+        internal void Breaks(int who, Threw when) => _stageDispatch.Turns = chunks =>
         {
-            int of = 0;
-            _stageDispatch.Turns = chunks =>
-            {
-                StageLists lists = _stageDispatch.ForWorkers;
-                of = chunks;
-                for (int w = 0; w < chunks; w++) if (w != who || how == Lost.CameLate) StageRange(w, chunks);
-                if (how != Lost.Threw) return false;
-                StageTable.Shared share = StageTable.Share(StageTable.Place(lists.Pass), who, chunks);
-                var unused = default(StageCounters);
-                LookFacts look = default;
-                foreach (int one in lists.Left.AsSpan(share.From, share.Left)) StageDbPart(one >> 1, _pass[one >> 1], Lit, (one & 1) != 0, ref unused, main: false, ref look, out _);
-                return false;
-            };
-            return () => StageRange(who, of);
-        }
+            for (int w = 0; w < chunks; w++) if (w != who || when == Threw.Written) StageRange(w, chunks);
+            if (when != Threw.Resolved) return false;
+            StageTable.Shared share = StageTable.Share(StageTable.Place(_stageDispatch.Pass), who, chunks);
+            var unused = default(StageCounters);
+            LookFacts look = default;
+            foreach (int one in _left.AsSpan(share.From, share.Left)) StageDbPart(one >> 1, _pass[one >> 1], Lit, (one & 1) != 0, ref unused, main: false, ref look, out _);
+            return false;
+        };
 
         /// <summary>Workers again, as a player asks for them after a fault.</summary>
         internal void Rearmed() { Renderer.Threads.SetTransient(Chunks - 1); _stageDispatch.Turns = TakeTurns; }
@@ -179,15 +171,6 @@ public sealed unsafe partial class AlloyRenderer
                  + string.Join(' ', (object[])[_dTexH[i][0], _dTexH[i][1], _recTid[i], _recSlotMask[i], _dSph[i].Center, _dSph[i].Radius, _dBox[i].Min, _dBox[i].Max, _dCastSph[i].Center, _dCastSph[i].Radius,
                                                _castOk[i], _castFaded[i], _oFading[i], b.Tid, b.Slots, b.Cls, b.Blend, b.Range, b.IdxOff, b.Lvl]);
         })];
-
-        /// <summary>Every byte a worker might write for the first ranks and their seats.</summary>
-        internal static string Everything()
-            => string.Join(' ', Bytes(_dData), Bytes(_bRow), Bytes(_pkVerdict), Bytes(_pkDis), Bytes(_dSph), Bytes(_dCastSph), Bytes(_dTexH), Bytes(_mvMovedAt), Bytes(_gate.AsSpan(0, Window)),
-                           Bytes(_stageDispatch.Lists.Left), Bytes(_stageDispatch.Lists.Todo), Bytes(_stageDispatch.Lists.Dirty), Bytes(_stageDispatch.Lists.Touched), Bytes(_stageDispatch.Lists.Bounds));
-
-        private static string Bytes<T>(ReadOnlySpan<T> of) where T : unmanaged
-            => Convert.ToHexString(Sha256.HashData(MemoryMarshal.AsBytes(of[..Window])));
-        private static string Bytes<T>(T[] of) where T : unmanaged => Bytes<T>(of.AsSpan());
 
         /// <summary>The workers' next pass finds the list of who waits for a picture full.</summary>
         internal static void NoRoomToWait() => _stageDep.Count = StageDepState.Cap;

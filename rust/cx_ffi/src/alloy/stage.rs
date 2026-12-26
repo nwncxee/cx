@@ -19,9 +19,9 @@ use cx_host::services::alloy::stage::live;
 use crate::{laid_out, layout};
 
 /// Every struct of this ABI, as `StageTable.Open` measures it.
-const LAYOUT: [usize; 212] = layout! {
+const LAYOUT: [usize; 211] = layout! {
     Pass { slot cls dissolves verdict drawn_dissolving row left bone lit textures record params sphere entered composed wet bobs
-        bob_up bob_by authored columns todo dirty touched bounds over pose_now pose_before part_clock object_clock poses dangly_frame unseen_opacity unseen_glow
+        bob_up bob_by authored columns todo dirty touched bounds pose_now pose_before part_clock object_clock poses dangly_frame unseen_opacity unseen_glow
         outline_only leaves track routed slots objects epoch frame texture_serial level_epoch any_wet any_bobs lighting levels }
     Levels { eye scale px1 px2 char_px1 char_px2 bias player on chars player_full }
     Row { slot entry index_count base_vertex vao item tid slots feat blend level range index_count1 index_count2 gain1 gain2 index_at
@@ -128,7 +128,7 @@ mod tests {
     fn the_calls_as_csharp_makes_them() {
         let ours = LAYOUT.map(|n| n as i32);
         let mut other = ours;
-        other[61] += 4;
+        other[60] += 4;
         let mut objects = RecordTable::new(3, false, false);
         let mut parts = RecordTable::new(3, false, false);
         let (object, _) = (objects.alloc(), parts.alloc());
@@ -185,7 +185,6 @@ mod tests {
             let (recipes, arena) = (|| recipes.lent().view(), &raw const *arena);
             assert!(open(seats.view(), recipes(), arena, scene, &mut settled, other.as_ptr(), LAYOUT.len() as i32).is_null());
             let t = open(seats.view(), recipes(), arena, scene, &mut settled, ours.as_ptr(), LAYOUT.len() as i32);
-            let over = core::sync::atomic::AtomicI32::new(0);
             let pass = Pass {
                 slot: slot.as_ptr(),
                 cls: cls.as_ptr(),
@@ -212,7 +211,6 @@ mod tests {
                 dirty: lists[0].as_mut_ptr(),
                 touched: lists[1].as_mut_ptr(),
                 bounds: lists[2].as_mut_ptr(),
-                over: &over,
                 pose_now: poses.as_ptr(),
                 pose_before: poses.as_ptr(),
                 part_clock: 0,

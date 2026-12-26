@@ -37,7 +37,7 @@ internal static partial class RecipeOracle
             {
                 shared.Stages("no room to wait", shared.NoRoomToWait);
                 shared.Stages("no handle", shared.NoHandle);
-                shared.Stages("a worker is lost", shared.WorkerLost);
+                shared.Stages("a worker throws", shared.WorkerThrows);
             });
         }
 
@@ -266,10 +266,10 @@ internal static partial class RecipeOracle
             _check.Expect(AlloyRenderer.StageForCheck.HandleOf(SlotOf(PartOf(x)), 1) != 0, "and the other when it comes");
         }
 
-        /// <summary>A run is given up over one worker, and the main thread stages the pass alone: what stands then is what a pass from
-        /// nothing leaves, all of it is sent, and nothing the worker does when it goes on is seen. Each kind of thing a share hands on
-        /// happens to a part of every share. Oracle: a pass from nothing after it, and what <c>Step</c> holds the GPU to have.</summary>
-        private void WorkerLost()
+        /// <summary>A worker throws, and the main thread stages the pass alone: what stands then is what a pass from nothing leaves, and
+        /// all of it is sent. Each kind of thing a share hands on happens to a part of every share. Oracle: a pass from nothing after it,
+        /// and what <c>Step</c> holds the GPU to have.</summary>
+        private void WorkerThrows()
         {
             const int Of = 4;   // of each kind, and as many shares
             Picture("orc_o"); Picture("orc_other");
@@ -283,11 +283,11 @@ internal static partial class RecipeOracle
             int[] bones = [.. poses.Select(static _ => AlloyRenderer.DbAllocBone())];
             for (int k = 0; k < Of; k++) Pose(bones[k] * AlloyRenderer.BoneCount, k, 64);
             int round = 0;
-            foreach (AlloyRenderer.StageForCheck.Lost how in Enum.GetValues<AlloyRenderer.StageForCheck.Lost>())
+            foreach (AlloyRenderer.StageForCheck.Threw when in Enum.GetValues<AlloyRenderer.StageForCheck.Threw>())
                 for (int who = 1; who < Of; who++)
                 {
                     bool on = (round++ & 1) == 0;
-                    string what = $"worker {who} {how}", late = $"orc_late{round}";
+                    string what = $"worker {who} throws, {when}", late = $"orc_late{round}";
                     foreach (DbId id in tile) Shades(id, !on);
                     Folds($"before {what}", 3);
                     Picture(late); _on.Tex.Files[late].Busy = 2;
@@ -301,13 +301,10 @@ internal static partial class RecipeOracle
                     foreach (DbId id in fades) { SceneDb.ObjTint[id.Index].W = on ? 0.5f : 1f; SceneDb.Touch(id, Dirty.Material); }
                     foreach (DbId id in dead) SceneDb.PartObj[PartOf(id)] = DbId.Make(id.Index, id.Gen + 1);
                     int[] kept = AlloyRenderer.StageForCheck.KeptBy();
-                    Action goesOn = _stage!.Loses(who, how);
+                    _stage!.Breaks(who, when);
                     _stage.Pass();
                     Step(what);
                     _check.Expect(AlloyRenderer.StageForCheck.KeptBy().Zip(kept).All(static g => g.First != g.Second), $"{what}: whoever keeps something of the parts is told; {string.Join(' ', kept)} is now {string.Join(' ', AlloyRenderer.StageForCheck.KeptBy())}");
-                    string done = AlloyRenderer.StageForCheck.Everything();
-                    goesOn();
-                    _check.Expect(done == AlloyRenderer.StageForCheck.Everything(), $"{what}: it goes on, and writes among what is another pass's now");
                     foreach (DbId id in dead) SceneDb.PartObj[PartOf(id)] = id;
                     int[] all = [.. Everything().Except(dead).SelectMany(PartsOf).Select(SlotOf).Where(static s => s >= 0)];
                     string[] stands = AlloyRenderer.StageForCheck.Standing(all);
