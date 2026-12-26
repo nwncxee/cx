@@ -1522,6 +1522,42 @@ public sealed unsafe partial class AlloyRenderer
             SceneDb.PartLodTree[pi] = 0;
             SceneDb.ObjLodShown[oi] = 0;
             check.Expect(DbStage(slot) && CastOk(slot), "restoring enabled/unmerged/active LOD restores cast admission");
+
+            // what the player's options and the scene say is asked at every stage, not kept from the one before
+            Unseen.Look dressed = Unseen.Dress;
+            int player = _playerLod.PlayerRoot;
+            bool wasLit = _oLit[slot];
+            try
+            {
+                SceneDb.ObjUnseen[oi] = new(0.5f, false);
+                _oLit[slot] = false;
+                Span<float> alphas = stackalloc float[3];
+                int k = 0;
+                foreach (Unseen.Look look in (ReadOnlySpan<Unseen.Look>)[new(0.25f, false), new(0.75f, false), new(0.75f, true)])
+                {
+                    Unseen.DressForCheck(look);
+                    float want = Unseen.Alpha(oi, 1f, false);
+                    check.Expect(DbStage(slot) && _dData[slot].Alpha == want, $"unseen, {look}: staged with alpha {_dData[slot].Alpha}, not {want}");
+                    alphas[k++] = want;
+                }
+                check.Expect(alphas[0] != alphas[1] && alphas[1] != alphas[2], "each look has an alpha of its own");
+                float Tags(int root, float x)
+                {
+                    SetPlayerRootForCheck(root);
+                    SceneDb.PartWorld[pi] = Matrix4x4.CreateTranslation(x, 0f, 0f);
+                    return DbStage(slot) ? _dBox[slot].Max.W : float.NaN;
+                }
+                float other = Tags(0, 3f), own = Tags(oi, 4f);
+                check.Expect(own != other && Tags(0, 5f) == other, $"the player's box is tagged {own}, anybody else's {other}");
+            }
+            finally
+            {
+                Unseen.DressForCheck(dressed);
+                SetPlayerRootForCheck(player);
+                (SceneDb.ObjUnseen[oi], _oLit[slot]) = (default, wasLit);
+            }
+            check.Expect(DbStage(slot) && CastOk(slot), "seen again it casts");
+
             SceneDb.PartObj[pi] = default;
             check.Expect(!DbStage(slot) && !CastOk(slot), "a part whose object is gone waits and casts nothing");
             SceneDb.PartObj[pi] = obj;
