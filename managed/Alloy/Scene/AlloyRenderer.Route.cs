@@ -81,7 +81,7 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly int[] _visStart = new int[AlloyClasses.Count], _visEnd = new int[AlloyClasses.Count];
     private static readonly CullPlane[] _visPlanes = new CullPlane[6];
     private static int _visBuiltAt, _visEnrollGen = -1, _visEpoch = -1;
-    /// <summary>Bumped by every <see cref="BuildIndex"/>: the set must be rebuilt WHOLE after one, even when
+    /// <summary>Bumped by every build of the area index: the set must be rebuilt WHOLE after one, even when
     /// no enrolment generation moved (a budgeted walk bumps it at its begin, frames before the finish that
     /// re-seats slots). Not an <c>int.MinValue</c> sentinel -- <c>_frameSeq - int.MinValue</c> overflows
     /// negative, the rebuild never comes, and a repacked table routes off the old set.</summary>
@@ -98,74 +98,26 @@ public sealed unsafe partial class AlloyRenderer
     /// index yields slots in CELL order and the enrollment order is the batch key (class, then texture, then
     /// feature/primitive, then VAO), so the query's output is sorted back into it before the class ranges are
     /// cut. Without that, one visible cell per tile would cut a batch per tile.</summary>
-    private static readonly int[] _orderRank = new int[MaxOwned];
+    private static readonly Lent<int> _orderRank = OrderTable.Rank;
     /// <summary>The slots on a gob, in enrollment order. Always in the visible set: they are the movers, and
     /// their exact per-pass verdict is <see cref="RouteWanted"/>'s sphere test.</summary>
-    private static readonly int[] _dynList = new int[MaxOwned];
-    private static int _dynN;
+    private static readonly Lent<int> _dynList = OrderTable.Moving;
+    private static int _dynN => OrderTable.Now.Moving;
     /// <summary>The radix sort's scratch and its 9-bit counters (two passes cover
     /// <see cref="MaxOwned"/>'s 18 bits).</summary>
     private static readonly int[] _visTmp = new int[MaxOwned];
 
-    /// <summary>Rebuild the area index and the two order-derived lists. Called at the end of every enrolment
-    /// -- the one edge that changes which slot holds which part -- so nothing incremental is needed and a slot
-    /// never has to be removed from a cell.</summary>
-    private static void BuildIndex()
+    /// <summary>What the draw order was built for says what the visible set in hand is worth: a still part's coming or going moved the
+    /// area index, a mover's the movers, and a class alone the order the set is walked in.</summary>
+    private static void OrderMoved(OrderBuilt built)
     {
-        for (int k = 0; k < _orderCount; k++) _orderRank[_order[k]] = k;
-        AreaGrid.Begin();
-        _dynN = 0; _unboxedEmpty = 0;
-        for (int k = 0; k < _orderCount; k++)
-            {
-                int i = _order[k];
-                if (IsMover(i)) { _dynList[_dynN++] = i; continue; }
-                // The world box ComputePartBBox filled at tile spawn. One that was never filled is a part with
-                // no bounds to index on, and unbounded means VISIBLE -- the same answer its NeverCull sphere
-                // already gave the cull.
-                ref Box b = ref _oBox[i];
-                if (HasBox(in b)) AreaGrid.Add(i, in b);
-                else { AreaGrid.AddUnboxed(i); if (b.Min == Vector3.Zero && b.Max == Vector3.Zero) _unboxedEmpty++; }
-            }
-        // The set of slots changed, so last pass's visible set describes nothing.
-        _visIndexGen++;
-        _gridOrder.VisOrderSeen = _gridOrder.VisOrderGen;
-        _gridOrder.VisDynSeen = _gridOrder.VisDynGen;
-    }
-
-    /// <summary>Class-only order refresh: static <see cref="AreaGrid"/> cells stand, while <see cref="_orderRank"/>
-    /// and <see cref="_dynList"/> update in order so fast dynamic routing stays monotonic and the visible set re-sorts.</summary>
-    private static void RefreshOrderRank()
-    {
-        _dynN = 0;
-        for (int k = 0; k < _orderCount; k++)
+        GridOrderState g = _gridOrder;
+        switch (built)
         {
-            int i = _order[k];
-            _orderRank[i] = k;
-            if (IsMover(i)) _dynList[_dynN++] = i;
+            case OrderBuilt.Whole: _visIndexGen++; (g.VisOrderSeen, g.VisDynSeen) = (g.VisOrderGen, g.VisDynGen); break;
+            case OrderBuilt.Movers: g.VisDynGen++; g.VisOrderSeen = g.VisOrderGen; break;
+            case OrderBuilt.Classes: g.VisOrderGen++; break;
         }
-        MarkOrderRankMoved();
-    }
-
-    /// <summary>Mover-only order refresh: static <see cref="AreaGrid"/> cells stand, only <see cref="_orderRank"/>
-    /// and <see cref="_dynList"/> refresh so the next visible set re-queries the index with updated movers.</summary>
-    private static void RefreshOrderAndDyn()
-    {
-        _dynN = 0;
-        for (int k = 0; k < _orderCount; k++)
-        {
-            int i = _order[k];
-            _orderRank[i] = k;
-            if (IsMover(i)) _dynList[_dynN++] = i;
-        }
-        MarkDynOrderMoved();
-    }
-
-    private static void MarkOrderRankMoved() => _gridOrder.VisOrderGen++;
-
-    private static void MarkDynOrderMoved()
-    {
-        _gridOrder.VisDynGen++;
-        _gridOrder.VisOrderSeen = _gridOrder.VisOrderGen;
     }
 
     /// <summary>Does this slot MOVE -- a non-static object's part, or anything hanging off a gob? A mover is
@@ -184,8 +136,6 @@ public sealed unsafe partial class AlloyRenderer
     private static bool HasBox(in Box b)
         => b.Max.X >= b.Min.X && b.Max.Y >= b.Min.Y && b.Max.Z >= b.Min.Z
            && (b.Min != Vector3.Zero || b.Max != Vector3.Zero);
-    /// <summary>Of the unboxed slots at the last index build, how many had an all-zero (never filled) box.</summary>
-    private static int _unboxedEmpty;
 
     /// <summary>Before the route walk: decide whether this pass walks the whole order or the visible set,
     /// and rebuild the set if it is due.</summary>
@@ -208,7 +158,7 @@ public sealed unsafe partial class AlloyRenderer
                 if (_visTotal > 0)
                 {
                     _visTotal = RustHost.P19SceneSortCutAndMarkVisible(
-                        _vis, _visTmp, _visTotal, _orderRank, _clsEnd, _visStart, _visEnd, _visMark, ++_visMarkGen);
+                        _vis, _visTmp, _visTotal, _orderRank.AsSpan(), _clsEnd.AsSpan(), _visStart, _visEnd, _visMark, ++_visMarkGen);
                 }
             }
             _visWhy = why;
@@ -231,7 +181,7 @@ public sealed unsafe partial class AlloyRenderer
         n = TrimVisible(fromGrid, n);
         _visIndexed += n;
         _visTotal = RustHost.P19SceneSortCutAndMarkVisible(
-            _vis, _visTmp, n, _orderRank, _clsEnd, _visStart, _visEnd, _visMark, ++_visMarkGen);
+            _vis, _visTmp, n, _orderRank.AsSpan(), _clsEnd.AsSpan(), _visStart, _visEnd, _visMark, ++_visMarkGen);
     }
 
     /// <summary>Does this slot's <see cref="_oBox"/> bind where its geometry can be -- may a box test EXCLUDE
@@ -511,21 +461,10 @@ public sealed unsafe partial class AlloyRenderer
         return g.RecGen != _recEpoch || g.RecEnroll != g.EnrollGen || g.TexStale || SphereInPass(i, VisDriftUnits);
     }
 
-    /// <summary>LSD radix over <see cref="_orderRank"/>, two 9-bit passes. Stable and allocation-free.</summary>
-    private static void SortVisibleByOrder(int n)
-        => RustHost.P19SceneSortVisible(_vis, _visTmp, n, _orderRank);
-
-    /// <summary>...and, because <see cref="_order"/>'s most significant radix digit IS the class, the sorted
-    /// output is already grouped by it: one scan cuts the per-class ranges, by RANK against the order's own
-    /// class ranges. Not by <c>_oCls</c>: a budgeted walk's step rewrites a kept tenant's class in place
-    /// frames before the finish re-sorts, and one flipped slot splits a run so the cut keeps only its tail.</summary>
-    private static void CutVisibleClasses(int n)
-        => RustHost.P19SceneCutVisibleClasses(_vis, n, _orderRank, _clsEnd, _visStart, _visEnd);
-
     /// <summary>The list this pass routes class <paramref name="c"/> from, and its range.</summary>
-    private static int[] RouteRange(int c, out int from, out int to)
+    private static ReadOnlySpan<int> RouteRange(int c, out int from, out int to)
     {
-        if (_visFull) { from = _clsStart[c]; to = _clsEnd[c]; return _order; }
+        if (_visFull) { from = _clsStart[c]; to = _clsEnd[c]; return _order.AsSpan(); }
         from = _visStart[c]; to = _visEnd[c]; return _vis;
     }
 
@@ -604,7 +543,7 @@ public sealed unsafe partial class AlloyRenderer
                  + $"; texture memo: the registry serial moved on {_texSerialMoves} of {frames} frames"
                  + $", texture retirement {_retireStats.Checks} scans / {_retireStats.Matches} matched"
                  + (_visList ? $", visible set rebuilt {_visRebuilds} of {frames} frames from "
-                             + $"{AreaGrid.Occupied} cells ({AreaGrid.Filed} indexed, {AreaGrid.Unboxed} unboxed ({_unboxedEmpty} never filled), "
+                             + $"{AreaGrid.Occupied} cells ({AreaGrid.Filed} indexed, {AreaGrid.Unboxed} unboxed ({OrderTable.Now.Boxless} never filled), "
                              + (AreaGrid.Refused > 0 ? $"{AreaGrid.Refused} REFUSED, " : "")
                              + $"{_dynN} on gobs, {_visIndexed / Math.Max(1, _visRebuilds)}/rebuild, {_visTrimmed / Math.Max(1, _visRebuilds)} cell-only candidates trimmed/rebuild, {_gridOrder.Enclosed} enclosed)"
                              : ", visible set OFF") + VisAuditNote()
@@ -742,25 +681,14 @@ public sealed unsafe partial class AlloyRenderer
         // a sort that lost the order would cut a batch per cell, and a cut that read the wrong class run
         // would draw the blended set in the opaque pass.
         int a = 0, b = 1, c2 = 2, d = 3;
-        int[] saveRank = { _orderRank[a], _orderRank[b], _orderRank[c2], _orderRank[d] };
-        byte[] saveCls = { _oCls[a], _oCls[b], _oCls[c2], _oCls[d] };
-        int[] saveEnd = (int[])_clsEnd.Clone();
-        _orderRank[a] = 7; _orderRank[b] = 2; _orderRank[c2] = 5; _orderRank[d] = 300;
-        for (int c = 0; c < AlloyClasses.Count; c++) _clsEnd[c] = c < (int)AlloyClass.Blended ? 100 : 400;
-        // c2 ranks opaque but a mid-walk step already re-read it as blended: the cut follows the rank
-        _oCls[a] = (byte)AlloyClass.Opaque; _oCls[b] = (byte)AlloyClass.Opaque;
-        _oCls[c2] = (byte)AlloyClass.Blended; _oCls[d] = (byte)AlloyClass.Blended;
-        _vis[0] = d; _vis[1] = a; _vis[2] = c2; _vis[3] = b;
-        SortVisibleByOrder(4);
-        bool sorted = _vis[0] == b && _vis[1] == c2 && _vis[2] == a && _vis[3] == d;
-        check.Expect(sorted, "the visible set comes back in enrollment order, which is the batch key");
-        CutVisibleClasses(4);
-        check.Expect(_visStart[(int)AlloyClass.Opaque] == 0 && _visEnd[(int)AlloyClass.Opaque] == 3
-                     && _visStart[(int)AlloyClass.Blended] == 3 && _visEnd[(int)AlloyClass.Blended] == 4
-                     && _visStart[(int)AlloyClass.Water] == _visEnd[(int)AlloyClass.Water],
-                     "...and cuts one range per class by the ORDER's class, even for a slot whose live class a budgeted step flipped");
-        for (int k = 0; k < 4; k++) { _orderRank[k] = saveRank[k]; _oCls[k] = saveCls[k]; }
-        Array.Copy(saveEnd, _clsEnd, saveEnd.Length);
+        int[] rank = [7, 2, 5, 300], vis = [d, a, c2, b], end = [100, 100, 400, 400, 400], starts = new int[AlloyClasses.Count], ends = new int[AlloyClasses.Count];
+        RustHost.P19SceneSortVisible(vis, new int[4], 4, rank);
+        check.Expect(vis[0] == b && vis[1] == c2 && vis[2] == a && vis[3] == d, "the visible set comes back in enrollment order, which is the batch key");
+        RustHost.P19SceneCutVisibleClasses(vis, 4, rank, end, starts, ends);
+        check.Expect(starts[(int)AlloyClass.Opaque] == 0 && ends[(int)AlloyClass.Opaque] == 3
+                     && starts[(int)AlloyClass.Blended] == 3 && ends[(int)AlloyClass.Blended] == 4
+                     && starts[(int)AlloyClass.Water] == ends[(int)AlloyClass.Water],
+                     "...and cuts one range per class by the ORDER's class");
         for (int k = 0; k < AlloyClasses.Count; k++) { _visStart[k] = 0; _visEnd[k] = 0; }
         _visIndexGen++;
 

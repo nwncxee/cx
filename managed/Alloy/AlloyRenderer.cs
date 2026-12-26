@@ -324,7 +324,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // crash on the first world frame, not a misrender, so it joins the gating chain.
         StockConfig.Attach(log);
         if (!SelfCheckGuard.Run("AlloyRenderer.ContractGates", log, () =>
-            CutCensusSelfCheck(log) && CasterBoundSelfCheck(log) && RecipeBoneSwapSelfCheck(log) && DbStageCastAdmissionSelfCheck(log) && SortSelfCheck(log) && OitOrderSelfCheck(log) && BatchMergeSelfCheck(log) && CullSortSelfCheck(log) && SplitSelfCheck(log) && GradedPltSelfCheck(log) && MotionSelfCheck(log) && Highlight.SelfCheck(log) && MtrParams.SelfCheck(log) && Db.MapGateApprovedExamples.SelfCheck(log) && PeriodLineSelfCheck(log) && PassBlockSelfCheck(log) && PassBlockEdgesSelfCheck(log) && LooseStagingSelfCheck(log) && ChaseSelfCheck(log) && KeyholeBoxSelfCheck(log)
+            CutCensusSelfCheck(log) && CasterBoundSelfCheck(log) && RecipeBoneSwapSelfCheck(log) && DbStageCastAdmissionSelfCheck(log) && SortSelfCheck(log) && OitOrderSelfCheck(log) && BatchMergeSelfCheck(log) && SplitSelfCheck(log) && GradedPltSelfCheck(log) && MotionSelfCheck(log) && Highlight.SelfCheck(log) && MtrParams.SelfCheck(log) && Db.MapGateApprovedExamples.SelfCheck(log) && PeriodLineSelfCheck(log) && PassBlockSelfCheck(log) && PassBlockEdgesSelfCheck(log) && LooseStagingSelfCheck(log) && ChaseSelfCheck(log) && KeyholeBoxSelfCheck(log)
             && AreaGrid.SelfCheck(log)
             && Db.TileHlod.SelfCheck(log)
             && DbSelfChecks(log)

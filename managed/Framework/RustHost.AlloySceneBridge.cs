@@ -86,14 +86,6 @@ internal struct RustSceneSwapScanOut
     private byte _p0, _p1, _p2;
 }
 
-/// <summary>Static/dynamic order merge summary matching `cx_core::alloy::renderer_scene::SceneOrderMergeOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSceneOrderMergeOut
-{
-    public int OrderCount;
-    public int DynCount;
-}
-
 /// <summary>2D float vector matching `cx_core::alloy::renderer_scene::SceneVec2Out`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustSceneVec2Out
@@ -125,17 +117,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p19_scene_sky_record_slot(int recOwnCap, int skyN);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_scene_radix_sort_order_keys(
-        ulong* keysA, ulong* keysB, nuint live, ulong diff, byte full64);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_scene_merge_static_and_dyn_order(
-        ulong* staticKeys, nuint staticN, ulong* dynKeys, nuint dynN,
-        int* order, nuint orderLen, int* orderRank, nuint rankLen,
-        int* dynList, nuint dynListLen, int* clsCount, int* clsStart, int* clsEnd,
-        RustSceneOrderMergeOut* outRes);
 
     // =======================================================================
     // 2. Open-Addressed Handle Table, Generation & Bulk Scans
@@ -252,35 +233,6 @@ public static unsafe partial class RustHost
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int P19SceneSkyRecordSlot(int recOwnCap, int skyN)
         => cxrs_p19_scene_sky_record_slot(recOwnCap, skyN);
-
-    internal static bool P19SceneRadixSortOrderKeys(Span<ulong> keysA, Span<ulong> keysB, int live, ulong diff, bool full64)
-    {
-        if (live <= 1) return false;
-        fixed (ulong* pa = keysA)
-        fixed (ulong* pb = keysB)
-            return cxrs_p19_scene_radix_sort_order_keys(pa, pb, (nuint)live, diff, full64 ? (byte)1 : (byte)0) == 1;
-    }
-
-    internal static RustSceneOrderMergeOut P19SceneMergeStaticAndDynOrder(
-        ReadOnlySpan<ulong> staticKeys, ReadOnlySpan<ulong> dynKeys,
-        Span<int> order, Span<int> orderRank, Span<int> dynList,
-        ReadOnlySpan<int> clsCount, Span<int> clsStart, Span<int> clsEnd)
-    {
-        RustSceneOrderMergeOut res = default;
-        fixed (ulong* ps = staticKeys)
-        fixed (ulong* pd = dynKeys)
-        fixed (int* po = order)
-        fixed (int* pr = orderRank)
-        fixed (int* pl = dynList)
-        fixed (int* pcc = clsCount)
-        fixed (int* pcs = clsStart)
-        fixed (int* pce = clsEnd)
-            cxrs_p19_scene_merge_static_and_dyn_order(
-                ps, (nuint)staticKeys.Length, pd, (nuint)dynKeys.Length,
-                po, (nuint)order.Length, pr, (nuint)orderRank.Length,
-                pl, (nuint)dynList.Length, pcc, pcs, pce, &res);
-        return res;
-    }
 
     internal static ulong P19SceneHandleDrop(Span<int> hTid, Span<ulong> hVal, int tid)
     {

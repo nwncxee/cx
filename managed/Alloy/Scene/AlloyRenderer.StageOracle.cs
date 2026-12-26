@@ -408,7 +408,7 @@ public sealed unsafe partial class AlloyRenderer
              "colour sends", "records moved", "records else", "no light", "settled misses"];
 
         private static long[] Clocks() =>
-            [DbSetGen, CasterGen, CasterPass.ListVerForCheck, _orderSort.StaticKeyGen, BoxGen, _staticBox.Gen, _staticBox.BatchGen, _dbEnv, _dbNoRange, _dbOrphan, _dbCastOn, _dbCastOff,
+            [DbSetGen, CasterGen, CasterPass.ListVerForCheck, OrderTable.StillKeys, BoxGen, _staticBox.Gen, _staticBox.BatchGen, _dbEnv, _dbNoRange, _dbOrphan, _dbCastOn, _dbCastOff,
              PltColors.Sends, _dbRecModel, _dbRecOther, Counters._skipNoLight, _settledAt.Misses];
 
         private string Moved()

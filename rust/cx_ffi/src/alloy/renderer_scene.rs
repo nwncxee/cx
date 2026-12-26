@@ -10,14 +10,14 @@ use cx_core::alloy::renderer_scene::{
     BONE_FLOATS, ENVMAP_RESREF_BYTES, HANDLE_TABLE_CAP, SCENE_ALLOY_CLASS_COUNT, SCENE_MAX_ENG_TEX,
     SCENE_MAX_OWNED, SceneAuditSliceOut, SceneBoneCellOut, SceneBox,
     SceneCasterEvalOut, SceneCullPlane, SceneEnvMapStepOut, SceneHandleGenOut, SceneHandleProbeOut,
-    SceneMoveLevelsOut, SceneOrderMergeOut, SceneRetireScanOut, SceneRouteGate, SceneSkyMasksOut,
+    SceneMoveLevelsOut, SceneRetireScanOut, SceneRouteGate, SceneSkyMasksOut,
     SceneSphere, SceneSwapScanOut, SceneVec2Out, SceneVec3Out,
     audit_slice, bone_cell_range,
     bone_offset_floats, bone_slot_from_index, caster_classify,
     cut_visible_classes, dangly_accumulate, envmap_copy_resref, envmap_resref_len,
     envmap_same_resref, envmap_step_decision, handle_gen_invalidate,
-    handle_table_drop, handle_table_probe, merge_static_and_dyn_order, move_levels,
-    next_dangly_prev_cap, next_record_own_cap, pal_slot_bit, palette_moved, radix_sort_order_keys,
+    handle_table_drop, handle_table_probe, move_levels,
+    next_dangly_prev_cap, next_record_own_cap, pal_slot_bit, palette_moved,
     scan_retire_tids, scan_swap_tids, scan_zero_handles, select_pass_wind, sky_park_offset,
     sky_record_slot, sky_state_key, sky_unit_masks, slot_bit, sort_cut_and_mark_visible,
     sort_visible_by_order, trim_visible_batch, vis_drifted, vis_verdict,
@@ -97,78 +97,6 @@ pub extern "C" fn cxrs_p19_scene_next_record_own_cap(own_count: i32, current_cap
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_scene_sky_record_slot(rec_own_cap: i32, sky_n: i32) -> i32 {
     sky_record_slot(rec_own_cap, sky_n)
-}
-
-/// Returns `0` if sorted result is in `keys_a`, `1` if in `keys_b`, `255` on invalid/aliased pointers.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_radix_sort_order_keys(
-    keys_a: *mut u64,
-    keys_b: *mut u64,
-    live: usize,
-    diff: u64,
-    full_64: u8,
-) -> u8 {
-    if live <= 1 {
-        return 0;
-    }
-    if !ranges_disjoint(keys_a, live, keys_b, live) {
-        return 255;
-    }
-    let (Some(a), Some(b)) =
-        (unsafe { slice_from_raw_mut(keys_a, live) }, unsafe { slice_from_raw_mut(keys_b, live) })
-    else {
-        return 255;
-    };
-    u8::from(radix_sort_order_keys(a, b, live, diff, full_64 != 0))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_merge_static_and_dyn_order(
-    static_keys: *const u64,
-    static_n: usize,
-    dyn_keys: *const u64,
-    dyn_n: usize,
-    order: *mut i32,
-    order_len: usize,
-    order_rank: *mut i32,
-    rank_len: usize,
-    dyn_list: *mut i32,
-    dyn_list_len: usize,
-    cls_count: *const i32,
-    cls_start: *mut i32,
-    cls_end: *mut i32,
-    out: *mut SceneOrderMergeOut,
-) -> u8 {
-    if !mut_ptr_ok(out)
-        || !ranges_disjoint(order, order_len, order_rank, rank_len)
-        || !ranges_disjoint(order, order_len, dyn_list, dyn_list_len)
-        || !ranges_disjoint(order_rank, rank_len, dyn_list, dyn_list_len)
-        || !ranges_disjoint(cls_start, SCENE_ALLOY_CLASS_COUNT, cls_end, SCENE_ALLOY_CLASS_COUNT)
-        || !ranges_disjoint(cls_count, SCENE_ALLOY_CLASS_COUNT, cls_start, SCENE_ALLOY_CLASS_COUNT)
-        || !ranges_disjoint(cls_count, SCENE_ALLOY_CLASS_COUNT, cls_end, SCENE_ALLOY_CLASS_COUNT)
-        || !ranges_disjoint(order, order_len, out, 1)
-        || !ranges_disjoint(order_rank, rank_len, out, 1)
-        || !ranges_disjoint(dyn_list, dyn_list_len, out, 1)
-        || !ranges_disjoint(cls_start, SCENE_ALLOY_CLASS_COUNT, out, 1)
-        || !ranges_disjoint(cls_end, SCENE_ALLOY_CLASS_COUNT, out, 1)
-    {
-        return 0;
-    }
-    let (Some(sk), Some(dk), Some(ord), Some(rnk), Some(dl), Some(cc), Some(cs), Some(ce)) = (
-        unsafe { slice_from_raw(static_keys, static_n) },
-        unsafe { slice_from_raw(dyn_keys, dyn_n) },
-        unsafe { slice_from_raw_mut(order, order_len) },
-        unsafe { slice_from_raw_mut(order_rank, rank_len) },
-        unsafe { slice_from_raw_mut(dyn_list, dyn_list_len) },
-        unsafe { array_ref::<i32, SCENE_ALLOY_CLASS_COUNT>(cls_count) },
-        unsafe { array_mut::<i32, SCENE_ALLOY_CLASS_COUNT>(cls_start) },
-        unsafe { array_mut::<i32, SCENE_ALLOY_CLASS_COUNT>(cls_end) },
-    ) else {
-        return 0;
-    };
-    let res = merge_static_and_dyn_order(sk, dk, ord, rnk, dl, cc, cs, ce);
-    unsafe { *out = res };
-    1
 }
 
 // ===========================================================================
@@ -820,15 +748,10 @@ mod tests {
 
     #[test]
     fn ffi_aliasing_guards_reject_overlapping_buffers() {
-        let mut keys = [3u64, 1, 2, 0];
         let mut vis = [0i32; 4];
         let rank = [0i32; 4];
         let mut resref = [0u8; ENVMAP_RESREF_BYTES];
         unsafe {
-            assert_eq!(
-                cxrs_p19_scene_radix_sort_order_keys(keys.as_mut_ptr(), keys.as_mut_ptr(), 4, u64::MAX, 1),
-                255
-            );
             assert_eq!(
                 cxrs_p19_scene_sort_visible(vis.as_mut_ptr(), vis.as_mut_ptr(), 4, rank.as_ptr(), 4),
                 0

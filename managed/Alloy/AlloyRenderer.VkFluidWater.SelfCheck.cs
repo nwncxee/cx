@@ -51,8 +51,7 @@ public sealed unsafe partial class AlloyRenderer
             a0.UboFrame = 1;
             a0.WaterBoxCount = 1;
             a0.DripTailFrames = 10;
-            _clsStart[waterCls] = 0;
-            _clsEnd[waterCls] = 1;
+            OrderTable.RunForCheck(waterCls, 0, 1);
             FluidWater.Reset();
             FluidWater.Frame(sceneA, 1, eye, Vector2.Zero, 0f, FluidWater.FixedDt);
             FluidWater.SetWaterBoxes(_vkFluid.WaterBoxScratch.AsSpan(0, 1));
@@ -81,8 +80,7 @@ public sealed unsafe partial class AlloyRenderer
                 "AreaClock.Advance alone zeroes VkFluidArea structurally without a manual reset call");
 
             // 4. Entering a water-free area does not re-inject boxes or trigger underwater optics.
-            _clsStart[waterCls] = 0;
-            _clsEnd[waterCls] = 0;
+            OrderTable.RunForCheck(waterCls, 0, 0);
             FluidWater.Frame(sceneB, 2, eye, Vector2.Zero, 0f, FluidWater.FixedDt);
             bool needSyncDry = VkFluidSyncCachedWaterBoxes(_vkFluid);
             FluidWater.UpdateCamera(eye, 0.1f, 1.0f, FluidWater.FixedDt);
@@ -102,8 +100,7 @@ public sealed unsafe partial class AlloyRenderer
 
             // 6. Wet scene with cached subdiv still re-syncs boxes when FluidWater.WaterBoxCount == 0,
             //    and requests subdiv sync when SubdivReady is false.
-            _clsStart[waterCls] = 0;
-            _clsEnd[waterCls] = 1;
+            OrderTable.RunForCheck(waterCls, 0, 1);
             _vkFluid.Area.Current.SubdivReady = true;
             _vkFluid.Area.Current.WaterTableVer = FluidWater.WaterTableVersion;
             _vkFluid.WaterBoxScratch = [box];
@@ -174,8 +171,7 @@ public sealed unsafe partial class AlloyRenderer
         finally
         {
             _vkFluid = keepFluid;
-            _clsStart[waterCls] = keepStart;
-            _clsEnd[waterCls] = keepEnd;
+            OrderTable.RunForCheck(waterCls, keepStart, keepEnd);
             Water.Enabled.SetTransient(wasEnabled);
             Water.Fluid.SetTransient(wasFluid);
             Water.FluidMaterials.SetTransient(wasMaterials);
@@ -328,10 +324,9 @@ public sealed unsafe partial class AlloyRenderer
             if (slotA < 0 || slotB < 0) return;
 
             var st = new VkFluidWaterState();
-            _clsStart[waterCls] = 0;
-            _clsEnd[waterCls] = 2;
-            _order[0] = slotA;
-            _order[1] = slotB;
+            OrderTable.RunForCheck(waterCls, 0, 2);
+            OrderTable.PutForCheck(0, slotA);
+            OrderTable.PutForCheck(1, slotB);
             _recTid[slotA] = 0;
             _recTid[slotB] = 0;
 
@@ -394,8 +389,8 @@ public sealed unsafe partial class AlloyRenderer
             (fallArea.SubdivRunCount, fallArea.WaterfallRunCount) = (0, 0);
 
             // Permuting _order must keep geomSig identical.
-            _order[0] = slotB;
-            _order[1] = slotA;
+            OrderTable.PutForCheck(0, slotB);
+            OrderTable.PutForCheck(1, slotA);
             check.Expect(VkFluidComputeSubdivGeomSig(st, out _) == sig0,
                 "permuting _order does not invalidate SubdivVbo geometry signature");
 
@@ -412,10 +407,10 @@ public sealed unsafe partial class AlloyRenderer
                 "1-ULP scale noise does not invalidate SubdivVbo geometry signature");
             SceneDb.PartWorld[partB.Index] = Matrix4x4.CreateTranslation(10f, 0f, 0f);
 
-            _clsEnd[waterCls] = 1;
+            OrderTable.RunForCheck(waterCls, _clsStart[waterCls], 1);
             check.Expect(VkFluidComputeSubdivGeomSig(st, out int n1) != sig0 && n1 == 1,
                 "removing a water slot invalidates SubdivVbo geometry signature");
-            _clsEnd[waterCls] = 2;
+            OrderTable.RunForCheck(waterCls, _clsStart[waterCls], 2);
 
             Water.FluidQuality.SetTransient(FluidWater.QualityTier == 0 ? Water.QualityLevels[2] : Water.QualityLevels[0]);
             check.Expect(VkFluidComputeSubdivGeomSig(st, out _) != sig0,
@@ -453,10 +448,9 @@ public sealed unsafe partial class AlloyRenderer
         {
             Water.FluidQuality.SetTransient(keepQuality);
             Water.Fluid.SetTransient(keepFluid);
-            _clsStart[waterCls] = keepStart;
-            _clsEnd[waterCls] = keepEnd;
-            _order[0] = keepOrder0;
-            _order[1] = keepOrder1;
+            OrderTable.RunForCheck(waterCls, keepStart, keepEnd);
+            OrderTable.PutForCheck(0, keepOrder0);
+            OrderTable.PutForCheck(1, keepOrder1);
             if (partA.Value != 0 && SceneDb.Parts.Valid(partA))
             {
                 DrawRecipe.Assign(partA.Index, -1);
@@ -1091,7 +1085,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Regression check verifying that reclassifying a static mesh into <see cref="AlloyClass.Water"/>
-    /// (bumping <c>_orderSort.StaticKeyGen</c> and <see cref="FluidWater.WaterOwnClock"/> without moving
+    /// (bumping <c>OrderTable.StillKeys</c> and <see cref="FluidWater.WaterOwnClock"/> without moving
     /// <see cref="StaticDbSetGen"/> or <see cref="StaticBoxGen"/>) rebuilds <c>ObsStaticCands</c> so the mesh
     /// leaves <c>SolidDep</c> and enters <c>WaterDep</c>, and that fluid-owned water slots stay eligible in
     /// <c>WaterDep</c> even when <c>_oDst</c> is additive (<see cref="Issue.AuroraOne"/>).</summary>
@@ -1104,7 +1098,7 @@ public sealed unsafe partial class AlloyRenderer
         int keepCStart = _clsStart[cutoutCls], keepCEnd = _clsEnd[cutoutCls];
         int keepWStart = _clsStart[waterCls], keepWEnd = _clsEnd[waterCls];
         int keepOrder0 = _order[0];
-        int keepKeyGen = _orderSort.StaticKeyGen;
+        int keepKeyGen = OrderTable.StillKeys;
         int keepStaticDbSetGen = StaticDbSetGen;
         int keepStaticBoxGen = StaticBoxGen;
         DbId worldScene = default, obj = default, part = default;
@@ -1182,10 +1176,10 @@ public sealed unsafe partial class AlloyRenderer
             // Phase 1: initially classified as Opaque (before lazy .txi arrives).
             var st = new VkFluidWaterState();
             _oCls[slot] = (byte)AlloyClass.Opaque;
-            _order[0] = slot;
-            _clsStart[opaqueCls] = 0; _clsEnd[opaqueCls] = 1;
-            _clsStart[cutoutCls] = 1; _clsEnd[cutoutCls] = 1;
-            _clsStart[waterCls] = 1; _clsEnd[waterCls] = 1;
+            OrderTable.PutForCheck(0, slot);
+            OrderTable.RunForCheck(opaqueCls, 0, 1);
+            OrderTable.RunForCheck(cutoutCls, 1, 1);
+            OrderTable.RunForCheck(waterCls, 1, 1);
             FluidWater.ClearFluidOwned();
             VkFluidEnsureObsStaticCands(st);
             ref VkFluidArea a = ref st.Area.Current;
@@ -1198,11 +1192,11 @@ public sealed unsafe partial class AlloyRenderer
             int genBefore = StaticDbSetGen, boxGenBefore = StaticBoxGen;
             _oCls[slot] = (byte)AlloyClass.Water;
             _oDst[slot] = Issue.AuroraOne;
-            _clsStart[opaqueCls] = 0; _clsEnd[opaqueCls] = 0;
-            _clsStart[cutoutCls] = 0; _clsEnd[cutoutCls] = 0;
-            _clsStart[waterCls] = 0; _clsEnd[waterCls] = 1;
+            OrderTable.RunForCheck(opaqueCls, 0, 0);
+            OrderTable.RunForCheck(cutoutCls, 0, 0);
+            OrderTable.RunForCheck(waterCls, 0, 1);
             FluidWater.SetFluidOwnedSlots([slot]);
-            _orderSort.StaticKeyGen++;
+            OrderTable.StillKeys++;
             VkFluidEnsureObsStaticCands(st);
             bool movedToWater = a.ObsCandOpaqueEnd == 0 && a.ObsCandCutoutEnd == 0
                              && a.ObsCandWaterEnd == 1 && st.ObsStaticCands[0].Slot == slot;
@@ -1217,7 +1211,7 @@ public sealed unsafe partial class AlloyRenderer
             VkFluidEnsureObsStaticCands(st);
             int stockCands = a.ObsCandWaterEnd;
             Water.Fluid.SetTransient(true);
-            _orderSort.StaticKeyGen++;
+            OrderTable.StillKeys++;
             VkFluidEnsureObsStaticCands(st);
             check.Expect(stockCands == 0 && a.ObsCandWaterEnd == 1,
                 $"stock water enters the obstacle map under water.fluid only (materials only={stockCands}, water.fluid={a.ObsCandWaterEnd})");
@@ -1225,11 +1219,11 @@ public sealed unsafe partial class AlloyRenderer
         finally
         {
             FluidWater.ClearFluidOwned();
-            _clsStart[opaqueCls] = keepOStart; _clsEnd[opaqueCls] = keepOEnd;
-            _clsStart[cutoutCls] = keepCStart; _clsEnd[cutoutCls] = keepCEnd;
-            _clsStart[waterCls] = keepWStart; _clsEnd[waterCls] = keepWEnd;
-            _order[0] = keepOrder0;
-            _orderSort.StaticKeyGen = keepKeyGen;
+            OrderTable.RunForCheck(opaqueCls, keepOStart, keepOEnd);
+            OrderTable.RunForCheck(cutoutCls, keepCStart, keepCEnd);
+            OrderTable.RunForCheck(waterCls, keepWStart, keepWEnd);
+            OrderTable.PutForCheck(0, keepOrder0);
+            OrderTable.StillKeys = keepKeyGen;
             StaticDbSetGen = keepStaticDbSetGen;
             StaticBoxGen = keepStaticBoxGen;
             if (slot >= 0) { _oCls[slot] = keepSlotCls; _oDst[slot] = keepSlotDst; }

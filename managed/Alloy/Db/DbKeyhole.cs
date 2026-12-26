@@ -16,7 +16,7 @@ internal static unsafe class DbKeyhole
     /// are read off the world camera's SHELL, where the engine's own <c>CAurBehaviorCameraFollow</c> puts them.
     /// TILE and STATIC parts only: the engine's rule tests <c>part+0x50 == 0</c> (a part with no gob), which is
     /// what <c>Scene::SpawnTile</c> makes, and a static placeable comes through that same call.</summary>
-    internal static void Write(nint cameraShell, int[] order, int n, ReadOnlySpan<int> slotPart, DbId camera)
+    internal static void Write(nint cameraShell, ReadOnlySpan<int> order, int n, ReadOnlySpan<int> slotPart, DbId camera)
     {
         Runtime(camera);
         byte on = 0;
@@ -36,7 +36,7 @@ internal static unsafe class DbKeyhole
     /// <summary>The column itself, over camera words already read. Split from the shell read so the
     /// self-check can exercise both arms -- the shell is engine memory and there is none off-device.</summary>
     private static void Write(byte on, float cut, float p0, float p1, float p2, float p3,
-                             int[] order, int n, ReadOnlySpan<int> slotPart, DbId camera)
+                             ReadOnlySpan<int> order, int n, ReadOnlySpan<int> slotPart, DbId camera)
     {
         // With the aperture shut the verdict is 1f for every part whatever the plane and the cut say, so the
         // words are zeroed out of the key: an indoor camera that shut the hole must not keep re-writing the
@@ -67,7 +67,7 @@ internal static unsafe class DbKeyhole
                         || st.TopoBox != AlloyRenderer.StaticBoxGen
                         || st.TopoLod != DbAnim.LodGen
                         || st.TopoN != n
-                        || !ReferenceEquals(st.TopoOrder, order)
+                        || st.TopoOrder != At(order)
                         || st.TopoSlotPart != At(slotPart);
 
         if (topoChanged)
@@ -161,7 +161,7 @@ internal static unsafe class DbKeyhole
         public const int FlipRingCap = 256;
         public const int FlipRingMask = FlipRingCap - 1;
         public int TopoSet = -1, TopoBox = -1, TopoLod = -1, TopoN = -1;
-        public int[]? TopoOrder;
+        public nint TopoOrder;
         public nint TopoSlotPart;
         public int ObjCount, CandCount, DissolvedCount, NextDissolvedCount, DissolveClock;
         public int[] ObjIdx = new int[256], ObjHead = new int[256];
@@ -229,9 +229,9 @@ internal static unsafe class DbKeyhole
     }
 
     /// <summary>Which column of parts it is, to tell one from another. The seat table's never moves.</summary>
-    private static nint At(ReadOnlySpan<int> slotPart) => (nint)System.Runtime.CompilerServices.Unsafe.AsPointer(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(slotPart));
+    private static nint At(ReadOnlySpan<int> list) => (nint)System.Runtime.CompilerServices.Unsafe.AsPointer(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(list));
 
-    private static void RebuildTopology(KeyholeCacheState st, int[] order, int n, ReadOnlySpan<int> slotPart)
+    private static void RebuildTopology(KeyholeCacheState st, ReadOnlySpan<int> order, int n, ReadOnlySpan<int> slotPart)
     {
         for (int e = 0; e < st.ObjCount; e++) st.ObjMap[st.ObjIdx[e]] = 0;
         st.ObjCount = 0;
@@ -294,7 +294,7 @@ internal static unsafe class DbKeyhole
         st.TopoBox = AlloyRenderer.StaticBoxGen;
         st.TopoLod = DbAnim.LodGen;
         st.TopoN = n;
-        st.TopoOrder = order;
+        st.TopoOrder = At(order);
         st.TopoSlotPart = At(slotPart);
     }
 
@@ -504,7 +504,7 @@ internal static unsafe class DbKeyhole
         (_lastCam, _lastOn, _lastCut, _lastP0, _lastP1, _lastP2, _lastP3,
          _lastSet, _lastBox, _lastLod, _lastN) = was;
         _cache.TopoSet = -1; _cache.TopoBox = -1; _cache.TopoLod = -1; _cache.TopoN = -1;
-        _cache.TopoOrder = null; _cache.TopoSlotPart = 0;
+        _cache.TopoOrder = 0; _cache.TopoSlotPart = 0;
         for (int k = 0; k < _cache.DissolvedCount; k++)
         {
             int p = _cache.DissolvedParts[k];

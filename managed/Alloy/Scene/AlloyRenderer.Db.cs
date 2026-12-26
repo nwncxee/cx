@@ -229,8 +229,6 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class GridOrderState
     {
         public long Enclosed;
-        public int OrderGridGen;
-        public int OrderDynGen;
         public int VisOrderGen;
         public int VisOrderSeen;
         public int VisDynGen;
@@ -549,7 +547,6 @@ public sealed unsafe partial class AlloyRenderer
         _contentSpill.Set(i, false);
         TileHlod.OnSlotReleased(i);
         InvalidateStaticOrder();
-        _moverSlots.Set(i, false);
         _pltSlots.Set(i, false);
         _footprintSlots.Set(i, false);
         _oTri[i] = IntPtr.Zero;
@@ -570,7 +567,6 @@ public sealed unsafe partial class AlloyRenderer
         int o = obj.Index;
         RecipeFlag rf = DrawRecipe.Flags(recipe);
         ObjFlag of = (uint)o < SceneDb.MaxObjects ? SceneDb.ObjFlags[o] : ObjFlag.None;
-        _moverSlots.Set(i, (of & ObjFlag.Static) == 0);
         SyncPltSlotTrack(i, part, recipe);
         _oEntry[i] = -1;
         _oTri[i] = DbTri(part);
@@ -1653,7 +1649,7 @@ public sealed unsafe partial class AlloyRenderer
             DbStage(slot);
             check.Expect(slot >= 0 && _oBone[slot] == -1 && _dData[slot].FeatX == 0f
                          && TryCasterGeom(slot, out CasterFacts cfDyn) && !cfDyn.Skinned,
-                         "after RebuildOrder + PoseSkinned on the stock recipe, neither colour nor casters skin it");
+                         "after DbOrder + PoseSkinned on the stock recipe, neither colour nor casters skin it");
 
             SceneDb.PartBoneBase[pi] = 160;
             DrawRecipe.Assign(pi, shared);
@@ -1899,7 +1895,7 @@ public sealed unsafe partial class AlloyRenderer
         // read as the database's.
         for (int i = 0; i < _ownCount && i < MaxOwned; i++)
             if (i >= s.Counts.High || _oDbPart[i] >= 0)
-            { _moverSlots.Set(i, false); _footprintSlots.Set(i, false); ClearStageDepMask(i); _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); _castOk[i] = false; _oFading[i] = false; _castFaded[i] = false; _gate[i] = default; _dBox[i] = default; }
+            { _footprintSlots.Set(i, false); ClearStageDepMask(i); _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); _castOk[i] = false; _oFading[i] = false; _castFaded[i] = false; _gate[i] = default; _dBox[i] = default; }
         _contentSpill.LastFreeSerial = -1;
         SeatTable.PutBackForCheck(s.Counts);
         _dbNoRange = 0;
@@ -1927,7 +1923,6 @@ public sealed unsafe partial class AlloyRenderer
         if (world) { SeatTable.Clock.Still++; CasterPass.ShadowInvalidate(); }
         else SeatTable.Clock.Movers++;
     }
-    private static int _dbOrderGen;
 
     /// <summary>Rebuild the draw order and only the spatial/dynamic index slice affected since the last build;
     /// returns the live order count. Static membership/box edges rebuild <see cref="AreaGrid"/>, mover seat/release
@@ -1935,15 +1930,10 @@ public sealed unsafe partial class AlloyRenderer
     /// order ranks and <see cref="_dynList"/> while re-sorting the visible set in place.</summary>
     internal static int DbOrder()
     {
-        if (_dbOrderGen == DbSetGen) return _orderCount;
-        OrderIndexMode mode = _gridOrder.OrderGridGen != SeatTable.Clock.Still ? OrderIndexMode.FullGrid
-                            : _gridOrder.OrderDynGen != SeatTable.Clock.Movers ? OrderIndexMode.DynOnly
-                            : OrderIndexMode.RankOnly;
-        _dbOrderGen = DbSetGen;
-        _gridOrder.OrderGridGen = SeatTable.Clock.Still;
-        _gridOrder.OrderDynGen = SeatTable.Clock.Movers;
         long t0 = FrameZones.Now;
-        RebuildOrder(mode);
+        OrderBuilt built = OrderTable.Step(AreaGrid.Grid, OrderSlots(), Math.Max((int)ShaderFeature.Content0, ContentPrograms.FeatureCount));
+        if (built == OrderBuilt.Stands) return _orderCount;
+        OrderMoved(built);
         _churn.Rebuilds++; _churn.Ticks += FrameZones.Now - t0;
         return _orderCount;
     }
@@ -1955,7 +1945,6 @@ public sealed unsafe partial class AlloyRenderer
     {
         var check = new Checker(log, "AlloyRenderer.DbOrderSelfCheck");
         SetChangedForCheck();
-        _dbOrderGen = DbSetGen - 1;
         int live = DbOrder();
         check.Expect(live == slots.Length,
                      $"the order holds the {slots.Length} slot(s) the caller seated and nothing else ({live})");
@@ -1998,23 +1987,23 @@ public sealed unsafe partial class AlloyRenderer
                      && NextRecordOwnCap(MaxOwned, MaxOwned - 10) == MaxOwned,
                      "NextRecordOwnCap grows in fixed chunks and clamps at MaxOwned");
 
-        // Snapshot full radix output, then run a DynOnly incremental merge rebuild and verify bit-for-bit parity.
+        // Snapshot full radix output, then merge the movers in anew and verify bit-for-bit parity.
         int[] fullOrder = new int[_orderCount];
         int[] fullRank = new int[slots.Length];
         int[] fullStart = new int[AlloyClasses.Count];
         int[] fullEnd = new int[AlloyClasses.Count];
         int fullLit = _litCount;
         int fullSkin = _skinCount;
-        Array.Copy(_order, fullOrder, _orderCount);
+        _order.Slice(0, _orderCount).CopyTo(fullOrder);
         for (int s = 0; s < slots.Length; s++) fullRank[s] = _orderRank[slots[s]];
-        Array.Copy(_clsStart, fullStart, AlloyClasses.Count);
-        Array.Copy(_clsEnd, fullEnd, AlloyClasses.Count);
+        _clsStart.AsSpan().CopyTo(fullStart);
+        _clsEnd.AsSpan().CopyTo(fullEnd);
 
         // A mover-only edge (SetChangedForCheck(world: false)) must hit the cached-static merge path and refresh order
         // ranks and _dynList without triggering an AreaGrid rebuild (_visIndexGen stays put).
         int idxGenBefore = _visIndexGen;
         int dynVisBefore = _gridOrder.VisDynGen;
-        long fastBefore = _orderSort.DynFastRebuilds;
+        int fastBefore = OrderTable.Now.Merged;
         SetChangedForCheck(world: false);
         int liveMover = DbOrder();
         bool orderParity = liveMover == fullOrder.Length && _litCount == fullLit && _skinCount == fullSkin;
@@ -2023,26 +2012,26 @@ public sealed unsafe partial class AlloyRenderer
         for (int c = 0; orderParity && c < AlloyClasses.Count; c++)
             orderParity &= _clsStart[c] == fullStart[c] && _clsEnd[c] == fullEnd[c];
         check.Expect(liveMover == slots.Length && _visIndexGen == idxGenBefore && _gridOrder.VisDynGen == dynVisBefore + 1
-                     && _orderSort.DynFastRebuilds == fastBefore + 1 && orderParity,
+                     && OrderTable.Now.Merged == fastBefore + 1 && orderParity,
                      "a mover-only order rebuild uses the cached-static linear merge with exact parity and skips AreaGrid rebuild");
 
         // Invalidating static order keys forces a fresh static cache build rather than reusing stale static keys.
-        long fastBeforeInval = _orderSort.DynFastRebuilds;
+        int fastBeforeInval = OrderTable.Now.Merged;
         InvalidateStaticOrder();
         SetChangedForCheck(world: false);
         int liveAfterInval = DbOrder();
-        check.Expect(liveAfterInval == slots.Length && _orderSort.DynFastRebuilds == fastBeforeInval && _orderSort.StaticValid,
+        check.Expect(liveAfterInval == slots.Length && OrderTable.Now.Merged == fastBeforeInval,
                      "InvalidateStaticOrder bypasses the cached-static fast path and refreshes the static cache");
         return check.Ok;
     }
 
-    /// <summary>Off-device: <see cref="OrderIndexMode.RankOnly"/> reclassifications (both mover-only cached-static
-    /// merges and full-radix static+mover reclassifications, plus the fallback <see cref="RefreshOrderRank"/>) keep
+    /// <summary>Off-device: orders built for a class alone (<see cref="OrderBuilt.Classes"/>), movers merged into what is kept of
+    /// the still ones or every slot sorted, keep
     /// <see cref="_dynList"/> strictly ordered by <see cref="_orderRank"/> so <see cref="RoutePartsFromCache"/>'s
     /// <c>UseDynFastRoute</c> never drops or misroutes <c>Opaque</c>/<c>Cutout</c> movers.</summary>
-    internal static bool DbRankOnlyDynRouteSelfCheck(ExtenderLog log, int[] moverSlots, int[] staticSlots)
+    internal static bool DbReclassedRouteSelfCheck(ExtenderLog log, int[] moverSlots, int[] staticSlots)
     {
-        var check = new Checker(log, "AlloyRenderer.DbRankOnlyDynRouteSelfCheck");
+        var check = new Checker(log, "AlloyRenderer.DbReclassedRouteSelfCheck");
         if (moverSlots.Length < 4 || staticSlots.Length < 2)
         {
             check.Expect(false, "fixture supplied fewer than 4 movers and 2 statics");
@@ -2138,7 +2127,7 @@ public sealed unsafe partial class AlloyRenderer
             check.Expect(DynListMatchesOrder(moverSlots.Length),
                          "baseline FullGrid order builds _dynList strictly ordered by _orderRank");
 
-            // Case 1: RankOnly mover-only reclassification (hits cached-static linear merge).
+            // Case 1: mover-only reclassification (hits cached-static linear merge).
             // Reclassify earliest Opaque mover -> Blended, second Opaque -> Cutout, Blended -> Opaque.
             int earliestOpaque = _dynList[0];
             int secondOpaque = _dynList[1];
@@ -2146,43 +2135,36 @@ public sealed unsafe partial class AlloyRenderer
             _oCls[earliestOpaque] = (byte)AlloyClass.Blended;
             _oCls[secondOpaque] = (byte)AlloyClass.Cutout;
             _oCls[blendedMover] = (byte)AlloyClass.Opaque;
-            long fastBefore = _orderSort.DynFastRebuilds;
+            int fastBefore = OrderTable.Now.Merged;
             int visOrderBefore = _gridOrder.VisOrderGen;
             int visDynBefore = _gridOrder.VisDynGen;
             DbSetGen++;
             DbOrder();
-            check.Expect(_orderSort.DynFastRebuilds == fastBefore + 1
+            check.Expect(OrderTable.Now.Merged == fastBefore + 1
                          && _gridOrder.VisOrderGen == visOrderBefore + 1
                          && _gridOrder.VisDynGen == visDynBefore
                          && DynListMatchesOrder(moverSlots.Length),
-                         "mover-only RankOnly reclassification reuses cached static keys, avoids AreaGrid re-query, and keeps _dynList sorted by _orderRank");
+                         "mover-only reclassification reuses cached static keys, avoids AreaGrid re-query, and keeps _dynList sorted by _orderRank");
             bool r1a = VerifyFastRoute(moverSlots, staticSlots, -1, out string w1a);
             bool r1b = VerifyFastRoute(moverSlots, staticSlots, staticSlots[0], out string w1b);
             check.Expect(r1a && r1b,
-                         $"RoutePartsFromCache (ucN==0 and ucN>0) routes all remaining Opaque/Cutout movers with exact classes after mover-only RankOnly ({w1a}; {w1b})");
+                         $"RoutePartsFromCache (ucN==0 and ucN>0) routes all remaining Opaque/Cutout movers with exact classes after mover-only reclassification ({w1a}; {w1b})");
 
-            // Case 2: RankOnly full packed-key radix (static + mover reclassification, e.g. streaming textures landing).
+            // Case 2: every slot sorted (static + mover reclassification, e.g. streaming textures landing).
             int nextOpaque = _dynList[0];
             _oCls[nextOpaque] = (byte)AlloyClass.Blended;
             _oCls[earliestOpaque] = (byte)AlloyClass.Opaque;
             _oCls[staticSlots[1]] = (byte)AlloyClass.Opaque;
             InvalidateStaticOrder();
-            long fastBeforeFull = _orderSort.DynFastRebuilds;
+            int fastBeforeFull = OrderTable.Now.Merged;
             DbSetGen++;
             DbOrder();
-            check.Expect(_orderSort.DynFastRebuilds == fastBeforeFull && DynListMatchesOrder(moverSlots.Length),
-                         "static+mover RankOnly reclassification rebuilds _dynList in _orderRank order on the full radix path");
+            check.Expect(OrderTable.Now.Merged == fastBeforeFull && DynListMatchesOrder(moverSlots.Length),
+                         "static+mover reclassification rebuilds _dynList in _orderRank order when every slot is sorted");
             bool r2a = VerifyFastRoute(moverSlots, staticSlots, -1, out string w2a);
             bool r2b = VerifyFastRoute(moverSlots, staticSlots, staticSlots[0], out string w2b);
             check.Expect(r2a && r2b,
-                         $"RoutePartsFromCache routes every Opaque/Cutout mover after static+mover RankOnly reclassification ({w2a}; {w2b})");
-
-            // Case 3: Fallback RefreshOrderRank keeps _dynList aligned with _order after an out-of-order class change.
-            _dynList[0] = nextOpaque;
-            _dynList[moverSlots.Length - 1] = earliestOpaque;
-            RefreshOrderRank();
-            check.Expect(DynListMatchesOrder(moverSlots.Length),
-                         "RefreshOrderRank refreshes _dynList in _orderRank order on the fallback radix path");
+                         $"RoutePartsFromCache routes every Opaque/Cutout mover after static+mover reclassification ({w2a}; {w2b})");
         }
         finally
         {
@@ -2293,7 +2275,6 @@ public sealed unsafe partial class AlloyRenderer
         }
         return hit;
     }
-    private static readonly PltSlotSetState _moverSlots = new();
 
     /// <summary>Compact dense set of seated DB slots whose diffuse texture is <see cref="TexKind.Plt"/> or still
     /// <see cref="TexKind.Auto"/>, so PLT colour/palette writes never walk non-PLT world geometry.</summary>
@@ -2358,19 +2339,18 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class OrderChurnState
     {
         internal int Rebuilds;
-        internal long Ticks, IndexTicks;
+        internal long Ticks;
 
         internal string Note()
         {
             (int still, int movers) = (SeatTable.Now.Still, SeatTable.Now.Movers);
             SeatTable.Churn most = SeatTable.TakeChurn();
             var sb = new System.Text.StringBuilder(
-                $"; order rebuilt {Rebuilds}x ({Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms, index "
-                + $"{IndexTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1}) "
+                $"; order rebuilt {Rebuilds}x ({Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms) "
                 + $"off {still} static / {movers} mover seat+release(s), most:");
             for (int k = 0; k < 3 && most.Object[k] >= 0; k++)
                 sb.Append($" '{SceneDb.ObjSeamModelName[most.Object[k]]}' x{most.Times[k]} flags={SceneDb.ObjFlags[most.Object[k]]}");
-            Rebuilds = 0; Ticks = IndexTicks = 0;
+            Rebuilds = 0; Ticks = 0;
             return sb.ToString();
         }
     }

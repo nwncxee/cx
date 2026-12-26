@@ -65,7 +65,7 @@ public sealed unsafe partial class AlloyRenderer
             Keep((CullPass.SpreadX, CullPass.SpreadY, CullPass.SpreadZ, CullPass.SpreadMaxR), static v => CullPass.SetSpread(v.SpreadX, v.SpreadY, v.SpreadZ, v.SpreadMaxR));
             Keep(Renderer.Oit.V, static v => Renderer.Oit.SetTransient(v)); Keep(Renderer.Cull.V, static v => Renderer.Cull.SetTransient(v));
             Keep(Renderer.Poll.V, static v => Renderer.Poll.V = v); Keep(Renderer.VisList.V, static v => Renderer.VisList.V = v);
-            Keep(_featSort.Count, static v => _featSort.Count = v); Keep(_dbReclassSlots, static v => _dbReclassSlots = v);
+            Keep(_dbReclassSlots, static v => _dbReclassSlots = v);
             Keep(_vkc.Progs[(int)ProgId.Fullbright], static v => _vkc.Progs[(int)ProgId.Fullbright] = v);
             Fresh();
             _stage.AtEnd(Fresh);
@@ -173,8 +173,8 @@ public sealed unsafe partial class AlloyRenderer
         {
             for (int k = 0; k < n; k++) _expect(_orderRank[_order[k]] == k, $"seat {_order[k]} is drawn {k}th and says {_orderRank[_order[k]]}");
             for (int k = 0; k < _dynN; k++) _expect(IsMover(_dynList[k]) && (k == 0 || _orderRank[_dynList[k - 1]] < _orderRank[_dynList[k]]), $"the movers are not in the draw order at {k}");
-            return $"{n}: {Ints(_order.AsSpan(0, n))}, runs {string.Join(' ', Enumerable.Range(0, AlloyClasses.Count).Select(static c => $"{_clsStart[c]}-{_clsEnd[c]}"))}, movers {Ints(_dynList.AsSpan(0, _dynN))}, "
-                 + $"skinned {Ints(_skinOrder.AsSpan(0, _skinCount))}, {_litCount} lit";
+            return $"{n}: {Ints(_order.Slice(0, n))}, runs {string.Join(' ', Enumerable.Range(0, AlloyClasses.Count).Select(static c => $"{_clsStart[c]}-{_clsEnd[c]}"))}, movers {Ints(_dynList.Slice(0, _dynN))}, "
+                 + $"skinned {Ints(_skinOrder.Slice(0, _skinCount))}, {_litCount} lit";
         }
 
         private string Visible(bool built)

@@ -10,6 +10,7 @@ pub mod misc_services;
 pub mod model_blocks;
 pub mod model_workers;
 pub mod model_compile;
+pub mod order;
 pub mod owned_textures;
 pub mod photo_saved;
 pub mod recipe_audit;

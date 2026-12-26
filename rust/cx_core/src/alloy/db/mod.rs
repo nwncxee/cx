@@ -27,8 +27,12 @@ pub mod draw_recipe;
 #[cfg(not(verus_keep_ghost))]
 pub mod fold;
 pub mod hit_grid;
+#[cfg(not(verus_keep_ghost))]
+pub mod kept;
 pub mod mesh_arena;
 pub mod mesh_bvh;
+#[cfg(not(verus_keep_ghost))]
+pub mod order;
 pub mod piece_links;
 #[cfg(not(verus_keep_ghost))]
 pub mod poses;

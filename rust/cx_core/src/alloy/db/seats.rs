@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicI32, AtomicU8};
 
 use super::draw_recipe::MAX_RECIPES;
+use super::kept::Kept;
 use crate::graphics::tex_slots::shared::Cell;
 
 /// `AlloyRenderer.MaxOwned`: the rows of every table of the renderer's that a slot numbers.
@@ -136,6 +137,13 @@ pub struct Home {
     pub flags: u16,
 }
 
+impl Home {
+    /// Whether its parts move: by its flags alone, as the draw order asks it.
+    fn moves(self) -> bool {
+        self.flags & OBJ_STATIC == 0
+    }
+}
+
 /// What of the world a seat belongs to, as it was when the part sat down: at the release its object may be another.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Kind {
@@ -191,6 +199,58 @@ pub struct Sizes {
     pub objects: usize,
 }
 
+/// The slots of what moves, in no order that means anything but that it is always the same one.
+pub struct Movers {
+    slots: Kept<[i32]>,
+    /// Where each slot stands among them, -1 for one that is not there.
+    at: Vec<i32>,
+    count: Kept<i32>,
+}
+
+impl Movers {
+    fn new(n: usize) -> Self {
+        Self { slots: Kept::all(0, n), at: vec![-1; n], count: Kept::new(0) }
+    }
+
+    pub fn count(&self) -> usize {
+        *self.count as usize
+    }
+
+    pub fn lent_count(&self) -> *const i32 {
+        self.count.lent()
+    }
+
+    pub fn at(&self, k: usize) -> usize {
+        self.slots[k] as usize
+    }
+
+    pub fn lent(&self) -> *const i32 {
+        self.slots.lent()
+    }
+
+    pub fn set(&mut self, slot: usize, moves: bool) {
+        let at = self.at[slot];
+        if moves && at < 0 {
+            self.at[slot] = *self.count;
+            self.slots[*self.count as usize] = slot as i32;
+            *self.count += 1;
+        } else if !moves && at >= 0 {
+            *self.count -= 1;
+            let last = self.slots[*self.count as usize];
+            self.slots[at as usize] = last;
+            self.at[last as usize] = at;
+            self.at[slot] = -1;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        for k in 0..self.count() {
+            self.at[self.slots[k] as usize] = -1;
+        }
+        *self.count = 0;
+    }
+}
+
 pub struct Seats {
     books: Arc<Books>,
     clocks: Arc<Clocks>,
@@ -207,6 +267,7 @@ pub struct Seats {
     /// Parts that stand in for a chunk of tiles.
     proxy: Vec<bool>,
     by_object: Vec<i32>,
+    movers: Movers,
 }
 
 fn column(n: usize, v: i32) -> Arc<[AtomicI32]> {
@@ -233,6 +294,7 @@ impl Seats {
             kind: vec![Kind::default(); n.slots],
             proxy: vec![false; n.parts],
             by_object: vec![0; n.objects],
+            movers: Movers::new(n.slots),
         };
         seats.books.tenancy.set(1);
         seats
@@ -255,6 +317,19 @@ impl Seats {
 
     pub fn books(&self) -> &Books {
         &self.books
+    }
+
+    pub fn clocks(&self) -> &Clocks {
+        &self.clocks
+    }
+
+    /// Who moves, as each was when it sat down or changed what it draws. The draw order throws out one that no longer does.
+    pub fn movers(&self) -> &Movers {
+        &self.movers
+    }
+
+    pub fn movers_mut(&mut self) -> &mut Movers {
+        &mut self.movers
     }
 
     pub fn parts(&self) -> usize {
@@ -342,7 +417,8 @@ impl Seats {
                 return Seated::Kept(slot);
             }
             self.draw(slot, recipe);
-            let (_, kind) = self.kind_of(db, part);
+            let (home, kind) = self.kind_of(db, part);
+            self.movers.set(slot.row(), home.moves());
             self.moved(kind);
             let still = kind.still;
             return Seated::Changed { slot, was, still };
@@ -361,6 +437,7 @@ impl Seats {
         tick(&self.books.seated);
         let (home, kind) = self.kind_of(db, part);
         self.kind[i] = kind;
+        self.movers.set(i, home.moves());
         self.churned(home, kind);
         self.moved(kind);
         Seated::New { slot, still: kind.still }
@@ -371,7 +448,8 @@ impl Seats {
     pub fn retold(&mut self, db: &impl Homes, part: usize, recipe: i32) -> bool {
         let Some(slot) = self.held(db, part) else { return false };
         self.draw(slot, recipe);
-        let (_, kind) = self.kind_of(db, part);
+        let (home, kind) = self.kind_of(db, part);
+        self.movers.set(slot.row(), home.moves());
         self.moved(kind);
         kind.still
     }
@@ -427,6 +505,7 @@ impl Seats {
         self.unlink(i);
         self.part[i].set(-1);
         self.recipe[i].set(-1);
+        self.movers.set(i, false);
     }
 
     fn draw(&mut self, slot: Slot, recipe: i32) {

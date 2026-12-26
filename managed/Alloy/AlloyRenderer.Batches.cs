@@ -27,8 +27,8 @@ public sealed unsafe partial class AlloyRenderer
         bool skipCapturedFall = !_capturing && FluidWater.Active && FluidWater.HasCapturedWaterfalls;
         for (int c = (int)AlloyClass.Opaque; c <= (int)AlloyClass.Cutout; c++)
         {
-            int nd = 0;   // _orderTmp is the enrollment radix's scratch, idle during a pass
-            int[] list = RouteRange(c, out int from, out int to);
+            int nd = 0;   // _orderTmp is scratch
+            ReadOnlySpan<int> list = RouteRange(c, out int from, out int to);
             for (int k = from; k < to; k++)
             {
                 if (!RouteLive(list[k], k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
@@ -97,9 +97,9 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    private static int[] OrderRange(int c, out int from, out int to)
+    private static ReadOnlySpan<int> OrderRange(int c, out int from, out int to)
     {
-        from = _clsStart[c]; to = _clsEnd[c]; return _order;
+        from = _clsStart[c]; to = _clsEnd[c]; return _order.AsSpan();
     }
 
     /// <summary>Routes Blended (sorted back-to-front / state-ranked under OIT), Water, and Additive classes
@@ -115,7 +115,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             bool skipCapturedFall = !_capturing && FluidWater.Active && FluidWater.HasCapturedWaterfalls;
             int from, to;
-            int[] list = useOrderTail ? OrderRange((int)AlloyClass.Blended, out from, out to)
+            ReadOnlySpan<int> list = useOrderTail ? OrderRange((int)AlloyClass.Blended, out from, out to)
                                       : RouteRange((int)AlloyClass.Blended, out from, out to);
             for (int k = from; k < to; k++)
             {
@@ -194,7 +194,7 @@ public sealed unsafe partial class AlloyRenderer
         // Add one if a map ever stacks a waterfall sheet in front of a pool.
         {
         int from, to;
-        int[] list = useOrderTail ? OrderRange((int)AlloyClass.Water, out from, out to)
+        ReadOnlySpan<int> list = useOrderTail ? OrderRange((int)AlloyClass.Water, out from, out to)
                                   : RouteRange((int)AlloyClass.Water, out from, out to);
         for (int k = from; k < to; k++)
         {
@@ -208,7 +208,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         {
         int from, to;
-        int[] list = useOrderTail ? OrderRange((int)AlloyClass.Additive, out from, out to)
+        ReadOnlySpan<int> list = useOrderTail ? OrderRange((int)AlloyClass.Additive, out from, out to)
                                   : RouteRange((int)AlloyClass.Additive, out from, out to);
         for (int k = from; k < to; k++)
         {
@@ -443,7 +443,7 @@ public sealed unsafe partial class AlloyRenderer
                 }
                 continue;
             }
-            int[] list = RouteRange(c, out int rfrom, out int rto);
+            ReadOnlySpan<int> list = RouteRange(c, out int rfrom, out int rto);
             for (int k = rfrom; k < rto; k++)
             {
                 if (!RouteLive(list[k], k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
@@ -543,7 +543,7 @@ public sealed unsafe partial class AlloyRenderer
             }
             else
             {
-                int[] list = RouteRange((int)AlloyClass.Blended, out int bfrom, out int bto);
+                ReadOnlySpan<int> list = RouteRange((int)AlloyClass.Blended, out int bfrom, out int bto);
                 for (int k = bfrom; k < bto; k++)
                 {
                     if (!RouteLive(list[k], k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
@@ -654,7 +654,7 @@ public sealed unsafe partial class AlloyRenderer
         Span<int> dc = stackalloc int[StaticOcBuckets];
         if (c.FullAreaStatic && c.UseDynFastRoute)
         {
-            int[] dyn = _dynList;
+            ReadOnlySpan<int> dyn = _dynList.AsSpan();
             int dynN = _dynN;
             int[] uc = c.UncachedStaticOc;
             int ucN = c.UncachedStaticOcCount;
@@ -746,7 +746,7 @@ public sealed unsafe partial class AlloyRenderer
             ulong[] mask = c.StaticMask;
             for (int cl = (int)AlloyClass.Opaque; cl <= (int)AlloyClass.Cutout; cl++)
             {
-                int[] list = RouteRange(cl, out int from, out int to);
+                ReadOnlySpan<int> list = RouteRange(cl, out int from, out int to);
                 for (int k = from; k < to; k++)
                 {
                     int slot = list[k];
@@ -956,71 +956,6 @@ public sealed unsafe partial class AlloyRenderer
                      "OIT state rank fits in SlotBits and orders lit > noCull > feat > vao > wash");
         return check.Ok;
     }
-
-    /// <summary>Off-device: the middle radix digit's buckets and the rank of its two bits. A key wider than
-    /// <see cref="_sortCount"/> throws out of the enrollment sweep; a wrong RANK costs nothing visible, only
-    /// one more lighting-rig re-send per class forever. The width is asserted against the array itself rather
-    /// than against the constant it was sized from.</summary>
-    private static bool CullSortSelfCheck(ExtenderLog log)
-    {
-        int unlitCulled = SortKeyOf(false, false, 0), unlitFree = SortKeyOf(true, false, MaxVdos - 1);
-        int litCulled = SortKeyOf(false, true, 0), litMax = SortKeyOf(true, true, MaxVdos - 1);
-        bool ok = litMax == _sortCount.Length - 1 && unlitCulled == 0 && unlitFree < litCulled;
-        int initCeil = InitialFeatCount - 1;
-        // #327: the (feature, primitive) digit fills its buckets exactly, and an out-of-table prim clamps.
-        ok &= FeatPrimKeyOf(initCeil, PrimTypes - 1, initCeil) == _featSort.Count.Length - 1
-              && FeatPrimKeyOf(initCeil, PrimTypes + 5, initCeil) == _featSort.Count.Length - 1
-              && FeatPrimKeyOf(initCeil + 3, 0, initCeil) == _featSort.Count.Length - PrimTypes
-              && FeatPrimKeyOf(500, PrimTypes - 1, 500) == 501 * PrimTypes - 1
-              && FeatPrimKeyOf(505, 0, 500) == 500 * PrimTypes
-              && FeatPrimKeyOf(0, -1, initCeil) == 0 && FeatPrimKeyOf(0, 0, initCeil) == 0
-              // Packed 64-bit order-key bit widths cover every valid digit without overlap.
-              && MaxOwned <= (1 << OrderSlotBits) && AlloyClasses.Count <= 8
-              && MaxVdos <= (1 << 12) && MaxMats <= (1 << 14);
-        if (ok)
-        {
-            ulong[] a =
-            [
-                PackOrderKey(12, 2, 3, SortKeyOf(true, true, 4095), 3500, 16383),
-                PackOrderKey(5, 0, 0, SortKeyOf(false, false, 0), 0, 0),
-                PackOrderKey(99, 0, 0, SortKeyOf(false, false, 0), 0, 0),
-                PackOrderKey(7, 1, 2, SortKeyOf(false, true, 2), 14, 900),
-                PackOrderKey(3, 1, 2, SortKeyOf(true, false, 1), 14, 900),
-                PackOrderKey(163839, 4, 1, SortKeyOf(true, true, 2048), 8191, 512),
-                PackOrderKey(42, 0, 1, SortKeyOf(false, true, 0), 7, 12345),
-            ];
-            ulong[] expected = (ulong[])a.Clone();
-            Array.Sort(expected);
-            ulong first = a[0], diff = 0;
-            for (int i = 1; i < a.Length; i++) diff |= a[i] ^ first;
-            ulong[] sorted = RadixSortOrderKeys(a, new ulong[a.Length], a.Length, diff);
-            for (int i = 0; i < expected.Length; i++) ok &= sorted[i] == expected[i];
-        }
-        if (!ok) log.Info("AlloyRenderer.CullSortSelfCheck: FAILED -- a radix digit does not fit its " +
-                          "buckets, or the cull bit outranks the lit one");
-        return ok;
-    }
-
-    /// <summary>The packing <see cref="SortKey"/> applies, spelled without the tables so the check above can
-    /// exercise it. LIT is the senior bit -- a program switch re-sends the whole lighting rig where face
-    /// culling is one <c>glEnable</c> -- so a class orders (unlit culled, unlit two-sided, lit culled, lit
-    /// two-sided): one program bind per class, at most two cull toggles.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int SortKeyOf(bool noCull, bool lit, int vao)
-        => ((lit ? 2 : 0) + (noCull ? 1 : 0)) * MaxVdos + vao;
-
-    /// <summary>Entries in the engine's <c>primTypeTranslationTable</c> -- 0x1c bytes of uint per
-    /// <c>nm -S</c>, indexed by the mdl node's prim type. The key clamps rather than trusts the index: the
-    /// draw path reads the table unguarded, but a sort bucket must not.</summary>
-    private const int PrimTypes = 7;
-    /// <summary>Initial (feature, primitive) bucket sizing; grows dynamically with <see cref="Db.ContentPrograms.FeatureCount"/>.</summary>
-    private const int InitialFeatCount = 130, InitialFeatPrimKeys = InitialFeatCount * PrimTypes;
-    /// <summary>Both indices are CLAMPED, not trusted: this is a sort digit, so a feature past the ceiling
-    /// merely shares a bucket (one extra batch cut, never a wrong draw) where an unclamped one takes the
-    /// frame down. The self-check is what makes the drift loud; the clamp is what makes it survivable.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int FeatPrimKeyOf(int feat, int prim, int featCeiling)
-        => Math.Clamp(feat, 0, featCeiling) * PrimTypes + Math.Clamp(prim, 0, PrimTypes - 1);
 
     /// <summary>Order the blended run back to front -- the farthest key first, so nearer surfaces composite
     /// over what is already behind them. When <paramref name="tie"/> is supplied, equal-distance entries (such
@@ -1734,7 +1669,7 @@ public sealed unsafe partial class AlloyRenderer
             || c.WaterfallClock != FluidWater.WaterfallClock || c.WaterOwnClock != FluidWater.WaterOwnClock
             || c.VisIndexGen != _visIndexGen
             || (c.FullAreaStatic
-                ? (c.StaticDbSetGen != StaticDbSetGen || c.StaticKeyGen != _orderSort.StaticKeyGen)
+                ? (c.StaticDbSetGen != StaticDbSetGen || c.StaticKeyGen != OrderTable.StillKeys)
                 : (c.DbSetGen != DbSetGen || c.EnrollGen != _enrollGen || c.VisBuiltAt != _visBuiltAt))
             || c.TexSerial != TexRegistry.InvalidateSerial
             || _texStalePending
@@ -3050,7 +2985,7 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.RecEpoch = _recEpoch;
             cacheSlot.DbSetGen = DbSetGen;
             cacheSlot.StaticDbSetGen = StaticDbSetGen;
-            cacheSlot.StaticKeyGen = _orderSort.StaticKeyGen;
+            cacheSlot.StaticKeyGen = OrderTable.StillKeys;
             cacheSlot.StaticBatchGen = StaticBatchGen;
             cacheSlot.VisBuiltAt = _visBuiltAt;
             cacheSlot.VisIndexGen = _visIndexGen;
