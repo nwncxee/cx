@@ -42,6 +42,7 @@ public sealed unsafe class PhotoModeService : IExtenderService
         ReplaceKeyChanged();
         PhotoPanel.Attach(log);
         KnobSurface.Note(Report);
+        Capabilities.Register("photomode", 1, static () => PhotoMode.Enabled.V);
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]

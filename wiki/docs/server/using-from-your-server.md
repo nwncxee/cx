@@ -88,6 +88,7 @@ Always check with `>=` (capability numbers increase as new fields are added), an
 | `cx_cap_press` | `1` | Press feedback off for an element or a window (`press.<id>=0`, `nui.<window id>.press=0`) |
 | `cx_cap_textwrap` | `1` | Multi-line text fields that wrap by the rows on the screen (`wrap.<id>`) |
 | `cx_cap_windowkeys` | `2` | [Keys for your windows](nui-primitives.md#keys-for-your-windows) (`nui.<window id>.key.<chord>`, and `capture.<id>` → `keycapture;<window id>;<element id>;<chord>;<code>`; `1` knew fewer keys and sent no code) |
+| `cx_cap_photomode` | `1` | The player has CX's own [photo mode](../getting-started/photo-mode.md) and it is switched on |
 | `cx_cap_place` | `1` | A ghost model the player places on the ground (`place.open` → `place;<x>;<y>;<z>;<yaw>`, `place;` when cancelled; only advertised while Alloy is drawing) |
 | `cx_cap_policy` | `1` | Headless `{"cx_policy": ...}` session settings via `NuiCreate` |
 | `cx_cap_map` | `1` | [Area Map & Minimap](map-and-minimap.md): custom markers (`map.marker.*`), illustrated overlays (`map.overlay`), sonar pings (`map.ping`), zero-polling server clock sync (`map.time`), title overrides, and click/marker/ping events |
