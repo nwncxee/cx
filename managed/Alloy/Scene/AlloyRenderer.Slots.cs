@@ -13,67 +13,6 @@ namespace CX.Alloy;
 /// the world edge's GL-side teardown, and the radix order the batch cut walks. Cold: each runs on an edge.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>Retire a slot WITHOUT touching its entry's OwnFlag or the revoke counter. The enrollment
-    /// sweeps need this variant: a PartTable entry can change hands between enrollments, so by sweep time
-    /// <c>_oEntry[i]</c> may name an entry a DIFFERENT slot claimed this scan, and clearing its flag would
-    /// un-suppress a part Alloy is about to draw.</summary>
-    private static void FreeSlot(int i)
-    {
-        // a vacated slot carries no scene-database tenant either, whichever mode freed it.
-        if (!IsMover(i)) InvalidateStaticOrder();
-        _moverSlots.Set(i, false);
-        UnlinkSlotRecipe(i);
-        _pltSlots.Set(i, false);
-        _footprintSlots.Set(i, false);
-        ClearStageDepMask(i);
-        _oDbPart[i] = -1; _oDbRecipe[i] = -1;
-        _oTri[i] = IntPtr.Zero;
-        // PoseSkinned only walks the skinned list, which drops this slot at the next rebuild
-        int b = _oBone[i];
-        if ((uint)b < (uint)_boneTop && _boneOwner[b] == i) FreeBoneSlot(b);
-        _oBone[i] = -1;
-        SetCastOk(i, false);   // #328: a vacated slot casts nothing, and the shadow side re-collects on it
-        LightmapBake.Vacate(i);   // #674: its bake record reads unbaked
-        RustSceneSlotAllocOut fr = RustHost.P19SceneFreeSlotStep(i, _ownCount, _freeCount, _ownLive, _freeSlots);
-        if (fr.Ok != 0) { _ownLive = fr.NewOwnLive; _freeCount = fr.NewFreeCount; }
-    }
-
-    /// <summary>Stable ownership slots: a part KEEPS its slot while it lives, because the slot index is the
-    /// identity every persistent slot-keyed table hangs off (per-draw records, sphere tables, shadow tenancy
-    /// stamps, cull buffers).</summary>
-    private static readonly int[] _freeSlots = new int[MaxOwned];
-    private static int _freeCount, _ownLive;
-
-    /// <summary>A newcomer's slot: a vacated one if any sweep left one, the next high-water slot otherwise.
-    /// Never overflows past MaxOwned -- the capacity gate refuses on the LIVE count, and every slot below the
-    /// high-water mark is either live or on the free list. Only slots below <see cref="_freeAvail"/> are
-    /// offered, so a slot freed mid-walk is not re-tenanted by the same walk; the hole is filled from the top.</summary>
-    private static int AllocSlot()
-    {
-        RustSceneSlotAllocOut al = RustHost.P19SceneAllocSlotStep(_ownCount, _freeCount, _freeAvail, _ownLive, _freeSlots);
-        if (al.Ok == 0) return -1;
-        _ownCount = al.NewOwnCount;
-        _freeCount = al.NewFreeCount;
-        _freeAvail = al.NewFreeAvail;
-        return al.Slot;
-    }
-
-    /// <summary>The free-list floor a walk snapshots at its begin -- see <see cref="AllocSlot"/>.</summary>
-    private static int _freeAvail;
-
-    /// <summary>The free-list floor, checked once at Initialize on the empty table: a walk begins over two
-    /// vacated slots, a death mid-walk frees a third, and only the first two may be handed out.</summary>
-    internal static void EnrollSelfCheck(ExtenderLog log)
-    {
-        _freeSlots[0] = 7; _freeSlots[1] = 8; _freeCount = 2; _freeAvail = 2;
-        _freeSlots[_freeCount++] = 9;
-        bool ok = AllocSlot() == 8 && AllocSlot() == 7 && AllocSlot() == _ownCount - 1
-                  && _freeCount == 1 && _freeSlots[0] == 9 && _freeAvail == 0;
-        log.Info(ok ? "AlloyRenderer.EnrollSelfCheck: passed" : "AlloyRenderer.EnrollSelfCheck: FAILED -- a mid-walk vacated slot was re-offered inside the walk");
-        _freeCount = 0; _freeAvail = 0; _ownCount = 0;
-
-    }
-
     private static void RevokeAll(string why)
     {
         // above the empty-table guard, because the ownership count says what ALLOY took and nothing
@@ -159,6 +98,7 @@ public sealed unsafe partial class AlloyRenderer
         int featCount = Math.Max((int)ShaderFeature.Content0, ContentPrograms.FeatureCount);
         int featCeiling = featCount - 1;
         int featPrimKeys = featCount * PrimTypes;
+        int own = _ownCount;
         _litCount = 0; _skinCount = 0;
         Array.Clear(_clsCount); Array.Clear(_clsStart); Array.Clear(_clsEnd);
 
@@ -219,9 +159,9 @@ public sealed unsafe partial class AlloyRenderer
             Array.Clear(os.StaticClsCount);
             os.StaticLitCount = 0;
             os.StaticSkinCount = 0;
-            int maskWords = (_ownCount + 31) >> 5;
+            int maskWords = (own + 31) >> 5;
             if (maskWords > 0) Array.Clear(os.IsMoverMask, 0, maskWords);
-            for (int i = 0; i < _ownCount; i++)
+            for (int i = 0; i < own; i++)
             {
                 if (_oTri[i] == IntPtr.Zero) continue;
                 byte cls = _oCls[i];
@@ -293,7 +233,7 @@ public sealed unsafe partial class AlloyRenderer
         Array.Clear(_sortCount, 0, MaxVdos * 4);
         Array.Clear(_texSortCount, 0, MaxMats);
         Array.Clear(featPrimCount, 0, featPrimKeys);
-        for (int i = 0; i < _ownCount; i++)
+        for (int i = 0; i < own; i++)
         {
             if (_oTri[i] == IntPtr.Zero) continue;
             _sortCount[SortKey(i)]++;
@@ -307,7 +247,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         int at2 = 0;
         for (int k = 0; k < MaxMats; k++) { int n = _texSortCount[k]; _texSortCount[k] = at2; at2 += n; }
-        for (int i = 0; i < _ownCount; i++) if (_oTri[i] != IntPtr.Zero) _order[_texSortCount[_oTexKey[i]]++] = i;
+        for (int i = 0; i < own; i++) if (_oTri[i] != IntPtr.Zero) _order[_texSortCount[_oTexKey[i]]++] = i;
         int live2 = at2;
         at2 = 0;
         for (int k = 0; k < featPrimKeys; k++) { int n = featPrimCount[k]; featPrimCount[k] = at2; at2 += n; }

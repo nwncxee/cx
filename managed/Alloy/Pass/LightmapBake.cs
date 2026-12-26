@@ -271,6 +271,9 @@ internal static unsafe partial class LightmapBake
     internal static bool HasRecordForSelfCheck(int i)
         => (uint)i < (uint)_slotRect.Length && _rec[i * RecFloats] >= 0f;
 
+    /// <summary>Gives slot <paramref name="i"/> a baked record of no rect, as one that enrolled and landed has.</summary>
+    internal static void RecordForCheck(int i) => SetRecord(i, 0f, 0f, 0f, 1f, Pick.None);
+
     /// <summary>A slot was vacated (or the table wiped): its record reads unbaked from the next upload.</summary>
     internal static void Vacate(int i)
     {

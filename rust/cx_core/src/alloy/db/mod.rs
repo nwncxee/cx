@@ -13,6 +13,8 @@
 pub mod anim;
 pub mod arena;
 #[cfg(not(verus_keep_ghost))]
+pub mod box_grid;
+#[cfg(not(verus_keep_ghost))]
 pub mod chains;
 #[cfg(not(verus_keep_ghost))]
 pub mod content_rows;
@@ -20,6 +22,8 @@ pub mod content_rows;
 pub mod content_table;
 pub mod db_table;
 pub mod draw_recipe;
+#[cfg(not(verus_keep_ghost))]
+pub mod fold;
 pub mod hit_grid;
 pub mod mesh_arena;
 pub mod mesh_bvh;
@@ -31,6 +35,8 @@ pub mod recipes;
 pub mod record_table;
 pub mod scene_columns;
 pub mod scene_db;
+#[cfg(not(verus_keep_ghost))]
+pub mod seats;
 pub mod uniform_grid;
 
 pub mod door_fade;

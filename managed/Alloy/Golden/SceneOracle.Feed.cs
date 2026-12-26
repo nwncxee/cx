@@ -22,19 +22,20 @@ internal sealed unsafe partial class SceneFeedScript
     private readonly StandInFiles _files;
     private readonly List<string> _rows = [];
     private readonly StringBuilder _answers = new();
+    private Action<string>? _folded;
 
     private SceneFeedScript(SceneTables db, SceneSlotsByHand call, StandInFiles files) => (_db, _call, _files) = (db, call, files);
 
     /// <summary>One run over tables of its own, everything it borrows given back. With <paramref name="said"/>, every value a
-    /// step moved is written there too.</summary>
-    internal static List<string> Run(Checker check, ExtenderLog log, StringBuilder? said)
+    /// step moved is written there too; <paramref name="folded"/> is called after every fold, with the step's name.</summary>
+    internal static List<string> Run(Checker check, ExtenderLog log, StringBuilder? said, Action<string>? folded = null)
     {
         using var session = new SceneSession(check, log);
         using var files = new StandInFiles();
         using var db = new SceneTables { Said = said };
         using IDisposable pieces = SceneDb.OwnPieceCountsForCheck();
         check.Expect(db.Unclaimed.Count == 0, $"every column of the scene database is recorded; no table claims {string.Join(", ", db.Unclaimed)}");
-        var script = new SceneFeedScript(db, session.Call, files);
+        var script = new SceneFeedScript(db, session.Call, files) { _folded = folded };
         script.Files();
         try { script.Play(); }
         catch (Exception e) { check.Expect(false, $"the script stopped after `{script._rows.LastOrDefault()?.Split('\t')[1]}`: {e}"); }
@@ -76,6 +77,7 @@ internal sealed unsafe partial class SceneFeedScript
         Say(_db.Holds());
         Say($"grid {DbGrid.Filed} filed {DbGrid.Movers} movers {DbGrid.Unboxed} unboxed");
         Step(name + ", folded");
+        _folded?.Invoke(name);
         SeamShell.Frame();
         MeshArena.FrameEdgeForCheck();
     }

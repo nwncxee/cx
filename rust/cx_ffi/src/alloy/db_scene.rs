@@ -12,7 +12,7 @@ use cx_core::alloy::db::scene_db::{
     SceneLightOwnerSlot, Vec3F32, Vec4F32, cam_clip_to_screen, cam_depth_class, cam_depth_range,
     cam_map_to_screen, cam_mouse_dir, cam_pick_far, cam_pick_segment_ortho, cam_rect,
     cam_sanitize_extent, clamp_part_range, db_inputs_quantise_mix, db_list_move_plan,
-    db_list_remove_in_bounds, feed_object_pass_mask, flicker_eval, flicker_is_pulse, flicker_wave,
+    db_list_remove_in_bounds, flicker_eval, flicker_is_pulse, flicker_wave,
     gui_prefix_eq_ascii_ci, gui_server_lanes, gui_should_sync_textures, gui_texel_alpha_is_coverage,
     hit_box_face, hit_box_hit, hit_clip_slab, hit_ground_zero, hit_ignore_bit_test,
     hit_is_floor_probe, hit_layer_cell_fit, hit_layer_origin, hit_next_pool_cap, hit_poly_hit,
@@ -494,11 +494,6 @@ pub extern "C" fn cxrs_p18_db_scene_unique_name_prefix_len(
     max_len: usize,
 ) -> usize {
     scene_unique_name_prefix_len(base_len, suffix_len, max_len)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_feed_pass_mask(dirty: u32, is_static: u8) -> u32 {
-    feed_object_pass_mask(dirty, is_static != 0)
 }
 
 #[unsafe(no_mangle)]

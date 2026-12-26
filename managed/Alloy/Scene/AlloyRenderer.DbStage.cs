@@ -633,20 +633,6 @@ public sealed unsafe partial class AlloyRenderer
     internal static bool DbEnvMapped(int part, TexId diffuse)
         => SceneDb.PartEnvMapped(part) || TexRegistry.EnvMapped(diffuse);
 
-    private sealed class DbPltCacheState
-    {
-        public readonly ulong[] Entry = new ulong[DrawRecipe.Max];
-    }
-
-    private static readonly DbPltCacheState _pltCache = new();
-
-    /// <summary>Drop any cached PLT verdict for <paramref name="recipe"/> after it is bound or mutated.</summary>
-    internal static void DbInvalidatePltRecipe(int recipe)
-    {
-        if ((uint)recipe < (uint)DrawRecipe.Max)
-            System.Threading.Volatile.Write(ref _pltCache.Entry[recipe], 0UL);
-    }
-
     /// <summary>Single-pass 16-float matrix motion classifier matching <c>cx_core::alloy::renderer_scene::move_levels</c>:
     /// computes caster/mover steps, guards non-finite entries, and detects >50m teleports so <c>prev</c> snaps cleanly.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

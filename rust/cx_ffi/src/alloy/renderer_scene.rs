@@ -11,11 +11,11 @@ use cx_core::alloy::renderer_scene::{
     SCENE_MAX_OWNED, SceneAuditSliceOut, SceneBoneCellOut, SceneBonePublishOut, SceneBox,
     SceneCasterEvalOut, SceneCullPlane, SceneEnvMapStepOut, SceneHandleGenOut, SceneHandleProbeOut,
     SceneMoveLevelsOut, SceneOrderMergeOut, SceneRetireScanOut, SceneRouteGate, SceneSkyMasksOut,
-    SceneSlotAllocOut, SceneSphere, SceneSwapScanOut, SceneVec2Out, SceneVec3Out,
-    alloc_bone_slot_pop_free, alloc_slot_step, audit_slice, bone_bit_words, bone_cell_range,
+    SceneSphere, SceneSwapScanOut, SceneVec2Out, SceneVec3Out,
+    alloc_bone_slot_pop_free, audit_slice, bone_bit_words, bone_cell_range,
     bone_offset_floats, bone_publish_slot, bone_slot_from_index, caster_classify, copy_bone_mask,
     cut_visible_classes, dangly_accumulate, envmap_copy_resref, envmap_resref_len,
-    envmap_same_resref, envmap_step_decision, free_slot_step, handle_gen_invalidate,
+    envmap_same_resref, envmap_step_decision, handle_gen_invalidate,
     handle_table_drop, handle_table_probe, merge_static_and_dyn_order, move_levels, next_bone_cap,
     next_dangly_prev_cap, next_record_own_cap, pal_slot_bit, palette_moved, radix_sort_order_keys,
     scan_retire_tids, scan_swap_tids, scan_zero_handles, select_pass_wind, sky_park_offset,
@@ -97,67 +97,6 @@ pub extern "C" fn cxrs_p19_scene_next_record_own_cap(own_count: i32, current_cap
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_scene_sky_record_slot(rec_own_cap: i32, sky_n: i32) -> i32 {
     sky_record_slot(rec_own_cap, sky_n)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_alloc_slot_step(
-    own_count: i32,
-    free_count: i32,
-    free_avail: i32,
-    own_live: i32,
-    free_slots: *mut i32,
-    free_slots_len: usize,
-    out: *mut SceneSlotAllocOut,
-) -> u8 {
-    if !mut_ptr_ok(out)
-        || free_slots_len != SCENE_MAX_OWNED
-        || free_avail < 0
-        || free_count < free_avail
-        || free_count > SCENE_MAX_OWNED as i32
-        || own_count < 0
-        || own_count > SCENE_MAX_OWNED as i32
-        || own_live < 0
-        || own_live > SCENE_MAX_OWNED as i32
-        || !ranges_disjoint(free_slots, free_slots_len, out, 1)
-    {
-        return 0;
-    }
-    let Some(slots) = (unsafe { slice_from_raw_mut(free_slots, free_slots_len) }) else {
-        return 0;
-    };
-    let res = alloc_slot_step(own_count, free_count, free_avail, own_live, slots);
-    unsafe { *out = res };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_free_slot_step(
-    slot: i32,
-    own_count: i32,
-    free_count: i32,
-    own_live: i32,
-    free_slots: *mut i32,
-    free_slots_len: usize,
-    out: *mut SceneSlotAllocOut,
-) -> u8 {
-    if !mut_ptr_ok(out)
-        || free_slots_len != SCENE_MAX_OWNED
-        || free_count < 0
-        || free_count > SCENE_MAX_OWNED as i32
-        || own_count < 0
-        || own_count > SCENE_MAX_OWNED as i32
-        || own_live < 0
-        || own_live > SCENE_MAX_OWNED as i32
-        || !ranges_disjoint(free_slots, free_slots_len, out, 1)
-    {
-        return 0;
-    }
-    let Some(slots) = (unsafe { slice_from_raw_mut(free_slots, free_slots_len) }) else {
-        return 0;
-    };
-    let res = free_slot_step(slot, own_count, free_count, own_live, slots);
-    unsafe { *out = res };
-    1
 }
 
 /// Returns `0` if sorted result is in `keys_a`, `1` if in `keys_b`, `255` on invalid/aliased pointers.

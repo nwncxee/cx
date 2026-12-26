@@ -65,55 +65,6 @@ fn ownership_cap_sky_partition_and_slot_alloc_floor() {
     assert_eq!(srec_last, (SCENE_MAX_RECORDS as i32) - 1);
     assert_eq!(sky_record_slot(cap, SCENE_MAX_SKY_DRAWS as i32), -1);
     assert_eq!(sky_record_slot(cap + 1, 0), -1);
-
-    // Mid-walk free_avail floor contract matching AlloyRenderer.EnrollSelfCheck.
-    let mut free_slots = vec![0i32; SCENE_MAX_OWNED];
-    free_slots[0] = 7;
-    free_slots[1] = 8;
-    free_slots[2] = 9; // freed mid-walk (at index >= free_avail=2)
-    let r1 = alloc_slot_step(10, 3, 2, 7, &mut free_slots);
-    assert_eq!(r1.ok, 1);
-    assert_eq!(r1.slot, 8);
-    assert_eq!(r1.new_free_avail, 1);
-    assert_eq!(r1.new_free_count, 2);
-    assert_eq!(free_slots[1], 9);
-
-    let r2 = alloc_slot_step(
-        r1.new_own_count,
-        r1.new_free_count,
-        r1.new_free_avail,
-        r1.new_own_live,
-        &mut free_slots,
-    );
-    assert_eq!(r2.ok, 1);
-    assert_eq!(r2.slot, 7);
-    assert_eq!(r2.new_free_avail, 0);
-    assert_eq!(r2.new_free_count, 1);
-    assert_eq!(free_slots[0], 9);
-
-    let r3 = alloc_slot_step(
-        r2.new_own_count,
-        r2.new_free_count,
-        r2.new_free_avail,
-        r2.new_own_live,
-        &mut free_slots,
-    );
-    assert_eq!(r3.ok, 1);
-    assert_eq!(r3.slot, 10);
-    assert_eq!(r3.new_own_count, 11);
-
-    // Capacity exhaustion refuses cleanly instead of overflowing.
-    let full = alloc_slot_step(SCENE_MAX_OWNED as i32, 0, 0, SCENE_MAX_OWNED as i32, &mut free_slots);
-    assert_eq!(full.ok, 0);
-    assert_eq!(full.slot, -1);
-
-    // Free slot pushes safely and rejects invalid slots.
-    let fr = free_slot_step(42, 100, 1, 99, &mut free_slots);
-    assert_eq!(fr.ok, 1);
-    assert_eq!(fr.new_free_count, 2);
-    assert_eq!(free_slots[1], 42);
-    assert_eq!(free_slot_step(-1, 100, 1, 99, &mut free_slots).ok, 0);
-    assert_eq!(free_slot_step(SCENE_MAX_OWNED as i32, 100, 1, 99, &mut free_slots).ok, 0);
 }
 
 #[test]

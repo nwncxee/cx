@@ -28,7 +28,7 @@ public sealed unsafe partial class AlloyRenderer
             Lod.Px1.V = 500f; Lod.Px2.V = 150f; Lod.Bias.V = 1f;
             DrawRecipe.RangeForCheck(recipe, range);
             SceneDb.PartObj[part.Index] = obj;
-            _oDbPart[i] = part.Index; _oDbRecipe[i] = recipe;
+            SeatTable.NameForCheck(i, part.Index, recipe);
             _eyePos = Vector3.Zero; _lodScale = 540f;
             _dSph[i] = new Sphere { Center = new Vector3(100f, 0f, 0f), Radius = 1f };
 
@@ -78,7 +78,7 @@ public sealed unsafe partial class AlloyRenderer
             SceneDb.PartModel[part.Index] = wasPartModel;
 
             SceneDb.PartObj[part.Index] = default;
-            _oDbPart[i] = wasPart; _oDbRecipe[i] = wasRecipe; _dSph[i] = wasSph;
+            SeatTable.NameForCheck(i, wasPart, wasRecipe); _dSph[i] = wasSph;
             _eyePos = wasEye; _lodScale = wasScale;
             Lod.Px1.V = px1; Lod.Px2.V = px2; Lod.Bias.V = bias;
             if (Lod.G.Master != null) Lod.G.Master.V = master;
@@ -134,7 +134,7 @@ public sealed unsafe partial class AlloyRenderer
             Lod.Px1.V = 550f; Lod.Px2.V = 240f; Lod.Bias.V = 1f;
             Lod.Chars.V = true; Lod.PlayerFull.V = true; Lod.CharPx1.V = 60f; Lod.CharPx2.V = 25f;
             DrawRecipe.RangeForCheck(recipe, range);
-            _oDbPart[i] = part.Index; _oDbRecipe[i] = recipe;
+            SeatTable.NameForCheck(i, part.Index, recipe);
             _eyePos = Vector3.Zero; _lodScale = 540f;
             // r=1 at dist=20 -> px=54 (world: LOD2, character: LOD1, player: LOD0)
             _dSph[i] = new Sphere { Center = new Vector3(20f, 0f, 0f), Radius = 1f };
@@ -211,7 +211,7 @@ public sealed unsafe partial class AlloyRenderer
             SceneDb.ObjRunRoot[player.Index] = wasPlRoot; SceneDb.ObjRunRoot[ppack.Index] = wasPpRoot;
             SceneDb.ObjSphere[npc.Index] = wasNpcSph; SceneDb.ObjSphere[backpack.Index] = wasBpSph;
             SceneDb.ObjSphere[player.Index] = wasPlSph; SceneDb.ObjSphere[ppack.Index] = wasPpSph;
-            _oDbPart[i] = wasPart; _oDbRecipe[i] = wasRecipe; _dSph[i] = wasSph;
+            SeatTable.NameForCheck(i, wasPart, wasRecipe); _dSph[i] = wasSph;
             _eyePos = wasEye; _lodScale = wasScale;
             Lod.Px1.V = px1; Lod.Px2.V = px2; Lod.Bias.V = bias;
             Lod.CharPx1.V = cpx1; Lod.CharPx2.V = cpx2;

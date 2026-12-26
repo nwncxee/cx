@@ -112,6 +112,8 @@
     <EmbeddedResource Include="Alloy/Golden/Fixtures/MdlOracle.tsv" LogicalName="golden/MdlOracle" />
     <!-- What the model store decides over a fixed script of requests, parses, evictions and reloads, recorded once (StoreOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/StoreOracle.tsv" LogicalName="golden/StoreOracle" />
+    <!-- What the draw seats, the fold and the grids make of a fixed script, recorded once (SeatOracle). -->
+    <EmbeddedResource Include="Alloy/Golden/Fixtures/SeatOracle.tsv" LogicalName="golden/SeatOracle" />
     <!-- What the recipe table, the content rows and the material parser make of a fixed script, recorded once (RecipeOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/RecipeOracle.tsv" LogicalName="golden/RecipeOracle" />
   </ItemGroup>

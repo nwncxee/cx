@@ -36,20 +36,6 @@ internal struct RustSceneAuditSliceOut
     private int _p0;
 }
 
-/// <summary>Ownership slot allocation/free step matching `cx_core::alloy::renderer_scene::SceneSlotAllocOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSceneSlotAllocOut
-{
-    public int Slot;
-    public int NewOwnCount;
-    public int NewFreeCount;
-    public int NewFreeAvail;
-    public int NewOwnLive;
-    public int SwappedFrom;
-    public byte Ok;
-    private byte _p0, _p1, _p2;
-}
-
 /// <summary>Two-tier matrix motion + teleport outcome matching `cx_core::alloy::renderer_scene::SceneMoveLevelsOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustSceneMoveLevelsOut
@@ -152,16 +138,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p19_scene_sky_record_slot(int recOwnCap, int skyN);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_scene_alloc_slot_step(
-        int ownCount, int freeCount, int freeAvail, int ownLive,
-        int* freeSlots, nuint freeSlotsLen, RustSceneSlotAllocOut* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_scene_free_slot_step(
-        int slot, int ownCount, int freeCount, int ownLive,
-        int* freeSlots, nuint freeSlotsLen, RustSceneSlotAllocOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p19_scene_radix_sort_order_keys(
@@ -307,24 +283,6 @@ public static unsafe partial class RustHost
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int P19SceneSkyRecordSlot(int recOwnCap, int skyN)
         => cxrs_p19_scene_sky_record_slot(recOwnCap, skyN);
-
-    internal static RustSceneSlotAllocOut P19SceneAllocSlotStep(
-        int ownCount, int freeCount, int freeAvail, int ownLive, Span<int> freeSlots)
-    {
-        RustSceneSlotAllocOut res = default;
-        fixed (int* p = freeSlots)
-            cxrs_p19_scene_alloc_slot_step(ownCount, freeCount, freeAvail, ownLive, p, (nuint)freeSlots.Length, &res);
-        return res;
-    }
-
-    internal static RustSceneSlotAllocOut P19SceneFreeSlotStep(
-        int slot, int ownCount, int freeCount, int ownLive, Span<int> freeSlots)
-    {
-        RustSceneSlotAllocOut res = default;
-        fixed (int* p = freeSlots)
-            cxrs_p19_scene_free_slot_step(slot, ownCount, freeCount, ownLive, p, (nuint)freeSlots.Length, &res);
-        return res;
-    }
 
     internal static bool P19SceneRadixSortOrderKeys(Span<ulong> keysA, Span<ulong> keysB, int live, ulong diff, bool full64)
     {

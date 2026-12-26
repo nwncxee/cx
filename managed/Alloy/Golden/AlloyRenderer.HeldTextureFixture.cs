@@ -10,7 +10,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         int i = _ownCount;
         if (i >= MaxOwned || !PlaceFixture(i, 0, 0, Matrix4x4.Identity)) return -1;
-        _ownCount = i + 1;
+        OwnCountForCheck(i + 1);
         _dTexH[i] = default;
         _dTexH[i][0] = gl;
         return i;
@@ -22,6 +22,6 @@ public sealed unsafe partial class AlloyRenderer
         if (i < 0) return;
         _dTexH[i] = default;
         ClearFixture(i);
-        if (_ownCount == i + 1) _ownCount = i;
+        if (_ownCount == i + 1) OwnCountForCheck(i);
     }
 }

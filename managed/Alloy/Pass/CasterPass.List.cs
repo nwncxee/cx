@@ -115,6 +115,10 @@ public sealed unsafe partial class CasterPass
     /// <summary>Bumped by a collect and by a mask dial (<see cref="ListChanged"/>): the gather's staging
     /// must be rebuilt even where the collect itself stood.</summary>
     private static int _listVer, _gListVer;
+    internal static int ListVerForCheck => _listVer;
+
+    /// <summary>Whether something asked for every shadow to be baked again since the last call.</summary>
+    internal static bool TakeInvalidateForCheck() { bool was = _invalidate; _invalidate = false; return was; }
 
     /// <summary>Spheres of the casters that were live last frame and are not live now -- a part that died, a
     /// creature that walked out of the capture, a VDO item range that stopped resolving. A vanished caster

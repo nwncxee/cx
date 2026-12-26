@@ -318,22 +318,6 @@ pub struct SceneAuditSliceOut {
     pub _pad0: i32,
 }
 
-/// Ownership slot allocation / release state transition (28 bytes).
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
-pub struct SceneSlotAllocOut {
-    pub slot: i32,
-    pub new_own_count: i32,
-    pub new_free_count: i32,
-    pub new_free_avail: i32,
-    pub new_own_live: i32,
-    pub swapped_from: i32,
-    pub ok: u8,
-    pub _pad0: u8,
-    pub _pad1: u8,
-    pub _pad2: u8,
-}
-
 /// Open-addressed handle-table probe outcome (12 bytes).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
@@ -517,9 +501,6 @@ verus! {
 
     #[verifier::external_type_specification]
     pub struct ExSceneAuditSliceOut(SceneAuditSliceOut);
-
-    #[verifier::external_type_specification]
-    pub struct ExSceneSlotAllocOut(SceneSlotAllocOut);
 
     #[verifier::external_type_specification]
     pub struct ExSceneHandleProbeOut(SceneHandleProbeOut);

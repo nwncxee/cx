@@ -12,7 +12,7 @@ use super::types::{
     SCENE_MAX_SKY_DRAWS, SCENE_REC_OWN_CAP_CHUNK, SLOT_AO_BIT, SLOT_ENV_BIT,
     SLOT_F32_EXACT_LIMIT, SLOT_PAL_BIT0, SLOT_PAL_MOD, SLOT_SILHOUETTE_MOD, SceneHandleGenOut,
     SceneHandleProbeOut, SceneOrderMergeOut, SceneRetireScanOut, SceneRouteGate,
-    SceneSlotAllocOut, SceneSwapScanOut,
+    SceneSwapScanOut,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -197,7 +197,7 @@ pub const fn clamp_slot_mask_f32(raw: i32) -> i32 {
 }
 
 // ===========================================================================
-// 2. Ownership Table Capacity, Allocation & Sky-Block Partitioning
+// 2. Ownership Table Capacity & Sky-Block Partitioning
 // ===========================================================================
 
 /// Grow persistent per-draw SSBO ownership capacity in `RecOwnCapChunk` (4096) chunks,
@@ -269,165 +269,6 @@ pub const fn sky_record_slot(rec_own_cap: i32, sky_n: i32) -> i32 {
         return -1;
     }
     rec_own_cap + sky_n
-}
-
-/// Allocate one ownership slot with the mid-walk `free_avail` floor (`AlloyRenderer.AllocSlot`):
-/// - Offers only slots at index `< free_avail` (so mid-walk releases are never re-tenanted mid-walk).
-/// - Swaps the top of the free stack (`free_count - 1`) into the popped hole (`free_avail - 1`).
-/// - Falls back to `own_count++` only while `own_count < MaxOwned` (fixes unchecked C# overflow).
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
-    requires
-        old(free_slots).len() == SCENE_MAX_OWNED,
-        0 <= free_avail && free_avail <= free_count && free_count <= SCENE_MAX_OWNED as i32,
-        0 <= own_count && own_count <= SCENE_MAX_OWNED as i32,
-        0 <= own_live && own_live <= SCENE_MAX_OWNED as i32,
-        forall|k: int| 0 <= k < free_count as int ==>
-            (0 <= old(free_slots)@[k] && old(free_slots)@[k] < SCENE_MAX_OWNED as i32),
-    ensures
-        final(free_slots).len() == SCENE_MAX_OWNED,
-        0 <= out.new_free_avail && out.new_free_avail <= out.new_free_count
-            && out.new_free_count <= SCENE_MAX_OWNED as i32,
-        0 <= out.new_own_count && out.new_own_count <= SCENE_MAX_OWNED as i32,
-        out.ok == 1u8 ==> (0 <= out.slot && out.slot < SCENE_MAX_OWNED as i32),
-        out.ok == 0u8 ==> out.slot == -1,
-        free_avail > 0 ==> (
-            out.ok == 1u8
-            && out.slot == old(free_slots)@[(free_avail - 1) as int]
-            && out.new_free_avail == free_avail - 1
-            && out.new_free_count == free_count - 1
-            && out.new_own_count == own_count
-        ),
-        (free_avail == 0 && own_count < SCENE_MAX_OWNED as i32) ==> (
-            out.ok == 1u8
-            && out.slot == own_count
-            && out.new_own_count == own_count + 1
-            && out.new_free_avail == 0
-            && out.new_free_count == free_count
-        ),
-        (free_avail == 0 && own_count == SCENE_MAX_OWNED as i32) ==> (
-            out.ok == 0u8 && out.slot == -1
-        ),
-))]
-pub fn alloc_slot_step(
-    own_count: i32,
-    free_count: i32,
-    free_avail: i32,
-    own_live: i32,
-    free_slots: &mut [i32],
-) -> SceneSlotAllocOut {
-    if free_avail == 0 {
-        if own_count >= SCENE_MAX_OWNED as i32 {
-            return SceneSlotAllocOut {
-                slot: -1,
-                new_own_count: own_count,
-                new_free_count: free_count,
-                new_free_avail: 0,
-                new_own_live: own_live,
-                swapped_from: -1,
-                ok: 0,
-                _pad0: 0,
-                _pad1: 0,
-                _pad2: 0,
-            };
-        }
-        let next_live = if own_live < SCENE_MAX_OWNED as i32 {
-            own_live + 1
-        } else {
-            SCENE_MAX_OWNED as i32
-        };
-        return SceneSlotAllocOut {
-            slot: own_count,
-            new_own_count: own_count + 1,
-            new_free_count: free_count,
-            new_free_avail: 0,
-            new_own_live: next_live,
-            swapped_from: -1,
-            ok: 1,
-            _pad0: 0,
-            _pad1: 0,
-            _pad2: 0,
-        };
-    }
-    let new_avail = free_avail - 1;
-    let new_free = free_count - 1;
-    let s = free_slots[new_avail as usize];
-    let top = free_slots[new_free as usize];
-    free_slots[new_avail as usize] = top;
-    let next_live = if own_live < SCENE_MAX_OWNED as i32 {
-        own_live + 1
-    } else {
-        SCENE_MAX_OWNED as i32
-    };
-    SceneSlotAllocOut {
-        slot: s,
-        new_own_count: own_count,
-        new_free_count: new_free,
-        new_free_avail: new_avail,
-        new_own_live: next_live,
-        swapped_from: top,
-        ok: 1,
-        _pad0: 0,
-        _pad1: 0,
-        _pad2: 0,
-    }
-}
-
-/// Push a retired ownership slot onto the free list with strict bounds checks
-/// (`AlloyRenderer.FreeSlot`), preventing out-of-range slot writes or negative `own_live`.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
-    requires
-        old(free_slots).len() == SCENE_MAX_OWNED,
-        0 <= free_count && free_count <= SCENE_MAX_OWNED as i32,
-        0 <= own_count && own_count <= SCENE_MAX_OWNED as i32,
-        0 <= own_live && own_live <= SCENE_MAX_OWNED as i32,
-    ensures
-        final(free_slots).len() == SCENE_MAX_OWNED,
-        0 <= out.new_free_count && out.new_free_count <= SCENE_MAX_OWNED as i32,
-        0 <= out.new_own_live && out.new_own_live <= SCENE_MAX_OWNED as i32,
-        (0 <= slot && slot < SCENE_MAX_OWNED as i32 && free_count < SCENE_MAX_OWNED as i32) ==> (
-            out.ok == 1u8
-            && out.new_free_count == free_count + 1
-            && final(free_slots)@[free_count as int] == slot
-        ),
-        !(0 <= slot && slot < SCENE_MAX_OWNED as i32 && free_count < SCENE_MAX_OWNED as i32) ==> (
-            out.ok == 0u8 && out.new_free_count == free_count
-        ),
-))]
-pub fn free_slot_step(
-    slot: i32,
-    own_count: i32,
-    free_count: i32,
-    own_live: i32,
-    free_slots: &mut [i32],
-) -> SceneSlotAllocOut {
-    if slot < 0 || slot >= SCENE_MAX_OWNED as i32 || free_count >= SCENE_MAX_OWNED as i32 {
-        return SceneSlotAllocOut {
-            slot: -1,
-            new_own_count: own_count,
-            new_free_count: free_count,
-            new_free_avail: 0,
-            new_own_live: own_live,
-            swapped_from: -1,
-            ok: 0,
-            _pad0: 0,
-            _pad1: 0,
-            _pad2: 0,
-        };
-    }
-    free_slots[free_count as usize] = slot;
-    let next_live = if own_live > 0 { own_live - 1 } else { 0 };
-    SceneSlotAllocOut {
-        slot,
-        new_own_count: own_count,
-        new_free_count: free_count + 1,
-        new_free_avail: 0,
-        new_own_live: next_live,
-        swapped_from: -1,
-        ok: 1,
-        _pad0: 0,
-        _pad1: 0,
-        _pad2: 0,
-    }
 }
 
 // ===========================================================================

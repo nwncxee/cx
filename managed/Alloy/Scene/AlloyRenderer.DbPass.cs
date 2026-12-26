@@ -107,7 +107,7 @@ public sealed unsafe partial class AlloyRenderer
         // SceneDb.PartDissolve, and until this wrote it the inn's roof never opened and the PC sat under it.
         // Order: after DbOrder (it walks the order) and before the stage that reads the column into the record.
         long tKeyhole = FrameZones.Now;
-        DbKeyhole.Write(SceneDb.Cameras.Valid(camera) ? SceneDb.CamFacade[camera.Index] : 0, _order, _orderCount, _oDbPart, camera);
+        DbKeyhole.Write(SceneDb.Cameras.Valid(camera) ? SceneDb.CamFacade[camera.Index] : 0, _order, _orderCount, _oDbPart.AsSpan(), camera);
         FrameZones.Add(FrameZones.Zone.Keyhole, tKeyhole);
         long tLights = FrameZones.Now;
         // CX-188: the radius multiplier and the area's palette come off the frame's HOIST, read on the game
@@ -163,7 +163,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             bg.SetGen = DbSetGen;
             bg.Scene = scene.Value;
-            bg.Any = _capacitySpill > 0 || OrderHasBeaming();
+            bg.Any = SeatTable.Now.Refused > 0 || OrderHasBeaming();
         }
         if (bg.Any || bg.HadEnrolled)
         {

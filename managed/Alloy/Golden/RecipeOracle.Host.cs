@@ -22,6 +22,7 @@ internal static partial class RecipeOracle
         internal readonly List<ModelDef> Loose = [];
         /// <summary>The dynamic recipes and proxies the scene still holds.</summary>
         internal readonly List<int> Own = [];
+        internal readonly MeshArena.OracleHost Arena;
         private readonly Stack<Action> _back = new();
         private readonly Dictionary<string, string> _was = [];
         private int _parts = 1;
@@ -31,7 +32,7 @@ internal static partial class RecipeOracle
         {
             var log = new ExtenderLog { Tap = line => say($"\"{line}\"") };
             Keep(new ModelCache.SetAsideForCheck(Cached, new ExtenderLog()));
-            Keep(new MeshArena.OracleHost(static _ => { }, verts, null, null));
+            Arena = Keep(new MeshArena.OracleHost(static _ => { }, verts, null, null));
             Tex = Keep(new TexRegistry.OracleHost(static _ => { }));
             nint objects = SceneDb.Objects.FreshForCheck();
             _back.Push(() => SceneDb.Objects.PutBackForCheck(objects));

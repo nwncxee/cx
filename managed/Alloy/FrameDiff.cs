@@ -169,7 +169,7 @@ public sealed unsafe partial class AlloyRenderer
 
         // ---- (5) the BLENDED population, named ----
         int bcand = 0;
-        for (int i = 0; i < _ownCount; i++)
+        for (int i = 0, own = _ownCount; i < own; i++)
         {
             if (_oTri[i] == IntPtr.Zero || _oCls[i] != (int)AlloyClass.Blended || _dCount[i] <= 0) continue;
             float dx = _oBx[i] - anchor.X, dy = _oBy[i] - anchor.Y, dz = _oBz[i] - anchor.Z;

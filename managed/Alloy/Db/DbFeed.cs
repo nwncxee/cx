@@ -285,6 +285,9 @@ public static partial class DbFeed
     {
         DbGrid.Reset();
         DbInputs.Reset();
+        // a still object is filed once and moves no more, so nothing else would file it again
+        for (int o = 0; o < SceneDb.Objects.High; o++)
+            if (SceneDb.Objects.LiveAt(o)) SceneDb.Objects.Mark(o, Dirty.Xform);
         for (int p = 0; p < SceneDb.MaxParts; p++)
             if (SceneDb.Parts.LiveAt(p)) SceneDb.Parts.Mark(p, Dirty.Created);
     }
@@ -301,8 +304,8 @@ public static partial class DbFeed
     internal static void SessionBegins()
     {
         ResetForSelfCheck();
-        NoRecipe = 0; RetryOverflow = 0; Recycled = 0; BadRange = 0; LeakedJoins = 0;
-        StaticFolds = 0; StaticFoldBits = Dirty.None; StaticParts = 0; StaticPartBits = Dirty.None;
+        NoRecipe = 0; LeakedJoins = 0; _badSeen = 0;
+        SeatTable.ForgetTally(out _fold.Did);
         DrawRecipe.SessionBegins();
         DbAnim.SessionBegins();
         TexRegistry.SessionBegins();
