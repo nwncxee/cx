@@ -812,7 +812,9 @@ impl Stage {
         unsafe {
             let s = &mut *self.settled[at.slot].get();
             let changes = written || row.moved | row.posed | row.dangly != 0 || self.dimmed(at.object) || self.afloat(p, at.object);
-            if changes || p.textures.add(at.slot).read() != p.texture_serial {
+            // the fold may have written the record first in this frame, and left it a step to forget in the next
+            let rests = || (*p.record.add(at.slot)).prev == (*p.record.add(at.slot)).model;
+            if changes || p.textures.add(at.slot).read() != p.texture_serial || !rests() {
                 s.valid = 0;
                 return;
             }

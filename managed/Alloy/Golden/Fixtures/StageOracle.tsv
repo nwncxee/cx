@@ -32,6 +32,11 @@
 # Changed on purpose: a part that a swell carries does not settle, since nobody marks it when the water lets go. `bobs no more` and
 # `rocks no more` had all six parts stay where the swell had them until the audit came round; the frames since each moved, the ways that
 # come after these and the pairs with either of them follow.
+#
+# Changed on purpose: a part whose record was asked for anew over less than a step, by the fold, does not settle in that frame. It kept the
+# new place for its past until something else changed or the audit came round, which then said that it had changed with no mark. Now the
+# next frame forgets the step. In `two ways at once` as the game has it these are a hair's breadth with `its own value` and with `another
+# recipe`, and one digest holds both.
 answers	what a part is: eighteen meshes on five kinds of object, frame 1	wrote 85: seated 85 released 0 rewritten 0, static parts 57
 staged	what a part is: eighteen meshes on five kinds of object, frame 1	85 staged, 0 of them settled, 85 unchanged, 0 dissolve
 records	what a part is: eighteen meshes on five kinds of object, frame 1	_dData:b674f9 _dTexH:3404be _recTid:1d20e4 _recTidS:fd7347 _recTexStamp:b87a6f _recSlotMask:ffd225 _oSlots:ffd225 _oCls:a8b30f _oWash:1ae60c _oBone:ed7697 _oDbLevel:ffd225 _cIdx:173b22 _cOff:627284 _cBase:4517ac _oBox:5e3b6a _dBox:296fb9 _dSph:3efac9 _dCastSph:c6c70d _dCastSlack:ffd225 _castOk:c2fb9a _castFaded:ffd225 _oFading:ffd225 _recMovedAt:03a5b2 _mvMovedAt:03a5b2 _recCastModel:fae949 waits for:a2a913 cast key:c70e76 built:17c919 colours:7149dd
@@ -3243,7 +3248,7 @@ as the game	two ways at once: sent	2 rows 5969a8aa
 as the game	two ways at once: order	2 rows 73454aa6
 as the game	two ways at once: casters	2 rows 497edab5
 as the game	two ways at once: clocks	3 rows 87498f01
-as the game	two ways at once: digest	29 rows f6b36272
+as the game	two ways at once: digest	29 rows e95ca021
 as the game	a body that glows: answers	10 rows 93dc7dbd
 as the game	a body that glows: staged	10 rows 65a34b04
 as the game	a body that glows: records	10 rows 59a73708

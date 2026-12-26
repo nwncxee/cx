@@ -408,7 +408,7 @@ impl Session {
             }
             _ => r.model,
         };
-        // A record asked anew over less than a step keeps its place and takes the new one for its past, and may settle so.
+        // A record asked anew over less than a step keeps its place and takes the new one for its past, until the next frame.
         let off = r.prev.iter().zip(want).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
         assert!(off <= 1.01e-4, "slot {i} in frame {}: it was {off} from there before", p.frame);
         self.last[i] = Some(Drawn { of, frame: p.frame, model: r.model, prev: r.prev });

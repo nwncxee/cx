@@ -30,6 +30,7 @@ internal static partial class RecipeOracle
                 s.Stages("a name of the dead", s.DeadRenamed);
                 s.Stages("who rides", s.Riders);
                 s.Stages("another's picture on a part at rest", s.StalePicture);
+                s.Stages("a hair's breadth", s.HairsBreadth);
                 s.Stages("posed where nobody looks", s.PosedOffScreen);
             });
             var shared = new Script { _check = check, _log = log, _by = AlloyRenderer.StagedBy.Chunks, _asTheGame = true };
@@ -216,6 +217,21 @@ internal static partial class RecipeOracle
             uint was = AlloyRenderer.StageForCheck.Spoil(slot);
             for (int k = 0; k < 512; k++) _stage.Pass();
             _check.Expect(AlloyRenderer.StageForCheck.HandleOf(slot, 0) == was && _stage.Missed() == 1, "one that shows another's picture gets its own back, and is counted");
+        }
+
+        /// <summary>Every record is asked for anew as a part goes less than a step: the fold leaves it where it stood, with the new place
+        /// for its past. It does not settle with that: no settled part is found to have changed in the frames each is asked in once.</summary>
+        private void HairsBreadth()
+        {
+            Picture("orc_o");
+            DbId x = Thing(Model("orc_one", Quad("orc_o")), new Vector3(10, 10, 0), Still);
+            Folds("one", 4);
+            Push(x, 0.00005f);
+            AlloyRenderer.RecordsForgottenForCheck();
+            Fold("it goes a hair's breadth");
+            for (int k = 0; k < 64; k++) _stage!.Pass();
+            long missed = _stage!.Missed();
+            _check.Expect(missed == 0, $"and {missed} settled parts had changed with no mark");
         }
 
         /// <summary>Creatures come and are posed where the camera does not look: the fold wrote their records before they were posed, no

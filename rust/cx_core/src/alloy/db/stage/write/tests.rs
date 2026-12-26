@@ -221,6 +221,23 @@ fn who_stands_still_settles_and_who_does_not_does_not() {
     assert_eq!(w.row[2], row);
 }
 
+/// The fold wrote the record first in this frame, over less than a step: the place stays, and the new one is its past. The stage has
+/// nothing to write then, and no other frame would, had the part settled so.
+#[test]
+fn who_has_a_step_to_forget_does_not_settle() {
+    let mut w = world();
+    let mut stage = stage_of(&w);
+    // SAFETY: a slot of the stage.
+    let kept = |stage: &Stage| unsafe { (*stage.settled().add(2)).valid };
+    go(&mut w, &mut stage, 1, |_| ());
+    w.record[2].prev = at(3.00005);
+    gate(&w, 2).rec_frame.store(2, Relaxed);
+    assert_eq!((go(&mut w, &mut stage, 2, |_| ()).stable, kept(&stage)), (1, 0));
+    assert_eq!((go(&mut w, &mut stage, 3, |_| ()).other, kept(&stage)), (1, 0));
+    assert_eq!(w.record[2].prev, w.record[2].model);
+    assert_eq!((go(&mut w, &mut stage, 4, |_| ()).stable, kept(&stage)), (1, 1));
+}
+
 #[test]
 fn a_mover_keeps_where_it_was() {
     let (mut w, did) = then(|w| w.full.world[3] = at(3.005));
