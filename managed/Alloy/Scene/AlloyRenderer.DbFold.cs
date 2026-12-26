@@ -15,6 +15,8 @@ public sealed unsafe partial class AlloyRenderer
         public readonly StageTable.Seated[] Named = StageTable.Pinned<StageTable.Seated>(Room);
         public int N;
         public readonly StageTable.Pass[] Pass = StageTable.Pinned<StageTable.Pass>(1);
+        /// <summary><see cref="Pass"/> was filled for this fold, whose next run is staged with the same.</summary>
+        public bool Filled;
         public readonly int[] Dirty = StageTable.Pinned<int>(2 * Room), Touched = StageTable.Pinned<int>(2 * Room), Bounds = StageTable.Pinned<int>(2 * Room);
     }
     private static readonly FoldStageState _foldStage = new();
@@ -48,7 +50,7 @@ public sealed unsafe partial class AlloyRenderer
         if (posed && _oCls[i] == (byte)AlloyClass.Blended && CasterContentFeature(i, blended: true) != 0) facts |= StageTable.Fact.Casts;
         if (!SceneDb.Parts.LiveAt(part)) facts |= StageTable.Fact.Gone;
         FoldStageState f = _foldStage;
-        if (f.N == FoldStageState.Room) DbStageNamed();
+        if (f.N == FoldStageState.Room) DbStageNamed(goesOn: true);
         f.Named[f.N++] = new()
         {
             Slot = i, Facts = facts, Feat = ShaderFeatures.WithPose(feat, posed),
@@ -67,16 +69,27 @@ public sealed unsafe partial class AlloyRenderer
         return maps;
     }
 
-    /// <summary>Stages the slots that were named, and sends what that wrote.</summary>
-    internal static void DbStageNamed()
+    /// <summary>Stages the slots that were named, and sends what that wrote. An area that comes has a run for every part, so while the
+    /// fold <paramref name="goesOn"/> only what its own lines can move is told anew.</summary>
+    internal static void DbStageNamed(bool goesOn = false)
     {
         FoldStageState f = _foldStage;
         int n = f.N;
+        bool filled = f.Filled;
+        f.Filled = goesOn && (filled || n != 0);
         if (n == 0) return;
         f.N = 0;
         ref StageTable.Pass pass = ref f.Pass[0];
-        pass = StagePassOf(0, false);
-        pass.Dirty = StageTable.Place(f.Dirty); pass.Touched = StageTable.Place(f.Touched); pass.Bounds = StageTable.Place(f.Bounds);
+        if (filled)
+        {
+            pass.Epoch = _recEpoch; pass.Frame = _frameSeq; pass.Poses = Math.Min(_boneSlots, PoseTable.Slots);
+            pass.AnyWet = FluidWater.HasAnyWet; pass.AnyBob = FluidWater.HasAnyBob;
+        }
+        else
+        {
+            pass = StagePassOf(0, false);
+            pass.Dirty = StageTable.Place(f.Dirty); pass.Touched = StageTable.Place(f.Touched); pass.Bounds = StageTable.Place(f.Bounds);
+        }
         StageTable.Wrote did = StageTable.Fold(StageTable.Place(f.Pass), StageTable.Place(f.Named), n);
 
         foreach (int slot in f.Dirty.AsSpan(0, did.Dirty)) MarkRecordDirty(slot);

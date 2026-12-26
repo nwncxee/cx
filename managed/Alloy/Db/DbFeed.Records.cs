@@ -93,7 +93,7 @@ public static unsafe partial class DbFeed
     /// before anything else is done.</summary>
     private static bool DoLine(in SeatLine l)
     {
-        if (l.What != SeatDo.Stage) AlloyRenderer.DbStageNamed();
+        if (l.What != SeatDo.Stage) AlloyRenderer.DbStageNamed(goesOn: true);
         switch (l.What)
         {
             case SeatDo.Stage: return StagePart(in l);
