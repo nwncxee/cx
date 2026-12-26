@@ -129,6 +129,7 @@ internal static unsafe partial class NuiModelView
         public uint Painted;
         /// <summary>The texture name <see cref="ShowPng"/> shows its PNG under, and the picture there now.</summary>
         public uint PngTex, PngPicture;
+        public int PngGeneration;
 
         public ViewState() { for (int i = 0; i < StillDolls.Length; i++) StillDolls[i] = new StillDoll(); }
     }

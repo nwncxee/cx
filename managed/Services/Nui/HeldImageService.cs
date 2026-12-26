@@ -81,7 +81,7 @@ public sealed unsafe class HeldImageService : IExtenderService
         new Window(0, 0, 0, 0) { Focusable = false, Layer = UiLayer.AboveNui, AboveScreenFade = true, DrawContent = Frame };
         _s.Ready = true;
         Capabilities.Register("heldpick", 3, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.HeldImage.V && NuiHitTest.Armed);
-        Capabilities.Register("heldimage", 4, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.HeldImage.V);
+        Capabilities.Register("heldimage", static () => !_s.Ready || !NuiKnobs.Enabled.V || !NuiKnobs.HeldImage.V ? 0 : NuiModelView.DrawsPng ? 4 : 3);
         NuiKnobs.Enabled.Changed += Capabilities.Refresh;
         NuiKnobs.HeldImage.Changed += Capabilities.Refresh;
     }
@@ -120,6 +120,7 @@ public sealed unsafe class HeldImageService : IExtenderService
         }
         s.Cursor = s.Model.Active;
         if (!s.Model.Active) return;
+        if (s.Png != 0 && NuiModelView.PngLost) ShowPng(s);
 
         int mx = 0, my = 0;
         EngineFn.SdlGetMouseState(&mx, &my);
@@ -220,14 +221,20 @@ public sealed unsafe class HeldImageService : IExtenderService
         }
         else if (m.Kind == HeldKind.Resref)
         {
-            s.Png = NuiModelView.ShowPng(m.Name, (int)(s.SizePx * Metrics.Scale), out s.PngW, out s.PngH, out string? why);
-            if (why != null) Notice(s, $"{m.Name}.png was not read -- {why}; nothing follows the pointer");
+            ShowPng(s);
         }
         else if (m.Kind == HeldKind.Other)
         {
             Notice(s, $"'{m.Name}' is not an image this client draws -- only the cursor changes");
             List(m);
         }
+    }
+
+    /// <summary>The held resref as a PNG's texture, if it is one: made when the hold starts, and again when the device or the server that had it is gone.</summary>
+    private static void ShowPng(HeldState s)
+    {
+        s.Png = NuiModelView.ShowPng(s.Model.Name, (int)(s.SizePx * Metrics.Scale), out s.PngW, out s.PngH, out string? why);
+        if (why != null) Notice(s, $"{s.Model.Name}.png was not read -- {why}; nothing follows the pointer");
     }
 
     /// <summary>The server's look for a hold, read when the policy moves: size, cursor, opacity, pick opacity, offset and grace, each back to its default when released.</summary>

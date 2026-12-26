@@ -59,7 +59,7 @@ void Show(object oPC)
     json jWin = NuiWindow(NuiCol(jCol), JsonString("Grid"), NuiRect(40.0, 40.0, 760.0, 580.0),
         JsonBool(FALSE), JsonBool(FALSE), JsonBool(FALSE), JsonBool(FALSE), JsonBool(TRUE));
     int nToken = ShowRegister(oPC, jWin, "nuigrid");
-    NuiSetBind(oPC, nToken, "text", JsonString("The tide took the lamp first, then the oar, and by the time the harbour bell rang there was nothing left of the skiff but a rope and a very wet cat that nobody in Westgate would admit to owning, though it answered to three different names. Averyveryverylongwordwithoutasinglespaceinitthatmustbreaksomewherebecausethefieldisnarrowerthanthewordisandnobodywantsascrollbar end."));
+    NuiSetBind(oPC, nToken, "text", JsonString("The tide took the lamp first, then the oar, and by the time the harbour bell rang there was nothing left of the skiff but a rope and a very wet cat that nobody in town would admit to owning, though it answered to three different names. Averyveryverylongwordwithoutasinglespaceinitthatmustbreaksomewherebecausethefieldisnarrowerthanthewordisandnobodywantsascrollbar end."));
     DelayCommand(30.0, Page(oPC, nToken, 2));
     DelayCommand(31.5, Page(oPC, nToken, 1));
 }

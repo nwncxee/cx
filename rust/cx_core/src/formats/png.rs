@@ -232,13 +232,23 @@ fn dynamic_codes(bits: &mut Bits) -> Option<(Codes, Codes)> {
     Some((Codes::new(&all[..literals]), Codes::new(&all[literals..])))
 }
 
-/// The `want` bytes a zlib stream holds; `None` when it is damaged or holds fewer. What comes after them is not read.
+/// The blocks with codes of their own a stream of `want` bytes may have. An encoder writes one for thousands of bytes; a file
+/// of tiny ones would cost far more time than its size.
+const fn max_own_codes(want: usize) -> usize {
+    64 + want / 256
+}
+
+/// The `want` bytes a zlib stream holds; `None` when it is damaged, holds fewer or has more blocks than [`max_own_codes`].
+/// What comes after them is not read.
 fn inflate(zlib: &[u8], want: usize) -> Option<Vec<u8>> {
     if zlib.len() < 2 || zlib[0] & 15 != 8 || zlib[1] & 32 != 0 {
         return None;
     }
     let mut bits = Bits { data: zlib, at: 16 };
     let mut out: Vec<u8> = Vec::with_capacity(want);
+    let fixed = fixed_codes();
+    let mut own;
+    let mut own_codes = 0;
     while out.len() < want {
         let last = bits.bit()? == 1;
         let (literals, distances) = match bits.take(2)? {
@@ -252,8 +262,12 @@ fn inflate(zlib: &[u8], want: usize) -> Option<Vec<u8>> {
                 }
                 continue;
             }
-            1 => fixed_codes(),
-            2 => dynamic_codes(&mut bits)?,
+            1 => &fixed,
+            2 if own_codes < max_own_codes(want) => {
+                own_codes += 1;
+                own = dynamic_codes(&mut bits)?;
+                &own
+            }
             _ => return None,
         };
         while out.len() < want {
@@ -423,6 +437,51 @@ mod tests {
         let fixed = [0x78, 0x9C, 0x4B, 0x4C, 0x84, 0x01, 0x00, 0x14, 0xE1, 0x03, 0xCB];
         assert_eq!(inflate(&fixed, 10).as_deref(), Some(&b"aaaaaaaaaa"[..]));
         assert_eq!(inflate(&fixed, 11), None, "it holds ten bytes");
+    }
+
+    /// Bits in the order a stream holds them, `n` of `v` from its lowest.
+    fn put(bits: &mut Vec<bool>, v: usize, n: usize) {
+        bits.extend((0..n).map(|i| v >> i & 1 == 1));
+    }
+
+    fn stream(bits: &[bool]) -> Vec<u8> {
+        let mut file = vec![0x78, 0x9C];
+        file.extend(bits.chunks(8).map(|c| c.iter().enumerate().fold(0u8, |b, (i, &on)| b | u8::from(on) << i)));
+        file
+    }
+
+    /// `n` blocks that bring codes of their own (one length code each for "end of block" and for a run of zeros) and no byte.
+    fn empty_blocks(n: usize) -> Vec<bool> {
+        let mut bits = Vec::new();
+        for _ in 0..n {
+            for (v, len) in [(0, 1), (2, 2), (0, 5), (0, 5), (14, 4)] {
+                put(&mut bits, v, len);
+            }
+            for at in &LENGTH_ORDER[..18] {
+                put(&mut bits, usize::from(matches!(at, 1 | 18)), 3);
+            }
+            put(&mut bits, 1, 1);
+            put(&mut bits, 127, 7);
+            put(&mut bits, 1, 1);
+            put(&mut bits, 107, 7);
+            put(&mut bits, 0, 1);
+            put(&mut bits, 0, 1);
+            put(&mut bits, 0, 1);
+        }
+        bits
+    }
+
+    #[test]
+    fn a_stream_of_empty_blocks_is_given_up() {
+        let with_ten_bytes = |n: usize| {
+            let mut bits = empty_blocks(n);
+            for byte in [0x4Bu8, 0x4C, 0x84, 0x01, 0x00] {
+                put(&mut bits, usize::from(byte), 8);
+            }
+            stream(&bits)
+        };
+        assert_eq!(inflate(&with_ten_bytes(max_own_codes(10)), 10).as_deref(), Some(&b"aaaaaaaaaa"[..]));
+        assert_eq!(inflate(&with_ten_bytes(max_own_codes(10) + 1), 10), None);
     }
 
     #[test]

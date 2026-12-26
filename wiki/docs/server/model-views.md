@@ -8,7 +8,7 @@ A **model view** renders a live, lit, animated 3D model directly inside a NUI im
 ![Eight model views at once: creatures, a bare model and an item](../images/dolls-gallery.webp)
 
 !!! warning "Capability check & fallback"
-    Only send `@model:<key>` images to clients with `cx_cap_modelview >= 7` (or `>= 8` for hex colors, `>= 9` for `vfx=all`, `>= 10` for `parts` and `colors`, `>= 11` for `still`). Give other clients a regular portrait or static image.
+    Only send `@model:<key>` images to clients with `cx_cap_modelview >= 7` (or `>= 8` for hex colors, `>= 9` for `vfx=all`, `>= 10` for `parts` and `colors`, `>= 11` for `still` and `fitface`). Give other clients a regular portrait or static image.
 
 ## Your first paperdoll
 
@@ -265,6 +265,7 @@ All settings are `model.<key>.<setting>=<value>` (send an empty value to reset t
 | `height` | Camera height above feet in metres (`-1000` to `1000`) | auto-fitted |
 | `fit` | Auto-framing margin (`0.1`–`10`; `0` disables auto-fit, defaulting `dist=4`, `height=0.9`) | `1` |
 | `fitzone` | `lo,hi` vertical slice (`0` feet to `1` top; e.g. `0.75,1` for head & shoulders) | full model |
+| `fitface` | `1` frames a creature's face, wherever its head is, with half as much again round it; one with no head is framed as usual (`cx_cap_modelview >= 11`) | `0` |
 | `rot` | `x,y,z` degrees rotating the model itself | none |
 | `clip` | `near,far` clip planes in metres (`near >= 0.001`, `far <= 100000`, `near < far`) | `0.1,2000` |
 | `still` | `1` draws the view once as a picture, for grids (`cx_cap_modelview >= 11`) | `0` (live) |

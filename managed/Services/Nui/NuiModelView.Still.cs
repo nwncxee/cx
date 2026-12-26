@@ -181,6 +181,7 @@ internal static unsafe partial class NuiModelView
         foreach (StillDoll d in s.StillDolls) if (d.View != null) EndStillDoll(d);
         RustHost.NuiStillLost();
         Queue(s, new TexJob(TexOp.DropAll));
+        s.PngPicture = 0;
         foreach (StillData st in s.Stills)
         {
             st.Said = st.Owned ? 0 : StillData.Unsaid;

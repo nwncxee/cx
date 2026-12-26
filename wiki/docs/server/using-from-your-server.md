@@ -77,8 +77,8 @@ Always check with `>=` (capability numbers increase as new fields are added), an
 | `cx_cap_colortext` | `1` | NWN colour tokens (`<cRGB>text</c>`) in NUI text. Without it, send plain text |
 | `cx_cap_palette` | `1` | Custom `cxpal_<id>.txt` palette files offered as `ui.palette` choices |
 | `cx_cap_nuirender` | `1` | Per-window `nui.<id>.*` render keys (only advertised while Alloy is drawing NUI) |
-| `cx_cap_modelview` | `11` | `@model:<key>` 3D views (`8` adds hex colors; `9` adds `vfx=all`; `10` adds `parts` and `colors`; `11` adds `still`) |
-| `cx_cap_heldimage` | `3` | `held.image` |
+| `cx_cap_modelview` | `11` | `@model:<key>` 3D views (`8` adds hex colors; `9` adds `vfx=all`; `10` adds `parts` and `colors`; `11` adds `still` and `fitface`) |
+| `cx_cap_heldimage` | `4` | `held.image` (`3` adds `@model:<key>`; `4` adds the resref of a PNG) |
 | `cx_cap_heldpick` | `3` | `held.pick.*` and `held.confirm` (`3` adds keys for one window) |
 | `cx_cap_menu` | `2` | Server-driven context menus (`menu.open`, `menu.row.<n>` → `menu;<row id>`; `2` adds `card.@menu:<row id>` cards beside a row) |
 | `cx_cap_drag` | `2` | Server-driven NUI drag-and-drop (`drag.<id>` → `drop;<pressed id>;<target id>;<pressed window>;<target window>`, with an empty target id over no element and `!cancel` as the target window on Escape; `1` sent no window ids) |
