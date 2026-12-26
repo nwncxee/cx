@@ -116,6 +116,12 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (_castOk[i] == ok) return;
         _castOk[i] = ok;
+        CastFlipped(i, ok);
+    }
+
+    /// <summary>What <see cref="CasterPass"/> has to know of a slot that was turned on or off ahead of a pass.</summary>
+    private static void CastFlipped(int i, bool ok)
+    {
         // Off (a freed slot, an inactive LOD) is handed to the standing list's off queue: its entry turns into
         // a ghost and a zero-count draw at the next refresh. Only an on-flip the list cannot absorb re-collects.
         if (!ok)
@@ -190,19 +196,6 @@ public sealed unsafe partial class AlloyRenderer
         => (uint)slot < (uint)MaxOwned
            && _recMovedAt[slot] == _gate[slot].RecFrame
            && (_gate[slot].RecFrame == _frameSeq - 1 || _gate[slot].RecFrame == _frameSeq);
-    /// <summary>One record build's caster verdict, stamped: a one-frame jump past the caster step
-    /// (<paramref name="casterMoved"/>), a new tenant (<paramref name="enrolled"/>), or a model that has
-    /// drifted past the step since the last stamp. The drift test runs only when the record consumed a move
-    /// (<paramref name="moverMoved"/>): below that the record itself holds the old matrix and accumulates.
-    /// Hot (per staged part per frame), allocation-free. True when it stamped.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool StampCasterMove(int i, in Matrix4x4 now, bool casterMoved, bool moverMoved, bool enrolled)
-    {
-        if (!casterMoved && !enrolled && !(moverMoved && Moved(in _recCastModel[i], in now, CasterStep))) return false;
-        _recMovedAt[i] = _frameSeq;
-        _recCastModel[i] = now;
-        return true;
-    }
     /// <summary>A dangly slot whose solve displaced it within <see cref="DanglyMoveHold"/> frames. A LEVEL:
     /// the stamp is re-read, never consumed.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

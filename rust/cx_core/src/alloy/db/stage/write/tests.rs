@@ -8,6 +8,7 @@ use super::*;
 use crate::alloy::db::arena::layout::Fmt;
 
 mod churn;
+mod fold;
 
 const LIT: [f32; 3] = [0.5, 0.25, 0.125];
 

@@ -26,16 +26,6 @@ internal struct RustSceneSphere
     public float Cx, Cy, Cz, Radius;
 }
 
-/// <summary>Two-tier matrix motion + teleport outcome matching `cx_core::alloy::renderer_scene::SceneMoveLevelsOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSceneMoveLevelsOut
-{
-    public byte CasterMoved;
-    public byte MoverMoved;
-    public byte Teleported;
-    public byte NonFinite;
-}
-
 /// <summary>Sky texture/PBR masks and partitioned record slot matching `cx_core::alloy::renderer_scene::SceneSkyMasksOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustSceneSkyMasksOut
@@ -179,9 +169,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p19_scene_palette_moved(uint* now, uint* prev);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_scene_move_levels(float* was, float* now, RustSceneMoveLevelsOut* outRes);
 
     // =======================================================================
     // 5. Managed Wrappers (`P19Scene*`)
@@ -328,15 +315,5 @@ public static unsafe partial class RustHost
         fixed (Matrix4x4* pn = now)
         fixed (Matrix4x4* pp = prev)
             return cxrs_p19_scene_palette_moved((uint*)pn, (uint*)pp) != 0;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static RustSceneMoveLevelsOut P19SceneMoveLevels(in Matrix4x4 was, in Matrix4x4 now)
-    {
-        RustSceneMoveLevelsOut res = default;
-        fixed (Matrix4x4* pw = &was)
-        fixed (Matrix4x4* pn = &now)
-            cxrs_p19_scene_move_levels((float*)pw, (float*)pn, &res);
-        return res;
     }
 }

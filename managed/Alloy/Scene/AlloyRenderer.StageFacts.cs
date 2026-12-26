@@ -27,6 +27,16 @@ public sealed unsafe partial class AlloyRenderer
             return default;
         }
 
+        /// <summary>What the fold would say of the part at <paramref name="slot"/>, were it new there. Nothing is staged.</summary>
+        internal static StageTable.Seated FoldSays(int slot)
+        {
+            int was = _gate[slot].RecGen;
+            _gate[slot].RecGen = 0;
+            bool named = DbNameStage(slot);
+            _gate[slot].RecGen = was;
+            return named ? _foldStage.Named[--_foldStage.N] : default;
+        }
+
         /// <summary>What the last pass was told that Rust alone reads.</summary>
         internal static ref readonly StageTable.Pass Told => ref _stageDispatch.Pass[0];
 

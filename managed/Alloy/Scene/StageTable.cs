@@ -162,12 +162,19 @@ internal static unsafe class StageTable
         Cuts = 1 << 11,
         /// <summary>Its content pair casts for it though it is blended and posed.</summary>
         Casts = 1 << 12,
+        /// <summary>Its part is gone, and only its seat is still there: it casts nothing.</summary>
+        Gone = 1 << 13,
     }
 
     /// <summary>One part to stage in full. Rust answers <see cref="Why"/>: a bit per reason its record was written, with
     /// <see cref="Missed"/> when it was settled.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct Todo { public int Rank; public Fact Facts; public int Feat; public float Slack; public uint Why; }
+
+    /// <summary>One seat the fold stages ahead of a pass, with what only C# knows of it: <see cref="Fact.Effect"/>, <see cref="Fact.Bare"/>,
+    /// <see cref="Fact.Deforms"/>, <see cref="Fact.Casts"/> and <see cref="Fact.Gone"/>, and the mask of the maps that are bound.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Seated { public int Slot; public Fact Facts; public int Feat; public float Slack; public int Maps; }
 
     internal const uint Missed = 1u << 31;
 
@@ -185,8 +192,8 @@ internal static unsafe class StageTable
     {
         public int Dirty, Touched, Bounds;
         public int Stable, Dissolve, Moved, Other, Boxes, CastsOn, CastsOff, Tiles, Objects, Creatures;
-        /// <summary>A part's shadow began or ceased to fade with it.</summary>
-        public bool Fades;
+        /// <summary>Parts whose shadow began or ceased to fade with them.</summary>
+        public int Fades;
         /// <summary>Settled parts whose audit wrote.</summary>
         public int Misses;
         /// <summary>A part whose record was written for no move, with its words before and after; none when <see cref="SampleWhy"/> is 0.</summary>
@@ -198,6 +205,7 @@ internal static unsafe class StageTable
     [DllImport("cxrs")] private static extern IntPtr cxrs_stage_new(IntPtr seats, IntPtr recipes, IntPtr arena, SettledStage** settled, int* layout, int n);
     [DllImport("cxrs")] private static extern void cxrs_stage_share(IntPtr t, Pass* pass, int w, int chunks, Shared* did);
     [DllImport("cxrs")] private static extern void cxrs_stage_write(IntPtr t, Pass* pass, int from, int n, Wrote* did);
+    [DllImport("cxrs")] private static extern void cxrs_stage_fold(IntPtr t, Pass* pass, Seated* seats, int n, Wrote* did);
 
     private static readonly IntPtr _table = Open(out Settled);
     /// <summary>One per slot, which the full stage of that slot writes.</summary>
@@ -205,7 +213,7 @@ internal static unsafe class StageTable
 
     private static IntPtr Open(out Col<SettledStage> settled)
     {
-        Pass p; Levels v; BatchRow r; SettledStage s; Shared d; Unseen.Dim u; DrawRecordBlock b; ParamRow m; Columns c; Todo o; Glimpse g; Wrote w;
+        Pass p; Levels v; BatchRow r; SettledStage s; Shared d; Unseen.Dim u; DrawRecordBlock b; ParamRow m; Columns c; Todo o; Glimpse g; Wrote w; Seated f;
         ReadOnlySpan<int> layout =
         [
             sizeof(Pass), At(&p, &p.Slot), At(&p, &p.Cls), At(&p, &p.Dis), At(&p, &p.Verdict), At(&p, &p.Dissolving), At(&p, &p.Row),
@@ -243,6 +251,7 @@ internal static unsafe class StageTable
             sizeof(Wrote), At(&w, &w.Dirty), At(&w, &w.Touched), At(&w, &w.Bounds), At(&w, &w.Stable), At(&w, &w.Dissolve), At(&w, &w.Moved),
             At(&w, &w.Other), At(&w, &w.Boxes), At(&w, &w.CastsOn), At(&w, &w.CastsOff), At(&w, &w.Tiles), At(&w, &w.Objects), At(&w, &w.Creatures),
             At(&w, &w.Fades), At(&w, &w.Misses), At(&w, &w.Sample), At(&w, &w.SampleWhy), At(&w, &w.Before), At(&w, &w.After),
+            sizeof(Seated), At(&f, &f.Slot), At(&f, &f.Facts), At(&f, &f.Feat), At(&f, &f.Slack), At(&f, &f.Maps),
         ];
         SettledStage* at;
         IntPtr t;
@@ -286,6 +295,15 @@ internal static unsafe class StageTable
     {
         Wrote did;
         cxrs_stage_write(_table, pass, from, n, &did);
+        return did;
+    }
+
+    /// <summary>Stages <paramref name="n"/> seats ahead of any pass, in their order. Of <paramref name="pass"/> it reads no list by rank, and
+    /// writes the records, the bounds and up to two entries a seat on each of the three lists.</summary>
+    internal static Wrote Fold(Pass* pass, Seated* seats, int n)
+    {
+        Wrote did;
+        cxrs_stage_fold(_table, pass, seats, n, &did);
         return did;
     }
 

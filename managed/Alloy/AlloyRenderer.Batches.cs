@@ -173,12 +173,6 @@ public sealed unsafe partial class AlloyRenderer
     internal static bool OitGrouped(float objAlpha, bool decal, byte wash)
         => objAlpha < 1f || decal || WashSplits(wash);
 
-    /// <summary>The object alpha slot <paramref name="i"/> draws with. Where the list resolve composites a faded object
-    /// once, its overlapping parts no longer thicken it, so it draws as <c>alloy.ghost</c> layers of itself.</summary>
-    private static float GhostAlpha(int i, int cls, float objAlpha)
-        => objAlpha < 1f && cls == (int)AlloyClass.Blended && OitPass.Dedupes && !SlotSitsOitOut(i)
-           ? GhostCurve(objAlpha, Renderer.Ghost.V) : objAlpha;
-
     /// <summary><paramref name="a"/> as <paramref name="layers"/> layers of itself, 1 - (1 - a)^layers. 0 and 1 are
     /// fixed points, so a fade in or out stays continuous and a fully invisible object stays invisible.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -226,172 +220,8 @@ public sealed unsafe partial class AlloyRenderer
         return -1;
     }
 
-    /// <summary>Store <paramref name="v"/> and say whether that changed anything. The whole persistent-record
-    /// scheme is this compare: a field written every frame with the value it already held is not a mover, and
-    /// the record it sits in does not need re-sending.</summary>
-    private static bool St(ref float p, float v)
-    {
-        if (p == v) return false;
-        p = v;
-        return true;
-    }
-
-    /// <summary>The record fields ADR 0017's split table calls PER-FRAME, gathered off the live scene by the
-    /// staging walk and handed to <see cref="WritePerFrame"/>. A plain value struct, so no engine pointer
-    /// reaches this far and the split is checkable off-device. Move a field into the stable half
-    /// (<c>DbWriteStable</c>) and it reads as a frozen texture; <see cref="SplitSelfCheck"/> goes red.</summary>
-    internal struct RecordFrameState
-    {
-        /// <summary>Matrix-class parts only -- creatures, doors, dangly, anything on a node. A part whose
-        /// class stages identity has no live matrix to re-read, so it is stable by construction.</summary>
-        internal bool HasModel;
-        internal Matrix4x4 Model;
-        internal float Dissolve, Alpha;
-        internal bool Lit;
-        internal float AmbR, AmbG, AmbB, DifR, DifG, DifB, EmiR, EmiG, EmiB, Slots;
-        internal float FeatX, FeatY;
-    }
-
-    /// <summary>Stand-in radius for a caster whose engine bbox is degenerate: one NWN tile's horizontal
-    /// diagonal (tiles are 10u square; WaterBodies.TileHalf is the same convention's other half).</summary>
-    private const float DegenerateCasterRadius = 7.1f;
-
-    /// <summary>Did a model matrix move, to a tenth of a millimetre? The engine rebuilds a placed gob's matrix
-    /// from its quaternion, so bit-exact inequality reports a static area's parts as movers every frame --
-    /// each a record re-send, a moving-caster page under its light, a hot light on every baked fragment in
-    /// reach. ponytail: a slower drift accumulates and is written once it crosses the step, never lost.</summary>
-    private const float MoveStep = 1e-4f;
-    /// <summary>The caster's step: 1 cm of translation, or 0.01 of a rotation element (0.6 degrees). Measured
-    /// against the last stamped model (<see cref="StampCasterMove"/>), not last frame's record, so a creep
-    /// under the step each frame re-bakes its shadow once it adds up to one.</summary>
-    private const float CasterStep = 1e-2f;
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool Moved(in Matrix4x4 a, in Matrix4x4 b, float step)
-    {
-        fixed (Matrix4x4* pa = &a, pb = &b)
-        {
-            float* x = (float*)pa, y = (float*)pb;
-            for (int k = 0; k < 16; k++)
-            {
-                float d = MathF.Abs(x[k] - y[k]);
-                if (!(d <= step)) return true;
-            }
-        }
-        return false;
-    }
-
-    /// <summary>The per-frame half of the record, compared into place; returns whether anything actually
-    /// moved, which is the whole scheme. <c>prev</c> (floats 44..59) is LAST FRAME's model:
-    /// <paramref name="roll"/> says this is the record's first build this frame, and <paramref name="fresh"/>
-    /// seeds prev = model so a new tenant never carries the last tenant's matrix as its history.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool WritePerFrame(ref DrawRecordBlock rec, in RecordFrameState f, bool roll = true, bool fresh = false)
-        => WritePerFrameCore(ref rec, in f, roll, fresh, f.HasModel && Moved(in rec.Model, in f.Model, MoveStep));
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool WritePerFrameCore(ref DrawRecordBlock rec, in RecordFrameState f, bool roll, bool fresh, bool modelMoved)
-    {
-        bool m = false;
-        if (f.HasModel)
-        {
-            ref Matrix4x4 model = ref rec.Model;
-            ref Matrix4x4 prev = ref rec.Prev;
-            if (modelMoved)
-            {
-                if (roll) prev = model;
-                model = f.Model; m = true;
-            }
-            else if (roll && prev != model) { prev = model; m = true; }
-            if (fresh) prev = f.Model;
-        }
-        m |= St(ref rec.Dissolve, f.Dissolve) | St(ref rec.Alpha, f.Alpha);
-        if (f.Lit)
-        {
-            m |= St(ref rec.AmbR, f.AmbR) | St(ref rec.AmbG, f.AmbG) | St(ref rec.AmbB, f.AmbB)
-                 | St(ref rec.EmiR, f.EmiR) | St(ref rec.EmiG, f.EmiG) | St(ref rec.EmiB, f.EmiB)
-                 | St(ref rec.Slots, f.Slots);
-            m |= St(ref rec.DifR, f.DifR) | St(ref rec.DifG, f.DifG) | St(ref rec.DifB, f.DifB);
-        }
-        m |= St(ref rec.FeatX, f.FeatX) | St(ref rec.FeatY, f.FeatY);
-        return m;
-    }
-
     /// <summary>Stable-record writes by emi.w class since arming (creature / object / tileset), for the weather line. Cumulative, and VFX parts count as creature: not a population.</summary>
     internal static int RecCreature, RecObject, RecTile;
-
-    /// <summary>Off-device, the split itself: every field of <see cref="RecordFrameState"/> is perturbed on
-    /// its own and must make the record a mover, and a record re-written with the values it already holds must
-    /// not. Move one out of <see cref="WritePerFrame"/> into <c>DbWriteStable</c> and its perturbation
-    /// stops being seen -- a fading tile stuck at full opacity, with nothing else to say so.</summary>
-    private static bool SplitSelfCheck(ExtenderLog log)
-    {
-        var rec = new DrawRecordBlock();
-        var f = default(RecordFrameState);
-        f.HasModel = true; f.Model = Matrix4x4.CreateTranslation(1f, 2f, 3f);
-        f.Dissolve = 1f; f.Alpha = 0.5f; f.Lit = true;
-        f.AmbR = 0.1f; f.AmbG = 0.2f; f.AmbB = 0.3f;
-        f.DifR = 0.4f; f.DifG = 0.5f; f.DifB = 0.6f;
-        f.EmiR = 0.7f; f.EmiG = 0.8f; f.EmiB = 0.9f;
-        f.Slots = 3f; f.FeatX = 5f; f.FeatY = 6f;
-        bool ok;
-        {
-            ok = WritePerFrame(ref rec, in f, fresh: true) && !WritePerFrame(ref rec, in f);
-            if (!ok) log.Info("AlloyRenderer.SplitSelfCheck: FAILED -- a record is a mover every frame, or "
-                              + "never one; either way the persistent-record scheme is not running");
-            // one field at a time, restored after each, so a miss names itself rather than being masked by
-            // the next perturbation
-            ok &= Perturb(ref rec, ref f, ref f.Dissolve, log, "rot.z dissolve")
-                  & Perturb(ref rec, ref f, ref f.Alpha, log, "rot.w alpha")
-                  & Perturb(ref rec, ref f, ref f.AmbR, log, "amb.r")
-                  & Perturb(ref rec, ref f, ref f.AmbG, log, "amb.g")
-                  & Perturb(ref rec, ref f, ref f.AmbB, log, "amb.b")
-                  & Perturb(ref rec, ref f, ref f.DifR, log, "dif.r")
-                  & Perturb(ref rec, ref f, ref f.DifG, log, "dif.g")
-                  & Perturb(ref rec, ref f, ref f.DifB, log, "dif.b")
-                  & Perturb(ref rec, ref f, ref f.EmiR, log, "emi.r")
-                  & Perturb(ref rec, ref f, ref f.EmiG, log, "emi.g")
-                  & Perturb(ref rec, ref f, ref f.EmiB, log, "emi.b")
-                  & Perturb(ref rec, ref f, ref f.Slots, log, "pbr.w live slot mask")
-                  & Perturb(ref rec, ref f, ref f.FeatX, log, "feat.x")
-                  & Perturb(ref rec, ref f, ref f.FeatY, log, "feat.y bone base");
-            // ...and the matrix, which is the one the ticket names first: a mover the split does not know
-            // about is a frozen record, and it reads as correct until the thing moves.
-            Matrix4x4 was = f.Model;
-            f.Model = Matrix4x4.CreateTranslation(9f, 9f, 9f);
-            bool mm = WritePerFrame(ref rec, in f);
-            // #392: the frame the matrix moved, prev holds where it WAS; the next build (nothing moved) rolls
-            // prev up to the model and re-sends once; the one after that is quiet.
-            bool prevLag = rec.Prev == was && rec.Model == f.Model;
-            bool catchUp = WritePerFrame(ref rec, in f) && rec.Prev == f.Model && !WritePerFrame(ref rec, in f);
-            // ...and a second build in the SAME frame (roll: false) leaves prev where the first put it.
-            f.Model = Matrix4x4.CreateTranslation(3f, 3f, 3f);
-            WritePerFrame(ref rec, in f);
-            Matrix4x4 held = rec.Prev;
-            bool sameFrame = !WritePerFrame(ref rec, in f, roll: false) && rec.Prev == held;
-            f.Model = was;
-            WritePerFrame(ref rec, in f, fresh: true);
-            if (!mm) log.Info("AlloyRenderer.SplitSelfCheck: FAILED -- a moved model matrix does not "
-                              + "re-send its record; every creature and door would freeze where it stood");
-            if (!prevLag || !catchUp || !sameFrame)
-                log.Info("AlloyRenderer.SplitSelfCheck: FAILED -- prev is not last frame's model (#392): a stopped "
-                         + "door would report motion forever, or a mover would lose its vectors");
-            ok &= mm && prevLag && catchUp && sameFrame;
-        }
-        return ok;
-    }
-
-    private static bool Perturb(ref DrawRecordBlock rec, ref RecordFrameState f, ref float field, ExtenderLog log, string name)
-    {
-        float was = field;
-        field = was + 1f;
-        bool seen = WritePerFrame(ref rec, in f);
-        field = was;
-        WritePerFrame(ref rec, in f);
-        if (!seen)
-            log.Info($"AlloyRenderer.SplitSelfCheck: FAILED -- {name} is not a per-frame field any more; "
-                     + "a record that stops carrying it renders stale state and says nothing");
-        return seen;
-    }
 
     /// <summary>This slot's texture caches advanced but its record never did -- the walk skipped out between
     /// the two. Un-stamp it, so the part rebuilds from scratch when it comes back: otherwise the diffuse
@@ -2275,9 +2105,14 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Says what this pass has to the stage. Nothing of it changes before the last worker is done.</summary>
     private static void NoteStagePass(int routed, bool lightingOn)
     {
-        FluidWaterState water = FluidWater.State;
         Array.Clear(_stageDispatch.Written);   // a run that broke may have left some
-        _stageDispatch.Pass[0] = new StageTable.Pass
+        _stageDispatch.Pass[0] = StagePassOf(routed, lightingOn);
+    }
+
+    private static StageTable.Pass StagePassOf(int routed, bool lightingOn)
+    {
+        FluidWaterState water = FluidWater.State;
+        return new()
         {
             Slot = StageTable.Place(_pass), Cls = StageTable.Place(_passCls), Dis = StageTable.Place(_passDis),
             Verdict = StageTable.Place(_pkVerdict), Dissolving = StageTable.Place(_pkDis), Row = StageTable.Place(_bRow), Left = StageTable.Place(_left),

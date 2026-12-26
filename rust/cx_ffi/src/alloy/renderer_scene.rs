@@ -9,11 +9,11 @@ use core::mem::size_of;
 use cx_core::alloy::renderer_scene::{
     BONE_FLOATS, ENVMAP_RESREF_BYTES, HANDLE_TABLE_CAP, SCENE_MAX_ENG_TEX, SceneBoneCellOut,
     SceneCasterEvalOut, SceneEnvMapStepOut, SceneHandleGenOut, SceneHandleProbeOut,
-    SceneMoveLevelsOut, SceneRetireScanOut, SceneRouteGate, SceneSkyMasksOut, SceneSwapScanOut,
+    SceneRetireScanOut, SceneRouteGate, SceneSkyMasksOut, SceneSwapScanOut,
     SceneVec2Out, SceneVec3Out, bone_cell_range, bone_offset_floats, bone_slot_from_index,
     caster_classify, dangly_accumulate, envmap_copy_resref, envmap_resref_len,
     envmap_same_resref, envmap_step_decision, handle_gen_invalidate, handle_table_drop,
-    handle_table_probe, move_levels, next_dangly_prev_cap, next_record_own_cap, pal_slot_bit,
+    handle_table_probe, next_dangly_prev_cap, next_record_own_cap, pal_slot_bit,
     palette_moved, scan_retire_tids, scan_swap_tids, scan_zero_handles, select_pass_wind,
     sky_park_offset, sky_record_slot, sky_state_key, sky_unit_masks, slot_bit,
 };
@@ -511,24 +511,6 @@ pub unsafe extern "C" fn cxrs_p19_scene_palette_moved(now: *const u32, prev: *co
     u8::from(palette_moved(a, b))
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_move_levels(
-    was: *const f32,
-    now: *const f32,
-    out: *mut SceneMoveLevelsOut,
-) -> u8 {
-    if !mut_ptr_ok(out) || !ranges_disjoint(was, 16, out, 1) || !ranges_disjoint(now, 16, out, 1) {
-        return 0;
-    }
-    let (Some(mw), Some(mn)) =
-        (unsafe { array_ref::<f32, 16>(was) }, unsafe { array_ref::<f32, 16>(now) })
-    else {
-        return 0;
-    };
-    unsafe { *out = move_levels(mw, mn) };
-    1
-}
-
 // ===========================================================================
 // 5. Miri-Safe FFI Tests (Null, Misaligned, Aliasing & Round-Trip)
 // ===========================================================================
@@ -555,7 +537,6 @@ mod tests {
                 cxrs_p19_scene_bone_cell_range(0, 4, 2, mis.mut_ptr::<SceneBoneCellOut>()),
                 0
             );
-            assert_eq!(cxrs_p19_scene_move_levels(null(), null(), null_mut()), 0);
             assert_eq!(cxrs_p19_scene_caster_classify(1, 0, 1, 0, 0, -1, 0, 0, 0, 1, null_mut()), 0);
             assert_eq!(cxrs_p19_scene_envmap_copy_resref(null(), 0, null_mut()), 0);
             assert_eq!(cxrs_p19_scene_envmap_step_decision(1, 1, 0, 0, 0, 0, null_mut()), 0);
@@ -586,15 +567,6 @@ mod tests {
         assert_eq!(cxrs_p19_scene_sky_record_slot(8192, 3), 8195);
         assert_eq!(cxrs_p19_scene_bone_offset_floats(2), 2048);
         assert_eq!(cxrs_p19_scene_bone_slot_from_index(-1, 8), -1);
-
-        let a = [1.0f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
-        let mut b = a;
-        b[12] = 0.02;
-        let mut mv = SceneMoveLevelsOut::default();
-        assert_eq!(unsafe { cxrs_p19_scene_move_levels(a.as_ptr(), b.as_ptr(), &mut mv) }, 1);
-        assert_eq!(mv.caster_moved, 1);
-        assert_eq!(mv.mover_moved, 1);
-        assert_eq!(mv.teleported, 0);
 
         let mut acc = 0.0f32;
         assert_eq!(unsafe { cxrs_p19_scene_dangly_accumulate(&mut acc, f32::NAN, 0.01) }, 0);

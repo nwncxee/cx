@@ -46,10 +46,15 @@ internal static partial class RecipeOracle
         /// <summary>The facts that say what a part is, not what became of its record.</summary>
         private const Fact OfThePart = Fact.Dissolves | Fact.Effect | Fact.Ground | Fact.Bare | Fact.Proxy | Fact.Deforms | Fact.Joins | Fact.Cuts | Fact.Casts;
 
+        /// <summary>Those of them that are asked of a part ahead of a pass.</summary>
+        private const Fact OfTheFold = Fact.Effect | Fact.Bare | Fact.Deforms | Fact.Casts;
+
         private void Says(string what, int part, Fact want, float slack = 0f)
         {
             StageTable.Todo t = _stage!.SaidOf(SlotOf(part));
             _check.Expect((t.Facts & OfThePart) == want && t.Slack == slack, $"{what}: {want} and a slack of {slack}, and C# says {t.Facts & OfThePart} and {t.Slack}");
+            StageTable.Seated f = AlloyRenderer.StageForCheck.FoldSays(SlotOf(part));
+            _check.Expect((f.Slot, f.Facts, f.Feat, f.Slack) == (SlotOf(part), want & OfTheFold, t.Feat, slack), $"{what}: the fold says {f.Facts} and {f.Slack} of seat {f.Slot} with feature {f.Feat}");
         }
 
         private void PartsSpokenOf()
