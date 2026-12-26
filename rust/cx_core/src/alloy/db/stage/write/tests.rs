@@ -314,6 +314,12 @@ fn every_word_a_frame_changes_is_written_and_told() {
     w.full.alpha[3] = 0.5;
     assert_eq!(go(&mut w, &mut stage, 3, |t| t.facts = facts::SETTLED).misses, 1);
     assert_eq!(w.full.todo[1].why, why::ALPHA | MISS);
+    // and of its textures, which C# asked
+    for told in [facts::RENAMED, facts::RESTATED] {
+        let did = go(&mut w, &mut stage, 4, |t| t.facts = facts::SETTLED | told);
+        assert_eq!((did.misses, w.full.todo[1].why & (why::NAMES | MISS)), (1, why::NAMES | MISS));
+        assert_eq!(go(&mut w, &mut stage, 5, |t| t.facts = told).misses, 0, "one that is not at rest may change");
+    }
 }
 
 #[test]

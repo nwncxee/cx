@@ -141,6 +141,12 @@ mod tests {
         assert_eq!(walked(&mut w, &mut stage, &poses), [1, 0, 0, 0, 0], "a row of another part");
         settled(&stage, 0, 7, -1);
         assert_eq!(walked(&mut w, &mut stage, &poses), [0; KINDS], "nobody asks for the last tenant's");
+        // SAFETY: as in `settled`.
+        unsafe {
+            let s = &mut *stage.settled().add(3);
+            (s.valid, s.part) = (0, 7);
+        }
+        assert_eq!(walked(&mut w, &mut stage, &poses), [0; KINDS], "nobody settled there");
         w.bone[1] = 128;
         assert_eq!(walked(&mut w, &mut stage, &poses), [0, 1, 0, 0, 0]);
         poses.give(1);
@@ -169,6 +175,25 @@ mod tests {
             }
             assert_eq!(stage.audited(Kind::Bones as usize), Some((NAMES[2], frames)), "a record that says bone {bone}");
         }
+        // one that nobody poses says what its column does
+        w.bone[1] = -1;
+        (w.full.feat[1][1], w.record[1].feat[1]) = (7.0, 7.0);
+        for (says, found) in [(7.0, 0), (0.0, 1)] {
+            w.record[1].feat[1] = says;
+            for _ in 0..SHARES {
+                w.rest.frame += 1;
+                wrote(&w, 1, w.rest.frame);
+                let p = w.pass();
+                w.lend(&mut stage);
+                // SAFETY: as above.
+                unsafe { stage.audit(&p, &poses) };
+            }
+            assert_eq!(stage.audited(Kind::Bones as usize), Some((NAMES[2], found)), "{says} for 7");
+        }
+        poses.give(0);
+        assert_eq!(walked(&mut w, &mut stage, &poses), [0; KINDS], "who is not posed asks for no slot");
+        w.bone[1] = 5;
+        assert_eq!(poses.take(-2), Some(0));
         assert_eq!(walked(&mut w, &mut stage, &poses), [0; KINDS], "a record of an earlier frame is asked again before it is drawn");
         assert_eq!(stage.audited(KINDS), None);
 
