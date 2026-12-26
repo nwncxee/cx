@@ -446,13 +446,25 @@ impl Stage {
             if p.any_wet == 0 && p.any_bobs == 0 && (!lit || (has as i32) >> 4 == 0) {
                 return true;
             }
-            let root = self.root(o);
-            let known = root < p.objects as usize;
-            if p.any_bobs != 0 && known && p.bobs.add(root).read() != 0 {
+            if self.afloat(p, o) {
                 return false;
             }
+            let root = self.root(o);
+            let known = root < p.objects as usize;
             let wet = if p.any_wet != 0 && known { p.wet.add(root).read() } else { 0 };
             !lit || p.any_wet == 0 && (has as i32) >> 4 == 0 || has == wetted((*p.params.add(i)).ext[2][1], wet)
+        }
+    }
+
+    /// Does object `o` rock on the water, or whom it rides?
+    ///
+    /// # Safety
+    /// An object of the scene.
+    unsafe fn afloat(&self, p: &Pass, o: usize) -> bool {
+        // SAFETY: as said, and one the pass has.
+        p.any_bobs != 0 && unsafe {
+            let root = self.root(o);
+            root < p.objects as usize && p.bobs.add(root).read() != 0
         }
     }
 

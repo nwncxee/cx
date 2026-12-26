@@ -798,7 +798,8 @@ impl Stage {
     }
 
     /// Keeps the row of a part whose stage rewrote nothing, for as long as nothing it was asked with moves. A mover, a posed or
-    /// dangly part and one that is dimmed stay out, so that a settled row always follows a frame whose previous matrix rolled.
+    /// dangly part and one that is dimmed stay out, so that a settled row always follows a frame whose previous matrix rolled. So does
+    /// one afloat: nobody marks it when the water lets go.
     ///
     /// # Safety
     /// As [`Self::write`].
@@ -807,7 +808,7 @@ impl Stage {
         // SAFETY: as [`Self::frame`].
         unsafe {
             let s = &mut *self.settled[at.slot].get();
-            let changes = written || row.moved | row.posed | row.dangly != 0 || self.dimmed(at.object);
+            let changes = written || row.moved | row.posed | row.dangly != 0 || self.dimmed(at.object) || self.afloat(p, at.object);
             if changes || p.textures.add(at.slot).read() != p.texture_serial {
                 s.valid = 0;
                 return;

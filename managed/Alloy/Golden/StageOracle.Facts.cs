@@ -179,6 +179,12 @@ internal static partial class RecipeOracle
             SceneDb.ObjUnseen[body.Index] = default;
             _stage.Pass();
             _check.Expect(AlloyRenderer.StageForCheck.Drawn(slot) == seen, "and is itself again");
+            FluidWater.BobForCheck(body.Index, 0.25f, null);
+            Folds("both ride a swell that holds still", 4);
+            Vector3 up = AlloyRenderer.StageForCheck.Drawn(slot).At;
+            FluidWater.BobForCheck(body.Index, 0f, null);
+            _stage.Pass();
+            _check.Expect(up == seen.At + new Vector3(0, 0, 0.25f) && AlloyRenderer.StageForCheck.Drawn(slot).At == seen.At, $"the water lets go of them: from {up} back to {AlloyRenderer.StageForCheck.Drawn(slot).At}");
             SceneDb.ObjRunRoot[sword.Index] = default;
         }
 

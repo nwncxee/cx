@@ -25,6 +25,10 @@
 #
 # A rule changed on purpose changes the rows it moves in its own commit, with the reason here. A change to where staging lives never
 # does: a row that moves with it is a fault. To take the new rows, copy `actual.tsv` of the folder the failure names under this head.
+#
+# Changed on purpose: a part that a swell carries does not settle, since nobody marks it when the water lets go. `bobs no more` and
+# `rocks no more` had all six parts stay where the swell had them until the audit came round; the frames since each moved, the ways that
+# come after these and the pairs with either of them follow.
 answers	what a part is: eighteen meshes on five kinds of object, frame 1	wrote 85: seated 85 released 0 rewritten 0, static parts 57
 staged	what a part is: eighteen meshes on five kinds of object, frame 1	85 staged, 0 of them settled, 85 unchanged, 0 dissolve
 records	what a part is: eighteen meshes on five kinds of object, frame 1	_dData:b674f9 _dTexH:3404be _recTid:1d20e4 _recTidS:fd7347 _recTexStamp:b87a6f _recSlotMask:ffd225 _oSlots:ffd225 _oCls:a8b30f _oWash:1ae60c _oBone:ed7697 _oDbLevel:ffd225 _cIdx:173b22 _cOff:627284 _cBase:4517ac _oBox:5e3b6a _dBox:296fb9 _dSph:3efac9 _dCastSph:c6c70d _dCastSlack:ffd225 _castOk:c2fb9a _castFaded:ffd225 _oFading:ffd225 _recMovedAt:03a5b2 _mvMovedAt:03a5b2 _recCastModel:fae949 waits for:a2a913 cast key:c70e76 built:17c919 colours:7149dd
@@ -614,14 +618,24 @@ answers	each way a part changes: bobs, frame 3	wrote 0: seated 0 released 0 rewr
 staged	each way a part changes: bobs, frame 3	6 staged, 0 of them settled, 6 unchanged, 0 dissolve
 records	each way a part changes: bobs, frame 3	_recMovedAt:fe490b _mvMovedAt:fe490b
 answers	each way a part changes: bobs no more, frame 1	wrote 0: seated 0 released 0 rewritten 0
-staged	each way a part changes: bobs no more, frame 1	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: bobs no more, frame 1	_recMovedAt:fa5429 _mvMovedAt:fa5429
+staged	each way a part changes: bobs no more, frame 1	6 staged, 0 of them settled, 0 unchanged, 0 dissolve
+records	each way a part changes: bobs no more, frame 1	_dData:b2322b _oBox:b6d4dd _dBox:980419 _dSph:459912 _dCastSph:459912 _recMovedAt:f3fab1 _mvMovedAt:f3fab1 _recCastModel:d91288
+batch rows	each way a part changes: bobs no more, frame 1	0:b15845 1:2ee78b 2:36b878 3:68d838 4:d0bdf8 5:7b9ac0
+sent	each way a part changes: bobs no more, frame 1	0 1 2 3 4 5
+order	each way a part changes: bobs no more, frame 1	0 2 4 3 5 1
+casters	each way a part changes: bobs no more, frame 1	touched 0 1 2 3 4 5
+clocks	each way a part changes: bobs no more, frame 1	boxes static boxes records moved 6
 answers	each way a part changes: bobs no more, frame 2	wrote 0: seated 0 released 0 rewritten 0
-staged	each way a part changes: bobs no more, frame 2	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: bobs no more, frame 2	_recMovedAt:da793e _mvMovedAt:da793e
+staged	each way a part changes: bobs no more, frame 2	6 staged, 0 of them settled, 0 unchanged, 0 dissolve
+records	each way a part changes: bobs no more, frame 2	_dData:8e6ff7 _recMovedAt:c6d7cb _mvMovedAt:c6d7cb
+batch rows	each way a part changes: bobs no more, frame 2	0:defb8b 1:4be0ce 2:20fba7 3:4a8b98 4:fe8fa2 5:ed37d4
+sent	each way a part changes: bobs no more, frame 2	0 1 2 3 4 5
+order	each way a part changes: bobs no more, frame 2	0 2 4 3 5 1
+casters	each way a part changes: bobs no more, frame 2	touched 0 1 2 3 4 5
+clocks	each way a part changes: bobs no more, frame 2	records else 6
 answers	each way a part changes: rocks, frame 1	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: rocks, frame 1	6 staged, 0 of them settled, 0 unchanged, 0 dissolve
-records	each way a part changes: rocks, frame 1	_dData:4db500 _oBox:803afb _dBox:0ff6aa _dSph:25820b _dCastSph:25820b _recMovedAt:f3fab1 _mvMovedAt:f3fab1 _recCastModel:215267
+records	each way a part changes: rocks, frame 1	_dData:ed1ca2 _oBox:803afb _dBox:0ff6aa _dSph:25820b _dCastSph:25820b _recMovedAt:f3fab1 _mvMovedAt:f3fab1 _recCastModel:215267
 batch rows	each way a part changes: rocks, frame 1	0:b15845 1:2ee78b 2:36b878 3:68d838 4:d0bdf8 5:7b9ac0
 sent	each way a part changes: rocks, frame 1	0 1 2 3 4 5
 order	each way a part changes: rocks, frame 1	0 2 4 3 5 1
@@ -639,47 +653,45 @@ answers	each way a part changes: rocks, frame 3	wrote 0: seated 0 released 0 rew
 staged	each way a part changes: rocks, frame 3	6 staged, 0 of them settled, 6 unchanged, 0 dissolve
 records	each way a part changes: rocks, frame 3	_recMovedAt:fe490b _mvMovedAt:fe490b
 answers	each way a part changes: rocks no more, frame 1	wrote 0: seated 0 released 0 rewritten 0
-staged	each way a part changes: rocks no more, frame 1	6 staged, 5 of them settled, 5 unchanged, 0 dissolve
-records	each way a part changes: rocks no more, frame 1	_dData:430036 _oBox:52851d _dBox:774151 _dSph:ab4ea2 _dCastSph:ab4ea2 _recMovedAt:005888 _mvMovedAt:005888 _recCastModel:ba783e
-batch rows	each way a part changes: rocks no more, frame 1	5:7b9ac0
-sent	each way a part changes: rocks no more, frame 1	5
-order	each way a part changes: rocks no more, frame 1	5
-casters	each way a part changes: rocks no more, frame 1	touched 5
-clocks	each way a part changes: rocks no more, frame 1	boxes static boxes records moved 1 settled misses 1
+staged	each way a part changes: rocks no more, frame 1	6 staged, 0 of them settled, 0 unchanged, 0 dissolve
+records	each way a part changes: rocks no more, frame 1	_dData:55e2a2 _oBox:b6d4dd _dBox:980419 _dSph:459912 _dCastSph:459912 _recMovedAt:f3fab1 _mvMovedAt:f3fab1 _recCastModel:d91288
+batch rows	each way a part changes: rocks no more, frame 1	0:b15845 1:2ee78b 2:36b878 3:68d838 4:d0bdf8 5:7b9ac0
+sent	each way a part changes: rocks no more, frame 1	0 1 2 3 4 5
+order	each way a part changes: rocks no more, frame 1	0 2 4 3 5 1
+casters	each way a part changes: rocks no more, frame 1	touched 0 1 2 3 4 5
+clocks	each way a part changes: rocks no more, frame 1	boxes static boxes records moved 6
 answers	each way a part changes: rocks no more, frame 2	wrote 0: seated 0 released 0 rewritten 0
-staged	each way a part changes: rocks no more, frame 2	6 staged, 4 of them settled, 4 unchanged, 0 dissolve
-records	each way a part changes: rocks no more, frame 2	_dData:68077e _oBox:68ce4b _dBox:3a81a3 _dSph:e8be75 _dCastSph:e8be75 _recMovedAt:ffc2fb _mvMovedAt:ffc2fb _recCastModel:25d138
-batch rows	each way a part changes: rocks no more, frame 2	4:d0bdf8 5:ed37d4
-sent	each way a part changes: rocks no more, frame 2	4 5
-order	each way a part changes: rocks no more, frame 2	4 5
-casters	each way a part changes: rocks no more, frame 2	touched 4 5
-clocks	each way a part changes: rocks no more, frame 2	boxes static boxes records moved 1 records else 1 settled misses 1
+staged	each way a part changes: rocks no more, frame 2	6 staged, 0 of them settled, 0 unchanged, 0 dissolve
+records	each way a part changes: rocks no more, frame 2	_dData:8e6ff7 _recMovedAt:c6d7cb _mvMovedAt:c6d7cb
+batch rows	each way a part changes: rocks no more, frame 2	0:defb8b 1:4be0ce 2:20fba7 3:4a8b98 4:fe8fa2 5:ed37d4
+sent	each way a part changes: rocks no more, frame 2	0 1 2 3 4 5
+order	each way a part changes: rocks no more, frame 2	0 2 4 3 5 1
+casters	each way a part changes: rocks no more, frame 2	touched 0 1 2 3 4 5
+clocks	each way a part changes: rocks no more, frame 2	records else 6
 answers	each way a part changes: worn on another, frame 1	wrote 6: seated 0 released 0 rewritten 6, static parts 6
-staged	each way a part changes: worn on another, frame 1	6 staged, 0 of them settled, 1 unchanged, 0 dissolve
-records	each way a part changes: worn on another, frame 1	_dData:8e6ff7 _dTexH:cd127d _recTid:8b2fc6 _oBox:b6d4dd _dBox:980419 _dSph:459912 _dCastSph:459912 _recMovedAt:55fce1 _mvMovedAt:55fce1 _recCastModel:d91288 cast key:dbf379
+staged	each way a part changes: worn on another, frame 1	6 staged, 0 of them settled, 6 unchanged, 0 dissolve
+records	each way a part changes: worn on another, frame 1	_dTexH:cd127d _recTid:8b2fc6 _recMovedAt:fe490b _mvMovedAt:fe490b cast key:dbf379
 batch rows	each way a part changes: worn on another, frame 1	0:55f7ae 2:e9c8d0 4:e30e0f
-sent	each way a part changes: worn on another, frame 1	0 1 2 3 4, names too
-order	each way a part changes: worn on another, frame 1	0 1 2 3 0 0 2 2 4 4 3 1
-casters	each way a part changes: worn on another, frame 1	touched 0 1 2 3 4
-clocks	each way a part changes: worn on another, frame 1	boxes static boxes records else 5
+sent	each way a part changes: worn on another, frame 1	0 2 4, names too
+order	each way a part changes: worn on another, frame 1	0 2 4
 answers	each way a part changes: worn on another, frame 2	wrote 0: seated 0 released 0 rewritten 0
-staged	each way a part changes: worn on another, frame 2	6 staged, 1 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: worn on another, frame 2	_recMovedAt:2e88ab _mvMovedAt:2e88ab
+staged	each way a part changes: worn on another, frame 2	6 staged, 5 of them settled, 6 unchanged, 0 dissolve
+records	each way a part changes: worn on another, frame 2	_recMovedAt:fa5429 _mvMovedAt:fa5429
 answers	each way a part changes: worn on another, frame 3	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: worn on another, frame 3	6 staged, 5 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: worn on another, frame 3	_recMovedAt:1a981f _mvMovedAt:1a981f
+records	each way a part changes: worn on another, frame 3	_recMovedAt:da793e _mvMovedAt:da793e
 answers	each way a part changes: worn on another no more, frame 1	wrote 6: seated 0 released 0 rewritten 6, static parts 6
 staged	each way a part changes: worn on another no more, frame 1	6 staged, 0 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: worn on another no more, frame 1	_dTexH:e6d367 _recTid:a4128c _recMovedAt:b80279 _mvMovedAt:b80279
+records	each way a part changes: worn on another no more, frame 1	_dTexH:e6d367 _recTid:a4128c _recMovedAt:90f7f9 _mvMovedAt:90f7f9
 batch rows	each way a part changes: worn on another no more, frame 1	0:defb8b 2:20fba7 4:fe8fa2
 sent	each way a part changes: worn on another no more, frame 1	0 2 4, names too
 order	each way a part changes: worn on another no more, frame 1	0 2 4 0 2 4
 answers	each way a part changes: worn on another no more, frame 2	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: worn on another no more, frame 2	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: worn on another no more, frame 2	_recMovedAt:b2bb10 _mvMovedAt:b2bb10
+records	each way a part changes: worn on another no more, frame 2	_recMovedAt:adb642 _mvMovedAt:adb642
 answers	each way a part changes: shines, frame 1	wrote 6: seated 0 released 0 rewritten 6, static parts 6
 staged	each way a part changes: shines, frame 1	6 staged, 0 of them settled, 0 unchanged, 0 dissolve
-records	each way a part changes: shines, frame 1	_dData:bf1c01 _recSlotMask:2413b6 _oSlots:2413b6 _oCls:f5cf77 _oWash:8ff048 _recMovedAt:a517df _mvMovedAt:a517df
+records	each way a part changes: shines, frame 1	_dData:bf1c01 _recSlotMask:2413b6 _oSlots:2413b6 _oCls:f5cf77 _oWash:8ff048 _recMovedAt:ee7d7c _mvMovedAt:ee7d7c
 batch rows	each way a part changes: shines, frame 1	0:d2d75d 1:c96905 2:f0cfd3 3:319c23 4:a39241 5:0f8a2a
 sent	each way a part changes: shines, frame 1	0 1 2 3 4 5
 order	each way a part changes: shines, frame 1	0 2 4 3 5 1
@@ -687,14 +699,14 @@ casters	each way a part changes: shines, frame 1	touched 0 1 2 3 4 5
 clocks	each way a part changes: shines, frame 1	set casters env records else 6
 answers	each way a part changes: shines, frame 2	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: shines, frame 2	6 staged, 0 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: shines, frame 2	_recMovedAt:ccc69e _mvMovedAt:ccc69e
+records	each way a part changes: shines, frame 2	_recMovedAt:3ceaec _mvMovedAt:3ceaec
 batch rows	each way a part changes: shines, frame 2	1:b9890d
 answers	each way a part changes: shines, frame 3	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: shines, frame 3	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: shines, frame 3	_recMovedAt:df8a85 _mvMovedAt:df8a85
+records	each way a part changes: shines, frame 3	_recMovedAt:7b3d80 _mvMovedAt:7b3d80
 answers	each way a part changes: shines no more, frame 1	wrote 6: seated 0 released 0 rewritten 6, static parts 6
 staged	each way a part changes: shines no more, frame 1	6 staged, 0 of them settled, 0 unchanged, 0 dissolve
-records	each way a part changes: shines no more, frame 1	_dData:8e6ff7 _recSlotMask:0967b1 _oSlots:0967b1 _oCls:c37894 _oWash:5781b3 _recMovedAt:4fdbd2 _mvMovedAt:4fdbd2 cast key:495093
+records	each way a part changes: shines no more, frame 1	_dData:8e6ff7 _recSlotMask:0967b1 _oSlots:0967b1 _oCls:c37894 _oWash:5781b3 _recMovedAt:69173e _mvMovedAt:69173e cast key:495093
 batch rows	each way a part changes: shines no more, frame 1	0:defb8b 1:a3d17f 2:20fba7 3:4a8b98 4:fe8fa2 5:ed37d4
 sent	each way a part changes: shines no more, frame 1	0 1 2 3 4 5
 order	each way a part changes: shines no more, frame 1	0 2 4 1 3 5
@@ -702,30 +714,30 @@ casters	each way a part changes: shines no more, frame 1	touched 0 1 2 3 4 5
 clocks	each way a part changes: shines no more, frame 1	set casters records else 6
 answers	each way a part changes: shines no more, frame 2	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: shines no more, frame 2	6 staged, 0 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: shines no more, frame 2	_recMovedAt:a4e9d8 _mvMovedAt:a4e9d8
+records	each way a part changes: shines no more, frame 2	_recMovedAt:ee0a85 _mvMovedAt:ee0a85
 batch rows	each way a part changes: shines no more, frame 2	1:4be0ce
 answers	each way a part changes: its own value, frame 1	wrote 6: seated 0 released 0 rewritten 6, static parts 6
 staged	each way a part changes: its own value, frame 1	6 staged, 0 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: its own value, frame 1	_dData:6aa217 _recMovedAt:1dcd28 _mvMovedAt:1dcd28 cast key:dbf379
+records	each way a part changes: its own value, frame 1	_dData:6aa217 _recMovedAt:a3361a _mvMovedAt:a3361a cast key:dbf379
 sent	each way a part changes: its own value, frame 1	0 1 2 3 4 5
 order	each way a part changes: its own value, frame 1	0 1 2 3 4 5
 answers	each way a part changes: its own value, frame 2	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: its own value, frame 2	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: its own value, frame 2	_recMovedAt:529838 _mvMovedAt:529838
+records	each way a part changes: its own value, frame 2	_recMovedAt:0e8c8d _mvMovedAt:0e8c8d
 answers	each way a part changes: its own value, frame 3	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: its own value, frame 3	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: its own value, frame 3	_recMovedAt:289d74 _mvMovedAt:289d74
+records	each way a part changes: its own value, frame 3	_recMovedAt:9369e6 _mvMovedAt:9369e6
 answers	each way a part changes: its own value no more, frame 1	wrote 6: seated 0 released 0 rewritten 6, static parts 6
 staged	each way a part changes: its own value no more, frame 1	6 staged, 0 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: its own value no more, frame 1	_dData:8e6ff7 _recMovedAt:4c6ece _mvMovedAt:4c6ece
+records	each way a part changes: its own value no more, frame 1	_dData:8e6ff7 _recMovedAt:f3bb9b _mvMovedAt:f3bb9b
 sent	each way a part changes: its own value no more, frame 1	0 1 2 3 4 5
 order	each way a part changes: its own value no more, frame 1	0 1 2 3 4 5
 answers	each way a part changes: its own value no more, frame 2	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: its own value no more, frame 2	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: its own value no more, frame 2	_recMovedAt:1c22bf _mvMovedAt:1c22bf
+records	each way a part changes: its own value no more, frame 2	_recMovedAt:583630 _mvMovedAt:583630
 answers	each way a part changes: another recipe, frame 1	wrote 3: seated 0 released 0 rewritten 3, static parts 2
 staged	each way a part changes: another recipe, frame 1	6 staged, 3 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: another recipe, frame 1	_dTexH:a595ee _recTid:d25d31 _oCls:fe490b _oWash:4b0396 _recMovedAt:7e6e70 _mvMovedAt:7e6e70 cast key:0819fd
+records	each way a part changes: another recipe, frame 1	_dTexH:a595ee _recTid:d25d31 _oCls:fe490b _oWash:4b0396 _recMovedAt:56a6aa _mvMovedAt:56a6aa cast key:0819fd
 batch rows	each way a part changes: another recipe, frame 1	0:90f881 2:706aca 4:2ccc9e
 sent	each way a part changes: another recipe, frame 1	0 2 4, names too
 order	each way a part changes: another recipe, frame 1	0 2 4 2 4 0
@@ -733,13 +745,13 @@ casters	each way a part changes: another recipe, frame 1	touched -, shadows bake
 clocks	each way a part changes: another recipe, frame 1	set casters caster list
 answers	each way a part changes: another recipe, frame 2	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: another recipe, frame 2	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: another recipe, frame 2	_recMovedAt:505af2 _mvMovedAt:505af2
+records	each way a part changes: another recipe, frame 2	_recMovedAt:6ca51b _mvMovedAt:6ca51b
 answers	each way a part changes: another recipe, frame 3	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: another recipe, frame 3	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: another recipe, frame 3	_recMovedAt:bab270 _mvMovedAt:bab270
+records	each way a part changes: another recipe, frame 3	_recMovedAt:d91f54 _mvMovedAt:d91f54
 answers	each way a part changes: another recipe no more, frame 1	wrote 3: seated 0 released 0 rewritten 3, static parts 2
 staged	each way a part changes: another recipe no more, frame 1	6 staged, 3 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: another recipe no more, frame 1	_dTexH:e6d367 _recTid:a4128c _oCls:c37894 _oWash:5781b3 _recMovedAt:83e649 _mvMovedAt:83e649 cast key:dbf379
+records	each way a part changes: another recipe no more, frame 1	_dTexH:e6d367 _recTid:a4128c _oCls:c37894 _oWash:5781b3 _recMovedAt:a85d98 _mvMovedAt:a85d98 cast key:dbf379
 batch rows	each way a part changes: another recipe no more, frame 1	0:defb8b 2:20fba7 4:fe8fa2
 sent	each way a part changes: another recipe no more, frame 1	0 2 4, names too
 order	each way a part changes: another recipe no more, frame 1	0 2 4 0 2 4
@@ -747,25 +759,25 @@ casters	each way a part changes: another recipe no more, frame 1	touched -, shad
 clocks	each way a part changes: another recipe no more, frame 1	set casters caster list
 answers	each way a part changes: another recipe no more, frame 2	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: another recipe no more, frame 2	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: another recipe no more, frame 2	_recMovedAt:55eb89 _mvMovedAt:55eb89
+records	each way a part changes: another recipe no more, frame 2	_recMovedAt:caf904 _mvMovedAt:caf904
 answers	each way a part changes: marked for nothing, frame 1	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: marked for nothing, frame 1	6 staged, 3 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: marked for nothing, frame 1	_recMovedAt:f698c1 _mvMovedAt:f698c1
+records	each way a part changes: marked for nothing, frame 1	_recMovedAt:6b91a0 _mvMovedAt:6b91a0
 answers	each way a part changes: marked for nothing, frame 2	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: marked for nothing, frame 2	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: marked for nothing, frame 2	_recMovedAt:bd8177 _mvMovedAt:bd8177
+records	each way a part changes: marked for nothing, frame 2	_recMovedAt:2cec56 _mvMovedAt:2cec56
 answers	each way a part changes: marked for nothing, frame 3	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: marked for nothing, frame 3	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: marked for nothing, frame 3	_recMovedAt:6a3dd5 _mvMovedAt:6a3dd5
+records	each way a part changes: marked for nothing, frame 3	_recMovedAt:bf705a _mvMovedAt:bf705a
 answers	each way a part changes: marked for nothing no more, frame 1	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: marked for nothing no more, frame 1	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: marked for nothing no more, frame 1	_recMovedAt:3575cf _mvMovedAt:3575cf
+records	each way a part changes: marked for nothing no more, frame 1	_recMovedAt:aed285 _mvMovedAt:aed285
 answers	each way a part changes: marked for nothing no more, frame 2	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: marked for nothing no more, frame 2	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
-records	each way a part changes: marked for nothing no more, frame 2	_recMovedAt:393589 _mvMovedAt:393589
+records	each way a part changes: marked for nothing no more, frame 2	_recMovedAt:efda71 _mvMovedAt:efda71
 answers	each way a part changes: everything gone	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: everything gone	0 staged, 0 of them settled, 0 unchanged, 0 dissolve
-records	each way a part changes: everything gone	_dBox:ca3695 _castOk:f3fab1 _recMovedAt:96ba5b _mvMovedAt:96ba5b
+records	each way a part changes: everything gone	_dBox:ca3695 _castOk:f3fab1 _recMovedAt:7982b5 _mvMovedAt:7982b5
 casters	each way a part changes: everything gone	touched -, shadows baked again
 clocks	each way a part changes: everything gone	set static keys
 answers	two ways at once: three to change, frame 1	wrote 6: seated 6 released 0 rewritten 0, static parts 6
@@ -789,34 +801,34 @@ records	two ways at once: three to change, frame 3	_recMovedAt:fa5429 _mvMovedAt
 answers	two ways at once: three to change, frame 4	wrote 0: seated 0 released 0 rewritten 0
 staged	two ways at once: three to change, frame 4	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
 records	two ways at once: three to change, frame 4	_recMovedAt:da793e _mvMovedAt:da793e
-digest	two ways at once: a hair's breadth and each other	7f7e4be8
-digest	two ways at once: a step and each other	8b834512
-digest	two ways at once: a stride and each other	26c793de
-digest	two ways at once: far away and each other	80ccaa8c
-digest	two ways at once: turned and grown and each other	d2f43c60
+digest	two ways at once: a hair's breadth and each other	327806b4
+digest	two ways at once: a step and each other	cbbf2e00
+digest	two ways at once: a stride and each other	cf96921e
+digest	two ways at once: far away and each other	a44a0560
+digest	two ways at once: turned and grown and each other	4d0eaeed
 digest	two ways at once: nowhere and each other	181e287d
-digest	two ways at once: half there and each other	5ca037a5
-digest	two ways at once: faded and each other	752b36d2
-digest	two ways at once: not explored and each other	7f884ab7
-digest	two ways at once: glows and each other	2c2654b4
-digest	two ways at once: dissolves and each other	d367c9fa
+digest	two ways at once: half there and each other	d87abb85
+digest	two ways at once: faded and each other	99dd5b57
+digest	two ways at once: not explored and each other	89239831
+digest	two ways at once: glows and each other	09d5b46f
+digest	two ways at once: dissolves and each other	8f9d840d
 digest	two ways at once: dissolves unsaid and each other	064dd4a1
-digest	two ways at once: tinted and each other	b06574c0
-digest	two ways at once: see-through and each other	788e389e
-digest	two ways at once: lit up and each other	c7c33e6c
-digest	two ways at once: highlighted and each other	d15bb2fc
+digest	two ways at once: tinted and each other	d1c7522b
+digest	two ways at once: see-through and each other	2d31b6ac
+digest	two ways at once: lit up and each other	5a87a167
+digest	two ways at once: highlighted and each other	ea0738ce
 digest	two ways at once: heard only and each other	932c330c
 digest	two ways at once: hidden and each other	d6454408
-digest	two ways at once: off and each other	855d4593
-digest	two ways at once: merged and each other	0c55299a
-digest	two ways at once: of another tree and each other	d8544043
+digest	two ways at once: off and each other	4ae7749f
+digest	two ways at once: merged and each other	f0723005
+digest	two ways at once: of another tree and each other	050c3be7
 digest	two ways at once: wet and each other	f0bc02f9
-digest	two ways at once: bobs and each other	430cdc61
-digest	two ways at once: rocks and each other	d14a72e2
-digest	two ways at once: worn on another and each other	91006f2d
-digest	two ways at once: shines and each other	139a31c0
-digest	two ways at once: its own value and each other	52c65aca
-digest	two ways at once: another recipe and each other	67273544
+digest	two ways at once: bobs and each other	0b654dde
+digest	two ways at once: rocks and each other	23f529d6
+digest	two ways at once: worn on another and each other	04557b1f
+digest	two ways at once: shines and each other	bc242525
+digest	two ways at once: its own value and each other	f339770a
+digest	two ways at once: another recipe and each other	e1574588
 digest	two ways at once: marked for nothing and each other	919acb71
 answers	two ways at once: everything gone	wrote 0: seated 0 released 0 rewritten 0
 staged	two ways at once: everything gone	0 staged, 0 of them settled, 0 unchanged, 0 dissolve
