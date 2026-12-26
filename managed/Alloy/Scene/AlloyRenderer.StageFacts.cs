@@ -76,6 +76,12 @@ public sealed unsafe partial class AlloyRenderer
             static int[] Slots(int[] of, int n) => [.. of[..n].Distinct().Order()];
         }
 
+        /// <summary>The workers' next pass finds the list of who waits for a picture full.</summary>
+        internal static void NoRoomToWait() => _stageDep.Count = StageDepState.Cap;
+
+        /// <summary>The handle a seat's record samples its map number <paramref name="map"/> by, 0 for none.</summary>
+        internal static uint HandleOf(int slot, int map) => _dTexH[slot][map];
+
         /// <summary>A knob for as long as the scene runs.</summary>
         internal void Turn<T>(Knob<T> knob, T to)
         {

@@ -96,6 +96,8 @@ public sealed unsafe partial class AlloyRenderer
     private static bool DbStageHandles(int i, int part, int recipe, int tid, bool main, ref int slots, ref bool settled, out bool moved, bool registerDeps = true)
     {
         ref TexHandles hh = ref _dTexH[i];
+        // a worker that gives the part up leaves the row as it was: the main thread, which does it again, then sees what moved
+        TexHandles had = hh;
         moved = false;
         byte regMask = _stageDep.RegMask[i];
         for (int s = 0; s < TexHandles.MaterialSlots; s++)
@@ -125,6 +127,7 @@ public sealed unsafe partial class AlloyRenderer
                         else
                         {
                             _stageDep.RegMask[i] = regMask;
+                            hh = had;
                             return false;
                         }
                     }
@@ -135,7 +138,7 @@ public sealed unsafe partial class AlloyRenderer
                 h = Handle(tid, main);
                 if (h == 0 && !main && Renderer.OnVulkan && tid != 0 && (!OwnedTextures.Armed || OwnedTextures.IsOwned(tid)))
                     h = VkTextures.HandleOf((uint)tid);
-                if (h == 0 && !main) { _stageDep.RegMask[i] = regMask; return false; }
+                if (h == 0 && !main) { _stageDep.RegMask[i] = regMask; hh = had; return false; }
                 if (h == 0) settled = false;
             }
             // stock's texture{N}Bound is enabled AND bound: a map with no handle (failed, loading) is unbound, not a 0 texel

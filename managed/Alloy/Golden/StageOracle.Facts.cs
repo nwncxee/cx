@@ -28,6 +28,8 @@ internal static partial class RecipeOracle
                 s.Stages("a name of the dead", s.DeadRenamed);
                 s.Stages("who rides", s.Riders);
             });
+            var shared = new Script { _check = check, _log = log, _by = AlloyRenderer.StagedBy.Chunks };
+            RunSeats(() => shared.Stages("no room to wait", shared.NoRoomToWait));
         }
 
         /// <summary>The facts that say what a part is, not what became of its record.</summary>
@@ -189,6 +191,25 @@ internal static partial class RecipeOracle
         }
 
         /// <summary>A part whose object is gone draws nothing, but the name its record was given is sent like any other's.</summary>
+        /// <summary>A worker gives a part one picture and finds no room to note that it waits for the next: the main thread, which does
+        /// the part again, still sends what changed. Oracle: <c>Step</c> holds what was sent beside what is there.</summary>
+        private void NoRoomToWait()
+        {
+            foreach (string t in (string[])["orc_a", "orc_b", "orc_n"]) Picture(t);
+            _on.Tex.Files["orc_n"].Busy = 3;
+            MeshDef two = Quad("orc_a"); two.RenderHintId = 2; two.Textures = ["orc_a", "orc_n", "", ""];
+            DbId x = Thing(Model("orc_mapped", two), new Vector3(10, 10, 0));
+            Thing(Model("orc_there", Quad("orc_b")), new Vector3(20, 10, 0));
+            Folds("a part with a picture, and one it waits for", 2);
+            uint name = AlloyRenderer.DiffuseForCheck(SlotOf(PartOf(x)));
+            ObjectTex.Replace(x, "orc_a", "orc_b");
+            AlloyRenderer.StageForCheck.NoRoomToWait();
+            Fold("the one is another");
+            _check.Expect(AlloyRenderer.DiffuseForCheck(SlotOf(PartOf(x))) != name, "the part draws the picture that is there");
+            Waits("the other comes", 12);
+            _check.Expect(AlloyRenderer.StageForCheck.HandleOf(SlotOf(PartOf(x)), 1) != 0, "and the other when it comes");
+        }
+
         private void DeadRenamed()
         {
             Picture("orc_o"); Picture("orc_other");
