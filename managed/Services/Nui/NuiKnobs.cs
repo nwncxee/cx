@@ -68,7 +68,7 @@ internal static class NuiKnobs
         Explain = G.Toggle("explain", "Explain layout errors", true, Tier.Advanced,
             help: "When a server window has conflicting layout rules, lists the exact elements involved instead of a generic error.").AllowServer();
         HitDebug = G.Toggle("hitdebug", "Log hovered UI element", false, Tier.Advanced,
-            help: "Logs the element ID, list row, and bounds to cx.log whenever your pointer moves over a server window. Helpful for UI builders.");
+            help: "Logs the element ID, list row, and bounds to cx.log whenever your pointer moves over a server window, and each event sent to the server. Helpful for UI builders.");
 
         Cull = G.Toggle("cull", "Skip widgets scrolled out of view", true, Tier.ChatOnly,
             help: "Rows of a NUI list that are outside its visible area are not processed each frame, so long lists stay smooth. Nothing on screen changes.").AllowServer();

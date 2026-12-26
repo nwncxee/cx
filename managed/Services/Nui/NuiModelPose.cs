@@ -1,7 +1,10 @@
 using System;
 using System.Globalization;
+using CX.Alloy.Db;
+using CX.Alloy.Mdl;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Anim;
 
 namespace CX.Services.Nui;
 
@@ -41,6 +44,29 @@ internal static unsafe class NuiModelPose
         Span<byte> b = stackalloc byte[MaxName + 1];
         NuiModelTarget.AsciiZ(name, b);
         fixed (byte* p = b) return new Gob(model).PlayAnimation((IntPtr)p, Math.Clamp(speed, MinSpeed, MaxSpeed), loop ? LoopFlag : 0, 0f) != 0;
+    }
+
+    /// <summary>The standing animation of a body built from parts, and of any other creature.</summary>
+    private static readonly string[] Standing = ["pause1", "cpause1"];
+
+    /// <summary>Loop from the start at full weight, not with the time and weight a run of the same animation already has.</summary>
+    private const int Fresh = RunFlags.Loop | RunFlags.NoFadeIn | RunFlags.NoReuse;
+
+    /// <summary>Hold <paramref name="model"/> at the start of its standing animation. The engine eases a new creature into its idle from the taller
+    /// rest pose, and is not done when a picture is taken: a head would be up to a hand's breadth higher in one picture than the next.
+    /// False = the model has no standing animation.</summary>
+    internal static bool Stand(IntPtr model)
+    {
+        DbId o = PoseRig.Obj(model);
+        if (!SceneDb.Objects.Valid(o) || SceneDb.ObjModel[o.Index] is not { } def) return false;
+        foreach (string name in Standing)
+        {
+            // a name the model does not know resolves to its default animation, which is no stand
+            AnimDef? stand = ModelCache.Resolve(def, name).Anim;
+            if (stand != null && string.Equals(stand.Name, name, StringComparison.OrdinalIgnoreCase))
+                return DbAnim.PlayAnimation(o, name, MinSpeed, Fresh, 0f) != 0;
+        }
+        return false;
     }
 
     /// <summary>Oracle: hand-written <c>anim</c> values and what each asks for.</summary>

@@ -376,10 +376,12 @@ public static class ServerPolicy
     /// <summary>Hand an action to the server (<see cref="EventMinor"/>). False when no wire is up or an argument contains a delimiter.</summary>
     public static bool Emit(string action, params string[] args)
     {
-        if (Send == null || HasUnsafeEventChar(action)) return false;
+        if (HasUnsafeEventChar(action)) return false;
         foreach (string a in args) if (HasUnsafeEventChar(a)) return false;
         var sb = new StringBuilder(action);
         foreach (string a in args) sb.Append(';').Append(a);
+        if (Services.Nui.NuiKnobs.HitDebug.V) Log?.Info($"ServerPolicy: event {sb}");
+        if (Send == null) return false;
         Send(EventMinor, sb.ToString());
         return true;
     }

@@ -67,12 +67,12 @@ pub fn wants_code(code: i32) -> bool {
 /// Is an input event the press of an armed chord? What handles input ahead of `ui_input` passes it on, so a key of CX's
 /// own does not keep a hotkey the player approved from the server.
 pub fn claims(ev: SdlRawEvent) -> bool {
-    let press = match unsafe { ev.ev_type() } {
-        SDL_KEYDOWN => unsafe { ev.sym() },
-        SDL_MOUSEBUTTONDOWN => -i32::from(unsafe { ev.button() }),
+    let (press, mods) = match unsafe { ev.ev_type() } {
+        SDL_KEYDOWN => unsafe { (ev.sym(), i32::from(ev.key_mod())) },
+        SDL_MOUSEBUTTONDOWN => (-i32::from(unsafe { ev.button() }), sdl::raw_mods()),
         _ => return false,
     };
-    wants_code(code_of(press, sdl::raw_mods()))
+    wants_code(code_of(press, mods))
 }
 
 fn format_i32_ascii(v: i32, buf: &mut [u8; 16]) -> &[u8] {

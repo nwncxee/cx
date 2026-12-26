@@ -1054,7 +1054,7 @@ model.hair1.parts=head=1
   paging back is instant and two tiles with the same settings and size are drawn once. The pictures go when the player leaves the server.
 - An image under another key that opens where a still closed within the last half second shows that one's picture until its own is there. A window that is
   rebuilt with new keys does not blink.
-- The idle is a natural standing pose. A named `anim` is shown about half a second in (at `animspeed` 1), or later if the model's files were slow to load. `anim=0` is the rest pose.
+- The idle is the start of the standing animation, the same in every still, so the heads of a page stand level. A named `anim` is shown about half a second in (at `animspeed` 1), or later if the model's files were slow to load. `anim=0` is the rest pose.
 - `drag`, `dragrange`, `zoom`, `zoomstep`, `vfx` and `vfxmute` do nothing on a still.
 - A picture that could not be finished in 1.5 seconds, because a texture had not loaded, and one with a `wear` id the client does not know yet, is shown as it is and drawn again up to three times.
   When nothing at all could be drawn in four tries, the still shows its stand-in.

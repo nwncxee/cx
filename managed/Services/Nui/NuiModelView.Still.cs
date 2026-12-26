@@ -348,9 +348,17 @@ internal static unsafe partial class NuiModelView
         v.PoseSpeed = Math.Min(NuiModelPose.MaxSpeed, v.PoseSpeed * PoseRush);
         IntPtr who = Resolve(v.Tgt);
         PlanStill(v, now);
-        if ((!v.Tgt.FollowsCreature || who != IntPtr.Zero) && Raise(v, who, v.Pose == PoseMode.Idle, d.Tex)) return;
+        if ((!v.Tgt.FollowsCreature || who != IntPtr.Zero) && RaiseStill(v, who, d.Tex)) return;
         s.Log?.Info($"NuiModelView: still '{st.Key}' -- no doll could be built for the target");
         FailStill(d);
+    }
+
+    /// <summary>Build a still's doll. One that idles is held in the standing animation, and has the engine's idle only when it has no such
+    /// animation.</summary>
+    private static bool RaiseStill(ViewData v, IntPtr who, uint tex)
+    {
+        if (!Raise(v, who, false, tex)) return false;
+        return v.Pose != PoseMode.Idle || v.Slot.Doll.Creature == IntPtr.Zero || NuiModelPose.Stand(v.Slot.Doll.Model) || Raise(v, who, true, tex);
     }
 
     private static void PlanStill(ViewData v, long now)
@@ -373,6 +381,7 @@ internal static unsafe partial class NuiModelView
             if (NuiModelGear.TakeDirty(slot.Gear) && Redress(v, who))
             {
                 RePose(v);
+                if (v.Pose == PoseMode.Idle && !v.BuiltIdle) NuiModelPose.Stand(slot.Doll.Model);
                 v.HasBox = false;
                 NuiModelGear.Settled(slot.Gear);
                 slot.WholeLayers = 0;

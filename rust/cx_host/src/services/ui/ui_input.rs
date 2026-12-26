@@ -14,7 +14,7 @@ use cx_core::ui::arbiter::{
     KeysDownSet, NO_CURSOR, cursor_for, effective_app_focused, keys_down_new, should_turn_off_modal,
     window_focus_transition,
 };
-use cx_core::ui::modifiers::{KeyModsState, key_mods_new};
+use cx_core::ui::modifiers::{KeyModsState, current_mods, key_mods_new};
 
 use crate::engine::engine_gen::fns::{
     HandleWMKeyDownFn, OnGainFocusFn, OnLostFocusFn, SetMouseCursorFn,
@@ -275,6 +275,12 @@ pub fn mod_bar_stale() -> bool {
     mods_state().lock().bar_stale
 }
 
+/// The modifiers the key event being handled was pressed with: by the time a slow frame handles it, a quick tap has let
+/// them go and SDL's live state no longer has them.
+fn key_event_mods() -> i32 {
+    current_mods(mods_state().lock().mods, sdl::raw_mods())
+}
+
 pub fn mod_on_key(mods: u16, dropped: bool) {
     let engine = sdl::exo_input_internal();
     if engine.is_null() {
@@ -338,7 +344,7 @@ pub fn mod_describe_held(out_shift: &mut i32, out_ctrl: &mut i32) -> bool {
 // ---- Native Hook Trampolines ----
 
 unsafe extern "C" fn on_key_down(key: u32, flags: u32) -> i32 {
-    let mods = sdl::raw_mods();
+    let mods = key_event_mods();
     let focused = app_focused();
     let nui_edit = sdl::nui_edit_focused();
     let kb_mode = sdl::keyboard_mode_active();
@@ -409,7 +415,7 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
                 window_keys::note_key(unsafe { raw.repeat() } != 0);
                 if app_focused()
                     && let Some(cb) = unsafe { crate::services::read_trampoline::<PumpKeyDownCb>(&CB_PUMP_KEY_DOWN) }
-                    && unsafe { cb(raw.sym_u(), sdl::raw_mods()) } != 0
+                    && unsafe { cb(raw.sym_u(), i32::from(raw.key_mod())) } != 0
                 {
                     return 0;
                 }
