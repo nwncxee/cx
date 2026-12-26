@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, AtomicU64, Ordering};
 
-use cx_core::nui::card_fetch::CardFetch;
+use cx_core::nui::card_fetch::CardFetchState;
 use cx_core::nui::tails::{
     HeldPickStore, ITEM_REF_LEN, matches_resref_16,
 };
@@ -418,12 +418,12 @@ pub fn held_picks_find(window: &str, id: &str, out: &mut [u8]) -> i32 {
 // 5. Fetched cards (`managed/Services/Cards/CardRegistry.cs`)
 // ---------------------------------------------------------------------------
 
-static CARD_FETCH: LazyGlobal<SpinMutex<CardFetch>> = LazyGlobal::new();
+static CARD_FETCH: LazyGlobal<SpinMutex<CardFetchState>> = LazyGlobal::new();
 
 /// The elements asked for and the pool their cards are held in.
 #[inline]
-pub fn card_fetch() -> &'static SpinMutex<CardFetch> {
-    CARD_FETCH.get_or_init(|| SpinMutex::new(CardFetch::new()))
+pub fn card_fetch() -> &'static SpinMutex<CardFetchState> {
+    CARD_FETCH.get_or_init(|| SpinMutex::new(CardFetchState::new()))
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! Cards the server sends only when a player looks (`{"fetch":1, ...}` stand-ins, `managed/Services/Cards`).
 //!
-//! Two bounded tables. [`CardFetch::ask`] remembers which elements were asked for, so each is asked once. A card line that
+//! Two bounded tables. [`CardFetchState::ask`] remembers which elements were asked for, so each is asked once. A card line that
 //! answers one of them is held in a pool of its own of [`MAX_FETCHED`] slots, apart from the keys the server declared:
 //! a full pool drops the card unused the longest, and forgets that its element was asked, so the next hover asks again.
 //! The owner files each card under the slot this hands out.
@@ -80,13 +80,13 @@ struct Fetched {
 
 /// The asked elements and the pool of cards that answered them.
 #[derive(Clone, Debug, Default)]
-pub struct CardFetch {
+pub struct CardFetchState {
     asks: Vec<Ask>,
     slots: Vec<Option<Fetched>>,
     clock: u64,
 }
 
-impl CardFetch {
+impl CardFetchState {
     pub const fn new() -> Self {
         Self { asks: Vec::new(), slots: Vec::new(), clock: 0 }
     }
@@ -215,7 +215,7 @@ mod tests {
 
     #[test]
     fn an_element_is_asked_for_once_per_window_and_row() {
-        let mut c = CardFetch::new();
+        let mut c = CardFetchState::new();
         assert!(c.ask(b"inv", b"cell_1", -1, b""));
         assert!(!c.ask(b"INV", b"Cell_1", -1, b""));
         assert!(c.ask(b"shop", b"cell_1", -1, b""), "another window's element of the same id");
@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn only_an_asked_elements_own_key_is_an_answer() {
-        let mut c = CardFetch::new();
+        let mut c = CardFetchState::new();
         c.ask(b"inv", b"cell", 3, b"@item:1f");
         for key in ["cell", "CELL#3", "inv!cell", "inv!cell#3", "@item:1f"] {
             assert!(c.answers(key.as_bytes()), "{key}");
@@ -238,7 +238,7 @@ mod tests {
 
     #[test]
     fn a_full_pool_drops_the_card_unused_the_longest_and_asks_for_it_again() {
-        let mut c = CardFetch::new();
+        let mut c = CardFetchState::new();
         for i in 0..MAX_FETCHED {
             let id = format!("c{i}");
             assert!(c.ask(b"w", id.as_bytes(), -1, b""));
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn evicting_for_a_card_never_takes_that_card() {
-        let mut c = CardFetch::new();
+        let mut c = CardFetchState::new();
         c.ask(b"w", b"a", -1, b"");
         c.put(b"a");
         assert_eq!(c.evict(b"A"), None);
@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_refused_answer_is_not_asked_for_again() {
-        let mut c = CardFetch::new();
+        let mut c = CardFetchState::new();
         c.ask(b"w", b"a", -1, b"");
         c.put(b"a");
         assert_eq!(c.drop_key(b"a"), Some(0));
@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn releasing_a_key_forgets_the_elements_it_names() {
-        let mut c = CardFetch::new();
+        let mut c = CardFetchState::new();
         for id in [&b"cell_1"[..], b"cell_2", b"slot"] {
             c.ask(b"inv", id, -1, b"");
             c.put(id);

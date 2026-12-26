@@ -49,14 +49,25 @@ const FIELD_NONE: u8 = 0;
 const FIELD_SINGLE: u8 = 1;
 const FIELD_MULTI: u8 = 2;
 
-static HAS_KEYS: AtomicBool = AtomicBool::new(false);
-/// Is the key press being handled one the keyboard repeats?
-static REPEAT: AtomicBool = AtomicBool::new(false);
-/// The key taken last, until another press: its repeats go no further either.
-static HELD: AtomicU32 = AtomicU32::new(0);
-/// The field typed in: of the frame being built, and of the last whole one.
-static FIELD_NOW: AtomicU8 = AtomicU8::new(FIELD_NONE);
-static FIELD: AtomicU8 = AtomicU8::new(FIELD_NONE);
+/// What the input and render hooks read without the lock.
+struct InputState {
+    has_keys: AtomicBool,
+    /// Is the key press being handled one the keyboard repeats?
+    repeat: AtomicBool,
+    /// The key taken last, until another press: its repeats go no further either.
+    held: AtomicU32,
+    /// The field typed in: of the frame being built, and of the last whole one.
+    field_now: AtomicU8,
+    field: AtomicU8,
+}
+
+static INPUT: InputState = InputState {
+    has_keys: AtomicBool::new(false),
+    repeat: AtomicBool::new(false),
+    held: AtomicU32::new(0),
+    field_now: AtomicU8::new(FIELD_NONE),
+    field: AtomicU8::new(FIELD_NONE),
+};
 
 struct Key {
     window: Vec<u8>,
@@ -91,7 +102,7 @@ impl Armed {
     }
 }
 
-struct State {
+struct WindowKeysState {
     epoch: i32,
     keys: Vec<Key>,
     waiting: Vec<Press>,
@@ -101,11 +112,11 @@ struct State {
     armed: Option<Armed>,
 }
 
-static STATE: LazyGlobal<SpinMutex<State>> = LazyGlobal::new();
+static STATE: LazyGlobal<SpinMutex<WindowKeysState>> = LazyGlobal::new();
 
-fn state() -> &'static SpinMutex<State> {
+fn state() -> &'static SpinMutex<WindowKeysState> {
     STATE.get_or_init(|| {
-        SpinMutex::new(State {
+        SpinMutex::new(WindowKeysState {
             epoch: -1,
             keys: Vec::new(),
             waiting: Vec::new(),
@@ -117,7 +128,7 @@ fn state() -> &'static SpinMutex<State> {
     })
 }
 
-impl State {
+impl WindowKeysState {
     /// Reads the window keys anew; what a kept key's window last showed stays with it.
     fn reload(&mut self) {
         let old = core::mem::take(&mut self.keys);
@@ -152,7 +163,7 @@ impl State {
         if self.keys.is_empty() {
             self.waiting.clear();
         }
-        HAS_KEYS.store(!self.keys.is_empty(), Ordering::Release);
+        INPUT.has_keys.store(!self.keys.is_empty(), Ordering::Release);
     }
 
     /// The captures changed: a wait whose element is not declared any more ends unanswered.
@@ -174,7 +185,7 @@ impl State {
 /// # Safety
 /// `window` is zero or the live `JsonWindow` whose `Render` is running.
 pub unsafe fn window_render(window: isize) {
-    if window == 0 || !HAS_KEYS.load(Ordering::Acquire) {
+    if window == 0 || !INPUT.has_keys.load(Ordering::Acquire) {
         return;
     }
     let name = unsafe { WindowId::read(window) };
@@ -182,7 +193,7 @@ pub unsafe fn window_render(window: isize) {
     let mut due: Vec<Vec<u8>> = Vec::new();
     {
         let mut st = state().lock();
-        let State { keys, waiting, .. } = &mut *st;
+        let WindowKeysState { keys, waiting, .. } = &mut *st;
         if id.is_empty() || !keys.iter().any(|k| k.window.eq_ignore_ascii_case(id)) {
             return;
         }
@@ -230,7 +241,7 @@ pub unsafe fn window_render(window: isize) {
 /// # Safety
 /// `ctx` is zero or the live `nk_context`.
 pub unsafe fn publish(ctx: isize) {
-    FIELD.store(FIELD_NOW.swap(FIELD_NONE, Ordering::AcqRel), Ordering::Release);
+    INPUT.field.store(INPUT.field_now.swap(FIELD_NONE, Ordering::AcqRel), Ordering::Release);
     let epoch = policy::epoch();
     let mut st = state().lock();
     let st = &mut *st;
@@ -279,34 +290,34 @@ pub unsafe fn publish(ctx: isize) {
 pub fn note_edit(flags: u32, result: u32) {
     if result & EDIT_ACTIVE != 0 {
         let field = if flags & EDIT_MULTILINE != 0 { FIELD_MULTI } else { FIELD_SINGLE };
-        FIELD_NOW.store(field, Ordering::Release);
+        INPUT.field_now.store(field, Ordering::Release);
     }
 }
 
 /// A key press is about to be handled; `repeat` when the keyboard repeats a held key.
 #[inline]
 pub fn note_key(repeat: bool) {
-    REPEAT.store(repeat, Ordering::Release);
+    INPUT.repeat.store(repeat, Ordering::Release);
     if !repeat {
-        HELD.store(0, Ordering::Release);
+        INPUT.held.store(0, Ordering::Release);
     }
 }
 
 /// Offers a key press to the topmost window that declares its chord. `in_field` while a NUI text field has the focus.
 /// True when the key is the window's and goes no further.
 pub fn press(sym: u32, mods: i32, in_field: bool) -> bool {
-    if !HAS_KEYS.load(Ordering::Acquire) || !K_ENABLED.bool_or(true) {
+    if !INPUT.has_keys.load(Ordering::Acquire) || !K_ENABLED.bool_or(true) {
         return false;
     }
     let Some(chord) = Chord::from_sdl(sym, mods) else {
         return false;
     };
-    if in_field && !(chord.in_field() && FIELD.load(Ordering::Acquire) == FIELD_SINGLE) {
+    if in_field && !(chord.in_field() && INPUT.field.load(Ordering::Acquire) == FIELD_SINGLE) {
         return false;
     }
     let now = monotonic_ms();
     let mut st = state().lock();
-    let State { keys, waiting, drawn_at, .. } = &mut *st;
+    let WindowKeysState { keys, waiting, drawn_at, .. } = &mut *st;
     if now.saturating_sub(*drawn_at) > HIDDEN_MS {
         return false;
     }
@@ -316,8 +327,8 @@ pub fn press(sym: u32, mods: i32, in_field: bool) -> bool {
     if !top.live {
         return false;
     }
-    if !REPEAT.load(Ordering::Acquire) {
-        HELD.store(sym, Ordering::Release);
+    if !INPUT.repeat.load(Ordering::Acquire) {
+        INPUT.held.store(sym, Ordering::Release);
         if waiting.len() < MAX_WAITING {
             waiting.push(Press { window: top.window.clone(), element: top.element.clone(), at: now, ready: false });
         }
@@ -411,8 +422,8 @@ pub enum Taken {
 /// Offers a key press to the element waiting for one, if any. Plain escape answers without a chord. A key no chord names
 /// is swallowed and never reported, and the wait goes on.
 pub fn capture_key(sym: u32, mods: i32) -> Taken {
-    let repeat = REPEAT.load(Ordering::Acquire);
-    if repeat && sym != 0 && HELD.load(Ordering::Acquire) == sym {
+    let repeat = INPUT.repeat.load(Ordering::Acquire);
+    if repeat && sym != 0 && INPUT.held.load(Ordering::Acquire) == sym {
         return Taken::Swallowed;
     }
     let mut st = state().lock();
@@ -422,7 +433,7 @@ pub fn capture_key(sym: u32, mods: i32) -> Taken {
     if repeat {
         return Taken::Swallowed;
     }
-    HELD.store(sym, Ordering::Release);
+    INPUT.held.store(sym, Ordering::Release);
     let Some(chord) = Chord::from_sdl(sym, mods) else {
         return Taken::Swallowed;
     };
