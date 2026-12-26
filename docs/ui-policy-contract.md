@@ -461,12 +461,14 @@ Every `<id>` below is one of these, and the first that names the element wins:
 4. `<prefix>*`, the longest prefix first
 
 Letter case does not matter. The lines are session state like every other: an empty value releases a key, `timer.<prefix>*=`
-releases the keys that start so, and a new login releases all. A line may come before its window opens. Times count on the
+releases that key and every key that starts so (`timer.slot_*=` also `timer.slot_3`, but not `timer.inv!slot_3`, which starts
+with its window), and a new login releases all. A line may come before its window opens. Times count on the
 client's clock from the moment the line arrives. A timer, flipbook or press key is at most 128 bytes, and 256 keys of each
 are held; a value the client cannot read is refused and the one before it stays.
 
 An overlay is drawn over the element's rectangle, cut to the part of the window that scrolls it and to what no other window
-covers. Nothing is drawn while the element is not. An open combo list of the same window does not cover an overlay.
+covers, so a text wider than its element is cut at the element's edges. Nothing is drawn while the element is not. An open
+combo list of the same window does not cover an overlay.
 
 ### Timers
 
@@ -749,11 +751,13 @@ card.inv!cell_*={"fetch":1,"blocks":[{"type":"loading","text":"{item.name}"}]}
 
 Each element, and each row of a list, is asked for once, whatever the answer. The answers are held apart from the
 declared keys, at most 256 of them. The one unused the longest makes room for a new one and is asked for again when the player
-returns to it, so answers never use up the declared keys. An answer to a key you declared yourself replaces
-that card and stays a declared key.
+returns to it, so answers never use up the declared keys. While a stand-in is held, a line for a new key it covers is held
+with the answers, even when CX did not ask for it. An answer to a key you declared yourself replaces that card and stays a
+declared key.
 
-When an item changes, send its card again, or release its key (`card.<id>=`): the next look asks for it again. `card.*=`
-and a new login release them all.
+When an item changes, send its card again, or release its key (`card.<id>=`): the next look asks for it again. To start
+over with many, send their stand-in again: CX drops the answers for the elements it covers and asks for each again on the next
+look. `card.*=` and a new login release them all.
 
 `fetch` is `1` or `0`, on a single card object. In an array of cards, or with any other value, the line is refused. An
 element with no `id` cannot be named, so its stand-in shows and nothing is asked. A client with `cx_cap_card` `10` or less
@@ -899,8 +903,8 @@ itself still sends its own events.
 - A key that is not in the list above is swallowed, never reported, and the wait goes on.
 - If the window closes or the line is released, the wait ends and nothing is sent.
 
-`<id>` takes the four forms of [Element overlays](#element-overlays), and `capture.<id>=0` takes an element out of a prefix. At most
-256 lines are held. Without a click on such an element CX reports no key at all.
+`<id>` takes the four forms of [Element overlays](#element-overlays) and is released the same way, and `capture.<id>=0` takes an
+element out of a prefix. At most 256 lines are held. Without a click on such an element CX reports no key at all.
 
 ## Model views
 

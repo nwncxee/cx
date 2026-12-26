@@ -22,6 +22,11 @@ internal static partial class NuiOverlay
             check.Expect(Text("cxw!cx-row3") == "5s" && Text("cx-row3") == "", "a prefix key for one window names its elements alone");
             RustHost.NuiOverlaySet(Timer, "cx-sc", "");
             check.Expect(Text("cx-sc") == "", "an empty value releases a timer");
+            RustHost.NuiOverlaySet(Timer, "cxw!cx-row3", "{\"left\":9000,\"format\":\"short\",\"paused\":true}");
+            check.Expect(Text("cxw!cx-row3") == "9s", $"an exact key beats a prefix (got {Text("cxw!cx-row3")})");
+            RustHost.NuiOverlaySet(Timer, "cxw!cx-row*", "");
+            check.Expect(Text("cxw!cx-row3") == "" && Text("cxw!cx-row4") == "", "an empty value on a prefix key releases the keys that start so too");
+            RustHost.NuiOverlaySet(Timer, "cxw!cx-row*", "{\"left\":5000,\"format\":\"short\",\"paused\":true}");
             RustHost.NuiOverlayRelease(Timer, "timer.", "timer.cxw!");
             check.Expect(Text("cxw!cx-row3") == "", "a prefix release covers the keys under it");
 

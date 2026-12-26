@@ -530,12 +530,20 @@ internal static class CardSelfCheck
             p.Update(true, in h);
             check.Expect(p.Set is { Fetch: true } && sent.Count == 2, "releasing the fetched card asks for it again on the next look");
 
+            CardRegistry.Set("cell#2", real);
+            ServerPolicy.Apply("card.cell*=" + standIn);
+            p.Update(true, in h);
+            check.Expect(p.Set is { Fetch: true } && sent.Count == 3 && CardRegistry.Count == CardLimits.MaxKeys, "a stand-in sent again drops what it was answered with and asks again");
+            check.Expect(CardRegistry.Set("cell#9", real) && CardRegistry.Find("cell#9") is { Fetched: true } && CardRegistry.Count == CardLimits.MaxKeys + 1,
+                "a new card for an element a stand-in covers takes no declared key, asked for or not");
+            check.Expect(!CardRegistry.Set("cell_*", real), "a prefix key under a stand-in is a declared one");
+
             ServerPolicy.Apply("card.k1=\ncard.k2=");
             ServerPolicy.Apply("card.inv!bag*=" + standIn + "\ncard.@item:1f=" + real);
             NuiHit bag = Hit("bag", -1, "@item:1f");
             check.Expect(CardPresenter.Lookup(in bag, "inv"u8) is { Fetch: true }, "a declared card under a later key does not replace a stand-in");
             CardRegistry.Ask(in bag, "inv"u8);
-            check.Expect(sent.Count == 3 && sent[2] == "cardfetch;inv;bag;", "the event names the window, and an element that is no row leaves the row empty");
+            check.Expect(sent.Count == 4 && sent[3] == "cardfetch;inv;bag;", "the event names the window, and an element that is no row leaves the row empty");
             CardRegistry.Set("bag", real);
             check.Expect(CardPresenter.Lookup(in bag, "inv"u8) is { Fetched: true, Key: "bag" }, "an answer under the plain id is shown in place of a stand-in scoped to the window");
             ServerPolicy.Apply("card.*=");
@@ -829,6 +837,8 @@ internal static class CardSelfCheck
         check.Expect(CardRegistry.Set("a", LookCard(0, 16)) && CardRegistry.Set("b", LookCard(16, 16)) && CardRegistry.Set("c", LookCard(32, 16)) && CardRegistry.Set("d", LookCard(48, 16)), "64 distinct looks across four cards are held");
         check.Expect(!CardRegistry.Set("e", LookCard(64, 1)) && CardRegistry.Find("e") == null && PolicyRefusals.All() is [{ Kind: RefusalKind.Card, Key: "card.e" }], "a 65th look is refused and listed");
         check.Expect(CardRegistry.Set("e", LookCard(0, 16)) && CardRegistry.Set("a", LookCard(100, 16)) is false && CardRegistry.Find("a") == null, "a card naming looks already held adds none, and one that swaps its own for new ones counts them anew and, refused, keeps no card");
+        check.Expect(CardRegistry.Set("cell*", "{\"fetch\":1,\"blocks\":[]}") && CardRegistry.Set("cell1", LookCard(16, 1)) && !CardRegistry.Set("f", LookCard(64, 1))
+                     && CardRegistry.Find("cell1") is { Fetched: true }, "a line the declared cards leave no room for is refused and costs no fetched card");
         CardRegistry.Reset();
         ServerPolicy.Clear();
         PolicyRefusals.ForgetPrefix("");

@@ -1,9 +1,9 @@
 //! Cards the server sends only when a player looks (`{"fetch":1, ...}` stand-ins, `managed/Services/Cards`).
 //!
 //! Two bounded tables. [`CardFetchState::ask`] remembers which elements were asked for, so each is asked once. A card line that
-//! answers one of them is held in a pool of its own of [`MAX_FETCHED`] slots, apart from the keys the server declared:
-//! a full pool drops the card unused the longest, and forgets that its element was asked, so the next hover asks again.
-//! The owner files each card under the slot this hands out.
+//! answers one of them, or whose key a stand-in [`covers`], is held in a pool of its own of [`MAX_FETCHED`] slots, apart
+//! from the keys the server declared: a full pool drops the card unused the longest, and forgets that its element was
+//! asked, so the next hover asks again. The owner files each card under the slot this hands out.
 
 use alloc::vec::Vec;
 
@@ -71,10 +71,29 @@ fn row_of(digits: &[u8]) -> Option<i32> {
     core::str::from_utf8(digits).ok()?.parse().ok()
 }
 
+/// Is `key` one whose card the stand-in `stand` stands in for? A line without a window id may be meant for any window, so
+/// the stand-in's own window counts only against a line that names one. A prefix key is no element's own card.
+pub fn covers(stand: &[u8], key: &[u8]) -> bool {
+    if key.last() == Some(&b'*') {
+        return false;
+    }
+    let mark = |k: &[u8]| k.iter().position(|&b| b == WINDOW_MARK);
+    let (window, id, stand) = match mark(key) {
+        Some(at) => (&key[..at], &key[at + 1..], stand),
+        None => (&key[..0], key, mark(stand).map_or(stand, |at| &stand[at + 1..])),
+    };
+    let without_row = match id.iter().rposition(|&b| b == b'#') {
+        Some(at) if row_of(&id[at + 1..]).is_some() => &id[..at],
+        _ => id,
+    };
+    rank(stand, window, id) > 0 || rank(stand, window, without_row) > 0
+}
+
 #[derive(Clone, Debug)]
 struct Fetched {
     key: Vec<u8>,
-    ask: Ask,
+    /// The element it answered; `None` for a card sent unasked under a stand-in.
+    ask: Option<Ask>,
     used: u64,
 }
 
@@ -108,13 +127,13 @@ impl CardFetchState {
         self.slot_of(key).is_some() || self.asks.iter().any(|a| a.answered_by(key))
     }
 
-    /// The slot for the card of `key`: the one it has, a free one, or that of the card unused the longest. `None` when
-    /// `key` answers nothing.
+    /// The slot for the card of `key`, which [`Self::answers`] or a stand-in that [`covers`] it sent here: the one it has, a
+    /// free one, or that of the card unused the longest.
     pub fn put(&mut self, key: &[u8]) -> Option<usize> {
         if let Some(i) = self.find(key) {
             return Some(i);
         }
-        let ask = self.asks.iter().find(|a| a.answered_by(key))?.clone();
+        let ask = self.asks.iter().find(|a| a.answered_by(key)).cloned();
         let slot = match self.slots.iter().position(Option::is_none) {
             Some(free) => free,
             None if self.slots.len() < MAX_FETCHED => {
@@ -161,20 +180,29 @@ impl CardFetchState {
         Some(i)
     }
 
-    /// The server released `key`: every element it names is forgotten, and `freed` hears the slot of each card fetched
-    /// for one.
+    /// The server released `key`, or sent a stand-in for it: every element it names is forgotten, and `freed` hears the
+    /// slot of each card held for one.
     pub fn release_key(&mut self, key: &[u8], freed: impl FnMut(usize)) {
-        self.release_where(|a| a.named_by(key), |k| k.eq_ignore_ascii_case(key), freed);
+        self.release_where(
+            |a| a.named_by(key),
+            |f| f.key.eq_ignore_ascii_case(key) || (f.ask.is_none() && covers(key, &f.key)),
+            freed,
+        );
     }
 
     /// A wildcard release (`card.*=`, a login): the same for every element under `prefix`.
     pub fn release_prefix(&mut self, family: &[u8], prefix: &[u8], freed: impl FnMut(usize)) {
-        self.release_where(|a| a.released_by(family, prefix), |k| released(family, k, prefix), freed);
+        self.release_where(|a| a.released_by(family, prefix), |f| released(family, &f.key, prefix), freed);
     }
 
-    fn release_where(&mut self, ask: impl Fn(&Ask) -> bool, key: impl Fn(&[u8]) -> bool, mut freed: impl FnMut(usize)) {
+    fn release_where(
+        &mut self,
+        ask: impl Fn(&Ask) -> bool,
+        card: impl Fn(&Fetched) -> bool,
+        mut freed: impl FnMut(usize),
+    ) {
         for (i, s) in self.slots.iter_mut().enumerate() {
-            if s.as_ref().is_some_and(|f| key(&f.key) || ask(&f.ask)) {
+            if s.as_ref().is_some_and(|f| card(f) || f.ask.as_ref().is_some_and(&ask)) {
                 *s = None;
                 freed(i);
             }
@@ -233,7 +261,43 @@ mod tests {
         for key in ["cell#4", "cell#", "cell#+3", "cell_2", "shop!cell", "cel*", "@item:20", ""] {
             assert!(!c.answers(key.as_bytes()), "{key}");
         }
-        assert_eq!(c.put(b"other"), None);
+    }
+
+    #[test]
+    fn a_stand_in_covers_the_own_keys_of_the_elements_it_names() {
+        for key in ["cell_1", "CELL_1#3", "inv!cell_1", "shop!cell_1#0"] {
+            assert!(covers(b"cell_*", key.as_bytes()), "{key}");
+        }
+        assert!(covers(b"inv!cell_*", b"inv!cell_1") && covers(b"inv!*", b"inv!cell_1#2"));
+        assert!(covers(b"inv!cell_*", b"cell_1"), "a line without a window may be meant for this one");
+        assert!(covers(b"cell", b"cell#2") && covers(b"@item:*", b"@item:1f"));
+        assert!(!covers(b"inv!cell_*", b"shop!cell_1"), "another window");
+        assert!(!covers(b"inv!*", b"cell_1"), "a whole window's stand-in does not take every line without a window");
+        assert!(!covers(b"cell_*", b"cell_1*"), "a prefix key is a declared one");
+        assert!(!covers(b"cell_*", b"bag_1") && !covers(b"cell_1", b"cell_10"));
+    }
+
+    #[test]
+    fn a_card_sent_unasked_under_a_stand_in_goes_with_it() {
+        let mut c = CardFetchState::new();
+        assert_eq!(c.put(b"inv!cell_1"), Some(0));
+        assert_eq!(c.put(b"slot"), Some(1));
+        assert!(c.answers(b"INV!cell_1"), "a second line replaces it in place");
+        assert_eq!(freed(|f| c.release_key(b"inv!cell_*", f)), [0]);
+        assert_eq!(c.find(b"slot"), Some(1));
+        assert_eq!(freed(|f| c.release_prefix(b"card.", b"card.", f)), [1]);
+    }
+
+    #[test]
+    fn a_stand_in_sent_again_asks_again() {
+        let mut c = CardFetchState::new();
+        for id in [&b"cell_1"[..], b"cell_2", b"slot"] {
+            c.ask(b"inv", id, -1, b"");
+        }
+        c.put(b"cell_1");
+        assert_eq!(freed(|f| c.release_key(b"inv!cell_*", f)), [0], "the answer it held goes");
+        assert!(c.ask(b"inv", b"cell_1", -1, b"") && c.ask(b"inv", b"cell_2", -1, b""), "answered or not");
+        assert!(!c.ask(b"inv", b"slot", -1, b""), "an element it does not cover is left alone");
     }
 
     #[test]

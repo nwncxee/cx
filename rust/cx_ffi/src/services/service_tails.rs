@@ -7,7 +7,7 @@
 use alloc::vec::Vec;
 use core::mem::{ManuallyDrop, size_of};
 
-use cx_core::nui::card_fetch::next_timer;
+use cx_core::nui::card_fetch::{covers, next_timer};
 use cx_core::nui::tails::{
     HeldModelState, ITEM_REF_LEN, LookData, VFX_MAX_ROWS, VfxRow, blend_over, decode_plt_layer,
     emit_tga_cropped, fnv1a_32, format_winning_source, is_vfx_all, model_ref_hash_u16, parse_look,
@@ -646,7 +646,20 @@ pub unsafe extern "C" fn cxrs_card_fetch_answers(key_ptr: *const u8, key_len: us
     u8::from(nui_tails::card_fetch().lock().answers(key))
 }
 
-/// The slot to file the card of `key` under, whoever held it before, or `-1` when `key` answers nothing.
+/// `1` when the stand-in `stand` stands in for the card of `key`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_card_fetch_covers(
+    stand_ptr: *const u8,
+    stand_len: usize,
+    key_ptr: *const u8,
+    key_len: usize,
+) -> u8 {
+    let stand = unsafe { bytes_from_raw(stand_ptr, stand_len) };
+    let key = unsafe { bytes_from_raw(key_ptr, key_len) };
+    u8::from(covers(stand, key))
+}
+
+/// The slot to file the card of `key` under, whoever held it before, or `-1` when there is none.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_card_fetch_put(key_ptr: *const u8, key_len: usize) -> i32 {
     let key = unsafe { bytes_from_raw(key_ptr, key_len) };

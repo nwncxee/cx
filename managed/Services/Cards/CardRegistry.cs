@@ -20,7 +20,7 @@ internal sealed class CardSet
     public readonly string Raw;
     /// <summary>A stand-in (<c>"fetch":1</c>): the server is asked for the element's own card once the pointer rests on it.</summary>
     public readonly bool Fetch;
-    /// <summary>The server sent it for an element it was asked about, so it is held in the pool that evicts.</summary>
+    /// <summary>The server sent it for an element it was asked about, or one a stand-in covers, so it is held in the pool that evicts.</summary>
     public readonly bool Fetched;
     /// <summary>The timers its text names, whose texts it is laid out with.</summary>
     public readonly string[] Timers;
@@ -51,7 +51,7 @@ internal static class CardLimits
 /// The cards the server has declared this session, by key (<c>card.&lt;key&gt;</c> policy lines). A declaration parses when its
 /// line arrives, and the index is replaced whole, so the render thread reads one reference and never a half-built one. A
 /// refused declaration leaves its key with no card. Keys compare without regard to case, as every policy key does.
-/// A card the server sent because the client asked for it (<see cref="Ask"/>) is held apart, in a pool of
+/// A card the server sent because the client asked for it (<see cref="Ask"/>), or under a stand-in, is held apart, in a pool of
 /// <see cref="RustHost.CardFetchSlots"/> that evicts the one unused the longest, so it takes no key from the declared ones.
 /// </summary>
 internal static class CardRegistry
@@ -171,35 +171,40 @@ internal static class CardRegistry
             _s.Log?.Info($"Cards: refused '{key}': {FetchWhy}; it keeps no card");
             return false;
         }
-        bool answer = fetch == RustHost.FetchNo && Index.Find(key) == null && RustHost.CardFetchAnswers(key);
+        bool answer = fetch == RustHost.FetchNo && Index.Find(key) == null && (RustHost.CardFetchAnswers(key) || StandInCovers(key));
         if (!answer && Index.IsFull(key))
         {
             PolicyRefusals.Add(RefusalKind.Card, Prefix + key, value, $"{CardLimits.MaxKeys} card keys are held already");
             _s.Log?.Info($"Cards: refused '{key}': {CardLimits.MaxKeys} keys held already");
             return false;
         }
-        while (LooksPast(key, cards))
+        // Against the declared cards alone: a line they leave no room for is refused before a fetched card makes way for it.
+        string? past = LooksPast(key, cards, Index.Values) ? LooksWhy
+            : !RustHost.CardsFacesWithinLimit(SizesHeld(key, cards, Index.Values).Count, PanelFonts.MaxFaces) ? FacesWhy : null;
+        if (past != null)
         {
-            if (EvictFetched(key)) continue;
             Drop(key);
-            PolicyRefusals.Add(RefusalKind.Card, Prefix + key, value, $"more than {CardLimits.MaxLooks} distinct @look: images across the cards held");
-            _s.Log?.Info($"Cards: refused '{key}': more than {CardLimits.MaxLooks} distinct @look: images; it keeps no card");
+            PolicyRefusals.Add(RefusalKind.Card, Prefix + key, value, past);
+            _s.Log?.Info($"Cards: refused '{key}': {past}; it keeps no card");
             return false;
         }
-        while (!PanelFonts.TryHold(SizesHeld(key, cards)))
-        {
-            if (EvictFetched(key)) continue;
-            Drop(key);
-            PolicyRefusals.Add(RefusalKind.Card, Prefix + key, value, FacesWhy);
-            _s.Log?.Info($"Cards: refused '{key}': {FacesWhy}; it keeps no card");
-            return false;
-        }
+        // A stand-in sent again asks again: what it was answered with goes.
+        if (fetch == RustHost.FetchYes) ReleaseFetched("", key);
+        while ((LooksPast(key, cards, Sets()) || !PanelFonts.TryHold(SizesHeld(key, cards, Sets()))) && EvictFetched(key)) { }
         if (answer && RustHost.CardFetchPut(key) is >= 0 and var slot) File(slot, new CardSet(key, cards, value, fetched: true));
         else Index.Put(key, new CardSet(key, cards, value, fetch == RustHost.FetchYes));
         return true;
     }
 
     private const string FetchWhy = "fetch is 0 or 1, on a single card object";
+
+    /// <summary>True while a stand-in is held for the element <paramref name="key"/> is the own key of. Cold: it walks the index.</summary>
+    private static bool StandInCovers(string key)
+    {
+        foreach (CardSet set in Index.Values)
+            if (set.Fetch && RustHost.CardFetchCovers(set.Key, key)) return true;
+        return false;
+    }
 
     /// <summary>Asks the server for the card of the element under <paramref name="hit"/>, whose window's id is
     /// <paramref name="window"/>: <c>cardfetch;&lt;window id&gt;;&lt;element id&gt;;&lt;row or empty&gt;</c>, once until its card is evicted or
@@ -234,8 +239,8 @@ internal static class CardRegistry
         return true;
     }
 
-    /// <summary>The server released <paramref name="key"/>, or with a <paramref name="family"/> all of its keys that start so: the
-    /// elements it names may be asked for again, and the cards fetched for them go.</summary>
+    /// <summary>The server released <paramref name="key"/> or sent a stand-in for it, or with a <paramref name="family"/> released
+    /// all of its keys that start so: the elements it names may be asked for again, and the cards fetched for them go.</summary>
     private static void ReleaseFetched(string family, string key)
     {
         Span<byte> held = stackalloc byte[RustHost.CardFetchSlots];
@@ -245,6 +250,7 @@ internal static class CardRegistry
             if (held[i] == 0) File(i, null);
     }
 
+    private static readonly string LooksWhy = $"more than {CardLimits.MaxLooks} distinct @look: images across the cards held";
     private static readonly string FacesWhy = $"more than {PanelFonts.MaxFaces} distinct text sizes across the cards held";
 
     /// <summary>Stops holding <paramref name="key"/>, and the faces only its cards used.</summary>
@@ -253,24 +259,24 @@ internal static class CardRegistry
         Index.Put(key, null);
         int slot = RustHost.CardFetchDrop(key);
         if (slot >= 0) File(slot, null);
-        PanelFonts.TryHold(SizesHeld(key, []));
+        PanelFonts.TryHold(SizesHeld(key, [], Sets()));
     }
 
-    /// <summary>Every distinct text size of the cards held, with <paramref name="cards"/> standing in for those under <paramref name="key"/>.</summary>
-    private static HashSet<float> SizesHeld(string key, PanelDecl[] cards)
+    /// <summary>Every distinct text size of the cards <paramref name="held"/>, with <paramref name="cards"/> standing in for those under <paramref name="key"/>.</summary>
+    private static HashSet<float> SizesHeld(string key, PanelDecl[] cards, IEnumerable<CardSet> held)
     {
         HashSet<float> sizes = SizesUsed(cards);
-        foreach (CardSet set in Sets())
+        foreach (CardSet set in held)
             if (!string.Equals(set.Key, key, StringComparison.OrdinalIgnoreCase)) sizes.UnionWith(SizesUsed(set.Cards));
         return sizes;
     }
 
-    /// <summary>True when <paramref name="cards"/>, held under <paramref name="key"/>, would take the distinct <c>@look:</c> images past <see cref="CardLimits.MaxLooks"/>.</summary>
-    private static bool LooksPast(string key, PanelDecl[] cards)
+    /// <summary>True when <paramref name="cards"/>, put under <paramref name="key"/> among <paramref name="held"/>, would take the distinct <c>@look:</c> images past <see cref="CardLimits.MaxLooks"/>.</summary>
+    private static bool LooksPast(string key, PanelDecl[] cards, IEnumerable<CardSet> held)
     {
         var looks = new HashSet<string>();
         foreach (PanelDecl c in cards) CardLooks.Collect(c, looks);
-        foreach (CardSet set in Sets())
+        foreach (CardSet set in held)
             if (!string.Equals(set.Key, key, StringComparison.OrdinalIgnoreCase))
                 foreach (PanelDecl c in set.Cards) CardLooks.Collect(c, looks);
         return !RustHost.CardsLooksWithinLimit(looks.Count);
@@ -281,7 +287,7 @@ internal static class CardRegistry
     {
         Index.Release(Prefix, prefix);
         ReleaseFetched(Prefix, prefix);
-        PanelFonts.TryHold(SizesHeld("", []));
+        PanelFonts.TryHold(SizesHeld("", [], Sets()));
     }
 
     /// <summary>The cards held under <paramref name="key"/>, or null. Allocation-free.</summary>

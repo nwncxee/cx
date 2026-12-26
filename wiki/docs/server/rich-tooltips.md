@@ -113,7 +113,7 @@ Cards automatically stay inside the screen bounds.
 card.row*=[{"width":260,"tab":"ITEM","blocks":[{"type":"text","size":1.3,"text":"Stash item","color":"#fcee09"},{"type":"text","dim":true,"text":"Select it to see the full spec."}]}]
 ```
 
-- **Cards sent on demand (`cx_cap_card >= 11`):** With hundreds of items, add `"fetch":1` to the prefix's placeholder. Once a player's pointer has rested on an element for the card's delay, CX sends the UiEvent `cardfetch;<window id>;<element id>;<row or empty>`, once per element. Answer with the ordinary `card.<id>` line and it replaces the placeholder. CX keeps up to 256 such cards apart from the 256 keys and drops the one unused the longest, which it asks for again when needed.
+- **Cards sent on demand (`cx_cap_card >= 11`):** With hundreds of items, add `"fetch":1` to the prefix's placeholder. Once a player's pointer has rested on an element for the card's delay, CX sends the UiEvent `cardfetch;<window id>;<element id>;<row or empty>`, once per element. Answer with the ordinary `card.<id>` line and it replaces the placeholder. CX keeps up to 256 such cards apart from the 256 keys and drops the one unused the longest, which it asks for again when needed. Send the placeholder again to have every card under it asked for anew.
 - **One window only (`cx_cap_card >= 11`):** `card.<window id>!<id>` (or `<prefix>*`) matches elements of that NUI window alone and beats a key without a window.
 - **Rows of the item menu (`cx_cap_menu >= 2`):** `card.@menu:<row id>` shows beside the row of the server-driven menu with that id.
 

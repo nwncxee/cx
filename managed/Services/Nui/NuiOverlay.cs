@@ -18,7 +18,8 @@ internal static partial class NuiOverlay
     /// <summary>The families as <c>cx_host::services::nui::overlay</c> numbers them.</summary>
     private const uint Timer = 0, Flip = 1, Filter = 2, Press = 3;
 
-    private const int MaxOps = 512;
+    /// <summary>The room for a frame's operations, and what it grows to when a frame fills it.</summary>
+    private const int FirstOps = 512, MaxOps = 4096;
     private const int TextCap = 96;
     /// <summary>A timer's text at size 1, before the game's UI scale.</summary>
     private const float TextPx = 16f;
@@ -81,14 +82,19 @@ internal static partial class NuiOverlay
     }
 
     /// <summary>Draws the overlays of the frame just built. Runs in the window above the NUI; allocation-free once every text
-    /// size and texture name was seen.</summary>
+    /// size and texture name was seen and the buffer holds the fullest frame.</summary>
     internal static void Draw()
     {
         if (RustHost.NuiOverlayCount(Timer) == 0 && RustHost.NuiOverlayCount(Flip) == 0) return;
         GlyphAtlas? atlas = TextRig.Atlas;
         if (atlas == null || !TextRig.Ready) return;
-        RustNuiOverlayOp[] ops = _s.Ops ??= new RustNuiOverlayOp[MaxOps];
+        RustNuiOverlayOp[] ops = _s.Ops ??= new RustNuiOverlayOp[FirstOps];
         int n = RustHost.NuiOverlayOps(ops, UiMotion.Enabled);
+        while (n == ops.Length && n < MaxOps)
+        {
+            _s.Ops = ops = new RustNuiOverlayOp[n * 2];
+            n = RustHost.NuiOverlayOps(ops, UiMotion.Enabled);
+        }
         VertexBatch b = _s.Batch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
         b.Reset(atlas.SolidU, atlas.SolidV);
         for (int i = 0; i < n; i++)

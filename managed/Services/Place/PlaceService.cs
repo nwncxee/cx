@@ -52,6 +52,7 @@ public sealed partial class PlaceService : IExtenderService
             OnMouseButton = OnButton,
             OnMouseWheel = OnWheel,
             OnEscape = OnEscape,
+            OnFocusLost = static () => _s.Held = 0,
         });
         FrameRegistry.Global.Register(FramePhase.Start, 54, Tick, "Place.tick", log);
         Capabilities.Register("place", 1, static () => Live);
@@ -130,15 +131,8 @@ public sealed partial class PlaceService : IExtenderService
     private static bool OnButton(bool down, int button, int x, int y)
     {
         if (button is not (ButtonLeft or ButtonRight)) return false;
-        int bit = 1 << button;
-        if (!down)
-        {
-            bool held = (_s.Held & bit) != 0;
-            _s.Held &= ~bit;
-            return held;
-        }
-        if (!Placing) return false;
-        _s.Held |= bit;
+        if (!Takes(ref _s.Held, 1 << button, down, Placing)) return false;
+        if (!down) return true;
         if (button == ButtonRight) Cancel();
         else if (RustHost.PlaceClick(_s.Placement) is string place)
         {
@@ -146,6 +140,17 @@ public sealed partial class PlaceService : IExtenderService
             ServerPolicy.Emit(PlaceEvent, place.Split(';'));
         }
         return true;
+    }
+
+    /// <summary>Is a press taken, which it is while <paramref name="placing"/>, or a release, which goes with its press? A press
+    /// forgets the one before it, whose release may never have come.</summary>
+    private static bool Takes(ref int held, int bit, bool down, bool placing)
+    {
+        bool had = (held & bit) != 0;
+        held &= ~bit;
+        if (!down) return had;
+        if (placing) held |= bit;
+        return placing;
     }
 
     private static bool OnWheel(int dy)

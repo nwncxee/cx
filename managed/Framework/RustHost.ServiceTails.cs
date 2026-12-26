@@ -513,6 +513,9 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_card_fetch_answers(byte* keyPtr, nuint keyLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_card_fetch_covers(byte* standPtr, nuint standLen, byte* keyPtr, nuint keyLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_card_fetch_put(byte* keyPtr, nuint keyLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -547,7 +550,17 @@ public static unsafe partial class RustHost
         fixed (byte* k = kb) return cxrs_card_fetch_answers(k, (nuint)kb.Length) != 0;
     }
 
-    /// <summary>The slot to file the card of <paramref name="key"/> under, or -1 when it answers nothing.</summary>
+    /// <summary>True when the stand-in under <paramref name="stand"/> stands in for the card of <paramref name="key"/>.</summary>
+    internal static bool CardFetchCovers(string stand, string key)
+    {
+        byte[] sb = Encoding.UTF8.GetBytes(stand);
+        byte[] kb = Encoding.UTF8.GetBytes(key);
+        fixed (byte* s = sb)
+        fixed (byte* k = kb)
+            return cxrs_card_fetch_covers(s, (nuint)sb.Length, k, (nuint)kb.Length) != 0;
+    }
+
+    /// <summary>The slot to file the card of <paramref name="key"/> under, or -1 when there is none.</summary>
     internal static int CardFetchPut(string key)
     {
         byte[] kb = Encoding.UTF8.GetBytes(key);

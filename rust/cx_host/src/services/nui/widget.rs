@@ -295,6 +295,7 @@ unsafe fn draw(orig: NuiWidgetRenderFn, self_ptr: isize, ctx: isize, box_opt: Op
         if let Some(ref hb) = hit_box
             && unsafe { crate::services::nui::hit_test::inside(ctx, hb) }
         {
+            super::overlay::note_hovered(self_ptr);
             crate::services::nui::hit_test::begin_widget(self_ptr, hb);
             unsafe { orig(self_ptr, ctx) };
             unsafe { crate::services::nui::hit_test::record(self_ptr, hb) };

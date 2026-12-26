@@ -125,8 +125,13 @@ pub fn overlap(a: Edges, b: Edges) -> Option<Edges> {
     (r[2] > r[0] && r[3] > r[1]).then_some(r)
 }
 
-/// The visible part of `whole` under the windows `covers`, as separate rectangles in `out`; answers how many.
-pub fn uncovered(whole: Edges, covers: impl Iterator<Item = Edges>, out: &mut [Edges; MAX_PIECES]) -> usize {
+/// The visible part of an element at `rect`, inside `clip` and under the windows `covers`, as separate rectangles in
+/// `out`; answers how many. Only a window over the element itself cuts it, however many lie over the rest of `clip`.
+pub fn visible(rect: Edges, clip: Edges, covers: impl Iterator<Item = Edges>, out: &mut [Edges; MAX_PIECES]) -> usize {
+    overlap(rect, clip).map_or(0, |r| uncovered(r, covers, out))
+}
+
+fn uncovered(whole: Edges, covers: impl Iterator<Item = Edges>, out: &mut [Edges; MAX_PIECES]) -> usize {
     out[0] = whole;
     let mut n = 1;
     for c in covers {
@@ -190,6 +195,19 @@ mod tests {
         let n = uncovered([0.0, 0.0, 10.0, 10.0], [[4.0, 4.0, 6.0, 6.0]].into_iter(), &mut out);
         let area: f32 = out[..n].iter().map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum();
         assert_eq!((n, area), (4, 96.0));
+    }
+
+    #[test]
+    fn windows_beside_an_element_never_cost_it_a_piece() {
+        let mut out = [[0.0; 4]; MAX_PIECES];
+        let clip = [0.0, 0.0, 100.0, 100.0];
+        let covers = [[10.0, 10.0, 20.0, 20.0], [30.0, 30.0, 40.0, 40.0], [50.0, 50.0, 60.0, 60.0]];
+        let element = [80.0, 12.0, 90.0, 18.0];
+        assert_eq!(visible(element, clip, covers.into_iter(), &mut out), 1);
+        assert_eq!(out[0], element);
+        assert_eq!(visible([90.0, 90.0, 110.0, 95.0], clip, covers.into_iter(), &mut out), 1);
+        assert_eq!(out[0], [90.0, 90.0, 100.0, 95.0], "cut to the clip");
+        assert_eq!(visible([100.0, 0.0, 110.0, 5.0], clip, covers.into_iter(), &mut out), 0, "scrolled out of it");
     }
 
     #[test]

@@ -81,7 +81,7 @@ CX can draw over any NUI element that has an `id`. You send one line; the client
 | `filter.<input id>={"target":"slot_*","text":{"slot_1":"long sword"}}` | Fades the elements whose words do not match what the player types in that text field. | `cx_cap_filter >= 1` |
 | `press.<id>=0`, `nui.<window id>.press=0` | No press wash and no press sound. | `cx_cap_press >= 1` |
 
-`<id>` can also be `<prefix>*`, and `<window id>!<id>` for one window. The server still owns the expiry: CX sends nothing when a timer reaches 0. Every field is in `docs/ui-policy-contract.md`, under "Element overlays".
+`<id>` can also be `<prefix>*`, and `<window id>!<id>` for one window. An empty value releases a key, and on `<prefix>*` every key that starts so. The server still owns the expiry: CX sends nothing when a timer reaches 0. Every field is in `docs/ui-policy-contract.md`, under "Element overlays".
 
 ## Keys for your windows
 

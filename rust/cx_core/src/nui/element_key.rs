@@ -90,6 +90,15 @@ pub fn released(family: &[u8], key: &[u8], prefix: &[u8]) -> bool {
         && key[..prefix.len() - n].eq_ignore_ascii_case(&prefix[n..])
 }
 
+/// Does an empty value for `line` drop `key`? `line` itself, and when it ends in `*` every key that starts with what
+/// stands before the star, without regard to case.
+pub fn emptied(line: &[u8], key: &[u8]) -> bool {
+    match line.split_last() {
+        Some((b'*', prefix)) => key.len() >= prefix.len() && key[..prefix.len()].eq_ignore_ascii_case(prefix),
+        _ => key.eq_ignore_ascii_case(line),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,5 +153,19 @@ mod tests {
         assert!(!released(b"timer.", b"a", b"timer.b"));
         assert!(!released(b"timer.", b"a", b"flip."));
         assert!(!released(b"timer.", b"a", b"timer.abc"));
+    }
+
+    #[test]
+    fn an_empty_value_drops_the_key_and_under_a_star_all_that_start_so() {
+        assert!(emptied(b"slot_1", b"SLOT_1"));
+        assert!(!emptied(b"slot_1", b"slot_10"));
+        assert!(!emptied(b"slot_1", b"slot_*"));
+        for key in [&b"slot_*"[..], b"Slot_1", b"slot_", b"slot_1*"] {
+            assert!(emptied(b"slot_*", key), "{key:?}");
+        }
+        for key in [&b"slot"[..], b"bag_1", b"inv!slot_1"] {
+            assert!(!emptied(b"slot_*", key), "{key:?}");
+        }
+        assert!(emptied(b"INV!*", b"inv!slot_1"));
     }
 }

@@ -6,12 +6,13 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
-use cx_core::nui::element_key::{ElementKeys, WINDOW_MARK, released};
+use cx_core::nui::element_key::{ElementKeys, WINDOW_MARK, emptied, released};
 use cx_core::nui::filter::Filter;
 use cx_core::nui::flipbook::Flip;
 use cx_core::nui::hit::{MAX_ID_NODES, MAX_WINDOWS, WIN_OUT_OF_PLAY};
-use cx_core::nui::overlay::{Edges, MAX_PIECES, overlap, uncovered};
+use cx_core::nui::overlay::{Edges, MAX_PIECES, visible};
 use cx_core::nui::timers::{LINE_BYTES, Place, SWEEP_POINTS, Timer, sweep};
 use cx_core::services::panels::PaintVal;
 
@@ -24,6 +25,7 @@ use crate::platform::sync::{LazyGlobal, SpinMutex};
 use crate::services::nui::hit_test::{self, WindowId};
 use crate::services::nui::scrollbars::{mark_cmd_buf, scale_cmd_buf};
 use crate::services::nui::widget::WidgetBox;
+use crate::services::nui::window_keys::HIDDEN_MS;
 
 /// The policy families, as `managed/Services/Nui/NuiOverlay.cs` numbers them.
 pub const TIMER: u32 = 0;
@@ -122,10 +124,13 @@ impl<T> Family<T> {
     }
 }
 
-/// A filter and the window its field was last drawn in: it fades elements of that window alone.
+/// A filter and the window its field was last drawn in, 0 once a whole frame had none: it fades elements of that window
+/// alone.
 struct Typed {
     filter: Filter,
     window: isize,
+    /// That window still has its field in the frame being built.
+    kept: bool,
 }
 
 /// An element of the window being drawn that some key names.
@@ -149,7 +154,7 @@ struct Item {
     flip: u32,
 }
 
-/// The same once the frame is complete, with what no window covers of its clip.
+/// The same once the frame is complete, with the parts of it inside its clip that no window covers.
 #[derive(Copy, Clone)]
 struct Shown {
     rect: Edges,
@@ -168,10 +173,12 @@ struct OverlayState {
     watched: Vec<Watch>,
     items: Vec<Item>,
     shown: Vec<Shown>,
+    /// When the last whole frame was complete.
+    drawn_at: u64,
     /// The filter whose field is being drawn, 0 when none is.
     input: u32,
     fading: bool,
-    /// The elements faded this frame so far, and in the last whole frame.
+    /// The faded elements under the pointer this frame so far, and in the last whole frame.
     faded_now: Vec<isize>,
     faded: Vec<isize>,
 }
@@ -187,6 +194,7 @@ impl OverlayState {
             watched: Vec::new(),
             items: Vec::new(),
             shown: Vec::new(),
+            drawn_at: 0,
             input: 0,
             fading: false,
             faded_now: Vec::new(),
@@ -211,19 +219,27 @@ impl OverlayState {
         if w.timer != 0 || w.flip != 0 || w.input != 0 || fade < 1.0 {
             self.watched.push(w);
         }
+        // A field scrolled out of sight is not drawn, and its filter stays on.
+        if let Some(t) = self.filters.at_mut(w.input)
+            && t.window == self.window
+        {
+            t.kept = true;
+        }
     }
 
     fn watched(&self, element: isize) -> Option<Watch> {
         let i = self.watched.binary_search_by_key(&element, |w| w.element).ok()?;
         Some(self.watched[i])
     }
-
-    fn fades(&mut self, element: isize) {
-        if self.faded_now.len() < MAX_ITEMS {
-            self.faded_now.push(element);
-        }
-    }
 }
+
+/// What the widget hooks read without the lock.
+struct WatchState {
+    /// Does a key name an element of the window being drawn?
+    any: AtomicBool,
+}
+
+static WATCH: WatchState = WatchState { any: AtomicBool::new(false) };
 
 static STATE: LazyGlobal<SpinMutex<OverlayState>> = LazyGlobal::new();
 
@@ -231,19 +247,20 @@ fn state() -> &'static SpinMutex<OverlayState> {
     STATE.get_or_init(|| SpinMutex::new(OverlayState::new()))
 }
 
-/// Sets `<family>.<key>`; an empty value releases it. The error is the reason the line is refused.
+/// Sets `<family>.<key>`; an empty value releases it, and under a closing `*` every key that starts so. The error is the
+/// reason the line is refused.
 pub fn set(family: u32, key: &[u8], value: &str) -> Result<(), String> {
     if key.is_empty() || key.len() > MAX_KEY || key == b"*" {
         return Err(format!("the element id must be 1-{MAX_KEY} bytes"));
     }
     let mut st = state().lock();
     if value.is_empty() {
-        let same = |k: &[u8]| k.eq_ignore_ascii_case(key);
+        let gone = |k: &[u8]| emptied(key, k);
         match family {
-            TIMER => st.timers.drop_where(same),
-            FLIP => st.flips.drop_where(same),
-            FILTER => st.filters.drop_where(same),
-            _ => st.presses.drop_where(same),
+            TIMER => st.timers.drop_where(gone),
+            FLIP => st.flips.drop_where(gone),
+            FILTER => st.filters.drop_where(gone),
+            _ => st.presses.drop_where(gone),
         }
         return Ok(());
     }
@@ -251,10 +268,11 @@ pub fn set(family: u32, key: &[u8], value: &str) -> Result<(), String> {
         TIMER => st.timers.set(key, Timer::parse(value, monotonic_ms())?),
         FLIP => st.flips.set(key, Flip::parse(value, monotonic_ms())?),
         FILTER => {
-            let mut next = Typed { filter: Filter::parse(value)?, window: 0 };
+            let mut next = Typed { filter: Filter::parse(value)?, window: 0, kept: false };
             if let Some(old) = st.filters.exact(key) {
                 next.filter.type_text(old.filter.typed());
                 next.window = old.window;
+                next.kept = old.kept;
             }
             st.filters.set(key, next)
         }
@@ -328,6 +346,7 @@ pub fn is_faded(element: isize) -> bool {
 /// # Safety
 /// `window` is the live `Nui::JSON::JsonWindow` whose `Render` was called.
 pub unsafe fn window_begin(window: isize) {
+    WATCH.any.store(false, Ordering::Release);
     let mut st = state().lock();
     st.watched.clear();
     st.window = window;
@@ -359,10 +378,12 @@ pub unsafe fn window_begin(window: isize) {
         i += 1;
     }
     st.watched.sort_unstable_by_key(|w| w.element);
+    WATCH.any.store(!st.watched.is_empty(), Ordering::Release);
 }
 
 /// The window's `Render` returned: its elements may be freed from here on.
 pub fn window_end() {
+    WATCH.any.store(false, Ordering::Release);
     let mut st = state().lock();
     st.watched.clear();
     st.window = 0;
@@ -381,16 +402,12 @@ pub struct Pass {
 /// # Safety
 /// `element` and `ctx` are the live widget and `nk_context` of `Widget::Render`; `b` is its box when the caller has it.
 pub unsafe fn enter(element: isize, ctx: isize, b: Option<&WidgetBox>) -> Option<Pass> {
+    if !WATCH.any.load(Ordering::Acquire) {
+        return None;
+    }
     let (w, nested) = {
-        let mut st = state().lock();
-        if st.watched.is_empty() {
-            return None;
-        }
-        let nested = st.fading;
-        if nested {
-            st.fades(element);
-        }
-        (st.watched(element)?, nested)
+        let st = state().lock();
+        (st.watched(element)?, st.fading)
     };
     let nk_window = unsafe { NkContext::new(ctx).current() };
     if nk_window == 0 {
@@ -421,12 +438,22 @@ pub unsafe fn enter(element: isize, ctx: isize, b: Option<&WidgetBox>) -> Option
     }
     if fades {
         st.fading = true;
-        st.fades(element);
     }
     if w.input != 0 {
         st.input = w.input;
     }
     Some(Pass { output, mark, fade: if fades { w.fade } else { 1.0 }, input: w.input != 0 })
+}
+
+/// The pointer is on a widget about to draw, after its [`enter`]: notes it when it draws faded.
+pub fn note_hovered(element: isize) {
+    if !WATCH.any.load(Ordering::Acquire) {
+        return;
+    }
+    let mut st = state().lock();
+    if st.fading && st.faded_now.len() < MAX_ITEMS {
+        st.faded_now.push(element);
+    }
 }
 
 /// The widget [`enter`] answered for has drawn: fades what it appended.
@@ -451,6 +478,9 @@ pub unsafe fn leave(pass: &Pass) {
 /// # Safety
 /// `edit` is the live `nk_text_edit` of `nk_edit_buffer`.
 pub unsafe fn on_edit(edit: isize) {
+    if !WATCH.any.load(Ordering::Acquire) {
+        return;
+    }
     let mut st = state().lock();
     if st.input == 0 || edit == 0 {
         return;
@@ -469,11 +499,13 @@ pub unsafe fn on_edit(edit: isize) {
     let (slot, window) = (st.input, st.window);
     if let Some(t) = st.filters.at_mut(slot) {
         t.window = window;
+        t.kept = true;
         t.filter.type_text(typed);
     }
 }
 
-/// The frame's windows are complete: keeps each overlaid element's visible part. The window list runs back to front.
+/// The frame's windows are complete: keeps each overlaid element's visible part, and forgets the window of a filter whose
+/// field is gone, since another window may get its address. The window list runs back to front.
 ///
 /// # Safety
 /// `ctx` is zero or the live `nk_context`, before `nk_clear`.
@@ -483,6 +515,12 @@ pub unsafe fn publish(ctx: isize) {
     core::mem::swap(&mut st.faded, &mut st.faded_now);
     st.faded_now.clear();
     st.shown.clear();
+    st.drawn_at = monotonic_ms();
+    for t in st.filters.slots.iter_mut().flatten().map(|e| &mut e.value) {
+        if !core::mem::take(&mut t.kept) {
+            t.window = 0;
+        }
+    }
     if ctx != 0 {
         let seq = unsafe { NkContext::new(ctx).seq() };
         for item in &st.items {
@@ -502,11 +540,8 @@ pub unsafe fn publish(ctx: isize) {
                 }
                 None
             });
-            if overlap(item.rect, item.clip).is_none() {
-                continue;
-            }
             let mut pieces = [[0.0; 4]; MAX_PIECES];
-            let count = uncovered(item.clip, covers, &mut pieces);
+            let count = visible(item.rect, item.clip, covers, &mut pieces);
             if count > 0 {
                 st.shown.push(Shown { rect: item.rect, pieces, count, timer: item.timer, flip: item.flip });
             }
@@ -572,14 +607,17 @@ impl OverlayOp {
     }
 }
 
-/// Writes what the last whole frame's overlays look like now to `out`, which holds `cap`; answers how many. Without
-/// `flashes` no flash is drawn.
+/// Writes what the last whole frame's overlays look like now to `out`, which holds `cap`; answers how many, `cap` when
+/// there may be more, and none once the NUI is off the screen. Without `flashes` no flash is drawn.
 ///
 /// # Safety
 /// `out` is writable for `cap` operations.
 pub unsafe fn ops(out: *mut OverlayOp, cap: usize, flashes: bool) -> usize {
     let now = monotonic_ms();
     let st = state().lock();
+    if now.saturating_sub(st.drawn_at) > HIDDEN_MS {
+        return 0;
+    }
     let mut n = 0;
     let mut put = |op: OverlayOp| {
         if n < cap {
@@ -590,9 +628,6 @@ pub unsafe fn ops(out: *mut OverlayOp, cap: usize, flashes: bool) -> usize {
     };
     for s in &st.shown {
         for clip in s.pieces.iter().take(s.count).copied() {
-            if overlap(s.rect, clip).is_none() {
-                continue;
-            }
             if let Some(f) = st.flips.at(s.flip) {
                 if let Some(name) = f.frame(now) {
                     put(OverlayOp::new(OP_IMAGE, f.tint, s.rect, clip).with_text(name.as_bytes()));

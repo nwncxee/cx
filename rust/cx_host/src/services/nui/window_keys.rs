@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use cx_core::alloy::pass::gui as g;
 use cx_core::framework::policy_store::RefusalKind;
-use cx_core::nui::element_key::{ElementKeys, WINDOW_MARK, released};
+use cx_core::nui::element_key::{ElementKeys, WINDOW_MARK, emptied, released};
 use cx_core::nui::hit::{MAX_ID_NODES, MAX_WINDOWS, WIN_OUT_OF_PLAY};
 use cx_core::nui::window_keys::{Chord, NAME_BYTES, is_modifier, same_window, split};
 
@@ -34,8 +34,8 @@ const MAX_CAPTURE_KEY: usize = 2 * MAX_ID + 1;
 /// Presses waiting for their window to draw, and how long one waits.
 const MAX_WAITING: usize = 8;
 const WAIT_MS: u64 = 1000;
-/// Without a flush for this long the NUI is not on screen, and its keys rest.
-const HIDDEN_MS: u64 = 500;
+/// Without a flush for this long the NUI is not on screen: its keys rest, and nothing is laid over it.
+pub(super) const HIDDEN_MS: u64 = 500;
 const WIN_NAME_BYTES: usize = 64;
 /// What a nuklear window's name has room for after the prefix, its closing NUL left out.
 const ID_ROOM: usize = WIN_NAME_BYTES - 1 - g::JSON_PREFIX.len();
@@ -336,14 +336,16 @@ pub fn press(sym: u32, mods: i32, in_field: bool) -> bool {
     true
 }
 
-/// Sets `capture.<key>`; an empty value releases it. The error is the reason the line is refused.
+/// Sets `capture.<key>`; an empty value releases it, and under a closing `*` every key that starts so. The error is the
+/// reason the line is refused.
 pub fn capture_set(key: &[u8], value: &str) -> Result<(), String> {
     let mut st = state().lock();
     let at = st.captures.iter().position(|(k, _)| k.eq_ignore_ascii_case(key));
     let on = match value.trim() {
         "" => {
-            if let Some(at) = at {
-                st.captures.remove(at);
+            let held = st.captures.len();
+            st.captures.retain(|(k, _)| !emptied(key, k));
+            if st.captures.len() != held {
                 st.captures_changed();
             }
             return Ok(());
@@ -465,6 +467,14 @@ mod tests {
             assert_eq!(st.capture_keys.find(b"wk-other", b"wk-ab"), Some(1));
             assert_eq!(st.capture_keys.find(b"wk-win", b"wk-ab"), Some(0), "a window's own key comes first");
         }
+        assert_eq!(capture_set(b"wk-abc", "1"), Ok(()));
+        assert_eq!(capture_set(b"wk-a*", ""), Ok(()));
+        {
+            let st = state().lock();
+            assert_eq!(st.capture_keys.find(b"wk-other", b"wk-abc"), None, "a prefix takes the keys under it along");
+            assert_eq!(st.capture_keys.find(b"wk-win", b"wk-ab"), Some(0), "but not those of a window");
+        }
+        assert_eq!(capture_set(b"wk-a*", "1"), Ok(()));
         capture_release(b"capture.wk-");
         assert_eq!(state().lock().capture_keys.find(b"wk-other", b"wk-ab"), None);
     }

@@ -35,6 +35,12 @@ public sealed partial class PlaceService
         check.Expect(!RustHost.PlaceFollows(row, 4, 4) && RustHost.PlaceFollows(row, 5, 4), "a start holds until the pointer moves");
         RustHost.PlaceFree(row);
         check.Expect(RustHost.PlaceOpen("{}", out why) == 0 && why == "model or appearance is required", $"an empty value is refused (got '{why}')");
+
+        int held = 0;
+        check.Expect(Takes(ref held, 2, down: true, placing: true) && Takes(ref held, 2, down: false, placing: false) && held == 0,
+                     "the release of a press that was taken is taken too, the placement over or not");
+        check.Expect(Takes(ref held, 2, down: true, placing: true) && !Takes(ref held, 2, down: true, placing: false) && !Takes(ref held, 2, down: false, placing: false),
+                     "a press whose release never came does not swallow the release of the next one");
         log.Info(check.Ok ? "PlaceService.SelfCheck: passed" : "PlaceService.SelfCheck: FAILED");
     }
 }
