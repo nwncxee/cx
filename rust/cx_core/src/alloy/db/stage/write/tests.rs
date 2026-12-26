@@ -2,7 +2,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::AtomicUsize;
 
-use super::super::Params;
+use super::super::{Params, Shared};
 use super::super::tests::{EVERY, N, World, at};
 use super::*;
 use crate::alloy::db::arena::layout::Fmt;
@@ -653,6 +653,32 @@ fn what_is_not_in_a_table_is_not_touched() {
     let did = unsafe { (stage.write(&p, 0, 0), stage.write(&p, 0, 4).moved) };
     assert_eq!(did, (Wrote::default(), 4));
     assert_eq!(w.verdict, vec![STAGED; N]);
+}
+
+/// A worker that is late finds its run given up, and leaves the ranks to the pass that has them now.
+#[test]
+fn who_is_late_writes_nothing() {
+    for settled in [false, true] {
+        let mut w = world();
+        let mut stage = stage_of(&w);
+        if settled {
+            (1..3).for_each(|frame| _ = go(&mut w, &mut stage, frame, |_| ()));
+            w.verdict[2] = 9;
+        }
+        let (record, row) = (w.record[2], w.row[2]);
+        w.full.world[3] = at(5.0);
+        w.full.todo[1] = Todo { rank: 2, ..Todo::default() };
+        w.full.over.store(1, Relaxed);
+        let p = w.pass();
+        w.lend(&mut stage);
+        // SAFETY: a pass of this world.
+        let did = unsafe { (stage.share(&p, 0, 1), stage.write(&p, 1, 1)) };
+        assert_eq!(did, (Shared::default(), Wrote::default()));
+        assert_eq!((w.verdict[2], w.record[2], w.row[2]), (9, record, row));
+        w.full.over.store(0, Relaxed);
+        // SAFETY: as above.
+        assert_eq!(unsafe { stage.write(&p, 1, 1) }.moved, 1);
+    }
 }
 
 /// The shares of a pass on a thread each write what one share does, but for how the lists are cut.

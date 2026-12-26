@@ -381,12 +381,13 @@ public sealed unsafe partial class AlloyRenderer
     /// and bounds to send, casters that changed. The counts go to the period.</summary>
     private static void TakeWritten(int w, ref StageCounters c)
     {
-        ref StageTable.Wrote did = ref _stageDispatch.Wrote[w];
-        int from = _stageDispatch.Shares[w].From, at = 2 * from, n = _stageDispatch.Written[w];
+        StageLists lists = _stageDispatch.Lists;
+        ref StageTable.Wrote did = ref lists.Wrote[w];
+        int from = lists.Shares[w].From, at = 2 * from, n = lists.Written[w];
         if (n == 0) return;
-        _stageDispatch.Written[w] = 0;
-        foreach (int slot in _dirtyOf.AsSpan(at, did.Dirty)) MarkRecordDirty(slot, ref c);
-        foreach (int one in _touchedOf.AsSpan(at, did.Touched))
+        lists.Written[w] = 0;
+        foreach (int slot in lists.Dirty.AsSpan(at, did.Dirty)) MarkRecordDirty(slot, ref c);
+        foreach (int one in lists.Touched.AsSpan(at, did.Touched))
         {
             int slot = one >> StageTable.Touch.Shift;
             NoteCasterTouched(slot);
@@ -397,12 +398,12 @@ public sealed unsafe partial class AlloyRenderer
             }
             if ((one & StageTable.Touch.Flipped) != 0) NoteCastFlip(slot, (one & StageTable.Touch.Casts) != 0, ref c);
         }
-        foreach (int slot in _boundsOf.AsSpan(at, did.Bounds)) MarkSphereDirty(slot);
+        foreach (int slot in lists.Bounds.AsSpan(at, did.Bounds)) MarkSphereDirty(slot);
         c.RecStable += did.Stable; c.OwnDissolve += did.Dissolve; c.CastChanged |= did.Fades;
         BoxGen += did.Boxes;
         _dbCastOn += did.CastsOn; _dbCastOff += did.CastsOff; _dbRecModel += did.Moved; _dbRecOther += did.Other;
         RecTile += did.Tiles; RecObject += did.Objects; RecCreature += did.Creatures;
-        ReadOnlySpan<StageTable.Todo> done = _todo.AsSpan(from, n);
+        ReadOnlySpan<StageTable.Todo> done = lists.Todo.AsSpan(from, n);
         if (StaleAuditOn) NoteRecWhy(done, in did);
         if (did.Misses > 0)
             foreach (ref readonly StageTable.Todo t in done)

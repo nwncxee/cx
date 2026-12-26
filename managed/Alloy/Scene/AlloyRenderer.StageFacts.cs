@@ -14,20 +14,20 @@ public sealed unsafe partial class AlloyRenderer
         internal void Anew()
         {
             InvalidateRecords();
-            _todo.AsSpan(0, Window).Fill(new() { Rank = -1 });
+            _stageDispatch.Lists.Todo.AsSpan(0, Window).Fill(new() { Rank = -1 });
             Pass();
         }
 
         /// <summary>What C# said of the part at <paramref name="slot"/> in the last <see cref="Anew"/>.</summary>
         internal StageTable.Todo SaidOf(int slot)
         {
-            foreach (ref readonly StageTable.Todo t in _todo.AsSpan(0, Window)) if (t.Rank >= 0 && _pass[t.Rank] == slot) return t;
+            foreach (ref readonly StageTable.Todo t in _stageDispatch.Lists.Todo.AsSpan(0, Window)) if (t.Rank >= 0 && _pass[t.Rank] == slot) return t;
             _expect(false, $"nobody spoke of seat {slot}");
             return default;
         }
 
         /// <summary>What the last pass was told that Rust alone reads.</summary>
-        internal static ref readonly StageTable.Pass Told => ref _stageDispatch.Pass[0];
+        internal static ref readonly StageTable.Pass Told => ref _stageDispatch.Lists.Pass[0];
 
         internal static BatchRow RowOf(int slot) => _bRow[Array.IndexOf(_pass, slot)];
 
@@ -93,7 +93,7 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>What a whole walk of the audit finds, as of the last pass.</summary>
         internal static string Audited()
         {
-            StageTable.Pass pass = _stageDispatch.Pass[0];
+            StageTable.Pass pass = _stageDispatch.Lists.Pass[0];
             pass.Frame = int.MinValue;
             // the walk that is under way began in another state
             for (long walks = StageTable.Audit(&pass), until = walks + 2; walks < until; walks = StageTable.Audit(&pass)) pass.Frame++;

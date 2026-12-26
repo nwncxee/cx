@@ -9,8 +9,8 @@
 
 use alloc::boxed::Box;
 use core::cell::UnsafeCell;
-use core::sync::atomic::AtomicUsize;
 use core::sync::atomic::Ordering::Relaxed;
+use core::sync::atomic::{AtomicI32, AtomicUsize};
 
 use crate::alloy::async_jobs::{mesh_lod_character_level, mesh_lod_level};
 use crate::alloy::db::arena::layout::sqrt;
@@ -30,6 +30,8 @@ pub use write::{Glimpse, Todo, Wrote};
 const LAST_SETTLING: u8 = 2;
 /// One frame in this many a settled slot takes the full stage all the same, which tells of a writer that marked nothing.
 const AUDIT_EVERY: i32 = 64;
+/// Of how many settled ranks a share asks at one whether its run still stands.
+const OVER_EVERY: i32 = 64;
 /// A sphere this large is never culled and always drawn whole.
 const NEVER_CULL: f32 = 1e30;
 /// Links of an attachment looked through for a character.
@@ -207,6 +209,9 @@ pub struct Pass {
     pub dirty: *mut i32,
     pub touched: *mut i32,
     pub bounds: *mut i32,
+    /// Not 0 once the game thread gave the run up: a worker that is still at it stops at its next part, for its ranks are another
+    /// pass's by then.
+    pub over: *const AtomicI32,
     /// The bone palettes of this frame and of the last.
     pub pose_now: *const Pose,
     pub pose_before: *const Pose,
@@ -376,6 +381,10 @@ impl Stage {
         let cut = stage_chunk_bounds(p.routed, w, chunks);
         let mut did = Shared { from: cut.from, ..Shared::default() };
         for k in cut.from..cut.to {
+            // SAFETY: the pass has it for as long as a share is under way.
+            if (k - cut.from) & (OVER_EVERY - 1) == 0 && unsafe { (*p.over).load(Relaxed) } != 0 {
+                break;
+            }
             let rank = k as usize;
             // SAFETY: a rank of the pass. What a share writes there is this worker's.
             unsafe {
