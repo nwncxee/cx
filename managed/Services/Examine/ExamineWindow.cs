@@ -87,16 +87,9 @@ internal sealed class ExamineWindow
         if (!same) { _scroll.Reset(); Pinned = false; Against = ""; }
         Doc = doc; Subject = subject; Stamp = stamp;
         _laid = null;
-        Win.StandsFor = doc.Kind switch
-        {
-            RustHost.ExamineItem => GuiPanel.ExamineItem,
-            RustHost.ExamineCreature => GuiPanel.ExamineCreature,
-            RustHost.ExaminePlaceable => GuiPanel.ExaminePlaceable,
-            RustHost.ExamineDoor => GuiPanel.ExamineDoor,
-            _ => GuiPanel.None,
-        };
+        Win.StandsFor = doc.Panel;
+        ServerOpened = doc.OverDisable;
         bool live = EngineLink.InClient();
-        ServerOpened = live && GuiPanels.OpenedOverDisable(Win.StandsFor, doc.Oid);
         _portrait = live && doc.Kind is RustHost.ExamineCreature or RustHost.ExaminePlaceable or RustHost.ExamineDoor
             ? RustHost.DialogResolvePortrait(doc.Oid) : "";
         _cellsW = _cellsH = 0;

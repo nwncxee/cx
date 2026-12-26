@@ -42,6 +42,12 @@ internal sealed class ExamineDoc
     internal readonly bool CanIdentify;
     internal readonly uint Oid;
     internal readonly string Name, Icon;
+    /// <summary>The stock panel the text came off, or none for a trap, a spell and a feat: a server cannot disable those.</summary>
+    internal readonly GuiPanel Panel;
+    /// <summary>The server had <see cref="Panel"/> disabled when it sent this. The client asks about a disable only before it
+    /// sends an examine of its own, never when an answer arrives, so a server that disables the panel can still show it: it
+    /// examines the object for the player, and the stock panel opens.</summary>
+    internal readonly bool OverDisable;
     internal readonly List<Rune> Runes = new();
     internal readonly List<uint> Colours = new();
     internal readonly List<Row> Rows = new();
@@ -53,6 +59,15 @@ internal sealed class ExamineDoc
     internal ExamineDoc(byte kind, uint oid, string name, string icon, IReadOnlyList<Source> rows, bool canIdentify)
     {
         Kind = kind; Oid = oid; Icon = icon; CanIdentify = canIdentify;
+        Panel = kind switch
+        {
+            RustHost.ExamineItem => GuiPanel.ExamineItem,
+            RustHost.ExamineCreature => GuiPanel.ExamineCreature,
+            RustHost.ExaminePlaceable => GuiPanel.ExaminePlaceable,
+            RustHost.ExamineDoor => GuiPanel.ExamineDoor,
+            _ => GuiPanel.None,
+        };
+        OverDisable = GuiPanels.Disabled(Panel, oid);
         Add(new Source(name, RustHost.ExamineBody, ""));
         Name = Rows[0].Plain;
         foreach (Source r in rows) Add(r);

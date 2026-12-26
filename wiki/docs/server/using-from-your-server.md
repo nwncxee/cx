@@ -197,7 +197,9 @@ SetGuiPanelDisabled(oPC, GUI_PANEL_GOLD_INVENTORY, TRUE);   // no dropping gold 
 
 The CX window closes and stays hidden until you enable the panel again. A player who tries to open it fires
 `GUIEVENT_DISABLED_PANEL_ATTEMPT_OPEN` in your `OnPlayerGuiEvent` script, as on a stock client, and `PopUpGUIPanel`
-still opens a panel you have disabled. The engine drops every disable when the player leaves, so set them at each login.
+still opens a panel you have disabled. The same goes for examines: with a `GUI_PANEL_EXAMINE_*` panel disabled, show your
+own window for some objects and call `ActionExamine` on the player for the rest. The engine drops every disable when the
+player leaves, so set them at each login.
 
 ## Debugging refused lines
 

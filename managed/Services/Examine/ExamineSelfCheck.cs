@@ -79,6 +79,23 @@ internal static class ExamineSelfCheck
         check.Expect(!outside && !win.Wheel(1, 50f, 150f), "a press or a wheel notch outside the window is left to the world");
         check.Expect(over && win.Wheel(1, 150f, 150f), "one over the window is the window's");
         win.Close(sound: false);
+
+        // The server has the item panel disabled, and examines an item for the player itself.
+        using (var engine = new FakeDisabledPanels())
+            UiHost.Alone(() =>
+            {
+                var shown = new ExamineWindow(0, static () => true);
+                engine.Disable(GuiPanel.ExamineItem);
+                shown.Show(Item("Rope", 7, ["Fifty feet."], []), 1, 1);
+                UiHost.SyncPanelBlocks();
+                check.Expect(shown.Open && !shown.Win.PanelBlocked, "what the server sends over its own disable is shown");
+                engine.Enable(GuiPanel.ExamineItem);
+                shown.Show(Item("Rope", 7, ["Fifty feet."], []), 1, 2);
+                engine.Disable(GuiPanel.ExamineItem);
+                UiHost.SyncPanelBlocks();
+                check.Expect(shown.Win.PanelBlocked, "a disable that comes after the text takes the window away");
+                shown.Close(sound: false);
+            });
         log.Info(check.Ok ? "Examine.SelfCheck: passed" : "Examine.SelfCheck: FAILED");
     }
 
