@@ -54,6 +54,7 @@ pub mod pass_sky_view;
 pub mod pass_ssao;
 pub mod pass_ssr;
 pub mod post;
+pub mod poses;
 pub mod recipes;
 pub mod pass_resolve;
 pub mod pass_post_aux;

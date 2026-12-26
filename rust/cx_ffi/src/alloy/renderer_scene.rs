@@ -8,15 +8,15 @@ use core::mem::size_of;
 
 use cx_core::alloy::renderer_scene::{
     BONE_FLOATS, ENVMAP_RESREF_BYTES, HANDLE_TABLE_CAP, SCENE_ALLOY_CLASS_COUNT, SCENE_MAX_ENG_TEX,
-    SCENE_MAX_OWNED, SceneAuditSliceOut, SceneBoneCellOut, SceneBonePublishOut, SceneBox,
+    SCENE_MAX_OWNED, SceneAuditSliceOut, SceneBoneCellOut, SceneBox,
     SceneCasterEvalOut, SceneCullPlane, SceneEnvMapStepOut, SceneHandleGenOut, SceneHandleProbeOut,
     SceneMoveLevelsOut, SceneOrderMergeOut, SceneRetireScanOut, SceneRouteGate, SceneSkyMasksOut,
     SceneSphere, SceneSwapScanOut, SceneVec2Out, SceneVec3Out,
-    alloc_bone_slot_pop_free, audit_slice, bone_bit_words, bone_cell_range,
-    bone_offset_floats, bone_publish_slot, bone_slot_from_index, caster_classify, copy_bone_mask,
+    audit_slice, bone_cell_range,
+    bone_offset_floats, bone_slot_from_index, caster_classify,
     cut_visible_classes, dangly_accumulate, envmap_copy_resref, envmap_resref_len,
     envmap_same_resref, envmap_step_decision, handle_gen_invalidate,
-    handle_table_drop, handle_table_probe, merge_static_and_dyn_order, move_levels, next_bone_cap,
+    handle_table_drop, handle_table_probe, merge_static_and_dyn_order, move_levels,
     next_dangly_prev_cap, next_record_own_cap, pal_slot_bit, palette_moved, radix_sort_order_keys,
     scan_retire_tids, scan_swap_tids, scan_zero_handles, select_pass_wind, sky_park_offset,
     sky_record_slot, sky_state_key, sky_unit_masks, slot_bit, sort_cut_and_mark_visible,
@@ -717,11 +717,6 @@ pub unsafe extern "C" fn cxrs_p19_scene_envmap_step_decision(
 // ===========================================================================
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_next_bone_cap(want: i32, cur_cap: i32, init_cap: i32) -> i32 {
-    next_bone_cap(want, cur_cap, init_cap)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_scene_bone_offset_floats(slot: i32) -> i32 {
     bone_offset_floats(slot)
 }
@@ -746,29 +741,12 @@ pub unsafe extern "C" fn cxrs_p19_scene_bone_cell_range(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_bone_bit_words(cap: i32) -> i32 {
-    bone_bit_words(cap)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_scene_next_dangly_prev_cap(
     cur_used: i32,
     add_verts: i32,
     cur_cap: i32,
 ) -> i32 {
     next_dangly_prev_cap(cur_used, add_verts, cur_cap)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_alloc_bone_slot_pop_free(
-    free_bits: *mut u64,
-    words_len: usize,
-    bone_top: i32,
-) -> i32 {
-    let Some(bits) = (unsafe { slice_from_raw_mut(free_bits, words_len) }) else {
-        return -1;
-    };
-    alloc_bone_slot_pop_free(bits, bone_top)
 }
 
 #[unsafe(no_mangle)]
@@ -780,74 +758,6 @@ pub unsafe extern "C" fn cxrs_p19_scene_palette_moved(now: *const u32, prev: *co
         return 0;
     };
     u8::from(palette_moved(a, b))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_copy_bone_mask(
-    dst: *mut u32,
-    src: *const u32,
-    mask: u64,
-) -> u8 {
-    const N: usize = BONE_FLOATS as usize;
-    if !ranges_disjoint(dst, N, src, N) {
-        return 0;
-    }
-    let (Some(d), Some(s)) = (unsafe { array_mut::<u32, N>(dst) }, unsafe { array_ref::<u32, N>(src) })
-    else {
-        return 0;
-    };
-    copy_bone_mask(d, s, mask);
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_scene_bone_publish_slot(
-    now: *const u32,
-    prev: *mut u32,
-    dst_prev: *mut u32,
-    dst_curr: *mut u32,
-    is_fresh: u8,
-    rolled: u8,
-    catchup: u8,
-    seed_mask: u64,
-    pending_second: u64,
-    out: *mut SceneBonePublishOut,
-) -> u8 {
-    const N: usize = BONE_FLOATS as usize;
-    if !mut_ptr_ok(out)
-        || !ranges_disjoint(now, N, prev, N)
-        || !ranges_disjoint(now, N, dst_prev, N)
-        || !ranges_disjoint(now, N, dst_curr, N)
-        || !ranges_disjoint(prev, N, dst_prev, N)
-        || !ranges_disjoint(prev, N, dst_curr, N)
-        || !ranges_disjoint(dst_prev, N, dst_curr, N)
-        || !ranges_disjoint(prev, N, out, 1)
-        || !ranges_disjoint(dst_prev, N, out, 1)
-        || !ranges_disjoint(dst_curr, N, out, 1)
-    {
-        return 0;
-    }
-    let (Some(n_arr), Some(p_arr), Some(dp_arr), Some(dc_arr)) = (
-        unsafe { array_ref::<u32, N>(now) },
-        unsafe { array_mut::<u32, N>(prev) },
-        unsafe { array_mut::<u32, N>(dst_prev) },
-        unsafe { array_mut::<u32, N>(dst_curr) },
-    ) else {
-        return 0;
-    };
-    let res = bone_publish_slot(
-        n_arr,
-        p_arr,
-        dp_arr,
-        dc_arr,
-        is_fresh != 0,
-        rolled != 0,
-        catchup != 0,
-        seed_mask,
-        pending_second,
-    );
-    unsafe { *out = res };
-    1
 }
 
 #[unsafe(no_mangle)]
@@ -911,34 +821,13 @@ mod tests {
     #[test]
     fn ffi_aliasing_guards_reject_overlapping_buffers() {
         let mut keys = [3u64, 1, 2, 0];
-        let mut bones = [0u32; BONE_FLOATS as usize];
         let mut vis = [0i32; 4];
         let rank = [0i32; 4];
-        let mut pub_out = SceneBonePublishOut::default();
         let mut resref = [0u8; ENVMAP_RESREF_BYTES];
         unsafe {
             assert_eq!(
                 cxrs_p19_scene_radix_sort_order_keys(keys.as_mut_ptr(), keys.as_mut_ptr(), 4, u64::MAX, 1),
                 255
-            );
-            assert_eq!(
-                cxrs_p19_scene_copy_bone_mask(bones.as_mut_ptr(), bones.as_ptr(), u64::MAX),
-                0
-            );
-            assert_eq!(
-                cxrs_p19_scene_bone_publish_slot(
-                    bones.as_ptr(),
-                    bones.as_mut_ptr(),
-                    bones.as_mut_ptr(),
-                    bones.as_mut_ptr(),
-                    1,
-                    1,
-                    0,
-                    0,
-                    0,
-                    &mut pub_out,
-                ),
-                0
             );
             assert_eq!(
                 cxrs_p19_scene_sort_visible(vis.as_mut_ptr(), vis.as_mut_ptr(), 4, rank.as_ptr(), 4),
@@ -957,7 +846,6 @@ mod tests {
         assert_eq!(cxrs_p19_scene_pal_slot_bit(2), 2048);
         assert_eq!(cxrs_p19_scene_next_record_own_cap(4097, 4096), 8192);
         assert_eq!(cxrs_p19_scene_sky_record_slot(8192, 3), 8195);
-        assert_eq!(cxrs_p19_scene_next_bone_cap(17, 16, 16), 32);
         assert_eq!(cxrs_p19_scene_bone_offset_floats(2), 2048);
         assert_eq!(cxrs_p19_scene_bone_slot_from_index(-1, 8), -1);
 

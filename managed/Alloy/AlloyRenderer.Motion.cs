@@ -97,7 +97,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (bone < 0) return false;
         int s = bone / BoneCount;
-        return s < _boneSlots && PaletteMoved(in _boneStage.Span[s], in _bonePrevStage.Span[s]);
+        return s < _boneSlots && PaletteMoved(in PoseTable.Now[s], in PoseTable.Before[s]);
     }
 
     /// <summary>Does a moved draw join the sweep: it writes depth -- a blended one as a content pair's plain blend
@@ -160,18 +160,19 @@ public sealed unsafe partial class AlloyRenderer
             _recMovedAt[i] = keepAt; _recCastModel[i] = keepModel;
         }
 
-        check.Expect(EnsureBoneSlots(1) && _boneStage.Length > 0 && _bonePrevStage.Length > 0, "the bone stage holds one slot");
-        if (_boneStage.Length > 0 && _bonePrevStage.Length > 0)
+        DbFreeBone(DbAllocBone());
+        check.Expect(PoseTable.Slots > 0, "the bone stage holds one slot");
+        if (PoseTable.Slots > 0)
         {
             int i = MaxOwned - 1, keepBone = _oBone[i], keepSlots = _boneSlots, keepMv = _mvMovedAt[i];
-            BonePalette keepNow = _boneStage.Span[0], keepPrev = _bonePrevStage.Span[0];
+            BonePalette keepNow = PoseTable.Now[0], keepPrev = PoseTable.Before[0];
             _oBone[i] = 0; _boneSlots = 1; _mvMovedAt[i] = _frameSeq - 1;
-            _boneStage.Span[0] = a; _bonePrevStage.Span[0] = b;
+            PoseTable.Now[0] = a; PoseTable.Before[0] = b;
             check.Expect(SlotMoverNow(i, posed: true, dangly: false), "a standing skin whose staged pose changed is a mover");
-            _bonePrevStage.Span[0] = a;
+            PoseTable.Before[0] = a;
             check.Expect(!SlotMoverNow(i, posed: true, dangly: false), "a standing skin holding its pose is not");
             _oBone[i] = keepBone; _boneSlots = keepSlots; _mvMovedAt[i] = keepMv;
-            _boneStage.Span[0] = keepNow; _bonePrevStage.Span[0] = keepPrev;
+            PoseTable.Now[0] = keepNow; PoseTable.Before[0] = keepPrev;
         }
 
         check.Expect(MoverJoins((int)AlloyClass.Opaque, ownDepth: false, ownVertex: false), "an opaque part joins the sweep");

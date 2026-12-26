@@ -502,7 +502,7 @@ public sealed unsafe partial class AlloyRenderer
                 // A recipe swap (e.g. rigged dangly -> stock dynamic) can drop RecipeFlag.Skinned before PoseSkinned
                 // runs, stranding _oBone on a Fmt.Static draw; clear it and rebuild order/casters.
                 int b = _oBone[i];
-                if ((uint)b < (uint)_boneTop && _boneOwner[b] == i) FreeBoneSlot(b);
+                if (PoseTable.OwnerOf(b) == i) FreeBoneSlot(b);
                 _oBone[i] = -1;
                 DbWriteColumns(i, line.Row, _oDbRecipe[i]);
                 CasterGen++;
@@ -555,7 +555,7 @@ public sealed unsafe partial class AlloyRenderer
         _oTri[i] = IntPtr.Zero;
         // PoseSkinned only walks the skinned list, which drops this slot at the next rebuild
         int b = _oBone[i];
-        if ((uint)b < (uint)_boneTop && _boneOwner[b] == i) FreeBoneSlot(b);
+        if (PoseTable.OwnerOf(b) == i) FreeBoneSlot(b);
         _oBone[i] = -1;
         SetCastOk(i, false);   // #328: a vacated slot casts nothing, and the shadow side re-collects on it
         LightmapBake.Vacate(i);   // #674: its bake record reads unbaked

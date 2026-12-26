@@ -85,10 +85,11 @@ public sealed unsafe partial class AlloyRenderer
             Renderer.Threads.SetTransient(by == StagedBy.Main ? 0 : Chunks - 1);
             _stageDispatch.MinParallel = by == StagedBy.Main ? MinStageParallel : 1;
             _stageDispatch.Turns = by is StagedBy.Chunks or StagedBy.ChunksBackwards ? TakeTurns : null;
-            if (_boneTop != 0) throw new InvalidOperationException($"a suite before this one left {_boneTop} bone slots taken");
+            if (PoseTable.Top != 0) throw new InvalidOperationException($"a suite before this one left {PoseTable.Top} bone slots taken");
             Array.Clear(_stageCounters);
             // the pair starts as a session's does, so that it grows here too; a slot freed before leaves its lanes to the next
-            _boneStage.Free(); _bonePrevStage.Free(); _dbStage.Free(); _dbPrev.Free();
+            PoseTable.EmptyForCheck();
+            _back.Push(PoseTable.EmptyForCheck);
             _back.Push(PltColors.FreshForCheck());
             int white = OwnedTextures.WhiteName;
             _back.Push(() => { White = false; RustHost.P19TexStandInSetWhite((uint)white); });
@@ -100,7 +101,6 @@ public sealed unsafe partial class AlloyRenderer
 
         public void Dispose()
         {
-            for (int s = 0; s < _boneTop; s++) if (_boneOwner[s] == DbBoneOwner) DbFreeBone(s); else if (_boneOwner[s] >= 0) FreeBoneSlot(s);
             while (_back.Count > 0) _back.Pop()();
         }
 
@@ -284,14 +284,13 @@ public sealed unsafe partial class AlloyRenderer
         /// two blocks as the GPU has them after it, which hold what the stage does.</summary>
         private string Palettes()
         {
-            BoneState b = _bs;
             var s = new List<string>();
-            int slots = Math.Min(_boneSlots, _boneStage.Length);
-            ulong Bits(ulong[] slotBits, ulong[] masks, int slot) => slot >> 6 < slotBits.Length && (slotBits[slot >> 6] >> (slot & 63) & 1) != 0 && slot < masks.Length ? masks[slot] : 0;
+            int slots = Math.Min(_boneSlots, PoseTable.Slots);
+            static ulong Bits(PoseTable.Marks of, int slot) => (of.Slots[slot >> 6] >> (slot & 63) & 1) != 0 ? of[slot] : 0;
             for (int k = 0; k < slots; k++)
             {
-                if (_boneOwner[k] == -1) { if (_was.Remove($"bones {k}")) s.Add($"{k} free"); continue; }
-                string now = $"{k} {(_boneOwner[k] == DbBoneOwner ? "held" : $"seat {_boneOwner[k]}")} now {Lanes(_boneStage, k)} before {Lanes(_bonePrevStage, k)} sent {Bits(b.DirtyCurr, b.DirtyCurrMask, k):x}|{Bits(b.DirtyPrev, b.DirtyPrevMask, k):x} fresh {Bits(b.Fresh, b.FreshMask, k):x} second {Bits(b.CpuSecondHalf, b.CpuSecondHalfMask, k):x}";
+                if (PoseTable.OwnerOf(k) == -1) { if (_was.Remove($"bones {k}")) s.Add($"{k} free"); continue; }
+                string now = $"{k} {(PoseTable.OwnerOf(k) == DbBoneOwner ? "held" : $"seat {PoseTable.OwnerOf(k)}")} now {Lanes(PoseTable.Now, k)} before {Lanes(PoseTable.Before, k)} sent {Bits(PoseTable.Moved, k):x}|{Bits(PoseTable.MovedBefore, k):x} fresh {Bits(PoseTable.Anew, k):x} second {Bits(PoseTable.Owed, k):x}";
                 if (_was.GetValueOrDefault($"bones {k}") == now) continue;
                 _was[$"bones {k}"] = now;
                 s.Add(now);
@@ -301,26 +300,26 @@ public sealed unsafe partial class AlloyRenderer
             for (int k = 0; k < slots; k++)
             {
                 bool all = k >= _bonesHeld;   // a block that grew is sent whole
-                Send(_boneStage, _bones[_parity], k, all ? ulong.MaxValue : Bits(b.DirtyCurr, b.DirtyCurrMask, k) | Bits(b.DirtyPrev, b.DirtyPrevMask, k));
-                Send(_bonePrevStage, _bones[_parity ^ 1], k, all ? ulong.MaxValue : Bits(b.Fresh, b.FreshMask, k));
-                if (_boneOwner[k] == -1) continue;
-                _expect(Same(_boneStage, _bones[_parity], k), $"the GPU has another pose in bone slot {k} than was staged");
+                Send(PoseTable.Now, _bones[_parity], k, all ? ulong.MaxValue : Bits(PoseTable.Moved, k) | Bits(PoseTable.MovedBefore, k));
+                Send(PoseTable.Before, _bones[_parity ^ 1], k, all ? ulong.MaxValue : Bits(PoseTable.Anew, k));
+                if (PoseTable.OwnerOf(k) == -1) continue;
+                _expect(Same(PoseTable.Now, _bones[_parity], k), $"the GPU has another pose in bone slot {k} than was staged");
                 // a second pass of a frame binds the block of the first as the frame before's: nothing rolls between the two
-                _expect(_again || Same(_bonePrevStage, _bones[_parity ^ 1], k), $"the GPU has another pose of the frame before in bone slot {k} than was staged");
+                _expect(_again || Same(PoseTable.Before, _bones[_parity ^ 1], k), $"the GPU has another pose of the frame before in bone slot {k} than was staged");
             }
             _bonesHeld = Math.Max(_bonesHeld, slots);
-            BonesSent(b);
+            PoseTable.Sent();
             return s.Count == 0 ? "-" : s.Count <= 8 ? $"{slots} slots: {string.Join("; ", s)}" : $"{slots} slots: {s.Count} moved {TexRegistry.OracleHost.Digest(string.Join('\n', s))}: {s[0]}; .. {s[^1]}";
 
-            static string Lanes(NativeBuffer<BonePalette> of, int k) => TexRegistry.OracleHost.Digest(Convert.ToHexString(MemoryMarshal.AsBytes(of.Span.Slice(k, 1))))[..6];
-            static void Send(NativeBuffer<BonePalette> of, Matrix4x4[] to, int k, ulong lanes)
+            static string Lanes(ReadOnlySpan<BonePalette> of, int k) => TexRegistry.OracleHost.Digest(Convert.ToHexString(MemoryMarshal.AsBytes(of.Slice(k, 1))))[..6];
+            static void Send(ReadOnlySpan<BonePalette> of, Matrix4x4[] to, int k, ulong lanes)
             {
-                ReadOnlySpan<Matrix4x4> from = of.Span[k];
+                ReadOnlySpan<Matrix4x4> from = of[k];
                 Span<Matrix4x4> held = to.AsSpan(k * BoneCount, BoneCount);
                 for (int l = 0; l < BoneCount; l++) if ((lanes >> l & 1) != 0) held[l] = from[l];
             }
-            static bool Same(NativeBuffer<BonePalette> of, Matrix4x4[] held, int k)
-                => MemoryMarshal.AsBytes(of.Span.Slice(k, 1)).SequenceEqual(MemoryMarshal.AsBytes(held.AsSpan(k * BoneCount, BoneCount)));
+            static bool Same(ReadOnlySpan<BonePalette> of, Matrix4x4[] held, int k)
+                => MemoryMarshal.AsBytes(of.Slice(k, 1)).SequenceEqual(MemoryMarshal.AsBytes(held.AsSpan(k * BoneCount, BoneCount)));
         }
 
         /// <summary>The records this pass has to send, and the order they were marked in. What it does not name, the GPU has.</summary>

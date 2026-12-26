@@ -29,6 +29,8 @@ pub mod mesh_arena;
 pub mod mesh_bvh;
 pub mod piece_links;
 #[cfg(not(verus_keep_ghost))]
+pub mod poses;
+#[cfg(not(verus_keep_ghost))]
 pub mod recipe_class;
 #[cfg(not(verus_keep_ghost))]
 pub mod recipes;

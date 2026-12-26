@@ -604,14 +604,9 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>How many records the GPU side of the per-draw record and texture-handle blocks currently
     /// holds. A capacity growth reallocates both, which is why it forces a wholesale re-send.</summary>
     internal static int _recCapGpu;
-    /// <summary>The CPU stage behind the bone block. One region, rewritten every colour pass. It is native
-    /// and GROWS (<c>EnsureBoneSlots</c>) rather than dropping a crowd past the budget;
+    /// <summary>The slots of <see cref="PoseTable"/> the last pose pass reached: what the bone blocks hold.
     /// <c>Counters._boneHigh</c> is the per-report high-water mark that keeps the ceiling counted.</summary>
-    internal static NativeBuffer<BonePalette> _boneStage;
     internal static int _boneSlots;
-    /// <summary>Last frame's palette, slot for slot beside <see cref="_boneStage"/> (the two swap
-    /// once a frame), for the mover sweep's previous clip position. Streamed only when a skinned mover draws.</summary>
-    internal static NativeBuffer<BonePalette> _bonePrevStage;
     /// <summary>The frame this slot's model last moved at the velocity sweep's step -- the mover pick's
     /// twin of <c>_recMovedAt</c>, which moves at the shadow's coarser one.</summary>
     private static readonly int[] _mvMovedAt = new int[MaxOwned];
