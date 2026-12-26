@@ -59,6 +59,20 @@ are done with the next frame, which first folds what was marked since over rows 
 
 A line names its slot and its part, since the table may be ahead of it: do a slot's columns between its `Seat` line and its next `Vacate`.
 
+**The stage of a pass.** The route gives the parts of a pass in ranks, and each worker takes a share of them (`StageShare`, the game thread
+alone under 512 parts). A share is two Rust calls. `cxrs_stage_share` gives a part at rest the batch row it had and names the others; C#
+resolves those (`StageDbPart`: textures, colours, the pair it draws with), and `cxrs_stage_write` writes their records, bounds, caster
+verdicts and rows (`cx_core::alloy::db::stage`). A part that is at rest is staged in full once in 64 frames all the same, and a record that
+changes then is a write nobody marked: it is logged. Who may write when:
+
+| What | Written by | Read by |
+|---|---|---|
+| a slot's record, bounds, caster words, settled row, texture words | the one worker whose share has the slot, in a pass | the same; anyone between two passes |
+| what a share leaves for the whole pass: records to send, casters, bounds, counts | that worker, on its own piece of each list | the game thread, once every worker is done, in the order of the shares |
+| a slot's palette rows, its class and its wash; anything that logs, allocates or makes a GL name | the game thread. A worker that meets one leaves the part to it, its handles as they were | anyone in a pass |
+| the pose palettes (`cx_core::alloy::db::poses`) | the game thread: solved into a table of their own, and one call a pass puts what moved into the pair | anyone in a pass |
+
+
 ## Adding a service
 
 
