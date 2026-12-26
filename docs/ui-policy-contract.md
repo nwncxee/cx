@@ -104,6 +104,7 @@ The other panels (journal, character sheet, player list, compass, level up, bart
 - A disabled panel's window closes, is not drawn and takes no input until you enable the panel.
 - An attempt to open one sends `GUIEVENT_DISABLED_PANEL_ATTEMPT_OPEN` (14) with the panel number, as a stock client does.
 - `PopUpGUIPanel` opens a panel over your own disable, as on a stock client, and it stays open until it is closed.
+- `ActionExamine` does the same for the examine panels: a disable stops the player's own examines, not the ones you start.
 - The engine forgets every disable when the module unloads, and so does CX. Send them again at each login.
 
 A CX window added later that replaces a stock panel is covered by naming the panel on its `Window` (`ARCHITECTURE.md`,

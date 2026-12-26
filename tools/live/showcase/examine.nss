@@ -1,5 +1,6 @@
 //:: examine -- the examine windows: two longswords that share some properties, a creature, a placeable and the first
-//:: sword once more, each examined by the player at a known second after the area is reached.
+//:: sword once more, each examined by the player at a known second after the area is reached. Last, the item panel is
+//:: disabled and the server examines the second sword for the player, which still opens it.
 const string SWORD_A = "CXEXAMINE_A";
 const string SWORD_B = "CXEXAMINE_B";
 
@@ -38,6 +39,8 @@ void Show(object oPC)
     DelayCommand(24.0, Look(oPC, oMan, "creature"));
     DelayCommand(28.0, Look(oPC, oChest, "placeable"));
     DelayCommand(32.0, Look(oPC, oA, "sword a again"));
+    DelayCommand(42.0, SetGuiPanelDisabled(oPC, GUI_PANEL_EXAMINE_ITEM, TRUE));
+    DelayCommand(42.5, Look(oPC, oB, "sword b over a disabled panel"));
 }
 
 void Arm(object oPC, int nTries)

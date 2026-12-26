@@ -73,7 +73,8 @@ new Window(0, 0, 0, 0) { StandsFor = GuiPanel.Spellbook, OnPanelDisabled = Close
 - `PanelTarget` names the object the window shows, for a server that disabled the panel for one object (the map
   windows give the area). Without it the window answers only to a disable that names no object.
 - The server may open a panel it has disabled (`PopUpGUIPanel`). A window it can open records
-  `GuiPanels.OpenedOverDisable(panel)` as it opens and returns that from `ServerOpened`.
+  `GuiPanels.OpenedOverDisable(panel)` as it opens and returns that from `ServerOpened`. An examine the server sends is
+  such an open too, without the flag `PopUpGUIPanel` sets (`ExamineDoc.OverDisable`).
 - Where the player opens the window, ask `GuiPanels.RefuseOpen(panel)` first. The block alone would hide the
   window, but the refusal is what sends the server `GUIEVENT_DISABLED_PANEL_ATTEMPT_OPEN`, as the stock panel does.
   This matters most where a CX hook replaces the stock open function outright, because the stock function is where
