@@ -1979,10 +1979,10 @@ public sealed unsafe partial class AlloyRenderer
         _settledAt.Part = SceneDb.Parts.MarkClock; _settledAt.Obj = SceneDb.Objects.MarkClock;
         if (_stageTexSerial != _texSerialWas) { _texSerialMoves++; _texSerialWas = _stageTexSerial; }
         long tStage = FrameZones.Now;
-        bool parallel = chunks > 1 && routed >= MinStageParallel;
+        bool parallel = chunks > 1 && routed >= _stageDispatch.MinParallel;
         if (routed > 0)
         {
-            if (parallel && StagePool.Run(chunks, _log))
+            if (parallel && (_stageDispatch.Turns?.Invoke(chunks) ?? StagePool.Run(chunks, _log)))
             {
                 DrainStageDeps();
                 if (_stageDispatch.AnyDeferred)
@@ -3345,6 +3345,10 @@ public sealed unsafe partial class AlloyRenderer
         public int Routed;
         public bool Lighting;
         public bool AnyDeferred;
+        /// <summary>The routed parts from which the pool takes a share, which a check lowers.</summary>
+        public int MinParallel = MinStageParallel;
+        /// <summary>A check's stand-in for the pool: runs the chunks in the order it likes.</summary>
+        public Func<int, bool>? Turns;
         public BatchCacheSlot? LastSrcSlot;
         public int LastSrcBuildId;
         public int LastSrcCount;

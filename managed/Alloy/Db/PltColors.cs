@@ -338,6 +338,14 @@ internal static unsafe class PltColors
         _dirtyLo = int.MaxValue; _dirtyHi = -1;
     }
 
+    /// <summary>Off-device only: a block nobody staged a colour into, until the call it answers puts the one before back.</summary>
+    internal static Action FreshForCheck()
+    {
+        (uint[] words, int sized, bool ever, int lo, int hi) = (_words, _sized, _everPlt, _dirtyLo, _dirtyHi);
+        (_words, _sized, _everPlt, _dirtyLo, _dirtyHi) = (new uint[Records * WordsPerRecord], 0, false, int.MaxValue, -1);
+        return () => (_words, _sized, _everPlt, _dirtyLo, _dirtyHi) = (words, sized, ever, lo, hi);
+    }
+
     internal static string Note()
         => $"pltrows: {_colorWrites} colour writes, {_writes} record writes, {_uploads} uploads"
          + (_clamped == 0 ? "" : $", {_clamped} rows CLAMPED to the master palette")

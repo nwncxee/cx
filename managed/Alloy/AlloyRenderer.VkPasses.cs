@@ -777,41 +777,47 @@ public sealed unsafe partial class AlloyRenderer
                 VkUploadBoneMask(cl, VkBones, _boneStage.Span, b.DirtyCurr, b.DirtyCurrMask, b.DirtyPrev, b.DirtyPrevMask, slots);
                 VkUploadBoneMask(cl, VkPrevBones, _bonePrevStage.Span, b.Fresh, b.FreshMask, null, null, slots);
             }
-            int nWords = Math.Max(b.DirtyCurr.Length, Math.Max(b.DirtyPrev.Length, b.Fresh.Length));
-            for (int w = 0; w < nWords; w++)
-            {
-                ulong currW = w < b.DirtyCurr.Length ? b.DirtyCurr[w] : 0UL;
-                ulong prevW = w < b.DirtyPrev.Length ? b.DirtyPrev[w] : 0UL;
-                ulong freshW = w < b.Fresh.Length ? b.Fresh[w] : 0UL;
-                ulong anyW = currW | prevW | freshW;
-                if (anyW == 0) continue;
-                ulong nextPrevW = 0;
-                while (anyW != 0)
-                {
-                    int bit = BitOperations.TrailingZeroCount(anyW);
-                    anyW &= anyW - 1;
-                    int slot = (w << 6) + bit;
-                    ulong currM = (currW & (1UL << bit)) != 0 && slot < b.DirtyCurrMask.Length ? b.DirtyCurrMask[slot] : 0UL;
-                    ulong freshM = (freshW & (1UL << bit)) != 0 && slot < b.FreshMask.Length ? b.FreshMask[slot] : 0UL;
-                    ulong secondM = slot < b.CpuSecondHalfMask.Length ? b.CpuSecondHalfMask[slot] : 0UL;
-                    // Bones written identically to BOTH VkBones and VkPrevBones this frame (FreshMask & ~CpuSecondHalfMask)
-                    // already agree across the ping-pong pair and skip the next frame's second-half GPU upload.
-                    ulong nextPrevM = currM & ~(freshM & ~secondM);
-                    if (slot < b.DirtyPrevMask.Length) b.DirtyPrevMask[slot] = nextPrevM;
-                    if (slot < b.DirtyCurrMask.Length) b.DirtyCurrMask[slot] = 0;
-                    if (slot < b.FreshMask.Length) b.FreshMask[slot] = 0;
-                    if (nextPrevM != 0) nextPrevW |= 1UL << bit;
-                }
-                if (w < b.DirtyPrev.Length) b.DirtyPrev[w] = nextPrevW;
-                if (w < b.DirtyCurr.Length) b.DirtyCurr[w] = 0;
-                if (w < b.Fresh.Length) b.Fresh[w] = 0;
-            }
+            BonesSent(b);
         }
         else if (!_skinning && (!s.BonesA.IsNull || !s.BonesB.IsNull))
         {
             s.BoneSeedAllFrames = 2;
         }
         return true;
+    }
+
+    /// <summary>This frame's bones are sent: the lanes the next frame's block still lacks are what it sends besides its own.</summary>
+    private static void BonesSent(BoneState b)
+    {
+        int nWords = Math.Max(b.DirtyCurr.Length, Math.Max(b.DirtyPrev.Length, b.Fresh.Length));
+        for (int w = 0; w < nWords; w++)
+        {
+            ulong currW = w < b.DirtyCurr.Length ? b.DirtyCurr[w] : 0UL;
+            ulong prevW = w < b.DirtyPrev.Length ? b.DirtyPrev[w] : 0UL;
+            ulong freshW = w < b.Fresh.Length ? b.Fresh[w] : 0UL;
+            ulong anyW = currW | prevW | freshW;
+            if (anyW == 0) continue;
+            ulong nextPrevW = 0;
+            while (anyW != 0)
+            {
+                int bit = BitOperations.TrailingZeroCount(anyW);
+                anyW &= anyW - 1;
+                int slot = (w << 6) + bit;
+                ulong currM = (currW & (1UL << bit)) != 0 && slot < b.DirtyCurrMask.Length ? b.DirtyCurrMask[slot] : 0UL;
+                ulong freshM = (freshW & (1UL << bit)) != 0 && slot < b.FreshMask.Length ? b.FreshMask[slot] : 0UL;
+                ulong secondM = slot < b.CpuSecondHalfMask.Length ? b.CpuSecondHalfMask[slot] : 0UL;
+                // Bones written identically to BOTH VkBones and VkPrevBones this frame (FreshMask & ~CpuSecondHalfMask)
+                // already agree across the ping-pong pair and skip the next frame's second-half GPU upload.
+                ulong nextPrevM = currM & ~(freshM & ~secondM);
+                if (slot < b.DirtyPrevMask.Length) b.DirtyPrevMask[slot] = nextPrevM;
+                if (slot < b.DirtyCurrMask.Length) b.DirtyCurrMask[slot] = 0;
+                if (slot < b.FreshMask.Length) b.FreshMask[slot] = 0;
+                if (nextPrevM != 0) nextPrevW |= 1UL << bit;
+            }
+            if (w < b.DirtyPrev.Length) b.DirtyPrev[w] = nextPrevW;
+            if (w < b.DirtyCurr.Length) b.DirtyCurr[w] = 0;
+            if (w < b.Fresh.Length) b.Fresh[w] = 0;
+        }
     }
 
     /// <summary>Upload tight sub-slot bone matrix runs from the union of per-slot masks

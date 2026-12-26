@@ -27,6 +27,9 @@ internal static unsafe partial class TexRegistry
         /// <summary>Why the file cannot be decoded, null for a good one.</summary>
         public string? Bad;
         public ushort Layers;
+
+        /// <summary>A palette picture, which a part draws through its wearer's ten rows.</summary>
+        internal static OracleFile Palette(TexCoverage cov = TexCoverage.Opaque) => new() { Type = PltResType, Layers = 0x2A, Cov = cov };
     }
 
     /// <summary>The registry as <see cref="TexOracle"/> drives and reads it: a table of its own from empty, files and a

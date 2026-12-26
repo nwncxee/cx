@@ -26,6 +26,16 @@ internal static partial class FluidWater
     /// <summary>True when at least one world object currently carries water submersion wetness.</summary>
     internal static bool HasAnyWet => _s.WetCount > 0;
 
+    /// <summary>Off-device only: root object <paramref name="o"/> wears the wet bits <paramref name="upper"/>, or none.</summary>
+    internal static void WetForCheck(int o, uint upper)
+    {
+        FluidWaterState s = _s;
+        uint was = s.WetUpperByObj[o];
+        s.WetUpperByObj[o] = upper;
+        s.WetCount += (upper != 0u ? 1 : 0) - (was != 0u ? 1 : 0);
+        if (was == 0u && upper != 0u) s.WetClock++;
+    }
+
     /// <summary>Monotonic clock bumped whenever a dry object acquires non-zero water submersion wetness.</summary>
     internal static int WetClock => _s.WetClock;
 
