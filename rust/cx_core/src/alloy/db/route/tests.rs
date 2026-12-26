@@ -661,6 +661,25 @@ fn same_as_whole(w: &mut World, taken: &Told, asked: u32, what: &str) {
     }
 }
 
+#[test]
+fn who_waits_and_who_moves_are_drawn_as_the_order_has_them() {
+    let mut w = World::new();
+    for (feature, part) in [(1, 4), (2, 1), (3, 8), (4, 2)] {
+        for cls in [OPAQUE, BLENDED] {
+            let part = part + if cls == OPAQUE { 0 } else { 12 };
+            let i = w.sit(part, cls as u8, 5.0);
+            w.seated.at.feat[i][0] = feature as f32;
+            // the still ones are of a level that is not shown now
+            w.level[part] = if part % 4 == 0 { 0 } else { 2 };
+        }
+    }
+    let taken = w.take(ONCE | AREA | FREE).0;
+    assert_eq!((w.counts.0, w.counts.1, taken.still.iter().flatten().count()), (2, 2, 0));
+    w.level.fill(0);
+    assert_eq!(w.pass(ONCE | AREA | FREE | KEPT | KEPT_BLENDED | NAMED | NAMED_BLENDED).0.solid[0], [4, 1, 8, 2].map(|p| w.seat(p) as i32));
+    same_as_whole(&mut w, &taken, ONCE & !PREPARE | AREA | KEPT_BLENDED | NAMED | NAMED_BLENDED, "by name");
+}
+
 /// Parts come, go, move, fade and are cut before a camera that walks; a pass from kept slots draws what a pass from nothing does, and
 /// the set it walks has whoever is in view.
 #[test]

@@ -115,7 +115,7 @@ mod tests {
         let ours = LAYOUT.map(|n| n as i32);
         let mut other = ours;
         other[7] += 4;
-        let mut seats = Seats::new(Sizes { slots: 3, recipes: 2, parts: 3, objects: 1 });
+        let seats = Seats::new(Sizes { slots: 3, recipes: 2, parts: 3, objects: 1 });
         seats.count(Counts { high: 3, live: 2, free: 1, avail: 0 });
         seats.name(0, 1, 0);
         // a part nobody has: walked, and not drawn
