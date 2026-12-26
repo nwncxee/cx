@@ -1099,6 +1099,7 @@ rva	nk_clear	0xa77df0	# NkClear
 rva	nk_sdl.ogl.cmds	0x14299d8	# NkCmds (DATA)
 rva	nk_sdl.ogl.tex_null	0x1429a50	# NkTexNull (DATA)
 rva	nk_font_text_width	0xa6ba50	# NkFontTextWidth
+rva	nk_text_clamp	0xa72c20	# NkTextClamp
 rva	nk_draw_list_add_text	0xa7de20	# NkDrawListAddText
 rva	nk_edit_buffer	0xa817d0	# NkEditBuffer
 rva	nk_tooltip	0xa91180	# NkTooltip
@@ -1115,6 +1116,7 @@ lva	Nui::JSON::DynamicBinding::s_array_index	0x18ab050	# NuiArrayIndex (DATA)
 lva	nk_layout_widget_space	0xdd8340	# NkLayoutWidgetSpace
 lva	Nui::JSON::PushEvent	0x86f680	# NuiEventPush
 lva	nk_font_text_width	0xde3fe0	# NkFontTextWidth
+lva	nk_text_clamp	0xddb620	# NkTextClamp
 lva	Nui::Layout::Widgets::text::draw	0x8b2e20	# NuiTextWidgetDraw
 
 # ---- CX-109/110 ----
@@ -1193,6 +1195,8 @@ offset	CCAppearanceInfo	appearanceType	0xcc	0xcc	# AppearType
 offset	CCAppearanceInfo	headVariation	0xce	0xce	# AppearHead
 offset	CCAppearanceInfo	gender	0xd0	0xd0	# AppearGender
 offset	CCAppearanceInfo	phenoType	0xd1	0xd1	# AppearPheno
+# Skin, hair and the two tattoos, one byte each, in the order the body-parts and cloak builders give them to the PLT layers 0, 1 and 6 (both images).
+offset	CCAppearanceInfo	bodyColors	0xd2	0xd2	# AppearBodyColors
 offset	CCAppearanceInfo	tailVariation	0xd8	0xd8	# AppearTail
 offset	CCAppearanceInfo	wingVariation	0xdc	0xdc	# AppearWing
 offset	CCAppearanceInfo	cloakColors	0xec	0xec	# AppearCloakColors
@@ -1296,6 +1300,19 @@ offset	NkCommandText	background	0x18	0x18	# NkCmdTextBackground
 offset	NkUserFont	userData	0x0	0x0	# NkFontUserData
 offset	NkUserFont	height	0x8	0x8	# NkFontHeight
 offset	NkUserFont	width	0x10	0x10	# NkFontWidth
+offset	NkContext	keys	0x0	0x0	# NkCtxKeys
+offset	NkContext	styleFont	0x170	0x170	# NkCtxStyleFont
+offset	NkContext	editBorder	0x2b24	0x2b24	# NkCtxEditBorder
+offset	NkContext	editPadY	0x2b3c	0x2b3c	# NkCtxEditPadY
+offset	NkContext	editRowPad	0x2b40	0x2b40	# NkCtxEditRowPad
+offset	NkPanel	flags	0x4	0x4	# NkPanelFlags
+offset	NkTextEdit	text	0x18	0x18	# NkEditText
+offset	NkTextEdit	scrollY	0xa4	0xa4	# NkEditScrollY
+offset	NkTextEdit	cursor	0xa8	0xa8	# NkEditCursor
+offset	NkTextEdit	selectStart	0xac	0xac	# NkEditSelectStart
+offset	NkTextEdit	selectEnd	0xb0	0xb0	# NkEditSelectEnd
+offset	NkTextEdit	active	0xb9	0xb9	# NkEditActive
+offset	NkTextEdit	wrapWidth	0x1508	0x1508	# NkEditWrapWidth
 offset	NkCommandImage	color	0x30	0x30	# NkCmdImageColor
 offset	CallBack	seamName	0x0	0x0	# SeamCallBackName
 offset	CNWCPlaceable	bodyBag	0x1dc	0x1bc	# PlaceableBodyBag

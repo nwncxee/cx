@@ -14,7 +14,7 @@ public static class Capabilities
 
     private sealed class State
     {
-        public readonly List<(string Name, int Version, Func<bool> Live)> Entries = [];
+        public readonly List<(string Name, Func<int> Version)> Entries = [];
         public Action<string, int>? Send;
         public bool LoggedIn;
         public string Version = Product.Version;
@@ -23,7 +23,10 @@ public static class Capabilities
     private static State _s = new();
 
     /// <summary>Adds one capability. <paramref name="live"/> is read at every advertise.</summary>
-    public static void Register(string name, int version, Func<bool> live) => _s.Entries.Add((name, version, live));
+    public static void Register(string name, int version, Func<bool> live) => Register(name, () => live() ? version : 0);
+
+    /// <summary>Adds one capability whose version depends on what else is live. <paramref name="version"/> is read at every advertise; 0 is not live.</summary>
+    internal static void Register(string name, Func<int> version) => _s.Entries.Add((name, version));
 
     /// <summary>Packs <c>v0.7.0-12-gabc</c> or <c>0.7.0</c> into <c>7000</c>; anything unparsable is 0.</summary>
     public static int PackVersion(string v) => RustHost.CapabilitiesPackVersion(v);
@@ -36,7 +39,8 @@ public static class Capabilities
         var l = new List<(string, int)> { (VersionProperty, PackVersion(version)) };
         foreach (var e in _s.Entries)
         {
-            if (e.Live()) l.Add((Prefix + e.Name, e.Version));
+            int live = e.Version();
+            if (live != 0) l.Add((Prefix + e.Name, live));
             else if (withdrawn) l.Add((Prefix + e.Name, 0));
         }
         return l;
@@ -94,6 +98,10 @@ public static class Capabilities
         check.Expect(string.Join(",", sent) == "cx_version=7000,cx_cap_itemicon=0,cx_cap_other=3", "refresh withdraws a capability as 0");
         sent.Clear();
         check.Expect(Tell("cx_x", 5) && string.Join(",", sent) == "cx_x=5", "a feature's own property goes the way the login set does");
+        int level = 4;
+        Register("image", () => level);
+        sent.Clear(); level = 3; Refresh();
+        check.Expect(sent[^1] == "cx_cap_image=3", "a version that fell is sent as it is now");
         _s = saved;
         log.Info(check.Ok ? "Capabilities.SelfCheck: passed" : "Capabilities.SelfCheck: FAILED");
     }

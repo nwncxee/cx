@@ -42,17 +42,7 @@ internal static unsafe class StandingHead
     /// <summary>The head height of <paramref name="o"/> in its own frame, with the first frame of its standing animation on it. Cold.</summary>
     internal static float Measure(DbId o, ModelDef model, ReadOnlySpan<byte> bone)
     {
-        AnimDef? stand = null;
-        float scale = 1f;
-        foreach (string name in Standing)
-        {
-            // a name the model does not know resolves to its default animation, which is no stand
-            ModelCache.AnimLookup got = ModelCache.Resolve(model, name);
-            if (got.Anim == null || !string.Equals(got.Anim.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
-            (stand, scale) = (got.Anim, got.Scale);
-            break;
-        }
-        stand ??= Rest;
+        AnimDef stand = Stance(model, out float scale);
         var pick = default(RustHeadPick);
         Span<byte> buf = stackalloc byte[MaxName];
         int first = SceneDb.ObjPartFirst[o.Index], n = SceneDb.ObjPartCount[o.Index];
@@ -69,8 +59,23 @@ internal static unsafe class StandingHead
         return RustHost.CameraHeadHeight(in pick);
     }
 
+    /// <summary><paramref name="model"/>'s standing animation and the scale its positions play at, or the rest pose when it has none.</summary>
+    internal static AnimDef Stance(ModelDef model, out float scale)
+    {
+        foreach (string name in Standing)
+        {
+            // a name the model does not know resolves to its default animation, which is no stand
+            ModelCache.AnimLookup got = ModelCache.Resolve(model, name);
+            if (got.Anim == null || !string.Equals(got.Anim.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+            scale = got.Scale;
+            return got.Anim;
+        }
+        scale = 1f;
+        return Rest;
+    }
+
     /// <summary>No keys: every node keeps its rest pose.</summary>
-    private static readonly AnimDef Rest = new() { Name = "rest" };
+    internal static readonly AnimDef Rest = new() { Name = "rest" };
 
     /// <summary>Longest node name read; an MDL node name is a <c>char[32]</c>.</summary>
     private const int MaxName = 64;

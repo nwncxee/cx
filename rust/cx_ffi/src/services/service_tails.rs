@@ -7,13 +7,14 @@
 use alloc::vec::Vec;
 use core::mem::{ManuallyDrop, size_of};
 
+use cx_core::nui::card_fetch::{covers, next_timer};
 use cx_core::nui::tails::{
     HeldModelState, ITEM_REF_LEN, LookData, VFX_MAX_ROWS, VfxRow, blend_over, decode_plt_layer,
     emit_tga_cropped, fnv1a_32, format_winning_source, is_vfx_all, model_ref_hash_u16, parse_look,
     parse_stand_in, parse_vfx_list, part_of_node, plan_vfx, plt_texel, vfx_problem, why_other,
 };
 use cx_core::services::panels::{
-    PanelStyleData, align_shift, anchor_pos, classify_icon_src, decode_style, encode_cards,
+    PanelStyleData, align_shift, anchor_pos, cards_fetch, classify_icon_src, decode_style, encode_cards,
     encode_runs, encode_style, expand_subject, frame_edge_rects, glow_ring_alpha, glow_steps,
     is_weight_bytes, mix_rgba, name_ok_str, parse_cards_json, parse_markup, parse_style_json,
     pulse_alpha, snap_size, wants_native,
@@ -597,6 +598,8 @@ pub unsafe extern "C" fn cxrs_held_picks_release(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_held_picks_find(
+    win_ptr: *const u8,
+    win_len: usize,
     id_ptr: *const u8,
     id_len: usize,
     out_ptr: *mut u8,
@@ -604,12 +607,144 @@ pub unsafe extern "C" fn cxrs_held_picks_find(
 ) -> i32 {
     let id = unsafe { utf8_or_empty(id_ptr, id_len) };
     let out = unsafe { bytes_from_raw_mut(out_ptr, out_cap) };
-    nui_tails::held_picks_find(id, out)
+    let window = unsafe { utf8_or_empty(win_ptr, win_len) };
+    nui_tails::held_picks_find(window, id, out)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_held_picks_reset() {
     nui_tails::held_picks_reset();
+}
+
+// Fetched cards: which elements were asked for, and the pool slot of each card that answered.
+
+#[inline]
+fn slot_or_none(slot: Option<usize>) -> i32 {
+    slot.map_or(-1, |s| s as i32)
+}
+
+/// `1` the first time the element is asked for, `0` from then on until it is forgotten.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_card_fetch_ask(
+    win_ptr: *const u8,
+    win_len: usize,
+    id_ptr: *const u8,
+    id_len: usize,
+    row: i32,
+    img_ptr: *const u8,
+    img_len: usize,
+) -> u8 {
+    let window = unsafe { bytes_from_raw(win_ptr, win_len) };
+    let id = unsafe { bytes_from_raw(id_ptr, id_len) };
+    let image = unsafe { bytes_from_raw(img_ptr, img_len) };
+    u8::from(nui_tails::card_fetch().lock().ask(window, id, row, image))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_card_fetch_answers(key_ptr: *const u8, key_len: usize) -> u8 {
+    let key = unsafe { bytes_from_raw(key_ptr, key_len) };
+    u8::from(nui_tails::card_fetch().lock().answers(key))
+}
+
+/// `1` when the stand-in `stand` stands in for the card of `key`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_card_fetch_covers(
+    stand_ptr: *const u8,
+    stand_len: usize,
+    key_ptr: *const u8,
+    key_len: usize,
+) -> u8 {
+    let stand = unsafe { bytes_from_raw(stand_ptr, stand_len) };
+    let key = unsafe { bytes_from_raw(key_ptr, key_len) };
+    u8::from(covers(stand, key))
+}
+
+/// The slot to file the card of `key` under, whoever held it before, or `-1` when there is none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_card_fetch_put(key_ptr: *const u8, key_len: usize) -> i32 {
+    let key = unsafe { bytes_from_raw(key_ptr, key_len) };
+    slot_or_none(nui_tails::card_fetch().lock().put(key))
+}
+
+/// The slot of the card held under `key`, or `-1`. Counts as a use of it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_card_fetch_find(key_ptr: *const u8, key_len: usize) -> i32 {
+    let key = unsafe { bytes_from_raw(key_ptr, key_len) };
+    slot_or_none(nui_tails::card_fetch().lock().find(key))
+}
+
+/// Drops the card unused the longest other than `keep`'s: its slot, or `-1` when there is none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_card_fetch_evict(keep_ptr: *const u8, keep_len: usize) -> i32 {
+    let keep = unsafe { bytes_from_raw(keep_ptr, keep_len) };
+    slot_or_none(nui_tails::card_fetch().lock().evict(keep))
+}
+
+/// Drops the card of `key` alone, its element still counted as asked: its slot, or `-1`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_card_fetch_drop(key_ptr: *const u8, key_len: usize) -> i32 {
+    let key = unsafe { bytes_from_raw(key_ptr, key_len) };
+    slot_or_none(nui_tails::card_fetch().lock().drop_key(key))
+}
+
+/// The first `{timer.<id>}` in `text` at or after byte `from`: writes the byte range of its id. `0` when there is none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_card_next_timer(
+    text_ptr: *const u8,
+    text_len: usize,
+    from: usize,
+    start: *mut u32,
+    end: *mut u32,
+) -> u8 {
+    let Ok(text) = core::str::from_utf8(unsafe { bytes_from_raw(text_ptr, text_len) }) else {
+        return 0;
+    };
+    match next_timer(text, from) {
+        Some((s, e)) if !start.is_null() && !end.is_null() => {
+            unsafe {
+                *start = s as u32;
+                *end = e as u32;
+            }
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// The server released a key, or with a `family` every key of it under a prefix. Clears `held[slot]` of each card that
+/// goes with it and returns how many went; `held` has a byte for each of the pool's slots.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_card_fetch_release(
+    fam_ptr: *const u8,
+    fam_len: usize,
+    key_ptr: *const u8,
+    key_len: usize,
+    held_ptr: *mut u8,
+    held_len: usize,
+) -> i32 {
+    let family = unsafe { bytes_from_raw(fam_ptr, fam_len) };
+    let key = unsafe { bytes_from_raw(key_ptr, key_len) };
+    let held = unsafe { bytes_from_raw_mut(held_ptr, held_len) };
+    let mut gone = 0;
+    let freed = |slot: usize| {
+        gone += 1;
+        if let Some(h) = held.get_mut(slot) {
+            *h = 0;
+        }
+    };
+    let mut pool = nui_tails::card_fetch().lock();
+    if family.is_empty() {
+        pool.release_key(key, freed);
+    } else {
+        pool.release_prefix(family, key, freed);
+    }
+    gone
+}
+
+/// `FETCH_NO`, `FETCH_YES` or `FETCH_BAD` for one card line.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_cards_fetch(json_ptr: *const u8, json_len: usize) -> u8 {
+    cards_fetch(unsafe { utf8_or_empty(json_ptr, json_len) })
 }
 
 // ---------------------------------------------------------------------------

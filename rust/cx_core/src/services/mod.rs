@@ -15,6 +15,7 @@ pub mod dialog;
 pub mod effects;
 #[cfg(not(verus_keep_ghost))]
 pub mod examine;
+pub mod hotkey_code;
 pub mod hotkey_consent;
 pub mod hotkey_store;
 #[cfg(not(verus_keep_ghost))]
@@ -30,6 +31,7 @@ pub mod mod_manifest;
 pub mod nameplate;
 pub mod nameplate_style;
 pub mod panels;
+pub mod place;
 pub mod quickbar;
 pub mod radial;
 pub mod sound;

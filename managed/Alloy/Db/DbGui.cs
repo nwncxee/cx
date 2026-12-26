@@ -199,7 +199,7 @@ internal static unsafe partial class DbGui
                          : _dumped < DumpLayers && !_sceneDumped[s] && ++_sceneSeen[s] >= DumpAt;
         _dumpLayer = dump;
         _dumpObjN = 0; _dumpPartN = 0;
-        _lKind = _lOff = _lNoRecipe = _lNoGeom = _lNoPalette = _lNoTex = 0;
+        _skips = default;
         bool trackBounds = redirect == 0 && CX.Ui.UiKnobs.NativeMove.V;
         SceneBoundsAcc bounds = default;
         if (members != null)
@@ -225,7 +225,8 @@ internal static unsafe partial class DbGui
             issued = 0;
         }
         else GuiCapture.EndDbLayer();
-        if (redirect != 0 && issued > 0) CX.Services.Nui.NuiModelDoll.MarkRendered(slot!);
+        if (redirect != 0 && issued > 0)
+            CX.Services.Nui.NuiModelDoll.MarkRendered(slot!, issued, _lPending == pendingBefore && _skips.NoGeom == 0 && _skips.NoPalette == 0 && _skips.NoEnv == 0);
         LastWhy = clear ? 'C' : 'd'; LastIssued = issued;
         return Close(s, in v, dump, walked, hidden, texts, issued, near, far, clear, lit);
     }
@@ -324,8 +325,8 @@ internal static unsafe partial class DbGui
                 + $"near={v.Near:F1} far={v.Far:F1} campos=({v.CamPos.X:F2},{v.CamPos.Y:F2},{v.CamPos.Z:F2}) "
                 + $"objects={walked} ({hidden} hidden, {texts} text) of {SceneDb.SceneObjects[s]?.Count ?? -1} "
                 + $"scene members, draws={issued}"
-                + $" skipped: {_lKind} non-mesh, {_lOff} disabled/merged, {_lNoRecipe} no-recipe, "
-                + $"{_lNoGeom} no-geometry, {_lNoPalette} no-palette, {_lNoTex} untextured");
+                + $" skipped: {_skips.Kind} non-mesh, {_skips.Off} disabled/merged, {_skips.NoRecipe} no-recipe, "
+                + $"{_skips.NoGeom} no-geometry, {_skips.NoPalette} no-palette, {_skips.NoTex} untextured");
         }
         return issued;
     }
@@ -354,7 +355,13 @@ internal static unsafe partial class DbGui
     private static readonly int[] _sceneSeen = new int[SceneDb.MaxScenes];
     private static readonly uint[] _sceneSeenId = new uint[SceneDb.MaxScenes];
     /// <summary>Per-layer skip tallies, so a panel that draws nothing says WHICH filter ate its parts.</summary>
-    private static int _lKind, _lOff, _lNoRecipe, _lNoGeom, _lNoPalette, _lNoTex;
+    private struct LayerSkips
+    {
+        public int Kind, Off, NoRecipe, NoGeom, NoPalette, NoTex;
+        /// <summary>The layer's parts drawn without an environment map that is still loading.</summary>
+        public int NoEnv;
+    }
+    private static LayerSkips _skips;
 
     /// <summary>One GUI control's model geometry: an ordinary object whose parts the feed seated and whose
     /// recipe it interned -- a button's states are ANIMATIONS, so the pose is whatever <c>PartWorld</c> holds
@@ -373,23 +380,23 @@ internal static unsafe partial class DbGui
         int issued = 0;
         for (int p = first; p < first + count; p++)
         {
-            if (!SceneDb.Parts.LiveAt(p) || !SceneDb.PartEnabled[p] || SceneDb.PartMerged[p]) { _lOff++; continue; }
+            if (!SceneDb.Parts.LiveAt(p) || !SceneDb.PartEnabled[p] || SceneDb.PartMerged[p]) { _skips.Off++; continue; }
             PartKind kind = SceneDb.PartKindOf[p];
             if (kind != PartKind.Mesh && kind != PartKind.Skin && kind != PartKind.Dangly
-                && kind != PartKind.AnimMesh) { _lKind++; continue; }
+                && kind != PartKind.AnimMesh) { _skips.Kind++; continue; }
             int recipe = SceneDb.PartRecipe[p];
-            if (recipe < 0) { _noRecipe++; _lNoRecipe++; continue; }
+            if (recipe < 0) { _noRecipe++; _skips.NoRecipe++; continue; }
             int range = DrawRecipe.Range(recipe);
-            if (range < 0) { _noGeometry++; _lNoGeom++; continue; }
+            if (range < 0) { _noGeometry++; _skips.NoGeom++; continue; }
             if (!MeshArena.Draw(range, 0, out int baseVertex, out nint off, out int idx, out _))
             {
                 // On the first frame a vertex-format section is used (boot or after ContextLost), TakeFrame()
                 // filled the mirror after DbFeed.Pumps() ran. Pump once now so frame 0 draws the panel.
                 if (!MeshArena.Resident(MeshArena.FormatOf(range))) MeshArena.Pump();
                 if (!MeshArena.Draw(range, 0, out baseVertex, out off, out idx, out _))
-                { _noGeometry++; _lNoGeom++; continue; }
+                { _noGeometry++; _skips.NoGeom++; continue; }
             }
-            if (idx <= 0) { _noGeometry++; _lNoGeom++; continue; }
+            if (idx <= 0) { _noGeometry++; _skips.NoGeom++; continue; }
 
             RecipeFlag fl = DrawRecipe.Flags(recipe);
             int bones = -1;
@@ -399,7 +406,7 @@ internal static unsafe partial class DbGui
                 // A skinmesh's arena vertices are in BIND space: drawn without its palette it collapses onto
                 // the origin, which reads as a missing control rather than as a missing pose. A rigged dangly
                 // part's are in NODE space, so no palette is its rest pose, which is a drawable thing.
-                if (bones < 0 && (fl & RecipeFlag.Dangly) == 0) { _noPalette++; _lNoPalette++; continue; }
+                if (bones < 0 && (fl & RecipeFlag.Dangly) == 0) { _noPalette++; _skips.NoPalette++; continue; }
             }
 
             Matrix4x4 world = hasOver ? SceneDb.PartWorld[p] * over : SceneDb.PartWorld[p];
@@ -587,7 +594,10 @@ internal static unsafe partial class DbGui
             if (syncTex) TexRegistry.EnsureResidentSync(id);
             else TexRegistry.PromoteUrgent(id);
         }
-        return !TexRegistry.Final(id) && TexRegistry.TryDrawable(id, out uint gl, out _) ? (int)gl : 0;
+        if (TexRegistry.Final(id)) return 0;
+        if (TexRegistry.TryDrawable(id, out uint gl, out _)) return (int)gl;
+        _skips.NoEnv++;
+        return 0;
     }
 
     /// <summary>The ambient and colour lanes of a server-lit draw: the light's own ambient and colour, each scaled by the
@@ -633,7 +643,7 @@ internal static unsafe partial class DbGui
         if (id.IsNull) return 0;
         if (TexRegistry.TryResident(id, out uint name, out _)) return name;
         TexRegistry.AddDependent(id, p);
-        _noTexture++; _lNoTex++;
+        _noTexture++; _skips.NoTex++;
         return 0;
     }
 

@@ -85,6 +85,8 @@ internal static unsafe class NuiHapticsService
 
     internal static void Init(ExtenderLog log, HookService hooks)
     {
+        NuiOverlay.Init();
+        NuiWindowKeys.Init();
         _ = (NuiKnobs.Enabled, NuiKnobs.NuiSounds, NuiKnobs.WindowShadows, NuiKnobs.PressFeedback, NuiKnobs.Loader, NuiKnobs.WindowOpacity);
         if (_s.ShadowWin == null)
         {
@@ -299,7 +301,7 @@ internal static unsafe class NuiHapticsService
     internal static void OnPress(int mx, int my)
     {
         if (!NuiKnobs.Enabled.V || NuiModelView.AnyDragging()) return;
-        if (!NuiHitTest.TryGet(out NuiHit hit)) return;
+        if (!NuiHitTest.TryGet(out NuiHit hit) || !NuiOverlay.PressAllowed(in hit)) return;
         OnPressHit(in hit, mx, my);
     }
 
@@ -392,6 +394,8 @@ internal static unsafe class NuiHapticsService
     private static void DrawAboveNui()
     {
         if (!NuiKnobs.Enabled.V || !GameGate.InGame || LoadScreen.PanelUp || MovieService.OnScreen) return;
+        NuiOverlay.Draw();
+        NuiWindowKeys.Draw();
         bool drawPress = NuiKnobs.PressFeedback.V && ((_s.Pressed && _s.Inside) || _s.PulseDurSec > 0f);
         int loadingCount = NuiKnobs.Loader.V ? _s.LoadingCount : 0;
         if (!drawPress && loadingCount == 0) return;
@@ -454,6 +458,8 @@ internal static unsafe class NuiHapticsService
     internal static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "NuiHapticsService.SelfCheck");
+        NuiOverlay.SelfCheck(log);
+        NuiWindowKeys.SelfCheck(log);
         check.Expect(RustHost.NuiShadowAbiOk(), "the drop-shadow answer's layout matches cx_host's");
         _s.ResetTransient();
         bool prevEnabled = NuiKnobs.Enabled.V;

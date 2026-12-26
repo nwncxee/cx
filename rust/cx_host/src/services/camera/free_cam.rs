@@ -499,8 +499,8 @@ const fn toggle_key_hit(code: i32, sym: i32) -> bool {
 
 /// Handles a press of `photo.togglekey`, entering or leaving photo mode. Returns true when
 /// the event was the toggle key's and is swallowed (its repeats too, so a held key fires once and
-/// never reaches the key's stock binding). Typing, a CX keyboard owner or `photo.enabled` off
-/// leaves the key alone.
+/// never reaches the key's stock binding). Typing, a CX keyboard owner, `photo.enabled` off or,
+/// outside photo mode, a server's hotkey on the key leaves it alone.
 unsafe fn toggle_key_press(ev: isize) -> bool {
     let code = STATE.lock().toggle_code;
     if code == 0 {
@@ -513,6 +513,7 @@ unsafe fn toggle_key_press(ev: isize) -> bool {
     if !FREE_ENABLED.bool_or(true)
         || chat_wants_key()
         || !ui_input::chord_gate_clear(false, !keyboard_free())
+        || (!active() && crate::services::hotkeys::input::claims(raw))
     {
         return false;
     }
@@ -585,6 +586,9 @@ fn handle_flight_key_with(
 }
 
 unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
+    if ev != 0 && crate::services::nui::window_keys::claims(SdlRawEvent::new(ev)) {
+        return unsafe { forward_win(ev) };
+    }
     if ev != 0 && unsafe { toggle_key_press(ev) } {
         return 0;
     }

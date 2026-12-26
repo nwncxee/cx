@@ -1,3 +1,4 @@
+using System;
 using CX.Framework;
 
 namespace CX.Services.NuiItems;
@@ -26,6 +27,10 @@ internal static class ItemMenuPolicy
         return false;
     }
 
-    /// <summary>A wildcard release or a new session closes the menu whole: a half-released menu would offer rows the server retired.</summary>
-    public static void Release(string prefix) => Menu.Close();
+    /// <summary>A wildcard release of menu keys or a new session closes the menu whole: a half-released menu would offer rows the server
+    /// retired. Another family's release (<c>drag.shop!*=</c>) leaves it open.</summary>
+    public static void Release(string prefix)
+    {
+        if (Prefix.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || prefix.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)) Menu.Close();
+    }
 }

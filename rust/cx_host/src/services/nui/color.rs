@@ -113,7 +113,9 @@ pub fn init(ctx: &mut HostContext<'_>, notice_cb: Option<NoticeCb>) -> bool {
     let a_ok = crate::services::store_trampoline(&ADD_TEXT_ORIG, a_orig);
     let ok = w_ok && e_ok && b_ok && c_ok && a_ok;
     LIVE.store(ok, Ordering::Release);
-    if !ok {
+    if ok {
+        super::text_wrap::init(ctx);
+    } else {
         emit_fail(ctx, "a nuklear text function did not hook");
     }
     ok
@@ -152,6 +154,25 @@ unsafe extern "C" fn on_width(user_data: isize, height: f32, text: *mut u8, len:
     )
 }
 
+/// What measures a font whose `nk_user_font.width` is `width`, with colour tokens as letters: the game's own function, not
+/// the hook on it.
+///
+/// # Safety
+/// `width` is zero or a live width function.
+pub(super) unsafe fn raw_width(width: isize) -> Option<NkFontTextWidthFn> {
+    if core::ptr::with_exposed_provenance::<c_void>(width as usize) == WIDTH_TARGET.load(Ordering::Acquire).cast_const() {
+        unsafe { read_trampoline::<NkFontTextWidthFn>(&WIDTH_ORIG) }
+    } else if width > 0 {
+        Some(unsafe {
+            core::mem::transmute::<*const (), NkFontTextWidthFn>(
+                core::ptr::with_exposed_provenance::<()>(width as usize),
+            )
+        })
+    } else {
+        None
+    }
+}
+
 unsafe extern "C" fn on_add_text(
     list: isize,
     font: isize,
@@ -172,20 +193,7 @@ unsafe extern "C" fn on_add_text(
     let f = NkUserFont::new(font);
     let f_ud = unsafe { f.user_data() };
     let f_h = unsafe { f.height() };
-    let f_w = unsafe { f.width() };
-    let width_fn = if core::ptr::with_exposed_provenance::<c_void>(f_w as usize)
-        == WIDTH_TARGET.load(Ordering::Acquire).cast_const()
-    {
-        unsafe { read_trampoline::<NkFontTextWidthFn>(&WIDTH_ORIG) }
-    } else if f_w > 0 {
-        Some(unsafe {
-            core::mem::transmute::<*const (), NkFontTextWidthFn>(
-                core::ptr::with_exposed_provenance::<()>(f_w as usize),
-            )
-        })
-    } else {
-        None
-    };
+    let width_fn = unsafe { raw_width(f.width()) };
 
     let ctx_slot = CTX_SLOT.load(Ordering::Acquire);
     let mem_ptr = if ctx_slot.is_null() {
@@ -240,13 +248,21 @@ unsafe extern "C" fn on_edit(ctx: isize, flags: u32, edit: isize, filter: isize)
         return 0;
     };
     let c = NkContext::new(ctx);
+    let wrap = unsafe { super::text_wrap::begin(ctx, flags, edit) };
+    let flags = wrap.as_ref().map_or(flags, |w| w.flags);
     let from = unsafe { c.mem_allocated() };
     state_lock().lock().enter_edit();
     let r = unsafe { orig(ctx, flags, edit, filter) };
+    if let Some(w) = &wrap {
+        unsafe { super::text_wrap::end(ctx, w) };
+    }
     let to = unsafe { c.mem_allocated() };
     let mut st = state_lock().lock();
     st.leave_edit();
     st.mark(from, to, true);
+    drop(st);
+    unsafe { super::overlay::on_edit(edit) };
+    super::window_keys::note_edit(flags, r);
     r
 }
 

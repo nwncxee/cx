@@ -475,6 +475,28 @@ pub extern "C" fn cxrs_nui_hit_take_window_gone() -> u8 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_nui_hit_follow_pointer(on: u8) {
+    nui_hit_test::follow_pointer(on != 0);
+}
+
+/// The id of the server window under the pointer, copied to `dst`: its length, 0 over none, -1 while it is not known.
+///
+/// # Safety
+/// `dst` is writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_hit_pointed_window(dst: *mut u8, cap: usize) -> i32 {
+    let Some(id) = nui_hit_test::pointed_window() else {
+        return -1;
+    };
+    let src = id.as_bytes();
+    if dst.is_null() || src.is_empty() || src.len() > cap {
+        return 0;
+    }
+    unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), dst, src.len()) };
+    src.len() as i32
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_nui_hit_contains(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> u8 {
     u8::from(contains(x, y, w, h, px, py))
 }
@@ -585,6 +607,18 @@ pub extern "C" fn cxrs_nui_spot_pointer_on(slot_idx: i32) -> u8 {
         0
     } else {
         u8::from(nui_hit_test::spot_pointer_on(slot_idx as usize))
+    }
+}
+
+/// Where the slot's watched texture was drawn last frame, as four floats in `out`; 0 when it was not.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_spot_rect(slot_idx: i32, out: *mut [f32; 4]) -> u8 {
+    match usize::try_from(slot_idx).ok().and_then(nui_hit_test::spot_rect) {
+        Some(at) if !out.is_null() => {
+            unsafe { *out = at };
+            1
+        }
+        _ => 0,
     }
 }
 

@@ -12,7 +12,7 @@ internal static class NuiItemMenuApprovedExamples
 {
     /// <summary>The capability a client that draws the menu advertises, and the version the contract gives it.</summary>
     private const string MenuCapability = "cx_cap_menu";
-    private const int MenuVersion = 1;
+    private const int MenuVersion = 2;
 
     /// <summary>The policy prefix the server's menu arrives under.</summary>
     private const string MenuPrefix = "menu.";
@@ -35,7 +35,7 @@ internal static class NuiItemMenuApprovedExamples
     // Then a menu opens at the pointer with the same actions, in the same order, as the hub's own Item menu offers for that potion
     //
     // The server opens the NUI Item menu for anyone else, and sends the rows only to a client that said it draws them,
-    // so the login set carries the capability at version 1. Oracle: the name and the version typed above.
+    // so the login set carries the capability at version 2. Oracle: the name and the version typed above.
     private static void Capability(Checker check)
     {
         bool nuiWas = NuiKnobs.Enabled.V;

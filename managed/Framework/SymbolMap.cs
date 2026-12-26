@@ -1900,7 +1900,7 @@ internal static unsafe class SymbolMap
     /// line on Windows. The constant is the function's source name, a key, never looked up as an export.</summary>
     internal static readonly HashSet<string> LinuxAnchored = new() { NkScrollbarBehavior, NkDrawScrollbar, NkDoScrollbarV, NkDoScrollbarH,
                                                                      NkCmds, NkTexNull, NuiArrayIndex, NkLayoutWidgetSpace, NuiEventPush,
-                                                                     NkFontTextWidth, NuiTextWidgetDraw };
+                                                                     NkFontTextWidth, NuiTextWidgetDraw, NkTextClamp };
     /// <summary>nuklear's <c>nk_scrollbar_behavior</c> (static: Linux lva 0xdf5ba0, Windows rva 0xa6f320) -- the one
     /// function that turns input into a scrollbar's new offset: the thumb drag (and the one <c>nk_input</c> write,
     /// <c>clicked_pos</c>), the page clicks, the wheel, the scroll keys. Called only by <c>nk_do_scrollbarv/h</c>,
@@ -1938,6 +1938,10 @@ internal static unsafe class SymbolMap
     /// and wrapping all measure through it.</summary>
     [Fn("float(IntPtr userData, float height, byte* text, int len)")]
     public const string NkFontTextWidth = "nk_font_text_width";
+    /// <summary>nuklear's <c>nk_text_clamp</c> (static: Linux lva 0xddb620, Windows rva 0xa72c20): how many bytes of a text go on
+    /// one row <c>space</c> wide. A text field that wraps asks it for every row, to measure, hit-test and draw.</summary>
+    [Fn("int(IntPtr font, byte* text, int len, float space, int* glyphs, float* width, uint* seps, int sepCount)")]
+    public const string NkTextClamp = "nk_text_clamp";
     /// <summary><c>nk_draw_list_add_text(list, font, rect, text, len, height, fg)</c> (Linux @0xde3aa0, Windows rva 0xa7de20):
     /// <c>nk_convert</c>'s text case, the one place a queued text command becomes glyphs, under either renderer.</summary>
     [Fn("void(IntPtr list, IntPtr font, NkRect rect, byte* text, int len, float height, uint fg)")]
@@ -3894,6 +3898,7 @@ internal static unsafe class SymbolMap
         [NkDoScrollbarV] = At(),        // nk_panel_end's callee whose result is stored through panel+0x20 (offset_y)
         [NkDoScrollbarH] = At(),        // ... and through panel+0x18 (offset_x)
         [NkFontTextWidth] = At(),     // the width pointer nk_font_atlas_bake (0xa82f20) stores into every baked font
+        [NkTextClamp] = At(),         // nk_do_edit's (0xa62c70) callee handed edit+0x1508, the wrap width, in xmm3 and a separator count on the stack
         [NkDrawListAddText] = At(),   // nk_convert's case 0x10: font, rect, cmd+0x30 text, length, height, fg
         [NkEditBuffer] = At(),        // nk_edit_string's one callee that reads ctx->current and calls nk_widget and nk_do_edit
         [NuiTextWidgetDraw] = At(),   // the lambda _Func_impl vftable 0xe6e490 slot 2 tail-jumps to; the one NUI caller of nk_text and nk_text_colored

@@ -423,6 +423,35 @@ fn a_failed_reload_keeps_the_program_that_drew() {
 }
 
 #[test]
+fn a_model_view_that_waits_for_a_pipeline_says_it_is_late() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let view = GuiView { colour: ImageId(910), depth: ImageId(911), w: 64, h: 64, tex: 7, ..GuiView::default() };
+    let views = [GuiView::default(), GuiView::default(), view];
+    let mut l = layer(7, 2, 0, 1);
+    l.w = 64;
+    l.h = 64;
+    let label = {
+        let mut s = begun(&dev, &views);
+        assert_eq!(record(&mut s, &dev, &[l], &mut [draw(1)]).late, 0);
+        let label = dev.s.borrow().live.iter().find(|o| o.0 == "pipeline").unwrap().2.clone();
+        s.release(&dev);
+        label
+    };
+    let mut s = begun(&dev, &views);
+    dev.refuse(&label, Refusal::NotYet);
+    let o = record(&mut s, &dev, &[l], &mut [draw(1)]);
+    assert_eq!((o.drawn, o.late), (0, 1 << 2));
+    let mut unplaced = draw(1);
+    unplaced.vtx = BufferId::NULL;
+    assert_eq!(record(&mut s, &dev, &[l], &mut [unplaced]).late, 1 << 2, "geometry not on the device");
+    dev.s.borrow_mut().refuse.clear();
+    let o = record(&mut s, &dev, &[l], &mut [draw(1)]);
+    assert_eq!((o.drawn, o.late), (1, 0));
+    s.release(&dev);
+}
+
+#[test]
 fn a_draw_whose_pipeline_is_tried_again_sits_out_until_it_is_made() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);

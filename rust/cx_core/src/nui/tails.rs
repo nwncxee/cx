@@ -734,31 +734,12 @@ impl HeldPickStore {
         });
     }
 
-    /// Find the image for element `id`: exact match (ASCII CI), else longest `prefix*` (len > 1).
+    /// Find the image for element `id` of the window `window` (empty when it is unknown): a key scoped to the window
+    /// before an unscoped one, an exact key before a prefix, the longest prefix first ([`element_key`](super::element_key)).
     #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn find(&self, id: &str) -> Option<&str> {
-        let ib = id.as_bytes();
-        if ib.is_empty() {
-            return None;
-        }
-        for (k, v) in &self.entries {
-            if eq_ascii_ci(k.as_bytes(), ib) {
-                return Some(v.as_str());
-            }
-        }
-        let mut best_len: usize = 0;
-        let mut best_val: Option<&str> = None;
-        for (k, v) in &self.entries {
-            let kb = k.as_bytes();
-            if kb.len() > 1 && kb[kb.len() - 1] == b'*' {
-                let pfx = &kb[..kb.len() - 1];
-                if pfx.len() > best_len && starts_with_ascii_ci(ib, pfx) {
-                    best_len = pfx.len();
-                    best_val = Some(v.as_str());
-                }
-            }
-        }
-        best_val
+    pub fn find(&self, window: &str, id: &str) -> Option<&str> {
+        let keys = self.entries.iter().map(|(k, _)| k.as_bytes());
+        super::element_key::best(keys, window.as_bytes(), id.as_bytes()).map(|i| self.entries[i].1.as_str())
     }
 }
 
@@ -1816,15 +1797,20 @@ mod tests {
         assert_eq!(store.set("slot_eq_*", "wild2"), PICK_SET_OK);
         assert_eq!(store.set("slot_eq_0", "exact"), PICK_SET_OK);
         assert_eq!(store.count(), 3);
-        assert_eq!(store.find("SLOT_EQ_0"), Some("exact"));
-        assert_eq!(store.find("slot_eq_1"), Some("wild2"));
-        assert_eq!(store.find("slot_bag"), Some("wild1"));
-        assert_eq!(store.find("other"), None);
-        assert_eq!(store.find(""), None);
+        assert_eq!(store.find("", "SLOT_EQ_0"), Some("exact"));
+        assert_eq!(store.find("", "slot_eq_1"), Some("wild2"));
+        assert_eq!(store.find("", "slot_bag"), Some("wild1"));
+        assert_eq!(store.find("", "other"), None);
+        assert_eq!(store.find("", ""), None);
+
+        assert_eq!(store.set("inv!slot_*", "scoped"), PICK_SET_OK);
+        assert_eq!(store.find("INV", "slot_eq_0"), Some("scoped"), "the window's own key beats an exact one for every window");
+        assert_eq!(store.find("shop", "slot_eq_0"), Some("exact"));
+        assert_eq!(store.set("inv!slot_*", ""), PICK_SET_OK);
 
         store.release("held.pick.", "held.pick.slot_eq_");
         assert_eq!(store.count(), 1);
-        assert_eq!(store.find("slot_eq_0"), Some("wild1"));
+        assert_eq!(store.find("", "slot_eq_0"), Some("wild1"));
 
         assert_eq!(store.set("slot_*", ""), PICK_SET_OK);
         assert_eq!(store.count(), 0);

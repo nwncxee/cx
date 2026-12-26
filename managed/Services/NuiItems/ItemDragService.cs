@@ -8,7 +8,9 @@ namespace CX.Services.NuiItems;
 /// <summary>
 /// Dragging an item between the elements of a server's NUI windows. The rules live in <see cref="ItemDragModel"/>; this
 /// reads the element under the pointer from the NUI hit test, carries the image through the held-image primitive, and
-/// hands a finished drop to the server as <c>drop;&lt;pressed id&gt;;&lt;id under the pointer&gt;</c>.
+/// hands a finished drop to the server as <c>drop;&lt;pressed id&gt;;&lt;id under the pointer&gt;;&lt;pressed window id&gt;;&lt;window id
+/// under the pointer&gt;</c>. Released over no element the second id is empty; an Escape sends that and
+/// <see cref="ItemDragModel.Escaped"/> as the last.
 /// </summary>
 internal static class ItemDragService
 {
@@ -42,8 +44,8 @@ internal static class ItemDragService
     {
         _s.Log = log;
         ItemDragPolicy.Init();
-        HeldImageService.DragOwns(static id => On && ItemDragPolicy.Draggable(id));
-        Capabilities.Register("drag", 1, static () => Live(NuiHitTest.Armed));
+        HeldImageService.DragOwns(static (id, window) => On && ItemDragPolicy.Draggable(id, window));
+        Capabilities.Register("drag", 2, static () => Live(NuiHitTest.Armed));
         NuiKnobs.Enabled.Changed += Capabilities.Refresh;
         NuiKnobs.Drag.Changed += Capabilities.Refresh;
     }
@@ -52,10 +54,11 @@ internal static class ItemDragService
     internal static void OnPress(int x, int y)
     {
         if (!On) return;
-        string id = ElementUnderPointer(out string drawn);
-        if (id.Length == 0 || !ItemDragPolicy.Draggable(id)) return;
-        Model.Press(id, x, y);
-        _s.Image = CarryImage(id, drawn);
+        string id = ElementUnderPointer(out string window, out string drawn);
+        if (id.Length == 0 || !ItemDragPolicy.Draggable(id, window)) return;
+        Model.Press(id, x, y, window);
+        NuiHitTest.FollowPointer(true);
+        _s.Image = CarryImage(id, drawn, window);
     }
 
     /// <summary>The pointer moved while a press is held.</summary>
@@ -67,19 +70,30 @@ internal static class ItemDragService
     }
 
     /// <summary>The left button came up. A drag that travelled is a drop; a press that stayed put is the click the engine took.</summary>
-    internal static void OnRelease() => Act(Model.Release(ElementUnderPointer(out _)));
+    internal static void OnRelease()
+    {
+        if (!Model.Armed) return;
+        string over = ElementUnderPointer(out string window, out _);
+        if (over.Length == 0) window = NuiHitTest.PointedWindow() ?? Model.PressedWindow;
+        NuiHitTest.FollowPointer(false);
+        Act(Model.Release(over, window));
+    }
 
-    /// <summary>Escape, or anything else that abandons the gesture.</summary>
-    internal static void OnCancel() => Act(Model.Cancel());
+    /// <summary>Escape: the gesture ends and nothing is dropped.</summary>
+    internal static void OnCancel()
+    {
+        NuiHitTest.FollowPointer(false);
+        Act(Model.Cancel());
+    }
 
     /// <summary>The image a drag from <paramref name="pressedId"/> carries: its <c>held.pick.</c> image when the server declared
     /// one, else <paramref name="drawn"/>, the image the element drew when it was pressed.</summary>
-    internal static string CarryImage(string pressedId, string drawn) => HeldPicks.Find(pressedId) ?? drawn;
+    internal static string CarryImage(string pressedId, string drawn, string window = "") => HeldPicks.Find(pressedId, window) ?? drawn;
 
     /// <summary>True while an item is being carried, so a caller can leave the gesture alone.</summary>
     internal static bool Dragging => Model.Dragging;
 
-    /// <summary>What a finished gesture does. A cancel is a drop on nothing: the press reached the server as a click, which
+    /// <summary>What a finished gesture does. A cancel is a drop on no element: the press reached the server as a click, which
     /// may have picked the item, and the server puts that pick down.</summary>
     internal static void Act(DragOutcome outcome)
     {
@@ -87,28 +101,30 @@ internal static class ItemDragService
         {
             case DragOutcomeKind.Drop:
                 _log?.Info($"[drag] drop {outcome.Pressed} -> {outcome.Over}");
-                ServerPolicy.Emit(DropAction, outcome.Pressed, outcome.Over);
+                ServerPolicy.Emit(DropAction, outcome.Pressed, outcome.Over, outcome.PressedWindow, outcome.OverWindow);
                 HeldImageService.PutDown();
                 break;
             case DragOutcomeKind.Cancel:
                 _log?.Info($"[drag] cancelled on {outcome.Pressed}");
-                ServerPolicy.Emit(DropAction, outcome.Pressed, "");
+                ServerPolicy.Emit(DropAction, outcome.Pressed, "", outcome.PressedWindow, outcome.OverWindow);
                 HeldImageService.CancelPick();
                 HeldImageService.PutDown();
                 break;
         }
     }
 
-    /// <summary>The id of the element the pointer was last published over, empty when over none, and the image it drew.
-    /// Allocation-free until the id is one.</summary>
-    private static string ElementUnderPointer(out string drawn)
+    /// <summary>The id of the element the pointer was last published over, empty when over none, its window's id, and the image
+    /// it drew. Allocation-free until the id is one.</summary>
+    private static string ElementUnderPointer(out string window, out string drawn)
     {
-        drawn = "";
+        window = drawn = "";
         if (!NuiHitTest.TryGet(out NuiHit hit)) return "";
         Span<char> id = stackalloc char[NuiHit.TokenCap];
         int n = Encoding.UTF8.GetChars(hit.Token(), id);
         if (n == 0) return "";
         drawn = Encoding.UTF8.GetString(hit.Image());
+        Span<byte> win = stackalloc byte[NuiHit.TokenCap];
+        window = Encoding.UTF8.GetString(NuiOverlayKeys<string>.WindowOf(in hit, win));
         return new string(id[..n]);
     }
 }

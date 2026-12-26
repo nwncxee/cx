@@ -1274,6 +1274,135 @@ pub unsafe fn push_refusal(window: isize, r: &CxRefusal) -> bool {
     true
 }
 
+/// The object of a window's JSON whose `id` is `id`, or 0.
+unsafe fn find_element(v: isize, id: &[u8], abi: StdAbiLayout, depth: usize, budget: &mut i32) -> isize {
+    *budget -= 1;
+    if v == 0 || *budget < 0 || depth > JSON_MAX_DEPTH {
+        return 0;
+    }
+    let held = unsafe { read_isize(v + 8) };
+    match unsafe { read_u8(v) } {
+        JTYPE_ARRAY if held != 0 => {
+            let (first, last) = unsafe { (read_isize(held) as usize, read_isize(held + 8) as usize) };
+            let mut e = first;
+            while e < last && *budget > 0 {
+                let f = unsafe { find_element(e as isize, id, abi, depth + 1, budget) };
+                if f != 0 {
+                    return f;
+                }
+                e += JSON_VALUE_BYTES;
+            }
+            0
+        }
+        JTYPE_OBJECT if held != 0 => {
+            if unsafe { string_member(v, b"id", abi) } == Some(id) {
+                return v;
+            }
+            let (root, head) = unsafe { map_root_and_head(held, abi) };
+            unsafe { find_element_in_map(root, head, id, abi, depth, 0, budget) }
+        }
+        _ => 0,
+    }
+}
+
+unsafe fn find_element_in_map(
+    n: isize,
+    head: isize,
+    id: &[u8],
+    abi: StdAbiLayout,
+    depth: usize,
+    level: usize,
+    budget: &mut i32,
+) -> isize {
+    if unsafe { map_node_is_end(n, head, abi) } || *budget < 0 || level > JSON_MAX_DEPTH {
+        return 0;
+    }
+    let (left, right) =
+        unsafe { (read_isize(n + abi.node_left_at as isize), read_isize(n + abi.node_right_at as isize)) };
+    let f = unsafe { find_element_in_map(left, head, id, abi, depth, level + 1, budget) };
+    if f != 0 {
+        return f;
+    }
+    let f = unsafe { find_element(n + 64, id, abi, depth + 1, budget) };
+    if f != 0 {
+        return f;
+    }
+    unsafe { find_element_in_map(right, head, id, abi, depth, level + 1, budget) }
+}
+
+/// The value of an object's member, or 0. The map is ordered by its keys' bytes.
+unsafe fn json_member(object: isize, key: &[u8], abi: StdAbiLayout) -> isize {
+    if object == 0 || unsafe { read_u8(object) } != JTYPE_OBJECT {
+        return 0;
+    }
+    let map = unsafe { read_isize(object + 8) };
+    if map == 0 {
+        return 0;
+    }
+    let (mut n, head) = unsafe { map_root_and_head(map, abi) };
+    for _ in 0..JSON_MAX_DEPTH {
+        if unsafe { map_node_is_end(n, head, abi) } {
+            return 0;
+        }
+        let Some(k) = (unsafe { std_string_slice(n + 32, abi) }) else {
+            return 0;
+        };
+        let at = match key.cmp(k) {
+            core::cmp::Ordering::Equal => return n + 64,
+            core::cmp::Ordering::Less => abi.node_left_at as isize,
+            core::cmp::Ordering::Greater => abi.node_right_at as isize,
+        };
+        n = unsafe { read_isize(n + at) };
+    }
+    0
+}
+
+unsafe fn string_member<'a>(object: isize, key: &[u8], abi: StdAbiLayout) -> Option<&'a [u8]> {
+    let v = unsafe { json_member(object, key, abi) };
+    if v == 0 || unsafe { read_u8(v) } != JTYPE_STRING {
+        return None;
+    }
+    unsafe { std_string_slice(read_isize(v + 8), abi) }
+}
+
+/// Is the member `false` in the layout itself? A bound one is not read.
+unsafe fn plain_false(object: isize, key: &[u8], abi: StdAbiLayout) -> bool {
+    let v = unsafe { json_member(object, key, abi) };
+    v != 0 && unsafe { read_u8(v) == JTYPE_BOOL && read_u8(v + 8) == 0 }
+}
+
+/// Queues what a left click on the element `id` of a window does: `mousedown`, `click` when it is a button, and
+/// `mouseup`, through the call the engine's own widgets make. The array index is -1, and the payload null, which reads as
+/// button 0. An element the layout itself disables or hides takes no press.
+///
+/// # Safety
+/// `window` must point to a live `Nui::JSON::JsonWindow`.
+pub(super) unsafe fn press_element(window: isize, id: &[u8]) -> bool {
+    let Some(push) = nui_event_push() else {
+        return false;
+    };
+    let abi = native_abi();
+    let win = Nui__JSON__JsonWindow::new(window);
+    let mut budget = JSON_MAX_NODES as i32;
+    let found = unsafe { find_element(win.window_json_ptr() as isize, id, abi, 0, &mut budget) };
+    if unsafe { plain_false(found, b"enabled", abi) || plain_false(found, b"visible", abi) } {
+        return false;
+    }
+    let click = cx_core::nui::window_keys::clicks(unsafe { string_member(found, b"type", abi) });
+    let mut arena = CxEventArena::new();
+    let element = arena.new_string(id, abi);
+    let null = arena.alloc_zeroed(JSON_VALUE_BYTES);
+    let target = if cfg!(target_os = "windows") { window } else { win.window_id_ptr() as isize };
+    let events: [(&[u8], bool); 3] = [(b"mousedown", true), (b"click", click), (b"mouseup", true)];
+    for (name, sent) in events {
+        if sent {
+            let name = arena.new_string(name, abi);
+            unsafe { push(target, name, element, -1, null) };
+        }
+    }
+    true
+}
+
 #[inline]
 fn ascii_lower(s: &str) -> String {
     let mut out = String::with_capacity(s.len());

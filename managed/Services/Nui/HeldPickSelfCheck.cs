@@ -36,6 +36,10 @@ internal static class HeldPickSelfCheck
         check.Expect(HeldPicks.Count == 3 && HeldPicks.Find("slot_1") == "iit_c" && HeldPicks.Find("SLOT_1") == "iit_c", "an id key answers, without regard to case");
         check.Expect(HeldPicks.Find("cell_9") == "iit_a" && HeldPicks.Find("cell_x7") == "iit_b", "a prefix answers, the longest one first");
         check.Expect(HeldPicks.Find("slot_12") == null && HeldPicks.Find("") == null && HeldPicks.Find("other") == null, "an id key is not a prefix; nothing declared means no pick");
+        ServerPolicy.Apply("held.pick.inv!cell*=iit_d");
+        check.Expect(HeldPicks.Find("cell_x7", "inv") == "iit_d" && HeldPicks.Find("cell_x7", "shop") == "iit_b" && HeldPicks.Find("cell_x7") == "iit_b",
+            "a key scoped to a window beats a longer unscoped one there, and answers nowhere else");
+        ServerPolicy.Apply("held.pick.inv!cell*=");
         ServerPolicy.Apply("held.pick.cell_x*=");
         check.Expect(HeldPicks.Find("cell_x7") == "iit_a", "releasing a prefix leaves the shorter one");
         ServerPolicy.Apply("held.pick.*=");

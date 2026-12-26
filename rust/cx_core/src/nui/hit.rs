@@ -17,9 +17,10 @@ pub const IMAGE_CAP: usize = 96;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const WIN_OUT_OF_PLAY: u32 = 0x4400;
 
-/// Maximum watched GL image spot slots (`NuiModelDoll.MaxViews` = 8, spare up to 32).
+/// Maximum watched GL image spot slots: a model view's by its doll's slot, then a still's by its place in the book
+/// (`NuiImageSpot`), spare up to 64.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MAX_SPOTS: usize = 32;
+pub const MAX_SPOTS: usize = 64;
 
 /// Nuklear window list traversal safety bound (`NuiHitTest.MaxWindows`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -189,7 +190,7 @@ pub struct SpotEntry {
     pub h: f32,
 }
 
-/// Fixed-capacity watched texture spot table (`MAX_SPOTS` = 32).
+/// Fixed-capacity watched texture spot table ([`MAX_SPOTS`]).
 pub struct SpotTable {
     pub entries: [SpotEntry; MAX_SPOTS],
     pub any: bool,

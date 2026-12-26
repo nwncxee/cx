@@ -443,7 +443,7 @@ public static unsafe partial class RustHost
     private static extern void cxrs_held_picks_release(byte* famPtr, nuint famLen, byte* pfxPtr, nuint pfxLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_held_picks_find(byte* idPtr, nuint idLen, byte* outPtr, nuint outCap);
+    private static extern int cxrs_held_picks_find(byte* winPtr, nuint winLen, byte* idPtr, nuint idLen, byte* outPtr, nuint outCap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_held_picks_reset();
@@ -468,29 +468,158 @@ public static unsafe partial class RustHost
             cxrs_held_picks_release(fp, (nuint)fb.Length, pp, (nuint)pb.Length);
     }
 
-    internal static string? HeldPicksFind(ReadOnlySpan<char> id)
+    /// <summary>The pick image for the element <paramref name="id"/> of <paramref name="window"/> (empty when unknown), or null.</summary>
+    internal static string? HeldPicksFind(ReadOnlySpan<char> window, ReadOnlySpan<char> id)
     {
         if (id.IsEmpty) return null;
         int maxId = Encoding.UTF8.GetMaxByteCount(id.Length);
         Span<byte> idBuf = maxId <= 256 ? stackalloc byte[256] : new byte[maxId];
         int idLen = Encoding.UTF8.GetBytes(id, idBuf);
+        int maxWin = Encoding.UTF8.GetMaxByteCount(window.Length);
+        Span<byte> winBuf = maxWin <= 256 ? stackalloc byte[256] : new byte[maxWin];
+        int winLen = Encoding.UTF8.GetBytes(window, winBuf);
         Span<byte> outBuf = stackalloc byte[256];
+        fixed (byte* wp = winBuf)
         fixed (byte* ip = idBuf)
         fixed (byte* op = outBuf)
         {
-            int n = cxrs_held_picks_find(ip, (nuint)idLen, op, (nuint)outBuf.Length);
+            int n = cxrs_held_picks_find(wp, (nuint)winLen, ip, (nuint)idLen, op, (nuint)outBuf.Length);
             if (n < 0) return null;
             if (n <= outBuf.Length) return Encoding.UTF8.GetString(outBuf[..n]);
             byte[] big = new byte[n];
             fixed (byte* bp = big)
             {
-                int n2 = cxrs_held_picks_find(ip, (nuint)idLen, bp, (nuint)big.Length);
+                int n2 = cxrs_held_picks_find(wp, (nuint)winLen, ip, (nuint)idLen, bp, (nuint)big.Length);
                 return n2 < 0 ? null : Encoding.UTF8.GetString(big, 0, Math.Min(n2, big.Length));
             }
         }
     }
 
     internal static void HeldPicksReset() => cxrs_held_picks_reset();
+
+    // ---- Fetched cards ----
+
+    /// <summary>The slots of the fetched cards' pool (<c>cx_core::nui::card_fetch::MAX_FETCHED</c>).</summary>
+    internal const int CardFetchSlots = 256;
+
+    /// <summary>What <see cref="CardsFetch"/> answers: an ordinary card line, a stand-in to fetch for, or a <c>fetch</c> that is wrong.</summary>
+    internal const byte FetchNo = 0, FetchYes = 1, FetchBad = 2;
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_card_fetch_ask(
+        byte* winPtr, nuint winLen, byte* idPtr, nuint idLen, int row, byte* imgPtr, nuint imgLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_card_fetch_answers(byte* keyPtr, nuint keyLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_card_fetch_covers(byte* standPtr, nuint standLen, byte* keyPtr, nuint keyLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_card_fetch_put(byte* keyPtr, nuint keyLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_card_fetch_find(byte* keyPtr, nuint keyLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_card_fetch_evict(byte* keepPtr, nuint keepLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_card_fetch_drop(byte* keyPtr, nuint keyLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_card_fetch_release(
+        byte* famPtr, nuint famLen, byte* keyPtr, nuint keyLen, byte* heldPtr, nuint heldLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_cards_fetch(byte* jsonPtr, nuint jsonLen);
+
+    /// <summary>True the first time the element is asked for, until it is forgotten. <paramref name="image"/> is the card key of the image it drew.</summary>
+    internal static bool CardFetchAsk(ReadOnlySpan<byte> window, ReadOnlySpan<byte> id, int row, ReadOnlySpan<byte> image)
+    {
+        fixed (byte* w = window)
+        fixed (byte* i = id)
+        fixed (byte* m = image)
+            return cxrs_card_fetch_ask(w, (nuint)window.Length, i, (nuint)id.Length, row, m, (nuint)image.Length) != 0;
+    }
+
+    /// <summary>True when a card line for <paramref name="key"/> belongs in the pool: it answers an element asked for.</summary>
+    internal static bool CardFetchAnswers(string key)
+    {
+        byte[] kb = Encoding.UTF8.GetBytes(key);
+        fixed (byte* k = kb) return cxrs_card_fetch_answers(k, (nuint)kb.Length) != 0;
+    }
+
+    /// <summary>True when the stand-in under <paramref name="stand"/> stands in for the card of <paramref name="key"/>.</summary>
+    internal static bool CardFetchCovers(string stand, string key)
+    {
+        byte[] sb = Encoding.UTF8.GetBytes(stand);
+        byte[] kb = Encoding.UTF8.GetBytes(key);
+        fixed (byte* s = sb)
+        fixed (byte* k = kb)
+            return cxrs_card_fetch_covers(s, (nuint)sb.Length, k, (nuint)kb.Length) != 0;
+    }
+
+    /// <summary>The slot to file the card of <paramref name="key"/> under, or -1 when there is none.</summary>
+    internal static int CardFetchPut(string key)
+    {
+        byte[] kb = Encoding.UTF8.GetBytes(key);
+        fixed (byte* k = kb) return cxrs_card_fetch_put(k, (nuint)kb.Length);
+    }
+
+    /// <summary>The slot of the card fetched for <paramref name="key"/>, or -1; counts as a use of it. Allocation-free.</summary>
+    internal static int CardFetchFind(ReadOnlySpan<char> key)
+    {
+        Span<byte> buf = stackalloc byte[512];
+        if (!Encoding.UTF8.TryGetBytes(key, buf, out int n)) return -1;
+        fixed (byte* k = buf) return cxrs_card_fetch_find(k, (nuint)n);
+    }
+
+    /// <summary>Drops the fetched card unused the longest other than <paramref name="keep"/>'s: its slot, or -1.</summary>
+    internal static int CardFetchEvict(string keep)
+    {
+        byte[] kb = Encoding.UTF8.GetBytes(keep);
+        fixed (byte* k = kb) return cxrs_card_fetch_evict(k, (nuint)kb.Length);
+    }
+
+    /// <summary>Drops the fetched card of <paramref name="key"/> alone, its element still counted as asked: its slot, or -1.</summary>
+    internal static int CardFetchDrop(string key)
+    {
+        byte[] kb = Encoding.UTF8.GetBytes(key);
+        fixed (byte* k = kb) return cxrs_card_fetch_drop(k, (nuint)kb.Length);
+    }
+
+    /// <summary>The server released <paramref name="key"/>, or with a <paramref name="family"/> every key of it that starts so.
+    /// Zeroes <paramref name="held"/> at the slot of each fetched card that goes with it, and returns how many went.</summary>
+    internal static int CardFetchRelease(string family, string key, Span<byte> held)
+    {
+        byte[] fb = Encoding.UTF8.GetBytes(family);
+        byte[] kb = Encoding.UTF8.GetBytes(key);
+        fixed (byte* f = fb)
+        fixed (byte* k = kb)
+        fixed (byte* h = held)
+            return cxrs_card_fetch_release(f, (nuint)fb.Length, k, (nuint)kb.Length, h, (nuint)held.Length);
+    }
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_card_next_timer(byte* textPtr, nuint textLen, nuint from, uint* start, uint* end);
+
+    /// <summary>The first <c>{timer.&lt;id&gt;}</c> in UTF-8 <paramref name="text"/> at or after <paramref name="from"/>: where its id starts and ends.</summary>
+    internal static bool CardNextTimer(ReadOnlySpan<byte> text, int from, out int start, out int end)
+    {
+        uint s = 0, e = 0;
+        bool found;
+        fixed (byte* t = text) found = cxrs_card_next_timer(t, (nuint)text.Length, (nuint)from, &s, &e) != 0;
+        start = (int)s; end = (int)e;
+        return found;
+    }
+
+    /// <summary><see cref="FetchNo"/>, <see cref="FetchYes"/> or <see cref="FetchBad"/> for one card line.</summary>
+    internal static byte CardsFetch(string json)
+    {
+        byte[] jb = Encoding.UTF8.GetBytes(json);
+        fixed (byte* j = jb) return cxrs_cards_fetch(j, (nuint)jb.Length);
+    }
 
     // ---- 5. Spellbook hooks ----
 

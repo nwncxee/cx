@@ -421,6 +421,15 @@ push-time hook would miss most text on Windows; `nk_convert`'s text case is the 
 | `nk_edit_buffer` | nm `0xdfb350` | `0xa817d0` | `nk_edit_string`'s one callee that reads `ctx+0x6738`, calls `nk_widget` and `nk_do_edit`, and defaults a null filter to `nk_filter_default` |
 | NUI `text` widget draw | lva `0x8b2e20` | `0x9584c0` | the lambda the `_Func_impl` at vftable `0xe6e490` slot 2 tail-jumps to; the one NUI caller of both `nk_text` and `nk_text_colored` |
 
+A text field that wraps breaks its rows in `nk_text_clamp` alone:
+
+| function | Linux | Windows rva | how |
+|---|---|---|---|
+| `nk_text_clamp` | lva `0xddb620` | `0xa72c20` | `nk_do_edit`'s (lva `0xdf83b0`, rva `0xa62c70`) callee that takes `edit+0x1508`, the wrap width, as its fourth argument in xmm3 (xmm0 on Linux) and a separator count of 1 on the stack |
+
+`nk_text_edit` (`ctx+0x5180`) and the style record of a text field (`ctx+0x20b0`) have the same offsets on both. Edit flag
+`0x1000` is the game's own: a multi-line field with it does not wrap. NUI sets it for `"wordwrap": false`.
+
 `nk_user_font` reads the same on both: userdata `+0x0`, height `+0x8`, width `+0x10`. The text widget's draw takes
 `(any_data, Widget**, nk_context**)` on Linux and `(captures, Widget*, nk_context*)` on Windows; the hook only passes them on.
 

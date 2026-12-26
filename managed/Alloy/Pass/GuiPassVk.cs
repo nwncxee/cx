@@ -83,7 +83,14 @@ internal static unsafe partial class GuiPassVk
         public readonly VertexLayoutId[] ArenaLayout = new VertexLayoutId[MeshArena.Formats];
         /// <summary>Stream layouts by (format, stride); a format the table cannot lay out has none.</summary>
         public readonly Dictionary<long, VertexLayoutId> Stream = new(8);
-        public readonly View[] Views = new View[NuiModelDoll.MaxViews];
+        public readonly View[] Views = new View[NuiModelDoll.Dolls];
+        /// <summary>The still views' pictures by number, which of them each still's texture shows, and room for the ones a flush
+        /// hands over before it samples them (<c>GuiPassVk.Stills.cs</c>).</summary>
+        public readonly Dictionary<uint, ImageId> Pictures = new();
+        public readonly Dictionary<uint, uint> PictureOf = new();
+        public readonly List<ImageId> HandOver = new();
+        /// <summary>One more than the state before this one: its pictures went with it.</summary>
+        public int Generation;
         /// <summary>The list handed to the Rust pass, grown by doubling and reused: the capture's layers, its draws by
         /// capture index, the material units content draws name, the views' terms and a window list's textures.</summary>
         public RustAlloyGuiLayer[] Layers = [];
@@ -175,6 +182,7 @@ internal static unsafe partial class GuiPassVk
             CommandList cl = s.Cmds!;
             cl.Reset();
             Uploads(cl, log);
+            HandOverPictures(cl);
             Fill(vk, from, to, log);
             ok = BeginFrame(vk, s.Into.IsNull ? vk.Screen() : s.Into) && FrameClear(vk, cl, log)
               && CX.Ui.GuiFrame.Draw(new FlushSink(vk, cl, from, mid, front, to, windows, log), windows) && Submit(vk, cl, log);
@@ -314,7 +322,7 @@ internal static unsafe partial class GuiPassVk
     /// palette that follow the frame. False = the GUI cannot be drawn at all, which fails Alloy loudly.</summary>
     private static bool Ensure(VkBackend vk, ImageId into, ExtenderLog log)
     {
-        if (_s.Dev != vk) _s = new GuiVkState { Dev = vk };
+        if (_s.Dev != vk) _s = new GuiVkState { Dev = vk, Generation = _s.Generation + 1 };
         GuiVkState s = _s;
         if (s.ReloadWanted) DropContentPrograms(vk, fromWorldReload: false);
         if (s.Failed) return false;
@@ -439,7 +447,7 @@ internal static unsafe partial class GuiPassVk
     /// <summary>A golden's twin for content key <paramref name="key"/>, drawn by its next <see cref="FlushOn"/>.</summary>
     internal static void TwinForCheck(VkBackend vk, int key, GuiContent.VkPair pair)
     {
-        if (_s.Dev != vk) _s = new GuiVkState { Dev = vk };
+        if (_s.Dev != vk) _s = new GuiVkState { Dev = vk, Generation = _s.Generation + 1 };
         _s.Content[key] = pair;
     }
 
@@ -448,7 +456,7 @@ internal static unsafe partial class GuiPassVk
     internal static void ContextLost()
     {
         CX.Ui.ThemeTransition.Cancel();
-        _s = new GuiVkState();
+        _s = new GuiVkState { Generation = _s.Generation + 1 };
         GuiContent.ForgetIds();
     }
 }

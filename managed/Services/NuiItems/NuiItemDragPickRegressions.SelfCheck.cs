@@ -22,6 +22,10 @@ internal static class NuiItemDragPickRegressions
             "a press on an element that does not drag still shows its pick at once");
         check.Expect(HeldImageService.PickOnPress("cell_1", null) == "@item:7f001234",
             "with no drag running, a pick shows on the press as before");
+        HeldPicks.Set("inv!cell_*", "iit_dagger");
+        HeldPicks.Set("inv!*", "iit_ring");
+        HeldPicks.Release(HeldPicks.Prefix + "inv!");
+        check.Expect(HeldPicks.Count == 2 && HeldPicks.Find("cell_1", "inv") == "@item:7f001234", "a window's release takes its own picks and leaves the others");
         HeldPicks.Reset();
         log.Info(check.Ok ? "NuiItemDragPickRegressions.SelfCheck: passed" : "NuiItemDragPickRegressions.SelfCheck: FAILED");
     }

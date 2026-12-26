@@ -46,13 +46,11 @@ internal static unsafe partial class OwnedTextures
     /// <summary>The file a resref resolves to: the format that won the engine's race and that key entry's <c>RESID</c>.</summary>
     internal readonly record struct TexSource(ushort ResType, uint R0, uint R1, uint R2, uint R3);
 
-    private const ushort PngResType = 2080;   // not-an-offset: restype id
-
     /// <summary>Where <paramref name="name"/> resolves now.</summary>
     private static TexSource SourceOf(byte* name)
     {
         ushort rt = TexLoad.Winner(name, out IntPtr winTable, out IntPtr entry);
-        if (ResLocate.Find(name, PngResType, out IntPtr pngTable, out IntPtr pngEntry))
+        if (ResLocate.Find(name, ResTypes.Png, out IntPtr pngTable, out IntPtr pngEntry))
         {
             int winKind = rt == 0 ? 0 : new CExoKeyTable(winTable).Kind;
             uint winR2 = rt == 0 ? 0u : new CKeyTableEntry(entry).ResId[2];
@@ -60,13 +58,22 @@ internal static unsafe partial class OwnedTextures
             uint pngR2 = new CKeyTableEntry(pngEntry).ResId[2];
             if (RustHost.P19TexLoadPngBeatsWinner(rt, winKind, winR2, pngKind, pngR2))
             {
-                rt = PngResType;
+                rt = ResTypes.Png;
                 entry = pngEntry;
             }
         }
         if (rt == 0) return default;
         Span<uint> id = new CKeyTableEntry(entry).ResId;
         return new TexSource(rt, id[0], id[1], id[2], id[3]);
+    }
+
+    /// <summary>Does <paramref name="resref"/> resolve to a PNG, which the engine's texture loader does not read? Game thread, cold.</summary>
+    internal static bool IsPng(string resref)
+    {
+        if (resref.Length is 0 or > ShaderResource.ResRefBytes || (!ResLocate.Ready && !ResLocate.Attach(out _))) return false;
+        Span<byte> name = stackalloc byte[ShaderResource.ResRefBytes + 1];
+        CX.Alloy.Db.TexRegistry.ResRef(resref, name);
+        fixed (byte* p = name) return SourceOf(p).ResType == ResTypes.Png;
     }
 
     /// <summary>Plain un-schemed cell-0 FNV-1a 64 content key for <paramref name="resref"/>, matching <see cref="Key"/>.</summary>

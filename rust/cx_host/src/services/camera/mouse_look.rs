@@ -647,6 +647,9 @@ pub unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
     } else {
         sync_hud_cursor();
     }
+    if crate::services::nui::window_keys::claims(raw_pre) {
+        return unsafe { forward_win(ev) };
+    }
     let m = mode();
     if !mode_mouse_look(m) {
         if STATE.lock().state != DragState::Idle {
@@ -658,7 +661,7 @@ pub unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
         }
         return unsafe { forward_win(ev) };
     }
-    let took = feed_cursor_event(ev, action_gate_open(), m);
+    let took = !crate::services::hotkeys::input::claims(raw_pre) && feed_cursor_event(ev, action_gate_open(), m);
     let want = action_wanted();
     if want != action_held() {
         set_action(want);

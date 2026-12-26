@@ -137,6 +137,35 @@ public static unsafe partial class EngineLayout
     public static readonly int NkFontHeight = Field<float>("NkUserFont", "height");
     /// <inheritdoc cref="NkFontUserData"/>
     public static readonly int NkFontWidth = Field<IntPtr>("NkUserFont", "width");
+    /// <summary><c>nk_context</c>: <c>input.keyboard.keys</c>, for each of the 29 keys whether it is down and how often it was
+    /// clicked this frame.</summary>
+    public static readonly int NkCtxKeys = Field<int>("NkContext", "keys", count: 58);
+    /// <summary><c>nk_context</c> styles: the font of every widget, and the text field's border, its padding above and below and
+    /// the space between its rows.</summary>
+    public static readonly int NkCtxStyleFont = Field<IntPtr>("NkContext", "styleFont");
+    /// <inheritdoc cref="NkCtxStyleFont"/>
+    public static readonly int NkCtxEditBorder = Field<float>("NkContext", "editBorder");
+    /// <inheritdoc cref="NkCtxStyleFont"/>
+    public static readonly int NkCtxEditPadY = Field<float>("NkContext", "editPadY");
+    /// <inheritdoc cref="NkCtxStyleFont"/>
+    public static readonly int NkCtxEditRowPad = Field<float>("NkContext", "editRowPad");
+    /// <summary><c>nk_panel</c>: its window's flags this frame.</summary>
+    public static readonly int NkPanelFlags = Field<uint>("NkPanel", "flags");
+    /// <summary><c>nk_text_edit</c>: the text's own buffer, the scroll offset, the caret and the two ends of the selection in glyphs,
+    /// whether the field has the focus, and the width its rows wrap at, 0 when they do not.</summary>
+    public static readonly int NkEditText = Field<CX.Engine.NkBuffer>("NkTextEdit", "text", embedded: true);
+    /// <inheritdoc cref="NkEditText"/>
+    public static readonly int NkEditScrollY = Field<float>("NkTextEdit", "scrollY");
+    /// <inheritdoc cref="NkEditText"/>
+    public static readonly int NkEditCursor = Field<int>("NkTextEdit", "cursor");
+    /// <inheritdoc cref="NkEditText"/>
+    public static readonly int NkEditSelectStart = Field<int>("NkTextEdit", "selectStart");
+    /// <inheritdoc cref="NkEditText"/>
+    public static readonly int NkEditSelectEnd = Field<int>("NkTextEdit", "selectEnd");
+    /// <inheritdoc cref="NkEditText"/>
+    public static readonly int NkEditActive = Field<byte>("NkTextEdit", "active");
+    /// <inheritdoc cref="NkEditText"/>
+    public static readonly int NkEditWrapWidth = Field<float>("NkTextEdit", "wrapWidth");
     /// <summary><c>NkCommandText</c>: its colours.</summary>
     public static readonly int NkCmdTextBackground = Field<CX.Engine.NkColor>("NkCommandText", "background");
     /// <summary><c>NkCommandImage</c>: its colour.</summary>

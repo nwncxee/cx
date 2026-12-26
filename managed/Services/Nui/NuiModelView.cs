@@ -13,6 +13,7 @@ namespace CX.Services.Nui;
 /// frame by Alloy into the image's texture, so NUI draws it like any other -- and not at all in a session Alloy stood down.
 /// What the view shows is the server's, by policy keys under <c>model.&lt;key&gt;.</c> (<c>docs/ui-policy-contract.md</c>). Up to
 /// <see cref="NuiModelDoll.MaxViews"/> live at once, a doll each. A card or the held image shows one through <see cref="Show"/>.
+/// A key with <c>still=1</c> is a picture drawn once instead (<c>NuiModelView.Still.cs</c>).
 /// </summary>
 internal static unsafe partial class NuiModelView
 {
@@ -64,6 +65,8 @@ internal static unsafe partial class NuiModelView
         public bool Built, WasRendered, BuildFailed;
         /// <summary>Its texture is queued to be made, and it has been released (a queued make then does nothing).</summary>
         public bool TexQueued, Gone;
+        /// <summary>The server's <c>parts</c> or <c>colors</c> changed since the doll was last dressed.</summary>
+        public bool Restyled;
         /// <summary>What <c>target</c> names, what the built doll was made from, and whether it plays the creature's idle (<see cref="PoseMode.Idle"/>).</summary>
         public Target Tgt, BuiltTgt;
         public bool BuiltIdle;
@@ -76,6 +79,9 @@ internal static unsafe partial class NuiModelView
         /// <summary>Is the doll framed from its bounds where the server fixes no <c>dist</c> or <c>height</c> (unless <c>fit</c> is 0), and the framing found.</summary>
         public bool Fit = true, HasBox, Measured;
         public float FitPad = 1f, ZoneLo, ZoneHi;
+        /// <summary>The server asks for the face, it is still to be looked for on this doll, and the box it was found in.</summary>
+        public bool FitFace, FaceDue, HasFace;
+        public System.Numerics.Vector3 FaceMin, FaceMax;
         /// <summary>The union of the model's bounds over every frame since it was built, which an animation can only widen.</summary>
         public System.Numerics.Vector3 BoxMin, BoxMax;
         public float FitDist = DefaultDist;
@@ -115,6 +121,17 @@ internal static unsafe partial class NuiModelView
         public uint[]? PendingPixels;
         public int PendingW, PendingH;
         public string PendingStandin = "";
+        /// <summary>The still views, the dolls they are drawn with, and what the pictures there are now belong to.</summary>
+        public readonly List<StillData> Stills = new();
+        public readonly StillDoll[] StillDolls = new StillDoll[NuiModelDoll.MaxStillDolls];
+        public bool StillsUsed, StillCapSaid;
+        public int PictureGeneration = -1, PictureSession = -1;
+        public uint Painted;
+        /// <summary>The texture name <see cref="ShowPng"/> shows its PNG under, and the picture there now.</summary>
+        public uint PngTex, PngPicture;
+        public int PngGeneration;
+
+        public ViewState() { for (int i = 0; i < StillDolls.Length; i++) StillDolls[i] = new StillDoll(); }
     }
 
     private static readonly ViewState _s = new();
@@ -134,7 +151,7 @@ internal static unsafe partial class NuiModelView
         NuiModelBounds.Init(log);
         NuiModelVfx.Init(log, hooks);
         if (!_s.Ready) { log.Always("NuiModelView: the engine pieces did not resolve -- no model views"); return; }
-        Capabilities.Register("modelview", 9, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.ModelView.V);
+        Capabilities.Register("modelview", 11, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.ModelView.V);
         NuiKnobs.Enabled.Changed += Capabilities.Refresh;
         NuiKnobs.ModelView.Changed += Capabilities.Refresh;
         FrameRegistry.Global.Register(FramePhase.PrePresent, 1, Frame, "NuiModelView.frame", log);
@@ -276,7 +293,9 @@ internal static unsafe partial class NuiModelView
     private static void DropExpired(string key)
     {
         for (int i = _s.Views.Count - 1; i >= 0; i--)
-            if (_s.Views[i] is { Owned: false } v && v.Key == key && !Alive(v)) Release(_s, v);
+            if (_s.Views[i] is { Owned: false } v && v.Key == key && !Alive(v.Ctrl)) Release(_s, v);
+        for (int i = _s.Stills.Count - 1; i >= 0; i--)
+            if (_s.Stills[i] is { Owned: false } st && st.Key == key && !Alive(st.Ctrl)) CloseStill(_s, st);
     }
 
     /// <summary>nk_loadimg returned <paramref name="ret"/>, a <c>shared_ptr&lt;NkImage&gt;</c> (pointer, control block).</summary>
@@ -290,10 +309,28 @@ internal static unsafe partial class NuiModelView
             ViewData old = _s.Views[i];
             if (old.Owned || old.Key != _s.PendingKey) continue;
             if (old.Nk == nk) { old.Ctrl = ctrl; return; }
-            if (!Alive(old)) Release(_s, old);
+            if (!Alive(old.Ctrl)) Release(_s, old);
         }
-        NuiModelDoll.ModelSlot? slot = NuiModelDoll.Claim();
-        if (slot == null) { SayCap(_s, _s.PendingKey); return; }
+        for (int i = _s.Stills.Count - 1; i >= 0; i--)
+        {
+            StillData old = _s.Stills[i];
+            if (old.Owned || old.Key != _s.PendingKey) continue;
+            if (old.Nk == nk && old.Still) { old.Ctrl = ctrl; return; }
+            if (old.Nk == nk || !Alive(old.Ctrl)) CloseStill(_s, old);
+        }
+        bool still = IsStill(_s.PendingKey);
+        NuiModelDoll.ModelSlot? slot = still ? null : NuiModelDoll.Claim();
+        if (slot == null)
+        {
+            // past the cap it keeps its stand-in, but its still line may only be on its way
+            if (!still) SayCap(_s, _s.PendingKey);
+            AddStill(_s, new StillData
+            {
+                Key = _s.PendingKey, Nk = nk, Ctrl = ctrl, Serial = ++_s.Serials, Still = still, W = _s.PendingW, H = _s.PendingH,
+                StandinName = _s.PendingStandin, StandinRect = Policy(_s.PendingKey, "standinrect", ""),
+            });
+            return;
+        }
         _s.Views.Add(new ViewData
         {
             Key = _s.PendingKey, Slot = slot, Nk = nk, Ctrl = ctrl, Serial = ++_s.Serials,
@@ -325,12 +362,33 @@ internal static unsafe partial class NuiModelView
         foreach (ViewData c in s.Views) if (c.Owned && c.Key == key) { v = c; break; }
         if (v == null)
         {
-            NuiModelDoll.ModelSlot? slot = NuiModelDoll.Claim();
-            if (slot == null) { SayCap(s, key); return 0; }
-            TrySize(key, out int sw, out int sh);
-            v = new ViewData { Key = key, Slot = slot, Owned = true, W = sw, H = sh };
-            s.Views.Add(v);
+            StillData? st = null;
+            foreach (StillData c in s.Stills) if (c.Owned && c.Key == key) { st = c; break; }
+            if (st == null)
+            {
+                bool still = IsStill(key);
+                NuiModelDoll.ModelSlot? slot = still ? null : NuiModelDoll.Claim();
+                TrySize(key, out int sw, out int sh);
+                if (slot != null)
+                {
+                    v = new ViewData { Key = key, Slot = slot, Owned = true, W = sw, H = sh };
+                    s.Views.Add(v);
+                }
+                else
+                {
+                    if (!still) SayCap(s, key);
+                    st = new StillData { Key = key, Owned = true, Still = still, WantsLive = !still, W = sw, H = sh };
+                    AddStill(s, st);
+                }
+            }
+            if (st != null)
+            {
+                st.Seen = Environment.TickCount64;
+                w = st.W; h = st.H;
+                return st.Said == 0 || st.Said == StillData.Unsaid ? 0 : st.Tex;
+            }
         }
+        if (v == null) return 0;
         v.Seen = Environment.TickCount64;
         w = v.W; h = v.H;
         return v.Built && v.Slot.Rendered ? v.OwnTex : 0;
@@ -338,7 +396,7 @@ internal static unsafe partial class NuiModelView
 
     /// <summary>The image is alive while its shared_ptr control block counts an owner. The block outlives the image,
     /// because nk_loadimg's name map keeps a weak reference to it, until that name is loaded again (<see cref="DropExpired"/>).</summary>
-    private static bool Alive(ViewData v) => v.Ctrl != IntPtr.Zero && new SharedPtrBlock(v.Ctrl).UseCount > 0;
+    private static bool Alive(IntPtr ctrl) => ctrl != IntPtr.Zero && new SharedPtrBlock(ctrl).UseCount > 0;
 
     private static void Frame()
     {
@@ -346,6 +404,7 @@ internal static unsafe partial class NuiModelView
         long span = 0;
         CX.Services.Perf.FrameProbe.Lap(ref span, true);
         for (int i = s.Views.Count - 1; i >= 0; i--) Serve(s, s.Views[i]);
+        if (s.StillsUsed) ServeStills(s, Environment.TickCount64);
         foreach (NuiModelDoll.ModelSlot slot in NuiModelDoll.Slots) NuiModelDoll.KeepShown(slot);
         CX.Services.Perf.FrameProbe.Lap(ref span, false);
     }
@@ -382,16 +441,21 @@ internal static unsafe partial class NuiModelView
         }
         else
         {
-            if (v.Stale || !Alive(v)) { Release(s, v); return; }
+            if (v.Stale || !Alive(v.Ctrl)) { Release(s, v); return; }
             tex = new NkImage(v.Nk).GlTexture;
             if (tex == 0) return;
-            foreach (ViewData o in s.Views) if (o != v && !o.Owned && o.Serial < v.Serial && o.Target == tex) o.Stale = true;
+            Supersede(s, v.Serial, tex);
         }
         NuiModelDoll.ModelSlot slot = v.Slot;
         if (v.Built && !NuiModelDoll.Alive(slot)) { Teardown(s, v, tex); return; }
         int epoch = ServerPolicy.Epoch;
-        if (epoch != v.Epoch) { v.Epoch = epoch; Read(s, v); }
-        IntPtr who = Resolve(v);
+        if (epoch != v.Epoch)
+        {
+            if (IsStill(v.Key)) { ToStill(s, v); return; }
+            v.Epoch = epoch;
+            Read(s, v);
+        }
+        IntPtr who = Resolve(v.Tgt);
         bool idle = v.Pose == PoseMode.Idle;
         if (v.Built && (v.BuiltTgt != v.Tgt || v.BuiltIdle != idle)) Teardown(s, v, tex);
         if (v.Tgt.Kind == TargetKind.None || (v.Tgt.FollowsCreature && who == IntPtr.Zero))
@@ -404,27 +468,12 @@ internal static unsafe partial class NuiModelView
         if (!v.Built)
         {
             if (v.BuildFailed) return;
-            if (!BuildDoll(v, who, idle))
+            if (!Raise(v, who, idle, tex))
             {
                 v.BuildFailed = true;
                 s.Log?.Always($"NuiModelView: '{v.Key}' -- no doll could be built for the target; not tried again until the policy changes");
                 return;
             }
-            v.Built = true;
-            v.BuiltTgt = v.Tgt;
-            v.BuiltIdle = idle;
-            v.HasBox = false;
-            RePose(v);
-            NuiModelGear.TakeDirty(slot.Gear);
-            if (v.Tgt.FollowsCreature) v.Info = NuiModelDoll.InfoOf(who).ToArray();
-            v.Values = Array.Empty<byte>();
-            if (slot.Doll.Creature != IntPtr.Zero)
-            {
-                NuiModelGear.Sync(slot.Gear, slot.Doll.Creature, who);
-                WearVfx(v, who);
-            }
-            NuiModelDoll.SetTarget(slot, tex, v.W, v.H);
-            ApplyCamera(v);
             s.Log?.Always($"NuiModelView: '{v.Key}' -- doll {slot.Index} drawing into texture {tex} ({v.W}x{v.H}), scene 0x{slot.Doll.Scene:x}");
         }
         else if (v.Target != tex) NuiModelDoll.SetTarget(slot, tex, v.W, v.H);
@@ -432,9 +481,10 @@ internal static unsafe partial class NuiModelView
         {
             NuiModelGear.Sync(slot.Gear, slot.Doll.Creature, who);
             ReadOnlySpan<byte> now = NuiModelDoll.InfoOf(who);
-            bool dressed = NuiModelGear.TakeDirty(slot.Gear);
+            bool dressed = NuiModelGear.TakeDirty(slot.Gear), restyled = v.Restyled;
+            v.Restyled = false;
             bool moved = v.Tgt.FollowsCreature && !now.IsEmpty && v.Info.Length == now.Length && !now.SequenceEqual(v.Info);
-            if (dressed || moved)
+            if (dressed || moved || restyled)
             {
                 if (Redress(v, who))
                 {
@@ -442,7 +492,7 @@ internal static unsafe partial class NuiModelView
                     RePose(v);
                     v.HasBox = false;
                     NuiModelGear.Settled(slot.Gear);
-                    s.Log?.Always($"NuiModelView: '{v.Key}' -- the {(dressed ? "previewed gear" : "creature's appearance")} changed, the doll follows");
+                    s.Log?.Always($"NuiModelView: '{v.Key}' -- the {(dressed ? "previewed gear" : moved ? "creature's appearance" : "server's parts or colours")} changed, the doll follows");
                 }
                 if (moved) v.Info = now.ToArray();
             }
@@ -458,6 +508,42 @@ internal static unsafe partial class NuiModelView
         v.Target = tex;
         if (!v.Owned) NuiImageSpot.Watch(slot, v.Drag > 0f || v.ZoomMax > 0f ? tex : 0);
         if (slot.Rendered) v.WasRendered = true;
+    }
+
+    /// <summary>A later image than those numbered below <paramref name="serial"/> has GL name <paramref name="tex"/>: the older ones that had it are done.</summary>
+    private static void Supersede(ViewState s, int serial, uint tex)
+    {
+        foreach (ViewData o in s.Views) if (!o.Owned && o.Serial < serial && o.Target == tex) o.Stale = true;
+        foreach (StillData o in s.Stills)
+        {
+            if (o.Owned || o.Stale || o.Serial >= serial || o.Tex != tex) continue;
+            o.Stale = true;
+            Untell(s, o);
+        }
+    }
+
+    /// <summary>Build the view's doll, dress and arm it, and have it drawn into <paramref name="tex"/>. False = no doll could be built.</summary>
+    private static bool Raise(ViewData v, IntPtr who, bool idle, uint tex)
+    {
+        NuiModelDoll.ModelSlot slot = v.Slot;
+        if (!BuildDoll(v, who, idle)) return false;
+        v.Built = true;
+        v.BuiltTgt = v.Tgt;
+        v.BuiltIdle = idle;
+        v.HasBox = false;
+        RePose(v);
+        NuiModelGear.TakeDirty(slot.Gear);
+        v.Restyled = false;
+        if (v.Tgt.FollowsCreature) v.Info = NuiModelDoll.InfoOf(who).ToArray();
+        v.Values = Array.Empty<byte>();
+        if (slot.Doll.Creature != IntPtr.Zero)
+        {
+            NuiModelGear.Sync(slot.Gear, slot.Doll.Creature, who);
+            WearVfx(v, who);
+        }
+        NuiModelDoll.SetTarget(slot, tex, v.W, v.H);
+        ApplyCamera(v);
+        return true;
     }
 
     /// <summary>Put the view's effects on its doll: the listed rows, or with <c>vfx=all</c> what the target shows now.</summary>
@@ -552,10 +638,10 @@ internal static unsafe partial class NuiModelView
 
     /// <summary>The creature the server named, or zero while it names none or the client does not know it yet. The name was parsed
     /// when the policy last moved, so a frame composes no key.</summary>
-    private static IntPtr Resolve(ViewData v) => v.Tgt.Kind switch
+    private static IntPtr Resolve(Target t) => t.Kind switch
     {
         TargetKind.Player => NuiModelDoll.Player(),
-        TargetKind.Creature => NuiModelDoll.Creature(v.Tgt.Id | ImageNames.ServerIdBit),
+        TargetKind.Creature => NuiModelDoll.Creature(t.Id | ImageNames.ServerIdBit),
         _ => IntPtr.Zero,
     };
 
@@ -659,21 +745,50 @@ internal static unsafe partial class NuiModelView
     /// <summary>The engine's slot for a body-part creature's head model, a separate object attached to the body.</summary>
     private const byte HeadPart = 0xfe;   // not-an-offset: CNWCAnimBase model slot of the head
 
+    /// <summary>The head a body built from parts wears as an object of its own, or zero.</summary>
+    private static IntPtr HeadObject(ViewData v)
+        => v.Slot.Doll.Creature == IntPtr.Zero || v.Slot.Doll.Model == IntPtr.Zero ? IntPtr.Zero : new CNWCCreature(v.Slot.Doll.Creature).GetModel(HeadPart, 1);
+
+    /// <summary>Find the face the server asked for. A body built from parts wears its head as an object, which is followed; any other is measured once, when
+    /// its body is in the scene.</summary>
+    private static void FindFace(ViewState s, ViewData v)
+    {
+        IntPtr head = HeadObject(v);
+        if (head != IntPtr.Zero)
+        {
+            System.Numerics.Vector3 mid = HeadMiddle(v, new Gob(head), out System.Numerics.Vector3 size);
+            v.HasFace = NuiModelFace.Around(mid, size, out v.FaceMin, out v.FaceMax);
+            return;
+        }
+        if (!v.FaceDue) return;
+        if (v.Slot.Doll.Creature == IntPtr.Zero) { v.FaceDue = false; return; }
+        CPathfindInformation pf = new CNWCCreature(v.Slot.Doll.Creature).Pathfind;
+        if (NuiModelFace.Of(v.Slot.Doll.Model, pf.IsNull ? -1 : pf.Appearance, out v.FaceMin, out v.FaceMax) is not { } found) return;
+        v.FaceDue = false;
+        v.HasFace = found;
+        s.Log?.Info($"NuiModelView: '{v.Key}' {(found ? $"has its face in {v.FaceMin}..{v.FaceMax}" : "has no head to frame")}");
+    }
+
     /// <summary>A head and shoulders view looks along the head's own axis, which is not the body's: the head's middle, from its object's place and bounds,
     /// replaces the sideways part of <paramref name="centre"/>. Nothing changes for a creature with no separate head.</summary>
     private static void HeadAxis(ViewData v, ref System.Numerics.Vector3 centre)
     {
-        if (v.Slot.Doll.Creature == IntPtr.Zero || v.Slot.Doll.Model == IntPtr.Zero) return;
-        IntPtr head = new CNWCCreature(v.Slot.Doll.Creature).GetModel(HeadPart, 1);
+        IntPtr head = HeadObject(v);
         if (head == IntPtr.Zero) return;
-        var h = new Gob(head);
-        var body = new Gob(v.Slot.Doll.Model);
-        System.Numerics.Vector3 mid = (h.BoundsMin + h.BoundsMax) * 0.5f;
-        if (h.BoundsMin.X > h.BoundsMax.X) mid = default;
-        System.Numerics.Vector3 local = System.Numerics.Vector3.Transform(h.Position - body.Position, System.Numerics.Quaternion.Inverse(body.Rot)) + mid;
+        System.Numerics.Vector3 local = HeadMiddle(v, new Gob(head), out _);
         if (!float.IsFinite(local.X) || !float.IsFinite(local.Y)) return;
         centre.X = local.X;
         centre.Y = local.Y;
+    }
+
+    /// <summary>The middle of the head object <paramref name="h"/> in the doll's own space, and its size, 0 while the engine has no bounds for it.</summary>
+    private static System.Numerics.Vector3 HeadMiddle(ViewData v, Gob h, out System.Numerics.Vector3 size)
+    {
+        var body = new Gob(v.Slot.Doll.Model);
+        bool sized = h.BoundsMin.X <= h.BoundsMax.X;
+        size = sized ? h.BoundsMax - h.BoundsMin : default;
+        System.Numerics.Vector3 mid = sized ? (h.BoundsMin + h.BoundsMax) * 0.5f : default;
+        return System.Numerics.Vector3.Transform(h.Position - body.Position, System.Numerics.Quaternion.Inverse(body.Rot)) + mid;
     }
 
     /// <summary>Frame the doll from the size of what it draws, unless the server fixed the camera or turned fitting off. The camera looks at the middle of
@@ -697,10 +812,12 @@ internal static unsafe partial class NuiModelView
         }
         v.HasBox = true;
         if (!v.Fit || (v.Dist != null && v.Height != null)) return;
-        System.Numerics.Vector3 min = v.BoxMin, max = v.BoxMax;
-        if (creature && !v.Measured) { max.Z -= min.Z; min.Z = 0f; }
-        if (!NuiModelFrame.Frame(min, max, creature, v.ZoneLo, v.ZoneHi, ModelTurn(v), v.Angle, v.W, v.H, v.Yaw, v.Drag > 0f, v.FitPad, out System.Numerics.Vector3 centre, out float dist)) return;
-        if (creature && v.ZoneLo < v.ZoneHi) HeadAxis(v, ref centre);
+        if (first) { v.HasFace = false; v.FaceDue = creature && v.FitFace; }
+        if (creature && v.FitFace) FindFace(s, v);
+        System.Numerics.Vector3 min = v.HasFace ? v.FaceMin : v.BoxMin, max = v.HasFace ? v.FaceMax : v.BoxMax;
+        if (creature && !v.Measured && !v.HasFace) { max.Z -= min.Z; min.Z = 0f; }
+        if (!NuiModelFrame.Frame(min, max, creature && !v.HasFace, v.ZoneLo, v.ZoneHi, ModelTurn(v), v.Angle, v.W, v.H, v.Yaw, v.Drag > 0f && !v.HasFace, v.FitPad, out System.Numerics.Vector3 centre, out float dist)) return;
+        if (creature && !v.HasFace && v.ZoneLo < v.ZoneHi) HeadAxis(v, ref centre);
         v.FitDist = dist;
         v.FitCentre = centre;
         if (first) s.Log?.Info($"NuiModelView: '{v.Key}' framed {(v.Measured ? "from the model" : "from the engine's bounds")}: box {min}..{max}, zone {v.ZoneLo}..{v.ZoneHi}, looks at {centre} from {dist:0.##} m, image {v.W}x{v.H}");
@@ -715,6 +832,7 @@ internal static unsafe partial class NuiModelView
         float fit = F(v.Key, "fit", 1f);
         v.Fit = fit != 0f;
         Zone(v.Key, out v.ZoneLo, out v.ZoneHi);
+        v.FitFace = F(v.Key, "fitface", 0f) != 0f;
         v.FitPad = fit > 0f ? Math.Clamp(fit, MinFitPad, MaxFitPad) : 1f;
         v.HasBox = false;
         v.FitDist = DefaultDist;
@@ -752,9 +870,10 @@ internal static unsafe partial class NuiModelView
             v.VfxAll = NuiModelVfx.IsAll(vfx);
             v.VfxRows = v.VfxAll ? Array.Empty<NuiModelVfx.VfxRow>() : NuiModelVfx.Parse(vfx);
             v.WornMuted = v.MuteVfx;
-            if (v.Built) WearVfx(v, Resolve(v));
+            if (v.Built) WearVfx(v, Resolve(v.Tgt));
         }
         RefuseVfx(v);
+        ReadBody(v);
         string bgRaw = Policy(v.Key, "bg", "");
         Span<float> bg = stackalloc float[4];
         if (!NuiModelLook.Background(bgRaw, bg)) Refuse(v.Key, "bg", bgRaw, "needs '#RRGGBB', '#RRGGBBAA' or numbers 'r,g,b,a'");
@@ -768,6 +887,18 @@ internal static unsafe partial class NuiModelView
             v.StandinRect = rect;
             if (!v.Slot.Rendered && v.Target != 0) UploadStandin(s, v);
         }
+    }
+
+    /// <summary>Read <c>parts</c> and <c>colors</c>. The doll is dressed again, in place, only when what they name changed.</summary>
+    private static void ReadBody(ViewData v)
+    {
+        string parts = Policy(v.Key, "parts", ""), colors = Policy(v.Key, "colors", "");
+        NuiModelParts body = NuiModelParts.Read(parts, colors, out string partsWhy, out string colorsWhy);
+        if (partsWhy.Length > 0) Refuse(v.Key, "parts", parts, partsWhy);
+        if (colorsWhy.Length > 0) Refuse(v.Key, "colors", colors, colorsWhy);
+        if (body.Same(v.Slot.Body)) return;
+        v.Slot.Body = body;
+        v.Restyled = true;
     }
 
     private static void ApplyCamera(ViewData v)
@@ -882,6 +1013,21 @@ internal static unsafe partial class NuiModelView
         CheckLight("t");
         check.Expect(PolicyRefusals.All()[^1].Key == "model.t.light", "a light that is neither engine nor server is recorded");
         ServerPolicy.Apply("model.t.*=");
+        var styled = new ViewData { Key = "t", Slot = new NuiModelDoll.ModelSlot(0) };
+        ReadBody(styled);
+        check.Expect(!styled.Restyled, "a view with no parts and no colours is not dressed again");
+        ServerPolicy.Apply("model.t.parts=head=12,ears=3\nmodel.t.colors=hair=40");
+        ReadBody(styled);
+        got = PolicyRefusals.All();
+        check.Expect(styled.Restyled && got.Length == 1 && got[0].Key == "model.t.parts" && got[0].Value == "head=12,ears=3" && got[0].Reason == "ears=3: no such part",
+                     "a named head and hair colour dress the doll again, and a name that is no part is recorded");
+        styled.Restyled = false;
+        ServerPolicy.Apply("model.t.parts= HEAD=12\nmodel.t.colors=hair=40");
+        ReadBody(styled);
+        check.Expect(!styled.Restyled && PolicyRefusals.All().Length == 0, "the same body sent again changes nothing");
+        ServerPolicy.Apply("model.t.*=");
+        ReadBody(styled);
+        check.Expect(styled.Restyled && styled.Slot.Body.Same(NuiModelParts.None), "releasing the keys gives the doll its target's body back");
         var pose = new ViewData { Pose = PoseMode.Named, PoseName = "ctaunt", PoseSpeed = 1.5f };
         check.Expect(PoseDue(pose) && !PoseDue(pose), "a named animation is due once");
         AllocMark before = AllocMark.Start();
@@ -892,6 +1038,7 @@ internal static unsafe partial class NuiModelView
         RePose(pose);
         check.Expect(PoseDue(pose), "a rebuilt doll plays it again");
         ServerPolicy.Clear();
+        StillCheck(check);
         check.Expect(Lapsed(10000, 8000) && !Lapsed(10000, 9000) && !Lapsed(10000, 10000), "a card's view lapses after a second and a half unasked, not before");
     }
 }

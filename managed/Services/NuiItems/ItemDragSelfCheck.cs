@@ -28,6 +28,17 @@ internal static class ItemDragSelfCheck
             "an id key and a prefix key both answer, without regard to case");
         check.Expect(!ItemDragPolicy.Draggable("slot_12") && !ItemDragPolicy.Draggable("other") && !ItemDragPolicy.Draggable(""),
             "an id key is not a prefix, and an undeclared element does not drag");
+        ServerPolicy.Apply("drag.inv!bag*=1\ndrag.inv!head=1\ndrag.sh*=1");
+        check.Expect(ItemDragPolicy.Draggable("bag_2", "inv") && ItemDragPolicy.Draggable("HEAD", "INV") && ItemDragPolicy.Draggable("cell_9", "inv"),
+            "a key scoped to a window answers in it, exact or prefix, and an unscoped one still does");
+        check.Expect(!ItemDragPolicy.Draggable("bag_2", "shop") && !ItemDragPolicy.Draggable("head") && !ItemDragPolicy.Draggable("bag_2"),
+            "a scoped key answers in no other window");
+        check.Expect(!ItemDragPolicy.Draggable("bag_2", "shop") && ItemDragPolicy.Draggable("shelf", "inv"), "an element prefix is never matched against a window's id");
+        ServerPolicy.Apply("drag.inv!bag*=\ndrag.inv!head=\ndrag.sh*=");
+        ServerPolicy.Apply("drag.inv!bag*=1\ndrag.inv!head=1\ndrag.inv2!head=1\ndrag.inv!*=");
+        check.Expect(ItemDragPolicy.Count == 3 && !ItemDragPolicy.Draggable("head", "inv") && ItemDragPolicy.Draggable("head", "inv2"),
+            "drag.<window>!*= releases what that window declared and nothing else");
+        ServerPolicy.Apply("drag.inv2!head=");
         ServerPolicy.Apply("drag.cell*=");
         check.Expect(!ItemDragPolicy.Draggable("cell_9") && ItemDragPolicy.Draggable("slot_1"), "releasing one key leaves the other");
         ServerPolicy.Apply("drag.*=");

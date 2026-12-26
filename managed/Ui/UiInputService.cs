@@ -80,6 +80,7 @@ public sealed unsafe class UiInputService : IExtenderService
     {
         ResetPointerState();
         UiHost.NotifyFocusLost();
+        CX.Services.Nui.NuiWindowKeys.Cancel();
     }
 
     /// <summary>Reset pointer-grab, NUI-held, and typing state when the window loses focus, minimises or hides (fires on both Linux and Windows).</summary>
@@ -92,6 +93,7 @@ public sealed unsafe class UiInputService : IExtenderService
     }
 
     internal const byte SdlButtonLeft = 1;       // not-an-offset: SDL_BUTTON_LEFT
+    private const byte SdlButtonRight = 3;       // not-an-offset: SDL_BUTTON_RIGHT
     internal const byte SdlWindowHidden = 2;     // not-an-offset: SDL_WINDOWEVENT_HIDDEN
     internal const byte SdlWindowMinimized = 7;  // not-an-offset: SDL_WINDOWEVENT_MINIMIZED
     internal const byte SdlWindowFocusLost = 13; // not-an-offset: SDL_WINDOWEVENT_FOCUS_LOST
@@ -193,17 +195,25 @@ public sealed unsafe class UiInputService : IExtenderService
     {
         ThemeTransition.NotePointer(mx, my);
         UiHost.Clicks = clicks;
+        if (CaptureMay(new LiveEsc()) && CX.Services.Nui.NuiWindowKeys.CapturesButton(btn, mods)) return 1;
         bool ours = MenuWindowAt(mx, my);
         bool radial = RustHost.UiVanillaRadialOpen();
         if (KeyDiag)
             _log?.Info($"[keydiag] mouse btn={btn} at ({mx},{my}) owner={UiHost.AnyKeyboardOwner} kbmode={RustHost.UiKeyboardModeActive()} held={EngineModifiers.Describe()} gui=0x{gui:x} ({GuiTag(gui)}) menuOurs={ours} radial={radial}");
-        PointerOutcome press = RoutePress(btn, mx, my, new PressUnder(gui != IntPtr.Zero, ours, radial));
+        var under = new PressUnder(gui != IntPtr.Zero, ours, radial);
+        PointerOutcome press = RoutePress(btn, mx, my, under);
+        CX.Services.Nui.NuiWindowKeys.OnPress(btn == SdlButtonLeft && press == PointerOutcome.Engine && !radial && under.Nui);
         if (press == PointerOutcome.Taken) return 1;
-        if (press == PointerOutcome.Unclaimed && envClear != 0 && !UiHost.AnyKeyboardOwner && !UiHost.AnySuppressChords)
+        if (envClear == 0 || UiHost.AnyKeyboardOwner || UiHost.AnySuppressChords) return 0;
+        bool hotkey = CX.Services.Hotkeys.HotkeyInputService.Chord.WantsChord(-btn, mods) == true;
+        if (press == PointerOutcome.Unclaimed)
         {
-            if (CX.Services.Spellbook.SpellbookService.TryChordMouseDown(btn, mx, my, mods)) { ClearEngineButton(btn); return 1; }
+            if (!hotkey && CX.Services.Spellbook.SpellbookService.TryChordMouseDown(btn, mx, my, mods)) { ClearEngineButton(btn); return 1; }
             UiHost.FireMouseChords(btn, mods);
         }
+        // A window has no use for a thumb button, so a server's hotkey on one works over it, as a hotkey on a key does.
+        else if (hotkey && btn > SdlButtonRight && !radial)
+            UiHost.FireMouseChords(btn, mods);
         return 0;
     }
 
@@ -262,6 +272,8 @@ public sealed unsafe class UiInputService : IExtenderService
 
     internal static bool PumpKeyDown<T>(uint key, int mods, in T under) where T : struct, IEscUnder
     {
+        bool typing = UiHost.AnyKeyboardOwner || UiHost.AnySuppressChords || under.StockModal || under.Cutscene || under.EngineKeyboard;
+        if (CaptureMay(under) && CX.Services.Nui.NuiWindowKeys.Captures(key, mods)) return true;
         if (key == SdlEscape)
         {
             if (StockFirst(under)) return false;
@@ -270,16 +282,24 @@ public sealed unsafe class UiInputService : IExtenderService
                 CX.Services.NuiItems.ItemDragService.OnCancel();
                 return true;
             }
-            if (under.NuiEdit) return false;
+            if (under.NuiEdit) return !typing && CX.Services.Nui.NuiWindowKeys.Presses(key, mods, inField: true);
+            if (!typing && UiHost.ChordHeld(key, mods)) return CX.Services.Nui.NuiWindowKeys.Presses(key, mods, inField: false);
             if (UiHost.DispatchEscapeAboveNui(mods)) return true;
+            if (!typing && CX.Services.Nui.NuiWindowKeys.Presses(key, mods, inField: false)) return true;
             if (UiHost.DispatchEscapeKeyboardOwnerBelowNui(mods)) return true;
             if (EscClosesNui(under.Nuklear)) return true;
             return UiHost.DispatchEscapeBelowNui(mods);
         }
         if (KnobPanelService.PeekEats(key)) return true;
+        if (!typing && CX.Services.Nui.NuiWindowKeys.Presses(key, mods, under.NuiEdit)) return true;
         if (UiHost.AnyKeyboardOwner || under.NuiEdit) return false;
         return UiHost.DispatchKeyPumpSwallow(key, mods);
     }
+
+    /// <summary>Whether an element waiting for a key may have a press. The player's last click asked for it, so it comes
+    /// before a chat line or a text field left open and before any window of CX's; the game's own dialog and a cutscene
+    /// come first.</summary>
+    private static bool CaptureMay<T>(in T under) where T : struct, IEscUnder => !under.StockModal && !under.Cutscene;
 
     internal static bool RouteKeyDown(uint key, int mods, bool nuiEdit) => RouteKeyDown(key, mods, nuiEdit, new LiveEsc());
 

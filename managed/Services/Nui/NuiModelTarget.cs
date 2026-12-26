@@ -134,6 +134,9 @@ internal static unsafe class NuiModelTarget
     /// <summary>The engine's own cached 2DA by name, or zero when its tables are not reachable or there is no such table.</summary>
     private static IntPtr TableByName(string name) => Tables() is { } tables ? tables.Cached(ResRef.Of(name)) : IntPtr.Zero;
 
+    /// <summary>How many rows the client's 2DA <paramref name="name"/> has, or -1 when it cannot be read.</summary>
+    internal static int RowsNamed(string name) => RowsOf(TableByName(name));
+
     /// <summary>A cell of <paramref name="table"/> as text, or null when the row, the column or the table are not there.</summary>
     private static string? Cell(IntPtr table, int row, string column)
     {

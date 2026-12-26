@@ -843,6 +843,18 @@ pub extern "C" fn cxrs_hotkey_input_wants_key(key: i32) -> u8 {
     u8::from(hotkey_input::wants_key(key))
 }
 
+/// Is the very chord of `code` armed?
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_hotkey_input_wants_code(code: i32) -> u8 {
+    u8::from(hotkey_input::wants_code(code))
+}
+
+/// The wire code of a press, an SDL key code or a mouse button as its negative, under an SDL modifier state.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_hotkey_code(press: i32, sdl_mods: i32) -> i32 {
+    cx_core::services::hotkey_code::code_of(press, sdl_mods)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_hotkey_input_emit(code: i32) -> u8 {
     u8::from(hotkey_input::emit(code))
@@ -909,6 +921,8 @@ mod tests {
             assert_eq!(cxrs_interact_init(core::ptr::null_mut(), core::ptr::null_mut(), 0, 0, 0, &mut ires), 0);
             assert_eq!(cxrs_hotkey_input_init(core::ptr::null_mut(), core::ptr::null_mut(), 0), 0);
             assert_eq!(cxrs_hotkey_input_emit(42), 0);
+            assert_eq!(cxrs_hotkey_input_wants_code(42), 0);
+            assert_eq!(cxrs_hotkey_code(-4, 0), (1 << 28) + 4);
             camera_bridge::clear_for_test();
         }
     }

@@ -145,9 +145,21 @@ keys use bits 0-6, scancode keys add bit 30, mouse uses bit 28). So `Ctrl+F` is
 fire each other. The code is opaque on the wire as always: the client reads live modifier
 state (`SDL_GetModState`) at capture and encodes the same bits, then matches against the
 armed set; the server offers three picker checkboxes and OR's the chosen bits into the
-keycode at bind time. Alt uses **left-Alt only** (`KMOD_LALT`); right-Alt is AltGr, which
-is needed for accented typing and which Windows synthesizes as Ctrl+Alt. Both repos'
-`HotkeyProtocol` must agree on the three constants.
+keycode at bind time. Either Alt is Alt. Windows reports AltGr as
+left Ctrl with right Alt, so a left Ctrl held with right Alt does not count: AltGr+F is
+`ModAlt | 102`, not `ModCtrl | ModAlt | 102`. Clients before `cx_cap_windowkeys` = `2` ignore
+right Alt here. Both repos' `HotkeyProtocol` must agree on the three constants.
+
+The keypad's Enter is `13`, the same as Enter, because the engine makes it that before a hotkey
+sees it. The other keypad keys have their own codes, with Num Lock on or off.
+
+An armed chord goes before CX's own keys and buttons on that exact chord (Interact, tab
+targeting, the spellbook, the map), and leaves the key alone under any other modifiers. Mouse
+button N is `(1 << 28) + N` by SDL's numbers: 2 is the middle button, 4 and 5 the thumb buttons.
+A thumb button fires over windows too; the others only over the world.
+
+To let the player press the key instead of picking it from a list, use `capture.<id>` in
+`docs/ui-policy-contract.md`, "Asking for one key". Its event carries the code to arm.
 
 ### Confirmed failure mode (runtime-verified)
 

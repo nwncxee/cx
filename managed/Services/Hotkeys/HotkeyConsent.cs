@@ -120,6 +120,7 @@ internal static class HotkeyConsent
 
         _s.Pending = additions;
         _s.Modal.Show(FormatKeyList(additions), TlkLabel(OkStrRef, "Yes"), TlkLabel(CancelStrRef, "No"));
+        CX.Services.Nui.NuiWindowKeys.Cancel();   // the answer to this comes before a key a window waits for
         OpenWindow(_s.Window);
         _s.Log?.Info($"HotkeyConsent: prompting to arm {additions.Count} key(s)");
         return true;

@@ -6,7 +6,8 @@ namespace CX.Services.NuiItems;
 /// <summary>
 /// Dragging an item between the server's NUI elements (approved examples DD6 and DD12). Oracle: the policy prefix, the knob key
 /// and the gates typed out by hand here from the settled wire form (a drop is one
-/// <c>drop;&lt;pressed id&gt;;&lt;id under the pointer&gt;</c> event under <c>cx_cap_drag</c> 1, draggable elements declared with
+/// <c>drop;&lt;pressed id&gt;;&lt;id under the pointer&gt;;&lt;pressed window id&gt;;&lt;window id under the pointer&gt;</c> event under
+/// <c>cx_cap_drag</c> 2, draggable elements declared with
 /// <c>drag.&lt;prefix&gt;*</c> lines), never read back from the code under test.
 /// </summary>
 internal static class NuiItemDragApprovedExamples
@@ -81,17 +82,17 @@ internal static class NuiItemDragApprovedExamples
     private static void Gesture(Checker check)
     {
         var m = new ItemDragModel();
-        m.Press("cell_1", 100, 100);
+        m.Press("cell_1", 100, 100, "inv");
         m.Motion(140, 100);
-        DragOutcome drop = m.Release("cell_9");
+        DragOutcome drop = m.Release("cell_9", "stash");
         check.Expect(drop.Kind == DragOutcomeKind.Drop && drop.Pressed == "cell_1" && drop.Over == "cell_9", "DD6 the release over the empty cell is a drop naming the pressed cell and that one");
 
         var sent = new System.Collections.Generic.List<string>();
         var was = ServerPolicy.Send;
         ServerPolicy.Send = (minor, ascii) => sent.Add($"{minor:x2}:{ascii}");
-        ServerPolicy.Emit(ItemDragService.DropAction, drop.Pressed, drop.Over);
+        ItemDragService.Act(drop);
         ServerPolicy.Send = was;
-        check.Expect(sent.Count == 1 && sent[0] == "48:drop;cell_1;cell_9", $"DD6 the server hears drop;cell_1;cell_9 ({(sent.Count == 0 ? "nothing sent" : sent[0])})");
+        check.Expect(sent.Count == 1 && sent[0] == "48:drop;cell_1;cell_9;inv;stash", $"DD6 the server hears drop;cell_1;cell_9;inv;stash ({(sent.Count == 0 ? "nothing sent" : sent[0])})");
     }
 
     // Given the extender with its NUI drag knob turned off

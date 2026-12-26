@@ -7,9 +7,11 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use cx_core::camera::solve::{HOTKEY_DEBOUNCE_MS, debounce_allows};
+use cx_core::services::hotkey_code::{MOD_MASK, code_of};
 
 use crate::engine::client_api;
 use crate::platform::clock;
+use crate::platform::sdl::{self, SDL_KEYDOWN, SDL_MOUSEBUTTONDOWN, SdlRawEvent};
 use crate::engine::engine_gen::{SymId, fns};
 use crate::runtime::hotkey_store;
 use crate::runtime::knobs::KnobRef;
@@ -17,8 +19,6 @@ use crate::runtime::service::HostContext;
 use crate::services::{read_slot, read_trampoline};
 use crate::platform::sync::SpinMutex;
 
-const MOUSE_BASE: i32 = 1 << 28;
-const MOD_MASK: i32 = (1 << 25) | (1 << 26) | (1 << 27);
 const KEY_PRESS_MAJOR: u8 = 0x36;
 const KEY_PRESS_MINOR: u8 = 0x40;
 const ENTER_OBSERVER_PRIORITY: i32 = 10;
@@ -54,9 +54,25 @@ pub fn wants_key(key: i32) -> bool {
     if !ENABLED_KNOB.bool_or(false) {
         return false;
     }
-    let wire = if key < 0 { MOUSE_BASE - key } else { key };
+    let wire = code_of(key, 0);
     let armed = hotkey_store::armed_snapshot();
     armed.iter().any(|&code| (code & !MOD_MASK) == wire)
+}
+
+/// Is the very chord of `code` armed, with its modifiers and no others, and may it be sent?
+pub fn wants_code(code: i32) -> bool {
+    ENABLED_KNOB.bool_or(false) && !typing() && hotkey_store::armed_snapshot().contains(&code)
+}
+
+/// Is an input event the press of an armed chord? What handles input ahead of `ui_input` passes it on, so a key of CX's
+/// own does not keep a hotkey the player approved from the server.
+pub fn claims(ev: SdlRawEvent) -> bool {
+    let (press, mods) = match unsafe { ev.ev_type() } {
+        SDL_KEYDOWN => unsafe { (ev.sym(), i32::from(ev.key_mod())) },
+        SDL_MOUSEBUTTONDOWN => (-i32::from(unsafe { ev.button() }), sdl::raw_mods()),
+        _ => return false,
+    };
+    wants_code(code_of(press, mods))
 }
 
 fn format_i32_ascii(v: i32, buf: &mut [u8; 16]) -> &[u8] {
@@ -84,11 +100,7 @@ fn format_i32_ascii(v: i32, buf: &mut [u8; 16]) -> &[u8] {
 }
 
 pub fn emit(code: i32) -> bool {
-    if !ENABLED_KNOB.bool_or(false) || typing() {
-        return false;
-    }
-    let armed = hotkey_store::armed_snapshot();
-    if !armed.contains(&code) {
+    if !wants_code(code) {
         return false;
     }
     let now = clock::monotonic_ms();

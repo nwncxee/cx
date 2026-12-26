@@ -345,6 +345,7 @@ global using unsafe NkDrawScrollbarFn = delegate* unmanaged<nint, uint, nint, ni
 global using unsafe AurGetLayeredRasterWrapperFn = delegate* unmanaged<byte*, int*, int*, int*, byte*>;
 global using unsafe NkLoadImgFn = delegate* unmanaged<nint, byte*, ushort, nint>;
 global using unsafe NkFontTextWidthFn = delegate* unmanaged<nint, float, byte*, int, float>;
+global using unsafe NkTextClampFn = delegate* unmanaged<nint, byte*, int, float, int*, float*, uint*, int, int>;
 global using unsafe NkDrawListAddTextFn = delegate* unmanaged<nint, nint, CX.Engine.NkRect, byte*, int, float, uint, void>;
 global using unsafe NkEditBufferFn = delegate* unmanaged<nint, uint, nint, nint, uint>;
 global using unsafe NuiTextWidgetDrawFn = delegate* unmanaged<nint, nint, nint, void>;
@@ -1196,6 +1197,8 @@ public readonly unsafe partial struct CCAppearanceInfo(IntPtr ptr)
     public Span<ushort> ArmorParts { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.AppearArmorParts), 19); }
     /// <inheritdoc cref="EngineLayout.AppearArmorWorn"/>
     public ref int ArmorWorn => ref *(int*)(Ptr + EngineLayout.AppearArmorWorn);
+    /// <inheritdoc cref="EngineLayout.AppearBodyColors"/>
+    public Span<byte> BodyColors { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.AppearBodyColors), 4); }
     /// <inheritdoc cref="EngineLayout.AppearBodyParts"/>
     public Span<ushort> BodyParts { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.AppearBodyParts), 19); }
     /// <inheritdoc cref="EngineLayout.AppearCloakColors"/>
@@ -4706,6 +4709,14 @@ public readonly unsafe partial struct NkContext(IntPtr ptr)
     public ref int DrawCmdCount => ref *(int*)(Ptr + EngineLayout.NkCtxDrawCmdCount);
     /// <inheritdoc cref="EngineLayout.NkCtxDrawCmdOffset"/>
     public ref long DrawCmdOffset => ref *(long*)(Ptr + EngineLayout.NkCtxDrawCmdOffset);
+    /// <inheritdoc cref="EngineLayout.NkCtxEditBorder"/>
+    public ref float EditBorder => ref *(float*)(Ptr + EngineLayout.NkCtxEditBorder);
+    /// <inheritdoc cref="EngineLayout.NkCtxEditPadY"/>
+    public ref float EditPadY => ref *(float*)(Ptr + EngineLayout.NkCtxEditPadY);
+    /// <inheritdoc cref="EngineLayout.NkCtxEditRowPad"/>
+    public ref float EditRowPad => ref *(float*)(Ptr + EngineLayout.NkCtxEditRowPad);
+    /// <inheritdoc cref="EngineLayout.NkCtxKeys"/>
+    public Span<int> Keys { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.NkCtxKeys), 58); }
     /// <inheritdoc cref="EngineLayout.NkCtxLeftClicked"/>
     public ref uint LeftClicked => ref *(uint*)(Ptr + EngineLayout.NkCtxLeftClicked);
     /// <inheritdoc cref="EngineLayout.NkCtxLeftDown"/>
@@ -4718,6 +4729,8 @@ public readonly unsafe partial struct NkContext(IntPtr ptr)
     public Span<float> MousePos { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.NkCtxMousePos), 2); }
     /// <inheritdoc cref="EngineLayout.NkCtxSeq"/>
     public ref uint Seq => ref *(uint*)(Ptr + EngineLayout.NkCtxSeq);
+    /// <inheritdoc cref="EngineLayout.NkCtxStyleFont"/>
+    public ref IntPtr StyleFont => ref *(IntPtr*)(Ptr + EngineLayout.NkCtxStyleFont);
     /// <inheritdoc cref="EngineLayout.NkCtxStyleScrollH"/>
     public NkStyleScrollbar StyleScrollH => new(Ptr + EngineLayout.NkCtxStyleScrollH);
     /// <inheritdoc cref="EngineLayout.NkCtxStyleScrollV"/>
@@ -4754,6 +4767,8 @@ public readonly unsafe partial struct NkPanel(IntPtr ptr)
     public Span<float> Bounds { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.NkPanelBounds), 4); }
     /// <inheritdoc cref="EngineLayout.NkPanelClip"/>
     public Span<float> Clip { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.NkPanelClip), 4); }
+    /// <inheritdoc cref="EngineLayout.NkPanelFlags"/>
+    public ref uint Flags => ref *(uint*)(Ptr + EngineLayout.NkPanelFlags);
     /// <inheritdoc cref="EngineLayout.NkPanelMaxX"/>
     public ref float MaxX => ref *(float*)(Ptr + EngineLayout.NkPanelMaxX);
     /// <inheritdoc cref="EngineLayout.NkPanelOffsetX"/>
@@ -4781,6 +4796,29 @@ public readonly unsafe partial struct NkStyleScrollbar(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+}
+
+/// <summary>Typed view of an engine <c>NkTextEdit*</c>.</summary>
+public readonly unsafe partial struct NkTextEdit(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.NkEditActive"/>
+    public ref byte Active => ref *(byte*)(Ptr + EngineLayout.NkEditActive);
+    /// <inheritdoc cref="EngineLayout.NkEditCursor"/>
+    public ref int Cursor => ref *(int*)(Ptr + EngineLayout.NkEditCursor);
+    /// <inheritdoc cref="EngineLayout.NkEditScrollY"/>
+    public ref float ScrollY => ref *(float*)(Ptr + EngineLayout.NkEditScrollY);
+    /// <inheritdoc cref="EngineLayout.NkEditSelectEnd"/>
+    public ref int SelectEnd => ref *(int*)(Ptr + EngineLayout.NkEditSelectEnd);
+    /// <inheritdoc cref="EngineLayout.NkEditSelectStart"/>
+    public ref int SelectStart => ref *(int*)(Ptr + EngineLayout.NkEditSelectStart);
+    /// <inheritdoc cref="EngineLayout.NkEditText"/>
+    public NkBuffer Text => new(Ptr + EngineLayout.NkEditText);
+    /// <inheritdoc cref="EngineLayout.NkEditWrapWidth"/>
+    public ref float WrapWidth => ref *(float*)(Ptr + EngineLayout.NkEditWrapWidth);
 }
 
 /// <summary>Typed view of an engine <c>NkUserFont*</c>.</summary>
@@ -6894,6 +6932,10 @@ public static unsafe class EngineFn
     private static bool _NkFontTextWidthDone;
     /// <inheritdoc cref="SymbolMap.NkFontTextWidth"/>
     public static NkFontTextWidthFn NkFontTextWidth => (NkFontTextWidthFn)(_NkFontTextWidthDone ? _NkFontTextWidth : Resolve(ref _NkFontTextWidth, ref _NkFontTextWidthDone, SymbolMap.NkFontTextWidth));
+    private static IntPtr _NkTextClamp;
+    private static bool _NkTextClampDone;
+    /// <inheritdoc cref="SymbolMap.NkTextClamp"/>
+    public static NkTextClampFn NkTextClamp => (NkTextClampFn)(_NkTextClampDone ? _NkTextClamp : Resolve(ref _NkTextClamp, ref _NkTextClampDone, SymbolMap.NkTextClamp));
     private static IntPtr _NkDrawListAddText;
     private static bool _NkDrawListAddTextDone;
     /// <inheritdoc cref="SymbolMap.NkDrawListAddText"/>
@@ -10264,6 +10306,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.NkFontTextWidth"/>; returns the slot holding the next layer, or null.</summary>
     public static NkFontTextWidthFn* ChainNkFontTextWidth(this HookService h, NkFontTextWidthFn handler, int priority) =>
         (NkFontTextWidthFn*)h.Chain(SymbolMap.NkFontTextWidth, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.NkTextClamp"/>; returns the original, or null.</summary>
+    public static NkTextClampFn InstallNkTextClamp(this HookService h, NkTextClampFn handler) =>
+        (NkTextClampFn)h.Install(SymbolMap.NkTextClamp, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.NkTextClamp"/>; returns the slot holding the next layer, or null.</summary>
+    public static NkTextClampFn* ChainNkTextClamp(this HookService h, NkTextClampFn handler, int priority) =>
+        (NkTextClampFn*)h.Chain(SymbolMap.NkTextClamp, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.NkDrawListAddText"/>; returns the original, or null.</summary>
     public static NkDrawListAddTextFn InstallNkDrawListAddText(this HookService h, NkDrawListAddTextFn handler) =>
         (NkDrawListAddTextFn)h.Install(SymbolMap.NkDrawListAddText, (IntPtr)handler);
