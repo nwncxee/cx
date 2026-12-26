@@ -16,13 +16,13 @@ use cx_core::alloy::assets::tables::{
     AtlasSizeResult, DebugCaptureOutcome,
     DebugPlaceResult, DrawFunnelVerdict, EnhancePixelResult, GlyphCoordsResult, GlyphTrimResult,
     MarkupStepResult, ModelKeySplit, MovieDrawDecision, MoviePendingFrame, MoviePlateFit,
-    PLT_LAYERS, PLT_WORDS_PER_RECORD, PltClampResult, PltRecordPack, PltWordIndexCheck,
+    PltClampResult,
     ResLoosePathResult, SnapOrthoResult, TexScanCellBounds, TextMarkupRing, TextQuadAllocPlan,
     debug_clamp_alpha,
     debug_face_px, debug_place, debug_sanitize_channel, model_feed_split_key, movie_plate_fit,
     mtr_extract_render_hint, mtr_feed_enqueue_decision,
-    plt_clamp_row, plt_compose_slot, plt_pack_record_words,
-    plt_row_is_graded, plt_unpack_row, plt_verify_pixel_bytes, plt_word_index,
+    plt_clamp_row, plt_compose_slot,
+    plt_row_is_graded, plt_verify_pixel_bytes,
     res_locate_fnv1a_lower, res_locate_loose_path_plan, tex_scan_cell_bounds, tex_scan_dxt_bytes,
     tex_stream_budget_ms, tex_stream_can_hold, tex_stream_segment, text_crop_width,
     text_enhance_pixel, text_fit_atlas_size, text_glyph_coords, text_glyph_trim,
@@ -526,59 +526,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_plt_clamp_row(
         return 0;
     }
     unsafe { *out = plt_clamp_row(row) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_plt_pack_record_words(
-    rows10: *const u16,
-    clamp: u8,
-    rows_only: u8,
-    out: *mut PltRecordPack,
-) -> u8 {
-    if !mut_ptr_ok(out) || !const_ptr_ok(rows10) {
-        return 0;
-    }
-    if !ranges_disjoint(rows10, PLT_LAYERS, out, 1) {
-        return 0;
-    }
-    let Some(r) = (unsafe { slice_from_raw(rows10, PLT_LAYERS) }) else {
-        return 0;
-    };
-    let mut arr = [0u16; PLT_LAYERS];
-    arr.copy_from_slice(r);
-    unsafe { *out = plt_pack_record_words(&arr, clamp != 0, rows_only != 0) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_plt_unpack_row(
-    words6: *const u32,
-    layer: usize,
-) -> u16 {
-    if layer >= PLT_LAYERS {
-        return 0;
-    }
-    let Some(w) = (unsafe { slice_from_raw(words6, PLT_WORDS_PER_RECORD) }) else {
-        return 0;
-    };
-    let mut arr = [0u32; PLT_WORDS_PER_RECORD];
-    arr.copy_from_slice(w);
-    plt_unpack_row(&arr, layer)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_plt_word_index(
-    slot: i32,
-    word: i32,
-    max_records: usize,
-    words_len: usize,
-    out: *mut PltWordIndexCheck,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = plt_word_index(slot, word, max_records, words_len) };
     1
 }
 
@@ -1153,14 +1100,6 @@ mod tests {
                 0
             );
             assert_eq!(
-                cxrs_p18_seam_assets_plt_word_index(0, 0, 10, 60, a.mut_ptr::<PltWordIndexCheck>()),
-                0
-            );
-            assert_eq!(
-                cxrs_p18_seam_assets_plt_pack_record_words(a.ptr::<u16>(), 0, 0, b.mut_ptr::<PltRecordPack>()),
-                0
-            );
-            assert_eq!(
                 cxrs_p18_seam_assets_tex_scan_cell_bounds(64, 64, 4, 1, 1, 0, a.mut_ptr::<TexScanCellBounds>()),
                 0
             );
@@ -1250,15 +1189,7 @@ mod tests {
             );
             assert_eq!(mat.param_id, MAT_PARAM_ROUGHNESS);
 
-            // PLT compose + pack/unpack roundtrip
-            let rows = [1u16, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-            let mut pack = PltRecordPack::default();
-            assert_eq!(
-                cxrs_p18_seam_assets_plt_pack_record_words(rows.as_ptr(), 1, 0, &mut pack),
-                1
-            );
-            assert_eq!(cxrs_p18_seam_assets_plt_unpack_row(pack.words.as_ptr(), 9), 10);
-
+            // PLT compose
             let mut master = alloc::vec![0u8; PLT_SLOTS * PLT_SLOT_BYTES];
             let rgba = alloc::vec![0x77u8; 256 * 2 * 4];
             assert_eq!(

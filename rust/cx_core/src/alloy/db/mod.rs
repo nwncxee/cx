@@ -17,6 +17,8 @@ pub mod box_grid;
 #[cfg(not(verus_keep_ghost))]
 pub mod chains;
 #[cfg(not(verus_keep_ghost))]
+pub mod colours;
+#[cfg(not(verus_keep_ghost))]
 pub mod content_rows;
 #[cfg(not(verus_keep_ghost))]
 pub mod content_table;

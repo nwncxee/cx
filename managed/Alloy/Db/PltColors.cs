@@ -1,7 +1,8 @@
 using System;
-using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Graphics;
+using static CX.Framework.StructPlace;
 
 namespace CX.Alloy.Db;
 
@@ -32,15 +33,37 @@ internal static unsafe class PltColors
     /// ordinary texture and whose hosted stage still reads the wearer's scheme.</summary>
     internal const uint FlagPlt = 1, FlagClamp = 2, FlagRows = 4;
 
-    private static uint[] _words = Array.Empty<uint>();
-    private static uint _ssbo;
-    private static int _dirtyLo = int.MaxValue, _dirtyHi = -1;
-    private static long _writes, _uploads, _colorWrites;
+    /// <summary>What Rust keeps (<c>cx_core::alloy::db::colours</c>): the words of every record, how many of them the GPU's buffer
+    /// has, how often they were sent, and what was written.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct View { public uint* Words; public int Len, Sent; public long Sends, Writes, Orphans; }
 
-    internal static void Attach(ExtenderLog log)
+    [DllImport("cxrs")] private static extern IntPtr cxrs_colours_new(int records, View* view, int* layout, int n);
+    [DllImport("cxrs")] private static extern void cxrs_colours_free(IntPtr t);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_colours_stage(IntPtr t, int slot, ushort* rows, int stage, View* view);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_colours_orphan(IntPtr t, int slot, View* view);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_colours_send(IntPtr t, View* view);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_colours_lost(IntPtr t, View* view);
+
+    private static IntPtr _table = Open(out _view);
+    private static View _view;
+    private static ReadOnlySpan<uint> Words => new(_view.Words, _view.Len);
+    private static long _colorWrites;
+
+    private static IntPtr Open(out View view)
     {
-        if (_words.Length == 0) _words = new uint[Records * WordsPerRecord];
+        View v;
+        ReadOnlySpan<int> layout = [sizeof(View), At(&v, &v.Words), At(&v, &v.Len), At(&v, &v.Sent), At(&v, &v.Sends), At(&v, &v.Writes), At(&v, &v.Orphans)];
+        fixed (int* at = layout)
+        {
+            IntPtr t = cxrs_colours_new(Records, &v, at, layout.Length);
+            if (t == IntPtr.Zero || v.Len != Records * WordsPerRecord) throw new InvalidOperationException("the colour table is not Rust's");
+            view = v;
+            return t;
+        }
     }
+
+    internal static void Attach(ExtenderLog log) { }
 
     // ---- the colour-change path: one record write ----
 
@@ -173,17 +196,17 @@ internal static unsafe class PltColors
 
     // ---- the draw record's side ----
 
-    /// <summary>Read-only worker check: true when <see cref="Stage"/> would mutate <see cref="_words"/> or clear
+    /// <summary>Read-only worker check: true when <see cref="Stage"/> would write a record's words or clear
     /// a dead-object slot, false when the slot already carries the exact target rows and flags (so a stage worker
     /// does not need to defer this part to the main thread).</summary>
-    internal static bool NeedsStage(int slot, DbId obj, int part = -1, bool clamp = false, bool rowsOnly = false)
+    internal static bool NeedsStage(int slot, DbId obj, int part = -1, bool rowsOnly = false)
     {
-        if ((uint)slot >= (uint)Records || _words.Length == 0) return false;
+        if ((uint)slot >= (uint)Records) return false;
         if (!SceneDb.Objects.Valid(obj)) return Flagged(slot);
         bool own = (uint)part < (uint)SceneDb.MaxParts && SceneDb.PartPltOwn[part];
         ReadOnlySpan<ushort> r = (own ? SceneDb.PartPltRow : SceneDb.ObjPltRow).AsSpan((own ? part : obj.Index) * Layers, Layers);
-        ReadOnlySpan<uint> w = _words.AsSpan(slot * WordsPerRecord, WordsPerRecord);
-        uint flags = rowsOnly ? FlagRows : FlagPlt | (clamp ? FlagClamp : 0u);
+        ReadOnlySpan<uint> w = Words.Slice(slot * WordsPerRecord, WordsPerRecord);
+        uint flags = rowsOnly ? FlagRows : FlagPlt;
         if (w[RowWords] != flags) return true;
         for (int k = 0; k < RowWords; k++)
         {
@@ -198,65 +221,31 @@ internal static unsafe class PltColors
     /// else object <paramref name="obj"/>'s -- for a part whose diffuse is a PLT, and with
     /// <paramref name="rowsOnly"/> for one whose SHADER reads the wearer's scheme off an ordinary diffuse.
     /// Every other record is cleared by <see cref="Clear"/>; allocation-free, as the staging walk is hot.</summary>
-    internal static void Stage(int slot, DbId obj, int part = -1, bool clamp = false, bool rowsOnly = false)
+    internal static void Stage(int slot, DbId obj, int part = -1, bool rowsOnly = false)
     {
-        if ((uint)slot >= (uint)Records || _words.Length == 0) return;
-        if (!SceneDb.Objects.Valid(obj))
+        fixed (View* view = &_view)
         {
             // A record staged against a dead object would read ObjPltRow at a raw index: the rows of whoever
             // holds that slot now, or past the column. Clear the flag and count it instead.
-            _badObj++;
-            Clear(slot);
-            return;
+            if (!SceneDb.Objects.Valid(obj)) { cxrs_colours_orphan(_table, slot, view); return; }
+            bool own = (uint)part < (uint)SceneDb.MaxParts && SceneDb.PartPltOwn[part];
+            ReadOnlySpan<ushort> r = (own ? SceneDb.PartPltRow : SceneDb.ObjPltRow).AsSpan((own ? part : obj.Index) * Layers, Layers);
+            fixed (ushort* rows = r) cxrs_colours_stage(_table, slot, rows, rowsOnly ? 1 : 0, view);
         }
-        bool own = (uint)part < (uint)SceneDb.MaxParts && SceneDb.PartPltOwn[part];
-        int at = own ? part * Layers : obj.Index * Layers, b = slot * WordsPerRecord;
-        Col<ushort> r = own ? SceneDb.PartPltRow : SceneDb.ObjPltRow;
-        bool changed = false;
-        fixed (ushort* pRows = &r[at])
-        {
-            if (RustHost.P18SaPltPackRecordWords(pRows, clamp, rowsOnly, out RustSaPltRecordPack pack))
-            {
-                for (int k = 0; k < WordsPerRecord; k++)
-                {
-                    uint w = pack.Words[k];
-                    if (_words[b + k] == w) continue;
-                    _words[b + k] = w; changed = true;
-                }
-            }
-        }
-        if (changed) { _everPlt = true; Touch(slot); }
     }
-
-    /// <summary>Records staged against an object that was not live, and therefore cleared.</summary>
-    private static long _badObj;
-    /// <summary>Has any record ever carried the PLT flag? Until one has, the GPU block stays a
-    /// <see cref="WordsPerRecord"/>-word zero buffer rather than the full table, and <c>cx_plt.glsl</c>'s
-    /// <c>length()</c> test turns that into a defined false.</summary>
-    private static bool _everPlt;
 
     /// <summary>Does record <paramref name="slot"/> currently carry the PLT flag? A plain read; the stage uses
     /// it to keep a record that must be CLEARED on the main thread.</summary>
     internal static bool Flagged(int slot)
-        => (uint)slot < (uint)Records && _words.Length != 0 && _words[slot * WordsPerRecord + RowWords] != 0;
+        => (uint)slot < (uint)Records && _view.Words[slot * WordsPerRecord + RowWords] != 0;
 
     /// <summary>Record <paramref name="slot"/> is not PLT-resolved (the ordinary case). Only the flag word is
     /// cleared: the rows are stale but never read, and zeroing six words per non-PLT record every restage is
     /// work the whole scene would pay for a handful of creatures.</summary>
     internal static void Clear(int slot)
     {
-        if ((uint)slot >= (uint)Records || _words.Length == 0) return;
-        int b = slot * WordsPerRecord + RowWords;
-        if (_words[b] == 0) return;
-        _words[b] = 0;
-        Touch(slot);
-    }
-
-    private static void Touch(int slot)
-    {
-        if (slot < _dirtyLo) _dirtyLo = slot;
-        if (slot > _dirtyHi) _dirtyHi = slot;
-        _writes++;
+        if (!Flagged(slot)) return;
+        fixed (View* view = &_view) cxrs_colours_stage(_table, slot, null, 0, view);
     }
 
     // ---- the staleness audit's mirror (CX-120) ----
@@ -268,18 +257,18 @@ internal static unsafe class PltColors
     private static void Mirror(int from, int n)
     {
         if (!AlloyRenderer.StaleAuditOn) return;
-        if (_mirror.Length != _words.Length) _mirror = new uint[_words.Length];
-        if (from + n <= _words.Length) Array.Copy(_words, from, _mirror, from, n);
+        if (_mirror.Length != _view.Len) _mirror = new uint[_view.Len];
+        Words.Slice(from, n).CopyTo(_mirror.AsSpan(from));
     }
 
     /// <summary>Which of record <paramref name="slot"/>'s words the GPU does not have, or null.</summary>
     internal static string? MirrorDiff(int slot)
     {
-        if (_mirror.Length != _words.Length || (uint)slot >= (uint)Records) return null;
+        if (_mirror.Length != _view.Len || (uint)slot >= (uint)Records) return null;
         int b = slot * WordsPerRecord;
-        for (int k = 0; k < WordsPerRecord && b + k < _words.Length; k++)
-            if (_words[b + k] != _mirror[b + k])
-                return $"PLT word {k} is 0x{_words[b + k]:x8} on the CPU and 0x{_mirror[b + k]:x8} on the GPU "
+        for (int k = 0; k < WordsPerRecord; k++)
+            if (Words[b + k] != _mirror[b + k])
+                return $"PLT word {k} is 0x{Words[b + k]:x8} on the CPU and 0x{_mirror[b + k]:x8} on the GPU "
                      + "(the rows changed without reaching the upload)";
         return null;
     }
@@ -288,15 +277,15 @@ internal static unsafe class PltColors
     /// its part or object, or null. The audit's second question: the staged word against the live column.</summary>
     internal static string? ExpectedDiff(int slot, DbId obj, int part)
     {
-        if ((uint)slot >= (uint)Records || _words.Length == 0 || !SceneDb.Objects.Valid(obj)) return null;
+        if ((uint)slot >= (uint)Records || !SceneDb.Objects.Valid(obj)) return null;
         bool own = (uint)part < (uint)SceneDb.MaxParts && SceneDb.PartPltOwn[part];
         int at = own ? part * Layers : obj.Index * Layers, b = slot * WordsPerRecord;
         Col<ushort> r = own ? SceneDb.PartPltRow : SceneDb.ObjPltRow;
         for (int k = 0; k < RowWords; k++)
         {
             uint w = r[at + k * 2] | ((uint)r[at + k * 2 + 1] << 16);
-            if (_words[b + k] != w)
-                return $"staged rows word {k} is 0x{_words[b + k]:x8}, the database says 0x{w:x8} "
+            if (Words[b + k] != w)
+                return $"staged rows word {k} is 0x{Words[b + k]:x8}, the database says 0x{w:x8} "
                      + $"({(own ? "the part's own rows" : "its object's rows")})";
         }
         return null;
@@ -304,52 +293,47 @@ internal static unsafe class PltColors
 
     /// <summary>The rows word a record carries, for the self-check and the live verifier.</summary>
     internal static uint WordAt(int slot, int word)
-        => RustHost.P18SaPltWordIndex(slot, word, Records, _words.Length, out RustSaPltWordIndexCheck idx) && idx.Valid != 0
-            ? _words[(int)idx.FlatIdx]
-            : 0u;
+        => (uint)slot < (uint)Records && (uint)word < WordsPerRecord ? Words[slot * WordsPerRecord + word] : 0u;
 
-    /// <summary>Push the records written since the last call and bind the block. In Alloy's bracket; uploads
-    /// only the touched span, so a still scene costs one bind. On Vulkan it only counts a send for that frame.</summary>
+    /// <summary>What was staged since the last call goes with this frame, which sends <see cref="Sent"/> whole when
+    /// <see cref="Sends"/> moved. A still scene moves nothing.</summary>
     internal static void Upload()
     {
-        if (_words.Length == 0) return;
-        // the Vulkan frame re-sends Sent whole when Sends moves
-        int w = _everPlt ? _words.Length : WordsPerRecord;
-        if (w != _sized || _dirtyHi >= _dirtyLo) { _sized = w; Mirror(0, w); _uploads++; }
-        _dirtyLo = int.MaxValue; _dirtyHi = -1;
+        long sends = _view.Sends;
+        fixed (View* view = &_view) cxrs_colours_send(_table, view);
+        if (_view.Sends != sends) Mirror(0, _view.Sent);
     }
 
     /// <summary>The words the GPU buffer holds, and how many sends there have been: a second backend re-sends them
     /// whole when the count moves.</summary>
-    internal static ReadOnlySpan<uint> Sent => _words.AsSpan(0, Math.Min(_sized, _words.Length));
+    internal static ReadOnlySpan<uint> Sent => Words[.._view.Sent];
 
     /// <inheritdoc cref="Sent"/>
-    internal static long Sends => _uploads;
-
-    /// <summary>Words the GPU buffer currently holds: <see cref="WordsPerRecord"/> until a PLT record exists,
-    /// the whole table after.</summary>
-    private static int _sized;
+    internal static long Sends => _view.Sends;
 
     /// <summary>Terminal per session: the buffer belonged to the lost context. The rows themselves live in
     /// <see cref="SceneDb.ObjPltRow"/> and are re-uploaded whole on the next <see cref="Upload"/>.</summary>
     internal static void ContextLost()
     {
-        _ssbo = 0; _sized = 0;
-        _dirtyLo = int.MaxValue; _dirtyHi = -1;
+        fixed (View* view = &_view) cxrs_colours_lost(_table, view);
     }
 
     /// <summary>Off-device only: a block nobody staged a colour into, until the call it answers puts the one before back.</summary>
     internal static Action FreshForCheck()
     {
-        (uint[] words, int sized, bool ever, int lo, int hi) = (_words, _sized, _everPlt, _dirtyLo, _dirtyHi);
-        (_words, _sized, _everPlt, _dirtyLo, _dirtyHi) = (new uint[Records * WordsPerRecord], 0, false, int.MaxValue, -1);
-        return () => (_words, _sized, _everPlt, _dirtyLo, _dirtyHi) = (words, sized, ever, lo, hi);
+        (IntPtr table, View view) = (_table, _view);
+        _table = Open(out _view);
+        return () =>
+        {
+            cxrs_colours_free(_table);
+            (_table, _view) = (table, view);
+        };
     }
 
     internal static string Note()
-        => $"pltrows: {_colorWrites} colour writes, {_writes} record writes, {_uploads} uploads"
+        => $"pltrows: {_colorWrites} colour writes, {_view.Writes} record writes, {_view.Sends} uploads"
          + (_clamped == 0 ? "" : $", {_clamped} rows CLAMPED to the master palette")
-         + (_badObj == 0 ? "" : $", {_badObj} records staged against a DEAD object");
+         + (_view.Orphans == 0 ? "" : $", {_view.Orphans} records staged against a DEAD object");
 
     /// <summary>Off-device: the colour path is a record write (not a composite), the packing round-trips, and
     /// the flag word is what tells a PLT record from every other one.</summary>
@@ -362,16 +346,16 @@ internal static unsafe class PltColors
             ok = false;
             log.Always($"PltColors.SelfCheck: {what}");
         }
-        if (_words.Length == 0) _words = new uint[Records * WordsPerRecord];
         // The check writes the real columns, so its tallies go back afterwards: a period line is a report of
         // what the session did, not of what its self-check did.
-        (long svColour, long svWrites, long svClamped) = (_colorWrites, _writes, _clamped);
+        (long svColour, long svClamped) = (_colorWrites, _clamped);
+        Action back = FreshForCheck();
         Expect(WordsPerRecord == RowWords + 1 && RowWords * 2 >= Layers,
             $"{RowWords} row words cannot hold {Layers} rows");
 
         DbId obj = SceneDb.Objects.Alloc();
         Expect(!obj.IsNull, "the object table would not allocate");
-        if (obj.IsNull) return ok;
+        if (obj.IsNull) { back(); return ok; }
         SceneDb.Objects.TakeDirty();
 
         // CreateCloak's own shape: slot*256 + colour, the integers the engine's scheme array carries.
@@ -441,7 +425,8 @@ internal static unsafe class PltColors
         Clear(Slot);
         SceneDb.Objects.Free(obj);
         SceneDb.Objects.TakeDirty();
-        (_colorWrites, _writes, _clamped) = (svColour, svWrites, svClamped);
+        back();
+        (_colorWrites, _clamped) = (svColour, svClamped);
         return ok;
     }
 }

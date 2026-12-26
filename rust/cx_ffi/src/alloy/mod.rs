@@ -7,6 +7,7 @@ pub mod content_rows;
 pub mod content_pairs;
 pub mod content_stage;
 pub mod content_table;
+pub mod colours;
 pub mod core;
 pub mod db;
 pub mod db_anim;
