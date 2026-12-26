@@ -2107,6 +2107,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         Array.Clear(_stageDispatch.Written);   // a run that broke may have left some
         _stageDispatch.Pass[0] = StagePassOf(routed, lightingOn);
+        _stageDispatch.SetGen = DbSetGen;
     }
 
     private static StageTable.Pass StagePassOf(int routed, bool lightingOn)
@@ -2146,6 +2147,8 @@ public sealed unsafe partial class AlloyRenderer
         public int Routed;
         public bool Lighting;
         public bool AnyDeferred;
+        /// <summary>The seats as they were when the pass began (<see cref="DbSetGen"/>): what it drew says nothing of later ones.</summary>
+        public int SetGen;
         /// <summary>What the pass has, in a row of its own, and what each share of it left.</summary>
         public readonly StageTable.Pass[] Pass = StageTable.Pinned<StageTable.Pass>(1);
         public readonly StageTable.Shared[] Shares = new StageTable.Shared[StagePool.MaxChunks];

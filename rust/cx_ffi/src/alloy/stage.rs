@@ -287,7 +287,7 @@ mod tests {
             let (mut called, mut len) = (core::ptr::null(), 0);
             let mut audited = |k| (cxrs_stage_audited(t, k, &mut called, &mut len), len);
             assert_eq!([0, 1, 3, 4].map(|k| audited(k).0), [0; 4]);
-            assert_eq!((audited(4).1, audited(5).0, audited(-1).0), ("empty seats that are posed".len() as i32, -1, -1));
+            assert_eq!((audited(4).1, audited(7).0, audited(-1).0), ("empty seats that are posed".len() as i32, -1, -1));
 
             cxrs_stage_free(t);
             cxrs_stage_free(null_mut());

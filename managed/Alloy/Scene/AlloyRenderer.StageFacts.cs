@@ -126,6 +126,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             StageTable.Pass pass = _stageDispatch.Pass[0];
             pass.Frame = int.MinValue;
+            if (_stageDispatch.SetGen != DbSetGen) pass.Routed = 0;   // parts came or went since: what it drew is not theirs
             // the walk that is under way began in another state
             for (long walks = StageTable.Audit(&pass), until = walks + 2; walks < until; walks = StageTable.Audit(&pass)) pass.Frame++;
             return StageTable.Audited();

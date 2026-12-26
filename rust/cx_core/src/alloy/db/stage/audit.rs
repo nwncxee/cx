@@ -1,6 +1,6 @@
 //! Looks for a seat whose staged words speak of somebody else: a share of the seats a frame, and of the parts that are drawn, after the
 //! frame's first pass, when poses, records and casters have been told of the same scene. It counts and changes nothing. In a sound session every count is 0;
-//! one that is not is a surface bent by another's bones, or one that is drawn or casts for nobody. A settled part whose words went
+//! one that is not is a surface bent by another's bones, or one that is drawn for a part that is gone, or casts for nobody. A settled part whose words went
 //! stale is found by its own full stage, one frame in 64.
 
 use core::sync::atomic::Ordering::Relaxed;
@@ -21,9 +21,11 @@ enum Kind {
     Bones,
     Casts,
     Posed,
+    Drawn,
+    Another,
 }
 
-pub const KINDS: usize = 5;
+pub const KINDS: usize = 7;
 
 /// What a report calls each count.
 pub const NAMES: [&str; KINDS] = [
@@ -32,6 +34,8 @@ pub const NAMES: [&str; KINDS] = [
     "records that read another's bones",
     "empty seats that cast",
     "empty seats that are posed",
+    "empty seats that are drawn",
+    "draws with another seat's or part's row",
 ];
 
 #[derive(Default)]
@@ -91,6 +95,9 @@ impl Stage {
                 if p.verdict.add(rank).read() != STAGED {
                     continue;
                 }
+                let (part, row) = ((*self.seats.part.add(i)).load(Relaxed), &*p.row.add(rank));
+                a.found[Kind::Drawn as usize] += i32::from(part < 0);
+                a.found[Kind::Another as usize] += i32::from(row.slot as usize != i || row.item != part);
                 let bone = p.bone.add(i).read();
                 let reads = if bone >= 0 { bone as f32 } else { (*(*p.columns).feat.add(i))[1] };
                 a.found[Kind::Bones as usize] += i32::from((*p.record.add(i)).feat[1] != reads);
@@ -116,6 +123,7 @@ mod tests {
     use alloc::vec::Vec;
 
     use super::*;
+    use crate::alloy::db::stage::Row;
     use crate::alloy::db::stage::tests::World;
 
     /// Walks every seat once, a frame a share, and says what was found.
@@ -147,10 +155,13 @@ mod tests {
             w.bone[i] = -1;
         }
         w.bone[1] = 64;
+        for (rank, &i) in w.slot.iter().enumerate() {
+            w.row[rank] = Row { slot: i, item: w.seats.tenant(i as usize).0, ..Row::default() };
+        }
         assert_eq!(walked(&mut w, &mut stage, &poses), [0; KINDS]);
 
         settled(&stage, 0, 7, 0);
-        assert_eq!(walked(&mut w, &mut stage, &poses), [1, 0, 0, 0, 0], "a row of another part");
+        assert_eq!(walked(&mut w, &mut stage, &poses), [1, 0, 0, 0, 0, 0, 0], "a row of another part");
         settled(&stage, 0, 7, -1);
         assert_eq!(walked(&mut w, &mut stage, &poses), [0; KINDS], "nobody asks for the last tenant's");
         // SAFETY: as in `settled`.
@@ -160,14 +171,14 @@ mod tests {
         }
         assert_eq!(walked(&mut w, &mut stage, &poses), [0; KINDS], "nobody settled there");
         w.bone[1] = 128;
-        assert_eq!(walked(&mut w, &mut stage, &poses), [0, 1, 0, 0, 0]);
+        assert_eq!(walked(&mut w, &mut stage, &poses), [0, 1, 0, 0, 0, 0, 0]);
         poses.give(1);
         w.bone[1] = 64 + 5;
-        assert_eq!(walked(&mut w, &mut stage, &poses), [0, 1, 0, 0, 0], "a page inside a slot that was given back");
+        assert_eq!(walked(&mut w, &mut stage, &poses), [0, 1, 0, 0, 0, 0, 0], "a page inside a slot that was given back");
         w.bone[1] = 5;
         w.seats.name(2, -1, -1);
         (w.full.cast_ok[2], w.bone[2]) = (1, 0);
-        assert_eq!(walked(&mut w, &mut stage, &poses), [0, 0, 0, 1, 1], "an empty seat, posed and casting");
+        assert_eq!(walked(&mut w, &mut stage, &poses), [0, 0, 0, 1, 1, 0, 0], "an empty seat, posed and casting");
 
         // who is drawn reads the bones the seat has
         (w.full.cast_ok[2], w.bone[2]) = (0, -1);
@@ -177,14 +188,14 @@ mod tests {
         w.verdict[1] = STAGED;
         for (says, found) in [(5.0, 0), (64.0, 1), (0.0, 1)] {
             w.record[1].feat[1] = says;
-            assert_eq!(walked(&mut w, &mut stage, &poses), [0, 0, found, 0, 0], "a record that says bone {says}");
+            assert_eq!(walked(&mut w, &mut stage, &poses), [0, 0, found, 0, 0, 0, 0], "a record that says bone {says}");
         }
         // one that nobody poses says what its column does
         w.bone[1] = -1;
         w.full.feat[1][1] = 7.0;
         for (says, found) in [(7.0, 0), (0.0, 1)] {
             w.record[1].feat[1] = says;
-            assert_eq!(walked(&mut w, &mut stage, &poses), [0, 0, found, 0, 0], "{says} for 7");
+            assert_eq!(walked(&mut w, &mut stage, &poses), [0, 0, found, 0, 0, 0, 0], "{says} for 7");
         }
         w.verdict[1] = 0;
         poses.give(0);
@@ -193,6 +204,21 @@ mod tests {
         assert_eq!(poses.take(-2), Some(0));
         assert_eq!(walked(&mut w, &mut stage, &poses), [0; KINDS], "a slot another holds, and a part that is not drawn");
         assert_eq!(stage.audited(KINDS), None);
+
+        // who is drawn is somebody, with the row that was made for that one
+        w.verdict[3] = STAGED;
+        let held = w.row[3];
+        w.record[3].feat[1] = w.full.feat[3][1];
+        assert_eq!(walked(&mut w, &mut stage, &poses), [0; KINDS]);
+        for row in [Row { slot: 2, ..held }, Row { item: 9, ..held }] {
+            w.row[3] = row;
+            assert_eq!(walked(&mut w, &mut stage, &poses), [0, 0, 0, 0, 0, 0, 1]);
+        }
+        w.row[3] = held;
+        w.seats.name(3, -1, -1);
+        assert_eq!(walked(&mut w, &mut stage, &poses), [0, 0, 0, 0, 0, 1, 1], "its part is gone, and the pass draws it");
+        w.verdict[3] = 0;
+        assert_eq!(walked(&mut w, &mut stage, &poses), [0; KINDS]);
 
         // a second pass of a frame takes no turn
         let (p, turn) = (w.pass(), stage.audit.turn);
