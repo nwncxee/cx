@@ -807,9 +807,8 @@ impl Stage {
         // SAFETY: as [`Self::frame`].
         unsafe {
             let s = &mut *self.settled[at.slot].get();
-            let unseen = self.scene.obj_unseen.add(at.object).read();
-            let dimmed = unseen.amount != 0.0 || unseen.on != 0;
-            if written || row.moved | row.posed | row.dangly != 0 || dimmed || p.textures.add(at.slot).read() != p.texture_serial {
+            let changes = written || row.moved | row.posed | row.dangly != 0 || self.dimmed(at.object);
+            if changes || p.textures.add(at.slot).read() != p.texture_serial {
                 s.valid = 0;
                 return;
             }

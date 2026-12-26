@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Numerics;
 using CX.Alloy.Db;
 using CX.Framework;
 
@@ -29,6 +30,9 @@ public sealed unsafe partial class AlloyRenderer
         internal static ref readonly StageTable.Pass Told => ref _stageDispatch.Pass[0];
 
         internal static BatchRow RowOf(int slot) => _bRow[Array.IndexOf(_pass, slot)];
+
+        /// <summary>The words a seat's record has of who it is part of: its alpha and its slot mask; and where it is drawn.</summary>
+        internal static (float Alpha, int Slots, Vector3 At) Drawn(int slot) => (_dData[slot].Alpha, (int)_dData[slot].Slots, _dData[slot].Model.Translation);
 
         /// <summary>The seat's class, for one no picture of the script's makes.</summary>
         internal void Classed(int slot, AlloyClass cls)

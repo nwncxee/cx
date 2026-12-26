@@ -427,9 +427,7 @@ impl Stage {
             if o >= self.scene.object_count || o >= p.objects as usize || lit && p.lighting == 0 {
                 return false;
             }
-            let unseen = self.scene.obj_unseen.add(o).read();
-            unseen.amount == 0.0
-                && unseen.on == 0
+            !self.dimmed(o)
                 && s.composed == p.composed.add(o).read()
                 && (*self.scene.parts).marked_at(row) <= s.part_clock
                 && (*self.scene.objects).marked_at(o) <= s.object_clock
@@ -456,6 +454,16 @@ impl Stage {
             let wet = if p.any_wet != 0 && known { p.wet.add(root).read() } else { 0 };
             !lit || p.any_wet == 0 && (has as i32) >> 4 == 0 || has == wetted((*p.params.add(i)).ext[2][1], wet)
         }
+    }
+
+    /// Is object `o`, or whom it rides, a silhouette or about to be one?
+    ///
+    /// # Safety
+    /// An object of the scene.
+    unsafe fn dimmed(&self, o: usize) -> bool {
+        // SAFETY: as said.
+        let unseen = unsafe { self.scene.obj_unseen.add(self.root(o)).read() };
+        unseen.amount != 0.0 || unseen.on != 0
     }
 
     /// Whom object `o` rides, itself for one that rides nobody.

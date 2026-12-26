@@ -26,6 +26,7 @@ internal static partial class RecipeOracle
                 s.Stages("what is said of a pass", s.PassesSpokenOf);
                 s.Stages("what a pass leaves", s.PassesLeave);
                 s.Stages("a name of the dead", s.DeadRenamed);
+                s.Stages("who rides", s.Riders);
             });
         }
 
@@ -159,6 +160,26 @@ internal static partial class RecipeOracle
             }
 
             static int[] Slots(DbId[] of) => [.. of.SelectMany(PartsOf).Select(SlotOf).Where(static s => s >= 0).Order()];
+        }
+
+        /// <summary>What a creature holds has settled, and nobody marks it when something becomes of the creature.</summary>
+        private void Riders()
+        {
+            Picture("orc_o");
+            ModelDef m = Model("orc_one", Quad("orc_o"));
+            DbId body = Thing(m, new Vector3(10, 10, 0), ObjFlag.Creature), sword = Thing(m, new Vector3(11, 10, 0));
+            SceneDb.ObjRunRoot[sword.Index] = body;
+            Folds("a creature and its sword", 4);
+            int slot = SlotOf(PartOf(sword));
+            (float Alpha, int Slots, Vector3 At) seen = AlloyRenderer.StageForCheck.Drawn(slot);
+            SceneDb.ObjUnseen[body.Index] = new Unseen.Dim(0.5f, true);
+            _stage!.Pass();
+            (float Alpha, int Slots, Vector3 At) heard = AlloyRenderer.StageForCheck.Drawn(slot);
+            _check.Expect(seen.Slots != heard.Slots && heard.Slots == Unseen.Slots(sword.Index, seen.Slots), $"what is held dims with who is heard and not seen: {seen.Slots:x} becomes {heard.Slots:x}");
+            SceneDb.ObjUnseen[body.Index] = default;
+            _stage.Pass();
+            _check.Expect(AlloyRenderer.StageForCheck.Drawn(slot) == seen, "and is itself again");
+            SceneDb.ObjRunRoot[sword.Index] = default;
         }
 
         /// <summary>A part whose object is gone draws nothing, but the name its record was given is sent like any other's.</summary>

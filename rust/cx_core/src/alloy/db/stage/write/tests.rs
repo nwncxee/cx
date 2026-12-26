@@ -175,9 +175,10 @@ fn who_stands_still_settles_and_who_does_not_does_not() {
     assert_eq!(settled(|_| (), |_| ()), Some(0));
     assert_eq!(settled(|_| (), |t| t.facts = facts::GROUND), Some(1));
     assert_eq!(settled(|_| (), |t| t.facts = facts::RESTATED), None);
-    let out: [fn(&mut World); 6] = [
+    let out: [fn(&mut World); 7] = [
         |w| w.full.alpha[3] = 0.5,
         |w| w.unseen[3].on = 1,
+        |w| (w.unseen[1].on, w.root[3]) = (1, w.root[1]),
         |w| w.bone[2] = 0,
         |w| (w.full.dangly_at[2], w.full.dangly_frame) = (2, 2),
         |w| w.textures[2] = 0,

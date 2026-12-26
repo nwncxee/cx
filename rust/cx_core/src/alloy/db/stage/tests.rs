@@ -376,7 +376,8 @@ impl World {
         }
     }
 
-    pub(super) fn stage(&self) -> Stage {
+    /// A stage in which nobody settled.
+    pub(super) fn over(&self) -> Stage {
         let scene = Scene {
             parts: &self.parts,
             objects: &self.objects,
@@ -406,7 +407,11 @@ impl World {
             scene_is_world: self.full.is_world.as_ptr(),
         };
         // SAFETY: the world outlives the stage of one test's step.
-        let stage = unsafe { Stage::over(self.seats.view(), scene, self.full.recipes.lent().view(), &raw const *self.full.arena) };
+        unsafe { Stage::over(self.seats.view(), scene, self.full.recipes.lent().view(), &raw const *self.full.arena) }
+    }
+
+    pub(super) fn stage(&self) -> Stage {
+        let stage = self.over();
         for i in 0..N {
             let row = Row { slot: i as i32, item: i as i32 + 1, cls: 1, tid: 70 + i as i32, level: 9, ..Row::default() };
             let mut s = Settled {
@@ -470,7 +475,7 @@ fn who_changed_nothing_is_given_its_row_again() {
 #[test]
 fn every_change_calls_for_the_full_stage() {
     type Change = fn(&mut World);
-    let one: [(&str, Change); 18] = [
+    let one: [(&str, Change); 19] = [
         ("another class", |w| w.cls[2] = 0),
         ("it dissolves", |w| w.dissolves[2] = 1),
         ("another part", |w| w.seats.name(2, 5, 1)),
@@ -483,6 +488,7 @@ fn every_change_calls_for_the_full_stage() {
         ("an object past the table", |w| w.part_obj[3] = 8),
         ("dimmed", |w| w.unseen[3].amount = 0.5),
         ("heard, not seen", |w| w.unseen[3].on = 1),
+        ("rides who is heard, not seen", |w| (w.unseen[1].on, w.root[3], w.part_obj[1]) = (1, w.root[1], w.part_obj[2])),
         ("composed anew", |w| w.composed[3] = 7),
         ("still wet when the water is gone", |w| w.record[2].ext[2][1] = 21.0),
         ("in the water", |w| (w.rest.any_wet, w.wet[3]) = (1, 64)),
