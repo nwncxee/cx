@@ -454,8 +454,9 @@ value CX cannot read, a `placeables.2da` row with no model and a model the clien
 leaves the placement before it alone.
 
 **Check everything again on the server.** The event is what a client says: compare the area, the distance, the ground and the
-player's right to build before you create the object, and ignore a `place` you did not ask for. `yaw` turns the model itself, so
-compare it with the facing your script gives the object once before you rely on it.
+player's right to build before you create the object, and ignore a `place` you did not ask for. `yaw` turns the model itself, and
+a placeable made with facing 90 shows its model unturned: send `yaw` = facing - 90, and create the object with facing = `yaw` + 90. Read a
+standing placeable's facing with `GetFacing`: `GetLocation` gives it mirrored (360 - facing).
 
 ## Element overlays
 
