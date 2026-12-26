@@ -22,6 +22,8 @@ pub mod colours;
 pub mod content_rows;
 #[cfg(not(verus_keep_ghost))]
 pub mod content_table;
+#[cfg(not(verus_keep_ghost))]
+pub mod cut;
 pub mod db_table;
 pub mod draw_recipe;
 #[cfg(not(verus_keep_ghost))]

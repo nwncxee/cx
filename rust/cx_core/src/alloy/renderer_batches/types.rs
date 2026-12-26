@@ -476,7 +476,7 @@ pub const DEFAULT_AMBIENT: f32 = 0.25;
 // 5. ABI-Safe `#[repr(C)]` POD Types (Explicit Padding, Zero Uninit Bytes)
 // ===========================================================================
 
-/// All 12 batch-cut key terms packed for one-shot cut classification (40 bytes, align 8).
+/// All 13 batch-cut key terms packed for one-shot cut classification (40 bytes, align 8).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub struct BatchCutKeyPod {
@@ -492,7 +492,8 @@ pub struct BatchCutKeyPod {
     pub no_cull: u8,
     pub a2c: u8,
     pub decal: u8,
-    pub _pad0: u8,
+    /// Water that the fluid draws, not the stock program.
+    pub fluid: u8,
     pub _pad1: u8,
     pub _pad2: u8,
 }

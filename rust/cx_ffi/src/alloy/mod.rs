@@ -9,6 +9,7 @@ pub mod content_stage;
 pub mod content_table;
 pub mod colours;
 pub mod core;
+pub mod cut;
 pub mod db;
 pub mod db_anim;
 pub mod db_scene;

@@ -364,7 +364,9 @@ pub struct Shared {
     pub settled: i32,
 }
 
-const STAGED: u8 = 1;
+pub const STAGED: u8 = 1;
+/// The textures of a slot.
+pub const MAPS: usize = 7;
 
 pub struct Stage {
     /// By slot. Zeroed pages until somebody settles there.

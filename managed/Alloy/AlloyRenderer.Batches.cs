@@ -236,13 +236,6 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The cached slot tids of a record that did not move. Still needed every frame -- a bind-path
-    /// batch cuts on its textures, so the batch key reads them even when the record does not.</summary>
-    private static void LoadSlotTids(int i, int* slotTid)
-    {
-        for (int s = 0; s < MapSlots; s++) slotTid[s] = _recTidS[i * MapSlots + s];
-    }
-
     /// <summary>The record fields ADR 0017's split table calls PER-FRAME, gathered off the live scene by the
     /// staging walk and handed to <see cref="WritePerFrame"/>. A plain value struct, so no engine pointer
     /// reaches this far and the split is checkable off-device. Move a field into the stable half
@@ -469,9 +462,7 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(MergesTextures(false, (int)AlloyClass.Additive, true),
                      "...and merges once that program reads the handle row instead");
 
-        // Regression: opening batch 0 on an unmerged row (cold frame-0 unlit before Fullbright builds,
-        // or a water-first frame) must not slice _gTexN at (cur.Groups - 1) * MapSlots (-7).
-        int* slotTid = stackalloc int[MapSlots];
+        // the first batch may be of a draw with its own textures: a cold frame before Fullbright is built, or water first
         int[] wasRecTid = new int[2 * MapSlots];
         int[] wasGTexN = new int[2 * MapSlots];
         Array.Copy(_recTidS, 0, wasRecTid, 0, wasRecTid.Length);
@@ -490,25 +481,25 @@ public sealed unsafe partial class AlloyRenderer
             }
             _recTidS[MapSlots + 1] = 99;
 
-            var cur = CutCursor.Start();
+            static CutCursor Drawn(bool unlitByHandle, params ReadOnlySpan<BatchRow> rows)
+            {
+                for (int k = 0; k < rows.Length; k++) (_bRow[k], _pkVerdict[k]) = (rows[k], Staged);
+                Span<CutTable.Stretch> all = [new() { To = rows.Length }];
+                Cut(all, 1, rows.Length, unlitByHandle);
+                var cur = CutCursor.Start();
+                for (int k = 0; k < rows.Length; k++) EmitBatchRow(ref _bRow[k], _bOpens[k], chartArmed: false, ref cur, out _, out _, out _, out _);
+                _pkVerdict.AsSpan(0, rows.Length).Clear();
+                return cur;
+            }
             var row = new BatchRow { Slot = 0, Cls = (byte)AlloyClass.Opaque, Lit = false, Tid = 10, Vao = 1, Mode = 4, IdxCount = 3 };
-            EmitBatchRow(ref row, slotTid, unlitByHandle: false, chartArmed: false, ref cur, out _, out _, out _, out _);
-            check.Expect(cur.Groups == 1 && _gLen[0] == 1 && _gTexN[0] == 10 && _gTexN[1] == 11,
+            BatchRow other = row with { Slot = 1 }, water = row with { Cls = (byte)AlloyClass.Water, Lit = true };
+            check.Expect(Drawn(false, row).Groups == 1 && _gLen[0] == 1 && _gTexN[0] == 10 && _gTexN[1] == 11,
                          "first unlit draw with unlitByHandle=false opens batch 0 and records its slot tids");
-
-            EmitBatchRow(ref row, slotTid, unlitByHandle: false, chartArmed: false, ref cur, out _, out _, out _, out _);
-            check.Expect(cur.Groups == 1 && _gLen[0] == 2,
+            check.Expect(Drawn(false, row, row).Groups == 1 && _gLen[0] == 2,
                          "second unmerged draw with matching slot tids merges into batch 0");
-
-            row.Slot = 1;
-            EmitBatchRow(ref row, slotTid, unlitByHandle: false, chartArmed: false, ref cur, out _, out _, out _, out _);
-            check.Expect(cur.Groups == 2 && _gLen[1] == 1 && _gTexN[MapSlots + 1] == 99,
+            check.Expect(Drawn(false, row, row, other).Groups == 2 && _gLen[1] == 1 && _gTexN[MapSlots + 1] == 99,
                          "unmerged draw with differing map slot tid cuts batch 1 and records its slot tids");
-
-            var waterCur = CutCursor.Start();
-            var waterRow = new BatchRow { Slot = 0, Cls = (byte)AlloyClass.Water, Lit = true, Tid = 10, Vao = 1, Mode = 4, IdxCount = 3 };
-            EmitBatchRow(ref waterRow, slotTid, unlitByHandle: true, chartArmed: false, ref waterCur, out _, out _, out _, out _);
-            check.Expect(waterCur.Groups == 1 && _gLen[0] == 1 && _gTexN[0] == 10 && _gTexN[1] == 11,
+            check.Expect(Drawn(true, water).Groups == 1 && _gLen[0] == 1 && _gTexN[0] == 10 && _gTexN[1] == 11,
                          "first draw being water opens batch 0 and records its slot tids");
         }
         finally
@@ -696,25 +687,13 @@ public sealed unsafe partial class AlloyRenderer
     private struct CutCursor
     {
         public int Groups, N;
-        public int KeyVao, KeyTex, KeyFeat, KeyCls, KeyBlend;
-        public uint KeyMode;
-        public bool KeyLit, KeyDis, KeyNoCull, KeyA2c, KeyDecal, KeyFluid;
-        public IntPtr KeyGob;
         public float Lox, Loy, Loz, Hix, Hiy, Hiz, MaxR;
 
         public static CutCursor Start() => new()
         {
-            KeyVao = -1, KeyTex = -1, KeyFeat = -1, KeyCls = -1, KeyBlend = -1,
             Lox = float.MaxValue, Loy = float.MaxValue, Loz = float.MaxValue,
             Hix = float.MinValue, Hiy = float.MinValue, Hiz = float.MinValue,
         };
-
-        public void ResetKey()
-        {
-            KeyVao = -1; KeyTex = -1; KeyFeat = -1; KeyCls = -1; KeyBlend = -1;
-            KeyMode = 0; KeyLit = false; KeyDis = false; KeyNoCull = false;
-            KeyA2c = false; KeyDecal = false; KeyFluid = false; KeyGob = IntPtr.Zero;
-        }
     }
 
     private static bool SamePassPlanes(CullPlane[] cached, Vector3 eye)
@@ -1047,7 +1026,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int w = 0; w < shares; w++) TakeWritten(w, ref _stageCounters[0]);
     }
 
-    private static void EmitBatchRow(ref BatchRow row, int* slotTid, bool unlitByHandle, bool chartArmed,
+    private static void EmitBatchRow(ref BatchRow row, CutTable.Opens opens, bool chartArmed,
                                      ref CutCursor cur, out int idxCountOut, out int rangeOut,
                                      out int drawnOut, out bool chartedOut,
                                      bool gpuCull = false, bool lodOn = false, bool hoistedFlags = false)
@@ -1055,14 +1034,10 @@ public sealed unsafe partial class AlloyRenderer
         int i = row.Slot;
         int cls = row.Cls;
         bool lit = row.Lit;
-        bool dis = row.Dis;
-        int tid = row.Tid, slots = row.Slots;
         int idxCount = row.IdxCount;
         int v = row.Vao;
-        uint mode = row.Mode;
         nint idxOff = row.IdxOff;
         int baseVertex = row.BaseVertex;
-        int vKey = v | DbArenaVaoBit;
         int lvl = row.Lvl;
         int drawn = _oDbLevel[i];
         bool pre = row.Precomputed;
@@ -1134,68 +1109,18 @@ public sealed unsafe partial class AlloyRenderer
         }
         _oLodBit[i] = DbArenaVaoBit;
         int feat = row.Feat;
-        int blend = row.Blend;
         bool noCull = row.NoCull;
-        IntPtr gobKey = row.GobKey;
-        bool a2c = cls == (int)AlloyClass.Cutout && _oA2c[i];
-        bool decal = row.Decal;
-        // water the fluid path draws batches apart from water stock water still draws (VkWaterIssue)
-        bool fluidOwned = cls == (int)AlloyClass.Water && FluidWater.IsFluidOwnedSlot(i);
-        bool merge = MergesTextures(lit, cls, unlitByHandle);
-        int tidKey = merge ? -2 : tid;
-        bool sameSlots = cur.Groups != 0;
-        if (!merge)
+        if (opens != CutTable.Opens.None)
         {
-            // the map tids, only for the batches that can cut on them: a merged lit batch reads its maps per draw
-            LoadSlotTids(i, slotTid);
-            if (sameSlots)
-            {
-                Span<int> prevTex = _gTexN.AsSpan((cur.Groups - 1) * MapSlots, MapSlots);
-                for (int s = 0; sameSlots && s < MapSlots; s++)
-                    sameSlots = prevTex[s] == slotTid[s];
-            }
-        }
-        if (!sameSlots || lit != cur.KeyLit || vKey != cur.KeyVao || tidKey != cur.KeyTex || mode != cur.KeyMode
-            || feat != cur.KeyFeat || dis != cur.KeyDis || cls != cur.KeyCls || blend != cur.KeyBlend
-            || noCull != cur.KeyNoCull || gobKey != cur.KeyGob || a2c != cur.KeyA2c || decal != cur.KeyDecal
-            || fluidOwned != cur.KeyFluid)
-        {
-            if (cur.Groups != 0 && noCull != cur.KeyNoCull && sameSlots && lit == cur.KeyLit && vKey == cur.KeyVao
-                && tidKey == cur.KeyTex && mode == cur.KeyMode && feat == cur.KeyFeat && dis == cur.KeyDis
-                && cls == cur.KeyCls && blend == cur.KeyBlend && fluidOwned == cur.KeyFluid) Counters._cullCuts++;
-            long[]? by = cur.Groups == 0 || cls != cur.KeyCls ? null
-                       : cls <= (int)AlloyClass.Cutout ? Counters._cutBy
-                       : cls == (int)AlloyClass.Blended ? Counters._cutByBlend : null;
-            if (by != null)
-            {
-                if (vKey != cur.KeyVao) by[0]++;
-                if (feat != cur.KeyFeat) by[1]++;
-                if (dis != cur.KeyDis) by[2]++;
-                if (blend != cur.KeyBlend) by[3]++;
-                if (noCull != cur.KeyNoCull) by[4]++;
-                if (mode != cur.KeyMode) by[5]++;
-                if (lit != cur.KeyLit) by[6]++;
-                if (tidKey != cur.KeyTex || !sameSlots) by[7]++;
-                if (gobKey != cur.KeyGob) by[8]++;
-                if (a2c != cur.KeyA2c) by[9]++;
-                if (decal != cur.KeyDecal) by[10]++;
-            }
             int g = cur.Groups;
             _gStart[g] = cur.N; _gLen[g] = 0;
-            _gLit[g] = lit; _gVao[g] = vKey; _gTex[g] = tid; _gMode[g] = mode;
-            _gFeat[g] = feat; _gDis[g] = dis;
+            _gLit[g] = lit; _gVao[g] = v | DbArenaVaoBit; _gTex[g] = row.Tid; _gMode[g] = row.Mode;
+            _gFeat[g] = feat; _gDis[g] = row.Dis;
             _gCls[g] = (byte)cls; _gSrc[g] = row.Src; _gDst[g] = row.Dst; _gWash[g] = row.Wash;
-            _gNoCull[g] = noCull; _gGob[g] = gobKey; _gA2c[g] = a2c;
-            _gDecal[g] = decal;
-            if (!merge)
-            {
-                Span<int> dstTex = _gTexN.AsSpan(g * MapSlots, MapSlots);
-                for (int s = 0; s < MapSlots; s++) dstTex[s] = slotTid[s];
-            }
+            _gNoCull[g] = noCull; _gGob[g] = row.GobKey; _gA2c[g] = cls == (int)AlloyClass.Cutout && _oA2c[i];
+            _gDecal[g] = row.Decal;
+            if (opens == CutTable.Opens.Bound) Array.Copy(_recTidS, i * MapSlots, _gTexN, g * MapSlots, MapSlots);
             cur.Groups = g + 1;
-            cur.KeyLit = lit; cur.KeyVao = vKey; cur.KeyTex = tidKey; cur.KeyMode = mode; cur.KeyFeat = feat;
-            cur.KeyDis = dis; cur.KeyCls = cls; cur.KeyBlend = blend; cur.KeyNoCull = noCull;
-            cur.KeyGob = gobKey; cur.KeyA2c = a2c; cur.KeyDecal = decal; cur.KeyFluid = fluidOwned;
         }
         int n = cur.N;
         _dCount[n] = idxCount;
@@ -1236,7 +1161,7 @@ public sealed unsafe partial class AlloyRenderer
             }
         }
         if (FrameDump.Capturing)
-            FrameDump.Row_(cls, lit, v, _oDbRecipe[i], mode, feat, dis, blend, noCull, slots, merge,
+            FrameDump.Row_(cls, lit, v, _oDbRecipe[i], row.Mode, feat, row.Dis, row.Blend, noCull, row.Slots, MergesTextures(lit, cls, UnlitSamplesByHandle),
                            idxCount, _dOff[n], _dBase[n], in _dData[i]);
         _gLen[cur.Groups - 1]++;
         cur.N = n + 1;
@@ -1248,9 +1173,9 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     private static void SnapshotStaticBucket(StaticBucketCache sb, int g0, int bc, int d0, int sd,
-                                             ReadOnlySpan<long> cutBy0, long cull0, long two0, long gob0,
+                                             in CutTable.Stretch cut, long two0, long gob0,
                                              float bLox, float bHix, float bLoy, float bHiy, float bLoz, float bHiz, float bMaxR,
-                                             bool hasBounds, int enrolCount, bool isBlend = false, long ownFade = 0)
+                                             bool hasBounds, int enrolCount, long ownFade = 0)
     {
         sb.BatchCount = bc;
         sb.DrawCount = sd;
@@ -1259,12 +1184,11 @@ public sealed unsafe partial class AlloyRenderer
         sb.ChartTris = 0; sb.LodTris0 = 0; sb.LodTris1 = 0; sb.LodTris2 = 0;
         sb.HasBounds = hasBounds;
         sb.Lox = bLox; sb.Hix = bHix; sb.Loy = bLoy; sb.Hiy = bHiy; sb.Loz = bLoz; sb.Hiz = bHiz; sb.MaxR = bMaxR;
-        sb.CullCuts = Counters._cullCuts - cull0;
+        sb.CullCuts = cut.CullCuts;
         sb.TwoSidedDraws = Counters._twoSidedDraws - two0;
         sb.DrawsGob = Counters._drawsGob - gob0;
         sb.OwnFade = ownFade;
-        long[] cutSrc = isBlend ? Counters._cutByBlend : Counters._cutBy;
-        RustHost.P19BatchesDiffCutCensus(sb.CutBy, cutSrc, cutBy0);
+        ((ReadOnlySpan<long>)cut.By).CopyTo(sb.CutBy);
         if (bc == 0 || sd == 0) return;
 
         sb.EnsureBatchCap(bc);
@@ -1324,7 +1248,6 @@ public sealed unsafe partial class AlloyRenderer
     {
         int bc = sb.BatchCount, sd = sb.DrawCount;
         if (bc == 0 || sd == 0) return;
-        cur.ResetKey();
         int g0 = cur.Groups, d0 = cur.N;
         if (!fullUnchanged)
         {
@@ -1435,7 +1358,6 @@ public sealed unsafe partial class AlloyRenderer
         Counters._ownFade += sb.OwnFade;
         cur.Groups = g0 + bc;
         cur.N = d0 + sd;
-        cur.ResetKey();
     }
 
     private static int FinishBatches(ref CutCursor cur, bool dumping, long tRestage)
@@ -1470,19 +1392,29 @@ public sealed unsafe partial class AlloyRenderer
         return groups;
     }
 
-    private static bool AnyStagedInRange(int from, int to)
+    /// <summary>Cuts what was staged of this pass into batches. The first <paramref name="solid"/> stretches are of solid parts, the
+    /// rest of blended ones and what is drawn behind them.</summary>
+    private static void Cut(Span<CutTable.Stretch> stretches, int solid, int routed, bool unlitByHandle)
     {
-        for (int k = from; k < to; k++)
-            if (_pkVerdict[k] == Staged) return true;
-        return false;
-    }
-
-    private static int CountStagedInRange(int from, int to)
-    {
-        int n = 0;
-        for (int k = from; k < to; k++)
-            if (_pkVerdict[k] == Staged) n++;
-        return n;
+        ulong[] fluid = FluidWater.FluidOwnedCount == 0 ? [] : FluidWater.State.FluidOwnedMask;
+        fixed (ulong* owned = fluid)
+        {
+            var pass = new CutTable.Pass
+            {
+                Verdict = StageTable.Place(_pkVerdict), Row = StageTable.Place(_bRow), Opens = StageTable.Place(_bOpens),
+                Coverage = StageTable.Place(_oA2c), Maps = StageTable.Place(_recTidS), Fluid = owned, FluidWords = fluid.Length,
+                Ranks = routed, Slots = MaxOwned, ByHandle = unlitByHandle,
+            };
+            CutTable.Cut(ref pass, stretches);
+        }
+        for (int j = 0; j < stretches.Length; j++)
+        {
+            ref CutTable.Stretch s = ref stretches[j];
+            if (s.Batches == 0) continue;
+            Counters._cullCuts += s.CullCuts;
+            long[] by = j < solid ? Counters._cutBy : Counters._cutByBlend;
+            for (int t = 0; t < by.Length; t++) by[t] += s.By[t];
+        }
     }
 
     /// <summary>Phase A of the Alloy block: walk this pass's order (<see cref="Route"/>), revalidate every
@@ -1510,7 +1442,6 @@ public sealed unsafe partial class AlloyRenderer
         bool chartArmed = MeshChart.Armed;
         bool gpuCull = CullPass.Mode != CullPass.ModeOff && !_capturing;
         bool lodOn = MeshLod.On;
-        int* slotTid = stackalloc int[MapSlots];
 
         long tScan = FrameZones.Now;
         bool wantFullArea = CullPass.Mode > CullPass.ModeOff && !_capturing && !_planar && _ownCount > 0;
@@ -1558,12 +1489,18 @@ public sealed unsafe partial class AlloyRenderer
             }
             StaticBucketCache sbBlend = cacheSlot.Buckets[StaticBlendBucket];
             bool hasStaticBlend = sbBlend.BatchCount > 0 && sbBlend.DrawCount > 0;
+            Span<CutTable.Stretch> cuts = stackalloc CutTable.Stretch[StaticOcBuckets + 2];
+            for (int b = 0; b < StaticOcBuckets; b++)
+                cuts[b] = new() { From = dynFrom[b], To = dynTo[b], Fresh = cacheSlot.Buckets[b] is { BatchCount: > 0, DrawCount: > 0 } };
+            cuts[StaticOcBuckets] = new() { From = dynOcCount, To = dynDecalEnd };
+            cuts[StaticOcBuckets + 1] = new() { From = dynDecalEnd, To = dynRouted, Fresh = hasStaticBlend };
+            Cut(cuts, StaticOcBuckets, dynRouted, unlitByHandle);
             if (hasStaticBlend) staticDrawTotal += sbBlend.DrawCount;
             int lastDynOcBucket = -1;
             for (int b = StaticOcBuckets - 1; b >= 0; b--)
-                if (AnyStagedInRange(dynFrom[b], dynTo[b])) { lastDynOcBucket = b; break; }
-            bool hasStagedDecals = AnyStagedInRange(dynOcCount, dynDecalEnd);
-            bool hasStagedAfterStaticBlend = AnyStagedInRange(dynDecalEnd, dynRouted);
+                if (cuts[b].Staged > 0) { lastDynOcBucket = b; break; }
+            bool hasStagedDecals = cuts[StaticOcBuckets].Staged > 0;
+            bool hasStagedAfterStaticBlend = cuts[StaticOcBuckets + 1].Staged > 0;
             bool splitDraws = RustHost.P19BatchesShouldSplitDraws(
                 hasStagedAfterStaticBlend, hasStaticBlend, lastDynOcBucket, lastStaticOcBucket, hasStagedDecals);
 
@@ -1600,7 +1537,7 @@ public sealed unsafe partial class AlloyRenderer
                     if (_pkVerdict[k] != Staged) continue;
                     int n0 = cur.N;
                     CullSrcRec prev = dirtyStart > n0 ? _dSrc[n0] : default;
-                    EmitBatchRow(ref _bRow[k], slotTid, unlitByHandle, chartArmed, ref cur, out _, out _, out _, out _,
+                    EmitBatchRow(ref _bRow[k], _bOpens[k], chartArmed, ref cur, out _, out _, out _, out _,
                                  gpuCull, lodOn, hoistedFlags: true);
                     if (dirtyStart > n0 && (n0 >= prevSrcN || !SameCullSrcRec(in prev, in _dSrc[n0])))
                         dirtyStart = n0;
@@ -1613,7 +1550,7 @@ public sealed unsafe partial class AlloyRenderer
                 if (_pkVerdict[k] != Staged) continue;
                 int n0 = cur.N;
                 CullSrcRec prev = dirtyStart > n0 ? _dSrc[n0] : default;
-                EmitBatchRow(ref _bRow[k], slotTid, unlitByHandle, chartArmed, ref cur, out _, out _, out _, out _,
+                EmitBatchRow(ref _bRow[k], _bOpens[k], chartArmed, ref cur, out _, out _, out _, out _,
                              gpuCull, lodOn, hoistedFlags: true);
                 if (dirtyStart > n0 && (n0 >= prevSrcN || !SameCullSrcRec(in prev, in _dSrc[n0])))
                     dirtyStart = n0;
@@ -1640,7 +1577,7 @@ public sealed unsafe partial class AlloyRenderer
                 if (_pkVerdict[k] != Staged) continue;
                 int n0 = cur.N;
                 CullSrcRec prev = dirtyStart > n0 ? _dSrc[n0] : default;
-                EmitBatchRow(ref _bRow[k], slotTid, unlitByHandle, chartArmed, ref cur, out _, out _, out _, out _,
+                EmitBatchRow(ref _bRow[k], _bOpens[k], chartArmed, ref cur, out _, out _, out _, out _,
                              gpuCull, lodOn, hoistedFlags: true);
                 if (dirtyStart > n0 && (n0 >= prevSrcN || !SameCullSrcRec(in prev, in _dSrc[n0])))
                     dirtyStart = n0;
@@ -1719,9 +1656,12 @@ public sealed unsafe partial class AlloyRenderer
         int prevFullSrcN = _stageDispatch.LastSrcCount;
         if (!capturing)
         {
+            Span<CutTable.Stretch> whole = stackalloc CutTable.Stretch[2];
+            whole[0] = new() { To = did.Solid }; whole[1] = new() { From = did.Solid, To = routed };
+            Cut(whole, 1, routed, unlitByHandle);
             for (int k = 0; k < routed; k++)
                 if (_pkVerdict[k] == Staged)
-                    EmitBatchRow(ref _bRow[k], slotTid, unlitByHandle, chartArmed, ref fullCur, out _, out _, out _, out _,
+                    EmitBatchRow(ref _bRow[k], _bOpens[k], chartArmed, ref fullCur, out _, out _, out _, out _,
                                  gpuCull, lodOn, hoistedFlags: true);
             if (fullCur.N > 0 || prevFullSrcN > 0) { _dSrcDirtyStart = 0; _dSrcVersion++; }
             _stageDispatch.LastSrcSlot = null;
@@ -1731,21 +1671,38 @@ public sealed unsafe partial class AlloyRenderer
             return FinishBatches(ref fullCur, dumping, tRestage);
         }
 
+        // as they are drawn: a still run, then the rest of its class, the decals, the still blended, and what is left
+        int capDynBlendStart = stTo[StaticBlendBucket];
+        const int Solid = 2 * StaticOcBuckets;
+        Span<CutTable.Stretch> parts = stackalloc CutTable.Stretch[Solid + 3];
+        Span<CutTable.Bucket> solid = MemoryMarshal.Cast<CutTable.Stretch, CutTable.Bucket>(parts[..Solid]);
+        ref CutTable.Stretch decals = ref parts[Solid], glass = ref parts[Solid + 1], after = ref parts[Solid + 2];
+        for (int b = 0; b < StaticOcBuckets; b++)
+        {
+            bool still = stTo[b] > stFrom[b];
+            solid[b].Still = new() { From = stFrom[b], To = stTo[b], Fresh = still };
+            solid[b].Rest = new() { From = dyFrom[b], To = dyTo[b], Fresh = still };
+        }
+        decals = new() { From = capDynBlendStart, To = capDynDecalEnd };
+        bool stillBlend = stTo[StaticBlendBucket] > stFrom[StaticBlendBucket];
+        glass = new() { From = stFrom[StaticBlendBucket], To = stTo[StaticBlendBucket], Fresh = stillBlend };
+        after = new() { From = capDynDecalEnd, To = routed, Fresh = stillBlend };
+        Cut(parts, Solid, routed, unlitByHandle);
+
         int capStaticDrawTotal = 0;
         int capLastStaticOc = -1;
         for (int b = 0; b < StaticOcBuckets; b++)
         {
-            int c = CountStagedInRange(stFrom[b], stTo[b]);
+            int c = solid[b].Still.Staged;
             if (c > 0) { capStaticDrawTotal += c; capLastStaticOc = b; }
         }
-        int capStaticBlendCount = CountStagedInRange(stFrom[StaticBlendBucket], stTo[StaticBlendBucket]);
+        int capStaticBlendCount = glass.Staged;
         capStaticDrawTotal += capStaticBlendCount;
         int capLastDynOc = -1;
         for (int b = StaticOcBuckets - 1; b >= 0; b--)
-            if (AnyStagedInRange(dyFrom[b], dyTo[b])) { capLastDynOc = b; break; }
-        int capDynBlendStart = stTo[StaticBlendBucket];
-        bool capHasDecals = AnyStagedInRange(capDynBlendStart, capDynDecalEnd);
-        bool capHasAfterStaticBlend = AnyStagedInRange(capDynDecalEnd, routed);
+            if (solid[b].Rest.Staged > 0) { capLastDynOc = b; break; }
+        bool capHasDecals = decals.Staged > 0;
+        bool capHasAfterStaticBlend = after.Staged > 0;
         bool capSplitDraws = RustHost.P19BatchesShouldSplitDraws(
             capHasAfterStaticBlend, capStaticBlendCount > 0, capLastDynOc, capLastStaticOc, capHasDecals);
 
@@ -1757,7 +1714,6 @@ public sealed unsafe partial class AlloyRenderer
         Array.Clear(cacheSlot!.StaticMask, 0, cacheSlot.StaticMask.Length);
         Array.Clear(cacheSlot.StaticDisMask, 0, cacheSlot.StaticDisMask.Length);
         Array.Clear(cacheSlot.StaticObjMask, 0, cacheSlot.StaticObjMask.Length);
-        Span<long> cutBy0 = stackalloc long[Counters.CutTermCount];
         int capStaticN = 0, capDynN = capStaticDrawTotal;
 
         for (int b = 0; b < StaticOcBuckets; b++)
@@ -1766,10 +1722,8 @@ public sealed unsafe partial class AlloyRenderer
             if (st > sf)
             {
                 if (capSplitDraws) fullCur.N = capStaticN;
-                fullCur.ResetKey();
                 int g0 = fullCur.Groups, d0 = fullCur.N;
-                long cull0 = Counters._cullCuts, two0 = Counters._twoSidedDraws, gob0 = Counters._drawsGob;
-                Counters._cutBy.AsSpan().CopyTo(cutBy0);
+                long two0 = Counters._twoSidedDraws, gob0 = Counters._drawsGob;
                 float bLox = float.MaxValue, bLoy = float.MaxValue, bLoz = float.MaxValue;
                 float bHix = float.MinValue, bHiy = float.MinValue, bHiz = float.MinValue, bMaxR = 0f;
                 bool hasBounds = false;
@@ -1799,7 +1753,7 @@ public sealed unsafe partial class AlloyRenderer
                         pendingRows++;
                         captureValid = false;
                     }
-                    EmitBatchRow(ref row, slotTid, unlitByHandle, chartArmed, ref fullCur,
+                    EmitBatchRow(ref row, _bOpens[k], chartArmed, ref fullCur,
                                  out int idxCountOut, out int rangeOut, out int drawnOut, out bool chartedOut,
                                  gpuCull, lodOn, hoistedFlags: true);
                     if (!captureValid) continue;
@@ -1854,7 +1808,7 @@ public sealed unsafe partial class AlloyRenderer
                     cacheSlot.BucketD0[b] = d0;
                     cacheSlot.BucketG0[b] = g0;
                     SnapshotStaticBucket(cacheSlot.Buckets[b], g0, fullCur.Groups - g0, d0, fullCur.N - d0,
-                                         cutBy0, cull0, two0, gob0, bLox, bHix, bLoy, bHiy, bLoz, bHiz, bMaxR,
+                                         in solid[b].Still, two0, gob0, bLox, bHix, bLoy, bHiy, bLoz, bHiz, bMaxR,
                                          hasBounds, enrolN);
                 }
                 else
@@ -1862,7 +1816,6 @@ public sealed unsafe partial class AlloyRenderer
                     cacheSlot.Buckets[b].BatchCount = 0;
                     cacheSlot.Buckets[b].DrawCount = 0;
                 }
-                fullCur.ResetKey();
                 if (capSplitDraws) capStaticN = fullCur.N;
             }
             else
@@ -1873,14 +1826,14 @@ public sealed unsafe partial class AlloyRenderer
             if (capSplitDraws) fullCur.N = capDynN;
             for (int k = dyFrom[b]; k < dyTo[b]; k++)
                 if (_pkVerdict[k] == Staged)
-                    EmitBatchRow(ref _bRow[k], slotTid, unlitByHandle, chartArmed, ref fullCur, out _, out _, out _, out _,
+                    EmitBatchRow(ref _bRow[k], _bOpens[k], chartArmed, ref fullCur, out _, out _, out _, out _,
                                  gpuCull, lodOn, hoistedFlags: true);
             if (capSplitDraws) capDynN = fullCur.N;
         }
         if (capSplitDraws) fullCur.N = capDynN;
         for (int k = capDynBlendStart; k < capDynDecalEnd; k++)
             if (_pkVerdict[k] == Staged)
-                EmitBatchRow(ref _bRow[k], slotTid, unlitByHandle, chartArmed, ref fullCur, out _, out _, out _, out _,
+                EmitBatchRow(ref _bRow[k], _bOpens[k], chartArmed, ref fullCur, out _, out _, out _, out _,
                              gpuCull, lodOn, hoistedFlags: true);
         if (capSplitDraws) capDynN = fullCur.N;
         {
@@ -1888,10 +1841,8 @@ public sealed unsafe partial class AlloyRenderer
             if (st > sf)
             {
                 if (capSplitDraws) fullCur.N = capStaticN;
-                fullCur.ResetKey();
                 int g0 = fullCur.Groups, d0 = fullCur.N;
-                long cull0 = Counters._cullCuts, two0 = Counters._twoSidedDraws, gob0 = Counters._drawsGob;
-                Counters._cutByBlend.AsSpan().CopyTo(cutBy0);
+                long two0 = Counters._twoSidedDraws, gob0 = Counters._drawsGob;
                 int enrolN = 0, dlvlN = 0;
                 for (int k = sf; k < st; k++)
                 {
@@ -1919,7 +1870,7 @@ public sealed unsafe partial class AlloyRenderer
                         pendingRows++;
                         captureValid = false;
                     }
-                    EmitBatchRow(ref row, slotTid, unlitByHandle, chartArmed, ref fullCur,
+                    EmitBatchRow(ref row, _bOpens[k], chartArmed, ref fullCur,
                                  out int idxCountOut, out int rangeOut, out int drawnOut, out bool chartedOut,
                                  gpuCull, lodOn, hoistedFlags: true);
                     if (!captureValid) continue;
@@ -1965,15 +1916,14 @@ public sealed unsafe partial class AlloyRenderer
                     cacheSlot.BucketD0[StaticBlendBucket] = d0;
                     cacheSlot.BucketG0[StaticBlendBucket] = g0;
                     SnapshotStaticBucket(cacheSlot.Buckets[StaticBlendBucket], g0, fullCur.Groups - g0, d0, fullCur.N - d0,
-                                         cutBy0, cull0, two0, gob0, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
-                                         hasBounds: false, enrolN, isBlend: true, ownFade: did.FadingStill);
+                                         in glass, two0, gob0, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
+                                         hasBounds: false, enrolN, ownFade: did.FadingStill);
                 }
                 else
                 {
                     cacheSlot.Buckets[StaticBlendBucket].BatchCount = 0;
                     cacheSlot.Buckets[StaticBlendBucket].DrawCount = 0;
                 }
-                fullCur.ResetKey();
                 if (capSplitDraws) capStaticN = fullCur.N;
             }
             else
@@ -1985,7 +1935,7 @@ public sealed unsafe partial class AlloyRenderer
         if (capSplitDraws) fullCur.N = capDynN;
         for (int k = capDynDecalEnd; k < routed; k++)
             if (_pkVerdict[k] == Staged)
-                EmitBatchRow(ref _bRow[k], slotTid, unlitByHandle, chartArmed, ref fullCur, out _, out _, out _, out _,
+                EmitBatchRow(ref _bRow[k], _bOpens[k], chartArmed, ref fullCur, out _, out _, out _, out _,
                              gpuCull, lodOn, hoistedFlags: true);
         if (capSplitDraws) fullCur.N = Math.Max(fullCur.N, capStaticN);
 
@@ -2383,6 +2333,8 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary><c>/alloy threads N</c>: worker threads beside the main thread for the stage. 0 = serial.</summary>
     private static int _stageThreads => Renderer.Threads.V;
     private static readonly byte[] _pkVerdict = StageTable.Pinned<byte>(MaxOwned), _pkDis = StageTable.Pinned<byte>(MaxOwned);
+    /// <summary>By rank, what each draw is to the batches (<see cref="Cut"/>).</summary>
+    private static readonly CutTable.Opens[] _bOpens = StageTable.Pinned<CutTable.Opens>(MaxOwned);
     /// <summary>Of each share, from its first rank on, what the full stage has to do (<see cref="StageTable.Pass.Left"/>).</summary>
     private static readonly int[] _left = StageTable.Pinned<int>(MaxOwned);
     private static readonly StageTable.Todo[] _todo = StageTable.Pinned<StageTable.Todo>(MaxOwned);

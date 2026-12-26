@@ -17,7 +17,7 @@ use cx_core::alloy::renderer_batches::{
     ParamRowPod, PassBlockFillIn, RecordFrameStatePod, RecordUploadTrackerPod, StaticWatchPod,
     UploadPlanOut, Vec3Pod, Vec4Pod, add_cut_census_slices, apply_cut_census, blend_comp,
     blend_rank_of, classify_batch_cut, coalesce_dirty_spans, comp_dis, comp_pos,
-    compute_batch_boundaries, demote_static_step, diff_cut_census_slices, encode_feat_w,
+    compute_batch_boundaries, demote_static_step, encode_feat_w,
     estimate_gpu_lod, feat_prim_key_of, fill_pass_block_bytes, linearize_fog_color,
     offset_i32_slice, order_watch_radix, pack_fog, pack_pixel_params, param_ext2_get_footprints,
     param_ext2_get_orm, param_ext2_set_footprints, param_ext2_set_orm,
@@ -291,30 +291,6 @@ pub unsafe extern "C" fn cxrs_p19_batches_add_cut_census(
         return 0;
     };
     add_cut_census_slices(d, s);
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_batches_diff_cut_census(
-    out: *mut i64,
-    cur: *const i64,
-    base: *const i64,
-    len: usize,
-) -> u8 {
-    if len < CUT_TERM_COUNT
-        || !ranges_disjoint(out, len, cur, len)
-        || !ranges_disjoint(out, len, base, len)
-    {
-        return 0;
-    }
-    let (Some(o), Some(c), Some(b)) = (
-        unsafe { slice_from_raw_mut(out, len) },
-        unsafe { slice_from_raw(cur, len) },
-        unsafe { slice_from_raw(base, len) },
-    ) else {
-        return 0;
-    };
-    diff_cut_census_slices(o, c, b);
     1
 }
 

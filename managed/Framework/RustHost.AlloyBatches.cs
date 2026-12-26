@@ -162,10 +162,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_diff_cut_census(long* outCounts, long* cur, long* baseCounts, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_batches_rebase_cull_src_and_tris(void* src, int* dCount, byte* dLvl, nuint len, int g0, int d0, RustLodTrisOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -292,13 +288,6 @@ public static unsafe partial class RustHost
     {
         fixed (long* pDst = dst, pSrc = src)
             cxrs_p19_batches_add_cut_census(pDst, pSrc, (nuint)Math.Min(dst.Length, src.Length));
-    }
-
-    internal static void P19BatchesDiffCutCensus(Span<long> outCounts, ReadOnlySpan<long> cur, ReadOnlySpan<long> baseCounts)
-    {
-        int len = Math.Min(outCounts.Length, Math.Min(cur.Length, baseCounts.Length));
-        fixed (long* pOut = outCounts, pCur = cur, pBase = baseCounts)
-            cxrs_p19_batches_diff_cut_census(pOut, pCur, pBase, (nuint)len);
     }
 
     internal static RustLodTrisOut P19BatchesRebaseCullSrcAndTris(void* src, ReadOnlySpan<int> dCount, ReadOnlySpan<byte> dLvl, int count, int g0, int d0)

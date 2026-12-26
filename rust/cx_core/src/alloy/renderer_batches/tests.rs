@@ -177,7 +177,7 @@ fn sort_u64_radix_check(data: &mut [u64], work: &mut [u64]) {
 fn cut_census_boundaries_and_cull_relocation_work() {
     let base = BatchCutKeyPod {
         gob_key: 0, vao: 1, tex: 10, feat: 2, cls: CLASS_OPAQUE as i32, blend: 0,
-        mode: 4, lit: 1, dis: 0, no_cull: 0, a2c: 0, decal: 0, _pad0: 0, _pad1: 0, _pad2: 0,
+        mode: 4, lit: 1, dis: 0, no_cull: 0, a2c: 0, decal: 0, fluid: 0, _pad1: 0, _pad2: 0,
     };
     let d0 = classify_batch_cut(0, &base, &base, false);
     assert_eq!(d0.should_cut, 1);
@@ -197,6 +197,13 @@ fn cut_census_boundaries_and_cull_relocation_work() {
     let mut counts = [0i64; CUT_TERM_COUNT];
     apply_cut_census(&mut counts, dc.reason_mask);
     assert_eq!(counts[CUT_TERM_CULL], 1);
+
+    // What the fluid draws cuts too, and then the culling is not alone.
+    let owned = BatchCutKeyPod { fluid: 1, ..base };
+    let df = classify_batch_cut(1, &base, &owned, true);
+    assert_eq!((df.should_cut, df.cull_only_cut, df.reason_mask), (1, 0, 0));
+    let df = classify_batch_cut(1, &cull_only, &owned, true);
+    assert_eq!((df.should_cut, df.cull_only_cut, df.reason_mask), (1, 0, 1 << CUT_TERM_CULL));
 
     // Boundaries with Opaque, Cutout, A2C tail, Decal, OIT-eligible, OIT-sitout, Water, Additive.
     let g_cls = [0, 0, 1, 1, 1, 2, 2, 2, 2, 3, 4];
