@@ -35,6 +35,10 @@ internal static class ItemDragSelfCheck
             "a scoped key answers in no other window");
         check.Expect(!ItemDragPolicy.Draggable("bag_2", "shop") && ItemDragPolicy.Draggable("shelf", "inv"), "an element prefix is never matched against a window's id");
         ServerPolicy.Apply("drag.inv!bag*=\ndrag.inv!head=\ndrag.sh*=");
+        ServerPolicy.Apply("drag.inv!bag*=1\ndrag.inv!head=1\ndrag.inv2!head=1\ndrag.inv!*=");
+        check.Expect(ItemDragPolicy.Count == 3 && !ItemDragPolicy.Draggable("head", "inv") && ItemDragPolicy.Draggable("head", "inv2"),
+            "drag.<window>!*= releases what that window declared and nothing else");
+        ServerPolicy.Apply("drag.inv2!head=");
         ServerPolicy.Apply("drag.cell*=");
         check.Expect(!ItemDragPolicy.Draggable("cell_9") && ItemDragPolicy.Draggable("slot_1"), "releasing one key leaves the other");
         ServerPolicy.Apply("drag.*=");

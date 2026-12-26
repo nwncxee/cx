@@ -9,14 +9,15 @@ namespace CX.Services.Nui;
 
 /// <summary>
 /// What a server lays over its NUI elements, by their JSON id: timers (<c>timer.&lt;id&gt;</c>), flipbooks and flashes
-/// (<c>flip.&lt;id&gt;</c>), live filters (<c>filter.&lt;input id&gt;</c>) and the press opt-out (<c>press.&lt;id&gt;</c>).
+/// (<c>flip.&lt;id&gt;</c>), live filters (<c>filter.&lt;input id&gt;</c>), the press opt-out (<c>press.&lt;id&gt;</c>) and the
+/// text fields that wrap by CX's rows (<c>wrap.&lt;id&gt;</c>, <c>cx_host::services::nui::text_wrap</c>).
 /// <c>cx_host::services::nui::overlay</c> reads the values, finds the elements and says what to draw; this registers the
 /// keys and draws it, above the NUI and below CX's own windows. Form: <c>docs/ui-policy-contract.md</c>.
 /// </summary>
 internal static partial class NuiOverlay
 {
     /// <summary>The families as <c>cx_host::services::nui::overlay</c> numbers them.</summary>
-    private const uint Timer = 0, Flip = 1, Filter = 2, Press = 3;
+    private const uint Timer = 0, Flip = 1, Filter = 2, Press = 3, Wrap = 4;
 
     /// <summary>The room for a frame's operations, and what it grows to when a frame fills it.</summary>
     private const int FirstOps = 512, MaxOps = 4096;
@@ -48,10 +49,12 @@ internal static partial class NuiOverlay
         Own(Flip, "flip.", "flipbooks");
         Own(Filter, "filter.", "filters");
         Own(Press, "press.", "press opt-outs");
+        Own(Wrap, "wrap.", "wrapped fields");
         Capabilities.Register("timer", 1, static () => Live);
         Capabilities.Register("flipbook", 1, static () => Live);
         Capabilities.Register("filter", 1, static () => Live && NuiColorHooks.Armed);
         Capabilities.Register("press", 1, static () => Live);
+        Capabilities.Register("textwrap", 1, static () => Live && NuiColorHooks.Armed && RustHost.NuiTextWrapArmed());
         NuiKnobs.Enabled.Changed += Capabilities.Refresh;
     }
 

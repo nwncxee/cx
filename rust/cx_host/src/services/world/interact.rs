@@ -67,7 +67,8 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
         let raw = SdlRawEvent::new(ev);
         let ty = unsafe { raw.ev_type() };
         if ty == SDL_KEYDOWN {
-            if let Some(cb) = unsafe { read_trampoline::<KeyDownCb>(&KEY_DOWN_CB) }
+            if !crate::services::ui::ui_input::claimed(raw)
+                && let Some(cb) = unsafe { read_trampoline::<KeyDownCb>(&KEY_DOWN_CB) }
                 && unsafe { cb(raw.sym(), raw.repeat()) } != 0
             {
                 return 0;

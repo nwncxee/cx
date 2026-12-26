@@ -1685,7 +1685,7 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
         }
         (s.cycle_code, s.ally_code, s.attack_code, s.clear_code, s.lock_code)
     };
-    if !ui_input::chord_gate_clear(false, !keyboard_free()) {
+    if ui_input::claimed(raw) || !ui_input::chord_gate_clear(false, !keyboard_free()) {
         return unsafe { forward_win(ev) };
     }
     if cycle_code != 0 && sym == cycle_code {

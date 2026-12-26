@@ -546,6 +546,19 @@ pub enum LayoutId {
     NkFontUserData,
     NkFontHeight,
     NkFontWidth,
+    NkCtxKeys,
+    NkCtxStyleFont,
+    NkCtxEditBorder,
+    NkCtxEditPadY,
+    NkCtxEditRowPad,
+    NkPanelFlags,
+    NkEditText,
+    NkEditScrollY,
+    NkEditCursor,
+    NkEditSelectStart,
+    NkEditSelectEnd,
+    NkEditActive,
+    NkEditWrapWidth,
     NkCmdTextBackground,
     NkCmdImageColor,
     TwoDaColumns,
@@ -1217,7 +1230,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1189] = [
+pub const LAYOUT_META: [LayoutMeta; 1202] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1738,6 +1751,19 @@ pub const LAYOUT_META: [LayoutMeta; 1189] = [
     LayoutMeta { row: "NkFontUserData", class_name: "NkUserFont", field_name: "userData", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NkFontHeight", class_name: "NkUserFont", field_name: "height", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NkFontWidth", class_name: "NkUserFont", field_name: "width", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NkCtxKeys", class_name: "NkContext", field_name: "keys", probe: ProbeKind::None, embedded: false, count: 58 },
+    LayoutMeta { row: "NkCtxStyleFont", class_name: "NkContext", field_name: "styleFont", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NkCtxEditBorder", class_name: "NkContext", field_name: "editBorder", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NkCtxEditPadY", class_name: "NkContext", field_name: "editPadY", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NkCtxEditRowPad", class_name: "NkContext", field_name: "editRowPad", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NkPanelFlags", class_name: "NkPanel", field_name: "flags", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NkEditText", class_name: "NkTextEdit", field_name: "text", probe: ProbeKind::None, embedded: true, count: 0 },
+    LayoutMeta { row: "NkEditScrollY", class_name: "NkTextEdit", field_name: "scrollY", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NkEditCursor", class_name: "NkTextEdit", field_name: "cursor", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NkEditSelectStart", class_name: "NkTextEdit", field_name: "selectStart", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NkEditSelectEnd", class_name: "NkTextEdit", field_name: "selectEnd", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NkEditActive", class_name: "NkTextEdit", field_name: "active", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NkEditWrapWidth", class_name: "NkTextEdit", field_name: "wrapWidth", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NkCmdTextBackground", class_name: "NkCommandText", field_name: "background", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NkCmdImageColor", class_name: "NkCommandImage", field_name: "color", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "TwoDaColumns", class_name: "C2DA", field_name: "columns", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2410,7 +2436,7 @@ pub const LAYOUT_META: [LayoutMeta; 1189] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1189;
+    pub const COUNT: usize = 1202;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2937,6 +2963,19 @@ impl LayoutId {
             "NkFontUserData" => Some(Self::NkFontUserData),
             "NkFontHeight" => Some(Self::NkFontHeight),
             "NkFontWidth" => Some(Self::NkFontWidth),
+            "NkCtxKeys" => Some(Self::NkCtxKeys),
+            "NkCtxStyleFont" => Some(Self::NkCtxStyleFont),
+            "NkCtxEditBorder" => Some(Self::NkCtxEditBorder),
+            "NkCtxEditPadY" => Some(Self::NkCtxEditPadY),
+            "NkCtxEditRowPad" => Some(Self::NkCtxEditRowPad),
+            "NkPanelFlags" => Some(Self::NkPanelFlags),
+            "NkEditText" => Some(Self::NkEditText),
+            "NkEditScrollY" => Some(Self::NkEditScrollY),
+            "NkEditCursor" => Some(Self::NkEditCursor),
+            "NkEditSelectStart" => Some(Self::NkEditSelectStart),
+            "NkEditSelectEnd" => Some(Self::NkEditSelectEnd),
+            "NkEditActive" => Some(Self::NkEditActive),
+            "NkEditWrapWidth" => Some(Self::NkEditWrapWidth),
             "NkCmdTextBackground" => Some(Self::NkCmdTextBackground),
             "NkCmdImageColor" => Some(Self::NkCmdImageColor),
             "TwoDaColumns" => Some(Self::TwoDaColumns),
@@ -4073,6 +4112,7 @@ pub enum SymId {
     PaletteHeight,
     NkLoadImg,
     NkFontTextWidth,
+    NkTextClamp,
     NkDrawListAddText,
     NkEditBuffer,
     NuiTextWidgetDraw,
@@ -4455,7 +4495,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 822] = [
+pub const SYM_META: [SymMeta; 823] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4898,6 +4938,7 @@ pub const SYM_META: [SymMeta; 822] = [
     SymMeta { const_name: "PaletteHeight", linux_name: "paletteheight", win: WinSpec::Nm("?paletteheight@@3HA"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NkLoadImg", linux_name: "_Z10nk_loadimgPKct", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NkFontTextWidth", linux_name: "nk_font_text_width", win: WinSpec::At, linux_anchored: true, unique_key: true },
+    SymMeta { const_name: "NkTextClamp", linux_name: "nk_text_clamp", win: WinSpec::At, linux_anchored: true, unique_key: true },
     SymMeta { const_name: "NkDrawListAddText", linux_name: "nk_draw_list_add_text", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NkEditBuffer", linux_name: "nk_edit_buffer", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NuiTextWidgetDraw", linux_name: "Nui::Layout::Widgets::text::draw", win: WinSpec::At, linux_anchored: true, unique_key: true },
@@ -5281,7 +5322,7 @@ pub const SYM_META: [SymMeta; 822] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 822;
+    pub const COUNT: usize = 823;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5730,6 +5771,7 @@ impl SymId {
             "paletteheight" => Some(Self::PaletteHeight),
             "_Z10nk_loadimgPKct" => Some(Self::NkLoadImg),
             "nk_font_text_width" => Some(Self::NkFontTextWidth),
+            "nk_text_clamp" => Some(Self::NkTextClamp),
             "nk_draw_list_add_text" => Some(Self::NkDrawListAddText),
             "nk_edit_buffer" => Some(Self::NkEditBuffer),
             "Nui::Layout::Widgets::text::draw" => Some(Self::NuiTextWidgetDraw),
@@ -6555,6 +6597,7 @@ impl SymId {
             "PaletteHeight" => Some(Self::PaletteHeight),
             "NkLoadImg" => Some(Self::NkLoadImg),
             "NkFontTextWidth" => Some(Self::NkFontTextWidth),
+            "NkTextClamp" => Some(Self::NkTextClamp),
             "NkDrawListAddText" => Some(Self::NkDrawListAddText),
             "NkEditBuffer" => Some(Self::NkEditBuffer),
             "NuiTextWidgetDraw" => Some(Self::NuiTextWidgetDraw),
@@ -20674,6 +20717,59 @@ pub mod views {
         pub fn wheel_ptr(&self) -> *mut f32 {
             (self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxWheel)) as *mut f32
         }
+        pub const KEYS_COUNT: usize = 58;
+        #[inline]
+        pub fn keys_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxKeys)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn style_font(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxStyleFont)) as *const isize) }
+        }
+        #[inline]
+        pub fn style_font_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxStyleFont)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_style_font(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxStyleFont)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn edit_border(&self) -> f32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxEditBorder)) as *const f32) }
+        }
+        #[inline]
+        pub fn edit_border_ptr(&self) -> *mut f32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxEditBorder)) as *mut f32
+        }
+        #[inline]
+        pub unsafe fn set_edit_border(&self, val: f32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxEditBorder)) as *mut f32, val) };
+        }
+        #[inline]
+        pub unsafe fn edit_pad_y(&self) -> f32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxEditPadY)) as *const f32) }
+        }
+        #[inline]
+        pub fn edit_pad_y_ptr(&self) -> *mut f32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxEditPadY)) as *mut f32
+        }
+        #[inline]
+        pub unsafe fn set_edit_pad_y(&self, val: f32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxEditPadY)) as *mut f32, val) };
+        }
+        #[inline]
+        pub unsafe fn edit_row_pad(&self) -> f32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxEditRowPad)) as *const f32) }
+        }
+        #[inline]
+        pub fn edit_row_pad_ptr(&self) -> *mut f32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxEditRowPad)) as *mut f32
+        }
+        #[inline]
+        pub unsafe fn set_edit_row_pad(&self, val: f32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxEditRowPad)) as *mut f32, val) };
+        }
         #[inline]
         pub unsafe fn delta_time(&self) -> f32 {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkCtxDeltaTime)) as *const f32) }
@@ -20929,6 +21025,18 @@ pub mod views {
         pub fn row_item_ptr(&self) -> *mut f32 {
             (self.ptr + crate::engine::builds::offset(super::LayoutId::NkPanelRowItem)) as *mut f32
         }
+        #[inline]
+        pub unsafe fn flags(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkPanelFlags)) as *const u32) }
+        }
+        #[inline]
+        pub fn flags_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::NkPanelFlags)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_flags(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkPanelFlags)) as *mut u32, val) };
+        }
     }
 
     #[repr(transparent)]
@@ -20941,6 +21049,94 @@ pub mod views {
         pub const fn new(ptr: isize) -> Self { Self { ptr } }
         #[inline]
         pub const fn is_null(self) -> bool { self.ptr == 0 }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct NkTextEdit {
+        pub ptr: isize,
+    }
+    impl NkTextEdit {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub fn text(&self) -> NkBuffer {
+            NkBuffer::new(self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditText))
+        }
+        #[inline]
+        pub unsafe fn scroll_y(&self) -> f32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditScrollY)) as *const f32) }
+        }
+        #[inline]
+        pub fn scroll_y_ptr(&self) -> *mut f32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditScrollY)) as *mut f32
+        }
+        #[inline]
+        pub unsafe fn set_scroll_y(&self, val: f32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditScrollY)) as *mut f32, val) };
+        }
+        #[inline]
+        pub unsafe fn cursor(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditCursor)) as *const i32) }
+        }
+        #[inline]
+        pub fn cursor_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditCursor)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_cursor(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditCursor)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn select_start(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditSelectStart)) as *const i32) }
+        }
+        #[inline]
+        pub fn select_start_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditSelectStart)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_select_start(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditSelectStart)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn select_end(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditSelectEnd)) as *const i32) }
+        }
+        #[inline]
+        pub fn select_end_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditSelectEnd)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_select_end(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditSelectEnd)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn active(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditActive)) as *const u8) }
+        }
+        #[inline]
+        pub fn active_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditActive)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_active(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditActive)) as *mut u8, val) };
+        }
+        #[inline]
+        pub unsafe fn wrap_width(&self) -> f32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditWrapWidth)) as *const f32) }
+        }
+        #[inline]
+        pub fn wrap_width_ptr(&self) -> *mut f32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditWrapWidth)) as *mut f32
+        }
+        #[inline]
+        pub unsafe fn set_wrap_width(&self, val: f32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NkEditWrapWidth)) as *mut f32, val) };
+        }
     }
 
     #[repr(transparent)]
@@ -25387,6 +25583,12 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::NkFontTextWidth);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), NkFontTextWidthFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type NkTextClampFn = unsafe extern "C" fn(isize, *mut u8, i32, f32, *mut i32, *mut f32, *mut u32, i32) -> i32;
+    #[inline]
+    pub fn nk_text_clamp() -> Option<NkTextClampFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::NkTextClamp);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), NkTextClampFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type NkDrawListAddTextFn = unsafe extern "C" fn(isize, isize, crate::engine::abi::NkRect, *mut u8, i32, f32, u32) -> ();
     #[inline]
     pub fn nk_draw_list_add_text() -> Option<NkDrawListAddTextFn> {
@@ -29717,6 +29919,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_nk_font_text_width(&mut self, handler: fns::NkFontTextWidthFn, priority: i32) -> *mut fns::NkFontTextWidthFn {
         self.chain_sym(SymId::NkFontTextWidth, handler as *const () as usize as isize, priority) as *mut fns::NkFontTextWidthFn
+    }
+    pub unsafe fn install_nk_text_clamp(&mut self, handler: fns::NkTextClampFn) -> Option<fns::NkTextClampFn> {
+        let t = self.install_sym(SymId::NkTextClamp, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkTextClampFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_nk_text_clamp(&mut self, handler: fns::NkTextClampFn, priority: i32) -> *mut fns::NkTextClampFn {
+        self.chain_sym(SymId::NkTextClamp, handler as *const () as usize as isize, priority) as *mut fns::NkTextClampFn
     }
     pub unsafe fn install_nk_draw_list_add_text(&mut self, handler: fns::NkDrawListAddTextFn) -> Option<fns::NkDrawListAddTextFn> {
         let t = self.install_sym(SymId::NkDrawListAddText, handler as *const () as usize as isize);

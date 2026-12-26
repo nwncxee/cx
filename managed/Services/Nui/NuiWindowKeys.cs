@@ -30,7 +30,7 @@ internal static class NuiWindowKeys
             return false;
         }, static released => RustHost.NuiCaptureRelease(released),
         static () => $"key captures: {RustHost.NuiCaptureCount()} key(s)");
-        Capabilities.Register("windowkeys", 1, static () => NuiKnobs.Enabled.V && NuiHitTest.Armed);
+        Capabilities.Register("windowkeys", 2, static () => NuiKnobs.Enabled.V && NuiHitTest.Armed);
         NuiKnobs.Enabled.Changed += Capabilities.Refresh;
     }
 
@@ -47,6 +47,16 @@ internal static class NuiWindowKeys
         return n >= 0;
     }
 
+    /// <summary>Offers a mouse button's press to the element waiting for a key; the left and right button are never taken.
+    /// True when the press goes no further.</summary>
+    internal static bool CapturesButton(byte button, int mods)
+    {
+        Span<byte> buf = stackalloc byte[RustHost.NuiCaptureCap];
+        int n = RustHost.NuiCaptureButton(button, mods, buf);
+        if (n > 0) Send(buf[..n]);
+        return n >= 0;
+    }
+
     /// <summary>A mouse button went down; <paramref name="onNui"/> for the left one on a server window. Starts a wait on a
     /// declared element, and ends one anywhere else.</summary>
     internal static void OnPress(bool onNui)
@@ -56,7 +66,7 @@ internal static class NuiWindowKeys
         if (n > 0) Send(buf[..n]);
     }
 
-    /// <summary>The game lost the keyboard: a wait ends without a chord.</summary>
+    /// <summary>The game lost the keyboard, or CX asks the player something: a wait ends without a chord.</summary>
     internal static void Cancel()
     {
         Span<byte> buf = stackalloc byte[RustHost.NuiCaptureCap];
@@ -67,7 +77,7 @@ internal static class NuiWindowKeys
     private static void Send(ReadOnlySpan<byte> answer)
     {
         string[] part = Encoding.UTF8.GetString(answer).Split('\0');
-        if (part.Length == 3) ServerPolicy.Emit("keycapture", part[0], part[1], part[2]);
+        if (part.Length == 4) ServerPolicy.Emit("keycapture", part[0], part[1], part[2], part[3]);
     }
 
     /// <summary>The cue over the element waiting for a key, as a settings row shows it. Runs in the window above the NUI.</summary>
@@ -102,7 +112,7 @@ internal static class NuiWindowKeys
             check.Expect(RustHost.NuiCaptureCount() == before + 2, $"both are held (got {RustHost.NuiCaptureCount() - before})");
             check.Expect(RustHost.NuiCaptureSet("cx-sc*", "x") == "not 1 or 0", "another value is refused");
             check.Expect(!RustHost.NuiCaptureBox(out _, out _, out _, out _), "no element waits without a click");
-            check.Expect(!Captures('q', 0), "a key is left alone while no element waits");
+            check.Expect(!Captures('q', 0) && !CapturesButton(4, 0), "a key and a thumb button are left alone while no element waits");
             RustHost.NuiCaptureSet("cxw!cx-sc", "");
             check.Expect(RustHost.NuiCaptureCount() == before + 1, "an empty value releases a capture");
         }

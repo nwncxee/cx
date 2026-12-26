@@ -13,7 +13,8 @@ namespace CX.Services.Nui;
 /// A throwaway creature in a free-standing GUI viewport, built the way character creation builds its preview: a
 /// <c>CNWCCreature</c> of our own, registered like any object, dressed from a copy of a real creature's appearance
 /// record, its model taken into a <c>CGuiViewport</c> named <see cref="ViewName"/>. The real creature is only read.
-/// There are <see cref="MaxViews"/> <see cref="ModelSlot"/>s, one doll each; a view claims one for as long as it shows.
+/// There are <see cref="MaxViews"/> <see cref="ModelSlot"/>s, one doll each; a view claims one for as long as it shows. Past them are
+/// <see cref="MaxStillDolls"/> more, which the still views take turns on (<c>NuiModelView.Still.cs</c>).
 /// </summary>
 internal static unsafe class NuiModelDoll
 {
@@ -23,6 +24,8 @@ internal static unsafe class NuiModelDoll
     internal const string ViewName = "guiModelView";
     /// <summary>The most dolls alive at once, across NUI windows, cards and the held image. A view past the cap keeps its stand-in.</summary>
     internal const int MaxViews = 8;
+    /// <summary>The dolls the still views are drawn with, and the slots there are in all (<c>cx_alloy::gui::MAX_VIEWS</c>).</summary>
+    internal const int MaxStillDolls = 6, Dolls = MaxViews + MaxStillDolls;
     /// <summary>The engine's invalid object id, the value an id slot holds before <c>AddInternalObject</c> fills it.</summary>
     internal const uint InvalidId = 0x7f000000;   // not-an-offset: INVALID_OBJECT_ID
     /// <summary>Character creation first-build flags for <c>SetAppearance</c>: body (with its parts), head, tail, wing and cloak; 0x40 would build the base body only.</summary>
@@ -58,6 +61,13 @@ internal static unsafe class NuiModelDoll
         public int TargetW, TargetH;
         public readonly float[] Bg = new float[4];
         public bool Rendered, Claimed;
+        /// <summary>One of the slots only still views use.</summary>
+        public bool ForStill => Index >= MaxViews;
+        /// <summary>How many draws the last captured layer had, whether nothing of it was still on its way, and how many layers in a row
+        /// were drawn so, each with as many draws as the one before.</summary>
+        public int LayerDraws;
+        public bool LayerWhole;
+        public volatile int WholeLayers;
         public ModelLight Light = NuiModelLook.EngineLight;
         public readonly NuiModelGear.GearState Gear = new();
         /// <summary>The body parts and colours the server put over the target's.</summary>
@@ -70,7 +80,7 @@ internal static unsafe class NuiModelDoll
     {
         public ExtenderLog? Log;
         public IntPtr AppMgr;
-        public readonly ModelSlot[] Slots = new ModelSlot[MaxViews];
+        public readonly ModelSlot[] Slots = new ModelSlot[Dolls];
         public DollOwnerState() { for (int i = 0; i < Slots.Length; i++) Slots[i] = new ModelSlot(i); }
     }
 
@@ -79,8 +89,16 @@ internal static unsafe class NuiModelDoll
     /// <summary>A free slot, now claimed, or null at the cap.</summary>
     internal static ModelSlot? Claim()
     {
-        foreach (ModelSlot s in _o.Slots) if (!s.Claimed) { s.Claimed = true; return s; }
+        foreach (ModelSlot s in _o.Slots) if (!s.Claimed && !s.ForStill) { s.Claimed = true; return s; }
         return null;
+    }
+
+    /// <summary>The <paramref name="n"/>th of the still views' slots, now claimed.</summary>
+    internal static ModelSlot ClaimStill(int n)
+    {
+        ModelSlot s = _o.Slots[MaxViews + n];
+        s.Claimed = true;
+        return s;
     }
 
     /// <summary>The slot goes back: its doll is taken down and its texture, background and light forgotten.</summary>
@@ -94,6 +112,13 @@ internal static unsafe class NuiModelDoll
         s.Claimed = false;
         foreach (ModelSlot o in _o.Slots) if (o.Claimed) return;
         NuiModelGuard.Forget();
+    }
+
+    /// <summary>The slot's doll has drawn nothing yet.</summary>
+    private static void Forget(ModelSlot s)
+    {
+        s.Rendered = s.LayerWhole = false;
+        s.LayerDraws = s.WholeLayers = 0;
     }
 
     internal static ReadOnlySpan<ModelSlot> Slots => _o.Slots;
@@ -115,13 +140,28 @@ internal static unsafe class NuiModelDoll
     }
 
     internal static void SetTarget(ModelSlot s, uint tex, int w, int h) { s.TargetTex = tex; s.TargetW = w; s.TargetH = h; }
-    /// <summary>The slot's layer was drawn into its target: the doll's first frame has landed.</summary>
-    internal static void MarkRendered(ModelSlot s) => s.Rendered = true;
+    /// <summary>The slot's layer was captured with <paramref name="draws"/> draws: the doll's first frame has landed. <paramref name="whole"/>:
+    /// no part of it waited for a texture, its geometry or its pose.</summary>
+    internal static void MarkRendered(ModelSlot s, int draws, bool whole)
+    {
+        s.Rendered = true;
+        s.LayerWhole = whole && draws == s.LayerDraws;
+        s.LayerDraws = draws;
+    }
+
+    /// <summary>The captured layer of slot <paramref name="index"/> was recorded for the device, <paramref name="late"/> when something it
+    /// draws with was not made yet.</summary>
+    internal static void LayerDrawn(int index, bool late)
+    {
+        ModelSlot s = _o.Slots[index];
+        s.WholeLayers = s.LayerWhole && !late ? s.WholeLayers + 1 : 0;
+        s.LayerWhole = false;
+    }
     internal static void SetLight(ModelSlot s, ModelLight l) => s.Light = l;
     internal static void SetBackground(ModelSlot s, float r, float g, float b, float a) { s.Bg[0] = r; s.Bg[1] = g; s.Bg[2] = b; s.Bg[3] = a; }
     internal static void Background(ModelSlot s, float* c) { for (int i = 0; i < 4; i++) c[i] = s.Bg[i]; }
 
-    /// <summary>Oracle: the documented cap (8 views) and hand-written scene pointers. Claim, find and free act on the slots only.</summary>
+    /// <summary>Oracle: the documented cap (8 views, which the still views' dolls do not count against) and hand-written scene pointers. Claim, find and free act on the slots only.</summary>
     internal static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);
@@ -136,6 +176,26 @@ internal static unsafe class NuiModelDoll
         check.Expect(OfTexture(77) == taken[5] && OfTexture(78) == null && OfTexture(0) == null, "a texture belongs to the slot that draws into it");
         Free(taken[5]);
         check.Expect(OfTexture(77) == null && Claim() == taken[5], "a slot given back is found by no texture and is the next one claimed");
+        ModelSlot still = ClaimStill(0), last = ClaimStill(MaxStillDolls - 1);
+        check.Expect(still.ForStill && !taken.Contains(still) && last.Index == Dolls - 1 && !taken[7].ForStill, "a still view's doll has a slot beside the eight");
+        still.TargetTex = 79;
+        check.Expect(OfTexture(79) == still, "and is found by its texture as the others are");
+        MarkRendered(still, 5, true);
+        LayerDrawn(still.Index, false);
+        check.Expect(still.WholeLayers == 0, "the first layer has none before it to be like");
+        MarkRendered(still, 5, true);
+        LayerDrawn(still.Index, false);
+        MarkRendered(still, 5, true);
+        LayerDrawn(still.Index, false);
+        check.Expect(still.WholeLayers == 2, "layers alike with nothing on its way are counted");
+        MarkRendered(still, 5, true);
+        LayerDrawn(still.Index, true);
+        check.Expect(still.WholeLayers == 0, "a pipeline that is not made yet starts the count over");
+        foreach (bool whole in (ReadOnlySpan<bool>)[true, false]) { MarkRendered(still, 5, whole); LayerDrawn(still.Index, false); }
+        check.Expect(still.WholeLayers == 0, "and so does a texture still loading");
+        Forget(still);
+        Free(still);
+        Free(last);
         foreach (ModelSlot s in taken) { s.Doll = new DollState(); Free(s); }
         check.Expect(Claim() == taken[0], "after every view is gone the first slot is free again");
         Free(taken[0]);
@@ -297,7 +357,9 @@ internal static unsafe class NuiModelDoll
         EngineFn.GuiViewportSetViewport(vp, x, y, w, h);
         EngineFn.GuiViewportEnable(vp);
         d.Enabled = true;
-        _o.Log?.Always($"NuiModelDoll: slot {slot.Index} built -- {what} model 0x{d.Model:x} viewport 0x{vp:x} scene 0x{d.Scene:x} camera 0x{d.Camera:x}");
+        string line = $"NuiModelDoll: slot {slot.Index} built -- {what} model 0x{d.Model:x} viewport 0x{vp:x} scene 0x{d.Scene:x} camera 0x{d.Camera:x}";
+        if (slot.ForStill) _o.Log?.Info(line);
+        else _o.Log?.Always(line);
         return true;
     }
 
@@ -335,7 +397,7 @@ internal static unsafe class NuiModelDoll
         NuiModelGear.Release(slot.Gear, d.Creature, taken);
         if (!taken) NuiModelVfx.Clear(d.Creature);
         slot.Doll = new DollState();
-        slot.Rendered = false;
+        Forget(slot);
         IntPtr app = App();
         if (d.Viewport != IntPtr.Zero && d.Enabled) EngineFn.GuiViewportDisable(d.Viewport);
         if (d.Raw != IntPtr.Zero) FreeRaw(d.Raw);

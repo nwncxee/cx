@@ -186,7 +186,7 @@ public static class ServerPolicy
     }
 
     /// <summary>Apply one policy message: lines of <c>key=value</c>. An empty value releases the key, <c>prefix.*=</c>
-    /// releases every key under the prefix, <c>*=</c> releases everything. Returns the lines applied.</summary>
+    /// releases every key under the prefix, <c>family.window!*=</c> every key of that window, <c>*=</c> everything. Returns the lines applied.</summary>
     public static int Apply(string payload)
     {
         if (Encoding.UTF8.GetByteCount(payload) > MaxPayloadBytes)
@@ -225,9 +225,10 @@ public static class ServerPolicy
     {
         if (Encoding.UTF8.GetByteCount(value) > MaxValueBytes)
             return Refuse(RefusalKind.Property, key, $"{value.Length} chars", $"value exceeds {MaxValueBytes} byte ceiling");
-        if (key == "*" || key.EndsWith(".*", StringComparison.Ordinal))
+        // With a value, a "window!*" key declares something for every element of that window.
+        if (key == "*" || key.EndsWith(".*", StringComparison.Ordinal) || (value.Length == 0 && key.EndsWith("!*", StringComparison.Ordinal)))
         {
-            ReleasePrefix(key == "*" ? "" : key[..^1]);
+            ReleasePrefix(key[..^1]);
             return true;
         }
         (string Prefix, Func<string, string, bool> Set, Action<string> Release, Func<string> Report)[] handlers;
@@ -524,6 +525,22 @@ public static class ServerPolicy
             Unhandle("cx-sc-h.");
             RemoveOnClear(onClearCb);
         }
+
+        var windowKeys = new HashSet<string>();
+        releasedPrefix = null;
+        Handle("cx-sc-w.", (k, v) => v.Length == 0 ? windowKeys.Remove(k) : windowKeys.Add(k), p =>
+        {
+            releasedPrefix = p;
+            windowKeys.RemoveWhere(k => ("cx-sc-w." + k).StartsWith(p, StringComparison.OrdinalIgnoreCase));
+        }, () => "");
+        try
+        {
+            Apply("cx-sc-w.inv!*=1\ncx-sc-w.inv!a=1\ncx-sc-w.inv2!a=1\ncx-sc-w.a=1");
+            check.Expect(windowKeys.Count == 4 && releasedPrefix == null, "a window's '!*' key with a value reaches its handler and releases nothing");
+            check.Expect(Apply("cx-sc-w.INV!*=") == 1 && releasedPrefix == "cx-sc-w.INV!" && windowKeys.SetEquals(["inv2!a", "a"]),
+                "an empty '!*' key releases every key of that window and of no other");
+        }
+        finally { Unhandle("cx-sc-w."); }
 
         lock (_lock) { RustHost.PolicyResetPropsAndEpoch(); }
         int n = Apply("inv.gold.visible=0\ninv.title=Pack\nbad line\nother.x=2.5\n");

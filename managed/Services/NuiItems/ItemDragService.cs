@@ -9,7 +9,8 @@ namespace CX.Services.NuiItems;
 /// Dragging an item between the elements of a server's NUI windows. The rules live in <see cref="ItemDragModel"/>; this
 /// reads the element under the pointer from the NUI hit test, carries the image through the held-image primitive, and
 /// hands a finished drop to the server as <c>drop;&lt;pressed id&gt;;&lt;id under the pointer&gt;;&lt;pressed window id&gt;;&lt;window id
-/// under the pointer&gt;</c>.
+/// under the pointer&gt;</c>. Released over no element the second id is empty; an Escape sends that and
+/// <see cref="ItemDragModel.Escaped"/> as the last.
 /// </summary>
 internal static class ItemDragService
 {
@@ -56,6 +57,7 @@ internal static class ItemDragService
         string id = ElementUnderPointer(out string window, out string drawn);
         if (id.Length == 0 || !ItemDragPolicy.Draggable(id, window)) return;
         Model.Press(id, x, y, window);
+        NuiHitTest.FollowPointer(true);
         _s.Image = CarryImage(id, drawn, window);
     }
 
@@ -70,12 +72,19 @@ internal static class ItemDragService
     /// <summary>The left button came up. A drag that travelled is a drop; a press that stayed put is the click the engine took.</summary>
     internal static void OnRelease()
     {
+        if (!Model.Armed) return;
         string over = ElementUnderPointer(out string window, out _);
+        if (over.Length == 0) window = NuiHitTest.PointedWindow() ?? Model.PressedWindow;
+        NuiHitTest.FollowPointer(false);
         Act(Model.Release(over, window));
     }
 
-    /// <summary>Escape, or anything else that abandons the gesture.</summary>
-    internal static void OnCancel() => Act(Model.Cancel());
+    /// <summary>Escape: the gesture ends and nothing is dropped.</summary>
+    internal static void OnCancel()
+    {
+        NuiHitTest.FollowPointer(false);
+        Act(Model.Cancel());
+    }
 
     /// <summary>The image a drag from <paramref name="pressedId"/> carries: its <c>held.pick.</c> image when the server declared
     /// one, else <paramref name="drawn"/>, the image the element drew when it was pressed.</summary>
@@ -84,7 +93,7 @@ internal static class ItemDragService
     /// <summary>True while an item is being carried, so a caller can leave the gesture alone.</summary>
     internal static bool Dragging => Model.Dragging;
 
-    /// <summary>What a finished gesture does. A cancel is a drop on nothing: the press reached the server as a click, which
+    /// <summary>What a finished gesture does. A cancel is a drop on no element: the press reached the server as a click, which
     /// may have picked the item, and the server puts that pick down.</summary>
     internal static void Act(DragOutcome outcome)
     {
@@ -97,7 +106,7 @@ internal static class ItemDragService
                 break;
             case DragOutcomeKind.Cancel:
                 _log?.Info($"[drag] cancelled on {outcome.Pressed}");
-                ServerPolicy.Emit(DropAction, outcome.Pressed, "", outcome.PressedWindow, "");
+                ServerPolicy.Emit(DropAction, outcome.Pressed, "", outcome.PressedWindow, outcome.OverWindow);
                 HeldImageService.CancelPick();
                 HeldImageService.PutDown();
                 break;

@@ -1,6 +1,7 @@
 pub mod card_fetch;
 pub mod color_text;
 pub mod cx_windows;
+pub mod edit_wrap;
 pub mod element_key;
 pub mod filter;
 pub mod flipbook;
@@ -13,6 +14,7 @@ pub mod model_parts;
 pub mod overlay;
 pub mod scrollbars;
 pub mod solver;
+pub mod stills;
 pub mod tails;
 pub mod timers;
 pub mod window_keys;

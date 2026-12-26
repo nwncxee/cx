@@ -4,7 +4,7 @@
 use alloc::boxed::Box;
 
 use cx_core::nui::element_key::ElementKeys;
-use cx_host::services::nui::{hit_test, overlay};
+use cx_host::services::nui::{hit_test, overlay, text_wrap};
 
 use crate::host::services::slice_or_empty;
 
@@ -160,6 +160,12 @@ pub unsafe extern "C" fn cxrs_nui_overlay_press(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_nui_overlay_faded(element: isize) -> u8 {
     u8::from(overlay::is_faded(element))
+}
+
+/// Can `wrap.<id>` be kept (`text_wrap::armed`)?
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_nui_text_wrap_armed() -> u8 {
+    u8::from(text_wrap::armed())
 }
 
 /// The text a timer shows now (`overlay::timer_text`), written to `dst`: its length, or -1 when there is no such timer.

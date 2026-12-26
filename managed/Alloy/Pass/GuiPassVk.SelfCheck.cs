@@ -105,6 +105,7 @@ internal static unsafe partial class GuiPassVk
         Block(check, log, "model OIT resolve", Text("cx_fullscreen_v.glsl", log), Text("cx_mvoit_f.glsl", log),
               new Dictionary<string, uint>(StringComparer.Ordinal), [], requireBlock: false);
         CheckViewIsolation(check);
+        CheckPictures(check);
         check.Expect(Issue.SitsOitOut(true, 0, 1) && !Issue.SitsOitOut(false, 0, 1),
             "alpha-changing shader pairs bypass weighted accumulation for ordinary source-alpha blending");
         check.Expect(RustHost.GuiAbiMismatch() is null, $"the GUI pass's C ABI mirrors match Rust ({RustHost.GuiAbiMismatch()})");

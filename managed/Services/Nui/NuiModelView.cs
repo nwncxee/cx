@@ -13,6 +13,7 @@ namespace CX.Services.Nui;
 /// frame by Alloy into the image's texture, so NUI draws it like any other -- and not at all in a session Alloy stood down.
 /// What the view shows is the server's, by policy keys under <c>model.&lt;key&gt;.</c> (<c>docs/ui-policy-contract.md</c>). Up to
 /// <see cref="NuiModelDoll.MaxViews"/> live at once, a doll each. A card or the held image shows one through <see cref="Show"/>.
+/// A key with <c>still=1</c> is a picture drawn once instead (<c>NuiModelView.Still.cs</c>).
 /// </summary>
 internal static unsafe partial class NuiModelView
 {
@@ -117,6 +118,14 @@ internal static unsafe partial class NuiModelView
         public uint[]? PendingPixels;
         public int PendingW, PendingH;
         public string PendingStandin = "";
+        /// <summary>The still views, the dolls they are drawn with, and what the pictures there are now belong to.</summary>
+        public readonly List<StillData> Stills = new();
+        public readonly StillDoll[] StillDolls = new StillDoll[NuiModelDoll.MaxStillDolls];
+        public bool StillsUsed, StillCapSaid;
+        public int PictureGeneration = -1, PictureSession = -1;
+        public uint Painted;
+
+        public ViewState() { for (int i = 0; i < StillDolls.Length; i++) StillDolls[i] = new StillDoll(); }
     }
 
     private static readonly ViewState _s = new();
@@ -136,7 +145,7 @@ internal static unsafe partial class NuiModelView
         NuiModelBounds.Init(log);
         NuiModelVfx.Init(log, hooks);
         if (!_s.Ready) { log.Always("NuiModelView: the engine pieces did not resolve -- no model views"); return; }
-        Capabilities.Register("modelview", 10, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.ModelView.V);
+        Capabilities.Register("modelview", 11, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.ModelView.V);
         NuiKnobs.Enabled.Changed += Capabilities.Refresh;
         NuiKnobs.ModelView.Changed += Capabilities.Refresh;
         FrameRegistry.Global.Register(FramePhase.PrePresent, 1, Frame, "NuiModelView.frame", log);
@@ -278,7 +287,9 @@ internal static unsafe partial class NuiModelView
     private static void DropExpired(string key)
     {
         for (int i = _s.Views.Count - 1; i >= 0; i--)
-            if (_s.Views[i] is { Owned: false } v && v.Key == key && !Alive(v)) Release(_s, v);
+            if (_s.Views[i] is { Owned: false } v && v.Key == key && !Alive(v.Ctrl)) Release(_s, v);
+        for (int i = _s.Stills.Count - 1; i >= 0; i--)
+            if (_s.Stills[i] is { Owned: false } st && st.Key == key && !Alive(st.Ctrl)) CloseStill(_s, st);
     }
 
     /// <summary>nk_loadimg returned <paramref name="ret"/>, a <c>shared_ptr&lt;NkImage&gt;</c> (pointer, control block).</summary>
@@ -292,10 +303,28 @@ internal static unsafe partial class NuiModelView
             ViewData old = _s.Views[i];
             if (old.Owned || old.Key != _s.PendingKey) continue;
             if (old.Nk == nk) { old.Ctrl = ctrl; return; }
-            if (!Alive(old)) Release(_s, old);
+            if (!Alive(old.Ctrl)) Release(_s, old);
         }
-        NuiModelDoll.ModelSlot? slot = NuiModelDoll.Claim();
-        if (slot == null) { SayCap(_s, _s.PendingKey); return; }
+        for (int i = _s.Stills.Count - 1; i >= 0; i--)
+        {
+            StillData old = _s.Stills[i];
+            if (old.Owned || old.Key != _s.PendingKey) continue;
+            if (old.Nk == nk && old.Still) { old.Ctrl = ctrl; return; }
+            if (old.Nk == nk || !Alive(old.Ctrl)) CloseStill(_s, old);
+        }
+        bool still = IsStill(_s.PendingKey);
+        NuiModelDoll.ModelSlot? slot = still ? null : NuiModelDoll.Claim();
+        if (slot == null)
+        {
+            // past the cap it keeps its stand-in, but its still line may only be on its way
+            if (!still) SayCap(_s, _s.PendingKey);
+            AddStill(_s, new StillData
+            {
+                Key = _s.PendingKey, Nk = nk, Ctrl = ctrl, Serial = ++_s.Serials, Still = still, W = _s.PendingW, H = _s.PendingH,
+                StandinName = _s.PendingStandin, StandinRect = Policy(_s.PendingKey, "standinrect", ""),
+            });
+            return;
+        }
         _s.Views.Add(new ViewData
         {
             Key = _s.PendingKey, Slot = slot, Nk = nk, Ctrl = ctrl, Serial = ++_s.Serials,
@@ -327,12 +356,33 @@ internal static unsafe partial class NuiModelView
         foreach (ViewData c in s.Views) if (c.Owned && c.Key == key) { v = c; break; }
         if (v == null)
         {
-            NuiModelDoll.ModelSlot? slot = NuiModelDoll.Claim();
-            if (slot == null) { SayCap(s, key); return 0; }
-            TrySize(key, out int sw, out int sh);
-            v = new ViewData { Key = key, Slot = slot, Owned = true, W = sw, H = sh };
-            s.Views.Add(v);
+            StillData? st = null;
+            foreach (StillData c in s.Stills) if (c.Owned && c.Key == key) { st = c; break; }
+            if (st == null)
+            {
+                bool still = IsStill(key);
+                NuiModelDoll.ModelSlot? slot = still ? null : NuiModelDoll.Claim();
+                TrySize(key, out int sw, out int sh);
+                if (slot != null)
+                {
+                    v = new ViewData { Key = key, Slot = slot, Owned = true, W = sw, H = sh };
+                    s.Views.Add(v);
+                }
+                else
+                {
+                    if (!still) SayCap(s, key);
+                    st = new StillData { Key = key, Owned = true, Still = still, WantsLive = !still, W = sw, H = sh };
+                    AddStill(s, st);
+                }
+            }
+            if (st != null)
+            {
+                st.Seen = Environment.TickCount64;
+                w = st.W; h = st.H;
+                return st.Said == 0 || st.Said == StillData.Unsaid ? 0 : st.Tex;
+            }
         }
+        if (v == null) return 0;
         v.Seen = Environment.TickCount64;
         w = v.W; h = v.H;
         return v.Built && v.Slot.Rendered ? v.OwnTex : 0;
@@ -340,7 +390,7 @@ internal static unsafe partial class NuiModelView
 
     /// <summary>The image is alive while its shared_ptr control block counts an owner. The block outlives the image,
     /// because nk_loadimg's name map keeps a weak reference to it, until that name is loaded again (<see cref="DropExpired"/>).</summary>
-    private static bool Alive(ViewData v) => v.Ctrl != IntPtr.Zero && new SharedPtrBlock(v.Ctrl).UseCount > 0;
+    private static bool Alive(IntPtr ctrl) => ctrl != IntPtr.Zero && new SharedPtrBlock(ctrl).UseCount > 0;
 
     private static void Frame()
     {
@@ -348,6 +398,7 @@ internal static unsafe partial class NuiModelView
         long span = 0;
         CX.Services.Perf.FrameProbe.Lap(ref span, true);
         for (int i = s.Views.Count - 1; i >= 0; i--) Serve(s, s.Views[i]);
+        if (s.StillsUsed) ServeStills(s, Environment.TickCount64);
         foreach (NuiModelDoll.ModelSlot slot in NuiModelDoll.Slots) NuiModelDoll.KeepShown(slot);
         CX.Services.Perf.FrameProbe.Lap(ref span, false);
     }
@@ -384,16 +435,21 @@ internal static unsafe partial class NuiModelView
         }
         else
         {
-            if (v.Stale || !Alive(v)) { Release(s, v); return; }
+            if (v.Stale || !Alive(v.Ctrl)) { Release(s, v); return; }
             tex = new NkImage(v.Nk).GlTexture;
             if (tex == 0) return;
-            foreach (ViewData o in s.Views) if (o != v && !o.Owned && o.Serial < v.Serial && o.Target == tex) o.Stale = true;
+            Supersede(s, v.Serial, tex);
         }
         NuiModelDoll.ModelSlot slot = v.Slot;
         if (v.Built && !NuiModelDoll.Alive(slot)) { Teardown(s, v, tex); return; }
         int epoch = ServerPolicy.Epoch;
-        if (epoch != v.Epoch) { v.Epoch = epoch; Read(s, v); }
-        IntPtr who = Resolve(v);
+        if (epoch != v.Epoch)
+        {
+            if (IsStill(v.Key)) { ToStill(s, v); return; }
+            v.Epoch = epoch;
+            Read(s, v);
+        }
+        IntPtr who = Resolve(v.Tgt);
         bool idle = v.Pose == PoseMode.Idle;
         if (v.Built && (v.BuiltTgt != v.Tgt || v.BuiltIdle != idle)) Teardown(s, v, tex);
         if (v.Tgt.Kind == TargetKind.None || (v.Tgt.FollowsCreature && who == IntPtr.Zero))
@@ -406,28 +462,12 @@ internal static unsafe partial class NuiModelView
         if (!v.Built)
         {
             if (v.BuildFailed) return;
-            if (!BuildDoll(v, who, idle))
+            if (!Raise(v, who, idle, tex))
             {
                 v.BuildFailed = true;
                 s.Log?.Always($"NuiModelView: '{v.Key}' -- no doll could be built for the target; not tried again until the policy changes");
                 return;
             }
-            v.Built = true;
-            v.BuiltTgt = v.Tgt;
-            v.BuiltIdle = idle;
-            v.HasBox = false;
-            RePose(v);
-            NuiModelGear.TakeDirty(slot.Gear);
-            v.Restyled = false;
-            if (v.Tgt.FollowsCreature) v.Info = NuiModelDoll.InfoOf(who).ToArray();
-            v.Values = Array.Empty<byte>();
-            if (slot.Doll.Creature != IntPtr.Zero)
-            {
-                NuiModelGear.Sync(slot.Gear, slot.Doll.Creature, who);
-                WearVfx(v, who);
-            }
-            NuiModelDoll.SetTarget(slot, tex, v.W, v.H);
-            ApplyCamera(v);
             s.Log?.Always($"NuiModelView: '{v.Key}' -- doll {slot.Index} drawing into texture {tex} ({v.W}x{v.H}), scene 0x{slot.Doll.Scene:x}");
         }
         else if (v.Target != tex) NuiModelDoll.SetTarget(slot, tex, v.W, v.H);
@@ -462,6 +502,42 @@ internal static unsafe partial class NuiModelView
         v.Target = tex;
         if (!v.Owned) NuiImageSpot.Watch(slot, v.Drag > 0f || v.ZoomMax > 0f ? tex : 0);
         if (slot.Rendered) v.WasRendered = true;
+    }
+
+    /// <summary>A later image than those numbered below <paramref name="serial"/> has GL name <paramref name="tex"/>: the older ones that had it are done.</summary>
+    private static void Supersede(ViewState s, int serial, uint tex)
+    {
+        foreach (ViewData o in s.Views) if (!o.Owned && o.Serial < serial && o.Target == tex) o.Stale = true;
+        foreach (StillData o in s.Stills)
+        {
+            if (o.Owned || o.Stale || o.Serial >= serial || o.Tex != tex) continue;
+            o.Stale = true;
+            Untell(s, o);
+        }
+    }
+
+    /// <summary>Build the view's doll, dress and arm it, and have it drawn into <paramref name="tex"/>. False = no doll could be built.</summary>
+    private static bool Raise(ViewData v, IntPtr who, bool idle, uint tex)
+    {
+        NuiModelDoll.ModelSlot slot = v.Slot;
+        if (!BuildDoll(v, who, idle)) return false;
+        v.Built = true;
+        v.BuiltTgt = v.Tgt;
+        v.BuiltIdle = idle;
+        v.HasBox = false;
+        RePose(v);
+        NuiModelGear.TakeDirty(slot.Gear);
+        v.Restyled = false;
+        if (v.Tgt.FollowsCreature) v.Info = NuiModelDoll.InfoOf(who).ToArray();
+        v.Values = Array.Empty<byte>();
+        if (slot.Doll.Creature != IntPtr.Zero)
+        {
+            NuiModelGear.Sync(slot.Gear, slot.Doll.Creature, who);
+            WearVfx(v, who);
+        }
+        NuiModelDoll.SetTarget(slot, tex, v.W, v.H);
+        ApplyCamera(v);
+        return true;
     }
 
     /// <summary>Put the view's effects on its doll: the listed rows, or with <c>vfx=all</c> what the target shows now.</summary>
@@ -556,10 +632,10 @@ internal static unsafe partial class NuiModelView
 
     /// <summary>The creature the server named, or zero while it names none or the client does not know it yet. The name was parsed
     /// when the policy last moved, so a frame composes no key.</summary>
-    private static IntPtr Resolve(ViewData v) => v.Tgt.Kind switch
+    private static IntPtr Resolve(Target t) => t.Kind switch
     {
         TargetKind.Player => NuiModelDoll.Player(),
-        TargetKind.Creature => NuiModelDoll.Creature(v.Tgt.Id | ImageNames.ServerIdBit),
+        TargetKind.Creature => NuiModelDoll.Creature(t.Id | ImageNames.ServerIdBit),
         _ => IntPtr.Zero,
     };
 
@@ -756,7 +832,7 @@ internal static unsafe partial class NuiModelView
             v.VfxAll = NuiModelVfx.IsAll(vfx);
             v.VfxRows = v.VfxAll ? Array.Empty<NuiModelVfx.VfxRow>() : NuiModelVfx.Parse(vfx);
             v.WornMuted = v.MuteVfx;
-            if (v.Built) WearVfx(v, Resolve(v));
+            if (v.Built) WearVfx(v, Resolve(v.Tgt));
         }
         RefuseVfx(v);
         ReadBody(v);
@@ -924,6 +1000,7 @@ internal static unsafe partial class NuiModelView
         RePose(pose);
         check.Expect(PoseDue(pose), "a rebuilt doll plays it again");
         ServerPolicy.Clear();
+        StillCheck(check);
         check.Expect(Lapsed(10000, 8000) && !Lapsed(10000, 9000) && !Lapsed(10000, 10000), "a card's view lapses after a second and a half unasked, not before");
     }
 }

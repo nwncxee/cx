@@ -90,7 +90,7 @@ internal static unsafe partial class GuiPassVk
     private static uint BindlessSlot(VkBackend vk, GuiVkState s, int tex, ExtenderLog log)
     {
         if (tex == 0) return s.StandInIdx;
-        if (NuiModelDoll.OfTexture((uint)tex) != null || !TextAtlas.VkImage(tex).IsNull) return 0;
+        if (NuiModelDoll.OfTexture((uint)tex) != null || !StillImage((uint)tex).IsNull || !TextAtlas.VkImage(tex).IsNull) return 0;
         uint idx = VkTextures.Index(tex);
         if (idx != 0) return idx;
         if (MirrorEngine(vk, tex, log)) idx = VkTextures.Index(tex);
@@ -338,6 +338,7 @@ internal static unsafe partial class GuiPassVk
         {
             ref RustAlloyGuiLayer l = ref s.Layers[li];
             if (l.View < 0) continue;
+            if (l.Count > 0) NuiModelDoll.LayerDrawn(l.View, (o.Late >> l.View & 1) != 0);
             for (int di = l.First; di < l.First + l.Count; di++)
             {
                 ref RustAlloyGuiDraw rd = ref s.Draws[di];
@@ -390,11 +391,15 @@ internal static unsafe partial class GuiPassVk
         GuiVkState s = _s;
         int k = NuiModelDoll.OfTexture(tex)?.Index ?? 0;
         View v = s.Views[(uint)k < (uint)s.Views.Length ? k : 0];
-        if (v.Tex == tex && v.W == w && v.H == h && !v.Colour.IsNull) return v;
+        if (v.Tex == tex && v.W == w && v.H == h)
+        {
+            // a still took the colour image away as its picture: the rest serves the next one
+            if (v.Colour.IsNull && !v.Depth.IsNull) v.Colour = ViewColour(vk, w, h, $"vk gui model view {k}");
+            if (!v.Colour.IsNull) return v;
+        }
         vk.Destroy(v.Colour); vk.Destroy(v.Depth); vk.Destroy(v.Black); vk.Destroy(v.White);
         v.Tex = tex; v.W = w; v.H = h;
-        v.Colour = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, ViewFormat, w, h, 1, 1, 1, 1,
-                                                ImageUse.ColorTarget | ImageUse.Sampled | ImageUse.CopyDst, $"vk gui model view {k}"));
+        v.Colour = ViewColour(vk, w, h, $"vk gui model view {k}");
         v.Depth = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, DepthFormat, w, h, 1, 1, 1, 1, ImageUse.DepthTarget | ImageUse.Sampled, $"vk gui model view {k} depth"));
         v.Black = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, ViewFormat, w, h, 1, 1, 1, 1,
                                                ImageUse.ColorTarget | ImageUse.Sampled, $"vk gui model view {k} over black"));
@@ -405,6 +410,9 @@ internal static unsafe partial class GuiPassVk
         else log.Info($"GuiPassVk: model view target {w}x{h} on texture {tex}: a Vulkan image of its own");
         return v;
     }
+
+    private static ImageId ViewColour(VkBackend vk, int w, int h, string label)
+        => vk.CreateImage(new ImageDesc(ImageKind.Tex2D, ViewFormat, w, h, 1, 1, 1, 1, ImageUse.ColorTarget | ImageUse.Sampled | ImageUse.CopyDst, label));
 
     /// <summary>Stand-in pixels (<paramref name="w"/> x <paramref name="h"/> RGBA) into model view texture
     /// <paramref name="tex"/>'s colour image, which a panel samples until the doll draws over it. Device thread.</summary>
@@ -417,13 +425,13 @@ internal static unsafe partial class GuiPassVk
             log.Always($"GuiPassVk: the stand-in for model view texture {tex} was REFUSED (logged above) -- it shows blank");
     }
 
-    /// <summary>The Vulkan image standing in for model view texture <paramref name="tex"/>, null id for any other
-    /// name.</summary>
+    /// <summary>The Vulkan image standing in for model view texture <paramref name="tex"/>, a still's picture included; null id
+    /// for any other name.</summary>
     private static ImageId ViewImage(int tex)
     {
         // GL names can be recycled across slots. Only the current owner may supply a preview.
         var owner = NuiModelDoll.OfTexture((uint)tex);
-        if (owner == null) return default;
+        if (owner == null) return StillImage((uint)tex);
         View v = _s.Views[owner.Index];
         return v.Tex == (uint)tex ? v.Colour : default;
     }

@@ -80,6 +80,7 @@ CX can draw over any NUI element that has an `id`. You send one line; the client
 | `flip.<id>={"frames":["fx_a1","fx_a2"],"ms":80}` | Plays textures over the element. `"flash":{"color":"#FFFFFF80"}` fades a colour out once. | `cx_cap_flipbook >= 1` |
 | `filter.<input id>={"target":"slot_*","text":{"slot_1":"long sword"}}` | Fades the elements whose words do not match what the player types in that text field. | `cx_cap_filter >= 1` |
 | `press.<id>=0`, `nui.<window id>.press=0` | No press wash and no press sound. | `cx_cap_press >= 1` |
+| `wrap.<id>=1` | Long lines in a multi-line text field break without cutting letters, and the caret, clicks, Up, Down, Home and End follow the rows on the screen. The text gains no newline. | `cx_cap_textwrap >= 1` |
 
 `<id>` can also be `<prefix>*`, and `<window id>!<id>` for one window. An empty value releases a key, and on `<prefix>*` every key that starts so. The server still owns the expiry: CX sends nothing when a timer reaches 0. Every field is in `docs/ui-policy-contract.md`, under "Element overlays".
 
@@ -94,7 +95,7 @@ nui.confirm.key.escape=btn_cancel
 
 Your event script gets the same event types as for a left click, without a mouse position. The topmost window that declares the key takes it, and typing in a text field is left alone.
 
-For an options window, `capture.<id>=1` asks for one key after the player clicks that element, and sends `keycapture;<window id>;<element id>;<chord>`. CX reports no other key press. The key names and the limits are in `docs/ui-policy-contract.md`, under "Window keys".
+For an options window, `capture.<id>=1` asks for one key after the player clicks that element, and sends `keycapture;<window id>;<element id>;<chord>;<code>`. With `cx_cap_windowkeys >= 2` that is any key or extra mouse button, with any of Ctrl, Shift and Alt, and `<code>` is the number to arm a [server hotkey](https://github.com/nwncxee/cx/blob/main/docs/hotkeys-server-contract.md) with. Version 1 knows letters, digits, F1 to F12, Enter, Escape, Space and Tab, and sends no code. CX reports no other key press. The key names and the limits are in `docs/ui-policy-contract.md`, under "Window keys".
 
 ## Session lifetime & testing
 

@@ -95,6 +95,9 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_nui_overlay_faded(nint element);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_nui_text_wrap_armed();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_nui_timer_text(byte* key, nuint keyLen, byte* dst, nuint cap);
 
     /// <summary>Sets a key of an overlay family (its prefix left out), or releases it with an empty value; null when it was
@@ -139,6 +142,9 @@ public static unsafe partial class RustHost
     }
 
     internal static bool NuiOverlayFaded(nint element) => cxrs_nui_overlay_faded(element) != 0;
+
+    /// <summary>Did the hook go in that lets a text field wrap by CX's rows?</summary>
+    internal static bool NuiTextWrapArmed() => cxrs_nui_text_wrap_armed() != 0;
 
     /// <summary>The text a timer shows now, in UTF-8; its length, or -1 when there is no such timer.</summary>
     internal static int NuiTimerText(ReadOnlySpan<byte> key, Span<byte> dst)

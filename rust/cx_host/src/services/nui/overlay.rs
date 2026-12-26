@@ -1,7 +1,8 @@
 //! What CX draws over, or changes on, a NUI element found by its JSON id (`cx_core::nui::{timers, flipbook, filter}`):
-//! timers, flipbooks, live filters and the press opt-out. A window's `Render` finds the declared elements among its
-//! ids, each widget's `Render` notes the rectangle it draws in or fades what it drew, and the flush keeps the part no
-//! later window covers for `managed/Services/Nui/NuiOverlay.cs` to draw above the NUI.
+//! timers, flipbooks, live filters, the press opt-out and the text fields that wrap (`super::text_wrap`). A window's
+//! `Render` finds the declared elements among its ids, each widget's `Render` notes the rectangle it draws in or fades
+//! what it drew, and the flush keeps the part no later window covers for `managed/Services/Nui/NuiOverlay.cs` to draw
+//! above the NUI.
 
 use alloc::format;
 use alloc::string::String;
@@ -32,6 +33,7 @@ pub const TIMER: u32 = 0;
 pub const FLIP: u32 = 1;
 pub const FILTER: u32 = 2;
 pub const PRESS: u32 = 3;
+pub const WRAP: u32 = 4;
 
 /// The most keys of one family, and the longest key, in bytes.
 const MAX_KEYS: usize = 256;
@@ -142,6 +144,8 @@ struct Watch {
     input: u32,
     /// The opacity a filter leaves it, 1 when none fades it.
     fade: f32,
+    /// Is it a text field that wraps by CX's rows?
+    wrap: bool,
 }
 
 /// Where an element with a timer or a flipbook was drawn this frame.
@@ -169,6 +173,7 @@ struct OverlayState {
     flips: Family<Flip>,
     filters: Family<Typed>,
     presses: Family<bool>,
+    wraps: Family<bool>,
     window: isize,
     watched: Vec<Watch>,
     items: Vec<Item>,
@@ -177,6 +182,8 @@ struct OverlayState {
     drawn_at: u64,
     /// The filter whose field is being drawn, 0 when none is.
     input: u32,
+    /// The wrapping text field being drawn, and its box when it is known.
+    wrapping: Option<(isize, Option<WidgetBox>)>,
     fading: bool,
     /// The faded elements under the pointer this frame so far, and in the last whole frame.
     faded_now: Vec<isize>,
@@ -190,12 +197,14 @@ impl OverlayState {
             flips: Family::new(MAX_KEYS),
             filters: Family::new(MAX_FILTERS),
             presses: Family::new(MAX_KEYS),
+            wraps: Family::new(MAX_KEYS),
             window: 0,
             watched: Vec::new(),
             items: Vec::new(),
             shown: Vec::new(),
             drawn_at: 0,
             input: 0,
+            wrapping: None,
             fading: false,
             faded_now: Vec::new(),
             faded: Vec::new(),
@@ -215,8 +224,9 @@ impl OverlayState {
             flip: self.flips.named(window, id),
             input: self.filters.named(window, id),
             fade,
+            wrap: self.wraps.at(self.wraps.named(window, id)).copied().unwrap_or(false),
         };
-        if w.timer != 0 || w.flip != 0 || w.input != 0 || fade < 1.0 {
+        if w.timer != 0 || w.flip != 0 || w.input != 0 || w.wrap || fade < 1.0 {
             self.watched.push(w);
         }
         // A field scrolled out of sight is not drawn, and its filter stays on.
@@ -260,6 +270,7 @@ pub fn set(family: u32, key: &[u8], value: &str) -> Result<(), String> {
             TIMER => st.timers.drop_where(gone),
             FLIP => st.flips.drop_where(gone),
             FILTER => st.filters.drop_where(gone),
+            WRAP => st.wraps.drop_where(gone),
             _ => st.presses.drop_where(gone),
         }
         return Ok(());
@@ -276,11 +287,16 @@ pub fn set(family: u32, key: &[u8], value: &str) -> Result<(), String> {
             }
             st.filters.set(key, next)
         }
-        _ => match value.trim() {
-            "0" | "false" => st.presses.set(key, false),
-            "1" | "true" => st.presses.set(key, true),
-            _ => Err(String::from("the value is 0 or 1")),
-        },
+        WRAP => st.wraps.set(key, on_or_off(value)?),
+        _ => st.presses.set(key, on_or_off(value)?),
+    }
+}
+
+fn on_or_off(value: &str) -> Result<bool, String> {
+    match value.trim() {
+        "0" | "false" => Ok(false),
+        "1" | "true" => Ok(true),
+        _ => Err(String::from("the value is 0 or 1")),
     }
 }
 
@@ -292,6 +308,7 @@ pub fn release(family: u32, name: &[u8], prefix: &[u8]) {
         TIMER => st.timers.drop_where(gone),
         FLIP => st.flips.drop_where(gone),
         FILTER => st.filters.drop_where(gone),
+        WRAP => st.wraps.drop_where(gone),
         _ => st.presses.drop_where(gone),
     }
 }
@@ -302,6 +319,7 @@ pub fn count(family: u32) -> usize {
         TIMER => st.timers.count(),
         FLIP => st.flips.count(),
         FILTER => st.filters.count(),
+        WRAP => st.wraps.count(),
         _ => st.presses.count(),
     }
 }
@@ -351,8 +369,13 @@ pub unsafe fn window_begin(window: isize) {
     st.watched.clear();
     st.window = window;
     st.input = 0;
+    st.wrapping = None;
     st.fading = false;
-    if window == 0 || (st.timers.slots.is_empty() && st.flips.slots.is_empty() && st.filters.slots.is_empty()) {
+    let idle = st.timers.slots.is_empty()
+        && st.flips.slots.is_empty()
+        && st.filters.slots.is_empty()
+        && st.wraps.slots.is_empty();
+    if window == 0 || idle {
         return;
     }
     let name = unsafe { WindowId::read(window) };
@@ -395,6 +418,7 @@ pub struct Pass {
     mark: u64,
     fade: f32,
     input: bool,
+    wrap: bool,
 }
 
 /// A widget is about to draw: notes where its overlays go. `None` when no key names it.
@@ -416,7 +440,7 @@ pub unsafe fn enter(element: isize, ctx: isize, b: Option<&WidgetBox>) -> Option
     let overlaid = w.timer != 0 || w.flip != 0;
     let at = match b {
         Some(b) => Some(*b),
-        None if overlaid => unsafe { hit_test::query(element, ctx) },
+        None if overlaid || w.wrap => unsafe { hit_test::query(element, ctx) },
         None => None,
     };
     let fades = w.fade < 1.0 && !nested;
@@ -442,7 +466,18 @@ pub unsafe fn enter(element: isize, ctx: isize, b: Option<&WidgetBox>) -> Option
     if w.input != 0 {
         st.input = w.input;
     }
-    Some(Pass { output, mark, fade: if fades { w.fade } else { 1.0 }, input: w.input != 0 })
+    if w.wrap {
+        st.wrapping = Some((element, at));
+    }
+    Some(Pass { output, mark, fade: if fades { w.fade } else { 1.0 }, input: w.input != 0, wrap: w.wrap })
+}
+
+/// The widget being drawn, when a `wrap.<id>` names it, and its box when it is known.
+pub fn wrapped_field() -> Option<(isize, Option<WidgetBox>)> {
+    if !WATCH.any.load(Ordering::Acquire) {
+        return None;
+    }
+    state().lock().wrapping
 }
 
 /// The pointer is on a widget about to draw, after its [`enter`]: notes it when it draws faded.
@@ -470,6 +505,9 @@ pub unsafe fn leave(pass: &Pass) {
     }
     if pass.input {
         st.input = 0;
+    }
+    if pass.wrap {
+        st.wrapping = None;
     }
 }
 

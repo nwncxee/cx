@@ -421,6 +421,12 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_hotkey_input_emit(int code);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_hotkey_input_wants_code(int code);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_hotkey_code(int press, int sdlMods);
+
     // ---- Managed API wrappers ----
 
     internal static void CameraBridgeConfigure(in RustCameraUiBridgeConfig cfg)
@@ -737,4 +743,8 @@ public static unsafe partial class RustHost
 
     internal static bool HotkeyInputWantsKey(int key) => cxrs_hotkey_input_wants_key(key) != 0;
     internal static bool HotkeyInputEmit(int code) => cxrs_hotkey_input_emit(code) != 0;
+    /// <summary>Whether the very chord of <paramref name="code"/> is armed, its modifiers and no others.</summary>
+    internal static bool HotkeyInputWantsCode(int code) => cxrs_hotkey_input_wants_code(code) != 0;
+    /// <summary>The wire code of a press, an SDL key code or a mouse button as its negative, under an SDL modifier state.</summary>
+    internal static int HotkeyCode(int press, int sdlMods) => cxrs_hotkey_code(press, sdlMods);
 }

@@ -266,6 +266,12 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_nui_hit_take_window_gone();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_nui_hit_follow_pointer(byte on);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_nui_hit_pointed_window(byte* dst, nuint cap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_nui_hit_contains(float x, float y, float w, float h, float px, float py);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -311,6 +317,9 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_nui_spot_pointer_on(int slotIdx);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_nui_spot_rect(int slotIdx, float* at);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_nui_place_init(nint hooks, nint frames, nuint rectsCb);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -341,6 +350,11 @@ public static unsafe partial class RustHost
     internal static void NuiHitWatchTopWindow() => cxrs_nui_hit_watch_top_window();
     internal static void NuiHitStopWatching() => cxrs_nui_hit_stop_watching();
     internal static bool NuiHitTakeWindowGone() => cxrs_nui_hit_take_window_gone() != 0;
+    internal static void NuiHitFollowPointer(bool on) => cxrs_nui_hit_follow_pointer(on ? (byte)1 : (byte)0);
+    internal static int NuiHitPointedWindow(Span<byte> dst)
+    {
+        fixed (byte* p = dst) return cxrs_nui_hit_pointed_window(p, (nuint)dst.Length);
+    }
     internal static bool NuiHitContains(float x, float y, float w, float h, float px, float py) => cxrs_nui_hit_contains(x, y, w, h, px, py) != 0;
     internal static int NuiHitResrefLength(byte* ptr, int len) => cxrs_nui_hit_resref_length(ptr, len);
     internal static bool NuiHitOverCurrent(nint ctx) => cxrs_nui_hit_over_current(ctx) != 0;
@@ -357,6 +371,14 @@ public static unsafe partial class RustHost
     internal static void NuiHitScWatchState(byte* outWatching, byte* outName, int outCap) => cxrs_nui_hit_sc_watch_state(outWatching, outName, outCap);
     internal static void NuiSpotWatch(int slotIdx, uint tex) => cxrs_nui_spot_watch(slotIdx, tex);
     internal static bool NuiSpotPointerOn(int slotIdx) => cxrs_nui_spot_pointer_on(slotIdx) != 0;
+    /// <summary>Where the slot's watched texture was drawn last frame (x, y, width, height); false when it was not.</summary>
+    internal static bool NuiSpotRect(int slotIdx, out System.Numerics.Vector4 at)
+    {
+        System.Numerics.Vector4 r = default;
+        bool drawn = cxrs_nui_spot_rect(slotIdx, (float*)&r) != 0;
+        at = r;
+        return drawn;
+    }
 
     // ---- NuiHydration ----
 

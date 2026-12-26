@@ -8,7 +8,7 @@ A **model view** renders a live, lit, animated 3D model directly inside a NUI im
 ![Eight model views at once: creatures, a bare model and an item](../images/dolls-gallery.webp)
 
 !!! warning "Capability check & fallback"
-    Only send `@model:<key>` images to clients with `cx_cap_modelview >= 7` (or `>= 8` for hex colors, `>= 9` for `vfx=all`, `>= 10` for `parts` and `colors`). Give other clients a regular portrait or static image.
+    Only send `@model:<key>` images to clients with `cx_cap_modelview >= 7` (or `>= 8` for hex colors, `>= 9` for `vfx=all`, `>= 10` for `parts` and `colors`, `>= 11` for `still`). Give other clients a regular portrait or static image.
 
 ## Your first paperdoll
 
@@ -177,6 +177,32 @@ model.me.colors=hair=40
 - A helmet still covers the head, so preview heads on a doll without one.
 - Send `model.me.parts=` or `model.me.colors=` to go back to the target's own.
 
+## Grids of thumbnails (`still`)
+
+On clients with `cx_cap_modelview >= 11`, `still=1` turns a view into a picture. CX builds the doll, draws it once everything has loaded, and frees it, so you can show up to **32** of them beside the 8 live views. Useful for a page of heads, hairstyles, armors or creatures:
+
+```text
+model.head1.still=1
+model.head1.target=player
+model.head1.size=96x128
+model.head1.yaw=270
+model.head1.fitzone=0.75,1
+model.head1.parts=head=1
+model.head2.still=1
+model.head2.target=player
+model.head2.size=96x128
+model.head2.yaw=270
+model.head2.fitzone=0.75,1
+model.head2.parts=head=2
+```
+
+- Tiles fill in one after another, so opening a full page doesn't stall the game.
+- To turn the page, send new `parts` (or `target`, `wear` and so on) to the same keys. Each tile keeps its old picture until the new one is ready.
+- Recent pictures are kept (up to 96, or 48 MB), so paging back is instant.
+- When the target changes clothes or its held items, its stills are drawn again.
+- A named `anim` is caught about half a second in, which suits poses and stances. `drag`, `zoom` and `vfx` do nothing on a still.
+- Send the `still` line before the window, or in the image's `"cx": {"model": ...}` JSON. Older clients ignore it and draw a live view, so give them eight or fewer.
+
 ## Visual effects (`vfx`)
 
 By default, dolls draw without visual effects. You can either list specific `visualeffects.2da` rows or mirror the target's active effects automatically:
@@ -241,6 +267,7 @@ All settings are `model.<key>.<setting>=<value>` (send an empty value to reset t
 | `fitzone` | `lo,hi` vertical slice (`0` feet to `1` top; e.g. `0.75,1` for head & shoulders) | full model |
 | `rot` | `x,y,z` degrees rotating the model itself | none |
 | `clip` | `near,far` clip planes in metres (`near >= 0.001`, `far <= 100000`, `near < far`) | `0.1,2000` |
+| `still` | `1` draws the view once as a picture, for grids (`cx_cap_modelview >= 11`) | `0` (live) |
 | `drag` | Degrees turned per pixel of left drag (`0`–`10`; `0` off) | `0` |
 | `dragrange` | `min,max` turn limits relative to `yaw` (`-360` to `360`) | unlimited |
 | `zoom` | `min,max` scroll-wheel camera distance in metres (`0.01`–`1000`) | off |
@@ -260,7 +287,7 @@ All settings are `model.<key>.<setting>=<value>` (send an empty value to reset t
 
 ## Limits
 
-- **8 live views** total across all windows, cards, and held images (a 9th stays on its `standin`).
+- **8 live views** total across all windows, cards, and held images (a 9th stays on its `standin`), and **32 still views** beside them.
 - Keep `size` modest — each view allocates its own render target and creature instance.
 - Unknown models or `appearance.2da` rows fall back to `standin`; unknown VFX rows are skipped.
 - Cloaks appear only when the player's game cloak setting is enabled.

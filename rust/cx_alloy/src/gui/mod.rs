@@ -61,8 +61,9 @@ pub const PROG_DYNAMIC: u32 = 16;
 /// No program: a draw through Alloy's GUI program, or a variant not built.
 pub const NO_PROG: u32 = u32::MAX;
 
-/// The model views a flush draws into (C# `NuiModelDoll.MaxViews`).
-pub const MAX_VIEWS: usize = 8;
+/// The model views a flush draws into: the live ones and the dolls the stills are drawn with (C# `NuiModelDoll.Dolls`).
+/// At most 16, a bit each in [`GuiOut::late`].
+pub const MAX_VIEWS: usize = 14;
 /// The material units past the diffuse a content stage names (`texUnit1`..`texUnit10`), a [`GuiBind`] each.
 pub const MAPS: usize = 10;
 /// A layer's [`GuiLayer::view`]: the screen, or a view that is not drawn into (released, or refused its target).
@@ -401,7 +402,10 @@ pub struct GuiTheme {
 pub struct GuiOut {
     /// `RECORDED` (splice `bytes`), `FAILED` (the flush refuses: the arena is full), `BAD_SLOT` (no frame begun).
     pub status: u8,
-    pub _pad: [u8; 3],
+    pub _pad: u8,
+    /// The model views, a bit each, that drew this step without something of theirs: a pipeline not made yet, geometry not
+    /// on the device. What they show is not final.
+    pub late: u16,
     pub bytes: i32,
     /// Counted this step: drawn, skipped (no pipeline, blend or topology), with no vertex layout.
     pub drawn: i32,
@@ -767,6 +771,8 @@ pub struct GuiState {
     drawn: i32,
     skipped: i32,
     no_layout: i32,
+    /// This step's [`GuiOut::late`].
+    late: u16,
     said: u16,
     /// Said LIVE (once per device and shader reload).
     live: bool,
@@ -828,6 +834,7 @@ impl GuiState {
             drawn: 0,
             skipped: 0,
             no_layout: 0,
+            late: 0,
             said: 0,
             live: false,
         }
@@ -980,10 +987,12 @@ impl GuiState {
         self.drawn = 0;
         self.skipped = 0;
         self.no_layout = 0;
+        self.late = 0;
         for k in 0..MAX_VIEWS {
             let nv = views.get(k).copied().unwrap_or(NO_VIEW.v);
             let old = self.views[k].v;
-            if old.colour != nv.colour || old.w != nv.w || old.h != nv.h {
+            // the colour image alone may change under a view: the shim takes a still's away when it is drawn
+            if old.tex != nv.tex || old.depth != nv.depth || old.w != nv.w || old.h != nv.h {
                 self.release_weighted(dev, k);
                 self.release_coverage(dev, k);
             }
@@ -1038,6 +1047,7 @@ impl GuiState {
     fn answer(&mut self, out: &mut GuiOut, st: u8, bytes: Option<usize>) {
         *out = GuiOut {
             status: if st == status::RECORDED && bytes.is_none() { status::FAILED } else { st },
+            late: self.late,
             bytes: bytes.unwrap_or(0) as i32,
             drawn: self.drawn,
             skipped: self.skipped,
@@ -1048,6 +1058,12 @@ impl GuiState {
         self.drawn = 0;
         self.skipped = 0;
         self.no_layout = 0;
+        self.late = 0;
+    }
+
+    /// Model view `k` drew without something of its own.
+    fn is_late(&mut self, k: usize) {
+        self.late |= 1 << k;
     }
 
     /// The frame's clear: the screen's colour to `rgba` and its depth to the far plane (C# `FrameClear`).
@@ -1356,6 +1372,7 @@ impl GuiState {
         let bytes = p.r.block_bytes() as i64;
         let pipe = pipeline(dev, p, VertexLayoutId::NULL, 0, Topology::Triangles as u8, self.pass.fmt, 1, false);
         if pipe.is_null() {
+            self.is_late(k);
             return;
         }
         self.say(SAID_SOLVE, || format!("GuiPassVk: a model view with translucent draws is solved over black and white ({w}x{h})"));
@@ -1448,7 +1465,10 @@ impl GuiState {
             let desc = fullscreen_desc(VIEW_FMT, 1, DepthState::default(), blend);
             self.resolve_pipe = match prog_mut(&mut self.progs, PROG_MODEL_RESOLVE) {
                 Some(p) => match p.r.pipeline(dev, &desc, "vk model OIT resolve") {
-                    Err(Refusal::NotYet) => return false,
+                    Err(Refusal::NotYet) => {
+                        self.is_late(k);
+                        return false;
+                    }
                     got => got.unwrap_or(PipelineId::NULL),
                 },
                 None => PipelineId::NULL,
@@ -1464,6 +1484,7 @@ impl GuiState {
             None => false,
         };
         if !made(&mut self.progs, d.front, Format::R32F) || !made(&mut self.progs, d.accum, Format::Rgba16F) {
+            self.is_late(k);
             return false;
         }
         let v = self.views[k];
@@ -1520,6 +1541,7 @@ impl GuiState {
             let id = if d.prog != NO_PROG && ready(&self.progs, d.prog) { d.prog } else { PROG_GUI };
             let Some(p) = prog_mut(&mut self.progs, id) else { return 1 };
             if pipeline(dev, p, d.layout, 0, topo, Format::Rgba16F as u8, samples, true).is_null() {
+                self.is_late(k);
                 return 1;
             }
             any = true;
@@ -1545,7 +1567,10 @@ impl GuiState {
                 AttachmentBlend { masked: ColorMask::all().bits(), ..AttachmentBlend::default() },
             );
             self.seed_pipe = match p.r.pipeline(dev, &desc, &format!("vk model coverage seed {samples}x")) {
-                Err(Refusal::NotYet) => return 1,
+                Err(Refusal::NotYet) => {
+                    self.is_late(k);
+                    return 1;
+                }
                 got => got.unwrap_or(PipelineId::NULL),
             };
         }
@@ -1555,7 +1580,10 @@ impl GuiState {
             let blend = factors(BlendFactor::One, BlendFactor::OneMinusSrcAlpha, BlendFactor::One, BlendFactor::OneMinusSrcAlpha);
             let desc = fullscreen_desc(VIEW_FMT, 1, nearer_or_equal(), blend);
             self.cover_resolve_pipe = match p.r.pipeline(dev, &desc, "vk model coverage resolve") {
-                Err(Refusal::NotYet) => return 1,
+                Err(Refusal::NotYet) => {
+                    self.is_late(k);
+                    return 1;
+                }
                 got => got.unwrap_or(PipelineId::NULL),
             };
         }
@@ -1676,7 +1704,8 @@ impl GuiState {
         samples: i32,
     ) -> bool {
         let f = self.frame;
-        let model = (0..MAX_VIEWS as i32).contains(&l.view) && f.boot != 0;
+        let view = usize::try_from(l.view).ok().filter(|&k| k < MAX_VIEWS);
+        let model = view.is_some() && f.boot != 0;
         let covering = phase == PHASE_COVERAGE;
         let late = phase == PHASE_HOSTED;
         let weighted = phase == PHASE_FRONT || phase == PHASE_ACCUMULATE;
@@ -1696,6 +1725,9 @@ impl GuiState {
             };
             let indexed = g & D_INDEXED != 0;
             if d.layout.is_null() || d.vtx.is_null() || (indexed && d.idx.is_null()) {
+                if let Some(k) = view {
+                    self.is_late(k);
+                }
                 self.no_layout += 1;
                 continue;
             }
@@ -1756,6 +1788,11 @@ impl GuiState {
                 Some(p) => pipeline(dev, p, d.layout, blend, topo, fmt, 1, false),
                 None => PipelineId::NULL,
             };
+            if pipe.is_null()
+                && let Some(k) = view
+            {
+                self.is_late(k);
+            }
             if pipe.is_null() && model && content != NO_PROG && !weighted && !covering {
                 if solid > 0.0 {
                     continue;

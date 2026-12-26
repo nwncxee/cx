@@ -23,6 +23,9 @@ public interface IChordConsumer
 {
     int Priority { get; }
     bool WantsKey(int key);
+    /// <summary>For a consumer whose keys are whole chords: whether it wants this very one, before every other consumer
+    /// (true) or not at all (false). Null, the default, leaves it to <see cref="WantsKey"/> and the priority.</summary>
+    bool? WantsChord(int key, int sdlMods) => null;
     /// <summary>A key press fell through to the chord layer. <paramref name="sdlMods"/> is the raw SDL modifier
     /// state (the consumer maps it to its own wire encoding).</summary>
     void Fire(uint key, int sdlMods);
@@ -343,7 +346,7 @@ public static partial class UiHost
             if (esc) { if (TryEscape(next, sdlMods)) return true; }
             else if (next.OnKey != null && next.OnKey(key, sdlMods)) return true;
         }
-        if (esc) return false;
+        if (esc || ChordHeld(key, sdlMods)) return false;
         foreach (Window next in Walk(rows, RustHost.UiPlanLive, UiLayer.UnderGui, order))
             if (next.OnShortcut != null && next.OnShortcut(key, sdlMods)) return true;
         return false;
@@ -635,6 +638,7 @@ public static partial class UiHost
             owner.OnKey?.Invoke(key, sdlMods);
             return true;
         }
+        if (key == SdlEscape && ChordHeld(key, sdlMods)) return false;
         // Pass 2: selective consumers, topmost-first.
         foreach (Window next in Walk(rows, RustHost.UiPlanLive, UiLayer.UnderGui, order))
         {
@@ -660,10 +664,10 @@ public static partial class UiHost
 
     /// <summary>Fire a fallen-through key at the one chord consumer <see cref="ResolveChord"/> ranks first for it; that
     /// consumer still self-gates on its own arm/consent/debounce state.</summary>
-    public static void FireChords(uint key, int sdlMods) => ResolveChord((int)key)?.Fire(key, sdlMods);
+    public static void FireChords(uint key, int sdlMods) => ResolveChord((int)key, sdlMods)?.Fire(key, sdlMods);
 
     /// <summary>Fire a fallen-through mouse button at the chord consumer ranked first for it, asked as key -button.</summary>
-    public static void FireMouseChords(int button, int sdlMods) => ResolveChord(-button)?.FireMouse(button, sdlMods);
+    public static void FireMouseChords(int button, int sdlMods) => ResolveChord(-button, sdlMods)?.FireMouse(button, sdlMods);
 
     /// <summary>The frame's draw count: every frame's draw starts at <see cref="UiLayer.UnderGui"/>, once.</summary>
     private sealed class DrawFrameState { public int No; }
@@ -750,6 +754,32 @@ public static partial class UiHost
             if (c.WantsKey(key) && (pick == null || c.Priority > pick.Priority)) pick = c;
         }
         return pick;
+    }
+
+    /// <summary>The chord consumer a press goes to: one that wants the very chord (<see cref="IChordConsumer.WantsChord"/>),
+    /// else the highest-priority one wanting the key.</summary>
+    internal static IChordConsumer? ResolveChord(int key, int sdlMods)
+    {
+        IChordConsumer? pick = null;
+        for (int i = 0; i < _chords.Count; i++)
+        {
+            var c = _chords[i];
+            bool? exact = c.WantsChord(key, sdlMods);
+            if (exact == true) return c;
+            if (exact == null && c.WantsKey(key) && (pick == null || c.Priority > pick.Priority)) pick = c;
+        }
+        return pick;
+    }
+
+    /// <summary>Whether a chord consumer holds this very chord and may have it now, so no open window may take the press
+    /// as its own shortcut. Escape alone always stays with the windows.</summary>
+    internal static bool ChordHeld(uint key, int sdlMods)
+    {
+        if (AnyKeyboardOwner || AnySuppressChords) return false;
+        if (key == SdlEscape && RustHost.HotkeyCode((int)key, sdlMods) == (int)key) return false;
+        for (int i = 0; i < _chords.Count; i++)
+            if (_chords[i].WantsChord((int)key, sdlMods) == true) return true;
+        return false;
     }
 
     /// <summary>The fixed input precedence: keyboard-owned gate → chord consumers → gameplay keybinds. When a

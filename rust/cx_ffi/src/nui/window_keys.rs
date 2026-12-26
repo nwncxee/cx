@@ -15,6 +15,15 @@ unsafe fn answer(a: Option<&[u8]>, dst: *mut u8, cap: usize) -> i32 {
     }
 }
 
+/// -1 for a press left alone, 0 for one swallowed, else the length of the answer copied to `dst`.
+unsafe fn taken(t: Taken, dst: *mut u8, cap: usize) -> i32 {
+    match t {
+        Taken::No => -1,
+        Taken::Swallowed => 0,
+        Taken::Answer(a) => unsafe { answer(Some(&a), dst, cap) },
+    }
+}
+
 /// Offers an SDL key press to the topmost window that declares its chord; 1 when it is that window's.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_nui_window_key(sym: u32, mods: i32, in_field: u8) -> u8 {
@@ -85,11 +94,16 @@ pub unsafe extern "C" fn cxrs_nui_capture_cancel(dst: *mut u8, cap: usize) -> i3
 /// `dst` is writable for `cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_nui_capture_key(sym: u32, mods: i32, dst: *mut u8, cap: usize) -> i32 {
-    match window_keys::capture_key(sym, mods) {
-        Taken::No => -1,
-        Taken::Swallowed => 0,
-        Taken::Answer(a) => unsafe { answer(Some(&a), dst, cap) },
-    }
+    unsafe { taken(window_keys::capture_key(sym, mods), dst, cap) }
+}
+
+/// Offers a mouse button's press to the element waiting for a key, answered as [`cxrs_nui_capture_key`] does.
+///
+/// # Safety
+/// `dst` is writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_capture_button(button: u8, mods: i32, dst: *mut u8, cap: usize) -> i32 {
+    unsafe { taken(window_keys::capture_button(button, mods), dst, cap) }
 }
 
 /// The box of the element waiting for a key, `x, y, w, h`; 0 when none waits.

@@ -1,4 +1,3 @@
-using CX.Engine;
 using CX.Framework;
 using CX.Services.Chat;
 using CX.Ui;
@@ -18,15 +17,6 @@ public sealed class HotkeyInputService : IExtenderService
         RustHost.HotkeyInputInit(hooks, ChatService.Enabled);
     }
 
-    private static int ModsFrom(int m)
-    {
-        int bits = 0;
-        if ((m & SdlKeymod.Ctrl) != 0) bits |= HotkeyProtocol.ModCtrl;
-        if ((m & SdlKeymod.Shift) != 0) bits |= HotkeyProtocol.ModShift;
-        if ((m & SdlKeymod.LAlt) != 0) bits |= HotkeyProtocol.ModAlt;
-        return bits;
-    }
-
     internal static readonly IChordConsumer Chord = new Consumer();
 
     private sealed class Consumer : IChordConsumer
@@ -35,8 +25,10 @@ public sealed class HotkeyInputService : IExtenderService
 
         public bool WantsKey(int key) => RustHost.HotkeyInputWantsKey(key);
 
-        public void Fire(uint key, int sdlMods) => RustHost.HotkeyInputEmit((int)key | ModsFrom(sdlMods));
+        public bool? WantsChord(int key, int sdlMods) => RustHost.HotkeyInputWantsCode(RustHost.HotkeyCode(key, sdlMods));
 
-        public void FireMouse(int button, int sdlMods) => RustHost.HotkeyInputEmit(HotkeyProtocol.MouseBase + button | ModsFrom(sdlMods));
+        public void Fire(uint key, int sdlMods) => RustHost.HotkeyInputEmit(RustHost.HotkeyCode((int)key, sdlMods));
+
+        public void FireMouse(int button, int sdlMods) => RustHost.HotkeyInputEmit(RustHost.HotkeyCode(-button, sdlMods));
     }
 }

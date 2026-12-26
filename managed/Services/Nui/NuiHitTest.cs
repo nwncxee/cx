@@ -67,6 +67,18 @@ internal static unsafe class NuiHitTest
     internal static void StopWatching() => RustHost.NuiHitStopWatching();
     internal static bool TakeWindowGone() => RustHost.NuiHitTakeWindowGone();
 
+    /// <summary>Starts or stops noting, each frame, which server window the pointer is over.</summary>
+    internal static void FollowPointer(bool on) => RustHost.NuiHitFollowPointer(on);
+
+    /// <summary>The id of the server window the pointer is over, empty over none; null while no frame was drawn since
+    /// <see cref="FollowPointer"/> started. An id over 51 bytes is cut there, as nuklear holds no more of it.</summary>
+    internal static string? PointedWindow()
+    {
+        Span<byte> id = stackalloc byte[NuiHit.TokenCap];
+        int n = RustHost.NuiHitPointedWindow(id);
+        return n < 0 ? null : Encoding.UTF8.GetString(id[..n]);
+    }
+
     internal static bool TryGet(out NuiHit hit)
     {
         NuiHit tmp = default;
@@ -235,6 +247,16 @@ internal static unsafe class NuiHitTest
             new NkWindow(win).Seq = 5; new NkWindow(above).Seq = 5;
             "JsonWindow::a"u8.CopyTo(new NkWindow(win).Name);
             "JsonWindow::b"u8.CopyTo(new NkWindow(above).Name);
+            Mouse(50, 30);
+            FollowPointer(true);
+            check.Expect(PointedWindow() == null, "the window under the pointer is not known before a frame is drawn");
+            RustHost.NuiHitTrackWindow();
+            check.Expect(PointedWindow() == "b", "the pointer is over the window stacked on top, named by its id");
+            Mouse(300, 300);
+            RustHost.NuiHitTrackWindow();
+            check.Expect(PointedWindow() == "", "a pointer over no window names none");
+            FollowPointer(false);
+            check.Expect(PointedWindow() == null, "nothing is known once the follow ends");
             Mouse(50, 30);
             WatchTopWindow();
             RustHost.NuiHitTrackWindow();

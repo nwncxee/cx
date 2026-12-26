@@ -7,7 +7,7 @@ namespace CX.Framework;
 /// <summary>A NUI window's keys and the key press an element asks for: bridge to <c>cx_ffi::nui::window_keys</c>.</summary>
 public static unsafe partial class RustHost
 {
-    /// <summary>Room for any capture's answer: a window id, an element id and a chord.</summary>
+    /// <summary>Room for any capture's answer: a window id, an element id, a chord and its code.</summary>
     internal const int NuiCaptureCap = 192;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -30,6 +30,9 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_nui_capture_key(uint sym, int mods, byte* dst, nuint cap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_nui_capture_button(byte button, int mods, byte* dst, nuint cap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_nui_capture_box(float* dst);
@@ -78,6 +81,12 @@ public static unsafe partial class RustHost
     internal static int NuiCaptureKey(uint sym, int mods, Span<byte> dst)
     {
         fixed (byte* p = dst) return cxrs_nui_capture_key(sym, mods, p, (nuint)dst.Length);
+    }
+
+    /// <summary>Offers a mouse button's press to the element waiting for a key, answered as <see cref="NuiCaptureKey"/> does.</summary>
+    internal static int NuiCaptureButton(byte button, int mods, Span<byte> dst)
+    {
+        fixed (byte* p = dst) return cxrs_nui_capture_button(button, mods, p, (nuint)dst.Length);
     }
 
     /// <summary>The box of the element waiting for a key, in screen pixels.</summary>

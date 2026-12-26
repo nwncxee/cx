@@ -24,7 +24,7 @@ internal struct RustAlloyGuiWinBind
 
 /// <summary>One captured GUI layer, matching <c>cx_alloy::gui::GuiLayer</c> (60 bytes): its viewport and scissor, its
 /// draws, its depth range, the GL texture it draws into (0: the screen), the model view that stands for it
-/// (<see cref="RustHost.GuiViewScreen"/>, <see cref="RustHost.GuiViewReleased"/> or 0..7) and whether it clears.</summary>
+/// (<see cref="RustHost.GuiViewScreen"/>, <see cref="RustHost.GuiViewReleased"/> or its slot) and whether it clears.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyGuiLayer
 {
@@ -122,7 +122,9 @@ internal struct RustAlloyGuiTheme
 internal struct RustAlloyGuiOut
 {
     public byte Status;
-    private byte _p0, _p1, _p2;
+    private byte _p0;
+    /// <summary>The model views, a bit each, that drew without something of theirs that is still to come.</summary>
+    public ushort Late;
     public int Bytes, Drawn, Skipped, NoLayout, ArenaNeed;
 }
 
@@ -150,7 +152,7 @@ public static unsafe partial class RustHost
     /// the first of the content pairs and weighted variants the shim numbers, and none.</summary>
     internal const uint GuiProgGui = 0, GuiProgSolve = 1, GuiProgTheme = 2, GuiProgModelResolve = 3, GuiProgCoverSeed = 4,
                          GuiProgCoverResolve = 5, GuiProgWindow = 6, GuiProgDynamic = 16, GuiNoProg = uint.MaxValue;
-    internal const int GuiMaxViews = 8, GuiMaps = 10, GuiViewScreen = -1, GuiViewReleased = -2;
+    internal const int GuiMaxViews = 14, GuiMaps = 10, GuiViewScreen = -1, GuiViewReleased = -2;
     /// <summary><c>cx_alloy::gui</c>'s draw flags.</summary>
     internal const uint GuiIndexed = 1, GuiBlend = 2, GuiDepthTest = 4, GuiDepthWrite = 8, GuiCull = 16, GuiArena = 32,
                          GuiContent = 64, GuiTwin = 128, GuiBlended = 256, GuiCutout = 512, GuiModelCoverage = 1024,

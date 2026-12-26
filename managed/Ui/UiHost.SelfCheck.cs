@@ -13,8 +13,11 @@ public static partial class UiHost
         private readonly int _key;
         public int Priority { get; }
         public int Fired = -1, FiredMouse = -1;
+        /// <summary>The modifiers of a consumer of one whole chord; null for one that takes its key under any.</summary>
+        public int? Mods;
         public TestChord(int priority, int key) { Priority = priority; _key = key; }
         public bool WantsKey(int key) => key == _key;
+        public bool? WantsChord(int key, int sdlMods) => Mods is { } mods ? key == _key && sdlMods == mods : null;
         public void Fire(uint key, int sdlMods) => Fired = (int)key;
         public void FireMouse(int button, int sdlMods) => FiredMouse = button;
     }
@@ -207,6 +210,11 @@ public static partial class UiHost
             var hi = new TestChord(priority: 20, key: 42); chords.Add(hi); AddChordConsumer(hi);
             check.Expect(ResolveChord(42) == hi, "the higher-priority consumer wins the shared key");
 
+            var whole = new TestChord(priority: 5, key: 42) { Mods = SdlKeymod.LCtrl }; chords.Add(whole); AddChordConsumer(whole);
+            check.Expect(ResolveChord(42, SdlKeymod.LCtrl) == whole, "a consumer of the very chord goes before a higher priority on its key");
+            check.Expect(ResolveChord(42, 0) == hi, "and leaves the key alone under other modifiers");
+            RemoveChordConsumer(whole);
+
             win.WantsKeyboard = true;
             check.Expect(AnyKeyboardOwner, "a window asserting WantsKeyboard sets the gate");
             check.Expect(ResolveKey(42) == InputLayer.FocusedContent, "gate set: focused content eats even a chord's key");
@@ -356,6 +364,19 @@ public static partial class UiHost
                 upper.SuppressChords = false;
                 FireChords(3, 0); FireMouseChords(2, 0);
                 check.Expect(tc.Fired == 3 && tc.FiredMouse == -1 && tm.FiredMouse == 2 && tm.Fired == -1, "fall-through key/mouse fire reaches the chord consumer that wants it, a mouse button asked as key -button");
+                const int Shift = 1;
+                int closed = 0, copied = 0;
+                upper.OnEscape = () => { closed++; return true; };
+                upper.OnShortcut = (k, m) => { copied++; return true; };
+                var held = new TestChord(priority: 1, key: 0x1B) { Mods = Shift }; chords.Add(held); AddChordConsumer(held);
+                var copy = new TestChord(priority: 1, key: 'c') { Mods = Shift }; chords.Add(copy); AddChordConsumer(copy);
+                check.Expect(!DispatchKey(0x1B, Shift) && !DispatchKeyPumpSwallow('c', Shift) && closed == 0 && copied == 0,
+                    "a server hotkey's chord goes before an open window's own Escape and shortcuts");
+                check.Expect(DispatchKey(0x1B, 0) && closed == 1 && DispatchKeyPumpSwallow('c', 0) && copied == 1,
+                    "the same keys without the chord's modifiers stay with the window");
+                upper.OnEscape = null; upper.OnShortcut = null;
+                RemoveChordConsumer(held); chords.Remove(held);
+                RemoveChordConsumer(copy); chords.Remove(copy);
                 RemoveChordConsumer(tc); chords.Remove(tc);
                 RemoveChordConsumer(tm); chords.Remove(tm);
 

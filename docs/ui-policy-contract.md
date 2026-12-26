@@ -138,16 +138,17 @@ as device properties (`GetPlayerDeviceProperty`, names lowercase):
 | `cx_cap_colortext` | `1`: NWN's colour tokens (`<cRGB>text</c>`, the three bytes after `<c` being the red, green and blue) colour the text of NUI labels, buttons, text blocks and titles, as they do in the stock game's own text. Without it a NUI window shows the token's letters, so send plain text. A text field the player types in always shows them. Live while the knobs `nui.enabled` and `nui.colortokens` are on |
 | `cx_cap_palette` | `1`: the client reads `cxpal_<id>.txt` palette files from your content and offers them as `ui.palette` choices (see [Palettes](#palettes)) |
 | `cx_cap_nuirender` | `1`: the `nui.<id>.*` render keys below apply. Live only while Alloy draws NUI, so a client with Alloy off never advertises it |
-| `cx_cap_modelview` | `10`: `@model:<key>` NUI images, cards and the held image draw a live model (see [Model views](#model-views)), live only while Alloy draws and the knobs `nui.enabled` and `nui.modelview` are on, so a client with Alloy off never advertises it. Older values are listed below |
+| `cx_cap_modelview` | `11`: `@model:<key>` NUI images, cards and the held image draw a live model, or a picture of one with `still` (see [Model views](#model-views)), live only while Alloy draws and the knobs `nui.enabled` and `nui.modelview` are on, so a client with Alloy off never advertises it. Older values are listed below |
 | `cx_cap_heldimage` | `3`: the `held.image` policy key shows an image under the pointer (`nui.enabled`, `nui.heldimage`), with `held.opacity`, `held.dx` and `held.dy`, and takes `@model:<key>`. `2` held a `@model:` name and drew nothing. `1` drew it at a fixed 0.9 opacity, centred on the pointer |
 | `cx_cap_heldpick` | `3`: the `held.pick.<id>` and `held.confirm` keys show a pick at once (needs the NUI element hit test as well), with `held.pickopacity` and keys for one window (`held.pick.<window id>!<id>`). `2` had no keys for one window. `1` showed a pick at a fixed 0.55 opacity |
 | `cx_cap_menu` | `2`: the client draws the rows of `menu.open` and `menu.row.<n>` at the point you name and answers with `menu;<row id>` (see [Item menu](#item-menu)), and shows a `card.@menu:<row id>` card beside the hovered row. `1` showed no cards on rows. Live while `nui.enabled` is on |
-| `cx_cap_drag` | `2`: the client drags the elements declared in `drag.<id>` lines and answers a release with `drop;<pressed id>;<id under the pointer>;<pressed window id>;<window id under the pointer>` (see [Drag and drop](#drag-and-drop)), and takes keys for one window (`drag.<window id>!<id>`). `1` sent the two element ids alone and had no keys for one window. Needs the NUI element hit test, and the knobs `nui.enabled` and `nui.drag` |
+| `cx_cap_drag` | `2`: the client drags the elements declared in `drag.<id>` lines and answers a release with `drop;<pressed id>;<id under the pointer>;<pressed window id>;<window id under the pointer>`, also over no element or on Escape (see [Drag and drop](#drag-and-drop)), and takes keys for one window (`drag.<window id>!<id>`). `1` sent the two element ids alone and had no keys for one window. Needs the NUI element hit test, and the knobs `nui.enabled` and `nui.drag` |
 | `cx_cap_timer` | `1`: the client draws the timers declared in `timer.<id>` lines over NUI elements (see [Element overlays](#element-overlays)). This and the next three need the NUI element hit test, and `nui.enabled` on |
 | `cx_cap_flipbook` | `1`: the client plays the flipbooks and flashes of `flip.<id>` lines over NUI elements (see [Element overlays](#element-overlays)) |
 | `cx_cap_filter` | `1`: a `filter.<input id>` line fades elements out as the player types in that text field (see [Element overlays](#element-overlays)). Needs the NUI text hooks as well |
 | `cx_cap_press` | `1`: `press.<id>=0` and `nui.<window id>.press=0` take the press wash and the press sound off (see [Element overlays](#element-overlays)) |
-| `cx_cap_windowkeys` | `1`: `nui.<window id>.key.<chord>` lines press a window's elements from the keyboard, and a click on an element a `capture.<id>` line names asks for one key (see [Window keys](#window-keys)). Needs the NUI element hit test, and `nui.enabled` on |
+| `cx_cap_textwrap` | `1`: `wrap.<id>=1` breaks the rows of a multi-line text field by CX's rules, and keeps the caret on the row the player sees (see [Text fields that wrap](#text-fields-that-wrap)). Needs the NUI element hit test, the NUI text hooks, and `nui.enabled` on |
+| `cx_cap_windowkeys` | `1`: `nui.<window id>.key.<chord>` lines press a window's elements from the keyboard, and a click on an element a `capture.<id>` line names asks for one key (see [Window keys](#window-keys)). `2`: a chord may be on any key, a capture takes any key and the mouse buttons that do not click, and its event carries the hotkey code. Needs the NUI element hit test, and `nui.enabled` on |
 | `cx_cap_place` | `1`: `place.open` lets the player stand a see-through model on the ground and answers with `place;<x>;<y>;<z>;<yaw>` (see [Placing a model](#placing-a-model)). Live only while Alloy draws, so a client with Alloy off never advertises it |
 | `cx_cap_policy` | `1`: headless `{"cx_policy": ...}` NUI JSON applies session-scoped policy holds without opening a window, including `PolicySet` text and `{"bind": ...}` live updates (see [Session policy without a window (`cx_policy`)](#session-policy-without-a-window-cx_policy)). Live whenever the window hooks resolved (not gated on `nui.enabled` or `nui.cxjson`, matching `PolicySet`) |
 | `cx_cap_map` | `1`: the CX area map & persistent minimap is active (`map.enabled` on and hooks resolved), supporting custom markers (`map.marker.<id>`), custom illustrated map overlays (`map.overlay` / `map.overlay.<area_resref>`), transient pings (`map.ping`), zero-polling server clock sync (`map.time`), header overrides (`map.title` / `map.subtitle`), and click/marker/ping `UiEvent`s (see [Area map & minimap](#area-map--minimap)) |
@@ -181,6 +182,7 @@ A client that sends an older value reads less. Each line says what that value la
 
 `cx_cap_modelview`:
 
+- `10` had no `still`: it draws such a view live, and only eight at once.
 - `9` had no `parts` and no `colors`, so a doll could show another head or hair colour only once the creature itself wore it.
 - `8` had no `vfx=all`, so it had to be sent the effect rows again each time the target's effects changed.
 - `7` took `bg`, `lightcolor` and `lightambient` as numbers only, not as `#RRGGBB` or `#RRGGBBAA`.
@@ -203,6 +205,7 @@ A client that sends an older value reads less. Each line says what that value la
 | `inventory.gold.visible=0` | any other key is a component property |
 | `inventory.gold.visible=` | an empty value releases the key |
 | `inventory.*=` | releases every key under the prefix |
+| `drag.<window id>!*=` | releases every key of that family written for that window, in any family whose keys take a `<window id>!`. With a value, a `!*` key is a declaration like any other |
 | `*=` | releases everything |
 
 At most 512 lines per message; a larger one is refused whole. The client holds at most 4096 properties, and a new key past that is refused. Knob side effects a hold triggers run on the next
@@ -267,8 +270,8 @@ A server a long way off answers a pick late. Declare what a pick shows and CX sh
 | `held.pickopacity=<0-1>` | how opaque a pick still waiting for the server is, clamped to 0-1, default 0.55 |
 | `held.dx=<px>`, `held.dy=<px>` | where the image sits against the pointer: px right and down of dead centre at UI scale 1, clamped to -256..256, default 0 |
 
-Declare them when the window opens, like cards. `<image>` has the forms `held.image` takes. `held.pick.*=` releases every pick, and
-an empty value releases one. Only a left press counts, and only on an element with an `id`.
+Declare them when the window opens, like cards. `<image>` has the forms `held.image` takes. `held.pick.*=` releases every pick,
+`held.pick.<window id>!*=` every pick of one window, and an empty value releases one. Only a left press counts, and only on an element with an `id`.
 
 The pick shows as a pending hold: dimmer than a confirmed one, with the same cursor swap. It ends in one of three ways:
 
@@ -369,7 +372,8 @@ A client advertising `cx_cap_drag` carries an item between the elements you decl
 | `drag.<prefix>*=1` | the same for every element whose `id` starts with `<prefix>`; the longest prefix wins, and an exact `<id>` beats a prefix |
 | `drag.<window id>!<id>=1` | the same, exact or `<prefix>*`, for the elements of one window: the one whose NUI window id is `<window id>` |
 
-`drag.*=` releases every declaration. Once the pointer moves, the image the pressed element drew follows it, above every
+`drag.*=` releases every declaration and `drag.<window id>!*=` every one of that window, so send that when the window closes:
+at most 256 `drag` keys are held at once, and as many `held.pick` keys. Once the pointer moves, the image the pressed element drew follows it, above every
 NUI window, until the release or an Escape. Declare `held.pick.<id>` for the element to carry another image instead,
 such as `@item:<hex>` when the element draws an item over a plate. The image follows the `held.` look keys, at
 `held.opacity`, and no `held.confirm` or `held.grace` ends it. A press on a draggable element shows its `held.pick`
@@ -380,11 +384,15 @@ item. The gesture comes back as one [UiEvent](#wire) at its end:
 
 - `drop;<pressed id>;<id under the pointer>;<pressed window id>;<window id under the pointer>` -- run the pick and the place your click handler already makes, with the
   same checks a click gets.
-- `drop;<pressed id>;;<pressed window id>;` -- the player abandoned the drag: a release over no element, or Escape while carrying. Put
-  down any pick the press made, so the window is as it was before the press.
+- `drop;<pressed id>;;<pressed window id>;<window id under the pointer>` -- released over a window of yours, but on none of its
+  elements with an `id`: a gap, a label, the frame. Put down any pick the press made, so the window is as it was before the press.
+- `drop;<pressed id>;;<pressed window id>;` -- released over none of your windows. Put the pick down too, or take it as "away",
+  if letting go outside means something in your window.
+- `drop;<pressed id>;;<pressed window id>;!cancel` -- Escape while carrying. Put the pick down and change nothing.
 - Nothing at all -- a press and release in place is the click the stock client sent you.
 
-A window id is the one you gave `NuiCreate`, empty for a window without one. `cx_cap_drag` `1` ended both forms before the window ids.
+A window id is the one you gave `NuiCreate`, empty for a window without one; over no element an id longer than 51 bytes is cut there.
+`cx_cap_drag` `1` ended every form before the window ids, so it cannot tell a release over nothing from an Escape.
 
 A client that does not advertise `cx_cap_drag` sends no `drop`, so keep your click-to-pick, click-to-place entry: it is
 what the drop calls anyway.
@@ -463,7 +471,7 @@ Every `<id>` below is one of these, and the first that names the element wins:
 Letter case does not matter. The lines are session state like every other: an empty value releases a key, `timer.<prefix>*=`
 releases that key and every key that starts so (`timer.slot_*=` also `timer.slot_3`, but not `timer.inv!slot_3`, which starts
 with its window), and a new login releases all. A line may come before its window opens. Times count on the
-client's clock from the moment the line arrives. A timer, flipbook or press key is at most 128 bytes, and 256 keys of each
+client's clock from the moment the line arrives. A timer, flipbook, press or wrap key is at most 128 bytes, and 256 keys of each
 are held; a value the client cannot read is refused and the one before it stays.
 
 An overlay is drawn over the element's rectangle, cut to the part of the window that scrolls it and to what no other window
@@ -540,6 +548,25 @@ filters at once; more is refused.
 
 `press.<id>=0` takes CX's press wash and press sound off an element, and `nui.<window id>.press=0` off a whole window
 (`cx_cap_press`). `press.<id>=1` keeps them for an element of such a window.
+
+### Text fields that wrap
+
+`wrap.<id>=1` lays out the multi-line text field `<id>` by CX's rows (`cx_cap_textwrap`):
+
+- A row breaks after its last space, or inside a word that is wider than the field. No letter is cut at the edge.
+- Up, Down, Home, End and a click go by the rows on the screen, and the four keys select while Shift is held. Ctrl+Home and
+  Ctrl+End go to the start and the end of the text.
+- The field scrolls to the caret after a key or a paste.
+
+The text itself gains no newline, so the bind's value and the field's length limit stay as they were. A line break the player typed
+is still a line break. At a wrapped row's end the caret stands before the row's last character: the place after it is the start
+of the next row. `wrap.<id>=0` leaves a field out that a `<prefix>*` key names. A text over 65,536 bytes wraps as it does without
+the key.
+
+A stock client wraps a multi-line field too, unless its JSON has `"wordwrap": false`. `wrap.<id>=1` wraps a field with that flag
+as well. Without the key the last letter of a row inside a long word is cut, selected text can move to
+another row, Home and End go to the ends of the whole text, and Up and Down can skip a row. A server needs no line breaks
+of its own for clients without CX.
 
 ## Cards
 
@@ -873,9 +900,21 @@ nui.shop.key.ctrl+f=btn_find
 In the window's own JSON the same lines are `"cx": {"key.enter": "btn_ok", "key.escape": "btn_cancel"}`, and they go when the window
 closes. At most 256 lines are held. A window id or an element id takes up to 64 bytes.
 
-A chord is `enter`, `escape`, `space`, `tab`, `0` to `9`, `a` to `z` or `f1` to `f12`, with `ctrl+`, `shift+` and `alt+` in front as
-needed. The keypad's Enter is `enter`. Right Alt types characters on many layouts, so a key held with it is no chord. Any other
-chord is refused.
+A chord is one key with `ctrl+`, `shift+` and `alt+` in front as needed. The keys:
+
+| Name | Key |
+|---|---|
+| `enter`, `escape`, `space`, `tab`, `0` to `9`, `a` to `z`, `f1` to `f12` | as named. The keypad's Enter is `enter` too |
+| `f13` to `f24`, `insert`, `delete`, `home`, `end`, `pageup`, `pagedown`, `left`, `right`, `up`, `down`, `backspace`, `capslock`, `pause`, `printscreen`, `scrolllock`, `numlock` | as named |
+| `kp0` to `kp9`, `kpdivide`, `kpmultiply`, `kpminus`, `kpplus`, `kpperiod` | the keypad's, with Num Lock on or off |
+| `-`, `[`, `/` and every other printable ASCII character | the key that types it without Shift. `+` is written `plus` |
+| `sdl<number>` | any other key, by its SDL keycode in decimal, such as `sdl233` for `é` |
+
+With `cx_cap_windowkeys` = `1` only the first row works, and any other chord is refused. Three characters mean something else in a
+line or an event: write `=` as `sdl61` and a plain `*` as `sdl42`, and expect `;` as `sdl59` from a capture.
+
+Right Alt is `alt`, as left Alt is. Windows reports AltGr as left Ctrl with right Alt, and that is `alt` as well, not `ctrl+alt`.
+Version 1 took no chord with right Alt.
 
 - The topmost window on screen that declares the chord takes the key. If it has no element of that id, the key goes on to the game.
 - A key a window takes goes no further: no hotkey of the game or of CX sees it. Holding it down presses once.
@@ -896,11 +935,20 @@ A press on an element whose `enabled` or `visible` is `false` in the layout does
 
 `capture.<id>=1` is for an options window where the player binds a key. A left click on the element starts a wait: CX shows its
 "Press a key" box over the element, and the next chord goes no further and comes back as the [UiEvent](#wire)
-`keycapture;<window id>;<element id>;<chord>`. The chord is written as above, the modifiers in the order `ctrl+shift+alt+`. The click
-itself still sends its own events.
+`keycapture;<window id>;<element id>;<chord>;<code>`. The chord is written as above, the modifiers in the order `ctrl+shift+alt+`. The
+code is the decimal number a hotkey on that chord is armed by (`docs/hotkeys-server-contract.md`, "Keycodes"): arm it and the
+same press fires it. The click itself still sends its own events.
 
-- Escape, a click anywhere else or a switch to another program sends `keycapture;<window id>;<element id>;` with no chord.
-- A key that is not in the list above is swallowed, never reported, and the wait goes on.
+Any key ends the wait, and so does any mouse button but the left and the right one, with any of Ctrl, Shift and Alt held. A modifier
+alone does not. `mouse3` is the middle button, `mouse4` and up the others. A mouse button is a capture's answer only, and a
+`nui.<window id>.key.` line refuses it.
+
+- Escape, a click anywhere else or a switch to another program sends `keycapture;<window id>;<element id>;;`, with the chord and the code empty.
+  CX's own question whether the server may use a hotkey sends the same when it opens. Escape with a modifier held is a chord like any other.
+- The wait comes before a chat line or a text field left open, before the windows of CX and before every key bound in CX or the
+  game. A dialog of the game's own and a cutscene come first.
+- Version 1 took only the first row of keys above, sent no code and left the `;` before it out: `keycapture;<window id>;<element id>;<chord>`.
+  A mouse button ended its wait without a chord.
 - If the window closes or the line is released, the wait ends and nothing is sent.
 
 `<id>` takes the four forms of [Element overlays](#element-overlays) and is released the same way, and `capture.<id>=0` takes an
@@ -947,6 +995,7 @@ stand-in until they do.
 | `clip` | `near,far`: the camera's clip distances in metres, `near` 0.001 or more, `far` 100000 or less. `near` must be below `far`, or the default stands | `0.1,2000` |
 | `zoom` | `min,max`: a scroll over the image moves the camera between these distances in metres (0.01-1000, `min` no greater than `max`). Scroll up comes nearer. The first scroll starts from `dist`. The view takes the scroll, so the window under it does not. No `zoom` means no scroll | none |
 | `zoomstep` | metres one scroll notch moves the camera, 0.01-10 | `0.25` |
+| `still` | any number but `0` makes the view a picture drawn once, and again when it would look different (see Still views). It takes none of the eight live views | `0` |
 | `dragrange` | `min,max` degrees (-360 to 360) the drag turn stays inside, counted from `yaw`: `-45,45` turns a quarter either way and stops. `drag` still sets the speed and `0` still turns the drag off. No `dragrange` turns freely | none |
 | `light` | `engine` shows the doll in the engine's character-preview light. `server` shows it in the light the three settings below describe. Anything else is the default | `engine` |
 | `lightcolor` | `r,g,b` of a server light, each 0-4, or a colour: `#RRGGBB` or `#RRGGBBAA`, each channel 0-1 as written and the alpha ignored. A malformed colour is the default | `1,1,1` |
@@ -977,11 +1026,40 @@ and a rectangle of the view's shape, so the doll is not distorted), in a card's 
 doll: two windows with `@model:` images each show their own, and a window with several shows them all. Images that name the same key share
 its settings, and each image NUI loads for it is a view with a doll. A card or the held image naming a key a window shows has a doll of its own, and may differ in size.
 
-**Eight at once.** At most 8 model views are alive at the same time across NUI images, cards and the held image. A ninth stays
+**Eight at once.** At most 8 live model views are alive at the same time across NUI images, cards and the held image, beside up to 32 still ones. A ninth stays
 what it was: a NUI image keeps its stand-in and a card or the held image draws nothing, and the client logs the refusal once. A view
 is alive while its NUI image is, and a card's or the held image's for 1.5 s after the last frame that drew it, so a card
 that is off screen frees its doll. Each doll costs a creature, a scene and a texture of the view's `size`, so keep the views a window
 needs small.
+
+**Still views.** `model.<key>.still=1` is made for grids of thumbnails, 24 hairstyles or a page of creatures:
+
+```text
+model.hair1.still=1
+model.hair1.target=player
+model.hair1.size=96x128
+model.hair1.yaw=270
+model.hair1.fitzone=0.75,1
+model.hair1.parts=head=1
+```
+
+- CX builds the doll, draws it until its model, textures and shaders are all there, keeps that picture and takes the doll down with its creature,
+  scene and items. A still costs one image of its `size` from then on.
+- Up to 32 stills are open at once across NUI images, cards and the held image, beside the 8 live views. A 33rd keeps its stand-in and gets its
+  picture when another closes. The client logs the first one that had to wait.
+- One doll is built a frame and at most 6 stand at once, so a page fills in tile by tile, first come first served, and opening it does not stall the game.
+- A still is drawn again when a setting its picture depends on changes, when it is loaded at another `size`, or when a creature target (`player` or an id) changes its look,
+  its material values, its held items or its helmet, or when one of those items changes its model or colours or the helmet its material values. It shows its old picture until the new one is there. The same lines sent again draw nothing, except a `wear` or `item:` that names a hex id, which is looked up again.
+- Finished pictures are kept, up to 96 of them or 48 MB, least recently used out first. A still that asks for one of them shows it at once, whatever its key is, so
+  paging back is instant and two tiles with the same settings and size are drawn once. The pictures go when the player leaves the server.
+- An image under another key that opens where a still closed within the last half second shows that one's picture until its own is there. A window that is
+  rebuilt with new keys does not blink.
+- The idle is a natural standing pose. A named `anim` is shown about half a second in (at `animspeed` 1), or later if the model's files were slow to load. `anim=0` is the rest pose.
+- `drag`, `dragrange`, `zoom`, `zoomstep`, `vfx` and `vfxmute` do nothing on a still.
+- A picture that could not be finished in 1.5 seconds, because a texture had not loaded, and one with a `wear` id the client does not know yet, is shown as it is and drawn again up to three times.
+  When nothing at all could be drawn in four tries, the still shows its stand-in.
+- `still` can change while the image is open: `0` or an empty value makes it a live view as soon as one of the eight is free.
+- Send `still` with the other lines before the window or in its `cx` block. An image that loads before its `still` line starts out as a live view.
 
 **What follows.** The doll follows the target's body, head, colours and armour as the server sends them, and what the
 target holds in either hand: an equip or an unequip shows within a frame. Weapons and shields are copies. CX builds a
@@ -1066,7 +1144,7 @@ plain grey metal.
 turning the doll until the button comes up, wherever the pointer goes, even outside the game window. `dist` is the starting distance; the
 player's scroll replaces it until the window closes, and a `zoom` that changes pulls it back inside the new range.
 
-**Limits.** Eight views at a time. A card's or the held image's view takes its settings from the same `model.<key>.` lines, but
+**Limits.** Eight live views and 32 still ones at a time. A card's or the held image's view takes its settings from the same `model.<key>.` lines, but
 not `standin`, `standinrect`, `drag` and `zoom`: those need a NUI image to stand in or take the pointer. A creature target
 must be a creature the client knows. A `wear` item that fits none of a hand, the body, the head and the cloak is ignored, logged and listed by `/policy`. The engine draws a cloak only
 while the client's cloak option is on, so a doll shows none with it off.

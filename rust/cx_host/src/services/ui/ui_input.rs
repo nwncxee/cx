@@ -9,6 +9,7 @@ use alloc::format;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
+use cx_core::services::hotkey_code::key_of;
 use cx_core::ui::arbiter::{
     KeysDownSet, NO_CURSOR, cursor_for, effective_app_focused, keys_down_new, should_turn_off_modal,
     window_focus_transition,
@@ -24,6 +25,7 @@ use crate::runtime::knobs::KnobRef;
 use crate::platform::sdl::{self, SdlRawEvent};
 use crate::runtime::service::{HostContext, RustService};
 use crate::platform::sync::{LazyGlobal, SpinMutex};
+use crate::services::nui::window_keys;
 
 pub type RouteKeyDownCb = unsafe extern "C" fn(u32, i32, u8) -> u8;
 pub type PumpKeyDownCb = unsafe extern "C" fn(u32, i32) -> u8;
@@ -207,6 +209,12 @@ fn apply_window_focus_event(kind: u8) {
     }
 }
 
+/// Does an input event belong to a server window that waits for a key, or to a server's hotkey? The services chained above
+/// this one pass such an event on, whatever keys of their own it matches.
+pub fn claimed(ev: SdlRawEvent) -> bool {
+    window_keys::claims(ev) || crate::services::hotkeys::input::claims(ev)
+}
+
 #[inline]
 pub fn key_diag() -> bool {
     KEY_DIAG_KNOB.bool_or(KEY_DIAG_OVERRIDE.load(Ordering::Acquire))
@@ -358,7 +366,7 @@ unsafe extern "C" fn on_key_down(key: u32, flags: u32) -> i32 {
         return 0;
     }
 
-    let fresh = keys_down().lock().press(key);
+    let fresh = keys_down().lock().press(key_of(key));
     if fresh
         && focused
         && !nui_edit
@@ -398,7 +406,7 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
                 {
                     notify_shift_snap_change();
                 }
-                crate::services::nui::window_keys::note_key(unsafe { raw.repeat() } != 0);
+                window_keys::note_key(unsafe { raw.repeat() } != 0);
                 if app_focused()
                     && let Some(cb) = unsafe { crate::services::read_trampoline::<PumpKeyDownCb>(&CB_PUMP_KEY_DOWN) }
                     && unsafe { cb(raw.sym_u(), sdl::raw_mods()) } != 0
@@ -408,12 +416,18 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
             }
             sdl::SDL_KEYUP => {
                 mod_on_key(unsafe { raw.key_mod() }, kb_mode);
-                keys_down().lock().release(unsafe { raw.sym_u() });
+                let sym = unsafe { raw.sym_u() };
+                // the engine makes the keypad's Enter an Enter when it goes down, but not when it comes up
+                keys_down().lock().release(key_of(sym));
+                window_keys::note_key_up(sym);
                 if matches!(unsafe { raw.scancode() }, sdl::SC_LSHIFT | sdl::SC_RSHIFT) {
                     notify_shift_snap_change();
                 }
             }
             sdl::SDL_TEXTINPUT => {
+                if window_keys::takes_text() {
+                    return 0;
+                }
                 if app_focused()
                     && !sdl::nui_edit_focused()
                     && let Some(cb) = unsafe { crate::services::read_trampoline::<TextCb>(&CB_TEXT) }
@@ -460,6 +474,9 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
             sdl::SDL_MOUSEBUTTONUP => {
                 mod_on_button(sdl::raw_mods(), kb_mode);
                 let btn = unsafe { raw.button() };
+                if window_keys::takes_release(btn) {
+                    return 0;
+                }
                 let panel_dropped = crate::services::ui::native_panels::on_sdl_mouse_up(btn);
                 // The release that drops a stock panel is told too: its press was, and a button the managed side
                 // still counts as held keeps hover and focus off every window until the next click.

@@ -29,16 +29,30 @@ internal static class NuiItemDragRegressions
     }
 
     /// <summary>The press that starts a drag reaches the server as a click, which picks the item; an abandoned drag tells the
-    /// server so it puts the pick down (DD9, DD10). Oracle: the wire text typed here by hand.</summary>
+    /// server so it puts the pick down (DD9, DD10), and says how it ended: over a window, over none, or by an Escape. Oracle: the wire text typed here by hand.</summary>
     private static void CancelPutsBack(Checker check)
     {
         var sent = new System.Collections.Generic.List<string>();
         var was = ServerPolicy.Send;
         ServerPolicy.Send = (minor, ascii) => sent.Add($"{minor:x2}:{ascii}");
-        ItemDragService.Act(DragOutcome.Cancel("cell_1"));
+        ItemDragService.Act(Dragged().Release("", ""));
+        ItemDragService.Act(Dragged().Release("", "stash"));
+        ItemDragService.Act(Dragged().Cancel());
         ItemDragService.Act(DragOutcome.Click("cell_1"));
         ServerPolicy.Send = was;
-        check.Expect(sent.Count == 1 && sent[0] == "48:drop;cell_1;;;", $"DD10 an abandoned drag is a drop on nothing, so the server puts its pick down ({string.Join(" | ", sent)})");
+        check.Expect(sent.Count == 3, $"DD10 each abandoned drag is told, and a click is not ({string.Join(" | ", sent)})");
+        if (sent.Count != 3) return;
+        check.Expect(sent[0] == "48:drop;cell_1;;inv;", $"DD10 a release over no window is a drop on nothing ({sent[0]})");
+        check.Expect(sent[1] == "48:drop;cell_1;;inv;stash", $"DD10 a release between a window's elements names the window ({sent[1]})");
+        check.Expect(sent[2] == "48:drop;cell_1;;inv;!cancel", $"DD10 an Escape is told apart from both ({sent[2]})");
+    }
+
+    private static ItemDragModel Dragged()
+    {
+        var m = new ItemDragModel();
+        m.Press("cell_1", 100, 100, "inv");
+        m.Motion(140, 100);
+        return m;
     }
 
     /// <summary>No confirm window, quiet NUI or policy line ends a carry; only the release does.</summary>

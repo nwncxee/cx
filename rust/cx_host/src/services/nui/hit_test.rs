@@ -6,6 +6,7 @@ use alloc::string::String;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, AtomicPtr, Ordering};
 
+use cx_core::alloy::pass::gui;
 use cx_core::nui::hit::{
     HitDepthState, IMAGE_CAP, MAX_ID_NODES, MAX_SPOTS, MAX_WINDOWS, NK_WINDOW_NAME_BYTES,
     NuiHit, SpotTable, WIN_OUT_OF_PLAY, contains, cstr_len, resref_length,
@@ -64,8 +65,19 @@ static USE_NK_POINTER: AtomicBool = AtomicBool::new(false);
 static CUR_WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 static WATCHING: AtomicBool = AtomicBool::new(false);
-static WATCH_WANT: AtomicBool = AtomicBool::new(false);
-static WATCH_GONE: AtomicBool = AtomicBool::new(false);
+static WATCH: Watch = Watch {
+    want: AtomicBool::new(false),
+    gone: AtomicBool::new(false),
+    pointer: AtomicBool::new(false),
+};
+
+/// What is asked of the window walk each flush: follow the window pressed, tell that it went, note the one under the
+/// pointer.
+struct Watch {
+    want: AtomicBool,
+    gone: AtomicBool,
+    pointer: AtomicBool,
+}
 
 static HITS_COUNT: AtomicI64 = AtomicI64::new(0);
 static TOO_LONG_COUNT: AtomicI64 = AtomicI64::new(0);
@@ -102,6 +114,16 @@ impl WindowId {
             let src = unsafe { core::slice::from_raw_parts(parts.buf, len) };
             id.bytes[..len].copy_from_slice(src);
             id.len = len;
+        }
+        id
+    }
+
+    /// The id in a nuklear window's name, cut to what the name has room for; empty for a window no server made.
+    fn of_name(name: &[u8]) -> Self {
+        let mut id = Self::none();
+        if let Some(shown) = gui::name_bytes(name).strip_prefix(gui::JSON_PREFIX) {
+            id.len = shown.len();
+            id.bytes[..shown.len()].copy_from_slice(shown);
         }
         id
     }
@@ -156,6 +178,8 @@ impl PublishedState {
 static WORK: LazyGlobal<SpinMutex<HitWorkState>> = LazyGlobal::new();
 static GATE: LazyGlobal<SpinMutex<PublishedState>> = LazyGlobal::new();
 static SPOTS: LazyGlobal<SpinMutex<SpotTable>> = LazyGlobal::new();
+/// The server window under the pointer at the last flush, `None` until a flush came since [`follow_pointer`].
+static POINTED: SpinMutex<Option<WindowId>> = SpinMutex::new(None);
 
 #[inline]
 fn work_lock() -> &'static SpinMutex<HitWorkState> {
@@ -770,19 +794,81 @@ pub fn window_id_of(window: isize) -> WindowId {
 
 pub fn watch_top_window() {
     WATCHING.store(false, Ordering::Release);
-    WATCH_GONE.store(false, Ordering::Release);
+    WATCH.gone.store(false, Ordering::Release);
     let has_ctx = !CTX_SLOT.load(Ordering::Acquire).is_null();
-    WATCH_WANT.store(has_ctx, Ordering::Release);
+    WATCH.want.store(has_ctx, Ordering::Release);
 }
 
 pub fn stop_watching() {
-    WATCH_WANT.store(false, Ordering::Release);
+    WATCH.want.store(false, Ordering::Release);
     WATCHING.store(false, Ordering::Release);
-    WATCH_GONE.store(false, Ordering::Release);
+    WATCH.gone.store(false, Ordering::Release);
 }
 
 pub fn take_window_gone() -> bool {
-    WATCH_GONE.swap(false, Ordering::AcqRel)
+    WATCH.gone.swap(false, Ordering::AcqRel)
+}
+
+/// Starts or stops noting, each flush, which server window the pointer is over. What was noted before is forgotten.
+pub fn follow_pointer(on: bool) {
+    WATCH.pointer.store(on, Ordering::Release);
+    *POINTED.lock() = None;
+}
+
+/// The id of the server window under the pointer at the last flush, empty over none; `None` while none was noted.
+pub fn pointed_window() -> Option<WindowId> {
+    *POINTED.lock()
+}
+
+/// The topmost window in play this frame that holds the point, 0 for none.
+///
+/// # Safety
+/// `ctx` must point to a valid `nk_context` and its linked `nk_window` nodes must be valid.
+unsafe fn top_window_at(ctx: isize, mx: f32, my: f32) -> isize {
+    let c = NkContext::new(ctx);
+    let seq = unsafe { c.seq() };
+    let mut top = 0isize;
+    let mut w = unsafe { c.window_begin() };
+    let mut n = 0;
+    while w != 0 && n < MAX_WINDOWS {
+        let win = NkWindow::new(w);
+        let b = win.bounds_ptr();
+        if unsafe { win.seq() } == seq
+            && (unsafe { win.flags() } & WIN_OUT_OF_PLAY) == 0
+            && contains(
+                unsafe { *b },
+                unsafe { *b.add(1) },
+                unsafe { *b.add(2) },
+                unsafe { *b.add(3) },
+                mx,
+                my,
+            )
+        {
+            top = w;
+        }
+        w = unsafe { win.next() };
+        n += 1;
+    }
+    top
+}
+
+/// Notes the server window under the pointer while [`follow_pointer`] is on.
+///
+/// # Safety
+/// `ctx` must point to a valid `nk_context` and its linked `nk_window` nodes must be valid.
+unsafe fn note_pointed(ctx: isize) {
+    let Some((mx, my)) = (unsafe { pointer(ctx) }) else {
+        return;
+    };
+    let top = unsafe { top_window_at(ctx, mx, my) };
+    let id = if top == 0 {
+        WindowId::none()
+    } else {
+        WindowId::of_name(unsafe {
+            core::slice::from_raw_parts(NkWindow::new(top).name_ptr(), NK_WINDOW_NAME_BYTES)
+        })
+    };
+    *POINTED.lock() = Some(id);
 }
 
 /// Advance top-window follow state for one flush frame (`NuiHitTest.TrackWindow`).
@@ -790,9 +876,10 @@ pub fn take_window_gone() -> bool {
 /// # Safety
 /// `CTX_SLOT` and Nuklear window list pointers must be valid when non-null.
 pub unsafe fn track_window() {
-    let want = WATCH_WANT.load(Ordering::Acquire);
+    let want = WATCH.want.load(Ordering::Acquire);
     let watching = WATCHING.load(Ordering::Acquire);
-    if !want && !watching {
+    let follow = WATCH.pointer.load(Ordering::Acquire);
+    if !want && !watching && !follow {
         return;
     }
     let ctx_slot = CTX_SLOT.load(Ordering::Acquire);
@@ -803,35 +890,20 @@ pub unsafe fn track_window() {
     if ctx == 0 {
         return;
     }
+    if follow {
+        unsafe { note_pointed(ctx) };
+        if !want && !watching {
+            return;
+        }
+    }
     let c = NkContext::new(ctx);
     let seq = unsafe { c.seq() };
     if want {
-        WATCH_WANT.store(false, Ordering::Release);
+        WATCH.want.store(false, Ordering::Release);
         let Some((mx, my)) = (unsafe { held_pointer(ctx) }) else {
             return;
         };
-        let mut top = 0isize;
-        let mut w = unsafe { c.window_begin() };
-        let mut n = 0;
-        while w != 0 && n < MAX_WINDOWS {
-            let win = NkWindow::new(w);
-            let b = win.bounds_ptr();
-            if unsafe { win.seq() } == seq
-                && (unsafe { win.flags() } & WIN_OUT_OF_PLAY) == 0
-                && contains(
-                    unsafe { *b },
-                    unsafe { *b.add(1) },
-                    unsafe { *b.add(2) },
-                    unsafe { *b.add(3) },
-                    mx,
-                    my,
-                )
-            {
-                top = w;
-            }
-            w = unsafe { win.next() };
-            n += 1;
-        }
+        let top = unsafe { top_window_at(ctx, mx, my) };
         if top == 0 {
             crate::runtime::log::global_info(&format!(
                 "NuiHitTest: the pointer ({mx},{my}) is over no NUI window -- none followed"
@@ -865,7 +937,7 @@ pub unsafe fn track_window() {
         seen += 1;
     }
     WATCHING.store(false, Ordering::Release);
-    WATCH_GONE.store(true, Ordering::Release);
+    WATCH.gone.store(true, Ordering::Release);
     crate::runtime::log::global_info("NuiHitTest: the followed window is gone");
 }
 
@@ -898,6 +970,12 @@ pub fn spot_pointer_on(slot_idx: usize) -> bool {
         return false;
     };
     contains(e.x, e.y, e.w, e.h, x, y)
+}
+
+/// Where `slot_idx`'s watched texture was drawn last frame (x, y, width, height), `None` when it was not.
+pub fn spot_rect(slot_idx: usize) -> Option<[f32; 4]> {
+    let e = *spots_lock().lock().entries.get(slot_idx)?;
+    e.found.then_some([e.x, e.y, e.w, e.h])
 }
 
 /// Update all watched image spots from this frame's Nuklear draw command queues.
@@ -994,8 +1072,8 @@ pub unsafe fn begin_selfcheck(window_map: isize, array_index: *mut i32, ctx_slot
             array_index: ARRAY_INDEX.swap(array_index, Ordering::AcqRel),
             ctx_slot: CTX_SLOT.swap(ctx_slot, Ordering::AcqRel),
             watching: WATCHING.swap(false, Ordering::AcqRel),
-            watch_want: WATCH_WANT.swap(false, Ordering::AcqRel),
-            watch_gone: WATCH_GONE.swap(false, Ordering::AcqRel),
+            watch_want: WATCH.want.swap(false, Ordering::AcqRel),
+            watch_gone: WATCH.gone.swap(false, Ordering::AcqRel),
             hits: HITS_COUNT.swap(0, Ordering::AcqRel),
             too_long: TOO_LONG_COUNT.swap(0, Ordering::AcqRel),
             work_depth: w.depth,
@@ -1035,8 +1113,8 @@ pub unsafe fn end_selfcheck(snap: *mut HitSelfCheckSnapshot) {
     ARRAY_INDEX.store(saved.array_index, Ordering::Release);
     CTX_SLOT.store(saved.ctx_slot, Ordering::Release);
     WATCHING.store(saved.watching, Ordering::Release);
-    WATCH_WANT.store(saved.watch_want, Ordering::Release);
-    WATCH_GONE.store(saved.watch_gone, Ordering::Release);
+    WATCH.want.store(saved.watch_want, Ordering::Release);
+    WATCH.gone.store(saved.watch_gone, Ordering::Release);
     HITS_COUNT.store(saved.hits, Ordering::Release);
     TOO_LONG_COUNT.store(saved.too_long, Ordering::Release);
     w.depth = saved.work_depth;
@@ -1068,6 +1146,15 @@ pub fn stats() -> (i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_id_is_read_off_the_name_nuklear_holds() {
+        let mut name = [0u8; NK_WINDOW_NAME_BYTES];
+        name[..15].copy_from_slice(b"JsonWindow::hub");
+        assert_eq!(WindowId::of_name(&name).as_bytes(), b"hub");
+        name[..15].copy_from_slice(b"EngineWindow::x");
+        assert_eq!(WindowId::of_name(&name).as_bytes(), b"", "a window no server made has no id");
+    }
 
     #[test]
     fn try_get_current_returns_live_widget_before_publish_and_falls_back_outside() {
