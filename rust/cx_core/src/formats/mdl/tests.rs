@@ -577,17 +577,12 @@ fn a_question_to_the_host_is_paid_for() {
     assert!(more >= 500 * N as i64, "{more} steps for {N} questions");
 }
 
-/// A sheet of eight by eight in the plane `z`, tilted by `tilt` along x, one unit on a side.
+/// A square in the plane `z`, tilted by `tilt` along x, one unit on a side.
 fn sheet(name: &str, bitmap: &str, fields: &str, z: f32, tilt: f32) -> String {
-    let verts: String = (0..81).map(|i| {
-        let (x, y) = ((i % 9) as f32 / 8.0, (i / 9) as f32 / 8.0);
-        alloc::format!("{x} {y} {}\n", z + tilt * x)
-    }).collect();
-    let faces: String = (0..64).map(|i| {
-        let a = i / 8 * 9 + i % 8;
-        alloc::format!("{a} {} {} 1 0 0 0 0\n{} {} {} 1 0 0 0 0\n", a + 1, a + 9, a + 1, a + 10, a + 9)
-    }).collect();
-    alloc::format!("node trimesh {name}\n parent Root\n bitmap {bitmap}\n{fields} verts 81\n{verts} faces 128\n{faces}endnode\n")
+    let far = z + tilt;
+    let verts = alloc::format!("0 0 {z}\n1 0 {far}\n0 1 {z}\n1 1 {far}\n");
+    let faces = "0 1 2 1 0 0 0 0\n1 3 2 1 0 0 0 0\n";
+    alloc::format!("node trimesh {name}\n parent Root\n bitmap {bitmap}\n{fields} verts 4\n{verts} faces 2\n{faces}endnode\n")
 }
 
 /// The least room of the vertices of each mesh, infinite for one that has none.
