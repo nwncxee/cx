@@ -53,6 +53,10 @@ parts that wait for a mesh, and where a line C# has yet to do reads a seat the f
 | the clocks | Rust in a call, and C#'s game thread for what it changes itself | anyone between two calls |
 | the grid | Rust, in a call of the game thread's | a query, which is such a call |
 
+Two waits are bounded. Of the parts that wait for a mesh, a frame asks for 16,384, in turn when there are more. Of those that found no free
+seat, it looks at 16,384 while seats are free, and one that has died takes no seat from those behind it. When a line throws, the lines behind it
+are done with the next frame, which first folds what was marked since over rows that were walked already.
+
 A line names its slot and its part, since the table may be ahead of it: do a slot's columns between its `Seat` line and its next `Vacate`.
 
 ## Adding a service
