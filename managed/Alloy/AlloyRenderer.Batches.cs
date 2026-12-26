@@ -1995,13 +1995,6 @@ public sealed unsafe partial class AlloyRenderer
             }
             else
             {
-                DrainStageDeps();
-                if (parallel)
-                {
-                    // a worker that broke off never said what it resolved, so every record is sent
-                    TakeWritten(chunks);
-                    _recDirtyAll = true; RecordUploads.Claim(RecordWhole.Marks);
-                }
                 if (parallel) { StageBroke(routed, lightingOn); Renderer.Threads.SetTransient(0); _log?.Info("AlloyRenderer: /alloy threads stood down by a StagePool fault; the frame re-staged serially (set /alloy threads again to re-arm)"); }
                 StageShare(0, 1, main: true, again: false);
                 TakeWritten(1);
@@ -2013,12 +2006,21 @@ public sealed unsafe partial class AlloyRenderer
         if (parallel) FrameZones.Add(FrameZones.Zone.Chase, tStage);
     }
 
-    /// <summary>A worker threw, or has not come back: the pass is staged again with other lists. One still at it keeps those it has and
-    /// stops at its next part.</summary>
+    /// <summary>A worker threw, or has not come back. What became of its parts nobody said: some may be resolved and not written, some
+    /// written and on no list. So the pass is staged again as from nothing, which marks every record, bound and caster it has, and
+    /// whoever keeps something made of them is told that it moved. A worker still at it keeps the lists it has and stops at its next
+    /// part. The one it is at it may yet write, by the old epoch, for which that part is staged anew.</summary>
     private static void StageBroke(int routed, bool lightingOn)
     {
         System.Threading.Volatile.Write(ref _stageDispatch.Lists.Over[0], 1);
         _stageDispatch.Lists = new();
+        InvalidateRecords(RecordWhole.Marks);
+        _recDirtyAll = true;       // a part this pass does not draw may have another texture's handle
+        CasterGen++; BoxGen++;     // with the epoch the casters are collected, not only those who began to cast admitted
+        StaticSetChanged();
+        // who was to wait for a texture waits again
+        _stageDep.Count = 0;
+        Array.Clear(_stageDep.RegMask);
         NoteStagePass(routed, lightingOn);
     }
 

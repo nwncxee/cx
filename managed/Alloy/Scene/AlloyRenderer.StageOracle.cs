@@ -39,7 +39,10 @@ public sealed unsafe partial class AlloyRenderer
         private readonly DrawRecordBlock[] _records = new DrawRecordBlock[Window];
         private readonly TexHandles[] _handles = new TexHandles[Window];
         private readonly Matrix4x4[][] _bones = [new Matrix4x4[Window * BoneCount], new Matrix4x4[Window * BoneCount]];
-        private int _parity, _bonesHeld, _routed;
+        // and of the bounds: two copies for the cull, which takes a frame's marks in the next one too, and one for the casters
+        private readonly (Sphere Sphere, CullBox Box)[][] _bounds = [Standing(), Standing()];
+        private readonly Sphere[] _castBounds = _dCastSph.AsSpan(0, Window).ToArray();
+        private int _parity, _bonesHeld, _routed, _boundsTurn;
         private bool _again;
         private long[] _from;
         private (long Settled, long Stable, long Dissolve) _did;
@@ -219,6 +222,7 @@ public sealed unsafe partial class AlloyRenderer
             yield return ("batch rows", BatchRows(said, step));
             yield return ("palettes", Palettes());
             (string sent, string order) = Sent();
+            SendBounds();
             yield return ("sent", sent);
             if (_by == StagedBy.Main) yield return ("order", order);
             yield return ("casters", Casters());
@@ -368,6 +372,24 @@ public sealed unsafe partial class AlloyRenderer
             }
             (_recDirtyN, _recDirtyAll, _texHDirty) = (0, false, false);
             return (sent == "-" ? "-" : sent, n == 0 ? "-" : as_);
+        }
+
+        private static (Sphere, CullBox)[] Standing() => [.. Enumerable.Range(0, Window).Select(static i => (_dSph[i], _dBox[i]))];
+
+        /// <summary>The bounds this step has to send. What it does not name, the GPU has.</summary>
+        private void SendBounds()
+        {
+            (Sphere, CullBox)[] cull = _bounds[_boundsTurn ^= 1];
+            TakeCullSphereDirty(out ReadOnlySpan<int> before, out ReadOnlySpan<int> now, out bool whole);
+            foreach (int i in whole ? [.. Enumerable.Range(0, Window)] : (int[])[.. before, .. now]) if (i < Window) cull[i] = (_dSph[i], _dBox[i]);
+            TakeCastSphereDirty(out now, out whole);
+            foreach (int i in whole ? [.. Enumerable.Range(0, Window)] : now.ToArray()) if (i < Window) _castBounds[i] = _dCastSph[i];
+            for (int i = 0; i < Math.Min(_ownCount, Window); i++)
+            {
+                if (_oDbPart[i] < 0 || _gate[i].RecGen == 0) continue;
+                _expect(cull[i].Equals((_dSph[i], _dBox[i])), $"seat {i}'s bounds moved and are not among those sent to the cull");
+                _expect(_castBounds[i].Equals(_dCastSph[i]), $"seat {i}'s bounds moved and are not among those sent to the casters");
+            }
         }
 
         private static string Casters()

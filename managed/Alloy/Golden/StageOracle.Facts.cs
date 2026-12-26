@@ -32,7 +32,11 @@ internal static partial class RecipeOracle
                 s.Stages("posed where nobody looks", s.PosedOffScreen);
             });
             var shared = new Script { _check = check, _log = log, _by = AlloyRenderer.StagedBy.Chunks, _asTheGame = true };
-            RunSeats(() => shared.Stages("no room to wait", shared.NoRoomToWait));
+            RunSeats(() =>
+            {
+                shared.Stages("no room to wait", shared.NoRoomToWait);
+                shared.Stages("a worker is lost", shared.WorkerLost);
+            });
         }
 
         /// <summary>The facts that say what a part is, not what became of its record.</summary>
@@ -127,6 +131,17 @@ internal static partial class RecipeOracle
             }
         }
 
+        /// <summary>The object is elsewhere, told to nobody but the pass: the fold would do the same first. Then the same of its shadow.</summary>
+        private static void Push(DbId id, float by)
+        {
+            foreach (int p in PartsOf(id)) { SceneDb.PartWorld[p] = Matrix4x4.CreateTranslation(SceneDb.ObjPos[id.Index] + new Vector3(by, 0, 0)); SceneDb.Parts.Mark(p, Dirty.Xform); }
+        }
+        private static void Shades(DbId id, bool does)
+        {
+            SceneDb.ObjFlags[id.Index] = does ? TileOf : TileOf | ObjFlag.NoShadow;
+            SceneDb.Touch(id, Dirty.Material);
+        }
+
         private void PassesLeave()
         {
             Picture("orc_o");
@@ -143,16 +158,6 @@ internal static partial class RecipeOracle
             Is("a tile throws no shadow", () => Shades(tile, false), []);
             Is("and does again", () => Shades(tile, true), [], admitted: [tile]);
 
-            // told to nobody but the pass, for the fold would do the same first
-            static void Push(DbId id, float by)
-            {
-                foreach (int p in PartsOf(id)) { SceneDb.PartWorld[p] = Matrix4x4.CreateTranslation(SceneDb.ObjPos[id.Index] + new Vector3(by, 0, 0)); SceneDb.Parts.Mark(p, Dirty.Xform); }
-            }
-            static void Shades(DbId id, bool does)
-            {
-                SceneDb.ObjFlags[id.Index] = does ? TileOf : TileOf | ObjFlag.NoShadow;
-                SceneDb.Touch(id, Dirty.Material);
-            }
             void Is(string what, Action change, DbId[] bounds, DbId[]? admitted = null, long boxes = 0, long ofBatches = 0, int tiles = 0, int objects = 0, int creatures = 0)
             {
                 Folds($"before {what}", 3);
@@ -257,6 +262,71 @@ internal static partial class RecipeOracle
             _check.Expect(AlloyRenderer.DiffuseForCheck(SlotOf(PartOf(x))) != name, "the part draws the picture that is there");
             Waits("the other comes", 12);
             _check.Expect(AlloyRenderer.StageForCheck.HandleOf(SlotOf(PartOf(x)), 1) != 0, "and the other when it comes");
+        }
+
+        /// <summary>A run is given up over one worker, and the main thread stages the pass alone: what stands then is what a pass from
+        /// nothing leaves, all of it is sent, and nothing the worker does when it goes on is seen. Each kind of thing a share hands on
+        /// happens to a part of every share. Oracle: a pass from nothing after it, and what <c>Step</c> holds the GPU to have.</summary>
+        private void WorkerLost()
+        {
+            const int Of = 4;   // of each kind, and as many shares
+            Picture("orc_o"); Picture("orc_other");
+            ModelDef skin = Skinned("orc_skin"), box = Model("orc_box", Quad("orc_o"));
+            var kinds = new List<DbId>[6];
+            for (int kind = 0; kind < kinds.Length; kind++) kinds[kind] = [];
+            for (int k = 0, x = 0; k < Of; k++)
+                for (int kind = 0; kind < kinds.Length; kind++)
+                    kinds[kind].Add(Thing(kind == 0 ? skin : box, new Vector3(x += 5, 0, 0), kind switch { 0 => ObjFlag.Creature, 1 => Still, 2 => TileOf, _ => ObjFlag.None }));
+            (List<DbId> poses, List<DbId> still, List<DbId> tile, List<DbId> named, List<DbId> fades, List<DbId> dead) = (kinds[0], kinds[1], kinds[2], kinds[3], kinds[4], kinds[5]);
+            int[] bones = [.. poses.Select(static _ => AlloyRenderer.DbAllocBone())];
+            for (int k = 0; k < Of; k++) Pose(bones[k] * AlloyRenderer.BoneCount, k, 64);
+            int round = 0;
+            foreach (AlloyRenderer.StageForCheck.Lost how in Enum.GetValues<AlloyRenderer.StageForCheck.Lost>())
+                for (int who = 1; who < Of; who++)
+                {
+                    bool on = (round++ & 1) == 0;
+                    string what = $"worker {who} {how}", late = $"orc_late{round}";
+                    foreach (DbId id in tile) Shades(id, !on);
+                    Folds($"before {what}", 3);
+                    Picture(late); _on.Tex.Files[late].Busy = 2;
+                    ModelDef waits = Model($"orc_waits{round}", Quad(late));
+                    DbId[] waiting = [.. Enumerable.Range(0, Of).Select(k => Thing(waits, new Vector3(5 * k, 10, 0)))];
+                    foreach (DbId id in named.Concat(dead)) ObjectTex.Replace(id, on ? "orc_o" : "orc_other", on ? "orc_other" : "orc_o");
+                    for (int k = 0; k < Of; k++) Stands(PartOf(poses[k]), on ? bones[k] * AlloyRenderer.BoneCount : -1);
+                    FoldOnly();
+                    foreach (DbId id in still) Push(id, round);
+                    foreach (DbId id in tile) Shades(id, on);
+                    foreach (DbId id in fades) { SceneDb.ObjTint[id.Index].W = on ? 0.5f : 1f; SceneDb.Touch(id, Dirty.Material); }
+                    foreach (DbId id in dead) SceneDb.PartObj[PartOf(id)] = DbId.Make(id.Index, id.Gen + 1);
+                    int[] kept = AlloyRenderer.StageForCheck.KeptBy();
+                    Action goesOn = _stage!.Loses(who, how);
+                    _stage.Pass();
+                    Step(what);
+                    _check.Expect(AlloyRenderer.StageForCheck.KeptBy().Zip(kept).All(static g => g.First != g.Second), $"{what}: whoever keeps something of the parts is told; {string.Join(' ', kept)} is now {string.Join(' ', AlloyRenderer.StageForCheck.KeptBy())}");
+                    string done = AlloyRenderer.StageForCheck.Everything();
+                    goesOn();
+                    _check.Expect(done == AlloyRenderer.StageForCheck.Everything(), $"{what}: it goes on, and writes among what is another pass's now");
+                    foreach (DbId id in dead) SceneDb.PartObj[PartOf(id)] = id;
+                    int[] all = [.. Everything().Except(dead).SelectMany(PartsOf).Select(SlotOf).Where(static s => s >= 0)];
+                    string[] stands = AlloyRenderer.StageForCheck.Standing(all);
+                    _stage.Rearmed();
+                    _stage.Anew();
+                    string[] anew = AlloyRenderer.StageForCheck.Standing(all);
+                    _check.Expect(stands.SequenceEqual(anew), $"{what}: what is left is not what a pass from nothing leaves: {stands.Zip(anew).FirstOrDefault(static p => p.First != p.Second)}");
+                    Step($"{what}, and a pass anew"); FrameGoes();
+                    bool told = false;
+                    for (int k = 0; k < 8 && !told; k++)
+                    {
+                        _on.Tex.Clock.Step(2000); _on.Tex.Work(); TexRegistry.Drain(); TexRegistry.Tick();
+                        told = waiting.All(static id => (SceneDb.Parts.DirtyAt(PartOf(id)) & Dirty.Texture) != 0);
+                        FoldOnly(); FrameGoes();
+                    }
+                    _check.Expect(told, $"{what}: who waits for a picture is told when it comes");
+                    foreach (DbId id in waiting) Gone(id);
+                }
+            foreach (DbId id in poses) foreach (int p in PartsOf(id)) Stands(p, -1);
+            foreach (int b in bones) AlloyRenderer.DbFreeBone(b);
+            Fold("the poses are given back");
         }
 
         /// <summary>A part whose object is gone draws nothing, but the name its record was given is sent like any other's.</summary>
