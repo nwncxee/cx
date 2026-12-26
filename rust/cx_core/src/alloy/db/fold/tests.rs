@@ -698,23 +698,35 @@ fn a_mark_made_after_a_frame_broke_off_is_not_lost() {
     h.frame();
     assert_eq!(h.pieces, 0, "and it is over");
 
-    // an object before it, one that came to life in that frame and one that did not
-    let new = h.make(WORLD, 0, &[1]).unwrap();
+    // objects before it: one that came to life in that frame, one on the row of another, one that was there, and one that nobody marks again
+    let mut h = Host::new(16, 8);
+    let o = h.make(WORLD, 0, &[2, -1, 3]).unwrap();
+    let again = h.make(WORLD, 0, &[1]).unwrap();
     let other = h.make(WORLD, 0, &[1]).unwrap();
+    let idle = h.make(WORLD, 0, &[1]).unwrap();
     h.frame();
-    h.end(new);
+    h.end(again);
     h.db.mark(Of::Objects, o, DIRTY_VISIBLE);
+    h.db.mark(Of::Objects, idle, DIRTY_XFORM);
+    let again = h.make(WORLD, 0, &[2]).unwrap();
     let new = h.make(WORLD, 0, &[2]).unwrap();
     h.db.mark(Of::Objects, other, DIRTY_TREE);
     h.trips = Some(Recast);
     h.frame();
-    assert_eq!((h.whats().contains(&Recast), h.db.objects.head().dirty_n), (false, 3));
-    for o in [o, new] {
+    assert_eq!((h.whats().contains(&Recast), h.db.objects.head().dirty_n), (false, 5));
+    for o in [o, new, again] {
         h.db.object[o].scene = PANEL;
         h.db.mark(Of::Objects, o, DIRTY_VISIBLE);
     }
     h.frame();
-    assert_eq!(h.drawn.values().map(|d| h.db.owner[d.part as usize]).collect::<Vec<_>>(), [h.id(other)], "the panel's have no seat");
+    let mut drawn: Vec<u32> = h.drawn.values().map(|d| h.db.owner[d.part as usize]).collect();
+    drawn.sort_unstable();
+    assert_eq!(drawn, [h.id(other), h.id(idle)], "the panel's have no seat");
+    let said = |what, o: usize| h.log.iter().filter(|l| (l.what, l.row, l.with) == (what, o as i32, WORLD as i32)).count();
+    assert_eq!([said(Left, o), said(Left, new), said(Joined, new)], [1, 1, 0], "each leaves the world once, and nobody joins it anew");
+    let part = h.db.object[idle].first;
+    let staged: Vec<u8> = h.log.iter().filter(|l| l.what == Stage && l.row == part).map(|l| l.how).collect();
+    assert_eq!(staged, [0], "and who was not marked again is folded once");
 }
 
 #[test]
