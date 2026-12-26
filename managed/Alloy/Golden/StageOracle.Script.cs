@@ -14,19 +14,22 @@ namespace CX.Alloy;
 internal static partial class RecipeOracle
 {
     /// <summary>The rows of <see cref="StageOracle"/>: its scenes on this oracle's host, staged by <paramref name="by"/>.</summary>
-    internal static List<string> StageRows(Checker check, ExtenderLog log, StringBuilder? said, AlloyRenderer.StagedBy by = AlloyRenderer.StagedBy.Main)
-        => Script.StageRows(check, log, said, by);
+    internal static List<string> StageRows(Checker check, ExtenderLog log, StringBuilder? said, AlloyRenderer.StagedBy by = AlloyRenderer.StagedBy.Main, bool asTheGame = false)
+        => Script.StageRows(check, log, said, by, asTheGame);
 
     private sealed partial class Script
     {
-        internal static List<string> StageRows(Checker check, ExtenderLog log, StringBuilder? said, AlloyRenderer.StagedBy by)
+        internal static List<string> StageRows(Checker check, ExtenderLog log, StringBuilder? said, AlloyRenderer.StagedBy by, bool asTheGame)
         {
-            var s = new Script { _check = check, _log = log, _said = said, _by = by };
+            var s = new Script { _check = check, _log = log, _said = said, _by = by, _asTheGame = asTheGame };
             RunSeats(s.PlayStages);
             return s._rows;
         }
 
         private AlloyRenderer.StagedBy _by;
+        /// <summary>A frame begins before its fold, and what that wrote is of the frame that draws it. The recorded rows are of frames
+        /// that began after it, in which the stage does alone what it shares with the fold else: a move, and what was before it.</summary>
+        private bool _asTheGame;
         /// <summary>What the scene that runs has staged, when it is one of <see cref="StageOracle"/>'s.</summary>
         private AlloyRenderer.StageForCheck? _stage;
 

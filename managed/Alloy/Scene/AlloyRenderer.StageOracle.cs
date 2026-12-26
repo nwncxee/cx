@@ -46,6 +46,8 @@ public sealed unsafe partial class AlloyRenderer
 
         internal Vector3 Eye { set => _eyePos = value; }
         internal bool Lit = true, Backwards, LooksAway;
+        /// <summary>A part the camera does not see: the fold has it, and no pass does.</summary>
+        internal Func<int, bool>? OffScreen;
         /// <summary>Is there a white stand-in for a part whose picture is not there? Until the main thread has minted one, a worker leaves such a part to it.</summary>
         internal static bool White
         {
@@ -128,24 +130,34 @@ public sealed unsafe partial class AlloyRenderer
 
         // ---- a pass ----
 
-        /// <summary>Stages every seat as a colour pass does that sees all of them: posed first, the draw order as the route has it
-        /// with nothing culled, a faded part among the blended ones. <paramref name="again"/> is a second pass of a frame.</summary>
+        private bool _begun;
+
+        /// <summary>A frame begins as the game's does, before its fold; the next pass is of it. Without this a pass begins one itself,
+        /// so that what the fold wrote is a frame old.</summary>
+        internal void Begin() { _frameSeq++; _begun = true; }
+
+        /// <summary>Stages every seat as a colour pass does that sees all of them but those <see cref="OffScreen"/>: posed first, the
+        /// draw order as the route has it, a faded part among the blended ones. <paramref name="again"/> is a second pass of a frame.</summary>
         internal void Pass(bool again = false)
         {
             _again = again;
-            if (!again) _frameSeq++;
+            if (!again && !_begun) _frameSeq++;
+            _begun = false;
             _ = DbOrder();
             PoseSkinned();
-            int all = DbOrder(), n = _routed = LooksAway ? 0 : all;
+            int all = DbOrder(), n = 0;
             var unused = default(StageCounters);
-            for (int k = 0; k < n; k++)
+            for (int at = 0; at < all && !LooksAway; at++)
             {
-                int i = _order[Backwards ? n - 1 - k : k], part = _oDbPart[i];
+                int i = _order[Backwards ? all - 1 - at : at], part = _oDbPart[i], k = n;
+                if (OffScreen?.Invoke(part) == true) continue;
                 int cls = _oCls[i];
                 if (cls <= (int)AlloyClass.Cutout && Faded(part)) cls = (int)AlloyClass.Blended;
                 (_pass[k], _passCls[k]) = (i, (byte)cls);
                 _passDis[k] = cls <= (int)AlloyClass.Blended && Dissolves(i, _oTri[i], ref unused);
+                n++;
             }
+            _routed = n;
             BeginCasterTouched();
             (long Settled, long Stable, long Dissolve) was = (Counters._recSettled, Counters._recStable, Counters._ownDissolve);
             StageSelectedRange(n, Lit);

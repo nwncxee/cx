@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using CX.Alloy.Db;
@@ -18,7 +19,7 @@ internal static partial class RecipeOracle
     {
         internal static void StageFacts(Checker check, ExtenderLog log)
         {
-            var s = new Script { _check = check, _log = log, _by = AlloyRenderer.StagedBy.Main };
+            var s = new Script { _check = check, _log = log, _by = AlloyRenderer.StagedBy.Main, _asTheGame = true };
             RunSeats(() =>
             {
                 s.Stages("what is said of a part", s.PartsSpokenOf);
@@ -28,8 +29,9 @@ internal static partial class RecipeOracle
                 s.Stages("a name of the dead", s.DeadRenamed);
                 s.Stages("who rides", s.Riders);
                 s.Stages("another's picture on a part at rest", s.StalePicture);
+                s.Stages("posed where nobody looks", s.PosedOffScreen);
             });
-            var shared = new Script { _check = check, _log = log, _by = AlloyRenderer.StagedBy.Chunks };
+            var shared = new Script { _check = check, _log = log, _by = AlloyRenderer.StagedBy.Chunks, _asTheGame = true };
             RunSeats(() => shared.Stages("no room to wait", shared.NoRoomToWait));
         }
 
@@ -195,7 +197,6 @@ internal static partial class RecipeOracle
             SceneDb.ObjRunRoot[sword.Index] = default;
         }
 
-        /// <summary>A part whose object is gone draws nothing, but the name its record was given is sent like any other's.</summary>
         /// <summary>A part at rest is asked its textures once in 512 frames, whether or not somebody said that they moved.</summary>
         private void StalePicture()
         {
@@ -208,6 +209,35 @@ internal static partial class RecipeOracle
             uint was = AlloyRenderer.StageForCheck.Spoil(slot);
             for (int k = 0; k < 512; k++) _stage.Pass();
             _check.Expect(AlloyRenderer.StageForCheck.HandleOf(slot, 0) == was && _stage.Missed() == 1, "one that shows another's picture gets its own back, and is counted");
+        }
+
+        /// <summary>Creatures come and are posed where the camera does not look: the fold wrote their records before they were posed, no
+        /// pass stages them, and the audit does not take that for another's bones. Then they are seen.</summary>
+        private void PosedOffScreen()
+        {
+            const int Of = 128, Walk = 64;   // enough that every share of the seats has some; frames the audit takes to come round
+            ModelDef m = Skinned("orc_skin");
+            Thing(m, new Vector3(1, 1, 0));
+            Fold("one stands there");
+            var come = new HashSet<int>();
+            _stage!.OffScreen = p => come.Contains(p);
+            int[] bones = [.. Enumerable.Range(0, Of).Select(static _ => AlloyRenderer.DbAllocBone())];
+            for (int k = 0; k < Of; k++)
+            {
+                DbId id = Thing(m, new Vector3(k, 5, 0), ObjFlag.Creature);
+                come.UnionWith(PartsOf(id));
+                Pose(bones[k] * AlloyRenderer.BoneCount, k, 64);
+                foreach (int part in (int[])[1, 2]) Stands(PartOf(id, part), bones[k] * AlloyRenderer.BoneCount);
+            }
+            string said = "";
+            for (int k = 0; k <= Walk && said == ""; k++) { Fold($"behind the camera, frame {k}"); said = StageTable.Audited(); }
+            _check.Expect(said == "", $"{Of} posed creatures come behind the camera, and the audit says{said}");
+            _stage.OffScreen = null;
+            Fold("in view");
+            _stage.Sound("seen at last");
+            foreach (int p in come) Stands(p, -1);
+            foreach (int b in bones) AlloyRenderer.DbFreeBone(b);
+            Fold("every slot given back");
         }
 
         /// <summary>A worker gives a part one picture and finds no room to note that it waits for the next: the main thread, which does
@@ -229,6 +259,7 @@ internal static partial class RecipeOracle
             _check.Expect(AlloyRenderer.StageForCheck.HandleOf(SlotOf(PartOf(x)), 1) != 0, "and the other when it comes");
         }
 
+        /// <summary>A part whose object is gone draws nothing, but the name its record was given is sent like any other's.</summary>
         private void DeadRenamed()
         {
             Picture("orc_o"); Picture("orc_other");

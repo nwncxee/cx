@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using CX.Framework;
 
 namespace CX.Alloy;
@@ -16,10 +17,17 @@ internal static class StageOracle
     {
         var check = new Checker(log, "StageOracle.SelfCheck");
         if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the script would run through the session's own seats"); return; }
-        List<string> rows = RecipeOracle.StageRows(check, log, null);
-        TexOracle.Compare(check, rows, "golden/StageOracle", "stage-oracle", said => RecipeOracle.StageRows(check, log, said));
+        List<string> rows = Both(null);
+        TexOracle.Compare(check, rows, "golden/StageOracle", "stage-oracle", said => Both(said));
         log.Info(check.Ok ? $"StageOracle.SelfCheck: passed ({rows.Count} rows)" : "StageOracle.SelfCheck: FAILED");
+
+        List<string> Both(StringBuilder? said) => [.. RecipeOracle.StageRows(check, log, said), .. AsTheGame(RecipeOracle.StageRows(check, log, said, asTheGame: true))];
     }
+
+    /// <summary>One row for each scene and kind of <paramref name="rows"/>.</summary>
+    private static IEnumerable<string> AsTheGame(List<string> rows)
+        => rows.GroupBy(static r => (Kind: r[..r.IndexOf('\t')], Scene: Key(r).Split('\t')[1].Split(": ")[0]))
+               .Select(static g => $"as the game\t{g.Key.Scene}: {g.Key.Kind}\t{g.Count()} rows {Db.TexRegistry.OracleHost.Digest(string.Join('\n', g))}");
 
     /// <summary>Whoever stages a pass leaves the same words: four chunks one after the other, the other way about, and the pool.
     /// Oracle: the rows of the main thread alone, but for the order in which records were marked.</summary>
@@ -28,14 +36,17 @@ internal static class StageOracle
     {
         var check = new Checker(log, "StageOracle.WorkersSelfCheck");
         if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the script would run through the session's own seats"); return; }
-        List<string> alone = [.. RecipeOracle.StageRows(check, log, null).Where(static r => !r.StartsWith("order\t", StringComparison.Ordinal))];
-        foreach (AlloyRenderer.StagedBy by in (AlloyRenderer.StagedBy[])[AlloyRenderer.StagedBy.Chunks, AlloyRenderer.StagedBy.ChunksBackwards, AlloyRenderer.StagedBy.Pool])
+        foreach (bool asTheGame in (bool[])[false, true])
         {
-            List<string> rows = RecipeOracle.StageRows(check, log, null, by);
-            Dictionary<string, string> now = rows.ToDictionary(Key, static r => r);
-            string[] apart = [.. alone.Where(r => now.GetValueOrDefault(Key(r)) != r)];
-            check.Expect(rows.Count == alone.Count && apart.Length == 0, $"{by} leaves the {alone.Count} rows the main thread alone does; it left {rows.Count}, and {apart.Length} of the main thread's are other or none");
-            foreach (string r in apart.Take(Shown)) check.Expect(false, $"{by}: `{now.GetValueOrDefault(Key(r), "nothing")}` for `{r}`");
+            List<string> alone = [.. RecipeOracle.StageRows(check, log, null, asTheGame: asTheGame).Where(static r => !r.StartsWith("order\t", StringComparison.Ordinal))];
+            foreach (AlloyRenderer.StagedBy by in (AlloyRenderer.StagedBy[])[AlloyRenderer.StagedBy.Chunks, AlloyRenderer.StagedBy.ChunksBackwards, AlloyRenderer.StagedBy.Pool])
+            {
+                List<string> rows = RecipeOracle.StageRows(check, log, null, by, asTheGame);
+                Dictionary<string, string> now = rows.ToDictionary(Key, static r => r);
+                string[] apart = [.. alone.Where(r => now.GetValueOrDefault(Key(r)) != r)];
+                check.Expect(rows.Count == alone.Count && apart.Length == 0, $"{by} leaves the {alone.Count} rows the main thread alone does; it left {rows.Count}, and {apart.Length} of the main thread's are other or none");
+                foreach (string r in apart.Take(Shown)) check.Expect(false, $"{by}: `{now.GetValueOrDefault(Key(r), "nothing")}` for `{r}`");
+            }
         }
         log.Info(check.Ok ? "StageOracle.WorkersSelfCheck: passed" : "StageOracle.WorkersSelfCheck: FAILED");
     }

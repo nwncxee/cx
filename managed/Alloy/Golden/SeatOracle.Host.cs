@@ -168,6 +168,7 @@ internal static partial class RecipeOracle
 
         private void FoldOnly()
         {
+            if (_asTheGame) _stage?.Begin();
             int recycled = DbFeed.Recycled, bad = DbFeed.BadRange, leaked = DbFeed.LeakedJoins, bare = DbFeed.NoRecipe, over = DbFeed.RetryOverflow;
             int wrote = DbFeed.FoldForCheck();
             SceneDb.Objects.TakeDirty();

@@ -81,7 +81,7 @@ public sealed unsafe partial class AlloyRenderer
         internal void Sound(string when)
         {
             string found = Audited(), want = Widowed == 0 ? "" : $" seats in a pose slot nobody holds {Widowed}";
-            (want, Widowed) = (want + want, 0);
+            Widowed = 0;
             _expect(found == want, $"{when}, staged words speak of somebody else:{found} (the script made it say:{want})");
             _expect(_settledAt.Misses == _missed, $"{when}, {_settledAt.Misses - _missed} settled parts had changed with no mark");
             _missed = _settledAt.Misses;
@@ -90,23 +90,14 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>Seats whose pose slot the scene has given back under them, which the next <see cref="Sound"/> has to name.</summary>
         internal int Widowed;
 
-        /// <summary>What two walks of the audit find, of which each looks at every other share of the seats as of the last pass.</summary>
+        /// <summary>What a whole walk of the audit finds, as of the last pass.</summary>
         internal static string Audited()
         {
-            string all = "";
             StageTable.Pass pass = _stageDispatch.Pass[0];
-            int frame = pass.Frame;
-            long walks = StageTable.Audit(&pass), until = walks + 3;
-            for (int k = 1; walks < until; k++)
-            {
-                // an odd number of calls a walk, so that the shares change places
-                pass.Frame = (k & 1) != 0 ? int.MinValue + k : frame;
-                long now = StageTable.Audit(&pass);
-                if (now == walks) continue;
-                (walks, all) = (now, now == until - 2 ? "" : all + StageTable.Audited());   // the first had begun before
-                pass.Frame = int.MinValue; StageTable.Audit(&pass);
-            }
-            return all;
+            pass.Frame = int.MinValue;
+            // the walk that is under way began in another state
+            for (long walks = StageTable.Audit(&pass), until = walks + 2; walks < until; walks = StageTable.Audit(&pass)) pass.Frame++;
+            return StageTable.Audited();
         }
 
         /// <summary>The settled parts found stale since this was last asked, or since the scene began.</summary>

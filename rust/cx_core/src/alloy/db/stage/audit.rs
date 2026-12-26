@@ -1,11 +1,11 @@
-//! Looks for a seat whose staged words speak of somebody else: a share of the seats a frame, after the frame's first pass, when
-//! poses, records and casters have been told of the same scene. It counts and changes nothing. In a sound session every count is 0;
+//! Looks for a seat whose staged words speak of somebody else: a share of the seats a frame, and of the parts that are drawn, after the
+//! frame's first pass, when poses, records and casters have been told of the same scene. It counts and changes nothing. In a sound session every count is 0;
 //! one that is not is a surface bent by another's bones, or one that is drawn or casts for nobody. A settled part whose words went
 //! stale is found by its own full stage, one frame in 64.
 
 use core::sync::atomic::Ordering::Relaxed;
 
-use super::{Pass, Stage};
+use super::{Pass, STAGED, Stage};
 use crate::alloy::db::poses::Poses;
 
 /// Calls one walk of the seats takes.
@@ -79,9 +79,21 @@ impl Stage {
                 let s = self.settled[i].get_mut();
                 wrong(Kind::Row, s.valid != 0 && s.enroll == gate.enroll.load(Relaxed) && s.part != part);
                 wrong(Kind::Nobodys, bone >= 0 && !poses.holds((bone / BONES) as usize));
-                // what this frame wrote is of the pose there is; who was not drawn since is asked again before it is
+            }
+        }
+        // Only who is drawn: a record is written before its part is posed, and says so once the part is staged, which one the camera
+        // does not see is not.
+        let ranks = usize::try_from(p.routed).unwrap_or(0);
+        for rank in ranks * a.turn / SHARES..ranks * (a.turn + 1) / SHARES {
+            // SAFETY: a rank of the pass, whose slot is compared with the tables before it is used, and nobody writes them now.
+            unsafe {
+                let Some(i) = usize::try_from(p.slot.add(rank).read()).ok().filter(|&i| i < n) else { continue };
+                if p.verdict.add(rank).read() != STAGED {
+                    continue;
+                }
+                let bone = p.bone.add(i).read();
                 let reads = if bone >= 0 { bone as f32 } else { (*(*p.columns).feat.add(i))[1] };
-                wrong(Kind::Bones, gate.rec_frame.load(Relaxed) == p.frame && (*p.record.add(i)).feat[1] != reads);
+                a.found[Kind::Bones as usize] += i32::from((*p.record.add(i)).feat[1] != reads);
             }
         }
         a.turn += 1;
@@ -157,44 +169,29 @@ mod tests {
         (w.full.cast_ok[2], w.bone[2]) = (1, 0);
         assert_eq!(walked(&mut w, &mut stage, &poses), [0, 0, 0, 1, 1], "an empty seat, posed and casting");
 
-        // what a frame wrote for the seat reads the bones the seat has
+        // who is drawn reads the bones the seat has
         (w.full.cast_ok[2], w.bone[2]) = (0, -1);
-        let wrote = |w: &World, i: usize, frame: i32| {
-            // SAFETY: a gate of the seats.
-            unsafe { (*w.seats.view().gate.add(i)).rec_frame.store(frame, Relaxed) };
-        };
-        for (bone, frames) in [(5.0, 0), (64.0, 1), (0.0, 1)] {
-            w.record[1].feat[1] = bone;
-            for _ in 0..SHARES {
-                w.rest.frame += 1;
-                wrote(&w, 1, w.rest.frame);
-                let p = w.pass();
-                w.lend(&mut stage);
-                // SAFETY: as above.
-                unsafe { stage.audit(&p, &poses) };
-            }
-            assert_eq!(stage.audited(Kind::Bones as usize), Some((NAMES[2], frames)), "a record that says bone {bone}");
+        w.verdict.fill(0);
+        w.record[1].feat[1] = 5.0;
+        assert_eq!(walked(&mut w, &mut stage, &poses), [0; KINDS], "posed since its record was written, and not drawn");
+        w.verdict[1] = STAGED;
+        for (says, found) in [(5.0, 0), (64.0, 1), (0.0, 1)] {
+            w.record[1].feat[1] = says;
+            assert_eq!(walked(&mut w, &mut stage, &poses), [0, 0, found, 0, 0], "a record that says bone {says}");
         }
         // one that nobody poses says what its column does
         w.bone[1] = -1;
-        (w.full.feat[1][1], w.record[1].feat[1]) = (7.0, 7.0);
+        w.full.feat[1][1] = 7.0;
         for (says, found) in [(7.0, 0), (0.0, 1)] {
             w.record[1].feat[1] = says;
-            for _ in 0..SHARES {
-                w.rest.frame += 1;
-                wrote(&w, 1, w.rest.frame);
-                let p = w.pass();
-                w.lend(&mut stage);
-                // SAFETY: as above.
-                unsafe { stage.audit(&p, &poses) };
-            }
-            assert_eq!(stage.audited(Kind::Bones as usize), Some((NAMES[2], found)), "{says} for 7");
+            assert_eq!(walked(&mut w, &mut stage, &poses), [0, 0, found, 0, 0], "{says} for 7");
         }
+        w.verdict[1] = 0;
         poses.give(0);
         assert_eq!(walked(&mut w, &mut stage, &poses), [0; KINDS], "who is not posed asks for no slot");
         w.bone[1] = 5;
         assert_eq!(poses.take(-2), Some(0));
-        assert_eq!(walked(&mut w, &mut stage, &poses), [0; KINDS], "a record of an earlier frame is asked again before it is drawn");
+        assert_eq!(walked(&mut w, &mut stage, &poses), [0; KINDS], "a slot another holds, and a part that is not drawn");
         assert_eq!(stage.audited(KINDS), None);
 
         // a second pass of a frame takes no turn

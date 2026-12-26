@@ -14,6 +14,9 @@
 # casters     who was told to the shadows, and whether the baked ones were called off
 # clocks      the generations and counts that moved, and by how much each count did that no two workers add to at once
 # digest      all of the above over many steps, but `order`
+# as the game each scene and kind once more, by a digest of its rows, with every frame begun before its fold, as the game begins it. In the
+#             rows above it begins after: what the fold wrote is a frame old then, and the stage says alone who moved. Recorded from the
+#             stage as it was in C#
 #
 # A kind with nothing to say has no row. Textures are t1, t2, .. as the scene meets them. The values behind a digest are in `values.txt`
 # of the folder a failure names. Checked beside the rows: after each pass the records, texture handles and both bone blocks a GPU would
@@ -3216,3 +3219,147 @@ staged	a long session: everything gone	0 staged, 0 of them settled, 0 unchanged,
 records	a long session: everything gone	_dBox:45b3f8 _castOk:5f3534 _recMovedAt:8b3e9a _mvMovedAt:8b3e9a
 casters	a long session: everything gone	touched -, shadows baked again
 clocks	a long session: everything gone	set caster list static keys
+as the game	what a part is: answers	20 rows 9f66af6a
+as the game	what a part is: staged	20 rows 1f2f113a
+as the game	what a part is: records	20 rows e07dfb91
+as the game	what a part is: batch rows	6 rows ac8add4f
+as the game	what a part is: sent	7 rows 9564e52b
+as the game	what a part is: order	7 rows 517324b6
+as the game	what a part is: casters	4 rows 40a72680
+as the game	what a part is: clocks	7 rows 9bcd5368
+as the game	each way a part changes: answers	150 rows 437a6be3
+as the game	each way a part changes: staged	150 rows 17b70ba5
+as the game	each way a part changes: records	150 rows 6e7324fd
+as the game	each way a part changes: batch rows	47 rows 716bce58
+as the game	each way a part changes: sent	61 rows ed5c88e5
+as the game	each way a part changes: order	61 rows af2c23ee
+as the game	each way a part changes: casters	34 rows 3dd3c42f
+as the game	each way a part changes: clocks	55 rows 0e628300
+as the game	two ways at once: answers	5 rows f4929ff2
+as the game	two ways at once: staged	5 rows 924db630
+as the game	two ways at once: records	5 rows 8b5c3aa3
+as the game	two ways at once: batch rows	2 rows 67a8aaac
+as the game	two ways at once: sent	2 rows 5969a8aa
+as the game	two ways at once: order	2 rows 73454aa6
+as the game	two ways at once: casters	2 rows 497edab5
+as the game	two ways at once: clocks	3 rows 87498f01
+as the game	two ways at once: digest	29 rows f6b36272
+as the game	a body that glows: answers	10 rows 93dc7dbd
+as the game	a body that glows: staged	10 rows 65a34b04
+as the game	a body that glows: records	10 rows 59a73708
+as the game	a body that glows: batch rows	4 rows 93f904f8
+as the game	a body that glows: sent	4 rows 5daf97d2
+as the game	a body that glows: order	4 rows e8df5185
+as the game	a body that glows: clocks	5 rows da14cacd
+as the game	a body that glows: casters	2 rows 9d0db337
+as the game	textures come and go: answers	33 rows 8072f153
+as the game	textures come and go: staged	33 rows 09a4a58b
+as the game	textures come and go: records	33 rows 999e553f
+as the game	textures come and go: batch rows	13 rows 4bfad184
+as the game	textures come and go: sent	10 rows 4aee2eee
+as the game	textures come and go: order	10 rows 4035baa3
+as the game	textures come and go: casters	7 rows 17c1f6ee
+as the game	textures come and go: clocks	11 rows 08facb97
+as the game	awaited: answers	10 rows cb7de825
+as the game	awaited: staged	10 rows 2ff958ae
+as the game	awaited: records	10 rows 5d4b01be
+as the game	awaited: batch rows	3 rows 40335eda
+as the game	awaited: sent	3 rows 2fd8b6e8
+as the game	awaited: order	3 rows 3d420a44
+as the game	awaited: casters	2 rows dd5859cf
+as the game	awaited: clocks	3 rows 668ea5bb
+as the game	meshes, recipes and rows come late: answers	19 rows 45bb14a2
+as the game	meshes, recipes and rows come late: staged	19 rows 1d7c9655
+as the game	meshes, recipes and rows come late: records	19 rows 20428a38
+as the game	meshes, recipes and rows come late: batch rows	6 rows ef4ad688
+as the game	meshes, recipes and rows come late: sent	7 rows 97e7a4d7
+as the game	meshes, recipes and rows come late: order	7 rows ff1f0352
+as the game	meshes, recipes and rows come late: casters	4 rows bd167fd6
+as the game	meshes, recipes and rows come late: clocks	10 rows 9d36d744
+as the game	content pairs: answers	24 rows e1c45800
+as the game	content pairs: staged	24 rows be226bd1
+as the game	content pairs: records	24 rows 44ff8405
+as the game	content pairs: batch rows	21 rows 5a97939c
+as the game	content pairs: sent	21 rows 60408c75
+as the game	content pairs: order	21 rows 0b0d60fb
+as the game	content pairs: casters	14 rows c41348c0
+as the game	content pairs: clocks	24 rows ba3bba97
+as the game	poses: answers	79 rows 349961ed
+as the game	poses: staged	79 rows 2a4238fb
+as the game	poses: records	79 rows a99c33b6
+as the game	poses: batch rows	31 rows 86e50a23
+as the game	poses: sent	24 rows 1a3335ca
+as the game	poses: order	24 rows 65964e74
+as the game	poses: clocks	25 rows 34c319bc
+as the game	poses: palettes	35 rows a35c8eaf
+as the game	poses: casters	21 rows f43a2f77
+as the game	many poses: answers	61 rows 869d972d
+as the game	many poses: staged	61 rows 3f629b2c
+as the game	many poses: records	61 rows f1b84702
+as the game	many poses: batch rows	49 rows 5fe8e0d3
+as the game	many poses: palettes	49 rows f278ed9d
+as the game	many poses: sent	30 rows aae49292
+as the game	many poses: order	30 rows 600e5606
+as the game	many poses: casters	30 rows fe2f44dc
+as the game	many poses: clocks	50 rows 04ca40b6
+as the game	colours: answers	47 rows 94e52dc7
+as the game	colours: staged	47 rows 99e56163
+as the game	colours: records	47 rows 452d7e4b
+as the game	colours: batch rows	14 rows 9057dda1
+as the game	colours: sent	12 rows 9b0ac869
+as the game	colours: order	12 rows 97559028
+as the game	colours: clocks	24 rows 57c79c10
+as the game	colours: casters	6 rows 3c033085
+as the game	seats handed on: answers	3 rows e09483ae
+as the game	seats handed on: staged	3 rows 5c6438fc
+as the game	seats handed on: records	3 rows da05be95
+as the game	seats handed on: batch rows	2 rows 7e6eedbb
+as the game	seats handed on: sent	2 rows 5f76c348
+as the game	seats handed on: order	2 rows 56c994b2
+as the game	seats handed on: clocks	3 rows 4f0ed3b9
+as the game	seats handed on: digest	64 rows e10a95f4
+as the game	seats handed on: casters	1 rows 37022899
+as the game	two passes a frame: answers	17 rows 18336511
+as the game	two passes a frame: staged	17 rows 1cedd7b0
+as the game	two passes a frame: records	11 rows 3567f1a4
+as the game	two passes a frame: batch rows	4 rows 8dfce07e
+as the game	two passes a frame: palettes	8 rows 10d4d9c3
+as the game	two passes a frame: sent	7 rows 13986c20
+as the game	two passes a frame: order	7 rows b3b276b3
+as the game	two passes a frame: casters	6 rows c7a91aae
+as the game	two passes a frame: clocks	8 rows 1c34cd03
+as the game	levels: answers	18 rows 5fea0a35
+as the game	levels: staged	18 rows 7e7228c7
+as the game	levels: records	18 rows 62176af0
+as the game	levels: batch rows	8 rows 956e9f73
+as the game	levels: sent	4 rows 67166661
+as the game	levels: order	4 rows 50d0269c
+as the game	levels: casters	4 rows 16c2a492
+as the game	levels: clocks	5 rows 0ec1bdc7
+as the game	an area ends: answers	14 rows d772d418
+as the game	an area ends: staged	14 rows 253ca34f
+as the game	an area ends: records	14 rows 18721b86
+as the game	an area ends: batch rows	7 rows d981b712
+as the game	an area ends: palettes	6 rows c36da934
+as the game	an area ends: sent	4 rows fff35897
+as the game	an area ends: order	4 rows dedc5ac3
+as the game	an area ends: casters	4 rows 1c82b48a
+as the game	an area ends: clocks	5 rows cf509694
+as the game	many parts: answers	19 rows 8627db5d
+as the game	many parts: staged	19 rows 34680bc3
+as the game	many parts: records	19 rows 7e152d7a
+as the game	many parts: batch rows	8 rows 5fdbc85e
+as the game	many parts: sent	8 rows e13f0405
+as the game	many parts: order	8 rows 78e0de08
+as the game	many parts: casters	5 rows e1adb964
+as the game	many parts: clocks	8 rows 9b2cc466
+as the game	a long session: digest	270 rows 8606e0b3
+as the game	a long session: answers	31 rows 70366d68
+as the game	a long session: staged	31 rows ef412fb8
+as the game	a long session: records	31 rows 430f5153
+as the game	a long session: batch rows	25 rows 49ca49b4
+as the game	a long session: palettes	9 rows 78a24f86
+as the game	a long session: sent	23 rows f9aacbda
+as the game	a long session: order	23 rows 89a2fadc
+as the game	a long session: casters	21 rows 82a1a990
+as the game	a long session: clocks	24 rows 7201eb61
