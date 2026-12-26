@@ -39,14 +39,15 @@ impl Lanes {
         self.0.as_ptr().cast_mut().cast()
     }
 
-    /// Room for `slots`, the new ones zero. False, and nothing changed, when there is no memory for them.
-    fn grow(&mut self, slots: usize) -> bool {
+    /// Memory for `slots`, of which there are no more until [`Self::grow`]. They move all the same.
+    fn reserve(&mut self, slots: usize) -> bool {
+        self.0.try_reserve_exact(slots.saturating_sub(self.len())).is_ok()
+    }
+
+    /// Room for `slots`, the new ones zero.
+    fn grow(&mut self, slots: usize) {
         let more = slots.saturating_sub(self.len());
-        if self.0.try_reserve_exact(more).is_err() {
-            return false;
-        }
         self.0.extend((0..more).map(|_| UnsafeCell::new(Palette([0; BONES * 16]))));
-        true
     }
 
     #[inline]
@@ -63,6 +64,12 @@ struct Marks {
 
 impl Marks {
     const NONE: Self = Self { slots: Vec::new(), lanes: Vec::new() };
+
+    /// As [`Lanes::reserve`].
+    fn reserve(&mut self, slots: usize) -> bool {
+        self.slots.try_reserve(slots.div_ceil(64).saturating_sub(self.slots.len())).is_ok()
+            && self.lanes.try_reserve(slots.saturating_sub(self.lanes.len())).is_ok()
+    }
 
     fn grow(&mut self, slots: usize) {
         self.slots.resize(self.slots.len().max(slots.div_ceil(64)), 0);
@@ -245,18 +252,27 @@ impl Poses {
         self.owner.get(slot).is_some_and(|&o| o != NOBODY)
     }
 
-    /// Room for `slots` in the pair and in every table beside it.
+    /// Room for `slots` in the pair and in every table beside it, or in none: the halves change places, and one that had more room than
+    /// the tables would let a slot in that they do not have. False when there is no memory; what was there may have moved even so.
     fn room(&mut self, slots: usize) -> bool {
         if slots <= self.now.len() {
             return true;
         }
         let cap = next_bone_cap(slots as i32, self.now.len() as i32, FIRST);
-        // the last frame's first: whoever reads one half may read the other
         let Ok(cap) = usize::try_from(cap) else { return false };
-        if !self.before.grow(cap) || !self.now.grow(cap) {
+        let words = bone_bit_words(cap as i32) as usize;
+        let marks = [&mut self.moved, &mut self.moved_before, &mut self.anew, &mut self.owed, &mut self.seeded];
+        let there = self.before.reserve(cap)
+            && self.now.reserve(cap)
+            && self.changed.try_reserve(words.saturating_sub(self.changed.len())).is_ok()
+            && self.owner.try_reserve(cap.saturating_sub(self.owner.len())).is_ok()
+            && [&mut self.free, &mut self.new].into_iter().all(|bits| bits.try_reserve(words.saturating_sub(bits.len())).is_ok())
+            && marks.into_iter().all(|m| m.reserve(cap));
+        if !there {
             return false;
         }
-        let words = bone_bit_words(cap as i32) as usize;
+        self.before.grow(cap);
+        self.now.grow(cap);
         self.changed.resize_with(words, || UnsafeCell::new(0));
         self.owner.resize(cap, NOBODY);
         for bits in [&mut self.free, &mut self.new] {
@@ -275,9 +291,13 @@ impl Poses {
         }
         let Ok(want) = i32::try_from(slots) else { return false };
         let Ok(cap) = usize::try_from(next_bone_cap(want, self.solved.len() as i32, FIRST_SOLVED)) else { return false };
-        let grown = self.room(cap) && self.published.grow(cap) && self.solved.grow(cap);
+        let there = self.room(cap) && self.published.reserve(cap) && self.solved.reserve(cap);
+        if there {
+            self.published.grow(cap);
+            self.solved.grow(cap);
+        }
         self.show();
-        grown
+        there
     }
 
     /// A slot for `owner`, the lowest free one; `None` when there is no memory for another.
@@ -289,6 +309,7 @@ impl Poses {
             Ok(slot) => slot,
             Err(_) => {
                 if !self.room(self.top + 1) {
+                    self.show();
                     return None;
                 }
                 self.top += 1;
