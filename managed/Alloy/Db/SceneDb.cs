@@ -127,7 +127,9 @@ public static partial class SceneDb
         if (dead.Length != 0) all += " | dead ids held:" + dead;
         if (recipes.Length != 0) all += " | recipes, dead or let go of by nobody:" + recipes;
         string seats = SeatTable.Audited();
-        return seats.Length == 0 ? all : all + " | seats:" + seats;
+        if (seats.Length != 0) all += " | seats:" + seats;
+        string staged = StageTable.Audited();
+        return staged.Length == 0 ? all : all + " | staged:" + staged;
     }
 
     /// <summary><see cref="TableStats"/> without the audit's part.</summary>

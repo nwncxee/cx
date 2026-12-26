@@ -343,6 +343,7 @@ internal static partial class RecipeOracle
             { on(); Folds($"{what}, and nobody said so", 2); off(); Folds($"not {what}, and nobody said so", 2); }
             Dropped(y); AlloyRenderer.DbFreeBone(a); y = Thing(m, new Vector3(20, 12, 0)); Folds("who was posed goes, another on its seat is not", 2);
             AlloyRenderer.DbFreeBone(c); Fold("every slot given back");
+            _stage!.Widowed = 1;
         }
 
         private void ManyPoses()
@@ -452,6 +453,7 @@ internal static partial class RecipeOracle
             AlloyRenderer.RecordsForgottenForCheck(); Fold("every record asked again"); AlloyRenderer.RecordsForgottenForCheck(); Again("twice in a frame"); Folds("then stands", 2);
             _stage!.Eye = new Vector3(500, 500, 0); Again("from far away"); _stage.Eye = new Vector3(0, 0, 10); Again("and from where it was");
             AlloyRenderer.DbFreeBone(s);
+            _stage!.Widowed = 1;
         }
 
         private void Levels()
@@ -488,6 +490,7 @@ internal static partial class RecipeOracle
             Waits("the next area on the same seats in one frame", 6);
             DbFeed.ContextLost(); foreach (DbId id in Everything().Take(3)) Dropped(id); Area(30); Folds("lost again while three go and more come", 3);
             foreach (int s in bones) AlloyRenderer.DbFreeBone(s);
+            _stage!.Widowed = 1;
         }
 
         // ---- the scenes: many ----

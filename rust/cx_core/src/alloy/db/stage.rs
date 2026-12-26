@@ -22,6 +22,7 @@ use crate::alloy::db::seats::SeatView;
 use crate::alloy::renderer_batches::stage_chunk_bounds;
 use crate::alloy::renderer_scene::SceneBox;
 
+pub mod audit;
 pub mod write;
 pub use write::{Glimpse, Todo, Wrote};
 
@@ -347,6 +348,7 @@ pub struct Stage {
     scene: Scene,
     recipes: SharedView,
     arena: *const Head,
+    audit: audit::StageAudit,
 }
 
 // SAFETY: see the module's text for who writes what.
@@ -359,7 +361,7 @@ impl Stage {
     pub unsafe fn over(seats: SeatView, scene: Scene, recipes: SharedView, arena: *const Head) -> Self {
         let n = usize::try_from(seats.slots).unwrap_or(0);
         // SAFETY: all zeros is a slot that settled at nothing.
-        Self { settled: unsafe { Box::new_zeroed_slice(n).assume_init() }, seats, scene, recipes, arena }
+        Self { settled: unsafe { Box::new_zeroed_slice(n).assume_init() }, seats, scene, recipes, arena, audit: audit::StageAudit::default() }
     }
 
     pub fn settled(&self) -> *mut Settled {

@@ -83,9 +83,12 @@ internal static partial class RecipeOracle
                     _world = MakeScene(true);
                     _panel = MakeScene(false);
                     play();
+                    _stage?.Sound("at the end of the scene");
                     foreach (DbId id in Everything()) Gone(id);
                     Fold("everything gone");
                     _check.Expect(AlloyRenderer.LiveForCheck(0) == 0, $"{name}: no seat is left taken");
+                    _stage?.Sound("with everything gone");
+                    _stage?.Over();
                 }
             }
             catch (Exception e) { _stopped = true; _check.Expect(false, $"the scene `{name}` stopped after `{_rows.LastOrDefault()?.Split('\t')[1]}`: {e}"); }

@@ -252,6 +252,27 @@ internal static unsafe class StageTable
         return t;
     }
 
+    [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_stage_audit(IntPtr t, Pass* pass, IntPtr poses);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_stage_audited(IntPtr t, int k, byte** name, int* len);
+
+    /// <summary>Of how many frames a settled part is staged in full in one, as Rust has it (<c>AUDIT_EVERY</c>).</summary>
+    internal const int AuditEvery = 64;
+
+    /// <summary>Looks through a 64th of the seats for staged words that speak of somebody else, for <see cref="Audited"/>, after the
+    /// first pass of a frame. It changes nothing. Answers the whole walks made so far.</summary>
+    internal static long Audit(Pass* pass) => cxrs_stage_audit(_table, pass, PoseTable.Handle);
+
+    /// <summary>What the last whole walk found, by kind; the kinds it found none of are left out.</summary>
+    internal static string Audited()
+    {
+        var all = new System.Text.StringBuilder();
+        byte* name;
+        int len;
+        for (int k = 0, found; (found = cxrs_stage_audited(_table, k, &name, &len)) >= 0; k++)
+            if (found != 0) all.Append(all.Length == 0 ? " " : ", ").Append(System.Text.Encoding.UTF8.GetString(name, len)).Append(' ').Append(found);
+        return all.ToString();
+    }
+
     /// <summary>Stages worker <paramref name="w"/>'s share of the pass, cut in <paramref name="chunks"/>.</summary>
     internal static Shared Share(Pass* pass, int w, int chunks)
     {

@@ -2006,6 +2006,7 @@ public sealed unsafe partial class AlloyRenderer
                 StageShare(0, 1, main: true, again: false);
                 TakeWritten(1);
             }
+            StageTable.Audit(StageTable.Place(_stageDispatch.Pass));
         }
         int countersToFold = parallel ? _stageCounters.Length : 1;
         for (int w = 0; w < countersToFold; w++) FoldCounters(ref _stageCounters[w]);

@@ -49,6 +49,7 @@ internal static unsafe class PoseTable
 
     private static readonly IntPtr _table = Open(out _view);
     private static readonly View* _view;
+    internal static IntPtr Handle => _table;
 
     private static IntPtr Open(out View* view)
     {

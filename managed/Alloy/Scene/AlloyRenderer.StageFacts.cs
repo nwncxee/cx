@@ -76,6 +76,57 @@ public sealed unsafe partial class AlloyRenderer
             static int[] Slots(int[] of, int n) => [.. of[..n].Distinct().Order()];
         }
 
+        /// <summary>The audit of what is staged finds nothing, over every seat and as of the last pass, and no settled part was found stale
+        /// since the scene began.</summary>
+        internal void Sound(string when)
+        {
+            string found = Audited(), want = Widowed == 0 ? "" : $" seats in a pose slot nobody holds {Widowed}";
+            (want, Widowed) = (want + want, 0);
+            _expect(found == want, $"{when}, staged words speak of somebody else:{found} (the script made it say:{want})");
+            _expect(_settledAt.Misses == _missed, $"{when}, {_settledAt.Misses - _missed} settled parts had changed with no mark");
+            _missed = _settledAt.Misses;
+        }
+        private long _missed = _settledAt.Misses;
+        /// <summary>Seats whose pose slot the scene has given back under them, which the next <see cref="Sound"/> has to name.</summary>
+        internal int Widowed;
+
+        /// <summary>What two walks of the audit find, of which each looks at every other share of the seats as of the last pass.</summary>
+        internal static string Audited()
+        {
+            string all = "";
+            StageTable.Pass pass = _stageDispatch.Pass[0];
+            int frame = pass.Frame;
+            long walks = StageTable.Audit(&pass), until = walks + 3;
+            for (int k = 1; walks < until; k++)
+            {
+                // an odd number of calls a walk, so that the shares change places
+                pass.Frame = (k & 1) != 0 ? int.MinValue + k : frame;
+                long now = StageTable.Audit(&pass);
+                if (now == walks) continue;
+                (walks, all) = (now, now == until - 2 ? "" : all + StageTable.Audited());   // the first had begun before
+                pass.Frame = int.MinValue; StageTable.Audit(&pass);
+            }
+            return all;
+        }
+
+        /// <summary>The settled parts found stale since this was last asked, or since the scene began.</summary>
+        internal long Missed()
+        {
+            long n = _settledAt.Misses - _missed;
+            _missed = _settledAt.Misses;
+            return n;
+        }
+
+        /// <summary>The handle a seat's record samples its picture by is another's, and nobody says so.</summary>
+        internal static uint Spoil(int slot) { uint was = _dTexH[slot][0]; _dTexH[slot][0] = was + 1; return was; }
+
+        /// <summary>Nothing outlives the scene: no pose slot is held, and nobody casts.</summary>
+        internal void Over()
+        {
+            int casts = _castOk.AsSpan(0, Window).Count(true);
+            _expect((PoseTable.Top, casts) == (0, 0), $"with everything gone, pose slots up to {PoseTable.Top} are held and {casts} seats cast");
+        }
+
         /// <summary>The workers' next pass finds the list of who waits for a picture full.</summary>
         internal static void NoRoomToWait() => _stageDep.Count = StageDepState.Cap;
 

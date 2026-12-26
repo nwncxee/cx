@@ -27,6 +27,7 @@ internal static partial class RecipeOracle
                 s.Stages("what a pass leaves", s.PassesLeave);
                 s.Stages("a name of the dead", s.DeadRenamed);
                 s.Stages("who rides", s.Riders);
+                s.Stages("another's picture on a part at rest", s.StalePicture);
             });
             var shared = new Script { _check = check, _log = log, _by = AlloyRenderer.StagedBy.Chunks };
             RunSeats(() => shared.Stages("no room to wait", shared.NoRoomToWait));
@@ -71,7 +72,9 @@ internal static partial class RecipeOracle
             _stage.Swings(SlotOf(PartOf(d, 2)));
             _check.Expect(AlloyRenderer.StageForCheck.RowOf(SlotOf(PartOf(d, 2))) is { Dangly: true, Moved: true }, "a mesh that swung this frame is a mover");
             _check.Expect(AlloyRenderer.StageForCheck.RowOf(SlotOf(PartOf(e))) is { Dangly: false, Moved: false }, "and one that did not is none");
+            foreach (int p in PartsOf(d)) Stands(p, -1);
             AlloyRenderer.DbFreeBone(s);
+            Fold("it is given back");
         }
 
         /// <summary>Parts of one class and light beside each other, each with a pair of its own.</summary>
@@ -102,7 +105,9 @@ internal static partial class RecipeOracle
             Fold("and is posed");
             _stage.Anew();
             Says("blended, posed, and its pair cuts", PartOf(x, 5), Fact.Joins | Fact.Cuts | Fact.Casts); Says("and one whose pair does not", PartOf(x, 6), Fact.Joins);
+            foreach (int p in PartsOf(x)) Stands(p, -1);
             AlloyRenderer.DbFreeBone(s);
+            Fold("it is given back");
         }
 
         private void PassesSpokenOf()
@@ -191,6 +196,20 @@ internal static partial class RecipeOracle
         }
 
         /// <summary>A part whose object is gone draws nothing, but the name its record was given is sent like any other's.</summary>
+        /// <summary>A part at rest is asked its textures once in 512 frames, whether or not somebody said that they moved.</summary>
+        private void StalePicture()
+        {
+            Picture("orc_o");
+            DbId x = Thing(Model("orc_one", Quad("orc_o")), new Vector3(10, 10, 0), Still);
+            Folds("one", 4);
+            for (int k = 0; k < 512; k++) _stage!.Pass();
+            _check.Expect(_stage!.Missed() == 0, "a sound part is not spoken of");
+            int slot = SlotOf(PartOf(x));
+            uint was = AlloyRenderer.StageForCheck.Spoil(slot);
+            for (int k = 0; k < 512; k++) _stage.Pass();
+            _check.Expect(AlloyRenderer.StageForCheck.HandleOf(slot, 0) == was && _stage.Missed() == 1, "one that shows another's picture gets its own back, and is counted");
+        }
+
         /// <summary>A worker gives a part one picture and finds no room to note that it waits for the next: the main thread, which does
         /// the part again, still sends what changed. Oracle: <c>Step</c> holds what was sent beside what is there.</summary>
         private void NoRoomToWait()

@@ -14,9 +14,9 @@ namespace CX.Alloy;
 /// batch row. No part, material or VDO pointer is walked and no texture is polled -- a texture is a <see cref="TexId"/> and geometry an arena range of three draw integers.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    private const int RecWhyCount = 12;
+    private const int RecWhyCount = 13;
     /// <summary>The bits of <see cref="StageTable.Todo.Why"/>, in order.</summary>
-    private static readonly string[] RecWhyName = { "model", "prev", "dissolve", "alpha", "amb", "dif", "emi", "slots", "feat", "stale", "reveal", "wet" };
+    private static readonly string[] RecWhyName = { "model", "prev", "dissolve", "alpha", "amb", "dif", "emi", "slots", "feat", "stale", "reveal", "wet", "names" };
     /// <summary>Per-period counts of the record fields that differed when a DB record was rewritten (one record
     /// can count under several), and one sample of a non-moving rewrite. Diagnostic for the per-frame churn.</summary>
     private static readonly long[] _recWhy = new long[RecWhyCount];
@@ -231,9 +231,10 @@ public sealed unsafe partial class AlloyRenderer
         // only change under TexRegistry.TableSerial, and this part's own override column, which only changes
         // under a Dirty.Texture fold (DbTexDirty). A slot stamped with the current serial therefore holds
         // exactly what the block would recompute, so it is served from _recTid/_dTexH instead. Measured
-        // before: 8 DbTexOf + 8 Handle + 8 TryResident per part per frame, 12,7k parts, nothing changing.
+        // before: 8 DbTexOf + 8 Handle + 8 TryResident per part per frame, 12,7k parts, nothing changing. A settled part that
+        // is audited is asked again all the same, every eighth of its turns: an answer that is another now is a write nobody told of.
         StageTable.Fact facts = wasSettled ? StageTable.Fact.Settled : 0;
-        if (_recTexStamp[i] != _stageTexSerial)
+        if (_recTexStamp[i] != _stageTexSerial || wasSettled && (_frameSeq + i) / StageTable.AuditEvery % TexAuditTurns == 0)
         {
             // a worker may not move the class or the wash, so a slot that has another now (an env map named since the seat, a glow) waits for main
             bool pulls = WashPulls(_oWash[i]), decal = _oDecal[i] != 0;
@@ -432,6 +433,8 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     private const int SettledMissLines = 8;
+    /// <summary>Of how many audits of a settled part one asks its textures too, which cost as much as the rest of it.</summary>
+    private const int TexAuditTurns = 8;
 
     /// <summary>The settled audit's lifetime count of writers it caught.</summary>
     private sealed class SettledMisses { public long Misses; }

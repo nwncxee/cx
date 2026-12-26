@@ -7,6 +7,7 @@
 use alloc::boxed::Box;
 
 use cx_core::alloy::db::arena::shared::Head;
+use cx_core::alloy::db::poses::Poses;
 use cx_core::alloy::db::recipes::{Recipes, SharedView};
 use cx_core::alloy::db::seats::SeatView;
 use cx_core::alloy::db::stage::{
@@ -74,6 +75,26 @@ pub unsafe extern "C" fn cxrs_stage_free(t: *mut Stage) {
     if !t.is_null() {
         // SAFETY: see the module's.
         drop(unsafe { Box::from_raw(t) });
+    }
+}
+
+/// Looks through a 64th of the seats for staged words that speak of somebody else, after the first pass of a frame; the whole walks so
+/// far. See [`Stage::audit`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_stage_audit(t: *mut Stage, pass: *const Pass, poses: *const Poses) -> i64 {
+    // SAFETY: see the module's; `poses` is what `cxrs_poses_new` answered.
+    unsafe { (*t).audit(&*pass, &*poses) }
+}
+
+/// What the last whole walk found of the `k`th kind, -1 past the last; `name` gets what it is called and `len` how long that is.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_stage_audited(t: *const Stage, k: i32, name: *mut *const u8, len: *mut i32) -> i32 {
+    // SAFETY: see the module's; `name` and `len` have room for one each.
+    unsafe {
+        let Some((called, found)) = usize::try_from(k).ok().and_then(|k| (*t).audited(k)) else { return -1 };
+        name.write(called.as_ptr());
+        len.write(called.len() as i32);
+        found
     }
 }
 
@@ -242,6 +263,16 @@ mod tests {
             pass.todo.add(1).write(Todo { rank: 0, facts: facts::RENAMED, ..Todo::default() });
             cxrs_stage_write(t, &pass, 1, 1, &mut wrote);
             assert_eq!((wrote.dirty, wrote.other, *pass.dirty.add(2), *pass.dirty), (2, 1, 0, -1), "its name moved, and it is hidden");
+            // a walk of the seats is a share a frame, and the first of them is over in this one
+            let poses = Poses::default();
+            assert_eq!((cxrs_stage_audit(t, &pass, &poses), cxrs_stage_audit(t, &pass, &poses)), (0, 0));
+            let walks = (2..66).map(|frame| cxrs_stage_audit(t, &Pass { frame, ..pass }, &poses)).last();
+            assert_eq!(walks, Some(1));
+            let (mut called, mut len) = (core::ptr::null(), 0);
+            let mut audited = |k| (cxrs_stage_audited(t, k, &mut called, &mut len), len);
+            assert_eq!([0, 1, 3, 4].map(|k| audited(k).0), [0; 4]);
+            assert_eq!((audited(4).1, audited(5).0, audited(-1).0), ("empty seats that are posed".len() as i32, -1, -1));
+
             cxrs_stage_free(t);
             cxrs_stage_free(null_mut());
         }

@@ -105,6 +105,8 @@ mod why {
     pub const STALE: u32 = 1 << 9;
     pub const REVEAL: u32 = 1 << 10;
     pub const WET: u32 = 1 << 11;
+    /// Its textures or the class they give it, of a settled part alone.
+    pub const NAMES: u32 = 1 << 12;
 }
 
 /// Low bits of an entry of [`Pass::touched`]: the slot is above them.
@@ -339,9 +341,10 @@ impl Stage {
             let row = self.row(p, c, at, todo, cls, dissolves);
             p.row.add(at.rank).write(row);
             p.verdict.add(at.rank).write(STAGED);
-            if was_settled && written {
+            let named = has(facts::RENAMED) || has(facts::RESTATED);
+            if was_settled && (written || named) {
                 out.did.misses += 1;
-                todo.why = reasons | MISS;
+                todo.why = reasons | if named { why::NAMES } else { 0 } | MISS;
             }
             self.settle(p, at, todo, &row, written, enroll);
         }
