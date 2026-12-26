@@ -81,6 +81,8 @@ impl Stage {
             // the pass sees the record where it is put here, so the step of a mover is told here
             let went = move_levels(&r.model, &f.model);
             let (caster_moved, moved) = (went.caster_moved != 0, went.mover_moved != 0);
+            // a pose that began or ended out of view: who bends is not culled by where it rests, and who rests is
+            let bends_anew = r.feat[1] != f.feat[1];
             // folded twice in a frame, it keeps the past that its pose has
             let roll = gate.rec_frame.load(Relaxed) != p.frame;
             let written = write_frame(r, &f, roll, stale, moved);
@@ -94,7 +96,7 @@ impl Stage {
             gate.rec_gen.store(p.epoch, Relaxed);
             gate.rec_enroll.store(enroll, Relaxed);
             gate.rec_frame.store(p.frame, Relaxed);
-            if stale || caster_moved || moved {
+            if stale || caster_moved || moved || bends_anew {
                 self.write_bounds(p, c, at, &todo, &f.model, out);
             }
             if stale || written {

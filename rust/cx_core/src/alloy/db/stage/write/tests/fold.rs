@@ -60,6 +60,21 @@ fn who_is_posed_keeps_its_box_until_it_is_drawn() {
     assert_eq!(w.full.cull_box[2], [1.0, 0.0, 0.0, 9.0, -1.0, 0.0, 0.0, 0.0]);
 }
 
+/// The fold writes the word that says so, so that no pass would measure it anew after.
+#[test]
+fn a_pose_that_begins_out_of_view_is_not_culled_by_its_rest() {
+    let mut w = world();
+    let mut stage = stage_of(&w);
+    fold(&mut w, 1, |_| ());
+    for (frame, bone, reach) in [(2, 64, NEVER_CULL), (4, -1, 2.0)] {
+        w.bone[2] = bone;
+        let did = fold(&mut w, frame, |_| ());
+        assert_eq!((w.sphere[2][3], did.bounds > 0), (reach, true));
+        go(&mut w, &mut stage, frame + 1, |_| ());
+        assert_eq!(w.sphere[2][3], reach);
+    }
+}
+
 #[test]
 fn a_change_is_sent_with_what_hangs_on_it() {
     type Case = (&'static str, [i32; 3], fn(&mut World));

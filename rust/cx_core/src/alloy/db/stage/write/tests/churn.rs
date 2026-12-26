@@ -273,9 +273,7 @@ impl Session {
         for _ in 0..self.roll(3) {
             let mut seats = Vec::new();
             for slot in 0..N {
-                // one whose pose began or ended is left to the stage, which alone measures it anew
-                let same_pose = self.w.record[slot].feat[1] == self.w.bone[slot] as f32;
-                if self.roll(2) == 0 && same_pose && self.w.objects.valid(self.w.part_obj[self.part(slot)]) {
+                if self.roll(2) == 0 && self.w.objects.valid(self.w.part_obj[self.part(slot)]) {
                     let f = &self.w.full;
                     seats.push(Seated { slot: slot as i32, facts: self.facts[slot], feat: f.feat[slot][0] as i32, slack: 0.0, maps: f.slots[slot] });
                 }
