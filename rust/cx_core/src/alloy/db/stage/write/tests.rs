@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::AtomicUsize;
 
 use super::super::Params;
-use super::super::tests::{N, World, at};
+use super::super::tests::{EVERY, N, World, at};
 use super::*;
 use crate::alloy::db::arena::layout::Fmt;
 
@@ -62,12 +62,13 @@ fn stage_of(w: &World) -> Stage {
 }
 
 /// Stages slot 2 in full in frame `frame`, and says what was written. `f` is given what C# would say.
-fn go(w: &mut World, stage: &Stage, frame: i32, f: impl FnOnce(&mut Todo)) -> Wrote {
+fn go(w: &mut World, stage: &mut Stage, frame: i32, f: impl FnOnce(&mut Todo)) -> Wrote {
     w.rest.frame = frame;
     let mut t = Todo { rank: 2, ..Todo::default() };
     f(&mut t);
     w.full.todo[1] = t;
     let p = w.pass();
+    w.lend(stage);
     // SAFETY: a pass of this world.
     unsafe { stage.write(&p, 1, 1) }
 }
@@ -76,20 +77,20 @@ fn go(w: &mut World, stage: &Stage, frame: i32, f: impl FnOnce(&mut Todo)) -> Wr
 fn once(f: impl FnOnce(&mut World)) -> (World, Wrote) {
     let mut w = world();
     f(&mut w);
-    let stage = stage_of(&w);
-    let did = go(&mut w, &stage, 1, |_| ());
+    let mut stage = stage_of(&w);
+    let did = go(&mut w, &mut stage, 1, |_| ());
     (w, did)
 }
 
 /// Staged in frame 1 and again in 2, as one that stands still is; what `f` changes then comes in frame 3.
 fn then(f: impl FnOnce(&mut World)) -> (World, Wrote) {
     let mut w = world();
-    let stage = stage_of(&w);
-    go(&mut w, &stage, 1, |_| ());
-    let did = go(&mut w, &stage, 2, |_| ());
+    let mut stage = stage_of(&w);
+    go(&mut w, &mut stage, 1, |_| ());
+    let did = go(&mut w, &mut stage, 2, |_| ());
     assert_eq!((did.stable, did.dirty, did.touched, did.bounds), (1, 0, 0, 0), "who stands still is not sent again");
     f(&mut w);
-    let did = go(&mut w, &stage, 3, |_| ());
+    let did = go(&mut w, &mut stage, 3, |_| ());
     (w, did)
 }
 
@@ -160,12 +161,12 @@ fn a_new_part_has_every_word_written() {
 fn who_stands_still_settles_and_who_does_not_does_not() {
     let settled = |change: fn(&mut World), f: fn(&mut Todo)| {
         let mut w = world();
-        let stage = stage_of(&w);
-        go(&mut w, &stage, 1, |_| ());
+        let mut stage = stage_of(&w);
+        go(&mut w, &mut stage, 1, |_| ());
         // SAFETY: a slot of the stage.
         assert_eq!(unsafe { (*stage.settled().add(2)).valid }, 0, "who was written has no row to keep");
         change(&mut w);
-        go(&mut w, &stage, 2, f);
+        go(&mut w, &mut stage, 2, f);
         // SAFETY: as above.
         let s = unsafe { &*stage.settled().add(2) };
         let same = (s.part_clock, s.object_clock, s.epoch, s.enroll, s.part, s.composed, s.level_epoch, s.cls, s.dissolves);
@@ -194,13 +195,13 @@ fn who_stands_still_settles_and_who_does_not_does_not() {
     // whoever a rig or the solver moves asks each frame, though nothing of it was written
     for swings in [false, true] {
         let mut w = world();
-        let stage = stage_of(&w);
+        let mut stage = stage_of(&w);
         w.bone[2] = if swings { -1 } else { 0 };
         for frame in 1..4 {
             if swings {
                 (w.full.dangly_at[2], w.full.dangly_frame) = (frame, frame);
             }
-            go(&mut w, &stage, frame, |_| ());
+            go(&mut w, &mut stage, frame, |_| ());
         }
         // SAFETY: a slot of the stage.
         let kept = unsafe { (*stage.settled().add(2)).valid };
@@ -208,12 +209,13 @@ fn who_stands_still_settles_and_who_does_not_does_not() {
     }
     // the row it keeps is the one its share gives it again
     let mut w = world();
-    let stage = stage_of(&w);
-    go(&mut w, &stage, 1, |_| ());
-    go(&mut w, &stage, 2, |_| ());
+    let mut stage = stage_of(&w);
+    go(&mut w, &mut stage, 1, |_| ());
+    go(&mut w, &mut stage, 2, |_| ());
     let row = core::mem::take(&mut w.row[2]);
     w.rest.frame = 3;
     let p = w.pass();
+    w.lend(&mut stage);
     // SAFETY: a pass of this world.
     unsafe { stage.share(&p, 0, 1) };
     assert_eq!(w.row[2], row);
@@ -226,31 +228,31 @@ fn a_mover_keeps_where_it_was() {
     assert_eq!((did.moved, did.other, w.full.moved_at[2]), (1, 0, 3));
     assert_eq!((w.full.cast_model[2], w.full.cast_moved_at[2]), (at(3.0), 1), "less than its shadow is baked again for");
     // again in the same frame: the last place stays the last frame's. It has crept a step by then
-    let stage = w.stage();
+    let mut stage = w.stage();
     w.full.world[3] = at(3.012);
-    go(&mut w, &stage, 3, |_| ());
+    go(&mut w, &mut stage, 3, |_| ());
     assert_eq!((w.record[2].model, w.record[2].prev), (at(3.012), at(3.0)));
     assert_eq!((w.full.cast_model[2], w.full.cast_moved_at[2]), (at(3.012), 3));
     // and in the next frame, where the last left it
     w.full.world[3] = at(3.024);
-    go(&mut w, &stage, 4, |_| ());
+    go(&mut w, &mut stage, 4, |_| ());
     assert_eq!((w.record[2].model, w.record[2].prev), (at(3.024), at(3.012)));
     w.full.world[3] = at(3.012);
-    go(&mut w, &stage, 5, |_| ());
+    go(&mut w, &mut stage, 5, |_| ());
     // it stops: sent once more, with no step in it
-    let did = go(&mut w, &stage, 6, |_| ());
+    let did = go(&mut w, &mut stage, 6, |_| ());
     assert_eq!((w.record[2].prev, did.other, did.moved), (at(3.012), 1, 0));
-    assert_eq!(go(&mut w, &stage, 7, |_| ()).stable, 1);
+    assert_eq!(go(&mut w, &mut stage, 7, |_| ()).stable, 1);
     // a hair is no move, and a jump has no past
     w.full.world[3] = at(3.01205);
-    assert_eq!(go(&mut w, &stage, 8, |_| ()).stable, 1);
+    assert_eq!(go(&mut w, &mut stage, 8, |_| ()).stable, 1);
     w.full.world[3] = at(60.0);
-    go(&mut w, &stage, 9, |_| ());
+    go(&mut w, &mut stage, 9, |_| ());
     assert_eq!((w.record[2].model, w.record[2].prev), (at(60.0), at(60.0)));
     // a matrix that is no numbers is written as it is, and leaves the box where it was
     let held = w.full.world_box[2];
     w.full.world[3][12] = f32::NAN;
-    go(&mut w, &stage, 10, |_| ());
+    go(&mut w, &mut stage, 10, |_| ());
     assert!(w.record[2].model[12].is_nan() && w.sphere[2][0].is_nan());
     assert_eq!((w.full.world_box[2], w.full.cull_box[2][0], w.full.cull_box[2][4]), (held, held.min_x, held.max_x));
 }
@@ -273,7 +275,7 @@ fn every_word_a_frame_changes_is_written_and_told() {
         ("explored", why::REVEAL, |w| w.full.reveal[3] = 0.25),
         ("wet", why::WET, |w| (w.rest.any_wet, w.wet[3]) = (1, 64)),
     ];
-    for (what, bit, change) in cases {
+    for (what, bit, change) in cases.into_iter().step_by(EVERY) {
         for track in [0, 1] {
             let (w, did) = then(|w| {
                 w.full.track = track;
@@ -305,42 +307,42 @@ fn every_word_a_frame_changes_is_written_and_told() {
     assert_eq!((r.ambient, r.emissive, r.slots, r.pbr, r.ext[2]), ([0.0; 4], [0.0; 4], 0.0, [0.0; 3], [0.0; 4]));
     // a settled part's audit tells of itself whether anybody asked or not
     let mut w = world();
-    let stage = stage_of(&w);
-    go(&mut w, &stage, 1, |_| ());
-    assert_eq!(go(&mut w, &stage, 2, |t| t.facts = facts::SETTLED).misses, 0);
+    let mut stage = stage_of(&w);
+    go(&mut w, &mut stage, 1, |_| ());
+    assert_eq!(go(&mut w, &mut stage, 2, |t| t.facts = facts::SETTLED).misses, 0);
     assert_eq!(w.full.todo[1].why, 0);
     w.full.alpha[3] = 0.5;
-    assert_eq!(go(&mut w, &stage, 3, |t| t.facts = facts::SETTLED).misses, 1);
+    assert_eq!(go(&mut w, &mut stage, 3, |t| t.facts = facts::SETTLED).misses, 1);
     assert_eq!(w.full.todo[1].why, why::ALPHA | MISS);
 }
 
 #[test]
 fn what_csharp_says_of_a_part() {
     let mut w = world();
-    let stage = stage_of(&w);
-    go(&mut w, &stage, 1, |_| ());
-    let did = go(&mut w, &stage, 2, |t| t.facts = facts::RENAMED);
+    let mut stage = stage_of(&w);
+    go(&mut w, &mut stage, 1, |_| ());
+    let did = go(&mut w, &mut stage, 2, |t| t.facts = facts::RENAMED);
     assert_eq!((did.dirty, did.stable, w.full.dirty[2]), (1, 1, 2), "a texture's name moved and nothing else");
-    let did = go(&mut w, &stage, 3, |t| t.facts = facts::RENAMED | facts::RESTATED);
+    let did = go(&mut w, &mut stage, 3, |t| t.facts = facts::RENAMED | facts::RESTATED);
     assert_eq!((did.dirty, did.stable), (2, 0));
     w.verdict[2] = 9;
-    let did = go(&mut w, &stage, 4, |t| t.facts = facts::RENAMED | facts::NOT_DRAWN);
+    let did = go(&mut w, &mut stage, 4, |t| t.facts = facts::RENAMED | facts::NOT_DRAWN);
     assert_eq!((did, w.verdict[2]), (Wrote { dirty: 1, ..Wrote::default() }, 9));
     // a class past the blended has its own word for the dissolve
     w.cls[2] = 4;
-    assert_eq!(go(&mut w, &stage, 5, |t| t.facts = facts::DISSOLVES).dissolve, 1);
+    assert_eq!(go(&mut w, &mut stage, 5, |t| t.facts = facts::DISSOLVES).dissolve, 1);
     assert_eq!((w.record[2].dissolve, w.drawn[2], w.row[2].dissolves), (1.0, 1, 1));
     w.cls[2] = 1;
-    assert_eq!(go(&mut w, &stage, 6, |t| t.facts = facts::DISSOLVES).dissolve, 0);
+    assert_eq!(go(&mut w, &mut stage, 6, |t| t.facts = facts::DISSOLVES).dissolve, 0);
     // and up to the blended it is the route's
     (w.cls[2], w.dissolves[2]) = (2, 1);
-    assert_eq!(go(&mut w, &stage, 6, |_| ()).dissolve, 1);
+    assert_eq!(go(&mut w, &mut stage, 6, |_| ()).dissolve, 1);
     w.dissolves[2] = 0;
-    assert_eq!(go(&mut w, &stage, 6, |t| t.facts = facts::DISSOLVES).dissolve, 0);
+    assert_eq!(go(&mut w, &mut stage, 6, |t| t.facts = facts::DISSOLVES).dissolve, 0);
     // a blended part without a texture shades nothing
     for (cls, bits, bare) in [(2, facts::BARE, true), (1, facts::BARE, false), (2, 0, false)] {
         w.cls[2] = cls;
-        go(&mut w, &stage, 7, |t| t.facts = bits);
+        go(&mut w, &mut stage, 7, |t| t.facts = bits);
         assert_eq!(w.record[2].slots as i32 & NO_SHADOW_BIT != 0, bare);
     }
 }
@@ -373,8 +375,8 @@ fn who_receives_snow_and_shadows() {
     let of = |f: fn(&mut World), bits: u32| {
         let mut w = world();
         f(&mut w);
-        let stage = stage_of(&w);
-        let did = go(&mut w, &stage, 1, |t| t.facts = bits);
+        let mut stage = stage_of(&w);
+        let did = go(&mut w, &mut stage, 1, |t| t.facts = bits);
         (w.record[2].emissive[3], did.tiles, did.objects, did.creatures)
     };
     assert_eq!(of(|_| (), 0), (0.0, 0, 1, 0));
@@ -448,8 +450,8 @@ fn who_casts() {
     // a content pair that casts for a blended posed part
     let mut w = world();
     (w.full.cls[2], w.bone[2]) = (2, 0);
-    let stage = stage_of(&w);
-    go(&mut w, &stage, 1, |t| t.facts = facts::CASTS);
+    let mut stage = stage_of(&w);
+    go(&mut w, &mut stage, 1, |t| t.facts = facts::CASTS);
     assert_eq!(w.full.cast_ok[2], 1);
 }
 
@@ -465,8 +467,8 @@ fn how_far_it_reaches() {
         recipe(&w, flags, [-1.0, -2.0, -3.0, 1.0, 2.0, 3.0], 5);
         w.full.world[3][0] = 2.0;
         f(&mut w);
-        let stage = stage_of(&w);
-        go(&mut w, &stage, 1, t);
+        let mut stage = stage_of(&w);
+        go(&mut w, &mut stage, 1, t);
         (w.sphere[2][3], w.full.cull_box[2][7], w.full.cast_sphere[2][3], w.full.cast_slack[2])
     };
     // twice as wide along one axis: twice the radius, and too large for clutter
@@ -499,8 +501,8 @@ fn how_far_it_reaches() {
     for k in [0, 4, 8] {
         let mut w = world();
         w.full.world[3][k] = f32::NAN;
-        let stage = stage_of(&w);
-        go(&mut w, &stage, 1, |_| ());
+        let mut stage = stage_of(&w);
+        go(&mut w, &mut stage, 1, |_| ());
         assert!(w.sphere[2][3].is_nan(), "side {k}");
     }
     // who has no box yet is given its own when the sphere comes, and one without any stays hidden from the cull
@@ -532,10 +534,10 @@ fn what_the_cut_is_told() {
     let of = |f: fn(&mut World), t: fn(&mut Todo)| {
         let mut w = world();
         seen(&w, Seen { id: 5, count: [36, 18, 6], first: [12, 100, 200], gain: [0, 3], ..Seen::default() });
-        let stage = stage_of(&w);
-        go(&mut w, &stage, 1, |_| ());
+        let mut stage = stage_of(&w);
+        go(&mut w, &mut stage, 1, |_| ());
         f(&mut w);
-        go(&mut w, &stage, 2, t);
+        go(&mut w, &mut stage, 2, t);
         w.row[2]
     };
     let row = of(|_| (), |_| ());
@@ -548,18 +550,18 @@ fn what_the_cut_is_told() {
         seen(&w, Seen { id: 5, count: [36, 18, 6], first: [12, 100, 200], gain: [0, 3], ..Seen::default() });
         (w.cls[2], w.full.leaves) = (2, 1);
         leafless(&mut w);
-        let stage = stage_of(&w);
-        go(&mut w, &stage, 1, |_| ());
+        let mut stage = stage_of(&w);
+        go(&mut w, &mut stage, 1, |_| ());
         assert_eq!((w.row[2].index_count1, w.row[2].index_count2), (18, 0));
     }
     for ground in [false, true] {
         let mut w = world();
         w.rest.levels.eye = [100.0, 0.0, 0.0];
-        let stage = stage_of(&w);
-        go(&mut w, &stage, 1, |_| ());
+        let mut stage = stage_of(&w);
+        go(&mut w, &mut stage, 1, |_| ());
         assert_eq!((w.row[2].level, w.row[2].index_count1), (2, 18));
         w.authored[3] = AtomicUsize::new(usize::from(!ground));
-        go(&mut w, &stage, 2, |t| t.facts = if ground { facts::GROUND } else { 0 });
+        go(&mut w, &mut stage, 2, |t| t.facts = if ground { facts::GROUND } else { 0 });
         assert_eq!((w.row[2].level, w.row[2].index_count1, w.row[2].base_only), (0, 0, 1));
     }
     // a range that is another's, or none
@@ -573,12 +575,12 @@ fn what_the_cut_is_told() {
         recipe(&w, flags, [0.0; 6], 5);
         w.flags[3] = of;
         f(&mut w);
-        let stage = stage_of(&w);
-        go(&mut w, &stage, 1, |t| t.facts = bits);
+        let mut stage = stage_of(&w);
+        go(&mut w, &mut stage, 1, |t| t.facts = bits);
         w.row[2].bakeable
     };
     assert_eq!((baked(1, STATIC, |_| (), 0), baked(1, STATIC | TILE, |_| (), 0)), (1, 1));
-    for (flags, of) in [(DANGLY, STATIC), (SKINNED, STATIC), (MORPHS, STATIC), (1, 0), (1, TILE), (1, STATIC | SKY)] {
+    for (flags, of) in [(DANGLY, STATIC), (SKINNED, STATIC), (MORPHS, STATIC), (1, 0), (1, TILE), (1, STATIC | SKY)].into_iter().step_by(EVERY) {
         assert_eq!(baked(flags, of, |_| (), 0), 0, "{flags} of {of}");
     }
     assert_eq!((baked(1, STATIC, |w| w.lit[2] = 0, 0), baked(1, STATIC, |_| (), facts::PROXY)), (0, 0));
@@ -598,12 +600,12 @@ fn what_the_cut_is_told() {
     // the feature C# says is the record's, the slot's own is the row's
     let mut w = world();
     (w.bone[2], w.full.feat[2][0]) = (64, 7.0);
-    let stage = stage_of(&w);
-    go(&mut w, &stage, 1, |t| t.feat = 1);
+    let mut stage = stage_of(&w);
+    go(&mut w, &mut stage, 1, |t| t.feat = 1);
     assert_eq!((w.record[2].feat, w.row[2].feat), ([1.0, 64.0, 3.0, 2.0], 7));
     recipe(&w, DANGLY, [0.0; 6], 5);
     w.rest.epoch = 12;
-    go(&mut w, &stage, 2, |_| ());
+    go(&mut w, &mut stage, 2, |_| ());
     assert_eq!(w.record[2].feat[3], -3.0);
 }
 
@@ -624,16 +626,19 @@ fn what_is_not_in_a_table_is_not_touched() {
         assert_eq!((did, w.verdict[2], w.record[2]), (Wrote::default(), 9, Record::default()), "case {k}");
     }
     let mut w = world();
-    let stage = stage_of(&w);
+    let mut stage = stage_of(&w);
     w.full.todo[1].rank = 2;
+    let p = Pass { slots: 2, ..w.pass() };
+    w.lend(&mut stage);
     // SAFETY: a pass of this world, that has fewer slots than the stage.
-    let did = unsafe { stage.write(&Pass { slots: 2, ..w.pass() }, 1, 1) };
+    let did = unsafe { stage.write(&p, 1, 1) };
     assert_eq!((did, w.verdict[2]), (Wrote::default(), 9));
     for rank in [-1, N as i32, i32::MAX] {
-        assert_eq!(go(&mut w, &stage, 1, |t| t.rank = rank), Wrote::default());
+        assert_eq!(go(&mut w, &mut stage, 1, |t| t.rank = rank), Wrote::default());
     }
     w.full.todo = (0..N as i32).map(|rank| Todo { rank, ..Todo::default() }).collect();
     let p = w.pass();
+    w.lend(&mut stage);
     for (from, n) in [(-1, 1), (0, -1), (3, 2), (0, 5), (i32::MAX, i32::MAX)] {
         // SAFETY: a pass of this world.
         assert_eq!(unsafe { stage.write(&p, from, n) }, Wrote::default(), "{n} from {from}");
@@ -654,8 +659,8 @@ fn shares_on_threads() {
     let run = |shares: i32| {
         let mut w = world();
         w.full.todo = (0..N as i32).map(|rank| Todo { rank, facts: facts::RENAMED, ..Todo::default() }).collect();
-        let stage = stage_of(&w);
         let p = &Lent(w.pass());
+        let stage = stage_of(&w);
         let each = N as i32 / shares;
         let did: Vec<Wrote> = std::thread::scope(|s| {
             let on: Vec<_> = (0..shares)

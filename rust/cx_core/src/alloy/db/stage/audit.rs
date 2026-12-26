@@ -110,8 +110,10 @@ mod tests {
     fn walked(w: &mut World, stage: &mut Stage, poses: &Poses) -> Vec<i32> {
         for _ in 0..SHARES {
             w.rest.frame += 1;
+            let p = w.pass();
+            w.lend(stage);
             // SAFETY: a pass of this world, and nobody stages it.
-            unsafe { stage.audit(&w.pass(), poses) };
+            unsafe { stage.audit(&p, poses) };
         }
         (0..KINDS).map(|k| stage.audited(k).expect("a kind").1).collect()
     }
@@ -160,8 +162,10 @@ mod tests {
             for _ in 0..SHARES {
                 w.rest.frame += 1;
                 wrote(&w, 1, w.rest.frame);
+                let p = w.pass();
+                w.lend(&mut stage);
                 // SAFETY: as above.
-                unsafe { stage.audit(&w.pass(), &poses) };
+                unsafe { stage.audit(&p, &poses) };
             }
             assert_eq!(stage.audited(Kind::Bones as usize), Some((NAMES[2], frames)), "a record that says bone {bone}");
         }
@@ -169,11 +173,10 @@ mod tests {
         assert_eq!(stage.audited(KINDS), None);
 
         // a second pass of a frame takes no turn
+        let (p, turn) = (w.pass(), stage.audit.turn);
+        w.lend(&mut stage);
         // SAFETY: as above.
-        unsafe {
-            let turn = stage.audit.turn;
-            stage.audit(&w.pass(), &poses);
-            assert_eq!(stage.audit.turn, turn);
-        }
+        unsafe { stage.audit(&p, &poses) };
+        assert_eq!(stage.audit.turn, turn);
     }
 }

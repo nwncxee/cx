@@ -1,3 +1,6 @@
+extern crate std;
+
+use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -49,8 +52,9 @@ pub(super) struct World {
 
 /// What the full stage alone reads and writes.
 pub(super) struct Full {
-    pub(super) recipes: Recipes,
-    pub(super) arena: Arena,
+    /// One of each for all the worlds of a thread, which Miri takes seconds to make: a world that reads them writes its one row first.
+    pub(super) recipes: Rc<Recipes>,
+    pub(super) arena: Rc<Arena>,
     pub(super) scenes: RecordTable,
     /// By object, by part, by scene.
     pub(super) tint: Vec<[f32; 4]>,
@@ -125,13 +129,17 @@ pub(super) fn at(x: f32) -> [f32; 16] {
     m
 }
 
+std::thread_local! {
+    static TABLES: (Rc<Recipes>, Rc<Arena>) = (Rc::new(Recipes::new()), Rc::new(Arena::default()));
+}
+
 impl Full {
     fn new() -> Self {
         let mut scenes = RecordTable::new(4, false, false);
         let scene = scenes.alloc();
         Self {
-            recipes: Recipes::new(),
-            arena: Arena::default(),
+            recipes: TABLES.with(|t| t.0.clone()),
+            arena: TABLES.with(|t| t.1.clone()),
             scenes,
             tint: vec![[1.0; 4]; 8],
             emissive: vec![[0.0; 3]; 8],
@@ -407,7 +415,14 @@ impl World {
             scene_is_world: self.full.is_world.as_ptr(),
         };
         // SAFETY: the world outlives the stage of one test's step.
-        unsafe { Stage::over(self.seats.view(), scene, self.full.recipes.lent().view(), &raw const *self.full.arena) }
+        unsafe { Stage::over(self.seats.view(), scene, self.full.recipes.lent().view(), &raw const **self.full.arena) }
+    }
+
+    /// Lends `stage` the world's tables again. A test writes them in between, and in the end takes them for [`Self::pass`]; the game's
+    /// are at places nobody borrows.
+    pub(super) fn lend(&self, stage: &mut Stage) {
+        let Stage { seats, scene, recipes, arena, .. } = self.over();
+        (stage.seats, stage.scene, stage.recipes, stage.arena) = (seats, scene, recipes, arena);
     }
 
     pub(super) fn stage(&self) -> Stage {
@@ -443,8 +458,9 @@ impl World {
 
     /// Who is left to the full stage, one share after the other.
     fn walk(&mut self, shares: i32) -> Vec<(i32, bool)> {
-        let stage = self.stage();
+        // the pass first: it takes the world for itself, and what the stage was lent of it before would be gone
         let p = self.pass();
+        let stage = self.stage();
         let mut all = Vec::new();
         for w in 0..shares {
             // SAFETY: a pass of this world, and one share at a time.
@@ -470,6 +486,9 @@ fn who_changed_nothing_is_given_its_row_again() {
         }
     }
 }
+
+/// Every so many cases of a list are enough for Miri, to which a world of its own for each costs half a second.
+pub(super) const EVERY: usize = if cfg!(miri) { 3 } else { 1 };
 
 /// Everything a settled slot is asked, one after the other: slot 2, of part 3 and object 3, changes and no other does.
 #[test]
@@ -500,7 +519,7 @@ fn every_change_calls_for_the_full_stage() {
         }),
         ("a slot past the table", |w| w.slot[2] = N as i32),
     ];
-    for (what, change) in one {
+    for (what, change) in one.into_iter().step_by(EVERY) {
         let mut w = World::new();
         change(&mut w);
         assert_eq!(w.walk(2), [(2, false)], "{what}");
@@ -515,14 +534,18 @@ fn every_change_calls_for_the_full_stage() {
         w.walk(1)
     };
     assert_eq!((marked(true), marked(false)), (vec![(2, false)], vec![(2, false)]));
-    let all: [(&str, Change); 5] = [
+}
+
+#[test]
+fn every_change_of_the_pass_or_the_slot_calls_for_it() {
+    let all: [(&str, fn(&mut World)); 5] = [
         ("another epoch", |w| w.rest.epoch = 12),
         ("another serial", |w| w.rest.serial = 4),
         ("no serial", |w| (w.rest.serial, w.textures) = (0, vec![0; N])),
         ("other mesh levels", |w| w.rest.level_epoch = 5),
         ("the lights are out", |w| w.rest.lighting = 0),
     ];
-    for (what, change) in all {
+    for (what, change) in all.into_iter().step_by(EVERY) {
         let mut w = World::new();
         change(&mut w);
         assert_eq!(w.walk(1).len(), N, "{what}");
@@ -541,7 +564,7 @@ fn every_change_calls_for_the_full_stage() {
         ("never settled", |s, _| s.valid = 0),
         ("settled in another class", |s, _| s.cls = 0),
     ];
-    for (what, change) in odd {
+    for (what, change) in odd.into_iter().step_by(EVERY) {
         let mut w = World::new();
         w.odd = change;
         assert_eq!(w.walk(1), [(2, false)], "{what}");
@@ -651,11 +674,10 @@ fn the_structs_are_as_wide_as_they_should_be() {
 /// after the other.
 #[test]
 fn shares_on_threads() {
-    extern crate std;
     let mut w = World::new();
     w.bone[1] = 4;
-    let stage = w.stage();
     let p = w.pass();
+    let stage = w.stage();
     struct Lent(Pass);
     // SAFETY: the shares of a pass write ranks of their own.
     unsafe impl Sync for Lent {}

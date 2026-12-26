@@ -224,13 +224,17 @@ impl Session {
         self.w.slot = slots;
         self.w.verdict.fill(9);
         // the tables may have been written since: whoever reads them takes them anew
-        let stage = Stage { settled: settled.settled, ..self.w.over() };
+        let mut stage = Stage { settled: settled.settled, ..self.w.over() };
         let (part_clock, object_clock) = (self.w.parts.head().mark, self.w.objects.head().mark);
         let p = Pass { part_clock, object_clock, ..self.w.pass() };
+        // SAFETY: the columns of this world, which are not taken anew in this pass.
+        let columns = unsafe { *p.columns };
+        let p = Pass { columns: &raw const columns, ..p };
         let shares = self.roll(3) as i32 + 1;
         let first = self.roll(3) as i32;
         let mut sent = Vec::new();
         for w in (0..shares).map(|w| (w + first) % shares) {
+            self.w.lend(&mut stage);
             // SAFETY: a pass of this world, a share at a time.
             let share = unsafe { stage.share(&p, w, shares) };
             self.seen[Met::Settled as usize] += share.settled as usize;
@@ -244,6 +248,7 @@ impl Session {
                 unsafe { p.todo.add(from + n).write(todo) };
                 n += 1;
             }
+            self.w.lend(&mut stage);
             // SAFETY: what was just named, of this share.
             let did = unsafe { stage.write(&p, from as i32, n as i32) };
             assert_eq!(did.misses, 0, "a settled part changed and nobody said so, frame {}", p.frame);
@@ -254,7 +259,7 @@ impl Session {
         for (dirty, touched, bounds) in sent {
             self.take(&dirty, &touched, &bounds);
         }
-        self.holds(&stage, &p);
+        self.holds(&mut stage, &p);
         stage
     }
 
@@ -308,7 +313,7 @@ impl Session {
     }
 
     /// Every slot of the pass draws what its part is now.
-    fn holds(&mut self, stage: &Stage, p: &Pass) {
+    fn holds(&mut self, stage: &mut Stage, p: &Pass) {
         for rank in 0..self.w.slot.len() {
             let i = self.w.slot[rank] as usize;
             let part = self.part(i);
@@ -331,6 +336,7 @@ impl Session {
             // the row of who settled is the one a full stage gives
             let facts = self.facts[i];
             let at = At { rank, slot: i, part, recipe: 1, object: o, lit: self.w.lit[i] != 0, posed: self.w.bone[i] >= 0 };
+            self.w.lend(stage);
             // SAFETY: a part of this pass, and nobody writes.
             let row = unsafe { stage.row(p, &*p.columns, at, &Todo { facts, ..Todo::default() }, self.w.cls[rank], self.w.dissolves[rank] != 0) };
             assert_eq!(self.w.row[rank], row, "{why:?}");

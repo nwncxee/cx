@@ -140,7 +140,8 @@ mod tests {
         let nothing: *const u8 = nothing.as_ptr().cast();
         let (scenes, recipes, arena) = (RecordTable::new(3, false, false), Recipes::new(), Arena::default());
         let mut room = vec![[0u64; 16]; size_of::<Columns>() / size_of::<*mut u8>()];
-        let rooms: [*mut u8; size_of::<Columns>() / size_of::<*mut u8>()] = core::array::from_fn(|k| (&raw mut room[k]).cast());
+        let rooms = room.as_mut_ptr();
+        let rooms: [*mut u8; size_of::<Columns>() / size_of::<*mut u8>()] = core::array::from_fn(|k| rooms.wrapping_add(k).cast());
         // SAFETY: a struct of pointers, and as many of them.
         let columns: Columns = unsafe { core::mem::transmute(rooms) };
         let poses: [Pose; 1] = [[0; 1024]];
