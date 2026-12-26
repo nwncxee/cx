@@ -8,7 +8,7 @@ A **model view** renders a live, lit, animated 3D model directly inside a NUI im
 ![Eight model views at once: creatures, a bare model and an item](../images/dolls-gallery.webp)
 
 !!! warning "Capability check & fallback"
-    Only send `@model:<key>` images to clients with `cx_cap_modelview >= 7` (or `>= 8` for hex colors, `>= 9` for `vfx=all`). Give other clients a regular portrait or static image.
+    Only send `@model:<key>` images to clients with `cx_cap_modelview >= 7` (or `>= 8` for hex colors, `>= 9` for `vfx=all`, `>= 10` for `parts` and `colors`). Give other clients a regular portrait or static image.
 
 ## Your first paperdoll
 
@@ -161,6 +161,22 @@ model.me.wear=@look:001000000005000500050005000500050005000500050005000500050005
 - If an item ID isn't on the client yet, CX retries every 0.5 s for up to 10 s before reporting it in `/policy`.
 - An armor part number with no model file leaves a gap at that body part.
 
+## Trying on a body (`parts` and `colors`)
+
+On clients with `cx_cap_modelview >= 10`, show a creature with another head, body part or colour without touching the creature itself. Useful for a barber, a tailor or a character creator:
+
+```text
+model.me.target=player
+model.me.parts=head=12,tail=0
+model.me.colors=hair=40
+```
+
+- Everything you don't name still follows the target, and both settings go over `wear`.
+- `parts` takes `head`, `wings`, `tail`, `phenotype`, `neck`, `torso`, `belt`, `pelvis`, `robe`, and `shoulder`, `bicep`, `forearm`, `hand`, `thigh`, `shin` and `foot` with an `l` or `r` in front (`lhand`, `rfoot`).
+- `colors` takes `skin`, `hair`, `tattoo1` and `tattoo2`.
+- A helmet still covers the head, so preview heads on a doll without one.
+- Send `model.me.parts=` or `model.me.colors=` to go back to the target's own.
+
 ## Visual effects (`vfx`)
 
 By default, dolls draw without visual effects. You can either list specific `visualeffects.2da` rows or mirror the target's active effects automatically:
@@ -233,6 +249,8 @@ All settings are `model.<key>.<setting>=<value>` (send an empty value to reset t
 | `animspeed` | Playback speed multiplier (`0.05`–`8`) | `1` |
 | `animloop` | `0` plays once; `1` loops | `1` |
 | `wear` | Up to 8 preview items (`@look:` strings or item IDs) | none |
+| `parts` | `name=number,...` body parts shown in place of the target's | the target's |
+| `colors` | `skin=`, `hair=`, `tattoo1=`, `tattoo2=` palette rows (`0`–`255`) in place of the target's | the target's |
 | `vfx` | Up to 16 `visualeffects.2da` `row[:part]` entries, or `all` | none |
 | `vfxmute` | `1` mutes VFX sound effects | `0` |
 | `light` | `engine` (character-screen light) or `server` (custom Alloy light) | `engine` |

@@ -50,8 +50,8 @@ public sealed unsafe class HeldImageService : IExtenderService
         /// <summary>A drag's image to carry, and a drag that ended, both from the input thread for the next frame.</summary>
         public volatile string? CarryReq;
         public volatile bool PutDownReq;
-        /// <summary>Which elements a running drag owns: their pick waits for the drag to travel.</summary>
-        public Func<string, bool>? DragOwns;
+        /// <summary>Which elements, by id and window id, a running drag owns: their pick waits for the drag to travel.</summary>
+        public Func<string, string, bool>? DragOwns;
         public ExtenderLog? Log;
     }
 
@@ -77,7 +77,7 @@ public sealed unsafe class HeldImageService : IExtenderService
         }
         new Window(0, 0, 0, 0) { Focusable = false, Layer = UiLayer.AboveNui, AboveScreenFade = true, DrawContent = Frame };
         _s.Ready = true;
-        Capabilities.Register("heldpick", 2, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.HeldImage.V && NuiHitTest.Armed);
+        Capabilities.Register("heldpick", 3, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.HeldImage.V && NuiHitTest.Armed);
         Capabilities.Register("heldimage", 3, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.HeldImage.V);
         NuiKnobs.Enabled.Changed += Capabilities.Refresh;
         NuiKnobs.HeldImage.Changed += Capabilities.Refresh;
@@ -153,7 +153,7 @@ public sealed unsafe class HeldImageService : IExtenderService
         => dragOwns != null && dragOwns(id) ? null : HeldPicks.Find(id);
 
     /// <summary>The drag's say over which elements it owns, set once it starts.</summary>
-    internal static void DragOwns(Func<string, bool> owns) => _s.DragOwns = owns;
+    internal static void DragOwns(Func<string, string, bool> owns) => _s.DragOwns = owns;
 
     /// <summary>
     /// A left press landed on NUI (called from the input hook). When the element under the pointer declared a <c>held.pick</c>, the next
@@ -169,8 +169,10 @@ public sealed unsafe class HeldImageService : IExtenderService
         int n = System.Text.Encoding.UTF8.GetChars(hit.Token(), id);
         if (n == 0) return;
         string tok = new string(id[..n]);
-        bool dragOwns = s.DragOwns != null && s.DragOwns(tok);
-        string? image = dragOwns ? null : HeldPicks.Find(tok);
+        Span<byte> win = stackalloc byte[NuiHit.TokenCap];
+        string window = System.Text.Encoding.UTF8.GetString(NuiOverlayKeys<string>.WindowOf(in hit, win));
+        bool dragOwns = s.DragOwns != null && s.DragOwns(tok, window);
+        string? image = dragOwns ? null : HeldPicks.Find(tok, window);
         if (RustHost.NuiItemsRoutePress(s.Ready, HeldPicks.Count, NuiKnobs.Enabled.V, NuiKnobs.HeldImage.V, dragOwns, image != null) == RustHost.NuiPressEmitPick)
             s.PickReq = image;
     }

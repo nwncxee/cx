@@ -8,6 +8,7 @@ using CX.Engine;
 using CX.Framework;
 using CX.Services.Inventory;
 using CX.Services.Nui;
+using CX.Services.NuiItems;
 using CX.Services.Panels;
 using CX.Services.Quickbar;
 using CX.Services.Radial;
@@ -16,7 +17,7 @@ using CX.Ui;
 namespace CX.Services.Cards;
 
 /// <summary>Where the pointer hit that drove the current hover card came from.</summary>
-internal enum HoverSource { None, Nui, CxUi, StockGui }
+internal enum HoverSource { None, Nui, CxUi, StockGui, Menu }
 
 /// <summary>
 /// Draws the cards a server declares for NUI elements, CX inventory/quickbar items, and stock GUI items
@@ -60,7 +61,7 @@ public sealed unsafe class CardService : IExtenderService
         CardRegistry.Init(log);
         SelfCheckGuard.Run("CardSelfCheck", log, () => CardSelfCheck.Run(log));
         s.Presenter.SubjectOf = Subject;
-        Capabilities.Register("card", 10, static () => RustHost.CardsCapabilityLive(_s.Ready, NuiKnobs.Enabled.V, NuiKnobs.Cards.V, NuiHitTest.Armed));
+        Capabilities.Register("card", 11, static () => RustHost.CardsCapabilityLive(_s.Ready, NuiKnobs.Enabled.V, NuiKnobs.Cards.V, NuiHitTest.Armed));
         NuiKnobs.Enabled.Changed += Capabilities.Refresh;
         NuiKnobs.Cards.Changed += Capabilities.Refresh;
         TextRig.FontChanged += PanelFonts.WantAll;
@@ -172,12 +173,18 @@ public sealed unsafe class CardService : IExtenderService
         return oid != 0 && oid != InventoryModel.Invalid;
     }
 
-    /// <summary>Ordered hover resolution: forced test key, NUI, CX inventory, CX quickbar, then stock GUI items. Zero-alloc.</summary>
+    /// <summary>Ordered hover resolution: forced test key, the item menu the pointer is over (one of its rows, or nothing), NUI, CX inventory, CX quickbar, then stock GUI items. Zero-alloc.</summary>
     private static bool TryResolveHover(CardServiceState s, out NuiHit hit, out HoverSource source)
     {
         string force = NuiKnobs.CardForce.V;
         if (force.Length > 0) { hit = Forced(s, force); source = HoverSource.Nui; return true; }
-        if (NuiHitTest.TryGet(out hit)) { source = HoverSource.Nui; return true; }
+        if (ItemMenuService.UnderPointer)
+        {
+            bool row = ItemMenuService.TryGetHoveredRow(out hit);
+            source = row ? HoverSource.Menu : HoverSource.None;
+            return row;
+        }
+        if (NuiHitTest.TryGet(out hit) && !NuiOverlay.Faded(in hit)) { source = HoverSource.Nui; return true; }
         if (InventoryService.TryGetHoveredItem(out uint oid, out float x, out float y, out float w, out float h))
         {
             hit = MakeItemHit(oid, x, y, w, h);

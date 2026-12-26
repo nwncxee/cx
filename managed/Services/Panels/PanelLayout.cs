@@ -53,10 +53,12 @@ internal sealed class PanelView
     }
 }
 
-/// <summary>What the client knows of the item a panel is about, for <c>{item.name}</c> and <c>{item.stack}</c> in its text.</summary>
-internal readonly struct PanelSubject(string name, string stack)
+/// <summary>What the client knows of the item a panel is about, for <c>{item.name}</c> and <c>{item.stack}</c> in its text, and what
+/// writes the texts of the timers it names, if it may name any.</summary>
+internal readonly struct PanelSubject(string name, string stack, Func<string, string>? timers = null)
 {
     public readonly string Name = name, Stack = stack;
+    public readonly Func<string, string>? Timers = timers;
 }
 
 /// <summary>
@@ -447,5 +449,5 @@ internal sealed class PanelLayout
         => _v.Back.GradientRect(x0, y0, x1, y1, C(tl), C(tr), C(br), C(bl));
 
     private string Expand(string s)
-        => s.IndexOf('{') < 0 ? s : RustHost.PanelLayoutExpand(s, _subject.Name, _subject.Stack);
+        => s.IndexOf('{') < 0 ? s : RustHost.PanelLayoutExpand(_subject.Timers?.Invoke(s) ?? s, _subject.Name, _subject.Stack);
 }

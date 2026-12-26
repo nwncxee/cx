@@ -278,6 +278,15 @@ unsafe extern "C" fn on_widget_render(self_ptr: isize, ctx: isize) {
         SKIPPED.fetch_add(1, Ordering::Relaxed);
         return;
     }
+    let overlay = unsafe { super::overlay::enter(self_ptr, ctx, box_opt.as_ref()) };
+    unsafe { draw(orig, self_ptr, ctx, box_opt) };
+    if let Some(pass) = overlay {
+        unsafe { super::overlay::leave(&pass) };
+    }
+}
+
+/// The widget's own `Render`, recorded as a hit candidate when the pointer is on it.
+unsafe fn draw(orig: NuiWidgetRenderFn, self_ptr: isize, ctx: isize, box_opt: Option<WidgetBox>) {
     if crate::services::nui::hit_test::armed() && unsafe { crate::services::nui::hit_test::over_current(ctx) } {
         let hit_box = match box_opt {
             Some(b) => Some(b),

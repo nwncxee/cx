@@ -1196,6 +1196,8 @@ public readonly unsafe partial struct CCAppearanceInfo(IntPtr ptr)
     public Span<ushort> ArmorParts { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.AppearArmorParts), 19); }
     /// <inheritdoc cref="EngineLayout.AppearArmorWorn"/>
     public ref int ArmorWorn => ref *(int*)(Ptr + EngineLayout.AppearArmorWorn);
+    /// <inheritdoc cref="EngineLayout.AppearBodyColors"/>
+    public Span<byte> BodyColors { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.AppearBodyColors), 4); }
     /// <inheritdoc cref="EngineLayout.AppearBodyParts"/>
     public Span<ushort> BodyParts { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.AppearBodyParts), 19); }
     /// <inheritdoc cref="EngineLayout.AppearCloakColors"/>

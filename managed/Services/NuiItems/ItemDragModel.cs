@@ -16,21 +16,23 @@ internal enum DragOutcomeKind
     Cancel,
 }
 
-/// <summary>A release's or a cancel's verdict: what to do, and for a drop the two element ids it names.</summary>
+/// <summary>A release's or a cancel's verdict: what to do, and for a drop the two element ids it names, each with the id of its
+/// window (empty when it has none).</summary>
 internal readonly struct DragOutcome
 {
     public readonly DragOutcomeKind Kind;
-    public readonly string Pressed, Over;
+    public readonly string Pressed, Over, PressedWindow, OverWindow;
 
-    private DragOutcome(DragOutcomeKind kind, string pressed = "", string over = "")
+    private DragOutcome(DragOutcomeKind kind, string pressed = "", string over = "", string pressedWindow = "", string overWindow = "")
     {
-        Kind = kind; Pressed = pressed; Over = over;
+        Kind = kind; Pressed = pressed; Over = over; PressedWindow = pressedWindow; OverWindow = overWindow;
     }
 
     public static readonly DragOutcome None = new(DragOutcomeKind.None);
     public static DragOutcome Click(string pressed) => new(DragOutcomeKind.Click, pressed);
-    public static DragOutcome Drop(string pressed, string over) => new(DragOutcomeKind.Drop, pressed, over);
-    public static DragOutcome Cancel(string pressed) => new(DragOutcomeKind.Cancel, pressed);
+    public static DragOutcome Drop(string pressed, string over, string pressedWindow = "", string overWindow = "")
+        => new(DragOutcomeKind.Drop, pressed, over, pressedWindow, overWindow);
+    public static DragOutcome Cancel(string pressed, string pressedWindow = "") => new(DragOutcomeKind.Cancel, pressed, "", pressedWindow);
 }
 
 /// <summary>
@@ -49,6 +51,8 @@ internal sealed class ItemDragModel
 
     /// <summary>The element the press went down on, empty when no gesture is under way.</summary>
     public string Pressed { get; private set; } = "";
+    /// <summary>The id of that element's window, empty when it has none.</summary>
+    public string PressedWindow { get; private set; } = "";
     /// <summary>True once the pointer has travelled past the slop: the image is being carried.</summary>
     public bool Dragging => _sm.Dragging != 0;
 
@@ -57,12 +61,13 @@ internal sealed class ItemDragModel
     /// <summary>True while a press is held, moved or not.</summary>
     public bool Armed => _sm.Armed != 0;
 
-    /// <summary>A press went down on <paramref name="id"/> at <paramref name="x"/>, <paramref name="y"/>. False when the id is
+    /// <summary>A press went down on <paramref name="id"/> of <paramref name="window"/> at <paramref name="x"/>, <paramref name="y"/>. False when the id is
     /// empty, which is a press on no element and arms nothing.</summary>
-    public bool Press(string id, int x, int y)
+    public bool Press(string id, int x, int y, string window = "")
     {
         _sm.SlopPx = SlopPx;
         Pressed = id;
+        PressedWindow = window;
         return RustHost.NuiItemsDragPress(ref _sm, id.Length != 0, x, y);
     }
 
@@ -73,17 +78,17 @@ internal sealed class ItemDragModel
         return RustHost.NuiItemsDragMotion(ref _sm, x, y);
     }
 
-    /// <summary>The button came up over the element <paramref name="overId"/>, empty when over no NUI element.</summary>
-    public DragOutcome Release(string overId)
+    /// <summary>The button came up over the element <paramref name="overId"/> of <paramref name="overWindow"/>, empty when over no NUI element.</summary>
+    public DragOutcome Release(string overId, string overWindow = "")
     {
-        string pressed = Pressed;
+        string pressed = Pressed, window = PressedWindow;
         byte kind = RustHost.NuiItemsDragRelease(ref _sm, overId.Length != 0);
-        Pressed = "";
+        Pressed = PressedWindow = "";
         return (DragOutcomeKind)kind switch
         {
             DragOutcomeKind.Click => DragOutcome.Click(pressed),
-            DragOutcomeKind.Drop => DragOutcome.Drop(pressed, overId),
-            DragOutcomeKind.Cancel => DragOutcome.Cancel(pressed),
+            DragOutcomeKind.Drop => DragOutcome.Drop(pressed, overId, window, overWindow),
+            DragOutcomeKind.Cancel => DragOutcome.Cancel(pressed, window),
             _ => DragOutcome.None,
         };
     }
@@ -91,9 +96,9 @@ internal sealed class ItemDragModel
     /// <summary>Escape, or anything else that abandons the gesture. The release that follows finds nothing armed.</summary>
     public DragOutcome Cancel()
     {
-        string pressed = Pressed;
+        string pressed = Pressed, window = PressedWindow;
         byte kind = RustHost.NuiItemsDragCancel(ref _sm);
-        Pressed = "";
-        return (DragOutcomeKind)kind == DragOutcomeKind.Cancel ? DragOutcome.Cancel(pressed) : DragOutcome.None;
+        Pressed = PressedWindow = "";
+        return (DragOutcomeKind)kind == DragOutcomeKind.Cancel ? DragOutcome.Cancel(pressed, window) : DragOutcome.None;
     }
 }

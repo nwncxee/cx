@@ -247,6 +247,9 @@ unsafe extern "C" fn on_edit(ctx: isize, flags: u32, edit: isize, filter: isize)
     let mut st = state_lock().lock();
     st.leave_edit();
     st.mark(from, to, true);
+    drop(st);
+    unsafe { super::overlay::on_edit(edit) };
+    super::window_keys::note_edit(flags, r);
     r
 }
 

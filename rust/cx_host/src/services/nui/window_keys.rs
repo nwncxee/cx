@@ -1,0 +1,467 @@
+//! Keys a server gives its NUI windows (`nui.<window id>.key.<chord>=<element id>`) and the one key press an element may
+//! ask for (`capture.<id>=1`); the form is in `docs/ui-policy-contract.md`. A window's `Render` says which of the elements
+//! its keys name it has, the flush how the windows lie, and a key press waits for the next `Render` of its window, which
+//! queues the events of a left click. `managed/Services/Nui/NuiWindowKeys.cs` offers the key presses and clicks.
+//!
+//! A key is reported in one case alone: the next chord after a left click on an element a `capture.` key names.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+
+use cx_core::alloy::pass::gui as g;
+use cx_core::framework::policy_store::RefusalKind;
+use cx_core::nui::element_key::{ElementKeys, WINDOW_MARK, released};
+use cx_core::nui::hit::{MAX_ID_NODES, MAX_WINDOWS, WIN_OUT_OF_PLAY};
+use cx_core::nui::window_keys::{Chord, NAME_BYTES, is_modifier, same_window, split};
+
+use crate::engine::engine_gen::views::{NkContext, NkWindow, Nui__JSON__IdNode, Nui__JSON__JsonWindow};
+use crate::platform::clock::monotonic_ms;
+use crate::platform::native::std_string_parts;
+use crate::platform::sync::{LazyGlobal, SpinMutex};
+use crate::runtime::knobs::KnobRef;
+use crate::runtime::policy;
+use crate::services::nui::hit_test::{self, WindowId};
+
+static K_ENABLED: KnobRef = KnobRef::new(b"nui.enabled");
+
+const MAX_KEYS: usize = 256;
+const MAX_CAPTURES: usize = 256;
+/// The longest window or element id a key may name, in bytes; `WindowId` holds no longer one.
+const MAX_ID: usize = 64;
+const MAX_CAPTURE_KEY: usize = 2 * MAX_ID + 1;
+/// Presses waiting for their window to draw, and how long one waits.
+const MAX_WAITING: usize = 8;
+const WAIT_MS: u64 = 1000;
+/// Without a flush for this long the NUI is not on screen, and its keys rest.
+const HIDDEN_MS: u64 = 500;
+const WIN_NAME_BYTES: usize = 64;
+/// What a nuklear window's name has room for after the prefix, its closing NUL left out.
+const ID_ROOM: usize = WIN_NAME_BYTES - 1 - g::JSON_PREFIX.len();
+/// `NK_WINDOW_MINIMIZED`: only the title bar is drawn.
+const WIN_MINIMIZED: u32 = 0x10000;
+/// `NK_EDIT_MULTILINE` of a field's flags, and `NK_EDIT_ACTIVE` of what drawing it answers.
+const EDIT_MULTILINE: u32 = 1 << 10;
+const EDIT_ACTIVE: u32 = 1;
+
+const FIELD_NONE: u8 = 0;
+const FIELD_SINGLE: u8 = 1;
+const FIELD_MULTI: u8 = 2;
+
+static HAS_KEYS: AtomicBool = AtomicBool::new(false);
+/// Is the key press being handled one the keyboard repeats?
+static REPEAT: AtomicBool = AtomicBool::new(false);
+/// The key taken last, until another press: its repeats go no further either.
+static HELD: AtomicU32 = AtomicU32::new(0);
+/// The field typed in: of the frame being built, and of the last whole one.
+static FIELD_NOW: AtomicU8 = AtomicU8::new(FIELD_NONE);
+static FIELD: AtomicU8 = AtomicU8::new(FIELD_NONE);
+
+struct Key {
+    window: Vec<u8>,
+    chord: Chord,
+    element: Vec<u8>,
+    /// Its window drew this frame and has the element.
+    found: bool,
+    /// `found` of the last whole frame.
+    live: bool,
+    /// Its window's place from the back, 0 while it is not in play.
+    z: u32,
+}
+
+/// A key press on its way to its window.
+struct Press {
+    window: Vec<u8>,
+    element: Vec<u8>,
+    at: u64,
+    ready: bool,
+}
+
+/// The element waiting for a key.
+struct Armed {
+    window: Vec<u8>,
+    element: Vec<u8>,
+    rect: [f32; 4],
+}
+
+impl Armed {
+    fn answer(&self, chord: &[u8]) -> Vec<u8> {
+        [&self.window[..], &self.element[..], chord].join(&0u8)
+    }
+}
+
+struct State {
+    epoch: i32,
+    keys: Vec<Key>,
+    waiting: Vec<Press>,
+    drawn_at: u64,
+    captures: Vec<(Vec<u8>, bool)>,
+    capture_keys: ElementKeys,
+    armed: Option<Armed>,
+}
+
+static STATE: LazyGlobal<SpinMutex<State>> = LazyGlobal::new();
+
+fn state() -> &'static SpinMutex<State> {
+    STATE.get_or_init(|| {
+        SpinMutex::new(State {
+            epoch: -1,
+            keys: Vec::new(),
+            waiting: Vec::new(),
+            drawn_at: 0,
+            captures: Vec::new(),
+            capture_keys: ElementKeys::new(),
+            armed: None,
+        })
+    })
+}
+
+impl State {
+    /// Reads the window keys anew; what a kept key's window last showed stays with it.
+    fn reload(&mut self) {
+        let old = core::mem::take(&mut self.keys);
+        let keys = &mut self.keys;
+        let mut bad: Vec<(Vec<u8>, Vec<u8>, &'static str)> = Vec::new();
+        policy::each_prop(|key, value| {
+            let Some((window, chord)) = split(key) else {
+                return;
+            };
+            let why = match Chord::parse(chord) {
+                None => "not a key a window can take",
+                Some(_) if window.len() > MAX_ID || value.len() > MAX_ID => "an id is over 64 bytes",
+                Some(_) if keys.len() >= MAX_KEYS => "more than 256 window keys",
+                Some(chord) => {
+                    let was = old.iter().find(|k| k.chord == chord && k.window == window && k.element == value);
+                    keys.push(Key {
+                        window: window.to_vec(),
+                        chord,
+                        element: value.to_vec(),
+                        found: false,
+                        live: was.is_some_and(|k| k.live),
+                        z: was.map_or(0, |k| k.z),
+                    });
+                    return;
+                }
+            };
+            bad.push((key.to_vec(), value.to_vec(), why));
+        });
+        for (key, value, why) in bad {
+            policy::refusal_add(RefusalKind::Window, &key, &value, why.as_bytes(), false);
+        }
+        if self.keys.is_empty() {
+            self.waiting.clear();
+        }
+        HAS_KEYS.store(!self.keys.is_empty(), Ordering::Release);
+    }
+
+    /// The captures changed: a wait whose element is not declared any more ends unanswered.
+    fn captures_changed(&mut self) {
+        self.capture_keys = ElementKeys::new();
+        for (key, on) in &self.captures {
+            self.capture_keys.add(key, u32::from(*on));
+        }
+        if let Some(a) = &self.armed
+            && self.capture_keys.find(&a.window, &a.element) != Some(1)
+        {
+            self.armed = None;
+        }
+    }
+}
+
+/// A server window is about to draw: notes which of its keys' elements it has, and presses those a key asked for.
+///
+/// # Safety
+/// `window` is zero or the live `JsonWindow` whose `Render` is running.
+pub unsafe fn window_render(window: isize) {
+    if window == 0 || !HAS_KEYS.load(Ordering::Acquire) {
+        return;
+    }
+    let name = unsafe { WindowId::read(window) };
+    let id = name.as_bytes();
+    let mut due: Vec<Vec<u8>> = Vec::new();
+    {
+        let mut st = state().lock();
+        let State { keys, waiting, .. } = &mut *st;
+        if id.is_empty() || !keys.iter().any(|k| k.window.eq_ignore_ascii_case(id)) {
+            return;
+        }
+        let is_windows = cfg!(target_os = "windows");
+        let head = unsafe { Nui__JSON__JsonWindow::new(window).ids_head() };
+        let next = |node: isize| unsafe {
+            core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(node as usize))
+        };
+        // The map's list: ended by null on Linux, a ring through its head on Windows (`hit_test::resolve_id`).
+        let end = if is_windows { head } else { 0 };
+        let mut node = if is_windows && head != 0 { next(head) } else { head };
+        let mut walked = 0;
+        while node != 0 && node != end && walked < MAX_ID_NODES {
+            let parts = unsafe { std_string_parts(Nui__JSON__IdNode::new(node).key_ptr().cast_const(), is_windows) };
+            let len = parts.len as usize;
+            if !parts.buf.is_null() && len > 0 && len <= MAX_ID {
+                let element = unsafe { core::slice::from_raw_parts(parts.buf, len) };
+                for k in keys.iter_mut().filter(|k| k.element == element && k.window.eq_ignore_ascii_case(id)) {
+                    k.found = true;
+                }
+                for p in waiting.iter_mut().filter(|p| p.element == element && p.window.eq_ignore_ascii_case(id)) {
+                    p.ready = true;
+                }
+            }
+            node = next(node);
+            walked += 1;
+        }
+        let mut i = 0;
+        while i < waiting.len() {
+            if waiting[i].ready {
+                due.push(waiting.remove(i).element);
+            } else {
+                i += 1;
+            }
+        }
+    }
+    for element in &due {
+        unsafe { super::cx_windows::press_element(window, element) };
+    }
+}
+
+/// The frame is built: how the windows with keys lie, whether the waiting element's window is still there, and the keys
+/// anew when the policy moved.
+///
+/// # Safety
+/// `ctx` is zero or the live `nk_context`.
+pub unsafe fn publish(ctx: isize) {
+    FIELD.store(FIELD_NOW.swap(FIELD_NONE, Ordering::AcqRel), Ordering::Release);
+    let epoch = policy::epoch();
+    let mut st = state().lock();
+    let st = &mut *st;
+    if !st.keys.is_empty() || st.armed.is_some() {
+        let now = monotonic_ms();
+        st.drawn_at = now;
+        st.waiting.retain(|p| now.saturating_sub(p.at) <= WAIT_MS);
+        for k in &mut st.keys {
+            k.live = core::mem::take(&mut k.found);
+            k.z = 0;
+        }
+        let mut waits = false;
+        if ctx != 0 {
+            let c = NkContext::new(ctx);
+            let seq = unsafe { c.seq() };
+            let mut w = unsafe { c.window_begin() };
+            let mut z = 0;
+            while w != 0 && z < MAX_WINDOWS as u32 {
+                z += 1;
+                let win = NkWindow::new(w);
+                let in_play = unsafe { win.seq() == seq && (win.flags() & (WIN_OUT_OF_PLAY | WIN_MINIMIZED)) == 0 };
+                if in_play {
+                    let name = unsafe { core::slice::from_raw_parts(win.name_ptr().cast_const(), WIN_NAME_BYTES) };
+                    if let Some(id) = g::name_bytes(name).strip_prefix(g::JSON_PREFIX) {
+                        for k in st.keys.iter_mut().filter(|k| same_window(id, &k.window, ID_ROOM)) {
+                            k.z = z;
+                        }
+                        waits |= st.armed.as_ref().is_some_and(|a| same_window(id, &a.window, ID_ROOM));
+                    }
+                }
+                w = unsafe { win.next() };
+            }
+        }
+        if !waits || !K_ENABLED.bool_or(true) {
+            st.armed = None;
+        }
+    }
+    if st.epoch != epoch {
+        st.epoch = epoch;
+        st.reload();
+    }
+}
+
+/// A text field drew with `flags` and answered `result`: when it is the one typed in, notes how many lines it takes.
+#[inline]
+pub fn note_edit(flags: u32, result: u32) {
+    if result & EDIT_ACTIVE != 0 {
+        let field = if flags & EDIT_MULTILINE != 0 { FIELD_MULTI } else { FIELD_SINGLE };
+        FIELD_NOW.store(field, Ordering::Release);
+    }
+}
+
+/// A key press is about to be handled; `repeat` when the keyboard repeats a held key.
+#[inline]
+pub fn note_key(repeat: bool) {
+    REPEAT.store(repeat, Ordering::Release);
+    if !repeat {
+        HELD.store(0, Ordering::Release);
+    }
+}
+
+/// Offers a key press to the topmost window that declares its chord. `in_field` while a NUI text field has the focus.
+/// True when the key is the window's and goes no further.
+pub fn press(sym: u32, mods: i32, in_field: bool) -> bool {
+    if !HAS_KEYS.load(Ordering::Acquire) || !K_ENABLED.bool_or(true) {
+        return false;
+    }
+    let Some(chord) = Chord::from_sdl(sym, mods) else {
+        return false;
+    };
+    if in_field && !(chord.in_field() && FIELD.load(Ordering::Acquire) == FIELD_SINGLE) {
+        return false;
+    }
+    let now = monotonic_ms();
+    let mut st = state().lock();
+    let State { keys, waiting, drawn_at, .. } = &mut *st;
+    if now.saturating_sub(*drawn_at) > HIDDEN_MS {
+        return false;
+    }
+    let Some(top) = keys.iter().filter(|k| k.chord == chord && k.z > 0).max_by_key(|k| k.z) else {
+        return false;
+    };
+    if !top.live {
+        return false;
+    }
+    if !REPEAT.load(Ordering::Acquire) {
+        HELD.store(sym, Ordering::Release);
+        if waiting.len() < MAX_WAITING {
+            waiting.push(Press { window: top.window.clone(), element: top.element.clone(), at: now, ready: false });
+        }
+    }
+    true
+}
+
+/// Sets `capture.<key>`; an empty value releases it. The error is the reason the line is refused.
+pub fn capture_set(key: &[u8], value: &str) -> Result<(), String> {
+    let mut st = state().lock();
+    let at = st.captures.iter().position(|(k, _)| k.eq_ignore_ascii_case(key));
+    let on = match value.trim() {
+        "" => {
+            if let Some(at) = at {
+                st.captures.remove(at);
+                st.captures_changed();
+            }
+            return Ok(());
+        }
+        "1" => true,
+        "0" => false,
+        _ => return Err(String::from("not 1 or 0")),
+    };
+    let id = match key.iter().position(|&b| b == WINDOW_MARK) {
+        Some(0) => &[][..],
+        Some(at) => &key[at + 1..],
+        None => key,
+    };
+    if id.is_empty() {
+        return Err(String::from("no element id"));
+    }
+    if key.len() > MAX_CAPTURE_KEY {
+        return Err(format!("key over {MAX_CAPTURE_KEY} bytes"));
+    }
+    match at {
+        Some(at) => st.captures[at].1 = on,
+        None if st.captures.len() >= MAX_CAPTURES => return Err(format!("more than {MAX_CAPTURES} capture keys")),
+        None => st.captures.push((key.to_vec(), on)),
+    }
+    st.captures_changed();
+    Ok(())
+}
+
+/// Releases every `capture.` key that starts with `prefix`.
+pub fn capture_release(prefix: &[u8]) {
+    let mut st = state().lock();
+    st.captures.retain(|(k, _)| !released(b"capture.", k, prefix));
+    st.captures_changed();
+}
+
+pub fn capture_count() -> usize {
+    state().lock().captures.len()
+}
+
+/// A mouse button went down; `on_nui` for the left one on a server window. On a declared element the wait for one key
+/// starts. Anywhere else a wait ends: the answer to send, as [`capture_key`] gives it, without a chord.
+pub fn capture_click(on_nui: bool) -> Option<Vec<u8>> {
+    let hit = if on_nui && K_ENABLED.bool_or(true) { hit_test::try_get() } else { None };
+    let window = hit.as_ref().map_or(WindowId::none(), |h| hit_test::window_id_of(h.window));
+    let window = window.as_bytes();
+    let mut st = state().lock();
+    let Some(h) = &hit else {
+        return st.armed.take().map(|a| a.answer(b""));
+    };
+    let element = &h.token_bytes[..(h.token_len.max(0) as usize).min(h.token_bytes.len())];
+    let declared = !window.is_empty() && st.capture_keys.find(window, element) == Some(1);
+    if declared && st.armed.as_ref().is_some_and(|a| a.window == window && a.element == element) {
+        return None;
+    }
+    let ended = st.armed.take().map(|a| a.answer(b""));
+    if declared {
+        st.armed = Some(Armed { window: window.to_vec(), element: element.to_vec(), rect: [h.x, h.y, h.w, h.h] });
+    }
+    ended
+}
+
+/// The window lost the keyboard: a wait ends, with its answer to send.
+pub fn capture_cancel() -> Option<Vec<u8>> {
+    state().lock().armed.take().map(|a| a.answer(b""))
+}
+
+/// What [`capture_key`] did with a key press.
+pub enum Taken {
+    No,
+    /// The key goes no further, and nothing is sent.
+    Swallowed,
+    /// The key goes no further; send the window id, the element id and the chord, NUL between them.
+    Answer(Vec<u8>),
+}
+
+/// Offers a key press to the element waiting for one, if any. Plain escape answers without a chord. A key no chord names
+/// is swallowed and never reported, and the wait goes on.
+pub fn capture_key(sym: u32, mods: i32) -> Taken {
+    let repeat = REPEAT.load(Ordering::Acquire);
+    if repeat && sym != 0 && HELD.load(Ordering::Acquire) == sym {
+        return Taken::Swallowed;
+    }
+    let mut st = state().lock();
+    if st.armed.is_none() || is_modifier(sym) {
+        return Taken::No;
+    }
+    if repeat {
+        return Taken::Swallowed;
+    }
+    HELD.store(sym, Ordering::Release);
+    let Some(chord) = Chord::from_sdl(sym, mods) else {
+        return Taken::Swallowed;
+    };
+    let mut name = [0; NAME_BYTES];
+    let len = if chord.is_escape() { 0 } else { chord.write(&mut name) };
+    match st.armed.take() {
+        Some(a) => Taken::Answer(a.answer(&name[..len])),
+        None => Taken::No,
+    }
+}
+
+/// The box of the element waiting for a key, `x, y, w, h` in screen pixels.
+pub fn capture_box() -> Option<[f32; 4]> {
+    state().lock().armed.as_ref().map(|a| a.rect)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_capture_line_is_checked_and_released() {
+        assert_eq!(capture_set(b"wk-a", "yes"), Err(String::from("not 1 or 0")));
+        assert_eq!(capture_set(b"wk-win!", "1"), Err(String::from("no element id")));
+        assert_eq!(capture_set(b"wk-a*", "1"), Ok(()));
+        assert_eq!(capture_set(b"wk-win!wk-ab", "0"), Ok(()));
+        {
+            let st = state().lock();
+            assert_eq!(st.capture_keys.find(b"wk-other", b"wk-ab"), Some(1));
+            assert_eq!(st.capture_keys.find(b"wk-win", b"wk-ab"), Some(0), "a window's own key comes first");
+        }
+        capture_release(b"capture.wk-");
+        assert_eq!(state().lock().capture_keys.find(b"wk-other", b"wk-ab"), None);
+    }
+
+    #[test]
+    fn an_answer_names_the_window_the_element_and_the_chord() {
+        let a = Armed { window: b"opts".to_vec(), element: b"bind_1".to_vec(), rect: [0.0; 4] };
+        assert_eq!(a.answer(b"ctrl+q"), b"opts\0bind_1\0ctrl+q");
+        assert_eq!(a.answer(b""), b"opts\0bind_1\0");
+    }
+}

@@ -38,7 +38,7 @@ internal static class NuiItemDragRegressions
         ItemDragService.Act(DragOutcome.Cancel("cell_1"));
         ItemDragService.Act(DragOutcome.Click("cell_1"));
         ServerPolicy.Send = was;
-        check.Expect(sent.Count == 1 && sent[0] == "48:drop;cell_1;", $"DD10 an abandoned drag is a drop on nothing, so the server puts its pick down ({string.Join(" | ", sent)})");
+        check.Expect(sent.Count == 1 && sent[0] == "48:drop;cell_1;;;", $"DD10 an abandoned drag is a drop on nothing, so the server puts its pick down ({string.Join(" | ", sent)})");
     }
 
     /// <summary>No confirm window, quiet NUI or policy line ends a carry; only the release does.</summary>

@@ -80,6 +80,7 @@ public sealed unsafe class UiInputService : IExtenderService
     {
         ResetPointerState();
         UiHost.NotifyFocusLost();
+        CX.Services.Nui.NuiWindowKeys.Cancel();
     }
 
     /// <summary>Reset pointer-grab, NUI-held, and typing state when the window loses focus, minimises or hides (fires on both Linux and Windows).</summary>
@@ -197,7 +198,9 @@ public sealed unsafe class UiInputService : IExtenderService
         bool radial = RustHost.UiVanillaRadialOpen();
         if (KeyDiag)
             _log?.Info($"[keydiag] mouse btn={btn} at ({mx},{my}) owner={UiHost.AnyKeyboardOwner} kbmode={RustHost.UiKeyboardModeActive()} held={EngineModifiers.Describe()} gui=0x{gui:x} ({GuiTag(gui)}) menuOurs={ours} radial={radial}");
-        PointerOutcome press = RoutePress(btn, mx, my, new PressUnder(gui != IntPtr.Zero, ours, radial));
+        var under = new PressUnder(gui != IntPtr.Zero, ours, radial);
+        PointerOutcome press = RoutePress(btn, mx, my, under);
+        CX.Services.Nui.NuiWindowKeys.OnPress(btn == SdlButtonLeft && press == PointerOutcome.Engine && !radial && under.Nui);
         if (press == PointerOutcome.Taken) return 1;
         if (press == PointerOutcome.Unclaimed && envClear != 0 && !UiHost.AnyKeyboardOwner && !UiHost.AnySuppressChords)
         {
@@ -262,6 +265,8 @@ public sealed unsafe class UiInputService : IExtenderService
 
     internal static bool PumpKeyDown<T>(uint key, int mods, in T under) where T : struct, IEscUnder
     {
+        bool typing = UiHost.AnyKeyboardOwner || UiHost.AnySuppressChords || under.StockModal || under.Cutscene || under.EngineKeyboard;
+        if (!typing && !under.NuiEdit && CX.Services.Nui.NuiWindowKeys.Captures(key, mods)) return true;
         if (key == SdlEscape)
         {
             if (StockFirst(under)) return false;
@@ -270,13 +275,15 @@ public sealed unsafe class UiInputService : IExtenderService
                 CX.Services.NuiItems.ItemDragService.OnCancel();
                 return true;
             }
-            if (under.NuiEdit) return false;
+            if (under.NuiEdit) return !typing && CX.Services.Nui.NuiWindowKeys.Presses(key, mods, inField: true);
             if (UiHost.DispatchEscapeAboveNui(mods)) return true;
+            if (!typing && CX.Services.Nui.NuiWindowKeys.Presses(key, mods, inField: false)) return true;
             if (UiHost.DispatchEscapeKeyboardOwnerBelowNui(mods)) return true;
             if (EscClosesNui(under.Nuklear)) return true;
             return UiHost.DispatchEscapeBelowNui(mods);
         }
         if (KnobPanelService.PeekEats(key)) return true;
+        if (!typing && CX.Services.Nui.NuiWindowKeys.Presses(key, mods, under.NuiEdit)) return true;
         if (UiHost.AnyKeyboardOwner || under.NuiEdit) return false;
         return UiHost.DispatchKeyPumpSwallow(key, mods);
     }

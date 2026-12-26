@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Text;
 using CX.Framework;
 using CX.Services.Nui;
@@ -46,6 +47,7 @@ internal sealed class CardPresenter
     /// <summary>Atlas, stretch and subject come through these so a self-check can supply its own.</summary>
     internal Func<float, (GlyphAtlas A, float K)> Face = PanelFonts.Resolve;
     internal Func<uint, PanelSubject> SubjectOf = static _ => default;
+    internal readonly CardTimers Timers = new();
 
     private static readonly PanelStyle Fallback = new();
     private readonly Tooltip _tip = new();
@@ -55,6 +57,9 @@ internal sealed class CardPresenter
     private float _ex, _ey, _ew, _eh;
     private uint _subject;
     private bool _rebuild;
+    /// <summary>When the pointer came to rest on the element, and whether its stand-in still has to ask for the real card.</summary>
+    private long _restedAt;
+    private bool _askDue;
     private readonly float[] _xs = new float[PanelLimits.MaxPanels], _ys = new float[PanelLimits.MaxPanels];
 
     public PanelView[]? Views => _set?.Views;
@@ -77,6 +82,8 @@ internal sealed class CardPresenter
             else
             {
                 found = Lookup(in hit);
+                if (!sameTarget) _restedAt = Tooltip.Clock();
+                _askDue = found is { Fetch: true };
                 bool declaredEmpty = found is { Cards.Length: 0 };
                 if (declaredEmpty) found = null;
                 if (sameTarget && found != null && found != _set) _tip.Retarget(found);
@@ -92,6 +99,13 @@ internal sealed class CardPresenter
         PanelStyle st = found.Cards.Length > 0 ? found.Cards[0].St : Fallback;
         _tip.DelayOverride = st.Delay; _tip.FadeInOverride = st.FadeIn; _tip.FadeOutOverride = st.FadeOut;
         _tip.Hover(found, "", hit.X, hit.Y, hit.Y + hit.H);
+        // Its own wait, not the card's: moving between neighbours skips that one, and a sweep over a grid must not ask for it all.
+        if (_askDue && Tooltip.Clock() - _restedAt >= (long)(_tip.Delay * Stopwatch.Frequency))
+        {
+            _askDue = false;
+            Span<byte> window = stackalloc byte[NuiHit.TokenCap];
+            CardRegistry.Ask(in hit, NuiOverlayKeys<CardSet>.WindowOf(in hit, window));
+        }
     }
 
     /// <summary>True while a card on screen asks for the game's GUI art, so the owner arms its skin only then.</summary>
@@ -114,6 +128,7 @@ internal sealed class CardPresenter
     {
         CardSet? set = _set;
         if (set == null || _tip.Alpha <= 0f) return false;
+        if (set.Timers.Length > 0 && Timers.Read(set.Timers)) _rebuild = true;
         float scale = Metrics.Scale;
         int epoch = TextRig.AtlasEpoch, theme = Theme.Epoch;
         bool playerNative = Theme.IsNative, native = armed && WantsNative(playerNative);
@@ -124,7 +139,8 @@ internal sealed class CardPresenter
             {
                 string own = set.Cards[i].Item;
                 uint oid = own.Length > 0 && uint.TryParse(own, System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out uint d) ? d : _subject;
-                views[i] = PanelLayout.Build(set.Cards[i], scale, Face, oid == 0 ? default : SubjectOf(oid), armed && set.Cards[i].St.WantsNative(playerNative));
+                PanelSubject item = oid == 0 ? default : SubjectOf(oid);
+                views[i] = PanelLayout.Build(set.Cards[i], scale, Face, new PanelSubject(item.Name, item.Stack, Timers.Expand), armed && set.Cards[i].St.WantsNative(playerNative));
             }
             _rebuild = false;
             set.Views = views;
@@ -139,41 +155,77 @@ internal sealed class CardPresenter
 
     private static int Hash(ReadOnlySpan<byte> s) => RustHost.CardsHashBytes(s);
 
-    /// <summary>Matches in order: <c>token#row</c>, <c>token</c>, the image the element drew (<c>@item:hex</c>, <c>@look:...</c>), then the longest declared <c>prefix*</c> of the token. A key declared with no cards ends the search and is returned as it is.</summary>
+    /// <summary>The longest key looked up: a window's id, the mark, an element's id, and a row after its <c>#</c>.</summary>
+    private const int MaxLookupChars = 2 * NuiHit.TokenCap + 16;
+
+    /// <summary><see cref="Lookup(in NuiHit, ReadOnlySpan{byte})"/> in the window the hit is on.</summary>
     internal static CardSet? Lookup(in NuiHit hit)
     {
-        Span<char> buf = stackalloc char[CardLimits.MaxKeyBytes + 16];
+        Span<byte> window = stackalloc byte[NuiHit.TokenCap];
+        return Lookup(in hit, NuiOverlayKeys<CardSet>.WindowOf(in hit, window));
+    }
+
+    /// <summary>Matches in order: the keys scoped to <paramref name="window"/> (<c>window!token#row</c>, <c>window!token</c>, the longest
+    /// <c>window!prefix*</c>), then <c>token#row</c>, <c>token</c>, the image the element drew (<c>@item:hex</c>, <c>@look:...</c>), and the
+    /// longest <c>prefix*</c> of the token. A key declared with no cards ends the search and is returned as it is. A stand-in
+    /// that fetches does not end it: a card the server sent for the element under any later key is shown in its place.</summary>
+    internal static CardSet? Lookup(in NuiHit hit, ReadOnlySpan<byte> window)
+    {
+        Span<char> buf = stackalloc char[MaxLookupChars];
         ReadOnlySpan<byte> token = hit.Token();
+        CardSet? standIn = null;
+        if (token.Length > 0 && window.Length > 0)
+        {
+            int scope = Encoding.UTF8.GetChars(window, buf);
+            buf[scope++] = CardRegistry.WindowMark;
+            int n = scope + Encoding.UTF8.GetChars(token, buf[scope..]);
+            CardSet? scoped = ByToken(buf, n, hit.Row) ?? CardRegistry.FindPrefix(buf[..n], scope);
+            if (Settles(scoped, ref standIn)) return scoped;
+        }
         if (token.Length > 0)
         {
-            int n = Encoding.UTF8.GetChars(token, buf);
-            if (hit.Row >= 0 && n < buf.Length - 12)
-            {
-                buf[n] = '#';
-                hit.Row.TryFormat(buf[(n + 1)..], out int w);
-                if (CardRegistry.Find(buf[..(n + 1 + w)]) is { } byRow) return byRow;
-            }
-            if (CardRegistry.Find(buf[..n]) is { } byToken) return byToken;
+            CardSet? byToken = ByToken(buf, Encoding.UTF8.GetChars(token, buf), hit.Row);
+            if (Settles(byToken, ref standIn)) return byToken;
         }
-        ReadOnlySpan<byte> img = hit.Image();
-        if (img.Length > 0)
+        CardSet? byImage = ByImage(hit.Image(), buf);
+        if (Settles(byImage, ref standIn)) return byImage;
+        if (standIn != null || token.Length == 0) return standIn;
+        return CardRegistry.FindPrefix(buf[..Encoding.UTF8.GetChars(token, buf)]);
+    }
+
+    /// <summary>True when <paramref name="found"/> is the card to show. A stand-in that fetches is kept in <paramref name="standIn"/> instead,
+    /// and from then on only a fetched card settles it.</summary>
+    private static bool Settles(CardSet? found, ref CardSet? standIn)
+    {
+        if (found == null) return false;
+        if (standIn != null) return found.Fetched;
+        if (!found.Fetch) return true;
+        standIn = found;
+        return false;
+    }
+
+    /// <summary>The cards of the id in the first <paramref name="n"/> characters of <paramref name="buf"/>, its row's own first.</summary>
+    private static CardSet? ByToken(Span<char> buf, int n, int row)
+    {
+        if (row >= 0)
         {
-            CardSet? byImage = null;
-            if (ImageNames.TryItem(img, out uint oid))
-            {
-                ImageNames.Item.AsSpan().CopyTo(buf);
-                oid.TryFormat(buf[ImageNames.Item.Length..], out int w, "x");
-                ReadOnlySpan<char> key = buf[..(ImageNames.Item.Length + w)];
-                byImage = CardRegistry.Find(key) ?? CardRegistry.FindPrefix(key);
-            }
-            else if (img.StartsWith("@look:"u8))
-            {
-                int n = Encoding.UTF8.GetChars(img, buf);
-                byImage = CardRegistry.Find(buf[..n]);
-            }
-            if (byImage != null) return byImage;
+            buf[n] = '#';
+            if (row.TryFormat(buf[(n + 1)..], out int w) && CardRegistry.Find(buf[..(n + 1 + w)]) is { } byRow) return byRow;
         }
-        if (token.Length > 0) return CardRegistry.FindPrefix(buf[..Encoding.UTF8.GetChars(token, buf)]);
-        return null;
+        return CardRegistry.Find(buf[..n]);
+    }
+
+    /// <summary>The cards of the image an element drew, looked up in <paramref name="buf"/>.</summary>
+    private static CardSet? ByImage(ReadOnlySpan<byte> img, Span<char> buf)
+    {
+        if (img.Length == 0) return null;
+        if (ImageNames.TryItem(img, out uint oid))
+        {
+            ImageNames.Item.AsSpan().CopyTo(buf);
+            oid.TryFormat(buf[ImageNames.Item.Length..], out int w, "x");
+            ReadOnlySpan<char> key = buf[..(ImageNames.Item.Length + w)];
+            return CardRegistry.Find(key) ?? CardRegistry.FindPrefix(key);
+        }
+        return img.StartsWith("@look:"u8) ? CardRegistry.Find(buf[..Encoding.UTF8.GetChars(img, buf)]) : null;
     }
 }

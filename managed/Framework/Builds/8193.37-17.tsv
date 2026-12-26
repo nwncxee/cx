@@ -1193,6 +1193,8 @@ offset	CCAppearanceInfo	appearanceType	0xcc	0xcc	# AppearType
 offset	CCAppearanceInfo	headVariation	0xce	0xce	# AppearHead
 offset	CCAppearanceInfo	gender	0xd0	0xd0	# AppearGender
 offset	CCAppearanceInfo	phenoType	0xd1	0xd1	# AppearPheno
+# Skin, hair and the two tattoos, one byte each, in the order the body-parts and cloak builders give them to the PLT layers 0, 1 and 6 (both images).
+offset	CCAppearanceInfo	bodyColors	0xd2	0xd2	# AppearBodyColors
 offset	CCAppearanceInfo	tailVariation	0xd8	0xd8	# AppearTail
 offset	CCAppearanceInfo	wingVariation	0xdc	0xdc	# AppearWing
 offset	CCAppearanceInfo	cloakColors	0xec	0xec	# AppearCloakColors

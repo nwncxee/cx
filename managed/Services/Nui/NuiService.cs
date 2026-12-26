@@ -55,6 +55,7 @@ public sealed unsafe class NuiService : IExtenderService
             NuiModelDoll.SelfCheck(log);
             StandinRect.SelfCheck(log);
             NuiModelGear.SelfCheck(log);
+            NuiModelParts.SelfCheck(log);
             NuiModelTarget.SelfCheck(log);
             NuiModelGuard.SelfCheck(log);
             NuiModelBounds.SelfCheck(log);

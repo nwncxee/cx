@@ -2074,6 +2074,38 @@ pub fn parse_cards_json(json: &str, base: &PanelStyleData) -> Result<Vec<PanelDe
     Ok(list)
 }
 
+/// `cards_fetch`: an ordinary card line.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FETCH_NO: u8 = 0;
+/// `cards_fetch`: one card that stands in until the server is asked for the element's own.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FETCH_YES: u8 = 1;
+/// `cards_fetch`: a `fetch` that is not 0 or 1, or one inside an array of cards.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FETCH_BAD: u8 = 2;
+
+/// Does this card line declare a stand-in to fetch for (`{"fetch":1, ...}`, a single card object)?
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn cards_fetch(json: &str) -> u8 {
+    if !json.contains("\"fetch\"") {
+        return FETCH_NO;
+    }
+    let Ok(root) = parse_json(json, 24) else {
+        return FETCH_NO;
+    };
+    if let JsonVal::Arr(cards) = &root {
+        let any = cards.iter().any(|c| c.get_prop("fetch").is_some());
+        return if any { FETCH_BAD } else { FETCH_NO };
+    }
+    match root.get_prop("fetch") {
+        None => FETCH_NO,
+        Some(JsonVal::Bool(b)) => u8::from(*b),
+        Some(JsonVal::Num(n)) if *n == 0.0 => FETCH_NO,
+        Some(JsonVal::Num(n)) if *n == 1.0 => FETCH_YES,
+        Some(_) => FETCH_BAD,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Little-endian binary wire encoders/decoders for FFI bridge
 // ---------------------------------------------------------------------------
@@ -2405,6 +2437,17 @@ mod tests {
         assert_eq!(rects[0], [0.0, 0.0, 100.0, 2.0]);
         assert_eq!(rects[2], [0.0, 2.0, 2.0, 48.0]);
         assert_eq!(expand_subject("Got {item.name} x{item.stack}", "Sword", "3"), "Got Sword x3");
+    }
+
+    #[test]
+    fn fetch_marks_a_single_card_object() {
+        assert_eq!(cards_fetch(r#"{"fetch":1,"blocks":[{"text":"..."}]}"#), FETCH_YES);
+        assert_eq!(cards_fetch(r#"{"fetch":true}"#), FETCH_YES);
+        assert_eq!(cards_fetch(r#"{"fetch":0}"#), FETCH_NO);
+        assert_eq!(cards_fetch(r#"{"blocks":[{"text":"\"fetch\""}]}"#), FETCH_NO);
+        assert_eq!(cards_fetch(r#"[{"fetch":1}]"#), FETCH_BAD);
+        assert_eq!(cards_fetch(r#"{"fetch":"yes"}"#), FETCH_BAD);
+        assert_eq!(cards_fetch(r#"{"fetch":2}"#), FETCH_BAD);
     }
 
     #[test]

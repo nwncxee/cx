@@ -60,6 +60,8 @@ internal static unsafe class NuiModelDoll
         public bool Rendered, Claimed;
         public ModelLight Light = NuiModelLook.EngineLight;
         public readonly NuiModelGear.GearState Gear = new();
+        /// <summary>The body parts and colours the server put over the target's.</summary>
+        public NuiModelParts Body = NuiModelParts.None;
         public ModelSlot(int index) => Index = index;
     }
 
@@ -88,6 +90,7 @@ internal static unsafe class NuiModelDoll
         s.TargetTex = 0; s.TargetW = s.TargetH = 0;
         Array.Clear(s.Bg);
         s.Light = NuiModelLook.EngineLight;
+        s.Body = NuiModelParts.None;
         s.Claimed = false;
         foreach (ModelSlot o in _o.Slots) if (o.Claimed) return;
         NuiModelGuard.Forget();
@@ -217,11 +220,12 @@ internal static unsafe class NuiModelDoll
     }
 
     /// <summary>Copy the first <see cref="InfoBytes"/> of <paramref name="record"/> into <paramref name="info"/> (<see cref="InfoMax"/> bytes), put the slot's
-    /// gear on it, and swap in the doll's own helmet.</summary>
+    /// gear on it, then the server's parts and colours, and swap in the doll's own helmet.</summary>
     private static void Stage(ModelSlot slot, ReadOnlySpan<byte> record, byte* info)
     {
         record.Slice(0, InfoBytes).CopyTo(new Span<byte>(info, InfoBytes));
         NuiModelGear.Dress(slot.Gear, info);
+        slot.Body.Apply(info);
         NuiModelHelm.Swap(slot.Gear.Helm, info, InfoBytes);
     }
 

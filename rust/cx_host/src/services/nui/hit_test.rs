@@ -70,12 +70,54 @@ static WATCH_GONE: AtomicBool = AtomicBool::new(false);
 static HITS_COUNT: AtomicI64 = AtomicI64::new(0);
 static TOO_LONG_COUNT: AtomicI64 = AtomicI64::new(0);
 
+/// The longest window id kept: what a policy key can name.
+pub const WINDOW_ID_CAP: usize = 64;
+
+/// The id a server gave `NuiCreate`, copied while its window is alive; empty for a window without one or a longer one.
+#[derive(Copy, Clone)]
+pub struct WindowId {
+    len: usize,
+    bytes: [u8; WINDOW_ID_CAP],
+}
+
+impl WindowId {
+    pub const fn none() -> Self {
+        Self {
+            len: 0,
+            bytes: [0; WINDOW_ID_CAP],
+        }
+    }
+
+    /// # Safety
+    /// `window` must be zero or a live `Nui::JSON::JsonWindow`.
+    pub unsafe fn read(window: isize) -> Self {
+        let mut id = Self::none();
+        if window == 0 {
+            return id;
+        }
+        let name = Nui__JSON__JsonWindow::new(window).window_name_ptr() as *const u8;
+        let parts = unsafe { std_string_parts(name, cfg!(target_os = "windows")) };
+        let len = parts.len as usize;
+        if !parts.buf.is_null() && len > 0 && len <= WINDOW_ID_CAP {
+            let src = unsafe { core::slice::from_raw_parts(parts.buf, len) };
+            id.bytes[..len].copy_from_slice(src);
+            id.len = len;
+        }
+        id
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+}
+
 struct HitWorkState {
     depth: HitDepthState,
     cap: [u8; IMAGE_CAP],
     active: [ActiveWidget; ACTIVE_STACK_CAP],
     active_len: usize,
     pending: NuiHit,
+    pending_window: WindowId,
     logged: NuiHit,
     watch_name: [u8; NK_WINDOW_NAME_BYTES],
 }
@@ -88,6 +130,7 @@ impl HitWorkState {
             active: [ActiveWidget::zeroed(); ACTIVE_STACK_CAP],
             active_len: 0,
             pending: NuiHit::zeroed(),
+            pending_window: WindowId::none(),
             logged: NuiHit::zeroed(),
             watch_name: [0; NK_WINDOW_NAME_BYTES],
         }
@@ -97,6 +140,7 @@ impl HitWorkState {
 struct PublishedState {
     has_published: bool,
     published: NuiHit,
+    published_window: WindowId,
 }
 
 impl PublishedState {
@@ -104,6 +148,7 @@ impl PublishedState {
         Self {
             has_published: false,
             published: NuiHit::zeroed(),
+            published_window: WindowId::none(),
         }
     }
 }
@@ -200,11 +245,14 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
 unsafe extern "C" fn on_window_render(self_ptr: isize) {
     let outer = CUR_WINDOW.swap(self_ptr, Ordering::AcqRel);
     unsafe { super::window_place::before_render() };
+    unsafe { super::overlay::window_begin(self_ptr) };
+    unsafe { super::window_keys::window_render(self_ptr) };
     if !unsafe { super::hydration::on_render(self_ptr) }
         && let Some(orig) = unsafe { read_trampoline::<NuiJsonWindowRenderFn>(&WINDOW_ORIG) }
     {
         unsafe { orig(self_ptr) };
     }
+    super::overlay::window_end();
     CUR_WINDOW.store(outer, Ordering::Release);
 }
 
@@ -265,6 +313,9 @@ unsafe extern "C" fn on_flush(aa: f32) {
     publish();
     unsafe { track_window() };
     unsafe { track_spots() };
+    let ctx_slot = CTX_SLOT.load(Ordering::Acquire);
+    unsafe { super::overlay::publish(if ctx_slot.is_null() { 0 } else { *ctx_slot }) };
+    unsafe { super::window_keys::publish(if ctx_slot.is_null() { 0 } else { *ctx_slot }) };
     if let Some(next) = unsafe { read_slot::<NkSdlRenderFn>(&NK_SLOT) } {
         unsafe { next(aa) };
     }
@@ -344,6 +395,7 @@ pub unsafe fn record(element: isize, b: &WidgetBox) {
         hit.token_len = tok_res;
     }
     w.pending = hit;
+    w.pending_window = unsafe { WindowId::read(cur_win) };
 }
 
 /// Publish the frame's deepest hovered widget hit and reset pending state.
@@ -355,11 +407,13 @@ pub fn publish() {
         return;
     }
     let next_hit = w.pending;
+    let next_window = w.pending_window;
     {
         let mut g = gate_lock().lock();
         g.has_published = pub_now;
         if pub_now {
             g.published = next_hit;
+            g.published_window = next_window;
         }
     }
     if K_HIT_DEBUG.bool_or(false) {
@@ -694,6 +748,24 @@ pub unsafe fn resolve_id(window: isize, element: isize, dst: &mut [u8], is_windo
         i += 1;
     }
     0
+}
+
+/// The id of the window a hit names (`NuiHit::window`), read off the window only while it is the one drawing; a
+/// published hit answers from the copy taken as it was recorded, since its window may be gone by now.
+pub fn window_id_of(window: isize) -> WindowId {
+    if window == 0 {
+        return WindowId::none();
+    }
+    if CUR_WINDOW.load(Ordering::Acquire) == window {
+        // SAFETY: the window whose `Render` is on the stack is alive.
+        return unsafe { WindowId::read(window) };
+    }
+    let g = gate_lock().lock();
+    if g.has_published && g.published.window == window {
+        g.published_window
+    } else {
+        WindowId::none()
+    }
 }
 
 pub fn watch_top_window() {

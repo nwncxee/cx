@@ -54,7 +54,7 @@ internal static class ItemMenuService
         _s.Log = log;
         ItemMenuPolicy.Init();
         _s.Window = NewWindow();
-        Capabilities.Register("menu", 1, static () => On);
+        Capabilities.Register("menu", 2, static () => On);
         NuiKnobs.Enabled.Changed += Capabilities.Refresh;
     }
 
@@ -92,6 +92,35 @@ internal static class ItemMenuService
         _s.Style = Look(Environment.TickCount64, m.Look);
         var paint = new LevelPainter();
         Menu.Render(ref paint, b, atlas, atlas.Ascent, in _s.Style, UiChrome.FlatOnly);
+    }
+
+    /// <summary>What the id of a card shown beside a row starts with: <c>card.@menu:&lt;row id&gt;</c>.</summary>
+    internal const string CardPrefix = "@menu:";
+
+    /// <summary>The pointer is over the open menu, so what lies under it is not what the player looks at.</summary>
+    internal static bool UnderPointer => Menu.Open && Menu.Contains(_s.PointerX, _s.PointerY);
+
+    /// <summary>The hovered row as the element a card is looked up for: its id under <see cref="CardPrefix"/>, and its place on
+    /// screen. False with no row hovered, or an id too long to be a card's. Allocation-free.</summary>
+    internal static bool TryGetHoveredRow(out NuiHit hit)
+    {
+        hit = default;
+        if (!Menu.Open) return false;
+        CascadeLevel level = Menu.Level(0);
+        int row = level.Hover;
+        if ((uint)row >= (uint)level.Items.Length || level.Items[row].Tag is not string id || id.Length == 0) return false;
+        // The menu's generation tells one menu's third row from the next one's.
+        var h = new NuiHit
+        {
+            Element = (IntPtr)(ItemMenuPolicy.Menu.Gen * 256L + row + 1), Row = -1,
+            X = level.X, Y = Menu.RowTop(0, row), W = level.W, H = Menu.ItemH,
+        };
+        Span<byte> token = h.TokenBuffer();
+        int prefix = System.Text.Encoding.UTF8.GetBytes(CardPrefix, token);
+        if (!System.Text.Encoding.UTF8.TryGetBytes(id, token[prefix..], out int n)) return false;
+        h.TokenLen = prefix + n;
+        hit = h;
+        return true;
     }
 
     /// <summary>One cascade level onto the screen: its fills and text, then its icons.</summary>

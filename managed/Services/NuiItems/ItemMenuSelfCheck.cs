@@ -1,5 +1,6 @@
 using System;
 using CX.Framework;
+using CX.Services.Nui;
 
 namespace CX.Services.NuiItems;
 
@@ -106,6 +107,14 @@ internal static class ItemMenuSelfCheck
         ItemMenuService.Show(m, atlas, 1920, 1080);
         check.Expect(ItemMenuService.IsOpen, "the declared menu opens");
         check.Expect(CX.Ui.UiHost.HitTest(205, 205)?.Band == CX.Ui.UiLayer.Popup, "the menu draws in the popup band, above every NUI window, so the inventory cannot cover it");
+
+        ItemMenuService.OnPointer(205, 205);
+        ItemMenuService.MenuWindow!.OnMouseMotion!(205, 205);
+        check.Expect(ItemMenuService.UnderPointer && ItemMenuService.TryGetHoveredRow(out NuiHit row)
+                     && System.Text.Encoding.UTF8.GetString(row.Token()) == "@menu:use" && row.Row == -1 && row.W > 0f && row.H > 0f,
+            "the hovered row is an element a card can name: @menu:use");
+        ItemMenuService.OnPointer(1500, 900);
+        check.Expect(!ItemMenuService.UnderPointer, "a pointer off the menu looks at what is there");
 
         var sent = new System.Collections.Generic.List<string>();
         var was = ServerPolicy.Send;

@@ -398,6 +398,7 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
                 {
                     notify_shift_snap_change();
                 }
+                crate::services::nui::window_keys::note_key(unsafe { raw.repeat() } != 0);
                 if app_focused()
                     && let Some(cb) = unsafe { crate::services::read_trampoline::<PumpKeyDownCb>(&CB_PUMP_KEY_DOWN) }
                     && unsafe { cb(raw.sym_u(), sdl::raw_mods()) } != 0

@@ -30,6 +30,7 @@ pub mod mod_manifest;
 pub mod nameplate;
 pub mod nameplate_style;
 pub mod panels;
+pub mod place;
 pub mod quickbar;
 pub mod radial;
 pub mod sound;

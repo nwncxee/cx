@@ -73,14 +73,21 @@ Always check with `>=` (capability numbers increase as new fields are added), an
 | --- | --- | --- |
 | `cx_cap_itemicon` | `1` | `@item:<hex>` images |
 | `cx_cap_lookicon` | `1` | `@look:<hex>` images |
-| `cx_cap_card` | `10` | Rich tooltip cards and `cardstyle` (`10` adds stock/CX item cards via `@item:<hex>`/`@item:*`, automatic tooltip suppression, and raw JSON card values in `cx_policy`) |
+| `cx_cap_card` | `11` | Rich tooltip cards and `cardstyle` (`10` adds stock/CX item cards via `@item:<hex>`/`@item:*`, automatic tooltip suppression, and raw JSON card values in `cx_policy`; `11` adds keys for one window, cards sent on demand and `{timer.<id>}`) |
+| `cx_cap_colortext` | `1` | NWN colour tokens (`<cRGB>text</c>`) in NUI text. Without it, send plain text |
 | `cx_cap_palette` | `1` | Custom `cxpal_<id>.txt` palette files offered as `ui.palette` choices |
 | `cx_cap_nuirender` | `1` | Per-window `nui.<id>.*` render keys (only advertised while Alloy is drawing NUI) |
-| `cx_cap_modelview` | `9` | `@model:<key>` 3D views (`8` adds hex colors; `9` adds `vfx=all`) |
+| `cx_cap_modelview` | `10` | `@model:<key>` 3D views (`8` adds hex colors; `9` adds `vfx=all`; `10` adds `parts` and `colors`) |
 | `cx_cap_heldimage` | `3` | `held.image` |
-| `cx_cap_heldpick` | `2` | `held.pick.*` and `held.confirm` |
-| `cx_cap_menu` | `1` | Server-driven context menus (`menu.open`, `menu.row.<n>` → `menu;<row id>`) |
-| `cx_cap_drag` | `1` | Server-driven NUI drag-and-drop (`drag.<id>` → `drop;<pressed id>;<target id>`) |
+| `cx_cap_heldpick` | `3` | `held.pick.*` and `held.confirm` (`3` adds keys for one window) |
+| `cx_cap_menu` | `2` | Server-driven context menus (`menu.open`, `menu.row.<n>` → `menu;<row id>`; `2` adds `card.@menu:<row id>` cards beside a row) |
+| `cx_cap_drag` | `2` | Server-driven NUI drag-and-drop (`drag.<id>` → `drop;<pressed id>;<target id>;<pressed window>;<target window>`; `1` sent no window ids) |
+| `cx_cap_timer` | `1` | [Countdowns over elements](nui-primitives.md#overlays-on-elements) (`timer.<id>`) |
+| `cx_cap_flipbook` | `1` | Flipbooks and flashes over elements (`flip.<id>`) |
+| `cx_cap_filter` | `1` | Elements that fade as the player types in a text field (`filter.<input id>`) |
+| `cx_cap_press` | `1` | Press feedback off for an element or a window (`press.<id>=0`, `nui.<window id>.press=0`) |
+| `cx_cap_windowkeys` | `1` | [Keys for your windows](nui-primitives.md#keys-for-your-windows) (`nui.<window id>.key.<chord>`, and `capture.<id>` → `keycapture;<window id>;<element id>;<chord>`) |
+| `cx_cap_place` | `1` | A ghost model the player places on the ground (`place.open` → `place;<x>;<y>;<z>;<yaw>`, `place;` when cancelled; only advertised while Alloy is drawing) |
 | `cx_cap_policy` | `1` | Headless `{"cx_policy": ...}` session settings via `NuiCreate` |
 | `cx_cap_map` | `1` | [Area Map & Minimap](map-and-minimap.md): custom markers (`map.marker.*`), illustrated overlays (`map.overlay`), sonar pings (`map.ping`), zero-polling server clock sync (`map.time`), title overrides, and click/marker/ping events |
 | `cx_cap_lut` | `1` | [Color Grading (3D LUTs)](../assets/color-grading-luts.md): server-shipped `.txt` (Adobe `.cube`) and `.tga` (strip / Hald CLUT) LUTs via `lut.*`, per-area `lut.area.<area_resref>` policy rules, and `cx_lut.2da` |

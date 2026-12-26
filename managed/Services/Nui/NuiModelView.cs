@@ -64,6 +64,8 @@ internal static unsafe partial class NuiModelView
         public bool Built, WasRendered, BuildFailed;
         /// <summary>Its texture is queued to be made, and it has been released (a queued make then does nothing).</summary>
         public bool TexQueued, Gone;
+        /// <summary>The server's <c>parts</c> or <c>colors</c> changed since the doll was last dressed.</summary>
+        public bool Restyled;
         /// <summary>What <c>target</c> names, what the built doll was made from, and whether it plays the creature's idle (<see cref="PoseMode.Idle"/>).</summary>
         public Target Tgt, BuiltTgt;
         public bool BuiltIdle;
@@ -134,7 +136,7 @@ internal static unsafe partial class NuiModelView
         NuiModelBounds.Init(log);
         NuiModelVfx.Init(log, hooks);
         if (!_s.Ready) { log.Always("NuiModelView: the engine pieces did not resolve -- no model views"); return; }
-        Capabilities.Register("modelview", 9, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.ModelView.V);
+        Capabilities.Register("modelview", 10, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.ModelView.V);
         NuiKnobs.Enabled.Changed += Capabilities.Refresh;
         NuiKnobs.ModelView.Changed += Capabilities.Refresh;
         FrameRegistry.Global.Register(FramePhase.PrePresent, 1, Frame, "NuiModelView.frame", log);
@@ -416,6 +418,7 @@ internal static unsafe partial class NuiModelView
             v.HasBox = false;
             RePose(v);
             NuiModelGear.TakeDirty(slot.Gear);
+            v.Restyled = false;
             if (v.Tgt.FollowsCreature) v.Info = NuiModelDoll.InfoOf(who).ToArray();
             v.Values = Array.Empty<byte>();
             if (slot.Doll.Creature != IntPtr.Zero)
@@ -432,9 +435,10 @@ internal static unsafe partial class NuiModelView
         {
             NuiModelGear.Sync(slot.Gear, slot.Doll.Creature, who);
             ReadOnlySpan<byte> now = NuiModelDoll.InfoOf(who);
-            bool dressed = NuiModelGear.TakeDirty(slot.Gear);
+            bool dressed = NuiModelGear.TakeDirty(slot.Gear), restyled = v.Restyled;
+            v.Restyled = false;
             bool moved = v.Tgt.FollowsCreature && !now.IsEmpty && v.Info.Length == now.Length && !now.SequenceEqual(v.Info);
-            if (dressed || moved)
+            if (dressed || moved || restyled)
             {
                 if (Redress(v, who))
                 {
@@ -442,7 +446,7 @@ internal static unsafe partial class NuiModelView
                     RePose(v);
                     v.HasBox = false;
                     NuiModelGear.Settled(slot.Gear);
-                    s.Log?.Always($"NuiModelView: '{v.Key}' -- the {(dressed ? "previewed gear" : "creature's appearance")} changed, the doll follows");
+                    s.Log?.Always($"NuiModelView: '{v.Key}' -- the {(dressed ? "previewed gear" : moved ? "creature's appearance" : "server's parts or colours")} changed, the doll follows");
                 }
                 if (moved) v.Info = now.ToArray();
             }
@@ -755,6 +759,7 @@ internal static unsafe partial class NuiModelView
             if (v.Built) WearVfx(v, Resolve(v));
         }
         RefuseVfx(v);
+        ReadBody(v);
         string bgRaw = Policy(v.Key, "bg", "");
         Span<float> bg = stackalloc float[4];
         if (!NuiModelLook.Background(bgRaw, bg)) Refuse(v.Key, "bg", bgRaw, "needs '#RRGGBB', '#RRGGBBAA' or numbers 'r,g,b,a'");
@@ -768,6 +773,18 @@ internal static unsafe partial class NuiModelView
             v.StandinRect = rect;
             if (!v.Slot.Rendered && v.Target != 0) UploadStandin(s, v);
         }
+    }
+
+    /// <summary>Read <c>parts</c> and <c>colors</c>. The doll is dressed again, in place, only when what they name changed.</summary>
+    private static void ReadBody(ViewData v)
+    {
+        string parts = Policy(v.Key, "parts", ""), colors = Policy(v.Key, "colors", "");
+        NuiModelParts body = NuiModelParts.Read(parts, colors, out string partsWhy, out string colorsWhy);
+        if (partsWhy.Length > 0) Refuse(v.Key, "parts", parts, partsWhy);
+        if (colorsWhy.Length > 0) Refuse(v.Key, "colors", colors, colorsWhy);
+        if (body.Same(v.Slot.Body)) return;
+        v.Slot.Body = body;
+        v.Restyled = true;
     }
 
     private static void ApplyCamera(ViewData v)
@@ -882,6 +899,21 @@ internal static unsafe partial class NuiModelView
         CheckLight("t");
         check.Expect(PolicyRefusals.All()[^1].Key == "model.t.light", "a light that is neither engine nor server is recorded");
         ServerPolicy.Apply("model.t.*=");
+        var styled = new ViewData { Key = "t", Slot = new NuiModelDoll.ModelSlot(0) };
+        ReadBody(styled);
+        check.Expect(!styled.Restyled, "a view with no parts and no colours is not dressed again");
+        ServerPolicy.Apply("model.t.parts=head=12,ears=3\nmodel.t.colors=hair=40");
+        ReadBody(styled);
+        got = PolicyRefusals.All();
+        check.Expect(styled.Restyled && got.Length == 1 && got[0].Key == "model.t.parts" && got[0].Value == "head=12,ears=3" && got[0].Reason == "ears=3: no such part",
+                     "a named head and hair colour dress the doll again, and a name that is no part is recorded");
+        styled.Restyled = false;
+        ServerPolicy.Apply("model.t.parts= HEAD=12\nmodel.t.colors=hair=40");
+        ReadBody(styled);
+        check.Expect(!styled.Restyled && PolicyRefusals.All().Length == 0, "the same body sent again changes nothing");
+        ServerPolicy.Apply("model.t.*=");
+        ReadBody(styled);
+        check.Expect(styled.Restyled && styled.Slot.Body.Same(NuiModelParts.None), "releasing the keys gives the doll its target's body back");
         var pose = new ViewData { Pose = PoseMode.Named, PoseName = "ctaunt", PoseSpeed = 1.5f };
         check.Expect(PoseDue(pose) && !PoseDue(pose), "a named animation is due once");
         AllocMark before = AllocMark.Start();

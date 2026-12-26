@@ -41,7 +41,7 @@ held.opacity=1
 | `held.dx`, `held.dy` | Pixel offset right and down from the pointer (`-256` to `256`). | `0` |
 | `held.cursor=<id>` | Cursor ID from `cursors.2da` (`0`–`293`) shown while holding, or `none`. The default Use cursor (`25`) looks like the regular arrow; pick another ID (like `7` for Attack) if you want a visible cursor change. | `25` (Use) |
 | `held.grace=<ms>` | How long a hold survives while no NUI window is drawing (`0`–`60000`; `0` never drops it). | `500` |
-| `held.pick.<id>=<image>` | Shows `<image>` immediately when element `<id>` is pressed. Supports `<prefix>*` wildcards. | none |
+| `held.pick.<id>=<image>` | Shows `<image>` immediately when element `<id>` is pressed. Supports `<prefix>*` wildcards, and `<window id>!<id>` for one window (`cx_cap_heldpick >= 3`). | none |
 | `held.confirm=<ms>` | How long an optimistic pick waits for your server's `held.image` (`50`–`10000`). | `1000` |
 | `held.pickopacity=<0-1>` | Opacity while a pick is still waiting for server confirmation. | `0.55` |
 
@@ -69,6 +69,32 @@ nui.chr.background=0
 | `nui.<id>.fadein=<ms>` | Fades the window in from transparent when it opens. |
 | `nui.<id>.fadeout=<ms>` | Fades the window out smoothly when it closes. |
 | `nui.<id>.*=` | Clears all render keys for that window. |
+
+## Overlays on elements
+
+CX can draw over any NUI element that has an `id`. You send one line; the client animates it, so a countdown needs no bind updates.
+
+| Key | What it does | Needs |
+| --- | --- | --- |
+| `timer.<id>={"left":12000,"total":30000,"sweep":"#000000A0"}` | Counts down over the element, with an optional radial shade or bar. | `cx_cap_timer >= 1` |
+| `flip.<id>={"frames":["fx_a1","fx_a2"],"ms":80}` | Plays textures over the element. `"flash":{"color":"#FFFFFF80"}` fades a colour out once. | `cx_cap_flipbook >= 1` |
+| `filter.<input id>={"target":"slot_*","text":{"slot_1":"long sword"}}` | Fades the elements whose words do not match what the player types in that text field. | `cx_cap_filter >= 1` |
+| `press.<id>=0`, `nui.<window id>.press=0` | No press wash and no press sound. | `cx_cap_press >= 1` |
+
+`<id>` can also be `<prefix>*`, and `<window id>!<id>` for one window. The server still owns the expiry: CX sends nothing when a timer reaches 0. Every field is in `docs/ui-policy-contract.md`, under "Element overlays".
+
+## Keys for your windows
+
+Players expect Enter to confirm and Escape to cancel. With `cx_cap_windowkeys >= 1` you can say which element a key presses:
+
+```text
+nui.confirm.key.enter=btn_ok
+nui.confirm.key.escape=btn_cancel
+```
+
+Your event script gets the same event types as for a left click, without a mouse position. The topmost window that declares the key takes it, and typing in a text field is left alone.
+
+For an options window, `capture.<id>=1` asks for one key after the player clicks that element, and sends `keycapture;<window id>;<element id>;<chord>`. CX reports no other key press. The key names and the limits are in `docs/ui-policy-contract.md`, under "Window keys".
 
 ## Session lifetime & testing
 

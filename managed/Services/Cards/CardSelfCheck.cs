@@ -481,6 +481,99 @@ internal static class CardSelfCheck
         ServerPolicy.Clear();
     }
 
+    /// <summary>Oracle: the keys typed here, a window's own ahead of the others.</summary>
+    private static void Scoped(Checker check)
+    {
+        CardRegistry.Reset();
+        ServerPolicy.Clear();
+        const string one = "{\"blocks\":[]}";
+        ServerPolicy.Apply($"card.cell_1={one}\ncard.cell_1#2={one}\ncard.inv!cell*={one}\ncard.inv!cell_9={one}\ncard.inv!cell_9#2={one}\ncard.sh*={one}");
+        string? In(string window, NuiHit h) => CardPresenter.Lookup(in h, Encoding.UTF8.GetBytes(window))?.Key;
+        check.Expect(In("inv", Hit("cell_9", 2)) == "inv!cell_9#2" && In("inv", Hit("cell_9", 3)) == "inv!cell_9" && In("INV", Hit("Cell_9")) == "inv!cell_9",
+            "a window's own row key, then its id key, without regard to case");
+        check.Expect(In("inv", Hit("cell_1", 2)) == "inv!cell*", "a window's own prefix beats the same id's key for every window");
+        check.Expect(In("shop", Hit("cell_1", 2)) == "cell_1#2" && In("", Hit("cell_1")) == "cell_1", "in another window, or an unknown one, only the unscoped keys answer");
+        check.Expect(In("shop", Hit("other")) == null, "an element prefix is never matched against a window's id");
+    }
+
+    /// <summary>Oracle: the 0.5 s dwell on the fake clock, the event text and the 256 keys the contract states, all typed here.</summary>
+    private static void Fetching(Checker check, GlyphAtlas atlas, Func<long> clock, Action<long> setClock, long f)
+    {
+        CardRegistry.Reset();
+        ServerPolicy.Clear();
+        const string standIn = "{\"fetch\":1,\"blocks\":[{\"text\":\"ab\"}]}", real = "{\"blocks\":[{\"text\":\"cd\"}]}";
+        check.Expect(!CardRegistry.Set("bad", "[" + standIn + "]") && !CardRegistry.Set("bad", standIn.Replace("1", "\"x\"")) && CardRegistry.Count == 0,
+            "fetch in an array of cards, or fetch that is no switch, is refused");
+        var sent = new System.Collections.Generic.List<string>();
+        var send = ServerPolicy.Send;
+        ServerPolicy.Send = (_, ascii) => sent.Add(ascii);
+        try
+        {
+            ServerPolicy.Apply("card.cell*=" + standIn);
+            var p = new CardPresenter { Face = m => (atlas, m) };
+            long t0 = clock() + 100 * f;
+            setClock(t0);
+            NuiHit h = Hit("cell", 2);
+            p.Update(true, in h);
+            setClock(t0 + f / 4);
+            p.Update(true, in h);
+            check.Expect(sent.Count == 0 && p.Set is { Fetch: true }, "the stand-in starts its dwell and nothing is asked yet");
+            setClock(t0 + f / 2);
+            p.Update(true, in h);
+            p.Update(true, in h);
+            check.Expect(sent.Count == 1 && sent[0] == "cardfetch;;cell;2", $"at the dwell the card is asked for, once ({string.Join(" | ", sent)})");
+            for (int i = 1; i < CardLimits.MaxKeys; i++) CardRegistry.Set("k" + i, real);
+            check.Expect(!CardRegistry.Set("onemore", real) && CardRegistry.Set("cell#2", real), "with 256 keys declared the answer is still taken");
+            p.Update(true, in h);
+            check.Expect(p.Set is { Fetched: true, Key: "cell#2" } && sent.Count == 1, "the fetched card replaces the stand-in, and is not asked for again");
+            ServerPolicy.Apply("card.cell#2=");
+            p.Update(true, in h);
+            check.Expect(p.Set is { Fetch: true } && sent.Count == 2, "releasing the fetched card asks for it again on the next look");
+
+            ServerPolicy.Apply("card.k1=\ncard.k2=");
+            ServerPolicy.Apply("card.inv!bag*=" + standIn + "\ncard.@item:1f=" + real);
+            NuiHit bag = Hit("bag", -1, "@item:1f");
+            check.Expect(CardPresenter.Lookup(in bag, "inv"u8) is { Fetch: true }, "a declared card under a later key does not replace a stand-in");
+            CardRegistry.Ask(in bag, "inv"u8);
+            check.Expect(sent.Count == 3 && sent[2] == "cardfetch;inv;bag;", "the event names the window, and an element that is no row leaves the row empty");
+            CardRegistry.Set("bag", real);
+            check.Expect(CardPresenter.Lookup(in bag, "inv"u8) is { Fetched: true, Key: "bag" }, "an answer under the plain id is shown in place of a stand-in scoped to the window");
+            ServerPolicy.Apply("card.*=");
+            check.Expect(CardRegistry.Count == 0, "card.*= releases the fetched cards too");
+        }
+        finally { ServerPolicy.Send = send; }
+    }
+
+    /// <summary>Oracle: the texts typed here, and one glyph quad per letter of the test face.</summary>
+    private static void TimerText(Checker check, GlyphAtlas atlas, Func<long> clock, Action<long> setClock, long f)
+    {
+        CardRegistry.Reset();
+        ServerPolicy.Clear();
+        const string line = "{\"blocks\":[{\"text\":\"{timer.cd}\"},{\"text\":\"{timer.inv!x}{timer.cd}\"}]}";
+        string[] ids = CardTimers.IdsIn(line);
+        check.Expect(ids.Length == 2 && ids[0] == "cd" && ids[1] == "inv!x", "a card's timers are the distinct ids its text names");
+        string shows = "ab";
+        var timers = new CardTimers { Source = (id, dst) => id == "cd" ? Encoding.UTF8.GetBytes(shows, dst) : 0 };
+        check.Expect(timers.Read(ids) && !timers.Read(ids), "a timer that shows the same text is no change");
+        check.Expect(timers.Expand("in {timer.cd}, {timer.none}{item.name}") == "in ab, {item.name}", "a timer reads as its text, an unknown one as nothing");
+
+        ServerPolicy.Apply("card.timed=" + line);
+        var p = new CardPresenter { Face = m => (atlas, m) };
+        p.Timers.Source = timers.Source;
+        long t0 = clock() + 100 * f;
+        setClock(t0);
+        NuiHit h = Hit("timed");
+        p.Update(true, in h);
+        setClock(t0 + f);
+        p.Prepare(800, 600);
+        PanelView was = p.Views![0];
+        p.Prepare(800, 600);
+        check.Expect(was.Text.VertexCount > 0 && ReferenceEquals(p.Views![0], was), "the card is laid out once while its timer stands still");
+        shows = "abcd";
+        p.Prepare(800, 600);
+        check.Expect(p.Views![0].Text.VertexCount == 2 * was.Text.VertexCount, "and again when the timer moves, with twice the letters here");
+    }
+
     /// <summary>Oracle: Tooltip's timing fixed at a 0.5 s dwell and 0.2 s fade-in on a fake clock, and the delays typed into the checks.</summary>
     private static void StyleTiming(Checker check, GlyphAtlas atlas, Func<long> clock, Action<long> setClock, long f)
     {
@@ -682,6 +775,9 @@ internal static class CardSelfCheck
             for (int i = 0; i < 200; i++) { p.Update(true, in a); p.Update(true, in b); p.Update(true, in c); }
             check.Expect(before1.Delta() == 0, "moving between elements allocates nothing: every lookup is on spans");
             StandIns(check, atlas, () => now, t => now = t, f);
+            Scoped(check);
+            Fetching(check, atlas, () => now, t => now = t, f);
+            TimerText(check, atlas, () => now, t => now = t, f);
             StyleTiming(check, atlas, () => now, t => now = t, f);
         }
         finally

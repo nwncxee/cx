@@ -459,6 +459,7 @@ pub enum LayoutId {
     AppearHead,
     AppearGender,
     AppearPheno,
+    AppearBodyColors,
     AppearTail,
     AppearWing,
     AppearCloakColors,
@@ -1216,7 +1217,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1188] = [
+pub const LAYOUT_META: [LayoutMeta; 1189] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1650,6 +1651,7 @@ pub const LAYOUT_META: [LayoutMeta; 1188] = [
     LayoutMeta { row: "AppearHead", class_name: "CCAppearanceInfo", field_name: "headVariation", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AppearGender", class_name: "CCAppearanceInfo", field_name: "gender", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AppearPheno", class_name: "CCAppearanceInfo", field_name: "phenoType", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "AppearBodyColors", class_name: "CCAppearanceInfo", field_name: "bodyColors", probe: ProbeKind::None, embedded: false, count: 4 },
     LayoutMeta { row: "AppearTail", class_name: "CCAppearanceInfo", field_name: "tailVariation", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AppearWing", class_name: "CCAppearanceInfo", field_name: "wingVariation", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AppearCloakColors", class_name: "CCAppearanceInfo", field_name: "cloakColors", probe: ProbeKind::None, embedded: false, count: 6 },
@@ -2408,7 +2410,7 @@ pub const LAYOUT_META: [LayoutMeta; 1188] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1188;
+    pub const COUNT: usize = 1189;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2848,6 +2850,7 @@ impl LayoutId {
             "AppearHead" => Some(Self::AppearHead),
             "AppearGender" => Some(Self::AppearGender),
             "AppearPheno" => Some(Self::AppearPheno),
+            "AppearBodyColors" => Some(Self::AppearBodyColors),
             "AppearTail" => Some(Self::AppearTail),
             "AppearWing" => Some(Self::AppearWing),
             "AppearCloakColors" => Some(Self::AppearCloakColors),
@@ -8857,6 +8860,11 @@ pub mod views {
         #[inline]
         pub unsafe fn set_pheno_type(&self, val: u8) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::AppearPheno)) as *mut u8, val) };
+        }
+        pub const BODY_COLORS_COUNT: usize = 4;
+        #[inline]
+        pub fn body_colors_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::AppearBodyColors)) as *mut u8
         }
         #[inline]
         pub unsafe fn tail_variation(&self) -> u32 {

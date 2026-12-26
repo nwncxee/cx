@@ -50,6 +50,9 @@ public static unsafe partial class EngineLayout
     public static readonly int AppearHead = Field<ushort>("CCAppearanceInfo", "headVariation");
     public static readonly int AppearGender = Field<byte>("CCAppearanceInfo", "gender");
     public static readonly int AppearPheno = Field<byte>("CCAppearanceInfo", "phenoType");
+    /// <summary>The creature's own four colours, a byte each: skin, hair and the two tattoos, the rows of their palettes (<c>colors</c> are the worn
+    /// armour's six).</summary>
+    public static readonly int AppearBodyColors = Field<byte>("CCAppearanceInfo", "bodyColors", count: 4);
     public static readonly int AppearTail = Field<uint>("CCAppearanceInfo", "tailVariation");
     public static readonly int AppearWing = Field<uint>("CCAppearanceInfo", "wingVariation");
     public static readonly int AppearCloakColors = Field<ushort>("CCAppearanceInfo", "cloakColors", count: 6);

@@ -141,6 +141,14 @@ pub fn prop_at(idx: usize) -> Option<(Vec<u8>, Vec<u8>)> {
         .map(|p| (p.key_orig.clone(), p.value.clone()))
 }
 
+/// Runs `f` on every property, its key as the server wrote it. `f` must not call back into this module.
+pub fn each_prop(mut f: impl FnMut(&[u8], &[u8])) {
+    let g = host().lock();
+    for p in &g.props.props {
+        f(&p.key_orig, &p.value);
+    }
+}
+
 pub fn stamp(key: &[u8]) -> i32 {
     host().lock().props.stamp(key)
 }

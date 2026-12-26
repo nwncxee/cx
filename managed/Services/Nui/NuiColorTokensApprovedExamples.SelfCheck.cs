@@ -168,7 +168,9 @@ internal static unsafe class NuiColorTokensApprovedExamples
     private static void SettingOff(Checker check)
     {
         string e1 = "Gold: " + Tok(254, 212, 1) + "1500</c> gp";
+        check.Expect(NuiColorHooks.Live(true) && !NuiColorHooks.Live(false), "E12 cx_cap_colortext is not tied to the text hooks being in");
         NuiKnobs.ColorTokens.Set(false);
+        check.Expect(!NuiColorHooks.Live(true), "E12 setting off: cx_cap_colortext still goes out, so a server sends tokens that show as text");
         Expect(check, "E12 setting off", e1, null);
         check.Expect(NuiColorText.Width(Utf8(e1), Font) == 250f, "E12 setting off: the label measures other than all its 25 bytes");
         NuiKnobs.ColorTokens.Set(true);

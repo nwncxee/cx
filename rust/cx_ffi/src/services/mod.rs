@@ -6,6 +6,7 @@ pub mod examine;
 pub mod inventory;
 pub mod map;
 pub mod overlays;
+pub mod place;
 pub mod radial_quickbar;
 pub mod service_tails;
 pub mod sound;

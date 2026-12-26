@@ -24,6 +24,7 @@ released when it closes.
 | any element with an `id` | `"pick": "<image>"` | `held.pick.<id>` ([Optimistic pick](#optimistic-pick)) |
 | the window object | `"background": 0`, `"fadein": 150`, `"fadeout"`, `"opacity"` | `nui.<window id>.<member>` ([NUI window render keys](#nui-window-render-keys)) |
 | the window object | `"cardstyle": { ... }` | `cardstyle` ([Style](#style)) |
+| the window object | `"key.enter": "<element id>"` | `nui.<window id>.key.<chord>` ([Window keys](#window-keys)) |
 | the window object | `"held": {"size": 40, ...}` | `held.<member>` ([`held.image`](#heldimage-an-image-under-the-pointer)) |
 
 - A model view takes its key from the image's `@model:<key>` name, so the image must say it. A settings list of numbers is written
@@ -133,14 +134,21 @@ as device properties (`GetPlayerDeviceProperty`, names lowercase):
 | `cx_version` | `major * 1000000 + minor * 1000 + patch`; `0.7.0` is `7000`, `0` for an unversioned build |
 | `cx_cap_itemicon` | `1`: `@item:<hex>` images draw the item's own icon. The server sends a backpack item to the client only while the player's inventory panel is open, so draw a backpack item with `@look:` at any other time |
 | `cx_cap_lookicon` | `1`: `@look:<hex>` images draw a described item (base item, parts, colours). A look whose icon the client cannot compose -- an unknown row, no item built, or icon art it cannot read uncompressed -- draws the base item's own `DefaultIcon` instead, the icon a client without this capability is sent, and the engine's error sprite only when that row names none |
-| `cx_cap_card` | `10`: the client draws the cards declared in `card.<key>` lines (see [Cards](#cards)) on NUI elements and on stock or CX inventory, container, store, barter and quickbar items (`card.@item:<hex>` and `card.@item:*`), automatically hides the underlying NUI, stock or CX tooltip while a card matches, accepts raw JSON objects/arrays for `card.*` and `cardstyle` in `cx_policy`, and reads the `cardstyle` line and the style fields of [Style](#style), including a role identifier (`@accent`) in place of a colour, `look` for the game's own GUI art, and the glow, diagonal and pulse shape fields. Older values are listed below |
+| `cx_cap_card` | `11`: the client draws the cards declared in `card.<key>` lines (see [Cards](#cards)) on NUI elements and on stock or CX inventory, container, store, barter and quickbar items (`card.@item:<hex>` and `card.@item:*`), automatically hides the underlying NUI, stock or CX tooltip while a card matches, accepts raw JSON objects/arrays for `card.*` and `cardstyle` in `cx_policy`, and reads the `cardstyle` line and the style fields of [Style](#style), including a role identifier (`@accent`) in place of a colour, `look` for the game's own GUI art, and the glow, diagonal and pulse shape fields. `11` adds keys for one window (`card.<window id>!<id>`), [cards sent on demand](#cards-sent-on-demand) and `{timer.<id>}` in a card's text. Older values are listed below |
+| `cx_cap_colortext` | `1`: NWN's colour tokens (`<cRGB>text</c>`, the three bytes after `<c` being the red, green and blue) colour the text of NUI labels, buttons, text blocks and titles, as they do in the stock game's own text. Without it a NUI window shows the token's letters, so send plain text. A text field the player types in always shows them. Live while the knobs `nui.enabled` and `nui.colortokens` are on |
 | `cx_cap_palette` | `1`: the client reads `cxpal_<id>.txt` palette files from your content and offers them as `ui.palette` choices (see [Palettes](#palettes)) |
 | `cx_cap_nuirender` | `1`: the `nui.<id>.*` render keys below apply. Live only while Alloy draws NUI, so a client with Alloy off never advertises it |
-| `cx_cap_modelview` | `9`: `@model:<key>` NUI images, cards and the held image draw a live model (see [Model views](#model-views)), live only while Alloy draws and the knobs `nui.enabled` and `nui.modelview` are on, so a client with Alloy off never advertises it. Older values are listed below |
+| `cx_cap_modelview` | `10`: `@model:<key>` NUI images, cards and the held image draw a live model (see [Model views](#model-views)), live only while Alloy draws and the knobs `nui.enabled` and `nui.modelview` are on, so a client with Alloy off never advertises it. Older values are listed below |
 | `cx_cap_heldimage` | `3`: the `held.image` policy key shows an image under the pointer (`nui.enabled`, `nui.heldimage`), with `held.opacity`, `held.dx` and `held.dy`, and takes `@model:<key>`. `2` held a `@model:` name and drew nothing. `1` drew it at a fixed 0.9 opacity, centred on the pointer |
-| `cx_cap_heldpick` | `2`: the `held.pick.<id>` and `held.confirm` keys show a pick at once (needs the NUI element hit test as well), with `held.pickopacity`. `1` showed a pick at a fixed 0.55 opacity |
-| `cx_cap_menu` | `1`: the client draws the rows of `menu.open` and `menu.row.<n>` at the point you name and answers with `menu;<row id>` (see [Item menu](#item-menu)). Live while `nui.enabled` is on |
-| `cx_cap_drag` | `1`: the client drags the elements declared in `drag.<id>` lines and answers a release with `drop;<pressed id>;<id under the pointer>` (see [Drag and drop](#drag-and-drop)). Needs the NUI element hit test, and the knobs `nui.enabled` and `nui.drag` |
+| `cx_cap_heldpick` | `3`: the `held.pick.<id>` and `held.confirm` keys show a pick at once (needs the NUI element hit test as well), with `held.pickopacity` and keys for one window (`held.pick.<window id>!<id>`). `2` had no keys for one window. `1` showed a pick at a fixed 0.55 opacity |
+| `cx_cap_menu` | `2`: the client draws the rows of `menu.open` and `menu.row.<n>` at the point you name and answers with `menu;<row id>` (see [Item menu](#item-menu)), and shows a `card.@menu:<row id>` card beside the hovered row. `1` showed no cards on rows. Live while `nui.enabled` is on |
+| `cx_cap_drag` | `2`: the client drags the elements declared in `drag.<id>` lines and answers a release with `drop;<pressed id>;<id under the pointer>;<pressed window id>;<window id under the pointer>` (see [Drag and drop](#drag-and-drop)), and takes keys for one window (`drag.<window id>!<id>`). `1` sent the two element ids alone and had no keys for one window. Needs the NUI element hit test, and the knobs `nui.enabled` and `nui.drag` |
+| `cx_cap_timer` | `1`: the client draws the timers declared in `timer.<id>` lines over NUI elements (see [Element overlays](#element-overlays)). This and the next three need the NUI element hit test, and `nui.enabled` on |
+| `cx_cap_flipbook` | `1`: the client plays the flipbooks and flashes of `flip.<id>` lines over NUI elements (see [Element overlays](#element-overlays)) |
+| `cx_cap_filter` | `1`: a `filter.<input id>` line fades elements out as the player types in that text field (see [Element overlays](#element-overlays)). Needs the NUI text hooks as well |
+| `cx_cap_press` | `1`: `press.<id>=0` and `nui.<window id>.press=0` take the press wash and the press sound off (see [Element overlays](#element-overlays)) |
+| `cx_cap_windowkeys` | `1`: `nui.<window id>.key.<chord>` lines press a window's elements from the keyboard, and a click on an element a `capture.<id>` line names asks for one key (see [Window keys](#window-keys)). Needs the NUI element hit test, and `nui.enabled` on |
+| `cx_cap_place` | `1`: `place.open` lets the player stand a see-through model on the ground and answers with `place;<x>;<y>;<z>;<yaw>` (see [Placing a model](#placing-a-model)). Live only while Alloy draws, so a client with Alloy off never advertises it |
 | `cx_cap_policy` | `1`: headless `{"cx_policy": ...}` NUI JSON applies session-scoped policy holds without opening a window, including `PolicySet` text and `{"bind": ...}` live updates (see [Session policy without a window (`cx_policy`)](#session-policy-without-a-window-cx_policy)). Live whenever the window hooks resolved (not gated on `nui.enabled` or `nui.cxjson`, matching `PolicySet`) |
 | `cx_cap_map` | `1`: the CX area map & persistent minimap is active (`map.enabled` on and hooks resolved), supporting custom markers (`map.marker.<id>`), custom illustrated map overlays (`map.overlay` / `map.overlay.<area_resref>`), transient pings (`map.ping`), zero-polling server clock sync (`map.time`), header overrides (`map.title` / `map.subtitle`), and click/marker/ping `UiEvent`s (see [Area map & minimap](#area-map--minimap)) |
 | `cx_cap_lut` | `1`: 3D color-grading LUTs are active (Alloy capable, HDR resolve configured, and `lut.enabled` on), supporting server-shipped `.txt` (Adobe `.cube`) and `.tga` (2D strip or Hald CLUT) 3D LUTs via `lut.*` knobs, per-area `lut.area.<area_resref>` policy rules, and `cx_lut.2da` (see [Color grading (LUT)](#color-grading-lut)) |
@@ -159,6 +167,7 @@ A client that sends an older value reads less. Each line says what that value la
 
 `cx_cap_card`:
 
+- `10` had no keys for one window, no `fetch` and no `{timer.<id>}`.
 - `9` showed cards on NUI elements only (not stock or CX inventory, container, store, barter or quickbar items), did not match `card.@item:*` prefixes, did not suppress the underlying NUI or stock tooltip when a card matched, and required stringified values for `card.*` / `cardstyle` in `cx_policy`.
 - `8` drew a glow that faded in a straight line over rings 1 px wide, a diagonal gradient whose middle corners were an even mix of its two colours, and a pulse on a sine wave: no `glowfalloff`, `glowstep`, `diagmix` or `pulseshape`. It listed none of its ceilings: it made an item for every distinct `@look:` and baked a face for every text size, without limit, and it cut an icon or image resref over 16 characters to 16 without saying so.
 - `7` had no `look` field: a card was always drawn in flat colour, never in the game's own GUI art, whatever the player's `ui.look`.
@@ -172,6 +181,7 @@ A client that sends an older value reads less. Each line says what that value la
 
 `cx_cap_modelview`:
 
+- `9` had no `parts` and no `colors`, so a doll could show another head or hair colour only once the creature itself wore it.
 - `8` had no `vfx=all`, so it had to be sent the effect rows again each time the target's effects changed.
 - `7` took `bg`, `lightcolor` and `lightambient` as numbers only, not as `#RRGGBB` or `#RRGGBBAA`.
 - `6` had no `rot` and drew an item in the pose its file was authored in (a sword end-on). It framed a body built from parts on
@@ -248,6 +258,7 @@ A server a long way off answers a pick late. Declare what a pick shows and CX sh
 |---|---|
 | `held.pick.<id>=<image>` | pressing the element whose JSON `id` is `<id>` shows `<image>` at once |
 | `held.pick.<prefix>*=<image>` | the same for every element whose `id` starts with `<prefix>`; the longest prefix wins, and an exact `<id>` beats a prefix |
+| `held.pick.<window id>!<id>=<image>` | the same, exact or `<prefix>*`, for the elements of one window: the one whose NUI window id is `<window id>`. It beats every key without a window |
 | `held.confirm=<ms>` | how long to wait for the answer, 50-10000, default 1000 |
 | `held.size=<px>` | the held image's size for each inventory cell its art fills, 8-128 at UI scale 1, default 32 |
 | `held.cursor=<id>` | the engine cursor (`cursors.2da` `CursorID`) shown while something is held, or `none` to leave the cursor alone, default 25 (`Use`). The stock `Use` art is the same as the default arrow, so name another id, such as 7 (`Attack`), for a change the player sees. The engine takes ids 0 to 293 and ignores a larger one, so a larger value is listed in `/policy` and the default shows |
@@ -341,6 +352,11 @@ The player's answer comes back as a [UiEvent](#wire):
 - `menu;<row id>` -- that row was picked. The menu closes itself; send the next one when you are ready.
 - `menu;` -- the menu was closed with no pick (Escape, or a click away). Nothing moved.
 
+A [card](#cards) declared as `card.@menu:<row id>` shows beside the row while the pointer rests on it, a greyed row
+included, so it can say why the row is off. `card.@menu:<prefix>*` covers every row whose id starts so. `@menu:` and the row's id
+together are at most 64 bytes, or the row shows no card. Needs `cx_cap_menu` `2` and `cx_cap_card`. The cards are held apart from the
+menu: `menu.*=` does not release them.
+
 A client that does not advertise `cx_cap_menu` ignores these keys, so open your own NUI menu for it.
 
 ## Drag and drop
@@ -351,6 +367,7 @@ A client advertising `cx_cap_drag` carries an item between the elements you decl
 |---|---|
 | `drag.<id>=1` | the element whose JSON `id` is `<id>` may be dragged; an empty value releases it |
 | `drag.<prefix>*=1` | the same for every element whose `id` starts with `<prefix>`; the longest prefix wins, and an exact `<id>` beats a prefix |
+| `drag.<window id>!<id>=1` | the same, exact or `<prefix>*`, for the elements of one window: the one whose NUI window id is `<window id>` |
 
 `drag.*=` releases every declaration. Once the pointer moves, the image the pressed element drew follows it, above every
 NUI window, until the release or an Escape. Declare `held.pick.<id>` for the element to carry another image instead,
@@ -361,11 +378,13 @@ image only once the drag moves, so a plain click there shows nothing.
 The press that starts a drag still reaches your window as the stock client's click, so it may already have picked the
 item. The gesture comes back as one [UiEvent](#wire) at its end:
 
-- `drop;<pressed id>;<id under the pointer>` -- run the pick and the place your click handler already makes, with the
+- `drop;<pressed id>;<id under the pointer>;<pressed window id>;<window id under the pointer>` -- run the pick and the place your click handler already makes, with the
   same checks a click gets.
-- `drop;<pressed id>;` -- the player abandoned the drag: a release over no element, or Escape while carrying. Put
+- `drop;<pressed id>;;<pressed window id>;` -- the player abandoned the drag: a release over no element, or Escape while carrying. Put
   down any pick the press made, so the window is as it was before the press.
 - Nothing at all -- a press and release in place is the click the stock client sent you.
+
+A window id is the one you gave `NuiCreate`, empty for a window without one. `cx_cap_drag` `1` ended both forms before the window ids.
 
 A client that does not advertise `cx_cap_drag` sends no `drop`, so keep your click-to-pick, click-to-place entry: it is
 what the drop calls anyway.
@@ -392,12 +411,141 @@ own reader, `ReadOBJECTIDServer`, masks it back off with `& 0x7fffffff`). A serv
 `server` is the hook point: the server sees exactly what the player tried and can run its own logic (confirm a
 drop, move an item by script, refuse with its own message).
 
+## Placing a model
+
+A client advertising `cx_cap_place` shows a see-through model that follows the pointer over the ground until the player puts it down:
+
+```
+place.open={"model":"plc_chair","range":10}
+```
+
+| field | meaning |
+|---|---|
+| `model` | the model's resref, 1 to 16 letters, digits or `_` |
+| `appearance` | instead of `model`: a row of `placeables.2da`, whose `ModelName` is shown |
+| `scale` | the model's size, 0.01 to 100, default 1 |
+| `yaw` | its turn at the start in degrees, -360 to 360, counter-clockwise seen from above; at 0, the default, the model stands as its file has it |
+| `snap` | the degrees one wheel notch turns it by, 0 to 180, default 15; 0 turns nothing |
+| `range` | how far from the player it may be put, in metres, 0 to 1000; no limit when absent |
+| `x`, `y`, `z` | all three or none: where it stands until the pointer moves |
+| `lift` | metres above the ground at the start, -50 to 50, default 0 |
+
+The wheel turns the ghost, and shift with the wheel lifts it by 0.05 m a notch. The ghost stands on the walkable ground under the
+pointer, under water on its bed, and passes over creatures and placeables. Past `range` it is tinted red, and a click there does
+nothing. The player's answer comes back as one [UiEvent](#wire), which ends the placement:
+
+- `place;<x>;<y>;<z>;<yaw>` -- a left click. Metres and degrees with three decimals and a point, the lift included in `z`, the yaw from 0 up to 360.
+- `place;` -- Escape, a right click, or a ghost that can no longer stand because its area is gone.
+
+`place.open=` ends it with no event, as `place.*=` and a new login do. A second `place.open` replaces the first, also with no event.
+To let the player put down several, send `place.open` again after each answer. Send `place.open=` when the player leaves the area.
+
+Clicks and the wheel over a NUI window, a game panel or a CX window stay that window's, and Escape closes an open window first. A
+value CX cannot read, a `placeables.2da` row with no model and a model the client does not have are refused, and `/policy` lists them; a refused value
+leaves the placement before it alone.
+
+**Check everything again on the server.** The event is what a client says: compare the area, the distance, the ground and the
+player's right to build before you create the object, and ignore a `place` you did not ask for. `yaw` turns the model itself, so
+compare it with the facing your script gives the object once before you rely on it.
+
+## Element overlays
+
+CX draws over a NUI element, or leaves something of its own off it, by the `id` the element has in the window's JSON. The
+server sends one line and the client animates it: no bind updates while a timer runs.
+
+Every `<id>` below is one of these, and the first that names the element wins:
+
+1. `<window id>!<id>`, the element of one window, by the id you gave `NuiCreate`
+2. `<window id>!<prefix>*`, the longest prefix first
+3. `<id>`
+4. `<prefix>*`, the longest prefix first
+
+Letter case does not matter. The lines are session state like every other: an empty value releases a key, `timer.<prefix>*=`
+releases the keys that start so, and a new login releases all. A line may come before its window opens. Times count on the
+client's clock from the moment the line arrives. A timer, flipbook or press key is at most 128 bytes, and 256 keys of each
+are held; a value the client cannot read is refused and the one before it stays.
+
+An overlay is drawn over the element's rectangle, cut to the part of the window that scrolls it and to what no other window
+covers. Nothing is drawn while the element is not. An open combo list of the same window does not cover an overlay.
+
+### Timers
+
+`timer.<id>=<JSON>`, for a client with `cx_cap_timer`:
+
+```text
+timer.slot_3={"left":12000,"total":30000,"format":"seconds","sweep":"#000000A0"}
+timer.duel!clock={"left":90000,"at":"t","done":"Time!","bar":{"color":"@accent","h":4}}
+```
+
+| field | meaning | default |
+|---|---|---|
+| `left` | ms left when the line arrives, required, at most 366 days | |
+| `total` | ms of the whole time, for the sweep, the bar and counting up | `left` |
+| `format` | `clock`: `m:ss`, `h:mm:ss` from an hour. `seconds`: whole seconds. `short`: `45s`, `3m`, `2h`, `1d`. `none`: no text before 0 | `clock` |
+| `count` | `down` shows the time left, rounded up. `up` shows the time passed, rounded down, and stops at `total` | `down` |
+| `prefix`, `suffix` | text around the time, 32 bytes each | none |
+| `done` | the whole text at 0, 64 bytes | the time at 0 |
+| `hide` | `true`: nothing is drawn at 0 | `false` |
+| `at` | where the text stands: `c`, `t`, `b`, `l`, `r`, `tl`, `tr`, `bl`, `br` | `c` |
+| `size` | text size, 0.25-8; `1` is 16 px times the game's UI scale | `1` |
+| `color` | text colour: `#RRGGBB`, `#RRGGBBAA` or a role (`@accent`) | white |
+| `shadow` | a dark edge behind the text | `true` |
+| `sweep` | a colour that shades the share `left`/`total` of the element, cleared clockwise from the top | none |
+| `bar` | `{"color":..,"back":..,"h":4,"at":"b"}`: a bar as long as the share left, along the bottom (`b`) or the top (`t`), 1-64 px high | none |
+| `paused` | `true`: the time stands still at `left` | `false` |
+
+CX sends nothing when a timer reaches 0: the server owns the expiry. Send the line again to correct or restart it.
+`{timer.<id>}` in a card's text shows the same text (see [Text markup](#text-markup)).
+
+### Flipbooks and flashes
+
+`flip.<id>=<JSON>`, for a client with `cx_cap_flipbook`. It plays once from the moment the line arrives, stretched over the
+element:
+
+```text
+flip.slot_3={"frames":["fx_a1","fx_a2","fx_a3"],"ms":60,"flash":{"color":"#FFFFFF80","ms":300}}
+```
+
+| field | meaning | default |
+|---|---|---|
+| `frames` | 1-32 texture resrefs | none |
+| `ms` | ms a frame shows, or an array with one number for each frame, 1-60000 | `80` |
+| `loop` | `1`: starts over after the last frame, until released | `0` |
+| `hold` | `1`: the last frame stays | `0` |
+| `tint` | a colour the frames are multiplied by | white |
+| `flash` | `{"color":..,"ms":400}`: the colour fades out over the element once. Without `frames` it is all that is drawn. Left out while the player's `ui.motion` is `off` | none |
+
+### Live filters
+
+`filter.<input id>=<JSON>`, for a client with `cx_cap_filter`. As the player types in the text field `<input id>`, elements that do
+not match are drawn faded, at once and in place, with no message to the server:
+
+```text
+filter.search={"target":"slot_*","text":{"slot_1":"long sword fire","slot_2":"short sword"},"fade":0.15}
+```
+
+| field | meaning | default |
+|---|---|---|
+| `target` | `<prefix>*`: the elements of the field's own window it covers, required | |
+| `text` | the search words of each element by its id, in lower case, required | |
+| `fade` | the opacity of an element that does not match, 0-1 | `0.15` |
+
+An element matches when its words contain every word typed. An element `target` covers and `text` leaves out matches nothing. An
+empty field shows all. A faded element shows no card and still takes clicks. At most 512 entries and 48,000 bytes, and 16
+filters at once; more is refused.
+
+### No press feedback
+
+`press.<id>=0` takes CX's press wash and press sound off an element, and `nui.<window id>.press=0` off a whole window
+(`cx_cap_press`). `press.<id>=1` keeps them for an element of such a window.
+
 ## Cards
 
 A card is a panel CX draws beside a NUI element — or beside an item in the stock or CX inventory, container, store,
 barter or quickbar windows — while the pointer rests on it: an item's details, a comparison, any text and icons the
 server wants shown. The server declares it once, in a `card.<key>` line of `PolicySet` or `cx_policy`, when the window
-opens or the item is presented. Never send one on hover. CX lays out what the line says and adds no design of its own.
+opens or the item is presented. Never send one on hover; where there are too many to send ahead, let CX
+[ask for each](#cards-sent-on-demand). CX lays out what the line says and adds no design of its own.
 
 A client that does not advertise `cx_cap_card` draws no cards. From `cx_cap_card` `10` on, CX automatically suppresses
 the underlying NUI tooltip (`nk_tooltip`), stock game-window tooltip bubble, or CX inventory/quickbar tooltip whenever a
@@ -410,12 +558,14 @@ A card is found by the element or item the pointer is over. CX tries these keys 
 
 | line | matches |
 |---|---|
+| `card.<window id>!<id>#<row>`, `card.<window id>!<id>`, `card.<window id>!<prefix>*` | the elements of one window: the one whose NUI window id is `<window id>`. Tried first, in this order |
 | `card.<id>#<row>` | the element whose JSON `id` is `<id>`, in row `<row>` (counted from 0) of the list that holds it |
 | `card.<id>` | the element whose JSON `id` is `<id>`, in any row |
 | `card.@item:<hex>` | an element drawing that item's `@item:` image, or that item in a stock or CX inventory, container, store, barter or quickbar slot |
 | `card.@item:*` | wildcard/placeholder fallback for any `@item:<hex>` with no exact card (exact `card.@item:<hex>` wins; `card.@item:<hex>=[]` opts an item out) |
 | `card.@look:<hex>` | an element that draws that `@look:` image |
 | `card.<prefix>*` | an element whose JSON `id` starts with `<prefix>`: the longest declared prefix wins. Tried last |
+| `card.@menu:<row id>` | the row of the [item menu](#item-menu) with that id |
 
 - The element's `id` is the token. A stock client ignores it. Give each element that has a card its own `id`: the
   last element to declare a duplicate wins.
@@ -423,8 +573,8 @@ A card is found by the element or item the pointer is over. CX tries these keys 
   for the rest.
 - `<hex>` of an `@item:` key is the item's `ObjectToString`, lowercase, with no leading zeros.
 - A `@look:` key matches on its first 96 bytes, which is as much of the image name as CX keeps.
-- Keys compare without regard to case, so ids that differ only by case share a card. A key is at most 96 bytes, and
-  a client holds at most 256.
+- Keys compare without regard to case, so ids that differ only by case share a card. A key is at most 96 bytes, its
+  `<window id>!` included, and a client holds at most 256, besides the [cards sent on demand](#cards-sent-on-demand).
 
 `card.<key>=[]` (an array of no cards) declares that the key has no card. It is a held key like any other, and it ends the
 search: a matching `card.<prefix>*` does not show for that element. An empty value is not that. It releases the key.
@@ -582,6 +732,33 @@ element's card exists. Send one small stand-in per id family when the window ope
 - `{item.name}` and `{item.stack}` fill a stand-in with real data and need no round trip, because the client already knows the item.
 - A `pulse` block can mark what is still on its way.
 
+### Cards sent on demand
+
+A window with hundreds of items need not send hundreds of cards. Declare a stand-in with `"fetch": 1`, usually on a
+prefix, and CX asks for an element's own card when a player looks at it:
+
+```
+card.inv!cell_*={"fetch":1,"blocks":[{"type":"loading","text":"{item.name}"}]}
+```
+
+1. The stand-in shows like any other card.
+2. Once the pointer has rested on the element for the card's `delay`, CX sends the [UiEvent](#wire)
+   `cardfetch;<window id>;<element id>;<row or empty>`. Sweeping over a grid asks for nothing.
+3. Answer with the ordinary line for that element: `card.<id>`, `card.<id>#<row>`, either with `<window id>!` in front, or
+   `card.@item:<hex>` (or `@look:`) for the image it draws. It replaces the stand-in in place, with no hide and no new wait.
+
+Each element, and each row of a list, is asked for once, whatever the answer. The answers are held apart from the
+declared keys, at most 256 of them. The one unused the longest makes room for a new one and is asked for again when the player
+returns to it, so answers never use up the declared keys. An answer to a key you declared yourself replaces
+that card and stays a declared key.
+
+When an item changes, send its card again, or release its key (`card.<id>=`): the next look asks for it again. `card.*=`
+and a new login release them all.
+
+`fetch` is `1` or `0`, on a single card object. In an array of cards, or with any other value, the line is refused. An
+element with no `id` cannot be named, so its stand-in shows and nothing is asked. A client with `cx_cap_card` `10` or less
+ignores `fetch`, so send it the cards themselves.
+
 ### Text markup
 
 | markup | effect |
@@ -603,6 +780,9 @@ width. A single word wider than the card runs past its edge.
 knows for the card's item: its own `item`, or else the one the element draws as an `@item:` image. Both are empty
 when the client does not know the item.
 
+`{timer.<id>}` in the same places becomes the text the timer declared as `timer.<id>` shows at that moment, and the card
+follows it while it is on screen. It is empty when there is no such timer. Write `<id>` as the timer's key is written.
+
 ### Images and icons
 
 An icon or image `src` is a texture resref (up to 16 characters; a longer one refuses the card, and `/policy` lists it), `@item:<hex>`, `@look:<hex>` or `@model:<key>`. `@item:` draws that item's
@@ -621,7 +801,7 @@ These refuse the line (or, for keys held, the new key):
 | limit | value |
 |---|---|
 | cards per key | 4 |
-| keys held | 256 |
+| keys held | 256, besides 256 cards sent on demand, which are never refused for want of room |
 | bytes per key | 96 |
 | bytes per line | 12,000 |
 | blocks per card (sections' blocks included) | 48 |
@@ -676,6 +856,52 @@ The keys are session state like every other `PolicySet` line. `nui.<id>.*=` rele
 A fade out draws the window's last frame again, without the images in it: their textures are freed with the window. A
 window's own popups (an open combo list) are not in that frame.
 
+## Window keys
+
+For a client with `cx_cap_windowkeys`. `nui.<window id>.key.<chord>=<element id>` lets a key press an element of your window:
+
+```text
+nui.confirm.key.enter=btn_ok
+nui.confirm.key.escape=btn_cancel
+nui.shop.key.ctrl+f=btn_find
+```
+
+In the window's own JSON the same lines are `"cx": {"key.enter": "btn_ok", "key.escape": "btn_cancel"}`, and they go when the window
+closes. At most 256 lines are held. A window id or an element id takes up to 64 bytes.
+
+A chord is `enter`, `escape`, `space`, `tab`, `0` to `9`, `a` to `z` or `f1` to `f12`, with `ctrl+`, `shift+` and `alt+` in front as
+needed. The keypad's Enter is `enter`. Right Alt types characters on many layouts, so a key held with it is no chord. Any other
+chord is refused.
+
+- The topmost window on screen that declares the chord takes the key. If it has no element of that id, the key goes on to the game.
+- A key a window takes goes no further: no hotkey of the game or of CX sees it. Holding it down presses once.
+- While a text field has the focus no key presses anything, except plain `enter` and `escape` in a field of a single line. A chat line
+  being typed, a dialog of the game's own and a CX window that has the keyboard come first too.
+
+The element's events arrive as they do for a left click, from `mousedown` and `mouseup`, with `click` between them for a button
+or an element CX does not find in the layout you sent to `NuiCreate`. They differ from a real click in three ways:
+
+- `NuiGetEventPayload()` is a JSON null, so there is no mouse position, and reading `mouse_btn` gives 0, the left button.
+- `NuiGetEventArrayIndex()` is -1, also inside a list.
+- A check box, slider or combo box does not change its value.
+
+A press on an element whose `enabled` or `visible` is `false` in the layout does nothing. CX does not read a **bound** `enabled` or
+`visible`. Release the key while the element is off, or check the state in your event script.
+
+### Asking for one key
+
+`capture.<id>=1` is for an options window where the player binds a key. A left click on the element starts a wait: CX shows its
+"Press a key" box over the element, and the next chord goes no further and comes back as the [UiEvent](#wire)
+`keycapture;<window id>;<element id>;<chord>`. The chord is written as above, the modifiers in the order `ctrl+shift+alt+`. The click
+itself still sends its own events.
+
+- Escape, a click anywhere else or a switch to another program sends `keycapture;<window id>;<element id>;` with no chord.
+- A key that is not in the list above is swallowed, never reported, and the wait goes on.
+- If the window closes or the line is released, the wait ends and nothing is sent.
+
+`<id>` takes the four forms of [Element overlays](#element-overlays), and `capture.<id>=0` takes an element out of a prefix. At most
+256 lines are held. Without a click on such an element CX reports no key at all.
+
 ## Model views
 
 `@model:<key>` as the name of a NUI image shows a copy of a creature as a live, animated, lit model on a transparent
@@ -696,6 +922,8 @@ stand-in until they do.
 | `standin` | a texture resref (a TGA, plain or RLE) | nothing: the image is transparent |
 | `standinrect` | `x,y,w,h` in the stand-in's own pixels, counted from its top-left corner. Only that part is shown. A rectangle that does not fit inside the stand-in is ignored | the whole stand-in |
 | `wear` | an `@look:` string, or the hex object id of an item the client knows, or several of them split on spaces, commas or semicolons. Each goes where its base item fits (a hand, the body, the head, the cloak), in place of what the target wears there. Up to 8 items; the rest are left out and listed by `/policy`. A look the client cannot build, by the checks `target` names, and text that is neither a look nor a hex id are left out and listed by `/policy`. An id the client does not know yet is looked up again every half second, and after 10 s it is listed by `/policy` and no longer looked for until the line is sent again. Empty releases them | nothing |
+| `parts` | `name=number,name=number,...`: body parts the doll shows in place of its target's (see Another head, another colour). Empty releases them | the target's |
+| `colors` | `skin=n,hair=n,tattoo1=n,tattoo2=n`, any of them: colours the doll shows in place of its target's, each 0-255, a row of that palette. Empty releases them | the target's |
 | `size` | `<w>x<h>` pixels, 1-1024 each. Read when the image loads | the stand-in's size, else `256x256` |
 | `angle` | the camera's view angle in degrees, 1-170 | `30` |
 | `dist` | camera distance from the creature, in metres, 0-1000. The starting distance when `zoom` is set | the distance that fits the whole model (see `fit`) |
@@ -761,6 +989,34 @@ parts (a player race) shows its default parts. `model:<resref>` shows the model 
 as the engine draws it on the ground, a composite weapon whole. `wear` and `vfx` apply to the creature targets and `app:`; a `model:` or
 `item:` doll has no hands to wear in. A creature whose model lacks a hand node draws that hand's item at its root. Each of these costs
 what a creature doll costs.
+
+**Another head, another colour.** `parts` and `colors` change the doll and nothing else, so a window can show the player with a head or a hair colour they have not
+chosen yet:
+
+```text
+model.me.target=player
+model.me.parts=head=12,tail=0
+model.me.colors=hair=40
+```
+
+They go on last, over the target's own look and over `wear`. Everything they do not name follows the target as it changes. They need a
+`target` that is a creature (`player`, an id or `app:`); a `model:` or an `item:` has no body and ignores them. A creature whose model is not
+built from body parts has none of the body parts to change.
+
+| name in `parts` | number |
+|---|---|
+| `neck`, `torso`, `belt`, `pelvis`, `lshoulder`, `rshoulder`, `lbicep`, `rbicep`, `lforearm`, `rforearm`, `lhand`, `rhand`, `lthigh`, `rthigh`, `lshin`, `rshin`, `lfoot`, `rfoot` | the part's model number, 0-65535. It replaces the armour's part there as well as the body's |
+| `robe` | the robe's model number, 0-65535. `0` takes the robe off. A robe hides the parts under it, as `parts_robe.2da` says |
+| `head` | the head's model number, 0-65535. A helmet still covers it |
+| `wings`, `tail` | a row of `wingmodel.2da` or `tailmodel.2da`; `0` is none. A cloak that hides them still does |
+| `phenotype` | a row of `phenotype.2da`, 0-255 |
+
+- A number with no model file leaves a gap at that part, as it does in `wear`.
+- Of two numbers for one name the last wins.
+- An entry with an unknown name, a number out of range or a row the client's table does not have is left out, the others stand, and
+  `/policy` lists the first such entry.
+- A change dresses the doll again where it stands, as a change of the target does. The doll is not taken down, and the same values sent
+  again do nothing. A named `anim` starts over.
 
 **Previewing an item.** `model.<key>.wear` puts items the target does not wear on the doll: any number, split on spaces, commas or
 semicolons, each an `@look:` string or the hex id of an item the client knows. An item goes where its base item fits: a weapon or

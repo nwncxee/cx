@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, AtomicU64, Ordering};
 
+use cx_core::nui::card_fetch::CardFetch;
 use cx_core::nui::tails::{
     HeldPickStore, ITEM_REF_LEN, matches_resref_16,
 };
@@ -400,17 +401,29 @@ pub fn held_picks_reset() {
     held_picks().lock().reset();
 }
 
-/// Copy matching pick value into `out` and return its byte length, or `-1` on miss.
+/// Copy the pick value for element `id` of window `window` into `out` and return its byte length, or `-1` on miss.
 /// When the value exceeds `out.len()`, returns the full required byte length (truncated in `out`).
-pub fn held_picks_find(id: &str, out: &mut [u8]) -> i32 {
+pub fn held_picks_find(window: &str, id: &str, out: &mut [u8]) -> i32 {
     let g = held_picks().lock();
-    let Some(val) = g.find(id) else {
+    let Some(val) = g.find(window, id) else {
         return -1;
     };
     let bytes = val.as_bytes();
     let n = bytes.len().min(out.len());
     out[..n].copy_from_slice(&bytes[..n]);
     bytes.len() as i32
+}
+
+// ---------------------------------------------------------------------------
+// 5. Fetched cards (`managed/Services/Cards/CardRegistry.cs`)
+// ---------------------------------------------------------------------------
+
+static CARD_FETCH: LazyGlobal<SpinMutex<CardFetch>> = LazyGlobal::new();
+
+/// The elements asked for and the pool their cards are held in.
+#[inline]
+pub fn card_fetch() -> &'static SpinMutex<CardFetch> {
+    CARD_FETCH.get_or_init(|| SpinMutex::new(CardFetch::new()))
 }
 
 #[cfg(test)]
@@ -487,13 +500,13 @@ mod tests {
         assert_eq!(held_picks_set("slot_0", "iit_belt"), 0);
         assert_eq!(held_picks_count(), 2);
         let mut buf = [0u8; 64];
-        let n = held_picks_find("SLOT_0", &mut buf);
+        let n = held_picks_find("", "SLOT_0", &mut buf);
         assert_eq!(n, 8);
         assert_eq!(&buf[..8], b"iit_belt");
-        let n2 = held_picks_find("slot_9", &mut buf);
+        let n2 = held_picks_find("", "slot_9", &mut buf);
         assert_eq!(n2, 7);
         assert_eq!(&buf[..7], b"iit_swd");
-        assert_eq!(held_picks_find("none", &mut buf), -1);
+        assert_eq!(held_picks_find("", "none", &mut buf), -1);
         held_picks_reset();
     }
 }
