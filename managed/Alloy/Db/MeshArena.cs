@@ -144,16 +144,17 @@ public static unsafe partial class MeshArena
         fixed (Vector3* pos = mesh.Positions, nrm = mesh.Normals)
         fixed (Vector4* tan = mesh.Tangents, weights = skin?.Weights)
         fixed (Vector2* uv0 = uv[0], uv1 = uv[1], uv2 = uv[2], uv3 = uv[3])
+        fixed (float* room = mesh.Room)
         fixed (uint* col = mesh.Colors, idx = mesh.Indices, bones = skin?.Bones)
         fixed (ulong* key = &mesh.ArenaKey)
         fixed (int* refusedAt = &mesh.ArenaRefused)
         {
             var m = new MeshIn
             {
-                Positions = pos, Normals = nrm, Tangents = tan, Uv0 = uv0, Uv1 = uv1, Uv2 = uv2, Uv3 = uv3, Colors = col, Indices = idx,
+                Positions = pos, Normals = nrm, Tangents = tan, Uv0 = uv0, Uv1 = uv1, Uv2 = uv2, Uv3 = uv3, Colors = col, Room = room, Indices = idx,
                 Bones = bones, Weights = weights, Verts = mesh.Positions.Length, NormalCount = mesh.Normals.Length, TangentCount = mesh.Tangents.Length,
                 UvCount0 = uv[0].Length, UvCount1 = uv[1].Length, UvCount2 = uv[2].Length, UvCount3 = uv[3].Length,
-                ColorCount = mesh.Colors.Length, IndexCount = mesh.Indices.Length, Skinned = skin != null ? 1 : 0,
+                ColorCount = mesh.Colors.Length, RoomCount = mesh.Room.Length, IndexCount = mesh.Indices.Length, Skinned = skin != null ? 1 : 0,
             };
             if (hashes != null) { cxrs_arena_content(&m, hashes); return 0; }
             if (unique is ulong own) return Loaded(cxrs_arena_moving(&m, own, key), mesh);
@@ -169,7 +170,7 @@ public static unsafe partial class MeshArena
             ushort[] i1 = [], i2 = [];
             CutSizes cut = default;
             if (later) CutOnThreads();
-            else if (i0.Length / 3 >= MeshLod.MinTris && MeshLod.On) cut = Cut(i0, mesh.Positions, mesh.Uv[0], i1 = new ushort[i0.Length], i2 = new ushort[i0.Length]);
+            else if (i0.Length / 3 >= MeshLod.MinTris && MeshLod.On) cut = Cut(i0, mesh.Positions, mesh.Uv[0], mesh.Room, i1 = new ushort[i0.Length], i2 = new ushort[i0.Length]);
             fixed (ushort* p0 = i0, p1 = i1, p2 = i2)
             {
                 var runs = new RunsIn { I0 = p0, I1 = p1, I2 = p2, N0 = i0.Length, N1 = cut.N1, N2 = cut.N2, Gain1 = cut.G1, Gain2 = cut.G2 };
@@ -272,9 +273,9 @@ public static unsafe partial class MeshArena
 
     /// <summary><see cref="MeshLod"/>'s two levels, cut ONCE per distinct mesh, each with its opacity gain
     /// (<see cref="MeshSimplify.LeafGain"/>).</summary>
-    private static CutSizes Cut(ReadOnlySpan<ushort> i0, ReadOnlySpan<Vector3> pos, ReadOnlySpan<Vector2> uv, Span<ushort> o1, Span<ushort> o2)
+    private static CutSizes Cut(ReadOnlySpan<ushort> i0, ReadOnlySpan<Vector3> pos, ReadOnlySpan<Vector2> uv, ReadOnlySpan<float> room, Span<ushort> o1, Span<ushort> o2)
     {
-        MeshSimplify.CutLodPair(i0, pos, uv, o1, out int n1, o2, out int n2);
+        MeshSimplify.CutLodPair(i0, pos, uv, room, o1, out int n1, o2, out int n2);
         return new CutSizes
         {
             N1 = n1, N2 = n2,
@@ -286,12 +287,12 @@ public static unsafe partial class MeshArena
     /// <summary><see cref="Cut"/> as the arena's own threads call it, with no lock held. A mesh it throws on keeps its
     /// full detail.</summary>
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void CutLevels(ushort* idx, int n, Vector3* pos, int verts, Vector2* uv, int uvs, ushort* o1, ushort* o2, CutSizes* o)
+    private static void CutLevels(ushort* idx, int n, Vector3* pos, int verts, Vector2* uv, int uvs, float* room, int rooms, ushort* o1, ushort* o2, CutSizes* o)
     {
         try
         {
             if (n / 3 >= MeshLod.MinTris && MeshLod.On)
-                *o = Cut(Native.Lent(idx, n), Native.Lent(pos, verts), Native.Lent(uv, uvs), Native.Lent(o1, n), Native.Lent(o2, n));
+                *o = Cut(Native.Lent(idx, n), Native.Lent(pos, verts), Native.Lent(uv, uvs), Native.Lent(room, rooms), Native.Lent(o1, n), Native.Lent(o2, n));
         }
         catch (Exception e)
         {

@@ -1,5 +1,5 @@
 // The P/Invoke surface over vendored meshoptimizer (native/meshoptimizer/, MIT):
-// vertex-cache/overdraw/fetch optimization and fast QEM/sloppy LOD simplification with no 87k-tri ceiling.
+// vertex-cache/overdraw/fetch optimization and fast QEM LOD simplification with no 87k-tri ceiling.
 // Built into cx_managed.so / version.dll beside xatlas (DirectPInvoke "cxmeshopt"). Compiled with
 // -fno-exceptions -fno-rtti -DMESHOPTIMIZER_ALLOC_EXPORT and backed by malloc/free so it needs no libstdc++.
 #ifndef MESHOPTIMIZER_ALLOC_EXPORT
@@ -182,49 +182,6 @@ CX_EXPORT uint32_t cx_meshopt_simplify(const uint16_t* idx, uint32_t idxCount,
                                targetIdxCount, targetError, options, &err);
     }
 
-    if (outError) *outError = err;
-    if (got < 3 || (got % 3u) != 0 || got > outCap)
-    {
-        free(in32);
-        free(out32);
-        return 0;
-    }
-
-    meshopt_optimizeVertexCache(in32, out32, got, vertCount);
-    meshopt_optimizeOverdraw(out32, in32, got, pos, vertCount, sizeof(float) * 3u, 1.05f);
-    for (size_t i = 0; i < got; i++) outIdx[i] = (uint16_t)out32[i];
-
-    free(in32);
-    free(out32);
-    return (uint32_t)got;
-}
-
-// Spatial-grid sloppy simplification for disconnected leaf-card foliage soup at far LOD2 / shadow distance,
-// followed by vertex cache + overdraw optimization. Returns surviving index count (0 = failed).
-CX_EXPORT uint32_t cx_meshopt_simplify_sloppy(const uint16_t* idx, uint32_t idxCount,
-                                              const float* pos, uint32_t vertCount,
-                                              uint32_t targetIdxCount, float targetError,
-                                              uint16_t* outIdx, uint32_t outCap, float* outError)
-{
-    if (outError) *outError = 0.0f;
-    if (!outIdx || outCap < idxCount) return 0;
-    if (!cx_validate_indices(idx, idxCount, vertCount) || !cx_validate_pos(pos, vertCount)) return 0;
-    if (!(targetError >= 0.0f) || !isfinite(targetError)) return 0;
-
-    uint32_t* in32 = (uint32_t*)malloc(sizeof(uint32_t) * (size_t)idxCount);
-    uint32_t* out32 = (uint32_t*)malloc(sizeof(uint32_t) * (size_t)idxCount);
-    if (!in32 || !out32)
-    {
-        free(in32);
-        free(out32);
-        return 0;
-    }
-
-    for (uint32_t i = 0; i < idxCount; i++) in32[i] = idx[i];
-    float err = 0.0f;
-    size_t got = meshopt_simplifySloppy(out32, in32, idxCount,
-                                        pos, vertCount, sizeof(float) * 3u,
-                                        NULL, targetIdxCount, targetError, &err);
     if (outError) *outError = err;
     if (got < 3 || (got % 3u) != 0 || got > outCap)
     {

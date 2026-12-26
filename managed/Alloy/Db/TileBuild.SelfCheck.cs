@@ -1164,6 +1164,19 @@ public static partial class TileBuildCheck
                          && DrawRecipe.Intern(groundAndShade, 1, plan: true) >= 0
                          && DrawRecipe.Intern(groundAndShade, 2, plan: true) >= 0,
                 "a translucent coincident overlay does not shadow the opaque ground underneath");
+
+            // Given two quads of one bucket, the first twice as large by its node and close to another surface
+            // When the tile's meshes are merged
+            // Then the merged mesh says how far each of its vertices may move, in its own units
+            NodeDef bark = MakePositionedQuad("bark", 1, "cx_twin_a", 1f);
+            bark.Scale = 2f;
+            bark.Mesh!.Room = new float[] { 0.002f, 0.002f, 0.002f, 0.003f };
+            ModelDef oneNear = BuildTileFixture("cxtest_room", bark, MakePositionedQuad("free", 2, "cx_twin_a", 5f));
+            TileBuild.Place(default, oneNear, TileBuild.CellPos(6, 1, 0), 0, 0);
+            TileBuild.MergePlan plan5 = TileBuild.Plan(oneNear);
+            const float Free = float.PositiveInfinity;
+            check.Expect(plan5.Meshes.Length == 1 && plan5.Meshes[0].Room.ToArray() is [> 0.00399f and < 0.00401f, _, _, > 0.00599f and < 0.00601f, Free, Free, Free, Free],
+                $"a merged tile mesh lost the room of its members ({string.Join(' ', plan5.Meshes[0].Room.ToArray())})");
         }
         finally
         {

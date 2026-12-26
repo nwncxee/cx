@@ -67,13 +67,13 @@ internal static partial class MeshChart
               && upgradedV5.OutVerts == cube.OutVerts && upgradedV5.Out0N == cube.Out0N
               && upgradedV5.Out1N == 0 && upgradedV5.Out2N == 0,
               "a v5 chart file did not keep its cached xatlas chart while clearing stale LOD runs");
-            byte[] v7 = (byte[])blob.Clone(); BitConverter.GetBytes(7).CopyTo(v7, 4);
-            var upgradedV7 = Cube(4);
-            upgradedV7.Content = ContentKey(upgradedV7);
-            check.Expect(Deserialize(v7, upgradedV7, out bool v7Lods) == null && !v7Lods
-              && upgradedV7.OutVerts == cube.OutVerts && upgradedV7.Out0N == cube.Out0N
-              && upgradedV7.Out1N == 0 && upgradedV7.Out2N == 0,
-              "a v7 chart file did not keep its cached xatlas chart while clearing stale LOD runs");
+            byte[] v8 = (byte[])blob.Clone(); BitConverter.GetBytes(8).CopyTo(v8, 4);
+            var upgradedV8 = Cube(4);
+            upgradedV8.Content = ContentKey(upgradedV8);
+            check.Expect(Deserialize(v8, upgradedV8, out bool v8Lods) == null && !v8Lods
+              && upgradedV8.OutVerts == cube.OutVerts && upgradedV8.Out0N == cube.Out0N
+              && upgradedV8.Out1N == 0 && upgradedV8.Out2N == 0,
+              "a v8 chart file did not keep its cached xatlas chart while clearing stale LOD runs");
             byte[] v1 = (byte[])blob.Clone(); BitConverter.GetBytes(1).CopyTo(v1, 4);
             check.Expect(Deserialize(v1, fresh) == "version", "a v1 file is not refused as 'version'");
             byte[] old = (byte[])blob.Clone(); BitConverter.GetBytes(LedgerVersion + 1).CopyTo(old, 4);

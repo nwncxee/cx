@@ -79,15 +79,6 @@ internal static class MeshLod
 {
     /// <summary>Detail levels: the engine's own run, then the two generated ones.</summary>
     internal const int Levels = 3;
-    /// <summary>Triangle fraction each generated level aims at.</summary>
-    internal const float Target1 = 0.5f, Target2 = 0.2f;
-    /// <summary>Error budget per level as a fraction of the mesh's squared bounding-box diagonal. A collapse
-    /// past it is refused, so a mesh whose shape cannot survive thinning keeps the triangles it has.</summary>
-    internal const float Error1 = 0.0004f, Error2 = 0.004f;
-    /// <summary>Maximum surface shift (world units) a collapse may cause at each generated level.</summary>
-    internal const double MaxShift1 = 0.08, MaxShift2 = 0.35;
-    /// <summary>Maximum diffuse UV shift (in UV units) an edge collapse may introduce at each generated level.</summary>
-    internal const double MaxUvErr1 = 0.02, MaxUvErr2 = 0.05;
     /// <summary>Triangles under which a mesh is not worth a level of its own: two extra runs and a batch cut
     /// cost more than the triangles they save.</summary>
     internal const int MinTris = 48;
@@ -255,8 +246,9 @@ internal static class MeshLod
         if (Lod.G.Master != null) Lod.G.Master.V = sMaster;
         Lod.Px1.V = sPx1; Lod.Px2.V = sPx2; Lod.Bias.V = sBias;
 
-        check.Expect(MinTris == 48 && MinSaving == 0.10f && MaxShift1 == 0.08 && MaxShift2 == 0.35,
+        check.Expect(MinTris == 48 && MinSaving == 0.10f,
           "MeshLod thresholds do not match expected values");
+        // the defaults are also the sizes the levels are cut for: LEVELS in cx_core::alloy::assets::levels
         check.Expect(Lod.Px1.RungValue(0) == 900f && Lod.Px1.RungValue(1) == 700f && Lod.Px1.RungValue(2) == 550f && Lod.Px1.RungValue(3) == 360f,
           "lod.px1 ladder rungs drifted");
         check.Expect(Lod.Px2.RungValue(0) == 420f && Lod.Px2.RungValue(1) == 320f && Lod.Px2.RungValue(2) == 240f && Lod.Px2.RungValue(3) == 140f,

@@ -786,6 +786,7 @@ public static partial class PartTree
     private static void Append(MeshDef into, MeshDef src, Vector3 t, Quaternion q, ref int vo, ref int io)
     {
         int n = src.Positions.Length;
+        into.TakeRoom(src, vo, 1f);
         bool rot = q != Quaternion.Identity;
         Span<Vector3> positions = into.Positions.Own, normals = into.Normals.Own;
         Span<Vector4> tangents = into.Tangents.Own;

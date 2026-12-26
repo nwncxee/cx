@@ -23,7 +23,9 @@ internal static partial class TileHlod
     internal const int SettleFrames = 20;
 
     private const double BuildBudgetMs = 1.0;
-    private const float SimplifyError = 0.012f;
+    /// <summary>How far a proxy's surface may be off, in metres: some two pixels at the nearest distance one is drawn at
+    /// (<see cref="Lod.HlodDist"/>), as a mesh's own levels are (<c>cx_core::alloy::assets::levels</c>).</summary>
+    private const float SimplifyError = 0.12f;
     private const ulong HlodHashSalt = 0x484C_4F44_5449_4C45UL;   // not-an-offset: "HLODTILE" hash salt, disjoint from MeshChart keys
 
     /// <summary>Recipe flags disallowed on HLOD members. Note: <see cref="RecipeFlag.Wash"/> marks any flat
@@ -860,7 +862,7 @@ internal static partial class TileHlod
             targetTris,
             SimplifyError,
             st.SimpleIdx,
-            MeshOpt.SimplifyOptions.LockBorder | MeshOpt.SimplifyOptions.ErrorClamped);
+            MeshOpt.SimplifyOptions.LockBorder | MeshOpt.SimplifyOptions.ErrorAbsolute);
 
         bool useSimple = simpI >= 3 && simpI < mergedI && (simpI % 3) == 0;
         if (!useSimple)

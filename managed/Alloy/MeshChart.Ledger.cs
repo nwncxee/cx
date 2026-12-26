@@ -15,10 +15,10 @@ namespace CX.Alloy;
 internal static partial class MeshChart
 {
     /// <summary>Bumped with the header, UV units, <see cref="AtlasTexelsPerUnit"/>, or LOD simplifier changes: an
-    /// older file misses. v8 locks open borders in the LOD simplifier so adjacent tiles and multi-part meshes never
-    /// open boundary slits across LOD transitions; v2..v7 files still load their cached xatlas charts without
-    /// re-running xatlas and upgrade in place.</summary>
-    internal const int LedgerVersion = 8;
+    /// older file misses. v9 bounds what a level may be off by in pixels and by how close other surfaces are
+    /// (<c>cx_core::alloy::assets::levels</c>); v2..v8 files still load their cached xatlas charts without
+    /// re-running xatlas and upgrade in place, but for a mesh close to another surface, whose key now holds its room.</summary>
+    internal const int LedgerVersion = 9;
     /// <summary>Share of <see cref="Lightmap.Disk"/> reserved for <c>.bin</c> mesh charts; the rest holds page bakes.</summary>
     private const ulong ChartBudgetPercent = 25;
     /// <summary>Minimum age before a chart cache hit refreshes its write time, avoiding per-hit metadata writes.</summary>
@@ -63,9 +63,9 @@ internal static partial class MeshChart
     }
 
     /// <summary>The inverse, into a job whose input half is already filled. Returns the refusal as text
-    /// (<c>version</c>, <c>key</c>, <c>truncation</c>) or null on success; never throws. Accepts v2..v7 charts:
-    /// v2..v7 load the cached xatlas chart with <paramref name="hasLods"/> = false so LOD1/LOD2 regenerate in place;
-    /// v8 loads chart + cached LOD1/LOD2 with <paramref name="hasLods"/> = true.</summary>
+    /// (<c>version</c>, <c>key</c>, <c>truncation</c>) or null on success; never throws. Accepts v2..v8 charts:
+    /// v2..v8 load the cached xatlas chart with <paramref name="hasLods"/> = false so LOD1/LOD2 regenerate in place;
+    /// v9 loads chart + cached LOD1/LOD2 with <paramref name="hasLods"/> = true.</summary>
     internal static string? Deserialize(byte[] blob, Job j) => Deserialize(blob, j, out _);
 
     internal static string? Deserialize(byte[] blob, Job j, out bool hasLods)

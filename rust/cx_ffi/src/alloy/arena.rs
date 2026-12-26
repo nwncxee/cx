@@ -23,6 +23,7 @@ pub struct MeshIn {
     tangents: *const [f32; 4],
     uv: [*const [f32; 2]; 4],
     colors: *const u32,
+    room: *const f32,
     indices: *const u32,
     bones: *const u32,
     weights: *const [f32; 4],
@@ -31,6 +32,7 @@ pub struct MeshIn {
     tangent_count: i32,
     uv_count: [i32; 4],
     color_count: i32,
+    room_count: i32,
     index_count: i32,
     /// Bones and weights are as many as the vertices, or 0 for none.
     skinned: i32,
@@ -46,6 +48,7 @@ impl MeshIn {
                 tangents: of(self.tangents, self.tangent_count),
                 uv: core::array::from_fn(|k| of(self.uv[k], self.uv_count[k])),
                 colors: of(self.colors, self.color_count),
+                room: of(self.room, self.room_count),
                 indices: of(self.indices, self.index_count),
                 skin: (self.skinned != 0).then(|| Skin { bones: of(self.bones, self.verts), weights: of(self.weights, self.verts) }),
             }
@@ -260,7 +263,7 @@ exports! {
     fn cxrs_arena_clear_cuts(a) { a.clear_cuts(); }
 }
 
-/// Where the parts of a mesh go, each for `verts` vertices; `sets` null for none.
+/// Where the parts of a mesh go, each for `verts` vertices; `sets` and `room` null for none.
 #[repr(C)]
 pub struct PartsOut {
     positions: *mut [f32; 3],
@@ -269,9 +272,11 @@ pub struct PartsOut {
     tangents: *mut u32,
     paint: *mut u32,
     sets: *mut [f32; 6],
+    room: *mut f32,
     indices: *mut u16,
     verts: i32,
     set_verts: i32,
+    room_verts: i32,
     index_count: i32,
 }
 
@@ -287,6 +292,7 @@ impl PartsOut {
                 tangents: room(self.tangents, n),
                 paint: room(self.paint, n),
                 sets: room(self.sets, self.set_verts),
+                room: room(self.room, self.room_verts),
                 indices: room(self.indices, self.index_count),
             }
         }

@@ -103,6 +103,9 @@ pub struct Parts<'a> {
     pub paint: &'a mut [u32],
     /// UV sets 1 to 3, for a format that has them.
     pub sets: &'a mut [[f32; 6]],
+    /// How far each vertex may move ([`super::layout::Mesh::room`]), infinite for a mesh on its own; empty for who does
+    /// not ask.
+    pub room: &'a mut [f32],
     pub indices: &'a mut [u16],
 }
 
@@ -206,8 +209,12 @@ impl<S: Space> Arena<S> {
         let n = r.verts;
         let set = r.fmt.uv_set();
         let short = [to.positions.len(), to.normals.len(), to.uv.len(), to.tangents.len(), to.paint.len()].iter().any(|l| *l < n);
-        if short || to.indices.len() < r.runs[0].count || (set.is_some() && to.sets.len() < n) {
+        if short || (1..n).contains(&to.room.len()) || to.indices.len() < r.runs[0].count || (set.is_some() && to.sets.len() < n) {
             return false;
+        }
+        to.room.fill(f32::INFINITY);
+        if to.room.len() >= r.room.len() {
+            to.room[..r.room.len()].copy_from_slice(&r.room);
         }
         let t = r.fmt.tangent();
         for (i, v) in self.verts[r.fmt as usize].mirror.records(r.base, n).enumerate() {

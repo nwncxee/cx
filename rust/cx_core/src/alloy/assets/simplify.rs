@@ -450,6 +450,9 @@ struct Topo<'a> {
     pos: &'a [Vec3],
     uv: Option<&'a [Vec2]>,
     max_uv_err2: f64,
+    max_slide: f64,
+    /// How far the texture has slid on the triangles at each vertex, at most.
+    slid: Vec<f64>,
     ox: f64,
     oy: f64,
     oz: f64,
@@ -571,6 +574,8 @@ fn classify_and_penalize(
         }
     }
     let mut seam_first_n = vec![[f32::NAN; 3]; pos_edges.capacity()];
+    // where the first triangle at an edge starts along it: its neighbour on a surface comes the other way
+    let mut edge_first_from = vec![usize::MAX; pos_edges.capacity()];
 
     for tri in idx.chunks_exact(3) {
         let a = tri[0] as usize;
@@ -604,6 +609,12 @@ fn classify_and_penalize(
             } else if pc == 2 {
                 if !pl.is_zero() {
                     if let Some(slot) = pos_edges.find_slot(pu, pv) {
+                        // a triangle that is there twice has no open edge, and would be cut away whole
+                        if edge_first_from[slot] == pu {
+                            pos_folded[pu] = true;
+                            pos_folded[pv] = true;
+                        }
+                        edge_first_from[slot] = pu;
                         let prev = seam_first_n[slot];
                         if prev[0].is_nan() {
                             seam_first_n[slot] = [pl.nx as f32, pl.ny as f32, pl.nz as f32];
@@ -920,11 +931,11 @@ fn flips(
     false
 }
 
-/// Returns `true` if replacing `from` with `to` on surviving triangle `(from, u, v)` either
-/// flips/collapses a non-degenerate UV triangle or shifts the affine UV mapping at `from` by
+/// How far, in world units, replacing `from` with `to` on surviving triangle `(from, u, v)` slides the texture over
+/// it. `None` where it flips or collapses a non-degenerate UV triangle, or shifts the affine UV mapping at `from` by
 /// more than `sqrt(max_uv_err2)`.
 #[inline]
-fn uv_distorts_tri(
+fn uv_slide_tri(
     pos: &[Vec3],
     uv: &[Vec2],
     from: usize,
@@ -932,7 +943,7 @@ fn uv_distorts_tri(
     u: usize,
     v: usize,
     max_uv_err2: f64,
-) -> bool {
+) -> Option<f64> {
     let uf = uv[from];
     let ut = uv[to];
     let uu = uv[u];
@@ -946,7 +957,7 @@ fn uv_distorts_tri(
         || !uv_v.x.is_finite()
         || !uv_v.y.is_finite()
     {
-        return true;
+        return None;
     }
 
     let ufx = uf.x as f64;
@@ -962,7 +973,7 @@ fn uv_distorts_tri(
     let area_b = (uux - ufx) * (uvy - ufy) - (uuy - ufy) * (uvx - ufx);
     let area_a = (uux - utx) * (uvy - uty) - (uuy - uty) * (uvx - utx);
     if area_b.abs() > 1e-8 && !(area_b * area_a > 1e-12 * area_b * area_b) {
-        return true;
+        return None;
     }
 
     // 2. Project P_from onto post-collapse triangle T_after = (P_to, P_u, P_v). Because T_before
@@ -983,7 +994,7 @@ fn uv_distorts_tri(
     let nz = e1x * e2y - e1y * e2x;
     let n2 = nx * nx + ny * ny + nz * nz;
     if !(n2 >= 1e-24) {
-        return true;
+        return None;
     }
 
     let dx = (pf.x - pt.x) as f64;
@@ -1004,22 +1015,33 @@ fn uv_distorts_tri(
     let pred_v = uty + beta * (uuy - uty) + gamma * (uvy - uty);
     let eu = ufx - pred_u;
     let ev = ufy - pred_v;
-    !(eu * eu + ev * ev <= max_uv_err2)
+    if !(eu * eu + ev * ev <= max_uv_err2) {
+        return None;
+    }
+    // 3. The step on the triangle that takes the texture by as much; a texture that does not vary there has none.
+    if !(area_a.abs() > 1e-12) {
+        return Some(0.0);
+    }
+    let along = (eu * (uvy - uty) - ev * (uvx - utx)) / area_a;
+    let across = (ev * (uux - utx) - eu * (uuy - uty)) / area_a;
+    let step = [along * e1x + across * e2x, along * e1y + across * e2y, along * e1z + across * e2z];
+    Some(sqrt_f64(step[0] * step[0] + step[1] * step[1] + step[2] * step[2]))
 }
 
-/// Returns `true` if collapsing `from -> to` distorts or flips UVs on any surviving triangle
-/// incident to `from`. Always `false` when no UV buffer was supplied.
-fn uv_distorts(
+/// How far the texture has slid in all once `from -> to` is collapsed, at the triangle around `from` where it is most;
+/// `None` if that is too far or the collapse distorts or flips UVs on one of them. 0 when no UV buffer was supplied.
+fn uv_slide(
     topo: &Topo<'_>,
     rep: &mut [usize],
     head: &[i32],
     next: &[i32],
     from: usize,
     to: usize,
-) -> bool {
+) -> Option<f64> {
     let Some(uv) = topo.uv else {
-        return false;
+        return Some(0.0);
     };
+    let mut most = 0.0;
     let mut c = head[from];
     while c >= 0 {
         let t = (c as usize) / 3;
@@ -1042,11 +1064,23 @@ fn uv_distorts(
         if u == to || v == to {
             continue;
         }
-        if uv_distorts_tri(topo.pos, uv, from, to, u, v, topo.max_uv_err2) {
-            return true;
+        // what earlier collapses did to this triangle is with the corner they left
+        let before = most_of(topo.slid[from], most_of(topo.slid[u], topo.slid[v]));
+        let slid = before + uv_slide_tri(topo.pos, uv, from, to, u, v, topo.max_uv_err2)?;
+        if !(slid <= topo.max_slide) {
+            return None;
         }
+        most = most_of(most, slid);
     }
-    false
+    Some(most)
+}
+
+fn uv_distorts(topo: &Topo<'_>, rep: &mut [usize], head: &[i32], next: &[i32], from: usize, to: usize) -> bool {
+    uv_slide(topo, rep, head, next, from, to).is_none()
+}
+
+fn most_of(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
 }
 
 fn retired(
@@ -1239,11 +1273,12 @@ fn offer(
     b: usize,
     offers: &mut OfferBuf,
     n: usize,
-    limit: f64,
+    limits: &[f64],
 ) -> usize {
     if a == b || topo.pos_id[a] == topo.pos_id[b] || n >= offers.key.len() {
         return n;
     }
+    let limit = least(limits[a], limits[b]);
     let ka = topo.kind[a];
     let kb = topo.kind[b];
     let (pax, pay, paz) = topo.local_pos(a);
@@ -1487,6 +1522,10 @@ pub fn simplify(
     simplify_with_uv(idx, pos, None, target_tris, error_limit, out_idx, max_shift, f64::INFINITY)
 }
 
+fn least(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
 /// Simplify triangle index buffer `idx` over vertex positions `pos` and optional diffuse `uv`s
 /// towards `target_tris`, rejecting collapses that flip UV winding or exceed `max_uv_err`
 /// (in UV units) on any surviving triangle. Returns index count written, or `0`.
@@ -1501,6 +1540,25 @@ pub fn simplify_with_uv(
     max_shift: f64,
     max_uv_err: f64,
 ) -> usize {
+    simplify_within(idx, pos, uv, &[], target_tris, error_limit, out_idx, max_shift, max_uv_err, f64::INFINITY)
+}
+
+/// [`simplify_with_uv`] of a mesh that lies close to others. `room` is how far the surface may move at each vertex,
+/// in world units, where that is less than `max_shift`; as many as `pos`, or none for a mesh on its own. `max_slide` is
+/// how far the texture may slide over the surface, in world units and all collapses together.
+#[allow(clippy::too_many_arguments)]
+pub fn simplify_within(
+    idx: &[u16],
+    pos: &[Vec3],
+    uv: Option<&[Vec2]>,
+    room: &[f32],
+    target_tris: usize,
+    error_limit: f32,
+    out_idx: &mut [u16],
+    max_shift: f64,
+    max_uv_err: f64,
+    max_slide: f64,
+) -> usize {
     let idx_count = idx.len();
     let vert_count = pos.len();
     if idx_count < 6
@@ -1510,6 +1568,7 @@ pub fn simplify_with_uv(
         || vert_count > MAX_VERTS
         || target_tris < 1
         || out_idx.len() < idx_count
+        || !(room.is_empty() || room.len() == vert_count)
     {
         return 0;
     }
@@ -1562,6 +1621,10 @@ pub fn simplify_with_uv(
     let cost_limit = min_nan_prop((error_limit as f64) * diag2, max_shift * max_shift);
     if !(cost_limit >= 0.0) {
         return 0;
+    }
+    let mut limits = vec![cost_limit; vert_count];
+    for (limit, room) in limits.iter_mut().zip(room) {
+        *limit = least(f64::from(*room) * f64::from(*room), cost_limit);
     }
 
     let ox = lox as f64;
@@ -1623,7 +1686,7 @@ pub fn simplify_with_uv(
         &mut q,
     );
     let mut live_edges = idx_edges;
-    let topo = Topo { idx, pos, uv, max_uv_err2, ox, oy, oz, pos_id, pos_count, twin, kind };
+    let mut topo = Topo { idx, pos, uv, max_uv_err2, max_slide, slid: vec![0.0; vert_count], ox, oy, oz, pos_id, pos_count, twin, kind };
 
     let mut offers = OfferBuf {
         key: vec![0.0f64; idx_count],
@@ -1651,9 +1714,9 @@ pub fn simplify_with_uv(
             if a == b || b == c || a == c {
                 continue;
             }
-            n = offer(&topo, &q, &mut rep, &head, &next, &live_edges, a, b, &mut offers, n, cost_limit);
-            n = offer(&topo, &q, &mut rep, &head, &next, &live_edges, b, c, &mut offers, n, cost_limit);
-            n = offer(&topo, &q, &mut rep, &head, &next, &live_edges, c, a, &mut offers, n, cost_limit);
+            n = offer(&topo, &q, &mut rep, &head, &next, &live_edges, a, b, &mut offers, n, &limits);
+            n = offer(&topo, &q, &mut rep, &head, &next, &live_edges, b, c, &mut offers, n, &limits);
+            n = offer(&topo, &q, &mut rep, &head, &next, &live_edges, c, a, &mut offers, n, &limits);
         }
         if n == 0 {
             break;
@@ -1695,11 +1758,10 @@ pub fn simplify_with_uv(
                 ) {
                     continue;
                 }
-                if flips(&topo, &mut rep, &head, &next, from, to)
-                    || uv_distorts(&topo, &mut rep, &head, &next, from, to)
-                {
+                if flips(&topo, &mut rep, &head, &next, from, to) {
                     continue;
                 }
+                let Some(slid) = uv_slide(&topo, &mut rep, &head, &next, from, to) else { continue };
                 let Some(died) = collapse_and_update(
                     idx,
                     &mut rep,
@@ -1715,6 +1777,8 @@ pub fn simplify_with_uv(
                 };
                 let q_from = q[from];
                 q[to].add_quadric(&q_from);
+                limits[to] = least(limits[to], limits[from]);
+                topo.slid[to] = most_of(topo.slid[to], slid);
                 stamp[from] = pass_gen;
                 stamp[to] = pass_gen;
                 applied += 1;
@@ -1764,13 +1828,11 @@ pub fn simplify_with_uv(
                 ) {
                     continue;
                 }
-                if flips(&topo, &mut rep, &head, &next, from, to)
-                    || flips(&topo, &mut rep, &head, &next, from2, to2)
-                    || uv_distorts(&topo, &mut rep, &head, &next, from, to)
-                    || uv_distorts(&topo, &mut rep, &head, &next, from2, to2)
-                {
+                if flips(&topo, &mut rep, &head, &next, from, to) || flips(&topo, &mut rep, &head, &next, from2, to2) {
                     continue;
                 }
+                let Some(slid) = uv_slide(&topo, &mut rep, &head, &next, from, to) else { continue };
+                let Some(slid2) = uv_slide(&topo, &mut rep, &head, &next, from2, to2) else { continue };
                 let Some(died1) = collapse_and_update(
                     idx,
                     &mut rep,
@@ -1800,6 +1862,11 @@ pub fn simplify_with_uv(
                 q[to].add_quadric(&q_from);
                 let q_from2 = q[from2];
                 q[to2].add_quadric(&q_from2);
+                let limit = least(least(limits[to], limits[from]), least(limits[to2], limits[from2]));
+                limits[to] = limit;
+                limits[to2] = limit;
+                topo.slid[to] = most_of(topo.slid[to], slid);
+                topo.slid[to2] = most_of(topo.slid[to2], slid2);
                 stamp[from] = pass_gen;
                 stamp[to] = pass_gen;
                 stamp[from2] = pass_gen;
@@ -2190,6 +2257,56 @@ mod tests {
         assert_eq!(et.get(20, 10), 1);
         et.dec(20, 10);
         assert_eq!(et.get(10, 20), 0);
+    }
+
+    /// How far the texture is off at most, along x, where `u` is `warp` of x on a flat sheet.
+    fn drift(pos: &[Vec3], uv: &[Vec2], idx: &[u16], warp: impl Fn(f64) -> f64) -> f64 {
+        let mut most: f64 = 0.0;
+        for t in idx.chunks_exact(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| (pos[i as usize], f64::from(uv[i as usize].x)));
+            for p in pos {
+                let cross = |a: Vec3, b: Vec3| f64::from((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+                let part = [cross(b.0, c.0), cross(c.0, a.0), cross(a.0, b.0)];
+                if part.iter().all(|w| *w >= 0.0) {
+                    let u = (part[0] * a.1 + part[1] * b.1 + part[2] * c.1) / (part[0] + part[1] + part[2]);
+                    most = most.max((u - warp(f64::from(p.x))).abs());
+                }
+            }
+        }
+        most
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "half a minute of safe code around a square root, which the others take too")]
+    fn a_texture_slides_no_farther_than_it_may_in_all() {
+        let (mut pos, idx) = dome_grid(16);
+        pos.iter_mut().for_each(|p| p.z = 0.0);
+        let warp = |x: f64| x + 0.3 * crate::math::scalar::sin_f64(x);
+        let uv: Vec<Vec2> = pos.iter().map(|p| Vec2 { x: warp(f64::from(p.x)) as f32, y: p.y }).collect();
+        let mut out = vec![0u16; idx.len()];
+        let mut cut = |slide: f64| {
+            let n = simplify_within(&idx, &pos, Some(&uv), &[], 8, 1.0, &mut out, f64::MAX, f64::INFINITY, slide);
+            (n, drift(&pos, &uv, &out[..n], warp))
+        };
+        let (free, held) = (cut(f64::INFINITY), cut(0.1));
+        assert!(free.1 > 0.2, "else the bound below says nothing: {free:?}");
+        assert!(held.0 > free.0 && held.0 < idx.len(), "{held:?} {free:?}");
+        // the texture is stretched by up to 1.3 along x
+        assert!(held.1 <= 0.13 + 1e-6, "{held:?}");
+    }
+
+    #[test]
+    fn a_strip_that_is_there_twice_keeps_its_outline() {
+        let pos: Vec<Vec3> = (0..18).map(|i| Vec3 { x: (i / 2) as f32, y: (i % 2) as f32, z: 0.0 }).collect();
+        let once: Vec<u16> = (0..8u16).flat_map(|i| [2 * i, 2 * i + 2, 2 * i + 1, 2 * i + 1, 2 * i + 2, 2 * i + 3]).collect();
+        let twice = [once.clone(), once].concat();
+        let mut out = vec![0u16; twice.len()];
+        let n = simplify(&twice, &pos, 1, 1.0, &mut out, f64::MAX);
+        let area = |idx: &[u16]| idx.chunks_exact(3).fold(0.0, |sum, t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| pos[i as usize]);
+            sum + ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)).abs()
+        });
+        assert!(n == 0 || (area(&out[..n]) - area(&twice)).abs() < 1e-3, "{} of {}", area(&out[..n]), area(&twice));
     }
 
     #[test]

@@ -692,3 +692,26 @@ impl Threes for Vec<f32> {
         self.as_chunks::<3>().0.to_vec()
     }
 }
+
+/// A mesh close to another has its room with it when its levels are cut, by the arena and by the charter.
+#[test]
+fn the_room_of_a_mesh_goes_where_its_levels_are_cut() {
+    let mut on = On::new(Caps::default());
+    let (m, room) = (Made::new(1, 6, 4), [0.001, 0.002, 0.003, 0.004, 0.005, 0.006]);
+    let mut file = |room: &[f32], skin: Option<Skin<'_>>| {
+        let mesh = Mesh { room, skin, ..m.mesh() };
+        let run = RunIn { indices: &m.run(), gain: 0 };
+        on.arena.file(&mesh, content_key(&mesh), [run, RunIn::default(), RunIn::default()], true, &mut Key(0)).unwrap()
+    };
+    let (near, alone, short) = (file(&room, None), file(&[], None), file(&room[..5], None));
+    assert!(near != alone && short == alone);
+    assert_eq!([0; 2].map(|n| on.arena.next_job(n).unwrap().room), [room.to_vec(), vec![]]);
+    let read = |range: i32, len: usize| {
+        let (mut p, mut n, mut u, mut w, mut c, mut i, mut r) = ([[0.0; 3]; 6], [[0.0; 3]; 6], [[0.0; 2]; 6], [0; 6], [0; 6], [0; 12], [0.0; 6]);
+        let to = Parts {
+            positions: &mut p, normals: &mut n, uv: &mut u, tangents: &mut w, paint: &mut c, sets: &mut [], room: &mut r[..len], indices: &mut i,
+        };
+        on.arena.take_apart(range, to).then_some(r)
+    };
+    assert_eq!((read(near, 6), read(alone, 6), read(near, 5)), (Some(room), Some([f32::INFINITY; 6]), None));
+}

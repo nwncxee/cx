@@ -30,6 +30,8 @@ pub mod nwsync;
 #[cfg(not(verus_keep_ghost))]
 pub mod leafcut;
 #[cfg(not(verus_keep_ghost))]
+pub mod levels;
+#[cfg(not(verus_keep_ghost))]
 pub mod simplify;
 pub mod tables;
 pub mod types;

@@ -561,7 +561,7 @@ public static unsafe partial class ModelCache
             if (mesh != null)
             {
                 n += (long)mesh.Positions.Length * 12 + (long)mesh.Normals.Length * 12
-                   + (long)mesh.Tangents.Length * 16 + (long)mesh.Colors.Length * 4
+                   + (long)mesh.Tangents.Length * 16 + (long)mesh.Colors.Length * 4 + (long)mesh.Room.Length * 4
                    + (long)mesh.Indices.Length * 4 + (long)mesh.Faces.Length * 56;
                 for (int i = 0; i < mesh.Uv.Length; i++) n += (long)mesh.Uv[i].Length * 8;
             }

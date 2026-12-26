@@ -79,9 +79,11 @@ public static unsafe partial class MeshArena
         public Vector3* Positions, Normals;
         public Vector4* Tangents;
         public Vector2* Uv0, Uv1, Uv2, Uv3;
-        public uint* Colors, Indices, Bones;
+        public uint* Colors;
+        public float* Room;
+        public uint* Indices, Bones;
         public Vector4* Weights;
-        public int Verts, NormalCount, TangentCount, UvCount0, UvCount1, UvCount2, UvCount3, ColorCount, IndexCount, Skinned;
+        public int Verts, NormalCount, TangentCount, UvCount0, UvCount1, UvCount2, UvCount3, ColorCount, RoomCount, IndexCount, Skinned;
     }
 
     /// <summary>A mesh's index runs, full detail first; an empty one is a level that does not exist.</summary>
@@ -105,9 +107,9 @@ public static unsafe partial class MeshArena
     {
         public float* Positions, Normals, Uv;
         public uint* Tangents, Paint;
-        public float* Sets;
+        public float* Sets, Room;
         public ushort* Indices;
-        public int Verts, SetVerts, IndexCount;
+        public int Verts, SetVerts, RoomVerts, IndexCount;
     }
 
     // Each takes the arena's lock and may wait for it, so none holds the garbage collector off.
@@ -153,7 +155,7 @@ public static unsafe partial class MeshArena
     [DllImport("cxrs")] private static extern int cxrs_arena_chartable(int range, Shape* o);
     [DllImport("cxrs")] private static extern int cxrs_arena_take_apart(int range, PartsOut* to);
     [DllImport("cxrs")] private static extern void cxrs_arena_cut_with(
-        delegate* unmanaged[Cdecl]<ushort*, int, Vector3*, int, Vector2*, int, ushort*, ushort*, CutSizes*, void> cut, int workers);
+        delegate* unmanaged[Cdecl]<ushort*, int, Vector3*, int, Vector2*, int, float*, int, ushort*, ushort*, CutSizes*, void> cut, int workers);
     [DllImport("cxrs")] private static extern int cxrs_arena_cut_one(int at);
     [DllImport("cxrs")] private static extern void cxrs_arena_caps(int verts, int indices, int ranges);
     [DllImport("cxrs")] private static extern void cxrs_arena_forget_device();

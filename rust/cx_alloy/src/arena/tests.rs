@@ -39,7 +39,7 @@ fn file(a: &mut Arena<Tape>, seed: u32) -> i32 {
 
 /// A level that says whose it is: the seed the first position holds.
 unsafe extern "C" fn stamp(
-    _: *const u16, n: i32, positions: *const [f32; 3], _: i32, _: *const [f32; 2], _: i32, one: *mut u16, _: *mut u16, sizes: *mut CutSizes,
+    _: *const u16, n: i32, positions: *const [f32; 3], _: i32, _: *const [f32; 2], _: i32, _: *const f32, _: i32, one: *mut u16, _: *mut u16, sizes: *mut CutSizes,
 ) {
     // SAFETY: a mesh of `load` has four positions, and `one` has room for its `n` indices.
     unsafe {
@@ -118,7 +118,7 @@ fn one_post_for_three_jobs_wakes_three_workers() {
 
     /// Comes back once three are in here at once, or none may come any more.
     unsafe extern "C" fn cut_as_three(
-        _: *const u16, _: i32, _: *const [f32; 3], _: i32, _: *const [f32; 2], _: i32, _: *mut u16, _: *mut u16, _: *mut CutSizes,
+        _: *const u16, _: i32, _: *const [f32; 3], _: i32, _: *const [f32; 2], _: i32, _: *const f32, _: i32, _: *mut u16, _: *mut u16, _: *mut CutSizes,
     ) {
         CUTTING.fetch_add(1, AcqRel);
         soon(|| CUTTING.load(Acquire) >= 3);

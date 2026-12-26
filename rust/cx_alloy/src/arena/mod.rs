@@ -67,11 +67,12 @@ pub struct CutSizes {
     pub gain: [u8; 2],
 }
 /// Cuts the two coarser levels of a mesh into two runs as long as its own: indices and how many, positions and how many,
-/// UVs and how many (or none), the two runs, what came of it. From any thread; it neither unwinds nor calls back in here.
-pub type CutLevels = unsafe extern "C" fn(*const u16, i32, *const [f32; 3], i32, *const [f32; 2], i32, *mut u16, *mut u16, *mut CutSizes);
+/// UVs and how many (or none), how far each vertex may move and how many of these (or none), the two runs, what came of
+/// it. From any thread; it neither unwinds nor calls back in here.
+pub type CutLevels = unsafe extern "C" fn(*const u16, i32, *const [f32; 3], i32, *const [f32; 2], i32, *const f32, i32, *mut u16, *mut u16, *mut CutSizes);
 
 fn cut_levels(f: CutLevels, job: &mut LodJob) {
-    let LodJob { indices, positions, uv, levels: [one, two], gains, .. } = job;
+    let LodJob { indices, positions, uv, room, levels: [one, two], gains, .. } = job;
     let (n, mut sizes) = (indices.len(), CutSizes::default());
     one.resize(n, 0);
     two.resize(n, 0);
@@ -79,14 +80,14 @@ fn cut_levels(f: CutLevels, job: &mut LodJob) {
     unsafe {
         f(
             indices.as_ptr(), n as i32, positions.as_ptr(), positions.len() as i32, uv.as_ptr(), uv.len() as i32,
-            one.as_mut_ptr(), two.as_mut_ptr(), &mut sizes,
+            room.as_ptr(), room.len() as i32, one.as_mut_ptr(), two.as_mut_ptr(), &mut sizes,
         );
     }
     one.truncate(sizes.count[0].max(0) as usize);
     two.truncate(sizes.count[1].max(0) as usize);
     *gains = sizes.gain;
     // the mesh has served, and is let go of here rather than in the pump that places the levels
-    (job.indices, job.positions, job.uv) = Default::default();
+    (job.indices, job.positions, job.uv, job.room) = Default::default();
 }
 
 pub struct Owner<S> {

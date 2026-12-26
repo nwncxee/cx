@@ -140,8 +140,8 @@ public static unsafe partial class MeshArena
         ushort* idx = stackalloc ushort[MeshLod.MinTris * 3], runs = stackalloc ushort[MeshLod.MinTris * 3];
         Vector3 at = default;
         var left = new CutSizes { N1 = 7, N2 = 8, G1 = 9, G2 = 10 };
-        delegate* unmanaged[Cdecl]<ushort*, int, Vector3*, int, Vector2*, int, ushort*, ushort*, CutSizes*, void> cut = &CutLevels;
-        cut(idx, MeshLod.MinTris * 3, &at, 1, null, -1, runs, runs, &left);
+        delegate* unmanaged[Cdecl]<ushort*, int, Vector3*, int, Vector2*, int, float*, int, ushort*, ushort*, CutSizes*, void> cut = &CutLevels;
+        cut(idx, MeshLod.MinTris * 3, &at, 1, null, -1, null, 0, runs, runs, &left);
         check.Expect(left is { N1: 0, N2: 0, G1: 0, G2: 0 }, $"a cut that failed says {left.N1} and {left.N2} indices, gains {left.G1} and {left.G2}");
     }
 }
