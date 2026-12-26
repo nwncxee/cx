@@ -138,7 +138,7 @@ public sealed unsafe partial class AlloyRenderer
                 h = Handle(tid, main);
                 if (h == 0 && !main && Renderer.OnVulkan && tid != 0 && (!OwnedTextures.Armed || OwnedTextures.IsOwned(tid)))
                     h = VkTextures.HandleOf((uint)tid);
-                if (h == 0 && !main) { _stageDep.RegMask[i] = regMask; hh = had; return false; }
+                if (h == 0 && !main) { _stageDep.RegMask[i] = regMask; return false; }   // the first slot: nothing of the row has moved
                 if (h == 0) settled = false;
             }
             // stock's texture{N}Bound is enabled AND bound: a map with no handle (failed, loading) is unbound, not a 0 texel

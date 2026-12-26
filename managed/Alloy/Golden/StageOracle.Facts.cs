@@ -24,6 +24,7 @@ internal static partial class RecipeOracle
             {
                 s.Stages("what is said of a part", s.PartsSpokenOf);
                 s.Stages("what is said of a pair", s.PairsSpokenOf);
+                s.Stages("a pair in the dark", s.PairsInTheDark);
                 s.Stages("what is said of a pass", s.PassesSpokenOf);
                 s.Stages("what a pass leaves", s.PassesLeave);
                 s.Stages("a name of the dead", s.DeadRenamed);
@@ -35,6 +36,7 @@ internal static partial class RecipeOracle
             RunSeats(() =>
             {
                 shared.Stages("no room to wait", shared.NoRoomToWait);
+                shared.Stages("no handle", shared.NoHandle);
                 shared.Stages("a worker is lost", shared.WorkerLost);
             });
         }
@@ -327,6 +329,50 @@ internal static partial class RecipeOracle
             foreach (DbId id in poses) foreach (int p in PartsOf(id)) Stands(p, -1);
             foreach (int b in bones) AlloyRenderer.DbFreeBone(b);
             Fold("the poses are given back");
+        }
+
+        /// <summary>What a part draws in place of its picture has no handle: a worker leaves the part to the main thread, which finds
+        /// none either. Its map is sent all the same, and it has the stand-in's once there is one. Oracle: the name of the stand-in, which
+        /// is what the host makes a handle of, and <c>Step</c>.</summary>
+        private void NoHandle()
+        {
+            Picture("orc_n"); Picture("orc_m");
+            MeshDef two = Quad("orc_nowhere"); two.RenderHintId = 2; two.Textures = ["orc_nowhere", "orc_n", "", ""];
+            DbId x = Thing(Model("orc_mapped", two), new Vector3(10, 10, 0));
+            Thing(Model("orc_there", Quad("orc_m")), new Vector3(20, 10, 0));
+            Waits("a part whose picture nobody has", 6);
+            int slot = SlotOf(PartOf(x));
+            (uint white, uint map) = (AlloyRenderer.StageForCheck.HandleOf(slot, 0), AlloyRenderer.StageForCheck.HandleOf(slot, 1));
+            ObjectTex.Replace(x, "orc_n", "orc_m", slot: 1); FoldOnly();
+            _stage!.NoWhiteHandle();
+            Step("its map is another, and the stand-in has no handle"); FrameGoes();
+            uint now = AlloyRenderer.StageForCheck.HandleOf(slot, 1);
+            _check.Expect(white != 0 && AlloyRenderer.StageForCheck.HandleOf(slot, 0) == 0, $"it drew the stand-in by {white}, and draws nothing: {AlloyRenderer.StageForCheck.HandleOf(slot, 0)}");
+            _check.Expect(map != 0 && now != 0 && now != map, $"its map was {map} and is the other: {now}");
+            Fold("it has one");
+            _check.Expect(AlloyRenderer.StageForCheck.HandleOf(slot, 0) == white - 1, $"it draws the stand-in by its name, and not by {AlloyRenderer.StageForCheck.HandleOf(slot, 0)}");
+        }
+
+        /// <summary>Two parts of one class and one pair beside each other, of which light falls on one: a pair is hosted in the lit
+        /// stages alone, so the other is no mover of its own.</summary>
+        private void PairsInTheDark()
+        {
+            Picture("orc_b", TexCoverage.Blended);
+            Pair("orc_one", "one");
+            MeshDef[] both = [Quad("orc_b"), Quad("orc_b", 1f)];
+            foreach (MeshDef m in both) m.MaterialName = "orc_one";
+            ModelDef model = Model("orc_two", both);
+            DbId x = Thing(model, new Vector3(10, 10, 0));
+            Folds("two of one pair", 2);
+            ContentPrograms.SelfCheckSettle(DrawRecipe.Feat(DrawRecipe.Intern(model, 1, false)), vsStock: true, cuts: true, setsAlpha: false);
+            Folds("the pair is built", 2);
+            _stage!.Turn(Renderer.BlendDepth, false);
+            foreach (int lit in (int[])[1, 2])
+            {
+                for (int k = 1; k <= 2; k++) _stage.LitAt(SlotOf(PartOf(x, k)), k == lit);
+                _stage.Anew();
+                for (int k = 1; k <= 2; k++) Says($"part {k} with light on {lit}", PartOf(x, k), k == lit ? Fact.Joins | Fact.Cuts : Fact.Cuts);
+            }
         }
 
         /// <summary>A part whose object is gone draws nothing, but the name its record was given is sent like any other's.</summary>

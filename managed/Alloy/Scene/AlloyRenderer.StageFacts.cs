@@ -42,6 +42,27 @@ public sealed unsafe partial class AlloyRenderer
             _oCls[slot] = (byte)cls;
         }
 
+        /// <summary>No light falls on the seat, whose recipe has it lit; or it does again.</summary>
+        internal void LitAt(int slot, bool lit)
+        {
+            Keep(_oLit[slot], v => _oLit[slot] = v);
+            _oLit[slot] = lit;
+        }
+
+        /// <summary>A pass in which the white stand-in has a name and is nobody's, so that there is no handle for it.</summary>
+        internal void NoWhiteHandle()
+        {
+            DropHandle(StandIn);
+            bool armed = OwnedTextures.ArmForCheck(true);
+            var owned = new uint[RustHost.P19TexOwnedSetLen()];
+            RustHost.P19TexOwnedSetCopyAll(owned);
+            RustHost.P19TexOwnedSetClear();
+            Pass();
+            foreach (uint name in owned) RustHost.P19TexOwnedSetAdd(name);
+            OwnedTextures.ArmForCheck(armed);
+            DropHandle(StandIn);   // the main thread notes that there was none
+        }
+
         /// <summary>The seat's mesh swung this frame, as the solver says it before a pass; then the pass, again.</summary>
         internal void Swings(int slot)
         {
