@@ -173,20 +173,6 @@ internal struct RustSaPltClampResult
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal unsafe struct RustSaPltRecordPack
-{
-    public fixed uint Words[6];
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSaPltWordIndexCheck
-{
-    public nuint FlatIdx;
-    public byte Valid;
-    private byte _p0, _p1, _p2, _p3, _p4, _p5, _p6;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustSaAtlasSizeResult
 {
     public int Width;
@@ -443,14 +429,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_plt_clamp_row(int row, RustSaPltClampResult* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_plt_pack_record_words(
-        ushort* rows10, byte clamp, byte rowsOnly, RustSaPltRecordPack* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_seam_assets_plt_word_index(
-        int slot, int word, nuint maxRecords, nuint wordsLen, RustSaPltWordIndexCheck* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_seam_assets_plt_compose_slot(
@@ -822,28 +800,6 @@ public static unsafe partial class RustHost
     {
         RustSaPltClampResult local = default;
         bool ok = cxrs_p18_seam_assets_plt_clamp_row(row, &local) != 0;
-        res = local;
-        return ok;
-    }
-
-    internal static bool P18SaPltPackRecordWords(ushort* rows10, bool clamp, bool rowsOnly, out RustSaPltRecordPack res)
-    {
-        RustSaPltRecordPack local = default;
-        bool ok = cxrs_p18_seam_assets_plt_pack_record_words(
-            rows10, clamp ? (byte)1 : (byte)0, rowsOnly ? (byte)1 : (byte)0, &local) != 0;
-        res = local;
-        return ok;
-    }
-
-    internal static bool P18SaPltWordIndex(int slot, int word, int maxRecords, int wordsLen, out RustSaPltWordIndexCheck res)
-    {
-        RustSaPltWordIndexCheck local = default;
-        if (maxRecords < 0 || wordsLen < 0)
-        {
-            res = default;
-            return false;
-        }
-        bool ok = cxrs_p18_seam_assets_plt_word_index(slot, word, (nuint)maxRecords, (nuint)wordsLen, &local) != 0;
         res = local;
         return ok;
     }

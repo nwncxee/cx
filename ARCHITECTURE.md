@@ -59,6 +59,34 @@ are done with the next frame, which first folds what was marked since over rows 
 
 A line names its slot and its part, since the table may be ahead of it: do a slot's columns between its `Seat` line and its next `Vacate`.
 
+**The stage of a pass.** The route gives the parts of a pass in ranks, and each worker takes a share of them (`StageShare`, the game thread
+alone under 512 parts). A share is two Rust calls. `cxrs_stage_share` gives a part at rest the batch row it had and names the others; C#
+resolves those (`StageDbPart`: textures, colours, the pair it draws with), and `cxrs_stage_write` writes their records, bounds, caster
+verdicts and rows (`cx_core::alloy::db::stage`). A part that is at rest is staged in full once in 64 frames all the same, and a record that
+changes then is a write nobody marked: it is logged. Who may write when:
+
+| What | Written by | Read by |
+|---|---|---|
+| a slot's record, bounds, caster words, settled row, texture words | the one worker whose share has the slot, in a pass | the same; anyone between two passes |
+| what a share leaves for the whole pass: records to send, casters, bounds, counts | that worker, on its own piece of each list | the game thread, once every worker is done, in the order of the shares |
+| a slot's palette rows, its class and its wash; anything that logs, allocates or makes a GL name | the game thread. A worker that meets one leaves the part to it, its handles as they were | anyone in a pass |
+| the pose palettes (`cx_core::alloy::db::poses`) | the game thread: solved into a table of their own, and one call a pass puts what moved into the pair | anyone in a pass |
+
+The game thread does not leave a pass while a worker is in it. A worker the system held (the PC slept, its core went
+to somebody else) goes on at whatever it was about to write, and no check in front of a write tells that word from a good one. So a late
+worker is waited for, a share nobody began is the game thread's, and between two passes every column is the game thread's alone: that is why
+the pose tables may move and models may be freed there. A wait of half a second is logged.
+
+A worker that hangs must not hang the game: after five seconds, in which the time the PC slept does not count, the frame goes on without
+it as after a share that throws. Until it is out (`StagePool.Quiet`) the game thread stages alone, no model is freed and no pose slot is
+given away, for it may read either whenever it goes on. What it writes then may show for a frame: the first pass after it is out is staged
+from nothing (`StagePool.LateOut`).
+
+A share that throws breaks the pass (`StageBroke`). Nobody knows then which of its parts were written and which were only resolved, so none
+of the lists count: the records' epoch moves, the game thread stages the pass alone and from nothing, which marks every record, bound and
+caster, and whoever keeps something made of them (shadows, boxes, who waits for a texture) is told that it moved. The workers then rest for ten seconds, and come back three times a session at most.
+
+
 ## Adding a service
 
 

@@ -166,6 +166,8 @@ public static unsafe partial class MeshArena
     [DllImport("cxrs")] private static extern void cxrs_arena_clear_cuts();
 
     private static readonly Head* _head = View();
+    /// <summary>What the arena lends a reader, for one of Rust's.</summary>
+    internal static IntPtr Lent => (IntPtr)_head;
 
     /// <summary>A range's id is its seat, then the seat's generation from bit 20 on.</summary>
     private const uint SeatMask = (1u << 20) - 1;

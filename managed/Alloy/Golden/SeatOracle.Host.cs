@@ -65,7 +65,7 @@ internal static partial class RecipeOracle
             Seats("the engine's script", EngineScript);
         }
 
-        private void Seats(string name, Action play, int? verts = null)
+        private void Seats(string name, Action play, int? verts = null, Func<AlloyRenderer.StageForCheck>? staged = null)
         {
             if (_stopped) return;
             _scene = name;
@@ -77,20 +77,24 @@ internal static partial class RecipeOracle
             {
                 using (_on = new Host(Say, verts))
                 using (_table = new AlloyRenderer.SeatsForCheck())
+                using (_stage = staged?.Invoke())
                 {
                     _check.Expect(_table.Unclaimed.Count == 0, $"every column of a seat is recorded; nothing claims {string.Join(", ", _table.Unclaimed)}");
                     _world = MakeScene(true);
                     _panel = MakeScene(false);
                     play();
+                    _stage?.Sound("at the end of the scene");
                     foreach (DbId id in Everything()) Gone(id);
                     Fold("everything gone");
                     _check.Expect(AlloyRenderer.LiveForCheck(0) == 0, $"{name}: no seat is left taken");
+                    _stage?.Sound("with everything gone");
+                    _stage?.Over();
                 }
             }
             catch (Exception e) { _stopped = true; _check.Expect(false, $"the scene `{name}` stopped after `{_rows.LastOrDefault()?.Split('\t')[1]}`: {e}"); }
             finally
             {
-                _table = null;
+                (_table, _stage) = (null, null);
                 SceneDb.Scenes.PutBackForCheck(scenes);
                 (Renderer.Light.V, Shadows.FlipCollect.V) = (lit, casts);
             }
@@ -146,6 +150,7 @@ internal static partial class RecipeOracle
             _on.Tex.Work(); TexRegistry.Drain(); TexRegistry.Tick();
             MtrFeed.Pump();
             FoldOnly();
+            _stage?.Pass();
             Step(name);
             FrameGoes();
         }
@@ -163,6 +168,7 @@ internal static partial class RecipeOracle
 
         private void FoldOnly()
         {
+            if (_asTheGame) _stage?.Begin();
             int recycled = DbFeed.Recycled, bad = DbFeed.BadRange, leaked = DbFeed.LeakedJoins, bare = DbFeed.NoRecipe, over = DbFeed.RetryOverflow;
             int wrote = DbFeed.FoldForCheck();
             SceneDb.Objects.TakeDirty();

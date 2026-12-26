@@ -127,7 +127,9 @@ public static partial class SceneDb
         if (dead.Length != 0) all += " | dead ids held:" + dead;
         if (recipes.Length != 0) all += " | recipes, dead or let go of by nobody:" + recipes;
         string seats = SeatTable.Audited();
-        return seats.Length == 0 ? all : all + " | seats:" + seats;
+        if (seats.Length != 0) all += " | seats:" + seats;
+        string staged = StageTable.Audited();
+        return staged.Length == 0 ? all : all + " | staged:" + staged;
     }
 
     /// <summary><see cref="TableStats"/> without the audit's part.</summary>
@@ -359,7 +361,8 @@ public static partial class SceneDb
     /// (99999 when the object has no <c>.lod</c> resource), with the models the other two levels use.</summary>
     public static readonly Col<int> ObjSeamLod = Bind<int>(nameof(ObjSeamLod), MaxObjects);
     public static readonly Col<float> ObjSeamLodDist1 = Bind<float>(nameof(ObjSeamLodDist1), MaxObjects), ObjSeamLodDist2 = Bind<float>(nameof(ObjSeamLodDist2), MaxObjects);
-    public static readonly ModelDef?[] ObjSeamLodModel1 = new ModelDef?[MaxObjects], ObjSeamLodModel2 = new ModelDef?[MaxObjects];
+    /// <remarks>The first is pinned: the stage asks in Rust which rows have one.</remarks>
+    public static readonly ModelDef?[] ObjSeamLodModel1 = GC.AllocateArray<ModelDef?>(MaxObjects, pinned: true), ObjSeamLodModel2 = new ModelDef?[MaxObjects];
     /// <summary>Last frame's position, for <c>Gob::GetPreviousPosition</c> and the motion vectors;
     /// <see cref="NoPrevPos"/> until the animate step has stamped one.</summary>
     public static readonly Col<Vector3> ObjSeamPrevPos = Bind<Vector3>(nameof(ObjSeamPrevPos), MaxObjects);

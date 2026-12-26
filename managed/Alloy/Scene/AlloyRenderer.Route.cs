@@ -51,7 +51,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The part's world box at enrolment (min and max corners), for the dissolve verdict AND for
     /// <see cref="AreaGrid"/>'s filing -- the same box, populated by <c>ComputePartBBox</c> @0x561370 for tile
     /// geometry and six zeros for everything hanging off a gob.</summary>
-    internal static readonly Box[] _oBox = new Box[MaxOwned];
+    internal static readonly Box[] _oBox = StageTable.Pinned<Box>(MaxOwned);
     /// <summary>Off-device: the box verdict against the decompiled rule. A plane z = 5 facing up (0,0,1,-5):
     /// a box below it dissolves (its lowest corner is under the plane), a box above it does not, the height
     /// cut refuses a box whose top is under it, and keyhole-off refuses everything. A verdict that picks the

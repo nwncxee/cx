@@ -161,7 +161,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <see cref="_dSph"/>: <c>Min.xyz..Max.xyz</c> is the tight world box, <c>Min.W</c> is the encoded HLOD
     /// chunk-switch tag (<see cref="CullPass.EncodeHlod"/>), and <c>Max.W</c> carries cull tag bits
     /// (<see cref="CullPass.BoxFlagSmallProp"/>, <see cref="CullPass.BoxFlagCharacter"/>, <see cref="CullPass.BoxFlagPlayer"/>).</summary>
-    private static readonly CullBox[] _dBox = new CullBox[MaxRecords];
+    private static readonly CullBox[] _dBox = StageTable.Pinned<CullBox>(MaxRecords);
 
     /// <summary>Stamp slot <paramref name="slot"/>'s HLOD chunk-switch tag (<see cref="CullPass.EncodeHlod"/>)
     /// into <see cref="_dBox"/> and mark bounds dirty for <see cref="CullPassVk"/>.</summary>
@@ -502,7 +502,7 @@ public sealed unsafe partial class AlloyRenderer
                 // A recipe swap (e.g. rigged dangly -> stock dynamic) can drop RecipeFlag.Skinned before PoseSkinned
                 // runs, stranding _oBone on a Fmt.Static draw; clear it and rebuild order/casters.
                 int b = _oBone[i];
-                if ((uint)b < (uint)_boneTop && _boneOwner[b] == i) FreeBoneSlot(b);
+                if (PoseTable.OwnerOf(b) == i) FreeBoneSlot(b);
                 _oBone[i] = -1;
                 DbWriteColumns(i, line.Row, _oDbRecipe[i]);
                 CasterGen++;
@@ -555,7 +555,7 @@ public sealed unsafe partial class AlloyRenderer
         _oTri[i] = IntPtr.Zero;
         // PoseSkinned only walks the skinned list, which drops this slot at the next rebuild
         int b = _oBone[i];
-        if ((uint)b < (uint)_boneTop && _boneOwner[b] == i) FreeBoneSlot(b);
+        if (PoseTable.OwnerOf(b) == i) FreeBoneSlot(b);
         _oBone[i] = -1;
         SetCastOk(i, false);   // #328: a vacated slot casts nothing, and the shadow side re-collects on it
         LightmapBake.Vacate(i);   // #674: its bake record reads unbaked
@@ -1130,7 +1130,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Write slot <paramref name="i"/>'s per-draw record from the database columns -- the DB-mode
-    /// counterpart of <c>StagePart</c>'s record half, with every term a column read instead of a pointer
+    /// counterpart of <see cref="StageDbPart"/>'s record half, with every term a column read instead of a pointer
     /// chase. Returns false when the part has no resident geometry yet (counted, re-asked next frame).</summary>
     internal static bool DbStage(int i)
     {
@@ -1420,7 +1420,7 @@ public sealed unsafe partial class AlloyRenderer
         public readonly int[] Cast = new int[Cap];
         public int CastN;
         public bool CastFull = true;
-        public readonly uint[] CastKey = new uint[MaxOwned];
+        public readonly uint[] CastKey = StageTable.Pinned<uint>(MaxOwned);
     }
 
     private static readonly SphereDirtyState _sphDirty = new();

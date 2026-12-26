@@ -1970,38 +1970,61 @@ public sealed unsafe partial class AlloyRenderer
 
     private static int _stageRouted => _stageDispatch.Routed;
 
-    private static void StageSelectedRange(int routed, int* slotTid, bool lightingOn)
+    private static void StageSelectedRange(int routed, bool lightingOn)
     {
-        int chunks = Math.Min(_stageThreads, StagePool.MaxChunks - 1) + 1;
+        int chunks = StagePool.Chunks(_stageThreads, _log);
         _stageDispatch.Routed = routed; _stageDispatch.Lighting = lightingOn;
         _stageDispatch.AnyDeferred = false;
         _stageTexSerial = TexRegistry.InvalidateSerial;
-        _settledAt.Part = SceneDb.Parts.MarkClock; _settledAt.Obj = SceneDb.Objects.MarkClock;
         if (_stageTexSerial != _texSerialWas) { _texSerialMoves++; _texSerialWas = _stageTexSerial; }
+        NoteStagePass(routed, lightingOn);
+        if (StagePool.LateOut()) StageBroke(routed, lightingOn);
         long tStage = FrameZones.Now;
-        bool parallel = chunks > 1 && routed >= MinStageParallel;
+        bool parallel = chunks > 1 && routed >= _stageDispatch.MinParallel;
         if (routed > 0)
         {
-            if (parallel && StagePool.Run(chunks, _log))
+            if (parallel && (_stageDispatch.Turns?.Invoke(chunks) ?? StagePool.Run(chunks, _log)))
             {
                 DrainStageDeps();
+                TakeWritten(chunks);
                 if (_stageDispatch.AnyDeferred)
                 {
-                    for (int k = 0; k < routed; k++)
-                        if (_pkVerdict[k] == Deferred)
-                        { FrameZones.Count(FrameZones.Ev.Deferred); _pkVerdict[k] = StagePart(k, slotTid, lightingOn, ref _stageCounters[0], main: true); }
+                    for (int w = 0; w < chunks; w++) StageShare(w, chunks, main: true, again: true);
+                    TakeWritten(chunks);
                 }
             }
             else
             {
-                DrainStageDeps();
-                if (parallel) { Renderer.Threads.SetTransient(0); _log?.Info("AlloyRenderer: /alloy threads stood down by a StagePool fault; the frame re-staged serially (set /alloy threads again to re-arm)"); }
-                for (int k = 0; k < routed; k++) _pkVerdict[k] = StagePart(k, slotTid, lightingOn, ref _stageCounters[0], main: true);
+                if (parallel) StageBroke(routed, lightingOn);
+                StageShare(0, 1, main: true, again: false);
+                TakeWritten(1);
             }
+            StageTable.Audit(StageTable.Place(_stageDispatch.Pass));
         }
         int countersToFold = parallel ? _stageCounters.Length : 1;
         for (int w = 0; w < countersToFold; w++) FoldCounters(ref _stageCounters[w]);
         if (parallel) FrameZones.Add(FrameZones.Zone.Chase, tStage);
+    }
+
+    /// <summary>A share threw, or a worker hangs in one; or that worker is out, and had written until then. What became of its parts nobody
+    /// said: some may be resolved and not written, some written and on no list. So the pass is staged again as from nothing, which marks every record, bound and caster it
+    /// has, and whoever keeps something made of them is told that it moved.</summary>
+    private static void StageBroke(int routed, bool lightingOn)
+    {
+        InvalidateRecords(RecordWhole.Marks);
+        _recDirtyAll = true;       // a part this pass does not draw may have another texture's handle
+        Array.Clear(_recTexStamp, 0, _ownCount);   // ...and so may any a worker went on with, stamped as sound
+        CasterGen++; BoxGen++;     // with the epoch the casters are collected, not only those who began to cast admitted
+        StaticSetChanged();
+        // who was to wait for a texture waits again
+        _stageDep.Count = 0;
+        Array.Clear(_stageDep.RegMask);
+        NoteStagePass(routed, lightingOn);
+    }
+
+    private static void TakeWritten(int shares)
+    {
+        for (int w = 0; w < shares; w++) TakeWritten(w, ref _stageCounters[0]);
     }
 
     private static void EmitBatchRow(ref BatchRow row, int* slotTid, bool unlitByHandle, bool chartArmed,
@@ -2490,7 +2513,7 @@ public sealed unsafe partial class AlloyRenderer
             _mvN = 0; _mvSkinned = false; _mvDangly = false;
             if (_ownCount > _recOwnCap) { _recOwnCap = NextRecordOwnCap(_ownCount, _recOwnCap); _recDirtyAll = true; RecordUploads.Claim(RecordWhole.Owners); }
             BeginCasterTouched();
-            StageSelectedRange(dynRouted, slotTid, lightingOn);
+            StageSelectedRange(dynRouted, lightingOn);
 
             // Pack all static bucket draw ranges [0..staticDrawTotal) contiguously before dynamic draws
             // [staticDrawTotal..totalDraws) while preserving group order, whenever the last emitted group
@@ -2667,7 +2690,7 @@ public sealed unsafe partial class AlloyRenderer
         // Chunked growth avoids reallocating and re-uploading the whole SSBO on every single streaming arrival.
         if (_ownCount > _recOwnCap) { _recOwnCap = NextRecordOwnCap(_ownCount, _recOwnCap); _recDirtyAll = true; RecordUploads.Claim(RecordWhole.Owners); }
         BeginCasterTouched();
-        StageSelectedRange(routed, slotTid, lightingOn);
+        StageSelectedRange(routed, lightingOn);
         // BW2: on a cadence (and every frame under /alloy poll 1), rebuild every staged row the way the cut
         // used to gather it and count the disagreements. The rows decide what is drawn, so this is the check
         // that the move was a move.
@@ -3083,90 +3106,11 @@ public sealed unsafe partial class AlloyRenderer
         return FinishBatches(ref fullCur, dumping, tRestage);
     }
 
-    /// <summary>Everything the serial batch-cut walk needs about ONE staged draw, in rank order:
-    /// <see cref="StagePart"/> already visits the slot (and in parallel), so it writes the row and the cut
-    /// streams it rather than gathering ~20 columns at a scattered index. Written at the END of StagePart,
-    /// after the record block; <see cref="AuditBatchRows"/> rebuilds every field the old way on a cadence.</summary>
-    private struct BatchRow
-    {
-        public int Slot, Entry, IdxCount, BaseVertex, Vao, Item, Tid, Slots, Feat, Blend, Lvl;
-        public int Range, IdxCount1, IdxCount2;
-        public byte Gain1, Gain2;
-        public nint IdxOff, IdxOff1, IdxOff2;
-        public uint Mode;
-        public IntPtr GobKey;
-        public byte Cls, Src, Dst, Wash;
-        public bool Lit, Dis, NoCull, HasGob, Moved, Posed, Dangly, Decal;
-        public bool Precomputed, BaseRunOnly, Bakeable, MoverJoin, MoverCuts;
-    }
     /// <summary>One row per ROUTED rank, so the ownership table's size is the bound (a pass with no visible set
     /// walks the whole order). ~80 bytes x <see cref="MaxOwned"/> = 13 MB, which is a quarter of what the record
     /// block beside it already holds (<c>_dData</c> is 72 floats per slot, 47 MB) and is the same trade every
     /// other per-slot column here makes: the walk must not allocate, so its worst case is resident.</summary>
-    private static readonly BatchRow[] _bRow = new BatchRow[MaxOwned];
-
-    /// <summary>BW2: fill rank <paramref name="k"/>'s row. Per-slot reads only, so it runs on whichever worker
-    /// staged the part; the terms it derives are the cut's own expressions, moved not changed.</summary>
-    private static void WriteBatchRow(int k, int i, int cls, bool lit, bool dis, int tid, int slots,
-                                      int idxCount, int feat)
-    {
-        ref BatchRow row = ref _bRow[k];
-        row.Slot = i; row.Entry = _oEntry[i]; row.Cls = (byte)cls;
-        row.Lit = lit; row.Dis = dis; row.Tid = tid; row.Slots = slots;
-        row.IdxCount = idxCount; row.IdxOff = _cOff[i]; row.BaseVertex = _cBase[i];
-        // CX-120 (R1-18): a DB slot's VAO key is its ARENA SECTION, so the two vertex formats cut apart and
-        // every range of one format batches together -- where _oVao = 0 for all of them would have collapsed
-        // the key and _oItem = -1 would have collided every (vao, item) table on one entry.
-        bool db = _oDbPart[i] >= 0;
-        row.Vao = db ? DbVaoKey(i) : _oVao[i];
-        row.Item = db ? _oDbPart[i] : _oItem[i];
-        row.Feat = feat;
-        row.Mode = db ? EngineTokens.TRIANGLES : _primTable[_oPrim[i]];
-        row.NoCull = _oNoCull[i];
-        row.Src = (byte)_oSrc[i]; row.Dst = (byte)_oDst[i]; row.Wash = (byte)_oWash[i];
-        // one multidraw cannot vary its class, blend pair or a wash's pull (one push value per batch) inside it
-        row.Blend = (_oWash[i] << 16) | (AlloyClasses.Blends(cls) ? (_oSrc[i] << 8) | _oDst[i] : 0);
-        // The OIT object id is one uniform per batch, so it is a key term and a tag on the batch.
-        row.GobKey = OitPass.Dedupes && cls == (int)AlloyClass.Blended && OitGrouped(DbObjAlpha(i), _oDecal[i] != 0, _oWash[i])
-                   ? RunKey(i) : IntPtr.Zero;
-        row.Decal = cls == (int)AlloyClass.Blended && _oDecal[i] != 0;
-        // "has an instance behind it", which in DB mode is "is not tileset geometry".
-        row.HasGob = db ? (SceneDb.ObjFlags[SceneDb.PartObj[_oDbPart[i]].Index] & ObjFlag.Tile) == 0
-                        : _oGob[i] != IntPtr.Zero;
-        // Automatic mesh LOD: the screen radius of the sphere the cull already needs. The RANGE lookup stays on
-        // the main thread (a dictionary and a shared counter); only the level is arithmetic.
-        bool baseRunOnly = db && DbBaseRunOnly(i);
-        row.BaseRunOnly = baseRunOnly;
-        row.Bakeable = db && DbBakeable(i);
-        int range = db && _oDbRecipe[i] >= 0 ? Db.DrawRecipe.Range(_oDbRecipe[i]) : -1;
-        row.Range = range;
-        if (range >= 0 && !baseRunOnly)
-            LodRuns(range, LeafOk(cls, lit, feat), out row.IdxOff1, out row.IdxCount1, out row.Gain1, out row.IdxOff2, out row.IdxCount2, out row.Gain2);
-        else
-        { row.IdxOff1 = 0; row.IdxCount1 = 0; row.IdxOff2 = 0; row.IdxCount2 = 0; row.Gain1 = 0; row.Gain2 = 0; }
-        row.Lvl = baseRunOnly ? 0 : RowLevel(i);
-        bool posed = _oBone[i] >= 0, dangly = !posed && DanglyPrevNow(i);
-        row.Posed = posed; row.Dangly = dangly;
-        bool moved = SlotMoverNow(i, posed, dangly);
-        row.Moved = moved;
-        if (moved)
-        {
-            bool forwardHost = Issue.ForwardOnlyHost(lit, feat);
-            bool blendedHost = Issue.BlendedAlphaHost(lit, feat);
-            bool joins = MoverJoins(cls, ShaderFeatures.OutOfPrepass(feat) || (blendedHost && ContentPrograms.OwnDepth(feat)),
-                                    ContentPrograms.MayMove(feat),
-                                    Issue.HostedBody(lit, feat) || forwardHost || blendedHost,
-                                    _blendDepth && _prepassFeat && !ContentPrograms.OwnDepth(feat));
-            row.MoverJoin = joins;
-            row.MoverCuts = joins && ContentPrograms.Cuts(feat);
-        }
-        else
-        {
-            row.MoverJoin = false;
-            row.MoverCuts = false;
-        }
-        row.Precomputed = true;
-    }
+    private static readonly BatchRow[] _bRow = StageTable.Pinned<BatchRow>(MaxOwned);
 
     /// <summary>The mesh LOD level a row draws at this frame, off the cull's own sphere and the pass's eye; 0 for a
     /// model that ships its own <c>.lod</c> and for ground a decal sheet lies on (<see cref="DbBaseRunOnly"/>).</summary>
@@ -3324,20 +3268,80 @@ public sealed unsafe partial class AlloyRenderer
     /// thread's own share; every chunk runs as a worker (<c>main: false</c>) so the path is one path.</summary>
     internal static void StageRange(int w, int chunks)
     {
-        int routed = _stageDispatch.Routed;
-        RustChunkRangeOut chunk = RustHost.P19BatchesStageChunkBounds(routed, w, chunks);
-        int from = chunk.From, to = chunk.To;
-        int* slotTid = stackalloc int[MapSlots];
-        bool lightingOn = _stageDispatch.Lighting;
-        bool anyDef = false;
-        for (int k = from; k < to; k++)
-        {
-            byte v = StagePart(k, slotTid, lightingOn, ref _stageCounters[w], main: false);
-            _pkVerdict[k] = v;
-            if (v == Deferred) anyDef = true;
-        }
-        if (anyDef) _stageDispatch.AnyDeferred = true;
+        if (StageShare(w, chunks, main: false, again: false)) _stageDispatch.AnyDeferred = true;
     }
+
+    /// <summary>Settles what it can of share <paramref name="w"/> and stages the rest of it in full; <paramref name="again"/>, only
+    /// what a worker deferred of a share that was staged. Whether a part was deferred.</summary>
+    private static bool StageShare(int w, int chunks, bool main, bool again)
+    {
+        ref StageCounters c = ref _stageCounters[main ? 0 : w];
+        ref StageTable.Shared share = ref _stageDispatch.Shares[w];
+        if (!again)
+        {
+            share = StageTable.Share(StageTable.Place(_stageDispatch.Pass), w, chunks);
+            c.RecStable += share.Settled; c.RecSettled += share.Settled;
+        }
+        bool lightingOn = _stageDispatch.Lighting, deferred = false;
+        ReadOnlySpan<int> left = _left.AsSpan(share.From, share.Left);
+        Span<StageTable.Todo> todo = _todo.AsSpan(share.From, share.Left);
+        LookFacts look = default;
+        int n = 0;
+        foreach (int one in left)
+        {
+            int k = one >> 1;
+            if (again)
+            {
+                if (_pkVerdict[k] != Deferred) continue;
+                FrameZones.Count(FrameZones.Ev.Deferred);
+            }
+            byte v = StageDbPart(k, _pass[k], lightingOn, wasSettled: (one & 1) != 0, ref c, main, ref look, out StageTable.Todo t);
+            // Rust says that it staged a part, where it did
+            _pkVerdict[k] = v == Staged ? Skipped : v;
+            if (v == Staged || (t.Facts & StageTable.Fact.Renamed) != 0) todo[n++] = t;
+            deferred |= v == Deferred;
+        }
+        if (n > 0)
+        {
+            _stageDispatch.Wrote[w] = StageTable.Write(StageTable.Place(_stageDispatch.Pass), share.From, n);
+            _stageDispatch.Written[w] = n;
+        }
+        return deferred;
+    }
+
+    /// <summary>Says what this pass has to the stage. Nothing of it changes before the last worker is done.</summary>
+    private static void NoteStagePass(int routed, bool lightingOn)
+    {
+        FluidWaterState water = FluidWater.State;
+        if (_stageDispatch.Columns[0].Cls == null) _stageDispatch.Columns[0] = StageColumns();
+        Array.Clear(_stageDispatch.Written);   // a run that broke may have left some
+        _stageDispatch.Pass[0] = new StageTable.Pass
+        {
+            Slot = StageTable.Place(_pass), Cls = StageTable.Place(_passCls), Dis = StageTable.Place(_passDis),
+            Verdict = StageTable.Place(_pkVerdict), Dissolving = StageTable.Place(_pkDis), Row = StageTable.Place(_bRow), Left = StageTable.Place(_left),
+            Bone = StageTable.Place(_oBone), Lit = StageTable.Place(_oLit), TexStamp = StageTable.Place(_recTexStamp),
+            Record = StageTable.Place(_dData), Params = StageTable.Place(_oParam), Sphere = StageTable.Place(_dSph),
+            Entered = StaleAuditOn && _saEnter.Length >= MaxOwned ? StageTable.Place(_saEnter) : null,
+            Composed = StageTable.Place(DbAnim.ComposeCount), Wet = StageTable.Place(water.WetUpperByObj), Bobs = StageTable.Place(water.BuoyKindByObj),
+            BobUp = StageTable.Place(water.BuoyZByObj), BobBy = StageTable.Place(water.BuoyMatByObj),
+            Authored = (nint*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(SceneDb.ObjSeamLodModel1)),
+            Columns = StageTable.Place(_stageDispatch.Columns), Todo = StageTable.Place(_todo),
+            Dirty = StageTable.Place(_dirtyOf), Touched = StageTable.Place(_touchedOf), Bounds = StageTable.Place(_boundsOf),
+            PoseNow = PoseTable.NowAt, PoseBefore = PoseTable.BeforeAt, Poses = Math.Min(_boneSlots, PoseTable.Slots), DanglyFrame = _dpSeq,
+            PartClock = SceneDb.Parts.MarkClock, ObjClock = SceneDb.Objects.MarkClock,
+            UnseenOpacity = Unseen.Dress.Opacity, UnseenGlow = Unseen.Dress.Glow, OutlineOnly = Renderer.Highlight.V == Renderer.HighlightOutlineOnly,
+            Leaves = Lod.Leaves.V, Track = StaleAuditOn,
+            Routed = routed, Slots = MaxOwned, Objects = SceneDb.MaxObjects, Epoch = _recEpoch, Frame = _frameSeq,
+            TexSerial = _stageTexSerial, LodEpoch = MeshArena.LodEpoch,
+            AnyWet = FluidWater.HasAnyWet, AnyBob = FluidWater.HasAnyBob, Lighting = lightingOn,
+            Lod = new()
+            {
+                Eye = _eyePos, Scale = _lodScale, Px1 = Lod.Px1.V, Px2 = Lod.Px2.V, CharPx1 = Lod.CharPx1.V, CharPx2 = Lod.CharPx2.V,
+                Bias = Lod.Bias.V, Player = _playerLod.PlayerRoot, On = MeshLod.On, Chars = Lod.Chars.V, PlayerFull = Lod.PlayerFull.V,
+            },
+        };
+    }
+
     private const int MinStageParallel = 512;
     private sealed class StageDispatchState
     {
@@ -3345,6 +3349,18 @@ public sealed unsafe partial class AlloyRenderer
         public int Routed;
         public bool Lighting;
         public bool AnyDeferred;
+        /// <summary>What the pass has, in a row of its own, and what each share of it left.</summary>
+        public readonly StageTable.Pass[] Pass = StageTable.Pinned<StageTable.Pass>(1);
+        public readonly StageTable.Shared[] Shares = new StageTable.Shared[StagePool.MaxChunks];
+        /// <summary>What each share wrote and of how many parts, until the game thread took it (<see cref="TakeWritten(int, ref StageCounters)"/>).</summary>
+        public readonly StageTable.Wrote[] Wrote = new StageTable.Wrote[StagePool.MaxChunks];
+        public readonly int[] Written = new int[StagePool.MaxChunks];
+        /// <summary>Where the slots' columns are, from the first pass on.</summary>
+        public readonly StageTable.Columns[] Columns = StageTable.Pinned<StageTable.Columns>(1);
+        /// <summary>The routed parts from which the pool takes a share, which a check lowers.</summary>
+        public int MinParallel = MinStageParallel;
+        /// <summary>A check's stand-in for the pool: runs the chunks in the order it likes.</summary>
+        public Func<int, bool>? Turns;
         public BatchCacheSlot? LastSrcSlot;
         public int LastSrcBuildId;
         public int LastSrcCount;
@@ -3354,13 +3370,30 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly StageDispatchState _stageDispatch = new();
     /// <summary><c>/alloy threads N</c>: worker threads beside the main thread for the stage. 0 = serial.</summary>
     private static int _stageThreads => Renderer.Threads.V;
-    private static readonly byte[] _pkVerdict = new byte[MaxOwned], _pkDis = new byte[MaxOwned];
-    /// <summary>The per-part half of <see cref="BuildBatches"/>: chase the state a routed part depends on and
-    /// write its record, sphere and cast admission -- everything that touches ONLY this slot's arrays, so it
-    /// is order-free where the batch walk is not. The worker rule (ADR 0022): off the main thread, a path that
-    /// mints a GL object, logs, allocates or touches a shared collection returns <see cref="Deferred"/>.</summary>
-    private static byte StagePart(int k, int* slotTid, bool lightingOn, ref StageCounters c, bool main)
-        => StageDbPart(k, _pass[k], lightingOn, ref c, main);
+    private static readonly byte[] _pkVerdict = StageTable.Pinned<byte>(MaxOwned), _pkDis = StageTable.Pinned<byte>(MaxOwned);
+    /// <summary>Of each share, from its first rank on, what the full stage has to do (<see cref="StageTable.Pass.Left"/>).</summary>
+    private static readonly int[] _left = StageTable.Pinned<int>(MaxOwned);
+    private static readonly StageTable.Todo[] _todo = StageTable.Pinned<StageTable.Todo>(MaxOwned);
+    /// <summary>Of each share, from twice its first rank on, what it leaves for the lists of the whole pass
+    /// (<see cref="StageTable.Pass.Dirty"/>).</summary>
+    private static readonly int[] _dirtyOf = StageTable.Pinned<int>(2 * MaxOwned), _touchedOf = StageTable.Pinned<int>(2 * MaxOwned),
+                                  _boundsOf = StageTable.Pinned<int>(2 * MaxOwned);
+
+    private static StageTable.Columns StageColumns() => new()
+    {
+        Cls = StageTable.Place(_oCls), Src = StageTable.Place(_oSrc), Dst = StageTable.Place(_oDst), Wash = StageTable.Place(_oWash),
+        Decal = StageTable.Place(_oDecal), NoCull = StageTable.Place(_oNoCull), Moves = StageTable.Place(_oMx), Entry = StageTable.Place(_oEntry),
+        Feat = (Vector4*)StageTable.Place(_oFeat), Cos = StageTable.Place(_oCos), Sin = StageTable.Place(_oSin),
+        Tid = StageTable.Place(_recTid), Slots = StageTable.Place(_recSlotMask),
+        IdxOff = StageTable.Place(_cOff), IdxCount = StageTable.Place(_cIdx), BaseVertex = StageTable.Place(_cBase),
+        CentreX = StageTable.Place(_oCx), CentreY = StageTable.Place(_oCy), CentreZ = StageTable.Place(_oCz), Radius = StageTable.Place(_oR),
+        BoxX = StageTable.Place(_oBx), BoxY = StageTable.Place(_oBy), BoxZ = StageTable.Place(_oBz), BoxRadius = StageTable.Place(_oBr),
+        WorldBox = StageTable.Place(_oBox), CullBox = StageTable.Place(_dBox),
+        CastSphere = StageTable.Place(_dCastSph), CastSlack = StageTable.Place(_dCastSlack),
+        CastModel = StageTable.Place(_recCastModel), CastMovedAt = StageTable.Place(_recMovedAt),
+        CastOk = StageTable.Place(_castOk), CastFaded = StageTable.Place(_castFaded), Fading = StageTable.Place(_oFading),
+        CastKey = StageTable.Place(_sphDirty.CastKey), MovedAt = StageTable.Place(_mvMovedAt), DanglyAt = StageTable.Place(_oDpAt),
+    };
 
     /// <summary>Stage the sky's draws behind the batch records, in the engine's own order -- current sky, then
     /// the one fading in over it, then the cross-fade gob. One record per part, carrying the model matrix

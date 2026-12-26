@@ -410,6 +410,9 @@ internal static unsafe class ContentPrograms
     /// <summary>Off-device only: the lanes of pair <paramref name="feat"/>, which its next settling makes a layout of.</summary>
     internal static void ParamsForCheck(int feat, ContentStage.Param[] lanes) { if (Of(feat) is { } s) s.Params = lanes; }
 
+    /// <summary>Off-device only: pair <paramref name="feat"/> reads the palette rows of whoever wears it, or no longer.</summary>
+    internal static void ReadsPltForCheck(int feat, bool does) { if (Of(feat) is { } s) (s.FactsRead, s.ReadsPlt) = (true, does); }
+
     /// <summary>Off-device only: a registry with no pair in it, and the session's back again.</summary>
     internal static object TakeForCheck() { RegistryState had = _reg; _reg = new RegistryState(); return had; }
     internal static void PutBackForCheck(object had) => _reg = (RegistryState)had;

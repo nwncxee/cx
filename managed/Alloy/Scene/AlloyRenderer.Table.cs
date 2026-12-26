@@ -16,7 +16,7 @@ namespace CX.Alloy;
 public sealed unsafe partial class AlloyRenderer
 {
     // the ownership table (parallel arrays, index = Alloy slot; _order walks them grouped by VAO)
-    private static readonly int[] _oEntry = new int[MaxOwned];      // PartTable slot
+    private static readonly int[] _oEntry = StageTable.Pinned<int>(MaxOwned);      // PartTable slot
     private static readonly IntPtr[] _oTri = new IntPtr[MaxOwned];  // Zero = revoked, harvested at enrollment
     private static readonly IntPtr[] _oNode = new IntPtr[MaxOwned];
     private static readonly int[] _oItem = new int[MaxOwned];
@@ -29,10 +29,10 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Each part's last <see cref="MeshChart.Range"/> answer, re-probed on a table epoch or LOD change.</summary>
     private static readonly MeshChart.RangeMemo[] _oChart = new MeshChart.RangeMemo[MaxOwned];
     private static readonly int[] _oRotBits = new int[MaxOwned];    // part+0xb0 at enrollment (revalidation)
-    private static readonly float[] _oCos = new float[MaxOwned];
-    private static readonly float[] _oSin = new float[MaxOwned];
-    private static readonly bool[] _oMx = new bool[MaxOwned];       // matrix-class: needs uMVP = model*view*proj
-    private static readonly bool[] _oLit = new bool[MaxOwned];      // #83: shade it, don't paint it fullbright
+    private static readonly float[] _oCos = StageTable.Pinned<float>(MaxOwned);
+    private static readonly float[] _oSin = StageTable.Pinned<float>(MaxOwned);
+    private static readonly bool[] _oMx = StageTable.Pinned<bool>(MaxOwned);       // matrix-class: needs uMVP = model*view*proj
+    private static readonly bool[] _oLit = StageTable.Pinned<bool>(MaxOwned);      // #83: shade it, don't paint it fullbright
     private static readonly int[] _oTexKey = new int[MaxOwned];     // #84: interned diffuse-texture sort key
     /// <summary>The Gob this part instances off, zero for static geometry. The key the all-owned-or-none
     /// sweep groups by -- never dereferenced here, only compared.</summary>
@@ -42,12 +42,12 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly bool[] _oTileGob = new bool[MaxOwned];
     /// <summary>This enrolled part's bone slot for THIS pass, or -1 for a rigid one. Rewritten every
     /// frame in <c>PoseSkinned</c>, never carried across one -- a pose is per-frame by definition.</summary>
-    private static readonly int[] _oBone = new int[MaxOwned];
+    private static readonly int[] _oBone = StageTable.Pinned<int>(MaxOwned);
     /// <summary>The two PBR vec4s of this part's draw record, staged verbatim -- (Specularity, Roughness,
     /// Metallicness, _) then (CustomSpecularColor.rgb, declared?). Read once at enrollment off the material's
     /// parsed .mtr list; 0 means "not declared" and the shader synthesises it, as the stock shaders do. The
     /// spare w carries the live slot mask per frame, so index 3 of each pair is never written here.</summary>
-    private static readonly ParamRow[] _oParam = new ParamRow[MaxOwned];
+    private static readonly ParamRow[] _oParam = StageTable.Pinned<ParamRow>(MaxOwned);
     /// <summary>Which of slots 1..5 this material had a texture in at enrollment (bit s-1), plus slot 6, the
     /// flow map, at bit 5 -- above the five, below <see cref="EnvSlot"/>. The live tid is still re-fetched
     /// per frame like slot 0's; this only says which slots are worth asking for.</summary>
@@ -56,11 +56,11 @@ public sealed unsafe partial class AlloyRenderer
     /// staged verbatim into the record's <c>feat</c> vec4. Which three depends on the feature -- sway
     /// speed/strength/tileset-Z for wind, roof offset/clip/interior for the toggles, slide speed for the
     /// flow map. Read once at enrollment: a .mtr does not animate.</summary>
-    private static readonly float[] _oFeat = new float[MaxOwned * 4];
+    private static readonly float[] _oFeat = StageTable.Pinned<float>(MaxOwned * 4);
     /// <summary>This part's <see cref="AlloyClass"/> -- the pass it draws in. The most significant
     /// radix digit, so each class occupies a contiguous run of <see cref="_order"/> and each pass owns a
     /// contiguous run of batches.</summary>
-    private static readonly byte[] _oCls = new byte[MaxOwned];
+    private static readonly byte[] _oCls = StageTable.Pinned<byte>(MaxOwned);
     /// <summary>A cutout part whose material asks for alpha-to-coverage. Routed to the tail of the
     /// cutout run so <see cref="CoverageLayer"/> can take it as one batch range.</summary>
     private static readonly bool[] _oA2c = new bool[MaxOwned];
@@ -70,34 +70,34 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly byte[] _oBucket = new byte[MaxOwned];
     /// <summary>The material's Aurora blend pair, translated to GL at bind time. Only the blending
     /// classes read it.</summary>
-    private static readonly byte[] _oSrc = new byte[MaxOwned], _oDst = new byte[MaxOwned];
+    private static readonly byte[] _oSrc = StageTable.Pinned<byte>(MaxOwned), _oDst = StageTable.Pinned<byte>(MaxOwned);
     /// <summary>A wash (<see cref="DbWashMode"/>): a see-through sheet laid over a surface, drawn pulled toward the eye so it
     /// cannot z-fight the surface it lies on; <see cref="WashSplit"/> draws its solid interior apart. Batch key term.
     /// Its DEPTH is the class's own -- see <c>BlendLaysDepth</c>.</summary>
-    internal static readonly byte[] _oWash = new byte[MaxOwned], _gWash = new byte[MaxOwned];
+    internal static readonly byte[] _oWash = StageTable.Pinned<byte>(MaxOwned), _gWash = new byte[MaxOwned];
     /// <summary>A ground decal (<see cref="DbDecal"/>): drawn into <see cref="DecalLayer"/> and folded into the
     /// surface under it. The blended run puts these first, and it is a batch key term.</summary>
-    internal static readonly byte[] _oDecal = new byte[MaxOwned];
+    internal static readonly byte[] _oDecal = StageTable.Pinned<byte>(MaxOwned);
     internal static readonly bool[] _gDecal = new bool[MaxOwned];
     /// <summary>This part's material said <c>twosided</c>, so it draws with face culling OFF. The
     /// engine's default -- and what a part with no material gets -- is culling ON, which is why this is the
     /// exception flag rather than a cull flag.</summary>
-    private static readonly bool[] _oNoCull = new bool[MaxOwned];
+    private static readonly bool[] _oNoCull = StageTable.Pinned<bool>(MaxOwned);
     /// <summary>The part's LOCAL bbox centre (part+0x64/+0x70, the pair
     /// <c>Camera::GetCanKeyholeDissolve</c> and the caster cull both read). Run through the live model matrix
     /// each pass it gives the world-space sort key for the back-to-front blended order; captured at
     /// enrollment because a bbox does not move under a part.</summary>
-    private static readonly float[] _oCx = new float[MaxOwned], _oCy = new float[MaxOwned],
-                                    _oCz = new float[MaxOwned];
+    private static readonly float[] _oCx = StageTable.Pinned<float>(MaxOwned), _oCy = StageTable.Pinned<float>(MaxOwned),
+                                    _oCz = StageTable.Pinned<float>(MaxOwned);
     /// <summary>The part's bbox RADIUS (half the diagonal), the colour LOD's size input. 0 = bbox
     /// degenerate or unread -- such a part is never LOD-culled, unknown bounds are not "small".</summary>
-    private static readonly float[] _oR = new float[MaxOwned];
+    private static readonly float[] _oR = StageTable.Pinned<float>(MaxOwned);
     /// <summary>The caster's bound in the part's OWN space -- the box of the vertices its model matrix draws,
     /// as centre and half-diagonal, read off the VDO at enrollment. The engine's part bbox cannot be it: only a
     /// static tile part's is filled (<c>ComputePartBBox</c> @0x461370, in parent space), and a farthest-vertex
     /// fallback swallows offset geometry -- a ship's mast reads 12.2 m where its own box is 4.9 m. 0 r = unread.</summary>
-    private static readonly float[] _oBx = new float[MaxOwned], _oBy = new float[MaxOwned],
-                                    _oBz = new float[MaxOwned], _oBr = new float[MaxOwned];
+    private static readonly float[] _oBx = StageTable.Pinned<float>(MaxOwned), _oBy = StageTable.Pinned<float>(MaxOwned),
+                                    _oBz = StageTable.Pinned<float>(MaxOwned), _oBr = StageTable.Pinned<float>(MaxOwned);
     private static readonly int[] _order = new int[MaxOwned];
     private static readonly int[] _orderTmp = new int[MaxOwned];    // #84: LSD radix intermediate
     /// <summary>Every live skinned slot, rebuilt with <see cref="_order"/> -- skin-ness is
@@ -155,12 +155,12 @@ public sealed unsafe partial class AlloyRenderer
     internal static readonly int[] _dCount = new int[MaxOwned];
     internal static readonly nint[] _dOff = new nint[MaxOwned];
     internal static readonly int[] _dBase = new int[MaxOwned];
-    internal static readonly DrawRecordBlock[] _dData = new DrawRecordBlock[MaxRecords];
+    internal static readonly DrawRecordBlock[] _dData = StageTable.Pinned<DrawRecordBlock>(MaxRecords);
     /// <summary>The world bounding sphere of each RECORD, parallel to <see cref="_dData"/> -- centre in xyz,
     /// radius in w, written on the same edges the record is because it is a function of the same model matrix.
     /// A radius of <see cref="NeverCull"/> means "do not cull me": the vertices move under a matrix that does
     /// not (skinned, dangly, a displacing feature), or the bbox is degenerate. Unknown bounds mean VISIBLE.</summary>
-    private static readonly Sphere[] _dSph = new Sphere[MaxRecords];
+    private static readonly Sphere[] _dSph = StageTable.Pinned<Sphere>(MaxRecords);
     /// <summary>The radius that exempts a record from the cull. Large enough to fail every plane test and
     /// finite, so it survives a matrix multiply without becoming a NaN.</summary>
     internal const float NeverCull = 1e30f;
@@ -184,12 +184,12 @@ public sealed unsafe partial class AlloyRenderer
     private static int _recEpoch = 1;
     /// <summary>The resolved diffuse tid per slot -- still needed every frame by the batch key (a
     /// bind-path batch cuts on its textures) even when the record itself does not move.</summary>
-    private static readonly int[] _recTid = new int[MaxOwned];
+    private static readonly int[] _recTid = StageTable.Pinned<int>(MaxOwned);
     /// <summary>The <see cref="TexRegistry.TableSerial"/> this slot's textures were last resolved under; 0 is
     /// "never, or ask again", which an unsettled resolve (a white stand-in, a slot still loading) stamps. While
     /// it matches, <c>StageDbPart</c> serves the slot's eight handles and its tids from the memos. The registry
     /// bumps the serial to bust every slot; this slot's own override column busts it via <see cref="DbTexDirty"/>.</summary>
-    private static readonly int[] _recTexStamp = new int[MaxOwned];
+    private static readonly int[] _recTexStamp = StageTable.Pinned<int>(MaxOwned);
     /// <summary>The registry serial the whole stage phase resolves against, read ONCE per phase --
     /// the registry is quiet while the walk runs (its writers are the game thread and the bracket's Drain,
     /// and the pool's workers run with the game thread parked in <c>StagePool.Run</c>), so a per-part read
@@ -476,7 +476,7 @@ public sealed unsafe partial class AlloyRenderer
     /// which movers touch every frame -- the bake must not pay a handle upload for a matrix write.</summary>
     internal static bool _texHDirty;
     private static readonly int[] _recTidS = new int[MaxOwned * MapSlots];
-    private static readonly int[] _recSlotMask = new int[MaxOwned];
+    private static readonly int[] _recSlotMask = StageTable.Pinned<int>(MaxOwned);
     /// <summary>How many record slots the persistent GPU buffer holds for OWNED parts, the sky's
     /// reserved block sitting immediately above them. Grows to the high-water ownership count and never
     /// shrinks; a growth reallocates, so the whole range is re-sent on that frame.</summary>
@@ -495,14 +495,14 @@ public sealed unsafe partial class AlloyRenderer
     /// first, then the blended members sorted back-to-front, then additive. It is a separate array from
     /// _order because the membership is per FRAME (a fading tile joins the blended run for the frames it
     /// fades) and the blended order is per PASS (it depends on the camera).</summary>
-    private static readonly int[] _pass = new int[MaxOwned];
+    private static readonly int[] _pass = StageTable.Pinned<int>(MaxOwned);
     /// <summary>...and each entry's class + alpha multiplier for this pass, since neither is
     /// <c>_oCls[i]</c> alone once the fade overlay applies.</summary>
-    private static readonly byte[] _passCls = new byte[MaxOwned];
+    private static readonly byte[] _passCls = StageTable.Pinned<byte>(MaxOwned);
     private static readonly float[] _passAlpha = new float[MaxOwned];
     /// <summary>...and, for the opaque classes only, whether the keyhole dissolves the entry this
     /// frame -- chased at route so the class run can be partitioned on it (see <see cref="RouteParts"/>).</summary>
-    private static readonly bool[] _passDis = new bool[MaxOwned];
+    private static readonly bool[] _passDis = StageTable.Pinned<bool>(MaxOwned);
     /// <summary>The route's alpha-to-coverage cutouts and their dissolve bit, held until the cutout run is out.</summary>
     private static readonly int[] _a2cTmp = new int[MaxOwned];
     private static readonly bool[] _a2cDis = new bool[MaxOwned];
@@ -510,9 +510,9 @@ public sealed unsafe partial class AlloyRenderer
     /// last time this slot staged. Valid while stamped with the live epoch AND the stamp survives
     /// <c>UnstampRecord</c>, which fires on every re-tenant and drifted keep -- the only edges that
     /// re-point a slot's geometry.</summary>
-    private static readonly int[] _cIdx = new int[MaxOwned];
-    private static readonly nint[] _cOff = new nint[MaxOwned];
-    private static readonly int[] _cBase = new int[MaxOwned];
+    private static readonly int[] _cIdx = StageTable.Pinned<int>(MaxOwned);
+    private static readonly nint[] _cOff = StageTable.Pinned<nint>(MaxOwned);
+    private static readonly int[] _cBase = StageTable.Pinned<int>(MaxOwned);
     /// <summary>Blended candidates of this pass and their squared distance from the eye, before the sort.</summary>
     private static readonly int[] _blend = new int[MaxOwned];
     private static readonly float[] _blendKey = new float[MaxOwned];
@@ -604,17 +604,12 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>How many records the GPU side of the per-draw record and texture-handle blocks currently
     /// holds. A capacity growth reallocates both, which is why it forces a wholesale re-send.</summary>
     internal static int _recCapGpu;
-    /// <summary>The CPU stage behind the bone block. One region, rewritten every colour pass. It is native
-    /// and GROWS (<c>EnsureBoneSlots</c>) rather than dropping a crowd past the budget;
+    /// <summary>The slots of <see cref="PoseTable"/> the last pose pass reached: what the bone blocks hold.
     /// <c>Counters._boneHigh</c> is the per-report high-water mark that keeps the ceiling counted.</summary>
-    internal static NativeBuffer<BonePalette> _boneStage;
     internal static int _boneSlots;
-    /// <summary>Last frame's palette, slot for slot beside <see cref="_boneStage"/> (the two swap
-    /// once a frame), for the mover sweep's previous clip position. Streamed only when a skinned mover draws.</summary>
-    internal static NativeBuffer<BonePalette> _bonePrevStage;
     /// <summary>The frame this slot's model last moved at the velocity sweep's step -- the mover pick's
     /// twin of <c>_recMovedAt</c>, which moves at the shadow's coarser one.</summary>
-    private static readonly int[] _mvMovedAt = new int[MaxOwned];
+    private static readonly int[] _mvMovedAt = StageTable.Pinned<int>(MaxOwned);
     private static int _poseRollSeq = -1;
     /// <summary><c>ownskin</c> not 0. False refuses the skinmesh class at enrollment, which means every
     /// cloak, robe and tail is NOT DRAWN -- not drawn by the engine either.</summary>

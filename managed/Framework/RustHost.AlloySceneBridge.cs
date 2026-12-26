@@ -46,19 +46,6 @@ internal struct RustSceneMoveLevelsOut
     public byte NonFinite;
 }
 
-/// <summary>Previous-frame bone coherence masks matching `cx_core::alloy::renderer_scene::SceneBonePublishOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSceneBonePublishOut
-{
-    public ulong DiffMask;
-    public ulong ChangedMask;
-    public ulong CarryMask;
-    public ulong NeedSecondMask;
-    public byte AnyWrite;
-    private byte _p0, _p1, _p2;
-    private int _p3;
-}
-
 /// <summary>Sky texture/PBR masks and partitioned record slot matching `cx_core::alloy::renderer_scene::SceneSkyMasksOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustSceneSkyMasksOut
@@ -246,28 +233,10 @@ public static unsafe partial class RustHost
     // =======================================================================
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p19_scene_next_bone_cap(int want, int curCap, int initCap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p19_scene_bone_bit_words(int cap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p19_scene_next_dangly_prev_cap(int curUsed, int addVerts, int curCap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p19_scene_alloc_bone_slot_pop_free(ulong* freeBits, nuint wordsLen, int boneTop);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p19_scene_palette_moved(uint* now, uint* prev);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_scene_copy_bone_mask(uint* dst, uint* src, ulong mask);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_scene_bone_publish_slot(
-        uint* now, uint* prev, uint* dstPrev, uint* dstCurr,
-        byte isFresh, byte rolled, byte catchup, ulong seedMask, ulong pendingSecond,
-        RustSceneBonePublishOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p19_scene_move_levels(float* was, float* now, RustSceneMoveLevelsOut* outRes);
@@ -515,22 +484,8 @@ public static unsafe partial class RustHost
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int P19SceneNextBoneCap(int want, int curCap, int initCap)
-        => cxrs_p19_scene_next_bone_cap(want, curCap, initCap);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int P19SceneBoneBitWords(int cap) => cxrs_p19_scene_bone_bit_words(cap);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int P19SceneNextDanglyPrevCap(int curUsed, int addVerts, int curCap)
         => cxrs_p19_scene_next_dangly_prev_cap(curUsed, addVerts, curCap);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int P19SceneAllocBoneSlotPopFree(Span<ulong> freeBits, int boneTop)
-    {
-        fixed (ulong* p = freeBits)
-            return cxrs_p19_scene_alloc_bone_slot_pop_free(p, (nuint)freeBits.Length, boneTop);
-    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool P19ScenePaletteMoved(ReadOnlySpan<Matrix4x4> now, ReadOnlySpan<Matrix4x4> prev)
@@ -539,35 +494,6 @@ public static unsafe partial class RustHost
         fixed (Matrix4x4* pn = now)
         fixed (Matrix4x4* pp = prev)
             return cxrs_p19_scene_palette_moved((uint*)pn, (uint*)pp) != 0;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void P19SceneCopyBoneMask(Span<Matrix4x4> dst, ReadOnlySpan<Matrix4x4> src, ulong mask)
-    {
-        if (dst.Length < P19SceneBoneMatrices || src.Length < P19SceneBoneMatrices || mask == 0) return;
-        fixed (Matrix4x4* pd = dst)
-        fixed (Matrix4x4* ps = src)
-            cxrs_p19_scene_copy_bone_mask((uint*)pd, (uint*)ps, mask);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static RustSceneBonePublishOut P19SceneBonePublishSlot(
-        ReadOnlySpan<Matrix4x4> now, Span<Matrix4x4> prev, Span<Matrix4x4> dstPrev, Span<Matrix4x4> dstCurr,
-        bool isFresh, bool rolled, bool catchup, ulong seedMask, ulong pendingSecond)
-    {
-        RustSceneBonePublishOut res = default;
-        if (now.Length < P19SceneBoneMatrices || prev.Length < P19SceneBoneMatrices
-            || dstPrev.Length < P19SceneBoneMatrices || dstCurr.Length < P19SceneBoneMatrices)
-            return res;
-        fixed (Matrix4x4* pn = now)
-        fixed (Matrix4x4* pp = prev)
-        fixed (Matrix4x4* pdp = dstPrev)
-        fixed (Matrix4x4* pdc = dstCurr)
-            cxrs_p19_scene_bone_publish_slot(
-                (uint*)pn, (uint*)pp, (uint*)pdp, (uint*)pdc,
-                isFresh ? (byte)1 : (byte)0, rolled ? (byte)1 : (byte)0,
-                catchup ? (byte)1 : (byte)0, seedMask, pendingSecond, &res);
-        return res;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

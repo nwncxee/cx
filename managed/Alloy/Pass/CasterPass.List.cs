@@ -112,6 +112,15 @@ public sealed unsafe partial class CasterPass
         if ((uint)idx < (uint)_admit.Slots.Length) _admit.Slots[idx] = slot;
         else _admit.Overflow = true;
     }
+
+    /// <summary>Off-device only: the slots admitted since the last call, which then wait for nobody.</summary>
+    internal static int[] TakeAdmittedForCheck()
+    {
+        int[] was = _admit.Slots[..Math.Min(_admit.N, _admit.Slots.Length)];
+        (_admit.N, _admit.Overflow) = (0, false);
+        return was;
+    }
+
     /// <summary>Bumped by a collect and by a mask dial (<see cref="ListChanged"/>): the gather's staging
     /// must be rebuilt even where the collect itself stood.</summary>
     private static int _listVer, _gListVer;

@@ -67,6 +67,16 @@ internal static partial class FluidWater
         else model *= s.BuoyMatByObj[rootObjIdx];
     }
 
+    /// <summary>Off-device only: root object <paramref name="o"/> rides <paramref name="z"/> higher, or is moved by <paramref name="by"/>, or lies still.</summary>
+    internal static void BobForCheck(int o, float z, Matrix4x4? by)
+    {
+        FluidWaterState s = _s;
+        byte was = s.BuoyKindByObj[o], now = by != null ? BuoyKindMatrix : z != 0f ? BuoyKindVertical : BuoyKindNone;
+        (s.BuoyKindByObj[o], s.BuoyZByObj[o], s.BuoyMatByObj[o]) = (now, z, by ?? Matrix4x4.Identity);
+        s.BuoyActiveCount += (now != BuoyKindNone ? 1 : 0) - (was != BuoyKindNone ? 1 : 0);
+        if (was != now) s.BuoyancyClock++;
+    }
+
     /// <summary>Read live buoyancy state for root object <paramref name="rootObjIdx"/> (diagnostics/SelfCheck).</summary>
     internal static bool TryGetBuoyancyState(
         int rootObjIdx, out float bobZ, out float tiltX, out float tiltY, out float refHeight, out bool wantProbe, out bool active)

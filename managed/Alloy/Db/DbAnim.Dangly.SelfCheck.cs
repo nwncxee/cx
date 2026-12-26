@@ -147,17 +147,17 @@ public static unsafe partial class DbAnim
         bones[1] = Matrix4x4.CreateTranslation(1f, 0f, 0f);
         DanglyWriteBones(at, 2, bones);
         AlloyRenderer.DbBoneSeedPrev(at, 2);
-        AlloyRenderer.DbBonePublish();
+        PoseTable.Pose(PoseTable.Turn.Still);
         check.Expect(StagedX(slot, off + 1) == 1f && PrevX(slot, off + 1) == 1f,
                      "the first published frame is its own history: a fresh cell does not smear");
 
         bones[1] = Matrix4x4.CreateTranslation(4f, 0f, 0f);
         DanglyWriteBones(at, 2, bones);
-        AlloyRenderer.DbBonePublish();
+        PoseTable.Pose(PoseTable.Turn.Still);
         check.Expect(StagedX(slot, off + 1) == 4f && PrevX(slot, off + 1) == 1f,
                      "a moving part publishes this frame's pose against last frame's");
 
-        AlloyRenderer.DbBonePublish();
+        PoseTable.Pose(PoseTable.Turn.Still);
         check.Expect(StagedX(slot, off + 1) == 4f && PrevX(slot, off + 1) == 4f,
                      "a settled part publishes nothing, so its history catches up and its motion vector is zero");
         DanglyBoneFree(SelfCheckPart);
@@ -183,13 +183,13 @@ public static unsafe partial class DbAnim
 
     private static float StagedX(int slot, int bone)
     {
-        ref BonePalette p = ref AlloyRenderer._boneStage.Span[slot];
+        ref BonePalette p = ref PoseTable.Now[slot];
         return p[bone].M41;
     }
 
     private static float PrevX(int slot, int bone)
     {
-        ref BonePalette p = ref AlloyRenderer._bonePrevStage.Span[slot];
+        ref BonePalette p = ref PoseTable.Before[slot];
         return p[bone].M41;
     }
 

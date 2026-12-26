@@ -223,6 +223,9 @@ internal static partial class TileHlod
     /// <inheritdoc cref="StandIn"/>
     internal static void StandInForCheck(int part, bool does) => StandIn(part, does);
 
+    /// <summary>Off-device only: the seat <paramref name="slot"/> holds a proxy's draw, or no longer.</summary>
+    internal static void ProxySlotForCheck(int slot, bool does) => _s.ProxySlots[slot] = does;
+
     /// <summary>True while an area's HLOD proxies are committed.</summary>
     internal static bool Active => _s.Committed;
 

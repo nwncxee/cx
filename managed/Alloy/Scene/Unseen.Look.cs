@@ -30,6 +30,12 @@ internal static unsafe partial class Unseen
 
     private static UnseenLookState _look = new();
 
+    /// <summary>The look silhouettes are drawn with now.</summary>
+    internal static Look Dress => _look.Look;
+
+    /// <summary>Off-device only: the look without a file that says it.</summary>
+    internal static void DressForCheck(Look look) => _look.Look = look;
+
     /// <summary>Forget the look: the module that supplied it is gone.</summary>
     internal static void Undress() => _look = new UnseenLookState();
 

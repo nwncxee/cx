@@ -43,7 +43,11 @@ internal static unsafe partial class Unseen
     internal record struct Mark(uint Oid, DbId Root, float Amount);
 
     /// <summary>An object's silhouette: how far in it is, 0 to 1, and whether it is heading in.</summary>
-    internal readonly record struct Dim(float Amount, bool In);
+    internal readonly record struct Dim(float Amount, bool In)
+    {
+        public readonly float Amount = Amount;
+        public readonly bool In = In;
+    }
 
     internal static readonly KnobGroup G = KnobGroup.Declare("silhouette", "Graphics", "Effects & Visuals",
         master: "Silhouettes for unseen creatures", masterDefault: false,

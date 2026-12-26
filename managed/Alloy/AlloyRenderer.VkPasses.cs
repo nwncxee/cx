@@ -759,53 +759,24 @@ public sealed unsafe partial class AlloyRenderer
         if (!HeldBuffer.Doubled(vk, ref s.BonesB, ref s.BoneCapB, boneBytes, BufferUse.Storage, MemoryKind.Upload, "vk bones b")) return false;
         if (s.BonesA != prevA || s.BonesB != prevB) s.BoneSeedAllFrames = 2;
         s.BonesParity ^= 1;
-        BoneState b = _bs;
         if (_skinning && _boneSlots > 0)
         {
-            int slots = Math.Min(_boneSlots, _boneStage.Length);
+            int slots = Math.Min(_boneSlots, PoseTable.Slots);
             if (s.BoneSeedAllFrames > 0)
             {
-                if (slots > 0) cl.UpdateBuffer(VkBones, 0, MemoryMarshal.AsBytes(_boneStage.Span[..slots]));
-                if (s.BoneSeedAllFrames == 2 && _bonePrevStage.Length >= slots && slots > 0)
-                    cl.UpdateBuffer(VkPrevBones, 0, MemoryMarshal.AsBytes(_bonePrevStage.Span[..slots]));
+                if (slots > 0) cl.UpdateBuffer(VkBones, 0, MemoryMarshal.AsBytes(PoseTable.Now[..slots]));
+                if (s.BoneSeedAllFrames == 2 && PoseTable.Slots >= slots && slots > 0)
+                    cl.UpdateBuffer(VkPrevBones, 0, MemoryMarshal.AsBytes(PoseTable.Before[..slots]));
                 else
-                    VkUploadBoneMask(cl, VkPrevBones, _bonePrevStage.Span, b.Fresh, b.FreshMask, null, null, slots);
+                    VkUploadBoneMask(cl, VkPrevBones, PoseTable.Before, PoseTable.Anew, default, slots);
                 s.BoneSeedAllFrames--;
             }
             else
             {
-                VkUploadBoneMask(cl, VkBones, _boneStage.Span, b.DirtyCurr, b.DirtyCurrMask, b.DirtyPrev, b.DirtyPrevMask, slots);
-                VkUploadBoneMask(cl, VkPrevBones, _bonePrevStage.Span, b.Fresh, b.FreshMask, null, null, slots);
+                VkUploadBoneMask(cl, VkBones, PoseTable.Now, PoseTable.Moved, PoseTable.MovedBefore, slots);
+                VkUploadBoneMask(cl, VkPrevBones, PoseTable.Before, PoseTable.Anew, default, slots);
             }
-            int nWords = Math.Max(b.DirtyCurr.Length, Math.Max(b.DirtyPrev.Length, b.Fresh.Length));
-            for (int w = 0; w < nWords; w++)
-            {
-                ulong currW = w < b.DirtyCurr.Length ? b.DirtyCurr[w] : 0UL;
-                ulong prevW = w < b.DirtyPrev.Length ? b.DirtyPrev[w] : 0UL;
-                ulong freshW = w < b.Fresh.Length ? b.Fresh[w] : 0UL;
-                ulong anyW = currW | prevW | freshW;
-                if (anyW == 0) continue;
-                ulong nextPrevW = 0;
-                while (anyW != 0)
-                {
-                    int bit = BitOperations.TrailingZeroCount(anyW);
-                    anyW &= anyW - 1;
-                    int slot = (w << 6) + bit;
-                    ulong currM = (currW & (1UL << bit)) != 0 && slot < b.DirtyCurrMask.Length ? b.DirtyCurrMask[slot] : 0UL;
-                    ulong freshM = (freshW & (1UL << bit)) != 0 && slot < b.FreshMask.Length ? b.FreshMask[slot] : 0UL;
-                    ulong secondM = slot < b.CpuSecondHalfMask.Length ? b.CpuSecondHalfMask[slot] : 0UL;
-                    // Bones written identically to BOTH VkBones and VkPrevBones this frame (FreshMask & ~CpuSecondHalfMask)
-                    // already agree across the ping-pong pair and skip the next frame's second-half GPU upload.
-                    ulong nextPrevM = currM & ~(freshM & ~secondM);
-                    if (slot < b.DirtyPrevMask.Length) b.DirtyPrevMask[slot] = nextPrevM;
-                    if (slot < b.DirtyCurrMask.Length) b.DirtyCurrMask[slot] = 0;
-                    if (slot < b.FreshMask.Length) b.FreshMask[slot] = 0;
-                    if (nextPrevM != 0) nextPrevW |= 1UL << bit;
-                }
-                if (w < b.DirtyPrev.Length) b.DirtyPrev[w] = nextPrevW;
-                if (w < b.DirtyCurr.Length) b.DirtyCurr[w] = 0;
-                if (w < b.Fresh.Length) b.Fresh[w] = 0;
-            }
+            PoseTable.Sent();
         }
         else if (!_skinning && (!s.BonesA.IsNull || !s.BonesB.IsNull))
         {
@@ -814,12 +785,8 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>Upload tight sub-slot bone matrix runs from the union of per-slot masks
-    /// <paramref name="boneMasksA"/> and <paramref name="boneMasksB"/> into <paramref name="dst"/> up to
-    /// <paramref name="slots"/>, coalescing small intra-skeleton gaps without bridging clean slots or identity tails.</summary>
     private static void VkUploadBoneMask(CommandList cl, BufferId dst, ReadOnlySpan<BonePalette> stage,
-                                         ulong[] slotBitsA, ulong[] boneMasksA,
-                                         ulong[]? slotBitsB, ulong[]? boneMasksB, int slots)
+                                         PoseTable.Marks a, PoseTable.Marks b, int slots)
     {
         int max = Math.Min(slots, stage.Length);
         if (max <= 0) return;
@@ -830,9 +797,7 @@ public sealed unsafe partial class AlloyRenderer
         int runStart = -1, runEnd = -1;
         for (int w = 0; w < words; w++)
         {
-            ulong bitsA = w < slotBitsA.Length ? slotBitsA[w] : 0UL;
-            ulong bitsB = slotBitsB != null && w < slotBitsB.Length ? slotBitsB[w] : 0UL;
-            ulong bits = bitsA | bitsB;
+            ulong bits = a.Slots[w] | (b.Slots == null ? 0UL : b.Slots[w]);
             if (bits == 0) continue;
             while (bits != 0)
             {
@@ -840,8 +805,7 @@ public sealed unsafe partial class AlloyRenderer
                 bits &= bits - 1;
                 int slot = (w << 6) + bit;
                 if (slot >= max) break;
-                ulong bm = ((bitsA & (1UL << bit)) != 0 && slot < boneMasksA.Length ? boneMasksA[slot] : 0UL)
-                         | ((bitsB & (1UL << bit)) != 0 && boneMasksB != null && slot < boneMasksB.Length ? boneMasksB[slot] : 0UL);
+                ulong bm = a[slot] | b[slot];
                 int slotBase = slot * BoneCount;
                 while (bm != 0)
                 {
