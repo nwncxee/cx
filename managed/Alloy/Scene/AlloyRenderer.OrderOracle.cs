@@ -56,6 +56,9 @@ public sealed unsafe partial class AlloyRenderer
         internal string Path { get; private set; } = "";
         private int _groups;
 
+        /// <summary>The batches of the last frame's first pass, as their row says them.</summary>
+        internal string Said() => _passes[0].Rows.Find(static r => r.Kind == "batches").What;
+
         internal readonly List<View> Views = [];
 
         internal OrderForCheck(StageForCheck stage, bool whole, Action<bool, string> expect)
@@ -105,6 +108,40 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The part dissolves before the camera, or no longer, as the keyhole's own step writes it.</summary>
         internal static void Dissolve(int part, float to) => DbKeyhole.DissolveForCheck(part, to);
 
+        /// <summary>From now on a worker that hung wakes in each pass between the cut and the batches (<see cref="Wakes"/>), or no longer does.</summary>
+        internal bool Haunted;
+
+        /// <summary>Every verdict becomes the other one, and over every row goes another part's, by a seat that nobody has: what a worker writes
+        /// that goes on with a pass long gone. True puts back what was there.</summary>
+        private void Wakes(bool back)
+        {
+            int n = _stageDispatch.Routed;
+            if (!back) (_verdicts, _rows) = (_pkVerdict.AsSpan(0, n).ToArray(), _bRow.AsSpan(0, n).ToArray());
+            for (int k = 0; k < n; k++)
+            {
+                _pkVerdict[k] = back ? _verdicts[k] : _verdicts[k] == Staged ? Skipped : Staged;
+                _bRow[k] = back ? _rows[k] : _rows[n - 1 - k] with { Slot = MaxOwned - 1 - k };
+            }
+        }
+        private byte[] _verdicts = [];
+        private BatchRow[] _rows = [];
+
+        /// <summary>The batches lie one behind the other and hold each part that was staged once, by its own seat, and nobody else that was routed.</summary>
+        private void Whole(string view, int groups)
+        {
+            var times = new Dictionary<int, int>();
+            int at = 0;
+            for (int g = 0; g < groups; g++)
+                for (int n = _gStart[g]; n < _gStart[g] + _gLen[g]; n++, at++)
+                {
+                    _expect(n < MaxOwned && _dSrc[n].Batch == (uint)g && _dSrc[n].Slot == (uint)_dSlot[n], $"{view}: draw {n} is not batch {g}'s");
+                    times[_dSlot[n]] = times.GetValueOrDefault(_dSlot[n]) + 1;
+                }
+            _expect(at == _drawN, $"{view}: {_drawN} draws, and {at} in batches");
+            for (int k = 0; k < _stageDispatch.Routed; k++)
+                _expect(times.GetValueOrDefault(_pass[k]) == (_pkVerdict[k] == Staged ? 1 : 0), $"{view}: seat {_pass[k]} is {(_pkVerdict[k] == Staged ? "staged" : "refused")} and drawn {times.GetValueOrDefault(_pass[k])} times");
+        }
+
         // ---- a frame ----
 
         /// <summary>The passes of a frame, in the game's order: the draw order, the poses, the camera's planes, then the batches.</summary>
@@ -130,9 +167,21 @@ public sealed unsafe partial class AlloyRenderer
             SetPassFrustum(view * Lens(v.Far), !v.Flat);
             int built = _stageDispatch.NextSrcBuildId, src = _dSrcVersion;
             long sets = Set.Builds;
-            int groups = _groups = BuildBatches(!v.Unlit);
+            _stageDispatch.Woken = Haunted ? () => Wakes(back: false) : null;
+            int groups;
+            try { groups = _groups = BuildBatches(!v.Unlit); }
+            finally { _stageDispatch.Woken = null; }
+            if (Haunted) Wakes(back: true);
             BatchCacheSlot? kept = _stageDispatch.LastSrcSlot;
             string path = Path = kept == null ? "whole" : _stageDispatch.NextSrcBuildId != built ? "kept anew" : "replayed";
+            if (Haunted)
+            {
+                Whole(v.Name, groups);
+                _stage.Took(again);
+                _from = Counts();
+                (_capturing, _planar, _mirrorZ) = (false, false, 0f);
+                return;
+            }
             rows.Add(("visible", Visible(Set.Builds != sets)));
             rows.Add(("route", Route(path)));
             rows.Add(("left out", LeftOut(groups)));

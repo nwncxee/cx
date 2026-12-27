@@ -11,8 +11,8 @@ namespace CX.Alloy;
 internal static unsafe class CutTable
 {
     /// <summary>What a draw is to the batches: it joins the one before it, or opens one that spans every texture (<see cref="Merged"/>)
-    /// or one that is drawn with its own (<see cref="Bound"/>).</summary>
-    internal enum Opens : byte { None = 0, Merged = 1, Bound = 2 }
+    /// or one that is drawn with its own (<see cref="Bound"/>). One the stage had <see cref="LeftOut"/> is not drawn.</summary>
+    internal enum Opens : byte { None = 0, Merged = 1, Bound = 2, LeftOut = 3 }
 
     /// <summary>Ranks that are drawn behind one another.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -44,7 +44,8 @@ internal static unsafe class CutTable
         /// <summary>What the stage wrote beside each row: most draws are cut on that alone.</summary>
         public ulong* Word;
         public BatchRow* Row;
-        /// <summary>Written for every rank that is drawn.</summary>
+        /// <summary>Written for every rank of the stretches, and by nobody else: what is drawn goes by this and not by the verdict, over
+        /// which a worker that hung may yet write.</summary>
         public Opens* Opens;
         public bool* Coverage;
         /// <summary><see cref="AlloyRenderer.MapSlots"/> textures to a slot.</summary>

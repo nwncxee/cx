@@ -59,6 +59,8 @@ pub mod opens {
     /// It opens one that spans every texture, or one that is drawn with its own.
     pub const MERGED: u8 = 1;
     pub const BOUND: u8 = 2;
+    /// The stage had it left out, and it is not drawn.
+    pub const LEFT_OUT: u8 = 3;
 }
 
 /// Ranks that are drawn behind one another.
@@ -86,7 +88,8 @@ pub struct Pass {
     /// The [`word`] of each row, and the row for whoever is not cut on that alone.
     pub word: *const u64,
     pub row: *const Row,
-    /// Written for every rank that is drawn: one of [`opens`].
+    /// Written for every rank of the stretches: one of [`opens`]. Nobody else writes it, so what is drawn goes by this and not by the
+    /// verdict, over which a worker that hung may yet write.
     pub opens: *mut u8,
     /// A cut-out that is drawn to coverage.
     pub coverage: *const u8,
@@ -219,6 +222,7 @@ pub unsafe fn cut(p: &Pass) {
             // SAFETY: a rank of the lists.
             unsafe {
                 if p.verdict.add(k).read() != STAGED {
+                    p.opens.add(k).write(opens::LEFT_OUT);
                     continue;
                 }
                 s.staged += 1;

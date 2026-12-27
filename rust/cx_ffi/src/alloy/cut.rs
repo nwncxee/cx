@@ -86,7 +86,7 @@ mod tests {
             cxrs_cut_pass(&raw const p);
             p.stretch_count = -1;
             cxrs_cut_pass(&raw const p);
-            assert_eq!((opens, all[0].staged, all[0].batches, all[0].by[7]), ([2, 0, 2, 9], 3, 2, 1));
+            assert_eq!((opens, all[0].staged, all[0].batches, all[0].by[7]), ([2, 0, 2, 3], 3, 2, 1));
             assert_eq!(all[1].staged, 0, "one that is not asked for");
         }
     }

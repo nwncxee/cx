@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using CX.Alloy.Db;
@@ -23,6 +24,7 @@ internal static partial class RecipeOracle
                 s.Draws("a picture goes from under a kept bucket", s.KeptNameRetired);
                 s.Draws("a mover whose line comes late", s.LateMover);
                 s.Draws("a frame that throws, and nothing after", s.LateAlone);
+                s.Draws("a worker wakes behind the cut", s.WakesBehindTheCut, verts: 20);
             });
         }
 
@@ -79,6 +81,43 @@ internal static partial class RecipeOracle
             _check.Expect(_draws.Draws(SlotOf(PartOf(moves))), "the one that moves is not drawn");
             _check.Expect(_draws.Batched(SlotOf(PartOf(stands))), "the one that stands is not drawn");
             _check.Expect(OrderTable.Now.Boxless == 0, $"{OrderTable.Now.Boxless} that stand are filed nowhere");
+        }
+
+        /// <summary>The stage waits for a worker that hangs no longer than it may, and the pass goes on without it. That worker may write when
+        /// the pass is cut already: every part is drawn by its own seat all the same, once, and nothing throws. When the worker is out the
+        /// frame is what it was. Oracle: the verdicts of the stage, and the batches before.</summary>
+        private void WakesBehindTheCut()
+        {
+            Picture("orc_o"); Picture("orc_c", TexCoverage.Cutout); Picture("orc_b", TexCoverage.Blended);
+            // five meshes have room, and the solid ones, which are first in every pass, are refused
+            ModelDef[] all = [.. Enumerable.Range(0, 8).Select(k => Model($"orc_v{k}", Quad(k > 4 ? "orc_o" : k % 2 == 0 ? "orc_c" : "orc_b", k)))];
+            foreach (ObjFlag of in (ObjFlag[])[Still, ObjFlag.None])
+                for (int k = 0; k < all.Length; k++) Thing(all[k], new Vector3(20 + k * 2, of == Still ? 10 : 14, 0), of);
+            var paths = new HashSet<string>();
+            AlloyRenderer.OrderForCheck.View world = World;
+            foreach ((string how, int cull, float turn) in ((string, int, float)[])[("a kept area", 2, 0f), ("in view, and the camera stands", 0, 0f), ("in view, and it turns", 0, 0.5f)])
+            {
+                Renderer.Cull.SetTransient(cull);
+                From(world.Eye, world.At);
+                Folds(how, 4);
+                string before = _draws!.Said();
+                _draws.Haunted = true;
+                for (int k = 0; k < 4; k++)
+                {
+                    if (k == 1) StagePool.LeftForCheck();   // or nothing would be made anew that is kept
+                    From(world.Eye, world.At + new Vector3(turn * k, 0, 0));
+                    FoldOnly(); _draws.Pass(); FrameGoes();
+                    paths.Add(_draws.Path);
+                }
+                _draws.Haunted = false;
+                StagePool.LeftForCheck();
+                From(world.Eye, world.At);
+                Fold($"{how}, and the worker is out"); Folds($"{how}, and it goes on", 3);
+                string after = _draws.Said();
+                _check.Expect(before == after, $"{how}: the frame is `{after}` when the worker is out, and was `{before}`");
+            }
+            Renderer.Cull.SetTransient(2);
+            _check.Expect(paths.SetEquals(["whole", "kept anew", "replayed"]), $"a worker woke in passes that were {string.Join(", ", paths)}");
         }
     }
 }

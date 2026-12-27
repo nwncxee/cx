@@ -138,7 +138,7 @@ fn a_stretch_goes_on_with_the_batch_before_it_unless_it_is_fresh() {
     // who is not staged is not drawn, opens nothing and joins nobody
     (s.verdict[4], s.verdict[1]) = (0, 2);
     s.rows[1].feat = 7;
-    assert_eq!(s.cut(&mut all), [0, 9, 1, 0, 9, 1]);
+    assert_eq!(s.cut(&mut all), [0, 3, 1, 0, 3, 1]);
     assert_eq!(all.map(|a| (a.staged, a.batches)), [(1, 1), (1, 0), (0, 0), (2, 1)], "and what was answered before is not added to");
 }
 
@@ -269,7 +269,7 @@ fn any_pass_is_cut_where_two_neighbours_differ() {
                 before = None;
             }
             if s.verdict[k] == 0 {
-                assert_eq!(opens[k], 9, "round {round}");
+                assert_eq!(opens[k], opens::LEFT_OUT, "round {round}");
                 continue;
             }
             let (now, was) = (key(k), before.map(&key));
@@ -288,7 +288,7 @@ fn any_pass_is_cut_where_two_neighbours_differ() {
             before = Some(k);
         }
         assert_eq!([two[0].by, two[1].by], by, "round {round}");
-        assert_eq!(two.map(|t| t.batches).iter().sum::<i32>(), opens.iter().filter(|&&o| o != 9 && o != 0).count() as i32);
+        assert_eq!(two.map(|t| t.batches).iter().sum::<i32>(), opens.iter().filter(|&&o| o == opens::MERGED || o == opens::BOUND).count() as i32);
     }
     assert!(cfg!(miri) || cuts > 10_000, "{cuts}");
 }
