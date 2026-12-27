@@ -22,7 +22,7 @@ use crate::backend::{Backend, FxMap, Shared, fx_map};
 use crate::device::labels;
 use crate::device::sync::{Lane, free_stamp};
 use crate::error::{LineBuf, Outcome};
-use crate::pipeline::jobs::{self, LinkDone, LinkJob};
+use crate::pipeline::jobs::{self, LinkDone, LinkJob, SeedJob};
 use crate::pipeline::pipeline::{
     self as pipe, BuildInput, PART_FO, PART_FS, PART_NONE, PART_PR, PART_VI, PART_WHOLE, PartsName, build_graphics,
 };
@@ -130,6 +130,7 @@ pub struct Libraries {
     pub(crate) in_flight: u32,
     /// The cache worker builds write.
     pub(crate) worker_cache: vk::PipelineCache,
+    /// It holds builds no save has merged into the main one.
     pub(crate) worker_dirty: bool,
     /// The shared pipeline objects by number.
     pub(crate) objs: FxMap<u64, PipeObj>,
@@ -272,8 +273,8 @@ pub(crate) fn linked(sh: &Shared, b: &mut Backend, base: &BuildInput, what: &str
     Ok(p)
 }
 
-/// The worker's cache, made on first use and seeded from the main one when nothing reads or writes that. Left
-/// null when the driver refuses it: worker builds then use no cache.
+/// The worker's cache, made on first use; a worker fills it from the main one before it takes the first link, unless a
+/// save is writing that. Left null when the driver refuses it: worker builds then use no cache.
 fn ensure_worker_cache(sh: &Shared, b: &mut Backend) {
     if b.pipe.library.worker_cache != vk::PipelineCache::null() {
         return;
@@ -284,10 +285,11 @@ fn ensure_worker_cache(sh: &Shared, b: &mut Backend) {
     };
     b.pipe.library.worker_cache = wc;
     let main = b.pipe.cache.cache;
-    if main != vk::PipelineCache::null() && b.pipe.library.in_flight == 0 && !jobs::save_in_flight(sh) {
-        // SAFETY: both caches are live; no job is in flight, so no worker reads the new cache, and no save reads
-        // the main one.
-        let _ = unsafe { sh.gpu.device.merge_pipeline_caches(wc, &[main]) };
+    if main != vk::PipelineCache::null() {
+        let mut book = sh.jobs.lock();
+        if !book.cache_busy() {
+            book.seed = Some(SeedJob { into: wc, main });
+        }
     }
 }
 
@@ -423,8 +425,8 @@ pub(crate) fn retire_module(sh: &Shared, b: &mut Backend, shader: u32, module: v
 
 /// Swaps every finished worker build in, at the head of every graphics submit: a whole build becomes its object's
 /// handle, an optimised link replaces its fast link (whose parts' holds pass to it). A result for a dead or
-/// replaced object, or one built at an older specialization, is destroyed. Then the worker's cache is merged and
-/// the module grave emptied when no job remains. The count swapped in.
+/// replaced object, or one built at an older specialization, is destroyed. Then the module grave is emptied when no
+/// job remains. The count swapped in.
 pub(crate) fn swap_optimised(sh: &Shared, b: &mut Backend) -> Outcome<u32> {
     pipe::sync_viz(sh, b);
     if b.pipe.library.done_scratch.is_empty() && !jobs::take_done(sh, &mut b.pipe.library.done_scratch) {
@@ -517,22 +519,8 @@ fn take_one(sh: &Shared, b: &mut Backend, d: LinkDone) -> bool {
     true
 }
 
-/// The worker cache merged and the grave emptied once no job remains; passes `swapped` through.
+/// The grave emptied once no job remains; passes `swapped` through.
 fn finish_swap(sh: &Shared, b: &mut Backend, swapped: u32) -> u32 {
-    let main = b.pipe.cache.cache;
-    let l = &mut b.pipe.library;
-    if l.in_flight == 0
-        && l.worker_dirty
-        && l.worker_cache != vk::PipelineCache::null()
-        && main != vk::PipelineCache::null()
-        && !jobs::save_in_flight(sh)
-    {
-        l.worker_dirty = false;
-        // SAFETY: both caches are live; no job is in flight, so no worker writes the worker cache, and no save
-        // reads the main one (Vulkan forbids a merge into a cache another thread reads).
-        let _ = unsafe { sh.gpu.device.merge_pipeline_caches(main, &[l.worker_cache]) };
-        b.pipe.cache.dirty = true;
-    }
     let l = &mut b.pipe.library;
     if l.in_flight == 0 && !l.grave.is_empty() {
         for m in l.grave.drain(..) {

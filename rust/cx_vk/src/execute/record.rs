@@ -2202,6 +2202,7 @@ fn submit_framed(
         let t = monotonic_ticks();
         let _ = crate::pipeline::library::swap_optimised(sh, b);
         phases.swap_opt = monotonic_ticks().saturating_sub(t);
+        crate::device::slow::note_swap(b, phases.swap_opt);
     }
     let mut marks = BodyMarks::default();
     let recorded = record_body(sh, b, cx, body, name, &mut marks);

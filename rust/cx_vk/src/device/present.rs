@@ -32,7 +32,7 @@ use crate::backend::{Backend, Shared};
 use crate::device::sync::{self, GraphicsSubmit, Lane, WAIT_TIMEOUT_NS};
 use crate::device::pacer::{self, Pair, Shown};
 use crate::device::open::QueueRef;
-use crate::device::{interlude, latency, stall, timing};
+use crate::device::{interlude, latency, slow, stall, timing};
 use crate::error::{LineBuf, Outcome};
 use crate::execute::{barriers, frame_gen};
 use crate::resources::images::{self, Backing, VkImg};
@@ -320,7 +320,9 @@ fn window_readable(b: &Backend) -> bool {
 /// The next window image into the next acquire semaphore, once the submit that last waited that semaphore has
 /// finished. `None` (logged) when the window gave none.
 fn acquire(sh: &Shared, b: &mut Backend) -> Outcome<Option<usize>> {
+    let since = monotonic_ticks();
     interlude::rest(sh, b);
+    slow::note_others(b, since);
     // An earlier acquire no submit waited (its wait-out failed, or the window went under it) still owes its
     // semaphore a wait: taking the next ring slot now would forget it and later acquire into a signalled one.
     if sync::acquire_pending(b) {
@@ -494,6 +496,7 @@ pub(crate) fn present(
     if sh.is_lost() {
         return Err(Refusal::DeviceLost);
     }
+    let began = slow::begin(b);
     let paced = take_paced(sh, b);
     if sh.is_lost() {
         return Err(Refusal::DeviceLost);
@@ -528,6 +531,7 @@ pub(crate) fn present(
     let shown = b.dev.swap.presents != before;
     interlude::presented(sh, b, shown);
     sync::end_frame(sh, b);
+    slow::end(b, began);
     // A held list refused anywhere since the last present, here or where something queued it early and went on
     // without it, is a frame the caller believes was drawn, with every write it carried. The present is where
     // the caller hears of it.
@@ -634,7 +638,9 @@ fn show_screen(sh: &Shared, b: &mut Backend) -> Outcome<()> {
     let sent = submit_present(sh, b, idx, Show::Frame);
     latency::end_render_submit(sh, b);
     sent?;
+    let since = monotonic_ticks();
     pacer::settle(b);
+    slow::note_others(b, since);
     let pid = latency::before_present(sh, b, false);
     let r = queue_present(sh, b, idx, pid);
     latency::after_present(sh, b, pid, r, false);
@@ -985,13 +991,17 @@ fn set_layout(b: &mut Backend, id: ImageId, layout: vk::ImageLayout) {
 
 /// Window image `idx` to the window once its ready semaphore signals, with the latency present
 /// id chained when non-zero. Suboptimal comes back as `SUBOPTIMAL_KHR`.
-fn queue_present(sh: &Shared, b: &Backend, idx: usize, present_id: u64) -> vk::Result {
+fn queue_present(sh: &Shared, b: &mut Backend, idx: usize, present_id: u64) -> vk::Result {
     let Some(sc) = sh.gpu.ext.swapchain.as_ref() else { return vk::Result::ERROR_EXTENSION_NOT_PRESENT };
     let s = &b.dev.swap;
     let Some(&ready) = s.present_sems.get(idx) else { return vk::Result::ERROR_OUT_OF_DATE_KHR };
+    let asked = monotonic_ticks();
     let _one = sh.graphics.lock();
+    let since = monotonic_ticks();
     // SAFETY: the chain and its ready semaphore are live, and the lock makes this the queue's and the chain's only caller.
-    unsafe { queue_image(sc, sh.gpu.queues.graphics.queue, s.swapchain, &Shown { image: idx as u32, ready, present_id }) }
+    let r = unsafe { queue_image(sc, sh.gpu.queues.graphics.queue, s.swapchain, &Shown { image: idx as u32, ready, present_id }) };
+    slow::note_show(b, asked, since);
+    r
 }
 
 /// `vkQueuePresentKHR` of one image, for [`queue_present`] and the pacer.

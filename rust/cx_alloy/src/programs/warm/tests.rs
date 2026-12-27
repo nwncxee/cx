@@ -159,33 +159,45 @@ fn a_stage_two_programs_share_is_compiled_once_and_a_held_one_never() {
     assert_eq!(few.len(), 6);
     let tell = || told.set(told.get() + 1);
     let with = Counted::new("", false);
-    let all = run(&with, &|| true).compile(&pieces(&few), &tell);
+    let (all, fresh) = run(&with, &|| true).compile(&pieces(&few), &tell);
     // two compute stages, and four pairs of which two share the full-screen vertex stage
-    assert_eq!((all.len(), with.made(), told.get()), (10, 9, 1));
-    run(&with, &|| true).compile(&pieces(&few), &tell);
+    assert_eq!((all.len(), with.made(), told.get(), fresh.len()), (10, 9, 1, 9));
+    let (_, again) = run(&with, &|| true).compile(&pieces(&few), &tell);
     assert_eq!((with.made(), told.get()), (9, 1), "all is held: nothing is compiled and nothing said");
-    pipelines(&all, 4, &with, &with);
+    assert!(again.is_empty());
+    pipelines(&all, &again, 4, &with, &with);
     let s = with.state.lock();
     assert_eq!((&s.pipes[..], s.merged), (&[2][..], 1), "a pipeline for each compute stage");
     assert!(s.taken > 2, "run until none was left");
 }
 
 #[test]
-fn a_refused_stage_leaves_the_others_and_a_seeded_cache_makes_no_pipeline() {
-    let with = Counted::new("CX_HDRSPACE_GROUP", true);
-    let all = run(&with, &|| true).compile(&pieces(&few()), &|| {});
+fn a_refused_stage_leaves_the_others_and_has_no_pipeline() {
+    let with = Counted::new("CX_HDRSPACE_GROUP", false);
+    let (all, fresh) = run(&with, &|| true).compile(&pieces(&few()), &|| {});
     assert_eq!((all.len(), with.made()), (10, 8));
-    pipelines(&all, 4, &with, &with);
-    assert!(with.state.lock().pipes.is_empty());
-    let with = Counted { seeded: false, ..with };
-    pipelines(&all, 4, &with, &with);
-    assert_eq!(with.state.lock().pipes, [1], "a refused stage has no pipeline");
+    pipelines(&all, &fresh, 4, &with, &with);
+    assert_eq!(with.state.lock().pipes, [1]);
+}
+
+/// The pipeline cache's file outlives an update of CX, which changes shaders the driver then has no pipeline of.
+#[test]
+fn a_seeded_cache_is_given_the_pipelines_of_what_was_compiled_and_no_other() {
+    let with = Counted::new("", true);
+    let (all, fresh) = run(&with, &|| true).compile(&pieces(&few()), &|| {});
+    pipelines(&all, &Marks::new(), 4, &with, &with);
+    let begun = with.state.lock().pipes.len();
+    assert_eq!(begun, 0, "every module was held, so the driver has its pipeline");
+    let changed: Marks = all.iter().filter(|s| s.is_compute()).map(Stage::mark).take(1).collect();
+    assert!(changed.is_subset(&fresh));
+    pipelines(&all, &changed, 4, &with, &with);
+    assert_eq!(with.state.lock().pipes, [1]);
 }
 
 #[test]
 fn a_run_told_to_end_compiles_nothing_more() {
     let with = Counted::new("", false);
-    assert!(run(&with, &|| false).compile(&pieces(&few()), &|| {}).is_empty());
+    assert!(run(&with, &|| false).compile(&pieces(&few()), &|| {}).0.is_empty());
     let n = core::sync::atomic::AtomicUsize::new(0);
     // the translations go ahead, and one compile
     let going = || n.fetch_add(1, core::sync::atomic::Ordering::AcqRel) < 7;
@@ -247,6 +259,28 @@ fn the_second_step_ends_the_first_and_takes_the_chains_texts_unsaid() {
     }
     let refused = |l: &&String| l.contains("reads a uniform block's terms outside the block");
     assert_eq!(chain::tests::said().iter().filter(refused).count(), 1);
+    forget();
+}
+
+/// The early step leaves nothing for the second to compile, so what it compiled has to reach the second by its marks or
+/// no pipeline is made of it. Not under Miri: it translates every program.
+#[cfg(not(miri))]
+#[test]
+fn the_second_step_makes_the_pipelines_of_what_the_early_one_compiled() {
+    let _g = chain::tests::alone();
+    chain::tests::hold(&[]);
+    worker::stop();
+    forget();
+    let with = Counted::new("", true);
+    let fresh = Early { caps: NONE, cpus: 2, sizes: chain::sizes() }.over(&with, &|| {});
+    let made = with.made();
+    WARM.lock().fresh = fresh;
+    over_chain(9, &NONE, 2, &with, &|| {}, &with);
+    assert_eq!(with.made(), made, "the second step compiled what the early one had");
+    assert!(with.state.lock().pipes.first().is_some_and(|n| *n > 0));
+    // the marks are spent
+    over_chain(9, &NONE, 2, &with, &|| {}, &with);
+    assert_eq!(with.state.lock().pipes.len(), 1);
     forget();
 }
 

@@ -84,8 +84,9 @@ internal sealed unsafe partial class VkBackend
     }
 
     /// <summary>Write the pipeline cache back when a pipeline was made since the last write; cheap otherwise. Called on
-    /// a cadence by the frame and at teardown. The snapshot is taken here; the write runs on <c>cx-pipecache</c>, or on
-    /// this thread when <paramref name="wait"/> -- teardown, where no later cadence comes.</summary>
+    /// a cadence by the frame and at teardown. The snapshot is taken here; the workers' caches are merged in and the file
+    /// written on <c>cx-pipecache</c>, or on this thread when <paramref name="wait"/> -- teardown, where no later cadence
+    /// comes.</summary>
     internal void SavePipelineCache(bool wait = false)
     {
         WorkerState w = _work;
