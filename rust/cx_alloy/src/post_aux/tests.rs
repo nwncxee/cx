@@ -137,6 +137,19 @@ fn the_sky_fog_blends_onto_its_target_and_writes_the_fog_view() {
 }
 
 #[test]
+fn the_world_alpha_takes_the_targets_place_and_leaves_its_colour() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = AuxState::fresh(0);
+    assert_eq!(load(&mut s, &dev, SLOT_OPAQUE), 0);
+    let mut f = frame(SLOT_OPAQUE);
+    f.load = LoadOp::Load as u8;
+    assert_eq!(rec(&mut s, &dev, &f).status, status::RECORDED);
+    let b = dev.s.borrow().last_pipe.unwrap().blend[0];
+    assert_eq!((b.enable, b.src_rgb, b.dst_rgb, b.src_a, b.dst_a), (1, 0, 1, 1, 0));
+}
+
+#[test]
 fn a_refused_program_fails_its_draws_only_and_a_refused_pipeline_skips_said_once() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
@@ -153,7 +166,7 @@ fn a_refused_program_fails_its_draws_only_and_a_refused_pipeline_skips_said_once
     assert_eq!(seen(&out).draws, 0);
     s.drop_programs(&dev);
     assert_eq!(rec(&mut s, &dev, &frame(SLOT_COVER)).status, status::NEED_PROGRAMS);
-    assert_eq!(s.load_reflected(&dev, 5, &d.source(&[], &[]), true), status::BAD_SLOT);
+    assert_eq!(s.load_reflected(&dev, SLOTS as u8, &d.source(&[], &[]), true), status::BAD_SLOT);
 }
 
 #[test]
@@ -181,7 +194,7 @@ fn a_malformed_frame_records_nothing() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     let mut s = AuxState::fresh(0);
-    for f in [AuxFrame { into: ImageId::NULL, ..frame(0) }, AuxFrame { load: 9, ..frame(0) }, AuxFrame { rect: [0, 0, 4, 0], ..frame(0) }, frame(5)] {
+    for f in [AuxFrame { into: ImageId::NULL, ..frame(0) }, AuxFrame { load: 9, ..frame(0) }, AuxFrame { rect: [0, 0, 4, 0], ..frame(0) }, frame(SLOTS as u8)] {
         assert_eq!(rec(&mut s, &dev, &f).status, status::FAILED);
     }
     assert_eq!(size_of::<AuxFrame>(), 272);

@@ -126,7 +126,7 @@ impl LatencyKind {
 
 /// Low-latency state. The NV frame bracket: SIMULATION_START at the sleep,
 /// SIMULATION_END and RENDERSUBMIT_START at the frame's first render submit, RENDERSUBMIT_END after its last,
-/// PRESENT_START/END around `vkQueuePresentKHR`. Game thread.
+/// PRESENT_START/END around `vkQueuePresentKHR`, on the pacer's thread for a frame it shows. Game thread.
 pub struct Latency {
     pub(crate) kind: LatencyKind,
     /// `alloy.lowlatency` as last seen.
@@ -397,9 +397,13 @@ fn apply_nv_mode(sh: &Shared, b: &mut Backend, enabled: bool) {
         .low_latency_mode(enabled)
         .low_latency_boost(false)
         .minimum_interval_us(vk_min_interval_us(0));
-    // SAFETY: `chain(b)` is the live swapchain (the sync plan asks for this only with one); `mode` lives
-    // across the call; the entry point resolved at open (`ExtFns::low_latency2`).
-    if let Err(r) = unsafe { nv.set_latency_sleep_mode(chain(b), Some(&mode)) } {
+    let set = {
+        let _one = sh.graphics.lock();
+        // SAFETY: `chain(b)` is the live swapchain (the sync plan asks for this only with one); `mode` lives
+        // across the call; the entry point resolved at open (`ExtFns::low_latency2`).
+        unsafe { nv.set_latency_sleep_mode(chain(b), Some(&mode)) }
+    };
+    if let Err(r) = set {
         stand_down(b, format_args!("vkSetLatencySleepModeNV returned {r:?}"));
         return;
     }
@@ -461,19 +465,23 @@ fn mark_nv(sh: &Shared, b: &Backend, marker: vk::LatencyMarkerNV, present_id: u6
     }
     let Some(nv) = sh.gpu.ext.low_latency2.as_ref() else { return };
     let info = vk::SetLatencyMarkerInfoNV::default().present_id(present_id).marker(marker);
+    // the pacer presents on the chain: no two threads name it at once
+    let _one = sh.graphics.lock();
     // SAFETY: the live armed swapchain; `info` lives across the call; the entry point resolved at open.
     unsafe { nv.set_latency_marker(chain(b), &info) };
 }
 
 /// Folds the driver's completed frame reports into the sums. Reads into a fixed
-/// stack array, so it allocates nothing.
+/// stack array, so it allocates nothing. Not while frame generation shows pairs: with two presents a frame the driver puts
+/// a later frame's GPU times under an id, and reads tens of milliseconds too long.
 fn poll_timings(sh: &Shared, b: &mut Backend) {
-    if !nv_swap_armed(b) || !b.dev.latency.can_timings {
+    if !nv_swap_armed(b) || !b.dev.latency.can_timings || b.dev.swap.pairs {
         return;
     }
     let Some(nv) = sh.gpu.ext.low_latency2.as_ref() else { return };
     let sc = chain(b);
     let mut q = vk::GetLatencyMarkerInfoNV::default();
+    let one = sh.graphics.lock();
     // SAFETY: a count query (null `p_timings`) on the live armed swapchain; `nv_timings` said the entry point
     // resolved (`can_timings` is set from it).
     unsafe { nv.get_latency_timings(sc, &mut q) };
@@ -486,6 +494,7 @@ fn poll_timings(sh: &Shared, b: &mut Backend) {
     q.p_timings = buf.as_mut_ptr();
     // SAFETY: `p_timings` points at `count` (<= 64) reports with their `s_type` set, living across the call.
     unsafe { nv.get_latency_timings(sc, &mut q) };
+    drop(one);
     let got = (q.timing_count as usize).min(count);
     let l = &mut b.dev.latency;
     for r in &buf[..got] {
@@ -527,8 +536,10 @@ pub(crate) fn end_render_submit(sh: &Shared, b: &mut Backend) {
     b.dev.latency.in_render_submit = false;
 }
 
-/// The pre-present markers; returns the `VkPresentIdKHR` value (0 for none).
-pub(crate) fn before_present(sh: &Shared, b: &mut Backend) -> u64 {
+/// The pre-present markers; returns the `VkPresentIdKHR` value (0 for none). `paced`: the pacer presents it, and puts the
+/// NV markers around that present itself. AMD's stage is sent here either way, since it only has to come before the
+/// frame's present.
+pub(crate) fn before_present(sh: &Shared, b: &mut Backend, paced: bool) -> u64 {
     if b.dev.latency.wait_next_frame {
         return 0;
     }
@@ -543,15 +554,17 @@ pub(crate) fn before_present(sh: &Shared, b: &mut Backend) -> u64 {
             0
         }
         LAT_BEFORE_NV_PRESENT_START => {
-            mark_nv(sh, b, vk::LatencyMarkerNV::PRESENT_START, plan.present_id);
+            if !paced {
+                mark_nv(sh, b, vk::LatencyMarkerNV::PRESENT_START, plan.present_id);
+            }
             plan.present_id
         }
         _ => 0,
     }
 }
 
-/// After the present: `r` is what `vkQueuePresentKHR` returned.
-pub(crate) fn after_present(sh: &Shared, b: &mut Backend, present_id: u64, r: vk::Result) {
+/// After the present: `r` is what `vkQueuePresentKHR` returned; for a `paced` one, which is still to be made, SUCCESS.
+pub(crate) fn after_present(sh: &Shared, b: &mut Backend, present_id: u64, r: vk::Result, paced: bool) {
     if b.dev.latency.wait_next_frame {
         if r == vk::Result::SUCCESS || r == vk::Result::SUBOPTIMAL_KHR {
             b.dev.latency.wait_next_frame = false;
@@ -564,7 +577,7 @@ pub(crate) fn after_present(sh: &Shared, b: &mut Backend, present_id: u64, r: vk
     let plan = vk_latency_after_present(armed, l.can_timings, present_id, r.as_raw(), l.last_present_id, l.timing_poll_tick);
     b.dev.latency.last_present_id = plan.new_last_present_id;
     b.dev.latency.timing_poll_tick = plan.new_poll_tick;
-    if plan.emit_present_end != 0 {
+    if plan.emit_present_end != 0 && !paced {
         mark_nv(sh, b, vk::LatencyMarkerNV::PRESENT_END, present_id);
     }
     if plan.presented != 0 {
@@ -596,8 +609,13 @@ fn sleep_nv(sh: &Shared, b: &mut Backend, value: u64) -> (vk::Result, f64) {
     let sem = b.dev.latency.sleep_sem;
     let info = vk::LatencySleepInfoNV::default().signal_semaphore(sem).value(value);
     let t0 = monotonic_ticks();
-    // SAFETY: the live armed swapchain and the device's own sleep timeline; `info` lives across the call.
-    if let Err(r) = unsafe { nv.latency_sleep(chain(b), &info) } {
+    // The call only asks for the signal; the wait below holds no lock.
+    let asked = {
+        let _one = sh.graphics.lock();
+        // SAFETY: the live armed swapchain and the device's own sleep timeline; `info` lives across the call.
+        unsafe { nv.latency_sleep(chain(b), &info) }
+    };
+    if let Err(r) = asked {
         return (r, 0.0);
     }
     b.dev.latency.sleep_val = value;
@@ -651,6 +669,7 @@ pub(crate) fn sleep_with(sh: &Shared, b: &mut Backend, low_latency: bool) -> Out
                             .low_latency_mode(false)
                             .low_latency_boost(false)
                             .minimum_interval_us(0);
+                        let _one = sh.graphics.lock();
                         // SAFETY: the live swapchain; `off` lives across the call. Its result is moot: latency
                         // stands down next whatever it answers.
                         let _ = unsafe { nv.set_latency_sleep_mode(chain(b), Some(&off)) };

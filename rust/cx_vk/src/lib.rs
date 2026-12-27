@@ -1,8 +1,8 @@
 //! The Vulkan execution backend behind Alloy, in Rust: device, resources, pipelines, command-stream execution,
 //! present and the toolchain (loader, shaderc, VMA). The C# `VkBackend`/`VulkanToolchain` are the shim over it.
 //!
-//! `#![no_std]` + `alloc`. It owns no thread and uses no `std::sync`/`std::fs`: the C# shim keeps every
-//! worker it schedules (the link worker, FSR prewarm, warm compute, precompile) and calls the thread-safe entry
+//! `#![no_std]` + `alloc`. It owns one thread, frame generation's pacer (`device::pacer`), and uses no
+//! `std::sync`/`std::fs`: the C# shim keeps every worker it schedules (the link worker, FSR prewarm, warm compute, precompile) and calls the thread-safe entry
 //! points below from them. Host facilities come from `cx_host` (log, `SpinMutex`/`LazyGlobal`, `fs_os`, clock);
 //! the pure state machines come from `cx_core::graphics::{vk, rhi}` and are reused here, never copied.
 //!
@@ -22,6 +22,9 @@
 //!
 //! - **Game thread** (the thread that called `cxrs_vk_dev_create`): every create/destroy, submit, present,
 //!   upload, readback, residency and timing call. Checked on every call ([`error::Refusal::OffThread`]).
+//! - **The pacer** ([`device::pacer`]): presents frame generation's window images, each at its moment. It reaches
+//!   neither state above, only the handles it was started with; the graphics queue and the swapchain, which the game
+//!   thread uses beside it, are taken under [`backend::Shared`]'s `graphics` lock.
 //! - **Any thread**: the toolchain ([`toolchain`]: compile, cache, precompile), job runners
 //!   (`api::pipe_job_run`, `api::pipe_warm_compute_run`, `api::fx_fsr_prewarm_run`), caps/feature reads and the
 //!   fault crumb. Worker calls register in [`backend::Shared::enter_worker`]; destroy waits for them to leave.
@@ -37,7 +40,7 @@
 //! 1. **Command-stream decode** (`cx_core::graphics::rhi::decode`, on `cmd`'s `reader_step`/`align8`): every
 //!    read stays inside the span; every record and every trailing array starts 8-aligned; an array's byte length is
 //!    `count * size_of::<T>()` computed with checked multiplication (no wrap to a small length); the opcode
-//!    word maps to exactly one of [`types::Op`]'s 35 variants or the decode stops; enum bytes inside records
+//!    word maps to exactly one of [`types::Op`]'s 36 variants or the decode stops; enum bytes inside records
 //!    are checked by `from_u8`, never transmuted. Proof obligation: decode of any byte string either yields
 //!    a sequence of well-formed commands covering a prefix exactly, or a refusal, and never reads past `len`.
 //! 2. **Handle generations** (`cx_core::graphics::rhi::handles::HandleTable`): an id resolves only while its

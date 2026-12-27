@@ -8,3 +8,7 @@ shared/ffx_breadcrumbs_list.cpp
 shared/ffx_object_management.cpp
 components/dof/ffx_dof.cpp
 backends/shared/blob_accessors/ffx_dof_shaderblobs.cpp
+components/opticalflow/ffx_opticalflow.cpp
+backends/shared/blob_accessors/ffx_opticalflow_shaderblobs.cpp
+components/frameinterpolation/ffx_frameinterpolation.cpp
+backends/shared/blob_accessors/ffx_frameinterpolation_shaderblobs.cpp

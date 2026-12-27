@@ -204,6 +204,29 @@ fn a_screen_layer_draws_in_one_pass_binding_once() {
     assert_eq!(dev.live("pipeline"), 1);
 }
 
+/// Oracle: the blend factors by hand, per draw: over, additive, and a draw with no blend.
+#[test]
+fn a_screen_whose_alpha_is_the_worlds_share_has_every_draw_scale_it() {
+    let (zero, one, src_a, inv_a) =
+        (BlendFactor::Zero as u8, BlendFactor::One as u8, BlendFactor::SrcAlpha as u8, BlendFactor::OneMinusSrcAlpha as u8);
+    let factors = |b: AttachmentBlend| (b.enable, b.src_rgb, b.dst_rgb, b.src_a, b.dst_a);
+    assert_eq!(factors(world_alpha_blend(OVER)), (1, src_a, inv_a, zero, inv_a));
+    assert_eq!(factors(world_alpha_blend(1 + src_a * 16 + one)), (1, src_a, one, zero, one), "light added leaves the world whole");
+    assert_eq!(factors(world_alpha_blend(0)), (1, one, zero, zero, zero), "a solid draw hides it");
+    assert_eq!(factors(world_alpha_blend(1 + BlendFactor::DstColor as u8 * 16 + zero)), (1, BlendFactor::DstColor as u8, zero, zero, zero));
+
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = begun(&dev, &[]);
+    s.frame.world_alpha = 1;
+    record(&mut s, &dev, &[layer(0, VIEW_SCREEN, 0, 1)], &mut [draw(1)]);
+    assert_eq!(dev.s.borrow().last_pipe.unwrap().blend[0].src_a, zero);
+    // the same draw onto a screen whose alpha means nothing takes a pipeline of its own
+    s.frame.world_alpha = 0;
+    record(&mut s, &dev, &[layer(0, VIEW_SCREEN, 0, 1)], &mut [draw(1)]);
+    assert_eq!(dev.live("pipeline"), 2);
+}
+
 #[test]
 fn a_texture_change_rebinds_and_a_cleared_layer_clears_the_depth() {
     let _serial = TEST_SERIAL.lock();

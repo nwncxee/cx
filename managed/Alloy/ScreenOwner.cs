@@ -150,6 +150,6 @@ internal static unsafe class ScreenOwner
              + (s.Blank == 0 ? "" : $" ({s.Blank} before the screen, nothing shown)")
              + $", {s.Swallowed} engine clears swallowed, "
              + $"{s.Passed} passed, clear=({s.ClearR:F3},{s.ClearG:F3},{s.ClearB:F3})"
-             + (AlloyDevice.VulkanMade is VkBackend vk ? $", low-latency={vk.LowLatencyStatus}" : "");
+             + (AlloyDevice.VulkanMade is VkBackend vk ? $", low-latency={vk.LowLatencyStatus}{FrameGen.Stats(vk)}" : "");
     }
 }

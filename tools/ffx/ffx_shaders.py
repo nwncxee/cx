@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""FSR 3.1's and FidelityFX DoF's Vulkan shader permutation headers, as AMD's FidelityFX_SC writes them for the GLSL path.
+"""FSR 3.1's, its frame generation's and FidelityFX DoF's Vulkan shader permutation headers, as AMD's FidelityFX_SC writes them for the GLSL path.
 
     tools/ffx/ffx_shaders.py <glslang> <sdk dir> <out dir>
 
@@ -26,6 +26,8 @@ class Effect:
 # Lanczos and sharpening vary per pass, so 4 of the 64 keys are reachable. The rest index an empty entry: a flag change
 # there fails the context's creation, which CX refuses loudly, instead of running a wrong shader.
 # DoF: reverse depth, rings merged and a separate output, as CXDOF_FLAGS fixes them: one key of the 8.
+# Frame generation: optical flow has one option, which its host never sets; frame interpolation takes render-size and
+# unjittered motion and inverted depth, as CXFG_FLAGS fixes them. One key each.
 EFFECTS = [
     Effect('fsr3upscaler',
            ['FFX_FSR3UPSCALER_OPTION_REPROJECT_USE_LANCZOS_TYPE', 'FFX_FSR3UPSCALER_OPTION_HDR_COLOR_INPUT',
@@ -41,6 +43,17 @@ EFFECTS = [
     Effect('dof',
            ['FFX_DOF_OPTION_MAX_RING_MERGE_LOG', 'FFX_DOF_OPTION_COMBINE_IN_PLACE', 'FFX_DOF_OPTION_REVERSE_DEPTH'],
            {'FFX_DOF_OPTION_MAX_RING_MERGE_LOG': 1, 'FFX_DOF_OPTION_COMBINE_IN_PLACE': 0, 'FFX_DOF_OPTION_REVERSE_DEPTH': 1}),
+    Effect('opticalflow', ['FFX_OPTICALFLOW_OPTION_HDR_COLOR_INPUT'], {'FFX_OPTICALFLOW_OPTION_HDR_COLOR_INPUT': 0}),
+    Effect('frameinterpolation',
+           ['FFX_FRAMEINTERPOLATION_OPTION_LOW_RES_MOTION_VECTORS', 'FFX_FRAMEINTERPOLATION_OPTION_JITTER_MOTION_VECTORS',
+            'FFX_FRAMEINTERPOLATION_OPTION_INVERTED_DEPTH'],
+           {'FFX_FRAMEINTERPOLATION_OPTION_LOW_RES_MOTION_VECTORS': 1, 'FFX_FRAMEINTERPOLATION_OPTION_JITTER_MOTION_VECTORS': 0,
+            'FFX_FRAMEINTERPOLATION_OPTION_INVERTED_DEPTH': 1},
+           ['-DFFX_FRAMEINTERPOLATION_OPTION_UPSAMPLE_SAMPLERS_USE_DATA_HALF=0',
+            '-DFFX_FRAMEINTERPOLATION_OPTION_ACCUMULATE_SAMPLERS_USE_DATA_HALF=0',
+            '-DFFX_FRAMEINTERPOLATION_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF=1',
+            '-DFFX_FRAMEINTERPOLATION_OPTION_POSTPROCESSLOCKSTATUS_SAMPLERS_USE_DATA_HALF=0',
+            '-DFFX_FRAMEINTERPOLATION_OPTION_UPSAMPLE_USE_LANCZOS_TYPE=2']),
 ]
 KINDS = ['CBV', 'TextureSRV', 'TextureUAV', 'BufferSRV', 'BufferUAV', 'Sampler', 'RTAccelerationStructure']
 

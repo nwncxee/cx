@@ -17,7 +17,7 @@ use cx_core::graphics::rhi::decode::{self, ArraySpan, Decoded, HEAD_SIZES};
 use crate::error::Outcome;
 use crate::types::{
     BindSetCmd, BlitImageCmd, BufferBinding, ClearDepthCmd, ColorAttachment, CopyBufferCmd, CopyImageCmd,
-    CopyToBufferCmd, DepthBiasCmd, DepthRangeCmd, DepthState, DispatchCmd, DofCmd, DrawCmd, DrawIndexedCmd,
+    CopyToBufferCmd, DepthBiasCmd, DepthRangeCmd, DepthState, DispatchCmd, DofCmd, DrawCmd, DrawIndexedCmd, FrameGenCmd,
     ImageBinding, ImageId, IndexBufferCmd, MultiDrawCmd, IndirectCmd, PipelineId, PushConstantsCmd, RasterState, ReadImagesCmd,
     Rect, RenderPassCmd, UpdateBufferCmd, UpscaleCmd, VertexBufferCmd, ZeroBufferCmd,
 };
@@ -56,6 +56,7 @@ const _: () = {
     assert!(size_of::<DispatchCmd>() == HEAD_SIZES[32]);
     assert!(size_of::<DofCmd>() == HEAD_SIZES[33]);
     assert!(size_of::<ClearDepthCmd>() == HEAD_SIZES[34]);
+    assert!(size_of::<FrameGenCmd>() == HEAD_SIZES[35]);
     assert!(size_of::<ColorAttachment>() == decode::COLOR_ATTACHMENT_BYTES);
     assert!(size_of::<BufferBinding>() == decode::BUFFER_BINDING_BYTES);
     assert!(size_of::<ImageBinding>() == decode::IMAGE_BINDING_BYTES);
@@ -106,6 +107,7 @@ pub enum Cmd<'a> {
     DrawMeshTasks(DispatchCmd),
     DepthOfField(DofCmd),
     ClearDepthLayers(ClearDepthCmd),
+    FrameGenPrepare(FrameGenCmd),
 }
 
 /// A cursor over one list's bytes.
@@ -201,6 +203,7 @@ fn typed<'a>(bytes: &'a [u8], d: &Decoded) -> Outcome<Cmd<'a>> {
         32 => Cmd::DrawMeshTasks(head(bytes, d)?),
         33 => Cmd::DepthOfField(head(bytes, d)?),
         34 => Cmd::ClearDepthLayers(head(bytes, d)?),
+        35 => Cmd::FrameGenPrepare(head(bytes, d)?),
         _ => return Err(crate::Refusal::BadArg),
     })
 }

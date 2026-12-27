@@ -17,6 +17,8 @@
 //!   async staging soft-cap checks, upload alignment, inline update gating, first-fill & handover
 //!   planning, texel/block copy size compatibility, 2D/3D/array/cube region bounds & whole-mip
 //!   coverage, alias full-init checks, and readback/WhenDone retirement rules.
+//! - **Frame-generation pacing (`cx_vk::device::pacer`)**: the average time between real frames, and when a made and
+//!   a real frame are shown.
 //! - **Upscale (FSR 3.1) & DoF (`VkBackend.Upscale`, `VkBackend.Dof`)**: prewarm/ready/replace
 //!   decisions, FFX ring slot indexing, DoF subgroup/linear-depth capability gates, and parameter
 //!   validation/clamping.
@@ -24,6 +26,7 @@
 #![allow(clippy::manual_range_contains, clippy::too_many_arguments)]
 
 pub mod latency;
+pub mod pacing;
 pub mod present;
 pub mod residency;
 pub mod timing;
@@ -32,6 +35,7 @@ pub mod types;
 pub mod upscale;
 
 pub use latency::*;
+pub use pacing::*;
 pub use present::*;
 pub use residency::*;
 pub use timing::*;

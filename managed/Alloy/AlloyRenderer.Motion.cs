@@ -64,7 +64,7 @@ public sealed unsafe partial class AlloyRenderer
     /// accumulator carries one frame of the wrong camera. Flag writes only; safe from any point of the frame.</summary>
     public static void CameraCut()
     {
-        MotionVectors.Revoke(); TaaStage.Reset(); Fsr.Revoke(); VkSsrRevoke(); SsaoPassVk.Revoke();
+        MotionVectors.Revoke(); TaaStage.Reset(); Fsr.Revoke(); FrameGen.Revoke(); VkSsrRevoke(); SsaoPassVk.Revoke();
     }
 
     /// <summary>Did a skin's pose change since last frame? Bit for bit: a held pose re-solves to the same matrices.</summary>

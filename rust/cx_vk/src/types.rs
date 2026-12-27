@@ -80,7 +80,7 @@ const _: () = assert!(MAX_COLORS == 8);
 /// Bytes a pass may push (the shim's `PushConstants.Bytes`).
 pub const PUSH_CONSTANT_BYTES: usize = 128;
 /// Opcodes there are (the shim's `VkBackend.OpCount`).
-pub const OP_COUNT: usize = 35;
+pub const OP_COUNT: usize = 36;
 
 u8_enum! {
     /// A recorded command's opcode (the shim's `Op`). The stream holds it as an `i64` word.
@@ -91,12 +91,12 @@ u8_enum! {
         BindVertexBuffer = 18, DrawIndexedMulti = 19, SetDepthState = 20, SetRasterState = 21, SetDepthRange = 22,
         ReadImages = 23, DrawIndirect = 24, CopyImageToBuffer = 25, ClearImage = 26, GenerateMips = 27,
         BeginLabel = 28, EndLabel = 29, Upscale = 30, CopyBuffer = 31, DrawMeshTasks = 32, DepthOfField = 33,
-        ClearDepthLayers = 34,
+        ClearDepthLayers = 34, FrameGenPrepare = 35,
     }
 }
 
 impl Op {
-    /// The opcode an `i64` stream word names: C# writes `(long)op`, so only 0..=34 are valid.
+    /// The opcode an `i64` stream word names: C# writes `(long)op`, so only 0..=35 are valid.
     #[inline]
     pub const fn from_word(w: i64) -> Option<Self> {
         if w < 0 || w > 255 {
@@ -106,7 +106,7 @@ impl Op {
     }
 }
 
-const _: () = assert!(Op::ClearDepthLayers as usize + 1 == OP_COUNT);
+const _: () = assert!(Op::FrameGenPrepare as usize + 1 == OP_COUNT);
 
 u8_enum! {
     /// How a pass touches a resource (the shim's `Access`).
@@ -611,6 +611,26 @@ pub struct DofCmd {
     pub jitter_uv_y: f32,
 }
 
+/// `FrameGenPrepare`: the frame's half of frame generation, recorded once the screen holds everything but the UI. Only
+/// Rust records it, so the shim has no mirror.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+pub struct FrameGenCmd {
+    pub screen: ImageId,
+    pub depth: ImageId,
+    pub motion: ImageId,
+    pub render_w: i32,
+    pub render_h: i32,
+    pub frame_ms: f32,
+    pub near: f32,
+    pub far: f32,
+    pub fov_y: f32,
+    pub reset: u8,
+    /// `crate::execute::frame_gen::VIEW_*`
+    pub view: u8,
+    pub _pad: [u8; 2],
+}
+
 /// Depth test and write (the shim's `DepthState`); `SetDepthState`'s record and part of [`PipelineDescFfi`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable)]
 #[repr(C)]
@@ -1051,6 +1071,7 @@ assert_layout!(LabelCmd, 4);
 assert_layout!(ReadImagesCmd, 8, access @ 4);
 assert_layout!(UpscaleCmd, 68, jitter_x @ 24, render_w @ 40, frame_ms @ 48, fov_y @ 60, reset @ 64);
 assert_layout!(DofCmd, 48, coc_scale @ 12, jitter_uv_y @ 44);
+assert_layout!(FrameGenCmd, 40, render_w @ 12, frame_ms @ 20, reset @ 36, view @ 37);
 assert_layout!(DepthState, 3);
 assert_layout!(RasterState, 4);
 assert_layout!(AttachmentBlend, 7);

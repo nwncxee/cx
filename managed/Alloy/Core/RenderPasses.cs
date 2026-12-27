@@ -250,6 +250,13 @@ internal static class RenderPasses
         }, log);
         Reg(new PassLifecycle
         {
+            Name = "framegen",
+            SelfCheck = FrameGen.SelfCheck,
+            Revoke = FrameGen.Revoke,
+            ContextLost = FrameGen.Forget,
+        }, log);
+        Reg(new PassLifecycle
+        {
             Name = "dof",
             SelfCheck = DepthOfField.SelfCheck,
             Revoke = DepthOfField.Revoke,

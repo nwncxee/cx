@@ -266,6 +266,8 @@ pub enum Blend {
     /// Coverage over coverage, `src + dst * (1 - src)` per channel: the reactive mask's blend, which two effects on
     /// one pixel cannot take past 1.
     Cover = 5,
+    /// The source's alpha takes the target's place; the target's colour is kept.
+    Alpha = 6,
 }
 
 /// The attachment state [\`Blend\`] stands for.
@@ -297,6 +299,7 @@ pub fn blend_state(b: Blend) -> AttachmentBlend {
         Blend::Cover => {
             on(BlendFactor::One, BlendFactor::OneMinusSrcColor, BlendFactor::One, BlendFactor::OneMinusSrcColor)
         }
+        Blend::Alpha => on(BlendFactor::Zero, BlendFactor::One, BlendFactor::One, BlendFactor::Zero),
     }
 }
 

@@ -21,7 +21,7 @@ use super::cmd::{align8, MAX_ARENA_BYTES};
 
 /// Opcodes there are (`VkNative.OpCount` in `managed/Graphics/Vulkan/VkNative.cs` mirrors it).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const OP_COUNT: u8 = 35;
+pub const OP_COUNT: u8 = 36;
 
 /// The stream's end marker; reading stops at it.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -51,7 +51,7 @@ pub const OP_BEGIN_LABEL: u8 = 28;
 
 /// Each opcode's fixed record size in bytes, before its padding to 8 (indexed by opcode).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-pub const HEAD_SIZES: [usize; 35] = [
+pub const HEAD_SIZES: [usize; 36] = [
     0,  // End
     28, // BeginRenderPass: RenderPassCmd, then ColorAttachment[colors]
     0,  // EndRenderPass
@@ -87,6 +87,7 @@ pub const HEAD_SIZES: [usize; 35] = [
     12, // DrawMeshTasks: DispatchCmd
     48, // DepthOfField: DofCmd
     16, // ClearDepthLayers: ClearDepthCmd
+    40, // FrameGenPrepare: FrameGenCmd
 ];
 
 /// A `ColorAttachment` element of `BeginRenderPass`.
@@ -534,7 +535,8 @@ fn head_size(op: u8) -> usize {
         31 => 40,
         32 => 12,
         33 => 48,
-        _ => 16,
+        34 => 16,
+        _ => 40,
     }
 }
 
@@ -790,7 +792,7 @@ mod tests {
 
     #[test]
     fn bad_opcodes_are_refused() {
-        for word in [35i64, 255, 256, -1, i64::MIN, i64::MAX, 1 << 32] {
+        for word in [i64::from(OP_COUNT), 255, 256, -1, i64::MIN, i64::MAX, 1 << 32] {
             let mut s = Stream::new();
             s.put(&word.to_le_bytes()).put(&[0u8; 64]);
             let e = decode_at(&s.bytes, 0).unwrap_err();

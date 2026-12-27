@@ -191,6 +191,7 @@ source	cx_oitout.glsl	af875271c5199933
 source	cx_oitresolve_cs.glsl	4ae88389f184788b
 source	cx_oitresolve_f.glsl	6511f3e4655c57a1
 source	cx_oitweight.glsl	621c4481c47e1e0d
+source	cx_opaque_f.glsl	1ca75ee6a2d0b3ae
 source	cx_overlays.glsl	b066a68b44bdb3a7
 source	cx_own_fs.glsl	ef50ee0efa7baa62
 source	cx_own_vs.glsl	44ad959595849b32
@@ -748,6 +749,9 @@ interface	post taa resolve	loose=32,float uBlend@0+4/0,vec2 uJitterPx@8+8/0,int 
 stage	post movie	Vertex	001a4254cbbe2d84	vk-828ac4642ee90506b3d902e0edf419edd4dd30a54ae211870680d0141205ecdf.spv	2040	7604585cda8b444f
 stage	post movie	Fragment	e3cd2501d542b176	vk-0de0cdff7cd47d18091415e1c61b47d775c650dcf1fd164f1c72c9033d1a2a45.spv	1396	c57d551c1f369754
 interface	post movie	opaque=sampler2D uSrc@0.10t; push.Vertex=32; push.Fragment=32; Vertex= writes 0; Fragment=10 writes 0
+stage	post world alpha	Vertex	001a4254cbbe2d84	vk-828ac4642ee90506b3d902e0edf419edd4dd30a54ae211870680d0141205ecdf.spv	2040	7604585cda8b444f
+stage	post world alpha	Fragment	a7fcbbeb70da15ce	vk-d7b9454d34385d73d29eb375fb5d14ff066209f7d371c6eb9bc74e4e4dde9392.spv	884	688a732f84888613
+interface	post world alpha	push.Vertex=32; push.Fragment=32; Vertex= writes 0; Fragment= writes 0
 stage	post stack cx_postgam_fs	Vertex	e1c8327476246c76	vk-af8c1d01f48333809d53e8c03913f33d6aa0b1d29472ef04bed96d88b46255d1.spv	2244	8626afd05633cd52
 stage	post stack cx_postgam_fs	Fragment	52a68ef2b75a42c1	vk-f14dc759c91d9d36ebd46561f096b7ded98625bde21149ceebad56a33808c087.spv	3728	f23d9ef89aa99a81
 interface	post stack cx_postgam_fs	loose=16,float uDither@0+4/0,float uGamma@4+4/0; opaque=CxLoose CxLoose@0.4u,sampler2D uSrc@0.10t,sampler2D uDepth@0.12t; push.Vertex=32; push.Fragment=32; Vertex=52 writes 0; Fragment=10 12 52 writes 0
@@ -901,7 +905,7 @@ stage	glsl view selector, baked	Fragment	dc0ebd9f2ec0329b	vk-57a4703d326f38687ea
 interface	glsl view selector, baked	as glsl view selector
 stage	glsl no view selector	Vertex	fc5cf0f3bd6d8900	vk-e235f32da5cddbe5da5db46c8c2a4fe4978d7c4d6efbdcab3451e88854fccafa.spv	1476	54935b6b777f2405
 stage	glsl no view selector	Fragment	3355b6caa7934685	vk-3b938e14428df87c07bf11f56418645373f58cb5adb7288eba6d8c10c9874ef7.spv	868	711f2443b517ddf8
-interface	glsl no view selector	push.Vertex=32; push.Fragment=32; Vertex= writes 0; Fragment= writes 0
+interface	glsl no view selector	as post world alpha
 stage	glsl std140 block	Fragment	ebcfb9a2a303a0c4	vk-8308e078dec43f5afd1ca89e65dde69518f2e85c21c96da383fb516691846a25.spv	1556	d102159a6e70a7d5
 interface	glsl std140 block	Fragment=52 writes 0
 stage	glsl utf-8 comment	Compute	4ed0dcfb9f52f565	vk-cdab145691d8e3efa365f4f138f8ec65e73813e48fa85d5157d56b4bc4663397.spv	336	b143b58bbc853bda
@@ -926,13 +930,13 @@ stage	glsl an array length past int	Fragment	46da6e7539c00192	vk-1367288d0cfda75
 refused	glsl one loose name of two types	loose uniform uTint is declared as both vec4 and vec3
 stage	glsl a fragment input no vertex stage writes	Vertex	fc5cf0f3bd6d8900	vk-e235f32da5cddbe5da5db46c8c2a4fe4978d7c4d6efbdcab3451e88854fccafa.spv	1476	54935b6b777f2405
 stage	glsl a fragment input no vertex stage writes	Fragment	99178257f712e7f8	vk-d2eb8a82b9efe73218235bae157026ae831bae582275ea7e812a71c334a40b97.spv	956	d51004af2c26c03f
-interface	glsl a fragment input no vertex stage writes	as glsl no view selector
+interface	glsl a fragment input no vertex stage writes	as post world alpha
 stage	glsl two samplers on one binding	Vertex	fc5cf0f3bd6d8900	vk-e235f32da5cddbe5da5db46c8c2a4fe4978d7c4d6efbdcab3451e88854fccafa.spv	1476	54935b6b777f2405
 stage	glsl two samplers on one binding	Fragment	78ff867ff81cc840	vk-728a5d8835f1655117bc814ce3648224272b5b57b3e8ed519b9c7c300ec58b63.spv	1160	a831d1952103b97a
 interface	glsl two samplers on one binding	opaque=sampler2D uA@0.3t,sampler2D uNrmTex@0.3t; push.Vertex=32; push.Fragment=32; Vertex= writes 0; Fragment=3 3 writes 0
 stage	glsl a carriage return	Vertex	33a4e094c238b2ed	vk-8074e32ba3816423d60f5ee55f65e4b76fb094e682e7e781d1a11a1d56d46a3e.spv	1476	54935b6b777f2405
 stage	glsl a carriage return	Fragment	b6c431c80051cb58	vk-c0dd8dc037c04e93726bd3d6e9a8db708e922303fb72fc5177dbaa69c3c52e0f.spv	864	08e9b2c7913fff2d
-interface	glsl a carriage return	as glsl no view selector
+interface	glsl a carriage return	as post world alpha
 stage	glsl no version line	Vertex	7b9930b9ca4d1300	vk-bec748aa2912ce8a94ee916dc76c3f89f8c9de213f31d2017c8274075c7ea51b.spv	error shader oracle: error: #version: Desktop shaders for Vulkan SPIR-V require version 140 or higher\n
 stage	glsl no version line	Fragment	46da6e7539c00192	vk-1367288d0cfda751d191f082a0fe349626b183fda83c62cd0256a707f929b86e.spv	864	08e9b2c7913fff2d
 stage	glsl an empty stage	Vertex	fc5cf0f3bd6d8900	vk-e235f32da5cddbe5da5db46c8c2a4fe4978d7c4d6efbdcab3451e88854fccafa.spv	1476	54935b6b777f2405

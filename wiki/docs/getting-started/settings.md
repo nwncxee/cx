@@ -39,6 +39,17 @@ The game's fonts include the classic bitmap ones: **Classic Dialog**, **Classic 
 - They grow in whole steps: normal size, then double, then triple. A small change to the text size or UI scale may not change them at all.
 - Letters they don't have, such as Cyrillic, are drawn in the default font.
 
+## Frame generation
+
+**Frame generation** (`post.framegen`, off by default) adds an extra picture between every two the game draws, using AMD FSR 3.1. Motion looks smoother on a fast screen, and it works on any graphics card that runs Alloy, not only AMD's.
+
+- **It works best from about 60 real frames per second.** The extra pictures are guesses made from the frames around them. The further apart those are, the more often a guess is wrong, and you see it as a shimmer around moving things.
+- **It doesn't make the game respond faster.** To put a picture between two frames, CX has to finish the newer one first and then hold it back. In our tests that added about 15 ms between your input and the screen. NVIDIA Reflex and AMD Anti-Lag stay on to keep it down.
+- **With vertical sync on, the game draws at most half your screen's refresh rate**, since every second refresh shows an extra picture. On a 60 Hz screen that means 30 real frames, so leave it off there, or turn vertical sync off.
+- **It costs some graphics time and memory.** If your card is already at its limit, the real frame rate drops a little when you turn it on.
+
+The FPS overlay shows both numbers, as in `72 FPS (FG: 144 FPS)`: first the frames the game draws, then what reaches your screen. Frame generation pauses by itself in menus, on loading screens and during movies.
+
 ## Settings, knobs, and `cx.cfg`
 
 You'll see three related terms across this wiki:

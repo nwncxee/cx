@@ -11,8 +11,10 @@ pub const FRAMES_IN_FLIGHT: usize = 2;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_SLOTS: usize = 16;
 
+/// Acquire semaphores: a frame acquires up to two window images (a generated frame's and its own), so the frames in
+/// flight hold two each and one more is always free.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ACQUIRE_RING: usize = 3;
+pub const ACQUIRE_RING: usize = 5;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const ACQUIRE_OFF_TIMELINE: i64 = i64::MAX;
@@ -124,6 +126,8 @@ verus! {
             && 0 <= t.acquire_waited_by[0]
             && 0 <= t.acquire_waited_by[1]
             && 0 <= t.acquire_waited_by[2]
+            && 0 <= t.acquire_waited_by[3]
+            && 0 <= t.acquire_waited_by[4]
     }
 
     pub open spec fn spec_next_stamp(t: &TimelineState) -> int {

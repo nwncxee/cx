@@ -11,8 +11,8 @@ internal static class Post
     internal static readonly Knob<float> Scale, Exposure, Bloom, Threshold, Knee,
                                          AcesMix, TmKnee, Dither, TaaBlend, TaaSharp, ToonBands, ToonInk, ToonEdge;
     internal static readonly Knob<string> Aa;
-    internal static readonly Knob<bool> Taau, HalfRes, Stack, FbPost, ClearViz, SkyRaw;
-    internal static readonly Knob<int> Smaa, Tonemap, Viz;
+    internal static readonly Knob<bool> Taau, HalfRes, Stack, FbPost, ClearViz, SkyRaw, FrameGen;
+    internal static readonly Knob<int> Smaa, Tonemap, Viz, FrameGenView;
     /// <summary>Anisotropic samples a linear mipmapped texture's sampler asks for; clamped to the device's
     /// ceiling at sampler creation. Samplers are minted with the texture, so this is read as <c>Boot</c>.</summary>
     internal static readonly Knob<int> Aniso;
@@ -23,7 +23,12 @@ internal static class Post
     {
         G = KnobGroup.Declare("post", "Graphics", "Post-Processing", order: 610, title: "Anti-aliasing & image", alloyOnly: true);
         G.Status = PostChain.Describe;
-        G.PanelStatus = CX.Alloy.Fsr.PanelLine;
+        G.PanelStatus = static () => (CX.Alloy.Fsr.PanelLine(), CX.Alloy.FrameGen.PanelLine()) switch
+        {
+            ("", string fg) => fg,
+            (string fsr, "") => fsr,
+            (string fsr, string fg) => fsr + " " + fg,
+        };
 
         G.Section("Anti-aliasing & scaling");
         Aa = G.Dropdown("aa", "Anti-aliasing", new[] { AaFsr, AaSmaa, AaOff }, AaFsr, new[] { "FSR 3.1", "SMAA", "Off" },
@@ -42,6 +47,9 @@ internal static class Post
                            help: "Keeps floor and wall textures crisp when viewed at sharp angles. Higher looks sharper in the distance. Requires a restart.");
         TaaSharp = G.Slider("taasharp", "Temporal sharpening", 0f, 1f, 0.05f, 0.3f, tier: Tier.Advanced,
                             help: "Restores fine texture crispness softened by FSR 3.1 or temporal anti-aliasing. 0 disables extra sharpening.").AllowServer();
+        FrameGen = G.Toggle("framegen", "Frame generation", false,
+                            help: "Adds a generated frame between every two real ones, for smoother motion.");
+        FrameGenView = G.Slider("framegenview", "framegenview", 0, 2, 1, 0, tier: Tier.ChatOnly);
         G.Section("Color & bloom");
         Exposure = G.Slider("exposure", "Exposure", 0.25f, 4f, 0.05f, 1f,
                             help: "Adjusts overall image brightness before tone mapping. 1 keeps the area's natural brightness.").AllowServer();
