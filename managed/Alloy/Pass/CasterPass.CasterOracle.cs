@@ -93,19 +93,12 @@ public sealed unsafe partial class CasterPass
         private static void Fresh()
         {
             Release("");
-            foreach (Array a in (Array[])[_dynStamp, _held.MoveHits, _liveStamp, _liveIdxSeq, _liveVisit, _gDirtyMark, _cubeFade, CubeFade, _cubeMovedAt, _cubeMovedPrev, _cubeLastPos, _cubeKeyPos,
+            foreach (Array a in (Array[])[_cubeFade, CubeFade, _cubeMovedAt, _cubeMovedPrev, _cubeLastPos, _cubeKeyPos,
                      _cubeKeyFar, _cubeHeldRun, _cubeRoam, _dynHeldRun, _dynPageValid, _dynPageMask, _dynPageNear, CubeDynNear, CubeLight, CubeLightId, CubeDynSphere, CascadeVp, CascadeTexel, CascadeRange, CascadeFitRadius,
-                     _sunFitC, _sunKeyVp, _sunKeyCombined, _sunDynVp, _bakeWhy, _sunStaticL, _dbTexMask.Keys, _streamMask.DynamicGhost]) Array.Clear(a);
-            foreach (Array a in (Array[])[_liveDyn, _liveSkinned, _liveCreature, _liveObj, _liveOff, _liveGenOf, _liveCx, _liveCy, _liveCz, _liveR, _liveIdxCount, _liveFirst, _liveBaseVert, _liveVao, _livePrim, _liveItem,
-                     _liveSlot, _liveIdx, _liveTex, _liveCut, _liveContent, _liveOpaque, _liveBlend, _liveFade, _gSrc, _gKey, _gLive, _gVao, _gPrim, _gTex, _gContent, _gStart, _gLen, _gStage, _gTexId, _gCut, _gAt, _gDynN]) Array.Clear(a);
+                     _sunFitC, _sunKeyVp, _sunKeyCombined, _sunDynVp, _bakeWhy, _sunStaticL]) Array.Clear(a);
+            CasterTable.NewForCheck();
             AlloyRenderer.CasterMotionForgottenForCheck();
-            _streamMask.Pending.Clear();
             (_frameSeq, _cascadeStamp, _cubeStamp, _coverStamp, _frames, _loggedOnce, _noSunLogged) = (0, -1, -1, -1, 0, true, false);
-            (_collectSeq, _collectedAt, _lastCollectFrame, _liveEpoch, _gCollectSeq, _listVer, _gListVer) = (0, -1, -1, -1, -1, 0, 0);
-            (_gN, _gGroups, _gDrawN, _gMasked, _gCreatures, _gDirtyN, _dMoverCount, _sMoverCount, _dPrevCount, _visitN, _offN, _offOverflow) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false);
-            (_admit.N, _admit.Overflow, _admit.StagedLiveCount) = (0, false, -1);
-            (_streamMask.SplitCount, _held.N, _moverClusters.DynCount, _moverClusters.EvCount) = (0, 0, 0, 0);
-            _gInc.ResetFull();
             (_coverKeyVp, _coverC) = (default, default);
             (_rxValid, _rxForce, _rxPending, _sunUpX, _coverUpX, _cubeNearSeen) = (false, false, false, false, false, 0f);
             (_was.SunDark, _was.InModule, _was.Available, _probeLeft) = (false, false, false, 0);
@@ -184,20 +177,20 @@ public sealed unsafe partial class CasterPass
             if (Skipped) return;
             _reached = true;
             if (InOrder) AlloyRenderer.CasterTouchedInOrderForCheck();
-            long collects = _collects, visited = _visitSum;
-            int seq = _collectSeq, list = _listVer, gen = _liveGen;
+            long collects = _count.Collects, visited = _count.Visited;
+            int seq = CasterTable.Now.Collect, list = CasterTable.Now.List, gen = CasterTable.Now.Generation;
             AlloyStand stand = AlloyGate.StandForCheck(AlloyStand.Alloy);
             try { OnPassSlot(); }
             finally { AlloyGate.StandForCheck(stand); }
-            if (_collectedAt != _frameSeq) { _rows.Add(("list", "not looked at")); }
+            if (CasterTable.Now.FreshAt != _frameSeq) { _rows.Add(("list", "not looked at")); }
             else
             {
-                string how = _collects != collects ? "collected" : _liveGen != gen ? "admitted" : "walked";
-                _rows.Add(("list", string.Create(Inv, $"{how}, {_visitSum - visited} looked at, {_liveCount} cast{(_listVer != list ? ", another list" : "")}{(_collectSeq != seq ? ", numbered anew" : "")}{(_frameInvalidate ? ", everything baked again" : "")}{(_rxForce ? ", another view" : "")}{(_gStaged ? "" : ", not staged")}")));
+                string how = _count.Collects != collects ? "collected" : CasterTable.Now.Generation != gen ? "admitted" : "walked";
+                _rows.Add(("list", string.Create(Inv, $"{how}, {_count.Visited - visited} looked at, {_liveCount} cast{(CasterTable.Now.List != list ? ", another list" : "")}{(CasterTable.Now.Collect != seq ? ", numbered anew" : "")}{(_frameInvalidate ? ", everything baked again" : "")}{(_rxForce ? ", another view" : "")}{(_gStaged ? "" : ", not staged")}")));
             }
             _rows.Add(("casters", Casters()));
             _rows.Add(("movers", Movers()));
-            _rows.Add(("clusters", $"dyn {Spheres(_moverClusters.Dyn, _moverClusters.DynCount)} | events {Spheres(_moverClusters.Ev, _moverClusters.EvCount)}"));
+            _rows.Add(("clusters", $"dyn {Spheres(CasterTable.MovingSpheres, CasterTable.Now.MovingSpheres)} | events {Spheres(CasterTable.EventSpheres, CasterTable.Now.EventSpheres)}"));
             _rows.Add(("batches", Batches()));
             _rows.Add(("draws", Draws()));
             _rows.Add(("planes", _planes));
@@ -352,33 +345,33 @@ public sealed unsafe partial class CasterPass
         {
             var all = new List<string>();
             for (int i = 0; i < _liveCount; i++)
-                all.Add(string.Create(Inv, $"{i}={_liveSlot[i]} ({Num(_liveCx[i])} {Num(_liveCy[i])} {Num(_liveCz[i])}) r{Num(_liveR[i])} {_liveIdxCount[i]}@{_liveFirst[i]}+{_liveBaseVert[i]} v{_liveVao[i] - AlloyRenderer.DbVaoBase}/{_livePrim[i]}/{_liveItem[i]} {Texture(_liveTex[i])} c{(int)_liveCut[i]}{(_liveContent[i] != 0 ? $" f{_liveContent[i]}" : "")} o{_liveObj[i]} ")
-                        + Flags((_liveOpaque[i], 'o'), (_liveBlend[i], 'b'), (_liveFade[i], 'f'), (_liveSkinned[i], 's'), (_liveCreature[i], 'c'), (_liveDyn[i], 'm'), (_liveOff[i], '!')));
+                all.Add(string.Create(Inv, $"{i}={_live[i].Slot} ({Num(_live[i].C.X)} {Num(_live[i].C.Y)} {Num(_live[i].C.Z)}) r{Num(_live[i].R)} {_live[i].Count}@{_live[i].First}+{_live[i].Base} v{_live[i].Format}/0/-1 {Texture(_live[i].Texture)} c{(int)_live[i].Cut}{(_live[i].Content != 0 ? $" f{_live[i].Content}" : "")} o{_live[i].Object} ")
+                        + Flags(((_live[i].Cls == AlloyClass.Opaque), 'o'), ((_live[i].Cls == AlloyClass.Blended), 'b'), (_live[i].Faded, 'f'), (_live[i].Skinned, 's'), (_live[i].Creature, 'c'), (_live[i].Moves, 'm'), (_live[i].Off, '!')));
             return List(all, " | ");
         }
 
         private string Movers()
         {
-            string Of(int[] at, int n) => List([.. at.Take(n).Select(Int)]);
+            string Of(Lent<int> at, int n) => List([.. at.Slice(0, n).ToArray().Select(Int)]);
             var ghosts = new List<string>();
-            for (int q = 0; q < _ghostCount; q++) ghosts.Add($"({Num(_ghostCx[q])} {Num(_ghostCy[q])} {Num(_ghostCz[q])}) r{Num(_ghostR[q])}{(_streamMask.DynamicGhost[q] ? "m" : "")}");
-            return $"moved {Of(_moverIdx, _moverCount)} | moving {Of(_dMoverIdx, _dMoverCount)}{(_held.N > 0 ? $", {_held.N} held" : "")} | came or changed {Of(_sMoverIdx, _sMoverCount)}, {_streamMask.SplitCount} of them stand | gone {List(ghosts)}";
+            for (int q = 0; q < _ghostCount; q++) ghosts.Add($"({Num(_ghost[q].Center.X)} {Num(_ghost[q].Center.Y)} {Num(_ghost[q].Center.Z)}) r{Num(_ghost[q].Radius)}{(CasterTable.GhostMoved[q] ? "m" : "")}");
+            return $"moved {Of(CasterTable.Movers, _moverCount)} | moving {Of(CasterTable.Moving, _dMoverCount)}{(CasterTable.Now.Held > 0 ? $", {CasterTable.Now.Held} held" : "")} | came or changed {Of(CasterTable.Events, _sMoverCount)}, {CasterTable.Now.StillEvents} of them stand | gone {List(ghosts)}";
         }
 
-        private string Spheres(MoverSphere[] of, int n) => List([.. of.Take(n).Select(static s => $"{At(s.Center)} r{Num(s.Radius)}")]);
+        private string Spheres(Lent<MoverSphere> of, int n) => List([.. of.Slice(0, n).ToArray().Select(static s => $"{At(s.Center)} r{Num(s.Radius)}")]);
 
         private string Batches()
         {
             var all = new List<string>();
             for (int g = 0; g < _gGroups; g++)
-                all.Add(string.Create(Inv, $"{_gStart[g]}+{_gLen[g]}~{_gDynN[g]} s{_gStage[g]} c{(int)_gCut[g]} v{_gVao[g] - AlloyRenderer.DbVaoBase}/{_gPrim[g]}{(_gContent[g] != 0 ? $" f{_gContent[g]}" : "")}"));
-            return $"{_gGroups} of {_gN}, {_gDrawN} drawn, {_gMasked} masked, {_gCreatures} posed{(_gInc.TailGroups != 0 ? $", {_gInc.TailGroups} behind" : "")}{(_gInc.Tombstones != 0 ? $", {_gInc.Tombstones} empty" : "")}: {List(all, " | ")}";
+                all.Add(string.Create(Inv, $"{_gBatch[g].Start}+{_gBatch[g].Len}~{_gBatch[g].Moving} s{_gBatch[g].Stage} c{(int)_gBatch[g].Cut} v{_gBatch[g].Vao - AlloyRenderer.DbVaoBase}/0{(_gBatch[g].Content != 0 ? $" f{_gBatch[g].Content}" : "")}"));
+            return $"{_gGroups} of {_gN}, {_gDrawN} drawn, {CasterTable.Now.Masked} masked, {CasterTable.Now.Creatures} posed{(CasterTable.Now.Tails != 0 ? $", {CasterTable.Now.Tails} behind" : "")}{(CasterTable.Now.Tombstones != 0 ? $", {CasterTable.Now.Tombstones} empty" : "")}: {List(all, " | ")}";
         }
 
         private string Draws()
         {
             var all = new List<string>();
-            for (int d = 0; d < _gN; d++) all.Add($"{(_gLive[d] < 0 ? "x" : Int(_gLive[d]))}={Src(_gSrc[d])}");
+            for (int d = 0; d < _gN; d++) all.Add($"{(CasterTable.RowOf[d] < 0 ? "x" : Int(CasterTable.RowOf[d]))}={Src(CasterTable.Source[d])}");
             return List(all, " | ");
         }
 
@@ -423,7 +416,7 @@ public sealed unsafe partial class CasterPass
             Vector3[] fits = [.. MemoryMarshal.Cast<float, Vector3>(_sunFitC)];
             for (int i = 0; i < _cascades; i++)
             {
-                SunMotion m = _streamMask.Sun[i];
+                SunMotion m = _reuse.Sun[i];
                 all.Add($"sun {i} {Flags((_sunBaked[i], 'b'), (_sunHadMover[i], 'e'), (_sunFitValid[i], 'f'), (_sunKeyCombined[i], 'c'), (_sunCombined[i], 'C'), (_sunDynValid[i], 'm'))} {Matrix(_sunKeyVp[i])} {Matrix(_sunDynVp[i])} at {At(fits[i])} {_sunWinBaked[i]} dir {At(m.Dir)} r{Num(m.Radius)} {m.Size}{(m.UpX ? "x" : "")} {m.Frame}");
             }
             for (int j = 0; j < _cubeLights; j++)
@@ -447,9 +440,9 @@ public sealed unsafe partial class CasterPass
 
         private static long[] Counts() =>
             [.. _bakeWhy, _cubeBakedSlots, _cubeSkippedSlots, _cubeOffSlots, _cubeHeldSlots, _cubeRoamSlots, _cubeTurnovers, _cubeDynBakedPages, _cubeDynBakedFaces, _cubeDynSkipped,
-             _sunBakedViews, _sunSkippedViews, _sunDynBakedViews, _sunDynSkipped, _streamMask.DynamicOnly, _streamMask.SunHits, _streamMask.SunReuse, _streamMask.CubeReuse, _mvMatrix, _mvBone, _mvDangly, _mvAppear, _degenSum, _nanMovers,
-             _noRecordSum, _submitMasked, _maskNoTex, _maskNoProg, _dSrcFrames, _dSrcDraws, _dSrcOver, _dSrcHalf, _dSrcAudits, _dSrcMiss, _dSrcExtra, _gStaleWords, _gAudits, _layerFlushFails,
-             HotSlots, HotSpheres, HotEngulf, HotRoam, MoverFrames, _cubeLightsSum, _viewSum, _rxEpochs, CoverBakes, CoverHeld, _sky.Bakes, _sky.Held, _texQueried, _texWithAlpha, _collects, _moverSum, _liveSum];
+             _sunBakedViews, _sunSkippedViews, _sunDynBakedViews, _sunDynSkipped, _count.DynamicOnly, _reuse.SunHits, _reuse.SunReuse, _reuse.CubeReuse, _count.Turned, _count.Posed, _count.Cloths, _count.Came, _count.Degenerate, _count.NotFinite,
+             _count.NoRecord, _count.Masked, _count.NoTexture, _count.NoProgram, _count.Sourced, _count.SourcedRecords, _count.Over, _count.Half, _count.SourceAudits, _count.SourceMissed, _count.SourceExtra, _count.Stale, _count.Audits, _layerFlushFails,
+             HotSlots, HotSpheres, HotEngulf, HotRoam, MoverFrames, _cubeLightsSum, _viewSum, _rxEpochs, CoverBakes, CoverHeld, _sky.Bakes, _sky.Held, _count.Textures, _count.TexturesCut, _count.Collects, _count.Movers, _count.Listed];
 
         private string Counted()
         {
@@ -463,30 +456,30 @@ public sealed unsafe partial class CasterPass
         /// <summary>What the lists say of each other, and of whom they speak.</summary>
         private void Sound()
         {
-            if (_collectedAt != _frameSeq) return;
+            if (CasterTable.Now.FreshAt != _frameSeq) return;
             for (int i = 0; i < _liveCount; i++)
             {
-                int slot = _liveSlot[i];
-                _expect(_liveIdx[slot] == i && _liveIdxSeq[slot] == _collectSeq || _liveOff[i], $"seat {slot} casts {i}th and says {_liveIdx[slot]}");
-                if (_liveOff[i]) continue;
-                _expect(AlloyRenderer.CastOk(slot) && AlloyRenderer.SlotEnrollGen(slot) == _liveGenOf[i], $"the {i}th caster is seat {slot}, which casts nothing");
+                int slot = _live[i].Slot;
+                _expect(_seat[slot].Row == i && _seat[slot].Of == CasterTable.Now.Collect || _live[i].Off, $"seat {slot} casts {i}th and says {_seat[slot].Row}");
+                if (_live[i].Off) continue;
+                _expect(AlloyRenderer.CastOk(slot) && AlloyRenderer.SlotEnrollGen(slot) == _live[i].Enroll, $"the {i}th caster is seat {slot}, which casts nothing");
             }
-            if (!_gStaged || _gCollectSeq != _collectSeq) return;
+            if (!_gStaged || CasterTable.Now.StagedCollect != CasterTable.Now.Collect) return;
             int at = 0;
             for (int g = 0; g < _gGroups; g++)
             {
-                _expect(_gStart[g] == at, $"batch {g} begins at {_gStart[g]} and not at {at}");
+                _expect(_gBatch[g].Start == at, $"batch {g} begins at {_gBatch[g].Start} and not at {at}");
                 int moving = 0;
-                for (int end = at + _gLen[g]; at < end; at++)
+                for (int end = at + _gBatch[g].Len; at < end; at++)
                 {
-                    CasterSrcRec r = _gSrc[at];
+                    CasterSrcRec r = CasterTable.Source[at];
                     if (r.SetFlag != 0) moving++;
-                    int i = _gLive[at];
+                    int i = CasterTable.RowOf[at];
                     if (i < 0) { _expect(r is { IndexCount: 0, SetFlag: 0 }, $"draw {at} is nobody's and draws {Src(r)}"); continue; }
-                    _expect(_gAt[i] == at && r.Slot == (uint)_liveSlot[i] && r.Batch == (uint)g && r.OutBase == (uint)_gStart[g], $"draw {at} of batch {g} is caster {i}'s, whose draw is {_gAt[i]}: {Src(r)}");
-                    _expect(r.IndexCount == (_liveOff[i] ? 0u : (uint)_liveIdxCount[i]) && r.SetFlag == (_liveDyn[i] ? 1u : 0u), $"draw {at} is {Src(r)}, and caster {i} is {(_liveOff[i] ? "off" : "on")}, {(_liveDyn[i] ? "moving" : "still")}");
+                    _expect(_live[i].Staged == at && r.Slot == (uint)_live[i].Slot && r.Batch == (uint)g && r.OutBase == (uint)_gBatch[g].Start, $"draw {at} of batch {g} is caster {i}'s, whose draw is {_live[i].Staged}: {Src(r)}");
+                    _expect(r.IndexCount == (_live[i].Off ? 0u : (uint)_live[i].Count) && r.SetFlag == (_live[i].Moves ? 1u : 0u), $"draw {at} is {Src(r)}, and caster {i} is {(_live[i].Off ? "off" : "on")}, {(_live[i].Moves ? "moving" : "still")}");
                 }
-                _expect(moving == _gDynN[g], $"batch {g} holds {moving} that move and says {_gDynN[g]}");
+                _expect(moving == _gBatch[g].Moving, $"batch {g} holds {moving} that move and says {_gBatch[g].Moving}");
             }
             _expect(at == _gN, $"{_gN} draws, and {at} in batches");
         }

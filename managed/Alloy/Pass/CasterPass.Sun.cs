@@ -162,10 +162,10 @@ public sealed unsafe partial class CasterPass
     private static RustCasterStagingStamp CurrentStagingStamp(int frame) => new()
     {
         Frame = frame,
-        LiveGen = _liveGen,
-        Epoch = _liveEpoch,
-        Collect = _collectSeq,
-        ListVer = _listVer,
+        LiveGen = CasterTable.Now.Generation,
+        Epoch = CasterTable.Now.Epoch,
+        Collect = CasterTable.Now.Collect,
+        ListVer = CasterTable.Now.List,
         Draws = _gN,
         Live = _liveCount,
         Valid = 1,
@@ -173,7 +173,7 @@ public sealed unsafe partial class CasterPass
 
     private static bool StableSunSource()
         => _gStaged && !_frameInvalidate && _ghostCount == 0 && _vk.PendingContent.Count == 0
-           && _gCollectSeq == _collectSeq && _gListVer == _listVer && !_gInc.MaskMoveOverflow;
+           && CasterTable.Now.StagedCollect == CasterTable.Now.Collect && CasterTable.Now.StagedList == CasterTable.Now.List;
 
     private struct SunMotion
     {
@@ -194,14 +194,14 @@ public sealed unsafe partial class CasterPass
         bool invalidate = _frameInvalidate;
         _sunRan = true; _sunScanned = true;
         RustCasterStagingStamp curStamp = CurrentStagingStamp(_frameSeq);
-        bool clean = StableSunSource() && _gInc.DirtyRecN == 0 && !_gInc.DirtyOverflow
-                     && _gInc.MaskMoveN == 0 && RustHost.P18PassLightCasterPrevSunMatches(in curStamp);
+        bool clean = StableSunSource() && _reuse.Staged is { ChangedCount: 0, More: false }
+                     && RustHost.P18PassLightCasterPrevSunMatches(in curStamp);
         // #306: the split runs only when its array exists -- shadow.sundyn 0 or a refused allocation is the
         // combined bake everywhere, exactly as /shadow split 0 spells it.
         // On Vulkan the array is the bake's own, made at the first view that names it, so the dial alone decides.
         bool split = _split && _sunSplitCfg;
-        bool sameList = split && _ghostCount != 0 && _gStaged && !invalidate && !_gInc.DirtyOverflow
-                        && !_gInc.MaskMoveOverflow && _vk.PendingContent.Count == 0
+        bool sameList = split && _ghostCount != 0 && _gStaged && !invalidate && !_reuse.Staged.More
+                        && _vk.PendingContent.Count == 0
                         && RustHost.P18PassLightCasterLastSplitMatches(in curStamp);
         // The degrade window ticks once per sun frame. A layer whose static half re-baked on >= 90% of the
         // window's frames is paying two bakes where one combined bake would do; it degrades to today's
@@ -237,7 +237,7 @@ public sealed unsafe partial class CasterPass
             { c = focus; latched++; FrameZones.Count(FrameZones.Ev.SunLatch); }
             // depth range only across the fit sphere: the upstream margin is the CULL's (RenderView, InFit), and
             // DEPTH_CLAMP pancakes what stands in it onto the near plane
-            ref SunMotion motion = ref _streamMask.Sun[i];
+            ref SunMotion motion = ref _reuse.Sun[i];
             bool shifted = _sunFitValid[i] && c != oldCenter;
             bool continuous = RustHost.P18PassLightCasterSunMotionContinuous(
                 invalidate, _sunBaked[i], _sunFitValid[i], shifted,
@@ -265,24 +265,24 @@ public sealed unsafe partial class CasterPass
             bool ghost = false;
             for (int q = 0; q < _ghostCount && !ghost; q++)
             {
-                if (!InFit(_ghostCx[q] - c.X, _ghostCy[q] - c.Y, _ghostCz[q] - c.Z,
-                           _ghostR[q], dir, radius, radius + margin)) continue;
-                if (sameList && !combined && !keyChanged && _streamMask.DynamicGhost[q]) continue;
+                if (!InFit(_ghost[q].Center.X - c.X, _ghost[q].Center.Y - c.Y, _ghost[q].Center.Z - c.Z,
+                           _ghost[q].Radius, dir, radius, radius + margin)) continue;
+                if (sameList && !combined && !keyChanged && CasterTable.GhostMoved[q]) continue;
                 ghost = true;
             }
             int staticN = combined ? _sMoverCount : SplitEventCount;
-            bool staticEvt = ghost || AnyInFit(_sMoverIdx, staticN, c, dir, radius, margin);
-            bool hasMover = combined ? ghost || AnyInFit(_moverIdx, _moverCount, c, dir, radius, margin) : staticEvt;
+            bool staticEvt = ghost || AnyInFit(CasterTable.Events, staticN, c, dir, radius, margin);
+            bool hasMover = combined ? ghost || AnyInFit(CasterTable.Movers, _moverCount, c, dir, radius, margin) : staticEvt;
             bool reuse = RustHost.P18PassLightCasterReuseSunTail(clean, combined, keyChanged, _sunHadMover[i], hasMover);
-            if (reuse) _streamMask.SunReuse++;
+            if (reuse) _reuse.SunReuse++;
             bool stale = ViewStale(invalidate, keyChanged, _sunHadMover[i] && !reuse, hasMover);
             _sunHadMover[i] = hasMover;
             if (!stale)
             {   // The layer still describes this world. Nothing to republish: the key is unchanged, so the
                 // matrix and the two ranges below are recomputed bit-identical to the ones already published.
                 _sunSkippedViews++;
-                if (staticN < _sMoverCount && AnyInFit(_sMoverIdx, _sMoverCount, c, dir, radius, margin, staticN))
-                    _streamMask.SunHits++;
+                if (staticN < _sMoverCount && AnyInFit(CasterTable.Events, _sMoverCount, c, dir, radius, margin, staticN))
+                    _reuse.SunHits++;
                 done++;
             }
             else
@@ -319,7 +319,7 @@ public sealed unsafe partial class CasterPass
             // a mover shadow that blinks for a frame, never one that lies.
             if (!combined)
             {
-                bool hasDyn = grass || AnyInFit(_dMoverIdx, _dMoverCount, c, dir, radius, margin);
+                bool hasDyn = grass || AnyInFit(CasterTable.Moving, _dMoverCount, c, dir, radius, margin);
                 // #336: the layer's content is the dynamic SET, which changes on an EVENT in the fit -- a
                 // mover, a membership flip, a ghost -- and on a fit matrix it was not baked under. A held-
                 // still caster keeps the layer SAMPLED, not re-baked. Grass casts here (wind sway), throttled
@@ -328,7 +328,7 @@ public sealed unsafe partial class CasterPass
                 else
                 {
                     bool sameFit = !invalidate && !_rxForce && _sunDynValid[i] && _sunDynVp[i] == vp;
-                    // Same fit, same event spheres: staticEvt already tested all ghosts and _sMoverIdx.
+                    // Same fit, same event spheres: staticEvt already tested all ghosts and CasterTable.Events.
                     bool noEvent = sameFit && _dynEvents && !staticEvt && !MovingEventInFit(c, dir, radius, margin);
                     if (noEvent && (!grass || (_frameSeq & 3) != 0))
                     { SunDynMask[i] = 1f; if (grass) _sunDynSkipped++; }

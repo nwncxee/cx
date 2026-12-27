@@ -53,7 +53,7 @@ public sealed unsafe partial class CasterPass
         Matrix4x4 vp = ShadowMath.DirectionalLightViewProj(dir, c, radius, margin, _mapSize,
                                                          ShadowMath.LatchUpX(ref _coverUpX, dir));
         CasterVkState st = _vk;
-        st.CoverArrived = st.CoverArrived || AnyInFit(_sMoverIdx, _sMoverCount, c, dir, radius, margin);
+        st.CoverArrived = st.CoverArrived || AnyInFit(CasterTable.Events, _sMoverCount, c, dir, radius, margin);
         bool stale = CoverRebakes(_frameInvalidate, _coverBaked, vp != _coverKeyVp, st.CoverArrived, _frameSeq - st.CoverBakedAt);
         if (!stale) { CoverHeld++; CoverVp = vp; _coverStamp = _frameSeq; return true; }
         // CX-50: full detail, like the lightmap's scratch cube. This map is not a shadow -- the weather

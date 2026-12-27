@@ -672,14 +672,10 @@ public sealed unsafe partial class CasterPass
         return true;
     }
 
-    /// <summary>The live GPU texture name for masked batch <paramref name="g"/>: a DB batch re-reads its
-    /// registry slot so a reset, preview replacement or retirement cannot submit a dead GL name.</summary>
-    internal static int ResolveBatchTex(int g)
-    {
-        TexId id = _gTexId[g];
-        if (!id.IsNull) return TexRegistry.TryDrawable(id, out uint live, out _) ? (int)live : 0;
-        return _gTex[g];
-    }
+    /// <summary>The live GPU texture name for a masked batch of registry slot <paramref name="id"/>: re-read, so a reset, preview
+    /// replacement or retirement cannot submit a dead GL name. <paramref name="staged"/> for a batch without one.</summary>
+    internal static int ResolveBatchTex(TexId id, int staged)
+        => id.IsNull ? staged : TexRegistry.TryDrawable(id, out uint live, out _) ? (int)live : 0;
 
     /// <summary>Stage loose and <c>CxEngine</c> UBO slices for every content caster twin in the current staging,
     /// ahead of the layered render passes.</summary>
@@ -690,8 +686,8 @@ public sealed unsafe partial class CasterPass
         s.NBinds = s.NSampled = s.NImages = 0;
         for (int g = 0; g < _gGroups; g++)
         {
-            if (!IsContentStage(_gStage[g])) continue;
-            int feat = _gContent[g], dither = ContentDitherFor(_gCut[g]);
+            if (!IsContentStage(_gBatch[g].Stage)) continue;
+            int feat = _gBatch[g].Content, dither = ContentDitherFor(_gBatch[g].Cut);
             var key = (feat, dither);
             if (s.PreparedContent.ContainsKey(key)) continue;
             if (vk.Fake?.Twin is { } twin)
@@ -760,20 +756,20 @@ public sealed unsafe partial class CasterPass
         RustAlloyCasterBatch[] bs = s.Batches;
         for (int g = 0; g < n; g++)
         {
-            int fmt = _gVao[g] - AlloyRenderer.DbVaoBase;
+            int fmt = _gBatch[g].Vao - AlloyRenderer.DbVaoBase;
             bool hasFmt = (uint)fmt < MeshArena.Formats && !MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull;
             int stage = StageOf(g);
-            CasterCut cut = _gCut[g];
+            CasterCut cut = _gBatch[g].Cut;
             ref RustAlloyCasterBatch b = ref bs[g];
             b = new RustAlloyCasterBatch
             {
-                Start = _gStart[g], Len = _gLen[g], DynN = _gDynN[g], Bind = -1, AlphaCut = Threshold(cut),
+                Start = _gBatch[g].Start, Len = _gBatch[g].Len, DynN = _gBatch[g].Moving, Bind = -1, AlphaCut = Threshold(cut),
                 Fmt = hasFmt ? (sbyte)fmt : (sbyte)-1, Stage = (byte)stage, Cut = (byte)cut,
             };
             // a twin is asked for only where it would draw, so an idle batch starts no link
             if (IsContentStage(stage) && hasFmt && !BatchIdle(g, sets)
-                && s.PreparedContent.TryGetValue((_gContent[g], ContentDitherFor(cut)), out PreparedContent pc) && pc.Bind >= 0
-                && VkTryDrawCaster(_gContent[g], in pc, fmt, clamp, out PipelineId twin))
+                && s.PreparedContent.TryGetValue((_gBatch[g].Content, ContentDitherFor(cut)), out PreparedContent pc) && pc.Bind >= 0
+                && VkTryDrawCaster(_gBatch[g].Content, in pc, fmt, clamp, out PipelineId twin))
             {
                 b.Twin = 1;
                 b.Pipe = twin;

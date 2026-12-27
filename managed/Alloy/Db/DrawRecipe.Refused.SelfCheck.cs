@@ -392,7 +392,7 @@ namespace CX.Alloy
 
     public sealed unsafe partial class CasterPass
     {
-        internal static bool StreamMaskPendingForCheck(Db.TexId id) => _streamMask.Pending.Contains(id.Value);
-        internal static void ForgetStreamMaskForCheck(Db.TexId id) => _streamMask.Pending.Remove(id.Value);
+        internal static bool StreamMaskPendingForCheck(Db.TexId id) => CasterTable.AwaitsForCheck(id, forget: false);
+        internal static void ForgetStreamMaskForCheck(Db.TexId id) => CasterTable.AwaitsForCheck(id, forget: true);
     }
 }

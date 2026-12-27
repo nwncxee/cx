@@ -411,7 +411,7 @@ public sealed unsafe partial class CasterPass
         bool scannedAll = true;
         RustCasterStagingStamp curStamp = CurrentStagingStamp(_frameSeq);
         bool clean = !invalidate && !_rxForce && StableSunSource() && _sMoverCount == 0
-                     && _gInc.DirtyRecN == 0 && !_gInc.DirtyOverflow && _gInc.MaskMoveN == 0
+                     && _reuse.Staged is { ChangedCount: 0, More: false }
                      && RustHost.P18PassLightCasterPrevCubeMatches(in curStamp);
         // #305: the split runs only when its pool exists -- shadow.dyncount 0 or a refused allocation is the
         // combined bake everywhere, exactly as /shadow split 0 spells it.
@@ -425,8 +425,8 @@ public sealed unsafe partial class CasterPass
         Span<DynBakeInput> dynInputs = stackalloc DynBakeInput[MaxCubes];
         Span<DynBakeCand> dynCands = stackalloc DynBakeCand[MaxCubes];
         int dynCandN = 0;
-        MoverSphere[] dynClusters = _moverClusters.Dyn;
-        int dynClusterN = _moverClusters.DynCount;
+        Lent<MoverSphere> dynClusters = CasterTable.MovingSpheres;
+        int dynClusterN = CasterTable.Now.MovingSpheres;
         CubeDynSphereGen++;
 
         // #322 review's visibility verdict, hoisted: ONE SphereInCameraFrustum per ranked light, read below
@@ -485,8 +485,8 @@ public sealed unsafe partial class CasterPass
                 if (_cubeKeyId[slot] == id) { _cubeMovedPrev[slot] = _cubeMovedAt[slot]; _cubeMovedAt[slot] = _frameSeq; }
             }
             // The gap term at dynhold 0 would be unsatisfiable (two stamps are never equal): 1 is the floor.
-            bool roam = split && !culledHere && rank < _dynRanks && _frameSeq - _cubeMovedAt[slot] <= _dynHold
-                        && _cubeMovedAt[slot] - _cubeMovedPrev[slot] <= Math.Max(_dynHold, 1);
+            bool roam = split && !culledHere && rank < _dynRanks && _frameSeq - _cubeMovedAt[slot] <= DynHoldFrames
+                        && _cubeMovedAt[slot] - _cubeMovedPrev[slot] <= Math.Max(DynHoldFrames, 1);
             // #305: is a DYNAMIC caster inside this light's reach? Scans the per-owner coarse mover spheres
             // built once per frame so multi-part crowds test one sphere per moving object instead of per part.
             Vector3 cpos = !roam && !slotChanged ? _cubeKeyPos[slot] : pos;
@@ -532,21 +532,21 @@ public sealed unsafe partial class CasterPass
             // continuous motion lives in the dynamic page and must not re-bake the room. Scanned EVERY frame
             // whatever the verdict, because _cubeHadMover has to be current for the frame the mover leaves.
             bool hasMover = false, outside = !combined;
-            int[] evtIdx = combined ? _moverIdx : _sMoverIdx;
+            Lent<int> evtIdx = combined ? CasterTable.Movers : CasterTable.Events;
             int evtN = combined ? _moverCount : SplitEventCount;
             for (int q = 0; q < evtN && !hasMover; q++)
             {
                 int m = evtIdx[q];
-                float mx = _liveCx[m] - cpos.X, my = _liveCy[m] - cpos.Y, mz = _liveCz[m] - cpos.Z;
-                float mr = cfar + _liveR[m];
+                float mx = _live[m].C.X - cpos.X, my = _live[m].C.Y - cpos.Y, mz = _live[m].C.Z - cpos.Z;
+                float mr = cfar + _live[m].R;
                 float dd = mx * mx + my * my + mz * mz;
                 hasMover = dd <= mr * mr;
                 outside &= dd > mr * mr;
             }
             for (int q = 0; q < _ghostCount && !hasMover; q++)
             {
-                float mx = _ghostCx[q] - cpos.X, my = _ghostCy[q] - cpos.Y, mz = _ghostCz[q] - cpos.Z;
-                float mr = cfar + _ghostR[q];
+                float mx = _ghost[q].Center.X - cpos.X, my = _ghost[q].Center.Y - cpos.Y, mz = _ghost[q].Center.Z - cpos.Z;
+                float mr = cfar + _ghost[q].Radius;
                 float dd = mx * mx + my * my + mz * mz;
                 hasMover = dd <= mr * mr;
                 outside &= dd > mr * mr;
@@ -556,7 +556,7 @@ public sealed unsafe partial class CasterPass
                 _cubeHeldRun[slot] != 0 || off || roam || _cubeRoam[slot],
                 _cubeBaked[slot] && _cubeKeyPos[slot] == pos && _cubeKeyFar[slot] == bakeFar,
                 RustHost.P18PassLightCasterCubeLastBakeFrame(slot), _frameSeq);
-            if (reuse) _streamMask.CubeReuse++;
+            if (reuse) _reuse.CubeReuse++;
             bool stale = ViewStale(invalidate, slotChanged, _cubeHadMover[slot] && !reuse, hasMover);
             _cubeHadMover[slot] = hasMover;
 
@@ -651,7 +651,7 @@ public sealed unsafe partial class CasterPass
                 // A strictly outside prefix cannot contribute a face at the same
                 // published light. A changed key, unordered value or hit rescans it.
                 bool skip = outside && dpos == cpos && dfar == cfar;
-                int now = _dynEvents && !roam ? EventFaces(dpos, dfar, skip ? evtN : 0, !skip) : AllFaces;
+                int now = _dynEvents && !roam ? CasterTable.Faces(dpos, dfar, skip ? evtN : 0, !skip) : AllFaces;
                 bool valid = _dynPageValid[page];
                 float near = RustHost.P18PassLightCasterDynPageNear(CubeNearPlane, roam || FrameInputs.LocalLightCarried[li]);
                 bool forced = invalidate || slotChanged || roam || _rxForce || near != _dynPageNear[page];

@@ -55,19 +55,13 @@ public sealed unsafe partial class CasterPass
         // Retiring the slots is what makes this IDEMPOTENT: a lost render device disables its service
         // permanently, so Lifecycle calls Release every frame thereafter, and a guard on the caster count
         // alone would re-log forever.
-        // The texture-alpha verdicts go with it. They are keyed on texture IDS, and a deleted object's name
-        // is reissued at once -- the trap every name-keyed table carries. A recycled id
-        // inheriting the previous texture's verdict is a wasted fetch in one direction and, in the other, a
-        // foliage texture classified as having no alpha: the solid slab back again, intermittently and only
-        // after an area transition. That is not a bug anyone would trace.
-        Array.Clear(_texKey); Array.Clear(_texHoles); Array.Clear(_texGraded);
-        _texQueried = 0; _texWithAlpha = 0;
+        _count.Textures = 0; _count.TexturesCut = 0;
         // #241/#302: the recorded faces describe a world that just went away, and the previous-frame slot
         // list names ownership slots the next enrollment is free to hand to different parts. Both have to go,
         // or the first frame in the new area finds every view fresh -- shadows frozen from the old module.
         Array.Clear(_cubeBaked); Array.Clear(_cubeHadMover); Array.Clear(_cubeKeyId);
         Array.Clear(_sunBaked); Array.Clear(_sunHadMover); Array.Clear(_sunFitValid);
-        Array.Clear(_streamMask.Sun);
+        Array.Clear(_reuse.Sun);
         RustHost.P18PassLightCasterResetArea();
         CoverRelease();
         SkyRelease();
@@ -80,10 +74,8 @@ public sealed unsafe partial class CasterPass
         if (_dynPageSlot.Length > 0) Array.Fill(_dynPageSlot, -1);
         // ...and the log is once per RELEASE, not once per frame: a lost render device disables its service
         // permanently, so Lifecycle calls this every frame thereafter and an unguarded line would fill the log.
-        bool any = _prevCount > 0 || _liveCount > 0 || CascadeCount > 0 || CubeCount > 0;
-        _invalidate = true; _moverCount = 0; _ghostCount = 0;
-        _prevCount = 0;
-        _liveCount = 0; _liveGen = -1;
+        bool any = CasterTable.Now.Before > 0 || _liveCount > 0 || CascadeCount > 0 || CubeCount > 0;
+        CasterTable.Release();
         CascadeCount = 0; CubeCount = 0;   // the maps describe a world that just went away; stop the receiver sampling them
         if (any) _log?.Info($"CasterPass: caster set released ({why})");
     }
@@ -145,7 +137,7 @@ public sealed unsafe partial class CasterPass
         // inline rather than dropping a view.
         if (LayeredActive && _qN < MaxBakeViews)
         {
-            _submitCreatures = _gCreatures;
+            _submitCreatures = CasterTable.Now.Creatures;
             _qMap[_qN] = map;
             _qSize[_qN] = size; _qLayer[_qN] = layer; _qVp[_qN] = *vp;
             _qFocus[_qN] = focus; _qDir[_qN] = lightDir; _qReach[_qN] = reach; _qAlong[_qN] = reach + margin;

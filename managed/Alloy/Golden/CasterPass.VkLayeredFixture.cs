@@ -61,9 +61,7 @@ public sealed unsafe partial class CasterPass
         int groupsWas = _gGroups;
         long callsWas = _mdiCalls, skippedWas = _mdiSkipped;
         int ditherWas = Shadows.MaskDither.V;
-        int[] vao = _gVao[..n], start = _gStart[..n], len = _gLen[..n], dyn = _gDynN[..n], content = _gContent[..n];
-        byte[] stage = _gStage[..n];
-        CasterCut[] cut = _gCut[..n];
+        CasterTable.Batch[] batches = _gBatch.AsSpan(0, n).ToArray();
         int range = 0;
         uint tex = 0;
         BufferId records = default, texH = default, viewTbl = default, cmds = default, counts = default, rb = default;
@@ -123,9 +121,9 @@ public sealed unsafe partial class CasterPass
                     cmd[at + 4] = ((uint)v << CasterGather.ViewShift) | (uint)g;
                 }
                 cnt[g] = views;
-                _gVao[g] = noFmt ? 0 : AlloyRenderer.DbVaoBase + st;
-                _gStart[g] = g; _gLen[g] = 1; _gDynN[g] = idle ? 1 : 0;
-                _gStage[g] = (byte)stg; _gCut[g] = c; _gContent[g] = 0;
+                _gBatch[g].Vao = noFmt ? 0 : AlloyRenderer.DbVaoBase + st;
+                _gBatch[g].Start = g; _gBatch[g].Len = 1; _gBatch[g].Moving = idle ? 1 : 0;
+                _gBatch[g].Stage = (byte)stg; _gBatch[g].Cut = c; _gBatch[g].Content = 0;
             }
             _gGroups = n;
             var tbl = new LayeredFixtureView[views];
@@ -190,8 +188,7 @@ public sealed unsafe partial class CasterPass
             MeshArena.FrameEdgeForCheck();
             MeshArena.VkForgetForCheck();
             MeshArena.ResetForCheck();
-            vao.CopyTo(_gVao.AsSpan()); start.CopyTo(_gStart.AsSpan()); len.CopyTo(_gLen.AsSpan()); dyn.CopyTo(_gDynN.AsSpan());
-            content.CopyTo(_gContent.AsSpan()); stage.CopyTo(_gStage.AsSpan()); cut.CopyTo(_gCut.AsSpan());
+            batches.CopyTo(_gBatch.AsSpan(0, n));
             _gGroups = groupsWas;
             _mdiCalls = callsWas; _mdiSkipped = skippedWas;
             Shadows.MaskDither.V = ditherWas;

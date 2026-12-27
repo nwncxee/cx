@@ -33,11 +33,11 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly float[] _dCastSlack = StageTable.Pinned<float>(MaxRecords);
     /// <summary>A <c>PartDanglyMesh</c>: its vertices move while its node matrix does not, so no record
     /// compare can infer motion for it. Captured at enrollment, as the caster pass captured it before.</summary>
-    private static readonly bool[] _oDangly = new bool[MaxOwned];
+    private static readonly bool[] _oDangly = StageTable.Pinned<bool>(MaxOwned);
     /// <summary>The frame the dangly solve last DISPLACED this slot's vertices past its still threshold
     /// (<see cref="NoteDanglyMoved"/>). Alloy owns the solve, so "is this banner moving" is a measurement
     /// and not a declaration: a settled cloak is a caster, not a mover. Stamp 0 = never moved.</summary>
-    private static readonly int[] _oDanglyMovedAt = new int[MaxOwned];
+    private static readonly int[] _oDanglyMovedAt = StageTable.Pinned<int>(MaxOwned);
     /// <summary>Path length the solve has displaced this slot's vertices since its last reported move. A
     /// one-frame test would miss slow continuous deformation (a banner's lean following the wandering breeze
     /// at well under the threshold per frame) and freeze its static shadow at the pose it was baked in.</summary>
@@ -82,7 +82,7 @@ public sealed unsafe partial class AlloyRenderer
     /// or caster sphere can differ from the frame before. Reset by the first note of a new frame, so the
     /// shadow bracket (which runs BEFORE the build) reads the previous build's list intact; compared, never
     /// consumed. Overflow sets the flag and the refresh falls back to the full walk for that frame.</summary>
-    private static readonly int[] _castTouched = new int[MaxOwned];
+    private static readonly int[] _castTouched = StageTable.Pinned<int>(MaxOwned);
     private static int _castTouchedN, _castTouchedFrame = -1;
     private static bool _castTouchedOverflow;
 
@@ -244,6 +244,28 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The ownership slot at draw-order position <paramref name="k"/>. Grouped by class then VAO,
     /// which is the order a bake wants to batch in anyway.</summary>
     internal static int OrderSlot(int k) => _order[k];
+
+    /// <summary>The draw order, for the caster list to be collected out of.</summary>
+    internal static ReadOnlySpan<int> Order => _order.Slice(0, _orderCount);
+
+    /// <summary>What the caster list reads of the renderer, as it stands now; the numbers of the shadow pass are its own to add.</summary>
+    internal static CasterTable.Pass CasterPassOf()
+    {
+        CasterTable.Flag flags = 0;
+        if (_castTouchedOverflow) flags |= CasterTable.Flag.TouchedMore;
+        if (Lod.Chars.V) flags |= CasterTable.Flag.Characters;
+        if (Lod.PlayerFull.V) flags |= CasterTable.Flag.PlayerWhole;
+        return new()
+        {
+            Columns = PlacedColumns(), Held = StageTable.Place(_oTri), Bone = StageTable.Place(_oBone), Slots = StageTable.Place(_oSlots),
+            Coverage = StageTable.Place(_oA2c), Cloth = StageTable.Place(_oDangly), ClothMoved = StageTable.Place(_oDanglyMovedAt),
+            Authored = (nint*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(SceneDb.ObjSeamLodModel1)),
+            EnvMap = (nint*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(SceneDb.ObjEnvMap)),
+            Traits = ContentPrograms.CasterTraits(out int features), Features = features,
+            Touched = StageTable.Place(_castTouched), TouchedCount = _castTouchedN,
+            Turn = _frameSeq, Generation = CasterGen, Epoch = _recEpoch, Player = _playerLod.PlayerRoot, Flags = flags,
+        };
+    }
 
     /// <summary>Everything one shadow caster is, resolved out of the ownership table and the records. Values,
     /// not references: the bake stages an index range and a slot number, and reads the rest through

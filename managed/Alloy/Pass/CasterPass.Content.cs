@@ -12,11 +12,5 @@ public sealed unsafe partial class CasterPass
 
     /// <summary>The stage batch <paramref name="g"/> draws through: solid (0), bound-texture mask (1),
     /// non-blended content twin (2), or blended content twin (3).</summary>
-    private static int StageOf(int g) => _gStage[g];
-
-    /// <summary>The stage encoded in batch key <paramref name="key"/>.</summary>
-    internal static int StageOfKey(long key) => (int)((key >> KeyStage) & 3L);
-
-    /// <summary>...for a plain mask name (0 = solid, non-zero = bound-texture mask).</summary>
-    private static int StageForTex(int tex) => tex != 0 ? StageMask : StageSolid;
+    private static int StageOf(int g) => _gBatch[g].Stage;
 }
