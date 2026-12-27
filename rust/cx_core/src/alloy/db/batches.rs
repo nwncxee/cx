@@ -786,3 +786,6 @@ fn coarse(v: &Runs, leaves: bool) -> [(i32, u32, u8); 2] {
 }
 
 const _: () = assert!(size_of::<Batch>() == 36 && BUCKETS == route::RUNS);
+
+#[cfg(test)]
+mod tests;

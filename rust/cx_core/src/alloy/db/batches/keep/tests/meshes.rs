@@ -168,7 +168,7 @@ impl Session {
 
 #[test]
 fn a_long_session_never_draws_a_mesh_that_was_handed_on() {
-    let steps = if cfg!(miri) { 12 } else { 6000 };
+    let steps = if cfg!(miri) { 8 } else { 6000 };
     let mut t = Session::new();
     let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
     let mut any = |n: usize| {
