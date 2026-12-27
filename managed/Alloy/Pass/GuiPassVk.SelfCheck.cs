@@ -80,6 +80,8 @@ internal static unsafe partial class GuiPassVk
               new Dictionary<string, uint>(StringComparer.Ordinal), [("uBoneStart", 0, 4), ("uGamma", 4, 4)]);
         Block(check, log, "the theme transition program", ShaderSource.Get("cx_fullscreen_v.glsl"), ShaderSource.Get("cx_theme_f.glsl"),
               new Dictionary<string, uint>(StringComparer.Ordinal), [("uWave", 0, 16), ("uGlow", 16, 16), ("uView", 32, 8)]);
+        Block(check, log, "the area change program", ShaderSource.Get("cx_fullscreen_v.glsl"), Text("cx_areaswap_f.glsl", log),
+              new Dictionary<string, uint>(StringComparer.Ordinal), [("uOldInvVp", 0, 64), ("uNewInvVp", 64, 64), ("uOldAt", 128, 16), ("uNewAt", 144, 16), ("uWhen", 160, 16), ("uHow", 176, 16)]);
         PltRows(check, log);
         TwinNoise(check, log);
         ModelPair(check, log);

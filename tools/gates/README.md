@@ -41,8 +41,8 @@ the cleanup that earned it.
   stubs for the entry points the engine itself imports; new work records on the seam (`managed/Rhi/`, `CX.Rhi`).
   GL enum numbers the engine's own data speaks are `EngineTokens`, not an entry point, and need no permission.
 - `rust-queue-sync.sh`: a `queue_submit2`, a queue, device, fence or timeline wait, an `acquire_next_image`, a
-  `queue_present` or a `latency_sleep` call under `rust/cx_vk/src/` outside `device/sync.rs`, `device/latency.rs`
-  and `device/present.rs` fails. Those files own the timelines every lifetime waits on and the acquire ring, so a
+  `queue_present` or a `latency_sleep` call under `rust/cx_vk/src/` outside `device/sync.rs`, `device/latency.rs`,
+  `device/present.rs`, `device/pacer.rs` and `device/interlude.rs` fails. Those files own the timelines every lifetime waits on and the acquire ring, so a
   second path hands out signals nothing waits on; it is the Rust half of CX0004, which holds the C# shim to the
   exports that reach them. `rust-queue-sync.py` names the calls, the homes and each exception with its reason
   (today one: `api.rs` idles the device before a self-check drops the FSR and DoF contexts), and an exception whose

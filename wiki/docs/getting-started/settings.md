@@ -50,6 +50,24 @@ The game's fonts include the classic bitmap ones: **Classic Dialog**, **Classic 
 
 The FPS overlay shows both numbers, as in `72 FPS (FG: 144 FPS)`: first the frames the game draws, then what reaches your screen. Frame generation pauses by itself in menus, on loading screens and during movies.
 
+## Area change effect
+
+**Area change effect** (`ui.areaswap`, off by default) replaces the loading screen between two areas. The area you leave comes apart, and the one you enter builds up in its place as soon as it can be drawn. It doesn't make the load longer, and the picture keeps moving while the game is busy loading.
+
+| Style | What you see |
+| --- | --- |
+| **Off** | The game's own loading screen. |
+| **Mist** | The old area breaks into flakes that drift off into mist, and the new one gathers out of it. |
+| **Tiles** | Both areas come apart and go up slab by slab, over a floor of light. |
+| **Sketch** | The old area turns into a drawing on paper. The new one is drawn, then coloured. |
+| **Embers** | The old area burns away and the new one burns through the ash. |
+| **Fade** | A plain fade out and back in. Nothing moves across the screen. |
+| **Just load** | Your last view stays still, a little darker, with a thin progress line, until the new area is there. |
+
+If moving pictures make you feel ill, pick **Just load**. A server can choose a style for you or draw one of its own, but once you have picked Just load yourself, neither changes what you see.
+
+Server owners: `ui.areaswap` can be held like other settings, by number (`0` Off to `6` Just load), and a `cx_areachange.shd` in your hak or NWSync replaces the look. See [the area change](https://github.com/nwncxee/cx/blob/main/docs/shader-overrides.md#the-area-change) for how to write one.
+
 ## Settings, knobs, and `cx.cfg`
 
 You'll see three related terms across this wiki:

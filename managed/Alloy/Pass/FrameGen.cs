@@ -56,7 +56,8 @@ internal static class FrameGen
     /// before the frame takes its screen: a ready one draws into the spare screen.</summary>
     internal static bool Ready(VkBackend vk, int rw, int rh, int dw, int dh, bool perspective, ExtenderLog log)
     {
-        if (!On || !perspective || !GameGate.InWorld || AlloyRenderer.Capturing || vk.FrameSize != (dw, dh)) return false;
+        // under the area-change effect no one sees the world, and its pictures are the ones to keep coming
+        if (!On || !perspective || !GameGate.InWorld || AlloyRenderer.Capturing || CX.Ui.AreaSwap.Covering || vk.FrameSize != (dw, dh)) return false;
         if (vk.FrameGenReady(rw, rh, dw, dh) is string why)
         {
             if (why is not (VkBackend.Settling or VkBackend.ScreenTaken)) Refuse(why, log);

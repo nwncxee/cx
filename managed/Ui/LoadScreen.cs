@@ -1,5 +1,6 @@
 using System;
 using CX.Alloy;
+using CX.Engine;
 using CX.Framework;
 
 namespace CX.Ui;
@@ -28,6 +29,18 @@ internal static class LoadScreen
 
     /// <summary>An engine load screen is on screen.</summary>
     internal static bool PanelUp => Bar() != IntPtr.Zero;
+
+    /// <summary>The engine's load screen waits for the player to be in the area; once they are, it fades out.</summary>
+    internal static bool Waiting
+    {
+        get
+        {
+            CClientExoAppInternal app = UiHostService.LiveInternal();
+            if (app.IsNull) return false;
+            CGuiAreaLoadscreen panel = app.Loadscreen;
+            return !panel.IsNull && panel.WaitingForPlayer != 0;
+        }
+    }
 
     internal static float EngineStatus(IntPtr bar, float percent, bool holdCanFollow)
         => RustHost.LoadBarEngineStatus(bar, percent, holdCanFollow);

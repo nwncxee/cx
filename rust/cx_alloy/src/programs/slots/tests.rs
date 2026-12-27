@@ -117,7 +117,7 @@ fn every_slot_has_a_program_and_no_other_does() {
         (PASS_OIT, 2),
         (PASS_SSR, 3),
         (PASS_HIGHLIGHT, 3),
-        (PASS_GUI, 6),
+        (PASS_GUI, 7),
     ];
     for (pass, n) in want {
         assert_eq!(slots(pass), n, "pass {pass}");

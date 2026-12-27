@@ -28,7 +28,7 @@ use cx_core::graphics::vk::when_done::{WhenDoneBook, TAKE_DONE, TAKE_WAITING};
 use cx_host::platform::clock::{monotonic_ticks, tick_frequency};
 
 use crate::backend::{Backend, Shared};
-use crate::device::pacer;
+use crate::device::{interlude, pacer};
 use crate::device::stall::{self, SubmitNote};
 use crate::error::{LineBuf, Outcome};
 use crate::execute::record::SlotCmd;
@@ -539,12 +539,13 @@ pub(crate) fn mark_lost(sh: &Shared, b: &mut Backend) {
     }
 }
 
-/// For [`crate::backend::Device::close`]: the pacer ends, `vkDeviceWaitIdle` (skipped once lost), then a final
+/// For [`crate::backend::Device::close`]: the pacer and the interlude end, `vkDeviceWaitIdle` (skipped once lost), then a final
 /// [`refresh`]; tokens still waiting afterwards are completed as never-ran and the ledger closes.
 pub(crate) fn wait_idle_for_close(sh: &Shared, b: &mut Backend) {
     pacer::stop(b);
+    interlude::stop(sh, b);
     if !sh.is_lost() {
-        // SAFETY: the device is open; no other thread records or submits (workers have left, the pacer has ended).
+        // SAFETY: the device is open; no other thread records or submits (workers have left, the pacer and the interlude have ended).
         match unsafe { sh.gpu.device.device_wait_idle() } {
             Ok(()) => {}
             Err(vk::Result::ERROR_DEVICE_LOST) => mark_lost(sh, b),

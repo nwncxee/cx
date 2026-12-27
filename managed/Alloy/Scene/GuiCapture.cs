@@ -23,6 +23,9 @@ internal static unsafe class GuiCapture
         public bool Clear;
         /// <summary>One of the two scenes the engine draws after NUI (<see cref="AlloyCamera.AfterNui"/>).</summary>
         public bool Overlay;
+        /// <summary>The first of the two, the engine's load screen among it, and the last, the cursor's: the area-change
+        /// effect draws in place of the one and under the other.</summary>
+        public bool LoadScreen, Cursor;
         public uint Target;
     }
 
@@ -197,7 +200,7 @@ internal static unsafe class GuiCapture
         if (!EnsureLayer()) return false;
         ref Layer l = ref Layers[LayerN++];
         l.X = x; l.Y = y; l.W = w; l.H = h; l.SX = sx; l.SY = sy; l.SW = sw; l.SH = sh;
-        l.First = DrawN; l.Count = 0; l.Near = 0f; l.Far = 1f; l.Clear = false; l.Overlay = false; l.Target = 0;
+        l.First = DrawN; l.Count = 0; l.Near = 0f; l.Far = 1f; l.Clear = false; l.Overlay = l.LoadScreen = l.Cursor = false; l.Target = 0;
         return true;
     }
 
@@ -214,7 +217,7 @@ internal static unsafe class GuiCapture
         if (!EnsureLayer()) return false;
         ref Layer l = ref Layers[LayerN++];
         l.X = l.SX = x; l.Y = l.SY = y; l.W = l.SW = w; l.H = l.SH = h;
-        l.First = DrawN; l.Count = 0; l.Near = near; l.Far = far; l.Clear = clear; l.Overlay = overlay; l.Target = 0;
+        l.First = DrawN; l.Count = 0; l.Near = near; l.Far = far; l.Clear = clear; l.Overlay = overlay; l.LoadScreen = l.Cursor = false; l.Target = 0;
         return true;
     }
 

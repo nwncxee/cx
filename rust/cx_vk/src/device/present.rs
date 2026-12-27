@@ -32,7 +32,7 @@ use crate::backend::{Backend, Shared};
 use crate::device::sync::{self, GraphicsSubmit, Lane, WAIT_TIMEOUT_NS};
 use crate::device::pacer::{self, Pair, Shown};
 use crate::device::open::QueueRef;
-use crate::device::{latency, stall, timing};
+use crate::device::{interlude, latency, stall, timing};
 use crate::error::{LineBuf, Outcome};
 use crate::execute::{barriers, frame_gen};
 use crate::resources::images::{self, Backing, VkImg};
@@ -320,6 +320,7 @@ fn window_readable(b: &Backend) -> bool {
 /// The next window image into the next acquire semaphore, once the submit that last waited that semaphore has
 /// finished. `None` (logged) when the window gave none.
 fn acquire(sh: &Shared, b: &mut Backend) -> Outcome<Option<usize>> {
+    interlude::rest(sh, b);
     // An earlier acquire no submit waited (its wait-out failed, or the window went under it) still owes its
     // semaphore a wait: taking the next ring slot now would forget it and later acquire into a signalled one.
     if sync::acquire_pending(b) {
@@ -501,6 +502,7 @@ pub(crate) fn present(
     b.dev.swap.unpresentable = unpresentable && window.window == 0;
     b.dev.swap.interval = interval;
     latency::sync(sh, b, low_latency);
+    let before = b.dev.swap.presents;
     let ok = match sync::wait_frame(sh, b) {
         Ok(()) => show_screen(sh, b),
         Err(Refusal::DeviceLost) => Err(Refusal::DeviceLost),
@@ -523,6 +525,8 @@ pub(crate) fn present(
     note_pairless(&mut b.dev.swap, generated);
     frame_gen::end_present(b);
     end_screen(b);
+    let shown = b.dev.swap.presents != before;
+    interlude::presented(sh, b, shown);
     sync::end_frame(sh, b);
     // A held list refused anywhere since the last present, here or where something queued it early and went on
     // without it, is a frame the caller believes was drawn, with every write it carried. The present is where
@@ -574,10 +578,12 @@ fn note_window(sh: &Shared, b: &mut Backend, window: NativeWindow) -> Outcome<()
     Ok(())
 }
 
-/// The pacer's images shown, then `vkDeviceWaitIdle`, before a chain or surface goes; a device loss marks it lost.
+/// The pacer's images shown and the interlude at rest, then `vkDeviceWaitIdle`, before a chain or surface goes; a device loss marks it lost.
 fn idle(sh: &Shared, b: &mut Backend) -> Outcome<()> {
     pacer::drain(b);
-    // SAFETY: the device is open; only the game thread records or submits, and the pacer has nothing left to present.
+    interlude::rest(sh, b);
+    // SAFETY: the device is open; the game thread is the only one left to submit, since the pacer has nothing to present and
+    // the interlude shows nothing.
     match unsafe { sh.gpu.device.device_wait_idle() } {
         Ok(()) => Ok(()),
         Err(vk::Result::ERROR_DEVICE_LOST) => {

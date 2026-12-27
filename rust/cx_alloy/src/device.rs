@@ -7,6 +7,7 @@
 
 use cx_vk::Device;
 use cx_vk::api;
+use cx_vk::device::interlude::Look;
 use cx_vk::error::{Outcome, Refusal};
 use cx_vk::types::{
     BufferDescFfi, BufferId, ImageDescFfi, ImageId, PipelineDescFfi, PipelineId, SamplerDescFfi, SamplerId,
@@ -37,6 +38,10 @@ pub trait PassDevice {
     fn frame(&self) -> i64;
     /// Did any of `ids` move back to device memory (and so lose its contents) since `seen`?
     fn moved_back(&self, seen: &mut i32, ids: &[ImageId]) -> bool;
+    /// The thread that goes on with a waiting picture while the game thread is busy can run ([`Self::show_on`]).
+    fn shows_on(&self) -> bool;
+    /// The frame being drawn shows `look` on the whole screen: it goes on by itself when the next frame is long in coming.
+    fn show_on(&self, look: &Look<'_>);
     /// Writes `bytes` into mip 0, layer 0 of `id` now; false when refused (logged by `cx_vk`).
     fn upload(&self, id: ImageId, bytes: &[u8]) -> bool;
 }
@@ -96,6 +101,12 @@ impl PassDevice for Device {
     }
     fn moved_back(&self, seen: &mut i32, ids: &[ImageId]) -> bool {
         api::res_moved_back(self, seen, ids).unwrap_or(false)
+    }
+    fn shows_on(&self) -> bool {
+        api::swap_interlude_ready(self).unwrap_or(false)
+    }
+    fn show_on(&self, look: &Look<'_>) {
+        let _ = api::swap_interlude_show(self, look);
     }
     fn upload(&self, id: ImageId, bytes: &[u8]) -> bool {
         api::img_upload(self, id, 0, 0, bytes).is_ok()

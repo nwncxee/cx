@@ -26,8 +26,10 @@ use cx_core::alloy::pass::gui_draw::{
     sorted_alpha, topology, window_scissor,
 };
 use cx_core::alloy::shader::slots;
+use cx_core::ui::area_swap::waited;
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
+use cx_vk::device::interlude::Look;
 use cx_vk::error::Refusal;
 use cx_vk::execute::encode::{Bindings, Encoder};
 use cx_vk::types::{
@@ -56,6 +58,8 @@ pub const PROG_COVER_RESOLVE: u32 = 5;
 /// CX's window programs, one per `UiDrawKind` from here.
 pub const PROG_WINDOW: u32 = 6;
 pub const WINDOW_KINDS: u32 = 5;
+/// The area-change effect (`cx_areaswap_f`).
+pub const PROG_SWAP: u32 = PROG_WINDOW + WINDOW_KINDS;
 /// The first id the shim gives a content program or a weighted variant.
 pub const PROG_DYNAMIC: u32 = 16;
 /// No program: a draw through Alloy's GUI program, or a variant not built.
@@ -399,6 +403,42 @@ pub struct GuiTheme {
     pub _pad: [u8; 3],
 }
 
+/// The area-change effect's terms (C# mirror `RustAlloyGuiSwap`, 220 bytes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+pub struct GuiSwap {
+    pub target: ImageId,
+    pub depth: ImageId,
+    /// The kept pictures of the area left and the one entered, each with its scene's depth.
+    pub old: ImageId,
+    pub old_depth: ImageId,
+    pub new: ImageId,
+    pub new_depth: ImageId,
+    pub w: i32,
+    pub h: i32,
+    pub old_inv_vp: [f32; 16],
+    pub new_inv_vp: [f32; 16],
+    /// The player in each.
+    pub old_at: [f32; 4],
+    pub new_at: [f32; 4],
+    /// The look's terms: seconds, leave, arrive, progress; its number for this change, and the picture's opacity.
+    pub when: [f32; 4],
+    pub seed: f32,
+    pub alpha: f32,
+    /// The target's format.
+    pub fmt: u8,
+    /// Which stock look, or none of them (`cx_core::ui::area_swap`'s styles).
+    pub style: u8,
+    pub _pad: [u8; 2],
+}
+
+impl GuiSwap {
+    /// The whole screen is the look's and the area entered is not in it yet: what a load leaves standing.
+    pub fn waiting(&self) -> bool {
+        self.alpha >= 1.0 && self.when[2] <= 0.0
+    }
+}
+
 /// What a step answers (C# mirror `RustAlloyGuiOut`, 24 bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
@@ -438,6 +478,12 @@ struct Terms {
     bg: Loc,
     wave: Loc,
     glow: Loc,
+    old_inv_vp: Loc,
+    new_inv_vp: Loc,
+    old_at: Loc,
+    new_at: Loc,
+    when: Loc,
+    how: Loc,
     view: Loc,
     proj: Loc,
     offset: Loc,
@@ -470,6 +516,12 @@ impl Terms {
             bg: r.loc("uBg"),
             wave: r.loc("uWave"),
             glow: r.loc("uGlow"),
+            old_inv_vp: r.loc("uOldInvVp"),
+            new_inv_vp: r.loc("uNewInvVp"),
+            old_at: r.loc("uOldAt"),
+            new_at: r.loc("uNewAt"),
+            when: r.loc("uWhen"),
+            how: r.loc("uHow"),
             view: r.loc("uView"),
             proj: r.loc("uProj"),
             offset: r.loc("uOffset"),
@@ -583,6 +635,28 @@ fn pipeline(
     id
 }
 
+/// The area-change program drawn alone on a window image, over whatever it held: no depth target, no blend. Null when
+/// refused, or until the device made it.
+fn alone_pipeline(dev: &impl PassDevice, p: &mut Prog, fmt: u8) -> PipelineId {
+    let key = 1 << 63 | (fmt as u64) << 48;
+    if let Some(&(_, id)) = p.pipes.iter().find(|(k, _)| *k == key) {
+        return id;
+    }
+    let mut d = fullscreen_desc(fmt, 1, DepthState::default(), AttachmentBlend::default());
+    d.targets.depth = Format::Unknown as u8;
+    let id = match p.r.pipeline(dev, &d, "vk gui area change alone") {
+        Err(Refusal::NotYet) => return PipelineId::NULL,
+        got => got.unwrap_or(PipelineId::NULL),
+    };
+    p.pipes.push((key, id));
+    id
+}
+
+/// Set 0 of the program is its loose block and the first `images` sampled bindings, nothing else.
+fn reads_only(r: &Reflected, images: u32) -> bool {
+    !r.reads_engine() && !r.declares_storage(SSBO_GUI) && !r.declares_storage(SSBO_CONTENT) && r.sampled().all(|(b, ..)| b < images)
+}
+
 /// The colour blend of key `blend` (0: none, the source alone), with the alpha scaled by what the colour under it is
 /// scaled by. Two factors have no such share in the alpha and leave it.
 fn world_alpha_blend(blend: u8) -> AttachmentBlend {
@@ -645,6 +719,11 @@ impl Arena {
         self.bytes[at..at + b.len()].copy_from_slice(b);
         self.used = at + b.len();
         at as i32
+    }
+
+    /// The `len` bytes [`Self::put`] placed at `at`.
+    fn at(&self, at: i32, len: usize) -> &[u8] {
+        usize::try_from(at).ok().and_then(|a| self.bytes.get(a..a + len)).unwrap_or(&[])
     }
 }
 
@@ -1210,8 +1289,8 @@ impl GuiState {
         side.set_depth_range(0.0, 1.0);
         side.set_depth_state(depth);
         side.set_raster_state(RasterState::default());
-        let mut maps = [ImageBinding::default(); 2];
-        let n = images.len().min(2);
+        let mut maps = [ImageBinding::default(); 4];
+        let n = images.len().min(4);
         for (i, &(image, sampler)) in images[..n].iter().enumerate() {
             maps[i] = ImageBinding { slot: i as u32, image, sampler, mip: 0 };
         }
@@ -2055,6 +2134,70 @@ impl GuiState {
                 let ubo = BufferBinding { slot: LOOSE_SLOT, buffer: self.frame.loose, offset: loose as i64, bytes };
                 let lin = self.frame.linear;
                 self.fullscreen(pipe, t.w, t.h, DepthState::default(), Some(ubo), &[(t.snap, lin)]);
+                self.drawn += 1;
+            }
+            self.close(e);
+        });
+        self.answer(out, if ok { status::RECORDED } else { status::FAILED }, n)
+    }
+
+    /// The area-change effect can draw into `fmt` at once: its program and pipeline are made, by this call when they are
+    /// not, so that no load waits for them.
+    pub fn swap_ready(&mut self, dev: &impl PassDevice, fmt: u8) -> bool {
+        self.adopt(dev.key());
+        let Some(p) = prog_mut(&mut self.progs, PROG_SWAP) else { return false };
+        if dev.shows_on() {
+            let _ = alone_pipeline(dev, p, fmt);
+        }
+        // with frame generation the area entered may be the first drawn into a screen whose alpha counts
+        [false, true].map(|a| pipeline(dev, p, VertexLayoutId::NULL, OVER, Topology::Triangles as u8, fmt, 1, false, a)).iter().all(|id| !id.is_null())
+    }
+
+    /// The area-change effect over `t.target` (C# `AreaSwapOver`): a fullscreen pass over the two kept pictures. The
+    /// shim made the pictures and their copies.
+    pub fn swap(&mut self, dev: &impl PassDevice, t: &GuiSwap, out: &mut GuiOut) {
+        self.adopt(dev.key());
+        let images = [t.old, t.old_depth, t.new, t.new_depth];
+        if !self.begun || t.target.is_null() || images.iter().any(|i| i.is_null()) {
+            return self.answer(out, status::BAD_SLOT, None);
+        }
+        let mut ok = true;
+        let n = encoded::record(|e| {
+            e.read_images(&images, Access::SampledRead);
+            self.open(e, t.target, t.depth, t.w, t.h, t.fmt, false, false, [0.0; 4]);
+            let world_alpha = self.world_alpha();
+            let Some(p) = prog_mut(&mut self.progs, PROG_SWAP) else {
+                self.close(e);
+                return;
+            };
+            let loose = put_block(&mut self.arena, p, |b, k| {
+                b.mat4(k.old_inv_vp, &t.old_inv_vp);
+                b.mat4(k.new_inv_vp, &t.new_inv_vp);
+                b.vec4(k.old_at, t.old_at);
+                b.vec4(k.new_at, t.new_at);
+                b.vec4(k.when, t.when);
+                b.vec4(k.how, [t.w as f32 / t.h.max(1) as f32, t.seed, t.alpha, t.style as f32]);
+            });
+            if loose < 0 {
+                ok = false;
+                return;
+            }
+            let bytes = p.r.block_bytes() as i64;
+            let (lin, near) = (self.frame.linear, self.frame.nearest);
+            if t.waiting() && dev.shows_on() {
+                let pipeline = alone_pipeline(dev, p, t.fmt);
+                // the area entered is not read yet, and its images are the next frame's to draw into
+                let images = [(t.old, lin), (t.old_depth, near), (t.old, lin), (t.old_depth, near)];
+                if let Some(at) = p.t.when.at(16).filter(|_| !pipeline.is_null() && reads_only(&p.r, images.len() as u32)) {
+                    let block = self.arena.at(loose, p.r.block_bytes());
+                    dev.show_on(&Look { pipeline, images: &images, slot: LOOSE_SLOT, block, at, terms: t.when, advance: waited });
+                }
+            }
+            let pipe = pipeline(dev, p, VertexLayoutId::NULL, OVER, Topology::Triangles as u8, t.fmt, 1, false, world_alpha);
+            if !pipe.is_null() {
+                let ubo = BufferBinding { slot: LOOSE_SLOT, buffer: self.frame.loose, offset: loose as i64, bytes };
+                let maps = [(t.old, lin), (t.old_depth, near), (t.new, lin), (t.new_depth, near)];
+                self.fullscreen(pipe, t.w, t.h, DepthState::default(), Some(ubo), &maps);
                 self.drawn += 1;
             }
             self.close(e);

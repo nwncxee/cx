@@ -1,9 +1,11 @@
 //! The device slice: probing and opening the GPU, the swapchain, timeline sync and WhenDone, GPU timing,
-//! low latency, the thread that shows frame generation's pairs, device-fault reports, stall and tally checks, and debug labels.
+//! low latency, the thread that shows frame generation's pairs, the one that keeps a waiting picture moving, device-fault reports,
+//! stall and tally checks, and debug labels.
 //!
 //! This file only aggregates the slice's per-file state.
 
 pub mod fault;
+pub mod interlude;
 pub mod labels;
 pub mod latency;
 pub mod open;
@@ -26,6 +28,7 @@ pub struct DeviceState {
     pub(crate) timing: timing::Timing,
     pub(crate) latency: latency::Latency,
     pub(crate) pacer: pacer::PacerState,
+    pub(crate) interlude: interlude::InterludeState,
     pub(crate) fault: fault::FaultState,
     pub(crate) stall: stall::StallCheck,
     pub(crate) tally: tally::Tally,
@@ -42,6 +45,7 @@ impl DeviceState {
             timing: timing::Timing::new(),
             latency: latency::Latency::new(),
             pacer: pacer::PacerState::default(),
+            interlude: interlude::InterludeState::default(),
             fault: fault::FaultState::new(),
             stall: stall::StallCheck::new(),
             tally: tally::Tally::new(),

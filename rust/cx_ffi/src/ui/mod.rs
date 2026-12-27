@@ -1,3 +1,4 @@
+pub mod area_swap;
 pub mod bitmap_font;
 pub mod chrome;
 pub mod core;

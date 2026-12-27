@@ -401,6 +401,52 @@ fn the_theme_reveal_reads_its_snapshot_over_the_target() {
 }
 
 #[test]
+fn the_area_change_reads_both_kept_pictures_and_their_depths() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = begun(&dev, &[]);
+    let (old, old_depth, new, new_depth) = (ImageId(41), ImageId(42), ImageId(43), ImageId(44));
+    let t = GuiSwap { target: SCREEN, depth: DEPTH, old, old_depth, new, new_depth, w: 640, h: 480, fmt: Format::Rgba8 as u8, ..GuiSwap::default() };
+    let mut o = GuiOut::default();
+    s.swap(&dev, &GuiSwap { new_depth: ImageId::NULL, ..t }, &mut o);
+    assert_eq!(o.status, status::BAD_SLOT, "a missing picture draws nothing");
+    let mut d = Decl::empty();
+    d.loose("vec4", "uOldAt", 1);
+    d.loose("vec4", "uWhen", 1);
+    for (i, n) in ["uOldTex", "uOldDepth", "uNewTex", "uNewDepth"].iter().enumerate() {
+        d.opaque("sampler2D", n, i as u32, BIND_SAMPLED);
+    }
+    let fs = module(LOOSE_AT, &[T_VEC4, T_VEC4], &[0, 16]);
+    assert!(!s.swap_ready(&dev, t.fmt), "no program yet");
+    assert_eq!(s.load(&dev, PROG_SWAP, &d.source(&bare(), &fs), false, true), 0);
+    assert!(s.swap_ready(&dev, t.fmt));
+    s.swap(&dev, &t, &mut o);
+    assert_eq!(o.drawn, 1);
+    let v = seen(&o);
+    assert_eq!(v[0], Seen::Read(vec![old, old_depth, new, new_depth]));
+    assert!(v.contains(&Seen::Bind(1, vec![(old, LIN), (old_depth, NEAR), (new, LIN), (new_depth, NEAR)])));
+
+    // while it waits, whole, it is also given to the thread that goes on with it, on the area left alone
+    let t = GuiSwap { alpha: 1.0, when: [0.75, 1.0, 0.0, 0.25], ..t };
+    s.swap(&dev, &t, &mut o);
+    let _ = seen(&o);
+    assert!(dev.s.borrow().looks.is_empty(), "no thread, nothing given");
+    dev.s.borrow_mut().shows_on = true;
+    assert!(s.swap_ready(&dev, t.fmt));
+    let made = dev.live("pipeline");
+    s.swap(&dev, &t, &mut o);
+    let _ = seen(&o);
+    assert_eq!(dev.live("pipeline"), made, "every pipeline was made ahead");
+    for later in [GuiSwap { when: [0.75, 1.0, 0.1, 1.0], ..t }, GuiSwap { alpha: 0.5, ..t }] {
+        s.swap(&dev, &later, &mut o);
+        let _ = seen(&o);
+    }
+    let looks = core::mem::take(&mut dev.s.borrow_mut().looks);
+    assert_eq!(looks.len(), 1, "not once the new area comes, nor over an interface still seen");
+    assert_eq!((&looks[0].1, looks[0].2), (&vec![old.0, old_depth.0, old.0, old_depth.0], t.when));
+}
+
+#[test]
 fn dropping_the_programs_lets_every_pipeline_go() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);

@@ -137,6 +137,18 @@ fn the_interface_goes_back_to_the_shipped_libraries() {
 }
 
 #[test]
+fn the_area_change_takes_a_servers_look_and_goes_back_to_the_stock_one() {
+    let area = Slot::of("Alloy area change", "cx_fullscreen_v", "cx_areaswap_f", Made::Interface);
+    let look = "vec3 CxAreaChangeShade(CxAreaChange a) { return mix(CxAreaOld(a.uv), CxAreaNew(a.uv), a.arrive); } // THEIRS\n";
+    let (l, _) = ladder(&area, None, &mut Chain::of("cx_areachange", look));
+    assert_eq!(lasts(&l), [false, true]);
+    assert!(l.rungs[0].fs.contains("THEIRS") && !l.rungs[0].fs.contains("CxFlakes"), "nothing of the stock look is left");
+    assert!(!l.rungs[1].fs.contains("THEIRS") && l.rungs[1].fs.contains("CxFlakes"));
+    // the first line of the look is line 1 to the compiler
+    assert!(l.rungs[0].fs.contains(&["#line 0\n//@cx-lib cx_areachange\n", look].concat()));
+}
+
+#[test]
 fn a_weighted_pass_wraps_the_stage_and_ends_with_its_own_main() {
     let mut log = Lines::new();
     let fs = interface_text("cx_gui_f", true, &sizes(), &mut Chain::default(), &mut log);

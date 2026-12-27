@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Alloy;
@@ -119,6 +120,19 @@ internal struct RustAlloyGuiTheme
     private byte _p0, _p1, _p2;
 }
 
+/// <summary>The area-change effect's terms, matching <c>cx_alloy::gui::GuiSwap</c> (220 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyGuiSwap
+{
+    public ImageId Target, Depth, Old, OldDepth, New, NewDepth;
+    public int W, H;
+    public Matrix4x4 OldInvVp, NewInvVp;
+    public Vector4 OldAt, NewAt, When;
+    public float Seed, Alpha;
+    public byte Fmt, Style;
+    private byte _p0, _p1;
+}
+
 /// <summary>What a GUI step answered, matching <c>cx_alloy::gui::GuiOut</c> (24 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyGuiOut
@@ -153,7 +167,7 @@ public static unsafe partial class RustHost
     /// <summary><c>cx_alloy::gui</c>'s program ids: the fixed ones, a window kind's (<see cref="GuiProgWindow"/> + kind),
     /// the first of the content pairs and weighted variants the shim numbers, and none.</summary>
     internal const uint GuiProgGui = 0, GuiProgSolve = 1, GuiProgTheme = 2, GuiProgModelResolve = 3, GuiProgCoverSeed = 4,
-                         GuiProgCoverResolve = 5, GuiProgWindow = 6, GuiProgDynamic = 16, GuiNoProg = uint.MaxValue;
+                         GuiProgCoverResolve = 5, GuiProgWindow = 6, GuiProgAreaSwap = 11, GuiProgDynamic = 16, GuiNoProg = uint.MaxValue;
     internal const int GuiMaxViews = 14, GuiMaps = 10, GuiViewScreen = -1, GuiViewReleased = -2;
     /// <summary><c>cx_alloy::gui</c>'s draw flags.</summary>
     internal const uint GuiIndexed = 1, GuiBlend = 2, GuiDepthTest = 4, GuiDepthWrite = 8, GuiCull = 16, GuiArena = 32,
@@ -183,6 +197,10 @@ public static unsafe partial class RustHost
                                                        nuint bindN, int* rows, nuint rowN, RustAlloyGuiOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_gui_theme(nint dev, RustAlloyGuiTheme* theme, RustAlloyGuiOut* output);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_gui_swap(nint dev, RustAlloyGuiSwap* swap, RustAlloyGuiOut* output);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_gui_swap_ready(nint dev, byte fmt);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_gui_abi_size(byte which);
 
@@ -194,6 +212,7 @@ public static unsafe partial class RustHost
             (nuint)sizeof(RustAlloyGuiBind), (nuint)sizeof(RustAlloyGuiLayer), (nuint)sizeof(RustAlloyGuiDraw),
             (nuint)sizeof(RustAlloyGuiView), (nuint)sizeof(RustAlloyGuiFrame), (nuint)sizeof(UiCmd), (nuint)sizeof(RustAlloyGuiWin),
             (nuint)sizeof(RustAlloyGuiTheme), (nuint)sizeof(RustAlloyGuiOut), (nuint)sizeof(RustAlloyGuiArrays), (nuint)sizeof(RustAlloyGuiWinBind),
+            (nuint)sizeof(RustAlloyGuiSwap),
         ];
         for (byte i = 0; i < here.Length; i++)
             if (cxrs_alloy_gui_abi_size(i) != here[i]) return $"record {i} is {here[i]} bytes here and {cxrs_alloy_gui_abi_size(i)} in Rust";

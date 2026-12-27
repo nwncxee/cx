@@ -80,6 +80,9 @@ internal static unsafe class GuiPass
     private static bool _frameColour;
     private static int _seqAtFrame;
 
+    /// <summary>A world frame painted the screen since the last present.</summary>
+    internal static bool WorldPainted => PostChain.ResolveSeq != _seqAtFrame;
+
     /// <summary>Does this flush owe the engine's swallowed frame clear -- the first flush of a frame no world frame
     /// covered (the menus)? Asked once per frame: the second ask is false whoever made the first.</summary>
     internal static bool TakeFrameClear()

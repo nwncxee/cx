@@ -47,6 +47,8 @@ internal static unsafe partial class GuiPassVk
         public ImageId ThemeSnap;
         public int ThemeSnapW, ThemeSnapH, ThemeCapW, ThemeCapH;
         public Format ThemeSnapFmt;
+        /// <summary>The area-change effect's kept pictures (<c>GuiPassVk.AreaSwap.cs</c>).</summary>
+        public AreaSwapImages Swap = new();
         /// <summary>Content programs by <see cref="GuiContent.Key"/>; null = no program of its own, said once.</summary>
         public readonly Dictionary<int, GuiContent.VkPair?> Content = new();
         /// <summary>The records-and-bones storage buffer, the stream vertex and index buffers, and the growable loose arena.</summary>
@@ -184,8 +186,11 @@ internal static unsafe partial class GuiPassVk
             Uploads(cl, log);
             HandOverPictures(cl);
             Fill(vk, from, to, log);
+            bool swap = windows && s.Into.IsNull;
+            if (swap) AreaSwapBefore(vk, cl, log);
             ok = BeginFrame(vk, s.Into.IsNull ? vk.Screen() : s.Into) && FrameClear(vk, cl, log)
               && CX.Ui.GuiFrame.Draw(new FlushSink(vk, cl, from, mid, front, to, windows, log), windows) && Submit(vk, cl, log);
+            if (swap && !ok) CX.Ui.AreaSwap.Cancel();
             if (s.ThemeCapW > 0)
             {
                 if (ok) CX.Ui.ThemeTransition.CompleteCapture(s.ThemeCapW, s.ThemeCapH);
@@ -208,9 +213,10 @@ internal static unsafe partial class GuiPassVk
     private readonly struct FlushSink(VkBackend vk, CommandList cl, int from, int mid, int front, int to, bool windows, ExtenderLog log) : CX.Ui.IGuiFrameSink
     {
         public bool Windows(CX.Ui.UiLayer layer) => GuiPassVk.Windows(vk, cl, layer, log);
-        public bool Panels() => Record(vk, cl, from, mid, log);
+        public bool Panels() => (!windows || !_s.Into.IsNull || AreaSwapUnder(vk, cl, log)) && Record(vk, cl, from, mid, log);
         public bool Nui() => Record(vk, cl, mid, front, log);
-        public bool Overlays() => (!windows || !_s.Into.IsNull || ThemeTransitionStep(vk, cl, log)) && Record(vk, cl, front, to, log);
+        public bool Overlays() => (!windows || !_s.Into.IsNull || ThemeTransitionStep(vk, cl, log))
+            && (windows && _s.Into.IsNull && CX.Ui.AreaSwap.HidesLoadScreen ? AreaSwapOverlays(vk, cl, front, to, log) : Record(vk, cl, front, to, log));
     }
 
     /// <summary>A held flush the present never queued is a dropped one, counted like a refused submit.</summary>
@@ -219,6 +225,7 @@ internal static unsafe partial class GuiPassVk
         if (ran) return;
         _s.Dropped++;
         CX.Ui.ThemeTransition.Cancel();
+        CX.Ui.AreaSwap.Cancel();
     };
 
     /// <summary>The flush's one submit; a refusal is said once and counted after. A flush into the screen rides the
@@ -347,8 +354,8 @@ internal static unsafe partial class GuiPassVk
         return true;
     }
 
-    /// <summary>The three fixed programs: Alloy's GUI program, the model-view solve and the theme reveal.</summary>
-    private static readonly uint[] Stages = [RustHost.GuiProgGui, RustHost.GuiProgSolve, RustHost.GuiProgTheme];
+    /// <summary>The fixed programs: Alloy's GUI program, the model-view solve, the theme reveal and the area change.</summary>
+    private static readonly uint[] Stages = [RustHost.GuiProgGui, RustHost.GuiProgSolve, RustHost.GuiProgTheme, RustHost.GuiProgAreaSwap];
 
     /// <summary>Everything that does not follow the frame: the three programs, the arena layouts, the samplers, the
     /// stand-in texels and the flush's command list.</summary>
@@ -365,6 +372,8 @@ internal static unsafe partial class GuiPassVk
                      + "with additive draws keeps the single pass, so its background shows through them");
         if (!LoadStage(vk, Stages[2], out _))
             log.Always("GuiPassVk: the Vulkan theme transition shader did not build (logged above) -- theme switches apply immediately");
+        if (!LoadStage(vk, Stages[3], out _))
+            log.Always("GuiPassVk: the Vulkan area change shader did not build (logged above) -- the game's own load screen shows");
         for (int f = 0; f < MeshArena.Formats; f++)
         {
             s.ArenaLayout[f] = vk.CreateVertexLayout(ArenaLayout((MeshArena.Fmt)f));
@@ -456,6 +465,7 @@ internal static unsafe partial class GuiPassVk
     internal static void ContextLost()
     {
         CX.Ui.ThemeTransition.Cancel();
+        CX.Ui.AreaSwap.Cancel();
         _s = new GuiVkState { Generation = _s.Generation + 1 };
         GuiContent.ForgetIds();
     }

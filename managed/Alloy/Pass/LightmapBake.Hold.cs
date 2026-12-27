@@ -142,14 +142,16 @@ internal static unsafe partial class LightmapBake
             LoadScreen.End();   // CX-100: no bake phase follows, so the engine's load owns the rest of the shared bar
             return;
         }
-        bool silent = AreaHitReady(out int planned) && TexturesIn;
+        // the area-change effect is already showing the new area: a cover over it would hide what it builds
+        bool cached = AreaHitReady(out int planned) && TexturesIn, silent = cached || AreaSwap.Covering;
         if (Held) _log?.Info("LightmapBake: AreaLoaded fired under a hold -- restarting the local hold");
         _hold.Active = true; _holdT0 = Stopwatch.GetTimestamp(); _holdFrame = _frame; _holdPresents = 0; _skipOpen = !silent; _firstLandT = 0;
         _quietFrom = int.MaxValue; _quietT = _holdT0; _sharedEnrols = 0; _captionPhase = -1;
         _hold.EngineWaited = false;
         Hold = true; _silentHold = silent; if (_surface != null) _surface.SuppressChords = !silent;
         // CX-56: a full hit draws no cover -- up for a fifth of a second it is a flicker
-        _log?.Info(silent ? $"LightmapBake: AreaLoaded sent; holding silently, no cover -- area bake cache hit ({planned} rects), released once the plan's rects are claimed"
+        _log?.Info(silent && !cached ? "LightmapBake: AreaLoaded sent; holding silently, no cover -- the area-change effect has the screen"
+                 : silent ? $"LightmapBake: AreaLoaded sent; holding silently, no cover -- area bake cache hit ({planned} rects), released once the plan's rects are claimed"
                           : "LightmapBake: AreaLoaded sent; holding loadscreen locally for the baseline bake");
     }
 
@@ -404,7 +406,7 @@ internal static unsafe partial class LightmapBake
     /// once, ahead of the compile. No GL bracket to step out of; the frame's own present follows as usual.</summary>
     private static void CompileNoticeVk(int now)
     {
-        if (!Held && _edgePresent != now || _noticeAt == now || TextRig.Atlas == null || LoadScreen.PanelUp) return;
+        if (!Held && _edgePresent != now || _noticeAt == now || TextRig.Atlas == null || LoadScreen.PanelUp || AreaSwap.Covering) return;
         if (TextRig.ViewportW <= 0 || TextRig.ViewportH <= 0) return;
         _noticeAt = now; _captionPhase = -1;
         LoadScreen.Notice("Compiling shaders…", "Only once: the result is saved for next time");

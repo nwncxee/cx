@@ -25,6 +25,9 @@
 //! - **The pacer** ([`device::pacer`]): presents frame generation's window images, each at its moment. It reaches
 //!   neither state above, only the handles it was started with; the graphics queue and the swapchain, which the game
 //!   thread uses beside it, are taken under [`backend::Shared`]'s `graphics` lock.
+//! - **The interlude** ([`device::interlude`]): while the game thread is busy, draws the last frame's waiting picture onto
+//!   window images of its own, on the same queue under the same lock, which it only ever tries. It draws with handles the
+//!   game thread gave it, and whatever frees one of those takes them back first.
 //! - **Any thread**: the toolchain ([`toolchain`]: compile, cache, precompile), job runners
 //!   (`api::pipe_job_run`, `api::pipe_warm_compute_run`, `api::fx_fsr_prewarm_run`), caps/feature reads and the
 //!   fault crumb. Worker calls register in [`backend::Shared::enter_worker`]; destroy waits for them to leave.
