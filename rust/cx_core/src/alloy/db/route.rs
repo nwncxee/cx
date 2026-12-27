@@ -213,6 +213,8 @@ pub struct Material {
 pub struct Scene {
     pub db: Db,
     pub part_dissolve: *const f32,
+    /// The slot a part sits in, below 0 for none.
+    pub part_slot: *const i32,
     pub part_material: *const Material,
     pub obj_world: *const [f32; 16],
 }
@@ -268,7 +270,7 @@ pub struct Route {
     visible: Visible,
     rooms: Rooms,
     seats: SeatView,
-    scene: Scene,
+    pub(super) scene: Scene,
     slots: usize,
 }
 
@@ -1130,4 +1132,4 @@ impl<'a> Walk<'a> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

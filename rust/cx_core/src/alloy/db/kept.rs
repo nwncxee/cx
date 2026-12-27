@@ -27,6 +27,15 @@ impl<T: Clone> Kept<[T]> {
 }
 
 impl<T> Kept<[T]> {
+    /// `n` rows of zeros, whose memory is not touched before somebody writes it.
+    ///
+    /// # Safety
+    /// All zeros is a value of `T`.
+    pub unsafe fn zeroed(n: usize) -> Self {
+        // SAFETY: as said.
+        Self(alloc::boxed::Box::into_raw(unsafe { alloc::boxed::Box::new_zeroed_slice(n).assume_init() }))
+    }
+
     pub fn lent(&self) -> *mut T {
         self.0.cast()
     }
@@ -69,5 +78,7 @@ mod tests {
             (*row, (*words)[1]) = (9, 8);
         }
         assert_eq!((&*list, *one), (&[9, 1, 7][..], [6, 8]));
+        // SAFETY: zero is a number.
+        assert_eq!(&*unsafe { Kept::<[u32]>::zeroed(3) }, &[0; 3]);
     }
 }

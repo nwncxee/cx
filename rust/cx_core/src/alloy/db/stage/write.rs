@@ -658,7 +658,7 @@ impl Stage {
         let s = &self.scene;
         // SAFETY: as [`Self::frame`].
         unsafe {
-            let own = self.character(at.part, p.levels.player);
+            let own = self.scene.character(at.part, p.levels.player);
             let small = own.is_none()
                 && radius > 0.0
                 && radius <= SMALL_PROP
