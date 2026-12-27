@@ -236,27 +236,28 @@ fn a_mover_is_merged_into_what_stands() {
     w.sound(10);
 }
 
-/// The fold gives a seat before C# has written its columns, and a line that throws leaves them for the next frame. A pass may come between.
+/// The fold gives a seat before C# has written its columns, and a line that throws leaves them for the next frame. A pass may come between,
+/// which merges the movers, or sorts everybody (`whole`): here it has, and part 4 waits in the seat.
+fn late(whole: bool) -> (World, usize) {
+    let mut w = World::new();
+    w.sit(1, 0, 0);
+    w.step(8);
+    let i = w.sit(4, 0, 0);
+    w.at.held[i] = 0;
+    if whole {
+        w.still_moved();
+    }
+    let merged = w.order.books().merged;
+    w.step(8);
+    assert_eq!((w.order.books().count, w.order.books().merged - merged), (1, i32::from(!whole)));
+    w.told();
+    (w, i)
+}
+
 #[test]
 fn a_mover_whose_columns_come_a_pass_late_is_drawn() {
-    // the pass between merges the movers, or sorts everybody
     for whole in [false, true] {
-        let late = || {
-            let mut w = World::new();
-            w.sit(1, 0, 0);
-            w.step(8);
-            let i = w.sit(4, 0, 0);
-            w.at.held[i] = 0;
-            if whole {
-                w.still_moved();
-            }
-            let merged = w.order.books().merged;
-            w.step(8);
-            assert_eq!((w.order.books().count, w.order.books().merged - merged), (1, i32::from(!whole)));
-            w.told();
-            (w, i)
-        };
-        let (mut w, i) = late();
+        let (mut w, i) = late(whole);
         w.step(8);
         assert_eq!((w.order.books().count, w.seats.movers().count()), (1, 1), "nothing of it is drawn before they are there");
         w.at.held[i] = 6;
@@ -264,18 +265,27 @@ fn a_mover_whose_columns_come_a_pass_late_is_drawn() {
         w.step(8);
         assert_eq!((w.order.books().count, w.order.books().moving), (2, 1), "seat {i} is held");
         w.sound(8);
-        // whoever goes, or stands from now on, is no mover, written or not
-        for goes in [true, false] {
-            let (mut w, _) = late();
-            if goes {
-                w.go(4);
-            } else {
-                w.db.flags[4] = OBJ_STATIC;
-            }
-            w.step(8);
-            assert_eq!((w.order.books().count, w.seats.movers().count()), (1, 0));
-        }
     }
+}
+
+/// Whoever goes, or stands from now on, is no mover, written or not.
+fn is_no_mover_after(what: impl Fn(&mut World)) {
+    for whole in [false, true] {
+        let (mut w, _) = late(whole);
+        what(&mut w);
+        w.step(8);
+        assert_eq!((w.order.books().count, w.seats.movers().count()), (1, 0));
+    }
+}
+
+#[test]
+fn a_late_mover_that_goes_is_none() {
+    is_no_mover_after(|w| w.go(4));
+}
+
+#[test]
+fn a_late_mover_that_stands_from_now_on_is_none() {
+    is_no_mover_after(|w| w.db.flags[4] = OBJ_STATIC);
 }
 
 #[test]
