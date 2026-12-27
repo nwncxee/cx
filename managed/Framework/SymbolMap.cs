@@ -2629,6 +2629,10 @@ internal static unsafe class SymbolMap
     /// <summary><c>CExoStreamingSoundSource::GetVolume()</c> @0x574410 -- the set volume (0..127), not the faded one.</summary>
     [Fn("byte(CExoStreamingSoundSource this)")]
     public const string StreamGetVolume = "_ZN24CExoStreamingSoundSource9GetVolumeEv";
+    /// <summary><c>CExoStreamingSoundSource::SetVolume(u8)</c> @0x5743e0 -- the set volume (0..127); the gain it gives OpenAL
+    /// is that times the volume of the stream's own category.</summary>
+    [Fn("void(CExoStreamingSoundSource this, byte volume)")]
+    public const string StreamSetVolume = "_ZN24CExoStreamingSoundSource9SetVolumeEh";
     /// <summary><c>CExoStreamingSoundSource::SetLooping(int)</c> @0x5743a0 -- per Internal, and CNWCAmbientSound sets
     /// it once at construction (music 0, ambient 1), so a swapped-in Internal needs it again.</summary>
     [Fn("void(CExoStreamingSoundSource this, int loop)")]
@@ -4109,6 +4113,7 @@ internal static unsafe class SymbolMap
         [StreamIsPlaying]        = Nm("?IsPlaying@CExoStreamingSoundSource@@QEAAHXZ"),
         [StreamStop]             = Nm("?Stop@CExoStreamingSoundSource@@QEAAXXZ"),
         [StreamGetVolume]        = Nm("?GetVolume@CExoStreamingSoundSource@@QEAAEXZ"),
+        [StreamSetVolume]        = Nm("?SetVolume@CExoStreamingSoundSource@@QEAAXE@Z"),
         [StreamSetLooping]       = Nm("?SetLooping@CExoStreamingSoundSource@@QEAAXH@Z"),
         [SoundShutDown]          = Nm("?ShutDown@CExoSoundInternal@@QEAAXXZ"),
         [ExoSoundStreamThread]   = Nm("?g_ExoSoundStreamThread@@3VCExoSoundStreamThread@@A"),

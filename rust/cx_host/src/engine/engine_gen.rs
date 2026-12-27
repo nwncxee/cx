@@ -648,6 +648,8 @@ pub enum LayoutId {
     QuickCatChildCount,
     StreamThreadStop,
     StreamInternalSource,
+    StreamInternalFile,
+    SoundSrcResRef,
     AreaTileSet,
     AreaTiles,
     TileStride,
@@ -1230,7 +1232,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1202] = [
+pub const LAYOUT_META: [LayoutMeta; 1204] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1853,6 +1855,8 @@ pub const LAYOUT_META: [LayoutMeta; 1202] = [
     LayoutMeta { row: "QuickCatChildCount", class_name: "CQuickChat_Category", field_name: "childCount", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "StreamThreadStop", class_name: "CExoSoundStreamThread", field_name: "stop", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "StreamInternalSource", class_name: "CExoStreamingSoundSourceInternal", field_name: "source", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "StreamInternalFile", class_name: "CExoStreamingSoundSourceInternal", field_name: "file", probe: ProbeKind::None, embedded: false, count: 16 },
+    LayoutMeta { row: "SoundSrcResRef", class_name: "CExoSoundSourceInternal", field_name: "resref", probe: ProbeKind::None, embedded: false, count: 16 },
     LayoutMeta { row: "AreaTileSet", class_name: "CNWCArea", field_name: "tileSet", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AreaTiles", class_name: "CNWCArea", field_name: "tiles", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "TileStride", class_name: "CNWTile", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2436,7 +2440,7 @@ pub const LAYOUT_META: [LayoutMeta; 1202] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1202;
+    pub const COUNT: usize = 1204;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -3065,6 +3069,8 @@ impl LayoutId {
             "QuickCatChildCount" => Some(Self::QuickCatChildCount),
             "StreamThreadStop" => Some(Self::StreamThreadStop),
             "StreamInternalSource" => Some(Self::StreamInternalSource),
+            "StreamInternalFile" => Some(Self::StreamInternalFile),
+            "SoundSrcResRef" => Some(Self::SoundSrcResRef),
             "AreaTileSet" => Some(Self::AreaTileSet),
             "AreaTiles" => Some(Self::AreaTiles),
             "TileStride" => Some(Self::TileStride),
@@ -4286,6 +4292,7 @@ pub enum SymId {
     StreamIsPlaying,
     StreamStop,
     StreamGetVolume,
+    StreamSetVolume,
     StreamSetLooping,
     SoundShutDown,
     ExoSoundStreamThread,
@@ -4495,7 +4502,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 823] = [
+pub const SYM_META: [SymMeta; 824] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -5112,6 +5119,7 @@ pub const SYM_META: [SymMeta; 823] = [
     SymMeta { const_name: "StreamIsPlaying", linux_name: "_ZN24CExoStreamingSoundSource9IsPlayingEv", win: WinSpec::Nm("?IsPlaying@CExoStreamingSoundSource@@QEAAHXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "StreamStop", linux_name: "_ZN24CExoStreamingSoundSource4StopEv", win: WinSpec::Nm("?Stop@CExoStreamingSoundSource@@QEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "StreamGetVolume", linux_name: "_ZN24CExoStreamingSoundSource9GetVolumeEv", win: WinSpec::Nm("?GetVolume@CExoStreamingSoundSource@@QEAAEXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "StreamSetVolume", linux_name: "_ZN24CExoStreamingSoundSource9SetVolumeEh", win: WinSpec::Nm("?SetVolume@CExoStreamingSoundSource@@QEAAXE@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "StreamSetLooping", linux_name: "_ZN24CExoStreamingSoundSource10SetLoopingEi", win: WinSpec::Nm("?SetLooping@CExoStreamingSoundSource@@QEAAXH@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SoundShutDown", linux_name: "_ZN17CExoSoundInternal8ShutDownEv", win: WinSpec::Nm("?ShutDown@CExoSoundInternal@@QEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ExoSoundStreamThread", linux_name: "g_ExoSoundStreamThread", win: WinSpec::Nm("?g_ExoSoundStreamThread@@3VCExoSoundStreamThread@@A"), linux_anchored: false, unique_key: true },
@@ -5322,7 +5330,7 @@ pub const SYM_META: [SymMeta; 823] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 823;
+    pub const COUNT: usize = 824;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5944,6 +5952,7 @@ impl SymId {
             "_ZN24CExoStreamingSoundSource9IsPlayingEv" => Some(Self::StreamIsPlaying),
             "_ZN24CExoStreamingSoundSource4StopEv" => Some(Self::StreamStop),
             "_ZN24CExoStreamingSoundSource9GetVolumeEv" => Some(Self::StreamGetVolume),
+            "_ZN24CExoStreamingSoundSource9SetVolumeEh" => Some(Self::StreamSetVolume),
             "_ZN24CExoStreamingSoundSource10SetLoopingEi" => Some(Self::StreamSetLooping),
             "_ZN17CExoSoundInternal8ShutDownEv" => Some(Self::SoundShutDown),
             "g_ExoSoundStreamThread" => Some(Self::ExoSoundStreamThread),
@@ -6771,6 +6780,7 @@ impl SymId {
             "StreamIsPlaying" => Some(Self::StreamIsPlaying),
             "StreamStop" => Some(Self::StreamStop),
             "StreamGetVolume" => Some(Self::StreamGetVolume),
+            "StreamSetVolume" => Some(Self::StreamSetVolume),
             "StreamSetLooping" => Some(Self::StreamSetLooping),
             "SoundShutDown" => Some(Self::SoundShutDown),
             "ExoSoundStreamThread" => Some(Self::ExoSoundStreamThread),
@@ -10312,6 +10322,11 @@ pub mod views {
         pub const fn new(ptr: isize) -> Self { Self { ptr } }
         #[inline]
         pub const fn is_null(self) -> bool { self.ptr == 0 }
+        pub const RESREF_COUNT: usize = 16;
+        #[inline]
+        pub fn resref_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::SoundSrcResRef)) as *mut u8
+        }
         #[inline]
         pub unsafe fn position(&self) -> crate::engine::abi::Vec3 {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SoundSrcPosition)) as *const crate::engine::abi::Vec3) }
@@ -10573,6 +10588,10 @@ pub mod views {
             super::fns::stream_get_volume().map(|f| unsafe { f(self.ptr) })
         }
         #[inline]
+        pub unsafe fn stream_set_volume(&self, volume: u8) {
+            if let Some(f) = super::fns::stream_set_volume() { unsafe { f(self.ptr, volume) } }
+        }
+        #[inline]
         pub unsafe fn stream_set_looping(&self, r#loop: i32) {
             if let Some(f) = super::fns::stream_set_looping() { unsafe { f(self.ptr, r#loop) } }
         }
@@ -10599,6 +10618,11 @@ pub mod views {
         #[inline]
         pub unsafe fn set_source(&self, val: u32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::StreamInternalSource)) as *mut u32, val) };
+        }
+        pub const FILE_COUNT: usize = 16;
+        #[inline]
+        pub fn file_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::StreamInternalFile)) as *mut u8
         }
     }
 
@@ -26381,6 +26405,12 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::StreamGetVolume);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), StreamGetVolumeFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type StreamSetVolumeFn = unsafe extern "C" fn(isize, u8) -> ();
+    #[inline]
+    pub fn stream_set_volume() -> Option<StreamSetVolumeFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::StreamSetVolume);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), StreamSetVolumeFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type StreamSetLoopingFn = unsafe extern "C" fn(isize, i32) -> ();
     #[inline]
     pub fn stream_set_looping() -> Option<StreamSetLoopingFn> {
@@ -30822,6 +30852,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_stream_get_volume(&mut self, handler: fns::StreamGetVolumeFn, priority: i32) -> *mut fns::StreamGetVolumeFn {
         self.chain_sym(SymId::StreamGetVolume, handler as *const () as usize as isize, priority) as *mut fns::StreamGetVolumeFn
+    }
+    pub unsafe fn install_stream_set_volume(&mut self, handler: fns::StreamSetVolumeFn) -> Option<fns::StreamSetVolumeFn> {
+        let t = self.install_sym(SymId::StreamSetVolume, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamSetVolumeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_stream_set_volume(&mut self, handler: fns::StreamSetVolumeFn, priority: i32) -> *mut fns::StreamSetVolumeFn {
+        self.chain_sym(SymId::StreamSetVolume, handler as *const () as usize as isize, priority) as *mut fns::StreamSetVolumeFn
     }
     pub unsafe fn install_stream_set_looping(&mut self, handler: fns::StreamSetLoopingFn) -> Option<fns::StreamSetLoopingFn> {
         let t = self.install_sym(SymId::StreamSetLooping, handler as *const () as usize as isize);

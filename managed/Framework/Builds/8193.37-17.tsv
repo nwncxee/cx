@@ -644,6 +644,8 @@ offset	CNWCAmbientSound	ambient	0x190	0x190	# AmbientBed
 offset	CNWCAmbientSound	truncated	0x1b8	0x1b8	# AmbientTruncated
 offset	CExoStreamingSoundSource	internal	0x0	0x0	# StreamInternal
 offset	CExoStreamingSoundSourceInternal	source	0x0	0x0	# StreamInternalSource
+offset	CExoStreamingSoundSourceInternal	file	0xa0	0xa0	# StreamInternalFile
+offset	CExoSoundSourceInternal	resref	0x10	0x10	# SoundSrcResRef
 # CExoSoundStreamThread is laid out per OS: Linux has a pthread_cond_t + pthread_mutex_t ahead of the flag,
 # Windows a thread handle and a CRITICAL_SECTION. Both read off the constructor/destructor/thread proc.
 offset	CExoSoundStreamThread	stop	0x70	0x18	# StreamThreadStop

@@ -42,10 +42,12 @@ use crate::runtime::knobs::KnobRef;
 use crate::runtime::service::{HostContext, RustService};
 use crate::platform::sync::SpinMutex;
 
+mod carry;
+
 const REQUIRED_BOOT_SYMS: [SymId; 2] = [SymId::SoundShutDown, SymId::ExoSoundStreamThread];
 const REQUIRED_BOOT_CLASSES: [&str; 1] = ["CExoSoundStreamThread"];
 
-const REQUIRED_SOUND_SYMS: [SymId; 13] = [
+const REQUIRED_SOUND_SYMS: [SymId; 14] = [
     SymId::SoundPlayOn3DVoice,
     SymId::SoundPlayOn2DVoice,
     SymId::SoundSourceSetPosition,
@@ -58,6 +60,7 @@ const REQUIRED_SOUND_SYMS: [SymId; 13] = [
     SymId::StreamIsPlaying,
     SymId::StreamStop,
     SymId::StreamGetVolume,
+    SymId::StreamSetVolume,
     SymId::StreamSetLooping,
 ];
 
@@ -346,7 +349,10 @@ type AlBufferDataFn = unsafe extern "C" fn(u32, i32, *const c_void, i32, i32);
 type AlSourcefFn = unsafe extern "C" fn(u32, i32, f32);
 type AlDeleteSourcesFn = unsafe extern "C" fn(i32, *const u32);
 const SH_BUFFER_DATA: usize = 0;
+const SH_DELETE_BUFFERS: usize = 1;
 const SH_SOURCEF: usize = 2;
+const SH_SOURCE_PLAY: usize = 3;
+const SH_SOURCE_STOP: usize = 4;
 const SH_DELETE_SOURCES: usize = 6;
 const AL_FORMAT_MONO16: i32 = 0x1101;
 const AL_GAIN: i32 = 0x100A;
@@ -356,6 +362,9 @@ static AL_SOURCEF_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut()
 static CXA_AL_SOURCEF: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static AL_DELETE_SOURCES_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_AL_DELETE_SOURCES: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_AL_DELETE_BUFFERS: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_AL_SOURCE_PLAY: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_AL_SOURCE_STOP: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 static UI_PCM_TID: AtomicU64 = AtomicU64::new(0);
 static UI_PCM_PTR: AtomicPtr<i16> = AtomicPtr::new(core::ptr::null_mut());
@@ -516,6 +525,8 @@ unsafe extern "C" fn on_play_2d(sound: isize, source: isize, voice: isize) {
             unsafe { crate::services::read_trampoline::<SoundPlayOn2DVoiceFn>(&PLAY_2D_ORIG) }
         {
             unsafe { orig(sound, source, voice) };
+            // SAFETY: the source the engine just played.
+            unsafe { carry::on_loop_started(src) };
         }
         return;
     }
@@ -559,7 +570,9 @@ unsafe extern "C" fn on_set_position(source: isize, pos: VectorArg) {
     }
 }
 
+/// `CNWCArea::StartSounds` is its only caller, so this is also where an area begins to be heard.
 unsafe extern "C" fn on_set_environment(sound: isize, row: u8) {
+    carry::arrive();
     if let Some(orig) = unsafe { crate::services::read_trampoline::<SoundSetEnvironmentFn>(&SET_ENV_ORIG) } {
         unsafe { orig(sound, row) };
     }
@@ -661,6 +674,7 @@ unsafe extern "C" fn on_fade_and_stop(handle: isize, ms: u32) {
         (-1, 0)
     };
     if spare_ptr == 0 {
+        carry::forget(stream_al_source(src));
         if let Some(orig) = unsafe { crate::services::read_trampoline::<StreamFadeAndStopFn>(&FADE_STOP_ORIG) }
         {
             unsafe { orig(handle, ms) };
@@ -669,6 +683,9 @@ unsafe extern "C" fn on_fade_and_stop(handle: isize, ms: u32) {
     }
 
     let spare = CExoStreamingSoundSource::new(spare_ptr);
+    if carry::on_fade(ch as usize, src, spare) {
+        return;
+    }
     if unsafe { spare.stream_is_playing() }.unwrap_or(0) != 0 {
         unsafe { spare.stream_stop() };
     }
@@ -716,6 +733,7 @@ fn tick_streams() {
     if cxa_al_live_now() == 0 {
         return;
     }
+    carry::tick();
     for ch in 0..2usize {
         if STREAM_PARKED[ch].load(Ordering::Acquire) {
             let sp = STREAM_SPARE[ch].load(Ordering::Acquire);
@@ -757,6 +775,7 @@ unsafe extern "C" fn on_shut_down(sound: isize) {
     UI_PCM_TID.store(0, Ordering::Release);
     STATE.lock().clear_ui_sources();
     let live = cxa_al_live_now();
+    carry::shut_down();
     let mut made = 0i32;
     let parked = park_streams(&mut made);
     let mut flag = -1i32;
@@ -1426,7 +1445,7 @@ unsafe extern "C" fn on_al_sourcef(src: u32, param: i32, value: f32) {
         if is_ui {
             scale_ui_gain(value, K_ENABLED.bool_or(true), K_UI.f32_or(1.0))
         } else {
-            value
+            carry::engine_gain(src, value)
         }
     } else {
         value
@@ -1442,9 +1461,12 @@ unsafe extern "C" fn on_al_sourcef(src: u32, param: i32, value: f32) {
 
 unsafe extern "C" fn on_al_delete_sources(n: i32, srcs: *const u32) {
     if n > 0 && !srcs.is_null() {
+        let slice = unsafe { core::slice::from_raw_parts(srcs, n as usize) };
+        for &src in slice {
+            carry::forget(src);
+        }
         let mut st = STATE.lock();
         if st.ui_source_count > 0 {
-            let slice = unsafe { core::slice::from_raw_parts(srcs, n as usize) };
             for &src in slice {
                 st.untrack_ui_source(src);
             }
@@ -1757,6 +1779,27 @@ pub fn arm(
                 );
                 on_al_delete_sources as *const () as usize as isize
             }
+            SH_DELETE_BUFFERS => {
+                CXA_AL_DELETE_BUFFERS.store(
+                    core::ptr::with_exposed_provenance_mut(cxa_handler as usize),
+                    Ordering::Release,
+                );
+                carry::on_al_delete_buffers as *const () as usize as isize
+            }
+            SH_SOURCE_PLAY => {
+                CXA_AL_SOURCE_PLAY.store(
+                    core::ptr::with_exposed_provenance_mut(cxa_handler as usize),
+                    Ordering::Release,
+                );
+                cxa_handler
+            }
+            SH_SOURCE_STOP => {
+                CXA_AL_SOURCE_STOP.store(
+                    core::ptr::with_exposed_provenance_mut(cxa_handler as usize),
+                    Ordering::Release,
+                );
+                carry::on_al_source_stop as *const () as usize as isize
+            }
             _ => cxa_handler,
         };
         let mut rc = 0;
@@ -1845,6 +1888,8 @@ pub fn arm(
         st.resampler_cstr.push(0);
     }
 
+    carry::arm(ctx);
+
     let win_slot = unsafe {
         ctx.hooks
             .chain_win_message_handler(on_win_message, WIN_MSG_CHAIN_PRIORITY)
@@ -1924,6 +1969,10 @@ pub fn reset_for_test() {
     CXA_AL_SOURCEF.store(core::ptr::null_mut(), Ordering::Release);
     AL_DELETE_SOURCES_ORIG.store(core::ptr::null_mut(), Ordering::Release);
     CXA_AL_DELETE_SOURCES.store(core::ptr::null_mut(), Ordering::Release);
+    CXA_AL_DELETE_BUFFERS.store(core::ptr::null_mut(), Ordering::Release);
+    CXA_AL_SOURCE_PLAY.store(core::ptr::null_mut(), Ordering::Release);
+    CXA_AL_SOURCE_STOP.store(core::ptr::null_mut(), Ordering::Release);
+    carry::reset_for_test();
     SHUTTING_DOWN.store(false, Ordering::Release);
     UI_PCM_TID.store(0, Ordering::Release);
     UI_PCM_PTR.store(core::ptr::null_mut(), Ordering::Release);
@@ -1954,7 +2003,7 @@ mod tests {
         SDL_WEV_SHOWN,
     };
 
-    static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());
+    pub(super) static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());
     static LAST_MASTER_BITS: AtomicU32 = AtomicU32::new(0);
     static DEVICE_CALLS: AtomicU32 = AtomicU32::new(0);
     static NEXT_WIN_CALLS: AtomicU32 = AtomicU32::new(0);

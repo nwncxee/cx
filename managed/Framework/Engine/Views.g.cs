@@ -474,6 +474,7 @@ global using unsafe StreamStartFadeFn = delegate* unmanaged<nint, int, uint, byt
 global using unsafe StreamIsPlayingFn = delegate* unmanaged<nint, int>;
 global using unsafe StreamStopFn = delegate* unmanaged<nint, void>;
 global using unsafe StreamGetVolumeFn = delegate* unmanaged<nint, byte>;
+global using unsafe StreamSetVolumeFn = delegate* unmanaged<nint, byte, void>;
 global using unsafe StreamSetLoopingFn = delegate* unmanaged<nint, int, void>;
 global using unsafe SoundShutDownFn = delegate* unmanaged<nint, void>;
 global using unsafe InvSetInventoryVisibleFn = delegate* unmanaged<nint, int, int, uint, void>;
@@ -1745,6 +1746,8 @@ public readonly unsafe partial struct CExoSoundSourceInternal(IntPtr ptr)
     public ref Vec3 Position => ref *(Vec3*)(Ptr + EngineLayout.SoundSrcPosition);
     /// <inheritdoc cref="EngineLayout.SoundSrcRes"/>
     public ref CRes Res => ref *(CRes*)(Ptr + EngineLayout.SoundSrcRes);
+    /// <inheritdoc cref="EngineLayout.SoundSrcResRef"/>
+    public Span<byte> Resref { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.SoundSrcResRef), 16); }
     /// <inheritdoc cref="EngineLayout.SoundSrcOffset"/>
     public ref int SampleOffset => ref *(int*)(Ptr + EngineLayout.SoundSrcOffset);
     /// <inheritdoc cref="EngineLayout.SoundSrcEngine"/>
@@ -1791,6 +1794,8 @@ public readonly unsafe partial struct CExoStreamingSoundSource(IntPtr ptr)
     public void StreamReset(int type) => EngineFn.StreamReset(Ptr, type);
     /// <inheritdoc cref="SymbolMap.StreamSetLooping"/>
     public void StreamSetLooping(int loop) => EngineFn.StreamSetLooping(Ptr, loop);
+    /// <inheritdoc cref="SymbolMap.StreamSetVolume"/>
+    public void StreamSetVolume(byte volume) => EngineFn.StreamSetVolume(Ptr, volume);
     /// <inheritdoc cref="SymbolMap.StreamStartFade"/>
     public void StreamStartFade(int type, uint ms, byte from, byte to) => EngineFn.StreamStartFade(Ptr, type, ms, from, to);
     /// <inheritdoc cref="SymbolMap.StreamStop"/>
@@ -1804,6 +1809,8 @@ public readonly unsafe partial struct CExoStreamingSoundSourceInternal(IntPtr pt
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.StreamInternalFile"/>
+    public Span<byte> File { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.StreamInternalFile), 16); }
     /// <inheritdoc cref="EngineLayout.StreamInternalSource"/>
     public ref uint Source => ref *(uint*)(Ptr + EngineLayout.StreamInternalSource);
 }
@@ -7475,6 +7482,10 @@ public static unsafe class EngineFn
     private static bool _StreamGetVolumeDone;
     /// <inheritdoc cref="SymbolMap.StreamGetVolume"/>
     public static StreamGetVolumeFn StreamGetVolume => (StreamGetVolumeFn)(_StreamGetVolumeDone ? _StreamGetVolume : Resolve(ref _StreamGetVolume, ref _StreamGetVolumeDone, SymbolMap.StreamGetVolume));
+    private static IntPtr _StreamSetVolume;
+    private static bool _StreamSetVolumeDone;
+    /// <inheritdoc cref="SymbolMap.StreamSetVolume"/>
+    public static StreamSetVolumeFn StreamSetVolume => (StreamSetVolumeFn)(_StreamSetVolumeDone ? _StreamSetVolume : Resolve(ref _StreamSetVolume, ref _StreamSetVolumeDone, SymbolMap.StreamSetVolume));
     private static IntPtr _StreamSetLooping;
     private static bool _StreamSetLoopingDone;
     /// <inheritdoc cref="SymbolMap.StreamSetLooping"/>
@@ -11080,6 +11091,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.StreamGetVolume"/>; returns the slot holding the next layer, or null.</summary>
     public static StreamGetVolumeFn* ChainStreamGetVolume(this HookService h, StreamGetVolumeFn handler, int priority) =>
         (StreamGetVolumeFn*)h.Chain(SymbolMap.StreamGetVolume, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.StreamSetVolume"/>; returns the original, or null.</summary>
+    public static StreamSetVolumeFn InstallStreamSetVolume(this HookService h, StreamSetVolumeFn handler) =>
+        (StreamSetVolumeFn)h.Install(SymbolMap.StreamSetVolume, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.StreamSetVolume"/>; returns the slot holding the next layer, or null.</summary>
+    public static StreamSetVolumeFn* ChainStreamSetVolume(this HookService h, StreamSetVolumeFn handler, int priority) =>
+        (StreamSetVolumeFn*)h.Chain(SymbolMap.StreamSetVolume, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.StreamSetLooping"/>; returns the original, or null.</summary>
     public static StreamSetLoopingFn InstallStreamSetLooping(this HookService h, StreamSetLoopingFn handler) =>
         (StreamSetLoopingFn)h.Install(SymbolMap.StreamSetLooping, (IntPtr)handler);
