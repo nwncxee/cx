@@ -4,7 +4,7 @@
 //! driver never hands this one its data; the file is `cx_core`'s cache header over the driver's blob, and both
 //! headers are checked before the driver sees it. Saved on
 //! a cadence by a worker ([`save_begin`] on the game thread, [`save_run`] on the worker, one at a time) and at
-//! close on the calling thread.
+//! close on the calling thread. The save first merges in what the workers built into caches of their own.
 
 use alloc::format;
 use alloc::string::String;
@@ -15,7 +15,9 @@ use cx_core::graphics::infra::{
 };
 use cx_core::graphics::vk::backend::{
     CACHE_SAVE_PROCEED, vk_pipeline_cache_can_start_save, vk_pipeline_cache_header_valid, vk_pipeline_cache_size_valid,
+    vk_ticks_to_ms,
 };
+use cx_host::platform::clock::{monotonic_ticks, tick_frequency};
 use cx_host::platform::fs_os;
 use cx_host::runtime::log::{global_always, global_info};
 
@@ -29,6 +31,9 @@ use crate::Refusal;
 /// The largest saved cache read back (1 GiB): a driver cache is a few hundred MiB at most.
 const MAX_SEED_BYTES: usize = 1 << 30;
 
+/// A merge that took this many milliseconds or more is logged.
+const MERGE_SAID_MS: f64 = 100.0;
+
 /// Cache state.
 pub struct Cache {
     pub(crate) cache: vk::PipelineCache,
@@ -38,12 +43,14 @@ pub struct Cache {
     pub(crate) seeded: bool,
     /// A pipeline was made since the last save.
     pub(crate) dirty: bool,
+    /// Finished warm batches' caches, for the next save to merge in and destroy.
+    pub(crate) batches: Vec<vk::PipelineCache>,
 }
 
 impl Cache {
     /// None.
     pub const fn new() -> Self {
-        Self { cache: vk::PipelineCache::null(), path: String::new(), seeded: false, dirty: false }
+        Self { cache: vk::PipelineCache::null(), path: String::new(), seeded: false, dirty: false, batches: Vec::new() }
     }
 }
 
@@ -160,27 +167,59 @@ fn retire(dir: &str, mine: &str) {
     }
 }
 
-/// Hands a save to a worker when a pipeline was made since the last one and no save is in flight; false when nothing
-/// is to be saved. Game thread, on the frame cadence.
-pub(crate) fn save_begin(sh: &Shared, b: &mut Backend) -> Outcome<bool> {
-    let mut book = sh.jobs.lock();
-    if book.save_failed {
-        book.save_failed = false;
-        b.pipe.cache.dirty = true;
+/// Merges `from` into `into`, saying so when it was slow or refused. Any thread. `into` is the caller's
+/// alone for the call. Vulkan asks that of the destination only: builds may go on in `from`.
+pub(crate) fn merge(sh: &Shared, into: vk::PipelineCache, from: &[vk::PipelineCache], what: &str) {
+    let since = monotonic_ticks();
+    // SAFETY: every cache is live while its owner holds it, and nothing else uses `into` (this function's contract).
+    let r = unsafe { sh.gpu.device.merge_pipeline_caches(into, from) };
+    let ms = vk_ticks_to_ms(monotonic_ticks().saturating_sub(since), tick_frequency());
+    if let Err(e) = r {
+        global_always(&format!("VkBackend: the driver refused to merge {what} ({e:?}) -- those pipelines are built again when next asked for"));
+    } else if ms >= MERGE_SAID_MS {
+        global_always(&format!("VkBackend: merged {what} in {ms:.0} ms"));
     }
+}
+
+/// [`merge`] of the caches a save takes in, then the finished batches' own destroyed.
+fn fold(sh: &Shared, into: vk::PipelineCache, workers: vk::PipelineCache, batches: Vec<vk::PipelineCache>) {
+    let mut from = batches.clone();
+    if workers != vk::PipelineCache::null() {
+        from.push(workers);
+    }
+    if !from.is_empty() {
+        merge(sh, into, &from, "the workers' pipelines into the saved cache");
+    }
+    for c in batches {
+        // SAFETY: a finished batch's cache is the save's alone, and its merge has returned.
+        unsafe { sh.gpu.device.destroy_pipeline_cache(c, None) };
+    }
+}
+
+/// Hands a save to a worker when a pipeline was made since the last one and no save or fill of the worker cache is in
+/// flight; false when nothing is to be saved. Game thread, on the frame cadence.
+pub(crate) fn save_begin(sh: &Shared, b: &mut Backend) -> Outcome<bool> {
+    let (busy, failed) = {
+        let mut book = sh.jobs.lock();
+        (book.cache_busy(), core::mem::take(&mut book.save_failed))
+    };
     let c = &mut b.pipe.cache;
-    let busy = book.save.is_some() || book.save_running;
+    c.dirty |= failed;
     let go = vk_pipeline_cache_can_start_save(c.dirty, c.cache != vk::PipelineCache::null(), false, busy);
     if go != CACHE_SAVE_PROCEED || c.path.is_empty() {
         return Ok(false);
     }
     c.dirty = false;
-    book.save = Some(SaveJob { cache: c.cache, path: c.path.clone() });
+    let l = &mut b.pipe.library;
+    let workers = if core::mem::take(&mut l.worker_dirty) { l.worker_cache } else { vk::PipelineCache::null() };
+    let job = SaveJob { cache: c.cache, path: c.path.clone(), workers, batches: core::mem::take(&mut c.batches) };
+    // only the game thread queues a save or a fill, so the book is as idle as it was read
+    sh.jobs.lock().save = Some(job);
     Ok(true)
 }
 
-/// Writes the handed-off save (worker): false when none was handed off. A save that did not land says so and is
-/// retried at the next cadence.
+/// Merges the workers' caches in and writes the handed-off save (worker): false when none was handed off. A save that
+/// did not land says so and is retried at the next cadence.
 pub(crate) fn save_run(sh: &Shared) -> Outcome<bool> {
     let job = {
         let mut book = sh.jobs.lock();
@@ -188,6 +227,8 @@ pub(crate) fn save_run(sh: &Shared) -> Outcome<bool> {
         book.save_running = true;
         job
     };
+    // the game thread builds without the main cache until `save_running` falls (`pipeline::main_cache`)
+    fold(sh, job.cache, job.workers, job.batches);
     let ok = dump(sh, job.cache, &job.path);
     let mut book = sh.jobs.lock();
     book.save_running = false;
@@ -240,19 +281,29 @@ fn parent_of(path: &str) -> &str {
     cut.map_or("", |i| &path[..i])
 }
 
-/// Saves the cache when changed, on this thread, and destroys it. Workers have stopped: a save still queued is
-/// dropped for this one.
-pub(crate) fn close(sh: &Shared, b: &mut Backend) {
-    {
+/// Takes back what a save still queued was to merge, and drops it and a queued fill: [`close`] saves instead. Workers have
+/// stopped; before the worker cache goes (`library::close`).
+pub(crate) fn reclaim(sh: &Shared, b: &mut Backend) {
+    let (job, failed) = {
         let mut book = sh.jobs.lock();
-        if book.save.take().is_some() || book.save_failed {
-            b.pipe.cache.dirty = true;
-        }
-        book.save_failed = false;
+        book.seed = None;
+        book.seeding = false;
         book.save_running = false;
+        (book.save.take(), core::mem::take(&mut book.save_failed))
+    };
+    b.pipe.cache.dirty |= failed || job.is_some();
+    if let Some(job) = job {
+        b.pipe.library.worker_dirty |= job.workers != vk::PipelineCache::null();
+        b.pipe.cache.batches.extend(job.batches);
     }
+}
+
+/// Saves the cache when changed, on this thread, and destroys it. Workers have stopped and [`reclaim`] has run.
+pub(crate) fn close(sh: &Shared, b: &mut Backend) {
     let c = &mut b.pipe.cache;
     let has = c.cache != vk::PipelineCache::null();
+    // a batch is only kept beside a main cache
+    fold(sh, c.cache, vk::PipelineCache::null(), core::mem::take(&mut c.batches));
     if vk_pipeline_cache_can_start_save(c.dirty, has, true, false) == CACHE_SAVE_PROCEED && !c.path.is_empty() {
         c.dirty = false;
         if !dump(sh, c.cache, &c.path) {

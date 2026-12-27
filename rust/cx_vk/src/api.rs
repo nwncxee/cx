@@ -576,12 +576,12 @@ pub fn pipe_cache_save_begin(dev: &Device) -> Outcome<bool> {
     dev.game("pipe_cache_save_begin", |sh, b| cache::save_begin(sh, b))
 }
 
-/// Writes the snapshot (worker).
+/// Merges the workers' caches into the snapshot and writes it (worker).
 pub fn pipe_cache_save_run(dev: &Device) -> Outcome<bool> {
     worker(dev, cache::save_run)
 }
 
-/// Runs one link job (worker); false when none was queued.
+/// Runs one link job, or the worker cache's fill before the first (worker); false when none was queued.
 pub fn pipe_job_run(dev: &Device) -> Outcome<bool> {
     worker(dev, jobs::run_one)
 }
@@ -604,7 +604,7 @@ pub fn pipe_warm_compute_run(dev: &Device) -> Outcome<bool> {
     worker(dev, jobs::warm_compute_run)
 }
 
-/// Merges a finished warm-compute batch (game).
+/// Files a finished warm-compute batch's pipelines and leaves its cache for the next save to merge (game).
 pub fn pipe_warm_compute_merge(dev: &Device) -> Outcome<bool> {
     dev.game("pipe_warm_compute_merge", |sh, b| jobs::warm_compute_merge(sh, b))
 }

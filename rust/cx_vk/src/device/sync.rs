@@ -28,7 +28,7 @@ use cx_core::graphics::vk::when_done::{WhenDoneBook, TAKE_DONE, TAKE_WAITING};
 use cx_host::platform::clock::{monotonic_ticks, tick_frequency};
 
 use crate::backend::{Backend, Shared};
-use crate::device::{interlude, pacer};
+use crate::device::{interlude, pacer, slow};
 use crate::device::stall::{self, SubmitNote};
 use crate::error::{LineBuf, Outcome};
 use crate::execute::record::SlotCmd;
@@ -768,12 +768,15 @@ pub(crate) fn submit_graphics(sh: &Shared, b: &mut Backend, s: &GraphicsSubmit<'
         info = info.push_next(&mut lat);
     }
     let queue = sh.gpu.queues.graphics.queue;
-    let r = {
+    let asked = monotonic_ticks();
+    let (r, since) = {
         let _one = sh.graphics.lock();
+        let since = monotonic_ticks();
         // SAFETY: every array `info` points at (waits, signals, cmds, the chained `lat`) lives across the call;
         // the semaphores and the command buffer are live; the lock makes this the queue's only caller.
-        unsafe { sh.gpu.device.queue_submit2(queue, core::slice::from_ref(&info), vk::Fence::null()) }
+        (unsafe { sh.gpu.device.queue_submit2(queue, core::slice::from_ref(&info), vk::Fence::null()) }, since)
     };
+    slow::note_submit(b, asked, since);
     if let Err(r) = r {
         if let Some(i) = s.slot {
             // The slot's timestamps were never written: its next begin must not read them.

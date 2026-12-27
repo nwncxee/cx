@@ -9,8 +9,13 @@
 //!
 //! Warm compute: [`warm_compute_begin`] on the game thread snapshots everything a worker reads (the code, the
 //! specialization, the layout), so no worker reads live game-thread state, and makes the batch's cache, checking the
-//! result; [`warm_compute_run`] builds one pipeline per call on any number of workers; [`warm_compute_merge`] merges
-//! the batch's cache and files its pipelines on the game thread.
+//! result; [`warm_compute_run`] builds one pipeline per call on any number of workers; [`warm_compute_merge`] files its
+//! pipelines on the game thread and leaves its cache for the next save.
+//!
+//! Cache merges: a merge of a full cache can hold its thread for seconds, so the game thread makes none while the device
+//! runs. The worker cache is filled from the main one by a [`SeedJob`], ahead of the links that read it; what workers
+//! built goes into the main one with the [`SaveJob`] that writes it out. The two are never in flight together, since
+//! each merges into the cache the other reads.
 
 use alloc::collections::VecDeque;
 use alloc::format;
@@ -22,7 +27,7 @@ use crate::backend::{Backend, FxMap, Shared, fx_map};
 use crate::device::tally;
 use crate::error::{Outcome, TextOut};
 use crate::pipeline::pipeline::{self as pipe, BuildInput, BuildRefusal, PART_WHOLE};
-use crate::pipeline::{refused, shaders};
+use crate::pipeline::{cache, refused, shaders};
 use crate::resources::retire::{self, Dead};
 use crate::Refusal;
 
@@ -59,17 +64,28 @@ pub struct WarmBatch {
     pub(crate) results: Vec<(u64, vk::Pipeline)>,
     /// Blobs the driver refused.
     pub(crate) failed: u32,
-    /// The batch's own cache, merged into the main one at the end.
+    /// The batch's own cache, merged into the main one by the save after it.
     pub(crate) cache: vk::PipelineCache,
     pub(crate) layout: vk::PipelineLayout,
     pub(crate) spec: [u32; 2],
 }
 
-/// A pipeline-cache save handed to a worker.
+/// A pipeline-cache save handed to a worker: the caches merged into `cache` first, then the file written.
 #[derive(Debug)]
 pub struct SaveJob {
     pub(crate) cache: vk::PipelineCache,
     pub(crate) path: String,
+    /// The link workers' cache, null when it holds nothing new; it stays theirs.
+    pub(crate) workers: vk::PipelineCache,
+    /// Finished warm batches' caches, destroyed once merged.
+    pub(crate) batches: Vec<vk::PipelineCache>,
+}
+
+/// The new worker cache `into` to fill from the main one.
+#[derive(Debug)]
+pub struct SeedJob {
+    pub(crate) into: vk::PipelineCache,
+    pub(crate) main: vk::PipelineCache,
 }
 
 /// The book.
@@ -82,8 +98,11 @@ pub struct JobBook {
     pub(crate) warm: Option<WarmBatch>,
     /// A save queued for a worker.
     pub(crate) save: Option<SaveJob>,
-    /// A worker is reading the main cache to save it (Vulkan forbids merging into it meanwhile).
+    /// A worker is merging into the main cache and reading it to save it: nothing else may use it meanwhile.
     pub(crate) save_running: bool,
+    /// A fill of the worker cache queued, and one running: no link job is taken until it is done.
+    pub(crate) seed: Option<SeedJob>,
+    pub(crate) seeding: bool,
     /// The last save did not land: the game thread marks the cache dirty again.
     pub(crate) save_failed: bool,
     /// The bindless seat count the specialization carries, for the LIVE line (`device::open::say_live`).
@@ -120,9 +139,16 @@ impl JobBook {
             warm: None,
             save: None,
             save_running: false,
+            seed: None,
+            seeding: false,
             save_failed: false,
             bindless_cap: 0,
         }
+    }
+
+    /// Is a save or a fill of the worker cache queued or running?
+    pub(crate) const fn cache_busy(&self) -> bool {
+        self.save.is_some() || self.save_running || self.seed.is_some() || self.seeding
     }
 }
 
@@ -179,10 +205,26 @@ pub(crate) fn take_done(sh: &Shared, out: &mut Vec<LinkDone>) -> bool {
     }
 }
 
-/// Runs one queued link job (worker): false when none was queued.
+/// Runs one queued job (worker), the worker cache's fill before any link: false when none was queued, or while another
+/// worker makes that fill.
 pub(crate) fn run_one(sh: &Shared) -> Outcome<bool> {
     if sh.is_lost() {
         return Err(Refusal::DeviceLost);
+    }
+    let seed = {
+        let mut book = sh.jobs.lock();
+        if book.seeding {
+            return Ok(false);
+        }
+        let seed = book.seed.take();
+        book.seeding = seed.is_some();
+        seed
+    };
+    if let Some(s) = seed {
+        // no link job is taken before `seeding` falls and no save starts, so the worker cache is this call's alone
+        cache::merge(sh, s.into, &[s.main], "the saved cache into the workers'");
+        sh.jobs.lock().seeding = false;
+        return Ok(true);
     }
     let job = {
         let mut book = sh.jobs.lock();
@@ -212,10 +254,10 @@ pub(crate) fn pending(sh: &Shared) -> u32 {
     u32::try_from(book.link.len()).unwrap_or(u32::MAX).saturating_add(book.running)
 }
 
-/// Starts a warm-compute batch (game thread): nothing when the cache was seeded from disk (the driver has them), when
-/// every blob is warm already, or none is SPIR-V; `NotYet` while a batch is still building.
+/// Starts a warm-compute batch (game thread): nothing when every blob is warm already or none is SPIR-V; `NotYet` while
+/// a batch is still building. Which code the driver may already have is the caller's to judge.
 pub(crate) fn warm_compute_begin(sh: &Shared, b: &mut Backend, spirvs: &[&[u8]]) -> Outcome<()> {
-    if b.pipe.cache.seeded || spirvs.is_empty() {
+    if spirvs.is_empty() {
         return Ok(());
     }
     if sh.jobs.lock().warm.is_some() {
@@ -284,28 +326,25 @@ pub(crate) fn warm_compute_run(sh: &Shared) -> Outcome<bool> {
     Ok(true)
 }
 
-/// Merges a finished batch (game thread): its cache into the main one, its pipelines filed for the creates that ask
-/// for them. False while none has finished, or while a save reads the main cache.
+/// Takes a finished batch in (game thread): its pipelines filed for the creates that ask for them, its cache left for the
+/// next save to merge into the main one. False while none has finished.
 pub(crate) fn warm_compute_merge(sh: &Shared, b: &mut Backend) -> Outcome<bool> {
     let batch = {
         let mut book = sh.jobs.lock();
-        let busy_save = book.save.is_some() || book.save_running;
         match &book.warm {
-            Some(w) if w.next >= w.blobs.len() && w.running == 0 && !busy_save => {}
+            Some(w) if w.next >= w.blobs.len() && w.running == 0 => {}
             _ => return Ok(false),
         }
         book.warm.take()
     };
     let Some(w) = batch else { return Ok(false) };
-    let main = b.pipe.cache.cache;
-    if main != vk::PipelineCache::null() {
-        // SAFETY: both caches are live; the batch is done (no worker writes its cache) and no save reads the main one.
-        if unsafe { sh.gpu.device.merge_pipeline_caches(main, &[w.cache]) }.is_ok() {
-            b.pipe.cache.dirty = true;
-        }
+    if b.pipe.cache.cache == vk::PipelineCache::null() {
+        // SAFETY: the batch is done, so its cache is ours alone, and there is no main one to merge it into.
+        unsafe { sh.gpu.device.destroy_pipeline_cache(w.cache, None) };
+    } else {
+        b.pipe.cache.batches.push(w.cache);
+        b.pipe.cache.dirty = true;
     }
-    // SAFETY: the batch's cache is ours alone now.
-    unsafe { sh.gpu.device.destroy_pipeline_cache(w.cache, None) };
     for (key, p) in w.results {
         if let Some(old) = b.pipe.library.warm_compute.insert(key, p) {
             // never handed out: no command buffer holds it
@@ -331,7 +370,24 @@ mod tests {
         let book = BOOK.lock();
         assert!(book.link.is_empty() && book.done.is_empty() && book.warm.is_none() && book.save.is_none());
         assert_eq!(book.running, 0);
-        assert!(!book.save_running && !book.save_failed);
+        assert!(!book.save_running && !book.save_failed && !book.cache_busy());
+    }
+
+    /// A save merges into the cache a fill reads, so each of the two, queued or running, keeps the other out.
+    #[test]
+    fn a_save_and_a_fill_each_make_the_caches_busy() {
+        let null = vk::PipelineCache::null();
+        let mut book = JobBook::new();
+        book.seed = Some(SeedJob { into: null, main: null });
+        assert!(book.cache_busy());
+        book.seeding = book.seed.take().is_some();
+        assert!(book.cache_busy());
+        book.seeding = false;
+        assert!(!book.cache_busy());
+        book.save = Some(SaveJob { cache: null, path: String::new(), workers: null, batches: Vec::new() });
+        assert!(book.cache_busy());
+        book.save_running = book.save.take().is_some();
+        assert!(book.cache_busy());
     }
 
     fn job(obj: u64) -> LinkJob {

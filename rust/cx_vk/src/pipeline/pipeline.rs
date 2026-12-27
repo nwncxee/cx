@@ -515,7 +515,7 @@ pub(crate) fn spec(b: &Backend) -> [u32; 2] {
     [b.res.bindless.capacity, u32::from(b.pipe.options.spec_viz)]
 }
 
-/// The cache a game-thread build writes: none while a save reads the main one.
+/// The cache a game-thread build writes: none while a save merges into the main one and reads it.
 pub(crate) fn main_cache(sh: &Shared, b: &Backend) -> vk::PipelineCache {
     if jobs::save_in_flight(sh) { vk::PipelineCache::null() } else { b.pipe.cache.cache }
 }
@@ -957,6 +957,7 @@ pub(crate) fn close(sh: &Shared, b: &mut Backend) {
     };
     // queued jobs hold pins only; the parts go with the library books below
     drop(links);
+    cache::reclaim(sh, b);
     for d in done {
         if d.result != vk::Pipeline::null() {
             retire::free(sh, Dead::Pipeline(d.result));

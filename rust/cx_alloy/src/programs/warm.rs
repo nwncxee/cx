@@ -6,6 +6,10 @@
 //! resource chain nor the device. [`now`], as the world's renderer is made, ends that, takes the texts as the chain has them
 //! and returns once all are compiled and the compute pipelines are made.
 //!
+//! Both go by the modules, never by whether the device's pipeline cache came off the disk: that file is the driver's and
+//! outlives an update of CX, whose changed shaders it has never seen. Beside such a cache only the stages compiled this
+//! session have a pipeline to make.
+//!
 //! What a program declares, refuses or falls back to is its load's to say and to count, a stage the compiler refused here
 //! included, which it does not compile again. The programs left out are those whose text the shim makes: the post stack's
 //! hosted stage, the interface's windows and content, and a model view's weighted passes.
@@ -27,6 +31,7 @@ use cx_core::alloy::shader::overrides::Source;
 use cx_core::alloy::shader::program::{self, DeviceOpts, IDS, Id, Key, Opts, ResolvedText, Variant};
 use cx_core::alloy::shader::slots::{self as texts, Rung, Slot};
 use cx_core::alloy::shader::tokens::Sizes;
+use cx_core::graphics::infra::content_hash;
 use cx_host::platform::sync::SpinMutex;
 use cx_vk::Device;
 use cx_vk::api;
@@ -140,7 +145,14 @@ impl Stage {
     fn is_compute(&self) -> bool {
         self.kind == ShaderKind::Compute as u8
     }
+
+    fn mark(&self) -> (u64, u8) {
+        (content_hash(self.text.as_bytes()), self.kind)
+    }
 }
+
+/// Stages by the hash of their text and their kind.
+type Marks = BTreeSet<(u64, u8)>;
 
 /// The compiler that only writes down what it is asked for: the load's own build says which stages it needs.
 #[derive(Default)]
@@ -215,8 +227,9 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
-    /// Compiles what nothing holds of `pieces`' stages, having called `tell` if there is any; every stage.
-    fn compile(&self, pieces: &[Piece], tell: &dyn Fn()) -> Vec<Stage> {
+    /// Compiles what nothing holds of `pieces`' stages, having called `tell` if there is any; every stage, and which
+    /// of them nothing held.
+    fn compile(&self, pieces: &[Piece], tell: &dyn Fn()) -> (Vec<Stage>, Marks) {
         let done = SpinMutex::new(Vec::with_capacity(pieces.len()));
         worker::each(pieces.len(), self.cpus, self.going, &|i| {
             let stages = pieces[i].stages(&self.sizes, self.device);
@@ -237,7 +250,8 @@ impl Run<'_> {
             tell();
             worker::each(todo.len(), self.cpus, self.going, &|i| self.modules.make(&all[todo[i]]));
         }
-        all
+        let fresh = todo.iter().map(|&i| all[i].mark()).collect();
+        (all, fresh)
     }
 }
 
@@ -246,7 +260,7 @@ const MOST_PIPES: usize = 8;
 
 /// The device's compute pipelines made ahead of their first use.
 trait Pipes: Sync {
-    /// Its cache came off the disk: the driver has them.
+    /// Its cache came off the disk: the driver has those of every stage an earlier session compiled.
     fn seeded(&self) -> bool;
     fn begin(&self, modules: &[&[u8]]);
     /// Makes the next one; false when none is left. Any thread.
@@ -273,23 +287,28 @@ impl Pipes for Device {
     }
 }
 
-fn pipelines(stages: &[Stage], cpus: usize, modules: &dyn Modules, pipes: &dyn Pipes) {
-    if pipes.seeded() {
+/// Makes the compute pipelines of `stages`; where the device's cache came off the disk, of the `fresh` ones alone.
+fn pipelines(stages: &[Stage], fresh: &Marks, cpus: usize, modules: &dyn Modules, pipes: &dyn Pipes) {
+    let every = !pipes.seeded();
+    let wanted = stages.iter().filter(|s| s.is_compute() && (every || fresh.contains(&s.mark())));
+    let held: Vec<Vec<u8>> = wanted.filter_map(|s| modules.held(s)).collect();
+    if held.is_empty() {
         return;
     }
-    let held: Vec<Vec<u8>> = stages.iter().filter(|s| s.is_compute()).filter_map(|s| modules.held(s)).collect();
     pipes.begin(&held.iter().map(Vec::as_slice).collect::<Vec<_>>());
     let threads = held.len().min(MOST_PIPES);
     worker::each(threads, cpus, &|| true, &|_| while pipes.run() {});
     pipes.merge();
 }
 
-/// Which device has had its early step.
 struct WarmState {
+    /// The device that has had its early step.
     early: usize,
+    /// What the early step found nobody held, for [`now`] to make the pipelines of.
+    fresh: Marks,
 }
 
-static WARM: SpinMutex<WarmState> = SpinMutex::new(WarmState { early: 0 });
+static WARM: SpinMutex<WarmState> = SpinMutex::new(WarmState { early: 0, fresh: Marks::new() });
 
 struct Early {
     caps: Caps,
@@ -299,33 +318,35 @@ struct Early {
 
 impl Job for Early {
     fn run(self: Box<Self>, _: &dyn Compiler) {
-        self.over(&Resident, &api::tc_owe_notice);
+        let fresh = self.over(&Resident, &api::tc_owe_notice);
+        // `now` waits for this job before it looks
+        WARM.lock().fresh.extend(fresh);
     }
 }
 
 impl Early {
-    fn over(&self, modules: &dyn Modules, tell: &dyn Fn()) {
+    fn over(&self, modules: &dyn Modules, tell: &dyn Fn()) -> Marks {
         let mut pieces = Vec::new();
         for e in list(&self.caps) {
             if !worker::going() {
-                return;
+                return Marks::new();
             }
             pieces.extend(read(e, true, &self.sizes, &mut Empty, &mut Mute));
         }
         let run = Run { cpus: self.cpus, device: self.caps.device, sizes: self.sizes, modules, going: &worker::going };
-        run.compile(&pieces, tell);
+        run.compile(&pieces, tell).1
     }
 }
 
-/// Queues the shipped texts, once a device; nothing where its pipeline cache came off the disk, which a run that had
-/// compiled them left. The calling thread is the game's from here on.
+/// Queues the shipped texts, once a device; a session that finds every module held compiles nothing and says nothing.
+/// The calling thread is the game's from here on.
 pub fn early(dev: &Device, caps: Caps, cpus: usize) {
     // off the device's thread it is refused
-    let Ok(seeded) = api::pipe_cache_seeded(dev) else { return };
-    chain::claim_game_thread();
-    if !seeded {
-        queue(crate::device::PassDevice::key(dev), caps, cpus);
+    if api::pipe_cache_seeded(dev).is_err() {
+        return;
     }
+    chain::claim_game_thread();
+    queue(crate::device::PassDevice::key(dev), caps, cpus);
 }
 
 fn queue(on: usize, caps: Caps, cpus: usize) {
@@ -349,10 +370,14 @@ fn over_chain(on: usize, caps: &Caps, cpus: usize, modules: &dyn Modules, tell: 
     let pieces: Vec<Piece> =
         chain::ahead(|c| list(caps).into_iter().filter_map(|e| read(e, false, &sizes, c, &mut Mute)).collect());
     let run = Run { cpus, device: caps.device, sizes, modules, going: &|| true };
-    pipelines(&run.compile(&pieces, tell), cpus, modules, pipes);
+    let (stages, mut fresh) = run.compile(&pieces, tell);
+    let early = core::mem::take(&mut WARM.lock().fresh);
+    fresh.extend(early);
+    pipelines(&stages, &fresh, cpus, modules, pipes);
 }
 
-/// The device is about to go: the next one starts anew.
+/// The device is about to go: the next one starts anew. What the early step compiled stays marked, since its modules are
+/// held from here on and only the marks say that they have no pipeline yet.
 pub fn forget() {
     WARM.lock().early = 0;
 }
