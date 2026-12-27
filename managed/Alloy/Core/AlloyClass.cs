@@ -29,11 +29,14 @@ internal enum AlloyClass
     /// <summary>Destination blend <c>GL_ONE</c> -- the engine's own bucket-4 test. No depth write, and no
     /// sort needed: addition commutes.</summary>
     Additive = 4,
+    /// <summary>Glass: the material states <c>CxTransmission</c>, which no stock one does. A shading class like water, last
+    /// because what a pane shows is a copy of everything drawn before it.</summary>
+    Glass = 5,
 }
 
 internal static class AlloyClasses
 {
-    internal const int Count = 5;
+    internal const int Count = 6;
 
     /// <summary>Classify a part from the terms the engine's own predicates read -- the destination blend
     /// factor, <c>PartTriMesh::GetIsOpaque</c>, the <c>transparency</c> keyword and a sub-1 alpha -- plus a
@@ -68,8 +71,8 @@ internal static class AlloyClasses
     /// at all. The one answer the layer's batch range, the prepass exclusion and the caster all read.</summary>
     internal static bool Covers(int cls, bool coverage) => coverage && cls == (int)AlloyClass.Cutout;
 
-    /// <summary>Does this class draw with <c>GL_BLEND</c> on, using the material's own blend pair? The three
-    /// sorted classes, and NOT cutout: a cutout keeps its depth write, and a graded texel that both blends and
+    /// <summary>Does this class draw with <c>GL_BLEND</c> on, using the material's own blend pair? Every
+    /// class past it, and NOT cutout: a cutout keeps its depth write, and a graded texel that both blends and
     /// stamps depth punches sky-coloured holes through foliage. Graded foliage is blended, not cutout (ADR-0065).</summary>
     internal static bool Blends(int cls) => cls != (int)AlloyClass.Opaque && cls != (int)AlloyClass.Cutout;
 
@@ -79,10 +82,10 @@ internal static class AlloyClasses
 
     /// <summary>The engine's <c>fAlphaDiscardValue</c> for this class (<c>GLRender::SetUniforms</c> @0x4ccbf0:
     /// 0.2 under <c>Enable(1)</c>, -1.0 otherwise). Cutout and blended get the test -- a fading tile is a
-    /// bucket-8 part, drawn under <c>Enable(1)</c> -- while opaque, additive and water get none: water's alpha
-    /// is coverage the shader computes, so a 0.2 test on it would punch holes in shallows.</summary>
+    /// bucket-8 part, drawn under <c>Enable(1)</c> -- while opaque, additive, water and glass get none: water's alpha
+    /// is coverage the shader computes, so a 0.2 test on it would punch holes in shallows, and a clear pane's is near 0.</summary>
     internal static float Discard(int cls) => cls == (int)AlloyClass.Opaque || cls == (int)AlloyClass.Additive
-        || cls == (int)AlloyClass.Water ? -1f : 0.2f;
+        || cls == (int)AlloyClass.Water || cls == (int)AlloyClass.Glass ? -1f : 0.2f;
 
     /// <summary>A scene-database slot's class from its recipe's. A ground decal, or a wash whose model's
     /// <c>transparencyhint</c> would blend it, draws blended; so does a graded cutout wash. Anything else, a
@@ -152,10 +155,12 @@ internal static class AlloyClasses
         check.Expect(Discard((int)AlloyClass.Opaque) < 0f && Discard((int)AlloyClass.Additive) < 0f
           && Discard((int)AlloyClass.Water) < 0f,
           "and no discard at all on the three it does not");
+        check.Expect(Blends((int)AlloyClass.Glass) && Discard((int)AlloyClass.Glass) < 0f,
+          "glass is no solid, and the clear part of a pane is still glass");
         // Draw order is the enum's own order, and the staging sort is what depends on it: opaque and cutout
         // share a pass, so they must be adjacent AND first.
         check.Expect((int)AlloyClass.Opaque == 0 && (int)AlloyClass.Cutout == 1 && (int)AlloyClass.Blended == 2
-          && (int)AlloyClass.Water == 3 && (int)AlloyClass.Additive == 4, "declaration order IS draw order");
+          && (int)AlloyClass.Water == 3 && (int)AlloyClass.Additive == 4 && (int)AlloyClass.Glass == 5, "declaration order IS draw order");
         // #129: and water sits BETWEEN them, which is the whole of its scheduling. The framebuffer copy it
         // reads is taken at this boundary: everything below it is in the copy, everything above is not.
         check.Expect((int)AlloyClass.Water > (int)AlloyClass.Blended && (int)AlloyClass.Water < (int)AlloyClass.Additive,

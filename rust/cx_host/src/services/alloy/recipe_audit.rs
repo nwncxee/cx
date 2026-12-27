@@ -170,7 +170,7 @@ mod tests {
             let row = self.rows.alloc(r as i32, 0).unwrap();
             let mut t = Terms { row, feat: 2, ..Terms::default() };
             t.textures[..2].copy_from_slice(&textures);
-            self.recipes.fill(r, &t, &[], Default::default(), false);
+            self.recipes.fill(r, &t, &[], Default::default(), Default::default());
             self.recipes.set_range(r, range, false);
             r
         }

@@ -19,7 +19,7 @@ internal sealed class UniformPins : IDisposable
     /// the first fill would run on the defaults of the groups no suite before had read.</summary>
     internal static readonly KnobGroup[] Groups =
     [
-        Renderer.G, Quality.G, Lod.G, Lightmap.G, CX.Alloy.Mdl.ModelKnobs.G, MdlParseCheck.G, WorldImpulses.G, Particles.G, Water.G, Lighting.G, Effects.G,
+        Renderer.G, Quality.G, Lod.G, Lightmap.G, CX.Alloy.Mdl.ModelKnobs.G, MdlParseCheck.G, WorldImpulses.G, Particles.G, Water.G, Glass.G, Lighting.G, Effects.G,
         Fog.G, VolumetricFog.G, Grass.G, Shadows.G, Weather.G, Dof.G, SkyEngine.G, EmitterSim.G, Lut.G, Ao.G, Unseen.G, Post.G, Db.DbTiles.G, Air.G,
         ViewKnobs.G, Dangly.G, Services.Halos.HalosKnobs.G,
     ];

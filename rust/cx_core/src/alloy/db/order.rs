@@ -23,8 +23,8 @@ use crate::alloy::renderer_batches::{feat_prim_key_of, sort_key_of};
 use crate::alloy::renderer_scene::{merge_static_and_dyn_order, pack_order_key, radix_sort_order_keys};
 use crate::graphics::tex_slots::shared::Cell;
 
-/// Opaque, cutout, blended, water, additive.
-pub const CLASSES: usize = 5;
+/// Opaque, cutout, blended, water, additive, glass.
+pub const CLASSES: usize = 6;
 const SLOT: u64 = (1 << 18) - 1;
 /// Shader features the packed key has room for: 13 bits of (feature, primitive), of which there are seven to a feature.
 const PACKED: i32 = (1 << 13) / PRIMITIVES;

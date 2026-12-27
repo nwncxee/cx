@@ -186,7 +186,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The batches as the passes that draw them read them, and what they count.</summary>
     private static void TakeBatches(in BatchTable.Built did)
     {
-        (_gCutoutStart, _gOpaqueEnd, _gBlendEnd, _gWaterEnd, _gA2cStart) = (did.Cutouts, did.Blended, did.Water, did.Glows, did.Coverage);
+        (_gCutoutStart, _gOpaqueEnd, _gBlendEnd, _gWaterEnd, _gAddEnd, _gA2cStart) = (did.Cutouts, did.Blended, did.Water, did.Glows, did.Glass, did.Coverage);
         (_oitRange.From, _oitRange.To) = (did.FreeFrom, did.FreeTo);
         _drawN = did.Draws;
         (_mvN, _mvSkinned, _mvDangly) = (did.Movers, did.Posed, did.Dangly);   // #392: this pass's movers, whether or not a velocity pass consumes them

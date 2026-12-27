@@ -66,6 +66,13 @@
                 }
                 // a matte lobe resolves no image of the probe: its share is the local light too, with no pattern to carry
                 envMix = max(envMix, reflLocal);
+#ifdef CX_GLASS
+                // the probe gives way to the screen here, where the opaque surfaces leave it to the Ssr pass; the screen
+                // is lit as it stands, so the probe takes its shade first
+                vec4 scr = CxGlassReflect(vWorld, R, V, gGlassRough);
+                env = mix(env * reflShade, scr.rgb, scr.a);
+                reflShade = 1.0;
+#endif
                 env = mix(env * reflShade, (ambient + diffuse) * pat * CX_ENV_GREY_LIN, envMix);
 #ifdef CX_DEFERRED
                 gEnvPat = pat;
@@ -73,6 +80,15 @@
                 specLight += env * reflW;
             }
         }
+#ifdef CX_GLASS
+        else
+        {
+            // no probe to fall back on: where the screen shows nothing either, the light arriving here stands in, as it
+            // does for a matte lobe, for the pane has let that share of what is behind it go
+            vec4 scr = CxGlassReflect(vWorld, R, V, gGlassRough);
+            specLight += mix((ambient + diffuse) * CX_ENV_GREY_LIN, scr.rgb, scr.a) * reflW;
+        }
+#endif
         if (wxFilm > 0.0 && cxCoat > 0.0)
         {
             vec2 fab = CxEnvBrdf(reflNoV, sqrt(cxCoatRough));
@@ -97,6 +113,14 @@
     //     inc_lighting.shd multiplies ColorIO by. Paired with 31 it splits "the light is short"
     //     from "the surface is dark", which no composite frame can do.
     if (uViz == 9) { frag = vec4(total, 1.0); return; }
+#ifdef CX_GLASS
+    // the light that goes through is not scattered back: what is left is the share that stays, and the glass's own glow
+    total = mix(total, max(d.emi.rgb, vec3(0.0)), gGlassT) * coverage;
+    // the texture's alpha is how much of the pane its colour covers, but a texel with none is a hole, not a clear pane
+    float glassHere = clamp(coverage / CX_GLASS_HOLE, 0.0, 1.0);
+    specLight *= glassHere;
+    reflW *= glassHere;
+#endif
     // Specular and self-illumination land AFTER the albedo multiply: a highlight is light off the
     // surface, not light through it (inc_lighting.shd:653 `ColorIO.rgb += MATERIAL_SPECULAR_COLOR_VALUE *
     // SpecularLight`, and the texUnit5 add at :639).
@@ -105,7 +129,9 @@
     // The PART's alpha, not the texture's: texture alpha is coverage -- where the sheet is not, nothing shines --
     // and dividing by it drew every cutout's and decal's graded edge as a rim of highlight up to ten times over.
     float partA = d.rot.w;
+#ifndef CX_GLASS   // blended as one with what shows through it, by the part's alpha alone
     if (partA < 1.0 && partA > 0.001) specLight /= max(partA, 0.1);
+#endif
     // a negative light's highlight is signed too (stock's SpecularLight); the framebuffer floors what is left
     vec3 lit = CxLitFloor(albedo * total + specLight);
     // ADR 0026: CxEmissiveStrength (KHR_materials_emissive_strength) scales the map into HDR, where the
@@ -228,6 +254,21 @@
     if (uViz == 52) lit = cxLightFrom * 0.5;   // through the blend/OIT tail, so a decal shows at its own coverage
 #endif
     vec4 outC = vec4(CxDisplayOverlays(CxFogReveal(lit * kh, vWorld, vDepth, d.ext2.w)), coverage * d.rot.w);
+#ifdef CX_GLASS
+    {
+        // The copy already holds the fog of the whole ray, so the glass takes its share of what stood behind it alone:
+        // the veil in front of the pane is not tinted by it.
+        float thick = max(d.ext0.w, 0.0) * length(d.model[0].xyz) * glassHere;
+        vec3 thru = (1.0 - reflW) * CxGlassAbsorb(d.ext1, thick) * mix(vec3(1.0), gGlassTint * gGlassT, coverage);
+        vec3 veil = CxFogReveal(vec3(0.0), vWorld, vDepth, d.ext2.w);
+        vec3 behind = CxGlassBehind(vWorld, V, N, vDepth, max(d.ext0.z, CX_GLASS_IOR_MIN), thick, gGlassRough * glassHere);
+        outC = vec4(outC.rgb + thru * max(behind - veil, vec3(0.0)), d.rot.w);
+        // how much of the pixel is not the scene standing where its motion says: what the pane mirrors and scatters, and
+        // half of a view it has bent
+        float share = max(max(reflW.r, max(reflW.g, reflW.b)), max((1.0 - gGlassT) * coverage, thick > 0.0 ? 0.5 : 0.0));
+        fragReact = CxReactiveAlpha(share * glassHere * d.rot.w);
+    }
+#endif
 #if defined(CX_CONTENT_UNLIT_POST) && defined(CX_DEFERRED)
     if (cxHasUnlitPost)
     {

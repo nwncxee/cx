@@ -75,6 +75,7 @@ pub struct Params {
     pub custom: [f32; 4],
     pub ext: [[f32; 4]; 3],
     pub displacement: [f32; 2],
+    pub glass: super::glass::Glass,
 }
 
 /// What the batch cut needs of one staged draw, at its rank.

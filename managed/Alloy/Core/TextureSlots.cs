@@ -216,7 +216,8 @@ internal static class TextureSlots
 
     /// <summary>The frame snapshot pair as a hosted content fragment stage reads it (<c>cx_content_f.glsl</c>):
     /// past <see cref="VFog"/> so content stages can read both the scene snapshot and the lit stage's own
-    /// <see cref="Ssao"/> / <see cref="CoverEsm"/> units without a binding collision.</summary>
+    /// <see cref="Ssao"/> / <see cref="CoverEsm"/> units without a binding collision. The glass program reads its own copies
+    /// of the same two here (<c>cx_glass.glsl</c>), which leaves them declared in the text of every lit stage.</summary>
     internal const uint ContentFbColor = VFog + 1, ContentFbDepth = VFog + 2;
 
     /// <summary>The images native stages declare (<see cref="StageResources"/>): every half on a unit of its own from
@@ -324,7 +325,7 @@ internal static class TextureSlots
         // the plain program's need or one of the soft sun's two on top.
         foreach (uint u in Claimed(litDecls))
             check.Expect(u < Programs.LitUnitsNeed || u == SunShadowRaw || u == SunShadowDynRaw
-                      || u == SkyMap || u == VFog || u == LightVolBlended,
+                      || u == SkyMap || u == VFog || u == LightVolBlended || u == ContentFbColor || u == ContentFbDepth,
               $"unit {u} is claimed in {AlloyRenderer.ShdLitFs} but sits above Programs.LitUnitsNeed ({Programs.LitUnitsNeed})");
         // ...and every one of them under the units native stages' images stay bound on, for the whole frame.
         foreach (uint u in Claimed(litDecls))

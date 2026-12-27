@@ -178,6 +178,7 @@ public sealed unsafe partial class AlloyRenderer
         VkFogDropPrograms(vk);
         VkLightVolDropPrograms(vk);
         VkWaterDropPrograms(vk);
+        VkGlassDropPrograms(vk);
         VkFluidWaterDropPrograms(vk);
         VkGrassDropPrograms(vk);
         VkDecalDropPrograms(vk);
@@ -254,6 +255,7 @@ public sealed unsafe partial class AlloyRenderer
         VkDropSkyHosted(vk);
         VkDecalDropPrograms(vk, contentEdge: true);
         VkWaterDropPrograms(vk, contentEdge: true);
+        VkGlassDropPrograms(vk, contentEdge: true);
         VkFluidWaterDropPrograms(vk, contentEdge: true);
         VkGrassDropPrograms(vk, contentEdge: true);
         VkGlowDropOccluder(vk);
@@ -685,7 +687,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Does program <paramref name="id"/> read the lit stage's terms: the lit world programs and the weather's.</summary>
     private static bool VkReadsLit(uint id)
         => (ProgId)id is ProgId.Lit or ProgId.LitDeferred or ProgId.LitDeferredNoSun or ProgId.LitDeferredNoSoft
-                             or ProgId.LitBlended or ProgId.LitOitFoliage or ProgId.LitGlow or ProgId.Decal
+                             or ProgId.LitBlended or ProgId.LitOitFoliage or ProgId.LitGlow or ProgId.Decal or ProgId.Glass
         || (ProgEffect)id is ProgEffect.Rain or ProgEffect.Snow or ProgEffect.Splashes or ProgEffect.RainMotion
                                  or ProgEffect.RainMesh or ProgEffect.SnowMesh;
 
@@ -1053,6 +1055,7 @@ public sealed unsafe partial class AlloyRenderer
                 if (VkWxSampled("uCoverEsm", out ImageId esm, out SamplerId esms)) return VkHit(out b, new ImageBinding(slot, esm, esms));
                 break;
             case VkSampledKind.WaterFbColor:
+                if (_vkGlass.Ready && !_vkGlass.Col.IsNull) return VkHit(out b, new ImageBinding(slot, _vkGlass.Col, _vkGlass.Snap));
                 if (_vkWater.Ready && !_vkWater.Col.IsNull) return VkHit(out b, new ImageBinding(slot, _vkWater.Col, _vkWater.Snap));
                 break;
             case VkSampledKind.WaterFbDepth:

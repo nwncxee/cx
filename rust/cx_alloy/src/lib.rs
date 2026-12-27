@@ -83,6 +83,7 @@ pub mod fog;
 pub mod frame;
 pub mod frame_gen;
 pub mod fsr;
+pub mod glass;
 pub mod gui;
 pub mod hdr_space;
 pub mod highlight;
@@ -302,6 +303,7 @@ pub fn forget_device(key: usize) {
     wx_surface::WX_SURFACE.lock().forget(key);
     air::AIR.lock().forget(key);
     water::WATER.lock().forget(key);
+    glass::GLASS.lock().forget(key);
     fluid_fx::FLUID_FX.lock().forget(key);
     oit::OIT.lock().forget(key);
     cover::COVER.lock().forget(key);

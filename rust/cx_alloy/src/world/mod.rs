@@ -142,6 +142,8 @@ pub mod kind {
     pub const FLUID_FALLS: u8 = 32;
     /// The water's height, then the ground's and the hulls', from above: what the fluid's obstacle map is made of.
     pub const FLUID_OBSTACLES: u8 = 33;
+    /// One layer of glass panes, against the pass's own depth.
+    pub const GLASS: u8 = 34;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -177,6 +179,7 @@ pub mod kind {
             FLUID_WATER => "the fluid water",
             FLUID_FALLS => "the waterfalls",
             FLUID_OBSTACLES => "the fluid's obstacles",
+            GLASS => "the glass",
             _ => "a world pass",
         }
     }

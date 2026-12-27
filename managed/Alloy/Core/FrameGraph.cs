@@ -82,6 +82,9 @@ internal enum PassId
     /// <summary>Additive last of the Alloy classes, as it is last of the engine's buckets. Unsorted --
     /// addition commutes -- and no depth write.</summary>
     AdditiveOwned,
+    /// <summary>Glass (<see cref="Glass"/>): a layer of panes at a time, each over a copy of all the world's geometry
+    /// before it. Its depth goes to a copy, so the passes below still see what stands behind a pane.</summary>
+    GlassOwned,
     /// <summary>The volumetric light beams -- bucket 15, which the engine's own bucket walk never touches,
     /// replayed from <see cref="Beams"/>'s capture of <c>Scene::RenderBeams</c>. Vanilla's own placement:
     /// immediately after the additive bucket, before the particles. An additive class in every respect, in a
@@ -144,6 +147,7 @@ internal static class FrameGraph
         (PassId.FbCopy,          Bracket.Colour),
         (PassId.WaterOwned,      Bracket.Colour),
         (PassId.AdditiveOwned,   Bracket.Colour),
+        (PassId.GlassOwned,      Bracket.Colour),
         (PassId.BeamsOwned,      Bracket.Colour),
         (PassId.ParticlesOwned,  Bracket.Colour),
         (PassId.HalosOwned,      Bracket.Colour),

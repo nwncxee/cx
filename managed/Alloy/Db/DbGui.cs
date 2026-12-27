@@ -420,6 +420,8 @@ internal static unsafe partial class DbGui
             { NotFinite(o, p); continue; }
             float alpha = SceneDb.PartAlpha[p] * SceneDb.PartFade[p] * tint.W;
             int cls = DrawRecipe.Cls(recipe);
+            // a view has no copy of its scene for glass to read: there it is the see-through surface it is without the pass
+            if (cls == (int)AlloyClass.Glass) cls = (int)AlloyClass.Blended;
             bool additive = cls == (int)AlloyClass.Additive;
             // A GUI scene blends EVERY part and never alpha-tests: Scene::Render @0x4762d0 enables blending
             // with SetBlendFunc(0,1) for a scene with no tile BSP, Scene::RenderOnlyGobs @0x4682e0 disables the

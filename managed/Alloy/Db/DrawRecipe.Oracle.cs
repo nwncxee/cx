@@ -16,7 +16,7 @@ internal static unsafe partial class DrawRecipe
     internal sealed class SetAsideForCheck : IDisposable
     {
         private readonly SlotState _had = _own;
-        private readonly (int Serial, bool Water) _seen = (_classSerial, _classWater);
+        private readonly (int Serial, int Routes) _seen = (_classSerial, _classRoutes);
         private readonly string[] _pairs;
         private readonly IntPtr _books;
 
@@ -25,7 +25,7 @@ internal static unsafe partial class DrawRecipe
             if (Count != 0) throw new InvalidOperationException("a suite before this one left a recipe held");
             _books = cxrs_recipes_set_aside(_table, IntPtr.Zero);
             _own = new SlotState { Log = log };
-            (_classSerial, _classWater) = (-1, false);
+            (_classSerial, _classRoutes) = (-1, Routes);
             (_refused.Looked, _refused.Asked) = (0, 0);
             _pairs = MtrParams.TakePairsForCheck();
         }
@@ -38,7 +38,7 @@ internal static unsafe partial class DrawRecipe
                 throw new InvalidOperationException("the scene left a name, a wait or a refusal of a recipe that went");
             cxrs_recipes_set_aside(_table, _books);
             _own = _had;
-            (_classSerial, _classWater) = _seen;
+            (_classSerial, _classRoutes) = _seen;
             MtrParams.PutPairsForCheck(_pairs);
         }
 
@@ -95,7 +95,7 @@ internal static unsafe partial class DrawRecipe
         If(Content(r) != 0, $"gui {GuiContent.What(Content(r))}");
         If(_row[r] >= 0, $"row {_row[r]}");
         ParamRow p = Params(r);
-        string param = Floats(MemoryMarshal.Cast<byte, float>(MemoryMarshal.AsBytes(new ReadOnlySpan<ParamRow>(in p))));
+        string param = Words(p);
         If(param != "0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0", $"param {param}");
         Vector4 a = Ambient(r), d = Diffuse(r);
         Vector3 c = Centre(r), lo = ModelBox(r).Min, hi = ModelBox(r).Max;
@@ -118,6 +118,13 @@ internal static unsafe partial class DrawRecipe
         if (under.Equals(own, StringComparison.OrdinalIgnoreCase)) under = own;   // it is filed under one spelling of them all
         If(slot != 0 && Listing(Listed.UnderDiffuse, slot).Contains(r), $"under t{slot}"); If(under.Length != 0, $"under \"{under}\"");
         return s.ToString();
+    }
+
+    /// <summary>A parameter row's words, the glass ones only where a material has some.</summary>
+    internal static string Words(ParamRow p)
+    {
+        ReadOnlySpan<float> all = MemoryMarshal.Cast<byte, float>(MemoryMarshal.AsBytes(new ReadOnlySpan<ParamRow>(in p)));
+        return Floats(p.Glass == default && p.GlassColour == default ? all[..^8] : all);
     }
 
     /// <summary>Floats as one word; a negative zero and a NaN say so.</summary>

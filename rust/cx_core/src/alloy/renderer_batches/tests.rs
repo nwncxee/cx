@@ -8,7 +8,7 @@ fn pod_sizes_and_layouts_match_csharp_and_shaders() {
     assert_eq!(DRAW_BYTES, 288);
     assert_eq!(size_of::<CullSrcRecPod>(), 40);
     assert_eq!(size_of::<StaticWatchPod>(), 12);
-    assert_eq!(size_of::<ParamRowPod>(), 88);
+    assert_eq!(size_of::<ParamRowPod>(), 120);
     assert_eq!(size_of::<BatchCutKeyPod>(), 40);
     assert_eq!(align_of::<BatchCutKeyPod>(), 8);
     assert_eq!(size_of::<BatchCutDecision>(), 8);
@@ -205,17 +205,18 @@ fn cut_census_boundaries_and_cull_relocation_work() {
     let df = classify_batch_cut(1, &cull_only, &owned, true);
     assert_eq!((df.should_cut, df.cull_only_cut, df.reason_mask), (1, 0, 1 << CUT_TERM_CULL));
 
-    // Boundaries with Opaque, Cutout, A2C tail, Decal, OIT-eligible, OIT-sitout, Water, Additive.
-    let g_cls = [0, 0, 1, 1, 1, 2, 2, 2, 2, 3, 4];
-    let g_a2c = [0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0];
-    let g_decal = [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0];
-    let g_sits = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0];
+    // Boundaries with Opaque, Cutout, A2C tail, Decal, OIT-eligible, OIT-sitout, Water, Additive, Glass.
+    let g_cls = [0, 0, 1, 1, 1, 2, 2, 2, 2, 3, 4, 5];
+    let g_a2c = [0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0];
+    let g_decal = [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+    let g_sits = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
     let b = compute_batch_boundaries(&g_cls, &g_a2c, &g_decal, &g_sits, true);
     assert_eq!(b.cutout_start, 2);
     assert_eq!(b.a2c_start, 3);
     assert_eq!(b.opaque_end, 5);
     assert_eq!(b.blend_end, 9);
     assert_eq!(b.water_end, 10);
+    assert_eq!(b.additive_end, 11);
     assert_eq!(b.oit_from, 6);
     assert_eq!(b.oit_to, 8);
 }

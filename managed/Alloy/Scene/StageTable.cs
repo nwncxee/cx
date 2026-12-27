@@ -243,7 +243,7 @@ internal static unsafe class StageTable
             sizeof(DrawRecordBlock), At(&b, &b.Model), At(&b, &b.Cos), At(&b, &b.Sin), At(&b, &b.Dissolve), At(&b, &b.Alpha), At(&b, &b.AmbR),
             At(&b, &b.DifR), At(&b, &b.EmiR), At(&b, &b.PbrR), At(&b, &b.Slots), At(&b, &b.PbrX), At(&b, &b.FeatX), At(&b, &b.Prev), At(&b, &b.Ext),
             sizeof(ParamRow), At(&m, &m.Specularity), At(&m, &m.Roughness), At(&m, &m.Metallicness), At(&m, &m.SlotFlags), At(&m, &m.CustomR),
-            At(&m, &m.Ext), At(&m, &m.DisplacementOffset),
+            At(&m, &m.Ext), At(&m, &m.DisplacementOffset), At(&m, &m.Glass),
             sizeof(Columns), At(&c, &c.Cls), At(&c, &c.Src), At(&c, &c.Dst), At(&c, &c.Wash), At(&c, &c.Decal), At(&c, &c.NoCull), At(&c, &c.Moves),
             At(&c, &c.Entry), At(&c, &c.Feat), At(&c, &c.Cos), At(&c, &c.Sin), At(&c, &c.Tid), At(&c, &c.Slots), At(&c, &c.IdxOff), At(&c, &c.IdxCount),
             At(&c, &c.BaseVertex), At(&c, &c.CentreX), At(&c, &c.CentreY), At(&c, &c.CentreZ), At(&c, &c.Radius), At(&c, &c.BoxX), At(&c, &c.BoxY),

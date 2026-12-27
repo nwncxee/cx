@@ -60,6 +60,7 @@ Servers cannot override:
 
 | Key | Type & range | Default | What it sets |
 | --- | --- | --- | --- |
+| `glass.enabled` | bool (`0` / `1`) | `1` | Draws materials whose `.mtr` says `CxTransmission` as [glass](../assets/mtr-additions.md#glass) |
 | `water.fluid` | bool (`0` / `1`) | `0` | Enables GPU fluid water simulation (waves, wakes, caustics, foam, splashes, submersion wetness, underwater optics) |
 | `water.fluid_materials` | bool (`0` / `1`) | `1` | Simulates the water whose `.mtr` says `cx_fluid_enable 1` while `water.fluid` is `0` |
 | `water.fluid_quality` | `low` / `medium` / `high` | `medium` | Ripple grid, solver substeps, splash cap, and mesh density (usually left to the player's hardware) |

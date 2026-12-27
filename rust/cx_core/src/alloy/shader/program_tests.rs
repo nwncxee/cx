@@ -64,7 +64,7 @@ fn ids_are_their_numbers() {
         assert_eq!(Id::of(n as u32), Some(*id));
     }
     assert_eq!(Id::of(IDS.len() as u32), None);
-    assert_eq!(Id::Halos as u32, 26);
+    assert_eq!(Id::Halos as u32, 27);
     assert_eq!(Variant::of(0xff), Some(Variant::PLAIN));
     assert_eq!(Variant::of(1), None);
 }
@@ -156,6 +156,7 @@ fn lit_variants_carry_their_defines() {
     assert!(!has(Id::LitDeferredNoSun, &["CX_DEFERRED 1", "CX_GBUF_OUT 1", "CX_DEFERRED_SUN 1"], &[]));
     assert!(!has(Id::LitDeferredNoSoft, &["CX_DEFERRED 1", "CX_GBUF_OUT 1"], &["CX_DEFERRED_SUN 1"]));
     assert!(!has(Id::LitBlended, &["CX_NO_HOT 1", "CX_BLENDED_LIT 1"], &["CX_GLOW_WRITE 1"]));
+    assert!(!has(Id::Glass, &["CX_NO_HOT 1", "CX_BLENDED_LIT 1", "CX_GLASS 1"], &["CX_GLOW_WRITE 1"]));
     assert!(!has(Id::LitGlow, &["CX_NO_HOT 1", "CX_BLENDED_LIT 1", "CX_GLOW_WRITE 1"], &[]));
     assert!(!has(Id::LitOitFoliage, &["CX_OIT_FOLIAGE 1"], &["CX_BLENDED_LIT 1"]));
     assert!(has(Id::Decal, &["CX_DECAL_WRITE 1"], &[]));

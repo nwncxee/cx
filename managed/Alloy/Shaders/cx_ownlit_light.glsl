@@ -16,17 +16,23 @@
         rough = sqrt(min(rough * rough + aaKernel, 1.0));
     }
     cxCoat = 0.0; cxCoatRough = 0.0;
+#ifdef CX_GLASS
+    cxSheen = vec3(0.0); cxSheenRough = 0.0;   // glass has neither layer: their words of the record are its own
+#else
     CxSheenOf(d.ext1, cxSheen, cxSheenRough);
+#endif
     vec3 msc = vec3(1.0);
     if (uMaterial.x > 0.5)
     {
         msc = CxMultiScatter(F0, NoV, sqrt(rough));
+#ifndef CX_GLASS
         cxCoat = clamp(d.ext0.z, 0.0, 1.0);
         if (cxCoat > 0.0)
         {
             float cp = d.ext0.w >= 0.0 ? d.ext0.w : CX_COAT_ROUGH_DEFAULT;
             cxCoatRough = max(cp * cp, CX_ALPHA_MIN);
         }
+#endif
     }
     // R3: standing water is a clear coat on ANY material, the engine model included -- the one layer the
     // film is, over a damp base it does not rewrite. The thicker layer sets the roughness.

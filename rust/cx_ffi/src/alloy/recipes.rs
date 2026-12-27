@@ -8,6 +8,7 @@
 use alloc::boxed::Box;
 
 use cx_core::alloy::db::draw_recipe::{RETIRE_NOT_HELD, RETIRE_NOW};
+use cx_core::alloy::db::recipe_class::Routes;
 use cx_core::alloy::db::recipes::{Gone, Head, Key, Late, Place, Recipes, SharedView, TEXTURES, Terms};
 use cx_host::services::alloy::content_table::Table;
 use cx_host::services::alloy::scene::scene;
@@ -128,12 +129,12 @@ pub unsafe extern "C" fn cxrs_recipes_ask_with(t: *mut Recipes, r: i32, text: *c
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_recipes_fill(t: *mut Recipes, r: i32, terms: *const Terms, under: *const u16, len: i32, bumpy_water: i32) {
+pub unsafe extern "C" fn cxrs_recipes_fill(t: *mut Recipes, r: i32, terms: *const Terms, under: *const u16, len: i32, routes: i32) {
     // SAFETY: see the module's.
     let (t, terms) = unsafe { (&mut *t, &*terms) };
     if let Some(r) = t.held(r) {
         // SAFETY: see the module's.
-        t.fill(r, terms, unsafe { of(under, len) }, diffuse(terms.textures[0]), bumpy_water != 0);
+        t.fill(r, terms, unsafe { of(under, len) }, diffuse(terms.textures[0]), Routes::of(routes));
     }
 }
 
@@ -214,12 +215,12 @@ pub unsafe extern "C" fn cxrs_recipes_forget_refusal(t: *mut Recipes, r: i32) {
 /// Asks recipe `r`'s look again, with what a material that landed says of it when `late` is given; 1 when it moved, which is
 /// `noted` for the parts that draw it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_recipes_look(t: *mut Recipes, r: i32, late: *const Late, bumpy_water: i32, noted: i32) -> i32 {
+pub unsafe extern "C" fn cxrs_recipes_look(t: *mut Recipes, r: i32, late: *const Late, routes: i32, noted: i32) -> i32 {
     // SAFETY: see the module's.
     let (t, late) = unsafe { (&mut *t, late.as_ref()) };
     let Some(r) = t.held(r) else { return 0 };
     let d = diffuse_of(t, r);
-    let moved = t.look_again(r, late, d, bumpy_water != 0).moved;
+    let moved = t.look_again(r, late, d, Routes::of(routes)).moved;
     if moved && noted != 0 {
         t.note_moved(r);
     }
@@ -228,7 +229,7 @@ pub unsafe extern "C" fn cxrs_recipes_look(t: *mut Recipes, r: i32, late: *const
 
 /// Asks the look of every recipe under one of these diffuses again; answers how many moved.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_recipes_landed(t: *mut Recipes, slots: *const i32, len: i32, bumpy_water: i32) -> i32 {
+pub unsafe extern "C" fn cxrs_recipes_landed(t: *mut Recipes, slots: *const i32, len: i32, routes: i32) -> i32 {
     // SAFETY: see the module's.
     let (t, slots) = unsafe { (&mut *t, of(slots, len)) };
     let mut moved = 0;
@@ -237,7 +238,7 @@ pub unsafe extern "C" fn cxrs_recipes_landed(t: *mut Recipes, slots: *const i32,
         // every recipe of the list holds the texture that is there now
         let Some(r) = t.under_diffuse(slot).next() else { continue };
         let d = diffuse_of(t, r);
-        moved += t.diffuse_landed(slot, d, bumpy_water != 0);
+        moved += t.diffuse_landed(slot, d, Routes::of(routes));
     }
     moved
 }

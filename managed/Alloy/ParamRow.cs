@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Framework;
 
@@ -52,6 +53,10 @@ internal struct ParamRow
     public MaterialExt Ext;
     /// <summary><c>DisplacementOffset</c> and <c>DisplacementMultiplier</c>: the height map's march, 0 = not declared.</summary>
     public float DisplacementOffset, DisplacementMultiplier;
+    /// <summary><c>CxTransmission</c>, <c>CxIor</c>, <c>CxThickness</c> and <c>CxAttenuationDistance</c>, then
+    /// <c>CxAttenuationColor</c> with 1 beside it: a pane of glass, 0 = not declared (<c>cx_core::alloy::db::glass</c>). A material with no
+    /// transmission is not glass, whatever else it states.</summary>
+    public Vector4 Glass, GlassColour;
 
     /// <summary>Whether <c>CxOrm</c> is enabled in <c>Ext2.Y</c> (bit 0).</summary>
     public readonly bool Orm => RustHost.P19BatchesParamExt2GetOrm(Ext.Ext2.Y);

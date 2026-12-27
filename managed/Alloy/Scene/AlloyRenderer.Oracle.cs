@@ -248,7 +248,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             int n = DbOrder();
             var s = new StringBuilder($"{n}: {List(_order.Slice(0, n))}, runs");
-            for (int c = 0; c < AlloyClasses.Count; c++) s.Append(' ').Append(_clsStart[c]).Append('-').Append(_clsEnd[c]);
+            foreach (int c in OrderForCheck.Classes(static c => _clsStart[c] == _clsEnd[c])) s.Append(' ').Append(_clsStart[c]).Append('-').Append(_clsEnd[c]);
             return s.Append(", movers ").Append(List(_dynList.Slice(0, _dynN))).ToString();
         }
 

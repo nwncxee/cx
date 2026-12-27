@@ -86,6 +86,10 @@ if [ -f "$RES" ]; then
     done < "$RES"
 fi
 
+# A showcase with a <name>.py beside it has that write the rest of its module, an area of its own or models made from a table,
+# into the unpacked module it is given.
+[ ! -f "${SRC%.nss}.py" ] || python3 "${SRC%.nss}.py" "$WORK"
+
 # 3. module.ifo: our OnClientEnter, and a name that says what this is.
 nwn_gff -i "$WORK/module.ifo" -k json -o "$WORK/module.ifo.json"
 python3 - "$WORK/module.ifo.json" "$NAME" <<'PY'

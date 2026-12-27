@@ -31,7 +31,7 @@ fn the_list_is_the_tables() {
         let of = |f: fn(&Entry) -> bool| l.iter().filter(|e| f(e)).count();
         (of(|e| matches!(e, Entry::Program(_))), of(|e| matches!(e, Entry::Dispatch(..))), of(|e| matches!(e, Entry::Slot(_))))
     };
-    assert_eq!(count(&all), (48, 67, 41));
+    assert_eq!(count(&all), (49, 67, 41));
     let names: Vec<String> = none.iter().map(name).collect();
     let left: Vec<String> = all.iter().map(name).filter(|n| !names.contains(n)).collect();
     assert_eq!(left, [

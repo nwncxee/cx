@@ -1,8 +1,10 @@
 use super::*;
-use crate::alloy::db::recipe_class::{CUTOUT, OPAQUE};
+use crate::alloy::db::recipe_class::{CUTOUT, GLASS, OPAQUE};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
+
+const ON: Routes = Routes { bumpy_water: true, glass: true };
 
 const STEPS: usize = if cfg!(miri) { 80 } else { 1_000_000 };
 /// Times the whole table is held to the model on the way: what a run under Miri spends itself on.
@@ -77,7 +79,7 @@ impl World {
         f.refused = self.next(9) == 0;
         t.refused = f.refused as u8;
         let d = Diffuse { coverage: self.next(4) as u8, ..Diffuse::default() };
-        self.t.fill(r, &t, &text(under), d, true);
+        self.t.fill(r, &t, &text(under), d, ON);
         self.m.get_mut(&r).unwrap().filled = f;
     }
 
@@ -305,26 +307,26 @@ fn what_lands_reaches_the_recipes_filed_under_it() {
     let terms = |id, said| Terms { textures: core::array::from_fn(|s| if s == 0 { id } else { 0 }), said, feat: 5, row: -1, ..Terms::default() };
     let r: Vec<usize> = (0..3).map(|k| t.take(Key { model: 1, node_key: k }, None, false).unwrap()).collect();
     for (&r, (id, said)) in r.iter().zip([(4, MESHED), (4, 0), (5, MESHED | HINTED)]) {
-        assert!(!t.fill(r, &terms(id, said), &text("Mat"), unknown, true).moved);
+        assert!(!t.fill(r, &terms(id, said), &text("Mat"), unknown, ON).moved);
     }
     let class = |t: &Recipes| r.iter().map(|&r| t.lent().class[r].get()).collect::<Vec<_>>();
     assert_eq!(class(&t), [CUTOUT; 3]);
-    assert_eq!(t.diffuse_landed(4, Diffuse { coverage: 3, ..unknown }, true), 1, "a proxy keeps its look");
+    assert_eq!(t.diffuse_landed(4, Diffuse { coverage: 3, ..unknown }, ON), 1, "a proxy keeps its look");
     assert_eq!((class(&t), t.take_want(), t.take_want()), (vec![BLENDED, CUTOUT, CUTOUT], Some((5, 1)), None));
     let h = &t.lent().head;
     assert_eq!((h.moved_named.get(), h.moved[0].get(), h.reclassified.get(), h.content_serial.get()), (1, 0, 1, 4));
-    assert_eq!(t.diffuse_landed(4, Diffuse { coverage: 3, ..unknown }, true), 0, "nothing moved");
+    assert_eq!(t.diffuse_landed(4, Diffuse { coverage: 3, ..unknown }, ON), 0, "nothing moved");
     assert_eq!(t.under_material(&text("MAT")).collect::<Vec<_>>(), [2, 1, 0]);
     let late = Late { content: 9, said: COVERAGE | HINTED, faces: 1, pad: 0 };
-    let l = t.look_again(r[0], Some(&late), Diffuse { coverage: 1, ..unknown }, true);
+    let l = t.look_again(r[0], Some(&late), Diffuse { coverage: 1, ..unknown }, ON);
     assert_eq!((l, t.lent().content[0].get()), (Looked { moved: true, blended: false, covered: true }, 9));
     assert_eq!(t.lent().said[0].get(), MESHED | COVERAGE, "a late material moves its own terms alone");
-    t.look_again(r[2], None, Diffuse { coverage: 1, ..unknown }, true);
+    t.look_again(r[2], None, Diffuse { coverage: 1, ..unknown }, ON);
     assert_eq!(t.lent().class[2].get(), OPAQUE);
     t.give(r[1], 0, 5, true);
     assert_eq!((t.under_diffuse(5).collect::<Vec<_>>(), t.under_diffuse(4).collect::<Vec<_>>()), (vec![1, 2], vec![0]));
     assert_eq!((t.under_material(&text("mat")).next(), t.tex_waits()), (Some(1), &[TEXTURES as u32][..]));
-    assert_eq!((t.diffuse_landed(MAX_SLOTS, unknown, true), t.diffuse_landed(0, unknown, true)), (0, 0));
+    assert_eq!((t.diffuse_landed(MAX_SLOTS, unknown, ON), t.diffuse_landed(0, unknown, ON)), (0, 0));
 }
 
 #[test]
@@ -333,10 +335,33 @@ fn a_pair_wanted_in_two_ways_is_built_in_both() {
     let soft = Diffuse { coverage: 3, ..Diffuse::default() };
     for (k, (feat, said)) in [(5, MESHED), (6, MESHED), (5, MESHED | COVERAGE), (5, MESHED)].into_iter().enumerate() {
         let r = t.take(Key { model: 1, node_key: k as i32 }, None, false).unwrap();
-        t.fill(r, &Terms { said, feat, row: -1, ..Terms::default() }, &[], soft, false);
+        t.fill(r, &Terms { said, feat, row: -1, ..Terms::default() }, &[], soft, Routes::default());
     }
     assert_eq!(t.lent().head.wants.get(), 2);
     assert_eq!([t.take_want(), t.take_want(), t.take_want()], [Some((5, 3)), Some((6, 1)), None]);
+}
+
+#[test]
+fn glass_comes_and_goes_with_its_switch() {
+    let mut t = Recipes::new();
+    let mut params = [0.0; PARAMS];
+    params[TRANSMISSION] = 0.9;
+    let r: Vec<usize> = [params, [0.0; PARAMS]]
+        .iter()
+        .enumerate()
+        .map(|(k, &params)| {
+            let r = t.take(Key { model: 1, node_key: k as i32 }, None, false).unwrap();
+            t.fill(r, &Terms { said: MESHED, row: -1, params, ..Terms::default() }, &[], Diffuse::default(), ON);
+            r
+        })
+        .collect();
+    let class = |t: &Recipes| [t.lent().class[r[0]].get(), t.lent().class[r[1]].get()];
+    assert_eq!(class(&t), [GLASS, CUTOUT]);
+    let off = Routes { glass: false, ..ON };
+    assert_eq!([t.look_again(r[0], None, Diffuse::default(), off).moved, t.look_again(r[1], None, Diffuse::default(), off).moved], [true, false]);
+    assert_eq!(class(&t), [CUTOUT; 2]);
+    assert!(t.look_again(r[0], None, Diffuse::default(), ON).moved);
+    assert_eq!(class(&t), [GLASS, CUTOUT]);
 }
 
 #[test]
@@ -370,7 +395,7 @@ fn a_table_set_aside_comes_back_as_it_was() {
     let mut t = Recipes::new();
     let key = Key { model: 2, node_key: 4 };
     let r = t.take(key, None, false).unwrap();
-    t.fill(r, &Terms { feat: 3, row: 8, ..Terms::default() }, &text("m"), Diffuse::default(), true);
+    t.fill(r, &Terms { feat: 3, row: 8, ..Terms::default() }, &text("m"), Diffuse::default(), ON);
     let at = t.lent().row.as_ptr();
     let had = t.set_aside();
     assert_eq!((t.find(key, None), t.lent().head.count.get(), t.lent().row[r].get(), t.lent().held[r].get()), (None, 0, -1, 0));

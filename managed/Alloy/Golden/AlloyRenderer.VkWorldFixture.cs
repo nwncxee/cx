@@ -435,7 +435,7 @@ public sealed unsafe partial class AlloyRenderer
         _gCutoutStart = WorldFixtureCutout;
         _gA2cStart = WorldFixtureA2c;
         _gOpaqueEnd = WorldFixtureOpaqueEnd;
-        _gBlendEnd = _gWaterEnd = WorldFixtureGroups;
+        _gBlendEnd = _gWaterEnd = _gAddEnd = WorldFixtureGroups;
         _drawN = WorldFixtureDrawN;
     }
 
@@ -552,7 +552,7 @@ public sealed unsafe partial class AlloyRenderer
         private readonly MoverDraw[] _mv = new MoverDraw[WorldFixtureMovers.Length];
         private int _mvN;
         private bool _mvDangly, _frustumOk;
-        private int _opaqueEnd, _blendEnd, _waterEnd, _a2cStart, _cutoutStart, _drawN, _recOwnCap;
+        private int _opaqueEnd, _blendEnd, _waterEnd, _addEnd, _a2cStart, _cutoutStart, _drawN, _recOwnCap;
         private bool _gbuf, _g3, _moverDebt, _sun, _sunGbuf, _noSoft;
 
         public void Take()
@@ -561,7 +561,7 @@ public sealed unsafe partial class AlloyRenderer
             _dSlot.AsSpan(0, D).CopyTo(_slot);
             _dSrc.AsSpan(0, D).CopyTo(_cullSrc); _mvDraw.AsSpan(0, _mv.Length).CopyTo(_mv);
             _mvN = AlloyRenderer._mvN; _mvDangly = AlloyRenderer._mvDangly; _frustumOk = _passFrustumOk;
-            _opaqueEnd = _gOpaqueEnd; _blendEnd = _gBlendEnd; _waterEnd = _gWaterEnd; _a2cStart = _gA2cStart;
+            _opaqueEnd = _gOpaqueEnd; _blendEnd = _gBlendEnd; _waterEnd = _gWaterEnd; _addEnd = _gAddEnd; _a2cStart = _gA2cStart;
             _cutoutStart = _gCutoutStart; _drawN = AlloyRenderer._drawN; _recOwnCap = AlloyRenderer._recOwnCap;
             VkColourState s = _vkc;
             _gbuf = s.GbufWritten; _g3 = s.G3Written; _moverDebt = s.MoverDebt;
@@ -574,7 +574,7 @@ public sealed unsafe partial class AlloyRenderer
             _slot.CopyTo(_dSlot.AsSpan());
             _cullSrc.CopyTo(_dSrc.AsSpan()); _mv.CopyTo(_mvDraw.AsSpan());
             AlloyRenderer._mvN = _mvN; AlloyRenderer._mvDangly = _mvDangly; _passFrustumOk = _frustumOk;
-            _gOpaqueEnd = _opaqueEnd; _gBlendEnd = _blendEnd; _gWaterEnd = _waterEnd; _gA2cStart = _a2cStart;
+            _gOpaqueEnd = _opaqueEnd; _gBlendEnd = _blendEnd; _gWaterEnd = _waterEnd; _gAddEnd = _addEnd; _gA2cStart = _a2cStart;
             _gCutoutStart = _cutoutStart; AlloyRenderer._drawN = _drawN; AlloyRenderer._recOwnCap = _recOwnCap;
             VkColourState s = _vkc;
             s.GbufWritten = _gbuf; s.G3Written = _g3; s.MoverDebt = _moverDebt;

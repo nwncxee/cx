@@ -6,6 +6,7 @@ use super::super::Params;
 use super::super::tests::{EVERY, N, World, at};
 use super::*;
 use crate::alloy::db::arena::layout::Fmt;
+use crate::alloy::db::recipe_class::GLASS;
 
 mod churn;
 mod fold;
@@ -25,6 +26,7 @@ fn world() -> World {
             custom: [1.0, 2.0, 3.0, 4.0],
             ext: [[5.0; 4], [6.0; 4], [7.0, 5.0, 8.0, 9.0]],
             displacement: [0.01, 0.02],
+            glass: [[0.9, 0.0, 0.04, 2.0], [0.1, 0.2, 0.3, 1.0]],
         };
     }
     recipe(&w, 0, [-1.0, -2.0, -3.0, 1.0, 2.0, 3.0], 5);
@@ -319,6 +321,10 @@ fn every_word_a_frame_changes_is_written_and_told() {
     assert_eq!((did.before, did.after, w.record[2].alpha), (was, now, 0.5));
     let (w, _) = then(|w| (w.full.reveal[3], w.rest.any_wet, w.wet[3]) = (0.25, 1, 64));
     assert_eq!(w.record[2].ext[2], [7.0, 69.0, 8.0, 0.75], "the material's low bits stay under the water");
+    // glass has its own words where the others have their metal, coat and sheen, and keeps the rest
+    assert_eq!(then(|_| ()).0.record[2].ext, [[5.0; 4], [6.0; 4], [7.0, 5.0, 8.0, 0.0]]);
+    let (w, _) = once(|w| w.full.cls[2] = GLASS);
+    assert_eq!(w.record[2].ext, [[0.9, 5.0, 1.5, 0.04], [0.1, 0.2, 0.3, 2.0], [7.0, 5.0, 8.0, 0.0]]);
     // an unlit part has no colours, no slots and no water
     let (w, _) = once(|w| (w.lit[2], w.rest.any_wet, w.wet[3]) = (0, 1, 64));
     let r = w.record[2];

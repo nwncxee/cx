@@ -30,6 +30,7 @@ const CUTOUT: usize = 1;
 const BLENDED: usize = 2;
 const WATER: usize = 3;
 const ADDITIVE: usize = 4;
+const GLASS: usize = 5;
 /// Runs of the opaque and the cut-out: each whole and dissolving, then the cut-outs drawn to coverage.
 pub const SOLID: usize = 5;
 /// Those, and the blended that stand still.
@@ -351,7 +352,8 @@ impl Route {
             }
             let n = w.lay_blended(n);
             let n = w.tail(&self.visible, WATER, n);
-            w.n.count = w.tail(&self.visible, ADDITIVE, n) as i32;
+            let n = w.tail(&self.visible, ADDITIVE, n);
+            w.n.count = w.tail(&self.visible, GLASS, n) as i32;
             let mut n = w.n;
             let r = &self.rooms;
             (n.waiting, n.waiting_blended) = (r.waiting.as_ptr(), r.waiting_blended.as_ptr());
@@ -1104,7 +1106,7 @@ impl<'a> Walk<'a> {
         if self.p.has(flags::KEPT | flags::AREA | flags::NAMED) { self.order.class(cls) } else { self.list(v, cls) }
     }
 
-    /// Water and what glows, as they stand in the order: no two of a class lie so that another order would show.
+    /// Water, what glows and glass, as they stand in the order: no two of a class lie so that another order would show.
     unsafe fn tail(&mut self, v: &Visible, cls: usize, mut n: usize) -> usize {
         // SAFETY: as [`Self::solid`].
         unsafe {

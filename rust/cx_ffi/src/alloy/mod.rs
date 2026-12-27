@@ -63,6 +63,7 @@ pub mod recipes;
 pub mod pass_resolve;
 pub mod pass_post_aux;
 pub mod pass_stack;
+pub mod pass_glass;
 pub mod pass_water;
 pub mod pass_world;
 pub mod photo_anim;

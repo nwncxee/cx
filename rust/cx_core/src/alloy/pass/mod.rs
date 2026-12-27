@@ -11,6 +11,7 @@ pub mod env;
 pub mod fluid_fx;
 pub mod fog;
 pub mod fsr;
+pub mod glass;
 pub mod grade;
 pub mod hdr_space;
 pub mod highlight;

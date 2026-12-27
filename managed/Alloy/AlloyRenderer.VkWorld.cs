@@ -170,7 +170,7 @@ public sealed unsafe partial class AlloyRenderer
             LightRec = s.LightRec ? (byte)1 : (byte)0, Tex = tex,
             Flags = (byte)((p.Deferred ? WorldFlagDeferred : 0) | (p.Refl ? WorldFlagRefl : 0)
                            | (p.Id == ProgId.Lit ? WorldFlagProbeAlpha : 0)
-                           | (p.Id == ProgId.LitOitFoliage ? WorldFlagOitFoliage : 0)),
+                           | (p.Id == ProgId.LitOitFoliage ? WorldFlagOitFoliage : 0) | (p.Id == ProgId.Glass && p.React ? WorldFlagReact : 0)),
         };
         VkRustOwn(p, s, w.Sampled, ref w.NSampled, w.Images, ref w.NImages);
         d.OwnN = w.NSampled - d.OwnAt;

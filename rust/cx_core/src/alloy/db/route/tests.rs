@@ -275,7 +275,7 @@ impl World {
 fn peopled() -> World {
     let mut w = World::new();
     for p in 1..20 {
-        w.sit(p, (p % 5) as u8, if p % 3 == 0 { -40.0 } else { p as f32 });
+        w.sit(p, (p % 6) as u8, if p % 3 == 0 { -40.0 } else { p as f32 });
     }
     w
 }

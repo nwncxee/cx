@@ -68,7 +68,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!_capturing && _vkc.Dev == vk && FluidWater.Active && !VkPrewarmSpent(since))
             VkPrewarmUnderwater(vk, log);
         if (VkPrewarmSpent(since)) return;
-        if (!VkWeatherPrewarmStep(vk, deadline, log) || !VkWaterPrewarmStep(vk, deadline, log)
+        if (!VkWeatherPrewarmStep(vk, deadline, log) || !VkWaterPrewarmStep(vk, deadline, log) || !VkGlassPrewarmStep(vk, deadline, log)
             || !VkGrassPrewarmStep(vk, deadline, log) || !VkPartPrewarmStep(vk, deadline, log))
             return;
         VkPrewarmSettledContent(vk, log, since, deadline);

@@ -1,5 +1,5 @@
 use super::*;
-use crate::alloy::db::recipe_class::{ADDITIVE, BLENDED, CUTOUT, OPAQUE, WATER};
+use crate::alloy::db::recipe_class::{ADDITIVE, BLENDED, CUTOUT, GLASS, OPAQUE, WATER};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -126,6 +126,17 @@ fn a_class_and_what_the_fluid_draws_cut_and_blame_no_term() {
     let mut s = Sheet::of((0..4).map(|i| row(i, OPAQUE)).collect());
     (s.fluid[0], s.coverage[1]) = (0b0110, 1);
     assert_eq!(s.whole().1.batches, 1);
+}
+
+#[test]
+fn each_glass_draw_is_a_batch_and_blames_no_term() {
+    let mut s = Sheet::of([ADDITIVE, GLASS, GLASS, GLASS].iter().map(|&c| row(1, c)).collect());
+    let (opens, all) = s.whole();
+    assert_eq!((opens, all.batches, all.by, all.cull_cuts), (vec![opens::MERGED; 4], 4, [0; CUT_TERM_COUNT], 0));
+    s.rows[2].no_cull = 1;
+    s.verdict[1] = 0;
+    let (opens, all) = s.whole();
+    assert_eq!((opens, all.batches, all.by, all.cull_cuts), (vec![opens::MERGED, opens::LEFT_OUT, opens::MERGED, opens::MERGED], 3, [0; CUT_TERM_COUNT], 0));
 }
 
 #[test]
