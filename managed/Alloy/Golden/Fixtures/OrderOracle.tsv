@@ -1866,194 +1866,194 @@ visible	odd numbers: seen from where it was after NaN, frame 2	20 22 24 | 21 23 
 route	odd numbers: seen from where it was after NaN, frame 2	replayed: o20 o22 o24 c21 b11 b6 b5 b10 b4 b19 b0 b1 b2 b15 b16 b17 a3 a8 a13 a18
 ends	odd numbers: seen from where it was after NaN, frame 2	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; the sources stand; 0 moved
 counts	odd numbers: seen from where it was after NaN, frame 2	in view 16, keyhole asked 16, not lit 4, of gobs 19, blended cut blend 1
-answers	odd numbers: alpha ∞	wrote 7: seated 0 released 0 rewritten 7, static parts 4
-route	odd numbers: alpha ∞	replayed: o20 o22 o24 c21 b11 b6 b5@Infinity b10@Infinity b4 b19 b0@Infinity b1 b2 b15@Infinity b16 b17 a3 a8 a13 a18
-answers	odd numbers: alpha ∞, by distance	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: alpha ∞, by distance	kept anew: (26 0ed0b913 o20 o22 .. a18)
-batches	odd numbers: alpha ∞, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: alpha ∞, by distance	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: alpha ∞, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 4, blended cut decal 1
-answers	odd numbers: fade ∞	wrote 7: seated 0 released 0 rewritten 7, static parts 4
-route	odd numbers: fade ∞	kept anew: (26 b685f99a o20 o22 .. a18)
-batches	odd numbers: fade ∞	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: fade ∞	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: fade ∞	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 1
-answers	odd numbers: fade ∞, by distance	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: fade ∞, by distance	kept anew: (26 0ed0b913 o20 o22 .. a18)
-batches	odd numbers: fade ∞, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: fade ∞, by distance	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: fade ∞, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 4, blended cut decal 1
-answers	odd numbers: dissolve ∞	wrote 7: seated 0 released 0 rewritten 7, static parts 4
-route	odd numbers: dissolve ∞	kept anew: (26 4f29a037 o20 o22 .. a18)
-batches	odd numbers: dissolve ∞	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: dissolve ∞	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: dissolve ∞	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 1
-answers	odd numbers: dissolve ∞, by distance	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: dissolve ∞, by distance	kept anew: (26 d7ac23f2 o20 o22 .. a18)
-batches	odd numbers: dissolve ∞, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: dissolve ∞, by distance	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: dissolve ∞, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 4, blended cut decal 1
-answers	odd numbers: tint ∞	wrote 23: seated 0 released 0 rewritten 23, static parts 14
-route	odd numbers: tint ∞	kept anew: (26 84643f31 o20 o22 .. a18@Infinity)
-batches	odd numbers: tint ∞	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: tint ∞	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: tint ∞	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 1
-answers	odd numbers: tint ∞, by distance	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: tint ∞, by distance	kept anew: (26 ce3db5b0 o20 o22 .. a18@Infinity)
-batches	odd numbers: tint ∞, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: tint ∞, by distance	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: tint ∞, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 4, blended cut decal 1
-answers	odd numbers: place ∞	wrote 20: seated 0 released 0 rewritten 20, static parts 12
-route	odd numbers: place ∞	kept anew: (25 405d306a o20 o22 .. a18)
-batches	odd numbers: place ∞	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: place ∞	8 batches of 25: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: place ∞	in view 15, out 1, keyhole asked 21, not lit 4, of gobs 18, blended cut blend 1
-answers	odd numbers: place ∞, by distance	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: place ∞, by distance	kept anew: (25 028c0aa7 o20 o22 .. a18)
-batches	odd numbers: place ∞, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 4 15 19 2 17 1 16 | b v0 f0 0/1 wash 2: 10 14 12 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: place ∞, by distance	7 batches of 25: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 6, glows from 6; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: place ∞, by distance	in view 19, out 1, keyhole asked 21, not lit 4, of gobs 18, blended cut blend 2, blended cut decal 1
-answers	odd numbers: without ∞, frame 1	wrote 1: seated 0 released 0 rewritten 1
-route	odd numbers: without ∞, frame 1	kept anew: (26 4f29a037 o20 o22 .. a18)
-batches	odd numbers: without ∞, frame 1	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: without ∞, frame 1	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 1 moved
-counts	odd numbers: without ∞, frame 1	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 1
-answers	odd numbers: without ∞, frame 2	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: without ∞, frame 2	replayed: o20 o22 o24 c21 b11 b6 b5 b10 b4 b19 b0 b1 b2 b15 b16 b17 a3 a8 a13 a18
-ends	odd numbers: without ∞, frame 2	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; the sources stand; 0 moved
-counts	odd numbers: without ∞, frame 2	in view 16, keyhole asked 16, not lit 4, of gobs 19, blended cut blend 1
-answers	odd numbers: seen from ∞	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: seen from ∞	replayed: o20 o22 o24 c21 b6 b11 b5 b10 b4 b19 b0 b1 b2 b15 b16 b17 a3 a8 a13 a18
-batches	odd numbers: seen from ∞	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: seen from ∞	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 10; 0 moved
-answers	odd numbers: seen from ∞, by distance	wrote 0: seated 0 released 0 rewritten 0
-visible	odd numbers: seen from ∞, by distance	built from the grid: 20 22 24 | 21 23 25 | 6 11 9 14 5 7 10 12 4 19 0 1 2 15 16 17 | - | 3 8 13 18
-route	odd numbers: seen from ∞, by distance	kept anew: (26 30da3e4c o20 o22 .. a18)
-batches	odd numbers: seen from ∞, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 4: 0 4 | b v0 f0 0/1 wash 2: 5 9 10 14 | b v0 f0 0/1 wash 4: 15 19 2 | b v0 f0 0/1 wash 2: 7 12 | b v0 f0 0/1 wash 4: 17 1 16 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: seen from ∞, by distance	10 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 9, glows from 9; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: seen from ∞, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 5, blended cut decal 1, indexed 26
-answers	odd numbers: seen from ∞, in view alone	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: seen from ∞, in view alone	whole: (26 8ca77229 o20 o22 .. a18)
-batches	odd numbers: seen from ∞, in view alone	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1: 21 | c v0 f0 0/1 wash 1: 23 25 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 2: 9 14 5 7 10 12 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: seen from ∞, in view alone	7 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-6, water from 6, glows from 6; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: seen from ∞, in view alone	in view 26, keyhole asked 22, not lit 4, of gobs 19, cut blend 1, blended cut blend 2, blended cut decal 1, indexed 26
-answers	odd numbers: seen from ∞, in view alone, by distance	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: seen from ∞, in view alone, by distance	whole: (26 d095d428 o20 o22 .. a18)
-batches	odd numbers: seen from ∞, in view alone, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1: 21 | c v0 f0 0/1 wash 1: 23 25 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 4: 0 4 | b v0 f0 0/1 wash 2: 5 9 10 14 | b v0 f0 0/1 wash 4: 15 19 2 | b v0 f0 0/1 wash 2: 7 12 | b v0 f0 0/1 wash 4: 17 1 16 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: seen from ∞, in view alone, by distance	10 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 9, glows from 9; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: seen from ∞, in view alone, by distance	in view 26, keyhole asked 22, not lit 4, of gobs 19, cut blend 1, blended cut blend 5, blended cut decal 1, indexed 26
-answers	odd numbers: seen from where it was after ∞, frame 1	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: seen from where it was after ∞, frame 1	kept anew: (26 4f29a037 o20 o22 .. a18)
-batches	odd numbers: seen from where it was after ∞, frame 1	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: seen from where it was after ∞, frame 1	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: seen from where it was after ∞, frame 1	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 1, indexed 26
-answers	odd numbers: seen from where it was after ∞, frame 2	wrote 0: seated 0 released 0 rewritten 0
-visible	odd numbers: seen from where it was after ∞, frame 2	20 22 24 | 21 23 25 | 6 11 9 14 5 7 10 12 4 19 0 1 2 15 16 17 | - | 3 8 13 18
-route	odd numbers: seen from where it was after ∞, frame 2	replayed: o20 o22 o24 c21 b11 b6 b5 b10 b4 b19 b0 b1 b2 b15 b16 b17 a3 a8 a13 a18
-ends	odd numbers: seen from where it was after ∞, frame 2	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; the sources stand; 0 moved
-counts	odd numbers: seen from where it was after ∞, frame 2	in view 16, keyhole asked 16, not lit 4, of gobs 19, blended cut blend 1
-answers	odd numbers: alpha -∞	wrote 7: seated 0 released 0 rewritten 7, static parts 4
-route	odd numbers: alpha -∞	replayed: c21 b11 b6 b20@-Infinity b22@-Infinity b24@-Infinity b5@-Infinity b10@-Infinity b4 b19 b0@-Infinity b1 b2 b15@-Infinity b16 b17 a3 a8 a13 a18
-left out	odd numbers: alpha -∞	drawn though seen through 20 22 24
-batches	odd numbers: alpha -∞	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1: 20 22 24 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: alpha -∞	8 batches of 26: cut-outs from 0, to coverage from 2, blended from 2, decals to 3, order-free 3-7, water from 7, glows from 7; spread 20 0 0 0.70710677; sources from 0; 0 moved
-counts	odd numbers: alpha -∞	in view 16, fade 3, keyhole asked 16, not lit 4, of gobs 19, blended cut blend 2
-seats told	odd numbers: alpha -∞	casts -0 -5 -10 -15 -20 -22 -24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
-answers	odd numbers: alpha -∞, by distance	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: alpha -∞, by distance	kept anew: (26 81508d58 c23 c25 .. a18)
-batches	odd numbers: alpha -∞, by distance	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 | b v0 f0 0/1: 24 20 | b v0 f0 0/1 wash 4: 2 | b v0 f0 0/1: 22 | b v0 f0 0/1 wash 4: 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: alpha -∞, by distance	12 batches of 26: cut-outs from 0, to coverage from 2, blended from 2, decals to 3, order-free 0-0, water from 11, glows from 11; spread 20 0 0 0.70710677; sources from 0; 0 moved
-counts	odd numbers: alpha -∞, by distance	in view 22, fade 3, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 8, blended cut decal 1
-seats told	odd numbers: alpha -∞, by distance	kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
-answers	odd numbers: fade -∞	wrote 7: seated 0 released 0 rewritten 7, static parts 4
-route	odd numbers: fade -∞	kept anew: c23 c25 c21 b9 b14 b7 b12 b11 b6 b5@-Infinity b10@-Infinity b4 b19 b0@-Infinity b1 b2 b15@-Infinity b16 b17 a3 a8 a13 a18
-left out	odd numbers: fade -∞	not explored 20 22 24
-batches	odd numbers: fade -∞	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: fade -∞	7 batches of 23: cut-outs from 0, to coverage from 2, blended from 2, decals to 3, order-free 3-6, water from 6, glows from 6; spread 20 0 0 0.70710677; sources from 0; 0 moved
-counts	odd numbers: fade -∞	in view 16, unexplored 3, keyhole asked 19, not lit 4, of gobs 17, blended cut blend 1
-seats told	odd numbers: fade -∞	fades +0 +5 +10 +15 +20 +22 +24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
-answers	odd numbers: fade -∞, by distance	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: fade -∞, by distance	kept anew: c23 c25 c21 b11 b6 b15@-Infinity b19 b17 b16 b2 b0@-Infinity b1 b10@-Infinity b14 b12 b4 b5@-Infinity b9 b7 a3 a8 a13 a18
-batches	odd numbers: fade -∞, by distance	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: fade -∞, by distance	8 batches of 23: cut-outs from 0, to coverage from 2, blended from 2, decals to 3, order-free 0-0, water from 7, glows from 7; spread 20 0 0 0.70710677; sources from 0; 0 moved
-counts	odd numbers: fade -∞, by distance	in view 20, unexplored 3, keyhole asked 19, not lit 4, of gobs 17, blended cut blend 4, blended cut decal 1
-seats told	odd numbers: fade -∞, by distance	kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
-answers	odd numbers: dissolve -∞	wrote 7: seated 0 released 0 rewritten 7, static parts 4
-route	odd numbers: dissolve -∞	kept anew: (26 bd3899b4 o20d o22d .. a18)
-batches	odd numbers: dissolve -∞	o v0 f0 0/1 dis: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 4: 4 19 1 2 16 17 | b v0 f0 0/1 wash 2 dis: 5 10 | b v0 f0 0/1 wash 4 dis: 0 15 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: dissolve -∞	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-8, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: dissolve -∞	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut dissolve 1, blended cut blend 2
-seats told	odd numbers: dissolve -∞	casts +0 +5 +10 +15 +20 +22 +24; fades -0 -5 -10 -15 -20 -22 -24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
-answers	odd numbers: dissolve -∞, by distance	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: dissolve -∞, by distance	kept anew: (26 29767785 o20d o22d .. a18)
-batches	odd numbers: dissolve -∞, by distance	o v0 f0 0/1 dis: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4 dis: 15 | b v0 f0 0/1 wash 4: 19 17 16 2 | b v0 f0 0/1 wash 4 dis: 0 | b v0 f0 0/1 wash 4: 1 | b v0 f0 0/1 wash 2 dis: 10 | b v0 f0 0/1 wash 2: 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2 dis: 5 | b v0 f0 0/1 wash 2: 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: dissolve -∞, by distance	14 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 13, glows from 13; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: dissolve -∞, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut dissolve 8, blended cut blend 4, blended cut decal 1
-seats told	odd numbers: dissolve -∞, by distance	kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
-answers	odd numbers: tint -∞	wrote 23: seated 0 released 0 rewritten 23, static parts 14
-route	odd numbers: tint -∞	kept anew: (26 7546908e o20 o22 .. a18@-Infinity)
-batches	odd numbers: tint -∞	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 5 7 10 12 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: tint -∞	7 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-6, water from 6, glows from 6; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: tint -∞	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 2, blended cut decal 1
-seats told	odd numbers: tint -∞	casts -0 -1 -2 -4 -5 -7 -9 -10 -12 -14 -15 -16 -17 -19; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
-answers	odd numbers: tint -∞, by distance	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: tint -∞, by distance	kept anew: (26 44342abf o20 o22 .. a18@-Infinity)
-batches	odd numbers: tint -∞, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: tint -∞, by distance	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: tint -∞, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 4, blended cut decal 1
-seats told	odd numbers: tint -∞, by distance	kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
-answers	odd numbers: place -∞	wrote 20: seated 0 released 0 rewritten 20, static parts 12
-route	odd numbers: place -∞	kept anew: (25 405d306a o20 o22 .. a18)
-left out	odd numbers: place -∞	out of view 0
-batches	odd numbers: place -∞	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: place -∞	8 batches of 25: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: place -∞	in view 15, out 1, keyhole asked 21, not lit 4, of gobs 18, blended cut blend 1
-seats told	odd numbers: place -∞	casts +0 +1 +2 +4 +5 +7 +9 +10 +12 +14 +15 +16 +17 +19; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
-answers	odd numbers: place -∞, by distance	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: place -∞, by distance	kept anew: (25 028c0aa7 o20 o22 .. a18)
-batches	odd numbers: place -∞, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 4 15 19 2 17 1 16 | b v0 f0 0/1 wash 2: 10 14 12 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: place -∞, by distance	7 batches of 25: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 6, glows from 6; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: place -∞, by distance	in view 19, out 1, keyhole asked 21, not lit 4, of gobs 18, blended cut blend 2, blended cut decal 1
-seats told	odd numbers: place -∞, by distance	kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
-answers	odd numbers: without -∞, frame 1	wrote 1: seated 0 released 0 rewritten 1
-route	odd numbers: without -∞, frame 1	kept anew: (26 4f29a037 o20 o22 .. a18)
-batches	odd numbers: without -∞, frame 1	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: without -∞, frame 1	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 1 moved
-counts	odd numbers: without -∞, frame 1	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 1
-answers	odd numbers: without -∞, frame 2	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: without -∞, frame 2	replayed: o20 o22 o24 c21 b11 b6 b5 b10 b4 b19 b0 b1 b2 b15 b16 b17 a3 a8 a13 a18
-ends	odd numbers: without -∞, frame 2	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; the sources stand; 0 moved
-counts	odd numbers: without -∞, frame 2	in view 16, keyhole asked 16, not lit 4, of gobs 19, blended cut blend 1
-answers	odd numbers: seen from -∞	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: seen from -∞	replayed: o20 o22 o24 c21 b6 b11 b5 b10 b4 b19 b0 b1 b2 b15 b16 b17 a3 a8 a13 a18
-batches	odd numbers: seen from -∞	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: seen from -∞	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 10; 0 moved
-answers	odd numbers: seen from -∞, by distance	wrote 0: seated 0 released 0 rewritten 0
-visible	odd numbers: seen from -∞, by distance	built from the grid: 20 22 24 | 21 23 25 | 6 11 9 14 5 7 10 12 4 19 0 1 2 15 16 17 | - | 3 8 13 18
-route	odd numbers: seen from -∞, by distance	kept anew: (26 30da3e4c o20 o22 .. a18)
-batches	odd numbers: seen from -∞, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 4: 0 4 | b v0 f0 0/1 wash 2: 5 9 10 14 | b v0 f0 0/1 wash 4: 15 19 2 | b v0 f0 0/1 wash 2: 7 12 | b v0 f0 0/1 wash 4: 17 1 16 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: seen from -∞, by distance	10 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 9, glows from 9; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: seen from -∞, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 5, blended cut decal 1, indexed 26
-answers	odd numbers: seen from -∞, in view alone	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: seen from -∞, in view alone	whole: (26 8ca77229 o20 o22 .. a18)
-batches	odd numbers: seen from -∞, in view alone	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1: 21 | c v0 f0 0/1 wash 1: 23 25 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 2: 9 14 5 7 10 12 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: seen from -∞, in view alone	7 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-6, water from 6, glows from 6; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: seen from -∞, in view alone	in view 26, keyhole asked 22, not lit 4, of gobs 19, cut blend 1, blended cut blend 2, blended cut decal 1, indexed 26
-answers	odd numbers: seen from -∞, in view alone, by distance	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: seen from -∞, in view alone, by distance	whole: (26 d095d428 o20 o22 .. a18)
-batches	odd numbers: seen from -∞, in view alone, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1: 21 | c v0 f0 0/1 wash 1: 23 25 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 4: 0 4 | b v0 f0 0/1 wash 2: 5 9 10 14 | b v0 f0 0/1 wash 4: 15 19 2 | b v0 f0 0/1 wash 2: 7 12 | b v0 f0 0/1 wash 4: 17 1 16 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: seen from -∞, in view alone, by distance	10 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 9, glows from 9; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: seen from -∞, in view alone, by distance	in view 26, keyhole asked 22, not lit 4, of gobs 19, cut blend 1, blended cut blend 5, blended cut decal 1, indexed 26
-answers	odd numbers: seen from where it was after -∞, frame 1	wrote 0: seated 0 released 0 rewritten 0
-route	odd numbers: seen from where it was after -∞, frame 1	kept anew: (26 4f29a037 o20 o22 .. a18)
-batches	odd numbers: seen from where it was after -∞, frame 1	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
-ends	odd numbers: seen from where it was after -∞, frame 1	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 0 moved
-counts	odd numbers: seen from where it was after -∞, frame 1	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 1, indexed 26
-answers	odd numbers: seen from where it was after -∞, frame 2	wrote 0: seated 0 released 0 rewritten 0
-visible	odd numbers: seen from where it was after -∞, frame 2	20 22 24 | 21 23 25 | 6 11 9 14 5 7 10 12 4 19 0 1 2 15 16 17 | - | 3 8 13 18
-route	odd numbers: seen from where it was after -∞, frame 2	replayed: o20 o22 o24 c21 b11 b6 b5 b10 b4 b19 b0 b1 b2 b15 b16 b17 a3 a8 a13 a18
-ends	odd numbers: seen from where it was after -∞, frame 2	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; the sources stand; 0 moved
-counts	odd numbers: seen from where it was after -∞, frame 2	in view 16, keyhole asked 16, not lit 4, of gobs 19, blended cut blend 1
+answers	odd numbers: alpha Infinity	wrote 7: seated 0 released 0 rewritten 7, static parts 4
+route	odd numbers: alpha Infinity	replayed: o20 o22 o24 c21 b11 b6 b5@Infinity b10@Infinity b4 b19 b0@Infinity b1 b2 b15@Infinity b16 b17 a3 a8 a13 a18
+answers	odd numbers: alpha Infinity, by distance	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: alpha Infinity, by distance	kept anew: (26 0ed0b913 o20 o22 .. a18)
+batches	odd numbers: alpha Infinity, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: alpha Infinity, by distance	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: alpha Infinity, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 4, blended cut decal 1
+answers	odd numbers: fade Infinity	wrote 7: seated 0 released 0 rewritten 7, static parts 4
+route	odd numbers: fade Infinity	kept anew: (26 b685f99a o20 o22 .. a18)
+batches	odd numbers: fade Infinity	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: fade Infinity	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: fade Infinity	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 1
+answers	odd numbers: fade Infinity, by distance	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: fade Infinity, by distance	kept anew: (26 0ed0b913 o20 o22 .. a18)
+batches	odd numbers: fade Infinity, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: fade Infinity, by distance	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: fade Infinity, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 4, blended cut decal 1
+answers	odd numbers: dissolve Infinity	wrote 7: seated 0 released 0 rewritten 7, static parts 4
+route	odd numbers: dissolve Infinity	kept anew: (26 4f29a037 o20 o22 .. a18)
+batches	odd numbers: dissolve Infinity	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: dissolve Infinity	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: dissolve Infinity	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 1
+answers	odd numbers: dissolve Infinity, by distance	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: dissolve Infinity, by distance	kept anew: (26 d7ac23f2 o20 o22 .. a18)
+batches	odd numbers: dissolve Infinity, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: dissolve Infinity, by distance	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: dissolve Infinity, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 4, blended cut decal 1
+answers	odd numbers: tint Infinity	wrote 23: seated 0 released 0 rewritten 23, static parts 14
+route	odd numbers: tint Infinity	kept anew: (26 84643f31 o20 o22 .. a18@Infinity)
+batches	odd numbers: tint Infinity	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: tint Infinity	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: tint Infinity	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 1
+answers	odd numbers: tint Infinity, by distance	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: tint Infinity, by distance	kept anew: (26 ce3db5b0 o20 o22 .. a18@Infinity)
+batches	odd numbers: tint Infinity, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: tint Infinity, by distance	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: tint Infinity, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 4, blended cut decal 1
+answers	odd numbers: place Infinity	wrote 20: seated 0 released 0 rewritten 20, static parts 12
+route	odd numbers: place Infinity	kept anew: (25 405d306a o20 o22 .. a18)
+batches	odd numbers: place Infinity	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: place Infinity	8 batches of 25: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: place Infinity	in view 15, out 1, keyhole asked 21, not lit 4, of gobs 18, blended cut blend 1
+answers	odd numbers: place Infinity, by distance	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: place Infinity, by distance	kept anew: (25 028c0aa7 o20 o22 .. a18)
+batches	odd numbers: place Infinity, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 4 15 19 2 17 1 16 | b v0 f0 0/1 wash 2: 10 14 12 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: place Infinity, by distance	7 batches of 25: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 6, glows from 6; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: place Infinity, by distance	in view 19, out 1, keyhole asked 21, not lit 4, of gobs 18, blended cut blend 2, blended cut decal 1
+answers	odd numbers: without Infinity, frame 1	wrote 1: seated 0 released 0 rewritten 1
+route	odd numbers: without Infinity, frame 1	kept anew: (26 4f29a037 o20 o22 .. a18)
+batches	odd numbers: without Infinity, frame 1	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: without Infinity, frame 1	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 1 moved
+counts	odd numbers: without Infinity, frame 1	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 1
+answers	odd numbers: without Infinity, frame 2	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: without Infinity, frame 2	replayed: o20 o22 o24 c21 b11 b6 b5 b10 b4 b19 b0 b1 b2 b15 b16 b17 a3 a8 a13 a18
+ends	odd numbers: without Infinity, frame 2	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; the sources stand; 0 moved
+counts	odd numbers: without Infinity, frame 2	in view 16, keyhole asked 16, not lit 4, of gobs 19, blended cut blend 1
+answers	odd numbers: seen from Infinity	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: seen from Infinity	replayed: o20 o22 o24 c21 b6 b11 b5 b10 b4 b19 b0 b1 b2 b15 b16 b17 a3 a8 a13 a18
+batches	odd numbers: seen from Infinity	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: seen from Infinity	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 10; 0 moved
+answers	odd numbers: seen from Infinity, by distance	wrote 0: seated 0 released 0 rewritten 0
+visible	odd numbers: seen from Infinity, by distance	built from the grid: 20 22 24 | 21 23 25 | 6 11 9 14 5 7 10 12 4 19 0 1 2 15 16 17 | - | 3 8 13 18
+route	odd numbers: seen from Infinity, by distance	kept anew: (26 30da3e4c o20 o22 .. a18)
+batches	odd numbers: seen from Infinity, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 4: 0 4 | b v0 f0 0/1 wash 2: 5 9 10 14 | b v0 f0 0/1 wash 4: 15 19 2 | b v0 f0 0/1 wash 2: 7 12 | b v0 f0 0/1 wash 4: 17 1 16 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: seen from Infinity, by distance	10 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 9, glows from 9; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: seen from Infinity, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 5, blended cut decal 1, indexed 26
+answers	odd numbers: seen from Infinity, in view alone	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: seen from Infinity, in view alone	whole: (26 8ca77229 o20 o22 .. a18)
+batches	odd numbers: seen from Infinity, in view alone	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1: 21 | c v0 f0 0/1 wash 1: 23 25 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 2: 9 14 5 7 10 12 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: seen from Infinity, in view alone	7 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-6, water from 6, glows from 6; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: seen from Infinity, in view alone	in view 26, keyhole asked 22, not lit 4, of gobs 19, cut blend 1, blended cut blend 2, blended cut decal 1, indexed 26
+answers	odd numbers: seen from Infinity, in view alone, by distance	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: seen from Infinity, in view alone, by distance	whole: (26 d095d428 o20 o22 .. a18)
+batches	odd numbers: seen from Infinity, in view alone, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1: 21 | c v0 f0 0/1 wash 1: 23 25 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 4: 0 4 | b v0 f0 0/1 wash 2: 5 9 10 14 | b v0 f0 0/1 wash 4: 15 19 2 | b v0 f0 0/1 wash 2: 7 12 | b v0 f0 0/1 wash 4: 17 1 16 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: seen from Infinity, in view alone, by distance	10 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 9, glows from 9; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: seen from Infinity, in view alone, by distance	in view 26, keyhole asked 22, not lit 4, of gobs 19, cut blend 1, blended cut blend 5, blended cut decal 1, indexed 26
+answers	odd numbers: seen from where it was after Infinity, frame 1	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: seen from where it was after Infinity, frame 1	kept anew: (26 4f29a037 o20 o22 .. a18)
+batches	odd numbers: seen from where it was after Infinity, frame 1	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: seen from where it was after Infinity, frame 1	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: seen from where it was after Infinity, frame 1	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 1, indexed 26
+answers	odd numbers: seen from where it was after Infinity, frame 2	wrote 0: seated 0 released 0 rewritten 0
+visible	odd numbers: seen from where it was after Infinity, frame 2	20 22 24 | 21 23 25 | 6 11 9 14 5 7 10 12 4 19 0 1 2 15 16 17 | - | 3 8 13 18
+route	odd numbers: seen from where it was after Infinity, frame 2	replayed: o20 o22 o24 c21 b11 b6 b5 b10 b4 b19 b0 b1 b2 b15 b16 b17 a3 a8 a13 a18
+ends	odd numbers: seen from where it was after Infinity, frame 2	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; the sources stand; 0 moved
+counts	odd numbers: seen from where it was after Infinity, frame 2	in view 16, keyhole asked 16, not lit 4, of gobs 19, blended cut blend 1
+answers	odd numbers: alpha -Infinity	wrote 7: seated 0 released 0 rewritten 7, static parts 4
+route	odd numbers: alpha -Infinity	replayed: c21 b11 b6 b20@-Infinity b22@-Infinity b24@-Infinity b5@-Infinity b10@-Infinity b4 b19 b0@-Infinity b1 b2 b15@-Infinity b16 b17 a3 a8 a13 a18
+left out	odd numbers: alpha -Infinity	drawn though seen through 20 22 24
+batches	odd numbers: alpha -Infinity	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1: 20 22 24 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: alpha -Infinity	8 batches of 26: cut-outs from 0, to coverage from 2, blended from 2, decals to 3, order-free 3-7, water from 7, glows from 7; spread 20 0 0 0.70710677; sources from 0; 0 moved
+counts	odd numbers: alpha -Infinity	in view 16, fade 3, keyhole asked 16, not lit 4, of gobs 19, blended cut blend 2
+seats told	odd numbers: alpha -Infinity	casts -0 -5 -10 -15 -20 -22 -24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+answers	odd numbers: alpha -Infinity, by distance	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: alpha -Infinity, by distance	kept anew: (26 81508d58 c23 c25 .. a18)
+batches	odd numbers: alpha -Infinity, by distance	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 | b v0 f0 0/1: 24 20 | b v0 f0 0/1 wash 4: 2 | b v0 f0 0/1: 22 | b v0 f0 0/1 wash 4: 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: alpha -Infinity, by distance	12 batches of 26: cut-outs from 0, to coverage from 2, blended from 2, decals to 3, order-free 0-0, water from 11, glows from 11; spread 20 0 0 0.70710677; sources from 0; 0 moved
+counts	odd numbers: alpha -Infinity, by distance	in view 22, fade 3, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 8, blended cut decal 1
+seats told	odd numbers: alpha -Infinity, by distance	kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+answers	odd numbers: fade -Infinity	wrote 7: seated 0 released 0 rewritten 7, static parts 4
+route	odd numbers: fade -Infinity	kept anew: c23 c25 c21 b9 b14 b7 b12 b11 b6 b5@-Infinity b10@-Infinity b4 b19 b0@-Infinity b1 b2 b15@-Infinity b16 b17 a3 a8 a13 a18
+left out	odd numbers: fade -Infinity	not explored 20 22 24
+batches	odd numbers: fade -Infinity	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: fade -Infinity	7 batches of 23: cut-outs from 0, to coverage from 2, blended from 2, decals to 3, order-free 3-6, water from 6, glows from 6; spread 20 0 0 0.70710677; sources from 0; 0 moved
+counts	odd numbers: fade -Infinity	in view 16, unexplored 3, keyhole asked 19, not lit 4, of gobs 17, blended cut blend 1
+seats told	odd numbers: fade -Infinity	fades +0 +5 +10 +15 +20 +22 +24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+answers	odd numbers: fade -Infinity, by distance	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: fade -Infinity, by distance	kept anew: c23 c25 c21 b11 b6 b15@-Infinity b19 b17 b16 b2 b0@-Infinity b1 b10@-Infinity b14 b12 b4 b5@-Infinity b9 b7 a3 a8 a13 a18
+batches	odd numbers: fade -Infinity, by distance	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: fade -Infinity, by distance	8 batches of 23: cut-outs from 0, to coverage from 2, blended from 2, decals to 3, order-free 0-0, water from 7, glows from 7; spread 20 0 0 0.70710677; sources from 0; 0 moved
+counts	odd numbers: fade -Infinity, by distance	in view 20, unexplored 3, keyhole asked 19, not lit 4, of gobs 17, blended cut blend 4, blended cut decal 1
+seats told	odd numbers: fade -Infinity, by distance	kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+answers	odd numbers: dissolve -Infinity	wrote 7: seated 0 released 0 rewritten 7, static parts 4
+route	odd numbers: dissolve -Infinity	kept anew: (26 bd3899b4 o20d o22d .. a18)
+batches	odd numbers: dissolve -Infinity	o v0 f0 0/1 dis: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 4: 4 19 1 2 16 17 | b v0 f0 0/1 wash 2 dis: 5 10 | b v0 f0 0/1 wash 4 dis: 0 15 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: dissolve -Infinity	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-8, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: dissolve -Infinity	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut dissolve 1, blended cut blend 2
+seats told	odd numbers: dissolve -Infinity	casts +0 +5 +10 +15 +20 +22 +24; fades -0 -5 -10 -15 -20 -22 -24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+answers	odd numbers: dissolve -Infinity, by distance	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: dissolve -Infinity, by distance	kept anew: (26 29767785 o20d o22d .. a18)
+batches	odd numbers: dissolve -Infinity, by distance	o v0 f0 0/1 dis: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4 dis: 15 | b v0 f0 0/1 wash 4: 19 17 16 2 | b v0 f0 0/1 wash 4 dis: 0 | b v0 f0 0/1 wash 4: 1 | b v0 f0 0/1 wash 2 dis: 10 | b v0 f0 0/1 wash 2: 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2 dis: 5 | b v0 f0 0/1 wash 2: 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: dissolve -Infinity, by distance	14 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 13, glows from 13; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: dissolve -Infinity, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut dissolve 8, blended cut blend 4, blended cut decal 1
+seats told	odd numbers: dissolve -Infinity, by distance	kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+answers	odd numbers: tint -Infinity	wrote 23: seated 0 released 0 rewritten 23, static parts 14
+route	odd numbers: tint -Infinity	kept anew: (26 7546908e o20 o22 .. a18@-Infinity)
+batches	odd numbers: tint -Infinity	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 5 7 10 12 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: tint -Infinity	7 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-6, water from 6, glows from 6; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: tint -Infinity	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 2, blended cut decal 1
+seats told	odd numbers: tint -Infinity	casts -0 -1 -2 -4 -5 -7 -9 -10 -12 -14 -15 -16 -17 -19; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+answers	odd numbers: tint -Infinity, by distance	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: tint -Infinity, by distance	kept anew: (26 44342abf o20 o22 .. a18@-Infinity)
+batches	odd numbers: tint -Infinity, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: tint -Infinity, by distance	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: tint -Infinity, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 4, blended cut decal 1
+seats told	odd numbers: tint -Infinity, by distance	kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+answers	odd numbers: place -Infinity	wrote 20: seated 0 released 0 rewritten 20, static parts 12
+route	odd numbers: place -Infinity	kept anew: (25 405d306a o20 o22 .. a18)
+left out	odd numbers: place -Infinity	out of view 0
+batches	odd numbers: place -Infinity	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: place -Infinity	8 batches of 25: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: place -Infinity	in view 15, out 1, keyhole asked 21, not lit 4, of gobs 18, blended cut blend 1
+seats told	odd numbers: place -Infinity	casts +0 +1 +2 +4 +5 +7 +9 +10 +12 +14 +15 +16 +17 +19; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+answers	odd numbers: place -Infinity, by distance	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: place -Infinity, by distance	kept anew: (25 028c0aa7 o20 o22 .. a18)
+batches	odd numbers: place -Infinity, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 4 15 19 2 17 1 16 | b v0 f0 0/1 wash 2: 10 14 12 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: place -Infinity, by distance	7 batches of 25: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 6, glows from 6; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: place -Infinity, by distance	in view 19, out 1, keyhole asked 21, not lit 4, of gobs 18, blended cut blend 2, blended cut decal 1
+seats told	odd numbers: place -Infinity, by distance	kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+answers	odd numbers: without -Infinity, frame 1	wrote 1: seated 0 released 0 rewritten 1
+route	odd numbers: without -Infinity, frame 1	kept anew: (26 4f29a037 o20 o22 .. a18)
+batches	odd numbers: without -Infinity, frame 1	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: without -Infinity, frame 1	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 1 moved
+counts	odd numbers: without -Infinity, frame 1	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 1
+answers	odd numbers: without -Infinity, frame 2	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: without -Infinity, frame 2	replayed: o20 o22 o24 c21 b11 b6 b5 b10 b4 b19 b0 b1 b2 b15 b16 b17 a3 a8 a13 a18
+ends	odd numbers: without -Infinity, frame 2	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; the sources stand; 0 moved
+counts	odd numbers: without -Infinity, frame 2	in view 16, keyhole asked 16, not lit 4, of gobs 19, blended cut blend 1
+answers	odd numbers: seen from -Infinity	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: seen from -Infinity	replayed: o20 o22 o24 c21 b6 b11 b5 b10 b4 b19 b0 b1 b2 b15 b16 b17 a3 a8 a13 a18
+batches	odd numbers: seen from -Infinity	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: seen from -Infinity	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 10; 0 moved
+answers	odd numbers: seen from -Infinity, by distance	wrote 0: seated 0 released 0 rewritten 0
+visible	odd numbers: seen from -Infinity, by distance	built from the grid: 20 22 24 | 21 23 25 | 6 11 9 14 5 7 10 12 4 19 0 1 2 15 16 17 | - | 3 8 13 18
+route	odd numbers: seen from -Infinity, by distance	kept anew: (26 30da3e4c o20 o22 .. a18)
+batches	odd numbers: seen from -Infinity, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 4: 0 4 | b v0 f0 0/1 wash 2: 5 9 10 14 | b v0 f0 0/1 wash 4: 15 19 2 | b v0 f0 0/1 wash 2: 7 12 | b v0 f0 0/1 wash 4: 17 1 16 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: seen from -Infinity, by distance	10 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 9, glows from 9; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: seen from -Infinity, by distance	in view 20, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 5, blended cut decal 1, indexed 26
+answers	odd numbers: seen from -Infinity, in view alone	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: seen from -Infinity, in view alone	whole: (26 8ca77229 o20 o22 .. a18)
+batches	odd numbers: seen from -Infinity, in view alone	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1: 21 | c v0 f0 0/1 wash 1: 23 25 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 2: 9 14 5 7 10 12 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: seen from -Infinity, in view alone	7 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-6, water from 6, glows from 6; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: seen from -Infinity, in view alone	in view 26, keyhole asked 22, not lit 4, of gobs 19, cut blend 1, blended cut blend 2, blended cut decal 1, indexed 26
+answers	odd numbers: seen from -Infinity, in view alone, by distance	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: seen from -Infinity, in view alone, by distance	whole: (26 d095d428 o20 o22 .. a18)
+batches	odd numbers: seen from -Infinity, in view alone, by distance	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1: 21 | c v0 f0 0/1 wash 1: 23 25 | b v0 f0 0/1 wash 1 decal: 6 11 | b v0 f0 0/1 wash 4: 0 4 | b v0 f0 0/1 wash 2: 5 9 10 14 | b v0 f0 0/1 wash 4: 15 19 2 | b v0 f0 0/1 wash 2: 7 12 | b v0 f0 0/1 wash 4: 17 1 16 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: seen from -Infinity, in view alone, by distance	10 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 0-0, water from 9, glows from 9; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: seen from -Infinity, in view alone, by distance	in view 26, keyhole asked 22, not lit 4, of gobs 19, cut blend 1, blended cut blend 5, blended cut decal 1, indexed 26
+answers	odd numbers: seen from where it was after -Infinity, frame 1	wrote 0: seated 0 released 0 rewritten 0
+route	odd numbers: seen from where it was after -Infinity, frame 1	kept anew: (26 4f29a037 o20 o22 .. a18)
+batches	odd numbers: seen from where it was after -Infinity, frame 1	o v0 f0 0/1: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
+ends	odd numbers: seen from where it was after -Infinity, frame 1	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; sources from 0; 0 moved
+counts	odd numbers: seen from where it was after -Infinity, frame 1	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 1, indexed 26
+answers	odd numbers: seen from where it was after -Infinity, frame 2	wrote 0: seated 0 released 0 rewritten 0
+visible	odd numbers: seen from where it was after -Infinity, frame 2	20 22 24 | 21 23 25 | 6 11 9 14 5 7 10 12 4 19 0 1 2 15 16 17 | - | 3 8 13 18
+route	odd numbers: seen from where it was after -Infinity, frame 2	replayed: o20 o22 o24 c21 b11 b6 b5 b10 b4 b19 b0 b1 b2 b15 b16 b17 a3 a8 a13 a18
+ends	odd numbers: seen from where it was after -Infinity, frame 2	8 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-7, water from 7, glows from 7; spread 20 0 1 0.70710677; the sources stand; 0 moved
+counts	odd numbers: seen from where it was after -Infinity, frame 2	in view 16, keyhole asked 16, not lit 4, of gobs 19, blended cut blend 1
 answers	odd numbers: alpha -1	wrote 7: seated 0 released 0 rewritten 7, static parts 4
 route	odd numbers: alpha -1	replayed: c21 b11 b6 b20@-1 b22@-1 b24@-1 b5@-1 b10@-1 b4 b19 b0@-1 b1 b2 b15@-1 b16 b17 a3 a8 a13 a18
 left out	odd numbers: alpha -1	drawn though seen through 20 22 24

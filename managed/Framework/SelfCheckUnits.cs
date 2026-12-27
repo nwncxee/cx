@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Reflection;
 
 namespace CX.Framework;
@@ -22,11 +23,20 @@ public static partial class SelfCheckUnits
             .OrderBy(s => s.Name, StringComparer.Ordinal)
             .ToList();
 
-    /// <summary>Runs each of <paramref name="suites"/> as its own isolated unit.</summary>
+    /// <summary>Runs each of <paramref name="suites"/> as its own isolated unit, and in no language: what a suite writes of a number is held
+    /// to recorded tables, and infinity has another name on a machine without language data.</summary>
     public static void RunAll(List<Suite> suites, ExtenderLog log)
     {
         if (!SelfCheckGuard.Enabled) return;
-        foreach (Suite s in suites)
-            SelfCheckGuard.Isolate(s.Name, log, () => s.Method.Invoke(null, [log]));
+        CultureInfo users = CultureInfo.CurrentCulture;
+        try
+        {
+            foreach (Suite s in suites)
+            {
+                CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+                SelfCheckGuard.Isolate(s.Name, log, () => s.Method.Invoke(null, [log]));
+            }
+        }
+        finally { CultureInfo.CurrentCulture = users; }
     }
 }
