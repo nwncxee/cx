@@ -25,6 +25,7 @@ use super::stage::{self, MAPS, NEVER_CULL, Row};
 use crate::alloy::renderer_batches::types::{CUT_TERM_COUNT, CullSrcRecPod as Source};
 use crate::alloy::renderer_batches::{compute_batch_boundaries, estimate_gpu_lod, sits_oit_out};
 
+pub mod audit;
 pub mod keep;
 use keep::{BUCKETS, KeptPass, Turn};
 
@@ -300,6 +301,7 @@ pub struct Batches {
     /// Tells the arena that a kept batch draws a range.
     mark: fn(i32),
     slots: usize,
+    audit: audit::Audit,
 }
 
 /// What [`Batches::source`] holds from the last pass.
@@ -402,6 +404,7 @@ impl Batches {
                 arena,
                 mark,
                 slots,
+                audit: audit::Audit::default(),
             }
         }
     }

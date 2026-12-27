@@ -16,7 +16,7 @@ pub struct World {
     pub order: Order,
     pub db: Db,
     pub at: Tables,
-    recipes: Recipes,
+    pub recipes: Recipes,
     _arena: Arena,
 }
 

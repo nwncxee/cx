@@ -214,6 +214,16 @@ impl KeptPass {
         self.mask.lent()
     }
 
+    /// The parts and the objects it watches, if it stands.
+    pub(super) fn watched(&self) -> (&[Watch], &[Owner]) {
+        if self.valid { (&self.watch, &self.owner) } else { (&[], &[]) }
+    }
+
+    /// How many slots it has.
+    pub(super) fn seats(&self) -> usize {
+        self.mask.iter().map(|w| w.count_ones() as usize).sum()
+    }
+
     /// The draws of the runs that are not blended, and of all.
     fn drawn(&self, b: usize) -> usize {
         self.bucket[b].slot.len()

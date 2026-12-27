@@ -11,6 +11,7 @@ use cx_core::alloy::db::batches::keep::{AreaKeys, BucketHolds, Charted, Clocks, 
 use cx_core::alloy::db::batches::{Batch, Batches, Built, Chart, EQUAL, Mover, NEARER, Pass, Task, View};
 use cx_core::alloy::db::box_grid::BoxGrid;
 use cx_core::alloy::db::order::Order;
+use cx_core::alloy::db::recipes::Recipes;
 use cx_core::alloy::db::route::{Route, Routed, Scene};
 use cx_core::alloy::db::seats::SeatView;
 use cx_core::alloy::db::stage::{MAPS, Row};
@@ -159,6 +160,32 @@ pub unsafe extern "C" fn cxrs_batches_forget(t: *mut Batches) {
     unsafe { (*t).forget() };
 }
 
+/// Looks through a share of the draws of the frame's first pass, and of what is kept of it, for what speaks of somebody who is gone; with
+/// `all` through the whole pass at once, for a check. The whole walks so far. See [`Batches::audit`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_batches_audit(t: *mut Batches, pass: *const Pass, recipes: *const Recipes, all: i32) -> i64 {
+    // SAFETY: see the module's; `recipes` is what `cxrs_recipes_new` answered, and `pass` was just built.
+    unsafe {
+        let view = (*recipes).lent().view();
+        if all != 0 {
+            (*t).audit_all(&*pass, &view);
+        }
+        (*t).audit(&*pass, &view)
+    }
+}
+
+/// What the last whole walk found of the `k`th kind, -1 past the last; `name` gets what it is called and `len` how long that is.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_batches_audited(t: *const Batches, k: i32, name: *mut *const u8, len: *mut i32) -> i32 {
+    // SAFETY: see the module's; `name` and `len` have room for one each.
+    unsafe {
+        let Some((called, found)) = usize::try_from(k).ok().and_then(|k| (*t).audited(k)) else { return -1 };
+        name.write(called.as_ptr());
+        len.write(called.len() as i32);
+        found
+    }
+}
+
 /// What the kept pass `k` holds, for a check: 0 for none.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_batches_holds(t: *const Batches, k: i32, to: *mut Holds) -> i32 {
@@ -190,7 +217,6 @@ mod tests {
     use cx_core::alloy::db::batches::flags::AREA;
     use cx_core::alloy::db::batches::keep::answers::{KEPT, NO};
     use cx_core::alloy::db::order::Scene as OrderScene;
-    use cx_core::alloy::db::recipes::Recipes;
     use cx_core::alloy::db::record_table::RecordTable;
     use cx_core::alloy::db::seats::{Counts, Seats, Sizes};
     use cx_core::alloy::db::{route, stage};
@@ -254,6 +280,11 @@ mod tests {
             let mut list = null();
             assert_eq!([(0, 0), (0, 9), (-1, 0)].map(|(k, b)| cxrs_batches_charted(t, k, b, &mut list)), [0; 3]);
             assert_eq!([(0, 5), (0, 6), (5, 0), (0, -1)].map(|(k, b)| cxrs_batches_bucket(t, k, b, &mut bucket)), [1, 0, 0, 0]);
+            // nothing is drawn, and nobody is watched
+            assert_eq!((cxrs_batches_audit(t, &pass, &recipes, 1), cxrs_batches_audit(t, &pass, &recipes, 0)), (1, 1));
+            let (mut called, mut len) = (null(), 0);
+            let mut audited = |k| (cxrs_batches_audited(t, k, &mut called, &mut len), len);
+            assert_eq!((audited(7), audited(8).0, audited(-1).0), ((0, "kept seats nobody watches".len() as i32), -1, -1));
             cxrs_batches_forget(t);
             cxrs_batches_let_go(t);
             assert_eq!((cxrs_batches_holds(t, 0, &mut holds), holds.valid), (1, 0));

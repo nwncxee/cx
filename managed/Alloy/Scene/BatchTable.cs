@@ -258,6 +258,9 @@ internal static unsafe class BatchTable
     [DllImport("cxrs")] private static extern int cxrs_batches_holds(IntPtr t, int k, Holds* to);
     [DllImport("cxrs")] private static extern int cxrs_batches_bucket(IntPtr t, int k, int b, BucketHolds* to);
 
+    [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_batches_audit(IntPtr t, Pass* pass, IntPtr recipes, int all);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_batches_audited(IntPtr t, int k, byte** name, int* len);
+
     private static readonly IntPtr _table = Open(out _view);
     private static readonly View _view;
 
@@ -372,6 +375,21 @@ internal static unsafe class BatchTable
 
     /// <summary>Nothing is kept, and nobody is kept out.</summary>
     internal static void Forget() => cxrs_batches_forget(_table);
+
+    /// <summary>Looks through a 256th of the draws of the frame's first pass, and of what is kept of it, for what speaks of a part, an object
+    /// or a mesh that is gone, for <see cref="Audited"/>; with <paramref name="all"/> through all of them, for a check. It changes nothing.</summary>
+    internal static void Audit(Pass* pass, bool all = false) => cxrs_batches_audit(_table, pass, DrawRecipe.Table, all ? 1 : 0);
+
+    /// <summary>What the last whole walk found, by kind; the kinds it found none of are left out.</summary>
+    internal static string Audited()
+    {
+        var said = new System.Text.StringBuilder();
+        byte* name;
+        int len;
+        for (int k = 0, found; (found = cxrs_batches_audited(_table, k, &name, &len)) >= 0; k++)
+            if (found != 0) said.Append(said.Length == 0 ? " " : ", ").Append(System.Text.Encoding.UTF8.GetString(name, len)).Append(' ').Append(found);
+        return said.ToString();
+    }
 
     /// <summary>What kept pass <paramref name="k"/> holds, for a check, there until the next pass.</summary>
     internal static Holds HeldBy(int k) { Holds to = default; cxrs_batches_holds(_table, k, &to); return to; }

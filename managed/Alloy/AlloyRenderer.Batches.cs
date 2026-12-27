@@ -61,6 +61,8 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class PassState
     {
         public int Frame = -1, InFrame;
+        /// <summary>A check has every pass looked through (<see cref="BatchTable.Audit"/>).</summary>
+        public bool AuditAll;
         public readonly BakeCensus[] Bakes = new BakeCensus[BatchTable.Passes * BatchTable.Buckets];
     }
 
@@ -148,6 +150,7 @@ public sealed unsafe partial class AlloyRenderer
             int offered = MeshChart.Offered;
             BatchTable.Build(&pass, _stageDispatch.Woken, out BatchTable.Built did);
             TakeBatches(in did);
+            if (state.InFrame == 0 || state.AuditAll) BatchTable.Audit(&pass, state.AuditAll);
             AfterBatches(in did, pass.Kept);
             // charts that were asked for just now land without a word, and the pass would be drawn without them for as long as it stands
             if (did.Taken && (MeshChart.Offered != offered || MeshChart.InFlight != 0)) BatchTable.LetGo();

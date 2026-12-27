@@ -73,6 +73,8 @@ public sealed unsafe partial class AlloyRenderer
             Keep((CullPass.SpreadX, CullPass.SpreadY, CullPass.SpreadZ, CullPass.SpreadMaxR), static v => CullPass.SetSpread(v.SpreadX, v.SpreadY, v.SpreadZ, v.SpreadMaxR));
             Keep(Renderer.Oit.V, static v => Renderer.Oit.SetTransient(v)); Keep(Renderer.Cull.V, static v => Renderer.Cull.SetTransient(v));
             Keep(Renderer.Poll.V, static v => Renderer.Poll.V = v); Keep(Renderer.VisList.V, static v => Renderer.VisList.V = v);
+            Keep(_passState.AuditAll, static v => _passState.AuditAll = v);
+            _passState.AuditAll = true;
             Keep(_dbReclassSlots, static v => _dbReclassSlots = v);
             Keep(_vkc.Progs[(int)ProgId.Fullbright], static v => _vkc.Progs[(int)ProgId.Fullbright] = v);
             ByHandle = false;   // a driver has built one, and without a driver there is none
@@ -178,6 +180,8 @@ public sealed unsafe partial class AlloyRenderer
                 (_capturing, _planar, _mirrorZ) = (false, false, 0f);
                 return;
             }
+            string wrong = BatchTable.Audited();
+            _expect(wrong == "", $"{v.Name}: a pass, or what is kept of it, speaks of somebody who is gone:{wrong}");
             rows.Add(("visible", Visible(Set.Builds != sets)));
             rows.Add(("route", Route(path)));
             rows.Add(("left out", LeftOut(groups)));
