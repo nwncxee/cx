@@ -273,7 +273,7 @@ fn the_audit_takes_the_kept_passes_in_turn() {
 fn the_audit_counts_each_thing_that_is_wrong_and_no_other() {
     // each answers what the audit has to say of it
     type Break = fn(&mut Session) -> [i32; KINDS];
-    let breaks: [Break; 9] = [
+    let breaks: [Break; 12] = [
         |_| [0; KINDS],
         |t| {
             t.s.w.seated.seats.name(0, -1, 0);
@@ -295,6 +295,18 @@ fn the_audit_counts_each_thing_that_is_wrong_and_no_other() {
         |t| {
             t.s.b.batch[0].vao ^= 1;
             [0, 0, 0, 0, t.s.b.batch[0].len, 0, 0, 0]
+        },
+        |t| {
+            t.s.b.source[0].batch = u32::MAX;
+            [0, 0, 0, 0, 1, 0, 0, 0]
+        },
+        |t| {
+            t.s.b.slot[0] = -1;
+            [1, 0, 0, 0, 0, 0, 0, 0]
+        },
+        |t| {
+            t.s.b.slot[0] = t.s.b.slots as i32;
+            [1, 0, 0, 0, 0, 0, 0, 0]
         },
         |t| {
             t.s.b.kept[0].watch[2].part += 1;

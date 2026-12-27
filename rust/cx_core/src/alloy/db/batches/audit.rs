@@ -115,9 +115,9 @@ impl Batches {
         let mut wrong = |kind: Kind, is: bool| found[kind as usize] += i32::from(is);
         for n in share(self.last.count, turn) {
             let (i, source) = (self.slot[n] as usize, self.source[n]);
-            // SAFETY: a slot that was drawn is one of the tables, and a recipe is compared with how many there are.
+            // SAFETY: a slot is compared with how many there are, and a recipe is compared with how many there are.
             unsafe {
-                let Some(part) = self.part_of(i) else {
+                let Some(part) = (i < self.slots).then(|| self.part_of(i)).flatten() else {
                     wrong(Kind::Empty, true);
                     continue;
                 };
@@ -134,7 +134,7 @@ impl Batches {
                 let charted = || copy.and_then(|c| self.runs(c.range)).is_some_and(|c| c.base == base);
                 wrong(Kind::Torn, runs.base != base && !charted());
                 let format = (*self.arena).row(range as usize).format(range as u32) as i32;
-                wrong(Kind::Batch, self.batch[source.batch as usize].vao != ARENA_FORMAT | format);
+                wrong(Kind::Batch, self.batch.get(source.batch as usize).is_none_or(|b| b.vao != ARENA_FORMAT | format));
             }
         }
         if let Turn::Again(k) | Turn::Taking { kept: k, .. } = self.desk.turn {

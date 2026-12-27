@@ -439,14 +439,16 @@ impl Batches {
     /// Nobody is kept out. Seats behind the last that was handed out have never been, and their pages stay untouched.
     fn let_in(&mut self) {
         for i in 0..self.desk.seats {
-            self.gate(i).cool(Cooling::default());
+            if let Some(gate) = self.gate(i) {
+                gate.cool(Cooling::default());
+            }
         }
     }
 
-    fn gate(&self, i: usize) -> &Gate {
-        assert!(i < self.slots);
+    /// The gate of slot `i`; none past the last, for then nobody is kept there.
+    fn gate(&self, i: usize) -> Option<&Gate> {
         // SAFETY: the seats have a gate for each slot there can be, which is of atomics.
-        unsafe { &*self.seats.gate.add(i) }
+        (i < self.slots).then(|| unsafe { &*self.seats.gate.add(i) })
     }
 
     /// The route's pass as C# has it, with what only this knows.
@@ -470,20 +472,16 @@ impl Batches {
 
     /// Keeps the part in slot `i` out for a while; for the rest of the area when it was before.
     fn demote(&mut self, i: usize, frame: i32) {
-        let Some(tenancy) = self.tenancy(i) else { return };
-        let was = self.gate(i).cooling();
-        let now = demote_static_step(was.enroll, was.strikes, tenancy, frame);
-        self.gate(i).cool(Cooling { enroll: now.enroll, until: now.until, strikes: now.strikes });
+        let Some(gate) = self.gate(i) else { return };
+        let was = gate.cooling();
+        let now = demote_static_step(was.enroll, was.strikes, gate.enroll.load(Relaxed), frame);
+        gate.cool(Cooling { enroll: now.enroll, until: now.until, strikes: now.strikes });
     }
 
     /// The same for the rest of the area at once, so that a walk under roofs does not take the same tiles in and out.
     fn demote_for_good(&mut self, i: usize) {
-        let Some(tenancy) = self.tenancy(i) else { return };
-        self.gate(i).cool(Cooling { enroll: tenancy, until: NEVER, strikes: 2 });
-    }
-
-    fn tenancy(&self, i: usize) -> Option<i32> {
-        (i < self.slots).then(|| self.gate(i).enroll.load(Relaxed))
+        let Some(gate) = self.gate(i) else { return };
+        gate.cool(Cooling { enroll: gate.enroll.load(Relaxed), until: NEVER, strikes: 2 });
     }
 
     /// Does the keyhole cut the part in slot `i` when it is before the camera?
@@ -997,9 +995,8 @@ impl Batches {
         }
         for k in 0..self.desk.retry.len() {
             let i = self.desk.retry[k] as usize;
-            if let Some(tenancy) = self.tenancy(i) {
-                let gate = self.gate(i);
-                gate.cool(Cooling { enroll: tenancy, until: at.route.frame.wrapping_add(COOLS), ..gate.cooling() });
+            if let Some(gate) = self.gate(i) {
+                gate.cool(Cooling { enroll: gate.enroll.load(Relaxed), until: at.route.frame.wrapping_add(COOLS), ..gate.cooling() });
             }
         }
     }

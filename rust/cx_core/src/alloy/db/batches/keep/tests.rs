@@ -12,6 +12,12 @@ use crate::alloy::db::order::tests::N;
 use crate::alloy::db::record_table::STATIC_RING;
 use crate::alloy::db::stage::Unseen;
 
+impl Show {
+    fn gate(&self, i: usize) -> &crate::alloy::db::seats::Gate {
+        self.b.gate(i).expect("a slot")
+    }
+}
+
 /// What stands still is kept, and only the rest is routed.
 fn stands_still(area: u32) {
     let mut s = peopled();
@@ -145,19 +151,19 @@ fn who_is_marked_is_kept_out_for_a_while_and_then_for_good() {
     assert_eq!((answer, out), (0, std::vec![3]), "the others are taken down anew without it");
     let i = s.seat(3);
     assert_eq!(s.settle().answer, KEPT);
-    assert_eq!((s.b.gate(i).cooling().strikes, s.b.gate(i).cooling().until > s.w.frame && s.b.gate(i).cooling().until < i32::MAX), (1, true));
-    s.w.frame = s.b.gate(i).cooling().until;
+    assert_eq!((s.gate(i).cooling().strikes, s.gate(i).cooling().until > s.w.frame && s.gate(i).cooling().until < i32::MAX), (1, true));
+    s.w.frame = s.gate(i).cooling().until;
     s.keys.epoch += 1;
     s.settle();
     assert_eq!(s.b.kept[0].mask[0] >> i & 1, 1, "it stood still in the meantime");
     s.mark(3);
     assert_eq!(s.frame().answer, 0);
-    assert_eq!((s.b.gate(i).cooling().strikes, s.b.gate(i).cooling().until), (2, i32::MAX));
+    assert_eq!((s.gate(i).cooling().strikes, s.gate(i).cooling().until), (2, i32::MAX));
     // the area is left, and nobody is kept out of the next
     s.area += 1;
     s.keys.epoch += 1;
     s.settle();
-    assert_eq!((s.b.gate(i).cooling().until, s.b.kept[0].mask[0] >> i & 1), (0, 1));
+    assert_eq!((s.gate(i).cooling().until, s.b.kept[0].mask[0] >> i & 1), (0, 1));
 }
 
 #[test]
@@ -209,7 +215,7 @@ fn whatever_happens_to_a_part_or_its_object_is_seen() {
         let (s, answer, out) = after(turn);
         assert_eq!((answer, out), (0, std::vec![3]), "{name}");
         let good = name.starts_with("dissolves");
-        assert_eq!(s.b.gate(s.seat(3)).cooling().until == i32::MAX, good, "{name}");
+        assert_eq!(s.gate(s.seat(3)).cooling().until == i32::MAX, good, "{name}");
     }
     let stand: [(&str, Turn); 5] = [
         ("nothing", |_| {}),
@@ -289,7 +295,7 @@ fn a_part_that_is_no_still_one_is_found_as_it_is_drawn() {
         let i = s.seat(1);
         turn(&mut s.rows[i]);
         s.frame();
-        assert_eq!((s.b.kept[0].valid, s.b.gate(i).cooling().strikes), (false, 1));
+        assert_eq!((s.b.kept[0].valid, s.gate(i).cooling().strikes), (false, 1));
         assert_eq!(s.settle().answer, KEPT);
     }
     let mut s = peopled();
@@ -415,9 +421,9 @@ fn who_has_no_textures_yet_is_kept_out_until_they_are_there() {
     let first = s.frame();
     assert_eq!((first.answer, first.built.taken, s.b.kept[0].valid), (0, 0, false));
     assert_eq!(s.settle().built.kept, 1);
-    assert_eq!((s.b.kept[0].mask[0] >> i & 1, s.b.gate(i).cooling().strikes), (0, 0));
+    assert_eq!((s.b.kept[0].mask[0] >> i & 1, s.gate(i).cooling().strikes), (0, 0));
     s.textures[i] = 1;
-    s.w.frame = s.b.gate(i).cooling().until;
+    s.w.frame = s.gate(i).cooling().until;
     s.keys.textures += 1;
     s.settle();
     assert_eq!(s.b.kept[0].mask[0] >> i & 1, 1);
@@ -463,6 +469,20 @@ fn a_pass_that_asked_for_copies_is_let_go() {
     assert_eq!(s.frame().answer, 0);
 }
 
+/// A slot that there is not ends nothing, and is no other's.
+#[test]
+fn nobody_is_kept_out_past_the_last_seat() {
+    let mut s = peopled();
+    s.settle();
+    let slots = s.b.slots;
+    assert!(s.b.gate(slots - 1).is_some() && s.b.gate(slots).is_none() && s.b.gate(usize::MAX).is_none());
+    s.b.demote(slots, 7);
+    s.b.demote_for_good(usize::MAX);
+    s.b.desk.seats = slots + 3;
+    s.b.let_in();
+    assert!((0..slots).all(|i| s.gate(i).cooling().until == 0));
+}
+
 #[test]
 fn everybody_is_let_in_again_to_the_last_seat() {
     let mut s = peopled();
@@ -474,11 +494,11 @@ fn everybody_is_let_in_again_to_the_last_seat() {
         s.settle();
         s.mark(last);
         s.frame();
-        assert!(s.b.gate(i).cooling().until > s.w.frame, "it is kept out");
+        assert!(s.gate(i).cooling().until > s.w.frame, "it is kept out");
         change(&mut s);
         s.keys.epoch += 1;
         s.frame();
-        assert!((0..N).all(|i| s.b.gate(i).cooling().until == 0));
+        assert!((0..N).all(|i| s.gate(i).cooling().until == 0));
     }
 }
 

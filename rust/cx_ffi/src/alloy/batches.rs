@@ -54,11 +54,14 @@ const LAYOUT: [usize; 183] = layout! {
 const CHARTS: usize = cx_core::alloy::db::arena::shared::MAX_SEATS;
 
 /// The batches over the seats at `seats`, the ranges at `arena` and the scene database there is; `view` is where C# reads them. Null
-/// when C# lays one of the structs out in another way: `theirs` are its numbers for [`LAYOUT`].
+/// without one of these, and when C# lays one of the structs out in another way: `theirs` are its numbers for [`LAYOUT`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_batches_new(
     seats: *const SeatDesk, arena: *const Head, view: *mut View, theirs: *const i32, n: i32,
 ) -> *mut Batches {
+    if seats.is_null() || arena.is_null() || view.is_null() {
+        return core::ptr::null_mut();
+    }
     // SAFETY: `seats` is what `cxrs_seats_new` answered and `arena` what `cxrs_arena_view` did; neither is given back before these are.
     unsafe { open((*seats).seats.view(), arena, live, |range| super::arena::cxrs_arena_mark_static(range), CHARTS, view, theirs, n) }
 }
@@ -262,6 +265,11 @@ mod tests {
             order.put_class(0, 0, 1);
             let mut routes = Route::over(seats.view(), scene);
             let n = LAYOUT.len() as i32;
+            // refused before anything is looked at
+            let (desk, head) = (core::ptr::NonNull::<SeatDesk>::dangling().as_ptr().cast_const(), &raw const *arena);
+            for (s, a, v) in [(null(), head, &raw mut view), (desk, null(), &raw mut view), (desk, head, null_mut())] {
+                assert!(cxrs_batches_new(s, a, v, ours.as_ptr(), n).is_null());
+            }
             let mut make = |theirs, n| open(seats.view(), &raw const *arena, || scene, |_| {}, 4, &mut view, theirs, n);
             assert!(make(other.as_ptr(), n).is_null() && make(null(), n).is_null() && make(ours.as_ptr(), n - 1).is_null());
             let t = make(ours.as_ptr(), n);
