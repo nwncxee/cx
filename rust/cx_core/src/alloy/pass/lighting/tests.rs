@@ -244,6 +244,11 @@ fn caster_geometry_nan_safety_and_batch_keys() {
     assert!(!caster_face_culls(3.0, 1.0, 0.0)); // diagonal (1,1,1)
     assert!(caster_face_culls(100.0, -10.0, 0.0));
     assert!(caster_face_culls(101.0, 1.0, 0.0));
+    // Nothing within the face's 90 degrees may be culled.
+    for (a, b, c) in (1..=12).flat_map(|a| (-12..=12).flat_map(move |b| (-12..=12).map(move |c| (a, b, c)))) {
+        let [dx, dy, dz] = [a as f32, (b * a) as f32 / 12.0, (c * a) as f32 / 12.0];
+        assert!(!caster_face_culls(dx * dx + dy * dy + dz * dz, dx, 0.0), "({dx}, {dy}, {dz})");
+    }
     assert_eq!(caster_faces_of([0.0; 3], 10.0, 20.0, 0.0, 0.0, 1.0), 0);
     assert_eq!(caster_faces_of([0.0; 3], 10.0, 5.0, 0.0, 0.0, 0.1), 1);
     assert_eq!(caster_faces_of([0.0; 3], 10.0, 0.0, -5.0, 0.0, 0.1), 8);
