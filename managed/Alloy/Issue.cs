@@ -88,9 +88,9 @@ internal static unsafe class Issue
     internal static int AoWhy(int g)
         => _gPrepassed[g] ? AoIn
          : g >= _gOpaqueEnd ? AoBlended
-         : _gCls[g] == (byte)AlloyClass.Cutout ? AoCutout
-         : ShaderFeatures.OutOfPrepass(_gFeat[g]) ? AoOutOfPrepass
-         : _gDis[g] ? AoKeyhole
+         : _batch[g].Cls == (byte)AlloyClass.Cutout ? AoCutout
+         : ShaderFeatures.OutOfPrepass(_batch[g].Feat) ? AoOutOfPrepass
+         : _batch[g].Dis ? AoKeyhole
          : AoOutOfPrepass;
 
     /// <summary>Aurora blend-mode indices (see <see cref="BlendGl"/>) of the one pair OIT accumulates.</summary>

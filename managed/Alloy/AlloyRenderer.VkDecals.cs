@@ -112,7 +112,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The mode batch <paramref name="g"/> pushes in a range asking for <paramref name="mode"/>: only a decal the
     /// layer took may skip its fragments.</summary>
     private static int VkDecalMode(int mode, int g)
-        => mode == DecalLayer.ModeSkip && !(_gDecal[g] && !_vkDecals.Left[g]) ? DecalLayer.ModeNone : mode;
+        => mode == DecalLayer.ModeSkip && !(_batch[g].Decal && !_vkDecals.Left[g]) ? DecalLayer.ModeNone : mode;
 
     /// <summary>What writes a decal batch into the layer.</summary>
     internal enum DecalWriter : byte { Plain, Own, None }
@@ -126,11 +126,11 @@ public sealed unsafe partial class AlloyRenderer
     /// pipeline is still compiling.</summary>
     private static VkProg? VkDecalOwn(int g, bool underHold)
     {
-        int feat = _gFeat[g];
+        int feat = _batch[g].Feat;
         if (!ShaderFeatures.IsContent(feat) || !ContentPrograms.AskReady(feat) || !ContentPrograms.WritesDecal(feat)
             || VkContent(feat, ContentVariant.Decal) is not { } own) return null;
         if (underHold) return own;
-        int fmt = _gVao[g] & ~DbArenaVaoBit;
+        int fmt = _batch[g].Vao & ~DbArenaVaoBit;
         return (uint)fmt < MeshArena.Formats && !MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull
                && !VkTryPipeline(own, fmt, VkTargets.Decal, 0, out _, asyncOnly: true) ? null : own;
     }
@@ -148,10 +148,10 @@ public sealed unsafe partial class AlloyRenderer
         VkColourState s = _vkc;
         bool anyLit = false;
         for (int g = from; g < to; g++)
-            if (_gLit[g] && _gLen[g] > 0) { anyLit = true; break; }
+            if (_batch[g].Lit && _batch[g].Len > 0) { anyLit = true; break; }
         if (!anyLit)
         {
-            for (int g = from; g < to; g++) s.Skipped += _gLen[g];
+            for (int g = from; g < to; g++) s.Skipped += _batch[g].Len;
             return true;
         }
         if (!VkDecalEnsure(vk, d, s, viewport[2], viewport[3], log)) return true;
@@ -171,17 +171,17 @@ public sealed unsafe partial class AlloyRenderer
         {
             d.Left[g] = true;
             // every ground decal is lit by construction (AlloyRenderer.DbDecal); an unlit one has no writer here
-            if (!_gLit[g]) { s.Skipped += _gLen[g]; continue; }
+            if (!_batch[g].Lit) { s.Skipped += _batch[g].Len; continue; }
             VkProg? own = VkDecalOwn(g, vk.UnderHold);
-            DecalWriter writer = DecalWriterOf(own != null, ContentPrograms.MayAlterAlpha(_gFeat[g]));
+            DecalWriter writer = DecalWriterOf(own != null, ContentPrograms.MayAlterAlpha(_batch[g].Feat));
             if (writer == DecalWriter.None) continue;
             VkProg p = writer == DecalWriter.Own ? own! : d.Prog!;
-            if (!VkWorldBatch(ref b, p, g, VkTargets.Decal, 0, depth, VkRaster(g), slots, p.TexBound ? _gTex[g] : 0, in push,
+            if (!VkWorldBatch(ref b, p, g, VkTargets.Decal, 0, depth, VkRaster(g), slots, p.TexBound ? _batch[g].Tex : 0, in push,
                               in vp, viewport, near, far, indirect, WorldTagCounted | WorldTagUntallied)) continue;
             d.Left[g] = false;
             d.Own |= writer == DecalWriter.Own;
             Counters._batches++;
-            Counters._draws += _gLen[g];
+            Counters._draws += _batch[g].Len;
         }
         if (_vkWorld.NBatches == 0)
         {
@@ -327,20 +327,20 @@ public sealed unsafe partial class AlloyRenderer
         }
         finally { _vkDecals = keep; }
         keep = _vkDecals;
-        bool decal0 = _gDecal[0], decal1 = _gDecal[1];
+        bool decal0 = _batch[0].Decal, decal1 = _batch[1].Decal;
         try
         {
             _vkDecals = new VkDecalState { LiveAt = _frameSeq };
-            _gDecal[0] = _gDecal[1] = true;
+            _batch[0].Decal = _batch[1].Decal = true;
             _vkDecals.Left[1] = true;
             check.Expect(VkDecalMode(DecalLayer.ModeSkip, 0) == DecalLayer.ModeSkip && VkDecalMode(DecalLayer.ModeFold, 0) == DecalLayer.ModeFold,
                 "a decal the layer took drew again in the blended pass");
             check.Expect(VkDecalMode(DecalLayer.ModeSkip, 1) == DecalLayer.ModeNone,
                 "a decal the pass left out skipped its fragments in the blended pass too, a hole in the road");
-            _gDecal[0] = false;
+            _batch[0].Decal = false;
             check.Expect(VkDecalMode(DecalLayer.ModeSkip, 0) == DecalLayer.ModeNone, "a batch that is no decal skipped fragments");
         }
-        finally { _vkDecals = keep; _gDecal[0] = decal0; _gDecal[1] = decal1; }
+        finally { _vkDecals = keep; _batch[0].Decal = decal0; _batch[1].Decal = decal1; }
         check.Expect(DecalWriterOf(ownReady: true, altersAlpha: true) == DecalWriter.Own
                      && DecalWriterOf(ownReady: true, altersAlpha: false) == DecalWriter.Own
                      && DecalWriterOf(ownReady: false, altersAlpha: false) == DecalWriter.Plain

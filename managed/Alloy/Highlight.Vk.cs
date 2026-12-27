@@ -139,8 +139,8 @@ internal static unsafe partial class Highlight
         int end = groups < _gBlendEnd ? groups : _gBlendEnd;
         for (int g = 0; g < end; g++)
         {
-            if (ShaderFeatures.OutOfPrepass(_gFeat[g]) && !AlloyRenderer.VkMaskTwinReady(_gFeat[g])) continue;
-            for (int j = _gStart[g]; j < _gStart[g] + _gLen[g]; j++)
+            if (ShaderFeatures.OutOfPrepass(_batch[g].Feat) && !AlloyRenderer.VkMaskTwinReady(_batch[g].Feat)) continue;
+            for (int j = _batch[g].Start; j < _batch[g].Start + _batch[g].Len; j++)
             {
                 int slot = _dSlot[j];
                 if (!DbSlot(slot)) continue;
@@ -151,7 +151,7 @@ internal static unsafe partial class Highlight
                 int root = s.TargetRoot[po.Index] - 1;
                 if (root < 0) continue;
                 if (s.N == s.Draw.Length && !GrowOutline(s)) return s.N;
-                s.Draw[s.N] = j; s.Grp[s.N] = g; s.Root[s.N] = root; s.Cut[s.N] = _gCls[g] == (byte)AlloyClass.Cutout;
+                s.Draw[s.N] = j; s.Grp[s.N] = g; s.Root[s.N] = root; s.Cut[s.N] = _batch[g].Cls == (byte)AlloyClass.Cutout;
                 s.Masked[root] = true;
                 s.N++;
             }
@@ -285,9 +285,9 @@ internal static unsafe partial class Highlight
         int end = groups < _gBlendEnd ? groups : _gBlendEnd;
         for (int g = 0; g < end; g++)
         {
-            if (g >= _gOpaqueEnd && _gDst[g] != Issue.AuroraOneMinusSrcAlpha) continue;
-            if (ShaderFeatures.OutOfPrepass(_gFeat[g]) && !AlloyRenderer.VkMaskTwinReady(_gFeat[g])) continue;
-            for (int j = _gStart[g]; j < _gStart[g] + _gLen[g]; j++)
+            if (g >= _gOpaqueEnd && _batch[g].Dst != Issue.AuroraOneMinusSrcAlpha) continue;
+            if (ShaderFeatures.OutOfPrepass(_batch[g].Feat) && !AlloyRenderer.VkMaskTwinReady(_batch[g].Feat)) continue;
+            for (int j = _batch[g].Start; j < _batch[g].Start + _batch[g].Len; j++)
             {
                 int slot = _dSlot[j];
                 if (!DbSlot(slot)) continue;

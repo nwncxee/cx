@@ -541,7 +541,7 @@ public sealed unsafe partial class AlloyRenderer
     /// fold layer is unavailable; independent blended meshes (hair, glass, veils) evaluate their own lighting.</summary>
     private static bool VkNeedsDecalRecord
         => NeedsDecalRecord(Lighting.LightRec.V, _capturing, _vkDecals.Live,
-                            _gOpaqueEnd < _gBlendEnd && _gDecal[_gOpaqueEnd]);
+                            _gOpaqueEnd < _gBlendEnd && _batch[_gOpaqueEnd].Decal);
 
     /// <summary>A blended ground decal may need the walk's answer only when the fold layer did not take it.</summary>
     internal static bool NeedsDecalRecord(bool enabled, bool capture, bool folded, bool hasDecal)
@@ -951,7 +951,7 @@ public sealed unsafe partial class AlloyRenderer
             VkProg p = s.Progs[(int)(dis ? ProgId.DepthKey : ProgId.Depth)]!;
             for (int g = 0; g < groups; g++)
             {
-                if (ShaderFeatures.OutOfPrepass(_gFeat[g]) || _gCls[g] >= (byte)AlloyClass.Cutout || _gDis[g] != dis) continue;
+                if (ShaderFeatures.OutOfPrepass(_batch[g].Feat) || _batch[g].Cls >= (byte)AlloyClass.Cutout || _batch[g].Dis != dis) continue;
                 if (!VkWorldBatch(ref b, p, g, VkTargets.Prepass, 0, depth, VkRaster(g), slots, 0, in push, in vp,
                                   viewport, near, far, indirect)) continue;
                 _gPrepassed[g] = true;
@@ -963,18 +963,18 @@ public sealed unsafe partial class AlloyRenderer
             for (int g = 0; g < groups; g++)
             {
                 bool solid = SolidPrepassable(g);
-                if (!(solid || FeatPrepassable(g)) || (_gDis[g] && !_prepassKey) || !_gLit[g]) continue;
-                VkProg? p = ShaderFeatures.OutOfPrepass(_gFeat[g]) ? VkContent(_gFeat[g], ContentVariant.Depth) : plain;
+                if (!(solid || FeatPrepassable(g)) || (_batch[g].Dis && !_prepassKey) || !_batch[g].Lit) continue;
+                VkProg? p = ShaderFeatures.OutOfPrepass(_batch[g].Feat) ? VkContent(_batch[g].Feat, ContentVariant.Depth) : plain;
                 if (p == null) continue;
                 if (p.Feat != 0 && !s.Dev!.UnderHold)
                 {
-                    int fmt = _gVao[g] & ~DbArenaVaoBit;
+                    int fmt = _batch[g].Vao & ~DbArenaVaoBit;
                     if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull
                         || !VkTryPipeline(p, fmt, VkTargets.Prepass, 0, out _, asyncOnly: true))
                         continue;
                 }
                 push.Solid = solid ? 1 : 0;
-                push.AlphaCut = solid ? AlloyClasses.SolidCut : AlloyClasses.Discard(_gCls[g]);
+                push.AlphaCut = solid ? AlloyClasses.SolidCut : AlloyClasses.Discard(_batch[g].Cls);
                 if (!VkWorldBatch(ref b, p, g, VkTargets.Prepass, 0, depth, VkRaster(g), slots, 0, in push, in vp,
                                   viewport, near, far, indirect)) continue;
                 _gPrepassed[g] = true;
@@ -994,7 +994,7 @@ public sealed unsafe partial class AlloyRenderer
                                      float near, float far, bool indirect)
     {
         int tail = from;
-        while (tail < to && !_gDis[tail]) tail++;
+        while (tail < to && !_batch[tail].Dis) tail++;
         return VkIssue(ref b, from, tail, r, vp, viewport, near, far, indirect)
              & VkIssue(ref b, tail, to, r, vp, viewport, near, far, indirect);
     }
@@ -1004,7 +1004,7 @@ public sealed unsafe partial class AlloyRenderer
     private static VkProg? VkContentReady(int feat, ContentVariant v, int g, VkTargets targets, int blendKey, bool underHold)
     {
         VkProg? p = VkContent(feat, v);
-        int fmt = _gVao[g] & ~DbArenaVaoBit;
+        int fmt = _batch[g].Vao & ~DbArenaVaoBit;
         return p != null && !underHold && (uint)fmt < MeshArena.Formats && !MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull
                && !VkTryPipeline(p, fmt, targets, blendKey, out _, asyncOnly: true) ? null : p;
     }
@@ -1027,27 +1027,27 @@ public sealed unsafe partial class AlloyRenderer
         bool underHold = s.Dev!.UnderHold;
         for (int g = from; g < to; g++)
         {
-            byte cls = _gCls[g];
-            if (cls == (byte)AlloyClass.Water) { s.Skipped += _gLen[g]; continue; }
-            bool lit = _gLit[g];
-            int feat = _gFeat[g];
+            byte cls = _batch[g].Cls;
+            if (cls == (byte)AlloyClass.Water) { s.Skipped += _batch[g].Len; continue; }
+            bool lit = _batch[g].Lit;
+            int feat = _batch[g].Feat;
             bool ready = lit && ShaderFeatures.IsContent(feat) && ContentPrograms.AskReady(feat);
             bool content = ready && ContentPrograms.HasDeferred(feat);
             bool forwardOnly = ready && ContentPrograms.IsForwardOnly(feat);
             bool altersAlpha = ready && ContentPrograms.MayAlterAlpha(feat);
-            bool oitOut = Issue.SitsOitOut(altersAlpha, _gSrc[g], _gDst[g]);
+            bool oitOut = Issue.SitsOitOut(altersAlpha, _batch[g].Src, _batch[g].Dst);
             if (r.Oit == VkOitPart.Accum && oitOut) { s.OitOut++; continue; }
             if (r.Oit == VkOitPart.Hosted && !oitOut) continue;
-            bool twin = content && s.GbufWritten && !_capturing && g >= _gOpaqueEnd && _gWash[g] == 0
+            bool twin = content && s.GbufWritten && !_capturing && g >= _gOpaqueEnd && _batch[g].Wash == 0
                         && VkContent(feat, ContentVariant.Deferred) != null;
-            bool split = lit && g >= _gOpaqueEnd && Issue.SplitsSolid(wash: _gWash[g], twin, decal: _gDecal[g], _gSrc[g], _gDst[g],
+            bool split = lit && g >= _gOpaqueEnd && Issue.SplitsSolid(wash: _batch[g].Wash, twin, decal: _batch[g].Decal, _batch[g].Src, _batch[g].Dst,
                                                                      unhostedAlpha: !content && altersAlpha);
             if (r.Interior && !split) continue;
             bool deferred = lit && r.Gbuf && (viz == 0 || viz == VizLightFrom)
                             && !_capturing && (g < _gOpaqueEnd || r.Interior);
             bool blend = AlloyClasses.Blends(cls) && !r.Interior;
             // ponytail: a content pair's additive batch writes its linear colour into the glow layer; a glow variant of the pair is the upgrade
-            int blendKey = blend && r.Oit != VkOitPart.Accum ? 1 + Math.Min((int)_gSrc[g], 7) * 8 + Math.Min((int)_gDst[g], 7) : 0;
+            int blendKey = blend && r.Oit != VkOitPart.Accum ? 1 + Math.Min((int)_batch[g].Src, 7) * 8 + Math.Min((int)_batch[g].Dst, 7) : 0;
             // World passes keep deferred-capable custom shaders deferred (except blended alpha-altering fringes);
             // forward-only pairs (no deferred twin) run their lean forward variant with G-buffer writes masked off.
             // The multisampled coverage pass has no G-buffer, so deferred-capable pairs also run lean forward there.
@@ -1069,7 +1069,7 @@ public sealed unsafe partial class AlloyRenderer
                 && Issue.SkipPlainBlendedFallback(content, altersAlpha, ContentPrograms.MayMove(feat), split && r.SplitRan))
                 continue;
             bool oitFoliageBatch = contentProg == null && r.Oit == VkOitPart.Accum && s.OitFoliage
-                                && _gWash[g] == WashFoliage && lit && !ShaderFeatures.IsContent(feat) && !_gDecal[g];
+                                && _batch[g].Wash == WashFoliage && lit && !ShaderFeatures.IsContent(feat) && !_batch[g].Decal;
             VkProg p = contentProg
                        ?? (oitFoliageBatch
                            ? s.Progs[(int)ProgId.LitOitFoliage]!
@@ -1079,27 +1079,27 @@ public sealed unsafe partial class AlloyRenderer
                            ? _vkdef.NoSoftGbuf
                            : s.Progs[(int)VkPlainProgram(lit, deferred, r.Targets == VkTargets.Glow, blend && !_capturing)]!);
             bool equal = r.MatchDepth && _gPrepassed[g] && !(ShaderFeatures.OutOfPrepass(feat) && contentProg == null);
-            bool wash = WashPulls(_gWash[g]) && !equal;
+            bool wash = WashPulls(_batch[g].Wash) && !equal;
             CompareOp func = equal ? CompareOp.Equal : split && r.SplitRan && !r.Interior ? WorldDepth.Nearer : WorldDepth.NearerOrEqual;
             bool test = !(blend && wash && !washTest);
             var depth = new DepthState(test, !equal && r.DepthMask, func);
             push.AlphaCut = r.Targets == VkTargets.Cover ? CoverageLayer.Cut
-                          : r.Targets == VkTargets.Glow ? GlowAlphaCut(cls, _gSrc[g])
+                          : r.Targets == VkTargets.Glow ? GlowAlphaCut(cls, _batch[g].Src)
                           : AlloyClasses.Discard(cls);
             // the batch's own AO membership, measured by the prepass exactly as the GL issue loop reads it
             push.SsaoOn = lit && ssaoLive ? Issue.AoWhy(g) : 0;
             push.AoDirect = push.SsaoOn > 0 ? aoDirect : 0f;
             // CX-273: fold the layer (a surface pass), or drop a decal batch's fragments it already took
             push.Decal = VkDecalMode(r.Decal, g);
-            bool inherit = BatchUsesLightRec(decalRecord, blend, _gDecal[g], content || forwardOnly || altersAlpha, g >= _gOpaqueEnd && g < _gBlendEnd);
+            bool inherit = BatchUsesLightRec(decalRecord, blend, _batch[g].Decal, content || forwardOnly || altersAlpha, g >= _gOpaqueEnd && g < _gBlendEnd);
             if (s.LightRec != inherit) { s.LightRec = inherit; b.Prog = null; }
             push.Pull = wash ? pull : 0f;
-            if (!VkWorldBatch(ref b, p, g, r.Targets, blendKey, depth, VkRaster(g), slots, p.TexBound ? _gTex[g] : 0, in push,
+            if (!VkWorldBatch(ref b, p, g, r.Targets, blendKey, depth, VkRaster(g), slots, p.TexBound ? _batch[g].Tex : 0, in push,
                               in vp, viewport, near, far, indirect, (byte)(WorldTagCounted | (r.Interior ? WorldTagUntallied : 0))))
                 continue;
             Counters._batches++;
-            Counters._draws += _gLen[g];
-            if (!r.Interior) Counters._drawsByClass[cls] += _gLen[g];
+            Counters._draws += _batch[g].Len;
+            if (!r.Interior) Counters._drawsByClass[cls] += _batch[g].Len;
         }
         return true;
     }
@@ -1125,5 +1125,5 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Batch <paramref name="g"/>'s cull, its winding flipped under the planar mirror.</summary>
-    private static RasterState VkRaster(int g) => new(_gNoCull[g] ? CullMode.None : CullMode.Back, _planar);
+    private static RasterState VkRaster(int g) => new(_batch[g].NoCull ? CullMode.None : CullMode.Back, _planar);
 }

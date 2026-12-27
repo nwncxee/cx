@@ -250,7 +250,7 @@ public sealed unsafe partial class AlloyRenderer
         // ...and on the LIGHT RIG, for a reason the class check cannot supply: the water stage calls
         // CxClusteredLight unconditionally, and the cluster buffers are only meaningful once THIS
         // pass's build has run. BuildBatches skips lit batches on !lightingOn, but a water batch is
-        // keyed on its class rather than on _gLit, so without this term /alloy light 0 (or a failed
+        // keyed on its class rather than on being lit, so without this term /alloy light 0 (or a failed
         // lit program, or a build that refused) would leave the water program reading undefined
         // BufferData contents -- an unbounded per-fragment light loop, not a dim sea.
         Step("the water program");
@@ -324,7 +324,7 @@ public sealed unsafe partial class AlloyRenderer
         Step("the cull dispatch");
         // The batch list's draw count, read off the last batch rather than from _drawN -- StageSky
         // appends to _drawN below and its draws have no source record and no batch of their own.
-        int cullDraws = _gStart[groups - 1] + _gLen[groups - 1];
+        int cullDraws = _batch[groups - 1].Start + _batch[groups - 1].Len;
         // #287: pixels per unit of world radius at unit depth, the LOD test's one input. Zero when
         // this pass has no perspective projection, and the test then stands down.
         float lodScale = _lodScale;
@@ -383,37 +383,37 @@ public sealed unsafe partial class AlloyRenderer
         => !ShaderFeatures.OutOfPrepass(feat);
 
     private static bool BlendLaysDepth(int g)
-        => BlendLaysDepthFor(_gFeat[g]);
+        => BlendLaysDepthFor(_batch[g].Feat);
 
     /// <summary>Does the feature sweep of the prepass take this batch? The cutout class, and every world-hosted
     /// content pair (deferred twin or opaque forward-only) whose depth is its own -- through the pair's depth twin,
     /// which runs its vertex half and its coverage, once its primary colour program is ready.</summary>
     private static bool FeatPrepassable(int g)
     {
-        int f = _gFeat[g];
+        int f = _batch[g].Feat;
         // a blended class must not write depth ahead of the colour pass: it would occlude what it blends over
-        if (AlloyClasses.Blends(_gCls[g])) return false;
+        if (AlloyClasses.Blends(_batch[g].Cls)) return false;
         // CX-189: nor a coverage cutout -- a 0.2-cut depth laid first would hide the background its fringe blends over
-        if (_gA2c[g]) return false;
+        if (_batch[g].A2c) return false;
         if (ShaderFeatures.OutOfPrepass(f))
             return !_capturing && ContentPrograms.DepthProgram(f) != 0
                    && (ContentPrograms.HasDeferred(f)
                        ? _vkc.GbufWritten && VkContent(f, ContentVariant.Deferred) != null
                        : VkContent(f, ContentVariant.Forward) != null);
-        return _gCls[g] == (byte)AlloyClass.Cutout;
+        return _batch[g].Cls == (byte)AlloyClass.Cutout;
     }
 
     /// <summary>Does the feature sweep lay batch <paramref name="g"/>'s solid interior (<see cref="BodyPrepasses"/>), cut at
     /// <see cref="AlloyClasses.SolidCut"/>, for its G-buffer draw to match?</summary>
     private static bool SolidPrepassable(int g)
     {
-        int f = _gFeat[g];
-        if (!_gLit[g] || ShaderFeatures.OutOfPrepass(f)) return false;
+        int f = _batch[g].Feat;
+        if (!_batch[g].Lit || ShaderFeatures.OutOfPrepass(f)) return false;
         bool altersAlpha = ContentPrograms.MayAlterAlpha(f);
-        bool twin = _gWash[g] == 0 && !_gDecal[g] && _vkc.GbufWritten && !_capturing
+        bool twin = _batch[g].Wash == 0 && !_batch[g].Decal && _vkc.GbufWritten && !_capturing
                     && !altersAlpha && Issue.HostedBody(true, f)
                     && VkContent(f, ContentVariant.Deferred) != null;
-        return BodyPrepasses(_gCls[g], _gWash[g], altersAlpha, _gSrc[g], _gDst[g], twin);
+        return BodyPrepasses(_batch[g].Cls, _batch[g].Wash, altersAlpha, _batch[g].Src, _batch[g].Dst, twin);
     }
 
     /// <summary>The viewport-space rectangle the coverage tail's bounding spheres project into, padded a pixel.
@@ -427,7 +427,7 @@ public sealed unsafe partial class AlloyRenderer
         bool full = false;
         {
             for (int g = _gA2cStart; g < _gOpaqueEnd && !full; g++)
-                for (int k = _gStart[g], e = k + _gLen[g]; k < e && !full; k++)
+                for (int k = _batch[g].Start, e = k + _batch[g].Len; k < e && !full; k++)
                 {
                     int slot = _dSlot[k];
                     Sphere sp = _dSph[slot];

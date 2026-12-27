@@ -120,13 +120,13 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkColourState s = _vkc;
         VkWorldState w = _vkWorld;
-        int fmt = _gVao[g] & ~DbArenaVaoBit;
-        if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) { s.Skipped += _gLen[g]; return false; }
+        int fmt = _batch[g].Vao & ~DbArenaVaoBit;
+        if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) { s.Skipped += _batch[g].Len; return false; }
         ulong prog = VkRustProg(s.Dev!, p);
-        if (prog == 0) { s.Skipped += _gLen[g]; return false; }
+        if (prog == 0) { s.Skipped += _batch[g].Len; return false; }
         if (b.Prog != p || b.Tex != tex)
         {
-            if (!VkWorldBind(w, s, p, prog, tex, in vp, viewport, near, far)) { s.Skipped += _gLen[g]; return false; }
+            if (!VkWorldBind(w, s, p, prog, tex, in vp, viewport, near, far)) { s.Skipped += _batch[g].Len; return false; }
             b.Prog = p; b.Tex = tex;
         }
         w.Slots = slots;
@@ -135,14 +135,14 @@ public sealed unsafe partial class AlloyRenderer
         o = default;
         o.Push = new RustAlloyWorldPush
         {
-            DrawBase = _gStart[g], AlphaCut = push.AlphaCut, SsaoOn = push.SsaoOn, AoDirect = push.AoDirect,
+            DrawBase = _batch[g].Start, AlphaCut = push.AlphaCut, SsaoOn = push.SsaoOn, AoDirect = push.AoDirect,
             Decal = push.Decal, Solid = push.Solid, OitGob = push.OitGob, Pull = push.Pull,
         };
         o.Bind = w.NBinds - 1;
         o.Layout = s.Layouts[fmt];
         o.Vertices = MeshArena.VkVbo((MeshArena.Fmt)fmt);
-        o.Start = _gStart[g];
-        o.Len = _gLen[g];
+        o.Start = _batch[g].Start;
+        o.Len = _batch[g].Len;
         o.Group = g;
         o.Depth = depth;
         o.Raster = raster;
@@ -509,7 +509,7 @@ public sealed unsafe partial class AlloyRenderer
             if ((x.Tag & WorldTagCounted) == 0) continue;
             Counters._batches--;
             Counters._draws -= len;
-            if ((x.Tag & WorldTagUntallied) == 0) Counters._drawsByClass[_gCls[x.Group]] -= len;
+            if ((x.Tag & WorldTagUntallied) == 0) Counters._drawsByClass[_batch[x.Group].Cls] -= len;
         }
     }
 }

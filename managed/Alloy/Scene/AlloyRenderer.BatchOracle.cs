@@ -52,9 +52,9 @@ public sealed unsafe partial class AlloyRenderer
             for (int g = 0; g < groups; g++)
             {
                 var s = new StringBuilder();
-                s.Append(CultureInfo.InvariantCulture, $"{Letter(_gCls[g])} {_gStart[g]}+{_gLen[g]}{(_gLit[g] ? "" : " unlit")} v{_gVao[g] & ~DbArenaVaoBit}{((_gVao[g] & DbArenaVaoBit) != 0 ? "" : "!")} f{_gFeat[g]} mode {_gMode[g]} {Name(_gTex[g])}");
-                if (!MergesTextures(_gLit[g], _gCls[g], UnlitSamplesByHandle)) s.Append(" [").AppendJoin(' ', Enumerable.Range(g * MapSlots, MapSlots).Select(m => Name(_gTexN[m]))).Append(']');
-                s.Append(CultureInfo.InvariantCulture, $" {_gSrc[g]}/{_gDst[g]} wash {_gWash[g]}{(_gDis[g] ? " dis" : "")}{(_gNoCull[g] ? " two" : "")}{(_gA2c[g] ? " a2c" : "")}{(_gDecal[g] ? " decal" : "")}{(_gGob[g] == IntPtr.Zero ? "" : $" gob {_gGob[g]}")}");
+                s.Append(CultureInfo.InvariantCulture, $"{Letter(_batch[g].Cls)} {_batch[g].Start}+{_batch[g].Len}{(_batch[g].Lit ? "" : " unlit")} v{_batch[g].Vao & ~DbArenaVaoBit}{((_batch[g].Vao & DbArenaVaoBit) != 0 ? "" : "!")} f{_batch[g].Feat} mode {_batch[g].Mode} {Name(_batch[g].Tex)}");
+                if (!MergesTextures(_batch[g].Lit, _batch[g].Cls, UnlitSamplesByHandle)) s.Append(" [").AppendJoin(' ', Maps(g).Select(Name)).Append(']');
+                s.Append(CultureInfo.InvariantCulture, $" {_batch[g].Src}/{_batch[g].Dst} wash {_batch[g].Wash}{(_batch[g].Dis ? " dis" : "")}{(_batch[g].NoCull ? " two" : "")}{(_batch[g].A2c ? " a2c" : "")}{(_batch[g].Decal ? " decal" : "")}");
                 all.Add(s.ToString());
             }
             return List(all, " | ");

@@ -105,10 +105,10 @@ public sealed unsafe partial class AlloyRenderer
         for (int k = 0; k < n; k++)
         {
             (int j, int g, Vector3 rgb, bool equal) = occluder != null ? Highlight.VkGlowOcclDraw(k) : Highlight.VkDraw(k);
-            var colour = new Vector4(rgb, occluder != null && _gCls[g] == (byte)AlloyClass.Blended ? 1f : 0f);
-            int f = _gVao[g] & ~DbArenaVaoBit;
+            var colour = new Vector4(rgb, occluder != null && _batch[g].Cls == (byte)AlloyClass.Blended ? 1f : 0f);
+            int f = _batch[g].Vao & ~DbArenaVaoBit;
             if ((uint)f >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)f).IsNull) continue;
-            VkProg? p = ShaderFeatures.OutOfPrepass(_gFeat[g]) ? VkContent(_gFeat[g], ContentVariant.Depth) : plain;
+            VkProg? p = ShaderFeatures.OutOfPrepass(_batch[g].Feat) ? VkContent(_batch[g].Feat, ContentVariant.Depth) : plain;
             if (p == null) continue;
             if (p.Feat != 0 && !c.Dev!.UnderHold && !VkTryPipeline(p, f, VkTargets.Mask, blend, out _, asyncOnly: true)) continue;
             ulong rust = VkRustProg(c.Dev!, p);
@@ -132,7 +132,7 @@ public sealed unsafe partial class AlloyRenderer
                 CullPassVk.ResolveDrawLod(in _dSrc[j], in _dSph[_dSlot[j]], in _dBox[_dSlot[j]], out count, out first, out baseVtx);
             s.Counts[j] = count; s.Offsets[j] = (nint)first * sizeof(ushort); s.Bases[j] = baseVtx;
             VkWorldIndexed(f, j, new DepthState(true, false, equal ? CompareOp.Equal : WorldDepth.NearerOrEqual), VkTargets.Mask, blend,
-                           cut: p == s.Mask ? -1f : AlloyClasses.Discard(_gCls[g]), pull: WashPulls(_gWash[g]) ? pull : 0f, bias: !equal,
+                           cut: p == s.Mask ? -1f : AlloyClasses.Discard(_batch[g].Cls), pull: WashPulls(_batch[g].Wash) ? pull : 0f, bias: !equal,
                            // a blended back face the colour pass culls would hide the glow a second time
                            cull: occluder != null ? VkRaster(g).Cull : CullMode.None);
         }

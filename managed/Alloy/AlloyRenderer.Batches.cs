@@ -180,7 +180,7 @@ public sealed unsafe partial class AlloyRenderer
         => float.IsFinite(a) && float.IsFinite(layers) ? 1f - MathF.Pow(Math.Clamp(1f - a, 0f, 1f), MathF.Max(layers, 0f)) : a;
 
     private static readonly ulong[] _sortComp = new ulong[MaxOwned];
-    private static readonly byte[] _gSitsOitScratch = new byte[MaxOwned];
+    private static readonly byte[] _gSitsOitScratch = new byte[MaxOwned], _gClsScratch = new byte[MaxOwned], _gA2cScratch = new byte[MaxOwned], _gDecalScratch = new byte[MaxOwned];
 
     /// <summary>The scene this pass is drawing. Set by the world pass before the route walk; a slot of any
     /// other scene is skipped, which is what keeps one view from drawing another's objects.</summary>
@@ -278,8 +278,8 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Off-device: which classes drop the diffuse tid from the batch key, and opening batch 0 on an
     /// unmerged row (<c>cur.Groups == 0</c>). Oracle: the four merge answers written out by hand plus exact batch
-    /// counts and <see cref="_gTexN"/> slot tids across first-row, matching-row, differing-map-row and water-first
-    /// emissions (scratch slots 0..1, restored).</summary>
+    /// counts across first-row, matching-row, differing-map-row and water-first emissions (scratch slots 0..1,
+    /// restored).</summary>
     private static bool BatchMergeSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "AlloyRenderer.BatchMergeSelfCheck");
@@ -294,9 +294,7 @@ public sealed unsafe partial class AlloyRenderer
 
         // the first batch may be of a draw with its own textures: a cold frame before Fullbright is built, or water first
         int[] wasRecTid = new int[2 * MapSlots];
-        int[] wasGTexN = new int[2 * MapSlots];
         Array.Copy(_recTidS, 0, wasRecTid, 0, wasRecTid.Length);
-        Array.Copy(_gTexN, 0, wasGTexN, 0, wasGTexN.Length);
         int wasPart0 = _oDbPart[0], wasPart1 = _oDbPart[1];
         int wasRec0 = _oDbRecipe[0], wasRec1 = _oDbRecipe[1];
         int wasLod0 = _oLodBit[0], wasLod1 = _oLodBit[1];
@@ -323,20 +321,19 @@ public sealed unsafe partial class AlloyRenderer
             }
             var row = new BatchRow { Slot = 0, Cls = (byte)AlloyClass.Opaque, Lit = false, Tid = 10, Vao = 1, Mode = 4, IdxCount = 3 };
             BatchRow other = row with { Slot = 1 }, water = row with { Cls = (byte)AlloyClass.Water, Lit = true };
-            check.Expect(Drawn(false, row).Groups == 1 && _gLen[0] == 1 && _gTexN[0] == 10 && _gTexN[1] == 11,
-                         "first unlit draw with unlitByHandle=false opens batch 0 and records its slot tids");
-            check.Expect(Drawn(false, row, row).Groups == 1 && _gLen[0] == 2,
+            check.Expect(Drawn(false, row).Groups == 1 && _batch[0].Len == 1,
+                         "first unlit draw with unlitByHandle=false opens batch 0");
+            check.Expect(Drawn(false, row, row).Groups == 1 && _batch[0].Len == 2,
                          "second unmerged draw with matching slot tids merges into batch 0");
-            check.Expect(Drawn(false, row, row, other).Groups == 2 && _gLen[1] == 1 && _gTexN[MapSlots + 1] == 99,
-                         "unmerged draw with differing map slot tid cuts batch 1 and records its slot tids");
-            check.Expect(Drawn(true, water).Groups == 1 && _gLen[0] == 1 && _gTexN[0] == 10 && _gTexN[1] == 11,
-                         "first draw being water opens batch 0 and records its slot tids");
+            check.Expect(Drawn(false, row, row, other).Groups == 2 && _batch[1].Len == 1,
+                         "unmerged draw with differing map slot tid cuts batch 1");
+            check.Expect(Drawn(true, water).Groups == 1 && _batch[0].Len == 1,
+                         "first draw being water opens batch 0");
         }
         finally
         {
             _stageDispatch.LastSrcSlot = null;
             Array.Copy(wasRecTid, 0, _recTidS, 0, wasRecTid.Length);
-            Array.Copy(wasGTexN, 0, _gTexN, 0, wasGTexN.Length);
             SeatTable.NameForCheck(0, wasPart0, wasRec0); SeatTable.NameForCheck(1, wasPart1, wasRec1);
             _oLodBit[0] = wasLod0; _oLodBit[1] = wasLod1;
             Counters._cutBy[7] = wasCutTex;
@@ -389,15 +386,7 @@ public sealed unsafe partial class AlloyRenderer
         public float Lox, Hix, Loy, Hiy, Loz, Hiz, MaxR;
         public long CullCuts, TwoSidedDraws, DrawsGob, OwnFade;
         public readonly long[] CutBy = new long[Counters.CutTermCount];
-        public int[] GStart = Array.Empty<int>(), GLen = Array.Empty<int>(),
-                     GVao = Array.Empty<int>(), GTex = Array.Empty<int>(), GFeat = Array.Empty<int>(),
-                     GTexN = Array.Empty<int>();
-        public bool[] GLit = Array.Empty<bool>(), GDis = Array.Empty<bool>(),
-                      GNoCull = Array.Empty<bool>(), GA2c = Array.Empty<bool>(), GDecal = Array.Empty<bool>();
-        public uint[] GMode = Array.Empty<uint>();
-        public byte[] GCls = Array.Empty<byte>(), GSrc = Array.Empty<byte>(),
-                      GDst = Array.Empty<byte>(), GWash = Array.Empty<byte>();
-        public IntPtr[] GGob = Array.Empty<IntPtr>();
+        public Batch[] Batches = Array.Empty<Batch>();
         public int[] DCount = Array.Empty<int>(), DBase = Array.Empty<int>(), DSlot = Array.Empty<int>();
         public nint[] DOff = Array.Empty<nint>();
         public CullSrcRec[] DSrc = Array.Empty<CullSrcRec>();
@@ -406,15 +395,7 @@ public sealed unsafe partial class AlloyRenderer
 
         public void EnsureBatchCap(int bc)
         {
-            if (bc <= GStart.Length) return;
-            int cap = Math.Max(64, Math.Max(bc, GStart.Length * 2));
-            GStart = new int[cap]; GLen = new int[cap]; GVao = new int[cap];
-            GTex = new int[cap]; GFeat = new int[cap]; GTexN = new int[cap * MapSlots];
-            GLit = new bool[cap]; GDis = new bool[cap]; GNoCull = new bool[cap];
-            GA2c = new bool[cap]; GDecal = new bool[cap];
-            GMode = new uint[cap];
-            GCls = new byte[cap]; GSrc = new byte[cap]; GDst = new byte[cap]; GWash = new byte[cap];
-            GGob = new IntPtr[cap];
+            if (bc > Batches.Length) Batches = new Batch[Math.Max(64, Math.Max(bc, Batches.Length * 2))];
         }
 
         public void EnsureDrawCap(int sd)
@@ -945,13 +926,11 @@ public sealed unsafe partial class AlloyRenderer
         if (opens != CutTable.Opens.None)
         {
             int g = cur.Groups;
-            _gStart[g] = cur.N; _gLen[g] = 0;
-            _gLit[g] = lit; _gVao[g] = v | DbArenaVaoBit; _gTex[g] = row.Tid; _gMode[g] = row.Mode;
-            _gFeat[g] = feat; _gDis[g] = row.Dis;
-            _gCls[g] = (byte)cls; _gSrc[g] = row.Src; _gDst[g] = row.Dst; _gWash[g] = row.Wash;
-            _gNoCull[g] = noCull; _gGob[g] = row.GobKey; _gA2c[g] = cls == (int)AlloyClass.Cutout && _oA2c[i];
-            _gDecal[g] = row.Decal;
-            if (opens == CutTable.Opens.Bound) Array.Copy(_recTidS, i * MapSlots, _gTexN, g * MapSlots, MapSlots);
+            _batch[g] = new Batch
+            {
+                Start = cur.N, Vao = v | DbArenaVaoBit, Tex = row.Tid, Feat = feat, Mode = row.Mode, Cls = (byte)cls, Src = row.Src, Dst = row.Dst,
+                Wash = row.Wash, Lit = lit, Dis = row.Dis, NoCull = noCull, A2c = cls == (int)AlloyClass.Cutout && _oA2c[i], Decal = row.Decal,
+            };
             cur.Groups = g + 1;
         }
         int n = cur.N;
@@ -979,7 +958,7 @@ public sealed unsafe partial class AlloyRenderer
                     NoteMoverDraw(n, row.Posed, row.Dangly, MoverDepthOf(cls, ContentPrograms.Cuts(feat)));
             }
         }
-        CullPass.Pack(ref _dSrc[n], idxCount, _dOff[n], _dBase[n], i, cur.Groups - 1, _gStart[cur.Groups - 1],
+        CullPass.Pack(ref _dSrc[n], idxCount, _dOff[n], _dBase[n], i, cur.Groups - 1, _batch[cur.Groups - 1].Start,
                       idxCount1, idxOff1, idxCount2, idxOff2, gain1, gain2);
         if (cls <= (int)AlloyClass.Cutout)
         {
@@ -995,7 +974,7 @@ public sealed unsafe partial class AlloyRenderer
         if (FrameDump.Capturing)
             FrameDump.Row_(cls, lit, v, _oDbRecipe[i], row.Mode, feat, row.Dis, row.Blend, noCull, row.Slots, MergesTextures(lit, cls, UnlitSamplesByHandle),
                            idxCount, _dOff[n], _dBase[n], in _dData[i]);
-        _gLen[cur.Groups - 1]++;
+        _batch[cur.Groups - 1].Len++;
         cur.N = n + 1;
         if (noCull) Counters._twoSidedDraws++;
         if (row.HasGob) Counters._drawsGob++;
@@ -1027,26 +1006,8 @@ public sealed unsafe partial class AlloyRenderer
         sb.EnsureDrawCap(sd);
         sb.EnsureEnrolCap(enrolCount);
 
-        if (d0 != 0)
-            RustHost.P19BatchesOffsetI32Slice(_gStart.AsSpan(g0, bc), sb.GStart.AsSpan(0, bc), -d0);
-        else
-            Array.Copy(_gStart, g0, sb.GStart, 0, bc);
-        Array.Copy(_gLen, g0, sb.GLen, 0, bc);
-        Array.Copy(_gLit, g0, sb.GLit, 0, bc);
-        Array.Copy(_gVao, g0, sb.GVao, 0, bc);
-        Array.Copy(_gTex, g0, sb.GTex, 0, bc);
-        Array.Copy(_gMode, g0, sb.GMode, 0, bc);
-        Array.Copy(_gFeat, g0, sb.GFeat, 0, bc);
-        Array.Copy(_gDis, g0, sb.GDis, 0, bc);
-        Array.Copy(_gCls, g0, sb.GCls, 0, bc);
-        Array.Copy(_gSrc, g0, sb.GSrc, 0, bc);
-        Array.Copy(_gDst, g0, sb.GDst, 0, bc);
-        Array.Copy(_gWash, g0, sb.GWash, 0, bc);
-        Array.Copy(_gNoCull, g0, sb.GNoCull, 0, bc);
-        Array.Copy(_gGob, g0, sb.GGob, 0, bc);
-        Array.Copy(_gA2c, g0, sb.GA2c, 0, bc);
-        Array.Copy(_gDecal, g0, sb.GDecal, 0, bc);
-        Array.Copy(_gTexN, g0 * MapSlots, sb.GTexN, 0, bc * MapSlots);
+        Array.Copy(_batch, g0, sb.Batches, 0, bc);
+        foreach (ref Batch t in sb.Batches.AsSpan(0, bc)) t.Start -= d0;
 
         Array.Copy(_dCount, d0, sb.DCount, 0, sd);
         Array.Copy(_dOff, d0, sb.DOff, 0, sd);
@@ -1083,26 +1044,8 @@ public sealed unsafe partial class AlloyRenderer
         int g0 = cur.Groups, d0 = cur.N;
         if (!fullUnchanged)
         {
-            if (d0 != 0)
-                RustHost.P19BatchesOffsetI32Slice(sb.GStart.AsSpan(0, bc), _gStart.AsSpan(g0, bc), d0);
-            else
-                Array.Copy(sb.GStart, 0, _gStart, g0, bc);
-            Array.Copy(sb.GLen, 0, _gLen, g0, bc);
-            Array.Copy(sb.GLit, 0, _gLit, g0, bc);
-            Array.Copy(sb.GVao, 0, _gVao, g0, bc);
-            Array.Copy(sb.GTex, 0, _gTex, g0, bc);
-            Array.Copy(sb.GMode, 0, _gMode, g0, bc);
-            Array.Copy(sb.GFeat, 0, _gFeat, g0, bc);
-            Array.Copy(sb.GDis, 0, _gDis, g0, bc);
-            Array.Copy(sb.GCls, 0, _gCls, g0, bc);
-            Array.Copy(sb.GSrc, 0, _gSrc, g0, bc);
-            Array.Copy(sb.GDst, 0, _gDst, g0, bc);
-            Array.Copy(sb.GWash, 0, _gWash, g0, bc);
-            Array.Copy(sb.GNoCull, 0, _gNoCull, g0, bc);
-            Array.Copy(sb.GGob, 0, _gGob, g0, bc);
-            Array.Copy(sb.GA2c, 0, _gA2c, g0, bc);
-            Array.Copy(sb.GDecal, 0, _gDecal, g0, bc);
-            Array.Copy(sb.GTexN, 0, _gTexN, g0 * MapSlots, bc * MapSlots);
+            Array.Copy(sb.Batches, 0, _batch, g0, bc);
+            foreach (ref Batch t in _batch.AsSpan(g0, bc)) t.Start += d0;
 
             if (drawsInPlace)
             {
@@ -1201,16 +1144,17 @@ public sealed unsafe partial class AlloyRenderer
         {
             for (int g = 0; g < groups; g++)
             {
-                if (_gCls[g] == (byte)AlloyClass.Blended)
-                    _gSitsOitScratch[g] = Issue.SitsOitOut(Issue.BlendedAlphaHost(_gLit[g], _gFeat[g]), _gSrc[g], _gDst[g]) ? (byte)1 : (byte)0;
+                if (_batch[g].Cls == (byte)AlloyClass.Blended)
+                    _gSitsOitScratch[g] = Issue.SitsOitOut(Issue.BlendedAlphaHost(_batch[g].Lit, _batch[g].Feat), _batch[g].Src, _batch[g].Dst) ? (byte)1 : (byte)0;
             }
         }
-        RustBatchBoundariesOut b = RustHost.P19BatchesComputeBoundaries(
-            _gCls.AsSpan(0, groups),
-            MemoryMarshal.Cast<bool, byte>(_gA2c.AsSpan(0, groups)),
-            MemoryMarshal.Cast<bool, byte>(_gDecal.AsSpan(0, groups)),
-            _gSitsOitScratch.AsSpan(0, groups),
-            orderFree);
+        Span<byte> cls = _gClsScratch.AsSpan(0, groups), a2c = _gA2cScratch.AsSpan(0, groups), decal = _gDecalScratch.AsSpan(0, groups);
+        for (int g = 0; g < groups; g++)
+        {
+            ref readonly Batch t = ref _batch[g];
+            (cls[g], a2c[g], decal[g]) = (t.Cls, t.A2c ? (byte)1 : (byte)0, t.Decal ? (byte)1 : (byte)0);
+        }
+        RustBatchBoundariesOut b = RustHost.P19BatchesComputeBoundaries(cls, a2c, decal, _gSitsOitScratch.AsSpan(0, groups), orderFree);
         _gCutoutStart = b.CutoutStart;
         _gOpaqueEnd = b.OpaqueEnd;
         _gBlendEnd = b.BlendEnd;
@@ -1308,7 +1252,7 @@ public sealed unsafe partial class AlloyRenderer
 
             // Pack all static bucket draw ranges [0..staticDrawTotal) contiguously before dynamic draws
             // [staticDrawTotal..totalDraws) while preserving group order, whenever the last emitted group
-            // lands at totalDraws (preserving AlloyRenderer.Frame's `_gStart[groups-1] + _gLen[groups-1]` cullDraws).
+            // lands at totalDraws (preserving AlloyRenderer.Frame's `_batch[groups-1].Start + _batch[groups-1].Len` cullDraws).
             int staticDrawTotal = 0;
             int lastStaticOcBucket = -1;
             for (int b = 0; b < StaticOcBuckets; b++)
