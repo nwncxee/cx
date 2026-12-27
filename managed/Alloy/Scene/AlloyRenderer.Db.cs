@@ -222,22 +222,6 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>Which of the seats' clocks the draw order was last built at. They separate static slot-membership/box edges
-    /// (<see cref="SeatTable.Clocks.Still"/>, requiring <see cref="AreaGrid"/> rebuild), mover seat/release edges
-    /// (<see cref="SeatTable.Clocks.Movers"/>, refreshing only <see cref="_dynList"/> and order ranks), and class-only
-    /// reclassifications (refreshing only radix order and visible-set class ranges).</summary>
-    private sealed class GridOrderState
-    {
-        public long Enclosed;
-        public int OrderGridGen;
-        public int OrderDynGen;
-        public int VisOrderGen;
-        public int VisOrderSeen;
-        public int VisDynGen;
-        public int VisDynSeen;
-    }
-    private static readonly GridOrderState _gridOrder = new();
-
     private static int[] Minus1(int[] a) { Array.Fill(a, -1); return a; }
 
     /// <summary>Is slot <paramref name="i"/> the database's?</summary>
@@ -549,7 +533,6 @@ public sealed unsafe partial class AlloyRenderer
         _contentSpill.Set(i, false);
         TileHlod.OnSlotReleased(i);
         InvalidateStaticOrder();
-        _moverSlots.Set(i, false);
         _pltSlots.Set(i, false);
         _footprintSlots.Set(i, false);
         _oTri[i] = IntPtr.Zero;
@@ -570,7 +553,6 @@ public sealed unsafe partial class AlloyRenderer
         int o = obj.Index;
         RecipeFlag rf = DrawRecipe.Flags(recipe);
         ObjFlag of = (uint)o < SceneDb.MaxObjects ? SceneDb.ObjFlags[o] : ObjFlag.None;
-        _moverSlots.Set(i, (of & ObjFlag.Static) == 0);
         SyncPltSlotTrack(i, part, recipe);
         _oEntry[i] = -1;
         _oTri[i] = DbTri(part);
@@ -1129,121 +1111,6 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>Write slot <paramref name="i"/>'s per-draw record from the database columns -- the DB-mode
-    /// counterpart of <see cref="StageDbPart"/>'s record half, with every term a column read instead of a pointer
-    /// chase. Returns false when the part has no resident geometry yet (counted, re-asked next frame).</summary>
-    internal static bool DbStage(int i)
-    {
-        int part = _oDbPart[i];
-        if (part < 0) return false;
-        int recipe = _oDbRecipe[i];
-        int range = DrawRecipe.Range(recipe);
-        if (range < 0) { _dbNoRange++; return false; }
-        // the BASE run is the residency probe; the drawn level is the batch row's (CX-50)
-        if (!MeshArenaDraw.Draw(range, 0, out _, out _, out _))
-        { _dbNoRange++; return false; }
-
-        DbId obj = SceneDb.PartObj[part];
-        if (!SceneDb.Objects.Valid(obj)) { DbSyncCastOk(i); return false; }
-        int o = obj.Index;
-        ref DrawRecordBlock r = ref _dData[i];
-        bool enrolledNew = _gate[i].RecEnroll != _gate[i].EnrollGen;
-        bool fresh = _gate[i].RecGen != _recEpoch || enrolledNew;
-        var f = default(RecordFrameState);
-        f.HasModel = true;
-        f.Model = SceneDb.PartWorld[part];
-        if (FluidWater.HasAnyBob) FluidWater.ApplyBuoyancyModel(WetRootObj(o), ref f.Model);
-        // The keyhole lane is the stage's (1 = dissolving, gated on lit and feature); PartDissolve is the
-        // inverse sense, and writing it here flipped every folded solid part to dissolving until the stage
-        // flipped it back -- two record rewrites a fold, enough to push the frame into a whole-table upload.
-        f.Dissolve = fresh ? 0f : r.Dissolve;
-        Vector4 tint = Highlight.DrawTint(o);
-        f.Lit = _oLit[i];
-        float partAlpha = SceneDb.PartAlpha[part], partFade = SceneDb.PartFade[part];
-        float unseenAlpha = Unseen.Alpha(o, tint.W, f.Lit);
-        int cls = _oCls[i] <= (byte)AlloyClass.Cutout && partAlpha * partFade * unseenAlpha < 1f
-                ? (int)AlloyClass.Blended : _oCls[i];
-        f.Alpha = partAlpha * partFade * GhostAlpha(i, cls, unseenAlpha);
-        int feat = (int)_oFeat[i * 4];
-        if (f.Lit)
-        {
-            Vector4 amb = DrawRecipe.Ambient(recipe), dif = DrawRecipe.Diffuse(recipe);
-            f.AmbR = amb.X * tint.X; f.AmbG = amb.Y * tint.Y; f.AmbB = amb.Z * tint.Z;
-            f.DifR = dif.X * tint.X; f.DifG = dif.Y * tint.Y; f.DifB = dif.Z * tint.Z;
-            Vector3 emi = SceneDb.PartSelfIllum[part] + Highlight.DrawEmissive(o);
-            f.EmiR = emi.X; f.EmiG = emi.Y; f.EmiB = emi.Z;
-            int baseSlots;
-            if (!fresh && _recTexStamp[i] != 0)
-                baseSlots = _recSlotMask[i];
-            else
-            {
-                baseSlots = _oSlots[i];
-                for (int s = 1; s < TexHandles.MaterialSlots; s++)
-                    if (TexRegistry.Handle(DbTexOf(part, recipe, s)) == 0)
-                        baseSlots &= ~DrawRecipe.MaskBitOf(s, feat);
-            }
-            if (cls == (int)AlloyClass.Blended && DbUntextured(i)) baseSlots |= NoShadowBit;
-            f.Slots = Unseen.Slots(o, baseSlots | _oParam[i].SlotFlags);
-        }
-        f.FeatX = ShaderFeatures.WithPose(feat, _oBone[i] >= 0);
-        f.FeatY = _oBone[i] >= 0 ? _oBone[i] : _oFeat[i * 4 + 1];
-
-        DbId sc = SceneDb.ObjScene[o];
-        bool world = SceneDb.Scenes.Valid(sc) && SceneDb.SceneIsWorld[sc.Index];
-        float castAlpha = partAlpha * unseenAlpha;
-        uint castKey = (1u << 14)
-            | (world ? (1u << 0) : 0u)
-            | ((SceneDb.ObjFlags[o] & (ObjFlag.NoShadow | ObjFlag.Sky)) == 0 ? (1u << 1) : 0u)
-            | (SceneDb.ObjVisible[o] ? (1u << 2) : 0u)
-            | (SceneDb.PartEnabled[part] ? (1u << 3) : 0u)
-            | (!SceneDb.PartMerged[part] ? (1u << 4) : 0u)
-            | (partFade < 1f ? (1u << 5) : 0u)
-            | (tint.W <= 0f ? (1u << 6) : 0u)
-            | ((uint)(castAlpha <= 0f ? 0 : castAlpha < 1f ? 1 : 2) << 7)
-            | (!SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o]) ? (1u << 9) : 0u)
-            | ((uint)(_oCls[i] & 7) << 10)
-            | (_oBone[i] >= 0 ? (1u << 13) : 0u)
-            | (_oCls[i] == (byte)AlloyClass.Blended && _oBone[i] >= 0 && CasterContentFeature(i, blended: true) != 0 ? (1u << 15) : 0u)
-            | (_oDecal[i] != 0 ? (1u << 16) : 0u);
-        bool castChanged = fresh || _sphDirty.CastKey[i] != castKey;
-
-        float prevExt2Y = r.Ext.Ext2.Y;
-        float prevExt2W = r.Ext.Ext2.W;
-        if (fresh) DbWriteStable(ref r, i);
-        float hidden = 1f - SceneDb.PartReveal[part];
-        bool revealMoved = prevExt2W != hidden;
-        r.Ext.Ext2.W = hidden;
-        bool wetMoved = false;
-        if (f.Lit)
-        {
-            float wantExt2Y = FluidWater.PackExt2Y(_oParam[i].Ext.Ext2.Y, WetRootObj(o));
-            wetMoved = prevExt2Y != wantExt2Y;
-            r.Ext.Ext2.Y = wantExt2Y;
-        }
-        // #302's mover level, stamped HERE as well as in StageDbPart: this fold write consumes the move, so the
-        // stage that runs after it in the same frame sees the model already in place and would never stamp it.
-        var (casterMoved, moverMoved) = MoveLevels(in r.Model, in f.Model);
-        // A second fold in one frame must keep the same previous model as the previous skin palette.
-        bool roll = _gate[i].RecFrame != _frameSeq;
-        bool moved = WritePerFrame(ref r, in f, roll: roll, fresh: fresh);
-        if (fresh || moved || revealMoved || wetMoved) MarkRecordDirty(i);
-        StampCasterMove(i, in f.Model, casterMoved, moverMoved, enrolledNew);
-        if (moverMoved) _mvMovedAt[i] = _frameSeq;
-        _gate[i].RecGen = _recEpoch; _gate[i].RecEnroll = _gate[i].EnrollGen; _gate[i].RecFrame = _frameSeq;
-        if (fresh || casterMoved || moverMoved) DbWriteSphere(i, in f);
-        if (fresh || moved)
-        {
-            DbWriteWorldBox(i, recipe, in f.Model);
-            AppendCasterTouched(i);
-        }
-        if (castChanged)
-        {
-            DbSyncCastOk(i);
-            _sphDirty.CastKey[i] = castKey;
-        }
-        return true;
-    }
-
     /// <summary>Cast admission and fade state for DB slot <paramref name="i"/>, shared by the fold
     /// (<see cref="DbStage"/>, <see cref="DbReclassified"/>, <see cref="DbRefreshObjectCast"/>) and the colour
     /// walk (<see cref="StageDbPart"/>) so off-frustum static casters match visible ones.</summary>
@@ -1302,90 +1169,6 @@ public sealed unsafe partial class AlloyRenderer
             int slot = SceneDb.PartSlot[p];
             if (slot >= 0 && _oDbPart[slot] == p) DbSyncCastOk(slot);
         }
-    }
-
-    /// <summary>The DB-mode stable half: the same record fields <c>WriteStable</c> writes, sourced from the
-    /// recipe and the object's flags instead of <c>_oTri</c>'s vtable and <c>_oGob</c>'s attachment chain.</summary>
-    private static void DbWriteStable(ref DrawRecordBlock r, int i)
-    {
-        int recipe = _oDbRecipe[i], part = _oDbPart[i];
-        int o = SceneDb.PartObj[part].Index;
-        ObjFlag of = (uint)o < SceneDb.MaxObjects ? SceneDb.ObjFlags[o] : ObjFlag.None;
-        r.Cos = _oCos[i]; r.Sin = _oSin[i];
-        int fo = i * 4;
-        r.FeatZ = _oFeat[fo + 2];
-        // feat.w carries dangly in its sign (< 0) and CarriesUvSets in bit 1 of abs(feat.w).
-        bool dangly = (DrawRecipe.Flags(recipe) & RecipeFlag.Dangly) != 0;
-        bool uvSets = MeshArena.CarriesUvSets(MeshArena.PubFormat(DrawRecipe.Range(recipe)));
-        r.FeatW = DrawRecordBlock.EncodeFeatW(dangly, uvSets);
-        if (!_oLit[i]) return;
-        // emi.w, the contact-shadow receiver class and the snow gate: 1 tileset, 0 object, -1 creature. Up the
-        // ATTACHMENT chain (CreaturePart), because a body piece, a held weapon or a creature's VFX is its own
-        // object and only the body carries the flag -- the object's own flags snowed on every PC's limbs. An
-        // EFFECT-class model (a VFX) is no surface for snow either.
-        bool fx = ((SceneDb.PartModel[part]?.Classification ?? 0) & HitTest.ClassEffect) != 0;
-        r.EmiW = (of & ObjFlag.Tile) != 0 ? 1f : fx || CreaturePart(i) ? -1f : 0f;
-        if (r.EmiW < 0f) RecCreature++; else if (r.EmiW > 0f) RecTile++; else RecObject++;
-        ref ParamRow p = ref _oParam[i];
-        r.PbrR = p.Specularity; r.PbrG = p.Roughness; r.PbrB = p.Metallicness;
-        r.PbrX = p.CustomR; r.PbrY = p.CustomG; r.PbrZ = p.CustomB; r.PbrW = p.CustomDeclared;
-        r.Ext = p.Ext;
-        r.AmbW = p.DisplacementOffset; r.DifW = p.DisplacementMultiplier;
-    }
-
-    /// <summary>The DB-mode cull sphere: the recipe's model-space centre and radius through the part's world
-    /// matrix. The three exemptions are the engine path's own and for the same reason -- a posed skin, a
-    /// dangly and a displacing feature all move their vertices under a matrix that does not.</summary>
-    private static void DbWriteSphere(int i, in RecordFrameState f)
-    {
-        RecipeFlag rf = DrawRecipe.Flags(_oDbRecipe[i]);
-        bool exempt = _oBone[i] >= 0 || (rf & RecipeFlag.Dangly) != 0
-                      || ContentPrograms.MayMove((int)_oFeat[i * 4]) || !(_oR[i] > 0f);
-        float cx, cy, cz, rad;
-        float scale = DbScaleOf(in f.Model);
-        if (exempt) { cx = 0f; cy = 0f; cz = 0f; rad = NeverCull; }
-        else
-        {
-            Vector3 c = Vector3.Transform(new Vector3(_oCx[i], _oCy[i], _oCz[i]), f.Model);
-            cx = c.X; cy = c.Y; cz = c.Z;
-            rad = _oR[i] * scale;
-        }
-        _dSph[i] = new Sphere { Center = new Vector3(cx, cy, cz), Radius = rad };
-        ref CullBox cb = ref _dBox[i];
-        float hlodW = cb.Min.W;
-        if (exempt)
-        {
-            cb.Min = new Vector4(1f, 0f, 0f, hlodW);
-            cb.Max = new Vector4(-1f, 0f, 0f, 0f);
-        }
-        else
-        {
-            float boxFlags = CullBoxFlags(i, rad);
-            if (cb.Min.X > cb.Max.X && HasBox(in _oBox[i]))
-            {
-                ref Box ob = ref _oBox[i];
-                cb.Min = new Vector4(ob.Min, hlodW);
-                cb.Max = new Vector4(ob.Max, boxFlags);
-            }
-            else
-            {
-                cb.Max.W = boxFlags;
-            }
-        }
-        // The caster sphere is the same bound, GEOMETRIC even for the exempted kinds, with a skinned part's
-        // pose slack: a bind-pose box does not reach where an extended arm or a swinging cloak does.
-        Vector3 gc = Vector3.Transform(new Vector3(_oBx[i], _oBy[i], _oBz[i]), f.Model);
-        float gr = _oBr[i] * scale;
-        float bare = gr;
-        // A rigged dangly part leaves its rest pose by its own authored cage, not by a creature's reach, and
-        // its recipe carries BOTH flags -- so this branch has to come first.
-        if ((rf & RecipeFlag.Dangly) != 0 && _oBone[i] >= 0)
-            gr += DbAnim.DanglyCasterSlack(_oDbPart[i]) * scale;
-        else if ((rf & RecipeFlag.Skinned) != 0) gr = MathF.Max(gr + 2f, 3f);
-        if (!(gr > 0f)) gr = DegenerateCasterRadius;
-        _dCastSlack[i] = bare > 0f ? gr - bare : 0f;
-        _dCastSph[i] = new Sphere { Center = gc, Radius = gr };
-        MarkSphereDirty(i);
     }
 
     /// <summary>1f for small non-tile, non-creature, non-sky clutter props (<c>0 &lt; rad &lt;= 2.5m</c>,
@@ -1479,93 +1262,6 @@ public sealed unsafe partial class AlloyRenderer
         d.CastFull = false;
     }
 
-    /// <summary>The largest axis scale a composed matrix applies -- the factor a radius has to carry so a
-    /// scaled object culls about its own silhouette rather than its pivot (the scaled-gob-cull lesson).</summary>
-    private static float DbScaleOf(in Matrix4x4 m)
-    {
-        float a = new Vector3(m.M11, m.M12, m.M13).Length();
-        float b = new Vector3(m.M21, m.M22, m.M23).Length();
-        float c = new Vector3(m.M31, m.M32, m.M33).Length();
-        return MathF.Max(a, MathF.Max(b, c));
-    }
-
-    /// <summary>Off-device: <see cref="DbWriteSphere"/>'s caster bound over the harbour ship's mast, whose box
-    /// and placement are hand-written here and whose three expected radii were worked out by hand from them --
-    /// the box bound through the model, the skinned part's pose slack, and the stand-in a degenerate box takes.
-    /// Scratch slot 0, restored.</summary>
-    private static bool CasterBoundSelfCheck(ExtenderLog log)
-    {
-        const int i = 0;
-        int plain = DrawRecipe.FlagsForCheck(0);
-        int skinned = DrawRecipe.FlagsForCheck(RecipeFlag.Skinned);
-        if (plain < 0 || skinned < 0)
-        {
-            DrawRecipe.ReleaseForCheck(plain); DrawRecipe.ReleaseForCheck(skinned);
-            log.Info("AlloyRenderer.CasterBoundSelfCheck: FAILED -- the recipe table had no free slot to drive the bound with");
-            return false;
-        }
-        int wasRecipe = _oDbRecipe[i], wasBone = _oBone[i];
-        float wasFeat = _oFeat[i * 4];
-        float bx = _oBx[i], by = _oBy[i], bz = _oBz[i], br = _oBr[i];
-        float ccx = _oCx[i], ccy = _oCy[i], ccz = _oCz[i], cr = _oR[i];
-        Sphere wasCull = _dSph[i], wasCast = _dCastSph[i];
-        CullBox wasBox = _dBox[i];
-        float wasSlack = _dCastSlack[i];
-
-        var lo = new Vector3(-0.5f, -2.5f, 3.2f); var hi = new Vector3(0.5f, -1.7f, 12.3f);   // the harbour ship's mast
-        Vector3 c = 0.5f * (lo + hi);
-        _oBx[i] = c.X; _oBy[i] = c.Y; _oBz[i] = c.Z; _oBr[i] = 0.5f * Vector3.Distance(lo, hi);
-        _oCx[i] = 0f; _oCy[i] = 0f; _oCz[i] = 0f; _oR[i] = 12.21f;
-        _oBone[i] = -1; _oFeat[i * 4] = 0f;
-        var f = default(RecordFrameState);
-        f.HasModel = true;
-        f.Model = Matrix4x4.CreateScale(1.5f) * Matrix4x4.CreateFromYawPitchRoll(0.7f, 0.2f, 0.4f) * Matrix4x4.CreateTranslation(40f, 7f, -3f);
-
-        SeatTable.NameForCheck(i, _oDbPart[i], plain);
-        DbWriteSphere(i, in f);
-        CasterSphere(i, out float sx, out float sy, out float sz, out float sr);
-        bool inside = true;
-        for (int k = 0; k < 8; k++)
-        {
-            var p = new Vector3((k & 1) != 0 ? hi.X : lo.X, (k & 2) != 0 ? hi.Y : lo.Y, (k & 4) != 0 ? hi.Z : lo.Z);
-            inside &= Vector3.Distance(Vector3.Transform(p, f.Model), new Vector3(sx, sy, sz)) <= sr * 1.0001f;
-        }
-        // hand-worked: the box diagonal is sqrt(1 + 0.64 + 82.81) = 9.1897, so its half-diagonal through a
-        // uniform 1.5 scale is 6.892 -- against 18.315 for the node-origin radius the cull sphere carries.
-        float cullR = _dSph[i].Radius;
-        bool tight = MathF.Abs(sr - 6.892f) < 1e-2f && MathF.Abs(cullR - 18.315f) < 1e-2f;
-
-        SeatTable.NameForCheck(i, _oDbPart[i], skinned);
-        DbWriteSphere(i, in f);
-        CasterSphere(i, out _, out _, out _, out float skinR);
-        // ...and a skinned part culls at that bound plus 2 m of pose slack, while FRAMING on the bare bound
-        float frameR = CasterFrameRadius(i);
-        bool framed = MathF.Abs(skinR - 8.892f) < 1e-2f && MathF.Abs(frameR - 6.892f) < 1e-2f;
-
-        SeatTable.NameForCheck(i, _oDbPart[i], plain); _oBr[i] = 0f;
-        DbWriteSphere(i, in f);
-        CasterSphere(i, out _, out _, out _, out float degenR);
-        bool degen = MathF.Abs(degenR - DegenerateCasterRadius) < 1e-4f;
-
-        SeatTable.NameForCheck(i, _oDbPart[i], wasRecipe); _oBone[i] = wasBone; _oFeat[i * 4] = wasFeat;
-        _oBx[i] = bx; _oBy[i] = by; _oBz[i] = bz; _oBr[i] = br;
-        _oCx[i] = ccx; _oCy[i] = ccy; _oCz[i] = ccz; _oR[i] = cr;
-        _dSph[i] = wasCull; _dCastSph[i] = wasCast; _dCastSlack[i] = wasSlack;
-        _dBox[i] = wasBox;
-        DrawRecipe.ReleaseForCheck(plain); DrawRecipe.ReleaseForCheck(skinned);
-
-        if (!inside || !tight)
-            log.Info($"AlloyRenderer.CasterBoundSelfCheck: FAILED -- the caster sphere (r={sr:F3}, want 6.892) does not hold its "
-                   + $"own vertex box through the model, or still sits about the node origin (cull r={cullR:F3}, want 18.315)");
-        if (!framed)
-            log.Info($"AlloyRenderer.CasterBoundSelfCheck: FAILED -- a skinned part culls at {skinR:F3} (want 8.892) and frames "
-                   + $"at {frameR:F3} (want 6.892): the pose slack is missing, or it leaks into the framing");
-        if (!degen)
-            log.Info($"AlloyRenderer.CasterBoundSelfCheck: FAILED -- a part with a degenerate box takes radius {degenR:F3} "
-                   + $"instead of the one-tile stand-in {DegenerateCasterRadius:F3}, so it admits at infinite reach");
-        return inside && tight && framed && degen;
-    }
-
     /// <summary>Off-device: a rigged dangly part swapping between its shared skinned recipe and a stock
     /// dynamic recipe clears its bone slot, updates the draw order and caster list, and never poses a static
     /// arena range. Oracle: hand-built 3-vertex rigged dangly fixture and explicit bone bases 128/160.</summary>
@@ -1653,7 +1349,7 @@ public sealed unsafe partial class AlloyRenderer
             DbStage(slot);
             check.Expect(slot >= 0 && _oBone[slot] == -1 && _dData[slot].FeatX == 0f
                          && TryCasterGeom(slot, out CasterFacts cfDyn) && !cfDyn.Skinned,
-                         "after RebuildOrder + PoseSkinned on the stock recipe, neither colour nor casters skin it");
+                         "after DbOrder + PoseSkinned on the stock recipe, neither colour nor casters skin it");
 
             SceneDb.PartBoneBase[pi] = 160;
             DrawRecipe.Assign(pi, shared);
@@ -1788,7 +1484,7 @@ public sealed unsafe partial class AlloyRenderer
             SceneDb.PartReveal[pi] = 0f;
             _gate[slot].RecGen = _recEpoch - 1;
             check.Expect(DbStage(slot) && _dData[slot].Ext.Ext2.W == 1f,
-                         "fresh DbStage writes fog-of-war hidden lane after DbWriteStable without clobbering it");
+                         "fresh DbStage writes fog-of-war hidden lane after the words that stay without clobbering it");
             SceneDb.PartReveal[pi] = 1f;
             check.Expect(DbStage(slot) && _dData[slot].Ext.Ext2.W == 0f,
                          "restoring PartReveal == 1 clears fog-of-war hidden lane in DbStage");
@@ -1826,6 +1522,49 @@ public sealed unsafe partial class AlloyRenderer
             SceneDb.PartLodTree[pi] = 0;
             SceneDb.ObjLodShown[oi] = 0;
             check.Expect(DbStage(slot) && CastOk(slot), "restoring enabled/unmerged/active LOD restores cast admission");
+
+            // what the player's options and the scene say is asked at every stage, not kept from the one before
+            Unseen.Look dressed = Unseen.Dress;
+            int player = _playerLod.PlayerRoot;
+            bool wasLit = _oLit[slot];
+            try
+            {
+                SceneDb.ObjUnseen[oi] = new(0.5f, false);
+                _oLit[slot] = false;
+                Span<float> alphas = stackalloc float[3];
+                int k = 0;
+                foreach (Unseen.Look look in (ReadOnlySpan<Unseen.Look>)[new(0.25f, false), new(0.75f, false), new(0.75f, true)])
+                {
+                    Unseen.DressForCheck(look);
+                    float want = Unseen.Alpha(oi, 1f, false);
+                    check.Expect(DbStage(slot) && _dData[slot].Alpha == want, $"unseen, {look}: staged with alpha {_dData[slot].Alpha}, not {want}");
+                    alphas[k++] = want;
+                }
+                check.Expect(alphas[0] != alphas[1] && alphas[1] != alphas[2], "each look has an alpha of its own");
+                float Tags(int root, float x)
+                {
+                    SetPlayerRootForCheck(root);
+                    SceneDb.PartWorld[pi] = Matrix4x4.CreateTranslation(x, 0f, 0f);
+                    return DbStage(slot) ? _dBox[slot].Max.W : float.NaN;
+                }
+                float other = Tags(0, 3f), own = Tags(oi, 4f);
+                check.Expect(own != other && Tags(0, 5f) == other, $"the player's box is tagged {own}, anybody else's {other}");
+            }
+            finally
+            {
+                Unseen.DressForCheck(dressed);
+                SetPlayerRootForCheck(player);
+                (SceneDb.ObjUnseen[oi], _oLit[slot]) = (default, wasLit);
+            }
+            check.Expect(DbStage(slot) && CastOk(slot), "seen again it casts");
+
+            SceneDb.PartObj[pi] = default;
+            check.Expect(!DbStage(slot) && !CastOk(slot), "a part whose object is gone waits and casts nothing");
+            SceneDb.PartObj[pi] = obj;
+            check.Expect(DbStage(slot) && CastOk(slot), "and casts with its object back");
+            _sphDirty.CastKey[slot] = 0;
+            SceneDb.Parts.Free(part);
+            check.Expect(DbStage(slot) && !CastOk(slot), "a part that is gone casts nothing while it still has its seat");
 
             DrawRecipe.Assign(pi, -1);
             DbRelease(pi);
@@ -1899,7 +1638,7 @@ public sealed unsafe partial class AlloyRenderer
         // read as the database's.
         for (int i = 0; i < _ownCount && i < MaxOwned; i++)
             if (i >= s.Counts.High || _oDbPart[i] >= 0)
-            { _moverSlots.Set(i, false); _footprintSlots.Set(i, false); ClearStageDepMask(i); _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); _castOk[i] = false; _oFading[i] = false; _castFaded[i] = false; _gate[i] = default; _dBox[i] = default; }
+            { _footprintSlots.Set(i, false); ClearStageDepMask(i); _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); _castOk[i] = false; _oFading[i] = false; _castFaded[i] = false; _gate[i] = default; _dBox[i] = default; }
         _contentSpill.LastFreeSerial = -1;
         SeatTable.PutBackForCheck(s.Counts);
         _dbNoRange = 0;
@@ -1920,6 +1659,14 @@ public sealed unsafe partial class AlloyRenderer
     /// released, or changes recipe, so <see cref="TileHlod"/> ignores unrelated static placeable churn.</summary>
     internal static ref int StaticTileSetGen => ref SeatTable.Clock.Tiles;
 
+    /// <summary>The columns of seats that were given out in a frame that threw are written now. What was made in between passed over them, and
+    /// only the giving of a seat moves the clocks.</summary>
+    internal static void DbSeatsWrittenLate()
+    {
+        ref SeatTable.Clocks c = ref SeatTable.Clock;
+        c.Set++; c.Still++; c.Movers++; c.Scenery++; c.Tiles++;
+    }
+
     /// <summary>The clocks as they are after a still part, or one that moves, came or went.</summary>
     private static void SetChangedForCheck(bool world = true)
     {
@@ -1927,7 +1674,6 @@ public sealed unsafe partial class AlloyRenderer
         if (world) { SeatTable.Clock.Still++; CasterPass.ShadowInvalidate(); }
         else SeatTable.Clock.Movers++;
     }
-    private static int _dbOrderGen;
 
     /// <summary>Rebuild the draw order and only the spatial/dynamic index slice affected since the last build;
     /// returns the live order count. Static membership/box edges rebuild <see cref="AreaGrid"/>, mover seat/release
@@ -1935,15 +1681,9 @@ public sealed unsafe partial class AlloyRenderer
     /// order ranks and <see cref="_dynList"/> while re-sorting the visible set in place.</summary>
     internal static int DbOrder()
     {
-        if (_dbOrderGen == DbSetGen) return _orderCount;
-        OrderIndexMode mode = _gridOrder.OrderGridGen != SeatTable.Clock.Still ? OrderIndexMode.FullGrid
-                            : _gridOrder.OrderDynGen != SeatTable.Clock.Movers ? OrderIndexMode.DynOnly
-                            : OrderIndexMode.RankOnly;
-        _dbOrderGen = DbSetGen;
-        _gridOrder.OrderGridGen = SeatTable.Clock.Still;
-        _gridOrder.OrderDynGen = SeatTable.Clock.Movers;
         long t0 = FrameZones.Now;
-        RebuildOrder(mode);
+        OrderBuilt built = OrderTable.Step(AreaGrid.Grid, OrderSlots(), Math.Max((int)ShaderFeature.Content0, ContentPrograms.FeatureCount));
+        if (built == OrderBuilt.Stands) return _orderCount;
         _churn.Rebuilds++; _churn.Ticks += FrameZones.Now - t0;
         return _orderCount;
     }
@@ -1955,7 +1695,6 @@ public sealed unsafe partial class AlloyRenderer
     {
         var check = new Checker(log, "AlloyRenderer.DbOrderSelfCheck");
         SetChangedForCheck();
-        _dbOrderGen = DbSetGen - 1;
         int live = DbOrder();
         check.Expect(live == slots.Length,
                      $"the order holds the {slots.Length} slot(s) the caller seated and nothing else ({live})");
@@ -1998,23 +1737,23 @@ public sealed unsafe partial class AlloyRenderer
                      && NextRecordOwnCap(MaxOwned, MaxOwned - 10) == MaxOwned,
                      "NextRecordOwnCap grows in fixed chunks and clamps at MaxOwned");
 
-        // Snapshot full radix output, then run a DynOnly incremental merge rebuild and verify bit-for-bit parity.
+        // Snapshot full radix output, then merge the movers in anew and verify bit-for-bit parity.
         int[] fullOrder = new int[_orderCount];
         int[] fullRank = new int[slots.Length];
         int[] fullStart = new int[AlloyClasses.Count];
         int[] fullEnd = new int[AlloyClasses.Count];
         int fullLit = _litCount;
         int fullSkin = _skinCount;
-        Array.Copy(_order, fullOrder, _orderCount);
+        _order.Slice(0, _orderCount).CopyTo(fullOrder);
         for (int s = 0; s < slots.Length; s++) fullRank[s] = _orderRank[slots[s]];
-        Array.Copy(_clsStart, fullStart, AlloyClasses.Count);
-        Array.Copy(_clsEnd, fullEnd, AlloyClasses.Count);
+        _clsStart.AsSpan().CopyTo(fullStart);
+        _clsEnd.AsSpan().CopyTo(fullEnd);
 
         // A mover-only edge (SetChangedForCheck(world: false)) must hit the cached-static merge path and refresh order
-        // ranks and _dynList without triggering an AreaGrid rebuild (_visIndexGen stays put).
-        int idxGenBefore = _visIndexGen;
-        int dynVisBefore = _gridOrder.VisDynGen;
-        long fastBefore = _orderSort.DynFastRebuilds;
+        // ranks and _dynList without triggering an AreaGrid rebuild (OrderTable.Books.Whole stays put).
+        int wholeBefore = OrderTable.Now.Whole;
+        int moversBefore = OrderTable.Now.Movers;
+        int fastBefore = OrderTable.Now.Merged;
         SetChangedForCheck(world: false);
         int liveMover = DbOrder();
         bool orderParity = liveMover == fullOrder.Length && _litCount == fullLit && _skinCount == fullSkin;
@@ -2022,27 +1761,27 @@ public sealed unsafe partial class AlloyRenderer
         for (int s = 0; orderParity && s < slots.Length; s++) orderParity &= _orderRank[slots[s]] == fullRank[s];
         for (int c = 0; orderParity && c < AlloyClasses.Count; c++)
             orderParity &= _clsStart[c] == fullStart[c] && _clsEnd[c] == fullEnd[c];
-        check.Expect(liveMover == slots.Length && _visIndexGen == idxGenBefore && _gridOrder.VisDynGen == dynVisBefore + 1
-                     && _orderSort.DynFastRebuilds == fastBefore + 1 && orderParity,
+        check.Expect(liveMover == slots.Length && OrderTable.Now.Whole == wholeBefore && OrderTable.Now.Movers == moversBefore + 1
+                     && OrderTable.Now.Merged == fastBefore + 1 && orderParity,
                      "a mover-only order rebuild uses the cached-static linear merge with exact parity and skips AreaGrid rebuild");
 
         // Invalidating static order keys forces a fresh static cache build rather than reusing stale static keys.
-        long fastBeforeInval = _orderSort.DynFastRebuilds;
+        int fastBeforeInval = OrderTable.Now.Merged;
         InvalidateStaticOrder();
         SetChangedForCheck(world: false);
         int liveAfterInval = DbOrder();
-        check.Expect(liveAfterInval == slots.Length && _orderSort.DynFastRebuilds == fastBeforeInval && _orderSort.StaticValid,
+        check.Expect(liveAfterInval == slots.Length && OrderTable.Now.Merged == fastBeforeInval,
                      "InvalidateStaticOrder bypasses the cached-static fast path and refreshes the static cache");
         return check.Ok;
     }
 
-    /// <summary>Off-device: <see cref="OrderIndexMode.RankOnly"/> reclassifications (both mover-only cached-static
-    /// merges and full-radix static+mover reclassifications, plus the fallback <see cref="RefreshOrderRank"/>) keep
-    /// <see cref="_dynList"/> strictly ordered by <see cref="_orderRank"/> so <see cref="RoutePartsFromCache"/>'s
+    /// <summary>Off-device: orders built for a class alone (<see cref="OrderBuilt.Classes"/>), movers merged into what is kept of
+    /// the still ones or every slot sorted, keep
+    /// <see cref="_dynList"/> strictly ordered by <see cref="_orderRank"/> so <see cref="Route"/>'s
     /// <c>UseDynFastRoute</c> never drops or misroutes <c>Opaque</c>/<c>Cutout</c> movers.</summary>
-    internal static bool DbRankOnlyDynRouteSelfCheck(ExtenderLog log, int[] moverSlots, int[] staticSlots)
+    internal static bool DbReclassedRouteSelfCheck(ExtenderLog log, int[] moverSlots, int[] staticSlots)
     {
-        var check = new Checker(log, "AlloyRenderer.DbRankOnlyDynRouteSelfCheck");
+        var check = new Checker(log, "AlloyRenderer.DbReclassedRouteSelfCheck");
         if (moverSlots.Length < 4 || staticSlots.Length < 2)
         {
             check.Expect(false, "fixture supplied fewer than 4 movers and 2 statics");
@@ -2084,9 +1823,8 @@ public sealed unsafe partial class AlloyRenderer
         {
             cacheSlot.UncachedStaticOcCount = uncachedStaticSlot >= 0 ? 1 : 0;
             if (uncachedStaticSlot >= 0) cacheSlot.UncachedStaticOc[0] = uncachedStaticSlot;
-            Span<int> dynFrom = stackalloc int[StaticCacheBuckets];
-            Span<int> dynTo = stackalloc int[StaticCacheBuckets];
-            RoutePartsFromCache(cacheSlot, dynFrom, dynTo, out int dynOcCount);
+            Route(RouteTable.Ask.Kept, stale: false, cacheSlot, out RouteTable.Routed did);
+            int dynOcCount = did.Solid;
 
             int expectedOc = 0;
             for (int k = 0; k < movers.Length; k++)
@@ -2138,7 +1876,7 @@ public sealed unsafe partial class AlloyRenderer
             check.Expect(DynListMatchesOrder(moverSlots.Length),
                          "baseline FullGrid order builds _dynList strictly ordered by _orderRank");
 
-            // Case 1: RankOnly mover-only reclassification (hits cached-static linear merge).
+            // Case 1: mover-only reclassification (hits cached-static linear merge).
             // Reclassify earliest Opaque mover -> Blended, second Opaque -> Cutout, Blended -> Opaque.
             int earliestOpaque = _dynList[0];
             int secondOpaque = _dynList[1];
@@ -2146,43 +1884,36 @@ public sealed unsafe partial class AlloyRenderer
             _oCls[earliestOpaque] = (byte)AlloyClass.Blended;
             _oCls[secondOpaque] = (byte)AlloyClass.Cutout;
             _oCls[blendedMover] = (byte)AlloyClass.Opaque;
-            long fastBefore = _orderSort.DynFastRebuilds;
-            int visOrderBefore = _gridOrder.VisOrderGen;
-            int visDynBefore = _gridOrder.VisDynGen;
+            int fastBefore = OrderTable.Now.Merged;
+            int classesBefore = OrderTable.Now.Classes;
+            int moversBefore = OrderTable.Now.Movers;
             DbSetGen++;
             DbOrder();
-            check.Expect(_orderSort.DynFastRebuilds == fastBefore + 1
-                         && _gridOrder.VisOrderGen == visOrderBefore + 1
-                         && _gridOrder.VisDynGen == visDynBefore
+            check.Expect(OrderTable.Now.Merged == fastBefore + 1
+                         && OrderTable.Now.Classes == classesBefore + 1
+                         && OrderTable.Now.Movers == moversBefore
                          && DynListMatchesOrder(moverSlots.Length),
-                         "mover-only RankOnly reclassification reuses cached static keys, avoids AreaGrid re-query, and keeps _dynList sorted by _orderRank");
+                         "mover-only reclassification reuses cached static keys, avoids AreaGrid re-query, and keeps _dynList sorted by _orderRank");
             bool r1a = VerifyFastRoute(moverSlots, staticSlots, -1, out string w1a);
             bool r1b = VerifyFastRoute(moverSlots, staticSlots, staticSlots[0], out string w1b);
             check.Expect(r1a && r1b,
-                         $"RoutePartsFromCache (ucN==0 and ucN>0) routes all remaining Opaque/Cutout movers with exact classes after mover-only RankOnly ({w1a}; {w1b})");
+                         $"Route (ucN==0 and ucN>0) routes all remaining Opaque/Cutout movers with exact classes after mover-only reclassification ({w1a}; {w1b})");
 
-            // Case 2: RankOnly full packed-key radix (static + mover reclassification, e.g. streaming textures landing).
+            // Case 2: every slot sorted (static + mover reclassification, e.g. streaming textures landing).
             int nextOpaque = _dynList[0];
             _oCls[nextOpaque] = (byte)AlloyClass.Blended;
             _oCls[earliestOpaque] = (byte)AlloyClass.Opaque;
             _oCls[staticSlots[1]] = (byte)AlloyClass.Opaque;
             InvalidateStaticOrder();
-            long fastBeforeFull = _orderSort.DynFastRebuilds;
+            int fastBeforeFull = OrderTable.Now.Merged;
             DbSetGen++;
             DbOrder();
-            check.Expect(_orderSort.DynFastRebuilds == fastBeforeFull && DynListMatchesOrder(moverSlots.Length),
-                         "static+mover RankOnly reclassification rebuilds _dynList in _orderRank order on the full radix path");
+            check.Expect(OrderTable.Now.Merged == fastBeforeFull && DynListMatchesOrder(moverSlots.Length),
+                         "static+mover reclassification rebuilds _dynList in _orderRank order when every slot is sorted");
             bool r2a = VerifyFastRoute(moverSlots, staticSlots, -1, out string w2a);
             bool r2b = VerifyFastRoute(moverSlots, staticSlots, staticSlots[0], out string w2b);
             check.Expect(r2a && r2b,
-                         $"RoutePartsFromCache routes every Opaque/Cutout mover after static+mover RankOnly reclassification ({w2a}; {w2b})");
-
-            // Case 3: Fallback RefreshOrderRank keeps _dynList aligned with _order after an out-of-order class change.
-            _dynList[0] = nextOpaque;
-            _dynList[moverSlots.Length - 1] = earliestOpaque;
-            RefreshOrderRank();
-            check.Expect(DynListMatchesOrder(moverSlots.Length),
-                         "RefreshOrderRank refreshes _dynList in _orderRank order on the fallback radix path");
+                         $"Route routes every Opaque/Cutout mover after static+mover reclassification ({w2a}; {w2b})");
         }
         finally
         {
@@ -2293,7 +2024,6 @@ public sealed unsafe partial class AlloyRenderer
         }
         return hit;
     }
-    private static readonly PltSlotSetState _moverSlots = new();
 
     /// <summary>Compact dense set of seated DB slots whose diffuse texture is <see cref="TexKind.Plt"/> or still
     /// <see cref="TexKind.Auto"/>, so PLT colour/palette writes never walk non-PLT world geometry.</summary>
@@ -2358,19 +2088,18 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class OrderChurnState
     {
         internal int Rebuilds;
-        internal long Ticks, IndexTicks;
+        internal long Ticks;
 
         internal string Note()
         {
             (int still, int movers) = (SeatTable.Now.Still, SeatTable.Now.Movers);
             SeatTable.Churn most = SeatTable.TakeChurn();
             var sb = new System.Text.StringBuilder(
-                $"; order rebuilt {Rebuilds}x ({Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms, index "
-                + $"{IndexTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1}) "
+                $"; order rebuilt {Rebuilds}x ({Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms) "
                 + $"off {still} static / {movers} mover seat+release(s), most:");
             for (int k = 0; k < 3 && most.Object[k] >= 0; k++)
                 sb.Append($" '{SceneDb.ObjSeamModelName[most.Object[k]]}' x{most.Times[k]} flags={SceneDb.ObjFlags[most.Object[k]]}");
-            Rebuilds = 0; Ticks = IndexTicks = 0;
+            Rebuilds = 0; Ticks = 0;
             return sb.ToString();
         }
     }

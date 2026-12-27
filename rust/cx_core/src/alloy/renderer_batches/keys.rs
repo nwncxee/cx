@@ -13,7 +13,7 @@ use super::types::{
     BatchBoundariesOut, CLASS_BLENDED, CLASS_CUTOUT, CLASS_OPAQUE, CLASS_WATER,
     CONTENT_VAR_DEFERRED, CONTENT_VAR_FORWARD, CONTENT_VAR_NONE, ChunkRangeOut, CoolingOut,
     DemoteOut, GL_DST_COLOR, GL_ONE, GL_ONE_MINUS_DST_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA,
-    GL_SRC_COLOR, GL_ZERO, GOB_MAX, GpuLodEstOut, INSERTION_MAX, MAX_FEAT_CEILING, MAX_PARTS,
+    GL_SRC_COLOR, GL_ZERO, GOB_MAX, GpuLodEstOut, MAX_FEAT_CEILING, MAX_PARTS,
     MAX_VDOS, OIT_FEAT_MAX, OIT_FEAT_MUL, OIT_LIT_MUL, OIT_NOCULL_MUL, OIT_VAO_MOD, OIT_VAO_MUL,
     OIT_WASH_MAX, PRIM_TYPES, SLOT_MAX, SLOT_MOD, STATIC_DENY_COOLDOWN1, STATIC_DENY_PERMANENT,
     StaticWatchPod,
@@ -1104,139 +1104,6 @@ pub fn float_to_desc_key(k: f32) -> u32 {
     } else {
         // Positive finite or +Inf: flip low 31 bits so larger positive -> smaller u32.
         !u & 0x7FFF_FFFFu32
-    }
-}
-
-/// Zero-allocation bulk back-to-front stable sort for blended draws (`AlloyRenderer.SortBlended`).
-///
-/// Replaces C#'s `log2(N)` 4-array merge copies with a single index-permutation sort + one gather
-/// pass, and guarantees strict weak ordering on `NaN`/`Inf`/`-0.0`.
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-#[allow(clippy::too_many_arguments)]
-pub fn sort_blended_bulk(
-    idx: &mut [i32],
-    key: &mut [f32],
-    alpha: &mut [f32],
-    mut tie: Option<&mut [u32]>,
-    scratch_comp: &mut [u64],
-    scratch_idx: &mut [i32],
-    scratch_key: &mut [f32],
-    scratch_alpha: &mut [f32],
-    mut scratch_tie: Option<&mut [u32]>,
-) {
-    let n = idx.len();
-    if n <= 1
-        || key.len() < n
-        || alpha.len() < n
-        || scratch_comp.len() < n
-        || scratch_idx.len() < n
-        || scratch_key.len() < n
-        || scratch_alpha.len() < n
-    {
-        return;
-    }
-    if let Some(ref t) = tie {
-        if t.len() < n {
-            return;
-        }
-        if let Some(ref st) = scratch_tie {
-            if st.len() < n {
-                return;
-            }
-        } else {
-            return;
-        }
-    }
-
-    if n <= INSERTION_MAX {
-        for a in 1..n {
-            let i_val = idx[a];
-            let k_val = key[a];
-            let al_val = alpha[a];
-            let dk_val = float_to_desc_key(k_val);
-            let t_val = match tie.as_ref() {
-                Some(t) => t[a],
-                None => 0u32,
-            };
-            let mut b = a;
-            while b > 0 {
-                let prev_dk = float_to_desc_key(key[b - 1]);
-                let swap = if prev_dk != dk_val {
-                    prev_dk > dk_val
-                } else if let Some(ref t) = tie {
-                    t[b - 1] > t_val
-                } else {
-                    false
-                };
-                if !swap {
-                    break;
-                }
-                idx[b] = idx[b - 1];
-                key[b] = key[b - 1];
-                alpha[b] = alpha[b - 1];
-                if let Some(ref mut t) = tie {
-                    t[b] = t[b - 1];
-                }
-                b -= 1;
-            }
-            idx[b] = i_val;
-            key[b] = k_val;
-            alpha[b] = al_val;
-            if let Some(ref mut t) = tie {
-                t[b] = t_val;
-            }
-        }
-        return;
-    }
-
-    if tie.is_none() {
-        for a in 0..n {
-            let dk = float_to_desc_key(key[a]);
-            scratch_comp[a] = ((dk as u64) << 32) | (a as u32 as u64);
-        }
-        scratch_comp[..n].sort_unstable();
-        scratch_idx[..n].copy_from_slice(&idx[..n]);
-        scratch_key[..n].copy_from_slice(&key[..n]);
-        scratch_alpha[..n].copy_from_slice(&alpha[..n]);
-        for a in 0..n {
-            let from = (scratch_comp[a] as u32) as usize;
-            idx[a] = scratch_idx[from];
-            key[a] = scratch_key[from];
-            alpha[a] = scratch_alpha[from];
-        }
-        return;
-    }
-
-    // With tie-breaker: sort compact 32-bit permutation indices (L1-friendly), then gather once.
-    let tie_slice = tie.as_deref_mut().unwrap();
-    let scratch_tie_slice = scratch_tie.as_deref_mut().unwrap();
-    let perm = &mut scratch_idx[..n];
-    for (a, slot) in perm.iter_mut().enumerate() {
-        *slot = a as i32;
-    }
-    perm.sort_unstable_by(|&ia, &ib| {
-        let a = ia as usize;
-        let b = ib as usize;
-        let da = float_to_desc_key(key[a]);
-        let db = float_to_desc_key(key[b]);
-        da.cmp(&db)
-            .then_with(|| tie_slice[a].cmp(&tie_slice[b]))
-            .then_with(|| a.cmp(&b))
-    });
-
-    // Save originals into scratch_comp (packing orig idx in low 32 bits of scratch_comp) and scratch_key/alpha/tie.
-    for a in 0..n {
-        scratch_comp[a] = (idx[a] as u32) as u64;
-    }
-    scratch_key[..n].copy_from_slice(&key[..n]);
-    scratch_alpha[..n].copy_from_slice(&alpha[..n]);
-    scratch_tie_slice[..n].copy_from_slice(&tie_slice[..n]);
-    for a in 0..n {
-        let from = perm[a] as usize;
-        idx[a] = (scratch_comp[from] as u32) as i32;
-        key[a] = scratch_key[from];
-        alpha[a] = scratch_alpha[from];
-        tie_slice[a] = scratch_tie_slice[from];
     }
 }
 

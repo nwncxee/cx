@@ -22,13 +22,19 @@ pub mod colours;
 pub mod content_rows;
 #[cfg(not(verus_keep_ghost))]
 pub mod content_table;
+#[cfg(not(verus_keep_ghost))]
+pub mod cut;
 pub mod db_table;
 pub mod draw_recipe;
 #[cfg(not(verus_keep_ghost))]
 pub mod fold;
 pub mod hit_grid;
+#[cfg(not(verus_keep_ghost))]
+pub mod kept;
 pub mod mesh_arena;
 pub mod mesh_bvh;
+#[cfg(not(verus_keep_ghost))]
+pub mod order;
 pub mod piece_links;
 #[cfg(not(verus_keep_ghost))]
 pub mod poses;
@@ -37,6 +43,8 @@ pub mod recipe_class;
 #[cfg(not(verus_keep_ghost))]
 pub mod recipes;
 pub mod record_table;
+#[cfg(not(verus_keep_ghost))]
+pub mod route;
 pub mod scene_columns;
 pub mod scene_db;
 #[cfg(not(verus_keep_ghost))]

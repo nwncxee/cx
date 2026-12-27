@@ -150,7 +150,7 @@ internal static partial class RecipeOracle
             _on.Tex.Work(); TexRegistry.Drain(); TexRegistry.Tick();
             MtrFeed.Pump();
             FoldOnly();
-            _stage?.Pass();
+            if (_draws != null) _draws.Pass(); else _stage?.Pass();
             Step(name);
             FrameGoes();
         }

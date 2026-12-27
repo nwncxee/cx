@@ -124,7 +124,7 @@ public sealed unsafe partial class AlloyRenderer
             Set("palettes", _pltSlots.Slots.AsSpan(0, _pltSlots.Count));
             Set("footprints", _footprintSlots.Slots.AsSpan(0, _footprintSlots.Count));
             Set("spilled", _contentSpill.Slots.AsSpan(0, _contentSpill.Count));
-            Set("movers", _moverSlots.Slots.AsSpan(0, _moverSlots.Count));
+            Set("movers", OrderTable.Seated);
             return s.ToString();
             void Set(string name, ReadOnlySpan<int> of) { if (of.Length > 0) s.Append(", ").Append(name).Append(' ').Append(List(of)); }
         }
@@ -134,7 +134,7 @@ public sealed unsafe partial class AlloyRenderer
              "seated", "released", "no range", "refused", "env", "reclassified", "cast on", "cast off", "static churn", "mover churn", "static fold", "static part"];
 
         private static long[] Clocks() =>
-            [DbSetGen, StaticDbSetGen, StaticTileSetGen, SeatTable.Clock.Still, SeatTable.Clock.Movers, _orderSort.StaticKeyGen, CasterGen, CasterPass.ListVerForCheck, _enrollGen,
+            [DbSetGen, StaticDbSetGen, StaticTileSetGen, SeatTable.Clock.Still, SeatTable.Clock.Movers, OrderTable.StillKeys, CasterGen, CasterPass.ListVerForCheck, _enrollGen,
              SeatTable.Now.Seated, SeatTable.Now.Released, _dbNoRange, SeatTable.Now.Refused, _dbEnv, _dbReclassSlots, _dbCastOn, _dbCastOff, SeatTable.Now.Still, SeatTable.Now.Movers, DbFeed.StaticFolds, DbFeed.StaticParts];
 
         /// <summary>Each seat that changed hands or class, in words.</summary>
@@ -247,9 +247,9 @@ public sealed unsafe partial class AlloyRenderer
         internal string Order()
         {
             int n = DbOrder();
-            var s = new StringBuilder($"{n}: {List(_order.AsSpan(0, n))}, runs");
+            var s = new StringBuilder($"{n}: {List(_order.Slice(0, n))}, runs");
             for (int c = 0; c < AlloyClasses.Count; c++) s.Append(' ').Append(_clsStart[c]).Append('-').Append(_clsEnd[c]);
-            return s.Append(", movers ").Append(List(_dynList.AsSpan(0, _dynN))).ToString();
+            return s.Append(", movers ").Append(List(_dynList.Slice(0, _dynN))).ToString();
         }
 
         /// <summary>What both grids hold, and what each answers for a few frusta, in the order it answers.</summary>

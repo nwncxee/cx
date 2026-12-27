@@ -200,6 +200,26 @@ internal static unsafe class ContentPrograms
         return false;
     }
 
+    /// <summary>What the pairs' shaders make of a part, a byte to a feature, as they stand now: whoever draws one asks for it
+    /// (<see cref="AskReady"/>). Render thread; one pass's at a time.</summary>
+    internal static RouteTable.Traits* PairTraits(out int features)
+    {
+        features = FeatureCount;
+        for (int feat = (int)ShaderFeature.Content0; feat < features; feat++)
+        {
+            var traits = RouteTable.Traits.None;
+            if (Of(feat) is { P.Fwd: not 0 } s)
+            {
+                if (s.NoKeyhole) traits |= RouteTable.Traits.Whole;
+                bool runs = !s.Failed && !s.Plain && (s.NatVs < 0 || StageResources.Live(s.NatVs)) && (s.NatFs < 0 || StageResources.Live(s.NatFs));
+                if (runs && MayAlterAlpha(feat)) traits |= RouteTable.Traits.Alpha;
+            }
+            _traits[feat] = traits;
+        }
+        return StageTable.Place(_traits);
+    }
+    private static readonly RouteTable.Traits[] _traits = StageTable.Pinned<RouteTable.Traits>((int)ShaderFeature.Content0 + ShaderFeatures.MaxContent);
+
     /// <summary>Queue this pair's build without asking to draw it, so it compiles behind a load screen rather
     /// than at the frame a batch first wants it.</summary>
     internal static void Want(int feat)
@@ -673,6 +693,11 @@ internal static unsafe class ContentPrograms
             SelfCheckSettle(a, vsStock: true, cuts: true, setsAlpha: true);
             check.Expect(Settled(a) && MayAlterAlpha(a) && HasDeferred(a) && Issue.HostedBody(true, a) && !IsPlain(a) && SettledSerial > s0,
                          "a settled deferred content pair with Cuts/SetsAlpha reports MayAlterAlpha, HasDeferred, HostedBody and bumps SettledSerial");
+            check.Expect(PairTraits(out int features)[a] == RouteTable.Traits.Alpha && features == FeatureCount && features > a,
+                         "the route is not told that a pair that is drawn makes its own alpha");
+            _reg.ById[0]!.NoKeyhole = true;
+            check.Expect(PairTraits(out _)[a] == (RouteTable.Traits.Alpha | RouteTable.Traits.Whole), "...or that its shader leaves no room for the keyhole");
+            _reg.ById[0]!.NoKeyhole = false;
             int s1 = SettledSerial;
             SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false, writesDepth: true);
             check.Expect(Settled(a) && !MayAlterAlpha(a) && OwnDepth(a) && !HasDeferred(a) && IsForwardOnly(a)
@@ -697,6 +722,7 @@ internal static unsafe class ContentPrograms
             check.Expect(Settled(a) && !MayAlterAlpha(a) && IsPlain(a) && !IsForwardOnly(a), "a pair resolved as plain is settled, plain, and does not alter alpha");
             SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false, failed: true);
             check.Expect(Settled(a) && !MayAlterAlpha(a) && IsPlain(a) && !IsForwardOnly(a), "a failed pair is settled, plain, and draws the plain path");
+            check.Expect(PairTraits(out _)[a] == RouteTable.Traits.None, "the route is told of a pair that is not drawn");
             int lastId = 0;
             for (int i = 0; i < 198; i++)
                 lastId = Register(Mtr($"customshadervs cx_sc_v{i}\ncustomshaderfs cx_sc_f{i}\n"));

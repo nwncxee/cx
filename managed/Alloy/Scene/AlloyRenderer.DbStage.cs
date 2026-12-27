@@ -398,7 +398,7 @@ public sealed unsafe partial class AlloyRenderer
             if ((one & StageTable.Touch.Flipped) != 0) NoteCastFlip(slot, (one & StageTable.Touch.Casts) != 0, ref c);
         }
         foreach (int slot in _boundsOf.AsSpan(at, did.Bounds)) MarkSphereDirty(slot);
-        c.RecStable += did.Stable; c.OwnDissolve += did.Dissolve; c.CastChanged |= did.Fades;
+        c.RecStable += did.Stable; c.OwnDissolve += did.Dissolve; c.CastChanged |= did.Fades != 0;
         BoxGen += did.Boxes;
         _dbCastOn += did.CastsOn; _dbCastOff += did.CastsOff; _dbRecModel += did.Moved; _dbRecOther += did.Other;
         RecTile += did.Tiles; RecObject += did.Objects; RecCreature += did.Creatures;

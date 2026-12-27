@@ -7,7 +7,7 @@ using CX.Graphics;
 namespace CX.Alloy;
 
 /// <summary><b>The world view's draw</b> -- what <c>SeamDraw.Pass</c> calls. Thin on purpose: once the
-/// ownership table is fed from the database, the four-digit radix order (<c>RebuildOrder</c>), the visibility,
+/// ownership table is fed from the database, the draw order (<see cref="OrderTable"/>), the visibility,
 /// the route and staging walks and <c>DrawOwned</c> are the ones Alloy already runs -- the argument of
 /// ADR 0028. Re-sorting is gated on <see cref="DbSetGen"/>: nothing created or destroyed, nothing re-sorted.</summary>
 public sealed unsafe partial class AlloyRenderer
@@ -107,7 +107,7 @@ public sealed unsafe partial class AlloyRenderer
         // SceneDb.PartDissolve, and until this wrote it the inn's roof never opened and the PC sat under it.
         // Order: after DbOrder (it walks the order) and before the stage that reads the column into the record.
         long tKeyhole = FrameZones.Now;
-        DbKeyhole.Write(SceneDb.Cameras.Valid(camera) ? SceneDb.CamFacade[camera.Index] : 0, _order, _orderCount, _oDbPart.AsSpan(), camera);
+        DbKeyhole.Write(SceneDb.Cameras.Valid(camera) ? SceneDb.CamFacade[camera.Index] : 0, _order.AsSpan(), _orderCount, _oDbPart.AsSpan(), camera);
         FrameZones.Add(FrameZones.Zone.Keyhole, tKeyhole);
         long tLights = FrameZones.Now;
         // CX-188: the radius multiplier and the area's palette come off the frame's HOIST, read on the game

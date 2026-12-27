@@ -1,9 +1,11 @@
 //! A long session of random changes, held after every pass to what each part has now: a word left behind by the last tenant of a
 //! seat, by the frame before or by a change nobody marked would stay on the screen.
 
+use super::super::fold::Seated;
 use super::*;
+use crate::alloy::scene::unseen_alpha;
 
-const STEPS: usize = if cfg!(miri) { 150 } else { 1_000_000 };
+const STEPS: usize = if cfg!(miri) { 75 } else { 1_000_000 };
 /// Rows of the object table have so many generations: a session that used them up would end among the dead.
 const DEATHS: usize = 4_000;
 
@@ -17,7 +19,7 @@ struct Session {
     sent: [Record; N],
     sent_bounds: [([f32; 4], [f32; 8], [f32; 4]); N],
     casts: [bool; N],
-    /// When the slot was drawn last, for which tenant and epoch, and its record's two places.
+    /// When the slot was drawn or folded last, for which tenant and epoch, and its record's two places.
     last: [Option<Drawn>; N],
     deaths: usize,
     seed: u64,
@@ -45,8 +47,9 @@ enum Met {
     Wet,
     Afloat,
     SecondPass,
+    Folded,
 }
-const SEEN: usize = Met::SecondPass as usize + 1;
+const SEEN: usize = Met::Folded as usize + 1;
 
 impl Session {
     fn new() -> Self {
@@ -210,13 +213,15 @@ impl Session {
             self.w.rest.frame += 1;
             let [now, before] = &mut self.w.full.poses;
             before.clone_from(now);
+            self.fold();
         }
         let mut slots: Vec<i32> = (0..N as i32).collect();
         (0..N).for_each(|k| slots.swap(k, k + (self.seed as usize >> k) % (N - k)));
         slots.truncate(N - self.roll(3) / 2);
         for (k, &i) in slots.iter().enumerate() {
             let p = self.part(i as usize);
-            let faded = self.w.full.alpha[p] * self.w.full.fade[p] < 1.0;
+            let o = (self.w.part_obj[p] & INDEX_MASK) as usize;
+            let faded = self.w.full.alpha[p] * self.w.full.fade[p] * self.opacity(o, self.w.lit[i as usize] != 0) < 1.0;
             let cls = self.w.full.cls[i as usize];
             self.w.cls[k] = if faded && cls < 2 { 2 } else { cls };
             self.w.dissolves[k] = u8::from(self.w.full.reveal[p] == 0.25);
@@ -261,6 +266,38 @@ impl Session {
         }
         self.holds(&mut stage, &p);
         stage
+    }
+
+    /// The fold stages who it likes ahead of the first pass, in a run or two: what it wrote is sent, and who casts does so at once.
+    fn fold(&mut self) {
+        for _ in 0..self.roll(3) {
+            let mut seats = Vec::new();
+            for slot in 0..N {
+                if self.roll(2) == 0 && self.w.objects.valid(self.w.part_obj[self.part(slot)]) {
+                    let f = &self.w.full;
+                    seats.push(Seated { slot: slot as i32, facts: self.facts[slot], feat: f.feat[slot][0] as i32, slack: 0.0, maps: f.slots[slot] });
+                }
+            }
+            let p = self.w.pass();
+            let stage = self.w.over();
+            // SAFETY: the columns of this world, with two entries for each slot on every list.
+            let did = unsafe { stage.fold(&p, seats.as_ptr(), seats.len()) };
+            // SAFETY: a list as long as it says.
+            let list = |of: *const i32, n: i32| unsafe { core::slice::from_raw_parts(of, n as usize) }.to_vec();
+            let (dirty, touched, bounds) = (list(p.dirty, did.dirty), list(p.touched, did.touched), list(p.bounds, did.bounds));
+            self.take(&dirty, &touched, &bounds);
+            for one in seats {
+                let i = one.slot as usize;
+                let (part, why) = (self.part(i), (i, self.w.rest.frame));
+                let o = (self.w.part_obj[part] & INDEX_MASK) as usize;
+                assert_eq!(self.sent[i], self.w.record[i], "{why:?}: the fold wrote it and did not send it");
+                assert_eq!(self.sent_bounds[i], self.bounds(i), "{why:?}: its bounds changed and were not sent");
+                assert_eq!((self.w.full.cast_ok[i] != 0, self.casts[i]), (self.casts_now(i, part, o), self.w.full.cast_ok[i] != 0), "{why:?}");
+                let r = self.w.record[i];
+                self.past(&p, i, &r);
+                self.met(Met::Folded);
+            }
+        }
     }
 
     /// What C# does for a part a share left, on the way to the full stage.
@@ -339,7 +376,7 @@ impl Session {
             self.w.lend(stage);
             // SAFETY: a part of this pass, and nobody writes.
             let row = unsafe { stage.row(p, &*p.columns, at, &Todo { facts, ..Todo::default() }, self.w.cls[rank], self.w.dissolves[rank] != 0) };
-            assert_eq!(self.w.row[rank], row, "{why:?}");
+            assert_eq!((self.w.row[rank], self.w.word[rank]), (row, word::of(&row)), "{why:?}");
             for (is, what) in [(row.moved != 0, Met::Moved), (row.posed != 0, Met::Posed), (self.dim(o) > 0.0, Met::Dimmed)] {
                 if is {
                     self.met(what);
@@ -395,6 +432,7 @@ impl Session {
     }
 
     /// Where a part was is where it was drawn last, if it was in the frame before and is the same; a newcomer was where it is.
+    /// So was who jumped.
     fn past(&mut self, p: &Pass, i: usize, r: &Record) {
         let of = (gate(&self.w, i).enroll.load(Relaxed), p.epoch);
         let want = match self.last[i] {

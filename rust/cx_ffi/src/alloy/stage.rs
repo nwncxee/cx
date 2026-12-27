@@ -10,6 +10,7 @@ use cx_core::alloy::db::arena::shared::Head;
 use cx_core::alloy::db::poses::Poses;
 use cx_core::alloy::db::recipes::{Recipes, SharedView};
 use cx_core::alloy::db::seats::SeatView;
+use cx_core::alloy::db::stage::write::fold::Seated;
 use cx_core::alloy::db::stage::{
     Columns, Glimpse, Levels, Params, Pass, Record, Row, Scene, Settled, Shared, Stage, Todo, Unseen, Wrote,
 };
@@ -19,15 +20,15 @@ use cx_host::services::alloy::stage::live;
 use crate::{laid_out, layout};
 
 /// Every struct of this ABI, as `StageTable.Open` measures it.
-const LAYOUT: [usize; 211] = layout! {
-    Pass { slot cls dissolves verdict drawn_dissolving row left bone lit textures record params sphere entered composed wet bobs
+const LAYOUT: [usize; 219] = layout! {
+    Pass { slot cls dissolves verdict drawn_dissolving row word left bone lit textures record params sphere entered composed wet bobs
         bob_up bob_by authored columns todo dirty touched bounds pose_now pose_before part_clock object_clock poses dangly_frame unseen_opacity unseen_glow
         outline_only leaves track routed slots objects epoch frame texture_serial level_epoch any_wet any_bobs lighting levels }
     Levels { eye scale px1 px2 char_px1 char_px2 bias player on chars player_full }
     Row { slot entry index_count base_vertex vao item tid slots feat blend level range index_count1 index_count2 gain1 gain2 index_at
         index_at1 index_at2 mode gob cls src dst wash lit dissolves no_cull has_gob moved posed dangly decal precomputed base_only
         bakeable joins cuts }
-    Settled { part_clock object_clock epoch enroll part composed level_epoch valid cls dissolves ground row }
+    Settled { part_clock object_clock epoch enroll part composed level_epoch valid cls dissolves ground word row }
     Shared { from left settled }
     Unseen { amount on }
     Record { model cos sin dissolve alpha ambient diffuse emissive pbr slots custom feat prev ext }
@@ -39,6 +40,7 @@ const LAYOUT: [usize; 211] = layout! {
     Glimpse { alpha ambient diffuse emissive slots }
     Wrote { dirty touched bounds stable dissolve moved other boxes casts_on casts_off tiles objects creatures fades misses sample
         sample_why before after }
+    Seated { slot facts feat slack maps }
 };
 
 /// The stage of the seats at `seats`, of the recipes at `recipes` and of the ranges at `arena` over the scene database there is, and at
@@ -112,6 +114,13 @@ pub unsafe extern "C" fn cxrs_stage_write(t: *const Stage, pass: *const Pass, fr
     unsafe { did.write((*t).write(&*pass, from, n)) };
 }
 
+/// Stages the `n` seats at `seats` ahead of any pass: see [`Stage::fold`]. No worker is at a pass meanwhile.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_stage_fold(t: *const Stage, pass: *const Pass, seats: *const Seated, n: i32, did: *mut Wrote) {
+    // SAFETY: see the module's; `seats` has `n` rows and each list of the pass twice as many, and `did` has room for one.
+    unsafe { did.write((*t).fold(&*pass, seats, usize::try_from(n).unwrap_or(0))) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +187,7 @@ mod tests {
         let (mut verdict, mut drawn, mut row, mut left) = ([9u8; 3], [9u8; 3], [Row::default(); 3], [-1; 3]);
         let (mut record, params, mut sphere, zero) = ([Record::default(); 2], [Params::default(); 2], [[0f32; 4]; 2], [0i32; 3]);
         let whole = [const { AtomicUsize::new(0) }; 3];
+        let mut word = [0u64; 3];
         let mut settled = null_mut();
         let mut did = Shared::default();
         // SAFETY: every pointer is to a local with room; the stage is freed once, before what it reads.
@@ -192,6 +202,7 @@ mod tests {
                 verdict: verdict.as_mut_ptr(),
                 drawn_dissolving: drawn.as_mut_ptr(),
                 row: row.as_mut_ptr(),
+                word: word.as_mut_ptr(),
                 left: left.as_mut_ptr(),
                 bone: bone.as_ptr(),
                 lit: no.as_ptr(),
@@ -249,6 +260,7 @@ mod tests {
                 cls: 0,
                 dissolves: 0,
                 ground: 0,
+                word: 7,
                 row: RowCell(Row { tid: 8, ..Row::default() }),
             });
             cxrs_stage_share(t, &pass, 0, 1, &mut did);
@@ -264,6 +276,12 @@ mod tests {
             pass.todo.add(1).write(Todo { rank: 0, facts: facts::RENAMED, ..Todo::default() });
             cxrs_stage_write(t, &pass, 1, 1, &mut wrote);
             assert_eq!((wrote.dirty, wrote.other, *pass.dirty.add(2), *pass.dirty), (2, 1, 0, -1), "its name moved, and it is hidden");
+            // a record of another epoch is written whole, and a seat there is not is nobody's
+            let named = [Seated { slot: 7, ..Seated::default() }, Seated { slot: 0, facts: facts::GONE, ..Seated::default() }];
+            cxrs_stage_fold(t, &Pass { epoch: 1, ..pass }, named.as_ptr(), 2, &mut wrote);
+            assert_eq!((wrote.dirty, wrote.casts_on, *pass.dirty), (1, 0, 0));
+            cxrs_stage_fold(t, &pass, named.as_ptr(), -1, &mut wrote);
+            assert_eq!(wrote, Wrote::default());
             // a walk of the seats is a share a frame, and the first of them is over in this one
             let poses = Poses::default();
             assert_eq!((cxrs_stage_audit(t, &pass, &poses), cxrs_stage_audit(t, &pass, &poses)), (0, 0));
@@ -272,7 +290,7 @@ mod tests {
             let (mut called, mut len) = (core::ptr::null(), 0);
             let mut audited = |k| (cxrs_stage_audited(t, k, &mut called, &mut len), len);
             assert_eq!([0, 1, 3, 4].map(|k| audited(k).0), [0; 4]);
-            assert_eq!((audited(4).1, audited(5).0, audited(-1).0), ("empty seats that are posed".len() as i32, -1, -1));
+            assert_eq!((audited(4).1, audited(7).0, audited(-1).0), ("empty seats that are posed".len() as i32, -1, -1));
 
             cxrs_stage_free(t);
             cxrs_stage_free(null_mut());

@@ -102,7 +102,7 @@ pub const fn sat_add_u32_i32(v: u32, delta: i32) -> u32 {
 /// Total batch-cut classifier (`EmitBatchRow` cut decision + 11-term reason mask + census bucket).
 ///
 /// Proves:
-/// - `should_cut == 1` iff `cur_groups <= 0`, `!same_slots`, or any of the 12 batch-key fields changed.
+/// - `should_cut == 1` iff `cur_groups <= 0`, `!same_slots`, or any of the 13 batch-key fields changed.
 /// - `cull_only_cut == 1 ==> should_cut == 1 && cur_groups > 0`.
 /// - `reason_mask <= CUT_MASK_ALL` (`0x7FF`, every set bit index `< CUT_TERM_COUNT = 11`).
 /// - `census_bucket` is strictly in `{0 (None), 1 (Opaque/Cutout), 2 (Blended)}`.
@@ -121,6 +121,7 @@ pub const fn sat_add_u32_i32(v: u32, delta: i32) -> u32 {
             d.census_bucket == CUT_BUCKET_OPAQUE_CUTOUT,
         (cur_groups > 0 && d.should_cut == 1 && next.cls == prev.cls && next.cls == CLASS_BLENDED as i32) ==>
             d.census_bucket == CUT_BUCKET_BLENDED,
+        (cur_groups > 0 && next.fluid != prev.fluid) ==> d.should_cut == 1,
         (cur_groups > 0 && same_slots && *prev == *next) ==> d.should_cut == 0,
         (next.cls == CLASS_WATER as i32) ==> d.census_bucket == CUT_BUCKET_NONE,
 ))]
@@ -153,6 +154,7 @@ pub const fn classify_batch_cut(
     let d_a2c = next.a2c != prev.a2c;
     let d_decal = next.decal != prev.decal;
     let d_cls = next.cls != prev.cls;
+    let d_fluid = next.fluid != prev.fluid;
 
     let should_cut = !same_slots
         || d_lit
@@ -166,7 +168,8 @@ pub const fn classify_batch_cut(
         || d_cull
         || d_gob
         || d_a2c
-        || d_decal;
+        || d_decal
+        || d_fluid;
 
     if !should_cut {
         return BatchCutDecision {
@@ -188,7 +191,8 @@ pub const fn classify_batch_cut(
         && !d_feat
         && !d_dis
         && !d_cls
-        && !d_blend;
+        && !d_blend
+        && !d_fluid;
 
     let bucket = if d_cls || next.cls < 0 {
         CUT_BUCKET_NONE
@@ -272,45 +276,6 @@ pub fn add_cut_census_slices(dst: &mut [i64], src: &[i64]) {
             verus_builtin::decreases(CUT_TERM_COUNT - t);
         });
         dst[t] = sat_add_i64(dst[t], src[t]);
-        t = t + 1;
-    }
-}
-
-/// Non-negative diff `out[t] = max(0, cur[t] - base[t])` over all `CUT_TERM_COUNT` terms.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
-    requires
-        old(out).len() >= CUT_TERM_COUNT,
-        cur.len() >= CUT_TERM_COUNT,
-        base.len() >= CUT_TERM_COUNT,
-    ensures
-        final(out).len() == old(out).len(),
-        forall|k: int| 0 <= k < CUT_TERM_COUNT as int ==> final(out)@[k] >= 0,
-))]
-pub fn diff_cut_census_slices(out: &mut [i64], cur: &[i64], base: &[i64]) {
-    let mut t: usize = 0;
-    while t < CUT_TERM_COUNT {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                t <= CUT_TERM_COUNT,
-                out.len() == old(out).len(),
-                out.len() >= CUT_TERM_COUNT,
-                cur.len() >= CUT_TERM_COUNT,
-                base.len() >= CUT_TERM_COUNT,
-                forall|k: int| 0 <= k < t as int ==> out@[k] >= 0,
-            ]);
-            verus_builtin::decreases(CUT_TERM_COUNT - t);
-        });
-        let c = cur[t];
-        let b = base[t];
-        let diff = if c <= b {
-            0
-        } else if b < 0 && c > i64::MAX + b {
-            i64::MAX
-        } else {
-            c - b
-        };
-        out[t] = diff;
         t = t + 1;
     }
 }

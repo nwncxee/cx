@@ -74,14 +74,6 @@ public sealed unsafe partial class AlloyRenderer
         return RustHost.P19ScenePaletteMoved(a, b);
     }
 
-    /// <summary>The two motion levels of one model change: the shadow re-bake's coarse step and the velocity
-    /// sweep's fine one.</summary>
-    private static (bool Caster, bool Mover) MoveLevels(in Matrix4x4 was, in Matrix4x4 now)
-    {
-        RustSceneMoveLevelsOut lv = RustHost.P19SceneMoveLevels(in was, in now);
-        return (lv.CasterMoved != 0, lv.MoverMoved != 0);
-    }
-
     /// <summary>Is slot <paramref name="i"/> a mover this frame: its model moved at the sweep's step, a posed skin's
     /// palette changed, or a dangly part was solved.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -126,39 +118,6 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(!PaletteMoved(in a, in b), "a held pose is not a mover");
         pb[17].M42 = 0.002f;
         check.Expect(PaletteMoved(in a, in b), "one bone breathing 2 mm makes the skin a mover");
-
-        Matrix4x4 at = Matrix4x4.CreateTranslation(10f, 20f, 0f);
-        var (c0, m0) = MoveLevels(in at, Matrix4x4.CreateTranslation(10.00005f, 20f, 0f));
-        check.Expect(!c0 && !m0, "a 0,05 mm drift is neither a caster nor a mover");
-        var (c1, m1) = MoveLevels(in at, Matrix4x4.CreateTranslation(10.005f, 20f, 0f));
-        check.Expect(!c1 && m1, "a 5 mm step moves the velocity but does not re-bake the shadow");
-        var (c2, m2) = MoveLevels(in at, Matrix4x4.CreateTranslation(10.02f, 20f, 0f));
-        check.Expect(c2 && m2, "a 2 cm step is both");
-        Matrix4x4 turned = Matrix4x4.CreateRotationZ(0.003f) * at;
-        var (c3, m3) = MoveLevels(in at, in turned);
-        check.Expect(!c3 && m3, "a 0,17 degree turn moves the velocity but does not re-bake the shadow");
-
-        {
-            // A mill wheel turning 0,003 rad a frame: every frame is under the caster step, the fourth is 0,012 past the bake.
-            int i = MaxOwned - 1, keepAt = _recMovedAt[i];
-            Matrix4x4 keepModel = _recCastModel[i];
-            _recMovedAt[i] = _frameSeq - 9;
-            check.Expect(StampCasterMove(i, in at, casterMoved: false, moverMoved: false, enrolled: true) && _recMovedAt[i] == _frameSeq,
-                         "a new tenant is stamped a caster move");
-            _recMovedAt[i] = _frameSeq - 9;
-            int stampedOn = 0;
-            for (int n = 1; n <= 4 && stampedOn == 0; n++)
-            {
-                Matrix4x4 now = Matrix4x4.CreateRotationZ(0.003f * n) * at;
-                if (StampCasterMove(i, in now, casterMoved: false, moverMoved: true, enrolled: false)) stampedOn = n;
-            }
-            check.Expect(stampedOn == 4 && _recMovedAt[i] == _frameSeq, "a slow turn re-bakes its shadow once it adds up to the caster step");
-            _recMovedAt[i] = _frameSeq - 9;
-            Matrix4x4 back = Matrix4x4.CreateRotationZ(0.015f) * at;
-            check.Expect(!StampCasterMove(i, in back, casterMoved: false, moverMoved: true, enrolled: false) && _recMovedAt[i] == _frameSeq - 9,
-                         "a sway that stays within the step of the baked pose does not re-bake");
-            _recMovedAt[i] = keepAt; _recCastModel[i] = keepModel;
-        }
 
         DbFreeBone(DbAllocBone());
         check.Expect(PoseTable.Slots > 0, "the bone stage holds one slot");

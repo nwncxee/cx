@@ -74,11 +74,15 @@ internal static class StagePool
     internal static int Chunks(int workers, ExtenderLog? log)
         => _fault != null && !Back(Stopwatch.GetTimestamp(), log) ? 1 : Math.Min(workers, MaxChunks - 1) + 1;
 
+    /// <summary>A worker that was left inside a job is out of it, and <see cref="LateOut"/> has not said so yet: what was kept of the passes
+    /// before may hold what it wrote.</summary>
+    internal static bool IsOut => _left && Quiet;
+
     /// <summary>GAME THREAD, before a pass: true once, when a worker that was left inside a job is out of it. Whatever it wrote in between
     /// went over words of later frames, so the caller stages everything anew.</summary>
     internal static bool LateOut()
     {
-        if (!_left || !Quiet) return false;
+        if (!IsOut) return false;
         _left = false;
         return true;
     }

@@ -26,26 +26,6 @@ internal struct RustSceneSphere
     public float Cx, Cy, Cz, Radius;
 }
 
-/// <summary>Rolling audit slice matching `cx_core::alloy::renderer_scene::SceneAuditSliceOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSceneAuditSliceOut
-{
-    public int From;
-    public int To;
-    public int NextAt;
-    private int _p0;
-}
-
-/// <summary>Two-tier matrix motion + teleport outcome matching `cx_core::alloy::renderer_scene::SceneMoveLevelsOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSceneMoveLevelsOut
-{
-    public byte CasterMoved;
-    public byte MoverMoved;
-    public byte Teleported;
-    public byte NonFinite;
-}
-
 /// <summary>Sky texture/PBR masks and partitioned record slot matching `cx_core::alloy::renderer_scene::SceneSkyMasksOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustSceneSkyMasksOut
@@ -86,14 +66,6 @@ internal struct RustSceneSwapScanOut
     private byte _p0, _p1, _p2;
 }
 
-/// <summary>Static/dynamic order merge summary matching `cx_core::alloy::renderer_scene::SceneOrderMergeOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSceneOrderMergeOut
-{
-    public int OrderCount;
-    public int DynCount;
-}
-
 /// <summary>2D float vector matching `cx_core::alloy::renderer_scene::SceneVec2Out`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustSceneVec2Out
@@ -125,17 +97,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p19_scene_sky_record_slot(int recOwnCap, int skyN);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_scene_radix_sort_order_keys(
-        ulong* keysA, ulong* keysB, nuint live, ulong diff, byte full64);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_scene_merge_static_and_dyn_order(
-        ulong* staticKeys, nuint staticN, ulong* dynKeys, nuint dynN,
-        int* order, nuint orderLen, int* orderRank, nuint rankLen,
-        int* dynList, nuint dynListLen, int* clsCount, int* clsStart, int* clsEnd,
-        RustSceneOrderMergeOut* outRes);
 
     // =======================================================================
     // 2. Open-Addressed Handle Table, Generation & Bulk Scans
@@ -169,35 +130,6 @@ public static unsafe partial class RustHost
     // =======================================================================
     // 3. Route, Visibility, Casters, DbStage, DbPass, DbSky, EnvMap
     // =======================================================================
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p19_scene_vis_verdict(byte full, byte drifted);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_scene_audit_slice(int count, int at, RustSceneAuditSliceOut* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_scene_vis_drifted(
-        float eyeX, float eyeY, float eyeZ, RustSceneCullPlane* passPlanes, RustSceneCullPlane* visPlanes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_scene_sort_visible(
-        int* vis, int* tmp, nuint n, int* orderRank, nuint rankLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern nuint cxrs_p19_scene_cut_visible_classes(
-        int* vis, nuint n, int* orderRank, nuint rankLen, int* clsEnd, int* visStart, int* visEnd);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern nuint cxrs_p19_scene_sort_cut_mark_visible(
-        int* vis, int* tmp, nuint n, int* orderRank, nuint rankLen,
-        int* clsEnd, int* visStart, int* visEnd, int* visMark, nuint markLen, int markGen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern nuint cxrs_p19_scene_trim_visible_batch(
-        int* vis, nuint from, nuint n, RustSceneCullPlane* planes, float slack,
-        RustSceneBox* boxes, nuint boxesLen, RustSceneSphere* spheres, nuint spheresLen,
-        byte* oMx, nuint mxLen, int* oDbPart, nuint partLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p19_scene_sky_unit_masks(
@@ -238,9 +170,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p19_scene_palette_moved(uint* now, uint* prev);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p19_scene_move_levels(float* was, float* now, RustSceneMoveLevelsOut* outRes);
-
     // =======================================================================
     // 5. Managed Wrappers (`P19Scene*`)
     // =======================================================================
@@ -252,35 +181,6 @@ public static unsafe partial class RustHost
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int P19SceneSkyRecordSlot(int recOwnCap, int skyN)
         => cxrs_p19_scene_sky_record_slot(recOwnCap, skyN);
-
-    internal static bool P19SceneRadixSortOrderKeys(Span<ulong> keysA, Span<ulong> keysB, int live, ulong diff, bool full64)
-    {
-        if (live <= 1) return false;
-        fixed (ulong* pa = keysA)
-        fixed (ulong* pb = keysB)
-            return cxrs_p19_scene_radix_sort_order_keys(pa, pb, (nuint)live, diff, full64 ? (byte)1 : (byte)0) == 1;
-    }
-
-    internal static RustSceneOrderMergeOut P19SceneMergeStaticAndDynOrder(
-        ReadOnlySpan<ulong> staticKeys, ReadOnlySpan<ulong> dynKeys,
-        Span<int> order, Span<int> orderRank, Span<int> dynList,
-        ReadOnlySpan<int> clsCount, Span<int> clsStart, Span<int> clsEnd)
-    {
-        RustSceneOrderMergeOut res = default;
-        fixed (ulong* ps = staticKeys)
-        fixed (ulong* pd = dynKeys)
-        fixed (int* po = order)
-        fixed (int* pr = orderRank)
-        fixed (int* pl = dynList)
-        fixed (int* pcc = clsCount)
-        fixed (int* pcs = clsStart)
-        fixed (int* pce = clsEnd)
-            cxrs_p19_scene_merge_static_and_dyn_order(
-                ps, (nuint)staticKeys.Length, pd, (nuint)dynKeys.Length,
-                po, (nuint)order.Length, pr, (nuint)orderRank.Length,
-                pl, (nuint)dynList.Length, pcc, pcs, pce, &res);
-        return res;
-    }
 
     internal static ulong P19SceneHandleDrop(Span<int> hTid, Span<ulong> hVal, int tid)
     {
@@ -351,85 +251,6 @@ public static unsafe partial class RustHost
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int P19SceneVisVerdict(bool full, bool drifted)
-        => cxrs_p19_scene_vis_verdict(full ? (byte)1 : (byte)0, drifted ? (byte)1 : (byte)0);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static RustSceneAuditSliceOut P19SceneAuditSlice(int count, int at)
-    {
-        RustSceneAuditSliceOut res = default;
-        cxrs_p19_scene_audit_slice(count, at, &res);
-        return res;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool P19SceneVisDrifted(Vector3 eye, ReadOnlySpan<byte> passPlanesBytes, ReadOnlySpan<byte> visPlanesBytes)
-    {
-        if (passPlanesBytes.Length < 6 * P19ScenePlaneBytes || visPlanesBytes.Length < 6 * P19ScenePlaneBytes) return true;
-        fixed (byte* pp = passPlanesBytes)
-        fixed (byte* vp = visPlanesBytes)
-            return cxrs_p19_scene_vis_drifted(eye.X, eye.Y, eye.Z, (RustSceneCullPlane*)pp, (RustSceneCullPlane*)vp) != 0;
-    }
-
-    internal static void P19SceneSortVisible(Span<int> vis, Span<int> tmp, int n, ReadOnlySpan<int> orderRank)
-    {
-        if (n <= 1) return;
-        fixed (int* pv = vis)
-        fixed (int* pt = tmp)
-        fixed (int* pr = orderRank)
-            cxrs_p19_scene_sort_visible(pv, pt, (nuint)n, pr, (nuint)orderRank.Length);
-    }
-
-    internal static int P19SceneCutVisibleClasses(
-        ReadOnlySpan<int> vis, int n, ReadOnlySpan<int> orderRank,
-        ReadOnlySpan<int> clsEnd, Span<int> visStart, Span<int> visEnd)
-    {
-        fixed (int* pv = vis)
-        fixed (int* pr = orderRank)
-        fixed (int* pce = clsEnd)
-        fixed (int* pvs = visStart)
-        fixed (int* pve = visEnd)
-            return (int)cxrs_p19_scene_cut_visible_classes(pv, (nuint)Math.Max(0, n), pr, (nuint)orderRank.Length, pce, pvs, pve);
-    }
-
-    internal static int P19SceneSortCutAndMarkVisible(
-        Span<int> vis, Span<int> tmp, int n, ReadOnlySpan<int> orderRank,
-        ReadOnlySpan<int> clsEnd, Span<int> visStart, Span<int> visEnd,
-        Span<int> visMark, int markGen)
-    {
-        fixed (int* pv = vis)
-        fixed (int* pt = tmp)
-        fixed (int* pr = orderRank)
-        fixed (int* pce = clsEnd)
-        fixed (int* pvs = visStart)
-        fixed (int* pve = visEnd)
-        fixed (int* pvm = visMark)
-            return (int)cxrs_p19_scene_sort_cut_mark_visible(
-                pv, pt, (nuint)Math.Max(0, n), pr, (nuint)orderRank.Length,
-                pce, pvs, pve, pvm, (nuint)visMark.Length, markGen);
-    }
-
-    internal static int P19SceneTrimVisibleBatch(
-        Span<int> vis, int from, int n, ReadOnlySpan<byte> planesBytes, float slack,
-        ReadOnlySpan<byte> boxesBytes, ReadOnlySpan<byte> spheresBytes,
-        ReadOnlySpan<bool> oMx, ReadOnlySpan<int> oDbPart)
-    {
-        if (from >= n || n <= 0 || planesBytes.Length < 6 * P19ScenePlaneBytes) return n;
-        ReadOnlySpan<byte> mxBytes = MemoryMarshal.Cast<bool, byte>(oMx);
-        fixed (int* pv = vis)
-        fixed (byte* pp = planesBytes)
-        fixed (byte* pb = boxesBytes)
-        fixed (byte* ps = spheresBytes)
-        fixed (byte* pmx = mxBytes)
-        fixed (int* ppt = oDbPart)
-            return (int)cxrs_p19_scene_trim_visible_batch(
-                pv, (nuint)Math.Max(0, from), (nuint)n, (RustSceneCullPlane*)pp, slack,
-                (RustSceneBox*)pb, (nuint)(boxesBytes.Length / P19SceneBoxBytes),
-                (RustSceneSphere*)ps, (nuint)(spheresBytes.Length / P19SceneSphereBytes),
-                pmx, (nuint)mxBytes.Length, ppt, (nuint)oDbPart.Length);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static RustSceneSkyMasksOut P19SceneSkyUnitMasks(ReadOnlySpan<uint> unitNames, int recOwnCap, int skyN)
     {
         RustSceneSkyMasksOut res = default;
@@ -494,15 +315,5 @@ public static unsafe partial class RustHost
         fixed (Matrix4x4* pn = now)
         fixed (Matrix4x4* pp = prev)
             return cxrs_p19_scene_palette_moved((uint*)pn, (uint*)pp) != 0;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static RustSceneMoveLevelsOut P19SceneMoveLevels(in Matrix4x4 was, in Matrix4x4 now)
-    {
-        RustSceneMoveLevelsOut res = default;
-        fixed (Matrix4x4* pw = &was)
-        fixed (Matrix4x4* pn = &now)
-            cxrs_p19_scene_move_levels((float*)pw, (float*)pn, &res);
-        return res;
     }
 }

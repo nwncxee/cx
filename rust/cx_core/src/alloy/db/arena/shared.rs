@@ -84,6 +84,20 @@ impl Row {
         self.seq.store(seq.wrapping_add(2), Release);
     }
 
+    /// The format of the range `id`, or the plain one when nobody has it any more.
+    #[inline]
+    pub fn format(&self, id: u32) -> Fmt {
+        loop {
+            let seq = self.seq.load(Acquire);
+            let (at, words) = (self.id.load(Relaxed), self.words.load(Relaxed));
+            fence(Acquire);
+            if seq & 1 == 0 && self.seq.load(Relaxed) == seq {
+                return if at == id { Fmt::of(words.to_le_bytes()[2]) } else { Fmt::default() };
+            }
+            core::hint::spin_loop();
+        }
+    }
+
     /// As C# reads it: `None` while a write is on.
     pub fn read(&self) -> Option<Seen> {
         let seq = self.seq.load(Acquire);

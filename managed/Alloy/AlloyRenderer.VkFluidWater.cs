@@ -2496,7 +2496,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         ref VkFluidArea a = ref s.Area.Current;
         if (a.ObsCandBuilt && a.ObsCandGen == StaticDbSetGen && a.ObsCandBoxGen == StaticBoxGen
-            && a.ObsCandKeyGen == _orderSort.StaticKeyGen && a.ObsCandOwnClock == FluidWater.WaterOwnClock
+            && a.ObsCandKeyGen == OrderTable.StillKeys && a.ObsCandOwnClock == FluidWater.WaterOwnClock
             && a.ObsCandWfClock == FluidWater.WaterfallClock)
             return;
         int n = 0;
@@ -2511,7 +2511,7 @@ public sealed unsafe partial class AlloyRenderer
         a.ObsCandWaterEnd = n;
         a.ObsCandGen = StaticDbSetGen;
         a.ObsCandBoxGen = StaticBoxGen;
-        a.ObsCandKeyGen = _orderSort.StaticKeyGen;
+        a.ObsCandKeyGen = OrderTable.StillKeys;
         a.ObsCandOwnClock = FluidWater.WaterOwnClock;
         a.ObsCandWfClock = FluidWater.WaterfallClock;
         a.ObsCandBuilt = true;
@@ -2639,7 +2639,7 @@ public sealed unsafe partial class AlloyRenderer
                                                   ref int n, Span<int> fmtCount)
     {
         byte targetCls = (byte)cls;
-        int[] dyn = _dynList;
+        ReadOnlySpan<int> dyn = _dynList.AsSpan();
         int dynN = _dynN;
         for (int k = 0; k < dynN; k++)
         {

@@ -37,6 +37,12 @@
 # new place for its past until something else changed or the audit came round, which then said that it had changed with no mark. Now the
 # next frame forgets the step. In `two ways at once` as the game has it these are a hair's breadth with `its own value` and with `another
 # recipe`, and one digest holds both.
+#
+# Changed on purpose: a part the fold finds more than fifty units from where it was has jumped, and has no past, as when a pass finds it.
+# The fold took it for a step, and the pass of the same frame, which sees the record where it is by then, drew it with the motion of the
+# whole way. It keeps its place for its past now, so the pass after has no step to forget: it sends nothing and tells the shadows nothing
+# more, and the part settles a frame sooner. `far away`, `nowhere no more`, `a thousand move` for those that went that far, six jumps of the
+# long session, the pairs with either way and the digests as the game has them follow; nothing but the past of a record moved.
 answers	what a part is: eighteen meshes on five kinds of object, frame 1	wrote 85: seated 85 released 0 rewritten 0, static parts 57
 staged	what a part is: eighteen meshes on five kinds of object, frame 1	85 staged, 0 of them settled, 85 unchanged, 0 dissolve
 records	what a part is: eighteen meshes on five kinds of object, frame 1	_dData:b674f9 _dTexH:3404be _recTid:1d20e4 _recTidS:fd7347 _recTexStamp:b87a6f _recSlotMask:ffd225 _oSlots:ffd225 _oCls:a8b30f _oWash:1ae60c _oBone:ed7697 _oDbLevel:ffd225 _cIdx:173b22 _cOff:627284 _cBase:4517ac _oBox:5e3b6a _dBox:296fb9 _dSph:3efac9 _dCastSph:c6c70d _dCastSlack:ffd225 _castOk:c2fb9a _castFaded:ffd225 _oFading:ffd225 _recMovedAt:03a5b2 _mvMovedAt:03a5b2 _recCastModel:fae949 waits for:a2a913 cast key:c70e76 built:17c919 colours:7149dd
@@ -206,27 +212,25 @@ answers	each way a part changes: a stride no more, frame 2	wrote 0: seated 0 rel
 staged	each way a part changes: a stride no more, frame 2	6 staged, 3 of them settled, 6 unchanged, 0 dissolve
 records	each way a part changes: a stride no more, frame 2	_recMovedAt:aaf632 _mvMovedAt:aaf632
 answers	each way a part changes: far away, frame 1	wrote 3: seated 0 released 0 rewritten 3, static parts 2
-staged	each way a part changes: far away, frame 1	6 staged, 3 of them settled, 3 unchanged, 0 dissolve
+staged	each way a part changes: far away, frame 1	6 staged, 3 of them settled, 6 unchanged, 0 dissolve
 records	each way a part changes: far away, frame 1	_dData:6cae32 _oBox:a88475 _dBox:eb7ce2 _dSph:7e645a _dCastSph:7e645a _recMovedAt:4ce589 _mvMovedAt:4ce589 _recCastModel:39f6ea
 sent	each way a part changes: far away, frame 1	0 2 4
-order	each way a part changes: far away, frame 1	0 2 4 0 2 4
-casters	each way a part changes: far away, frame 1	touched 0 2 4
-clocks	each way a part changes: far away, frame 1	boxes static boxes records else 3
+order	each way a part changes: far away, frame 1	0 2 4
+clocks	each way a part changes: far away, frame 1	boxes static boxes
 answers	each way a part changes: far away, frame 2	wrote 0: seated 0 released 0 rewritten 0
-staged	each way a part changes: far away, frame 2	6 staged, 3 of them settled, 6 unchanged, 0 dissolve
+staged	each way a part changes: far away, frame 2	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
 records	each way a part changes: far away, frame 2	_recMovedAt:495c3f _mvMovedAt:495c3f
 answers	each way a part changes: far away, frame 3	wrote 0: seated 0 released 0 rewritten 0
 staged	each way a part changes: far away, frame 3	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
 records	each way a part changes: far away, frame 3	_recMovedAt:4da8b5 _mvMovedAt:4da8b5
 answers	each way a part changes: far away no more, frame 1	wrote 3: seated 0 released 0 rewritten 3, static parts 2
-staged	each way a part changes: far away no more, frame 1	6 staged, 3 of them settled, 3 unchanged, 0 dissolve
+staged	each way a part changes: far away no more, frame 1	6 staged, 3 of them settled, 6 unchanged, 0 dissolve
 records	each way a part changes: far away no more, frame 1	_dData:8e6ff7 _oBox:b6d4dd _dBox:980419 _dSph:459912 _dCastSph:459912 _recMovedAt:165286 _mvMovedAt:165286 _recCastModel:d91288
 sent	each way a part changes: far away no more, frame 1	0 2 4
-order	each way a part changes: far away no more, frame 1	0 2 4 0 2 4
-casters	each way a part changes: far away no more, frame 1	touched 0 2 4
-clocks	each way a part changes: far away no more, frame 1	boxes static boxes records else 3
+order	each way a part changes: far away no more, frame 1	0 2 4
+clocks	each way a part changes: far away no more, frame 1	boxes static boxes
 answers	each way a part changes: far away no more, frame 2	wrote 0: seated 0 released 0 rewritten 0
-staged	each way a part changes: far away no more, frame 2	6 staged, 3 of them settled, 6 unchanged, 0 dissolve
+staged	each way a part changes: far away no more, frame 2	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
 records	each way a part changes: far away no more, frame 2	_recMovedAt:53ca5a _mvMovedAt:53ca5a
 answers	each way a part changes: turned and grown, frame 1	wrote 3: seated 0 released 0 rewritten 3, static parts 2
 staged	each way a part changes: turned and grown, frame 1	6 staged, 3 of them settled, 3 unchanged, 0 dissolve
@@ -274,15 +278,13 @@ order	each way a part changes: nowhere, frame 3	0 2 4
 casters	each way a part changes: nowhere, frame 3	touched 0 2 4
 clocks	each way a part changes: nowhere, frame 3	records moved 3
 answers	each way a part changes: nowhere no more, frame 1	wrote 3: seated 0 released 0 rewritten 3, static parts 2
-staged	each way a part changes: nowhere no more, frame 1	6 staged, 3 of them settled, 3 unchanged, 0 dissolve
+staged	each way a part changes: nowhere no more, frame 1	6 staged, 3 of them settled, 6 unchanged, 0 dissolve
 records	each way a part changes: nowhere no more, frame 1	_dData:8e6ff7 _dSph:459912 _dCastSph:459912 _recMovedAt:202c13 _mvMovedAt:202c13 _recCastModel:d91288
 batch rows	each way a part changes: nowhere no more, frame 1	0:defb8b 2:20fba7 4:fe8fa2
 sent	each way a part changes: nowhere no more, frame 1	0 2 4
-order	each way a part changes: nowhere no more, frame 1	0 2 4 0 2 4
-casters	each way a part changes: nowhere no more, frame 1	touched 0 2 4
-clocks	each way a part changes: nowhere no more, frame 1	records else 3
+order	each way a part changes: nowhere no more, frame 1	0 2 4
 answers	each way a part changes: nowhere no more, frame 2	wrote 0: seated 0 released 0 rewritten 0
-staged	each way a part changes: nowhere no more, frame 2	6 staged, 3 of them settled, 6 unchanged, 0 dissolve
+staged	each way a part changes: nowhere no more, frame 2	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
 records	each way a part changes: nowhere no more, frame 2	_recMovedAt:e89b06 _mvMovedAt:e89b06
 answers	each way a part changes: half there, frame 1	wrote 3: seated 0 released 0 rewritten 3, static parts 2
 staged	each way a part changes: half there, frame 1	6 staged, 3 of them settled, 6 unchanged, 0 dissolve
@@ -809,35 +811,35 @@ records	two ways at once: three to change, frame 3	_recMovedAt:fa5429 _mvMovedAt
 answers	two ways at once: three to change, frame 4	wrote 0: seated 0 released 0 rewritten 0
 staged	two ways at once: three to change, frame 4	6 staged, 6 of them settled, 6 unchanged, 0 dissolve
 records	two ways at once: three to change, frame 4	_recMovedAt:da793e _mvMovedAt:da793e
-digest	two ways at once: a hair's breadth and each other	327806b4
-digest	two ways at once: a step and each other	cbbf2e00
-digest	two ways at once: a stride and each other	cf96921e
-digest	two ways at once: far away and each other	a44a0560
-digest	two ways at once: turned and grown and each other	4d0eaeed
-digest	two ways at once: nowhere and each other	181e287d
-digest	two ways at once: half there and each other	d87abb85
-digest	two ways at once: faded and each other	99dd5b57
-digest	two ways at once: not explored and each other	89239831
-digest	two ways at once: glows and each other	09d5b46f
-digest	two ways at once: dissolves and each other	8f9d840d
-digest	two ways at once: dissolves unsaid and each other	064dd4a1
-digest	two ways at once: tinted and each other	d1c7522b
-digest	two ways at once: see-through and each other	2d31b6ac
-digest	two ways at once: lit up and each other	5a87a167
-digest	two ways at once: highlighted and each other	ea0738ce
-digest	two ways at once: heard only and each other	932c330c
-digest	two ways at once: hidden and each other	d6454408
-digest	two ways at once: off and each other	4ae7749f
-digest	two ways at once: merged and each other	f0723005
-digest	two ways at once: of another tree and each other	050c3be7
-digest	two ways at once: wet and each other	f0bc02f9
-digest	two ways at once: bobs and each other	0b654dde
-digest	two ways at once: rocks and each other	23f529d6
-digest	two ways at once: worn on another and each other	04557b1f
-digest	two ways at once: shines and each other	bc242525
-digest	two ways at once: its own value and each other	f339770a
-digest	two ways at once: another recipe and each other	e1574588
-digest	two ways at once: marked for nothing and each other	919acb71
+digest	two ways at once: a hair's breadth and each other	fc54b6a4
+digest	two ways at once: a step and each other	c36be844
+digest	two ways at once: a stride and each other	56303564
+digest	two ways at once: far away and each other	f6d4807f
+digest	two ways at once: turned and grown and each other	abf2df5f
+digest	two ways at once: nowhere and each other	26d88c1e
+digest	two ways at once: half there and each other	63d4a0ed
+digest	two ways at once: faded and each other	da4208dc
+digest	two ways at once: not explored and each other	bc909dba
+digest	two ways at once: glows and each other	5af43aed
+digest	two ways at once: dissolves and each other	9da6f08c
+digest	two ways at once: dissolves unsaid and each other	48dc8783
+digest	two ways at once: tinted and each other	57f17e8e
+digest	two ways at once: see-through and each other	d259c646
+digest	two ways at once: lit up and each other	20e9498c
+digest	two ways at once: highlighted and each other	2201d6ea
+digest	two ways at once: heard only and each other	8e7a4d8d
+digest	two ways at once: hidden and each other	5226084e
+digest	two ways at once: off and each other	b55549c2
+digest	two ways at once: merged and each other	2f7a91a8
+digest	two ways at once: of another tree and each other	8cae0fc9
+digest	two ways at once: wet and each other	cb13183f
+digest	two ways at once: bobs and each other	d9e7856c
+digest	two ways at once: rocks and each other	4528f838
+digest	two ways at once: worn on another and each other	4e423d5f
+digest	two ways at once: shines and each other	c0c89d28
+digest	two ways at once: its own value and each other	d9ac2887
+digest	two ways at once: another recipe and each other	2a451fa6
+digest	two ways at once: marked for nothing and each other	2a4aff54
 answers	two ways at once: everything gone	wrote 0: seated 0 released 0 rewritten 0
 staged	two ways at once: everything gone	0 staged, 0 of them settled, 0 unchanged, 0 dissolve
 records	two ways at once: everything gone	_dBox:ca3695 _castOk:f3fab1 _recMovedAt:6ca51b _mvMovedAt:6ca51b
@@ -2692,14 +2694,14 @@ batch rows	many parts: three thousand parts, more names awaited than are told at
 sent	many parts: three thousand parts, more names awaited than are told at once, frame 7	(3072 ec156d 0 1 .. 3071), names too
 order	many parts: three thousand parts, more names awaited than are told at once, frame 7	(6144 375b69 3071 3070 .. 3071)
 answers	many parts: a thousand move, frame 1	wrote 1024: seated 0 released 0 rewritten 1024
-staged	many parts: a thousand move, frame 1	3072 staged, 2016 of them settled, 2048 unchanged, 0 dissolve
+staged	many parts: a thousand move, frame 1	3072 staged, 2016 of them settled, 2825 unchanged, 0 dissolve
 records	many parts: a thousand move, frame 1	_dData:f14c21 _oBox:b2eadf _dBox:1d1050 _dSph:929546 _dCastSph:929546 _recMovedAt:7f9707 _mvMovedAt:7f9707 _recCastModel:945cb3
 sent	many parts: a thousand move, frame 1	(1024 dc803f 2048 2049 .. 3071)
-order	many parts: a thousand move, frame 1	(2048 ee5299 2048 2049 .. 3071)
-casters	many parts: a thousand move, frame 1	touched (1024 dc803f 2048 2049 .. 3071)
-clocks	many parts: a thousand move, frame 1	boxes records else 1024
+order	many parts: a thousand move, frame 1	(1271 fde886 2048 2049 .. 3049)
+casters	many parts: a thousand move, frame 1	touched (247 f0fc69 2048 2049 .. 3049)
+clocks	many parts: a thousand move, frame 1	boxes records else 247
 answers	many parts: a thousand move, frame 2	wrote 0: seated 0 released 0 rewritten 0
-staged	many parts: a thousand move, frame 2	3072 staged, 2016 of them settled, 3072 unchanged, 0 dissolve
+staged	many parts: a thousand move, frame 2	3072 staged, 2779 of them settled, 3072 unchanged, 0 dissolve
 records	many parts: a thousand move, frame 2	_recMovedAt:9f5456 _mvMovedAt:9f5456
 answers	many parts: a thousand move, frame 3	wrote 0: seated 0 released 0 rewritten 0
 staged	many parts: a thousand move, frame 3	3072 staged, 3024 of them settled, 3072 unchanged, 0 dissolve
@@ -2805,8 +2807,8 @@ digest	a long session: frame 39	e1b4960e
 answers	a long session: frame 40	wrote 0: seated 0 released 0 rewritten 0
 staged	a long session: frame 40	37 staged, 34 of them settled, 37 unchanged, 0 dissolve
 records	a long session: frame 40	_recMovedAt:5e15d0 _mvMovedAt:5e15d0
-digest	a long session: frame 41	6db6b9fc
-digest	a long session: frame 42	a7dd4a3b
+digest	a long session: frame 41	d21726e2
+digest	a long session: frame 42	d168370c
 digest	a long session: frame 43	5e6ac530
 digest	a long session: frame 44	c6930069
 digest	a long session: frame 45	6aa331fc
@@ -2821,8 +2823,8 @@ batch rows	a long session: frame 50	24:a64d4d 54:8d15fe
 sent	a long session: frame 50	24 36 54
 order	a long session: frame 50	54 36 24
 clocks	a long session: frame 50	casters cast off 1
-digest	a long session: frame 51	94fbcf61
-digest	a long session: frame 52	58c47d25
+digest	a long session: frame 51	00b702ae
+digest	a long session: frame 52	75a364db
 digest	a long session: frame 53	8e27aea2
 digest	a long session: frame 54	7dbb36f5
 digest	a long session: frame 55	514bc2ca
@@ -2976,14 +2978,13 @@ digest	a long session: frame 157	77b0b1ff
 digest	a long session: frame 158	6bd328e2
 digest	a long session: frame 159	b459ed2f
 answers	a long session: frame 160	wrote 3: seated 0 released 0 rewritten 3, static parts 3
-staged	a long session: frame 160	30 staged, 25 of them settled, 28 unchanged, 0 dissolve
+staged	a long session: frame 160	30 staged, 25 of them settled, 30 unchanged, 0 dissolve
 records	a long session: frame 160	_dData:023e13 _oBox:432ec0 _dBox:858ff8 _dSph:bb4597 _dCastSph:abe624 _castOk:b84626 _oFading:cfff95 _recMovedAt:8ae3ef _mvMovedAt:8ae3ef _recCastModel:4363b0 cast key:db8699
 batch rows	a long session: frame 160	20:b767d4
 sent	a long session: frame 160	20 50 51
-order	a long session: frame 160	20 51 50 51 50
-casters	a long session: frame 160	touched 50 51
-clocks	a long session: frame 160	boxes static boxes cast off 1 records else 2
-digest	a long session: frame 161	46ed01ab
+order	a long session: frame 160	20 51 50
+clocks	a long session: frame 160	boxes static boxes cast off 1
+digest	a long session: frame 161	240ca62a
 digest	a long session: frame 162	e939bbfb
 digest	a long session: frame 163	ecee3022
 digest	a long session: frame 164	a7cb4973
@@ -3022,7 +3023,7 @@ clocks	a long session: frame 180	set casters caster list static keys boxes cast 
 digest	a long session: frame 181	55b4ec61
 digest	a long session: frame 182	7376fbaa
 digest	a long session: frame 183	fee3c58f
-digest	a long session: frame 184	b0aa69f3
+digest	a long session: frame 184	c084b101
 digest	a long session: frame 185	9b2b7ddb
 digest	a long session: frame 186	635a891a
 digest	a long session: frame 187	6fb5b66c
@@ -3126,8 +3127,8 @@ digest	a long session: frame 243	a03461ef
 digest	a long session: frame 244	3c6ce23e
 digest	a long session: frame 245	e91e3de3
 digest	a long session: frame 246	5e0408a0
-digest	a long session: frame 247	33832aa8
-digest	a long session: frame 248	cc26316e
+digest	a long session: frame 247	e1d391d9
+digest	a long session: frame 248	873c33d6
 digest	a long session: frame 249	b9a59c96
 answers	a long session: frame 250	wrote 3: seated 0 released 0 rewritten 3, static parts 4
 staged	a long session: frame 250	165 staged, 151 of them settled, 165 unchanged, 0 dissolve
@@ -3169,8 +3170,8 @@ clocks	a long session: frame 270	set casters caster list static keys records els
 digest	a long session: frame 271	b82cc606
 digest	a long session: frame 272	7453a8d0
 digest	a long session: frame 273	dab3cf10
-digest	a long session: frame 274	6585e650
-digest	a long session: frame 275	fbb809fd
+digest	a long session: frame 274	f8c72841
+digest	a long session: frame 275	0b55daa7
 digest	a long session: frame 276	2e666e3d
 digest	a long session: frame 277	eb7e9dc7
 digest	a long session: frame 278	c5ebb09f
@@ -3233,13 +3234,13 @@ as the game	what a part is: order	7 rows 517324b6
 as the game	what a part is: casters	4 rows 40a72680
 as the game	what a part is: clocks	7 rows 9bcd5368
 as the game	each way a part changes: answers	150 rows 437a6be3
-as the game	each way a part changes: staged	150 rows 17b70ba5
-as the game	each way a part changes: records	150 rows 6e7324fd
+as the game	each way a part changes: staged	150 rows e3c6e7dc
+as the game	each way a part changes: records	150 rows bffe4b35
 as the game	each way a part changes: batch rows	47 rows 716bce58
-as the game	each way a part changes: sent	61 rows ed5c88e5
-as the game	each way a part changes: order	61 rows af2c23ee
-as the game	each way a part changes: casters	34 rows 3dd3c42f
-as the game	each way a part changes: clocks	55 rows 0e628300
+as the game	each way a part changes: sent	58 rows cc1b662b
+as the game	each way a part changes: order	58 rows d8884bd5
+as the game	each way a part changes: casters	31 rows bfcf4276
+as the game	each way a part changes: clocks	52 rows b7e3c1ef
 as the game	two ways at once: answers	5 rows f4929ff2
 as the game	two ways at once: staged	5 rows 924db630
 as the game	two ways at once: records	5 rows 8b5c3aa3
@@ -3248,7 +3249,7 @@ as the game	two ways at once: sent	2 rows 5969a8aa
 as the game	two ways at once: order	2 rows 73454aa6
 as the game	two ways at once: casters	2 rows 497edab5
 as the game	two ways at once: clocks	3 rows 87498f01
-as the game	two ways at once: digest	29 rows e95ca021
+as the game	two ways at once: digest	29 rows b5f5da09
 as the game	a body that glows: answers	10 rows 93dc7dbd
 as the game	a body that glows: staged	10 rows 65a34b04
 as the game	a body that glows: records	10 rows 59a73708
@@ -3351,17 +3352,17 @@ as the game	an area ends: order	4 rows dedc5ac3
 as the game	an area ends: casters	4 rows 1c82b48a
 as the game	an area ends: clocks	5 rows cf509694
 as the game	many parts: answers	19 rows 8627db5d
-as the game	many parts: staged	19 rows 34680bc3
-as the game	many parts: records	19 rows 7e152d7a
+as the game	many parts: staged	19 rows 7aa84be3
+as the game	many parts: records	19 rows 11b3b67a
 as the game	many parts: batch rows	8 rows 5fdbc85e
-as the game	many parts: sent	8 rows e13f0405
-as the game	many parts: order	8 rows 78e0de08
-as the game	many parts: casters	5 rows e1adb964
-as the game	many parts: clocks	8 rows 9b2cc466
-as the game	a long session: digest	270 rows 8606e0b3
+as the game	many parts: sent	8 rows 09f31380
+as the game	many parts: order	8 rows 4a93f524
+as the game	many parts: casters	5 rows b7b89a0e
+as the game	many parts: clocks	8 rows d95c67b6
+as the game	a long session: digest	270 rows 3bfbef5c
 as the game	a long session: answers	31 rows 70366d68
 as the game	a long session: staged	31 rows ef412fb8
-as the game	a long session: records	31 rows 430f5153
+as the game	a long session: records	31 rows 73c10f2f
 as the game	a long session: batch rows	25 rows 49ca49b4
 as the game	a long session: palettes	9 rows 78a24f86
 as the game	a long session: sent	23 rows f9aacbda

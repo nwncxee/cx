@@ -130,71 +130,6 @@ fn oit_order_selfcheck_parity_and_ghost_curve_hardening() {
 }
 
 #[test]
-fn sort_blended_bulk_parity_and_nan_safety() {
-    let mut idx = [10, 11, 12, 13];
-    let mut key = [1.0f32, 9.0, 5.0, 9.0];
-    let mut alpha = [0.1f32, 0.2, 0.3, 0.4];
-    let mut sc = [0u64; 64];
-    let mut si = [0i32; 64];
-    let mut sk = [0.0f32; 64];
-    let mut sa = [0.0f32; 64];
-    let mut st = [0u32; 64];
-    sort_blended_bulk(&mut idx, &mut key, &mut alpha, None, &mut sc, &mut si, &mut sk, &mut sa, None);
-    assert_eq!(idx, [11, 13, 12, 10]);
-    assert_eq!(key, [9.0, 9.0, 5.0, 1.0]);
-    assert_eq!(alpha, [0.2, 0.4, 0.3, 0.1]);
-
-    // > InsertionMax (40 entries), without tie.
-    let mut bi = [0i32; 40];
-    let mut bk = [0.0f32; 40];
-    let mut ba = [0.0f32; 40];
-    for a in 0..40 {
-        bi[a] = 100 + a as i32;
-        bk[a] = (a % 5) as f32;
-        ba[a] = a as f32 * 0.01;
-    }
-    sort_blended_bulk(&mut bi, &mut bk, &mut ba, None, &mut sc, &mut si, &mut sk, &mut sa, None);
-    for r in 0..40 {
-        let want = (4 - r / 8) + 5 * (r % 8);
-        assert_eq!(bi[r], 100 + want as i32);
-        assert_eq!(bk[r], (want % 5) as f32);
-        assert_eq!(ba[r], want as f32 * 0.01);
-    }
-
-    // Small with tie.
-    let mut ti = [42, 103, 512, 200];
-    let mut tk = [9.0f32, 9.0, 9.0, 9.0];
-    let mut ta = [0.9f32, 0.2, 1.0, 0.5];
-    let mut tt = [blend_tie_of(9, 19), blend_tie_of(1, 11), blend_tie_of(0, 10), blend_tie_of(1, 12)];
-    sort_blended_bulk(
-        &mut ti, &mut tk, &mut ta, Some(&mut tt),
-        &mut sc, &mut si, &mut sk, &mut sa, Some(&mut st),
-    );
-    assert_eq!(ti, [512, 103, 200, 42]);
-    assert_eq!(ta, [1.0, 0.2, 0.5, 0.9]);
-
-    // Large (40) with tie + NaN/Inf/-0.0 safety.
-    let mut bt = [0u32; 40];
-    for a in 0..40 {
-        bi[a] = 200 + a as i32;
-        bk[a] = if a == 7 { f32::NAN } else if a == 13 { f32::INFINITY } else if a == 29 { -0.0 } else { (a % 4) as f32 };
-        ba[a] = a as f32 * 0.01;
-        bt[a] = blend_tie_of(9 - (a as i32 / 4), 100 - a as i32);
-    }
-    sort_blended_bulk(
-        &mut bi, &mut bk, &mut ba, Some(&mut bt),
-        &mut sc, &mut si, &mut sk, &mut sa, Some(&mut st),
-    );
-    assert_eq!(bi[0], 213); // +Inf first
-    assert!(bk[39].is_nan()); // NaN sinks deterministically to end
-    for r in 1..39 {
-        let da = float_to_desc_key(bk[r - 1]);
-        let db = float_to_desc_key(bk[r]);
-        assert!(da < db || (da == db && bt[r - 1] <= bt[r]));
-    }
-}
-
-#[test]
 fn sort_u64_radix_and_order_watch_radix_handle_large_and_corrupt_inputs() {
     let mut data = [0u64; 128];
     let mut work = [0u64; 128];
@@ -242,7 +177,7 @@ fn sort_u64_radix_check(data: &mut [u64], work: &mut [u64]) {
 fn cut_census_boundaries_and_cull_relocation_work() {
     let base = BatchCutKeyPod {
         gob_key: 0, vao: 1, tex: 10, feat: 2, cls: CLASS_OPAQUE as i32, blend: 0,
-        mode: 4, lit: 1, dis: 0, no_cull: 0, a2c: 0, decal: 0, _pad0: 0, _pad1: 0, _pad2: 0,
+        mode: 4, lit: 1, dis: 0, no_cull: 0, a2c: 0, decal: 0, fluid: 0, _pad1: 0, _pad2: 0,
     };
     let d0 = classify_batch_cut(0, &base, &base, false);
     assert_eq!(d0.should_cut, 1);
@@ -262,6 +197,13 @@ fn cut_census_boundaries_and_cull_relocation_work() {
     let mut counts = [0i64; CUT_TERM_COUNT];
     apply_cut_census(&mut counts, dc.reason_mask);
     assert_eq!(counts[CUT_TERM_CULL], 1);
+
+    // What the fluid draws cuts too, and then the culling is not alone.
+    let owned = BatchCutKeyPod { fluid: 1, ..base };
+    let df = classify_batch_cut(1, &base, &owned, true);
+    assert_eq!((df.should_cut, df.cull_only_cut, df.reason_mask), (1, 0, 0));
+    let df = classify_batch_cut(1, &cull_only, &owned, true);
+    assert_eq!((df.should_cut, df.cull_only_cut, df.reason_mask), (1, 0, 1 << CUT_TERM_CULL));
 
     // Boundaries with Opaque, Cutout, A2C tail, Decal, OIT-eligible, OIT-sitout, Water, Additive.
     let g_cls = [0, 0, 1, 1, 1, 2, 2, 2, 2, 3, 4];

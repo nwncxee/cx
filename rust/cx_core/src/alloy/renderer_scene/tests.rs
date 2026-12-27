@@ -360,6 +360,18 @@ fn route_drift_arvo_box_motion_teleport_dangly_and_envmap() {
     assert_eq!(lv_tp.mover_moved, 1);
     assert_eq!(lv_tp.teleported, 1);
 
+    // By a hair, by a step of the velocity's alone, by one of the shadow's, and a turn of 0.003.
+    let by = |x: f32| {
+        let mut m = id;
+        m[12] = x;
+        move_levels(&id, &m)
+    };
+    assert_eq!([0.00005, 0.005, 0.02].map(|x| (by(x).caster_moved, by(x).mover_moved)), [(0, 0), (0, 1), (1, 1)]);
+    let mut turned = id;
+    (turned[1], turned[4]) = (0.003, -0.003);
+    let lv = move_levels(&id, &turned);
+    assert_eq!((lv.caster_moved, lv.mover_moved), (0, 1));
+
     // Dangly frame-0 never-moved fix + NaN accumulator immunity.
     assert!(!slot_dangly_moving(true, 0, 0));
     assert!(!slot_dangly_moving(true, 0, 2));

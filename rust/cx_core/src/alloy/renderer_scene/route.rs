@@ -964,50 +964,6 @@ pub fn sort_cut_and_mark_visible(
     total
 }
 
-/// Batched per-candidate AABB frustum trim (`AlloyRenderer.TrimVisible`) over `vis[from..n]`.
-/// Keeps every candidate whose box does not bind it (invalid box, `NeverCull` sphere, or legacy
-/// non-DB matrix slot) or whose box survives `planes` with `slack`. Returns new `vis` count.
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn trim_visible_batch(
-    vis: &mut [i32],
-    from: usize,
-    n: usize,
-    planes: &[SceneCullPlane; 6],
-    slack: f32,
-    boxes: &[SceneBox],
-    spheres: &[SceneSphere],
-    o_mx: &[u8],
-    o_db_part: &[i32],
-) -> usize {
-    let end = n.min(vis.len());
-    if from >= end {
-        return end;
-    }
-    let mut w = from;
-    for k in from..end {
-        let slot = vis[k];
-        if slot < 0 {
-            continue;
-        }
-        let i = slot as usize;
-        let keep = if i >= boxes.len() || i >= spheres.len() || i >= o_mx.len() || i >= o_db_part.len()
-        {
-            true
-        } else {
-            let b = &boxes[i];
-            let s_rad = spheres[i].radius;
-            let legacy_mx = o_mx[i] != 0 && o_db_part[i] < 0;
-            let binds = has_valid_box(b) && s_rad.is_finite() && s_rad < NEVER_CULL && !legacy_mx;
-            !binds || box_in_frustum(planes, b, slack)
-        };
-        if keep {
-            vis[w] = slot;
-            w += 1;
-        }
-    }
-    w
-}
-
 /// Arvo's 18-multiply affine AABB transform + `StaticBoxMoved` delta (`AlloyRenderer.DbWriteWorldBox`).
 ///
 /// Mathematically identical to transforming all 8 box corners through row-major `mat` (`v * M`)

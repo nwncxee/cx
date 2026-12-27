@@ -60,14 +60,9 @@ public static class FrameZones
         /// half, so Restage minus Chase is a lower bound on what a GPU pass could take. SAMPLED
         /// 1-in-<c>AlloyRenderer.ChaseEvery</c> parts and extrapolated: an estimate, not a bracket sum.</summary>
         Chase,
-        /// <summary>Inside <see cref="Scan"/> (NOT subtracted): the route walk's O(world) remainder -- the
-        /// vacated-slot and frustum tests on every slot the gate REJECTS, i.e. the cost of visiting the off-screen
-        /// world at all. SAMPLED 1-in-<c>AlloyRenderer.ChaseEvery</c> slots and extrapolated.</summary>
+        /// <summary>Inside <see cref="Scan"/> (NOT subtracted): the pass's route, one call of Rust's.</summary>
         Route,
-        /// <summary>Inside <see cref="Scan"/> (NOT subtracted), on the slots the gate ACCEPTS: the identity
-        /// and LOD chase (Ident) and the tile-fade, alpha and dissolve chase (Fade). SAMPLED
-        /// 1-in-<c>AlloyRenderer.ChaseEvery</c> and extrapolated -- which of the route's per-part reads
-        /// carries Scan.</summary>
+        /// <summary>Not measured any more; their numbers are kept for those behind them.</summary>
         Ident, Fade,
         /// <summary>Inside <see cref="Prepass"/> (NOT subtracted): the hi-Z pyramid build's CPU side --
         /// the prepass zone read 0,6ms at a render scale where its GPU work was nothing.</summary>

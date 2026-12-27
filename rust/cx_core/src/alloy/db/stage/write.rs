@@ -11,10 +11,11 @@ use super::{Columns, FLAG_CREATURE, HOPS, NEVER_CULL, Pass, Record, Row, STAGED,
 use crate::alloy::async_jobs::mesh_lod_box_flags;
 use crate::alloy::db::arena::layout::sqrt;
 use crate::alloy::db::arena::shared::Seen;
+use crate::alloy::db::cut::word;
 use crate::alloy::db::db_table::INDEX_MASK;
 use crate::alloy::renderer_batches::encode_feat_w;
 use crate::alloy::renderer_scene::{SceneBox, move_levels, world_box_transform_and_diff};
-use crate::alloy::scene::{unseen_alpha, unseen_slot_mask};
+use crate::alloy::scene::unseen_slot_mask;
 
 const OPAQUE: u8 = 0;
 const CUTOUT: u8 = 1;
@@ -75,6 +76,8 @@ pub mod facts {
     pub const CUTS: u32 = 1 << 11;
     /// Its content pair casts for it though it is blended and posed.
     pub const CASTS: u32 = 1 << 12;
+    /// Its part is gone, and only its seat is still there: it casts nothing.
+    pub const GONE: u32 = 1 << 13;
 }
 
 /// One part to stage in full. C# writes `why` as 0; back, it has a bit for every reason the record was written ([`why`]), if
@@ -150,8 +153,8 @@ pub struct Wrote {
     pub tiles: i32,
     pub objects: i32,
     pub creatures: i32,
-    /// A part's shadow began or ceased to fade with it.
-    pub fades: u8,
+    /// Parts whose shadow began or ceased to fade with them.
+    pub fades: i32,
     /// Settled parts whose audit wrote.
     pub misses: i32,
     /// The part whose record was written for no move, of the first there was, and its words before and after; 0 for `why` without.
@@ -245,9 +248,18 @@ impl Stage {
     /// As [`Self::write`].
     unsafe fn at(&self, p: &Pass, todo: &Todo) -> Option<At> {
         let rank = usize::try_from(todo.rank).ok().filter(|&r| r < p.routed as usize)?;
-        // SAFETY: a rank of the pass, and what is compared with a table's length before it is used.
+        // SAFETY: a rank of the pass.
+        unsafe { self.at_slot(p, rank, p.slot.add(rank).read()) }
+    }
+
+    /// The part on `slot`, or `None` when a table does not have what it names.
+    ///
+    /// # Safety
+    /// As [`Self::write`], but for `rank`, which is only passed on.
+    unsafe fn at_slot(&self, p: &Pass, rank: usize, slot: i32) -> Option<At> {
+        // SAFETY: what is compared with a table's length before it is used.
         unsafe {
-            let slot = usize::try_from(p.slot.add(rank).read()).ok().filter(|&i| i < self.settled.len() && i < p.slots as usize)?;
+            let slot = usize::try_from(slot).ok().filter(|&i| i < self.settled.len() && i < p.slots as usize)?;
             let part = usize::try_from((*self.seats.part.add(slot)).load(Relaxed)).ok().filter(|&r| r < self.scene.part_count)?;
             let recipe = usize::try_from((*self.seats.recipe.add(slot)).load(Relaxed)).ok().filter(|&r| r < self.seats.recipes as usize)?;
             let object = (self.scene.part_obj.add(part).read() & INDEX_MASK) as usize;
@@ -276,7 +288,8 @@ impl Stage {
             let cls = p.cls.add(at.rank).read();
             let dissolves = if cls <= BLENDED { p.dissolves.add(at.rank).read() != 0 } else { has(facts::DISSOLVES) };
             out.did.dissolve += i32::from(dissolves);
-            let f = self.frame(p, c, at, todo, cls, dissolves);
+            let bare = if cls == BLENDED && has(facts::BARE) { NO_SHADOW_BIT } else { 0 };
+            let f = self.frame(p, c, at, todo.feat, if dissolves { 1.0 } else { 0.0 }, c.slots.add(at.slot).read() | bare);
 
             let gate = &*self.seats.gate.add(i);
             let enroll = gate.enroll.load(Relaxed);
@@ -336,25 +349,27 @@ impl Stage {
             gate.rec_frame.store(p.frame, Relaxed);
             gate.rec_enroll.store(enroll, Relaxed);
 
-            self.write_cast(p, c, at, enroll, has(facts::CASTS), out);
+            self.write_cast(p, c, at, enroll, todo.facts, out);
             p.drawn_dissolving.add(at.rank).write(dissolves.into());
             let row = self.row(p, c, at, todo, cls, dissolves);
             p.row.add(at.rank).write(row);
+            let word = word::of(&row);
+            p.word.add(at.rank).write(word);
             p.verdict.add(at.rank).write(STAGED);
             let named = has(facts::RENAMED) || has(facts::RESTATED);
             if was_settled && (written || named) {
                 out.did.misses += 1;
                 todo.why = reasons | if named { why::NAMES } else { 0 } | MISS;
             }
-            self.settle(p, at, todo, &row, written, enroll);
+            self.settle(p, at, todo, &row, word, written, enroll);
         }
     }
 
-    /// What this frame asks of the record.
+    /// What this frame asks of the record, which samples the `maps`.
     ///
     /// # Safety
     /// As [`Self::write`].
-    unsafe fn frame(&self, p: &Pass, c: &Columns, at: At, todo: &Todo, cls: u8, dissolves: bool) -> Frame {
+    unsafe fn frame(&self, p: &Pass, c: &Columns, at: At, feature: i32, dissolve: f32, maps: i32) -> Frame {
         let s = &self.scene;
         // SAFETY: a slot, part, recipe and object of the tables.
         unsafe {
@@ -369,14 +384,14 @@ impl Stage {
             let bone = p.bone.add(i).read();
             let mut f = Frame {
                 model,
-                dissolve: if dissolves { 1.0 } else { 0.0 },
+                dissolve,
                 alpha,
                 lit: at.lit,
                 ambient: [0.0; 3],
                 diffuse: [0.0; 3],
                 emissive: [0.0; 3],
                 slots: 0.0,
-                feat: [todo.feat as f32, if at.posed { bone as f32 } else { feat[1] }],
+                feat: [feature as f32, if at.posed { bone as f32 } else { feat[1] }],
             };
             if at.lit {
                 let r = &self.recipes;
@@ -386,8 +401,7 @@ impl Stage {
                 f.ambient = core::array::from_fn(|k| word(k, r.ambient) * tint[k]);
                 f.diffuse = core::array::from_fn(|k| word(k, r.diffuse) * tint[k]);
                 f.emissive = core::array::from_fn(|k| lit[k] + glow[k]);
-                let bare = if cls == BLENDED && todo.facts & facts::BARE != 0 { NO_SHADOW_BIT } else { 0 };
-                let mask = c.slots.add(i).read() | bare | (*p.params.add(i)).slot_flags;
+                let mask = maps | (*p.params.add(i)).slot_flags;
                 let shade = unseen_slot_mask(self.dim(o).amount, SILHOUETTE_LEVELS, SILHOUETTE_SHIFT);
                 f.slots = ((mask | shade) & SLOT_BITS) as f32;
             }
@@ -446,8 +460,7 @@ impl Stage {
     /// The alpha an object draws with, from the game's.
     unsafe fn object_alpha(&self, p: &Pass, o: usize, alpha: f32, lit: bool) -> f32 {
         // SAFETY: as said.
-        let d = unsafe { self.dim(o) };
-        if d.amount <= 0.0 { alpha } else { unseen_alpha(d.amount, d.on != 0, alpha, lit, p.unseen_opacity, p.unseen_glow != 0) }
+        unsafe { self.scene.object_alpha(o, alpha, lit, p.unseen_opacity, p.unseen_glow != 0) }
     }
 
     /// The word of a record of object `o` that says how wet it is.
@@ -664,12 +677,12 @@ impl Stage {
     ///
     /// # Safety
     /// As [`Self::write`].
-    unsafe fn write_cast(&self, p: &Pass, c: &Columns, at: At, enroll: i32, content: bool, out: &mut Out) {
+    unsafe fn write_cast(&self, p: &Pass, c: &Columns, at: At, enroll: i32, facts: u32, out: &mut Out) {
         let i = at.slot;
         // SAFETY: as [`Self::frame`].
         unsafe {
             let (mut fading, mut faded) = (false, false);
-            let casts = enroll != 0 && self.shown(at) && {
+            let casts = enroll != 0 && facts & facts::GONE == 0 && self.shown(at) && {
                 fading = self.scene.part_fade.add(at.part).read() < 1.0;
                 let cls = c.cls.add(i).read();
                 let tint = (*self.scene.obj_tint.add(at.object))[3];
@@ -679,7 +692,7 @@ impl Stage {
                 let lod_hidden = tree != 0 && i32::from(tree) != i32::from(self.scene.obj_lod_shown.add(at.object).read()) + 1;
                 // a decal lies on terrain that casts, and off a slope's by centimetres: it would shade what it lies on
                 !(fading || tint <= 0.0 || alpha <= 0.0 || lod_hidden || c.decal.add(i).read() != 0)
-                    && (cls <= CUTOUT || cls == BLENDED && (!at.posed || content))
+                    && (cls <= CUTOUT || cls == BLENDED && (!at.posed || facts & facts::CASTS != 0))
             };
             let casts_was = c.cast_ok.add(i).read() != 0;
             if fading != (c.fading.add(i).read() != 0) || faded != (c.cast_faded.add(i).read() != 0) || casts != casts_was {
@@ -688,7 +701,7 @@ impl Stage {
             c.fading.add(i).write(fading.into());
             if faded != (c.cast_faded.add(i).read() != 0) {
                 c.cast_faded.add(i).write(faded.into());
-                out.did.fades = 1;
+                out.did.fades += 1;
             }
             if casts != casts_was {
                 c.cast_ok.add(i).write(casts.into());
@@ -807,7 +820,7 @@ impl Stage {
     /// # Safety
     /// As [`Self::write`].
     #[expect(clippy::too_many_arguments, reason = "what the stage of the part came to")]
-    unsafe fn settle(&self, p: &Pass, at: At, todo: &Todo, row: &Row, written: bool, enroll: i32) {
+    unsafe fn settle(&self, p: &Pass, at: At, todo: &Todo, row: &Row, word: u64, written: bool, enroll: i32) {
         // SAFETY: as [`Self::frame`].
         unsafe {
             let s = &mut *self.settled[at.slot].get();
@@ -830,6 +843,7 @@ impl Stage {
                 cls: row.cls,
                 dissolves: row.dissolves,
                 ground: (todo.facts & facts::GROUND != 0).into(),
+                word,
                 row: super::RowCell(*row),
             };
         }
@@ -934,6 +948,8 @@ fn filled(b: &SceneBox) -> bool {
         && b.max_z >= b.min_z
         && [b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z] != [0.0; 6]
 }
+
+pub mod fold;
 
 #[cfg(test)]
 mod tests;

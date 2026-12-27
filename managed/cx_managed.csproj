@@ -116,6 +116,8 @@
     <EmbeddedResource Include="Alloy/Golden/Fixtures/SeatOracle.tsv" LogicalName="golden/SeatOracle" />
     <!-- What a colour pass stages for the seats of a fixed script, recorded once (StageOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/StageOracle.tsv" LogicalName="golden/StageOracle" />
+    <!-- Which seats a colour pass draws in a fixed script, in which order and batches, recorded once (OrderOracle). -->
+    <EmbeddedResource Include="Alloy/Golden/Fixtures/OrderOracle.tsv" LogicalName="golden/OrderOracle" />
     <!-- What the recipe table, the content rows and the material parser make of a fixed script, recorded once (RecipeOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/RecipeOracle.tsv" LogicalName="golden/RecipeOracle" />
   </ItemGroup>

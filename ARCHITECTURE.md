@@ -80,7 +80,8 @@ the pose tables may move and models may be freed there. A wait of half a second 
 A worker that hangs must not hang the game: after five seconds, in which the time the PC slept does not count, the frame goes on without
 it as after a share that throws. Until it is out (`StagePool.Quiet`) the game thread stages alone, no model is freed and no pose slot is
 given away, for it may read either whenever it goes on. What it writes then may show for a frame: the first pass after it is out is staged
-from nothing (`StagePool.LateOut`).
+from nothing (`StagePool.LateOut`) and replays no bucket kept from before. It may write between the cut and the batches too, so these go by
+what the cut answered and by the seats of the route, which no worker writes; the rest of a row only says what the draw looks like.
 
 A share that throws breaks the pass (`StageBroke`). Nobody knows then which of its parts were written and which were only resolved, so none
 of the lists count: the records' epoch moves, the game thread stages the pass alone and from nothing, which marks every record, bound and

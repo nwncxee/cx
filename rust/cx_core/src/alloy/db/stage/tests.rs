@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use super::*;
 use crate::alloy::db::arena::shared::Shared as Arena;
+use crate::alloy::db::cut::word;
 use crate::alloy::db::recipes::Recipes;
 use crate::alloy::db::seats::{Gate, Seats, Sizes};
 
@@ -31,6 +32,7 @@ pub(super) struct World {
     pub(super) verdict: Vec<u8>,
     pub(super) drawn: Vec<u8>,
     pub(super) row: Vec<Row>,
+    pub(super) word: Vec<u64>,
     pub(super) left: Vec<i32>,
     pub(super) bone: Vec<i32>,
     pub(super) lit: Vec<u8>,
@@ -291,6 +293,7 @@ impl World {
             verdict: vec![9; N],
             drawn: vec![9; N],
             row: vec![Row::default(); N],
+            word: vec![0; N],
             left: vec![-1; N],
             bone: vec![-1; N],
             lit: vec![1; N],
@@ -340,6 +343,7 @@ impl World {
             verdict: self.verdict.as_mut_ptr(),
             drawn_dissolving: self.drawn.as_mut_ptr(),
             row: self.row.as_mut_ptr(),
+            word: self.word.as_mut_ptr(),
             left: self.left.as_mut_ptr(),
             bone: self.bone.as_ptr(),
             lit: self.lit.as_ptr(),
@@ -441,6 +445,7 @@ impl World {
                 cls: 1,
                 dissolves: 0,
                 ground: self.ground[i],
+                word: word::of(&row),
                 row: RowCell(row),
             };
             // SAFETY: a slot of the stage, and nobody else is in it.

@@ -45,7 +45,12 @@ public static unsafe partial class DbFeed
     /// -- 0 on a frame in which nothing changed, which is the property the whole scheme rests on.</summary>
     internal static int TakeFrame()
     {
-        FinishFold(-2);   // what a frame that threw has left
+        if (_fold.At < _fold.Lines.N || _fold.More)
+        {
+            // what a frame that threw has left; a pass may have come before it
+            AlloyRenderer.DbSeatsWrittenLate();
+            FinishFold(-2);
+        }
         ref SeatTable.Tally did = ref _fold.Did;
         if (did.Owed == 0 && SceneDb.Objects.DirtyCount == 0 && SceneDb.Parts.DirtyCount == 0)
             did.Seated = did.Released = did.Rewritten = did.StillLast = 0;
@@ -72,22 +77,28 @@ public static unsafe partial class DbFeed
         FoldState f = _fold;
         while (true)
         {
-            while (f.At < f.Lines.N)
+            try
             {
-                ref SeatLine l = ref f.Lines.At[f.At++];
-                if (DoLine(in l)) continue;
-                l.Waits = true;
-                f.More = true;
+                while (f.At < f.Lines.N)
+                {
+                    ref SeatLine l = ref f.Lines.At[f.At++];
+                    if (DoLine(in l)) continue;
+                    l.Waits = true;
+                    f.More = true;
+                }
             }
+            finally { AlloyRenderer.DbStageNamed(); }   // whoever was named before a line threw is staged all the same
             if (!f.More) return;
             FoldPiece(next);
             next = -1;
         }
     }
 
-    /// <summary>False when the part could not be staged yet.</summary>
+    /// <summary>False when the part could not be staged yet. Parts that follow each other are only named, and staged with one call
+    /// before anything else is done.</summary>
     private static bool DoLine(in SeatLine l)
     {
+        if (l.What != SeatDo.Stage) AlloyRenderer.DbStageNamed();
         switch (l.What)
         {
             case SeatDo.Stage: return StagePart(in l);
@@ -111,7 +122,7 @@ public static unsafe partial class DbFeed
         if (SeatTable.Part[l.Slot] != l.Row) return true;   // a line left from a frame that threw, and the part has gone since
         if ((l.How & SeatLine.Textures) != 0) AlloyRenderer.DbTexDirty(l.Slot);
         if ((l.How & SeatLine.Values) != 0) AlloyRenderer.DbObjectValuesChanged(l.Slot);
-        return AlloyRenderer.DbStage(l.Slot);
+        return AlloyRenderer.DbNameStage(l.Slot);
     }
 
     /// <summary>Offers a recipe to a part that has none, and folds the part with it; one that keeps none gives its seat up.</summary>
