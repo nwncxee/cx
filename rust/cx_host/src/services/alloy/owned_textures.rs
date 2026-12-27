@@ -2328,6 +2328,18 @@ pub fn vk_seat_synthetic(gl: u32, image_id: u32) {
     host_lock().lock().vk.by_name.insert(gl, entry);
 }
 
+/// A texture for a check, whose place among those a shader indexes is `index`; 0 waits for room.
+pub fn vk_index_synthetic(gl: u32, index: u32) {
+    let entry = VkTexEntryMetaPod {
+        drawn: i64::MIN,
+        gl,
+        image_id: index,
+        handle: index,
+        ..VkTexEntryMetaPod::default()
+    };
+    host_lock().lock().vk.by_name.insert(gl, entry);
+}
+
 pub fn vk_unpark_synthetic(gl: u32) {
     let mut g = host_lock().lock();
     g.vk.by_name.remove(gl);

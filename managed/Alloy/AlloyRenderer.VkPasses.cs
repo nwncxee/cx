@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
@@ -634,106 +635,30 @@ public sealed unsafe partial class AlloyRenderer
         }
         s.WhiteIndex = VkTextures.Index(OwnedTextures.WhiteTid());
         s.NullIndex = VkTextures.Index(OwnedTextures.NullTid());
-        VkTexHCacheState hc = _vkTexHCache;
-        if (hc.Src.Length < cap)
-        {
-            int nextCap = Math.Max(cap, hc.Src.Length == 0 ? 1024 : hc.Src.Length * 2);
-            hc.Src = new TexHandles[nextCap];
-            hc.SlotEpoch = new int[nextCap];
-            hc.Epoch = 0;
-        }
-        long mutGen = VkTextures.MutateGen;
-        if (hc.Dev != s.Dev || hc.TexH != s.TexH || !ReferenceEquals(hc.Table, s.TexHTable)
-            || hc.MutateGen != mutGen
-            || hc.White != s.WhiteIndex || hc.Null != s.NullIndex || hc.Epoch == 0)
-        {
-            hc.Dev = s.Dev;
-            hc.TexH = s.TexH;
-            hc.Table = s.TexHTable;
-            hc.MutateGen = mutGen;
-            hc.White = s.WhiteIndex;
-            hc.Null = s.NullIndex;
-            if (++hc.Epoch == 0)
-            {
-                Array.Clear(hc.SlotEpoch);
-                hc.Epoch = 1;
-            }
-        }
+        whole = PlanSends(s, cap, whole, VkTextures.MutateGen);
         ReadOnlySpan<byte> rec = MemoryMarshal.AsBytes(_dData.AsSpan(0, cap));
         int rb = DrawFloats * sizeof(float), hb = TexHandles.MaterialSlots * sizeof(uint);
-        int u = 0;
-        if (!whole)
-        {
-            int nd = Math.Min(s.DirtyN, s.Dirty.Length);
-            if (nd > 1)
-            {
-                bool sorted = true;
-                for (int d = 1; d < nd; d++)
-                    if (s.Dirty[d] < s.Dirty[d - 1]) { sorted = false; break; }
-                if (!sorted) Array.Sort(s.Dirty, 0, nd);
-            }
-            int prev = -1;
-            for (int d = 0; d < nd; d++)
-            {
-                int slot = s.Dirty[d];
-                if (slot < 0) continue;
-                if (slot >= cap) break;
-                if (slot == prev) continue;
-                s.Dirty[u++] = prev = slot;
-            }
-            if (u * 2 > cap)
-            {
-                RecordUploads.Claim(RecordWhole.Handover);
-                whole = true;
-            }
-        }
+        ReadOnlySpan<byte> textures = MemoryMarshal.AsBytes(s.TexHTable.AsSpan(0, cap * TexHandles.MaterialSlots));
         if (whole)
         {
-            for (int r = 0; r < cap; r++) VkHandles(r);
             cl.UpdateBuffer(s.Records, 0, rec);
-            cl.UpdateBuffer(s.TexH, 0, MemoryMarshal.AsBytes(s.TexHTable.AsSpan(0, cap * TexHandles.MaterialSlots)));
+            cl.UpdateBuffer(s.TexH, 0, textures);
             RecordUploads.NoteWhole((long)cap * (rb + hb));
         }
         else
         {
-            const int MaxRecGap = 12, MaxTexGap = 16;
-            int runs = 0;
             long sent = 0;
-            for (int d = 0; d < u;)
+            foreach (SlotRun run in _sends.Records)
             {
-                int first = s.Dirty[d];
-                int last = first;
-                while (++d < u && s.Dirty[d] <= last + 1 + MaxRecGap)
-                    last = s.Dirty[d];
-                int count = last - first + 1;
-                cl.UpdateBuffer(s.Records, (long)first * rb, rec.Slice(first * rb, count * rb));
-                sent += (long)count * rb;
-                runs++;
+                cl.UpdateBuffer(s.Records, (long)run.First * rb, rec.Slice(run.First * rb, run.Count * rb));
+                sent += (long)run.Count * rb;
             }
-            int texStart = -1, texLast = -1;
-            for (int d = 0; d < u; d++)
+            foreach (SlotRun run in _sends.Textures)
             {
-                int r = s.Dirty[d];
-                if (!VkHandles(r)) continue;
-                if (texStart < 0) { texStart = texLast = r; }
-                else if (r <= texLast + 1 + MaxTexGap) { texLast = r; }
-                else
-                {
-                    int texCount = texLast - texStart + 1;
-                    cl.UpdateBuffer(s.TexH, (long)texStart * hb,
-                                    MemoryMarshal.AsBytes(s.TexHTable.AsSpan(texStart * TexHandles.MaterialSlots, texCount * TexHandles.MaterialSlots)));
-                    sent += (long)texCount * hb;
-                    texStart = texLast = r;
-                }
+                cl.UpdateBuffer(s.TexH, (long)run.First * hb, textures.Slice(run.First * hb, run.Count * hb));
+                sent += (long)run.Count * hb;
             }
-            if (texStart >= 0)
-            {
-                int texCount = texLast - texStart + 1;
-                cl.UpdateBuffer(s.TexH, (long)texStart * hb,
-                                MemoryMarshal.AsBytes(s.TexHTable.AsSpan(texStart * TexHandles.MaterialSlots, texCount * TexHandles.MaterialSlots)));
-                sent += (long)texCount * hb;
-            }
-            RecordUploads.NoteDelta(runs, sent);
+            RecordUploads.NoteDelta(_sends.Records.Count, sent);
         }
         s.DirtyN = 0; s.DirtyAll = false;
         long slotBytes = Math.Max((long)_drawN * sizeof(int), 4);
@@ -836,6 +761,125 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (runStart >= 0)
             cl.UpdateBuffer(dst, (long)runStart * BoneBytes, bytes.Slice(runStart * BoneBytes, (runEnd - runStart + 1) * BoneBytes));
+    }
+
+    /// <summary>Records that lie together.</summary>
+    internal readonly record struct SlotRun(int First, int Count);
+
+    /// <summary>What the last <see cref="PlanSends"/> said goes to the device.</summary>
+    private sealed class SendState
+    {
+        public readonly List<SlotRun> Records = [], Textures = [];
+        public int TableForCheck;
+    }
+
+    private static readonly SendState _sends = new();
+
+    /// <summary>Lists what of the first <paramref name="cap"/> records and of their textures goes to the device, and puts each texture's place
+    /// into the table that is sent. True when all of it goes.</summary>
+    private static bool PlanSends(VkColourState s, int cap, bool whole, long mutGen)
+    {
+        VkTexHCacheState hc = _vkTexHCache;
+        if (hc.Src.Length < cap)
+        {
+            int nextCap = Math.Max(cap, hc.Src.Length == 0 ? 1024 : hc.Src.Length * 2);
+            hc.Src = new TexHandles[nextCap];
+            hc.SlotEpoch = new int[nextCap];
+            hc.Epoch = 0;
+        }
+        if (hc.Dev != s.Dev || hc.TexH != s.TexH || !ReferenceEquals(hc.Table, s.TexHTable)
+            || hc.MutateGen != mutGen
+            || hc.White != s.WhiteIndex || hc.Null != s.NullIndex || hc.Epoch == 0)
+        {
+            hc.Dev = s.Dev;
+            hc.TexH = s.TexH;
+            hc.Table = s.TexHTable;
+            hc.MutateGen = mutGen;
+            hc.White = s.WhiteIndex;
+            hc.Null = s.NullIndex;
+            if (++hc.Epoch == 0)
+            {
+                Array.Clear(hc.SlotEpoch);
+                hc.Epoch = 1;
+            }
+        }
+        int u = 0;
+        if (!whole)
+        {
+            int nd = Math.Min(s.DirtyN, s.Dirty.Length);
+            if (nd > 1)
+            {
+                bool sorted = true;
+                for (int d = 1; d < nd; d++)
+                    if (s.Dirty[d] < s.Dirty[d - 1]) { sorted = false; break; }
+                if (!sorted) Array.Sort(s.Dirty, 0, nd);
+            }
+            int prev = -1;
+            for (int d = 0; d < nd; d++)
+            {
+                int slot = s.Dirty[d];
+                if (slot < 0) continue;
+                if (slot >= cap) break;
+                if (slot == prev) continue;
+                s.Dirty[u++] = prev = slot;
+            }
+            if (u * 2 > cap)
+            {
+                RecordUploads.Claim(RecordWhole.Handover);
+                whole = true;
+            }
+        }
+        _sends.Records.Clear(); _sends.Textures.Clear();
+        if (whole)
+        {
+            for (int r = 0; r < cap; r++) VkHandles(r);
+            return true;
+        }
+        const int MaxRecGap = 12, MaxTexGap = 16;
+        for (int d = 0; d < u;)
+        {
+            int first = s.Dirty[d], last = first;
+            while (++d < u && s.Dirty[d] <= last + 1 + MaxRecGap) last = s.Dirty[d];
+            _sends.Records.Add(new SlotRun(first, last - first + 1));
+        }
+        int texStart = -1, texLast = -1;
+        for (int d = 0; d < u; d++)
+        {
+            int r = s.Dirty[d];
+            if (!VkHandles(r)) continue;
+            if (texStart >= 0 && r > texLast + 1 + MaxTexGap) { _sends.Textures.Add(new SlotRun(texStart, texLast - texStart + 1)); texStart = -1; }
+            if (texStart < 0) texStart = r;
+            texLast = r;
+        }
+        if (texStart >= 0) _sends.Textures.Add(new SlotRun(texStart, texLast - texStart + 1));
+        return false;
+    }
+
+    /// <summary>One plan, as <see cref="SendRows"/> reads it.</summary>
+    private ref struct SendForCheck
+    {
+        internal bool Whole;
+        internal List<SlotRun> Records, Names;
+        internal Span<uint> Table;
+    }
+
+    /// <summary>Plans a frame as <see cref="VkUploads"/> does, over table <paramref name="table"/> of <paramref name="cap"/> records.</summary>
+    private static SendForCheck PlanForCheck(int cap, int table, long gen, uint white, uint none)
+    {
+        VkColourState s = _vkc;
+        if (table != _sends.TableForCheck) { _sends.TableForCheck = table; s.TexHTable = new uint[cap * TexHandles.MaterialSlots]; _vkTexHCache.Epoch = 0; }
+        (s.WhiteIndex, s.NullIndex) = (white, none);
+        bool whole = PlanSends(s, cap, s.DirtyAll, gen);
+        (s.DirtyN, s.DirtyAll) = (0, false);
+        return new SendForCheck { Whole = whole, Records = _sends.Records, Names = _sends.Textures, Table = s.TexHTable };
+    }
+
+    /// <summary>Nothing of what was planned is known any more.</summary>
+    private static void ForgetSends()
+    {
+        VkColourState s = _vkc;
+        (s.TexHTable, s.RecCap, s.WhiteIndex, s.NullIndex, _sends.TableForCheck) = ([], 0, 0, 0, 0);
+        _vkTexHCache.Epoch = 0;
     }
 
     private static bool SameTexHandles(in TexHandles a, in TexHandles b)
