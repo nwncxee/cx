@@ -81,6 +81,11 @@ pub unsafe fn bind(phonon: *mut c_void, openal: *mut c_void) -> i32 {
     0
 }
 
+/// OpenAL's entry points, empty until [`bind`].
+pub fn al_fns() -> &'static AlFns {
+    CORE.al()
+}
+
 /// Starts "CX sound sim" and "CX sound bake". False when the OS refused a thread.
 pub fn start_workers() -> bool {
     thread::spawn_detached(b"CX sound sim\0", sim_main) && thread::spawn_detached(b"CX sound bake\0", bake_main)

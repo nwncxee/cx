@@ -61,7 +61,8 @@ internal static class SoundKnobs
         Normalize = G.Slider("normalize", "Balance sound loudness", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced, changed: SoundService.Push,
             help: "Gently evens out overly loud or quiet recordings so ambience stays under combat and speech. Set to 0 to leave original volumes.");
         Crossfade = G.Toggle("crossfade", "Crossfade music & ambience", true, Tier.Advanced,
-            help: "Smoothly blends new music and area ambience in while the previous track fades out.");
+            help: "Smoothly blends new music and area ambience in while the previous track fades out, also from one area to the "
+                + "next: rain that falls in both plays on through the load.");
 
         G.Section("Output device");
         Output = G.Dropdown("output", "Audio output", new[] { OutAuto, OutHeadphones, OutSpeakers }, OutAuto,

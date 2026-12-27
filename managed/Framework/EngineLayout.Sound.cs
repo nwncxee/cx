@@ -18,4 +18,12 @@ public static unsafe partial class EngineLayout
     /// <summary>CExoStreamingSoundSourceInternal -&gt; OpenAL <c>ALuint</c> source handle at +0x0 on both
     /// Linux (<c>SetVolume</c> @0x577790) and Windows (<c>Pause</c> rva 0x1df0e0).</summary>
     public static readonly int StreamInternalSource = Field<uint>("CExoStreamingSoundSourceInternal", "source");
+
+    /// <summary>CExoStreamingSoundSourceInternal -&gt; the 16-byte NUL-padded <c>CResRef</c> of the file it was last told to
+    /// play, which <c>GetFilePlaying</c> copies out (Linux @0x574350, Windows rva 0x1d99d0: +0xa0 on both).</summary>
+    public static readonly int StreamInternalFile = Field<byte>("CExoStreamingSoundSourceInternal", "file", count: 16);
+
+    /// <summary>CExoSoundSourceInternal -&gt; the 16-byte NUL-padded <c>CResRef</c> of its sound, in the <c>CResHelper</c> base
+    /// whose <c>SetResRef</c> writes it (Linux @0x575060, Windows rva 0x1da070: +0x10 on both).</summary>
+    public static readonly int SoundSrcResRef = Field<byte>("CExoSoundSourceInternal", "resref", count: 16);
 }

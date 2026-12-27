@@ -116,6 +116,31 @@ fade-in CX arms with `StartFade`. The engine keys every stream list by the Inter
 writes; a finished spare is `Reset` to free the file it holds. The low-sound "truncated" mode (one stream for both)
 is left alone.
 
+### Over an area change
+
+An area change used to be silence: `CNWCArea::UnloadArea` (Linux @0x709fc0, Windows rva 0x7e7770) mutes the engine
+over 500 ms, cuts every sound object off with no fade, and starts to fade the two streams out -- and
+`CExoSoundInternal::Render` stops every stream that is fading out once the mute is done, so a spare died there too. Under
+the same knob, `sound.crossfade`, what the left area played now goes on through the load at its own gain and gives way when
+the new area is heard. The rules are `cx_core`'s `sound_carry`, the hooks `sound/carry.rs` beside `sound.rs`.
+
+- **When.** Only what the engine stops inside `CNWCMessage::HandleServerToPlayerArea`'s minor 1, which unloads one area and
+  loads the next. A server switch, the main menu and the exit unload an area from elsewhere and sound as they did. The new
+  area is heard from `CNWCArea::StartSounds`, the only caller of `CExoSound::SetEnvironment`.
+- **Streams.** The playing Internal goes to the spare with no fade armed, which the mute leaves playing. If the new area
+  starts the same file, the engine's handle gets that Internal back, so the bed or the track never restarts; else it fades
+  out over 1.5 s.
+- **Area-wide loops** (a sound object with no position: groups 2 and 19, looping). Before the engine stops its source, CX
+  starts one of its own on the same buffer at the same sample, and keeps the buffer from being deleted. If the new area
+  plays the same resref, the engine's source is set to the carried one's sample and the carried one gives only the gain the
+  engine's still lacks; else it fades out over 1.5 s. Servers that place their rain as such a loop are why this exists.
+- **The gain is CX's.** The engine's mute reaches every stream through `alSourcef`, where the shim answers with the
+  carried gain. A carried sound with no gain left (volume at 0) is not carried.
+- **Not carried:** positional loops, one-shots, the truncated mode, and an area-wide loop while `sound.placeloops` puts it
+  at its object. A load with no area at its end, or longer than 60 s, lets everything go.
+
+`cx.log` says how many sounds a change carried, and which of them the new area plays too.
+
 ## The pinned OpenAL
 
 OpenAL Soft 1.25.2 on both OSes (`tools/deps.json`). Linux: `cx-launch` preloads `libopenal.so.1`, which
@@ -141,7 +166,8 @@ the very stream list the thread is walking, without joining it. In between, ever
 with no current context, and the engine's crash reporter drains its log ring without its mutex while that thread
 floods it -- a wedged `nwmain` at quit.
 
-So CX hooks `ShutDown` and, before calling the original, does three things. Its two crossfade spares leave the
+So CX hooks `ShutDown` and, before calling the original, does three things. It deletes any area-wide loop it still carries
+over an area change, and its two crossfade spares leave the
 engine's stream lists (`CExoStreamingSoundSourceInternal::Stop`, which removes an Internal from both the stream
 thread's list and the sound's; `Reset` would instead build a fresh Internal off the object being destroyed).
 The stream thread's stop flag (`EngineLayout.StreamThreadStop`: +0x70 on Linux, +0x18 on Windows -- the class is
