@@ -1854,6 +1854,32 @@ pub unsafe extern "C" fn cxrs_vk_fx_dof_ready(dev: *const Device, w: i32, h: i32
     unsafe { text(buf, cap, out_len, |t| api::fx_dof_ready(d, w, h, t)) }.and_then(Result::ok).unwrap_or(false) as u8
 }
 
+/// Is frame generation ready for these sizes (the largest render size, the display's)? Returns 1 when ready, else writes
+/// why. Ask before the frame takes its screen: a ready frame draws into the spare one. **Thread:** game.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_fx_frame_gen_ready(
+    dev: *const Device,
+    max_w: i32,
+    max_h: i32,
+    display_w: i32,
+    display_h: i32,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> u8 {
+    let d = dev_or!(dev, 0);
+    let sizes = [max_w, max_h, display_w, display_h];
+    unsafe { text(buf, cap, out_len, |t| api::fx_frame_gen_ready(d, sizes, t)) }.and_then(Result::ok).unwrap_or(false) as u8
+}
+
+/// Generated frames queued for the window so far. **Thread:** game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_fx_frame_gen_shown(dev: *const Device) -> u64 {
+    let d = dev_or!(dev, 0);
+    api::fx_frame_gen_shown(d).unwrap_or(0)
+}
+
 /// The upscaler's (`fsr` 1) or depth of field's (0) context state: contexts made so far to `out_made`, 1 to
 /// `out_ctx` while one is held, 1 to `out_refused` once it was refused for good, and the size it was made for to
 /// `out_size` (4 ints: FSR render w, h, display w, h; DoF w, h, 0, 0). A self-check oracle. **Thread:** game.

@@ -1,6 +1,6 @@
 //! FSR 3.1 upscaling through the staged `cxfsr` leaf, and what the FidelityFX depth of field
-//! ([`crate::execute::dof`]) shares with it: the leaf's C API, the device and image records it takes, the
-//! constant ring both effects' backends keep, and the contexts retired until no submit can reach them. The leaf
+//! ([`crate::execute::dof`]) and frame generation ([`crate::execute::frame_gen`]) share with it: the leaf's C API, the
+//! device and image records it takes, the constant ring every effect's backend keeps, and the contexts retired until no submit can reach them. The leaf
 //! is linked statically (`libcxfsr.a` / `cxfsr.lib`, built by `tools/ffx/`), its C API declared in an extern
 //! block and gathered into [`FsrApi`].
 //!
@@ -31,6 +31,7 @@ use crate::device::sync::{self, Lane};
 use crate::error::{LineBuf, Outcome, TextOut};
 use crate::execute::barriers;
 use crate::execute::dof::DofDispatch;
+use crate::execute::frame_gen::{FgCreate, FgGenerate, FgPrepare};
 use crate::execute::record;
 use crate::resources::ResourceState;
 use crate::types::{Format, ImageId, ImageUse, UpscaleCmd};
@@ -88,7 +89,7 @@ pub(crate) struct FsrDispatch {
     pub(crate) reset: u32,
 }
 
-/// The `cxfsr` leaf's C API, for both effects.
+/// The `cxfsr` leaf's C API, for every effect.
 #[derive(Clone, Copy)]
 pub struct FsrApi {
     pub phase_count: unsafe extern "C" fn(c_int, c_int) -> c_int,
@@ -100,6 +101,11 @@ pub struct FsrApi {
     pub(crate) dof_create: unsafe extern "C" fn(*const FfxDevice, u32, u32, u32, f32, *mut *mut c_void) -> c_int,
     pub(crate) dof_dispatch: unsafe extern "C" fn(*mut c_void, *const DofDispatch) -> c_int,
     pub(crate) dof_destroy: unsafe extern "C" fn(*mut c_void),
+    pub(crate) fg_create: FgCreate,
+    pub(crate) fg_prepare: unsafe extern "C" fn(*mut c_void, *const FgPrepare) -> c_int,
+    pub(crate) fg_generate: unsafe extern "C" fn(*mut c_void, *const FgGenerate) -> c_int,
+    pub(crate) fg_vram: unsafe extern "C" fn(*mut c_void) -> u64,
+    pub(crate) fg_destroy: unsafe extern "C" fn(*mut c_void),
 }
 
 // The leaf's exports (native/ffx/cxfsr.cpp), linked statically under the `ffx` feature: the build puts
@@ -115,14 +121,19 @@ unsafe extern "C" {
     fn cxdof_create(dev: *const FfxDevice, w: u32, h: u32, rings: u32, coc_limit: f32, out: *mut *mut c_void) -> c_int;
     fn cxdof_dispatch(ctx: *mut c_void, d: *const DofDispatch) -> c_int;
     fn cxdof_destroy(ctx: *mut c_void);
+    fn cxfg_create(dev: *const FfxDevice, mw: u32, mh: u32, dw: u32, dh: u32, out: *mut *mut c_void) -> c_int;
+    fn cxfg_prepare(ctx: *mut c_void, d: *const FgPrepare) -> c_int;
+    fn cxfg_generate(ctx: *mut c_void, d: *const FgGenerate) -> c_int;
+    fn cxfg_vram(ctx: *mut c_void) -> u64;
+    fn cxfg_destroy(ctx: *mut c_void);
 }
 
 /// The leaf as a build without the `ffx` feature sees it (`cargo test`, Miri): every create and dispatch
-/// answers [`FFX_NOT_LINKED`], so both effects refuse as they do on a device the SDK rejects, and nothing
+/// answers [`FFX_NOT_LINKED`], so every effect refuses as it does on a device the SDK rejects, and nothing
 /// else is ever reached because no context exists.
 #[cfg(not(feature = "ffx"))]
 mod unlinked {
-    use super::{DofDispatch, FfxDevice, FsrDispatch};
+    use super::{DofDispatch, FfxDevice, FgGenerate, FgPrepare, FsrDispatch};
     use core::ffi::{c_int, c_void};
 
     /// What an unlinked leaf answers where the SDK would answer an `FfxErrorCode`.
@@ -165,6 +176,26 @@ mod unlinked {
         FFX_NOT_LINKED
     }
     pub(super) unsafe extern "C" fn cxdof_destroy(_ctx: *mut c_void) {}
+    pub(super) unsafe extern "C" fn cxfg_create(
+        _dev: *const FfxDevice,
+        _mw: u32,
+        _mh: u32,
+        _dw: u32,
+        _dh: u32,
+        _out: *mut *mut c_void,
+    ) -> c_int {
+        FFX_NOT_LINKED
+    }
+    pub(super) unsafe extern "C" fn cxfg_prepare(_ctx: *mut c_void, _d: *const FgPrepare) -> c_int {
+        FFX_NOT_LINKED
+    }
+    pub(super) unsafe extern "C" fn cxfg_generate(_ctx: *mut c_void, _d: *const FgGenerate) -> c_int {
+        FFX_NOT_LINKED
+    }
+    pub(super) unsafe extern "C" fn cxfg_vram(_ctx: *mut c_void) -> u64 {
+        0
+    }
+    pub(super) unsafe extern "C" fn cxfg_destroy(_ctx: *mut c_void) {}
 }
 #[cfg(not(feature = "ffx"))]
 use unlinked::*;
@@ -180,6 +211,11 @@ static FSR: FsrApi = FsrApi {
     dof_create: cxdof_create,
     dof_dispatch: cxdof_dispatch,
     dof_destroy: cxdof_destroy,
+    fg_create: cxfg_create,
+    fg_prepare: cxfg_prepare,
+    fg_generate: cxfg_generate,
+    fg_vram: cxfg_vram,
+    fg_destroy: cxfg_destroy,
 };
 
 /// The leaf's API. Any thread.
@@ -270,6 +306,13 @@ impl FfxRing {
             *s = next;
         }
         self.dispatches = self.dispatches.wrapping_add(1).max(0);
+    }
+
+    /// A later part of the dispatch in `slot` was recorded into the list that signals `next`.
+    pub(crate) fn restamp(&mut self, slot: usize, next: u64) {
+        if let Some(s) = self.stamps.get_mut(slot) {
+            *s = (*s).max(next);
+        }
     }
 }
 
@@ -799,6 +842,8 @@ mod tests {
         }
         assert_eq!(r.slot(), 0);
         assert_eq!(r.stamp(0), 10);
+        r.restamp(0, 14);
+        assert_eq!((r.slot(), r.stamp(0)), (0, 14), "the same dispatch, finishing later");
         r.reset(0);
         assert_eq!(r.stamps.len(), 1);
         assert_eq!((r.slot(), r.stamp(0)), (0, 0));

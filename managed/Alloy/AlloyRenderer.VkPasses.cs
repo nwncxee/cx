@@ -467,14 +467,17 @@ public sealed unsafe partial class AlloyRenderer
         long tScr0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Mask = tScr0 - tMask0;
         rec.Rest = tScr0 - tRest0;
+        bool frameGen = false;
         if (screen.IsNull)
         {
+            frameGen = FrameGen.Ready(vk, w, h, display[2], display[3], perspective, log);
             screen = vk.Screen();
             if (screen.IsNull) return false;
         }
         long tPost0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Screen = tPost0 - tScr0;
         if (!VkPostTail(vk, cl, s.Hdr, s.Depth, screen, &vpJ, &vpC, view, proj, viewport, display, near, far, log)) return false;
+        if (frameGen) FrameGen.Record(vk, cl, screen, s.Depth, &vpJ, &vpC, viewport, near, far, 2f * MathF.Atan(1f / proj.M22), log);
         long tProbe0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Post = tProbe0 - tPost0;
         // the probe last: this frame's lit stages read the cube as it stood, and its faces reuse the frame's side list

@@ -84,7 +84,7 @@ internal static partial class Fsr
     internal static void Forget() { _s = new FsrState(); RustHost.cxrs_alloy_fsr_revoke(); }
 
     /// <summary>The game's frame delta in seconds, 0 while the engine's clock is unresolved.</summary>
-    private static float DeltaS() => FrameDelta.Ready ? FrameDelta.Delta(FrameDelta.DtFloor) : 0f;
+    internal static float DeltaS() => FrameDelta.Ready ? FrameDelta.Delta(FrameDelta.DtFloor) : 0f;
 
     /// <summary>The game's frame delta in milliseconds, as FSR takes it: never past 100, and 16.7 while the engine's clock is unresolved.</summary>
     internal static float FrameMs() => RustHost.cxrs_alloy_fsr_frame_ms(FrameDelta.Ready ? (byte)1 : (byte)0, DeltaS());

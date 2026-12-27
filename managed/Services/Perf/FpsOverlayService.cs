@@ -26,6 +26,9 @@ public sealed class FpsOverlayService : IExtenderService
         public readonly ThemedSkin Skin = new();
         public VertexBatch? ChromeBatch;
         public float LastFps, LastAvgMs, LastMaxMs, LastScale;
+        /// <summary>Generated frames per drawn one over the last window, and their count when it began.</summary>
+        public float LastGenerated;
+        public ulong Generated;
         public int LastEpoch = -1;
         public bool HasSample;
         public readonly char[] Text = new char[96];
@@ -116,7 +119,7 @@ public sealed class FpsOverlayService : IExtenderService
     private static bool OnMouseMotion(int mx, int my) => _s.Frame?.Motion(mx, my) ?? false;
 
     /// <summary>Per-frame draw (render thread, hot). Accumulates present-to-present dt; every
-    /// <see cref="UpdateEvery"/> frames re-bakes "FPS nnn  n.nn ms" into the persistent vertex buffer.</summary>
+    /// <see cref="UpdateEvery"/> frames re-bakes "nnn FPS  n.n ms" into the persistent vertex buffer.</summary>
     private static void Draw()
     {
         if (!Visible)
@@ -132,6 +135,7 @@ public sealed class FpsOverlayService : IExtenderService
             _s.LastFps = fps;
             _s.LastAvgMs = avgMs;
             _s.LastMaxMs = maxMs;
+            _s.LastGenerated = FrameGen.Share(ref _s.Generated, UpdateEvery);
             _s.HasSample = true;
             Bake(_s.LastFps, _s.LastAvgMs, _s.LastMaxMs);
         }
@@ -191,7 +195,8 @@ public sealed class FpsOverlayService : IExtenderService
         _s.LastEpoch = TextRig.AtlasEpoch;
 
         _s.TextLen = 0;
-        Append("FPS "); AppendNum(fps, 0);
+        AppendNum(fps, 0); Append(" FPS");
+        if (_s.LastGenerated > 0f) { Append(" (FG: "); AppendNum(fps * (1f + _s.LastGenerated), 0); Append(" FPS)"); }
         Append("  "); AppendNum(avgMs, 1); Append(" ms");
         Append("  max "); AppendNum(maxMs, 1);
         // The light rig has to show its GPU cost and its light count where the frame budget is read, not only

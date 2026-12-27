@@ -81,6 +81,7 @@ pub mod encoded;
 pub mod fluid_fx;
 pub mod fog;
 pub mod frame;
+pub mod frame_gen;
 pub mod fsr;
 pub mod gui;
 pub mod hdr_space;

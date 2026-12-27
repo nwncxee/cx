@@ -14,7 +14,7 @@ public enum Op : byte
     BindIndexBuffer, Draw, DrawIndexed, DrawIndexedIndirect, Dispatch, CopyImage, BlitImage, UpdateBuffer, ZeroBuffer,
     PushConstants, BindVertexBuffer, DrawIndexedMulti, SetDepthState, SetRasterState, SetDepthRange, ReadImages,
     DrawIndirect, CopyImageToBuffer, ClearImage, GenerateMips, BeginLabel, EndLabel, Upscale, CopyBuffer,
-    DrawMeshTasks, DepthOfField, ClearDepthLayers,
+    DrawMeshTasks, DepthOfField, ClearDepthLayers, FrameGenPrepare,
 }
 
 /// <summary>An index element's width.</summary>

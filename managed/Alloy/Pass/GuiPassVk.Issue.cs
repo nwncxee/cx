@@ -285,6 +285,7 @@ internal static unsafe partial class GuiPassVk
             Gamma = (byte)(PostChain.GammaOff() ? 0 : 1), Boot = (byte)(Renderer.ModelMaterials.Boot ? 1 : 0),
             Armed = (byte)(CoverageLayer.Armed ? 1 : 0), OrderFree = (byte)(OitPass.OrderFree ? 1 : 0),
             ScreenFmt = (byte)(vk.DescOf(screen, out ImageDesc sd) ? sd.Fmt : ViewFormat),
+            WorldAlpha = (byte)(FrameGen.WorldAlpha(vk, screen) ? 1 : 0),
         };
         fixed (RustAlloyGuiView* views = s.ViewTerms)
         fixed (EngineBlockPacked* e = &AlloyRenderer.EngineBlockStaged())

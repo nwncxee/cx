@@ -165,7 +165,7 @@ pub struct Timing {
     /// Read a CPU clock per recorded command while `time_frame` is set.
     pub(crate) time_ops: bool,
     /// The recording being made is timed (latched from `time_frame` at slot begin).
-    timing: bool,
+    pub(crate) timing: bool,
     ops_timed: bool,
     gpu_ms_sum: f64,
     gpu_frames: i32,

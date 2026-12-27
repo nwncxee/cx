@@ -1,11 +1,12 @@
 //! Execution: decoding the shim's command stream, recording it into Vulkan command buffers with a state cache
-//! and coalesced barriers, submitting it, and the FidelityFX upscale and depth-of-field passes.
+//! and coalesced barriers, submitting it, and the FidelityFX upscale, depth-of-field and frame-generation passes.
 //!
 //! This file only aggregates the per-file state of the modules below.
 
 pub mod barriers;
 pub mod dof;
 pub mod encode;
+pub mod frame_gen;
 pub mod record;
 pub mod state;
 pub mod stream;
@@ -24,6 +25,7 @@ pub struct ExecState {
     pub(crate) update: update::Updates,
     pub(crate) upscale: upscale::Upscale,
     pub(crate) dof: dof::Dof,
+    pub(crate) frame_gen: frame_gen::FrameGen,
 }
 
 impl ExecState {
@@ -36,6 +38,7 @@ impl ExecState {
             update: update::Updates::new(),
             upscale: upscale::Upscale::new(),
             dof: dof::Dof::new(),
+            frame_gen: frame_gen::FrameGen::new(),
         }
     }
 }
@@ -52,10 +55,11 @@ pub(crate) fn open_slice(_sh: &Shared, _b: &mut Backend, _params: &OpenParams, _
     Ok(())
 }
 
-/// Destroys the command pools, the FSR and DoF contexts. Precondition: the GPU is idle. Runs first of the
+/// Destroys the command pools, the FSR, DoF and frame-generation contexts. Precondition: the GPU is idle. Runs first of the
 /// four at close. Idempotent.
 pub(crate) fn close_slice(sh: &Shared, b: &mut Backend) {
     record::close(sh, b);
     upscale::close(sh, b);
     dof::close(sh, b);
+    frame_gen::close(sh, b);
 }

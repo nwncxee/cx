@@ -990,6 +990,18 @@ internal static unsafe partial class PostStack
         return Aux(vk, cl, _vk, RustHost.PostAuxMovie, ref f, screen, PostChainVk.FormatOf(screen), LoadOp.Clear, plate.W, plate.H, log) != AuxDrawn.Failed;
     }
 
+    /// <summary>The finished world's alpha set to 1, its colour kept: what frame generation measures the UI against.
+    /// False when it was not drawn, and <paramref name="stands"/> says whether it never will be.</summary>
+    internal static bool OpaqueVk(VkBackend vk, CommandList cl, ImageId screen, int w, int h, ExtenderLog log, out bool stands)
+    {
+        if (_vk.Dev != vk) _vk = new StackVkState { Dev = vk };
+        PostChainVk.Ensure(vk, log);
+        var f = new RustAlloyPostAuxFrame { Images = PostChainVk.PostImages(new PostChainVk.Inputs(default)) };
+        AuxDrawn d = Aux(vk, cl, _vk, RustHost.PostAuxOpaque, ref f, screen, PostChainVk.FormatOf(screen), LoadOp.Load, w, h, log);
+        stands = d is AuxDrawn.Skipped or AuxDrawn.Failed;
+        return d == AuxDrawn.Drew;
+    }
+
     /// <summary>One draw of program <paramref name="slot"/> over <paramref name="w"/> x <paramref name="h"/> of
     /// <paramref name="into"/>, recorded in Rust and spliced; the terms and images in <paramref name="f"/>.</summary>
     private static AuxDrawn Aux(VkBackend vk, CommandList cl, StackVkState s, byte slot, ref RustAlloyPostAuxFrame f, ImageId into,

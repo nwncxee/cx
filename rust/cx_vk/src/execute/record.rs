@@ -33,7 +33,7 @@ use crate::device::{fault, labels, timing};
 use crate::error::Outcome;
 use crate::execute::state::{BoundSet, ViewportKey, MAX_DYNAMIC_UBOS};
 use crate::execute::stream::{self, Cmd, Reader};
-use crate::execute::{barriers, dof, update, upscale};
+use crate::execute::{barriers, dof, frame_gen, update, upscale};
 use crate::pipeline::layout::{IMAGE_FIRST, IMAGE_SLOTS, SAMPLED_SLOTS, STORAGE_FIRST, STORAGE_SLOTS, UNIFORM_FIRST, UNIFORM_SLOTS};
 use crate::resources::retire::Dead;
 use crate::resources::ResourceState;
@@ -1802,6 +1802,7 @@ const fn op_index(c: &Cmd<'_>) -> usize {
         Cmd::DrawMeshTasks(_) => 32,
         Cmd::DepthOfField(_) => 33,
         Cmd::ClearDepthLayers(_) => 34,
+        Cmd::FrameGenPrepare(_) => 35,
     }
 }
 
@@ -1893,6 +1894,11 @@ fn record_one(sh: &Shared, b: &mut Backend, cx: Ctx, c: Cmd<'_>) -> Outcome<()> 
             r
         }
         Cmd::ClearDepthLayers(x) => clear_depth_layers(sh, b, cx, &x),
+        Cmd::FrameGenPrepare(f) => {
+            let r = frame_gen::prepare(sh, b, cx.cmd, cx.on_async, &f);
+            after_ffx(sh, b, cx);
+            r
+        }
     }
 }
 

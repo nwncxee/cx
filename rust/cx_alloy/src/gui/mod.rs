@@ -314,7 +314,10 @@ pub struct GuiFrame {
     pub order_free: u8,
     /// The screen's format (the passes onto `screen` are made for it).
     pub screen_fmt: u8,
-    pub _pad: [u8; 3],
+    /// `screen`'s alpha holds how much of the world still shows, for frame generation: it entered at 1, and every draw
+    /// onto it scales it as it scales the colour under it.
+    pub world_alpha: u8,
+    pub _pad: [u8; 2],
 }
 
 /// One CX window command (C# `UiCmd`, read in place: 104 bytes).
@@ -514,15 +517,26 @@ fn ready(progs: &[Entry], id: u32) -> bool {
 /// [`prog_mut`]'s pipeline for `layout` under blend key `blend` and `topo` into `fmt`, made on first ask (C#
 /// `GuiPassVk.Pipeline`): depth, culling, winding, the viewport and the depth range are dynamic, so one covers a
 /// layer's per-draw state. The null id when refused: said once and not asked again, or asked at the next call for one
-/// the device tries again.
+/// the device tries again. `world_alpha`: the target's alpha is [`GuiFrame::world_alpha`]'s.
 #[allow(clippy::too_many_arguments)]
-fn pipeline(dev: &impl PassDevice, p: &mut Prog, layout: VertexLayoutId, blend: u8, topo: u8, fmt: u8, samples: i32, coverage: bool) -> PipelineId {
+fn pipeline(
+    dev: &impl PassDevice,
+    p: &mut Prog,
+    layout: VertexLayoutId,
+    blend: u8,
+    topo: u8,
+    fmt: u8,
+    samples: i32,
+    coverage: bool,
+    world_alpha: bool,
+) -> PipelineId {
     let key = layout.0 as u64
         | (blend as u64) << 32
         | (topo as u64) << 40
         | (fmt as u64) << 48
         | ((samples as u64) & 0x1F) << 56
-        | if coverage { 1 << 61 } else { 0 };
+        | if coverage { 1 << 61 } else { 0 }
+        | if world_alpha { 1 << 62 } else { 0 };
     if let Some(&(_, id)) = p.pipes.iter().find(|(k, _)| *k == key) {
         return id;
     }
@@ -544,6 +558,8 @@ fn pipeline(dev: &impl PassDevice, p: &mut Prog, layout: VertexLayoutId, blend: 
         d.targets.colors[1] = Format::R16F as u8;
         d.blend[0] = factors(BlendFactor::One, BlendFactor::One, BlendFactor::One, BlendFactor::One);
         d.blend[1] = factors(BlendFactor::Zero, BlendFactor::OneMinusSrcColor, BlendFactor::Zero, BlendFactor::OneMinusSrcColor);
+    } else if world_alpha {
+        d.blend[0] = world_alpha_blend(blend);
     } else if blend != 0 {
         let (s, t) = key_factors(blend);
         d.blend[0] = AttachmentBlend { enable: 1, src_rgb: s, dst_rgb: t, src_a: s, dst_a: t, ..AttachmentBlend::default() };
@@ -565,6 +581,14 @@ fn pipeline(dev: &impl PassDevice, p: &mut Prog, layout: VertexLayoutId, blend: 
     }
     p.pipes.push((key, id));
     id
+}
+
+/// The colour blend of key `blend` (0: none, the source alone), with the alpha scaled by what the colour under it is
+/// scaled by. Two factors have no such share in the alpha and leave it.
+fn world_alpha_blend(blend: u8) -> AttachmentBlend {
+    let (s, t) = if blend != 0 { key_factors(blend) } else { (BlendFactor::One as u8, BlendFactor::Zero as u8) };
+    let kept = if t == BlendFactor::DstColor as u8 || t == BlendFactor::OneMinusDstAlpha as u8 { BlendFactor::One as u8 } else { t };
+    AttachmentBlend { enable: 1, src_rgb: s, dst_rgb: t, src_a: BlendFactor::Zero as u8, dst_a: kept, ..AttachmentBlend::default() }
 }
 
 fn factors(src_rgb: BlendFactor, dst_rgb: BlendFactor, src_a: BlendFactor, dst_a: BlendFactor) -> AttachmentBlend {
@@ -813,7 +837,8 @@ impl GuiState {
                 armed: 0,
                 order_free: 0,
                 screen_fmt: 0,
-                _pad: [0; 3],
+                world_alpha: 0,
+                _pad: [0; 2],
             },
             begun: false,
             arena: Arena { bytes: Vec::new(), used: 0, align: 16, need: 0 },
@@ -956,7 +981,7 @@ impl GuiState {
         if kind < WINDOW_KINDS
             && let Some(p) = prog_mut(&mut self.progs, PROG_WINDOW + kind)
         {
-            pipeline(dev, p, layout, OVER, Topology::Triangles as u8, fmt, 1, false);
+            pipeline(dev, p, layout, OVER, Topology::Triangles as u8, fmt, 1, false, false);
         }
     }
 
@@ -1101,6 +1126,11 @@ impl GuiState {
         };
         self.side.clear();
         self.b = UNBOUND;
+    }
+
+    /// The open pass's target carries [`GuiFrame::world_alpha`].
+    fn world_alpha(&self) -> bool {
+        self.frame.world_alpha != 0 && self.pass.colour == self.frame.screen
     }
 
     /// Upload the blocks the open pass's draws read, then begin it, splice its draws and end it (C# `Close`).
@@ -1370,7 +1400,7 @@ impl GuiState {
             return;
         }
         let bytes = p.r.block_bytes() as i64;
-        let pipe = pipeline(dev, p, VertexLayoutId::NULL, 0, Topology::Triangles as u8, self.pass.fmt, 1, false);
+        let pipe = pipeline(dev, p, VertexLayoutId::NULL, 0, Topology::Triangles as u8, self.pass.fmt, 1, false, false);
         if pipe.is_null() {
             self.is_late(k);
             return;
@@ -1480,7 +1510,7 @@ impl GuiState {
             }
         }
         let made = |progs: &mut [Entry], id: u32, fmt: Format| match prog_mut(progs, id) {
-            Some(p) => !pipeline(dev, p, d.layout, 0, topo, fmt as u8, 1, false).is_null(),
+            Some(p) => !pipeline(dev, p, d.layout, 0, topo, fmt as u8, 1, false, false).is_null(),
             None => false,
         };
         if !made(&mut self.progs, d.front, Format::R32F) || !made(&mut self.progs, d.accum, Format::Rgba16F) {
@@ -1540,7 +1570,7 @@ impl GuiState {
             }
             let id = if d.prog != NO_PROG && ready(&self.progs, d.prog) { d.prog } else { PROG_GUI };
             let Some(p) = prog_mut(&mut self.progs, id) else { return 1 };
-            if pipeline(dev, p, d.layout, 0, topo, Format::Rgba16F as u8, samples, true).is_null() {
+            if pipeline(dev, p, d.layout, 0, topo, Format::Rgba16F as u8, samples, true, false).is_null() {
                 self.is_late(k);
                 return 1;
             }
@@ -1782,10 +1812,10 @@ impl GuiState {
                 prog = if phase == PHASE_FRONT { d.front } else { d.accum };
                 blend = 0;
             }
-            let fmt = self.pass.fmt;
+            let (fmt, world_alpha) = (self.pass.fmt, self.world_alpha());
             let mut pipe = match prog_mut(&mut self.progs, prog) {
-                Some(p) if covering => pipeline(dev, p, d.layout, 0, topo, Format::Rgba16F as u8, samples, true),
-                Some(p) => pipeline(dev, p, d.layout, blend, topo, fmt, 1, false),
+                Some(p) if covering => pipeline(dev, p, d.layout, 0, topo, Format::Rgba16F as u8, samples, true, false),
+                Some(p) => pipeline(dev, p, d.layout, blend, topo, fmt, 1, false, world_alpha),
                 None => PipelineId::NULL,
             };
             if pipe.is_null()
@@ -1801,7 +1831,7 @@ impl GuiState {
                 twin = false;
                 prog = PROG_GUI;
                 if let Some(p) = prog_mut(&mut self.progs, prog) {
-                    pipe = pipeline(dev, p, d.layout, captured, topo, fmt, 1, false);
+                    pipe = pipeline(dev, p, d.layout, captured, topo, fmt, 1, false, world_alpha);
                 }
             }
             if pipe.is_null() {
@@ -1918,6 +1948,7 @@ impl GuiState {
         self.side.set_viewport(Rect { x: 0, y: 0, w: w.view_w, h: w.view_h });
         self.side.set_depth_range(0.0, 1.0);
         self.side.bind_vertex_buffer(w.vtx, 0);
+        let world_alpha = self.world_alpha();
         let scene = w.scene != 0;
         let mut prev: Option<UiCmd> = None;
         let mut prev_loose = -1;
@@ -1929,7 +1960,7 @@ impl GuiState {
                 self.skipped += 1;
                 continue;
             };
-            let pipe = pipeline(dev, p, w.layout, OVER, Topology::Triangles as u8, w.fmt, 1, false);
+            let pipe = pipeline(dev, p, w.layout, OVER, Topology::Triangles as u8, w.fmt, 1, false, world_alpha);
             if pipe.is_null() {
                 self.skipped += 1;
                 continue;
@@ -2004,6 +2035,7 @@ impl GuiState {
             e.read_images(&[t.snap], Access::SampledRead);
             self.open(e, t.target, t.depth, t.w, t.h, t.fmt, false, false, [0.0; 4]);
             let size = [t.w as f32, t.h as f32];
+            let world_alpha = self.world_alpha();
             let Some(p) = prog_mut(&mut self.progs, PROG_THEME) else {
                 self.close(e);
                 return;
@@ -2018,7 +2050,7 @@ impl GuiState {
                 return;
             }
             let bytes = p.r.block_bytes() as i64;
-            let pipe = pipeline(dev, p, VertexLayoutId::NULL, OVER, Topology::Triangles as u8, t.fmt, 1, false);
+            let pipe = pipeline(dev, p, VertexLayoutId::NULL, OVER, Topology::Triangles as u8, t.fmt, 1, false, world_alpha);
             if !pipe.is_null() {
                 let ubo = BufferBinding { slot: LOOSE_SLOT, buffer: self.frame.loose, offset: loose as i64, bytes };
                 let lin = self.frame.linear;

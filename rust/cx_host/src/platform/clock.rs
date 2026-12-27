@@ -30,6 +30,46 @@ pub fn current_tid() -> u64 {
     imp::current_tid()
 }
 
+/// Waits for a moment closer than the scheduler's own sleep gets to it: sleeps most of the way and spins the rest.
+/// One thread's.
+pub struct Sleeper(imp::RawTimer);
+
+impl Sleeper {
+    pub fn new() -> Self {
+        Self(imp::make_timer())
+    }
+
+    /// Returns once [`monotonic_ticks`] reaches `at`; at once when it has, or where there is no clock (it reads 0).
+    pub fn until(&self, at: i64) {
+        let per_us = (tick_frequency() / 1_000_000).max(1);
+        loop {
+            let now = monotonic_ticks();
+            let left = at.saturating_sub(now);
+            if left <= 0 || now == 0 {
+                return;
+            }
+            let us = left / per_us;
+            if us > imp::SPIN_US {
+                imp::sleep_us(&self.0, us - imp::SPIN_US);
+            } else {
+                core::hint::spin_loop();
+            }
+        }
+    }
+}
+
+impl Default for Sleeper {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for Sleeper {
+    fn drop(&mut self) {
+        imp::drop_timer(&self.0);
+    }
+}
+
 #[cfg(miri)]
 pub use imp::{advance_miri_ms, set_miri_ms};
 
@@ -63,6 +103,14 @@ mod imp {
         1_000_000_000
     }
 
+    pub type RawTimer = ();
+    pub const SPIN_US: i64 = 0;
+    pub fn make_timer() {}
+    pub fn drop_timer(_: &RawTimer) {}
+    pub fn sleep_us(_: &RawTimer, us: i64) {
+        advance_miri_ms(us.max(0) as u64 / 1000 + 1);
+    }
+
     #[cfg(any(test, debug_assertions))]
     pub fn current_tid() -> u64 {
         static NEXT_TID: AtomicU64 = AtomicU64::new(1);
@@ -91,6 +139,19 @@ mod imp {
     unsafe extern "C" {
         fn clock_gettime(clk_id: i32, tp: *mut Timespec) -> i32;
         fn pthread_self() -> usize;
+        fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> i32;
+    }
+
+    pub type RawTimer = ();
+    /// The kernel's default timer slack is 50 us.
+    pub const SPIN_US: i64 = 80;
+    pub fn make_timer() {}
+    pub fn drop_timer(_: &RawTimer) {}
+    /// May return early, on a signal.
+    pub fn sleep_us(_: &RawTimer, us: i64) {
+        let req = Timespec { tv_sec: us / 1_000_000, tv_nsec: us % 1_000_000 * 1000 };
+        // SAFETY: `req` lives across the call; the remainder is not asked for.
+        unsafe { nanosleep(&req, core::ptr::null_mut()) };
     }
 
     #[inline]
@@ -149,6 +210,7 @@ mod imp {
 
 #[cfg(all(not(miri), target_os = "windows"))]
 mod imp {
+    use core::ffi::c_void;
     use core::sync::atomic::{AtomicI64, Ordering};
 
     #[link(name = "kernel32")]
@@ -157,6 +219,52 @@ mod imp {
         fn QueryPerformanceCounter(lp_performance_count: *mut i64) -> i32;
         fn QueryPerformanceFrequency(lp_frequency: *mut i64) -> i32;
         fn GetCurrentThreadId() -> u32;
+        fn CreateWaitableTimerExW(attr: *mut c_void, name: *const u16, flags: u32, access: u32) -> *mut c_void;
+        fn SetWaitableTimer(
+            timer: *mut c_void,
+            due: *const i64,
+            period: i32,
+            done: *mut c_void,
+            arg: *mut c_void,
+            resume: i32,
+        ) -> i32;
+        fn WaitForSingleObject(h: *mut c_void, ms: u32) -> u32;
+        fn CloseHandle(h: *mut c_void) -> i32;
+        fn Sleep(ms: u32);
+    }
+
+    /// A high-resolution waitable timer, or null where Windows has none (before 10 1803).
+    pub type RawTimer = *mut c_void;
+    /// A high-resolution timer fires within about half a millisecond.
+    pub const SPIN_US: i64 = 600;
+    const CREATE_WAITABLE_TIMER_HIGH_RESOLUTION: u32 = 2;
+    const TIMER_ALL_ACCESS: u32 = 0x001F_0003;
+    const INFINITE: u32 = u32::MAX;
+
+    pub fn make_timer() -> RawTimer {
+        // SAFETY: no attributes and no name; a refusal answers null.
+        unsafe {
+            CreateWaitableTimerExW(core::ptr::null_mut(), core::ptr::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS)
+        }
+    }
+    pub fn drop_timer(t: &RawTimer) {
+        if !t.is_null() {
+            // SAFETY: the handle make_timer made, given up by its owner's drop.
+            unsafe { CloseHandle(*t) };
+        }
+    }
+    pub fn sleep_us(t: &RawTimer, us: i64) {
+        // relative, in 100 ns
+        let due = -us.saturating_mul(10);
+        // SAFETY: a live timer handle or null, which the first test keeps from the calls; `due` lives across them.
+        unsafe {
+            if !t.is_null() && SetWaitableTimer(*t, &due, 0, core::ptr::null_mut(), core::ptr::null_mut(), 0) != 0 {
+                WaitForSingleObject(*t, INFINITE);
+            } else {
+                // the scheduler's own tick can overshoot by one: a millisecond short, and the caller asks again
+                Sleep((us / 1000 - 1).clamp(0, 1000) as u32);
+            }
+        }
     }
 
     static QPF: AtomicI64 = AtomicI64::new(0);
@@ -216,6 +324,12 @@ mod imp {
         1_000_000_000
     }
 
+    pub type RawTimer = ();
+    pub const SPIN_US: i64 = 0;
+    pub fn make_timer() {}
+    pub fn drop_timer(_: &RawTimer) {}
+    pub fn sleep_us(_: &RawTimer, _: i64) {}
+
     pub const fn current_tid() -> u64 {
         1
     }
@@ -249,6 +363,19 @@ mod tests {
             assert!(tb >= ta);
             assert!(s >= 0.0);
         }
+    }
+
+    /// Oracle: the clock itself, read before and after.
+    #[test]
+    fn a_sleeper_returns_at_its_moment_and_at_once_past_it() {
+        let s = Sleeper::new();
+        let at = monotonic_ticks() + tick_frequency() / 200;
+        s.until(at);
+        let woke = monotonic_ticks();
+        assert!(woke >= at);
+        s.until(at);
+        #[cfg(not(miri))]
+        assert!(monotonic_ticks() - woke < tick_frequency() / 200);
     }
 
     #[test]

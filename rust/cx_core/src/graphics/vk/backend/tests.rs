@@ -295,3 +295,21 @@ fn a_readback_shares_the_heap_when_no_cpu_visible_memory_is_elsewhere() {
     assert!(!vk_host_shares_device(&[(GPU | CPU, 0), (CPU, 1)], &[LOCAL, 0]), "a card whose own memory is all visible");
     assert!(!vk_host_shares_device(&[(CPU, 1)], &[LOCAL]), "a heap the device does not list is not its own");
 }
+
+/// Oracle: times by hand, in ticks of a clock where a real frame takes 800.
+#[test]
+fn a_made_frame_is_shown_when_ready_and_the_real_one_half_a_frame_behind() {
+    const LONG: i64 = 10_000;
+    assert_eq!(vk_pace_interval(0, 800, LONG), 800, "the first gap is the average");
+    assert_eq!(vk_pace_interval(800, 1200, LONG), 850);
+    assert_eq!(vk_pace_interval(800, 400, LONG), 750);
+    assert_eq!(vk_pace_interval(800, 9000, LONG), 900, "a slow frame counts as twice the average");
+    assert_eq!((vk_pace_interval(800, LONG + 1, LONG), vk_pace_interval(800, 0, LONG)), (0, 0), "a gap starts over");
+    // even: ready at 1600, the real frame before it went out at 1200
+    assert_eq!(vk_pace_made(1600, 1200, 800), 1600);
+    assert_eq!(vk_pace_real(1600, 800, false), 2000);
+    // the frame before it ran late: three eighths of a frame between them, before and after
+    assert_eq!(vk_pace_made(1600, 1500, 800), 1800);
+    assert_eq!(vk_pace_real(1800, 800, true), 2100);
+    assert_eq!((vk_pace_made(50, 40, 0), vk_pace_real(50, 0, false)), (50, 50), "no average yet: both at once");
+}

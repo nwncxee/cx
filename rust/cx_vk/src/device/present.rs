@@ -2,7 +2,10 @@
 //!
 //! The frame draws into the screen image [`screen`] answers: this frame's window image when the window's size is
 //! the frame's and its images can be copied out of, else the spare screen (a `resources` image at the frame's size, made
-//! by [`resize`]), which the present blits onto a window image. The surface is made from the [`NativeWindow`] the
+//! by [`resize`]), which the present blits onto a window image. A frame frame generation is ready for always draws into
+//! the spare, so its present can show the frame made before it first (`execute::frame_gen`): it draws both window images
+//! and hands them to the pacer ([`crate::device::pacer`]), whose thread presents them. Every other frame is presented
+//! here, after what the pacer still holds. The surface is made from the [`NativeWindow`] the
 //! shim names on each present and made again when the window changes; [`release_window`] drops it (the window is
 //! going away). A chain that goes out of date is remade at the next acquire or present, never mid-frame.
 //!
@@ -11,6 +14,7 @@
 //! for good is said once and refused for the session (per window).
 
 use alloc::format;
+use alloc::string::ToString;
 use alloc::vec::Vec;
 use ash::vk;
 use core::fmt::Write;
@@ -26,8 +30,11 @@ use cx_host::platform::clock::{monotonic_ticks, tick_frequency};
 
 use crate::backend::{Backend, Shared};
 use crate::device::sync::{self, GraphicsSubmit, Lane, WAIT_TIMEOUT_NS};
+use crate::device::pacer::{self, Pair, Shown};
+use crate::device::open::QueueRef;
 use crate::device::{latency, stall, timing};
 use crate::error::{LineBuf, Outcome};
+use crate::execute::{barriers, frame_gen};
 use crate::resources::images::{self, Backing, VkImg};
 use crate::toolchain::vma::AllocInfo;
 use crate::types::{Format, ImageDescFfi, ImageId, ImageKind, ImageUse, NativeWindow};
@@ -44,6 +51,9 @@ const SWAP_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
 const SPARE_USE: ImageUse = ImageUse::from_bits_truncate(
     ImageUse::COLOR_TARGET.bits() | ImageUse::SAMPLED.bits() | ImageUse::COPY_SRC.bits() | ImageUse::COPY_DST.bits(),
 );
+
+/// Presents in a row without a generated frame after which the chain goes back to its ordinary number of images.
+const PAIRLESS_MAX: u32 = 600;
 
 /// Swapchain and screen state.
 pub struct SwapState {
@@ -73,6 +83,14 @@ pub struct SwapState {
     pub(crate) spare: ImageId,
     /// The window image acquired this frame; -1 when none is.
     pub(crate) index: i32,
+    /// This frame draws into the spare screen whatever the window offers: frame generation is ready for it.
+    pub(crate) spare_only: bool,
+    /// The chain was made with the images pairs need ([`images_wanted`]).
+    pub(crate) pairs: bool,
+    /// The queue pairs are presented on, where the device has one to spare that reaches this window.
+    pair_queue: Option<QueueRef>,
+    /// Presents since the last generated frame, up to [`PAIRLESS_MAX`].
+    pub(crate) pairless: u32,
     /// The swap interval the last present asked for, which picks the next acquire's present mode.
     pub(crate) interval: i32,
     pub(crate) presents: u64,
@@ -115,6 +133,10 @@ impl SwapState {
             fmt: Format::Bgra8,
             spare: ImageId::NULL,
             index: -1,
+            spare_only: false,
+            pairs: false,
+            pair_queue: None,
+            pairless: PAIRLESS_MAX,
             interval: 1,
             presents: 0,
             stale: false,
@@ -179,6 +201,19 @@ fn clamp_i32(v: u32) -> i32 {
 /// The engine's swap interval as a present mode.
 fn mode_for(interval: i32) -> vk::PresentModeKHR {
     vk::PresentModeKHR::from_raw(vk_present_mode_for_interval(interval))
+}
+
+/// The images a chain is asked for beside the surface's own least number, `least`. A pair takes two: one more than the
+/// window needs keeps two pairs on their way at once, so the game draws ahead while one waits for its moment. A window
+/// that waits for the blank gets one fewer, since there every image drawn ahead is a refresh of delay.
+const fn images_wanted(least: u32, pairs: bool, blank: bool) -> u32 {
+    if !pairs {
+        SWAP_IMAGES_DESIRED
+    } else if blank {
+        least.saturating_add(2)
+    } else {
+        least.saturating_add(3)
+    }
 }
 
 /// The seam's name for the window format `f`; BGRA when it is neither 8-bit UNORM order.
@@ -257,7 +292,7 @@ pub(crate) fn screen(sh: &Shared, b: &mut Backend) -> Outcome<ImageId> {
 }
 
 /// Picks the frame's screen: the next window image when a chain at the frame's size is live and readable,
-/// else the spare; null before the present target is sized.
+/// else the spare, as for a frame frame generation is ready for; null before the present target is sized.
 fn take_screen(sh: &Shared, b: &mut Backend) -> Outcome<ImageId> {
     let Some((w, h)) = spare_size(b) else { return Ok(ImageId::NULL) };
     let mode = mode_for(b.dev.swap.interval);
@@ -267,7 +302,7 @@ fn take_screen(sh: &Shared, b: &mut Backend) -> Outcome<ImageId> {
         return Ok(b.dev.swap.spare);
     }
     let s = &b.dev.swap;
-    if clamp_i32(s.extent.width) != w || clamp_i32(s.extent.height) != h || !window_readable(b) {
+    if s.spare_only || clamp_i32(s.extent.width) != w || clamp_i32(s.extent.height) != h || !window_readable(b) {
         return Ok(b.dev.swap.spare);
     }
     let Some(idx) = acquire(sh, b)? else { return Ok(b.dev.swap.spare) };
@@ -350,17 +385,33 @@ fn acquire(sh: &Shared, b: &mut Backend) -> Outcome<Option<usize>> {
     Ok(Some(idx))
 }
 
-/// `vkAcquireNextImageKHR` on the live chain into `sem`.
+/// `vkAcquireNextImageKHR` on the live chain into `sem`. While the pacer holds images it may be the only one to give any
+/// back, and presenting them takes the lock an acquire holds: the window is then asked without waiting, again and again.
 fn acquire_next(sh: &Shared, b: &Backend, sem: vk::Semaphore) -> Result<(u32, bool), vk::Result> {
     let Some(sc) = sh.gpu.ext.swapchain.as_ref() else { return Err(vk::Result::ERROR_EXTENSION_NOT_PRESENT) };
     let chain = b.dev.swap.swapchain;
     if chain == vk::SwapchainKHR::null() {
         return Err(vk::Result::ERROR_OUT_OF_DATE_KHR);
     }
-    // SAFETY: `chain` is the live swapchain and `sem` an unsignalled binary semaphore of the acquire ring
-    // (`acquire_free` waited out the submit that last waited it, and a timeout signals nothing); the game thread owns
-    // both.
-    unsafe { sc.acquire_next_image(chain, WAIT_TIMEOUT_NS, sem, vk::Fence::null()) }
+    let t0 = monotonic_ticks();
+    loop {
+        let paced = pacer::busy(b);
+        let r = {
+            let _one = sh.graphics.lock();
+            // SAFETY: `chain` is the live swapchain and `sem` an unsignalled binary semaphore of the acquire ring
+            // (`acquire_free` waited out the submit that last waited it, and a timeout signals nothing); the lock makes
+            // this the chain's only caller, and only the game thread uses `sem`.
+            unsafe { sc.acquire_next_image(chain, if paced { 0 } else { WAIT_TIMEOUT_NS }, sem, vk::Fence::null()) }
+        };
+        // asked without waiting, a driver may say either
+        if !paced || !matches!(r, Err(vk::Result::NOT_READY | vk::Result::TIMEOUT)) {
+            return r;
+        }
+        if vk_ticks_to_ms(monotonic_ticks() - t0, tick_frequency()) * 1e6 > WAIT_TIMEOUT_NS as f64 {
+            return Err(vk::Result::TIMEOUT);
+        }
+        pacer::wait_out(b, 1);
+    }
 }
 
 /// The present's [`acquire`]. A window whose images all wait for a stalled GPU has none to give in time: the submits are
@@ -380,6 +431,7 @@ fn acquire_to_show(sh: &Shared, b: &mut Backend) -> Outcome<Option<usize>> {
 fn end_screen(b: &mut Backend) {
     b.dev.swap.screen_now = ImageId::NULL;
     b.dev.swap.index = -1;
+    b.dev.swap.spare_only = false;
 }
 
 // ---- the spare screen ----
@@ -441,6 +493,10 @@ pub(crate) fn present(
     if sh.is_lost() {
         return Err(Refusal::DeviceLost);
     }
+    let paced = take_paced(sh, b);
+    if sh.is_lost() {
+        return Err(Refusal::DeviceLost);
+    }
     note_window(sh, b, *window)?;
     b.dev.swap.unpresentable = unpresentable && window.window == 0;
     b.dev.swap.interval = interval;
@@ -463,6 +519,9 @@ pub(crate) fn present(
         latency::end_render_submit(sh, b);
         let _ = sync::unacquire(sh, b);
     }
+    let generated = frame_gen::generated(b);
+    note_pairless(&mut b.dev.swap, generated);
+    frame_gen::end_present(b);
     end_screen(b);
     sync::end_frame(sh, b);
     // A held list refused anywhere since the last present, here or where something queued it early and went on
@@ -474,8 +533,30 @@ pub(crate) fn present(
             e,
             format_args!("Present: the list held for this frame was refused before it reached the queue ({e:?}, logged above) -- the frame was not drawn"),
         )),
-        (ok, _) => ok,
+        (ok, _) => ok.and(paced),
     }
+}
+
+/// What the pacer's presents since the last frame came to: a window out of date is made again, and any other result
+/// refuses this frame's present, as the present that got it would have been.
+fn take_paced(sh: &Shared, b: &mut Backend) -> Outcome<()> {
+    let o = pacer::collect(b);
+    b.dev.swap.stale |= o.stale;
+    match o.fault {
+        None => Ok(()),
+        Some(vk::Result::ERROR_DEVICE_LOST) => {
+            sync::mark_lost(sh, b);
+            Err(Refusal::DeviceLost)
+        }
+        Some(r) => Err(b.faults.note(Refusal::Driver, format_args!("Present: vkQueuePresentKHR returned {r:?}"))),
+    }
+}
+
+/// Counts the presents since one with a generated frame; a chain made for pairs is made again, smaller, once there have
+/// been [`PAIRLESS_MAX`].
+fn note_pairless(s: &mut SwapState, generated: bool) {
+    s.pairless = if generated { 0 } else { s.pairless.saturating_add(1).min(PAIRLESS_MAX) };
+    s.stale |= s.pairs && s.pairless == PAIRLESS_MAX;
 }
 
 /// The shim names the window on each present: a new one drops the chain and surface over the old (after the
@@ -493,9 +574,10 @@ fn note_window(sh: &Shared, b: &mut Backend, window: NativeWindow) -> Outcome<()
     Ok(())
 }
 
-/// `vkDeviceWaitIdle` before a chain or surface goes; a device loss marks it lost.
+/// The pacer's images shown, then `vkDeviceWaitIdle`, before a chain or surface goes; a device loss marks it lost.
 fn idle(sh: &Shared, b: &mut Backend) -> Outcome<()> {
-    // SAFETY: the device is open; only the game thread records or submits.
+    pacer::drain(b);
+    // SAFETY: the device is open; only the game thread records or submits, and the pacer has nothing left to present.
     match unsafe { sh.gpu.device.device_wait_idle() } {
         Ok(()) => Ok(()),
         Err(vk::Result::ERROR_DEVICE_LOST) => {
@@ -526,6 +608,16 @@ fn show_screen(sh: &Shared, b: &mut Backend) -> Outcome<()> {
         if !ensure_swapchain(sh, b, mode, w, h)? {
             return withheld(b);
         }
+        if b.dev.swap.spare_only {
+            // the frame's list prepares its generation as it is recorded, which is when it is queued
+            submit_held(sh, b)?;
+            if let Some(p) = frame_gen::prepared(b) {
+                if pacer::start(sh, b) {
+                    return show_pair(sh, b, p.timed);
+                }
+                let _ = frame_gen::refuse_for_good(b, "the thread that shows its frames did not start".to_string());
+            }
+        }
         match acquire_to_show(sh, b)? {
             Some(i) => i,
             None => return withheld(b),
@@ -533,12 +625,13 @@ fn show_screen(sh: &Shared, b: &mut Backend) -> Outcome<()> {
     };
     // The held list is queued first, on its own; the present's work follows it on the same queue.
     submit_held(sh, b)?;
-    let sent = submit_present(sh, b, idx);
+    let sent = submit_present(sh, b, idx, Show::Frame);
     latency::end_render_submit(sh, b);
     sent?;
-    let pid = latency::before_present(sh, b);
+    pacer::settle(b);
+    let pid = latency::before_present(sh, b, false);
     let r = queue_present(sh, b, idx, pid);
-    latency::after_present(sh, b, pid, r);
+    latency::after_present(sh, b, pid, r, false);
     match vk_present_result_action(r.as_raw()) {
         PRESENT_RESULT_STALE => b.dev.swap.stale = true,
         PRESENT_RESULT_FAULT => {
@@ -552,6 +645,101 @@ fn show_screen(sh: &Shared, b: &mut Backend) -> Outcome<()> {
     }
     b.dev.swap.presents += 1;
     Ok(())
+}
+
+/// What a present's own submit puts on its window image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Show {
+    /// The frame drawn.
+    Frame,
+    /// The frame generated between the last one and it, generated by the same submit.
+    Generated,
+    /// The generated frame once more (`frame_gen::VIEW_ONLY`).
+    Again,
+}
+
+/// The real frame, or the generated one again when only generated frames are asked for.
+fn real_or_again(b: &Backend) -> Show {
+    match frame_gen::prepared(b) {
+        Some(p) if p.view == frame_gen::VIEW_ONLY && frame_gen::generated(b) => Show::Again,
+        _ => Show::Frame,
+    }
+}
+
+/// The frame made between the last one shown and the prepared one, and the prepared one after it, each drawn onto a window
+/// image and handed to the pacer. Waits first until the pair before the last is out, which keeps the game no more than a
+/// frame ahead of the window.
+fn show_pair(sh: &Shared, b: &mut Backend, timed: bool) -> Outcome<()> {
+    if !b.dev.swap.pairs {
+        // the chain is made again with the images two pairs need; this frame's own images come from the new one
+        b.dev.swap.pairless = 0;
+        b.dev.swap.stale = true;
+        let Some((w, h)) = spare_size(b) else { return withheld(b) };
+        let mode = mode_for(b.dev.swap.interval);
+        if !ensure_swapchain(sh, b, mode, w, h)? {
+            return withheld(b);
+        }
+    }
+    let t0 = monotonic_ticks();
+    pacer::wait_room(b);
+    timing::note_acquire_wait(b, vk_ticks_to_ms(monotonic_ticks() - t0, tick_frequency()));
+    let made = draw_generated(sh, b, timed)?;
+    let chain = b.dev.swap.swapchain;
+    let got = acquire_to_show(sh, b)?;
+    // a window that went out of date meanwhile took the made frame's image with its chain
+    let made = made.filter(|_| b.dev.swap.swapchain == chain);
+    let chain = b.dev.swap.swapchain;
+    b.exec.frame_gen.shown += u64::from(made.is_some());
+    let queue = b.dev.swap.pair_queue.unwrap_or(sh.gpu.queues.graphics).queue;
+    let hand = |b: &Backend, real: Option<(Shown, u64)>| {
+        if let Some((_, stamp)) = made.or(real) {
+            pacer::hand(b, Pair { chain, queue, made: made.map(|m| m.0), real: real.map(|r| r.0), stamp });
+        }
+    };
+    let Some(idx) = got else {
+        hand(b, None);
+        return withheld(b);
+    };
+    let what = real_or_again(b);
+    let sent = submit_present(sh, b, idx, what);
+    latency::end_render_submit(sh, b);
+    let stamp = match sent {
+        Ok(stamp) => stamp,
+        Err(e) => {
+            hand(b, None);
+            // the image was acquired and never presented: only a new chain gives it back
+            b.dev.swap.stale = true;
+            return Err(e);
+        }
+    };
+    let present_id = latency::before_present(sh, b, true);
+    let ready = b.dev.swap.present_sems.get(idx).copied().unwrap_or(vk::Semaphore::null());
+    hand(b, Some((Shown { image: idx as u32, ready, present_id }, stamp)));
+    latency::after_present(sh, b, present_id, vk::Result::SUCCESS, true);
+    b.dev.swap.presents += 1;
+    Ok(())
+}
+
+/// Generates the frame between the last one shown and the prepared one onto a window image, and answers it with the stamp
+/// its submit signals. Only a lost device is an error: a window that gave no image, or a submit refused (logged where it
+/// was), shows the real frame alone. `timed`: its GPU time counts into the frame's, as the frame's own list did.
+fn draw_generated(sh: &Shared, b: &mut Backend, timed: bool) -> Outcome<Option<(Shown, u64)>> {
+    let Some(idx) = acquire_to_show(sh, b)? else { return Ok(None) };
+    let latch = timing::time_frame(b);
+    timing::set_time_frame(b, timed);
+    let sent = submit_present(sh, b, idx, Show::Generated);
+    timing::set_time_frame(b, latch);
+    match sent {
+        Ok(stamp) => {
+            let ready = b.dev.swap.present_sems.get(idx).copied().unwrap_or(vk::Semaphore::null());
+            Ok(Some((Shown { image: idx as u32, ready, present_id: 0 }, stamp)))
+        }
+        Err(e) => {
+            // the image was acquired and never presented: only a new chain gives it back
+            b.dev.swap.stale = true;
+            if e == Refusal::DeviceLost { Err(e) } else { Ok(None) }
+        }
+    }
 }
 
 /// A present that showed nothing: withheld while the window may still take a chain, refused once it never will.
@@ -572,9 +760,10 @@ fn submit_held(sh: &Shared, b: &mut Backend) -> Outcome<()> {
     crate::execute::record::submit_held(sh, b, None)
 }
 
-/// Records and queues the present's own work for window image `idx`: waits the pending acquire,
-/// signals the image's ready semaphore. A failed recording or submit puts every layout it moved back.
-fn submit_present(sh: &Shared, b: &mut Backend, idx: usize) -> Outcome<()> {
+/// Records and queues the present's own work for window image `idx`, showing `what`: waits the pending acquire,
+/// signals the image's ready semaphore. Answers the graphics value the submit signals. A failed recording or submit puts
+/// every layout it moved back.
+fn submit_present(sh: &Shared, b: &mut Backend, idx: usize, what: Show) -> Outcome<u64> {
     let Some(&ready) = b.dev.swap.present_sems.get(idx) else {
         return Err(b.faults.note(Refusal::Stale, format_args!("Present: window image {idx} has no ready semaphore")));
     };
@@ -592,7 +781,7 @@ fn submit_present(sh: &Shared, b: &mut Backend, idx: usize) -> Outcome<()> {
     // The present never goes beside async work: its answer (whether it joined) is not needed.
     let _ = sync::begin_recording(b, Lane::Graphics, false);
     timing::time_begin(sh, b, slot, sc.cmd);
-    let recorded = record_present(sh, b, sc.cmd, idx);
+    let recorded = record_present(sh, b, sc.cmd, idx, what);
     timing::time_end(sh, b, slot, sc.cmd, recorded.is_ok());
     // SAFETY: `sc.cmd` is recording; nothing records into it after this.
     let ended = unsafe { dev.end_command_buffer(sc.cmd) };
@@ -622,7 +811,7 @@ fn submit_present(sh: &Shared, b: &mut Backend, idx: usize) -> Outcome<()> {
     match submitted {
         Ok(stamp) => {
             undo.stamp(b, stamp);
-            Ok(())
+            Ok(stamp)
         }
         Err(e) => {
             undo.restore(b);
@@ -634,12 +823,12 @@ fn submit_present(sh: &Shared, b: &mut Backend, idx: usize) -> Outcome<()> {
 /// The layouts a present recording moved, to put back when its submit never reached the queue.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PresentUndo {
-    moved: [(u32, i32); 2],
+    moved: [(u32, i32); 8],
     n: usize,
 }
 
 impl PresentUndo {
-    fn note(&mut self, id: ImageId, old: vk::ImageLayout) {
+    pub(crate) fn note(&mut self, id: ImageId, old: vk::ImageLayout) {
         if self.n < self.moved.len() {
             self.moved[self.n] = (id.0, old.as_raw());
             self.n += 1;
@@ -667,7 +856,7 @@ impl PresentUndo {
 
 /// One whole-colour-image layout move. `acquired`: the image is a window image fresh from its acquire, so the move
 /// waits the acquire semaphore's stages rather than earlier work.
-fn layout_barrier(
+pub(crate) fn layout_barrier(
     mesh_stages: u64,
     image: vk::Image,
     old: vk::ImageLayout,
@@ -704,10 +893,11 @@ fn layout_barrier(
 }
 
 /// Records the present's work for window image `idx` into `cmd`: the window image the frame
-/// drew moves to present; otherwise the spare screen is blitted onto it (nearest at the same size, linear when
-/// scaled) and it moves to present. Updates the tracked layouts and returns what to put back. Precondition: no
+/// drew moves to present; otherwise the spare screen, or the generated frame (whose rows run the other way), is blitted
+/// onto it (nearest at the same size, linear when scaled) and it moves to present. A frame that cannot be generated shows
+/// the spare screen. Updates the tracked layouts and returns what to put back. Precondition: no
 /// barrier is pending for either image (a caller recording other work flushed its batch first).
-pub(crate) fn record_present(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, idx: usize) -> Outcome<PresentUndo> {
+fn record_present(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, idx: usize, what: Show) -> Outcome<PresentUndo> {
     let dev = &sh.gpu.device;
     let ms = sh.gpu.mesh_stages;
     let mut undo = PresentUndo::default();
@@ -727,8 +917,19 @@ pub(crate) fn record_present(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffe
         set_layout(b, dst_id, vk::ImageLayout::PRESENT_SRC_KHR);
         return Ok(undo);
     }
-    let spare = b.dev.swap.spare;
-    let Some(src) = b.res.images.get(spare.0).filter(|_| !spare.is_null()) else {
+    let made = match what {
+        Show::Frame => false,
+        Show::Again => true,
+        Show::Generated => {
+            timing::pass_begin(sh, b, cmd, b"frame gen interpolate");
+            let ok = frame_gen::generate(sh, b, cmd, &mut undo);
+            timing::pass_end(sh, b, cmd);
+            ok
+        }
+    };
+    let from = if made { frame_gen::made(b) } else { b.dev.swap.spare };
+    let Some(src) = b.res.images.get(from.0).filter(|_| !from.is_null()) else {
+        undo.restore(b);
         return Err(b.faults.note(Refusal::Stale, format_args!("Present: the spare screen died before its blit")));
     };
     let (src_image, src_old, src_w, src_h) = (src.image, src.layout, src.desc.w, src.desc.h);
@@ -739,13 +940,16 @@ pub(crate) fn record_present(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffe
     let color = vk::ImageSubresourceLayers { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1 };
     let blit = vk::ImageBlit {
         src_subresource: color,
-        src_offsets: [vk::Offset3D { x: 0, y: 0, z: 0 }, vk::Offset3D { x: src_w, y: src_h, z: 1 }],
+        src_offsets: [
+            vk::Offset3D { x: 0, y: if made { src_h } else { 0 }, z: 0 },
+            vk::Offset3D { x: src_w, y: if made { 0 } else { src_h }, z: 1 },
+        ],
         dst_subresource: color,
         dst_offsets: [vk::Offset3D { x: 0, y: 0, z: 0 }, vk::Offset3D { x: sw, y: shh, z: 1 }],
     };
     let filter = if src_w == sw && src_h == shh { vk::Filter::NEAREST } else { vk::Filter::LINEAR };
     let out = [layout_barrier(ms, dst_image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::ImageLayout::PRESENT_SRC_KHR, false)];
-    // SAFETY: `cmd` is recording; both images are live (the spare is `resources`'s, the window image the chain's) and
+    // SAFETY: `cmd` is recording; both images are live (the source is `resources`'s, the window image the chain's) and
     // in the layouts the barriers before the blit name; every array passed lives across its call.
     unsafe {
         dev.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().image_memory_barriers(&into));
@@ -760,9 +964,9 @@ pub(crate) fn record_present(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffe
         );
         dev.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().image_memory_barriers(&out));
     }
-    undo.note(spare, src_old);
+    undo.note(from, src_old);
     undo.note(dst_id, dst_old);
-    set_layout(b, spare, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+    barriers::settle(b, from, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
     set_layout(b, dst_id, vk::ImageLayout::PRESENT_SRC_KHR);
     Ok(undo)
 }
@@ -779,18 +983,29 @@ fn queue_present(sh: &Shared, b: &Backend, idx: usize, present_id: u64) -> vk::R
     let Some(sc) = sh.gpu.ext.swapchain.as_ref() else { return vk::Result::ERROR_EXTENSION_NOT_PRESENT };
     let s = &b.dev.swap;
     let Some(&ready) = s.present_sems.get(idx) else { return vk::Result::ERROR_OUT_OF_DATE_KHR };
-    let waits = [ready];
-    let chains = [s.swapchain];
-    let indices = [idx as u32];
-    let ids = [present_id];
+    let _one = sh.graphics.lock();
+    // SAFETY: the chain and its ready semaphore are live, and the lock makes this the queue's and the chain's only caller.
+    unsafe { queue_image(sc, sh.gpu.queues.graphics.queue, s.swapchain, &Shown { image: idx as u32, ready, present_id }) }
+}
+
+/// `vkQueuePresentKHR` of one image, for [`queue_present`] and the pacer.
+///
+/// # Safety
+/// `queue` and `chain` are live and in no other thread's use, `s` is an image acquired from `chain`, and a submit
+/// signals its `ready`.
+pub(crate) unsafe fn queue_image(sc: &ash::khr::swapchain::Device, queue: vk::Queue, chain: vk::SwapchainKHR, s: &Shown) -> vk::Result {
+    let waits = [s.ready];
+    let chains = [chain];
+    let indices = [s.image];
+    let ids = [s.present_id];
     let mut pid = vk::PresentIdKHR::default().present_ids(&ids);
     let mut info = vk::PresentInfoKHR::default().wait_semaphores(&waits).swapchains(&chains).image_indices(&indices);
-    if present_id != 0 {
+    if s.present_id != 0 {
         info = info.push_next(&mut pid);
     }
-    // SAFETY: every array `info` points at (and the chained present id) lives across the call; the chain and its
-    // ready semaphore are live; only the game thread uses the graphics queue.
-    match unsafe { sc.queue_present(sh.gpu.queues.graphics.queue, &info) } {
+    // SAFETY: every array `info` points at (and the chained present id) lives across the call; the rest is the caller's
+    // contract.
+    match unsafe { sc.queue_present(queue, &info) } {
         Ok(false) => vk::Result::SUCCESS,
         Ok(true) => vk::Result::SUBOPTIMAL_KHR,
         Err(r) => r,
@@ -902,6 +1117,10 @@ fn make_surface(sh: &Shared, b: &mut Backend, why: &mut LineBuf) -> Result<(), F
     let can = unsafe { surf.get_physical_device_surface_support(sh.gpu.phys, family, surface) };
     match can {
         Ok(true) => {
+            let spare = sh.gpu.queues.present;
+            // SAFETY: as above, and `present` is a queue of this device's.
+            let fits = |q: &QueueRef| unsafe { surf.get_physical_device_surface_support(sh.gpu.phys, q.family, surface) } == Ok(true);
+            b.dev.swap.pair_queue = spare.filter(|q| q.family == family || fits(q));
             b.dev.swap.surface = surface;
             Ok(())
         }
@@ -1056,8 +1275,12 @@ fn make_swapchain(
     }
     s.dictated = ext.dictated != 0;
     s.said_scaled = false;
-    let count = vk_swapchain_image_count(caps.min_image_count, caps.max_image_count, SWAP_IMAGES_DESIRED);
+    s.pairs = s.pairless < PAIRLESS_MAX;
+    let wanted = images_wanted(caps.min_image_count, s.pairs, mode != vk::PresentModeKHR::IMMEDIATE);
+    let count = vk_swapchain_image_count(caps.min_image_count, caps.max_image_count, wanted);
     let old = s.swapchain;
+    let graphics = sh.gpu.queues.graphics.family;
+    let shared = s.pair_queue.filter(|q| s.pairs && q.family != graphics).map(|q| [graphics, q.family]);
     let mut want_lat = latency::wants_swapchain_mode(b);
     let mut lat = vk::SwapchainLatencyCreateInfoNV::default().latency_mode_enable(true);
     let composite = if caps.supported_composite_alpha.contains(vk::CompositeAlphaFlagsKHR::OPAQUE) {
@@ -1074,7 +1297,8 @@ fn make_swapchain(
         .image_extent(extent)
         .image_array_layers(1)
         .image_usage(SWAP_USAGE & caps.supported_usage_flags)
-        .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
+        .image_sharing_mode(if shared.is_some() { vk::SharingMode::CONCURRENT } else { vk::SharingMode::EXCLUSIVE })
+        .queue_family_indices(shared.as_ref().map_or(&[], |f| &f[..]))
         .pre_transform(caps.current_transform)
         .composite_alpha(composite)
         .present_mode(mode)
@@ -1334,7 +1558,7 @@ pub(crate) fn release_window(sh: &Shared, b: &mut Backend) -> Outcome<()> {
 
 // ---- open and close ----
 
-/// Makes the acquire ring's semaphores (`ACQUIRE_RING`: one more than the frames in flight, so an early acquire
+/// Makes the acquire ring's semaphores (`ACQUIRE_RING`: one more than the frames in flight can hold, so an early acquire
 /// never reuses the one the oldest frame's submit may still wait on). On `Err` `why` names it; [`close_swap`]
 /// releases what was made.
 pub(crate) fn open_swap(sh: &Shared, b: &mut Backend, why: &mut LineBuf) -> Outcome<()> {
@@ -1460,6 +1684,23 @@ mod tests {
     }
 
     #[test]
+    fn a_chain_for_pairs_holds_two_of_them_and_goes_back_once_none_are_made() {
+        assert_eq!(images_wanted(2, false, false), SWAP_IMAGES_DESIRED);
+        assert_eq!((images_wanted(2, true, false), images_wanted(2, true, true), images_wanted(3, true, true)), (5, 4, 5));
+        let mut s = SwapState::new();
+        note_pairless(&mut s, false);
+        assert!(!s.stale, "an ordinary chain stays");
+        s.pairs = true;
+        note_pairless(&mut s, true);
+        for _ in 1..PAIRLESS_MAX {
+            note_pairless(&mut s, false);
+        }
+        assert!(!s.stale);
+        note_pairless(&mut s, false);
+        assert!(s.stale);
+    }
+
+    #[test]
     fn window_images_are_readable_only_where_the_surface_allows() {
         assert!(window_use(true).contains(ImageUse::COPY_SRC));
         assert!(!window_use(false).contains(ImageUse::COPY_SRC));
@@ -1487,7 +1728,6 @@ mod tests {
         let mut u = PresentUndo::default();
         u.note(ImageId(5), vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
         u.note(ImageId(5), vk::ImageLayout::UNDEFINED);
-        u.note(ImageId(9), vk::ImageLayout::GENERAL); // past the two it holds: dropped
         assert_eq!(u.n, 2);
         // newest first: the image ends in the layout it entered the recording with
         let order: Vec<i32> = u.moved[..u.n].iter().rev().map(|m| m.1).collect();

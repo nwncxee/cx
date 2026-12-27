@@ -5,6 +5,7 @@
 //!
 //! Under Miri and on other targets the lock spins, the wake-up is a flag and no thread starts.
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 
@@ -146,6 +147,12 @@ pub fn spawn_detached(name: &'static [u8], main: fn()) -> bool {
     imp::spawn(name, main)
 }
 
+/// What a thread of its own runs, sharing it with whoever started the thread ([`Joinable::spawn_worker`]).
+pub trait Worker: Send + Sync + 'static {
+    /// The thread's body; the thread ends when it returns.
+    fn run(&self);
+}
+
 /// A thread its owner waits for. Dropping it without [`Self::join`] leaves the thread running, detached.
 pub struct Joinable(imp::RawThread);
 
@@ -157,6 +164,13 @@ impl Joinable {
     pub fn spawn(name: &'static [u8], main: fn()) -> Option<Self> {
         debug_assert!(name.last() == Some(&0) && name.len() <= 16);
         imp::spawn_joinable(name, main).map(Self)
+    }
+
+    /// Starts `worker`'s [`Worker::run`] on a thread named `name`, as [`spawn_detached`] takes one. `None` when the OS
+    /// refuses.
+    pub fn spawn_worker<W: Worker>(name: &'static [u8], worker: Arc<W>) -> Option<Self> {
+        debug_assert!(name.last() == Some(&0) && name.len() <= 16);
+        imp::spawn_worker(name, worker).map(Self)
     }
 
     /// Returns once the thread has ended. Never from that thread itself.
@@ -263,6 +277,7 @@ pub fn prio_drop() {
 #[cfg(all(not(miri), target_os = "linux"))]
 mod imp {
     use super::PrioTier;
+    use alloc::sync::Arc;
     use core::ffi::{c_char, c_int, c_long, c_void};
 
     /// pthread_mutex_t is 40 bytes on x86_64 glibc and 48 on aarch64; all-zero is PTHREAD_MUTEX_INITIALIZER.
@@ -371,6 +386,13 @@ mod imp {
         core::ptr::null_mut()
     }
 
+    unsafe extern "C" fn worker_trampoline<W: super::Worker>(arg: *mut c_void) -> *mut c_void {
+        // SAFETY: spawn_worker passed one share of the worker, which this thread now holds.
+        let worker = unsafe { Arc::from_raw(arg.cast_const().cast::<W>()) };
+        worker.run();
+        core::ptr::null_mut()
+    }
+
     pub type RawThread = usize;
 
     /// # Safety
@@ -402,6 +424,16 @@ mod imp {
     pub fn spawn_joinable(name: &'static [u8], main: fn()) -> Option<RawThread> {
         // SAFETY: the trampoline takes a fn(), which is 'static.
         unsafe { start(name, trampoline, main as *mut c_void) }
+    }
+    pub fn spawn_worker<W: super::Worker>(name: &'static [u8], worker: Arc<W>) -> Option<RawThread> {
+        let arg = Arc::into_raw(worker);
+        // SAFETY: the trampoline takes the share of the worker given up above.
+        let t = unsafe { start(name, worker_trampoline::<W>, arg.cast_mut().cast()) };
+        if t.is_none() {
+            // SAFETY: no thread took the share.
+            drop(unsafe { Arc::from_raw(arg) });
+        }
+        t
     }
     /// # Safety
     /// `side` lives until the thread is joined.
@@ -553,6 +585,7 @@ mod imp {
 #[cfg(all(not(miri), target_os = "windows"))]
 mod imp {
     use super::PrioTier;
+    use alloc::sync::Arc;
     use core::ffi::c_void;
     use core::sync::atomic::{AtomicPtr, Ordering};
 
@@ -634,6 +667,13 @@ mod imp {
         0
     }
 
+    unsafe extern "system" fn worker_trampoline<W: super::Worker>(arg: *mut c_void) -> u32 {
+        // SAFETY: spawn_worker passed one share of the worker, which this thread now holds.
+        let worker = unsafe { Arc::from_raw(arg.cast_const().cast::<W>()) };
+        worker.run();
+        0
+    }
+
     pub type RawThread = *mut c_void;
 
     unsafe extern "system" fn side_trampoline(arg: *mut c_void) -> u32 {
@@ -660,6 +700,16 @@ mod imp {
     pub fn spawn_joinable(_name: &'static [u8], main: fn()) -> Option<RawThread> {
         // SAFETY: the trampoline takes a fn(), which is 'static.
         unsafe { start(trampoline, main as *mut c_void) }
+    }
+    pub fn spawn_worker<W: super::Worker>(_name: &'static [u8], worker: Arc<W>) -> Option<RawThread> {
+        let arg = Arc::into_raw(worker);
+        // SAFETY: the trampoline takes the share of the worker given up above.
+        let t = unsafe { start(worker_trampoline::<W>, arg.cast_mut().cast()) };
+        if t.is_none() {
+            // SAFETY: no thread took the share.
+            drop(unsafe { Arc::from_raw(arg) });
+        }
+        t
     }
     /// # Safety
     /// `side` lives until the thread is joined.
@@ -818,6 +868,9 @@ mod imp {
     pub fn spawn_joinable(_name: &'static [u8], _main: fn()) -> Option<RawThread> {
         None
     }
+    pub fn spawn_worker<W: super::Worker>(_name: &'static [u8], _worker: alloc::sync::Arc<W>) -> Option<RawThread> {
+        None
+    }
     pub unsafe fn spawn_side(_name: &'static [u8], _side: &&(dyn Fn() + Sync)) -> Option<RawThread> {
         None
     }
@@ -928,6 +981,21 @@ mod tests {
         let t0 = crate::platform::clock::monotonic_ms();
         W.wait(30);
         assert!(crate::platform::clock::monotonic_ms() - t0 >= 20);
+    }
+    /// Oracle: the count the worker leaves, and that the thread gave its share back.
+    #[cfg(all(not(miri), target_os = "linux"))]
+    #[test]
+    fn a_worker_runs_on_what_it_shares() {
+        struct Adds(AtomicU32);
+        impl Worker for Adds {
+            fn run(&self) {
+                self.0.fetch_add(3, Ordering::AcqRel);
+            }
+        }
+        let w = Arc::new(Adds(AtomicU32::new(4)));
+        Joinable::spawn_worker(b"cx test\0", w.clone()).expect("started").join();
+        assert_eq!(w.0.load(Ordering::Acquire), 7);
+        assert_eq!(Arc::strong_count(&w), 1);
     }
     /// Oracle: the counter the body bumps after a pause, read once join is back.
     #[cfg(all(not(miri), target_os = "linux"))]

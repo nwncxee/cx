@@ -36,7 +36,7 @@ pub struct QueueRef {
     pub family: u32,
 }
 
-/// The device's queues. Submitted to from the game thread only.
+/// The device's queues. Submitted to from the game thread only; `present` is the pacer's.
 #[derive(Clone, Copy, Debug)]
 pub struct Queues {
     /// Graphics, compute and present.
@@ -45,6 +45,9 @@ pub struct Queues {
     pub async_compute: Option<QueueRef>,
     /// A transfer-only queue for background uploads, or `None`.
     pub transfer: Option<QueueRef>,
+    /// Where frame generation's pairs are presented, or `None` where the family has no queue to spare: a present waits for
+    /// the work its queue was given before it, which on the graphics queue is the next frame's.
+    pub present: Option<QueueRef>,
 }
 
 /// Extension function tables; `None` when the extension is off.
@@ -167,6 +170,13 @@ pub(crate) fn queue_picks(families: &[vk::QueueFamilyProperties]) -> (i32, i32) 
     let gh: Vec<u32> = families.iter().map(|q| q.min_image_transfer_granularity.height).collect();
     let gd: Vec<u32> = families.iter().map(|q| q.min_image_transfer_granularity.depth).collect();
     (pick_async_family(&flags, &counts), pick_transfer_family(&flags, &counts, &gw, &gh, &gd))
+}
+
+/// The family with a queue to spare for [`Queues::present`]: the graphics one, whose window images need no sharing, else the
+/// async one.
+fn present_family(families: &[vk::QueueFamilyProperties], graphics: u32, async_family: i32) -> Option<u32> {
+    let spare = |f: u32| families.get(f as usize).is_some_and(|q| q.queue_count >= 2);
+    [Some(graphics), u32::try_from(async_family).ok()].into_iter().flatten().find(|&f| spare(f))
 }
 
 /// The `[vram] cap` line for a cap above 0; true when the limits apply.
@@ -479,6 +489,8 @@ fn build(
         fragment_stores_and_atomics: hasf.fragment_stores_and_atomics,
         geometry_shader: vk::TRUE,
         shader_int16: b32(fp16),
+        // optical flow (`execute::frame_gen`) stores its vectors in R16G16 and its scene-change answer in R8
+        shader_storage_image_extended_formats: hasf.shader_storage_image_extended_formats,
         ..Default::default()
     };
     let mut feats2 = vk::PhysicalDeviceFeatures2::default().features(core);
@@ -526,12 +538,14 @@ fn build(
     let mut present_id_on = vk::PhysicalDevicePresentIdFeaturesKHR { present_id: vk::TRUE, ..Default::default() };
     let mut anti_lag_on = PhysicalDeviceAntiLagFeaturesAmd::new(true);
 
-    let prio = [1.0f32];
+    let present_family = if one_queue { None } else { present_family(&props.queue_families, family, async_family) };
+    let prio = [1.0f32; 2];
+    let prio_of = |f: u32| if present_family == Some(f) { &prio[..] } else { &prio[..1] };
     let mut qci: ArrayVec<vk::DeviceQueueCreateInfo<'_>, 3> = ArrayVec::new();
-    qci.push(vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&prio));
+    qci.push(vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(prio_of(family)));
     for f in [async_family, transfer_family] {
         if f >= 0 {
-            qci.push(vk::DeviceQueueCreateInfo::default().queue_family_index(f as u32).queue_priorities(&prio));
+            qci.push(vk::DeviceQueueCreateInfo::default().queue_family_index(f as u32).queue_priorities(prio_of(f as u32)));
         }
     }
     let exts = device_extensions(&enabled);
@@ -578,10 +592,13 @@ fn build(
 
     // SAFETY: each family was asked for one queue at create, so queue 0 of it exists.
     let queue = |f: u32| QueueRef { queue: unsafe { device.get_device_queue(f, 0) }, family: f };
+    // SAFETY: `present_family` answers a family created with two queues.
+    let present = present_family.map(|f| QueueRef { queue: unsafe { device.get_device_queue(f, 1) }, family: f });
     let queues = Queues {
         graphics: queue(family),
         async_compute: (async_family >= 0).then(|| queue(async_family as u32)),
         transfer: (transfer_family >= 0).then(|| queue(transfer_family as u32)),
+        present,
     };
 
     // SAFETY: `device` was made on `instance` and the name is a NUL-terminated 'static string.
@@ -589,6 +606,12 @@ fn build(
     let reflex = latency == LatencyKind::Reflex;
     let low_latency2 = (reflex && NV_REQUIRED.iter().all(|n| resolve(n).is_some()))
         .then(|| ash::nv::low_latency2::Device::new(instance, &device));
+    // the pacer's presents are its own business: Reflex times the game by the graphics queue alone
+    if let (Some(nv), Some(q)) = (&low_latency2, present.filter(|_| resolve(c"vkQueueNotifyOutOfBandNV").is_some())) {
+        let info = vk::OutOfBandQueueTypeInfoNV::default().queue_type(vk::OutOfBandQueueTypeNV::PRESENT);
+        // SAFETY: a live queue of this device nothing uses yet; `info` lives across the call, which the driver resolved.
+        unsafe { nv.queue_notify_out_of_band(q.queue, &info) };
+    }
     let nv_timings = reflex && resolve(c"vkGetLatencyTimingsNV").is_some();
     let anti_lag = if latency == LatencyKind::AntiLag {
         // SAFETY: the driver resolved `vkAntiLagUpdateAMD`, whose C prototype is
@@ -838,6 +861,17 @@ mod tests {
         assert_eq!(LatencyKind::from_pick(LOW_LATENCY_NV2), LatencyKind::Reflex);
         assert_eq!(LatencyKind::from_pick(LOW_LATENCY_AMD), LatencyKind::AntiLag);
         assert_eq!(LatencyKind::from_pick(0), LatencyKind::Off);
+    }
+
+    #[test]
+    fn pairs_go_out_on_the_graphics_family_if_it_has_a_queue_to_spare_else_on_the_async_one() {
+        let of = |counts: &[u32]| -> Vec<vk::QueueFamilyProperties> {
+            counts.iter().map(|&queue_count| vk::QueueFamilyProperties { queue_count, ..Default::default() }).collect()
+        };
+        assert_eq!(present_family(&of(&[16, 2, 8]), 0, 2), Some(0));
+        assert_eq!(present_family(&of(&[1, 4]), 0, 1), Some(1));
+        assert_eq!(present_family(&of(&[1, 1]), 0, 1), None);
+        assert_eq!(present_family(&of(&[1]), 0, -1), None);
     }
 
     #[test]

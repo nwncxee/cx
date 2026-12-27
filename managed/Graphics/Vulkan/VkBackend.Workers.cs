@@ -170,6 +170,20 @@ internal sealed unsafe partial class VkBackend
         return cxrs_vk_fx_dof_ready(_dev, w, h, why, WhyCap, &len) != 0 ? null : Refused(why, len);
     }
 
+    /// <summary>Is frame generation ready on this device for worlds up to <paramref name="maxW"/> x <paramref name="maxH"/>
+    /// shown at <paramref name="displayW"/> x <paramref name="displayH"/>? Null when it is, and this frame then draws into the
+    /// spare screen; otherwise why not, <see cref="Settling"/> while a new size has not held, or <see cref="ScreenTaken"/>.</summary>
+    internal string? FrameGenReady(int maxW, int maxH, int displayW, int displayH)
+    {
+        if (!OnThread("FrameGenReady")) return LastFault;
+        byte* why = stackalloc byte[WhyCap];
+        nuint len = 0;
+        return cxrs_vk_fx_frame_gen_ready(_dev, maxW, maxH, displayW, displayH, why, WhyCap, &len) != 0 ? null : Refused(why, len);
+    }
+
+    /// <summary>Generated frames queued for the window so far.</summary>
+    internal ulong GeneratedFrames => cxrs_vk_fx_frame_gen_shown(_dev);
+
     /// <summary>Why a device reporting these features cannot run FidelityFX DoF, or null. AMD's blur asks the
     /// subgroup's lanes to vote and to agree on a maximum, and its depth is read through a filtering sampler.</summary>
     internal static string? DofRefusalOf(bool waves, bool linearDepth)

@@ -1,10 +1,12 @@
-// FSR 3.1 upscaling and FidelityFX DoF behind a flat C API for cx_managed (DirectPInvoke "cxfsr"): each effect's context
-// and its dispatch. Also the Vulkan entry points AMD's backend calls by name, forwarded to the host's
+// FSR 3.1 upscaling, its frame generation and FidelityFX DoF behind a flat C API for cx_managed (DirectPInvoke
+// "cxfsr"): each effect's context and its dispatch. Also the Vulkan entry points AMD's backend calls by name, forwarded to the host's
 // instance and device -- cx_managed links no Vulkan loader. Extension enumeration reports only
 // VK_KHR_shader_float16_int8 when the host device enabled FP16+Int16+16-bit storage, so the backend selects its
 // wave32 _16bit permutations on capable GPUs (and falls back to fp32 otherwise); wave64 names stay aliased to wave32.
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
 #include <FidelityFX/host/ffx_dof.h>
+#include <FidelityFX/host/ffx_opticalflow.h>
+#include <FidelityFX/host/ffx_frameinterpolation.h>
 #include <FidelityFX/host/backends/vk/ffx_vk.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,6 +61,7 @@ namespace std { void __throw_system_error(int) { abort(); } }
 // permutations these flags reach; change them together.
 #define CXFSR_FLAGS (FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE | FFX_FSR3UPSCALER_ENABLE_DEPTH_INVERTED)
 #define CXDOF_FLAGS FFX_DOF_REVERSE_DEPTH
+#define CXFG_FLAGS FFX_FRAMEINTERPOLATION_ENABLE_DEPTH_INVERTED
 
 // AMD's backend for one effect: its interface and the scratch memory it keeps its state in.
 struct CxBackend
@@ -78,6 +81,18 @@ struct CxDof
 {
     FfxDofContext ctx;
     CxBackend backend;
+};
+
+// Frame generation: optical flow over the display-size frames, and the interpolation that reads it. One backend holds
+// both. shared: the flow vectors, the scene-change answer, then the dilated depth, dilated motion and reconstructed
+// depth the prepare writes for the generate.
+struct CxFg
+{
+    FfxOpticalflowContext of;
+    FfxFrameInterpolationContext fi;
+    CxBackend backend;
+    FfxResourceInternal shared[5];
+    uint64_t frameId;
 };
 
 // The host's device, as cxfsr_create takes it.
@@ -117,6 +132,28 @@ struct CxFsrDispatch
     uint32_t reset;
 };
 
+// A frame with no UI on it yet, and the render-size depth and motion it was drawn from. Every image of the prepare and the
+// generate holds its rows in one order.
+struct CxFgPrepare
+{
+    VkCommandBuffer cmd;
+    CxFsrImage hudless, depth, motion;
+    float mvScaleX, mvScaleY;
+    uint32_t renderW, renderH;
+    float frameMs, cameraNear, cameraFar, fovY;
+    uint32_t reset;
+};
+
+// The frame as shown (UI on it), the same frame without the UI, and the frame made between the last one and it.
+struct CxFgGenerate
+{
+    VkCommandBuffer cmd;
+    CxFsrImage current, hudless, output;
+    uint32_t renderW, renderH;
+    float frameMs, cameraNear, cameraFar, fovY;
+    uint32_t reset, debugView;
+};
+
 static FfxResource Wrap(const CxFsrImage& i, const wchar_t* name)
 {
     if (!i.image) return FfxResource{};
@@ -131,16 +168,16 @@ static FfxResource Wrap(const CxFsrImage& i, const wchar_t* name)
                             i.uav ? FFX_RESOURCE_STATE_UNORDERED_ACCESS : FFX_RESOURCE_STATE_COMPUTE_READ);
 }
 
-// The device taken and AMD's backend made over zeroed scratch memory, for one effect's context.
-static FfxErrorCode BackendCreate(const CxFsrDevice* dev, CxBackend* b)
+// The device taken and AMD's backend made over zeroed scratch memory, for the contexts of one feature.
+static FfxErrorCode BackendCreate(const CxFsrDevice* dev, CxBackend* b, size_t contexts = 1)
 {
     s_instance = dev->instance; s_gipa = dev->gipa; s_gdpa = dev->gdpa; s_fp16 = dev->fp16 != 0;
-    size_t size = ffxGetScratchMemorySizeVK(dev->physical, 1);
+    size_t size = ffxGetScratchMemorySizeVK(dev->physical, contexts);
     // zeroed: the backend reads a reference count out of it before it writes one
     b->scratch = calloc(1, size);
     if (!b->scratch) return FFX_ERROR_OUT_OF_MEMORY;
     VkDeviceContext vk = { dev->device, dev->physical, dev->gdpa };
-    FfxErrorCode e = ffxGetInterfaceVK(&b->iface, ffxGetDeviceVK(&vk), b->scratch, size, 1);
+    FfxErrorCode e = ffxGetInterfaceVK(&b->iface, ffxGetDeviceVK(&vk), b->scratch, size, contexts);
     if (e != FFX_OK) free(b->scratch);
     return e;
 }
@@ -299,5 +336,148 @@ void cxdof_destroy(CxDof* c)
     ffxDofContextDestroy(&c->ctx);
     free(c->backend.scratch);
     free(c);
+}
+
+// Free what a create made: the first `made` shared images, and the contexts that exist.
+static void FgFree(CxFg* g, int made, bool of, bool fi)
+{
+    for (int i = 0; i < made; i++) g->backend.iface.fpDestroyResource(&g->backend.iface, g->shared[i], 0);
+    if (fi) ffxFrameInterpolationContextDestroy(&g->fi);
+    if (of) ffxOpticalflowContextDestroy(&g->of);
+    free(g->backend.scratch);
+    free(g);
+}
+
+// An FfxErrorCode: 0 is a context in *out for displayW x displayH frames, each stored as R8G8B8A8_UNORM.
+int cxfg_create(const CxFsrDevice* dev, uint32_t maxRenderW, uint32_t maxRenderH, uint32_t displayW, uint32_t displayH, CxFg** out)
+{
+    *out = nullptr;
+    CxFg* g = (CxFg*)calloc(1, sizeof(CxFg));
+    if (!g) return FFX_ERROR_OUT_OF_MEMORY;
+    FfxErrorCode e = BackendCreate(dev, &g->backend, 2);
+    if (e != FFX_OK)
+    {
+        free(g);
+        return e;
+    }
+    FfxOpticalflowContextDescription o = {};
+    o.backendInterface = g->backend.iface;
+    o.resolution = { displayW, displayH };
+    e = ffxOpticalflowContextCreate(&g->of, &o);
+    if (e != FFX_OK)
+    {
+        FgFree(g, 0, false, false);
+        return e;
+    }
+    FfxFrameInterpolationContextDescription d = {};
+    d.flags = CXFG_FLAGS;
+    d.maxRenderSize = { maxRenderW, maxRenderH };
+    d.displaySize = { displayW, displayH };
+    d.backBufferFormat = FFX_SURFACE_FORMAT_R8G8B8A8_UNORM;
+    d.previousInterpolationSourceFormat = FFX_SURFACE_FORMAT_R8G8B8A8_UNORM;
+    d.backendInterface = g->backend.iface;
+    e = ffxFrameInterpolationContextCreate(&g->fi, &d);
+    if (e != FFX_OK)
+    {
+        FgFree(g, 0, true, false);
+        return e;
+    }
+    FfxOpticalflowSharedResourceDescriptions os = {};
+    FfxFrameInterpolationSharedResourceDescriptions fs = {};
+    e = ffxOpticalflowGetSharedResourceDescriptions(&g->of, &os);
+    if (e == FFX_OK) e = ffxFrameInterpolationGetSharedResourceDescriptions(&g->fi, &fs);
+    const FfxCreateResourceDescription* rs[5] = { &os.opticalFlowVector, &os.opticalFlowSCD, &fs.dilatedDepth, &fs.dilatedMotionVectors,
+                                                  &fs.reconstructedPrevNearestDepth };
+    int made = 0;
+    while (made < 5 && e == FFX_OK)
+    {
+        e = g->backend.iface.fpCreateResource(&g->backend.iface, rs[made], 0, &g->shared[made]);
+        if (e == FFX_OK) made++;
+    }
+    if (e != FFX_OK)
+    {
+        FgFree(g, made, true, true);
+        return e;
+    }
+    *out = g;
+    return FFX_OK;
+}
+
+static FfxResource FgShared(CxFg* g, int i) { return g->backend.iface.fpGetResource(&g->backend.iface, g->shared[i]); }
+
+// The optical flow of a frame and its dilated depth and motion recorded into p->cmd; an FfxErrorCode.
+int cxfg_prepare(CxFg* g, const CxFgPrepare* p)
+{
+    FfxOpticalflowDispatchDescription o = {};
+    o.commandList = ffxGetCommandListVK(p->cmd);
+    o.color = Wrap(p->hudless, L"cx fg frame without UI");
+    o.opticalFlowVector = FgShared(g, 0);
+    o.opticalFlowSCD = FgShared(g, 1);
+    o.reset = p->reset != 0;
+    o.backbufferTransferFunction = FFX_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
+    FfxErrorCode e = ffxOpticalflowContextDispatch(&g->of, &o);
+    if (e != FFX_OK) return e;
+    FfxFrameInterpolationPrepareDescription x = {};
+    x.commandList = o.commandList;
+    x.renderSize = { p->renderW, p->renderH };
+    x.motionVectorScale = { p->mvScaleX, p->mvScaleY };
+    x.frameTimeDelta = p->frameMs;
+    x.cameraNear = p->cameraNear;
+    x.cameraFar = p->cameraFar;
+    x.cameraFovAngleVertical = p->fovY;
+    x.viewSpaceToMetersFactor = 1.0f;
+    x.frameID = g->frameId + 1;
+    x.depth = Wrap(p->depth, L"cx fg depth");
+    x.motionVectors = Wrap(p->motion, L"cx fg velocity");
+    x.dilatedDepth = FgShared(g, 2);
+    x.dilatedMotionVectors = FgShared(g, 3);
+    x.reconstructedPrevDepth = FgShared(g, 4);
+    return ffxFrameInterpolationPrepare(&g->fi, &x);
+}
+
+// The frame between the last one generated from and the one just prepared recorded into p->cmd; an FfxErrorCode.
+int cxfg_generate(CxFg* g, const CxFgGenerate* p)
+{
+    const uint32_t w = p->output.width, h = p->output.height;
+    FfxFrameInterpolationDispatchDescription x = {};
+    x.flags = p->debugView ? FFX_FRAMEINTERPOLATION_DISPATCH_DRAW_DEBUG_VIEW : 0;
+    x.commandList = ffxGetCommandListVK(p->cmd);
+    x.displaySize = { w, h };
+    x.renderSize = { p->renderW, p->renderH };
+    x.currentBackBuffer = Wrap(p->current, L"cx fg frame");
+    x.currentBackBuffer_HUDLess = Wrap(p->hudless, L"cx fg frame without UI");
+    x.output = Wrap(p->output, L"cx fg generated");
+    x.interpolationRect = { 0, 0, (int32_t)w, (int32_t)h };
+    x.opticalFlowVector = FgShared(g, 0);
+    x.opticalFlowSceneChangeDetection = FgShared(g, 1);
+    x.opticalFlowBlockSize = 8;
+    x.opticalFlowScale = { 1.0f / w, 1.0f / h };
+    x.dilatedDepth = FgShared(g, 2);
+    x.dilatedMotionVectors = FgShared(g, 3);
+    x.reconstructedPrevDepth = FgShared(g, 4);
+    x.frameTimeDelta = p->frameMs;
+    x.cameraNear = p->cameraNear;
+    x.cameraFar = p->cameraFar;
+    x.cameraFovAngleVertical = p->fovY;
+    x.viewSpaceToMetersFactor = 1.0f;
+    x.reset = p->reset != 0;
+    x.backBufferTransferFunction = FFX_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
+    x.frameID = ++g->frameId;
+    return ffxFrameInterpolationDispatch(&g->fi, &x);
+}
+
+// The device memory of both effects, in bytes; the images shared between them are not in it.
+uint64_t cxfg_vram(CxFg* g)
+{
+    FfxEffectMemoryUsage o = {}, f = {};
+    ffxOpticalflowContextGetGpuMemoryUsage(&g->of, &o);
+    ffxFrameInterpolationContextGetGpuMemoryUsage(&g->fi, &f);
+    return o.totalUsageInBytes + f.totalUsageInBytes;
+}
+
+// Free a context once no submit can still reach it.
+void cxfg_destroy(CxFg* g)
+{
+    if (g) FgFree(g, 5, true, true);
 }
 }

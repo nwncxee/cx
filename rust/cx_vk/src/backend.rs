@@ -4,6 +4,7 @@
 //! [`Device::close`] (stop, drain, wait idle) then [`Device::destroy`] (free); destroy closes first if needed.
 
 use alloc::boxed::Box;
+use alloc::sync::Arc;
 use core::cell::UnsafeCell;
 use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -12,6 +13,7 @@ use ash::vk;
 use cx_host::platform::clock::current_tid;
 use cx_host::platform::image::sleep_ms;
 use cx_host::platform::sync::SpinMutex;
+use cx_host::platform::thread::OsLock;
 
 use crate::error::{FaultLog, LineBuf, Outcome, Refusal};
 use crate::types::{DeviceCaps, DeviceFeatures, OpenParams};
@@ -30,7 +32,8 @@ const LOGGED_MISUSE: u32 = 16;
 
 /// The opened GPU: every handle and function table, immutable from open to teardown, so any thread may read
 /// it. Built by `device::open::open`; torn down by `device::open::destroy_gpu` after every slice's
-/// teardown. Queues are submitted to from the game thread only (Vulkan requires external queue sync).
+/// teardown. Queues are submitted to from the game thread only (Vulkan requires external queue sync); the graphics
+/// queue, which the pacer presents on too, under [`Shared::graphics`].
 pub struct Gpu {
     /// The instance-level entry, from the toolchain's loader.
     pub(crate) entry: ash::Entry,
@@ -60,6 +63,9 @@ pub struct Shared {
     pub(crate) crumb: device::fault::Crumb,
     /// Set once the device is lost (a submit, wait or present returned `ERROR_DEVICE_LOST`). Never cleared.
     pub(crate) lost: AtomicBool,
+    /// Held across every call on the graphics queue or the swapchain: the game thread and the pacer
+    /// (`device::pacer`) both make them.
+    pub(crate) graphics: Arc<OsLock>,
     /// Worker calls inside right now ([`Shared::enter_worker`]).
     workers: AtomicU32,
     /// Teardown began: new worker calls refuse.
@@ -170,6 +176,7 @@ impl Device {
             warm: SpinMutex::new(execute::upscale::WarmSlot::new()),
             crumb: device::fault::Crumb::new(),
             lost: AtomicBool::new(false),
+            graphics: Arc::new(OsLock::new()),
             workers: AtomicU32::new(0),
             closing: AtomicBool::new(false),
             misuse: AtomicU32::new(0),

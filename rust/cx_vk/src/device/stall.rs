@@ -148,8 +148,8 @@ pub(crate) fn say_stall(sh: &Shared, b: &mut Backend, lane: Option<Lane>, value:
     };
     let _ = write!(
         l,
-        "; frame {} ends [{},{}], acquire slots waited by [{},{},{}]",
-        t.frames, t.frame_ends[0], t.frame_ends[1], t.acquire_waited_by[0], t.acquire_waited_by[1], t.acquire_waited_by[2]
+        "; frame {} ends [{},{}], acquire slots waited by {:?}",
+        t.frames, t.frame_ends[0], t.frame_ends[1], t.acquire_waited_by
     );
     let held = if b.exec.record.holds() { "a list" } else { "none" };
     let _ = write!(l, ", held {held}, {} present(s)", b.dev.swap.presents);

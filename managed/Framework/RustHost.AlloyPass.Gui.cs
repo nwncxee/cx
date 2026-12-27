@@ -83,7 +83,9 @@ internal struct RustAlloyGuiFrame
     public float CoverCut;
     public int A2c, MaxSamples;
     public byte Gamma, Boot, Armed, OrderFree, ScreenFmt;
-    private byte _p0, _p1, _p2;
+    /// <summary>1: the screen's alpha holds how much of the world still shows (<see cref="CX.Alloy.FrameGen.WorldAlpha"/>).</summary>
+    public byte WorldAlpha;
+    private byte _p0, _p1;
 }
 
 /// <summary>A matrix of 16 floats.</summary>

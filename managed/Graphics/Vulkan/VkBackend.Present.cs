@@ -16,6 +16,10 @@ internal sealed unsafe partial class VkBackend
     /// new size, which a caller tells from a real refusal.</summary>
     internal const string Settling = "the window is changing size";
 
+    /// <summary>What <see cref="FrameGenReady"/> answers for a frame that took a window image before it asked: not this
+    /// frame, and no refusal. Rust's text (<c>cx_vk::execute::frame_gen::SCREEN_TAKEN</c>).</summary>
+    internal const string ScreenTaken = "the frame already draws into a window image";
+
     /// <summary>Why the game's window last gave no handles (a <c>RustHost.SdlWm*</c> code), or 0 while it gives them
     /// or the engine has no window: the refusal is said once per reason, not once a frame.</summary>
     private byte _windowNo;

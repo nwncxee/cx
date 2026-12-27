@@ -24,7 +24,7 @@ use cx_core::graphics::rhi::cmd::{check_multi_draw, check_push_constants};
 use crate::types::{
     Access, BindSetCmd, BlitImageCmd, BufferBinding, BufferId, ClearDepthCmd, ColorAttachment, CopyBufferCmd,
     CopyImageCmd, CopyToBufferCmd, DepthAttachment, DepthBiasCmd, DepthRangeCmd, DepthState, DispatchCmd, DofCmd,
-    DrawCmd, DrawIndexedCmd, ImageBinding, ImageId, IndexBufferCmd, IndirectCmd, LabelCmd, MultiDrawCmd, Op,
+    DrawCmd, DrawIndexedCmd, FrameGenCmd, ImageBinding, ImageId, IndexBufferCmd, IndirectCmd, LabelCmd, MultiDrawCmd, Op,
     PipelineId, PushConstantsCmd, RasterState, ReadImagesCmd, Rect, RenderPassCmd, UpdateBufferCmd, UpscaleCmd,
     VertexBufferCmd, ZeroBufferCmd, PUSH_CONSTANT_BYTES,
 };
@@ -332,6 +332,10 @@ impl Encoder {
         self.head(Op::DepthOfField, &c);
     }
 
+    pub fn frame_gen_prepare(&mut self, c: FrameGenCmd) {
+        self.head(Op::FrameGenPrepare, &c);
+    }
+
     /// Open a capture-tool label; the text is written with its NUL, as `CommandList.BeginLabel` writes it.
     pub fn begin_label(&mut self, text: &str) {
         let Some(with_nul) = text.len().checked_add(1) else {
@@ -415,8 +419,9 @@ mod tests {
         e.draw_mesh_tasks(5);
         e.depth_of_field(DofCmd { coc_scale: 2.0, ..Default::default() });
         e.clear_depth_layers(ClearDepthCmd { image: ImageId(3), first: 0, layers: 2, depth: 1.0 });
+        e.frame_gen_prepare(FrameGenCmd { screen: ImageId(4), render_w: 9, ..Default::default() });
         let got = read(&e);
-        assert_eq!(got.len(), 34, "every op but End");
+        assert_eq!(got.len(), 35, "every op but End");
         match got[0] {
             Cmd::BeginRenderPass { pass, colors } => {
                 assert_eq!(pass.has_depth, 1);
@@ -458,6 +463,7 @@ mod tests {
         assert!(matches!(got[28], Cmd::EndLabel));
         assert!(matches!(got[31], Cmd::DrawMeshTasks(DispatchCmd { x: 5, y: 1, z: 1 })));
         assert!(matches!(got[33], Cmd::ClearDepthLayers(ClearDepthCmd { layers: 2, .. })));
+        assert!(matches!(got[34], Cmd::FrameGenPrepare(FrameGenCmd { screen: ImageId(4), render_w: 9, .. })));
     }
 
     #[test]

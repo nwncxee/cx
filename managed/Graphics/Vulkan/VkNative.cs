@@ -32,7 +32,7 @@ internal static unsafe class VkNative
     internal const byte SamplerUnset = 0xFF;
 
     /// <summary>Rust <c>OP_COUNT</c>: the recorded ops the translation counters index.</summary>
-    internal const int OpCount = 35;
+    internal const int OpCount = 36;
 
     [DllImport(Lib)] internal static extern byte cxrs_vk_tc_init(byte* folder, nuint folderLen);
     [DllImport(Lib), SuppressGCTransition] internal static extern byte cxrs_vk_tc_has_loader();
@@ -182,6 +182,8 @@ internal static unsafe class VkNative
     [DllImport(Lib)] internal static extern byte cxrs_vk_fx_fsr_prewarm_run(IntPtr dev);
     [DllImport(Lib)] internal static extern byte cxrs_vk_fx_fsr_ready(IntPtr dev, int maxW, int maxH, int displayW, int displayH, byte* buf, nuint cap, nuint* outLen);
     [DllImport(Lib)] internal static extern byte cxrs_vk_fx_dof_ready(IntPtr dev, int w, int h, byte* buf, nuint cap, nuint* outLen);
+    [DllImport(Lib)] internal static extern byte cxrs_vk_fx_frame_gen_ready(IntPtr dev, int maxW, int maxH, int displayW, int displayH, byte* buf, nuint cap, nuint* outLen);
+    [DllImport(Lib)] internal static extern ulong cxrs_vk_fx_frame_gen_shown(IntPtr dev);
     [DllImport(Lib)] internal static extern byte cxrs_vk_fx_state(IntPtr dev, byte fsr, uint* outMade, byte* outCtx, byte* outRefused, int* outSize);
     [DllImport(Lib)] internal static extern byte cxrs_vk_fx_forget(IntPtr dev);
     [DllImport(Lib)] internal static extern byte cxrs_vk_fx_dof_refusal_of(byte waves, byte linearDepth, byte* buf, nuint cap, nuint* outLen);

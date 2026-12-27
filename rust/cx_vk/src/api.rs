@@ -20,9 +20,9 @@ use alloc::boxed::Box;
 use core::sync::atomic::Ordering;
 
 use crate::backend::{Device, Shared};
-use crate::device::{fault, latency, open, present, probe, sync, tally, timing};
+use crate::device::{fault, latency, open, pacer, present, probe, sync, tally, timing};
 use crate::error::{LineBuf, Outcome, Refusal, TextOut};
-use crate::execute::{dof, record, upscale};
+use crate::execute::{dof, frame_gen, record, upscale};
 use crate::pipeline::{cache, jobs, layout, library, pipeline, shaders};
 use crate::resources::{alias, buffers, copy, images, memory, readback, residency, samplers, transfer};
 use crate::toolchain::shaderc::{self, CompileResult};
@@ -1089,6 +1089,16 @@ pub fn fx_dof_ready(dev: &Device, w: i32, h: i32, out: &mut TextOut<'_>) -> Outc
     dev.game("fx_dof_ready", |sh, b| Ok(dof::ready(sh, b, w, h, out)))
 }
 
+/// Is frame generation ready for these sizes (game)? Asked before the frame takes its screen.
+pub fn fx_frame_gen_ready(dev: &Device, sizes: [i32; 4], out: &mut TextOut<'_>) -> Outcome<bool> {
+    dev.game("fx_frame_gen_ready", |sh, b| Ok(frame_gen::ready(sh, b, sizes, out)))
+}
+
+/// Generated frames queued for the window so far (game).
+pub fn fx_frame_gen_shown(dev: &Device) -> Outcome<u64> {
+    dev.game("fx_frame_gen_shown", |_, b| Ok(b.exec.frame_gen.shown))
+}
+
 /// What a DoF (`which` false) or FSR (`which` true) context stands at (game; the resize self-checks' oracle):
 /// contexts made ready this device's life, whether one is current, whether a refusal holds, and the size it was
 /// made for (DoF: `[w, h, 0, 0]`; FSR: `[max w, max h, display w, display h]`).
@@ -1104,7 +1114,7 @@ pub fn fx_state(dev: &Device, fsr: bool) -> Outcome<(u32, bool, bool, [i32; 4])>
     })
 }
 
-/// Drops the DoF and FSR contexts after `vkDeviceWaitIdle`, as on a fresh device, keeping the made counts and any
+/// Drops the DoF, FSR and frame-generation contexts after `vkDeviceWaitIdle`, as on a fresh device, keeping the made counts and any
 /// refusal (game; the resize self-checks' `ForgetUpscalers`, so the goldens after them ask for sizes of their
 /// own).
 pub fn fx_forget(dev: &Device) -> Outcome<()> {
@@ -1112,7 +1122,8 @@ pub fn fx_forget(dev: &Device) -> Outcome<()> {
         if sh.is_lost() {
             return Err(Refusal::DeviceLost);
         }
-        // SAFETY: the device is open and this is the game thread, the only one that submits.
+        pacer::drain(b);
+        // SAFETY: the device is open and this is the game thread, the only one that submits; the pacer has nothing left.
         match unsafe { sh.gpu.device.device_wait_idle() } {
             Ok(()) => {}
             Err(ash::vk::Result::ERROR_DEVICE_LOST) => {
@@ -1124,6 +1135,7 @@ pub fn fx_forget(dev: &Device) -> Outcome<()> {
         sync::refresh(sh, b);
         dof::forget(sh, b);
         upscale::forget(sh, b);
+        frame_gen::forget(sh, b);
         Ok(())
     })
 }
