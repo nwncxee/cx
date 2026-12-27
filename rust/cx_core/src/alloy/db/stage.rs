@@ -345,6 +345,8 @@ impl Scene {
     ///
     /// # Safety
     /// A part of the scene.
+    // Asked for every part of the stage and of the batches: left to itself the compiler carries its arguments through the stage's loops.
+    #[inline(always)]
     pub(super) unsafe fn level(&self, l: &Levels, sphere: &[f32; 4], radius: f32, part: usize) -> i32 {
         let [x, y, z, r] = *sphere;
         if l.on == 0 || l.scale <= 0.0 || r >= NEVER_CULL {
@@ -365,6 +367,7 @@ impl Scene {
     ///
     /// # Safety
     /// A part of the scene.
+    #[inline(always)]
     pub(super) unsafe fn character(&self, part: usize, player: i32) -> Option<bool> {
         // SAFETY: an id the table calls valid names a row of it.
         unsafe {
