@@ -151,12 +151,13 @@ internal static class TabTargetCore
         => RustHost.TabTargetIdleRemaining(inCombat, idleMs, clearAfterSec);
 
     /// <summary>Target-frame layout in screen px, clamped inside (<paramref name="vw"/>, <paramref name="vh"/>). Defaults
-    /// to top-centre when not yet placed; portrait shifts the text column right when present.</summary>
+    /// to top-centre when not yet placed; portrait shifts the text column right when present, and a text block of
+    /// <paramref name="textH"/> px taller than the frame holds makes it grow.</summary>
     internal static FrameRects LayoutFrame(float vw, float vh, float scale, bool placed, float savedX, float savedY,
-                                           bool hasPortrait, float portraitAspect)
+                                           bool hasPortrait, float portraitAspect, float textH)
     {
         RustTabFrameRects r = RustHost.TabTargetLayoutFrame(
-            vw, vh, scale, placed, savedX, savedY, hasPortrait, portraitAspect);
+            vw, vh, scale, placed, savedX, savedY, hasPortrait, portraitAspect, textH);
         return new FrameRects(
             r.X, r.Y, r.W, r.H, r.AccentX0, r.AccentX1, r.HasPortrait != 0,
             r.PortraitX, r.PortraitY, r.PortraitW, r.PortraitH, r.TextX, r.TextRight,
@@ -419,16 +420,18 @@ internal static class TabTargetCore
             "movement, dialogue, use-object, pickpocket, follow, barter, stance, and random-walk actions are never cancelled");
 
         // Target frame geometry: hand-calculated 1920x1080 at scale 1 (240x58 -> X = 840, Y = 24).
-        FrameRects def = LayoutFrame(1920f, 1080f, 1f, placed: false, savedX: 0f, savedY: 0f, hasPortrait: true, portraitAspect: 0.64f);
+        FrameRects def = LayoutFrame(1920f, 1080f, 1f, placed: false, savedX: 0f, savedY: 0f, hasPortrait: true, portraitAspect: 0.64f, textH: 0f);
         check.Expect(def.X == 840f && def.Y == 24f && def.W == 240f && def.H == 58f, $"default frame sits top-centre: ({def.X},{def.Y}) {def.W}x{def.H}");
         check.Expect(def.PortraitW == 28f && def.PortraitH == 44f && def.TextX > def.PortraitX + def.PortraitW && def.TextRight < def.CloseX,
             "portrait occupies 28x44 left of the text column, and text stops before the close button");
         check.Expect(def.Contains(def.X + 10f, def.Y + 10f) && !def.Contains(def.X - 1f, def.Y + 10f), "outer hit-test matches frame rect");
         check.Expect(def.CloseContains(def.CloseX + 5f, def.CloseY + 5f) && !def.CloseContains(def.TextX, def.CloseY + 5f), "close button hit-test is distinct from body");
-        FrameRects noPort = LayoutFrame(1920f, 1080f, 1f, placed: false, savedX: 0f, savedY: 0f, hasPortrait: false, portraitAspect: 0.64f);
+        FrameRects noPort = LayoutFrame(1920f, 1080f, 1f, placed: false, savedX: 0f, savedY: 0f, hasPortrait: false, portraitAspect: 0.64f, textH: 0f);
         check.Expect(noPort.TextX < def.TextX, "without a portrait, the text column shifts left");
-        FrameRects clamped = LayoutFrame(800f, 600f, 1f, placed: true, savedX: 900f, savedY: -50f, hasPortrait: false, portraitAspect: 0.64f);
+        FrameRects clamped = LayoutFrame(800f, 600f, 1f, placed: true, savedX: 900f, savedY: -50f, hasPortrait: false, portraitAspect: 0.64f, textH: 0f);
         check.Expect(clamped.X == 560f && clamped.Y == 0f, $"saved position clamps inside viewport: ({clamped.X},{clamped.Y})");
+        FrameRects tall = LayoutFrame(1920f, 1080f, 1f, placed: false, savedX: 0f, savedY: 0f, hasPortrait: true, portraitAspect: 0.64f, textH: 86f);
+        check.Expect(tall.H == 100f && tall.W == def.W && tall.CloseY == def.CloseY, $"nameplate lines grow the frame down by their own height and its padding: {tall.H}");
 
         log.Info(check.Ok ? "TabTargetCore.SelfCheck: passed" : "TabTargetCore.SelfCheck: FAILED");
     }
