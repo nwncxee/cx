@@ -12,30 +12,38 @@ use crate::alloy::db::order::tests::N;
 use crate::alloy::db::record_table::STATIC_RING;
 use crate::alloy::db::stage::Unseen;
 
-#[test]
-fn what_stands_still_is_kept_and_only_the_rest_is_routed() {
-    for area in [AREA, 0] {
-        let mut s = peopled();
-        s.flags = area;
-        let first = s.frame();
-        assert_eq!((first.answer, first.built.moved), (keep::answers::NO, 0));
-        let kept = s.settle();
-        assert_eq!((kept.built.kept, kept.built.taken), (1, 0));
-        assert!(kept.did.count < first.did.count, "{} of {}", kept.did.count, first.did.count);
-        let again = s.frame();
-        assert_eq!((again.answer, again.built.moved, again.built.kept), (KEPT, -1, 1), "every draw stands");
-        // one that moves is drawn anew, and those that stand still are not
-        let mover = s.seat(4);
-        s.rows[mover].base_vertex = 99;
-        let moved = s.frame();
-        let at = moved.source.iter().position(|d| d.slot == mover as u32).unwrap();
-        assert_eq!((moved.answer, moved.built.moved as usize), (KEPT, at));
-        // and one more, so that the end is another
-        s.sit(20, 0, 9.0);
-        if area == AREA {
-            assert_eq!(s.frame().answer, KEPT, "a mover is nobody's who stands");
-        }
+/// What stands still is kept, and only the rest is routed.
+fn stands_still(area: u32) {
+    let mut s = peopled();
+    s.flags = area;
+    let first = s.frame();
+    assert_eq!((first.answer, first.built.moved), (keep::answers::NO, 0));
+    let kept = s.settle();
+    assert_eq!((kept.built.kept, kept.built.taken), (1, 0));
+    assert!(kept.did.count < first.did.count, "{} of {}", kept.did.count, first.did.count);
+    let again = s.frame();
+    assert_eq!((again.answer, again.built.moved, again.built.kept), (KEPT, -1, 1), "every draw stands");
+    // one that moves is drawn anew, and those that stand still are not
+    let mover = s.seat(4);
+    s.rows[mover].base_vertex = 99;
+    let moved = s.frame();
+    let at = moved.source.iter().position(|d| d.slot == mover as u32).unwrap();
+    assert_eq!((moved.answer, moved.built.moved as usize), (KEPT, at));
+    // and one more, so that the end is another
+    s.sit(20, 0, 9.0);
+    if area == AREA {
+        assert_eq!(s.frame().answer, KEPT, "a mover is nobody's who stands");
     }
+}
+
+#[test]
+fn what_stands_still_is_kept_for_the_area() {
+    stands_still(AREA);
+}
+
+#[test]
+fn what_stands_still_is_kept_for_a_view() {
+    stands_still(0);
 }
 
 #[test]
