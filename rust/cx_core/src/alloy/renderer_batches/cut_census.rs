@@ -6,7 +6,7 @@ use vstd::prelude::*;
 
 use super::types::{
     BatchCutDecision, BatchCutKeyPod, CLASS_BLENDED, CLASS_CUTOUT, CUT_BUCKET_BLENDED,
-    CUT_BUCKET_NONE, CUT_BUCKET_OPAQUE_CUTOUT, CUT_TERM_COUNT, CullSrcRecPod, LodTrisOut,
+    CUT_BUCKET_NONE, CUT_BUCKET_OPAQUE_CUTOUT, CUT_TERM_COUNT, CullSrcRecPod,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -99,7 +99,7 @@ pub const fn sat_add_u32_i32(v: u32, delta: i32) -> u32 {
     }
 }
 
-/// Total batch-cut classifier (`EmitBatchRow` cut decision + 11-term reason mask + census bucket).
+/// Total batch-cut classifier (the decision + 11-term reason mask + census bucket).
 ///
 /// Proves:
 /// - `should_cut == 1` iff `cur_groups <= 0`, `!same_slots`, or any of the 13 batch-key fields changed.
@@ -254,97 +254,9 @@ pub fn apply_cut_census(counts: &mut [i64], mask: u16) {
     }
 }
 
-/// Saturating elementwise accumulation `dst[t] += src[t]` over all `CUT_TERM_COUNT` terms.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
-    requires
-        old(dst).len() >= CUT_TERM_COUNT,
-        src.len() >= CUT_TERM_COUNT,
-    ensures
-        final(dst).len() == old(dst).len(),
-))]
-pub fn add_cut_census_slices(dst: &mut [i64], src: &[i64]) {
-    let mut t: usize = 0;
-    while t < CUT_TERM_COUNT {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                t <= CUT_TERM_COUNT,
-                dst.len() == old(dst).len(),
-                dst.len() >= CUT_TERM_COUNT,
-                src.len() >= CUT_TERM_COUNT,
-            ]);
-            verus_builtin::decreases(CUT_TERM_COUNT - t);
-        });
-        dst[t] = sat_add_i64(dst[t], src[t]);
-        t = t + 1;
-    }
-}
-
 // ===========================================================================
 // 2. Bulk Static-Bucket Relocation & LOD Triangle Tally (Verus-Verified)
 // ===========================================================================
-
-/// Rebase a snapshotted static bucket's `CullSrcRecPod` batch/out_base offsets by `(-g0, -d0)`
-/// and tally per-LOD triangles in one pass (`SnapshotStaticBucket`).
-/// Fixes C# unchecked uint subtraction underflow and negative `IdxCount` triangle subtraction.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
-    requires
-        old(src).len() == d_count.len(),
-        old(src).len() == d_lvl.len(),
-    ensures
-        final(src).len() == old(src).len(),
-        out.lod0 >= 0 && out.lod1 >= 0 && out.lod2 >= 0,
-))]
-pub fn rebase_cull_src_and_tris(
-    src: &mut [CullSrcRecPod],
-    d_count: &[i32],
-    d_lvl: &[u8],
-    g0: i32,
-    d0: i32,
-) -> LodTrisOut {
-    let n = src.len();
-    let mut lt0: i32 = 0;
-    let mut lt1: i32 = 0;
-    let mut lt2: i32 = 0;
-    let mut d: usize = 0;
-    while d < n {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                d <= n,
-                n == src.len(),
-                n == old(src).len(),
-                n == d_count.len(),
-                n == d_lvl.len(),
-                lt0 >= 0,
-                lt1 >= 0,
-                lt2 >= 0,
-            ]);
-            verus_builtin::decreases(n - d);
-        });
-        let mut r = src[d];
-        r.batch = sat_sub_u32_i32(r.batch, g0);
-        r.out_base = sat_sub_u32_i32(r.out_base, d0);
-        src[d] = r;
-        let cnt = d_count[d];
-        let tris = if cnt > 0 { cnt / 3 } else { 0 };
-        let lv = d_lvl[d];
-        if lv == 0 {
-            lt0 = sat_add_i32(lt0, tris);
-        } else if lv == 1 {
-            lt1 = sat_add_i32(lt1, tris);
-        } else if lv == 2 {
-            lt2 = sat_add_i32(lt2, tris);
-        }
-        d = d + 1;
-    }
-    LodTrisOut {
-        lod0: lt0,
-        lod1: lt1,
-        lod2: lt2,
-        _pad0: 0,
-    }
-}
 
 /// Bulk relocate cached static `CullSrcRecPod` entries into destination `[0..src.len())`
 /// adding `(g0, d0)` (or patching `batch` only when `batch_only` holds for in-place draws).
@@ -385,32 +297,6 @@ pub fn relocate_cull_src(
             dst[d] = r;
         }
         d = d + 1;
-    }
-}
-
-/// Bulk copy + saturating offset for `_gStart` slices during static-bucket snapshot/replay.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
-    requires
-        src.len() <= old(dst).len(),
-    ensures
-        final(dst).len() == old(dst).len(),
-))]
-pub fn offset_i32_slice(src: &[i32], dst: &mut [i32], delta: i32) {
-    let n = src.len();
-    let mut i: usize = 0;
-    while i < n {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                i <= n,
-                n == src.len(),
-                n <= dst.len(),
-                dst.len() == old(dst).len(),
-            ]);
-            verus_builtin::decreases(n - i);
-        });
-        dst[i] = sat_add_i32(src[i], delta);
-        i = i + 1;
     }
 }
 

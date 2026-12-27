@@ -381,7 +381,7 @@ pub const fn should_split_draws(
     }
 }
 
-/// Estimated GPU LOD level & index count for `MeshLod.Drew` telemetry (`EmitBatchRow`).
+/// Estimated GPU LOD level & index count for `MeshLod.Drew` telemetry.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::nonlinear)]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>

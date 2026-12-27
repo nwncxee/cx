@@ -616,17 +616,7 @@ pub struct StaticWatchPod {
     pub _pad1: u8,
 }
 
-/// Per-LOD triangle tally returned by `rebase_cull_src_and_tris` (16 bytes, align 4).
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
-pub struct LodTrisOut {
-    pub lod0: i32,
-    pub lod1: i32,
-    pub lod2: i32,
-    pub _pad0: i32,
-}
-
-/// Estimated GPU LOD level & index count (`EmitBatchRow` GPU-LOD branch, 8 bytes).
+/// Estimated GPU LOD level & index count (8 bytes).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub struct GpuLodEstOut {
@@ -822,9 +812,6 @@ verus! {
 
     #[verifier::external_type_specification]
     pub struct ExStaticWatchPod(StaticWatchPod);
-
-    #[verifier::external_type_specification]
-    pub struct ExLodTrisOut(LodTrisOut);
 
     #[verifier::external_type_specification]
     pub struct ExGpuLodEstOut(GpuLodEstOut);
