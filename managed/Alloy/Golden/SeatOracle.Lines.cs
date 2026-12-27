@@ -21,6 +21,7 @@ internal static partial class RecipeOracle
             RunSeats(() =>
             {
                 s.Seats("a frame that throws", s.FramesThatThrow);
+                s.Seats("the last line throws", s.LastLineThrows, verts: 60);
                 s.Seats("what goes with a tenant", s.TenantsGo);
                 s.Seats("what is asked again", s.AskedAgain);
                 s.Seats("what the audit says", s.AuditSpeaks);
@@ -108,6 +109,23 @@ internal static partial class RecipeOracle
             _check.Expect(freed.All(s => s == slot || AlloyRenderer.WrittenForCheck(s) < 0), "and the seat nobody took is emptied");
             AlloyRenderer.DbRelease(hand);
             MaterialParams.Forget(y);
+        }
+
+        /// <summary>Every mark is taken and only the last line throws, but one before it found no geometry: nobody but the list knows that it
+        /// waits, and the quiet frame after has to hear of it.</summary>
+        private void LastLineThrows()
+        {
+            Picture("orc_o");
+            ModelDef torn = Model("orc_torn", Quad("orc_o", 99f));
+            DbId[] all = [.. Enumerable.Range(0, 14).Select(k => Thing(Model($"orc_v{k}", Quad("orc_o", k)), new Vector3(k * 4, 10, 0)))];
+            DbId t = Thing(torn, new Vector3(30, 10, 0));
+            Goes(); Goes();
+            _check.Expect(DbFeed.Retrying == 0, $"fifteen meshes fit, and {DbFeed.Retrying} wait");
+            Wears(PartOf(all[0]), DrawRecipe.Intern(Model("orc_more", Quad("orc_o", 50f)), 1, false)); Wears(PartOf(t), -1);
+            Breaks(torn);
+            _check.Expect((DbFeed.Retrying, SceneDb.Parts.DirtyCount) == (0, 0), "every mark is taken, and the fold has not heard of who waits");
+            Goes();
+            _check.Expect(DbFeed.Retrying == 1, $"{DbFeed.Retrying} wait: who found no geometry in a frame whose last line threw is asked again");
         }
 
         private void TenantsGo()

@@ -70,6 +70,7 @@ public static unsafe partial class DbFeed
     private static void FinishFold(int next = -1)
     {
         FoldState f = _fold;
+        if (f.At == f.Lines.N && !f.More) return;   // as nearly every frame finds it, and then nobody is named either
         while (true)
         {
             try
