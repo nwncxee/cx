@@ -53,3 +53,21 @@ impl<T: ?Sized> Drop for Kept<T> {
         drop(unsafe { alloc::boxed::Box::from_raw(self.0) });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_lent_stays_good_while_it_is_used() {
+        let (mut list, mut one) = (Kept::all(1, 3), Kept::new([4, 5]));
+        let (row, words) = (list.lent(), one.lent());
+        (list[2], one[0]) = (7, 6);
+        // SAFETY: what is kept lives, and no reference to it does.
+        unsafe {
+            assert_eq!((*row.add(2), (*words)[0]), (7, 6));
+            (*row, (*words)[1]) = (9, 8);
+        }
+        assert_eq!((&*list, *one), (&[9, 1, 7][..], [6, 8]));
+    }
+}

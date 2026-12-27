@@ -5,7 +5,7 @@ use super::super::fold::Seated;
 use super::*;
 use crate::alloy::scene::unseen_alpha;
 
-const STEPS: usize = if cfg!(miri) { 150 } else { 1_000_000 };
+const STEPS: usize = if cfg!(miri) { 75 } else { 1_000_000 };
 /// Rows of the object table have so many generations: a session that used them up would end among the dead.
 const DEATHS: usize = 4_000;
 

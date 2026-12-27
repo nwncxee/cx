@@ -68,6 +68,7 @@ public sealed unsafe partial class AlloyRenderer
             Keep(Renderer.Poll.V, static v => Renderer.Poll.V = v); Keep(Renderer.VisList.V, static v => Renderer.VisList.V = v);
             Keep(_dbReclassSlots, static v => _dbReclassSlots = v);
             Keep(_vkc.Progs[(int)ProgId.Fullbright], static v => _vkc.Progs[(int)ProgId.Fullbright] = v);
+            ByHandle = false;   // a driver has built one, and without a driver there is none
             Fresh();
             _stage.AtEnd(Fresh);
             (_recOwnCap, Set.Mean, Set.AuditAt, _visLogged) = (0, 0, 0, VisLogCap);

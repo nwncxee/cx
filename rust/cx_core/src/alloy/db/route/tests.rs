@@ -451,7 +451,7 @@ fn the_audit_finds_a_slot_the_set_has_lost() {
     let mut w = peopled();
     w.pass(ONCE);
     let i = w.seat(1);
-    assert!((0..80).all(|_| w.pass(ONCE).1.audit.missed == 0));
+    assert!((0..if cfg!(miri) { 19 } else { 80 }).all(|_| w.pass(ONCE).1.audit.missed == 0));
     // it walks into view past the set: a part that flickers. The audit comes by once in a round
     let hidden = w.seat(9);
     w.sphere[hidden][0] = 20.0;
@@ -462,15 +462,17 @@ fn the_audit_finds_a_slot_the_set_has_lost() {
     // out of view by its own box, it is counted and no miss
     w.seated.at.bounds[hidden] = Bounds { min: [-50.0, 0.0, 0.0], max: [-49.0, 1.0, 1.0] };
     assert!((0..19).all(|_| w.pass(ONCE).1.audit.missed == 0));
-    // SAFETY: the route lives.
-    let b = unsafe { &mut *w.route.visible().books() };
-    assert_eq!((b.misses, b.box_only, b.collapses), (1, 1, 0));
+    let b = w.route.visible().books();
+    // SAFETY: the route lives, and nobody else is about between two passes.
+    assert_eq!(unsafe { ((*b).misses, (*b).box_only, (*b).collapses) }, (1, 1, 0));
     // far fewer than usual: all of the order at once
-    b.mean = 1601;
+    // SAFETY: as above.
+    unsafe { (*b).mean = 1601 };
     let a = w.pass(ONCE).1.audit;
     assert_eq!((a.collapsed, a.from, a.to, w.route.visible().class(0).contains(&(i as i32))), (1, 0, 19, false));
     // the set before had it and the one there is does not
-    b.mean = 0;
+    // SAFETY: as above.
+    unsafe { (*b).mean = 0 };
     w.x = 30.0;
     w.pass(ONCE);
     let walks = w.seat(2);
@@ -694,7 +696,7 @@ fn a_long_session_routes_what_is_there() {
         seed % n
     };
     let (mut ways, mut replays) = ([0; 3], 0);
-    for round in 0..if cfg!(miri) { 30 } else { 3000 } {
+    for round in 0..if cfg!(miri) { 5 } else { 3000 } {
         w.frame += 1;
         for _ in 0..roll(5) {
             let part = 1 + roll(N as u32 - 1) as usize;

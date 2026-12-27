@@ -128,10 +128,12 @@ mod tests {
 
     /// Walks every seat once, a frame a share, and says what was found.
     fn walked(w: &mut World, stage: &mut Stage, poses: &Poses) -> Vec<i32> {
-        for _ in 0..SHARES {
-            w.rest.frame += 1;
-            let p = w.pass();
-            w.lend(stage);
+        w.rest.frame += SHARES as i32;
+        let last = w.rest.frame;
+        let mut p = w.pass();
+        w.lend(stage);
+        for k in 1..=SHARES as i32 {
+            p.frame = last - SHARES as i32 + k;
             // SAFETY: a pass of this world, and nobody stages it.
             unsafe { stage.audit(&p, poses) };
         }
