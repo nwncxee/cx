@@ -12,19 +12,15 @@
 use core::mem::size_of;
 
 use cx_core::alloy::renderer_batches::{
-    BatchBoundariesOut, BatchCutDecision, BatchCutKeyPod, CUT_TERM_COUNT, CullSrcRecPod,
-    DemoteOut, DirtySpanPod, DrawRecordPod, GpuLodEstOut, LodTrisOut, MAX_OWNED, PASS_BYTES,
-    ParamRowPod, PassBlockFillIn, RecordFrameStatePod, RecordUploadTrackerPod, StaticWatchPod,
-    UploadPlanOut, Vec3Pod, Vec4Pod, add_cut_census_slices, apply_cut_census, blend_comp,
-    blend_rank_of, classify_batch_cut, coalesce_dirty_spans, comp_dis, comp_pos,
-    compute_batch_boundaries, demote_static_step, encode_feat_w,
-    estimate_gpu_lod, feat_prim_key_of, fill_pass_block_bytes, linearize_fog_color,
-    offset_i32_slice, order_watch_radix, pack_fog, pack_pixel_params, param_ext2_get_footprints,
-    param_ext2_get_orm, param_ext2_set_footprints, param_ext2_set_orm,
-    param_parse_footprint_value, param_row_set, plan_draw_upload, rebase_cull_src_and_tris,
-    record_upload_claim, record_upload_note_delta, record_upload_note_marks,
-    record_upload_note_whole, record_upload_reset_period, relocate_cull_src, should_split_draws,
-    sort_key_of, vanilla_border_color, write_per_frame,
+    BatchCutDecision, BatchCutKeyPod, CUT_TERM_COUNT, DirtySpanPod, DrawRecordPod, GpuLodEstOut,
+    PASS_BYTES, ParamRowPod, PassBlockFillIn, RecordFrameStatePod, RecordUploadTrackerPod,
+    UploadPlanOut, Vec3Pod, Vec4Pod, apply_cut_census, blend_comp, blend_rank_of,
+    classify_batch_cut, coalesce_dirty_spans, comp_dis, comp_pos, encode_feat_w, estimate_gpu_lod,
+    feat_prim_key_of, fill_pass_block_bytes, linearize_fog_color, pack_fog, pack_pixel_params,
+    param_ext2_get_footprints, param_ext2_get_orm, param_ext2_set_footprints, param_ext2_set_orm,
+    param_parse_footprint_value, param_row_set, plan_draw_upload, record_upload_claim,
+    record_upload_note_delta, record_upload_note_marks, record_upload_note_whole,
+    record_upload_reset_period, sort_key_of, vanilla_border_color, write_per_frame,
 };
 
 use crate::{bytes_from_raw_mut, ranges_disjoint};
@@ -120,23 +116,6 @@ pub extern "C" fn cxrs_p19_batches_comp_dis(comp: u64) -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_batches_should_split_draws(
-    has_after_static_blend: u8,
-    has_static_blend: u8,
-    last_dyn_oc: i32,
-    last_static_oc: i32,
-    has_decals: u8,
-) -> u8 {
-    u8::from(should_split_draws(
-        has_after_static_blend != 0,
-        has_static_blend != 0,
-        last_dyn_oc,
-        last_static_oc,
-        has_decals != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_batches_estimate_gpu_lod(
     lvl: i32,
     c0: i32,
@@ -153,87 +132,9 @@ pub unsafe extern "C" fn cxrs_p19_batches_estimate_gpu_lod(
     1
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_batches_demote_static_step(
-    cur_enroll: i32,
-    cur_strikes: u8,
-    slot_enroll: i32,
-    frame_seq: i32,
-    out: *mut DemoteOut,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe {
-        *out = demote_static_step(cur_enroll, cur_strikes, slot_enroll, frame_seq);
-    }
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_batches_compute_boundaries(
-    g_cls: *const u8,
-    g_a2c: *const u8,
-    g_decal: *const u8,
-    g_sits_oit_out: *const u8,
-    len: usize,
-    order_free: u8,
-    out: *mut BatchBoundariesOut,
-) -> u8 {
-    if !mut_ptr_ok(out) || len > MAX_OWNED as usize {
-        return 0;
-    }
-    if !ranges_disjoint(out, 1, g_cls, len)
-        || !ranges_disjoint(out, 1, g_a2c, len)
-        || !ranges_disjoint(out, 1, g_decal, len)
-        || !ranges_disjoint(out, 1, g_sits_oit_out, len)
-    {
-        return 0;
-    }
-    let (Some(cls), Some(a2c), Some(decal), Some(sits)) = (
-        unsafe { slice_from_raw(g_cls, len) },
-        unsafe { slice_from_raw(g_a2c, len) },
-        unsafe { slice_from_raw(g_decal, len) },
-        unsafe { slice_from_raw(g_sits_oit_out, len) },
-    ) else {
-        return 0;
-    };
-    unsafe {
-        *out = compute_batch_boundaries(cls, a2c, decal, sits, order_free != 0);
-    }
-    1
-}
-
 // ===========================================================================
 // 2. Bulk Zero-Alloc Sorting
 // ===========================================================================
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_batches_order_watch_radix(
-    src: *const StaticWatchPod,
-    dst: *mut StaticWatchPod,
-    work: *mut u64,
-    len: usize,
-) -> u8 {
-    if len == 0 {
-        return 1;
-    }
-    if !ranges_disjoint(dst, len, src, len)
-        || !ranges_disjoint(dst, len, work, len)
-        || !ranges_disjoint(work, len, src, len)
-    {
-        return 0;
-    }
-    let (Some(src_s), Some(dst_s), Some(work_s)) = (
-        unsafe { slice_from_raw(src, len) },
-        unsafe { slice_from_raw_mut(dst, len) },
-        unsafe { slice_from_raw_mut(work, len) },
-    ) else {
-        return 0;
-    };
-    order_watch_radix(src_s, dst_s, work_s);
-    1
-}
 
 // ===========================================================================
 // 3. Cut Census & Static-Bucket Relocation
@@ -272,107 +173,6 @@ pub unsafe extern "C" fn cxrs_p19_batches_apply_cut_census(
         return 0;
     };
     apply_cut_census(s, mask);
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_batches_add_cut_census(
-    dst: *mut i64,
-    src: *const i64,
-    len: usize,
-) -> u8 {
-    if len < CUT_TERM_COUNT || !ranges_disjoint(dst, len, src, len) {
-        return 0;
-    }
-    let (Some(d), Some(s)) = (
-        unsafe { slice_from_raw_mut(dst, len) },
-        unsafe { slice_from_raw(src, len) },
-    ) else {
-        return 0;
-    };
-    add_cut_census_slices(d, s);
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_batches_rebase_cull_src_and_tris(
-    src: *mut CullSrcRecPod,
-    d_count: *const i32,
-    d_lvl: *const u8,
-    len: usize,
-    g0: i32,
-    d0: i32,
-    out: *mut LodTrisOut,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    if !ranges_disjoint(src, len, d_count, len)
-        || !ranges_disjoint(src, len, d_lvl, len)
-        || !ranges_disjoint(out, 1, src, len)
-        || !ranges_disjoint(out, 1, d_count, len)
-        || !ranges_disjoint(out, 1, d_lvl, len)
-    {
-        return 0;
-    }
-    let (Some(src_s), Some(cnt_s), Some(lvl_s)) = (
-        unsafe { slice_from_raw_mut(src, len) },
-        unsafe { slice_from_raw(d_count, len) },
-        unsafe { slice_from_raw(d_lvl, len) },
-    ) else {
-        return 0;
-    };
-    unsafe {
-        *out = rebase_cull_src_and_tris(src_s, cnt_s, lvl_s, g0, d0);
-    }
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_batches_relocate_cull_src(
-    src: *const CullSrcRecPod,
-    dst: *mut CullSrcRecPod,
-    len: usize,
-    g0: i32,
-    d0: i32,
-    batch_only: u8,
-) -> u8 {
-    if len == 0 {
-        return 1;
-    }
-    if !ranges_disjoint(dst, len, src, len) {
-        return 0;
-    }
-    let (Some(src_s), Some(dst_s)) = (
-        unsafe { slice_from_raw(src, len) },
-        unsafe { slice_from_raw_mut(dst, len) },
-    ) else {
-        return 0;
-    };
-    relocate_cull_src(src_s, dst_s, g0, d0, batch_only != 0);
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_batches_offset_i32_slice(
-    src: *const i32,
-    dst: *mut i32,
-    len: usize,
-    delta: i32,
-) -> u8 {
-    if len == 0 {
-        return 1;
-    }
-    if !ranges_disjoint(dst, len, src, len) {
-        return 0;
-    }
-    let (Some(src_s), Some(dst_s)) = (
-        unsafe { slice_from_raw(src, len) },
-        unsafe { slice_from_raw_mut(dst, len) },
-    ) else {
-        return 0;
-    };
-    offset_i32_slice(src_s, dst_s, delta);
     1
 }
 
@@ -720,7 +520,7 @@ mod tests {
     use super::*;
     use crate::test_util::MisalignedBuf;
     use cx_core::alloy::renderer_batches::{
-        CLASS_CUTOUT, CLASS_OPAQUE, CUT_TERM_CULL, FOOTPRINT_SAND, PARAM_CX_FOOTPRINTS,
+        CLASS_OPAQUE, CUT_TERM_CULL, FOOTPRINT_SAND, PARAM_CX_FOOTPRINTS,
         PARAM_CX_ORM, RECORD_WHOLE_OWNERS, SRGB_GAMMA,
     };
 
@@ -754,25 +554,6 @@ mod tests {
             1
         );
         assert_eq!(counts[CUT_TERM_CULL], 1);
-
-        let cls = [CLASS_OPAQUE, CLASS_CUTOUT, 2, 3, 4];
-        let a2c = [0u8, 1, 0, 0, 0];
-        let dec_f = [0u8; 5];
-        let sits = [0u8; 5];
-        let mut bounds = BatchBoundariesOut::default();
-        assert_eq!(
-            unsafe {
-                cxrs_p19_batches_compute_boundaries(
-                    cls.as_ptr(), a2c.as_ptr(), dec_f.as_ptr(), sits.as_ptr(), 5, 1, &mut bounds,
-                )
-            },
-            1
-        );
-        assert_eq!(bounds.cutout_start, 1);
-        assert_eq!(bounds.a2c_start, 1);
-        assert_eq!(bounds.opaque_end, 2);
-        assert_eq!(bounds.oit_from, 2);
-        assert_eq!(bounds.oit_to, 3);
     }
 
     #[test]
@@ -840,7 +621,6 @@ mod tests {
     fn ffi_guards_reject_null_misaligned_and_aliased_pointers() {
         // Null out-pointers rejected cleanly.
         assert_eq!(unsafe { cxrs_p19_batches_estimate_gpu_lod(1, 3, 3, 3, core::ptr::null_mut()) }, 0);
-        assert_eq!(unsafe { cxrs_p19_batches_demote_static_step(0, 0, 1, 10, core::ptr::null_mut()) }, 0);
         assert_eq!(unsafe { cxrs_p19_batches_plan_draw_upload(10, 10, 0, 0, 0, 10, core::ptr::null_mut()) }, 0);
         assert_eq!(unsafe { cxrs_p19_batches_pack_fog(1, 1.0, 0.0, 10.0, core::ptr::null_mut()) }, 0);
         assert_eq!(unsafe { cxrs_p19_batches_pack_pixel_params(100, 100, core::ptr::null_mut()) }, 0);
@@ -858,22 +638,6 @@ mod tests {
         assert_eq!(unsafe { cxrs_p19_batches_apply_cut_census(mis.mut_ptr(), CUT_TERM_COUNT, 1) }, 0);
 
         // Aliasing mutable slices rejected cleanly with zero UB.
-        let mut i32s = [1i32, 2, 3, 4];
-        assert_eq!(unsafe { cxrs_p19_batches_offset_i32_slice(i32s.as_ptr(), i32s.as_mut_ptr(), 4, 1) }, 0);
-
-        let mut recs = [CullSrcRecPod::default(); 2];
-        assert_eq!(unsafe { cxrs_p19_batches_relocate_cull_src(recs.as_ptr(), recs.as_mut_ptr(), 2, 1, 1, 0) }, 0);
-
-        let mut counts = [0i64; CUT_TERM_COUNT];
-        assert_eq!(unsafe { cxrs_p19_batches_add_cut_census(counts.as_mut_ptr(), counts.as_ptr(), CUT_TERM_COUNT) }, 0);
-
-        let mut watches = [StaticWatchPod::default(); 2];
-        let mut work = [0u64; 2];
-        assert_eq!(
-            unsafe { cxrs_p19_batches_order_watch_radix(watches.as_ptr(), watches.as_mut_ptr(), work.as_mut_ptr(), 2) },
-            0
-        );
-
         let mut dirty = [1i32, 2];
         let mut written = 0usize;
         assert_eq!(

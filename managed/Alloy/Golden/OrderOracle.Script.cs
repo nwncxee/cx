@@ -25,9 +25,11 @@ internal static partial class RecipeOracle
             return s._rows;
         }
 
+        private bool _batching;
         /// <summary>What draws the scene that runs, when it is one of <see cref="OrderOracle"/>'s.</summary>
         private AlloyRenderer.OrderForCheck? _draws;
 
+        /// <summary>The scenes of <see cref="OrderOracle"/>, which <see cref="BatchOracle"/> plays too.</summary>
         private void PlayOrders()
         {
             Draws("what a part is", DrawnKinds);
@@ -61,7 +63,7 @@ internal static partial class RecipeOracle
                 Seats(name, () => { From(new Vector3(30, -20, 15), new Vector3(30, 10, 0)); play(); }, verts, () =>
                 {
                     var stage = new AlloyRenderer.StageForCheck(_by, Expect);
-                    _draws = new AlloyRenderer.OrderForCheck(stage, _said != null, Expect);
+                    _draws = new AlloyRenderer.OrderForCheck(stage, _said != null, Expect) { Batching = _batching };
                     return stage;
                 });
             }
@@ -70,7 +72,7 @@ internal static partial class RecipeOracle
 
         private void DrawRow(string key, string answers)
         {
-            if (answers != "-") _rows.Add($"answers\t{key}\t{answers}");
+            if (answers != "-" && !_batching) _rows.Add($"answers\t{key}\t{answers}");
             foreach ((string kind, string at, string what) in _draws!.Rows(_said, key)) _rows.Add($"{kind}\t{at}\t{what}");
         }
 

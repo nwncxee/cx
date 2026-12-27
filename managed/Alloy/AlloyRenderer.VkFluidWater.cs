@@ -822,9 +822,9 @@ public sealed unsafe partial class AlloyRenderer
         int fallbackTex = 0;
         for (int g = visFrom; g < visTo; g++)
         {
-            if (_gCls[g] == (byte)AlloyClass.Water && !VkWaterIsHostedContent(_gFeat[g]) && _gTex[g] > 0)
+            if (_batch[g].Cls == (byte)AlloyClass.Water && !VkWaterIsHostedContent(_batch[g].Feat) && _batch[g].Tex > 0)
             {
-                fallbackTex = _gTex[g];
+                fallbackTex = _batch[g].Tex;
                 break;
             }
         }
@@ -2952,9 +2952,9 @@ public sealed unsafe partial class AlloyRenderer
         int fallbackTex = 0;
         for (int g = _gBlendEnd; g < _gWaterEnd; g++)
         {
-            if (_gCls[g] == (byte)AlloyClass.Water && !VkWaterIsHostedContent(_gFeat[g]) && _gTex[g] > 0)
+            if (_batch[g].Cls == (byte)AlloyClass.Water && !VkWaterIsHostedContent(_batch[g].Feat) && _batch[g].Tex > 0)
             {
-                fallbackTex = _gTex[g];
+                fallbackTex = _batch[g].Tex;
                 break;
             }
         }

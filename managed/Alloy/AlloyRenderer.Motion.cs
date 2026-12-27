@@ -18,15 +18,12 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>This pass's movers, serial-appended by the staging walk. Sized to every draw: a crowd moves
     /// thousands of parts a frame, and a cap would hand the ones past it camera-only vectors -- exactly the
     /// ghosting this pass exists to remove.</summary>
-    private static readonly MoverDraw[] _mvDraw = new MoverDraw[MaxOwned];
+    private static readonly Col<MoverDraw> _mvDraw = BatchTable.Movers;
     private static int _mvN, _mvDrawn;
     /// <summary>DB-mode record rewrites since the last period line: with the model moving (past the record's
     /// 0,1 mm step) and without (alpha, lighting, reveal, prev catch-up). Bumped by the stage workers.</summary>
     private static long _dbRecModel, _dbRecOther;
     private static bool _mvSkinned, _mvDangly;
-
-    /// <summary>One mover: the draw the sweep redraws, and the depth test it redraws under.</summary>
-    private struct MoverDraw { internal int Draw; internal CompareOp Test; }
 
     /// <summary>Dangly positions from before this frame's solve, part-local xyz, appended per owned part by
     /// <see cref="NoteDanglyPrev"/> and reset by the first append of a new frame. Native and growing for
@@ -101,12 +98,6 @@ public sealed unsafe partial class AlloyRenderer
             || (cls == (int)AlloyClass.Blended && (hosted || (blendDepth && !ownDepth))))
            && !(ownDepth && ownVertex);
 
-    /// <summary>The sweep's depth test for a mover of class <paramref name="cls"/> whose content pair may cut its own
-    /// coverage (<paramref name="ownCoverage"/>): EQUAL for anything with holes, so they keep the camera field.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static CompareOp MoverDepthOf(int cls, bool ownCoverage)
-        => cls != (int)AlloyClass.Opaque || ownCoverage ? CompareOp.Equal : WorldDepth.NearerOrEqual;
-
     /// <summary>Oracle: hand-built palettes and matrices with the steps written out as literals, and the
     /// class table's own members.</summary>
     private static bool MotionSelfCheck(ExtenderLog log)
@@ -143,15 +134,10 @@ public sealed unsafe partial class AlloyRenderer
                      "plain blended batches (including unlit wings) lay depth through DepthFeat so water cannot overwrite them");
         check.Expect(MoverJoins((int)AlloyClass.Blended, ownDepth: true, ownVertex: false, hosted: true),
                      "a content pair's plain blend writes depth and joins the sweep");
-        check.Expect(MoverDepthOf((int)AlloyClass.Blended, ownCoverage: false) == CompareOp.Equal, "a blended mover tests EQUAL");
         check.Expect(MoverJoins((int)AlloyClass.Opaque, ownDepth: true, ownVertex: false),
                      "a content pair with the stock vertex half joins the sweep, as hair that cuts its own strands");
         check.Expect(!MoverJoins((int)AlloyClass.Opaque, ownDepth: true, ownVertex: true),
                      "a content pair that places its own vertices stays out");
-        check.Expect(MoverDepthOf((int)AlloyClass.Cutout, ownCoverage: false) == CompareOp.Equal, "a cutout mover tests EQUAL, so its holes keep the camera field");
-        check.Expect(MoverDepthOf((int)AlloyClass.Opaque, ownCoverage: true) == CompareOp.Equal,
-                     "an opaque mover whose content pair cuts its own coverage tests EQUAL, so the gaps between strands keep the camera field");
-        check.Expect(MoverDepthOf((int)AlloyClass.Opaque, ownCoverage: false) == CompareOp.GreaterEqual, "an opaque mover keeps the nearer-or-equal test");
 
         check.Expect(sizeof(MoverDrawCommand) == CullPass.CmdUints * sizeof(uint),
                      "MoverDrawCommand matches the five-word indirect command stride");
@@ -206,14 +192,6 @@ public sealed unsafe partial class AlloyRenderer
                      && dstSlots[5] == 303 && dstCmds[5].IndexCount == 30u && dstCmds[5].VertexOffset == 300,
                      "ScatterMoverBuckets preserves stable per-bucket order and 1:1 slot-to-command pairing");
         return check.Ok;
-    }
-
-    private static void NoteMoverDraw(int n, bool skinned, bool dangly, CompareOp test)
-    {
-        if ((uint)_mvN >= (uint)_mvDraw.Length) return;
-        _mvDraw[_mvN++] = new MoverDraw { Draw = n, Test = test };
-        _mvSkinned |= skinned;
-        _mvDangly |= dangly;
     }
 
     /// <summary>The [alloy] period term for the sweep; resets the counters.</summary>

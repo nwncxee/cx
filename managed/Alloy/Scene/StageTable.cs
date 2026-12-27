@@ -42,7 +42,7 @@ internal struct SettledStage
     [FieldOffset(38)] public bool Dis;
     /// <summary>It is ground a decal sheet lies on (<see cref="AlloyRenderer.DbDecalGround"/>).</summary>
     [FieldOffset(39)] public bool Ground;
-    /// <summary>What the row is cut into batches on (<see cref="CutTable.Pass.Word"/>).</summary>
+    /// <summary>What the row is cut into batches on (<c>cx_core::alloy::db::cut</c>).</summary>
     [FieldOffset(40)] public ulong Word;
     [FieldOffset(64)] public BatchRow Row;
 }
@@ -74,7 +74,7 @@ internal static unsafe class StageTable
         public bool* Dis;
         public byte* Verdict, Dissolving;
         public BatchRow* Row;
-        /// <summary>What each row is cut into batches on, for <see cref="CutTable"/>.</summary>
+        /// <summary>What each row is cut into batches on.</summary>
         public ulong* Word;
         /// <summary>From the start of a share on, its ranks left to the full stage: twice the rank, one more for a settled slot
         /// whose turn it is to be audited.</summary>

@@ -118,6 +118,10 @@
     <EmbeddedResource Include="Alloy/Golden/Fixtures/StageOracle.tsv" LogicalName="golden/StageOracle" />
     <!-- Which seats a colour pass draws in a fixed script, in which order and batches, recorded once (OrderOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/OrderOracle.tsv" LogicalName="golden/OrderOracle" />
+    <!-- What a colour pass draws in that script and some scenes more, batch by batch and draw by draw, recorded once (BatchOracle). -->
+    <EmbeddedResource Include="Alloy/Golden/Fixtures/BatchOracle.tsv" LogicalName="golden/BatchOracle" />
+    <!-- What of the draw records a frame sends (SendOracle.SelfCheck). -->
+    <EmbeddedResource Include="Alloy/Golden/Fixtures/SendOracle.tsv" LogicalName="golden/SendOracle" />
     <!-- What the recipe table, the content rows and the material parser make of a fixed script, recorded once (RecipeOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/RecipeOracle.tsv" LogicalName="golden/RecipeOracle" />
   </ItemGroup>

@@ -129,7 +129,9 @@ public static partial class SceneDb
         string seats = SeatTable.Audited();
         if (seats.Length != 0) all += " | seats:" + seats;
         string staged = StageTable.Audited();
-        return staged.Length == 0 ? all : all + " | staged:" + staged;
+        if (staged.Length != 0) all += " | staged:" + staged;
+        string drawn = BatchTable.Audited();
+        return drawn.Length == 0 ? all : all + " | batches:" + drawn;
     }
 
     /// <summary><see cref="TableStats"/> without the audit's part.</summary>

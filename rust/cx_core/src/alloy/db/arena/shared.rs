@@ -62,6 +62,32 @@ pub struct Seen {
     pub bound: Bound,
 }
 
+/// What a draw takes of a [`Row`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Runs {
+    pub base: i32,
+    pub count: [i32; 3],
+    pub first: [i32; 3],
+    pub gain: [u8; 2],
+    pub fixed: bool,
+    pub sig: u64,
+}
+
+impl Runs {
+    /// The run of level `lod`, or of the finest there is below it, and which that is. Not one that draws a share of its cards.
+    #[inline]
+    pub fn at(&self, lod: i32) -> (i32, i32, i32) {
+        let k = if lod >= 2 && self.count[2] > 0 && self.gain[1] == 0 {
+            2
+        } else if lod >= 1 && self.count[1] > 0 && self.gain[0] == 0 {
+            1
+        } else {
+            0
+        };
+        (self.count[k], self.first[k], k as i32)
+    }
+}
+
 impl Row {
     /// Under the arena's lock.
     pub fn write(&self, v: &Seen) {
@@ -93,6 +119,29 @@ impl Row {
             fence(Acquire);
             if seq & 1 == 0 && self.seq.load(Relaxed) == seq {
                 return if at == id { Fmt::of(words.to_le_bytes()[2]) } else { Fmt::default() };
+            }
+            core::hint::spin_loop();
+        }
+    }
+
+    /// What a draw of the range `id` takes, or `None` when nobody has it any more.
+    #[inline]
+    pub fn draw(&self, id: u32) -> Option<Runs> {
+        loop {
+            let seq = self.seq.load(Acquire);
+            let at = self.id.load(Relaxed);
+            let [g1, g2, _, flags] = self.words.load(Relaxed).to_le_bytes();
+            let v = Runs {
+                base: self.base.load(Relaxed),
+                count: core::array::from_fn(|k| self.count[k].load(Relaxed)),
+                first: core::array::from_fn(|k| self.first[k].load(Relaxed)),
+                gain: [g1, g2],
+                fixed: flags != 0,
+                sig: self.sig.load(Relaxed),
+            };
+            fence(Acquire);
+            if seq & 1 == 0 && self.seq.load(Relaxed) == seq {
+                return (at == id && id != 0).then_some(v);
             }
             core::hint::spin_loop();
         }
@@ -181,7 +230,8 @@ impl Default for Shared {
                 resident: Default::default(),
                 device: AtomicU32::new(0),
                 buffers: Default::default(),
-                pages: core::array::from_fn(|_| AtomicPtr::new(empty)),
+                // SAFETY: an atomic pointer has the size and the values of a plain one.
+                pages: unsafe { core::mem::transmute::<[*mut Row; PAGES], [AtomicPtr<Row>; PAGES]>([empty; PAGES]) },
             })),
         }
     }
@@ -288,5 +338,20 @@ mod tests {
         let id = 3000 | 7 << 20;
         shared.row_made(3000).write(&Seen { id, ..seen(9) });
         assert_eq!([id, 3000, 3000 | 6 << 20, 3001].map(|id| shared.names(id)), [true, false, false, false]);
+        let runs = Runs { base: 9, count: [9; 3], first: [9; 3], gain: [9; 2], fixed: true, sig: 9 };
+        assert_eq!([id, 3000].map(|id| shared.row(id as usize).draw(id)), [Some(runs), None]);
+        assert_eq!(shared.row(0).draw(0), None, "no range is nobody's");
+    }
+
+    #[test]
+    fn a_level_there_is_not_is_drawn_by_the_finer_one() {
+        let runs = |count, gain| Runs { count, first: [10, 20, 30], gain, ..Runs::default() };
+        let at = |r: Runs| [0, 1, 2, 3].map(|lod| r.at(lod));
+        let (whole, half, fifth) = ((12, 10, 0), (6, 20, 1), (3, 30, 2));
+        assert_eq!(at(runs([12, 6, 3], [0; 2])), [whole, half, fifth, fifth]);
+        assert_eq!(at(runs([12, 6, 0], [0; 2])), [whole, half, half, half]);
+        assert_eq!(at(runs([12, 0, 3], [0; 2])), [whole, whole, fifth, fifth]);
+        assert_eq!(at(runs([12, 6, 3], [7, 0])), [whole, whole, fifth, fifth], "a share of the cards");
+        assert_eq!(at(runs([12, 6, 3], [7, 7])), [whole; 4]);
     }
 }

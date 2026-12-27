@@ -52,7 +52,7 @@ use cx_host::services::alloy::owned_textures::{
     owned_stand_in_set_black, owned_stand_in_set_white, owned_trans_check_live, owned_trans_enqueue,
     owned_trans_note_done, owned_trans_note_fail, owned_trans_note_stale, owned_trans_release,
     owned_trans_snap, owned_try_stat, owned_warm_commit_cells, owned_warm_resolve_cells,
-    vk_alloc_name, vk_bytes, vk_get_meta, vk_has, vk_is_wanted, vk_kept_sums, vk_mark_drawn, vk_mark_held, vk_park_synthetic,
+    vk_alloc_name, vk_bytes, vk_get_meta, vk_has, vk_index_synthetic, vk_is_wanted, vk_kept_sums, vk_mark_drawn, vk_mark_held, vk_park_synthetic,
     vk_parked_len, vk_resident, vk_resident_image, vk_sampler_id_of, vk_seat_synthetic,
     vk_stats_snap, vk_unpark_synthetic,
 };
@@ -1654,6 +1654,11 @@ pub extern "C" fn cxrs_p19_tex_vk_park_synthetic(gl: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_tex_vk_seat_synthetic(gl: u32, image_id: u32) {
     vk_seat_synthetic(gl, image_id);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p19_tex_vk_index_synthetic(gl: u32, index: u32) {
+    vk_index_synthetic(gl, index);
 }
 
 #[unsafe(no_mangle)]

@@ -120,13 +120,13 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkColourState s = _vkc;
         VkWorldState w = _vkWorld;
-        int fmt = _gVao[g] & ~DbArenaVaoBit;
-        if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) { s.Skipped += _gLen[g]; return false; }
+        int fmt = _batch[g].Vao & ~DbArenaVaoBit;
+        if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) { s.Skipped += _batch[g].Len; return false; }
         ulong prog = VkRustProg(s.Dev!, p);
-        if (prog == 0) { s.Skipped += _gLen[g]; return false; }
+        if (prog == 0) { s.Skipped += _batch[g].Len; return false; }
         if (b.Prog != p || b.Tex != tex)
         {
-            if (!VkWorldBind(w, s, p, prog, tex, in vp, viewport, near, far)) { s.Skipped += _gLen[g]; return false; }
+            if (!VkWorldBind(w, s, p, prog, tex, in vp, viewport, near, far)) { s.Skipped += _batch[g].Len; return false; }
             b.Prog = p; b.Tex = tex;
         }
         w.Slots = slots;
@@ -135,14 +135,14 @@ public sealed unsafe partial class AlloyRenderer
         o = default;
         o.Push = new RustAlloyWorldPush
         {
-            DrawBase = _gStart[g], AlphaCut = push.AlphaCut, SsaoOn = push.SsaoOn, AoDirect = push.AoDirect,
+            DrawBase = _batch[g].Start, AlphaCut = push.AlphaCut, SsaoOn = push.SsaoOn, AoDirect = push.AoDirect,
             Decal = push.Decal, Solid = push.Solid, OitGob = push.OitGob, Pull = push.Pull,
         };
         o.Bind = w.NBinds - 1;
         o.Layout = s.Layouts[fmt];
         o.Vertices = MeshArena.VkVbo((MeshArena.Fmt)fmt);
-        o.Start = _gStart[g];
-        o.Len = _gLen[g];
+        o.Start = _batch[g].Start;
+        o.Len = _batch[g].Len;
         o.Group = g;
         o.Depth = depth;
         o.Raster = raster;
@@ -434,8 +434,9 @@ public sealed unsafe partial class AlloyRenderer
         }
         RustAlloyWorldOut o = default;
         byte rec;
-        int[] counts = k.Counts ?? _dCount, bases = k.Bases ?? _dBase;
-        nint[] offsets = k.Offsets ?? _dOff;
+        // a pass has a table of its own, or draws the frame's
+        int[] counts = k.Counts ?? [], bases = k.Bases ?? [];
+        nint[] offsets = k.Offsets ?? [];
         fixed (RustAlloyWorldBatch* pb = k.Batches)
         fixed (RustAlloyWorldBind* pd = k.Binds)
         fixed (ImageBinding* ps = k.Sampled, pi = k.Images)
@@ -447,7 +448,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 Batches = pb, Binds = pd, Sampled = ps, Images = pi, Storage = pst, Counts = pc, Offsets = po, Bases = pbase,
                 NBatches = k.NBatches, NBinds = k.NBinds, NSampled = k.NSampled, NImages = k.NImages, NDraws = Math.Min(counts.Length, Math.Min(bases.Length, offsets.Length)),
-                NStorage = k.NStorage,
+                NStorage = k.NStorage, Sources = BatchTable.SourcesAt, NSources = k.Counts == null ? _dSrc.Length : 0,
             };
             rec = s.Dev.Fake?.World is { } taken ? taken(f) ? RustHost.PassRecorded : RustHost.PassFailed
                 : RustHost.cxrs_alloy_world_record(s.Dev.Handle, &f, &lists, &binds, arena0, &o);
@@ -509,7 +510,7 @@ public sealed unsafe partial class AlloyRenderer
             if ((x.Tag & WorldTagCounted) == 0) continue;
             Counters._batches--;
             Counters._draws -= len;
-            if ((x.Tag & WorldTagUntallied) == 0) Counters._drawsByClass[_gCls[x.Group]] -= len;
+            if ((x.Tag & WorldTagUntallied) == 0) Counters._drawsByClass[_batch[x.Group].Cls] -= len;
         }
     }
 }

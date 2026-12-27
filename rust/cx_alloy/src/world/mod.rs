@@ -15,6 +15,7 @@
 use alloc::vec::Vec;
 
 use bytemuck::{Pod, Zeroable};
+use cx_core::alloy::renderer_batches::types::CullSrcRecPod;
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
 use cx_vk::types::{
@@ -347,6 +348,8 @@ pub struct WorldInputs<'a> {
     pub counts: &'a [i32],
     pub offsets: &'a [isize],
     pub bases: &'a [i32],
+    /// The frame's own draws, which take the place of the three when they are not empty.
+    pub sources: &'a [CullSrcRecPod],
     pub frame_binds: &'a FrameBinds,
 }
 
@@ -361,11 +364,13 @@ pub struct WorldState {
     pipes: Vec<PipelineId>,
     /// A direct batch's first indices, kept for its capacity.
     firsts: Vec<i32>,
+    counts: Vec<i32>,
+    bases: Vec<i32>,
 }
 
 impl WorldState {
     pub const fn fresh(key: usize) -> Self {
-        Self { key, live: 0, sat_out: 0, pipes: Vec::new(), firsts: Vec::new() }
+        Self { key, live: 0, sat_out: 0, pipes: Vec::new(), firsts: Vec::new(), counts: Vec::new(), bases: Vec::new() }
     }
 
     fn adopt(&mut self, key: usize) {
@@ -429,7 +434,7 @@ impl WorldState {
                 .unwrap_or(PipelineId::NULL);
             self.pipes.push(pipe);
         }
-        let (pipes, firsts) = (&self.pipes, &mut self.firsts);
+        let (pipes, firsts, counts, bases) = (&self.pipes, &mut self.firsts, &mut self.counts, &mut self.bases);
         let colours = &*colours;
         let frame = dev.frame();
         let mut fb = *input.frame_binds;
@@ -465,7 +470,8 @@ impl WorldState {
                 let at = usize::try_from(b.start).unwrap_or(usize::MAX);
                 let len = b.len as usize;
                 let direct = f.indirect == 0 && b.plain == plain::NO;
-                if direct && at.checked_add(len).is_none_or(|end| end > input.counts.len() || end > input.offsets.len() || end > input.bases.len()) {
+                let table = if input.sources.is_empty() { input.counts.len().min(input.offsets.len()).min(input.bases.len()) } else { input.sources.len() };
+                if direct && at.checked_add(len).is_none_or(|end| end > table) {
                     continue;
                 }
                 if bound.is_none_or(|(i, _)| i != b.bind) {
@@ -503,8 +509,17 @@ impl WorldState {
                     r.vertex_buffer(b.vertices, 0);
                     r.push(0, bytemuck::bytes_of(&WorldPush { draw_base: b.start, ..b.push }));
                     firsts.clear();
-                    firsts.extend(input.offsets[at..at + len].iter().map(|&o| (o / 2) as i32));
-                    r.draw_multi(&input.counts[at..at + len], firsts, &input.bases[at..at + len]);
+                    if input.sources.is_empty() {
+                        firsts.extend(input.offsets[at..at + len].iter().map(|&o| (o / 2) as i32));
+                        r.draw_multi(&input.counts[at..at + len], firsts, &input.bases[at..at + len]);
+                    } else {
+                        let draws = &input.sources[at..at + len];
+                        (counts.clear(), bases.clear());
+                        firsts.extend(draws.iter().map(|d| d.first_index as i32));
+                        counts.extend(draws.iter().map(|d| d.index_count as i32));
+                        bases.extend(draws.iter().map(|d| d.base_vertex as i32));
+                        r.draw_multi(counts, firsts, bases);
+                    }
                 } else {
                     r.vertex_buffer(b.vertices, 0);
                     r.push(0, bytemuck::bytes_of(&WorldPush { draw_base: b.start, ..b.push }));

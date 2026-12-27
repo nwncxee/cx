@@ -229,7 +229,6 @@ public sealed unsafe partial class AlloyRenderer
                  // ("replayed frozen", which this used to point at, went with the static freeze.)
                  + $"; of the routed: dissolve refused {(float)_disNoLit / frames:F0} unlit + "
                  + $"{(float)_disNoFeat / frames:F0} nokeyhole-feature/frame"
-                 + BatchAuditNote()
                  + (_fullPoll ? $"; POLL AUDIT misses (must be 0): alpha {_pollMissAlpha}" : "");
         return s;
     }
@@ -242,7 +241,6 @@ public sealed unsafe partial class AlloyRenderer
         _pollMissAlpha = 0;
         ref RouteTable.Books set = ref RouteTable.Now;
         set.Builds = set.Indexed = set.Trimmed = set.Enclosed = set.BoxOnly = set.Slices = 0;
-        ResetBatchAuditPeriod();
         _disNoLit = _disNoFeat = 0;
     }
 

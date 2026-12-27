@@ -49,7 +49,8 @@ impl Tenancy {
     }
 }
 
-/// What the route asks of a slot before it touches it, in half a cache line. `enroll` is written here alone, the rest by C#.
+/// What the route asks of a slot, in half a cache line. `enroll` is written here alone, who is kept out by the batches and the route,
+/// the rest by C#.
 #[repr(C, align(32))]
 #[derive(Default)]
 pub struct Gate {
@@ -60,6 +61,35 @@ pub struct Gate {
     pub rec_enroll: AtomicI32,
     pub enroll: AtomicI32,
     pub tex_stale: AtomicU8,
+    /// See [`Cooling`].
+    pub out_strikes: AtomicU8,
+    pub out_enroll: AtomicI32,
+    pub out_until: AtomicI32,
+}
+
+/// A slot that was taken down and moved after all is kept out of the kept passes for a while, or for the rest of the area.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cooling {
+    /// The tenancy it is said of.
+    pub enroll: i32,
+    /// The frame it is let in again, 0 for one that is in.
+    pub until: i32,
+    /// How often it was kept out.
+    pub strikes: u8,
+}
+
+impl Gate {
+    #[inline]
+    pub fn cooling(&self) -> Cooling {
+        Cooling { enroll: self.out_enroll.get(), until: self.out_until.get(), strikes: self.out_strikes.get() }
+    }
+
+    #[inline]
+    pub fn cool(&self, is: Cooling) {
+        self.out_enroll.set(is.enroll);
+        self.out_until.set(is.until);
+        self.out_strikes.set(is.strikes);
+    }
 }
 
 /// What C# reads and never writes.

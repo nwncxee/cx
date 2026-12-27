@@ -82,6 +82,22 @@ internal sealed class SlotJobTable<TJob, TEntry>
             }) { IsBackground = true, Name = count == 1 ? name : $"{name}-{i}" }.Start();
     }
 
+    /// <summary>A check's stand-in for the workers: from now on what is offered waits for <see cref="WorkForCheck"/>, or no longer does.</summary>
+    internal void ByHandForCheck(bool on) => _started = on;
+
+    /// <summary>Does <paramref name="most"/> of what was offered so far, on the calling thread.</summary>
+    internal void WorkForCheck(Action<TJob> body, int most)
+    {
+        for (; most > 0 && InCount > 0; most--)
+        {
+            StampedJob sj = _inPrio != null ? _inPrio.Dequeue() : _in.Dequeue();
+            if (sj.Tracked) _ = RustHost.P19AsyncSlotQueueClaimWorker(ref _counters);
+            body(sj.Job);
+            if (sj.Tracked) _ = RustHost.P19AsyncSlotQueueWorkerFinish(ref _counters, sj.Gen);
+            _out.Enqueue(sj);
+        }
+    }
+
     /// <summary>The queue IS the pending budget: an offer is refused here, before an entry is claimed.</summary>
     internal bool QueueHasRoom { get { lock (_gate) return RustHost.P19AsyncSlotQueueHasRoom(in _counters); } }
 

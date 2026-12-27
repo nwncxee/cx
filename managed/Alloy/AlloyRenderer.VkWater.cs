@@ -152,8 +152,8 @@ public sealed unsafe partial class AlloyRenderer
         bool anyHosted = false, anyStock = false;
         for (int g = _gBlendEnd; g < _gWaterEnd; g++)
         {
-            if (_gCls[g] != (byte)AlloyClass.Water) continue;
-            if (VkWaterIsHostedContent(_gFeat[g])) anyHosted = true;
+            if (_batch[g].Cls != (byte)AlloyClass.Water) continue;
+            if (VkWaterIsHostedContent(_batch[g].Feat)) anyHosted = true;
             else anyStock = true;
         }
         if (!anyStock && FluidWater.Active && _vkFluid.FallInView)
@@ -329,13 +329,13 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Is water group <paramref name="g"/> one the fluid path owns? Batches cut water groups on ownership
     /// (<c>KeyFluid</c>), so the first draw's slot speaks for the group.</summary>
     private static bool VkWaterGroupFluidOwned(int g)
-        => _gLen[g] > 0 && FluidWater.IsFluidOwnedSlot(_dSlot[_gStart[g]]);
+        => _batch[g].Len > 0 && FluidWater.IsFluidOwnedSlot(_dSlot[_batch[g].Start]);
 
     /// <summary>Is any non-hosted water group left for the stock program while the fluid surface draws?</summary>
     private static bool VkWaterAnyStockGroup()
     {
         for (int g = _gBlendEnd; g < _gWaterEnd; g++)
-            if (_gCls[g] == (byte)AlloyClass.Water && !VkWaterIsHostedContent(_gFeat[g]) && !VkWaterGroupFluidOwned(g))
+            if (_batch[g].Cls == (byte)AlloyClass.Water && !VkWaterIsHostedContent(_batch[g].Feat) && !VkWaterGroupFluidOwned(g))
                 return true;
         return false;
     }
@@ -355,13 +355,13 @@ public sealed unsafe partial class AlloyRenderer
         bool drawFluidSubdiv = VkWaterFluidDraws(s);
         for (int g = from; g < to; g++)
         {
-            byte cls = _gCls[g];
-            if (cls != (byte)AlloyClass.Water) { c.Skipped += _gLen[g]; continue; }
-            int feat = _gFeat[g];
+            byte cls = _batch[g].Cls;
+            if (cls != (byte)AlloyClass.Water) { c.Skipped += _batch[g].Len; continue; }
+            int feat = _batch[g].Feat;
             bool isContent = VkWaterIsHostedContent(feat);
             bool fluidOwned = drawFluidSubdiv && !isContent && VkWaterGroupFluidOwned(g);
             bool blend = AlloyClasses.Blends(cls);
-            int blendKey = blend ? 1 + Math.Min((int)_gSrc[g], 7) * 8 + Math.Min((int)_gDst[g], 7) : 0;
+            int blendKey = blend ? 1 + Math.Min((int)_batch[g].Src, 7) * 8 + Math.Min((int)_batch[g].Dst, 7) : 0;
             push.AlphaCut = AlloyClasses.Discard(cls);
             VkProg? cp = null;
             if (isContent && ContentPrograms.AskReady(feat))
@@ -369,18 +369,18 @@ public sealed unsafe partial class AlloyRenderer
             VkWaterRoute route = VkWaterRouteFor(isContent, cp != null, s.Ready, s.NoiseReady && s.Prog != null,
                                                  drawFluidSubdiv, fluidOwned);
             if (route == VkWaterRoute.Fluid) continue;
-            if (route == VkWaterRoute.Skip) { c.Skipped += _gLen[g]; continue; }
+            if (route == VkWaterRoute.Skip) { c.Skipped += _batch[g].Len; continue; }
             VkProg prog = route == VkWaterRoute.HostedContent ? cp! : s.Prog!;
-            bool depthWrite = route == VkWaterRoute.HostedContent ? VkWaterContentDepthWrite(_gDst[g]) : true;
-            int tex = route == VkWaterRoute.HostedContent ? (prog.TexBound ? _gTex[g] : 0) : _gTex[g];
+            bool depthWrite = route == VkWaterRoute.HostedContent ? VkWaterContentDepthWrite(_batch[g].Dst) : true;
+            int tex = route == VkWaterRoute.HostedContent ? (prog.TexBound ? _batch[g].Tex : 0) : _batch[g].Tex;
             if (!VkWorldBatch(ref b, prog, g, VkTargets.Forward, blendKey,
                               new DepthState(true, depthWrite, WorldDepth.NearerOrEqual),
                               VkRaster(g), slots, tex, in push, in vp, viewport, near, far, indirect, WorldTagCounted))
                 continue;
             drew = true;
             Counters._batches++;
-            Counters._draws += _gLen[g];
-            Counters._drawsByClass[cls] += _gLen[g];
+            Counters._draws += _batch[g].Len;
+            Counters._drawsByClass[cls] += _batch[g].Len;
         }
         return true;
     }

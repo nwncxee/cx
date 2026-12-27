@@ -122,6 +122,11 @@ impl RecordTable {
         self.slots.slot_gen.get(i).copied().unwrap_or(0)
     }
 
+    /// The row that static mark `seq` was of, which has to be one of the last [`STATIC_RING`]; none in a table without a ring.
+    pub fn static_at(&self, seq: i64) -> Option<usize> {
+        self.ring.get(seq as usize % STATIC_RING).and_then(|&i| usize::try_from(i).ok())
+    }
+
     /// One row, or 0 when the table is full.
     pub fn alloc(&mut self) -> u32 {
         let id = self.slots.alloc();
@@ -397,6 +402,7 @@ mod tests {
             let first = self.ring.len().saturating_sub(STATIC_RING);
             for (k, i) in self.ring.iter().enumerate().skip(first) {
                 assert_eq!(t.ring[(k + 1) % STATIC_RING], *i);
+                assert_eq!(t.static_at(k as i64 + 1), Some(*i as usize));
             }
             let clocks = |h: &TableHead| (h.mark, h.static_mark, h.re_mark, h.pose_seq, h.take_mark, h.refused_frees, h.refused_marks);
             assert_eq!(clocks(h), clocks(&self.head));

@@ -92,6 +92,9 @@ public static unsafe partial class MeshArena
         return (on.FreeStamp, on.Finished);
     }
 
+    /// <summary>Does a cached bucket draw <paramref name="range"/>, as <see cref="MarkStaticRange"/> says?</summary>
+    internal static bool StaticForCheck(int range) => RowOf(range)->Hot.Static != 0;
+
     /// <summary>Pretend a format's section is on the device, for an off-device check of a caller whose gate
     /// is residency. No device is involved and nothing draws.</summary>
     internal static void FakeResidentForCheck(Fmt f) => cxrs_arena_fake_resident(f);

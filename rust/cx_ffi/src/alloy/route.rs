@@ -8,7 +8,7 @@ use alloc::boxed::Box;
 
 use cx_core::alloy::db::box_grid::{BoxGrid, Plane};
 use cx_core::alloy::db::order::Order;
-use cx_core::alloy::db::route::{Audit, Books, Cooling, Material, Pass, Route, Routed, Scene};
+use cx_core::alloy::db::route::{Audit, Books, Material, Pass, Route, Routed, Scene};
 use cx_core::alloy::db::seats::SeatView;
 use cx_host::services::alloy::route::live;
 use cx_host::services::alloy::seats::SeatDesk;
@@ -26,11 +26,10 @@ pub struct View {
 }
 
 /// Every struct of this ABI, as `RouteTable.Open` measures it.
-const LAYOUT: [usize; 101] = layout! {
+const LAYOUT: [usize; 96] = layout! {
     Pass { slot cls alpha dissolves columns held lit bone coverage sphere record wet bobs traits falls kept waiting waiting_blended
-        cooling part_clock object_clock flags scene frame epoch enroll dangly_frame features fall_words waiting_count
+        part_clock object_clock flags scene frame epoch enroll dangly_frame features fall_words waiting_count
         waiting_blended_count kept_count unseen_opacity eye planes }
-    Cooling { enroll strikes until }
     Routed { count solid decals still_from still_to from to waiting waiting_blended waiting_count waiting_blended_count uncast asked
         uncast_count asked_count in_view out stale foreign level unexplored fading fading_still keyhole whole unlit built audit }
     Audit { missed first from to routed collapsed }
@@ -77,13 +76,6 @@ pub unsafe extern "C" fn cxrs_route_free(t: *mut Route) {
 pub unsafe extern "C" fn cxrs_route_pass(t: *mut Route, order: *const Order, grid: *mut BoxGrid, pass: *const Pass, did: *mut Routed) {
     // SAFETY: see the module's; `did` has room for one.
     unsafe { did.write((*t).pass(&*pass, &*order, &mut *grid)) };
-}
-
-/// Brings the visible set up to date alone: 1 when it was built. See [`Route::prepare`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_route_prepare(t: *mut Route, order: *const Order, grid: *mut BoxGrid, pass: *const Pass) -> i32 {
-    // SAFETY: see the module's.
-    unsafe { (*t).prepare(&*pass, &*order, &mut *grid).into() }
 }
 
 /// The visible set is built anew before it is walked again.
@@ -154,7 +146,6 @@ mod tests {
             (pass.waiting, pass.waiting_count) = (waiting.as_ptr(), 3);
             cxrs_route_pass(t, &order, &mut grid, &pass, &mut did);
             assert_eq!(did.count, 0);
-            assert_eq!(cxrs_route_prepare(t, &order, &mut grid, &pass), 0);
             cxrs_route_forget(t);
             cxrs_route_free(t);
             cxrs_route_free(null_mut());

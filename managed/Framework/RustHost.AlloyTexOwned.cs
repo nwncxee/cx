@@ -805,6 +805,9 @@ public static unsafe partial class RustHost
     private static extern void cxrs_p19_tex_vk_seat_synthetic(uint gl, uint imageId);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_p19_tex_vk_index_synthetic(uint gl, uint index);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_p19_tex_vk_unpark_synthetic(uint gl);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -1392,6 +1395,8 @@ public static unsafe partial class RustHost
 
     internal static void P19TexVkParkSynthetic(uint gl) => cxrs_p19_tex_vk_park_synthetic(gl);
     internal static void P19TexVkSeatSynthetic(uint gl, uint imageId) => cxrs_p19_tex_vk_seat_synthetic(gl, imageId);
+    /// <summary>Off-device: a texture whose place among those a shader indexes is <paramref name="index"/>; 0 waits for room.</summary>
+    internal static void P19TexVkIndexSynthetic(uint gl, uint index) => cxrs_p19_tex_vk_index_synthetic(gl, index);
     internal static void P19TexVkUnparkSynthetic(uint gl) => cxrs_p19_tex_vk_unpark_synthetic(gl);
 
     internal static bool P19TexVkHas(uint gl) => cxrs_p19_tex_vk_has(gl) != 0;

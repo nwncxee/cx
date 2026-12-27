@@ -175,7 +175,7 @@ internal static partial class MeshChart
         }
         catch (Exception e) { check.Expect(false, $"the prune check could not run ({e.Message})"); }
 
-        // the memo, over two real arena ranges (CX-114: the places are MeshArena's, so the fixture files
+        // what the bake and the batches read, over two real arena ranges (CX-114: the places are MeshArena's, so the fixture files
         // them there and asserts against what it hands back)
         CX.Alloy.Db.MeshArena.FakeResidentForCheck(CX.Alloy.Db.MeshArena.Fmt.Static);
         var stage = new float[4 * Stride];
@@ -186,29 +186,43 @@ internal static partial class MeshChart
         int rOne = CX.Alloy.Db.MeshArena.AcquireRaw(0xC114_0002, CX.Alloy.Db.MeshArena.Fmt.Static, 4, stage,
                                                     i0, 3, null, 0, null, 0, default, default);
         CX.Alloy.Db.MeshArena.Runs(rTwo, 1, out int wantBase, out nint wantOff, out _, out _);
-        CX.Alloy.Db.MeshArena.Runs(rOne, 0, out int oneBase, out nint oneOff, out _, out _);
-        var memo = default(RangeMemo);
         _table[KeyOf(-7, 1)] = new Entry { Done = true, Range = rTwo };
-        check.Expect(Range(ref memo, -7, 1, 2, out int mb, out nint mo, out _, out int ml)
+        check.Expect(Range(-7, 1, 2, out int mb, out nint mo, out _, out int ml)
                      && mb == wantBase && mo == wantOff && ml == 1,
-          "the memo did not resolve LOD 2 to the finest level that exists");
-        _table[KeyOf(-7, 1)] = new Entry { Done = true, Range = rOne };
-        check.Expect(Range(ref memo, -7, 1, 2, out mb, out _, out _, out _) && mb == wantBase, "the memo re-probed inside one epoch");
-        check.Expect(Range(ref memo, -7, 1, 0, out mb, out mo, out _, out _) && mb == oneBase && mo == oneOff, "a LOD change did not re-probe");
+          "LOD 2 did not resolve to the finest level that exists");
         check.Expect(PlacedKey(0xC114, System.Numerics.Vector3.Zero) != PlacedKey(0xC114, new System.Numerics.Vector3(0f, 0f, 5f)),
           "two translated copies of one mesh share an arena range (the second draws at the first one's height)");
         // a DB chart is keyed by the plain range's INDEX: an entry filed for a previous tenant must not draw
         ulong tenant = CX.Alloy.Db.MeshArena.SigOf(rOne);
-        _table[KeyOf(DbSlot, rOne)] = new Entry { Done = true, Range = rTwo, Sig = tenant };
-        check.Expect(tenant != 0 && Range(DbSlot, rOne, 0, out _, out _, out _, out _),
+        long one = KeyOf(DbSlot, rOne);
+        int seat = CX.Alloy.Db.MeshArena.SeatOf(rOne);
+        void Set(in Entry e) { _table[one] = e; Tell(one); }
+        bool Says(int known, int range, ulong sig) => BatchTable.Charts[seat] is var c && c.Known == known && c.Range == range && c.Sig == sig;
+        Set(new Entry { Done = true, Range = rTwo, Sig = tenant });
+        check.Expect(tenant != 0 && Range(DbSlot, rOne, 0, out _, out _, out _, out _) && Says(1, rTwo, tenant),
           "a DB chart filed for the range's current mesh does not draw");
-        _table[KeyOf(DbSlot, rOne)] = new Entry { Done = true, Range = rTwo, Sig = tenant ^ (1UL << 48) };
-        check.Expect(!Range(DbSlot, rOne, 0, out _, out _, out _, out _),
+        Set(new Entry { Done = true, Range = rTwo, Sig = tenant ^ (1UL << 48) });
+        check.Expect(!Range(DbSlot, rOne, 0, out _, out _, out _, out _) && Says(1, rTwo, tenant ^ (1UL << 48)),
           "a DB chart filed for the range's PREVIOUS tenant still draws (recycled range index)");
-        _table.Remove(KeyOf(DbSlot, rOne));
+        Set(new Entry { Sig = tenant });
+        check.Expect(Says(1, 0, tenant), "a mesh that is with the charter reads as charted, or as never offered");
+        Set(new Entry { Done = true, Refused = Refusal.Size, Range = -1, Sig = tenant });
+        check.Expect(Says(1, 0, tenant), "a refused mesh reads as charted, or as never offered");
+        Set(new Entry { Sig = tenant });
+        ReturnOffer(new Job { Key = one, Sig = tenant, Range = rOne });
+        check.Expect(Says(0, 0, 0) && !_table.ContainsKey(one), "a mesh whose offer came back is not offered again");
+        Set(new Entry { Done = true, Sig = tenant ^ 1 });
+        (bool ran, bool on) = (_jobs.Running, Lightmap.G.Master!.V);
+        _jobs.ByHandForCheck(true); Lightmap.G.Master!.SetTransient(true);
+        Wanted(DbSlot, rOne, 3, tenant, out _);
+        _jobs.ByHandForCheck(ran); Lightmap.G.Master!.SetTransient(on);
+        check.Expect(Says(0, 0, 0) && !_table.ContainsKey(one), "a mesh in the place of another is not offered");
+        Set(new Entry { Done = true, Refused = Refusal.Size, Range = -1, Sig = tenant });
         ForgetSlot(-7);
-        check.Expect(!Range(ref memo, -7, 1, 0, out _, out _, out _, out _), "the memo outlived a forgotten slot");
-        CX.Alloy.Db.MeshArena.Release(rTwo);
+        check.Expect(!Range(-7, 1, 0, out _, out _, out _, out _) && Says(1, 0, tenant), "a chart outlived its slot, or took another slot's with it");
+        ForgetSlot(DbSlot);
+        check.Expect(Says(0, 0, 0) && !_table.ContainsKey(one), "the batches still know of a chart that was forgotten");
+        CX.Alloy.Db.MeshArena.Release(rOne);   // the other went with its slot
         CX.Alloy.Db.MeshArena.ResetForCheck();
 
         // the job table's own round trip, no worker: claim, file under the claim, refuse a stale sig, forget one slot
@@ -326,13 +340,13 @@ internal static partial class MeshChart
     internal static void FileFixture(int slot, int item, int range, int w, int h, ulong content, System.Numerics.Vector3 bmin, System.Numerics.Vector3 bmax)
     {
         _table[KeyOf(slot, item)] = new Entry { Done = true, Range = range, W = (ushort)w, H = (ushort)h, Content = content, Bmin = bmin, Bmax = bmax, NV = 3 };
-        _epoch++;
+        Tell(KeyOf(slot, item));
     }
 
     /// <summary>Forget a <see cref="FileFixture"/> entry and give its arena reference back.</summary>
     internal static void ForgetFixture(int slot, int item)
     {
         if (_table.Remove(KeyOf(slot, item), out Entry e)) Drop(e);
-        _epoch++;
+        Tell(KeyOf(slot, item));
     }
 }

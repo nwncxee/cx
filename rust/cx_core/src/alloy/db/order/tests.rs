@@ -16,12 +16,12 @@ pub struct World {
     pub order: Order,
     pub db: Db,
     pub at: Tables,
-    recipes: Recipes,
+    pub recipes: Recipes,
     _arena: Arena,
 }
 
 pub struct Db {
-    pub seat: Vec<i32>,
+    pub seat: Kept<[i32]>,
     part_obj: Kept<[u32]>,
     pub flags: Kept<[u16]>,
 }
@@ -64,7 +64,7 @@ impl World {
             bone: Kept::all(-1, N),
             bounds: Kept::all(Bounds { min: [0.0; 3], max: [1.0; 3] }, N),
         };
-        let db = Db { seat: vec![-1; N], part_obj: Kept::all(0, N), flags: Kept::all(OBJ_STATIC, N) };
+        let db = Db { seat: Kept::all(-1, N), part_obj: Kept::all(0, N), flags: Kept::all(OBJ_STATIC, N) };
         let mut db = db;
         for o in 0..N {
             db.part_obj[o] = o as u32;

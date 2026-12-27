@@ -26,8 +26,6 @@ public sealed unsafe partial class AlloyRenderer
     /// from an Alloy arena, 0 otherwise. Carried per SLOT rather than per draw because the velocity pass redraws a mover off the
     /// ownership table and has to bind the element buffer the colour draw used, not the other one.</summary>
     private static readonly int[] _oLodBit = new int[MaxOwned];
-    /// <summary>Each part's last <see cref="MeshChart.Range"/> answer, re-probed on a table epoch or LOD change.</summary>
-    private static readonly MeshChart.RangeMemo[] _oChart = new MeshChart.RangeMemo[MaxOwned];
     private static readonly int[] _oRotBits = new int[MaxOwned];    // part+0xb0 at enrollment (revalidation)
     private static readonly float[] _oCos = StageTable.Pinned<float>(MaxOwned);
     private static readonly float[] _oSin = StageTable.Pinned<float>(MaxOwned);
@@ -74,11 +72,10 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>A wash (<see cref="DbWashMode"/>): a see-through sheet laid over a surface, drawn pulled toward the eye so it
     /// cannot z-fight the surface it lies on; <see cref="WashSplit"/> draws its solid interior apart. Batch key term.
     /// Its DEPTH is the class's own -- see <c>BlendLaysDepth</c>.</summary>
-    internal static readonly byte[] _oWash = StageTable.Pinned<byte>(MaxOwned), _gWash = new byte[MaxOwned];
+    internal static readonly byte[] _oWash = StageTable.Pinned<byte>(MaxOwned);
     /// <summary>A ground decal (<see cref="DbDecal"/>): drawn into <see cref="DecalLayer"/> and folded into the
     /// surface under it. The blended run puts these first, and it is a batch key term.</summary>
     internal static readonly byte[] _oDecal = StageTable.Pinned<byte>(MaxOwned);
-    internal static readonly bool[] _gDecal = new bool[MaxOwned];
     /// <summary>This part's material said <c>twosided</c>, so it draws with face culling OFF. The
     /// engine's default -- and what a part with no material gets -- is culling ON, which is why this is the
     /// exception flag rather than a cull flag.</summary>
@@ -131,11 +128,8 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    // Multidraw submission: one entry per DRAW in _dCount/_dOff/_dBase + one staged SSBO record per draw,
-    // sliced into batches by the _g* table. All static -- the hot path stages into them and allocates nothing.
-    internal static readonly int[] _dCount = new int[MaxOwned];
-    internal static readonly nint[] _dOff = new nint[MaxOwned];
-    internal static readonly int[] _dBase = new int[MaxOwned];
+    // Multidraw submission: one entry per DRAW in _dSrc + one staged SSBO record per draw,
+    // sliced into batches by _batch. All static -- the hot path stages into them and allocates nothing.
     internal static readonly DrawRecordBlock[] _dData = StageTable.Pinned<DrawRecordBlock>(MaxRecords);
     /// <summary>The world bounding sphere of each RECORD, parallel to <see cref="_dData"/> -- centre in xyz,
     /// radius in w, written on the same edges the record is because it is a function of the same model matrix.
@@ -152,7 +146,7 @@ public sealed unsafe partial class AlloyRenderer
     /// are indexed by ownership slot and persist across frames, while draw order is per pass (a fading tile
     /// joins the blended run, sorted from this pass's eye), so the two cannot be the same number. The only
     /// per-draw array the frame uploads whole: four bytes each rather than a hundred and seventy-six.</summary>
-    internal static readonly int[] _dSlot = new int[MaxOwned];
+    internal static readonly Col<int> _dSlot = BatchTable.Slots;
     /// <summary>Which record slots were rewritten this frame, i.e. the movers. Uploaded one
     /// <c>BufferSubData</c> each; past a quarter of the table the whole range goes up in one call instead.
     /// </summary>
@@ -491,42 +485,13 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly int[] _cIdx = StageTable.Pinned<int>(MaxOwned);
     private static readonly nint[] _cOff = StageTable.Pinned<nint>(MaxOwned);
     private static readonly int[] _cBase = StageTable.Pinned<int>(MaxOwned);
-    internal static readonly int[] _gStart = new int[MaxOwned];
-    internal static readonly int[] _gLen = new int[MaxOwned];
-    internal static readonly int[] _gVao = new int[MaxOwned];
-    internal static readonly int[] _gTex = new int[MaxOwned];
-    /// <summary>The live tids of slots 1..5 for this batch (0 = nothing bound there). Part of the batch
-    /// KEY, not just of the bind set -- a batch that grouped on the diffuse alone would render every member
-    /// under the first member's normal and specular maps.</summary>
-    internal static readonly int[] _gTexN = new int[MaxOwned * MapSlots];
-    internal static readonly uint[] _gMode = new uint[MaxOwned];
-    internal static readonly bool[] _gLit = new bool[MaxOwned];
-    /// <summary>The batch's <see cref="ShaderFeature"/>. Read by the depth prepass, which skips a batch
-    /// whose feature displaces vertices.</summary>
-    internal static readonly int[] _gFeat = new int[MaxOwned];
-    /// <summary>Does this batch camera-dissolve? A key term for one reason only -- the keyhole
-    /// fragment stage <c>discard</c>s, and the depth prepass has no per-draw granularity, so a dissolving
-    /// batch has to be droppable whole. Prepass depth for a wall the colour pass punches through would cull
-    /// the room behind it.</summary>
-    internal static readonly bool[] _gDis = new bool[MaxOwned];
-    /// <summary>The batch is an alpha-to-coverage cutout (<see cref="_oA2c"/>); these close the cutout range.</summary>
-    internal static readonly bool[] _gA2c = new bool[MaxOwned];
+    /// <summary>The batches of the pass in hand, as they are drawn.</summary>
+    internal static readonly Col<Batch> _batch = BatchTable.All;
     /// <summary>Did the depth prepass ACTUALLY draw this batch? Set by
     /// <c>DepthPrepassPass</c> as it walks, not predicted from the class -- the SSAO consumer gate was a
     /// second copy of the prepass's skip conditions and drifted from it (a door read "in the depth" while
     /// the buffer plainly saw through it). The prepass is the only thing that knows.</summary>
     internal static readonly bool[] _gPrepassed = new bool[MaxOwned];
-    /// <summary>The batch's class and blend pair. In the key because they ARE the GL state a multidraw
-    /// cannot vary inside: depth mask, blend function and the alpha-discard threshold.</summary>
-    internal static readonly byte[] _gCls = new byte[MaxOwned];
-    internal static readonly byte[] _gSrc = new byte[MaxOwned], _gDst = new byte[MaxOwned];
-    /// <summary>This batch draws with face culling off. A batch key term rather than a per-draw one:
-    /// culling is fixed-function GL state and one multidraw cannot vary it.</summary>
-    internal static readonly bool[] _gNoCull = new bool[MaxOwned];
-    /// <summary>The run gob of a blended batch (zero for gobless geometry): consecutive batches with the same
-    /// non-zero tag are one creature, prepassed and coloured together so its parts read at one alpha while
-    /// two creatures still composite through each other.</summary>
-    internal static readonly IntPtr[] _gGob = new IntPtr[MaxOwned];
     /// <summary>Where the opaque set ends and where the blended run ends, in batch indices. Each pass
     /// draws exactly its own range -- the depth prepass and the probe capture take the opaque prefix.</summary>
     internal static int _gOpaqueEnd, _gBlendEnd, _gWaterEnd;
@@ -534,7 +499,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static int DecalEnd()
     {
         int g = _gOpaqueEnd;
-        while (g < _gBlendEnd && _gDecal[g]) g++;
+        while (g < _gBlendEnd && _batch[g].Decal) g++;
         return g;
     }
     /// <summary>Where the cutout run begins inside the opaque set, so the opaque pass can time the two

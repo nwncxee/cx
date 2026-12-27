@@ -141,12 +141,7 @@ public sealed unsafe partial class AlloyRenderer
             int count, first, baseVtx;
             if (cullRan)
                 CullPassVk.ResolveDrawLod(in _dSrc[d], in _dSph[i], in _dBox[i], out count, out first, out baseVtx);
-            else
-            {
-                count = _dCount[d];
-                first = (int)(_dOff[d] / sizeof(ushort));
-                baseVtx = _dBase[d];
-            }
+            else (count, first, baseVtx) = _dSrc[d].Whole;
             if (count <= 0) continue;
             int bucket = MoverBucket(f, _mvDraw[k].Test);
             s.StageSlot[batchedN] = i;
@@ -207,12 +202,7 @@ public sealed unsafe partial class AlloyRenderer
             int count, first, baseVtx;
             if (cullRan)
                 CullPassVk.ResolveDrawLod(in _dSrc[d], in _dSph[i], in _dBox[i], out count, out first, out baseVtx);
-            else
-            {
-                count = _dCount[d];
-                first = (int)(_dOff[d] / sizeof(ushort));
-                baseVtx = _dBase[d];
-            }
+            else (count, first, baseVtx) = _dSrc[d].Whole;
             if (count <= 0) continue;
             if (i != boundDangly)
             {

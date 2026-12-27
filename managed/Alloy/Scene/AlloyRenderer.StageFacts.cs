@@ -83,7 +83,7 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The seat is in a static bucket that stands, or no longer.</summary>
         internal static void Batched(int slot, bool does)
         {
-            ref ulong word = ref _batchCache.Slots[0].StaticMask[slot >> 6];
+            ref ulong word = ref BatchTable.Mask(0)[slot >> 6];
             word = does ? word | 1UL << (slot & 63) : word & ~(1UL << (slot & 63));
         }
 

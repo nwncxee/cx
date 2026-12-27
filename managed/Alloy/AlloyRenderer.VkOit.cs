@@ -134,8 +134,8 @@ public sealed unsafe partial class AlloyRenderer
         bool any = false;
         for (int g = _gOpaqueEnd; g < _gBlendEnd; g++)
         {
-            if (_gWash[g] == WashFoliage && _gLit[g] && !ShaderFeatures.IsContent(_gFeat[g]) && !_gDecal[g]
-                && !Issue.SitsOitOut(false, _gSrc[g], _gDst[g]))
+            if (_batch[g].Wash == WashFoliage && _batch[g].Lit && !ShaderFeatures.IsContent(_batch[g].Feat) && !_batch[g].Decal
+                && !Issue.SitsOitOut(false, _batch[g].Src, _batch[g].Dst))
             {
                 any = true;
                 break;
@@ -324,14 +324,14 @@ public sealed unsafe partial class AlloyRenderer
             bool decalsLive = _vkDecals.Live;
             for (int g = _gOpaqueEnd; g < _gBlendEnd; g++)
             {
-                bool sitsOut = Issue.SitsOitOut(Issue.BlendedAlphaHost(_gLit[g], _gFeat[g]), _gSrc[g], _gDst[g]);
-                if (!OitFrontDepthDrawsBatch(BlendLaysDepth(g), sitsOut, _gDecal[g], decalsLive)) continue;
+                bool sitsOut = Issue.SitsOitOut(Issue.BlendedAlphaHost(_batch[g].Lit, _batch[g].Feat), _batch[g].Src, _batch[g].Dst);
+                if (!OitFrontDepthDrawsBatch(BlendLaysDepth(g), sitsOut, _batch[g].Decal, decalsLive)) continue;
                 if (!any)
                 {
                     cl.CopyImage(new CopyImageCmd(s.Depth, new ImageRegion(0, 0, 0, 0), o.FrontDepth, new ImageRegion(0, 0, 0, 0), w, h, 1));
                     any = true;
                 }
-                push.Pull = WashPulls(_gWash[g]) ? pull : 0f;
+                push.Pull = WashPulls(_batch[g].Wash) ? pull : 0f;
                 VkWorldBatch(ref b, p, g, VkTargets.OitDepth, 0, depth, VkRaster(g), slots, 0, in push, in vp, viewport,
                              near, far, indirect);
             }
@@ -363,9 +363,9 @@ public sealed unsafe partial class AlloyRenderer
         for (int g = _gOpaqueEnd; g < _gBlendEnd; g++)
         {
             if (!BlendLaysDepth(g)) continue;
-            if (Issue.SitsOitOut(Issue.BlendedAlphaHost(_gLit[g], _gFeat[g]), _gSrc[g], _gDst[g])) continue;
-            push.AlphaCut = AlloyClasses.Discard(_gCls[g]);
-            push.Pull = WashPulls(_gWash[g]) ? pull : 0f;
+            if (Issue.SitsOitOut(Issue.BlendedAlphaHost(_batch[g].Lit, _batch[g].Feat), _batch[g].Src, _batch[g].Dst)) continue;
+            push.AlphaCut = AlloyClasses.Discard(_batch[g].Cls);
+            push.Pull = WashPulls(_batch[g].Wash) ? pull : 0f;
             if (VkWorldBatch(ref b, p, g, VkTargets.ForwardDepth, 0, depth, VkRaster(g), slots, 0, in push, in vp, viewport,
                              near, far, indirect))
                 any = true;

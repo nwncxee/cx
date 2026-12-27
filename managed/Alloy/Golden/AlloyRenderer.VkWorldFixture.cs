@@ -157,7 +157,7 @@ public sealed unsafe partial class AlloyRenderer
                 if (!placed[d]) { why = $"slot {WorldFixtureSlot + d} is taken"; return null; }
                 WorldFixtureRecord(WorldFixtureSlot + d, p.Group, model, tex);
                 if (mask && p.Group == WorldFixtureOpaqueEnd) _dData[WorldFixtureSlot + d].Alpha = WorldFixtureWashAlpha;
-                _dCount[d] = count; _dOff[d] = off; _dBase[d] = baseVertex; _dSlot[d] = WorldFixtureSlot + d;
+                _dSlot[d] = WorldFixtureSlot + d;
                 cmds[d * CullPass.CmdUints] = (uint)count;
                 cmds[d * CullPass.CmdUints + 1] = 1;
                 cmds[d * CullPass.CmdUints + 2] = (uint)(off / sizeof(ushort));
@@ -167,7 +167,7 @@ public sealed unsafe partial class AlloyRenderer
                 slots[d] = (uint)(WorldFixtureSlot + d);
             }
             var counts = new uint[groups];
-            for (int g = 0; g < groups; g++) counts[g] = (uint)_gLen[g];
+            for (int g = 0; g < groups; g++) counts[g] = (uint)_batch[g].Len;
             cmd = WorldFixtureBuffer(vk, MemoryMarshal.AsBytes(cmds.AsSpan()), BufferUse.Storage | BufferUse.Indirect, "golden world commands");
             cnt = WorldFixtureBuffer(vk, MemoryMarshal.AsBytes(counts.AsSpan()), BufferUse.Storage | BufferUse.Indirect, "golden world counts");
             slot = WorldFixtureBuffer(vk, MemoryMarshal.AsBytes(slots.AsSpan()), BufferUse.Storage, "golden world slots");
@@ -287,12 +287,12 @@ public sealed unsafe partial class AlloyRenderer
             return false;
         long drawn = s.Drawn, skipped = s.Skipped;
         // the opaque pair as ground decals, each on its own prepassed surface where it is the nearest
-        _gDecal[0] = true;
+        _batch[0].Decal = true;
         float z0 = DecalLayer.Z0, z1 = DecalLayer.Z1;
         DecalLayer.SetCamera(proj);
         bool decalOk = VkDecalPass(vk, cl, 0, 1, vp, viewport, 0.5f, 100f, can: true, indirect, log);
         DecalLayer.SetCamera(new Matrix4x4 { M33 = z0, M43 = z1 });
-        _gDecal[0] = false;
+        _batch[0].Decal = false;
         if (!decalOk) return false;
         VkDecalState d = _vkDecals;
         f.DecalLive = d.Live;
@@ -383,7 +383,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int k = 0; k < n; k++)
         {
             groups[k] = WorldFixturePlan[WorldFixtureMaskDraws[k]].Group;
-            cut[k] = _gCls[groups[k]] == (byte)AlloyClass.Cutout;
+            cut[k] = _batch[groups[k]].Cls == (byte)AlloyClass.Cutout;
         }
         VkHlState h = VkHlOwner(vk);
         Highlight.MaskDrawsSaved was = Highlight.MaskDrawsForCheck(WorldFixtureMaskDraws, groups, WorldFixtureMaskColours, cut);
@@ -417,23 +417,21 @@ public sealed unsafe partial class AlloyRenderer
         int start = -1, len = 0;
         for (int d = 0; d < WorldFixtureDrawN; d++)
             if (WorldFixturePlan[d].Group == g) { if (start < 0) start = d; len++; }
-        _gStart[g] = start; _gLen[g] = len;
-        _gVao[g] = (int)MeshArena.Fmt.Static;
-        _gCls[g] = (byte)(g < WorldFixtureCutout ? AlloyClass.Opaque : g < WorldFixtureOpaqueEnd ? AlloyClass.Cutout : AlloyClass.Blended);
-        _gTex[g] = g >= WorldFixtureCutout ? tex : 0;
-        _gTexN.AsSpan(g * MapSlots, MapSlots).Clear();
-        _gMode[g] = 0;
-        _gLit[g] = true;
-        _gFeat[g] = (int)ShaderFeature.None;
-        _gDis[g] = g == 1;
-        _gA2c[g] = g == WorldFixtureA2c;
+        _batch[g].Start = start; _batch[g].Len = len;
+        _batch[g].Vao = (int)MeshArena.Fmt.Static;
+        _batch[g].Cls = (byte)(g < WorldFixtureCutout ? AlloyClass.Opaque : g < WorldFixtureOpaqueEnd ? AlloyClass.Cutout : AlloyClass.Blended);
+        _batch[g].Tex = g >= WorldFixtureCutout ? tex : 0;
+        _batch[g].Mode = 0;
+        _batch[g].Lit = true;
+        _batch[g].Feat = (int)ShaderFeature.None;
+        _batch[g].Dis = g == 1;
+        _batch[g].A2c = g == WorldFixtureA2c;
         _gPrepassed[g] = false;
-        _gNoCull[g] = g == 1;
-        _gDecal[g] = false;
-        _gSrc[g] = Issue.AuroraSrcAlpha;
-        _gDst[g] = Issue.AuroraOneMinusSrcAlpha;
-        _gWash[g] = g == WorldFixtureOpaqueEnd ? WashSplit : (byte)0;
-        _gGob[g] = IntPtr.Zero;
+        _batch[g].NoCull = g == 1;
+        _batch[g].Decal = false;
+        _batch[g].Src = Issue.AuroraSrcAlpha;
+        _batch[g].Dst = Issue.AuroraOneMinusSrcAlpha;
+        _batch[g].Wash = g == WorldFixtureOpaqueEnd ? WashSplit : (byte)0;
         _gCutoutStart = WorldFixtureCutout;
         _gA2cStart = WorldFixtureA2c;
         _gOpaqueEnd = WorldFixtureOpaqueEnd;
@@ -547,15 +545,9 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class WorldFixtureSaved
     {
         private const int G = WorldFixtureGroups, D = WorldFixtureDrawN;
-        private readonly int[] _start = new int[G], _len = new int[G], _vao = new int[G], _tex = new int[G], _feat = new int[G];
-        private readonly int[] _texN = new int[G * MapSlots];
-        private readonly uint[] _mode = new uint[G];
-        private readonly bool[] _lit = new bool[G], _dis = new bool[G], _a2c = new bool[G], _pre = new bool[G], _noCull = new bool[G],
-                                _decal = new bool[G];
-        private readonly byte[] _cls = new byte[G], _src = new byte[G], _dst = new byte[G], _wash = new byte[G];
-        private readonly IntPtr[] _gob = new IntPtr[G];
-        private readonly int[] _count = new int[D], _base = new int[D], _slot = new int[D];
-        private readonly nint[] _off = new nint[D];
+        private readonly Batch[] _batches = new Batch[G];
+        private readonly bool[] _pre = new bool[G];
+        private readonly int[] _slot = new int[D];
         private readonly CullSrcRec[] _cullSrc = new CullSrcRec[D];
         private readonly MoverDraw[] _mv = new MoverDraw[WorldFixtureMovers.Length];
         private int _mvN;
@@ -565,14 +557,9 @@ public sealed unsafe partial class AlloyRenderer
 
         public void Take()
         {
-            _gStart.AsSpan(0, G).CopyTo(_start); _gLen.AsSpan(0, G).CopyTo(_len); _gVao.AsSpan(0, G).CopyTo(_vao);
-            _gTex.AsSpan(0, G).CopyTo(_tex); _gFeat.AsSpan(0, G).CopyTo(_feat); _gTexN.AsSpan(0, G * MapSlots).CopyTo(_texN);
-            _gMode.AsSpan(0, G).CopyTo(_mode); _gLit.AsSpan(0, G).CopyTo(_lit); _gDis.AsSpan(0, G).CopyTo(_dis);
-            _gA2c.AsSpan(0, G).CopyTo(_a2c); _gPrepassed.AsSpan(0, G).CopyTo(_pre); _gNoCull.AsSpan(0, G).CopyTo(_noCull);
-            _gDecal.AsSpan(0, G).CopyTo(_decal); _gCls.AsSpan(0, G).CopyTo(_cls); _gSrc.AsSpan(0, G).CopyTo(_src);
-            _gDst.AsSpan(0, G).CopyTo(_dst); _gWash.AsSpan(0, G).CopyTo(_wash); _gGob.AsSpan(0, G).CopyTo(_gob);
-            _dCount.AsSpan(0, D).CopyTo(_count); _dBase.AsSpan(0, D).CopyTo(_base); _dSlot.AsSpan(0, D).CopyTo(_slot);
-            _dOff.AsSpan(0, D).CopyTo(_off); _dSrc.AsSpan(0, D).CopyTo(_cullSrc); _mvDraw.AsSpan(0, _mv.Length).CopyTo(_mv);
+            _batch.AsSpan(0, G).CopyTo(_batches); _gPrepassed.AsSpan(0, G).CopyTo(_pre);
+            _dSlot.AsSpan(0, D).CopyTo(_slot);
+            _dSrc.AsSpan(0, D).CopyTo(_cullSrc); _mvDraw.AsSpan(0, _mv.Length).CopyTo(_mv);
             _mvN = AlloyRenderer._mvN; _mvDangly = AlloyRenderer._mvDangly; _frustumOk = _passFrustumOk;
             _opaqueEnd = _gOpaqueEnd; _blendEnd = _gBlendEnd; _waterEnd = _gWaterEnd; _a2cStart = _gA2cStart;
             _cutoutStart = _gCutoutStart; _drawN = AlloyRenderer._drawN; _recOwnCap = AlloyRenderer._recOwnCap;
@@ -583,12 +570,8 @@ public sealed unsafe partial class AlloyRenderer
 
         public void Restore()
         {
-            _start.CopyTo(_gStart.AsSpan()); _len.CopyTo(_gLen.AsSpan()); _vao.CopyTo(_gVao.AsSpan()); _tex.CopyTo(_gTex.AsSpan());
-            _feat.CopyTo(_gFeat.AsSpan()); _texN.CopyTo(_gTexN.AsSpan()); _mode.CopyTo(_gMode.AsSpan()); _lit.CopyTo(_gLit.AsSpan());
-            _dis.CopyTo(_gDis.AsSpan()); _a2c.CopyTo(_gA2c.AsSpan()); _pre.CopyTo(_gPrepassed.AsSpan()); _noCull.CopyTo(_gNoCull.AsSpan());
-            _decal.CopyTo(_gDecal.AsSpan()); _cls.CopyTo(_gCls.AsSpan()); _src.CopyTo(_gSrc.AsSpan()); _dst.CopyTo(_gDst.AsSpan());
-            _wash.CopyTo(_gWash.AsSpan()); _gob.CopyTo(_gGob.AsSpan());
-            _count.CopyTo(_dCount.AsSpan()); _base.CopyTo(_dBase.AsSpan()); _slot.CopyTo(_dSlot.AsSpan()); _off.CopyTo(_dOff.AsSpan());
+            _batches.CopyTo(_batch.AsSpan()); _pre.CopyTo(_gPrepassed.AsSpan());
+            _slot.CopyTo(_dSlot.AsSpan());
             _cullSrc.CopyTo(_dSrc.AsSpan()); _mv.CopyTo(_mvDraw.AsSpan());
             AlloyRenderer._mvN = _mvN; AlloyRenderer._mvDangly = _mvDangly; _passFrustumOk = _frustumOk;
             _gOpaqueEnd = _opaqueEnd; _gBlendEnd = _blendEnd; _gWaterEnd = _waterEnd; _gA2cStart = _a2cStart;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
@@ -541,7 +542,7 @@ public sealed unsafe partial class AlloyRenderer
     /// fold layer is unavailable; independent blended meshes (hair, glass, veils) evaluate their own lighting.</summary>
     private static bool VkNeedsDecalRecord
         => NeedsDecalRecord(Lighting.LightRec.V, _capturing, _vkDecals.Live,
-                            _gOpaqueEnd < _gBlendEnd && _gDecal[_gOpaqueEnd]);
+                            _gOpaqueEnd < _gBlendEnd && _batch[_gOpaqueEnd].Decal);
 
     /// <summary>A blended ground decal may need the walk's answer only when the fold layer did not take it.</summary>
     internal static bool NeedsDecalRecord(bool enabled, bool capture, bool folded, bool hasDecal)
@@ -591,21 +592,13 @@ public sealed unsafe partial class AlloyRenderer
         cl.EndRenderPass();
     }
 
-    /// <summary>Per-slot cache of the last resolved <see cref="_dTexH"/> inputs so moving-creature dirty records
-    /// whose textures have not changed skip 8x <see cref="VkTextures.Index"/> dictionary lookups.</summary>
-    private sealed class VkTexHCacheState
+    /// <summary>Counts the tables of the textures' places that the device had, for one that is new holds nothing.</summary>
+    private sealed class SendState
     {
-        public VkBackend? Dev;
-        public BufferId TexH;
-        public uint[]? Table;
-        public long MutateGen = long.MinValue;
-        public uint White, Null;
-        public int Epoch;
-        public TexHandles[] Src = [];
-        public int[] SlotEpoch = [];
+        public long Tables;
     }
 
-    private static readonly VkTexHCacheState _vkTexHCache = new();
+    private static readonly SendState _sends = new();
 
     /// <summary>The records, draw order, bones and handle table this frame's draws read, recorded ahead of the passes.</summary>
     private static bool VkUploads(VkBackend vk, CommandList cl)
@@ -618,124 +611,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (!s.Sky.IsNull && SkyEngine.Pack() is { } sky)
             cl.UpdateBuffer(s.Sky, 0, MemoryMarshal.AsBytes(sky.AsSpan()));
-        int cap = _recOwnCap + MaxSkyDraws;
-        bool whole = s.DirtyAll;
-        if (s.RecCap < cap)
-        {
-            vk.Destroy(s.Records); vk.Destroy(s.TexH);
-            s.Records = vk.CreateBuffer(new BufferDesc((long)cap * DrawFloats * sizeof(float), BufferUse.Storage, MemoryKind.Upload, "vk draw records"));
-            s.TexH = vk.CreateBuffer(new BufferDesc((long)cap * TexHandles.MaterialSlots * sizeof(uint), BufferUse.Storage, MemoryKind.Upload, "vk handle table"));
-            s.TexHTable = new uint[cap * TexHandles.MaterialSlots];
-            _vkTexHCache.Epoch = 0;
-            s.RecCap = cap;
-            whole = true;
-            RecordUploads.Claim(RecordWhole.Grew);
-            if (s.Records.IsNull || s.TexH.IsNull) { s.RecCap = 0; return false; }
-        }
-        s.WhiteIndex = VkTextures.Index(OwnedTextures.WhiteTid());
-        s.NullIndex = VkTextures.Index(OwnedTextures.NullTid());
-        VkTexHCacheState hc = _vkTexHCache;
-        if (hc.Src.Length < cap)
-        {
-            int nextCap = Math.Max(cap, hc.Src.Length == 0 ? 1024 : hc.Src.Length * 2);
-            hc.Src = new TexHandles[nextCap];
-            hc.SlotEpoch = new int[nextCap];
-            hc.Epoch = 0;
-        }
-        long mutGen = VkTextures.MutateGen;
-        if (hc.Dev != s.Dev || hc.TexH != s.TexH || !ReferenceEquals(hc.Table, s.TexHTable)
-            || hc.MutateGen != mutGen
-            || hc.White != s.WhiteIndex || hc.Null != s.NullIndex || hc.Epoch == 0)
-        {
-            hc.Dev = s.Dev;
-            hc.TexH = s.TexH;
-            hc.Table = s.TexHTable;
-            hc.MutateGen = mutGen;
-            hc.White = s.WhiteIndex;
-            hc.Null = s.NullIndex;
-            if (++hc.Epoch == 0)
-            {
-                Array.Clear(hc.SlotEpoch);
-                hc.Epoch = 1;
-            }
-        }
-        ReadOnlySpan<byte> rec = MemoryMarshal.AsBytes(_dData.AsSpan(0, cap));
-        int rb = DrawFloats * sizeof(float), hb = TexHandles.MaterialSlots * sizeof(uint);
-        int u = 0;
-        if (!whole)
-        {
-            int nd = Math.Min(s.DirtyN, s.Dirty.Length);
-            if (nd > 1)
-            {
-                bool sorted = true;
-                for (int d = 1; d < nd; d++)
-                    if (s.Dirty[d] < s.Dirty[d - 1]) { sorted = false; break; }
-                if (!sorted) Array.Sort(s.Dirty, 0, nd);
-            }
-            int prev = -1;
-            for (int d = 0; d < nd; d++)
-            {
-                int slot = s.Dirty[d];
-                if (slot < 0) continue;
-                if (slot >= cap) break;
-                if (slot == prev) continue;
-                s.Dirty[u++] = prev = slot;
-            }
-            if (u * 2 > cap)
-            {
-                RecordUploads.Claim(RecordWhole.Handover);
-                whole = true;
-            }
-        }
-        if (whole)
-        {
-            for (int r = 0; r < cap; r++) VkHandles(r);
-            cl.UpdateBuffer(s.Records, 0, rec);
-            cl.UpdateBuffer(s.TexH, 0, MemoryMarshal.AsBytes(s.TexHTable.AsSpan(0, cap * TexHandles.MaterialSlots)));
-            RecordUploads.NoteWhole((long)cap * (rb + hb));
-        }
-        else
-        {
-            const int MaxRecGap = 12, MaxTexGap = 16;
-            int runs = 0;
-            long sent = 0;
-            for (int d = 0; d < u;)
-            {
-                int first = s.Dirty[d];
-                int last = first;
-                while (++d < u && s.Dirty[d] <= last + 1 + MaxRecGap)
-                    last = s.Dirty[d];
-                int count = last - first + 1;
-                cl.UpdateBuffer(s.Records, (long)first * rb, rec.Slice(first * rb, count * rb));
-                sent += (long)count * rb;
-                runs++;
-            }
-            int texStart = -1, texLast = -1;
-            for (int d = 0; d < u; d++)
-            {
-                int r = s.Dirty[d];
-                if (!VkHandles(r)) continue;
-                if (texStart < 0) { texStart = texLast = r; }
-                else if (r <= texLast + 1 + MaxTexGap) { texLast = r; }
-                else
-                {
-                    int texCount = texLast - texStart + 1;
-                    cl.UpdateBuffer(s.TexH, (long)texStart * hb,
-                                    MemoryMarshal.AsBytes(s.TexHTable.AsSpan(texStart * TexHandles.MaterialSlots, texCount * TexHandles.MaterialSlots)));
-                    sent += (long)texCount * hb;
-                    texStart = texLast = r;
-                }
-            }
-            if (texStart >= 0)
-            {
-                int texCount = texLast - texStart + 1;
-                cl.UpdateBuffer(s.TexH, (long)texStart * hb,
-                                MemoryMarshal.AsBytes(s.TexHTable.AsSpan(texStart * TexHandles.MaterialSlots, texCount * TexHandles.MaterialSlots)));
-                sent += (long)texCount * hb;
-            }
-            RecordUploads.NoteDelta(runs, sent);
-        }
-        s.DirtyN = 0; s.DirtyAll = false;
+        if (!VkSendRecords(vk, cl, s)) return false;
         long slotBytes = Math.Max((long)_drawN * sizeof(int), 4);
         if (!HeldBuffer.Doubled(vk, ref s.Slots, ref s.SlotCap, slotBytes, BufferUse.Storage, MemoryKind.Upload, "vk draw order")) return false;
         if (_drawN > 0) cl.UpdateBuffer(s.Slots, 0, MemoryMarshal.AsBytes(_dSlot.AsSpan(0, _drawN)));
@@ -750,6 +626,52 @@ public sealed unsafe partial class AlloyRenderer
         Db.PltPalettes.SendVk(vk, ref s.Palette, "vk plt palette");
         if (!VkContentRows(vk, cl)) return false;
         return VkUploadBones(vk, cl, s);
+    }
+
+    /// <summary>The records that changed and the places of their textures, copied into <paramref name="s"/>'s buffers, which are made anew when they
+    /// are too small. False when the device refused one.</summary>
+    private static bool VkSendRecords(VkBackend vk, CommandList cl, VkColourState s)
+    {
+        int cap = _recOwnCap + MaxSkyDraws;
+        bool whole = s.DirtyAll;
+        if (s.RecCap < cap)
+        {
+            vk.Destroy(s.Records); vk.Destroy(s.TexH);
+            s.Records = vk.CreateBuffer(new BufferDesc((long)cap * DrawFloats * sizeof(float), BufferUse.Storage, MemoryKind.Upload, "vk draw records"));
+            s.TexH = vk.CreateBuffer(new BufferDesc((long)cap * TexHandles.MaterialSlots * sizeof(uint), BufferUse.Storage, MemoryKind.Upload, "vk handle table"));
+            _sends.Tables++;
+            s.RecCap = cap;
+            whole = true;
+            RecordUploads.Claim(RecordWhole.Grew);
+            if (s.Records.IsNull || s.TexH.IsNull) { s.RecCap = 0; return false; }
+        }
+        SendTable.Sent sent = PlanSends(s, cap, whole, _sends.Tables, 0, (uint)OwnedTextures.WhiteTid(), (uint)OwnedTextures.NullTid());
+        ReadOnlySpan<byte> rec = MemoryMarshal.AsBytes(_dData.AsSpan(0, cap));
+        int rb = DrawFloats * sizeof(float), hb = TexHandles.MaterialSlots * sizeof(uint);
+        ReadOnlySpan<byte> textures = MemoryMarshal.AsBytes(new Lent<uint>(sent.Places, cap * TexHandles.MaterialSlots).AsSpan());
+        if (sent.Whole)
+        {
+            cl.UpdateBuffer(s.Records, 0, rec);
+            cl.UpdateBuffer(s.TexH, 0, textures);
+            RecordUploads.NoteWhole((long)cap * (rb + hb));
+        }
+        else
+        {
+            long bytes = 0;
+            foreach (SendTable.Run run in sent.Records.AsSpan())
+            {
+                cl.UpdateBuffer(s.Records, (long)run.First * rb, rec.Slice(run.First * rb, run.Count * rb));
+                bytes += (long)run.Count * rb;
+            }
+            foreach (SendTable.Run run in sent.Textures.AsSpan())
+            {
+                cl.UpdateBuffer(s.TexH, (long)run.First * hb, textures.Slice(run.First * hb, run.Count * hb));
+                bytes += (long)run.Count * hb;
+            }
+            RecordUploads.NoteDelta(sent.RecordRunCount, bytes);
+        }
+        s.DirtyN = 0; s.DirtyAll = false;
+        return true;
     }
 
     /// <summary>Maintain the double-buffered GPU bone blocks (<c>BonesA</c>/<c>BonesB</c>) and upload only contiguous
@@ -838,41 +760,23 @@ public sealed unsafe partial class AlloyRenderer
             cl.UpdateBuffer(dst, (long)runStart * BoneBytes, bytes.Slice(runStart * BoneBytes, (runEnd - runStart + 1) * BoneBytes));
     }
 
-    private static bool SameTexHandles(in TexHandles a, in TexHandles b)
+    /// <summary>Asks what goes to the device of the first <paramref name="cap"/> records, whose textures' places are for table
+    /// <paramref name="table"/>, and where the textures are that stand for others.</summary>
+    private static SendTable.Sent PlanSends(VkColourState s, int cap, bool whole, long table, long moved, uint white, uint none)
     {
-        for (int k = 0; k < TexHandles.MaterialSlots; k++)
-            if (a[k] != b[k]) return false;
-        return true;
-    }
-
-    /// <summary>Record <paramref name="r"/>'s handles as Vulkan descriptor indices, no index left zero: the diffuse
-    /// falls to the white stand-in a record means by none, every map slot to the opaque-black <c>(0, 0, 0, 1)</c>
-    /// stand-in matching OpenGL's unbound <c>GL_TEXTURE_2D</c>. True when any handle in the slot differed from the
-    /// table last uploaded.</summary>
-    private static bool VkHandles(int r)
-    {
-        VkTexHCacheState hc = _vkTexHCache;
-        ref TexHandles cur = ref _dTexH[r];
-        bool canCache = (uint)r < (uint)hc.SlotEpoch.Length && hc.Epoch != 0;
-        if (canCache && hc.SlotEpoch[r] == hc.Epoch && SameTexHandles(in cur, in hc.Src[r]))
-            return false;
-        VkColourState s = _vkc;
-        Span<uint> dst = s.TexHTable.AsSpan(r * TexHandles.MaterialSlots, TexHandles.MaterialSlots);
-        bool changed = false, unresolved = false;
-        for (int k = 0; k < TexHandles.MaterialSlots; k++)
+        VkBackend? dev = VkTextures.Seated;
+        SendTable.Sent sent;
+        fixed (int* marked = s.Dirty) fixed (TexHandles* names = _dTexH)
         {
-            uint v = cur[k];
-            uint i = v != 0 ? VkTextures.Index((int)v) : 0;
-            if (v != 0 && i == 0) unresolved = true;
-            uint h = i != 0 ? i : k == 0 ? s.WhiteIndex : s.NullIndex;
-            if (dst[k] != h) { dst[k] = h; changed = true; }
+            sent = SendTable.Plan(new()
+            {
+                Marked = marked, Names = names, Table = table, Moved = moved, Frame = dev?.Frame ?? 0, Marks = Math.Min(s.DirtyN, s.Dirty.Length), Count = cap,
+                White = white, None = none, All = whole, Device = dev != null,
+            });
         }
-        if (canCache)
-        {
-            if (!unresolved) { hc.Src[r] = cur; hc.SlotEpoch[r] = hc.Epoch; }
-            else hc.SlotEpoch[r] = 0;
-        }
-        return changed;
+        if (sent.Whole && !whole) RecordUploads.Claim(RecordWhole.Handover);
+        (s.WhiteIndex, s.NullIndex) = (sent.White, sent.None);
+        return sent;
     }
 
     /// <summary>Upper batch bound of a prepass phase: <see cref="CullPassVk.PhasePrepass"/> takes solid-interior
@@ -951,7 +855,7 @@ public sealed unsafe partial class AlloyRenderer
             VkProg p = s.Progs[(int)(dis ? ProgId.DepthKey : ProgId.Depth)]!;
             for (int g = 0; g < groups; g++)
             {
-                if (ShaderFeatures.OutOfPrepass(_gFeat[g]) || _gCls[g] >= (byte)AlloyClass.Cutout || _gDis[g] != dis) continue;
+                if (ShaderFeatures.OutOfPrepass(_batch[g].Feat) || _batch[g].Cls >= (byte)AlloyClass.Cutout || _batch[g].Dis != dis) continue;
                 if (!VkWorldBatch(ref b, p, g, VkTargets.Prepass, 0, depth, VkRaster(g), slots, 0, in push, in vp,
                                   viewport, near, far, indirect)) continue;
                 _gPrepassed[g] = true;
@@ -963,18 +867,18 @@ public sealed unsafe partial class AlloyRenderer
             for (int g = 0; g < groups; g++)
             {
                 bool solid = SolidPrepassable(g);
-                if (!(solid || FeatPrepassable(g)) || (_gDis[g] && !_prepassKey) || !_gLit[g]) continue;
-                VkProg? p = ShaderFeatures.OutOfPrepass(_gFeat[g]) ? VkContent(_gFeat[g], ContentVariant.Depth) : plain;
+                if (!(solid || FeatPrepassable(g)) || (_batch[g].Dis && !_prepassKey) || !_batch[g].Lit) continue;
+                VkProg? p = ShaderFeatures.OutOfPrepass(_batch[g].Feat) ? VkContent(_batch[g].Feat, ContentVariant.Depth) : plain;
                 if (p == null) continue;
                 if (p.Feat != 0 && !s.Dev!.UnderHold)
                 {
-                    int fmt = _gVao[g] & ~DbArenaVaoBit;
+                    int fmt = _batch[g].Vao & ~DbArenaVaoBit;
                     if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull
                         || !VkTryPipeline(p, fmt, VkTargets.Prepass, 0, out _, asyncOnly: true))
                         continue;
                 }
                 push.Solid = solid ? 1 : 0;
-                push.AlphaCut = solid ? AlloyClasses.SolidCut : AlloyClasses.Discard(_gCls[g]);
+                push.AlphaCut = solid ? AlloyClasses.SolidCut : AlloyClasses.Discard(_batch[g].Cls);
                 if (!VkWorldBatch(ref b, p, g, VkTargets.Prepass, 0, depth, VkRaster(g), slots, 0, in push, in vp,
                                   viewport, near, far, indirect)) continue;
                 _gPrepassed[g] = true;
@@ -994,7 +898,7 @@ public sealed unsafe partial class AlloyRenderer
                                      float near, float far, bool indirect)
     {
         int tail = from;
-        while (tail < to && !_gDis[tail]) tail++;
+        while (tail < to && !_batch[tail].Dis) tail++;
         return VkIssue(ref b, from, tail, r, vp, viewport, near, far, indirect)
              & VkIssue(ref b, tail, to, r, vp, viewport, near, far, indirect);
     }
@@ -1004,7 +908,7 @@ public sealed unsafe partial class AlloyRenderer
     private static VkProg? VkContentReady(int feat, ContentVariant v, int g, VkTargets targets, int blendKey, bool underHold)
     {
         VkProg? p = VkContent(feat, v);
-        int fmt = _gVao[g] & ~DbArenaVaoBit;
+        int fmt = _batch[g].Vao & ~DbArenaVaoBit;
         return p != null && !underHold && (uint)fmt < MeshArena.Formats && !MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull
                && !VkTryPipeline(p, fmt, targets, blendKey, out _, asyncOnly: true) ? null : p;
     }
@@ -1027,27 +931,27 @@ public sealed unsafe partial class AlloyRenderer
         bool underHold = s.Dev!.UnderHold;
         for (int g = from; g < to; g++)
         {
-            byte cls = _gCls[g];
-            if (cls == (byte)AlloyClass.Water) { s.Skipped += _gLen[g]; continue; }
-            bool lit = _gLit[g];
-            int feat = _gFeat[g];
+            byte cls = _batch[g].Cls;
+            if (cls == (byte)AlloyClass.Water) { s.Skipped += _batch[g].Len; continue; }
+            bool lit = _batch[g].Lit;
+            int feat = _batch[g].Feat;
             bool ready = lit && ShaderFeatures.IsContent(feat) && ContentPrograms.AskReady(feat);
             bool content = ready && ContentPrograms.HasDeferred(feat);
             bool forwardOnly = ready && ContentPrograms.IsForwardOnly(feat);
             bool altersAlpha = ready && ContentPrograms.MayAlterAlpha(feat);
-            bool oitOut = Issue.SitsOitOut(altersAlpha, _gSrc[g], _gDst[g]);
+            bool oitOut = Issue.SitsOitOut(altersAlpha, _batch[g].Src, _batch[g].Dst);
             if (r.Oit == VkOitPart.Accum && oitOut) { s.OitOut++; continue; }
             if (r.Oit == VkOitPart.Hosted && !oitOut) continue;
-            bool twin = content && s.GbufWritten && !_capturing && g >= _gOpaqueEnd && _gWash[g] == 0
+            bool twin = content && s.GbufWritten && !_capturing && g >= _gOpaqueEnd && _batch[g].Wash == 0
                         && VkContent(feat, ContentVariant.Deferred) != null;
-            bool split = lit && g >= _gOpaqueEnd && Issue.SplitsSolid(wash: _gWash[g], twin, decal: _gDecal[g], _gSrc[g], _gDst[g],
+            bool split = lit && g >= _gOpaqueEnd && Issue.SplitsSolid(wash: _batch[g].Wash, twin, decal: _batch[g].Decal, _batch[g].Src, _batch[g].Dst,
                                                                      unhostedAlpha: !content && altersAlpha);
             if (r.Interior && !split) continue;
             bool deferred = lit && r.Gbuf && (viz == 0 || viz == VizLightFrom)
                             && !_capturing && (g < _gOpaqueEnd || r.Interior);
             bool blend = AlloyClasses.Blends(cls) && !r.Interior;
             // ponytail: a content pair's additive batch writes its linear colour into the glow layer; a glow variant of the pair is the upgrade
-            int blendKey = blend && r.Oit != VkOitPart.Accum ? 1 + Math.Min((int)_gSrc[g], 7) * 8 + Math.Min((int)_gDst[g], 7) : 0;
+            int blendKey = blend && r.Oit != VkOitPart.Accum ? 1 + Math.Min((int)_batch[g].Src, 7) * 8 + Math.Min((int)_batch[g].Dst, 7) : 0;
             // World passes keep deferred-capable custom shaders deferred (except blended alpha-altering fringes);
             // forward-only pairs (no deferred twin) run their lean forward variant with G-buffer writes masked off.
             // The multisampled coverage pass has no G-buffer, so deferred-capable pairs also run lean forward there.
@@ -1069,7 +973,7 @@ public sealed unsafe partial class AlloyRenderer
                 && Issue.SkipPlainBlendedFallback(content, altersAlpha, ContentPrograms.MayMove(feat), split && r.SplitRan))
                 continue;
             bool oitFoliageBatch = contentProg == null && r.Oit == VkOitPart.Accum && s.OitFoliage
-                                && _gWash[g] == WashFoliage && lit && !ShaderFeatures.IsContent(feat) && !_gDecal[g];
+                                && _batch[g].Wash == WashFoliage && lit && !ShaderFeatures.IsContent(feat) && !_batch[g].Decal;
             VkProg p = contentProg
                        ?? (oitFoliageBatch
                            ? s.Progs[(int)ProgId.LitOitFoliage]!
@@ -1079,27 +983,27 @@ public sealed unsafe partial class AlloyRenderer
                            ? _vkdef.NoSoftGbuf
                            : s.Progs[(int)VkPlainProgram(lit, deferred, r.Targets == VkTargets.Glow, blend && !_capturing)]!);
             bool equal = r.MatchDepth && _gPrepassed[g] && !(ShaderFeatures.OutOfPrepass(feat) && contentProg == null);
-            bool wash = WashPulls(_gWash[g]) && !equal;
+            bool wash = WashPulls(_batch[g].Wash) && !equal;
             CompareOp func = equal ? CompareOp.Equal : split && r.SplitRan && !r.Interior ? WorldDepth.Nearer : WorldDepth.NearerOrEqual;
             bool test = !(blend && wash && !washTest);
             var depth = new DepthState(test, !equal && r.DepthMask, func);
             push.AlphaCut = r.Targets == VkTargets.Cover ? CoverageLayer.Cut
-                          : r.Targets == VkTargets.Glow ? GlowAlphaCut(cls, _gSrc[g])
+                          : r.Targets == VkTargets.Glow ? GlowAlphaCut(cls, _batch[g].Src)
                           : AlloyClasses.Discard(cls);
             // the batch's own AO membership, measured by the prepass exactly as the GL issue loop reads it
             push.SsaoOn = lit && ssaoLive ? Issue.AoWhy(g) : 0;
             push.AoDirect = push.SsaoOn > 0 ? aoDirect : 0f;
             // CX-273: fold the layer (a surface pass), or drop a decal batch's fragments it already took
             push.Decal = VkDecalMode(r.Decal, g);
-            bool inherit = BatchUsesLightRec(decalRecord, blend, _gDecal[g], content || forwardOnly || altersAlpha, g >= _gOpaqueEnd && g < _gBlendEnd);
+            bool inherit = BatchUsesLightRec(decalRecord, blend, _batch[g].Decal, content || forwardOnly || altersAlpha, g >= _gOpaqueEnd && g < _gBlendEnd);
             if (s.LightRec != inherit) { s.LightRec = inherit; b.Prog = null; }
             push.Pull = wash ? pull : 0f;
-            if (!VkWorldBatch(ref b, p, g, r.Targets, blendKey, depth, VkRaster(g), slots, p.TexBound ? _gTex[g] : 0, in push,
+            if (!VkWorldBatch(ref b, p, g, r.Targets, blendKey, depth, VkRaster(g), slots, p.TexBound ? _batch[g].Tex : 0, in push,
                               in vp, viewport, near, far, indirect, (byte)(WorldTagCounted | (r.Interior ? WorldTagUntallied : 0))))
                 continue;
             Counters._batches++;
-            Counters._draws += _gLen[g];
-            if (!r.Interior) Counters._drawsByClass[cls] += _gLen[g];
+            Counters._draws += _batch[g].Len;
+            if (!r.Interior) Counters._drawsByClass[cls] += _batch[g].Len;
         }
         return true;
     }
@@ -1125,5 +1029,5 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Batch <paramref name="g"/>'s cull, its winding flipped under the planar mirror.</summary>
-    private static RasterState VkRaster(int g) => new(_gNoCull[g] ? CullMode.None : CullMode.Back, _planar);
+    private static RasterState VkRaster(int g) => new(_batch[g].NoCull ? CullMode.None : CullMode.Back, _planar);
 }

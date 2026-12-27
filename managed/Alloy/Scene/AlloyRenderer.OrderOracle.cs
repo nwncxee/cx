@@ -28,7 +28,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>What a colour pass routes, in which order and where it cuts the order into batches, as <see cref="OrderOracle"/> reads
     /// it: the renderer's own frame from the draw order to the last batch, for each camera of <see cref="Views"/>.</summary>
-    internal sealed class OrderForCheck
+    internal sealed partial class OrderForCheck
     {
         /// <summary>One pass of a frame: whose scene it draws, from where to where, and what kind of pass it is.</summary>
         internal readonly record struct View(string Name, DbId Scene, Vector3 Eye, Vector3 At)
@@ -73,6 +73,8 @@ public sealed unsafe partial class AlloyRenderer
             Keep((CullPass.SpreadX, CullPass.SpreadY, CullPass.SpreadZ, CullPass.SpreadMaxR), static v => CullPass.SetSpread(v.SpreadX, v.SpreadY, v.SpreadZ, v.SpreadMaxR));
             Keep(Renderer.Oit.V, static v => Renderer.Oit.SetTransient(v)); Keep(Renderer.Cull.V, static v => Renderer.Cull.SetTransient(v));
             Keep(Renderer.Poll.V, static v => Renderer.Poll.V = v); Keep(Renderer.VisList.V, static v => Renderer.VisList.V = v);
+            Keep(_passState.AuditAll, static v => _passState.AuditAll = v);
+            _passState.AuditAll = true;
             Keep(_dbReclassSlots, static v => _dbReclassSlots = v);
             Keep(_vkc.Progs[(int)ProgId.Fullbright], static v => _vkc.Progs[(int)ProgId.Fullbright] = v);
             ByHandle = false;   // a driver has built one, and without a driver there is none
@@ -86,15 +88,9 @@ public sealed unsafe partial class AlloyRenderer
         private static void Fresh()
         {
             RouteTable.Forget();
-            BatchCacheState b = _batchCache;
-            (b.PassFrameSeq, b.PassInFrame, b.MainScene, b.MainAreaEpoch, b.LastPart, b.LastOwner, b.TrackMain) = (-1, 0, 0, 0, 0, 0, false);
-            Array.Clear(b.SkipStaticUntil); Array.Clear(b.SkipStaticStrikes); Array.Clear(b.SkipStaticEnroll);
-            foreach (BatchCacheSlot c in b.Slots)
-            {
-                (c.Valid, c.HasLastCamera, c.FullAreaStatic, c.UseDynFastRoute) = (false, false, false, false);
-                Array.Clear(c.StaticMask);
-            }
-            (_stageDispatch.LastSrcSlot, _stageDispatch.LastSrcBuildId, _stageDispatch.LastSrcCount, _stageDispatch.LastRouted) = (null, 0, 0, 0);
+            BatchTable.Forget();
+            (_passState.Frame, _passState.InFrame, _stageDispatch.LastRouted) = (-1, 0, 0);
+            Array.Clear(_passState.Bakes);
         }
 
         /// <summary>The visible set's numbers.</summary>
@@ -107,6 +103,9 @@ public sealed unsafe partial class AlloyRenderer
 
         /// <summary>The part dissolves before the camera, or no longer, as the keyhole's own step writes it.</summary>
         internal static void Dissolve(int part, float to) => DbKeyhole.DissolveForCheck(part, to);
+
+        /// <summary>From now on the audit looks at a share a frame, as in the game, and what it finds is for the check to ask.</summary>
+        internal static void AuditAsTheGame() => _passState.AuditAll = false;
 
         /// <summary>From now on a worker that hung wakes in each pass between the cut and the batches (<see cref="Wakes"/>), or no longer does.</summary>
         internal bool Haunted;
@@ -132,7 +131,7 @@ public sealed unsafe partial class AlloyRenderer
             var times = new Dictionary<int, int>();
             int at = 0;
             for (int g = 0; g < groups; g++)
-                for (int n = _gStart[g]; n < _gStart[g] + _gLen[g]; n++, at++)
+                for (int n = _batch[g].Start; n < _batch[g].Start + _batch[g].Len; n++, at++)
                 {
                     _expect(n < MaxOwned && _dSrc[n].Batch == (uint)g && _dSrc[n].Slot == (uint)_dSlot[n], $"{view}: draw {n} is not batch {g}'s");
                     times[_dSlot[n]] = times.GetValueOrDefault(_dSlot[n]) + 1;
@@ -159,21 +158,23 @@ public sealed unsafe partial class AlloyRenderer
             var rows = new List<(string, string)>();
             _passes.Add((v.Name, rows));
             rows.Add(("order", Order(live)));
-            if (live == 0) { _stage.Took(again); _from = Counts(); return; }   // as the world's pass, which ends here
+            if (live == 0) { if (Batching) rows.Clear(); _stage.Took(again); _from = Counts(); return; }   // as the world's pass, which ends here
             PoseSkinned();
             _eyePos = v.Eye;
             (_capturing, _planar, _mirrorZ) = (v.Mirror || v.Probe, v.Mirror, v.Mirror ? -v.Eye.Z : 0f);
             Matrix4x4 view = Matrix4x4.CreateLookAt(v.Eye, v.At, Vector3.UnitZ);
             SetPassFrustum(view * Lens(v.Far), !v.Flat);
-            int built = _stageDispatch.NextSrcBuildId, src = _dSrcVersion;
+            int src = _dSrcVersion, turn = _passState.Frame == _frameSeq ? _passState.InFrame + 1 : 0;
+            BatchTable.Holds before = BatchTable.HeldBy(turn);
             long sets = Set.Builds;
+            if (Batching) BeforeBatches();
             _stageDispatch.Woken = Haunted ? () => Wakes(back: false) : null;
             int groups;
             try { groups = _groups = BuildBatches(!v.Unlit); }
             finally { _stageDispatch.Woken = null; }
             if (Haunted) Wakes(back: true);
-            BatchCacheSlot? kept = _stageDispatch.LastSrcSlot;
-            string path = Path = kept == null ? "whole" : _stageDispatch.NextSrcBuildId != built ? "kept anew" : "replayed";
+            BatchTable.Holds kept = BatchTable.HeldBy(turn);
+            string path = Path = !kept.Valid || _fullPoll ? "whole" : !before.Valid || kept.Build != before.Build ? "kept anew" : "replayed";
             if (Haunted)
             {
                 Whole(v.Name, groups);
@@ -182,6 +183,15 @@ public sealed unsafe partial class AlloyRenderer
                 (_capturing, _planar, _mirrorZ) = (false, false, 0f);
                 return;
             }
+            if (!_passState.AuditAll)
+            {
+                _stage.Took(again);
+                _from = Counts();
+                (_capturing, _planar, _mirrorZ) = (false, false, 0f);
+                return;
+            }
+            string wrong = BatchTable.Audited();
+            _expect(wrong == "", $"{v.Name}: a pass, or what is kept of it, speaks of somebody who is gone:{wrong}");
             rows.Add(("visible", Visible(Set.Builds != sets)));
             rows.Add(("route", Route(path)));
             rows.Add(("left out", LeftOut(groups)));
@@ -192,6 +202,7 @@ public sealed unsafe partial class AlloyRenderer
             Sound(v.Name, groups);
             _stage.Took(again);
             _ = Counted();
+            if (Batching) { rows.Clear(); BatchRows(rows, path, groups); }
             (_capturing, _planar, _mirrorZ) = (false, false, 0f);
         }
 
@@ -286,7 +297,7 @@ public sealed unsafe partial class AlloyRenderer
         private static HashSet<int> Drawn(int groups)
         {
             var drawn = new HashSet<int>();
-            for (int g = 0; g < groups; g++) for (int n = _gStart[g]; n < _gStart[g] + _gLen[g]; n++) drawn.Add(_dSlot[n]);
+            for (int g = 0; g < groups; g++) for (int n = _batch[g].Start; n < _batch[g].Start + _batch[g].Len; n++) drawn.Add(_dSlot[n]);
             return drawn;
         }
 
@@ -315,6 +326,9 @@ public sealed unsafe partial class AlloyRenderer
             return $"t{n}";
         }
 
+        /// <summary>The textures of a batch that is drawn with its own: its first draw's, which are everyone's.</summary>
+        private static IEnumerable<int> Maps(int g) => _recTidS.Skip(_dSlot[_batch[g].Start] * MapSlots).Take(MapSlots);
+
         /// <summary>The batches in the order they are drawn: what each was cut on, and its seats.</summary>
         private string Batches(int groups)
         {
@@ -322,17 +336,16 @@ public sealed unsafe partial class AlloyRenderer
             for (int g = 0; g < groups; g++)
             {
                 var s = new StringBuilder();
-                int first = _dSlot[_gStart[g]];
-                s.Append(Letter(_gCls[g])).Append(_gLit[g] ? "" : " unlit").Append(" v").Append(_gVao[g] & ~DbArenaVaoBit).Append(" f").Append(_gFeat[g]);
-                if (_gMode[g] != 4) s.Append(" mode ").Append(_gMode[g]);
-                if (!MergesTextures(_gLit[g], _gCls[g], UnlitSamplesByHandle))
-                    s.Append(' ').Append(Name(_gTex[g])).Append(string.Concat(Enumerable.Range(g * MapSlots, MapSlots).Select(m => _gTexN[m] == 0 ? "" : $"+{Name(_gTexN[m])}")));
-                s.Append(' ').Append(_gSrc[g]).Append('/').Append(_gDst[g]);
-                if (_gWash[g] != 0) s.Append(" wash ").Append(_gWash[g]);
-                s.Append(_gDis[g] ? " dis" : "").Append(_gNoCull[g] ? " two" : "").Append(_gA2c[g] ? " a2c" : "").Append(_gDecal[g] ? " decal" : "");
-                if (_gGob[g] != IntPtr.Zero) s.Append(" of ").Append(new DbId((uint)_gGob[g]).Index);
-                if (_gCls[g] == (int)AlloyClass.Water && FluidWater.IsFluidOwnedSlot(first)) s.Append(" fluid");
-                s.Append(": ").Append(Ints(_dSlot.AsSpan(_gStart[g], _gLen[g])));
+                int first = _dSlot[_batch[g].Start];
+                s.Append(Letter(_batch[g].Cls)).Append(_batch[g].Lit ? "" : " unlit").Append(" v").Append(_batch[g].Vao & ~DbArenaVaoBit).Append(" f").Append(_batch[g].Feat);
+                if (_batch[g].Mode != 4) s.Append(" mode ").Append(_batch[g].Mode);
+                if (!MergesTextures(_batch[g].Lit, _batch[g].Cls, UnlitSamplesByHandle))
+                    s.Append(' ').Append(Name(_batch[g].Tex)).Append(string.Concat(Maps(g).Select(t => t == 0 ? "" : $"+{Name(t)}")));
+                s.Append(' ').Append(_batch[g].Src).Append('/').Append(_batch[g].Dst);
+                if (_batch[g].Wash != 0) s.Append(" wash ").Append(_batch[g].Wash);
+                s.Append(_batch[g].Dis ? " dis" : "").Append(_batch[g].NoCull ? " two" : "").Append(_batch[g].A2c ? " a2c" : "").Append(_batch[g].Decal ? " decal" : "");
+                if (_batch[g].Cls == (int)AlloyClass.Water && FluidWater.IsFluidOwnedSlot(first)) s.Append(" fluid");
+                s.Append(": ").Append(Ints(_dSlot.AsSpan(_batch[g].Start, _batch[g].Len)));
                 all.Add(s.ToString());
             }
             return List(all, " | ");
@@ -364,13 +377,13 @@ public sealed unsafe partial class AlloyRenderer
         private string Told()
         {
             List<string> casts = [], fades = [], cools = [];
-            int[] frame = _batchCache.SkipStaticUntil;
             for (int i = 0; i < Math.Min(Math.Max(_ownCount, _high), Window); i++)
             {
                 if ((_castOk[i] ? 1 : 0) != _castWas[i]) { _castWas[i] ^= 1; casts.Add($"{(_castOk[i] ? '+' : '-')}{i}"); }
                 if ((_oFading[i] ? 1 : 0) != _fadeWas[i]) { _fadeWas[i] ^= 1; fades.Add($"{(_oFading[i] ? '+' : '-')}{i}"); }
-                if (frame[i] == 0 && _batchCache.SkipStaticStrikes[i] == 0) continue;
-                cools.Add($"{i}:{(frame[i] == 0 ? "in" : frame[i] == StaticDenyPermanent ? "out" : frame[i] <= _frameSeq ? "due" : "waits")}/{_batchCache.SkipStaticStrikes[i]}{(_batchCache.SkipStaticEnroll[i] == _gate[i].EnrollGen ? "" : "?")}");
+                ref readonly RouteGate k = ref _gate[i];
+                if (k.OutUntil == 0 && k.OutStrikes == 0) continue;
+                cools.Add($"{i}:{(k.OutUntil == 0 ? "in" : k.OutUntil == int.MaxValue ? "out" : k.OutUntil <= _frameSeq ? "due" : "waits")}/{k.OutStrikes}{(k.OutTenancy == k.EnrollGen ? "" : "?")}");
             }
             _high = _ownCount;
             string s = string.Join("; ", new[] { ("casts", casts), ("fades", fades), ("kept out", cools) }.Where(static k => k.Item2.Count > 0).Select(k => $"{k.Item1} {List(k.Item2)}"));
@@ -388,27 +401,27 @@ public sealed unsafe partial class AlloyRenderer
             int draws = 0;
             for (int g = 0; g < groups; g++)
             {
-                _expect(_gLen[g] > 0, $"{view}: batch {g} is empty");
-                for (int n = _gStart[g]; n < _gStart[g] + _gLen[g]; n++, draws++)
+                _expect(_batch[g].Len > 0, $"{view}: batch {g} is empty");
+                for (int n = _batch[g].Start; n < _batch[g].Start + _batch[g].Len; n++, draws++)
                 {
                     int i = _dSlot[n];
                     if ((uint)i >= Window) continue;
                     _expect(_lay[i]++ == 0, $"{view}: seat {i} is drawn twice");
                     ref CullSrcRec r = ref _dSrc[n];
-                    _expect(r.Slot == (uint)i && r.Batch == (uint)g && r.OutBase == (uint)_gStart[g], $"{view}: draw {n} is seat {i}'s of batch {g} from {_gStart[g]}, and its source says {r.Slot} of {r.Batch} from {r.OutBase}");
-                    _expect(_gCls[g] == _oCls[i] || _gCls[g] == (int)AlloyClass.Blended || _pass.AsSpan(0, _stageDispatch.Routed).Contains(i), $"{view}: seat {i} is in a batch of class {(AlloyClass)_gCls[g]}");
-                    _expect(_gLit[g] == _oLit[i] && _gNoCull[g] == _oNoCull[i] && _gSrc[g] == _oSrc[i] && _gDst[g] == _oDst[i] && _gWash[g] == _oWash[i], $"{view}: seat {i} is in a batch of another key");
-                    if (_gCls[g] == (int)AlloyClass.Water) _expect(FluidWater.IsFluidOwnedSlot(i) == FluidWater.IsFluidOwnedSlot(_dSlot[_gStart[g]]), $"{view}: batch {g} holds the fluid's water and the stock's");
+                    _expect(r.Slot == (uint)i && r.Batch == (uint)g && r.OutBase == (uint)_batch[g].Start, $"{view}: draw {n} is seat {i}'s of batch {g} from {_batch[g].Start}, and its source says {r.Slot} of {r.Batch} from {r.OutBase}");
+                    _expect(_batch[g].Cls == _oCls[i] || _batch[g].Cls == (int)AlloyClass.Blended || _pass.AsSpan(0, _stageDispatch.Routed).Contains(i), $"{view}: seat {i} is in a batch of class {(AlloyClass)_batch[g].Cls}");
+                    _expect(_batch[g].Lit == _oLit[i] && _batch[g].NoCull == _oNoCull[i] && _batch[g].Src == _oSrc[i] && _batch[g].Dst == _oDst[i] && _batch[g].Wash == _oWash[i], $"{view}: seat {i} is in a batch of another key");
+                    if (_batch[g].Cls == (int)AlloyClass.Water) _expect(FluidWater.IsFluidOwnedSlot(i) == FluidWater.IsFluidOwnedSlot(_dSlot[_batch[g].Start]), $"{view}: batch {g} holds the fluid's water and the stock's");
                 }
             }
             _expect(draws == _drawN, $"{view}: {_drawN} draws, and {draws} in batches");
-            _expect(groups == 0 || _gStart[groups - 1] + _gLen[groups - 1] == _drawN, $"{view}: the last batch does not end the draws");
+            _expect(groups == 0 || _batch[groups - 1].Start + _batch[groups - 1].Len == _drawN, $"{view}: the last batch does not end the draws");
             for (int k = 0; k < _stageDispatch.Routed; k++)
             {
                 int i = _pass[k];
                 if (i < Window) _expect(_lay[i] == (_pkVerdict[k] == Staged ? 1 : 0), $"{view}: seat {i} is routed, {(_pkVerdict[k] == Staged ? "staged" : "refused")} and drawn {_lay[i]} times");
             }
-            for (int g = 1; g < groups; g++) _expect(_gCls[g - 1] <= _gCls[g], $"{view}: batch {g} is of {(AlloyClass)_gCls[g]}, after {(AlloyClass)_gCls[g - 1]}");
+            for (int g = 1; g < groups; g++) _expect(_batch[g - 1].Cls <= _batch[g].Cls, $"{view}: batch {g} is of {(AlloyClass)_batch[g].Cls}, after {(AlloyClass)_batch[g - 1].Cls}");
         }
     }
 }

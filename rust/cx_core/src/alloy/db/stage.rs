@@ -32,7 +32,7 @@ const LAST_SETTLING: u8 = 2;
 /// One frame in this many a settled slot takes the full stage all the same, which tells of a writer that marked nothing.
 const AUDIT_EVERY: i32 = 64;
 /// A sphere this large is never culled and always drawn whole.
-const NEVER_CULL: f32 = 1e30;
+pub(super) const NEVER_CULL: f32 = 1e30;
 /// Links of an attachment looked through for a character.
 const HOPS: usize = 8;
 const FLAG_CREATURE: u16 = 1;
@@ -340,6 +340,61 @@ impl Scene {
         }
     }
 
+    /// The mesh level that a sphere where `sphere` is, but `radius` wide, earns at the pass's eye, by the measure for characters when
+    /// `part` is one's.
+    ///
+    /// # Safety
+    /// A part of the scene.
+    // Asked for every part of the stage and of the batches: left to itself the compiler carries its arguments through the stage's loops.
+    #[inline(always)]
+    pub(super) unsafe fn level(&self, l: &Levels, sphere: &[f32; 4], radius: f32, part: usize) -> i32 {
+        let [x, y, z, r] = *sphere;
+        if l.on == 0 || l.scale <= 0.0 || r >= NEVER_CULL {
+            return 0;
+        }
+        let (dx, dy, dz) = (x - l.eye[0], y - l.eye[1], z - l.eye[2]);
+        let far = sqrt(dx * dx + dy * dy + dz * dz);
+        // SAFETY: as said.
+        match unsafe { self.character(part, l.player) } {
+            None => mesh_lod_level(radius, far, l.scale, l.px1, l.px2, l.bias),
+            Some(own) => {
+                mesh_lod_character_level(radius, far, l.scale, l.chars != 0, l.player_full != 0, own, l.char_px1, l.char_px2, l.bias)
+            }
+        }
+    }
+
+    /// Is `part` a character's or something it wears, and is that one the player's own, whose root is `player`?
+    ///
+    /// # Safety
+    /// A part of the scene.
+    #[inline(always)]
+    pub(super) unsafe fn character(&self, part: usize, player: i32) -> Option<bool> {
+        // SAFETY: an id the table calls valid names a row of it.
+        unsafe {
+            let objects = &*self.objects;
+            let of = |id: u32| objects.valid(id).then_some((id & INDEX_MASK) as usize);
+            let own = |o: usize| player > 0 && o == player as usize;
+            let is = |o: usize| self.obj_flags.add(o).read() & FLAG_CREATURE != 0 || self.obj_seam.add(o).read() & SEAM_CHARACTER != 0;
+            let mut at = of(self.part_obj.add(part).read())?;
+            let mut any = false;
+            if let Some(root) = of(self.obj_root.add(at).read()) {
+                if own(root) {
+                    return Some(true);
+                }
+                any = is(root);
+            }
+            for _ in 0..HOPS {
+                if own(at) {
+                    return Some(true);
+                }
+                any |= is(at);
+                let Some(next) = of(self.obj_attach.add(at).read()) else { break };
+                at = next;
+            }
+            any.then_some(false)
+        }
+    }
+
     /// The alpha object `o` draws with, from the game's `alpha`: that of the silhouette it is part of, if it is part of one.
     ///
     /// # Safety
@@ -560,52 +615,10 @@ impl Stage {
     /// # Safety
     /// A slot of `p` and a part of the scene.
     unsafe fn level(&self, p: &Pass, i: usize, part: usize) -> i32 {
-        let l = &p.levels;
         // SAFETY: as said.
-        let [x, y, z, r] = unsafe { p.sphere.add(i).read() };
-        if l.on == 0 || l.scale <= 0.0 || r >= NEVER_CULL {
-            return 0;
-        }
-        let (dx, dy, dz) = (x - l.eye[0], y - l.eye[1], z - l.eye[2]);
-        let far = sqrt(dx * dx + dy * dy + dz * dz);
-        // SAFETY: as said.
-        match unsafe { self.character(part, l.player) } {
-            None => mesh_lod_level(r, far, l.scale, l.px1, l.px2, l.bias),
-            Some(own) => {
-                mesh_lod_character_level(r, far, l.scale, l.chars != 0, l.player_full != 0, own, l.char_px1, l.char_px2, l.bias)
-            }
-        }
-    }
-
-    /// Is `part` a character's or something it wears, and is that one the player's own, whose root is `player`?
-    ///
-    /// # Safety
-    /// A part of the scene.
-    unsafe fn character(&self, part: usize, player: i32) -> Option<bool> {
-        let s = &self.scene;
-        // SAFETY: an id the table calls valid names a row of it.
         unsafe {
-            let objects = &*s.objects;
-            let of = |id: u32| objects.valid(id).then_some((id & INDEX_MASK) as usize);
-            let own = |o: usize| player > 0 && o == player as usize;
-            let is = |o: usize| s.obj_flags.add(o).read() & FLAG_CREATURE != 0 || s.obj_seam.add(o).read() & SEAM_CHARACTER != 0;
-            let mut at = of(s.part_obj.add(part).read())?;
-            let mut any = false;
-            if let Some(root) = of(s.obj_root.add(at).read()) {
-                if own(root) {
-                    return Some(true);
-                }
-                any = is(root);
-            }
-            for _ in 0..HOPS {
-                if own(at) {
-                    return Some(true);
-                }
-                any |= is(at);
-                let Some(next) = of(s.obj_attach.add(at).read()) else { break };
-                at = next;
-            }
-            any.then_some(false)
+            let sphere = p.sphere.add(i).read();
+            self.scene.level(&p.levels, &sphere, sphere[3], part)
         }
     }
 }

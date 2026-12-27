@@ -2328,6 +2328,18 @@ pub fn vk_seat_synthetic(gl: u32, image_id: u32) {
     host_lock().lock().vk.by_name.insert(gl, entry);
 }
 
+/// A texture for a check, whose place among those a shader indexes is `index`; 0 waits for room.
+pub fn vk_index_synthetic(gl: u32, index: u32) {
+    let entry = VkTexEntryMetaPod {
+        drawn: i64::MIN,
+        gl,
+        image_id: index,
+        handle: index,
+        ..VkTexEntryMetaPod::default()
+    };
+    host_lock().lock().vk.by_name.insert(gl, entry);
+}
+
 pub fn vk_unpark_synthetic(gl: u32) {
     let mut g = host_lock().lock();
     g.vk.by_name.remove(gl);
@@ -2380,6 +2392,24 @@ pub fn vk_mark_drawn(gl: u32, has_dev: bool, frame: i64) -> (bool, u32, u32) {
         e.wanted = 1;
     }
     (true, e.image_id, e.handle)
+}
+
+/// Calls `f` with how often a texture moved and with what looks a texture's place among those a shader indexes up, 0 for one that waits
+/// for room. It marks as [`vk_mark_drawn`] does, in `frame` when there is a device, and the table is locked once for all of it.
+pub fn vk_places<R>(frame: Option<i64>, f: impl FnOnce(i64, &mut dyn FnMut(u32) -> u32) -> R) -> R {
+    let mut g = host_lock().lock();
+    let vk = &mut g.vk;
+    let moved = vk.mutate_gen;
+    f(moved, &mut |gl| {
+        let Some(e) = vk.by_name.get_mut(gl) else { return 0 };
+        if let Some(frame) = frame {
+            e.drawn = frame;
+        }
+        if e.image_id == 0 {
+            e.wanted = 1;
+        }
+        e.handle
+    })
 }
 
 /// The bindless index behind record-table handle `handle`, 0 when it has none or waits for room. Marks it as

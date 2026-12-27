@@ -11,7 +11,8 @@ every machine. One that costs more than CAP_SECS fails the run. Give it a smalle
 safe code, `#[cfg_attr(miri, ignore = "why")]`. One that is still at it after STUCK_SECS is stopped and named, or CI's job
 would run out of time and say nothing.
 
-  tools/miri.py [--jobs N] [--list] [--all] [FILTER...]
+  tools/miri.py [--jobs N] [--part K/N] [--list] [--all] [FILTER...]
+  --part   the Kth of N shares of the batches, for as many machines
   --list   print what would run, and run nothing
   --all    take every module, `unsafe` or not, and hold none to the cap
   FILTER   only tests whose name holds one of these
@@ -124,9 +125,18 @@ def run(batch, patience):
     return crate, names, r
 
 
+def part(s):
+    """`K/N` as (K - 1, N)."""
+    k, n = map(int, s.split("/"))
+    if not 1 <= k <= n:
+        raise ValueError(s)
+    return k - 1, n
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
+    ap.add_argument("--part", type=part, default=(0, 1))
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("filter", nargs="*")
@@ -152,6 +162,10 @@ def main():
             batches += [(crate, take[i::n]) for i in range(n)]
         if not batches:
             sys.exit("!! miri: no test matches")
+        k, n = a.part
+        batches = batches[k::n]
+        if not batches:
+            sys.exit(f"!! miri: part {k + 1} of {n} has no batch: there are fewer than that")
         if a.list:
             print("\n".join(f"{c} {n}" for c, names in batches for n in sorted(names)))
             return

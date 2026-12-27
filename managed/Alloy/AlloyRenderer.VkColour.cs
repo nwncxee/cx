@@ -345,7 +345,6 @@ public sealed unsafe partial class AlloyRenderer
         public int[] Dirty = new int[VkHandoverSeats];
         public int DirtyN;
         public bool DirtyAll = true;
-        public uint[] TexHTable = [];
         private RustAlloyArenaHead* _arena;
         /// <summary>The device's handle as the arena's exports take it, 0 until <see cref="ArenaOn"/>.</summary>
         public nint ArenaKey;

@@ -142,38 +142,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_should_split_draws(byte hasAfterStaticBlend, byte hasStaticBlend, int lastDynOc, int lastStaticOc, byte hasDecals);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_demote_static_step(int curEnroll, byte curStrikes, int slotEnroll, int frameSeq, RustDemoteOut* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_compute_boundaries(byte* gCls, byte* gA2c, byte* gDecal, byte* gSitsOitOut, nuint len, byte orderFree, RustBatchBoundariesOut* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_order_watch_radix(void* src, void* dst, ulong* work, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_add_cut_census(long* dst, long* src, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_rebase_cull_src_and_tris(void* src, int* dCount, byte* dLvl, nuint len, int g0, int d0, RustLodTrisOut* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_relocate_cull_src(void* src, void* dst, nuint len, int g0, int d0, byte batchOnly);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_offset_i32_slice(int* src, int* dst, nuint len, int delta);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_batches_plan_draw_upload(int ownCap, int maxSkyDraws, int capGpu, byte dirtyAll, int dirtyN, int dirtyBufLen, RustUploadPlanOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -257,62 +225,6 @@ public static unsafe partial class RustHost
     // -----------------------------------------------------------------------
     // Managed Wrappers
     // -----------------------------------------------------------------------
-
-    internal static bool P19BatchesShouldSplitDraws(bool hasAfterStaticBlend, bool hasStaticBlend, int lastDynOc, int lastStaticOc, bool hasDecals)
-        => cxrs_p19_batches_should_split_draws(hasAfterStaticBlend ? (byte)1 : (byte)0, hasStaticBlend ? (byte)1 : (byte)0, lastDynOc, lastStaticOc, hasDecals ? (byte)1 : (byte)0) != 0;
-
-    internal static RustDemoteOut P19BatchesDemoteStaticStep(int curEnroll, byte curStrikes, int slotEnroll, int frameSeq)
-    {
-        RustDemoteOut o = default;
-        cxrs_p19_batches_demote_static_step(curEnroll, curStrikes, slotEnroll, frameSeq, &o);
-        return o;
-    }
-
-    internal static RustBatchBoundariesOut P19BatchesComputeBoundaries(
-        ReadOnlySpan<byte> gCls, ReadOnlySpan<byte> gA2c, ReadOnlySpan<byte> gDecal, ReadOnlySpan<byte> gSitsOitOut, bool orderFree)
-    {
-        RustBatchBoundariesOut o = default;
-        fixed (byte* pCls = gCls, pA2c = gA2c, pDec = gDecal, pSits = gSitsOitOut)
-            cxrs_p19_batches_compute_boundaries(pCls, pA2c, pDec, pSits, (nuint)gCls.Length, orderFree ? (byte)1 : (byte)0, &o);
-        return o;
-    }
-
-    internal static void P19BatchesOrderWatchRadix(void* src, void* dst, Span<ulong> work, int count)
-    {
-        if (count <= 0) return;
-        fixed (ulong* pWork = work)
-            cxrs_p19_batches_order_watch_radix(src, dst, pWork, (nuint)count);
-    }
-
-    internal static void P19BatchesAddCutCensus(Span<long> dst, ReadOnlySpan<long> src)
-    {
-        fixed (long* pDst = dst, pSrc = src)
-            cxrs_p19_batches_add_cut_census(pDst, pSrc, (nuint)Math.Min(dst.Length, src.Length));
-    }
-
-    internal static RustLodTrisOut P19BatchesRebaseCullSrcAndTris(void* src, ReadOnlySpan<int> dCount, ReadOnlySpan<byte> dLvl, int count, int g0, int d0)
-    {
-        RustLodTrisOut o = default;
-        if (count <= 0) return o;
-        fixed (int* pCnt = dCount)
-        fixed (byte* pLvl = dLvl)
-            cxrs_p19_batches_rebase_cull_src_and_tris(src, pCnt, pLvl, (nuint)count, g0, d0, &o);
-        return o;
-    }
-
-    internal static void P19BatchesRelocateCullSrc(void* src, void* dst, int count, int g0, int d0, bool batchOnly)
-    {
-        if (count <= 0) return;
-        cxrs_p19_batches_relocate_cull_src(src, dst, (nuint)count, g0, d0, batchOnly ? (byte)1 : (byte)0);
-    }
-
-    internal static void P19BatchesOffsetI32Slice(ReadOnlySpan<int> src, Span<int> dst, int delta)
-    {
-        int n = Math.Min(src.Length, dst.Length);
-        if (n <= 0) return;
-        fixed (int* pSrc = src, pDst = dst)
-            cxrs_p19_batches_offset_i32_slice(pSrc, pDst, (nuint)n, delta);
-    }
 
     internal static RustUploadPlanOut P19BatchesPlanDrawUpload(int ownCap, int maxSkyDraws, int capGpu, bool dirtyAll, int dirtyN, int dirtyBufLen)
     {

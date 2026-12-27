@@ -83,9 +83,7 @@ public sealed unsafe partial class AlloyRenderer
                 int srec = RustHost.P19SceneSkyRecordSlot(_recOwnCap, _skyN);
                 if (srec < 0) { staged = -1; break; }
                 int n = _drawN;
-                _dCount[n] = idxCount;
-                _dOff[n] = off;
-                _dBase[n] = baseVertex;
+                CullPass.Pack(ref _dSrc[n], idxCount, off, baseVertex, srec, 0, 0);
                 // The sky's records live in the reserved block above the ownership slots, restaged every pass.
                 _dSlot[n] = srec;
                 ref DrawRecordBlock rec = ref _dData[srec];

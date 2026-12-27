@@ -13,6 +13,8 @@
 pub mod anim;
 pub mod arena;
 #[cfg(not(verus_keep_ghost))]
+pub mod batches;
+#[cfg(not(verus_keep_ghost))]
 pub mod box_grid;
 #[cfg(not(verus_keep_ghost))]
 pub mod chains;
@@ -49,6 +51,8 @@ pub mod scene_columns;
 pub mod scene_db;
 #[cfg(not(verus_keep_ghost))]
 pub mod seats;
+#[cfg(not(verus_keep_ghost))]
+pub mod sends;
 #[cfg(not(verus_keep_ghost))]
 pub mod stage;
 pub mod uniform_grid;

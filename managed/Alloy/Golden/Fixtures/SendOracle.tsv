@@ -1,0 +1,102 @@
+# What of the draw records and of their textures a frame sends to the device, over one fixed script: SendOracle.SelfCheck marks records
+# and lets textures come, wait for room and go, plans each frame as the renderer's upload does, and compares. The device answers from
+# memory. Tab separated: `send`, the step, what it says.
+#
+# whole, runs   all of the table goes, or runs of it
+# records       runs of records, the first and how many
+# textures      runs of the places of their textures
+# holds         a digest of the device's table of places when what was planned has been sent
+# wanted        the textures without room that were asked for since, by number
+#
+# A row changes when what a frame sends does, in the commit that means it to, with the reason here. A port changes none.
+#
+# `the device is lost` and `any 0` behind it: a table made anew forgets what was known of the places before. The count of turns began
+# again with it, and a record last looked at in the first turn of an earlier table kept place 0 in the new one.
+send	everything	whole records - textures - holds ca26a265 wanted -
+send	nothing	runs records - textures - holds ca26a265 wanted -
+send	one record, as it was	runs records 5+1 textures - holds ca26a265 wanted -
+send	one record, another texture	runs records 5+1 textures 5+1 holds 2efcd25b wanted -
+send	marks in no order, twice, of nobody	runs records 3+7 textures - holds 2efcd25b wanted -
+send	records with 12 and with 13 between them	runs records 10+14 37+1 51+1 1223+1 textures - holds 2efcd25b wanted -
+send	textures with 16 and with 17 between them	runs records 20+1 37+1 55+1 73+1 textures 20+18 55+1 73+1 holds ffd93e9b wanted -
+send	one that keeps its textures between two	runs records 100+9 textures 100+9 holds 6c8ecea3 wanted -
+send	a texture that waits for room	runs records 60+1 textures 60+1 holds 9ffe008c wanted 35
+send	it still waits	runs records 60+1 textures - holds 9ffe008c wanted 35
+send	it has room	runs records 60+1 textures 60+1 holds 9b175bc0 wanted -
+send	and is known	runs records 60+1 textures - holds 9b175bc0 wanted -
+send	a texture moved	runs records 3+1 33+1 textures 3+1 33+1 holds d7f494e0 wanted -
+send	one moved and nobody said so	runs records 4+1 34+1 textures 4+1 34+1 holds 43ac22c0 wanted -
+send	and now somebody does	runs records 4+1 34+1 textures - holds 43ac22c0 wanted -
+send	a texture lost its room	runs records 8+1 38+1 textures 8+1 38+1 holds e893b6cc wanted 8
+send	no texture	runs records 8+1 textures - holds e893b6cc wanted 8
+send	another white	runs records 8+1 textures 8+1 holds 716d3312 wanted 8
+send	another black	runs records 9+1 textures 9+1 holds 1047f1ba wanted 8
+send	every other record	runs records 0+199 textures 0+199 holds 882a5fef wanted 8
+send	a full list	runs records 0+1021 textures 200+821 holds 4f5be70f wanted 8
+send	all are marked	whole records - textures - holds 99c37ac7 wanted 8
+send	another table	whole records - textures - holds 99c37ac7 wanted 8
+send	the device is lost	whole records - textures - holds 99c37ac7 wanted 8
+send	any 0	runs records 0+1 textures 0+1 holds ee4c9b2e wanted 8
+send	any 1	whole records - textures - holds 994ce38f wanted 8
+send	any 2	runs records 22+1 53+1 125+1 textures 53+1 125+1 holds e73603ca wanted 8
+send	any 3	runs records 101+1 179+3 965+1 1035+1 textures 101+1 965+1 holds 57c8d37b wanted 8
+send	any 4	runs records - textures - holds 57c8d37b wanted 8
+send	any 5	runs records 18+1 600+1 textures 600+1 holds 0e262955 wanted 8
+send	any 6	whole records - textures - holds f2028e92 wanted 8
+send	any 7	runs records 24+1 textures - holds f2028e92 wanted 8 33
+send	any 8	runs records 1028+1 textures 1028+1 holds f3d0a0bc wanted 8 33
+send	any 9	whole records - textures - holds 3c853c99 wanted 8 33
+send	any 10	runs records 1092+1 textures - holds 3c853c99 wanted 8 33
+send	any 11	runs records 142+1 199+1 textures 199+1 holds 2358f070 wanted 8 33
+send	any 12	runs records 0+1 15+9 43+1 87+1 textures 0+1 23+1 43+1 holds fa8169b1 wanted 8 31 33 34
+send	any 13	runs records 82+1 115+1 147+1 398+1 textures - holds fa8169b1 wanted 8 31 33 34
+send	any 14	runs records 15+1 37+1 160+1 176+1 958+1 textures 15+1 holds e9c878d0 wanted 8 30 31 33 34
+send	any 15	runs records 7+1 33+1 144+1 783+1 textures 7+1 holds d9ad6f77 wanted 8 30 31 33 34
+send	any 16	runs records 60+1 119+1 316+1 715+1 textures - holds d9ad6f77 wanted 8 30 31 33 34 38
+send	any 17	runs records - textures - holds d9ad6f77 wanted 8 30 31 33 34 38
+send	any 18	runs records 29+10 151+1 430+1 textures 38+1 151+1 holds 95c7bd2a wanted 8 30 31 33 34 38
+send	any 19	runs records 504+1 textures - holds 95c7bd2a wanted 8 30 31 33 34 38
+send	any 20	runs records 80+1 1088+1 textures 1088+1 holds ec4b6256 wanted 8 30 31 33 34 38
+send	any 21	runs records 146+1 238+1 textures - holds ec4b6256 wanted 8 30 31 33 34 38
+send	any 22	runs records 6+1 775+1 textures 6+1 holds 8857c241 wanted 8 30 31 33 34 38
+send	any 23	whole records - textures - holds 9ba3770d wanted 8 30 31 33 34 38
+send	any 24	runs records 25+1 59+1 117+11 textures 25+1 117+1 holds 8e7c141e wanted 8 30 31 33 34 38
+send	any 25	runs records 151+1 903+1 1198+1 textures - holds 8e7c141e wanted 8 30 31 33 34 38
+send	any 26	whole records - textures - holds cc43f6fe wanted 8 30 31 33 34 38
+send	any 27	whole records - textures - holds 8597030f wanted 8 30 31 33 34 38
+send	any 28	runs records 38+5 87+1 textures 87+1 holds bc1f3e9d wanted 8 30 31 33 34 38
+send	any 29	runs records 163+1 textures - holds bc1f3e9d wanted 8 30 31 33 34 38
+send	any 30	runs records 90+1 149+1 191+4 272+1 textures 90+1 194+1 272+1 holds 123a59f1 wanted 8 30 31 33 34 38
+send	any 31	runs records 147+1 280+1 913+1 textures 913+1 holds 191774af wanted 8 30 31 33 34 38
+send	any 32	whole records - textures - holds 8574bb92 wanted 8 30 31 32 34 38
+send	any 33	runs records 80+1 489+1 628+1 textures 628+1 holds 3a584df4 wanted 8 30 31 32 34 38
+send	any 34	runs records 10+1 49+1 textures 10+1 holds 900ceac0 wanted 8 30 31 32 34 38
+send	any 35	runs records 128+12 199+1 textures 199+1 holds 58e8aaa0 wanted 8 30 31 32 34 38
+send	any 36	runs records 1007+1 textures - holds 58e8aaa0 wanted 8 30 31 32 34 38
+send	any 37	runs records 1+1 134+1 textures - holds 58e8aaa0 wanted 8 30 31 32 34 38
+send	any 38	whole records - textures - holds 4627232f wanted 5 8 30 31 32 34 38
+send	any 39	runs records - textures - holds 4627232f wanted 5 8 30 31 32 34 38
+send	any 40	runs records - textures - holds 4627232f wanted 5 8 30 31 32 34 38
+send	any 41	whole records - textures - holds 5fd894e2 wanted 5 8 30 31 32 34 35 38
+send	any 42	runs records 4+4 125+1 145+1 textures - holds 5fd894e2 wanted 5 8 30 31 32 34 35 38
+send	any 43	runs records 21+1 textures - holds 5fd894e2 wanted 5 8 30 31 32 34 35 38
+send	any 44	runs records 57+1 textures - holds 5fd894e2 wanted 5 8 30 31 32 34 35 38
+send	any 45	runs records 68+1 900+1 textures - holds 5fd894e2 wanted 5 8 30 31 32 34 35 38
+send	any 46	whole records - textures - holds 0e457bf5 wanted 5 8 30 31 32 34 38
+send	any 47	runs records 114+1 1212+1 textures 114+1 holds 56d94abd wanted 5 8 30 31 32 34 38
+send	any 48	runs records 5+1 835+1 912+1 998+1 1180+1 textures 1180+1 holds 4656755c wanted 5 8 30 31 32 34 38
+send	any 49	runs records 23+1 48+1 129+1 441+1 textures - holds 4656755c wanted 5 8 30 31 32 34 38
+send	any 50	runs records 23+1 67+7 170+1 textures 67+1 holds 9df0f78e wanted 5 8 30 31 32 34 36 38
+send	any 51	runs records 500+1 812+1 1068+1 1222+1 textures 1222+1 holds ef7f0903 wanted 5 8 30 31 32 34 36 38 39
+send	any 52	runs records 8+1 25+1 188+1 297+1 textures 25+1 188+1 holds fc6ee1dd wanted 5 8 30 31 32 34 36 38 39
+send	any 53	runs records 10+1 162+1 416+1 866+1 textures 10+1 holds b181213c wanted 5 8 30 31 32 34 36 38 39
+send	any 54	runs records 3+1 43+5 75+1 textures 75+1 holds 74b1f9ba wanted 5 8 30 31 32 34 36 38 39
+send	any 55	runs records 76+1 123+1 textures 123+1 holds 6c43a788 wanted 5 8 30 31 32 34 36 38 39
+send	any 56	runs records 103+1 textures - holds 6c43a788 wanted 5 8 30 31 32 34 36 38 39
+send	any 57	runs records 103+1 textures 103+1 holds e6cb371e wanted 5 8 30 31 32 34 36 38 39
+send	any 58	runs records 108+1 textures 108+1 holds f4895695 wanted 5 8 30 31 32 34 36 38 39
+send	any 59	whole records - textures - holds 2673a992 wanted 2 5 8 30 31 32 34 36 38 39
+send	a small table	whole records - textures - holds 6047aa40 wanted 2 5 8 30 31 32 34 36 38 39
+send	half of it	runs records 0+20 textures - holds 6047aa40 wanted 2 5 8 30 31 32 34 36 38 39
+send	half of it, twice	runs records 0+20 textures - holds 6047aa40 wanted 2 5 8 30 31 32 34 36 38 39
+send	more than half	whole records - textures - holds b235a8c8 wanted 2 5 8 30 31 32 34 36 38 39

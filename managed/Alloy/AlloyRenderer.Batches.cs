@@ -10,21 +10,20 @@ using CX.Services.Camera;
 
 namespace CX.Alloy;
 
-/// <summary>BATCH BUILDING. Revalidating every Alloy part against the live scene, routing it to this pass's
-/// class, sorting the blended remainder back-to-front, and staging the per-draw records and multidraw
-/// commands the issue phase submits. Hot: nothing on this path allocates.</summary>
+/// <summary>BATCH BUILDING. Revalidating every Alloy part against the live scene and staging its record; who is drawn, in
+/// which order and in which batches is Rust's (<see cref="RouteTable"/>, <see cref="BatchTable"/>). Hot: nothing on this path allocates.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>What a pass has for the route. <paramref name="kept"/> is the cached one whose still parts are not routed again.</summary>
-    private static RouteTable.Pass RoutePass(RouteTable.Ask ask, bool stale, BatchCacheSlot? kept = null)
+    /// <summary>What a pass has for the route.</summary>
+    private static RouteTable.Pass RoutePass()
     {
         FluidWaterState water = FluidWater.State;
         Unseen.Look dress = Unseen.Dress;
+        RouteTable.Ask ask = 0;
         void Is(bool so, RouteTable.Ask what) { if (so) ask |= what; }
         Is(_passFrustumOk, RouteTable.Ask.Perspective);
         Is(_fullPoll, RouteTable.Ask.Poll);
         Is(_visList, RouteTable.Ask.Listed);
-        Is(stale, RouteTable.Ask.Stale);
         Is(OitPass.OrderFree, RouteTable.Ask.Free);
         Is(OitPass.Dedupes, RouteTable.Ask.Dedupes);
         Is(UnlitSamplesByHandle, RouteTable.Ask.ByHandle);
@@ -32,50 +31,22 @@ public sealed unsafe partial class AlloyRenderer
         Is(FluidWater.HasAnyWet, RouteTable.Ask.AnyWet);
         Is(FluidWater.HasAnyBob, RouteTable.Ask.AnyBobs);
         Is(dress.Glow, RouteTable.Ask.UnseenGlows);
-        Is(_batchCache.TrackMain, RouteTable.Ask.Tracked);
         var pass = new RouteTable.Pass
         {
             Slot = StageTable.Place(_pass), Cls = StageTable.Place(_passCls), Alpha = StageTable.Place(_passAlpha), Dissolves = StageTable.Place(_passDis),
             Columns = PlacedColumns(), Held = StageTable.Place(_oTri), Lit = StageTable.Place(_oLit), Bone = StageTable.Place(_oBone),
             Coverage = StageTable.Place(_oA2c), Sphere = StageTable.Place(_dSph), Record = StageTable.Place(_dData),
             Wet = StageTable.Place(water.WetUpperByObj), Bobs = StageTable.Place(water.BuoyKindByObj),
-            Traits = ContentPrograms.PairTraits(out int features), Features = features,
-            Cooling = new()
-            {
-                Enroll = StageTable.Place(_batchCache.SkipStaticEnroll), Strikes = StageTable.Place(_batchCache.SkipStaticStrikes),
-                Until = StageTable.Place(_batchCache.SkipStaticUntil),
-            },
-            PartClock = _batchCache.LastPart, ObjectClock = _batchCache.LastOwner, Scene = _dbPassScene.Value,
+            Traits = ContentPrograms.PairTraits(out int features), Features = features, Flags = ask, Scene = _dbPassScene.Value,
             Frame = _frameSeq, Epoch = _recEpoch, Enroll = _enrollGen, DanglyFrame = _dpSeq, UnseenOpacity = dress.Opacity, Eye = _eyePos,
         };
         _passPlanes.CopyTo(pass.Planes);
-        if (kept != null)
-        {
-            Is(kept.FullAreaStatic, RouteTable.Ask.Area);
-            Is(kept.FullAreaStatic && kept.UseDynFastRoute, RouteTable.Ask.Named);
-            Is(kept.HasStaticBlend, RouteTable.Ask.KeptBlended);
-            Is(kept.HasStaticBlend && kept.UseBlendFastRoute, RouteTable.Ask.NamedBlended);
-            pass.Kept = StageTable.Place(kept.StaticMask); pass.KeptCount = kept.StaticOcCount;
-            pass.Waiting = StageTable.Place(kept.UncachedStaticOc); pass.WaitingCount = kept.UncachedStaticOcCount;
-            pass.WaitingBlended = StageTable.Place(kept.UncachedStaticBlend); pass.WaitingBlendedCount = kept.UncachedStaticBlendCount;
-        }
-        pass.Flags = ask;
         return pass;
     }
 
-    /// <summary>This pass's draw ORDER, ahead of the staging walk: which seats it draws, a fading tile among the blended for as long as it
-    /// fades, those from the farthest of THIS pass's eye on, each with its alpha and, for the solid, whether the keyhole cuts it.</summary>
-    private static void Route(RouteTable.Ask ask, bool stale, BatchCacheSlot? kept, out RouteTable.Routed did)
+    /// <summary>What the route of a pass said, in the counters and at the seats.</summary>
+    private static void Routed(in RouteTable.Routed did)
     {
-        RouteTable.Pass pass = RoutePass(ask, stale, kept);
-        ulong[] falls = !_capturing && FluidWater.Active && FluidWater.HasCapturedWaterfalls ? FluidWater.State.CapturedWaterfallMask : [];
-        long t0 = FrameZones.Now;
-        fixed (ulong* at = falls)
-        {
-            pass.Falls = at; pass.FallWords = falls.Length;
-            RouteTable.Route(AreaGrid.Grid, in pass, out did);
-        }
-        FrameZones.Add(FrameZones.Zone.Route, t0);
         _routeIn += did.InView; _routeOut += did.Out; _routeStale += did.Stale;
         Counters._skipForeignScene += did.Foreign; Counters._skipLod += did.Level; Counters._skipFogTile += did.Unexplored; Counters._ownFade += did.Fading;
         ref StageCounters c = ref _stageCounters[0];
@@ -86,6 +57,200 @@ public sealed unsafe partial class AlloyRenderer
         if (did.Audit.Missed > 0 && _visLogged < VisLogCap) LogVisMiss(in did.Audit);
     }
 
+    /// <summary>The passes of a frame are told apart by their number in it, and what C# counts over what they keep.</summary>
+    private sealed class PassState
+    {
+        public int Frame = -1, InFrame;
+        /// <summary>A check has every pass looked through (<see cref="BatchTable.Audit"/>).</summary>
+        public bool AuditAll;
+        public readonly BakeCensus[] Bakes = new BakeCensus[BatchTable.Passes * BatchTable.Buckets];
+    }
+
+    /// <summary>What the bake said of the charted draws of a bucket, good for as long as nothing of it changes
+    /// (<see cref="LightmapBake.CanSkipEnrolBatch"/>); <see cref="Gen"/> is 0 when it was not counted.</summary>
+    private struct BakeCensus
+    {
+        /// <summary>The build of the kept pass it is of (<see cref="BatchTable.Built.Kept"/>).</summary>
+        public int Build;
+        public int Gen, WinGen;
+        public bool CanEnrol, AnyUnenrolled;
+        public int Baked, NoRect, Refused, Pending, LandedUnbaked;
+    }
+
+    private static readonly PassState _passState = new();
+
+    /// <summary>What a pass is and is made of. It is said again behind the stage, for that may have changed some of it.</summary>
+    private static void Describe(ref BatchTable.Pass pass, bool lightingOn, bool bare, bool stale)
+    {
+        static uint Bit(bool so, int at) => so ? 1u << at : 0u;
+        var f = (BatchTable.Is)0;
+        void Is(bool so, BatchTable.Is what) { if (so) f |= what; }
+        bool charts = MeshChart.Armed, levels = MeshLod.On;
+        Is(bare, BatchTable.Is.Bare);
+        Is(CullPass.Mode > CullPass.ModeOff && !_capturing && !_planar && _ownCount > 0, BatchTable.Is.Area);
+        Is(StagePool.IsOut, BatchTable.Is.Hung);
+        Is(_recDirtyAll || _ownCount > _recOwnCap, BatchTable.Is.Unsettled);
+        Is(MeshChart.InFlight != 0, BatchTable.Is.Charting);
+        Is(stale, BatchTable.Is.Stale);
+        Is(Unseen.HasAny, BatchTable.Is.Unseen);
+        Is(charts, BatchTable.Is.Charts);
+        Is(_dbOfferBudget > 0 && MeshChart.HasRoom(), BatchTable.Is.Offers);
+        Is(levels, BatchTable.Is.Levels);
+        pass.Flags = f;
+        pass.Clocks = new() { Dissolve = DbKeyhole.DissolveClock, Shown = DbAnim.LodGen, Wet = FluidWater.WetClock, Bobs = FluidWater.BuoyancyClock };
+        pass.Keys = new()
+        {
+            Handles = HandlesZeroed, WorldTextures = VkTextures.WorldMutateGen, Scene = _dbPassScene.Value,
+            Switches = Bit(lightingOn, 0) | Bit(UnlitSamplesByHandle, 1) | Bit(_capturing, 2) | Bit(_planar, 3) | Bit(_sceneEnv, 4)
+                     | Bit(OitPass.OrderFree, 5) | Bit(OitPass.Dedupes, 6) | Bit(_prepassFeat, 7) | Bit(_blendDepth, 8) | Bit(_depthPrepass, 9) | Bit(_depthEqual, 10)
+                     | Bit(LightmapBake.Enabled, 11) | Bit(LightmapBake.NoStaticLights, 12) | Bit(charts, 13) | Bit(levels, 14) | Bit(Lod.Leaves.V, 15),
+            Epoch = _recEpoch, Still = StaticBatchGen, Falls = FluidWater.WaterfallClock, Fluid = FluidWater.WaterOwnClock, Order = OrderTable.Now.Whole,
+            Textures = TexRegistry.InvalidateSerial, Charts = MeshChart.Done, Levels = MeshArena.StaticLodEpoch, Ghost = Renderer.Ghost.V, Mirror = _planar ? _mirrorZ : 0f,
+            Area = new() { Seats = StaticDbSetGen, Order = OrderTable.StillKeys },
+            View = new()
+            {
+                Seats = DbSetGen, Tenancy = _enrollGen, Player = _playerLod.PlayerRoot, Scale = _lodScale, Px1 = Lod.Px1.V, Px2 = Lod.Px2.V, Bias = Lod.Bias.V,
+                CharPx1 = Lod.CharPx1.V, CharPx2 = Lod.CharPx2.V, Switches = Bit(Lod.Chars.V, 0) | Bit(Lod.PlayerFull.V, 1),
+            },
+        };
+    }
+
+    /// <summary>Phase A of the Alloy block: route this pass, revalidate and stage every part of it that is not kept from the last pass of
+    /// its kind, and have the batches made of both. Returns their number.</summary>
+    private static int BuildBatches(bool lightingOn)
+    {
+        PassState state = _passState;
+        if (state.Frame != _frameSeq) (state.Frame, state.InFrame) = (_frameSeq, 0);
+        else state.InFrame++;
+        bool dumping = FrameDump.Begin(), bare = _fullPoll || dumping;
+        ulong[] falls = !_capturing && FluidWater.Active && FluidWater.HasCapturedWaterfalls ? FluidWater.State.CapturedWaterfallMask : [];
+        ulong[] fluid = FluidWater.FluidOwnedCount == 0 ? [] : FluidWater.State.FluidOwnedMask;
+        fixed (ulong* captured = falls, owned = fluid)
+        {
+            long tScan = FrameZones.Now;
+            RouteTable.Pass route = RoutePass();
+            route.Falls = captured; route.FallWords = falls.Length;
+            var pass = new BatchTable.Pass
+            {
+                Route = &route, Stage = StageTable.Place(_stageDispatch.Pass), Maps = StageTable.Place(_recTidS), Fluid = owned, FluidWords = fluid.Length,
+                Dissolved = DbKeyhole.DissolveRing, Area = AreaClock.Epoch, Kept = state.InFrame < BatchTable.Passes ? state.InFrame : -1,
+            };
+            Describe(ref pass, lightingOn, bare, TakeTexStale());
+            int routed = RouteBatches(&pass);
+            FrameZones.Add(FrameZones.Zone.Scan, tScan);
+
+            long tRestage = FrameZones.Now;
+            // #242: the persistent buffer grows in chunks to the high-water ownership count and never shrinks.
+            // Chunked growth avoids reallocating and re-uploading the whole SSBO on every single streaming arrival.
+            if (_ownCount > _recOwnCap) { _recOwnCap = NextRecordOwnCap(_ownCount, _recOwnCap); _recDirtyAll = true; RecordUploads.Claim(RecordWhole.Owners); }
+            BeginCasterTouched();
+            StageSelectedRange(routed, lightingOn);
+            Describe(ref pass, lightingOn, bare, _texStalePending);
+            pass.Keys.Textures = _stageTexSerial;
+            int offered = MeshChart.Offered;
+            BatchTable.Build(&pass, _stageDispatch.Woken, out BatchTable.Built did);
+            TakeBatches(in did);
+            if (pass.Kept >= 0 || state.AuditAll) BatchTable.Audit(&pass, state.AuditAll);
+            AfterBatches(in did, pass.Kept);
+            // charts that were asked for just now land without a word, and the pass would be drawn without them for as long as it stands
+            if (did.Taken && (MeshChart.Offered != offered || MeshChart.InFlight != 0)) BatchTable.LetGo();
+            if (dumping) DumpBatches(routed, did.Batches);
+            FrameZones.Add(FrameZones.Zone.Restage, tRestage);
+            return did.Batches;
+        }
+    }
+
+    /// <summary>Routes what is not kept of the pass, or all of it. How many parts there are to stage.</summary>
+    private static int RouteBatches(BatchTable.Pass* pass)
+    {
+        long t0 = FrameZones.Now;
+        BatchTable.Answer said = BatchTable.Again(AreaGrid.Grid, pass, out RouteTable.Routed did);
+        if (said == BatchTable.Answer.Kept)
+        {
+            if (did.Count >= MinStageParallel) WakePool();
+        }
+        else
+        {
+            if (_stageDispatch.LastRouted >= MinStageParallel) WakePool();
+            bool built = did.Built;
+            BatchTable.Whole(AreaGrid.Grid, said, pass, out did);
+            did.Built |= built;
+        }
+        FrameZones.Add(FrameZones.Zone.Route, t0);
+        Routed(in did);
+        return _stageDispatch.LastRouted = did.Count;
+
+        static void WakePool() { if (_stageThreads > 0) StagePool.Prewake(Math.Min(_stageThreads, StagePool.MaxChunks - 1) + 1); }
+    }
+
+    /// <summary>The batches as the passes that draw them read them, and what they count.</summary>
+    private static void TakeBatches(in BatchTable.Built did)
+    {
+        (_gCutoutStart, _gOpaqueEnd, _gBlendEnd, _gWaterEnd, _gA2cStart) = (did.Cutouts, did.Blended, did.Water, did.Glows, did.Coverage);
+        (_oitRange.From, _oitRange.To) = (did.FreeFrom, did.FreeTo);
+        _drawN = did.Draws;
+        (_mvN, _mvSkinned, _mvDangly) = (did.Movers, did.Posed, did.Dangly);   // #392: this pass's movers, whether or not a velocity pass consumes them
+        if (did.Spreads) CullPass.SetSpread(did.Spread[0], did.Spread[1], did.Spread[2], did.Spread[3]);
+        if (did.Moved >= 0) { _dSrcDirtyStart = did.Moved; _dSrcVersion++; }
+        Counters._twoSidedDraws += did.TwoSided; Counters._drawsGob += did.Gobs; Counters._cullCuts += did.CullCuts; Counters._ownFade += did.Fading;
+        for (int t = 0; t < Counters.CutTermCount; t++) { Counters._cutBy[t] += did.By[t]; Counters._cutByBlend[t] += did.ByBlended[t]; }
+        for (int k = 0; k < 3; k++) if (did.Triangles[k] > 0) MeshLod.Drew(k, (int)did.Triangles[k] * 3);
+        if (did.Charted > 0) MeshChart.Drew((int)did.Charted * 3);
+    }
+
+    /// <summary>What the batches of kept pass <paramref name="kept"/>, or of one that is not kept, leave to C#: the bake is told who drew a charted copy, the charter who could do with one, and
+    /// the content stages who asked for them.</summary>
+    private static void AfterBatches(in BatchTable.Built did, int kept)
+    {
+        for (int k = 0; k < did.TaskCount; k++)
+        {
+            BatchTable.Task t = did.Tasks[k];
+            switch (t.What)
+            {
+                case BatchTable.What.Drew: LightmapBake.Enrol(t.Slot, MeshChart.DbSlot, t.Range); break;
+                case BatchTable.What.Again: if (LightmapBake.Enabled) EnrolAgain(kept, t.Slot, did.Kept); break;
+                case BatchTable.What.Offer: if (_dbOfferBudget > 0 && MeshChart.HasRoom() && MeshChart.OfferDb(t.Range)) _dbOfferBudget--; break;
+                case BatchTable.What.Ask: ContentPrograms.AskReady(t.Range); break;
+            }
+        }
+    }
+
+    /// <summary>The charted draws of a bucket that is kept are enrolled again, unless the bake would say what it did the last time.</summary>
+    private static void EnrolAgain(int kept, int bucket, int build)
+    {
+        ref BakeCensus c = ref _passState.Bakes[kept * BatchTable.Buckets + bucket];
+        if (c.Build == build && LightmapBake.CanSkipEnrolBatch(c.Gen, c.WinGen, c.CanEnrol, c.AnyUnenrolled))
+        {
+            LightmapBake.AddCachedCensus(c.Baked, c.NoRect, c.Refused, c.Pending, c.LandedUnbaked);
+            return;
+        }
+        LightmapBake.CaptureEnrolEpoch(out int before, out _, out _);
+        LightmapBake.SnapshotCensus(out long b0, out long nr0, out long rf0, out long p0, out long lu0);
+        foreach (ref readonly BatchTable.Charted e in BatchTable.ChartedOf(kept, bucket)) LightmapBake.Enrol(e.Slot, MeshChart.DbSlot, e.Range);
+        LightmapBake.SnapshotCensus(out long b1, out long nr1, out long rf1, out long p1, out long lu1);
+        LightmapBake.CaptureEnrolEpoch(out int after, out int window, out bool can);
+        c = before != after ? default : new()
+        {
+            Build = build, Gen = after, WinGen = window, CanEnrol = can, AnyUnenrolled = nr1 > nr0,
+            Baked = (int)(b1 - b0), NoRect = (int)(nr1 - nr0), Refused = (int)(rf1 - rf0), Pending = (int)(p1 - p0), LandedUnbaked = (int)(lu1 - lu0),
+        };
+    }
+
+    /// <summary>The draws of the pass for <see cref="FrameDump"/>, which nothing is kept of: they are in the order they were routed in.</summary>
+    private static void DumpBatches(int routed, int groups)
+    {
+        for (int k = 0, n = 0; k < routed && n < _drawN; k++)
+        {
+            int i = _pass[k];
+            if (i != _dSlot[n]) continue;
+            ref readonly BatchRow row = ref _bRow[k];
+            ref readonly CullSrcRec d = ref _dSrc[n++];
+            FrameDump.Row_(row.Cls, row.Lit, row.Vao, _oDbRecipe[i], row.Mode, row.Feat, row.Dis, row.Blend, row.NoCull, row.Slots, MergesTextures(row.Lit, row.Cls, UnlitSamplesByHandle),
+                           (int)d.IndexCount, (nint)d.FirstIndex * sizeof(ushort), (int)d.BaseVertex, in _dData[i]);
+        }
+        FrameDump.Finish(groups, _log);
+    }
+
     /// <summary>A texture retired under a slot and no pass has looked since: said once, to the next set that is brought up to date.</summary>
     private static bool TakeTexStale()
     {
@@ -94,41 +259,9 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-
-    private const int StaticOcBuckets = 5;
-    private const int StaticBlendBucket = 5;
-    private const int StaticCacheBuckets = 6;
-    private const int MaxFastUncachedStatic = RouteTable.Waits;
-    private const int MaxKeyholePermanentDemotes = 1024;
-    private const int StaticDenyCooldown1 = 120;
-    private const int StaticDenyPermanent = int.MaxValue;
-
-    /// <summary>Escalate a volatile static slot's cache-exclusion backoff (<c>120 -> area-permanent</c>)
-    /// so chronically dirty static parts stay on the dynamic route instead of repeatedly nuking the static cache.</summary>
-    private static void DemoteStaticSlot(int slot)
-    {
-        RustDemoteOut d = RustHost.P19BatchesDemoteStaticStep(
-            _batchCache.SkipStaticEnroll[slot], _batchCache.SkipStaticStrikes[slot],
-            _gate[slot].EnrollGen, _frameSeq);
-        _batchCache.SkipStaticEnroll[slot] = d.Enroll;
-        _batchCache.SkipStaticStrikes[slot] = d.Strikes;
-        _batchCache.SkipStaticUntil[slot] = d.Until;
-    }
-
-    /// <summary>Stickily demote a keyhole-touched static slot for the rest of the area so walking under roofs
-    /// does not ping-pong the same tiles back into <see cref="BatchCacheSlot.StaticMask"/> after cooldown.</summary>
-    private static void DemoteStaticSlotPermanent(int slot)
-    {
-        _batchCache.SkipStaticEnroll[slot] = _gate[slot].EnrollGen;
-        _batchCache.SkipStaticStrikes[slot] = 2;
-        _batchCache.SkipStaticUntil[slot] = StaticDenyPermanent;
-    }
-
-    /// <summary>The cull's source list, one <see cref="CullPass.SrcUints"/>-uint record per DRAW of this pass,
-    /// staged beside <c>_dCount/_dOff/_dBase/_dSlot</c> by the walk that already writes them: the draw's batch
-    /// and that batch's output base are both known at this store, because the cut has just placed the draw.
-    /// The four draw-args columns stay on the CPU -- <c>/alloy cull 0</c> falls back to CPU pointers.</summary>
-    private static readonly CullSrcRec[] _dSrc = new CullSrcRec[MaxOwned];
+    /// <summary>The cull's source list, one record per DRAW of this pass: what it draws, whose record it reads, and its batch. A draw that the
+    /// CPU issues itself, <c>/alloy cull 0</c>'s, is read out of it too.</summary>
+    private static readonly Col<CullSrcRec> _dSrc = BatchTable.Sources;
 
     /// <summary>Monotonic revision incremented when <see cref="_dSrc"/> contents or draw count change;
     /// <see cref="_dSrcDirtyStart"/> gives the lowest index that may differ from the previous revision.</summary>
@@ -178,9 +311,6 @@ public sealed unsafe partial class AlloyRenderer
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static float GhostCurve(float a, float layers)
         => float.IsFinite(a) && float.IsFinite(layers) ? 1f - MathF.Pow(Math.Clamp(1f - a, 0f, 1f), MathF.Max(layers, 0f)) : a;
-
-    private static readonly ulong[] _sortComp = new ulong[MaxOwned];
-    private static readonly byte[] _gSitsOitScratch = new byte[MaxOwned];
 
     /// <summary>The scene this pass is drawing. Set by the world pass before the route walk; a slot of any
     /// other scene is skipped, which is what keeps one view from drawing another's objects.</summary>
@@ -276,526 +406,8 @@ public sealed unsafe partial class AlloyRenderer
     /// built and in a session Vulkan refused, where the bound unit is still what an unlit batch draws with.</summary>
     private static bool UnlitSamplesByHandle => _vkc.Progs[(int)ProgId.Fullbright] is { TexBound: false };
 
-    /// <summary>Off-device: which classes drop the diffuse tid from the batch key, and opening batch 0 on an
-    /// unmerged row (<c>cur.Groups == 0</c>). Oracle: the four merge answers written out by hand plus exact batch
-    /// counts and <see cref="_gTexN"/> slot tids across first-row, matching-row, differing-map-row and water-first
-    /// emissions (scratch slots 0..1, restored).</summary>
-    private static bool BatchMergeSelfCheck(ExtenderLog log)
-    {
-        var check = new Checker(log, "AlloyRenderer.BatchMergeSelfCheck");
-        check.Expect(MergesTextures(true, (int)AlloyClass.Opaque, false),
-                     "a lit batch merges across textures whatever the unlit program does");
-        check.Expect(!MergesTextures(true, (int)AlloyClass.Water, true),
-                     "water never does: its pass binds the diffuse");
-        check.Expect(!MergesTextures(false, (int)AlloyClass.Additive, false),
-                     "an unlit batch cuts on the tid while its program samples a bound unit");
-        check.Expect(MergesTextures(false, (int)AlloyClass.Additive, true),
-                     "...and merges once that program reads the handle row instead");
-
-        // the first batch may be of a draw with its own textures: a cold frame before Fullbright is built, or water first
-        int[] wasRecTid = new int[2 * MapSlots];
-        int[] wasGTexN = new int[2 * MapSlots];
-        Array.Copy(_recTidS, 0, wasRecTid, 0, wasRecTid.Length);
-        Array.Copy(_gTexN, 0, wasGTexN, 0, wasGTexN.Length);
-        int wasPart0 = _oDbPart[0], wasPart1 = _oDbPart[1];
-        int wasRec0 = _oDbRecipe[0], wasRec1 = _oDbRecipe[1];
-        int wasLod0 = _oLodBit[0], wasLod1 = _oLodBit[1];
-        long wasCutTex = Counters._cutBy[7];
-        try
-        {
-            SeatTable.NameForCheck(0, -1, -1); SeatTable.NameForCheck(1, -1, -1);
-            for (int s = 0; s < MapSlots; s++)
-            {
-                _recTidS[s] = 10 + s;
-                _recTidS[MapSlots + s] = 10 + s;
-            }
-            _recTidS[MapSlots + 1] = 99;
-
-            static CutCursor Drawn(bool unlitByHandle, params ReadOnlySpan<BatchRow> rows)
-            {
-                for (int k = 0; k < rows.Length; k++) (_bRow[k], _bWord[k], _pass[k], _pkVerdict[k]) = (rows[k], CutTable.WordOf(rows[k]), rows[k].Slot, Staged);
-                Span<CutTable.Stretch> all = [new() { To = rows.Length }];
-                Cut(all, 1, rows.Length, unlitByHandle);
-                var cur = CutCursor.Start();
-                for (int k = 0; k < rows.Length; k++) EmitBatchRow(_pass[k], ref _bRow[k], _bOpens[k], chartArmed: false, ref cur, out _, out _, out _, out _);
-                _pkVerdict.AsSpan(0, rows.Length).Clear();
-                return cur;
-            }
-            var row = new BatchRow { Slot = 0, Cls = (byte)AlloyClass.Opaque, Lit = false, Tid = 10, Vao = 1, Mode = 4, IdxCount = 3 };
-            BatchRow other = row with { Slot = 1 }, water = row with { Cls = (byte)AlloyClass.Water, Lit = true };
-            check.Expect(Drawn(false, row).Groups == 1 && _gLen[0] == 1 && _gTexN[0] == 10 && _gTexN[1] == 11,
-                         "first unlit draw with unlitByHandle=false opens batch 0 and records its slot tids");
-            check.Expect(Drawn(false, row, row).Groups == 1 && _gLen[0] == 2,
-                         "second unmerged draw with matching slot tids merges into batch 0");
-            check.Expect(Drawn(false, row, row, other).Groups == 2 && _gLen[1] == 1 && _gTexN[MapSlots + 1] == 99,
-                         "unmerged draw with differing map slot tid cuts batch 1 and records its slot tids");
-            check.Expect(Drawn(true, water).Groups == 1 && _gLen[0] == 1 && _gTexN[0] == 10 && _gTexN[1] == 11,
-                         "first draw being water opens batch 0 and records its slot tids");
-        }
-        finally
-        {
-            _stageDispatch.LastSrcSlot = null;
-            Array.Copy(wasRecTid, 0, _recTidS, 0, wasRecTid.Length);
-            Array.Copy(wasGTexN, 0, _gTexN, 0, wasGTexN.Length);
-            SeatTable.NameForCheck(0, wasPart0, wasRec0); SeatTable.NameForCheck(1, wasPart1, wasRec1);
-            _oLodBit[0] = wasLod0; _oLodBit[1] = wasLod1;
-            Counters._cutBy[7] = wasCutTex;
-        }
-        return check.Ok;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct StaticWatch
-    {
-        public int Slot, Part;
-        public byte DissolveLt1;
-        private byte _canCut, _p0, _p1;
-        public bool CanCut
-        {
-            readonly get => _canCut != 0;
-            set => _canCut = value ? (byte)1 : (byte)0;
-        }
-    }
-
-    // The part id occupies 19 bits. Two stable counting passes in Rust preserve the original
-    // slot order on ties and clamp out-of-range part ids safely.
-    private static void OrderWatch(StaticWatch[] src, StaticWatch[] dst, int n, ulong[] work)
-    {
-        if (n <= 0) return;
-        fixed (StaticWatch* pSrc = src, pDst = dst)
-            RustHost.P19BatchesOrderWatchRadix(pSrc, pDst, work.AsSpan(0, n), n);
-    }
-
-    private struct ObjWatch
-    {
-        public int Obj, WetRoot;
-        public DbId ObjId;
-        public byte LodShown;
-    }
-
-    private struct CachedEnrol
-    {
-        public int Slot, Range, IdxCount;
-    }
-
-    private sealed class StaticBucketCache
-    {
-        public int BatchCount, DrawCount, EnrolCount;
-        public int EnrolGen, EnrolWinGen;
-        public bool EnrolCanEnrol, EnrolAnyUnenrolled;
-        public int CensusBaked, CensusNoRect, CensusRefused, CensusPending, CensusLandedUnbaked;
-        public int ChartTris, LodTris0, LodTris1, LodTris2;
-        public bool HasBounds;
-        public float Lox, Hix, Loy, Hiy, Loz, Hiz, MaxR;
-        public long CullCuts, TwoSidedDraws, DrawsGob, OwnFade;
-        public readonly long[] CutBy = new long[Counters.CutTermCount];
-        public int[] GStart = Array.Empty<int>(), GLen = Array.Empty<int>(),
-                     GVao = Array.Empty<int>(), GTex = Array.Empty<int>(), GFeat = Array.Empty<int>(),
-                     GTexN = Array.Empty<int>();
-        public bool[] GLit = Array.Empty<bool>(), GDis = Array.Empty<bool>(),
-                      GNoCull = Array.Empty<bool>(), GA2c = Array.Empty<bool>(), GDecal = Array.Empty<bool>();
-        public uint[] GMode = Array.Empty<uint>();
-        public byte[] GCls = Array.Empty<byte>(), GSrc = Array.Empty<byte>(),
-                      GDst = Array.Empty<byte>(), GWash = Array.Empty<byte>();
-        public IntPtr[] GGob = Array.Empty<IntPtr>();
-        public int[] DCount = Array.Empty<int>(), DBase = Array.Empty<int>(), DSlot = Array.Empty<int>();
-        public nint[] DOff = Array.Empty<nint>();
-        public CullSrcRec[] DSrc = Array.Empty<CullSrcRec>();
-        public byte[] DLvl = Array.Empty<byte>();
-        public CachedEnrol[] Enrols = Array.Empty<CachedEnrol>();
-
-        public void EnsureBatchCap(int bc)
-        {
-            if (bc <= GStart.Length) return;
-            int cap = Math.Max(64, Math.Max(bc, GStart.Length * 2));
-            GStart = new int[cap]; GLen = new int[cap]; GVao = new int[cap];
-            GTex = new int[cap]; GFeat = new int[cap]; GTexN = new int[cap * MapSlots];
-            GLit = new bool[cap]; GDis = new bool[cap]; GNoCull = new bool[cap];
-            GA2c = new bool[cap]; GDecal = new bool[cap];
-            GMode = new uint[cap];
-            GCls = new byte[cap]; GSrc = new byte[cap]; GDst = new byte[cap]; GWash = new byte[cap];
-            GGob = new IntPtr[cap];
-        }
-
-        public void EnsureDrawCap(int sd)
-        {
-            if (sd <= DCount.Length) return;
-            int cap = Math.Max(256, Math.Max(sd, DCount.Length * 2));
-            DCount = new int[cap]; DOff = new nint[cap]; DBase = new int[cap];
-            DSlot = new int[cap]; DSrc = new CullSrcRec[cap]; DLvl = new byte[cap];
-        }
-
-        public void EnsureEnrolCap(int ec)
-        {
-            if (ec <= Enrols.Length) return;
-            Enrols = new CachedEnrol[Math.Max(128, Math.Max(ec, Enrols.Length * 2))];
-        }
-    }
-
-    private sealed class BatchCacheSlot
-    {
-        public bool Valid, FullAreaStatic, UseDynFastRoute, HasStaticBlend, UseBlendFastRoute;
-        public bool NoStaticLights;
-        public uint SceneVal;
-        public bool Lighting, UnlitByHandle, Capturing, Planar, SceneEnv;
-        public bool OitOrderFree, OitDedupes, PrepassFeat, BlendDepth, BakeEnabled, ChartArmed, LodOn;
-        public bool Prepass, DepthEqual;
-        public int RecEpoch, DbSetGen, StaticDbSetGen, StaticKeyGen, StaticBatchGen, VisBuiltAt, VisIndexGen, EnrollGen, TexSerial, ChartDone, LodEpoch;
-        public int DissolveClock, WetClock, BuoyancyClock, WaterfallClock, WaterOwnClock, AnimLodGen;
-        public long HandlesZeroed, VkTexGen;
-        public float Ghost, MirrorZ, LodScale, LodPx1, LodPx2, LodBias, CharLodPx1, CharLodPx2;
-        public bool LeafOn, CharLodOn, PlayerFull;
-        public int PlayerRoot;
-        public long BuildPartClock, BuildObjClock, BuildPartRawClock, BuildObjRawClock;
-        public Vector3 EyePos, FocusPos, LastEye;
-        public readonly CullPlane[] Planes = new CullPlane[6];
-        public readonly CullPlane[] LastPlanes = new CullPlane[6];
-        public bool HasLastCamera;
-        public int LastDynRouted;
-        public int SrcBuildId;
-        public readonly int[] BucketD0 = new int[StaticCacheBuckets];
-        public readonly int[] BucketG0 = new int[StaticCacheBuckets];
-        public int WatchCount, ObjWatchCount, StaticOcCount, UncachedStaticOcCount, UncachedStaticBlendCount;
-        public StaticWatch[] Watch = Array.Empty<StaticWatch>();
-        public ObjWatch[] ObjWatch = Array.Empty<ObjWatch>();
-        public int[] StaticOcSlots = Array.Empty<int>();
-        public readonly int[] UncachedStaticOc = StageTable.Pinned<int>(MaxFastUncachedStatic);
-        public readonly int[] UncachedStaticBlend = StageTable.Pinned<int>(MaxFastUncachedStatic);
-        public readonly ulong[] StaticMask = StageTable.Pinned<ulong>((MaxOwned + 63) >> 6);
-        public readonly ulong[] StaticDisMask = new ulong[(MaxOwned + 63) >> 6];
-        public readonly ulong[] StaticObjMask = new ulong[(SceneDb.MaxObjects + 63) >> 6];
-        public readonly StaticBucketCache[] Buckets =
-        {
-            new(), new(), new(), new(), new(), new()
-        };
-    }
-
-    private sealed class BatchCacheState
-    {
-        public int PassFrameSeq = -1, PassInFrame, CacheTick, ObjBuildTick;
-        public uint MainScene;
-        public ulong MainAreaEpoch;
-        public long LastPart, LastOwner;
-        public bool TrackMain;
-        public int[] Retrying = new int[256];
-        public readonly BatchCacheSlot[] Slots = { new(), new() };
-        public readonly int[] SkipStaticUntil = StageTable.Pinned<int>(MaxOwned);
-        public readonly byte[] SkipStaticStrikes = StageTable.Pinned<byte>(MaxOwned);
-        public readonly int[] SkipStaticEnroll = StageTable.Pinned<int>(MaxOwned);
-        public readonly StaticWatch[] WatchScratch = new StaticWatch[MaxOwned];
-        public ObjWatch[] ObjWatchScratch = new ObjWatch[512];
-        public readonly int[] ObjSeenTick = new int[SceneDb.MaxObjects];
-
-        // Validation and capture run serially on the draw thread. Each scan owns a distinct stamp.
-        public int NextObjectTick()
-        {
-            if (unchecked(++ObjBuildTick) == 0)
-            {
-                Array.Clear(ObjSeenTick);
-                ObjBuildTick = 1;
-            }
-            return ObjBuildTick;
-        }
-        public readonly int[] OcSlotScratch = new int[MaxOwned];
-        public readonly byte[] DLvlScratch = new byte[MaxOwned];
-        public readonly CachedEnrol[] EnrolScratch = new CachedEnrol[MaxOwned];
-    }
-
-    private static readonly BatchCacheState _batchCache = new();
-
-    /// <summary>Whether a pass's cached static buckets draw slot <paramref name="i"/>.</summary>
-    private static bool InStaticBatch(int i)
-    {
-        foreach (BatchCacheSlot c in _batchCache.Slots)
-            if ((c.StaticMask[i >> 6] & (1UL << (i & 63))) != 0) return true;
-        return false;
-    }
-
     private sealed class OitRangeState { public int From, To; }
     private static readonly OitRangeState _oitRange = new();
-
-    private struct CutCursor
-    {
-        public int Groups, N;
-        public float Lox, Loy, Loz, Hix, Hiy, Hiz, MaxR;
-
-        public static CutCursor Start() => new()
-        {
-            Lox = float.MaxValue, Loy = float.MaxValue, Loz = float.MaxValue,
-            Hix = float.MinValue, Hiy = float.MinValue, Hiz = float.MinValue,
-        };
-    }
-
-    private static bool SamePassPlanes(CullPlane[] cached, Vector3 eye)
-    {
-        Vector3 ex = eye + Vector3.UnitX, ey = eye + Vector3.UnitY, ez = eye + Vector3.UnitZ;
-        for (int p = 0; p < 6; p++)
-        {
-            float sdNew = _passPlanes[p].SignedDistance(eye), sdOld = cached[p].SignedDistance(eye);
-            if (MathF.Abs(sdNew - sdOld) > 0.05f) return false;
-            float nx = (_passPlanes[p].SignedDistance(ex) - sdNew) - (cached[p].SignedDistance(ex) - sdOld);
-            float ny = (_passPlanes[p].SignedDistance(ey) - sdNew) - (cached[p].SignedDistance(ey) - sdOld);
-            float nz = (_passPlanes[p].SignedDistance(ez) - sdNew) - (cached[p].SignedDistance(ez) - sdOld);
-            if (nx * nx + ny * ny + nz * nz > 1e-5f) return false;
-        }
-        return true;
-    }
-
-    // Match DissolvesPart. A corridor crossing cannot change the render
-    // bucket when both the captured and current material ignore the cut.
-    private static bool CanCutSlot(int slot)
-        => _oLit[slot] && !ShaderFeatures.NoKeyholing((int)MemoryMarshal.Cast<float, Vector4>(_oFeat.AsSpan())[slot].X);
-
-    private static bool ChangedCut(in StaticWatch watch)
-        => (SceneDb.PartDissolve[watch.Part] < 1f) != (watch.DissolveLt1 != 0)
-        && (watch.CanCut || CanCutSlot(watch.Slot));
-
-    private static bool ValidateBatchCache(BatchCacheSlot c, bool lightingOn, bool unlitByHandle, bool wantFullArea)
-    {
-        if (!c.Valid || c.FullAreaStatic != wantFullArea
-            || c.Lighting != lightingOn || c.UnlitByHandle != unlitByHandle
-            || c.SceneVal != _dbPassScene.Value
-            || c.Capturing != _capturing || c.Planar != _planar
-            || (_planar && c.MirrorZ != _mirrorZ)
-            || c.SceneEnv != _sceneEnv
-            || _recDirtyAll || _ownCount > _recOwnCap
-            || c.RecEpoch != _recEpoch || c.StaticBatchGen != StaticBatchGen
-            || c.WaterfallClock != FluidWater.WaterfallClock || c.WaterOwnClock != FluidWater.WaterOwnClock
-            || c.VisIndexGen != OrderTable.Now.Whole
-            || (c.FullAreaStatic
-                ? (c.StaticDbSetGen != StaticDbSetGen || c.StaticKeyGen != OrderTable.StillKeys)
-                : (c.DbSetGen != DbSetGen || c.EnrollGen != _enrollGen || c.VisBuiltAt != RouteTable.Now.Built))
-            || c.TexSerial != TexRegistry.InvalidateSerial
-            || _texStalePending
-            || c.HandlesZeroed != HandlesZeroed || c.VkTexGen != VkTextures.WorldMutateGen
-            || c.OitOrderFree != OitPass.OrderFree || c.OitDedupes != OitPass.Dedupes
-            || c.PrepassFeat != _prepassFeat || c.BlendDepth != _blendDepth || c.Ghost != Renderer.Ghost.V
-            || c.Prepass != _depthPrepass || c.DepthEqual != _depthEqual
-            || c.BakeEnabled != LightmapBake.Enabled
-            || c.NoStaticLights != LightmapBake.NoStaticLights
-            || c.ChartArmed != MeshChart.Armed || c.ChartDone != MeshChart.Done || MeshChart.InFlight != 0
-            || c.LodOn != MeshLod.On || c.LodEpoch != MeshArena.StaticLodEpoch || c.LeafOn != Lod.Leaves.V
-            || (!c.FullAreaStatic && (c.LodScale != _lodScale
-                                      || c.LodPx1 != Lod.Px1.V || c.LodPx2 != Lod.Px2.V || c.LodBias != Lod.Bias.V
-                                      || c.CharLodOn != Lod.Chars.V || c.PlayerFull != Lod.PlayerFull.V
-                                      || c.CharLodPx1 != Lod.CharPx1.V || c.CharLodPx2 != Lod.CharPx2.V
-                                      || c.PlayerRoot != _playerLod.PlayerRoot
-                                      || Vector3.DistanceSquared(_eyePos, c.EyePos) > 1e-8f
-                                      || !SamePassPlanes(c.Planes, _eyePos))))
-            return false;
-
-        long curStaticPart = SceneDb.Parts.StaticMarkClock;
-        long curStaticObj = SceneDb.Objects.StaticMarkClock;
-        long curRawPart = SceneDb.Parts.MarkClock;
-        long curRawObj = SceneDb.Objects.MarkClock;
-        int curDissolve = DbKeyhole.DissolveClock;
-
-        long partDelta = unchecked(curStaticPart - c.BuildPartClock);
-        long objDelta = unchecked(curStaticObj - c.BuildObjClock);
-        uint disDelta = unchecked((uint)(curDissolve - c.DissolveClock));
-
-        bool partMoved = partDelta != 0;
-        bool partOverflow = (ulong)partDelta > (ulong)DbTable.StaticDirtyRingCap;
-        bool objMoved = objDelta != 0;
-        bool objOverflow = (ulong)objDelta > (ulong)DbTable.StaticDirtyRingCap;
-        bool dissolveChanged = disDelta != 0;
-        bool dissolveOverflow = disDelta > (uint)DbKeyhole.DissolveRingCap;
-        bool lodChanged = DbAnim.LodGen != c.AnimLodGen;
-        bool wetChanged = FluidWater.HasAnyWet && FluidWater.WetClock != c.WetClock;
-        bool bobChanged = FluidWater.HasAnyBob && FluidWater.BuoyancyClock != c.BuoyancyClock;
-        bool unseenAny = Unseen.HasAny;
-        long bPartRaw = c.BuildPartRawClock, bObjRaw = c.BuildObjRawClock;
-        StaticWatch[] ws = c.Watch;
-        int wc = c.WatchCount;
-        bool ok = true;
-
-        int firstDirty = -1, dirtyTick = 0;
-        if (lodChanged || wetChanged || bobChanged || unseenAny || objOverflow)
-        {
-            ObjWatch[] ows = c.ObjWatch;
-            int oc = c.ObjWatchCount;
-            for (int j = 0; j < oc; j++)
-            {
-                ref ObjWatch ow = ref ows[j];
-                int o = ow.Obj;
-                bool dirtyObj = !SceneDb.Objects.Valid(ow.ObjId)
-                             || (lodChanged && SceneDb.ObjLodShown[o] != ow.LodShown)
-                             || (objMoved && SceneDb.Objects.MarkAt(o) > bObjRaw)
-                             || (wetChanged && FluidWater.IsObjectWet(ow.WetRoot))
-                             || (bobChanged && FluidWater.IsObjectBobbing(ow.WetRoot))
-                             || (unseenAny && (SceneDb.ObjUnseen[ow.WetRoot].Amount != 0f || SceneDb.ObjUnseen[ow.WetRoot].In));
-                if (!dirtyObj) continue;
-                if (firstDirty < 0) { firstDirty = o; continue; }
-                if (dirtyTick == 0)
-                {
-                    dirtyTick = _batchCache.NextObjectTick();
-                    _batchCache.ObjSeenTick[firstDirty] = dirtyTick;
-                }
-                _batchCache.ObjSeenTick[o] = dirtyTick;
-            }
-        }
-        else if (objMoved)
-        {
-            ulong[] objMask = c.StaticObjMask;
-            for (long seq = unchecked(c.BuildObjClock + 1); seq != unchecked(curStaticObj + 1); seq = unchecked(seq + 1))
-            {
-                int o = SceneDb.Objects.StaticDirtyAt(seq);
-                if ((uint)o >= (uint)SceneDb.MaxObjects || (objMask[o >> 6] & (1UL << (o & 63))) == 0)
-                    continue;
-                if (firstDirty < 0) { firstDirty = o; continue; }
-                if (firstDirty == o && dirtyTick == 0) continue;
-                if (dirtyTick == 0)
-                {
-                    dirtyTick = _batchCache.NextObjectTick();
-                    _batchCache.ObjSeenTick[firstDirty] = dirtyTick;
-                }
-                _batchCache.ObjSeenTick[o] = dirtyTick;
-            }
-        }
-
-        // A change to many owners (e.g. wetness or LOD) must not rescan all parts per owner.
-        // A single changed owner still takes the direct comparison loop.
-        if (firstDirty >= 0 && dirtyTick == 0)
-        {
-            ok = false;
-            for (int w = 0; w < wc; w++)
-                if (SceneDb.PartObj[ws[w].Part].Index == firstDirty)
-                    DemoteStaticSlot(ws[w].Slot);
-        }
-        else if (dirtyTick != 0)
-        {
-            ok = false;
-            for (int w = 0; w < wc; w++)
-            {
-                int owner = SceneDb.PartObj[ws[w].Part].Index;
-                if ((uint)owner < (uint)_batchCache.ObjSeenTick.Length && _batchCache.ObjSeenTick[owner] == dirtyTick)
-                    DemoteStaticSlot(ws[w].Slot);
-            }
-        }
-
-        // Fast ring-driven part & dissolve checks avoid scanning 13k+ static parts when only volatile uncached
-        // parts ticked or a handful of roofs toggled; overflow falls back to the sequential StaticWatch scan.
-        int disDemoted = 0;
-        if (!partOverflow && !dissolveOverflow)
-        {
-            ulong[] staticMask = c.StaticMask;
-            if (partMoved)
-            {
-                for (long seq = unchecked(c.BuildPartClock + 1); seq != unchecked(curStaticPart + 1); seq = unchecked(seq + 1))
-                {
-                    int p = SceneDb.Parts.StaticDirtyAt(seq);
-                    if ((uint)p >= (uint)SceneDb.MaxParts) continue;
-                    int slot = SceneDb.PartSlot[p];
-                    if ((uint)slot < (uint)MaxOwned && (staticMask[slot >> 6] & (1UL << (slot & 63))) != 0)
-                    {
-                        DemoteStaticSlot(slot);
-                        ok = false;
-                    }
-                }
-            }
-            if (dissolveChanged)
-            {
-                ulong[] disMask = c.StaticDisMask;
-                int baseSeq = c.DissolveClock;
-                for (uint j = 0; j < disDelta; j++)
-                {
-                    int p = DbKeyhole.DissolveRingAt(unchecked(baseSeq + 1 + (int)j));
-                    if ((uint)p >= (uint)SceneDb.MaxParts) continue;
-                    int slot = SceneDb.PartSlot[p];
-                    if ((uint)slot >= (uint)MaxOwned || (staticMask[slot >> 6] & (1UL << (slot & 63))) == 0)
-                        continue;
-                    bool nowLt1 = SceneDb.PartDissolve[p] < 1f;
-                    bool wasLt1 = (disMask[slot >> 6] & (1UL << (slot & 63))) != 0;
-                    if (nowLt1 != wasLt1 && CanCutSlot(slot))
-                    {
-                        if (c.UncachedStaticOcCount + disDemoted < MaxKeyholePermanentDemotes)
-                        {
-                            DemoteStaticSlotPermanent(slot);
-                            disDemoted++;
-                        }
-                        else
-                        {
-                            DemoteStaticSlot(slot);
-                        }
-                        ok = false;
-                    }
-                }
-            }
-        }
-        else if (partMoved && dissolveChanged)
-        {
-            for (int w = 0; w < wc; w++)
-            {
-                ref StaticWatch s = ref ws[w];
-                int p = s.Part;
-                bool dDirty = ChangedCut(in s);
-                bool pDirty = SceneDb.Parts.MarkAt(p) > bPartRaw;
-                if (dDirty)
-                {
-                    if (c.UncachedStaticOcCount + disDemoted < MaxKeyholePermanentDemotes)
-                    {
-                        DemoteStaticSlotPermanent(s.Slot);
-                        disDemoted++;
-                    }
-                    else
-                    {
-                        DemoteStaticSlot(s.Slot);
-                    }
-                    ok = false;
-                }
-                else if (pDirty)
-                {
-                    DemoteStaticSlot(s.Slot);
-                    ok = false;
-                }
-            }
-        }
-        else if (partMoved)
-        {
-            for (int w = 0; w < wc; w++)
-            {
-                ref StaticWatch s = ref ws[w];
-                if (SceneDb.Parts.MarkAt(s.Part) > bPartRaw)
-                {
-                    DemoteStaticSlot(s.Slot);
-                    ok = false;
-                }
-            }
-        }
-        else if (dissolveChanged)
-        {
-            for (int w = 0; w < wc; w++)
-            {
-                ref StaticWatch s = ref ws[w];
-                if (ChangedCut(in s))
-                {
-                    if (c.UncachedStaticOcCount + disDemoted < MaxKeyholePermanentDemotes)
-                    {
-                        DemoteStaticSlotPermanent(s.Slot);
-                        disDemoted++;
-                    }
-                    else
-                    {
-                        DemoteStaticSlot(s.Slot);
-                    }
-                    ok = false;
-                }
-            }
-        }
-
-        if (ok)
-        {
-            c.BuildPartClock = curStaticPart;
-            c.BuildObjClock = curStaticObj;
-            c.BuildPartRawClock = curRawPart;
-            c.BuildObjRawClock = curRawObj;
-            c.DissolveClock = curDissolve;
-            if (wetChanged) c.WetClock = FluidWater.WetClock;
-            if (bobChanged) c.BuoyancyClock = FluidWater.BuoyancyClock;
-            if (lodChanged) c.AnimLodGen = DbAnim.LodGen;
-        }
-        return ok;
-    }
 
     private static int _stageRouted => _stageDispatch.Routed;
 
@@ -856,1054 +468,6 @@ public sealed unsafe partial class AlloyRenderer
         for (int w = 0; w < shares; w++) TakeWritten(w, ref _stageCounters[0]);
     }
 
-    /// <summary>Draws the part at seat <paramref name="i"/>. The seat is the route's and <paramref name="opens"/> the cut's, for a worker that
-    /// hung may go on and write <paramref name="row"/> at any time: then the part is drawn as another for a frame, and all is staged anew
-    /// when that worker is out (<see cref="StagePool.LateOut"/>).</summary>
-    private static void EmitBatchRow(int i, ref BatchRow row, CutTable.Opens opens, bool chartArmed,
-                                     ref CutCursor cur, out int idxCountOut, out int rangeOut,
-                                     out int drawnOut, out bool chartedOut,
-                                     bool gpuCull = false, bool lodOn = false, bool hoistedFlags = false)
-    {
-        int cls = row.Cls;
-        bool lit = row.Lit;
-        int idxCount = row.IdxCount;
-        int v = row.Vao;
-        nint idxOff = row.IdxOff;
-        int baseVertex = row.BaseVertex;
-        int lvl = row.Lvl;
-        int drawn = _oDbLevel[i];
-        bool pre = row.Precomputed;
-        int range = pre ? row.Range : (_oDbRecipe[i] >= 0 ? Db.DrawRecipe.Range(_oDbRecipe[i]) : -1);
-        if (!hoistedFlags)
-        {
-            gpuCull = CullPass.Mode != CullPass.ModeOff && !_capturing;
-            lodOn = MeshLod.On;
-        }
-        bool gpuLod = gpuCull && !(pre ? row.BaseRunOnly : DbBaseRunOnly(i));
-        int idxCount1 = 0, idxCount2 = 0;
-        nint idxOff1 = 0, idxOff2 = 0;
-        byte gain1 = 0, gain2 = 0;
-        if (gpuLod)
-        {
-            bool leafOk = LeafOk(cls, lit, row.Feat);
-            if (chartArmed && (pre ? row.Bakeable : DbBakeable(i))
-                && DbChart(i, range, 0, ref idxOff, ref baseVertex, ref idxCount, ref drawn))
-            {
-                chartedOut = true;
-                int lodRange = MeshChart.RangeOf(MeshChart.DbSlot, range);
-                if (lodRange >= 0)
-                    LodRuns(lodRange, leafOk, out idxOff1, out idxCount1, out gain1, out idxOff2, out idxCount2, out gain2);
-            }
-            else
-            {
-                chartedOut = false;
-                if (pre)
-                {
-                    idxOff1 = row.IdxOff1; idxCount1 = row.IdxCount1; idxOff2 = row.IdxOff2; idxCount2 = row.IdxCount2;
-                    gain1 = row.Gain1; gain2 = row.Gain2;
-                }
-                else if (range >= 0)
-                    LodRuns(range, leafOk, out idxOff1, out idxCount1, out gain1, out idxOff2, out idxCount2, out gain2);
-            }
-            if (lodOn)
-            {
-                // a leaf-card level is picked by distance alone (MeshLod.LeafRadius), as the cull's own pick does
-                if ((gain1 | gain2) != 0) lvl = LeafRowLevel(i);
-                int estLvl = lvl == 2 && idxCount2 > 0 ? 2 : lvl >= 1 && idxCount1 > 0 ? 1 : 0;
-                int estCnt = estLvl == 2 ? idxCount2 : estLvl == 1 ? idxCount1 : idxCount;
-                MeshLod.Drew(estLvl, estCnt);
-                drawn = estLvl;
-            }
-        }
-        else
-        {
-            DbRunsTracked(i, range, lvl, chartArmed, ref idxOff, ref baseVertex, ref idxCount, ref drawn, out chartedOut);
-            // Ground a decal sheet lies on keeps its base run because a simplified one lifts it over the sheet
-            // (DbDecalGround), and that rule takes every small part of such a tile with it. A leaf-card level moves
-            // no vertex, so a crown standing in the tile still thins; a model with levels of its own does not.
-            if (gpuCull && lodOn && range >= 0 && LeafOk(cls, lit, row.Feat) && !DbAuthoredLod(i))
-            {
-                int lodRange = chartedOut ? MeshChart.RangeOf(MeshChart.DbSlot, range) : range;
-                if (lodRange >= 0)
-                    LodRuns(lodRange, true, out idxOff1, out idxCount1, out gain1, out idxOff2, out idxCount2, out gain2);
-                if (gain1 == 0) { idxOff1 = 0; idxCount1 = 0; }
-                if (gain2 == 0) { idxOff2 = 0; idxCount2 = 0; }
-                if ((gain1 | gain2) != 0)
-                {
-                    int leafLvl = LeafRowLevel(i);
-                    if (leafLvl == 2 && idxCount2 > 0) { drawn = 2; MeshLod.Drew(2, idxCount2); }
-                    else if (leafLvl >= 1 && idxCount1 > 0) { drawn = 1; MeshLod.Drew(1, idxCount1); }
-                    else MeshLod.Drew(drawn, idxCount);
-                }
-                else MeshLod.Drew(drawn, idxCount);
-            }
-            else if (lodOn) MeshLod.Drew(drawn, idxCount);
-        }
-        _oLodBit[i] = DbArenaVaoBit;
-        int feat = row.Feat;
-        bool noCull = row.NoCull;
-        if (opens != CutTable.Opens.None)
-        {
-            int g = cur.Groups;
-            _gStart[g] = cur.N; _gLen[g] = 0;
-            _gLit[g] = lit; _gVao[g] = v | DbArenaVaoBit; _gTex[g] = row.Tid; _gMode[g] = row.Mode;
-            _gFeat[g] = feat; _gDis[g] = row.Dis;
-            _gCls[g] = (byte)cls; _gSrc[g] = row.Src; _gDst[g] = row.Dst; _gWash[g] = row.Wash;
-            _gNoCull[g] = noCull; _gGob[g] = row.GobKey; _gA2c[g] = cls == (int)AlloyClass.Cutout && _oA2c[i];
-            _gDecal[g] = row.Decal;
-            if (opens == CutTable.Opens.Bound) Array.Copy(_recTidS, i * MapSlots, _gTexN, g * MapSlots, MapSlots);
-            cur.Groups = g + 1;
-        }
-        int n = cur.N;
-        _dCount[n] = idxCount;
-        _dOff[n] = idxOff;
-        _dBase[n] = baseVertex;
-        // #242: the record this draw reads lives at the OWNERSHIP slot and outlives the frame; the draw
-        // order does not, so the draw carries the slot rather than the record.
-        _dSlot[n] = i;
-        if (row.Moved)
-        {
-            if (pre)
-            {
-                if (row.MoverJoin)
-                    NoteMoverDraw(n, row.Posed, row.Dangly, MoverDepthOf(cls, row.MoverCuts));
-            }
-            else
-            {
-                bool forwardHost = Issue.ForwardOnlyHost(lit, feat);
-                bool blendedHost = Issue.BlendedAlphaHost(lit, feat);
-                if (MoverJoins(cls, ShaderFeatures.OutOfPrepass(feat) || (blendedHost && ContentPrograms.OwnDepth(feat)),
-                               ContentPrograms.MayMove(feat),
-                               Issue.HostedBody(lit, feat) || forwardHost || blendedHost,
-                               _blendDepth && _prepassFeat && !ContentPrograms.OwnDepth(feat)))
-                    NoteMoverDraw(n, row.Posed, row.Dangly, MoverDepthOf(cls, ContentPrograms.Cuts(feat)));
-            }
-        }
-        CullPass.Pack(ref _dSrc[n], idxCount, _dOff[n], _dBase[n], i, cur.Groups - 1, _gStart[cur.Groups - 1],
-                      idxCount1, idxOff1, idxCount2, idxOff2, gain1, gain2);
-        if (cls <= (int)AlloyClass.Cutout)
-        {
-            ref Sphere sp = ref _dSph[i];
-            if (sp.Radius < NeverCull)
-            {
-                cur.Lox = MathF.Min(cur.Lox, sp.Center.X); cur.Hix = MathF.Max(cur.Hix, sp.Center.X);
-                cur.Loy = MathF.Min(cur.Loy, sp.Center.Y); cur.Hiy = MathF.Max(cur.Hiy, sp.Center.Y);
-                cur.Loz = MathF.Min(cur.Loz, sp.Center.Z); cur.Hiz = MathF.Max(cur.Hiz, sp.Center.Z);
-                cur.MaxR = MathF.Max(cur.MaxR, sp.Radius);
-            }
-        }
-        if (FrameDump.Capturing)
-            FrameDump.Row_(cls, lit, v, _oDbRecipe[i], row.Mode, feat, row.Dis, row.Blend, noCull, row.Slots, MergesTextures(lit, cls, UnlitSamplesByHandle),
-                           idxCount, _dOff[n], _dBase[n], in _dData[i]);
-        _gLen[cur.Groups - 1]++;
-        cur.N = n + 1;
-        if (noCull) Counters._twoSidedDraws++;
-        if (row.HasGob) Counters._drawsGob++;
-        idxCountOut = idxCount;
-        rangeOut = range;
-        drawnOut = drawn;
-    }
-
-    private static void SnapshotStaticBucket(StaticBucketCache sb, int g0, int bc, int d0, int sd,
-                                             in CutTable.Stretch cut, long two0, long gob0,
-                                             float bLox, float bHix, float bLoy, float bHiy, float bLoz, float bHiz, float bMaxR,
-                                             bool hasBounds, int enrolCount, long ownFade = 0)
-    {
-        sb.BatchCount = bc;
-        sb.DrawCount = sd;
-        sb.EnrolCount = enrolCount;
-        sb.EnrolGen = 0;
-        sb.ChartTris = 0; sb.LodTris0 = 0; sb.LodTris1 = 0; sb.LodTris2 = 0;
-        sb.HasBounds = hasBounds;
-        sb.Lox = bLox; sb.Hix = bHix; sb.Loy = bLoy; sb.Hiy = bHiy; sb.Loz = bLoz; sb.Hiz = bHiz; sb.MaxR = bMaxR;
-        sb.CullCuts = cut.CullCuts;
-        sb.TwoSidedDraws = Counters._twoSidedDraws - two0;
-        sb.DrawsGob = Counters._drawsGob - gob0;
-        sb.OwnFade = ownFade;
-        ((ReadOnlySpan<long>)cut.By).CopyTo(sb.CutBy);
-        if (bc == 0 || sd == 0) return;
-
-        sb.EnsureBatchCap(bc);
-        sb.EnsureDrawCap(sd);
-        sb.EnsureEnrolCap(enrolCount);
-
-        if (d0 != 0)
-            RustHost.P19BatchesOffsetI32Slice(_gStart.AsSpan(g0, bc), sb.GStart.AsSpan(0, bc), -d0);
-        else
-            Array.Copy(_gStart, g0, sb.GStart, 0, bc);
-        Array.Copy(_gLen, g0, sb.GLen, 0, bc);
-        Array.Copy(_gLit, g0, sb.GLit, 0, bc);
-        Array.Copy(_gVao, g0, sb.GVao, 0, bc);
-        Array.Copy(_gTex, g0, sb.GTex, 0, bc);
-        Array.Copy(_gMode, g0, sb.GMode, 0, bc);
-        Array.Copy(_gFeat, g0, sb.GFeat, 0, bc);
-        Array.Copy(_gDis, g0, sb.GDis, 0, bc);
-        Array.Copy(_gCls, g0, sb.GCls, 0, bc);
-        Array.Copy(_gSrc, g0, sb.GSrc, 0, bc);
-        Array.Copy(_gDst, g0, sb.GDst, 0, bc);
-        Array.Copy(_gWash, g0, sb.GWash, 0, bc);
-        Array.Copy(_gNoCull, g0, sb.GNoCull, 0, bc);
-        Array.Copy(_gGob, g0, sb.GGob, 0, bc);
-        Array.Copy(_gA2c, g0, sb.GA2c, 0, bc);
-        Array.Copy(_gDecal, g0, sb.GDecal, 0, bc);
-        Array.Copy(_gTexN, g0 * MapSlots, sb.GTexN, 0, bc * MapSlots);
-
-        Array.Copy(_dCount, d0, sb.DCount, 0, sd);
-        Array.Copy(_dOff, d0, sb.DOff, 0, sd);
-        Array.Copy(_dBase, d0, sb.DBase, 0, sd);
-        Array.Copy(_dSlot, d0, sb.DSlot, 0, sd);
-        Array.Copy(_dSrc, d0, sb.DSrc, 0, sd);
-        byte[] dlvl = _batchCache.DLvlScratch;
-        fixed (CullSrcRec* pSrc = sb.DSrc)
-        {
-            RustLodTrisOut lt = RustHost.P19BatchesRebaseCullSrcAndTris(
-                pSrc, sb.DCount.AsSpan(0, sd), dlvl.AsSpan(0, sd), sd, g0, d0);
-            sb.LodTris0 = lt.Lod0; sb.LodTris1 = lt.Lod1; sb.LodTris2 = lt.Lod2;
-        }
-        Array.Copy(dlvl, 0, sb.DLvl, 0, sd);
-        if (enrolCount > 0)
-        {
-            Array.Copy(_batchCache.EnrolScratch, 0, sb.Enrols, 0, enrolCount);
-            int ctris = 0;
-            for (int e = 0; e < enrolCount; e++)
-            {
-                int ic = sb.Enrols[e].IdxCount;
-                if (ic > 0) ctris += ic / 3;
-            }
-            sb.ChartTris = ctris;
-        }
-    }
-
-    private static void EmitCachedStaticBucket(StaticBucketCache sb, bool chartArmed, bool bakeOn,
-                                               bool lodOn, bool drawsInPlace, bool fullUnchanged,
-                                               bool isBlend, ref CutCursor cur)
-    {
-        int bc = sb.BatchCount, sd = sb.DrawCount;
-        if (bc == 0 || sd == 0) return;
-        int g0 = cur.Groups, d0 = cur.N;
-        if (!fullUnchanged)
-        {
-            if (d0 != 0)
-                RustHost.P19BatchesOffsetI32Slice(sb.GStart.AsSpan(0, bc), _gStart.AsSpan(g0, bc), d0);
-            else
-                Array.Copy(sb.GStart, 0, _gStart, g0, bc);
-            Array.Copy(sb.GLen, 0, _gLen, g0, bc);
-            Array.Copy(sb.GLit, 0, _gLit, g0, bc);
-            Array.Copy(sb.GVao, 0, _gVao, g0, bc);
-            Array.Copy(sb.GTex, 0, _gTex, g0, bc);
-            Array.Copy(sb.GMode, 0, _gMode, g0, bc);
-            Array.Copy(sb.GFeat, 0, _gFeat, g0, bc);
-            Array.Copy(sb.GDis, 0, _gDis, g0, bc);
-            Array.Copy(sb.GCls, 0, _gCls, g0, bc);
-            Array.Copy(sb.GSrc, 0, _gSrc, g0, bc);
-            Array.Copy(sb.GDst, 0, _gDst, g0, bc);
-            Array.Copy(sb.GWash, 0, _gWash, g0, bc);
-            Array.Copy(sb.GNoCull, 0, _gNoCull, g0, bc);
-            Array.Copy(sb.GGob, 0, _gGob, g0, bc);
-            Array.Copy(sb.GA2c, 0, _gA2c, g0, bc);
-            Array.Copy(sb.GDecal, 0, _gDecal, g0, bc);
-            Array.Copy(sb.GTexN, 0, _gTexN, g0 * MapSlots, bc * MapSlots);
-
-            if (drawsInPlace)
-            {
-                // Draw arrays (_dCount/_dOff/_dBase/_dSlot) and OutBase are already in place at d0;
-                // only update each CullSrcRec's Batch index when a prior dynamic bucket changed group count.
-                fixed (CullSrcRec* pSrc = sb.DSrc, pDst = &_dSrc[d0])
-                    RustHost.P19BatchesRelocateCullSrc(pSrc, pDst, sd, g0, d0, batchOnly: true);
-            }
-            else
-            {
-                Array.Copy(sb.DCount, 0, _dCount, d0, sd);
-                Array.Copy(sb.DOff, 0, _dOff, d0, sd);
-                Array.Copy(sb.DBase, 0, _dBase, d0, sd);
-                Array.Copy(sb.DSlot, 0, _dSlot, d0, sd);
-                if (g0 != 0 || d0 != 0)
-                {
-                    fixed (CullSrcRec* pSrc = sb.DSrc, pDst = &_dSrc[d0])
-                        RustHost.P19BatchesRelocateCullSrc(pSrc, pDst, sd, g0, d0, batchOnly: false);
-                }
-                else
-                {
-                    Array.Copy(sb.DSrc, 0, _dSrc, d0, sd);
-                }
-            }
-        }
-        if (chartArmed && sb.EnrolCount > 0)
-        {
-            if (sb.ChartTris > 0) MeshChart.Drew(sb.ChartTris * 3);
-            if (bakeOn)
-            {
-                if (LightmapBake.CanSkipEnrolBatch(sb.EnrolGen, sb.EnrolWinGen, sb.EnrolCanEnrol, sb.EnrolAnyUnenrolled))
-                {
-                    LightmapBake.AddCachedCensus(sb.CensusBaked, sb.CensusNoRect, sb.CensusRefused, sb.CensusPending, sb.CensusLandedUnbaked);
-                }
-                else
-                {
-                    LightmapBake.CaptureEnrolEpoch(out int genBefore, out _, out _);
-                    LightmapBake.SnapshotCensus(out long b0, out long nr0, out long rf0, out long p0, out long lu0);
-                    CachedEnrol[] enrols = sb.Enrols;
-                    int ec = sb.EnrolCount;
-                    for (int e = 0; e < ec; e++)
-                    {
-                        ref CachedEnrol ce = ref enrols[e];
-                        LightmapBake.Enrol(ce.Slot, MeshChart.DbSlot, ce.Range);
-                    }
-                    LightmapBake.SnapshotCensus(out long b1, out long nr1, out long rf1, out long p1, out long lu1);
-                    LightmapBake.CaptureEnrolEpoch(out int genAfter, out int winAfter, out bool canAfter);
-                    if (genBefore == genAfter)
-                    {
-                        sb.CensusBaked = (int)(b1 - b0);
-                        sb.CensusNoRect = (int)(nr1 - nr0);
-                        sb.CensusRefused = (int)(rf1 - rf0);
-                        sb.CensusPending = (int)(p1 - p0);
-                        sb.CensusLandedUnbaked = (int)(lu1 - lu0);
-                        sb.EnrolGen = genAfter;
-                        sb.EnrolWinGen = winAfter;
-                        sb.EnrolCanEnrol = canAfter;
-                        sb.EnrolAnyUnenrolled = (nr1 - nr0) > 0;
-                    }
-                    else
-                    {
-                        sb.EnrolGen = 0;
-                    }
-                }
-            }
-        }
-        if (lodOn)
-        {
-            if (sb.LodTris0 > 0) MeshLod.Drew(0, sb.LodTris0 * 3);
-            if (sb.LodTris1 > 0) MeshLod.Drew(1, sb.LodTris1 * 3);
-            if (sb.LodTris2 > 0) MeshLod.Drew(2, sb.LodTris2 * 3);
-        }
-        if (sb.HasBounds)
-        {
-            cur.Lox = MathF.Min(cur.Lox, sb.Lox); cur.Hix = MathF.Max(cur.Hix, sb.Hix);
-            cur.Loy = MathF.Min(cur.Loy, sb.Loy); cur.Hiy = MathF.Max(cur.Hiy, sb.Hiy);
-            cur.Loz = MathF.Min(cur.Loz, sb.Loz); cur.Hiz = MathF.Max(cur.Hiz, sb.Hiz);
-            cur.MaxR = MathF.Max(cur.MaxR, sb.MaxR);
-        }
-        Counters._cullCuts += sb.CullCuts;
-        long[] cutDst = isBlend ? Counters._cutByBlend : Counters._cutBy;
-        RustHost.P19BatchesAddCutCensus(cutDst, sb.CutBy);
-        Counters._twoSidedDraws += sb.TwoSidedDraws;
-        Counters._drawsGob += sb.DrawsGob;
-        Counters._ownFade += sb.OwnFade;
-        cur.Groups = g0 + bc;
-        cur.N = d0 + sd;
-    }
-
-    private static int FinishBatches(ref CutCursor cur, bool dumping, long tRestage)
-    {
-        if (cur.Hix >= cur.Lox) CullPass.SetSpread(cur.Hix - cur.Lox, cur.Hiy - cur.Loy, cur.Hiz - cur.Loz, cur.MaxR);
-        int groups = cur.Groups;
-        bool orderFree = OitPass.OrderFree;
-        if (orderFree)
-        {
-            for (int g = 0; g < groups; g++)
-            {
-                if (_gCls[g] == (byte)AlloyClass.Blended)
-                    _gSitsOitScratch[g] = Issue.SitsOitOut(Issue.BlendedAlphaHost(_gLit[g], _gFeat[g]), _gSrc[g], _gDst[g]) ? (byte)1 : (byte)0;
-            }
-        }
-        RustBatchBoundariesOut b = RustHost.P19BatchesComputeBoundaries(
-            _gCls.AsSpan(0, groups),
-            MemoryMarshal.Cast<bool, byte>(_gA2c.AsSpan(0, groups)),
-            MemoryMarshal.Cast<bool, byte>(_gDecal.AsSpan(0, groups)),
-            _gSitsOitScratch.AsSpan(0, groups),
-            orderFree);
-        _gCutoutStart = b.CutoutStart;
-        _gOpaqueEnd = b.OpaqueEnd;
-        _gBlendEnd = b.BlendEnd;
-        _gWaterEnd = b.WaterEnd;
-        _gA2cStart = b.A2cStart;
-        _oitRange.From = b.OitFrom;
-        _oitRange.To = b.OitTo;
-        _drawN = cur.N;
-        if (dumping) FrameDump.Finish(groups, _log);
-        FrameZones.Add(FrameZones.Zone.Restage, tRestage);
-        return groups;
-    }
-
-    /// <summary>Cuts what was staged of this pass into batches. The first <paramref name="solid"/> stretches are of solid parts, the
-    /// rest of blended ones and what is drawn behind them.</summary>
-    private static void Cut(Span<CutTable.Stretch> stretches, int solid, int routed, bool unlitByHandle)
-    {
-        ulong[] fluid = FluidWater.FluidOwnedCount == 0 ? [] : FluidWater.State.FluidOwnedMask;
-        fixed (ulong* owned = fluid)
-        {
-            var pass = new CutTable.Pass
-            {
-                Verdict = StageTable.Place(_pkVerdict), Slot = StageTable.Place(_pass), Word = StageTable.Place(_bWord), Row = StageTable.Place(_bRow), Opens = StageTable.Place(_bOpens),
-                Coverage = StageTable.Place(_oA2c), Maps = StageTable.Place(_recTidS), Fluid = owned, FluidWords = fluid.Length,
-                Ranks = routed, Slots = MaxOwned, ByHandle = unlitByHandle,
-            };
-            CutTable.Cut(ref pass, stretches);
-        }
-        _stageDispatch.Woken?.Invoke();
-        for (int j = 0; j < stretches.Length; j++)
-        {
-            ref CutTable.Stretch s = ref stretches[j];
-            if (s.Batches == 0) continue;
-            Counters._cullCuts += s.CullCuts;
-            long[] by = j < solid ? Counters._cutBy : Counters._cutByBlend;
-            for (int t = 0; t < by.Length; t++) by[t] += s.By[t];
-        }
-    }
-
-    /// <summary>Phase A of the Alloy block: walk this pass's order (<see cref="Route"/>), revalidate every
-    /// part, and stage the survivors into the multidraw argument arrays plus one per-draw SSBO record each,
-    /// cutting a batch whenever the (class, program, VDO, texture, primitive, blend) key changes. Primitive
-    /// mode is in the key because one multidraw carries a single mode. Returns the batch count.</summary>
-    private static int BuildBatches(bool lightingOn)
-    {
-        if (_batchCache.PassFrameSeq != _frameSeq)
-        {
-            _batchCache.PassFrameSeq = _frameSeq;
-            _batchCache.PassInFrame = 0;
-            _batchCache.CacheTick++;
-        }
-        else
-        {
-            _batchCache.PassInFrame++;
-        }
-        int cacheIdx = _batchCache.PassInFrame;
-        BatchCacheSlot? cacheSlot = cacheIdx < _batchCache.Slots.Length ? _batchCache.Slots[cacheIdx] : null;
-        bool auditTick = (_frameSeq & (BatchAuditEvery - 1)) == 0;
-        bool fullAudit = _fullPoll;
-        bool dumping = FrameDump.Begin();
-        bool unlitByHandle = UnlitSamplesByHandle;
-        bool chartArmed = MeshChart.Armed;
-        bool gpuCull = CullPass.Mode != CullPass.ModeOff && !_capturing;
-        bool lodOn = MeshLod.On;
-
-        long tScan = FrameZones.Now;
-        bool wantFullArea = CullPass.Mode > CullPass.ModeOff && !_capturing && !_planar && _ownCount > 0;
-        bool tryFastCache = !fullAudit && !dumping && cacheSlot != null && wantFullArea && cacheSlot.FullAreaStatic && cacheSlot.UseDynFastRoute;
-        bool stale = !tryFastCache && TakeTexStale();
-        // whether a cache that was culled here still holds hangs on when the set was built
-        bool prepared = cacheSlot is { Valid: true } && !tryFastCache && !wantFullArea && !cacheSlot.FullAreaStatic;
-        if (prepared)
-        {
-            RouteTable.Pass pass = RoutePass(0, stale);
-            if (RouteTable.Prepare(AreaGrid.Grid, in pass)) FrameZones.Count(FrameZones.Ev.VisRebuild);
-        }
-        RouteTable.Ask prepare = prepared ? 0 : RouteTable.Ask.Prepare;
-        if (!fullAudit && !dumping && cacheSlot != null && !StagePool.IsOut && ValidateBatchCache(cacheSlot, lightingOn, unlitByHandle, wantFullArea))
-        {
-            Route(RouteTable.Ask.Kept | (tryFastCache ? 0 : prepare), stale, cacheSlot, out RouteTable.Routed kept);
-            ReadOnlySpan<int> dynFrom = kept.From, dynTo = kept.To;
-            int dynRouted = kept.Count, dynOcCount = kept.Solid, dynDecalEnd = kept.Decals;
-            if (_stageThreads > 0 && dynRouted >= MinStageParallel)
-                StagePool.Prewake(Math.Min(_stageThreads, StagePool.MaxChunks - 1) + 1);
-            _stageDispatch.LastRouted = dynRouted;
-            cacheSlot.LastDynRouted = dynRouted;
-            FrameZones.Add(FrameZones.Zone.Scan, tScan);
-
-            long tCachedRestage = FrameZones.Now;
-            _gCutoutStart = _gOpaqueEnd = _gBlendEnd = _gWaterEnd = _gA2cStart = 0;
-            _mvN = 0; _mvSkinned = false; _mvDangly = false;
-            if (_ownCount > _recOwnCap) { _recOwnCap = NextRecordOwnCap(_ownCount, _recOwnCap); _recDirtyAll = true; RecordUploads.Claim(RecordWhole.Owners); }
-            BeginCasterTouched();
-            StageSelectedRange(dynRouted, lightingOn);
-
-            // Pack all static bucket draw ranges [0..staticDrawTotal) contiguously before dynamic draws
-            // [staticDrawTotal..totalDraws) while preserving group order, whenever the last emitted group
-            // lands at totalDraws (preserving AlloyRenderer.Frame's `_gStart[groups-1] + _gLen[groups-1]` cullDraws).
-            int staticDrawTotal = 0;
-            int lastStaticOcBucket = -1;
-            for (int b = 0; b < StaticOcBuckets; b++)
-            {
-                StaticBucketCache sb = cacheSlot.Buckets[b];
-                if (sb.BatchCount > 0 && sb.DrawCount > 0)
-                {
-                    staticDrawTotal += sb.DrawCount;
-                    lastStaticOcBucket = b;
-                }
-            }
-            StaticBucketCache sbBlend = cacheSlot.Buckets[StaticBlendBucket];
-            bool hasStaticBlend = sbBlend.BatchCount > 0 && sbBlend.DrawCount > 0;
-            Span<CutTable.Stretch> cuts = stackalloc CutTable.Stretch[StaticOcBuckets + 2];
-            for (int b = 0; b < StaticOcBuckets; b++)
-                cuts[b] = new() { From = dynFrom[b], To = dynTo[b], Fresh = cacheSlot.Buckets[b] is { BatchCount: > 0, DrawCount: > 0 } };
-            cuts[StaticOcBuckets] = new() { From = dynOcCount, To = dynDecalEnd };
-            cuts[StaticOcBuckets + 1] = new() { From = dynDecalEnd, To = dynRouted, Fresh = hasStaticBlend };
-            Cut(cuts, StaticOcBuckets, dynRouted, unlitByHandle);
-            if (hasStaticBlend) staticDrawTotal += sbBlend.DrawCount;
-            int lastDynOcBucket = -1;
-            for (int b = StaticOcBuckets - 1; b >= 0; b--)
-                if (cuts[b].Staged > 0) { lastDynOcBucket = b; break; }
-            bool hasStagedDecals = cuts[StaticOcBuckets].Staged > 0;
-            bool hasStagedAfterStaticBlend = cuts[StaticOcBuckets + 1].Staged > 0;
-            bool splitDraws = RustHost.P19BatchesShouldSplitDraws(
-                hasStagedAfterStaticBlend, hasStaticBlend, lastDynOcBucket, lastStaticOcBucket, hasStagedDecals);
-
-            var cur = CutCursor.Start();
-            bool bakeOn = LightmapBake.Enabled;
-            bool sameSrc = _stageDispatch.LastSrcSlot == cacheSlot
-                        && _stageDispatch.LastSrcBuildId == cacheSlot.SrcBuildId
-                        && _stageDispatch.LastSrcSplitDraws == splitDraws;
-            int prevSrcN = _stageDispatch.LastSrcCount;
-            int dirtyStart = sameSrc ? int.MaxValue : 0;
-            int staticN = 0, dynN = staticDrawTotal;
-
-            for (int b = 0; b < StaticOcBuckets; b++)
-            {
-                StaticBucketCache sb = cacheSlot.Buckets[b];
-                if (sb.BatchCount > 0 && sb.DrawCount > 0)
-                {
-                    if (splitDraws) cur.N = staticN;
-                    int g0 = cur.Groups, d0 = cur.N;
-                    bool drawsInPlace = sameSrc && d0 == cacheSlot.BucketD0[b];
-                    bool fullUnchanged = drawsInPlace && g0 == cacheSlot.BucketG0[b];
-                    if (!fullUnchanged)
-                    {
-                        if (d0 < dirtyStart) dirtyStart = d0;
-                        cacheSlot.BucketD0[b] = d0;
-                        cacheSlot.BucketG0[b] = g0;
-                    }
-                    EmitCachedStaticBucket(sb, chartArmed, bakeOn, lodOn, drawsInPlace, fullUnchanged, isBlend: false, ref cur);
-                    if (splitDraws) staticN = cur.N;
-                }
-                if (splitDraws) cur.N = dynN;
-                for (int k = dynFrom[b]; k < dynTo[b]; k++)
-                {
-                    if (_bOpens[k] == CutTable.Opens.LeftOut) continue;
-                    int n0 = cur.N;
-                    CullSrcRec prev = dirtyStart > n0 ? _dSrc[n0] : default;
-                    EmitBatchRow(_pass[k], ref _bRow[k], _bOpens[k], chartArmed, ref cur, out _, out _, out _, out _,
-                                 gpuCull, lodOn, hoistedFlags: true);
-                    if (dirtyStart > n0 && (n0 >= prevSrcN || !SameCullSrcRec(in prev, in _dSrc[n0])))
-                        dirtyStart = n0;
-                }
-                if (splitDraws) dynN = cur.N;
-            }
-            if (splitDraws) cur.N = dynN;
-            for (int k = dynOcCount; k < dynDecalEnd; k++)
-            {
-                if (_bOpens[k] == CutTable.Opens.LeftOut) continue;
-                int n0 = cur.N;
-                CullSrcRec prev = dirtyStart > n0 ? _dSrc[n0] : default;
-                EmitBatchRow(_pass[k], ref _bRow[k], _bOpens[k], chartArmed, ref cur, out _, out _, out _, out _,
-                             gpuCull, lodOn, hoistedFlags: true);
-                if (dirtyStart > n0 && (n0 >= prevSrcN || !SameCullSrcRec(in prev, in _dSrc[n0])))
-                    dirtyStart = n0;
-            }
-            if (splitDraws) dynN = cur.N;
-            if (hasStaticBlend)
-            {
-                if (splitDraws) cur.N = staticN;
-                int g0 = cur.Groups, d0 = cur.N;
-                bool drawsInPlace = sameSrc && d0 == cacheSlot.BucketD0[StaticBlendBucket];
-                bool fullUnchanged = drawsInPlace && g0 == cacheSlot.BucketG0[StaticBlendBucket];
-                if (!fullUnchanged)
-                {
-                    if (d0 < dirtyStart) dirtyStart = d0;
-                    cacheSlot.BucketD0[StaticBlendBucket] = d0;
-                    cacheSlot.BucketG0[StaticBlendBucket] = g0;
-                }
-                EmitCachedStaticBucket(sbBlend, chartArmed, bakeOn, lodOn, drawsInPlace, fullUnchanged, isBlend: true, ref cur);
-                if (splitDraws) staticN = cur.N;
-            }
-            if (splitDraws) cur.N = dynN;
-            for (int k = dynDecalEnd; k < dynRouted; k++)
-            {
-                if (_bOpens[k] == CutTable.Opens.LeftOut) continue;
-                int n0 = cur.N;
-                CullSrcRec prev = dirtyStart > n0 ? _dSrc[n0] : default;
-                EmitBatchRow(_pass[k], ref _bRow[k], _bOpens[k], chartArmed, ref cur, out _, out _, out _, out _,
-                             gpuCull, lodOn, hoistedFlags: true);
-                if (dirtyStart > n0 && (n0 >= prevSrcN || !SameCullSrcRec(in prev, in _dSrc[n0])))
-                    dirtyStart = n0;
-            }
-            if (splitDraws) cur.N = Math.Max(cur.N, staticN);
-            if (dirtyStart < cur.N)
-            {
-                _dSrcDirtyStart = dirtyStart;
-                _dSrcVersion++;
-            }
-            else if (cur.N != prevSrcN)
-            {
-                _dSrcDirtyStart = cur.N;
-                _dSrcVersion++;
-            }
-            _stageDispatch.LastSrcSlot = cacheSlot;
-            _stageDispatch.LastSrcBuildId = cacheSlot.SrcBuildId;
-            _stageDispatch.LastSrcCount = cur.N;
-            _stageDispatch.LastSrcSplitDraws = splitDraws;
-            return FinishBatches(ref cur, dumping, tCachedRestage);
-        }
-
-        stale |= TakeTexStale();
-        if (_stageThreads > 0 && _stageDispatch.LastRouted >= MinStageParallel)
-            StagePool.Prewake(Math.Min(_stageThreads, StagePool.MaxChunks - 1) + 1);
-
-        bool sameCam = cacheSlot != null && cacheSlot.HasLastCamera
-                    && Vector3.DistanceSquared(_eyePos, cacheSlot.LastEye) <= 1e-8f
-                    && SamePassPlanes(cacheSlot.LastPlanes, _eyePos);
-        bool captureFullArea = !fullAudit && !dumping && cacheSlot != null && wantFullArea
-                            && !_recDirtyAll && _ownCount <= _recOwnCap && !_texStalePending && MeshChart.InFlight == 0;
-        bool capturing = captureFullArea || (!wantFullArea && !fullAudit && !dumping && cacheSlot != null && sameCam);
-        if (cacheSlot != null)
-        {
-            // A preview or reflection must not reset the main scene's deny periods.
-            ulong curArea = AreaClock.Epoch;
-            _batchCache.TrackMain = captureFullArea && _batchCache.MainScene == _dbPassScene.Value
-                                 && _batchCache.MainAreaEpoch == curArea;
-            if (captureFullArea && !_batchCache.TrackMain)
-            {
-                _batchCache.MainScene = _dbPassScene.Value;
-                _batchCache.MainAreaEpoch = curArea;
-                _batchCache.LastPart = SceneDb.Parts.MarkClock;
-                _batchCache.LastOwner = SceneDb.Objects.MarkClock;
-                Array.Clear(_batchCache.SkipStaticUntil);
-                Array.Clear(_batchCache.SkipStaticStrikes);
-                Array.Clear(_batchCache.SkipStaticEnroll);
-            }
-            cacheSlot.LastEye = _eyePos;
-            Array.Copy(_passPlanes, cacheSlot.LastPlanes, 6);
-            cacheSlot.HasLastCamera = true;
-            if (!capturing && !fullAudit && !dumping) cacheSlot.Valid = false;
-        }
-
-        Route(prepare | (capturing ? RouteTable.Ask.Take : 0) | (captureFullArea ? RouteTable.Ask.Area : 0), stale, null, out RouteTable.Routed did);
-        ReadOnlySpan<int> stFrom = did.StillFrom, stTo = did.StillTo, dyFrom = did.From, dyTo = did.To;
-        int uncachedStaticCount = did.WaitingCount, uncachedStaticBlendCount = did.WaitingBlendedCount;
-        int capDynDecalEnd = did.Decals, routed = did.Count;
-        _stageDispatch.LastRouted = routed;
-        FrameZones.Add(FrameZones.Zone.Scan, tScan);
-
-        long tRestage = FrameZones.Now;
-        _gCutoutStart = _gOpaqueEnd = _gBlendEnd = _gWaterEnd = _gA2cStart = 0;
-        _mvN = 0; _mvSkinned = false; _mvDangly = false;   // #392: this pass's mover list, whether or not a velocity pass consumes it
-        // #242: the persistent buffer grows in chunks to the high-water ownership count and never shrinks.
-        // Chunked growth avoids reallocating and re-uploading the whole SSBO on every single streaming arrival.
-        if (_ownCount > _recOwnCap) { _recOwnCap = NextRecordOwnCap(_ownCount, _recOwnCap); _recDirtyAll = true; RecordUploads.Claim(RecordWhole.Owners); }
-        BeginCasterTouched();
-        StageSelectedRange(routed, lightingOn);
-        // BW2: on a cadence (and every frame under /alloy poll 1), rebuild every staged row the way the cut
-        // used to gather it and count the disagreements. The rows decide what is drawn, so this is the check
-        // that the move was a move.
-        if (fullAudit || auditTick) AuditBatchRows(routed);
-
-        var fullCur = CutCursor.Start();
-        int prevFullSrcN = _stageDispatch.LastSrcCount;
-        if (!capturing)
-        {
-            Span<CutTable.Stretch> whole = stackalloc CutTable.Stretch[2];
-            whole[0] = new() { To = did.Solid }; whole[1] = new() { From = did.Solid, To = routed };
-            Cut(whole, 1, routed, unlitByHandle);
-            for (int k = 0; k < routed; k++)
-                if (_bOpens[k] != CutTable.Opens.LeftOut)
-                    EmitBatchRow(_pass[k], ref _bRow[k], _bOpens[k], chartArmed, ref fullCur, out _, out _, out _, out _,
-                                 gpuCull, lodOn, hoistedFlags: true);
-            if (fullCur.N > 0 || prevFullSrcN > 0) { _dSrcDirtyStart = 0; _dSrcVersion++; }
-            _stageDispatch.LastSrcSlot = null;
-            _stageDispatch.LastSrcBuildId = 0;
-            _stageDispatch.LastSrcCount = fullCur.N;
-            _stageDispatch.LastSrcSplitDraws = false;
-            return FinishBatches(ref fullCur, dumping, tRestage);
-        }
-
-        // as they are drawn: a still run, then the rest of its class, the decals, the still blended, and what is left
-        int capDynBlendStart = stTo[StaticBlendBucket];
-        const int Solid = 2 * StaticOcBuckets;
-        Span<CutTable.Stretch> parts = stackalloc CutTable.Stretch[Solid + 3];
-        Span<CutTable.Bucket> solid = MemoryMarshal.Cast<CutTable.Stretch, CutTable.Bucket>(parts[..Solid]);
-        ref CutTable.Stretch decals = ref parts[Solid], glass = ref parts[Solid + 1], after = ref parts[Solid + 2];
-        for (int b = 0; b < StaticOcBuckets; b++)
-        {
-            bool still = stTo[b] > stFrom[b];
-            solid[b].Still = new() { From = stFrom[b], To = stTo[b], Fresh = still };
-            solid[b].Rest = new() { From = dyFrom[b], To = dyTo[b], Fresh = still };
-        }
-        decals = new() { From = capDynBlendStart, To = capDynDecalEnd };
-        bool stillBlend = stTo[StaticBlendBucket] > stFrom[StaticBlendBucket];
-        glass = new() { From = stFrom[StaticBlendBucket], To = stTo[StaticBlendBucket], Fresh = stillBlend };
-        after = new() { From = capDynDecalEnd, To = routed, Fresh = stillBlend };
-        Cut(parts, Solid, routed, unlitByHandle);
-
-        int capStaticDrawTotal = 0;
-        int capLastStaticOc = -1;
-        for (int b = 0; b < StaticOcBuckets; b++)
-        {
-            int c = solid[b].Still.Staged;
-            if (c > 0) { capStaticDrawTotal += c; capLastStaticOc = b; }
-        }
-        int capStaticBlendCount = glass.Staged;
-        capStaticDrawTotal += capStaticBlendCount;
-        int capLastDynOc = -1;
-        for (int b = StaticOcBuckets - 1; b >= 0; b--)
-            if (solid[b].Rest.Staged > 0) { capLastDynOc = b; break; }
-        bool capHasDecals = decals.Staged > 0;
-        bool capHasAfterStaticBlend = after.Staged > 0;
-        bool capSplitDraws = RustHost.P19BatchesShouldSplitDraws(
-            capHasAfterStaticBlend, capStaticBlendCount > 0, capLastDynOc, capLastStaticOc, capHasDecals);
-
-        int pendingRows = 0;
-        int offersBefore = MeshChart.Offered;
-        bool captureValid = cacheSlot != null && !_recDirtyAll && _ownCount <= _recOwnCap && !_texStalePending;
-        int watchN = 0, objWatchN = 0, ocSlotN = 0, blendSlotN = 0;
-        int objTick = _batchCache.NextObjectTick();
-        Array.Clear(cacheSlot!.StaticMask, 0, cacheSlot.StaticMask.Length);
-        Array.Clear(cacheSlot.StaticDisMask, 0, cacheSlot.StaticDisMask.Length);
-        Array.Clear(cacheSlot.StaticObjMask, 0, cacheSlot.StaticObjMask.Length);
-        int capStaticN = 0, capDynN = capStaticDrawTotal;
-
-        for (int b = 0; b < StaticOcBuckets; b++)
-        {
-            int sf = stFrom[b], st = stTo[b];
-            if (st > sf)
-            {
-                if (capSplitDraws) fullCur.N = capStaticN;
-                int g0 = fullCur.Groups, d0 = fullCur.N;
-                long two0 = Counters._twoSidedDraws, gob0 = Counters._drawsGob;
-                float bLox = float.MaxValue, bLoy = float.MaxValue, bLoz = float.MaxValue;
-                float bHix = float.MinValue, bHiy = float.MinValue, bHiz = float.MinValue, bMaxR = 0f;
-                bool hasBounds = false;
-                int enrolN = 0, dlvlN = 0;
-                for (int k = sf; k < st; k++)
-                {
-                    if (_bOpens[k] == CutTable.Opens.LeftOut)
-                    {
-                        uncachedStaticCount = MaxFastUncachedStatic + 1;
-                        continue;
-                    }
-                    int slot = _pass[k];
-                    ref BatchRow row = ref _bRow[k];
-                    if (row.Moved || row.Posed || row.Dangly)
-                    {
-                        DemoteStaticSlot(slot);
-                        captureValid = false;
-                    }
-                    else if (_gate[slot].TexStale || _recTexStamp[slot] != _stageTexSerial || _recTexStamp[slot] == 0)
-                    {
-                        if (pendingRows < MaxFastUncachedStatic)
-                        {
-                            if (pendingRows >= _batchCache.Retrying.Length)
-                                Array.Resize(ref _batchCache.Retrying,
-                                             Math.Min(MaxFastUncachedStatic, Math.Max(256, _batchCache.Retrying.Length * 2)));
-                            _batchCache.Retrying[pendingRows] = slot;
-                        }
-                        pendingRows++;
-                        captureValid = false;
-                    }
-                    EmitBatchRow(slot, ref row, _bOpens[k], chartArmed, ref fullCur,
-                                 out int idxCountOut, out int rangeOut, out int drawnOut, out bool chartedOut,
-                                 gpuCull, lodOn, hoistedFlags: true);
-                    if (!captureValid) continue;
-                    int part = _oDbPart[slot];
-                    DbId obj = SceneDb.PartObj[part];
-                    int o = obj.Index;
-                    _batchCache.DLvlScratch[dlvlN++] = (byte)Math.Clamp(drawnOut, 0, 255);
-                    if (rangeOut > 0) MeshArena.MarkStaticRange(rangeOut);
-                    if (chartedOut)
-                    {
-                        int lodRange = MeshChart.RangeOf(MeshChart.DbSlot, rangeOut);
-                        if (lodRange > 0) MeshArena.MarkStaticRange(lodRange);
-                        _batchCache.EnrolScratch[enrolN++] = new CachedEnrol { Slot = slot, Range = rangeOut, IdxCount = idxCountOut };
-                    }
-                    bool disLt1 = SceneDb.PartDissolve[part] < 1f;
-                    _batchCache.WatchScratch[watchN++] = new StaticWatch
-                    {
-                        Slot = slot,
-                        Part = part,
-                        CanCut = CanCutSlot(slot),
-                        DissolveLt1 = disLt1 ? (byte)1 : (byte)0,
-                    };
-                    if (_batchCache.ObjSeenTick[o] != objTick)
-                    {
-                        _batchCache.ObjSeenTick[o] = objTick;
-                        cacheSlot.StaticObjMask[o >> 6] |= 1UL << (o & 63);
-                        if (objWatchN >= _batchCache.ObjWatchScratch.Length)
-                            Array.Resize(ref _batchCache.ObjWatchScratch, _batchCache.ObjWatchScratch.Length * 2);
-                        _batchCache.ObjWatchScratch[objWatchN++] = new ObjWatch
-                        {
-                            Obj = o,
-                            WetRoot = WetRootObj(o),
-                            ObjId = obj,
-                            LodShown = SceneDb.ObjLodShown[o],
-                        };
-                    }
-                    _batchCache.OcSlotScratch[ocSlotN++] = slot;
-                    cacheSlot.StaticMask[slot >> 6] |= 1UL << (slot & 63);
-                    if (disLt1) cacheSlot.StaticDisMask[slot >> 6] |= 1UL << (slot & 63);
-                    ref Sphere sp = ref _dSph[slot];
-                    if (sp.Radius < NeverCull)
-                    {
-                        hasBounds = true;
-                        bLox = MathF.Min(bLox, sp.Center.X); bHix = MathF.Max(bHix, sp.Center.X);
-                        bLoy = MathF.Min(bLoy, sp.Center.Y); bHiy = MathF.Max(bHiy, sp.Center.Y);
-                        bLoz = MathF.Min(bLoz, sp.Center.Z); bHiz = MathF.Max(bHiz, sp.Center.Z);
-                        bMaxR = MathF.Max(bMaxR, sp.Radius);
-                    }
-                }
-                if (captureValid && fullCur.Groups > g0)
-                {
-                    cacheSlot.BucketD0[b] = d0;
-                    cacheSlot.BucketG0[b] = g0;
-                    SnapshotStaticBucket(cacheSlot.Buckets[b], g0, fullCur.Groups - g0, d0, fullCur.N - d0,
-                                         in solid[b].Still, two0, gob0, bLox, bHix, bLoy, bHiy, bLoz, bHiz, bMaxR,
-                                         hasBounds, enrolN);
-                }
-                else
-                {
-                    cacheSlot.Buckets[b].BatchCount = 0;
-                    cacheSlot.Buckets[b].DrawCount = 0;
-                }
-                if (capSplitDraws) capStaticN = fullCur.N;
-            }
-            else
-            {
-                cacheSlot.Buckets[b].BatchCount = 0;
-                cacheSlot.Buckets[b].DrawCount = 0;
-            }
-            if (capSplitDraws) fullCur.N = capDynN;
-            for (int k = dyFrom[b]; k < dyTo[b]; k++)
-                if (_bOpens[k] != CutTable.Opens.LeftOut)
-                    EmitBatchRow(_pass[k], ref _bRow[k], _bOpens[k], chartArmed, ref fullCur, out _, out _, out _, out _,
-                                 gpuCull, lodOn, hoistedFlags: true);
-            if (capSplitDraws) capDynN = fullCur.N;
-        }
-        if (capSplitDraws) fullCur.N = capDynN;
-        for (int k = capDynBlendStart; k < capDynDecalEnd; k++)
-            if (_bOpens[k] != CutTable.Opens.LeftOut)
-                EmitBatchRow(_pass[k], ref _bRow[k], _bOpens[k], chartArmed, ref fullCur, out _, out _, out _, out _,
-                             gpuCull, lodOn, hoistedFlags: true);
-        if (capSplitDraws) capDynN = fullCur.N;
-        {
-            int sf = stFrom[StaticBlendBucket], st = stTo[StaticBlendBucket];
-            if (st > sf)
-            {
-                if (capSplitDraws) fullCur.N = capStaticN;
-                int g0 = fullCur.Groups, d0 = fullCur.N;
-                long two0 = Counters._twoSidedDraws, gob0 = Counters._drawsGob;
-                int enrolN = 0, dlvlN = 0;
-                for (int k = sf; k < st; k++)
-                {
-                    if (_bOpens[k] == CutTable.Opens.LeftOut)
-                    {
-                        uncachedStaticCount = MaxFastUncachedStatic + 1;
-                        uncachedStaticBlendCount = MaxFastUncachedStatic + 1;
-                        continue;
-                    }
-                    int slot = _pass[k];
-                    ref BatchRow row = ref _bRow[k];
-                    if (row.Moved || row.Posed || row.Dangly)
-                    {
-                        DemoteStaticSlot(slot);
-                        captureValid = false;
-                    }
-                    else if (_gate[slot].TexStale || _recTexStamp[slot] != _stageTexSerial || _recTexStamp[slot] == 0)
-                    {
-                        if (pendingRows < MaxFastUncachedStatic)
-                        {
-                            if (pendingRows >= _batchCache.Retrying.Length)
-                                Array.Resize(ref _batchCache.Retrying,
-                                             Math.Min(MaxFastUncachedStatic, Math.Max(256, _batchCache.Retrying.Length * 2)));
-                            _batchCache.Retrying[pendingRows] = slot;
-                        }
-                        pendingRows++;
-                        captureValid = false;
-                    }
-                    EmitBatchRow(slot, ref row, _bOpens[k], chartArmed, ref fullCur,
-                                 out int idxCountOut, out int rangeOut, out int drawnOut, out bool chartedOut,
-                                 gpuCull, lodOn, hoistedFlags: true);
-                    if (!captureValid) continue;
-                    int part = _oDbPart[slot];
-                    DbId obj = SceneDb.PartObj[part];
-                    int o = obj.Index;
-                    _batchCache.DLvlScratch[dlvlN++] = (byte)Math.Clamp(drawnOut, 0, 255);
-                    if (rangeOut > 0) MeshArena.MarkStaticRange(rangeOut);
-                    if (chartedOut)
-                    {
-                        int lodRange = MeshChart.RangeOf(MeshChart.DbSlot, rangeOut);
-                        if (lodRange > 0) MeshArena.MarkStaticRange(lodRange);
-                        _batchCache.EnrolScratch[enrolN++] = new CachedEnrol { Slot = slot, Range = rangeOut, IdxCount = idxCountOut };
-                    }
-                    bool disLt1 = SceneDb.PartDissolve[part] < 1f;
-                    _batchCache.WatchScratch[watchN++] = new StaticWatch
-                    {
-                        Slot = slot,
-                        Part = part,
-                        CanCut = CanCutSlot(slot),
-                        DissolveLt1 = disLt1 ? (byte)1 : (byte)0,
-                    };
-                    if (_batchCache.ObjSeenTick[o] != objTick)
-                    {
-                        _batchCache.ObjSeenTick[o] = objTick;
-                        cacheSlot.StaticObjMask[o >> 6] |= 1UL << (o & 63);
-                        if (objWatchN >= _batchCache.ObjWatchScratch.Length)
-                            Array.Resize(ref _batchCache.ObjWatchScratch, _batchCache.ObjWatchScratch.Length * 2);
-                        _batchCache.ObjWatchScratch[objWatchN++] = new ObjWatch
-                        {
-                            Obj = o,
-                            WetRoot = WetRootObj(o),
-                            ObjId = obj,
-                            LodShown = SceneDb.ObjLodShown[o],
-                        };
-                    }
-                    blendSlotN++;
-                    cacheSlot.StaticMask[slot >> 6] |= 1UL << (slot & 63);
-                    if (disLt1) cacheSlot.StaticDisMask[slot >> 6] |= 1UL << (slot & 63);
-                }
-                if (captureValid && fullCur.Groups > g0)
-                {
-                    cacheSlot.BucketD0[StaticBlendBucket] = d0;
-                    cacheSlot.BucketG0[StaticBlendBucket] = g0;
-                    SnapshotStaticBucket(cacheSlot.Buckets[StaticBlendBucket], g0, fullCur.Groups - g0, d0, fullCur.N - d0,
-                                         in glass, two0, gob0, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
-                                         hasBounds: false, enrolN, ownFade: did.FadingStill);
-                }
-                else
-                {
-                    cacheSlot.Buckets[StaticBlendBucket].BatchCount = 0;
-                    cacheSlot.Buckets[StaticBlendBucket].DrawCount = 0;
-                }
-                if (capSplitDraws) capStaticN = fullCur.N;
-            }
-            else
-            {
-                cacheSlot.Buckets[StaticBlendBucket].BatchCount = 0;
-                cacheSlot.Buckets[StaticBlendBucket].DrawCount = 0;
-            }
-        }
-        if (capSplitDraws) fullCur.N = capDynN;
-        for (int k = capDynDecalEnd; k < routed; k++)
-            if (_bOpens[k] != CutTable.Opens.LeftOut)
-                EmitBatchRow(_pass[k], ref _bRow[k], _bOpens[k], chartArmed, ref fullCur, out _, out _, out _, out _,
-                             gpuCull, lodOn, hoistedFlags: true);
-        if (capSplitDraws) fullCur.N = Math.Max(fullCur.N, capStaticN);
-
-        int dynRoutedN = routed - ocSlotN - blendSlotN;
-        // A pending material invalidates this capture. On the next pass only the few
-        // unsettled slots take the live route, which still resolves their textures.
-        // Leave bulk streaming alone so it cannot demote an entire area.
-        if (captureFullArea && pendingRows > 0 && pendingRows <= MaxFastUncachedStatic
-            && uncachedStaticCount <= MaxFastUncachedStatic - pendingRows)
-            for (int j = 0; j < pendingRows; j++)
-            {
-                int rSlot = _batchCache.Retrying[j];
-                _batchCache.SkipStaticEnroll[rSlot] = _gate[rSlot].EnrollGen;
-                _batchCache.SkipStaticUntil[rSlot] = _frameSeq + StaticDenyCooldown1;
-            }
-        if (captureValid && MeshChart.Offered == offersBefore && MeshChart.InFlight == 0)
-        {
-            if (watchN > cacheSlot.Watch.Length)
-                cacheSlot.Watch = new StaticWatch[Math.Max(256, Math.Max(watchN, cacheSlot.Watch.Length * 2))];
-            if (objWatchN > cacheSlot.ObjWatch.Length)
-                cacheSlot.ObjWatch = new ObjWatch[Math.Max(128, Math.Max(objWatchN, cacheSlot.ObjWatch.Length * 2))];
-            if (ocSlotN > cacheSlot.StaticOcSlots.Length)
-                cacheSlot.StaticOcSlots = new int[Math.Max(256, Math.Max(ocSlotN, cacheSlot.StaticOcSlots.Length * 2))];
-            OrderWatch(_batchCache.WatchScratch, cacheSlot.Watch, watchN, _sortComp);
-            Array.Copy(_batchCache.ObjWatchScratch, 0, cacheSlot.ObjWatch, 0, objWatchN);
-            Array.Copy(_batchCache.OcSlotScratch, 0, cacheSlot.StaticOcSlots, 0, ocSlotN);
-            cacheSlot.WatchCount = watchN;
-            cacheSlot.ObjWatchCount = objWatchN;
-            cacheSlot.StaticOcCount = ocSlotN;
-            if (captureFullArea && uncachedStaticCount <= MaxFastUncachedStatic)
-            {
-                new Lent<int>(did.Waiting, uncachedStaticCount).AsSpan().CopyTo(cacheSlot.UncachedStaticOc);
-                cacheSlot.UncachedStaticOcCount = uncachedStaticCount;
-                cacheSlot.UseDynFastRoute = true;
-            }
-            else
-            {
-                cacheSlot.UncachedStaticOcCount = 0;
-                cacheSlot.UseDynFastRoute = false;
-            }
-            cacheSlot.HasStaticBlend = OitPass.OrderFree;
-            if (captureFullArea && OitPass.OrderFree && uncachedStaticBlendCount <= MaxFastUncachedStatic)
-            {
-                new Lent<int>(did.WaitingBlended, uncachedStaticBlendCount).AsSpan().CopyTo(cacheSlot.UncachedStaticBlend);
-                cacheSlot.UncachedStaticBlendCount = uncachedStaticBlendCount;
-                cacheSlot.UseBlendFastRoute = true;
-            }
-            else
-            {
-                cacheSlot.UncachedStaticBlendCount = 0;
-                cacheSlot.UseBlendFastRoute = false;
-            }
-            cacheSlot.BuildPartClock = SceneDb.Parts.StaticMarkClock;
-            cacheSlot.BuildObjClock = SceneDb.Objects.StaticMarkClock;
-            cacheSlot.BuildPartRawClock = SceneDb.Parts.MarkClock;
-            cacheSlot.BuildObjRawClock = SceneDb.Objects.MarkClock;
-            cacheSlot.DissolveClock = DbKeyhole.DissolveClock;
-            cacheSlot.WetClock = FluidWater.WetClock;
-            cacheSlot.BuoyancyClock = FluidWater.BuoyancyClock;
-            cacheSlot.WaterfallClock = FluidWater.WaterfallClock;
-            cacheSlot.WaterOwnClock = FluidWater.WaterOwnClock;
-            cacheSlot.AnimLodGen = DbAnim.LodGen;
-            if (captureFullArea)
-            {
-                _batchCache.LastPart = cacheSlot.BuildPartRawClock;
-                _batchCache.LastOwner = cacheSlot.BuildObjRawClock;
-            }
-            cacheSlot.SceneVal = _dbPassScene.Value;
-            cacheSlot.Lighting = lightingOn;
-            cacheSlot.UnlitByHandle = unlitByHandle;
-            cacheSlot.Capturing = _capturing;
-            cacheSlot.Planar = _planar;
-            cacheSlot.MirrorZ = _mirrorZ;
-            cacheSlot.SceneEnv = _sceneEnv;
-            cacheSlot.RecEpoch = _recEpoch;
-            cacheSlot.DbSetGen = DbSetGen;
-            cacheSlot.StaticDbSetGen = StaticDbSetGen;
-            cacheSlot.StaticKeyGen = OrderTable.StillKeys;
-            cacheSlot.StaticBatchGen = StaticBatchGen;
-            cacheSlot.VisBuiltAt = RouteTable.Now.Built;
-            cacheSlot.VisIndexGen = OrderTable.Now.Whole;
-            cacheSlot.EnrollGen = _enrollGen;
-            cacheSlot.TexSerial = _stageTexSerial;
-            cacheSlot.HandlesZeroed = HandlesZeroed;
-            cacheSlot.VkTexGen = VkTextures.WorldMutateGen;
-            cacheSlot.OitOrderFree = OitPass.OrderFree;
-            cacheSlot.OitDedupes = OitPass.Dedupes;
-            cacheSlot.PrepassFeat = _prepassFeat;
-            cacheSlot.BlendDepth = _blendDepth;
-            cacheSlot.Ghost = Renderer.Ghost.V;
-            cacheSlot.Prepass = _depthPrepass;
-            cacheSlot.DepthEqual = _depthEqual;
-            cacheSlot.BakeEnabled = LightmapBake.Enabled;
-            cacheSlot.ChartArmed = chartArmed;
-            cacheSlot.NoStaticLights = LightmapBake.NoStaticLights;
-            cacheSlot.ChartDone = MeshChart.Done;
-            cacheSlot.LodEpoch = MeshArena.StaticLodEpoch;
-            cacheSlot.LodOn = lodOn;
-            cacheSlot.LeafOn = Lod.Leaves.V;
-            cacheSlot.LodScale = _lodScale;
-            cacheSlot.LodPx1 = Lod.Px1.V;
-            cacheSlot.LodPx2 = Lod.Px2.V;
-            cacheSlot.LodBias = Lod.Bias.V;
-            cacheSlot.CharLodOn = Lod.Chars.V;
-            cacheSlot.PlayerFull = Lod.PlayerFull.V;
-            cacheSlot.CharLodPx1 = Lod.CharPx1.V;
-            cacheSlot.CharLodPx2 = Lod.CharPx2.V;
-            cacheSlot.PlayerRoot = _playerLod.PlayerRoot;
-            cacheSlot.EyePos = _eyePos;
-            cacheSlot.FocusPos = FrameInputs.Focus;
-            Array.Copy(_passPlanes, cacheSlot.Planes, 6);
-            cacheSlot.LastDynRouted = dynRoutedN;
-            cacheSlot.FullAreaStatic = captureFullArea;
-            cacheSlot.Valid = true;
-            cacheSlot.SrcBuildId = ++_stageDispatch.NextSrcBuildId;
-            if (fullCur.N > 0 || prevFullSrcN > 0) { _dSrcDirtyStart = 0; _dSrcVersion++; }
-            _stageDispatch.LastSrcSlot = cacheSlot;
-            _stageDispatch.LastSrcBuildId = cacheSlot.SrcBuildId;
-            _stageDispatch.LastSrcCount = fullCur.N;
-            _stageDispatch.LastSrcSplitDraws = capSplitDraws;
-        }
-        else
-        {
-            cacheSlot.Valid = false;
-            if (fullCur.N > 0 || prevFullSrcN > 0) { _dSrcDirtyStart = 0; _dSrcVersion++; }
-            _stageDispatch.LastSrcSlot = null;
-            _stageDispatch.LastSrcBuildId = 0;
-            _stageDispatch.LastSrcCount = fullCur.N;
-            _stageDispatch.LastSrcSplitDraws = false;
-        }
-        return FinishBatches(ref fullCur, dumping, tRestage);
-    }
-
     /// <summary>One row per ROUTED rank, so the ownership table's size is the bound (a pass with no visible set
     /// walks the whole order). ~80 bytes x <see cref="MaxOwned"/> = 13 MB, which is a quarter of what the record
     /// block beside it already holds (<c>_dData</c> is 72 floats per slot, 47 MB) and is the same trade every
@@ -1911,40 +475,6 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly BatchRow[] _bRow = StageTable.Pinned<BatchRow>(MaxOwned);
     /// <summary>By rank, what the row is cut into batches on.</summary>
     private static readonly ulong[] _bWord = StageTable.Pinned<ulong>(MaxOwned);
-
-    /// <summary>The mesh LOD level a row draws at this frame, off the cull's own sphere and the pass's eye; 0 for a
-    /// model that ships its own <c>.lod</c> and for ground a decal sheet lies on (<see cref="DbBaseRunOnly"/>).</summary>
-    /// <summary>May this draw take a leaf-card level -- a share of its mesh's cards? Only where the stage pays
-    /// the missing cards back in opacity (cx_lodalpha.glsl): the stock lit stages of the blended class. A content
-    /// stage computes its own alpha, an unlit one never reads the gain, and an opaque part has no alpha to raise.</summary>
-    internal static bool LeafOk(int cls, bool lit, int feat)
-        => cls == (int)AlloyClass.Blended && lit && feat < (int)ShaderFeature.Content0 && Lod.Leaves.V;
-
-    /// <summary>An arena range's two coarse runs for the cull's per-view pick, each with its gain (0 = a simplified
-    /// run). A leaf-card level is left out for a draw that may not take one.</summary>
-    private static void LodRuns(int range, bool leafOk, out nint off1, out int cnt1, out byte gain1,
-                                out nint off2, out int cnt2, out byte gain2)
-    {
-        Db.MeshArena.LeafLevels(range, out off1, out cnt1, out gain1, out off2, out cnt2, out gain2);
-        if (leafOk) return;
-        if (gain1 != 0) { off1 = 0; cnt1 = 0; gain1 = 0; }
-        if (gain2 != 0) { off2 = 0; cnt2 = 0; gain2 = 0; }
-    }
-
-    /// <summary><see cref="RowLevel"/> for a draw on leaf-card levels: the same curve over a sphere of
-    /// <see cref="MeshLod.LeafRadius"/> at the part's distance, which is what cx_cull_c.glsl compares.</summary>
-    internal static int LeafRowLevel(int i)
-    {
-        if (!MeshLod.On || _lodScale <= 0f) return 0;
-        ref Sphere lsp = ref _dSph[i];
-        if (lsp.Radius >= NeverCull) return 0;
-        float dx = lsp.Center.X - _eyePos.X, dy = lsp.Center.Y - _eyePos.Y, dz = lsp.Center.Z - _eyePos.Z;
-        float dist = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
-        ClassifySlotCharacter(i, out bool isChar, out bool isPlayer);
-        return isChar
-            ? MeshLod.CharacterLevel(MeshLod.LeafRadius, dist, _lodScale, isPlayer)
-            : MeshLod.Level(MeshLod.LeafRadius, dist, _lodScale);
-    }
 
     internal static int RowLevel(int i)
     {
@@ -1958,90 +488,6 @@ public sealed unsafe partial class AlloyRenderer
             ? MeshLod.CharacterLevel(lsp.Radius, dist, _lodScale, isPlayer)
             : MeshLod.Level(lsp.Radius, dist, _lodScale);
     }
-
-    /// <summary>BW2: one frame in this many rebuilds every staged <see cref="BatchRow"/> the old way and counts
-    /// the disagreements. Power of two.</summary>
-    private const int BatchAuditEvery = 64;
-    private static long _bAudited, _bMismatch;
-    private static int _bLogged;
-
-    /// <summary>BW2: the row against the columns it was gathered from. A mismatch is a draw the cut would have
-    /// issued differently -- a wrong index range, a batch that should have been cut and was not -- so the first
-    /// few are named and the rest counted on the period line, which must read 0.</summary>
-    private static void AuditBatchRows(int routed)
-    {
-        for (int k = 0; k < routed; k++)
-        {
-            if (_pkVerdict[k] != Staged) continue;
-            BatchRow was = _bRow[k];
-            int i = _pass[k];
-            if (was.Slot != i) { BatchMismatch(k, i, "slot"); continue; }
-            // CX-120: the audit rebuilds a row the way the ENGINE path builds one -- off _oEntry, the census
-            // and the engine prim table, none of which a DB slot has. It reported a mismatch on every DB row
-            // and would have gone on doing so for ever, which is worse than no audit: a check that is always
-            // red is a check nobody reads. It needs a DB-mode rebuild of its own before it means anything.
-            if (_oDbPart[i] >= 0) continue;
-            _bAudited++;
-            int feat = ShaderFeatures.WithPose((int)_oFeat[i * 4], _oBone[i] >= 0);
-            int blend = (_oWash[i] << 16) | (AlloyClasses.Blends(_passCls[k]) ? (_oSrc[i] << 8) | _oDst[i] : 0);
-            IntPtr gobKey = OitPass.Dedupes && _passCls[k] == (int)AlloyClass.Blended
-                            && OitGrouped(DbObjAlpha(i), _oDecal[i] != 0, _oWash[i]) ? RunKey(i) : IntPtr.Zero;
-            bool posed = _oBone[i] >= 0, dangly = !posed && DanglyPrevNow(i);
-            bool moved = SlotMoverNow(i, posed, dangly);
-            // The LOD level is the one field the row DERIVES rather than copies, and it derives it on a worker
-            // from two pass-wide statics -- so it is the field this audit exists for: a wrong level picks the
-            // wrong MeshLod.Range, sets the wrong LodVaoBit and cuts the batch in the wrong place.
-            int lvl = 0;
-            if (MeshLod.On && _lodScale > 0f)
-            {
-                ref Sphere lsp = ref _dSph[i];
-                if (lsp.Radius < NeverCull)
-                {
-                    float dx = lsp.Center.X - _eyePos.X, dy = lsp.Center.Y - _eyePos.Y, dz = lsp.Center.Z - _eyePos.Z;
-                    lvl = MeshLod.Level(lsp.Radius, MathF.Sqrt(dx * dx + dy * dy + dz * dz), _lodScale);
-                }
-            }
-            string bad =
-                  was.Cls != _passCls[k] ? "class"
-                : was.Lit != _oLit[i] ? "lit"
-                : was.Dis != (_pkDis[k] != 0) ? "dissolve"
-                : was.Tid != _recTid[i] ? "diffuse tid"
-                : was.Slots != _recSlotMask[i] ? "slot mask"
-                : was.IdxCount != _cIdx[i] ? "index count"
-                : was.IdxOff != _cOff[i] ? "index offset"
-                : was.BaseVertex != _cBase[i] ? "base vertex"
-                : was.Vao != _oVao[i] ? "vao"
-                : was.Item != _oItem[i] ? "vdo item"
-                : was.Mode != _primTable[_oPrim[i]] ? "primitive mode"
-                : was.Feat != feat ? "feature"
-                : was.Blend != blend ? "blend"
-                : was.NoCull != _oNoCull[i] ? "two-sided"
-                : was.GobKey != gobKey ? "run gob"
-                : was.Entry != _oEntry[i] ? "census entry"
-                : was.HasGob != (_oGob[i] != IntPtr.Zero) ? "instanced"
-                : was.Moved != moved || was.Posed != posed || was.Dangly != dangly ? "mover"
-                : was.Lvl != lvl ? "LOD level"
-                : was.Src != _oSrc[i] || was.Dst != _oDst[i] || was.Wash != _oWash[i] ? "blend factors"
-                : null;
-            if (bad != null) BatchMismatch(k, i, bad);
-        }
-    }
-
-    private static void BatchMismatch(int k, int i, string what)
-    {
-        _bMismatch++;
-        if (_bLogged >= 6) return;
-        _bLogged++;
-        _log?.Always($"AlloyRenderer: [batchcheck] frame {_frameSeq} rank {k} slot {i}: the staged row's {what} "
-                   + "is not what the batch cut would have gathered -- the packed batch key is wrong, so this "
-                   + "frame's batches or draw arguments are too");
-    }
-
-    /// <summary>The <c>[alloy]</c> clause for the row audit.</summary>
-    private static string BatchAuditNote()
-        => _bAudited == 0 ? "" : $"; batchcheck {_bMismatch} mismatch(es) over {_bAudited} row(s) (must be 0)";
-
-    private static void ResetBatchAuditPeriod() { _bAudited = 0; _bMismatch = 0; }
 
     private const byte Skipped = 0, Staged = 1, Deferred = 2;
     /// <summary>Per-stage counters, one set per chunk, folded into the period statics after the join -- the
@@ -2170,18 +616,11 @@ public sealed unsafe partial class AlloyRenderer
         public Func<int, bool>? Turns;
         /// <summary>...and for a worker that hung and goes on when the pass is cut and not drawn yet.</summary>
         public Action? Woken;
-        public BatchCacheSlot? LastSrcSlot;
-        public int LastSrcBuildId;
-        public int LastSrcCount;
-        public int NextSrcBuildId;
-        public bool LastSrcSplitDraws;
     }
     private static readonly StageDispatchState _stageDispatch = new();
     /// <summary><c>/alloy threads N</c>: worker threads beside the main thread for the stage. 0 = serial.</summary>
     private static int _stageThreads => Renderer.Threads.V;
     private static readonly byte[] _pkVerdict = StageTable.Pinned<byte>(MaxOwned), _pkDis = StageTable.Pinned<byte>(MaxOwned);
-    /// <summary>By rank, what each draw is to the batches (<see cref="Cut"/>).</summary>
-    private static readonly CutTable.Opens[] _bOpens = StageTable.Pinned<CutTable.Opens>(MaxOwned);
     /// <summary>Of each share, from its first rank on, what the full stage has to do (<see cref="StageTable.Pass.Left"/>).</summary>
     private static readonly int[] _left = StageTable.Pinned<int>(MaxOwned);
     private static readonly StageTable.Todo[] _todo = StageTable.Pinned<StageTable.Todo>(MaxOwned);
@@ -2227,43 +666,6 @@ public sealed unsafe partial class AlloyRenderer
     /// (<see cref="PostChain"/>): a far-depth pixel below the band is fog, not sky. Default = no dome drew this
     /// view, so every far-depth pixel is the fog-coloured clear and is graded like the fogged geometry.</summary>
     internal static Matrix4x4 SkyInvVp;
-
-    /// <summary>Pick this slot's charted range, or offer its mesh to the charter if it has none. A chart is the
-    /// same arena section with the chart lane filled, so picking it is three integers, and
-    /// <see cref="LightmapBake.Enrol"/> on the back of it is the whole of baked lighting -- nothing else mints
-    /// a rect. Main thread; offers are budgeted, since each takes the arena lock and allocates the job.</summary>
-    private static bool DbChart(int i, int range, int lvl, ref nint idxOff, ref int baseVertex, ref int idxCount, ref int drawn)
-    {
-        if (range < 0) return false;
-        if (MeshChart.Range(ref _oChart[i], MeshChart.DbSlot, range, lvl,
-                            out int cb, out nint co, out int cc, out int clvl) && cc > 0)
-        {
-            idxOff = co; baseVertex = cb; idxCount = cc; drawn = clvl;
-            MeshChart.Drew(cc);
-            LightmapBake.Enrol(i, MeshChart.DbSlot, range);
-            return true;
-        }
-        if (_dbOfferBudget > 0 && MeshChart.HasRoom() && MeshChart.OfferDb(range)) _dbOfferBudget--;
-        return false;
-    }
-
-    /// <summary>The run a DB draw takes, in order: the charted copy of this mesh where one has LANDED (the
-    /// same lookup that enrols the slot for the lightmap), else the plain range's own run at the level the
-    /// batch row earned. A chart that has not landed -- or was refused, which is for the session -- must
-    /// fall through: most of a scene is bakeable, so an <c>else</c> here is full detail for every tile.</summary>
-    internal static void DbRuns(int i, int range, int lvl, bool chartArmed,
-                                ref nint idxOff, ref int baseVertex, ref int idxCount, ref int drawn)
-        => DbRunsTracked(i, range, lvl, chartArmed, ref idxOff, ref baseVertex, ref idxCount, ref drawn, out _);
-
-    private static void DbRunsTracked(int i, int range, int lvl, bool chartArmed,
-                                      ref nint idxOff, ref int baseVertex, ref int idxCount, ref int drawn, out bool charted)
-    {
-        if (chartArmed && DbBakeable(i)
-            && DbChart(i, range, lvl, ref idxOff, ref baseVertex, ref idxCount, ref drawn))
-        { charted = true; return; }
-        charted = false;
-        if (lvl > 0) ArenaLevelRuns(range, lvl, ref idxOff, ref baseVertex, ref idxCount, ref drawn);
-    }
 
     /// <summary>An arena range's index run at detail level <paramref name="lvl"/>, in place of the base run
     /// the stage resolved. A level the simplifier declined falls back to the finest that exists, so a part

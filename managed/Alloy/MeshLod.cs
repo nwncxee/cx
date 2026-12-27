@@ -149,6 +149,9 @@ internal static class MeshLod
     /// <summary>The world edge: a new area's triangles are its own, so the per-level tally restarts.</summary>
     internal static void Revoke() => Array.Clear(_drawnTris);
 
+    /// <summary>The triangles counted at level <paramref name="lod"/> since the last period.</summary>
+    internal static long DrawnForCheck(int lod) => _drawnTris[lod];
+
     /// <summary>The settings panel's status block.</summary>
     internal static string Describe()
         => !On ? "off -- every mesh draws as authored"
@@ -204,16 +207,6 @@ internal static class MeshLod
         rc = 0; rl = 0;
         check.Expect(!AlloyRenderer.ArenaLevelRuns(-1, 2, ref ro, ref rb, ref rc, ref rl) && rc == 0,
           "a slot with no arena range substituted a run anyway");
-        check.Expect(!AlloyRenderer.DbSlot(0), "the order check's stand-in slot holds a DB part");
-        ro = 0; rb = 0; rc = 0; rl = 0;
-        AlloyRenderer.DbRuns(0, three, 2, chartArmed: true, ref ro, ref rb, ref rc, ref rl);
-        check.Expect(rc == 3 && rl == 2, "a chart that has not landed does not fall through to the level run");
-        rc = 0; rl = 0;
-        AlloyRenderer.DbRuns(0, three, 0, chartArmed: false, ref ro, ref rb, ref rc, ref rl);
-        check.Expect(rc == 0, "a draw at level 0 substituted a run");
-        rc = 0; rl = 0;
-        AlloyRenderer.DbRuns(0, -1, 2, chartArmed: false, ref ro, ref rb, ref rc, ref rl);
-        check.Expect(rc == 0, "a slot with no recipe substituted a run");
 
         check.Expect(AlloyRenderer.ArenaLevels(three, out uint sc1, out uint sf1, out uint sc2, out uint sf2)
                      && sc1 == 6 && sc2 == 3 && sf2 - sf1 == 6,

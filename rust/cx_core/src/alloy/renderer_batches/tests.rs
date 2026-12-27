@@ -218,21 +218,6 @@ fn cut_census_boundaries_and_cull_relocation_work() {
     assert_eq!(b.water_end, 10);
     assert_eq!(b.oit_from, 6);
     assert_eq!(b.oit_to, 8);
-
-    // Rebase CullSrcRec saturates instead of underflowing.
-    let mut recs = [
-        CullSrcRecPod { batch: 5, out_base: 10, ..Default::default() },
-        CullSrcRecPod { batch: 1, out_base: 2, ..Default::default() },
-    ];
-    let d_count = [30, -9];
-    let d_lvl = [0u8, 2u8];
-    let tris = rebase_cull_src_and_tris(&mut recs, &d_count, &d_lvl, 3, 5);
-    assert_eq!(recs[0].batch, 2);
-    assert_eq!(recs[0].out_base, 5);
-    assert_eq!(recs[1].batch, 0);
-    assert_eq!(recs[1].out_base, 0);
-    assert_eq!(tris.lod0, 10);
-    assert_eq!(tris.lod2, 0);
 }
 
 #[test]

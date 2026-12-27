@@ -121,20 +121,24 @@ internal static unsafe partial class MeshChart
     private static readonly SlotJobTable<Job, Entry> _jobs = new(MaxEntries, MaxPending, static j => -j.IdxCount);
     private static Dictionary<long, Entry> _table => _jobs.Entries;
 
-    /// <summary>Bumped by every edit that can change a <see cref="Range"/> answer (file, drop, the
-    /// world edge): a <see cref="RangeMemo"/> stamped with an older one re-probes. Starts at 1 so a
-    /// zeroed memo is stale.</summary>
-    private static int _epoch = 1;
-
-    /// <summary>One caller slot's cached <see cref="Range"/> answer, valid while the table epoch, the key and
-    /// the asked LOD all match: the per-part draw skips the dictionary probe and its Entry copy.</summary>
-    internal struct RangeMemo
+    /// <summary>Tells the batches (<see cref="BatchTable.Charts"/>) what the table has at <paramref name="key"/> now. Every edit of the
+    /// table does, for no draw looks into it.</summary>
+    private static void Tell(long key)
     {
-        internal long Key;
-        internal nint Off;
-        internal int Epoch, Base, Count;
-        internal byte Lod, Level;
-        internal bool Hit;
+        if (!IsDb(key, out int seat)) return;
+        BatchTable.Charts[seat] = _table.TryGetValue(key, out Entry e)
+            ? new() { Known = 1, Sig = e.Sig, Range = e.Done && e.Refused == Refusal.None && e.Range > 0 ? e.Range : 0 }
+            : default;
+    }
+
+    /// <summary>What is at <paramref name="key"/> goes.</summary>
+    private static void Untell(long key) { if (IsDb(key, out int seat)) BatchTable.Charts[seat] = default; }
+
+    /// <summary>Is the key a scene-DB mesh's (<see cref="DbSlot"/>), and of which seat of the arena?</summary>
+    private static bool IsDb(long key, out int seat)
+    {
+        seat = (int)key;
+        return RustHost.P19AsyncSlotKeySlot(key) == DbSlot && (uint)seat < (uint)BatchTable.Charts.Length;
     }
 
     /// <summary>One mesh handed to the worker and back. Input arrays are DENSE: <see cref="Offer"/> remaps
@@ -288,6 +292,7 @@ internal static unsafe partial class MeshChart
         _offered++;
         CX.Alloy.Db.MeshArena.MarkOffered(range);
         _jobs.Offer(j, j.Key, sig);
+        Tell(KeyOf(DbSlot, range));
         return true;
     }
 
@@ -303,7 +308,7 @@ internal static unsafe partial class MeshChart
         {
             if (have.Sig == sig) return false;
             _table.Remove(KeyOf(slot, item));   // the item was refilled under the same key: chart the new mesh
-            _epoch++;
+            Tell(KeyOf(slot, item));
             Drop(have);
         }
         if (_table.Count >= MaxEntries) { _tableFull++; return false; }
@@ -545,8 +550,8 @@ internal static unsafe partial class MeshChart
     {
         if (!_table.TryGetValue(j.Key, out Entry claim) || claim.Sig != j.Sig || claim.Done) return;
         _table.Remove(j.Key);
+        Tell(j.Key);
         CX.Alloy.Db.MeshArena.ReturnBakeOffer(j.Range, j.Sig);
-        _epoch++;
     }
 
     /// <summary>Collect what the worker finished into the arenas. Inside the frame, once a frame, before
@@ -606,7 +611,7 @@ internal static unsafe partial class MeshChart
             }
             else if (_logLeft-- > 0)
                 _log?.Info($"MeshChart: mesh {j.IdxCount / 3} tris {j.VertCount} verts -> {j.OutVerts} charted verts, atlas {j.W}x{j.H} ({(j.Hit ? "cache hit" : "built")}), lod {lod1 / 3}/{lod2 / 3}" + (j.Loose > 0 ? $", {j.Loose} loose verts (no face)" : ""));
-            if (_jobs.File(j.Key, j.Sig, e)) _epoch++;
+            if (_jobs.File(j.Key, j.Sig, e)) Tell(j.Key);
             else Drop(e);   // nobody claimed it: the reference goes straight back
             _jobs.Recycle(j);
         }
@@ -673,23 +678,6 @@ internal static unsafe partial class MeshChart
     private static bool Current(int slot, int item, in Entry e)
         => slot != DbSlot || e.Sig == CX.Alloy.Db.MeshArena.SigOf(item);
 
-    /// <summary><see cref="Range"/> through the caller's <paramref name="m"/>: one probe per (key, LOD) per
-    /// table epoch instead of one per call.</summary>
-    internal static bool Range(ref RangeMemo m, int slot, int item, int lod, out int baseVertex, out nint off, out int count, out int level)
-    {
-        if (!ArenaResident) { baseVertex = 0; off = 0; count = 0; level = 0; return false; }
-        long key = KeyOf(slot, item);
-        // the arena's epoch is part of this one: a free there retires every offset a memo cached
-        int epoch = _epoch + CX.Alloy.Db.MeshArena.Epoch;
-        if (m.Epoch != epoch || m.Key != key || m.Lod != lod)
-        {
-            m.Hit = Range(slot, item, lod, out m.Base, out m.Off, out m.Count, out int lvl);
-            m.Key = key; m.Epoch = epoch; m.Lod = (byte)lod; m.Level = (byte)lvl;
-        }
-        baseVertex = m.Base; off = m.Off; count = m.Count; level = m.Level;
-        return m.Hit;
-    }
-
     /// <summary>The atlas size a charted mesh's UVs are in, its content key and its own-space bounds, for the
     /// bake. False = not charted (yet, or refused).</summary>
     internal static bool Atlas(int slot, int item, out int w, out int h, out ulong content, out Vector3 bmin, out Vector3 bmax)
@@ -707,8 +695,8 @@ internal static unsafe partial class MeshChart
     /// longer there. Arena bytes stay until <see cref="Revoke"/>.</summary>
     internal static void ForgetSlot(int slot)
     {
+        if (slot == DbSlot) foreach (long key in _table.Keys) Untell(key);
         _jobs.ForgetSlot(slot, static e => Drop(e));
-        _epoch++;
     }
 
     /// <summary>The world edge: every (slot, item) key means nothing, and every arena reference those keys
@@ -716,12 +704,11 @@ internal static unsafe partial class MeshChart
     /// content, so an area change invalidates nothing in it.</summary>
     internal static void Revoke()
     {
-        foreach (var kv in _table) Drop(kv.Value);
+        foreach (var kv in _table) { Drop(kv.Value); Untell(kv.Key); }
         _jobs.Revoke();
         _cancel.Current = default;
         // and the offer marks, or the next area charts nothing: the mark says a range is the charter's already
         CX.Alloy.Db.MeshArena.ClearOfferMarks();
-        _epoch++;
         _offered = _hit = _missed = _built = _refused = _stale = _lodBig = _lodKept = 0; Array.Clear(_refusedBy);
         _logLeft = LogCap;
     }

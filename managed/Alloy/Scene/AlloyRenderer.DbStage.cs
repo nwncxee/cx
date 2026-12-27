@@ -222,7 +222,6 @@ public sealed unsafe partial class AlloyRenderer
                        + $"meshbox=({bmin.X:F2},{bmin.Y:F2},{bmin.Z:F2})..({bmax.X:F2},{bmax.Y:F2},{bmax.Z:F2}) r={brad:F2} "
                        + $"eye=({_eyePos.X:F2},{_eyePos.Y:F2},{_eyePos.Z:F2})");
         }
-        _oDbLevel[i] = (byte)level;
 
         // ---- textures: a handle per slot, no re-fetch and no poll ----
         int slots = _oSlots[i];
@@ -393,7 +392,7 @@ public sealed unsafe partial class AlloyRenderer
             if ((one & StageTable.Touch.StillBox) != 0)
             {
                 _staticBox.Gen++;
-                if (InStaticBatch(slot)) _staticBox.BatchGen++;
+                if (BatchTable.Keeps(slot)) _staticBox.BatchGen++;
             }
             if ((one & StageTable.Touch.Flipped) != 0) NoteCastFlip(slot, (one & StageTable.Touch.Casts) != 0, ref c);
         }
@@ -596,7 +595,7 @@ public sealed unsafe partial class AlloyRenderer
                 if (StaticBoxMoved(i, in held, in lo, in hi))
                 {
                     _staticBox.Gen++;
-                    if (InStaticBatch(i)) _staticBox.BatchGen++;
+                    if (BatchTable.Keeps(i)) _staticBox.BatchGen++;
                 }
                 held.Min = lo; held.Max = hi;
                 BoxGen++;
@@ -656,9 +655,6 @@ public sealed unsafe partial class AlloyRenderer
     /// disagree.</summary>
     private static int DbVaoKey(int i)
         => (int)MeshArena.FormatOf(DrawRecipe.Range(_oDbRecipe[i]));
-
-    /// <summary>The mesh-LOD level the arena gave this slot's last stage; the batch cut reads it back.</summary>
-    internal static readonly byte[] _oDbLevel = new byte[MaxOwned];
 
     /// <summary>Chart offers left this frame. An area's whole tile set would otherwise be read off the arena
     /// in one pass -- each offer takes the arena lock and allocates the job's arrays -- so the enrolment is

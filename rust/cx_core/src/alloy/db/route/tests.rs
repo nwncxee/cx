@@ -8,7 +8,7 @@ use crate::alloy::renderer_scene::{SceneBox, VIS_DRIFT_UNITS, VIS_WHY_FULL, VIS_
 use alloc::vec;
 use core::ptr::null;
 
-const HERE: u32 = 7;
+pub const HERE: u32 = 7;
 const FAR: f32 = 100.0;
 /// A pair that makes its own alpha, and one that is not cut before the camera.
 const OWN_ALPHA: f32 = 2.0;
@@ -18,53 +18,50 @@ const ONCE: u32 = PERSPECTIVE | LISTED | PREPARE;
 const EVERY: u32 = PERSPECTIVE | PREPARE;
 
 /// Everything a pass reads, a part an object, each `x` along the first axis; every fourth object moves.
-struct World {
-    seated: Seated,
-    route: Route,
-    parts: RecordTable,
-    objects: RecordTable,
-    part_obj: Kept<[u32]>,
-    root: Kept<[u32]>,
-    unseen: Kept<[Unseen]>,
-    tint: Kept<[[f32; 4]]>,
-    scene: Kept<[u32]>,
-    shown: Kept<[u8]>,
-    world: Kept<[[f32; 16]]>,
-    through: Kept<[f32]>,
-    fade: Kept<[f32]>,
-    level: Kept<[u8]>,
-    dissolve: Kept<[f32]>,
-    material: Kept<[Material]>,
-    sphere: Kept<[[f32; 4]]>,
-    record: Kept<[Record]>,
-    coverage: Kept<[u8]>,
-    src: Kept<[u8]>,
-    dst: Kept<[u8]>,
-    decal: Kept<[u8]>,
-    fading: Kept<[u8]>,
-    cast_ok: Kept<[u8]>,
-    dangly_at: Kept<[i32]>,
-    moved_at: Kept<[i32]>,
-    moves: Kept<[u8]>,
-    middle: Kept<[f32]>,
-    wet: Kept<[u32]>,
-    bobs: Kept<[u8]>,
-    falls: Kept<[u64]>,
-    kept: Kept<[u64]>,
-    waiting: [Kept<[i32]>; 2],
-    counts: (i32, i32, i32),
-    enroll: Kept<[i32]>,
-    strikes: Kept<[u8]>,
-    until: Kept<[i32]>,
-    slot: Kept<[i32]>,
-    cls: Kept<[u8]>,
-    alpha: Kept<[f32]>,
-    cut: Kept<[u8]>,
-    columns: Kept<Columns>,
-    traits: [u8; 5],
-    x: f32,
-    frame: i32,
-    clocks: (i64, i64),
+pub struct World {
+    pub seated: Seated,
+    pub route: Route,
+    pub parts: Kept<RecordTable>,
+    pub objects: Kept<RecordTable>,
+    pub part_obj: Kept<[u32]>,
+    pub root: Kept<[u32]>,
+    pub unseen: Kept<[Unseen]>,
+    pub tint: Kept<[[f32; 4]]>,
+    pub scene: Kept<[u32]>,
+    pub shown: Kept<[u8]>,
+    pub world: Kept<[[f32; 16]]>,
+    pub through: Kept<[f32]>,
+    pub fade: Kept<[f32]>,
+    pub level: Kept<[u8]>,
+    pub dissolve: Kept<[f32]>,
+    pub material: Kept<[Material]>,
+    pub sphere: Kept<[[f32; 4]]>,
+    pub record: Kept<[Record]>,
+    pub coverage: Kept<[u8]>,
+    pub src: Kept<[u8]>,
+    pub dst: Kept<[u8]>,
+    pub decal: Kept<[u8]>,
+    pub fading: Kept<[u8]>,
+    pub cast_ok: Kept<[u8]>,
+    pub dangly_at: Kept<[i32]>,
+    pub moved_at: Kept<[i32]>,
+    pub moves: Kept<[u8]>,
+    pub middle: Kept<[f32]>,
+    pub wet: Kept<[u32]>,
+    pub bobs: Kept<[u8]>,
+    pub falls: Kept<[u64]>,
+    pub kept: Kept<[u64]>,
+    pub waiting: [Kept<[i32]>; 2],
+    pub counts: (i32, i32, i32),
+    pub slot: Kept<[i32]>,
+    pub cls: Kept<[u8]>,
+    pub alpha: Kept<[f32]>,
+    pub cut: Kept<[u8]>,
+    pub columns: Kept<Columns>,
+    pub traits: Kept<[u8; 5]>,
+    pub x: f32,
+    pub frame: i32,
+    pub clocks: (i64, i64),
 }
 
 fn at(x: f32) -> [f32; 16] {
@@ -96,9 +93,9 @@ struct Told {
 }
 
 impl World {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let seated = Seated::new();
-        let (mut parts, mut objects) = (RecordTable::new(32, false, false), RecordTable::new(32, false, false));
+        let (mut parts, mut objects) = (Kept::new(RecordTable::new(32, false, false)), Kept::new(RecordTable::new(32, false, false)));
         let mut part_obj = Kept::all(0, N);
         for _ in 1..N {
             let id = objects.alloc();
@@ -115,7 +112,7 @@ impl World {
         (db.part_obj, db.obj_root, db.obj_flags) = (part_obj.lent(), root.lent(), seated.db.flags.lent());
         (db.obj_unseen, db.obj_tint, db.obj_scene, db.obj_lod_shown) = (unseen.lent(), tint.lent(), scene.lent(), shown.lent());
         (db.part_world, db.part_alpha, db.part_fade, db.part_lod_tree) = (world.lent(), through.lent(), fade.lent(), level.lent());
-        let scenes = Scene { db, part_dissolve: dissolve.lent(), part_material: material.lent(), obj_world: world.lent() };
+        let scenes = Scene { db, part_dissolve: dissolve.lent(), part_slot: seated.db.seat.lent(), part_material: material.lent(), obj_world: world.lent() };
         // SAFETY: as above; the tables are named before each pass, for the world moves until then.
         let (route, columns) = unsafe { (Route::over(seated.seats.view(), scenes), core::mem::zeroed()) };
         Self {
@@ -138,15 +135,12 @@ impl World {
             kept: Kept::all(0, 1),
             waiting: [Kept::all(0, N), Kept::all(0, N)],
             counts: (0, 0, 0),
-            enroll: Kept::all(0, N),
-            strikes: Kept::all(0, N),
-            until: Kept::all(0, N),
             slot: Kept::all(0, N),
             cls: Kept::all(0, N),
             alpha: Kept::all(0.0, N),
             cut: Kept::all(0, N),
             columns: Kept::new(columns),
-            traits: [0, 0, traits::ALPHA, traits::WHOLE, 0],
+            traits: Kept::new([0, 0, traits::ALPHA, traits::WHOLE, 0]),
             x: 0.0,
             frame: 1,
             clocks: (0, 0),
@@ -154,14 +148,14 @@ impl World {
     }
 
     /// `part` sits down at `x` with a record that was built.
-    fn sit(&mut self, part: usize, cls: u8, x: f32) -> usize {
+    pub fn sit(&mut self, part: usize, cls: u8, x: f32) -> usize {
         let i = self.seated.sit(part, 0, cls);
         self.stand(part, x);
         self.built(i);
         i
     }
 
-    fn stand(&mut self, part: usize, x: f32) {
+    pub fn stand(&mut self, part: usize, x: f32) {
         self.world[part] = at(x);
         if let Ok(i) = usize::try_from(self.seated.db.seat[part]) {
             self.sphere[i] = [x, 0.0, 0.0, 1.0];
@@ -169,17 +163,17 @@ impl World {
         }
     }
 
-    fn gate(&self, i: usize) -> &Gate {
+    pub fn gate(&self, i: usize) -> &Gate {
         // SAFETY: a slot of the seats, whose gates are atomics.
         unsafe { &*self.seated.seats.view().gate.add(i) }
     }
 
-    fn built(&self, i: usize) {
+    pub fn built(&self, i: usize) {
         self.gate(i).rec_gen.store(1, Relaxed);
         self.gate(i).rec_enroll.store(self.gate(i).enroll.load(Relaxed), Relaxed);
     }
 
-    fn told(&mut self, asked: u32) -> Pass {
+    pub fn told(&mut self, asked: u32) -> Pass {
         let (s, t) = (&self.seated, &self.seated.at);
         let c = &mut *self.columns;
         (c.cls, c.src, c.dst, c.wash, c.decal) = (t.cls.lent(), self.src.lent(), self.dst.lent(), t.wash.lent(), self.decal.lent());
@@ -188,7 +182,7 @@ impl World {
         (c.world_box, c.cast_ok, c.fading) = (t.bounds.lent().cast::<SceneBox>(), self.cast_ok.lent(), self.fading.lent());
         (c.moved_at, c.dangly_at) = (self.moved_at.lent(), self.dangly_at.lent());
         let db = &mut self.route.scene.db;
-        (db.parts, db.objects) = (&raw const self.parts, &raw const self.objects);
+        (db.parts, db.objects) = (self.parts.lent(), self.objects.lent());
         Pass {
             slot: self.slot.lent(),
             cls: self.cls.lent(),
@@ -203,12 +197,11 @@ impl World {
             record: self.record.lent(),
             wet: self.wet.lent(),
             bobs: self.bobs.lent(),
-            traits: self.traits.as_ptr(),
+            traits: self.traits.lent().cast(),
             falls: if self.falls[0] == 0 { null() } else { self.falls.lent() },
             kept: self.kept.lent(),
             waiting: self.waiting[0].lent(),
             waiting_blended: self.waiting[1].lent(),
-            cooling: Cooling { enroll: self.enroll.lent(), strikes: self.strikes.lent(), until: self.until.lent() },
             part_clock: self.clocks.0,
             object_clock: self.clocks.1,
             flags: asked,
@@ -255,7 +248,7 @@ impl World {
         self.pass(ONCE | FREE).0
     }
 
-    fn seat(&self, part: usize) -> usize {
+    pub fn seat(&self, part: usize) -> usize {
         self.seated.db.seat[part] as usize
     }
 
@@ -575,22 +568,22 @@ fn who_was_taken_down_and_moved_waits_and_then_for_good() {
     assert_eq!(still(&mut w), 1);
     let gate = w.gate(i).enroll.load(Relaxed);
     // C# found that it moved: out for a while
-    (w.enroll[i], w.strikes[i], w.until[i]) = (gate, 1, w.frame + 3);
+    w.gate(i).cool(Cooling { enroll: gate, until: w.frame + 3, strikes: 1 });
     assert_eq!(still(&mut w), 0);
     w.frame += 3;
-    assert_eq!((still(&mut w), w.until[i], w.strikes[i]), (1, 0, 1), "it stood still in the meantime");
+    assert_eq!((still(&mut w), w.gate(i).cooling().until, w.gate(i).cooling().strikes), (1, 0, 1), "it stood still in the meantime");
     // it moves in the very frame it would be let in
-    w.until[i] = w.frame;
+    w.gate(i).cool(Cooling { until: w.frame, ..w.gate(i).cooling() });
     w.parts.mark(1, 1, |_| true);
-    assert_eq!((still(&mut w), w.strikes[i]), (0, 2));
-    assert!(w.until[i] > w.frame);
-    w.until[i] = NEVER;
+    assert_eq!((still(&mut w), w.gate(i).cooling().strikes), (0, 2));
+    assert!(w.gate(i).cooling().until > w.frame);
+    w.gate(i).cool(Cooling { until: NEVER, ..w.gate(i).cooling() });
     w.frame += 1 << 20;
     assert_eq!(still(&mut w), 0);
     // the slot is handed on: what it was kept out for is not this one's
     w.seated.go(1);
     assert_eq!(w.sit(2, 0, 5.0), i);
-    assert_eq!((still(&mut w), w.until[i], w.strikes[i]), (1, 0, 0));
+    assert_eq!((still(&mut w), w.gate(i).cooling().until, w.gate(i).cooling().strikes), (1, 0, 0));
 }
 
 #[test]
