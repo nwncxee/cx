@@ -88,7 +88,7 @@ public sealed unsafe partial class AlloyRenderer
             Frame("a full list");
             s.DirtyAll = true; Name(150, 5, 6); Frame("all are marked");
             table++; Array.Clear(device); s.DirtyAll = true; Frame("another table");
-            table++; Array.Clear(device); s.DirtyAll = true; Frame("the device is lost", checks: false);   // the places of the table before are taken for known: the row says so
+            table++; Array.Clear(device); s.DirtyAll = true; Frame("the device is lost");
             for (int step = 0; step < 60; step++)
             {
                 for (int n = Any(6); n > 0; n--)

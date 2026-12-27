@@ -111,10 +111,13 @@ fn a_texture_is_asked_for_once_for_as_long_as_it_stands() {
 
 #[test]
 fn whatever_the_places_hang_on_asks_anew() {
-    let turns: [fn(&mut Keys); 3] = [|k| k.moved += 1, |k| k.white += 5, |k| k.none += 5];
+    let turns: [fn(&mut Keys); 4] = [|k| k.moved += 1, |k| k.white += 5, |k| k.none += 5, |k| k.table += 1];
     for turn in turns {
         let mut d = Device::new();
         turn(&mut d.keys);
+        if d.keys.table != 1 {
+            d.places.fill([0; MAPS]);
+        }
         d.frame(&[3], false);
         assert_eq!(d.asked.len(), 1);
         d.frame(&[3], false);
@@ -126,6 +129,18 @@ fn whatever_the_places_hang_on_asks_anew() {
     d.keys.moved += 1;
     d.frame(&[3], false);
     assert_eq!((d.sends.turn, d.asked.len(), d.sends.known[4].turn), (1, 1, 0));
+}
+
+/// The device is lost, or its table has to grow, again and again, while nothing else changes.
+#[test]
+fn a_table_made_anew_holds_nothing_of_the_one_before() {
+    let mut d = Device::new();
+    for _ in 0..3 {
+        d.keys.table += 1;
+        d.places.fill([0; MAPS]);
+        assert!(d.frame(&[], true));
+        assert!(d.places.iter().all(|p| !p.contains(&0)));
+    }
 }
 
 #[test]
@@ -176,6 +191,11 @@ fn a_long_session_leaves_what_every_record_asked_for() {
                 d.place[1 + any(TEXTURES - 1)] = any(3) as u32 * (200 + any(50) as u32);
                 d.keys.moved += 1;
                 // who samples it is marked by whoever moved it
+                all = true;
+            }
+            1 => {
+                d.keys.table += 1;
+                d.places.fill([0; MAPS]);
                 all = true;
             }
             _ => {}

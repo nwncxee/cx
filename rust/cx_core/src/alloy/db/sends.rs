@@ -81,12 +81,9 @@ impl Sends {
         if keys.table != self.keys.table || self.places.len() < n {
             self.places.clear();
             self.places.resize(n, [0; MAPS]);
-            self.turn = 0;
-        }
-        if self.known.len() < n {
+            // what was known was of the places before
             self.known.clear();
             self.known.resize(n, Known::default());
-            self.turn = 0;
         }
         if keys != self.keys || self.turn == 0 {
             self.keys = keys;

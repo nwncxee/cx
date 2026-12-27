@@ -9,6 +9,9 @@
 # wanted        the textures without room that were asked for since, by number
 #
 # A row changes when what a frame sends does, in the commit that means it to, with the reason here. A port changes none.
+#
+# `the device is lost` and `any 0` behind it: a table made anew forgets what was known of the places before. The count of turns began
+# again with it, and a record last looked at in the first turn of an earlier table kept place 0 in the new one.
 send	everything	whole records - textures - holds ca26a265 wanted -
 send	nothing	runs records - textures - holds ca26a265 wanted -
 send	one record, as it was	runs records 5+1 textures - holds ca26a265 wanted -
@@ -32,8 +35,8 @@ send	every other record	runs records 0+199 textures 0+199 holds 882a5fef wanted 
 send	a full list	runs records 0+1021 textures 200+821 holds 4f5be70f wanted 8
 send	all are marked	whole records - textures - holds 99c37ac7 wanted 8
 send	another table	whole records - textures - holds 99c37ac7 wanted 8
-send	the device is lost	whole records - textures - holds 03daffe5 wanted 8
-send	any 0	runs records 0+1 textures 0+1 holds 2ca1d8e7 wanted 8
+send	the device is lost	whole records - textures - holds 99c37ac7 wanted 8
+send	any 0	runs records 0+1 textures 0+1 holds ee4c9b2e wanted 8
 send	any 1	whole records - textures - holds 994ce38f wanted 8
 send	any 2	runs records 22+1 53+1 125+1 textures 53+1 125+1 holds e73603ca wanted 8
 send	any 3	runs records 101+1 179+3 965+1 1035+1 textures 101+1 965+1 holds 57c8d37b wanted 8
