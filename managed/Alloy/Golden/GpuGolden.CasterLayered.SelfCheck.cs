@@ -54,8 +54,8 @@ internal static partial class GpuGolden
         }
         int area = col * side;
         check.Expect(solidOk == area, $"the {what} layered solid column baked at its own depth everywhere, under an idle batch nearer ({solidOk}/{area})");
-        check.Expect(holes > 0 && cut > 0 && stray == 0 && holes + cut == area,
-                     $"the {what} layered masked column is cut by its checker and nothing else, under a masked batch past the cut blocks ({cut} drawn, {holes} holes, {stray} stray)");
+        check.Expect(cut == area / 2 && holes == area / 2 && stray == 0,
+                     $"the {what} layered masked column is cut by its checker and nothing else, its kept texels' low alpha dithering none away, under a masked batch past the cut blocks ({cut} drawn, {holes} holes, {stray} stray)");
         check.Expect(twinOk == area, $"the {what} layered content column with no twin baked solid, under a batch with no format ({twinOk}/{area})");
         check.Expect(blank == area, $"the {what} layered blended content column with no twin sat out ({blank}/{area} clear)");
         check.Expect(mirrored == side * side, $"the {what} layered second view baked the first mirrored into layer 1 ({mirrored}/{side * side})");

@@ -43,17 +43,23 @@ public sealed unsafe partial class CasterPass
     /// from a float equality goes wrong silently the day one of the three values moves or becomes a knob.</summary>
     internal enum CasterCut : byte
     {
-        /// <summary>The engine's own <c>fAlphaDiscardValue</c> -- what makes a leaf cast a leaf.</summary>
+        /// <summary>The engine's own <c>fAlphaDiscardValue</c> -- what makes a leaf cast a leaf. Past the cut its alpha is
+        /// no opacity: the colour pass draws the texel solid, and a mip's alpha is rescaled to hold the sheet's
+        /// coverage at the cut (<see cref="Db.MipChain"/>), which leaves a kept texel just above it. So only the
+        /// object's fade dithers it.</summary>
         Cutout = 0,
         /// <summary>Env-mapped: the diffuse alpha is reflectivity, so only empty texels may punch through.</summary>
         EnvAlpha = 1,
         /// <summary>A declared coverage material: the layer's own cut, so the shadow drops exactly the texels
         /// the draw does rather than cutting a hard 0.2 hole out of geometry that draws nearly solid.</summary>
         Coverage = 2,
+        /// <summary>The engine's cut on a diffuse whose alpha the colour pass blends by (glass, a soft-alpha body): what
+        /// passes the cut dithers on that alpha, and casts a partial shadow.</summary>
+        Graded = 3,
         /// <summary>An opaque content caster: no alpha cutout and no dither.</summary>
-        Opaque = 3,
+        Opaque = 4,
         /// <summary>An opaque content caster whose object is faded under 1: no alpha cutout, dithered on record alpha.</summary>
-        OpaqueFade = 4,
+        OpaqueFade = 5,
     }
 
     /// <summary>The threshold each kind tests at -- the one place a kind becomes a number.</summary>
@@ -70,13 +76,19 @@ public sealed unsafe partial class CasterPass
     internal static CasterCut CutFor(bool coverage, bool envAlpha)
         => coverage ? CasterCut.Coverage : envAlpha ? CasterCut.EnvAlpha : CasterCut.Cutout;
 
+    /// <summary>The kind a masked caster stages at: a cut-out whose alpha <paramref name="weighs"/> (the draw blends by it,
+    /// or the diffuse is graded enough to be glass) is <see cref="CasterCut.Graded"/>; every other kind stands.</summary>
+    internal static CasterCut MaskCutFor(CasterCut kind, bool weighs)
+        => kind == CasterCut.Cutout && weighs ? CasterCut.Graded : kind;
+
     /// <summary>Threshold kind for a content caster twin. An own-alpha content shader ignores material env-alpha
-    /// downgrades because its computed <c>FragmentColor.a</c> is coverage rather than reflectivity.</summary>
-    internal static CasterCut ContentCutFor(bool opaque, bool faded, bool coverage, bool envAlpha, bool ownAlpha)
+    /// downgrades because its computed <c>FragmentColor.a</c> is coverage rather than reflectivity. A blended or faded
+    /// one dithers on that alpha; one drawn as a cut-out is only cut (<see cref="ContentDitherFor"/>).</summary>
+    internal static CasterCut ContentCutFor(bool opaque, bool faded, bool blended, bool coverage, bool envAlpha, bool ownAlpha)
         => opaque ? (faded ? CasterCut.OpaqueFade : CasterCut.Opaque)
          : coverage ? CasterCut.Coverage
          : (!ownAlpha && envAlpha) ? CasterCut.EnvAlpha
-         : CasterCut.Cutout;
+         : MaskCutFor(CasterCut.Cutout, blended || faded);
 
     /// <summary>The ordered-dither block for a batch of this kind. A coverage batch always dithers: the
     /// dither IS how the shadow map carries fractional coverage, so at 0 its cut would stamp a near-solid
@@ -87,6 +99,10 @@ public sealed unsafe partial class CasterPass
         CasterCut.Coverage => Math.Max(_maskDither, 1),
         _ => _maskDither,
     };
+
+    /// <summary><see cref="DitherFor"/> for a content twin. Its stage dithers on its own alpha times the fade and has no
+    /// flag to leave the alpha out, so a hard cut-out takes the binary cut instead.</summary>
+    internal static int ContentDitherFor(CasterCut kind) => kind == CasterCut.Cutout ? 0 : DitherFor(kind);
 
     /// <summary>Does this texture carry coverage? Answered once by a level-0 readback, because
     /// <c>Material::GetIsOpaque</c> @0x4c6190 short-circuits on an env map, the gob alpha and its own memo,

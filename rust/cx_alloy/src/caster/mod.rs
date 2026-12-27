@@ -30,7 +30,7 @@ mod tests;
 pub const FORMATS: usize = 4;
 
 /// The cut kinds a masked stage is bound at (C# `CutKinds`): the cut block holds one loose block per kind.
-pub const CUT_KINDS: u8 = 3;
+pub const CUT_KINDS: u8 = 4;
 
 /// A batch's stage (C# `CasterPass.StageSolid` ... `StageContentBlend`).
 pub mod stage {

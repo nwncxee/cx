@@ -5,12 +5,12 @@ using CX.Rhi;
 namespace CX.Framework;
 
 /// <summary>Each cut kind's dither, as <c>CasterPass.DitherFor</c> answers it.</summary>
-[InlineArray(3)]
+[InlineArray(4)]
 internal struct RustAlloyCasterDithers { private int _e; }
 
-/// <summary>The cut blocks' inputs, matching <c>cx_alloy::caster::layers::CasterCuts</c> (28 bytes; checked against
+/// <summary>The cut blocks' inputs, matching <c>cx_alloy::caster::layers::CasterCuts</c> (32 bytes; checked against
 /// <c>cxrs_alloy_caster_layers_abi_size</c> by <c>SkyStage.SelfCheck</c>): the device's copy and its stride, where the
-/// masked program's loose block holds its dither and env-alpha flag (-1: not declared), and each kind's dither.</summary>
+/// masked program's loose block holds its dither and <c>uEnvAlpha</c> (-1: not declared), and each kind's dither.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyCasterCuts
 {

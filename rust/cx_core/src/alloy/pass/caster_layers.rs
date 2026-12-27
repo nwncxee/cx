@@ -1,21 +1,26 @@
 //! The layered caster bake's per-flush rules (`cx_alloy::caster::layers` records with them): the stride the
-//! cut kinds' loose blocks sit apart at, the env-alpha flag each kind's block carries, and how a target's queued
+//! cut kinds' loose blocks sit apart at, the flag each kind's block carries for an alpha that is no blend weight, and how a target's queued
 //! layers fold into the fewest depth clears. Verus-specified.
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-/// Cut kinds the cut block holds a loose block for: `Cutout`, `EnvAlpha` and `Coverage` (C# `CasterCut` 0..2;
+/// Cut kinds the cut block holds a loose block for: `Cutout`, `EnvAlpha`, `Coverage` and `Graded` (C# `CasterCut` 0..3;
 /// the opaque kinds bind the solid stage, which reads no cut block).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const CUT_KINDS: i32 = 3;
+pub const CUT_KINDS: i32 = 4;
+
+/// The hard cut-out (C# `CasterCut.Cutout`): past the cut the colour pass draws it solid, and a mip's alpha there is
+/// the coverage-keeping rescale's, not an opacity.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CUT_HARD: i32 = 0;
 
 /// The cut kind whose diffuse alpha is reflectivity (C# `CasterCut.EnvAlpha`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CUT_ENV_ALPHA: i32 = 1;
 
 /// The widest stride the cut blocks take: a loose block of a few members at any uniform alignment a device
-/// reports sits far under it, and the recording builds all three blocks on the stack.
+/// reports sits far under it, and the recording builds every kind's block on the stack.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CUT_STRIDE_MAX: i32 = 4096;
 
@@ -56,13 +61,14 @@ pub fn cut_stride(plain: i32, mask: i32, align: i32) -> Option<i32> {
     if r > CUT_STRIDE_MAX { None } else { Some(r) }
 }
 
-/// The env-alpha flag cut kind `kind`'s loose block carries: 1 for [`CUT_ENV_ALPHA`], else 0.
+/// The `uEnvAlpha` cut kind `kind`'s loose block carries: 1 where the diffuse alpha is no blend weight, so the dither
+/// takes the record's fade alone ([`CUT_HARD`] and [`CUT_ENV_ALPHA`]), else 0.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r == (if kind == 1 { 1i32 } else { 0i32 }),
+        r == (if kind == 0 || kind == 1 { 1i32 } else { 0i32 }),
 ))]
 pub const fn cut_env(kind: i32) -> i32 {
-    if kind == CUT_ENV_ALPHA { 1 } else { 0 }
+    if kind == CUT_HARD || kind == CUT_ENV_ALPHA { 1 } else { 0 }
 }
 
 /// A queued layer repeats the one before it: it is cleared already.
@@ -129,8 +135,8 @@ mod tests {
     }
 
     #[test]
-    fn only_the_env_alpha_kind_carries_the_flag() {
-        assert_eq!([cut_env(0), cut_env(1), cut_env(2)], [0, 1, 0]);
+    fn the_kinds_whose_alpha_is_no_blend_weight_carry_the_flag() {
+        assert_eq!([cut_env(0), cut_env(1), cut_env(2), cut_env(3)], [1, 1, 0, 0], "a leaf and a mirror; not coverage, not glass");
     }
 
     #[test]
