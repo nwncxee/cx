@@ -49,6 +49,8 @@ public sealed unsafe partial class AlloyRenderer
 
         internal Vector3 Eye { set => _eyePos = value; }
         internal bool Lit = true, Backwards, LooksAway;
+        /// <summary>A shadow slot runs beside the passes, which takes what they leave for it.</summary>
+        internal bool Baking;
         /// <summary>A part the camera does not see: the fold has it, and no pass does.</summary>
         internal Func<int, bool>? OffScreen;
         /// <summary>Is there a white stand-in for a part whose picture is not there? Until the main thread has minted one, a worker leaves such a part to it.</summary>
@@ -385,18 +387,22 @@ public sealed unsafe partial class AlloyRenderer
             (Sphere, CullBox)[] cull = _bounds[_boundsTurn ^= 1];
             TakeCullSphereDirty(out ReadOnlySpan<int> before, out ReadOnlySpan<int> now, out bool whole);
             foreach (int i in whole ? [.. Enumerable.Range(0, Window)] : (int[])[.. before, .. now]) if (i < Window) cull[i] = (_dSph[i], _dBox[i]);
-            TakeCastSphereDirty(out now, out whole);
-            foreach (int i in whole ? [.. Enumerable.Range(0, Window)] : now.ToArray()) if (i < Window) _castBounds[i] = _dCastSph[i];
+            if (!Baking)
+            {
+                TakeCastSphereDirty(out now, out whole);
+                foreach (int i in whole ? [.. Enumerable.Range(0, Window)] : now.ToArray()) if (i < Window) _castBounds[i] = _dCastSph[i];
+            }
             for (int i = 0; i < Math.Min(_ownCount, Window); i++)
             {
                 if (_oDbPart[i] < 0 || _gate[i].RecGen == 0) continue;
                 _expect(cull[i].Equals((_dSph[i], _dBox[i])), $"seat {i}'s bounds moved and are not among those sent to the cull");
-                _expect(_castBounds[i].Equals(_dCastSph[i]), $"seat {i}'s bounds moved and are not among those sent to the casters");
+                _expect(Baking || _castBounds[i].Equals(_dCastSph[i]), $"seat {i}'s bounds moved and are not among those sent to the casters");
             }
         }
 
-        private static string Casters()
+        private string Casters()
         {
+            if (Baking) return "-";
             int[] touched = [.. _castTouched[.._castTouchedN].Distinct().Order()];
             string s = $"touched {(_castTouchedOverflow ? "too many" : SeatsForCheck.List(touched))}{(CasterPass.TakeInvalidateForCheck() ? ", shadows baked again" : "")}";
             ResetCasterTouched();

@@ -37,5 +37,8 @@ internal static unsafe partial class Weather
     internal static bool CoverWanted => !_off && Enabled.V && Cover.V
         && ((CurrentKind != Kind.None && Density > 0f) || _wet > 0f || _snow > 0f);
 
+    /// <summary>The ground is wet and nothing falls, so that a cover map is wanted; or as it was.</summary>
+    internal static void WetForCheck(bool wet) => (_off, _wet) = (false, wet ? 1f : 0f);
+
     private static string CoverStats() => Cover.V ? $", {CasterPass.CoverStats()}" : "";
 }

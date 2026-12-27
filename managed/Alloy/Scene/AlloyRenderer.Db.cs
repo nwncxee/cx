@@ -1263,6 +1263,19 @@ public sealed unsafe partial class AlloyRenderer
         d.CastFull = false;
     }
 
+    /// <summary>No seat has moved and no cloth has swung yet.</summary>
+    internal static void CasterMotionForgottenForCheck()
+    {
+        foreach (Array a in (Array[])[_oDanglyMovedAt, _oDanglyAcc, _recMovedAt, _recCastModel]) Array.Clear(a);
+        ResetCasterTouched();
+    }
+
+    /// <summary>The seats touched since the last pass, by their number.</summary>
+    internal static void CasterTouchedInOrderForCheck() => Array.Sort(_castTouched, 0, Math.Min(_castTouchedN, _castTouched.Length));
+
+    /// <summary>No bound of a caster is on the device, as with another device.</summary>
+    internal static void CastBoundsLostForCheck() => _sphDirty.CastFull = true;
+
     /// <summary>Off-device: a rigged dangly part swapping between its shared skinned recipe and a stock
     /// dynamic recipe clears its bone slot, updates the draw order and caster list, and never poses a static
     /// arena range. Oracle: hand-built 3-vertex rigged dangly fixture and explicit bone bases 128/160.</summary>

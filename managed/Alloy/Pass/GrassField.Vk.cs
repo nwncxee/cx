@@ -30,7 +30,12 @@ internal static unsafe partial class GrassField
         /// copy: the cascade bake re-draws it next frame, the velocity sweep this frame.</summary>
         public VkFrame Drawn;
         public bool Ground;
+        /// <summary>How many cascades grass casts into, for a check that draws none.</summary>
+        public int? CastsForCheck;
     }
+
+    /// <summary>Grass casts into the first <paramref name="cascades"/> cascades, whatever is drawn; null as it is drawn.</summary>
+    internal static void CastsForCheck(int? cascades) => _vkg.CastsForCheck = cascades;
 
     private static GrassVkState _vkg = new();
 
@@ -105,7 +110,7 @@ internal static unsafe partial class GrassField
     /// <summary>Does sun cascade <paramref name="i"/> take last pass's blades as casters? Under <see cref="Grass.Shadow"/>,
     /// with grass drawn. A grass cascade's moving-caster layer re-bakes every frame: the sway is continuous motion.</summary>
     internal static bool CastsInto(int i)
-        => i < Grass.Shadow.V && _vkg.Drawn.Patches > 0 && VkOn && AlloyRenderer.VkGrassCasts;
+        => i < (_vkg.CastsForCheck ?? (_vkg.Drawn.Patches > 0 && VkOn && AlloyRenderer.VkGrassCasts ? Grass.Shadow.V : 0));
 
     /// <summary>This frame's visible-patch table, two uvec4 a patch.</summary>
     internal static ReadOnlySpan<uint> VkPatches(int n) => MemoryMarshal.Cast<VisPatch, uint>(_visTable.AsSpan(0, n));

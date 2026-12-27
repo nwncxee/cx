@@ -48,6 +48,22 @@ internal sealed unsafe partial class VkBackend
         /// is asked, which refuses a device that is not there.</summary>
         public Func<RustAlloyWorldFrame, bool>? World;
 
+        /// <summary>Handed what the caster cull is asked for in place of Rust, with the records it is given and which of them
+        /// changed; answers whether it was done. With none, nothing is.</summary>
+        public Func<RustAlloyGatherArgs, nint, int[], bool>? Gather;
+
+        /// <summary>Handed each layered pass of the shadow bake in place of Rust, with its batches; answers whether it was recorded.</summary>
+        public Func<RustAlloyCasterFrame, RustAlloyCasterBatch[], bool>? Casters;
+
+        /// <summary>Whether a content pair's shadow twin is there: true, not at all, or null while it compiles.</summary>
+        public Func<int, bool?>? Twin;
+
+        /// <summary>Asked for the lightmap's own cubes when the bake queues them, behind the frame's other views.</summary>
+        public Action? BakeCubes;
+
+        /// <summary>How often the images of this device were moved.</summary>
+        public int Moves;
+
         /// <summary>Memory that runs out and queues that refuse, for a check of who asks for what in which order; null on a
         /// device that makes everything.</summary>
         public Heap? Heap;

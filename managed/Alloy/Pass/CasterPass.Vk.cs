@@ -365,7 +365,7 @@ public sealed unsafe partial class CasterPass
             Span<int> done = stackalloc int[Math.Min(s.PendingContent.Count, 32)];
             int nd = 0;
             foreach (int feat in s.PendingContent)
-                if (ContentPrograms.Compiled(feat, ContentVariant.CasterLayer) && nd < done.Length) done[nd++] = feat;
+                if ((vk.Fake?.Twin is { } twin ? twin(feat) != null : ContentPrograms.Compiled(feat, ContentVariant.CasterLayer)) && nd < done.Length) done[nd++] = feat;
             for (int i = 0; i < nd; i++) s.PendingContent.Remove(done[i]);
             if (nd > 0) _invalidate = true;
         }
@@ -694,6 +694,12 @@ public sealed unsafe partial class CasterPass
             int feat = _gContent[g], dither = ContentDitherFor(_gCut[g]);
             var key = (feat, dither);
             if (s.PreparedContent.ContainsKey(key)) continue;
+            if (vk.Fake?.Twin is { } twin)
+            {
+                if (twin(feat) == true) s.PreparedContent[key] = new PreparedContent(default, default, ContentPrograms.Epoch(feat), "", 0, 0, s.NBinds++);
+                else if (twin(feat) == null) s.PendingContent.Add(feat);
+                continue;
+            }
             if (AlloyRenderer.VkContentCasterPrepare(cl, feat, dither, _mapSize, out ShaderId vs, out ShaderId fs,
                                                      out int epoch, out string label, out int looseAt, out int engAt, out bool compiling))
                 s.PreparedContent[key] = new PreparedContent(vs, fs, epoch, label, looseAt, engAt, VkContentBind(vk, s, feat, looseAt, engAt));
@@ -789,6 +795,7 @@ public sealed unsafe partial class CasterPass
             f.Layouts[k] = s.Layouts[k];
             f.Vertices[k] = MeshArena.VkVbo((MeshArena.Fmt)k);
         }
+        if (vk.Fake is { } fake) return fake.Casters?.Invoke(f, bs[..n]) == true;
         RustAlloyCasterOut o = default;
         byte rec;
         fixed (RustAlloyCasterBatch* pb = bs)
