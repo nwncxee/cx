@@ -822,6 +822,7 @@ pub fn idle_remaining(in_combat: bool, idle_ms: i64, clear_after_sec: f32) -> f3
     clamp_f32(1.0 - (idle_ms as f32) / total, 0.0, 1.0)
 }
 
+/// Target-frame layout in screen px. `text_h` is the text block's height: one the base frame has no room for grows it.
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
 pub fn layout_frame(
     vw: f32,
@@ -832,17 +833,18 @@ pub fn layout_frame(
     saved_y: f32,
     has_portrait: bool,
     portrait_aspect: f32,
+    text_h: f32,
 ) -> FrameRects {
     let s = if scale > 0.0 { scale } else { 1.0 };
     let mut w = round_ties_even_f32(FRAME_BASE_W * s);
-    let mut h = round_ties_even_f32(FRAME_BASE_H * s);
+    let pad = round_ties_even_f32(FRAME_PAD * s);
+    let mut h = max_f32(round_ties_even_f32(FRAME_BASE_H * s), text_h + 2.0 * pad);
     if vw > 0.0 && w > vw {
         w = vw;
     }
     if vh > 0.0 && h > vh {
         h = vh;
     }
-    let pad = round_ties_even_f32(FRAME_PAD * s);
     let accent = max_f32(2.0, round_ties_even_f32(FRAME_ACCENT_W * s));
     let close = round_ties_even_f32(FRAME_CLOSE_BASE * s);
     let mut x = if placed {
@@ -1039,10 +1041,14 @@ mod tests {
         assert!(!should_cancel_queued_action(42, mask, 42, 42));
         assert!(!should_cancel_queued_action(43, mask, 42, 42));
 
-        let def = layout_frame(1920.0, 1080.0, 1.0, false, 0.0, 0.0, true, 0.64);
+        let def = layout_frame(1920.0, 1080.0, 1.0, false, 0.0, 0.0, true, 0.64, 0.0);
         assert_eq!((def.x, def.y, def.w, def.h, def.portrait_w, def.portrait_h), (840.0, 24.0, 240.0, 58.0, 28.0, 44.0));
-        let clamped = layout_frame(800.0, 600.0, 1.0, true, 900.0, -50.0, false, 0.64);
+        let clamped = layout_frame(800.0, 600.0, 1.0, true, 900.0, -50.0, false, 0.64, 0.0);
         assert_eq!((clamped.x, clamped.y), (560.0, 0.0));
+        let tall = layout_frame(1920.0, 1080.0, 1.0, false, 0.0, 0.0, true, 0.64, 86.0);
+        assert_eq!((tall.y, tall.w, tall.h, tall.close_y), (24.0, 240.0, 100.0, def.close_y));
+        let capped = layout_frame(800.0, 600.0, 1.0, false, 0.0, 0.0, true, 0.64, 900.0);
+        assert_eq!((capped.y, capped.h), (0.0, 600.0));
     }
 
     #[test]

@@ -152,7 +152,7 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_tab_target_layout_frame(
         float vw, float vh, float scale, byte placed, float savedX, float savedY,
-        byte hasPortrait, float portraitAspect, RustTabFrameRects* @out);
+        byte hasPortrait, float portraitAspect, float textH, RustTabFrameRects* @out);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_tab_target_decide(byte mode, byte hasLock, byte takesObject, byte allowsGround, byte manualArea, byte ev);
@@ -328,12 +328,13 @@ public static unsafe partial class RustHost
         => cxrs_tab_target_idle_remaining(inCombat ? (byte)1 : (byte)0, idleMs, clearAfterSec);
 
     internal static RustTabFrameRects TabTargetLayoutFrame(
-        float vw, float vh, float scale, bool placed, float savedX, float savedY, bool hasPortrait, float portraitAspect)
+        float vw, float vh, float scale, bool placed, float savedX, float savedY, bool hasPortrait, float portraitAspect,
+        float textH)
     {
         RustTabFrameRects r = default;
         cxrs_tab_target_layout_frame(
             vw, vh, scale, placed ? (byte)1 : (byte)0, savedX, savedY,
-            hasPortrait ? (byte)1 : (byte)0, portraitAspect, &r);
+            hasPortrait ? (byte)1 : (byte)0, portraitAspect, textH, &r);
         return r;
     }
 

@@ -354,6 +354,7 @@ pub unsafe extern "C" fn cxrs_tab_target_layout_frame(
     saved_y: f32,
     has_portrait: u8,
     portrait_aspect: f32,
+    text_h: f32,
     out: *mut FrameRects,
 ) {
     if !out.is_null() {
@@ -367,6 +368,7 @@ pub unsafe extern "C" fn cxrs_tab_target_layout_frame(
                 saved_y,
                 has_portrait != 0,
                 portrait_aspect,
+                text_h,
             );
         }
     }
@@ -733,9 +735,9 @@ mod tests {
             assert_eq!(cxrs_tab_target_should_cancel_action(4, cmask, 42, 42), 1);
             assert_eq!(cxrs_tab_target_should_cancel_action(35, cmask, 42, 42), 0);
             assert!((cxrs_tab_target_idle_remaining(0, 2500, 5.0) - 0.5).abs() < 1e-5);
-            cxrs_tab_target_layout_frame(1920.0, 1080.0, 1.0, 0, 0.0, 0.0, 1, 0.64, core::ptr::null_mut());
+            cxrs_tab_target_layout_frame(1920.0, 1080.0, 1.0, 0, 0.0, 0.0, 1, 0.64, 0.0, core::ptr::null_mut());
             let mut fr = FrameRects::default();
-            cxrs_tab_target_layout_frame(1920.0, 1080.0, 1.0, 0, 0.0, 0.0, 1, 0.64, &mut fr);
+            cxrs_tab_target_layout_frame(1920.0, 1080.0, 1.0, 0, 0.0, 0.0, 1, 0.64, 0.0, &mut fr);
             assert_eq!((fr.x, fr.y, fr.w, fr.h), (840.0, 24.0, 240.0, 58.0));
             assert_eq!(cxrs_tab_target_decide(1, 1, 1, 0, 0, 0), 1);
             assert_eq!(cxrs_tab_target_decide(1, 1, 1, 1, 1, 0), 0);

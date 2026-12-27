@@ -486,7 +486,7 @@ internal static class TabTarget
         Camera = G.Dropdown("camera", "Camera on target select", new[] { 0, 1, 2 }, 1, new[] { "Nothing", "Turn the camera to it", "Lock the camera on it" },
                             help: "Nothing leaves the camera still. Turn swings once to face the target. Lock keeps tracking the target as you move until released.").AllowServer();
         Frame = G.Toggle("frame", "Show target frame", true,
-                         help: "Displays a draggable frame with your locked target's portrait, name, and health status. Click its close button to clear the lock.").AllowServer();
+                         help: "Displays a draggable frame with your locked target's portrait, name, health status, and any status the server adds to its nameplate, such as Sneaking. Click its close button to clear the lock.").AllowServer();
         Tilt = G.Slider("tilt", "Target within", 0f, 25f, 1f, 12f, "° of the centre", Tier.Advanced,
                         help: "Keeps your vertical camera angle while the target stays within this margin from center, tilting only past it. 0 centers the target vertically.").AllowServer();
         FrameAnchor = G.Dropdown("frameanchor", "Target frame anchor", CX.Ui.UiAnchor.ModeKeys, CX.Ui.UiAnchor.ModeAuto, CX.Ui.UiAnchor.ModeLabels,

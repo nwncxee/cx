@@ -9,8 +9,8 @@ using static CX.Ui.PanelChrome;
 namespace CX.Services.Camera;
 
 /// <summary>
-/// Movable HUD frame showing the locked tab-target's portrait, name, attitude accent, condition caption, and
-/// out-of-combat countdown bar. Visible only while a target is locked and <see cref="TabTarget.Frame"/> is on;
+/// Movable HUD frame showing the locked tab-target's portrait, name, attitude accent, condition caption, the
+/// lines the server adds to its nameplate, and an out-of-combat countdown bar. Visible only while a target is locked and <see cref="TabTarget.Frame"/> is on;
 /// drag anywhere on the frame to reposition it, or click the close button to clear the lock. Hot draw allocates nothing.
 /// </summary>
 internal static unsafe class TabTargetFrame
@@ -30,6 +30,8 @@ internal static unsafe class TabTargetFrame
         public byte CachedKind;
         public string Name = "";
         public string Portrait = "";
+        /// <summary>The target's text-bubble override, polled as its nameplate polls it.</summary>
+        public readonly PlateTable.Entry Plate = new();
         public TabTargetCore.FrameRects Rects;
         public VertexBatch? Under, Over;
         public readonly Skin Skin = NativeChrome.NewSkin();
@@ -137,6 +139,19 @@ internal static unsafe class TabTargetFrame
         if (id != S.CachedId) RefreshTarget(id, obj, kind);
 
         float scale = Metrics.Scale;
+        bool hasPortrait = S.Portrait.Length > 0;
+        TabTargetCore.FrameRects size = TabTargetCore.LayoutFrame(vw, vh, scale, false, 0f, 0f, hasPortrait, TextRig.PortraitAspect, 0f);
+        float lineH = atlas.LineHeight;
+        float gap = MathF.Round(3f * scale);
+        float framePad = MathF.Round(TabTargetCore.FramePad * scale);
+        // What the server adds to the target's nameplate: 1 stands in for the name and condition, 2 goes above them, 3 below.
+        int plateLines = PollPlateLines(obj.Ptr, atlas, size, size.X + size.W - framePad);
+        int plateMode = plateLines > 0 ? S.Plate.OverrideMode : 0;
+        bool showName = plateMode != 1, showSub = showName || TabTargetService.LockedOn;
+        float blockH = lineH * (plateLines + (showName ? 1 : 0) + (showSub ? 1 : 0)) + (showSub ? gap : 0f);
+        float textH = plateLines > 0 ? blockH : 0f;
+        if (plateLines > 0)
+            size = TabTargetCore.LayoutFrame(vw, vh, scale, false, 0f, 0f, hasPortrait, TextRig.PortraitAspect, textH);
         bool moving = S.Frame?.Active ?? false;
         bool placed = moving || TabTarget.FramePlacement.IsPlaced;
         float savedX, savedY;
@@ -147,8 +162,7 @@ internal static unsafe class TabTargetFrame
         }
         else if (placed)
         {
-            float fw = MathF.Min(vw, MathF.Round(TabTargetCore.FrameBaseW * scale));
-            float fh = MathF.Min(vh, MathF.Round(TabTargetCore.FrameBaseH * scale));
+            float fw = size.W, fh = size.H;
             TabTarget.FramePlacement.EnsureAnchored(vw, vh, fw, fh);
             TabTarget.FramePlacement.ResolvePosition(vw, vh, fw, fh,
                 MathF.Round((vw - fw) * 0.5f), MathF.Round(TabTargetCore.FrameDefaultTop * scale),
@@ -159,8 +173,7 @@ internal static unsafe class TabTargetFrame
             savedX = TabTarget.FrameX.V;
             savedY = TabTarget.FrameY.V;
         }
-        bool hasPortrait = S.Portrait.Length > 0;
-        TabTargetCore.FrameRects r = TabTargetCore.LayoutFrame(vw, vh, scale, placed, savedX, savedY, hasPortrait, TextRig.PortraitAspect);
+        TabTargetCore.FrameRects r = TabTargetCore.LayoutFrame(vw, vh, scale, placed, savedX, savedY, hasPortrait, TextRig.PortraitAspect, textH);
         S.Rects = r;
         SyncWindow(r);
 
@@ -211,19 +224,24 @@ internal static unsafe class TabTargetFrame
             UiText.Draw(over, atlas, "x", cx, cy, closeHot ? Hi : Tx2, r.CloseX + r.CloseSize);
         }
 
-        // Two lines of text: target name on top, condition / type + optional camera-lock tag below.
-        float lineH = atlas.LineHeight;
-        float gap = MathF.Round(3f * scale);
-        float blockH = lineH * 2f + gap;
-        float topY = r.Y + MathF.Round((r.H - blockH) * 0.5f);
-        float nameBase = topY + atlas.Ascent;
-        float subBase = topY + lineH + gap + atlas.Ascent;
-
-        float subRight = r.X + r.W - MathF.Round(TabTargetCore.FramePad * scale);
-        UiText.Draw(over, atlas, S.Name, r.TextX, nameBase, nameRgb, r.TextRight);
-        float subEnd = DrawSubtitle(over, atlas, kind, reaction, damage, r.TextX, subBase, subRight);
-        if (TabTargetService.LockedOn)
-            UiText.Draw(over, atlas, subEnd > r.TextX ? " - Locked" : "Locked", subEnd, subBase, CamLockTagRgb, subRight);
+        // Target name on top, condition / type + optional camera-lock tag below, the nameplate's own lines around them.
+        float textY = r.Y + MathF.Round((r.H - blockH) * 0.5f);
+        float subRight = r.X + r.W - framePad;
+        if (plateMode is 1 or 2) textY = DrawPlateLines(over, atlas, r.TextX, textY, lineH);
+        if (showName)
+        {
+            UiText.Draw(over, atlas, S.Name, r.TextX, textY + atlas.Ascent, nameRgb, r.TextRight);
+            textY += lineH;
+        }
+        if (showSub)
+        {
+            float subBase = textY + gap + atlas.Ascent;
+            float subEnd = showName ? DrawSubtitle(over, atlas, kind, reaction, damage, r.TextX, subBase, subRight) : r.TextX;
+            if (TabTargetService.LockedOn)
+                UiText.Draw(over, atlas, subEnd > r.TextX ? " - Locked" : "Locked", subEnd, subBase, CamLockTagRgb, subRight);
+            textY += gap + lineH;
+        }
+        if (plateMode == 3) DrawPlateLines(over, atlas, r.TextX, textY, lineH);
 
         // Out-of-combat countdown strip along the bottom inside edge when draining.
         float rem = TabTargetService.IdleRemaining;
@@ -243,6 +261,60 @@ internal static unsafe class TabTargetFrame
         TextRig.DrawBatch(under.AsSpan(), under.VertexCount);
         if (r.HasPortrait) TextRig.DrawPortrait(S.Portrait, r.PortraitX, r.PortraitY, r.PortraitW, r.PortraitH, 1f);
         TextRig.DrawBatch(over.AsSpan(), over.VertexCount);
+    }
+
+    /// <summary>Poll the target's text-bubble override (the server changes it with no event) and wrap it to the frame's
+    /// text column; returns its line count, 0 when it has nothing to read. Allocates only when the text or face changes.</summary>
+    private static int PollPlateLines(IntPtr obj, GlyphAtlas atlas, in TabTargetCore.FrameRects size, float right)
+    {
+        PlateTable.Entry e = S.Plate;
+        int mode = NameplateNative.OverrideMode(obj);
+        if (mode != e.OverrideMode || !NameplateNative.OverrideTextIs(obj, e.OverrideText))
+            PlateTable.SetOverride(e, mode, NameplateNative.OverrideText(obj));
+
+        // Lines at the top of the frame stop short of the close button.
+        float width = (mode == 3 ? right : size.TextRight) - size.TextX;
+        int epoch = TextRig.AtlasEpoch, lines = 0;
+        for (int i = 0; i < e.ParaCount; i++)
+        {
+            PlateTable.BubbleLine ln = e.Paras[i];
+            int skip = LeadingBlanks(ln);
+            if (skip == ln.Runes.Count) continue;
+            PlateTable.EnsureWrap(ln, atlas, width, epoch, PlateTable.MaxWrapped, skip);
+            lines += ln.SpanCount;
+        }
+        return lines;
+    }
+
+    /// <summary>Runes of white space at the head of a line: the blank that glues an override to the plate's own text.</summary>
+    private static int LeadingBlanks(PlateTable.BubbleLine ln)
+    {
+        int n = 0;
+        while (n < ln.Runes.Count && Rune.IsWhiteSpace(ln.Runes[n])) n++;
+        return n;
+    }
+
+    /// <summary>Draw the lines <see cref="PollPlateLines"/> wrapped, in the server's own colours; returns the y below them.</summary>
+    private static float DrawPlateLines(VertexBatch b, GlyphAtlas atlas, float x, float top, float lineH)
+    {
+        PlateTable.Entry e = S.Plate;
+        for (int i = 0; i < e.ParaCount; i++)
+        {
+            PlateTable.BubbleLine ln = e.Paras[i];
+            if (LeadingBlanks(ln) == ln.Runes.Count) continue;
+            for (int s = 0; s < ln.SpanCount; s++, top += lineH)
+            {
+                float penX = x;
+                for (int k = ln.Spans[s].Start; k < ln.Spans[s].End; k++)
+                {
+                    uint c = ln.Colours[k] == PlateLayout.Plain ? Tx : ln.Colours[k];
+                    if (!atlas.TryGet(ln.Runes[k].Value, out Glyph gl)) { penX += atlas.AdvanceOf(ln.Runes[k]); continue; }
+                    b.Glyph(gl, penX, top + atlas.Ascent, ((c >> 16) & 0xFF) / 255f, ((c >> 8) & 0xFF) / 255f, (c & 0xFF) / 255f, 1f);
+                    penX += gl.Advance;
+                }
+            }
+        }
+        return top;
     }
 
     private static float DrawSubtitle(VertexBatch b, GlyphAtlas atlas, byte kind, byte reaction, int damage,
