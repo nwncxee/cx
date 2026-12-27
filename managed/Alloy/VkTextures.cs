@@ -163,6 +163,9 @@ internal static unsafe partial class VkTextures
         if (_s.Dev is VkBackend vk) RustHost.P19TexVkMarkHeld(gl, vk.Frame);
     }
 
+    /// <summary>The device the mirrors are on, or null before there is one.</summary>
+    internal static VkBackend? Seated => _s.Dev;
+
     /// <summary>The bindless index of <paramref name="gl"/>'s mirror; 0 when it has none or waits for room.</summary>
     internal static uint Index(int gl)
     {
