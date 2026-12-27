@@ -111,6 +111,7 @@ public sealed unsafe partial class CasterPass
         p.Fill(CascadeFitRadius, i => 9f + 5f * i);
         p.Fill(CubeLight, i => new CubeCaster(new Vector3(i, 2f * i + 1f, 3f), 6f + 0.5f * i));
         p.Fill(CubeDynPage, i => i % 3 == 0 ? -1f : i);
+        p.Fill(CubeDynNear, i => 0.3f + 0.01f * i);
         p.Fill(CubeDynSphere, i => 0.25f * (i + 1));
         p.Fill(CubeFade, i => 1f / (i + 1));
         p.Hold((_sky.Fit, _sky.Baked, _sky.Area), v => (_sky.Fit, _sky.Baked, _sky.Area) = v,

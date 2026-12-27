@@ -1,5 +1,5 @@
 //! Verus-verified `DrawRecordBlock` (`CxDraw`, 72 floats / 288 bytes std430),
-//! `PassBlock` (`CxPass`, 5744 bytes std140), `ParamRow` (`Ext2.Y` bit packing),
+//! `PassBlock` (`CxPass`, 6000 bytes std140), `ParamRow` (`Ext2.Y` bit packing),
 //! `RecordUploads` telemetry state machine, and dirty-record upload span planning.
 
 use crate::math::{abs_f32, round_ties_even_f32};
@@ -19,7 +19,7 @@ use super::types::{
     PARAM_CX_RAIN_WETNESS, PARAM_CX_ROUGHNESS, PARAM_CX_SHEEN_COLOR, PARAM_CX_SHEEN_ROUGHNESS,
     PARAM_CX_SNOW_COVER, PARAM_METALLICNESS, PARAM_ROUGHNESS, PARAM_SPECULARITY, PASS_BYTES,
     PASS_MAX_CASCADES, PASS_MAX_CUBES, PB_AMBIENT, PB_ATTEN, PB_BORDER_BOX, PB_BORDER_COLOR,
-    PB_BOUNDS, PB_DAY_DIM, PB_DIFFUSE, PB_DIR, PB_DYN_PAGE, PB_FADE, PB_FALLOFF, PB_FULL_MODEL,
+    PB_BOUNDS, PB_DAY_DIM, PB_DIFFUSE, PB_DIR, PB_DYN_NEAR, PB_DYN_PAGE, PB_FADE, PB_FALLOFF, PB_FULL_MODEL,
     PB_GRID, PB_HOT, PB_LIGHT, PB_LIGHT_FLOOR, PB_LOCAL_FLOOR, PB_LOCAL_PCSS, PB_LOCAL_PLANE,
     PB_LOCAL_SOFT, PB_PROBE_GAIN, PB_PROBE_MIPS, PB_REACH, PB_RELEVANCE, PB_SCENE_ENV,
     PB_SEARCH_TAPS, PB_SH_BUDGET, PB_SHADE, PB_SHADE_MAP, PB_SHADE_SLOPE, PB_SSS, PB_SUN_BIAS, PB_SUN_CASCADES, PB_SUN_DYN, PB_SUN_FOCUS,
@@ -136,16 +136,16 @@ pub const fn decode_feat_w_i32(val: i32) -> (bool, bool) {
 }
 
 /// Verifies all 43 `CxPass` (`PassBlock`) member byte offsets are strictly ordered,
-/// non-overlapping, std140-aligned, and contained within `[0, PASS_BYTES = 5744)`.
+/// non-overlapping, std140-aligned, and contained within `[0, PASS_BYTES = 6000)`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
     ensures
         ok,
-        PASS_BYTES == 5_744,
+        PASS_BYTES == 6_000,
         PASS_BYTES % 16 == 0,
 ))]
 pub const fn pass_block_layout_valid() -> bool {
-    PASS_BYTES == 5_744
+    PASS_BYTES == 6_000
         && (PASS_BYTES % 16) == 0
         && PB_LIGHT == 0
         && PB_LIGHT + PASS_MAX_CUBES * 16 == PB_DYN_PAGE
@@ -192,7 +192,8 @@ pub const fn pass_block_layout_valid() -> bool {
         && PB_BORDER_COLOR + 16 == PB_SHADE_MAP
         && PB_SHADE_MAP + 16 == PB_SHADE_SLOPE
         && PB_SHADE_SLOPE + 16 == PB_SHADE
-        && PB_SHADE + SHADE_SIDE * SHADE_SIDE * 2 == PASS_BYTES
+        && PB_SHADE + SHADE_SIDE * SHADE_SIDE * 2 == PB_DYN_NEAR
+        && PB_DYN_NEAR + PASS_MAX_CUBES * 4 == PASS_BYTES
 }
 
 // ===========================================================================
@@ -1135,7 +1136,7 @@ pub fn fill_shade(blk: &mut [u8], texels: &[f32]) {
     if place.iter().any(|v| !v.is_finite()) || place[2] <= 0.0 {
         return;
     }
-    for (cell, v) in blk[PB_SHADE..PASS_BYTES].chunks_exact_mut(2).zip(&texels[..CELLS]) {
+    for (cell, v) in blk[PB_SHADE..PB_DYN_NEAR].chunks_exact_mut(2).zip(&texels[..CELLS]) {
         let share = if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 };
         cell.copy_from_slice(&((share * 65535.0 + 0.5) as u16).to_ne_bytes());
     }
@@ -1143,7 +1144,7 @@ pub fn fill_shade(blk: &mut [u8], texels: &[f32]) {
     put_vec4(blk, PB_SHADE_SLOPE, place[3], place[4], 0.0, 0.0);
 }
 
-/// Fill the `CxPass` (`PassBlock`, 5744-byte std140) staging block (`AlloyRenderer.FillPassBlock`).
+/// Fill the `CxPass` (`PassBlock`, 6000-byte std140) staging block (`AlloyRenderer.FillPassBlock`).
 ///
 /// Hardens against C# unchecked `CascadeCount`/`CubeCount` overflow, `CubeFaceSize <= 0` div-by-zero,
 /// subnormal `range`/`lodScale` Infinity, and `frameSeq * 0.618034f % 1f` precision loss / negative wrap.
@@ -1159,6 +1160,7 @@ pub fn fill_pass_block_bytes(
     sun_radius: &[f32],
     cube_lights: &[f32],
     cube_dyn_page: &[f32],
+    cube_dyn_near: &[f32],
     cube_fade: &[f32],
     shade: &[f32],
 ) -> bool {
@@ -1290,6 +1292,7 @@ pub fn fill_pass_block_bytes(
     if inp.cubes_fresh != 0 {
         let max_by_slices = (cube_lights.len() / 4)
             .min(cube_dyn_page.len())
+            .min(cube_dyn_near.len())
             .min(cube_fade.len())
             .min(PASS_MAX_CUBES);
         let n = inp.cube_count.clamp(0, max_by_slices as i32) as usize;
@@ -1304,6 +1307,7 @@ pub fn fill_pass_block_bytes(
                 finite_or_zero(cube_lights[base + 3]),
             );
             put_f32(blk, PB_DYN_PAGE + i * 16, finite_or_zero(cube_dyn_page[i]));
+            put_f32(blk, PB_DYN_NEAR + i * 4, finite_or_zero(cube_dyn_near[i]));
             put_f32(blk, PB_FADE + i * 16, finite_or_zero(cube_fade[i]));
         }
         let inv_face = if inp.cube_face_size.is_finite() && inp.cube_face_size > 0.0 {

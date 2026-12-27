@@ -24,7 +24,7 @@ internal static partial class GpuGolden
                    + Declaration(cube, "const int CX_LOCAL_FAST_TAPS") + Declaration(cube, "const int CX_VOGEL_MAX") + Declaration(cube, "const vec2 CX_GOLDEN")
                    + Declaration(cube, "vec3 cxShadowNg")
                    + Function(cube, "int CxSearchTaps(") + Function(cube, "vec2 CxVogelTurn(") + Function(cube, "mat2 CxSpin(")
-                   + Function(cube, "float CxCubeDist(") + Function(cube, "vec3 CxShadowPlaneN(") + Function(cube, "float CxTapDist(")
+                   + Function(cube, "float CxCubeDist(") + Function(cube, "float CxDynNear(") + Function(cube, "vec3 CxShadowPlaneN(") + Function(cube, "float CxTapDist(")
                    + Function(cube, "float CxFaceSide(") + Function(cube, "float CxLocalSide(")
                    + Function(cube, "float CxPenumbra(") + Function(cube, "float CxLocalShadowQ(")
                    + Function(cube, "float CxLocalShadowFast(")
@@ -64,6 +64,7 @@ internal static partial class GpuGolden
             const float uLocalSoftWorld = 0.0, uLocalMedia = 0.0, uSunMedia = 0.0, uSearchTaps = 0.0;
             const vec3 uLocalPlane = vec3(0.05, 1.0 / 512.0, 0.0);
             const vec4 uLocalLight[1] = vec4[1](vec4(0.0, 0.0, 0.5, 12.0));
+            const vec4 uLocalDynNear[1] = vec4[1](vec4(0.0));
             const float uLocalDynPage[1] = float[1](0.0), uLocalFade[1] = float[1](1.0);
             const vec4 uLocalSoft = vec4(4.0, 0.0, 0.0, 1.0);
             vec4 uLocalPcss = vec4(0.0, 0.0, 8.0, 0.0);

@@ -103,6 +103,8 @@ public static class FrameInputs
     public static float[] LocalLightRange { get => _cur.LocalLightRange; set => _cur.LocalLightRange = value; }
     /// <summary>Light RGB (<c>+0x64</c>) -- for light-&gt;slot matching / debug, not the cube itself.</summary>
     public static Vector3[] LocalLightColor { get => _cur.LocalLightColor; set => _cur.LocalLightColor = value; }
+    /// <summary>Somebody or something that moves holds this light (a creature's torch, a spell, a door's lamp).</summary>
+    public static bool[] LocalLightCarried { get => _cur.LocalLightCarried; set => _cur.LocalLightCarried = value; }
     /// <summary>Current area carries the ARE interior flag -- no sun, so nothing directional is worth
     /// rendering there. Recomputed once per frame by <see cref="SceneInputs"/> (which walks the engine's
     /// own area chain); false until an area is known, which is the exterior-shaped default.</summary>
@@ -131,21 +133,23 @@ public static class FrameInputs
     /// so a repeat walk in the same frame refreshes the entry rather than doubling it. Alloc-free in the
     /// steady state -- <see cref="ResetLocalLights"/> has already sized them off the master list, so the
     /// growth branch below is a guard rather than a path.</summary>
-    public static void RecordLocalLight(IntPtr id, Vector3 pos, float range, Vector3 color)
+    public static void RecordLocalLight(IntPtr id, Vector3 pos, float range, Vector3 color, bool carried = false)
     {
         if (!float.IsFinite(range) || range < 0f) range = 0f;
         for (int i = 0; i < LocalLightCount; i++)
             if (LocalLightId[i] == id)
-            { LocalLightPos[i] = pos; LocalLightRange[i] = range; LocalLightColor[i] = color; return; }
+            { LocalLightPos[i] = pos; LocalLightRange[i] = range; LocalLightColor[i] = color; LocalLightCarried[i] = carried; return; }
         if (LocalLightCount == LocalLightId.Length)
         {
             int n = RustHost.P19TailsFrameInputsNextCap(LocalLightId.Length, LocalLightCount + 1);
             if (n <= LocalLightCount) return;
             Array.Resize(ref _cur.LocalLightId, n); Array.Resize(ref _cur.LocalLightPos, n);
             Array.Resize(ref _cur.LocalLightRange, n); Array.Resize(ref _cur.LocalLightColor, n);
+            Array.Resize(ref _cur.LocalLightCarried, n);
         }
         int at = LocalLightCount++;
         LocalLightId[at] = id; LocalLightPos[at] = pos; LocalLightRange[at] = range; LocalLightColor[at] = color;
+        LocalLightCarried[at] = carried;
     }
 
     /// <summary>Clear the per-frame shadow-candidate set (top of each master-list walk). <paramref
@@ -159,6 +163,7 @@ public static class FrameInputs
         if (n <= LocalLightId.Length) return;
         Array.Resize(ref _cur.LocalLightId, n); Array.Resize(ref _cur.LocalLightPos, n);
         Array.Resize(ref _cur.LocalLightRange, n); Array.Resize(ref _cur.LocalLightColor, n);
+        Array.Resize(ref _cur.LocalLightCarried, n);
     }
 
     // --- Extender-owned point lighting: EVERY active point light in the area (shadow-casting or not),
@@ -278,6 +283,7 @@ public static class FrameInputs
         public Vector3[] LocalLightPos = new Vector3[InitialLights];
         public float[] LocalLightRange = new float[InitialLights];
         public Vector3[] LocalLightColor = new Vector3[InitialLights];
+        public bool[] LocalLightCarried = new bool[InitialLights];
         public bool Interior;
         public bool Night;
         public Vector2 AreaExtent;

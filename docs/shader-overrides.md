@@ -960,16 +960,17 @@ member added, removed or moved in an override reads every term after it out of i
 neighbour's bytes: a silent frame, not a link error. `RendererContract.PassCheck` computes the
 layout from the GLSL itself, so reformatting and comment changes are free and a reorder is not.
 
-The block grows at the end, never in the middle. CX-188's budget work added the last three
-lanes, and a copy taken before it is missing all three:
+The block grows at the end, never in the middle. A copy taken before one of these lanes was added is
+missing it and all that follow:
 
 | lane | what it carries |
 |---|---|
 | `uShBudget` | `shadow.perpixel` — lights a PIXEL may shadow at all; the rest light it unshadowed. 0 = no budget, which is also the pre-budget ranking (`-f2`) in every walk that reads it. |
 | `uLightFloor` | `light.floor` — the absolute display-linear brightness a light's reach ends at, as against `light.binreach`'s share of the authored radius. 0 = the authored radius. |
 | `uFullModel` | `light.fullmodel` — the share of the pixel's brightest light above which a light keeps the near-field core, the source-sized lobe and the subsurface leak. 0 = every light keeps all three. |
+| `uLocalDynNear` | The near plane each slot's moving-caster page was baked with, four slots to a `vec4`. 0 = the still cubes', `uLocalPlane.x`. |
 
-A caller that fills the block itself (the lightmap bake) leaves all three zero, which is why
+A caller that fills the block itself (the lightmap bake) leaves all of them zero, which is why
 zero has to mean "as before" in each of them.
 
 ### Not guarded

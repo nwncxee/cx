@@ -145,6 +145,19 @@ internal static partial class DbLights
                          "a light attached to a SeamFlag.Character object is dynamic, not static");
             check.Expect(TryLightForPart(pPlc.Index, out DbLight lPlc) && lPlc.Static,
                          "a settled light attached to a placeable remains static");
+            check.Expect(DbInputs.Carried(in lGlow) && DbInputs.Carried(in lDirect) && DbInputs.Carried(in lChar) && !DbInputs.Carried(in lPlc),
+                         "a creature's lights are carried, a placeable's is not");
+            Walk(scene, in noArea);
+            for (int pass = 0; pass < 2; pass++)
+            {   // the second walk takes the rig it kept
+                int held = 0, free = 0;
+                for (int i = 0; i < FrameInputs.LocalLightCount; i++)
+                    if (FrameInputs.LocalLightId[i] == lPlc.Id) free += FrameInputs.LocalLightCarried[i] ? 0 : 1;
+                    else if (FrameInputs.LocalLightId[i] == lGlow.Id || FrameInputs.LocalLightId[i] == lDirect.Id || FrameInputs.LocalLightId[i] == lChar.Id)
+                        held += FrameInputs.LocalLightCarried[i] ? 1 : 0;
+                check.Expect(held == 3 && free == 1, $"walk {pass}: the shadow pass is told which lights are carried ({held} of 3, {free} of 1 standing)");
+                Walk(scene, in noArea);
+            }
         }
         finally
         {

@@ -340,6 +340,10 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern float cxrs_p18_pass_light_caster_hot_pad(float d, int cubeDynSize);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern float cxrs_p18_pass_light_caster_dyn_page_near(float staticNear, byte held);
+
     // =======================================================================
     // 2. LightmapBake
     // =======================================================================
@@ -799,6 +803,9 @@ public static unsafe partial class RustHost
 
     internal static float P18PassLightCasterHotPad(float d, int cubeDynSize)
         => cxrs_p18_pass_light_caster_hot_pad(d, cubeDynSize);
+
+    internal static float P18PassLightCasterDynPageNear(float staticNear, bool held)
+        => cxrs_p18_pass_light_caster_dyn_page_near(staticNear, held ? (byte)1 : (byte)0);
 
     // ---- LightmapBake ----
 

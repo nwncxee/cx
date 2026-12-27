@@ -379,6 +379,12 @@ internal static partial class DbInputs
         return false;
     }
 
+    /// <summary>Does a creature, a spell or a door hold this light, by its own object or by its part's?</summary>
+    internal static bool Carried(in DbLight l)
+        => SceneDb.Objects.Valid(l.Obj) && CarriedByDynamicOwner(l.Obj)
+           || l.Part >= 0 && SceneDb.Parts.LiveAt(l.Part) && SceneDb.PartObj[l.Part] is var o && o != l.Obj
+              && SceneDb.Objects.Valid(o) && CarriedByDynamicOwner(o);
+
     /// <summary>Is this light's record ambient-only? The <see cref="SceneDb.Lights"/> table states it; a
     /// part-registered light says so through its <c>LightDef</c>.</summary>
     internal static bool AmbientOnly(in DbLight l)

@@ -18,7 +18,7 @@ use vstd::prelude::*;
 
 use super::types::{
     CASTER_ALL_FACES, CASTER_ANIM_HOLD_MIN, CASTER_CMD_BYTES, CASTER_CUBE_FACES,
-    CASTER_CUBE_FAR_GROW_PAD, CASTER_CUBE_FAR_SHRINK, CASTER_DYN_HALF_RANKS,
+    CASTER_CUBE_FAR_GROW_PAD, CASTER_CUBE_FAR_SHRINK, CASTER_CUBE_NEAR, CASTER_DYN_HALF_RANKS,
     CASTER_FACE_CONE_SLOPE, CASTER_HOT_PAD_M, CASTER_HOT_PAD_TEXELS,
     CASTER_ROAM_EPSILON, CASTER_SRC_UINTS, CASTER_STATIC_HOLD_MAX, CASTER_WHY_CUBE,
     CasterAdmitOut, CasterCombinedOut, CasterDrawCmd, CasterDynBakeInput, CasterStagingStamp,
@@ -1454,6 +1454,19 @@ pub fn caster_cube_bake_far(
         safe_far
     } else {
         key_far
+    }
+}
+
+/// Near plane of a light's dynamic page (`CasterPass.CubeDynNear`). `static_near` keeps the lamp round a flame out of the
+/// still cube. What moves is no part of a lamp that stands by itself, so its page records from `CASTER_CUBE_NEAR` on; the
+/// page of a light that moves or is carried (`held`) has its own holder in it and keeps `static_near`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn caster_dyn_page_near(static_near: f32, held: bool) -> f32 {
+    if held && static_near.is_finite() && static_near > CASTER_CUBE_NEAR {
+        static_near
+    } else {
+        CASTER_CUBE_NEAR
     }
 }
 

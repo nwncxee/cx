@@ -21,7 +21,7 @@ public sealed unsafe partial class CasterPass
     /// and a torch-lit street routinely declares 60+ shadow-casting lights, where a small budget's membership
     /// churns as the player walks, which reads as shadows popping. Every slot bakes six faces a frame.</summary>
     private static int _cubeLights = 32, _cubeSize = 512;
-    /// <summary>Near plane shared by every cube face. Bigger is better depth precision; it also means a
+    /// <summary>The least near plane of a cube face. Bigger is better depth precision; it also means a
     /// caster closer to the light than this is not recorded, so it stays small.</summary>
     private const float CubeNear = 0.3f;
 
@@ -53,10 +53,10 @@ public sealed unsafe partial class CasterPass
         Array.Clear(_dynHeldRun);
     }
 
-    /// <summary>Near plane the cubes were rendered with; welds the receiver's depth reference to the render.</summary>
-    /// <summary>Every point cube's near plane: the self-shadow skip radius (<c>shadow.near</c> x <c>light.radius</c>),
+    /// <summary>The still cubes' near plane: the self-shadow skip radius (<c>shadow.near</c> x <c>light.radius</c>),
     /// never under <see cref="CubeNear"/>. The geometry a light node sits in (a brazier's bowl) casts nothing,
     /// on live receivers exactly as in the bake -- the two disagreeing cut a creature's shadow off near it.</summary>
+    /// <remarks>A dynamic page has its own (<see cref="CubeDynNear"/>).</remarks>
     internal static float CubeNearPlane => MathF.Max(CubeNear, AlloyLights.ShadowNearWorld);
     private static float _cubeNearSeen;
 
@@ -134,6 +134,7 @@ public sealed unsafe partial class CasterPass
         public int Now;
         public Vector3 Pos;
         public float Far;
+        public float Near;
         public bool Roam;
     }
 
@@ -208,6 +209,10 @@ public sealed unsafe partial class CasterPass
     /// override degrades to static-only rather than to sampling page zero. Published fresh each frame the
     /// page bakes.</summary>
     internal static readonly float[] CubeDynPage = new float[MaxCubes];
+    /// <summary>Per cube slot: the near plane its pool page was rendered with, which the receiver's depth reference has to
+    /// match. A character beside a standing lamp casts from closer than the lamp's own model does; a light that moves or is
+    /// carried keeps <see cref="CubeNearPlane"/>, or whoever holds it would shade it.</summary>
+    internal static readonly float[] CubeDynNear = new float[MaxCubes];
     /// <summary>Spheres per slot in <see cref="CubeDynSphere"/>. One union sphere round every mover in a 36u
     /// reach covered the whole plaza, so the hot path's ray test rejected nothing -- and so did four once a
     /// busy plaza put twenty-odd movers under every lamp. A miss is a few ALU ops on a broadcast read; a
@@ -231,6 +236,15 @@ public sealed unsafe partial class CasterPass
     private static int[] _dynPageMask = Array.Empty<int>();
     /// <summary>The page holds a complete bake the receiver may keep sampling through a skipped frame.</summary>
     private static bool[] _dynPageValid = Array.Empty<bool>();
+    /// <summary>The near plane each pool page's faces were rendered with.</summary>
+    private static readonly float[] _dynPageNear = new float[MaxCubes];
+
+    /// <summary>Let the receiver sample <paramref name="page"/> for <paramref name="slot"/>, by the near plane it was rendered with.</summary>
+    private static void PublishDynPage(int slot, int page)
+    {
+        CubeDynPage[slot] = page + 1;
+        CubeDynNear[slot] = _dynPageNear[page];
+    }
 
     /// <summary>Frames a cube slot's shadow takes to fade in after its first bake and out after its light
     /// drops from the budget; 0 = pop. A draining slot keeps its depth and its light id and takes no newcomer
@@ -639,13 +653,14 @@ public sealed unsafe partial class CasterPass
                 bool skip = outside && dpos == cpos && dfar == cfar;
                 int now = _dynEvents && !roam ? EventFaces(dpos, dfar, skip ? evtN : 0, !skip) : AllFaces;
                 bool valid = _dynPageValid[page];
-                bool forced = invalidate || slotChanged || roam || _rxForce;
+                float near = RustHost.P18PassLightCasterDynPageNear(CubeNearPlane, roam || FrameInputs.LocalLightCarried[li]);
+                bool forced = invalidate || slotChanged || roam || _rxForce || near != _dynPageNear[page];
                 int bake = forced || !valid ? AllFaces : now | _dynPageMask[page];
                 dynInputs[dynCandN] = new DynBakeInput
                 {
                     Rank = rank, Slot = slot, Page = page, BakeMask = bake, Forced = forced, Valid = valid,
                 };
-                dynCands[dynCandN++] = new DynBakeCand { Now = now, Pos = dpos, Far = dfar, Roam = roam };
+                dynCands[dynCandN++] = new DynBakeCand { Now = now, Pos = dpos, Far = dfar, Near = near, Roam = roam };
             }
         }
         if (dynCandN > 0)
@@ -663,16 +678,16 @@ public sealed unsafe partial class CasterPass
                     case DynBakeAction.SkipClean:
                         _dynPageMask[page] = cand.Now;
                         _dynHeldRun[page] = 0;
-                        CubeDynPage[slot] = page + 1;
+                        PublishDynPage(slot, page);
                         continue;
                     case DynBakeAction.HoldCadence:
                         _dynPageMask[page] = inp.BakeMask;
-                        CubeDynPage[slot] = page + 1;
+                        PublishDynPage(slot, page);
                         _cubeDynSkipped++;
                         continue;
                     case DynBakeAction.HoldBudget:
                         _dynPageMask[page] = inp.BakeMask;
-                        CubeDynPage[slot] = page + 1;
+                        PublishDynPage(slot, page);
                         _cubeDynSkipped++;
                         if (_dynHeldRun[page] < byte.MaxValue) _dynHeldRun[page]++;
                         continue;
@@ -681,7 +696,7 @@ public sealed unsafe partial class CasterPass
                 for (int f = 0; f < CubeFaces && dynWhole; f++)
                 {
                     if ((inp.BakeMask >> f & 1) == 0) continue;
-                    Matrix4x4 vp = ShadowMath.PointLightFaceViewProj(cand.Pos, f, CubeNearPlane, cand.Far);
+                    Matrix4x4 vp = ShadowMath.PointLightFaceViewProj(cand.Pos, f, cand.Near, cand.Far);
                     dynWhole = RenderView(CasterMap.CubeDyn, _cubeDynSize, page * CubeFaces + f, &vp,
                                           ShadowMath.CubeFaceForward(f), cand.Pos, cand.Far, 0f, point: true,
                                           set: cand.Roam ? CasterGather.SetAll : CasterGather.SetDynamic, receiver: true);
@@ -690,8 +705,9 @@ public sealed unsafe partial class CasterPass
                 _dynPageMask[page] = dynWhole ? cand.Now : inp.BakeMask;
                 if (!dynWhole) { scannedAll = false; break; }
                 _dynPageValid[page] = true;
+                _dynPageNear[page] = cand.Near;
                 _dynHeldRun[page] = 0;
-                CubeDynPage[slot] = page + 1;
+                PublishDynPage(slot, page);
                 if (inp.BakeMask != 0) { _cubeDynBakedPages++; FrameZones.Count(FrameZones.Ev.CubeDyn); }
             }
         }

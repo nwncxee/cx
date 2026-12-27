@@ -221,6 +221,14 @@ fn caster_combined_mode_select_dyn_bakes_and_admit() {
 }
 
 #[test]
+fn a_lamps_movers_cast_from_closer_than_the_lamp_does() {
+    assert_eq!(caster_dyn_page_near(1.0, false), 0.3, "a character 0.6 m from a standing lamp is recorded");
+    assert_eq!(caster_dyn_page_near(1.0, true), 1.0, "the arm that carries a torch is not");
+    assert_eq!(caster_dyn_page_near(0.1, true), 0.3);
+    assert_eq!(caster_dyn_page_near(f32::NAN, true), 0.3);
+}
+
+#[test]
 fn caster_geometry_nan_safety_and_batch_keys() {
     // CubeKeyChanged must return true (stale) on NaN pos or far!
     assert!(caster_cube_key_changed(true, 1, [0.0; 3], 10.0, 1, [f32::NAN, 0.0, 0.0], 10.0));
