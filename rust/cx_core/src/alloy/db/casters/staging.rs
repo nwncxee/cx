@@ -218,7 +218,7 @@ impl Casters {
 
     /// The coarser runs of the mesh `slot` draws, each with no indices for none: its model ships levels of its own, it is a character
     /// held at its whole mesh, or nobody made any. One that draws a share of its cards is none: its shadow would be thinner.
-    fn levels(&self, p: &Pass, slot: usize) -> [(u32, u32); 2] {
+    pub(super) fn levels(&self, p: &Pass, slot: usize) -> [(u32, u32); 2] {
         let none = [(0, 0); 2];
         let Some(part) = self.part(slot) else { return none };
         let s = &self.of.scene;

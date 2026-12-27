@@ -8,7 +8,7 @@ use alloc::boxed::Box;
 
 use cx_core::alloy::db::arena::shared::Head as Meshes;
 use cx_core::alloy::db::casters::staging::Staged;
-use cx_core::alloy::db::casters::{Admitted, Batch, Caster, Casters, Counts, Did, Head, Over, Pass, Seat, View};
+use cx_core::alloy::db::casters::{Admitted, Batch, Caster, Casters, Counts, Did, Head, Over, Pass, Says, Seat, View};
 use cx_core::alloy::db::recipes::{Recipes, SharedView};
 use cx_core::alloy::db::seats::SeatView;
 use cx_core::alloy::db::stage::Scene;
@@ -20,7 +20,7 @@ use cx_host::services::alloy::seats::SeatDesk;
 use crate::{laid_out, layout};
 
 /// Every struct of this ABI, as `CasterTable.Open` measures it.
-const LAYOUT: [usize; 184] = layout! {
+const LAYOUT: [usize; 191] = layout! {
     Pass { columns held bone slots coverage cloth cloth_moved authored env_map traits touched touched_count features frame turn generation
         epoch hold least mask mask_holes mask_graded mask_dither player flags }
     Caster { sphere slot enroll object texture count first base staged seen content format cut cls faded off moves skinned creature noted }
@@ -37,6 +37,7 @@ const LAYOUT: [usize; 184] = layout! {
     Staged { changed changed_count count from moving whole more over half audited }
     MoverSpherePod { cx cy cz radius }
     CasterSrcRecPod { index_count first_index base_vertex slot batch out_base set_flag count1 first1 count2 first2 }
+    Says { count1 count2 content casts blended skinned }
     View { head rows seats movers moving events ghosts ghost_moved offs admits admitted source moving_source key row_of batches
         moving_spheres event_spheres slots ghosts_most queued_most moving_most }
 };
@@ -95,6 +96,13 @@ pub unsafe extern "C" fn cxrs_casters_refresh(t: *mut Casters, pass: *const Pass
 pub unsafe extern "C" fn cxrs_casters_stage(t: *mut Casters, pass: *const Pass, did: *mut Staged) {
     // SAFETY: see the module's; `did` has room for one.
     unsafe { did.write((*t).stage(&*pass)) };
+}
+
+/// What the list makes of `slot`: see [`Casters::says`]. A check asks.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_casters_says(t: *mut Casters, pass: *const Pass, slot: i32, says: *mut Says) {
+    // SAFETY: see the module's; `says` has room for one.
+    unsafe { says.write((*t).says(&*pass, slot)) };
 }
 
 /// A texture arrived: see [`Casters::arrived`].
@@ -200,6 +208,13 @@ mod tests {
             let at = [0.0; 3];
             assert_eq!([(0, 1), (1, 0), (-5, 1), (i32::MAX, 0)].map(|(from, g)| cxrs_casters_faces(t, &at, 10.0, from, g)), [1; 4]);
             assert_eq!(cxrs_casters_faces(t, &at, 1.0, 0, 1), 0);
+
+            let mut says = [Says::default(); 4];
+            for (slot, s) in [0, 1, 2, -1].into_iter().zip(&mut says) {
+                cxrs_casters_says(t, &pass, slot, s);
+            }
+            let casts = Says { casts: 1, ..Says::default() };
+            assert_eq!(says, [casts, Says::default(), Says::default(), Says::default()]);
 
             // it stands, and is turned off; the slot a worker left behind is nobody's
             columns.cast_ok.write(0);

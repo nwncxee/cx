@@ -14,14 +14,6 @@ internal struct RustTailsHlodDecoded
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustTailsCasterAuditOut
-{
-    public int Want;
-    public int DynCount;
-    public int Extra;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustTailsStageResFormatOut
 {
     public uint GlFormat;
@@ -237,48 +229,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern byte cxrs_p19_tails_caster_batch_idle(int dynN, int groupLen, int setsMask);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_caster_use_dyn_src(int moverStaged, int totalStaged, int maxDyn);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_caster_inc_can_append(int curN, int addN, int curGroups, int newGroups, int curTailGroups, int maxCasters);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_caster_inc_can_tombstone(int curTombs, int addTombs, int curN, int addN, int maxCasters);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_tails_caster_copy_dyn_src(
-        int* moverIdx, nuint moverCount, int* gAt, nuint gAtLen, void* src, nuint srcLen, void* dst, nuint dstLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_caster_audit_dyn_src(
-        void* src, nuint srcLen, nuint stagedN, void* dst, nuint dstLen, nuint dynM, RustTailsCasterAuditOut* outAudit);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_caster_tally_tex_mask(int* keys, nuint keysLen, int tex);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_tails_caster_event_faces_spheres(
-        float px, float py, float pz, float far, void* spheres, nuint sphereCount, int initMask);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_tails_caster_event_faces_indexed(
-        float px, float py, float pz, float far, int* indices, nuint idxLen, nuint start,
-        float* liveCx, float* liveCy, float* liveCz, float* liveR, nuint liveLen, int initMask);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_tails_caster_event_faces_raw(
-        float px, float py, float pz, float far, float* cx, float* cy, float* cz, float* r, nuint len, int initMask);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -689,71 +639,6 @@ public static unsafe partial class RustHost
 
     internal static bool P19TailsCasterBatchIdle(int dynN, int groupLen, int setsMask)
         => cxrs_p19_tails_caster_batch_idle(dynN, groupLen, setsMask) != 0;
-
-    internal static bool P19TailsCasterUseDynSrc(int moverStaged, int totalStaged, int maxDyn)
-        => cxrs_p19_tails_caster_use_dyn_src(moverStaged, totalStaged, maxDyn) != 0;
-
-    internal static bool P19TailsCasterIncCanAppend(int curN, int addN, int curGroups, int newGroups, int curTailGroups, int maxCasters)
-        => cxrs_p19_tails_caster_inc_can_append(curN, addN, curGroups, newGroups, curTailGroups, maxCasters) != 0;
-
-    internal static bool P19TailsCasterIncCanTombstone(int curTombs, int addTombs, int curN, int addN, int maxCasters)
-        => cxrs_p19_tails_caster_inc_can_tombstone(curTombs, addTombs, curN, addN, maxCasters) != 0;
-
-    internal static int P19TailsCasterCopyDynSrc(
-        ReadOnlySpan<int> moverIdx, ReadOnlySpan<int> gAt, void* src, int srcLen, void* dst, int dstLen)
-    {
-        fixed (int* pM = moverIdx)
-        fixed (int* pA = gAt)
-            return cxrs_p19_tails_caster_copy_dyn_src(
-                pM, (nuint)moverIdx.Length, pA, (nuint)gAt.Length, src, (nuint)srcLen, dst, (nuint)dstLen);
-    }
-
-    internal static bool P19TailsCasterAuditDynSrc(
-        void* src, int srcLen, int stagedN, void* dst, int dstLen, int dynM, out RustTailsCasterAuditOut audit)
-    {
-        RustTailsCasterAuditOut tmp = default;
-        bool ok = cxrs_p19_tails_caster_audit_dyn_src(
-            src, (nuint)srcLen, (nuint)Math.Max(stagedN, 0), dst, (nuint)dstLen, (nuint)Math.Max(dynM, 0), &tmp) != 0;
-        audit = tmp;
-        return ok;
-    }
-
-    internal static bool P19TailsCasterTallyTexMask(Span<int> keys, int tex)
-    {
-        fixed (int* p = keys)
-            return cxrs_p19_tails_caster_tally_tex_mask(p, (nuint)keys.Length, tex) != 0;
-    }
-
-    internal static int P19TailsCasterEventFacesSpheres(Vector3 pos, float far, void* spheres, int count, int initMask)
-        => cxrs_p19_tails_caster_event_faces_spheres(pos.X, pos.Y, pos.Z, far, spheres, (nuint)Math.Max(count, 0), initMask);
-
-    internal static int P19TailsCasterEventFacesIndexed(
-        Vector3 pos, float far, ReadOnlySpan<int> indices, int start,
-        ReadOnlySpan<float> liveCx, ReadOnlySpan<float> liveCy, ReadOnlySpan<float> liveCz, ReadOnlySpan<float> liveR,
-        int initMask)
-    {
-        int liveLen = Math.Min(Math.Min(liveCx.Length, liveCy.Length), Math.Min(liveCz.Length, liveR.Length));
-        fixed (int* pi = indices)
-        fixed (float* pcx = liveCx)
-        fixed (float* pcy = liveCy)
-        fixed (float* pcz = liveCz)
-        fixed (float* pr = liveR)
-            return cxrs_p19_tails_caster_event_faces_indexed(
-                pos.X, pos.Y, pos.Z, far, pi, (nuint)indices.Length, (nuint)Math.Max(start, 0),
-                pcx, pcy, pcz, pr, (nuint)liveLen, initMask);
-    }
-
-    internal static int P19TailsCasterEventFacesRaw(
-        Vector3 pos, float far, ReadOnlySpan<float> cx, ReadOnlySpan<float> cy, ReadOnlySpan<float> cz, ReadOnlySpan<float> r,
-        int initMask)
-    {
-        int len = Math.Min(Math.Min(cx.Length, cy.Length), Math.Min(cz.Length, r.Length));
-        fixed (float* pcx = cx)
-        fixed (float* pcy = cy)
-        fixed (float* pcz = cz)
-        fixed (float* pr = r)
-            return cxrs_p19_tails_caster_event_faces_raw(pos.X, pos.Y, pos.Z, far, pcx, pcy, pcz, pr, (nuint)len, initMask);
-    }
 
     internal static bool P19TailsCasterMovingEventInFit(Vector3 c, Vector3 dir, float radius, float margin, void* spheres, int count)
         => cxrs_p19_tails_caster_moving_event_in_fit(c.X, c.Y, c.Z, dir.X, dir.Y, dir.Z, radius, margin, spheres, (nuint)Math.Max(count, 0)) != 0;

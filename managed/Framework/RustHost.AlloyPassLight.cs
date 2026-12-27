@@ -18,20 +18,6 @@ internal struct RustCasterDynBakeInput
     private byte _p0, _p1;
 }
 
-/// <summary>Admit mover classification matching `cx_core::alloy::pass::lighting::CasterAdmitOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustCasterAdmitOut
-{
-    public byte Mover;
-    public byte MoverReason;
-    public byte DynNow;
-    public byte StaticEvent;
-    public byte HeldStill;
-    public byte NewMoveHits;
-    private byte _p0, _p1;
-    public int NewDynStamp;
-}
-
 /// <summary>Combined-mode transition outcome matching `cx_core::alloy::pass::lighting::CasterCombinedOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustCasterCombinedOut
@@ -236,11 +222,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern int cxrs_p18_pass_light_caster_static_event_prefix(
-        int* eventsPtr, nuint eventsLen, nuint count, nuint firstFresh, byte* dynPtr, nuint dynLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p18_pass_light_caster_reuse_sun_tail(
         byte clean, byte combined, byte keyChanged, byte hadMover, byte hasMover);
 
@@ -308,13 +289,6 @@ public static unsafe partial class RustHost
         byte* heldPtr, nuint heldLen,
         int dynFull, int frameSeq, int bakeCap, int nearRanks, int holdMax,
         byte* actionsPtr, nuint actionsLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p18_pass_light_caster_admit_classify(
-        byte isDanglySlot, byte skinnedIn, byte appeared, byte recMoved, byte dangly, byte creature,
-        int frameSeq, int dynHold, int prevDynStamp, byte prevMoveHits,
-        RustCasterAdmitOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -670,19 +644,6 @@ public static unsafe partial class RustHost
     internal static int P18PassLightCasterLocalCubePagesForHeap(int used, int held, int limit, int faceSize, long heapMib)
         => cxrs_p18_pass_light_caster_local_cube_pages_for_heap(used, held, limit, faceSize, heapMib);
 
-    internal static int P18PassLightCasterStaticEventPrefix(Span<int> events, int count, int firstFresh, ReadOnlySpan<bool> dynamicSet)
-    {
-        if (count <= firstFresh || count <= 0) return count;
-        ReadOnlySpan<byte> dynBytes = MemoryMarshal.AsBytes(dynamicSet);
-        fixed (int* ep = events)
-        fixed (byte* dp = dynBytes)
-        {
-            int end = cxrs_p18_pass_light_caster_static_event_prefix(
-                ep, (nuint)events.Length, (nuint)count, (nuint)firstFresh, dp, (nuint)dynBytes.Length);
-            return end < 0 ? count : end;
-        }
-    }
-
     internal static bool P18PassLightCasterReuseSunTail(bool clean, bool combined, bool keyChanged, bool hadMover, bool hasMover)
         => cxrs_p18_pass_light_caster_reuse_sun_tail(
             clean ? (byte)1 : (byte)0, combined ? (byte)1 : (byte)0,
@@ -772,19 +733,6 @@ public static unsafe partial class RustHost
                 ap, (nuint)actions.Length);
             return n < 0 ? 0 : n;
         }
-    }
-
-    internal static RustCasterAdmitOut P18PassLightCasterAdmitClassify(
-        bool isDanglySlot, bool skinnedIn, bool appeared, bool recMoved, bool dangly, bool creature,
-        int frameSeq, int dynHold, int prevDynStamp, byte prevMoveHits)
-    {
-        RustCasterAdmitOut o = default;
-        cxrs_p18_pass_light_caster_admit_classify(
-            isDanglySlot ? (byte)1 : (byte)0, skinnedIn ? (byte)1 : (byte)0,
-            appeared ? (byte)1 : (byte)0, recMoved ? (byte)1 : (byte)0,
-            dangly ? (byte)1 : (byte)0, creature ? (byte)1 : (byte)0,
-            frameSeq, dynHold, prevDynStamp, prevMoveHits, &o);
-        return o;
     }
 
     internal static int P18PassLightCasterGatherTriWord(int groups, int level)

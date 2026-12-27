@@ -151,12 +151,6 @@ public sealed unsafe partial class AlloyRenderer
         return RustHost.P19AsyncLodBoxFlags(isChar, isPlayer, isSmall);
     }
 
-    private static bool DbCharacterFullDetail(int slot)
-    {
-        ClassifySlotCharacter(slot, out bool isChar, out bool isPlayer);
-        return isChar && (!Lod.Chars.V || (Lod.PlayerFull.V && isPlayer));
-    }
-
     /// <summary>Per-record tight world AABBs and cull tags (<c>CxCullBox</c>, binding 15), parallel to
     /// <see cref="_dSph"/>: <c>Min.xyz..Max.xyz</c> is the tight world box, <c>Min.W</c> is the encoded HLOD
     /// chunk-switch tag (<see cref="CullPass.EncodeHlod"/>), and <c>Max.W</c> carries cull tag bits
@@ -1030,26 +1024,8 @@ public sealed unsafe partial class AlloyRenderer
                    + (firstBad.Length > 0 ? $" | FIRST REFUSAL: {firstBad}" : ""));
     }
 
-    /// <summary>A DB slot's BASE index range, for a consumer that would otherwise walk the VDO item tables.
-    /// <para>Resolved live off the arena, never out of <c>_dSrc</c>: those are
-    /// indexed by DRAW rank and rewritten by every batch build, so reading them by slot hands a caster another
-    /// part's mesh. The arena's offset is in BYTES of <c>GL_UNSIGNED_SHORT</c>, so the index form is half.</para></summary>
-    internal static bool DbCasterRange(int slot, out int idxCount, out uint first, out uint baseVert)
-    {
-        idxCount = 0; first = 0; baseVert = 0;
-        if (!DbSlot(slot)) return false;   // the one already defined above: this slot holds a DB part
-        int range = DrawRecipe.Range(_oDbRecipe[slot]);
-        if (range < 0 || !MeshArenaDraw.Draw(range, 0, out int n, out nint off, out int bv) || n <= 0)
-            return false;
-        idxCount = n;
-        first = (uint)((long)off / 2);
-        baseVert = (uint)bv;
-        return true;
-    }
-
-    /// <summary>An arena range's two coarse runs in the staged record's form -- counts and FIRST INDICES, as
-    /// <see cref="DbCasterRange"/> spells them, because the indirect command takes elements where the arena
-    /// stores bytes. A count of 0 is a level the simplifier declined, and the dispatch that reads the record
+    /// <summary>An arena range's two coarse runs in the staged record's form -- counts and FIRST INDICES,
+    /// because the indirect command takes elements where the arena stores bytes. A count of 0 is a level the simplifier declined, and the dispatch that reads the record
     /// bakes the finer run it does have.</summary>
     internal static bool ArenaLevels(int range, out uint cnt1, out uint first1, out uint cnt2, out uint first2)
     {
@@ -1060,57 +1036,10 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>A DB caster's two coarse runs, for the staging the per-view dispatch picks a level out of.
-    /// False (and zeros) = not a DB part, one whose model ships a <c>.lod</c>, or a character held at full detail.</summary>
-    internal static bool DbCasterLevels(int slot, out uint cnt1, out uint first1, out uint cnt2, out uint first2)
-    {
-        cnt1 = 0; first1 = 0; cnt2 = 0; first2 = 0;
-        return DbSlot(slot) && !DbAuthoredLod(slot) && !DbCharacterFullDetail(slot)
-               && ArenaLevels(DrawRecipe.Range(_oDbRecipe[slot]), out cnt1, out first1, out cnt2, out first2);
-    }
-
     /// <summary>A DB caster's alpha-mask registry slot: the part's diffuse override when set, else its recipe's
     /// diffuse.</summary>
     internal static TexId DbCasterTexId(int slot)
         => DbSlot(slot) ? SceneDb.PartTex(_oDbPart[slot], _oDbRecipe[slot], 0) : default;
-
-    /// <summary>A DB caster's alpha-mask texture: the diffuse slot's <see cref="TexId"/> value -- a REGISTRY SLOT,
-    /// not a GL name and not an engine tid: the mask's identity, for a key or a counter. A stage that BINDS one
-    /// wants <see cref="DbCasterMask"/>.</summary>
-    internal static int DbCasterTid(int slot) => (int)DbCasterTexId(slot).Value;
-
-    /// <summary>A DB caster's mask as the masked DEPTH stage needs it: the GL name it binds and what the decode
-    /// said that texture's alpha carries (<paramref name="holes"/> and <paramref name="graded"/> fractions in
-    /// <c>[0, 1]</c>, conservative <c>1f</c> until decoded). False = nothing to alpha-test against, and the caster casts solid.
-    /// <para>Never through <c>OwnedTextures</c>: database textures skip the engine's upload funnel, so its
-    /// tables know none of them.</para></summary>
-    internal static bool DbCasterMask(int slot, out int name, out float holes, out float graded, bool anyArrival = false)
-    {
-        name = 0; holes = 0f; graded = 0f;
-        TexId id = DbCasterTexId(slot);
-        if (id.IsNull) return false;
-        TexRegistry.WatchStreamMask(id, anyArrival);
-        if (!TexRegistry.TryDrawable(id, out uint gl, out _)) return false;
-        name = (int)gl;
-        if ((_oSlots[slot] & EnvSlot) != 0 || DbEnvMapped(_oDbPart[slot], id))
-            return true;
-        TexCoverage cov = TexRegistry.Coverage(id);
-        switch (cov)
-        {
-            case TexCoverage.Opaque: break;                             // a slab: the solid stage
-            case TexCoverage.Unknown: holes = 1f; break;                // unloaded/unknown: conservative cutout until arrival
-            case TexCoverage.Blended:
-                bool punch = TexRegistry.TxiPunchthrough(id);
-                if (!TexRegistry.MaskStats(id, out holes, out graded)) { holes = 1f; graded = punch ? 0f : 1f; }
-                else if (punch) graded = 0f;
-                break;
-            default:                                                    // Cutout: real fraction; clamp > 0 so mask=1 always alpha-tests
-                if (!TexRegistry.MaskStats(id, out holes, out _)) holes = 1f;
-                else if (holes == 0f) holes = 1f / 255f;
-                break;
-        }
-        return true;
-    }
 
     /// <summary>Cast admission and fade state for DB slot <paramref name="i"/>, shared by the fold
     /// (<see cref="DbStage"/>, <see cref="DbReclassified"/>, <see cref="DbRefreshObjectCast"/>) and the colour
@@ -1340,7 +1269,7 @@ public sealed unsafe partial class AlloyRenderer
             DbOrder();
             PoseSkinned();
             check.Expect(slot >= 0 && _oBone[slot] == 128 && SlotSkinned(slot)
-                         && TryCasterGeom(slot, out CasterFacts cfRig) && cfRig.Skinned,
+                         && CasterSays(slot) is { Casts: true, Skinned: true },
                          "on the shared skinned recipe, PoseSkinned latches bone base 128 for colour and casters");
 
             dynRange = MeshArena.AcquireDynamic(mesh, 0xB04E_50A9_0000_0001UL);
@@ -1362,7 +1291,7 @@ public sealed unsafe partial class AlloyRenderer
             PoseSkinned();
             DbStage(slot);
             check.Expect(slot >= 0 && _oBone[slot] == -1 && _dData[slot].FeatX == 0f
-                         && TryCasterGeom(slot, out CasterFacts cfDyn) && !cfDyn.Skinned,
+                         && CasterSays(slot) is { Casts: true, Skinned: false },
                          "after DbOrder + PoseSkinned on the stock recipe, neither colour nor casters skin it");
 
             SceneDb.PartBoneBase[pi] = 160;

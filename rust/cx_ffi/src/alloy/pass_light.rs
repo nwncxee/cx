@@ -11,16 +11,16 @@
 use core::mem::size_of;
 
 use cx_core::alloy::pass::lighting::{
-    CASTER_MAX_CUBES, CasterAdmitOut, CasterCombinedOut, CasterDrawCmd, CasterDynBakeInput,
+    CASTER_MAX_CUBES, CasterCombinedOut, CasterDrawCmd, CasterDynBakeInput,
     CasterStagingStamp, CasterTelemetrySnapshot, FogMediumOut, FogSunShareOut, FogTileMaskOut,
     LightAttenPair, LightOrderOut, LightPerspectiveOut, LightSnapshot, LightVolumeOut,
-    LmHoldEvalOut, LutPolicyChoice, Vec3Out, caster_admit_classify, caster_clear_runs,
+    LmHoldEvalOut, LutPolicyChoice, Vec3Out, caster_clear_runs,
     caster_combined_mode_transition, caster_cube_bake_far, caster_cube_key_changed, caster_dyn_page_near,
     caster_degrade_counts, caster_drain_reserve, caster_dyn_cadence_holds, caster_gather_cmd_bytes,
     caster_gather_src_uints, caster_gather_tri_word, caster_hot_pad, caster_in_fit,
     caster_local_cube_pages_for_heap, caster_local_cube_pages_sized, caster_reuse_cube_tail,
     caster_reuse_sun_tail, caster_select_dyn_bakes, caster_should_consume_invalidate,
-    caster_static_cap_holds, caster_static_event_prefix, caster_sun_motion_continuous,
+    caster_static_cap_holds, caster_sun_motion_continuous,
     caster_validate_indirect_cmd, caster_view_stale, caster_within_sun_texel, fog_ambient,
     fog_far_view, fog_jitter, fog_medium_for, fog_opaque_distance, fog_runs, fog_sun_share,
     fog_tile_mask_build, fog_tile_mask_set_bit, lights_bounds_ok, lights_day_dim,
@@ -319,41 +319,6 @@ pub extern "C" fn cxrs_p18_pass_light_caster_local_cube_pages_for_heap(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_caster_static_event_prefix(
-    events_ptr: *mut i32,
-    events_len: usize,
-    count: usize,
-    first_fresh: usize,
-    dyn_ptr: *const u8,
-    dyn_len: usize,
-) -> i32 {
-    if count > events_len || first_fresh > count || count > i32::MAX as usize {
-        return -1;
-    }
-    if count == first_fresh {
-        return count as i32;
-    }
-    if !ranges_disjoint(events_ptr, events_len, dyn_ptr, dyn_len) {
-        return -1;
-    }
-    let Some(events) = (unsafe { slice_from_raw_mut(events_ptr, events_len) }) else {
-        return -1;
-    };
-    let Some(dynamic_set) = (unsafe { checked_bytes(dyn_ptr, dyn_len) }) else {
-        return -1;
-    };
-    let mut i = 0usize;
-    while i < count {
-        let idx = events[i];
-        if idx < 0 || (idx as usize) >= dyn_len {
-            return -1;
-        }
-        i += 1;
-    }
-    caster_static_event_prefix(events, count, first_fresh, dynamic_set) as i32
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_pass_light_caster_reuse_sun_tail(
     clean: u8,
     combined: u8,
@@ -561,41 +526,6 @@ pub unsafe extern "C" fn cxrs_p18_pass_light_caster_select_dyn_bakes(
     caster_select_dyn_bakes(
         cands, held, dyn_full, frame_seq, bake_cap, near_ranks, hold_max, actions,
     )
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_caster_admit_classify(
-    is_dangly_slot: u8,
-    skinned_in: u8,
-    appeared: u8,
-    rec_moved: u8,
-    dangly: u8,
-    creature: u8,
-    frame_seq: i32,
-    dyn_hold: i32,
-    prev_dyn_stamp: i32,
-    prev_move_hits: u8,
-    out: *mut CasterAdmitOut,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe {
-        *out = caster_admit_classify(
-            is_dangly_slot != 0,
-            skinned_in != 0,
-            appeared != 0,
-            rec_moved != 0,
-            dangly != 0,
-            creature != 0,
-            frame_seq,
-            dyn_hold,
-            prev_dyn_stamp,
-            prev_move_hits,
-        )
-    };
-    1
 }
 
 #[unsafe(no_mangle)]
@@ -1626,22 +1556,6 @@ mod tests {
                 0
             );
             assert_eq!(
-                cxrs_p18_pass_light_caster_admit_classify(
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    1,
-                    4,
-                    0,
-                    0,
-                    a.mut_ptr::<CasterAdmitOut>()
-                ),
-                0
-            );
-            assert_eq!(
                 cxrs_p18_pass_light_caster_validate_indirect_cmd(
                     a.ptr::<CasterDrawCmd>(),
                     100,
@@ -1977,36 +1891,6 @@ mod tests {
             );
             assert_eq!(acts[0], DYN_ACT_BAKE);
 
-            // StaticEventPrefix FFI bounds/aliasing + round-trip.
-            let mut ev = [0i32, 1, 2, 1, 3];
-            let dyn_set = [1u8, 1, 0, 0];
-            assert_eq!(
-                cxrs_p18_pass_light_caster_static_event_prefix(
-                    ev.as_mut_ptr(),
-                    ev.len(),
-                    ev.len(),
-                    1,
-                    dyn_set.as_ptr(),
-                    dyn_set.len()
-                ),
-                3
-            );
-            assert_eq!(ev[0], 0);
-            assert_eq!(ev[3], 1);
-            assert_eq!(ev[4], 1);
-            // Out-of-range element index rejected safely.
-            let mut bad_ev = [99i32];
-            assert_eq!(
-                cxrs_p18_pass_light_caster_static_event_prefix(
-                    bad_ev.as_mut_ptr(),
-                    1,
-                    1,
-                    0,
-                    dyn_set.as_ptr(),
-                    dyn_set.len()
-                ),
-                -1
-            );
             // Null staging stamp rejected safely.
             assert_eq!(
                 cxrs_p18_pass_light_caster_commit_frame_stamps(1, 1, 1, 1, 1, 1, core::ptr::null()),

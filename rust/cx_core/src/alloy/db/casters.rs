@@ -357,6 +357,20 @@ pub mod how {
     pub const POSED: i32 = 5;
 }
 
+/// What the list makes of one slot, for a check.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Says {
+    /// Indices of the two coarser runs of its mesh, 0 for none.
+    pub count1: u32,
+    pub count2: u32,
+    pub content: u16,
+    /// There is something to cast.
+    pub casts: u8,
+    pub blended: u8,
+    pub skinned: u8,
+}
+
 impl Head {
     fn unlisted() -> Self {
         Self {
@@ -595,6 +609,26 @@ impl Casters {
         self.arrived.clear();
         self.counted.fill(0);
         self.counted_left.fill(0);
+    }
+
+    /// What `slot` casts, whether or not it may. A check asks; nothing is counted.
+    ///
+    /// # Safety
+    /// As [`Casters::refresh`].
+    pub unsafe fn says(&mut self, p: &Pass, slot: i32) -> Says {
+        let Some(slot) = usize::try_from(slot).ok().filter(|s| *s < self.slots) else { return Says::default() };
+        let counts = self.head.counts;
+        let facts = self.facts(p, slot);
+        self.head.counts = counts;
+        let [(count1, _), (count2, _)] = self.levels(p, slot);
+        facts.map_or(Says { count1, count2, ..Says::default() }, |f| Says {
+            count1,
+            count2,
+            content: f.content,
+            casts: 1,
+            blended: u8::from(f.cls == BLENDED),
+            skinned: f.skinned.into(),
+        })
     }
 
     /// The faces of the cube of a light at `at` that somebody who moved or came is in: by the spheres of the frame, by the events

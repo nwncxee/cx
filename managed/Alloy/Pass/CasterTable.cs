@@ -126,6 +126,16 @@ internal static unsafe class CasterTable
         public int Came, Flips, Movers;
     }
 
+    /// <summary>What the list makes of one slot: whether there is anything to cast, by whose program, and the indices of the two coarser
+    /// runs of its mesh, 0 for none.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Says
+    {
+        public uint Count1, Count2;
+        public ushort Content;
+        public bool Casts, Blended, Skinned;
+    }
+
     /// <summary>What a frame's staging came to: <see cref="Changed"/> are the records that changed when it is neither <see cref="Whole"/> nor
     /// <see cref="More"/>, <see cref="From"/> the first that was put behind the others, below 0 for none, and <see cref="Moving"/> the
     /// records of the source for the moving ones.</summary>
@@ -159,6 +169,7 @@ internal static unsafe class CasterTable
     [DllImport("cxrs")] private static extern IntPtr cxrs_casters_new(IntPtr seats, IntPtr recipes, IntPtr arena, View* view, int* layout, int n);
     [DllImport("cxrs")] private static extern void cxrs_casters_refresh(IntPtr t, Pass* pass, int* order, int n, Did* did);
     [DllImport("cxrs")] private static extern void cxrs_casters_stage(IntPtr t, Pass* pass, Staged* did);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_casters_says(IntPtr t, Pass* pass, int slot, Says* says);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_casters_arrived(IntPtr t, uint id);
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_casters_awaits(IntPtr t, uint id, byte forget);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_casters_drop(IntPtr t, byte how);
@@ -169,7 +180,7 @@ internal static unsafe class CasterTable
 
     private static IntPtr Open(out View view)
     {
-        Pass p; Row r; Seat s; Batch b; Head h; Admitted a; Counts c; Did d; Staged g; CasterPass.MoverSphere m; CasterSrcRec e; View v;
+        Pass p; Row r; Seat s; Batch b; Head h; Admitted a; Counts c; Did d; Staged g; CasterPass.MoverSphere m; CasterSrcRec e; Says y; View v;
         ReadOnlySpan<int> layout =
         [
             sizeof(Pass), At(&p, &p.Columns), At(&p, &p.Held), At(&p, &p.Bone), At(&p, &p.Slots), At(&p, &p.Coverage), At(&p, &p.Cloth),
@@ -200,6 +211,7 @@ internal static unsafe class CasterTable
             sizeof(CasterPass.MoverSphere), At(&m, &m.Center.X), At(&m, &m.Center.Y), At(&m, &m.Center.Z), At(&m, &m.Radius),
             sizeof(CasterSrcRec), At(&e, &e.IndexCount), At(&e, &e.FirstIndex), At(&e, &e.BaseVertex), At(&e, &e.Slot), At(&e, &e.Batch),
             At(&e, &e.OutBase), At(&e, &e.SetFlag), At(&e, &e.Count1), At(&e, &e.First1), At(&e, &e.Count2), At(&e, &e.First2),
+            sizeof(Says), At(&y, &y.Count1), At(&y, &y.Count2), At(&y, &y.Content), At(&y, &y.Casts), At(&y, &y.Blended), At(&y, &y.Skinned),
             sizeof(View), At(&v, &v.Head), At(&v, &v.Rows), At(&v, &v.Seats), At(&v, &v.Movers), At(&v, &v.Moving), At(&v, &v.Events),
             At(&v, &v.Ghosts), At(&v, &v.GhostMoved), At(&v, &v.Offs), At(&v, &v.Admits), At(&v, &v.Admitted), At(&v, &v.Source),
             At(&v, &v.MovingSource), At(&v, &v.Key), At(&v, &v.RowOf), At(&v, &v.Batches), At(&v, &v.MovingSpheres), At(&v, &v.EventSpheres),
@@ -253,6 +265,14 @@ internal static unsafe class CasterTable
         Staged did;
         cxrs_casters_stage(_table, pass, &did);
         return did;
+    }
+
+    /// <summary>For a check: what the list makes of <paramref name="slot"/>, whether or not it may cast.</summary>
+    internal static Says SaysForCheck(Pass* pass, int slot)
+    {
+        Says says;
+        cxrs_casters_says(_table, pass, slot, &says);
+        return says;
     }
 
     /// <summary>A texture arrived, and may cut its casters otherwise than while it was on its way.</summary>

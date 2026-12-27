@@ -170,18 +170,6 @@ fn caster_combined_mode_select_dyn_bakes_and_admit() {
     assert_eq!(caster_local_cube_pages_for_heap(9, 0, 48, 1024, 4096), 10);
     assert_eq!(caster_local_cube_pages_for_heap(9, 0, 48, 1024, 8192), 12);
 
-    // StaticEventPrefix keeps [0..first_fresh) intact and partitions fresh dynamic arrivals to the tail.
-    let mut events = [0, 1, 2, 1, 3];
-    let dyn_set = [1u8, 1, 0, 0];
-    let prefix = caster_static_event_prefix(&mut events, 5, 1, &dyn_set);
-    assert_eq!(prefix, 3);
-    assert_eq!(events[0], 0);
-    assert_eq!(dyn_set[events[1] as usize], 0);
-    assert_eq!(dyn_set[events[2] as usize], 0);
-    assert_eq!(events[3], 1);
-    assert_eq!(events[4], 1);
-    assert_eq!(caster_static_event_prefix(&mut events, 5, 5, &dyn_set), 5);
-
     // Staging stamp + VkFlush gating & per-slot cube bake frame verification.
     let prev = CasterStagingStamp {
         frame: 10,
