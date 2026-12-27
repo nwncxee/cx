@@ -125,7 +125,7 @@ public sealed unsafe partial class AlloyRenderer
             ref Box b = ref _oBox[first];
             ref Sphere sp = ref _dSph[first];
             int held = RouteTable.Slots.Slice(0, set.Count).IndexOf(first);
-            // CX-188: the one question the line never asked. A query reaches a slot only through the cell
+            // The one question the line never asked. A query reaches a slot only through the cell
             // it was FILED under and tests that cell's union box, so a box that moved after the filing
             // (DbWriteWorldBox runs on every record rewrite; the grid is built once per enrolment) is
             // invisible to every query. "filed 123 now 456" or "union no" says that is what happened;
