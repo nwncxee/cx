@@ -15,7 +15,6 @@ use core::sync::atomic::Ordering::Relaxed;
 use crate::alloy::async_jobs::{mesh_lod_character_level, mesh_lod_level};
 use crate::alloy::db::arena::layout::sqrt;
 use crate::alloy::db::arena::shared::Head;
-use crate::alloy::db::cut::word;
 use crate::alloy::db::db_table::INDEX_MASK;
 use crate::alloy::db::recipes::SharedView;
 use crate::alloy::db::record_table::RecordTable;
@@ -141,6 +140,8 @@ pub struct Settled {
     pub dissolves: u8,
     /// It is ground that a decal sheet lies on, which draws its whole mesh.
     pub ground: u8,
+    /// The [`word`](crate::alloy::db::cut::word) of the row, which hangs on nothing that the camera moves.
+    pub word: u64,
     pub row: RowCell,
 }
 
@@ -180,7 +181,7 @@ pub struct Pass {
     pub verdict: *mut u8,
     pub drawn_dissolving: *mut u8,
     pub row: *mut Row,
-    /// What the row is cut into batches on ([`word`]).
+    /// What the row is cut into batches on ([`word`](crate::alloy::db::cut::word)).
     pub word: *mut u64,
     pub left: *mut i32,
     pub bone: *const i32,
@@ -530,7 +531,7 @@ impl Stage {
             let mut row = s.row.0;
             row.level = if self.whole(p, s) { 0 } else { self.level(p, i, s.part as usize) };
             p.row.add(rank).write(row);
-            p.word.add(rank).write(word::of(&row));
+            p.word.add(rank).write(s.word);
             p.drawn_dissolving.add(rank).write(row.dissolves);
             p.verdict.add(rank).write(STAGED);
             if !p.entered.is_null() {

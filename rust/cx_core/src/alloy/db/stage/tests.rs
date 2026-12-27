@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use super::*;
 use crate::alloy::db::arena::shared::Shared as Arena;
+use crate::alloy::db::cut::word;
 use crate::alloy::db::recipes::Recipes;
 use crate::alloy::db::seats::{Gate, Seats, Sizes};
 
@@ -444,6 +445,7 @@ impl World {
                 cls: 1,
                 dissolves: 0,
                 ground: self.ground[i],
+                word: word::of(&row),
                 row: RowCell(row),
             };
             // SAFETY: a slot of the stage, and nobody else is in it.

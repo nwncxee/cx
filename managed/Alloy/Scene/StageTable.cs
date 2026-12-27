@@ -42,6 +42,8 @@ internal struct SettledStage
     [FieldOffset(38)] public bool Dis;
     /// <summary>It is ground a decal sheet lies on (<see cref="AlloyRenderer.DbDecalGround"/>).</summary>
     [FieldOffset(39)] public bool Ground;
+    /// <summary>What the row is cut into batches on (<see cref="CutTable.Pass.Word"/>).</summary>
+    [FieldOffset(40)] public ulong Word;
     [FieldOffset(64)] public BatchRow Row;
 }
 
@@ -235,7 +237,7 @@ internal static unsafe class StageTable
             At(&r, &r.Dis), At(&r, &r.NoCull), At(&r, &r.HasGob), At(&r, &r.Moved), At(&r, &r.Posed), At(&r, &r.Dangly), At(&r, &r.Decal),
             At(&r, &r.Precomputed), At(&r, &r.BaseRunOnly), At(&r, &r.Bakeable), At(&r, &r.MoverJoin), At(&r, &r.MoverCuts),
             sizeof(SettledStage), At(&s, &s.PartClock), At(&s, &s.ObjClock), At(&s, &s.RecGen), At(&s, &s.Enroll), At(&s, &s.Part),
-            At(&s, &s.ComposeGen), At(&s, &s.LodEpoch), At(&s, &s.Valid), At(&s, &s.Cls), At(&s, &s.Dis), At(&s, &s.Ground), At(&s, &s.Row),
+            At(&s, &s.ComposeGen), At(&s, &s.LodEpoch), At(&s, &s.Valid), At(&s, &s.Cls), At(&s, &s.Dis), At(&s, &s.Ground), At(&s, &s.Word), At(&s, &s.Row),
             sizeof(Shared), At(&d, &d.From), At(&d, &d.Left), At(&d, &d.Settled),
             sizeof(Unseen.Dim), At(&u, &u.Amount), At(&u, &u.In),
             sizeof(DrawRecordBlock), At(&b, &b.Model), At(&b, &b.Cos), At(&b, &b.Sin), At(&b, &b.Dissolve), At(&b, &b.Alpha), At(&b, &b.AmbR),

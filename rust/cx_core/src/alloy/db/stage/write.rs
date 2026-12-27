@@ -353,14 +353,15 @@ impl Stage {
             p.drawn_dissolving.add(at.rank).write(dissolves.into());
             let row = self.row(p, c, at, todo, cls, dissolves);
             p.row.add(at.rank).write(row);
-            p.word.add(at.rank).write(word::of(&row));
+            let word = word::of(&row);
+            p.word.add(at.rank).write(word);
             p.verdict.add(at.rank).write(STAGED);
             let named = has(facts::RENAMED) || has(facts::RESTATED);
             if was_settled && (written || named) {
                 out.did.misses += 1;
                 todo.why = reasons | if named { why::NAMES } else { 0 } | MISS;
             }
-            self.settle(p, at, todo, &row, written, enroll);
+            self.settle(p, at, todo, &row, word, written, enroll);
         }
     }
 
@@ -819,7 +820,7 @@ impl Stage {
     /// # Safety
     /// As [`Self::write`].
     #[expect(clippy::too_many_arguments, reason = "what the stage of the part came to")]
-    unsafe fn settle(&self, p: &Pass, at: At, todo: &Todo, row: &Row, written: bool, enroll: i32) {
+    unsafe fn settle(&self, p: &Pass, at: At, todo: &Todo, row: &Row, word: u64, written: bool, enroll: i32) {
         // SAFETY: as [`Self::frame`].
         unsafe {
             let s = &mut *self.settled[at.slot].get();
@@ -842,6 +843,7 @@ impl Stage {
                 cls: row.cls,
                 dissolves: row.dissolves,
                 ground: (todo.facts & facts::GROUND != 0).into(),
+                word,
                 row: super::RowCell(*row),
             };
         }
