@@ -228,10 +228,24 @@ public sealed unsafe partial class CasterPass
                   && CutFor(coverage: true, envAlpha: true) == CasterCut.Coverage
                   && CutFor(coverage: false, envAlpha: true) == CasterCut.EnvAlpha
                   && CutFor(coverage: false, envAlpha: false) == CasterCut.Cutout
-                  && ContentCutFor(opaque: false, faded: false, coverage: false, envAlpha: true, ownAlpha: true) == CasterCut.Cutout
-                  && ContentCutFor(opaque: false, faded: false, coverage: false, envAlpha: true, ownAlpha: false) == CasterCut.EnvAlpha
-                  && ContentCutFor(opaque: true, faded: false, coverage: false, envAlpha: false, ownAlpha: false) == CasterCut.Opaque
-                  && ContentCutFor(opaque: true, faded: true, coverage: false, envAlpha: false, ownAlpha: false) == CasterCut.OpaqueFade
+                  && ContentCutFor(opaque: false, faded: false, blended: false, coverage: false, envAlpha: true, ownAlpha: true) == CasterCut.Cutout
+                  && ContentCutFor(opaque: false, faded: false, blended: false, coverage: false, envAlpha: true, ownAlpha: false) == CasterCut.EnvAlpha
+                  && ContentCutFor(opaque: true, faded: false, blended: false, coverage: false, envAlpha: false, ownAlpha: false) == CasterCut.Opaque
+                  && ContentCutFor(opaque: true, faded: true, blended: false, coverage: false, envAlpha: false, ownAlpha: false) == CasterCut.OpaqueFade
+                  // ...a cut-out's alpha is a blend weight only where the draw blends by it: a leaf is cut and never dithered
+                  // on its own alpha, glass and a blended or faded content stage are
+                  && MaskCutFor(CasterCut.Cutout, weighs: false) == CasterCut.Cutout
+                  && MaskCutFor(CasterCut.Cutout, weighs: true) == CasterCut.Graded
+                  && MaskCutFor(CasterCut.EnvAlpha, weighs: true) == CasterCut.EnvAlpha
+                  && MaskCutFor(CasterCut.Coverage, weighs: true) == CasterCut.Coverage
+                  && ContentCutFor(opaque: false, faded: false, blended: true, coverage: false, envAlpha: false, ownAlpha: true) == CasterCut.Graded
+                  && ContentCutFor(opaque: false, faded: true, blended: false, coverage: false, envAlpha: false, ownAlpha: true) == CasterCut.Graded
+                  && ContentDitherFor(CasterCut.Cutout) == 0
+                  && ContentDitherFor(CasterCut.Graded) == DitherFor(CasterCut.Graded)
+                  && ContentDitherFor(CasterCut.Coverage) >= 1
+                  && Threshold(CasterCut.Graded) == 0.2f
+                  // the masked kinds are the ones the cut block holds; the opaque ones lie past it
+                  && (int)CasterCut.Graded == CutKinds - 1 && (int)CasterCut.Opaque == CutKinds
                   && Threshold(CasterCut.Coverage) == 0.01f
                   && Threshold(CasterCut.EnvAlpha) == 0.02f
                   && Threshold(CasterCut.Cutout) == 0.2f

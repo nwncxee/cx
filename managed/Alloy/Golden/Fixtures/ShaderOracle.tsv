@@ -46,12 +46,12 @@ source	cx_cast_f.glsl	ba3e07c0fd02de4d
 source	cx_cast_fs.glsl	27cc667ad4a73d58
 source	cx_cast_v.glsl	2bc17de7c96929ca
 source	cx_cast_vs.glsl	504ae6ae773c8b7a
-source	cx_castdither.glsl	578405bba5cf52fc
+source	cx_castdither.glsl	97b442d87f2cc29a
 source	cx_castlayer_v.glsl	db273f23f27ea145
 source	cx_castlaymask_v.glsl	e6f14cccf93eed01
 source	cx_castmask_f.glsl	df266234cb882de2
 source	cx_castmask_v.glsl	3a51414b5865221e
-source	cx_castmaskcut.glsl	20a893cd7ac4c6fe
+source	cx_castmaskcut.glsl	667d6f98aa18c9c6
 source	cx_castmaskhead.glsl	5cdfea0b5670f7aa
 source	cx_chartbuf.glsl	f3bfc6496a94f6d2
 source	cx_cluster_cs.glsl	16f2da36dee9b923
@@ -681,7 +681,7 @@ stage	effect casters	Vertex	9027ead931fe9d63	vk-fd8f461ccfc5c60374eca24c60f80e97
 stage	effect casters	Fragment	6a3978e5390eb9b3	vk-8f3f62058059c623f327168b530b70a163be68386a4b47321ee0c062f6b7ba04.spv	1236	a4d42804ea95dd67
 interface	effect casters	loose=80,int uTimeOfDay@0+4/0i,float uLodBias@4+4/0,float uNow@8+4/0,vec3 uAreaWind@16+12/0,int uAreaFlags@28+4/0i,vec3 uCamPos@32+12/0,vec3 uPlayerPos@48+12/0,vec3 uCamFocus@64+12/0; opaque=CxDrawBuf CxDrawBuf@0.0s,CxDrawIdxBuf CxDrawIdxBuf@0.1s,CxBoneBuf CxBoneBuf@0.2s,CxBakeViews CxBakeViews@0.6s,CxLoose CxLoose@0.4u; push.Vertex=32; push.Fragment=32; Vertex=52 64 65 66 70 writes 0; Fragment=52 writes 0
 stage	effect masked casters	Vertex	6155139692a5e0b7	vk-12bc68d6170ab3e5c67d9be94d5b864109865e4cc7b1851bf3d7a160125f27f3.spv	9920	b74231c1fcacca49
-stage	effect masked casters	Fragment	4cb570fdffa0ed63	vk-29b898bd0ea04c1e6587478f01ab40a181dc3342d82c90664c73992878fcdd5c.spv	4684	766fe22d2c0b1c11
+stage	effect masked casters	Fragment	bf537cb243dc615d	vk-131371a3d453208fe607ae1c160f2598e25511bb8144f00bdb6ff5f375705af5.spv	4684	766fe22d2c0b1c11
 interface	effect masked casters	loose=96,int uTimeOfDay@0+4/0i,float uLodBias@4+4/0,float uNow@8+4/0,vec3 uAreaWind@16+12/0,int uAreaFlags@28+4/0i,vec3 uCamPos@32+12/0,vec3 uPlayerPos@48+12/0,vec3 uCamFocus@64+12/0,int uDither@76+4/0i,int uEnvAlpha@80+4/0i; opaque=CxDrawBuf CxDrawBuf@0.0s,CxDrawIdxBuf CxDrawIdxBuf@0.1s,CxBoneBuf CxBoneBuf@0.2s,CxBakeViews CxBakeViews@0.6s,CxLoose CxLoose@0.4u,CxTexH CxTexH@0.3s; push.Vertex=32; push.Fragment=32; Vertex=52 64 65 66 70 writes 0; Fragment=52 67 writes 0
 stage	effect ssao	Vertex	9859d03b6970712e	vk-59e925f783150a0731a81ca5a4d49701385dfbe1e410315b7b2220b60410854b.spv	2040	7604585cda8b444f
 stage	effect ssao	Fragment	273959a167e0a72c	vk-82b3398c8f63570bb3b286434e6adf4165b0afcdb7111fee3c219e1abcb4a652.spv	19628	fd28e8224dec5c79

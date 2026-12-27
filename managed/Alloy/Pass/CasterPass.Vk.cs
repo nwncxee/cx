@@ -108,7 +108,7 @@ public sealed unsafe partial class CasterPass
         /// <summary>Depth pipelines batches sat out for that the device tries again: <c>RustAlloyCasterOut.Waits</c>, the
         /// clamped ones <see cref="ClampedWaits"/> bits up.</summary>
         public int DepthWaits;
-        /// <summary>The three cut kinds' loose blocks, one after another at the device's alignment.</summary>
+        /// <summary>The cut kinds' loose blocks, one after another at the device's alignment.</summary>
         public BufferId Cuts;
         public long CutCap;
         public int CutStride;
@@ -138,7 +138,7 @@ public sealed unsafe partial class CasterPass
     private static CasterVkState _vk = new();
 
     /// <summary>Cut kinds a masked stage may be bound at, as <see cref="CasterCut"/> counts them.</summary>
-    private const int CutKinds = 3;
+    private const int CutKinds = 4;
     /// <summary>Inactive frames before <c>vk sun movers</c> (64 MiB) is released until sun cascades bake again.</summary>
     private const int SunDynIdleFrames = 600;
     /// <summary>Tier step for lazy <c>vk mover cubes</c> growth (8 pages = 12 MiB at 256px).</summary>
@@ -542,8 +542,8 @@ public sealed unsafe partial class CasterPass
         int At(string name) => Array.FindIndex(members, m => m.Name == name) is >= 0 and int i ? members[i].Offset : -1;
     }
 
-    /// <summary>The three cut kinds' loose blocks for this frame -- the dither each kind asks for and the env-alpha
-    /// flag -- into the device's copy, once per flush, recorded by Rust (<c>cx_alloy::caster::layers</c>). False when
+    /// <summary>The cut kinds' loose blocks for this frame -- the dither each kind asks for and whether its alpha is
+    /// left out of it -- into the device's copy, once per flush, recorded by Rust (<c>cx_alloy::caster::layers</c>). False when
     /// Rust refused them (a block past the masked program's layout), and the flush bakes nothing.</summary>
     private static bool VkCutBlocks(CommandList cl)
     {
@@ -691,7 +691,7 @@ public sealed unsafe partial class CasterPass
         for (int g = 0; g < _gGroups; g++)
         {
             if (!IsContentStage(_gStage[g])) continue;
-            int feat = _gContent[g], dither = DitherFor(_gCut[g]);
+            int feat = _gContent[g], dither = ContentDitherFor(_gCut[g]);
             var key = (feat, dither);
             if (s.PreparedContent.ContainsKey(key)) continue;
             if (AlloyRenderer.VkContentCasterPrepare(cl, feat, dither, _mapSize, out ShaderId vs, out ShaderId fs,
@@ -766,7 +766,7 @@ public sealed unsafe partial class CasterPass
             };
             // a twin is asked for only where it would draw, so an idle batch starts no link
             if (IsContentStage(stage) && hasFmt && !BatchIdle(g, sets)
-                && s.PreparedContent.TryGetValue((_gContent[g], DitherFor(cut)), out PreparedContent pc) && pc.Bind >= 0
+                && s.PreparedContent.TryGetValue((_gContent[g], ContentDitherFor(cut)), out PreparedContent pc) && pc.Bind >= 0
                 && VkTryDrawCaster(_gContent[g], in pc, fmt, clamp, out PipelineId twin))
             {
                 b.Twin = 1;

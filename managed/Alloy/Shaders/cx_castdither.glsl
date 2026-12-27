@@ -8,7 +8,8 @@
 // authored as very shiny sits at alpha <= 0.2 by design, and only essentially-empty texels may punch
 // through there.
 // #363: after the cutout, the stochastic discard on the COLOUR pass's blend weight -- coverage
-// (1 on env-alpha batches, where the diffuse alpha is reflectivity) times the record's rot.w --
+// (1 where uEnvAlpha says the diffuse alpha is no blend weight: a mirror's reflectivity, and a hard cut-out,
+// whose mips' alpha only holds the sheet's coverage at the cut) times the record's rot.w --
 // in uDither-texel blocks. That is what turns a translucent diffuse, or a half-alpha part, into a
 // partial shadow of the same strength.
 uniform int uDither;

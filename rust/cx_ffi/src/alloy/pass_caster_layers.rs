@@ -80,7 +80,7 @@ mod tests {
         assert_eq!(unsafe { cxrs_alloy_caster_clears(3, core::ptr::null_mut(), 2, 1.0, &mut o) }, FAILED);
         assert_eq!(unsafe { cxrs_alloy_caster_clears(3, core::ptr::null_mut(), -1, 1.0, &mut o) }, FAILED);
         assert_eq!(unsafe { cxrs_alloy_caster_clears(3, core::ptr::null_mut(), 0, 1.0, core::ptr::null_mut()) }, FAILED);
-        assert_eq!([cxrs_alloy_caster_layers_abi_size(0), cxrs_alloy_caster_layers_abi_size(1), cxrs_alloy_caster_layers_abi_size(2)], [28, 12, 0]);
+        assert_eq!([cxrs_alloy_caster_layers_abi_size(0), cxrs_alloy_caster_layers_abi_size(1), cxrs_alloy_caster_layers_abi_size(2)], [32, 12, 0]);
         assert_eq!(cxrs_alloy_caster_cut_stride(20, 36, 256), 256);
         assert_eq!(cxrs_alloy_caster_cut_stride(-1, 36, 256), 0);
     }

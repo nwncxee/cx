@@ -235,7 +235,7 @@ fn a_content_twin_draws_with_its_own_set_and_whole_push_else_the_solid_stage() {
         CasterBind { prog: twin, loose_at: 64, loose_len: 48, engine_at: 256, own_at: 0, own_n: 1, ..CasterBind::default() },
         CasterBind { prog: 0xdead, loose_at: -1, engine_at: -1, ..CasterBind::default() },
     ];
-    let content = |pipe: u32, bind: i32, twin: u8, stage: u8| CasterBatch { pipe: PipelineId(pipe), bind, twin, cut: 3, alpha_cut: -1.0, ..batch(stage, 0, 1) };
+    let content = |pipe: u32, bind: i32, twin: u8, stage: u8| CasterBatch { pipe: PipelineId(pipe), bind, twin, cut: 4, alpha_cut: -1.0, ..batch(stage, 0, 1) };
     let batches = [
         content(900, 0, 1, stage::CONTENT),
         content(900, 0, 1, stage::CONTENT_BLEND),
@@ -303,7 +303,7 @@ fn what_cannot_draw_sits_out_and_the_pass_still_records() {
         CasterBatch { fmt: 2, ..batch(stage::SOLID, 0, 1) },
         CasterBatch { fmt: 3, ..batch(stage::SOLID, 0, 1) },
         CasterBatch { fmt: 1, ..batch(stage::MASK, 0, 1) },
-        CasterBatch { cut: 3, ..batch(stage::MASK, 0, 1) },
+        CasterBatch { cut: CUT_KINDS, ..batch(stage::MASK, 0, 1) },
         batch(stage::SOLID, 0, 0),
         batch(stage::SOLID, 0, 1),
     ];

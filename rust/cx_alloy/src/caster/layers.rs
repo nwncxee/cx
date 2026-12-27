@@ -11,14 +11,14 @@ use cx_vk::types::{BufferId, ClearDepthCmd, ImageId};
 
 use crate::{encoded, status};
 
-/// The cut blocks' inputs (C# mirror `RustAlloyCasterCuts`, 28 bytes).
+/// The cut blocks' inputs (C# mirror `RustAlloyCasterCuts`, 32 bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct CasterCuts {
     /// The device's copy, `stride` bytes per kind.
     pub cuts: BufferId,
     pub stride: i32,
-    /// Where the masked program's loose block holds its dither and env-alpha flag; -1 when it declares none.
+    /// Where the masked program's loose block holds its dither and `uEnvAlpha`; -1 when it declares none.
     pub at_dither: i32,
     pub at_env: i32,
     /// Each kind's dither (C# `DitherFor`), the knob's own rule kept by the shim.
@@ -45,8 +45,7 @@ fn answered(recorded: Option<usize>, runs: i32, out: &mut LayersOut) {
     };
 }
 
-/// Records the three cut kinds' loose blocks into `c.cuts`: each kind's dither and, for the env-alpha kind, its
-/// flag, at the masked program's offsets (the solid stage declares none and reads this block never); every other
+/// Records the cut kinds' loose blocks into `c.cuts`: each kind's dither and its [`cut_env`] flag, at the masked program's offsets (the solid stage declares none and reads this block never); every other
 /// byte zero. `FAILED` for a null buffer, a stride outside 16 ..= `CUT_STRIDE_MAX`, or a member past its block.
 pub fn record_cuts(c: &CasterCuts, out: &mut LayersOut) {
     *out = LayersOut { status: status::FAILED, ..LayersOut::default() };
@@ -172,7 +171,7 @@ mod tests {
     #[test]
     fn cut_blocks_carry_each_kinds_dither_and_the_env_flag() {
         let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let c = CasterCuts { cuts: BufferId(40), stride: 32, at_dither: 4, at_env: 12, dither: [2, 3, 4] };
+        let c = CasterCuts { cuts: BufferId(40), stride: 32, at_dither: 4, at_env: 12, dither: [2, 3, 4, 5] };
         let mut out = LayersOut::default();
         record_cuts(&c, &mut out);
         assert_eq!(out.status, status::RECORDED);
@@ -181,28 +180,30 @@ mod tests {
         let Some(Cmd::UpdateBuffer { head, bytes }) = r.next().unwrap() else { panic!("one update") };
         assert!(r.next().unwrap().is_none());
         assert_eq!((head.buffer, head.offset), (BufferId(40), 0));
-        let mut want = [0u8; 96];
-        for (k, d) in [2i32, 3, 4].into_iter().enumerate() {
+        let mut want = [0u8; 128];
+        for (k, d) in [2i32, 3, 4, 5].into_iter().enumerate() {
             want[k * 32 + 4..k * 32 + 8].copy_from_slice(&d.to_le_bytes());
         }
-        want[32 + 12..32 + 16].copy_from_slice(&1i32.to_le_bytes());
-        assert_eq!(&bytes[..96], &want);
+        for k in [0, 1] {
+            want[k * 32 + 12..k * 32 + 16].copy_from_slice(&1i32.to_le_bytes());
+        }
+        assert_eq!(&bytes[..128], &want);
     }
 
     #[test]
     fn a_solid_only_block_is_zero_and_a_bad_layout_fails() {
         let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = LayersOut::default();
-        record_cuts(&CasterCuts { cuts: BufferId(40), stride: 16, at_dither: -1, at_env: -1, dither: [1, 1, 1] }, &mut out);
+        record_cuts(&CasterCuts { cuts: BufferId(40), stride: 16, at_dither: -1, at_env: -1, dither: [1; 4] }, &mut out);
         let words = taken(&out);
         let mut r = Reader::new(bytemuck::cast_slice(&words)).unwrap();
         let Some(Cmd::UpdateBuffer { bytes, .. }) = r.next().unwrap() else { panic!("one update") };
-        assert!(bytes[..48].iter().all(|&b| b == 0));
+        assert!(bytes[..64].iter().all(|&b| b == 0));
         for bad in [
-            CasterCuts { cuts: BufferId::NULL, stride: 16, at_dither: -1, at_env: -1, dither: [0; 3] },
-            CasterCuts { cuts: BufferId(40), stride: 8, at_dither: -1, at_env: -1, dither: [0; 3] },
-            CasterCuts { cuts: BufferId(40), stride: 8192, at_dither: -1, at_env: -1, dither: [0; 3] },
-            CasterCuts { cuts: BufferId(40), stride: 16, at_dither: 13, at_env: -1, dither: [0; 3] },
+            CasterCuts { cuts: BufferId::NULL, stride: 16, at_dither: -1, at_env: -1, dither: [0; 4] },
+            CasterCuts { cuts: BufferId(40), stride: 8, at_dither: -1, at_env: -1, dither: [0; 4] },
+            CasterCuts { cuts: BufferId(40), stride: 8192, at_dither: -1, at_env: -1, dither: [0; 4] },
+            CasterCuts { cuts: BufferId(40), stride: 16, at_dither: 13, at_env: -1, dither: [0; 4] },
         ] {
             record_cuts(&bad, &mut out);
             assert_eq!((out.status, out.bytes), (status::FAILED, 0), "{bad:?}");

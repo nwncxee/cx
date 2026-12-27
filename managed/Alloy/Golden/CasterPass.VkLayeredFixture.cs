@@ -27,7 +27,7 @@ public sealed unsafe partial class CasterPass
         (StageSolid, CasterCut.Cutout, 0f, 0f, false, false),
         (StageMask, CasterCut.Cutout, 0.25f, -0.2f, false, false),
         (StageContent, CasterCut.Opaque, 0.5f, -0.4f, false, false),
-        (StageContentBlend, CasterCut.Cutout, 0.75f, -0.6f, false, false),
+        (StageContentBlend, CasterCut.Graded, 0.75f, -0.6f, false, false),
         (StageSolid, CasterCut.Cutout, 0f, -0.8f, true, false),
         (StageMask, CasterCut.Opaque, 0.25f, -0.8f, false, false),
         (StageSolid, CasterCut.Cutout, 0.5f, -0.8f, false, true),
@@ -71,7 +71,7 @@ public sealed unsafe partial class CasterPass
         _vk = fx;
         try
         {
-            Shadows.MaskDither.V = 0;
+            Shadows.MaskDither.V = 1;   // the shipped default: a hard cut-out's own alpha must not thin it
             if (!AlloyRenderer.VkFixtureEnsure(vk, side, side, log) || !MeshArena.ResetForCheck()) { why = "the colour pass or the arena refused"; return null; }
             range = MeshArena.AcquireRaw(LayeredFixtureContent, MeshArena.Fmt.Static, 4, LayeredFixtureQuad(), LayeredFixtureIdx, 6,
                                          null, 0, null, 0, Vector3.Zero, new Vector3(1f, 1f, 0f));
@@ -241,8 +241,9 @@ public sealed unsafe partial class CasterPass
     /// <summary>The quad's two triangles.</summary>
     private static readonly ushort[] LayeredFixtureIdx = [0, 1, 2, 2, 1, 3];
 
-    /// <summary>A 2 x 8 RGBA checker of opaque and fully transparent texels, alternating each row, so the masked
-    /// column shows holes.</summary>
+    /// <summary>A 2 x 8 RGBA checker of kept and fully transparent texels, alternating each row, so the masked column
+    /// shows holes. A kept texel's alpha is 64, just past the 0.2 cut: what a leaf's mips hold once their coverage is
+    /// rescaled to it, and what a dither on that alpha would throw three quarters of away.</summary>
     private static byte[] LayeredFixtureChecker()
     {
         var t = new byte[2 * 8 * 4];
@@ -251,7 +252,7 @@ public sealed unsafe partial class CasterPass
             {
                 int o = (y * 2 + x) * 4;
                 t[o] = t[o + 1] = t[o + 2] = 128;
-                t[o + 3] = ((x + y) & 1) == 0 ? (byte)255 : (byte)0;
+                t[o + 3] = ((x + y) & 1) == 0 ? (byte)64 : (byte)0;
             }
         return t;
     }

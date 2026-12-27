@@ -290,7 +290,7 @@ public sealed unsafe partial class CasterPass
             if (_maskMode == 0 && _liveBlend[i]) { skip = true; return; }
             if (_maskMode != 0 || !alphaMasked)
             {
-                CasterCut ccut = ContentCutFor(_liveOpaque[i], _liveFade[i], _liveCut[i] == CasterCut.Coverage,
+                CasterCut ccut = ContentCutFor(_liveOpaque[i], _liveFade[i], _liveBlend[i], _liveCut[i] == CasterCut.Coverage,
                                                _liveCut[i] == CasterCut.EnvAlpha, ownAlpha);
                 int stage = _liveBlend[i] ? StageContentBlend : StageContent;
                 skip = false;
@@ -313,9 +313,9 @@ public sealed unsafe partial class CasterPass
         // #363: a translucent diffuse (glass) has no holes at all; it qualifies on its graded fraction
         // instead and skips the mode-2 hole gate, which would hand it straight back to the solid stage.
         // Env-mapped reflectivity alpha must never qualify as glass unless the draw is explicitly blended/faded.
-        bool glass = drawTex != 0 && _maskDither > 0
-                     && (_liveBlend[i] || _liveFade[i]
-                         || (_liveCut[i] != CasterCut.EnvAlpha && (db ? dbGraded : TexGraded(drawTex)) >= _maskGraded));
+        bool weighs = drawTex != 0
+                      && (_liveBlend[i] || (_liveCut[i] != CasterCut.EnvAlpha && (db ? dbGraded : TexGraded(drawTex)) >= _maskGraded));
+        bool glass = drawTex != 0 && _maskDither > 0 && (weighs || _liveFade[i]);
         bool cover = drawTex != 0 && _liveCut[i] == CasterCut.Coverage;
         int masked = drawTex != 0 && _vk.Mask != null && _maskMode != 0
                      && (cover || glass || (db ? dbHoles > 0f : TexHasAlpha(drawTex))) ? drawTex : 0;
@@ -327,7 +327,7 @@ public sealed unsafe partial class CasterPass
         if (_liveBlend[i] && masked == 0) { skip = true; return; }
         skip = false;
         isMasked = masked != 0;
-        key = BatchKey(masked, (int)_liveCut[i], _liveVao[i], _livePrim[i]);
+        key = BatchKey(masked, (int)(isMasked ? MaskCutFor(_liveCut[i], weighs) : _liveCut[i]), _liveVao[i], _livePrim[i]);
     }
 
     /// <summary>Sort <c>_gInc.AddKey/AddLive[0..addCount)</c> and append them onto the staging tail without shifting
