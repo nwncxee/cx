@@ -133,6 +133,31 @@ fn a_mover_folded_and_staged_in_one_frame_keeps_one_past() {
     assert_eq!((did.objects, gate(&w, 2).rec_enroll.load(Relaxed)), (1, 5));
 }
 
+/// Fifty units in a frame is a jump, not a step. The pass after the fold sees the record where it is by then, and cannot tell.
+#[test]
+fn who_is_sent_far_has_no_past_whoever_stages_it_first() {
+    for (far, past) in [(49.0, 3.0), (51.0, 54.0), (300.0, 303.0)] {
+        let mut w = world();
+        let mut stage = stage_of(&w);
+        fold(&mut w, 1, |_| ());
+        go(&mut w, &mut stage, 1, |_| ());
+        w.full.world[3] = at(3.0 + far);
+        fold(&mut w, 2, |_| ());
+        go(&mut w, &mut stage, 2, |_| ());
+        assert_eq!((w.record[2].model, w.record[2].prev), (at(3.0 + far), at(past)), "{far} in one frame");
+        // it moved, whatever is said of its past: its shadow goes with it
+        assert_eq!((w.full.moved_at[2], w.full.cast_moved_at[2], w.full.cast_model[2]), (2, 2, at(3.0 + far)));
+        // a step more in the same frame is told from where it came down, and one of the next from where it stood last
+        w.full.world[3] = at(4.0 + far);
+        fold(&mut w, 2, |_| ());
+        assert_eq!(w.record[2].prev, at(past), "{far} and a step in one frame");
+        w.full.world[3] = at(5.0 + far);
+        fold(&mut w, 3, |_| ());
+        go(&mut w, &mut stage, 3, |_| ());
+        assert_eq!(w.record[2].prev, at(4.0 + far));
+    }
+}
+
 /// A mill's wheel turns by 0.003 a frame: each turn is under the step, the fourth 0.012 off what was baked.
 #[test]
 fn a_slow_turn_is_baked_again_once_it_adds_up() {

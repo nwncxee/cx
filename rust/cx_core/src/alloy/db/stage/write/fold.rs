@@ -83,9 +83,9 @@ impl Stage {
             let (caster_moved, moved) = (went.caster_moved != 0, went.mover_moved != 0);
             // a pose that began or ended out of view: who bends is not culled by where it rests, and who rests is
             let bends_anew = r.feat[1] != f.feat[1];
-            // folded twice in a frame, it keeps the past that its pose has
+            // folded twice in a frame, it keeps the past that its pose has; who jumped has none, and no pass could tell it from here
             let roll = gate.rec_frame.load(Relaxed) != p.frame;
-            let written = write_frame(r, &f, roll, stale, moved);
+            let written = write_frame(r, &f, roll, stale || went.teleported != 0, moved);
             if stale || written || other {
                 out.send(i);
             }

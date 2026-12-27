@@ -294,7 +294,7 @@ impl Session {
                 assert_eq!(self.sent_bounds[i], self.bounds(i), "{why:?}: its bounds changed and were not sent");
                 assert_eq!((self.w.full.cast_ok[i] != 0, self.casts[i]), (self.casts_now(i, part, o), self.w.full.cast_ok[i] != 0), "{why:?}");
                 let r = self.w.record[i];
-                self.past(&p, i, &r, false);
+                self.past(&p, i, &r);
                 self.met(Met::Folded);
             }
         }
@@ -367,7 +367,7 @@ impl Session {
             assert_eq!(self.names[i] as usize & 0xFF, part, "{why:?}: another's textures");
             assert_eq!(self.sent_bounds[i], self.bounds(i), "{why:?}: its bounds changed and were not sent");
             self.words(p, rank, i, part, o, &r);
-            self.past(p, i, &r, true);
+            self.past(p, i, &r);
             assert_eq!((self.w.full.cast_ok[i] != 0, self.casts[i]), (self.casts_now(i, part, o), self.w.full.cast_ok[i] != 0), "{why:?}");
 
             // the row of who settled is the one a full stage gives
@@ -432,12 +432,12 @@ impl Session {
     }
 
     /// Where a part was is where it was drawn last, if it was in the frame before and is the same; a newcomer was where it is.
-    /// So was who jumped, for the stage; the fold takes a jump for a step.
-    fn past(&mut self, p: &Pass, i: usize, r: &Record, knows_jumps: bool) {
+    /// So was who jumped.
+    fn past(&mut self, p: &Pass, i: usize, r: &Record) {
         let of = (gate(&self.w, i).enroll.load(Relaxed), p.epoch);
         let want = match self.last[i] {
             Some(had) if had.of == of => {
-                let jumped = knows_jumps && (12..15).map(|k| r.model[k] - had.model[k]).map(|d| d * d).sum::<f32>() > 2500.0;
+                let jumped = (12..15).map(|k| r.model[k] - had.model[k]).map(|d| d * d).sum::<f32>() > 2500.0;
                 match (jumped, had.frame == p.frame) {
                     (true, _) => r.model,
                     (false, true) => had.prev,
