@@ -611,6 +611,27 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (!s.Sky.IsNull && SkyEngine.Pack() is { } sky)
             cl.UpdateBuffer(s.Sky, 0, MemoryMarshal.AsBytes(sky.AsSpan()));
+        if (!VkSendRecords(vk, cl, s)) return false;
+        long slotBytes = Math.Max((long)_drawN * sizeof(int), 4);
+        if (!HeldBuffer.Doubled(vk, ref s.Slots, ref s.SlotCap, slotBytes, BufferUse.Storage, MemoryKind.Upload, "vk draw order")) return false;
+        if (_drawN > 0) cl.UpdateBuffer(s.Slots, 0, MemoryMarshal.AsBytes(_dSlot.AsSpan(0, _drawN)));
+        if (Db.PltColors.Sends != s.PltSends && !Db.PltColors.Sent.IsEmpty)
+        {
+            ReadOnlySpan<byte> rows = MemoryMarshal.AsBytes(Db.PltColors.Sent);
+            if (!HeldBuffer.Doubled(vk, ref s.Plt, ref s.PltCap, rows.Length, BufferUse.Storage, MemoryKind.Upload, "vk plt rows")) return false;
+            cl.ZeroBuffer(s.Plt);
+            cl.UpdateBuffer(s.Plt, 0, rows);
+            s.PltSends = Db.PltColors.Sends;
+        }
+        Db.PltPalettes.SendVk(vk, ref s.Palette, "vk plt palette");
+        if (!VkContentRows(vk, cl)) return false;
+        return VkUploadBones(vk, cl, s);
+    }
+
+    /// <summary>The records that changed and the places of their textures, copied into <paramref name="s"/>'s buffers, which are made anew when they
+    /// are too small. False when the device refused one.</summary>
+    private static bool VkSendRecords(VkBackend vk, CommandList cl, VkColourState s)
+    {
         int cap = _recOwnCap + MaxSkyDraws;
         bool whole = s.DirtyAll;
         if (s.RecCap < cap)
@@ -650,20 +671,7 @@ public sealed unsafe partial class AlloyRenderer
             RecordUploads.NoteDelta(sent.RecordRunCount, bytes);
         }
         s.DirtyN = 0; s.DirtyAll = false;
-        long slotBytes = Math.Max((long)_drawN * sizeof(int), 4);
-        if (!HeldBuffer.Doubled(vk, ref s.Slots, ref s.SlotCap, slotBytes, BufferUse.Storage, MemoryKind.Upload, "vk draw order")) return false;
-        if (_drawN > 0) cl.UpdateBuffer(s.Slots, 0, MemoryMarshal.AsBytes(_dSlot.AsSpan(0, _drawN)));
-        if (Db.PltColors.Sends != s.PltSends && !Db.PltColors.Sent.IsEmpty)
-        {
-            ReadOnlySpan<byte> rows = MemoryMarshal.AsBytes(Db.PltColors.Sent);
-            if (!HeldBuffer.Doubled(vk, ref s.Plt, ref s.PltCap, rows.Length, BufferUse.Storage, MemoryKind.Upload, "vk plt rows")) return false;
-            cl.ZeroBuffer(s.Plt);
-            cl.UpdateBuffer(s.Plt, 0, rows);
-            s.PltSends = Db.PltColors.Sends;
-        }
-        Db.PltPalettes.SendVk(vk, ref s.Palette, "vk plt palette");
-        if (!VkContentRows(vk, cl)) return false;
-        return VkUploadBones(vk, cl, s);
+        return true;
     }
 
     /// <summary>Maintain the double-buffered GPU bone blocks (<c>BonesA</c>/<c>BonesB</c>) and upload only contiguous

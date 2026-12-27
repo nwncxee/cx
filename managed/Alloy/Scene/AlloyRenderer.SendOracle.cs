@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using CX.Framework;
+using CX.Graphics.Rhi;
 using CX.Rhi;
 
 namespace CX.Alloy;
@@ -118,5 +119,109 @@ public sealed unsafe partial class AlloyRenderer
             s.RecCap = 0;   // what the device has is of no table that is known
         }
         return said;
+    }
+
+    /// <summary>What <see cref="VkSendRecords"/> writes is played into copies of the device's two buffers, which hold every record and texture that
+    /// was marked after each frame, and nothing that was not said. Oracle: the records as they were written.</summary>
+    internal static void SendCopies(ExtenderLog log, Action<bool, string> expect)
+    {
+        const int Own = 200, Names = 40, Maps = TexHandles.MaterialSlots;
+        const uint First = 2_000_000_000;
+        int cap = Own + MaxSkyDraws, was = _recOwnCap;
+        DrawRecordBlock[] recordsWere = _dData.AsSpan(0, cap).ToArray();
+        TexHandles[] namesWere = _dTexH.AsSpan(0, cap).ToArray();
+        VkBackend? seated = VkTextures.Seated;
+        Span<uint> records = MemoryMarshal.Cast<DrawRecordBlock, uint>(_dData.AsSpan(0, cap));
+        int words = records.Length / cap;
+        var cl = new CommandList("selfcheck-sends");
+        uint stamp = 0;
+        // the device's, as far as anything was copied to it
+        uint[] haveRecords = [], haveMaps = [];
+        // what was last said of each record
+        var saidRecords = new uint[records.Length];
+        var saidMaps = new uint[cap * Maps];
+
+        void Change(int i)
+        {
+            Span<uint> all = MemoryMarshal.Cast<DrawRecordBlock, uint>(_dData.AsSpan(i, 1));
+            for (int k = 0; k < all.Length; k++) all[k] = ++stamp;
+            _dTexH[i] = default;
+            _dTexH[i][0] = First + stamp / (uint)words % Names;
+            _dTexH[i][Maps - 1] = First + (stamp / (uint)words + 7) % Names;
+        }
+        void Say(int i)
+        {
+            MemoryMarshal.Cast<DrawRecordBlock, uint>(_dData.AsSpan(i, 1)).CopyTo(saidRecords.AsSpan(i * words));
+            Span<uint> maps = saidMaps.AsSpan(i * Maps, Maps);
+            for (int k = 0; k < Maps; k++) maps[k] = _dTexH[i][k] is var h && h != 0 ? 100 + (uint)(h - First) : 0;
+        }
+        void Frame(string step, VkBackend vk, VkColourState s, bool whole, params int[] marked)
+        {
+            foreach (int i in marked) { Change(i); s.Dirty[s.DirtyN++] = i; }
+            if (whole) for (int i = 0; i < cap; i++) Say(i);
+            else foreach (int i in marked) Say(i);
+            expect(VkSendRecords(vk, cl, s), $"{step}: the device refuses");
+            expect(s.DirtyN == 0 && !s.DirtyAll, $"{step}: the marks are still there");
+            CommandReader r = cl.TakePending();
+            while (r.Next(out Op op))
+            {
+                if (op != Op.UpdateBuffer) { expect(false, $"{step}: {op} among the copies"); break; }
+                UpdateBufferCmd u = r.Read<UpdateBufferCmd>();
+                ReadOnlySpan<uint> bytes = MemoryMarshal.Cast<byte, uint>(r.Span<byte>(u.Bytes));
+                bool named = u.Buffer == s.TexH;
+                expect(named || u.Buffer == s.Records, $"{step}: a copy into another buffer");
+                bytes.CopyTo((named ? haveMaps : haveRecords).AsSpan((int)(u.Offset / sizeof(uint))));
+            }
+            // a record between two that changed goes with them, as it was
+            int lost = 0, from = -1;
+            for (int i = 0; i < cap; i++)
+            {
+                if (haveRecords.AsSpan(i * words, words).SequenceEqual(saidRecords.AsSpan(i * words, words)) && haveMaps.AsSpan(i * Maps, Maps).SequenceEqual(saidMaps.AsSpan(i * Maps, Maps))) continue;
+                lost++;
+                if (from < 0) from = i;
+            }
+            expect(lost == 0, $"{step}: {lost} records are not on the device as they were marked, the first {from}");
+            foreach (int i in whole ? [0, cap - 1] : marked)
+                expect(RustHost.P19TexVkGetMeta((uint)_dTexH[i][0], out RustVkTexEntryMetaPod m) && m.Drawn == vk.Frame, $"{step}: the texture of record {i} is not said to be drawn");
+        }
+        (VkBackend, VkColourState) Device()
+        {
+            VkBackend vk = VkBackend.Headless(log, 64);
+            VkTextures.DeviceForCheck(vk);
+            for (int k = 0; k < Names; k++) RustHost.P19TexVkIndexSynthetic(First + (uint)k, 100u + (uint)k);
+            (haveRecords, haveMaps) = (new uint[cap * words], new uint[cap * Maps]);
+            return (vk, new VkColourState { Dev = vk });
+        }
+        try
+        {
+            _recOwnCap = Own;
+            for (int i = 0; i < cap; i++) Change(i);
+            (VkBackend vk, VkColourState s) = Device();
+            Frame("the whole", vk, s, whole: true);
+            Frame("nothing", vk, s, whole: false);
+            Frame("the first", vk, s, whole: false, 0);
+            Frame("the last", vk, s, whole: false, cap - 1);
+            Frame("one alone", vk, s, whole: false, 90);
+            Frame("two that lie together", vk, s, whole: false, 41, 42);
+            Frame("two runs", vk, s, whole: false, 10, 11, 12, 150, 151);
+            Frame("the first and the last", vk, s, whole: false, 0, 1, cap - 2, cap - 1);
+            s.DirtyAll = true;
+            for (int i = 0; i < cap; i += 3) Change(i);
+            Frame("the whole again", vk, s, whole: true);
+            // nobody marks a record for a device that changed
+            (vk, s) = Device();
+            s.DirtyAll = false;
+            Frame("another device", vk, s, whole: true);
+            Frame("and two runs on it", vk, s, whole: false, 7, 8, 60);
+        }
+        finally
+        {
+            VkTextures.DeviceForCheck(seated);
+            for (int k = 0; k < Names; k++) RustHost.P19TexVkUnparkSynthetic(First + (uint)k);
+            _recOwnCap = was;
+            recordsWere.CopyTo(_dData.AsSpan());
+            namesWere.CopyTo(_dTexH.AsSpan());
+            SendTable.Forget();
+        }
     }
 }

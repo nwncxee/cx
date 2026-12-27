@@ -17,6 +17,7 @@ internal static class SendOracle
         var check = new Checker(log, "SendOracle.SelfCheck");
         if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the script would run through the session's own records"); return; }
         List<string> rows = AlloyRenderer.SendRows(check.Expect);
+        AlloyRenderer.SendCopies(log, check.Expect);
         TexOracle.Compare(check, rows, "golden/SendOracle", "send-oracle", null);
         log.Info(check.Ok ? $"SendOracle.SelfCheck: passed ({rows.Count} rows)" : "SendOracle.SelfCheck: FAILED");
     }

@@ -40,7 +40,7 @@ internal static class BatchOracle
     {
         var check = new Checker(log, "BatchOracle.KeysSelfCheck");
         if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: it turns the session's own switches"); return; }
-        AlloyRenderer.OrderForCheck.KeysSaid(check.Expect);
+        AlloyRenderer.OrderForCheck.KeysSaid(log, check.Expect);
         log.Info(check.Ok ? "BatchOracle.KeysSelfCheck: passed" : "BatchOracle.KeysSelfCheck: FAILED");
     }
 }

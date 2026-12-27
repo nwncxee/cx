@@ -62,6 +62,9 @@ internal static unsafe partial class Unseen
     /// <summary>True when at least one creature currently has a non-default entry in <see cref="SceneDb.ObjUnseen"/>.</summary>
     internal static bool HasAny => _s.Count > 0;
 
+    /// <summary>A check has so many more or fewer, whom nobody looks at.</summary>
+    internal static void CountForCheck(int by) => _s.Count += by;
+
     /// <summary>Forget every silhouette: an area change or a stand-down.</summary>
     internal static void Reset()
     {

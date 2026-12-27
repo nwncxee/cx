@@ -9,6 +9,7 @@ using System.Text;
 using CX.Alloy.Db;
 using CX.Engine;
 using CX.Framework;
+using CX.Graphics.Rhi;
 using CX.Rhi;
 
 namespace CX.Alloy;
@@ -214,7 +215,7 @@ public sealed unsafe partial class AlloyRenderer
         ];
 
         /// <summary>Whatever a kept pass is made of moves bits of what Rust is told that nothing else moves. Oracle: the bits themselves.</summary>
-        internal static void KeysSaid(Action<bool, string> expect)
+        internal static void KeysSaid(ExtenderLog log, Action<bool, string> expect)
         {
             bool lit = false;
             ulong[] Told()
@@ -263,6 +264,17 @@ public sealed unsafe partial class AlloyRenderer
             }
             foreach ((string what, Action turn) in both) See(what, turn, turn);
             foreach ((string what, Action on, Action off) in numbers) See(what, on, off);
+            // textures of the world are counted as they come and go, and nobody counts back
+            const uint Texture = 2_000_000_000;
+            VkBackend? seated = VkTextures.Seated;
+            VkTextures.DeviceForCheck(VkBackend.Headless(log, 64));
+            RustHost.P19TexVkIndexSynthetic(Texture, 5);
+            was = Told();
+            VkTextures.Forget(Texture);
+            expect(!Told().AsSpan().SequenceEqual(was), "a texture of the world that goes is told of");
+            VkTextures.DeviceForCheck(seated);
+            was = Told();
+            See("somebody half seen", static () => Unseen.CountForCheck(1), static () => Unseen.CountForCheck(-1));
             // a mirror's height counts while there is one
             _planar = !_planar;
             was = Told();
