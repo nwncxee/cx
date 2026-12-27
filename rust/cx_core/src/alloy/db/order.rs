@@ -329,10 +329,12 @@ impl Order {
         let (mut n, mut first, mut diff) = (0, 0, 0);
         for m in (0..seats.movers().count()).rev() {
             let i = seats.movers().at(m);
-            let Some(row) = self.row(seats, slots, i, features).filter(|r| self.mover(r.part)) else {
+            if !self.mover(seats.tenant(i).0) {
                 seats.movers_mut().set(i, false);
                 continue;
-            };
+            }
+            // seated, and its columns are not written yet: it stays a mover, for the pass after they are
+            let Some(row) = self.row(seats, slots, i, features) else { continue };
             let key = row.packed(i);
             if n == 0 {
                 first = key;
@@ -371,7 +373,12 @@ impl Order {
         }
         let (mut n, mut first, mut diff) = (0, 0, 0);
         for i in 0..high {
-            let Some(row) = self.row(seats, slots, i, features) else { continue };
+            let Some(row) = self.row(seats, slots, i, features) else {
+                if packed && self.mover(seats.tenant(i).0) {
+                    seats.movers_mut().set(i, true);
+                }
+                continue;
+            };
             if packed {
                 let key = row.packed(i);
                 if n == 0 {

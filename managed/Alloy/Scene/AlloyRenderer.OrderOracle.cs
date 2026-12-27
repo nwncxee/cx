@@ -54,6 +54,7 @@ public sealed unsafe partial class AlloyRenderer
 
         /// <summary>How the last pass was routed, as its row says it.</summary>
         internal string Path { get; private set; } = "";
+        private int _groups;
 
         internal readonly List<View> Views = [];
 
@@ -129,7 +130,7 @@ public sealed unsafe partial class AlloyRenderer
             SetPassFrustum(view * Lens(v.Far), !v.Flat);
             int built = _stageDispatch.NextSrcBuildId, src = _dSrcVersion;
             long sets = Set.Builds;
-            int groups = BuildBatches(!v.Unlit);
+            int groups = _groups = BuildBatches(!v.Unlit);
             BatchCacheSlot? kept = _stageDispatch.LastSrcSlot;
             string path = Path = kept == null ? "whole" : _stageDispatch.NextSrcBuildId != built ? "kept anew" : "replayed";
             rows.Add(("visible", Visible(Set.Builds != sets)));
@@ -226,6 +227,9 @@ public sealed unsafe partial class AlloyRenderer
             if (refused.Contains(i)) return "refused by the stage";
             return !_passFrustumOk ? null : !SphereInPass(i) ? "out of view" : !Set.Whole && !IsMover(i) && HasBox(in _oBox[i]) && !AreaGrid.BoxInFrustum(_passPlanes, in _oBox[i], RouteSlackUnits) ? "in a box out of view" : null;
         }
+
+        /// <summary>Is seat <paramref name="i"/> in the draw order of the last pass, and in a batch of it?</summary>
+        internal bool Draws(int i) => _dynList.Slice(0, _dynN).IndexOf(i) >= 0 && Drawn(_groups).Contains(i);
 
         private static HashSet<int> Drawn(int groups)
         {
