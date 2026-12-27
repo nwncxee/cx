@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::alloy::db::batches::audit::{KINDS, SHARES};
+use crate::alloy::db::batches::keep::Turn;
 use crate::alloy::db::order::tests::RECIPES;
 use crate::graphics::tex_slots::shared::Cell;
 
@@ -149,16 +150,16 @@ impl Session {
         d
     }
 
-    /// Goes on with the audit for `shares` frames, and says what its last whole walk found.
+    /// Goes on with the audit for `shares` frames of the pass that was drawn last, and says what its last whole walk found.
     fn audited(&mut self, shares: usize) -> [i32; KINDS] {
         // SAFETY: numbers and pointers, of which the audit reads the frame alone.
-        let mut stage: stage::Pass = unsafe { core::mem::zeroed() };
+        let mut route: route::Pass = unsafe { core::mem::zeroed() };
         // SAFETY: as above.
         let mut p: Pass = unsafe { core::mem::zeroed() };
         for _ in 0..shares {
             self.frame += 1;
-            stage.frame = self.frame;
-            p.stage = &raw const stage;
+            route.frame = self.frame;
+            (p.route, p.kept) = (&raw const route, self.s.kept);
             // SAFETY: the tables of this session, and nobody writes them now.
             unsafe { self.s.b.audit(&p, &self.s.w.seated.recipes.lent().view()) };
         }
@@ -223,6 +224,47 @@ fn a_long_session_never_draws_a_mesh_that_was_handed_on() {
         assert_eq!((k.watch.len(), k.owner.len(), k.waiting.len() + k.waiting_blended.len(), k.mask.iter().chain(&k.owners).fold(0, |a, b| a | b)), (0, 0, 0, 0));
     }
     assert!(t.s.b.tasks.is_empty());
+}
+
+/// Two passes of a frame are kept, and what is wrong with either is found; a frame looks at one share of one of them.
+#[test]
+#[cfg_attr(miri, ignore = "walks every share in safe code")]
+fn the_audit_takes_the_kept_passes_in_turn() {
+    for spoiled in [None, Some(0), Some(1)] {
+        let mut t = Session::new();
+        (1..9).for_each(|p| t.sit(p, p % RECIPES, (p % 3) as u8, 5.0 + p as f32));
+        for k in [0, 1] {
+            t.s.kept = k;
+            while t.play().answer != KEPT {}
+        }
+        t.s.b.audit = Default::default();
+        if let Some(k) = spoiled {
+            t.s.b.kept[k].watch[2].part += 1;
+        }
+        // SAFETY: numbers and pointers, of which the audit reads the frame and which pass it is.
+        let (mut route, mut p): (route::Pass, Pass) = unsafe { (core::mem::zeroed(), core::mem::zeroed()) };
+        let recipes = t.s.w.seated.recipes.lent().view();
+        // two passes a frame, then one, which has every frame for itself
+        for (passes, frames, walks) in [(2, 2 * SHARES, 2), (2, 2 * SHARES, 4), (1, SHARES + 1, 5)] {
+            for _ in 0..frames {
+                route.frame += 1;
+                for k in 0..passes {
+                    (p.route, p.kept) = (&raw const route, k);
+                    t.s.b.desk.turn = Turn::Again(k as usize);
+                    // SAFETY: the tables of this session, and nobody writes them now.
+                    unsafe { t.s.b.audit(&p, &recipes) };
+                }
+            }
+            assert_eq!(t.s.b.audit.walks(), walks, "{spoiled:?}, {passes} passes");
+            let found: [i32; KINDS] = core::array::from_fn(|k| t.s.b.audited(k).expect("a kind").1);
+            assert_eq!(found, core::array::from_fn(|k| i32::from(k == 5 && spoiled.is_some())), "{spoiled:?}, {passes} passes");
+        }
+        // a third is not kept, and no turn of the others
+        route.frame += 1;
+        (p.route, p.kept) = (&raw const route, -1);
+        // SAFETY: as above.
+        assert_eq!(unsafe { t.s.b.audit(&p, &recipes) }, 5);
+    }
 }
 
 /// Each thing that can be wrong, done to a sound session.

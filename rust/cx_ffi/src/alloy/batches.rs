@@ -160,7 +160,7 @@ pub unsafe extern "C" fn cxrs_batches_forget(t: *mut Batches) {
     unsafe { (*t).forget() };
 }
 
-/// Looks through a share of the draws of the frame's first pass, and of what is kept of it, for what speaks of somebody who is gone; with
+/// Looks through a share of the draws of the kept pass whose turn it is, and of what is kept of it, for what speaks of somebody who is gone; with
 /// `all` through the whole pass at once, for a check. The whole walks so far. See [`Batches::audit`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_batches_audit(t: *mut Batches, pass: *const Pass, recipes: *const Recipes, all: i32) -> i64 {

@@ -371,7 +371,7 @@ internal static unsafe class BatchTable
     /// <summary>Nothing is kept, and nobody is kept out.</summary>
     internal static void Forget() => cxrs_batches_forget(_table);
 
-    /// <summary>Looks through a 256th of the draws of the frame's first pass, and of what is kept of it, for what speaks of a part, an object
+    /// <summary>Looks through a 256th of the draws of one of the frame's kept passes, which take turns, and of what is kept of it, for what speaks of a part, an object
     /// or a mesh that is gone, for <see cref="Audited"/>; with <paramref name="all"/> through all of them, for a check. It changes nothing.</summary>
     internal static void Audit(Pass* pass, bool all = false) => cxrs_batches_audit(_table, pass, DrawRecipe.Table, all ? 1 : 0);
 

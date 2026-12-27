@@ -104,6 +104,9 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The part dissolves before the camera, or no longer, as the keyhole's own step writes it.</summary>
         internal static void Dissolve(int part, float to) => DbKeyhole.DissolveForCheck(part, to);
 
+        /// <summary>From now on the audit looks at a share a frame, as in the game, and what it finds is for the check to ask.</summary>
+        internal static void AuditAsTheGame() => _passState.AuditAll = false;
+
         /// <summary>From now on a worker that hung wakes in each pass between the cut and the batches (<see cref="Wakes"/>), or no longer does.</summary>
         internal bool Haunted;
 
@@ -175,6 +178,13 @@ public sealed unsafe partial class AlloyRenderer
             if (Haunted)
             {
                 Whole(v.Name, groups);
+                _stage.Took(again);
+                _from = Counts();
+                (_capturing, _planar, _mirrorZ) = (false, false, 0f);
+                return;
+            }
+            if (!_passState.AuditAll)
+            {
                 _stage.Took(again);
                 _from = Counts();
                 (_capturing, _planar, _mirrorZ) = (false, false, 0f);

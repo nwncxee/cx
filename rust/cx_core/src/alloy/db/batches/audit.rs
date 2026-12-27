@@ -1,6 +1,7 @@
 //! Looks for a batch, or what is kept of a pass, that speaks of somebody who is gone: a share of the draws a frame, and of the parts
-//! and objects that are watched, behind the frame's first pass. It counts and changes nothing. In a sound session every count is 0; one that is
-//! not is a surface drawn from another mesh's place, one that is drawn for a part that is gone, or a pass kept for what was handed on.
+//! and objects that are watched, behind one of the frame's kept passes, which take turns. It counts and changes nothing. In a sound
+//! session every count is 0; one that is not is a surface drawn from another mesh's place, one that is drawn for a part that is gone, or a
+//! pass kept for what was handed on.
 
 use core::sync::atomic::Ordering::Relaxed;
 
@@ -38,13 +39,30 @@ pub const NAMES: [&str; KINDS] = [
     "kept seats nobody watches",
 ];
 
-#[derive(Default)]
-pub(super) struct Audit {
-    frame: i32,
+/// How far the walk through one kept pass is.
+#[derive(Clone, Copy, Default)]
+struct Walk {
     turn: usize,
     found: [i32; KINDS],
     last: [i32; KINDS],
+}
+
+#[derive(Default)]
+pub(super) struct Audit {
+    frame: i32,
+    walk: [Walk; 2],
+    /// The kept pass whose share is due in this frame.
+    due: usize,
+    /// A second pass was kept in this frame.
+    second: bool,
     walks: i64,
+}
+
+#[cfg(test)]
+impl Audit {
+    pub(super) fn walks(&self) -> i64 {
+        self.walks
+    }
 }
 
 fn share(n: usize, turn: usize) -> core::ops::Range<usize> {
@@ -52,18 +70,23 @@ fn share(n: usize, turn: usize) -> core::ops::Range<usize> {
 }
 
 impl Batches {
-    /// Walks one share behind the first pass of a frame, and closes the walk after the last; answers the walks finished. A pass
-    /// whose worker hung is none to look at.
+    /// Walks one share a frame, behind the pass whose turn it is, and closes the walk through that one after its last; answers the walks
+    /// finished. The second has a turn when the frame before had one. A pass whose worker hung is none to look at, and neither is one that
+    /// is not kept.
     ///
     /// # Safety
     /// As [`Self::build`], for the pass that was just built; `recipes` is of the recipes the seats name.
     pub unsafe fn audit(&mut self, p: &Pass, recipes: &SharedView) -> i64 {
-        // SAFETY: as said.
-        let frame = unsafe { (*p.stage).frame };
-        if frame != self.audit.frame {
-            self.audit.frame = frame;
+        // SAFETY: as said. The stage's pass would be an older one where nothing was staged.
+        let frame = unsafe { (*p.route).frame };
+        let a = &mut self.audit;
+        if frame != a.frame {
+            (a.frame, a.due, a.second) = (frame, usize::from(a.second && a.due == 0), false);
+        }
+        a.second |= p.kept == 1;
+        if p.kept == a.due as i32 {
             // SAFETY: as said.
-            unsafe { self.audit_share(p, recipes) };
+            unsafe { self.audit_share(p, recipes, p.kept as usize) };
         }
         self.audit.walks
     }
@@ -73,18 +96,21 @@ impl Batches {
     /// # Safety
     /// As [`Self::audit`].
     pub unsafe fn audit_all(&mut self, p: &Pass, recipes: &SharedView) {
-        (self.audit.turn, self.audit.found) = (0, [0; KINDS]);
+        let k = usize::from(p.kept == 1);
+        (self.audit.walk[k].turn, self.audit.walk[k].found) = (0, [0; KINDS]);
         for _ in 0..SHARES {
             // SAFETY: as said.
-            unsafe { self.audit_share(p, recipes) };
+            unsafe { self.audit_share(p, recipes, k) };
         }
     }
 
-    unsafe fn audit_share(&mut self, p: &Pass, recipes: &SharedView) {
+    /// # Safety
+    /// As [`Self::audit`].
+    unsafe fn audit_share(&mut self, p: &Pass, recipes: &SharedView, walk: usize) {
         if p.has(flags::HUNG) {
             return;
         }
-        let turn = self.audit.turn;
+        let turn = self.audit.walk[walk].turn;
         let mut found = [0; KINDS];
         let mut wrong = |kind: Kind, is: bool| found[kind as usize] += i32::from(is);
         for n in share(self.last.count, turn) {
@@ -126,17 +152,17 @@ impl Batches {
                 wrong(Kind::Mask, k.seats() != watched.len());
             }
         }
-        let a = &mut self.audit;
-        a.found.iter_mut().zip(found).for_each(|(to, n)| *to += n);
-        a.turn += 1;
-        if a.turn == SHARES {
-            (a.turn, a.walks) = (0, a.walks + 1);
-            a.last = core::mem::take(&mut a.found);
+        let w = &mut self.audit.walk[walk];
+        w.found.iter_mut().zip(found).for_each(|(to, n)| *to += n);
+        w.turn += 1;
+        if w.turn == SHARES {
+            *w = Walk { last: w.found, ..Walk::default() };
+            self.audit.walks += 1;
         }
     }
 
-    /// What the last finished walk found of the `k`th kind, and what that is called; `None` past the last.
+    /// What the last finished walk through each kept pass found of the `k`th kind, and what that is called; `None` past the last.
     pub fn audited(&self, k: usize) -> Option<(&'static str, i32)> {
-        Some((*NAMES.get(k)?, self.audit.last[k]))
+        Some((*NAMES.get(k)?, self.audit.walk[0].last[k] + self.audit.walk[1].last[k]))
     }
 }

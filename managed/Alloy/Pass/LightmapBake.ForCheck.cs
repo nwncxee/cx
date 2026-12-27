@@ -21,4 +21,13 @@ internal static unsafe partial class LightmapBake
         /// <summary>Somebody else's enrolment: what a kept bucket counted no longer holds.</summary>
         internal static void Enrolled() => TouchEnrolEpoch();
     }
+
+    /// <summary>The records of the seats go back at the end to what they were: a seat that was handed out and given back reads as one
+    /// nothing is baked for, and one that never was does not, which the recorded rows of a later suite count.</summary>
+    internal sealed class RecordsForCheck : IDisposable
+    {
+        private readonly float[] _was = [.. _rec];
+
+        public void Dispose() => _was.CopyTo(_rec, 0);
+    }
 }

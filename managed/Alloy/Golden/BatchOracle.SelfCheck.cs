@@ -43,4 +43,14 @@ internal static class BatchOracle
         AlloyRenderer.OrderForCheck.KeysSaid(log, check.Expect);
         log.Info(check.Ok ? "BatchOracle.KeysSelfCheck: passed" : "BatchOracle.KeysSelfCheck: FAILED");
     }
+
+    /// <summary>What is wrong with either of a frame's two kept passes is found by the audit as the game runs it.</summary>
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
+    internal static void AuditSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "BatchOracle.AuditSelfCheck");
+        if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the script would run through the session's own seats"); return; }
+        RecipeOracle.AuditTurns(check, log);
+        log.Info(check.Ok ? "BatchOracle.AuditSelfCheck: passed" : "BatchOracle.AuditSelfCheck: FAILED");
+    }
 }

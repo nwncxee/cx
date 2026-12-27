@@ -16,6 +16,9 @@ internal static partial class RecipeOracle
     internal static List<string> BatchRows(Checker check, ExtenderLog log, StringBuilder? said, AlloyRenderer.StagedBy by = AlloyRenderer.StagedBy.Main)
         => Script.BatchRows(check, log, said, by);
 
+    /// <summary>See <see cref="Script.AuditTurns(Checker, ExtenderLog)"/>.</summary>
+    internal static void AuditTurns(Checker check, ExtenderLog log) => Script.AuditTurns(check, log);
+
     private sealed partial class Script
     {
         internal static List<string> BatchRows(Checker check, ExtenderLog log, StringBuilder? said, AlloyRenderer.StagedBy by)
@@ -23,6 +26,37 @@ internal static partial class RecipeOracle
             var s = new Script { _check = check, _log = log, _said = said, _by = by, _asTheGame = true, _batching = true };
             RunSeats(() => { s.PlayBatches(); s.PlayOrders(); });
             return s._rows;
+        }
+
+        /// <summary>A frame looks at a share of one of the two passes that are kept, and finds in time what is wrong with either. Oracle: a slot said to be kept that nobody has.</summary>
+        internal static void AuditTurns(Checker check, ExtenderLog log)
+        {
+            var s = new Script { _check = check, _log = log, _asTheGame = true, _batching = true };
+            using var records = new LightmapBake.RecordsForCheck();
+            RunSeats(() => s.Draws("the audit's turns", s.AuditTurns));
+        }
+
+        private void AuditTurns()
+        {
+            const int Walk = 256;
+            ModelDef m = Looks("orc_looks");
+            Sees(World, World with { Name = "again" });
+            AlloyRenderer.OrderForCheck.AuditAsTheGame();
+            // the first of them waits for its textures and is in no pass yet when both are taken down; those behind it have theirs
+            for (int k = 0; k < 3; k++) { Thing(m, new Vector3(20 + 5 * k, 10, 0), Still); Play(4); }
+            for (int k = 0; k < 2; k++)
+            {
+                _check.Expect(BatchTable.HeldBy(k) is { Valid: true, Watched: > 0 }, $"nobody is kept in pass {k}");
+                BatchTable.Mask(k)[^1] ^= 1UL << 63;
+            }
+            // through both passes, and once more, for the first walk had begun
+            Play(4 * Walk);
+            _check.Expect(BatchTable.Audited() == " kept seats nobody watches 2", $"a seat too many in each of two kept passes, and the audit found{BatchTable.Audited()}");
+            // both are put right and walked through again, so that the suites behind this one do not hear of it
+            for (int k = 0; k < 2; k++) BatchTable.Mask(k)[^1] ^= 1UL << 63;
+            Play(4 * Walk);
+            _check.Expect(BatchTable.Audited() == "", $"both passes are as they were, and the audit found{BatchTable.Audited()}");
+            void Play(int n) { for (; n > 0; n--) { FoldOnly(); _draws!.Pass(); FrameGoes(); } }
         }
 
         private void PlayBatches()
