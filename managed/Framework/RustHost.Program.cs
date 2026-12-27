@@ -11,7 +11,7 @@ namespace CX.Framework;
 /// first frame, and a refusal stands that pass down rather than failing the frame.</summary>
 internal enum ProgId
 {
-    Fullbright, Lit, LitDeferred, LitBlended, LitOitFoliage, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, LitDeferredNoSun, LitDeferredNoSoft, Decal, Water, WaterFluid, FluidObs, HighlightMask, GlowOcclude, Motion, Grass,
+    Fullbright, Lit, LitDeferred, LitBlended, LitOitFoliage, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, LitDeferredNoSun, LitDeferredNoSoft, Decal, Water, WaterFluid, FluidObs, SpillFloor, HighlightMask, GlowOcclude, Motion, Grass,
     GrassBlade, GrassDepth, GrassBladeDepth, GrassMotion, GrassBladeMotion, Glass,
 }
 
@@ -20,7 +20,7 @@ internal enum ProgId
 internal enum ProgEffect
 {
     Halos = ProgId.Glass + 1, HighlightGlow, Beams, Particles, ParticleMotion, Rain, Snow, RainMesh, SnowMesh, Splashes, RainMotion,
-    StormSky, StormBolts, AirParticles, AirRibbons, AirDustUp, FluidSplash, FluidUnderwater, ContentLit,
+    StormSky, StormBolts, AirParticles, AirRibbons, AirDustUp, FluidSplash, FluidUnderwater, SpillMotion, ContentLit,
     CasterDepth, CasterMasked, LightmapBake, IdView,
 }
 

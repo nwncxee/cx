@@ -56,6 +56,8 @@ internal static unsafe partial class MotionVectors
         public ImageId Vel;
         /// <summary>The field's previous clock the record took (<c>MotionOut.field_clock</c>).</summary>
         public int FieldClock;
+        /// <summary>The camera the field was painted from, last frame's.</summary>
+        public Matrix4x4 Prev;
         /// <summary>The device the pass stood down on, 0 for none: a new device gets its own try, as Rust's state.</summary>
         public nint FailedOn;
     }
@@ -77,6 +79,9 @@ internal static unsafe partial class MotionVectors
 
     /// <summary>This frame's velocity, render size, with the movers in it; null on a frame nothing painted one.</summary>
     internal static ImageId Velocity => _view.Seq == AlloyRenderer.FrameSeq ? _view.Vel : default;
+
+    /// <summary>Last frame's camera, which <see cref="Velocity"/> goes back to; none on a frame that painted no motion.</summary>
+    internal static ref readonly Matrix4x4 Prev => ref _view.Prev;
 
     /// <summary>Drop the pipeline on <paramref name="vk"/> (a shader reload) and lift a stand-down.</summary>
     internal static void DropPrograms(VkBackend vk)
@@ -111,6 +116,7 @@ internal static unsafe partial class MotionVectors
             {
                 case RustHost.PassRecorded:
                     (_view.Seq, _view.Vel, _view.FieldClock, _view.FailedOn) = (f.Seq, new ImageId(o.Vel), o.FieldClock, 0);
+                    _view.Prev = o.Cleared == 0 ? o.Prev : default;
                     cl.BeginLabel("velocity"u8);
                     cl.AppendRust(o.Bytes);
                     VkBindTally.Count(VkBindBy.Post, o.Binds);

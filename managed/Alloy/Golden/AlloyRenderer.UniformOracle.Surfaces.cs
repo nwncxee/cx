@@ -232,6 +232,10 @@ public sealed unsafe partial class AlloyRenderer
             r.To.Check.Expect(VkFluidSplashEnsure(vk, s, r.Log) && solver.TryGetValue(ProgOwned.Particles, out s.PartCs), "the fluid splashes build");
             r.To.Taps($"fluid splashes, {st.Name}", () => VkFluidSplashPass(vk, r.Cl, c, in vp, in view, r.Viewport, OracleNear, OracleFar, r.Log));
             r.Cl.TakePending();
+            var fly = new VkSpillState { Vp = vp, View = view, Since = 0.016f };
+            r.To.Check.Expect(VkSpillMovesEnsure(vk, fly, r.Log), "the parcels' velocity builds");
+            r.To.Taps($"spill velocity, {st.Name}", () => VkSpillMovesBlock(fly, UniformPins.Mat(3), r.Viewport, OracleNear, OracleFar));
+            VkProgFree(vk, fly.Moves);
         }
         r.To.Check.Expect(VkFluidUnderwaterEnsure(vk, s, r.Log) && VkFluidCamBasis(in view, out Vector3 right, out Vector3 up) && OracleLens(r, st, s, c, right, up), "the lens is filled");
 

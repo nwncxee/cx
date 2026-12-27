@@ -65,6 +65,8 @@ Servers cannot override:
 | `water.fluid_materials` | bool (`0` / `1`) | `1` | Simulates the water whose `.mtr` says `cx_fluid_enable 1` while `water.fluid` is `0` |
 | `water.fluid_quality` | `low` / `medium` / `high` | `medium` | Ripple grid, solver substeps, splash cap, and mesh density (usually left to the player's hardware) |
 | `water.splashes` | bool (`0` / `1`) | `1` | Ballistic water droplets, shore spray, and landing puddles |
+| `water.spills` | bool (`0` / `1`) | `1` | Fluids poured by the models of `cx_fluids.2da`; `0` draws those models instead |
+| `water.blood` | bool (`0` / `1`) | `1` | Hits in combat throw blood that stains the ground and the weapon, and the wound drips for a while; `0` shows the game's own splash instead |
 | `water.wet_lens` | bool (`0` / `1`) | `1` | Camera wet-lens droplets and runoff streaks after surfacing |
 | `water.caustics` | float `0`–`2` | `1.0` | Underwater refracted caustic brightness (`0` = off) |
 | `water.foam` | float `0`–`2` | `1.0` | Shore, obstacle, wake, river, and breaking-wave foam intensity (`0` = off) |

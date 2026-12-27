@@ -534,6 +534,7 @@ public static partial class TileBuild
         _statics0++;
         NoteSpanning(obj);
         RefreshSpanning();
+        Spills.Minted(obj, def.Name);
         return obj;
     }
 
@@ -826,6 +827,7 @@ public static partial class TileBuild
         // tell the animation runtime before the record stops being addressable.
         DbScene.ObjectDied(obj);
         DbAnim.ObjectRetired(obj);
+        Spills.Died(obj);
         // An animated tile's gob shell (AnimatedTileObject): the game only ever zeroes its copy
         // (CNWCTile::UnloadModel), so the shell is poisoned here or a late call reads a freed record.
         nint tileShell = SceneDb.ObjFacade[obj.Index];

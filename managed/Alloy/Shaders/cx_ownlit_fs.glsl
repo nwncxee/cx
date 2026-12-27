@@ -20,6 +20,9 @@
 #include "cx_overlays.glsl"
 #ifndef CX_GLOW_WRITE
 #include "cx_host_f.glsl"
+#include "cx_spill_relief.glsl"
+#include "cx_spill_sunk.glsl"
+#include "cx_spill_blade.glsl"
 #endif
 #else
 #include "cx_surfaceframe.glsl"

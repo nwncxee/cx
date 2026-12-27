@@ -22,6 +22,7 @@ use crate::alloy::db::seats::SeatView;
 use crate::alloy::renderer_batches::stage_chunk_bounds;
 use crate::alloy::renderer_scene::SceneBox;
 use crate::alloy::scene::unseen_alpha;
+use crate::alloy::sims::spill::blades::BLOOD;
 
 pub mod audit;
 pub mod write;
@@ -195,7 +196,7 @@ pub struct Pass {
     pub sphere: *mut [f32; 4],
     /// The frame each slot was last staged in, for the audit of stale records. Null unless that is armed.
     pub entered: *mut i64,
-    /// By object: how often it was composed, its wetness, how it bobs on the water.
+    /// By object: how often it was composed, its wetness (of one that rides on another, the blood on it), how it bobs on the water.
     pub composed: *const i32,
     pub wet: *const u32,
     pub bobs: *const u8,
@@ -539,10 +540,21 @@ impl Stage {
             if self.afloat(p, o) {
                 return false;
             }
-            let root = self.root(o);
-            let known = root < p.objects as usize;
-            let wet = if p.any_wet != 0 && known { p.wet.add(root).read() } else { 0 };
+            let wet = if p.any_wet != 0 { self.water(p, o) } else { 0 };
             !lit || p.any_wet == 0 && (has as i32) >> 4 == 0 || has == wetted((*p.params.add(i)).ext[2][1], wet)
+        }
+    }
+
+    /// The word over a part of object `o`: the blood on the object itself, or the water on whom it rides.
+    ///
+    /// # Safety
+    /// An object of the scene, and a pass that has words.
+    unsafe fn water(&self, p: &Pass, o: usize) -> u32 {
+        // SAFETY: as said, and the root is an object of the table.
+        unsafe {
+            let of = |o: usize| if o < p.objects as usize { p.wet.add(o).read() } else { 0 };
+            let own = of(o);
+            if own & BLOOD != 0 { own } else { of(self.root(o)) }
         }
     }
 
@@ -625,9 +637,14 @@ impl Stage {
     }
 }
 
-/// The word of a record that says how wet it is: `base`'s low four bits, which the material set, under the water on its object.
+/// The word of a record that says how wet it is: `base`'s low four bits, which the material set, under the water on its object,
+/// or below zero under the blood on it.
 fn wetted(base: f32, wet: u32) -> f32 {
-    if wet == 0 { base } else { ((base as i32 as u32 & 0xF) | wet) as f32 }
+    if wet == 0 {
+        return base;
+    }
+    let word = ((base as i32 as u32 & 0xF) | wet & !BLOOD) as f32;
+    if wet & BLOOD == 0 { word } else { -word }
 }
 
 #[cfg(test)]

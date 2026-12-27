@@ -43,7 +43,7 @@ fn seen(bytes: i32) -> Vec<Seen> {
                 v.push(Seen::Bind(uniforms.len(), storage.iter().map(|b| b.buffer.0).collect()));
             }
             Cmd::BeginRenderPass { pass, colors } => {
-                v.push(Seen::Pass(colors[0].image.0, colors[0].load, colors[1].image.0, pass.depth.image.0));
+                v.push(Seen::Pass(colors[0].image.0, colors[0].load, colors.get(1).map_or(0, |c| c.image.0), pass.depth.image.0));
             }
             Cmd::Draw(d) => v.push(Seen::Draw(d.verts, d.insts)),
             Cmd::DrawIndirect(d) => v.push(Seen::Indirect(d.commands.0, d.max_draws)),
@@ -82,7 +82,7 @@ fn frame(step: u8, prog: ProgHandle) -> FluidFxFrame {
     FluidFxFrame {
         color: ImageId(1),
         react: ImageId(2),
-        depth: if step == STEP_SPLASH { ImageId(3) } else { ImageId::default() },
+        depth: if step == STEP_SPLASH || step == STEP_MOVES { ImageId(3) } else { ImageId::default() },
         w: 640,
         h: 360,
         prog,
@@ -133,6 +133,38 @@ fn the_splash_draws_its_strips_indirect_over_colour_mask_and_depth() {
         ]
     );
     assert_eq!(s.live, STEP_SPLASH);
+}
+
+#[test]
+fn strips_after_the_upscale_draw_over_the_colour_alone() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (FluidFxState::fresh(0), ColourState::fresh(0));
+    let p = c.add(&dev, ShaderId(1), ShaderId(2), &plan(true), "fluid splash");
+    let f = frame(STEP_LATE, p);
+    let out = run(&mut s, &mut c, &dev, &f, true);
+    assert_eq!((out.status, out.drawn), (status::RECORDED, 1));
+    let drawn = seen(out.bytes);
+    assert!(drawn.contains(&Seen::Pass(1, LoadOp::Load as u8, 0, 0)) && drawn.contains(&Seen::Indirect(31, 1)), "{drawn:?}");
+    let st = state(&f);
+    assert_eq!((st.topo, st.depth.test, st.targets.color_count, st.targets.depth), (Topology::TriangleStrip as u8, 0, 1, Format::Unknown as u8));
+    assert_eq!((st.blend[0].enable, st.blend[1]), (1, AttachmentBlend::default()));
+}
+
+#[test]
+fn strips_into_the_velocity_write_their_depth_and_blend_nothing() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (FluidFxState::fresh(0), ColourState::fresh(0));
+    let p = c.add(&dev, ShaderId(1), ShaderId(2), &plan(false), "spill velocity");
+    let f = frame(STEP_MOVES, p);
+    let out = run(&mut s, &mut c, &dev, &f, true);
+    assert_eq!((out.status, out.drawn), (status::RECORDED, 1));
+    let drawn = seen(out.bytes);
+    assert!(drawn.contains(&Seen::Pass(1, LoadOp::Load as u8, 0, 3)) && drawn.contains(&Seen::Indirect(31, 1)), "{drawn:?}");
+    let st = state(&f);
+    assert_eq!((st.depth.test, st.depth.write, st.targets.color_count, st.targets.colors[0]), (1, 1, 1, Format::Rg16F as u8));
+    assert_eq!((st.blend[0], state(&frame(STEP_SPLASH, p)).depth.write), (AttachmentBlend::default(), 0));
 }
 
 #[test]
@@ -208,6 +240,23 @@ fn a_prewarm_makes_the_pipeline_and_records_nothing() {
     f.warm = 0;
     assert_eq!(run(&mut s, &mut c, &dev, &f, true).status, status::RECORDED);
     assert_eq!(dev.live("pipeline"), 1, "the frame draws with the prewarmed pipeline");
+}
+
+#[test]
+fn a_splash_after_the_upscale_waits_for_the_worker_that_builds_it() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (FluidFxState::fresh(0), ColourState::fresh(0));
+    let p = c.add(&dev, ShaderId(1), ShaderId(2), &plan(false), "fluid splash");
+    let label = "vk fluid splash fluid splash after the upscale";
+    dev.refuse(label, Refusal::NotYet);
+    let mut f = frame(STEP_LATE, p);
+    f.warm = WARM_AHEAD;
+    assert_eq!(run(&mut s, &mut c, &dev, &f, false).status, status::IDLE);
+    f.warm = 0;
+    assert_eq!(run(&mut s, &mut c, &dev, &f, true).status, status::IDLE);
+    let built = c.add(&dev, ShaderId(3), ShaderId(4), &plan(false), "built");
+    assert_eq!(run(&mut s, &mut c, &dev, &frame(STEP_LATE, built), true).status, status::RECORDED);
 }
 
 #[test]

@@ -267,10 +267,15 @@ internal struct RustAlloyWaterTerms : IRustEffect
 internal struct RustAlloyFluidSplashTerms : IRustEffect
 {
     public static uint Kind => 20;
-    public Matrix4x4 Vp, View;
+    /// <summary>A bit of <see cref="Has"/>: the velocity's terms, last frame's camera, the target's size and the time since.</summary>
+    public const uint Moves = 1;
+    public Matrix4x4 Vp, View, PrevVp;
     public Vector3 CamRight, CamUp;
-    public Vector2 NearFar;
+    public Vector2 NearFar, Size;
+    public float Since;
     public int Cubes;
+    public float SunMedia;
+    public uint Has;
 }
 
 /// <summary>The lens under water, and wet above it (<c>LensTerms</c>).</summary>

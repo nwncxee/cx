@@ -584,7 +584,7 @@ public sealed unsafe partial class AlloyRenderer
             Leaves = Lod.Leaves.V, Track = StaleAuditOn,
             Routed = routed, Slots = MaxOwned, Objects = SceneDb.MaxObjects, Epoch = _recEpoch, Frame = _frameSeq,
             TexSerial = _stageTexSerial, LodEpoch = MeshArena.LodEpoch,
-            AnyWet = FluidWater.HasAnyWet, AnyBob = FluidWater.HasAnyBob, Lighting = lightingOn,
+            AnyWet = FluidWater.HasAnyWord, AnyBob = FluidWater.HasAnyBob, Lighting = lightingOn,
             Lod = new()
             {
                 Eye = _eyePos, Scale = _lodScale, Px1 = Lod.Px1.V, Px2 = Lod.Px2.V, CharPx1 = Lod.CharPx1.V, CharPx2 = Lod.CharPx2.V,

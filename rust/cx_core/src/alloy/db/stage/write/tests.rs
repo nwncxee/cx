@@ -752,3 +752,10 @@ fn shares_on_threads() {
     assert_eq!(run(2), one);
     assert_eq!(run(4), one);
 }
+
+#[test]
+fn blood_on_a_weapon_goes_before_the_water_on_whom_it_rides() {
+    use crate::alloy::sims::spill::blades::BLOOD;
+    let (w, _) = once(|w| (w.rest.any_wet, w.root[3], w.wet[1], w.wet[3]) = (1, w.root[1], 64, BLOOD | 0x120));
+    assert_eq!(w.record[2].ext[2][1], -(0x125 as f32));
+}

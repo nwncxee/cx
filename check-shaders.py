@@ -812,6 +812,8 @@ def programs(g):
         "fluid ripples": (g["cx_flrip_cs"],),
         "fluid buoyancy probes": (g["cx_flbob_cs"],),
         "fluid ground wet": (g["cx_flwet_cs"],),
+        "spill floor": (g["cx_flobs_v"], g["cx_spfloor_f"]),
+        "spill": (g["cx_spill_cs"],),
         "fluid particles (compute)": (g["cx_flpart_cs"],),
         "fluid splash": (g["cx_flpart_vs"], g["cx_flpart_fs"]),
         "fluid underwater": (g["cx_post_vs"], g["cx_flunder_fs"]),

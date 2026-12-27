@@ -54,6 +54,8 @@ public sealed unsafe partial class AlloyRenderer
     /// particles), and settled content programs within the frame budget.</summary>
     private static void VkPrewarm(VkBackend vk, ExtenderLog log)
     {
+        // a short loading screen ends before its turn below would come
+        if (!_capturing && !_planar && _vkc.Dev == vk && Spills.MayRun) VkPrewarmSpills(vk, log);
         if (!vk.UnderHold) return;
         long since = Stopwatch.GetTimestamp();
         long deadline = since + (long)(VkPrewarmBudgetMs * Stopwatch.Frequency / 1000.0);

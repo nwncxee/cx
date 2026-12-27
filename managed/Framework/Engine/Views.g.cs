@@ -2671,6 +2671,8 @@ public readonly unsafe partial struct CNWCCombatAttackData(IntPtr ptr)
     public ref uint Attacker => ref *(uint*)(Ptr + EngineLayout.AtkAttacker);
     /// <inheritdoc cref="EngineLayout.AtkDamage"/>
     public ref short Damage => ref *(short*)(Ptr + EngineLayout.AtkDamage);
+    /// <inheritdoc cref="EngineLayout.AtkHand"/>
+    public ref byte Hand => ref *(byte*)(Ptr + EngineLayout.AtkHand);
     /// <inheritdoc cref="EngineLayout.AtkResult"/>
     public ref byte Result => ref *(byte*)(Ptr + EngineLayout.AtkResult);
 }

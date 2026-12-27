@@ -8,7 +8,7 @@
             vec3 wxTrack = vec3(0.0);
             int wxTrackKind = CX_TRACK_WEATHER_SNOW;
             bool wxTrackSampled = false;
-            int wxFpMode = (int(d.ext2.y) >> 1) & 7;
+            int wxFpMode = (abs(int(d.ext2.y)) >> 1) & 7;
             if (abs(uWeather.w - 4.0) < 0.5)
             {
                 // /weather viz 4: the map. Red the damp wetness, green the basin's level, blue the metres of
@@ -259,7 +259,8 @@
             }
             // Water submersion wetness (fluid water): bits 4..9 = 6-bit wetness, bits 10..23 = 14-bit world waterline Z
             // in 5 cm steps biased by 8192 (exact 24-bit integer in f32 d.ext2.y; bits 0..3 stay CxOrm/CxFootprints).
-            int subWetQ = (int(d.ext2.y) >> 4) & 63;
+            // Below zero it speaks of the blood on a weapon instead (cx_spill_blade).
+            int subWetQ = d.ext2.y < 0.0 ? 0 : (int(d.ext2.y) >> 4) & 63;
             if (subWetQ > 0 && (slots & CX_SLOT_NOWET) == 0)
             {
                 float subWetRaw = float(subWetQ) * (1.0 / 63.0);

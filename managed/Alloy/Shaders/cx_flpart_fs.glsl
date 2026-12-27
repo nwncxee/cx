@@ -13,12 +13,15 @@ in float vAgeNorm;
 flat in float vKind;
 flat in float vSeed;
 in vec3 vVel;
+flat in vec3 vStr;
+flat in uint vTint;
 
 #include "cx_featdecl.glsl"
 #include "cx_keyfogdecl.glsl"
 #include "cx_pass.glsl"
 #include "cx_localshadow.glsl"
 #include "cx_lightfrag.glsl"
+#include "cx_sunshadow.glsl"
 #include "cx_keyfog.glsl"
 #include "cx_depthlin.glsl"
 #include "cx_raymarch.glsl"
@@ -266,6 +269,53 @@ void main()
         // Fade cleanly off steep sloped boulders/walls so foam wash only hugs flat quay ledges & decks.
         float surfaceFit = smoothstep(-0.08, 0.02, depthGap) * (1.0 - smoothstep(0.08, 0.24, depthGap));
         alpha = clamp(washMask * lifeFade * surfaceFit * 0.56, 0.0, 0.68);
+    }
+    else if (vKind > 5.5)
+    {
+        // ---- Kind 6: A parcel of a free fluid ----------------------------------------------
+        // after the upscale there is no depth target to hide it
+        if (depthGap < -0.01) discard;
+        float len = vStr.x, thin = max(vStr.y, 1e-5), s = vQuad.y, x = vQuad.x * vStr.z;
+        float px = max(fwidth(x), 1e-6), own = fract(thin * 91234.7);
+        // a thread is uneven, heaviest at its head, thins out backwards, and has round ends; one no longer than thick is a drop
+        float past = s < 0.0 ? s : max(s - len, 0.0), drawn = smoothstep(2.0, 12.0, len / thin);
+        float body = thin * mix(1.0, 1.35 - 0.95 * clamp(s / max(len, 1e-5), 0.0, 1.0), drawn)
+                   * mix(1.0, 0.75 + 0.5 * CxFlPartValueNoise(vec2(s / (thin * 5.0), own * 31.0)), drawn);
+        float rho = sqrt(max(body * body - past * past, 0.0));
+        // what is thinner than a pixel covers that share of it
+        float wide = max(rho, 0.5 * px), share = clamp((wide - abs(x)) / px + 0.5, 0.0, 1.0) * min(1.5 * rho / wide, 1.0);
+        if (share <= 0.01) discard;
+        float nx = clamp(x / wide, -1.0, 1.0), nz = sqrt(max(1.0 - nx * nx, 0.0025));
+        vec3 side = cross(vVel, -V);
+        side = dot(side, side) > 1e-4 ? normalize(side) : vec3(1.0, 0.0, 0.0);
+        vec3 N = normalize(side * nx - vVel * clamp(past / max(body, 1e-6), -0.9, 0.9) + V * nz);
+        vec3 pointSpec;
+        vec3 pointDiffuse = CxClusteredLight(vWorld, N, V, vDepth, 0.0, 0.12, 1.0, pointSpec);
+        vec3 sun = uAreaDiffuse * CxSunShadow(vWorld, uAreaDir, 1.0, 1.0);
+        vec3 lit = uAreaAmbient * (0.8 + 0.2 * N.z) + sun * (0.2 + 0.8 * max(dot(N, uAreaDir), 0.0)) + pointDiffuse;
+        // light goes through it as through the film it came from (cx_spill_lit)
+        vec4 tint = unpackUnorm4x8(vTint);
+        vec3 own3 = CxLinear(tint.rgb);
+        float most = max(own3.r, max(own3.g, own3.b)), mm = 2000.0 * rho * nz;
+        // so small a thing among coloured lamps would take each one's colour and never show its own: it takes most of their
+        // light as white, and shines in the fluid's hue but for the mirror of a drop seen up close
+        lit = mix(vec3(dot(lit, vec3(0.2126, 0.7152, 0.0722))), lit, 0.35);
+        vec3 hue = mix(vec3(1.0), own3 / max(most, 1e-4), smoothstep(0.0, 0.08, most));
+        vec3 takes = 1.0 - 0.85 * smoothstep(0.0, 0.08, most) * own3 / max(most, 1e-4);
+        vec3 thru = pow(vec3(1.0 - min(tint.a, 0.995)), takes * mm * 1.5);
+        // a mirror's rim shows where the drop is more than a pixel wide; under that it is a share of the whole
+        float round = smoothstep(0.8, 2.5, rho / px), rim = 1.0 - nz, rim2 = rim * rim;
+        float fres = mix(0.05, 0.02 + 0.98 * rim2 * rim2 * rim, round);
+        vec3 shine = CxFlPartSky(reflect(-V, N)) * (0.5 * fres) + sun * (pow(max(dot(N, normalize(V + uAreaDir)), 0.0), 120.0) * mix(0.12, 0.9, round))
+                   + pointSpec / (vec3(1.0) + pointSpec) * mix(0.02, 0.12, round);
+        shine *= mix(hue, vec3(1.0), 0.2 * round);
+        // what comes through from behind is the fluid's colour: against the sky a thread of blood glows red. The blend knows one
+        // share for all three colours, so it takes the least and the rest is added here, off the sky or the ground's own light
+        float least = min(thru.r, min(thru.g, thru.b));
+        vec3 behind = mix(lit * 0.12, CxFlPartSky(-V), smoothstep(40.0, 90.0, sceneZ));
+        float hides = clamp(1.0 - least * (1.0 - fres), 0.05, 1.0);
+        rgb = (own3 * mix(0.9, 1.5, exp(-0.6 * mm)) * (1.0 - least) * lit + (thru - least) * behind * (1.0 - fres) + shine) / hides;
+        alpha = share * hides;
     }
     else
     {

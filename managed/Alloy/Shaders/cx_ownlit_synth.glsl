@@ -76,7 +76,7 @@ vec2 CxDisplace(vec2 uv, mat3 tsb, vec3 V, float depth, float screenH, vec2 du1,
 /// Returns how much of the albedo the decals took.
 float CxDecalFold(inout vec3 albedo, float own)
 {
-    if (uDecal != 1 && uDecal != 4) return 0.0;
+    if (uDecal != 1 && uDecal != 4 && uDecal != 6) return 0.0;
     ivec2 dp = ivec2(gl_FragCoord.xy);
     vec4 dl = imageLoad(uDecalLayer, dp);
     bool tileSurf = own > 0.5;
@@ -225,6 +225,7 @@ void main()
     vec3 V = normalize(uEyePos - vWorld);
     float surfAo = 1.0;   // the height map's own occlusion alone (stock's fAmbientOcclusionModifier)
     float surfH = 0.5;    // the material's own height sample, shared with the weather splice
+    vec2 sunk = vec2(0.0); // how far the height map moved the texel seen here from the one that lies here
     float screenAo = 1.0; // the screen-space term alone: the one share of occl the direct terms take
     // #379: the screen-space term, a lighting input like the map (ADR 0061)
     // ...and only where the visibility at this pixel was computed from THIS surface. The buffer comes
@@ -265,7 +266,8 @@ void main()
                 float lodScale = pow(2.0, uLodBias);
                 vec2 dispUv = CxDisplace(uv, mat3(T * inv, B * inv, N), V, vDepth, uTile.w * float(uGrid.y), du1 * lodScale, du2 * lodScale,
                                          vec2(d.amb.w, d.dif.w), CxDisplaceCap(uShaderQuality));
-                uv = mix(uv, dispUv, 1.0 - smoothstep(32.0, 45.0, vDepth));
+                sunk = (dispUv - uv) * (1.0 - smoothstep(32.0, 45.0, vDepth));
+                uv += sunk;
             }
 #endif
             // inc_material.shd:307-311's SetupOcclusionFromTexture: the height against a blurrier tap of itself
@@ -569,7 +571,7 @@ void main()
     // a hosted surface folds the decals over what its body made: the ground's snow or moss is not the road's
     float cxDecalCover = CxDecalFold(albedo, d.emi.w);
     if (uViz == 53) { frag = vec4(vec3(cxDecalCover), 1.0); return; }
-    if (uDecal == 4 && cxDecalCover > 0.0) CxDecalMaterial(N, pbr, albedo * matDiffuse);
+    if ((uDecal == 4 || uDecal == 6) && cxDecalCover > 0.0) CxDecalMaterial(N, pbr, albedo * matDiffuse);
 #endif
 #ifdef CX_DEPTH_ONLY
     // CX-303: a content pair's depth and caster twins stop here, with every discard the colour pass makes made --

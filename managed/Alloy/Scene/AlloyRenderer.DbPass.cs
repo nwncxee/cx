@@ -79,6 +79,7 @@ public sealed unsafe partial class AlloyRenderer
                        + $"fovy={DbCamera.ViewAngleOf(camera):F2} cameras={SceneDb.Cameras.Live}");
         }
         PassGen++;
+        Spills.Tick();
         long tChart = FrameZones.Now;
         DbChartFrame();
         _seamTiming.ChartTicks += FrameZones.Now - tChart;
