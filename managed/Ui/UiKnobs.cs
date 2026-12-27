@@ -32,6 +32,9 @@ internal static class UiKnobs
     internal static readonly Knob<string> Look, Palette, MotionKnob;
     /// <summary>Animate a fullscreen radial sweep when switching window style or colour palette.</summary>
     internal static readonly Knob<bool> Transition, Sounds, StockWindowSounds;
+    /// <summary>How one area gives way to the next in place of the load screen (<see cref="CX.Ui.AreaSwap"/>); 0 leaves the
+    /// game's own.</summary>
+    internal static readonly Knob<int> AreaSwap;
     /// <summary>Settings panel (<see cref="KnobPanel"/>) scale and background opacity.</summary>
     internal static readonly Knob<float> SettingsScale, SettingsOpacity;
     /// <summary>Where the settings panel opens: the place its title bar was last dragged to, kept at its distance to
@@ -160,6 +163,9 @@ internal static class UiKnobs
         G.Place("Graphics", "Renderer & Quality", 601, "Game UI & console");
         Streaming = G.Toggle("streaming", "Show loading progress bar", true,
                              help: "Shows a slim progress bar at the top while area textures, meshes, and lighting finish loading after a load screen.").AllowServer().NeedsAlloy();
+        AreaSwap = G.Dropdown("areaswap", "Area change effect", new[] { 0, 1, 2, 3, 4, 5, 6 }, 0,
+                              new[] { "Off", "Mist", "Tiles", "Sketch", "Embers", "Fade", "Just load" },
+                              help: "What you see between two areas in place of the loading screen. Mist, Tiles, Sketch and Embers are animated. Fade only dims and brightens. Just load keeps the last view still until the next area is there, and no server can change that. None of them makes a load longer. A server can give the others a look of its own.").AllowServer().NeedsAlloy();
         ConsoleScale = G.Slider("consolescale", "Console text size", 1f, 3f, 0.25f, 1.5f, "x", Tier.Advanced,
                                 help: "Scales text in the ~ console and on-screen game messages relative to the default size.").AllowServer().NeedsAlloy();
         ConsoleOutline = G.Dropdown("consoleoutline", "Console text outline", TextStyle.OutlineLevels, 1, TextStyle.OutlineNames, tier: Tier.Advanced,

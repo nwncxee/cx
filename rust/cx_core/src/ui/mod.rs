@@ -1,5 +1,6 @@
 pub mod anchor;
 pub mod arbiter;
+pub mod area_swap;
 pub mod atlas_shelf;
 #[cfg(not(verus_keep_ghost))]
 pub mod bitmap_font;

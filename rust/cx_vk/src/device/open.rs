@@ -24,7 +24,7 @@ use crate::backend::{Backend, Gpu, Shared};
 use crate::device::latency::{self, AntiLagFn, LatencyKind, PhysicalDeviceAntiLagFeaturesAmd, ANTI_LAG_NAME};
 use crate::device::probe::{self, on, DeviceProps, API_FLOOR, SWAPCHAIN_EXT};
 use crate::device::sync::{self, Lane};
-use crate::device::{fault, labels, present, timing};
+use crate::device::{fault, interlude, labels, present, timing};
 use crate::error::{LineBuf, Outcome, Refusal};
 use crate::toolchain::{vma, Toolchain};
 use crate::types::{DeviceCaps, DeviceFeatures, OpenParams};
@@ -774,6 +774,7 @@ pub(crate) fn open_state(sh: &Shared, b: &mut Backend, params: &OpenParams, why:
 /// Releases what [`open_state`] made: the swapchain and acquire ring, latency, the timelines and recording slots,
 /// timing and the fault crumb. Precondition: the device is idle or lost. Idempotent.
 pub(crate) fn close_state(sh: &Shared, b: &mut Backend) {
+    interlude::destroy(sh);
     present::close_swap(sh, b);
     latency::dispose(sh, b);
     sync::destroy(sh, b);

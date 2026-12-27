@@ -875,6 +875,7 @@ def programs(g):
         "air particles": (g["cx_airpart_v"], g["cx_airpart_f"]),
         "air ribbons": (g["cx_airribbon_v"], g["cx_airribbon_f"]),
         "theme transition": (g["cx_fullscreen_v"], g["cx_theme_f"]),
+        "area change": (g["cx_fullscreen_v"], g["cx_areaswap_f"]),
     }
 
 

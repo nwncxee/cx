@@ -4,6 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
+use cx_vk::device::interlude::Look;
 use cx_vk::error::{Outcome, Refusal};
 use cx_vk::types::{
     BufferDescFfi, BufferId, ImageDescFfi, ImageId, PipelineDescFfi, PipelineId, SamplerDescFfi, SamplerId,
@@ -27,6 +28,10 @@ pub struct Fake {
     pub moved: bool,
     /// The frame number it answers.
     pub frame: i64,
+    /// The interlude's thread runs.
+    pub shows_on: bool,
+    /// Looks given to it: the pipeline, the images, and the block's four moving terms.
+    pub looks: Vec<(u32, Vec<u32>, [f32; 4])>,
     /// Uploads made: (image, bytes).
     pub uploads: Vec<(u32, Vec<u8>)>,
 }
@@ -135,6 +140,14 @@ impl PassDevice for FakeDevice {
             *seen += 1;
         }
         m
+    }
+    fn shows_on(&self) -> bool {
+        self.s.borrow().shows_on
+    }
+    fn show_on(&self, look: &Look<'_>) {
+        let terms = bytemuck::pod_read_unaligned(&look.block[look.at..look.at + 16]);
+        assert_eq!(terms, look.terms, "the look's terms are where it says they are");
+        self.s.borrow_mut().looks.push((look.pipeline.0, look.images.iter().map(|i| i.0.0).collect(), terms));
     }
     fn upload(&self, id: ImageId, bytes: &[u8]) -> bool {
         self.s.borrow_mut().uploads.push((id.0, bytes.to_vec()));

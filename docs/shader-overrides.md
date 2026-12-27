@@ -270,6 +270,85 @@ CX compiles the file on its own before the lit stage sees it. A file that does n
 `cx_silhouette` line it cannot read, is refused whole: silhouettes keep the stock look, and `cx.log` says
 `Unseen: cx_silhouette.shd is refused` with the compiler's error, numbered from your file's first line.
 
+### The area change
+
+With *Area change effect* set (`ui.areaswap`, off by default, and a server may set it), CX draws its own picture in
+place of the loading screen. The player picks the style:
+
+| Value | Style | What it shows |
+| --- | --- | --- |
+| 1 | Mist | The old area breaks into flakes that stream past into drifting mist, and the new one gathers out of it. |
+| 2 | Tiles | The areas come apart and go up slab by slab, over a floor of light. |
+| 3 | Sketch | The old area loses its colour and stays as a drawing. The new one is drawn, then coloured. |
+| 4 | Embers | The old area burns away and the new one burns through the ash. |
+| 5 | Fade | The old area dims into its own colours and the new one brightens out of them. Nothing moves. |
+| 6 | Just load | The old area stays still, a little darker, until the new one is there. |
+
+A server replaces styles 1 to 5, all at once, by shipping `cx_areachange.shd`. *Just load* is for players whom motion
+makes ill: it never runs your file, and a player who picked it keeps it whatever style a server sets. The file is one
+function. It answers the colour of one pixel, in display space, for every frame between the two areas:
+
+```glsl
+struct CxAreaChange
+{
+    vec2 uv;         // where on the screen, 0 to 1 from the top left
+    float aspect;    // the screen's width over its height
+    float time;      // seconds since the old area was left
+    float leave;     // 0 to 1 over the first half second
+    float arrive;    // 0 until the new area can be drawn, then 0 to 1 in half a second
+    float progress;  // the loading bar, 0 to 1; stays 0 where the game reports none
+    float seed;      // 0 to 1, another number for every area change
+    int style;       // the style set: CX_AREA_MIST, CX_AREA_TILES, CX_AREA_SKETCH, CX_AREA_EMBERS or CX_AREA_FADE
+};
+
+vec3 CxAreaChangeShade(CxAreaChange a);
+```
+
+Four functions read the two areas. `uv` is a screen position, and may be any, not just the pixel's own:
+
+| Function | Answers |
+| --- | --- |
+| `vec3 CxAreaOld(vec2 uv)` | The area being left, as the player last saw it, without the interface. |
+| `vec3 CxAreaNew(vec2 uv)` | The area being entered, as it is now. Black until `arrive` is above 0. |
+| `vec4 CxAreaOldAt(vec2 uv)` | What that pixel of the old area shows: `xyz` is its place in metres from the player character, z up, and `w` is 1, or 0 for the sky. |
+| `vec4 CxAreaNewAt(vec2 uv)` | The same for the new area. All 0 until `arrive` is above 0. |
+
+- **The load decides how long it takes, and the look cannot change that.** `arrive` stays 0 for as long as the load
+  lasts, so give the wait something that keeps moving with `time`. Once the new area can be drawn, the interface is
+  back on top within a tenth of a second and the effect is gone after half a second, whatever the function answers.
+  CX fades the last quarter of `arrive` into the live area itself.
+- **The picture keeps moving while the game is busy loading.** CX goes on drawing the look between the game's own
+  frames, with only `time` and `leave` moving on. The mouse pointer is hidden for as long if the game draws it itself.
+- A player who set `CX_AREA_FADE` asked for a calm change. Give them one if your look moves a lot.
+- The function runs for every pixel of every frame, on every player's machine. Keep loops short.
+- The struct and the four functions are declared for you in `cx_areachangein`. Do not declare them again. Functions
+  and constants of your own go in the same file, above the one CX calls.
+
+A fade through black:
+
+```glsl
+vec3 CxAreaChangeShade(CxAreaChange a)
+{
+    return mix(CxAreaOld(a.uv) * (1.0 - a.leave), CxAreaNew(a.uv), a.arrive);
+}
+```
+
+A ring that closes on the old area and opens on the new one, with a glow that breathes in between:
+
+```glsl
+vec3 CxAreaChangeShade(CxAreaChange a)
+{
+    float r = length((a.uv - 0.5) * vec2(a.aspect, 1.0));
+    float open = a.arrive > 0.0 ? a.arrive : 1.0 - a.leave;
+    vec3 area = a.arrive > 0.0 ? CxAreaNew(a.uv) : CxAreaOld(a.uv);
+    vec3 wait = vec3(0.10, 0.16, 0.30) * exp(-r * 4.0) * (0.7 + 0.3 * sin(a.time * 2.0));
+    return mix(wait, area, 1.0 - smoothstep(open * 1.2 - 0.05, open * 1.2, r));
+}
+```
+
+A file that does not compile is ignored whole and the stock look draws. `cx.log` has the compiler's error, numbered
+from your file's first line, and then `Alloy area change's shader override did not build`.
+
 ## Content shaders
 
 The stages above are Alloy's own. A **content pair** is yours: the `customShaderVS` and `customShaderFS` a

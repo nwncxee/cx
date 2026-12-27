@@ -20,7 +20,7 @@ use alloc::boxed::Box;
 use core::sync::atomic::Ordering;
 
 use crate::backend::{Device, Shared};
-use crate::device::{fault, latency, open, pacer, present, probe, sync, tally, timing};
+use crate::device::{fault, interlude, latency, open, pacer, present, probe, sync, tally, timing};
 use crate::error::{LineBuf, Outcome, Refusal, TextOut};
 use crate::execute::{dof, frame_gen, record, upscale};
 use crate::pipeline::{cache, jobs, layout, library, pipeline, shaders};
@@ -778,6 +778,20 @@ pub fn swap_surface_refusal(usage: u32, out: &mut TextOut<'_>) -> bool {
     }
 }
 
+/// The thread that goes on with a waiting picture runs, started and given what it needs on the first ask (game).
+pub fn swap_interlude_ready(dev: &Device) -> Outcome<bool> {
+    dev.game("swap_interlude_ready", |sh, b| Ok(interlude::ready(sh, b)))
+}
+
+/// The frame being drawn shows `look` on the whole screen: once it is presented the thread goes on with it whenever the
+/// next frame is long in coming (game).
+pub fn swap_interlude_show(dev: &Device, look: &interlude::Look<'_>) -> Outcome<()> {
+    dev.game("swap_interlude_show", |_, b| {
+        interlude::show(b, look);
+        Ok(())
+    })
+}
+
 /// Marks the swapchain for a new size.
 pub fn swap_resize(dev: &Device, w: i32, h: i32) -> Outcome<()> {
     dev.game("swap_resize", |sh, b| present::resize(sh, b, w, h))
@@ -1123,7 +1137,9 @@ pub fn fx_forget(dev: &Device) -> Outcome<()> {
             return Err(Refusal::DeviceLost);
         }
         pacer::drain(b);
-        // SAFETY: the device is open and this is the game thread, the only one that submits; the pacer has nothing left.
+        interlude::rest(sh, b);
+        // SAFETY: the device is open and this is the game thread, the only one that submits; the pacer has nothing left, and
+        // the interlude shows nothing.
         match unsafe { sh.gpu.device.device_wait_idle() } {
             Ok(()) => {}
             Err(ash::vk::Result::ERROR_DEVICE_LOST) => {

@@ -149,7 +149,7 @@ internal static unsafe partial class DbGui
         int n = SceneDb.SceneNameBytes(scene, name);
         name[n] = 0;
         float near, far;
-        bool clear, lit, overlay;
+        bool clear, lit, overlay, loadScreen, cursor;
         // CX's own nameplate feature holds the engine at text-bubble mode 0 so that "nothing of vanilla's
         // ever draws" (NameplateService) and draws its own bubbles on the 2D UI. The engine honours that
         // text-bubble mode by never rendering a bubble panel's scene at all -- a whole ladder run captures
@@ -170,9 +170,12 @@ internal static unsafe partial class DbGui
             // Native GUI tooltips render in the post-NUI/post-CX overlay pass (before sceneGUI_MouseOverlay cursor)
             // with depth strictly in front of panels [0.021, 0.1] and behind the cursor (~0.0001 in [0, 0.02]).
             overlay = AlloyCamera.AfterNui(np) || isTooltip;
+            loadScreen = overlay && Prefix(np, "sceneGUI_Overlay"u8);
+            cursor = overlay && Prefix(np, "sceneGUI_MouseOverlay"u8);
             if (isTooltip) { near = 0.018f; far = 0.0205f; }
         }
         if (!GuiCapture.BeginDbLayer(v.X, v.Y, v.W, v.H, near, far, clear, overlay)) { _refusedNoLayer++; LastWhy = 'l'; return 0; }
+        (GuiCapture.Layers[GuiCapture.LayerN - 1].LoadScreen, GuiCapture.Layers[GuiCapture.LayerN - 1].Cursor) = (loadScreen, cursor);
         CX.Services.Nui.NuiModelDoll.ModelSlot? slot = CX.Services.Nui.NuiModelDoll.OfScene(SceneDb.SceneFacade[s]);
         uint redirect = slot?.TargetTex ?? 0u;
         bool atomic = redirect != 0 && Renderer.ModelMaterials.Boot;

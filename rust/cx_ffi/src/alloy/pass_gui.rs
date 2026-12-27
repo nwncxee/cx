@@ -6,7 +6,7 @@
 //! **Thread:** every export is the game thread's.
 
 use cx_alloy::frame::engine::EngineTerms;
-use cx_alloy::gui::{GUI, GuiBind, GuiDraw, GuiFrame, GuiLayer, GuiOut, GuiTheme, GuiView, GuiWin, GuiWinBind, UiCmd};
+use cx_alloy::gui::{GUI, GuiBind, GuiDraw, GuiFrame, GuiLayer, GuiOut, GuiSwap, GuiTheme, GuiView, GuiWin, GuiWinBind, UiCmd};
 use cx_vk::Device;
 use cx_vk::types::VertexLayoutId;
 
@@ -205,9 +205,36 @@ pub unsafe extern "C" fn cxrs_alloy_gui_theme(dev: *const Device, theme: *const 
     unsafe { answer(out, o) }
 }
 
+/// Records the area-change effect over `*swap`. As [`cxrs_alloy_gui_record`] answers.
+///
+/// # Safety
+/// `dev` as [`dev_in`]; `swap` readable, `out` writable, both aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_gui_swap(dev: *const Device, swap: *const GuiSwap, out: *mut GuiOut) -> u8 {
+    const FAILED: u8 = cx_alloy::status::FAILED;
+    let Some(d) = (unsafe { dev_in(dev) }) else { return FAILED };
+    let Some(t) = (unsafe { read_in(swap) }) else { return FAILED };
+    if !out_ok(out) {
+        return FAILED;
+    }
+    let mut o = GuiOut::default();
+    GUI.lock().swap(d, &t, &mut o);
+    unsafe { answer(out, o) }
+}
+
+/// 1 when the area-change effect can draw into format `fmt` at once, its pipeline made by this call when it was not.
+///
+/// # Safety
+/// `dev` as [`dev_in`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_gui_swap_ready(dev: *const Device, fmt: u8) -> u8 {
+    let Some(d) = (unsafe { dev_in(dev) }) else { return 0 };
+    GUI.lock().swap_ready(d, fmt) as u8
+}
+
 /// The byte size of the mirrored struct `which` names, for the shim's mirror check: 0 `GuiBind`, 1 `GuiLayer`,
 /// 2 `GuiDraw`, 3 `GuiView`, 4 `GuiFrame`, 5 `UiCmd`, 6 `GuiWin`, 7 `GuiTheme`, 8 `GuiOut`, 9 `GuiArrays`,
-/// 10 `GuiWinBind`; 0 for another.
+/// 10 `GuiWinBind`, 11 `GuiSwap`; 0 for another.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_alloy_gui_abi_size(which: u8) -> usize {
     match which {
@@ -222,6 +249,7 @@ pub extern "C" fn cxrs_alloy_gui_abi_size(which: u8) -> usize {
         8 => size_of::<GuiOut>(),
         9 => size_of::<GuiArrays>(),
         10 => size_of::<GuiWinBind>(),
+        11 => size_of::<GuiSwap>(),
         _ => 0,
     }
 }
@@ -250,11 +278,13 @@ mod tests {
         assert_eq!(unsafe { cxrs_alloy_gui_record(null, &a, 0, 1, &mut o) }, failed);
         assert_eq!(unsafe { cxrs_alloy_gui_windows(null, &GuiWin::default(), core::ptr::null(), 0, core::ptr::null(), 0, core::ptr::null(), 0, &mut o) }, failed);
         assert_eq!(unsafe { cxrs_alloy_gui_theme(null, &GuiTheme::default(), &mut o) }, failed);
+        assert_eq!(unsafe { cxrs_alloy_gui_swap(null, &GuiSwap::default(), &mut o) }, failed);
+        assert_eq!(unsafe { cxrs_alloy_gui_swap_ready(null, 0) }, 0);
         assert_eq!(unsafe { slice_mut_in::<GuiDraw>(core::ptr::null_mut(), 2) }.map(|s| s.len()), None);
         assert_eq!(unsafe { slice_mut_in::<GuiDraw>(core::ptr::null_mut(), 0) }.map(|s| s.len()), Some(0));
         assert_eq!(unsafe { read_in::<GuiFrame>(core::ptr::null()) }, None);
-        let sizes: [usize; 11] = core::array::from_fn(|i| cxrs_alloy_gui_abi_size(i as u8));
-        assert_eq!(sizes, [8, 60, 120, 48, 96, 104, 180, 56, 24, 64, 16]);
-        assert_eq!(cxrs_alloy_gui_abi_size(11), 0);
+        let sizes: [usize; 12] = core::array::from_fn(|i| cxrs_alloy_gui_abi_size(i as u8));
+        assert_eq!(sizes, [8, 60, 120, 48, 96, 104, 180, 56, 24, 64, 16, 220]);
+        assert_eq!(cxrs_alloy_gui_abi_size(12), 0);
     }
 }

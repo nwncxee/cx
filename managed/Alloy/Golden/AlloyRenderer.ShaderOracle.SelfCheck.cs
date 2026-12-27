@@ -204,7 +204,7 @@ public sealed unsafe partial class AlloyRenderer
     private static IEnumerable<Case> OracleGui(ExtenderLog log)
     {
         foreach ((string label, uint id) in ((string, uint)[])
-                 [("Alloy GUI", RustHost.GuiProgGui), ("Alloy model view solve", RustHost.GuiProgSolve), ("Alloy theme transition", RustHost.GuiProgTheme),
+                 [("Alloy GUI", RustHost.GuiProgGui), ("Alloy model view solve", RustHost.GuiProgSolve), ("Alloy theme transition", RustHost.GuiProgTheme), ("Alloy area change", RustHost.GuiProgAreaSwap),
                   ("model OIT resolve", RustHost.GuiProgModelResolve), ("model coverage seed", RustHost.GuiProgCoverSeed), ("model coverage resolve", RustHost.GuiProgCoverResolve)])
             yield return Case.Pair($"gui {label}", SlotPrograms.Text(RustHost.PassGui, id));
         foreach (bool front in (bool[])[true, false])

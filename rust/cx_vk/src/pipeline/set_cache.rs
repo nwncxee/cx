@@ -47,7 +47,11 @@ impl Default for Sets {
 
 /// The pool sizes for `dyn_ubos` dynamic uniform buffers: every set 0 binding, `SETS_PER_POOL` times.
 pub fn pool_sizes(dyn_ubos: u32) -> [vk::DescriptorPoolSize; 5] {
-    let n = SETS_PER_POOL;
+    pool_sizes_for(dyn_ubos, SETS_PER_POOL)
+}
+
+/// The same for `n` sets.
+pub fn pool_sizes_for(dyn_ubos: u32, n: u32) -> [vk::DescriptorPoolSize; 5] {
     let dyn_ubos = dyn_ubos.min(UNIFORM_SLOTS);
     [
         vk::DescriptorPoolSize { ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER, descriptor_count: n * 48 },

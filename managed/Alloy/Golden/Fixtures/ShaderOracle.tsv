@@ -25,6 +25,9 @@ source	cx_airpart_v.glsl	d5e1648ca6aeb121
 source	cx_airribbon_f.glsl	297d29d79ceb6600
 source	cx_airribbon_v.glsl	e4e702a2f9721051
 source	cx_aoaccum_f.glsl	5baf5a15e16649a3
+source	cx_areachange.glsl	e92ab9df520dd6d6
+source	cx_areachangein.glsl	1a2f7aa4eaa3d804
+source	cx_areaswap_f.glsl	37bb37409ec84f91
 source	cx_bake_f.glsl	c090ce62fade5b3a
 source	cx_bake_g.glsl	c1ac23bbfbead445
 source	cx_bake_v.glsl	8083eafd91cdadfa
@@ -818,6 +821,9 @@ interface	gui Alloy model view solve	loose=16,vec4 uBg@0+16/0; opaque=CxLoose Cx
 stage	gui Alloy theme transition	Vertex	d4639166ff70aad3	vk-f2eee211ee97e6de0ef86d9fa7941b8c0f78f932924d68ce31ef94bac8437f30.spv	2288	c8eed74c858a37ff
 stage	gui Alloy theme transition	Fragment	a86de42c8fc7c248	vk-b7c6cf87af011b7ceba8e2f9595c12c4696415a8893e3038e46c9d40a65c72f2.spv	3596	af7601c5081dbc32
 interface	gui Alloy theme transition	loose=48,vec4 uWave@0+16/0,vec4 uGlow@16+16/0,vec2 uView@32+8/0; opaque=CxLoose CxLoose@0.4u,sampler2D uSnap@0.0t; push.Vertex=32; push.Fragment=32; Vertex=52 writes 0; Fragment=0 52 writes 0
+stage	gui Alloy area change	Vertex	bbac727c678f6cd8	vk-f57567525a3cdd9280a4d67c6c44695898546224ad9f52f1b47359123320a176.spv	2516	379371e2508b7d46
+stage	gui Alloy area change	Fragment	9fb7505187281544	vk-3f54c749657a8c635a36a9dc678919c3acf29fe2028d3b11fd8aeb5a023c81b9.spv	63656	b0334ee9b07d8c8e
+interface	gui Alloy area change	loose=192,mat4 uOldInvVp@0+64/0,mat4 uNewInvVp@64+64/0,vec4 uOldAt@128+16/0,vec4 uNewAt@144+16/0,vec4 uWhen@160+16/0,vec4 uHow@176+16/0; opaque=CxLoose CxLoose@0.4u,sampler2D uOldTex@0.0t,sampler2D uOldDepth@0.1t,sampler2D uNewTex@0.2t,sampler2D uNewDepth@0.3t; push.Vertex=32; push.Fragment=32; Vertex=52 writes 0; Fragment=0 1 2 3 52 writes 0
 stage	gui model OIT resolve	Vertex	001a4254cbbe2d84	vk-828ac4642ee90506b3d902e0edf419edd4dd30a54ae211870680d0141205ecdf.spv	2040	7604585cda8b444f
 stage	gui model OIT resolve	Fragment	295b3a016d3b22c9	vk-cb12df881677a373cca31959510b224eb719d4c612784d93d7f8250eca4b0604.spv	2684	7668607bc9634083
 interface	gui model OIT resolve	opaque=sampler2D uAccum@0.0t,sampler2D uReveal@0.1t; push.Vertex=32; push.Fragment=32; Vertex= writes 0; Fragment=0 1 writes 0

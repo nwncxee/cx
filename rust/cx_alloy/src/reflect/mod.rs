@@ -239,6 +239,11 @@ impl Loc {
     pub fn found(self) -> bool {
         self.desc.offset >= 0
     }
+
+    /// Where in the block it starts, when a value of `bytes` bytes fits there.
+    pub fn at(self, bytes: i32) -> Option<usize> {
+        if self.desc.bytes < bytes { None } else { usize::try_from(self.desc.offset).ok() }
+    }
 }
 
 impl Default for Loc {

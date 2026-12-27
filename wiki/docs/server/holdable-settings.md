@@ -92,6 +92,7 @@ Servers can also ship a static `cx_lut.2da` table (`Area`, `Lut`, optional `Stre
 | `ui.tipdelay` | float `0`–`2` | `0.45` | Seconds the pointer rests on an element before a CX tooltip shows |
 | `ui.tipfadein` | float `0`–`1` | `0.12` | Seconds a CX tooltip takes to fade in (`0` is instant) |
 | `ui.tipfadeout` | float `0`–`1` | `0.15` | Seconds a CX tooltip takes to fade out after the pointer leaves (`0` is instant) |
+| `ui.areaswap` | `0`–`6` | `0` | What shows between two areas in place of the loading screen: `0` the game's own, `1` Mist, `2` Tiles, `3` Sketch, `4` Embers, `5` Fade, `6` Just load. A player who picked Just load keeps it whatever you hold |
 
 ## Single-player area variables and Moonglow plugin
 

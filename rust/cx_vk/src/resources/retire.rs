@@ -7,11 +7,13 @@
 use alloc::collections::VecDeque;
 use arrayvec::ArrayVec;
 use ash::vk;
+use ash::vk::Handle as _;
 use cx_core::graphics::vk::retire::RetireLane;
 
 use alloc::vec::Vec;
 
 use crate::backend::{Backend, Shared};
+use crate::device::interlude;
 use crate::device::sync::{self, Lane, LANES};
 use crate::resources::images::Bindless;
 use crate::toolchain::vma::Allocation;
@@ -163,6 +165,13 @@ fn recycle_slots(sh: &Shared, bindless: &mut Bindless, slots: &[u32]) {
 
 /// Frees one object now. Precondition: no pending or recorded submit reaches it.
 pub(crate) fn free(sh: &Shared, d: Dead) {
+    interlude::let_go(sh, match d {
+        Dead::Image(i, _) => i.as_raw(),
+        Dead::View(v) => v.as_raw(),
+        Dead::Sampler(s) => s.as_raw(),
+        Dead::Pipeline(p) => p.as_raw(),
+        _ => 0,
+    });
     let dev = &sh.gpu.device;
     // SAFETY (every arm): the caller guarantees the object is unreachable from the GPU, and each handle is freed
     // once (a `Dead` entry is pushed once, by the owner that removed it from its table).

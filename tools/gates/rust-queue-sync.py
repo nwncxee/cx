@@ -15,12 +15,14 @@ import sys
 ROOT = 'rust/cx_vk/src'
 
 # sync.rs submits and waits; latency.rs sleeps on its own timeline; present.rs acquires, presents and idles the
-# device to remake a swapchain; pacer.rs waits for the frames present.rs hands it before it presents them.
+# device to remake a swapchain; pacer.rs waits for the frames present.rs hands it before it presents them;
+# interlude.rs draws and presents on its own timeline while the game thread is busy, under the same queue lock.
 HOMES = (
     'rust/cx_vk/src/device/sync.rs',
     'rust/cx_vk/src/device/latency.rs',
     'rust/cx_vk/src/device/present.rs',
     'rust/cx_vk/src/device/pacer.rs',
+    'rust/cx_vk/src/device/interlude.rs',
 )
 
 # (file, call): why it may stay. Each must still be in the tree, so a moved call leaves no standing permission.
@@ -56,7 +58,7 @@ def main():
     for path, call in stale:
         print(f'{path}: {call} is excepted but no longer called there', file=sys.stderr)
     if bad:
-        print('!! rust-queue-sync: a queue submit, wait, acquire or present outside device/{sync,latency,present,pacer}.rs '
+        print('!! rust-queue-sync: a queue submit, wait, acquire or present outside device/{sync,latency,present,pacer,interlude}.rs '
               '(above); call the function those files export for it', file=sys.stderr)
     if stale:
         print('!! rust-queue-sync: an exception outlived its call (above); drop it from rust-queue-sync.py',

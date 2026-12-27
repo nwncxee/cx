@@ -86,6 +86,7 @@ pub fn find(pass: u8, slot: u32) -> Option<Slot> {
         (PASS_HIGHLIGHT, hl::SLOT_COMP) => Slot::shipped("highlight composite", "cx_hilitecomp_f"),
         (PASS_HIGHLIGHT, hl::SLOT_RESOLVE) => Slot::shipped("highlight resolve", "cx_hiliteres_f"),
         (PASS_HIGHLIGHT, hl::SLOT_TRIG) => Slot::shipped("trigger highlight", "cx_hilitetrig_f"),
+        (PASS_GUI, n) if u32::from(n) == gui::PROG_SWAP => interface("Alloy area change", "cx_fullscreen_v", "cx_areaswap_f"),
         (PASS_GUI, n) => *INTERFACE.get(n as usize)?,
         _ => return None,
     })
