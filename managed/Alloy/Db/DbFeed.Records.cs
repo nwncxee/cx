@@ -45,7 +45,12 @@ public static unsafe partial class DbFeed
     /// -- 0 on a frame in which nothing changed, which is the property the whole scheme rests on.</summary>
     internal static int TakeFrame()
     {
-        FinishFold(-2);   // what a frame that threw has left
+        if (_fold.At < _fold.Lines.N || _fold.More)
+        {
+            // what a frame that threw has left; a pass may have come before it
+            AlloyRenderer.DbSeatsWrittenLate();
+            FinishFold(-2);
+        }
         ref SeatTable.Tally did = ref _fold.Did;
         if (did.Owed == 0 && SceneDb.Objects.DirtyCount == 0 && SceneDb.Parts.DirtyCount == 0)
             did.Seated = did.Released = did.Rewritten = did.StillLast = 0;
@@ -70,7 +75,6 @@ public static unsafe partial class DbFeed
     private static void FinishFold(int next = -1)
     {
         FoldState f = _fold;
-        if (f.At == f.Lines.N && !f.More) return;   // as nearly every frame finds it, and then nobody is named either
         while (true)
         {
             try

@@ -22,6 +22,7 @@ internal static partial class RecipeOracle
             {
                 s.Draws("a picture goes from under a kept bucket", s.KeptNameRetired);
                 s.Draws("a mover whose line comes late", s.LateMover);
+                s.Draws("a frame that throws, and nothing after", s.LateAlone);
             });
         }
 
@@ -59,6 +60,25 @@ internal static partial class RecipeOracle
             Thing(two, new Vector3(25, 10, 0));
             Fold("the lines that were left, and another comes");
             _check.Expect(AlloyRenderer.WrittenForCheck(slot) == PartOf(late) && _draws.Draws(slot), $"seat {slot} is written and not drawn");
+        }
+
+        /// <summary>As before, but nobody comes or goes afterwards: what is written late says so itself. What stands is found where it stands,
+        /// not by a box it had before it was written.</summary>
+        private void LateAlone()
+        {
+            Picture("orc_o");
+            ModelDef two = Model("orc_two", Quad("orc_o"), Quad("orc_o", 1f)), torn = Model("orc_torn", Quad("orc_o", 2f));
+            int other = DrawRecipe.Intern(Model("orc_other", Quad("orc_o", 3f)), 1, false);
+            DbId Dressed(ModelDef m, Vector3 at, ObjFlag of) { DbId id = Thing(m, at, of); foreach (int p in PartsOf(id)) DrawRecipe.Assign(p, other); return id; }
+            Thing(two, new Vector3(20, 10, 0)); Thing(two, new Vector3(24, 10, 0), Still); Folds("one that moves and one that stands", 3);
+            Dressed(torn, new Vector3(40, 10, 0), ObjFlag.None);
+            DbId moves = Dressed(two, new Vector3(30, 10, 0), ObjFlag.None), stands = Dressed(two, new Vector3(34, 10, 0), Still);
+            Breaks(torn);
+            _draws!.Pass(); FrameGoes();
+            Fold("the lines that were left");
+            _check.Expect(_draws.Draws(SlotOf(PartOf(moves))), "the one that moves is not drawn");
+            _check.Expect(_draws.Batched(SlotOf(PartOf(stands))), "the one that stands is not drawn");
+            _check.Expect(OrderTable.Now.Boxless == 0, $"{OrderTable.Now.Boxless} that stand are filed nowhere");
         }
     }
 }

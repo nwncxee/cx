@@ -1659,6 +1659,14 @@ public sealed unsafe partial class AlloyRenderer
     /// released, or changes recipe, so <see cref="TileHlod"/> ignores unrelated static placeable churn.</summary>
     internal static ref int StaticTileSetGen => ref SeatTable.Clock.Tiles;
 
+    /// <summary>The columns of seats that were given out in a frame that threw are written now. What was made in between passed over them, and
+    /// only the giving of a seat moves the clocks.</summary>
+    internal static void DbSeatsWrittenLate()
+    {
+        ref SeatTable.Clocks c = ref SeatTable.Clock;
+        c.Set++; c.Still++; c.Movers++; c.Scenery++; c.Tiles++;
+    }
+
     /// <summary>The clocks as they are after a still part, or one that moves, came or went.</summary>
     private static void SetChangedForCheck(bool world = true)
     {

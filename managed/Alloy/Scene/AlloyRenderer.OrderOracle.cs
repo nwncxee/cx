@@ -228,8 +228,11 @@ public sealed unsafe partial class AlloyRenderer
             return !_passFrustumOk ? null : !SphereInPass(i) ? "out of view" : !Set.Whole && !IsMover(i) && HasBox(in _oBox[i]) && !AreaGrid.BoxInFrustum(_passPlanes, in _oBox[i], RouteSlackUnits) ? "in a box out of view" : null;
         }
 
-        /// <summary>Is seat <paramref name="i"/> in the draw order of the last pass, and in a batch of it?</summary>
-        internal bool Draws(int i) => _dynList.Slice(0, _dynN).IndexOf(i) >= 0 && Drawn(_groups).Contains(i);
+        /// <summary>Is seat <paramref name="i"/> a mover of the last pass, and in a batch of it?</summary>
+        internal bool Draws(int i) => _dynList.Slice(0, _dynN).IndexOf(i) >= 0 && Batched(i);
+
+        /// <summary>Is seat <paramref name="i"/> in a batch of the last pass?</summary>
+        internal bool Batched(int i) => Drawn(_groups).Contains(i);
 
         private static HashSet<int> Drawn(int groups)
         {
