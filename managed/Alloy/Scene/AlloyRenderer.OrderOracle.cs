@@ -28,7 +28,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>What a colour pass routes, in which order and where it cuts the order into batches, as <see cref="OrderOracle"/> reads
     /// it: the renderer's own frame from the draw order to the last batch, for each camera of <see cref="Views"/>.</summary>
-    internal sealed class OrderForCheck
+    internal sealed partial class OrderForCheck
     {
         /// <summary>One pass of a frame: whose scene it draws, from where to where, and what kind of pass it is.</summary>
         internal readonly record struct View(string Name, DbId Scene, Vector3 Eye, Vector3 At)
@@ -159,7 +159,7 @@ public sealed unsafe partial class AlloyRenderer
             var rows = new List<(string, string)>();
             _passes.Add((v.Name, rows));
             rows.Add(("order", Order(live)));
-            if (live == 0) { _stage.Took(again); _from = Counts(); return; }   // as the world's pass, which ends here
+            if (live == 0) { if (Batching) rows.Clear(); _stage.Took(again); _from = Counts(); return; }   // as the world's pass, which ends here
             PoseSkinned();
             _eyePos = v.Eye;
             (_capturing, _planar, _mirrorZ) = (v.Mirror || v.Probe, v.Mirror, v.Mirror ? -v.Eye.Z : 0f);
@@ -167,6 +167,7 @@ public sealed unsafe partial class AlloyRenderer
             SetPassFrustum(view * Lens(v.Far), !v.Flat);
             int built = _stageDispatch.NextSrcBuildId, src = _dSrcVersion;
             long sets = Set.Builds;
+            if (Batching) BeforeBatches();
             _stageDispatch.Woken = Haunted ? () => Wakes(back: false) : null;
             int groups;
             try { groups = _groups = BuildBatches(!v.Unlit); }
@@ -192,6 +193,7 @@ public sealed unsafe partial class AlloyRenderer
             Sound(v.Name, groups);
             _stage.Took(again);
             _ = Counted();
+            if (Batching) { rows.Clear(); BatchRows(rows, path, groups); }
             (_capturing, _planar, _mirrorZ) = (false, false, 0f);
         }
 

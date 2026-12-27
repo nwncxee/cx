@@ -149,6 +149,9 @@ internal static class MeshLod
     /// <summary>The world edge: a new area's triangles are its own, so the per-level tally restarts.</summary>
     internal static void Revoke() => Array.Clear(_drawnTris);
 
+    /// <summary>The triangles counted at level <paramref name="lod"/> since the last period.</summary>
+    internal static long DrawnForCheck(int lod) => _drawnTris[lod];
+
     /// <summary>The settings panel's status block.</summary>
     internal static string Describe()
         => !On ? "off -- every mesh draws as authored"
