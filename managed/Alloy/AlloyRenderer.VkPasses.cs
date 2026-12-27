@@ -335,7 +335,7 @@ public sealed unsafe partial class AlloyRenderer
         // PassId.FbCopy: the one snapshot of everything drawn so far, which only water reads; with water the pass
         // ends so the copy can be recorded. A capture has no glow layer, so its additive class closes this pass
         bool water = _gWaterEnd > _gBlendEnd && !_capturing;
-        if (_capturing) ok &= VkIssue(ref b, _gWaterEnd, groups, add, vp, viewport, near, far, indirect);
+        if (_capturing) ok &= VkIssue(ref b, _gWaterEnd, _gAddEnd, add, vp, viewport, near, far, indirect);
         if (!ok) { VkWorldAbandon(arena0); return false; }
         colors[0] = new ColorAttachment(s.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default);
         var sceneDepth = new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
@@ -402,13 +402,13 @@ public sealed unsafe partial class AlloyRenderer
         }
         long tAdd0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Water = tAdd0 - tWater0;
-        if (!_capturing && _gWaterEnd < groups)
+        if (!_capturing && _gWaterEnd < _gAddEnd)
         {
             cl.BeginLabel("glow"u8);
             arena0 = s.ArenaUsed;
             b = new VkBound { Tex = -1 };
             VkWorldBegin(WorldKindGlow);
-            if (!VkIssue(ref b, _gWaterEnd, groups, add with { Targets = VkTargets.Glow }, vp, viewport, near, far, indirect))
+            if (!VkIssue(ref b, _gWaterEnd, _gAddEnd, add with { Targets = VkTargets.Glow }, vp, viewport, near, far, indirect))
             {
                 VkWorldAbandon(arena0);
                 return false;
@@ -416,6 +416,13 @@ public sealed unsafe partial class AlloyRenderer
             colors[0] = new ColorAttachment(s.Glow, 0, 0, LoadOp.Clear, StoreOp.Store, default);
             if (!VkWorldFlush(cl, s, arena0, colors[..1], in sceneDepth, w, h, indirect, CullPassVk.PhaseColour, writesDepth: false)) return false;
             s.GlowSeq = FrameSeq;
+            cl.EndLabel();
+        }
+        // last of the world's geometry, over a copy of all of it; a capture shows no glass, as it shows no water
+        if (!_capturing && _gAddEnd < groups)
+        {
+            cl.BeginLabel("glass"u8);
+            if (!VkGlassPass(vk, cl, s, _gAddEnd, groups, in vp, viewport, near, far, indirect, log)) return false;
             cl.EndLabel();
         }
 

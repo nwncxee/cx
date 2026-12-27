@@ -13,6 +13,7 @@ use crate::alloy::db::arena::layout::sqrt;
 use crate::alloy::db::arena::shared::Seen;
 use crate::alloy::db::cut::word;
 use crate::alloy::db::db_table::INDEX_MASK;
+use crate::alloy::db::{glass, recipe_class};
 use crate::alloy::renderer_batches::encode_feat_w;
 use crate::alloy::renderer_scene::{SceneBox, move_levels, world_box_transform_and_diff};
 use crate::alloy::scene::unseen_slot_mask;
@@ -505,6 +506,9 @@ impl Stage {
             r.pbr = [m.specularity, m.roughness, m.metallicness];
             r.custom = m.custom;
             r.ext = m.ext;
+            if c.cls.add(i).read() == recipe_class::GLASS {
+                [r.ext[0], r.ext[1]] = glass::lanes(&m.glass, m.ext[0][1]);
+            }
             (r.ambient[3], r.diffuse[3]) = (m.displacement[0], m.displacement[1]);
         }
     }

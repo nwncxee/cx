@@ -124,5 +124,11 @@ fn the_last_line_of_a_word_is_what_a_draw_hears() {
     assert_eq!((row.custom_b, row.custom_declared, row.displacement_offset, row.ext2[1]), (0.5, 1.0, 9.0, 0.0));
     assert_eq!(row.slot_flags, NO_SNOW_BIT | NO_WET_BIT);
     assert_eq!(fold("customshadervs a\ncustomshaderfs b\nparameter float DisplacementOffset 1\n").displacement_offset, 1.0);
+    let row = fold(
+        "parameter float CxTransmission 4\nparameter float cxior 1.33\nparameter float CxThickness 0.2\n\
+         parameter float CxAttenuationDistance 0.5\nparameter float CxAttenuationColor 0.1 2 0.3\nparameter int CxTransmission 0\n",
+    );
+    assert_eq!(row.glass, [[1.0, 1.33, 0.2, 0.5], [0.1, 1.0, 0.3, 1.0]]);
+    assert_eq!(fold("parameter float CxTransmissionX 1\nparameter float CxRoughness 0\n").glass, [[0.0; 4]; 2], "no word of glass");
     assert_eq!(read("parameter float a 1\nparameter float A 2\nparameter int a 3\nparameter float a\n").float(b"a"), Some(2.0));
 }

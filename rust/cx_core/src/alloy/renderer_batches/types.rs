@@ -64,7 +64,9 @@ pub const CLASS_WATER: u8 = 3;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CLASS_ADDITIVE: u8 = 4;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const CLASS_COUNT: u8 = 5;
+pub const CLASS_GLASS: u8 = 5;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CLASS_COUNT: u8 = 6;
 
 /// Static cache bucket counts (`StaticOcBuckets`, `StaticBlendBucket`, `StaticCacheBuckets`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -521,7 +523,7 @@ pub struct BatchBoundariesOut {
     pub a2c_start: i32,
     pub oit_from: i32,
     pub oit_to: i32,
-    pub _pad0: i32,
+    pub additive_end: i32,
 }
 
 /// Exact 72-float / 288-byte std430 `CxDraw` record matching C# `DrawRecordBlock`.
@@ -691,7 +693,7 @@ pub struct RecordUploadTrackerPod {
     pub _pad6: u8,
 }
 
-/// Exact 88-byte `ParamRow` POD matching C# `ParamRow`.
+/// Exact 120-byte `ParamRow` POD matching C# `ParamRow`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct ParamRowPod {
@@ -708,6 +710,8 @@ pub struct ParamRowPod {
     pub ext2: [f32; 4],
     pub displacement_offset: f32,
     pub displacement_multiplier: f32,
+    /// `cx_core::alloy::db::glass::Glass`, all 0 for a material that is none.
+    pub glass: [[f32; 4]; 2],
 }
 
 /// 3D float vector out-struct (12 bytes).

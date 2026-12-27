@@ -741,6 +741,7 @@ def programs(g):
         "clustered lit (deferred twin, deferred sun)": (g["cx_ownlit_vs"], define(define(define(nosun(g["cx_ownlit_fs"]), "CX_DEFERRED 1"), "CX_GBUF_OUT 1"), "CX_DEFERRED_SUN 1")),
         "clustered lit (decal layer writer)": (g["cx_ownlit_vs"], g["cx_ownlit_fs"].replace("#version 460 core\n", "#version 460 core\n#define CX_DECAL_WRITE 1\n", 1)),
         "clustered lit (blended)": (g["cx_ownlit_vs"], define(define(nosun(g["cx_ownlit_fs"]), "CX_NO_HOT 1"), "CX_BLENDED_LIT 1")),
+        "clustered lit (glass)": (g["cx_ownlit_vs"], define(define(define(nosun(g["cx_ownlit_fs"]), "CX_NO_HOT 1"), "CX_BLENDED_LIT 1"), "CX_GLASS 1")),
         "clustered lit (oit foliage)": (g["cx_ownlit_vs"], define(nosun(g["cx_ownlit_fs"]), "CX_OIT_FOLIAGE 1")),
         "clustered lit (glow)": (g["cx_ownlit_vs"], define(define(define(nosun(g["cx_ownlit_fs"]), "CX_NO_HOT 1"), "CX_BLENDED_LIT 1"), "CX_GLOW_WRITE 1")),
         "coverage layer seed": (g["cx_fullscreen_v"], g["cx_a2cseed_f"]),

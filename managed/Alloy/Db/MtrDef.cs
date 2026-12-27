@@ -243,7 +243,7 @@ public sealed class MtrDef
             sizeof(Word), At(&w, &w.Len),
             sizeof(ParamIn), At(&p, &p.First), At(&p, &p.Count), At(&p, &p.Int),
             sizeof(ParamRow), At(&r, &r.Roughness), At(&r, &r.Metallicness), At(&r, &r.SlotFlags), At(&r, &r.CustomR), At(&r, &r.CustomDeclared),
-            At(&r, &r.Ext), At(&r, &r.DisplacementOffset),
+            At(&r, &r.Ext), At(&r, &r.DisplacementOffset), At(&r, &r.Glass),
         ];
         fixed (int* at = layout) return cxrs_mtr_laid_out(at, layout.Length) != 0;
     }

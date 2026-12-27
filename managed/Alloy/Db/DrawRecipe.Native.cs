@@ -159,7 +159,7 @@ internal static unsafe partial class DrawRecipe
     [DllImport("cxrs")]
     private static extern int cxrs_recipes_ask_with(IntPtr t, int r, char* text, int len);
     [DllImport("cxrs")]
-    private static extern void cxrs_recipes_fill(IntPtr t, int r, Terms* terms, char* under, int len, int bumpyWater);
+    private static extern void cxrs_recipes_fill(IntPtr t, int r, Terms* terms, char* under, int len, int routes);
     [DllImport("cxrs")]
     private static extern void cxrs_recipes_fill_like(IntPtr t, int r, int like, Terms* terms);
     [DllImport("cxrs"), SuppressGCTransition]
@@ -177,9 +177,9 @@ internal static unsafe partial class DrawRecipe
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern void cxrs_recipes_forget_refusal(IntPtr t, int r);
     [DllImport("cxrs"), SuppressGCTransition]
-    private static extern int cxrs_recipes_look(IntPtr t, int r, Late* late, int bumpyWater, int noted);
+    private static extern int cxrs_recipes_look(IntPtr t, int r, Late* late, int routes, int noted);
     [DllImport("cxrs")]
-    private static extern int cxrs_recipes_landed(IntPtr t, int* slots, int len, int bumpyWater);
+    private static extern int cxrs_recipes_landed(IntPtr t, int* slots, int len, int routes);
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern void cxrs_recipes_moved_none(IntPtr t);
     [DllImport("cxrs")]

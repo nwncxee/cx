@@ -12,14 +12,14 @@ namespace CX.Framework;
 internal enum ProgId
 {
     Fullbright, Lit, LitDeferred, LitBlended, LitOitFoliage, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, LitDeferredNoSun, LitDeferredNoSoft, Decal, Water, WaterFluid, FluidObs, HighlightMask, GlowOcclude, Motion, Grass,
-    GrassBlade, GrassDepth, GrassBladeDepth, GrassMotion, GrassBladeMotion,
+    GrassBlade, GrassDepth, GrassBladeDepth, GrassMotion, GrassBladeMotion, Glass,
 }
 
 /// <summary>The effects' programs, numbered on from <see cref="ProgId"/>. <see cref="ContentLit"/> is no program: the lit
 /// pair ahead of its splice, which a content pair is made from.</summary>
 internal enum ProgEffect
 {
-    Halos = ProgId.GrassBladeMotion + 1, HighlightGlow, Beams, Particles, ParticleMotion, Rain, Snow, RainMesh, SnowMesh, Splashes, RainMotion,
+    Halos = ProgId.Glass + 1, HighlightGlow, Beams, Particles, ParticleMotion, Rain, Snow, RainMesh, SnowMesh, Splashes, RainMotion,
     StormSky, StormBolts, AirParticles, AirRibbons, AirDustUp, FluidSplash, FluidUnderwater, ContentLit,
     CasterDepth, CasterMasked, LightmapBake, IdView,
 }

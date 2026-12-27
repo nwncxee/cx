@@ -134,6 +134,55 @@ Coverage draws at 2×, 4×, or 8× MSAA (`alloy.a2c`, default `4×`) and writes 
 - **Testing stacked equal-alpha cards:** `alloy.a2cmask 1` gives each triangle its own sample mask (diagnostic/testing toggle, not a player setting).
 - **Performance note:** coverage pixels shade outside the deferred lighting pass, so using `NWN_ALPHA_MODE 2` on whole tree canopies is expensive.
 
+## Glass
+
+One line turns a material into glass under Alloy: `parameter float CxTransmission 1`. The glass then tints, blurs or bends what is behind it, and mirrors its surroundings more the flatter you look along it. A material without that line never changes, so existing windows look as they did.
+
+| Line | Range | Default | What it does |
+| --- | --- | --- | --- |
+| `parameter float CxTransmission 1.0` | `0`–`1` | `0` (not glass) | How much light passes through. The texture's colour tints it. |
+| `parameter float CxRoughness 0.3` | `0`–`1` | clear | Frosting. Without it the glass takes the stock `Roughness` or roughness map, and with neither it is clear. |
+| `parameter float CxIor 1.5` | `1`–`3` | `1.5` | Index of refraction: how strongly it mirrors, and how far solid glass bends. Water is `1.33`, window glass `1.5`, diamond `2.4`. |
+| `parameter float CxThickness 0.3` | `0`–`100` metres | `0` | `0` is a flat pane, which bends nothing. Above `0` it is solid and bends what is behind it. |
+| `parameter float CxAttenuationColor 0.2 0.8 0.4` | `0`–`1` each | white | The colour that light takes on inside solid glass (linear RGB). |
+| `parameter float CxAttenuationDistance 0.5` | metres | none | How far light travels in the glass before it has that colour. Shorter is deeper. |
+
+```text
+// A clear window pane
+transparency 1
+parameter float CxTransmission 1.0
+texture0 my_window
+
+// Frosted glass
+transparency 1
+parameter float CxTransmission 1.0
+parameter float CxRoughness 0.4
+texture0 my_window
+
+// A thick green bottle
+transparency 1
+parameter float CxTransmission 1.0
+parameter float CxThickness 0.15
+parameter float CxAttenuationColor 0.2 0.8 0.4
+parameter float CxAttenuationDistance 0.1
+texture0 my_bottle
+```
+
+- **Texture alpha** is how much of the glass the texture's colour covers. At `0` there is no glass there at all, which makes a hole. For evenly tinted glass, use an opaque texture.
+- **Leaded windows:** with `CxOrm 1`, whatever is metal in `texture11`'s blue channel lets no light through. Paint the lead there.
+- **Normal maps** (`texture1`) ripple the reflection, and the view through solid glass.
+- **Other players:** the vanilla game, and CX with **Glass** switched off, draw the texture and its alpha as before. Pick an alpha that looks right there too, and keep `transparency 1`.
+- **Settings:** `glass.enabled` is on by default and a server can hold it. `glass.layers` (default `4`) is how many panes in a row still show each other.
+
+What it does not do:
+
+- Glass casts no shadow, and neither does lead painted on it. Make the lead a mesh of its own if you want its shadow.
+- It bends only what is on the screen. Where the bent view would leave the screen, you see straight through.
+- Smoke, spells and glowing surfaces behind a pane are drawn over it, sharp and untinted. Other see-through surfaces in front of a pane are drawn as if behind it.
+- Glass under a water surface, or in a water reflection, is not drawn. In item and character previews it is a plain see-through surface.
+- A custom `customShaderVS` / `customShaderFS` pair in the same `.mtr` is not used while the material draws as glass.
+- Scripts can change `CxRoughness` with `SetMaterialShaderUniform…`, but none of the other lines here.
+
 ## Extra material texture slots (`texture7`–`texture10`)
 
 `texture7`–`texture10` are the engine's last four material stages. Alloy's built-in shading ignores them, but custom shader pairs (`customShaderVS` / `customShaderFS`) can sample them as `texUnit7`–`texUnit10` with `texture7Bound`–`texture10Bound` flags (delivered via bindless handles). `texture11` remains dedicated to AO/ORM.

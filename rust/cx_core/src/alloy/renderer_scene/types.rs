@@ -48,9 +48,9 @@ pub const SCENE_MATERIAL_SLOTS: usize = 8;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const SCENE_MAX_ENG_TEX: usize = 11;
 
-/// Draw classes (`AlloyClasses.Count = 5`).
+/// Draw classes (`AlloyClasses.Count = 6`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const SCENE_ALLOY_CLASS_COUNT: usize = 5;
+pub const SCENE_ALLOY_CLASS_COUNT: usize = 6;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const SCENE_CLASS_OPAQUE: u8 = 0;
@@ -62,6 +62,8 @@ pub const SCENE_CLASS_BLENDED: u8 = 2;
 pub const SCENE_CLASS_WATER: u8 = 3;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const SCENE_CLASS_ADDITIVE: u8 = 4;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SCENE_CLASS_GLASS: u8 = 5;
 
 // ===========================================================================
 // 2. Frozen Slot-Mask Bit Layout (All <= 24 bits for exact IEEE-754 f32)

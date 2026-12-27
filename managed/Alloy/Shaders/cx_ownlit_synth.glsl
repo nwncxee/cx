@@ -107,6 +107,9 @@ void main()
 {
     // every /alloy viz view returns ahead of CxOitOut, and an output left unwritten is garbage on Vulkan
     oReveal = 1.0;
+#ifdef CX_GLASS
+    fragReact = 0.0;
+#endif
 #if defined(CX_CONTENT_FRAGDEPTH) && !defined(CX_DEFERRED)
     // GLSL 4.60 §7.1.5: any stage that statically writes gl_FragDepth must write it on every non-discard path
     gl_FragDepth = gl_FragCoord.z;
@@ -419,6 +422,12 @@ void main()
 #endif
     // the early alpha already carries a leaf-card level's gain; a PLT's, read here for the first time, takes it now
     float coverage = alphaIsEnv ? 1.0 : earlyA >= 0.0 ? texel.a : CxLodAlpha(texel.a);
+#ifdef CX_GLASS
+    // glass mirrors by its index, not by an env map: the alpha that said how much is still how much of the pane the
+    // texture's colour covers, but a texel that was all mirror is clear glass, never a hole
+    if (alphaIsEnv) coverage = max(texel.a, CX_GLASS_HOLE);
+    alphaIsEnv = false;
+#endif
     // #126: the cutout, on the FINAL diffuse alpha and ahead of every other branch -- a discarded
     // fragment must cost neither the material synthesis nor a probe sample, and the probe capture
     // has to punch the same holes the screen does or the cube reflects solid foliage.
@@ -459,11 +468,19 @@ void main()
     // ADR 0026: a material that declares the glTF vocabulary is shaded by it under the modern model -- the
     // stock parameters above are its vanilla view, these its Alloy one. Ahead of the hosted body, which
     // edits the result in the engine's units like any other material's.
+#ifdef CX_GLASS
+    bool physical = true;   // glass has one model, whichever light.brdf picks: its reflectance is its index's
+#else
     bool physical = uMaterial.x > 0.5 && CxPhysical(d.ext0, ormOn);
+#endif
     if (physical)
     {
         vec3 sc;
+#ifdef CX_GLASS
+        pbr = CxGlassPbr(d.ext0, d.pbr.y, (slots & CX_SLOT_ROUGH) != 0, ormOn, orm, pbr, albedo * matDiffuse, sc);
+#else
         pbr = CxPhysicalPbr(d.ext0, ormOn, orm, pbr, albedo * matDiffuse, sc);
+#endif
         fSpecularity = pbr.x; fRoughness = pbr.y; fMetallicness = pbr.z;
         SpecularColor = sc;
     }

@@ -87,11 +87,14 @@ internal static unsafe partial class Highlight
         }
     }
 
+    /// <summary>Is a part of draw class <paramref name="cls"/> a surface the outline goes round? Water and glows are not.</summary>
+    internal static bool Outlined(int cls) => cls is <= (int)AlloyClass.Blended or (int)AlloyClass.Glass;
+
     internal static bool OutlineKind(bool mixed, int kind) => !mixed || kind == EngineLayout.GobKindPlaceable;
 
     /// <summary>The outline's draws on Vulkan, gathered off the staged batches: every highlighted root the source
     /// hook claimed and its transitive propagating attachments, matched against the staged batches up to the blended
-    /// class's end. A root with no masked draw is left to <see cref="StageGlowVk"/>. Returns the draws gathered.</summary>
+    /// class's end, and glass. A root with no masked draw is left to <see cref="StageGlowVk"/>. Returns the draws gathered.</summary>
     internal static int GatherVk(int groups)
     {
         HlVkState s = _vkHl;
@@ -136,9 +139,9 @@ internal static unsafe partial class Highlight
             if (!SceneDb.Objects.Valid(o) || s.TargetStamp[o.Index] != stamp || s.TargetRoot[o.Index] != (ushort)(i + 1)) continue;
             MarkAttached(s, o, (ushort)(i + 1), stamp, 0);
         }
-        int end = groups < _gBlendEnd ? groups : _gBlendEnd;
-        for (int g = 0; g < end; g++)
+        for (int g = 0; g < groups; g++)
         {
+            if (!Outlined(_batch[g].Cls)) continue;
             if (ShaderFeatures.OutOfPrepass(_batch[g].Feat) && !AlloyRenderer.VkMaskTwinReady(_batch[g].Feat)) continue;
             for (int j = _batch[g].Start; j < _batch[g].Start + _batch[g].Len; j++)
             {
@@ -166,7 +169,7 @@ internal static unsafe partial class Highlight
         Array.Clear(_vkHl.Masked, 0, _vkHl.Roots);
     }
 
-    /// <summary>Does <paramref name="obj"/> itself carry any enabled, textured opaque/cutout/blended mesh part that
+    /// <summary>Does <paramref name="obj"/> itself carry any enabled, textured opaque/cutout/blended/glass mesh part that
     /// the outline mask can draw when visible? False for invisible or untextured proxy placeables.</summary>
     internal static bool ObjectHasOutlineMesh(DbId obj)
     {
@@ -176,7 +179,7 @@ internal static unsafe partial class Highlight
         {
             if (SceneDb.PartMerged[p] || SceneDb.PartAlpha[p] <= 0f) continue;
             int recipe = SceneDb.PartRecipe[p];
-            if (recipe < 0 || DrawRecipe.Cls(recipe) > (byte)AlloyClass.Blended) continue;
+            if (recipe < 0 || !Outlined(DrawRecipe.Cls(recipe))) continue;
             if (SceneDb.PartTex(p, recipe, 0).IsNull) continue;
             bool enabled = true;
             for (int a = p; a >= first; a = SceneDb.PartParent[a])

@@ -85,7 +85,7 @@ float CxGgxD(float NoH, float a)
 /// distance impostor (Szirmay-Kalos 2005); the sky's alpha 0 leaves R alone.
 vec3 CxProbeFetch(samplerCube probe, vec3 P, vec3 R, float lod)
 {
-#ifdef CX_BLENDED_LIT
+#if defined(CX_BLENDED_LIT) && !defined(CX_GLASS)
     return min(textureLod(probe, R, lod).rgb, vec3(CX_SSR_MAX));
 #else
     vec3 p = P - uProbeAt.xyz, l = R;

@@ -51,7 +51,8 @@ public sealed unsafe partial class AlloyRenderer
                    // Additive, and the line went on labelling water draws "additive" while additive itself
                    // stopped being printed at all. This line is the acceptance instrument; it must not lie.
                    $"{(float)Counters._drawsByClass[(int)AlloyClass.Water] / Counters._frames:F0} water, " +
-                   $"{(float)Counters._drawsByClass[(int)AlloyClass.Additive] / Counters._frames:F0} additive" +
+                   $"{(float)Counters._drawsByClass[(int)AlloyClass.Additive] / Counters._frames:F0} additive, " +
+                   $"{(float)Counters._drawsByClass[(int)AlloyClass.Glass] / Counters._frames:F0} glass" +
                    ") " +
                    $"({RustHost.P19RendererDrawsPerBatch(Counters._draws, Counters._batches):F1} draws/batch), " +
                    $"({(float)Counters._twoSidedDraws / Counters._frames:F0} two-sided draws/frame, " +

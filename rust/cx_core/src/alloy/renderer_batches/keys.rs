@@ -10,7 +10,7 @@ use super::types::{
     AURORA_SRC_ALPHA, BLEND_COMP_POS_MUL, BLEND_COMP_RANK_MUL, BLEND_KEY_SRC_MUL,
     BLEND_KEY_WASH_MUL, BLEND_RANK_DIS_MUL, BLEND_RANK_GOB_MUL, BLEND_RANK_GROUP_MUL,
     BLEND_RANK_MAX, BLEND_TIE_HINT_MAX, BLEND_TIE_PART_MAX, BLEND_TIE_PART_MOD,
-    BatchBoundariesOut, CLASS_BLENDED, CLASS_CUTOUT, CLASS_OPAQUE, CLASS_WATER,
+    BatchBoundariesOut, CLASS_ADDITIVE, CLASS_BLENDED, CLASS_CUTOUT, CLASS_OPAQUE, CLASS_WATER,
     CONTENT_VAR_DEFERRED, CONTENT_VAR_FORWARD, CONTENT_VAR_NONE, ChunkRangeOut, CoolingOut,
     DemoteOut, GL_DST_COLOR, GL_ONE, GL_ONE_MINUS_DST_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA,
     GL_SRC_COLOR, GL_ZERO, GOB_MAX, GpuLodEstOut, MAX_FEAT_CEILING, MAX_PARTS,
@@ -20,7 +20,7 @@ use super::types::{
 };
 
 #[cfg(verus_keep_ghost)]
-use super::types::{CLASS_ADDITIVE, GOB_MOD, MAX_OWNED, STATIC_OC_BUCKETS};
+use super::types::{GOB_MOD, MAX_OWNED, STATIC_OC_BUCKETS};
 
 // ===========================================================================
 // 1. Sort-Key Construction & Bijective Decoding (Verus-Verified)
@@ -159,6 +159,8 @@ pub const fn blend_tie_of(transparency_hint: i32, part: i32) -> u32 {
             (r / OIT_FEAT_MUL) % 2_048int == f
                 && ((r as int) / (OIT_VAO_MUL as int)) % (OIT_VAO_MOD as int) == v
                 && r % OIT_VAO_MUL == w
+                && r == (if lit { OIT_LIT_MUL as int } else { 0int }) + (if no_cull { OIT_NOCULL_MUL as int } else { 0int })
+                    + f * OIT_FEAT_MUL + v * OIT_VAO_MUL + w
         }),
 ))]
 pub const fn oit_state_rank_of(wash: i32, lit: bool, no_cull: bool, vao: i32, feat: i32) -> i32 {
@@ -547,7 +549,8 @@ pub const fn cooling_static_step(
 }
 
 /// Compute class boundary indices and OIT-eligible blended span (`FinishBatches`) in one pass.
-/// Unconditionally maintains `0 <= cutout_start <= a2c_start <= opaque_end <= blend_end <= water_end <= groups`.
+/// Unconditionally maintains `0 <= cutout_start <= a2c_start <= opaque_end <= blend_end <= water_end <=
+/// additive_end <= groups`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
     requires
         g_cls.len() <= MAX_OWNED as usize,
@@ -560,7 +563,8 @@ pub const fn cooling_static_step(
         out.a2c_start <= out.opaque_end,
         out.opaque_end <= out.blend_end,
         out.blend_end <= out.water_end,
-        out.water_end <= g_cls.len() as i32,
+        out.water_end <= out.additive_end,
+        out.additive_end <= g_cls.len() as i32,
         (out.oit_from == 0 && out.oit_to == 0)
             || (out.opaque_end <= out.oit_from && out.oit_from < out.oit_to && out.oit_to <= out.blend_end),
 ))]
@@ -576,6 +580,7 @@ pub fn compute_batch_boundaries(
     let mut opaque_end: usize = n;
     let mut blend_end: usize = n;
     let mut water_end: usize = n;
+    let mut additive_end: usize = n;
     let mut g: usize = 0;
     while g < n {
         #[cfg(verus_keep_ghost)]
@@ -587,7 +592,8 @@ pub fn compute_batch_boundaries(
                 cutout_start <= opaque_end,
                 opaque_end <= blend_end,
                 blend_end <= water_end,
-                water_end <= n,
+                water_end <= additive_end,
+                additive_end <= n,
             ]);
             verus_builtin::decreases(n - g);
         });
@@ -603,6 +609,9 @@ pub fn compute_batch_boundaries(
         }
         if cls > CLASS_WATER && g < water_end {
             water_end = g;
+        }
+        if cls > CLASS_ADDITIVE && g < additive_end {
+            additive_end = g;
         }
         g = g + 1;
     }
@@ -669,7 +678,7 @@ pub fn compute_batch_boundaries(
         a2c_start: a2c_start as i32,
         oit_from: oit_from as i32,
         oit_to: oit_to as i32,
-        _pad0: 0,
+        additive_end: additive_end as i32,
     }
 }
 
@@ -908,6 +917,7 @@ verus! {
 
         // OIT state rank: max fills SLOT_MAX exactly, and lit > no_cull > feat > vao > wash.
         let max_oit = oit_state_rank_of(OIT_WASH_MAX, true, true, 3, OIT_FEAT_MAX);
+        assert(((3i32 as u32) % (OIT_VAO_MOD as u32)) as i32 == 3) by (compute);
         assert(max_oit == SLOT_MAX);
         let oit_a = oit_state_rank_of(0, true, false, 3, 100);
         let oit_b = oit_state_rank_of(0, true, true, 0, 0);

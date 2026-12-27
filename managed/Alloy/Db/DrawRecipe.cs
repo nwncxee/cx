@@ -625,15 +625,15 @@ internal static unsafe partial class DrawRecipe
     /// rewritten, which is what the texture's own arrival edge already marks them for.</summary>
     internal static int Reclassify()
     {
-        // Every input is a landed texture's answer, a landed .mtr or the bumpy-water global; a frame where
+        // Every input is a landed texture's answer, a landed .mtr or one of the two switches; a frame where
         // none moved has nothing to re-ask (this walked all recipes with string compares, twice a frame).
         int serial = TexRegistry.CoverageSerial;
         int landed = System.Threading.Volatile.Read(ref _own.MtrSerial);
         bool covMoved = serial != _classSerial;
         bool material = landed != _own.MtrSeen;
-        bool waterMoved = PartTable.BumpyWaterOn != _classWater;
-        if (!covMoved && !waterMoved && !material) return 0;
-        _classSerial = serial; _classWater = PartTable.BumpyWaterOn;
+        bool routesMoved = Routes != _classRoutes;
+        if (!covMoved && !routesMoved && !material) return 0;
+        _classSerial = serial; _classRoutes = Routes;
         _own.MtrSeen = landed;
         LandedState idx = _landed;
         cxrs_recipes_moved_none(_table);
@@ -654,13 +654,13 @@ internal static unsafe partial class DrawRecipe
             }
             if (!mtrFull && idx.MtrDrain.Count == 0) mtrFull = true;
         }
-        bool fullWalk = mtrFull || waterMoved || (covMoved && (covFull || !hasCov));
+        bool fullWalk = mtrFull || routesMoved || (covMoved && (covFull || !hasCov));
         int moved = 0;
         if (!fullWalk)
         {
             if (idx.CovSlots.Count != 0)
                 fixed (int* slots = CollectionsMarshal.AsSpan(idx.CovSlots))
-                    moved = cxrs_recipes_landed(_table, slots, idx.CovSlots.Count, _classWater ? 1 : 0);
+                    moved = cxrs_recipes_landed(_table, slots, idx.CovSlots.Count, _classRoutes);
             foreach (string name in idx.MtrDrain)
                 foreach (int r in Under(name))
                     if (LookAgain(r, material: true)) moved++;
@@ -693,13 +693,13 @@ internal static unsafe partial class DrawRecipe
     private static bool LookAgain(int r, bool material, bool noted = true)
     {
         if (_refs[r].Mesh is not { } mesh) return false;
-        if (!material) return cxrs_recipes_look(_table, r, null, PartTable.BumpyWaterOn ? 1 : 0, noted ? 1 : 0) != 0;
+        if (!material) return cxrs_recipes_look(_table, r, null, Routes, noted ? 1 : 0) != 0;
         MtrDef? late = (_said[r] & Said.Overridden) != 0 ? MtrDef.Resolve(OverrideNameOf(r)) : MtrDef.Of(mesh);
         int feat = _feat[r];
         var terms = new Late { Content = GuiContent.Key(late), Said = SaidBy(mesh, late, feat), Faces = FacesOf(late) };
         if (late is { SampleFramebuffer: AlloyCensus.SampleFbWater, FluidSurface: false } && ShaderFeatures.IsContent(feat))
             ContentPrograms.WantWater(feat);
-        return cxrs_recipes_look(_table, r, &terms, PartTable.BumpyWaterOn ? 1 : 0, noted ? 1 : 0) != 0;
+        return cxrs_recipes_look(_table, r, &terms, Routes, noted ? 1 : 0) != 0;
     }
 
     /// <summary>What the material alone says that the class is worked out from.</summary>
@@ -726,7 +726,11 @@ internal static unsafe partial class DrawRecipe
         | (mtr.SampleFramebuffer != 0 ? FaceSamplesFb : 0));
 
     private static int _classSerial = -1;
-    private static bool _classWater;
+    private static int _classRoutes;
+
+    /// <summary>The switches a class hangs on, <c>cx_core::alloy::db::recipe_class::Routes</c>'s bits: the engine's own for
+    /// bumpy water, and glass (<see cref="Glass.Draws"/>).</summary>
+    private static int Routes => (PartTable.BumpyWaterOn ? 1 : 0) | (Glass.Draws ? 2 : 0);
 
     /// <summary>The resource layer read a <c>.mtr</c> that was not cached before, so the next
     /// <see cref="Reclassify"/> re-asks the material's own terms. Called from the feed that read it.</summary>
@@ -872,7 +876,7 @@ internal static unsafe partial class DrawRecipe
             if (!string.IsNullOrEmpty(name)) t.Slots |= MaskBitOf(s, feat);
         }
         string under = mtrOverride ? OverrideNameOf(r) : MtrDef.NameOf(mesh);
-        fixed (char* text = under) cxrs_recipes_fill(_table, r, &t, text, under.Length, PartTable.BumpyWaterOn ? 1 : 0);
+        fixed (char* text = under) cxrs_recipes_fill(_table, r, &t, text, under.Length, Routes);
         BuildWanted();
     }
 

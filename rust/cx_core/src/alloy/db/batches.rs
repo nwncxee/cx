@@ -157,12 +157,13 @@ pub struct Pass {
 pub struct Built {
     pub batches: i32,
     pub draws: i32,
-    /// The first batch that is no opaque one, that is blended or behind, that is water, that glows; and among the cut-outs the first that
-    /// is drawn to coverage.
+    /// The first batch that is no opaque one, that is blended or behind, that is water, that glows, that is glass; and among the cut-outs
+    /// the first that is drawn to coverage.
     pub cutouts: i32,
     pub blended: i32,
     pub water: i32,
     pub glows: i32,
+    pub glass: i32,
     pub coverage: i32,
     /// The batches that are resolved without an order.
     pub free_from: i32,
@@ -768,7 +769,8 @@ impl Batches {
         let ends = compute_batch_boundaries(classes, coverage, decals, out, free);
         let n = &mut self.now;
         (n.batches, n.draws) = (cur.groups as i32, cur.n as i32);
-        (n.cutouts, n.blended, n.water, n.glows, n.coverage) = (ends.cutout_start, ends.opaque_end, ends.blend_end, ends.water_end, ends.a2c_start);
+        (n.cutouts, n.blended, n.water, n.glows, n.glass, n.coverage) =
+            (ends.cutout_start, ends.opaque_end, ends.blend_end, ends.water_end, ends.additive_end, ends.a2c_start);
         (n.free_from, n.free_to) = (ends.oit_from, ends.oit_to);
         if cur.spread.known() {
             let s = &cur.spread;

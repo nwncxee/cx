@@ -101,9 +101,9 @@ fn order_key_radix_sort_and_static_dyn_merge() {
     let mut order = [0i32; 4];
     let mut rank = [-1i32; 32];
     let mut dyn_list = [0i32; 4];
-    let cls_count = [2, 1, 1, 0, 0];
-    let mut cls_start = [0i32; 5];
-    let mut cls_end = [0i32; 5];
+    let cls_count = [2, 1, 1, 0, 0, 0];
+    let mut cls_start = [0i32; 6];
+    let mut cls_end = [0i32; 6];
     let out = merge_static_and_dyn_order(
         &static_keys,
         &dyn_keys,
@@ -122,8 +122,8 @@ fn order_key_radix_sort_and_static_dyn_merge() {
     assert_eq!(rank[5], 1);
     assert_eq!(rank[20], 2);
     assert_eq!(rank[15], 3);
-    assert_eq!(cls_start, [0, 2, 3, 4, 4]);
-    assert_eq!(cls_end, [2, 3, 4, 4, 4]);
+    assert_eq!(cls_start, [0, 2, 3, 4, 4, 4]);
+    assert_eq!(cls_end, [2, 3, 4, 4, 4, 4]);
 }
 
 #[test]

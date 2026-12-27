@@ -67,7 +67,7 @@ public sealed unsafe partial class AlloyRenderer
             Keep(_dbPassScene, static v => _dbPassScene = v); Keep(_capturing, static v => _capturing = v); Keep(_planar, static v => _planar = v);
             Keep(_mirrorZ, static v => _mirrorZ = v); Keep(_sceneEnv, static v => _sceneEnv = v); Keep(_passFrustumOk, static v => _passFrustumOk = v);
             Keep(_recOwnCap, static v => _recOwnCap = v); Keep(_drawN, static v => _drawN = v);
-            Keep((_gCutoutStart, _gOpaqueEnd, _gBlendEnd, _gWaterEnd, _gA2cStart), static v => (_gCutoutStart, _gOpaqueEnd, _gBlendEnd, _gWaterEnd, _gA2cStart) = v);
+            Keep((_gCutoutStart, _gOpaqueEnd, _gBlendEnd, _gWaterEnd, _gAddEnd, _gA2cStart), static v => (_gCutoutStart, _gOpaqueEnd, _gBlendEnd, _gWaterEnd, _gAddEnd, _gA2cStart) = v);
             Keep(_visLogged, static v => _visLogged = v);
             Keep((Set.Mean, Set.AuditAt, Set.Collapses, Set.Misses), static v => (Set.Mean, Set.AuditAt, Set.Collapses, Set.Misses) = v);
             Keep((CullPass.SpreadX, CullPass.SpreadY, CullPass.SpreadZ, CullPass.SpreadMaxR), static v => CullPass.SetSpread(v.SpreadX, v.SpreadY, v.SpreadZ, v.SpreadMaxR));
@@ -242,18 +242,22 @@ public sealed unsafe partial class AlloyRenderer
         {
             for (int k = 0; k < n; k++) _expect(_orderRank[_order[k]] == k, $"seat {_order[k]} is drawn {k}th and says {_orderRank[_order[k]]}");
             for (int k = 0; k < _dynN; k++) _expect(IsMover(_dynList[k]) && (k == 0 || _orderRank[_dynList[k - 1]] < _orderRank[_dynList[k]]), $"the movers are not in the draw order at {k}");
-            return $"{n}: {Ints(_order.Slice(0, n))}, runs {string.Join(' ', Enumerable.Range(0, AlloyClasses.Count).Select(static c => $"{_clsStart[c]}-{_clsEnd[c]}"))}, movers {Ints(_dynList.Slice(0, _dynN))}, "
+            return $"{n}: {Ints(_order.Slice(0, n))}, runs {string.Join(' ', Classes(static c => _clsStart[c] == _clsEnd[c]).Select(static c => $"{_clsStart[c]}-{_clsEnd[c]}"))}, movers {Ints(_dynList.Slice(0, _dynN))}, "
                  + $"skinned {Ints(_skinOrder.Slice(0, _skinCount))}, {_litCount} lit";
         }
+
+        /// <summary>The classes a row speaks of: every one, but glass where a scene has none.</summary>
+        internal static IEnumerable<int> Classes(Func<int, bool> none)
+            => Enumerable.Range(0, AlloyClasses.Count).Where(c => c != (int)AlloyClass.Glass || !none(c));
 
         private string Visible(bool built)
         {
             if (Set.Whole) return "every seat";
             string why = !built ? "" : Set.Why == VisWhyIndexed ? "built from the grid: " : "built from the order: ";
-            return why + string.Join(" | ", Enumerable.Range(0, AlloyClasses.Count).Select(c => Ints(RouteTable.Slots.Slice(Set.From[c], Set.To[c] - Set.From[c]))));
+            return why + string.Join(" | ", Classes(static c => Set.From[c] == Set.To[c]).Select(c => Ints(RouteTable.Slots.Slice(Set.From[c], Set.To[c] - Set.From[c]))));
         }
 
-        private static char Letter(int cls) => (AlloyClass)cls switch { AlloyClass.Opaque => 'o', AlloyClass.Cutout => 'c', AlloyClass.Blended => 'b', AlloyClass.Water => 'w', _ => 'a' };
+        private static char Letter(int cls) => (AlloyClass)cls switch { AlloyClass.Opaque => 'o', AlloyClass.Cutout => 'c', AlloyClass.Blended => 'b', AlloyClass.Water => 'w', AlloyClass.Glass => 'g', _ => 'a' };
 
         private static string Num(float f) => f.ToString("R", CultureInfo.InvariantCulture);
 
@@ -352,7 +356,7 @@ public sealed unsafe partial class AlloyRenderer
         }
 
         private static string Ends(int groups, int src)
-            => $"{groups} batches of {_drawN}: cut-outs from {_gCutoutStart}, to coverage from {_gA2cStart}, blended from {_gOpaqueEnd}, decals to {DecalEnd()}, order-free {_oitRange.From}-{_oitRange.To}, water from {_gBlendEnd}, glows from {_gWaterEnd}; "
+            => $"{groups} batches of {_drawN}: cut-outs from {_gCutoutStart}, to coverage from {_gA2cStart}, blended from {_gOpaqueEnd}, decals to {DecalEnd()}, order-free {_oitRange.From}-{_oitRange.To}, water from {_gBlendEnd}, glows from {_gWaterEnd}{(_gAddEnd < groups ? $", glass from {_gAddEnd}" : "")}; "
              + $"spread {Num(CullPass.SpreadX)} {Num(CullPass.SpreadY)} {Num(CullPass.SpreadZ)} {Num(CullPass.SpreadMaxR)}; {(_dSrcVersion == src ? "the sources stand" : $"sources from {_dSrcDirtyStart}")}; {_mvN} moved";
 
         private static readonly string[] CountNames =

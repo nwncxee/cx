@@ -87,6 +87,11 @@ internal static class MtrParams
         check.Expect(param.Ext.Ext0.Z == 1f, "CxClearcoat is not case-folded and clamped to 1");
         check.Expect(param.Ext.Ext1.X == 0.2f && param.Ext.Ext1.Y == 0.3f && param.Ext.Ext1.Z == 0.4f, "CxSheenColor's three components");
         check.Expect(param.Ext.Ext2.X == -1f && param.Ext.Ext2.Y == 1f, "an int CxOrm 1 is not read, or a longer name matched CxEmissiveStrength");
+        check.Expect(param.Glass == default && param.GlassColour == default, "a material with no glass word states some");
+        var glass = new ParamRow();
+        Fold(MtrDef.Parse("parameter float CxTransmission 0.9\nparameter float CxIor 9\nparameter float CxThickness 0.2\nparameter float CxAttenuationColor 0.1 0.2 0.3\nparameter float CxAttenuationDistance 2\n"u8, "glasscheck"), ref glass, feat);
+        check.Expect(glass.Glass == new System.Numerics.Vector4(0.9f, 3f, 0.2f, 2f) && glass.GlassColour == new System.Numerics.Vector4(0.1f, 0.2f, 0.3f, 1f),
+                     "the glass words do not land in their lanes, or CxIor is not held to 3");
         check.Expect(m.Textures[7] == "community_t7" && m.Textures[11] == "my_orm" && m.Textures[15] == "last",
                      "texture7/11/15 are not all parsed");
         check.Expect(DrawRecipe.MtrTextureOf(7) == 11 && DrawRecipe.MtrTextureOf(6) == 6,

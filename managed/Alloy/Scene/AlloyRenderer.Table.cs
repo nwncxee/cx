@@ -495,6 +495,8 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Where the opaque set ends and where the blended run ends, in batch indices. Each pass
     /// draws exactly its own range -- the depth prepass and the probe capture take the opaque prefix.</summary>
     internal static int _gOpaqueEnd, _gBlendEnd, _gWaterEnd;
+    /// <summary>Where the additive run ends, and the glass, a batch a pane, begins.</summary>
+    internal static int _gAddEnd;
     /// <summary>Where the ground decals that open the blended run end: <see cref="_gOpaqueEnd"/> when there are none.</summary>
     internal static int DecalEnd()
     {

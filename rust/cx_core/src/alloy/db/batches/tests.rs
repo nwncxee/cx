@@ -310,6 +310,17 @@ pub(super) fn peopled() -> Show {
 }
 
 #[test]
+fn water_what_glows_and_glass_are_drawn_in_that_order_and_each_says_where_it_begins() {
+    let mut s = Show::new();
+    let i = [(1, 5), (2, 4), (3, 3), (4, 5), (5, 0)].map(|(part, cls)| s.sit(part, cls, part as f32));
+    s.w.seated.told();
+    let d = s.pass(true);
+    assert_eq!(d.batch.iter().map(|b| b.cls).collect::<Vec<_>>(), [0, 3, 4, 5, 5]);
+    assert_eq!(d.slots()[..3], [i[4], i[2], i[1]].map(|i| i as i32));
+    assert_eq!((d.built.blended, d.built.water, d.built.glows, d.built.glass, d.built.batches), (1, 1, 2, 3, 5));
+}
+
+#[test]
 fn draws_that_agree_are_one_batch_which_says_what_they_agree_in() {
     let mut s = Show::new();
     let i: [usize; 4] = core::array::from_fn(|k| s.sit(k + 1, 1, k as f32));

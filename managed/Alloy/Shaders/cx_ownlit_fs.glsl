@@ -8,6 +8,9 @@
 #include "cx_sunshadow.glsl"
 #include "cx_wx_lib.glsl"
 #include "cx_material.glsl"
+#ifdef CX_GLASS
+#include "cx_glass.glsl"
+#endif
 #endif
 #include "cx_keyfog.glsl"
 #include "cx_vanenv_f.glsl"

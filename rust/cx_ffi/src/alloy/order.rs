@@ -132,12 +132,12 @@ mod tests {
             let v = view.assume_init();
             assert_eq!((*t).step(&mut seats, &mut grid, &slots, 9) as i32, 3);
             let b = *v.books;
-            assert_eq!((b.count, b.moving, b.from, b.to), (2, 2, [0, 1, 1, 2, 2], [1, 1, 2, 2, 2]), "the third is of no class");
+            assert_eq!((b.count, b.moving, b.from, b.to), (2, 2, [0, 1, 1, 2, 2, 2], [1, 1, 2, 2, 2, 2]), "the third is of no class");
             assert_eq!([*v.order, *v.order.add(1), *v.rank, *v.rank.add(1), *v.moving], [1, 0, 1, 0, 1]);
             for (rank, slot) in [(-1, 0), (3, 0), (0, 3), (0, -1)] {
                 cxrs_order_put(t, rank, slot);
             }
-            for (cls, from, to) in [(-1, 0, 0), (5, 0, 0), (0, -1, 0), (0, 0, 4)] {
+            for (cls, from, to) in [(-1, 0, 0), (6, 0, 0), (0, -1, 0), (0, 0, 4)] {
                 cxrs_order_put_class(t, cls, from, to);
             }
             assert_eq!((*v.order, *v.books), (1, b));

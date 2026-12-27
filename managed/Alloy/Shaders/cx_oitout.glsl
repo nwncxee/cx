@@ -10,12 +10,14 @@ float oReveal;
 // CX-303: a content pair's depth twin writes the prepass's vis-ID on location 1, as the plain depth stages do
 #include "cx_idout.glsl"
 float oReveal;
+#elif defined(CX_GLASS)
+float oReveal;   // location 1 is the reactive mask (cx_reactive): glass is never accumulated
 #else
 layout(location = 1) out float oReveal;
 #endif
 uniform int uOit;
-#ifdef CX_DEFERRED
-#define uOit 0           // the deferred twin never accumulates
+#if defined(CX_DEFERRED) || defined(CX_GLASS)
+#define uOit 0           // the deferred twin and glass never accumulate
 #endif
 uniform sampler2D uOitDepth;
 uniform ivec2 uOitDim;   // (head-table stride in pixels, node capacity)

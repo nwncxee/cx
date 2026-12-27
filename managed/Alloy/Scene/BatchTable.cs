@@ -156,9 +156,9 @@ internal static unsafe class BatchTable
     internal struct Built
     {
         public int Batches, Draws;
-        /// <summary>The first batch that is no opaque one, that is blended or behind, that is water, that glows; and among the cut-outs the
-        /// first that is drawn to coverage.</summary>
-        public int Cutouts, Blended, Water, Glows, Coverage;
+        /// <summary>The first batch that is no opaque one, that is blended or behind, that is water, that glows, that is glass; and among the
+        /// cut-outs the first that is drawn to coverage.</summary>
+        public int Cutouts, Blended, Water, Glows, Glass, Coverage;
         /// <summary>The batches that are resolved without an order.</summary>
         public int FreeFrom, FreeTo;
         public int Movers;
@@ -276,7 +276,7 @@ internal static unsafe class BatchTable
             sizeof(ViewKeys), At(&e, &e.Seats), At(&e, &e.Tenancy), At(&e, &e.Visible), At(&e, &e.Player), At(&e, &e.Scale), At(&e, &e.Px1), At(&e, &e.Px2),
             At(&e, &e.Bias), At(&e, &e.CharPx1), At(&e, &e.CharPx2), At(&e, &e.Switches),
             sizeof(Clocks), At(&c, &c.Dissolve), At(&c, &c.Shown), At(&c, &c.Wet), At(&c, &c.Bobs),
-            sizeof(Built), At(&d, &d.Batches), At(&d, &d.Draws), At(&d, &d.Cutouts), At(&d, &d.Blended), At(&d, &d.Water), At(&d, &d.Glows), At(&d, &d.Coverage),
+            sizeof(Built), At(&d, &d.Batches), At(&d, &d.Draws), At(&d, &d.Cutouts), At(&d, &d.Blended), At(&d, &d.Water), At(&d, &d.Glows), At(&d, &d.Glass), At(&d, &d.Coverage),
             At(&d, &d.FreeFrom), At(&d, &d.FreeTo), At(&d, &d.Movers), At(&d, &d.Moved), At(&d, &d.TaskCount), At(&d, &d.Tasks), At(&d, &d.Kept), At(&d, &d.Taken),
             At(&d, &d.Posed), At(&d, &d.Dangly), At(&d, &d.Spreads), At(&d, &d.Spread), At(&d, &d.Triangles), At(&d, &d.Charted), At(&d, &d.TwoSided), At(&d, &d.Gobs),
             At(&d, &d.CullCuts), At(&d, &d.Fading), At(&d, &d.By), At(&d, &d.ByBlended),

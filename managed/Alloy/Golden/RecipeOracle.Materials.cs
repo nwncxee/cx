@@ -64,6 +64,8 @@ internal static partial class RecipeOracle
             yield return ("a colour of two", "parameter float CustomSpecularColor 0.1 0.2\nparameter float CxSheenColor 1 1\n");
             yield return ("the extension words", "parameter float CxMetallic 0.1\nparameter float CxRoughness 0.2\nparameter float CxClearcoat 0.3\nparameter float CxClearcoatRoughness 0.4\nparameter float CxSheenColor 0.5 0.6 0.7\nparameter float CxSheenRoughness 0.8\nparameter float CxEmissiveStrength 0.9\nparameter float CxOrm 1\n");
             yield return ("the extension words out of range", "parameter float cxmetallic 50\nparameter float CXROUGHNESS -3\nparameter float CxClearcoat nan\nparameter float CxSheenColor inf -1 0.5\nparameter float CxEmissiveStrength 1e9\nparameter float CxOrm 0.5\n");
+            yield return ("the glass words", "parameter float CxTransmission 0.9\nparameter float CxIor 1.33\nparameter float CxThickness 0.2\nparameter float CxAttenuationColor 0.1 0.2 0.3\nparameter float CxAttenuationDistance 2\n");
+            yield return ("the glass words out of range", "parameter float cxtransmission 4\nparameter float CXIOR 0.5\nparameter float CxThickness -1\nparameter float CxAttenuationColor 2 -1 nan\nparameter float CxAttenuationDistance 1e9\n");
             foreach (string t in (string[])["int", "float"])
                 foreach (string v in (string[])["0", "1", "0.5", "3", "5", "6", "-1", "nan"])
                     yield return ($"switches {t} {v}", $"parameter {t} CxSnowCover {v}\nparameter {t} CxRainWetness {v}\nparameter {t} CxFootprints {v}\nparameter {t} CxOrm {v}\n");
@@ -90,7 +92,7 @@ internal static partial class RecipeOracle
             f[0] = feat;
             MtrParams.ResetExt(ref row.Ext);
             MtrParams.Fold(m, ref row, f);
-            return $"{DrawRecipe.Floats(MemoryMarshal.Cast<byte, float>(MemoryMarshal.AsBytes(new ReadOnlySpan<ParamRow>(in row))))} feat {DrawRecipe.Floats(f)} orm {row.Orm} feet {row.Footprints} slots {row.SlotFlags:x}";
+            return $"{DrawRecipe.Words(row)} feat {DrawRecipe.Floats(f)} orm {row.Orm} feet {row.Footprints} slots {row.SlotFlags:x}";
         }
 
         private static string Facts(MtrDef m)

@@ -1,0 +1,1 @@
+sleep:2000;move:960,560;sleep:46500;shot:@SHOTS@/1-panes.png;sleep:6880;shot:@SHOTS@/2-frost.png;sleep:6880;shot:@SHOTS@/3-index.png;sleep:6880;shot:@SHOTS@/4-depth.png;sleep:6880;shot:@SHOTS@/5-depth-side.png;sleep:6880;shot:@SHOTS@/6-mixed.png;sleep:6880;shot:@SHOTS@/7-stack.png;sleep:13880;shot:@SHOTS@/8-night.png

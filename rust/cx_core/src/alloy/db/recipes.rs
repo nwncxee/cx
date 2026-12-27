@@ -14,7 +14,8 @@ use core::sync::atomic::{AtomicI32, AtomicU8, AtomicU16, AtomicU32, Ordering};
 use crate::alloy::db::chains::{Chains, bucket};
 use crate::alloy::db::content_rows::upper;
 use crate::alloy::db::draw_recipe::{MAX_RECIPES, RETIRE_NOW, RETIRE_ORPHANED, RecipeSlots};
-use crate::alloy::db::recipe_class::{BLENDED, Diffuse, LIT, Stated, covers, look};
+use crate::alloy::db::glass;
+use crate::alloy::db::recipe_class::{BLENDED, Diffuse, LIT, Routes, Stated, covers, look};
 use crate::graphics::tex_slots::shared::Cell;
 use crate::graphics::tex_slots::slot_of;
 use crate::graphics::tex_table::MAX_SLOTS;
@@ -22,7 +23,9 @@ use crate::graphics::tex_table::MAX_SLOTS;
 /// Texture slots of a recipe: the diffuse, seven maps and the four palettes of a content pair.
 pub const TEXTURES: usize = 12;
 /// Floats of `ParamRow`.
-pub const PARAMS: usize = 22;
+pub const PARAMS: usize = 30;
+/// The one of them that makes a material glass.
+const TRANSMISSION: usize = 22;
 /// Recipes whose look moved that a reclassification names; past them it says only that there were more.
 pub const MOVED: usize = 256;
 /// `ShaderFeature.Content0`.
@@ -609,7 +612,7 @@ impl Recipes {
 
     /// Puts a recipe's material in its columns and files it where what is still to come finds it. `under` is the material it is
     /// drawn under. Whatever it held before has been given back ([`Self::strip`]).
-    pub fn fill(&mut self, r: usize, t: &Terms, under: &[u16], d: Diffuse, bumpy_water: bool) -> Looked {
+    pub fn fill(&mut self, r: usize, t: &Terms, under: &[u16], d: Diffuse, on: Routes) -> Looked {
         let c = self.lent();
         let said = c.said[r].get() & TENANCY | t.said & !TENANCY;
         c.said[r].set(said);
@@ -638,7 +641,7 @@ impl Recipes {
         self.link(r, t.textures[0]);
         let name = if under.is_empty() { None } else { self.names.hold(under) };
         self.under(r, name);
-        let l = look(&self.stated(r), &d, t.flags, bumpy_water);
+        let l = look(&self.stated(r), &d, t.flags, on);
         let c = self.lent();
         c.class[r].set(l.class);
         c.dst[r].set(l.dst);
@@ -772,6 +775,7 @@ impl Recipes {
             water: is(WATER),
             coverage: is(COVERAGE),
             stage_blends: is(STAGE_BLENDS),
+            glass: glass::is(f32::from_bits(self.lent().params[r][TRANSMISSION].get())),
             faces: self.lent().faces[r].get(),
         }
     }
@@ -803,7 +807,7 @@ impl Recipes {
     }
 
     /// Asks `r`'s look again, its diffuse or, with `late`, its material having landed.
-    pub fn look_again(&mut self, r: usize, late: Option<&Late>, d: Diffuse, bumpy_water: bool) -> Looked {
+    pub fn look_again(&mut self, r: usize, late: Option<&Late>, d: Diffuse, on: Routes) -> Looked {
         let c = self.lent();
         if c.said[r].get() & MESHED == 0 || !self.slots.is_held(r) {
             return Looked::default();
@@ -815,7 +819,7 @@ impl Recipes {
             c.content[r].set(l.content);
         }
         let was = (c.class[r].get(), c.dst[r].get(), c.flags[r].get());
-        let l = look(&self.stated(r), &d, was.2, bumpy_water);
+        let l = look(&self.stated(r), &d, was.2, on);
         let moved = was != (l.class, l.dst, l.flags);
         c.class[r].set(l.class);
         c.dst[r].set(l.dst);
@@ -853,12 +857,12 @@ impl Recipes {
     }
 
     /// Asks the look of every recipe under the registry's slot `slot` again; answers how many moved.
-    pub fn diffuse_landed(&mut self, slot: usize, d: Diffuse, bumpy_water: bool) -> i32 {
+    pub fn diffuse_landed(&mut self, slot: usize, d: Diffuse, on: Routes) -> i32 {
         let mut moved = 0;
         let mut at = if slot < MAX_SLOTS { self.by_diffuse.head(slot) } else { -1 };
         while let Ok(r) = usize::try_from(at) {
             at = self.by_diffuse.after(r);
-            if self.look_again(r, None, d, bumpy_water).moved {
+            if self.look_again(r, None, d, on).moved {
                 self.note_moved(r);
                 moved += 1;
             }

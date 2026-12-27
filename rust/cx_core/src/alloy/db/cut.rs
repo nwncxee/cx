@@ -40,10 +40,10 @@ pub mod word {
             | u64::from(r.decal) << 58
     }
 
-    /// Is the draw cut on its word and its coverage alone? Not where it is drawn with bound textures.
+    /// Is the draw cut on its word and its coverage alone? Not where it is drawn with bound textures, or by itself.
     #[inline]
     pub(super) const fn whole(w: u64, by_handle: bool) -> bool {
-        w & WIDE == 0 && !is(w, cls::WATER) && (w & LIT != 0 || by_handle)
+        w & WIDE == 0 && !is(w, cls::WATER) && !is(w, cls::GLASS) && (w & LIT != 0 || by_handle)
     }
 
     #[inline]
@@ -232,6 +232,13 @@ pub unsafe fn cut(p: &Pass) {
                     continue;
                 }
                 let next = p.key(&*p.row.add(k));
+                // each glass draw is a batch: the pass sorts them by how far they stand, and one behind another is read by it
+                if (*p.row.add(k)).cls == cls::GLASS {
+                    s.batches += 1;
+                    p.opens.add(k).write(if next.maps.is_null() { opens::MERGED } else { opens::BOUND });
+                    open = Some((narrow, next));
+                    continue;
+                }
                 let says = match open.as_ref().map(|was| &was.1) {
                     Some(was) if was.key == next.key && same_maps(was.maps, next.maps) => opens::NONE,
                     was => {

@@ -99,6 +99,7 @@ internal static class RenderPasses
             Revoke = AlloyRenderer.VkFluidWaterReset,
             Stats = FrameSnapshot.Stats,
         }, log);
+        Reg(new PassLifecycle { Name = "glass", Revoke = PassLifecycle.NoRevoke("its state is the device's"), SelfCheck = AlloyRenderer.VkGlassSelfCheck }, log);
         // CX-51: the screen-space reflections. The pass's targets are the device's; a module unload, a part-table wipe
         // and a context loss drop its history (an area hop drops it through the camera cut).
         Reg(new PassLifecycle { Name = "ssr", Revoke = AlloyRenderer.VkSsrRevoke, SelfCheck = Ssr.SelfCheck, Stats = Ssr.Stats }, log);

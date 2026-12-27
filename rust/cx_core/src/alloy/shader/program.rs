@@ -46,6 +46,8 @@ pub enum Id {
     GrassBladeDepth,
     GrassMotion,
     GrassBladeMotion,
+    /// The lit pair's transmission twin: what a material declaring `CxTransmission` draws with.
+    Glass,
     Halos,
     HighlightGlow,
     Beams,
@@ -76,7 +78,7 @@ pub enum Id {
 }
 
 /// Every id, by its number.
-pub const IDS: [Id; 49] = [
+pub const IDS: [Id; 50] = [
     Id::Fullbright,
     Id::Lit,
     Id::LitDeferred,
@@ -103,6 +105,7 @@ pub const IDS: [Id; 49] = [
     Id::GrassBladeDepth,
     Id::GrassMotion,
     Id::GrassBladeMotion,
+    Id::Glass,
     Id::Halos,
     Id::HighlightGlow,
     Id::Beams,
@@ -389,6 +392,7 @@ fn stages(id: Id, c: &mut Ctx) -> Result<ResolvedText, &'static str> {
         | Id::LitBlended
         | Id::LitOitFoliage
         | Id::LitGlow
+        | Id::Glass
         | Id::Decal => {
             let (vs, fs) = c.lit();
             let fs = lit_variant(id, fs);
@@ -485,9 +489,13 @@ fn lit_variant(id: Id, fs: String) -> String {
         Id::LitDeferredNoSun => deferred_no_sun(&fs),
         Id::LitDeferredNoSoft => deferred(&without_sun_soft(&fs)),
         Id::LitOitFoliage => define(&without_sun_soft(&fs), "CX_OIT_FOLIAGE 1"),
-        Id::LitBlended | Id::LitGlow => {
+        Id::LitBlended | Id::LitGlow | Id::Glass => {
             let lean = define(&define(&without_sun_soft(&fs), "CX_NO_HOT 1"), "CX_BLENDED_LIT 1");
-            if id == Id::LitGlow { define(&lean, GLOW) } else { lean }
+            match id {
+                Id::LitGlow => define(&lean, GLOW),
+                Id::Glass => define(&lean, "CX_GLASS 1"),
+                _ => lean,
+            }
         }
         Id::Decal => define(&fs, "CX_DECAL_WRITE 1"),
         _ => fs,

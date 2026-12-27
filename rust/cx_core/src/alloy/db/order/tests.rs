@@ -159,7 +159,7 @@ impl World {
             let run = &o.order()[b.from[c] as usize..b.to[c] as usize];
             assert!(run.iter().all(|&i| usize::from(self.at.cls[i as usize]) == c), "class {c}");
         }
-        assert_eq!((b.from[0], b.to[4]), (0, b.count));
+        assert_eq!((b.from[0], b.to[CLASSES - 1]), (0, b.count));
         let skinned = |i: &i32| self.seats.tenant(*i as usize).1 % 2 == 1;
         let mut wear: Vec<i32> = o.skinned[..b.skinned as usize].to_vec();
         wear.sort();
@@ -206,7 +206,7 @@ fn each_term_of_the_key_outranks_those_behind_it() {
 fn a_mover_is_merged_into_what_stands() {
     let mut w = World::new();
     for p in 1..12 {
-        w.sit(p, p as i32 % 6, p as u8 % 5);
+        w.sit(p, p as i32 % 6, p as u8 % 6);
     }
     assert_eq!((w.step(9), w.step(9), w.order.books().merged), (Built::Whole, Built::Stands, 0));
     assert_eq!((w.grid.counts().filed, w.order.books().boxless), (9, 0));

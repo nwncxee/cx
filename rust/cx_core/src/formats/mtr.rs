@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use crate::alloy::assets::tables::plt_mtr::{
     mtr_clamp_emissive, mtr_clamp_ext_unit, mtr_extract_render_hint, mtr_parse_flag, mtr_sanitize_int_param,
 };
+use crate::alloy::db::glass;
 use crate::alloy::renderer_batches::pack::{param_ext2_set_footprints, param_ext2_set_orm, param_parse_footprint_value};
 use crate::alloy::renderer_batches::types::{NO_SNOW_BIT, NO_WET_BIT, ParamRowPod};
 
@@ -194,6 +195,14 @@ impl Material {
                 row.ext1[3] = unit(x);
             } else if is(b"cxemissivestrength") {
                 row.ext2[0] = mtr_clamp_emissive(x);
+            } else if is(b"cxtransmission") {
+                row.glass[0][0] = unit(x);
+            } else if is(b"cxior") {
+                row.glass[0][1] = glass::ior(x);
+            } else if is(b"cxthickness") {
+                row.glass[0][2] = glass::metres(x);
+            } else if is(b"cxattenuationdistance") {
+                row.glass[0][3] = glass::metres(x);
             } else if is(b"specularity") {
                 row.specularity = x;
             } else if is(b"roughness") {
@@ -207,6 +216,8 @@ impl Material {
             } else if let &[r, g, b, ..] = v {
                 if is(b"cxsheencolor") {
                     (row.ext1[0], row.ext1[1], row.ext1[2]) = (unit(r), unit(g), unit(b));
+                } else if is(b"cxattenuationcolor") {
+                    row.glass[1] = [unit(r), unit(g), unit(b), 1.0];
                 } else if is(b"customspecularcolor") {
                     (row.custom_r, row.custom_g, row.custom_b) = (r, g, b);
                     // black is the engine's "no custom colour": inc_material.shd compares against it

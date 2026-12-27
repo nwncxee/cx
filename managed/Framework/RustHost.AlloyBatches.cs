@@ -15,7 +15,7 @@ internal struct RustBatchBoundariesOut
     public int A2cStart;
     public int OitFrom;
     public int OitTo;
-    private int _p0;
+    public int AdditiveEnd;
 }
 
 /// <summary>Per-LOD triangle counts matching `cx_core::alloy::renderer_batches::LodTrisOut`.</summary>
