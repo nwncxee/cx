@@ -32,4 +32,14 @@ internal static class OrderOracle
         check.Expect(alone.Count == pool.Count && at == alone.Count, $"the pool leaves `{pool.ElementAtOrDefault(at)}` for `{alone.ElementAtOrDefault(at)}`");
         log.Info(check.Ok ? "OrderOracle.WorkersSelfCheck: passed" : "OrderOracle.WorkersSelfCheck: FAILED");
     }
+
+    /// <summary>What the table does not say. Oracle: each scene's own statements.</summary>
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
+    internal static void FactsSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "OrderOracle.FactsSelfCheck");
+        if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the script would run through the session's own seats"); return; }
+        RecipeOracle.OrderFacts(check, log);
+        log.Info(check.Ok ? "OrderOracle.FactsSelfCheck: passed" : "OrderOracle.FactsSelfCheck: FAILED");
+    }
 }

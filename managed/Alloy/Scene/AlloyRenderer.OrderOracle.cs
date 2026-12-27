@@ -52,6 +52,9 @@ public sealed unsafe partial class AlloyRenderer
         private long[] _from = Counts();
         private readonly List<(string View, List<(string Kind, string What)> Rows)> _passes = [];
 
+        /// <summary>How the last pass was routed, as its row says it.</summary>
+        internal string Path { get; private set; } = "";
+
         internal readonly List<View> Views = [];
 
         internal OrderForCheck(StageForCheck stage, bool whole, Action<bool, string> expect)
@@ -128,7 +131,7 @@ public sealed unsafe partial class AlloyRenderer
             long sets = Set.Builds;
             int groups = BuildBatches(!v.Unlit);
             BatchCacheSlot? kept = _stageDispatch.LastSrcSlot;
-            string path = kept == null ? "whole" : _stageDispatch.NextSrcBuildId != built ? "kept anew" : "replayed";
+            string path = Path = kept == null ? "whole" : _stageDispatch.NextSrcBuildId != built ? "kept anew" : "replayed";
             rows.Add(("visible", Visible(Set.Builds != sets)));
             rows.Add(("route", Route(path)));
             rows.Add(("left out", LeftOut(groups)));
