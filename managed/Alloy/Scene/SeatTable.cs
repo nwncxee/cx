@@ -26,6 +26,10 @@ internal struct RouteGate
     /// record sampling a dropped handle. Routed and re-resolved regardless of the frustum, then cleared
     /// where the three memos it invalidates are rewritten -- <c>StageDbPart</c>'s tail. Per slot, not global.</summary>
     public bool TexStale;
+    /// <summary>Who was taken down and moved after all is kept out of the kept passes: how often, under which tenancy, and until
+    /// which frame, 0 for one that is in. Rust writes these.</summary>
+    public byte OutStrikes;
+    public int OutTenancy, OutUntil;
 }
 
 /// <summary>What a line of the seat table or of the frame's fold asks for. The first four are the renderer's
@@ -158,6 +162,7 @@ internal static unsafe class SeatTable
             At(&b, &b.Released), At(&b, &b.Refused), At(&b, &b.Still), At(&b, &b.Movers),
             sizeof(Clocks), At(&c, &c.Set), At(&c, &c.Still), At(&c, &c.Movers), At(&c, &c.Scenery), At(&c, &c.Tiles),
             sizeof(RouteGate), At(&g, &g.RecGen), At(&g, &g.RecFrame), At(&g, &g.RecEnroll), At(&g, &g.EnrollGen), At(&g, &g.TexStale),
+            At(&g, &g.OutStrikes), At(&g, &g.OutTenancy), At(&g, &g.OutUntil),
             sizeof(SeatLine), At(&l, &l.What), At(&l, &l.How), At(&l, &l.Still), At(&l, &l.Waits), At(&l, &l.Slot), At(&l, &l.Row), At(&l, &l.With),
             sizeof(Tally), At(&y, &y.Seated), At(&y, &y.Released), At(&y, &y.Rewritten), At(&y, &y.StillLast), At(&y, &y.Recycled),
             At(&y, &y.BadRanges), At(&y, &y.Overflow), At(&y, &y.Waiting), At(&y, &y.Owed), At(&y, &y.StillObjects), At(&y, &y.StillParts),

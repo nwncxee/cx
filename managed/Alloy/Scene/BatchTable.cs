@@ -203,7 +203,6 @@ internal static unsafe class BatchTable
         public CullSrcRec* Source;
         public MoverDraw* Mover;
         public Chart* Chart;
-        public RouteTable.Cooling Cooling;
         public ulong* Mask0, Mask1;
         public int Slots, Charts;
     }
@@ -289,7 +288,7 @@ internal static unsafe class BatchTable
             sizeof(Chart), At(&h, &h.Sig), At(&h, &h.Range), At(&h, &h.Known),
             sizeof(Task), At(&t, &t.What), At(&t, &t.Slot), At(&t, &t.Range),
             sizeof(Charted), At(&g, &g.Slot), At(&g, &g.Range), At(&g, &g.Count),
-            sizeof(View), At(&v, &v.Batch), At(&v, &v.Slot), At(&v, &v.Source), At(&v, &v.Mover), At(&v, &v.Chart), At(&v, &v.Cooling), At(&v, &v.Mask0),
+            sizeof(View), At(&v, &v.Batch), At(&v, &v.Slot), At(&v, &v.Source), At(&v, &v.Mover), At(&v, &v.Chart), At(&v, &v.Mask0),
             At(&v, &v.Slots), At(&v, &v.Charts),
             sizeof(Watch), At(&w, &w.Slot), At(&w, &w.Part), At(&w, &w.Dissolves), At(&w, &w.CanCut),
             sizeof(Owner), At(&o, &o.Object), At(&o, &o.Root), At(&o, &o.Id), At(&o, &o.Shown),
@@ -323,10 +322,6 @@ internal static unsafe class BatchTable
     internal static readonly Col<MoverDraw> Movers = new(_view.Mover, _view.Slots);
     /// <summary>By seat of the arena; <see cref="MeshChart"/> writes it.</summary>
     internal static readonly Col<Chart> Charts = new(_view.Chart, _view.Charts);
-    /// <summary>By slot, until when it is kept out, how often it was, and the tenancy that was of.</summary>
-    internal static Lent<int> Until => new(_view.Cooling.Until, _view.Slots);
-    internal static Lent<byte> Strikes => new(_view.Cooling.Strikes, _view.Slots);
-    internal static Lent<int> OutTenancy => new(_view.Cooling.Enroll, _view.Slots);
     private static readonly Col<ulong> _mask0 = new(_view.Mask0, (_view.Slots + 63) >> 6), _mask1 = new(_view.Mask1, (_view.Slots + 63) >> 6);
 
     /// <summary>A bit for each slot that kept pass <paramref name="k"/> draws, which only a check may write.</summary>

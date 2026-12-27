@@ -53,9 +53,6 @@ pub struct World {
     pub kept: Kept<[u64]>,
     pub waiting: [Kept<[i32]>; 2],
     pub counts: (i32, i32, i32),
-    pub enroll: Kept<[i32]>,
-    pub strikes: Kept<[u8]>,
-    pub until: Kept<[i32]>,
     pub slot: Kept<[i32]>,
     pub cls: Kept<[u8]>,
     pub alpha: Kept<[f32]>,
@@ -138,9 +135,6 @@ impl World {
             kept: Kept::all(0, 1),
             waiting: [Kept::all(0, N), Kept::all(0, N)],
             counts: (0, 0, 0),
-            enroll: Kept::all(0, N),
-            strikes: Kept::all(0, N),
-            until: Kept::all(0, N),
             slot: Kept::all(0, N),
             cls: Kept::all(0, N),
             alpha: Kept::all(0.0, N),
@@ -208,7 +202,6 @@ impl World {
             kept: self.kept.lent(),
             waiting: self.waiting[0].lent(),
             waiting_blended: self.waiting[1].lent(),
-            cooling: Cooling { enroll: self.enroll.lent(), strikes: self.strikes.lent(), until: self.until.lent() },
             part_clock: self.clocks.0,
             object_clock: self.clocks.1,
             flags: asked,
@@ -575,22 +568,22 @@ fn who_was_taken_down_and_moved_waits_and_then_for_good() {
     assert_eq!(still(&mut w), 1);
     let gate = w.gate(i).enroll.load(Relaxed);
     // C# found that it moved: out for a while
-    (w.enroll[i], w.strikes[i], w.until[i]) = (gate, 1, w.frame + 3);
+    w.gate(i).cool(Cooling { enroll: gate, until: w.frame + 3, strikes: 1 });
     assert_eq!(still(&mut w), 0);
     w.frame += 3;
-    assert_eq!((still(&mut w), w.until[i], w.strikes[i]), (1, 0, 1), "it stood still in the meantime");
+    assert_eq!((still(&mut w), w.gate(i).cooling().until, w.gate(i).cooling().strikes), (1, 0, 1), "it stood still in the meantime");
     // it moves in the very frame it would be let in
-    w.until[i] = w.frame;
+    w.gate(i).cool(Cooling { until: w.frame, ..w.gate(i).cooling() });
     w.parts.mark(1, 1, |_| true);
-    assert_eq!((still(&mut w), w.strikes[i]), (0, 2));
-    assert!(w.until[i] > w.frame);
-    w.until[i] = NEVER;
+    assert_eq!((still(&mut w), w.gate(i).cooling().strikes), (0, 2));
+    assert!(w.gate(i).cooling().until > w.frame);
+    w.gate(i).cool(Cooling { until: NEVER, ..w.gate(i).cooling() });
     w.frame += 1 << 20;
     assert_eq!(still(&mut w), 0);
     // the slot is handed on: what it was kept out for is not this one's
     w.seated.go(1);
     assert_eq!(w.sit(2, 0, 5.0), i);
-    assert_eq!((still(&mut w), w.until[i], w.strikes[i]), (1, 0, 0));
+    assert_eq!((still(&mut w), w.gate(i).cooling().until, w.gate(i).cooling().strikes), (1, 0, 0));
 }
 
 #[test]

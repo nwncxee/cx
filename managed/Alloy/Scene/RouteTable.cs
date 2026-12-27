@@ -53,16 +53,6 @@ internal static unsafe class RouteTable
         Alpha = 2,
     }
 
-    /// <summary>A slot that was taken down and moved after all is kept out for a while, or for the rest of the area.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct Cooling
-    {
-        public int* Enroll;
-        public byte* Strikes;
-        /// <summary>The frame it is let in again.</summary>
-        public int* Until;
-    }
-
     /// <summary>What C# has for a pass: lists by rank that Rust writes, and columns by slot and by object. All of it is pinned.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct Pass
@@ -86,7 +76,6 @@ internal static unsafe class RouteTable
         public ulong* Falls, Kept;
         /// <summary>The still ones that wait to be taken down, as they stand in the order.</summary>
         public int* Waiting, WaitingBlended;
-        public Cooling Cooling;
         /// <summary>The scene database's mark clocks when something was last taken down.</summary>
         public long PartClock, ObjectClock;
         public Ask Flags;
@@ -177,16 +166,15 @@ internal static unsafe class RouteTable
 
     private static IntPtr Open(out View view)
     {
-        Pass p; Cooling c; Routed r; Audit a; Books b; View v; PartMaterial m;
+        Pass p; Routed r; Audit a; Books b; View v; PartMaterial m;
         ReadOnlySpan<int> layout =
         [
             sizeof(Pass), At(&p, &p.Slot), At(&p, &p.Cls), At(&p, &p.Alpha), At(&p, &p.Dissolves), At(&p, &p.Columns), At(&p, &p.Held),
             At(&p, &p.Lit), At(&p, &p.Bone), At(&p, &p.Coverage), At(&p, &p.Sphere), At(&p, &p.Record), At(&p, &p.Wet), At(&p, &p.Bobs),
-            At(&p, &p.Traits), At(&p, &p.Falls), At(&p, &p.Kept), At(&p, &p.Waiting), At(&p, &p.WaitingBlended), At(&p, &p.Cooling),
+            At(&p, &p.Traits), At(&p, &p.Falls), At(&p, &p.Kept), At(&p, &p.Waiting), At(&p, &p.WaitingBlended),
             At(&p, &p.PartClock), At(&p, &p.ObjectClock), At(&p, &p.Flags), At(&p, &p.Scene), At(&p, &p.Frame), At(&p, &p.Epoch),
             At(&p, &p.Enroll), At(&p, &p.DanglyFrame), At(&p, &p.Features), At(&p, &p.FallWords), At(&p, &p.WaitingCount),
             At(&p, &p.WaitingBlendedCount), At(&p, &p.KeptCount), At(&p, &p.UnseenOpacity), At(&p, &p.Eye), At(&p, &p.Planes),
-            sizeof(Cooling), At(&c, &c.Enroll), At(&c, &c.Strikes), At(&c, &c.Until),
             sizeof(Routed), At(&r, &r.Count), At(&r, &r.Solid), At(&r, &r.Decals), At(&r, &r.StillFrom), At(&r, &r.StillTo), At(&r, &r.From),
             At(&r, &r.To), At(&r, &r.Waiting), At(&r, &r.WaitingBlended), At(&r, &r.WaitingCount), At(&r, &r.WaitingBlendedCount),
             At(&r, &r.Uncast), At(&r, &r.Asked), At(&r, &r.UncastCount), At(&r, &r.AskedCount), At(&r, &r.InView), At(&r, &r.Out),

@@ -8,7 +8,7 @@ use alloc::boxed::Box;
 
 use cx_core::alloy::db::box_grid::{BoxGrid, Plane};
 use cx_core::alloy::db::order::Order;
-use cx_core::alloy::db::route::{Audit, Books, Cooling, Material, Pass, Route, Routed, Scene};
+use cx_core::alloy::db::route::{Audit, Books, Material, Pass, Route, Routed, Scene};
 use cx_core::alloy::db::seats::SeatView;
 use cx_host::services::alloy::route::live;
 use cx_host::services::alloy::seats::SeatDesk;
@@ -26,11 +26,10 @@ pub struct View {
 }
 
 /// Every struct of this ABI, as `RouteTable.Open` measures it.
-const LAYOUT: [usize; 101] = layout! {
+const LAYOUT: [usize; 96] = layout! {
     Pass { slot cls alpha dissolves columns held lit bone coverage sphere record wet bobs traits falls kept waiting waiting_blended
-        cooling part_clock object_clock flags scene frame epoch enroll dangly_frame features fall_words waiting_count
+        part_clock object_clock flags scene frame epoch enroll dangly_frame features fall_words waiting_count
         waiting_blended_count kept_count unseen_opacity eye planes }
-    Cooling { enroll strikes until }
     Routed { count solid decals still_from still_to from to waiting waiting_blended waiting_count waiting_blended_count uncast asked
         uncast_count asked_count in_view out stale foreign level unexplored fading fading_still keyhole whole unlit built audit }
     Audit { missed first from to routed collapsed }

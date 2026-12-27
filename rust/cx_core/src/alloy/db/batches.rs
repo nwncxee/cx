@@ -19,7 +19,7 @@ use super::cut::{self, Stretch, opens};
 use super::kept::Kept;
 use super::order::CONTENT;
 use super::recipe_class as cls;
-use super::route::{self, Cooling, Routed, Scene, flags as asks, traits};
+use super::route::{self, Routed, Scene, flags as asks, traits};
 use super::seats::SeatView;
 use super::stage::{self, MAPS, NEVER_CULL, Row};
 use crate::alloy::renderer_batches::types::{CUT_TERM_COUNT, CullSrcRecPod as Source};
@@ -280,10 +280,6 @@ pub struct Batches {
     source: Kept<[Source]>,
     mover: Kept<[Mover]>,
     chart: Kept<[Chart]>,
-    /// Slots that were taken down and moved after all.
-    enroll: Kept<[i32]>,
-    strikes: Kept<[u8]>,
-    until: Kept<[i32]>,
     kept: [KeptPass; 2],
     desk: keep::Desk,
     /// By rank, what the cut says of it.
@@ -327,7 +323,6 @@ pub struct View {
     pub mover: *mut Mover,
     /// C# says who has one.
     pub chart: *mut Chart,
-    pub cooling: Cooling,
     /// By kept pass, a bit for each slot it has.
     pub mask: [*const u64; 2],
     pub slots: i32,
@@ -387,9 +382,6 @@ impl Batches {
                 source: Kept::zeroed(slots),
                 mover: Kept::zeroed(slots),
                 chart: Kept::zeroed(charts),
-                enroll: Kept::zeroed(slots),
-                strikes: Kept::zeroed(slots),
-                until: Kept::zeroed(slots),
                 kept: [KeptPass::new(slots, scene.db.object_count), KeptPass::new(slots, scene.db.object_count)],
                 desk: keep::Desk::new(scene.db.object_count),
                 opens: vec![0; slots],
@@ -416,15 +408,10 @@ impl Batches {
             source: self.source.lent(),
             mover: self.mover.lent(),
             chart: self.chart.lent(),
-            cooling: self.cooling(),
             mask: [self.kept[0].mask(), self.kept[1].mask()],
             slots: self.slots as i32,
             charts: self.chart.len() as i32,
         }
-    }
-
-    fn cooling(&self) -> Cooling {
-        Cooling { enroll: self.enroll.lent(), strikes: self.strikes.lent(), until: self.until.lent() }
     }
 
     /// Cuts what was staged of the pass that was routed last into batches and writes their draws.

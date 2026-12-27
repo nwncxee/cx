@@ -14,7 +14,7 @@ use super::box_grid::{Bounds, BoxGrid, Plane};
 use super::db_table::INDEX_MASK;
 use super::draw_recipe::MAX_RECIPES;
 use super::order::{CONTENT, Order, has_box};
-use super::seats::{Gate, OBJ_STATIC, SeatView};
+use super::seats::{Cooling, Gate, OBJ_STATIC, SeatView};
 use super::stage::{Columns, Record, Scene as Db};
 use crate::alloy::renderer_batches::{
     blend_comp, blend_rank_of, blend_tie_of, comp_dis, comp_pos, cooling_static_step, float_to_desc_key, oc_bucket, oit_grouped,
@@ -90,16 +90,6 @@ pub mod traits {
     pub const ALPHA: u8 = 2;
 }
 
-/// A slot that was taken down and moved after all is kept out for a while, or for the rest of the area. A row for each slot.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Cooling {
-    pub enroll: *mut i32,
-    pub strikes: *mut u8,
-    /// The frame it is let in again.
-    pub until: *mut i32,
-}
-
 /// What C# has for a pass. A column has a row for each slot or object there can be.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -130,7 +120,6 @@ pub struct Pass {
     /// The still ones that wait, as they stand in the order: solid, and blended.
     pub waiting: *const i32,
     pub waiting_blended: *const i32,
-    pub cooling: Cooling,
     /// The scene database's mark clocks when something was last taken down.
     pub part_clock: i64,
     pub object_clock: i64,
@@ -678,9 +667,9 @@ impl<'a> Walk<'a> {
         // SAFETY: as [`Self::object_alpha`].
         unsafe {
             let (i, p) = (part.slot, self.p);
-            let k = &p.cooling;
-            let enroll = (*self.seats.gate.add(i)).enroll.load(Relaxed);
-            let (was, until) = (k.enroll.add(i).read(), k.until.add(i).read());
+            let gate = &*self.seats.gate.add(i);
+            let enroll = gate.enroll.load(Relaxed);
+            let Cooling { enroll: was, until, strikes } = gate.cooling();
             if was == enroll && until == 0 {
                 return false;
             }
@@ -691,10 +680,8 @@ impl<'a> Walk<'a> {
             let moved = was == enroll
                 && p.has(flags::TRACKED)
                 && ((*db.parts).marked_at(part.part) > p.part_clock || (*db.objects).marked_at(part.object) > p.object_clock);
-            let now = cooling_static_step(was, until, k.strikes.add(i).read(), enroll, p.frame, moved);
-            k.enroll.add(i).write(now.enroll);
-            k.until.add(i).write(now.until);
-            k.strikes.add(i).write(now.strikes);
+            let now = cooling_static_step(was, until, strikes, enroll, p.frame, moved);
+            gate.cool(Cooling { enroll: now.enroll, until: now.until, strikes: now.strikes });
             now.cooling != 0
         }
     }

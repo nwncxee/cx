@@ -13,6 +13,7 @@ use super::super::db_table::INDEX_MASK;
 use super::super::kept::Kept;
 use super::super::order::Order;
 use super::super::record_table::STATIC_RING;
+use super::super::seats::{Cooling, Gate};
 use super::super::route::{self, Route, Routed, SOLID, WAITING, flags as asks, traits};
 use super::super::stage::NEVER_CULL;
 use super::{At, Batch, Batches, Built, Cursor, Pass, Source, Spread, Stretch, Task, flags, tasks};
@@ -252,6 +253,8 @@ pub(super) struct Desk {
     area: u64,
     tracked: bool,
     since: (i64, i64),
+    /// How many seats any pass can have kept out: the most that were ever handed out.
+    seats: usize,
     /// By object, the search that last saw it.
     seen: Vec<u32>,
     search: u32,
@@ -274,6 +277,7 @@ impl Desk {
             area: 0,
             tracked: false,
             since: (0, 0),
+            seats: 0,
             seen: vec![0; objects],
             search: 0,
             fresh: None,
@@ -416,9 +420,7 @@ impl Batches {
                     let marks = self.marks();
                     (self.desk.scene, self.desk.area) = (r.scene, p.area);
                     self.desk.since = (marks.parts, marks.objects);
-                    self.until.fill(0);
-                    self.strikes.fill(0);
-                    self.enroll.fill(0);
+                    self.let_in();
                 }
             }
             let mut asked = self.asked(p);
@@ -434,14 +436,27 @@ impl Batches {
         }
     }
 
+    /// Nobody is kept out. Seats behind the last that was handed out have never been, and their pages stay untouched.
+    fn let_in(&mut self) {
+        for i in 0..self.desk.seats {
+            self.gate(i).cool(Cooling::default());
+        }
+    }
+
+    fn gate(&self, i: usize) -> &Gate {
+        assert!(i < self.slots);
+        // SAFETY: the seats have a gate for each slot there can be, which is of atomics.
+        unsafe { &*self.seats.gate.add(i) }
+    }
+
     /// The route's pass as C# has it, with what only this knows.
     ///
     /// # Safety
     /// As [`Self::again`].
-    unsafe fn asked(&self, p: &Pass) -> route::Pass {
+    unsafe fn asked(&mut self, p: &Pass) -> route::Pass {
         // SAFETY: as said.
-        let mut r = unsafe { *p.route };
-        r.cooling = self.cooling();
+        let (mut r, high) = unsafe { (*p.route, (*self.seats.books).high.load(Relaxed)) };
+        self.desk.seats = self.desk.seats.max(usize::try_from(high).unwrap_or(0).min(self.slots));
         (r.part_clock, r.object_clock) = self.desk.since;
         r.flags |= if self.desk.tracked { asks::TRACKED } else { 0 } | if p.has(flags::STALE) { asks::STALE } else { 0 };
         r
@@ -456,19 +471,19 @@ impl Batches {
     /// Keeps the part in slot `i` out for a while; for the rest of the area when it was before.
     fn demote(&mut self, i: usize, frame: i32) {
         let Some(tenancy) = self.tenancy(i) else { return };
-        let now = demote_static_step(self.enroll[i], self.strikes[i], tenancy, frame);
-        (self.enroll[i], self.strikes[i], self.until[i]) = (now.enroll, now.strikes, now.until);
+        let was = self.gate(i).cooling();
+        let now = demote_static_step(was.enroll, was.strikes, tenancy, frame);
+        self.gate(i).cool(Cooling { enroll: now.enroll, until: now.until, strikes: now.strikes });
     }
 
     /// The same for the rest of the area at once, so that a walk under roofs does not take the same tiles in and out.
     fn demote_for_good(&mut self, i: usize) {
         let Some(tenancy) = self.tenancy(i) else { return };
-        (self.enroll[i], self.strikes[i], self.until[i]) = (tenancy, 2, NEVER);
+        self.gate(i).cool(Cooling { enroll: tenancy, until: NEVER, strikes: 2 });
     }
 
     fn tenancy(&self, i: usize) -> Option<i32> {
-        // SAFETY: the seats have a gate for each slot there can be.
-        (i < self.slots).then(|| unsafe { (*self.seats.gate.add(i)).enroll.load(Relaxed) })
+        (i < self.slots).then(|| self.gate(i).enroll.load(Relaxed))
     }
 
     /// Does the keyhole cut the part in slot `i` when it is before the camera?
@@ -983,7 +998,8 @@ impl Batches {
         for k in 0..self.desk.retry.len() {
             let i = self.desk.retry[k] as usize;
             if let Some(tenancy) = self.tenancy(i) {
-                (self.enroll[i], self.until[i]) = (tenancy, at.route.frame.wrapping_add(COOLS));
+                let gate = self.gate(i);
+                gate.cool(Cooling { enroll: tenancy, until: at.route.frame.wrapping_add(COOLS), ..gate.cooling() });
             }
         }
     }
@@ -1043,9 +1059,7 @@ impl Batches {
             (k.valid, k.area, k.named, k.last_view) = (false, false, false, None);
             k.mask.fill(0);
         }
-        self.enroll.fill(0);
-        self.strikes.fill(0);
-        self.until.fill(0);
+        self.let_in();
         let d = &mut self.desk;
         (d.scene, d.area, d.tracked, d.since, d.turn, d.fresh) = (0, 0, false, (0, 0), Turn::Whole, None);
         self.last = super::Last::default();

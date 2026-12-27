@@ -367,13 +367,13 @@ public sealed unsafe partial class AlloyRenderer
         private string Told()
         {
             List<string> casts = [], fades = [], cools = [];
-            Lent<int> frame = BatchTable.Until;
             for (int i = 0; i < Math.Min(Math.Max(_ownCount, _high), Window); i++)
             {
                 if ((_castOk[i] ? 1 : 0) != _castWas[i]) { _castWas[i] ^= 1; casts.Add($"{(_castOk[i] ? '+' : '-')}{i}"); }
                 if ((_oFading[i] ? 1 : 0) != _fadeWas[i]) { _fadeWas[i] ^= 1; fades.Add($"{(_oFading[i] ? '+' : '-')}{i}"); }
-                if (frame[i] == 0 && BatchTable.Strikes[i] == 0) continue;
-                cools.Add($"{i}:{(frame[i] == 0 ? "in" : frame[i] == int.MaxValue ? "out" : frame[i] <= _frameSeq ? "due" : "waits")}/{BatchTable.Strikes[i]}{(BatchTable.OutTenancy[i] == _gate[i].EnrollGen ? "" : "?")}");
+                ref readonly RouteGate k = ref _gate[i];
+                if (k.OutUntil == 0 && k.OutStrikes == 0) continue;
+                cools.Add($"{i}:{(k.OutUntil == 0 ? "in" : k.OutUntil == int.MaxValue ? "out" : k.OutUntil <= _frameSeq ? "due" : "waits")}/{k.OutStrikes}{(k.OutTenancy == k.EnrollGen ? "" : "?")}");
             }
             _high = _ownCount;
             string s = string.Join("; ", new[] { ("casts", casts), ("fades", fades), ("kept out", cools) }.Where(static k => k.Item2.Count > 0).Select(k => $"{k.Item1} {List(k.Item2)}"));
