@@ -34,7 +34,7 @@ internal static unsafe class CullPassVk
         public bool Failed;
         public RustAlloyCullView View;
         /// <summary>This frame's list, staged at the cull site; <see cref="Groups"/> 0 means nothing to cut.</summary>
-        public CullSrcRec[]? Records;
+        public Col<CullSrcRec> Records;
         public Sphere[]? Spheres;
         public CullBox[]? Boxes;
         /// <summary>The staged bounds are this pass's to publish: a world pass's are, a capture pass's are not.</summary>
@@ -178,7 +178,7 @@ internal static unsafe class CullPassVk
     /// <c>/alloy cull 0</c>) stages no list, so none from an older pass stays armed -- but a world pass still
     /// publishes its bounds, which the shadow bake reads whether or not this pass cuts anything with them. The
     /// block is Rust's (<c>cx_alloy::cull::stage</c>) from the knob values read here.</summary>
-    internal static void Stage(int groups, int drawN, CullSrcRec[] src, Sphere[] sph, int sphereSlots,
+    internal static void Stage(int groups, int drawN, Col<CullSrcRec> src, Sphere[] sph, int sphereSlots,
                                float lodScale, int compactBelow, Vector3 eye, Matrix4x4* vp,
                                CullBox[]? boxes = null, int noSortFrom = 0, int noSortTo = 0, int sortEnd = -1)
     {
@@ -215,7 +215,7 @@ internal static unsafe class CullPassVk
     {
         if (!Ensure(vk, log)) return false;
         var s = _s;
-        int groups = s.Records != null ? s.Groups : 0;
+        int groups = s.Groups;
         bool publish = s.Publish && s.Spheres != null;
         s.Groups = 0;
         s.Publish = false;

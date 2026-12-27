@@ -68,7 +68,7 @@ public sealed unsafe partial class AlloyRenderer
         internal StageForCheck(StagedBy by, Action<bool, string> expect)
         {
             (_by, _expect) = (by, expect);
-            Aside(_dData, 1); Aside(_dTexH, 1); Aside(_recTid, 1); Aside(_recTidS, MapSlots); Aside(_oDbLevel, 1);
+            Aside(_dData, 1); Aside(_dTexH, 1); Aside(_recTid, 1); Aside(_recTidS, MapSlots);
             Aside(_cIdx, 1); Aside(_cOff, 1); Aside(_cBase, 1); Aside(_recMovedAt, 1); Aside(_recCastModel, 1); Aside(_mvMovedAt, 1);
             Aside(StageTable.Settled); Aside(_bRow, 1); Aside(_stageDep.RegMask, 1); Aside(_oDpAt, 1); Aside(_sphDirty.CastKey, 1);
             // the scenes before may have left these at a seat that is blank here
@@ -192,7 +192,10 @@ public sealed unsafe partial class AlloyRenderer
             Add(nameof(_dData), _dData, As.Bits); Add(nameof(_dTexH), _dTexH, As.Names); Add(nameof(_recTid), _recTid, As.Names);
             Add(nameof(_recTidS), _recTidS, As.Names, MapSlots); Add(nameof(_recTexStamp), _recTexStamp, As.Serial);
             Add(nameof(_recSlotMask), _recSlotMask, As.Bits); Add(nameof(_oSlots), _oSlots, As.Bits); Add(nameof(_oCls), _oCls, As.Bits);
-            Add(nameof(_oWash), _oWash, As.Bits); Add(nameof(_oBone), _oBone, As.Bits); Add(nameof(_oDbLevel), _oDbLevel, As.Bits);
+            Add(nameof(_oWash), _oWash, As.Bits); Add(nameof(_oBone), _oBone, As.Bits);
+            // the level a part is staged at, which the batches start from: the finest there is
+            _columns.Add(new("_oDbLevel", As.Bits, 1, 1, static (at, rows) => [.. Enumerable.Range(at, rows).Select(static i =>
+                _oDbPart[i] >= 0 && MeshArena.Draw(DrawRecipe.Range(_oDbRecipe[i]), 0, out _, out _, out _, out int level) ? (byte)level : (byte)0)]));
             Add(nameof(_cIdx), _cIdx, As.Bits); Add(nameof(_cOff), _cOff, As.Bits); Add(nameof(_cBase), _cBase, As.Bits);
             Add(nameof(_oBox), _oBox, As.Steps); Add(nameof(_dBox), _dBox, As.Steps); Add(nameof(_dSph), _dSph, As.Steps);
             Add(nameof(_dCastSph), _dCastSph, As.Steps); Add(nameof(_dCastSlack), _dCastSlack, As.Steps);

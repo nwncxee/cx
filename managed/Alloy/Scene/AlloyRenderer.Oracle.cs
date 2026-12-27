@@ -95,7 +95,7 @@ public sealed unsafe partial class AlloyRenderer
             Add(nameof(_recTexStamp), _recTexStamp, As.Int); Add(nameof(_recSlotMask), _recSlotMask, As.Int);
             Add(nameof(_dBox), _dBox, As.Float); Add(nameof(_dSph), _dSph, As.Float); Add(nameof(_dCastSph), _dCastSph, As.Float);
             Add(nameof(_dCastSlack), _dCastSlack, As.Float); Add(nameof(_dData), _dData, As.Float);
-            string[] others = [nameof(_oChart), nameof(_oDpBase), nameof(_oDpN), nameof(_oDanglyMovedAt), nameof(_oDanglyAcc), nameof(_oDbLevel)];
+            string[] others = [nameof(_oDpBase), nameof(_oDpN), nameof(_oDanglyMovedAt), nameof(_oDanglyAcc)];
             foreach (FieldInfo f in typeof(AlloyRenderer).GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
                 if (f.Name.Length > 2 && f.Name.StartsWith("_o", StringComparison.Ordinal) && char.IsUpper(f.Name[2])
                     && !others.Contains(f.Name) && !_columns.Exists(c => c.Name == f.Name)) Unclaimed.Add(f.Name);

@@ -33,4 +33,14 @@ internal static class BatchOracle
         check.Expect(alone.Count == pool.Count && at == alone.Count, $"the pool leaves `{pool.ElementAtOrDefault(at)}` for `{alone.ElementAtOrDefault(at)}`");
         log.Info(check.Ok ? "BatchOracle.WorkersSelfCheck: passed" : "BatchOracle.WorkersSelfCheck: FAILED");
     }
+
+    /// <summary>What a kept pass is made of is told, each thing by itself. Oracle: what is told before and after each moves.</summary>
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
+    internal static void KeysSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "BatchOracle.KeysSelfCheck");
+        if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: it turns the session's own switches"); return; }
+        AlloyRenderer.OrderForCheck.KeysSaid(check.Expect);
+        log.Info(check.Ok ? "BatchOracle.KeysSelfCheck: passed" : "BatchOracle.KeysSelfCheck: FAILED");
+    }
 }

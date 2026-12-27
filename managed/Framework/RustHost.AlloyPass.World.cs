@@ -86,9 +86,9 @@ internal struct RustAlloyWorldOut
     public int Drawn, Draws, SatOut, Bytes;
 }
 
-/// <summary>The lists one world record reads, matching <c>cx_ffi::alloy::pass_world::WorldLists</c> (88 bytes): the
+/// <summary>The lists one world record reads, matching <c>cx_ffi::alloy::pass_world::WorldLists</c> (104 bytes): the
 /// batches (each one's <c>Drawn</c> written back), the binds, the binds' own images and storage buffers, and the draw
-/// table's index counts, index byte offsets and base vertices, <c>NDraws</c> long.</summary>
+/// table's index counts, index byte offsets and base vertices, <c>NDraws</c> long, or in their place the frame's own draws.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct RustAlloyWorldLists
 {
@@ -99,7 +99,8 @@ internal unsafe struct RustAlloyWorldLists
     public int* Counts;
     public nint* Offsets;
     public int* Bases;
-    public int NBatches, NBinds, NSampled, NImages, NDraws, NStorage;
+    public CX.Engine.CullSrcRec* Sources;
+    public int NBatches, NBinds, NSampled, NImages, NDraws, NStorage, NSources;
 }
 
 /// <summary>The opaque world pass's exports (<c>rust/cx_ffi/src/alloy/pass_world.rs</c>). Game thread only.</summary>

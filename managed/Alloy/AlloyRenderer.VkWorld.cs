@@ -434,8 +434,9 @@ public sealed unsafe partial class AlloyRenderer
         }
         RustAlloyWorldOut o = default;
         byte rec;
-        int[] counts = k.Counts ?? _dCount, bases = k.Bases ?? _dBase;
-        nint[] offsets = k.Offsets ?? _dOff;
+        // a pass has a table of its own, or draws the frame's
+        int[] counts = k.Counts ?? [], bases = k.Bases ?? [];
+        nint[] offsets = k.Offsets ?? [];
         fixed (RustAlloyWorldBatch* pb = k.Batches)
         fixed (RustAlloyWorldBind* pd = k.Binds)
         fixed (ImageBinding* ps = k.Sampled, pi = k.Images)
@@ -447,7 +448,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 Batches = pb, Binds = pd, Sampled = ps, Images = pi, Storage = pst, Counts = pc, Offsets = po, Bases = pbase,
                 NBatches = k.NBatches, NBinds = k.NBinds, NSampled = k.NSampled, NImages = k.NImages, NDraws = Math.Min(counts.Length, Math.Min(bases.Length, offsets.Length)),
-                NStorage = k.NStorage,
+                NStorage = k.NStorage, Sources = BatchTable.SourcesAt, NSources = k.Counts == null ? _dSrc.Length : 0,
             };
             rec = s.Dev.Fake?.World is { } taken ? taken(f) ? RustHost.PassRecorded : RustHost.PassFailed
                 : RustHost.cxrs_alloy_world_record(s.Dev.Handle, &f, &lists, &binds, arena0, &o);

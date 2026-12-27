@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using CX.Alloy.Db;
 using CX.Engine;
@@ -41,7 +43,7 @@ public sealed unsafe partial class AlloyRenderer
             rows.Add(("draws", DrawList()));
             rows.Add(("movers", MoversSaid()));
             rows.Add(("sources", Sent()));
-            rows.Add(("kept", string.Join(" || ", _batchCache.Slots.Select(Kept))));
+            rows.Add(("kept", string.Join(" || ", Enumerable.Range(0, BatchTable.Passes).Select(Kept))));
             rows.Add(("tallies", Tallied()));
             rows.Add(("marks", Marked()));
         }
@@ -60,17 +62,18 @@ public sealed unsafe partial class AlloyRenderer
             return List(all, " | ");
         }
 
-        /// <summary>Each draw: its seat and the record the cull reads, word by word, which the columns for a draw that is not culled agree with.</summary>
+        /// <summary>Each draw: its seat and the record the cull reads, word by word.</summary>
         private string DrawList()
         {
             var all = new List<string>();
             for (int n = 0; n < _drawN; n++)
             {
                 ref CullSrcRec r = ref _dSrc[n];
-                _expect(r.IndexCount == (uint)_dCount[n] && r.FirstIndex == (uint)(_dOff[n] / 2) && r.BaseVertex == _dBase[n] && r.Slot == (uint)_dSlot[n],
-                        $"draw {n} is {_dSlot[n]}'s {_dCount[n]}@{_dOff[n]}+{_dBase[n]}, and its source {r.Slot}'s {r.IndexCount}@{r.FirstIndex}+{r.BaseVertex}");
+                _expect(r.Slot == (uint)_dSlot[n], $"draw {n} reads the record of {_dSlot[n]}, and its source is {r.Slot}'s");
                 all.Add(Src(in r));
             }
+            bool dangly = Enumerable.Range(0, _mvN).Any(k => SlotDangly(_dSlot[_mvDraw[k].Draw]));
+            _expect(_mvDangly == dangly, $"a mover hangs loose: {dangly}, and the motion pass is told {_mvDangly}");
             return $"{_drawN}: {List(all)}";
         }
 
@@ -84,7 +87,7 @@ public sealed unsafe partial class AlloyRenderer
             for (int k = 0; k < _mvN; k++)
             {
                 int d = _mvDraw[k].Draw;
-                MoverDrawCommand c = MoverIndirectCommand(_dCount[d], (int)(_dOff[d] / 2), _dBase[d]);
+                MoverDrawCommand c = MoverIndirectCommand((int)_dSrc[d].IndexCount, (int)_dSrc[d].FirstIndex, (int)_dSrc[d].BaseVertex);
                 all.Add($"{d}={_mvDraw[k].Test}/{MoverBucket(DbVaoKey(_dSlot[d]), _mvDraw[k].Test)}:{c.IndexCount},{c.InstanceCount},{c.FirstIndex},{c.VertexOffset},{c.FirstInstance}");
             }
             return all.Count == 0 ? "none" : $"{all.Count}{(_mvSkinned ? " skinned" : "")}{(_mvDangly ? " dangly" : "")}: {List(all)}";
@@ -103,30 +106,60 @@ public sealed unsafe partial class AlloyRenderer
             return new_ ? $"from {from}" : "stand";
         }
 
-        private static string Bits(ulong[] mask, Func<IEnumerable<int>, string> say)
-            => say(Enumerable.Range(0, mask.Length * 64).Where(i => (mask[i >> 6] & (1UL << (i & 63))) != 0));
-
-        /// <summary>What stands in one of the two caches of a pass for the next: its buckets, whom it watches and who waits outside.</summary>
-        private string Kept(BatchCacheSlot c)
+        private static IEnumerable<int> Bits(ReadOnlySpan<ulong> mask)
         {
-            string Slots(IEnumerable<int> of) => List([.. of.Select(static i => i.ToString(CultureInfo.InvariantCulture))]);
-            string mask = Bits(c.StaticMask, Slots);
+            var all = new List<int>();
+            for (int i = 0; i < mask.Length * 64; i++) if ((mask[i >> 6] & (1UL << (i & 63))) != 0) all.Add(i);
+            return all;
+        }
+
+        private string Rows<T>(T* at, int n, Func<T, string> say) where T : unmanaged
+        {
+            var all = new List<string>();
+            foreach (T one in new Lent<T>(at, n).AsSpan()) all.Add(say(one));
+            return List(all);
+        }
+
+        /// <summary>What stands of one of the two kept passes for the next: its buckets, whom it watches and who waits outside.</summary>
+        private string Kept(int of)
+        {
+            string Slots(IEnumerable<int> of) => List([.. of.Select(Int)]);
+            static string Int(int i) => i.ToString(CultureInfo.InvariantCulture);
+            BatchTable.Holds c = BatchTable.HeldBy(of);
+            string mask = Slots(Bits(BatchTable.Mask(of)));
+            foreach (int i in Bits(BatchTable.Mask(of))) _expect(BatchTable.Keeps(i), $"seat {i} is kept and not taken for one");
             if (!c.Valid) return $"nothing{(mask == "-" ? "" : $", its seats {mask}")}";
-            var s = new StringBuilder();
-            s.Append(CultureInfo.InvariantCulture, $"{(c.FullAreaStatic ? "area" : "view")}{(c.UseDynFastRoute ? " named" : "")}{(c.HasStaticBlend ? " blended" : "")}{(c.UseBlendFastRoute ? " named" : "")}, {c.LastDynRouted} else; seats {mask}; dissolve {Bits(c.StaticDisMask, Slots)}; owners {Bits(c.StaticObjMask, Slots)}; ");
-            s.Append(CultureInfo.InvariantCulture, $"solid {Slots(c.StaticOcSlots.Take(c.StaticOcCount))}; wait {Slots(c.UncachedStaticOc.Take(c.UncachedStaticOcCount))} / {Slots(c.UncachedStaticBlend.Take(c.UncachedStaticBlendCount))}; ");
-            s.Append("parts ").Append(List([.. c.Watch.Take(c.WatchCount).Select(static w => $"{w.Part}:{w.Slot}{(w.CanCut ? "c" : "")}{(w.DissolveLt1 != 0 ? "d" : "")}")]));
-            s.Append("; objects ").Append(List([.. c.ObjWatch.Take(c.ObjWatchCount).Select(static w => $"{w.Obj}/{w.WetRoot}/{w.ObjId.Gen}/{w.LodShown}")]));
-            for (int b = 0; b < StaticCacheBuckets; b++)
+            var solid = new List<int>();
+            for (int b = 0; b < BatchTable.Buckets - 1; b++)
             {
-                StaticBucketCache k = c.Buckets[b];
-                if (k.BatchCount == 0 || k.DrawCount == 0) continue;
-                s.Append(CultureInfo.InvariantCulture, $" | {b}: {k.BatchCount} from {c.BucketG0[b]}, {k.DrawCount} from {c.BucketD0[b]}, tris {k.LodTris0} {k.LodTris1} {k.LodTris2} charts {k.ChartTris}");
-                if (k.HasBounds) s.Append($", box {Num(k.Lox)} {Num(k.Loy)} {Num(k.Loz)} {Num(k.Hix)} {Num(k.Hiy)} {Num(k.Hiz)} r {Num(k.MaxR)}");
-                s.Append(CultureInfo.InvariantCulture, $", culled {k.CullCuts} two {k.TwoSidedDraws} gobs {k.DrawsGob} fades {k.OwnFade} cuts {string.Join(' ', k.CutBy)}");
-                if (k.EnrolCount > 0) s.Append($", charted {List([.. k.Enrols.Take(k.EnrolCount).Select(static e => $"{e.Slot}:{MeshArena.OracleHost.Name(e.Range)}x{e.IdxCount}")])}, "
-                                             + (k.EnrolGen == 0 ? "not counted" : $"counted {k.CensusBaked} {k.CensusNoRect} {k.CensusRefused} {k.CensusPending} {k.CensusLandedUnbaked}{(k.EnrolAnyUnenrolled ? " some to do" : "")}"));
-                s.Append(", at ").Append(List([.. Enumerable.Range(0, k.DrawCount).Select(n => $"{k.DSlot[n]}:{k.DCount[n]}@{k.DOff[n]}+{k.DBase[n]}/{k.DSrc[n].Batch}/{k.DSrc[n].OutBase}/{k.DLvl[n]}")]));
+                BatchTable.BucketHolds k = BatchTable.BucketOf(of, b);
+                solid.AddRange(new Lent<int>(k.Slot, k.Draws).AsSpan());
+            }
+            var owners = new List<int>();
+            foreach (BatchTable.Owner o in new Lent<BatchTable.Owner>(c.Owner, c.Owners).AsSpan()) owners.Add(o.Object);
+            owners.Sort();
+            var s = new StringBuilder();
+            s.Append(CultureInfo.InvariantCulture, $"{(c.Area ? "area" : "view")}{(c.Named ? " named" : "")}{(c.Blended ? " blended" : "")}{(c.NamedBlended ? " named" : "")}, {c.Routed} else; seats {mask}; dissolve {Slots(Bits(new Lent<ulong>(c.Dissolved, c.Words).AsSpan()))}; owners {Slots(owners)}; ");
+            s.Append(CultureInfo.InvariantCulture, $"solid {Slots(solid)}; wait {Rows(c.Waiting, c.Waits, Int)} / {Rows(c.WaitingBlended, c.WaitsBlended, Int)}; ");
+            s.Append("parts ").Append(Rows(c.Watch, c.Watched, static w => $"{w.Part}:{w.Slot}{(w.CanCut ? "c" : "")}{(w.Dissolves ? "d" : "")}"));
+            s.Append("; objects ").Append(Rows(c.Owner, c.Owners, static w => $"{w.Object}/{w.Root}/{w.Id.Gen}/{w.Shown}"));
+            for (int b = 0; b < BatchTable.Buckets; b++)
+            {
+                BatchTable.BucketHolds k = BatchTable.BucketOf(of, b);
+                if (k.Batches == 0 || k.Draws == 0) continue;
+                s.Append(CultureInfo.InvariantCulture, $" | {b}: {k.Batches} from {k.FirstBatch}, {k.Draws} from {k.FirstDraw}, tris {k.Triangles[0]} {k.Triangles[1]} {k.Triangles[2]} charts {k.ChartTriangles}");
+                if (k.Spreads) s.Append($", box {Num(k.Lo[0])} {Num(k.Lo[1])} {Num(k.Lo[2])} {Num(k.Hi[0])} {Num(k.Hi[1])} {Num(k.Hi[2])} r {Num(k.Radius)}");
+                s.Append(CultureInfo.InvariantCulture, $", culled {k.CullCuts} two {k.TwoSided} gobs {k.Gobs} fades {k.Fading} cuts {string.Join(' ', ((ReadOnlySpan<long>)k.By).ToArray())}");
+                BakeCensus baked = _passState.Bakes[of * BatchTable.Buckets + b];
+                if (k.Charts > 0) s.Append($", charted {Rows(k.Charted, k.Charts, static e => $"{e.Slot}:{MeshArena.OracleHost.Name(e.Range)}x{e.Count}")}, "
+                                           + (baked.Gen == 0 || baked.Build != c.Build ? "not counted" : $"counted {baked.Baked} {baked.NoRect} {baked.Refused} {baked.Pending} {baked.LandedUnbaked}{(baked.AnyUnenrolled ? " some to do" : "")}"));
+                var draws = new List<string>();
+                for (int n = 0; n < k.Draws; n++)
+                {
+                    ref CullSrcRec d = ref k.Source[n];
+                    draws.Add($"{k.Slot[n]}:{d.IndexCount}@{d.FirstIndex * 2}+{(int)d.BaseVertex}/{d.Batch}/{d.OutBase}/{k.Level[n]}");
+                }
+                s.Append(", at ").Append(List(draws));
             }
             return s.ToString();
         }
@@ -142,6 +175,8 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>What the pass counted: the triangles of each level and of charts, the bake's census of who is charted, what it offered.</summary>
         private string Tallied()
         {
+            int mistold = MeshChart.MistoldForCheck();
+            _expect(mistold < 0, $"the batches have another chart of mesh {mistold} than the charter");
             long[] now = Tallies(), was = _talliesWere;
             _talliesWere = now;
             string s = string.Join(", ", Enumerable.Range(0, now.Length).Where(k => now[k] != was[k]).Select(k => $"{TallyNames[k]} {now[k] - was[k]}"));
@@ -177,6 +212,67 @@ public sealed unsafe partial class AlloyRenderer
             Once("every record anew", InvalidateRecords), Once("handles wiped", static () => HandlesZeroed++), Once("a still box moved", static () => StaticSetChanged()),
             Once("a texture forgotten", static () => TexRegistry.QueueReset("orc_o")), Once("all records to be sent", static () => _recDirtyAll = true), Once("the stage's pool left", StagePool.LeftForCheck),
         ];
+
+        /// <summary>Whatever a kept pass is made of moves bits of what Rust is told that nothing else moves. Oracle: the bits themselves.</summary>
+        internal static void KeysSaid(Action<bool, string> expect)
+        {
+            bool lit = false;
+            ulong[] Told()
+            {
+                var pass = new BatchTable.Pass();
+                Describe(ref pass, lit, false, false);
+                (pass.Keys.Area.Order, long still) = (0, pass.Keys.Area.Order);   // its own word: a still key is one of the order's too
+                byte[] all = [.. MemoryMarshal.AsBytes(new ReadOnlySpan<BatchTable.Keys>(in pass.Keys)), .. MemoryMarshal.AsBytes(new ReadOnlySpan<BatchTable.Clocks>(in pass.Clocks)),
+                              .. BitConverter.GetBytes((ulong)pass.Flags), .. BitConverter.GetBytes(still)];
+                Array.Resize(ref all, (all.Length + 7) & ~7);
+                return MemoryMarshal.Cast<byte, ulong>(all).ToArray();
+            }
+            (string What, Action Turn)[] both =
+            [
+                ("the lights", () => lit = !lit), ("a capture", static () => _capturing = !_capturing), ("a mirror", static () => _planar = !_planar),
+                ("an environment", static () => _sceneEnv = !_sceneEnv), ("a scene", static () => _dbPassScene = _dbPassScene.Value == 0 ? new DbId(1) : default),
+                ("no prepass", Flip(Renderer.Prepass)), ("another prepass", Flip(Renderer.PrepassFeat)), ("no depth of what blends", Flip(Renderer.BlendDepth)),
+                ("another depth test", Flip(Renderer.DepthEqual)), ("no levels", Flip(Lod.G.Master!)), ("no leaves", Flip(Lod.Leaves)), ("characters", Flip(Lod.Chars)),
+                ("the player", Flip(Lod.PlayerFull)), ("no baked light", Flip(Lightmap.G.Master!)),
+            ];
+            (string What, Action On, Action Off)[] numbers =
+            [
+                One("handles", static by => HandlesZeroed += by), One("the epoch", static by => _recEpoch += by), One("the still boxes", static by => _staticBox.BatchGen += by),
+                One("the seats", static by => SeatTable.Clock.Set += by), One("the scenery's", static by => SeatTable.Clock.Scenery += by),
+                One("the tenancy", static by => Unsafe.AsRef(in SeatTable.Now.Tenancy) += by), One("the order", static by => Unsafe.AsRef(in OrderTable.Now.Whole) += by),
+                One("the still keys", static by => OrderTable.StillKeys += by), One("the lens", static by => _lodScale += by), One("the levels shown", static by => DbAnim.LodGen += by),
+                One("the falls", static by => FluidWater.State.WaterfallClock += by), One("the fluid", static by => FluidWater.State.WaterOwnClock += by),
+                One("who is wet", static by => FluidWater.State.WetClock += by), One("the charts", MeshChart.LandedForCheck),
+                One("who bobs", static by => FluidWater.State.BuoyancyClock += by),
+            ];
+            ulong[] was = Told(), moved = new ulong[was.Length];
+            void See(string what, Action on, Action off)
+            {
+                on();
+                ulong[] now = Told();
+                off();
+                bool any = false;
+                for (int k = 0; k < was.Length; k++)
+                {
+                    ulong bits = was[k] ^ now[k];
+                    any |= (bits & ~moved[k]) != 0;
+                    moved[k] |= bits;
+                }
+                expect(any, $"{what} is told of by a bit of its own");
+                expect(Told().AsSpan().SequenceEqual(was), $"{what} is put back");
+            }
+            foreach ((string what, Action turn) in both) See(what, turn, turn);
+            foreach ((string what, Action on, Action off) in numbers) See(what, on, off);
+            // a mirror's height counts while there is one
+            _planar = !_planar;
+            was = Told();
+            float z = _mirrorZ;
+            See("a mirror's height", () => _mirrorZ = z + 1f, () => _mirrorZ = z);
+            _planar = !_planar;
+        }
+
+        private static Action Flip(Knob<bool> k) => () => k.SetTransient(!k.V);
+        private static (string, Action, Action) One(string what, Action<int> move) => (what, () => move(1), () => move(-1));
 
         private static (string, Action, Action) Turn(string what, Knob<bool> k) => (what, () => k.SetTransient(!k.V), () => k.SetTransient(!k.V));
         private static (string, Action, Action) Dial(string what, Knob<float> k, float to) { float was = k.V; return (what, () => k.SetTransient(to), () => k.SetTransient(was)); }

@@ -1030,7 +1030,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>A DB slot's BASE index range, for a consumer that would otherwise walk the VDO item tables.
-    /// <para>Resolved live off the arena, never out of <c>_dCount</c>/<c>_dOff</c>/<c>_dBase</c>: those are
+    /// <para>Resolved live off the arena, never out of <c>_dSrc</c>: those are
     /// indexed by DRAW rank and rewritten by every batch build, so reading them by slot hands a caster another
     /// part's mesh. The arena's offset is in BYTES of <c>GL_UNSIGNED_SHORT</c>, so the index form is half.</para></summary>
     internal static bool DbCasterRange(int slot, out int idxCount, out uint first, out uint baseVert)
@@ -1777,8 +1777,8 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Off-device: orders built for a class alone (<see cref="OrderBuilt.Classes"/>), movers merged into what is kept of
     /// the still ones or every slot sorted, keep
-    /// <see cref="_dynList"/> strictly ordered by <see cref="_orderRank"/> so <see cref="Route"/>'s
-    /// <c>UseDynFastRoute</c> never drops or misroutes <c>Opaque</c>/<c>Cutout</c> movers.</summary>
+    /// <see cref="_dynList"/> strictly ordered by <see cref="_orderRank"/> so the route of the
+    /// kept passes never drops or misroutes <c>Opaque</c>/<c>Cutout</c> movers.</summary>
     internal static bool DbReclassedRouteSelfCheck(ExtenderLog log, int[] moverSlots, int[] staticSlots)
     {
         var check = new Checker(log, "AlloyRenderer.DbReclassedRouteSelfCheck");
@@ -1812,18 +1812,12 @@ public sealed unsafe partial class AlloyRenderer
             return di == _dynN;
         }
 
-        var cacheSlot = new BatchCacheSlot
-        {
-            Valid = true,
-            FullAreaStatic = true,
-            UseDynFastRoute = true,
-        };
-
         bool VerifyFastRoute(int[] movers, int[] statics, int uncachedStaticSlot, out string why)
         {
-            cacheSlot.UncachedStaticOcCount = uncachedStaticSlot >= 0 ? 1 : 0;
-            if (uncachedStaticSlot >= 0) cacheSlot.UncachedStaticOc[0] = uncachedStaticSlot;
-            Route(RouteTable.Ask.Kept, stale: false, cacheSlot, out RouteTable.Routed did);
+            RouteTable.Pass pass = RoutePass();
+            pass.Flags |= RouteTable.Ask.Kept | RouteTable.Ask.Area | RouteTable.Ask.Named;
+            pass.Waiting = &uncachedStaticSlot; pass.WaitingCount = uncachedStaticSlot >= 0 ? 1 : 0;
+            RouteTable.Route(AreaGrid.Grid, in pass, out RouteTable.Routed did);
             int dynOcCount = did.Solid;
 
             int expectedOc = 0;

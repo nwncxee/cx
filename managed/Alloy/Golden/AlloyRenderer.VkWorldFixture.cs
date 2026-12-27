@@ -157,7 +157,7 @@ public sealed unsafe partial class AlloyRenderer
                 if (!placed[d]) { why = $"slot {WorldFixtureSlot + d} is taken"; return null; }
                 WorldFixtureRecord(WorldFixtureSlot + d, p.Group, model, tex);
                 if (mask && p.Group == WorldFixtureOpaqueEnd) _dData[WorldFixtureSlot + d].Alpha = WorldFixtureWashAlpha;
-                _dCount[d] = count; _dOff[d] = off; _dBase[d] = baseVertex; _dSlot[d] = WorldFixtureSlot + d;
+                _dSlot[d] = WorldFixtureSlot + d;
                 cmds[d * CullPass.CmdUints] = (uint)count;
                 cmds[d * CullPass.CmdUints + 1] = 1;
                 cmds[d * CullPass.CmdUints + 2] = (uint)(off / sizeof(ushort));
@@ -547,8 +547,7 @@ public sealed unsafe partial class AlloyRenderer
         private const int G = WorldFixtureGroups, D = WorldFixtureDrawN;
         private readonly Batch[] _batches = new Batch[G];
         private readonly bool[] _pre = new bool[G];
-        private readonly int[] _count = new int[D], _base = new int[D], _slot = new int[D];
-        private readonly nint[] _off = new nint[D];
+        private readonly int[] _slot = new int[D];
         private readonly CullSrcRec[] _cullSrc = new CullSrcRec[D];
         private readonly MoverDraw[] _mv = new MoverDraw[WorldFixtureMovers.Length];
         private int _mvN;
@@ -559,8 +558,8 @@ public sealed unsafe partial class AlloyRenderer
         public void Take()
         {
             _batch.AsSpan(0, G).CopyTo(_batches); _gPrepassed.AsSpan(0, G).CopyTo(_pre);
-            _dCount.AsSpan(0, D).CopyTo(_count); _dBase.AsSpan(0, D).CopyTo(_base); _dSlot.AsSpan(0, D).CopyTo(_slot);
-            _dOff.AsSpan(0, D).CopyTo(_off); _dSrc.AsSpan(0, D).CopyTo(_cullSrc); _mvDraw.AsSpan(0, _mv.Length).CopyTo(_mv);
+            _dSlot.AsSpan(0, D).CopyTo(_slot);
+            _dSrc.AsSpan(0, D).CopyTo(_cullSrc); _mvDraw.AsSpan(0, _mv.Length).CopyTo(_mv);
             _mvN = AlloyRenderer._mvN; _mvDangly = AlloyRenderer._mvDangly; _frustumOk = _passFrustumOk;
             _opaqueEnd = _gOpaqueEnd; _blendEnd = _gBlendEnd; _waterEnd = _gWaterEnd; _a2cStart = _gA2cStart;
             _cutoutStart = _gCutoutStart; _drawN = AlloyRenderer._drawN; _recOwnCap = AlloyRenderer._recOwnCap;
@@ -572,7 +571,7 @@ public sealed unsafe partial class AlloyRenderer
         public void Restore()
         {
             _batches.CopyTo(_batch.AsSpan()); _pre.CopyTo(_gPrepassed.AsSpan());
-            _count.CopyTo(_dCount.AsSpan()); _base.CopyTo(_dBase.AsSpan()); _slot.CopyTo(_dSlot.AsSpan()); _off.CopyTo(_dOff.AsSpan());
+            _slot.CopyTo(_dSlot.AsSpan());
             _cullSrc.CopyTo(_dSrc.AsSpan()); _mv.CopyTo(_mvDraw.AsSpan());
             AlloyRenderer._mvN = _mvN; AlloyRenderer._mvDangly = _mvDangly; _passFrustumOk = _frustumOk;
             _gOpaqueEnd = _opaqueEnd; _gBlendEnd = _blendEnd; _gWaterEnd = _waterEnd; _gA2cStart = _a2cStart;

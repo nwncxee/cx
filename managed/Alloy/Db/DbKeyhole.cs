@@ -170,7 +170,7 @@ internal static unsafe class DbKeyhole
         public int[] DissolvedParts = new int[256], NextDissolvedParts = new int[256];
         public ulong[] PrevMask = new ulong[(SceneDb.MaxParts + 63) >> 6];
         public ulong[] CurrMask = new ulong[(SceneDb.MaxParts + 63) >> 6];
-        public readonly int[] FlipRing = new int[FlipRingCap];
+        public readonly int[] FlipRing = StageTable.Pinned<int>(FlipRingCap);
         public readonly int[] ObjMap = new int[SceneDb.MaxObjects];
     }
 
@@ -182,8 +182,8 @@ internal static unsafe class DbKeyhole
     /// <summary>Ring capacity of recent dissolve state flips; overflow falls back to a full watch scan.</summary>
     internal const int DissolveRingCap = KeyholeCacheState.FlipRingCap;
 
-    /// <summary>Part index whose <see cref="SceneDb.PartDissolve"/> flipped at sequence <paramref name="seq"/>.</summary>
-    internal static int DissolveRingAt(int seq) => _cache.FlipRing[seq & KeyholeCacheState.FlipRingMask];
+    /// <summary>The parts whose <see cref="SceneDb.PartDissolve"/> flipped, each at its <see cref="DissolveClock"/> in the ring.</summary>
+    internal static int* DissolveRing => StageTable.Place(_cache.FlipRing);
 
     private static void SetPartDissolve(KeyholeCacheState st, int part, float value)
     {

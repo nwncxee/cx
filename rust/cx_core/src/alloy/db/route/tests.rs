@@ -21,8 +21,8 @@ const EVERY: u32 = PERSPECTIVE | PREPARE;
 pub struct World {
     pub seated: Seated,
     pub route: Route,
-    pub parts: RecordTable,
-    pub objects: RecordTable,
+    pub parts: Kept<RecordTable>,
+    pub objects: Kept<RecordTable>,
     pub part_obj: Kept<[u32]>,
     pub root: Kept<[u32]>,
     pub unseen: Kept<[Unseen]>,
@@ -61,7 +61,7 @@ pub struct World {
     pub alpha: Kept<[f32]>,
     pub cut: Kept<[u8]>,
     pub columns: Kept<Columns>,
-    pub traits: [u8; 5],
+    pub traits: Kept<[u8; 5]>,
     pub x: f32,
     pub frame: i32,
     pub clocks: (i64, i64),
@@ -98,7 +98,7 @@ struct Told {
 impl World {
     pub fn new() -> Self {
         let seated = Seated::new();
-        let (mut parts, mut objects) = (RecordTable::new(32, false, false), RecordTable::new(32, false, false));
+        let (mut parts, mut objects) = (Kept::new(RecordTable::new(32, false, false)), Kept::new(RecordTable::new(32, false, false)));
         let mut part_obj = Kept::all(0, N);
         for _ in 1..N {
             let id = objects.alloc();
@@ -146,7 +146,7 @@ impl World {
             alpha: Kept::all(0.0, N),
             cut: Kept::all(0, N),
             columns: Kept::new(columns),
-            traits: [0, 0, traits::ALPHA, traits::WHOLE, 0],
+            traits: Kept::new([0, 0, traits::ALPHA, traits::WHOLE, 0]),
             x: 0.0,
             frame: 1,
             clocks: (0, 0),
@@ -188,7 +188,7 @@ impl World {
         (c.world_box, c.cast_ok, c.fading) = (t.bounds.lent().cast::<SceneBox>(), self.cast_ok.lent(), self.fading.lent());
         (c.moved_at, c.dangly_at) = (self.moved_at.lent(), self.dangly_at.lent());
         let db = &mut self.route.scene.db;
-        (db.parts, db.objects) = (&raw const self.parts, &raw const self.objects);
+        (db.parts, db.objects) = (self.parts.lent(), self.objects.lent());
         Pass {
             slot: self.slot.lent(),
             cls: self.cls.lent(),
@@ -203,7 +203,7 @@ impl World {
             record: self.record.lent(),
             wet: self.wet.lent(),
             bobs: self.bobs.lent(),
-            traits: self.traits.as_ptr(),
+            traits: self.traits.lent().cast(),
             falls: if self.falls[0] == 0 { null() } else { self.falls.lent() },
             kept: self.kept.lent(),
             waiting: self.waiting[0].lent(),

@@ -105,6 +105,9 @@ public struct CullSrcRec
     public uint IndexCount2;
     /// <summary>First index, in elements (LOD 2).</summary>
     public uint FirstIndex2;
+
+    /// <summary>What a draw of its finest level takes: how many indices, from which on, and the vertex they count from.</summary>
+    public readonly (int Count, int First, int Base) Whole => ((int)IndexCount, (int)FirstIndex, (int)BaseVertex);
 }
 
 /// <summary>One indirect draw command.</summary>

@@ -96,7 +96,7 @@ public sealed unsafe partial class AlloyRenderer
             AppendCasterTouched(slot);
             if ((one & StageTable.Touch.StillBox) == 0) continue;
             _staticBox.Gen++;
-            if (InStaticBatch(slot)) _staticBox.BatchGen++;
+            if (BatchTable.Keeps(slot)) _staticBox.BatchGen++;
         }
         foreach (int slot in f.Bounds.AsSpan(0, did.Bounds)) MarkSphereDirty(slot);
         CasterGen += did.Fades;

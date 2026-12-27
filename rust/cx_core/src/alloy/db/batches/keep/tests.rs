@@ -82,8 +82,8 @@ impl Shown {
 impl Show {
     fn new() -> Self {
         let mut w = World::new();
-        w.parts = RecordTable::new(32, false, true);
-        w.objects = RecordTable::new(32, false, true);
+        w.parts = Kept::new(RecordTable::new(32, false, true));
+        w.objects = Kept::new(RecordTable::new(32, false, true));
         for _ in 1..N {
             w.parts.alloc();
             w.objects.alloc();
@@ -293,6 +293,11 @@ impl Show {
         }
         panic!("nothing is kept of a scene that stands still");
     }
+}
+
+/// All of `list`, or `one` of it for Miri, which takes seconds to lay out a scene.
+fn each<T>(list: &[T], one: usize) -> &[T] {
+    if cfg!(miri) { &list[one..=one] } else { list }
 }
 
 /// A part of each class, still and moving; every one is in view.
@@ -546,6 +551,7 @@ fn a_pass_that_keeps_nothing_leaves_what_is_kept() {
 
 /// Everything that a pass is made of and no part says.
 #[test]
+#[cfg_attr(miri, ignore = "compares numbers in safe code, with a scene for each")]
 fn every_key_by_itself_takes_down_anew() {
     type Turn = fn(&mut Show);
     let both: [(&str, Turn); 18] = [
@@ -689,7 +695,7 @@ fn whatever_happens_to_a_part_or_its_object_is_seen() {
             s.clocks.dissolve += DISSOLVED_RING as i32 + 1;
         }),
     ];
-    for (name, turn) in turns {
+    for (name, turn) in each(&turns, 1) {
         let (s, answer, out) = after(turn);
         assert_eq!((answer, out), (0, std::vec![3]), "{name}");
         let good = name.starts_with("dissolves");
@@ -712,7 +718,7 @@ fn whatever_happens_to_a_part_or_its_object_is_seen() {
             }
         }),
     ];
-    for (name, turn) in stand {
+    for (name, turn) in each(&stand, 4) {
         let (_, answer, out) = after(turn);
         assert_eq!((answer, out), (KEPT, std::vec![]), "{name}");
     }
@@ -768,7 +774,7 @@ fn only_a_part_that_begins_to_dissolve_or_ceases_to_is_drawn_otherwise() {
 #[test]
 fn a_part_that_is_no_still_one_is_found_as_it_is_drawn() {
     let turns: [fn(&mut Row); 3] = [|r| r.moved = 1, |r| r.posed = 1, |r| r.dangly = 1];
-    for turn in turns {
+    for turn in each(&turns, 0) {
         let mut s = peopled();
         let i = s.seat(1);
         turn(&mut s.rows[i]);
@@ -780,6 +786,10 @@ fn a_part_that_is_no_still_one_is_found_as_it_is_drawn() {
     s.w.gate(s.seat(1)).tex_stale.store(1, Relaxed);
     s.frame();
     assert!(!s.b.kept[0].valid, "a texture of it retired");
+}
+
+#[test]
+fn a_pass_with_a_texture_that_retired_is_not_kept() {
     let mut s = peopled();
     s.flags |= STALE;
     s.frame();
@@ -945,7 +955,7 @@ fn a_pass_that_asked_for_copies_is_let_go() {
 
 #[test]
 fn a_worker_that_hung_writes_what_it_will() {
-    for wild in [i32::MIN, -1, N as i32, i32::MAX] {
+    for &wild in each(&[i32::MIN, -1, N as i32, i32::MAX], 2) {
         for kept in [false, true] {
             let mut s = peopled();
             if kept {
@@ -998,7 +1008,7 @@ fn a_table_that_is_full_is_drawn_whole() {
 /// Parts come, go, move, fade and wait for textures, cameras turn, areas change; every frame is held against a pass that keeps nothing.
 #[test]
 fn a_long_session_draws_what_is_there() {
-    let steps = if cfg!(miri) { 60 } else { 6000 };
+    let steps = if cfg!(miri) { 9 } else { 6000 };
     let mut s = peopled();
     let mut seed = 0x2545_F491_4F6C_DD1D_u64;
     let mut any = |n: usize| {
@@ -1078,7 +1088,7 @@ fn a_long_session_draws_what_is_there() {
         stood += usize::from(d.built.moved < 0);
         assert!(d.built.draws as usize <= N, "step {step}");
     }
-    assert!(kept > steps / 8 && stood > 0, "{kept} kept and {stood} stood of {steps}");
+    assert!(cfg!(miri) || kept > steps / 8 && stood > 0, "{kept} kept and {stood} stood of {steps}");
     // everybody goes, and nobody is left behind
     for p in 1..N {
         if s.w.seated.db.seat[p] >= 0 {

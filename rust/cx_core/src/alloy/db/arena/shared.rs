@@ -230,7 +230,8 @@ impl Default for Shared {
                 resident: Default::default(),
                 device: AtomicU32::new(0),
                 buffers: Default::default(),
-                pages: core::array::from_fn(|_| AtomicPtr::new(empty)),
+                // SAFETY: an atomic pointer has the size and the values of a plain one.
+                pages: unsafe { core::mem::transmute::<[*mut Row; PAGES], [AtomicPtr<Row>; PAGES]>([empty; PAGES]) },
             })),
         }
     }

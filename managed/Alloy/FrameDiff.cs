@@ -164,14 +164,14 @@ public sealed unsafe partial class AlloyRenderer
               + $"hidden={r.Ext.Ext2.W:F3} tid={_recTid[i]} slotmask={_recSlotMask[i]}");
             ref Sphere sp = ref _dSph[i];
             P($"part[{s}] sphere={sp.Center.X:F2},{sp.Center.Y:F2},{sp.Center.Z:F2},r={sp.Radius:F2} "
-              + $"count={_dCount[i]} base={_dBase[i]} off={(long)_dOff[i]}");
+              + $"count={_dSrc[i].IndexCount} base={(int)_dSrc[i].BaseVertex} off={(long)_dSrc[i].FirstIndex * sizeof(ushort)}");
         }
 
         // ---- (5) the BLENDED population, named ----
         int bcand = 0;
         for (int i = 0, own = _ownCount; i < own; i++)
         {
-            if (_oTri[i] == IntPtr.Zero || _oCls[i] != (int)AlloyClass.Blended || _dCount[i] <= 0) continue;
+            if (_oTri[i] == IntPtr.Zero || _oCls[i] != (int)AlloyClass.Blended || _dSrc[i].IndexCount == 0) continue;
             float dx = _oBx[i] - anchor.X, dy = _oBy[i] - anchor.Y, dz = _oBz[i] - anchor.Z;
             _diffScratch.Indices[bcand] = i;
             _diffScratch.Keys[bcand] = dx * dx + dy * dy + dz * dz;
@@ -204,7 +204,7 @@ public sealed unsafe partial class AlloyRenderer
             P($"blend[{s}] amb={r.AmbR:F3},{r.AmbG:F3},{r.AmbB:F3},{r.AmbW:F3} dif={r.DifR:F3},{r.DifG:F3},{r.DifB:F3},{r.DifW:F3}");
             P($"blend[{s}] emi={r.EmiR:F3},{r.EmiG:F3},{r.EmiB:F3},{r.EmiW:F1} rot={r.Cos:F3},{r.Sin:F3},{r.Dissolve:F3},{r.Alpha:F3} "
               + $"feat={r.FeatX:F1},{r.FeatY:F1},{r.FeatZ:F1},{r.FeatW:F1}");
-            P($"blend[{s}] tid={_recTid[i]} slotmask={_recSlotMask[i]} count={_dCount[i]}");
+            P($"blend[{s}] tid={_recTid[i]} slotmask={_recSlotMask[i]} count={_dSrc[i].IndexCount}");
         }
         P($"blend.count={bn}");
         KeyholeColumn(P);
@@ -237,7 +237,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int k = 0; k < _stageRouted; k++)
         {
             int i = _pass[k];
-            if (_pkVerdict[k] != Staged || _dCount[i] <= 0) continue;
+            if (_pkVerdict[k] != Staged || _dSrc[i].IndexCount == 0) continue;
             if (!CentreRayHits(eye, fwd, i, out float t)) continue;
             _diffScratch.Indices[hcand] = k;
             _diffScratch.Keys[hcand] = t;

@@ -26,8 +26,6 @@ public sealed unsafe partial class AlloyRenderer
     /// from an Alloy arena, 0 otherwise. Carried per SLOT rather than per draw because the velocity pass redraws a mover off the
     /// ownership table and has to bind the element buffer the colour draw used, not the other one.</summary>
     private static readonly int[] _oLodBit = new int[MaxOwned];
-    /// <summary>Each part's last <see cref="MeshChart.Range"/> answer, re-probed on a table epoch or LOD change.</summary>
-    private static readonly MeshChart.RangeMemo[] _oChart = new MeshChart.RangeMemo[MaxOwned];
     private static readonly int[] _oRotBits = new int[MaxOwned];    // part+0xb0 at enrollment (revalidation)
     private static readonly float[] _oCos = StageTable.Pinned<float>(MaxOwned);
     private static readonly float[] _oSin = StageTable.Pinned<float>(MaxOwned);
@@ -130,11 +128,8 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    // Multidraw submission: one entry per DRAW in _dCount/_dOff/_dBase + one staged SSBO record per draw,
-    // sliced into batches by the _g* table. All static -- the hot path stages into them and allocates nothing.
-    internal static readonly int[] _dCount = new int[MaxOwned];
-    internal static readonly nint[] _dOff = new nint[MaxOwned];
-    internal static readonly int[] _dBase = new int[MaxOwned];
+    // Multidraw submission: one entry per DRAW in _dSrc + one staged SSBO record per draw,
+    // sliced into batches by _batch. All static -- the hot path stages into them and allocates nothing.
     internal static readonly DrawRecordBlock[] _dData = StageTable.Pinned<DrawRecordBlock>(MaxRecords);
     /// <summary>The world bounding sphere of each RECORD, parallel to <see cref="_dData"/> -- centre in xyz,
     /// radius in w, written on the same edges the record is because it is a function of the same model matrix.
@@ -151,7 +146,7 @@ public sealed unsafe partial class AlloyRenderer
     /// are indexed by ownership slot and persist across frames, while draw order is per pass (a fading tile
     /// joins the blended run, sorted from this pass's eye), so the two cannot be the same number. The only
     /// per-draw array the frame uploads whole: four bytes each rather than a hundred and seventy-six.</summary>
-    internal static readonly int[] _dSlot = new int[MaxOwned];
+    internal static readonly Col<int> _dSlot = BatchTable.Slots;
     /// <summary>Which record slots were rewritten this frame, i.e. the movers. Uploaded one
     /// <c>BufferSubData</c> each; past a quarter of the table the whole range goes up in one call instead.
     /// </summary>
@@ -491,7 +486,7 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly nint[] _cOff = StageTable.Pinned<nint>(MaxOwned);
     private static readonly int[] _cBase = StageTable.Pinned<int>(MaxOwned);
     /// <summary>The batches of the pass in hand, as they are drawn.</summary>
-    internal static readonly Batch[] _batch = new Batch[MaxOwned];
+    internal static readonly Col<Batch> _batch = BatchTable.All;
     /// <summary>Did the depth prepass ACTUALLY draw this batch? Set by
     /// <c>DepthPrepassPass</c> as it walks, not predicted from the class -- the SSAO consumer gate was a
     /// second copy of the prepass's skip conditions and drifted from it (a door read "in the depth" while

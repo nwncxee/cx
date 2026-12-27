@@ -1,9 +1,30 @@
 using System;
+using CX.Alloy.Db;
 
 namespace CX.Alloy;
 
 internal static partial class MeshChart
 {
+    /// <summary>So many more were offered and came back with a chart.</summary>
+    internal static void LandedForCheck(int by) { _offered += by; _hit += by; }
+
+    /// <summary>What the batches were told of the arena's meshes is what the table has. Oracle: the table, entry by entry. -1, or the first
+    /// seat of which they were told something else.</summary>
+    internal static int MistoldForCheck()
+    {
+        int told = 0, known = 0;
+        for (int seat = 0; seat < MeshArena.HighForCheck; seat++) if (BatchTable.Charts[seat].Known != 0) known++;
+        foreach ((long key, Entry e) in _table)
+        {
+            if (!IsDb(key, out int seat)) continue;
+            told++;
+            BatchTable.Chart c = BatchTable.Charts[seat];
+            bool drawn = e.Done && e.Refused == Refusal.None && e.Range > 0;
+            if (c.Known == 0 || c.Sig != e.Sig || c.Range != (drawn ? e.Range : 0)) return seat;
+        }
+        return told == known ? -1 : MeshArena.HighForCheck;
+    }
+
     /// <summary>Charts by hand while it is held: what is offered waits for <see cref="Land"/>, no thread takes it and no file is read. Every
     /// chart and offer of before is let go, and again at the end.</summary>
     internal sealed class ByHandForCheck : IDisposable

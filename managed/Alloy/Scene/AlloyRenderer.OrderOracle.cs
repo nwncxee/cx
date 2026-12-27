@@ -86,15 +86,9 @@ public sealed unsafe partial class AlloyRenderer
         private static void Fresh()
         {
             RouteTable.Forget();
-            BatchCacheState b = _batchCache;
-            (b.PassFrameSeq, b.PassInFrame, b.MainScene, b.MainAreaEpoch, b.LastPart, b.LastOwner, b.TrackMain) = (-1, 0, 0, 0, 0, 0, false);
-            Array.Clear(b.SkipStaticUntil); Array.Clear(b.SkipStaticStrikes); Array.Clear(b.SkipStaticEnroll);
-            foreach (BatchCacheSlot c in b.Slots)
-            {
-                (c.Valid, c.HasLastCamera, c.FullAreaStatic, c.UseDynFastRoute) = (false, false, false, false);
-                Array.Clear(c.StaticMask);
-            }
-            (_stageDispatch.LastSrcSlot, _stageDispatch.LastSrcBuildId, _stageDispatch.LastSrcCount, _stageDispatch.LastRouted) = (null, 0, 0, 0);
+            BatchTable.Forget();
+            (_passState.Frame, _passState.InFrame, _stageDispatch.LastRouted) = (-1, 0, 0);
+            Array.Clear(_passState.Bakes);
         }
 
         /// <summary>The visible set's numbers.</summary>
@@ -165,7 +159,8 @@ public sealed unsafe partial class AlloyRenderer
             (_capturing, _planar, _mirrorZ) = (v.Mirror || v.Probe, v.Mirror, v.Mirror ? -v.Eye.Z : 0f);
             Matrix4x4 view = Matrix4x4.CreateLookAt(v.Eye, v.At, Vector3.UnitZ);
             SetPassFrustum(view * Lens(v.Far), !v.Flat);
-            int built = _stageDispatch.NextSrcBuildId, src = _dSrcVersion;
+            int src = _dSrcVersion, turn = _passState.Frame == _frameSeq ? _passState.InFrame + 1 : 0;
+            BatchTable.Holds before = BatchTable.HeldBy(turn);
             long sets = Set.Builds;
             if (Batching) BeforeBatches();
             _stageDispatch.Woken = Haunted ? () => Wakes(back: false) : null;
@@ -173,8 +168,8 @@ public sealed unsafe partial class AlloyRenderer
             try { groups = _groups = BuildBatches(!v.Unlit); }
             finally { _stageDispatch.Woken = null; }
             if (Haunted) Wakes(back: true);
-            BatchCacheSlot? kept = _stageDispatch.LastSrcSlot;
-            string path = Path = kept == null ? "whole" : _stageDispatch.NextSrcBuildId != built ? "kept anew" : "replayed";
+            BatchTable.Holds kept = BatchTable.HeldBy(turn);
+            string path = Path = !kept.Valid || _fullPoll ? "whole" : !before.Valid || kept.Build != before.Build ? "kept anew" : "replayed";
             if (Haunted)
             {
                 Whole(v.Name, groups);
@@ -368,13 +363,13 @@ public sealed unsafe partial class AlloyRenderer
         private string Told()
         {
             List<string> casts = [], fades = [], cools = [];
-            int[] frame = _batchCache.SkipStaticUntil;
+            Lent<int> frame = BatchTable.Until;
             for (int i = 0; i < Math.Min(Math.Max(_ownCount, _high), Window); i++)
             {
                 if ((_castOk[i] ? 1 : 0) != _castWas[i]) { _castWas[i] ^= 1; casts.Add($"{(_castOk[i] ? '+' : '-')}{i}"); }
                 if ((_oFading[i] ? 1 : 0) != _fadeWas[i]) { _fadeWas[i] ^= 1; fades.Add($"{(_oFading[i] ? '+' : '-')}{i}"); }
-                if (frame[i] == 0 && _batchCache.SkipStaticStrikes[i] == 0) continue;
-                cools.Add($"{i}:{(frame[i] == 0 ? "in" : frame[i] == StaticDenyPermanent ? "out" : frame[i] <= _frameSeq ? "due" : "waits")}/{_batchCache.SkipStaticStrikes[i]}{(_batchCache.SkipStaticEnroll[i] == _gate[i].EnrollGen ? "" : "?")}");
+                if (frame[i] == 0 && BatchTable.Strikes[i] == 0) continue;
+                cools.Add($"{i}:{(frame[i] == 0 ? "in" : frame[i] == int.MaxValue ? "out" : frame[i] <= _frameSeq ? "due" : "waits")}/{BatchTable.Strikes[i]}{(BatchTable.OutTenancy[i] == _gate[i].EnrollGen ? "" : "?")}");
             }
             _high = _ownCount;
             string s = string.Join("; ", new[] { ("casts", casts), ("fades", fades), ("kept out", cools) }.Where(static k => k.Item2.Count > 0).Select(k => $"{k.Item1} {List(k.Item2)}"));

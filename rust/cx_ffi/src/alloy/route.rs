@@ -79,13 +79,6 @@ pub unsafe extern "C" fn cxrs_route_pass(t: *mut Route, order: *const Order, gri
     unsafe { did.write((*t).pass(&*pass, &*order, &mut *grid)) };
 }
 
-/// Brings the visible set up to date alone: 1 when it was built. See [`Route::prepare`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_route_prepare(t: *mut Route, order: *const Order, grid: *mut BoxGrid, pass: *const Pass) -> i32 {
-    // SAFETY: see the module's.
-    unsafe { (*t).prepare(&*pass, &*order, &mut *grid).into() }
-}
-
 /// The visible set is built anew before it is walked again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_route_forget(t: *mut Route) {
@@ -154,7 +147,6 @@ mod tests {
             (pass.waiting, pass.waiting_count) = (waiting.as_ptr(), 3);
             cxrs_route_pass(t, &order, &mut grid, &pass, &mut did);
             assert_eq!(did.count, 0);
-            assert_eq!(cxrs_route_prepare(t, &order, &mut grid, &pass), 0);
             cxrs_route_forget(t);
             cxrs_route_free(t);
             cxrs_route_free(null_mut());

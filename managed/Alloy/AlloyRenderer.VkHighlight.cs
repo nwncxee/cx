@@ -94,9 +94,9 @@ public sealed unsafe partial class AlloyRenderer
         int blend = occluder != null ? VkOccluderBlend : 0;
         VkWorldState w = _vkWorld;
         int arena0 = c.ArenaUsed;
-        VkRustRoom(ref s.Counts, _dCount.Length);
-        VkRustRoom(ref s.Offsets, _dCount.Length);
-        VkRustRoom(ref s.Bases, _dCount.Length);
+        VkRustRoom(ref s.Counts, _dSrc.Length);
+        VkRustRoom(ref s.Offsets, _dSrc.Length);
+        VkRustRoom(ref s.Bases, _dSrc.Length);
         VkWorldBegin(WorldKindHighlightMask);
         VkWorldOwnDraws(s.Counts, s.Offsets, s.Bases);
         VkProg? prog = null;
@@ -127,7 +127,7 @@ public sealed unsafe partial class AlloyRenderer
                 }
                 prog = p; bound = colour;
             }
-            int count = _dCount[j], first = (int)(_dOff[j] / sizeof(ushort)), baseVtx = _dBase[j];
+            (int count, int first, int baseVtx) = _dSrc[j].Whole;
             if (CullPassVk.Ran)
                 CullPassVk.ResolveDrawLod(in _dSrc[j], in _dSph[_dSlot[j]], in _dBox[_dSlot[j]], out count, out first, out baseVtx);
             s.Counts[j] = count; s.Offsets[j] = (nint)first * sizeof(ushort); s.Bases[j] = baseVtx;

@@ -170,7 +170,6 @@ internal static unsafe class RouteTable
 
     [DllImport("cxrs")] private static extern IntPtr cxrs_route_new(IntPtr seats, View* view, int* layout, int n);
     [DllImport("cxrs")] private static extern void cxrs_route_pass(IntPtr t, IntPtr order, IntPtr grid, Pass* pass, Routed* did);
-    [DllImport("cxrs")] private static extern int cxrs_route_prepare(IntPtr t, IntPtr order, IntPtr grid, Pass* pass);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_route_forget(IntPtr t);
 
     private static readonly IntPtr _table = Open(out _view);
@@ -207,6 +206,9 @@ internal static unsafe class RouteTable
         return t;
     }
 
+    /// <summary>For the calls of other tables that route a pass.</summary>
+    internal static IntPtr Table => _table;
+
     internal static ref Books Now => ref *_view.Books;
     /// <summary>The visible set: a class's slots are from <see cref="Books.From"/> to <see cref="Books.To"/>, as they stand in the order.</summary>
     internal static readonly Lent<int> Slots = new(_view.Slots, _view.Count);
@@ -217,12 +219,6 @@ internal static unsafe class RouteTable
     internal static void Route(UniformGrid grid, in Pass pass, out Routed did)
     {
         fixed (Pass* p = &pass) fixed (Routed* to = &did) cxrs_route_pass(_table, OrderTable.Table, grid.Handle, p, to);
-    }
-
-    /// <summary>Brings the visible set up to date alone, for a caller that has to know first whether it stands. True when it was built.</summary>
-    internal static bool Prepare(UniformGrid grid, in Pass pass)
-    {
-        fixed (Pass* p = &pass) return cxrs_route_prepare(_table, OrderTable.Table, grid.Handle, p) != 0;
     }
 
     /// <summary>The visible set is built anew before it is walked again.</summary>

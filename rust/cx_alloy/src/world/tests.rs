@@ -115,6 +115,7 @@ fn run_with(
         counts: &counts,
         offsets: &offsets,
         bases: &bases,
+        sources: &[],
         frame_binds: &frame_binds(),
     };
     let mut out = WorldOut::default();
@@ -344,6 +345,7 @@ fn a_bind_missing_its_pass_block_sits_its_batches_out() {
         counts: &[1, 1],
         offsets: &[0, 0],
         bases: &[0, 0],
+        sources: &[],
         frame_binds: &t,
     };
     let mut out = WorldOut::default();
@@ -1023,4 +1025,31 @@ fn a_bind_names_its_diffuse() {
         })
         .collect();
     assert_eq!((seen, drawn), (vec![ImageId(610), STAND_IN], 88), "its texture, marked drawn in the device's frame");
+}
+
+#[test]
+fn the_frames_own_draws_are_recorded_as_a_table_of_the_same() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "depth");
+    let draw = |k: u32| CullSrcRecPod { index_count: 3 + k, first_index: 10 + k, base_vertex: 100 + k, slot: 7, batch: 1, index_count1: 5, ..CullSrcRecPod::default() };
+    let draws: Vec<_> = (0..7).map(draw).collect();
+    let mut recorded = |sources: &[CullSrcRecPod], counts: &[i32], offsets: &[isize], bases: &[i32]| {
+        // the last one reaches past the end of the table
+        let mut batches = [batch(0, 0, 2, targets::PREPASS), batch(0, 4, 3, targets::PREPASS), batch(0, 5, 3, targets::PREPASS)];
+        let mut bytes = vec![0u8; 4096];
+        let arena = Arena::new(&mut bytes, 0, 448, 64, ARENA).unwrap();
+        let own = [ImageBinding { slot: 0, image: ImageId(77), sampler: SamplerId(2), mip: 0 }];
+        let mut input =
+            WorldInputs { batches: &mut batches, binds: &[bind(h)], sampled: &own, images: &[], storage: &[], counts, offsets, bases, sources, frame_binds: &frame_binds() };
+        let mut out = WorldOut::default();
+        s.record(&mut c, &dev, &frame(), &mut input, &arena, &mut out);
+        let mut words = vec![0u64; out.bytes as usize / 8];
+        assert!(encoded::take(bytemuck::cast_slice_mut(&mut words)));
+        (words, batches.map(|b| b.drawn), out.draws)
+    };
+    let table = recorded(&[], &[3, 4, 5, 6, 7, 8, 9], &[20, 22, 24, 26, 28, 30, 32], &[100, 101, 102, 103, 104, 105, 106]);
+    assert_eq!((table.1, table.2), ([1, 1, 0], 5));
+    assert_eq!(recorded(&draws, &[], &[], &[]), table);
 }
