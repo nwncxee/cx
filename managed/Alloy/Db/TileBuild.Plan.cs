@@ -83,9 +83,11 @@ public static partial class TileBuild
     /// <summary>Every term <c>CreatePartBuckets</c> compares, stored rather than hashed.</summary>
     private readonly record struct MeshFields(string T0, string T1, string T2, string T3, string Mat, string Hint,
                                               int Fade, int Transparency, Vector3 Diffuse, Vector3 Ambient,
-                                              Vector3 Specular, float Shininess, uint Flags);
+                                              Vector3 Specular, float Shininess, uint Flags, int Row);
 
-    private static MeshFields FieldsOf(MeshDef m)
+    /// <summary><paramref name="row"/>: what <c>cx_materials.2da</c> says of the node (<see cref="MaterialRows.RowOf"/>), which keeps two it
+    /// tells apart out of one mesh, so the first of a bucket answers for all of it.</summary>
+    private static MeshFields FieldsOf(MeshDef m, int row)
     {
         uint flags = (m.Shadow ? 1u : 0) | (m.Beaming ? 2u : 0) | (m.Lightmapped ? 4u : 0) | (m.RotateTexture ? 8u : 0);
         for (int sx = 0; sx < m.Uv.Length; sx++) if (m.Uv[sx].Length > 0) flags |= 16u << sx;
@@ -93,7 +95,7 @@ public static partial class TileBuild
         if (m.Tangents.Length > 0) flags |= 1u << 9;
         return new MeshFields(Low(m.Textures[0]), Low(m.Textures[1]), Low(m.Textures[2]), Low(m.Textures[3]),
                               Low(m.MaterialName), Low(m.RenderHint), m.TileFade, m.TransparencyHint,
-                              m.Diffuse, m.Ambient, m.Specular, m.Shininess, flags);
+                              m.Diffuse, m.Ambient, m.Specular, m.Shininess, flags, row);
     }
 
     private static string Low(string s) => s.ToLowerInvariant();
@@ -161,7 +163,8 @@ public static partial class TileBuild
             // that cannot fit one on its own is refused here rather than silently overflowing an index.
             if (!RustHost.P19TailsTilePlanBucketFits(0, n.Mesh.Positions.Length)) { _refusedBig++; Refuse($"{def.Name}: node '{n.Name}' has {n.Mesh.Positions.Length} vertices, past the 16-bit index -- it is not merged"); continue; }
             if (DrawRecipe.TwinShadowed(def, i)) { shadowed.Add(i); DrawRecipe.NoteTwinRefused(); continue; }
-            long key = BucketKey(n.Mesh);
+            int row = MaterialRows.RowOf(def, n, n.Mesh, MtrDef.NameOf(n.Mesh));
+            long key = BucketKey(n.Mesh, row);
             while (buckets.ContainsKey(key) && !RustHost.P19TailsTilePlanBucketFits(verts[key], n.Mesh.Positions.Length))
                 key = (long)Mix((ulong)key, 1);
             if (!buckets.TryGetValue(key, out List<int>? list))
@@ -169,9 +172,9 @@ public static partial class TileBuild
                 buckets[key] = list = new List<int>(4);
                 verts[key] = 0;
                 order.Add(key);
-                keyFields[key] = FieldsOf(n.Mesh);
+                keyFields[key] = FieldsOf(n.Mesh, row);
             }
-            else if (!keyFields.TryGetValue(key, out MeshFields have) || !have.Equals(FieldsOf(n.Mesh)))
+            else if (!keyFields.TryGetValue(key, out MeshFields have) || !have.Equals(FieldsOf(n.Mesh, row)))
             {
                 // #25: the key is a 64-bit hash, so a collision (or a re-key landing on a live key) would
                 // merge two unlike meshes. The fields are stored and compared, and a clash opens its own bucket.
@@ -181,7 +184,7 @@ public static partial class TileBuild
                 buckets[key] = list = new List<int>(4);
                 verts[key] = 0;
                 order.Add(key);
-                keyFields[key] = FieldsOf(n.Mesh);
+                keyFields[key] = FieldsOf(n.Mesh, row);
             }
             list.Add(i);
             verts[key] += n.Mesh.Positions.Length;
@@ -311,7 +314,7 @@ public static partial class TileBuild
     /// <summary>Everything that has to agree for two tile meshes to merge: the textures, the material, the
     /// transparency and <c>tilefade</c> classes, the fixed-function terms and which UV sets exist. A
     /// difference in any of them is a different draw, so it is a different bucket.</summary>
-    private static long BucketKey(MeshDef m)
+    private static long BucketKey(MeshDef m, int row)
     {
         ulong h = 0xcbf29ce484222325;   // not-an-offset: the FNV-1a 64-bit offset basis
         foreach (string s in m.Textures) h = MixStr(h, s);
@@ -327,7 +330,8 @@ public static partial class TileBuild
         for (int s = 0; s < m.Uv.Length; s++) if (m.Uv[s].Length > 0) flags |= 16u << s;
         if (m.Colors.Length > 0) flags |= 1u << 8;
         if (m.Tangents.Length > 0) flags |= 1u << 9;
-        return (long)Mix(h, flags);
+        h = Mix(h, flags);
+        return (long)(row < 0 ? h : Mix(h, (ulong)row + 1));
     }
 
     private static ulong Bits(Vector3 v)

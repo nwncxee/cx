@@ -404,7 +404,10 @@ impl Stage {
                 let glow = if self.untinted(p, o, HIGHLIGHT_ILLUM) { [0.0; 3] } else { s.obj_emissive.add(o).read() };
                 f.ambient = core::array::from_fn(|k| word(k, r.ambient) * tint[k]);
                 f.diffuse = core::array::from_fn(|k| word(k, r.diffuse) * tint[k]);
-                f.emissive = core::array::from_fn(|k| lit[k] + glow[k]);
+                // a glass material may turn its mesh's own light down, never the glow of an object that is pointed at
+                let strength = (*p.params.add(i)).ext[2][0];
+                let own = if c.cls.add(i).read() == recipe_class::GLASS && strength >= 0.0 { strength } else { 1.0 };
+                f.emissive = core::array::from_fn(|k| lit[k] * own + glow[k]);
                 let mask = maps | (*p.params.add(i)).slot_flags;
                 let shade = unseen_slot_mask(self.dim(o).amount, SILHOUETTE_LEVELS, SILHOUETTE_SHIFT);
                 f.slots = ((mask | shade) & SLOT_BITS) as f32;
@@ -513,6 +516,15 @@ impl Stage {
             r.ext = m.ext;
             if c.cls.add(i).read() == recipe_class::GLASS {
                 [r.ext[0], r.ext[1]] = glass::lanes(&m.glass, m.ext[0][1]);
+                r.custom = glass::look(&m.look);
+                // a posed mesh is not in its box
+                if self.flags(at.recipe) & SKINNED == 0
+                    && let Some(body) = glass::body(&m.look, &self.bounds(at.recipe))
+                {
+                    glass::stand(body, &mut r.custom, &mut r.ext[0]);
+                }
+            } else {
+                r.ext[0][2] = glass::coat(m.ext[0][2], &m.look);
             }
             (r.ambient[3], r.diffuse[3]) = (m.displacement[0], m.displacement[1]);
         }
@@ -548,6 +560,13 @@ impl Stage {
         unsafe { (*self.recipes.flags.add(recipe)).load(Relaxed) }
     }
 
+    /// The box of the recipe's mesh in its model, the low corner first.
+    unsafe fn bounds(&self, recipe: usize) -> [f32; 6] {
+        // SAFETY: as said.
+        let b = unsafe { &*self.recipes.bounds.add(recipe) };
+        core::array::from_fn(|k| f32::from_bits(b[k].load(Relaxed)))
+    }
+
     /// What the arena says of the range the recipe draws: nobody's, which has no triangle, for none.
     unsafe fn mesh(&self, recipe: usize) -> Seen {
         // SAFETY: as said; the arena's head outlives the stage.
@@ -569,8 +588,7 @@ impl Stage {
     unsafe fn write_box(&self, p: &Pass, c: &Columns, at: At, m: &[f32; 16], out: &mut Out) -> bool {
         // SAFETY: as [`Self::frame`].
         unsafe {
-            let bounds = &*self.recipes.bounds.add(at.recipe);
-            let [x0, y0, z0, x1, y1, z1] = core::array::from_fn(|k| f32::from_bits(bounds[k].load(Relaxed)));
+            let [x0, y0, z0, x1, y1, z1] = self.bounds(at.recipe);
             let own = SceneBox { min_x: x0, min_y: y0, min_z: z0, max_x: x1, max_y: y1, max_z: z1 };
             let held = &mut *c.world_box.add(at.slot);
             let still = self.still(p, at);

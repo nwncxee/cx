@@ -290,6 +290,7 @@ internal static unsafe class MtrFeed
     internal static void Warm(ModelDef model)
     {
         if (!_armed) return;
+        MaterialRows.Sync();
         DrainWorkerSideEffects();
         foreach (NodeDef n in model.Nodes)
         {
@@ -331,7 +332,8 @@ internal static unsafe class MtrFeed
             string name = MaterialOf(m);
             if (name.Length == 0) continue;
             int hint;
-            lock (Gate) if (!_hint.TryGetValue(name, out hint)) continue;
+            lock (Gate) if (!_hint.TryGetValue(name, out hint)) hint = 0;
+            if (MaterialRows.Over(model, n, m, name) is { Length: > 0 } over && MtrDef.Resolve(over) is { RenderHint: not 0 } laid) hint = laid.RenderHint;
             if (hint is not (2 or 3)) continue;
             int prevVerts = m.Positions.Length;
             // A handedness split DUPLICATES vertices, and the skin, dangly and animmesh per-vertex arrays

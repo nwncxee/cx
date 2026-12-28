@@ -544,11 +544,11 @@ public static partial class PartTree
     /// <summary>What <c>CreatePartBuckets</c> @0x473570 compares, verbatim: the three texture names and the
     /// material name (case-insensitively), the render hint, the tile-fade class, the diffuse and ambient
     /// colours, the shadow flag, and the vertex FORMAT -- which attribute streams exist. Specular and
-    /// shininess are deliberately absent, as they are in the engine.</summary>
+    /// shininess are deliberately absent, as they are in the engine. The row of <see cref="MaterialRows"/> is CX's own term.</summary>
     private readonly struct MergeKey : IEquatable<MergeKey>
     {
         private readonly string _t0, _t1, _t2, _mtl;
-        private readonly int _hint, _fade, _streams;
+        private readonly int _hint, _fade, _streams, _row;
         private readonly bool _shadow;
         private readonly Vector3 _diffuse, _ambient;
 
@@ -557,6 +557,7 @@ public static partial class PartTree
             MeshDef m = SceneDb.PartMeshDef[p]!;
             PartMaterial mt = SceneDb.PartMtl[p];
             _t0 = m.Textures[0]; _t1 = m.Textures[1]; _t2 = m.Textures[2]; _mtl = m.MaterialName;
+            _row = MaterialRows.RowOf(SceneDb.PartModel[p], NodeOf(p), m, MtrDef.NameOf(m));
             _hint = mt.RenderHint; _fade = mt.TileFade; _shadow = mt.Shadow;
             _diffuse = mt.Diffuse; _ambient = mt.Ambient;
             _streams = (m.Uv[0].Length != 0 ? 1 : 0) | (m.Uv[1].Length != 0 ? 2 : 0)
@@ -566,7 +567,7 @@ public static partial class PartTree
         }
 
         public bool Equals(MergeKey o)
-            => _hint == o._hint && _fade == o._fade && _shadow == o._shadow && _streams == o._streams
+            => _row == o._row && _hint == o._hint && _fade == o._fade && _shadow == o._shadow && _streams == o._streams
                && _diffuse == o._diffuse && _ambient == o._ambient
                && string.Equals(_t0, o._t0, StringComparison.OrdinalIgnoreCase)
                && string.Equals(_t1, o._t1, StringComparison.OrdinalIgnoreCase)

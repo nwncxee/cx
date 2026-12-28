@@ -120,6 +120,8 @@ public sealed class MtrDef
     }
 
     private static readonly Dictionary<string, MtrDef?> _cache = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>What <see cref="Laid"/> made, by the two names. Under <see cref="_cache"/>'s lock, and forgotten with it.</summary>
+    private static readonly Dictionary<(string Name, string Over), MtrDef> _laid = new();
 
     /// <summary>The material <paramref name="name"/>, parsed once and shared; null when there is no such file
     /// or no provider. A miss is not remembered: the provider may only not have read it YET.</summary>
@@ -146,9 +148,29 @@ public sealed class MtrDef
         return Resolve(name);
     }
 
-    /// <summary>The material a mesh draws with: <c>MdlNodeTriMesh::GetMaterialName</c> @0x53c4a0 answers
+    /// <summary><paramref name="own"/>, the material <paramref name="name"/> resolves to if any, with material
+    /// <paramref name="over"/> laid over it: what that file states replaces what is said here, and the rest stays, the shader pair
+    /// always. An empty <paramref name="over"/> takes the words of glass out instead. It keeps the name
+    /// <paramref name="name"/>. While there is no file <paramref name="over"/>, or none yet, <paramref name="own"/> stands. Any thread.</summary>
+    internal static MtrDef? Laid(string name, MtrDef? own, string over)
+    {
+        if (over.Length == 0 && own == null) return null;
+        lock (_cache)
+        {
+            if (_laid.TryGetValue((name, over), out MtrDef? have)) return have;
+            byte[]? mine = Bytes?.Invoke(name), its = over.Length == 0 ? null : Bytes?.Invoke(over);
+            if (over.Length != 0 && its is not { Length: > 0 }) return own;
+            MtrDef? m = ParseLaid(mine ?? [], its, name);
+            if (m == null) return own;
+            // without its own file yet it is laid again when that lands
+            if (mine != null || !Pending(name)) _laid[(name, over)] = m;
+            return m;
+        }
+    }
+
+    /// <summary>The material a mesh draws with in vanilla: <c>MdlNodeTriMesh::GetMaterialName</c> @0x53c4a0 answers
     /// <c>materialname</c>, or the <c>bitmap</c> when that is empty -- so a bitmap naming a <c>.mtr</c>
-    /// (a content dynamic sky) IS that material.</summary>
+    /// (a content dynamic sky) IS that material. What CX draws it with is <see cref="MaterialRows.Drawn"/>'s.</summary>
     public static MtrDef? Of(MeshDef mesh) => Resolve(NameOf(mesh));
 
     /// <summary>The material name <paramref name="mesh"/> draws with (<see cref="Of"/>).</summary>
@@ -172,12 +194,12 @@ public sealed class MtrDef
         if (name.Length == 0) return false;
         if (_provider.Reread is { } reread && !reread(name)) { pending = true; return false; }
         MtrDef? was;
-        lock (_cache) { _cache.TryGetValue(name, out was); _cache.Remove(name); }
+        lock (_cache) { _cache.TryGetValue(name, out was); _cache.Remove(name); _laid.Clear(); }
         return was != null || Resolve(name) != null;
     }
 
     /// <summary>Forget every parsed material (the self-check, and a content reload).</summary>
-    public static void Forget() { lock (_cache) _cache.Clear(); }
+    public static void Forget() { lock (_cache) { _cache.Clear(); _laid.Clear(); } }
 
     /// <summary>A word of the file in Rust's text, <see cref="View"/>.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -223,6 +245,8 @@ public sealed class MtrDef
     [DllImport("cxrs")]
     private static extern unsafe IntPtr cxrs_mtr_parse(byte* data, nuint len, View* view);
     [DllImport("cxrs")]
+    private static extern unsafe IntPtr cxrs_mtr_parse_over(byte* own, nuint ownLen, byte* over, nuint overLen, View* view);
+    [DllImport("cxrs")]
     private static extern void cxrs_mtr_free(IntPtr material);
     [DllImport("cxrs")]
     private static extern unsafe void cxrs_mtr_fold(IntPtr material, ParamRow* row);
@@ -243,7 +267,7 @@ public sealed class MtrDef
             sizeof(Word), At(&w, &w.Len),
             sizeof(ParamIn), At(&p, &p.First), At(&p, &p.Count), At(&p, &p.Int),
             sizeof(ParamRow), At(&r, &r.Roughness), At(&r, &r.Metallicness), At(&r, &r.SlotFlags), At(&r, &r.CustomR), At(&r, &r.CustomDeclared),
-            At(&r, &r.Ext), At(&r, &r.DisplacementOffset), At(&r, &r.Glass),
+            At(&r, &r.Ext), At(&r, &r.DisplacementOffset), At(&r, &r.Glass), At(&r, &r.Pane),
         ];
         fixed (int* at = layout) return cxrs_mtr_laid_out(at, layout.Length) != 0;
     }
@@ -258,6 +282,20 @@ public sealed class MtrDef
         fixed (View* view = &m._view)
             m._rust = cxrs_mtr_parse(p, (nuint)data.Length, view);
         if (m._rust != IntPtr.Zero) m.Take(in m._view);
+        return m;
+    }
+
+    /// <summary><paramref name="over"/>'s text laid over <paramref name="own"/>'s, or with none <paramref name="own"/>'s without its
+    /// words of glass; null when the machine has no memory for it.</summary>
+    private static unsafe MtrDef? ParseLaid(ReadOnlySpan<byte> own, ReadOnlySpan<byte> over, string name)
+    {
+        if (!_laidOut) throw new InvalidOperationException("the structs of a material are not Rust's");
+        var m = new MtrDef { Name = name };
+        fixed (byte* p = own, o = over)
+        fixed (View* view = &m._view)
+            m._rust = cxrs_mtr_parse_over(p, (nuint)own.Length, o, (nuint)over.Length, view);
+        if (m._rust == IntPtr.Zero) return null;
+        m.Take(in m._view);
         return m;
     }
 

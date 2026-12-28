@@ -1,5 +1,6 @@
 pub mod dds;
 pub mod gff;
+pub mod material_rows;
 pub mod mdl;
 pub mod mdl_binary_write;
 pub mod mtr;

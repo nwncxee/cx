@@ -92,6 +92,11 @@ internal static class MtrParams
         Fold(MtrDef.Parse("parameter float CxTransmission 0.9\nparameter float CxIor 9\nparameter float CxThickness 0.2\nparameter float CxAttenuationColor 0.1 0.2 0.3\nparameter float CxAttenuationDistance 2\n"u8, "glasscheck"), ref glass, feat);
         check.Expect(glass.Glass == new System.Numerics.Vector4(0.9f, 3f, 0.2f, 2f) && glass.GlassColour == new System.Numerics.Vector4(0.1f, 0.2f, 0.3f, 1f),
                      "the glass words do not land in their lanes, or CxIor is not held to 3");
+        check.Expect(!param.HasLook && !glass.HasLook, "a material with no look word states some");
+        Fold(MtrDef.Parse("parameter float CxPaneMask 2 0.25 0.75\nparameter float CxDiffuseTransmission 0.5\nparameter float CxBacking 3\nparameter float CxBackingColor 0 0.5 1\nparameter float CxBackingGlow 4 2 1\nparameter float CxSolid 1\nparameter float CxDispersion 0.25\n"u8, "lookcheck"), ref glass, feat);
+        check.Expect(glass.Pane == new System.Numerics.Vector4(2f, 0.25f, 0.75f, 0.5f) && glass.Backing == new System.Numerics.Vector4(0f, 0.5f, 1f, 3f)
+                     && glass.BackingGlow == new System.Numerics.Vector4(4f, 2f, 1f, 1f) && glass.Body == new System.Numerics.Vector4(1f, 0.25f, 0f, 0f),
+                     "the look words do not land in their lanes");
         check.Expect(m.Textures[7] == "community_t7" && m.Textures[11] == "my_orm" && m.Textures[15] == "last",
                      "texture7/11/15 are not all parsed");
         check.Expect(DrawRecipe.MtrTextureOf(7) == 11 && DrawRecipe.MtrTextureOf(6) == 6,

@@ -21,16 +21,34 @@ public static partial class PartTree
             string mtrName = SceneDb.PartMtrOverride[p]
                 ? SceneDb.PartMtr[p]?.Name ?? DrawRecipe.OverrideNameOf(SceneDb.PartRecipe[p])
                 : MtrDef.NameOf(mesh);
-            if (mtrName.Length == 0 || !names.Contains(mtrName)) continue;
+            if (mtrName.Length == 0 || !names.Contains(mtrName))
+            {
+                // one laid over its own by a row is the recipe's alone, but the record is written from that
+                if (MaterialRows.Over(SceneDb.PartModel[p], NodeOf(p), mesh, mtrName) is { Length: > 0 } over && names.Contains(over)) { Rewrite(p); n++; }
+                continue;
+            }
             MtrDef? mtr = MtrDef.Resolve(mtrName);
             SceneDb.PartMtr[p] = mtr;
             PartMaterial m = SceneDb.PartMtl[p];
             m.RenderHint = mtr != null && mtr.RenderHint != 0 ? mtr.RenderHint : MtrDef.Hint(mesh.RenderHint);
             SceneDb.PartMtl[p] = m;
-            SceneDb.TouchPart(p, Dirty.Material);
-            AlloyRenderer.DbRecipeChanged(p);
+            Rewrite(p);
             n++;
         }
         return n;
+    }
+
+    /// <summary>The recipes <paramref name="which"/> were filled again: every live part on one has its record written again.</summary>
+    internal static void Rewrite(HashSet<int> which)
+    {
+        int high = SceneDb.Parts.High;
+        for (int p = 0; p < high; p++)
+            if (SceneDb.Parts.LiveAt(p) && which.Contains(SceneDb.PartRecipe[p])) Rewrite(p);
+    }
+
+    private static void Rewrite(int p)
+    {
+        SceneDb.TouchPart(p, Dirty.Material);
+        AlloyRenderer.DbRecipeChanged(p);
     }
 }

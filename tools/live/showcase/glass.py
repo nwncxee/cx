@@ -12,10 +12,10 @@ from pathlib import Path
 
 STOCK_AREA = "innofthelasthope"
 AREA = "cxglass"
-W, H, FLOOR = 4, 9, [44, 159]       # tcn01's cobbles with nothing on them
+W, H, FLOOR = 4, 10, [44, 159]       # tcn01's cobbles with nothing on them
 # the placeables.2da rows whose models our own stand in for: plain ones, and one the game gives its environment map
 SEATS = [(row + i, f"{name}{i + 1:02d}") for row, name, n in
-         ((436, "px2_c", 8), (452, "px2_e", 9), (461, "px2_f", 4), (402, "plc_shell", 3), (406, "plc_rock", 5), (411, "plc_fish", 3))
+         ((436, "px2_c", 8), (452, "px2_e", 9), (461, "px2_f", 9), (402, "plc_shell", 3), (406, "plc_rock", 5), (411, "plc_fish", 3))
          for i in range(n)]
 MIRRORED = (444, "px2_d01")
 
@@ -80,7 +80,7 @@ def mat(texture, transmission=None, orm=None, normal=None, **params):
                 params=({} if transmission is None else {"CxTransmission": transmission}) | params)
 
 
-PANE, SLAB, BALL = ("box", 1.6, 0.03, 2.4), ("box", 1.4, 0.5, 2.0), ("ball", 0.8)
+PANE, SLAB, BALL, STONE = ("box", 1.6, 0.03, 2.4), ("box", 1.4, 0.5, 2.0), ("ball", 0.8), ("stone", 0.8)
 GREEN = dict(CxAttenuationColor=(0.15, 0.75, 0.35), CxAttenuationDistance=0.5)
 
 ROWS = [
@@ -106,6 +106,14 @@ ROWS = [
     ]),
     # one behind another, down the line of sight
     ("stack", [(f"Behind {k}", PANE, mat(t, 1.0, CxRoughness=0.0)) for k, t in enumerate(("cxg_red", "cxg_green", "cxg_blue", "cxg_clear"))]),
+    ("kinds", [
+        ("CxPaneMask, lead by its alpha", PANE, mat("cxg_stain", 1.0, CxPaneMask=(1, 0.95, 0.75))),
+        ("CxDiffuseTransmission 0.8", PANE, mat("cxg_stain", 0.2, CxPaneMask=(1, 0.95, 0.75), CxDiffuseTransmission=0.8)),
+        ("CxBacking 3, a glowing room", PANE, mat("cxg_stain", 1.0, CxPaneMask=(1, 0.95, 0.75), CxBacking=3, CxBackingGlow=(3, 1.6, 0.6))),
+        ("CxSolid 1", BALL, mat("cxg_white", 1.0, CxRoughness=0.0, CxSolid=1)),
+        ("CxSolid 2, CxDispersion 0.36", STONE, mat("cxg_white", 1.0, CxRoughness=0.0, CxIor=2.4, CxSolid=2, CxDispersion=0.36)),
+        ("A row of cx_materials.2da", PANE, mat("cxg_blue", 1.0) | dict(by_table=True)),
+    ]),
 ]
 WALL = "Wall"
 STEP, FIRST_Y, MID_X, BEHIND = 13.0, 9.0, W * 5.0, 3.0
@@ -140,8 +148,15 @@ def ball(r, n=24, m=16):
     return v, t, f
 
 
+def stone(r):
+    """A ball of few faces, each flat."""
+    v, t, f = ball(r, 8, 5)
+    corners = [i for q in f for i in q[:3]]
+    return [v[i] for i in corners], [t[i] for i in corners], [(3 * k, 3 * k + 1, 3 * k + 2, k + 1) for k in range(len(f))]
+
+
 def mdl(name, shape, material, texture, alpha=1.0):
-    v, t, f = {"box": box, "ball": ball}[shape[0]](*shape[1:])
+    v, t, f = {"box": box, "ball": ball, "stone": stone}[shape[0]](*shape[1:])
     lines = [f"newmodel {name}", f"setsupermodel {name} NULL", "classification character", "setanimationscale 1",
              f"beginmodelgeom {name}", f"node dummy {name}", "  parent NULL", "endnode", "node trimesh glass", f"  parent {name}",
              "  ambient 1 1 1", "  diffuse 1 1 1", "  specular 0 0 0", "  shininess 1", f"  alpha {alpha}", "  render 1", "  shadow 1",
@@ -210,13 +225,13 @@ def area(work, things):
 def main(work):
     for name, (w, h, pixel) in TEXTURES.items():
         tga(work / f"{name}.tga", w, h, pixel)
-    seats, things = iter(SEATS), []
+    seats, things, table = iter(SEATS), [], []
 
     def seat(shape, material, texture, tag, label, x, y, alpha=1.0, mirrored=False):
         row, resref = MIRRORED if mirrored else next(seats)
         (work / f"{resref}.mdl").write_text(mdl(resref, shape, material, texture, alpha))
         things.append((row, tag, label, x, y))
-        return row
+        return row, resref
 
     wall = None
     for r, (name, exhibits) in enumerate(ROWS):
@@ -225,11 +240,16 @@ def main(work):
             material = f"cxg_{name}{k}"
             (work / f"{material}.mtr").write_text(mtr(m))
             x, dy = (MID_X, (n - 1 - k) * 0.9) if name == "stack" else (MID_X - (k - (n - 1) / 2) * 2.2, 0.0)
-            seat(shape, material, m["texture"], f"{name}{k}", label, x, y + dy, m.get("alpha", 1.0), "mirrored" in m)
+            by_table = "by_table" in m
+            _, model = seat(shape, None if by_table else material, m["texture"], f"{name}{k}", label, x, y + dy, m.get("alpha", 1.0), "mirrored" in m)
+            if by_table:
+                table.append((model, "****", "****", material))
         if wall is None:
-            wall = seat(("box", 16.0, 0.2, 4.0), None, "cxg_bars", f"wall{r}", WALL, MID_X, y - BEHIND)
+            wall, _ = seat(("box", 16.0, 0.2, 4.0), None, "cxg_bars", f"wall{r}", WALL, MID_X, y - BEHIND)
         else:
             things.append((wall, f"wall{r}", WALL, MID_X, y - BEHIND))
+    rows = "".join(f"{i} {' '.join(r)}\n" for i, r in enumerate(table))
+    (work / "cx_materials.2da").write_text("2DA V2.0\n\nModel Part Texture Material\n" + rows)
     area(work, things)
 
 

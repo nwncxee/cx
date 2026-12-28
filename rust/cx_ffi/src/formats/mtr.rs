@@ -22,13 +22,13 @@ pub struct MtrView {
 }
 
 /// Every struct of this ABI, as `MtrDef.LaidOut` measures it.
-const LAYOUT: [usize; 39] = layout! {
+const LAYOUT: [usize; 40] = layout! {
     MtrView { text params values text_len param_count value_count cut_short }
     Facts { shaders render_hint alpha_mode sample_framebuffer flow_space fluid_mode bits flow turbulence foam viscosity thickness clarity
         texture emissive }
     Word { len }
     Param { first count int }
-    ParamRowPod { roughness metallicness slot_flags custom_r custom_declared ext0 displacement_offset glass }
+    ParamRowPod { roughness metallicness slot_flags custom_r custom_declared ext0 displacement_offset glass look }
 };
 
 /// Whether C# lays the structs out as they are here: `theirs` are its numbers for [`LAYOUT`]. Asked before the first parse.
@@ -47,8 +47,29 @@ pub unsafe extern "C" fn cxrs_mtr_laid_out(theirs: *const i32, n: i32) -> i32 {
 /// `data` must be valid for `len` bytes and `out` writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_mtr_parse(data: *const u8, len: usize, out: *mut MtrView) -> *mut Material {
-    let file = unsafe { bytes_from_raw(data, len) };
-    let made = Material::parse(file).and_then(|m| Budget::endless().boxed(m).ok());
+    unsafe { hand_over(Material::parse(bytes_from_raw(data, len)), out) }
+}
+
+/// Parses the `own_len` bytes of a mesh's own material file with those of another laid over it, or where `over` is null without its
+/// words of glass. As [`cxrs_mtr_parse`] otherwise.
+///
+/// # Safety
+/// `own` and `over` must be valid for as many bytes as are said of them, `over` or null, and `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_mtr_parse_over(own: *const u8, own_len: usize, over: *const u8, over_len: usize, out: *mut MtrView) -> *mut Material {
+    let own = unsafe { bytes_from_raw(own, own_len) };
+    let made = if over.is_null() {
+        Material::parse_without_glass(own)
+    } else {
+        Material::parse_over(own, unsafe { bytes_from_raw(over, over_len) })
+    };
+    unsafe { hand_over(made, out) }
+}
+
+/// # Safety
+/// `out` must be writable.
+unsafe fn hand_over(made: Option<Material>, out: *mut MtrView) -> *mut Material {
+    let made = made.and_then(|m| Budget::endless().boxed(m).ok());
     let Some(made) = made else { return core::ptr::null_mut() };
     // the box is let go of first: what was borrowed through it before is no longer to be read after
     let at = Box::into_raw(made);
@@ -126,6 +147,13 @@ mod tests {
             cxrs_mtr_fold(m, &mut row);
             assert_eq!(row.specularity, 0.5);
             cxrs_mtr_free(m);
+
+            let glass = b"parameter float CxTransmission 1\n";
+            for (over, len, params) in [(glass.as_ptr(), glass.len(), 3), (glass.as_ptr(), 0, 2), (null(), 0, 2)] {
+                let m = cxrs_mtr_parse_over(file.as_ptr(), file.len(), over, len, view.as_mut_ptr());
+                assert_eq!(view.assume_init_ref().param_count, params);
+                cxrs_mtr_free(m);
+            }
 
             let none = cxrs_mtr_parse(null(), 0, view.as_mut_ptr());
             assert_eq!((view.assume_init_ref().param_count, none.is_null()), (0, false));

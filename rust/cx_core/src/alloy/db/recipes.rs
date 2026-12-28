@@ -23,7 +23,7 @@ use crate::graphics::tex_table::MAX_SLOTS;
 /// Texture slots of a recipe: the diffuse, seven maps and the four palettes of a content pair.
 pub const TEXTURES: usize = 12;
 /// Floats of `ParamRow`.
-pub const PARAMS: usize = 30;
+pub const PARAMS: usize = 46;
 /// The one of them that makes a material glass.
 const TRANSMISSION: usize = 22;
 /// Recipes whose look moved that a reclassification names; past them it says only that there were more.
@@ -150,7 +150,7 @@ const TENANCY: u8 = DYNAMIC | OVERRIDDEN;
 
 /// A recipe's material as C# worked it out.
 #[repr(C)]
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Terms {
     pub ambient: [f32; 4],
     pub diffuse: [f32; 4],
@@ -170,6 +170,28 @@ pub struct Terms {
     /// The full registry refused one of the textures.
     pub refused: u8,
     pub src: u8,
+}
+
+impl Default for Terms {
+    fn default() -> Self {
+        Terms {
+            ambient: [0.0; 4],
+            diffuse: [0.0; 4],
+            feat_f: [0.0; 4],
+            params: [0.0; PARAMS],
+            feat: 0,
+            content: 0,
+            row: 0,
+            slots: 0,
+            textures: [0; TEXTURES],
+            waits: 0,
+            flags: 0,
+            said: 0,
+            faces: 0,
+            refused: 0,
+            src: 0,
+        }
+    }
 }
 
 /// Where a mesh lies in its model.

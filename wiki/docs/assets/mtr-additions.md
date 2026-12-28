@@ -146,6 +146,13 @@ One line turns a material into glass under Alloy: `parameter float CxTransmissio
 | `parameter float CxThickness 0.3` | `0`–`100` metres | `0` | `0` is a flat pane, which bends nothing. Above `0` it is solid and bends what is behind it. |
 | `parameter float CxAttenuationColor 0.2 0.8 0.4` | `0`–`1` each | white | The colour that light takes on inside solid glass (linear RGB). |
 | `parameter float CxAttenuationDistance 0.5` | metres | none | How far light travels in the glass before it has that colour. Shorter is deeper. |
+| `parameter float CxPaneMask 2 0.3 0.5` | mode, low, high | all pane | Which parts of the texture are glass. Everything else stays an ordinary solid surface. See [below](#frames-and-lead-cxpanemask). |
+| `parameter float CxDiffuseTransmission 0.8` | `0`–`1` | `0` | How much of the light that does not pass straight through arrives from the far side instead of the near one. Makes stained glass glow when lit from behind. |
+| `parameter float CxBacking 3` | `0`–`100` metres | `0` (off) | Shows a made-up room this deep behind the pane instead of what is really there. |
+| `parameter float CxBackingColor 0.35 0.32 0.28` | `0`–`1` each | as shown | Colour of that room's walls (linear RGB). The area's ambient light lights them. |
+| `parameter float CxBackingGlow 3 1.6 0.6` | `0`–`16` each | `0` (dark) | Light in that room (linear RGB). Full strength at night and indoors, faint in full daylight. |
+| `parameter float CxSolid 1` | `0`, `1`, `2` | `0` | A solid body that light really travels through: `1` is rounded (crystal ball, orb, bottle stopper), `2` is a cut stone (gem, crystal shard). See [below](#crystal-balls-and-gems-cxsolid). |
+| `parameter float CxDispersion 0.36` | `0`–`1` | `0` | Rainbow edges: how far red and blue part inside a solid body. `0.36` is diamond. Needs `CxSolid`. |
 
 ```text
 // A clear window pane
@@ -168,20 +175,145 @@ parameter float CxAttenuationDistance 0.1
 texture0 my_bottle
 ```
 
-- **Texture alpha** is how much of the glass the texture's colour covers. At `0` there is no glass there at all, which makes a hole. For evenly tinted glass, use an opaque texture.
+- **Texture alpha** is how much of the glass the texture's colour covers. At `0` there is no glass there at all, which makes a hole. For evenly tinted glass, use an opaque texture. With `CxPaneMask 1` the alpha only separates pane from frame, and the whole pane is painted.
 - **Leaded windows:** with `CxOrm 1`, whatever is metal in `texture11`'s blue channel lets no light through. Paint the lead there.
 - **Normal maps** (`texture1`) ripple the reflection, and the view through solid glass.
 - **Other players:** the vanilla game, and CX with **Glass** switched off, draw the texture and its alpha as before. Pick an alpha that looks right there too, and keep `transparency 1`.
+- **Self-illumination:** many old models give their glass a `selfillumcolor`, which makes clear glass look milky or white. On a glass material `CxEmissiveStrength` scales that colour along with the `texture5` map, so `CxEmissiveStrength 0` turns it off.
 - **Settings:** `glass.enabled` is on by default and a server can hold it. `glass.layers` (default `4`) is how many panes in a row still show each other.
+
+### Frames and lead: `CxPaneMask`
+
+One texture often holds the panes and the wood, lead or wall around them. `CxPaneMask <mode> <low> <high>` tells them apart by a measure of the texture itself:
+
+| Mode | Measures | Good for |
+| --- | --- | --- |
+| `1` | alpha | a texture whose alpha you paint yourself |
+| `2` | luminance, dark `0` to bright `1` | bright panes in dark lead |
+| `3` | saturation, grey `0` to pure colour `1` | coloured panes in grey stone or lead |
+| `4` | blue minus red, `-1` to `1` | bluish panes in brown wood |
+| `5` | the alpha of `texture11` | a mask painted by hand, for whatever the others cannot tell apart |
+
+A texel at `low` or under is frame, one at `high` or over is pane, with a soft edge between. Put the larger number first to turn it round: `CxPaneMask 1 1 0` makes the transparent parts the pane. The numbers are those an image editor shows, divided by 255. A frame keeps the texture's own alpha, so holes around it stay holes (with mode `1` the alpha is the mask, and the frame is solid).
+
+Mode `5` works with or without `CxOrm 1`. Either way the red channel of `texture11` still darkens ambient light, so leave it white if you want only the mask. Without a `texture11` the whole texture is pane.
+
+The mask also limits `CxClearcoat` on a material that is not glass, so an opaque painted window can have glossy panes in a matt frame.
+
+### Crystal balls and gems: `CxSolid`
+
+`CxThickness` bends the view as a slab of glass does. `CxSolid` follows the light through a whole body instead: in at the surface you look at, on to the far side, and out again, thrown back inside up to twice on the way. A crystal ball therefore shows the scene behind it upside down.
+
+- **Shape:** the body is a sphere or egg that just fits the box around the mesh. Balls, stoppers and compact stones look right. A long bent shape such as a whole bottle does not, so use `CxThickness` there.
+- **`CxSolid 2`** adds facets on the far side of the stone, on top of the ones you model. They turn with the object, which makes it sparkle. A stone only a few pixels wide loses them.
+- **Colour:** `CxAttenuationDistance` counts the real way the light took, so keep it near the size of the body. `CxThickness` and `CxBacking` do nothing here.
+- **What it shows:** whatever is on your screen, and the area's reflection probe where the light goes somewhere the screen does not show.
+- **One mesh, one body:** CX joins meshes of a tile that share a material and never move into one, and that one no longer knows where each body was. It then ignores `CxSolid` and uses `CxThickness`. Give each body on a tile a `.mtr` of its own. Skinned meshes ignore `CxSolid` too.
+
+### Recipes
+
+```text
+// Stained glass that glows with the sun or a lamp behind it
+transparency 1
+parameter float CxTransmission 0.35
+parameter float CxDiffuseTransmission 0.8
+parameter float CxPaneMask 2 0.12 0.25
+texture0 my_stained
+
+// Painted window on an opaque wall texture: only the panes shine
+parameter float CxClearcoat 1.0
+parameter float CxClearcoatRoughness 0.08
+parameter float CxPaneMask 3 0.15 0.3
+texture0 my_house_wall
+
+// Window onto a dark room that lights up at night
+parameter float CxTransmission 0.8
+parameter float CxPaneMask 2 0.25 0.4
+parameter float CxBacking 3
+parameter float CxBackingGlow 3 1.6 0.6
+texture0 my_house_window
+
+// Crystal ball
+transparency 1
+parameter float CxTransmission 1.0
+parameter float CxRoughness 0
+parameter float CxSolid 1
+parameter float CxIor 1.5
+texture0 my_ball
+
+// Cut gem, 5 cm across
+transparency 1
+parameter float CxTransmission 1.0
+parameter float CxRoughness 0
+parameter float CxSolid 2
+parameter float CxIor 1.77
+parameter float CxDispersion 0.3
+parameter float CxAttenuationColor 0.8 0.05 0.1
+parameter float CxAttenuationDistance 0.05
+texture0 my_ruby
+
+// Frosted lamp glass around a light
+transparency 1
+parameter float CxTransmission 0.5
+parameter float CxRoughness 0.6
+parameter float CxDiffuseTransmission 0.7
+texture0 my_lantern
+```
+
+- **The room** is a row of boxes 3 metres wide and high behind the wall, so neighbouring windows look into neighbouring rooms. It needs no geometry and works on a solid wall. The texture's colour still tints it.
+- **The glow lights only the window.** Place a light of your own if it should fall on the street.
 
 What it does not do:
 
+- `CxPaneMask` moves the whole material to the glass pass, its frame too. The frame draws without `CustomSpecularColor`, `CxClearcoat` and `CxSheenColor`, and with less smoothing than other solid surfaces. Where the windows are a small part of a large wall texture, prefer the glossy `CxClearcoat` recipe.
+- The room behind `CxBacking` is empty, lines up with the wall rather than with your windows, and does not show in water reflections.
+- Light passes through `CxDiffuseTransmission` onto the pane alone. It throws no coloured light on the floor.
 - Glass casts no shadow, and neither does lead painted on it. Make the lead a mesh of its own if you want its shadow.
-- It bends only what is on the screen. Where the bent view would leave the screen, you see straight through.
+- It bends only what is on the screen. Where the bent view would leave the screen, you see straight through, or in a `CxSolid` body the area's reflection probe.
 - Smoke, spells and glowing surfaces behind a pane are drawn over it, sharp and untinted. Other see-through surfaces in front of a pane are drawn as if behind it.
 - Glass under a water surface, or in a water reflection, is not drawn. In item and character previews it is a plain see-through surface.
 - A custom `customShaderVS` / `customShaderFS` pair in the same `.mtr` is not used while the material draws as glass.
 - Scripts can change `CxRoughness` with `SetMaterialShaderUniform…`, but none of the other lines here.
+
+## Giving a material to one part of a model
+
+A `.mtr` belongs to a texture name, so it changes every mesh that uses the texture. Often you want less than that: the window of a house but not its wall, or the globe of a lantern but not its frame. A file called `cx_materials.2da` in your hak or NWSync content does it without touching a model. The vanilla game never reads it.
+
+Each row picks meshes and names a `.mtr` that CX lays over the material they already have.
+
+| Column | What to write |
+| --- | --- |
+| `Model` | The model's resref, such as `tno01_a01_01`. |
+| `Part` | The name of the node inside the model, as the `.mdl` or your modelling program shows it. |
+| `Texture` | The material the mesh uses now: its `materialname`, or its `bitmap` if it has none. |
+| `Material` | The `.mtr` to lay over it, without the extension. `****` keeps the mesh from being glass. |
+
+```text
+2DA V2.0
+
+    Model        Part      Texture         Material
+0   ****         ****      tno01_glass*    cx_window
+1   plc_lantern  globe     ****            cx_lantern
+2   tno01_shop   ****      tno01_glass02   ****
+```
+
+```text
+// cx_window.mtr
+transparency 1
+parameter float CxTransmission 0.8
+parameter float CxRoughness 0.2
+```
+
+Here every mesh whose texture starts with `tno01_glass` becomes glass, wherever it is, and so does the globe of one lantern. The shop keeps its painted window.
+
+- **Matching:** `****` in `Model`, `Part` or `Texture` means any, and a `*` at the end means "starts with". Upper and lower case are the same. A row needs a `Model` or a `Texture`; one with neither is left out, and `cx.log` says so. A table can hold 16,384 rows and name 1,024 different materials.
+- **Order:** when several rows match a mesh, the last one counts. Put the general rows first and the exceptions after them.
+- **What changes:** only what the `.mtr` says. Its parameters, textures, `renderhint`, `transparency` and `twosided` replace the mesh's own, and anything it leaves out stays as it was. It does not need a `texture0`, so one `cx_window.mtr` can serve windows with a hundred different textures.
+- **Any material line works,** not just glass: you can give one part `CxClearcoat` or a normal map.
+- **Shaders:** a `customShaderVS` / `customShaderFS` pair in the `.mtr` is ignored. The mesh keeps its own.
+- **`****` as the material** takes the glass lines out of the mesh's own `.mtr` and keeps the rest. An empty or missing cell does not mean `****`; that row is left out.
+- **Scripts:** if a script swaps the material with `ReplaceObjectTexture`, the row is matched against the new material's name. A new name without a `.mtr` of its own changes only the picture: the mesh keeps the row it had.
+- **Changing the file:** CX reads it when a module or its content loads and when a new area appears.
 
 ## Extra material texture slots (`texture7`–`texture10`)
 

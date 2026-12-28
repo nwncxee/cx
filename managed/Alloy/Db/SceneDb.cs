@@ -516,7 +516,8 @@ public static partial class SceneDb
     public static readonly Col<PartMaterial> PartMtl = Bind<PartMaterial>(nameof(PartMtl), MaxParts);
     /// <summary>The resolved <c>.mtr</c> for this part, shared by every part whose mesh names the same
     /// material; null when the mesh names none or it could not be read. Its texture names win over the
-    /// mesh's.</summary>
+    /// mesh's. It is the engine's, which scripts name: what a row of <see cref="MaterialRows"/> lays over it, only
+    /// <see cref="DrawRecipe.Mtr"/> has.</summary>
     public static readonly MtrDef?[] PartMtr = new MtrDef?[MaxParts];
     /// <summary>True when <see cref="PartMtr"/> carries a runtime override from <c>Gob::ReplaceTexture</c> or
     /// <c>Gob::RestoreTexture</c> rather than the mesh's own <see cref="MtrDef.Of"/> -- distinguishing an

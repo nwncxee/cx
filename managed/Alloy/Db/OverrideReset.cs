@@ -63,6 +63,7 @@ internal static class OverrideReset
     /// that landed late, and follow a watched mask that landed or failed. Allocation-free.</summary>
     internal static void Tick()
     {
+        MaterialRows.Sync();
         ResetState s = _s;
         bool landed = TexRegistry.TakeMaskLanded();
         bool streamMoved = TexRegistry.TakeStreamMaskChanged(s.StreamMasks);
@@ -83,6 +84,17 @@ internal static class OverrideReset
         Rederive(s, landed);
         if (streamMoved && !full) CasterPass.NotifyStreamMasks(s.StreamMasks);
         s.StreamMasks.Clear();
+    }
+
+    /// <summary>Game thread: <see cref="MaterialRows"/> reads another table than <paramref name="was"/>, and what is drawn by the rows that
+    /// differ takes its material again. A tile keeps the meshes it was merged into until its model is loaded anew.</summary>
+    internal static void RowsMoved(MaterialRows.Table? was)
+    {
+        var which = new HashSet<int>();
+        if (DrawRecipe.RowsMoved(was, which) == 0) return;
+        PartTree.Rewrite(which);
+        CasterPass.ListChanged();
+        CasterPass.ShadowInvalidate();
     }
 
     /// <summary>Read <paramref name="name"/>'s material again: a change goes on <see cref="ResetState.Changed"/>, a

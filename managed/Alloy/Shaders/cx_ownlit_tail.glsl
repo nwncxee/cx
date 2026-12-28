@@ -16,6 +16,9 @@
     float envMix = 0.0;
     // the probe's share alone takes it: the legacy env share is already the light arriving here
     float reflShade = 1.0;
+#ifdef CX_GLASS
+    float glassShade = 1.0;   // the same shade, for the probe seen through a solid body
+#endif
 #ifdef CX_DEFERRED
     // CX-188: the legacy env pattern, 0 wherever that branch does not run -- the rest of d(env)/d(diffuse)
     // (envMix, the grey level, reflW) is already in scope at the G-buffer write below
@@ -30,6 +33,9 @@
         reflShade = CxReflShade(uAreaAmbient * skyView + sunRefl, uAreaAmbient + uAreaDiffuse);
 #else
         reflShade = CxReflShade(uAreaAmbient * skyView + sun, uAreaAmbient + uAreaDiffuse);
+#endif
+#ifdef CX_GLASS
+        glassShade = reflShade;
 #endif
         vec2 reflAb = CxEnvBrdf(reflNoV, sqrt(rough)) * vec2(1.0, cxFresnel);
         // a classic material rises as inc_lighting.shd:2849's fEnvironmentSpecularity does, damped by sqrt(roughness)
@@ -114,6 +120,11 @@
     //     from "the surface is dark", which no composite frame can do.
     if (uViz == 9) { frag = vec4(total, 1.0); return; }
 #ifdef CX_GLASS
+    // of the light the paint scatters, CxDiffuseTransmission's share came in from the far side in place of the near one
+    float farShare = look.far * pane;
+    if (farShare > 0.0)
+        total = mix(total, CxLitFloor(CxGlassFar(vWorld, N, Ng, vDepth, (slots & CX_SLOT_NOSHADOW) == 0, matAmbient, matDiffuse)
+                                      * (kd * coatT * wxTransmit) + d.emi.rgb), farShare);
     // the light that goes through is not scattered back: what is left is the share that stays, and the glass's own glow
     total = mix(total, max(d.emi.rgb, vec3(0.0)), gGlassT) * coverage;
     // the texture's alpha is how much of the pane its colour covers, but a texel with none is a hole, not a clear pane
@@ -258,14 +269,38 @@
     {
         // The copy already holds the fog of the whole ray, so the glass takes its share of what stood behind it alone:
         // the veil in front of the pane is not tinted by it.
-        float thick = max(d.ext0.w, 0.0) * length(d.model[0].xyz) * glassHere;
+        // a solid body is as thick as the light's way through it, and shows what lies where that comes out
+        bool solid = look.solid != 0;
+        float ior = max(d.ext0.z, CX_GLASS_IOR_MIN), thick;
+        vec3 behind = vec3(0.0);
+        if (solid)
+        {
+            CxGlassBody body = CxGlassBodyOf(d.spc, d.ext0.w);
+            CxGlassRay ray = CxGlassThrough(body, look.solid, d.model, vWorld, V, N, ior, max(length(dp1), length(dp2)));
+            thick = ray.went * glassHere;
+            vec3 env;
+            vec4 scr = CxGlassLeave(ray, V, gGlassRough * glassHere, glassShade, (ambient + diffuse) * CX_ENV_GREY_LIN,
+                                    body.dispersion > 0.0, env);
+            behind = scr.rgb + (1.0 - scr.a) * CxFogReveal(env * kh, vWorld, vDepth, d.ext2.w);
+        }
+        else thick = max(d.ext0.w, 0.0) * length(d.model[0].xyz) * glassHere;
         vec3 thru = (1.0 - reflW) * CxGlassAbsorb(d.ext1, thick) * mix(vec3(1.0), gGlassTint * gGlassT, coverage);
         vec3 veil = CxFogReveal(vec3(0.0), vWorld, vDepth, d.ext2.w);
-        vec3 behind = CxGlassBehind(vWorld, V, N, vDepth, max(d.ext0.z, CX_GLASS_IOR_MIN), thick, gGlassRough * glassHere);
+        // a room stands at the pane, so it takes the pane's own fog; through a hole in the texture the scene still shows
+        bool room = look.deep > 0.0;
+        // the same goes for the hole in a solid body, seen as straight through as in a pane without thickness
+        if (!(solid || room) || glassHere < 1.0)
+        {
+            vec3 straight = CxGlassBehind(vWorld, V, N, vDepth, ior, solid ? 0.0 : thick, gGlassRough * glassHere);
+            behind = solid ? mix(straight, behind, glassHere) : straight;
+        }
+        if (room)
+            behind = mix(behind, CxFogReveal(CxGlassRoom(look, vWorld, V, Ng, dp1, dp2, vec4(d.model[3].xyz, d.emi.w), gGlassRough) * kh,
+                                             vWorld, vDepth, d.ext2.w), glassHere);
         outC = vec4(outC.rgb + thru * max(behind - veil, vec3(0.0)), d.rot.w);
         // how much of the pixel is not the scene standing where its motion says: what the pane mirrors and scatters, and
-        // half of a view it has bent
-        float share = max(max(reflW.r, max(reflW.g, reflW.b)), max((1.0 - gGlassT) * coverage, thick > 0.0 ? 0.5 : 0.0));
+        // half of a view it has bent, or of a room that is not in the scene
+        float share = max(max(reflW.r, max(reflW.g, reflW.b)), max((1.0 - gGlassT) * coverage, thick > 0.0 || room || solid ? 0.5 : 0.0));
         fragReact = CxReactiveAlpha(share * glassHere * d.rot.w);
     }
 #endif

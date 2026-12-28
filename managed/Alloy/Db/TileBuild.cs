@@ -172,6 +172,7 @@ public static partial class TileBuild
     {
         ModelDef? def = ModelCache.Acquire(model);
         if (def == null) { _refusedModel++; Refuse($"no model '{model}'"); return -1; }
+        MaterialRows.Sync(scene.Value);
         WarmMaterials?.Invoke(def);
         int t = -1;
         if (rot != null) { StaticObject = PlaceStatic(scene, def, pos, rot.Value); t = StaticObject.IsNull ? -1 : StaticTile; }

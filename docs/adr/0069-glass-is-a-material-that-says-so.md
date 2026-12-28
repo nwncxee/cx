@@ -33,4 +33,22 @@ Glass casts no shadow, is not in probe captures or planar reflections, and write
 a pane are composited behind it, and particles and glows behind a pane are laid over it, for they come after it. Model views draw
 it as the blended surface. Each is a step of its own on top of this one.
 
+## Addendum 2026-12-28: panes, far light and rooms
+
+`CxPaneMask`, `CxDiffuseTransmission`, `CxBacking` with its colour and glow, `CxSolid` and `CxDispersion` ride in the four floats
+of the draw record that hold a specular colour, for glass takes its own from its index. They are packed as whole numbers, so the
+record does not grow and the pass binds nothing new. The price is that the frame of a masked pane cannot have a
+`CustomSpecularColor`.
+
+A solid body (`CxSolid`) is the ellipsoid that fits its mesh's local box, and the shader follows the light through it. The box is
+packed over the room's words and the thickness, for a body has neither. The record's last place looked free, since glass writes no
+motion vectors, but the stage itself reads it to tell whether a part has come to rest. A mesh merged out of several nodes, or a
+skinned one, has no such box and falls back to `CxThickness`. `CxDispersion` splits only the ray that leaves the body.
+
+The mask holds back a clear coat on other materials too. That is shaded in the lit stage, whose text therefore changed; a material
+without a mask gets the same value from it.
+
+A room behind a pane is laid out in world metres from the pane's plane, not from its texture. It is not in the scene: it replaces
+what the copy shows, takes the pane's own fog, and lies to neither the depth buffer nor the probe.
+
 `tools/live/showcase/glass` is the area that shows the parameters side by side, with a stock surface as the control.
