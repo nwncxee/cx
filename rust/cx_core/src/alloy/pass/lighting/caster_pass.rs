@@ -159,9 +159,13 @@ pub const fn caster_dyn_cadence_holds(
         return false;
     }
     let half_limit: i64 = (dyn_full as i64) + (CASTER_DYN_HALF_RANKS as i64);
-    let period: i64 = if (rank as i64) >= half_limit { 4 } else { 2 };
     let phase: i64 = (frame_seq as i64) + (slot as i64);
-    (phase % period) != 0
+    // Each period is spelled out: by a divisor that varies the proof hangs on what else the module holds.
+    if (rank as i64) >= half_limit {
+        phase % 4 != 0
+    } else {
+        phase % 2 != 0
+    }
 }
 
 /// Sun dynamic cascade cadence hold (`CasterPass.Sun.cs:276`), overflow-free in `i64`.
