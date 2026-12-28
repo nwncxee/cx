@@ -251,19 +251,23 @@ fn what_changes_for_all_is_walked_for_all() {
     let p = pass();
     w.frame(&mut rig, &p);
     let area = Pass { flags: flags::HAVE_AREA, ..p };
-    for changed in [
-        Pass { radius_mult: 2.0, ..p },
-        Pass { flicker: 0.5, ..p },
-        Pass { blind: 99, ..p },
-        Pass { sun_ambient: [0.1; 3], ..p },
-        Pass { sun_diffuse: [0.1; 3], ..p },
-        Pass { flags: flags::WANTS, ..p },
-        Pass { flags: flags::BAKE_MOVED, ..p },
-        area,
-        Pass { flags: flags::HAVE_AREA | flags::NIGHT, ..p },
-        Pass { diffuse: [1.0; 3], ..area },
-        Pass { ambient: [1.0; 3], ..area },
+    // one thing at a time
+    for (was, changed) in [
+        (p, Pass { radius_mult: 2.0, ..p }),
+        (p, Pass { flicker: 0.5, ..p }),
+        (p, Pass { overbright: 0.5, ..p }),
+        (p, Pass { blind: 99, ..p }),
+        (p, Pass { sun_ambient: [0.1; 3], ..p }),
+        (p, Pass { sun_diffuse: [0.1; 3], ..p }),
+        (p, Pass { flags: flags::WANTS, ..p }),
+        (p, Pass { flags: flags::BAKE_MOVED, ..p }),
+        (p, area),
+        (area, Pass { flags: flags::HAVE_AREA | flags::NIGHT, ..p }),
+        (area, Pass { diffuse: [1.0; 3], ..area }),
+        (area, Pass { ambient: [1.0; 3], ..area }),
     ] {
+        w.frame(&mut rig, &was);
+        assert_eq!(w.frame(&mut rig, &was).how, how::KEPT);
         assert_eq!(w.frame(&mut rig, &changed).how, how::WHOLE);
         assert_eq!(w.frame(&mut rig, &changed).how, if changed.flags & (flags::WANTS | flags::BAKE_MOVED) != 0 { how::WHOLE } else { how::KEPT });
     }

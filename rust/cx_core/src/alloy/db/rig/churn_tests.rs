@@ -35,7 +35,6 @@ struct Lamp {
 
 /// A row, floats by their bits.
 type Row = (i64, [u32; 3], u32, [u32; 3], bool);
-
 struct Session {
     /// The rig reads it where it lies.
     w: Box<World>,
@@ -210,7 +209,7 @@ impl Session {
     /// Something happens.
     fn event(&mut self) {
         let (n, m) = (self.lamps.len(), self.objects.len());
-        match self.roll(22) {
+        match self.roll(23) {
             0 if m < 20 => {
                 let flags = [STATIC, STATIC, 0, CREATURE][self.roll(4)];
                 let id = self.w.object(flags);
@@ -303,6 +302,7 @@ impl Session {
                 self.rig.revoke();
                 (self.past.clear(), self.ghosts.clear());
             }
+            22 if self.roll(8) == 0 => self.p.overbright = [0.0, 0.5, 1.0][self.roll(3)],
             19 if n > 0 && self.tiles.len() < 3 => {
                 // a lamp becomes a tile's, and so ambient
                 let k = self.roll(n);

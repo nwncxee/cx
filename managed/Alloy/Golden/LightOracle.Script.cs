@@ -64,6 +64,7 @@ internal static partial class RecipeOracle
             Lit("a lamp on a cart", LitCart);
             Lit("a tile's lamp that stands", LitDusk);
             Lit("a campfire that is moved", LitCampfire);
+            Lit("brighter than white", LitOverbright);
         }
 
         private void Lit(string name, Action play) => Seats(name, () =>
@@ -979,6 +980,12 @@ internal static partial class RecipeOracle
             int row = fire.Index;
             Leaves(fire); fire = Lights(t, SceneDb.ObjPos[row], Still); Folds("made anew where it is", 3);
             Leaves(wall); Folds("the lamp on the wall goes", 3);
+        }
+
+        private void LitOverbright()
+        {
+            Lights(LampModel("orc_bright", LampNode(new Vector3(2f, 1f, 0.5f), 8f)), new Vector3(10, 10, 2), Still); Folds("one that stands", 3);
+            foreach (float v in (float[])[1f, 0.25f, 0f]) { Lighting.Overbright.V = v; Folds(string.Create(CultureInfo.InvariantCulture, $"overbright {v}"), 2); }
         }
 
         private void LitQuiet()
