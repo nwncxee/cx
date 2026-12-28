@@ -1790,6 +1790,10 @@ public static unsafe partial class EngineLayout
     public static readonly int AtkDamage = Field<short>("CNWCCombatAttackData", "damage");
     /// <inheritdoc cref="AtkAttacker"/>
     public static readonly int AtkResult = Field<byte>("CNWCCombatAttackData", "result");
+    /// <summary>CNWCCombatAttackData -&gt; which weapon struck: 1 the right hand's, 2 the left's, 3 to 5 a creature's own, 6 the
+    /// right hand's extra attacks, 7 and 8 bare fists. <c>SpawnHitVisuals</c> compares the byte with 7 on both builds (Linux
+    /// @0x82b310, Windows rva 0x80bd3e).</summary>
+    public static readonly int AtkHand = Field<byte>("CNWCCombatAttackData", "hand");
 
     /// <summary>Non-zero stops <c>Scene::HitCheck</c> after the static pass. A DWORD, written by
     /// <c>CHitInfo::Reset</c> (@0x45fa90 / rva 0xd3090); the whole record is 0x80 bytes and identical on both

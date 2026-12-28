@@ -182,10 +182,10 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("decals"u8);
         // CX-273: the ground decals into their layer, off the list the cull just compacted and against the prepass
         // depth, before the first surface that folds them in is drawn
-        if (!VkDecalPass(vk, cl, _gOpaqueEnd, DecalEnd(), vp, viewport, near, far,
-                         lightingOn && perspective && !_capturing && _depthPrepass && viewport[0] == 0 && viewport[1] == 0,
-                         indirect, log)) return false;
+        bool folds = lightingOn && perspective && !_capturing && _depthPrepass && viewport[0] == 0 && viewport[1] == 0;
+        if (!VkDecalPass(vk, cl, _gOpaqueEnd, DecalEnd(), vp, viewport, near, far, folds, indirect, log)) return false;
         cl.EndLabel();
+        VkSpillPass(vk, cl, s, in vp, viewport, folds, log);
 
         cl.BeginLabel("G-buffer"u8);
         // The rig was staged before the prepass. UploadedLights covers live and baked tile-volume lights.
@@ -400,6 +400,7 @@ public sealed unsafe partial class AlloyRenderer
             if (FluidWater.SplashesActive && (FluidWater.HasActiveDrips || _vkFluid.Area.Current.DripTailFrames > 0))
                 VkFluidDripOnlyPass(vk, cl, s, w, h, in vp, in view, viewport, near, far, log);
         }
+        VkSpillFly(vk, cl, s, w, h, in vp, in view, viewport, near, far, log);
         long tAdd0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Water = tAdd0 - tWater0;
         if (!_capturing && _gWaterEnd < _gAddEnd)

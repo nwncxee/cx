@@ -36,7 +36,7 @@ internal static class SsboSlots
     internal const uint CullSrc = 8, CullSphere = 9, CullCmd = 10, CullOut = 11, CullCount = 12, CullKey = 13, CullRej = 14, CullBox = 15,
                         GatherSrc = 8, GatherCmd = 10, GatherCount = 11, CastSphere = 12,
                         GrassFaces = 8, GrassPatches = 9, GrassOut = 10, GrassCmd = 11,
-                        ReadbackOut = 8;
+                        ReadbackOut = 8, SpillPages = 8, SpillRows = 9;
     /// <summary>The GPU goldens' fixture: the cases in, the stage's own answers out. The G-buffer golden reads
     /// the chart beside them on <see cref="Chart"/>, so neither may take that point.</summary>
     internal const uint GoldenIn = 8, GoldenOut = 9;
@@ -82,7 +82,7 @@ internal static class SsboSlots
         ["CxWxCmd"] = WxCmd, ["CxWxDrops"] = WxDrops, ["CxWxDropsOut"] = WxDrops,
         ["CxHaloBuf"] = Halos, ["CxHaloFade"] = HaloFade, ["CxGobGlowBuf"] = Glow, ["CxTrigBuf"] = Trig, ["CxGuiBuf"] = Gui,
         ["CxProbeShOut"] = ProbeSh, ["CxBonePrevBuf"] = BonesPrev, ["CxDanglyPrevBuf"] = DanglyPrev,
-        ["CxContentBuf"] = Content,
+        ["CxContentBuf"] = Content, ["CxSpillPages"] = SpillPages, ["CxSpillRows"] = SpillRows,
         ["CxGoldenIn"] = GoldenIn, ["CxGoldenOut"] = GoldenOut,
     };
 

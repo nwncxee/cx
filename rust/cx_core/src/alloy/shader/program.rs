@@ -37,6 +37,7 @@ pub enum Id {
     Water,
     WaterFluid,
     FluidObs,
+    SpillFloor,
     HighlightMask,
     GlowOcclude,
     Motion,
@@ -66,6 +67,8 @@ pub enum Id {
     AirDustUp,
     FluidSplash,
     FluidUnderwater,
+    /// The free fluids' parcels, into the velocity frame generation moves what it makes by.
+    SpillMotion,
     /// Not a program: the lit pair ahead of its splice, which a content pair is made from.
     ContentLit,
     /// The layered shadow caster, and the one that punches a cutout's holes.
@@ -78,7 +81,7 @@ pub enum Id {
 }
 
 /// Every id, by its number.
-pub const IDS: [Id; 50] = [
+pub const IDS: [Id; 52] = [
     Id::Fullbright,
     Id::Lit,
     Id::LitDeferred,
@@ -96,6 +99,7 @@ pub const IDS: [Id; 50] = [
     Id::Water,
     Id::WaterFluid,
     Id::FluidObs,
+    Id::SpillFloor,
     Id::HighlightMask,
     Id::GlowOcclude,
     Id::Motion,
@@ -124,6 +128,7 @@ pub const IDS: [Id; 50] = [
     Id::AirDustUp,
     Id::FluidSplash,
     Id::FluidUnderwater,
+    Id::SpillMotion,
     Id::ContentLit,
     Id::CasterDepth,
     Id::CasterMasked,
@@ -419,8 +424,8 @@ fn stages(id: Id, c: &mut Ctx) -> Result<ResolvedText, &'static str> {
         Id::HighlightMask => fixed(c, "cx_depth_v", "cx_hilitemask_f"),
         Id::Depth => fixed(c, "cx_depth_v", "cx_depth_f"),
         Id::DepthKey => fixed(c, "cx_depthkey_v", "cx_depthkey_f"),
-        Id::FluidObs => {
-            let (vs, fs) = c.shipped(Files("cx_flobs_v", "cx_flobs_f"));
+        Id::FluidObs | Id::SpillFloor => {
+            let (vs, fs) = c.shipped(Files("cx_flobs_v", if id == Id::FluidObs { "cx_flobs_f" } else { "cx_spfloor_f" }));
             let fs = bindless(&vs, &fs);
             pair(c.finish(&vs, true), c.finish(&fs, true))
         }
@@ -561,6 +566,10 @@ fn effect(id: Id, c: &mut Ctx) -> ResolvedText {
         Id::AirParticles => c.shipped(Files("cx_airpart_v", "cx_airpart_f")),
         Id::AirRibbons => c.shipped(Files("cx_airribbon_v", "cx_airribbon_f")),
         Id::FluidSplash => c.shipped(Files("cx_flpart_vs", "cx_flpart_fs")),
+        Id::SpillMotion => {
+            let (vs, fs) = c.shipped(Files("cx_flpart_vs", "cx_flpart_mot_f"));
+            (define(&vs, MOTION), fs)
+        }
         Id::FluidUnderwater => c.shipped(Files("cx_post_vs", "cx_flunder_fs")),
         _ => c.shipped(PARTICLE),
     };

@@ -81,6 +81,7 @@ internal static class FrameGen
             if (!MotionVectors.Record(vk, cl, viewport, vp, vpClean, depth, log)) { Refuse("the velocity pass did not build", log); return; }
             MotionVectors.RollHistory();
         }
+        AlloyRenderer.VkSpillMotion(vk, cl, MotionVectors.Velocity, viewport, in MotionVectors.Prev, near, far, log);
         var f = new RustAlloyFrameGenFrame
         {
             Screen = screen.Value, Depth = depth.Value, Motion = MotionVectors.Velocity.Value,

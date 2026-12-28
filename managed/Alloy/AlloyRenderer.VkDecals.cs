@@ -70,7 +70,7 @@ public sealed unsafe partial class AlloyRenderer
     private static ImageId VkDecalImage(DecalImage k, VkColourState s)
     {
         VkDecalState d = _vkDecals;
-        bool real = d.Live && !d.Writing;
+        bool real = (d.Live || _vkSpill.Live) && !d.Writing;
         return k switch
         {
             DecalImage.Depths => real ? d.Surf : s.DecalSurf,
@@ -104,7 +104,8 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>What a surface pass's lit draws push: fold the layer in, or nothing when there is no layer.</summary>
-    private static int VkDecalFold => !_vkDecals.Live ? DecalLayer.ModeNone : _vkDecals.Own ? DecalLayer.ModeFoldOwn : DecalLayer.ModeFold;
+    private static int VkDecalFold => _vkSpill.Live ? _vkDecals.Live ? DecalLayer.ModeFoldSpill : DecalLayer.ModeSpill
+                                    : !_vkDecals.Live ? DecalLayer.ModeNone : _vkDecals.Own ? DecalLayer.ModeFoldOwn : DecalLayer.ModeFold;
 
     /// <summary>What the blended pass's draws push: drop the fragments the layer already took, or nothing.</summary>
     private static int VkDecalSkip => _vkDecals.Live ? DecalLayer.ModeSkip : DecalLayer.ModeNone;
@@ -256,7 +257,7 @@ public sealed unsafe partial class AlloyRenderer
 
     private static ImageId VkDecalTarget(VkBackend vk, Format f, int w, int h, string label)
         => vk.CreateImage(new ImageDesc(ImageKind.Tex2D, f, w, h, 1, 1, 1, 1,
-                                        ImageUse.ColorTarget | ImageUse.Storage, label));
+                                        ImageUse.ColorTarget | ImageUse.Storage | ImageUse.CopyDst, label));
 
     /// <summary>One attachment's clear: the three weighted ones to transparent black, nothing taken yet, and the
     /// depths to a window depth of 1 with no decal depth behind it -- a surface at the far end of the range, which
@@ -310,6 +311,7 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(ShaderSource.Get("cx_oitout.glsl").Contains("layout(location = 2) out vec4 oDecalNrm;\nlayout(location = 3) out vec4 oDecalPbr;"),
             "the writer's normal and material are locations 2 and 3, the attachments this pass puts there");
         VkDecalState keep = _vkDecals;
+        VkSpillState keepSpill = _vkSpill;
         try
         {
             var standIns = new VkColourState { DecalLayer = new ImageId(1), DecalSurf = new ImageId(2), DecalNrm = new ImageId(3), DecalPbr = new ImageId(4) };
@@ -324,8 +326,13 @@ public sealed unsafe partial class AlloyRenderer
             check.Expect(VkDecalFold == DecalLayer.ModeFold, "a layer of stock decals alone pays for reading a normal and material none of them wrote");
             _vkDecals.Own = true;
             check.Expect(VkDecalFold == DecalLayer.ModeFoldOwn, "a road drawn by its own shader lost its normal and material in the fold");
+            _vkSpill = new VkSpillState { LiveAt = _frameSeq };
+            check.Expect(VkDecalFold == DecalLayer.ModeFoldSpill, "a fluid over a road is not folded in");
+            _vkDecals.LiveAt = _frameSeq - 1;
+            check.Expect(VkDecalFold == DecalLayer.ModeSpill && VkDecalSkip == DecalLayer.ModeNone && Bound(standIns) == (5, 6, 7, 8),
+                "a fluid where no decal lies is not folded in, or has the blended pass drop decals nothing took");
         }
-        finally { _vkDecals = keep; }
+        finally { _vkDecals = keep; _vkSpill = keepSpill; }
         keep = _vkDecals;
         bool decal0 = _batch[0].Decal, decal1 = _batch[1].Decal;
         try

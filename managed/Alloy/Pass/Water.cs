@@ -8,7 +8,7 @@ namespace CX.Alloy;
 internal static class Water
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, Fluid, FluidMaterials, Splashes, WetLens, ForceBuoyancy;
+    internal static readonly Knob<bool> Enabled, Fluid, FluidMaterials, Splashes, WetLens, Spills, Blood, ForceBuoyancy;
     internal static readonly Knob<string> FluidQuality, Area;
     internal static readonly Knob<float> Caustics, Foam, Clarity, ForceBuoyancyLevel;
 
@@ -51,6 +51,12 @@ internal static class Water
             .AllowServer();
         WetLens = G.Toggle("wet_lens", "Underwater wet-lens droplets", true, Tier.User, Effect.Live,
             help: "Water droplets and runoff streaks clinging to the camera lens for a few seconds after surfacing from underwater.")
+            .AllowServer();
+        Spills = G.Toggle("spills", "Spilled fluids", true, Tier.User, Effect.Live,
+            help: "Pours the objects a module names as fluids: they splash, run over the ground, fill its cracks and dry. Off draws the objects' own models instead.")
+            .AllowServer();
+        Blood = G.Toggle("blood", "Dripping blood", true, Tier.User, Effect.Live,
+            help: "A hit that draws blood in combat throws drops that stain the ground and the weapon, and the wound drips for a while. Off shows the game's own splash instead. Independent of Spilled fluids.")
             .AllowServer();
         Caustics = G.Slider("caustics", "Underwater caustics", 0f, 2f, 0.1f, 1f,
             tier: Tier.Advanced, effect: Effect.Live,

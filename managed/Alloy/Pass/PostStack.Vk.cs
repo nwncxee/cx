@@ -254,6 +254,7 @@ internal static unsafe partial class PostStack
         bool over = !wx.IsNull, wide = fsr || over;
         if (!AlloyRenderer.VkWeatherLate(vk, cl, over ? wx : hdr, over, wide ? dw : viewport[2], wide ? dh : viewport[3], near, far, log))
             return false;
+        AlloyRenderer.VkSpillLate(vk, cl, hdr, fsr ? dw : viewport[2], fsr ? dh : viewport[3], near, far, log);
         ImageId vel = taa || fsr ? VkVelocity : default;
         ImageId layer = AlloyRenderer.VkGlowLayer;
         ImageId held = (fsr || taa) && !layer.IsNull

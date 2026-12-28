@@ -508,6 +508,7 @@ offset	CNWCCreature	lockTarget	0x3c8	0x3a8	# CreatureLockTarget
 offset	CNWCCombatAttackData	attacker	0x4	0x4	# AtkAttacker
 offset	CNWCCombatAttackData	damage	0xa	0xa	# AtkDamage
 offset	CNWCCombatAttackData	result	0xc	0xc	# AtkResult
+offset	CNWCCombatAttackData	hand	0x24	0x24	# AtkHand
 offset	CHitInfo	mode	0x0	0x0	# HitInfoMode
 offset	CHitInfo	ignoreList	0x10	0x10	# HitInfoIgnoreList
 offset	CHitInfo	ignoreCount	0x18	0x18	# HitInfoIgnoreCount

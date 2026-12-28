@@ -25,6 +25,7 @@ pub mod seam;
 pub mod seats;
 pub mod stage;
 pub mod sims;
+pub mod spills;
 pub mod sky_engine;
 pub mod tex_workers;
 pub mod textures;

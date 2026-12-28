@@ -121,6 +121,7 @@ pub fn find(pass: u8, slot: u32) -> Option<Dispatch> {
         (PASS_OWNED, OWNED_GRASS) => {
             Dispatch { label: "vk grass scatter", file: "cx_grass_c", who: Who::Renderer, made: Made::Scatter }
         }
+        (PASS_OWNED, OWNED_SPILL) => Dispatch::plain(Who::Renderer, "vk spill", "cx_spill_cs", Plain::File),
         (PASS_OWNED, n) => {
             let (label, file) = *OWNED.get(n as usize)?;
             Dispatch::held(label, file)
@@ -146,6 +147,8 @@ const SURFACE: [(&str, &str); 7] = [
 
 /// The grass's scatter, in [`PASS_OWNED`] past the stages of [`OWNED`].
 const OWNED_GRASS: u8 = OWNED.len() as u8;
+/// The free fluids' screen pass, after it: its push block is no held stage's.
+const OWNED_SPILL: u8 = OWNED_GRASS + 1;
 
 /// The dispatches the shim records itself, by their slot in [`PASS_OWNED`] (the shim's `ProgOwned`).
 const OWNED: [(&str, &str); 20] = [

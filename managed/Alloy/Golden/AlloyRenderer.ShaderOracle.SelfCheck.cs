@@ -112,6 +112,7 @@ public sealed unsafe partial class AlloyRenderer
         yield return OraclePlain("spd", RustHost.PassSsr, RustHost.SsrSlotMip);
         yield return OraclePlain("spd hi-Z", RustHost.PassSsr, RustHost.SsrSlotHiZ);
         yield return OraclePlain("spd half hi-Z", RustHost.PassSsr, RustHost.SsrSlotHiZHalf);
+        yield return OraclePlain("spill", RustHost.PassOwned, (uint)ProgOwned.Spill);
         foreach (int group in (int[])[8, 16])
         {
             yield return OraclePlain($"oit resolve [group {group}]", RustHost.PassOit, RustHost.OitSlotComposite, new ProgAt(group));
@@ -134,7 +135,7 @@ public sealed unsafe partial class AlloyRenderer
             ("splashes", ProgEffect.Splashes), ("weather velocity", ProgEffect.RainMotion),
             ("storm sky", ProgEffect.StormSky), ("storm bolts", ProgEffect.StormBolts),
             ("air particles", ProgEffect.AirParticles), ("air ribbons", ProgEffect.AirRibbons), ("air dust up", ProgEffect.AirDustUp),
-            ("fluid splash", ProgEffect.FluidSplash), ("fluid underwater", ProgEffect.FluidUnderwater),
+            ("fluid splash", ProgEffect.FluidSplash), ("spill velocity", ProgEffect.SpillMotion), ("fluid underwater", ProgEffect.FluidUnderwater),
         })
         {
             VkProgramText t = SlotPrograms.Text(id, log);

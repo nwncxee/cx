@@ -147,6 +147,7 @@ internal static partial class TexSeam
     {
         PltColors.Free(obj);
         MaterialParams.Forget(obj);
+        Spills.Died(obj);
         if ((uint)obj.Index < SceneDb.MaxObjects) SceneDb.ObjEnvMap[obj.Index] = null;
     }
 
@@ -464,6 +465,7 @@ internal static class MaterialParams
             SetBuoyancy(obj, value!, materialFilter ?? "", log);
             return;
         }
+        if (Spills.Set(obj, paramName!, value!)) return;
         ParamName lane = ParamOf(paramName!);
         if (lane == ParamName.None)
         {

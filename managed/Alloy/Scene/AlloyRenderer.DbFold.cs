@@ -82,7 +82,7 @@ public sealed unsafe partial class AlloyRenderer
             pass.Dirty = StageTable.Place(f.Dirty); pass.Touched = StageTable.Place(f.Touched); pass.Bounds = StageTable.Place(f.Bounds);
         }
         pass.Epoch = _recEpoch; pass.Frame = _frameSeq; pass.Lod.Player = _playerLod.PlayerRoot;
-        pass.AnyWet = FluidWater.HasAnyWet; pass.AnyBob = FluidWater.HasAnyBob;
+        pass.AnyWet = FluidWater.HasAnyWord; pass.AnyBob = FluidWater.HasAnyBob;
         pass.UnseenOpacity = Unseen.Dress.Opacity; pass.UnseenGlow = Unseen.Dress.Glow;
         pass.OutlineOnly = Renderer.Highlight.V == Renderer.HighlightOutlineOnly;
         StageTable.Wrote did = StageTable.Fold(StageTable.Place(f.Pass), StageTable.Place(f.Named), n);

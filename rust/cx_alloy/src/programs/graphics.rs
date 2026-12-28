@@ -74,6 +74,7 @@ fn spec(id: Id) -> Spec {
         Id::AirDustUp => named("vk air dust up", Fall::Never),
         Id::FluidSplash => named("fluid splash", Fall::Never),
         Id::FluidUnderwater => named("fluid underwater", Fall::Never),
+        Id::SpillMotion => named("spill velocity", Fall::Never),
         Id::LightmapBake => named("lightmap bake", Fall::Never),
         Id::IdView => named("id viz", Fall::Never),
         Id::CasterDepth => Spec { by: "CasterPass", ..named("caster layered depth", Fall::Never) },

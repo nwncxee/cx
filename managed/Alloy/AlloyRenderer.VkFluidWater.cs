@@ -95,6 +95,7 @@ public sealed unsafe partial class AlloyRenderer
         public int Slot, Part, Recipe, Obj, Range;
         public float Cx, Cy, Cz, Rad;
         public byte Fmt, SliceEligible, Rigid;
+        public bool Sheet;
     }
 
     /// <summary>A fluid draw's own terms, in the order Rust's water keeps them (<c>WaterTerms</c>'s <c>each</c>).</summary>
@@ -1945,56 +1946,11 @@ public sealed unsafe partial class AlloyRenderer
             }
         }
 
-        bool drawOk = false;
         Span<int> opaqueFmtStart = stackalloc int[MeshArena.Formats];
         Span<int> cutoutFmtStart = stackalloc int[MeshArena.Formats];
         Span<int> waterFmtStart = stackalloc int[MeshArena.Formats];
-        if (nTotal > 0)
-        {
-            if (s.ObsOrderSlot.Length < nTotal)
-            {
-                int cap = Math.Max(64, nTotal);
-                s.ObsOrderSlot = new int[cap];
-                s.ObsOrderCount = new int[cap];
-                s.ObsOrderOff = new nint[cap];
-                s.ObsOrderBase = new int[cap];
-            }
-            Span<int> opaqueCursor = stackalloc int[MeshArena.Formats];
-            Span<int> cutoutCursor = stackalloc int[MeshArena.Formats];
-            Span<int> waterCursor = stackalloc int[MeshArena.Formats];
-            int total = 0;
-            for (int f = 0; f < MeshArena.Formats; f++) { opaqueFmtStart[f] = opaqueCursor[f] = total; total += opaqueFmtCount[f]; }
-            for (int i = 0; i < nOpaque; i++)
-            {
-                int dst = opaqueCursor[s.ObsFmt[i]]++;
-                s.ObsOrderSlot[dst] = s.ObsSlotList[i];
-                s.ObsOrderCount[dst] = s.ObsCount[i];
-                s.ObsOrderOff[dst] = s.ObsOff[i];
-                s.ObsOrderBase[dst] = s.ObsBase[i];
-            }
-            for (int f = 0; f < MeshArena.Formats; f++) { cutoutFmtStart[f] = cutoutCursor[f] = total; total += cutoutFmtCount[f]; }
-            for (int i = nOpaque; i < nSolid; i++)
-            {
-                int dst = cutoutCursor[s.ObsFmt[i]]++;
-                s.ObsOrderSlot[dst] = s.ObsSlotList[i];
-                s.ObsOrderCount[dst] = s.ObsCount[i];
-                s.ObsOrderOff[dst] = s.ObsOff[i];
-                s.ObsOrderBase[dst] = s.ObsBase[i];
-            }
-            for (int f = 0; f < MeshArena.Formats; f++) { waterFmtStart[f] = waterCursor[f] = total; total += waterFmtCount[f]; }
-            for (int i = nSolid; i < nTotal; i++)
-            {
-                int dst = waterCursor[s.ObsFmt[i]]++;
-                s.ObsOrderSlot[dst] = s.ObsSlotList[i];
-                s.ObsOrderCount[dst] = s.ObsCount[i];
-                s.ObsOrderOff[dst] = s.ObsOff[i];
-                s.ObsOrderBase[dst] = s.ObsBase[i];
-            }
-            drawOk = HeldBuffer.Doubled(vk, ref s.ObsSlots, ref s.ObsSlotCap, (long)nTotal * sizeof(int),
-                                        BufferUse.Storage, MemoryKind.Upload, "vk fluid obs slots");
-            if (drawOk)
-                cl.UpdateBuffer(s.ObsSlots, 0, MemoryMarshal.AsBytes(s.ObsOrderSlot.AsSpan(0, nTotal)));
-        }
+        bool drawOk = VkFluidObsOrder(vk, cl, s, nOpaque, nSolid, nTotal, opaqueFmtCount, cutoutFmtCount, waterFmtCount,
+                                      opaqueFmtStart, cutoutFmtStart, waterFmtStart);
 
         Matrix4x4 vp = MakeObsOrthoVp(obsOx, obsOy, obsSpan, obsZBot, obsZTop);
         int* viewport = stackalloc int[4] { 0, 0, obsSize, obsSize };
@@ -2547,10 +2503,11 @@ public sealed unsafe partial class AlloyRenderer
 
             byte sliceEligible = 0;
             byte rigid = 0;
+            bool sheet = false;
             if (!waterPass)
             {
                 RecipeFlag rf = DrawRecipe.Flags(recipe);
-                if ((rf & RecipeFlag.Wash) != 0) continue;
+                sheet = (rf & RecipeFlag.Wash) != 0;
                 if (((SceneDb.PartModel[part]?.Classification ?? 0) & HitTest.ClassEffect) != 0) continue;
                 sliceEligible = (!isCutout || (rf & (RecipeFlag.Coverage | RecipeFlag.TwoSided)) == 0) ? (byte)1 : (byte)0;
                 rigid = (rf & (RecipeFlag.Dangly | RecipeFlag.AnimMesh | RecipeFlag.Skinned)) == 0 ? (byte)1 : (byte)0;
@@ -2578,42 +2535,44 @@ public sealed unsafe partial class AlloyRenderer
             {
                 Slot = slot, Part = part, Recipe = recipe, Obj = o, Range = range,
                 Cx = cx, Cy = cy, Cz = cz, Rad = rad,
-                Fmt = (byte)fmt, SliceEligible = sliceEligible, Rigid = rigid,
+                Fmt = (byte)fmt, SliceEligible = sliceEligible, Rigid = rigid, Sheet = sheet,
             };
         }
     }
 
     /// <summary>Collect static (via cached <c>ObsStaticCands</c>) and dynamic (via <c>_dynList</c>) world obstacle
-    /// parts overlapping the 128 m obstacle clipmap XY box across Opaque, Cutout, and Water classes.</summary>
+    /// parts overlapping the 128 m obstacle clipmap XY box across Opaque, Cutout, and Water classes. A flat mesh is no
+    /// obstacle to water, but may be the floor itself: <paramref name="sheets"/> takes those in.</summary>
     private static void VkFluidCollectObsWindow(VkFluidWaterState s, float minX, float maxX, float minY, float maxY,
                                                 out int nOpaque, out int nSolid, out int nTotal,
-                                                Span<int> opaqueFmtCount, Span<int> cutoutFmtCount, Span<int> waterFmtCount)
+                                                Span<int> opaqueFmtCount, Span<int> cutoutFmtCount, Span<int> waterFmtCount, bool sheets = false)
     {
         VkFluidEnsureObsStaticCands(s);
         ref readonly VkFluidArea a = ref s.Area.Current;
         int n = 0;
 
-        VkFluidCollectStaticCandSlice(s, 0, a.ObsCandOpaqueEnd, isCutout: false, minX, maxX, minY, maxY, ref n, opaqueFmtCount);
-        VkFluidCollectDynObsClass(s, AlloyClass.Opaque, waterPass: false, isCutout: false, minX, maxX, minY, maxY, ref n, opaqueFmtCount);
+        VkFluidCollectStaticCandSlice(s, 0, a.ObsCandOpaqueEnd, isCutout: false, minX, maxX, minY, maxY, ref n, opaqueFmtCount, sheets);
+        VkFluidCollectDynObsClass(s, AlloyClass.Opaque, waterPass: false, isCutout: false, minX, maxX, minY, maxY, ref n, opaqueFmtCount, sheets);
         nOpaque = n;
 
-        VkFluidCollectStaticCandSlice(s, a.ObsCandOpaqueEnd, a.ObsCandCutoutEnd, isCutout: true, minX, maxX, minY, maxY, ref n, cutoutFmtCount);
-        VkFluidCollectDynObsClass(s, AlloyClass.Cutout, waterPass: false, isCutout: true, minX, maxX, minY, maxY, ref n, cutoutFmtCount);
+        VkFluidCollectStaticCandSlice(s, a.ObsCandOpaqueEnd, a.ObsCandCutoutEnd, isCutout: true, minX, maxX, minY, maxY, ref n, cutoutFmtCount, sheets);
+        VkFluidCollectDynObsClass(s, AlloyClass.Cutout, waterPass: false, isCutout: true, minX, maxX, minY, maxY, ref n, cutoutFmtCount, sheets);
         nSolid = n;
 
-        VkFluidCollectStaticCandSlice(s, a.ObsCandCutoutEnd, a.ObsCandWaterEnd, isCutout: false, minX, maxX, minY, maxY, ref n, waterFmtCount);
-        VkFluidCollectDynObsClass(s, AlloyClass.Water, waterPass: true, isCutout: false, minX, maxX, minY, maxY, ref n, waterFmtCount);
+        VkFluidCollectStaticCandSlice(s, a.ObsCandCutoutEnd, a.ObsCandWaterEnd, isCutout: false, minX, maxX, minY, maxY, ref n, waterFmtCount, sheets);
+        VkFluidCollectDynObsClass(s, AlloyClass.Water, waterPass: true, isCutout: false, minX, maxX, minY, maxY, ref n, waterFmtCount, sheets);
         nTotal = n;
     }
 
     private static void VkFluidCollectStaticCandSlice(VkFluidWaterState s, int from, int to, bool isCutout,
                                                       float minX, float maxX, float minY, float maxY,
-                                                      ref int n, Span<int> fmtCount)
+                                                      ref int n, Span<int> fmtCount, bool sheets)
     {
         ObsStaticCand[] cands = s.ObsStaticCands;
         for (int k = from; k < to; k++)
         {
             ref readonly ObsStaticCand cand = ref cands[k];
+            if (cand.Sheet && !sheets) continue;
             if (cand.Rad >= 0f
                 && (cand.Cx + cand.Rad < minX || cand.Cx - cand.Rad > maxX
                     || cand.Cy + cand.Rad < minY || cand.Cy - cand.Rad > maxY))
@@ -2636,7 +2595,7 @@ public sealed unsafe partial class AlloyRenderer
 
     private static void VkFluidCollectDynObsClass(VkFluidWaterState s, AlloyClass cls, bool waterPass, bool isCutout,
                                                   float minX, float maxX, float minY, float maxY,
-                                                  ref int n, Span<int> fmtCount)
+                                                  ref int n, Span<int> fmtCount, bool sheets)
     {
         byte targetCls = (byte)cls;
         ReadOnlySpan<int> dyn = _dynList.AsSpan();
@@ -2672,7 +2631,7 @@ public sealed unsafe partial class AlloyRenderer
             if (!waterPass)
             {
                 RecipeFlag rf = DrawRecipe.Flags(recipe);
-                if ((rf & RecipeFlag.Wash) != 0) continue;
+                if ((rf & RecipeFlag.Wash) != 0 && !sheets) continue;
                 if (((SceneDb.PartModel[part]?.Classification ?? 0) & HitTest.ClassEffect) != 0) continue;
                 sliceEligible = (!isCutout || (rf & (RecipeFlag.Coverage | RecipeFlag.TwoSided)) == 0) ? (byte)1 : (byte)0;
             }
@@ -2699,6 +2658,59 @@ public sealed unsafe partial class AlloyRenderer
             VkFluidAppendObsDraw(s, slot, fmt, isCutout, sliceEligible, staticRigid: 0,
                                  idxCount, off, baseVert, ref n, fmtCount);
         }
+    }
+
+    /// <summary>The collected draws, classes apart and formats together in each, into the order the capture draws them in, and
+    /// their slots uploaded: where each format's run starts. False when there is none or the buffer was refused.</summary>
+    private static bool VkFluidObsOrder(VkBackend vk, CommandList cl, VkFluidWaterState s, int nOpaque, int nSolid, int nTotal,
+                                        ReadOnlySpan<int> opaqueFmtCount, ReadOnlySpan<int> cutoutFmtCount, ReadOnlySpan<int> waterFmtCount,
+                                        Span<int> opaqueFmtStart, Span<int> cutoutFmtStart, Span<int> waterFmtStart)
+    {
+        if (nTotal <= 0) return false;
+        if (s.ObsOrderSlot.Length < nTotal)
+        {
+            int cap = Math.Max(64, nTotal);
+            s.ObsOrderSlot = new int[cap];
+            s.ObsOrderCount = new int[cap];
+            s.ObsOrderOff = new nint[cap];
+            s.ObsOrderBase = new int[cap];
+        }
+        Span<int> opaqueCursor = stackalloc int[MeshArena.Formats];
+        Span<int> cutoutCursor = stackalloc int[MeshArena.Formats];
+        Span<int> waterCursor = stackalloc int[MeshArena.Formats];
+        int total = 0;
+        for (int f = 0; f < MeshArena.Formats; f++) { opaqueFmtStart[f] = opaqueCursor[f] = total; total += opaqueFmtCount[f]; }
+        for (int i = 0; i < nOpaque; i++)
+        {
+            int dst = opaqueCursor[s.ObsFmt[i]]++;
+            s.ObsOrderSlot[dst] = s.ObsSlotList[i];
+            s.ObsOrderCount[dst] = s.ObsCount[i];
+            s.ObsOrderOff[dst] = s.ObsOff[i];
+            s.ObsOrderBase[dst] = s.ObsBase[i];
+        }
+        for (int f = 0; f < MeshArena.Formats; f++) { cutoutFmtStart[f] = cutoutCursor[f] = total; total += cutoutFmtCount[f]; }
+        for (int i = nOpaque; i < nSolid; i++)
+        {
+            int dst = cutoutCursor[s.ObsFmt[i]]++;
+            s.ObsOrderSlot[dst] = s.ObsSlotList[i];
+            s.ObsOrderCount[dst] = s.ObsCount[i];
+            s.ObsOrderOff[dst] = s.ObsOff[i];
+            s.ObsOrderBase[dst] = s.ObsBase[i];
+        }
+        for (int f = 0; f < MeshArena.Formats; f++) { waterFmtStart[f] = waterCursor[f] = total; total += waterFmtCount[f]; }
+        for (int i = nSolid; i < nTotal; i++)
+        {
+            int dst = waterCursor[s.ObsFmt[i]]++;
+            s.ObsOrderSlot[dst] = s.ObsSlotList[i];
+            s.ObsOrderCount[dst] = s.ObsCount[i];
+            s.ObsOrderOff[dst] = s.ObsOff[i];
+            s.ObsOrderBase[dst] = s.ObsBase[i];
+        }
+        bool held = HeldBuffer.Doubled(vk, ref s.ObsSlots, ref s.ObsSlotCap, (long)nTotal * sizeof(int),
+                                       BufferUse.Storage, MemoryKind.Upload, "vk fluid obs slots");
+        if (held)
+            cl.UpdateBuffer(s.ObsSlots, 0, MemoryMarshal.AsBytes(s.ObsOrderSlot.AsSpan(0, nTotal)));
+        return held;
     }
 
     /// <summary>One capture from above into <paramref name="target"/>, cleared, by the Rust world pass: the slots of
@@ -3134,6 +3146,14 @@ public sealed unsafe partial class AlloyRenderer
         if (_capturing || !FluidWater.Active || !FluidWater.SplashesActive) return;
         VkFluidWaterState s = _vkFluid;
         if (s.Dev != vk || s.PartFailed || s.PartCs == null || s.PartsBuf.IsNull || s.CmdBuf.IsNull || s.Ubo.IsNull) return;
+        VkFluidSplashDraw(vk, cl, c, s, in vp, in view, viewport, near, far, log);
+    }
+
+    /// <summary>The particles in <paramref name="s"/>'s buffers, the splashes' or the free fluids' parcels, into the scene or
+    /// onto <paramref name="late"/>, the upscaled frame, whose size <paramref name="viewport"/> is then.</summary>
+    private static void VkFluidSplashDraw(VkBackend vk, CommandList cl, VkColourState c, VkFluidWaterState s, in Matrix4x4 vp,
+                                          in Matrix4x4 view, int* viewport, float near, float far, ExtenderLog log, ImageId late = default)
+    {
         if (!VkFluidSplashEnsure(vk, s, log)) return;
         int w = viewport[2], h = viewport[3];
         if (w <= 0 || h <= 0) return;
@@ -3141,7 +3161,8 @@ public sealed unsafe partial class AlloyRenderer
 
         // Splash particles read _vkWater.Dep (uFbDepth, already copied & in ShaderReadOnlyOptimal by VkWaterCopy),
         // avoiding a redundant full-screen D32F depth copy + barrier every frame.
-        if (!_vkWater.Ready || _vkWater.Dep.IsNull) return;
+        // After the upscale they read the scene's own copy, which stands in for it (VkSampledKind.WaterFbDepth).
+        if (late.IsNull && (!_vkWater.Ready || _vkWater.Dep.IsNull)) return;
 
         int arena0 = c.ArenaUsed;
         VkProg p = s.PartProg!;
@@ -3151,10 +3172,11 @@ public sealed unsafe partial class AlloyRenderer
         int loose = VkEffect(p, new RustAlloyFluidSplashTerms
         {
             Vp = vp, View = view, CamRight = camRight, CamUp = camUp, NearFar = new Vector2(near, far), Cubes = PassCubes,
+            SunMedia = 1f,
         }, &f);
         int pass = VkArenaPass();
         if (loose < 0 || pass < 0) return;
-        VkFluidFxRecord(vk, cl, c, s, p, RustHost.FluidFxSplash, loose, pass, arena0, w, h);
+        VkFluidFxRecord(vk, cl, c, s, p, late.IsNull ? RustHost.FluidFxSplash : RustHost.FluidFxLate, loose, pass, arena0, w, h, late: late);
     }
 
     /// <summary>The camera's right and up axes in world space from <paramref name="view"/>, unit length (the world X and
@@ -3174,17 +3196,18 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>One step of the fluid effects recorded by Rust (<c>cx_alloy::fluid_fx</c>) once <paramref name="p"/>'s loose
     /// block is staged at <paramref name="loose"/> and the pass block at <paramref name="pass"/>: the splash's strips
     /// drawn indirect from <c>s.CmdBuf</c> over the scene colour, the mask and the scene depth, or the lens's triangle over
-    /// the scene colour and the mask. <paramref name="warm"/> makes the step's pipeline and records nothing (the loading
-    /// hold). False when the step sat out or the device refused the recording.</summary>
+    /// the scene colour and the mask; <paramref name="late"/> is what is drawn into instead of the scene colour. <paramref name="warm"/> makes the step's pipeline and records nothing (<c>FluidFxWarm</c> now, for the
+    /// loading hold, <c>FluidFxWarmAhead</c> on a worker). False when the step sat out or the device refused the recording.</summary>
     private static bool VkFluidFxRecord(VkBackend vk, CommandList? cl, VkColourState c, VkFluidWaterState s, VkProg p, byte step,
-                                        int loose, int pass, int arena0, int w, int h, bool warm = false)
+                                        int loose, int pass, int arena0, int w, int h, byte warm = 0, ImageId late = default)
     {
-        bool splash = step == RustHost.FluidFxSplash;
+        bool splash = step != RustHost.FluidFxLens;
         var f = new RustAlloyFluidFxFrame
         {
-            Color = c.Hdr, React = c.React, Depth = splash ? c.Depth : default, W = w, H = h, DepthClear = WorldDepth.Clear,
+            Color = late.IsNull ? c.Hdr : late, React = late.IsNull ? c.React : default,
+            Depth = step == RustHost.FluidFxMoves || (splash && late.IsNull) ? c.Depth : default, W = w, H = h, DepthClear = WorldDepth.Clear,
             Prog = VkRustProg(vk, p), LooseAt = loose, LooseLen = p.BlockBytes, Step = step,
-            Compare = (byte)WorldDepth.NearerOrEqual, WritesReact = p.React ? (byte)1 : (byte)0, Warm = warm ? (byte)1 : (byte)0,
+            Compare = (byte)WorldDepth.NearerOrEqual, WritesReact = p.React ? (byte)1 : (byte)0, Warm = warm,
         };
         if (splash)
         {
@@ -3193,7 +3216,7 @@ public sealed unsafe partial class AlloyRenderer
             f.Commands = s.CmdBuf;
         }
         RustAlloyFrameBinds binds = default;
-        if (!warm)
+        if (warm == 0)
         {
             ref readonly RustAlloyReads reads = ref p.Reads;
             int engine = (reads.Ubo & 1u << (int)VkUboKind.Engine) != 0 ? VkEngine() : -1;
@@ -3316,7 +3339,7 @@ public sealed unsafe partial class AlloyRenderer
         s.UnderWarmAttempted = true;
         if (!VkFluidUnderwaterEnsure(vk, s, log)) { s.UnderFailed = false; return; }
         VkColourState c = _vkc;
-        VkFluidFxRecord(vk, null, c, s, s.UnderProg!, RustHost.FluidFxLens, -1, -1, c.ArenaUsed, 0, 0, warm: true);
+        VkFluidFxRecord(vk, null, c, s, s.UnderProg!, RustHost.FluidFxLens, -1, -1, c.ArenaUsed, 0, 0, RustHost.FluidFxWarm);
     }
 
     /// <summary>Ensure the fullscreen underwater and split-lens meniscus graphics program exists and Rust holds it; Rust

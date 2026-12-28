@@ -7,8 +7,7 @@
 
 **Fluid Simulation** brings GPU-driven fluid physics and modern water optics to existing NWN:EE areas under Alloy.
 
-Currently, **Water** is the first simulated fluid type. A water material can be made viscous, thick, or murky on its own (blood, tar, mud, oil) with the `cx_fluid_viscosity`, `cx_fluid_thickness`, and `cx_fluid_clarity` [`.mtr` parameters](#opt-in-river-and-flow-materials-mtr-fallback), and `cx_fluid_texture` makes the liquid's body the material's own diffuse texture (lava, slime, anything painted). Dedicated fluid types such as ground blood splatters are planned on top of the same GPU simulation architecture.
-
+It covers two things. **Water** is what already lies in an area: seas, rivers, pools and waterfalls. **[Spilled fluids](#spilled-fluids-cx_fluids2da)** are amounts of liquid, in liters, that a script pours or throws onto the ground, where they spread, run downhill and fill the joints of the floor. A water material can be made viscous, thick, or murky on its own (blood, tar, mud, oil) with the `cx_fluid_viscosity`, `cx_fluid_thickness`, and `cx_fluid_clarity` [`.mtr` parameters](#opt-in-river-and-flow-materials-mtr-fallback), and `cx_fluid_texture` makes the liquid's body the material's own diffuse texture (lava, slime, anything painted). 
 ---
 
 ## Water
@@ -253,5 +252,108 @@ DEFAULT: ****
 - **In the content itself (preferred):** Put `parameter int cx_fluid_enable 1` in the `.mtr` of each water material you ship. It works the same on a server, in single player, and when a toolset test-runs the module. Players can opt out with `water.fluid_materials`.
 - **Single-player / local modules:** Set the area local variable `cx.water.fluid` (`int`) to `1` in the toolset — no script needed. Others: `cx.water.clarity` (`float`), `cx.water.foam` (`float`), `cx.water.caustics` (`float`), or `cx.water.area` (`string`: template resref for `cx_water.2da`).
 - **Multiplayer servers:** Send `water.*` policy keys via `cx_policy` (NWScript) or `PolicySet` (C# / Anvil) — `water.fluid=1` to switch it on, and for example `water.clarity=0.45` in a murky swamp, `water.clarity=1.8` in a clear tropical cove, or `water.area=ar_template` inside an instanced area created via `CreateArea`/`CopyArea`. Leave `water.fluid_quality` unlocked for the player's GPU. See [Holdable Settings Reference](../server/holdable-settings.md).
+
+---
+
+## Spilled fluids (`cx_fluids.2da`)
+
+A spilled fluid is an object whose model is named in **`cx_fluids.2da`**: a placeable, static or not, or a visual effect. CX never draws that model. When the object appears, CX pours the row's fluid where it stands: it falls or flies, splashes, spreads into a puddle, runs down slopes and stairs, and settles into the cracks between the stones. Those come from the floor's height map, or its normal map if it has none, together with its texture, where joints are painted darker than the stones. The height map may have any contrast: each spot is measured against the ground within 16 cm of it, and the deepest crevices count as 1.5 cm deep. As long as there is a crevice to run along, the fluid stays in it. It climbs onto the stones only where it lands on one, or when the crevices round it are full. It works with `water.fluid` on or off.
+
+Players without CX see the model itself, so give it a shape that suits them, such as a flat blood stain. Players turn spilled fluids off with `water.spills` (**Spilled fluids**, on by default). They then see the model too.
+
+### Pour one
+
+1. Put a `cx_fluids.2da` in your module, hak or NWSync with a row for the model:
+
+    ```text
+    2DA V2.0
+
+       Label  Model          Liters Height Power Pitch Scatter Viscosity Stickiness Opacity Gloss Colour
+    0  blood  plc_t01        0.6    1.2    3.0   10    25      0.25      0.4        0.9     0.8   0x6E0808
+    1  oil    my_oil_spill   2.0    0.5    ****  ****  ****    0.7       0.6        0.85    1.0   0x2A2008
+    2  water  my_water_spill 1.0    ****   ****  ****  ****    ****      ****       ****    ****  ****
+    ```
+
+2. Create an object with that model from a script. `plc_t01` is the model of the stock blueprint `plc_bloodstain`:
+
+    ```c
+    CreateObject(OBJECT_TYPE_PLACEABLE, "plc_bloodstain", GetLocation(oTarget));
+    ```
+
+3. Destroy the object whenever you like. The fluid stays on the ground and dries by itself.
+
+### Columns
+
+A row whose `Model` is `****` stands for no model, and pours only for an object that asks for it with `CxFluidRow`. A missing column, `****` or a value that is not a number takes the default; a number outside the range is moved to its nearest end. Columns may stand in any order, and up to 252 rows are read. If two rows name one model, the last one counts.
+
+| Column | Range | Default | What it does |
+| --- | --- | --- | --- |
+| `Model` | Model resref | `****` | The model that stands for this fluid (case does not matter). |
+| `Liters` | `0`–`200` | `1` | How much is poured. |
+| `Radius` | `0.01`–`2` m | `0.08` | Radius of the disc it pours from. |
+| `Pour` | `0`–`120` s | `0.4` | How long the pour takes. `0` drops everything at once. |
+| `Height` | `0`–`20` m | `0.5` | How far above the object it starts. Below 0.25 m a fluid that is not thrown wells up on the ground, with no falling drops. |
+| `Power` | `0`–`20` m/s | `0` | Speed it is thrown at. `0` lets it fall. |
+| `Direction` | `-360`–`360`° | `0` | Which way it is thrown, counterclockwise from the way the object faces. |
+| `Pitch` | `-90`–`90`° | `0` | How far above the horizon it is thrown. `-90` is straight down. |
+| `Scatter` | `0`–`90`° | `12` | How wide the throw spreads. Small is a jet, large a spatter. |
+| `Viscosity` | `0`–`1` | `0` | `0` runs like water, `1` creeps like syrup. Falling drops draw longer threads, and a jet holds together longer, the more viscous and sticky the fluid is; the faster they fall, the longer too. |
+| `Stickiness` | `0`–`1` | `0.1` | How much of it clings to the ground it ran over, slopes included, and how much of its colour the stones keep where it drained into the crevices. |
+| `Edge` | `0.5`–`20` mm | `2.5` | How thick the rim stands before it creeps on. Larger makes smaller, thicker puddles. |
+| `Soak` | `0`–`1` | `0` | How fast any ground drinks it. Sand, dirt, snow and grass drink it faster on their own. |
+| `Dry` | `0`–`86400` s | `120` | How long a film as thick as `Edge` takes to dry, and then its stain to fade. `0` never dries. |
+| `Opacity` | `0`–`1` | `0.1` | How much a thin layer hides the ground. |
+| `Gloss` | `0`–`1` | `1` | `0` is matt, `1` mirror wet. |
+| `Colour` (or `Color`) | `0xRRGGBB` | `0x8C9EA6` | Its colour. |
+| `Instant` | `0` / `1` | `0` | `1` shows the finished puddle as soon as the object appears, even in front of the player: no pour, no falling drops. Amounts added later spread at once too. |
+
+### Set the fluid, the amount and the impact from a script
+
+Four parameters override the row for one object. Set them in the same script that creates it:
+
+```c
+object oSpill = CreateObject(OBJECT_TYPE_PLACEABLE, "plc_bloodstain", GetLocation(oTarget));
+SetMaterialShaderUniformInt(oSpill, "cx", "CxFluidLiters", 2);
+// power 6 m/s, direction 180 degrees from the object's facing, pitch 25 degrees up, scatter 15 degrees
+SetMaterialShaderUniformVec4(oSpill, "cx", "CxFluidImpact", 6.0, 180.0, 25.0, 15.0);
+```
+
+- **`CxFluidRow`** (Int): pour as this row of `cx_fluids.2da` instead of the model's own. One blood model can bleed red, green or black, and players without CX still see the model.
+- **`CxFluidLiters`**: the amount. Raise it later and CX pours the difference, so a wound or a leaking barrel can keep going. Lowering it takes nothing back.
+- **`CxFluidImpact`**: power, direction, pitch and scatter, in the units of the table.
+- **`CxFluidPour`**: how many seconds the pour takes, `0`–`600`. A fountain wants it short: two liters over 20 seconds are a trickle, over one second a jet.
+
+Material names must not be empty; see the parameter-name rules under [Wave buoyancy](#wave-buoyancy-and-floating-placeables-cxbuoyancy-placeables2da-cx_water2da).
+
+### What to expect
+
+- **Each player's game simulates its own copy.** The puddles look alike but are not identical, and scripts cannot read them.
+- **A fluid that was there first lies settled.** A player sees the pour only if they could watch it. An object already in the area when they arrive, one more than 25 m away, or one whose place is off their screen when it appears, shows its finished puddle instead, a few seconds later for a large one. It is the puddle they would have seen spread: the same rules make both. So does every object whose row has `Instant` set.
+- **A fluid without its object is not remembered.** A player who arrives after the object was destroyed does not see its puddle. Keep the object for as long as newcomers should see the fluid.
+- **Puddles that touch run together.** Their colours do not mix: each spot shows the fluid most of it came from.
+- **There is a limit.** All the fluid in an area shares about 260 m² of ground, and eight walls at a time. When a new spill finds no ground left, the puddle that has lain longest makes way for it.
+- **Soft ground drinks it.** On sand a puddle soaks in within seconds and its stain fades about five times sooner than on stone. Dirt, snow and grass do the same more slowly, and mud only a little. The game's walkmesh says what the ground is: the surface under the puddle, by its row in `surfacemat.2da`, as for [footprints](mtr-additions.md).
+- **Walls take it too.** What is thrown at a wall sticks where it hits, runs down in streaks, fills the joints on its way and gathers at the foot; a few drops spring back. A thin film stays and dries there. Fluid that spreads over the floor stops at a wall and does not climb it.
+- **Creatures stay clean.** Fluid does not coat them, except for [the weapon that drew blood](#blood-in-combat).
+- **Placeables count as floor and wall.** A fluid poured on a table spreads over it and runs off its edge; nothing is drawn between the edge and the ground. A placeable put on top of a puddle does not move the fluid already there.
+
+### Footprints
+
+A creature that steps into a spilled fluid presses it aside and carries some of it on: its next steps leave prints in the fluid's colour, shaped by its own feet. How deep the fluid was where it stood decides how many. A thin film gives 2 prints a foot, 1 mm gives 5, 3 mm about 12, and 30 is the most. Prints get weaker one by one, and the stronger ones also take longer to fade. They mark the tops of the stones and leave the joints clean. A creature that stands still for a minute or two dries off.
+
+This needs no setup and belongs to the fluid, so it does not depend on `weather.tracks` or `CxFootprints`. Creatures farther than 40 m from the player leave none.
+
+### Blood in combat
+
+When a hit draws blood, the game plays a short splash on the struck body part. CX draws its own in place of that one: ribbons and drops fly off, break up, slow down in the air and stain the ground where they land. The wound goes on dripping from the same body part for up to 14 seconds while the creature moves about. This works in every module, without a table.
+
+- **How much** follows the splash the game chose: about 80 ml for a small hit, 200 ml for a large one and 450 ml for a critical, more than half of it thrown at once. A creature has at most three dripping wounds.
+- **The colour** follows `BLOODCOLR` in `appearance.2da`: red, green or yellow. Creatures that spark instead of bleeding drip nothing.
+- **The player's violence setting** counts. The game's milder splashes (`vwp_*_low_*`) leave about a third as much, and sparks leave nothing.
+- **Your own blood:** name a splash model such as `vwp_l_blood_red` in `cx_fluids.2da`, and its row sets the liters, the look and, if it is above 0, the `Power`. The game's own splash is not drawn either way.
+
+- **The weapon:** a melee hit that draws blood leaves some on the weapon that struck, in the blood's colour. More hits add more, up to a well-covered blade; the grip of a weapon made of three parts stays clean. It is wet for about 45 seconds, then dark and dry, and goes when a stain of that fluid would (its `Dry` time, but at least 1 minute and at most 15). Wading into simulated water washes it off. Bows, thrown weapons, fists and a creature's own claws show none.
+
+Scripted `VFX_COM_BLOOD_*` effects bleed the same way, but leave nothing on a weapon. Players turn this off with `water.blood` (**Dripping blood**, on by default), which is separate from `water.spills`.
 
 Next: want to tune other `.mtr` material properties like PBR metalness/roughness or weather opt-outs? Read [MTR Additions](mtr-additions.md).

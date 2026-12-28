@@ -1170,6 +1170,7 @@ pub enum LayoutId {
     AtkAttacker,
     AtkDamage,
     AtkResult,
+    AtkHand,
     HitInfoMode,
     HitInfoIgnoreList,
     HitInfoIgnoreCount,
@@ -1232,7 +1233,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1204] = [
+pub const LAYOUT_META: [LayoutMeta; 1205] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2377,6 +2378,7 @@ pub const LAYOUT_META: [LayoutMeta; 1204] = [
     LayoutMeta { row: "AtkAttacker", class_name: "CNWCCombatAttackData", field_name: "attacker", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AtkDamage", class_name: "CNWCCombatAttackData", field_name: "damage", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AtkResult", class_name: "CNWCCombatAttackData", field_name: "result", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "AtkHand", class_name: "CNWCCombatAttackData", field_name: "hand", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "HitInfoMode", class_name: "CHitInfo", field_name: "mode", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "HitInfoIgnoreList", class_name: "CHitInfo", field_name: "ignoreList", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "HitInfoIgnoreCount", class_name: "CHitInfo", field_name: "ignoreCount", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2440,7 +2442,7 @@ pub const LAYOUT_META: [LayoutMeta; 1204] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1204;
+    pub const COUNT: usize = 1205;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -3591,6 +3593,7 @@ impl LayoutId {
             "AtkAttacker" => Some(Self::AtkAttacker),
             "AtkDamage" => Some(Self::AtkDamage),
             "AtkResult" => Some(Self::AtkResult),
+            "AtkHand" => Some(Self::AtkHand),
             "HitInfoMode" => Some(Self::HitInfoMode),
             "HitInfoIgnoreList" => Some(Self::HitInfoIgnoreList),
             "HitInfoIgnoreCount" => Some(Self::HitInfoIgnoreCount),
@@ -13391,6 +13394,18 @@ pub mod views {
         #[inline]
         pub unsafe fn set_result(&self, val: u8) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::AtkResult)) as *mut u8, val) };
+        }
+        #[inline]
+        pub unsafe fn hand(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::AtkHand)) as *const u8) }
+        }
+        #[inline]
+        pub fn hand_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::AtkHand)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_hand(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::AtkHand)) as *mut u8, val) };
         }
     }
 

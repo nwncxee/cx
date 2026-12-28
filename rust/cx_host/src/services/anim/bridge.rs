@@ -6,6 +6,7 @@ use alloc::string::String;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
+use cx_core::alloy::sims::spill::wounds::Swing;
 use cx_core::anim::upper::{MELEE_AIM, MAX_AIM, RESULT_CRIT, diagonal_straight, upper_is_attack, upper_magnitude};
 use cx_core::camera::solve::{OBJECT_INVALID, TYPE_CREATURE, sqrt_f32};
 use cx_core::anim::legs::{
@@ -23,12 +24,18 @@ use crate::engine::engine_gen::views::{
 use crate::engine::engine_gen::{SymId, fns};
 use crate::runtime::knobs::KnobRef;
 use crate::runtime::service::HostContext;
+use crate::services::alloy::spills;
 use crate::services::{read_slot, read_trampoline, store_opt_fn};
 use crate::services::camera::service as camera;
 use crate::services::camera::scene_ray;
 use crate::platform::sync::SpinMutex;
 
 const ATTACK_RANGED: i32 = 0xc8;
+/// `CNWCCombatAttackData`'s hand: the weapon in the right one, the one in the left, and the right one's extra attacks. The
+/// others are a creature's own weapons and bare fists.
+const HAND_MAIN: u8 = 1;
+const HAND_OFF: u8 = 2;
+const HAND_EXTRA: u8 = 6;
 
 static K_ENABLED: KnobRef = KnobRef::new(b"anim.enabled");
 static K_HIT: KnobRef = KnobRef::new(b"anim.hitreact");
@@ -258,8 +265,20 @@ unsafe extern "C" fn on_spawn_hit_visuals(
 ) {
     // Win64: read before invoking orig, which owns the caller-made stack copy.
     let v = unsafe { vec.value() };
+    // the blood that comes up meanwhile is this swing's; the record of a projectile names nobody
+    let swing = (flag == 1 && ad != 0).then(|| CNWCCombatAttackData::new(ad)).and_then(|a| unsafe {
+        let off = a.hand() == HAND_OFF;
+        (a.attacker() != OBJECT_INVALID && (off || matches!(a.hand(), HAND_MAIN | HAND_EXTRA)))
+            .then(|| Swing { who: a.attacker(), off })
+    });
+    if swing.is_some() {
+        spills::swing(swing);
+    }
     if let Some(next) = unsafe { read_slot::<fns::SpawnHitVisualsFn>(&HIT_NEXT) } {
         unsafe { next(creature, flag, ad, vec, text) };
+    }
+    if swing.is_some() {
+        spills::swing(None);
     }
     let hit_pct = if K_ENABLED.bool_or(false) {
         K_HIT.f32_or(0.0)
@@ -380,6 +399,24 @@ pub fn upper_aim_pitch_vanilla(
     let mul = if anim == ATTACK_RANGED { 1.0 } else { MELEE_AIM };
     AIMED_COUNT.fetch_add(1, Ordering::Relaxed);
     Some(raw * mul)
+}
+
+/// The creature the game knows by `id`.
+pub fn creature_of(id: u32) -> Option<isize> {
+    if !aim_ready() || id == OBJECT_INVALID {
+        return None;
+    }
+    let app = camera::app();
+    if app == 0 {
+        return None;
+    }
+    let get_go = fns::get_game_object()?;
+    // SAFETY: the game's own lookup, which answers null for an id it does not have.
+    unsafe {
+        let go = get_go(app, id);
+        let obj = if go == 0 { 0 } else { CGameObject::new(go).as_nwc_object().ptr };
+        (obj != 0 && CNWCObject::new(obj).r#type() == TYPE_CREATURE).then_some(obj)
+    }
 }
 
 #[inline]

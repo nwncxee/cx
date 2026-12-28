@@ -225,7 +225,7 @@ internal static unsafe partial class Weather
 
     /// <summary>Walkmesh surface row directly under <paramref name="footPos"/>, or <paramref name="fallback"/> when no
     /// live area is attached (self-checks).</summary>
-    private static int SurfaceAt(IntPtr areaPtr, Vector3 footPos, int fallback)
+    internal static int SurfaceAt(IntPtr areaPtr, Vector3 footPos, int fallback)
     {
         if (areaPtr == IntPtr.Zero || !_wetArmed) return fallback;
         Vec3 v = new() { X = footPos.X, Y = footPos.Y, Z = footPos.Z };
@@ -243,6 +243,8 @@ internal static unsafe partial class Weather
         if (!Footfall(id, now, out bool right)) return;
         Vector2 at = new Vector2(p.X, p.Y) + h * FootAhead + new Vector2(h.Y, -h.X) * (right ? FootSide : -FootSide);
         Vector3 footPos = new(at, p.Z);
+        SpillFoot kindOf = shape.HeelAt == 0f ? SpillFoot.Pad : right ? SpillFoot.Right : SpillFoot.Left;
+        Spills.Step(id, right ? 0 : 1, kindOf, footPos, h, shape.Reach, MathF.Max(shape.ToeWide, shape.HeelWide));
         int surf = SurfaceAt(areaPtr, footPos, surface);
         PrintKind kind = ResolvePrintKind(open, surf, AlloyRenderer.FootprintOverrideAt(footPos));
         bool weatherOn = !_off && Enabled.V;

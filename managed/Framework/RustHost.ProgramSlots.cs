@@ -56,7 +56,7 @@ internal unsafe struct RustProgStagePassOut
 internal enum ProgOwned : uint
 {
     SplashPre, MoverApply, FftInit, FftSpec, FftH, FftV, FftPack, Obstacle, ObsDiffuse, ObsApply, FlowIter, FlowGrad,
-    NsAdvect, NsDivergence, NsSor, NsProject, Ripple, GroundWet, Particles, Bob, GrassScatter,
+    NsAdvect, NsDivergence, NsSor, NsProject, Ripple, GroundWet, Particles, Bob, GrassScatter, Spill,
 }
 
 /// <summary>What a dispatch's text is made at: the workgroup's side, for one that takes it, and whether the device runs wave

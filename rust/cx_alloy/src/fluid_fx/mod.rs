@@ -9,8 +9,8 @@
 //! `cx_core::alloy::pass::fluid_fx`'s.
 
 use bytemuck::{Pod, Zeroable};
-pub use cx_core::alloy::pass::fluid_fx::{STEP_LENS, STEP_SPLASH};
-use cx_core::alloy::pass::fluid_fx::{LENS_VERTS, SPLASH_DRAWS, depth_tested, draws, known, loads_colour};
+pub use cx_core::alloy::pass::fluid_fx::{STEP_LATE, STEP_LENS, STEP_MOVES, STEP_SPLASH};
+use cx_core::alloy::pass::fluid_fx::{LENS_VERTS, SPLASH_DRAWS, depth_tested, draws, known, loads_colour, masks, moves, strips};
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
 use cx_vk::types::{
@@ -18,7 +18,7 @@ use cx_vk::types::{
     DepthAttachment, DepthState, Format, ImageId, LoadOp, RasterState, Rect, StoreOp, Topology, VertexLayoutId,
 };
 
-use crate::colour::{Arena, ColourState, Draw, FrameBinds, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
+use crate::colour::{Ahead, Arena, ColourState, Draw, FrameBinds, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
 use crate::device::PassDevice;
 use crate::{encoded, status};
 
@@ -29,7 +29,8 @@ mod tests;
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct FluidFxFrame {
-    /// The scene colour (`Rgba16F`), the reactive mask (`R8`) and, for the splash, the scene depth (`D32F`).
+    /// The scene colour (`Rgba16F`; the velocity, `Rg16F`, for `STEP_MOVES`), the reactive mask (`R8`) and, for the splash and
+    /// the velocity, the scene depth (`D32F`).
     pub color: ImageId,
     pub react: ImageId,
     pub depth: ImageId,
@@ -46,15 +47,18 @@ pub struct FluidFxFrame {
     /// The step's loose block in the arena (the shim staged it): offset and length; a negative offset is none staged.
     pub loose_at: i32,
     pub loose_len: i32,
-    /// `cx_core::alloy::pass::fluid_fx`'s `STEP_SPLASH` or `STEP_LENS`.
+    /// `cx_core::alloy::pass::fluid_fx`'s `STEP_SPLASH`, `STEP_LENS`, `STEP_LATE` or `STEP_MOVES`.
     pub step: u8,
     /// The splash's depth test (`WorldDepth.NearerOrEqual`), a [`cx_vk::types::CompareOp`].
     pub compare: u8,
     /// Whether the stage writes the reactive mask (`fragReact`).
     pub writes_react: u8,
-    /// The loading hold's prewarm: make the step's pipeline and record nothing.
+    /// Make the step's pipeline and record nothing: 1 now, under the loading hold, [`WARM_AHEAD`] on a worker.
     pub warm: u8,
 }
+
+/// [`FluidFxFrame::warm`]: a worker builds it while the game goes on.
+pub const WARM_AHEAD: u8 = 2;
 
 /// What a record answers (C# mirror `RustAlloyFluidFxOut`, 12 bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
@@ -124,14 +128,27 @@ impl FluidFxState {
             return;
         }
         out.status = status::IDLE;
-        let what = if f.step == STEP_SPLASH { "fluid splash" } else { "fluid underwater" };
+        let what = match f.step {
+            STEP_SPLASH => "fluid splash",
+            STEP_LATE => "fluid splash after the upscale",
+            STEP_MOVES => "spill velocity",
+            _ => "fluid underwater",
+        };
         if f.warm != 0 {
             if f.prog != 0 {
-                let _ = colours.pipeline(dev, f.prog, &state(f), what);
+                if f.warm == WARM_AHEAD {
+                    let _ = colours.pipeline_ahead(dev, f.prog, &state(f), what);
+                } else {
+                    let _ = colours.pipeline(dev, f.prog, &state(f), what);
+                }
             }
             return;
         }
         if !draws(f.step, f.w, f.h, f.prog, f.loose_at) {
+            return;
+        }
+        // the game does not stand still for a splash: it shows once a worker has built what draws it
+        if (f.step == STEP_LATE || moves(f.step)) && colours.pipeline_ahead(dev, f.prog, &state(f), what) != Ahead::Made {
             return;
         }
         let Some(pipe) = colours.pipeline(dev, f.prog, &state(f), what) else { return };
@@ -141,7 +158,7 @@ impl FluidFxState {
             return;
         }
         let loose = BufferBinding { slot: 0, buffer: arena.buffer(), offset: i64::from(f.loose_at), bytes: i64::from(f.loose_len.max(0)) };
-        let splash = depth_tested(f.step);
+        let splash = strips(f.step);
         let n = if splash { f.storage.len() } else { 0 };
         let own = Own { storage: &f.storage[..n], ..Own::default() };
         let mut set = SetScratch::default();
@@ -155,14 +172,14 @@ impl FluidFxState {
                 ColorAttachment { image: f.color, load: load as u8, store: StoreOp::Store as u8, ..ColorAttachment::default() },
                 ColorAttachment { image: f.react, load: LoadOp::Load as u8, store: StoreOp::Store as u8, ..ColorAttachment::default() },
             ];
-            let depth = splash.then(|| DepthAttachment {
+            let depth = depth_tested(f.step).then(|| DepthAttachment {
                 image: f.depth,
                 load: LoadOp::Load as u8,
                 store: StoreOp::Store as u8,
                 depth: f.depth_clear,
                 ..DepthAttachment::default()
             });
-            let mut r = Recorder::open(e, &colors, depth, Rect { x: 0, y: 0, w: f.w, h: f.h }, (0.0, 1.0));
+            let mut r = Recorder::open(e, &colors[..if masks(f.step) { 2 } else { 1 }], depth, Rect { x: 0, y: 0, w: f.w, h: f.h }, (0.0, 1.0));
             r.pipeline(pipe);
             r.bind(&set);
             r.draw(if splash {
@@ -206,15 +223,17 @@ const fn blend(src_rgb: BlendFactor, dst_rgb: BlendFactor, src_a: BlendFactor, d
 
 /// A step's state (C# `VkFluidSplashEnsure`'s and `VkFluidUnderwaterEnsure`'s): the splash's strips depth tested
 /// and not written, premultiplied over the scene; the lens's triangle untested and unblended, over targets with no
-/// depth. Both blend the mask coverage over coverage when the stage writes it (C# `ReactiveBlend`), and mask it
+/// depth. The velocity is written with its depth, unblended. The others blend the mask coverage over coverage when the stage writes it (C# `ReactiveBlend`), and mask it
 /// whole when it does not.
 pub fn state(f: &FluidFxFrame) -> PipeState {
-    let splash = depth_tested(f.step);
+    let (splash, depth) = (strips(f.step), depth_tested(f.step));
     let mut b = [AttachmentBlend::default(); cx_vk::types::MAX_COLORS];
-    if splash {
+    if splash && !moves(f.step) {
         b[0] = blend(BlendFactor::One, BlendFactor::OneMinusSrcAlpha, BlendFactor::One, BlendFactor::OneMinusSrcAlpha);
     }
-    b[1] = if f.writes_react != 0 {
+    b[1] = if !masks(f.step) {
+        AttachmentBlend::default()
+    } else if f.writes_react != 0 {
         blend(BlendFactor::One, BlendFactor::OneMinusSrcColor, BlendFactor::One, BlendFactor::OneMinusSrcColor)
     } else {
         AttachmentBlend {
@@ -224,17 +243,19 @@ pub fn state(f: &FluidFxFrame) -> PipeState {
             ..AttachmentBlend::default()
         }
     };
-    let mut targets = AttachmentFormats { color_count: 2, samples: 1, ..AttachmentFormats::default() };
-    targets.colors[0] = Format::Rgba16F as u8;
-    targets.colors[1] = Format::R8 as u8;
-    if splash {
+    let mut targets = AttachmentFormats { color_count: if masks(f.step) { 2 } else { 1 }, samples: 1, ..AttachmentFormats::default() };
+    targets.colors[0] = if moves(f.step) { Format::Rg16F } else { Format::Rgba16F } as u8;
+    if masks(f.step) {
+        targets.colors[1] = Format::R8 as u8;
+    }
+    if depth {
         targets.depth = Format::D32F as u8;
     }
     PipeState {
         layout: VertexLayoutId::NULL,
         topo: if splash { Topology::TriangleStrip } else { Topology::Triangles } as u8,
         raster: RasterState { cull: CullMode::None as u8, ..RasterState::default() },
-        depth: DepthState { test: u8::from(splash), write: 0, compare: if splash { f.compare } else { CompareOp::LessEqual as u8 } },
+        depth: DepthState { test: u8::from(depth), write: u8::from(moves(f.step)), compare: if depth { f.compare } else { CompareOp::LessEqual as u8 } },
         blend: b,
         targets,
         alpha_to_coverage: 0,

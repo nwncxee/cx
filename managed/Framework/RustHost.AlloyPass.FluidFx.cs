@@ -31,9 +31,11 @@ internal struct RustAlloyFluidFxOut
 /// <c>rust/cx_ffi/src/alloy/pass_fluid_fx.rs</c>). Game thread only.</summary>
 public static unsafe partial class RustHost
 {
-    /// <summary><c>cx_alloy::PASS_FLUID_FX</c>, and its two steps (<c>cx_core::alloy::pass::fluid_fx</c>).</summary>
+    /// <summary><c>cx_alloy::PASS_FLUID_FX</c>, and its four steps (<c>cx_core::alloy::pass::fluid_fx</c>).</summary>
     internal const byte PassFluidFx = 58;
-    internal const byte FluidFxSplash = 1, FluidFxLens = 2;
+    internal const byte FluidFxSplash = 1, FluidFxLens = 2, FluidFxLate = 4, FluidFxMoves = 8;
+    /// <summary><c>FluidFxFrame::warm</c>: make the pipeline now, or on a worker.</summary>
+    internal const byte FluidFxWarm = 1, FluidFxWarmAhead = 2;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_fluid_fx_record(nint dev, RustAlloyFluidFxFrame* frame, RustAlloyFrameBinds* binds,

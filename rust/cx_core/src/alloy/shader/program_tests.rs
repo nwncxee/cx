@@ -64,7 +64,7 @@ fn ids_are_their_numbers() {
         assert_eq!(Id::of(n as u32), Some(*id));
     }
     assert_eq!(Id::of(IDS.len() as u32), None);
-    assert_eq!(Id::Halos as u32, 27);
+    assert_eq!(Id::Halos as u32, 28);
     assert_eq!(Variant::of(0xff), Some(Variant::PLAIN));
     assert_eq!(Variant::of(1), None);
 }

@@ -16,7 +16,8 @@ internal static unsafe partial class DecalLayer
     internal const uint ImgLayer = 6, ImgSurf = 7, ImgNrm = 4, ImgPbr = 5;
 
     /// <summary>What <see cref="Issue"/> does with a lit program's <c>uDecal</c> right now.</summary>
-    internal const int ModeNone = 0, ModeFold = 1, ModeSkip = 2, ModeWrite = 3, ModeFoldOwn = 4;
+    internal const int ModeNone = 0, ModeFold = 1, ModeSkip = 2, ModeWrite = 3, ModeFoldOwn = 4,
+                       ModeSpill = 5, ModeFoldSpill = 6;
 
     /// <summary>Everything the GL context owns, plus the frame's latches and the period's counters, in one
     /// object: context loss replaces it, keeping only the log.</summary>
@@ -91,8 +92,9 @@ internal static unsafe partial class DecalLayer
         check.Expect(synth.Contains("!CxDecalOn(z, vDepth, CX_DECAL_DIP, d.emi.w > 0.5 ? CX_DECAL_TILE_M : CX_DECAL_TOL_M)) discard;")
           && synth.Contains("uDecal == 2 && CxDecalOn(imageLoad(uDecalSurf, ivec2(gl_FragCoord.xy)).r, vDepth, CX_DECAL_DIP, d.emi.w > 0.5 ? CX_DECAL_TILE_M : CX_DECAL_TOL_M)) discard;"),
           "the writer and the blended pass split decal fragments on the same test");
-        check.Expect(synth.Contains($"uDecal != {ModeFold} && uDecal != {ModeFoldOwn}") && synth.Contains($"uDecal == {ModeSkip}")
-          && synth.Contains($"uDecal == {ModeFoldOwn} && cxDecalCover > 0.0"),
+        check.Expect(synth.Contains($"uDecal != {ModeFold} && uDecal != {ModeFoldOwn} && uDecal != {ModeFoldSpill}") && synth.Contains($"uDecal == {ModeSkip}")
+          && synth.Contains($"(uDecal == {ModeFoldOwn} || uDecal == {ModeFoldSpill}) && cxDecalCover > 0.0")
+          && ShaderSource.Get("cx_spill_lit.glsl").Contains($"uDecal >= {ModeSpill}"),
           "the fold and skip modes are the values the stage tests");
         check.Expect(ShaderSource.Get("cx_ownlit_v.glsl").Contains("invariant gl_Position;")
           && synth.Contains("|| CxSolidCut(coverage, alpha);"),

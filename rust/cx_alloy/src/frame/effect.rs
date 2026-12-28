@@ -373,14 +373,19 @@ effects! {
         has: u32,
     }
 
-    /// The fluid's splashes and drips.
+    /// The fluid's splashes and drips. 1 of `has` is the velocity's: last frame's camera, the target's size and the time since.
     FluidSplashTerms = FLUID_SPLASH 20, All {
         vp: mat4 = "uVP",
         view: mat4 = "uView",
+        prev_vp: mat4 = "uPrevVP" if 1,
         cam_right: vec3 = "uCamRight",
         cam_up: vec3 = "uCamUp",
         near_far: vec2 = "uNearFar",
+        size: vec2 = "uSize" if 1,
+        since: f32 = "uSince" if 1,
         cubes: i32 = "uLocalCubes",
+        sun_media: f32 = "uSunMedia";
+        has: u32,
     }
 
     /// The lens under water, and wet above it.

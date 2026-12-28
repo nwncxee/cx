@@ -87,7 +87,7 @@ internal static unsafe partial class Weather
     {
         bool weatherOn = !_off && Enabled.V;
         bool dustOn = FootDust3DActive;
-        if ((!weatherOn && !dustOn) || creature == IntPtr.Zero) return false;
+        if ((!weatherOn && !dustOn && !Spills.Runs) || creature == IntPtr.Zero) return false;
         bool weatherSurface = weatherOn && (!FrameInputs.Interior || (CurrentKind != Kind.None && Density > 0f) || _wet > 0f || _snow > 0f);
         var o = new CNWCObject(creature);
         Vector3 p = o.Position, f = o.Orientation;
@@ -159,7 +159,7 @@ internal static unsafe partial class Weather
 
     /// <summary>The scene object behind a creature's model, reached as the pose layer reaches it (its Gob, then the
     /// record behind that shell); none off the scene database's path.</summary>
-    private static DbId BodyOf(IntPtr creature)
+    internal static DbId BodyOf(IntPtr creature)
     {
         if (!Services.Anim.PoseRig.Db || creature == IntPtr.Zero) return default;
         IntPtr gob = Services.Anim.PoseService.GobOf(creature);

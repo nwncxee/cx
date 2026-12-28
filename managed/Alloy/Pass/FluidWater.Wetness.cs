@@ -26,6 +26,9 @@ internal static partial class FluidWater
     /// <summary>True when at least one world object currently carries water submersion wetness.</summary>
     internal static bool HasAnyWet => _s.WetCount > 0;
 
+    /// <summary>Does any object carry a word that a record takes: water, or the blood on a weapon?</summary>
+    internal static bool HasAnyWord => HasAnyWet || Spills.AnyBlood;
+
     /// <summary>Off-device only: root object <paramref name="o"/> wears the wet bits <paramref name="upper"/>, or none.</summary>
     internal static void WetForCheck(int o, uint upper)
     {
@@ -34,6 +37,19 @@ internal static partial class FluidWater
         s.WetUpperByObj[o] = upper;
         s.WetCount += (upper != 0u ? 1 : 0) - (was != 0u ? 1 : 0);
         if (was == 0u && upper != 0u) s.WetClock++;
+    }
+
+    /// <summary>A word with this bit speaks of the blood on the object itself, which rides on another, and not of water
+    /// (Rust <c>BLOOD</c>).</summary>
+    private const uint BloodBit = 1u << 31;
+
+    /// <summary>Object <paramref name="o"/> carries blood as <paramref name="word"/> says, or none for 0. True when that is news.</summary>
+    internal static bool Bloody(int o, uint word)
+    {
+        uint[] words = _s.WetUpperByObj;
+        if ((uint)o >= (uint)SceneDb.MaxObjects || words[o] == word || word == 0u && (words[o] & BloodBit) == 0u) return false;
+        words[o] = word;
+        return true;
     }
 
     /// <summary>Monotonic clock bumped whenever a dry object acquires non-zero water submersion wetness.</summary>

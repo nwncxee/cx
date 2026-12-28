@@ -475,12 +475,7 @@ impl Stage {
     /// The word of a record of object `o` that says how wet it is.
     unsafe fn wetness(&self, p: &Pass, base: f32, o: usize) -> f32 {
         // SAFETY: as said.
-        let root = unsafe { self.root(o) };
-        if p.any_wet == 0 || root >= p.objects as usize {
-            return base;
-        }
-        // SAFETY: an object the pass has.
-        wetted(base, unsafe { p.wet.add(root).read() })
+        if p.any_wet == 0 { base } else { wetted(base, unsafe { self.water(p, o) }) }
     }
 
     /// The half of the record that stays as it is for as long as the slot is this part's and nothing was thrown away.

@@ -1,4 +1,4 @@
-// GPU fluid splash particle vertex stage (TriangleStrip, 4 vertices/instance via DrawIndirect).
+// GPU fluid splash particle vertex stage (TriangleStrip, 4 vertices/instance via DrawIndirect; 20 for kind 6).
 // Renders gleaming airborne water droplets (kind 0), frothy spray plumes (kind 1),
 // glistening wet stone/deck puddles (kind 2), expanding concentric water impact rings (kind 3),
 // and horizontal overtopping frothy foam wash sheets on quays & ship decks (kind 4).
@@ -45,8 +45,16 @@ out vec3 vWorld;
 out float vDepth;
 out float vAgeNorm;
 flat out float vKind;
-flat out float vSeed;
-out vec3 vVel;
+flat out float vSeed;    // kind 6: how long its thread took to draw out, s
+out vec3 vVel;           // kind 6: the way its thread runs there, a unit long
+flat out vec3 vStr;      // kind 6: its thread's length and radius, and half the strip's width, m
+flat out uint vTint;   // kind 6: its fluid's colour and opacity
+#ifdef CX_MOTION
+uniform mat4 uPrevVP;
+uniform float uSince;    // s since last frame
+out vec4 vCur;
+out vec4 vPrev;
+#endif
 
 void main()
 {
@@ -63,6 +71,11 @@ void main()
         vKind = 0.0;
         vSeed = 0.0;
         vVel = vec3(0.0);
+        vStr = vec3(0.0);
+        vTint = 0u;
+#ifdef CX_MOTION
+        vCur = vPrev = vec4(0.0);
+#endif
         return;
     }
 
@@ -76,6 +89,11 @@ void main()
     float minPxWorld = camDist * max(uPixel.y, 1.0 / 2160.0) * 2.1;
 
     vec3 worldPos;
+    float seed = p.aux.z;
+    vec3 way = p.velLife.xyz, str = vec3(0.0);
+#ifdef CX_MOTION
+    vec3 came = p.velLife.xyz;
+#endif
     if (kind < 0.5)
     {
         // Kind 0: camera-facing gleaming water droplet stretched along screen-projected velocity.
@@ -125,6 +143,32 @@ void main()
         vec2 offXY = side * (corner.x * radSide) + fwd * (corner.y * radFwd);
         worldPos = p.posAge.xyz + vec3(offXY, 0.0);
     }
+    else if (kind > 5.5)
+    {
+        // Kind 6: a parcel of a free fluid, a thread aux.z metres long behind the head that flies first. The longer the
+        // thinner, though less so than its amount alone would have it: part of its length is its own haste. It hangs along the way it came, which gravity bent.
+        const int CX_SPILL_RINGS = 10;
+        float speed = max(length(p.velLife.xyz), 0.05);
+        float thin = p.aux.x * pow(2.0 * p.aux.x / max(2.0 * p.aux.x + p.aux.z, 1e-6), 0.35);
+        float px = length(p.posAge.xyz - uEyePos) * 2.0 * uPixel.y / max(length(vec3(uVP[0][1], uVP[1][1], uVP[2][1])), 1e-3);
+        float wide = max(2.4 * thin, 1.5 * px);
+        float along = mix(-wide, p.aux.z + wide, float(gl_VertexID >> 1) / float(CX_SPILL_RINGS - 1));
+        float ago = clamp(along, 0.0, p.aux.z) / speed;
+        vec3 at = p.posAge.xyz - p.velLife.xyz * ago - vec3(0.0, 0.0, 4.905 * ago * ago);
+        way = p.velLife.xyz + vec3(0.0, 0.0, 9.81 * ago);
+#ifdef CX_MOTION
+        came = way;
+#endif
+        way = dot(way, way) > 1e-4 ? normalize(way) : vec3(0.0, 0.0, -1.0);
+        vec3 look = normalize(at - uEyePos), side = cross(way, look);
+        side = dot(side, side) > 1e-4 ? normalize(side) : uCamRight;
+        vec3 cap = cross(look, side);
+        cap *= dot(cap, way) < 0.0 ? -1.0 : 1.0;
+        worldPos = at + side * (corner.x * wide) - cap * (along - clamp(along, 0.0, p.aux.z));
+        corner.y = along;
+        seed = p.aux.z / speed;
+        str = vec3(p.aux.z, thin, wide);
+    }
     else
     {
         // Kind 5: compact, airy atmospheric waterfall mist wisp hugging the plunge base.
@@ -137,11 +181,18 @@ void main()
 
     vec4 clip = uVP * vec4(worldPos, 1.0);
     gl_Position = clip;
+#ifdef CX_MOTION
+    // it falls freely, so what of it is here now came down the same path
+    vCur = clip;
+    vPrev = uPrevVP * vec4(worldPos - came * uSince - vec3(0.0, 0.0, 4.905 * uSince * uSince), 1.0);
+#endif
     vQuad = corner;
     vWorld = worldPos;
     vDepth = max(-(uView * vec4(worldPos, 1.0)).z, 0.001);
     vAgeNorm = ageNorm;
     vKind = kind;
-    vSeed = p.aux.z;
-    vVel = p.velLife.xyz;
+    vSeed = seed;
+    vVel = way;
+    vStr = str;
+    vTint = floatBitsToUint(p.aux.w);
 }

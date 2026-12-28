@@ -71,6 +71,7 @@ public sealed unsafe class ObjectFns : ISeamProvider
         }
         string? resref = modelName == 0 ? null : Marshal.PtrToStringUTF8(modelName);
         if (string.IsNullOrEmpty(resref)) return 0;
+        string asked = resref;
         // NewCAurObject @0x5412c0: with g_bEnableLOD on it reads the model's .lod first, and the file names
         // all three levels. Read for EVERY object, as the engine does; the switch is what CX widens (DbAnim.LodChoose
         // runs for movers too, where the engine only switches gobs its tile BSP walk reaches -- statics).
@@ -187,6 +188,7 @@ public sealed unsafe class ObjectFns : ISeamProvider
             new Gob(shell).PartTree = new Part(PartShell.For(id, SceneDb.ObjPartFirst[i]));
         ObjectSlots.FireEvent(shell, EventNames.EmitterTarget, 0);
         ObjectSlots.RecomputeBounds(id, shell);
+        Spills.Minted(id, asked);
         return shell;
     }
 

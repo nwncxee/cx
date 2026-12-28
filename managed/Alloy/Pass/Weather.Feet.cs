@@ -106,11 +106,13 @@ internal static unsafe partial class Weather
         if (!Footfall(s.Id, now, out _)) return true;
         bool weatherOn = !_off && Enabled.V;
         bool pressed = false, splashed = false, dusted = false;
-        foreach (ref readonly Foot f in feet[..n])
+        for (int i = 0; i < n; i++)
         {
+            ref readonly Foot f = ref feet[i];
             if (!f.Down) continue;
             Vector2 at = h * f.Along + new Vector2(h.Y, -h.X) * f.Across;
             Vector3 footPos = new(at, f.Low);
+            Spills.Step(s.Id, i, (SpillFoot)f.RigSide, footPos, h, f.Len, f.Wide);
             int surf = SurfaceAt(s.AreaPtr, footPos, s.Surface);
             PrintKind kind = ResolvePrintKind(s.Open, surf, AlloyRenderer.FootprintOverrideAt(footPos));
             if (weatherOn && kind != PrintKind.None)

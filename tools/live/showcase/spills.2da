@@ -1,0 +1,7 @@
+2DA V2.0
+
+  Label  Model   Liters Radius Pour Height Power Direction Pitch Scatter Viscosity Stickiness Edge Soak Dry Opacity Gloss Colour
+0 wine   plc_h07 1.5    0.06   0.8  0.7    1.5   0         0     8       0.05      0.15       2.5  0.1  300 0.75    0.9   0x5A0F1E
+1 oil    plc_j10 1.5    0.08   1.5  0.5    0     0         0     10      0.7       0.6        4.0  0    0   0.85    1     0x2A2008
+2 blood  plc_t01 0.6    0.04   0.2  1.2    3.0   0         10    25      0.25      0.4        2.0  0.1  300 0.9     0.8   0x6E0808
+3 water  plc_a08 1.0    0.08   0.4  0.5    0     0         0     12      0         0.1        2.5  0    120 0.1     1     0x8C9EA6
