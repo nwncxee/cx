@@ -179,6 +179,7 @@ texture0 my_bottle
 - **Leaded windows:** with `CxOrm 1`, whatever is metal in `texture11`'s blue channel lets no light through. Paint the lead there.
 - **Normal maps** (`texture1`) ripple the reflection, and the view through solid glass.
 - **Other players:** the vanilla game, and CX with **Glass** switched off, draw the texture and its alpha as before. Pick an alpha that looks right there too, and keep `transparency 1`.
+- **Self-illumination:** many old models give their glass a `selfillumcolor`, which makes clear glass look milky or white. On a glass material `CxEmissiveStrength` scales that colour along with the `texture5` map, so `CxEmissiveStrength 0` turns it off.
 - **Settings:** `glass.enabled` is on by default and a server can hold it. `glass.layers` (default `4`) is how many panes in a row still show each other.
 
 ### Frames and lead: `CxPaneMask`

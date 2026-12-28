@@ -114,7 +114,12 @@
     // `(1.0 - fEnvironmentSpecularity) * (AmbientLight + DiffuseLight)`
     // ponytail: the sheen takes no ambient term (Filament's needs a DFG table of its own); cloth reads by
     // its direct rim, and a sheen that wants presence in shade is the table's cue.
-    vec3 total = CxLitFloor((ambient + diffuse * matDiffuse) * (kd * coatT * wxTransmit) + d.emi.rgb);
+    vec3 ownGlow = d.emi.rgb;   // the mesh's own self-illumination colour
+#ifdef CX_GLASS
+    // a glass material may turn it down: on an old model it stood in for the light that now comes through
+    if (d.ext2.x >= 0.0) ownGlow *= d.ext2.x;
+#endif
+    vec3 total = CxLitFloor((ambient + diffuse * matDiffuse) * (kd * coatT * wxTransmit) + ownGlow);
     // 9 = the LIGHT arriving here, with no albedo on it: vanilla's TotalLight, the value
     //     inc_lighting.shd multiplies ColorIO by. Paired with 31 it splits "the light is short"
     //     from "the surface is dark", which no composite frame can do.
@@ -124,9 +129,9 @@
     float farShare = look.far * pane;
     if (farShare > 0.0)
         total = mix(total, CxLitFloor(CxGlassFar(vWorld, N, Ng, vDepth, (slots & CX_SLOT_NOSHADOW) == 0, matAmbient, matDiffuse)
-                                      * (kd * coatT * wxTransmit) + d.emi.rgb), farShare);
+                                      * (kd * coatT * wxTransmit) + ownGlow), farShare);
     // the light that goes through is not scattered back: what is left is the share that stays, and the glass's own glow
-    total = mix(total, max(d.emi.rgb, vec3(0.0)), gGlassT) * coverage;
+    total = mix(total, max(ownGlow, vec3(0.0)), gGlassT) * coverage;
     // the texture's alpha is how much of the pane its colour covers, but a texel with none is a hole, not a clear pane
     float glassHere = clamp(coverage / CX_GLASS_HOLE, 0.0, 1.0);
     specLight *= glassHere;
