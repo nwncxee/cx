@@ -129,8 +129,8 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The <c>CxPass</c> block's binding point, pinned by <see cref="UboSlots.Pass"/> against
     /// <c>cx_pass.glsl</c>'s own <c>layout(std140, binding = 0)</c>.</summary>
     internal const uint PassBinding = UboSlots.Pass;
-    /// <summary>The block's std140 size, 5744 by glslang reflection, rounded to a vec4.</summary>
-    internal const int PassBytes = 5744;
+    /// <summary>The block's std140 size, 6000 by glslang reflection, rounded to a vec4.</summary>
+    internal const int PassBytes = 6000;
     /// <summary>Member byte offsets in <c>CxPass</c>, read off glslang's std140 reflection of
     /// <c>cx_pass.glsl</c>. The declaration is pinned by <see cref="RendererContract.SelfCheck"/>; reorder a
     /// member and these move with it. The two float arrays are std140's 16-byte stride.</summary>
@@ -142,7 +142,7 @@ public sealed unsafe partial class AlloyRenderer
                        PbAtten = 3560, PbHot = 3568, PbSss = 3576, PbWrapN = 3584, PbDayDim = 3588, PbRelevance = 3592,
                        PbBounds = 3600, PbShBudget = 3604, PbLightFloor = 3608, PbFullModel = 3612,
                        PbSunPenum = 3616, PbSearchTaps = 3620, PbBorderBox = 3632, PbBorderColor = 3648,
-                       PbShadeMap = 3664, PbShadeSlope = 3680, PbShade = 3696;
+                       PbShadeMap = 3664, PbShadeSlope = 3680, PbShade = 3696, PbDynNear = 5744;
     /// <summary>The sun terms the last staged pass block carried -- the cascade count, the fourth column of
     /// <c>uSunVp[0]</c> and the live focus. The receiver's own witness, for the <c>[sunrx]</c> clause on
     /// <c>CasterPass</c>'s period line.</summary>
@@ -331,6 +331,7 @@ public sealed unsafe partial class AlloyRenderer
             cascadesFresh ? CasterPass.CascadeFitRadius.AsSpan() : ReadOnlySpan<float>.Empty,
             cubesFresh ? MemoryMarshal.Cast<CubeCaster, float>(CasterPass.CubeLight.AsSpan()) : ReadOnlySpan<float>.Empty,
             cubesFresh ? CasterPass.CubeDynPage.AsSpan() : ReadOnlySpan<float>.Empty,
+            cubesFresh ? CasterPass.CubeDynNear.AsSpan() : ReadOnlySpan<float>.Empty,
             cubesFresh ? CasterPass.CubeFade.AsSpan() : ReadOnlySpan<float>.Empty,
             FrameInputs.Interior ? ReadOnlySpan<float>.Empty : StageResources.Shade());
 

@@ -336,12 +336,17 @@ fn pass_block_uniforms_upload_plan_and_record_uploads() {
     let sun_radius = [20.0f32; 4];
     let cube_lights = [1.0f32; 8]; // 2 cubes available
     let cube_dyn = [2.0f32; 4];
+    let cube_near = [0.3f32, f32::NAN, 0.3, 0.3];
     let cube_fade = [0.5f32; 4];
     assert!(fill_pass_block_bytes(
         &mut blk, &inp, &sun_vp, &sun_texel, &sun_range, &sun_dyn, &sun_radius,
-        &cube_lights, &cube_dyn, &cube_fade, &[],
+        &cube_lights, &cube_dyn, &cube_near, &cube_fade, &[],
     ));
-    assert_eq!(blk[PB_SHADE_MAP..].iter().filter(|b| **b != 0).count(), 0, "no sky, no cloud shadow");
+    // one near plane a published slot, four slots to a vec4: a broken one reads as the still cubes'
+    let near: Vec<f32> =
+        blk[PB_DYN_NEAR..].chunks_exact(4).take(4).map(|b| f32::from_ne_bytes(b.try_into().unwrap())).collect();
+    assert_eq!(near, [0.3, 0.0, 0.0, 0.0]);
+    assert_eq!(blk[PB_SHADE_MAP..PB_DYN_NEAR].iter().filter(|b| **b != 0).count(), 0, "no sky, no cloud shadow");
     let cascades = i32::from_ne_bytes(blk[PB_SUN_CASCADES..PB_SUN_CASCADES + 4].try_into().unwrap());
     assert_eq!(cascades, 2);
     let inv_face = f32::from_ne_bytes(blk[PB_LOCAL_PLANE + 4..PB_LOCAL_PLANE + 8].try_into().unwrap());

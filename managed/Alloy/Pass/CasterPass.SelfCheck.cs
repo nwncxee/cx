@@ -879,7 +879,9 @@ public sealed unsafe partial class CasterPass
                   && CubeBakeFar(false, idA, 10f, idA, 10f) == 10f
                   && MathF.Abs(CubeBakeFar(true, idA, 10f, idA, 11f) - 11f * CubeFarGrowPad) < 1e-4f
                   && CubeBakeFar(true, idA, 13.75f, idA, 11f) == 13.75f
-                  && CubeBakeFar(true, idA, 13.75f, idA, 5f) == 5f;
+                  && CubeBakeFar(true, idA, 13.75f, idA, 5f) == 5f
+                  // a standing lamp's page starts at the cubes' own least near plane, a carried light's where the still cube does
+                  && RustHost.P18PassLightCasterDynPageNear(1f, false) == CubeNear && RustHost.P18PassLightCasterDynPageNear(1f, true) == 1f;
             int hNear = 0, hMid = 0, hFar = 0;
             for (int f = 0; f < 4; f++)
             {

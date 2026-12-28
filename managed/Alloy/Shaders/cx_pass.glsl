@@ -25,7 +25,7 @@ layout(std140, binding = 0) uniform CxPass
     float uProbeMips;         // #121: 0 = no probe captured yet (or this draw is the capture)
     vec3 uAreaDir;            // world-space surface->light for the area directional (sun/moon)
     float uProbeGain;         // /light probegain, the ambient-specular dial
-    vec2 uLocalPlane;         // x = the near plane every cube shares, y = 1 / face size in texels
+    vec2 uLocalPlane;         // x = the near plane of the still cubes, y = 1 / face size in texels
     int uSceneEnv;            // does the AREA declare an env map (scene+0x1e8)? No stage reads it since CX-51
     vec4 uTile;               // xy = viewport origin in window pixels, zw = pixels per tile
     ivec3 uGrid;
@@ -50,5 +50,6 @@ layout(std140, binding = 0) uniform CxPass
     vec4 uCloudMap;           // the clouds' shadow on the ground: xy = world point of cell (0, 0), z = cells per metre (0 = none), w unused
     vec4 uCloudSlope;         // xy = metres its light walks sideways per metre up
     uvec4 uCloudShade[128];   // 32 x 32 cells, two unorm16 to a word: the share of that light that reaches the ground
+    vec4 uLocalDynNear[16];   // the near plane of each slot's dynamic page, four slots to a vec4; 0 = the still cubes' (CxDynNear)
 };
 #endif

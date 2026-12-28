@@ -36,7 +36,7 @@ static ALLOC: Counting = Counting;
 #[test]
 fn a_frames_arena_allocates_nothing_once_open() {
     assert!(!ARENAS.lock().open(0, BufferId(1), 256).is_null());
-    let pass = [1u8; 5744];
+    let pass = [1u8; 6000];
     // the texture table is made by the first look into it
     EngineTerms::zeroed().index_noise(0, None);
     let _ = cx_host::services::alloy::owned_textures::vk_bound(5, 0);

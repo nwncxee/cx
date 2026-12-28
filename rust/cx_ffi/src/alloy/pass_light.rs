@@ -15,7 +15,7 @@ use cx_core::alloy::pass::lighting::{
     CasterStagingStamp, CasterTelemetrySnapshot, FogMediumOut, FogSunShareOut, FogTileMaskOut,
     LightAttenPair, LightOrderOut, LightPerspectiveOut, LightSnapshot, LightVolumeOut,
     LmHoldEvalOut, LutPolicyChoice, Vec3Out, caster_admit_classify, caster_clear_runs,
-    caster_combined_mode_transition, caster_cube_bake_far, caster_cube_key_changed,
+    caster_combined_mode_transition, caster_cube_bake_far, caster_cube_key_changed, caster_dyn_page_near,
     caster_degrade_counts, caster_drain_reserve, caster_dyn_cadence_holds, caster_gather_cmd_bytes,
     caster_gather_src_uints, caster_gather_tri_word, caster_hot_pad, caster_in_fit,
     caster_local_cube_pages_for_heap, caster_local_cube_pages_sized, caster_reuse_cube_tail,
@@ -753,6 +753,11 @@ pub extern "C" fn cxrs_p18_pass_light_caster_cube_bake_far(
     far: f32,
 ) -> f32 {
     caster_cube_bake_far(baked != 0, key_id, key_far, id, far)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_pass_light_caster_dyn_page_near(static_near: f32, held: u8) -> f32 {
+    caster_dyn_page_near(static_near, held != 0)
 }
 
 #[unsafe(no_mangle)]

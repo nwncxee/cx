@@ -449,6 +449,8 @@ pub unsafe extern "C" fn cxrs_p19_batches_fill_pass_block(
     cube_lights_len: usize,
     cube_dyn_page: *const f32,
     cube_dyn_page_len: usize,
+    cube_dyn_near: *const f32,
+    cube_dyn_near_len: usize,
     cube_fade: *const f32,
     cube_fade_len: usize,
     shade: *const f32,
@@ -465,6 +467,7 @@ pub unsafe extern "C" fn cxrs_p19_batches_fill_pass_block(
         || !ranges_disjoint(blk, blk_len, sun_radius, sun_radius_len)
         || !ranges_disjoint(blk, blk_len, cube_lights, cube_lights_len)
         || !ranges_disjoint(blk, blk_len, cube_dyn_page, cube_dyn_page_len)
+        || !ranges_disjoint(blk, blk_len, cube_dyn_near, cube_dyn_near_len)
         || !ranges_disjoint(blk, blk_len, cube_fade, cube_fade_len)
         || !ranges_disjoint(blk, blk_len, shade, shade_len)
     {
@@ -479,6 +482,7 @@ pub unsafe extern "C" fn cxrs_p19_batches_fill_pass_block(
         Some(rad_s),
         Some(cl_s),
         Some(cdp_s),
+        Some(cdn_s),
         Some(cf_s),
         Some(sh_s),
     ) = (
@@ -490,6 +494,7 @@ pub unsafe extern "C" fn cxrs_p19_batches_fill_pass_block(
         unsafe { slice_from_raw(sun_radius, sun_radius_len) },
         unsafe { slice_from_raw(cube_lights, cube_lights_len) },
         unsafe { slice_from_raw(cube_dyn_page, cube_dyn_page_len) },
+        unsafe { slice_from_raw(cube_dyn_near, cube_dyn_near_len) },
         unsafe { slice_from_raw(cube_fade, cube_fade_len) },
         unsafe { slice_from_raw(shade, shade_len) },
     )
@@ -506,6 +511,7 @@ pub unsafe extern "C" fn cxrs_p19_batches_fill_pass_block(
         rad_s,
         cl_s,
         cdp_s,
+        cdn_s,
         cf_s,
         sh_s,
     ))
@@ -593,6 +599,8 @@ mod tests {
                     blk.as_mut_ptr(),
                     blk.len(),
                     &inp,
+                    core::ptr::null(),
+                    0,
                     core::ptr::null(),
                     0,
                     core::ptr::null(),

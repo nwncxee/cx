@@ -38,7 +38,7 @@ internal static partial class DbLights
         public IntPtr Id;
         public Vector3 Pos, BaseCol;
         public float BaseRange, BaseMul, Keep, Phase;
-        public byte Flags; // bit0=Ambient, bit1=StaticFlag, bit2=Casts, bit3=Flickered, bit4=Blinded, bit5=Tile
+        public byte Flags; // bit0=Ambient, bit1=StaticFlag, bit2=Casts, bit3=Flickered, bit4=Blinded, bit5=Tile, bit6=Carried
     }
 
     private struct StaticFlickerEntry
@@ -74,6 +74,7 @@ internal static partial class DbLights
         public Vector3[] StaticOutLocalPos = new Vector3[64];
         public float[] StaticOutLocalRange = new float[64];
         public Vector3[] StaticOutLocalCol = new Vector3[64];
+        public bool[] StaticOutLocalCarried = new bool[64];
         public int StaticOutAreaCount, StaticOutLocalCount;
         public int StaticAdmittedWalked, StaticAdmittedDone, StaticStaticDone, StaticTileAdmitted;
         public bool StaticOutValid, StaticBakeSynced;
@@ -317,6 +318,7 @@ internal static partial class DbLights
                 Array.Copy(_cache.StaticOutLocalPos, FrameInputs.LocalLightPos, sl);
                 Array.Copy(_cache.StaticOutLocalRange, FrameInputs.LocalLightRange, sl);
                 Array.Copy(_cache.StaticOutLocalCol, FrameInputs.LocalLightColor, sl);
+                Array.Copy(_cache.StaticOutLocalCarried, FrameInputs.LocalLightCarried, sl);
                 FrameInputs.LocalLightCount = sl;
             }
             _walked = _cache.StaticWalkedSkip + _cache.StaticAdmittedWalked;
@@ -452,7 +454,7 @@ internal static partial class DbLights
                 if (!ambient && casts && !subtracts)
                 {
                     localIdx = FrameInputs.LocalLightCount;
-                    FrameInputs.RecordLocalLight(e.Id, e.Pos, adjR, rgb);
+                    FrameInputs.RecordLocalLight(e.Id, e.Pos, adjR, rgb, carried: (e.Flags & 64) != 0);
                 }
                 if (flickered)
                 {
@@ -507,6 +509,7 @@ internal static partial class DbLights
                 Array.Resize(ref _cache.StaticOutLocalPos, cap);
                 Array.Resize(ref _cache.StaticOutLocalRange, cap);
                 Array.Resize(ref _cache.StaticOutLocalCol, cap);
+                Array.Resize(ref _cache.StaticOutLocalCarried, cap);
             }
             if (sl > 0)
             {
@@ -514,6 +517,7 @@ internal static partial class DbLights
                 Array.Copy(FrameInputs.LocalLightPos, _cache.StaticOutLocalPos, sl);
                 Array.Copy(FrameInputs.LocalLightRange, _cache.StaticOutLocalRange, sl);
                 Array.Copy(FrameInputs.LocalLightColor, _cache.StaticOutLocalCol, sl);
+                Array.Copy(FrameInputs.LocalLightCarried, _cache.StaticOutLocalCarried, sl);
             }
             _cache.StaticOutAreaCount = sa;
             _cache.StaticOutLocalCount = sl;
@@ -817,6 +821,7 @@ internal static partial class DbLights
         int setIndex = -1;
         bool isStatic = !subtracts && LightmapBake.RecordDb(l.Id, pos, adjR, rgb, ambient, l.Static, out setIndex);
         bool casts = l.Lit >= 0 ? SceneDb.LitShadow[l.Lit] : l.Def is { Shadow: true };
+        bool carried = casts && !ambient && DbInputs.Carried(in l);
         if (recordStatic)
         {
             _cache.AddStaticAdmitted(new StaticAdmittedLight
@@ -828,7 +833,7 @@ internal static partial class DbLights
                 BaseMul = inten,
                 Keep = keep,
                 Phase = phase,
-                Flags = (byte)((ambient ? 1 : 0) | (l.Static ? 2 : 0) | (casts ? 4 : 0) | (flickered ? 8 : 0) | (blinded ? 16 : 0) | (tile ? 32 : 0)),
+                Flags = (byte)((ambient ? 1 : 0) | (l.Static ? 2 : 0) | (casts ? 4 : 0) | (flickered ? 8 : 0) | (blinded ? 16 : 0) | (tile ? 32 : 0) | (carried ? 64 : 0)),
             });
         }
         if (blinded) return;
@@ -842,7 +847,7 @@ internal static partial class DbLights
         if (!ambient && casts && !subtracts)
         {
             localIdx = FrameInputs.LocalLightCount;
-            FrameInputs.RecordLocalLight(l.Id, pos, adjR, rgb);
+            FrameInputs.RecordLocalLight(l.Id, pos, adjR, rgb, carried);
         }
         if (flickered)
         {
