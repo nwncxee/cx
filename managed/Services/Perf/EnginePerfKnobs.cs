@@ -91,7 +91,7 @@ internal static class EnginePerfKnobs
         NetCrc = G.Toggle("net_crc", "Network checksum optimization", true, Tier.Advanced,
             help: "Speeds up network packet checksum work.");
         NetUncompressGuard = G.Toggle("net_uncompress_guard", "Compressed frame pre-check", true, Tier.Advanced,
-            help: "Adds lightweight checks on compressed network frames.");
+            help: "Adds lightweight checks on compressed network frames.").Share(Sharing.Never);   // a stranger's setup must not turn a check on network data off
         GuiHitMemo = G.Toggle("gui_hit_memo", "UI hit-test caching", true, Tier.Advanced,
             help: "Reduces repeated UI hit-test work within a frame.");
         GuiFeedbackMemo = G.Toggle("gui_feedback_memo", "Hover pick caching", true, Tier.Advanced,

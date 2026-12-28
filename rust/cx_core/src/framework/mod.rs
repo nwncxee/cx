@@ -12,3 +12,4 @@ pub mod knob_file;
 pub mod knob_store;
 pub mod policy_store;
 pub mod service_closure;
+pub mod settings_share;

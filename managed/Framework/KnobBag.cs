@@ -16,6 +16,9 @@ public sealed class KnobBag
     /// <summary>The cfg-key prefix: <c>&lt;group&gt;.&lt;prefix&gt;</c>.</summary>
     public string KeyPrefix { get; }
     public KnobGroup Group { get; }
+    /// <summary>A copied setup (<see cref="SettingsShare"/>) carries this bag. Off by default: most hold state per
+    /// server and character.</summary>
+    public bool Shared { get; internal set; }
 
     private readonly Dictionary<string, string> _pairs = new(StringComparer.OrdinalIgnoreCase);
 

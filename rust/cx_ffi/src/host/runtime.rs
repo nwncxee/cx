@@ -1074,6 +1074,65 @@ pub unsafe extern "C" fn cxrs_knob_file_compose(
     unsafe { copy_bytes_out(&composed, out_buf, cap) }
 }
 
+/// The settings text for packed `(key, value)` pairs (`cx_core::framework::settings_share::compose`): its length,
+/// the bytes in `out_buf` up to `cap`, and its line count in `out_count`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_settings_share_compose(
+    off_default_ptr: *const u8,
+    off_default_len: usize,
+    bag_pairs_ptr: *const u8,
+    bag_pairs_len: usize,
+    out_buf: *mut u8,
+    cap: usize,
+    out_count: *mut usize,
+) -> usize {
+    let off_default = unpack_vec_pairs(unsafe { slice_or_empty(off_default_ptr, off_default_len) });
+    let bag_pairs = unpack_vec_pairs(unsafe { slice_or_empty(bag_pairs_ptr, bag_pairs_len) });
+    let (text, count) = cx_core::framework::settings_share::compose(&off_default, &bag_pairs);
+    if !out_count.is_null() {
+        unsafe { *out_count = count };
+    }
+    unsafe { copy_bytes_out(&text, out_buf, cap) }
+}
+
+/// Read a pasted settings text (`cx_core::framework::settings_share::take`): the settings to apply as `key=value`
+/// lines in `out_buf` up to `cap`, their length, the `Verdict` and how many other keys the text named.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_settings_share_take(
+    text_ptr: *const u8,
+    text_len: usize,
+    shared_ptr: *const u8,
+    shared_len: usize,
+    bag_prefixes_ptr: *const u8,
+    bag_prefixes_len: usize,
+    renames_ptr: *const u8,
+    renames_len: usize,
+    out_buf: *mut u8,
+    cap: usize,
+    out_verdict: *mut u8,
+    out_unused: *mut usize,
+) -> usize {
+    let text = unsafe { slice_or_empty(text_ptr, text_len) };
+    let shared = unpack_vec_strings(unsafe { slice_or_empty(shared_ptr, shared_len) });
+    let bag_prefixes = unpack_vec_strings(unsafe { slice_or_empty(bag_prefixes_ptr, bag_prefixes_len) });
+    let renames = unpack_vec_pairs(unsafe { slice_or_empty(renames_ptr, renames_len) });
+    let taken = cx_core::framework::settings_share::take(text, &shared, &bag_prefixes, &renames);
+    let mut lines = alloc::vec::Vec::new();
+    for (k, v) in &taken.pairs {
+        lines.extend_from_slice(k);
+        lines.push(b'=');
+        lines.extend_from_slice(v);
+        lines.push(b'\n');
+    }
+    if !out_verdict.is_null() {
+        unsafe { *out_verdict = taken.verdict as u8 };
+    }
+    if !out_unused.is_null() {
+        unsafe { *out_unused = taken.unused };
+    }
+    unsafe { copy_bytes_out(&lines, out_buf, cap) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1318,6 +1377,34 @@ mod tests {
             );
             assert_eq!(wrote, need);
             assert_eq!(full_out, b"# hdr\nAlpha.Beta=1\nChat.w0.x=9\nMisc.Z=ok\n");
+
+            let mut count = 0usize;
+            let need = cxrs_settings_share_compose(
+                off.as_ptr(), off.len(), bpairs.as_ptr(), bpairs.len(),
+                core::ptr::null_mut(), 0, &mut count,
+            );
+            assert_eq!(count, 2);
+            let mut shared_text = alloc::vec![0u8; need];
+            cxrs_settings_share_compose(
+                off.as_ptr(), off.len(), bpairs.as_ptr(), bpairs.len(),
+                shared_text.as_mut_ptr(), need, core::ptr::null_mut(),
+            );
+            let mut lines = [0u8; 64];
+            let (mut verdict, mut unused) = (99u8, 99usize);
+            let n = cxrs_settings_share_take(
+                shared_text.as_ptr(), shared_text.len(),
+                decl.as_ptr(), decl.len(),
+                core::ptr::null(), 0,
+                core::ptr::null(), 0,
+                lines.as_mut_ptr(), lines.len(),
+                &mut verdict, &mut unused,
+            );
+            assert_eq!((&lines[..n], verdict, unused), (&b"Alpha.Beta=1\n"[..], 0, 1));
+            let n = cxrs_settings_share_take(
+                core::ptr::null(), 0, core::ptr::null(), 0, core::ptr::null(), 0, core::ptr::null(), 0,
+                core::ptr::null_mut(), 0, &mut verdict, core::ptr::null_mut(),
+            );
+            assert_eq!((n, verdict), (0, 1));
         }
     }
 }

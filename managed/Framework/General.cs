@@ -34,7 +34,7 @@ public static partial class General
             header: "Core CX behavior. Every major feature can be toggled independently in its own section.");
         Commands = G.Toggle("commands", "Enable chat commands", false,
             help: "Lets you use /grass, /shadow, and other CX commands in chat. Off sends them to the server instead, "
-                + "in case your server uses the same names. /settings always works.");
+                + "in case your server uses the same names. /settings always works.").Share(Sharing.Never);
         HookDebug = G.Toggle("hookdebug", "hookdebug", false, Tier.ChatOnly, Effect.Restart);
         FrameTimes = G.Toggle("frametimes", "frametimes", false, Tier.ChatOnly,
             help: "Debug: every few seconds, log p50, p95, p99 and max of the frame time and of the CPU model views took, and the GPU time of the GUI replay.");
@@ -45,6 +45,7 @@ public static partial class General
                 + "SDL and the engine's own panel re-layout. 0 = off.");
         StepLog = G.Toggle("steplog", "steplog", false, Tier.ChatOnly,
             help: "Debug: log the step guard's refusals and the player's position once a second.");
+        SettingsShare.Declare(G);
         CommandRegistry.Global.Gate = () => Commands.V;
 
         About = KnobGroup.Declare("about", "General", "About", order: 110, title: "About",

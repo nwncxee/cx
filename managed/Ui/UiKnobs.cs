@@ -125,7 +125,7 @@ internal static class UiKnobs
         G.Button("nativereset", "Reset game panel positions", NativePanelsBridge.Reset, Tier.User,
                  help: "Returns all moved built-in game panels to their default positions.");
         NativePos = G.Text("nativepos", "Native panel positions", "", Tier.Hidden,
-                           changed: NativePanelsBridge.SyncSavedPositions);
+                           changed: NativePanelsBridge.SyncSavedPositions).Share(Sharing.Always);
         SettingsScale = G.Slider("settingsscale", "Settings panel scale", 0.75f, 2f, 0.05f, 1f, "x",
                                  help: "Scales the CX Settings panel relative to the game's UI scale.").AllowServer();
         SettingsOpacity = G.Slider("settingsopacity", "Settings panel opacity", 0.25f, 1f, 0.05f, 0.97f, "",

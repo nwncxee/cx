@@ -42,7 +42,7 @@ internal static class ChatLogKnobs
             help: "Opens your chat logs folder in your file manager and copies its path to the clipboard.");
         Dir = G.Text("dir", "Save logs to folder", "",
             help: "Full path of a folder of your own for chat logs, for example D:\\NWN Logs. The log browser reads that folder too. Empty, or reset with the dot next to it, uses the game's logs folder, which also takes over while yours cannot be written to.",
-            changed: NotifyConfigChanged);
+            changed: NotifyConfigChanged).Share(Sharing.Never);
         CopyExisting = G.Button("copyold", "Copy existing logs there", () => Callbacks.OnCopyRequested?.Invoke(), Tier.User,
             help: "Copies the chat logs in the game's logs folder into the folder above, so the log browser shows them. The originals stay where they are, and logs already copied are skipped.");
         CopyExisting.Enabled = static () => Dir!.V.Length > 0;
@@ -67,14 +67,15 @@ internal static class ChatLogKnobs
         MaxMb = G.Slider("maxmb", "Max file size (MB)", 0, 512, 16, 512, " MB", Tier.Advanced,
             help: "Maximum size per log file before rolling to a new part (0 = unlimited). Default 512 MB.",
             changed: NotifyConfigChanged);
+        // The two that delete logs stay with the player who set them: a pasted setup must not remove anything.
         KeepDays = G.Dropdown("keepdays", "Auto-delete after", new[] { 0, 7, 30, 90, 180, 365 }, 0,
             new[] { "Forever", "7 days", "30 days", "90 days", "180 days", "1 year" }, tier: Tier.Advanced,
             help: "Automatically deletes archived logs older than this. Forever keeps every session.",
-            changed: NotifyConfigChanged);
+            changed: NotifyConfigChanged).Share(Sharing.Never);
         MaxTotalMb = G.Dropdown("maxtotalmb", "Total archive cap", new[] { 0, 256, 512, 1024, 2048, 4096 }, 0,
             new[] { "Unlimited", "256 MB", "512 MB", "1 GB", "2 GB", "4 GB" }, tier: Tier.Advanced,
             help: "Deletes oldest archived logs when total chat log storage exceeds this cap.",
-            changed: NotifyConfigChanged);
+            changed: NotifyConfigChanged).Share(Sharing.Never);
         Scale = G.Slider("scale", "Browser scale", 0.75f, 2f, 0.05f, 1f, "x", Tier.Advanced,
             help: "Scales the in-game chat log browser window.");
         Opacity = G.Slider("opacity", "Browser opacity", 0.25f, 1f, 0.05f, 0.96f, "", Tier.Advanced,

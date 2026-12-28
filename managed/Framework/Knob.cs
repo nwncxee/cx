@@ -28,6 +28,11 @@ public enum ServerHoldPolicy : byte { Deny, Allow, DisableOnly }
 /// stock-compatible behaviour (for example, Steam Audio raytraced walls and room reverb).</summary>
 public enum AlloyRequirement : byte { None, Required, Partial }
 
+/// <summary>Whether a copied setup (<see cref="SettingsShare"/>) carries a knob: <see cref="Rows"/>, the default, when
+/// it is a User or Advanced row; <see cref="Always"/> for Hidden state that is part of a look, such as a window's
+/// place; <see cref="Never"/> for what belongs to this player or computer.</summary>
+public enum Sharing : byte { Rows, Always, Never }
+
 /// <summary>
 /// One declared knob: the metadata every view -- the panel row, the <c>cx.cfg</c> key, the
 /// <c>/&lt;group&gt;</c> chat form and the <c>/knobs</c> line -- reads (spec §1). The typed half is
@@ -92,6 +97,12 @@ public abstract class Knob
     public bool Enforced { get; private protected set; }
     /// <summary>Explicit opt-in for <see cref="ServerPolicy"/>: defaults to <see cref="ServerHoldPolicy.Deny"/>.</summary>
     public ServerHoldPolicy ServerHold { get; internal set; }
+    /// <summary>Whether a copied setup carries this knob; see <see cref="Shared"/>.</summary>
+    public Sharing Sharing { get; internal set; }
+    /// <summary>A copied setup holds this knob and a pasted one may change it. Never in a group with a surface of its
+    /// own (the mod manager), whose settings name this computer's folders.</summary>
+    internal bool Shared => Persisted && !Group.OwnSurface
+        && (Sharing == Sharing.Always || (Sharing == Sharing.Rows && Tier is Tier.User or Tier.Advanced));
     /// <summary>Whether this setting needs the Alloy renderer to work.</summary>
     public AlloyRequirement AlloyDep { get; internal set; }
     /// <summary>Optional collapsible accordion name this knob sits inside in the settings panel, or null.</summary>
@@ -682,6 +693,13 @@ public static class KnobExtensions
     public static K PartialAlloy<K>(this K knob) where K : Knob
     {
         knob.AlloyDep = AlloyRequirement.Partial;
+        return knob;
+    }
+
+    /// <summary>Set whether a copied setup carries this knob (<see cref="Knob.Shared"/>).</summary>
+    public static K Share<K>(this K knob, Sharing sharing) where K : Knob
+    {
+        knob.Sharing = sharing;
         return knob;
     }
 

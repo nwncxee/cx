@@ -93,6 +93,7 @@ public sealed unsafe class MapService : IExtenderService
         WireCallbacks();
         CreateWindows();
         RefreshKeys();
+        SettingsShare.Applied += Relayout;
         UiHost.AddChordConsumer(_chord);
         RegisterCommands();
 

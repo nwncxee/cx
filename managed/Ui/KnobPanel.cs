@@ -1643,6 +1643,7 @@ public sealed partial class KnobPanel
                         else
                         {
                             kb2.Press();
+                            if (kb2.Note != null) Relayout();   // the press may have changed the line under its row
                             RefreshRestartSummary();
                             RefreshStatus(Sub >= 0 && Sub < _subs.Length ? _subs[Sub] : null);
                         }
