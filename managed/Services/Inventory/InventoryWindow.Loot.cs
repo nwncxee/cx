@@ -170,6 +170,15 @@ internal sealed partial class InventoryWindow
         return new InvAction(InvActKind.Put, oid, X: x, Y: y, Other: Loot.Oid);
     }
 
+    /// <summary>The container that takes gold released at (<paramref name="px"/>, <paramref name="py"/>), INVALID for none: the open
+    /// placeable, over its grid. An open item bag takes none, as the stock grid refuses it there (<paramref name="bag"/>).</summary>
+    internal uint GoldDropAt(float px, float py, out bool bag)
+    {
+        bool grid = HitTest(px, py).Kind == InvHitKind.LootCell;
+        bag = grid && Loot.IsItem;
+        return grid && !bag ? Loot.Oid : InventoryModel.Invalid;
+    }
+
     /// <summary>The loot pane's title: the server's label, else the container's name decoded with inline colour tokens
     /// intact (once per name: the draw asks every frame), else the TLK's word.</summary>
     private string LootTitle()
