@@ -82,14 +82,14 @@ internal static unsafe partial class DrawRecipe
          : AlloyRenderer.SlotBit(s - 1);
 
     /// <summary>The resref recipe slot <paramref name="s"/> binds: the material's <c>textureN</c> where it
-    /// declares one, else the MODEL's own word for that slot -- which past the diffuse only counts on a mesh
+    /// declares one (<see cref="AlloyRenderer.PictureTexture"/> ahead of the diffuse and the normal map), else the MODEL's own word for that slot -- which past the diffuse only counts on a mesh
     /// that has a tangent frame (<see cref="ModelMaps"/>). The material's spec, roughness, height and
     /// self-illumination maps count only where the engine's stage reads them (<see cref="StageReadsMaps"/>).</summary>
     internal static string SlotName(int s, MtrDef? mtr, MeshDef mesh, bool swapped = false)
     {
         int src = MtrTextureOf(s);
-        bool hasMtrTex = mtr != null && mtr.Textures[src].Length > 0
-                         && !mtr.Textures[src].Equals("null", StringComparison.OrdinalIgnoreCase);
+        if (s <= NormalRecipeSlot && States(mtr, AlloyRenderer.PictureTexture + s)) src = AlloyRenderer.PictureTexture + s;
+        bool hasMtrTex = States(mtr, src);
         string name;
         if (hasMtrTex)
         {
@@ -104,6 +104,9 @@ internal static unsafe partial class DrawRecipe
         // "null" is the MDL's NO TEXTURE; taken as a resref the slot fails and the part draws black
         return name.Equals("null", StringComparison.OrdinalIgnoreCase) ? "" : name;
     }
+
+    private static bool States([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] MtrDef? mtr, int texture)
+        => mtr != null && mtr.Textures[texture].Length > 0 && !mtr.Textures[texture].Equals("null", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Do this mesh's own <c>texture1</c>..<c>texture3</c> reach the map slots? Only with a tangent
     /// frame: <c>GLRender::GetShaderByAttributes</c> @0x5cfa40 picks a <c>*_nm</c> program only for a vertex

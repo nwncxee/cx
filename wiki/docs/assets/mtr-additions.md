@@ -315,6 +315,30 @@ Here every mesh whose texture starts with `tno01_glass` becomes glass, wherever 
 - **Scripts:** if a script swaps the material with `ReplaceObjectTexture`, the row is matched against the new material's name. A new name without a `.mtr` of its own changes only the picture: the mesh keeps the row it had.
 - **Changing the file:** CX reads it when a module or its content loads and when a new area appears.
 
+## Pictures only CX draws (`texture13`, `texture14`)
+
+A texture that looks right as glass often looks wrong in the vanilla game, and the other way round. Two lines let one `.mtr` name both:
+
+| `.mtr` line | Under Alloy |
+|---|---|
+| `texture13 my_ruby_cut` | Drawn in place of the colour texture (`texture0`) |
+| `texture14 my_ruby_cut_n` | Drawn in place of the normal map (`texture1`) |
+
+The vanilla game skips both lines, so players without CX keep seeing `texture0` and `texture1`.
+
+```
+// A painted gem in vanilla, a cut stone under CX
+texture0 my_ruby
+texture13 my_ruby_cut
+parameter float CxTransmission 0.9
+parameter float CxIor 1.77
+parameter float CxSolid 2
+```
+
+- **Any material can use them,** not just glass. They work the same with **Glass** switched off, so give the picture an alpha that also looks right then.
+- **`cx_materials.2da`:** a row whose `.mtr` names a `texture0` replaces the mesh's own `texture13` too, and one that names a `texture1` its `texture14`. `****` as the material takes both out.
+- **Scripts:** `ReplaceObjectTexture` with a plain texture shows only where the `.mtr` names no `texture0`, as in the vanilla game, and it then wins over `texture13`. To change a material that names one, swap to a name that has a `.mtr` of its own.
+
 ## Extra material texture slots (`texture7`–`texture10`)
 
 `texture7`–`texture10` are the engine's last four material stages. Alloy's built-in shading ignores them, but custom shader pairs (`customShaderVS` / `customShaderFS`) can sample them as `texUnit7`–`texUnit10` with `texture7Bound`–`texture10Bound` flags (delivered via bindless handles). `texture11` remains dedicated to AO/ORM.
