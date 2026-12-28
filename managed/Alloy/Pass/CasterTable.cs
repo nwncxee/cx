@@ -72,7 +72,7 @@ internal static unsafe class CasterTable
     [StructLayout(LayoutKind.Sequential)]
     internal struct Seat
     {
-        public int Row, Of, CastAt, MovedAt;
+        public int Row, Of, CastAt, MovedAt, Enroll;
         public byte Moves;
     }
 
@@ -193,7 +193,7 @@ internal static unsafe class CasterTable
             sizeof(Row), At(&r, &r.C), At(&r, &r.Slot), At(&r, &r.Enroll), At(&r, &r.Object), At(&r, &r.Texture), At(&r, &r.Count), At(&r, &r.First),
             At(&r, &r.Base), At(&r, &r.Staged), At(&r, &r.Seen), At(&r, &r.Content), At(&r, &r.Format), At(&r, &r.Cut), At(&r, &r.ClsByte),
             At(&r, &r.Faded), At(&r, &r.Off), At(&r, &r.Moves), At(&r, &r.Skinned), At(&r, &r.Creature), At(&r, &r.Noted),
-            sizeof(Seat), At(&s, &s.Row), At(&s, &s.Of), At(&s, &s.CastAt), At(&s, &s.MovedAt), At(&s, &s.Moves),
+            sizeof(Seat), At(&s, &s.Row), At(&s, &s.Of), At(&s, &s.CastAt), At(&s, &s.MovedAt), At(&s, &s.Enroll), At(&s, &s.Moves),
             sizeof(Batch), At(&b, &b.Key), At(&b, &b.Start), At(&b, &b.Len), At(&b, &b.Moving), At(&b, &b.Vao), At(&b, &b.Content), At(&b, &b.Stage),
             At(&b, &b.Cut), At(&b, &b.Sets),
             sizeof(Head), At(&h, &h.Count), At(&h, &h.Movers), At(&h, &h.Moving), At(&h, &h.Events), At(&h, &h.Ghosts), At(&h, &h.StillEvents),

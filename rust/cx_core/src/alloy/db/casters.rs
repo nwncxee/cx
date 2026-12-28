@@ -211,8 +211,18 @@ pub struct Seat {
     /// The frames it was last cast in, and last moved.
     pub cast_at: i32,
     pub moved_at: i32,
+    /// The tenancy it was last cast for: another's is not this one's.
+    pub enroll: i32,
     /// How many frames in a row, up to two.
     pub moves: u8,
+}
+
+/// Who stood where, as the views have it.
+#[derive(Clone, Copy)]
+struct Was {
+    sphere: [f32; 4],
+    slot: i32,
+    enroll: i32,
 }
 
 /// Records that one draw takes.
@@ -413,7 +423,7 @@ pub struct Casters {
     clusters: clusters::Clusters,
     bakes: bakes::Bakes,
     /// Slots cast from in the last frame, and rows that moved in it.
-    before: Vec<i32>,
+    before: Vec<Was>,
     moved_before: Vec<i32>,
     visits: Vec<i32>,
     /// Rows whose staged words are to be written.
@@ -595,7 +605,6 @@ impl Casters {
     pub fn release(&mut self) {
         let h = &mut *self.head;
         (h.count, h.generation, h.before, h.movers, h.ghosts, h.invalidate) = (0, -1, 0, 0, 0, 1);
-        self.before.clear();
         self.counted_left.fill(0);
     }
 
@@ -607,7 +616,8 @@ impl Casters {
         self.seats.fill(Seat::default());
         self.source.fill(Source::default());
         self.ghost_moved.fill(0);
-        for v in [&mut self.before, &mut self.moved_before, &mut self.visits, &mut self.noted] {
+        self.before.clear();
+        for v in [&mut self.moved_before, &mut self.visits, &mut self.noted] {
             v.clear();
         }
         self.changes = staging::Changes::default();

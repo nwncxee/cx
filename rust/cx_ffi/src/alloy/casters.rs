@@ -22,11 +22,11 @@ use cx_host::services::alloy::seats::SeatDesk;
 use crate::{laid_out, layout};
 
 /// Every struct of this ABI, as `CasterTable.Open` measures it.
-const LAYOUT: [usize; 192] = layout! {
+const LAYOUT: [usize; 193] = layout! {
     Pass { columns held bone slots coverage cloth cloth_moved authored env_map traits touched touched_count features frame turn generation
         epoch hold least mask mask_holes mask_graded mask_dither player flags }
     Caster { sphere slot enroll object texture count first base staged seen content format cut cls faded off moves skinned creature noted }
-    Seat { row of cast_at moved_at moves }
+    Seat { row of cast_at moved_at enroll moves }
     Batch { key start len moving vao content stage cut sets }
     Head { count movers moving events ghosts still_events held moving_spheres event_spheres collect generation epoch fresh_at collected_at
         list before staged batches masked creatures staged_rows tombstones tails staged_collect staged_list drawn offs offs_more invalidate

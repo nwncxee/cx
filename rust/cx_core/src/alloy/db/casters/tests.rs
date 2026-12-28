@@ -556,13 +556,37 @@ fn whoever_went_is_a_ghost_where_it_was() {
     w.next(&[]);
     assert_eq!((w.list.head.ghosts, w.list.ghosts[0].cx, w.list.head.invalidate), (1, 10.0, 0));
     w.order = vec![0];
-    w.sphere[2] = [0.0; 4];
+    w.list.rows[1].sphere = [0.0; 4];
     w.pass.generation += 1;
     w.next(&[]);
     assert_eq!((w.list.head.ghosts, w.list.head.invalidate), (0, 1), "nobody knows where it stood");
     w.list.head.invalidate = 0;
     (0..=GHOSTS).for_each(|_| w.list.ghost([0.0, 0.0, 0.0, 1.0], true));
     assert_eq!((w.list.head.ghosts, w.list.head.invalidate), (GHOSTS as i32, 1));
+}
+
+/// A seat is given to another in a frame that collects: what the first cast is gone from where it stood, and the second is new.
+#[test]
+fn a_seat_handed_on_is_a_ghost_and_one_who_came() {
+    let mut w = World::standing(3);
+    // SAFETY: a slot of the world.
+    unsafe { (*w.seats.view().gate.add(1)).enroll.store(7, Relaxed) };
+    w.sphere[1] = [55.0, 0.0, 0.0, 1.0];
+    w.pass.epoch += 1;
+    let did = w.next(&[]);
+    let ghosts = |w: &World| w.list.ghosts[..w.list.head.ghosts as usize].iter().map(|g| g.cx).collect::<Vec<_>>();
+    assert_eq!((did.how, did.came, ghosts(&w), w.who()[2].clone()), (how::EPOCH, 1, vec![10.0], vec![1]));
+    // One that moved as it went is missed where it was drawn.
+    w.sphere[2] = [77.0, 0.0, 0.0, 1.0];
+    w.order = vec![0, 1];
+    w.pass.epoch += 1;
+    w.next(&[]);
+    assert_eq!((ghosts(&w), w.list.head.invalidate), (vec![20.0], 0));
+    // Nobody knows where a list that was given up stood.
+    w.list.release();
+    w.order = vec![0];
+    w.next(&[]);
+    assert_eq!((ghosts(&w), w.list.head.invalidate), (vec![], 1));
 }
 
 #[test]

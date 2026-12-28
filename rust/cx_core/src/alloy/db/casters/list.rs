@@ -2,7 +2,7 @@
 
 use core::sync::atomic::Ordering::Relaxed;
 
-use super::{Caster, Casters, Did, Facts, GHOSTS, Lies, Pass, QUEUED, Seat, cuts, flags, how};
+use super::{Caster, Casters, Did, Facts, GHOSTS, Lies, Pass, QUEUED, Seat, Was, cuts, flags, how};
 use crate::alloy::pass::lighting::caster_pass::caster_admit_classify;
 use crate::alloy::pass::lighting::types::{MOVER_REASON_APPEAR, MOVER_REASON_BONE, MOVER_REASON_DANGLY, MOVER_REASON_MATRIX};
 use crate::alloy::tails::types::MoverSpherePod as Sphere;
@@ -39,6 +39,9 @@ impl Casters {
 
     fn collect(&mut self, p: &Pass, order: &[i32], did: &mut Did) {
         self.start();
+        let before = usize::try_from(self.head.before).unwrap_or(0).min(self.slots);
+        self.before.clear();
+        self.before.extend(self.rows[..before].iter().map(|r| Was { sphere: r.sphere, slot: r.slot, enroll: r.enroll }));
         self.head.counts.no_texture = 0;
         self.head.collect += 1;
         let mut n = 0;
@@ -50,7 +53,11 @@ impl Casters {
             }
             // Who was not there in the last frame came back, whatever its record says: a mesh that could not be drawn for longer
             // than the frame its ghost stands for would else come back into views that never bake it again.
-            let came = self.head.fresh_at != p.frame.wrapping_sub(1) || self.seats[slot].cast_at < self.head.collected_at;
+            // One whom the seat was given to since is new as well.
+            let seat = self.seats[slot];
+            let came = self.head.fresh_at != p.frame.wrapping_sub(1)
+                || seat.cast_at < self.head.collected_at
+                || seat.enroll != self.enroll(slot);
             self.fill(p, n, slot, &f, lies);
             self.classify(p, n, slot, came, f.turned, f.cloth, did);
             n += 1;
@@ -67,8 +74,6 @@ impl Casters {
         self.head.still_events = self.head.events;
         self.head.counts.ghosts += i64::from(self.head.ghosts);
         self.account(p);
-        self.before.clear();
-        self.before.extend(self.rows[..n].iter().map(|r| r.slot));
         self.head.before = n as i32;
         (self.head.generation, self.head.epoch) = (p.generation, p.epoch);
         self.head.collected_at = p.frame;
@@ -240,7 +245,6 @@ impl Casters {
             let Some((f, lies)) = self.cast_by(p, slot) else { continue };
             self.fill(p, n, slot, &f, lies);
             (self.rows[n].staged, self.rows[n].noted, self.rows[n].seen) = (-1, 0, p.frame);
-            self.before.push(slot as i32);
             self.classify(p, n, slot, true, f.turned, f.cloth, did);
             n += 1;
             // Now, for one that was turned on twice is in the queue twice, and is listed by the time it comes up again.
@@ -368,18 +372,19 @@ impl Casters {
         self.head.ghosts += 1;
     }
 
-    /// Whoever cast in the last frame and does not in this one is a ghost.
+    /// Whoever cast in the last frame and does not in this one is a ghost where the views have it: its slot may speak of another by now.
     pub(super) fn sweep(&mut self, p: &Pass) {
         for q in 0..self.before.len() {
-            let slot = self.before[q] as usize;
-            if self.seats[slot].cast_at == p.frame {
+            let was = self.before[q];
+            let seat = &self.seats[was.slot as usize];
+            if seat.cast_at == p.frame && seat.enroll == was.enroll {
                 continue;
             }
             if self.head.ghosts as usize >= GHOSTS {
                 self.head.invalidate = 1;
                 break;
             }
-            self.ghost(Self::stored(p, slot), false);
+            self.ghost(was.sphere, false);
         }
     }
 
@@ -402,6 +407,7 @@ impl Casters {
             seat.moves,
         );
         (seat.moved_at, seat.moves, seat.cast_at) = (is.new_dyn_stamp, is.new_move_hits, p.frame);
+        seat.enroll = self.rows[i].enroll;
         let h = &mut *self.head;
         match is.mover_reason {
             MOVER_REASON_BONE => h.counts.posed += 1,
